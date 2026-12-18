@@ -2,7 +2,7 @@ name: Bot ktmcore PoC build
 
 on:
   push:
-    branches: [poc/ktmcore-login-20261218]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
@@ -33,9 +33,10 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DKTMCORE_SOURCE_DIR="$PWD/external/ktmcore" \
-            -DBUILD_TESTING=OFF
+            -DBUILD_TESTING=ON
           cmake --build build --parallel 2
           test -x build/ktmbot-login-poc
+          ctest --test-dir build --output-on-failure
           sha256sum build/ktmbot-login-poc | tee -a manifest.txt
       - name: Upload executable and build manifest
         uses: actions/upload-artifact@v4
