@@ -160,7 +160,7 @@ namespace ktmbot::social {
     switch (action.kind) {
     case ActionKind::family_join: out.postcondition_verified=family==action.team; break;
     case ActionKind::family_leave: out.postcondition_verified=family<=0; break;
-    case ActionKind::guild_reply: out.postcondition_verified=guild==action.team; break;
+    case ActionKind::guild_reply: out.postcondition_verified=false; break; // Existing membership proves nothing about an invitation reply.
     case ActionKind::guild_leave: out.postcondition_verified=guild<=0; break;
     default: break;
     }
