@@ -7,12 +7,19 @@
 
 namespace ktmbot::gameplay::progression {
 enum class ChangeKind {faction,skills,attributes};
+// B2 must produce this after observing a real server NPC/quest choice.
+struct QuestEvidence {
+    contracts::SessionIdentity session;
+    int npc_id=0, faction=0;
+    std::uint64_t server_dialog_at_ms=0;
+};
 struct Target {
     ChangeKind kind=ChangeKind::skills;
     std::optional<int> faction,route,skill_points_after;
     std::optional<std::int64_t> attribute_points_after;
     // Absolute (server) invested levels, never deltas inferred as success.
     std::vector<std::pair<int,int>> invested_levels;
+    std::optional<QuestEvidence> join_via_npc;
     // Current attributes can include buff/gear: these are lower bounds only.
     std::optional<std::array<std::int64_t,4>> minimum_attributes;
 };
@@ -85,7 +92,12 @@ public:
         if (!gate.can_dispatch(view)) return false;
         switch(target.kind) {
         case ChangeKind::faction:
-            if (!target.faction || *target.faction<=0 || observed.faction==*target.faction) return false;
+            if (!target.faction || *target.faction<=0 || observed.faction!=0 ||
+                !target.join_via_npc || target.join_via_npc->npc_id<=0 ||
+                target.join_via_npc->faction!=*target.faction ||
+                !contracts::same_authority(target.join_via_npc->session,request.session) ||
+                target.join_via_npc->server_dialog_at_ms==0 ||
+                target.join_via_npc->server_dialog_at_ms>observed.observed_at_ms) return false;
             break;
         case ChangeKind::skills:
             if (!observed.skills_loaded || !observed.skill_points || *observed.skill_points<=0 ||
@@ -126,6 +138,11 @@ public:
     [[nodiscard]] contracts::CapabilityResult observe(const Snapshot& snapshot) const {
         return current_result(&snapshot);
     }
+    [[nodiscard]] bool complete_confirmed(const Snapshot& observation) {
+        if (!current_result(&observation).succeeded_for(observation.session)) return false;
+        pending_.reset();
+        return true;
+    }
     void on_disconnect() noexcept {
         if (pending_) {
             if (!pending_->sent) pending_.reset();
@@ -151,7 +168,11 @@ public:
             (p.target.kind==ChangeKind::attributes && fresh.attributes && fresh.attribute_event_at_ms>0);
         if (!has_required_report) return last_reconciliation_=Reconciliation::awaiting_full_snapshot,*last_reconciliation_;
         // A new role load counts as evidence, not the timestamp of the old action.
-        if (target_has_evidence(p.target,fresh,0)) {
+        const bool applied=p.target.kind==ChangeKind::faction ?
+            p.target.faction && fresh.faction==*p.target.faction &&
+            (!p.target.route || fresh.route==*p.target.route) :
+            target_has_evidence(p.target,fresh,0);
+        if (applied) {
             pending_.reset();
             last_reconciliation_=Reconciliation::applied_after_reconnect;
             return *last_reconciliation_;

@@ -49,6 +49,7 @@ int main() {
           p::detail::number(*decoded,2)==2 && p::detail::number(*decoded,3)==1 &&
           p::detail::number(*decoded,4)==1,"516 protobuf tags and amounts");
     view.session.connection_generation++;
+    view.resync_required=true; // worker must flag old World cache as stale
     auto denied=p::from_core(view,0,190);
     check(!denied.fresh_for(view.session),"generation/role state must not cross reconnect");
     std::cout << "b3-core=PASS (synthetic ktmcore projection, not live E2E)\n";

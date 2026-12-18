@@ -113,6 +113,25 @@ static void journal_skills() {
     require(!book.busy(),"no side effect replay after successful reconciliation");
     require(!result.succeeded_for(stale.session),"old outcome cannot be forged onto new authority");
 }
+static void faction_quest_gate() {
+    auto state=observed();state.faction=0;state.route=0;auto gate=budget();
+    p::Target target;target.kind=p::ChangeKind::faction;target.faction=2;
+    p::Journal journal;auto req_faction=req("b3.faction.join",12);
+    require(!journal.reserve(req_faction,target,gate,state,120),"no direct faction join without B2 evidence");
+    target.join_via_npc=p::QuestEvidence{first(),77,2,110};
+    require(journal.reserve(req_faction,target,gate,state,120),"B2 server NPC evidence authorizes observation");
+    require(journal.sent(first(),125),"B2 quest step dispatched");
+    auto accepted=state;accepted.faction=2;accepted.faction_event_at_ms=130;accepted.observed_at_ms=132;
+    require(journal.observe(accepted).succeeded_for(first()),"faction server event confirms");
+    require(journal.complete_confirmed(accepted) && !journal.busy(),"confirmed faction released for next action");
+    p::Journal lost;
+    require(lost.reserve(req_faction,target,gate,state,120),"reserve B2 reconnect observation");
+    require(lost.sent(first(),125),"B2 quest sent before loss");
+    lost.on_disconnect();
+    accepted.session.connection_generation++;accepted.reloaded_from_server=true;
+    accepted.faction_event_at_ms=0; // reconnect may have only a fresh role snapshot, no new 50003
+    require(lost.reconcile(accepted)==p::Reconciliation::applied_after_reconnect,"fresh faction role persistence");
+}
 static void journal_attributes() {
     auto state=observed();auto gate=budget();
     p::Target expected;expected.kind=p::ChangeKind::attributes;expected.attribute_points_after=2;
@@ -157,8 +176,12 @@ static void stale_gating() {
     require(!j.reserve(req("b3.skill.allocate",5),t,gate,state,115),"authority fencing denied");
     state=observed();state.level=0;
     require(!j.reserve(req("b3.skill.allocate",5),t,gate,state,115),"level is not seeded");
+    state=observed();state.level=1;state.skill_points=0;state.attributes->remaining=0;
+    require(!s::validate(state,catalog(),7,{{101,1}}),"level-1 bot has no invented skill points");
+    b::Preference policy;policy.attribute_weights={1,1,1,1};
+    require(!b::plan_attributes(state,policy,5),"level-1 bot has no invented potential");
 }
 int main() {
-    selection_and_build();skills_and_attributes();journal_skills();journal_attributes();stale_gating();
+    selection_and_build();skills_and_attributes();journal_skills();faction_quest_gate();journal_attributes();stale_gating();
     std::cout << "b3-unit=PASS checks=" << checks << " (no GameServer E2E)\n";
 }

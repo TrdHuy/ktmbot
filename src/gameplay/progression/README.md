@@ -9,7 +9,8 @@ implementation. All catalogs/weights/priorities are inputs, **not seeded bots**.
   a reconnected role requires fresh server data. Missing data is **unknown**.
 - `build/selection.hpp`: validates the desired faction/branch against the
   GameServer `Config/KT_Faction/Faction.xml` catalog and content SHA, and
-  routes faction entry through **B2 quest/NPC** only. The first valid 45001
+  routes faction entry through **B2 quest/NPC** only, gated by a
+  session-bound NPC/quest evidence token. The first valid 45001
   skill allocation can select a branch; no fake join-faction wire command.
 - `build/attributes.hpp`: configurable nonnegative attribute ratios and a
   spending cap derived solely from confirmed unallocated potential.

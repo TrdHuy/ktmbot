@@ -65,12 +65,13 @@ inline std::optional<bool> flag(const ktmcore::serialization::Object& row,int ta
             auto row=std::get_if<ktmcore::serialization::Object>(&entry.data);
             if (!row) {out.skills_loaded=false;break;}
             auto id=detail::number(*row,2),lvl=detail::number(*row,3),bonus=detail::number(*row,6);
-            auto allowed=detail::flag(*row,7);
+            // ProtoBuf omits a false bool; absent CanStudy is false, not a decode error.
+            const auto allowed=detail::flag(*row,7).value_or(false);
             if (!id || *id<=0 || *id>INT32_MAX || !lvl || *lvl<0 || *lvl>INT32_MAX ||
-                !allowed || (bonus && (*bonus<0 || *bonus>INT32_MAX))) {
+                (bonus && (*bonus<0 || *bonus>INT32_MAX))) {
                 out.skills_loaded=false;break;
             }
-            out.skills.push_back(Skill{int(*id),int(*lvl),int(bonus.value_or(0)),*allowed});
+            out.skills.push_back(Skill{int(*id),int(*lvl),int(bonus.value_or(0)),allowed});
         }
         if (!out.skills_loaded) {
             out.skill_points.reset();out.skills.clear();out.skill_event_at_ms=0;
