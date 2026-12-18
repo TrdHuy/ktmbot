@@ -1,4 +1,5 @@
 #pragma once
+#include "protocol/wire_helpers.hpp"
 #include <ktmcore/version.hpp>
 #include <ktmcore/network/connection.hpp>
 #include <ktmcore/serialization/framing.hpp>
@@ -37,6 +38,16 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+using ktmbot::protocol::bytes;
+using ktmbot::protocol::fields;
+using ktmbot::protocol::get;
+using ktmbot::protocol::num;
+using ktmbot::protocol::str;
+using ktmbot::protocol::wall_ms;
+using ktmbot::protocol::ms;
+using ktmbot::protocol::dotnet_ticks;
+using ktmbot::protocol::inflate;
 
 namespace net=ktmcore::network;
 namespace ser=ktmcore::serialization;
@@ -87,24 +98,6 @@ static ser::Bytes post(const std::string& url,const ser::Bytes& body,const char*
     check(result==CURLE_OK && status==200,"SDK HTTP failed: status="+std::to_string(status)+" curl="+std::to_string(result));
     return response;
 }
-static ser::Bytes bytes(std::string_view s){ return {s.begin(),s.end()}; }
-static std::optional<ser::Object> fields(const ser::Bytes& buffer){ return ser::decode_fields(buffer); }
-static const ser::Value* get(const ser::Object& fields,int tag){
-    for(const auto& [id,value]:fields) if(id==tag)return &value;
-    return nullptr;
-}
-static std::optional<std::int64_t> num(const ser::Object& fields,int tag){
-    auto* v=get(fields,tag);
-    if(!v)return {};
-    if(auto* i=std::get_if<std::int64_t>(&v->data))return *i;
-    return {};
-}
-static std::optional<std::string> str(const ser::Object& fields,int tag){
-    auto* v=get(fields,tag);
-    if(!v)return {};
-    if(auto* b=std::get_if<ser::Bytes>(&v->data)) return std::string(b->begin(),b->end());
-    return {};
-}
 static std::string form(std::initializer_list<std::pair<std::string,std::string>> kv){
     std::string output;
     for(auto& [k,v]:kv){
@@ -146,17 +139,6 @@ static sess::Identity authenticate(const std::string& base,const std::string& us
     return std::move(*result.identity);
 }
 
-static std::int64_t wall_ms(){
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
-static std::uint64_t ms(){
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-static std::int64_t dotnet_ticks(){
-    auto epoch_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    return epoch_ms*10000 + 621355968000000000LL;
-}
 class GamePeer{
     int fd=-1;
     net::Connection state;
@@ -281,20 +263,3 @@ public:
     }
 };
 static std::string text(const ser::Frame& f){return std::string(f.body.begin(),f.body.end());}
-static ser::Bytes inflate(const ser::Bytes& data){
-    if(data.size()<2 || data[0]!=0x78)return data;
-    z_stream stream{};
-    check(inflateInit(&stream)==Z_OK,"zlib inflateInit failed");
-    stream.next_in=const_cast<Bytef*>(data.data());stream.avail_in=static_cast<uInt>(data.size());
-    ser::Bytes out;out.reserve(data.size()*3);
-    std::uint8_t buffer[65536];int r=Z_OK;
-    while(r==Z_OK){
-        stream.next_out=buffer;stream.avail_out=sizeof buffer;
-        r=::inflate(&stream,Z_NO_FLUSH);
-        out.insert(out.end(),buffer,buffer+(sizeof buffer-stream.avail_out));
-        check(out.size()<=4*1024*1024,"decompress exceeded 4MiB");
-    }
-    inflateEnd(&stream);
-    check(r==Z_STREAM_END,"invalid zlib role payload");
-    return out;
-}

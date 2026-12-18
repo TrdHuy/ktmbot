@@ -1,4 +1,5 @@
 #include "../src/world_projection.hpp"
+#include <ktmcore/serialization/layouts.hpp>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -32,6 +33,24 @@ int main() {
     expect(p.snapshot().unknown==1 && p.snapshot().processed==5,"unknown events counted not fabricated");
     p.observe({23,raw("77")},114);
     expect(p.snapshot().processed==5,"heartbeat must not be interpreted as gameplay");
+    // Core quest updates are not just a raw packet count. They go through the
+    // shared ktmcore quest handler; status/goal semantics remain on the server.
+    p.observe({139,raw("1:2:3:4:5")},115);
+    expect(p.snapshot().quest_events==1,"quest state event routed by ktmcore");
+    // The same known inventory schema is used by the core World unit tests.
+    p.observe({237,Bytes{10,2,8,9}},116);
+    expect(p.snapshot().inventory_events==1,"inventory event routed by core");
+    p.observe({50025,raw("")},117);
+    expect(p.snapshot().team_events==1,"party leave event routed by core");
+    auto schema=build_schema({{"scmap_change","int int int int int int int uint",{}}});
+    expect(bool(schema),"map transition schema exists");
+    auto transfer=encode_message(*schema,"scmap_change",{
+       {1,{int64_t{77}}},{3,{int64_t{3}}},{4,{int64_t{1}}},
+       {5,{int64_t{2}}},{6,{int64_t{3}}},{7,{int64_t{-1}}},{8,{int64_t{9}}}});
+    expect(bool(transfer),"map transfer encode");
+    p.observe(ktmcore::serialization::Frame{123,*transfer},118);
+    expect(p.snapshot().map_events==2 && p.snapshot().map_resync_required,
+           "map transfer requires authoritative resync");
     WorldProjection new_session(init);
     expect(new_session.snapshot().level==1 && new_session.snapshot().processed==0,
            "reconnect creates a fresh projection from authoritative state");

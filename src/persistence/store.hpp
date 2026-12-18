@@ -1,0 +1,271 @@
+#pragma once
+#include <sqlite3.h>
+#include <cstdint>
+#include <cstdlib>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <chrono>
+#include <utility>
+#include <algorithm>
+#include <regex>
+
+namespace ktmbot::persistence {
+inline std::int64_t current_ms(){
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+       std::chrono::system_clock::now().time_since_epoch()).count();
+}
+inline void require(bool v, const std::string& reason){if(!v)throw std::runtime_error(reason);}
+struct Bot {
+    std::string id,world,group,account,profile,desired,status;
+    std::int64_t role=0;
+};
+struct Value {std::string value,origin;};
+struct Lease {std::string worker;std::int64_t epoch=0,expires=0;bool granted=false;};
+class Statement {
+    sqlite3_stmt* stmt_=nullptr;
+public:
+    Statement(sqlite3* db,const char* sql){
+        if(sqlite3_prepare_v2(db,sql,-1,&stmt_,nullptr)!=SQLITE_OK)
+           throw std::runtime_error(std::string("sqlite prepare: ")+sqlite3_errmsg(db));
+    }
+    Statement(const Statement&)=delete;Statement& operator=(const Statement&)=delete;
+    ~Statement(){sqlite3_finalize(stmt_);}
+    void text(int col,const std::string& value){require(sqlite3_bind_text(stmt_,col,value.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"sqlite text bind");}
+    void integer(int col,std::int64_t n){require(sqlite3_bind_int64(stmt_,col,n)==SQLITE_OK,"sqlite integer bind");}
+    int step(){return sqlite3_step(stmt_);}
+    std::string value(int col)const {const unsigned char* t=sqlite3_column_text(stmt_,col);return t?reinterpret_cast<const char*>(t):"";}
+    std::int64_t number(int col)const{return sqlite3_column_int64(stmt_,col);}
+};
+class Store {
+    sqlite3* db_=nullptr;
+    static bool token(std::string_view s){
+        if(s.empty()||s.size()>64)return false;
+        for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'))return false;
+        return true;
+    }
+    void exec(const char* sql){char* err=nullptr;int rc=sqlite3_exec(db_,sql,nullptr,nullptr,&err);
+        if(rc!=SQLITE_OK){std::string why=err?err:"sqlite exec";sqlite3_free(err);throw std::runtime_error(why);}}
+    struct Tx {
+        Store& s;bool commit_=false;
+        explicit Tx(Store& target):s(target){s.exec("BEGIN IMMEDIATE");}
+        void commit(){s.exec("COMMIT");commit_=true;}
+        ~Tx(){if(!commit_)try{s.exec("ROLLBACK");}catch(...){}}
+    };
+    void audit(std::string_view kind,const std::string& bot,const std::string& detail){
+        Statement q(db_,"INSERT INTO audit(at_ms,action,bot_id,detail) VALUES(?,?,?,?)");
+        q.integer(1,current_ms());q.text(2,std::string(kind));q.text(3,bot);q.text(4,detail);
+        require(q.step()==SQLITE_DONE,"audit failed");
+    }
+    static bool policy_value(const std::string& key,const std::string& value){
+        const std::map<std::string,std::pair<int,int>> numeric{
+            {"max_sessions",{1,100000}},{"decision_per_minute",{1,50000}},
+            {"memory_events",{0,1000000}},{"llm_tokens_per_day",{0,10000000}},
+            {"max_auth_inflight",{1,10000}},{"reconnect_budget",{0,1000}},
+            {"retry_backoff_ms",{100,600000}},{"max_queued_bytes",{4096,16777216}},
+            {"heartbeat_grace_ms",{1000,120000}},{"max_online",{0,100000}},
+            {"play_seconds",{0,86400}}};
+        if(auto it=numeric.find(key);it!=numeric.end()){
+            try{size_t n=0;long long x=std::stoll(value,&n);return n==value.size()&&x>=it->second.first&&x<=it->second.second;}
+            catch(...){return false;}
+        }
+        if(key=="pvp"||key=="trading"||key=="boss_contest")return value=="disabled"||value=="limited"||value=="full";
+        if(key=="profile")return token(value);
+        if(key=="hard_deny")return value.size()<8192; // only enforced from world scope
+        if(key=="chat_mode")return value=="rules"||value=="hybrid";
+        if(key=="schedule")return value.size()<=256;
+        return false;
+    }
+public:
+    explicit Store(const std::string& path){
+        require(sqlite3_open_v2(path.c_str(),&db_,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,nullptr)==SQLITE_OK,"Cannot open BotStore");
+        sqlite3_busy_timeout(db_,75);
+        exec("PRAGMA journal_mode=WAL");
+        exec("PRAGMA foreign_keys=ON");
+        exec("CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY,world TEXT NOT NULL,group_name TEXT NOT NULL,account TEXT NOT NULL UNIQUE,role_id INTEGER NOT NULL DEFAULT 0,profile TEXT NOT NULL DEFAULT 'eco',desired TEXT NOT NULL DEFAULT 'offline',status TEXT NOT NULL DEFAULT 'offline',updated_at INTEGER NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS leases (bot_id TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE,worker TEXT NOT NULL,epoch INTEGER NOT NULL,expires INTEGER NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS settings (scope TEXT NOT NULL,subject TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(scope,subject,key))");
+        exec("CREATE TABLE IF NOT EXISTS config_history (revision INTEGER PRIMARY KEY AUTOINCREMENT,at_ms INTEGER NOT NULL,scope TEXT NOT NULL,subject TEXT NOT NULL,key TEXT NOT NULL,old_value TEXT,new_value TEXT,actor TEXT NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT,at_ms INTEGER NOT NULL,action TEXT NOT NULL,bot_id TEXT NOT NULL,detail TEXT NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS intents (bot_id TEXT NOT NULL REFERENCES bots(id),intent_id TEXT NOT NULL,operation TEXT NOT NULL,before_state TEXT NOT NULL,status TEXT NOT NULL,server_result TEXT NOT NULL DEFAULT '',at_ms INTEGER NOT NULL,PRIMARY KEY(bot_id,intent_id))");
+        exec("CREATE INDEX IF NOT EXISTS idx_bot_world_status ON bots(world,desired)");
+        exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_role_unique ON bots(role_id) WHERE role_id>0");
+    }
+    ~Store(){sqlite3_close(db_);}
+    Store(const Store&)=delete;Store& operator=(const Store&)=delete;
+    void register_bot(const Bot& b){
+        require(token(b.id)&&token(b.world)&&token(b.group)&&token(b.profile)&&token(b.account),"Invalid bot identity");
+        Tx tx(*this);
+        Statement s(db_,"INSERT INTO bots(id,world,group_name,account,profile,desired,status,updated_at) VALUES(?,?,?,?,?,'offline','offline',?)");
+        s.text(1,b.id);s.text(2,b.world);s.text(3,b.group);s.text(4,b.account);s.text(5,b.profile);s.integer(6,current_ms());
+        require(s.step()==SQLITE_DONE,"Cannot register bot: duplicate identity/account?");audit("register",b.id,b.account);tx.commit();
+    }
+    std::optional<Bot> bot(const std::string& id){
+        Statement s(db_,"SELECT id,world,group_name,account,role_id,profile,desired,status FROM bots WHERE id=?");s.text(1,id);
+        if(s.step()!=SQLITE_ROW)return {};
+        return Bot{s.value(0),s.value(1),s.value(2),s.value(3),s.value(5),s.value(6),s.value(7),s.number(4)};
+    }
+    std::vector<Bot> bots(const std::string& world=""){
+        Statement s(db_,"SELECT id,world,group_name,account,role_id,profile,desired,status FROM bots WHERE (?='' OR world=?) ORDER BY id");s.text(1,world);s.text(2,world);
+        std::vector<Bot> output;
+        while(s.step()==SQLITE_ROW)output.push_back(Bot{s.value(0),s.value(1),s.value(2),s.value(3),s.value(5),s.value(6),s.value(7),s.number(4)});
+        return output;
+    }
+    void desired(const std::string& id,const std::string& value){
+        require(value=="online"||value=="paused"||value=="draining"||value=="offline","Invalid bot desired state");
+        Tx tx(*this);
+        Statement s(db_,"UPDATE bots SET desired=?,updated_at=? WHERE id=?");s.text(1,value);s.integer(2,current_ms());s.text(3,id);
+        require(s.step()==SQLITE_DONE&&sqlite3_changes(db_)==1,"Bot does not exist");audit("desired",id,value);tx.commit();
+    }
+    bool update_role(const std::string& id,std::int64_t role){
+        if(role<=0)return false;
+        Tx tx(*this);
+        Statement s(db_,"UPDATE bots SET role_id=?,updated_at=? WHERE id=? AND (role_id=0 OR role_id=?)");
+        s.integer(1,role);s.integer(2,current_ms());s.text(3,id);s.integer(4,role);
+        require(s.step()==SQLITE_DONE,"Could not save role");bool ok=sqlite3_changes(db_)==1;
+        if(ok)audit("role",id,std::to_string(role));tx.commit();return ok;
+    }
+    void mark_status(const std::string& id,const std::string& status){
+        Statement s(db_,"UPDATE bots SET status=?,updated_at=? WHERE id=?");s.text(1,status);s.integer(2,current_ms());s.text(3,id);
+        require(s.step()==SQLITE_DONE,"Status write failed");
+    }
+    Lease acquire(const std::string& id,const std::string& worker,std::int64_t ttl_ms,std::int64_t max_world_online=100000){
+        require(token(worker)&&ttl_ms>=500&&ttl_ms<=120000,"Invalid lease request");
+        Tx tx(*this);
+        Statement exists(db_,"SELECT id FROM bots WHERE id=?");exists.text(1,id);
+        if(exists.step()!=SQLITE_ROW)return {};
+        if(max_world_online>=0){
+            Statement limited(db_,"SELECT COUNT(*) FROM leases l JOIN bots b ON l.bot_id=b.id WHERE b.world=(SELECT world FROM bots WHERE id=?) AND l.expires>? AND l.bot_id<>?");
+            limited.text(1,id);limited.integer(2,current_ms());limited.text(3,id);
+            require(limited.step()==SQLITE_ROW,"world limit count failed");
+            if(limited.number(0)>=max_world_online)return {};
+        }
+        Lease lease{worker,1,current_ms()+ttl_ms,true};
+        Statement cur(db_,"SELECT worker,epoch,expires FROM leases WHERE bot_id=?");cur.text(1,id);
+        if(cur.step()==SQLITE_ROW){
+            auto prior=cur.value(0);auto epoch=cur.number(1);auto expires=cur.number(2);
+            if(prior!=worker && expires>current_ms())return {};
+            lease.epoch=prior==worker?epoch:epoch+1;
+        }
+        Statement replace(db_,"INSERT INTO leases(bot_id,worker,epoch,expires) VALUES(?,?,?,?) ON CONFLICT(bot_id) DO UPDATE SET worker=excluded.worker,epoch=excluded.epoch,expires=excluded.expires");
+        replace.text(1,id);replace.text(2,worker);replace.integer(3,lease.epoch);replace.integer(4,lease.expires);
+        require(replace.step()==SQLITE_DONE,"Lease acquire failed");
+        audit("acquire",id,worker+":"+std::to_string(lease.epoch));tx.commit();return lease;
+    }
+    bool renew(const std::string& id,const Lease& lease,std::int64_t ttl_ms){
+        Statement s(db_,"UPDATE leases SET expires=? WHERE bot_id=? AND worker=? AND epoch=? AND expires>=?");
+        auto now=current_ms();s.integer(1,now+ttl_ms);s.text(2,id);s.text(3,lease.worker);s.integer(4,lease.epoch);s.integer(5,now);
+        require(s.step()==SQLITE_DONE,"Lease renew failed");return sqlite3_changes(db_)==1;
+    }
+    bool holds(const std::string& id,const Lease& lease){
+        Statement s(db_,"SELECT 1 FROM leases WHERE bot_id=? AND worker=? AND epoch=? AND expires>?");
+        s.text(1,id);s.text(2,lease.worker);s.integer(3,lease.epoch);s.integer(4,current_ms());return s.step()==SQLITE_ROW;
+    }
+    void release(const std::string& id,const Lease& lease){
+        // Retain the epoch across releases; a new owner must get a strictly
+        // higher generation even after a clean stop (fencing tokens never reset).
+        Statement s(db_,"UPDATE leases SET expires=0 WHERE bot_id=? AND worker=? AND epoch=?");
+        s.text(1,id);s.text(2,lease.worker);s.integer(3,lease.epoch);require(s.step()==SQLITE_DONE,"Lease release failed");
+    }
+    void config_set(const std::string& scope,const std::string& subject,const std::string& key,
+                    const std::string& value,const std::string& actor="operator",bool dry_run=false){
+        require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile") && token(subject)&&token(actor),"Invalid config scope/subject/actor");
+        require(policy_value(key,value),"Invalid configuration key/value: "+key);
+        if(key=="hard_deny")require(scope=="world","hard_deny only editable at world scope");
+        if(dry_run)return;
+        Tx tx(*this);
+        std::string previous;
+        Statement before(db_,"SELECT value FROM settings WHERE scope=? AND subject=? AND key=?");
+        before.text(1,scope);before.text(2,subject);before.text(3,key);
+        if(before.step()==SQLITE_ROW)previous=before.value(0);
+        Statement log(db_,"INSERT INTO config_history(at_ms,scope,subject,key,old_value,new_value,actor) VALUES(?,?,?,?,?,?,?)");
+        log.integer(1,current_ms());log.text(2,scope);log.text(3,subject);log.text(4,key);log.text(5,previous);log.text(6,value);log.text(7,actor);
+        require(log.step()==SQLITE_DONE,"Config audit failed");auto rev=sqlite3_last_insert_rowid(db_);
+        Statement update(db_,"INSERT INTO settings(scope,subject,key,value,revision) VALUES(?,?,?,?,?) ON CONFLICT(scope,subject,key) DO UPDATE SET value=excluded.value,revision=excluded.revision");
+        update.text(1,scope);update.text(2,subject);update.text(3,key);update.text(4,value);update.integer(5,rev);
+        require(update.step()==SQLITE_DONE,"Config update failed");tx.commit();
+    }
+    void config_rollback(std::int64_t revision){
+        Statement s(db_,"SELECT scope,subject,key,old_value FROM config_history WHERE revision=?");s.integer(1,revision);
+        require(s.step()==SQLITE_ROW,"Config revision does not exist");
+        auto scope=s.value(0),subject=s.value(1),key=s.value(2),previous=s.value(3);
+        if(previous.empty()){
+            Tx tx(*this);
+            Statement del(db_,"DELETE FROM settings WHERE scope=? AND subject=? AND key=?");del.text(1,scope);del.text(2,subject);del.text(3,key);
+            require(del.step()==SQLITE_DONE,"Rollback failed");audit("config_rollback",subject,std::to_string(revision));tx.commit();
+        }else config_set(scope,subject,key,previous,"rollback");
+    }
+    std::map<std::string,Value> effective(const Bot& b){
+        std::map<std::string,Value> out;
+        // A world/group/bot may change which profile template applies, not
+        // merely report a different profile name while using old values.
+        std::string active_profile=b.profile;
+        std::string active_origin="identity:"+b.id;
+        for(const auto& [scope,subject]:std::vector<std::pair<std::string,std::string>>{
+                {"world",b.world},{"group",b.group},{"bot",b.id}}){
+            Statement s(db_,"SELECT value FROM settings WHERE scope=? AND subject=? AND key='profile'");
+            s.text(1,scope);s.text(2,subject);
+            if(s.step()==SQLITE_ROW){active_profile=s.value(0);active_origin=scope+":"+subject;}
+        }
+        auto apply=[&](const std::string& scope,const std::string& subject){
+            Statement s(db_,"SELECT key,value FROM settings WHERE scope=? AND subject=? ORDER BY key");s.text(1,scope);s.text(2,subject);
+            while(s.step()==SQLITE_ROW){auto key=s.value(0);if(key=="hard_deny"&&scope!="world")continue;
+                std::string value=s.value(1);
+                if((key=="max_sessions"||key=="max_online")&&scope!="world"){
+                    Statement cap(db_,"SELECT value FROM settings WHERE scope='world' AND subject=? AND key=?");
+                    cap.text(1,b.world);cap.text(2,key);
+                    if(cap.step()==SQLITE_ROW){
+                        // SQLite column is TEXT; parse the ceiling explicitly.
+                        const std::string ceiling=cap.value(0);
+                        if(std::stoll(value)>std::stoll(ceiling)){
+                            out[key]={ceiling,"world:"+b.world+"/ceiling"};continue;
+                        }
+                    }
+                }
+                out[key]={value,scope+":"+subject};}
+        };
+        apply("world",b.world);apply("profile",active_profile);apply("group",b.group);apply("bot",b.id);
+        out["profile"]={active_profile,active_origin};
+        // World hard-deny is the strongest layer; a bot/group cannot turn back
+        // on a prohibited action even if that override passes schema validation.
+        if(auto it=out.find("hard_deny");it!=out.end()){
+            std::string token;
+            for(const char c:it->second.value+','){
+                if(c==',' || c==';'){
+                    if(token=="pvp"||token=="trading"||token=="boss_contest")
+                        out[token]={"disabled","world:"+b.world+"/hard_deny"};
+                    token.clear();
+                }else if(c!=' ')token.push_back(c);
+            }
+        }
+        return out;
+    }
+    // Side-effect requests are inserted before sending a gameplay command.
+    // Duplicate intents are never auto-sent. After reconnect the action must be
+    // reconciled with authoritative GameServer state (there is no general
+    // idempotency key in the legacy protocol).
+    bool start_intent(const std::string& bot,const std::string& intent_id,
+                      const std::string& operation,const std::string& before_state){
+        require(token(bot)&&token(intent_id)&&token(operation)&&before_state.size()<8192,"Invalid gameplay intent");
+        Statement s(db_,"INSERT OR IGNORE INTO intents(bot_id,intent_id,operation,before_state,status,at_ms) VALUES(?,?,?,?,'pending',?)");
+        s.text(1,bot);s.text(2,intent_id);s.text(3,operation);s.text(4,before_state);s.integer(5,current_ms());
+        require(s.step()==SQLITE_DONE,"Intent insert failed");return sqlite3_changes(db_)==1;
+    }
+    void intent_status(const std::string& bot,const std::string& intent_id,
+                       const std::string& status,const std::string& server_result=""){
+        require(status=="indeterminate"||status=="confirmed"||status=="rejected","Invalid intent transition");
+        Statement s(db_,"UPDATE intents SET status=?,server_result=? WHERE bot_id=? AND intent_id=? AND status IN ('pending','indeterminate')");
+        s.text(1,status);s.text(2,server_result);s.text(3,bot);s.text(4,intent_id);
+        require(s.step()==SQLITE_DONE&&sqlite3_changes(db_)==1,"Intent not pending or already resolved");
+    }
+    std::vector<std::pair<std::string,std::string>> unresolved_intents(const std::string& bot){
+        Statement s(db_,"SELECT intent_id,status FROM intents WHERE bot_id=? AND status IN ('pending','indeterminate')");s.text(1,bot);
+        std::vector<std::pair<std::string,std::string>> out;
+        while(s.step()==SQLITE_ROW)out.emplace_back(s.value(0),s.value(1));return out;
+    }
+    std::int64_t audit_count(){Statement s(db_,"SELECT COUNT(*) FROM audit");require(s.step()==SQLITE_ROW,"Audit read failed");return s.number(0);}
+};
+} // namespace ktmbot::persistence
