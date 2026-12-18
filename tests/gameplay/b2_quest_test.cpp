@@ -91,6 +91,22 @@ int main(){try{
         if(kind!=12)test(ready(t,a),"server_reported_progress_ready");
         else test(!ready(t,a),"join_event_needs_explicit_semantics");
     }
+    // Combat/drop/collect mutate server state: ambiguous ACK must NEVER mean blind retry.
+    for (const auto& entry : std::vector<std::pair<int,Step>>{{1,Step::fight},
+                                      {2,Step::fight_and_loot},{7,Step::gather}}) {
+        auto input=std::string(xml);
+        const auto start=input.find("TargetType=\"0\"");
+        input.replace(start,14,"TargetType=\""+std::to_string(entry.first)+"\"");
+        auto alt=Catalog::load(input,"effects-sha",err);
+        test(alt.has_value(),"target_variant_catalog_loaded");
+        Harness sample;sample.snap.active={{100,0,70}};
+        auto capabilities=ready_deps();Engine alternate(*alt,capabilities);
+        const auto action=sample.go(alternate,"effects-sha");
+        test(action.step==entry.second&&action.request.has_value()&&
+             action.request->has_side_effect,"side_effecting_target_not_retry_safe");
+        test(c::on_lost_ack(action.request->has_side_effect)==c::RequestPhase::indeterminate,
+             "side_effect_lost_ack_reconciliation_gate");
+    }
     Journal journal;c::ProtocolRequest req{who(),"quest.dialog_choice","unique-42",1000,true};
     test(journal.begin(req,Journal::Kind::turn_in,103,0,true)&&!journal.begin(req,Journal::Kind::turn_in,103),"one_pending_side_effect_only");
     c::ProtocolOutcome ack{req,c::RequestPhase::confirmed,false,false};
