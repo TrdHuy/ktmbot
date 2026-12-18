@@ -3,6 +3,7 @@
 #include <ktmcore/session/batch.hpp>
 #include <ktmcore/session/pulse.hpp>
 #include <ktmcore/serialization/framing.hpp>
+#include "world_projection.hpp"
 
 #include <cstdint>
 #include <map>
@@ -15,8 +16,8 @@ class SessionMonitor {
 public:
     SessionMonitor(ktmcore::session::Receiver& receiver, std::int64_t role,
                    std::int64_t map, std::int64_t x, std::int64_t y,
-                   std::int64_t start_frame_ms)
-        : receiver_(receiver), report_{role,map,x,y,{},true,false} {
+                   std::int64_t start_frame_ms, WorldProjection* projection=nullptr)
+        : receiver_(receiver), report_{role,map,x,y,{},true,false}, projection_(projection) {
         if (role<=0 || receiver_.pulse.heart.token()<0)
             throw std::invalid_argument("a verified role and session token are required");
         receiver_.context.active=true;
@@ -40,6 +41,7 @@ public:
             throw std::runtime_error("GameServer rejected a command while online");
         ++frames_observed_;
         ++commands_[frame.command];
+        if (projection_ != nullptr) projection_->observe(frame,wall_ms);
         if (frame.command==23) {
             receiver_.pulse.timing.received(23,frame_ms);
             receiver_.pulse.heart.sync(report_.role,frame.body,wall_ms);
@@ -58,6 +60,7 @@ public:
 private:
     ktmcore::session::Receiver& receiver_;
     ktmcore::session::Report report_;
+    WorldProjection* projection_;
     std::uint64_t frames_observed_=0, heartbeats_sent_=0, heartbeats_received_=0;
     std::map<int,std::uint64_t> commands_;
 };
