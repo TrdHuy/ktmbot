@@ -291,7 +291,7 @@ public:
         switch(action.kind) {
         case ActionKind::party_create: verified=team.id>0 && team.leader==me && team.has(me); break;
         case ActionKind::party_accept: verified=team.id==action.team && team.has(me); break;
-        case ActionKind::party_request: verified=team.id>0 && team.has(me); break;
+        case ActionKind::party_request: verified=team.id>0 && team.has(me) && team.has(action.target); break;
         case ActionKind::party_approve: verified=team.id==action.team && team.has(action.target); break;
         case ActionKind::party_leave: verified=team.id<=0 && !team.has(me); break;
         case ActionKind::party_invite: verified=team.id==action.team && team.has(action.target); break;
@@ -308,8 +308,8 @@ public:
     [[nodiscard]] FollowDecision follow(const contracts::WorkerBudget& gate,
                                         const contracts::ObservedStateView<State>& observed,
                                         const PartyView& team, std::int64_t my_map,
-                                        std::int64_t x, std::int64_t y) const {
-        if (!ready(gate,observed) || !policy_.follow_leader) return {{},"state_or_policy_denied"};
+                                        std::int64_t x, std::int64_t y, bool leader_position_fresh) const {
+        if (!leader_position_fresh || !ready(gate,observed) || !policy_.follow_leader) return {{},"state_or_policy_denied"};
         if (team.id<=0 || team.leader<=0 || team.leader==gate.session.role_id || !team.has(gate.session.role_id)) return {{},"no_other_leader"};
         for (const auto& m:team.members) if (m.role==team.leader) {
             if (m.map!=my_map) return {{},"cross_map_requires_B1_portal"};
