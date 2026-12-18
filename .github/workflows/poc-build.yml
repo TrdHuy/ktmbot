@@ -24,7 +24,7 @@ jobs:
       - name: Install C++ dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ pkg-config libcurl4-openssl-dev libssl-dev zlib1g-dev
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ pkg-config libcurl4-openssl-dev libssl-dev zlib1g-dev libsqlite3-dev python3
       - name: Build C++ headless bot with current core
         shell: bash
         run: |
@@ -37,8 +37,10 @@ jobs:
           cmake --build build --parallel 2
           test -x build/ktmbot-login-poc
           test -x build/ktmbot-pool-poc
+          test -x build/ktmbot-manager
+          test -x build/ktmbot-worker
           ctest --test-dir build --output-on-failure
-          sha256sum build/ktmbot-login-poc build/ktmbot-pool-poc | tee -a manifest.txt
+          sha256sum build/ktmbot-login-poc build/ktmbot-pool-poc build/ktmbot-manager build/ktmbot-worker | tee -a manifest.txt
       - name: Upload executable and build manifest
         uses: actions/upload-artifact@v4
         with:
@@ -46,5 +48,7 @@ jobs:
           path: |
             build/ktmbot-login-poc
             build/ktmbot-pool-poc
+            build/ktmbot-manager
+            build/ktmbot-worker
             manifest.txt
           retention-days: 14

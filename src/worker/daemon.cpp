@@ -1,0 +1,182 @@
+#include "async_bot.hpp"
+#include "../persistence/store.hpp"
+#include <ktmcore/version.hpp>
+#include <curl/curl.h>
+#include <openssl/evp.h>
+#include <signal.h>
+#include <poll.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <memory>
+#include <map>
+#include <set>
+#include <algorithm>
+#include <iostream>
+#include <random>
+#include <chrono>
+#include <thread>
+#include <sstream>
+#include <iomanip>
+#include <cstdlib>
+#include <cstring>
+#include <cstdint>
+
+namespace db=ktmbot::persistence;
+namespace worker=ktmbot::worker;
+namespace sdk=ktmbot::protocol;
+namespace {
+volatile sig_atomic_t alive=1;
+void signal_handler(int){alive=0;}
+int param(const char* key,int fallback,int min,int max){
+    if(!getenv(key))return fallback;
+    int v=std::stoi(getenv(key));db::require(v>=min&&v<=max,std::string(key)+" out of range");return v;
+}
+struct Managed {
+    std::unique_ptr<worker::AsyncBot> client;
+    db::Lease lease;
+    std::uint64_t started=0,last_status=0;
+};
+int from_policy(const std::map<std::string,db::Value>& p,const std::string& key,int fallback){
+    auto it=p.find(key);if(it==p.end())return fallback;try{return std::stoi(it->second.value);}catch(...){return fallback;}
+}
+}
+int main(int argc,char** argv){
+    try {
+        if(argc<2||argc>3)throw std::runtime_error("usage: ktmbot-worker <botstore.sqlite> [world]");
+        const auto world=argc==3?argv[2]:"qa";
+        const char* pass=getenv("KTM_BOT_PASSWORD");db::require(pass&&std::strlen(pass)>4,"KTM_BOT_PASSWORD required from secret env");
+        const std::string host=getenv("KTM_BOT_HOST")?getenv("KTM_BOT_HOST"):"127.0.0.1";
+        const int sdk_port=param("KTM_BOT_SDK_PORT",23870,1,65535);
+        const int gs_port=param("KTM_BOT_GS_PORT",23011,1,65535);
+        const int capacity=param("KTM_BOT_MAX_SESSIONS",32,1,4096);
+        const int auth_limit=param("KTM_BOT_MAX_AUTH",8,1,256);
+        const int lease_ttl=param("KTM_BOT_LEASE_TTL_MS",5000,1000,120000);
+        const int duration=param("KTM_BOT_RUN_SECONDS",0,0,86400);
+        const int min_heartbeat=param("KTM_BOT_MIN_HEARTBEATS",0,0,20);
+        const int force_drop=param("KTM_BOT_TEST_DISCONNECT_AFTER_SECONDS",0,0,120);
+        const int world_limit=param("KTM_BOT_WORLD_MAX_ONLINE",100000,1,100000);
+        signal(SIGINT,signal_handler);signal(SIGTERM,signal_handler);
+        curl_global_init(CURL_GLOBAL_DEFAULT);
+        db::Store store(argv[1]);
+        sdk::AsyncSdk auth(auth_limit);
+        auto since=db::current_ms();
+        std::mt19937_64 engine(std::random_device{}());
+        std::string worker_id="wk"+std::to_string(getpid())+std::to_string(engine()&0xffff);
+        std::map<std::string,Managed> active;
+        std::map<std::string,std::pair<std::uint64_t,std::uint64_t>> totals;
+        std::uint64_t last_admin=0,last_lease=0,last_report=0,peak_online=0,acked=0;
+        std::cout<<"worker-ready=PASS worker="<<worker_id<<" core-api="<<ktmcore::api_version()
+                 <<" max_sessions="<<capacity<<" max_auth="<<auth_limit<<" io_threads=1\n"<<std::flush;
+        while(alive && (duration==0 || db::current_ms()-since<duration*1000LL)){
+            auto now=static_cast<std::uint64_t>(db::current_ms());
+            if(now-last_admin>=400){
+                last_admin=now;
+                auto bots=store.bots(world);
+                std::set<std::string> valid;
+                for(const auto& b:bots)if(b.desired=="online")valid.insert(b.id);
+                for(auto it=active.begin();it!=active.end();){
+                    if(valid.contains(it->first)){++it;continue;}
+                    totals[it->first]={it->second.client->heartbeats_sent(),it->second.client->heartbeats_ack()};
+                    it->second.client->close();store.release(it->first,it->second.lease);store.mark_status(it->first,"offline");
+                    std::cout<<"bot-stopped="<<it->first<<"\n";
+                    it=active.erase(it);
+                }
+                for(const auto& b:bots){
+                    if(b.desired!="online"||active.contains(b.id)||int(active.size())>=capacity)continue;
+                    auto pol=store.effective(b);
+                    auto max_world=std::min(world_limit,from_policy(pol,"max_online",world_limit));
+                    if(max_world<=0)continue;
+                    auto lease=store.acquire(b.id,worker_id,lease_ttl,max_world);
+                    if(!lease.granted)continue;
+                    worker::Settings cfg;
+                    cfg.bot_id=b.id;cfg.user=b.account;cfg.password=pass;
+                    cfg.host=host;cfg.sdk=sdk_port;cfg.gs=gs_port;cfg.expected_role=b.role;
+                    cfg.force_drop_seconds=force_drop;
+                    cfg.reconnect_budget=from_policy(pol,"reconnect_budget",3);
+                    cfg.retry_backoff_ms=from_policy(pol,"retry_backoff_ms",5500);
+                    cfg.max_queued_bytes=std::size_t(from_policy(pol,"max_queued_bytes",1048576));
+                    auto role_callback=[&store,bid=b.id,lease](std::int64_t role){
+                        return store.holds(bid,lease)&&store.update_role(bid,role);
+                    };
+                    try{
+                        Managed managed{std::make_unique<worker::AsyncBot>(std::move(cfg),std::move(role_callback)),lease,now,0};
+                        active.emplace(b.id,std::move(managed));
+                        store.mark_status(b.id,"starting");
+                    }catch(...){store.release(b.id,lease);throw;}
+                }
+            }
+            if(now-last_lease>=800){
+                last_lease=now;
+                for(auto it=active.begin();it!=active.end();){
+                    bool still_owns=store.renew(it->first,it->second.lease,lease_ttl);
+                    if(!still_owns){
+                        std::cerr<<"worker-fenced="<<it->first<<"\n";
+                        it->second.client->close();it=active.erase(it);continue;
+                    }
+                    ++it;
+                }
+            }
+            auth.poll();
+            for(auto& completion:auth.completed()){
+                auto it=active.find(completion.bot);
+                if(it==active.end())continue;
+                if(!store.holds(it->first,it->second.lease)) {it->second.client->close();continue;}
+                try {it->second.client->on_auth(completion);}
+                catch(const std::exception& e){it->second.client->suspend(e.what());}
+            }
+            // Admit bounded asynchronous SDK jobs; no shared event loop waiting on one SDK request.
+            for(auto& [id,item]:active){
+                if(!item.client->pending_auth())item.client->request_auth(auth);
+            }
+            for(auto& [id,item]:active){
+                try{item.client->tick();}
+                catch(const std::exception& e){item.client->suspend(e.what());}
+            }
+            std::vector<pollfd> fds;std::vector<worker::AsyncBot*> sockets;
+            for(auto& [id,item]:active){
+                if(item.client->fd()>=0){fds.push_back({item.client->fd(),item.client->events(),0});sockets.push_back(item.client.get());}
+            }
+            auto online=std::count_if(active.begin(),active.end(),[](const auto& x){return x.second.client->online();});
+            peak_online=std::max(peak_online,static_cast<std::uint64_t>(online));
+            if(!fds.empty()){
+                int rc=::poll(fds.data(),fds.size(),30);
+                if(rc<0&&errno!=EINTR)throw std::runtime_error("socket poll failed");
+                for(size_t i=0;i<fds.size();++i){
+                    if(fds[i].revents && store.holds(sockets[i]->id(),active.at(sockets[i]->id()).lease))
+                        sockets[i]->on_network(fds[i].revents);
+                }
+            }else std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            if(now-last_report>=2000){
+                last_report=now;
+                for(auto& [id,item]:active){
+                    if(!store.holds(id,item.lease))continue;
+                    if(item.client->quarantined())store.mark_status(id,"quarantined");
+                    else if(item.client->online())store.mark_status(id,"online");
+                    else if(item.client->recovering())store.mark_status(id,"recovering");
+                }
+                std::cout<<"worker-heartbeat=OK active="<<active.size()<<" online="<<online
+                         <<" pending-auth="<<auth.pending()<<"\n"<<std::flush;
+            }
+        }
+        std::uint64_t frames=0,sent=0,ack=0,reconnects=0;
+        for(auto& [id,item]:active){
+            frames+=item.client->frames();sent+=item.client->heartbeats_sent();ack+=item.client->heartbeats_ack();
+            reconnects+=item.client->recoveries();
+            totals[id]={item.client->heartbeats_sent(),item.client->heartbeats_ack()};
+            std::cout<<"worker-bot="<<id<<" role="<<item.client->role()<<" frames="<<item.client->frames()
+                     <<" heartbeat="<<item.client->heartbeats_sent()<<"/"<<item.client->heartbeats_ack()
+                     <<" retries="<<item.client->recoveries()<<"\n";
+            item.client->close();store.release(id,item.lease);store.mark_status(id,"offline");
+        }
+        if(min_heartbeat>0 && peak_online>0){
+            for(const auto& [id,stats]:totals)
+                db::require(stats.second>=static_cast<std::uint64_t>(min_heartbeat),"Missing required heartbeat for bot "+id);
+        }
+        std::cout<<"worker-summary=PASS peak-online="<<peak_online<<" total-frames="<<frames
+                 <<" heartbeats="<<sent<<"/"<<ack<<" recoveries="<<reconnects<<" max_auth="<<auth_limit<<"\n"<<std::flush;
+        curl_global_cleanup();return 0;
+    }catch(const std::exception& e){
+        std::cerr<<"worker-summary=FAIL reason="<<e.what()<<"\n";
+        curl_global_cleanup();return 1;
+    }
+}

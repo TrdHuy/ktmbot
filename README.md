@@ -1,6 +1,14 @@
-# ktmbot — login PoC (C++20 / ktmcore)
+# ktmbot — C++20 Headless Bot Server (ktmcore)
 
-This repository starts with a **headless QA-only login proof of concept**, not a production Bot Manager. The bot uses the latest `ktmcore` C++ library to authenticate through KIEMTHESDK, exchange a GameServer token, create or load a real level-1 character, time-sync and enter the game. No renderer and no Unity/Godot process are required.
+The repository contains a **working QA Bot Manager and asynchronous pooled worker**, plus the earlier login/pool PoCs. Bots use real KPlayer accounts from level 1, through the latest `ktmcore` C++ library. The runtime does not require Unity/Godot or a renderer. The A foundation is **single-host QA verified**; this does not imply full gameplay automation, cross-host HA or production readiness.
+
+## Bot Manager / async worker (A2/A3)
+
+Phần nền tảng quản trị bền vững và pooled sessions có hai binary mới:
+`ktmbot-manager` (SQLite + authenticated loopback admin API) và `ktmbot-worker` (async SDK/curl-multi, TCP poll, multiple KPlayers per process, lease/fencing/reconnect). Xem [runbook tiếng Việt](docs/operation-A.md) để build, chạy QA, điều khiển bot và kiểm thử. File [architecture.md](docs/architecture.md) đã được Owner khóa; mọi thay đổi phải xin phép trước.
+
+Các workload này hiện **chưa tự làm quest/farm/hoạt động**. Không coi session/heartbeat hoặc test map6 là full gameplay.
+
 
 ## Build
 
@@ -128,8 +136,11 @@ not a production dynamic world/group/bot configuration policy.
   **not guessed** into gameplay state. Reconnect rebuilds state from server
   instead of reusing stale projections.
 
-**Not done:** production Manager API and durable leases/fencing, world/group/bot
-policy schema, live gameplay action engine, broad entity/quest state, graceful
-worker migrations, multi-host placement, stress/soak test and fault injection
-beyond the QA-controlled single-socket drop. Check ticket #25 before marking
-A1/A2/A3 complete; this work proves only their documented sub-slices.
+**Since this historical PoC:** `ktmbot-manager` and `ktmbot-worker` now provide
+an authenticated single-host BotStore, hierarchical config, durable lease/epochs,
+multiple headless sessions in one nonblocking event loop, SDK `curl_multi`
+authentication, map/quest/inventory/team event projection and crash recovery.
+Consult [`docs/operation-A.md`](docs/operation-A.md) and the newest evidence on
+[KiemTheMobile #25](https://github.com/TrdHuy/KiemTheMobile/issues/25).
+**Still not gameplay:** no autonomous quests, farming, combat/build planning or
+full 195-map QA; multi-host HA is not claimed by these tests.
