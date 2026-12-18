@@ -1,5 +1,6 @@
 #pragma once
 #include <sqlite3.h>
+#include "../contracts/protocol.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -91,6 +92,9 @@ public:
         exec("CREATE TABLE IF NOT EXISTS config_history (revision INTEGER PRIMARY KEY AUTOINCREMENT,at_ms INTEGER NOT NULL,scope TEXT NOT NULL,subject TEXT NOT NULL,key TEXT NOT NULL,old_value TEXT,new_value TEXT,actor TEXT NOT NULL)");
         exec("CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT,at_ms INTEGER NOT NULL,action TEXT NOT NULL,bot_id TEXT NOT NULL,detail TEXT NOT NULL)");
         exec("CREATE TABLE IF NOT EXISTS intents (bot_id TEXT NOT NULL REFERENCES bots(id),intent_id TEXT NOT NULL,operation TEXT NOT NULL,before_state TEXT NOT NULL,status TEXT NOT NULL,server_result TEXT NOT NULL DEFAULT '',at_ms INTEGER NOT NULL,PRIMARY KEY(bot_id,intent_id))");
+        // Authority metadata for gameplay intents is additive: old A-stage journal rows
+        // remain unresolved and block dispatch until explicitly reconciled.
+        exec("CREATE TABLE IF NOT EXISTS gameplay_intent_authority (bot_id TEXT NOT NULL,intent_id TEXT NOT NULL,world TEXT NOT NULL,role_id INTEGER NOT NULL,lease_epoch INTEGER NOT NULL,connection_generation INTEGER NOT NULL,PRIMARY KEY(bot_id,intent_id),FOREIGN KEY(bot_id,intent_id) REFERENCES intents(bot_id,intent_id))");
         exec("CREATE INDEX IF NOT EXISTS idx_bot_world_status ON bots(world,desired)");
         exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_role_unique ON bots(role_id) WHERE role_id>0");
     }
@@ -257,7 +261,7 @@ public:
     void intent_status(const std::string& bot,const std::string& intent_id,
                        const std::string& status,const std::string& server_result=""){
         require(status=="indeterminate"||status=="confirmed"||status=="rejected","Invalid intent transition");
-        Statement s(db_,"UPDATE intents SET status=?,server_result=? WHERE bot_id=? AND intent_id=? AND status IN ('pending','indeterminate')");
+        Statement s(db_,"UPDATE intents SET status=?,server_result=? WHERE bot_id=? AND intent_id=? AND status IN ('pending','indeterminate') AND NOT EXISTS (SELECT 1 FROM gameplay_intent_authority a WHERE a.bot_id=intents.bot_id AND a.intent_id=intents.intent_id)");
         s.text(1,status);s.text(2,server_result);s.text(3,bot);s.text(4,intent_id);
         require(s.step()==SQLITE_DONE&&sqlite3_changes(db_)==1,"Intent not pending or already resolved");
     }
@@ -265,6 +269,89 @@ public:
         Statement s(db_,"SELECT intent_id,status FROM intents WHERE bot_id=? AND status IN ('pending','indeterminate')");s.text(1,bot);
         std::vector<std::pair<std::string,std::string>> out;
         while(s.step()==SQLITE_ROW)out.emplace_back(s.value(0),s.value(1));return out;
+    }
+    // Check the lease, persisted role/world and desired state inside the same
+    // SQLite write transaction as journal insertion. The worker must check
+    // ownership again before socket flush; this is not cross-host fencing.
+    bool start_gameplay_intent(const contracts::ProtocolRequest& request,
+                               const Lease& lease,const std::string& before_state){
+        const auto& identity=request.session;
+        auto operation_valid=[](std::string_view value){
+            if(value.empty()||value.size()>128)return false;
+            for(char c:value)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||
+                (c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'))return false;
+            return true;
+        };
+        if(!request.valid()||!request.has_side_effect||!lease.granted||lease.epoch<=0||
+           identity.lease_epoch!=static_cast<std::uint64_t>(lease.epoch)||
+           !token(identity.bot_id)||!token(identity.world_id)||!token(request.intent_id)||
+           !operation_valid(request.capability_id)||before_state.empty()||before_state.size()>=8192||
+           identity.connection_generation>static_cast<std::uint64_t>(INT64_MAX))return false;
+        Tx tx(*this);
+        Statement owned(db_,"SELECT 1 FROM bots b JOIN leases l ON b.id=l.bot_id WHERE b.id=? AND b.world=? AND b.role_id=? AND b.desired='online' AND l.worker=? AND l.epoch=? AND l.expires>?");
+        owned.text(1,identity.bot_id);owned.text(2,identity.world_id);owned.integer(3,identity.role_id);
+        owned.text(4,lease.worker);owned.integer(5,lease.epoch);owned.integer(6,current_ms());
+        if(owned.step()!=SQLITE_ROW)return false;
+        Statement unresolved(db_,"SELECT 1 FROM intents WHERE bot_id=? AND status IN ('pending','indeterminate') LIMIT 1");
+        unresolved.text(1,identity.bot_id);
+        if(unresolved.step()==SQLITE_ROW)return false;
+        Statement journal(db_,"INSERT OR IGNORE INTO intents(bot_id,intent_id,operation,before_state,status,at_ms) VALUES(?,?,?,?,'pending',?)");
+        journal.text(1,identity.bot_id);journal.text(2,request.intent_id);journal.text(3,request.capability_id);
+        journal.text(4,before_state);journal.integer(5,current_ms());
+        require(journal.step()==SQLITE_DONE,"Gameplay intent insert failed");
+        if(sqlite3_changes(db_)!=1)return false;
+        Statement authority(db_,"INSERT INTO gameplay_intent_authority VALUES(?,?,?,?,?,?)");
+        authority.text(1,identity.bot_id);authority.text(2,request.intent_id);authority.text(3,identity.world_id);
+        authority.integer(4,identity.role_id);authority.integer(5,lease.epoch);
+        authority.integer(6,static_cast<std::int64_t>(identity.connection_generation));
+        require(authority.step()==SQLITE_DONE,"Gameplay authority insert failed");
+        tx.commit();return true;
+    }
+    // Normal completion cannot use an ACK from an old socket or lease.
+    // Cross-generation reconciliation is deliberately separate: only an
+    // explicit fresh server-state verdict can close the original journal.
+    bool finish_gameplay_intent(const contracts::ProtocolOutcome& outcome,
+                                const contracts::SessionIdentity& current,const Lease& lease,
+                                const std::string& receipt,bool reconciled=false){
+        const auto& request=outcome.request;
+        if(!request.valid()||!request.has_side_effect||!current.valid()||!lease.granted||
+           lease.epoch<=0||current.lease_epoch!=static_cast<std::uint64_t>(lease.epoch)||
+           current.bot_id!=request.session.bot_id||current.world_id!=request.session.world_id||
+           current.role_id!=request.session.role_id||receipt.size()>=8192||
+           request.session.connection_generation>static_cast<std::uint64_t>(INT64_MAX)||
+           current.connection_generation>static_cast<std::uint64_t>(INT64_MAX))return false;
+        const bool same=contracts::same_authority(request.session,current);
+        const bool newer=current.lease_epoch>request.session.lease_epoch||
+            (current.lease_epoch==request.session.lease_epoch&&
+             current.connection_generation>request.session.connection_generation);
+        if(!same&&(!reconciled||!newer))return false;
+        std::string phase;
+        if(outcome.phase==contracts::RequestPhase::indeterminate){
+            if(!same||reconciled)return false;
+            phase="indeterminate";
+        }else{
+            if(!outcome.server_observed||!outcome.postcondition_verified||receipt.empty())return false;
+            if(outcome.phase==contracts::RequestPhase::confirmed)phase="confirmed";
+            else if(outcome.phase==contracts::RequestPhase::rejected)phase="rejected";
+            else return false;
+        }
+        Tx tx(*this);
+        Statement owned(db_,"SELECT 1 FROM bots b JOIN leases l ON b.id=l.bot_id WHERE b.id=? AND b.world=? AND b.role_id=? AND l.worker=? AND l.epoch=? AND l.expires>?");
+        owned.text(1,current.bot_id);owned.text(2,current.world_id);owned.integer(3,current.role_id);
+        owned.text(4,lease.worker);owned.integer(5,lease.epoch);owned.integer(6,current_ms());
+        if(owned.step()!=SQLITE_ROW)return false;
+        Statement original(db_,"SELECT 1 FROM gameplay_intent_authority a JOIN intents i ON a.bot_id=i.bot_id AND a.intent_id=i.intent_id WHERE a.bot_id=? AND a.intent_id=? AND a.world=? AND a.role_id=? AND a.lease_epoch=? AND a.connection_generation=? AND i.operation=? AND i.status IN ('pending','indeterminate')");
+        original.text(1,request.session.bot_id);original.text(2,request.intent_id);
+        original.text(3,request.session.world_id);original.integer(4,request.session.role_id);
+        original.integer(5,static_cast<std::int64_t>(request.session.lease_epoch));
+        original.integer(6,static_cast<std::int64_t>(request.session.connection_generation));
+        original.text(7,request.capability_id);
+        if(original.step()!=SQLITE_ROW)return false;
+        Statement update(db_,"UPDATE intents SET status=?,server_result=? WHERE bot_id=? AND intent_id=? AND status IN ('pending','indeterminate')");
+        update.text(1,phase);update.text(2,receipt);update.text(3,current.bot_id);update.text(4,request.intent_id);
+        require(update.step()==SQLITE_DONE,"Gameplay intent resolution failed");
+        if(sqlite3_changes(db_)!=1)return false;
+        tx.commit();return true;
     }
     std::int64_t audit_count(){Statement s(db_,"SELECT COUNT(*) FROM audit");require(s.step()==SQLITE_ROW,"Audit read failed");return s.number(0);}
 };

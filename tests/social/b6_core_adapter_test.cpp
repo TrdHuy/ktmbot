@@ -24,7 +24,7 @@ int main() {
         check(observed.members.size()==2 && observed.members[0].x==100,"core snapshot conversion");
 
         ktmbot::contracts::SessionIdentity session{"qa-bot","qa-world",102,1,1};
-        Action leave;
+        ktmbot::social::Action leave;
         leave.kind=ActionKind::party_leave;
         leave.request={session,"social.b6","leave-1",10000,true};
         leave.team=88;
@@ -37,7 +37,7 @@ int main() {
         World invited;
         auto maybe_change=invited.team.text(TeamText::invite,"88:101:Leader",102);
         (void)maybe_change;
-        Action join;
+        ktmbot::social::Action join;
         join.kind=ActionKind::party_accept;
         join.request={session,"social.b6","join-1",10000,true};
         join.team=88;

@@ -51,7 +51,8 @@ namespace ktmbot::social {
             if (const auto* n=std::get_if<std::int64_t>(&val.data)) return *n;
         return {};
     };
-    auto name=text(1),body=text(3),channel=number(4);
+    auto name=text(1),body=text(3);
+    auto channel=number(4);
     if (!name || !body || !channel) return {};
     const auto c=static_cast<Channel>(*channel);
     if (!detail::supported_channel(c)) return {};
