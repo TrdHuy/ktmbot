@@ -66,11 +66,12 @@ try{
     require(b.commit(united,102,"do-quest-together"),"commit team activity");
     require(!b.party(bob,bob_state,united,perms,ActionKind::party_leave,0,88,10003,"leave-early"),
             "cannot abandon team promise");
-    auto follow=b.follow(bob,bob_state,united,6,0,0);
+    auto follow=b.follow(bob,bob_state,united,6,0,0,true);
     require(follow.target && follow.target->leader==101 && follow.target->x==100 &&
             follow.reason=="delegate_to_B1","B6 suggests leader position; B1 owns movement");
+    require(!b.follow(bob,bob_state,united,6,0,0,false).target,"deny stale leader position");
     united.members[0].map=7;
-    require(!b.follow(bob,bob_state,united,6,0,0).target,"cross-map requires B1 portal");
+    require(!b.follow(bob,bob_state,united,6,0,0,true).target,"cross-map requires B1 portal");
     united.members[0].map=6;
     require(b.release_commitment(88),"release only same active team");
     auto leaving=b.party(bob,bob_state,united,perms,ActionKind::party_leave,0,88,10004,"leave-later");
