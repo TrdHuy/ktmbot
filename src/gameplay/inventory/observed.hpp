@@ -75,10 +75,14 @@ struct Assets {
 struct BuildScore { std::int64_t score = 0; std::int64_t slot = -1; bool eligible = false; };
 // B3 supplies the actual character-build evaluator; B4 must not invent class/element rules.
 using BuildEvaluator = std::function<std::optional<BuildScore>(const Item&)>;
+// B3 must provide the score of an EMPTY slot before a level-1 character equips
+// their first piece. Guessing an empty slot score would hardcode build policy.
+using EmptySlotEvaluator = std::function<std::optional<std::int64_t>(std::int64_t slot)>;
 struct EquipmentChoice { std::int64_t db_id, slot, improvement; };
 [[nodiscard]] inline std::optional<EquipmentChoice> choose_upgrade(
     const Assets& observed, const SessionIdentity& owner, const BuildEvaluator& evaluate,
-    bool verified_b3_build, const std::string& build_source_sha) {
+    bool verified_b3_build, const std::string& build_source_sha,
+    const EmptySlotEvaluator& empty_slot = {}) {
     if (!observed.complete_for(owner) || !evaluate || !verified_b3_build || build_source_sha.empty())
         return std::nullopt;
     std::map<std::int64_t,std::int64_t> current;
@@ -86,7 +90,7 @@ struct EquipmentChoice { std::int64_t db_id, slot, improvement; };
         if (item.site != 0 || item.slot < 0 || !item.equipment) continue;
         auto v = evaluate(item);
         if (!v || !v->eligible || v->slot != item.slot) return std::nullopt;
-        current[item.slot] = v->score;
+        if (!current.emplace(item.slot,v->score).second) return std::nullopt;
     }
     std::optional<EquipmentChoice> best;
     for (const auto& [db,item] : observed.items) {
@@ -94,10 +98,12 @@ struct EquipmentChoice { std::int64_t db_id, slot, improvement; };
         auto v = evaluate(item);
         if (!v || !v->eligible || v->slot < 0) continue;
         auto it = current.find(v->slot);
-        if (it == current.end()) continue; // Do not infer empty-slot rules without B3.
-        if (v->score <= it->second ||
-            (it->second < 0 && v->score > std::numeric_limits<std::int64_t>::max()+it->second)) continue;
-        const auto delta = v->score - it->second;
+        const std::optional<std::int64_t> baseline = it != current.end() ?
+            std::optional<std::int64_t>{it->second} :
+            (empty_slot ? empty_slot(v->slot) : std::nullopt);
+        if (!baseline || v->score <= *baseline ||
+            (*baseline < 0 && v->score > std::numeric_limits<std::int64_t>::max()+*baseline)) continue;
+        const auto delta = v->score - *baseline;
         if (!best || delta > best->improvement) best = EquipmentChoice{db,v->slot,delta};
     }
     return best;
