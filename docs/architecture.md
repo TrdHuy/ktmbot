@@ -1,3 +1,5 @@
+> **CRITICAL — KIẾN TRÚC ĐÃ ĐƯỢC OWNER PHÊ DUYỆT. NGHIÊM CẤM TỰ Ý SỬA FILE NÀY HOẶC THAY ĐỔI CÁC QUYẾT ĐỊNH KIẾN TRÚC BÊN TRONG. MỌI THAY ĐỔI PHẢI XIN PHÉP VÀ ĐƯỢC OWNER CHẤP THUẬN RÕ RÀNG TRƯỚC KHI THỰC HIỆN.**
+
 # KTMBot — Architecture Decision Record (ADR-001)
 
 **Ngày:** 18/12/2026 · **Trạng thái:** Accepted for implementation (EPIC [KiemTheMobile#25](https://github.com/TrdHuy/KiemTheMobile/issues/25)) · **Phạm vi:** C++20 bot runtime, không phải GameServer.
