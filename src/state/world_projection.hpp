@@ -25,7 +25,7 @@ public:
     };
 
     explicit WorldProjection(ktmcore::serialization::Object initial)
-        :owned_world_(std::make_unique<ktmcore::session::World>()),world_(owned_world_->get()) {
+        :owned_world_(std::make_unique<ktmcore::session::World>()),world_(owned_world_.get()) {
         ktmcore::session::install_world_layouts(schema_);
         schema_.insert_or_assign("sprite_life_change_data",ktmcore::serialization::Layout{
             {"int","int","int","int","int","int","int"},{}});
