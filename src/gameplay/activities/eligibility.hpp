@@ -42,6 +42,7 @@ struct Requirements {
     bool check_quest_prerequisites = false;
     bool check_instance_capacity = false;
     bool check_party_colocated = false;
+    bool check_remaining_budget = false;
 };
 
 struct Rule {
@@ -70,6 +71,7 @@ struct Observation {
     std::optional<int> prestige;
     std::optional<int> repute;
     std::optional<int> party_size;
+    std::optional<bool> has_party;
     std::optional<std::vector<PartyMember>> party_members;
     std::optional<bool> is_party_leader;
     std::optional<bool> belongs_to_guild;
@@ -78,6 +80,8 @@ struct Observation {
     std::optional<bool> instance_capacity_available;
     std::optional<bool> all_party_same_map;
     std::optional<int> entries_in_period;
+    // Server-defined budget units (e.g. Emperor Tomb DurationPerDay); not necessarily seconds.
+    std::optional<std::int64_t> remaining_event_budget;
     std::optional<bool> registration_open;
     std::unordered_map<int, int> items_in_bag;
 };
@@ -125,14 +129,19 @@ template<class WorldState>
         else if (*facts.repute < *r.minimum_repute) return {Eligibility::denied, "repute_too_low"};
     }
     if (r.require_party || r.require_solo) {
-        if (r.require_party && !r.minimum_party_size) missing("party_rule_unavailable");
-        else if (!facts.party_size) missing("party_not_observed");
-        else if (r.require_solo && *facts.party_size > 1)
+        if (!facts.has_party) missing("team_membership_not_observed");
+        else if (r.require_party && !*facts.has_party)
+            return {Eligibility::denied, "party_required"};
+        else if (r.require_solo && *facts.has_party)
             return {Eligibility::denied, "party_forbidden"};
-        else if (r.require_party && *facts.party_size < *r.minimum_party_size)
-            return {Eligibility::denied, "party_too_small"};
-        else if (r.maximum_party_size && *facts.party_size > *r.maximum_party_size)
-            return {Eligibility::denied, "party_too_large"};
+        if (r.require_party) {
+            if (!r.minimum_party_size || *r.minimum_party_size <= 0) missing("party_rule_unavailable");
+            else if (!facts.party_size) missing("party_not_observed");
+            else if (*facts.party_size < *r.minimum_party_size)
+                return {Eligibility::denied, "party_too_small"};
+            else if (r.maximum_party_size && *facts.party_size > *r.maximum_party_size)
+                return {Eligibility::denied, "party_too_large"};
+        }
     }
     if (r.check_all_party_levels || r.check_all_party_quotas) {
         if (!facts.party_size || !facts.party_members ||
@@ -171,6 +180,11 @@ template<class WorldState>
         else if (!facts.entries_in_period) missing("quota_not_observed");
         else if (*facts.entries_in_period >= *r.maximum_entries)
             return {Eligibility::denied, "quota_exhausted"};
+    }
+    if (r.check_remaining_budget) {
+        if (!facts.remaining_event_budget) missing("time_budget_not_observed");
+        else if (*facts.remaining_event_budget <= 0)
+            return {Eligibility::denied, "time_budget_exhausted"};
     }
     if (r.check_registration_window) {
         if (!facts.registration_open) missing("server_window_not_observed");

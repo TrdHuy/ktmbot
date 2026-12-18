@@ -1,4 +1,5 @@
 #include "../../src/gameplay/activities/eligibility.hpp"
+#include "../../src/gameplay/activities/profiles.hpp"
 #include "../../src/gameplay/pvp/eligibility.hpp"
 #include <cstdlib>
 #include <iostream>
@@ -39,6 +40,7 @@ int main() {
     obs.observed_at_monotonic_ms = 10000;
     obs.level = 51;
     obs.party_size = 3;
+    obs.has_party = true;
     obs.is_party_leader = true;
     obs.entries_in_period = 1;
     obs.registration_open = true;
@@ -85,6 +87,11 @@ int main() {
     obs.party_size = 2;
     assert_status(a::Eligibility::denied);
     obs.party_size = 3;
+    obs.has_party = false;
+    assert_status(a::Eligibility::denied);
+    obs.has_party.reset();
+    assert_status(a::Eligibility::unknown);
+    obs.has_party = true;
     obs.is_party_leader = false;
     assert_status(a::Eligibility::denied);
     obs.is_party_leader = true;
@@ -133,6 +140,74 @@ int main() {
     EXPECT(p::evaluate(pvp_rule,pvp_obs,a::evaluate(rule,obs,state,id)).status == a::Eligibility::denied);
     pvp_obs.pk_permitted = true;
     EXPECT(p::evaluate(pvp_rule,pvp_obs,a::evaluate(rule,obs,state,id)).status == a::Eligibility::eligible);
+
+    // Source-derived profiles are deterministic wiring, never proof of deployed XML.
+    a::SourceValues fake_xml;
+    fake_xml.game_server_sha = "source-fixture";
+    fake_xml.config_sha = "deployed-xml-fixture";
+    fake_xml.config_verified = true; // fixture ONLY, not a claim of real config.
+    fake_xml.minimum_level = 50;
+    fake_xml.minimum_party_size = 3;
+    fake_xml.maximum_entries = 2;
+    fake_xml.entry_ticket_id = 123;
+    fake_xml.entry_ticket_count = 1;
+    fake_xml.exact_team_size = 4;
+    const auto xoyo = a::profile(a::Kind::xoyo, fake_xml);
+    EXPECT(xoyo.requirements.require_leader && xoyo.requirements.check_all_party_quotas);
+    EXPECT(xoyo.requirements.check_registration_window && xoyo.requirements.quota_period == a::Period::daily);
+    EXPECT(xoyo.capability.support == c::Support::partial && !xoyo.capability.plannable());
+    const auto mi_jing = a::profile(a::Kind::mi_jing, fake_xml);
+    EXPECT(mi_jing.requirements.check_ticket && mi_jing.requirements.require_party);
+    EXPECT(!mi_jing.requirements.check_registration_window && mi_jing.requirements.minimum_party_size == 1);
+    const auto you_long = a::profile(a::Kind::you_long, fake_xml);
+    EXPECT(you_long.requirements.check_ticket && !you_long.requirements.require_party);
+    EXPECT(you_long.requirements.quota_period == a::Period::daily);
+    const auto military = a::profile(a::Kind::military_camp, fake_xml);
+    EXPECT(military.requirements.quota_period == a::Period::weekly);
+    EXPECT(military.requirements.require_leader && military.requirements.check_all_party_levels);
+    const auto tomb = a::profile(a::Kind::emperor_tomb, fake_xml);
+    EXPECT(tomb.requirements.check_registration_window && tomb.requirements.check_remaining_budget);
+    const auto faction = a::profile(a::Kind::faction_arena, fake_xml);
+    EXPECT(faction.requirements.require_solo && faction.requirements.check_faction);
+    const auto duel = a::profile(a::Kind::team_battle, fake_xml);
+    EXPECT(duel.requirements.minimum_party_size == 4 && duel.requirements.maximum_party_size == 4);
+    EXPECT(!duel.requirements.check_quota && duel.requirements.check_registration_window);
+
+    // Source profiles cannot activate a capability just by having valid fixture values.
+    auto tomb_obs = obs;
+    tomb_obs.activity_id = tomb.activity_id;
+    tomb_obs.config_sha = tomb.config_sha;
+    tomb_obs.remaining_event_budget.reset();
+    EXPECT(a::evaluate(tomb,tomb_obs,state,id).status == a::Eligibility::unknown);
+    tomb_obs.remaining_event_budget = 0;
+    EXPECT(a::evaluate(tomb,tomb_obs,state,id).status == a::Eligibility::denied);
+    tomb_obs.remaining_event_budget = 3600000;
+    EXPECT(a::evaluate(tomb,tomb_obs,state,id).status == a::Eligibility::eligible);
+    EXPECT(a::prepare(tomb,tomb_obs,state,budget).phase == c::CapabilityPhase::blocked);
+
+    auto duel_obs = obs;
+    duel_obs.activity_id = duel.activity_id;
+    duel_obs.config_sha = duel.config_sha;
+    duel_obs.party_size = 3;
+    EXPECT(a::evaluate(duel,duel_obs,state,id).status == a::Eligibility::denied);
+    duel_obs.party_size = 4;
+    EXPECT(a::evaluate(duel,duel_obs,state,id).status == a::Eligibility::eligible);
+
+    auto faction_obs = obs;
+    faction_obs.activity_id = faction.activity_id;
+    faction_obs.config_sha = faction.config_sha;
+    faction_obs.faction_id = 3;
+    EXPECT(a::evaluate(faction,faction_obs,state,id).status == a::Eligibility::denied); // team must leave
+    faction_obs.has_party = false;
+    EXPECT(a::evaluate(faction,faction_obs,state,id).status == a::Eligibility::eligible);
+
+    auto unknown_xml = fake_xml;
+    unknown_xml.minimum_level.reset();
+    auto unknown_profile = a::profile(a::Kind::you_long, unknown_xml);
+    auto missing_cfg_obs = obs;
+    missing_cfg_obs.activity_id = unknown_profile.activity_id;
+    missing_cfg_obs.config_sha = unknown_profile.config_sha;
+    EXPECT(a::evaluate(unknown_profile, missing_cfg_obs, state,id).status == a::Eligibility::unknown);
 
     c::ProtocolOutcome outcome;
     outcome.request = {id, "activity.xoyo", "intent-1", 12000, true};
