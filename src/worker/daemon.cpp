@@ -54,6 +54,10 @@ int main(int argc,char** argv){
         const int duration=param("KTM_BOT_RUN_SECONDS",0,0,86400);
         const int min_heartbeat=param("KTM_BOT_MIN_HEARTBEATS",0,0,20);
         const int force_drop=param("KTM_BOT_TEST_DISCONNECT_AFTER_SECONDS",0,0,120);
+        const bool observe_gameplay=param("KTM_BOT_OBSERVE_GAMEPLAY",0,0,1)!=0;
+        const auto gameplay_catalog=observe_gameplay? sdk::gameplay_reference_catalog():
+            std::shared_ptr<const ktmcore::serialization::Schema>{};
+        if(observe_gameplay)std::cout<<"gameplay-observation=READ_ONLY reference="<<sdk::gameplay_catalog_reference_sha<<"\n";
         const int world_limit=param("KTM_BOT_WORLD_MAX_ONLINE",100000,1,100000);
         signal(SIGINT,signal_handler);signal(SIGTERM,signal_handler);
         curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -92,6 +96,8 @@ int main(int argc,char** argv){
                     cfg.bot_id=b.id;cfg.user=b.account;cfg.password=pass;
                     cfg.host=host;cfg.sdk=sdk_port;cfg.gs=gs_port;cfg.expected_role=b.role;
                     cfg.force_drop_seconds=force_drop;
+                    cfg.world_id=b.world;cfg.lease_epoch=static_cast<std::uint64_t>(lease.epoch);
+                    cfg.gameplay_catalog=gameplay_catalog;
                     cfg.reconnect_budget=from_policy(pol,"reconnect_budget",3);
                     cfg.retry_backoff_ms=from_policy(pol,"retry_backoff_ms",5500);
                     cfg.max_queued_bytes=std::size_t(from_policy(pol,"max_queued_bytes",1048576));

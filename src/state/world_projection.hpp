@@ -1,6 +1,9 @@
 #pragma once
 
-#include <ktmcore/session/world.hpp>
+#include <ktmcore/session/batch.hpp>
+#include "../contracts/state.hpp"
+#include <functional>
+#include <span>
 #include <ktmcore/serialization/message.hpp>
 #include <ktmcore/serialization/framing.hpp>
 #include <cstdint>
@@ -21,7 +24,8 @@ public:
         bool map_resync_required=false;
     };
 
-    explicit WorldProjection(ktmcore::serialization::Object initial) {
+    explicit WorldProjection(ktmcore::serialization::Object initial)
+        :owned_world_(std::make_unique<ktmcore::session::World>()),world_(owned_world_->get()) {
         ktmcore::session::install_world_layouts(schema_);
         schema_.insert_or_assign("sprite_life_change_data",ktmcore::serialization::Layout{
             {"int","int","int","int","int","int","int"},{}});
@@ -33,14 +37,52 @@ public:
             {"int","int","int","int","int","int","int","uint"},{}});
         schema_.try_emplace("npctask_state",ktmcore::serialization::Layout{{"int","int"},{}});
         schema_.try_emplace("goods_data",ktmcore::serialization::Layout{{"int","int"},{}});
-        world_.bind(std::move(initial));
-        if(world_.character.role.number(1)<=0 || world_.character.role.number(5)<=0)
-            throw std::invalid_argument("invalid server role state");
-        role_=world_.character.role.number(1);
+        bind(std::move(initial));
     }
 
-    void observe(const ktmcore::serialization::Frame& frame,std::int64_t now_ms) {
+    using Observer=std::function<void(const ktmcore::serialization::Frame&,
+                                      const ktmcore::session::WorldEvent&,std::uint64_t)>;
+    // Gameplay mode borrows the session's existing core Receiver, rather than
+    // cloning a World for each feature. Catalog is immutable and worker-shared.
+    WorldProjection(ktmcore::serialization::Object initial,ktmcore::session::Receiver& receiver,
+                    std::shared_ptr<const ktmcore::serialization::Schema> catalog,
+                    std::uint64_t observed_at)
+        :world_(&receiver.world),receiver_(&receiver),full_schema_(std::move(catalog)),
+         observed_at_(observed_at) {
+        if(!full_schema_||!observed_at_)throw std::invalid_argument("missing gameplay catalog or observation clock");
+        bind(std::move(initial));
+    }
+    void set_observer(Observer observer){observer_=std::move(observer);}
+    [[nodiscard]] ktmbot::contracts::CoreStateView view(const ktmbot::contracts::SessionIdentity& identity)const{
+        const bool valid=full_schema_ && identity.valid() && identity.role_id==role_;
+        return {identity,valid?world_:nullptr,valid?observed_at_:0,!valid||map_resync_required_};
+    }
+    void observe(const ktmcore::serialization::Frame& frame,std::int64_t wall_ms,
+                 std::uint64_t monotonic_ms=0) {
         if (frame.command==23 || frame.command==32767) return;
+        if(receiver_){
+            // ktmcore owns command-specific decompression and typed dispatch.
+            // The callback is borrowed/synchronous, never a retained event queue.
+            const auto before_level=world_->character.role.number(5),before_hp=world_->character.role.number(16);
+            bool delivered=false;
+            const auto result=receiver_->batch(std::span<const ktmcore::serialization::Frame>(&frame,1),
+                -1,role_,{static_cast<std::int64_t>(monotonic_ms),wall_ms,wall_ms},*full_schema_,
+                [&](const auto& decoded,const auto* event){
+                    delivered=true;
+                    ++processed_;
+                    if(!event){++unknown_;return;}
+                    if(monotonic_ms>observed_at_)observed_at_=monotonic_ms;
+                    count(decoded,*event,before_level,before_hp);
+                    if(observer_)observer_(decoded,*event,monotonic_ms);
+                });
+            if(result.inflate_errors||result.blocked_switch||result.stopped){
+                map_resync_required_=true;
+                if(result.inflate_errors)throw std::runtime_error("gameplay frame decompression failed");
+            }
+            if(!delivered)++processed_; // control frame consumed by ktmcore, not gameplay evidence
+            return;
+        }
+        // Preserve A-stage minimal schema behavior for the legacy smoke tools.
         const bool quest=frame.command==125 || frame.command==139 || frame.command==153 ||
                          frame.command==154 || frame.command==156 || frame.command==50005 ||
                          frame.command==50030 || frame.command==50033;
@@ -52,34 +94,51 @@ public:
         const bool supported=quest||items||team||map||frame.command==141||frame.command==166||
                              frame.command==183||frame.command==45000||frame.command==45011;
         if(!supported){++unknown_;++processed_;return;}
-        auto before_level=world_.character.role.number(5);
-        const auto before_hp=world_.character.role.number(16);
-        auto ev=world_.receive(frame,schema_,true,now_ms);
+        const auto before_level=world_->character.role.number(5),before_hp=world_->character.role.number(16);
+        auto event=world_->receive(frame,schema_,true,wall_ms);
         ++processed_;
-        if(!ev.handled) ++unknown_;
-        if(quest && (ev.task.has_value() || ev.dialog_row.has_value() ||
-           frame.command==153 || frame.command==154 || frame.command==50033))++quest_events_;
-        if(items && ev.handled)++inventory_events_;
-        if(team && ev.handled)++team_events_;
-        if(map && ev.handled)++map_events_;
-        if(ev.map_reply && ev.map_reply->transfer)map_resync_required_=true;
-        if (world_.character.role.number(5)!=before_level) ++level_events_;
-        if (world_.character.role.number(16)!=before_hp) ++vital_events_;
-        if (world_.character.role.number(1)!=role_)
-            throw std::runtime_error("server event changed owned role identity");
+        if(!event.handled)++unknown_;
+        count(frame,event,before_level,before_hp);
     }
     [[nodiscard]] Snapshot snapshot() const {
-        auto& r=world_.character.role;
+        auto& r=world_->character.role;
         return {r.number(1),r.number(5),r.number(12),r.number(13),r.number(14),
                 r.number(16),r.number(18),r.number(9),processed_,unknown_,level_events_,vital_events_,
-                quest_events_,inventory_events_,team_events_,map_events_,world_.team.id(),
-                world_.goods.storage.rows(0).size(),map_resync_required_};
+                quest_events_,inventory_events_,team_events_,map_events_,world_->team.id(),
+                world_->goods.storage.rows(0).size(),map_resync_required_};
     }
 private:
-    ktmcore::session::World world_;
+    std::unique_ptr<ktmcore::session::World> owned_world_;
+    ktmcore::session::World* world_=nullptr;
+    ktmcore::session::Receiver* receiver_=nullptr;
+    std::shared_ptr<const ktmcore::serialization::Schema> full_schema_;
+    Observer observer_;
+    std::uint64_t observed_at_=0;
     ktmcore::serialization::Schema schema_;
     std::int64_t role_=0;
     std::uint64_t processed_=0,unknown_=0,level_events_=0,vital_events_=0;
     std::uint64_t quest_events_=0,inventory_events_=0,team_events_=0,map_events_=0;
     bool map_resync_required_=false;
+    void bind(ktmcore::serialization::Object initial){
+        world_->bind(std::move(initial));
+        if(world_->character.role.number(1)<=0||world_->character.role.number(5)<=0)
+            throw std::invalid_argument("invalid server role state");
+        role_=world_->character.role.number(1);
+    }
+    void count(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,
+               std::int64_t before_level,std::int64_t before_hp){
+        const auto cmd=frame.command;
+        const bool quest=cmd==125||cmd==139||cmd==153||cmd==154||cmd==156||cmd==50005||cmd==50030||cmd==50033;
+        const bool items=cmd==130||cmd==131||cmd==174||cmd==206||cmd==237||cmd==244||cmd==428||cmd==163||cmd==762||cmd==764;
+        const bool team=cmd>=50016&&cmd<=50027;
+        const bool map=cmd==123||cmd==161||cmd==162;
+        if(quest&&(ev.task.has_value()||ev.dialog_row.has_value()||cmd==153||cmd==154||cmd==50033))++quest_events_;
+        if(items&&ev.handled)++inventory_events_;
+        if(team&&ev.handled)++team_events_;
+        if(map&&ev.handled)++map_events_;
+        if(ev.map_reply&&ev.map_reply->transfer)map_resync_required_=true;
+        if(world_->character.role.number(5)!=before_level)++level_events_;
+        if(world_->character.role.number(16)!=before_hp)++vital_events_;
+        if(world_->character.role.number(1)!=role_)throw std::runtime_error("server event changed owned role identity");
+    }
 };

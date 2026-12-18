@@ -2,6 +2,7 @@
 #include "../protocol/async_network.hpp"
 #include "../protocol/async_sdk.hpp"
 #include "../protocol/dispatcher.hpp"
+#include "../protocol/gameplay_catalog.hpp"
 #include "../state/world_projection.hpp"
 #include "../protocol/session_monitor.hpp"
 #include "../protocol/wire_helpers.hpp"  // Pure wire adapters; never import blocking login harness
@@ -37,6 +38,9 @@ struct Settings {
     int world_server_id=1;
     std::int64_t expected_role=0;
     std::size_t max_queued_bytes=1048576;
+    std::string world_id;
+    std::uint64_t lease_epoch=0;
+    std::shared_ptr<const ser::Schema> gameplay_catalog;
 };
 struct Metrics {
     std::uint64_t frames=0,hb_sent=0,hb_ack=0,auth_attempts=0,reconnects=0,online_ms=0;
@@ -150,14 +154,18 @@ class AsyncBot {
             break;
         case Phase::role_data:
             if(f.command==104){
-                auto row=fields(inflate(f.body));
+                auto body=inflate(f.body);
+                auto row=cfg_.gameplay_catalog?ser::decode_message(*cfg_.gameplay_catalog,"role_data",body,{1,2,5,12,13,14}):fields(body);
                 if(!row || num(*row,1)!=role_)throw std::runtime_error("GameServer role data mismatch");
                 auto name=str(*row,2);auto level=num(*row,5);auto map=num(*row,12);auto x=num(*row,13);auto y=num(*row,14);
                 if(!name||!level||!map||!x||!y||*name!="P"+cfg_.user.substr(2))throw std::runtime_error("invalid role data");
                 if(*level<1 || (level_==0&&cfg_.expected_role==0&&*level!=1))throw std::runtime_error("new role not level 1");
                 if(cfg_.expected_role>0&&cfg_.expected_role!=role_)throw std::runtime_error("persisted role ID mismatch");
                 if(role_callback_ && !role_callback_(role_))throw std::runtime_error("BotStore rejected role assignment");
-                projection_=std::make_unique<WorldProjection>(*row);
+                if(cfg_.gameplay_catalog){
+                    receiver_->inflate=proto::inflate_bounded;
+                    projection_=std::make_unique<WorldProjection>(std::move(*row),*receiver_,cfg_.gameplay_catalog,monotonic_ms());
+                }else projection_=std::make_unique<WorldProjection>(std::move(*row));
                 level_=*level;
                 queue(105,std::to_string(role_)+":"+std::to_string(dotnet_ticks()));
                 phase(Phase::clock,"time-sync");
@@ -204,6 +212,13 @@ public:
     [[nodiscard]] std::uint64_t heartbeats_ack()const{return previous_hb_ack_+(monitor_?monitor_->heartbeats_received():0);}
     [[nodiscard]] std::uint64_t frames()const{return previous_frames_+(monitor_?monitor_->frames_observed():0);}
     [[nodiscard]] int recoveries()const{return recoveries_;}
+    // Borrow for this event-loop turn only. The caller must still verify
+    // live lease and effective policy. This path never enables gameplay sends.
+    [[nodiscard]] ktmbot::contracts::CoreStateView gameplay_view()const{
+        ktmbot::contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
+        if(!online()||!projection_)return {identity,nullptr,0,true};
+        return projection_->view(identity);
+    }
     [[nodiscard]] WorldProjection::Snapshot snapshot()const{return projection_?projection_->snapshot():WorldProjection::Snapshot{};}
     void close(){accumulate();phase_=Phase::offline;metrics_.state="offline";requested_stop_=true;}
     bool request_auth(proto::AsyncSdk& sdk){

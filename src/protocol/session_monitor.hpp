@@ -41,7 +41,12 @@ public:
             throw std::runtime_error("GameServer rejected a command while online");
         ++frames_observed_;
         ++commands_[frame.command];
-        if (projection_ != nullptr) projection_->observe(frame,wall_ms);
+        if (projection_ != nullptr) {
+            projection_->observe(frame,wall_ms,static_cast<std::uint64_t>(frame_ms));
+            const auto snapshot=projection_->snapshot();
+            report_.map=snapshot.map;report_.x=snapshot.x;report_.y=snapshot.y;
+            report_.transfer=snapshot.map_resync_required;
+        }
         if (frame.command==23) {
             receiver_.pulse.timing.received(23,frame_ms);
             receiver_.pulse.heart.sync(report_.role,frame.body,wall_ms);
