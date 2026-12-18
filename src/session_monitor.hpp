@@ -1,0 +1,63 @@
+#pragma once
+
+#include <ktmcore/session/batch.hpp>
+#include <ktmcore/session/pulse.hpp>
+#include <ktmcore/serialization/framing.hpp>
+
+#include <cstdint>
+#include <map>
+#include <span>
+#include <stdexcept>
+
+// Login PoC A2 vertical slice: an online session's non-blocking heartbeat
+// schedule and observed packet accounting. It is not a gameplay planner.
+class SessionMonitor {
+public:
+    SessionMonitor(ktmcore::session::Receiver& receiver, std::int64_t role,
+                   std::int64_t map, std::int64_t x, std::int64_t y,
+                   std::int64_t start_frame_ms)
+        : receiver_(receiver), report_{role,map,x,y,{},true,false} {
+        if (role<=0 || receiver_.pulse.heart.token()<0)
+            throw std::invalid_argument("a verified role and session token are required");
+        receiver_.context.active=true;
+        receiver_.pulse.timing.enter(start_frame_ms);
+    }
+
+    bool tick(std::int64_t frame_ms, std::int64_t wall_ms,
+              const ktmcore::session::Send& send) {
+        return receiver_.pulse.heartbeat(report_,
+            {frame_ms,wall_ms,wall_ms},
+            [&](int command,std::span<const std::uint8_t> bytes) {
+                if (!send || !send(command,bytes)) return false;
+                if (command==23) ++heartbeats_sent_;
+                return true;
+            });
+    }
+
+    void observe(const ktmcore::serialization::Frame& frame,
+                 std::int64_t frame_ms, std::int64_t wall_ms) {
+        if (frame.command==32767)
+            throw std::runtime_error("GameServer rejected a command while online");
+        ++frames_observed_;
+        ++commands_[frame.command];
+        if (frame.command==23) {
+            receiver_.pulse.timing.received(23,frame_ms);
+            receiver_.pulse.heart.sync(report_.role,frame.body,wall_ms);
+            ++heartbeats_received_;
+        } else if (frame.command==613) {
+            receiver_.pulse.timing.received(613,frame_ms);
+        }
+        // The frame has been delivered to the observable event hook. Future
+        // gameplay A2 work will project it into typed world state here.
+    }
+
+    [[nodiscard]] std::uint64_t frames_observed() const {return frames_observed_;}
+    [[nodiscard]] std::uint64_t heartbeats_sent() const {return heartbeats_sent_;}
+    [[nodiscard]] std::uint64_t heartbeats_received() const {return heartbeats_received_;}
+    [[nodiscard]] const std::map<int,std::uint64_t>& commands() const {return commands_;}
+private:
+    ktmcore::session::Receiver& receiver_;
+    ktmcore::session::Report report_;
+    std::uint64_t frames_observed_=0, heartbeats_sent_=0, heartbeats_received_=0;
+    std::map<int,std::uint64_t> commands_;
+};
