@@ -1,0 +1,47 @@
+name: Bot ktmcore PoC build
+
+on:
+  push:
+    branches: [poc/ktmcore-login-20261218]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout bot PoC
+        uses: actions/checkout@v4
+      - name: Checkout latest ktmcore master
+        uses: actions/checkout@v4
+        with:
+          repository: TrdHuy/ktmcore
+          ref: master
+          path: external/ktmcore
+      - name: Install C++ dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ pkg-config libcurl4-openssl-dev libssl-dev zlib1g-dev
+      - name: Build C++ headless bot with current core
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "ktmcore_commit=$(git -C external/ktmcore rev-parse HEAD)" | tee manifest.txt
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKTMCORE_SOURCE_DIR="$PWD/external/ktmcore" \
+            -DBUILD_TESTING=OFF
+          cmake --build build --parallel 2
+          test -x build/ktmbot-login-poc
+          sha256sum build/ktmbot-login-poc | tee -a manifest.txt
+      - name: Upload executable and build manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: ktmbot-login-poc-linux-x64
+          path: |
+            build/ktmbot-login-poc
+            manifest.txt
+          retention-days: 14
