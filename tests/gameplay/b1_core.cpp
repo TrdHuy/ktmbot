@@ -1,0 +1,92 @@
+#include "../../src/gameplay/movement/planner.hpp"
+#include "../../src/gameplay/movement/portal.hpp"
+#include "../../src/gameplay/combat/planner.hpp"
+#include "../../src/gameplay/loot/planner.hpp"
+#include <ktmcore/serialization/layouts.hpp>
+#include <stdexcept>
+#define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (0)
+#include <memory>
+#include <vector>
+
+using namespace ktmbot;
+using namespace ktmbot::gameplay;
+using namespace ktmcore;
+
+int main() {
+    session::World world;
+    world.bind({{1,{std::int64_t{17}}},{5,{std::int64_t{1}}},
+                {12,{std::int64_t{1}}},{13,{std::int64_t{10}}},{14,{std::int64_t{10}}},
+                {16,{std::int64_t{100}}},{18,{std::int64_t{50}}}});
+    const contracts::SessionIdentity authority{"bot-1","world",17,2,3};
+    const contracts::CoreStateView view{authority,&world,100,false};
+    contracts::WorkerBudget worker{authority,3,0,2048,10,true,true,true};
+    const auto schema = serialization::build_schema({
+        {"sprite_move_data","int int int int int text",{{6,{std::string{}}}}},
+        {"scmap_change","int int int int int int int uint",{}},
+        {"c2_g_use_skill","int int int int int",{}}
+    });
+    CHECK(schema);
+
+    movement::Terrain terrain;
+    terrain.navigation.walkable = [](ktmcore::gameplay::Position p) { return p.x >= 0 && p.y >= 0; };
+    terrain.navigation.journey = [](ktmcore::gameplay::Position from, ktmcore::gameplay::Position to,
+                                    ktmcore::gameplay::Position) {
+        return ktmcore::gameplay::Journey{from,to,std::vector{from,ktmcore::gameplay::Position{from.x,to.y},to}};
+    };
+    terrain.segment_clear = [](ktmcore::gameplay::Position, ktmcore::gameplay::Position) { return true; };
+    auto move = movement::plan_move(view,worker,terrain,{30,20},{8,1,2},*schema,110,2000,"move-1");
+    CHECK(move.command && move.command->packet.command == 107 &&
+           move.command->source_map == 1 && !move.result.succeeded_for(authority));
+    terrain.segment_clear = [](ktmcore::gameplay::Position,ktmcore::gameplay::Position) { return false; };
+    CHECK(!movement::plan_move(view,worker,terrain,{30,20},{8,1,2},*schema,110,2000,
+                                "blocked").command);
+    terrain.segment_clear = [](ktmcore::gameplay::Position,ktmcore::gameplay::Position) { return true; };
+    worker.worker_owns_lease = false;
+    CHECK(!movement::plan_move(view,worker,terrain,{30,20},{8,1,2},*schema,110,2000,
+                                "fenced").command);
+    worker.worker_owns_lease = true;
+    const contracts::CoreStateView stale{authority,&world,100,true};
+    CHECK(!movement::plan_move(stale,worker,terrain,{30,20},{8,1,2},*schema,110,2000,
+                                "resync").command);
+
+    ktmcore::gameplay::Portal gate{2,"gate",{10,10},2,0,{4,5},4};
+    auto p = movement::plan_portal(view,worker,gate,1,*schema,7,110,2000,"gate-1");
+    CHECK(p.command && p.command->packet.command == 123 && !p.approach);
+    movement::PortalEvidence proof;
+    proof.begin(std::move(*p.command));
+    proof.server_reply(authority,7,true,false);
+    CHECK(!proof.result(authority).succeeded_for(authority));
+    proof.server_entered(authority,false,2);
+    CHECK(!proof.result(authority).succeeded_for(authority));
+    proof.server_entered(authority,true,2);
+    CHECK(proof.result(authority).succeeded_for(authority));
+    proof.clear_completed();
+    gate.id = -1;
+    CHECK(!movement::plan_portal(view,worker,gate,1,*schema,8,110,2000,"forced").command);
+    gate.id = 2;
+    gate.position={100,100};
+    CHECK(movement::plan_portal(view,worker,gate,1,*schema,9,110,2000,"approach").approach);
+
+    // The server-derived drop is represented in ktmcore's scene before
+    // the independent B1 loot planner can propose a side-effect.
+    world.population.packs.pending.push_back(std::make_shared<state::Entity>(
+        serialization::Object{{2,{std::int64_t{301}}},{5,{std::int64_t{405}}}}));
+    world.population.packs.advance(5,1000,0);
+    ktmcore::gameplay::Pickup picker;
+    std::vector drops{ktmcore::gameplay::Drop{301,405,{10,10},0}};
+    ktmcore::gameplay::PickupRules rules{true,80,false,0,false,0,true};
+    auto loot = loot::plan_pickup(view,worker,picker,drops,{}, {},rules,true,true,
+                                  1100,2000,"loot-1");
+    CHECK(loot.command && loot.command->action.kind==session::PlayAction::Kind::take);
+    CHECK(loot.command->action.db==301 && loot.command->action.id==405);
+
+    // No ability metadata, no cast. Do not invent a newbie skill or target.
+    ktmcore::gameplay::Spells book;
+    std::vector<ktmcore::gameplay::Learned> learned;
+    ktmcore::gameplay::CombatSkills skills{book,{},learned,true,{100,50,0},1100};
+    std::vector monsters{ktmcore::gameplay::Monster{42,{12,10},100,1,1,0}};
+    ktmcore::gameplay::Population field{monsters,{},{10,10},0,0,false,{}};
+    auto cast = combat::plan_cast(view,worker,field,skills,1,100,true,*schema,1100,
+                                   2000,"cast-1");
+    CHECK(!cast.command && !cast.approach);
+}
