@@ -8,6 +8,9 @@
 #include <ktmcore/session/world_login.hpp>
 #include <ktmcore/session/roles.hpp>
 #include <ktmcore/session/batch.hpp>
+#include "session_monitor.hpp"
+#include <poll.h>
+#include <map>
 
 #include <curl/curl.h>
 #include <openssl/evp.h>
@@ -142,6 +145,10 @@ static sess::Identity authenticate(const std::string& base,const std::string& us
     return std::move(*result.identity);
 }
 
+static std::int64_t wall_ms(){
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
 static std::uint64_t ms(){
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -207,6 +214,49 @@ public:
     ser::Frame request(int command,std::string text){
         send_packet({command,bytes(text)});
         return receive(command);
+    }
+    // Process all unsolicited frames after PLAY; this never drops an
+    // unexpected command merely because a different reply was awaited.
+    void stay_online(SessionMonitor& monitor,int seconds){
+        check(seconds>=0 && seconds<=600,"KTM_BOT_ONLINE_SECONDS outside 0..600");
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(seconds);
+        auto consume=[&]{
+            for(const auto& frame:held) monitor.observe(frame,ms(),wall_ms());
+            held.clear();
+        };
+        consume();
+        auto emit=[&](int command,std::span<const std::uint8_t> data){
+            send_packet({command,ser::Bytes{data.begin(),data.end()}});
+            return true;
+        };
+        while(std::chrono::steady_clock::now()<until){
+            check(monitor.tick(ms(),wall_ms(),emit),"heartbeat send failed");
+            pollfd pfd{fd,POLLIN,0};
+            const int ready=::poll(&pfd,1,200);
+            if(ready<0){ if(errno==EINTR)continue; throw std::runtime_error("poll failed"); }
+            if(ready==0)continue;
+            if(pfd.revents & (POLLHUP|POLLERR|POLLNVAL))
+                throw std::runtime_error("server disconnected while bot online");
+            if(!(pfd.revents & POLLIN))continue;
+            std::uint8_t buf[32768];
+            const ssize_t n=::recv(fd,buf,sizeof(buf),0);
+            check(n>0,"GameServer disconnected during online session");
+            state.received(static_cast<std::size_t>(n));
+            auto frames=reader.feed(std::span(buf,static_cast<std::size_t>(n)));
+            check(!reader.failed(),"protocol error during online session");
+            for(const auto& frame:frames)monitor.observe(frame,ms(),wall_ms());
+        }
+        std::cout<<"online-session=PASS seconds="<<seconds
+                 <<" heartbeats-sent="<<monitor.heartbeats_sent()
+                 <<" heartbeats-received="<<monitor.heartbeats_received()
+                 <<" observed-frames="<<monitor.frames_observed()<<" commands=";
+        bool first=true;
+        for(const auto& [cmd,count]:monitor.commands()){
+            if(!first)std::cout<<",";
+            std::cout<<cmd<<":"<<count;
+            first=false;
+        }
+        std::cout<<"\n";
     }
 };
 static std::string text(const ser::Frame& f){return std::string(f.body.begin(),f.body.end());}
@@ -301,7 +351,14 @@ int main(){
         auto played=text(play.request(106,std::to_string(role_id)));
         check(played==std::to_string(role_id),"play ack rejected: "+played);
         std::cout<<"play=PASS\n";
-        std::this_thread::sleep_for(std::chrono::seconds(2));
+        const int online_seconds=std::stoi(env("KTM_BOT_ONLINE_SECONDS","2"));
+        SessionMonitor online(receiver,role_id,*map,*x,*y,ms());
+        play.stay_online(online,online_seconds);
+        const int required_heartbeats=std::stoi(env("KTM_BOT_MIN_HEARTBEATS","0"));
+        check(required_heartbeats>=0 && required_heartbeats<=10,"KTM_BOT_MIN_HEARTBEATS outside 0..10");
+        check(online.heartbeats_sent()>=static_cast<std::uint64_t>(required_heartbeats) &&
+              online.heartbeats_received()>=static_cast<std::uint64_t>(required_heartbeats),
+              "online heartbeat exchange below required threshold");
         std::cout<<"ktmcore-bot-login=PASS role="<<role_id<<" level="<<*level<<" map="<<*map<<"\n";
         curl_global_cleanup();return 0;
     }catch(const std::exception& e){
