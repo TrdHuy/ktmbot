@@ -46,6 +46,9 @@ try{
     require(created,"Alice creates a party via a normal planned action");
     require(!a.reconcile_party(*created.action,alice_state,empty,true).postcondition_verified,
             "send/ACK must not count as team creation");
+    auto denied_create=perms; denied_create.create=false;
+    require(!a.party(alice,alice_state,empty,denied_create,ActionKind::party_create,0,-1,10000,"map-create-denied"),
+            "create requires separate GameServer AllowCreateTeam permission");
     PartyView first{88,101,{{101,6,100,100}}, {}};
     auto created_result=a.reconcile_party(*created.action,alice_state,first,true);
     require(created_result.committed_for(alice.session),"observed server team creation");
@@ -53,12 +56,24 @@ try{
     require(invited,"only leader invites target");
     auto premature=a.reconcile_party(*invited.action,alice_state,first,true);
     require(!premature.committed_for(alice.session),"no success from sending invite");
+    auto requested=b.party(bob,bob_state,empty,perms,ActionKind::party_request,101,-1,10002,"ask-alice");
+    require(requested && !b.reconcile_party(*requested.action,bob_state,first,true).postcondition_verified,
+            "request does not confirm before bot joins target team");
     Invite invitation{88,101,3};
     auto accepted=b.party(bob,bob_state,empty,perms,ActionKind::party_accept,101,88,10002,"accept-alice",invitation);
     require(accepted && accepted.action->invite_serial==3,"accept observed invite with correct serial");
     auto wrong_sender=b.party(bob,bob_state,empty,perms,ActionKind::party_accept,999,88,10002,"bad-invite",invitation);
     require(!wrong_sender,"cannot accept spoofed invite sender");
     PartyView united{88,101,{{101,6,100,100},{102,6,0,0}}, {}};
+    require(b.reconcile_party(*requested.action,bob_state,united,true).committed_for(bob.session),
+            "join request verified against target leader in authoritative roster");
+    PartyView different{99,999,{{999,6,1,1},{102,6,2,2}}, {}};
+    require(!b.reconcile_party(*requested.action,bob_state,different,true).committed_for(bob.session),
+            "joining an unrelated party is not confirmation of requested team");
+    auto applicants=first; applicants.applicants={102};
+    auto approved=a.party(alice,alice_state,applicants,perms,ActionKind::party_approve,102,88,10002,"approve-bob");
+    require(approved && a.reconcile_party(*approved.action,alice_state,united,true).committed_for(alice.session),
+            "leader approves observed applicant and verifies joined member");
     require(b.reconcile_party(*accepted.action,bob_state,united,true).committed_for(bob.session),
             "Bob joins team with server-observed roster");
     require(a.reconcile_party(*invited.action,alice_state,united,true).committed_for(alice.session),
