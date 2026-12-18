@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../contracts/worker.hpp"
+#include "../../contracts/capability.hpp"
 #include <ktmcore/gameplay/portals.hpp>
 #include <ktmcore/session/world.hpp>
 #include <ktmcore/serialization/message.hpp>
@@ -24,7 +25,7 @@ struct PortalPlan {
     contracts::CapabilityResult result;
     std::optional<ktmcore::gameplay::Position> approach; // move normally; never teleport
     std::optional<PortalCommand> command;
-}
+};
 
 // Portal metadata must match a real server map gate. Never use a negative gate ID:
 // GameServer explicitly treats that as a forced transfer and can disconnect the role.

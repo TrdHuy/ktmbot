@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../contracts/worker.hpp"
+#include "../../contracts/capability.hpp"
 #include <ktmcore/gameplay/pickup.hpp>
 #include <ktmcore/session/play_actions.hpp>
 #include <ktmcore/session/world.hpp>
