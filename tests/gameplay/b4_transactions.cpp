@@ -53,6 +53,15 @@ int main(){
     need(!inventory::choose_upgrade(s,owner(),evaluator,false,"B3-sha"),"unverified build blocked");
     auto choice=inventory::choose_upgrade(s,owner(),evaluator,true,"B3-sha");
     need(choice && choice->db_id==12 && choice->slot==3 && choice->improvement==20,"B3-driven equipment choice");
+    auto naked=s;naked.items.erase(11);
+    need(!inventory::choose_upgrade(naked,owner(),evaluator,true,"B3-sha"),
+         "naked character requires B3 empty-slot scoring");
+    auto first_piece=inventory::choose_upgrade(naked,owner(),evaluator,true,"B3-sha",
+        [](std::int64_t slot)->std::optional<std::int64_t>{
+            return slot==3 ? std::optional<std::int64_t>{0} : std::nullopt;
+        });
+    need(first_piece && first_piece->db_id==12 && first_piece->improvement==60,
+         "level-1 naked bot can equip with verified B3 empty-slot score");
     crafting::Recipe recipe{45,8,2,400,0,20,{{201,3,false}},"gameserver-config-sha",true};
     auto craft=crafting::plan_recipe(recipe,{8,2,true},s);
     need(craft && economy::afford(s,owner(),*craft,policy()).allowed,"craft observed cost and skill");
