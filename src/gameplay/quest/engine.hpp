@@ -180,11 +180,11 @@ public:
         case 0:return npc_step(task->target_npc>0?task->target_npc:task->destination_npc);
         case 1:
             if(task->target_npc<=0)return blocked("invalid_kill_target_template");
-            return make(Step::fight,deps_.combat,"combat.quest_kill",false);
+            return make(Step::fight,deps_.combat,"combat.quest_kill",true);
         case 2:
             if(task->target_npc<=0)return blocked("invalid_drop_target_template");
             if(!deps_.loot.plannable())return blocked("dependency_not_evidenced:loot.quest_drop");
-            return make(Step::fight_and_loot,deps_.combat,"combat.quest_drop",false);
+            return make(Step::fight_and_loot,deps_.combat,"combat.quest_drop",true);
         case 3:return make(Step::buy,deps_.shop,"economy.quest_buy",true);
         case 4:return make(Step::use_item,deps_.inventory,"inventory.quest_use",true);
         case 5:return make(Step::transfer_item,deps_.inventory,"inventory.quest_transfer",true);
@@ -192,7 +192,7 @@ public:
         case 7:
             if(task->target_npc<=0)return blocked("invalid_collect_target_template");
             if(!deps_.inventory.plannable())return blocked("dependency_not_evidenced:inventory.quest_collect");
-            return make(Step::gather,deps_.movement,"movement.quest_collect",false);
+            return make(Step::gather,deps_.movement,"movement.quest_collect",true);
         case 8: {
             const auto answer=quiz_answer(task->question);
             if(!answer)return blocked("question_answer_not_unambiguous_in_config");
