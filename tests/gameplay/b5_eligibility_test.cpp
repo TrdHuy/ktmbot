@@ -152,6 +152,7 @@ int main() {
     fake_xml.entry_ticket_id = 123;
     fake_xml.entry_ticket_count = 1;
     fake_xml.exact_team_size = 4;
+    fake_xml.instance_variant = "FootHills";
     const auto xoyo = a::profile(a::Kind::xoyo, fake_xml);
     EXPECT(xoyo.requirements.require_leader && xoyo.requirements.check_all_party_quotas);
     EXPECT(xoyo.requirements.check_registration_window && xoyo.requirements.quota_period == a::Period::daily);
@@ -165,6 +166,10 @@ int main() {
     const auto military = a::profile(a::Kind::military_camp, fake_xml);
     EXPECT(military.requirements.quota_period == a::Period::weekly);
     EXPECT(military.requirements.require_leader && military.requirements.check_all_party_levels);
+    EXPECT(military.activity_id == "military_camp.FootHills" && military.config_verified);
+    auto no_subtype = fake_xml;
+    no_subtype.instance_variant.clear();
+    EXPECT(!a::profile(a::Kind::military_camp, no_subtype).config_verified);
     const auto tomb = a::profile(a::Kind::emperor_tomb, fake_xml);
     EXPECT(tomb.requirements.check_registration_window && tomb.requirements.check_remaining_budget);
     const auto faction = a::profile(a::Kind::faction_arena, fake_xml);

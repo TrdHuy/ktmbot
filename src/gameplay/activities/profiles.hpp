@@ -24,6 +24,8 @@ struct SourceValues {
     std::optional<int> entry_ticket_id;
     std::optional<int> entry_ticket_count;
     std::optional<int> exact_team_size;
+    // Mandatory for per-subtype MilitaryCamp weekly quota (not a shared pool).
+    std::string instance_variant;
 };
 
 [[nodiscard]] inline Rule profile(Kind kind, const SourceValues& source) {
@@ -95,6 +97,13 @@ struct SourceValues {
             break;
     }
     rule.activity_id = std::string{name};
+    if (kind == Kind::military_camp) {
+        if (source.instance_variant == "FootHills" || source.instance_variant == "MountainPeak" ||
+            source.instance_variant == "RoyalTomb")
+            rule.activity_id += "." + source.instance_variant;
+        else
+            rule.config_verified = false; // can't bind a weekly counter without the subtype
+    }
     rule.capability = {"activity." + rule.activity_id, {}, contracts::Support::partial, {}};
     return rule;
 }
