@@ -46,16 +46,17 @@ public:
     // cloning a World for each feature. Catalog is immutable and worker-shared.
     WorldProjection(ktmcore::serialization::Object initial,ktmcore::session::Receiver& receiver,
                     std::shared_ptr<const ktmcore::serialization::Schema> catalog,
-                    std::uint64_t observed_at)
+                    ktmbot::contracts::SessionIdentity authority,std::uint64_t observed_at)
         :world_(&receiver.world),receiver_(&receiver),full_schema_(std::move(catalog)),
-         observed_at_(observed_at) {
-        if(!full_schema_||!observed_at_)throw std::invalid_argument("missing gameplay catalog or observation clock");
+         authority_(std::move(authority)),observed_at_(observed_at) {
+        if(!full_schema_||!observed_at_||!authority_.valid())throw std::invalid_argument("missing gameplay catalog, authority or observation clock");
         bind(std::move(initial));
+        if(authority_.role_id!=role_)throw std::invalid_argument("projection authority role mismatch");
     }
     void set_observer(Observer observer){observer_=std::move(observer);}
     [[nodiscard]] ktmbot::contracts::CoreStateView view(const ktmbot::contracts::SessionIdentity& identity)const{
-        const bool valid=full_schema_ && identity.valid() && identity.role_id==role_;
-        return {identity,valid?world_:nullptr,valid?observed_at_:0,!valid||map_resync_required_};
+        const bool valid=full_schema_ && ktmbot::contracts::same_authority(authority_,identity);
+        return {authority_,valid?world_:nullptr,valid?observed_at_:0,!valid||map_resync_required_};
     }
     void observe(const ktmcore::serialization::Frame& frame,std::int64_t wall_ms,
                  std::uint64_t monotonic_ms=0) {
@@ -113,6 +114,7 @@ private:
     ktmcore::session::Receiver* receiver_=nullptr;
     std::shared_ptr<const ktmcore::serialization::Schema> full_schema_;
     Observer observer_;
+    ktmbot::contracts::SessionIdentity authority_;
     std::uint64_t observed_at_=0;
     ktmcore::serialization::Schema schema_;
     std::int64_t role_=0;

@@ -22,12 +22,18 @@ int main(){
         k::session::Receiver receiver;
         receiver.context.active=true;
         receiver.inflate=ktmbot::protocol::inflate_bounded;
-        WorldProjection projection(std::move(*initial),receiver,catalog,100);
         const ktmbot::contracts::SessionIdentity identity{"bot1","qa",77,2,3};
+        WorldProjection projection(std::move(*initial),receiver,catalog,identity,100);
         auto view=projection.view(identity);
         check(view.fresh_for(identity)&&view.server_state==&receiver.world,"single borrowed core world");
         auto wrong=identity;wrong.role_id=78;
         check(!projection.view(wrong).fresh_for(wrong),"role mismatch");
+        wrong=identity; ++wrong.lease_epoch;
+        check(!projection.view(wrong).fresh_for(wrong),"lease mismatch");
+        wrong=identity; ++wrong.connection_generation;
+        check(!projection.view(wrong).fresh_for(wrong),"connection generation mismatch");
+        wrong=identity; wrong.world_id="other";
+        check(!projection.view(wrong).fresh_for(wrong),"world mismatch");
         int chats=0;
         projection.set_observer([&](const ser::Frame& f,const k::session::WorldEvent& e,std::uint64_t t){
             if(f.command==159){check(e.profile.row.has_value()&&t==200,"typed compressed chat event");++chats;}

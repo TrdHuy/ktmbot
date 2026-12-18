@@ -164,7 +164,8 @@ class AsyncBot {
                 if(role_callback_ && !role_callback_(role_))throw std::runtime_error("BotStore rejected role assignment");
                 if(cfg_.gameplay_catalog){
                     receiver_->inflate=proto::inflate_bounded;
-                    projection_=std::make_unique<WorldProjection>(std::move(*row),*receiver_,cfg_.gameplay_catalog,monotonic_ms());
+                    projection_=std::make_unique<WorldProjection>(std::move(*row),*receiver_,cfg_.gameplay_catalog,
+                        ktmbot::contracts::SessionIdentity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_},monotonic_ms());
                 }else projection_=std::make_unique<WorldProjection>(std::move(*row));
                 level_=*level;
                 queue(105,std::to_string(role_)+":"+std::to_string(dotnet_ticks()));
@@ -185,6 +186,12 @@ class AsyncBot {
                 phase_=Phase::online;metrics_.state="online";deadline_=0;start_online_=monotonic_ms();
                 for(const auto& held:buffered_)monitor_->observe(held,ms(),wall_ms());buffered_.clear();
                 metrics_.last_ack_ms=monotonic_ms();
+                if(cfg_.gameplay_catalog){
+                    const auto view=gameplay_view();
+                    if(!view.fresh_for(view.session))throw std::runtime_error("online projection lacks current authority");
+                    std::cout<<"gameplay-observation-ready=PASS bot="<<cfg_.bot_id<<" role="<<role_
+                             <<" epoch="<<cfg_.lease_epoch<<" generation="<<auth_generation_<<" mode=read-only\n";
+                }
                 std::cout<<"async-bot-online=PASS bot="<<cfg_.bot_id<<" role="<<role_<<" level="<<snap.level<<" map="<<snap.map<<"\n";
             }else capture(f);
             break;
