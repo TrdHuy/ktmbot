@@ -80,6 +80,8 @@ inline std::string hex(std::string_view s){
 inline std::optional<bool> food_buff(const FoodPolicy& policy,const ktmcore::state::Entity& role){
     bool found=false;std::set<std::int64_t> ids;
     for(const auto& [tag,value]:role.fields)if(tag==36){
+        // Core Codec represents an omitted empty role_data *buffer_data as null.
+        if(std::holds_alternative<std::monostate>(value.data))continue;
         const auto* rows=std::get_if<List>(&value.data);if(!rows)return {};
         for(const auto& value:*rows){
             const auto* row=std::get_if<Object>(&value.data);if(!row)return {};

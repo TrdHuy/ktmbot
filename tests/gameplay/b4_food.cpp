@@ -49,6 +49,16 @@ struct Driver {
     }
     void monster(I actor,I x,I hp){receiver.world.population.monsters[actor]=std::make_shared<ktmcore::state::Entity>(s::Object{
         {1,{actor}},{6,{x}},{7,{I(100)}},{9,{hp}},{11,{I(2201)}},{12,{I(2)}}});}
+    s::Bytes snapshot(std::optional<s::List> buffs={}){
+        auto fields=receiver.world.character.role.fields;
+        std::erase_if(fields,[](const auto& field){return field.first==27||field.first==36;});
+        s::List bag;for(const auto& row:receiver.world.goods.storage.rows(0))bag.push_back(s::Value{row});
+        fields.emplace_back(27,s::Value{std::move(bag)});
+        if(buffs)fields.emplace_back(36,s::Value{std::move(*buffs)});
+        auto bytes=s::encode_message(*schema,"role_data",fields);check(bool(bytes),"role snapshot encodes with real catalog");
+        auto decoded=s::decode_message(*schema,"role_data",*bytes,{1});check(bool(decoded),"role snapshot decodes through core Codec");
+        receiver.world.bind(std::move(*decoded));quest.bind(receiver.world,id,cfg);return *bytes;
+    }
     c::CoreStateView view(std::uint64_t now=100)const{return {id,&receiver.world,now,resync};}
     c::WorkerBudget budget()const{return {id,1,0,4096,1,true,true,true};}
     w::QaFinishIntent finish(){return [&](const c::ProtocolOutcome& outcome,const c::SessionIdentity& authority,const std::string& text,bool reconciled){
@@ -180,6 +190,53 @@ static void receipt_tests(){
     }
 }
 
+static void role_snapshot_tests(){
+    for(bool explicit_empty:{false,true}){
+        Driver d;auto bytes=d.snapshot(explicit_empty?std::optional{s::List{}}:std::nullopt);
+        auto raw=s::decode_fields(bytes);check(bool(raw),"raw role snapshot decodes");
+        check(std::none_of(raw->begin(),raw->end(),[](const auto& field){return field.first==36;}),
+              "absent and empty server repeated buff lists both omit physical field 36");
+        const auto& fields=d.receiver.world.character.role.fields;
+        check(std::any_of(fields.begin(),fields.end(),[](const auto& field){
+            return field.first==36&&std::holds_alternative<std::monostate>(field.second.data);}),
+              "real Codec exposes omitted buffer_data list as present monostate");
+        d.tick(100);
+        check(d.sent.size()==1&&d.sent[0].command==160&&d.sent[0].id==5001&&d.admitted.size()==1,
+              "decoded no-buff snapshot admits one ordinary food use");
+        d.bag();d.tick(120);check(d.sent.size()==1&&d.evidence.empty(),"decoded no-buff snapshot still requires both receipts");
+        d.buff();d.tick(130);check(d.evidence.size()==1,"decoded no-buff food confirms only after bag and own buff");
+        check(s::append_field(bytes,{36,std::uint64_t{0}}),"wrong wire-type fixture");
+        check(!s::decode_message(*d.schema,"role_data",bytes,{1}),"wrong wire type cannot become an accepted absent buff list");
+    }
+    Driver active;++active.id.connection_generation;
+    active.snapshot(s::List{s::Value{s::Object{{1,{I(901)}},{3,{I(1800000)}},{4,{I(1)}}}}});active.tick(100);
+    check(active.sent.size()==1&&active.sent[0].command==45009&&active.admitted[0].capability_id!="b4.food.use",
+          "fresh decoded snapshot with active food never consumes again");
+    Driver unrelated;
+    unrelated.snapshot(s::List{s::Value{s::Object{{1,{I(701)}},{3,{I(-1)}},{4,{I(1)}}}}});unrelated.tick(100);
+    check(unrelated.sent.size()==1&&unrelated.sent[0].command==160,"unrelated permanent buff is not food or malformed food metadata");
+    for(const auto& malformed:std::vector<s::Value>{s::Value{I(0)},s::Value{false},s::Value{std::string{}},
+            s::Value{s::Object{}},s::Value{s::Bytes{}},s::Value{s::List{s::Value{I(0)}}}}){
+        Driver bad;bad.snapshot();
+        for(auto& [tag,value]:bad.receiver.world.character.role.fields)if(tag==36)value=malformed;
+        e::FoodPlanner planner;auto plan=planner.plan(*bad.cfg.food_policy,bad.view(),bad.budget(),*bad.schema,100);
+        check(!plan.use&&!plan.hunt_allowed&&plan.reason=="food buff snapshot malformed","non-null malformed buff container stays blocked");
+        bad.tick(100);check(bad.sent.empty()&&bad.admitted.empty(),"malformed snapshot emits no food intent or packet");
+    }
+    const s::Value other{s::Object{{1,{I(701)}}}};
+    for(const auto& malformed:std::vector<s::List>{
+            {s::Value{s::Object{}}},{other,other},{s::Value{s::Object{{1,{I(901)}}}}},
+            {s::Value{s::Object{{1,{I(901)}},{3,{I(1800000)}}}}},
+            {s::Value{s::Object{{1,{I(901)}},{4,{I(1)}}}}}}){
+        Driver bad;bad.snapshot(malformed);e::FoodPlanner planner;
+        auto plan=planner.plan(*bad.cfg.food_policy,bad.view(),bad.budget(),*bad.schema,100);
+        check(!plan.use&&!plan.hunt_allowed&&plan.reason=="food buff snapshot malformed",
+              "decoded zero-ID, duplicate or incomplete food metadata stays blocked");
+    }
+    Driver stale;stale.snapshot();stale.resync=true;stale.tick(100);
+    check(stale.sent.empty()&&stale.admitted.empty(),"no-buff snapshot never bypasses fresh authority gate");
+}
+
 static void main_quest_tests(){
     Driver d;d.tick(100);
     check(d.sent.size()==1&&d.sent[0].command==160&&d.sent[0].id==5001,"food precedes first hunt cast");
@@ -219,6 +276,6 @@ static void main_quest_tests(){
           "short food duration leaves the durable action indeterminate without replay");
 }
 
-int main(){try{policy_and_plan_tests();receipt_tests();main_quest_tests();
+int main(){try{policy_and_plan_tests();receipt_tests();role_snapshot_tests();main_quest_tests();
     std::cout<<"b4-food=PASS checks="<<checks<<" (synthetic unit/integration)\n";return 0;
 }catch(const std::exception& ex){std::cerr<<"b4-food=FAIL "<<ex.what()<<'\n';return 1;}}
