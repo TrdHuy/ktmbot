@@ -4,12 +4,13 @@
 
 namespace ktmbot::gameplay::quest {
 // An explicitly reviewed consumable script policy, generated from the pinned
-// item/MapSetting/ScriptIndex/Lua sources. Never infer that option 1 is safe.
+// item/MapSetting/ScriptIndex/Lua sources. Lua AddSelection(id) uses -id on the wire.
+// Never infer an option or treat a reward selection as an ordinary action.
 struct ItemUseRule {
     int map=0, item=0, min_level=0;
     std::int64_t choice=0;
     std::string script_sha, choice_label;
-    bool valid()const{return map>0&&item>0&&min_level>=0&&choice>0&&
+    bool valid()const{return map>0&&item>0&&min_level>=0&&choice<0&&choice>=INT32_MIN&&
         script_sha.size()==64&&script_sha.find_first_not_of("0123456789abcdef")==std::string::npos&&!choice_label.empty()&&choice_label.size()<=256;}
 };
 struct UseObjective {

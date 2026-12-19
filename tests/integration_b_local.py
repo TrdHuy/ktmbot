@@ -22,6 +22,8 @@ import tempfile
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
+from gamedb_oracle import GameDBOracle, verify_mainline
+from quest_shop_source import rules_for
 
 
 def require(condition, message):
@@ -52,7 +54,7 @@ def map_metadata(bundle, map_id):
 # advances the objective at OnUse, but deducts the item only on successful
 # OnSelection; the worker must observe both. IDs are resolved from XML below.
 REVIEWED_USE_SCRIPTS = {
-    '535d4254ee480a01c7e08de257088c90c3d9528c81dadf91e5714d139043e769': (1, 'Đốt pháo'),
+    '535d4254ee480a01c7e08de257088c90c3d9528c81dadf91e5714d139043e769': (-1, 'Đốt pháo'),
 }
 
 
@@ -95,7 +97,7 @@ def prepare_item_use(bundle, directory, folder, map_id, tasks):
     return evidence
 
 
-def prepare_mainline(bundle, directory, count, resource_sha):
+def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100):
     task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
     tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
     roots = [t for t in tasks.values() if t['TaskClass'] == '0' and int(t['PrevTask']) <= 0 and int(t['MinLevel']) <= 1]
@@ -122,8 +124,18 @@ def prepare_mainline(bundle, directory, count, resource_sha):
     (directory / 'policy.txt').write_text(f'{config} {resource_sha} {index_sha} 750 20000 15000 100000 128 2 40 {count}\n')
     (directory / 'npc-probe.txt').write_text('4 200\n')
     item_evidence = prepare_item_use(bundle, directory, folder, 6, [tasks[x] for x in expected])
+    shop_rules=rules_for(bundle,folder,6,[tasks[x] for x in expected])
+    if shop_rules:
+        require(0<max_shop_spend<=2147483647,'invalid isolated QA bound-silver spending cap')
+        rows=[]
+        for r in shop_rules:
+            rows.append(f'{r["map"]} {r["npc"]} {r["item"]} {r["offer"]} {r["tab"]} {r["choice"]} {r["price"]} {max_shop_spend} {r["config_sha"]} {json.dumps(r["label"],ensure_ascii=False)}\n')
+        data=''.join(rows).encode()
+        (directory/'quest-shop.txt').write_bytes(data)
+        (directory/'quest-shop.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
-                      'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence}), flush=True)
+                      'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence,
+                      'reviewed_shop_rules':shop_rules}), flush=True)
     return expected
 
 
@@ -171,6 +183,11 @@ def run(args):
                       'fixture':fixture,'resource_sha256':resource_sha,'manager_sha256':digest(args.manager),
                       'worker_sha256':digest(args.worker)}),flush=True)
     require(os.environ.get('KTM_BOT_PASSWORD'), 'QA credential required')
+    oracle=None
+    if args.db_oracle:
+        require(args.scenario=='mainline' and not args.allocate, 'DB oracle currently supports fixed-reward mainline only')
+        oracle=GameDBOracle(bundle,args.db_oracle)
+    before=None
     require(os.environ.get('KTM_BOT_HOST','127.0.0.1')=='127.0.0.1', 'loopback only')
     for port in (23011,23870):
         with socket.create_connection(('127.0.0.1',port),timeout=2): pass
@@ -178,7 +195,7 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha)
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend)
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
     if args.allocate:
@@ -188,6 +205,8 @@ def run(args):
     with socket.socket() as s:
         s.bind(('127.0.0.1',0)); port=s.getsockname()[1]
     def spawn(name,argv,env):
+        # Do not pass QA database credentials to Manager/Worker.
+        env={k:v for k,v in env.items() if k!='MYSQL_PWD' and not k.startswith('KTM_QA_DB_')}
         log=(root/(name+'.log')).open('w')
         p=subprocess.Popen(argv,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         procs.append((p,log)); return p
@@ -208,7 +227,7 @@ def run(args):
         for i,a in enumerate(accounts):
             api('POST','/bot',{'id':a,'account':a,'world':'qa','group':'helpers','profile':'eco'})
             settings=[]
-            if args.scenario=='mainline': settings=[('main_quest','enabled')]
+            if args.scenario=='mainline': settings=[('main_quest','disabled' if oracle else 'enabled')]
             if args.scenario=='party': settings=[('party','lead' if i==0 else 'join'),('party_partner','P'+accounts[1-i][2:])]
             for key,value in settings: api('POST','/config',{'scope':'bot','subject':a,'key':key,'value':value})
             api('POST','/start',{'id':a})
@@ -216,6 +235,21 @@ def run(args):
         key={'mainline':'KTM_BOT_MAIN_QUEST_DIR','party':'KTM_BOT_PARTY_DIR','portal':'KTM_BOT_QA_MOVE_DIR'}[args.scenario]
         env[key]=str(directory)
         worker=spawn('worker',[str(args.worker.resolve()),str(db),'qa'],env)
+        if oracle:
+            # Create/enter through the normal protocol but hold quest policy
+            # disabled until QA has independently sampled the fresh DB state.
+            deadline=time.monotonic()+60
+            while time.monotonic()<deadline:
+                log=(root/'worker.log').read_text(errors='replace')
+                match=re.search(r'async-bot-online=PASS bot='+re.escape(accounts[0])+r' role=(\d+) level=1 map=6\b',log)
+                require(worker.poll() is None,'worker exited before DB baseline')
+                if match: break
+                time.sleep(.2)
+            else: raise RuntimeError('fresh role baseline not observed')
+            before=oracle.stable_snapshot(int(match[1]),'P'+accounts[0][2:])
+            require(before['level']==1 and before['xp']==0 and not before['history'] and before['main_task']==0,'not a fresh unseeded role in GameDB')
+            (root/'gamedb-before.json').write_text(json.dumps(before,indent=2)+'\n')
+            api('POST','/config',{'scope':'bot','subject':accounts[0],'key':'main_quest','value':'enabled'})
         terminal={'mainline':'main-quest=PASS','party':'b6-party=PASS','portal':'b1-portal=PASS'}[args.scenario]
         deadline=time.monotonic()+args.timeout
         while time.monotonic()<deadline:
@@ -240,7 +274,16 @@ def run(args):
             require(len(receipts)==3 and log.count('b6-chat=GREETING')==log.count('b6-chat=REPLY')==1,'missing party/chat proof')
         else:
             require(log.count('b1-portal=QUEUED')==1 and log.count('b1-portal-region=PASS')==1 and len(receipts)==2,'same-socket + persistent portal proof required')
-        print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity}',flush=True)
+        if oracle:
+            # Stop the session normally before checking persisted rows.
+            api('POST','/stop',{'id':accounts[0]})
+            end=time.monotonic()+10
+            while time.monotonic()<end:
+                if 'bot-stopped='+accounts[0] in (root/'worker.log').read_text(errors='replace'):break
+                time.sleep(.2)
+            else:raise RuntimeError('worker did not stop before DB assertion')
+            verify_mainline(oracle,before,expected,root)
+        print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity} db_oracle={bool(oracle)}',flush=True)
     finally:
         for p,log in reversed(procs):
             if p.poll() is None:
@@ -248,6 +291,14 @@ def run(args):
                 except subprocess.TimeoutExpired: os.killpg(p.pid,signal.SIGKILL); p.wait(timeout=3)
                 except ProcessLookupError: pass
             log.close()
+        if oracle and before and not (root/'gamedb-oracle.json').exists():
+            # Diagnostic state for a FAILED scenario; never promote partial
+            # progress to PASS. Keep original test failure authoritative.
+            try:
+                actual=oracle.stable_snapshot(before['role'],before['name'])
+                (root/'gamedb-diagnostic.json').write_text(json.dumps({'result':'DIAGNOSTIC_ONLY','actual':actual},indent=2)+'\n')
+            except Exception as exc:
+                print('gamedb-diagnostic unavailable: '+type(exc).__name__,flush=True)
         if (root/'worker.log').exists():
             lines=(root/'worker.log').read_text(errors='replace').splitlines()
             print('\n'.join(l for l in lines if any(x in l for x in ('main-','b6-','b1-','b3-','async-bot-online','worker-summary','gameplay-session-reload')))[-16000:],flush=True)
@@ -258,7 +309,9 @@ if __name__=='__main__':
     for name in ('bundle','manager','worker','evidence'): p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--scenario',choices=['mainline','party','portal'],required=True)
     p.add_argument('--development-fixture',action='store_true')
+    p.add_argument('--db-oracle',type=Path,help='private 0600 loopback QA SELECT-only connection file (never passed to worker)')
     p.add_argument('--count',type=int,default=6)
+    p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')
     p.add_argument('--allocate',action='store_true',help='B3 opt-in: allocate 4 naturally earned points after mainline, verify persistence')
     p.add_argument('--team-capacity',type=int,default=0,help='verified from exact source KTTeamManager.MaxTeamSize')
     p.add_argument('--destination',type=int,default=28)

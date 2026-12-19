@@ -21,6 +21,7 @@ inline std::int64_t number(const Object& o,int key,std::int64_t fallback=0){
 struct ObservedMenu {
     npc::Dialog dialog;
     std::map<int,std::string> params;
+    std::map<std::int64_t,std::string> labels;
     std::uint64_t serial=0;
 };
 struct ObservedItemMenu {
@@ -106,12 +107,15 @@ public:
             ++serial_;menu_.reset();item_menu_.reset();
             if(!event.dialog_row)return;
             const auto& row=*event.dialog_row;
-            const auto template_id=wire::number(row,2),db=wire::number(row,3),id=wire::number(row,1,-1);
+            const auto template_id=wire::number(row,2),db=wire::number(row,3),id=wire::number(row,1,0);
             if(template_id<=0||db<=0||id<0)return;
             ObservedItemMenu m;m.session=authority;m.identity={id,0,ktmcore::protocol::ItemIdentity{template_id,db}};m.serial=serial_;
             if(auto choices=wire::get<wire::Object>(row,5))for(const auto& [key,value]:*choices)
                 if(auto label=std::get_if<std::string>(&value.data))m.choices.emplace(key,*label);
-            if(auto selectable=wire::get<bool>(row,7))m.selectable=*selectable;
+            // KItemDialog defaults ItemSelectable=true even with no reward items.
+            // Match core Dialog::open: only actual reward rows make it selectable.
+            if(auto selectable=wire::get<bool>(row,7))
+                if(auto rewards=wire::get<wire::List>(row,6))m.selectable=*selectable&&!rewards->empty();
             item_menu_=std::move(m);
         }
         if(command==50005&&event.dialog_row){
@@ -126,7 +130,7 @@ public:
             m.serial=serial_;m.dialog.session=authority_;m.dialog.conversation_id=id;
             m.dialog.actor_id=actor;m.dialog.template_id=int(code);m.dialog.observed_at_monotonic_ms=now;
             if(auto options=wire::get<wire::Object>(row,4))
-                for(const auto& [key,value]:*options)if(std::holds_alternative<std::string>(value.data))m.dialog.choices.insert(key);
+                for(const auto& [key,value]:*options)if(auto label=std::get_if<std::string>(&value.data)){m.dialog.choices.insert(key);m.labels.emplace(key,*label);}
             if(auto rewards=wire::get<wire::List>(row,5))m.dialog.reward_count=rewards->size();
             if(auto selectable=wire::get<bool>(row,6))m.dialog.select_reward=*selectable&&m.dialog.reward_count>0;
             if(auto params=wire::get<wire::Object>(row,7))

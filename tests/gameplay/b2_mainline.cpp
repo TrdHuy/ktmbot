@@ -40,17 +40,18 @@ int main(){try{
     w.character.role=ktmcore::state::Entity({{1,n(7)},{5,n(3)},{12,n(6)},{16,n(100)},{25,n(60)},{7,n(0)},{41,n(0)}});
     check(w.goods.storage.replace(0,{item(91,40),item(92,40)}),"bag fixture");
     Task use;use.id=50;use.target_type=4;use.props="40";use.target_num=1;use.target_map=-1;use.target_position="-1|-1";
-    ItemUseRule rule{6,40,0,1,std::string(64,'a'),"Use"};
+    ItemUseRule rule{6,40,0,-1,std::string(64,'a'),"Use"};
     Active pending{50,0,33};o.bind(w,id);w.items.insert(40);
     auto objective=plan_use(use,pending,rule,w,o.serial());check(bool(objective)&&objective->item_db==91,"use actual singleton DB row");
-    check(!plan_use(use,pending,ItemUseRule{7,40,0,1,std::string(64,'a'),"Use"},w,0),"wrong map denied");
+    check(!plan_use(use,pending,ItemUseRule{7,40,0,-1,std::string(64,'a'),"Use"},w,0),"wrong map denied");
     use.target_position="5|6";check(!plan_use(use,pending,rule,w,0),"unsupported positional target denied");use.target_position="-1|-1";
     const auto schema=ktmbot::protocol::gameplay_reference_catalog();
-    ser::Object menu{{1,n(5)},{2,n(40)},{3,n(91)},{4,ser::Value{std::string("Confirm?")}},
-        {5,ser::Value{ser::Object{{1,ser::Value{std::string("Use")}},{2,ser::Value{std::string("Cancel")}}}}}};
+    ser::Object menu{{2,n(40)},{3,n(91)},{4,ser::Value{std::string("Confirm?")}},
+        {5,ser::Value{ser::Object{{-1,ser::Value{std::string("Use")}},{-2,ser::Value{std::string("Cancel")}}}}},{7,ser::Value{true}}};
     auto raw=ser::encode_message(*schema,"g2_c_lua_item_dialog",menu);check(bool(raw),"wire item dialog");
     auto ev=w.receive({50030,*raw},*schema,true);o.observe(50030,ev,w,id,10);
-    check(o.item_menu().has_value(),"actual item menu");
+    check(o.item_menu().has_value()&&o.item_menu()->identity.id==0&&!o.item_menu()->selectable,"actual item menu: default ID 0, selectable flag with no rewards");
+    auto wrong_rule=rule;wrong_rule.choice=1;check(!confirm_use(*objective,wrong_rule,*o.item_menu(),id,w,*schema),"positive Lua wire choice denied");
     auto other=id;other.connection_generation++;
     check(!confirm_use(*objective,rule,*o.item_menu(),other,w,*schema),"stale authority denied");
     auto wrong=*o.item_menu();wrong.identity.item->db=92;
@@ -58,6 +59,9 @@ int main(){try{
     wrong=*o.item_menu();wrong.serial=objective->menu_serial;
     check(!confirm_use(*objective,rule,wrong,id,w,*schema),"old dialog denied");
     auto answer=confirm_use(*objective,rule,*o.item_menu(),id,w,*schema);check(answer&&answer->command==50031,"correct item reply");
+    auto decoded=ser::decode_message(*schema,"c2_g_lua_item_dialog",answer->body);
+    check(decoded&&wire::number(*decoded,4)==-1,"negative wire selection roundtrip");
+    wrong=*o.item_menu();wrong.selectable=true;check(!confirm_use(*objective,rule,wrong,id,w,*schema),"reward selection denied");
     pending.progress=1;check(!used(*objective,&pending,w),"progress without selection not proof");
     objective->selected=true;check(!used(*objective,&pending,w),"progress without consumption not proof");
     check(!confirm_use(*objective,rule,*o.item_menu(),id,w,*schema),"no selection replay");

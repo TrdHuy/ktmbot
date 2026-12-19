@@ -1,5 +1,6 @@
 #pragma once
 #include "../gameplay/quest/item_objective.hpp"
+#include "../gameplay/economy/quest_purchase.hpp"
 #include "../gameplay/quest/npc_approach.hpp"
 #include "../gameplay/movement/grid.hpp"
 #include "qa_quest.hpp" // shared journal callback types; no QA quest logic is invoked
@@ -15,6 +16,7 @@
 
 namespace ktmbot::worker {
 namespace mq=gameplay::quest;
+namespace ec=gameplay::economy;
 namespace gm=gameplay::movement;
 namespace geo=ktmcore::gameplay;
 struct QuestResources {
@@ -24,6 +26,7 @@ struct QuestResources {
     std::map<int,std::shared_ptr<const gm::Grid>> grids;
     gm::MoveLimits limits;
     std::map<std::pair<int,int>,mq::ItemUseRule> item_rules;
+    std::map<std::tuple<int,int,int>,ec::QuestShopRule> shop_rules;
     std::string config_sha,resource_sha;
     int search_limit=0;
     unsigned max_completed=0;
@@ -87,6 +90,17 @@ struct QuestResources {
             }
             if(!rules.eof()||r->item_rules.empty())throw std::runtime_error("invalid item use index");
         }
+        if(std::filesystem::exists(dir/"quest-shop.txt")){
+            const auto data=read(dir/"quest-shop.txt",1024*1024);
+            std::ifstream hash_file(dir/"quest-shop.sha256");std::string digest,extra;
+            if(!(hash_file>>digest)||(hash_file>>extra)||hash(data)!=digest)throw std::runtime_error("quest shop policy SHA mismatch");
+            std::istringstream rules(data);ec::QuestShopRule rule;
+            while(rules>>rule.map>>rule.npc>>rule.item>>rule.offer>>rule.tab>>rule.choice>>rule.price>>rule.max_spend>>rule.config_sha>>std::quoted(rule.choice_label)){
+                if(!rule.valid()||!r->grids.contains(rule.map)||r->shop_rules.size()>=1024||
+                   !r->shop_rules.emplace(std::tuple{rule.map,rule.npc,rule.item},rule).second)throw std::runtime_error("invalid quest shop rule");
+            }
+            if(!rules.eof()||r->shop_rules.empty())throw std::runtime_error("invalid quest shop index");
+        }
         if(std::filesystem::exists(dir/"npc-probe.txt")){
             std::ifstream probe(dir/"npc-probe.txt");
             if(!(probe>>r->npc_probes>>r->npc_probe_radius)||(probe>>extra)||r->npc_probes==0||r->npc_probes>8||
@@ -108,11 +122,11 @@ struct QuestResources {
 
 // General mainline driver: chooses tasks and NPCs from read-only source plus
 // observed active/history/menu data, never QA task IDs or synthetic progress.
-// Current dispatch scope is same-map talk/quiz, reviewed use-item scripts and transfer with fixed rewards; other
+// Current dispatch scope is same-map talk/quiz, reviewed use-item and shop scripts and transfer with fixed rewards; other
 // targets deliberately block. Reconnect for movement is a conservative
 // position-proof fallback, not the final high-throughput movement design.
 class MainQuest {
-    enum class Kind { move,open,offer,accept,turnin,complete,answer,use_item };
+    enum class Kind { move,open,offer,accept,turnin,complete,answer,use_item,shop_open,shop_select,buy_item };
     struct Pending {
         contracts::ProtocolRequest request;
         Kind kind;
@@ -124,11 +138,15 @@ class MainQuest {
         std::map<int,std::int64_t> items;
         bool reloading=false;
         std::optional<mq::UseObjective> use;
+        std::optional<ec::QuestPurchase> buy;
+        std::optional<ec::QuestShopRule> shop;
+        bool tab_received=false;
         std::uint64_t confirm_after=0;
     };
     mq::Observed observed_;
     AttributeSession attributes_;
     std::optional<Pending> pending_;
+    std::optional<std::tuple<int,int,std::uint64_t>> verified_shop_;
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
     bool failed_=false,done_=false,final_reload_=false;
@@ -146,7 +164,8 @@ class MainQuest {
     void fail(const std::string& why){failed_=true;std::cout<<"main-quest=FAIL reason="<<why<<"\n"<<std::flush;}
     static const char* label(Kind k){
         switch(k){case Kind::move:return "move";case Kind::open:return "open";case Kind::offer:return "offer";
-            case Kind::accept:return "accept";case Kind::turnin:return "turnin";case Kind::complete:return "complete";case Kind::answer:return "answer";case Kind::use_item:return "use-item";}
+            case Kind::accept:return "accept";case Kind::turnin:return "turnin";case Kind::complete:return "complete";case Kind::answer:return "answer";case Kind::use_item:return "use-item";
+            case Kind::shop_open:return "shop-open";case Kind::shop_select:return "shop-select";case Kind::buy_item:return "buy-item";}
         return "invalid";
     }
     static bool same_role(const contracts::SessionIdentity& a,const contracts::SessionIdentity& b){
@@ -163,10 +182,18 @@ public:
     bool scene_pulse_allowed()const{return !pending_||pending_->kind!=Kind::move;}
     void bind(ktmcore::session::World& w,const contracts::SessionIdentity& id,const QuestResources& cfg){
         for(const auto& [key,rule]:cfg.item_rules)w.items.insert(rule.item);
+        for(const auto& [key,rule]:cfg.shop_rules)w.items.insert(rule.item);
+        verified_shop_.reset();
         observed_.bind(w,id);attributes_.bind();
     }
     void observe(int cmd,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& w,
-                 const contracts::SessionIdentity& id,std::uint64_t now){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);}
+                 const contracts::SessionIdentity& id,std::uint64_t now){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
+        if(pending_&&contracts::same_authority(pending_->request.session,id)){
+            if(pending_->kind==Kind::shop_select&&cmd==50032&&!w.shop.tab().empty())pending_->tab_received=true;
+            if(pending_->kind==Kind::buy_item&&pending_->buy&&ev.shop_purchase&&ev.shop_purchase->offer==pending_->buy->rule.offer)
+                pending_->buy->receipt=ev.shop_purchase;
+        }
+    }
     void interrupted(const QaFinishIntent& finish){
         if(final_reload_)attributes_.interrupted(finish);
         if(pending_&&!pending_->reloading){(void)unresolved(finish);fail("connection lost with pending action; manual reconciliation required");}
@@ -227,6 +254,19 @@ public:
                         proof=new_menu&&(param()=="END|STEP1"||(menu->dialog.choices.contains(100)&&mq::quiz_answer(task->question).has_value()));
                     else proof=new_menu&&menu->dialog.choices.contains(p.task)&&param()=="ACCPECT|STEP1";
                     break;
+                case Kind::shop_open: {
+                    if(new_menu&&p.shop){auto it=menu->labels.find(p.shop->choice);proof=it!=menu->labels.end()&&it->second==p.shop->choice_label;}
+                    break;
+                }
+                case Kind::shop_select:
+                    proof=p.tab_received&&p.shop&&ec::reviewed_offer(*p.shop,world.shop);
+                    if(proof)verified_shop_=std::tuple{p.task,p.shop->tab,view.session.connection_generation};
+                    break;
+                case Kind::buy_item:
+                    if(!active||active->db_id!=p.db||map!=p.map||!p.buy){(void)unresolved(finish);fail("purchase authority changed");return false;}
+                    proof=ec::purchased(*p.buy,view,now)&&mq::ready(*task,*active);
+                    if(proof){receiver.world.shop.close();verified_shop_.reset();}
+                    break;
                 case Kind::offer:
                     if(task->target_type==8)
                         proof=active&&active->db_id>0&&new_menu&&menu->dialog.choices.contains(100);
@@ -267,7 +307,7 @@ public:
                     ";map="+std::to_string(map)+";xp="+std::to_string(role.number(9))+
                     ";level="+std::to_string(role.number(5))+(p.kind==Kind::move?
                     ";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14)):"");
-                const auto evidence=p.use?receipt+";item="+std::to_string(p.use->item)+";db="+std::to_string(p.use->item_db)+
+                const auto evidence=p.buy?receipt+";offer="+std::to_string(p.buy->rule.offer)+";item="+std::to_string(p.buy->rule.item)+";quantity="+std::to_string(p.buy->count)+";cost="+std::to_string(p.buy->count*p.buy->rule.price)+";server-purchase-ack=0":p.use?receipt+";item="+std::to_string(p.use->item)+";db="+std::to_string(p.use->item_db)+
                     ";consumed=1;progress="+std::to_string(active->progress):receipt;
                 if(!finish({p.request,contracts::RequestPhase::confirmed,true,true},view.session,evidence,newer)){
                     fail("journal receipt rejected");return false;
@@ -298,6 +338,7 @@ public:
         if(!mq::supported_main_target(t.target_type)){block("target type "+std::to_string(t.target_type)+" not yet dispatched");return false;}
         auto active=observed_.active(t.id);
         const bool use=active&&t.target_type==4&&!mq::ready(t,*active);
+        const bool buy=active&&t.target_type==3&&!mq::ready(t,*active);
         if(active&&t.target_type==5&&!mq::ready(t,*active)){block("waiting for server-observed transfer progress");return false;}
         const int code=active?(use||mq::ready(t,*active)?t.destination_npc:t.target_npc):t.source_npc;
         // For talk quests TargetMapCode is sometimes a stale hint even when
@@ -346,6 +387,28 @@ public:
                                    schema,now,now+cfg.move_wait_ms,intent("move"));
             if(!plan.command){block(plan.result.reason);return false;}
             p.kind=Kind::move;p.request=plan.command->request;packet=std::move(plan.command->packet);
+        }else if(buy){
+            auto item=mq::required_item(t);auto rule=item?cfg.shop_rules.find({map,code,*item}):cfg.shop_rules.end();
+            if(rule==cfg.shop_rules.end()||actor<0){block("no reviewed shop rule or observed shop NPC");return false;}
+            p.shop=rule->second;
+            const auto& menu=observed_.menu();
+            const bool tab=verified_shop_&&*verified_shop_==std::tuple{t.id,p.shop->tab,view.session.connection_generation}&&ec::reviewed_offer(*p.shop,world.shop);
+            if(tab){
+                p.kind=Kind::buy_item;
+                p.request={view.session,"main.quest.buy-item",intent("buy-item"),now+cfg.reply_ms,true};
+                p.buy=ec::plan_quest_purchase(*p.shop,view,p.request,t.target_num,now);
+                if(!p.buy){block("shop quote or inventory/budget precondition not verified");return false;}
+                packet=ktmcore::serialization::Frame{p.buy->packet.opcode,p.buy->packet.body};
+            }else{
+                auto choice=menu?menu->labels.find(p.shop->choice):std::map<std::int64_t,std::string>::const_iterator{};
+                if(menu&&contracts::same_authority(menu->dialog.session,view.session)&&menu->dialog.actor_id==actor&&
+                   menu->dialog.template_id==code&&!menu->dialog.select_reward&&choice!=menu->labels.end()&&choice->second==p.shop->choice_label){
+                    packet=world.dialog_reply(schema,{menu->dialog.conversation_id,actor,{}},p.shop->choice,-1);
+                    if(!packet){block("core rejected shop selection");return false;}
+                    receiver.world.shop.close();verified_shop_.reset();p.kind=Kind::shop_select;
+                }else{receiver.world.shop.close();verified_shop_.reset();p.kind=Kind::shop_open;}
+                p.request={view.session,std::string("main.quest.")+label(p.kind),intent(label(p.kind)),now+cfg.reply_ms,true};
+            }
         }else if(use){
             auto item=mq::required_item(t);auto rule=item?cfg.item_rules.find({map,*item}):cfg.item_rules.end();
             if(rule==cfg.item_rules.end()){block("no reviewed item use policy");return false;}
@@ -392,6 +455,7 @@ public:
         auto before="task="+std::to_string(t.id)+";map="+std::to_string(map)+";db="+std::to_string(p.db)+
             ";actor="+std::to_string(actor)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
             ";target-x="+std::to_string(int(target->x))+";target-y="+std::to_string(int(target->y));
+        if(p.buy)before+=";shop="+std::to_string(p.buy->rule.tab)+";offer="+std::to_string(p.buy->rule.offer)+";item="+std::to_string(p.buy->rule.item)+";before-count="+std::to_string(p.buy->before_count)+";before-bound-silver="+std::to_string(p.buy->before_balance)+";quantity="+std::to_string(p.buy->count)+";cost="+std::to_string(p.buy->count*p.buy->rule.price);
         if(p.use)before+=";item="+std::to_string(p.use->item)+";item-db="+std::to_string(p.use->item_db)+
             ";before-count="+std::to_string(p.use->before_count)+";progress="+std::to_string(p.use->progress);
         if(!start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return false;}
