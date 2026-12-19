@@ -18,7 +18,10 @@ import zlib
 # own role and bag DB IDs), stop and skill cast. CS_SprUseGoods.cs agrees.
 # 50008 is numeric direction/position/action/start tick; 50011 is the numeric
 # revive method. These are C2G_SpriteChangeAction and C2G_ClientRevive.
-CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 124, 160, 413, 45009, 50008, 50011))
+# 123 is SCMapChange/csmap_change: numeric role/gate/map/position/direction,
+# result and attempt. Its gate=-1 reply to S162 is part of ordinary revival;
+# retaining it distinguishes that reply from a normal journaled gate request.
+CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 123, 124, 160, 413, 45009, 50008, 50011))
 # session/remote.cpp, transition.cpp, world.cpp and timing ACK 613.
 # 131 is SCModGoods (eight numeric bag-delta fields); 45015 is
 # G2C_SpriteBuff (actor/skill/effect/start/duration/level/add-or-remove and

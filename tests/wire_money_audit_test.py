@@ -17,6 +17,10 @@ from wire_money_audit import FrameAudit, serve
 # the server's ASCII RoleID, not a dialog or a role/account snapshot.
 RECOVERY_CLIENT_PACKETS = ((50011, b'\x08\x01'),
                            (50008, b'\x08\x02\x10\x78\x18\x64\x20\x08\x28\x7b'))
+# The same numeric SCMapChange schema carries both forced gate=-1 and
+# ordinary gate=5 requests. Signed int32 -1 occupies ten protobuf bytes.
+MAP_REQUEST_PACKETS = ((123, b'\x08\x07\x10' + b'\xff' * 9 + b'\x01\x18\x0b\x20\x28\x28\x3c'),
+                       (123, b'\x08\x07\x10\x05\x18\x16\x20\x50\x28\x3c\x40\x01'))
 RECOVERY_SERVER_PACKETS = ((183, b'7'),
                            (119, b'\x08\x07\x10\x78\x18\x64\x20\x02\x28\x01\x30\x14\x38\x14\x40\x14'),
                            (166, b'\x08\x07\x10\x50\x18\x50\x20\x50\x28\x64\x30\x64\x38\x64'),
@@ -37,7 +41,7 @@ def server_frame(command, payload=b''):
 class FrameAuditTest(unittest.TestCase):
     def test_client_movement_and_cast_at_every_fragment_boundary(self):
         packets = [(107, b'route'), (112, b'position'), (124, b''), (160, b'\x08\x07\x10\x0b'),
-                   (413, b'stop'), (45009, b'cast'), *RECOVERY_CLIENT_PACKETS]
+                   (413, b'stop'), (45009, b'cast'), *RECOVERY_CLIENT_PACKETS, *MAP_REQUEST_PACKETS]
         wire = b''.join(client_frame(cmd, data) for cmd, data in packets)
         expected = [(cmd, data.hex()) for cmd, data in packets]
         # TCP may split inside length, CRC, ticks or payload; it may also
@@ -100,7 +104,7 @@ class FrameAuditTest(unittest.TestCase):
                         list(FrameAudit(from_client).feed(header))
 
     def test_corrupt_client_checksum_is_rejected_for_retained_and_redacted_commands(self):
-        for command in (107, 45009, 50008, 50011, 100):
+        for command in (107, 123, 45009, 50008, 50011, 100):
             wire = bytearray(client_frame(command, b'payload'))
             wire[-1] ^= 1
             with self.subTest(command=command):
@@ -122,7 +126,7 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
         secret = b'fake-token-not-for-evidence'
         request = (client_frame(100, secret) + client_frame(107, b'route') + client_frame(124)
                    + client_frame(160, b'\x08\x07\x10\x0b')
-                   + b''.join(client_frame(cmd, data) for cmd, data in RECOVERY_CLIENT_PACKETS))
+                   + b''.join(client_frame(cmd, data) for cmd, data in RECOVERY_CLIENT_PACKETS + MAP_REQUEST_PACKETS))
         response = (server_frame(104, secret) + server_frame(123, b'map')
                     + server_frame(45019, b'speed') + server_frame(138, b'7:0:30')
                     + server_frame(45015, b'\x08\x07\x10\xb4\x8d\x06\x38\x01')
@@ -183,7 +187,7 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
                 actual = [(r['kind'], r['cmd'], r.get('hex')) for r in rows if 'cmd' in r]
                 self.assertEqual(actual, [('C', 100, None), ('C', 107, b'route'.hex()),
                                           ('C', 124, ''), ('C', 160, '0807100b'),
-                                          *[('C', cmd, data.hex()) for cmd, data in RECOVERY_CLIENT_PACKETS],
+                                          *[('C', cmd, data.hex()) for cmd, data in RECOVERY_CLIENT_PACKETS + MAP_REQUEST_PACKETS],
                                           ('S', 123, b'map'.hex()),
                                           ('S', 45019, b'speed'.hex()), ('S', 138, b'7:0:30'.hex()),
                                           ('S', 45015, '080710b48d063801'), ('S', 131, '180b3003'),
