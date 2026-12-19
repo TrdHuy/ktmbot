@@ -75,6 +75,8 @@ class Store {
         }
         if(key=="pvp"||key=="trading"||key=="boss_contest")return value=="disabled"||value=="limited"||value=="full";
         if(key=="main_quest")return value=="enabled"||value=="disabled";
+        if(key=="party")return value=="disabled"||value=="lead"||value=="join";
+        if(key=="party_partner")return token(value);
         if(key=="profile")return token(value);
         if(key=="hard_deny")return value.size()<8192; // only enforced from world scope
         if(key=="chat_mode")return value=="rules"||value=="hybrid";
@@ -240,7 +242,7 @@ public:
             std::string token;
             for(const char c:it->second.value+','){
                 if(c==',' || c==';'){
-                    if(token=="pvp"||token=="trading"||token=="boss_contest"||token=="main_quest")
+                    if(token=="pvp"||token=="trading"||token=="boss_contest"||token=="main_quest"||token=="party")
                         out[token]={"disabled","world:"+b.world+"/hard_deny"};
                     token.clear();
                 }else if(c!=' ')token.push_back(c);

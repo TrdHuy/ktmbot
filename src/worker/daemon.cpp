@@ -76,6 +76,12 @@ int main(int argc,char** argv){
             std::cout<<"main-quest-resources=PASS tasks="<<main_quest->tasks.size()
                      <<" config_sha="<<main_quest->config_sha<<" resource_sha="<<main_quest->resource_sha<<"\n";
         }
+        std::shared_ptr<const worker::PartyResources> party;
+        if(const char* resources=getenv("KTM_BOT_PARTY_DIR")){
+            db::require(observe_gameplay&&!qa_move&&!main_quest&&host=="127.0.0.1"&&std::string(world)=="qa"&&force_drop==0,
+                "experimental social dispatch requires isolated QA and no other gameplay lane");
+            party=worker::PartyResources::load(resources);
+        }
         const int world_limit=param("KTM_BOT_WORLD_MAX_ONLINE",100000,1,100000);
         signal(SIGINT,signal_handler);signal(SIGTERM,signal_handler);
         curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -119,7 +125,12 @@ int main(int argc,char** argv){
                     cfg.gameplay_catalog=gameplay_catalog;
                     cfg.qa_move=qa_move;
                     cfg.main_quest=main_quest;
-                    if(qa_move||main_quest)cfg.qa_lease_valid=[&store,bid=b.id,lease]{
+                    if(party){
+                        auto mode=pol.find("party"),partner=pol.find("party_partner");
+                        if(mode!=pol.end()&&mode->second.value!="disabled"&&partner!=pol.end())
+                            cfg.party=worker::PartyConfig{party,mode->second.value,partner->second.value};
+                    }
+                    if(qa_move||main_quest||cfg.party)cfg.qa_lease_valid=[&store,bid=b.id,lease]{
                         auto bot=store.bot(bid);return bot&&bot->desired=="online"&&store.holds(bid,lease);
                     };
                     if(main_quest)cfg.main_policy=[&store,bid=b.id]{
@@ -128,7 +139,12 @@ int main(int argc,char** argv){
                         auto enabled=pol.find("main_quest");
                         return enabled!=pol.end()&&enabled->second.value=="enabled";
                     };
-                    if(qa_move||main_quest){
+                    if(cfg.party)cfg.party_policy=[&store,bid=b.id,mode=cfg.party->mode,partner=cfg.party->partner]{
+                        auto bot=store.bot(bid);if(!bot)return false;
+                        auto pol=store.effective(*bot);auto m=pol.find("party"),p=pol.find("party_partner");
+                        return m!=pol.end()&&p!=pol.end()&&m->second.value==mode&&p->second.value==partner;
+                    };
+                    if(qa_move||main_quest||cfg.party){
                         cfg.qa_start_intent=[&store,lease](const auto& request,const auto& before){
                             return store.start_gameplay_intent(request,lease,before);
                         };
@@ -198,6 +214,7 @@ int main(int argc,char** argv){
                 for(const auto& [id,item]:active)if(item.client->main_quest_failed())
                     throw std::runtime_error("mainline QA failed; pending intents preserved");
             }
+            if(party){for(const auto& [id,item]:active)if(item.client->party_failed())throw std::runtime_error("social QA failed; no replay");}
             if(now-last_report>=2000){
                 last_report=now;
                 for(auto& [id,item]:active){

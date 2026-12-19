@@ -5,6 +5,7 @@
 #include "../protocol/gameplay_catalog.hpp"
 #include "qa_move.hpp"
 #include "main_quest.hpp"
+#include "party_session.hpp"
 #include "../state/world_projection.hpp"
 #include "../protocol/session_monitor.hpp"
 #include "../protocol/wire_helpers.hpp"  // Pure wire adapters; never import blocking login harness
@@ -46,6 +47,8 @@ struct Settings {
     std::shared_ptr<const QaMove> qa_move;
     std::shared_ptr<const QuestResources> main_quest;
     std::function<bool()> main_policy;
+    std::optional<PartyConfig> party;
+    std::function<bool()> party_policy;
     std::function<bool()> qa_lease_valid;
     QaStartIntent qa_start_intent;
     QaFinishIntent qa_finish_intent;
@@ -86,6 +89,7 @@ class AsyncBot {
     bool qa_move_indeterminate_=false;
     QaQuest qa_quest_;
     MainQuest main_quest_;
+    PartySession party_;
     enum class QaPortalStage { idle, waiting, reload, passed, failed };
     QaPortalStage qa_portal_stage_=QaPortalStage::idle;
     std::optional<contracts::ProtocolRequest> qa_portal_intent_;
@@ -212,6 +216,11 @@ class AsyncBot {
                         main_quest_.bind(receiver_->world,identity);
                         projection_->set_observer([this,identity](const auto& frame,const auto& event,std::uint64_t now){
                             main_quest_.observe(frame.command,event,receiver_->world,identity,now);
+                        });
+                    }else if(cfg_.party){
+                        party_.bind(*cfg_.party);
+                        projection_->set_observer([this](const auto& frame,const auto&,std::uint64_t){
+                            party_.observe(*cfg_.party,frame,receiver_->world,*cfg_.gameplay_catalog);
                         });
                     }
                 }else projection_=std::make_unique<WorldProjection>(std::move(*row));
@@ -466,10 +475,12 @@ public:
         if(phase_==Phase::waiting_game)peer_.reset();
     }
     bool main_quest_failed()const{return main_quest_.failed();}
+    bool party_failed()const{return party_.failed();}
     void suspend(std::string error){
         if(requested_stop_)return;
         if(cfg_.qa_move&&cfg_.qa_move->quest)qa_quest_.interrupted(cfg_.qa_finish_intent);
         if(cfg_.main_quest)main_quest_.interrupted(cfg_.qa_finish_intent);
+        if(cfg_.party)party_.interrupted(cfg_.qa_finish_intent);
         if(qa_move_intent_&&!qa_move_indeterminate_&&cfg_.qa_finish_intent){
             const auto& original=*qa_move_intent_;
             qa_move_indeterminate_=cfg_.qa_finish_intent(
@@ -567,6 +578,16 @@ public:
                     phase(Phase::backoff,"main-quest-reload");
                     return;
                 }
+            }
+            if(cfg_.party&&!party_.done()&&!party_.failed()){
+                const auto view=gameplay_view();
+                const bool owns=cfg_.qa_lease_valid&&cfg_.qa_lease_valid();
+                const bool allowed=cfg_.party_policy&&cfg_.party_policy();
+                const contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,1,owns,true,allowed};
+                party_.tick(*cfg_.party,view,budget,*cfg_.gameplay_catalog,now,
+                    cfg_.qa_start_intent,cfg_.qa_finish_intent,[&](int cmd,std::span<const std::uint8_t> body){
+                        return cfg_.qa_lease_valid()&&cfg_.party_policy()&&peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                    });
             }
             if(cfg_.force_drop_seconds>0&&!forced_drop_ && now-start_online_>=static_cast<std::uint64_t>(cfg_.force_drop_seconds)*1000){
                 forced_drop_=true;suspend("qa-forced-drop");return;
