@@ -37,6 +37,7 @@ struct QuestResources {
     unsigned max_completed=0;
     std::optional<AttributePolicy> attribute_policy;
     unsigned npc_probes=0;float npc_probe_radius=0;
+    unsigned hunt_reject_limit=0; // explicit policy; absent => fail closed
     std::uint64_t decision_ms=0,move_wait_ms=0,reply_ms=0;
     static std::string read(const std::filesystem::path& p,std::size_t max){
         if(std::filesystem::file_size(p)>max)throw std::runtime_error("quest resource exceeds budget");
@@ -141,6 +142,11 @@ struct QuestResources {
                !std::isfinite(r->npc_probe_radius)||r->npc_probe_radius<=r->limits.arrival_tolerance*2||r->npc_probe_radius>1000)
                 throw std::runtime_error("invalid NPC probe policy");
         }
+        if(std::filesystem::exists(dir/"hunt-policy.txt")){
+            std::ifstream policy(dir/"hunt-policy.txt");
+            if(!(policy>>r->hunt_reject_limit)||(policy>>extra)||r->hunt_reject_limit>64)
+                throw std::runtime_error("invalid hunt rejection policy");
+        }
         if(std::filesystem::exists(dir/"attribute-policy.txt"))r->attribute_policy=AttributePolicy::load(dir/"attribute-policy.txt");
         return r;
     }
@@ -184,7 +190,7 @@ class MainQuest {
     mq::Observed observed_;
     hc::HuntCooldown hunt_cooldown_;
     std::uint64_t hunt_wait_until_=0;
-    unsigned hunt_attempts_=0;
+    unsigned hunt_attempts_=0,hunt_rejections_=0;
     int hunt_task_=0;
     AttributeSession attributes_;
     std::optional<Pending> pending_;
@@ -213,10 +219,10 @@ class MainQuest {
     static bool same_role(const contracts::SessionIdentity& a,const contracts::SessionIdentity& b){
         return a.bot_id==b.bot_id&&a.world_id==b.world_id&&a.role_id==b.role_id&&a.lease_epoch==b.lease_epoch;
     }
-    bool unresolved(const QaFinishIntent& finish){
+    bool unresolved(const QaFinishIntent& finish,std::string reason="mainline lost receipt; no replay"){
         if(!pending_||!finish)return false;
         return finish({pending_->request,contracts::RequestPhase::indeterminate,false,false},
-                      pending_->request.session,"mainline lost receipt; no replay",false);
+                      pending_->request.session,reason,false);
     }
 public:
     bool failed()const{return failed_;}
@@ -339,9 +345,35 @@ public:
                     proof=p.tab_received&&p.shop&&ec::reviewed_offer(*p.shop,world.shop);
                     if(proof)verified_shop_=std::tuple{p.task,p.shop->tab,view.session.connection_generation};
                     break;
-                case Kind::hunt_cast:
-                    if(!active||active->db_id!=p.db||map!=p.map||!p.attack||p.hit.rejected()){(void)unresolved(finish);fail("hunt cast rejected or authority changed; no replay");return false;}
+                case Kind::hunt_cast: {
+                    if(!active||active->db_id!=p.db||map!=p.map||!p.attack){
+                        (void)unresolved(finish);fail("hunt cast authority changed; no replay");return false;
+                    }
+                    if(p.hit.ambiguous()){
+                        std::cout<<"main-hunt=AMBIGUOUS task="<<p.task<<" actor="<<p.actor
+                                 <<" ack="<<p.hit.ack().value_or(-1)<<" reason="<<p.hit.reason()<<"\n"<<std::flush;
+                        (void)unresolved(finish,std::string("hunt ambiguous ack=")+std::to_string(p.hit.ack().value_or(-1))+";"+p.hit.reason()+";no replay");
+                        fail("conflicting or unreviewed cast evidence; no replay");return false;
+                    }
+                    if(auto denied=p.hit.denial()){
+                        const auto evidence="server hunt-rejected task="+std::to_string(p.task)+
+                            ";map="+std::to_string(map)+";actor="+std::to_string(p.actor)+";ack="+std::to_string(*denied);
+                        if(!finish({p.request,contracts::RequestPhase::rejected,true,true},view.session,evidence,false)){
+                            fail("cast rejection journal refused");return false;
+                        }
+                        std::cout<<"main-step=REJECTED task="<<p.task<<" kind=hunt-cast ack="<<*denied
+                                 <<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
+                        pending_.reset();
+                        if(!hc::HuntReceipt::transient_denial(*denied)||++hunt_rejections_>cfg.hunt_reject_limit){
+                            fail("cast denial outside recovery policy");return false;
+                        }
+                        // Terminal denial is not a lost ACK. Refresh the world
+                        // before planning a distinct new action, never replay it.
+                        hunt_cooldown_.defer(now,hc::basic_attack_action_gap_ms());
+                        next_=now+cfg.decision_ms;last_reason_.clear();return true;
+                    }
                     proof=p.hit.confirmed();break;
+                }
                 case Kind::buy_item:
                     if(!active||active->db_id!=p.db||map!=p.map||!p.buy){(void)unresolved(finish);fail("purchase authority changed");return false;}
                     proof=ec::purchased(*p.buy,view,now)&&mq::ready(*task,*active);
@@ -395,7 +427,8 @@ public:
                 std::cout<<"main-step=CONFIRMED task="<<p.task<<" kind="<<label(p.kind)<<" generation="
                          <<view.session.connection_generation<<"\n"<<std::flush;
                 if(p.kind==Kind::hunt_cast){
-                    hunt_cooldown_.sent();
+                    hunt_cooldown_.sent(now,hc::basic_attack_action_gap_ms());
+                    hunt_rejections_=0;
                     std::cout<<"main-hunt=HIT task="<<p.task<<" target="<<p.attack->target<<" amount="<<p.hit.hit()->amount<<" hp="<<p.hit.hit()->hp<<" progress="<<active->progress<<"\n"<<std::flush;
                 }
                 if(p.kind==Kind::portal)std::cout<<"main-portal=PASS task="<<p.task<<" from="<<p.map<<" to="<<map
@@ -434,7 +467,7 @@ public:
             if(resource==cfg.hunts.end()||resource->second.spawns.empty()||!cfg.grids.contains(map)){
                 block("hunt requires reviewed current-map monster/skill metadata");return false;
             }
-            if(hunt_task_!=t.id){hunt_task_=t.id;hunt_attempts_=0;hunt_wait_until_=0;}
+            if(hunt_task_!=t.id){hunt_task_=t.id;hunt_attempts_=hunt_rejections_=0;hunt_wait_until_=0;}
             if(hunt_attempts_>=1024){block("bounded hunt action budget exhausted");return false;}
             auto seen=hc::observed_hunt(resource->second.rule,view);
             if(!seen){block("unarmed learned skill or alive role precondition not verified");return false;}
@@ -449,7 +482,11 @@ public:
             std::optional<ktmcore::serialization::Frame> packet;
             std::optional<geo::Position> destination;
             if(mob&&(here-mob->point).length()<=rule.range&&grid.clear(here,mob->point)){
-                if(!hunt_cooldown_.ready(seen->learned.front(),now)){block("waiting for observed skill cooldown");return false;}
+                auto& learned=seen->learned.front();
+                if(!hunt_cooldown_.ready(learned.id,learned.start,learned.cooldown,now)){block("waiting for observed skill or action cooldown");return false;}
+                // Only the local copy is normalized after the conservative gate.
+                // The authoritative World skill projection is never mutated here.
+                learned.start=0;learned.cooldown=0;
                 geo::CombatSkills skills{seen->book,{},seen->learned,true,{role.number(16),role.number(18),role.number(20)},std::int64_t(now)};
                 // Only one actual matching monster enters the core casting scene.
                 scene.monsters=std::span<const geo::Monster>(mob,1);

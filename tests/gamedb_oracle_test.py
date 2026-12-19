@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
-from gamedb_oracle import expected_mainline, compare_mainline, GameDBOracle
+from gamedb_oracle import expected_mainline, compare_mainline, GameDBOracle, solo_monster_exp, hunt_kill_counts
 
 
 class OracleTest(unittest.TestCase):
@@ -64,6 +64,34 @@ class OracleTest(unittest.TestCase):
     def test_reject_seeded_baseline(self):
         self.before['xp']=1
         with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,[100])
+
+    def test_solo_monster_exp_source_formula(self):
+        for base,player,monster,want in [(0,5,5,50),(0,9,9,100),(100,5,20,1),
+            (100,5,15,40),(100,15,5,80),(100,40,5,40),(100,100,5,1),(100,100,95,100)]:
+            self.assertEqual(solo_monster_exp(base,player,monster),want)
+
+    def test_hunt_expected_from_receipts_not_db_xp(self):
+        config=self.bundle/'resources/Config/Config'
+        p=config/'KT_Task/SystemTasks.xml'; root=ET.parse(p).getroot()
+        ET.SubElement(root,'Task',ID='103',TaskClass='0',PrevTask='102',TargetType='2',TargetNPC='2201',
+            PropsName='2915',TargetNum='2',Taskaward='',Experienceaward='100',Bac='0',BacKhoa='0',DongKhoa='0')
+        ET.ElementTree(root).write(p)
+        (config/'KT_Monster').mkdir(); monsters=ET.Element('Monsters')
+        ET.SubElement(monsters,'Monster',ID='2201',Level='5',Exp='0',MonsterType='0',DropID='0')
+        ET.ElementTree(monsters).write(config/'KT_Monster/Monsters.xml')
+        chain=[100,101,102,103]
+        with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,chain)
+        r=lambda i,actor,hp,amount,kind: ('bot',str(i),'b1.combat.cast','confirmed',
+            f'server hunt-cast task=103;map=35;xp=700;level=2;monster=2201;actor={actor};hp-before=20;hp-after={hp};damage={amount};hit-kind={kind}')
+        rows=[r(1,101,0,20,4),r(2,102,5,15,4),r(3,102,0,5,4),r(4,103,0,20,4)]
+        counts=hunt_kill_counts(self.bundle,chain,rows)
+        self.assertEqual(counts,{103:3})
+        expected=expected_mainline(self.bundle,self.before,chain,counts)
+        self.assertEqual(expected['xp'],950) # 700 + 3*50 + 100, not final DB value
+        self.assertEqual(expected['kill_counts'],counts)
+        with self.assertRaises(RuntimeError):hunt_kill_counts(self.bundle,chain,rows+[rows[-1]])
+        with self.assertRaises(RuntimeError):hunt_kill_counts(self.bundle,chain,[r(5,103,0,0,1)])
+        with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,chain,{103:1})
 
     def test_reject_sql_write_before_process_spawn(self):
         # Construct without connecting: mutation must be rejected before mysql.

@@ -24,7 +24,9 @@ int main() {
     const auto schema = serialization::build_schema({
         {"sprite_move_data","int int int int int text",{{6,{std::string{}}}}},
         {"scmap_change","int int int int int int int uint",{}},
-        {"c2_g_use_skill","int int int int int",{}}
+        {"c2_g_use_skill","int int int int int",{}},
+        {"g2_c_use_skill_result","int int int",{}},
+        {"skill_result","int int int int int",{}}
     });
     CHECK(schema);
 
@@ -156,11 +158,49 @@ int main() {
     damage.combat.hits[0].hit.source=17;
     receipt.observe(45014,damage,newer);CHECK(!receipt.confirmed());
     receipt.observe(45014,damage,authority);CHECK(receipt.confirmed());
+    // A stale client HP snapshot is not the authority for a server hit.
+    receipt.begin(*actual.command);
+    receipt.observe(45009,ack,authority);
+    damage.combat.hits[0].hit={17,102,4,5,140}; // regen before impact
+    receipt.observe(45014,damage,authority);CHECK(receipt.confirmed());
+    receipt.begin(*actual.command);receipt.observe(45009,ack,authority);
+    damage.combat.hits[0].hit={17,102,1,0,150};
+    receipt.observe(45014,damage,authority);CHECK(receipt.confirmed());
+    receipt.begin(*actual.command);
+    session::WorldEvent denied;denied.combat.cast=serialization::Object{{1,{std::int64_t{2}}}};
+    receipt.observe(45009,denied,newer);CHECK(!receipt.denial());
+    receipt.observe(45009,denied,authority);CHECK(receipt.denial()==2&&!receipt.confirmed());
+    receipt.observe(45014,damage,authority);CHECK(receipt.ambiguous()&&!receipt.denial());
+    receipt.begin(*actual.command);receipt.observe(45009,denied,authority);
+    receipt.observe(45009,denied,authority);CHECK(receipt.ambiguous()&&!receipt.denial());
+    receipt.begin(*actual.command);denied.combat.cast=serialization::Object{};
+    receipt.observe(45009,denied,authority);CHECK(receipt.ambiguous()&&!receipt.denial());
+    receipt.begin(*actual.command);denied.combat.cast=serialization::Object{{2,{std::int64_t{100}}}};
+    receipt.observe(45009,denied,authority);CHECK(receipt.denial()==0);
+    receipt.begin(*actual.command);denied.combat.cast=serialization::Object{{1,{std::int64_t{8}}}};
+    receipt.observe(45009,denied,authority);CHECK(receipt.ambiguous()&&!receipt.denial());
+    receipt.begin(*actual.command);receipt.observe(45009,ack,authority);
+    damage.combat.hits[0].hit={17,102,4,5,0};receipt.observe(45014,damage,authority);
+    receipt.observe(45014,damage,authority);CHECK(receipt.ambiguous()&&!receipt.confirmed());
+    // Exercise the real ktmcore decoder: protobuf zero result is omitted.
+    receipt.begin(*actual.command);
+    auto wire_none=serialization::encode_message(*schema,"g2_c_use_skill_result",serialization::Object{{2,{std::int64_t{10}}}});
+    CHECK(wire_none);auto event_none=hunt.receive({45009,*wire_none},*schema,true);
+    receipt.observe(45009,event_none,authority);CHECK(receipt.denial()==0);
+    receipt.begin(*actual.command);
+    auto wire_ack=serialization::encode_message(*schema,"g2_c_use_skill_result",serialization::Object{{1,{std::int64_t{19}}}});
+    auto wire_hit=serialization::encode_message(*schema,"skill_result",serialization::Object{{1,{std::int64_t{17}}},{2,{std::int64_t{102}}},{3,{std::int64_t{4}}},{4,{std::int64_t{10}}},{5,{std::int64_t{0}}}});
+    CHECK(wire_ack&&wire_hit);receipt.observe(45009,hunt.receive({45009,*wire_ack},*schema,true),authority);
+    CHECK(!receipt.confirmed());receipt.observe(45014,hunt.receive({45014,*wire_hit},*schema,true),authority);
+    CHECK(receipt.confirmed()&&receipt.hit()->hp==0);
     combat::HuntCooldown cooldown;
     ktmcore::gameplay::Learned ability{1,1,0,100000000000,500,true};
-    CHECK(!cooldown.ready(ability,100));CHECK(!cooldown.ready(ability,599));
-    CHECK(cooldown.ready(ability,600));cooldown.sent();
-    ability.start=100000000000;ability.cooldown=500;
-    CHECK(!cooldown.ready(ability,800));ability.start+=500;
-    CHECK(!cooldown.ready(ability,801));CHECK(cooldown.ready(ability,1301));
+    const auto gap=combat::basic_attack_action_gap_ms();CHECK(gap>=900);
+    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,100));
+    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,599));
+    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,600));cooldown.sent(600,gap);
+    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,800));ability.start+=500;
+    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,801));
+    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,600+gap-1));
+    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,600+gap));
 }

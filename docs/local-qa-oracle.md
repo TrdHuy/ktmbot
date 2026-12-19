@@ -78,7 +78,7 @@ binary/config hashes are evidence. A failed run can write
 files and account credentials out of evidence. The oracle currently supports
 fixed-reward mainline target types 0/3/4/5/8 (reviewed item and bound-silver
 shop scripts). An experimental hunt slice adds target types 1/2 only for
-reviewed normal monsters with zero ordinary XP and no ordinary drop table,
+reviewed normal monsters without an ordinary drop table,
 and a reviewed cost-free basic attack. Quest item rewards/consumption are
 checked independently. This slice is not a proof of general B1 combat/loot,
 faction, arbitrary crafting/trade, activity rewards or B3/B6 assertions.
@@ -104,3 +104,25 @@ copied stopped store failed to reach NPC 3583 on a fresh position read. No
 hunt cast was sent in either failure. Reconcile the unresolved movement
 before any retry; do not restore the prior successful snapshot to hide it.
 
+
+
+### Cập nhật kiểm chứng combat và tổ đội
+
+- Oracle săn quái chỉ áp dụng cho quái thường, solo, không buff tăng EXP và
+  không có bảng rơi vật phẩm thường. `Exp=0` kích hoạt bảng kinh nghiệm mặc
+  định của `MonsterDeadHelper.cs`, không có nghĩa là không nhận EXP. Tính
+  EXP từng kill theo level hiện tại, từ receipt cast được server xác nhận,
+  không lấy EXP trong GameDB làm expected. Kết quả còn phụ thuộc tính đúng
+  của receipt; đây không phải một packet capture độc lập thứ hai.
+- Task thu vật phẩm có xác suất rơi cần số vật phẩm thật trong túi và
+  turn-in được xác nhận, không suy ra số vật phẩm từ số kill. Oracle đối
+  chiếu chính xác phần thưởng, EXP, bạc, task history và túi sau stop.
+- Một cast bị từ chối rõ ràng theo precondition đã review được journal là
+  `rejected`, có thể refresh session rồi tạo intent mới trong giới hạn
+  `hunt-policy.txt`; không gửi lại intent cũ. Mất ACK, receipt mâu thuẫn
+  hoặc timeout vẫn `indeterminate` và dừng, không được bỏ qua.
+- Ca `--scenario party --team-capacity 6 --party-leave` dùng thêm tín hiệu
+  hoàn tất mục tiêu QA đã cấu hình từ đúng peer trong tổ đội, chứng minh
+  chặn rời sớm và roster server của cả hai phía sau rời. Không suy diễn
+  hoạt động thật đã hoàn tất từ chat bất kỳ; không phải scheduler hoặc
+  bằng chứng cam kết được lưu qua restart. Không thay đổi ADR.

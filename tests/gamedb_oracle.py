@@ -114,7 +114,66 @@ def bag_counts(state):
     return out
 
 
-def expected_mainline(bundle, before, chain):
+# GameServer 5f6d937: MonsterDeadHelper.cs blob b21cc4681e1e963603ef1a16c65fbdc5c7ee57c0
+# ExpInit/ProcessMonsterDeadByClient/_CalcPlayerExpByLevel. Solo normal,
+# unbuffed kills only. Exp=0 means fallback, not zero gain. First key
+# strictly greater than monster level is intentional (server LINQ order).
+DEFAULT_MONSTER_EXP = ((1,50),(9,50),(10,100),(19,100),(20,150),(29,150),
+    (30,200),(39,200),(40,300),(49,300),(50,400),(59,400),(60,500),(69,500),
+    (70,650),(79,650),(80,800),(89,800),(90,850),(99,850),(100,900),(109,900),
+    (110,950),(119,950),(120,1000),(129,1000),(130,1100),(139,1100),(140,1250),(150,1250))
+
+
+def solo_monster_exp(base_exp, player_level, monster_level):
+    require(all(type(x) is int for x in (base_exp,player_level,monster_level)) and
+            0<=base_exp<=100000000 and 1<=player_level<=150 and 1<=monster_level<=150,
+            'invalid solo monster XP inputs')
+    base=base_exp or next((value for key,value in DEFAULT_MONSTER_EXP if key>monster_level),0)
+    diff=player_level-monster_level
+    if player_level>=100: value=base if monster_level>=90 else 1
+    elif diff < -13: value=1
+    elif diff < -5: value=base*(14+diff)//10
+    elif diff <=5: value=base
+    elif diff <=20: value=base*(30-diff)//25
+    else: value=base*2//5
+    return max(1,value)
+
+
+def hunt_kill_counts(bundle, chain, receipts):
+    """Derive counts from distinct server-confirmed journal hits, never DB XP.
+
+    Scope: solo quest hunt using one outstanding direct single-target cast.
+    This is independent expected reward calculation, not an independent
+    packet capture; mismatched final DB XP fails instead of being normalized.
+    """
+    tasks={int(t.attrib['ID']):t.attrib for t in ET.parse(Path(bundle)/
+           'resources/Config/Config/KT_Task/SystemTasks.xml').iter('Task')}
+    counts=Counter(); seen=set()
+    for bot,intent,operation,status,receipt in receipts:
+        if operation!='b1.combat.cast': continue
+        require((bot,intent) not in seen,'duplicate combat journal receipt')
+        seen.add((bot,intent))
+        if status=='rejected':
+            denial=re.fullmatch(r'server hunt-rejected task=(\d+);map=(\d+);actor=(\d+);ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18)',receipt or '')
+            require(denial is not None,'unreviewed combat rejection receipt')
+            task,map_id,actor=map(int,denial.groups())
+            require(task in chain and tasks.get(task,{}).get('TargetType') in ('1','2') and map_id>0 and actor>0,
+                    'unrelated combat rejection receipt')
+            continue
+        require(status=='confirmed','unresolved combat journal receipt')
+        match=re.fullmatch(r'server hunt-cast task=(\d+);map=(\d+);xp=(\d+);level=(\d+);monster=(\d+);actor=(\d+);hp-before=(\d+);hp-after=(\d+);damage=(\d+);hit-kind=(\d+)',receipt or '')
+        require(match is not None,'invalid combat hit receipt')
+        task,map_id,_,_,monster,actor,hp0,hp1,damage,kind=map(int,match.groups())
+        t=tasks.get(task,{})
+        require(task in chain and t.get('TargetType') in ('1','2') and int(t.get('TargetNPC','0'))==monster and
+                map_id>0 and actor>0 and hp0>0,'unrelated combat receipt')
+        require((kind in (4,5) and damage>0) or (kind in (1,2,3) and damage==0 and hp1>0),
+                'invalid combat outcome')
+        if hp1==0: counts[task]+=1
+    return dict(counts)
+
+
+def expected_mainline(bundle, before, chain, kill_counts=None):
     """Calculate expected persisted rewards independently of the C++ planner.
 
     Scope: deterministic mainline talk/quiz, reviewed item use, transfer and
@@ -130,6 +189,15 @@ def expected_mainline(bundle, before, chain):
             'DB oracle requires an unseeded level-1 role')
     level,xp,silver,bound=before['level'],before['xp'],before['silver'],before['bound_silver']
     items=bag_counts(before)
+    kill_counts={} if kill_counts is None else {int(k):v for k,v in kill_counts.items()}
+    require(all(k in chain and type(v) is int and 0<v<=1024 for k,v in kill_counts.items()),'invalid kill counts')
+    def gain(amount):
+        nonlocal level,xp
+        xp+=amount
+        while True:
+            limit=thresholds.get(level,0);require(limit>0,'missing level threshold')
+            if xp<limit:break
+            xp-=limit;level+=1
     for i,taskid in enumerate(chain):
         t=tasks[taskid]
         require(int(t['TaskClass'])==0 and (i==0 or int(t['PrevTask'])==chain[i-1]),'unexpected mainline link')
@@ -138,18 +206,22 @@ def expected_mainline(bundle, before, chain):
         kind=int(t['TargetType'])
         require(kind in (0,1,2,3,4,5,8),'unsupported target type in DB oracle')
         if kind in (1,2):
-            # This oracle only supports quest monsters with zero natural EXP
-            # and no normal drop table, whose quest goods are granted directly
-            # then consumed at turn-in. Unknown farming rewards stay unsupported.
+            # Only normal solo monsters with no normal drop table. The QA
+            # receipt count is the number killed, not the random quest items.
             catalog={int(m.attrib['ID']):m.attrib for m in ET.parse(config/'KT_Monster/Monsters.xml').iter('Monster')}
             monster=catalog.get(int(t['TargetNPC']))
-            require(monster and monster.get('Exp')=='0' and monster.get('DropID')=='0' and monster.get('MonsterType')=='0',
-                    'unsupported non-deterministic ordinary monster reward in oracle')
+            require(monster and monster.get('DropID')=='0' and monster.get('MonsterType')=='0',
+                    'unsupported ordinary monster reward in oracle')
+            count=int(t['TargetNum']);kills=kill_counts.get(taskid,0)
+            require(count>0 and kills>=count and (kind==2 or kills==count), 'missing/invalid confirmed kill evidence')
             if kind==2:
-                item,count=int(t['PropsName']),int(t['TargetNum'])
-                require(count>0 and items[item]==0,'quest drop objective requires no prior quest items')
-                # Successful completion proves target count granted and consumed;
-                # final bag must contain no surplus of that quest-only item.
+                item=int(t['PropsName'])
+                require(items[item]==0,'quest drop objective requires no prior quest items')
+                # Server grants one item only on successful random roll and
+                # caps progress; turn-in consumes those items, not every kill.
+            for _ in range(kills):gain(solo_monster_exp(int(monster['Exp']),level,int(monster['Level'])))
+        else:
+            require(taskid not in kill_counts,'kill evidence for non-hunt quest')
         if kind==3:
             item,count=int(t['PropsName']),int(t['TargetNum'])
             needed=max(0,count-items[item])
@@ -170,11 +242,7 @@ def expected_mainline(bundle, before, chain):
             v=entry.split(','); require(len(v)>=2,'invalid fixed reward')
             item,count=map(int,v[:2]);require(item>0 and count>0,'invalid reward values')
             items[item]+=count
-        xp+=int(t['Experienceaward']);silver+=int(t['Bac']);bound+=int(t['BacKhoa'])
-        while True:
-            limit=thresholds.get(level,0);require(limit>0,'missing level threshold')
-            if xp<limit:break
-            xp-=limit;level+=1
+        gain(int(t['Experienceaward']));silver+=int(t['Bac']);bound+=int(t['BacKhoa'])
     # Independent final-map/location assertion from the destination NPC source.
     positions=[]
     final=tasks[chain[-1]]
@@ -191,7 +259,8 @@ def expected_mainline(bundle, before, chain):
         require(positions,'final quest destination absent from verified map metadata')
     return {'role':before['role'],'name':before['name'],'level':level,'xp':xp,'silver':silver,
             'bound_silver':bound,'main_task':chain[-1],'chain':chain,'bag':dict(sorted((k,v) for k,v in items.items() if v)),
-            'task_config_sha256':sha(task_file),'level_config_sha256':sha(levels_file),'destination_npcs':positions}
+            'task_config_sha256':sha(task_file),'level_config_sha256':sha(levels_file),'destination_npcs':positions,
+            **({'kill_counts':kill_counts} if kill_counts else {})}
 
 
 def compare_mainline(expected, actual):
@@ -212,8 +281,8 @@ def compare_mainline(expected, actual):
             f'GameDB bag mismatch: expected={expected["bag"]} actual={dict(bag_counts(actual))}')
 
 
-def verify_mainline(oracle, before, chain, evidence, timeout=25):
-    expected=expected_mainline(oracle.bundle,before,chain)
+def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=None):
+    expected=expected_mainline(oracle.bundle,before,chain,kill_counts)
     path=Path(evidence)/'gamedb-oracle.json'
     deadline=time.monotonic()+timeout; error='no sample'; actual=None; previous=None
     while time.monotonic()<deadline:

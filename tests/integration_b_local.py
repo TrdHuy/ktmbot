@@ -22,7 +22,7 @@ import tempfile
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
-from gamedb_oracle import GameDBOracle, verify_mainline, expected_mainline, compare_mainline
+from gamedb_oracle import GameDBOracle, verify_mainline, expected_mainline, compare_mainline, hunt_kill_counts
 from quest_hunt_source import hunt_rules
 from quest_shop_source import rules_for
 
@@ -174,6 +174,8 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         data=''.join(f'{r["map"]} {r["skill"]} {r["monster"]} {r["range"]} {r["min_level"]} {r["x"]} {r["y"]} {r["sha"]}\n' for r in hunts).encode()
         (directory/'quest-hunt.txt').write_bytes(data)
         (directory/'quest-hunt.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
+        # Bounded QA recovery policy for reviewed explicit pre-action denials.
+        (directory/'hunt-policy.txt').write_text('8\n')
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
                       'reviewed_hunt_rules':hunts,'completed_prefix':completed_prefix,
                       'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence,
@@ -181,7 +183,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
     return expected
 
 
-def prepare_party(bundle, directory, resource_sha, capacity):
+def prepare_party(bundle, directory, resource_sha, capacity, leave=False):
     folder = map_metadata(bundle, 6)
     flags = ET.parse(folder / 'MapSetting.xml').getroot().find('Team')
     require(flags is not None and flags.get('AllowTeam') == 'true', 'party disabled')
@@ -191,6 +193,9 @@ def prepare_party(bundle, directory, resource_sha, capacity):
     directory.mkdir()
     (directory / 'party.txt').write_text(f"{resource_sha} 20000 1500 128 512 4 200\n6 {' '.join(str(int(x == 'true')) for x in permissions)} {capacity}\n")
     (directory / 'chat.txt').write_text('Hello party\nReady for quest\n')
+    if leave:
+        require(permissions[3]=='true','source does not permit party leave in this map')
+        (directory / 'party-leave.txt').write_text('QA cooperative goal complete\n')
 
 
 def prepare_portal(bundle, directory, resource_sha, destination):
@@ -210,6 +215,12 @@ def prepare_portal(bundle, directory, resource_sha, destination):
     directory.mkdir(); (directory/'Obs.txt').write_bytes(raw)
     (directory/'move.txt').write_text(f'6 {width} {height} {tx} {ty} 50000 100000 128 2 40 {resource_sha}\n')
     (directory/'portal.txt').write_text(f'{gid} {destination} {ex} {ey} {radius} {x} {y}\n')
+
+
+def terminal_receipt(operation, status, receipt):
+    return bool(receipt) and (status=='confirmed' or (status=='rejected' and
+        operation=='b1.combat.cast' and re.fullmatch(
+            r'server hunt-rejected task=\d+;map=\d+;actor=\d+;ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18)',receipt)))
 
 
 def run(args):
@@ -241,7 +252,7 @@ def run(args):
                 'only previous isolated harness role can resume')
         # Independently recalculate prefix from original fresh baseline and
         # current resources, then prove the account still has that state.
-        proof=expected_mainline(bundle,resume['before'],prefix)
+        proof=expected_mainline(bundle,resume['before'],prefix,resume['expected'].get('kill_counts'))
         compare_mainline(proof,resume['actual'])
         current=oracle.stable_snapshot(resume['actual']['role'],resume['actual']['name'])
         compare_mainline(proof,current)
@@ -255,7 +266,7 @@ def run(args):
     directory=root/'knowledge'
     expected=None
     if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix))
-    elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity)
+    elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
     if prefix:require(expected[:len(prefix)]==prefix,'resume chain differs from source')
     if args.allocate:
@@ -263,6 +274,7 @@ def run(args):
         (directory/'attribute-policy.txt').write_text('1 1 1 1 4\n')
     db=root/'bots.sqlite'; token=secrets.token_hex(24); procs=[]
     prior_intents=set()
+    prior_rows=set()
     if resume:
         # Resume the durable BotStore identity, not a new bot assigned an
         # existing higher-level role. Copy the stopped DB via SQLite backup.
@@ -272,8 +284,10 @@ def run(args):
             bots=src.execute('SELECT id,account,role_id,desired,status FROM bots').fetchall()
             require(bots==[(account,account,resume['actual']['role'],'offline','offline')], 'prior BotStore role or lifecycle mismatch')
             require(src.execute('SELECT COUNT(*) FROM leases WHERE expires<>0').fetchone()[0]==0,'prior BotStore lease still active')
-            old=src.execute('SELECT bot_id,intent_id,status,server_result FROM intents').fetchall()
-            require(old and all(x[0]==account and x[2]=='confirmed' and x[3] for x in old),'prior BotStore contains unresolved intents')
+            old=src.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents').fetchall()
+            require(old and all(x[0]==account and terminal_receipt(x[2],x[3],x[4]) for x in old),'prior BotStore contains unresolved intents')
+            require(hunt_kill_counts(bundle,prefix,old)=={int(k):v for k,v in resume['expected'].get('kill_counts',{}).items()},'prior kill evidence mismatch')
+            prior_rows=set(old)
             prior_intents={(x[0],x[1]) for x in old}
             with sqlite3.connect(db) as dest:src.backup(dest)
     with socket.socket() as s:
@@ -330,6 +344,7 @@ def run(args):
             (root/'gamedb-before.json').write_text(json.dumps(before,indent=2)+'\n')
             api('POST','/config',{'scope':'bot','subject':accounts[0],'key':'main_quest','value':'enabled'})
         terminal={'mainline':'main-quest=PASS','party':'b6-party=PASS','portal':'b1-portal=PASS'}[args.scenario]
+        if args.party_leave: terminal='b6-party-leave=PASS'
         deadline=time.monotonic()+args.timeout
         while time.monotonic()<deadline:
             log=(root/'worker.log').read_text(errors='replace')
@@ -339,9 +354,9 @@ def run(args):
         else: raise RuntimeError('gameplay proof timeout')
         with sqlite3.connect(db) as sql:
             rows=sql.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents').fetchall()
-            require(prior_intents.issubset({(r[0],r[1]) for r in rows if r[3]=='confirmed' and r[4]}),'prior intent receipts changed')
+            require(prior_rows.issubset(set(rows)),'prior intent receipts changed')
             receipts=[(r[0],r[2],r[3],r[4]) for r in rows if (r[0],r[1]) not in prior_intents]
-        require(receipts and all(status=='confirmed' and receipt for _,_,status,receipt in receipts),'unresolved or missing journal receipts')
+        require(receipts and all(terminal_receipt(op,status,receipt) for _,op,status,receipt in receipts),'unresolved or missing journal receipts')
         if args.scenario=='mainline':
             completed=[int(x) for x in re.findall(r'main-task=COMPLETE task=(\d+)',log)]
             require(completed==expected[len(prefix):],'wrong quest chain')
@@ -349,7 +364,8 @@ def run(args):
                 hits=re.findall(r'main-hunt=HIT task=(\d+) target=(\d+) amount=(\d+) hp=(\d+) progress=(\d+)',log)
                 require(any(int(h[2])>0 for h in hits) and any(int(h[2])>0 and int(h[3])==0 for h in hits),'missing positive server damage/kill proof')
             quest_receipts=[r for r in receipts if r[1]!='b3.attributes.allocate']
-            require(len(quest_receipts)==log.count('main-step=QUEUED')==log.count('main-step=CONFIRMED'),'send/receipt mismatch')
+            require(len(quest_receipts)==log.count('main-step=QUEUED')==log.count('main-step=CONFIRMED')+log.count('main-step=REJECTED'),'send/receipt mismatch')
+            require(sum(r[2]=='rejected' for r in quest_receipts)==log.count('main-step=REJECTED'),'rejection receipt mismatch')
             if args.require_portal:
                 require(log.count('main-portal=PASS')>0 and log.count('main-portal=PASS')==log.count('main-portal-region=PASS'),'normal same-socket portal and persisted destination required')
             if args.allocate:
@@ -357,7 +373,15 @@ def run(args):
         elif args.scenario=='party':
             rows=re.findall(r'b6-party=PASS role=(\d+) peer=(\d+) team=(\d+) leader=(\d+) mode=(lead|join) members=(\d+) generation=(\d+)',log)
             require(len(rows)==2 and rows[0][0]!=rows[1][0] and rows[0][1]==rows[1][0] and rows[1][1]==rows[0][0] and rows[0][2:4]==rows[1][2:4] and all(r[5]=='2' for r in rows),'party membership mismatch')
-            require(len(receipts)==3 and log.count('b6-chat=GREETING')==log.count('b6-chat=REPLY')==1,'missing party/chat proof')
+            require(len(receipts)==(4 if args.party_leave else 3) and log.count('b6-chat=GREETING')==log.count('b6-chat=REPLY')==1,'missing party/chat proof')
+            if args.party_leave:
+                require(log.count('b6-party-goal=RELEASE_SIGNAL')==1 and log.count('b6-party-commitment=DENIED_EARLY_LEAVE')==1,'missing commitment gate proof')
+                leaves=re.findall(r'b6-party-leave=PASS role=(\d+) peer=(\d+) old_team=(\d+) team=(-?\d+) members=(\d+) mode=(lead|join)',log)
+                require(len(leaves)==2 and {r[5] for r in leaves}=={'lead','join'} and {r[0] for r in leaves}=={r[0] for r in rows} and
+                        all(r[2]==rows[0][2] for r in leaves),'leave roster identity mismatch')
+                follower=next(r for r in leaves if r[5]=='join');leader=next(r for r in leaves if r[5]=='lead')
+                require(follower[3:5]==('-1','0') and leader[3:5] in (('-1','0'),(rows[0][2],'1')),'wrong post-leave server roster')
+                require(sum('server team=-1;leader=' in r[3] and ';members=0;' in r[3] for r in receipts)==1,'missing durable leave receipt')
         else:
             require(log.count('b1-portal=QUEUED')==1 and log.count('b1-portal-region=PASS')==1 and len(receipts)==2,'same-socket + persistent portal proof required')
         if oracle:
@@ -368,7 +392,8 @@ def run(args):
                 if 'bot-stopped='+accounts[0] in (root/'worker.log').read_text(errors='replace'):break
                 time.sleep(.2)
             else:raise RuntimeError('worker did not stop before DB assertion')
-            verify_mainline(oracle,before,expected,root)
+            kills=hunt_kill_counts(bundle,expected,rows)
+            verify_mainline(oracle,before,expected,root,kill_counts=kills)
         print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity} db_oracle={bool(oracle)}',flush=True)
     finally:
         for p,log in reversed(procs):
@@ -403,7 +428,10 @@ if __name__=='__main__':
     p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
     p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')
     p.add_argument('--allocate',action='store_true',help='B3 opt-in: allocate 4 naturally earned points after mainline, verify persistence')
+    p.add_argument('--party-leave',action='store_true',help='isolated QA: prove commitment gate and both server rosters after release/leave')
     p.add_argument('--team-capacity',type=int,default=0,help='verified from exact source KTTeamManager.MaxTeamSize')
     p.add_argument('--destination',type=int,default=28)
     p.add_argument('--timeout',type=int,default=360)
-    run(p.parse_args())
+    args=p.parse_args()
+    if args.party_leave and args.scenario!='party':p.error('--party-leave requires party scenario')
+    run(args)

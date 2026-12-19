@@ -1,5 +1,7 @@
 #pragma once
 #include "planner.hpp"
+#include "hunt_cooldown.hpp"
+#include <ktmcore/gameplay/combat_state.hpp>
 #include "../movement/grid.hpp"
 #include "../quest/observed.hpp"
 #include <limits>
@@ -52,54 +54,74 @@ inline std::optional<HuntScene> observed_hunt(const BasicAttackRule& rule,
     }
     return out;
 }
-// Server cooldown stamps use DateTime.Now.Ticks/ms, not our monotonic
-// clock. On each change wait the entire reported duration from observation;
-// conservative even when a prior cooldown has already partly elapsed.
-class HuntCooldown {
-    std::optional<std::tuple<int,std::int64_t,std::int64_t>> stamp_;
-    std::uint64_t until_=0;
-    bool waiting_update_=false;
-public:
-    void reset(){stamp_.reset();until_=0;waiting_update_=false;}
-    bool ready(geo::Learned& learned,std::uint64_t now){
-        auto key=std::tuple{learned.id,learned.start,learned.cooldown};
-        if(!stamp_||key!=*stamp_){
-            stamp_=key;waiting_update_=false;
-            until_=now+std::uint64_t(learned.start?learned.cooldown:0);
-        }
-        if(waiting_update_||now<until_)return false;
-        // Cooling has been independently satisfied against a conservative
-        // local deadline. Use that same clock for ktmcore's validation.
-        learned.start=0;learned.cooldown=0;return true;
-    }
-    void sent(){waiting_update_=true;}
-};
-// ACK Success=19 in the pinned GameServer; Miss=1 / Adjust=2 / Immune=3
-// are distinct explicit hit outcomes. A success ACK alone proves no damage.
+// GameServer KTGlobal.MaxAttackActionDuration is 0.8s and the global
+// attack-speed addition is 0.1s (KTSkillManager::UseSkill, GS c0f5a92).
+// Reuse the core's clamped timing formula at minimum attack speed; this
+// is a conservative upper bound on the action gate, not a skill cooldown.
+inline std::uint64_t basic_attack_action_gap_ms(){
+    return std::uint64_t(geo::SkillTiming::window(0))+100u;
+}
+// Reviewed GameServer 5f6d937 KTSkillManager.UseSkill_CheckCondition:
+// non-success precondition results occur before the skill cost and action.
+// ACK carries no request/target ID; only the single pending cast on the
+// same socket/generation may consume it. Missing/conflicting evidence is
+// indeterminate, not a server denial. HP can regenerate between snapshots.
 class HuntReceipt {
-    std::int64_t target_=0,hp_=0;
+    std::int64_t target_=0;
     contracts::SessionIdentity authority_;
-    bool accepted_=false,observed_=false,invalid_=false;
+    std::optional<std::int64_t> ack_;
+    bool invalid_=false, own_action_=false;
+    const char* reason_="awaiting cast receipt";
     std::optional<ktmcore::protocol::Hit> hit_;
+    void invalidate(const char* why){invalid_=true;reason_=why;}
 public:
-    void begin(const CastCommand& cast){authority_=cast.request.session;target_=cast.target;hp_=cast.target_hp_before;accepted_=observed_=invalid_=false;hit_.reset();}
+    static bool precondition_denial(std::int64_t code){
+        // 8 and 9 are enum values without a reviewed pre-action return path.
+        return (code>=0&&code<=7)||(code>=10&&code<=18);
+    }
+    static bool transient_denial(std::int64_t code){return code==0||code==2||code==6||code==7||code==12;}
+    void begin(const CastCommand& cast){
+        authority_=cast.request.session;target_=cast.target;ack_.reset();hit_.reset();
+        invalid_=own_action_=false;reason_="awaiting cast receipt";
+    }
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority){
         if(!contracts::same_authority(authority_,authority)||target_<=0||invalid_)return;
-        if(command==45009&&event.combat.cast){
-            if(observed_){invalid_=true;return;}
-            observed_=true;accepted_=wire::number(*event.combat.cast,1)==19;
-            if(!accepted_)invalid_=true;
+        if(command==45009){
+            if(ack_){invalidate("duplicate cast ACK");return;}
+            if(!event.combat.cast){invalidate("undecodable cast ACK");return;}
+            const auto& row=*event.combat.cast;
+            const auto* code=wire::get<std::int64_t>(row,1);
+            // Protobuf omits zero fields. An omitted result is None only
+            // when the position fields identify a nonempty actual reply.
+            const auto* x=wire::get<std::int64_t>(row,2);
+            const auto* y=wire::get<std::int64_t>(row,3);
+            if(!code&&!x&&!y){invalidate("empty cast ACK");return;}
+            ack_=code?*code:0;
+            if(*ack_!=19&&!precondition_denial(*ack_)){invalidate("unreviewed cast ACK status");return;}
         }
+        if(command==45010&&event.combat.skill&&wire::number(*event.combat.skill,1)==authority.role_id)
+            own_action_=true;
         for(const auto& value:event.combat.hits){
             const auto& h=value.hit;
             if(!value.monster||h.source!=authority.role_id||h.target!=target_)continue;
-            const bool damaged=(h.kind==4||h.kind==5)&&h.amount>0&&h.hp>=0&&h.hp<hp_;
-            const bool resisted=h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp==hp_;
-            if(damaged||resisted){if(hit_)invalid_=true;else hit_=h;}
+            // Damage and HP are server-authored, not a subtraction from
+            // potentially stale client HP. A miss can coincide with regen.
+            const bool damaged=(h.kind==4||h.kind==5)&&h.amount>0&&h.hp>=0;
+            const bool resisted=h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp>0;
+            if(!damaged&&!resisted){invalidate("invalid hit outcome");return;}
+            if(hit_){invalidate("multiple matching hit outcomes");return;}
+            hit_=h;
         }
+        if(ack_&&*ack_!=19&&(hit_||own_action_))invalidate("denial contradicts server action/hit");
     }
-    bool confirmed()const{return accepted_&&hit_.has_value()&&!invalid_;}
-    bool rejected()const{return invalid_;}
+    bool confirmed()const{return ack_&&*ack_==19&&hit_.has_value()&&!invalid_;}
+    bool ambiguous()const{return invalid_;}
+    std::optional<std::int64_t> denial()const{
+        if(!invalid_&&ack_&&precondition_denial(*ack_)&&!hit_&&!own_action_)return ack_;
+        return {};
+    }
+    const char* reason()const{return reason_;}
+    const auto& ack()const{return ack_;}
     const std::optional<ktmcore::protocol::Hit>& hit()const{return hit_;}
 };
 }
