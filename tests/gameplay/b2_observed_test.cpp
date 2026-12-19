@@ -34,6 +34,13 @@ int main(){try{
     check(ktmbot::gameplay::npc::select(observed.menu()->dialog,id,6786,7,100).kind==ktmbot::gameplay::npc::Selection::Kind::choice,"live selection");
     observed.observe(50033,{},world,id,7);
     check(!observed.menu(),"closed dialog invalidated");
+    world.population.residents[0]=std::make_shared<ktmcore::state::Entity>(ser::Object{{2,{std::int64_t(6777)}}});
+    event={};event.dialog_row=ser::Object{{4,{ser::Object{{105,{std::string("quest")}}}}}};
+    observed.observe(50005,event,world,id,8);
+    check(observed.menu()&&observed.menu()->dialog.actor_id==0&&observed.menu()->dialog.template_id==6777,"omitted protobuf NPC ID zero");
+    check(ktmbot::gameplay::npc::select(observed.menu()->dialog,id,6777,0,105).kind==ktmbot::gameplay::npc::Selection::Kind::choice,"NPC zero selectable");
+    check(ktmbot::gameplay::npc::select(observed.menu()->dialog,id,6777,-1,105).kind==ktmbot::gameplay::npc::Selection::Kind::none,"negative actor denied");
+    observed.observe(50033,{},world,id,9);
     namespace c=ktmbot::contracts;
     using I=std::int64_t;
     const TurnInBaseline before{100,1,0,500};

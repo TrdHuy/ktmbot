@@ -23,18 +23,26 @@ struct ObservedMenu {
     std::map<int,std::string> params;
     std::uint64_t serial=0;
 };
+struct ObservedItemMenu {
+    contracts::SessionIdentity session;
+    ktmcore::protocol::DialogIdentity identity;
+    std::map<std::int64_t,std::string> choices;
+    std::uint64_t serial=0;
+    bool selectable=false;
+};
 class Observed {
     contracts::SessionIdentity authority_;
     std::map<int,Active> active_;
     std::set<int> completed_,loaded_completed_;
     std::int64_t loaded_level_=0,loaded_xp_=0;
     std::optional<ObservedMenu> menu_;
+    std::optional<ObservedItemMenu> item_menu_;
     std::uint64_t serial_=0;
     std::int64_t gained_=0;
     bool valid_=false;
 public:
     void bind(const ktmcore::session::World& world,const contracts::SessionIdentity& authority){
-        authority_=authority;active_.clear();completed_.clear();menu_.reset();serial_=0;gained_=0;
+        authority_=authority;active_.clear();completed_.clear();menu_.reset();item_menu_.reset();serial_=0;gained_=0;
         valid_=authority.valid()&&world.character.role.number(1)==authority.role_id;
         loaded_completed_.clear();loaded_level_=loaded_xp_=0;
         if(!valid_)return;
@@ -65,6 +73,7 @@ public:
         return loaded_completed_.contains(id)&&loaded_level_==level&&loaded_xp_==xp;
     }
     const std::optional<ObservedMenu>& menu()const{return menu_;}
+    const std::optional<ObservedItemMenu>& item_menu()const{return item_menu_;}
     std::uint64_t serial()const{return serial_;}
     std::int64_t gained()const{return gained_;}
     void observe(int command,const ktmcore::session::WorldEvent& event,const ktmcore::session::World& world,
@@ -92,13 +101,25 @@ public:
                 }
             }
         }
-        if(command==50033){menu_.reset();++serial_;}
-        if(command==50005&&event.dialog_row){
-            ++serial_;menu_.reset();
+        if(command==50033){menu_.reset();item_menu_.reset();++serial_;}
+        if(command==50030){
+            ++serial_;menu_.reset();item_menu_.reset();
+            if(!event.dialog_row)return;
             const auto& row=*event.dialog_row;
-            auto actor=wire::number(row,2,-1),id=wire::number(row,1);
+            const auto template_id=wire::number(row,2),db=wire::number(row,3),id=wire::number(row,1,-1);
+            if(template_id<=0||db<=0||id<0)return;
+            ObservedItemMenu m;m.session=authority;m.identity={id,0,ktmcore::protocol::ItemIdentity{template_id,db}};m.serial=serial_;
+            if(auto choices=wire::get<wire::Object>(row,5))for(const auto& [key,value]:*choices)
+                if(auto label=std::get_if<std::string>(&value.data))m.choices.emplace(key,*label);
+            if(auto selectable=wire::get<bool>(row,7))m.selectable=*selectable;
+            item_menu_=std::move(m);
+        }
+        if(command==50005&&event.dialog_row){
+            ++serial_;menu_.reset();item_menu_.reset();
+            const auto& row=*event.dialog_row;
+            auto actor=wire::number(row,2,0),id=wire::number(row,1);
             auto it=world.population.residents.find(actor);
-            if(actor<=0||id<0||it==world.population.residents.end()||!it->second)return;
+            if(actor<0||id<0||it==world.population.residents.end()||!it->second)return;
             auto code=it->second->number(2);
             if(code<=0||code>INT32_MAX)return;
             ObservedMenu m;

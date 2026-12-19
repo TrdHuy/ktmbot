@@ -48,6 +48,53 @@ def map_metadata(bundle, map_id):
     return root / 'MapConfig' / entry[0].attrib['MapCode']
 
 
+# Allow only reviewed script content, not a guessed dialog option. The script
+# advances the objective at OnUse, but deducts the item only on successful
+# OnSelection; the worker must observe both. IDs are resolved from XML below.
+REVIEWED_USE_SCRIPTS = {
+    '535d4254ee480a01c7e08de257088c90c3d9528c81dadf91e5714d139043e769': (1, 'Đốt pháo'),
+}
+
+
+def prepare_item_use(bundle, directory, folder, map_id, tasks):
+    resources = bundle / 'resources'
+    flags = ET.parse(folder / 'MapSetting.xml').getroot().find('Item')
+    if flags is None or flags.get('AllowUseItem') != 'true':
+        return []
+    # Do not guess the syntax of a nonempty deny list.
+    if flags.get('BanItems', ''):
+        return []
+    items_file = resources / 'Config/Config/KT_Item/Other/scriptitem.xml'
+    scripts_file = resources / 'LuaScripts/ScriptIndex.xml'
+    items = {int(x.attrib['ItemID']): x.attrib for x in ET.parse(items_file).iter('ItemData')}
+    scripts = {int(x.attrib['ID']): x.attrib['Dir'] for x in ET.parse(scripts_file).iter('Script')}
+    rows, evidence = [], []
+    for item_id in sorted({int(t['PropsName']) for t in tasks if t.get('TargetType') == '4'
+                           and t.get('PropsName', '').isdigit()}):
+        item = items.get(item_id)
+        if not item or item.get('DeductOnUse') != 'false':
+            continue
+        relative = scripts.get(int(item['ScriptID']))
+        if not relative:
+            continue
+        root = (resources / 'LuaScripts').resolve()
+        script = (root / relative).resolve()
+        require(script.is_relative_to(root) and script.is_file(), 'invalid item script path')
+        sha = digest(script)
+        if sha not in REVIEWED_USE_SCRIPTS:
+            continue
+        choice, label = REVIEWED_USE_SCRIPTS[sha]
+        rows.append(f'{map_id} {item_id} {int(item["ReqLevel"])} {choice} {sha} {json.dumps(label, ensure_ascii=False)}\n')
+        evidence.append({'item': item_id, 'script': relative, 'script_sha256': sha,
+                         'item_config_sha256': digest(items_file), 'script_index_sha256': digest(scripts_file),
+                         'map_setting_sha256': digest(folder / 'MapSetting.xml')})
+    if rows:
+        data = ''.join(rows).encode()
+        (directory / 'item-use.txt').write_bytes(data)
+        (directory / 'item-use.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
+    return evidence
+
+
 def prepare_mainline(bundle, directory, count, resource_sha):
     task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
     tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
@@ -73,8 +120,10 @@ def prepare_mainline(bundle, directory, count, resource_sha):
     config = digest(task_file)
     index_sha = hashlib.sha256((index + npcs).encode()).hexdigest()
     (directory / 'policy.txt').write_text(f'{config} {resource_sha} {index_sha} 750 20000 15000 100000 128 2 40 {count}\n')
+    (directory / 'npc-probe.txt').write_text('4 200\n')
+    item_evidence = prepare_item_use(bundle, directory, folder, 6, [tasks[x] for x in expected])
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
-                      'map_index_sha256': index_sha}), flush=True)
+                      'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence}), flush=True)
     return expected
 
 

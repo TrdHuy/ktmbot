@@ -17,7 +17,7 @@ struct Active {
 };
 struct SeenNpc {
     int template_id=-1;
-    std::int64_t actor_id=0;
+    std::int64_t actor_id=-1;
     bool in_range=false;
     std::optional<npc::Dialog> dialog;
 };
@@ -48,7 +48,7 @@ struct Decision {
     Step step=Step::none;
     std::string reason;
     int task_id=0, npc_template=-1, target_template=-1, target_map=-1, remaining=0;
-    std::int64_t npc_actor=0, choice=0;
+    std::int64_t npc_actor=-1, choice=0;
     std::optional<std::size_t> reward_index;
     std::optional<contracts::ProtocolRequest> request;
 };
@@ -90,7 +90,7 @@ class Engine {
     const Catalog& catalog_;
     const Dependencies& deps_;
     static const SeenNpc* seen(const Snapshot& s,int code) {
-        for(const auto& n:s.npcs)if(n.template_id==code&&n.actor_id>0)return &n;
+        for(const auto& n:s.npcs)if(n.template_id==code&&n.actor_id>=0)return &n;
         return nullptr;
     }
 public:

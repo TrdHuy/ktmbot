@@ -1,4 +1,6 @@
-#include "../../src/gameplay/quest/mainline.hpp"
+#include "../../src/gameplay/quest/item_objective.hpp"
+#include "../../src/gameplay/quest/npc_approach.hpp"
+#include "../../src/protocol/gameplay_catalog.hpp"
 #include <stdexcept>
 #include <iostream>
 using namespace ktmbot::gameplay::quest;
@@ -29,5 +31,55 @@ int main(){try{
     check(talk_decision(*goal.task,&active,&m,id,9,7).choice==2,"quiz");
     check(fixed_items(*goal.task)->at(11)==3,"aggregate awards");
     check(!reward_capacity(*goal.task,w),"unverified bag capacity");
+    // Server progress may advance when the Lua dialog opens. Require a
+    // single authorized confirmation AND the selected item's actual removal.
+    auto n=[](std::int64_t x){return ser::Value{x};};
+    auto item=[&](int db,int template_id,int slot= -1,int count=1){
+        return ser::Object{{1,n(db)},{2,n(template_id)},{3,n(slot)},{7,n(0)},{9,n(count)}};
+    };
+    w.character.role=ktmcore::state::Entity({{1,n(7)},{5,n(3)},{12,n(6)},{16,n(100)},{25,n(60)},{7,n(0)},{41,n(0)}});
+    check(w.goods.storage.replace(0,{item(91,40),item(92,40)}),"bag fixture");
+    Task use;use.id=50;use.target_type=4;use.props="40";use.target_num=1;use.target_map=-1;use.target_position="-1|-1";
+    ItemUseRule rule{6,40,0,1,std::string(64,'a'),"Use"};
+    Active pending{50,0,33};o.bind(w,id);w.items.insert(40);
+    auto objective=plan_use(use,pending,rule,w,o.serial());check(bool(objective)&&objective->item_db==91,"use actual singleton DB row");
+    check(!plan_use(use,pending,ItemUseRule{7,40,0,1,std::string(64,'a'),"Use"},w,0),"wrong map denied");
+    use.target_position="5|6";check(!plan_use(use,pending,rule,w,0),"unsupported positional target denied");use.target_position="-1|-1";
+    const auto schema=ktmbot::protocol::gameplay_reference_catalog();
+    ser::Object menu{{1,n(5)},{2,n(40)},{3,n(91)},{4,ser::Value{std::string("Confirm?")}},
+        {5,ser::Value{ser::Object{{1,ser::Value{std::string("Use")}},{2,ser::Value{std::string("Cancel")}}}}}};
+    auto raw=ser::encode_message(*schema,"g2_c_lua_item_dialog",menu);check(bool(raw),"wire item dialog");
+    auto ev=w.receive({50030,*raw},*schema,true);o.observe(50030,ev,w,id,10);
+    check(o.item_menu().has_value(),"actual item menu");
+    auto other=id;other.connection_generation++;
+    check(!confirm_use(*objective,rule,*o.item_menu(),other,w,*schema),"stale authority denied");
+    auto wrong=*o.item_menu();wrong.identity.item->db=92;
+    check(!confirm_use(*objective,rule,wrong,id,w,*schema),"wrong item denied");
+    wrong=*o.item_menu();wrong.serial=objective->menu_serial;
+    check(!confirm_use(*objective,rule,wrong,id,w,*schema),"old dialog denied");
+    auto answer=confirm_use(*objective,rule,*o.item_menu(),id,w,*schema);check(answer&&answer->command==50031,"correct item reply");
+    pending.progress=1;check(!used(*objective,&pending,w),"progress without selection not proof");
+    objective->selected=true;check(!used(*objective,&pending,w),"progress without consumption not proof");
+    check(!confirm_use(*objective,rule,*o.item_menu(),id,w,*schema),"no selection replay");
+    check(bool(w.goods.storage.remove(92)),"remove other item");check(!used(*objective,&pending,w),"wrong DB consumption not proof");
+    check(w.goods.storage.replace(0,{item(92,40)}),"selected consumed fixture");check(used(*objective,&pending,w),"exact consumption + progress");
+    Task transfer;transfer.id=51;transfer.target_type=5;transfer.props="40";transfer.target_num=1;
+    transfer.reward_items="40,2#41,1";transfer.experience=5;transfer.bound_silver=10;
+    std::map<int,std::int64_t> before{{40,1}};
+    w.character.role=ktmcore::state::Entity({{7,n(0)},{41,n(10)}});
+    check(w.goods.storage.replace(0,{item(93,40,-1,2),item(94,41)}),"net reward fixture");
+    check(rewards_observed(transfer,before,w,5,0,0),"net transfer reward");
+    check(!rewards_observed(transfer,before,w,4,0,0),"wrong XP denied");
+    check(w.goods.storage.replace(0,{item(93,40,-1,3),item(94,41)}),"unconsumed fixture");
+    check(!rewards_observed(transfer,before,w,5,0,0),"missing deduction denied");
+    check(w.goods.storage.replace(0,{item(93,40,1,3)}),"equipped fixture");check(unequipped_count(w,40)==0,"equipped not available for transfer");
+    // Bounded collision-aware NPC visibility probes, never fabricate an actor.
+    ktmbot::gameplay::movement::Grid grid(640,640,std::vector<std::uint8_t>(32*32,1));
+    std::size_t attempt=0;
+    auto probe=npc_probe(grid,{300,300},{300,300},100,20,attempt,2);
+    check(probe&&attempt==1&&grid.walkable(*probe),"first valid probe");
+    auto second=npc_probe(grid,{300,300},*probe,100,20,attempt,2);
+    check(second&&attempt==2,"second bounded probe");
+    check(!npc_probe(grid,{300,300},*second,100,20,attempt,2),"no unbounded probe replay");
     std::cout<<"b2-mainline=PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}

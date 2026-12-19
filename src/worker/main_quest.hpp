@@ -1,5 +1,6 @@
 #pragma once
-#include "../gameplay/quest/mainline.hpp"
+#include "../gameplay/quest/item_objective.hpp"
+#include "../gameplay/quest/npc_approach.hpp"
 #include "../gameplay/movement/grid.hpp"
 #include "qa_quest.hpp" // shared journal callback types; no QA quest logic is invoked
 #include "attribute_session.hpp"
@@ -22,10 +23,12 @@ struct QuestResources {
     std::vector<Npc> npcs;
     std::map<int,std::shared_ptr<const gm::Grid>> grids;
     gm::MoveLimits limits;
+    std::map<std::pair<int,int>,mq::ItemUseRule> item_rules;
     std::string config_sha,resource_sha;
     int search_limit=0;
     unsigned max_completed=0;
     std::optional<AttributePolicy> attribute_policy;
+    unsigned npc_probes=0;float npc_probe_radius=0;
     std::uint64_t decision_ms=0,move_wait_ms=0,reply_ms=0;
     static std::string read(const std::filesystem::path& p,std::size_t max){
         if(std::filesystem::file_size(p)>max)throw std::runtime_error("quest resource exceeds budget");
@@ -73,6 +76,23 @@ struct QuestResources {
             if(r->grids.at(map)->walkable({float(x),float(y)}))r->npcs.push_back({map,code,{float(x),float(y)}});
         }
         if(!points.eof()||r->npcs.empty())throw std::runtime_error("invalid NPC index");
+        if(std::filesystem::exists(dir/"item-use.txt")){
+            const auto data=read(dir/"item-use.txt",1024*1024);
+            std::ifstream hash_file(dir/"item-use.sha256");std::string digest,extra;
+            if(!(hash_file>>digest)||(hash_file>>extra)||hash(data)!=digest)throw std::runtime_error("item use policy SHA mismatch");
+            std::istringstream rules(data);mq::ItemUseRule rule;
+            while(rules>>rule.map>>rule.item>>rule.min_level>>rule.choice>>rule.script_sha>>std::quoted(rule.choice_label)){
+                if(!rule.valid()||!r->grids.contains(rule.map)||r->item_rules.size()>=1024||
+                   !r->item_rules.emplace(std::pair{rule.map,rule.item},rule).second)throw std::runtime_error("invalid item use rule");
+            }
+            if(!rules.eof()||r->item_rules.empty())throw std::runtime_error("invalid item use index");
+        }
+        if(std::filesystem::exists(dir/"npc-probe.txt")){
+            std::ifstream probe(dir/"npc-probe.txt");
+            if(!(probe>>r->npc_probes>>r->npc_probe_radius)||(probe>>extra)||r->npc_probes==0||r->npc_probes>8||
+               !std::isfinite(r->npc_probe_radius)||r->npc_probe_radius<=r->limits.arrival_tolerance*2||r->npc_probe_radius>1000)
+                throw std::runtime_error("invalid NPC probe policy");
+        }
         if(std::filesystem::exists(dir/"attribute-policy.txt"))r->attribute_policy=AttributePolicy::load(dir/"attribute-policy.txt");
         return r;
     }
@@ -88,21 +108,23 @@ struct QuestResources {
 
 // General mainline driver: chooses tasks and NPCs from read-only source plus
 // observed active/history/menu data, never QA task IDs or synthetic progress.
-// Current dispatch scope is same-map talk/quiz with fixed rewards; other
+// Current dispatch scope is same-map talk/quiz, reviewed use-item scripts and transfer with fixed rewards; other
 // targets deliberately block. Reconnect for movement is a conservative
 // position-proof fallback, not the final high-throughput movement design.
 class MainQuest {
-    enum class Kind { move,open,offer,accept,turnin,complete,answer };
+    enum class Kind { move,open,offer,accept,turnin,complete,answer,use_item };
     struct Pending {
         contracts::ProtocolRequest request;
         Kind kind;
         int task=0,map=0,npc=0,progress=0;
-        std::int64_t actor=0,db=0;
+        std::int64_t actor=-1,db=0;
         std::uint64_t serial=0;
         geo::Position target{};
         std::int64_t gain=0,silver=0,bound=0;
         std::map<int,std::int64_t> items;
         bool reloading=false;
+        std::optional<mq::UseObjective> use;
+        std::uint64_t confirm_after=0;
     };
     mq::Observed observed_;
     AttributeSession attributes_;
@@ -114,13 +136,17 @@ class MainQuest {
     std::int64_t final_level_=0,final_xp_=0;
     std::uint64_t final_generation_=0;
     std::string last_reason_;
+    int probe_task_=0,probe_map_=0,probe_npc_=0;
+    std::size_t probe_next_=0;
+    std::uint64_t probe_after_=0;
+    std::optional<geo::Position> probe_point_;
     void block(std::string why){
         if(why!=last_reason_){std::cout<<"main-quest=BLOCKED reason="<<why<<"\n"<<std::flush;last_reason_=std::move(why);}
     }
     void fail(const std::string& why){failed_=true;std::cout<<"main-quest=FAIL reason="<<why<<"\n"<<std::flush;}
     static const char* label(Kind k){
         switch(k){case Kind::move:return "move";case Kind::open:return "open";case Kind::offer:return "offer";
-            case Kind::accept:return "accept";case Kind::turnin:return "turnin";case Kind::complete:return "complete";case Kind::answer:return "answer";}
+            case Kind::accept:return "accept";case Kind::turnin:return "turnin";case Kind::complete:return "complete";case Kind::answer:return "answer";case Kind::use_item:return "use-item";}
         return "invalid";
     }
     static bool same_role(const contracts::SessionIdentity& a,const contracts::SessionIdentity& b){
@@ -135,7 +161,10 @@ public:
     bool failed()const{return failed_;}
     bool done()const{return done_;}
     bool scene_pulse_allowed()const{return !pending_||pending_->kind!=Kind::move;}
-    void bind(const ktmcore::session::World& w,const contracts::SessionIdentity& id){observed_.bind(w,id);attributes_.bind();}
+    void bind(ktmcore::session::World& w,const contracts::SessionIdentity& id,const QuestResources& cfg){
+        for(const auto& [key,rule]:cfg.item_rules)w.items.insert(rule.item);
+        observed_.bind(w,id);attributes_.bind();
+    }
     void observe(int cmd,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& w,
                  const contracts::SessionIdentity& id,std::uint64_t now){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);}
     void interrupted(const QaFinishIntent& finish){
@@ -192,7 +221,7 @@ public:
             else {
                 switch(p.kind){
                 case Kind::open:
-                    if(active&&task->target_type==0)
+                    if(active&&task->target_type!=8)
                         proof=new_menu&&mq::ready(*task,*active)&&param()=="END|STEP1";
                     else if(active&&task->target_type==8)
                         proof=new_menu&&(param()=="END|STEP1"||(menu->dialog.choices.contains(100)&&mq::quiz_answer(task->question).has_value()));
@@ -204,6 +233,28 @@ public:
                     else proof=new_menu&&param()=="ACCPECT|STEP2"&&menu->dialog.choices.contains(p.task);
                     break;
                 case Kind::accept:proof=active&&active->db_id>0;break;
+                case Kind::use_item: {
+                    if(!p.use||!active||active->db_id!=p.use->task_db||map!=p.map){
+                        (void)unresolved(finish);fail("use-item task authority changed");return false;
+                    }
+                    if(!p.use->selected){
+                        const auto& im=observed_.item_menu();
+                        auto rule=cfg.item_rules.find({map,p.use->item});
+                        if(im&&im->serial>p.use->menu_serial&&rule!=cfg.item_rules.end()){
+                            if(!p.confirm_after)p.confirm_after=now+cfg.decision_ms;
+                            if(now>=p.confirm_after){
+                                auto packet=mq::confirm_use(*p.use,rule->second,*im,view.session,world,schema);
+                                if(!packet){(void)unresolved(finish);fail("unexpected item dialog; no selection sent");return false;}
+                                // One durable intent spans the opening and its single confirmation.
+                                // Set before send: an interruption must not replay either command.
+                                p.use->selected=true;
+                                if(!send(packet->command,packet->body)){(void)unresolved(finish);fail("item confirmation send failed; no replay");return false;}
+                                std::cout<<"main-item-confirm=QUEUED task="<<p.task<<" item="<<p.use->item<<" db="<<p.use->item_db<<"\n"<<std::flush;
+                            }
+                        }
+                    }else proof=mq::used(*p.use,active,world);
+                    break;
+                }
                 case Kind::turnin:proof=new_menu&&menu->dialog.choices.size()==1&&menu->dialog.choices.contains(p.task)&&param().empty();break;
                 case Kind::complete:case Kind::answer:
                     proof=observed_.completed(p.task)&&!active&&mq::rewards_observed(*task,p.items,world,
@@ -216,7 +267,9 @@ public:
                     ";map="+std::to_string(map)+";xp="+std::to_string(role.number(9))+
                     ";level="+std::to_string(role.number(5))+(p.kind==Kind::move?
                     ";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14)):"");
-                if(!finish({p.request,contracts::RequestPhase::confirmed,true,true},view.session,receipt,newer)){
+                const auto evidence=p.use?receipt+";item="+std::to_string(p.use->item)+";db="+std::to_string(p.use->item_db)+
+                    ";consumed=1;progress="+std::to_string(active->progress):receipt;
+                if(!finish({p.request,contracts::RequestPhase::confirmed,true,true},view.session,evidence,newer)){
                     fail("journal receipt rejected");return false;
                 }
                 std::cout<<"main-step=CONFIRMED task="<<p.task<<" kind="<<label(p.kind)<<" generation="
@@ -242,20 +295,46 @@ public:
         auto goal=mq::main_goal(cfg.tasks,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
         if(!goal.task){block(goal.reason);return false;}
         const auto& t=*goal.task;
-        if(t.target_type!=0&&t.target_type!=8){block("target type "+std::to_string(t.target_type)+" not yet dispatched");return false;}
+        if(!mq::supported_main_target(t.target_type)){block("target type "+std::to_string(t.target_type)+" not yet dispatched");return false;}
         auto active=observed_.active(t.id);
-        const int code=active?(mq::ready(t,*active)?t.destination_npc:t.target_npc):t.source_npc;
+        const bool use=active&&t.target_type==4&&!mq::ready(t,*active);
+        if(active&&t.target_type==5&&!mq::ready(t,*active)){block("waiting for server-observed transfer progress");return false;}
+        const int code=active?(use||mq::ready(t,*active)?t.destination_npc:t.target_npc):t.source_npc;
         // For talk quests TargetMapCode is sometimes a stale hint even when
         // the NPC is in the current starter map. Require source NPC presence
         // in this map rather than infer a forced transfer from that hint.
-        const auto target=cfg.landmark(map,code,here);
+        auto target=cfg.landmark(map,code,here);
         if(!target||!cfg.grids.contains(map)){block("target NPC not in verified current-map metadata");return false;}
-        std::int64_t actor=0;float best=std::numeric_limits<float>::max();
+        std::int64_t actor=-1;float best=std::numeric_limits<float>::max();
         for(const auto& [id,npc]:world.population.residents)
             if(npc&&npc->number(2)==code){
                 geo::Position p{float(npc->number(5)),float(npc->number(6))};
                 auto d=(here-p).length();if(d<best&&(*target-p).length()<=cfg.limits.arrival_tolerance){best=d;actor=id;}
             }
+        if(probe_task_!=t.id||probe_map_!=map||probe_npc_!=code){
+            probe_task_=t.id;probe_map_=map;probe_npc_=code;probe_next_=0;probe_after_=0;probe_point_.reset();
+        }
+        if(actor>=0||use){
+            if(actor>=0&&probe_point_&&(here-*probe_point_).length()<=cfg.limits.arrival_tolerance&&
+               (here-*target).length()<=cfg.npc_probe_radius+cfg.limits.arrival_tolerance)target=here;
+            probe_point_.reset();probe_after_=0;
+        }
+        else if(cfg.npc_probes){
+            // If the static NPC is not yet visible after reaching a verified
+            // point, walk to another nearby point using the ordinary planner.
+            // Every probe is journaled and must be proven on a fresh session.
+            if(probe_point_)target=probe_point_;
+            if((here-*target).length()<=cfg.limits.arrival_tolerance){
+                if(!probe_after_)probe_after_=now+cfg.reply_ms;
+                if(now>=probe_after_){
+                    auto landmark=cfg.landmark(map,code,here);
+                    auto next=mq::npc_probe(*cfg.grids.at(map),*landmark,here,cfg.npc_probe_radius,
+                                            cfg.limits.arrival_tolerance,probe_next_,cfg.npc_probes);
+                    if(next){probe_point_=next;target=next;probe_after_=0;
+                        std::cout<<"main-npc-probe=QUEUED task="<<t.id<<" npc="<<code<<" attempt="<<probe_next_<<"\n"<<std::flush;}
+                }
+            }
+        }
         Pending p;
         p.task=t.id;p.map=map;p.npc=code;p.actor=actor;p.target=*target;p.serial=observed_.serial();
         p.progress=active?active->progress:0;p.db=active?active->db_id:0;
@@ -267,8 +346,22 @@ public:
                                    schema,now,now+cfg.move_wait_ms,intent("move"));
             if(!plan.command){block(plan.result.reason);return false;}
             p.kind=Kind::move;p.request=plan.command->request;packet=std::move(plan.command->packet);
+        }else if(use){
+            auto item=mq::required_item(t);auto rule=item?cfg.item_rules.find({map,*item}):cfg.item_rules.end();
+            if(rule==cfg.item_rules.end()){block("no reviewed item use policy");return false;}
+            p.use=mq::plan_use(t,*active,rule->second,world,observed_.serial());
+            if(!p.use){block("item use preconditions not verified");return false;}
+            const ktmcore::session::Outgoing out{schema,view.session.role_id,true};
+            packet=out.use({p.use->item_db});
+            if(!packet){block("core refused item use packet");return false;}
+            p.kind=Kind::use_item;p.request={view.session,"main.quest.use-item",intent("use-item"),now+cfg.reply_ms*2,true};
         }else{
-            if(!actor){block("waiting for observed NPC actor");return false;}
+            if(actor<0){
+                std::string why="waiting for observed NPC actor code="+std::to_string(code)+" map="+std::to_string(map)+
+                    " here="+std::to_string(int(here.x))+","+std::to_string(int(here.y))+" residents=";
+                unsigned n=0;for(const auto& [id,npc]:world.population.residents)if(npc&&n++<24)why+=std::to_string(npc->number(2))+"@"+std::to_string(npc->number(5))+","+std::to_string(npc->number(6))+";";
+                block(std::move(why));return false;
+            }
             const auto& menu=observed_.menu();
             auto decision=mq::talk_decision(t,active,menu?&*menu:nullptr,view.session,actor,code);
             switch(decision.action){
@@ -285,6 +378,7 @@ public:
                     block("reward capacity/shape not verified");return false;
                 }
                 p.items=*mq::item_totals(world);p.gain=observed_.gained();p.silver=role.number(7);p.bound=role.number(41);
+                if(t.target_type==5){auto item=mq::required_item(t);if(!item||mq::unequipped_count(world,*item)<t.target_num){block("transfer items absent");return false;}}
             }
             if(p.kind!=Kind::open){
                 if(!menu){fail("dialog unexpectedly absent");return false;}
@@ -298,6 +392,8 @@ public:
         auto before="task="+std::to_string(t.id)+";map="+std::to_string(map)+";db="+std::to_string(p.db)+
             ";actor="+std::to_string(actor)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
             ";target-x="+std::to_string(int(target->x))+";target-y="+std::to_string(int(target->y));
+        if(p.use)before+=";item="+std::to_string(p.use->item)+";item-db="+std::to_string(p.use->item_db)+
+            ";before-count="+std::to_string(p.use->before_count)+";progress="+std::to_string(p.use->progress);
         if(!start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return false;}
         pending_=std::move(p);
         bool ok=false;

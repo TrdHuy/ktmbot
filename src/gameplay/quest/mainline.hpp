@@ -46,11 +46,27 @@ inline MainGoal main_goal(const Catalog& catalog,const Observed& observed,int le
         return {nullptr,false,"next task conditions not met"};
     return {selected,false,{}};
 }
+inline bool supported_main_target(int type){return type==0||type==4||type==5||type==8;}
+inline std::optional<int> required_item(const Task& t){
+    int id=0;const auto& v=t.props;
+    const auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),id);
+    if(ec!=std::errc{}||end!=v.data()+v.size()||id<=0||t.target_num<=0)return {};
+    return id;
+}
+inline std::int64_t count_item(const std::map<int,std::int64_t>& items,int id){
+    const auto it=items.find(id);return it==items.end()?0:it->second;
+}
+inline bool unrestricted_item_position(const Task& t,int map){
+    // Only unrestricted use, or use on an explicitly matching map. Unknown
+    // special map aliases / coordinate targets require a separate capability.
+    return (t.target_map==-1||t.target_map==0||t.target_map==map)&&
+        (t.target_position=="-1|-1"||t.target_position=="0|0");
+}
 enum class TalkAction { wait, open, offer, accept, turnin, complete, answer, blocked };
 struct TalkDecision {TalkAction action=TalkAction::blocked;std::int64_t choice=0;std::string reason;};
 inline TalkDecision talk_decision(const Task& t,const Active* active,const ObservedMenu* menu,
                                   const contracts::SessionIdentity& identity,std::int64_t npc_actor,int npc_code){
-    if(t.category!=0||(t.target_type!=0&&t.target_type!=8))return {TalkAction::blocked,0,"target capability not implemented"};
+    if(t.category!=0||!supported_main_target(t.target_type))return {TalkAction::blocked,0,"target capability not implemented"};
     if(!menu)return {TalkAction::open,0,{}};
     const auto& dialog=menu->dialog;
     if(!contracts::same_authority(dialog.session,identity)||dialog.actor_id!=npc_actor||
@@ -107,6 +123,14 @@ inline std::optional<std::map<int,std::int64_t>> item_totals(const ktmcore::sess
     }
     return out;
 }
+inline std::int64_t unequipped_count(const ktmcore::session::World& world,int id){
+    std::int64_t count=0;
+    for(const auto& row:world.goods.storage.rows(0))if(wire::number(row,2)==id&&
+        wire::number(row,7,-1)==0&&wire::number(row,3,0)<0){
+        const auto n=wire::number(row,9);if(n<=0||count>INT64_MAX-n)return -1;count+=n;
+    }
+    return count;
+}
 inline bool reward_capacity(const Task& task,const ktmcore::session::World& world){
     auto items=fixed_items(task);
     if(!items||!item_totals(world))return false;
@@ -121,9 +145,15 @@ inline bool rewards_observed(const Task& task,const std::map<int,std::int64_t>& 
                              std::int64_t old_silver,std::int64_t old_bound){
     auto items=fixed_items(task),after=item_totals(world);
     if(!items||!after||gained!=task.experience||task.bound_coins!=0)return false;
-    for(const auto& [id,count]:*items){
-        auto previous=before.contains(id)?before.at(id):0;
-        if(!after->contains(id)||after->at(id)<previous||after->at(id)-previous!=count)return false;
+    // Transfer quests remove the quest items at turn-in; compare the net
+    // delta, including a reward of the same template, without double counting.
+    if(task.target_type==5){
+        auto id=required_item(task);if(!id||count_item(before,*id)<task.target_num)return false;
+        (*items)[*id]-=task.target_num;
+    }
+    for(const auto& [id,delta]:*items){
+        const auto previous=count_item(before,id),current=count_item(*after,id);
+        if((delta>0&&previous>INT64_MAX-delta)||(delta<0&&previous< -delta)||current!=previous+delta)return false;
     }
     const auto& r=world.character.role;
     return old_silver>=0&&old_bound>=0&&r.number(7)>=old_silver&&r.number(41)>=old_bound&&
