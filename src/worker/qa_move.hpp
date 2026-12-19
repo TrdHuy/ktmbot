@@ -1,5 +1,6 @@
 #pragma once
 #include "../gameplay/movement/grid.hpp"
+#include "../gameplay/movement/portal.hpp"
 #include "../contracts/worker.hpp"
 #include "../contracts/protocol.hpp"
 #include "qa_quest.hpp"
@@ -21,6 +22,7 @@ struct QaMove {
     std::shared_ptr<const gameplay::movement::Grid> grid;
     std::string resource_sha;
     std::optional<QaQuestConfig> quest;
+    std::optional<ktmcore::gameplay::Portal> portal;
     static std::shared_ptr<const QaMove> load(const std::filesystem::path& dir,bool drop_turn_in_receipt=false){
         auto result=std::make_shared<QaMove>();
         std::ifstream input(dir/"move.txt");
@@ -47,6 +49,20 @@ struct QaMove {
                 throw std::invalid_argument("invalid QA quest data");
             q.drop_turn_in_receipt=drop_turn_in_receipt;
             result->quest=std::move(q);
+        }
+        if(std::filesystem::exists(dir/"portal.txt")){
+            using ktmcore::gameplay::Portal;
+            std::ifstream in(dir/"portal.txt");Portal gate;
+            int gx=0,gy=0;
+            if(result->quest||!(in>>gate.id>>gate.destination>>gate.exit.x>>gate.exit.y>>gate.radius>>gx>>gy)||
+               (in>>extra)||gate.id<0||gate.destination<=0||gate.destination==result->map||
+               gate.exit.x<0||gate.exit.y<0||gx<0||gy<0||!std::isfinite(gate.radius)||
+               gate.radius<=result->limits.arrival_tolerance)
+                throw std::invalid_argument("invalid isolated QA portal data");
+            gate.position={float(gx),float(gy)};
+            if((gate.position-result->target).length()+result->limits.arrival_tolerance>=gate.radius)
+                throw std::invalid_argument("QA arrival tolerance may leave configured gate radius");
+            result->portal=std::move(gate);
         }
         if(drop_turn_in_receipt&&!result->quest)throw std::invalid_argument("fault test needs QA quest data");
         return result;

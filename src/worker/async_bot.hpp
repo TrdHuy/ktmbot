@@ -82,6 +82,11 @@ class AsyncBot {
     std::optional<contracts::ProtocolRequest> qa_move_intent_;
     bool qa_move_indeterminate_=false;
     QaQuest qa_quest_;
+    enum class QaPortalStage { idle, waiting, reload, passed, failed };
+    QaPortalStage qa_portal_stage_=QaPortalStage::idle;
+    std::optional<contracts::ProtocolRequest> qa_portal_intent_;
+    bool qa_portal_reply_=false;
+    std::uint64_t qa_portal_deadline_=0;
 
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
     static std::string text_frame(const ser::Frame& f){return std::string(f.body.begin(),f.body.end());}
@@ -180,11 +185,13 @@ class AsyncBot {
                     receiver_->inflate=proto::inflate_bounded;
                     projection_=std::make_unique<WorldProjection>(std::move(*row),*receiver_,cfg_.gameplay_catalog,
                         ktmbot::contracts::SessionIdentity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_},monotonic_ms());
-                    if(cfg_.qa_move&&cfg_.qa_move->quest){
+                    if(cfg_.qa_move&&(cfg_.qa_move->quest||cfg_.qa_move->portal)){
                         const contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
-                        qa_quest_.bind(receiver_->world,identity);
+                        if(cfg_.qa_move->quest)qa_quest_.bind(receiver_->world,identity);
                         projection_->set_observer([this,identity](const auto& frame,const auto& event,std::uint64_t now){
-                            qa_quest_.observe(*cfg_.qa_move->quest,frame.command,event,receiver_->world,identity,now);
+                            if(cfg_.qa_move->quest)
+                                qa_quest_.observe(*cfg_.qa_move->quest,frame.command,event,receiver_->world,identity,now);
+                            if(cfg_.qa_move->portal)observe_qa_portal(event,identity);
                         });
                     }
                 }else projection_=std::make_unique<WorldProjection>(std::move(*row));
@@ -286,6 +293,83 @@ class AsyncBot {
                  <<" from="<<snap.x<<","<<snap.y<<" to="<<int(cfg_.qa_move->target.x)<<","<<int(cfg_.qa_move->target.y)
                  <<" command="<<plan.command->packet.command<<"\n"<<std::flush;
     }
+    void fail_qa_portal(const char* reason){
+        qa_portal_stage_=QaPortalStage::failed;
+        std::cout<<"b1-portal=FAIL bot="<<cfg_.bot_id<<" reason="<<reason<<"\n"<<std::flush;
+    }
+    void observe_qa_portal(const k::WorldEvent& event,const contracts::SessionIdentity& identity){
+        if(qa_portal_stage_!=QaPortalStage::waiting||!qa_portal_intent_||
+           !contracts::same_authority(qa_portal_intent_->session,identity)||!event.map_reply)return;
+        if(event.map_reply->rejection||event.map_reply->error||event.map_reply->malformed){
+            const auto reject=event.map_reply->rejection;
+            if(reject&&reject->first==1&&reject->second==cfg_.qa_move->portal->destination&&
+               cfg_.qa_finish_intent&&cfg_.qa_finish_intent(
+                    {*qa_portal_intent_,contracts::RequestPhase::rejected,true,true},identity,
+                    "server rejected gate attempt 1 for requested destination",false))
+                qa_portal_intent_.reset();
+            fail_qa_portal("server rejected portal; no replay");return;
+        }
+        if(!event.map_reply->transfer)return;
+        const auto& role=receiver_->world.character.role;
+        const auto& gate=*cfg_.qa_move->portal;
+        if(role.number(12)!=gate.destination||role.number(13)!=gate.exit.x||role.number(14)!=gate.exit.y){
+            fail_qa_portal("server returned an unexpected destination; no replay");return;
+        }
+        qa_portal_reply_=true;
+    }
+    void tick_qa_portal(std::uint64_t now){
+        if(!cfg_.qa_move||!cfg_.qa_move->portal||!qa_move_passed()||
+           qa_portal_stage_==QaPortalStage::passed||qa_portal_stage_==QaPortalStage::failed)return;
+        if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!cfg_.qa_start_intent||!cfg_.qa_finish_intent){
+            fail_qa_portal("authority or journal unavailable");return;
+        }
+        const auto view=gameplay_view();
+        if(!view.fresh_for(view.session)||!peer_||!peer_->ready()){
+            fail_qa_portal("missing current typed session");return;
+        }
+        const auto& gate=*cfg_.qa_move->portal;
+        const auto snap=projection_->snapshot();
+        if(qa_portal_stage_==QaPortalStage::reload){
+            if(!qa_portal_reply_||!qa_portal_intent_||
+               view.session.connection_generation<=qa_portal_intent_->session.connection_generation||
+               snap.map!=gate.destination||snap.x!=gate.exit.x||snap.y!=gate.exit.y){
+                fail_qa_portal("fresh destination snapshot does not prove transfer; no replay");return;
+            }
+            const std::string receipt="reloaded map="+std::to_string(snap.map)+
+                ";x="+std::to_string(snap.x)+";y="+std::to_string(snap.y);
+            if(!cfg_.qa_finish_intent({*qa_portal_intent_,contracts::RequestPhase::confirmed,true,true},
+                                       view.session,receipt,true)){
+                fail_qa_portal("durable portal reconciliation rejected");return;
+            }
+            qa_portal_intent_.reset();qa_portal_stage_=QaPortalStage::passed;
+            std::cout<<"b1-portal=PASS bot="<<cfg_.bot_id<<" role="<<snap.role<<" from="<<cfg_.qa_move->map
+                     <<" to="<<snap.map<<" entry="<<snap.x<<","<<snap.y
+                     <<" generation="<<view.session.connection_generation<<" resource_sha="
+                     <<cfg_.qa_move->resource_sha<<"\n"<<std::flush;
+            return;
+        }
+        if(qa_portal_stage_==QaPortalStage::waiting){
+            if(now>=qa_portal_deadline_){suspend("qa-portal-receipt-timeout; no replay");}
+            return;
+        }
+        const contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,1,true,true,true};
+        qa_portal_deadline_=now+cfg_.qa_move->settle_ms;
+        auto plan=gameplay::movement::plan_portal(view,budget,gate,cfg_.qa_move->map,
+                     *cfg_.gameplay_catalog,1,now,qa_portal_deadline_,"qa-portal-1");
+        if(!plan.command){fail_qa_portal("source route did not reach the verified gate");return;}
+        const std::string before="map="+std::to_string(snap.map)+";x="+std::to_string(snap.x)+
+            ";y="+std::to_string(snap.y)+";gate="+std::to_string(gate.id)+";destination="+std::to_string(gate.destination);
+        if(!cfg_.qa_lease_valid()||!cfg_.qa_start_intent(plan.command->request,before)){
+            fail_qa_portal("portal journal admission rejected");return;
+        }
+        qa_portal_intent_=plan.command->request;
+        qa_portal_stage_=QaPortalStage::waiting;
+        if(!cfg_.qa_lease_valid()||!peer_->send(plan.command->packet)){
+            fail_qa_portal("portal queue or authority rejected; no replay");return;
+        }
+        std::cout<<"b1-portal=QUEUED bot="<<cfg_.bot_id<<" role="<<snap.role<<" from="<<snap.map<<" to="
+                 <<gate.destination<<" command="<<plan.command->packet.command<<"\n"<<std::flush;
+    }
     void capture(const ser::Frame& f){
         if(buffered_.size()>=512)throw std::runtime_error("bounded incoming queue full");
         buffered_.push_back(f);
@@ -296,7 +380,7 @@ public:
     [[nodiscard]] const std::string& id()const{return cfg_.bot_id;}
     [[nodiscard]] bool online()const{return phase_==Phase::online;}
     [[nodiscard]] bool qa_move_passed()const{return qa_move_stage_==QaMoveStage::passed;}
-    [[nodiscard]] bool qa_move_failed()const{return qa_move_stage_==QaMoveStage::failed||qa_quest_.failed();}
+    [[nodiscard]] bool qa_move_failed()const{return qa_move_stage_==QaMoveStage::failed||qa_quest_.failed()||qa_portal_stage_==QaPortalStage::failed;}
     [[nodiscard]] bool pending_auth()const{return auth_inflight_;}
     [[nodiscard]] bool quarantined()const{return phase_==Phase::failed;}
     [[nodiscard]] bool recovering()const{return phase_==Phase::backoff;}
@@ -360,6 +444,14 @@ public:
                 "movement has no self completion receipt; reconcile after reload, no replay",false);
             if(!qa_move_indeterminate_)fail_qa_move("could not save unresolved movement intent");
         }
+        if(qa_portal_stage_==QaPortalStage::waiting&&qa_portal_intent_){
+            const auto& original=*qa_portal_intent_;
+            if(!cfg_.qa_finish_intent||!cfg_.qa_finish_intent(
+                {original,contracts::RequestPhase::indeterminate,false,false},original.session,
+                "portal requires authoritative fresh role load; no replay",false)){
+                fail_qa_portal("could not save unresolved portal intent");
+            }else qa_portal_stage_=QaPortalStage::reload;
+        }
         if(phase_==Phase::online){metrics_.online_ms+=monotonic_ms()-start_online_;}
         metrics_.error=std::move(error);
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
@@ -381,6 +473,8 @@ public:
                 suspend("server-map-transition-resync");return;
             }
             tick_qa_move(now);
+            if(phase_!=Phase::online)return;
+            tick_qa_portal(now);
             if(phase_!=Phase::online)return;
             if(cfg_.qa_move&&cfg_.qa_move->quest&&qa_move_passed()){
                 if(qa_quest_.take_drop_request()){suspend("qa-quest-withheld-receipt");return;}
