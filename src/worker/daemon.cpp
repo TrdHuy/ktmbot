@@ -58,6 +58,12 @@ int main(int argc,char** argv){
         const auto gameplay_catalog=observe_gameplay? sdk::gameplay_reference_catalog():
             std::shared_ptr<const ktmcore::serialization::Schema>{};
         if(observe_gameplay)std::cout<<"gameplay-observation=READ_ONLY reference="<<sdk::gameplay_catalog_reference_sha<<"\n";
+        std::shared_ptr<const worker::QaMove> qa_move;
+        if(const char* move=getenv("KTM_BOT_QA_MOVE_DIR")){
+            db::require(observe_gameplay&&host=="127.0.0.1"&&std::string(world)=="qa"&&capacity==1&&force_drop==0,
+                "one-shot QA move requires isolated loopback world, observation, one session and no other forced drop");
+            qa_move=worker::QaMove::load(move);
+        }
         const int world_limit=param("KTM_BOT_WORLD_MAX_ONLINE",100000,1,100000);
         signal(SIGINT,signal_handler);signal(SIGTERM,signal_handler);
         curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -88,6 +94,7 @@ int main(int argc,char** argv){
                 for(const auto& b:bots){
                     if(b.desired!="online"||active.contains(b.id)||int(active.size())>=capacity)continue;
                     auto pol=store.effective(b);
+                    if(qa_move&&b.role!=0)throw std::runtime_error("QA movement requires an unallocated fresh role");
                     auto max_world=std::min(world_limit,from_policy(pol,"max_online",world_limit));
                     if(max_world<=0)continue;
                     auto lease=store.acquire(b.id,worker_id,lease_ttl,max_world);
@@ -98,6 +105,10 @@ int main(int argc,char** argv){
                     cfg.force_drop_seconds=force_drop;
                     cfg.world_id=b.world;cfg.lease_epoch=static_cast<std::uint64_t>(lease.epoch);
                     cfg.gameplay_catalog=gameplay_catalog;
+                    cfg.qa_move=qa_move;
+                    if(qa_move)cfg.qa_lease_valid=[&store,bid=b.id,lease]{
+                        auto bot=store.bot(bid);return bot&&bot->desired=="online"&&store.holds(bid,lease);
+                    };
                     cfg.reconnect_budget=from_policy(pol,"reconnect_budget",3);
                     cfg.retry_backoff_ms=from_policy(pol,"retry_backoff_ms",5500);
                     cfg.max_queued_bytes=std::size_t(from_policy(pol,"max_queued_bytes",1048576));
@@ -152,6 +163,10 @@ int main(int argc,char** argv){
                         sockets[i]->on_network(fds[i].revents);
                 }
             }else std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            if(qa_move){
+                for(const auto& [id,item]:active)if(item.client->qa_move_failed())
+                    throw std::runtime_error("QA movement failed; no automatic replay");
+            }
             if(now-last_report>=2000){
                 last_report=now;
                 for(auto& [id,item]:active){

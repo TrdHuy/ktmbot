@@ -3,6 +3,7 @@
 #include "../protocol/async_sdk.hpp"
 #include "../protocol/dispatcher.hpp"
 #include "../protocol/gameplay_catalog.hpp"
+#include "qa_move.hpp"
 #include "../state/world_projection.hpp"
 #include "../protocol/session_monitor.hpp"
 #include "../protocol/wire_helpers.hpp"  // Pure wire adapters; never import blocking login harness
@@ -41,6 +42,8 @@ struct Settings {
     std::string world_id;
     std::uint64_t lease_epoch=0;
     std::shared_ptr<const ser::Schema> gameplay_catalog;
+    std::shared_ptr<const QaMove> qa_move;
+    std::function<bool()> qa_lease_valid;
 };
 struct Metrics {
     std::uint64_t frames=0,hb_sent=0,hb_ack=0,auth_attempts=0,reconnects=0,online_ms=0;
@@ -69,6 +72,12 @@ class AsyncBot {
     bool forced_drop_=false,auth_inflight_=false,requested_stop_=false;
     std::function<bool(std::int64_t)> role_callback_;
     Metrics metrics_;
+    enum class QaMoveStage { idle, queued, reload, passed, failed };
+    QaMoveStage qa_move_stage_=QaMoveStage::idle;
+    std::uint64_t qa_move_deadline_=0,qa_move_generation_=0;
+    std::int64_t qa_move_x_=0,qa_move_y_=0;
+    std::string qa_move_reason_;
+
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
     static std::string text_frame(const ser::Frame& f){return std::string(f.body.begin(),f.body.end());}
     void phase(Phase p,const char* label){phase_=p;metrics_.state=label;deadline_=monotonic_ms()+cfg_.connect_timeout_ms;}
@@ -198,6 +207,55 @@ class AsyncBot {
         default:capture(f);break;
         }
     }
+    void fail_qa_move(const std::string& reason){
+        qa_move_stage_=QaMoveStage::failed;qa_move_reason_=reason;
+        std::cout<<"b1-move=FAIL bot="<<cfg_.bot_id<<" reason="<<reason<<"\n"<<std::flush;
+    }
+    // A single controlled action through the real planner, core encoder and
+    // worker queue. Verify the destination only from a fresh server role
+    // snapshot; the local client does not predict or write any coordinates.
+    void tick_qa_move(std::uint64_t now){
+        if(!cfg_.qa_move||qa_move_stage_==QaMoveStage::passed||qa_move_stage_==QaMoveStage::failed)return;
+        if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()){fail_qa_move("lease or desired state lost");return;}
+        const auto view=gameplay_view();
+        if(!view.fresh_for(view.session)||!peer_||!peer_->ready()){fail_qa_move("missing current typed session");return;}
+        const auto snap=projection_->snapshot();
+        if(qa_move_stage_==QaMoveStage::reload||qa_move_stage_==QaMoveStage::queued){
+            if(view.session.connection_generation>qa_move_generation_){
+                const auto& goal=cfg_.qa_move->target;
+                const auto distance=(ktmcore::gameplay::Position{float(snap.x),float(snap.y)}-goal).length();
+                if(snap.map==cfg_.qa_move->map&&(snap.x!=qa_move_x_||snap.y!=qa_move_y_)&&
+                   distance<=cfg_.qa_move->limits.arrival_tolerance){
+                    qa_move_stage_=QaMoveStage::passed;
+                    std::cout<<"b1-move=PASS bot="<<cfg_.bot_id<<" role="<<snap.role<<" level="<<snap.level
+                        <<" map="<<snap.map<<" before="<<qa_move_x_<<","<<qa_move_y_
+                        <<" after="<<snap.x<<","<<snap.y<<" target="<<int(goal.x)<<","<<int(goal.y)
+                        <<" generation="<<view.session.connection_generation
+                        <<" evidence=server-role-reload resource_sha="<<cfg_.qa_move->resource_sha<<"\n"<<std::flush;
+                }else fail_qa_move("fresh server position did not reach target");
+                return;
+            }
+            if(qa_move_stage_==QaMoveStage::queued&&now>=qa_move_deadline_){
+                qa_move_stage_=QaMoveStage::reload;
+                suspend("qa-move-authoritative-reload");
+            }
+            return;
+        }
+        if(now-start_online_<1000)return; // QA fixture settling time, not gameplay policy
+        if(snap.level!=1||snap.map!=cfg_.qa_move->map){fail_qa_move("fresh level-1 map required");return;}
+        ktmbot::contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,
+             1,true,true,true}; // explicit single-operation QA policy
+        const auto terrain=gameplay::movement::terrain(cfg_.qa_move->grid,cfg_.qa_move->search_limit);
+        auto plan=gameplay::movement::plan_move(view,budget,terrain,cfg_.qa_move->target,
+             cfg_.qa_move->limits,*cfg_.gameplay_catalog,now,now+cfg_.qa_move->settle_ms,"qa-move-1");
+        if(!plan.command){fail_qa_move(plan.result.reason);return;}
+        if(!cfg_.qa_lease_valid()||!peer_->send(plan.command->packet)){fail_qa_move("queue or authority rejected route");return;}
+        qa_move_x_=snap.x;qa_move_y_=snap.y;qa_move_generation_=view.session.connection_generation;
+        qa_move_deadline_=now+cfg_.qa_move->settle_ms;qa_move_stage_=QaMoveStage::queued;
+        std::cout<<"b1-move=QUEUED bot="<<cfg_.bot_id<<" role="<<snap.role<<" map="<<snap.map
+                 <<" from="<<snap.x<<","<<snap.y<<" to="<<int(cfg_.qa_move->target.x)<<","<<int(cfg_.qa_move->target.y)
+                 <<" command="<<plan.command->packet.command<<"\n"<<std::flush;
+    }
     void capture(const ser::Frame& f){
         if(buffered_.size()>=512)throw std::runtime_error("bounded incoming queue full");
         buffered_.push_back(f);
@@ -207,6 +265,8 @@ public:
         role_(cfg_.expected_role),role_callback_(std::move(role_callback)){}
     [[nodiscard]] const std::string& id()const{return cfg_.bot_id;}
     [[nodiscard]] bool online()const{return phase_==Phase::online;}
+    [[nodiscard]] bool qa_move_passed()const{return qa_move_stage_==QaMoveStage::passed;}
+    [[nodiscard]] bool qa_move_failed()const{return qa_move_stage_==QaMoveStage::failed;}
     [[nodiscard]] bool pending_auth()const{return auth_inflight_;}
     [[nodiscard]] bool quarantined()const{return phase_==Phase::failed;}
     [[nodiscard]] bool recovering()const{return phase_==Phase::backoff;}
@@ -282,6 +342,8 @@ public:
             if(projection_ && projection_->snapshot().map_resync_required){
                 suspend("server-map-transition-resync");return;
             }
+            tick_qa_move(now);
+            if(phase_!=Phase::online)return;
             if(cfg_.force_drop_seconds>0&&!forced_drop_ && now-start_online_>=static_cast<std::uint64_t>(cfg_.force_drop_seconds)*1000){
                 forced_drop_=true;suspend("qa-forced-drop");return;
             }
