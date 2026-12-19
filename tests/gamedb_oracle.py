@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 from quest_shop_source import rules_for
 from monster_drop_oracle import validated_money_ledger, validated_wire_ledger
 from food_oracle import validated_food_ledger
+from recovery_oracle import validated_recovery_ledger
 
 TABLES = ('t_roles', 't_tasks', 't_taskslog', 't_goods')
 
@@ -176,7 +177,7 @@ def hunt_kill_counts(bundle, chain, receipts):
 
 
 def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None, wire_capture=None, receipts=(),
-                      food_intents=(), food_items=(), food_maps=()):
+                      food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None):
     """Calculate expected persisted rewards independently of the C++ planner.
 
     Scope: deterministic mainline talk/quiz, reviewed item use, transfer and
@@ -193,6 +194,12 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
     level,xp,silver,bound=before['level'],before['xp'],before['silver'],before['bound_silver']
     items=bag_counts(before)
     food = validated_food_ledger(bundle, before, chain, receipts, food_intents, food_items, food_maps)
+    recovery = validated_recovery_ledger(bundle, before, chain, receipts, recovery_intents, recovery_options, wire_capture)
+    # Only the source-qualified free, low-level, Peace-mode path is supported.
+    # It has no reward, cost or penalty to learn from the final database delta.
+    if recovery is not None:
+        require(recovery['expected_costs'] == {'xp': 0, 'silver': 0, 'bound_silver': 0, 'items': {}},
+                'unreviewed recovery cost or penalty')
     kill_counts={} if kill_counts is None else {int(k):v for k,v in kill_counts.items()}
     require(all(k in chain and type(v) is int and 0<v<=1024 for k,v in kill_counts.items()),'invalid kill counts')
     def gain(amount):
@@ -286,6 +293,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
             'task_config_sha256':sha(task_file),'level_config_sha256':sha(levels_file),'destination_npcs':positions,
             **({'kill_counts':kill_counts} if kill_counts else {}),
             **({'food_consumption':food} if food is not None else {}),
+            **({'recovery':recovery} if recovery is not None else {}),
             **({'monster_money':drop_evidence} if drop_evidence is not None else {})}
 
 
@@ -308,9 +316,9 @@ def compare_mainline(expected, actual):
 
 
 def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=None, money_events=None, wire_capture=None, receipts=(),
-                    food_intents=(), food_items=(), food_maps=()):
+                    food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None):
     expected=expected_mainline(oracle.bundle,before,chain,kill_counts,money_events,wire_capture,receipts,
-                               food_intents,food_items,food_maps)
+                               food_intents,food_items,food_maps,recovery_intents,recovery_options)
     path=Path(evidence)/'gamedb-oracle.json'
     deadline=time.monotonic()+timeout; error='no sample'; actual=None; previous=None
     while time.monotonic()<deadline:

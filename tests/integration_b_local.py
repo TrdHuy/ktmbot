@@ -29,6 +29,8 @@ from quest_hunt_source import hunt_rules
 from quest_shop_source import rules_for
 from quest_food_source import food_rules, write_food_policy
 from food_oracle import OPERATION as FOOD_OPERATION, read_food_intents, validated_food_ledger
+from quest_recovery_source import recovery_rules, write_recovery_policy
+from recovery_oracle import OPERATIONS as RECOVERY_OPERATIONS, REVIVE, read_recovery_intents, validated_recovery_ledger
 
 
 def require(condition, message):
@@ -103,7 +105,7 @@ def prepare_item_use(bundle, directory, folder, map_id, tasks):
 
 
 def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,), completed_prefix=0,
-                     food_items=()):
+                     food_items=(), recovery_options=None):
     task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
     tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
     roots = [t for t in tasks.values() if t['TaskClass'] == '0' and int(t['PrevTask']) <= 0 and int(t['MinLevel']) <= 1]
@@ -187,10 +189,16 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         food = food_rules(bundle, food_items, sorted({row['map'] for row in hunts}))
         write_food_policy(directory, food)
         (directory/'hunt-food-source.json').write_text(json.dumps(food, indent=2)+'\n')
+    recovery = None
+    if recovery_options is not None:
+        require(hunts and completed_prefix == 0, 'recovery QA requires a fresh reviewed source hunt')
+        recovery = recovery_rules(bundle, **recovery_options)
+        write_recovery_policy(directory, recovery)
+        (directory/'hunt-recovery-source.json').write_text(json.dumps(recovery, indent=2)+'\n')
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
                       'reviewed_hunt_rules':hunts,'completed_prefix':completed_prefix,
                       'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence,
-                      'reviewed_shop_rules':shop_rules,'reviewed_food':food,
+                      'reviewed_shop_rules':shop_rules,'reviewed_food':food,'reviewed_recovery':recovery,
                       'map_ids':list(map_ids),'portal_index_sha256':hashlib.sha256(''.join(portals).encode()).hexdigest()}), flush=True)
     return expected
 
@@ -254,6 +262,41 @@ def check_food_receipts(bundle, before, chain, rows, contexts, items, maps, evid
     return proof
 
 
+def recovery_qa_options(args, oracle):
+    """Recovery coverage is explicit and requires its independent evidence inputs."""
+    values = [getattr(args, key, None) for key in ('hunt_recovery_hp', 'recovery_max_revives',
+              'recovery_sit_timeout_ms', 'recovery_server_source')]
+    if all(value is None for value in values):
+        return None
+    require(all(value is not None for value in values), 'all four recovery QA options must be explicit')
+    require(oracle is not None and args.scenario == 'mainline' and args.require_hunt
+            and args.wire_money_audit and not args.resume_oracle and not args.server_events,
+            'recovery QA requires fresh mainline --db-oracle --require-hunt --wire-money-audit')
+    return {'server_source': str(Path(values[3]).resolve()), 'map_ids': args.mainline_maps,
+            'hp_percent': values[0], 'max_revives': values[1], 'sit_timeout_ms': values[2]}
+
+
+def check_recovery_receipts(bundle, before, chain, rows, contexts, options, capture, evidence):
+    """Keep wire/journal validation separate from the final persisted comparison."""
+    try:
+        proof = validated_recovery_ledger(bundle, before, chain, rows, contexts, options, capture)
+    except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
+        (Path(evidence)/'recovery-oracle-fail.json').write_text(json.dumps({
+            'result': 'FAIL', 'stage': 'recovery source/journal/raw-wire validation', 'error': str(exc),
+            'coverage': 'INCOMPLETE' if any(row[2] == REVIVE for row in rows) else 'NOT_EXERCISED',
+            'options': options, 'full_e2e_pass': False}, indent=2)+'\n')
+        raise
+    if proof is not None:
+        (Path(evidence)/'recovery-journal-check.json').write_text(json.dumps({
+            'result': 'WIRE_JOURNAL_VALIDATED', 'full_e2e_pass': False, 'proof': proof}, indent=2)+'\n')
+    return proof
+
+
+def check_recovery_opt_in(rows, contexts, options):
+    require(options is not None or (not contexts and not any(row[2] in RECOVERY_OPERATIONS for row in rows)),
+            'unexpected recovery evidence without explicit recovery QA policy')
+
+
 def run(args):
     bundle = args.bundle.resolve(); manifest = json.loads((bundle/'components.json').read_text())
     resource_sha = resource_manifest(bundle)
@@ -275,6 +318,7 @@ def run(args):
     if food_items:
         require(oracle is not None and args.scenario == 'mainline' and args.require_hunt and not args.resume_oracle,
                 '--hunt-food requires fresh mainline --db-oracle --require-hunt')
+    recovery_options = recovery_qa_options(args, oracle)
     before=None;resume=None;prefix=[]
     if args.wire_money_audit:
         require(oracle is not None and not args.resume_oracle and not args.server_events,
@@ -293,6 +337,8 @@ def run(args):
         prior_kills=resume['expected'].get('kill_counts')
         require(not resume['expected'].get('food_consumption'),
                 'resume after food use requires multi-run food authority review')
+        require(not resume['expected'].get('recovery'),
+                'resume after recovery requires multi-run recovery authority review')
         require(not prior_kills or 'wire_sha256' not in resume['expected'].get('monster_money',{}),
                 'resume after wire-audited hunt requires multi-run wire attribution review')
         prior_events=(args.resume_oracle.parent/'server-money-events.tsv').read_text() if prior_kills else None
@@ -311,7 +357,7 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix),food_items)
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix),food_items,recovery_options)
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
     food_maps = json.loads((directory/'hunt-food-source.json').read_text())['maps'] if food_items else ()
@@ -408,19 +454,24 @@ def run(args):
         deadline=time.monotonic()+args.timeout
         while time.monotonic()<deadline:
             log=(root/'worker.log').read_text(errors='replace')
-            require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','b6-party=FAIL','b1-move=FAIL','b1-portal=FAIL')),'worker failed')
+            require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','main-recovery=FAIL','b6-party=FAIL','b1-move=FAIL','b1-portal=FAIL')),'worker failed')
             if log.count(terminal)>=len(accounts):break
             time.sleep(.25)
         else: raise RuntimeError('gameplay proof timeout')
         with sqlite3.connect(db) as sql:
             rows=sql.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents ORDER BY rowid').fetchall()
             food_contexts=read_food_intents(sql)
+            recovery_contexts=read_recovery_intents(sql)
             require(prior_rows.issubset(set(rows)),'prior intent receipts changed')
             receipts=[(r[0],r[2],r[3],r[4]) for r in rows if (r[0],r[1]) not in prior_intents]
+        check_recovery_opt_in(rows,recovery_contexts,recovery_options)
         if food_items or food_contexts:
             (root/'food-intents.json').write_text(json.dumps({'intents': food_contexts,
                 'rows': [r for r in rows if r[2] == FOOD_OPERATION]}, indent=2)+'\n')
             check_food_receipts(bundle,before,expected,rows,food_contexts,food_items,food_maps,root)
+        if recovery_options is not None or recovery_contexts:
+            (root/'recovery-intents.json').write_text(json.dumps({'intents': recovery_contexts,
+                'rows': rows, 'options': recovery_options}, indent=2)+'\n')
         require(receipts and all(terminal_receipt(op,status,receipt) for _,op,status,receipt in receipts),'unresolved or missing journal receipts')
         if args.scenario=='mainline':
             completed=[int(x) for x in re.findall(r'main-task=COMPLETE task=(\d+)',log)]
@@ -428,13 +479,18 @@ def run(args):
             if args.require_hunt:
                 hits=re.findall(r'main-hunt=HIT task=(\d+) target=(\d+) amount=(\d+) hp=(\d+) progress=(\d+)',log)
                 require(any(int(h[2])>0 for h in hits) and any(int(h[2])>0 and int(h[3])==0 for h in hits),'missing positive server damage/kill proof')
-            quest_receipts=[r for r in receipts if r[1]!='b3.attributes.allocate']
+            recovery_receipts=[r for r in receipts if r[1] in RECOVERY_OPERATIONS]
+            quest_receipts=[r for r in receipts if r[1]!='b3.attributes.allocate' and r[1] not in RECOVERY_OPERATIONS]
             require(len(quest_receipts)==log.count('main-step=QUEUED')==log.count('main-step=CONFIRMED')+log.count('main-step=REJECTED'),'send/receipt mismatch')
             require(sum(r[2]=='rejected' for r in quest_receipts)==log.count('main-step=REJECTED'),'rejection receipt mismatch')
+            require(len(recovery_receipts)==log.count('main-recovery=QUEUED')==log.count('main-recovery=CONFIRMED'),
+                    'recovery send/receipt mismatch')
             if args.require_portal:
-                require(log.count('main-portal=PASS')>0 and log.count('main-portal=PASS')==log.count('main-portal-region=PASS'),'normal same-socket portal and persisted destination required')
+                revive_regions=sum(r[1] == REVIVE and ';map-transfer=1;region-entered=1;' in r[3] for r in recovery_receipts)
+                require(log.count('main-portal=PASS')>0 and log.count('main-portal=PASS')+revive_regions==log.count('main-portal-region=PASS'),
+                        'normal portal plus distinct revival region confirmation required')
             if args.allocate:
-                require(len(receipts)==len(quest_receipts)+1 and log.count('b3-attributes=QUEUED')==log.count('b3-attributes=PASS')==1,'missing real B3 allocation and fresh profile proof')
+                require(len(receipts)==len(quest_receipts)+len(recovery_receipts)+1 and log.count('b3-attributes=QUEUED')==log.count('b3-attributes=PASS')==1,'missing real B3 allocation and fresh profile proof')
         elif args.scenario=='party':
             rows=re.findall(r'b6-party=PASS role=(\d+) peer=(\d+) team=(\d+) leader=(\d+) mode=(lead|join) members=(\d+) generation=(\d+)',log)
             require(len(rows)==2 and rows[0][0]!=rows[1][0] and rows[0][1]==rows[1][0] and rows[1][1]==rows[0][0] and rows[0][2:4]==rows[1][2:4] and all(r[5]=='2' for r in rows),'party membership mismatch')
@@ -487,16 +543,28 @@ def run(args):
                     (root/'server-money-ledger-fail.json').write_text(json.dumps({'error':error,'kill_counts':kills},indent=2)+'\n')
                     raise RuntimeError(error)
             try:
+                check_recovery_receipts(bundle,before,expected,rows,recovery_contexts,recovery_options,wire_capture,root)
                 verify_mainline(oracle,before,expected,root,kill_counts=kills,money_events=money_events,
                                 wire_capture=wire_capture,receipts=rows,food_intents=food_contexts,
-                                food_items=food_items,food_maps=food_maps)
+                                food_items=food_items,food_maps=food_maps,recovery_intents=recovery_contexts,
+                                recovery_options=recovery_options)
             except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
                 if food_items:
                     (root/'food-oracle-fail.json').write_text(json.dumps({'result':'FAIL',
                         'stage':'mainline expected/persisted comparison with food', 'error':str(exc),
                         'allowed_items':list(food_items),'maps':list(food_maps),'full_e2e_pass':False},indent=2)+'\n')
+                if recovery_options is not None and not (root/'recovery-oracle-fail.json').exists():
+                    (root/'recovery-oracle-fail.json').write_text(json.dumps({'result':'FAIL',
+                        'stage':'mainline expected/persisted comparison with recovery', 'error':str(exc),
+                        'options':recovery_options,'full_e2e_pass':False},indent=2)+'\n')
                 raise
         print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity} db_oracle={bool(oracle)}',flush=True)
+    except (Exception, KeyboardInterrupt) as exc:
+        if recovery_options is not None and not (root/'recovery-oracle-fail.json').exists():
+            (root/'recovery-oracle-fail.json').write_text(json.dumps({'result':'FAIL',
+                'stage':'gameplay did not complete recovery verification',
+                'error':str(exc) or type(exc).__name__, 'options':recovery_options,'full_e2e_pass':False},indent=2)+'\n')
+        raise
     finally:
         for p,log in reversed(procs):
             if p.poll() is None:
@@ -514,6 +582,15 @@ def run(args):
                     'intents':contexts,'rows':food_rows},indent=2)+'\n')
             except (sqlite3.Error, OSError) as exc:
                 print('food-intents diagnostic unavailable: '+type(exc).__name__,flush=True)
+        if recovery_options is not None and db.is_file() and not (root/'recovery-intents.json').exists():
+            try:
+                with sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True) as sql:
+                    contexts=read_recovery_intents(sql)
+                    recovery_rows=sql.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents ORDER BY rowid').fetchall()
+                (root/'recovery-intents.json').write_text(json.dumps({'result':'DIAGNOSTIC_ONLY',
+                    'intents':contexts,'rows':recovery_rows,'options':recovery_options},indent=2)+'\n')
+            except (sqlite3.Error, OSError) as exc:
+                print('recovery-intents diagnostic unavailable: '+type(exc).__name__,flush=True)
         if oracle and before and not (root/'gamedb-oracle.json').exists():
             # Diagnostic state for a FAILED scenario; never promote partial
             # progress to PASS. Keep original test failure authoritative.
@@ -540,6 +617,11 @@ if __name__=='__main__':
     p.add_argument('--require-hunt',action='store_true',help='require actual own damage and kill evidence in this run')
     p.add_argument('--hunt-food',type=int,action='append',default=[],metavar='ITEM_ID',
                    help='explicit reviewed food item, repeatable; disabled by default; requires fresh mainline Oracle hunt')
+    p.add_argument('--hunt-recovery-hp',type=int,default=None,metavar='PERCENT',
+                   help='explicit ordinary recovery HP target; requires the other recovery options and fresh wire-audited Oracle hunt')
+    p.add_argument('--recovery-max-revives',type=int,default=None,help='explicit bounded ordinary town revival count')
+    p.add_argument('--recovery-sit-timeout-ms',type=int,default=None,help='explicit bounded sitting recovery timeout')
+    p.add_argument('--recovery-server-source',type=Path,default=None,help='exact reviewed GameServer source; QA only, never sent to worker')
     p.add_argument('--mainline-maps',type=lambda x:tuple(map(int,x.split(','))),default=(6,),help='explicit bounded verified maps for this QA case; runtime chooses gates from config')
     p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
     p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')
