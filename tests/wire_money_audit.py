@@ -1,5 +1,5 @@
 """Isolated QA TCP relay: forward unchanged; retain only action headers,
-movement/cast/item-use payloads, and selected server gameplay packets, never login payloads.
+movement/cast/item-use/recovery payloads, and selected server gameplay packets, never login payloads.
 No dependency on GameDB and no changes to the GameServer or bot binary.
 Framing is independently checked against ktmcore serialization/framing.cpp;
 client XOR 0x8c is the existing isolated AsyncPeer transport setting.
@@ -16,14 +16,20 @@ import zlib
 # Reviewed against ktmcore session/outgoing.cpp, pulse.cpp and entry.cpp:
 # movement route, position report, empty map-ready, ordinary item-use (160:
 # own role and bag DB IDs), stop and skill cast. CS_SprUseGoods.cs agrees.
-CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 124, 160, 413, 45009))
+# 50008 is numeric direction/position/action/start tick; 50011 is the numeric
+# revive method. These are C2G_SpriteChangeAction and C2G_ClientRevive.
+CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 124, 160, 413, 45009, 50008, 50011))
 # session/remote.cpp, transition.cpp, world.cpp and timing ACK 613.
 # 131 is SCModGoods (eight numeric bag-delta fields); 45015 is
 # G2C_SpriteBuff (actor/skill/effect/start/duration/level/add-or-remove and
 # server-generated property text). Reviewed GameServer c0f5a92 schemas.
+# 119 is MonsterRealiveData (eight integers, own HP at field 6); 166 is
+# SpriteLifeChangeData (seven integers); 183 is only the ASCII actor ID;
+# 50007 is G2C_SpriteChangeAction (five integers). This retains actual
+# death/revive/posture/vitals evidence without the free-text 50010 dialog.
 # Do not include login/role snapshots or arbitrary chat packets.
-SERVER_PAYLOAD_COMMANDS = frozenset((107, 123, 131, 138, 162, 413, 613,
-                                     45009, 45014, 45015, 45019, 45022))
+SERVER_PAYLOAD_COMMANDS = frozenset((107, 119, 123, 131, 138, 162, 166, 183, 413, 613,
+                                     45009, 45014, 45015, 45019, 45022, 50007))
 
 
 class FrameAudit:

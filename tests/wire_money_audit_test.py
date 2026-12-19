@@ -12,6 +12,17 @@ import zlib
 from wire_money_audit import FrameAudit, serve
 
 
+# Source-shaped numeric packets: C2G_ClientRevive, C2G_SpriteChangeAction,
+# MonsterRealiveData, SpriteLifeChangeData, G2C_SpriteChangeAction. Death is
+# the server's ASCII RoleID, not a dialog or a role/account snapshot.
+RECOVERY_CLIENT_PACKETS = ((50011, b'\x08\x01'),
+                           (50008, b'\x08\x02\x10\x78\x18\x64\x20\x08\x28\x7b'))
+RECOVERY_SERVER_PACKETS = ((183, b'7'),
+                           (119, b'\x08\x07\x10\x78\x18\x64\x20\x02\x28\x01\x30\x14\x38\x14\x40\x14'),
+                           (166, b'\x08\x07\x10\x50\x18\x50\x20\x50\x28\x64\x30\x64\x38\x64'),
+                           (50007, b'\x08\x07\x10\x02\x18\x78\x20\x64\x28\x08'))
+
+
 def client_frame(command, payload=b''):
     tail = struct.pack('<I', 0xA1B2C3D4) + payload
     checksum = (zlib.crc32(tail) % 255) ^ (command % 255)
@@ -26,7 +37,7 @@ def server_frame(command, payload=b''):
 class FrameAuditTest(unittest.TestCase):
     def test_client_movement_and_cast_at_every_fragment_boundary(self):
         packets = [(107, b'route'), (112, b'position'), (124, b''), (160, b'\x08\x07\x10\x0b'),
-                   (413, b'stop'), (45009, b'cast')]
+                   (413, b'stop'), (45009, b'cast'), *RECOVERY_CLIENT_PACKETS]
         wire = b''.join(client_frame(cmd, data) for cmd, data in packets)
         expected = [(cmd, data.hex()) for cmd, data in packets]
         # TCP may split inside length, CRC, ticks or payload; it may also
@@ -39,7 +50,8 @@ class FrameAuditTest(unittest.TestCase):
                 self.assertFalse(parser.pending)
 
     def test_server_movement_money_and_combat_bytewise(self):
-        commands = (107, 123, 131, 138, 162, 413, 613, 45009, 45014, 45015, 45019, 45022)
+        commands = (107, 119, 123, 131, 138, 162, 166, 183, 413, 613,
+                    45009, 45014, 45015, 45019, 45022, 50007)
         wire = b''.join(server_frame(cmd, struct.pack('<H', cmd)) for cmd in commands)
         parser = FrameAudit(False)
         actual = []
@@ -48,10 +60,28 @@ class FrameAuditTest(unittest.TestCase):
         self.assertEqual(actual, [(cmd, struct.pack('<H', cmd).hex()) for cmd in commands])
         self.assertFalse(parser.pending)
 
+    def test_recovery_payloads_preserve_numeric_fields_and_are_directional(self):
+        for from_client, packets, encode in ((True, RECOVERY_CLIENT_PACKETS, client_frame),
+                                             (False, RECOVERY_SERVER_PACKETS, server_frame)):
+            wire = b''.join(encode(cmd, payload) for cmd, payload in packets)
+            expected = [(cmd, payload.hex()) for cmd, payload in packets]
+            for cut in range(len(wire) + 1):
+                with self.subTest(client=from_client, cut=cut):
+                    parser = FrameAudit(from_client)
+                    self.assertEqual(list(parser.feed(wire[:cut])) + list(parser.feed(wire[cut:])), expected)
+                    self.assertFalse(parser.pending)
+        # Server confirmations do not authorize arbitrary client payloads,
+        # nor do the outbound methods authorize server payload capture.
+        self.assertEqual(list(FrameAudit(True).feed(b''.join(
+            client_frame(cmd, payload) for cmd, payload in RECOVERY_SERVER_PACKETS))),
+            [(cmd, None) for cmd, _ in RECOVERY_SERVER_PACKETS])
+        self.assertEqual(list(FrameAudit(False).feed(b''.join(
+            server_frame(cmd, payload) for cmd, payload in RECOVERY_CLIENT_PACKETS))), [])
+
     def test_login_role_heartbeat_chat_and_unknown_payloads_are_redacted(self):
         # Only client command IDs survive. Server role snapshots (including
         # mini-role 110) and unknown payloads do not enter the evidence stream.
-        commands = (23, 100, 101, 102, 103, 104, 105, 106, 110, 688, 143, 65535)
+        commands = (23, 100, 101, 102, 103, 104, 105, 106, 110, 120, 688, 143, 159, 50010, 65535)
         secret = b'fake-auth-token-and-private-chat'
         client = b''.join(client_frame(cmd, secret) for cmd in commands)
         server = b''.join(server_frame(cmd, secret) for cmd in commands)
@@ -70,7 +100,7 @@ class FrameAuditTest(unittest.TestCase):
                         list(FrameAudit(from_client).feed(header))
 
     def test_corrupt_client_checksum_is_rejected_for_retained_and_redacted_commands(self):
-        for command in (107, 45009, 100):
+        for command in (107, 45009, 50008, 50011, 100):
             wire = bytearray(client_frame(command, b'payload'))
             wire[-1] ^= 1
             with self.subTest(command=command):
@@ -91,11 +121,13 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
     async def test_loopback_preserves_bytes_and_records_monotonic_private_trace(self):
         secret = b'fake-token-not-for-evidence'
         request = (client_frame(100, secret) + client_frame(107, b'route') + client_frame(124)
-                   + client_frame(160, b'\x08\x07\x10\x0b'))
+                   + client_frame(160, b'\x08\x07\x10\x0b')
+                   + b''.join(client_frame(cmd, data) for cmd, data in RECOVERY_CLIENT_PACKETS))
         response = (server_frame(104, secret) + server_frame(123, b'map')
                     + server_frame(45019, b'speed') + server_frame(138, b'7:0:30')
                     + server_frame(45015, b'\x08\x07\x10\xb4\x8d\x06\x38\x01')
-                    + server_frame(131, b'\x18\x0b\x30\x03'))
+                    + server_frame(131, b'\x18\x0b\x30\x03')
+                    + b''.join(server_frame(cmd, data) for cmd, data in RECOVERY_SERVER_PACKETS))
         received = asyncio.get_running_loop().create_future()
         upstream_closed = asyncio.Event()
 
@@ -150,9 +182,12 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('error', [r['kind'] for r in rows])
                 actual = [(r['kind'], r['cmd'], r.get('hex')) for r in rows if 'cmd' in r]
                 self.assertEqual(actual, [('C', 100, None), ('C', 107, b'route'.hex()),
-                                          ('C', 124, ''), ('C', 160, '0807100b'), ('S', 123, b'map'.hex()),
+                                          ('C', 124, ''), ('C', 160, '0807100b'),
+                                          *[('C', cmd, data.hex()) for cmd, data in RECOVERY_CLIENT_PACKETS],
+                                          ('S', 123, b'map'.hex()),
                                           ('S', 45019, b'speed'.hex()), ('S', 138, b'7:0:30'.hex()),
-                                          ('S', 45015, '080710b48d063801'), ('S', 131, '180b3003')])
+                                          ('S', 45015, '080710b48d063801'), ('S', 131, '180b3003'),
+                                          *[('S', cmd, data.hex()) for cmd, data in RECOVERY_SERVER_PACKETS]])
                 self.assertNotIn(secret.decode(), raw)
                 self.assertNotIn(secret.hex(), raw)
             finally:
