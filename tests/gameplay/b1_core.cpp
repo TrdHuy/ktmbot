@@ -35,6 +35,7 @@ int main() {
     };
     terrain.segment_clear = [](ktmcore::gameplay::Position, ktmcore::gameplay::Position) { return true; };
     auto move = movement::plan_move(view,worker,terrain,{30,20},{8,1,2},*schema,110,2000,"move-1");
+    CHECK(move.command && move.command->request.has_side_effect);
     CHECK(move.command && move.command->packet.command == 107 &&
            move.command->source_map == 1 && !move.result.succeeded_for(authority));
     terrain.segment_clear = [](ktmcore::gameplay::Position,ktmcore::gameplay::Position) { return false; };

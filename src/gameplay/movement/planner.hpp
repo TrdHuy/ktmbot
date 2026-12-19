@@ -105,8 +105,9 @@ struct MovePlan {
     auto frame = outgoing.move(packet->origin.x,packet->origin.y,packet->target.x,
                                packet->target.y,packet->path);
     if (!frame) { result.reason = "ktmcore move schema unavailable"; return plan; }
+    // The GameServer persists position. Queue from a durable intent, not a retry-safe read.
     contracts::ProtocolRequest request{observed.session,"b1.move",std::move(intent_id),
-                                       deadline_ms,false};
+                                       deadline_ms,true};
     if (!request.valid()) { result.reason = "invalid movement authority"; return plan; }
     plan.command = MoveCommand{std::move(request),std::move(*frame),destination,map};
     result.phase = contracts::CapabilityPhase::ready;

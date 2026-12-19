@@ -79,6 +79,8 @@ class AsyncBot {
     std::uint64_t qa_move_deadline_=0,qa_move_generation_=0;
     std::int64_t qa_move_x_=0,qa_move_y_=0;
     std::string qa_move_reason_;
+    std::optional<contracts::ProtocolRequest> qa_move_intent_;
+    bool qa_move_indeterminate_=false;
     QaQuest qa_quest_;
 
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
@@ -226,7 +228,9 @@ class AsyncBot {
     // snapshot; the local client does not predict or write any coordinates.
     void tick_qa_move(std::uint64_t now){
         if(!cfg_.qa_move||qa_move_stage_==QaMoveStage::passed||qa_move_stage_==QaMoveStage::failed)return;
-        if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()){fail_qa_move("lease or desired state lost");return;}
+        if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!cfg_.qa_start_intent||!cfg_.qa_finish_intent){
+            fail_qa_move("lease, desired state or journal unavailable");return;
+        }
         const auto view=gameplay_view();
         if(!view.fresh_for(view.session)||!peer_||!peer_->ready()){fail_qa_move("missing current typed session");return;}
         const auto snap=projection_->snapshot();
@@ -236,6 +240,13 @@ class AsyncBot {
                 const auto distance=(ktmcore::gameplay::Position{float(snap.x),float(snap.y)}-goal).length();
                 if(snap.map==cfg_.qa_move->map&&(snap.x!=qa_move_x_||snap.y!=qa_move_y_)&&
                    distance<=cfg_.qa_move->limits.arrival_tolerance){
+                    const std::string receipt="reloaded map="+std::to_string(snap.map)+
+                        ";x="+std::to_string(snap.x)+";y="+std::to_string(snap.y);
+                    if(!qa_move_intent_||!qa_move_indeterminate_||!cfg_.qa_finish_intent(
+                        {*qa_move_intent_,contracts::RequestPhase::confirmed,true,true},view.session,receipt,true)){
+                        fail_qa_move("durable movement reconciliation rejected");return;
+                    }
+                    qa_move_intent_.reset();
                     qa_move_stage_=QaMoveStage::passed;
                     std::cout<<"b1-move=PASS bot="<<cfg_.bot_id<<" role="<<snap.role<<" level="<<snap.level
                         <<" map="<<snap.map<<" before="<<qa_move_x_<<","<<qa_move_y_
@@ -259,7 +270,16 @@ class AsyncBot {
         auto plan=gameplay::movement::plan_move(view,budget,terrain,cfg_.qa_move->target,
              cfg_.qa_move->limits,*cfg_.gameplay_catalog,now,now+cfg_.qa_move->settle_ms,"qa-move-1");
         if(!plan.command){fail_qa_move(plan.result.reason);return;}
-        if(!cfg_.qa_lease_valid()||!peer_->send(plan.command->packet)){fail_qa_move("queue or authority rejected route");return;}
+        const std::string before="map="+std::to_string(snap.map)+";x="+std::to_string(snap.x)+
+            ";y="+std::to_string(snap.y)+";target-x="+std::to_string(int(cfg_.qa_move->target.x))+
+            ";target-y="+std::to_string(int(cfg_.qa_move->target.y));
+        if(!cfg_.qa_lease_valid()||!cfg_.qa_start_intent(plan.command->request,before)){
+            fail_qa_move("authority or journal rejected route");return;
+        }
+        qa_move_intent_=plan.command->request;
+        if(!cfg_.qa_lease_valid()||!peer_->send(plan.command->packet)){
+            fail_qa_move("queue or authority rejected route; no replay");return;
+        }
         qa_move_x_=snap.x;qa_move_y_=snap.y;qa_move_generation_=view.session.connection_generation;
         qa_move_deadline_=now+cfg_.qa_move->settle_ms;qa_move_stage_=QaMoveStage::queued;
         std::cout<<"b1-move=QUEUED bot="<<cfg_.bot_id<<" role="<<snap.role<<" map="<<snap.map
@@ -333,6 +353,13 @@ public:
     void suspend(std::string error){
         if(requested_stop_)return;
         if(cfg_.qa_move&&cfg_.qa_move->quest)qa_quest_.interrupted(cfg_.qa_finish_intent);
+        if(qa_move_intent_&&!qa_move_indeterminate_&&cfg_.qa_finish_intent){
+            const auto& original=*qa_move_intent_;
+            qa_move_indeterminate_=cfg_.qa_finish_intent(
+                {original,contracts::RequestPhase::indeterminate,false,false},original.session,
+                "movement has no self completion receipt; reconcile after reload, no replay",false);
+            if(!qa_move_indeterminate_)fail_qa_move("could not save unresolved movement intent");
+        }
         if(phase_==Phase::online){metrics_.online_ms+=monotonic_ms()-start_online_;}
         metrics_.error=std::move(error);
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
