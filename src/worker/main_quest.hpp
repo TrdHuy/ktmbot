@@ -189,6 +189,7 @@ class MainQuest {
     };
     mq::Observed observed_;
     hc::HuntCooldown hunt_cooldown_;
+    hc::HuntTarget hunt_target_;
     std::uint64_t hunt_wait_until_=0;
     unsigned hunt_attempts_=0,hunt_rejections_=0;
     int hunt_task_=0;
@@ -245,7 +246,7 @@ public:
         for(const auto& [key,rule]:cfg.item_rules)w.items.insert(rule.item);
         for(const auto& [key,rule]:cfg.shop_rules)w.items.insert(rule.item);
         verified_shop_.reset();
-        observed_.bind(w,id);attributes_.bind();hunt_cooldown_.reset();
+        observed_.bind(w,id);attributes_.bind();hunt_cooldown_.reset();hunt_target_.reset();
     }
     void observe(int cmd,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& w,
                  const contracts::SessionIdentity& id,std::uint64_t now){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
@@ -429,6 +430,7 @@ public:
                 if(p.kind==Kind::hunt_cast){
                     hunt_cooldown_.sent(now,hc::basic_attack_action_gap_ms());
                     hunt_rejections_=0;
+                    if(p.hit.hit()->hp==0)hunt_target_.confirmed_dead(p.attack->target,view.session);
                     std::cout<<"main-hunt=HIT task="<<p.task<<" target="<<p.attack->target<<" amount="<<p.hit.hit()->amount<<" hp="<<p.hit.hit()->hp<<" progress="<<active->progress<<"\n"<<std::flush;
                 }
                 if(p.kind==Kind::portal)std::cout<<"main-portal=PASS task="<<p.task<<" from="<<p.map<<" to="<<map
@@ -462,6 +464,7 @@ public:
             block("hunt capability not enabled for this map/monster");return false;
         }
         const bool hunt=active&&(t.target_type==1||t.target_type==2)&&!mq::ready(t,*active);
+        if(!hunt)hunt_target_.reset();
         if(hunt){
             auto resource=cfg.hunts.find({map,t.target_npc});
             if(resource==cfg.hunts.end()||resource->second.spawns.empty()||!cfg.grids.contains(map)){
@@ -473,7 +476,7 @@ public:
             if(!seen){block("unarmed learned skill or alive role precondition not verified");return false;}
             const auto& grid=*cfg.grids.at(map);
             geo::Population scene{seen->monsters,{},here,int(role.number(51)),0,false,{}};
-            const auto id=geo::AutoTarget::search(scene,6000,false,false,t.target_npc,{},-1);
+            const auto id=hunt_target_.select(scene,view.session,t.id,map,t.target_npc,6000);
             const auto* mob=scene.monster(id);
             const auto& rule=resource->second.rule;
             Pending p;p.task=t.id;p.map=map;p.db=active->db_id;p.progress=active->progress;p.npc=t.target_npc;p.actor=id;
@@ -521,6 +524,7 @@ public:
             auto before="task="+std::to_string(t.id)+";map="+std::to_string(map)+";monster="+std::to_string(t.target_npc)+";actor="+std::to_string(id)+";progress="+std::to_string(active->progress);
             if(p.attack)before+=";hp="+std::to_string(p.attack->target_hp_before);
             if(!start(p.request,before)){fail("hunt journal admission rejected");return false;}
+            hunt_target_.admitted(id);
             ++hunt_attempts_;pending_=std::move(p);
             if(!send(packet->command,packet->body)){(void)unresolved(finish);fail("hunt send failed; no replay");return false;}
             std::cout<<"main-step=QUEUED task="<<t.id<<" kind="<<label(pending_->kind)<<" monster="<<t.target_npc<<" actor="<<id<<"\n"<<std::flush;

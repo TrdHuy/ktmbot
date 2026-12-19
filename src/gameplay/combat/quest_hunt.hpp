@@ -22,6 +22,39 @@ struct HuntScene {
     std::vector<geo::Learned> learned;
     std::vector<geo::Monster> monsters;
 };
+// Retain an admitted target between casts, never across quest/map/authority
+// changes. The ID is only a preference: every selection rechecks the current
+// observed population, and the normal cast/movement planner still authorizes
+// the action. Core Hunt::target supplies quest-aware target retention.
+class HuntTarget {
+    geo::Hunt hunt_;
+    contracts::SessionIdentity authority_;
+    int task_=0,map_=0;
+public:
+    void reset(){hunt_.clear();authority_={};task_=map_=0;}
+    geo::ActorId select(const geo::Population& scene,const contracts::SessionIdentity& authority,
+                        int task,int map,int monster,int radius){
+        if(!authority.valid()||task<=0||map<=0||monster<=0||radius<=0){reset();return -1;}
+        if(!contracts::same_authority(authority_,authority)||task_!=task||map_!=map){
+            reset();authority_=authority;task_=task;map_=map;
+        }
+        auto valid=[&](geo::ActorId id){
+            const auto* mob=scene.monster(id);
+            return id>0&&mob&&mob->code==monster&&mob->eligible(scene.camp)&&
+                (scene.hero-mob->point).length()<=radius;
+        };
+        // Core retains an assigned actor without applying the search radius;
+        // preserve the host's existing bounded pursuit for retained actors too.
+        if(!valid(hunt_.assigned))hunt_.assigned=-1;
+        const auto id=hunt_.target(scene,monster,{},radius);
+        return valid(id)?id:-1;
+    }
+    // Selection alone must not remember a candidate whose action was rejected.
+    void admitted(geo::ActorId id){hunt_.assigned=id>0?id:-1;}
+    void confirmed_dead(geo::ActorId id,const contracts::SessionIdentity& authority){
+        if(contracts::same_authority(authority_,authority)&&hunt_.assigned==id)hunt_.assigned=-1;
+    }
+};
 inline std::optional<HuntScene> observed_hunt(const BasicAttackRule& rule,
                       const contracts::CoreStateView& view){
     if(!rule.valid()||!view.fresh_for(view.session))return {};
