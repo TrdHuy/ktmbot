@@ -167,6 +167,15 @@ struct QuestResources {
         }
         return best;
     }
+    const gm::MapGate* hunt_gate(int map,int level,const mq::Task& task,geo::Position here)const{
+        std::vector<geo::MapId> goals;
+        for(const auto& [key,hunt]:hunts)
+            if(key.second==task.target_npc&&key.first!=map&&hunt.rule.valid()&&
+               hunt.rule.map==key.first&&hunt.rule.monster==key.second&&level>=hunt.rule.min_level&&
+               !hunt.spawns.empty()&&grids.contains(key.first)&&
+               (task.target_map<=0||task.target_map==key.first))goals.push_back(key.first);
+        return gm::next_map_gate(gates,map,level,goals,here);
+    }
 };
 
 // General mainline driver: chooses tasks and NPCs from read-only source plus
@@ -497,6 +506,46 @@ public:
         if(!hunt)hunt_target_.reset();
         if(hunt){
             auto resource=cfg.hunts.find({map,t.target_npc});
+            if(resource==cfg.hunts.end()&&cfg.grids.contains(map)){
+                // An accepted hunt survives ordinary map travel/revival. Use
+                // reviewed spawn maps and the same journaled gate/move path
+                // as NPC travel; a static spawn never supplies an actor ID.
+                const auto* gate=cfg.hunt_gate(map,int(role.number(5)),t,here);
+                if(!gate){block("hunt map not reachable through reviewed level-eligible gates");return false;}
+                if(now>UINT64_MAX-cfg.move_wait_ms||now>UINT64_MAX-cfg.reply_ms){
+                    block("hunt travel deadline overflow");return false;
+                }
+                hunt_target_.reset();hunt_wait_until_=0;
+                Pending p;p.task=t.id;p.map=map;p.db=active->db_id;p.npc=t.target_npc;p.target=gate->approach;
+                auto intent=[&](const char* action){return std::string("main-")+std::to_string(view.session.lease_epoch)+"-"+
+                    std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-"+action;};
+                std::optional<ktmcore::serialization::Frame> packet;
+                if((here-gate->approach).length()>cfg.limits.arrival_tolerance){
+                    auto plan=gm::plan_move(view,budget,gm::terrain(cfg.grids.at(map),cfg.search_limit),gate->approach,
+                        cfg.limits,schema,now,now+cfg.move_wait_ms,intent("hunt-return-move"));
+                    if(!plan.command){block(plan.result.reason);return false;}
+                    const auto wait=gm::route_wait_ms(plan.command->route_distance,role.number(50),cfg.move_wait_ms);
+                    if(!wait){block("hunt return route exceeds bounded movement duration");return false;}
+                    p.kind=Kind::move;p.request=plan.command->request;p.request.deadline_monotonic_ms=now+*wait;
+                    packet=std::move(plan.command->packet);
+                }else{
+                    const auto attempt=std::uint32_t(sequence_%UINT32_MAX)+1;
+                    auto plan=gm::plan_portal(view,budget,gate->gate,map,schema,attempt,now,now+cfg.reply_ms,intent("hunt-return-portal"));
+                    if(!plan.command){block(plan.result.reason);return false;}
+                    p.kind=Kind::portal;p.request=plan.command->request;p.gate=*gate;packet=std::move(plan.command->packet);
+                }
+                auto before="task="+std::to_string(t.id)+";map="+std::to_string(map)+";db="+std::to_string(p.db)+
+                    ";monster="+std::to_string(t.target_npc)+";return-hunt=1;destination="+std::to_string(gate->gate.destination)+
+                    ";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
+                    ";target-x="+std::to_string(int(p.target.x))+";target-y="+std::to_string(int(p.target.y));
+                if(p.gate)before+=";portal="+std::to_string(p.gate->gate.id);
+                if(!start(p.request,before)){fail("hunt return journal admission rejected");return false;}
+                pending_=std::move(p);
+                if(!send(packet->command,packet->body)){(void)unresolved(finish);fail("hunt return send failed; no replay");return false;}
+                std::cout<<"main-step=QUEUED task="<<t.id<<" kind="<<label(pending_->kind)
+                    <<" return-hunt=1 from="<<map<<" to="<<gate->gate.destination<<"\n"<<std::flush;
+                return false;
+            }
             if(resource==cfg.hunts.end()||resource->second.spawns.empty()||!cfg.grids.contains(map)){
                 block("hunt requires reviewed current-map monster/skill metadata");return false;
             }
