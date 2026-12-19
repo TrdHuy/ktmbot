@@ -4,6 +4,7 @@
 #include "../protocol/dispatcher.hpp"
 #include "../protocol/gameplay_catalog.hpp"
 #include "qa_move.hpp"
+#include "main_quest.hpp"
 #include "../state/world_projection.hpp"
 #include "../protocol/session_monitor.hpp"
 #include "../protocol/wire_helpers.hpp"  // Pure wire adapters; never import blocking login harness
@@ -43,6 +44,8 @@ struct Settings {
     std::uint64_t lease_epoch=0;
     std::shared_ptr<const ser::Schema> gameplay_catalog;
     std::shared_ptr<const QaMove> qa_move;
+    std::shared_ptr<const QuestResources> main_quest;
+    std::function<bool()> main_policy;
     std::function<bool()> qa_lease_valid;
     QaStartIntent qa_start_intent;
     QaFinishIntent qa_finish_intent;
@@ -82,6 +85,7 @@ class AsyncBot {
     std::optional<contracts::ProtocolRequest> qa_move_intent_;
     bool qa_move_indeterminate_=false;
     QaQuest qa_quest_;
+    MainQuest main_quest_;
     enum class QaPortalStage { idle, waiting, reload, passed, failed };
     QaPortalStage qa_portal_stage_=QaPortalStage::idle;
     std::optional<contracts::ProtocolRequest> qa_portal_intent_;
@@ -202,6 +206,12 @@ class AsyncBot {
                             if(cfg_.qa_move->quest)
                                 qa_quest_.observe(*cfg_.qa_move->quest,frame.command,event,receiver_->world,identity,now);
                             if(cfg_.qa_move->portal)observe_qa_portal(event,identity);
+                        });
+                    }else if(cfg_.main_quest){
+                        const contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
+                        main_quest_.bind(receiver_->world,identity);
+                        projection_->set_observer([this,identity](const auto& frame,const auto& event,std::uint64_t now){
+                            main_quest_.observe(frame.command,event,receiver_->world,identity,now);
                         });
                     }
                 }else projection_=std::make_unique<WorldProjection>(std::move(*row));
@@ -455,9 +465,11 @@ public:
         }catch(const std::exception& e){suspend(e.what());return;}
         if(phase_==Phase::waiting_game)peer_.reset();
     }
+    bool main_quest_failed()const{return main_quest_.failed();}
     void suspend(std::string error){
         if(requested_stop_)return;
         if(cfg_.qa_move&&cfg_.qa_move->quest)qa_quest_.interrupted(cfg_.qa_finish_intent);
+        if(cfg_.main_quest)main_quest_.interrupted(cfg_.qa_finish_intent);
         if(qa_move_intent_&&!qa_move_indeterminate_&&cfg_.qa_finish_intent){
             const auto& original=*qa_move_intent_;
             qa_move_indeterminate_=cfg_.qa_finish_intent(
@@ -480,6 +492,7 @@ public:
         if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
             metrics_.online_ms+=monotonic_ms()-start_online_;
         }
+        if(cfg_.qa_move||cfg_.main_quest)std::cout<<"gameplay-session-reload reason="<<error<<" generation="<<auth_generation_<<"\n"<<std::flush;
         metrics_.error=std::move(error);
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
            request_tracker_.command()==102)creation_indeterminate_=true;
@@ -536,6 +549,23 @@ public:
                         return cfg_.qa_lease_valid()&&peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
                     })){
                     suspend("qa-quest-authoritative-reload");return;
+                }
+            }
+            if(cfg_.main_quest&&!main_quest_.done()&&!main_quest_.failed()){
+                const auto view=gameplay_view();
+                const bool owns=cfg_.qa_lease_valid&&cfg_.qa_lease_valid();
+                const bool allowed=cfg_.main_policy&&cfg_.main_policy();
+                const contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,1,owns,true,allowed};
+                if(main_quest_.tick(*cfg_.main_quest,view,budget,*receiver_,*cfg_.gameplay_catalog,now,
+                    cfg_.qa_start_intent,cfg_.qa_finish_intent,[&](int cmd,std::span<const std::uint8_t> body){
+                        return cfg_.qa_lease_valid()&&cfg_.main_policy()&&peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                    })){
+                    // Planned snapshot reload does not spend the unexpected
+                    // network-failure budget; the ordinary bounded backoff stays.
+                    metrics_.online_ms+=now-start_online_;
+                    accumulate();auth_inflight_=false;next_action_=now+cfg_.retry_backoff_ms;
+                    phase(Phase::backoff,"main-quest-reload");
+                    return;
                 }
             }
             if(cfg_.force_drop_seconds>0&&!forced_drop_ && now-start_online_>=static_cast<std::uint64_t>(cfg_.force_drop_seconds)*1000){

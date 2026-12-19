@@ -59,6 +59,8 @@ public:
     bool valid_for(const contracts::SessionIdentity& a)const{return valid_&&contracts::same_authority(a,authority_);}
     const Active* active(int id)const{auto it=active_.find(id);return it==active_.end()?nullptr:&it->second;}
     bool completed(int id)const{return completed_.contains(id);}
+    const auto& active_tasks()const{return active_;}
+    const auto& completed_tasks()const{return completed_;}
     bool loaded_completion(int id,std::int64_t level,std::int64_t xp)const{
         return loaded_completed_.contains(id)&&loaded_level_==level&&loaded_xp_==xp;
     }

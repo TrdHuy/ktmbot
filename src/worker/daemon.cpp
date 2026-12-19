@@ -68,6 +68,14 @@ int main(int argc,char** argv){
         }
         db::require((!drop_turn_in_receipt&&!drop_portal_receipt)||qa_move,
             "fault test requires isolated QA movement");
+        std::shared_ptr<const worker::QuestResources> main_quest;
+        if(const char* resources=getenv("KTM_BOT_MAIN_QUEST_DIR")){
+            db::require(observe_gameplay&&!qa_move&&host=="127.0.0.1"&&std::string(world)=="qa"&&force_drop==0,
+                "experimental mainline dispatch requires isolated QA, verified resources and no fault fixture");
+            main_quest=worker::QuestResources::load(resources);
+            std::cout<<"main-quest-resources=PASS tasks="<<main_quest->tasks.size()
+                     <<" config_sha="<<main_quest->config_sha<<" resource_sha="<<main_quest->resource_sha<<"\n";
+        }
         const int world_limit=param("KTM_BOT_WORLD_MAX_ONLINE",100000,1,100000);
         signal(SIGINT,signal_handler);signal(SIGTERM,signal_handler);
         curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -110,10 +118,17 @@ int main(int argc,char** argv){
                     cfg.world_id=b.world;cfg.lease_epoch=static_cast<std::uint64_t>(lease.epoch);
                     cfg.gameplay_catalog=gameplay_catalog;
                     cfg.qa_move=qa_move;
-                    if(qa_move)cfg.qa_lease_valid=[&store,bid=b.id,lease]{
+                    cfg.main_quest=main_quest;
+                    if(qa_move||main_quest)cfg.qa_lease_valid=[&store,bid=b.id,lease]{
                         auto bot=store.bot(bid);return bot&&bot->desired=="online"&&store.holds(bid,lease);
                     };
-                    if(qa_move){
+                    if(main_quest)cfg.main_policy=[&store,bid=b.id]{
+                        auto bot=store.bot(bid);if(!bot)return false;
+                        const auto pol=store.effective(*bot);
+                        auto enabled=pol.find("main_quest");
+                        return enabled!=pol.end()&&enabled->second.value=="enabled";
+                    };
+                    if(qa_move||main_quest){
                         cfg.qa_start_intent=[&store,lease](const auto& request,const auto& before){
                             return store.start_gameplay_intent(request,lease,before);
                         };
@@ -178,6 +193,10 @@ int main(int argc,char** argv){
             if(qa_move){
                 for(const auto& [id,item]:active)if(item.client->qa_move_failed())
                     throw std::runtime_error("QA movement failed; no automatic replay");
+            }
+            if(main_quest){
+                for(const auto& [id,item]:active)if(item.client->main_quest_failed())
+                    throw std::runtime_error("mainline QA failed; pending intents preserved");
             }
             if(now-last_report>=2000){
                 last_report=now;
