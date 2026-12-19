@@ -134,6 +134,12 @@ class AsyncBot {
         if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
             if(!monitor_)throw std::runtime_error("online monitor missing");
             monitor_->observe(f,ms(),wall_ms());
+            if(phase_==Phase::region_sync&&(f.command==45019||f.command==45025)){
+                const auto name=f.command==45019?"g2_c_move_speed_changed":"g2_c_attack_speed_changed";
+                auto row=ser::decode_message(*cfg_.gameplay_catalog,name,inflate(f.body),{1,2});
+                if(row)std::cout<<"b1-region-speed-observed cmd="<<f.command<<" role="<<num(*row,1).value_or(0)
+                    <<" speed="<<num(*row,2).value_or(0)<<" generation="<<auth_generation_<<"\n"<<std::flush;
+            }
             if(f.command==23)metrics_.last_ack_ms=monotonic_ms();
             return;
         }
@@ -242,6 +248,15 @@ class AsyncBot {
                 monitor_=std::make_unique<SessionMonitor>(*receiver_,role_,snap.map,snap.x,snap.y,ms(),projection_.get());
                 phase_=Phase::online;metrics_.state="online";deadline_=0;start_online_=monotonic_ms();
                 for(const auto& held:buffered_)monitor_->observe(held,ms(),wall_ms());buffered_.clear();
+                // PLAY alone is not the full normal client region-entry flow.
+                // Social discovery needs the server's ordinary 124 handler to
+                // clear WaitingForChangeMap and trigger OnEnterMap.
+                if(cfg_.party){
+                    if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
+                       !peer_||!peer_->send({124,{}}))
+                        throw std::runtime_error("party initial enter-map could not be queued");
+                    std::cout<<"b6-initial-enter=QUEUED role="<<role_<<" generation="<<auth_generation_<<"\n"<<std::flush;
+                }
                 metrics_.last_ack_ms=monotonic_ms();
                 if(cfg_.gameplay_catalog){
                     const auto view=gameplay_view();
@@ -580,6 +595,10 @@ public:
                 }
             }
             if(cfg_.party&&!party_.done()&&!party_.failed()){
+                if(!monitor_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
+                   !monitor_->tick_scene(ms(),wall_ms(),[&](int cmd,std::span<const std::uint8_t> body){
+                       return peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                   })){suspend("party scene pulse failed or lost ownership");return;}
                 const auto view=gameplay_view();
                 const bool owns=cfg_.qa_lease_valid&&cfg_.qa_lease_valid();
                 const bool allowed=cfg_.party_policy&&cfg_.party_policy();

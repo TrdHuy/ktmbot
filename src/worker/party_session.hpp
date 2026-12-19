@@ -111,8 +111,13 @@ public:
         if(now<next_)return;
         // Use only protocol-observed peers, never BotStore role IDs as a
         // substitute for presence on GameServer.
-        for(const auto& [id,p]:world.character.peers)
-            if(p&&p->text(2)==partner_&&p->number(12)==role.number(12)){peer_=id;break;}
+        auto discover=[&](const auto& peers){
+            for(const auto& [id,p]:peers)
+                if(p&&p->text(2)==partner_&&p->number(12)==role.number(12))return id;
+            return std::int64_t{0};
+        };
+        if(auto id=discover(world.character.peers))peer_=id;
+        else if(auto id=discover(world.character.bots))peer_=id;
         if(!peer_&&invite_)peer_=invite_->sender;
         if(!peer_)return;
         const bool joined=team.id>0&&team.has(view.session.role_id)&&team.has(peer_);
