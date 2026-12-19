@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ktmcore/session/batch.hpp>
+#include <ktmcore/session/lifecycle.hpp>
 #include "../contracts/state.hpp"
 #include <functional>
 #include <span>
@@ -58,6 +59,29 @@ public:
         const bool valid=full_schema_ && ktmbot::contracts::same_authority(authority_,identity);
         return {authority_,valid?world_:nullptr,valid?observed_at_:0,!valid||map_resync_required_};
     }
+    // Prepare the normal client region handshake without exposing stale
+    // scene state. Coordinates come only from the accepted Core transfer.
+    [[nodiscard]] bool begin_region_entry(const ktmbot::contracts::SessionIdentity& identity,
+                                          std::int64_t destination) {
+        if(!region_transfer_||!map_resync_required_||!receiver_||!receiver_->context.transfer||
+           receiver_->route.pending||!ktmbot::contracts::same_authority(authority_,identity)||
+           destination<=0||world_->character.role.number(12)!=destination)return false;
+        region_transfer_=false;
+        entering_region_=destination;
+        receiver_->context.transfer=false;
+        receiver_->context.active=false;
+        return true;
+    }
+    [[nodiscard]] bool acknowledge_region_play(const ktmbot::contracts::SessionIdentity& identity,
+                                                std::string_view reply) {
+        if(!entering_region_||region_played_||!receiver_||receiver_->route.pending||
+           !ktmbot::contracts::same_authority(authority_,identity)||
+           !ktmcore::session::begin_play(reply,static_cast<int>(role_),receiver_->context.transfer,
+                                        receiver_->route.pending).announce)return false;
+        receiver_->context.active=true;
+        region_played_=true;
+        return true;
+    }
     void observe(const ktmcore::serialization::Frame& frame,std::int64_t wall_ms,
                  std::uint64_t monotonic_ms=0) {
         if (frame.command==23 || frame.command==32767) return;
@@ -74,6 +98,21 @@ public:
                     if(!event){++unknown_;return;}
                     if(monotonic_ms>observed_at_)observed_at_=monotonic_ms;
                     count(decoded,*event,before_level,before_hp);
+                    // The pinned GameServer's 124 handler emits the owning
+                    // role's move-speed sync after OnEnterMap. Core does not
+                    // surface a self-speed Motion, so validate the typed row.
+                    if(entering_region_&&region_played_&&decoded.command==45019&&
+                       world_->character.role.number(12)==entering_region_){
+                        using namespace ktmcore::serialization;
+                        auto fields=decode_message(*full_schema_,"g2_c_move_speed_changed",decoded.body,{1,2});
+                        if(fields){
+                            const ktmcore::state::Entity row(std::move(*fields));
+                            if(row.number(1)==role_&&row.number(2)>0&&receiver_->context.active&&
+                               !receiver_->context.transfer&&!receiver_->route.pending){
+                                entering_region_=0;region_played_=false;map_resync_required_=false;
+                            }
+                        }
+                    }
                     if(observer_)observer_(decoded,*event,monotonic_ms);
                 });
             if(result.inflate_errors||result.blocked_switch||result.stopped){
@@ -120,7 +159,8 @@ private:
     std::int64_t role_=0;
     std::uint64_t processed_=0,unknown_=0,level_events_=0,vital_events_=0;
     std::uint64_t quest_events_=0,inventory_events_=0,team_events_=0,map_events_=0;
-    bool map_resync_required_=false;
+    bool map_resync_required_=false,region_transfer_=false,region_played_=false;
+    std::int64_t entering_region_=0;
     void bind(ktmcore::serialization::Object initial){
         world_->bind(std::move(initial));
         if(world_->character.role.number(1)<=0||world_->character.role.number(5)<=0)
@@ -138,7 +178,9 @@ private:
         if(items&&ev.handled)++inventory_events_;
         if(team&&ev.handled)++team_events_;
         if(map&&ev.handled)++map_events_;
-        if(ev.map_reply&&ev.map_reply->transfer)map_resync_required_=true;
+        if(ev.map_reply&&ev.map_reply->transfer){
+            map_resync_required_=true;region_transfer_=true;region_played_=false;entering_region_=0;
+        }
         if(world_->character.role.number(5)!=before_level)++level_events_;
         if(world_->character.role.number(16)!=before_hp)++vital_events_;
         if(world_->character.role.number(1)!=role_)throw std::runtime_error("server event changed owned role identity");

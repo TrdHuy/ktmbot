@@ -53,7 +53,7 @@ struct Metrics {
     std::string state="offline",error;
 };
 class AsyncBot {
-    enum class Phase {offline,waiting_auth,token,waiting_game,login,roles,create_role,role_data,clock,play,online,backoff,failed};
+    enum class Phase {offline,waiting_auth,token,waiting_game,login,roles,create_role,role_data,clock,play,online,region_play,region_sync,backoff,failed};
     Settings cfg_;
     Phase phase_=Phase::offline;
     std::unique_ptr<proto::AsyncPeer> peer_;
@@ -85,7 +85,7 @@ class AsyncBot {
     enum class QaPortalStage { idle, waiting, reload, passed, failed };
     QaPortalStage qa_portal_stage_=QaPortalStage::idle;
     std::optional<contracts::ProtocolRequest> qa_portal_intent_;
-    bool qa_portal_reply_=false;
+    bool qa_portal_reply_=false,qa_portal_entered_=false;
     std::uint64_t qa_portal_deadline_=0;
 
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
@@ -113,7 +113,15 @@ class AsyncBot {
         if(f.command==32767)throw std::runtime_error("GameServer rejected packet");
         if(phase_!=Phase::online && request_tracker_.status()==proto::RequestTracker::Status::waiting)
             (void)request_tracker_.observe(f.command,auth_generation_);
-        if(phase_==Phase::online){
+        if(phase_==Phase::region_play&&f.command==106){
+            if(!qa_portal_intent_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!projection_||
+               !projection_->acknowledge_region_play(qa_portal_intent_->session,text_frame(f)))
+                throw std::runtime_error("portal destination PLAY denied");
+            if(!peer_||!peer_->send({124,{}}))throw std::runtime_error("portal region queue full");
+            phase(Phase::region_sync,"portal-region-sync");
+            return;
+        }
+        if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
             if(!monitor_)throw std::runtime_error("online monitor missing");
             monitor_->observe(f,ms(),wall_ms());
             if(f.command==23)metrics_.last_ack_ms=monotonic_ms();
@@ -330,7 +338,7 @@ class AsyncBot {
         const auto& gate=*cfg_.qa_move->portal;
         const auto snap=projection_->snapshot();
         if(qa_portal_stage_==QaPortalStage::reload){
-            if(!qa_portal_reply_||!qa_portal_intent_||
+            if(!qa_portal_reply_||!qa_portal_entered_||!qa_portal_intent_||
                view.session.connection_generation<=qa_portal_intent_->session.connection_generation||
                snap.map!=gate.destination||snap.x!=gate.exit.x||snap.y!=gate.exit.y){
                 fail_qa_portal("fresh destination snapshot does not prove transfer; no replay");return;
@@ -452,7 +460,9 @@ public:
                 fail_qa_portal("could not save unresolved portal intent");
             }else qa_portal_stage_=QaPortalStage::reload;
         }
-        if(phase_==Phase::online){metrics_.online_ms+=monotonic_ms()-start_online_;}
+        if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
+            metrics_.online_ms+=monotonic_ms()-start_online_;
+        }
         metrics_.error=std::move(error);
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
            request_tracker_.command()==102)creation_indeterminate_=true;
@@ -468,9 +478,31 @@ public:
         if(phase_==Phase::waiting_game && now>=next_action_ && !peer_){
             open_peer(Phase::login,"login");return;
         }
+        if(phase_==Phase::region_sync&&projection_&&!projection_->snapshot().map_resync_required){
+            if(!qa_portal_intent_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
+               !projection_->view(qa_portal_intent_->session).fresh_for(qa_portal_intent_->session)){
+                suspend("portal region sync lost authority");return;
+            }
+            qa_portal_entered_=true;
+            std::cout<<"b1-portal-region=PASS role="<<role_<<" map="<<projection_->snapshot().map
+                     <<" generation="<<auth_generation_<<" same-socket=1\n"<<std::flush;
+            // A separate login in this QA lane proves persistence, rather
+            // than treating the entry handshake as a saved role snapshot.
+            suspend("qa-portal-authoritative-reload");return;
+        }
         if(phase_==Phase::online){
             if(projection_ && projection_->snapshot().map_resync_required){
-                suspend("server-map-transition-resync");return;
+                if(qa_portal_stage_==QaPortalStage::waiting&&qa_portal_reply_&&qa_portal_intent_&&
+                   cfg_.qa_lease_valid&&cfg_.qa_lease_valid()&&
+                   projection_->begin_region_entry(qa_portal_intent_->session,cfg_.qa_move->portal->destination)){
+                    try {
+                        queue(106,std::to_string(role_));
+                        phase(Phase::region_play,"portal-region-play");
+                    }catch(const std::exception&){
+                        suspend("portal region PLAY could not be queued; no portal replay");
+                    }
+                }else suspend("server-map-transition-resync");
+                return;
             }
             tick_qa_move(now);
             if(phase_!=Phase::online)return;
