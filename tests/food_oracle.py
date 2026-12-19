@@ -103,7 +103,7 @@ def validated_food_ledger(bundle, before, chain, receipts, contexts=(),
         require(rule is not None and (map_id, item) in permissions and db > 0 and
                 0 < count0 <= 2147483647 and count1 == count0 - rule['consumed'] and
                 count == rule['consumed'] and buff == rule['buff'] and buff_level == rule['buff_level'] and
-                level >= max(1, rule['min_level']) and 0 < duration <= rule['duration_ms'],
+                level >= max(1, rule['min_level']) and duration == rule['duration_ms'],
                 'food receipt contradicts source item/buff/consumption rule')
         slot = (task, item, db)
         require(slot not in previous_counts or previous_counts[slot] == count0,

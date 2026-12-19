@@ -178,6 +178,13 @@ class FoodTest(unittest.TestCase):
         with self.assertRaises(RuntimeError): self.ledger(contexts=[changed])
         with self.assertRaisesRegex(RuntimeError, 'without explicit'): self.ledger(items=(), maps=())
 
+    def test_full_creation_duration_required(self):
+        self.assertEqual(self.ledger()['uses'][0]['buff_duration'], 1800000)
+        for duration in (1, 900000, 1799999):
+            receipt = self.row[4].replace('buff-duration=1800000;', f'buff-duration={duration};')
+            with self.subTest(duration=duration), self.assertRaisesRegex(RuntimeError, 'source'):
+                self.ledger([(*self.row[:4], receipt)])
+
     def test_authority_join_and_missing_authority_fail_closed(self):
         with sqlite3.connect(':memory:') as sql:
             sql.execute('CREATE TABLE intents(bot_id,intent_id,operation,before_state)')

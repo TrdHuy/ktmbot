@@ -171,6 +171,13 @@ static void receipt_tests(){
     }
     Driver snapshot;auto use=snapshot.plan();snapshot.buff();snapshot.bag();
     check(!use.confirmed(snapshot.view()),"snapshot match alone never invents missing receipts");
+    for(I duration:{I(1),I(900000),I(1799999)}){
+        Driver d;auto shortened=d.plan();
+        shortened.observe(45015,d.buff(17,901,1,1,duration),d.id);
+        shortened.observe(131,d.bag(),d.id);
+        check(shortened.ambiguous()&&!shortened.confirmed(d.view()),
+              "shorter positive duration contradicts source creation duration despite exact bag decrement");
+    }
 }
 
 static void main_quest_tests(){
@@ -207,6 +214,9 @@ static void main_quest_tests(){
     Driver reconnect;reconnect.tick(100);++reconnect.id.connection_generation;
     reconnect.quest.bind(reconnect.receiver.world,reconnect.id,reconnect.cfg);reconnect.tick(200);reconnect.tick(5000);
     check(reconnect.quest.failed()&&reconnect.indeterminate==1&&reconnect.sent.size()==1,"generation change cannot retry pending food");
+    Driver shortened;shortened.tick(100);shortened.buff(17,901,1,1,1799999);shortened.bag();shortened.tick(120);shortened.tick(5000);
+    check(shortened.quest.failed()&&shortened.indeterminate==1&&shortened.sent.size()==1&&shortened.evidence.empty(),
+          "short food duration leaves the durable action indeterminate without replay");
 }
 
 int main(){try{policy_and_plan_tests();receipt_tests();main_quest_tests();

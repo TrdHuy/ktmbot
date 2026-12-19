@@ -115,7 +115,8 @@ public:
             const auto& row=event.buff->event;
             if(number(row,1)!=session.role_id||number(row,2)!=rule.buff)return;
             auto active=number(row,7),start=number(row,4),duration=number(row,5),level=number(row,6);
-            if(buff_seen_||active!=1||!start||*start<0||!duration||*duration<=0||*duration>rule.duration_ms||level!=rule.buff_level){
+            // GS c0f5a92 SendSpriteAddBuff sends the full ItemManager creation duration.
+            if(buff_seen_||active!=1||!start||*start<0||!duration||*duration<=0||*duration!=rule.duration_ms||level!=rule.buff_level){
                 invalid("conflicting food buff receipt");return;
             }
             buff_seen_=true;buff_duration_=*duration;
