@@ -144,7 +144,9 @@ public:
             const SeenNpc* n=seen(s,target);
             if(!n||!n->in_range) {
                 d.target_map=ongoing?task->destination_map:task->source_map;
-                return make(Step::approach_npc,deps_.movement,"movement.travel",false);
+                // A completed route changes the persisted server position. The
+                // worker must journal and reconcile before reissuing this action.
+                return make(Step::approach_npc,deps_.movement,"movement.travel",true);
             }
             d.npc_actor=n->actor_id;
             if(n->dialog) {

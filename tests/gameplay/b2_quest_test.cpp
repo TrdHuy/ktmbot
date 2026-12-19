@@ -55,7 +55,10 @@ int main(){try{
     h.snap.npcs.front().dialog->session.connection_generation=7;
     test(h.go(e).reason=="stale_or_other_dialog","reject_stale_dialog_generation");
     h.snap.npcs.front().dialog.reset();h.snap.npcs.front().in_range=false;
-    test(h.go(e).step==Step::approach_npc,"travel_via_b1_semantic_contract");
+    const auto travel=h.go(e);
+    test(travel.step==Step::approach_npc&&travel.request&&travel.request->has_side_effect&&
+         c::on_lost_ack(travel.request->has_side_effect)==c::RequestPhase::indeterminate,
+         "travel_via_b1_requires_lost_receipt_reconciliation");
     deps.movement.support=c::Support::blocked;
     test(h.go(e).phase==c::CapabilityPhase::blocked,"unverified_b1_dependency_blocked");
     deps.movement=cap("movement");h.snap.active.clear();h.snap.completed={100};h.snap.offered={101};
