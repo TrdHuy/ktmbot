@@ -86,7 +86,9 @@ class Store {
 public:
     explicit Store(const std::string& path){
         require(sqlite3_open_v2(path.c_str(),&db_,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,nullptr)==SQLITE_OK,"Cannot open BotStore");
-        sqlite3_busy_timeout(db_,75);
+        // Schema initialization can contend with another starting worker.
+        // Allow a bounded startup wait; keep short runtime I/O waits afterwards.
+        sqlite3_busy_timeout(db_,3000);
         exec("PRAGMA journal_mode=WAL");
         exec("PRAGMA foreign_keys=ON");
         exec("CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY,world TEXT NOT NULL,group_name TEXT NOT NULL,account TEXT NOT NULL UNIQUE,role_id INTEGER NOT NULL DEFAULT 0,profile TEXT NOT NULL DEFAULT 'eco',desired TEXT NOT NULL DEFAULT 'offline',status TEXT NOT NULL DEFAULT 'offline',updated_at INTEGER NOT NULL)");
@@ -100,6 +102,7 @@ public:
         exec("CREATE TABLE IF NOT EXISTS gameplay_intent_authority (bot_id TEXT NOT NULL,intent_id TEXT NOT NULL,world TEXT NOT NULL,role_id INTEGER NOT NULL,lease_epoch INTEGER NOT NULL,connection_generation INTEGER NOT NULL,PRIMARY KEY(bot_id,intent_id),FOREIGN KEY(bot_id,intent_id) REFERENCES intents(bot_id,intent_id))");
         exec("CREATE INDEX IF NOT EXISTS idx_bot_world_status ON bots(world,desired)");
         exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_role_unique ON bots(role_id) WHERE role_id>0");
+        sqlite3_busy_timeout(db_,75);
     }
     ~Store(){sqlite3_close(db_);}
     Store(const Store&)=delete;Store& operator=(const Store&)=delete;
