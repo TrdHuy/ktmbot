@@ -23,27 +23,13 @@ jobs:
           ref: '321cce5f83d01836e6901021b71f4c24019e3dce'
           persist-credentials: false
           path: source/ktmcore
-      - uses: actions/checkout@v4
-        with:
-          repository: TrdHuy/KiemTheMobile
-          ref: 'e95ad36cf095de7621e7bd70d1085ac4608b6896'
-          token: ${{ secrets.KIEMTHE_PROJECT_TOKEN || github.token }}
-          persist-credentials: false
-          path: source/qa
-          sparse-checkout: |
-            tools/portable-qa
-            .github/workflows/section-b-direct-qa.yml
       - name: Pack exact tracked source files only (no credentials or git configs)
         run: |
           set -euo pipefail
           mkdir -p export
-          for repo in ktmbot ktmcore qa; do
+          for repo in ktmbot ktmcore; do
             git -C source/$repo rev-parse HEAD >> export/source-shas.txt
-            if [ "$repo" = qa ]; then
-              git -C source/$repo archive --prefix=qa/ HEAD tools/portable-qa .github/workflows/section-b-direct-qa.yml | gzip -n > export/qa.tar.gz
-            else
-              git -C source/$repo archive --prefix=$repo/ HEAD | gzip -n > export/$repo.tar.gz
-            fi
+            git -C source/$repo archive --prefix=$repo/ HEAD | gzip -n > export/$repo.tar.gz
           done
           (cd export && sha256sum *.tar.gz source-shas.txt > SHA256SUMS)
       - uses: actions/upload-artifact@v4
