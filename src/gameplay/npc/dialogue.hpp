@@ -10,7 +10,7 @@
 namespace ktmbot::gameplay::npc {
 struct Dialog {
     contracts::SessionIdentity session;
-    std::int64_t conversation_id=-1, actor_id=0;
+    std::int64_t conversation_id=-1, actor_id=-1;
     int template_id=-1;
     std::set<std::int64_t> choices;
     bool select_reward=false;
@@ -28,7 +28,7 @@ struct Selection {
                                       int template_id,std::int64_t actor_id,
                                       std::optional<std::int64_t> choice,
                                       std::optional<std::size_t> reward_index={}) {
-    if(!contracts::same_authority(dialog.session,current) || dialog.conversation_id<0 ||
+    if(!contracts::same_authority(dialog.session,current) || dialog.conversation_id<0 || actor_id<0 ||
        dialog.actor_id!=actor_id || dialog.template_id!=template_id ||
        dialog.observed_at_monotonic_ms==0)
         return {Selection::Kind::none,0,"stale_or_other_dialog"};

@@ -35,7 +35,20 @@ struct MoveCommand {
     ktmcore::serialization::Frame packet;
     ktmcore::gameplay::Position destination;
     std::int64_t source_map = 0;
+    double route_distance = 0;
 };
+
+// Use a conservative walk-speed estimate (server converts run speed to
+// pixels/sec by *15 and can halve it at low stamina). This only schedules
+// the next authoritative position check; it does not predict arrival.
+// Refuse unbounded routes instead of treating a too-short timeout as proof.
+inline std::optional<std::uint64_t> route_wait_ms(double distance,std::int64_t run_speed,
+                                                  std::uint64_t max_wait_ms) {
+    if(!std::isfinite(distance)||distance<=0||run_speed<=0||max_wait_ms<2000)return {};
+    const double duration=std::ceil(distance*1000.0/(double(run_speed)*7.5)*1.25+2000.0);
+    if(!std::isfinite(duration)||duration>double(max_wait_ms))return {};
+    return static_cast<std::uint64_t>(duration);
+}
 
 struct MovePlan {
     contracts::CapabilityResult result;
@@ -98,6 +111,9 @@ struct MovePlan {
             return plan;
         }
     }
+    double distance=0;
+    for(std::size_t i=1;i<route.size();++i)distance+=(route[i]-route[i-1]).length();
+    if(!std::isfinite(distance)||distance<=0){result.reason="invalid route distance";return plan;}
     Motion motion;
     auto packet = motion.start(journey);
     if (!packet) { result.reason = "ktmcore could not encode route"; return plan; }
@@ -109,7 +125,7 @@ struct MovePlan {
     contracts::ProtocolRequest request{observed.session,"b1.move",std::move(intent_id),
                                        deadline_ms,true};
     if (!request.valid()) { result.reason = "invalid movement authority"; return plan; }
-    plan.command = MoveCommand{std::move(request),std::move(*frame),destination,map};
+    plan.command = MoveCommand{std::move(request),std::move(*frame),destination,map,distance};
     result.phase = contracts::CapabilityPhase::ready;
     result.reason = "route planned; awaiting worker dispatch";
     return plan;
