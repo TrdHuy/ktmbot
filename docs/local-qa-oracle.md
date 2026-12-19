@@ -137,10 +137,16 @@ selects at most one row. RNG outcome is not calculable from XML alone.
 
 For a fresh isolated one-role hunt use `--wire-money-audit` alongside
 `--db-oracle`, `--count 18 --mainline-maps 6,35 --require-portal --require-hunt`.
-The QA-only loopback relay forwards bytes unchanged and retains command
-headers, cast payloads and selected server gameplay packets, not login
-payloads. A grant must be a server wallet notification (138) in the
-window of a uniquely matching confirmed kill intent, with an amount
+The QA-only loopback relay forwards bytes unchanged and retains client
+command headers plus payloads for movement (107/112/124/413) and cast
+(45009). Server payloads are limited to movement/map/position/stop/speed
+and timing (107/123/162/413/45019/613), wallet (138), and the reviewed
+combat commands (45009/45014/45022). Login, role snapshots and chat
+payloads are excluded. Each record includes `seq`, `conn` and `mono_ns`
+(the relay's monotonic nanosecond timestamp, not the GameServer clock).
+The trace helps correlate a stalled route; it does not prove that the
+server accepted or completed a move. A grant must be a server wallet
+notification (138) in the window of a uniquely matching confirmed kill intent, with an amount
 allowed by the hashed config. The expected wallet is deterministic
 quest/shop rewards plus the independently counted grants; DB is actual
 only. The wire oracle relies on the worker's confirmed kill receipt

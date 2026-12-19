@@ -1,0 +1,166 @@
+"""QA trace regressions: safe payload selection and unchanged TCP transport."""
+import asyncio
+import contextlib
+import json
+from pathlib import Path
+import struct
+import tempfile
+import time
+import unittest
+import zlib
+
+from wire_money_audit import FrameAudit, serve
+
+
+def client_frame(command, payload=b''):
+    tail = struct.pack('<I', 0xA1B2C3D4) + payload
+    checksum = (zlib.crc32(tail) % 255) ^ (command % 255)
+    frame = struct.pack('<IHB', len(tail) + 3, command, checksum) + tail
+    return bytes(b ^ 0x8c for b in frame)
+
+
+def server_frame(command, payload=b''):
+    return struct.pack('<IH', len(payload) + 2, command) + payload
+
+
+class FrameAuditTest(unittest.TestCase):
+    def test_client_movement_and_cast_at_every_fragment_boundary(self):
+        packets = [(107, b'route'), (112, b'position'), (124, b''),
+                   (413, b'stop'), (45009, b'cast')]
+        wire = b''.join(client_frame(cmd, data) for cmd, data in packets)
+        expected = [(cmd, data.hex()) for cmd, data in packets]
+        # TCP may split inside length, CRC, ticks or payload; it may also
+        # coalesce all commands. The frame header/ticks are never retained.
+        for cut in range(len(wire) + 1):
+            with self.subTest(cut=cut):
+                parser = FrameAudit(True)
+                actual = list(parser.feed(wire[:cut])) + list(parser.feed(wire[cut:]))
+                self.assertEqual(actual, expected)
+                self.assertFalse(parser.pending)
+
+    def test_server_movement_money_and_combat_bytewise(self):
+        commands = (107, 123, 138, 162, 413, 613, 45009, 45014, 45019, 45022)
+        wire = b''.join(server_frame(cmd, struct.pack('<H', cmd)) for cmd in commands)
+        parser = FrameAudit(False)
+        actual = []
+        for value in wire:
+            actual.extend(parser.feed(bytes((value,))))
+        self.assertEqual(actual, [(cmd, struct.pack('<H', cmd).hex()) for cmd in commands])
+        self.assertFalse(parser.pending)
+
+    def test_login_role_heartbeat_chat_and_unknown_payloads_are_redacted(self):
+        # Only client command IDs survive. Server role snapshots (including
+        # mini-role 110) and unknown payloads do not enter the evidence stream.
+        commands = (23, 100, 101, 102, 103, 104, 105, 106, 110, 688, 143, 65535)
+        secret = b'fake-auth-token-and-private-chat'
+        client = b''.join(client_frame(cmd, secret) for cmd in commands)
+        server = b''.join(server_frame(cmd, secret) for cmd in commands)
+        self.assertEqual(list(FrameAudit(True).feed(client)), [(cmd, None) for cmd in commands])
+        self.assertEqual(list(FrameAudit(False).feed(server)), [])
+
+    def test_invalid_lengths_fail_closed(self):
+        for from_client, lengths in ((True, (0, 6, 131072, 0xffffffff)),
+                                     (False, (0, 1, 131072, 0xffffffff))):
+            for length in lengths:
+                with self.subTest(client=from_client, length=length):
+                    header = struct.pack('<I', length)
+                    if from_client:
+                        header = bytes(b ^ 0x8c for b in header)
+                    with self.assertRaisesRegex(RuntimeError, 'frame length'):
+                        list(FrameAudit(from_client).feed(header))
+
+    def test_corrupt_client_checksum_is_rejected_for_retained_and_redacted_commands(self):
+        for command in (107, 45009, 100):
+            wire = bytearray(client_frame(command, b'payload'))
+            wire[-1] ^= 1
+            with self.subTest(command=command):
+                with self.assertRaisesRegex(RuntimeError, 'checksum'):
+                    list(FrameAudit(True).feed(wire))
+
+    def test_incomplete_frame_does_not_produce_partial_payload(self):
+        for from_client, frame in ((True, client_frame(107, b'route')),
+                                   (False, server_frame(162, b'position'))):
+            parser = FrameAudit(from_client)
+            self.assertEqual(list(parser.feed(frame[:-1])), [])
+            self.assertTrue(parser.pending)
+            self.assertEqual(len(list(parser.feed(frame[-1:]))), 1)
+            self.assertFalse(parser.pending)
+
+
+class RelayTest(unittest.IsolatedAsyncioTestCase):
+    async def test_loopback_preserves_bytes_and_records_monotonic_private_trace(self):
+        secret = b'fake-token-not-for-evidence'
+        request = client_frame(100, secret) + client_frame(107, b'route') + client_frame(124)
+        response = (server_frame(104, secret) + server_frame(123, b'map')
+                    + server_frame(45019, b'speed') + server_frame(138, b'7:0:30'))
+        received = asyncio.get_running_loop().create_future()
+        upstream_closed = asyncio.Event()
+
+        async def upstream(reader, writer):
+            try:
+                received.set_result(await reader.readexactly(len(request)))
+                writer.write(response[:3])
+                await writer.drain()
+                await asyncio.sleep(0)
+                writer.write(response[3:])
+                await writer.drain()
+                await reader.read()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+                upstream_closed.set()
+
+        upstream_server = await asyncio.start_server(upstream, '127.0.0.1', 0)
+        port = upstream_server.sockets[0].getsockname()[1]
+        with tempfile.TemporaryDirectory(prefix='ktmbot-wire-test-') as directory:
+            output, ready = Path(directory) / 'wire.jsonl', Path(directory) / 'ready'
+            start = time.monotonic_ns()
+            relay = asyncio.create_task(serve(output, ready, upstream_port=port))
+            writer = None
+            try:
+                async with asyncio.timeout(5):
+                    while not ready.exists():
+                        await asyncio.sleep(.001)
+                    reader, writer = await asyncio.open_connection('127.0.0.1', int(ready.read_text()))
+                    for chunk in (request[:1], request[1:9], request[9:]):
+                        writer.write(chunk)
+                        await writer.drain()
+                        await asyncio.sleep(0)
+                    self.assertEqual(await received, request)
+                    self.assertEqual(await reader.readexactly(len(response)), response)
+                    writer.close()
+                    await writer.wait_closed()
+                    await upstream_closed.wait()
+                    while not any(json.loads(line)['kind'] == 'close'
+                                  for line in output.read_text().splitlines()):
+                        await asyncio.sleep(.001)
+                end = time.monotonic_ns()
+                raw = output.read_text()
+                rows = [json.loads(line) for line in raw.splitlines()]
+                self.assertEqual([r['seq'] for r in rows], list(range(1, len(rows) + 1)))
+                stamps = [r['mono_ns'] for r in rows]
+                self.assertTrue(all(isinstance(t, int) and start <= t <= end for t in stamps))
+                self.assertEqual(stamps, sorted(stamps))
+                self.assertEqual({r['conn'] for r in rows}, {1})
+                self.assertEqual([r['kind'] for r in rows].count('open'), 1)
+                self.assertEqual([r['kind'] for r in rows].count('close'), 1)
+                self.assertNotIn('error', [r['kind'] for r in rows])
+                actual = [(r['kind'], r['cmd'], r.get('hex')) for r in rows if 'cmd' in r]
+                self.assertEqual(actual, [('C', 100, None), ('C', 107, b'route'.hex()),
+                                          ('C', 124, ''), ('S', 123, b'map'.hex()),
+                                          ('S', 45019, b'speed'.hex()), ('S', 138, b'7:0:30'.hex())])
+                self.assertNotIn(secret.decode(), raw)
+                self.assertNotIn(secret.hex(), raw)
+            finally:
+                if writer is not None:
+                    writer.close()
+                    await writer.wait_closed()
+                relay.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await relay
+                upstream_server.close()
+                await upstream_server.wait_closed()
+
+
+if __name__ == '__main__':
+    unittest.main()

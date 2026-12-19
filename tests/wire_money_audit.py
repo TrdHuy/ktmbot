@@ -1,5 +1,5 @@
 """Isolated QA TCP relay: forward unchanged; retain only action headers,
-cast payloads, and selected server gameplay packets, never login payloads.
+movement/cast payloads, and selected server gameplay packets, never login payloads.
 No dependency on GameDB and no changes to the GameServer or bot binary.
 Framing is independently checked against ktmcore serialization/framing.cpp;
 client XOR 0x8c is the existing isolated AsyncPeer transport setting.
@@ -9,7 +9,17 @@ import asyncio
 import json
 from pathlib import Path
 import struct
+import time
 import zlib
+
+
+# Reviewed against ktmcore session/outgoing.cpp, pulse.cpp and entry.cpp:
+# movement route, position report, empty map-ready, stop and skill cast.
+CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 124, 413, 45009))
+# session/remote.cpp, transition.cpp, world.cpp and timing ACK 613.
+# Do not include login/role snapshots or arbitrary chat packets.
+SERVER_PAYLOAD_COMMANDS = frozenset((107, 123, 138, 162, 413, 613,
+                                     45009, 45014, 45019, 45022))
 
 
 class FrameAudit:
@@ -31,25 +41,26 @@ class FrameAudit:
                 if ((zlib.crc32(frame[7:]) % 255) ^ (cmd % 255)) != frame[6]:
                     raise RuntimeError('invalid QA client frame checksum')
                 # Never retain token/login/role creation or other arbitrary data.
-                yield cmd, frame[11:].hex() if cmd == 45009 else None
-            elif cmd in (138, 162, 45009, 45014, 45022):
+                yield cmd, frame[11:].hex() if cmd in CLIENT_PAYLOAD_COMMANDS else None
+            elif cmd in SERVER_PAYLOAD_COMMANDS:
                 yield cmd, frame[6:].hex()
 
 
-async def serve(output, ready):
+async def serve(output, ready, *, upstream_port=23011):
     seq = connection = 0
     with output.open('x', buffering=1) as audit:
         def emit(conn, kind, **fields):
             nonlocal seq
             seq += 1
-            audit.write(json.dumps({'seq':seq,'conn':conn,'kind':kind,**fields},separators=(',',':'))+'\n')
+            audit.write(json.dumps({'seq':seq,'conn':conn,'kind':kind,
+                                   'mono_ns':time.monotonic_ns(),**fields},separators=(',',':'))+'\n')
 
         async def handle(client_reader, client_writer):
             nonlocal connection
             connection += 1; conn = connection; emit(conn,'open')
             upstream_writer = None
             try:
-                upstream_reader, upstream_writer = await asyncio.open_connection('127.0.0.1',23011)
+                upstream_reader, upstream_writer = await asyncio.open_connection('127.0.0.1',upstream_port)
                 async def pump(reader, writer, from_client):
                     parser = FrameAudit(from_client)
                     while data := await reader.read(32768):
