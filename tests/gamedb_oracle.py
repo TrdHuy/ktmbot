@@ -18,6 +18,7 @@ import time
 import xml.etree.ElementTree as ET
 from quest_shop_source import rules_for
 from monster_drop_oracle import validated_money_ledger, validated_wire_ledger
+from food_oracle import validated_food_ledger
 
 TABLES = ('t_roles', 't_tasks', 't_taskslog', 't_goods')
 
@@ -174,7 +175,8 @@ def hunt_kill_counts(bundle, chain, receipts):
     return dict(counts)
 
 
-def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None, wire_capture=None, receipts=()):
+def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None, wire_capture=None, receipts=(),
+                      food_intents=(), food_items=(), food_maps=()):
     """Calculate expected persisted rewards independently of the C++ planner.
 
     Scope: deterministic mainline talk/quiz, reviewed item use, transfer and
@@ -190,6 +192,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
             'DB oracle requires an unseeded level-1 role')
     level,xp,silver,bound=before['level'],before['xp'],before['silver'],before['bound_silver']
     items=bag_counts(before)
+    food = validated_food_ledger(bundle, before, chain, receipts, food_intents, food_items, food_maps)
     kill_counts={} if kill_counts is None else {int(k):v for k,v in kill_counts.items()}
     require(all(k in chain and type(v) is int and 0<v<=1024 for k,v in kill_counts.items()),'invalid kill counts')
     def gain(amount):
@@ -207,6 +210,15 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
                 'unsupported variable reward in oracle')
         kind=int(t['TargetType'])
         require(kind in (0,1,2,3,4,5,8),'unsupported target type in DB oracle')
+        # Apply only independently source-validated normal-food receipts at
+        # their hunt objective, before later rewards/purchases. Never infer
+        # how much food was used from the final persisted bag difference.
+        for use in (() if food is None else food['uses']):
+            if use['task'] != taskid: continue
+            item = use['item']
+            require(items[item] >= use['count_before'] >= use['consumed'],
+                    'food receipt exceeds source-derived available inventory')
+            items[item] -= use['consumed']
         if kind in (1,2):
             had_hunt = True
             # Only reviewed normal solo monsters. DropID=0 does NOT mean no
@@ -273,6 +285,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
             'bound_silver':bound,'main_task':chain[-1],'chain':chain,'bag':dict(sorted((k,v) for k,v in items.items() if v)),
             'task_config_sha256':sha(task_file),'level_config_sha256':sha(levels_file),'destination_npcs':positions,
             **({'kill_counts':kill_counts} if kill_counts else {}),
+            **({'food_consumption':food} if food is not None else {}),
             **({'monster_money':drop_evidence} if drop_evidence is not None else {})}
 
 
@@ -294,8 +307,10 @@ def compare_mainline(expected, actual):
             f'GameDB bag mismatch: expected={expected["bag"]} actual={dict(bag_counts(actual))}')
 
 
-def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=None, money_events=None, wire_capture=None, receipts=()):
-    expected=expected_mainline(oracle.bundle,before,chain,kill_counts,money_events,wire_capture,receipts)
+def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=None, money_events=None, wire_capture=None, receipts=(),
+                    food_intents=(), food_items=(), food_maps=()):
+    expected=expected_mainline(oracle.bundle,before,chain,kill_counts,money_events,wire_capture,receipts,
+                               food_intents,food_items,food_maps)
     path=Path(evidence)/'gamedb-oracle.json'
     deadline=time.monotonic()+timeout; error='no sample'; actual=None; previous=None
     while time.monotonic()<deadline:

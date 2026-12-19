@@ -1,5 +1,5 @@
 """Isolated QA TCP relay: forward unchanged; retain only action headers,
-movement/cast payloads, and selected server gameplay packets, never login payloads.
+movement/cast/item-use payloads, and selected server gameplay packets, never login payloads.
 No dependency on GameDB and no changes to the GameServer or bot binary.
 Framing is independently checked against ktmcore serialization/framing.cpp;
 client XOR 0x8c is the existing isolated AsyncPeer transport setting.
@@ -14,12 +14,16 @@ import zlib
 
 
 # Reviewed against ktmcore session/outgoing.cpp, pulse.cpp and entry.cpp:
-# movement route, position report, empty map-ready, stop and skill cast.
-CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 124, 413, 45009))
+# movement route, position report, empty map-ready, ordinary item-use (160:
+# own role and bag DB IDs), stop and skill cast. CS_SprUseGoods.cs agrees.
+CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 124, 160, 413, 45009))
 # session/remote.cpp, transition.cpp, world.cpp and timing ACK 613.
+# 131 is SCModGoods (eight numeric bag-delta fields); 45015 is
+# G2C_SpriteBuff (actor/skill/effect/start/duration/level/add-or-remove and
+# server-generated property text). Reviewed GameServer c0f5a92 schemas.
 # Do not include login/role snapshots or arbitrary chat packets.
-SERVER_PAYLOAD_COMMANDS = frozenset((107, 123, 138, 162, 413, 613,
-                                     45009, 45014, 45019, 45022))
+SERVER_PAYLOAD_COMMANDS = frozenset((107, 123, 131, 138, 162, 413, 613,
+                                     45009, 45014, 45015, 45019, 45022))
 
 
 class FrameAudit:

@@ -27,6 +27,8 @@ from gamedb_oracle import GameDBOracle, verify_mainline, expected_mainline, comp
 from monster_drop_oracle import read_role_money_events
 from quest_hunt_source import hunt_rules
 from quest_shop_source import rules_for
+from quest_food_source import food_rules, write_food_policy
+from food_oracle import OPERATION as FOOD_OPERATION, read_food_intents, validated_food_ledger
 
 
 def require(condition, message):
@@ -100,7 +102,8 @@ def prepare_item_use(bundle, directory, folder, map_id, tasks):
     return evidence
 
 
-def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,), completed_prefix=0):
+def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,), completed_prefix=0,
+                     food_items=()):
     task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
     tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
     roots = [t for t in tasks.values() if t['TaskClass'] == '0' and int(t['PrevTask']) <= 0 and int(t['MinLevel']) <= 1]
@@ -178,10 +181,17 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         (directory/'quest-hunt.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
         # Bounded QA recovery policy for reviewed explicit pre-action denials.
         (directory/'hunt-policy.txt').write_text('8\n')
+    food = None
+    if food_items:
+        require(hunts, 'explicit food policy requires a reviewed source hunt')
+        food = food_rules(bundle, food_items, sorted({row['map'] for row in hunts}))
+        write_food_policy(directory, food)
+        (directory/'hunt-food-source.json').write_text(json.dumps(food, indent=2)+'\n')
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
                       'reviewed_hunt_rules':hunts,'completed_prefix':completed_prefix,
                       'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence,
-                      'reviewed_shop_rules':shop_rules,'map_ids':list(map_ids),'portal_index_sha256':hashlib.sha256(''.join(portals).encode()).hexdigest()}), flush=True)
+                      'reviewed_shop_rules':shop_rules,'reviewed_food':food,
+                      'map_ids':list(map_ids),'portal_index_sha256':hashlib.sha256(''.join(portals).encode()).hexdigest()}), flush=True)
     return expected
 
 
@@ -225,6 +235,25 @@ def terminal_receipt(operation, status, receipt):
             r'server hunt-rejected task=\d+;map=\d+;actor=\d+;ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18)',receipt)))
 
 
+def check_food_receipts(bundle, before, chain, rows, contexts, items, maps, evidence):
+    """Preserve a concrete failure even if expected-state calculation raises."""
+    try:
+        proof = validated_food_ledger(bundle, before, chain, rows, contexts, items, maps)
+        if items:
+            require(proof is not None and proof['confirmed_uses'] > 0,
+                    'explicit food QA policy did not exercise a confirmed normal-food use')
+    except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
+        (Path(evidence)/'food-oracle-fail.json').write_text(json.dumps({
+            'result': 'FAIL', 'stage': 'confirmed food journal/source validation',
+            'error': str(exc), 'allowed_items': list(items), 'maps': list(maps),
+            'full_e2e_pass': False}, indent=2)+'\n')
+        raise
+    if proof is not None:
+        (Path(evidence)/'food-journal-check.json').write_text(json.dumps({
+            'result': 'JOURNAL_VALIDATED', 'full_e2e_pass': False, 'proof': proof}, indent=2)+'\n')
+    return proof
+
+
 def run(args):
     bundle = args.bundle.resolve(); manifest = json.loads((bundle/'components.json').read_text())
     resource_sha = resource_manifest(bundle)
@@ -242,6 +271,10 @@ def run(args):
     if args.db_oracle:
         require(args.scenario=='mainline' and not args.allocate, 'DB oracle currently supports fixed-reward mainline only')
         oracle=GameDBOracle(bundle,args.db_oracle)
+    food_items = getattr(args, 'hunt_food', ())
+    if food_items:
+        require(oracle is not None and args.scenario == 'mainline' and args.require_hunt and not args.resume_oracle,
+                '--hunt-food requires fresh mainline --db-oracle --require-hunt')
     before=None;resume=None;prefix=[]
     if args.wire_money_audit:
         require(oracle is not None and not args.resume_oracle and not args.server_events,
@@ -258,6 +291,8 @@ def run(args):
         # Independently recalculate prefix from original fresh baseline and
         # current resources, then prove the account still has that state.
         prior_kills=resume['expected'].get('kill_counts')
+        require(not resume['expected'].get('food_consumption'),
+                'resume after food use requires multi-run food authority review')
         require(not prior_kills or 'wire_sha256' not in resume['expected'].get('monster_money',{}),
                 'resume after wire-audited hunt requires multi-run wire attribution review')
         prior_events=(args.resume_oracle.parent/'server-money-events.tsv').read_text() if prior_kills else None
@@ -276,9 +311,10 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix))
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix),food_items)
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
+    food_maps = json.loads((directory/'hunt-food-source.json').read_text())['maps'] if food_items else ()
     if prefix:require(expected[:len(prefix)]==prefix,'resume chain differs from source')
     if args.allocate:
         require(args.scenario=='mainline','allocation requires naturally earned quest points')
@@ -378,8 +414,13 @@ def run(args):
         else: raise RuntimeError('gameplay proof timeout')
         with sqlite3.connect(db) as sql:
             rows=sql.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents ORDER BY rowid').fetchall()
+            food_contexts=read_food_intents(sql)
             require(prior_rows.issubset(set(rows)),'prior intent receipts changed')
             receipts=[(r[0],r[2],r[3],r[4]) for r in rows if (r[0],r[1]) not in prior_intents]
+        if food_items or food_contexts:
+            (root/'food-intents.json').write_text(json.dumps({'intents': food_contexts,
+                'rows': [r for r in rows if r[2] == FOOD_OPERATION]}, indent=2)+'\n')
+            check_food_receipts(bundle,before,expected,rows,food_contexts,food_items,food_maps,root)
         require(receipts and all(terminal_receipt(op,status,receipt) for _,op,status,receipt in receipts),'unresolved or missing journal receipts')
         if args.scenario=='mainline':
             completed=[int(x) for x in re.findall(r'main-task=COMPLETE task=(\d+)',log)]
@@ -436,7 +477,8 @@ def run(args):
                     try:
                         money_events=read_role_money_events(args.server_events,before['role'])
                         (root/'server-money-events.tsv').write_text(money_events)
-                        expected_mainline(bundle,before,expected,kills,money_events)
+                        expected_mainline(bundle,before,expected,kills,money_events,receipts=rows,
+                                          food_intents=food_contexts,food_items=food_items,food_maps=food_maps)
                         error=None
                         break
                     except RuntimeError as exc:
@@ -444,7 +486,16 @@ def run(args):
                 if error is not None:
                     (root/'server-money-ledger-fail.json').write_text(json.dumps({'error':error,'kill_counts':kills},indent=2)+'\n')
                     raise RuntimeError(error)
-            verify_mainline(oracle,before,expected,root,kill_counts=kills,money_events=money_events,wire_capture=wire_capture,receipts=rows)
+            try:
+                verify_mainline(oracle,before,expected,root,kill_counts=kills,money_events=money_events,
+                                wire_capture=wire_capture,receipts=rows,food_intents=food_contexts,
+                                food_items=food_items,food_maps=food_maps)
+            except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
+                if food_items:
+                    (root/'food-oracle-fail.json').write_text(json.dumps({'result':'FAIL',
+                        'stage':'mainline expected/persisted comparison with food', 'error':str(exc),
+                        'allowed_items':list(food_items),'maps':list(food_maps),'full_e2e_pass':False},indent=2)+'\n')
+                raise
         print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity} db_oracle={bool(oracle)}',flush=True)
     finally:
         for p,log in reversed(procs):
@@ -453,6 +504,16 @@ def run(args):
                 except subprocess.TimeoutExpired: os.killpg(p.pid,signal.SIGKILL); p.wait(timeout=3)
                 except ProcessLookupError: pass
             log.close()
+        if food_items and db.is_file() and not (root/'food-intents.json').exists():
+            try:
+                with sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True) as sql:
+                    contexts=read_food_intents(sql)
+                    food_rows=sql.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents '
+                                          'WHERE operation=? ORDER BY rowid',(FOOD_OPERATION,)).fetchall()
+                (root/'food-intents.json').write_text(json.dumps({'result':'DIAGNOSTIC_ONLY',
+                    'intents':contexts,'rows':food_rows},indent=2)+'\n')
+            except (sqlite3.Error, OSError) as exc:
+                print('food-intents diagnostic unavailable: '+type(exc).__name__,flush=True)
         if oracle and before and not (root/'gamedb-oracle.json').exists():
             # Diagnostic state for a FAILED scenario; never promote partial
             # progress to PASS. Keep original test failure authoritative.
@@ -477,6 +538,8 @@ if __name__=='__main__':
     p.add_argument('--wire-money-audit',action='store_true',help='fresh isolated one-role QA TCP relay for independent raw wallet evidence')
     p.add_argument('--server-events',type=Path,help='QA-only real GameServer Events directory; full role money ledger required for hunt Oracle')
     p.add_argument('--require-hunt',action='store_true',help='require actual own damage and kill evidence in this run')
+    p.add_argument('--hunt-food',type=int,action='append',default=[],metavar='ITEM_ID',
+                   help='explicit reviewed food item, repeatable; disabled by default; requires fresh mainline Oracle hunt')
     p.add_argument('--mainline-maps',type=lambda x:tuple(map(int,x.split(','))),default=(6,),help='explicit bounded verified maps for this QA case; runtime chooses gates from config')
     p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
     p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')

@@ -25,7 +25,7 @@ def server_frame(command, payload=b''):
 
 class FrameAuditTest(unittest.TestCase):
     def test_client_movement_and_cast_at_every_fragment_boundary(self):
-        packets = [(107, b'route'), (112, b'position'), (124, b''),
+        packets = [(107, b'route'), (112, b'position'), (124, b''), (160, b'\x08\x07\x10\x0b'),
                    (413, b'stop'), (45009, b'cast')]
         wire = b''.join(client_frame(cmd, data) for cmd, data in packets)
         expected = [(cmd, data.hex()) for cmd, data in packets]
@@ -39,7 +39,7 @@ class FrameAuditTest(unittest.TestCase):
                 self.assertFalse(parser.pending)
 
     def test_server_movement_money_and_combat_bytewise(self):
-        commands = (107, 123, 138, 162, 413, 613, 45009, 45014, 45019, 45022)
+        commands = (107, 123, 131, 138, 162, 413, 613, 45009, 45014, 45015, 45019, 45022)
         wire = b''.join(server_frame(cmd, struct.pack('<H', cmd)) for cmd in commands)
         parser = FrameAudit(False)
         actual = []
@@ -90,9 +90,12 @@ class FrameAuditTest(unittest.TestCase):
 class RelayTest(unittest.IsolatedAsyncioTestCase):
     async def test_loopback_preserves_bytes_and_records_monotonic_private_trace(self):
         secret = b'fake-token-not-for-evidence'
-        request = client_frame(100, secret) + client_frame(107, b'route') + client_frame(124)
+        request = (client_frame(100, secret) + client_frame(107, b'route') + client_frame(124)
+                   + client_frame(160, b'\x08\x07\x10\x0b'))
         response = (server_frame(104, secret) + server_frame(123, b'map')
-                    + server_frame(45019, b'speed') + server_frame(138, b'7:0:30'))
+                    + server_frame(45019, b'speed') + server_frame(138, b'7:0:30')
+                    + server_frame(45015, b'\x08\x07\x10\xb4\x8d\x06\x38\x01')
+                    + server_frame(131, b'\x18\x0b\x30\x03'))
         received = asyncio.get_running_loop().create_future()
         upstream_closed = asyncio.Event()
 
@@ -147,8 +150,9 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('error', [r['kind'] for r in rows])
                 actual = [(r['kind'], r['cmd'], r.get('hex')) for r in rows if 'cmd' in r]
                 self.assertEqual(actual, [('C', 100, None), ('C', 107, b'route'.hex()),
-                                          ('C', 124, ''), ('S', 123, b'map'.hex()),
-                                          ('S', 45019, b'speed'.hex()), ('S', 138, b'7:0:30'.hex())])
+                                          ('C', 124, ''), ('C', 160, '0807100b'), ('S', 123, b'map'.hex()),
+                                          ('S', 45019, b'speed'.hex()), ('S', 138, b'7:0:30'.hex()),
+                                          ('S', 45015, '080710b48d063801'), ('S', 131, '180b3003')])
                 self.assertNotIn(secret.decode(), raw)
                 self.assertNotIn(secret.hex(), raw)
             finally:
