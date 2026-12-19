@@ -2,6 +2,7 @@
 #include "../gameplay/movement/grid.hpp"
 #include "../contracts/worker.hpp"
 #include "../contracts/protocol.hpp"
+#include "qa_quest.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -19,6 +20,7 @@ struct QaMove {
     gameplay::movement::MoveLimits limits;
     std::shared_ptr<const gameplay::movement::Grid> grid;
     std::string resource_sha;
+    std::optional<QaQuestConfig> quest;
     static std::shared_ptr<const QaMove> load(const std::filesystem::path& dir){
         auto result=std::make_shared<QaMove>();
         std::ifstream input(dir/"move.txt");
@@ -36,6 +38,15 @@ struct QaMove {
         result->target={float(x),float(y)};
         result->grid=gameplay::movement::Grid::load(width,height,dir/"Obs.txt");
         if(!result->grid->walkable(result->target))throw std::invalid_argument("QA target is blocked");
+        if(std::filesystem::exists(dir/"quest.txt")){
+            std::ifstream in(dir/"quest.txt");QaQuestConfig q;
+            if(!(in>>q.task>>q.npc>>q.experience>>q.click_gap>>q.deadline>>q.task_sha)||
+               (in>>extra)||q.task<=0||q.npc<=0||q.experience<=0||q.click_gap<500||q.click_gap>10000||
+               q.deadline<1000||q.deadline>60000||q.task_sha.size()!=64||
+               q.task_sha.find_first_not_of("0123456789abcdef")!=std::string::npos)
+                throw std::invalid_argument("invalid QA quest data");
+            result->quest=std::move(q);
+        }
         return result;
     }
 };

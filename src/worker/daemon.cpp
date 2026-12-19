@@ -109,6 +109,14 @@ int main(int argc,char** argv){
                     if(qa_move)cfg.qa_lease_valid=[&store,bid=b.id,lease]{
                         auto bot=store.bot(bid);return bot&&bot->desired=="online"&&store.holds(bid,lease);
                     };
+                    if(qa_move&&qa_move->quest){
+                        cfg.qa_start_intent=[&store,lease](const auto& request,const auto& before){
+                            return store.start_gameplay_intent(request,lease,before);
+                        };
+                        cfg.qa_finish_intent=[&store,lease](const auto& outcome,const auto& identity,const auto& receipt){
+                            return store.finish_gameplay_intent(outcome,identity,lease,receipt);
+                        };
+                    }
                     cfg.reconnect_budget=from_policy(pol,"reconnect_budget",3);
                     cfg.retry_backoff_ms=from_policy(pol,"retry_backoff_ms",5500);
                     cfg.max_queued_bytes=std::size_t(from_policy(pol,"max_queued_bytes",1048576));

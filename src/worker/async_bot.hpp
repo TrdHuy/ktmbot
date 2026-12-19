@@ -44,6 +44,8 @@ struct Settings {
     std::shared_ptr<const ser::Schema> gameplay_catalog;
     std::shared_ptr<const QaMove> qa_move;
     std::function<bool()> qa_lease_valid;
+    QaStartIntent qa_start_intent;
+    QaFinishIntent qa_finish_intent;
 };
 struct Metrics {
     std::uint64_t frames=0,hb_sent=0,hb_ack=0,auth_attempts=0,reconnects=0,online_ms=0;
@@ -77,6 +79,7 @@ class AsyncBot {
     std::uint64_t qa_move_deadline_=0,qa_move_generation_=0;
     std::int64_t qa_move_x_=0,qa_move_y_=0;
     std::string qa_move_reason_;
+    QaQuest qa_quest_;
 
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
     static std::string text_frame(const ser::Frame& f){return std::string(f.body.begin(),f.body.end());}
@@ -175,6 +178,13 @@ class AsyncBot {
                     receiver_->inflate=proto::inflate_bounded;
                     projection_=std::make_unique<WorldProjection>(std::move(*row),*receiver_,cfg_.gameplay_catalog,
                         ktmbot::contracts::SessionIdentity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_},monotonic_ms());
+                    if(cfg_.qa_move&&cfg_.qa_move->quest){
+                        const contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
+                        qa_quest_.bind(receiver_->world,identity);
+                        projection_->set_observer([this,identity](const auto& frame,const auto& event,std::uint64_t now){
+                            qa_quest_.observe(frame.command,event,receiver_->world,identity,now);
+                        });
+                    }
                 }else projection_=std::make_unique<WorldProjection>(std::move(*row));
                 level_=*level;
                 queue(105,std::to_string(role_)+":"+std::to_string(dotnet_ticks()));
@@ -266,7 +276,7 @@ public:
     [[nodiscard]] const std::string& id()const{return cfg_.bot_id;}
     [[nodiscard]] bool online()const{return phase_==Phase::online;}
     [[nodiscard]] bool qa_move_passed()const{return qa_move_stage_==QaMoveStage::passed;}
-    [[nodiscard]] bool qa_move_failed()const{return qa_move_stage_==QaMoveStage::failed;}
+    [[nodiscard]] bool qa_move_failed()const{return qa_move_stage_==QaMoveStage::failed||qa_quest_.failed();}
     [[nodiscard]] bool pending_auth()const{return auth_inflight_;}
     [[nodiscard]] bool quarantined()const{return phase_==Phase::failed;}
     [[nodiscard]] bool recovering()const{return phase_==Phase::backoff;}
@@ -322,6 +332,7 @@ public:
     }
     void suspend(std::string error){
         if(requested_stop_)return;
+        if(cfg_.qa_move&&cfg_.qa_move->quest)qa_quest_.interrupted(cfg_.qa_finish_intent);
         if(phase_==Phase::online){metrics_.online_ms+=monotonic_ms()-start_online_;}
         metrics_.error=std::move(error);
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
@@ -344,6 +355,16 @@ public:
             }
             tick_qa_move(now);
             if(phase_!=Phase::online)return;
+            if(cfg_.qa_move&&cfg_.qa_move->quest&&qa_move_passed()){
+                const auto view=gameplay_view();
+                if(qa_quest_.tick(*cfg_.qa_move->quest,view,*receiver_,*cfg_.gameplay_catalog,now,
+                    cfg_.qa_lease_valid&&cfg_.qa_lease_valid(),cfg_.qa_start_intent,cfg_.qa_finish_intent,
+                    [&](int cmd,std::span<const std::uint8_t> body){
+                        return cfg_.qa_lease_valid()&&peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                    })){
+                    suspend("qa-quest-authoritative-reload");return;
+                }
+            }
             if(cfg_.force_drop_seconds>0&&!forced_drop_ && now-start_online_>=static_cast<std::uint64_t>(cfg_.force_drop_seconds)*1000){
                 forced_drop_=true;suspend("qa-forced-drop");return;
             }
