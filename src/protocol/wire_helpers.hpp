@@ -12,6 +12,8 @@
 #include <stdexcept>
 #include <variant>
 #include <zlib.h>
+#include <span>
+#include <limits>
 
 namespace ktmbot::protocol {
 inline void require_z(bool ok,const char* why){ if(!ok) throw std::runtime_error(why); }
@@ -32,6 +34,7 @@ inline std::optional<std::string> str(const ser::Object& fields,int tag){
     auto* v=get(fields,tag);
     if(!v)return {};
     if(auto* b=std::get_if<ser::Bytes>(&v->data)) return std::string(b->begin(),b->end());
+    if(auto* s=std::get_if<std::string>(&v->data)) return *s;
     return {};
 }
 inline std::int64_t wall_ms(){
@@ -45,22 +48,29 @@ inline std::int64_t dotnet_ticks(){
     auto epoch_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     return epoch_ms*10000 + 621355968000000000LL;
 }
-inline ser::Bytes inflate(const ser::Bytes& data){
-    if(data.size()<2 || data[0]!=0x78)return data;
+inline std::optional<ser::Bytes> inflate_bounded(std::span<const std::uint8_t> data,std::size_t limit){
+    if(data.empty()||data.size()>std::numeric_limits<uInt>::max()||limit==0)return {};
     z_stream stream{};
-    require_z(inflateInit(&stream)==Z_OK,"zlib inflateInit failed");
+    if(inflateInit(&stream)!=Z_OK)return {};
+    struct Cleanup {z_stream& stream;~Cleanup(){inflateEnd(&stream);}} cleanup{stream};
     stream.next_in=const_cast<Bytef*>(data.data());stream.avail_in=static_cast<uInt>(data.size());
-    ser::Bytes out;out.reserve(data.size()*3);
+    ser::Bytes out;
     std::uint8_t buffer[65536];int r=Z_OK;
     while(r==Z_OK){
         stream.next_out=buffer;stream.avail_out=sizeof buffer;
         r=::inflate(&stream,Z_NO_FLUSH);
-        out.insert(out.end(),buffer,buffer+(sizeof buffer-stream.avail_out));
-        require_z(out.size()<=4*1024*1024,"decompress exceeded 4MiB");
+        const auto produced=sizeof buffer-stream.avail_out;
+        if(produced>limit-out.size())return {};
+        out.insert(out.end(),buffer,buffer+produced);
     }
-    inflateEnd(&stream);
-    require_z(r==Z_STREAM_END,"invalid zlib role payload");
+    if(r!=Z_STREAM_END||stream.avail_in!=0)return {};
     return out;
+}
+inline ser::Bytes inflate(const ser::Bytes& data){
+    if(data.size()<3||data[0]!=0x78||(data[0]*256+data[1])%31!=0)return data;
+    auto out=inflate_bounded(data,4*1024*1024);
+    if(!out)throw std::runtime_error("invalid or oversized zlib role payload");
+    return std::move(*out);
 }
 
 } // namespace ktmbot::protocol

@@ -35,13 +35,34 @@ public:
             });
     }
 
+    // Active gameplay needs the ordinary core position/visibility pulse (112)
+    // in addition to the heartbeat. Use only observed peer IDs and coordinates.
+    // Legacy read-only smoke callers keep their original heartbeat-only behavior.
+    bool tick_scene(std::int64_t frame_ms,std::int64_t wall_ms,
+                    const ktmcore::session::Send& send) {
+        if(!receiver_.context.active||receiver_.context.transfer||report_.transfer)return true;
+        report_.peers.clear();
+        for(const auto& [id,actor]:receiver_.world.character.peers)
+            if(id>0&&id!=report_.role&&actor&&actor->number(12)==report_.map)report_.peers.push_back(id);
+        for(const auto& [id,actor]:receiver_.world.character.bots)
+            if(id>0&&id!=report_.role&&actor&&actor->number(12)==report_.map&&
+               !receiver_.world.character.peers.contains(id))report_.peers.push_back(id);
+        return receiver_.pulse.position(report_,{frame_ms,wall_ms,wall_ms},false,send)
+            ==ktmcore::session::ReportResult::ok;
+    }
+
     void observe(const ktmcore::serialization::Frame& frame,
                  std::int64_t frame_ms, std::int64_t wall_ms) {
         if (frame.command==32767)
             throw std::runtime_error("GameServer rejected a command while online");
         ++frames_observed_;
         ++commands_[frame.command];
-        if (projection_ != nullptr) projection_->observe(frame,wall_ms);
+        if (projection_ != nullptr) {
+            projection_->observe(frame,wall_ms,static_cast<std::uint64_t>(frame_ms));
+            const auto snapshot=projection_->snapshot();
+            report_.map=snapshot.map;report_.x=snapshot.x;report_.y=snapshot.y;
+            report_.transfer=snapshot.map_resync_required;
+        }
         if (frame.command==23) {
             receiver_.pulse.timing.received(23,frame_ms);
             receiver_.pulse.heart.sync(report_.role,frame.body,wall_ms);

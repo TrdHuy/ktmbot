@@ -2,6 +2,10 @@
 #include "../protocol/async_network.hpp"
 #include "../protocol/async_sdk.hpp"
 #include "../protocol/dispatcher.hpp"
+#include "../protocol/gameplay_catalog.hpp"
+#include "qa_move.hpp"
+#include "main_quest.hpp"
+#include "party_session.hpp"
 #include "../state/world_projection.hpp"
 #include "../protocol/session_monitor.hpp"
 #include "../protocol/wire_helpers.hpp"  // Pure wire adapters; never import blocking login harness
@@ -37,6 +41,17 @@ struct Settings {
     int world_server_id=1;
     std::int64_t expected_role=0;
     std::size_t max_queued_bytes=1048576;
+    std::string world_id;
+    std::uint64_t lease_epoch=0;
+    std::shared_ptr<const ser::Schema> gameplay_catalog;
+    std::shared_ptr<const QaMove> qa_move;
+    std::shared_ptr<const QuestResources> main_quest;
+    std::function<bool()> main_policy;
+    std::optional<PartyConfig> party;
+    std::function<bool()> party_policy;
+    std::function<bool()> qa_lease_valid;
+    QaStartIntent qa_start_intent;
+    QaFinishIntent qa_finish_intent;
 };
 struct Metrics {
     std::uint64_t frames=0,hb_sent=0,hb_ack=0,auth_attempts=0,reconnects=0,online_ms=0;
@@ -44,7 +59,7 @@ struct Metrics {
     std::string state="offline",error;
 };
 class AsyncBot {
-    enum class Phase {offline,waiting_auth,token,waiting_game,login,roles,create_role,role_data,clock,play,online,backoff,failed};
+    enum class Phase {offline,waiting_auth,token,waiting_game,login,roles,create_role,role_data,clock,play,online,region_play,region_sync,backoff,failed};
     Settings cfg_;
     Phase phase_=Phase::offline;
     std::unique_ptr<proto::AsyncPeer> peer_;
@@ -65,6 +80,22 @@ class AsyncBot {
     bool forced_drop_=false,auth_inflight_=false,requested_stop_=false;
     std::function<bool(std::int64_t)> role_callback_;
     Metrics metrics_;
+    enum class QaMoveStage { idle, queued, reload, passed, failed };
+    QaMoveStage qa_move_stage_=QaMoveStage::idle;
+    std::uint64_t qa_move_deadline_=0,qa_move_generation_=0;
+    std::int64_t qa_move_x_=0,qa_move_y_=0;
+    std::string qa_move_reason_;
+    std::optional<contracts::ProtocolRequest> qa_move_intent_;
+    bool qa_move_indeterminate_=false;
+    QaQuest qa_quest_;
+    MainQuest main_quest_;
+    PartySession party_;
+    enum class QaPortalStage { idle, waiting, reload, passed, failed };
+    QaPortalStage qa_portal_stage_=QaPortalStage::idle;
+    std::optional<contracts::ProtocolRequest> qa_portal_intent_;
+    bool qa_portal_reply_=false,qa_portal_entered_=false,qa_portal_receipt_withheld_=false;
+    std::uint64_t qa_portal_deadline_=0;
+
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
     static std::string text_frame(const ser::Frame& f){return std::string(f.body.begin(),f.body.end());}
     void phase(Phase p,const char* label){phase_=p;metrics_.state=label;deadline_=monotonic_ms()+cfg_.connect_timeout_ms;}
@@ -90,9 +121,22 @@ class AsyncBot {
         if(f.command==32767)throw std::runtime_error("GameServer rejected packet");
         if(phase_!=Phase::online && request_tracker_.status()==proto::RequestTracker::Status::waiting)
             (void)request_tracker_.observe(f.command,auth_generation_);
-        if(phase_==Phase::online){
+        if(phase_==Phase::region_play&&f.command==106){
+            if(!qa_portal_intent_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!projection_||
+               !projection_->acknowledge_region_play(qa_portal_intent_->session,text_frame(f)))
+                throw std::runtime_error("portal destination PLAY denied");
+            if(!peer_||!peer_->send({124,{}}))throw std::runtime_error("portal region queue full");
+            phase(Phase::region_sync,"portal-region-sync");
+            std::cout<<"b1-portal-region=ENTER_QUEUED role="<<role_<<" generation="
+                     <<auth_generation_<<"\n"<<std::flush;
+            return;
+        }
+        if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
             if(!monitor_)throw std::runtime_error("online monitor missing");
             monitor_->observe(f,ms(),wall_ms());
+            if(phase_==Phase::region_sync&&(f.command==45019||f.command==45025))
+                std::cout<<"b1-region-speed-observed cmd="<<f.command<<" generation="<<auth_generation_
+                         <<" resync="<<projection_->snapshot().map_resync_required<<"\n"<<std::flush;
             if(f.command==23)metrics_.last_ack_ms=monotonic_ms();
             return;
         }
@@ -150,14 +194,39 @@ class AsyncBot {
             break;
         case Phase::role_data:
             if(f.command==104){
-                auto row=fields(inflate(f.body));
+                auto body=inflate(f.body);
+                auto row=cfg_.gameplay_catalog?ser::decode_message(*cfg_.gameplay_catalog,"role_data",body,{1,2,5,12,13,14}):fields(body);
                 if(!row || num(*row,1)!=role_)throw std::runtime_error("GameServer role data mismatch");
                 auto name=str(*row,2);auto level=num(*row,5);auto map=num(*row,12);auto x=num(*row,13);auto y=num(*row,14);
                 if(!name||!level||!map||!x||!y||*name!="P"+cfg_.user.substr(2))throw std::runtime_error("invalid role data");
                 if(*level<1 || (level_==0&&cfg_.expected_role==0&&*level!=1))throw std::runtime_error("new role not level 1");
                 if(cfg_.expected_role>0&&cfg_.expected_role!=role_)throw std::runtime_error("persisted role ID mismatch");
                 if(role_callback_ && !role_callback_(role_))throw std::runtime_error("BotStore rejected role assignment");
-                projection_=std::make_unique<WorldProjection>(*row);
+                if(cfg_.gameplay_catalog){
+                    receiver_->inflate=proto::inflate_bounded;
+                    projection_=std::make_unique<WorldProjection>(std::move(*row),*receiver_,cfg_.gameplay_catalog,
+                        ktmbot::contracts::SessionIdentity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_},monotonic_ms());
+                    if(cfg_.qa_move&&(cfg_.qa_move->quest||cfg_.qa_move->portal)){
+                        const contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
+                        if(cfg_.qa_move->quest)qa_quest_.bind(receiver_->world,identity);
+                        projection_->set_observer([this,identity](const auto& frame,const auto& event,std::uint64_t now){
+                            if(cfg_.qa_move->quest)
+                                qa_quest_.observe(*cfg_.qa_move->quest,frame.command,event,receiver_->world,identity,now);
+                            if(cfg_.qa_move->portal)observe_qa_portal(event,identity);
+                        });
+                    }else if(cfg_.main_quest){
+                        const contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
+                        main_quest_.bind(receiver_->world,identity);
+                        projection_->set_observer([this,identity](const auto& frame,const auto& event,std::uint64_t now){
+                            main_quest_.observe(frame.command,event,receiver_->world,identity,now);
+                        });
+                    }else if(cfg_.party){
+                        party_.bind(*cfg_.party);
+                        projection_->set_observer([this](const auto& frame,const auto&,std::uint64_t){
+                            party_.observe(*cfg_.party,frame,receiver_->world,*cfg_.gameplay_catalog);
+                        });
+                    }
+                }else projection_=std::make_unique<WorldProjection>(std::move(*row));
                 level_=*level;
                 queue(105,std::to_string(role_)+":"+std::to_string(dotnet_ticks()));
                 phase(Phase::clock,"time-sync");
@@ -176,12 +245,182 @@ class AsyncBot {
                 monitor_=std::make_unique<SessionMonitor>(*receiver_,role_,snap.map,snap.x,snap.y,ms(),projection_.get());
                 phase_=Phase::online;metrics_.state="online";deadline_=0;start_online_=monotonic_ms();
                 for(const auto& held:buffered_)monitor_->observe(held,ms(),wall_ms());buffered_.clear();
+                // PLAY alone is not the normal client region-entry flow.
+                // Active gameplay needs 124 to clear WaitingForChangeMap and
+                // trigger OnEnterMap, including after a verified position reload.
+                if(cfg_.party||cfg_.main_quest||cfg_.qa_move){
+                    if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
+                       !peer_||!peer_->send({124,{}}))
+                        throw std::runtime_error("initial gameplay enter-map could not be queued");
+                    std::cout<<"gameplay-initial-enter=QUEUED role="<<role_<<" generation="<<auth_generation_<<"\n"<<std::flush;
+                }
                 metrics_.last_ack_ms=monotonic_ms();
+                if(cfg_.gameplay_catalog){
+                    const auto view=gameplay_view();
+                    if(!view.fresh_for(view.session))throw std::runtime_error("online projection lacks current authority");
+                    std::cout<<"gameplay-observation-ready=PASS bot="<<cfg_.bot_id<<" role="<<role_
+                             <<" epoch="<<cfg_.lease_epoch<<" generation="<<auth_generation_<<" mode=read-only\n";
+                }
                 std::cout<<"async-bot-online=PASS bot="<<cfg_.bot_id<<" role="<<role_<<" level="<<snap.level<<" map="<<snap.map<<"\n";
             }else capture(f);
             break;
         default:capture(f);break;
         }
+    }
+    void fail_qa_move(const std::string& reason){
+        qa_move_stage_=QaMoveStage::failed;qa_move_reason_=reason;
+        std::cout<<"b1-move=FAIL bot="<<cfg_.bot_id<<" reason="<<reason<<"\n"<<std::flush;
+    }
+    // A single controlled action through the real planner, core encoder and
+    // worker queue. Verify the destination only from a fresh server role
+    // snapshot; the local client does not predict or write any coordinates.
+    void tick_qa_move(std::uint64_t now){
+        if(!cfg_.qa_move||qa_move_stage_==QaMoveStage::passed||qa_move_stage_==QaMoveStage::failed)return;
+        if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!cfg_.qa_start_intent||!cfg_.qa_finish_intent){
+            fail_qa_move("lease, desired state or journal unavailable");return;
+        }
+        const auto view=gameplay_view();
+        if(!view.fresh_for(view.session)||!peer_||!peer_->ready()){fail_qa_move("missing current typed session");return;}
+        const auto snap=projection_->snapshot();
+        if(qa_move_stage_==QaMoveStage::reload||qa_move_stage_==QaMoveStage::queued){
+            if(view.session.connection_generation>qa_move_generation_){
+                const auto& goal=cfg_.qa_move->target;
+                const auto distance=(ktmcore::gameplay::Position{float(snap.x),float(snap.y)}-goal).length();
+                if(snap.map==cfg_.qa_move->map&&(snap.x!=qa_move_x_||snap.y!=qa_move_y_)&&
+                   distance<=cfg_.qa_move->limits.arrival_tolerance){
+                    const std::string receipt="reloaded map="+std::to_string(snap.map)+
+                        ";x="+std::to_string(snap.x)+";y="+std::to_string(snap.y);
+                    if(!qa_move_intent_||!qa_move_indeterminate_||!cfg_.qa_finish_intent(
+                        {*qa_move_intent_,contracts::RequestPhase::confirmed,true,true},view.session,receipt,true)){
+                        fail_qa_move("durable movement reconciliation rejected");return;
+                    }
+                    qa_move_intent_.reset();
+                    qa_move_stage_=QaMoveStage::passed;
+                    std::cout<<"b1-move=PASS bot="<<cfg_.bot_id<<" role="<<snap.role<<" level="<<snap.level
+                        <<" map="<<snap.map<<" before="<<qa_move_x_<<","<<qa_move_y_
+                        <<" after="<<snap.x<<","<<snap.y<<" target="<<int(goal.x)<<","<<int(goal.y)
+                        <<" generation="<<view.session.connection_generation
+                        <<" evidence=server-role-reload resource_sha="<<cfg_.qa_move->resource_sha<<"\n"<<std::flush;
+                }else fail_qa_move("fresh server position did not reach target");
+                return;
+            }
+            if(qa_move_stage_==QaMoveStage::queued&&now>=qa_move_deadline_){
+                qa_move_stage_=QaMoveStage::reload;
+                suspend("qa-move-authoritative-reload");
+            }
+            return;
+        }
+        if(now-start_online_<1000)return; // QA fixture settling time, not gameplay policy
+        if(snap.level!=1||snap.map!=cfg_.qa_move->map){fail_qa_move("fresh level-1 map required");return;}
+        ktmbot::contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,
+             1,true,true,true}; // explicit single-operation QA policy
+        const auto terrain=gameplay::movement::terrain(cfg_.qa_move->grid,cfg_.qa_move->search_limit);
+        auto plan=gameplay::movement::plan_move(view,budget,terrain,cfg_.qa_move->target,
+             cfg_.qa_move->limits,*cfg_.gameplay_catalog,now,now+cfg_.qa_move->settle_ms,"qa-move-1");
+        if(!plan.command){fail_qa_move(plan.result.reason);return;}
+        const std::string before="map="+std::to_string(snap.map)+";x="+std::to_string(snap.x)+
+            ";y="+std::to_string(snap.y)+";target-x="+std::to_string(int(cfg_.qa_move->target.x))+
+            ";target-y="+std::to_string(int(cfg_.qa_move->target.y));
+        if(!cfg_.qa_lease_valid()||!cfg_.qa_start_intent(plan.command->request,before)){
+            fail_qa_move("authority or journal rejected route");return;
+        }
+        qa_move_intent_=plan.command->request;
+        if(!cfg_.qa_lease_valid()||!peer_->send(plan.command->packet)){
+            fail_qa_move("queue or authority rejected route; no replay");return;
+        }
+        qa_move_x_=snap.x;qa_move_y_=snap.y;qa_move_generation_=view.session.connection_generation;
+        qa_move_deadline_=now+cfg_.qa_move->settle_ms;qa_move_stage_=QaMoveStage::queued;
+        std::cout<<"b1-move=QUEUED bot="<<cfg_.bot_id<<" role="<<snap.role<<" map="<<snap.map
+                 <<" from="<<snap.x<<","<<snap.y<<" to="<<int(cfg_.qa_move->target.x)<<","<<int(cfg_.qa_move->target.y)
+                 <<" command="<<plan.command->packet.command<<"\n"<<std::flush;
+    }
+    void fail_qa_portal(const char* reason){
+        qa_portal_stage_=QaPortalStage::failed;
+        std::cout<<"b1-portal=FAIL bot="<<cfg_.bot_id<<" reason="<<reason<<"\n"<<std::flush;
+    }
+    void observe_qa_portal(const k::WorldEvent& event,const contracts::SessionIdentity& identity){
+        if(qa_portal_stage_!=QaPortalStage::waiting||!qa_portal_intent_||
+           !contracts::same_authority(qa_portal_intent_->session,identity)||!event.map_reply)return;
+        if(event.map_reply->rejection||event.map_reply->error||event.map_reply->malformed){
+            const auto reject=event.map_reply->rejection;
+            if(reject&&reject->first==1&&reject->second==cfg_.qa_move->portal->destination&&
+               cfg_.qa_finish_intent&&cfg_.qa_finish_intent(
+                    {*qa_portal_intent_,contracts::RequestPhase::rejected,true,true},identity,
+                    "server rejected gate attempt 1 for requested destination",false))
+                qa_portal_intent_.reset();
+            fail_qa_portal("server rejected portal; no replay");return;
+        }
+        if(!event.map_reply->transfer)return;
+        const auto& role=receiver_->world.character.role;
+        const auto& gate=*cfg_.qa_move->portal;
+        if(role.number(12)!=gate.destination||role.number(13)!=gate.exit.x||role.number(14)!=gate.exit.y){
+            fail_qa_portal("server returned an unexpected destination; no replay");return;
+        }
+        if(cfg_.qa_move->drop_portal_receipt){
+            // The capability does not consume this receipt. The Core decoder
+            // still forces a resync; the next tick closes the old socket.
+            if(!std::exchange(qa_portal_receipt_withheld_,true))
+                std::cout<<"b1-portal-receipt=WITHHELD role="<<role_<<" map="<<gate.destination
+                         <<" generation="<<identity.connection_generation<<"\n"<<std::flush;
+            return;
+        }
+        qa_portal_reply_=true;
+    }
+    void tick_qa_portal(std::uint64_t now){
+        if(!cfg_.qa_move||!cfg_.qa_move->portal||!qa_move_passed()||
+           qa_portal_stage_==QaPortalStage::passed||qa_portal_stage_==QaPortalStage::failed)return;
+        if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!cfg_.qa_start_intent||!cfg_.qa_finish_intent){
+            fail_qa_portal("authority or journal unavailable");return;
+        }
+        const auto view=gameplay_view();
+        if(!view.fresh_for(view.session)||!peer_||!peer_->ready()){
+            fail_qa_portal("missing current typed session");return;
+        }
+        const auto& gate=*cfg_.qa_move->portal;
+        const auto snap=projection_->snapshot();
+        if(qa_portal_stage_==QaPortalStage::reload){
+            if(!qa_portal_intent_||!gameplay::movement::reconciled_portal_entry(
+                    *qa_portal_intent_,view,cfg_.qa_move->map,gate)){
+                fail_qa_portal("fresh destination snapshot does not prove transfer; no replay");return;
+            }
+            const std::string receipt="reloaded map="+std::to_string(snap.map)+
+                ";x="+std::to_string(snap.x)+";y="+std::to_string(snap.y);
+            if(!cfg_.qa_finish_intent({*qa_portal_intent_,contracts::RequestPhase::confirmed,true,true},
+                                       view.session,receipt,true)){
+                fail_qa_portal("durable portal reconciliation rejected");return;
+            }
+            if(!qa_portal_reply_||!qa_portal_entered_)
+                std::cout<<"b1-portal-reconcile=PASS role="<<snap.role<<" map="<<snap.map
+                         <<" previous="<<qa_portal_intent_->session.connection_generation
+                         <<" current="<<view.session.connection_generation<<" replay=0\n"<<std::flush;
+            qa_portal_intent_.reset();qa_portal_stage_=QaPortalStage::passed;
+            std::cout<<"b1-portal=PASS bot="<<cfg_.bot_id<<" role="<<snap.role<<" from="<<cfg_.qa_move->map
+                     <<" to="<<snap.map<<" entry="<<snap.x<<","<<snap.y
+                     <<" generation="<<view.session.connection_generation<<" resource_sha="
+                     <<cfg_.qa_move->resource_sha<<"\n"<<std::flush;
+            return;
+        }
+        if(qa_portal_stage_==QaPortalStage::waiting){
+            if(now>=qa_portal_deadline_){suspend("qa-portal-receipt-timeout; no replay");}
+            return;
+        }
+        const contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,1,true,true,true};
+        qa_portal_deadline_=now+cfg_.qa_move->settle_ms;
+        auto plan=gameplay::movement::plan_portal(view,budget,gate,cfg_.qa_move->map,
+                     *cfg_.gameplay_catalog,1,now,qa_portal_deadline_,"qa-portal-1");
+        if(!plan.command){fail_qa_portal("source route did not reach the verified gate");return;}
+        const std::string before="map="+std::to_string(snap.map)+";x="+std::to_string(snap.x)+
+            ";y="+std::to_string(snap.y)+";gate="+std::to_string(gate.id)+";destination="+std::to_string(gate.destination);
+        if(!cfg_.qa_lease_valid()||!cfg_.qa_start_intent(plan.command->request,before)){
+            fail_qa_portal("portal journal admission rejected");return;
+        }
+        qa_portal_intent_=plan.command->request;
+        qa_portal_stage_=QaPortalStage::waiting;
+        if(!cfg_.qa_lease_valid()||!peer_->send(plan.command->packet)){
+            fail_qa_portal("portal queue or authority rejected; no replay");return;
+        }
+        std::cout<<"b1-portal=QUEUED bot="<<cfg_.bot_id<<" role="<<snap.role<<" from="<<snap.map<<" to="
+                 <<gate.destination<<" command="<<plan.command->packet.command<<"\n"<<std::flush;
     }
     void capture(const ser::Frame& f){
         if(buffered_.size()>=512)throw std::runtime_error("bounded incoming queue full");
@@ -192,6 +431,8 @@ public:
         role_(cfg_.expected_role),role_callback_(std::move(role_callback)){}
     [[nodiscard]] const std::string& id()const{return cfg_.bot_id;}
     [[nodiscard]] bool online()const{return phase_==Phase::online;}
+    [[nodiscard]] bool qa_move_passed()const{return qa_move_stage_==QaMoveStage::passed;}
+    [[nodiscard]] bool qa_move_failed()const{return qa_move_stage_==QaMoveStage::failed||qa_quest_.failed()||qa_portal_stage_==QaPortalStage::failed;}
     [[nodiscard]] bool pending_auth()const{return auth_inflight_;}
     [[nodiscard]] bool quarantined()const{return phase_==Phase::failed;}
     [[nodiscard]] bool recovering()const{return phase_==Phase::backoff;}
@@ -204,6 +445,13 @@ public:
     [[nodiscard]] std::uint64_t heartbeats_ack()const{return previous_hb_ack_+(monitor_?monitor_->heartbeats_received():0);}
     [[nodiscard]] std::uint64_t frames()const{return previous_frames_+(monitor_?monitor_->frames_observed():0);}
     [[nodiscard]] int recoveries()const{return recoveries_;}
+    // Borrow for this event-loop turn only. The caller must still verify
+    // live lease and effective policy. This path never enables gameplay sends.
+    [[nodiscard]] ktmbot::contracts::CoreStateView gameplay_view()const{
+        ktmbot::contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
+        if(!online()||!projection_)return {identity,nullptr,0,true};
+        return projection_->view(identity);
+    }
     [[nodiscard]] WorldProjection::Snapshot snapshot()const{return projection_?projection_->snapshot():WorldProjection::Snapshot{};}
     void close(){accumulate();phase_=Phase::offline;metrics_.state="offline";requested_stop_=true;}
     bool request_auth(proto::AsyncSdk& sdk){
@@ -238,9 +486,36 @@ public:
         }catch(const std::exception& e){suspend(e.what());return;}
         if(phase_==Phase::waiting_game)peer_.reset();
     }
+    bool main_quest_failed()const{return main_quest_.failed();}
+    bool party_failed()const{return party_.failed();}
     void suspend(std::string error){
         if(requested_stop_)return;
-        if(phase_==Phase::online){metrics_.online_ms+=monotonic_ms()-start_online_;}
+        if(cfg_.qa_move&&cfg_.qa_move->quest)qa_quest_.interrupted(cfg_.qa_finish_intent);
+        if(cfg_.main_quest)main_quest_.interrupted(cfg_.qa_finish_intent);
+        if(cfg_.party)party_.interrupted(cfg_.qa_finish_intent);
+        if(qa_move_intent_&&!qa_move_indeterminate_&&cfg_.qa_finish_intent){
+            const auto& original=*qa_move_intent_;
+            qa_move_indeterminate_=cfg_.qa_finish_intent(
+                {original,contracts::RequestPhase::indeterminate,false,false},original.session,
+                "movement has no self completion receipt; reconcile after reload, no replay",false);
+            if(!qa_move_indeterminate_)fail_qa_move("could not save unresolved movement intent");
+        }
+        if(qa_portal_stage_==QaPortalStage::waiting&&qa_portal_intent_){
+            const auto& original=*qa_portal_intent_;
+            if(!cfg_.qa_finish_intent||!cfg_.qa_finish_intent(
+                {original,contracts::RequestPhase::indeterminate,false,false},original.session,
+                "portal requires authoritative fresh role load; no replay",false)){
+                fail_qa_portal("could not save unresolved portal intent");
+            }else{
+                qa_portal_stage_=QaPortalStage::reload;
+                std::cout<<"b1-portal-intent=INDETERMINATE generation="
+                         <<original.session.connection_generation<<"\n"<<std::flush;
+            }
+        }
+        if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
+            metrics_.online_ms+=monotonic_ms()-start_online_;
+        }
+        if(cfg_.qa_move||cfg_.main_quest)std::cout<<"gameplay-session-reload reason="<<error<<" generation="<<auth_generation_<<"\n"<<std::flush;
         metrics_.error=std::move(error);
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
            request_tracker_.command()==102)creation_indeterminate_=true;
@@ -256,9 +531,85 @@ public:
         if(phase_==Phase::waiting_game && now>=next_action_ && !peer_){
             open_peer(Phase::login,"login");return;
         }
+        if(phase_==Phase::region_sync&&projection_&&!projection_->snapshot().map_resync_required){
+            if(!qa_portal_intent_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
+               !projection_->view(qa_portal_intent_->session).fresh_for(qa_portal_intent_->session)){
+                suspend("portal region sync lost authority");return;
+            }
+            qa_portal_entered_=true;
+            std::cout<<"b1-portal-region=PASS role="<<role_<<" map="<<projection_->snapshot().map
+                     <<" generation="<<auth_generation_<<" same-socket=1\n"<<std::flush;
+            // A separate login in this QA lane proves persistence, rather
+            // than treating the entry handshake as a saved role snapshot.
+            suspend("qa-portal-authoritative-reload");return;
+        }
         if(phase_==Phase::online){
             if(projection_ && projection_->snapshot().map_resync_required){
-                suspend("server-map-transition-resync");return;
+                if(qa_portal_stage_==QaPortalStage::waiting&&qa_portal_reply_&&qa_portal_intent_&&
+                   cfg_.qa_lease_valid&&cfg_.qa_lease_valid()&&
+                   projection_->begin_region_entry(qa_portal_intent_->session,cfg_.qa_move->portal->destination)){
+                    try {
+                        queue(106,std::to_string(role_));
+                        phase(Phase::region_play,"portal-region-play");
+                        std::cout<<"b1-portal-region=PLAY_QUEUED role="<<role_<<" generation="
+                                 <<auth_generation_<<"\n"<<std::flush;
+                    }catch(const std::exception&){
+                        suspend("portal region PLAY could not be queued; no portal replay");
+                    }
+                }else suspend("server-map-transition-resync");
+                return;
+            }
+            tick_qa_move(now);
+            if(phase_!=Phase::online)return;
+            tick_qa_portal(now);
+            if(phase_!=Phase::online)return;
+            if(cfg_.qa_move&&cfg_.qa_move->quest&&qa_move_passed()){
+                if(qa_quest_.take_drop_request()){suspend("qa-quest-withheld-receipt");return;}
+                const auto view=gameplay_view();
+                if(qa_quest_.tick(*cfg_.qa_move->quest,view,*receiver_,*cfg_.gameplay_catalog,now,
+                    cfg_.qa_lease_valid&&cfg_.qa_lease_valid(),cfg_.qa_start_intent,cfg_.qa_finish_intent,
+                    [&](int cmd,std::span<const std::uint8_t> body){
+                        return cfg_.qa_lease_valid()&&peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                    })){
+                    suspend("qa-quest-authoritative-reload");return;
+                }
+            }
+            if(cfg_.main_quest&&!main_quest_.done()&&!main_quest_.failed()){
+                // Position/vision is a normal core pulse, not a guessed route
+                // update. Only send when movement is not awaiting server proof.
+                if(main_quest_.scene_pulse_allowed()&&(!monitor_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
+                   !monitor_->tick_scene(ms(),wall_ms(),[&](int cmd,std::span<const std::uint8_t> body){
+                       return peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                   }))){suspend("mainline scene pulse failed or lost ownership");return;}
+                const auto view=gameplay_view();
+                const bool owns=cfg_.qa_lease_valid&&cfg_.qa_lease_valid();
+                const bool allowed=cfg_.main_policy&&cfg_.main_policy();
+                const contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,1,owns,true,allowed};
+                if(main_quest_.tick(*cfg_.main_quest,view,budget,*receiver_,*cfg_.gameplay_catalog,now,
+                    cfg_.qa_start_intent,cfg_.qa_finish_intent,[&](int cmd,std::span<const std::uint8_t> body){
+                        return cfg_.qa_lease_valid()&&cfg_.main_policy()&&peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                    })){
+                    // Planned snapshot reload does not spend the unexpected
+                    // network-failure budget; the ordinary bounded backoff stays.
+                    metrics_.online_ms+=now-start_online_;
+                    accumulate();auth_inflight_=false;next_action_=now+cfg_.retry_backoff_ms;
+                    phase(Phase::backoff,"main-quest-reload");
+                    return;
+                }
+            }
+            if(cfg_.party&&!party_.done()&&!party_.failed()){
+                if(!monitor_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
+                   !monitor_->tick_scene(ms(),wall_ms(),[&](int cmd,std::span<const std::uint8_t> body){
+                       return peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                   })){suspend("party scene pulse failed or lost ownership");return;}
+                const auto view=gameplay_view();
+                const bool owns=cfg_.qa_lease_valid&&cfg_.qa_lease_valid();
+                const bool allowed=cfg_.party_policy&&cfg_.party_policy();
+                const contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,1,owns,true,allowed};
+                party_.tick(*cfg_.party,view,budget,*cfg_.gameplay_catalog,now,
+                    cfg_.qa_start_intent,cfg_.qa_finish_intent,[&](int cmd,std::span<const std::uint8_t> body){
+                        return cfg_.qa_lease_valid()&&cfg_.party_policy()&&peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                    });
             }
             if(cfg_.force_drop_seconds>0&&!forced_drop_ && now-start_online_>=static_cast<std::uint64_t>(cfg_.force_drop_seconds)*1000){
                 forced_drop_=true;suspend("qa-forced-drop");return;

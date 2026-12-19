@@ -54,6 +54,34 @@ int main(int argc,char** argv){
         const int duration=param("KTM_BOT_RUN_SECONDS",0,0,86400);
         const int min_heartbeat=param("KTM_BOT_MIN_HEARTBEATS",0,0,20);
         const int force_drop=param("KTM_BOT_TEST_DISCONNECT_AFTER_SECONDS",0,0,120);
+        const bool observe_gameplay=param("KTM_BOT_OBSERVE_GAMEPLAY",0,0,1)!=0;
+        const auto gameplay_catalog=observe_gameplay? sdk::gameplay_reference_catalog():
+            std::shared_ptr<const ktmcore::serialization::Schema>{};
+        if(observe_gameplay)std::cout<<"gameplay-observation=READ_ONLY reference="<<sdk::gameplay_catalog_reference_sha<<"\n";
+        const bool drop_turn_in_receipt=param("KTM_BOT_QA_DROP_TURN_IN_RECEIPT",0,0,1)!=0;
+        const bool drop_portal_receipt=param("KTM_BOT_QA_DROP_PORTAL_RECEIPT",0,0,1)!=0;
+        std::shared_ptr<const worker::QaMove> qa_move;
+        if(const char* move=getenv("KTM_BOT_QA_MOVE_DIR")){
+            db::require(observe_gameplay&&host=="127.0.0.1"&&std::string(world)=="qa"&&capacity==1&&force_drop==0,
+                "one-shot QA move requires isolated loopback world, observation, one session and no other forced drop");
+            qa_move=worker::QaMove::load(move,drop_turn_in_receipt,drop_portal_receipt);
+        }
+        db::require((!drop_turn_in_receipt&&!drop_portal_receipt)||qa_move,
+            "fault test requires isolated QA movement");
+        std::shared_ptr<const worker::QuestResources> main_quest;
+        if(const char* resources=getenv("KTM_BOT_MAIN_QUEST_DIR")){
+            db::require(observe_gameplay&&!qa_move&&host=="127.0.0.1"&&std::string(world)=="qa"&&force_drop==0,
+                "experimental mainline dispatch requires isolated QA, verified resources and no fault fixture");
+            main_quest=worker::QuestResources::load(resources);
+            std::cout<<"main-quest-resources=PASS tasks="<<main_quest->tasks.size()
+                     <<" config_sha="<<main_quest->config_sha<<" resource_sha="<<main_quest->resource_sha<<"\n";
+        }
+        std::shared_ptr<const worker::PartyResources> party;
+        if(const char* resources=getenv("KTM_BOT_PARTY_DIR")){
+            db::require(observe_gameplay&&!qa_move&&!main_quest&&host=="127.0.0.1"&&std::string(world)=="qa"&&force_drop==0,
+                "experimental social dispatch requires isolated QA and no other gameplay lane");
+            party=worker::PartyResources::load(resources);
+        }
         const int world_limit=param("KTM_BOT_WORLD_MAX_ONLINE",100000,1,100000);
         signal(SIGINT,signal_handler);signal(SIGTERM,signal_handler);
         curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -84,6 +112,7 @@ int main(int argc,char** argv){
                 for(const auto& b:bots){
                     if(b.desired!="online"||active.contains(b.id)||int(active.size())>=capacity)continue;
                     auto pol=store.effective(b);
+                    if(qa_move&&b.role!=0)throw std::runtime_error("QA movement requires an unallocated fresh role");
                     auto max_world=std::min(world_limit,from_policy(pol,"max_online",world_limit));
                     if(max_world<=0)continue;
                     auto lease=store.acquire(b.id,worker_id,lease_ttl,max_world);
@@ -92,6 +121,37 @@ int main(int argc,char** argv){
                     cfg.bot_id=b.id;cfg.user=b.account;cfg.password=pass;
                     cfg.host=host;cfg.sdk=sdk_port;cfg.gs=gs_port;cfg.expected_role=b.role;
                     cfg.force_drop_seconds=force_drop;
+                    cfg.world_id=b.world;cfg.lease_epoch=static_cast<std::uint64_t>(lease.epoch);
+                    cfg.gameplay_catalog=gameplay_catalog;
+                    cfg.qa_move=qa_move;
+                    cfg.main_quest=main_quest;
+                    if(party){
+                        auto mode=pol.find("party"),partner=pol.find("party_partner");
+                        if(mode!=pol.end()&&mode->second.value!="disabled"&&partner!=pol.end())
+                            cfg.party=worker::PartyConfig{party,mode->second.value,partner->second.value};
+                    }
+                    if(qa_move||main_quest||cfg.party)cfg.qa_lease_valid=[&store,bid=b.id,lease]{
+                        auto bot=store.bot(bid);return bot&&bot->desired=="online"&&store.holds(bid,lease);
+                    };
+                    if(main_quest)cfg.main_policy=[&store,bid=b.id]{
+                        auto bot=store.bot(bid);if(!bot)return false;
+                        const auto pol=store.effective(*bot);
+                        auto enabled=pol.find("main_quest");
+                        return enabled!=pol.end()&&enabled->second.value=="enabled";
+                    };
+                    if(cfg.party)cfg.party_policy=[&store,bid=b.id,mode=cfg.party->mode,partner=cfg.party->partner]{
+                        auto bot=store.bot(bid);if(!bot)return false;
+                        auto pol=store.effective(*bot);auto m=pol.find("party"),p=pol.find("party_partner");
+                        return m!=pol.end()&&p!=pol.end()&&m->second.value==mode&&p->second.value==partner;
+                    };
+                    if(qa_move||main_quest||cfg.party){
+                        cfg.qa_start_intent=[&store,lease](const auto& request,const auto& before){
+                            return store.start_gameplay_intent(request,lease,before);
+                        };
+                        cfg.qa_finish_intent=[&store,lease](const auto& outcome,const auto& identity,const auto& receipt,bool reconciled){
+                            return store.finish_gameplay_intent(outcome,identity,lease,receipt,reconciled);
+                        };
+                    }
                     cfg.reconnect_budget=from_policy(pol,"reconnect_budget",3);
                     cfg.retry_backoff_ms=from_policy(pol,"retry_backoff_ms",5500);
                     cfg.max_queued_bytes=std::size_t(from_policy(pol,"max_queued_bytes",1048576));
@@ -146,6 +206,15 @@ int main(int argc,char** argv){
                         sockets[i]->on_network(fds[i].revents);
                 }
             }else std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            if(qa_move){
+                for(const auto& [id,item]:active)if(item.client->qa_move_failed())
+                    throw std::runtime_error("QA movement failed; no automatic replay");
+            }
+            if(main_quest){
+                for(const auto& [id,item]:active)if(item.client->main_quest_failed())
+                    throw std::runtime_error("mainline QA failed; pending intents preserved");
+            }
+            if(party){for(const auto& [id,item]:active)if(item.client->party_failed())throw std::runtime_error("social QA failed; no replay");}
             if(now-last_report>=2000){
                 last_report=now;
                 for(auto& [id,item]:active){
