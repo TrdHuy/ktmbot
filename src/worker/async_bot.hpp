@@ -134,12 +134,9 @@ class AsyncBot {
         if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
             if(!monitor_)throw std::runtime_error("online monitor missing");
             monitor_->observe(f,ms(),wall_ms());
-            if(phase_==Phase::region_sync&&(f.command==45019||f.command==45025)){
-                const auto name=f.command==45019?"g2_c_move_speed_changed":"g2_c_attack_speed_changed";
-                auto row=ser::decode_message(*cfg_.gameplay_catalog,name,inflate(f.body),{1,2});
-                if(row)std::cout<<"b1-region-speed-observed cmd="<<f.command<<" role="<<num(*row,1).value_or(0)
-                    <<" speed="<<num(*row,2).value_or(0)<<" generation="<<auth_generation_<<"\n"<<std::flush;
-            }
+            if(phase_==Phase::region_sync&&(f.command==45019||f.command==45025))
+                std::cout<<"b1-region-speed-observed cmd="<<f.command<<" generation="<<auth_generation_
+                         <<" resync="<<projection_->snapshot().map_resync_required<<"\n"<<std::flush;
             if(f.command==23)metrics_.last_ack_ms=monotonic_ms();
             return;
         }
