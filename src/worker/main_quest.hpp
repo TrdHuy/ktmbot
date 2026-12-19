@@ -8,6 +8,7 @@
 #include "qa_quest.hpp" // shared journal callback types; no QA quest logic is invoked
 #include "attribute_session.hpp"
 #include "recovery_session.hpp"
+#include "recovery_exposure.hpp"
 #include "../protocol/wire_helpers.hpp"
 #include <openssl/sha.h>
 #include <filesystem>
@@ -41,6 +42,7 @@ struct QuestResources {
     std::optional<AttributePolicy> attribute_policy;
     std::optional<ec::FoodPolicy> food_policy;
     std::optional<gm::RecoveryPolicy> recovery_policy;
+    std::optional<RecoveryExposurePolicy> qa_recovery_exposure;
     unsigned npc_probes=0;float npc_probe_radius=0;
     unsigned hunt_reject_limit=0; // explicit policy; absent => fail closed
     std::uint64_t decision_ms=0,move_wait_ms=0,reply_ms=0;
@@ -173,6 +175,11 @@ struct QuestResources {
                 if(!r->grids.contains(int(map)))throw std::runtime_error("sitting map lacks reviewed collision metadata");
         }
         if(std::filesystem::exists(dir/"attribute-policy.txt"))r->attribute_policy=AttributePolicy::load(dir/"attribute-policy.txt");
+        if(std::filesystem::exists(dir/"qa-recovery-exposure.txt")){
+            r->qa_recovery_exposure=RecoveryExposurePolicy::parse(read(dir/"qa-recovery-exposure.txt",64));
+            if(!r->qa_recovery_exposure||!r->recovery_policy)
+                throw std::runtime_error("QA recovery exposure requires bounded timeout and reviewed recovery policy");
+        }
         return r;
     }
     std::optional<geo::Position> landmark(int map,int code,geo::Position here)const{
@@ -231,6 +238,7 @@ class MainQuest {
     int hunt_task_=0;
     AttributeSession attributes_;
     RecoverySession recovery_;
+    RecoveryExposure recovery_exposure_;
     const mq::Catalog* recovery_catalog_=nullptr; // immutable resources owned by AsyncBot configuration
     std::optional<Pending> pending_;
     std::optional<std::tuple<int,int,std::uint64_t>> verified_shop_;
@@ -264,7 +272,7 @@ class MainQuest {
                       pending_->request.session,reason,false);
     }
 public:
-    bool failed()const{return failed_||recovery_.failed();}
+    bool failed()const{return failed_||recovery_.failed()||recovery_exposure_.failed();}
     bool done()const{return done_;}
     bool scene_pulse_allowed()const{return !recovery_.active()&&(!pending_||(pending_->kind!=Kind::move&&pending_->kind!=Kind::portal));}
     // AsyncBot owns the socket handshake; the capability owns its durable intent.
@@ -284,6 +292,7 @@ public:
         pending_->reloading=true;return true;
     }
     void bind(ktmcore::session::World& w,const contracts::SessionIdentity& id,const QuestResources& cfg){
+        recovery_exposure_.rebound();
         recovery_catalog_=&cfg.tasks;
         for(const auto& [key,rule]:cfg.item_rules)w.items.insert(rule.item);
         for(const auto& [key,rule]:cfg.shop_rules)w.items.insert(rule.item);
@@ -294,6 +303,7 @@ public:
     void observe(int cmd,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& w,
                  const contracts::SessionIdentity& id,std::uint64_t now,std::span<const std::uint8_t> payload={}){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
         recovery_.observe(cmd,ev,w,id,now,payload);
+        recovery_exposure_.observe(cmd,w,id,observed_,now,payload);
         if(pending_&&contracts::same_authority(pending_->request.session,id)){
             if(pending_->kind==Kind::portal&&pending_->gate&&ev.map_reply){
                 const auto& gate=pending_->gate->gate;const auto& role=w.character.role;
@@ -311,6 +321,7 @@ public:
         }
     }
     void interrupted(const QaFinishIntent& finish){
+        recovery_exposure_.interrupted();
         recovery_.interrupted(finish);
         if(final_reload_)attributes_.interrupted(finish);
         if(pending_&&!pending_->reloading){
@@ -324,6 +335,10 @@ public:
               ktmcore::session::Receiver& receiver,const ktmcore::serialization::Schema& schema,std::uint64_t now,
               const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
         if(failed()||done_)return false;
+        if(cfg.qa_recovery_exposure&&(!cfg.qa_recovery_exposure->valid()||!cfg.recovery_policy)){
+            fail("QA recovery exposure requires bounded timeout and reviewed recovery policy");return false;
+        }
+        if(recovery_exposure_.gate(cfg.qa_recovery_exposure,bool(cfg.recovery_policy),view,budget,observed_,now,!pending_))return false;
         if(!budget.can_dispatch(view)||!observed_.valid_for(view.session)||!start||!finish){block("authority/policy unavailable");return false;}
         const auto& world=*view.server_state;const auto& role=world.character.role;
         const int map=int(role.number(12));
@@ -498,7 +513,15 @@ public:
                 }
                 if(p.kind==Kind::portal)std::cout<<"main-portal=PASS task="<<p.task<<" from="<<p.map<<" to="<<map
                     <<" entry="<<role.number(13)<<","<<role.number(14)<<" same-socket="<<p.portal_entered<<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
+                // QA exposure may hold only a fully finalized, now-empty
+                // action slot. It never hides, discards or replays a cast.
+                std::optional<std::pair<contracts::ProtocolRequest,ktmcore::protocol::Hit>> exposure_cast;
+                if(cfg.qa_recovery_exposure&&p.kind==Kind::hunt_cast&&p.hit.hit())
+                    exposure_cast=std::pair{p.request,*p.hit.hit()};
                 const auto task_id=p.task;pending_.reset();next_=now+cfg.decision_ms;last_reason_.clear();
+                if(exposure_cast&&active)
+                    (void)recovery_exposure_.arm(*cfg.qa_recovery_exposure,exposure_cast->first,view,budget,
+                        *task,*active,exposure_cast->second,schema,now,!pending_);
                 if(turned){
                     ++completed_;
                     std::cout<<"main-task=COMPLETE task="<<task_id<<" count="<<completed_<<" level="<<role.number(5)

@@ -9,6 +9,7 @@ from copy import deepcopy
 from itertools import combinations
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 import xml.etree.ElementTree as ET
@@ -187,6 +188,84 @@ class RecoveryHarnessTest(unittest.TestCase):
         changed['position'] = '11:0:40:60'
         with self.assertRaisesRegex(RuntimeError, 'persisted map/position'):
             gamedb_oracle.compare_mainline(expected, changed)
+
+
+class RecoveryExposureHarnessTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.knowledge = self.root / 'knowledge'
+        self.knowledge.mkdir()
+        self.arm = ('main-qa-recovery-exposure=ARMED task=117 role=7 map=35 lease=epoch1 '
+                    'generation=20 intent=main-cast-1 monotonic_ms=1000 deadline_ms=301000 '
+                    'timeout_ms=300000 actor=77 damage=10 target_hp=190')
+        self.death = ('main-qa-recovery-exposure=DEATH task=117 role=7 map=35 lease=epoch1 '
+                      'generation=20 intent=main-cast-1 monotonic_ms=121000 deadline_ms=301000 '
+                      'command=166 hp=0')
+
+    def test_opt_in_requires_explicit_recovery_and_bounded_timeout(self):
+        self.assertIsNone(harness.recovery_exposure_qa_options(SimpleNamespace(), None))
+        for timeout in (1000, 300000):
+            args = SimpleNamespace(qa_recovery_exposure_ms=timeout)
+            self.assertEqual(harness.recovery_exposure_qa_options(args, {'enabled': True}), timeout)
+            with self.assertRaisesRegex(RuntimeError, 'requires the complete fresh recovery'):
+                harness.recovery_exposure_qa_options(args, None)
+        for timeout in (True, 999, 300001, 0, -1, '300000'):
+            with self.subTest(timeout=timeout), self.assertRaisesRegex(RuntimeError, '1000..300000'):
+                harness.recovery_exposure_qa_options(
+                    SimpleNamespace(qa_recovery_exposure_ms=timeout), {'enabled': True})
+
+    def test_default_writes_nothing_and_explicit_mode_is_recorded(self):
+        harness.prepare_recovery_exposure(self.knowledge, None, self.root)
+        self.assertEqual(list(self.knowledge.iterdir()), [])
+        self.assertFalse((self.root / 'qa-recovery-exposure.json').exists())
+        harness.prepare_recovery_exposure(self.knowledge, 300000, self.root)
+        self.assertEqual((self.knowledge / 'qa-recovery-exposure.txt').read_text(), '300000\n')
+        metadata = json.loads((self.root / 'qa-recovery-exposure.json').read_text())
+        self.assertEqual(metadata['mode'], 'configured-one-use-client-admission-hold')
+        self.assertEqual(metadata['timeout_ms'], 300000)
+        self.assertIs(metadata['full_e2e_pass'], False)
+
+    def test_lifecycle_proof_is_only_a_qa_component(self):
+        proof = harness.check_recovery_exposure(self.arm + '\n' + self.death, 300000, self.root)
+        self.assertEqual(proof['armed']['intent'], proof['death']['intent'])
+        saved = json.loads((self.root / 'qa-recovery-exposure-check.json').read_text())
+        self.assertEqual(saved['result'], 'QA_LIFECYCLE_VALIDATED')
+        self.assertIs(saved['full_e2e_pass'], False)
+        self.assertFalse((self.root / 'gamedb-oracle.json').exists())
+
+    def test_missing_duplicate_timeout_and_foreign_death_are_rejected(self):
+        cases = {
+            'missing_arm': self.death,
+            'missing_death': self.arm,
+            'duplicate_arm': self.arm + '\n' + self.arm + '\n' + self.death,
+            'timeout_log': self.arm + '\nmain-qa-recovery-exposure=FAIL reason=no-death',
+            'foreign_role': self.arm + '\n' + self.death.replace('role=7', 'role=8'),
+            'changed_map': self.arm + '\n' + self.death.replace('map=35', 'map=6'),
+            'changed_lease': self.arm + '\n' + self.death.replace('lease=epoch1', 'lease=epoch2'),
+            'changed_generation': self.arm + '\n' + self.death.replace('generation=20', 'generation=21'),
+            'changed_intent': self.arm + '\n' + self.death.replace('intent=main-cast-1', 'intent=other'),
+            'at_deadline': self.arm + '\n' + self.death.replace('monotonic_ms=121000', 'monotonic_ms=301000'),
+            'before_arm': self.arm + '\n' + self.death.replace('monotonic_ms=121000', 'monotonic_ms=999'),
+            'alive': self.arm + '\n' + self.death.replace('hp=0', 'hp=1'),
+            'unsupported_death': self.arm + '\n' + self.death.replace('command=166', 'command=45022'),
+            'zero_damage': self.arm.replace('damage=10', 'damage=0') + '\n' + self.death,
+            'lethal_cast': self.arm.replace('target_hp=190', 'target_hp=0') + '\n' + self.death,
+            'wrong_timeout': self.arm.replace('timeout_ms=300000', 'timeout_ms=2000') + '\n' + self.death,
+            'duplicate_key': self.arm + ' actor=88\n' + self.death,
+        }
+        for name, log in cases.items():
+            with self.subTest(name=name), self.assertRaises((RuntimeError, ValueError, KeyError)):
+                harness.check_recovery_exposure(log, 300000, self.root)
+            saved = json.loads((self.root / 'qa-recovery-exposure-check.json').read_text())
+            self.assertEqual(saved['result'], 'FAIL')
+            self.assertIs(saved['full_e2e_pass'], False)
+
+    def test_unconfigured_run_cannot_contain_qa_hold_markers(self):
+        self.assertIsNone(harness.check_recovery_exposure('main-hunt=HIT', None, self.root))
+        with self.assertRaisesRegex(RuntimeError, 'without explicit opt-in'):
+            harness.check_recovery_exposure(self.arm + '\n' + self.death, None, self.root)
 
 
 if __name__ == '__main__':

@@ -276,6 +276,73 @@ def recovery_qa_options(args, oracle):
             'hp_percent': values[0], 'max_revives': values[1], 'sit_timeout_ms': values[2]}
 
 
+def recovery_exposure_qa_options(args, recovery_options):
+    """A separate opt-in client admission hold; never a server death command."""
+    timeout = getattr(args, 'qa_recovery_exposure_ms', None)
+    if timeout is None:
+        return None
+    require(recovery_options is not None,
+            'QA recovery exposure requires the complete fresh recovery QA policy')
+    require(type(timeout) is int and 1000 <= timeout <= 300000,
+            'QA recovery exposure timeout must be 1000..300000 ms')
+    return timeout
+
+
+def prepare_recovery_exposure(directory, timeout, evidence):
+    if timeout is None:
+        return
+    (Path(directory) / 'qa-recovery-exposure.txt').write_text(f'{timeout}\n')
+    (Path(evidence) / 'qa-recovery-exposure.json').write_text(json.dumps({
+        'mode': 'configured-one-use-client-admission-hold', 'timeout_ms': timeout,
+        'arm': 'after confirmed positive nonlethal hunt cast and durable finalization',
+        'release': 'authoritative own death; timeout is a coverage failure',
+        'full_e2e_pass': False}, indent=2) + '\n')
+
+
+def check_recovery_exposure(log, timeout, evidence):
+    """Check the configured QA hold lifecycle, independently of recovery proof."""
+    prefix = 'main-qa-recovery-exposure='
+    lines = [line for line in log.splitlines() if line.startswith(prefix)]
+    if timeout is None:
+        require(not lines, 'unexpected QA recovery exposure without explicit opt-in')
+        return None
+    output = Path(evidence) / 'qa-recovery-exposure-check.json'
+    try:
+        require(len(lines) == 2 and lines[0].startswith(prefix + 'ARMED ') and
+                lines[1].startswith(prefix + 'DEATH '),
+                'QA recovery exposure requires exactly one arm and one own death, without failure')
+        fields = []
+        for line in lines:
+            pairs = [part.split('=', 1) for part in line.split()[1:]]
+            require(all(len(pair) == 2 and pair[0] and pair[1] for pair in pairs),
+                    'malformed QA recovery exposure receipt')
+            values = dict(pairs)
+            require(len(values) == len(pairs), 'duplicate QA recovery exposure receipt field')
+            fields.append(values)
+        armed, death = fields
+        identity = ('task', 'role', 'map', 'lease', 'generation', 'intent')
+        require(all(armed.get(key) and armed.get(key) == death.get(key) for key in identity),
+                'QA recovery exposure identity changed')
+        require(all(int(armed[key]) > 0 for key in ('task', 'role', 'map', 'generation')) and
+                int(armed['actor']) > 0 and int(armed['damage']) > 0 and int(armed['target_hp']) > 0,
+                'QA recovery exposure lacks a positive nonlethal confirmed cast')
+        start, end = int(armed['monotonic_ms']), int(death['monotonic_ms'])
+        deadline = int(armed['deadline_ms'])
+        require(int(armed['timeout_ms']) == timeout and deadline - start == timeout and
+                int(death['deadline_ms']) == deadline and 0 <= start <= end < deadline,
+                'QA recovery exposure death was outside its configured deadline')
+        require(int(death['command']) in (166, 183) and int(death['hp']) == 0,
+                'QA recovery exposure did not observe own death')
+        proof = {'armed': armed, 'death': death, 'scope': 'worker QA admission-hold lifecycle only'}
+    except (RuntimeError, ValueError, TypeError, KeyError) as exc:
+        output.write_text(json.dumps({'result': 'FAIL', 'error': str(exc),
+            'timeout_ms': timeout, 'lines': lines, 'full_e2e_pass': False}, indent=2) + '\n')
+        raise
+    output.write_text(json.dumps({'result': 'QA_LIFECYCLE_VALIDATED',
+        'proof': proof, 'full_e2e_pass': False}, indent=2) + '\n')
+    return proof
+
+
 def check_recovery_receipts(bundle, before, chain, rows, contexts, options, capture, evidence):
     """Keep wire/journal validation separate from the final persisted comparison."""
     try:
@@ -319,6 +386,7 @@ def run(args):
         require(oracle is not None and args.scenario == 'mainline' and args.require_hunt and not args.resume_oracle,
                 '--hunt-food requires fresh mainline --db-oracle --require-hunt')
     recovery_options = recovery_qa_options(args, oracle)
+    recovery_exposure_timeout = recovery_exposure_qa_options(args, recovery_options)
     before=None;resume=None;prefix=[]
     if args.wire_money_audit:
         require(oracle is not None and not args.resume_oracle and not args.server_events,
@@ -360,6 +428,7 @@ def run(args):
     if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix),food_items,recovery_options)
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
+    prepare_recovery_exposure(directory,recovery_exposure_timeout,root)
     food_maps = json.loads((directory/'hunt-food-source.json').read_text())['maps'] if food_items else ()
     if prefix:require(expected[:len(prefix)]==prefix,'resume chain differs from source')
     if args.allocate:
@@ -454,7 +523,7 @@ def run(args):
         deadline=time.monotonic()+args.timeout
         while time.monotonic()<deadline:
             log=(root/'worker.log').read_text(errors='replace')
-            require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','main-recovery=FAIL','b6-party=FAIL','b1-move=FAIL','b1-portal=FAIL')),'worker failed')
+            require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','main-recovery=FAIL','main-qa-recovery-exposure=FAIL','b6-party=FAIL','b1-move=FAIL','b1-portal=FAIL')),'worker failed')
             if log.count(terminal)>=len(accounts):break
             time.sleep(.25)
         else: raise RuntimeError('gameplay proof timeout')
@@ -465,6 +534,7 @@ def run(args):
             require(prior_rows.issubset(set(rows)),'prior intent receipts changed')
             receipts=[(r[0],r[2],r[3],r[4]) for r in rows if (r[0],r[1]) not in prior_intents]
         check_recovery_opt_in(rows,recovery_contexts,recovery_options)
+        check_recovery_exposure(log,recovery_exposure_timeout,root)
         if food_items or food_contexts:
             (root/'food-intents.json').write_text(json.dumps({'intents': food_contexts,
                 'rows': [r for r in rows if r[2] == FOOD_OPERATION]}, indent=2)+'\n')
@@ -572,6 +642,12 @@ def run(args):
                 except subprocess.TimeoutExpired: os.killpg(p.pid,signal.SIGKILL); p.wait(timeout=3)
                 except ProcessLookupError: pass
             log.close()
+        if recovery_exposure_timeout is not None and not (root/'qa-recovery-exposure-check.json').exists():
+            exposure_lines = [line for line in (root/'worker.log').read_text(errors='replace').splitlines()
+                              if line.startswith('main-qa-recovery-exposure=')] if (root/'worker.log').exists() else []
+            (root/'qa-recovery-exposure-check.json').write_text(json.dumps({
+                'result': 'DIAGNOSTIC_ONLY', 'timeout_ms': recovery_exposure_timeout,
+                'lines': exposure_lines, 'full_e2e_pass': False}, indent=2) + '\n')
         if food_items and db.is_file() and not (root/'food-intents.json').exists():
             try:
                 with sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True) as sql:
@@ -622,6 +698,8 @@ if __name__=='__main__':
     p.add_argument('--recovery-max-revives',type=int,default=None,help='explicit bounded ordinary town revival count')
     p.add_argument('--recovery-sit-timeout-ms',type=int,default=None,help='explicit bounded sitting recovery timeout')
     p.add_argument('--recovery-server-source',type=Path,default=None,help='exact reviewed GameServer source; QA only, never sent to worker')
+    p.add_argument('--qa-recovery-exposure-ms',type=int,default=None,
+                   help='explicit one-use online QA admission hold after a confirmed nonlethal hit; requires fresh recovery QA, bounded own-death wait1000..300000ms')
     p.add_argument('--mainline-maps',type=lambda x:tuple(map(int,x.split(','))),default=(6,),help='explicit bounded verified maps for this QA case; runtime chooses gates from config')
     p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
     p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')
