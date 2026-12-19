@@ -292,8 +292,8 @@ public:
         observed_.bind(w,id);attributes_.bind();hunt_cooldown_.reset();hunt_target_.reset();food_planner_.reset();
     }
     void observe(int cmd,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& w,
-                 const contracts::SessionIdentity& id,std::uint64_t now){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
-        recovery_.observe(cmd,ev,w,id,now);
+                 const contracts::SessionIdentity& id,std::uint64_t now,std::span<const std::uint8_t> payload={}){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
+        recovery_.observe(cmd,ev,w,id,now,payload);
         if(pending_&&contracts::same_authority(pending_->request.session,id)){
             if(pending_->kind==Kind::portal&&pending_->gate&&ev.map_reply){
                 const auto& gate=pending_->gate->gate;const auto& role=w.character.role;

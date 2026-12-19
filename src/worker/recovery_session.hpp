@@ -112,8 +112,8 @@ public:
         return complete(view,observed,catalog,finish);
     }
     void observe(int command,const ktmcore::session::WorldEvent& event,const ktmcore::session::World& world,
-                 const contracts::SessionIdentity& authority,std::uint64_t now){
-        if(!failed_&&pending_)std::visit([&](auto& action){action.observe(command,event,world,authority,now);},*pending_);
+                 const contracts::SessionIdentity& authority,std::uint64_t now,std::span<const std::uint8_t> payload={}){
+        if(!failed_&&pending_)std::visit([&](auto& action){action.observe(command,event,world,authority,now,payload);},*pending_);
     }
     void interrupted(const QaFinishIntent& finish){
         if(pending_)fail("connection lost with pending recovery",finish);
@@ -136,6 +136,18 @@ public:
                 else proof=action.confirmed(view);
             },*pending_);
             if(!invalid.empty()){fail(invalid,finish);return {true,false};}
+            if(auto* revive=std::get_if<Revive>(&*pending_)){
+                auto packet=revive->take_forced_map_request(view,budget,schema,now);
+                if(revive->ambiguous()){fail(revive->reason(),finish);return {true,false};}
+                if(packet){
+                    // This is a single server-requested follow-up to the
+                    // already durable revival, consumed before queueing.
+                    if(!send||!send(packet->command,packet->body))fail("revival map reply send failed",finish);
+                    else std::cout<<"main-recovery-map=QUEUED role="<<view.session.role_id
+                                  <<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
+                    return {true,false};
+                }
+            }
             if(proof){const bool revive=std::holds_alternative<Revive>(*pending_);return {true,complete(view,observed,catalog,finish)&&revive};}
             return {true,false};
         }

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -58,6 +59,8 @@ class TownRevive {
     recovery_detail::Snapshot before_,after_;
     recovery_detail::Guard guard_;
     bool revived_=false,transferred_=false,entered_=false;
+    std::optional<ktmcore::serialization::Object> forced_fields_;
+    bool forced_request_taken_=false;
     std::int64_t revived_hp_=0;
 public:
     contracts::ProtocolRequest request;
@@ -68,7 +71,13 @@ public:
     // Call only after durable admission succeeds, immediately before the one send.
     bool admit(const contracts::CoreStateView&,const contracts::WorkerBudget&,std::uint64_t now);
     void observe(int command,const ktmcore::session::WorldEvent&,const ktmcore::session::World&,
-                 const contracts::SessionIdentity&,std::uint64_t now);
+                 const contracts::SessionIdentity&,std::uint64_t now,
+                 std::span<const std::uint8_t> payload={});
+    // One response to the original admitted revival's exact own S162 only.
+    // Consumes before returning: the host sends once or marks the intent interrupted.
+    std::optional<ktmcore::serialization::Frame> take_forced_map_request(
+        const contracts::CoreStateView&,const contracts::WorkerBudget&,
+        const ktmcore::serialization::Schema&,std::uint64_t now);
     std::optional<int> region_entry()const;
     // Existing host hook: actual106/124 + own45019 has restored same-generation freshness.
     bool region_entered(const contracts::CoreStateView&);
@@ -92,7 +101,8 @@ public:
                 ktmcore::serialization::Frame);
     bool admit(const contracts::CoreStateView&,const contracts::WorkerBudget&,std::uint64_t now);
     void observe(int command,const ktmcore::session::WorldEvent&,const ktmcore::session::World&,
-                 const contracts::SessionIdentity&,std::uint64_t now);
+                 const contracts::SessionIdentity&,std::uint64_t now,
+                 std::span<const std::uint8_t> payload={});
     bool confirmed(const contracts::CoreStateView&);
     bool ambiguous()const{return guard_.invalid;}
     const std::string& reason()const{return guard_.reason;}
@@ -222,7 +232,8 @@ inline bool TownRevive::admit(const contracts::CoreStateView& view,const contrac
     return guard_.admit(request,view,budget,now);
 }
 inline void TownRevive::observe(int command,const ktmcore::session::WorldEvent& event,const ktmcore::session::World& world,
-                                const contracts::SessionIdentity& authority,std::uint64_t now){
+                                const contracts::SessionIdentity& authority,std::uint64_t now,
+                                std::span<const std::uint8_t> payload){
     if(!guard_.accepts(request,authority,now))return;
     if(command==119&&event.scene.revived&&event.scene.revived->id==request.session.role_id){
         const auto& revival=*event.scene.revived;auto own=recovery_detail::snapshot(world);
@@ -231,20 +242,74 @@ inline void TownRevive::observe(int command,const ktmcore::session::WorldEvent& 
            own->x!=rule.x||own->y!=rule.y){guard_.fail("conflicting own revival receipt");return;}
         revived_=true;revived_hp_=own->hp;after_=*own;
     }
+    if(command==162){
+        if(payload.empty()||payload.size()>128){
+            if(event.forced)guard_.fail("revival forced-map notice lacks exact source payload");
+            return;
+        }
+        const std::string text(payload.begin(),payload.end());
+        // Reuse the core parser for own six-field identity and source flags.
+        // A fresh validator does not change the live World transition state.
+        ktmcore::session::Conversion validator;
+        const auto destination=validator.target(text,request.session.role_id,true);
+        if(!destination){
+            if(event.forced||text.starts_with(std::to_string(request.session.role_id)+":"))
+                guard_.fail("malformed own revival forced-map notice");
+            return;
+        }
+        auto own=recovery_detail::snapshot(world);
+        if(!revived_||forced_fields_||forced_request_taken_||rule.from_map==rule.to_map||!own||
+           own->role!=request.session.role_id||own->map!=rule.from_map||own->x!=rule.x||own->y!=rule.y||
+           own->hp<=0||own->level!=before_.level||!world.transition.waiting()||!event.forced){
+            guard_.fail("unexpected or duplicate own revival forced-map notice");return;}
+        const auto expected=std::to_string(request.session.role_id)+":"+std::to_string(rule.to_map)+":"+
+            std::to_string(rule.x)+":"+std::to_string(rule.y)+":"+std::to_string(own->direction)+":0";
+        if(text!=expected||destination->restore||destination->map!=rule.to_map||destination->x!=rule.x||destination->y!=rule.y){
+            guard_.fail("revival forced-map notice differs from reviewed destination");return;}
+        // Use the request generated by ktmcore, never construct an arbitrary negative gate.
+        constexpr int tags[]={1,2,3,4,5,8};
+        const std::int64_t values[]={request.session.role_id,-1,rule.to_map,rule.x,rule.y,0};
+        if(event.forced->size()!=std::size(tags)){guard_.fail("unexpected core forced-map request shape");return;}
+        for(unsigned i=0;i<std::size(tags);++i){
+            bool found=false;
+            for(const auto& [tag,value]:*event.forced)if(tag==tags[i]){
+                const auto* number=std::get_if<std::int64_t>(&value.data);
+                if(found||!number||*number!=values[i]){guard_.fail("conflicting core forced-map request");return;}
+                found=true;
+            }
+            if(!found){guard_.fail("incomplete core forced-map request");return;}
+        }
+        forced_fields_=*event.forced;
+    }
     if(command==123&&event.map_reply){
         const auto& reply=*event.map_reply;
         if(reply.malformed||reply.error||reply.rejection){guard_.fail("revival map transfer rejected or malformed");return;}
         if(reply.transfer){
             auto own=recovery_detail::snapshot(world);
-            if(!revived_||transferred_||rule.from_map==rule.to_map||!own||own->role!=request.session.role_id||
+            if(!revived_||!forced_fields_||!forced_request_taken_||transferred_||rule.from_map==rule.to_map||!own||own->role!=request.session.role_id||
                own->map!=rule.to_map||own->x!=rule.x||own->y!=rule.y||own->hp<=0||own->level!=before_.level){
                 guard_.fail("conflicting revival map transfer");return;}
             transferred_=true;after_=*own;
         }
     }
 }
+inline std::optional<ktmcore::serialization::Frame> TownRevive::take_forced_map_request(
+    const contracts::CoreStateView& view,const contracts::WorkerBudget& budget,
+    const ktmcore::serialization::Schema& schema,std::uint64_t now){
+    if(!forced_fields_||forced_request_taken_||guard_.invalid||guard_.complete)return {};
+    if(!guard_.accepts(request,view.session,now)||!budget.can_dispatch(view)||!recovery_detail::current(guard_,request,view))return {};
+    auto own=recovery_detail::snapshot(*view.server_state);
+    if(!own||!revived_||own->map!=rule.from_map||own->x!=rule.x||own->y!=rule.y||own->hp<=0||
+       own->level!=before_.level||!view.server_state->transition.waiting()){
+        guard_.fail("revival forced-map state changed before response");return {};}
+    auto body=ktmcore::serialization::encode_message(schema,"scmap_change",*forced_fields_);
+    if(!body){guard_.fail("missing core forced-map response schema");return {};}
+    forced_request_taken_=true;
+    return ktmcore::serialization::Frame{123,std::move(*body)};
+}
 inline std::optional<int> TownRevive::region_entry()const {
-    if(!guard_.admitted||guard_.invalid||guard_.complete||!revived_||!transferred_||entered_||rule.from_map==rule.to_map)return {};
+    if(!guard_.admitted||guard_.invalid||guard_.complete||!revived_||!forced_fields_||!forced_request_taken_||
+       !transferred_||entered_||rule.from_map==rule.to_map)return {};
     return int(rule.to_map);
 }
 inline bool TownRevive::region_entered(const contracts::CoreStateView& view){
@@ -256,7 +321,7 @@ inline bool TownRevive::region_entered(const contracts::CoreStateView& view){
 }
 inline bool TownRevive::confirmed(const contracts::CoreStateView& view){
     if(!guard_.admitted||guard_.invalid||!revived_||!recovery_detail::current(guard_,request,view)||
-       (rule.from_map!=rule.to_map&&(!transferred_||!entered_)))return false;
+       (rule.from_map!=rule.to_map&&(!forced_fields_||!forced_request_taken_||!transferred_||!entered_)))return false;
     auto own=recovery_detail::snapshot(*view.server_state);
     if(!own||own->map!=rule.to_map||own->x!=rule.x||own->y!=rule.y||own->hp<=0||own->level!=before_.level)return false;
     after_=*own;guard_.complete=true;return true;
@@ -270,7 +335,8 @@ inline std::string TownRevive::before_fields()const {
 inline std::string TownRevive::receipt_fields()const {
     if(!guard_.complete)return {};
     return ";"+before_fields()+";hp-revived="+std::to_string(revived_hp_)+";hp-after="+std::to_string(after_.hp)+
-        ";max-hp-after="+std::to_string(after_.max_hp)+";own-revive=1;map-transfer="+std::to_string(transferred_)+
+        ";max-hp-after="+std::to_string(after_.max_hp)+";own-revive=1;forced-notice="+std::to_string(forced_fields_.has_value())+
+        ";forced-request="+std::to_string(forced_request_taken_)+";map-transfer="+std::to_string(transferred_)+
         ";region-entered="+std::to_string(entered_)+recovery_detail::authority_fields(request.session);
 }
 
@@ -285,7 +351,8 @@ inline bool SitRecovery::admit(const contracts::CoreStateView& view,const contra
     return guard_.admit(request,view,budget,now);
 }
 inline void SitRecovery::observe(int command,const ktmcore::session::WorldEvent& event,const ktmcore::session::World& world,
-                                 const contracts::SessionIdentity& authority,std::uint64_t now){
+                                 const contracts::SessionIdentity& authority,std::uint64_t now,
+                                 std::span<const std::uint8_t>){
     if(!guard_.accepts(request,authority,now))return;
     auto own=recovery_detail::snapshot(world);
     if(!own||!recovery_detail::same_position(before_,*own)||own->hp<=0){guard_.fail("sitting role, map, position or life changed");return;}

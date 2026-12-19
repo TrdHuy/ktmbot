@@ -221,7 +221,7 @@ class AsyncBot {
                         const contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
                         main_quest_.bind(receiver_->world,identity,*cfg_.main_quest);
                         projection_->set_observer([this,identity](const auto& frame,const auto& event,std::uint64_t now){
-                            main_quest_.observe(frame.command,event,receiver_->world,identity,now);
+                            main_quest_.observe(frame.command,event,receiver_->world,identity,now,frame.body);
                         });
                     }else if(cfg_.party){
                         party_.bind(*cfg_.party);

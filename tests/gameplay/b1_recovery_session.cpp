@@ -69,13 +69,27 @@ struct Driver {
     void observe(int command,const char* layout,s::Object fields,std::uint64_t now){
         auto body=s::encode_message(*schema,layout,fields);check(bool(body),"source-shaped server packet encodes");
         auto event=receiver.world.receive({command,*body},*schema,true);
-        quest.observe(command,event,receiver.world,id,now);
+        quest.observe(command,event,receiver.world,id,now,*body);
     }
     void revival(std::uint64_t now=110){
         observe(119,"monster_realive_data",{{1,{I(17)}},{2,{I(100)}},{3,{I(100)}},{4,{I(2)}},{5,{I(1)}},{6,{I(20)}},{7,{I(20)}},{8,{I(20)}}},now);
     }
-    void transfer(std::uint64_t now=120){
+    void notice(std::uint64_t now=115,std::string text="17:6:100:100:2:0",bool raw=true){
+        const s::Bytes body{text.begin(),text.end()};
+        auto event=receiver.world.receive({162,body},*schema,true);
+        quest.observe(162,event,receiver.world,id,now,raw?std::span<const std::uint8_t>{body}:std::span<const std::uint8_t>{});
+    }
+    void map_reply(std::uint64_t now=120){
         observe(123,"scmap_change",{{1,{I(17)}},{3,{I(6)}},{4,{I(100)}},{5,{I(100)}},{6,{I(2)}},{7,{I(-1)}}},now);
+    }
+    void transfer(std::uint64_t now=120){
+        const auto size=packets.size(),intent_count=requests.size();
+        notice(now-5);tick(now-4);
+        check(packets.size()==size+1&&packets.back().command==123&&requests.size()==intent_count,
+              "source forced-map request is a single follow-up inside the original revival intent");
+        auto row=s::decode_message(*schema,"scmap_change",packets.back().body);
+        check(row&&ktmcore::state::Entity(*row).number(2)==-1,"forced response uses core gate-minus-one packet");
+        map_reply(now);
     }
     void posture(std::uint64_t now=150){
         observe(50007,"g2_c_sprite_change_action",{{1,{I(17)}},{2,{I(2)}},{3,{I(100)}},{4,{I(100)}},{5,{I(8)}}},now);
@@ -96,18 +110,18 @@ static void complete_cycle(){
     d.revival();d.tick(111);check(d.receipts.empty()&&!d.quest.region_entry(),"own119 alone insufficient cross-map");
     d.transfer();check(d.quest.region_entry()&&d.quest.region_entry()->second==6,"123 delegates destination handshake");
     check(d.enter()&&d.receipts.size()==1&&!d.quest.failed(),"host authoritative entry completes revival");
-    check(d.receipts[0].find("own-revive=1;map-transfer=1;region-entered=1")!=std::string::npos,"journal carries typed revival chain");
+    check(d.receipts[0].find("own-revive=1;forced-notice=1;forced-request=1;map-transfer=1;region-entered=1")!=std::string::npos,"journal carries complete source-shaped revival chain");
     check(d.before[0].find("quest-state-sha=")!=std::string::npos&&d.receipts[0].find("bag-sha=")!=std::string::npos,"journal preserves state context digests");
     ++d.id.connection_generation;d.bind(6,20);d.tick(140);
-    check(d.packets.size()==2&&d.packets.back().command==50008,"fresh town role sits before returning to hunt");
+    check(d.packets.size()==3&&d.packets.back().command==50008,"fresh town role sits before returning to hunt");
     auto sit=s::decode_message(*d.schema,"c2_g_sprite_change_action",d.packets.back().body);
     check(sit&&ktmcore::state::Entity(*sit).number(4)==8,"normal sitting action8");
     d.posture();d.health(100,155,18);d.tick(156);
     check(d.receipts.size()==1,"foreign health cannot prove own recovery");
-    d.health(60,160);d.tick(161);check(d.receipts.size()==1&&d.packets.size()==2,"below target stays seated with no repeated request");
+    d.health(60,160);d.tick(161);check(d.receipts.size()==1&&d.packets.size()==3,"below target stays seated with no repeated request");
     d.health(100,180);d.tick(181);
     check(d.receipts.size()==2&&!d.quest.failed(),"posture and own authoritative target HP confirm sitting");
-    d.tick(200);check(d.packets.size()==3&&d.packets.back().command==123,"resume ordinary reviewed gate route after confirmed rest");
+    d.tick(200);check(d.packets.size()==4&&d.packets.back().command==123,"resume ordinary reviewed gate route after confirmed rest");
 }
 
 static void lifecycle_failures(){
@@ -138,7 +152,7 @@ static void lifecycle_failures(){
     check(missing.quest.failed()&&missing.receipts.empty()&&missing.packets.size()==1,"posture plus elapsed time is not HP proof");
     Driver one;one.cfg.recovery_policy->max_revives=1;one.tick(100);one.revival();one.transfer();check(one.enter(),"first revival within budget");
     ++one.id.connection_generation;one.bind(35,0,150);one.tick(200);
-    check(one.packets.size()==1,"configured revival budget persists across fresh binds");
+    check(one.packets.size()==2,"configured revival budget persists across fresh binds");
     Driver same;same.bind(6,0);same.tick(100);same.revival();
     check(same.tick(111)&&same.receipts.size()==1&&!same.quest.region_entry(),"same-map119 proves revival then requests fresh role without fake portal");
     Driver pending;pending.bind(35,100);pending.receiver.world.population.monsters[901]=std::make_shared<ktmcore::state::Entity>(s::Object{
@@ -148,6 +162,32 @@ static void lifecycle_failures(){
     check(pending.quest.failed()&&pending.indeterminate==1&&pending.packets.size()==1,"death cannot discard unresolved cast to start revival");
 }
 
-int main(){try{complete_cycle();lifecycle_failures();
+static void forced_map_failures(){
+    Driver missing;missing.tick(100);missing.revival();missing.map_reply();missing.tick(121);
+    check(missing.quest.failed()&&missing.indeterminate==1&&missing.packets.size()==1,
+          "S123 cannot skip server162 and its one outgoing123 response");
+    Driver once;once.tick(100);once.revival();once.notice();once.tick(116);once.tick(117);
+    check(once.packets.size()==2&&once.requests.size()==1&&!once.quest.failed(),"repeated host ticks never repeat forced-map reply or journal admission");
+    once.notice(118);once.tick(119);
+    check(once.quest.failed()&&once.indeterminate==1&&once.packets.size()==2,"duplicate forced notice cannot replay transition");
+    Driver send;send.tick(100);send.revival();send.notice();send.send_ok=false;send.tick(116);send.tick(117);
+    check(send.quest.failed()&&send.indeterminate==1&&send.packets.size()==2,"ambiguous follow-up send remains one indeterminate intent");
+    Driver stale;stale.tick(100);stale.revival();stale.notice();++stale.id.connection_generation;stale.bind(6,20);stale.tick(116);
+    check(stale.quest.failed()&&stale.indeterminate==1&&stale.packets.size()==1,"notice cannot be consumed after generation changes");
+    Driver late;late.tick(100);late.revival();late.notice();late.observed_at=115;late.tick(3100);
+    check(late.quest.failed()&&late.indeterminate==1&&late.packets.size()==1,"actual late host clock blocks unsent forced response");
+    Driver raw;raw.tick(100);raw.revival();raw.notice(115,"17:6:100:100:2:0",false);raw.tick(116);
+    check(raw.quest.failed()&&raw.packets.size()==1,"typed event without original source notice cannot authorize reply");
+    for(const char* notice:{"17:6:101:100:2:0","17:6:100:100:2:1"}){
+        Driver bad;bad.tick(100);bad.revival();bad.notice(115,notice);bad.tick(116);
+        check(bad.quest.failed()&&bad.packets.size()==1,"wrong destination or restore flag cannot trigger forced response");
+    }
+    Driver early;early.tick(100);early.notice();early.tick(116);
+    check(early.quest.failed()&&early.packets.size()==1,"forced notice requires original own revival first");
+    Driver disabled(false);disabled.notice();disabled.tick(100);
+    check(disabled.packets.empty(),"unadmitted server notice never grants generic forced-map authority");
+}
+
+int main(){try{complete_cycle();lifecycle_failures();forced_map_failures();
     std::cout<<"b1-recovery-session=PASS checks="<<checks<<" (synthetic MainQuest/core integration)\n";return 0;
 }catch(const std::exception& e){std::cerr<<"b1-recovery-session=FAIL "<<e.what()<<'\n';return 1;}}
