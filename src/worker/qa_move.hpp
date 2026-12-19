@@ -40,8 +40,8 @@ struct QaMove {
         if(!result->grid->walkable(result->target))throw std::invalid_argument("QA target is blocked");
         if(std::filesystem::exists(dir/"quest.txt")){
             std::ifstream in(dir/"quest.txt");QaQuestConfig q;
-            if(!(in>>q.task>>q.npc>>q.experience>>q.click_gap>>q.deadline>>q.task_sha)||
-               (in>>extra)||q.task<=0||q.npc<=0||q.experience<=0||q.click_gap<500||q.click_gap>10000||
+            if(!(in>>q.task>>q.npc>>q.experience>>q.next_task>>q.click_gap>>q.deadline>>q.task_sha)||
+               (in>>extra)||q.task<=0||q.npc<=0||q.experience<=0||q.next_task<=0||q.next_task==q.task||q.click_gap<500||q.click_gap>10000||
                q.deadline<1000||q.deadline>60000||q.task_sha.size()!=64||
                q.task_sha.find_first_not_of("0123456789abcdef")!=std::string::npos)
                 throw std::invalid_argument("invalid QA quest data");

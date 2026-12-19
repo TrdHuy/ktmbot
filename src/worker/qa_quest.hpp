@@ -12,7 +12,7 @@ namespace ktmbot::worker {
 // Explicit QA-only proof of the ordinary starter talk-quest flow. It is not
 // the autonomous goal engine and must not advertise B2 as supported.
 struct QaQuestConfig {
-    int task=0,npc=0;
+    int task=0,npc=0,next_task=0;
     std::int64_t experience=0;
     std::uint64_t click_gap=0,deadline=0;
     std::string task_sha;
@@ -26,7 +26,8 @@ class QaQuest {
     std::optional<contracts::ProtocolRequest> pending_;
     std::uint64_t generation_=0,sent_serial_=0,next_=0;
     std::int64_t before_level_=0,before_xp_=0,after_level_=0,after_xp_=0,actor_=0,base_gain_=0;
-    bool started_=false;
+    bool started_=false,next_round_=false;
+    int task_id(const QaQuestConfig& cfg)const{return next_round_?cfg.next_task:cfg.task;}
     static std::string label(Stage s){
         switch(s){case Stage::open:return "open";case Stage::offer:return "offer";case Stage::accept:return "accept";
         case Stage::talk:return "talk";case Stage::turnin:return "turnin";case Stage::complete:return "complete";
@@ -35,8 +36,8 @@ class QaQuest {
     bool menu_is(const QaQuestConfig& cfg,const std::string& param,bool absent=false)const{
         const auto& menu=observed_.menu();
         if(!menu||menu->dialog.actor_id!=actor_||menu->dialog.template_id!=cfg.npc||
-           !menu->dialog.choices.contains(cfg.task)||menu->dialog.select_reward)return false;
-        const auto it=menu->params.find(cfg.task);
+           !menu->dialog.choices.contains(task_id(cfg))||menu->dialog.select_reward)return false;
+        const auto it=menu->params.find(task_id(cfg));
         return absent?it==menu->params.end():it!=menu->params.end()&&it->second==param;
     }
     void fail(const std::string& why){stage_=Stage::failed;std::cout<<"b2-quest=FAIL reason="<<why<<"\n"<<std::flush;}
@@ -69,25 +70,46 @@ public:
             if(view.session.connection_generation<=generation_)return false;
             if(!observed_.completed(cfg.task)||observed_.active(cfg.task)||
                role.number(5)!=after_level_||role.number(9)!=after_xp_){fail("persisted role quest/XP postcondition mismatch");return false;}
+            if(!next_round_){
+                std::cout<<"b2-starter-reload=PASS task="<<cfg.task<<" role="<<view.session.role_id
+                         <<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
+                // The ordinary server automatically grants the initial task at
+                // first login. Verify a separate client-driven acceptance of its
+                // source-config successor, which has the same quest giver.
+                next_round_=true;stage_=Stage::open;started_=false;actor_=0;next_=now+cfg.click_gap;
+                return false;
+            }
+            const auto* successor=observed_.active(cfg.next_task);
+            if(!successor||successor->db_id<=0||observed_.completed(cfg.next_task)){fail("successor acceptance not persisted");return false;}
             stage_=Stage::passed;
             std::cout<<"b2-quest=PASS task="<<cfg.task<<" role="<<view.session.role_id<<" before_level="<<before_level_
                      <<" before_exp="<<before_xp_<<" after_level="<<after_level_<<" after_exp="<<after_xp_
                      <<" reward_exp="<<cfg.experience<<" generation="<<view.session.connection_generation
-                     <<" evidence=live-task-and-role-reload task_sha="<<cfg.task_sha<<"\n"<<std::flush;
+                     <<" evidence=live-task-and-role-reload task_sha="<<cfg.task_sha
+                     <<" next_task="<<cfg.next_task<<" next_db="<<successor->db_id<<"\n"<<std::flush;
             return false;
         }
         if(!started_){
-            if(observed_.completed(cfg.task)||observed_.active(cfg.task)||role.number(5)!=1){fail("starter task must begin from real fresh role");return false;}
+            if(!next_round_&&(observed_.completed(cfg.task)||role.number(5)!=1)){fail("starter task must begin from real fresh role");return false;}
+            if(next_round_&&(!observed_.completed(cfg.task)||observed_.active(cfg.next_task)||observed_.completed(cfg.next_task))){fail("successor must be unaccepted after starter reload");return false;}
             for(const auto& [id,npc]:world.population.residents)
                 if(npc&&npc->number(2)==cfg.npc&&std::hypot(double(npc->number(5)-role.number(13)),double(npc->number(6)-role.number(14)))<=100){actor_=id;break;}
             if(!actor_)return false; // harness owns bounded timeout if NPC never becomes visible
             started_=true;generation_=view.session.connection_generation;
-            before_level_=role.number(5);before_xp_=role.number(9);
+            if(!next_round_){
+                before_level_=role.number(5);before_xp_=role.number(9);
+                if(const auto* task=observed_.active(cfg.task)){
+                    if(task->db_id<=0||task->progress!=0){fail("unexpected starter grant progress");return false;}
+                    stage_=Stage::talk;
+                    std::cout<<"b2-starter-grant=SERVER task="<<cfg.task<<" db="<<task->db_id
+                             <<" progress="<<task->progress<<" source=initial-role-snapshot\n"<<std::flush;
+                }else std::cout<<"b2-starter-grant=MANUAL task="<<cfg.task<<"\n"<<std::flush;
+            }
         }
         if(view.session.connection_generation!=generation_){fail("generation changed before proof");return false;}
         if(pending_){
             bool proof=false;std::string receipt;
-            const auto* task=observed_.active(cfg.task);
+            const auto* task=observed_.active(task_id(cfg));
             const bool new_menu=observed_.menu()&&observed_.menu()->serial>sent_serial_;
             switch(stage_){
             case Stage::open:proof=new_menu&&menu_is(cfg,"ACCPECT|STEP1");receipt="observed quest offer";break;
@@ -101,9 +123,10 @@ public:
             }
             if(proof){
                 if(!finish({*pending_,contracts::RequestPhase::confirmed,true,true},view.session,receipt)){fail("journal resolution rejected");return false;}
-                std::cout<<"b2-step=CONFIRMED task="<<cfg.task<<" stage="<<label(stage_)<<" evidence="<<receipt<<"\n"<<std::flush;
+                std::cout<<"b2-step=CONFIRMED task="<<task_id(cfg)<<" stage="<<label(stage_)<<" evidence="<<receipt<<"\n"<<std::flush;
                 pending_.reset();
                 if(stage_==Stage::complete){after_level_=role.number(5);after_xp_=role.number(9);stage_=Stage::reload;return true;}
+                if(next_round_&&stage_==Stage::accept){stage_=Stage::reload;return true;}
                 stage_=static_cast<Stage>(int(stage_)+1);next_=now+cfg.click_gap;
             }else if(now>=pending_->deadline_monotonic_ms){
                 (void)finish({*pending_,contracts::RequestPhase::indeterminate,false,false},view.session,"postcondition timeout; no replay");
@@ -120,20 +143,20 @@ public:
         if(!talk){
             const auto& menu=observed_.menu();
             if(!menu){fail("server menu missing");return false;}
-            const auto choice=gameplay::npc::select(menu->dialog,view.session,cfg.npc,actor_,cfg.task);
+            const auto choice=gameplay::npc::select(menu->dialog,view.session,cfg.npc,actor_,task_id(cfg));
             if(choice.kind!=gameplay::npc::Selection::Kind::choice){fail("selection not offered");return false;}
             packet=world.dialog_reply(schema,{menu->dialog.conversation_id,actor_,{}},choice.option,-1);
             if(!packet){fail("core refused dialog reply");return false;}
         }
-        contracts::ProtocolRequest request{view.session,"qa.quest."+label(stage_),"qa-q-"+label(stage_),now+cfg.deadline,true};
-        if(!start(request,"task="+std::to_string(cfg.task)+";actor="+std::to_string(actor_)+";stage="+label(stage_)+";exp="+std::to_string(role.number(9)))){fail("journal admission rejected");return false;}
+        contracts::ProtocolRequest request{view.session,"qa.quest."+label(stage_),"qa-q-"+std::to_string(task_id(cfg))+"-"+label(stage_),now+cfg.deadline,true};
+        if(!start(request,"task="+std::to_string(task_id(cfg))+";actor="+std::to_string(actor_)+";stage="+label(stage_)+";exp="+std::to_string(role.number(9)))){fail("journal admission rejected");return false;}
         pending_=request;sent_serial_=observed_.serial();
         if(stage_==Stage::complete)base_gain_=observed_.gained();
         bool ok=false;
         if(talk)ok=ktmcore::session::perform(receiver,schema,{ktmcore::session::PlayAction::Kind::talk,actor_},send)==ktmcore::session::ActionResult::sent;
         else ok=send(packet->command,packet->body);
         if(!ok){(void)finish({request,contracts::RequestPhase::indeterminate,false,false},view.session,"send failed; no replay");fail("send failed");return false;}
-        std::cout<<"b2-step=QUEUED task="<<cfg.task<<" stage="<<label(stage_)<<" actor="<<actor_<<"\n"<<std::flush;
+        std::cout<<"b2-step=QUEUED task="<<task_id(cfg)<<" stage="<<label(stage_)<<" actor="<<actor_<<"\n"<<std::flush;
         return false;
     }
 };
