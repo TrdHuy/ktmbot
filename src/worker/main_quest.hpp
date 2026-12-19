@@ -7,6 +7,8 @@
 #include "../gameplay/combat/quest_hunt.hpp"
 #include "qa_quest.hpp" // shared journal callback types; no QA quest logic is invoked
 #include "attribute_session.hpp"
+#include "recovery_session.hpp"
+#include "../protocol/wire_helpers.hpp"
 #include <openssl/sha.h>
 #include <filesystem>
 #include <fstream>
@@ -38,6 +40,7 @@ struct QuestResources {
     unsigned max_completed=0;
     std::optional<AttributePolicy> attribute_policy;
     std::optional<ec::FoodPolicy> food_policy;
+    std::optional<gm::RecoveryPolicy> recovery_policy;
     unsigned npc_probes=0;float npc_probe_radius=0;
     unsigned hunt_reject_limit=0; // explicit policy; absent => fail closed
     std::uint64_t decision_ms=0,move_wait_ms=0,reply_ms=0;
@@ -156,6 +159,19 @@ struct QuestResources {
             r->food_policy=ec::FoodPolicy::parse(data);
             if(!r->food_policy)throw std::runtime_error("invalid reviewed food item/buff/map policy");
         }
+        if(std::filesystem::exists(dir/"hunt-recovery.txt")){
+            const auto data=read(dir/"hunt-recovery.txt",1024*1024);
+            std::ifstream hash_file(dir/"hunt-recovery.sha256");std::string digest;
+            if(!(hash_file>>digest)||(hash_file>>extra)||hash(data)!=digest)throw std::runtime_error("recovery policy SHA mismatch");
+            r->recovery_policy=gm::RecoveryPolicy::parse(data);
+            if(!r->recovery_policy)throw std::runtime_error("invalid reviewed ordinary recovery policy");
+            for(const auto& [from,rule]:r->recovery_policy->towns)
+                if(!r->grids.contains(int(from))||!r->grids.contains(int(rule.to_map))||
+                   !r->grids.at(int(rule.to_map))->walkable({float(rule.x),float(rule.y)}))
+                    throw std::runtime_error("recovery destination lacks reviewed collision metadata");
+            for(const auto& [map,rule]:r->recovery_policy->sits)
+                if(!r->grids.contains(int(map)))throw std::runtime_error("sitting map lacks reviewed collision metadata");
+        }
         if(std::filesystem::exists(dir/"attribute-policy.txt"))r->attribute_policy=AttributePolicy::load(dir/"attribute-policy.txt");
         return r;
     }
@@ -214,6 +230,8 @@ class MainQuest {
     unsigned hunt_attempts_=0,hunt_rejections_=0;
     int hunt_task_=0;
     AttributeSession attributes_;
+    RecoverySession recovery_;
+    const mq::Catalog* recovery_catalog_=nullptr; // immutable resources owned by AsyncBot configuration
     std::optional<Pending> pending_;
     std::optional<std::tuple<int,int,std::uint64_t>> verified_shop_;
     std::uint64_t next_=0,sequence_=0;
@@ -246,16 +264,19 @@ class MainQuest {
                       pending_->request.session,reason,false);
     }
 public:
-    bool failed()const{return failed_;}
+    bool failed()const{return failed_||recovery_.failed();}
     bool done()const{return done_;}
-    bool scene_pulse_allowed()const{return !pending_||(pending_->kind!=Kind::move&&pending_->kind!=Kind::portal);}
+    bool scene_pulse_allowed()const{return !recovery_.active()&&(!pending_||(pending_->kind!=Kind::move&&pending_->kind!=Kind::portal));}
     // AsyncBot owns the socket handshake; the capability owns its durable intent.
     std::optional<std::pair<contracts::SessionIdentity,int>> region_entry()const{
-        if(failed_||!pending_||pending_->kind!=Kind::portal||!pending_->gate||pending_->reloading||
+        if(failed())return {};
+        if(auto recovery=recovery_.region_entry())return recovery;
+        if(!pending_||pending_->kind!=Kind::portal||!pending_->gate||pending_->reloading||
            pending_->portal_invalid||!pending_->portal_reply)return {};
         return std::pair{pending_->request.session,pending_->gate->gate.destination};
     }
-    bool region_entered(const contracts::CoreStateView& view,const QaFinishIntent& finish){
+    bool region_entered(const contracts::CoreStateView& view,const QaFinishIntent& finish,std::uint64_t now){
+        if(recovery_.region_entry())return recovery_catalog_&&recovery_.region_entered(view,observed_,*recovery_catalog_,finish,now);
         if(!region_entry()||!view.fresh_for(pending_->request.session)||
            view.server_state->character.role.number(12)!=pending_->gate->gate.destination)return false;
         pending_->portal_entered=true;
@@ -263,6 +284,7 @@ public:
         pending_->reloading=true;return true;
     }
     void bind(ktmcore::session::World& w,const contracts::SessionIdentity& id,const QuestResources& cfg){
+        recovery_catalog_=&cfg.tasks;
         for(const auto& [key,rule]:cfg.item_rules)w.items.insert(rule.item);
         for(const auto& [key,rule]:cfg.shop_rules)w.items.insert(rule.item);
         if(cfg.food_policy)for(const auto& [key,rule]:cfg.food_policy->items)w.items.insert(rule.item);
@@ -271,6 +293,7 @@ public:
     }
     void observe(int cmd,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& w,
                  const contracts::SessionIdentity& id,std::uint64_t now){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
+        recovery_.observe(cmd,ev,w,id,now);
         if(pending_&&contracts::same_authority(pending_->request.session,id)){
             if(pending_->kind==Kind::portal&&pending_->gate&&ev.map_reply){
                 const auto& gate=pending_->gate->gate;const auto& role=w.character.role;
@@ -288,6 +311,7 @@ public:
         }
     }
     void interrupted(const QaFinishIntent& finish){
+        recovery_.interrupted(finish);
         if(final_reload_)attributes_.interrupted(finish);
         if(pending_&&!pending_->reloading){
             if(pending_->kind==Kind::portal&&!pending_->portal_invalid&&unresolved(finish)){
@@ -299,7 +323,7 @@ public:
     bool tick(const QuestResources& cfg,const contracts::CoreStateView& view,const contracts::WorkerBudget& budget,
               ktmcore::session::Receiver& receiver,const ktmcore::serialization::Schema& schema,std::uint64_t now,
               const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
-        if(failed_||done_)return false;
+        if(failed()||done_)return false;
         if(!budget.can_dispatch(view)||!observed_.valid_for(view.session)||!start||!finish){block("authority/policy unavailable");return false;}
         const auto& world=*view.server_state;const auto& role=world.character.role;
         const int map=int(role.number(12));
@@ -489,8 +513,17 @@ public:
             }
             return false;
         }
-        if(now<next_)return false;
-        next_=now+cfg.decision_ms;
+        if(!recovery_.active()){
+            if(now<next_)return false;
+            next_=now+cfg.decision_ms;
+        }
+        if(cfg.recovery_policy){
+            // Ordinary action timestamps use the host's existing .NET clock
+            // representation; elapsed local time is never healing evidence.
+            auto recovery=recovery_.tick(*cfg.recovery_policy,view,budget,observed_,cfg.tasks,schema,
+                protocol::dotnet_ticks()/10000,now,cfg.reply_ms,sequence_,start,finish,send);
+            if(recovery.handled){hunt_target_.reset();hunt_wait_until_=0;return recovery.reload;}
+        }
         if(role.number(16)<=0){block("role dead; revive capability unavailable");return false;}
         auto goal=mq::main_goal(cfg.tasks,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
         if(!goal.task){block(goal.reason);return false;}

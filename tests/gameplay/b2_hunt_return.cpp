@@ -88,7 +88,7 @@ static void return_path(){
     check(row.number(2)==7&&row.number(3)==35&&row.number(4)==100,"nonnegative reviewed gate and exact exit");
     d.transfer();check(d.quest.region_entry().has_value(),"matching server map reply requests normal region handshake");
     check(d.confirmed==1,"map reply alone does not commit portal");
-    check(d.quest.region_entered(d.view(deadline+21),[&](auto&&... args){return d.finish(args...);}),"host region-entry hook accepts authoritative destination");
+    check(d.quest.region_entered(d.view(deadline+21),[&](auto&&... args){return d.finish(args...);},deadline+21),"host region-entry hook accepts authoritative destination");
     ++d.id.connection_generation;d.bind(35,100);d.tick(deadline+30);
     check(d.confirmed==2&&!d.quest.failed(),"fresh post-entry snapshot commits portal");
     d.receiver.world.population.monsters[901]=std::make_shared<ktmcore::state::Entity>(s::Object{

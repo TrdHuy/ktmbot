@@ -1,0 +1,180 @@
+#pragma once
+#include "../gameplay/movement/ordinary_recovery.hpp"
+#include "../gameplay/quest/mainline.hpp"
+#include "qa_quest.hpp"
+#include <openssl/sha.h>
+#include <algorithm>
+#include <array>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <sstream>
+#include <variant>
+
+namespace ktmbot::worker {
+// One ordinary recovery intent at a time. MainQuest invokes this only when
+// its own action slot is empty; AsyncBot remains the socket/region owner.
+class RecoverySession {
+    using Revive=gameplay::movement::TownRevive;
+    using Sit=gameplay::movement::SitRecovery;
+    using Action=std::variant<Revive,Sit>;
+    std::optional<Action> pending_;
+    std::string before_context_,last_reason_;
+    std::uint32_t revive_attempts_=0;
+    bool failed_=false;
+    static std::string digest(std::string_view text){
+        unsigned char value[SHA256_DIGEST_LENGTH];
+        SHA256(reinterpret_cast<const unsigned char*>(text.data()),text.size(),value);
+        std::ostringstream out;out<<std::hex<<std::setfill('0');
+        for(auto byte:value)out<<std::setw(2)<<unsigned(byte);
+        return out.str();
+    }
+    static std::optional<std::string> context(const contracts::CoreStateView& view,
+            const gameplay::quest::Observed& observed,const gameplay::quest::Catalog& catalog){
+        if(!view.fresh_for(view.session)||!observed.valid_for(view.session))return {};
+        const auto& world=*view.server_state;const auto& role=world.character.role;
+        std::array<std::int64_t,4> values{};const std::array<int,4> tags{5,9,7,41};
+        for(std::size_t i=0;i<tags.size();++i){
+            const auto* number=gameplay::quest::wire::get<std::int64_t>(role.fields,tags[i]);
+            if(!number||*number<0)return {};values[i]=*number;
+        }
+        int task=0,progress=0;std::string quests;
+        for(const auto& [id,row]:observed.active_tasks()){
+            const auto* source=catalog.find(id);if(!source)return {};
+            if(source->category==0){if(task)return {};task=id;progress=row.progress;}
+            quests+="active:"+std::to_string(id)+","+std::to_string(row.db_id)+","+std::to_string(row.progress)+"\n";
+        }
+        for(int id:observed.completed_tasks())quests+="completed:"+std::to_string(id)+"\n";
+        std::map<std::int64_t,std::array<std::int64_t,8>> rows;
+        constexpr std::array<int,8> columns{1,2,3,4,7,9,10,11};
+        for(const auto& item:world.goods.storage.rows(0)){
+            std::array<std::int64_t,8> row{};
+            for(std::size_t i=0;i<columns.size();++i){
+                const auto* number=gameplay::quest::wire::get<std::int64_t>(item,columns[i]);
+                if(!number)return {};row[i]=*number;
+            }
+            if(row[0]<=0||row[1]<=0||row[5]<=0||!rows.emplace(row[0],row).second)return {};
+        }
+        std::string bag;
+        for(const auto& [db,row]:rows){
+            for(std::size_t i=0;i<row.size();++i){if(i)bag+=",";bag+=std::to_string(row[i]);}bag+="\n";
+        }
+        return "level="+std::to_string(values[0])+";xp="+std::to_string(values[1])+";silver="+
+            std::to_string(values[2])+";bound="+std::to_string(values[3])+";task="+std::to_string(task)+
+            ";progress="+std::to_string(progress)+";quest-state-sha="+digest(quests)+";bag-sha="+digest(bag);
+    }
+    void block(std::string why){
+        if(last_reason_!=why){last_reason_=std::move(why);std::cout<<"main-recovery=BLOCKED reason="<<last_reason_<<"\n"<<std::flush;}
+    }
+    void fail(std::string why,const QaFinishIntent& finish){
+        if(failed_)return;
+        if(pending_){
+            std::visit([&](auto& action){
+                action.interrupted();
+                if(finish)(void)finish({action.request,contracts::RequestPhase::indeterminate,false,false},
+                    action.request.session,why+"; no replay",false);
+            },*pending_);
+        }
+        failed_=true;std::cout<<"main-recovery=FAIL reason="<<why<<"\n"<<std::flush;
+    }
+    bool complete(const contracts::CoreStateView& view,const gameplay::quest::Observed& observed,
+                  const gameplay::quest::Catalog& catalog,const QaFinishIntent& finish){
+        if(!pending_)return false;
+        auto after=context(view,observed,catalog);
+        if(!after||*after!=before_context_){fail("recovery changed quest, bag or balances",finish);return false;}
+        bool ok=std::visit([&](auto& action){
+            return finish&&finish({action.request,contracts::RequestPhase::confirmed,true,true},view.session,
+                "server "+*after+action.receipt_fields(),false);
+        },*pending_);
+        if(!ok){fail("recovery journal receipt rejected",finish);return false;}
+        const bool revive=std::holds_alternative<Revive>(*pending_);
+        std::cout<<"main-recovery=CONFIRMED kind="<<(revive?"town-revive":"sit")
+                 <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation
+                 <<" map="<<view.server_state->character.role.number(12)<<"\n"<<std::flush;
+        pending_.reset();before_context_.clear();last_reason_.clear();return true;
+    }
+public:
+    struct Tick {bool handled=false,reload=false;};
+    bool active()const{return pending_.has_value();}
+    bool failed()const{return failed_;}
+    std::optional<std::pair<contracts::SessionIdentity,int>> region_entry()const{
+        if(failed_||!pending_)return {};
+        const auto* revive=std::get_if<Revive>(&*pending_);if(!revive)return {};
+        auto map=revive->region_entry();if(!map)return {};
+        return std::pair{revive->request.session,*map};
+    }
+    bool region_entered(const contracts::CoreStateView& view,const gameplay::quest::Observed& observed,
+                        const gameplay::quest::Catalog& catalog,const QaFinishIntent& finish,std::uint64_t now){
+        if(!region_entry())return false;
+        auto& revive=std::get<Revive>(*pending_);
+        if(now>=revive.request.deadline_monotonic_ms){fail("recovery region entry deadline elapsed",finish);return false;}
+        if(!revive.region_entered(view)||!revive.confirmed(view))return false;
+        return complete(view,observed,catalog,finish);
+    }
+    void observe(int command,const ktmcore::session::WorldEvent& event,const ktmcore::session::World& world,
+                 const contracts::SessionIdentity& authority,std::uint64_t now){
+        if(!failed_&&pending_)std::visit([&](auto& action){action.observe(command,event,world,authority,now);},*pending_);
+    }
+    void interrupted(const QaFinishIntent& finish){
+        if(pending_)fail("connection lost with pending recovery",finish);
+    }
+    Tick tick(const gameplay::movement::RecoveryPolicy& policy,const contracts::CoreStateView& view,
+              const contracts::WorkerBudget& budget,const gameplay::quest::Observed& observed,
+              const gameplay::quest::Catalog& catalog,const ktmcore::serialization::Schema& schema,
+              std::int64_t server_tick,std::uint64_t now,std::uint64_t reply_ms,std::uint64_t& sequence,
+              const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
+        if(failed_)return {true,false};
+        if(pending_){
+            bool changed=std::visit([&](const auto& action){return !contracts::same_authority(action.request.session,view.session);},*pending_);
+            if(changed){fail("recovery authority changed",finish);return {true,false};}
+            if(!budget.can_dispatch(view)||!start||!finish)return {true,false};
+            const bool expired=std::visit([&](const auto& action){return now>=action.request.deadline_monotonic_ms;},*pending_);
+            if(expired){fail("recovery postcondition timed out",finish);return {true,false};}
+            std::string invalid;bool proof=false;
+            std::visit([&](auto& action){
+                if(action.ambiguous())invalid=action.reason();
+                else proof=action.confirmed(view);
+            },*pending_);
+            if(!invalid.empty()){fail(invalid,finish);return {true,false};}
+            if(proof){const bool revive=std::holds_alternative<Revive>(*pending_);return {true,complete(view,observed,catalog,finish)&&revive};}
+            return {true,false};
+        }
+        if(!budget.can_dispatch(view)||!start||!finish||!send||!policy.valid())return {true,false};
+        const auto& world=*view.server_state;
+        const auto snap=gameplay::movement::recovery_detail::snapshot(world);
+        if(!snap){block("recovery role snapshot incomplete");return {true,false};}
+        auto next_intent=[&](const char* label){return "main-"+std::to_string(view.session.lease_epoch)+"-"+
+            std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence)+"-"+label;};
+        std::optional<Action> action;
+        if(snap->hp==0){
+            auto rule=policy.towns.find(snap->map);
+            if(rule==policy.towns.end()){block("dead role outside reviewed town revival maps");return {true,false};}
+            if(revive_attempts_>=policy.max_revives){block("configured revival budget exhausted");return {true,false};}
+            if(!reply_ms||now>UINT64_MAX-reply_ms){block("invalid revival deadline");return {true,false};}
+            auto plan=gameplay::movement::plan_town_revive(rule->second,view,budget,schema,now,now+reply_ms,next_intent("town-revive"));
+            if(!plan.command){block(plan.result.reason);return {true,false};}action=std::move(*plan.command);
+        }else{
+            const auto rule=policy.sits.find(snap->map);
+            if(rule==policy.sits.end()||snap->hp*100>=snap->max_hp*rule->second.start_hp_percent)return {};
+            if(now>UINT64_MAX-policy.sit_timeout_ms){block("invalid sitting deadline");return {true,false};}
+            auto plan=gameplay::movement::plan_sit(rule->second,view,budget,schema,server_tick,now,
+                now+policy.sit_timeout_ms,next_intent("sit"));
+            if(!plan.command){block(plan.result.reason);return {true,false};}action=std::move(*plan.command);
+        }
+        auto before=context(view,observed,catalog);
+        if(!before){block("recovery quest/inventory snapshot incomplete");return {true,false};}
+        const bool revive=std::holds_alternative<Revive>(*action);
+        const bool admitted=std::visit([&](auto& prepared){
+            return start(prepared.request,*before+";"+prepared.before_fields());
+        },*action);
+        if(!admitted){fail("recovery journal admission rejected",finish);return {true,false};}
+        pending_=std::move(action);before_context_=std::move(*before);
+        if(revive)++revive_attempts_;
+        const bool sent=std::visit([&](auto& prepared){return prepared.admit(view,budget,now)&&send(prepared.packet.command,prepared.packet.body);},*pending_);
+        if(!sent){fail("recovery send failed",finish);return {true,false};}
+        std::cout<<"main-recovery=QUEUED kind="<<(revive?"town-revive":"sit")
+                 <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
+        return {true,false};
+    }
+};
+} // namespace ktmbot::worker

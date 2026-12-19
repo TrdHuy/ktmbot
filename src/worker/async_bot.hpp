@@ -538,7 +538,7 @@ public:
             if(cfg_.main_quest&&!qa_portal_intent_){
                 auto entry=main_quest_.region_entry();
                 if(!entry||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!cfg_.main_policy||!cfg_.main_policy()||
-                   !main_quest_.region_entered(projection_->view(entry->first),cfg_.qa_finish_intent)){
+                   !main_quest_.region_entered(projection_->view(entry->first),cfg_.qa_finish_intent,now)){
                     suspend("main quest portal region lost authority");return;
                 }
                 std::cout<<"main-portal-region=PASS role="<<role_<<" map="<<projection_->snapshot().map<<" generation="<<auth_generation_<<"\n"<<std::flush;
