@@ -136,7 +136,20 @@ def expected_mainline(bundle, before, chain):
         require(not t.get('OtherTaskaward') and not t.get('RandomTaskaward') and int(t.get('DongKhoa','0'))==0,
                 'unsupported variable reward in oracle')
         kind=int(t['TargetType'])
-        require(kind in (0,3,4,5,8),'unsupported target type in DB oracle')
+        require(kind in (0,1,2,3,4,5,8),'unsupported target type in DB oracle')
+        if kind in (1,2):
+            # This oracle only supports quest monsters with zero natural EXP
+            # and no normal drop table, whose quest goods are granted directly
+            # then consumed at turn-in. Unknown farming rewards stay unsupported.
+            catalog={int(m.attrib['ID']):m.attrib for m in ET.parse(config/'KT_Monster/Monsters.xml').iter('Monster')}
+            monster=catalog.get(int(t['TargetNPC']))
+            require(monster and monster.get('Exp')=='0' and monster.get('DropID')=='0' and monster.get('MonsterType')=='0',
+                    'unsupported non-deterministic ordinary monster reward in oracle')
+            if kind==2:
+                item,count=int(t['PropsName']),int(t['TargetNum'])
+                require(count>0 and items[item]==0,'quest drop objective requires no prior quest items')
+                # Successful completion proves target count granted and consumed;
+                # final bag must contain no surplus of that quest-only item.
         if kind==3:
             item,count=int(t['PropsName']),int(t['TargetNum'])
             needed=max(0,count-items[item])

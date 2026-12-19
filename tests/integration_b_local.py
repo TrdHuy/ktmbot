@@ -22,7 +22,8 @@ import tempfile
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
-from gamedb_oracle import GameDBOracle, verify_mainline
+from gamedb_oracle import GameDBOracle, verify_mainline, expected_mainline, compare_mainline
+from quest_hunt_source import hunt_rules
 from quest_shop_source import rules_for
 
 
@@ -97,7 +98,7 @@ def prepare_item_use(bundle, directory, folder, map_id, tasks):
     return evidence
 
 
-def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,)):
+def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,), completed_prefix=0):
     task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
     tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
     roots = [t for t in tasks.values() if t['TaskClass'] == '0' and int(t['PrevTask']) <= 0 and int(t['MinLevel']) <= 1]
@@ -109,6 +110,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
             next_t = tasks[int(t['NextTask'])]
             require(int(next_t['PrevTask']) == expected[-1], 'mainline chain mismatch')
             t = next_t
+    require(0<=completed_prefix<count,"invalid completed prefix")
     folder = map_metadata(bundle, 6)
     require(len(map_ids)<=16 and 6 in map_ids and len(set(map_ids))==len(map_ids),'invalid bounded map selection')
     directory.mkdir()
@@ -153,7 +155,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         (directory/'portals.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
     config = digest(task_file)
     index_sha = hashlib.sha256((index + npcs).encode()).hexdigest()
-    (directory / 'policy.txt').write_text(f'{config} {resource_sha} {index_sha} 750 120000 15000 100000 128 2 40 {count}\n')
+    (directory / 'policy.txt').write_text(f'{config} {resource_sha} {index_sha} 750 120000 15000 100000 128 2 40 {count-completed_prefix}\n')
     (directory / 'npc-probe.txt').write_text('4 200\n')
     item_evidence = prepare_item_use(bundle, directory, folder, 6, [tasks[x] for x in expected])
     shop_rules=rules_for(bundle,folder,6,[tasks[x] for x in expected])
@@ -165,7 +167,15 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         data=''.join(rows).encode()
         (directory/'quest-shop.txt').write_bytes(data)
         (directory/'quest-shop.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
+    hunts=[]
+    for map_id in sorted(map_ids):
+        hunts.extend(hunt_rules(bundle,map_metadata(bundle,map_id),map_id,[tasks[x] for x in expected]))
+    if hunts:
+        data=''.join(f'{r["map"]} {r["skill"]} {r["monster"]} {r["range"]} {r["min_level"]} {r["x"]} {r["y"]} {r["sha"]}\n' for r in hunts).encode()
+        (directory/'quest-hunt.txt').write_bytes(data)
+        (directory/'quest-hunt.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
+                      'reviewed_hunt_rules':hunts,'completed_prefix':completed_prefix,
                       'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence,
                       'reviewed_shop_rules':shop_rules,'map_ids':list(map_ids),'portal_index_sha256':hashlib.sha256(''.join(portals).encode()).hexdigest()}), flush=True)
     return expected
@@ -219,7 +229,24 @@ def run(args):
     if args.db_oracle:
         require(args.scenario=='mainline' and not args.allocate, 'DB oracle currently supports fixed-reward mainline only')
         oracle=GameDBOracle(bundle,args.db_oracle)
-    before=None
+    before=None;resume=None;prefix=[]
+    if args.resume_oracle:
+        require(oracle is not None and args.scenario=='mainline' and not args.require_portal,
+                'resume requires mainline DB oracle; a prior portal is not current-run proof')
+        resume=json.loads(args.resume_oracle.read_text())
+        require(resume.get('result')=='PASS','resume requires successful persisted oracle evidence')
+        prefix=resume['expected']['chain']
+        require(isinstance(prefix,list) and prefix and len(prefix)<args.count,'invalid prior completed chain')
+        require(resume['before']['role']==resume['actual']['role'] and re.fullmatch(r'Pb[a-f0-9]{8}',resume['actual']['name']),
+                'only previous isolated harness role can resume')
+        # Independently recalculate prefix from original fresh baseline and
+        # current resources, then prove the account still has that state.
+        proof=expected_mainline(bundle,resume['before'],prefix)
+        compare_mainline(proof,resume['actual'])
+        current=oracle.stable_snapshot(resume['actual']['role'],resume['actual']['name'])
+        compare_mainline(proof,current)
+        require(current==resume['actual'],'prior role state changed; no resume')
+        before=resume['before']
     require(os.environ.get('KTM_BOT_HOST','127.0.0.1')=='127.0.0.1', 'loopback only')
     for port in (23011,23870):
         with socket.create_connection(('127.0.0.1',port),timeout=2): pass
@@ -227,13 +254,28 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps)
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix))
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
+    if prefix:require(expected[:len(prefix)]==prefix,'resume chain differs from source')
     if args.allocate:
         require(args.scenario=='mainline','allocation requires naturally earned quest points')
         (directory/'attribute-policy.txt').write_text('1 1 1 1 4\n')
     db=root/'bots.sqlite'; token=secrets.token_hex(24); procs=[]
+    prior_intents=set()
+    if resume:
+        # Resume the durable BotStore identity, not a new bot assigned an
+        # existing higher-level role. Copy the stopped DB via SQLite backup.
+        prior_db=args.resume_oracle.parent/'bots.sqlite'
+        account='kt'+resume['actual']['name'][1:]
+        with sqlite3.connect(prior_db.resolve().as_uri()+'?mode=ro',uri=True) as src:
+            bots=src.execute('SELECT id,account,role_id,desired,status FROM bots').fetchall()
+            require(bots==[(account,account,resume['actual']['role'],'offline','offline')], 'prior BotStore role or lifecycle mismatch')
+            require(src.execute('SELECT COUNT(*) FROM leases WHERE expires<>0').fetchone()[0]==0,'prior BotStore lease still active')
+            old=src.execute('SELECT bot_id,intent_id,status,server_result FROM intents').fetchall()
+            require(old and all(x[0]==account and x[2]=='confirmed' and x[3] for x in old),'prior BotStore contains unresolved intents')
+            prior_intents={(x[0],x[1]) for x in old}
+            with sqlite3.connect(db) as dest:src.backup(dest)
     with socket.socket() as s:
         s.bind(('127.0.0.1',0)); port=s.getsockname()[1]
     def spawn(name,argv,env):
@@ -255,9 +297,9 @@ def run(args):
             except (OSError, RuntimeError):
                 require(manager.poll() is None,'manager exited'); time.sleep(.05)
         else: raise RuntimeError('manager startup timeout')
-        accounts=['ktb'+secrets.token_hex(4) for _ in range(2 if args.scenario=='party' else 1)]
+        accounts=['kt'+resume['actual']['name'][1:]] if resume else ['ktb'+secrets.token_hex(4) for _ in range(2 if args.scenario=='party' else 1)]
         for i,a in enumerate(accounts):
-            api('POST','/bot',{'id':a,'account':a,'world':'qa','group':'helpers','profile':'eco'})
+            if not resume:api('POST','/bot',{'id':a,'account':a,'world':'qa','group':'helpers','profile':'eco'})
             settings=[]
             if args.scenario=='mainline': settings=[('main_quest','disabled' if oracle else 'enabled')]
             if args.scenario=='party': settings=[('party','lead' if i==0 else 'join'),('party_partner','P'+accounts[1-i][2:])]
@@ -273,13 +315,18 @@ def run(args):
             deadline=time.monotonic()+60
             while time.monotonic()<deadline:
                 log=(root/'worker.log').read_text(errors='replace')
-                match=re.search(r'async-bot-online=PASS bot='+re.escape(accounts[0])+r' role=(\d+) level=1 map=6\b',log)
+                match=re.search(r'async-bot-online=PASS bot='+re.escape(accounts[0])+r' role=(\d+) level=(\d+) map=(\d+)\b',log)
                 require(worker.poll() is None,'worker exited before DB baseline')
                 if match: break
                 time.sleep(.2)
             else: raise RuntimeError('fresh role baseline not observed')
-            before=oracle.stable_snapshot(int(match[1]),'P'+accounts[0][2:])
-            require(before['level']==1 and before['xp']==0 and not before['history'] and before['main_task']==0,'not a fresh unseeded role in GameDB')
+            current=oracle.stable_snapshot(int(match[1]),'P'+accounts[0][2:])
+            if resume:
+                require(current==resume['actual'],'resumed role differs from persisted proof')
+                (root/'gamedb-resume.json').write_text(json.dumps(current,indent=2)+'\n')
+            else:
+                before=current
+                require(before['level']==1 and before['xp']==0 and not before['history'] and before['main_task']==0 and int(match[2])==1 and int(match[3])==6,'not a fresh unseeded role in GameDB')
             (root/'gamedb-before.json').write_text(json.dumps(before,indent=2)+'\n')
             api('POST','/config',{'scope':'bot','subject':accounts[0],'key':'main_quest','value':'enabled'})
         terminal={'mainline':'main-quest=PASS','party':'b6-party=PASS','portal':'b1-portal=PASS'}[args.scenario]
@@ -291,11 +338,16 @@ def run(args):
             time.sleep(.25)
         else: raise RuntimeError('gameplay proof timeout')
         with sqlite3.connect(db) as sql:
-            receipts=sql.execute('SELECT bot_id,operation,status,server_result FROM intents').fetchall()
+            rows=sql.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents').fetchall()
+            require(prior_intents.issubset({(r[0],r[1]) for r in rows if r[3]=='confirmed' and r[4]}),'prior intent receipts changed')
+            receipts=[(r[0],r[2],r[3],r[4]) for r in rows if (r[0],r[1]) not in prior_intents]
         require(receipts and all(status=='confirmed' and receipt for _,_,status,receipt in receipts),'unresolved or missing journal receipts')
         if args.scenario=='mainline':
             completed=[int(x) for x in re.findall(r'main-task=COMPLETE task=(\d+)',log)]
-            require(completed==expected,'wrong quest chain')
+            require(completed==expected[len(prefix):],'wrong quest chain')
+            if args.require_hunt:
+                hits=re.findall(r'main-hunt=HIT task=(\d+) target=(\d+) amount=(\d+) hp=(\d+) progress=(\d+)',log)
+                require(any(int(h[2])>0 for h in hits) and any(int(h[2])>0 and int(h[3])==0 for h in hits),'missing positive server damage/kill proof')
             quest_receipts=[r for r in receipts if r[1]!='b3.attributes.allocate']
             require(len(quest_receipts)==log.count('main-step=QUEUED')==log.count('main-step=CONFIRMED'),'send/receipt mismatch')
             if args.require_portal:
@@ -345,6 +397,8 @@ if __name__=='__main__':
     p.add_argument('--development-fixture',action='store_true')
     p.add_argument('--db-oracle',type=Path,help='private 0600 loopback QA SELECT-only connection file (never passed to worker)')
     p.add_argument('--count',type=int,default=6)
+    p.add_argument('--resume-oracle',type=Path,help='resume prior PASS role through normal login; count remains total chain length')
+    p.add_argument('--require-hunt',action='store_true',help='require actual own damage and kill evidence in this run')
     p.add_argument('--mainline-maps',type=lambda x:tuple(map(int,x.split(','))),default=(6,),help='explicit bounded verified maps for this QA case; runtime chooses gates from config')
     p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
     p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')

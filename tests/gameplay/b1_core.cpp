@@ -1,6 +1,7 @@
 #include "../../src/gameplay/movement/planner.hpp"
 #include "../../src/gameplay/movement/map_route.hpp"
 #include "../../src/gameplay/combat/planner.hpp"
+#include "../../src/gameplay/combat/quest_hunt.hpp"
 #include "../../src/gameplay/loot/planner.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <stdexcept>
@@ -128,4 +129,38 @@ int main() {
     auto cast = combat::plan_cast(view,worker,field,skills,1,100,true,*schema,1100,
                                    2000,"cast-1");
     CHECK(!cast.command && !cast.approach);
+    // Projection must come from the active world, not a configured spawn/ID.
+    session::World hunt;
+    hunt.bind({{1,{std::int64_t{17}}},{5,{std::int64_t{5}}},{12,{std::int64_t{35}}},
+               {13,{std::int64_t{10}}},{14,{std::int64_t{10}}},{16,{std::int64_t{100}}},
+               {18,{std::int64_t{50}}},{28,{serialization::List{{serialization::Object{
+                 {2,{std::int64_t{1}}},{3,{std::int64_t{1}}},{4,{std::int64_t{0}}},{5,{std::int64_t{0}}}}}}}}});
+    const contracts::CoreStateView hv{authority,&hunt,110,false};
+    const combat::BasicAttackRule rule{35,1,2201,140,0};
+    auto monster_record=[](std::int64_t id,std::int64_t code){return std::make_shared<state::Entity>(serialization::Object{
+       {1,{id}},{6,{std::int64_t{60}}},{7,{std::int64_t{60}}},{9,{std::int64_t{134}}},
+       {11,{code}},{12,{std::int64_t{65535}}},{17,{std::int64_t{0}}}});};
+    hunt.population.monsters.emplace(101,monster_record(101,2202));
+    auto empty=combat::observed_hunt(rule,hv);CHECK(empty&&empty->monsters.empty());
+    hunt.population.monsters.emplace(102,monster_record(102,2201));
+    auto seen=combat::observed_hunt(rule,hv);CHECK(seen&&seen->monsters.size()==1&&seen->monsters[0].id==102);
+    ktmcore::gameplay::CombatSkills attack{seen->book,{},seen->learned,true,{100,50,0},1000};
+    ktmcore::gameplay::Population field2{seen->monsters,{},{10,10},0,0,false,{}};
+    auto actual=combat::plan_cast(hv,worker,field2,attack,1,300,true,*schema,110,2000,"hunt-cast");
+    CHECK(actual.command&&actual.command->target==102);
+    combat::HuntReceipt receipt;receipt.begin(*actual.command);
+    session::WorldEvent ack;ack.combat.cast=serialization::Object{{1,{std::int64_t{19}}}};
+    receipt.observe(45009,ack,authority);CHECK(!receipt.confirmed());
+    session::WorldEvent damage;damage.combat.hits.push_back({{18,102,4,20,114},false,false,true,60,60});
+    receipt.observe(45014,damage,authority);CHECK(!receipt.confirmed());
+    damage.combat.hits[0].hit.source=17;
+    receipt.observe(45014,damage,newer);CHECK(!receipt.confirmed());
+    receipt.observe(45014,damage,authority);CHECK(receipt.confirmed());
+    combat::HuntCooldown cooldown;
+    ktmcore::gameplay::Learned ability{1,1,0,100000000000,500,true};
+    CHECK(!cooldown.ready(ability,100));CHECK(!cooldown.ready(ability,599));
+    CHECK(cooldown.ready(ability,600));cooldown.sent();
+    ability.start=100000000000;ability.cooldown=500;
+    CHECK(!cooldown.ready(ability,800));ability.start+=500;
+    CHECK(!cooldown.ready(ability,801));CHECK(cooldown.ready(ability,1301));
 }

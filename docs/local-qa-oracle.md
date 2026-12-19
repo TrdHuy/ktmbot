@@ -50,6 +50,12 @@ python tests/integration_b_local.py \
   --evidence /path/to/new/evidence-directory
 ```
 
+For the cross-map case use `--count 17 --timeout 650 --mainline-maps 6,35
+--require-portal`. The map list only limits QA knowledge loading; the runtime
+chooses a level-eligible portal from the reviewed resources, proves entry on
+the same socket and checks a fresh destination snapshot. The oracle checks
+persisted map/position against the final NPC location within tolerance.
+
 Add `--development-fixture` only for an explicitly identified reduced/older
 backend. It always yields `source_parity=False`. `--max-shop-spend` caps the
 reviewed bound-silver quest purchase (default 100; isolated QA only).
@@ -70,6 +76,31 @@ a bounded timeout. This is not a proof of arbitrary transaction atomicity.
 binary/config hashes are evidence. A failed run can write
 `gamedb-diagnostic.json` but it is explicitly not PASS. Keep private connection
 files and account credentials out of evidence. The oracle currently supports
-fixed-reward mainline target types 0/3/4/5/8 only (reviewed item and bound-silver
-shop scripts), not B1 combat, faction, arbitrary crafting/trade, activity
-rewards, or general B3/B6 assertions. Unsupported cases fail closed.
+fixed-reward mainline target types 0/3/4/5/8 (reviewed item and bound-silver
+shop scripts). An experimental hunt slice adds target types 1/2 only for
+reviewed normal monsters with zero ordinary XP and no ordinary drop table,
+and a reviewed cost-free basic attack. Quest item rewards/consumption are
+checked independently. This slice is not a proof of general B1 combat/loot,
+faction, arbitrary crafting/trade, activity rewards or B3/B6 assertions.
+Unsupported cases fail closed.
+
+### Experimental continuation of a completed live case
+
+`--resume-oracle /path/to/prior-pass-evidence --count 18 --mainline-maps 6,35
+--require-hunt` is for the *same running isolated backend/data state* and
+prior successful local run. The QA harness validates the prior PASS and
+recomputes its expectation, requires current persisted role data to match
+that evidence, and copies the stopped BotStore via SQLite backup (same
+identity/role, no live lease and no unresolved intents). The ordinary Manager
+API then restarts the same role. `--count` is the total chain length; only
+new completions/receipts count for the continuation. It must not be used to
+reset DB state, overwrite an account, or bypass an indeterminate receipt.
+The source parser enables the narrow hunt only when explicitly reviewed
+monster/skill/map metadata matches. `--require-hunt` additionally requires
+observed damage and a confirmed kill, not just a skill ACK. Task 117 live
+acceptance remains open: the first continuation was correctly rejected as
+a fresh level-5 role with no BotStore association, and the second with the
+copied stopped store failed to reach NPC 3583 on a fresh position read. No
+hunt cast was sent in either failure. Reconcile the unresolved movement
+before any retry; do not restore the prior successful snapshot to hide it.
+
