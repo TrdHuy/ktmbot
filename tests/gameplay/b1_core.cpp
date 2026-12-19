@@ -36,6 +36,12 @@ int main() {
     terrain.segment_clear = [](ktmcore::gameplay::Position, ktmcore::gameplay::Position) { return true; };
     auto move = movement::plan_move(view,worker,terrain,{30,20},{8,1,2},*schema,110,2000,"move-1");
     CHECK(move.command && move.command->request.has_side_effect);
+    CHECK(move.command->route_distance==30);
+    CHECK(movement::route_wait_ms(30,10,120000)==2500);
+    CHECK(movement::route_wait_ms(4000,10,120000)>20000);
+    CHECK(!movement::route_wait_ms(4000,10,20000));
+    CHECK(!movement::route_wait_ms(4000,0,120000));
+    CHECK(!movement::route_wait_ms(-1,10,120000));
     CHECK(move.command && move.command->packet.command == 107 &&
            move.command->source_map == 1 && !move.result.succeeded_for(authority));
     terrain.segment_clear = [](ktmcore::gameplay::Position,ktmcore::gameplay::Position) { return false; };

@@ -386,7 +386,12 @@ public:
             auto plan=gm::plan_move(view,budget,gm::terrain(cfg.grids.at(map),cfg.search_limit),*target,cfg.limits,
                                    schema,now,now+cfg.move_wait_ms,intent("move"));
             if(!plan.command){block(plan.result.reason);return false;}
-            p.kind=Kind::move;p.request=plan.command->request;packet=std::move(plan.command->packet);
+            const auto wait=gm::route_wait_ms(plan.command->route_distance,role.number(50),cfg.move_wait_ms);
+            if(!wait||now>UINT64_MAX-*wait){block("route duration exceeds bounded movement policy or speed unknown");return false;}
+            p.kind=Kind::move;p.request=plan.command->request;p.request.deadline_monotonic_ms=now+*wait;
+            packet=std::move(plan.command->packet);
+            std::cout<<"main-move-budget task="<<t.id<<" distance="<<plan.command->route_distance
+                     <<" speed="<<role.number(50)<<" wait-ms="<<*wait<<"\n"<<std::flush;
         }else if(buy){
             auto item=mq::required_item(t);auto rule=item?cfg.shop_rules.find({map,code,*item}):cfg.shop_rules.end();
             if(rule==cfg.shop_rules.end()||actor<0){block("no reviewed shop rule or observed shop NPC");return false;}
