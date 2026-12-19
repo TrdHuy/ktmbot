@@ -77,6 +77,30 @@ struct PortalPlan {
     return plan;
 }
 
+// Lost replies do not identify a failing request. A fresh role load can
+// prove the exact expected destination of the original, journaled gate.
+[[nodiscard]] inline bool reconciled_portal_entry(const contracts::ProtocolRequest& original,
+                                                  const contracts::CoreStateView& current,
+                                                  ktmcore::gameplay::MapId from,
+                                                  const ktmcore::gameplay::Portal& gate) {
+    const auto& old=original.session;
+    const auto& fresh=current.session;
+    if(!original.valid()||!original.has_side_effect||original.capability_id!="b1.move.portal"||
+       !current.fresh_for(fresh)||fresh.bot_id!=old.bot_id||fresh.world_id!=old.world_id||
+       fresh.role_id!=old.role_id||fresh.lease_epoch!=old.lease_epoch||
+       fresh.connection_generation<=old.connection_generation||from<=0||
+       gate.id<0||gate.destination<=0||gate.destination==from||gate.exit.x<0||gate.exit.y<0)return false;
+    const auto& role=current.server_state->character.role;
+    const auto match=[&](int tag,std::int64_t expected){
+        for(const auto& [key,value]:role.fields)if(key==tag){
+            const auto* number=std::get_if<std::int64_t>(&value.data);
+            return number&&*number==expected;
+        }
+        return false;
+    };
+    return match(1,fresh.role_id)&&match(12,gate.destination)&&match(13,gate.exit.x)&&match(14,gate.exit.y);
+}
+
 // Portal success is not the reply alone. Map change requires a new authoritative
 // snapshot after the receiver clears its scene and resynchronizes the destination.
 class PortalEvidence {

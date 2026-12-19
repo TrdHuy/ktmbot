@@ -85,7 +85,7 @@ class AsyncBot {
     enum class QaPortalStage { idle, waiting, reload, passed, failed };
     QaPortalStage qa_portal_stage_=QaPortalStage::idle;
     std::optional<contracts::ProtocolRequest> qa_portal_intent_;
-    bool qa_portal_reply_=false,qa_portal_entered_=false;
+    bool qa_portal_reply_=false,qa_portal_entered_=false,qa_portal_receipt_withheld_=false;
     std::uint64_t qa_portal_deadline_=0;
 
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
@@ -119,6 +119,8 @@ class AsyncBot {
                 throw std::runtime_error("portal destination PLAY denied");
             if(!peer_||!peer_->send({124,{}}))throw std::runtime_error("portal region queue full");
             phase(Phase::region_sync,"portal-region-sync");
+            std::cout<<"b1-portal-region=ENTER_QUEUED role="<<role_<<" generation="
+                     <<auth_generation_<<"\n"<<std::flush;
             return;
         }
         if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
@@ -323,6 +325,14 @@ class AsyncBot {
         if(role.number(12)!=gate.destination||role.number(13)!=gate.exit.x||role.number(14)!=gate.exit.y){
             fail_qa_portal("server returned an unexpected destination; no replay");return;
         }
+        if(cfg_.qa_move->drop_portal_receipt){
+            // The capability does not consume this receipt. The Core decoder
+            // still forces a resync; the next tick closes the old socket.
+            if(!std::exchange(qa_portal_receipt_withheld_,true))
+                std::cout<<"b1-portal-receipt=WITHHELD role="<<role_<<" map="<<gate.destination
+                         <<" generation="<<identity.connection_generation<<"\n"<<std::flush;
+            return;
+        }
         qa_portal_reply_=true;
     }
     void tick_qa_portal(std::uint64_t now){
@@ -338,9 +348,8 @@ class AsyncBot {
         const auto& gate=*cfg_.qa_move->portal;
         const auto snap=projection_->snapshot();
         if(qa_portal_stage_==QaPortalStage::reload){
-            if(!qa_portal_reply_||!qa_portal_entered_||!qa_portal_intent_||
-               view.session.connection_generation<=qa_portal_intent_->session.connection_generation||
-               snap.map!=gate.destination||snap.x!=gate.exit.x||snap.y!=gate.exit.y){
+            if(!qa_portal_intent_||!gameplay::movement::reconciled_portal_entry(
+                    *qa_portal_intent_,view,cfg_.qa_move->map,gate)){
                 fail_qa_portal("fresh destination snapshot does not prove transfer; no replay");return;
             }
             const std::string receipt="reloaded map="+std::to_string(snap.map)+
@@ -349,6 +358,10 @@ class AsyncBot {
                                        view.session,receipt,true)){
                 fail_qa_portal("durable portal reconciliation rejected");return;
             }
+            if(!qa_portal_reply_||!qa_portal_entered_)
+                std::cout<<"b1-portal-reconcile=PASS role="<<snap.role<<" map="<<snap.map
+                         <<" previous="<<qa_portal_intent_->session.connection_generation
+                         <<" current="<<view.session.connection_generation<<" replay=0\n"<<std::flush;
             qa_portal_intent_.reset();qa_portal_stage_=QaPortalStage::passed;
             std::cout<<"b1-portal=PASS bot="<<cfg_.bot_id<<" role="<<snap.role<<" from="<<cfg_.qa_move->map
                      <<" to="<<snap.map<<" entry="<<snap.x<<","<<snap.y
@@ -458,7 +471,11 @@ public:
                 {original,contracts::RequestPhase::indeterminate,false,false},original.session,
                 "portal requires authoritative fresh role load; no replay",false)){
                 fail_qa_portal("could not save unresolved portal intent");
-            }else qa_portal_stage_=QaPortalStage::reload;
+            }else{
+                qa_portal_stage_=QaPortalStage::reload;
+                std::cout<<"b1-portal-intent=INDETERMINATE generation="
+                         <<original.session.connection_generation<<"\n"<<std::flush;
+            }
         }
         if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
             metrics_.online_ms+=monotonic_ms()-start_online_;
@@ -498,6 +515,8 @@ public:
                     try {
                         queue(106,std::to_string(role_));
                         phase(Phase::region_play,"portal-region-play");
+                        std::cout<<"b1-portal-region=PLAY_QUEUED role="<<role_<<" generation="
+                                 <<auth_generation_<<"\n"<<std::flush;
                     }catch(const std::exception&){
                         suspend("portal region PLAY could not be queued; no portal replay");
                     }

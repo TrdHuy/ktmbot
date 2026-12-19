@@ -53,6 +53,28 @@ int main() {
     ktmcore::gameplay::Portal gate{2,"gate",{10,10},2,0,{4,5},4};
     auto p = movement::plan_portal(view,worker,gate,1,*schema,7,110,2000,"gate-1");
     CHECK(p.command && p.command->packet.command == 123 && !p.approach);
+    auto request=p.command->request;
+    session::World destination;
+    destination.bind({{1,{std::int64_t{17}}},{5,{std::int64_t{1}}},
+                      {12,{std::int64_t{2}}},{13,{std::int64_t{4}}},{14,{std::int64_t{5}}}});
+    auto newer=authority; ++newer.connection_generation;
+    contracts::CoreStateView reload{newer,&destination,200,false};
+    CHECK(movement::reconciled_portal_entry(request,reload,1,gate));
+    auto wrong=reload; wrong.session=authority;
+    CHECK(!movement::reconciled_portal_entry(request,wrong,1,gate));
+    wrong=reload; ++wrong.session.lease_epoch;
+    CHECK(!movement::reconciled_portal_entry(request,wrong,1,gate));
+    wrong=reload; wrong.session.world_id="another";
+    CHECK(!movement::reconciled_portal_entry(request,wrong,1,gate));
+    wrong=reload; wrong.resync_required=true;
+    CHECK(!movement::reconciled_portal_entry(request,wrong,1,gate));
+    CHECK(!movement::reconciled_portal_entry(request,reload,2,gate));
+    destination.character.role.set(13,5);
+    CHECK(!movement::reconciled_portal_entry(request,reload,1,gate));
+    destination.bind({{1,{std::int64_t{17}}},{5,{std::int64_t{1}}},
+                      {12,{std::int64_t{2}}},{14,{std::int64_t{5}}}});
+    auto zero_x=gate;zero_x.exit.x=0;
+    CHECK(!movement::reconciled_portal_entry(request,reload,1,zero_x));
     movement::PortalEvidence proof;
     proof.begin(std::move(*p.command));
     proof.server_reply(authority,7,true,false);

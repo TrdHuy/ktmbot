@@ -59,13 +59,15 @@ int main(int argc,char** argv){
             std::shared_ptr<const ktmcore::serialization::Schema>{};
         if(observe_gameplay)std::cout<<"gameplay-observation=READ_ONLY reference="<<sdk::gameplay_catalog_reference_sha<<"\n";
         const bool drop_turn_in_receipt=param("KTM_BOT_QA_DROP_TURN_IN_RECEIPT",0,0,1)!=0;
+        const bool drop_portal_receipt=param("KTM_BOT_QA_DROP_PORTAL_RECEIPT",0,0,1)!=0;
         std::shared_ptr<const worker::QaMove> qa_move;
         if(const char* move=getenv("KTM_BOT_QA_MOVE_DIR")){
             db::require(observe_gameplay&&host=="127.0.0.1"&&std::string(world)=="qa"&&capacity==1&&force_drop==0,
                 "one-shot QA move requires isolated loopback world, observation, one session and no other forced drop");
-            qa_move=worker::QaMove::load(move,drop_turn_in_receipt);
+            qa_move=worker::QaMove::load(move,drop_turn_in_receipt,drop_portal_receipt);
         }
-        db::require(!drop_turn_in_receipt||qa_move,"fault test requires isolated QA movement");
+        db::require((!drop_turn_in_receipt&&!drop_portal_receipt)||qa_move,
+            "fault test requires isolated QA movement");
         const int world_limit=param("KTM_BOT_WORLD_MAX_ONLINE",100000,1,100000);
         signal(SIGINT,signal_handler);signal(SIGTERM,signal_handler);
         curl_global_init(CURL_GLOBAL_DEFAULT);

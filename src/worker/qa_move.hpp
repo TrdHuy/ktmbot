@@ -23,7 +23,9 @@ struct QaMove {
     std::string resource_sha;
     std::optional<QaQuestConfig> quest;
     std::optional<ktmcore::gameplay::Portal> portal;
-    static std::shared_ptr<const QaMove> load(const std::filesystem::path& dir,bool drop_turn_in_receipt=false){
+    bool drop_portal_receipt=false;
+    static std::shared_ptr<const QaMove> load(const std::filesystem::path& dir,bool drop_turn_in_receipt=false,
+                                               bool drop_portal_receipt=false){
         auto result=std::make_shared<QaMove>();
         std::ifstream input(dir/"move.txt");
         int width=0,height=0,x=0,y=0;
@@ -65,6 +67,8 @@ struct QaMove {
             result->portal=std::move(gate);
         }
         if(drop_turn_in_receipt&&!result->quest)throw std::invalid_argument("fault test needs QA quest data");
+        if(drop_portal_receipt&&!result->portal)throw std::invalid_argument("portal fault test needs QA portal data");
+        result->drop_portal_receipt=drop_portal_receipt;
         return result;
     }
 };
