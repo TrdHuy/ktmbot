@@ -12,6 +12,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from quest_recovery_source import recovery_rules
+from quest_hunt_source import hunt_rules
 from wire_money_audit import CLIENT_PAYLOAD_COMMANDS, SERVER_PAYLOAD_COMMANDS
 
 
@@ -209,6 +210,7 @@ def _journal_actions(receipts):
             values = list(map(int, (hit or denial).groups()))
             casts.append({'intent': intent, 'journal_index': index, 'task': values[0], 'map': values[1],
                           'actor': values[5] if hit else values[2], 'ack': 19 if hit else values[3],
+                          'monster': values[4] if hit else None,
                           'hit': [values[5], values[9], values[8], values[7]] if hit else None})
         elif operation == 'b1.move.portal':
             match = _PORTAL.fullmatch(receipt or '')
@@ -457,8 +459,61 @@ def _wire(capture, actions, casts, portals, role, rules):
             'casts': cast_proofs, 'portals': portal_proofs, 'connections': len(opened), 'records': last_seq}
 
 
+def _wildcard_hunt_maps(bundle, rules, task, level, catalog, sources):
+    """Derive eligible destinations without using a receipt's claimed map.
+
+    Match the reviewed hunt preparation and runtime loader: normal catalog
+    monster, permitted basic skill, explicit loaded map, level gate, and at
+    least one source spawn retained by the actual collision mask.
+    """
+    require(int(task.get('TargetMapCode', '0')) in (-4, -1, 0), 'unreviewed wildcard source hunt destination')
+    resources = (Path(bundle) / 'resources').resolve()
+    config, map_root = resources / 'Config/Config', resources / 'Config/MapConfig'
+
+    def read(path):
+        data = path.read_bytes()
+        sources[path.relative_to(resources).as_posix()] = hashlib.sha256(data).hexdigest()
+        return data
+
+    read(config / 'KT_Task/SystemTasks.xml')
+    monster = int(task['TargetNPC'])
+    matches = [m for m in ET.fromstring(read(config / 'KT_Monster/Monsters.xml')).iter('Monster')
+               if int(m.attrib['ID']) == monster]
+    require(monster > 0 and len(matches) == 1 and matches[0].get('MonsterType') == '0',
+            'missing/ambiguous or unsupported wildcard monster catalog')
+    for name in ('SkillData.xml', 'SkillPropertiesLua.xml'):
+        read(config / 'KT_Skill' / name)
+    eligible = set()
+    for map_id in rules['maps']:
+        entry = catalog[map_id]
+        if level < int(entry.attrib['MapLevel']):
+            continue
+        folder = (map_root / entry.attrib['MapCode']).resolve()
+        require(folder.is_relative_to(map_root.resolve()), 'hunt source map path escapes')
+        read(folder / 'MapSetting.xml'); read(folder / 'Monsters.xml')
+        candidates = [row for row in hunt_rules(bundle, folder, map_id, [task])
+                      if row['map'] == map_id and row['monster'] == monster and row['skill'] > 0
+                      and 0 <= row['min_level'] <= level]
+        if not candidates:
+            continue
+        size = ET.fromstring(read(folder / 'Obs.xml'))
+        width, height = (int(size.attrib[key]) for key in ('MapWidth', 'MapHeight'))
+        require(0 < width <= 81920 and 0 < height <= 81920, 'unsupported hunt collision mask extent')
+        cols = 1 << (((width + 19) // 20 - 1).bit_length())
+        rows = 1 << (((height + 19) // 20 - 1).bit_length())
+        require((folder / 'Obs.txt').stat().st_size == cols * rows, 'invalid hunt collision mask length')
+        mask = read(folder / 'Obs.txt')
+        for spawn in candidates:
+            x, y = spawn['x'], spawn['y']
+            if (0 <= x < width and 0 <= y < height and x // 20 < cols - 1 and y // 20 < rows - 1
+                    and mask[(x // 20) * rows + y // 20] == 1):
+                eligible.add(map_id)
+                break
+    return eligible
+
+
 def _cycles(bundle, rules, tasks, actions, casts, portals, wire):
-    resources = Path(bundle) / 'resources'
+    resources = (Path(bundle) / 'resources').resolve()
     maps_file = resources / 'Config/Config/KT_Map/MapConfig.xml'
     catalog = {int(x.attrib['ID']): x for x in ET.parse(maps_file).iter('Map')}
     sources = {maps_file.relative_to(resources).as_posix(): hashlib.sha256(maps_file.read_bytes()).hexdigest()}
@@ -482,8 +537,17 @@ def _cycles(bundle, rules, tasks, actions, casts, portals, wire):
         if resumed is None:
             continue
         target_map = int(tasks[start['task']].get('TargetMapCode', '0'))
-        require(target_map > 0 and resumed['map'] == target_map,
-                'recovery return requires explicit source hunt destination')
+        source_hunt_maps = None
+        if target_map <= 0:
+            source_hunt_maps = _wildcard_hunt_maps(bundle, rules, tasks[start['task']], start['level'], catalog, sources)
+            require(resumed['map'] in source_hunt_maps
+                    and resumed['monster'] == int(tasks[start['task']]['TargetNPC']),
+                    'recovery return differs from reviewed wildcard source hunt destination')
+            # This is the observed choice among independently qualified maps;
+            # the source gate path and raw requests must still prove the trip.
+            target_map = resumed['map']
+        else:
+            require(resumed['map'] == target_map, 'recovery return differs from positive source hunt destination')
         current = start['to-map']
         path = []
         for hop in portals:
@@ -517,7 +581,8 @@ def _cycles(bundle, rules, tasks, actions, casts, portals, wire):
         cycles.append({'revive_intent': revive['intent'], 'sit_intent': sit['intent'], 'task': start['task'],
                        'return_portal_intents': path, 'resumed_cast_intent': resumed['intent'],
                        'hunt_map': target_map, 'raw_death_seq': raw_revive['death_seq'],
-                       'raw_resumed_cast_seq': raw_cast['request_seq'], 'raw_resumed_hit_seq': raw_cast['hits'][0]})
+                       'raw_resumed_cast_seq': raw_cast['request_seq'], 'raw_resumed_hit_seq': raw_cast['hits'][0],
+                       **({'source_hunt_maps': sorted(source_hunt_maps)} if source_hunt_maps is not None else {})})
     return cycles, sources
 
 

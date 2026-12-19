@@ -7,6 +7,7 @@ import hashlib
 import json
 import sqlite3
 import unittest
+import xml.etree.ElementTree as ET
 
 import recovery_oracle as oracle
 import recovery_source_test
@@ -149,6 +150,73 @@ class RecoveryOracleTest(unittest.TestCase):
             fields = dict(part.split('=', 1) for part in self.contexts[index]['before_state'].split(';'))
             fields[key] = value
             self.contexts[index]['before_state'] = text_fields(fields)
+
+    def source_wildcard(self):
+        """Synthetic geometry, source-shaped task117/monster2201/map35/town6.
+
+        The real source uses TargetMapCode=-4 and multiple normal spawn rows;
+        this fixture does not copy an actor or a character state from a run.
+        """
+        self.fixture.index.write_text('<Maps><Map ID="6" MapCode="town" MapType="village" MapLevel="0"/>'
+                                      '<Map ID="35" MapCode="hunt" MapType="fight" MapLevel="0"/></Maps>')
+        self.fixture.villages.write_text('<NewbieVillage><Village ID="6" PosX="40" PosY="60"/></NewbieVillage>')
+        self.options['map_ids'] = [6, 35]
+        self.chain = [116, 117]
+        (self.fixture.config / 'KT_Task/SystemTasks.xml').write_text(
+            '<Tasks><Task ID="116" TargetType="0"/>'
+            '<Task ID="117" TargetType="2" TargetNum="8" TargetNPC="2201" TargetMapCode="-4" MinLevel="5"/></Tasks>')
+        (self.fixture.map_root / 'town/teleports.xml').write_text(
+            '<Teleports><Teleport Code="5" To="35" ToX="80" ToY="60" X="100" Y="100" Radius="100"/></Teleports>')
+        (self.fixture.config / 'KT_Monster').mkdir()
+        (self.fixture.config / 'KT_Monster/Monsters.xml').write_text(
+            '<Monsters><Monster ID="2201" MonsterType="0" Level="5" DropID="0"/></Monsters>')
+        skills = self.fixture.config / 'KT_Skill'
+        skills.mkdir()
+        properties = {'Type': '5', 'FactionID': '0', 'SubID': '0', 'WeaponLimit': '11', 'TargetType': 'enemy',
+                      'IsBasicWeaponSkill': 'true', 'IsMelee': 'true', 'IsPhysical': 'true', 'IsDamageSkill': 'true',
+                      'IsArua': 'false', 'IsSkillNoTarget': 'false', 'IsUseRage': 'false', 'StartSkillID': '0',
+                      'BulletSkillID': '0', 'FinishSkillID': '0', 'VanishSkillID': '0', 'MaxSkillLevel': '1',
+                      'SkillCostType': '1', 'BulletCount': '1', 'IgnoreDistance': 'false',
+                      'ID': '1', 'Properties': 'basic', 'AttackRadius': '100', 'RequireLevel': '1'}
+        root = ET.Element('Skills'); ET.SubElement(root, 'Skill', properties)
+        ET.ElementTree(root).write(skills / 'SkillData.xml')
+        (skills / 'SkillPropertiesLua.xml').write_text(
+            '<Skills><Skill Name="basic"><Symbol Name="physicsenhance_p">'
+            '<SkillLevelValue Value="0"/></Symbol></Skill></Skills>')
+        for name, allowed in (('town', 'false'), ('hunt', 'true')):
+            folder = self.fixture.map_root / name
+            tree = ET.parse(folder / 'MapSetting.xml')
+            ET.SubElement(tree.getroot(), 'Skill', AllowUseSkill=allowed, AllowUseOffensiveSkill=allowed, BanSkills='')
+            tree.write(folder / 'MapSetting.xml')
+            (folder / 'Monsters.xml').write_text('<Map/>' if name == 'town' else
+                '<Map><Monster ID="1" Code="2201" X="80" Y="60" Num="20"/>'
+                '<Monster ID="2" Code="2201" X="100" Y="60" Num="20"/></Map>')
+        (self.fixture.map_root / 'hunt/Obs.xml').write_text('<Obs MapWidth="200" MapHeight="200"/>')
+        (self.fixture.map_root / 'hunt/Obs.txt').write_bytes(bytes([1]) * 256)
+        self.rules = self.fixture.rules(maps=(6, 35))
+        for index in (0, 1):
+            for key, value in (('task', 117), ('level', 5), ('level-before', 5), ('xp', 1500),
+                               ('bound', 1348), ('progress', 2), ('recovery-source', self.rules['source_sha'])):
+                self.replace_receipt(index, key, value, original=True)
+        for key, value in (('from-map', 35), ('to-map', 6)):
+            self.replace_receipt(0, key, value, original=True)
+        self.replace_receipt(1, 'town-map', 6, original=True)
+        self.receipts[2] = (self.bot, 'gate', 'b1.move.portal', 'confirmed',
+            'server portal task=117;map=35;xp=1500;level=5;from=6;gate=5;x=80;y=60;same-socket=1')
+        self.receipts[3] = (self.bot, 'cast', 'b1.combat.cast', 'confirmed',
+            'server hunt-cast task=117;map=35;xp=1650;level=5;monster=2201;actor=8;hp-before=6;hp-after=0;damage=6;hit-kind=4')
+        self.events[self.find(162)]['hex'] = b'7:6:40:60:2:0'.hex()
+        for kind, occurrence, payload in (
+                ('C', 0, {1: 7, 2: -1, 3: 6, 4: 40, 5: 60}),
+                ('S', 0, {1: 7, 2: -1, 3: 6, 4: 40, 5: 60, 6: 2, 7: -1}),
+                ('C', 1, {1: 7, 2: 5, 3: 35, 4: 80, 5: 60, 8: 1}),
+                ('S', 1, {1: 7, 2: 5, 3: 35, 4: 80, 5: 60, 6: 2, 7: -1})):
+            self.events[self.find(123, kind, occurrence)]['hex'] = protobuf(payload).hex()
+
+    def refresh_wildcard_source(self):
+        self.rules = self.fixture.rules(maps=(6, 35))
+        for index in (0, 1):
+            self.replace_receipt(index, 'recovery-source', self.rules['source_sha'], original=True)
 
     def test_complete_cycle_uses_original_authority_raw_bytes_and_source_gate(self):
         result = self.validate()
@@ -356,6 +424,87 @@ class RecoveryOracleTest(unittest.TestCase):
             sql.execute('DELETE FROM gameplay_intent_authority WHERE intent_id=?', ('sit',))
             with self.assertRaisesRegex(RuntimeError, 'authority'):
                 self.validate(contexts=oracle.read_recovery_intents(sql))
+
+    def test_source_wildcard_task117_returns_to_reviewed_map35(self):
+        self.source_wildcard()
+        result = self.validate()
+        cycle = result['cycles'][0]
+        self.assertEqual((cycle['task'], cycle['hunt_map'], cycle['source_hunt_maps']), (117, 35, [35]))
+        self.assertEqual(cycle['return_portal_intents'], ['gate'])
+        sources = result['return_gate_sources']
+        self.assertEqual(sources['Config/MapConfig/hunt/Monsters.xml'],
+                         hashlib.sha256((self.fixture.map_root / 'hunt/Monsters.xml').read_bytes()).hexdigest())
+        self.assertIn('Config/Config/KT_Monster/Monsters.xml', sources)
+        self.assertIn('Config/MapConfig/hunt/Obs.txt', sources)
+
+    def test_wildcard_cannot_choose_a_wrong_or_unreviewed_journal_map(self):
+        self.source_wildcard()
+        original_rows, original_events = copy.deepcopy(self.receipts), copy.deepcopy(self.events)
+        for destination in (6, 99):
+            self.receipts, self.events = copy.deepcopy(original_rows), copy.deepcopy(original_events)
+            for index in (2, 3):
+                row = list(self.receipts[index]); row[4] = row[4].replace(';map=35;', f';map={destination};')
+                self.receipts[index] = tuple(row)
+            for kind, payload in (('C', {1: 7, 2: 5, 3: destination, 4: 80, 5: 60, 8: 1}),
+                                  ('S', {1: 7, 2: 5, 3: destination, 4: 80, 5: 60, 6: 2, 7: -1})):
+                self.events[self.find(123, kind, 1)]['hex'] = protobuf(payload).hex()
+            with self.subTest(destination=destination), self.assertRaisesRegex(RuntimeError, 'source hunt destination'):
+                self.validate()
+        self.receipts, self.events = original_rows, original_events
+        task_file = self.fixture.config / 'KT_Task/SystemTasks.xml'
+        task_file.write_text(task_file.read_text().replace('TargetMapCode="-4"', 'TargetMapCode="6"'))
+        with self.assertRaisesRegex(RuntimeError, 'source hunt destination'):
+            self.validate()
+        task_file.write_text(task_file.read_text().replace('TargetMapCode="6"', 'TargetMapCode="-2"'))
+        with self.assertRaisesRegex(RuntimeError, 'unreviewed wildcard'):
+            self.validate()
+
+    def test_wildcard_requires_unambiguous_normal_catalog_and_live_source_spawns(self):
+        self.source_wildcard()
+        catalog = self.fixture.config / 'KT_Monster/Monsters.xml'
+        original = catalog.read_text()
+        for content in ('<Monsters/>', original.replace('MonsterType="0"', 'MonsterType="1"'),
+                        original.replace('</Monsters>', '<Monster ID="2201" MonsterType="0" Level="5"/></Monsters>')):
+            catalog.write_text(content)
+            with self.subTest(catalog=content), self.assertRaisesRegex(RuntimeError, 'monster catalog'):
+                self.validate()
+        catalog.write_text(original)
+        spawn = self.fixture.map_root / 'hunt/Monsters.xml'
+        original = spawn.read_text()
+        for content in ('<Map/>', original.replace('Code="2201"', 'Code="2202"'), original.replace('Num="20"', 'Num="0"')):
+            spawn.write_text(content)
+            with self.subTest(spawns=content), self.assertRaisesRegex(RuntimeError, 'source hunt destination'):
+                self.validate()
+        spawn.write_text(original)
+
+    def test_wildcard_source_permissions_level_and_walkable_grid_are_required(self):
+        self.source_wildcard()
+        mask = self.fixture.map_root / 'hunt/Obs.txt'
+        original = mask.read_bytes()
+        mask.write_bytes(bytes(len(original)))
+        with self.assertRaisesRegex(RuntimeError, 'source hunt destination'):
+            self.validate()
+        mask.write_bytes(original[:-1])
+        with self.assertRaisesRegex(RuntimeError, 'hunt collision mask'):
+            self.validate()
+        mask.write_bytes(original)
+        settings = self.fixture.map_root / 'hunt/MapSetting.xml'
+        original = settings.read_text()
+        settings.write_text(original.replace('AllowUseOffensiveSkill="true"', 'AllowUseOffensiveSkill="false"'))
+        self.refresh_wildcard_source()
+        with self.assertRaisesRegex(RuntimeError, 'source hunt destination'):
+            self.validate()
+        settings.write_text(original)
+        tree = ET.parse(self.fixture.index)
+        next(m for m in tree.iter('Map') if m.get('ID') == '35').set('MapLevel', '6')
+        tree.write(self.fixture.index)
+        self.refresh_wildcard_source()
+        with self.assertRaisesRegex(RuntimeError, 'source hunt destination'):
+            self.validate()
+        tree.getroot().append(copy.deepcopy(next(m for m in tree.iter('Map') if m.get('ID') == '35')))
+        tree.write(self.fixture.index)
+        with self.assertRaisesRegex(RuntimeError, 'duplicate recovery source map ID'):
+            self.validate()
 
 
 if __name__ == '__main__':
