@@ -182,7 +182,7 @@ class AsyncBot {
                         const contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
                         qa_quest_.bind(receiver_->world,identity);
                         projection_->set_observer([this,identity](const auto& frame,const auto& event,std::uint64_t now){
-                            qa_quest_.observe(frame.command,event,receiver_->world,identity,now);
+                            qa_quest_.observe(*cfg_.qa_move->quest,frame.command,event,receiver_->world,identity,now);
                         });
                     }
                 }else projection_=std::make_unique<WorldProjection>(std::move(*row));
@@ -356,6 +356,7 @@ public:
             tick_qa_move(now);
             if(phase_!=Phase::online)return;
             if(cfg_.qa_move&&cfg_.qa_move->quest&&qa_move_passed()){
+                if(qa_quest_.take_drop_request()){suspend("qa-quest-withheld-receipt");return;}
                 const auto view=gameplay_view();
                 if(qa_quest_.tick(*cfg_.qa_move->quest,view,*receiver_,*cfg_.gameplay_catalog,now,
                     cfg_.qa_lease_valid&&cfg_.qa_lease_valid(),cfg_.qa_start_intent,cfg_.qa_finish_intent,
