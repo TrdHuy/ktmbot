@@ -53,6 +53,14 @@ class OracleTest(unittest.TestCase):
                 state=deepcopy(self.actual);change(state)
                 with self.assertRaises(RuntimeError):compare_mainline(self.expect,state)
 
+    def test_destination_assertion(self):
+        exp=deepcopy(self.expect);exp['destination_npcs']=[[35,780,2613]]
+        state=deepcopy(self.actual);state['position']='35:1:780:2613'
+        compare_mainline(exp,state)
+        for position in ('6:1:780:2613','35:1:2000:2613','invalid'):
+            state['position']=position
+            with self.assertRaises(RuntimeError):compare_mainline(exp,state)
+
     def test_reject_seeded_baseline(self):
         self.before['xp']=1
         with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,[100])

@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -161,14 +162,34 @@ def expected_mainline(bundle, before, chain):
             limit=thresholds.get(level,0);require(limit>0,'missing level threshold')
             if xp<limit:break
             xp-=limit;level+=1
+    # Independent final-map/location assertion from the destination NPC source.
+    positions=[]
+    final=tasks[chain[-1]]
+    maps_file=config/'KT_Map/MapConfig.xml'
+    if int(final.get('DestNPC','-1'))>0:
+        require(maps_file.is_file(),'missing destination NPC map config')
+        for entry in ET.parse(maps_file).iter('Map'):
+            map_id=int(entry.attrib['ID'])
+            if int(final.get('DestMapCode','0'))>0 and map_id!=int(final['DestMapCode']):continue
+            npc_file=Path(bundle)/'resources/Config/MapConfig'/entry.attrib['MapCode']/'npcs.xml'
+            if not npc_file.is_file():continue
+            for npc in ET.parse(npc_file).iter('NPC'):
+                if int(npc.attrib['Code'])==int(final['DestNPC']):positions.append([map_id,int(npc.attrib['X']),int(npc.attrib['Y'])])
+        require(positions,'final quest destination absent from verified map metadata')
     return {'role':before['role'],'name':before['name'],'level':level,'xp':xp,'silver':silver,
             'bound_silver':bound,'main_task':chain[-1],'chain':chain,'bag':dict(sorted((k,v) for k,v in items.items() if v)),
-            'task_config_sha256':sha(task_file),'level_config_sha256':sha(levels_file)}
+            'task_config_sha256':sha(task_file),'level_config_sha256':sha(levels_file),'destination_npcs':positions}
 
 
 def compare_mainline(expected, actual):
     for key in ('role','name','level','xp','silver','bound_silver','main_task'):
         require(expected[key]==actual[key],f'GameDB {key} mismatch: expected={expected[key]} actual={actual[key]}')
+    if expected.get('destination_npcs'):
+        parts=actual.get('position','').split(':')
+        require(len(parts)==4 and all(x.lstrip('-').isdigit() for x in parts),'invalid persisted position')
+        m,_,x,y=map(int,parts)
+        require(any(m==mid and math.hypot(x-nx,y-ny)<=240 for mid,nx,ny in expected['destination_npcs']),
+                'persisted map/position not within QA arrival range of destination NPC')
     require(actual['history']==[[task,1,0] for task in sorted(expected['chain'])],
             'GameDB task history missing, duplicated, or unexpected completion')
     records=Counter(row[1] for row in actual['tasks'] if row[4]==1)

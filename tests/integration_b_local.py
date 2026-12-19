@@ -97,7 +97,7 @@ def prepare_item_use(bundle, directory, folder, map_id, tasks):
     return evidence
 
 
-def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100):
+def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,)):
     task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
     tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
     roots = [t for t in tasks.values() if t['TaskClass'] == '0' and int(t['PrevTask']) <= 0 and int(t['MinLevel']) <= 1]
@@ -110,15 +110,47 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100)
             require(int(next_t['PrevTask']) == expected[-1], 'mainline chain mismatch')
             t = next_t
     folder = map_metadata(bundle, 6)
+    require(len(map_ids)<=16 and 6 in map_ids and len(set(map_ids))==len(map_ids),'invalid bounded map selection')
     directory.mkdir()
     (directory / 'SystemTasks.xml').write_bytes(task_file.read_bytes())
-    size = ET.parse(folder / 'Obs.xml').getroot().attrib
-    mask = folder / 'Obs.txt'
-    (directory / 'obs-6.bin').write_bytes(mask.read_bytes())
-    index = f"6 {size['MapWidth']} {size['MapHeight']} {digest(mask)}\n"
-    npcs = ''.join(f"6 {n.attrib['Code']} {n.attrib['X']} {n.attrib['Y']}\n" for n in ET.parse(folder / 'npcs.xml').iter('NPC'))
-    (directory / 'maps.txt').write_text(index)
-    (directory / 'npcs.txt').write_text(npcs)
+    map_config=bundle/'resources/Config/Config/KT_Map/MapConfig.xml'
+    levels={int(x.attrib['ID']):int(x.attrib['MapLevel']) for x in ET.parse(map_config).iter('Map')}
+    index,npcs,portals='', '', []
+    masks={}
+    for map_id in sorted(map_ids):
+        source=map_metadata(bundle,map_id)
+        size=ET.parse(source/'Obs.xml').getroot().attrib
+        mask=source/'Obs.txt'; raw=mask.read_bytes()
+        width,height=int(size['MapWidth']),int(size['MapHeight'])
+        cols=1<<(((width+19)//20-1).bit_length()); rows=1<<(((height+19)//20-1).bit_length())
+        require(len(raw)==cols*rows,'invalid collision mask length')
+        masks[map_id]=(width,height,cols,rows,raw)
+        (directory/f'obs-{map_id}.bin').write_bytes(raw)
+        index+=f'{map_id} {width} {height} {digest(mask)}\n'
+        npcs+=''.join(f"{map_id} {n.attrib['Code']} {n.attrib['X']} {n.attrib['Y']}\n" for n in ET.parse(source/'npcs.xml').iter('NPC'))
+    def walkable(map_id,x,y):
+        w,h,c,r,raw=masks[map_id]
+        return 0<=x<w and 0<=y<h and x//20<c-1 and y//20<r-1 and raw[(x//20)*r+y//20]==1
+    for map_id in sorted(map_ids):
+        source=map_metadata(bundle,map_id)
+        for t in ET.parse(source/'teleports.xml').iter('Teleport'):
+            dest=int(t.attrib['To'])
+            if dest not in masks or dest==map_id:continue
+            setting=ET.parse(map_metadata(bundle,dest)/'MapSetting.xml').getroot().find('Base')
+            if setting is None or setting.get('IsCopyScene')!='false':continue
+            x,y,ex,ey,radius,gid=map(int,(t.attrib['X'],t.attrib['Y'],t.attrib['ToX'],t.attrib['ToY'],t.attrib['Radius'],t.attrib['Code']))
+            if radius<=40 or not walkable(dest,ex,ey):continue
+            candidates=[(x,y)]+[(x+dx,y+dy) for dx in range(-radius,radius+1,20) for dy in range(-radius,radius+1,20)]
+            candidates=[p for p in candidates if math.hypot(p[0]-x,p[1]-y)+40<radius and walkable(map_id,*p)]
+            if not candidates:continue
+            ax,ay=min(candidates,key=lambda p:math.hypot(p[0]-x,p[1]-y))
+            portals.append(f'{map_id} {gid} {dest} {levels[dest]} {x} {y} {ex} {ey} {radius} {ax} {ay}\n')
+    (directory/'maps.txt').write_text(index)
+    (directory/'npcs.txt').write_text(npcs)
+    if portals:
+        data=''.join(portals).encode()
+        (directory/'portals.txt').write_bytes(data)
+        (directory/'portals.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
     config = digest(task_file)
     index_sha = hashlib.sha256((index + npcs).encode()).hexdigest()
     (directory / 'policy.txt').write_text(f'{config} {resource_sha} {index_sha} 750 120000 15000 100000 128 2 40 {count}\n')
@@ -135,7 +167,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100)
         (directory/'quest-shop.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
                       'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence,
-                      'reviewed_shop_rules':shop_rules}), flush=True)
+                      'reviewed_shop_rules':shop_rules,'map_ids':list(map_ids),'portal_index_sha256':hashlib.sha256(''.join(portals).encode()).hexdigest()}), flush=True)
     return expected
 
 
@@ -195,7 +227,7 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend)
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps)
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
     if args.allocate:
@@ -266,6 +298,8 @@ def run(args):
             require(completed==expected,'wrong quest chain')
             quest_receipts=[r for r in receipts if r[1]!='b3.attributes.allocate']
             require(len(quest_receipts)==log.count('main-step=QUEUED')==log.count('main-step=CONFIRMED'),'send/receipt mismatch')
+            if args.require_portal:
+                require(log.count('main-portal=PASS')>0 and log.count('main-portal=PASS')==log.count('main-portal-region=PASS'),'normal same-socket portal and persisted destination required')
             if args.allocate:
                 require(len(receipts)==len(quest_receipts)+1 and log.count('b3-attributes=QUEUED')==log.count('b3-attributes=PASS')==1,'missing real B3 allocation and fresh profile proof')
         elif args.scenario=='party':
@@ -311,6 +345,8 @@ if __name__=='__main__':
     p.add_argument('--development-fixture',action='store_true')
     p.add_argument('--db-oracle',type=Path,help='private 0600 loopback QA SELECT-only connection file (never passed to worker)')
     p.add_argument('--count',type=int,default=6)
+    p.add_argument('--mainline-maps',type=lambda x:tuple(map(int,x.split(','))),default=(6,),help='explicit bounded verified maps for this QA case; runtime chooses gates from config')
+    p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
     p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')
     p.add_argument('--allocate',action='store_true',help='B3 opt-in: allocate 4 naturally earned points after mainline, verify persistence')
     p.add_argument('--team-capacity',type=int,default=0,help='verified from exact source KTTeamManager.MaxTeamSize')

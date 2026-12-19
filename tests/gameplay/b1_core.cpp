@@ -1,5 +1,5 @@
 #include "../../src/gameplay/movement/planner.hpp"
-#include "../../src/gameplay/movement/portal.hpp"
+#include "../../src/gameplay/movement/map_route.hpp"
 #include "../../src/gameplay/combat/planner.hpp"
 #include "../../src/gameplay/loot/planner.hpp"
 #include <ktmcore/serialization/layouts.hpp>
@@ -95,6 +95,16 @@ int main() {
     gate.id = 2;
     gate.position={100,100};
     CHECK(movement::plan_portal(view,worker,gate,1,*schema,9,110,2000,"approach").approach);
+
+    const movement::MapGate direct{1,5,{3,"g",{100,100},4,0,{4,5},100},{100,100}};
+    const movement::MapGate via{1,0,{4,"g",{20,20},2,0,{4,5},100},{20,20}};
+    const movement::MapGate onward{2,0,{5,"g",{10,10},4,0,{4,5},100},{10,10}};
+    const std::vector<movement::MapGate> gates{direct,via,onward};
+    const std::vector<ktmcore::gameplay::MapId> goals{4};
+    CHECK(movement::next_map_gate(gates,1,1,goals,{10,10})->gate.id==4);
+    CHECK(movement::next_map_gate(gates,1,5,goals,{10,10})->gate.id==3);
+    CHECK(!movement::next_map_gate(gates,4,5,goals,{10,10}));
+    CHECK(!movement::next_map_gate(gates,9,5,goals,{10,10}));
 
     // The server-derived drop is represented in ktmcore's scene before
     // the independent B1 loot planner can propose a side-effect.

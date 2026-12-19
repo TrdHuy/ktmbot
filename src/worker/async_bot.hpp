@@ -122,8 +122,11 @@ class AsyncBot {
         if(phase_!=Phase::online && request_tracker_.status()==proto::RequestTracker::Status::waiting)
             (void)request_tracker_.observe(f.command,auth_generation_);
         if(phase_==Phase::region_play&&f.command==106){
-            if(!qa_portal_intent_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!projection_||
-               !projection_->acknowledge_region_play(qa_portal_intent_->session,text_frame(f)))
+            auto main_entry=cfg_.main_quest?main_quest_.region_entry():std::nullopt;
+            const auto* identity=qa_portal_intent_?&qa_portal_intent_->session:(main_entry?&main_entry->first:nullptr);
+            if(!identity||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!projection_||
+               (main_entry&&(!cfg_.main_policy||!cfg_.main_policy()))||
+               !projection_->acknowledge_region_play(*identity,text_frame(f)))
                 throw std::runtime_error("portal destination PLAY denied");
             if(!peer_||!peer_->send({124,{}}))throw std::runtime_error("portal region queue full");
             phase(Phase::region_sync,"portal-region-sync");
@@ -532,6 +535,16 @@ public:
             open_peer(Phase::login,"login");return;
         }
         if(phase_==Phase::region_sync&&projection_&&!projection_->snapshot().map_resync_required){
+            if(cfg_.main_quest&&!qa_portal_intent_){
+                auto entry=main_quest_.region_entry();
+                if(!entry||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!cfg_.main_policy||!cfg_.main_policy()||
+                   !main_quest_.region_entered(projection_->view(entry->first),cfg_.qa_finish_intent)){
+                    suspend("main quest portal region lost authority");return;
+                }
+                std::cout<<"main-portal-region=PASS role="<<role_<<" map="<<projection_->snapshot().map<<" generation="<<auth_generation_<<"\n"<<std::flush;
+                metrics_.online_ms+=now-start_online_;accumulate();auth_inflight_=false;next_action_=now+cfg_.retry_backoff_ms;
+                phase(Phase::backoff,"main-portal-reload");return;
+            }
             if(!qa_portal_intent_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
                !projection_->view(qa_portal_intent_->session).fresh_for(qa_portal_intent_->session)){
                 suspend("portal region sync lost authority");return;
@@ -545,9 +558,13 @@ public:
         }
         if(phase_==Phase::online){
             if(projection_ && projection_->snapshot().map_resync_required){
-                if(qa_portal_stage_==QaPortalStage::waiting&&qa_portal_reply_&&qa_portal_intent_&&
-                   cfg_.qa_lease_valid&&cfg_.qa_lease_valid()&&
-                   projection_->begin_region_entry(qa_portal_intent_->session,cfg_.qa_move->portal->destination)){
+                auto main_entry=cfg_.main_quest?main_quest_.region_entry():std::nullopt;
+                const bool qa_entry=qa_portal_stage_==QaPortalStage::waiting&&qa_portal_reply_&&qa_portal_intent_;
+                const auto* identity=qa_entry?&qa_portal_intent_->session:(main_entry?&main_entry->first:nullptr);
+                const auto destination=qa_entry?cfg_.qa_move->portal->destination:(main_entry?main_entry->second:0);
+                if(identity&&cfg_.qa_lease_valid&&cfg_.qa_lease_valid()&&
+                   (!main_entry||(cfg_.main_policy&&cfg_.main_policy()))&&
+                   projection_->begin_region_entry(*identity,destination)){
                     try {
                         queue(106,std::to_string(role_));
                         phase(Phase::region_play,"portal-region-play");
