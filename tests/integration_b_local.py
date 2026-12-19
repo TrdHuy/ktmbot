@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Local-only gameplay integration harness; never silently treats a reduced/old backend as acceptance.
+
+Start a real isolated QA server first. Resource metadata is taken from the same
+bundle the server runs. This harness writes only worker policies and BotStore
+through the normal Manager API; it does not seed GameDB or alter rules.
+"""
+import argparse
+import hashlib
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def resource_manifest(bundle):
+    root = bundle / 'resources'
+    return hashlib.sha256(''.join(digest(p) + '  ' + p.relative_to(root).as_posix() + '\n'
+        for p in sorted(root.rglob('*')) if p.is_file()).encode()).hexdigest()
+
+
+def map_metadata(bundle, map_id):
+    root = bundle / 'resources/Config'
+    maps = ET.parse(root / 'Config/KT_Map/MapConfig.xml').getroot()
+    entry = [x for x in maps if x.tag == 'Map' and int(x.get('ID', '-1')) == map_id]
+    require(len(entry) == 1, f'map {map_id} missing/ambiguous')
+    return root / 'MapConfig' / entry[0].attrib['MapCode']
+
+
+def prepare_mainline(bundle, directory, count, resource_sha):
+    task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
+    tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
+    roots = [t for t in tasks.values() if t['TaskClass'] == '0' and int(t['PrevTask']) <= 0 and int(t['MinLevel']) <= 1]
+    require(len(roots) == 1, 'unique starter quest required')
+    t = roots[0]; expected = []
+    for i in range(count):
+        expected.append(int(t['ID']))
+        if i + 1 < count:
+            next_t = tasks[int(t['NextTask'])]
+            require(int(next_t['PrevTask']) == expected[-1], 'mainline chain mismatch')
+            t = next_t
+    folder = map_metadata(bundle, 6)
+    directory.mkdir()
+    (directory / 'SystemTasks.xml').write_bytes(task_file.read_bytes())
+    size = ET.parse(folder / 'Obs.xml').getroot().attrib
+    mask = folder / 'Obs.txt'
+    (directory / 'obs-6.bin').write_bytes(mask.read_bytes())
+    index = f"6 {size['MapWidth']} {size['MapHeight']} {digest(mask)}\n"
+    npcs = ''.join(f"6 {n.attrib['Code']} {n.attrib['X']} {n.attrib['Y']}\n" for n in ET.parse(folder / 'npcs.xml').iter('NPC'))
+    (directory / 'maps.txt').write_text(index)
+    (directory / 'npcs.txt').write_text(npcs)
+    config = digest(task_file)
+    index_sha = hashlib.sha256((index + npcs).encode()).hexdigest()
+    (directory / 'policy.txt').write_text(f'{config} {resource_sha} {index_sha} 750 20000 15000 100000 128 2 40 {count}\n')
+    print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
+                      'map_index_sha256': index_sha}), flush=True)
+    return expected
+
+
+def prepare_party(bundle, directory, resource_sha, capacity):
+    folder = map_metadata(bundle, 6)
+    flags = ET.parse(folder / 'MapSetting.xml').getroot().find('Team')
+    require(flags is not None and flags.get('AllowTeam') == 'true', 'party disabled')
+    permissions = [flags.attrib[x] for x in ('AllowCreateTeam','AllowInviteToTeam','AllowJoinTeam','AllowLeaveTeam')]
+    require(all(x in ('true','false') for x in permissions), 'invalid map permissions')
+    require(2 <= capacity <= 64, 'verify capacity from source first')
+    directory.mkdir()
+    (directory / 'party.txt').write_text(f"{resource_sha} 20000 1500 128 512 4 200\n6 {' '.join(str(int(x == 'true')) for x in permissions)} {capacity}\n")
+    (directory / 'chat.txt').write_text('Hello party\nReady for quest\n')
+
+
+def prepare_portal(bundle, directory, resource_sha, destination):
+    folder = map_metadata(bundle, 6)
+    map_metadata(bundle, destination)
+    gates = [x.attrib for x in ET.parse(folder / 'teleports.xml').iter('Teleport') if int(x.get('To', '-1')) == destination]
+    require(len(gates) == 1, 'unique gate required')
+    gate = gates[0]; x,y,ex,ey,radius,gid = map(int, (gate['X'],gate['Y'],gate['ToX'],gate['ToY'],gate['Radius'],gate['Code']))
+    size = ET.parse(folder / 'Obs.xml').getroot().attrib
+    width,height = int(size['MapWidth']),int(size['MapHeight'])
+    cols = 1 << (((width+19)//20-1).bit_length()); rows = 1 << (((height+19)//20-1).bit_length())
+    raw = (folder/'Obs.txt').read_bytes()
+    require(len(raw) == cols*rows and radius > 40, 'invalid source gate/mask')
+    points = [(x,y)] + [(x+dx,y+dy) for dx in range(-radius,radius+1,20) for dy in range(-radius,radius+1,20)]
+    valid = [p for p in points if 0 <= p[0] < width and 0 <= p[1] < height and math.hypot(p[0]-x,p[1]-y)+40<radius and raw[(p[0]//20)*rows+p[1]//20]==1]
+    require(valid, 'no walkable approach'); tx,ty=min(valid,key=lambda p:math.hypot(p[0]-x,p[1]-y))
+    directory.mkdir(); (directory/'Obs.txt').write_bytes(raw)
+    (directory/'move.txt').write_text(f'6 {width} {height} {tx} {ty} 50000 100000 128 2 40 {resource_sha}\n')
+    (directory/'portal.txt').write_text(f'{gid} {destination} {ex} {ey} {radius} {x} {y}\n')
+
+
+def run(args):
+    bundle = args.bundle.resolve(); manifest = json.loads((bundle/'components.json').read_text())
+    resource_sha = resource_manifest(bundle)
+    fixture = manifest.get('local_development_fixture')
+    source_parity = manifest.get('mode') == 'direct-source-parity-qa-only' and not fixture
+    if not source_parity:
+        require(args.development_fixture, 'explicit --development-fixture required for old/reduced backend')
+    else:
+        require(resource_sha == manifest['resource_manifest_sha256'], 'resource hash mismatch')
+    print(json.dumps({'source_parity':source_parity,'submodules':manifest.get('submodules'),
+                      'fixture':fixture,'resource_sha256':resource_sha,'manager_sha256':digest(args.manager),
+                      'worker_sha256':digest(args.worker)}),flush=True)
+    require(os.environ.get('KTM_BOT_PASSWORD'), 'QA credential required')
+    require(os.environ.get('KTM_BOT_HOST','127.0.0.1')=='127.0.0.1', 'loopback only')
+    for port in (23011,23870):
+        with socket.create_connection(('127.0.0.1',port),timeout=2): pass
+    # Retain diagnostic logs and local BotStore evidence, not passwords.
+    root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
+    directory=root/'knowledge'
+    expected=None
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha)
+    elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity)
+    else: prepare_portal(bundle,directory,resource_sha,args.destination)
+    if args.allocate:
+        require(args.scenario=='mainline','allocation requires naturally earned quest points')
+        (directory/'attribute-policy.txt').write_text('1 1 1 1 4\n')
+    db=root/'bots.sqlite'; token=secrets.token_hex(24); procs=[]
+    with socket.socket() as s:
+        s.bind(('127.0.0.1',0)); port=s.getsockname()[1]
+    def spawn(name,argv,env):
+        log=(root/(name+'.log')).open('w')
+        p=subprocess.Popen(argv,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+        procs.append((p,log)); return p
+    def api(method,path,params=None):
+        conn=http.client.HTTPConnection('127.0.0.1',port,timeout=3)
+        try:
+            conn.request(method,path+('?' + urllib.parse.urlencode(params) if params else ''),headers={'Authorization':'Bearer '+token})
+            res=conn.getresponse(); payload=res.read(); require(res.status<400,f'API {path} {res.status}'); return json.loads(payload)
+        finally: conn.close()
+    try:
+        manager=spawn('manager',[str(args.manager.resolve()),str(db),str(port)],dict(os.environ,KTM_ADMIN_TOKEN=token))
+        for _ in range(100):
+            try: api('GET','/health'); break
+            except (OSError, RuntimeError):
+                require(manager.poll() is None,'manager exited'); time.sleep(.05)
+        else: raise RuntimeError('manager startup timeout')
+        accounts=['ktb'+secrets.token_hex(4) for _ in range(2 if args.scenario=='party' else 1)]
+        for i,a in enumerate(accounts):
+            api('POST','/bot',{'id':a,'account':a,'world':'qa','group':'helpers','profile':'eco'})
+            settings=[]
+            if args.scenario=='mainline': settings=[('main_quest','enabled')]
+            if args.scenario=='party': settings=[('party','lead' if i==0 else 'join'),('party_partner','P'+accounts[1-i][2:])]
+            for key,value in settings: api('POST','/config',{'scope':'bot','subject':a,'key':key,'value':value})
+            api('POST','/start',{'id':a})
+        env=dict(os.environ,KTM_BOT_MAX_SESSIONS=str(len(accounts)),KTM_BOT_MAX_AUTH=str(len(accounts)),KTM_BOT_OBSERVE_GAMEPLAY='1',KTM_BOT_RUN_SECONDS='0',KTM_BOT_TEST_DISCONNECT_AFTER_SECONDS='0')
+        key={'mainline':'KTM_BOT_MAIN_QUEST_DIR','party':'KTM_BOT_PARTY_DIR','portal':'KTM_BOT_QA_MOVE_DIR'}[args.scenario]
+        env[key]=str(directory)
+        worker=spawn('worker',[str(args.worker.resolve()),str(db),'qa'],env)
+        terminal={'mainline':'main-quest=PASS','party':'b6-party=PASS','portal':'b1-portal=PASS'}[args.scenario]
+        deadline=time.monotonic()+args.timeout
+        while time.monotonic()<deadline:
+            log=(root/'worker.log').read_text(errors='replace')
+            require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','b6-party=FAIL','b1-move=FAIL','b1-portal=FAIL')),'worker failed')
+            if log.count(terminal)>=len(accounts):break
+            time.sleep(.25)
+        else: raise RuntimeError('gameplay proof timeout')
+        with sqlite3.connect(db) as sql:
+            receipts=sql.execute('SELECT bot_id,operation,status,server_result FROM intents').fetchall()
+        require(receipts and all(status=='confirmed' and receipt for _,_,status,receipt in receipts),'unresolved or missing journal receipts')
+        if args.scenario=='mainline':
+            completed=[int(x) for x in re.findall(r'main-task=COMPLETE task=(\d+)',log)]
+            require(completed==expected,'wrong quest chain')
+            quest_receipts=[r for r in receipts if r[1]!='b3.attributes.allocate']
+            require(len(quest_receipts)==log.count('main-step=QUEUED')==log.count('main-step=CONFIRMED'),'send/receipt mismatch')
+            if args.allocate:
+                require(len(receipts)==len(quest_receipts)+1 and log.count('b3-attributes=QUEUED')==log.count('b3-attributes=PASS')==1,'missing real B3 allocation and fresh profile proof')
+        elif args.scenario=='party':
+            rows=re.findall(r'b6-party=PASS role=(\d+) peer=(\d+) team=(\d+) leader=(\d+) mode=(lead|join) members=(\d+) generation=(\d+)',log)
+            require(len(rows)==2 and rows[0][0]!=rows[1][0] and rows[0][1]==rows[1][0] and rows[1][1]==rows[0][0] and rows[0][2:4]==rows[1][2:4] and all(r[5]=='2' for r in rows),'party membership mismatch')
+            require(len(receipts)==3 and log.count('b6-chat=GREETING')==log.count('b6-chat=REPLY')==1,'missing party/chat proof')
+        else:
+            require(log.count('b1-portal=QUEUED')==1 and log.count('b1-portal-region=PASS')==1 and len(receipts)==2,'same-socket + persistent portal proof required')
+        print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity}',flush=True)
+    finally:
+        for p,log in reversed(procs):
+            if p.poll() is None:
+                try: os.killpg(p.pid,signal.SIGTERM); p.wait(timeout=8)
+                except subprocess.TimeoutExpired: os.killpg(p.pid,signal.SIGKILL); p.wait(timeout=3)
+                except ProcessLookupError: pass
+            log.close()
+        if (root/'worker.log').exists():
+            lines=(root/'worker.log').read_text(errors='replace').splitlines()
+            print('\n'.join(l for l in lines if any(x in l for x in ('main-','b6-','b1-','b3-','async-bot-online','worker-summary','gameplay-session-reload')))[-16000:],flush=True)
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ('bundle','manager','worker','evidence'): p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--scenario',choices=['mainline','party','portal'],required=True)
+    p.add_argument('--development-fixture',action='store_true')
+    p.add_argument('--count',type=int,default=6)
+    p.add_argument('--allocate',action='store_true',help='B3 opt-in: allocate 4 naturally earned points after mainline, verify persistence')
+    p.add_argument('--team-capacity',type=int,default=0,help='verified from exact source KTTeamManager.MaxTeamSize')
+    p.add_argument('--destination',type=int,default=28)
+    p.add_argument('--timeout',type=int,default=360)
+    run(p.parse_args())

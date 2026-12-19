@@ -87,7 +87,7 @@ namespace ktmbot::social {
     // Prevent sending a stale accept after any later team invitation arrived.
     if (action.kind==ActionKind::party_accept &&
         (action.invite_serial==0 || world.team.serial()!=action.invite_serial ||
-         action.team<=0 || action.target<=0)) return {};
+         action.team<0 || action.target<=0)) return {};
     if (action.kind==ActionKind::party_invite || action.kind==ActionKind::party_approve ||
         action.kind==ActionKind::party_leave) {
         if (world.team.id()!=action.team) return {};

@@ -2,6 +2,7 @@
 #include "../gameplay/quest/mainline.hpp"
 #include "../gameplay/movement/grid.hpp"
 #include "qa_quest.hpp" // shared journal callback types; no QA quest logic is invoked
+#include "attribute_session.hpp"
 #include <openssl/sha.h>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +25,7 @@ struct QuestResources {
     std::string config_sha,resource_sha;
     int search_limit=0;
     unsigned max_completed=0;
+    std::optional<AttributePolicy> attribute_policy;
     std::uint64_t decision_ms=0,move_wait_ms=0,reply_ms=0;
     static std::string read(const std::filesystem::path& p,std::size_t max){
         if(std::filesystem::file_size(p)>max)throw std::runtime_error("quest resource exceeds budget");
@@ -71,6 +73,7 @@ struct QuestResources {
             if(r->grids.at(map)->walkable({float(x),float(y)}))r->npcs.push_back({map,code,{float(x),float(y)}});
         }
         if(!points.eof()||r->npcs.empty())throw std::runtime_error("invalid NPC index");
+        if(std::filesystem::exists(dir/"attribute-policy.txt"))r->attribute_policy=AttributePolicy::load(dir/"attribute-policy.txt");
         return r;
     }
     std::optional<geo::Position> landmark(int map,int code,geo::Position here)const{
@@ -102,6 +105,7 @@ class MainQuest {
         bool reloading=false;
     };
     mq::Observed observed_;
+    AttributeSession attributes_;
     std::optional<Pending> pending_;
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
@@ -130,10 +134,12 @@ class MainQuest {
 public:
     bool failed()const{return failed_;}
     bool done()const{return done_;}
-    void bind(const ktmcore::session::World& w,const contracts::SessionIdentity& id){observed_.bind(w,id);}
+    bool scene_pulse_allowed()const{return !pending_||pending_->kind!=Kind::move;}
+    void bind(const ktmcore::session::World& w,const contracts::SessionIdentity& id){observed_.bind(w,id);attributes_.bind();}
     void observe(int cmd,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& w,
-                 const contracts::SessionIdentity& id,std::uint64_t now){observed_.observe(cmd,ev,w,id,now);}
+                 const contracts::SessionIdentity& id,std::uint64_t now){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);}
     void interrupted(const QaFinishIntent& finish){
+        if(final_reload_)attributes_.interrupted(finish);
         if(pending_&&!pending_->reloading){(void)unresolved(finish);fail("connection lost with pending action; manual reconciliation required");}
     }
     // true requests a normal fresh role load; no command is resent.
@@ -149,6 +155,11 @@ public:
             if(view.session.connection_generation<=final_generation_)return false;
             if(!observed_.loaded_completion(final_task_,final_level_,final_xp_)){
                 fail("final quest state did not persist");return false;
+            }
+            if(cfg.attribute_policy&&!attributes_.done()){
+                bool reload=attributes_.tick(*cfg.attribute_policy,view,budget,schema,now,cfg.reply_ms,start,finish,send);
+                if(attributes_.failed())fail("B3 attribute slice failed");
+                if(!attributes_.done())return reload;
             }
             done_=true;
             std::cout<<"main-quest=PASS count="<<completed_<<" last="<<final_task_<<" level="<<final_level_

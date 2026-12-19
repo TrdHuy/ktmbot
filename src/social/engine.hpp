@@ -89,7 +89,7 @@ struct Commitment {
     std::int64_t team = -1;
     std::string purpose;
     bool released = false; // Only the goal owner may release it; serialize in BotStore.
-    [[nodiscard]] bool active() const noexcept { return team > 0 && !released; }
+    [[nodiscard]] bool active() const noexcept { return team >= 0 && !released; }
 };
 
 enum class ActionKind {
@@ -156,7 +156,7 @@ public:
     void restore_commitment(Commitment state) { commitment_ = std::move(state); }
     [[nodiscard]] const Commitment& commitment() const noexcept { return commitment_; }
     [[nodiscard]] bool commit(const PartyView& observed_team, std::int64_t role, std::string purpose) {
-        if (observed_team.id <= 0 || !observed_team.has(role) || purpose.empty()) return false;
+        if (observed_team.id < 0 || !observed_team.has(role) || purpose.empty()) return false;
         commitment_ = {observed_team.id,std::move(purpose),false};
         return true;
     }
@@ -182,7 +182,7 @@ public:
         const auto channel = static_cast<std::int32_t>(incoming.channel);
         if (std::find(policy_.allowed_chat_channels.begin(),policy_.allowed_chat_channels.end(),channel)
             == policy_.allowed_chat_channels.end()) return {{},"channel_denied"};
-        if (incoming.channel == Channel::team && (team.id <= 0 || !team.has(gate.session.role_id))) return {{},"not_in_team"};
+        if (incoming.channel == Channel::team && (team.id < 0 || !team.has(gate.session.role_id))) return {{},"not_in_team"};
         if (incoming.channel == Channel::family && !in_family) return {{},"not_in_family"};
         if (incoming.channel == Channel::guild && !in_guild) return {{},"not_in_guild"};
         if (incoming.channel == Channel::global && level < 20) return {{},"server_level_requirement"};
@@ -212,9 +212,9 @@ public:
                                  std::uint64_t now, std::string intent_id,
                                  std::optional<Invite> incoming = std::nullopt) const {
         if (!ready(gate,observed)) return {{},"worker_or_state_not_ready"};
-        if (team.id > 0 && !team.has(gate.session.role_id)) return {{},"invalid_party_projection"};
+        if (team.id >= 0 && !team.has(gate.session.role_id)) return {{},"invalid_party_projection"};
         if (commitment_.active() && team.id != commitment_.team) return {{},"commitment_requires_reconciliation"};
-        const bool member = team.id > 0;
+        const bool member = team.id >= 0;
         const bool leader = member && team.leader == gate.session.role_id;
         bool allowed = false;
         std::string_view reason = "not_eligible";
@@ -232,7 +232,7 @@ public:
             reason="request_requires_empty_party_and_map_permission"; break;
         case ActionKind::party_accept:
             allowed = policy_.party_join && !member && map.join == true && incoming &&
-                      incoming->team > 0 && incoming->sender > 0 && incoming->serial > 0 &&
+                      incoming->team >= 0 && incoming->sender > 0 && incoming->serial > 0 &&
                       incoming->sender != gate.session.role_id && incoming->sender == target &&
                       incoming->team == team_id;
             reason="accept_requires_observed_invite_serial_and_map_permission"; break;
@@ -289,11 +289,11 @@ public:
         const auto me=action.request.session.role_id;
         bool verified=false;
         switch(action.kind) {
-        case ActionKind::party_create: verified=team.id>0 && team.leader==me && team.has(me); break;
+        case ActionKind::party_create: verified=team.id>=0 && team.leader==me && team.has(me); break;
         case ActionKind::party_accept: verified=team.id==action.team && team.has(me); break;
-        case ActionKind::party_request: verified=team.id>0 && team.has(me) && team.has(action.target); break;
+        case ActionKind::party_request: verified=team.id>=0 && team.has(me) && team.has(action.target); break;
         case ActionKind::party_approve: verified=team.id==action.team && team.has(action.target); break;
-        case ActionKind::party_leave: verified=team.id<=0 && !team.has(me); break;
+        case ActionKind::party_leave: verified=team.id<0 && !team.has(me); break;
         case ActionKind::party_invite: verified=team.id==action.team && team.has(action.target); break;
         default: break;
         }
@@ -310,7 +310,7 @@ public:
                                         const PartyView& team, std::int64_t my_map,
                                         std::int64_t x, std::int64_t y, bool leader_position_fresh) const {
         if (!leader_position_fresh || !ready(gate,observed) || !policy_.follow_leader) return {{},"state_or_policy_denied"};
-        if (team.id<=0 || team.leader<=0 || team.leader==gate.session.role_id || !team.has(gate.session.role_id)) return {{},"no_other_leader"};
+        if (team.id<0 || team.leader<=0 || team.leader==gate.session.role_id || !team.has(gate.session.role_id)) return {{},"no_other_leader"};
         for (const auto& m:team.members) if (m.role==team.leader) {
             if (m.map!=my_map) return {{},"cross_map_requires_B1_portal"};
             const auto dx=static_cast<long double>(m.x)-x;

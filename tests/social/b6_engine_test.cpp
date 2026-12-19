@@ -49,7 +49,7 @@ try{
     auto denied_create=perms; denied_create.create=false;
     require(!a.party(alice,alice_state,empty,denied_create,ActionKind::party_create,0,-1,10000,"map-create-denied"),
             "create requires separate GameServer AllowCreateTeam permission");
-    PartyView first{88,101,{{101,6,100,100}}, {}};
+    PartyView first{0,101,{{101,6,100,100}}, {}};
     auto created_result=a.reconcile_party(*created.action,alice_state,first,true);
     require(created_result.committed_for(alice.session),"observed server team creation");
     auto invited=a.party(alice,alice_state,first,perms,ActionKind::party_invite,102,-1,10001,"invite-bob");
@@ -59,19 +59,19 @@ try{
     auto requested=b.party(bob,bob_state,empty,perms,ActionKind::party_request,101,-1,10002,"ask-alice");
     require(requested && !b.reconcile_party(*requested.action,bob_state,first,true).postcondition_verified,
             "request does not confirm before bot joins target team");
-    Invite invitation{88,101,3};
-    auto accepted=b.party(bob,bob_state,empty,perms,ActionKind::party_accept,101,88,10002,"accept-alice",invitation);
+    Invite invitation{0,101,3};
+    auto accepted=b.party(bob,bob_state,empty,perms,ActionKind::party_accept,101,0,10002,"accept-alice",invitation);
     require(accepted && accepted.action->invite_serial==3,"accept observed invite with correct serial");
-    auto wrong_sender=b.party(bob,bob_state,empty,perms,ActionKind::party_accept,999,88,10002,"bad-invite",invitation);
+    auto wrong_sender=b.party(bob,bob_state,empty,perms,ActionKind::party_accept,999,0,10002,"bad-invite",invitation);
     require(!wrong_sender,"cannot accept spoofed invite sender");
-    PartyView united{88,101,{{101,6,100,100},{102,6,0,0}}, {}};
+    PartyView united{0,101,{{101,6,100,100},{102,6,0,0}}, {}};
     require(b.reconcile_party(*requested.action,bob_state,united,true).committed_for(bob.session),
             "join request verified against target leader in authoritative roster");
     PartyView different{99,999,{{999,6,1,1},{102,6,2,2}}, {}};
     require(!b.reconcile_party(*requested.action,bob_state,different,true).committed_for(bob.session),
             "joining an unrelated party is not confirmation of requested team");
     auto applicants=first; applicants.applicants={102};
-    auto approved=a.party(alice,alice_state,applicants,perms,ActionKind::party_approve,102,88,10002,"approve-bob");
+    auto approved=a.party(alice,alice_state,applicants,perms,ActionKind::party_approve,102,0,10002,"approve-bob");
     require(approved && a.reconcile_party(*approved.action,alice_state,united,true).committed_for(alice.session),
             "leader approves observed applicant and verifies joined member");
     require(b.reconcile_party(*accepted.action,bob_state,united,true).committed_for(bob.session),
@@ -79,7 +79,7 @@ try{
     require(a.reconcile_party(*invited.action,alice_state,united,true).committed_for(alice.session),
             "Alice invite verified after server-observed member");
     require(b.commit(united,102,"do-quest-together"),"commit team activity");
-    require(!b.party(bob,bob_state,united,perms,ActionKind::party_leave,0,88,10003,"leave-early"),
+    require(!b.party(bob,bob_state,united,perms,ActionKind::party_leave,0,0,10003,"leave-early"),
             "cannot abandon team promise");
     auto follow=b.follow(bob,bob_state,united,6,0,0,true);
     require(follow.target && follow.target->leader==101 && follow.target->x==100 &&
@@ -88,8 +88,8 @@ try{
     united.members[0].map=7;
     require(!b.follow(bob,bob_state,united,6,0,0,true).target,"cross-map requires B1 portal");
     united.members[0].map=6;
-    require(b.release_commitment(88),"release only same active team");
-    auto leaving=b.party(bob,bob_state,united,perms,ActionKind::party_leave,0,88,10004,"leave-later");
+    require(b.release_commitment(0),"release only same active team");
+    auto leaving=b.party(bob,bob_state,united,perms,ActionKind::party_leave,0,0,10004,"leave-later");
     require(leaving,"can leave after explicit release");
     require(on_lost_ack(leaving.action->request.has_side_effect)==RequestPhase::indeterminate,
             "lost ACK requires reconciliation and never blind replay");
@@ -117,7 +117,7 @@ try{
     require(!b.party(bob,stale,empty,perms,ActionKind::party_create,0,-1,15000,"fenced"),
             "fail closed after stale generation");
     auto denied=perms;denied.leave=std::nullopt;
-    require(!a.party(alice,alice_state,first,denied,ActionKind::party_leave,0,88,15000,"unknown-map"),
+    require(!a.party(alice,alice_state,first,denied,ActionKind::party_leave,0,0,15000,"unknown-map"),
             "unknown map permissions fail closed");
     auto full=first; full.members.resize(6);
     require(!a.party(alice,alice_state,full,perms,ActionKind::party_invite,777,-1,15000,"full-team"),

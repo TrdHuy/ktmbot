@@ -245,14 +245,14 @@ class AsyncBot {
                 monitor_=std::make_unique<SessionMonitor>(*receiver_,role_,snap.map,snap.x,snap.y,ms(),projection_.get());
                 phase_=Phase::online;metrics_.state="online";deadline_=0;start_online_=monotonic_ms();
                 for(const auto& held:buffered_)monitor_->observe(held,ms(),wall_ms());buffered_.clear();
-                // PLAY alone is not the full normal client region-entry flow.
-                // Social discovery needs the server's ordinary 124 handler to
-                // clear WaitingForChangeMap and trigger OnEnterMap.
-                if(cfg_.party){
+                // PLAY alone is not the normal client region-entry flow.
+                // Active gameplay needs 124 to clear WaitingForChangeMap and
+                // trigger OnEnterMap, including after a verified position reload.
+                if(cfg_.party||cfg_.main_quest||cfg_.qa_move){
                     if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
                        !peer_||!peer_->send({124,{}}))
-                        throw std::runtime_error("party initial enter-map could not be queued");
-                    std::cout<<"b6-initial-enter=QUEUED role="<<role_<<" generation="<<auth_generation_<<"\n"<<std::flush;
+                        throw std::runtime_error("initial gameplay enter-map could not be queued");
+                    std::cout<<"gameplay-initial-enter=QUEUED role="<<role_<<" generation="<<auth_generation_<<"\n"<<std::flush;
                 }
                 metrics_.last_ack_ms=monotonic_ms();
                 if(cfg_.gameplay_catalog){
@@ -575,6 +575,12 @@ public:
                 }
             }
             if(cfg_.main_quest&&!main_quest_.done()&&!main_quest_.failed()){
+                // Position/vision is a normal core pulse, not a guessed route
+                // update. Only send when movement is not awaiting server proof.
+                if(main_quest_.scene_pulse_allowed()&&(!monitor_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
+                   !monitor_->tick_scene(ms(),wall_ms(),[&](int cmd,std::span<const std::uint8_t> body){
+                       return peer_&&peer_->send({cmd,ser::Bytes{body.begin(),body.end()}});
+                   }))){suspend("mainline scene pulse failed or lost ownership");return;}
                 const auto view=gameplay_view();
                 const bool owns=cfg_.qa_lease_valid&&cfg_.qa_lease_valid();
                 const bool allowed=cfg_.main_policy&&cfg_.main_policy();

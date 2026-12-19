@@ -120,7 +120,7 @@ public:
         else if(auto id=discover(world.character.bots))peer_=id;
         if(!peer_&&invite_)peer_=invite_->sender;
         if(!peer_)return;
-        const bool joined=team.id>0&&team.has(view.session.role_id)&&team.has(peer_);
+        const bool joined=team.id>=0&&team.has(view.session.role_id)&&team.has(peer_);
         const auto intent=[&]{return std::string("party-")+std::to_string(view.session.lease_epoch)+"-"+
             std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence_);};
         if(joined){
@@ -154,11 +154,11 @@ public:
             return;
         }
         so::Decision decision;
-        if(mode_=="lead"&&team.id<=0)
+        if(mode_=="lead"&&team.id<0)
             decision=engine_->party(budget,view,team,map->second,so::ActionKind::party_create,0,-1,now,intent());
         else if(mode_=="lead"&&team.leader==view.session.role_id)
             decision=engine_->party(budget,view,team,map->second,so::ActionKind::party_invite,peer_,team.id,now,intent());
-        else if(mode_=="join"&&invite_&&invite_->sender==peer_&&team.id<=0)
+        else if(mode_=="join"&&invite_&&invite_->sender==peer_&&team.id<0)
             decision=engine_->party(budget,view,team,map->second,so::ActionKind::party_accept,peer_,invite_->team,now,intent(),invite_);
         else return;
         if(!decision)return;
