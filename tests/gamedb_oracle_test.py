@@ -2,9 +2,14 @@
 from copy import deepcopy
 from pathlib import Path
 import tempfile
+import json
+import struct
+import zlib
 import unittest
 import xml.etree.ElementTree as ET
 from gamedb_oracle import expected_mainline, compare_mainline, GameDBOracle, solo_monster_exp, hunt_kill_counts
+from monster_drop_oracle import read_role_money_events
+from wire_money_audit import FrameAudit
 
 
 class OracleTest(unittest.TestCase):
@@ -86,12 +91,76 @@ class OracleTest(unittest.TestCase):
         rows=[r(1,101,0,20,4),r(2,102,5,15,4),r(3,102,0,5,4),r(4,103,0,20,4)]
         counts=hunt_kill_counts(self.bundle,chain,rows)
         self.assertEqual(counts,{103:3})
-        expected=expected_mainline(self.bundle,self.before,chain,counts)
+        drops=config/'KT_Drop'; drops.mkdir()
+        (drops/'MapDropProfile.xml').write_text('<ArrayOfMapDropInfo><MapDropInfo MonsterID="2201" DropProfile="p"/><MapDropInfo MonsterID="2201" DropProfile="ignored"/></ArrayOfMapDropInfo>')
+        (drops/'DropBuild.xml').write_text('<ArrayOfDropProfile><DropProfile DropProfileID="p" BindMoney="30" Money="0" ItemID="0" Rate="50"/><DropProfile DropProfileID="p" BindMoney="0" Money="0" ItemID="123" Rate="50"/></ArrayOfDropProfile>')
+        (drops/'MonsterDropRate.xml').write_text('<MonsterDropRate/>')
+        event=lambda amount,after,reason,role=7: f'2026-12-19 00:00:00\t1\t1\t1\tqa-account\t{role}\t0\t1\t0\t{amount}\t{after}\t{reason}\n'
+        baseline=event(100,100,'task')+event(1000,1100,'task')+event(150,1250,'task')
+        grant=event(30,1280,'MONSTERDROP | 2201')
+        ledger=baseline+grant
+        with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,chain,counts)
+        expected=expected_mainline(self.bundle,self.before,chain,counts,ledger)
+        self.assertEqual(expected['bound_silver'],1280)
+        self.assertEqual(expected['monster_money']['bound_granted'],30)
+        self.assertEqual(expected['monster_money']['rules'][2201]['bound_per_grant'],30)
+        zero=expected_mainline(self.bundle,self.before,chain,counts,baseline)
+        self.assertEqual(zero['bound_silver'],1250)
+        for wrong in (baseline+grant+grant, baseline+event(31,1281,'MONSTERDROP | 2201'),
+                      baseline+event(30,1280,'MONSTERDROP | 9999'),baseline+event(30,1280,'MONSTERDROP | 2201',8),
+                      baseline+event(30,1281,'MONSTERDROP | 2201'), grant,
+                      ledger+event(30,1310,'MONSTERDROP | 2201')+event(30,1340,'MONSTERDROP | 2201')+event(30,1370,'MONSTERDROP | 2201')):
+            with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,chain,counts,wrong)
+        # Independent expected values cannot absorb a mutated persisted wallet.
+        actual=deepcopy(self.actual); actual.update(main_task=103,xp=950,bound_silver=1280)
+        actual['history'].append([103,1,0]); actual['tasks'].append([13,103,2,0,1])
+        compare_mainline(expected,actual)
+        actual['bound_silver']+=30
+        with self.assertRaises(RuntimeError):compare_mainline(expected,actual)
+        # Real server reader isolates role, does not read an unrelated grant.
+        d=self.bundle/'Events/Year_2026/Month_12/19'; d.mkdir(parents=True)
+        (d/'MoneyEvent.log').write_text(ledger+event(30,30,'MONSTERDROP | 2201',8))
+        self.assertEqual(read_role_money_events(self.bundle/'Events',7),ledger)
+        # Independent QA wire capture: three kills and one nonlethal hit;
+        # exactly one configured grant occurs before the next action.
+        events=[]
+        def emit(kind,**kwargs):events.append({'seq':len(events)+1,'conn':1,'kind':kind,**kwargs})
+        emit('open');emit('C',cmd=50004);emit('S',cmd=138,hex=b'7:0:1250'.hex())
+        for actor in (101,102,102,103):
+            emit('C',cmd=45009,hex=bytes([8,1,24,actor]).hex())
+            if actor==101:emit('S',cmd=138,hex=b'7:0:1280'.hex())
+        emit('close')
+        capture=lambda rows: ''.join(json.dumps(e)+'\n' for e in rows)
+        wire=expected_mainline(self.bundle,self.before,chain,counts,wire_capture=capture(events),receipts=rows)
+        self.assertEqual(wire['bound_silver'],1280)
+        self.assertEqual(wire['monster_money']['grants'][0]['intent'],'1')
+        with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,chain,counts,wire_capture=capture(events[:-1]),receipts=rows)
+        for mutate in (lambda e:e[4].update(hex=b'7:0:1281'.hex()),
+                       lambda e:e[3].update(hex=bytes([8,1,24,111]).hex()),
+                       lambda e:e[4].update(hex=b'8:0:1280'.hex()),
+                       lambda e:e[4].update(seq=99)):
+            bad=deepcopy(events);mutate(bad)
+            with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,chain,counts,wire_capture=capture(bad),receipts=rows)
+
         self.assertEqual(expected['xp'],950) # 700 + 3*50 + 100, not final DB value
         self.assertEqual(expected['kill_counts'],counts)
         with self.assertRaises(RuntimeError):hunt_kill_counts(self.bundle,chain,rows+[rows[-1]])
         with self.assertRaises(RuntimeError):hunt_kill_counts(self.bundle,chain,[r(5,103,0,0,1)])
         with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,chain,{103:1})
+
+    def test_wire_frame_fragmentation_and_no_secrets(self):
+        def client(cmd,payload):
+            tail=struct.pack('<I',123)+payload
+            frame=struct.pack('<IH',len(tail)+3,cmd)+bytes([(zlib.crc32(tail)%255)^(cmd%255)])+tail
+            return bytes(b^0x8c for b in frame)
+        a=FrameAudit(True);data=client(100,b'secret-auth')+client(45009,b'\x08\x01\x18\x05')
+        self.assertEqual(list(a.feed(data[:3])),[])
+        self.assertEqual(list(a.feed(data[3:])),[(100,None),(45009,'08011805')])
+        b=FrameAudit(False);payload=b'7:0:30';frame=struct.pack('<IH',len(payload)+2,138)+payload
+        self.assertEqual(list(b.feed(frame[:6])),[])
+        self.assertEqual(list(b.feed(frame[6:])),[(138,payload.hex())])
+        broken=bytearray(client(45009,b'\x08\x01'));broken[-1]^=1
+        with self.assertRaises(RuntimeError):list(FrameAudit(True).feed(broken))
 
     def test_reject_sql_write_before_process_spawn(self):
         # Construct without connecting: mutation must be rejected before mysql.

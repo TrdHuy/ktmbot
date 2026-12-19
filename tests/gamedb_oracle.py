@@ -17,6 +17,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 from quest_shop_source import rules_for
+from monster_drop_oracle import validated_money_ledger, validated_wire_ledger
 
 TABLES = ('t_roles', 't_tasks', 't_taskslog', 't_goods')
 
@@ -173,7 +174,7 @@ def hunt_kill_counts(bundle, chain, receipts):
     return dict(counts)
 
 
-def expected_mainline(bundle, before, chain, kill_counts=None):
+def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None, wire_capture=None, receipts=()):
     """Calculate expected persisted rewards independently of the C++ planner.
 
     Scope: deterministic mainline talk/quiz, reviewed item use, transfer and
@@ -198,6 +199,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None):
             limit=thresholds.get(level,0);require(limit>0,'missing level threshold')
             if xp<limit:break
             xp-=limit;level+=1
+    had_hunt = False
     for i,taskid in enumerate(chain):
         t=tasks[taskid]
         require(int(t['TaskClass'])==0 and (i==0 or int(t['PrevTask'])==chain[i-1]),'unexpected mainline link')
@@ -206,8 +208,9 @@ def expected_mainline(bundle, before, chain, kill_counts=None):
         kind=int(t['TargetType'])
         require(kind in (0,1,2,3,4,5,8),'unsupported target type in DB oracle')
         if kind in (1,2):
-            # Only normal solo monsters with no normal drop table. The QA
-            # receipt count is the number killed, not the random quest items.
+            had_hunt = True
+            # Only reviewed normal solo monsters. DropID=0 does NOT mean no
+            # ordinary drops; the independent MoneyEvent ledger checks those.
             catalog={int(m.attrib['ID']):m.attrib for m in ET.parse(config/'KT_Monster/Monsters.xml').iter('Monster')}
             monster=catalog.get(int(t['TargetNPC']))
             require(monster and monster.get('DropID')=='0' and monster.get('MonsterType')=='0',
@@ -226,6 +229,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None):
             item,count=int(t['PropsName']),int(t['TargetNum'])
             needed=max(0,count-items[item])
             if needed:
+                require(not had_hunt, 'purchase after random hunt requires temporal wallet review')
                 # Compute from actual source, not worker's quote or ACK.
                 map_index=ET.parse(config/'KT_Map/MapConfig.xml').getroot()
                 entry=[x for x in map_index if x.tag=='Map' and x.get('ID')=='6']
@@ -243,6 +247,14 @@ def expected_mainline(bundle, before, chain, kill_counts=None):
             item,count=map(int,v[:2]);require(item>0 and count>0,'invalid reward values')
             items[item]+=count
         gain(int(t['Experienceaward']));silver+=int(t['Bac']);bound+=int(t['BacKhoa'])
+    drop_evidence = None
+    if wire_capture is not None:
+        require(money_events is None, "select one independent money evidence source")
+        drop_evidence = validated_wire_ledger(config, tasks, kill_counts, before, silver, bound, wire_capture, receipts)
+    elif kill_counts:
+        drop_evidence = validated_money_ledger(config, tasks, kill_counts, before, silver, bound, money_events)
+    if drop_evidence is not None:
+        bound += drop_evidence['bound_granted']
     # Independent final-map/location assertion from the destination NPC source.
     positions=[]
     final=tasks[chain[-1]]
@@ -260,7 +272,8 @@ def expected_mainline(bundle, before, chain, kill_counts=None):
     return {'role':before['role'],'name':before['name'],'level':level,'xp':xp,'silver':silver,
             'bound_silver':bound,'main_task':chain[-1],'chain':chain,'bag':dict(sorted((k,v) for k,v in items.items() if v)),
             'task_config_sha256':sha(task_file),'level_config_sha256':sha(levels_file),'destination_npcs':positions,
-            **({'kill_counts':kill_counts} if kill_counts else {})}
+            **({'kill_counts':kill_counts} if kill_counts else {}),
+            **({'monster_money':drop_evidence} if drop_evidence is not None else {})}
 
 
 def compare_mainline(expected, actual):
@@ -281,8 +294,8 @@ def compare_mainline(expected, actual):
             f'GameDB bag mismatch: expected={expected["bag"]} actual={dict(bag_counts(actual))}')
 
 
-def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=None):
-    expected=expected_mainline(oracle.bundle,before,chain,kill_counts)
+def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=None, money_events=None, wire_capture=None, receipts=()):
+    expected=expected_mainline(oracle.bundle,before,chain,kill_counts,money_events,wire_capture,receipts)
     path=Path(evidence)/'gamedb-oracle.json'
     deadline=time.monotonic()+timeout; error='no sample'; actual=None; previous=None
     while time.monotonic()<deadline:

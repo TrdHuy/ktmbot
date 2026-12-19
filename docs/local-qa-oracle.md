@@ -78,7 +78,7 @@ binary/config hashes are evidence. A failed run can write
 files and account credentials out of evidence. The oracle currently supports
 fixed-reward mainline target types 0/3/4/5/8 (reviewed item and bound-silver
 shop scripts). An experimental hunt slice adds target types 1/2 only for
-reviewed normal monsters without an ordinary drop table,
+reviewed normal monsters with independently verified ordinary money drops,
 and a reviewed cost-free basic attack. Quest item rewards/consumption are
 checked independently. This slice is not a proof of general B1 combat/loot,
 faction, arbitrary crafting/trade, activity rewards or B3/B6 assertions.
@@ -109,7 +109,7 @@ before any retry; do not restore the prior successful snapshot to hide it.
 ### Cập nhật kiểm chứng combat và tổ đội
 
 - Oracle săn quái chỉ áp dụng cho quái thường, solo, không buff tăng EXP và
-  không có bảng rơi vật phẩm thường. `Exp=0` kích hoạt bảng kinh nghiệm mặc
+  nguồn thưởng thường được kiểm tra riêng. `Exp=0` kích hoạt bảng kinh nghiệm mặc
   định của `MonsterDeadHelper.cs`, không có nghĩa là không nhận EXP. Tính
   EXP từng kill theo level hiện tại, từ receipt cast được server xác nhận,
   không lấy EXP trong GameDB làm expected. Kết quả còn phụ thuộc tính đúng
@@ -126,3 +126,32 @@ before any retry; do not restore the prior successful snapshot to hide it.
   chặn rời sớm và roster server của cả hai phía sau rời. Không suy diễn
   hoạt động thật đã hoàn tất từ chat bất kỳ; không phải scheduler hoặc
   bằng chứng cam kết được lưu qua restart. Không thay đổi ADR.
+
+### Random monster money evidence (QA only)
+
+`DropID=0` is not proof of no ordinary rewards. The reviewed old GameServer
+5f6d937 calls `GetDropMonsterDie` before quest/EXP handling;
+`MapDropProfile.xml` maps monster to the first matching profile and
+`DropBuild.xml` defines its eligible reward rows. A normal solo kill
+selects at most one row. RNG outcome is not calculable from XML alone.
+
+For a fresh isolated one-role hunt use `--wire-money-audit` alongside
+`--db-oracle`, `--count 18 --mainline-maps 6,35 --require-portal --require-hunt`.
+The QA-only loopback relay forwards bytes unchanged and retains command
+headers, cast payloads and selected server gameplay packets, not login
+payloads. A grant must be a server wallet notification (138) in the
+window of a uniquely matching confirmed kill intent, with an amount
+allowed by the hashed config. The expected wallet is deterministic
+quest/shop rewards plus the independently counted grants; DB is actual
+only. The wire oracle relies on the worker's confirmed kill receipt
+for hit/death semantics; it does not independently decode every raw
+hit/ACK packet. Unknown sources, ambiguous grants, additional currency,
+reordered or missing capture, and purchases after a hunt fail closed.
+Alternative: `--server-events <GameServer Events directory>` requires
+the real role-scoped MoneyEvent ledger, including ordinary deltas.
+The old fixture has not produced that log. Do not manufacture it.
+Wire audit is fresh-run only; resuming a wire-audited hunt is unsupported.
+
+Round 4 local tests: config/source review and synthetic negative tests
+passed; fresh live mainline runs stopped on earlier movement, so no new
+117 grant was captured and the strict end-to-end blocker remains open.

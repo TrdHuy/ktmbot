@@ -18,11 +18,13 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from gamedb_oracle import GameDBOracle, verify_mainline, expected_mainline, compare_mainline, hunt_kill_counts
+from monster_drop_oracle import read_role_money_events
 from quest_hunt_source import hunt_rules
 from quest_shop_source import rules_for
 
@@ -241,6 +243,9 @@ def run(args):
         require(args.scenario=='mainline' and not args.allocate, 'DB oracle currently supports fixed-reward mainline only')
         oracle=GameDBOracle(bundle,args.db_oracle)
     before=None;resume=None;prefix=[]
+    if args.wire_money_audit:
+        require(oracle is not None and not args.resume_oracle and not args.server_events,
+                'wire money audit requires a fresh one-role mainline Oracle run, no alternate evidence')
     if args.resume_oracle:
         require(oracle is not None and args.scenario=='mainline' and not args.require_portal,
                 'resume requires mainline DB oracle; a prior portal is not current-run proof')
@@ -252,7 +257,13 @@ def run(args):
                 'only previous isolated harness role can resume')
         # Independently recalculate prefix from original fresh baseline and
         # current resources, then prove the account still has that state.
-        proof=expected_mainline(bundle,resume['before'],prefix,resume['expected'].get('kill_counts'))
+        prior_kills=resume['expected'].get('kill_counts')
+        require(not prior_kills or 'wire_sha256' not in resume['expected'].get('monster_money',{}),
+                'resume after wire-audited hunt requires multi-run wire attribution review')
+        prior_events=(args.resume_oracle.parent/'server-money-events.tsv').read_text() if prior_kills else None
+        proof=expected_mainline(bundle,resume['before'],prefix,prior_kills,prior_events)
+        if prior_kills:
+            require(json.loads(json.dumps(proof['monster_money']))==resume['expected'].get('monster_money'), 'prior money evidence mismatch')
         compare_mainline(proof,resume['actual'])
         current=oracle.stable_snapshot(resume['actual']['role'],resume['actual']['name'])
         compare_mainline(proof,current)
@@ -284,7 +295,7 @@ def run(args):
             bots=src.execute('SELECT id,account,role_id,desired,status FROM bots').fetchall()
             require(bots==[(account,account,resume['actual']['role'],'offline','offline')], 'prior BotStore role or lifecycle mismatch')
             require(src.execute('SELECT COUNT(*) FROM leases WHERE expires<>0').fetchone()[0]==0,'prior BotStore lease still active')
-            old=src.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents').fetchall()
+            old=src.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents ORDER BY rowid').fetchall()
             require(old and all(x[0]==account and terminal_receipt(x[2],x[3],x[4]) for x in old),'prior BotStore contains unresolved intents')
             require(hunt_kill_counts(bundle,prefix,old)=={int(k):v for k,v in resume['expected'].get('kill_counts',{}).items()},'prior kill evidence mismatch')
             prior_rows=set(old)
@@ -322,6 +333,19 @@ def run(args):
         env=dict(os.environ,KTM_BOT_MAX_SESSIONS=str(len(accounts)),KTM_BOT_MAX_AUTH=str(len(accounts)),KTM_BOT_OBSERVE_GAMEPLAY='1',KTM_BOT_RUN_SECONDS='0',KTM_BOT_TEST_DISCONNECT_AFTER_SECONDS='0')
         key={'mainline':'KTM_BOT_MAIN_QUEST_DIR','party':'KTM_BOT_PARTY_DIR','portal':'KTM_BOT_QA_MOVE_DIR'}[args.scenario]
         env[key]=str(directory)
+        if args.wire_money_audit:
+            relay=spawn('wire-relay',[sys.executable,str(Path(__file__).with_name('wire_money_audit.py').resolve()),
+                        '--output',str(root/'wire-money.jsonl'),'--ready',str(root/'wire-port.txt')],{})
+            ready=root/'wire-port.txt'
+            until=time.monotonic()+10
+            while time.monotonic()<until:
+                require(relay.poll() is None,'QA relay exited before ready')
+                if ready.is_file():
+                    port_text=ready.read_text().strip()
+                    if port_text.isdigit() and 1<=int(port_text)<=65535:break
+                time.sleep(.05)
+            else:raise RuntimeError('QA relay startup timeout')
+            env['KTM_BOT_GS_PORT']=port_text
         worker=spawn('worker',[str(args.worker.resolve()),str(db),'qa'],env)
         if oracle:
             # Create/enter through the normal protocol but hold quest policy
@@ -353,7 +377,7 @@ def run(args):
             time.sleep(.25)
         else: raise RuntimeError('gameplay proof timeout')
         with sqlite3.connect(db) as sql:
-            rows=sql.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents').fetchall()
+            rows=sql.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents ORDER BY rowid').fetchall()
             require(prior_rows.issubset(set(rows)),'prior intent receipts changed')
             receipts=[(r[0],r[2],r[3],r[4]) for r in rows if (r[0],r[1]) not in prior_intents]
         require(receipts and all(terminal_receipt(op,status,receipt) for _,op,status,receipt in receipts),'unresolved or missing journal receipts')
@@ -393,7 +417,34 @@ def run(args):
                 time.sleep(.2)
             else:raise RuntimeError('worker did not stop before DB assertion')
             kills=hunt_kill_counts(bundle,expected,rows)
-            verify_mainline(oracle,before,expected,root,kill_counts=kills)
+            money_events=None; wire_capture=None
+            if args.wire_money_audit:
+                # Worker is stopped; await relay EOF/close for the final role connection.
+                until=time.monotonic()+5
+                while time.monotonic()<until:
+                    require(relay.poll() is None,'QA relay exited during proof')
+                    wire_capture=(root/'wire-money.jsonl').read_text()
+                    if wire_capture.splitlines() and json.loads(wire_capture.splitlines()[-1]).get('kind')=='close':break
+                    time.sleep(.1)
+                else:raise RuntimeError('QA relay final connection not closed')
+            elif kills:
+                require(args.server_events is not None, 'hunt Oracle requires --server-events from the same isolated GameServer')
+                # Await the asynchronously flushed source ledger. Retry only the
+                # read, never any gameplay intent or expected value from DB.
+                deadline=time.monotonic()+20; error=None
+                while time.monotonic()<deadline:
+                    try:
+                        money_events=read_role_money_events(args.server_events,before['role'])
+                        (root/'server-money-events.tsv').write_text(money_events)
+                        expected_mainline(bundle,before,expected,kills,money_events)
+                        error=None
+                        break
+                    except RuntimeError as exc:
+                        error=str(exc); time.sleep(.5)
+                if error is not None:
+                    (root/'server-money-ledger-fail.json').write_text(json.dumps({'error':error,'kill_counts':kills},indent=2)+'\n')
+                    raise RuntimeError(error)
+            verify_mainline(oracle,before,expected,root,kill_counts=kills,money_events=money_events,wire_capture=wire_capture,receipts=rows)
         print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity} db_oracle={bool(oracle)}',flush=True)
     finally:
         for p,log in reversed(procs):
@@ -423,6 +474,8 @@ if __name__=='__main__':
     p.add_argument('--db-oracle',type=Path,help='private 0600 loopback QA SELECT-only connection file (never passed to worker)')
     p.add_argument('--count',type=int,default=6)
     p.add_argument('--resume-oracle',type=Path,help='resume prior PASS role through normal login; count remains total chain length')
+    p.add_argument('--wire-money-audit',action='store_true',help='fresh isolated one-role QA TCP relay for independent raw wallet evidence')
+    p.add_argument('--server-events',type=Path,help='QA-only real GameServer Events directory; full role money ledger required for hunt Oracle')
     p.add_argument('--require-hunt',action='store_true',help='require actual own damage and kill evidence in this run')
     p.add_argument('--mainline-maps',type=lambda x:tuple(map(int,x.split(','))),default=(6,),help='explicit bounded verified maps for this QA case; runtime chooses gates from config')
     p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
