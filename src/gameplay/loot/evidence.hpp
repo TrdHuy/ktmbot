@@ -1,114 +1,172 @@
 #pragma once
-
-#include "../../contracts/capability.hpp"
-#include <cstdint>
-#include <optional>
+#include "planner.hpp"
 #include <stdexcept>
-#include <utility>
 
 namespace ktmbot::gameplay::loot {
-
+// One source-observed pack, one ordinary request, one positive inventory
+// instance change. The server's 150 reply echoes the supplied GoodsID; it is
+// not itself proof that inventory changed or that this role took the pack.
 class PickupEvidence {
+    std::optional<LootCommand> command_;
+    LootRule rule_;
+    loot_detail::Inventory before_;
+    std::optional<loot_detail::Item> added_;
+    std::int64_t map_=0,total_before_=0,db_before_=0;
+    std::uint64_t started_=0;
+    bool ack_=false,removed_=false,invalid_=false;
+    std::string reason_;
+    contracts::RequestPhase phase_=contracts::RequestPhase::not_sent;
+    void invalid(std::string reason){
+        invalid_=true;reason_=std::move(reason);phase_=contracts::RequestPhase::indeterminate;
+    }
+    bool current(const contracts::SessionIdentity& source)const {
+        return command_&&contracts::same_authority(source,command_->request.session);
+    }
+    bool context(const ktmcore::session::World& world)const {
+        using loot_detail::number;
+        return command_&&number(world.character.role.fields,1)==command_->request.session.role_id&&
+            number(world.character.role.fields,12)==map_;
+    }
+    bool exact_inventory(const ktmcore::session::World& world)const {
+        if(!added_)return false;
+        auto rows=loot_detail::inventory(world);if(!rows)return false;
+        auto expected=before_;expected.insert_or_assign(added_->db,*added_);
+        if(rows->size()!=expected.size())return false;
+        for(const auto& [db,row]:expected){
+            auto it=rows->find(db);
+            if(it==rows->end()||!loot_detail::same_instance(row,it->second)||row.count!=it->second.count)return false;
+        }
+        return true;
+    }
 public:
-    void begin(contracts::ProtocolRequest request, std::int64_t auto_id,
-               std::int64_t goods_id) {
-        if (!request.valid() || request.capability_id != "b1.loot.take" ||
-            !request.has_side_effect || auto_id <= 0 || goods_id <= 0)
-            throw std::invalid_argument("invalid loot intent");
-        if (intent_) throw std::logic_error("previous loot intent requires explicit reconciliation");
-        intent_ = std::move(request);
-        auto_id_ = auto_id;
-        goods_id_ = goods_id;
-        phase_ = contracts::RequestPhase::pending;
-        server_pickup_ack_ = false;
-        inventory_changed_ = false;
-        server_drop_removed_ = false;
+    void begin(const LootCommand& command,const LootRule& rule,
+               const ktmcore::session::World& world,std::uint64_t now){
+        if(command_)throw std::logic_error("previous pickup requires explicit reconciliation");
+        auto rows=loot_detail::inventory(world);
+        const auto& request=command.request;
+        auto live=world.population.packs.live.find(command.auto_id);
+        auto actual=live!=world.population.packs.live.end()&&live->second?
+            observed_pack(*live->second,request.session):std::nullopt;
+        if(!request.valid()||request.capability_id!="b1.loot.take"||!request.has_side_effect||
+           !now||now>=request.deadline_monotonic_ms||!rule.valid()||rule.item!=command.goods_id||
+           command.auto_id!=command.pack.auto_id||command.goods_id!=command.pack.item||
+           command.action.kind!=ktmcore::session::PlayAction::Kind::take||
+           command.action.db!=command.auto_id||command.action.id!=command.goods_id||
+           !rows||!actual||*actual!=command.pack||world.character.role.number(12)<=0||
+           world.character.role.number(1)!=request.session.role_id||world.character.role.number(16)<=0)
+            throw std::invalid_argument("invalid source-grounded pickup intent");
+        command_=command;rule_=rule;before_=std::move(*rows);started_=now;
+        map_=world.character.role.number(12);
+        for(const auto& [db,row]:before_)if(row.id==rule.item&&row.site==0&&row.slot==-1)total_before_+=row.count;
+        phase_=contracts::RequestPhase::pending;
     }
-
-    // Server command 150 acknowledges pickup. Inventory and drop removal must also be observed.
-    void server_pickup_ack(const contracts::SessionIdentity& source,
-                           std::int64_t role, std::int64_t goods_id) {
-        if (current(source) && role == source.role_id && goods_id == goods_id_)
-            server_pickup_ack_ = true;
-        confirm();
-    }
-
-    // GameServer inventory add/update observed via ktmcore Goods; not a local guess.
-    void server_inventory_added(const contracts::SessionIdentity& source,
-                                std::int64_t goods_id, bool server_authored) {
-        if (current(source) && server_authored && goods_id == goods_id_)
-            inventory_changed_ = true;
-        confirm();
-    }
-
-    void server_drop_removed(const contracts::SessionIdentity& source,
-                             std::int64_t auto_id, bool server_authored) {
-        if (current(source) && server_authored && auto_id == auto_id_)
-            server_drop_removed_ = true;
-        confirm();
-    }
-
-    void on_lost_ack_or_timeout() noexcept {
-        if (intent_ && phase_ == contracts::RequestPhase::pending)
-            phase_ = contracts::RequestPhase::indeterminate;
-    }
-
-    // A prior delivery may have succeeded without its ACK; never auto-replay.
-    void reconcile(const contracts::SessionIdentity& source, bool fresh_inventory,
-                   bool verified_inventory_delta, bool drop_still_on_map) {
-        if (!current(source) || phase_ != contracts::RequestPhase::indeterminate || !fresh_inventory) return;
-        if (verified_inventory_delta && !drop_still_on_map) {
-            server_pickup_ack_ = inventory_changed_ = server_drop_removed_ = true;
-            phase_ = contracts::RequestPhase::confirmed;
-        } else if (drop_still_on_map && !verified_inventory_delta) {
-            phase_ = contracts::RequestPhase::rejected;
+    const contracts::ProtocolRequest& request()const{return command_->request;}
+    bool ambiguous()const{return invalid_||phase_==contracts::RequestPhase::indeterminate;}
+    const std::string& reason()const{return reason_;}
+    bool receipts_complete()const{return ack_&&removed_&&added_.has_value();}
+    void interrupted(){if(command_&&phase_==contracts::RequestPhase::pending)invalid("pickup interrupted; no replay");}
+    void observe(int command,const ktmcore::session::WorldEvent& event,
+                 const ktmcore::session::World& world,const contracts::SessionIdentity& source,
+                 std::uint64_t now,std::span<const std::uint8_t> payload){
+        using loot_detail::number;
+        if(!current(source)||invalid_||phase_!=contracts::RequestPhase::pending)return;
+        if(now<started_)return;
+        if(now>=request().deadline_monotonic_ms){invalid("pickup receipt after deadline");return;}
+        if(!context(world)){invalid("pickup map or role changed");return;}
+        const auto& pack=command_->pack;
+        const std::string text(payload.begin(),payload.end());
+        if(command==150){
+            const auto own=std::to_string(source.role_id)+":";
+            if(text.starts_with(own)){
+                if(ack_||text!=own+std::to_string(pack.item)){invalid("conflicting pickup echo");return;}
+                ack_=true;
+            }
         }
-        // Ambiguous combination remains indeterminate; no automatic replay.
-    }
-
-    [[nodiscard]] contracts::CapabilityResult result(const contracts::SessionIdentity& source) const {
-        contracts::CapabilityResult r;
-        if (!intent_) { r.reason = "no pickup intent"; return r; }
-        if (!current(source)) {
-            r.phase = contracts::CapabilityPhase::needs_reconciliation;
-            r.reason = "stale loot authority";
-            return r;
+        if(command==148){
+            const auto selected=std::to_string(pack.auto_id)+":";
+            if(text.starts_with(selected)){
+                if(removed_||text!=selected+std::to_string(source.role_id)){
+                    invalid("selected drop expired or was removed for another recipient");return;
+                }
+                removed_=true;
+            }
         }
-        contracts::ProtocolOutcome o{*intent_};
-        o.phase = phase_;
-        o.server_observed = server_pickup_ack_ && inventory_changed_ && server_drop_removed_;
-        o.postcondition_verified = server_pickup_ack_ && inventory_changed_ && server_drop_removed_;
-        r.outcome = std::move(o);
-        r.phase = phase_ == contracts::RequestPhase::confirmed ? contracts::CapabilityPhase::confirmed :
-                  phase_ == contracts::RequestPhase::indeterminate ? contracts::CapabilityPhase::needs_reconciliation :
-                  phase_ == contracts::RequestPhase::rejected ? contracts::CapabilityPhase::failed :
-                                                                contracts::CapabilityPhase::waiting_for_server;
-        r.reason = phase_ == contracts::RequestPhase::confirmed ? "server pickup + inventory verified" :
-                   phase_ == contracts::RequestPhase::indeterminate ? "reconcile pickup; do not replay" :
-                   phase_ == contracts::RequestPhase::rejected ? "server state excludes pickup" :
-                                                                 "waiting for server inventory + ACK";
-        return r;
+        if(command==147){
+            auto fields=ktmcore::serialization::decode_fields(payload);
+            if(fields&&number(*fields,2)==pack.auto_id){invalid("selected drop was announced again");return;}
+        }
+        if(event.goods.reload||event.goods.refusal!=ktmcore::protocol::StorageRefusal::none){
+            invalid("inventory reload or refusal during pickup");return;
+        }
+        if(event.goods.event){
+            const auto& change=*event.goods.event;
+            auto after=loot_detail::item(change.row);
+            if((command!=130&&command!=131)||added_||!after||after->id!=pack.item||
+               after->slot!=-1||after->site!=0||after->forge!=pack.forge||
+               after->count>rule_.max_stack||change.amount!=pack.count){
+                invalid("conflicting pickup inventory change");return;
+            }
+            auto old=before_.find(after->db);
+            if(command==130){
+                if(old!=before_.end()||after->count!=pack.count){invalid("pickup add is not a new exact instance");return;}
+            }else{
+                if(old==before_.end()||!loot_detail::same_instance(old->second,*after)||
+                   old->second.count>=rule_.max_stack||after->count!=old->second.count+pack.count){
+                    invalid("pickup stack does not match its prior instance");return;
+                }
+                db_before_=old->second.count;
+            }
+            added_=*after;
+            if(!exact_inventory(world)){invalid("pickup changed additional inventory state");return;}
+        }else if(command==130){
+            // Core rejects a duplicate add. It must not silently become a
+            // second, uncorrelated positive receipt in this pending action.
+            auto row=ktmcore::serialization::decode_fields(payload);
+            if(row&&number(*row,1)==source.role_id&&number(*row,3)==pack.item)
+                invalid("own pickup add rejected by core inventory projection");
+        }else if(command==131){
+            auto row=ktmcore::serialization::decode_direct(payload,8);
+            if(row){auto old=before_.find((*row)[2]);
+                if((old!=before_.end()&&old->second.id==pack.item)||(added_&&(*row)[2]==added_->db))
+                    invalid("pickup update rejected by core inventory projection");
+            }
+        }
     }
-
-    void clear_completed() {
-        if (intent_ && (phase_ == contracts::RequestPhase::pending ||
-                        phase_ == contracts::RequestPhase::indeterminate))
-            throw std::logic_error("unresolved side effect");
-        intent_.reset();
-        server_pickup_ack_ = inventory_changed_ = server_drop_removed_ = false;
-        phase_ = contracts::RequestPhase::not_sent;
+    bool verify(const contracts::CoreStateView& view,std::uint64_t now){
+        if(!command_||invalid_)return false;
+        if(now<started_||now>=request().deadline_monotonic_ms){invalid("pickup verification deadline elapsed");return false;}
+        if(!view.fresh_for(request().session)||!context(*view.server_state)){
+            invalid("pickup authority or map changed before verification");return false;
+        }
+        if(!receipts_complete())return false;
+        const auto& world=*view.server_state;
+        if(world.population.packs.live.contains(command_->auto_id)||
+           std::any_of(world.population.packs.pending.begin(),world.population.packs.pending.end(),
+             [&](const auto& row){return row&&row->number(2)==command_->auto_id;})||!exact_inventory(world)){
+            invalid("pickup final pack or inventory state is inconsistent");return false;
+        }
+        // Keep observing until the host commits the durable receipt and
+        // destroys this proof; a duplicate arriving before that is ambiguous.
+        return true;
     }
-private:
-    [[nodiscard]] bool current(const contracts::SessionIdentity& source) const noexcept {
-        return intent_ && contracts::same_authority(source, intent_->session);
+    std::string before_fields()const{
+        const auto& p=command_->pack;
+        return "map="+std::to_string(map_)+";auto="+std::to_string(p.auto_id)+";item="+std::to_string(p.item)+
+            ";count=1;drop-owner="+std::to_string(p.owner)+";drop-x="+std::to_string(p.x)+";drop-y="+
+            std::to_string(p.y)+";drop-created="+std::to_string(p.created_ms)+";drop-stars="+std::to_string(p.stars)+
+            ";drop-forge="+std::to_string(p.forge)+";item-count-before="+std::to_string(total_before_)+
+            ";loot-source="+rule_.source_sha;
     }
-    void confirm() noexcept {
-        if (phase_ == contracts::RequestPhase::pending && server_pickup_ack_ && inventory_changed_ && server_drop_removed_)
-            phase_ = contracts::RequestPhase::confirmed;
+    std::string receipt_fields()const{
+        if(!added_)return {};
+        const auto& id=request().session;const auto& row=*added_;
+        return before_fields()+";item-count-after="+std::to_string(total_before_+1)+";db="+std::to_string(row.db)+
+            ";db-count-before="+std::to_string(db_before_)+";db-count-after="+std::to_string(row.count)+
+            ";binding="+std::to_string(row.binding)+";bag-index="+std::to_string(row.index)+
+            ";slot="+std::to_string(row.slot)+";forge="+std::to_string(row.forge)+";site="+std::to_string(row.site)+
+            ";own-drop-removed=1;own-pickup=1;inventory-positive=1;bot-hex="+loot_detail::hex(id.bot_id)+
+            ";world-hex="+loot_detail::hex(id.world_id)+";role="+std::to_string(id.role_id)+
+            ";lease="+std::to_string(id.lease_epoch)+";generation="+std::to_string(id.connection_generation);
     }
-    std::optional<contracts::ProtocolRequest> intent_;
-    std::int64_t auto_id_ = 0, goods_id_ = 0;
-    bool server_pickup_ack_ = false, inventory_changed_ = false, server_drop_removed_ = false;
-    contracts::RequestPhase phase_ = contracts::RequestPhase::not_sent;
 };
 } // namespace ktmbot::gameplay::loot

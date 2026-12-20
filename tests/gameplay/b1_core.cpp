@@ -17,7 +17,7 @@ int main() {
     session::World world;
     world.bind({{1,{std::int64_t{17}}},{5,{std::int64_t{1}}},
                 {12,{std::int64_t{1}}},{13,{std::int64_t{10}}},{14,{std::int64_t{10}}},
-                {16,{std::int64_t{100}}},{18,{std::int64_t{50}}}});
+                {16,{std::int64_t{100}}},{18,{std::int64_t{50}}},{25,{std::int64_t{100}}}});
     const contracts::SessionIdentity authority{"bot-1","world",17,2,3};
     const contracts::CoreStateView view{authority,&world,100,false};
     contracts::WorkerBudget worker{authority,3,0,2048,10,true,true,true};
@@ -112,12 +112,16 @@ int main() {
     // The server-derived drop is represented in ktmcore's scene before
     // the independent B1 loot planner can propose a side-effect.
     world.population.packs.pending.push_back(std::make_shared<state::Entity>(
-        serialization::Object{{2,{std::int64_t{301}}},{5,{std::int64_t{405}}}}));
+        serialization::Object{{1,{std::int64_t{17}}},{2,{std::int64_t{301}}},
+          {3,{std::int64_t{10}}},{4,{std::int64_t{10}}},{5,{std::int64_t{405}}},
+          {6,{std::int64_t{1000}}},{7,{std::int64_t{-1}}},{9,{std::int64_t{1}}},
+          {10,{std::int64_t{0}}},{11,{std::int64_t{0}}}}));
     world.population.packs.advance(5,1000,0);
     ktmcore::gameplay::Pickup picker;
     std::vector drops{ktmcore::gameplay::Drop{301,405,{10,10},0}};
     ktmcore::gameplay::PickupRules rules{true,80,false,0,false,0,true};
-    auto loot = loot::plan_pickup(view,worker,picker,drops,{}, {},rules,true,true,
+    const ktmcore::gameplay::BagCatalog loot_catalog{{405,{"fixture","",false}}};
+    auto loot = loot::plan_pickup(view,worker,picker,drops,loot_catalog, {},rules,true,true,
                                   1100,2000,"loot-1");
     CHECK(loot.command && loot.command->action.kind==session::PlayAction::Kind::take);
     CHECK(loot.command->action.db==301 && loot.command->action.id==405);
