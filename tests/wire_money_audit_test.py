@@ -64,6 +64,28 @@ class FrameAuditTest(unittest.TestCase):
         self.assertEqual(actual, [(cmd, struct.pack('<H', cmd).hex()) for cmd in commands])
         self.assertFalse(parser.pending)
 
+    def test_ground_loot_source_and_receipts_preserve_fragmented_bytes(self):
+        # Literal numeric monster/pack rows; zlib stays byte-exact here and is
+        # validated/inflated by the independent saved-data Oracle.
+        packets = [(122, zlib.compress(b'\x08\x65\x58\x99\x11')),
+                   (147, zlib.compress(b'\x08\x07\x10\xad\x02\x28\xf5\x03\x48\x01')),
+                   (130, zlib.compress(b'\x08\x07\x10\xf1\x2e\x18\xf5\x03\x28\x01')),
+                   (148, b'301:7'), (150, b'7:501')]
+        wire = b''.join(server_frame(cmd, data) for cmd, data in packets)
+        for cut in range(len(wire) + 1):
+            parser = FrameAudit(False)
+            self.assertEqual(list(parser.feed(wire[:cut])) + list(parser.feed(wire[cut:])),
+                             [(cmd, data.hex()) for cmd, data in packets])
+            self.assertFalse(parser.pending)
+        wire = client_frame(150, b'7:301:501')
+        for cut in range(len(wire) + 1):
+            parser = FrameAudit(True)
+            self.assertEqual(list(parser.feed(wire[:cut])) + list(parser.feed(wire[cut:])),
+                             [(150, b'7:301:501'.hex())])
+        self.assertEqual(list(FrameAudit(True).feed(b''.join(client_frame(cmd, data)
+                         for cmd, data in packets if cmd != 150))),
+                         [(cmd, None) for cmd, _ in packets if cmd != 150])
+
     def test_recovery_payloads_preserve_numeric_fields_and_are_directional(self):
         for from_client, packets, encode in ((True, RECOVERY_CLIENT_PACKETS, client_frame),
                                              (False, RECOVERY_SERVER_PACKETS, server_frame)):

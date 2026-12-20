@@ -21,7 +21,7 @@ import zlib
 # 123 is SCMapChange/csmap_change: numeric role/gate/map/position/direction,
 # result and attempt. Its gate=-1 reply to S162 is part of ordinary revival;
 # retaining it distinguishes that reply from a normal journaled gate request.
-CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 123, 124, 160, 413, 45009, 50008, 50011))
+CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 123, 124, 150, 160, 413, 45009, 50008, 50011))
 # session/remote.cpp, transition.cpp, world.cpp and timing ACK 613.
 # 131 is SCModGoods (eight numeric bag-delta fields); 45015 is
 # G2C_SpriteBuff (actor/skill/effect/start/duration/level/add-or-remove and
@@ -31,7 +31,12 @@ CLIENT_PAYLOAD_COMMANDS = frozenset((107, 112, 123, 124, 160, 413, 45009, 50008,
 # 50007 is G2C_SpriteChangeAction (five integers). This retains actual
 # death/revive/posture/vitals evidence without the free-text 50010 dialog.
 # Do not include login/role snapshots or arbitrary chat packets.
-SERVER_PAYLOAD_COMMANDS = frozenset((107, 119, 123, 131, 138, 162, 166, 183, 413, 613,
+# 122 identifies a source monster actor; 147 is its owned ground pack.
+# 130 is typed bag addition (including item properties), 148 its removal
+# recipient, and 150 echoes own role + requested GoodsID (not a bag DB ID).
+# 122/130/147 may be compressed; the independent Oracle inflates them with
+# the same reviewed size bound. No login or player profile is retained.
+SERVER_PAYLOAD_COMMANDS = frozenset((107, 119, 122, 123, 130, 131, 138, 147, 148, 150, 162, 166, 183, 413, 613,
                                      45009, 45014, 45015, 45019, 45022, 50007))
 
 

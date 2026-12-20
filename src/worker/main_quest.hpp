@@ -9,6 +9,7 @@
 #include "attribute_session.hpp"
 #include "recovery_session.hpp"
 #include "recovery_exposure.hpp"
+#include "loot_session.hpp"
 #include "../protocol/wire_helpers.hpp"
 #include <openssl/sha.h>
 #include <filesystem>
@@ -41,6 +42,7 @@ struct QuestResources {
     unsigned max_completed=0;
     std::optional<AttributePolicy> attribute_policy;
     std::optional<ec::FoodPolicy> food_policy;
+    std::optional<gameplay::loot::LootPolicy> loot_policy;
     std::optional<gm::RecoveryPolicy> recovery_policy;
     std::optional<RecoveryExposurePolicy> qa_recovery_exposure;
     unsigned npc_probes=0;float npc_probe_radius=0;
@@ -174,6 +176,16 @@ struct QuestResources {
             for(const auto& [map,rule]:r->recovery_policy->sits)
                 if(!r->grids.contains(int(map)))throw std::runtime_error("sitting map lacks reviewed collision metadata");
         }
+        if(std::filesystem::exists(dir/"ground-loot.txt")){
+            const auto data=read(dir/"ground-loot.txt",1024*1024);
+            std::ifstream hash_file(dir/"ground-loot.sha256");std::string digest;
+            if(!(hash_file>>digest)||(hash_file>>extra)||hash(data)!=digest)
+                throw std::runtime_error("ground-loot policy SHA mismatch");
+            r->loot_policy=gameplay::loot::LootPolicy::parse(data);
+            if(!r->loot_policy)throw std::runtime_error("invalid reviewed ground-loot policy");
+            for(const auto& [map,item]:r->loot_policy->permissions)
+                if(!r->grids.contains(map))throw std::runtime_error("ground-loot map lacks collision metadata");
+        }
         if(std::filesystem::exists(dir/"attribute-policy.txt"))r->attribute_policy=AttributePolicy::load(dir/"attribute-policy.txt");
         if(std::filesystem::exists(dir/"qa-recovery-exposure.txt")){
             r->qa_recovery_exposure=RecoveryExposurePolicy::parse(read(dir/"qa-recovery-exposure.txt",64));
@@ -239,6 +251,8 @@ class MainQuest {
     AttributeSession attributes_;
     RecoverySession recovery_;
     RecoveryExposure recovery_exposure_;
+    LootSession loot_;
+    unsigned loot_approaches_=0;
     const mq::Catalog* recovery_catalog_=nullptr; // immutable resources owned by AsyncBot configuration
     std::optional<Pending> pending_;
     std::optional<std::tuple<int,int,std::uint64_t>> verified_shop_;
@@ -272,7 +286,7 @@ class MainQuest {
                       pending_->request.session,reason,false);
     }
 public:
-    bool failed()const{return failed_||recovery_.failed()||recovery_exposure_.failed();}
+    bool failed()const{return failed_||recovery_.failed()||recovery_exposure_.failed()||loot_.failed();}
     bool done()const{return done_;}
     bool scene_pulse_allowed()const{return !recovery_.active()&&(!pending_||(pending_->kind!=Kind::move&&pending_->kind!=Kind::portal));}
     // AsyncBot owns the socket handshake; the capability owns its durable intent.
@@ -297,6 +311,7 @@ public:
         for(const auto& [key,rule]:cfg.item_rules)w.items.insert(rule.item);
         for(const auto& [key,rule]:cfg.shop_rules)w.items.insert(rule.item);
         if(cfg.food_policy)for(const auto& [key,rule]:cfg.food_policy->items)w.items.insert(rule.item);
+        if(cfg.loot_policy)for(const auto& [key,rule]:cfg.loot_policy->items)w.items.insert(rule.item);
         verified_shop_.reset();
         observed_.bind(w,id);attributes_.bind();hunt_cooldown_.reset();hunt_target_.reset();food_planner_.reset();
     }
@@ -304,6 +319,7 @@ public:
                  const contracts::SessionIdentity& id,std::uint64_t now,std::span<const std::uint8_t> payload={}){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
         recovery_.observe(cmd,ev,w,id,now,payload);
         recovery_exposure_.observe(cmd,w,id,observed_,now,payload);
+        loot_.observe(cmd,ev,w,id,now,payload);
         if(pending_&&contracts::same_authority(pending_->request.session,id)){
             if(pending_->kind==Kind::portal&&pending_->gate&&ev.map_reply){
                 const auto& gate=pending_->gate->gate;const auto& role=w.character.role;
@@ -323,6 +339,7 @@ public:
     void interrupted(const QaFinishIntent& finish){
         recovery_exposure_.interrupted();
         recovery_.interrupted(finish);
+        loot_.interrupted(finish);
         if(final_reload_)attributes_.interrupted(finish);
         if(pending_&&!pending_->reloading){
             if(pending_->kind==Kind::portal&&!pending_->portal_invalid&&unresolved(finish)){
@@ -335,6 +352,13 @@ public:
               ktmcore::session::Receiver& receiver,const ktmcore::serialization::Schema& schema,std::uint64_t now,
               const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
         if(failed()||done_)return false;
+        // A pending pickup owns the admission slot even if scheduling/state
+        // gates close. Its original deadline must still be evaluated.
+        if(loot_.active()){
+            if(!cfg.loot_policy){loot_.interrupted(finish);fail("pending pickup policy removed");return false;}
+            (void)loot_.tick(*cfg.loot_policy,view,budget,receiver,schema,now,sequence_,start,finish,send,false);
+            return false;
+        }
         if(cfg.qa_recovery_exposure&&(!cfg.qa_recovery_exposure->valid()||!cfg.recovery_policy)){
             fail("QA recovery exposure requires bounded timeout and reviewed recovery policy");return false;
         }
@@ -560,6 +584,41 @@ public:
         const auto& t=*goal.task;
         if(!mq::supported_main_target(t.target_type)){block("target type "+std::to_string(t.target_type)+" not yet dispatched");return false;}
         auto active=observed_.active(t.id);
+        if(cfg.loot_policy){
+            // Parent adds task and exact original host-clock bounds to the
+            // durable context; the lower capability does not know quests.
+            const QaStartIntent start_loot=[&](const contracts::ProtocolRequest& request,const std::string& before){
+                return start(request,"task="+std::to_string(t.id)+";started-ms="+std::to_string(now)+
+                    ";deadline-ms="+std::to_string(request.deadline_monotonic_ms)+
+                    ";reply-ms="+std::to_string(cfg.loot_policy->reply_ms)+";"+before);
+            };
+            const auto action=loot_.tick(*cfg.loot_policy,view,budget,receiver,schema,now,sequence_,start_loot,finish,send,true);
+            if(action.approach){
+                if(!cfg.grids.contains(map)||loot_approaches_>=cfg.loot_policy->max_requests||
+                   now>UINT64_MAX-cfg.move_wait_ms||sequence_==UINT64_MAX){
+                    fail("ground-loot approach budget or collision metadata unavailable");return false;
+                }
+                const auto intent="main-"+std::to_string(view.session.lease_epoch)+"-"+
+                    std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-loot-move";
+                auto move=gm::plan_move(view,budget,gm::terrain(cfg.grids.at(map),cfg.search_limit),
+                    *action.approach,cfg.limits,schema,now,now+cfg.move_wait_ms,intent);
+                if(!move.command){block(move.result.reason);return false;}
+                const auto wait=gm::route_wait_ms(move.command->route_distance,role.number(50),cfg.move_wait_ms);
+                if(!wait){block("ground-loot approach exceeds movement duration budget");return false;}
+                Pending p;p.kind=Kind::move;p.task=t.id;p.map=map;p.db=active?active->db_id:0;
+                p.target=*action.approach;p.request=move.command->request;p.request.deadline_monotonic_ms=now+*wait;
+                if(!start(p.request,"task="+std::to_string(t.id)+";map="+std::to_string(map)+";purpose=ground-loot-approach")){
+                    fail("ground-loot approach journal admission rejected");return false;
+                }
+                ++loot_approaches_;pending_=std::move(p);
+                if(!send(move.command->packet.command,move.command->packet.body)){
+                    (void)unresolved(finish);fail("ground-loot approach send failed; no replay");return false;
+                }
+                std::cout<<"main-step=QUEUED task="<<t.id<<" kind=move purpose=ground-loot-approach\n"<<std::flush;
+                return false;
+            }
+            if(action.handled)return false;
+        }
         // The initial hunt slice is current-map only. Do not accept a new
         // kill quest unless an explicitly reviewed capability is available.
         if(!active&&(t.target_type==1||t.target_type==2)&&!cfg.hunts.contains({map,t.target_npc})){
