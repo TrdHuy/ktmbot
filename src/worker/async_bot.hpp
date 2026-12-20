@@ -113,9 +113,14 @@ class AsyncBot {
         if(pending_) {emit(*pending_);pending_.reset();}
     }
     void accumulate(){
+        const bool closed_main_socket=bool(peer_)&&bool(cfg_.main_quest);
+        const contracts::SessionIdentity old{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
         if(monitor_){previous_hb_sent_+=monitor_->heartbeats_sent();previous_hb_ack_+=monitor_->heartbeats_received();previous_frames_+=monitor_->frames_observed();}
         monitor_.reset();projection_.reset();receiver_.reset();peer_.reset();login_.reset();pending_.reset();buffered_.clear();dispatcher_.clear();
         request_tracker_=proto::RequestTracker{};
+        // The old socket is now destroyed. A queue flush or a requested
+        // reconnect alone cannot authorize movement reconciliation.
+        if(closed_main_socket)(void)main_quest_.movement_disconnected(old,monotonic_ms(),cfg_.qa_finish_intent);
     }
     void handle_frame(const ser::Frame& f){
         if(f.command==32767)throw std::runtime_error("GameServer rejected packet");
@@ -220,6 +225,10 @@ class AsyncBot {
                     }else if(cfg_.main_quest){
                         const contracts::SessionIdentity identity{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
                         main_quest_.bind(receiver_->world,identity,*cfg_.main_quest);
+                        if(main_quest_.movement_pending()&&
+                           (!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!cfg_.main_policy||!cfg_.main_policy()||
+                            !main_quest_.fresh_role_loaded(projection_->view(identity),monotonic_ms(),cfg_.qa_finish_intent)))
+                            throw std::runtime_error("fresh104 movement reconciliation rejected; no replay");
                         projection_->set_observer([this,identity](const auto& frame,const auto& event,std::uint64_t now){
                             main_quest_.observe(frame.command,event,receiver_->world,identity,now,frame.body);
                         });

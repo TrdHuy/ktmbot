@@ -10,6 +10,8 @@
 #include "recovery_session.hpp"
 #include "recovery_exposure.hpp"
 #include "loot_session.hpp"
+#include "movement_session.hpp"
+#include "movement_policy.hpp"
 #include "../protocol/wire_helpers.hpp"
 #include <openssl/sha.h>
 #include <filesystem>
@@ -45,6 +47,8 @@ struct QuestResources {
     std::optional<gameplay::loot::LootPolicy> loot_policy;
     std::optional<gm::RecoveryPolicy> recovery_policy;
     std::optional<RecoveryExposurePolicy> qa_recovery_exposure;
+    std::optional<MovementPolicy> movement_policy;
+    std::optional<QaMovementCancelPolicy> qa_movement_cancel;
     unsigned npc_probes=0;float npc_probe_radius=0;
     unsigned hunt_reject_limit=0; // explicit policy; absent => fail closed
     std::uint64_t decision_ms=0,move_wait_ms=0,reply_ms=0;
@@ -192,6 +196,17 @@ struct QuestResources {
             if(!r->qa_recovery_exposure||!r->recovery_policy)
                 throw std::runtime_error("QA recovery exposure requires bounded timeout and reviewed recovery policy");
         }
+        if(std::filesystem::exists(dir/"movement-recovery.txt")){
+            r->movement_policy=MovementPolicy::parse(read(dir/"movement-recovery.txt",256));
+            if(!r->movement_policy||r->limits.arrival_tolerance>double(UINT32_MAX)||
+               std::floor(r->limits.arrival_tolerance)!=r->limits.arrival_tolerance)
+                throw std::runtime_error("invalid bounded movement recovery policy or integral arrival tolerance");
+        }
+        if(std::filesystem::exists(dir/"qa-movement-cancel.txt")){
+            r->qa_movement_cancel=QaMovementCancelPolicy::parse(read(dir/"qa-movement-cancel.txt",128));
+            if(!r->qa_movement_cancel||!r->movement_policy)
+                throw std::runtime_error("QA movement cancellation requires explicit bounded movement recovery policy");
+        }
         return r;
     }
     std::optional<geo::Position> landmark(int map,int code,geo::Position here)const{
@@ -253,6 +268,22 @@ class MainQuest {
     RecoveryExposure recovery_exposure_;
     LootSession loot_;
     unsigned loot_approaches_=0;
+    struct MoveContext {
+        MovementPolicy policy;
+        std::vector<std::tuple<int,int,std::int64_t>> active_tasks;
+        bool completed=false;
+        std::string purpose;
+        std::uint64_t window_ms=0,retry_at=0;
+        contracts::SessionIdentity reloaded_authority;
+        geo::Position reloaded_origin{};
+    };
+    std::optional<MovementSession> movement_;
+    std::optional<MoveContext> movement_context_;
+    std::optional<contracts::ProtocolRequest> qa_cancel_request_;
+    std::optional<QaMovementCancelPolicy> qa_cancel_policy_;
+    std::uint64_t qa_cancel_at_=0;
+    int qa_cancel_task_=0,qa_cancel_map_=0;
+    bool qa_cancel_requested_=false,qa_cancel_reconciled_=false,qa_cancel_failed_=false;
     const mq::Catalog* recovery_catalog_=nullptr; // immutable resources owned by AsyncBot configuration
     std::optional<Pending> pending_;
     std::optional<std::tuple<int,int,std::uint64_t>> verified_shop_;
@@ -285,9 +316,224 @@ class MainQuest {
         return finish({pending_->request,contracts::RequestPhase::indeterminate,false,false},
                       pending_->request.session,reason,false);
     }
+    static std::optional<std::uint64_t> move_deadline(std::uint64_t now,std::uint64_t wait,std::uint64_t reload){
+        if(!now||!wait||!reload||now>UINT64_MAX-wait||now+wait>UINT64_MAX-reload)return {};
+        return now+wait+reload;
+    }
+    auto movement_tasks()const{
+        std::vector<std::tuple<int,int,std::int64_t>> out;
+        for(const auto& [id,task]:observed_.active_tasks())out.emplace_back(id,task.progress,task.db_id);
+        return out;
+    }
+    bool movement_context_matches(const contracts::CoreStateView& view)const{
+        return pending_&&pending_->kind==Kind::move&&movement_context_&&view.fresh_for(view.session)&&
+            observed_.valid_for(view.session)&&view.server_state->character.role.number(12)==pending_->map&&
+            observed_.completed(pending_->task)==movement_context_->completed&&
+            movement_tasks()==movement_context_->active_tasks;
+    }
+    QaStartIntent movement_start(const QaStartIntent& start,std::uint64_t now){
+        return [this,start,now](const contracts::ProtocolRequest& request,const std::string& before){
+            if(!start||!pending_||!movement_context_)return false;
+            return start(request,"task="+std::to_string(pending_->task)+";task-db="+std::to_string(pending_->db)+
+                ";progress="+std::to_string(pending_->progress)+";completed="+std::to_string(movement_context_->completed)+
+                ";purpose="+movement_context_->purpose+";started-ms="+std::to_string(now)+
+                ";deadline-ms="+std::to_string(request.deadline_monotonic_ms)+";"+before);
+        };
+    }
+    QaFinishIntent movement_finish(const QaFinishIntent& finish,std::uint64_t now){
+        return [this,finish,now](const contracts::ProtocolOutcome& outcome,const contracts::SessionIdentity& authority,
+                                const std::string& receipt,bool reconciled){
+            if(!finish||!pending_)return false;
+            const auto evidence=reconciled?"server move task="+std::to_string(pending_->task)+
+                ";confirmed-ms="+std::to_string(now)+";"+receipt:receipt;
+            return finish(outcome,authority,evidence,reconciled);
+        };
+    }
+    static QaFinishIntent loot_finish(const QaFinishIntent& finish,std::uint64_t now){
+        return [finish,now](const contracts::ProtocolOutcome& outcome,const contracts::SessionIdentity& authority,
+                           const std::string& receipt,bool reconciled){
+            constexpr std::string_view prefix="server ground-loot ";
+            if(!finish)return false;
+            if(outcome.phase==contracts::RequestPhase::confirmed){
+                if(!receipt.starts_with(prefix))return false;
+                return finish(outcome,authority,std::string(prefix)+"confirmed-ms="+std::to_string(now)+";"+
+                    receipt.substr(prefix.size()),reconciled);
+            }
+            return finish(outcome,authority,receipt,reconciled);
+        };
+    }
+    void qa_cancel_log(const char* state,std::uint64_t now,const std::string& reason={},
+                       const contracts::CoreStateView* fresh=nullptr){
+        if(!qa_cancel_request_)return;
+        const auto& original=*qa_cancel_request_;
+        std::cout<<"main-qa-movement-cancel="<<state<<" intent="<<original.intent_id<<" task="<<qa_cancel_task_
+            <<" role="<<original.session.role_id<<" map="<<qa_cancel_map_<<" lease="<<original.session.lease_epoch
+            <<" generation="<<(fresh?fresh->session.connection_generation:original.session.connection_generation)
+            <<" old-generation="<<original.session.connection_generation<<" now-ms="<<now
+            <<" delay-ms="<<qa_cancel_policy_->delay_ms<<" request-at-ms="<<qa_cancel_at_
+            <<" deadline-ms="<<original.deadline_monotonic_ms;
+        if(fresh)std::cout<<" x="<<fresh->server_state->character.role.number(13)
+                          <<" y="<<fresh->server_state->character.role.number(14);
+        if(!reason.empty())std::cout<<" reason="<<reason;
+        std::cout<<"\n"<<std::flush;
+    }
+    void movement_fail(const std::string& reason,std::uint64_t now){
+        if(qa_cancel_request_&&!qa_cancel_reconciled_&&!qa_cancel_failed_){
+            qa_cancel_failed_=true;qa_cancel_log("FAIL",now,reason);
+        }
+        fail(reason);
+    }
+    bool begin_movement(Pending p,gm::MoveCommand command,const QuestResources& cfg,
+                        const contracts::CoreStateView& view,const contracts::WorkerBudget& budget,
+                        const ktmcore::serialization::Schema& schema,std::uint64_t now,
+                        const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send,
+                        std::string purpose){
+        if(movement_||!cfg.movement_policy||!cfg.movement_policy->valid()||!cfg.limits.valid()||
+           cfg.limits.arrival_tolerance>double(UINT32_MAX)||
+           std::floor(cfg.limits.arrival_tolerance)!=cfg.limits.arrival_tolerance){
+            fail("movement recovery policy or journey slot unavailable");return false;
+        }
+        const auto wait=gm::route_wait_ms(command.route_distance,view.server_state->character.role.number(50),cfg.move_wait_ms);
+        const auto deadline=wait?move_deadline(now,*wait,cfg.movement_policy->reload_timeout_ms):std::nullopt;
+        if(!deadline){fail("movement route and reload deadline budget unavailable");return false;}
+        command.request.deadline_monotonic_ms=*deadline;p.request=command.request;
+        if(const auto* active=observed_.active(p.task)){p.db=active->db_id;p.progress=active->progress;}
+        movement_context_=MoveContext{*cfg.movement_policy,movement_tasks(),observed_.completed(p.task),
+                                      std::move(purpose),*wait};
+        pending_=std::move(p);movement_.emplace();
+        const MovementRecoveryPolicy policy{*wait,cfg.movement_policy->reload_timeout_ms,
+            cfg.movement_policy->retry_delay_ms,cfg.movement_policy->max_repaths,std::uint32_t(cfg.limits.arrival_tolerance)};
+        if(!movement_->begin(std::move(command),policy,view,budget,schema,now,
+                             movement_start(start,now),movement_finish(finish,now),send)){
+            movement_fail(movement_->reason(),now);return false;
+        }
+        if(cfg.qa_movement_cancel&&!qa_cancel_request_&&cfg.qa_movement_cancel->delay_ms<*wait){
+            qa_cancel_request_=pending_->request;qa_cancel_policy_=cfg.qa_movement_cancel;
+            qa_cancel_at_=now+cfg.qa_movement_cancel->delay_ms;
+            qa_cancel_task_=pending_->task;qa_cancel_map_=pending_->map;qa_cancel_log("ARMED",now);
+        }
+        return true;
+    }
+    bool tick_movement(const QuestResources& cfg,const contracts::CoreStateView& view,
+                       const contracts::WorkerBudget& budget,const ktmcore::serialization::Schema& schema,
+                       std::uint64_t now,const QaStartIntent& start,const QaFinishIntent& finish,
+                       const ktmcore::session::Send& send){
+        if(!movement_context_||!cfg.movement_policy||*cfg.movement_policy!=movement_context_->policy||
+           !movement_context_matches(view)||
+           (qa_cancel_request_&&!qa_cancel_reconciled_&&cfg.qa_movement_cancel!=qa_cancel_policy_)){
+            if(movement_->active())(void)unresolved(finish,"movement task or policy changed; no replay");
+            movement_fail("movement task or policy changed; no replay",now);return false;
+        }
+        if(qa_cancel_request_&&!qa_cancel_requested_&&!qa_cancel_reconciled_&&!qa_cancel_failed_&&now>=qa_cancel_at_){
+            if(!movement_->request()||movement_->request()->intent_id!=qa_cancel_request_->intent_id||
+               !movement_->request_cancel(view,now)){
+                if(movement_->active())(void)unresolved(finish,"QA cancellation lost original movement authority; no replay");
+                movement_fail("QA cancellation lost original movement authority",now);return false;
+            }
+            qa_cancel_requested_=true;qa_cancel_log("REQUESTED",now);
+        }
+        const auto action=movement_->tick(view,budget,schema,protocol::dotnet_ticks()/10000,now,
+                                         movement_finish(finish,now),send);
+        if(movement_->failed()){movement_fail(movement_->reason(),now);return false;}
+        if(action.reload)return true;
+        if(movement_->arrived()){
+            std::cout<<"main-step=CONFIRMED task="<<pending_->task<<" kind=move generation="
+                     <<view.session.connection_generation<<"\n"<<std::flush;
+            pending_.reset();movement_.reset();movement_context_.reset();next_=now;last_reason_.clear();return false;
+        }
+        if(movement_->cancelled()){
+            if(qa_cancel_requested_&&qa_cancel_reconciled_&&!qa_cancel_failed_&&qa_cancel_policy_->continue_after_reconcile)
+                (void)continue_cancelled_move(view,now);
+            return false;
+        }
+        if(!movement_->needs_replan()||now<movement_context_->retry_at||!budget.can_dispatch(view))return false;
+        if(!cfg.grids.contains(pending_->map)||sequence_==UINT64_MAX){movement_fail("movement replan metadata or intent budget unavailable",now);return false;}
+        const auto deadline=move_deadline(now,movement_context_->window_ms,movement_context_->policy.reload_timeout_ms);
+        if(!deadline){movement_fail("movement replan deadline overflow",now);return false;}
+        const auto intent="main-"+std::to_string(view.session.lease_epoch)+"-"+
+            std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-move-repath";
+        auto plan=gm::plan_move(view,budget,gm::terrain(cfg.grids.at(pending_->map),cfg.search_limit),pending_->target,
+                                cfg.limits,schema,now,*deadline,intent);
+        const auto wait=plan.command?gm::route_wait_ms(plan.command->route_distance,
+            view.server_state->character.role.number(50),cfg.move_wait_ms):std::nullopt;
+        if(!plan.command||!wait||*wait>movement_context_->window_ms){
+            movement_fail("fresh movement replan exceeds original conservative route window or collision policy",now);return false;
+        }
+        const auto request=plan.command->request;
+        if(!movement_->replan(std::move(*plan.command),view,budget,schema,now,
+                              movement_start(start,now),movement_finish(finish,now),send)){
+            movement_fail(movement_->reason(),now);return false;
+        }
+        pending_->request=request;pending_->reloading=false;
+        std::cout<<"main-step=QUEUED task="<<pending_->task<<" kind=move repath="<<movement_->repaths()
+                 <<" intent="<<request.intent_id<<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
+        return false;
+    }
 public:
     bool failed()const{return failed_||recovery_.failed()||recovery_exposure_.failed()||loot_.failed();}
     bool done()const{return done_;}
+    bool movement_pending()const{return movement_&&movement_->active();}
+    bool movement_cancelled()const{return movement_&&movement_->cancelled();}
+    bool request_move_cancel(const contracts::CoreStateView& view,std::uint64_t now){
+        if(failed()||!movement_||!movement_context_matches(view))return false;
+        const bool original=movement_->request()&&contracts::same_authority(view.session,movement_->request()->session);
+        const bool terminal=movement_->cancelled()&&contracts::same_authority(view.session,movement_context_->reloaded_authority);
+        if(!original&&!terminal)return false;
+        const bool requested=movement_->request_cancel(view,now);
+        // A real external cancellation never inherits QA permission to resume.
+        // This also applies if the QA timer already requested the same stop.
+        if(qa_cancel_request_&&!qa_cancel_failed_){
+            qa_cancel_failed_=true;qa_cancel_log("FAIL",now,"external cancellation superseded QA timer");
+        }
+        return requested;
+    }
+    // An explicit new decision after a terminal cancellation. It clears no
+    // unresolved action and admits/sends nothing itself.
+    bool continue_cancelled_move(const contracts::CoreStateView& view,std::uint64_t now){
+        if(failed()||!movement_||!movement_->cancelled()||movement_->active()||!movement_context_matches(view)||
+           !now||view.observed_at_monotonic_ms>now||
+           !contracts::same_authority(view.session,movement_context_->reloaded_authority)||
+           view.server_state->character.role.number(16)<=0||
+           geo::Position{float(view.server_state->character.role.number(13)),float(view.server_state->character.role.number(14))}
+                !=movement_context_->reloaded_origin)return false;
+        pending_.reset();movement_.reset();movement_context_.reset();next_=now;last_reason_.clear();return true;
+    }
+    // AsyncBot calls after destroying the old socket, never merely on a
+    // reload request or a local queue-drained observation.
+    bool movement_disconnected(const contracts::SessionIdentity& old,std::uint64_t now,const QaFinishIntent& finish){
+        if(!movement_)return true;
+        if(!movement_->active()){
+            if(movement_->needs_replan()){movement_fail("movement reconnect interrupted bounded replan decision",now);return false;}
+            return !failed();
+        }
+        if(!movement_->disconnected(old,now,movement_finish(finish,now))){
+            movement_fail(movement_->reason(),now);return false;
+        }
+        return true;
+    }
+    // Only the actual S104 role-data handler may call this method. bind(), a
+    // new generation, or a later ordinary World event is not this proof.
+    bool fresh_role_loaded(const contracts::CoreStateView& view,std::uint64_t now,const QaFinishIntent& finish){
+        if(!movement_)return true;
+        if(failed()||!movement_->active()||!movement_context_matches(view)){
+            if(movement_->active())(void)unresolved(finish,"fresh104 movement task context changed; no replay");
+            movement_fail("fresh104 movement task context changed; no replay",now);return false;
+        }
+        if(!movement_->reloaded(view,now,movement_finish(finish,now))){
+            movement_fail(movement_->reason().empty()?"fresh104 lacks authorized movement disconnect":movement_->reason(),now);
+            return false;
+        }
+        movement_context_->reloaded_authority=view.session;
+        movement_context_->reloaded_origin={float(view.server_state->character.role.number(13)),float(view.server_state->character.role.number(14))};
+        if(movement_->needs_replan())movement_context_->retry_at=now+movement_context_->policy.retry_delay_ms;
+        if(qa_cancel_request_&&qa_cancel_requested_&&!qa_cancel_reconciled_&&!qa_cancel_failed_){
+            if(movement_->cancelled()&&pending_->request.intent_id==qa_cancel_request_->intent_id){
+                qa_cancel_reconciled_=true;qa_cancel_log("RECONCILED",now,{},&view);
+            }else{movement_fail("QA cancellation did not reconcile as cancelled",now);return false;}
+        }
+        if(movement_->failed()){movement_fail(movement_->reason(),now);return false;}
+        return true;
+    }
     bool scene_pulse_allowed()const{return !recovery_.active()&&(!pending_||(pending_->kind!=Kind::move&&pending_->kind!=Kind::portal));}
     // AsyncBot owns the socket handshake; the capability owns its durable intent.
     std::optional<std::pair<contracts::SessionIdentity,int>> region_entry()const{
@@ -341,6 +587,9 @@ public:
         recovery_.interrupted(finish);
         loot_.interrupted(finish);
         if(final_reload_)attributes_.interrupted(finish);
+        // The movement adapter must see the actual socket-close boundary.
+        // AsyncBot invokes movement_disconnected() after accumulate() closes it.
+        if(movement_)return;
         if(pending_&&!pending_->reloading){
             if(pending_->kind==Kind::portal&&!pending_->portal_invalid&&unresolved(finish)){
                 pending_->reloading=true; // reconcile exact exit on fresh login; never send portal again
@@ -352,12 +601,17 @@ public:
               ktmcore::session::Receiver& receiver,const ktmcore::serialization::Schema& schema,std::uint64_t now,
               const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
         if(failed()||done_)return false;
+        if(movement_)return tick_movement(cfg,view,budget,schema,now,start,finish,send);
         // A pending pickup owns the admission slot even if scheduling/state
         // gates close. Its original deadline must still be evaluated.
         if(loot_.active()){
             if(!cfg.loot_policy){loot_.interrupted(finish);fail("pending pickup policy removed");return false;}
-            (void)loot_.tick(*cfg.loot_policy,view,budget,receiver,schema,now,sequence_,start,finish,send,false);
+            (void)loot_.tick(*cfg.loot_policy,view,budget,receiver,schema,now,sequence_,start,loot_finish(finish,now),send,false);
             return false;
+        }
+        if((cfg.movement_policy&&!cfg.movement_policy->valid())||
+           (cfg.qa_movement_cancel&&(!cfg.qa_movement_cancel->valid()||!cfg.movement_policy))){
+            fail("invalid explicit movement recovery or QA cancellation policy");return false;
         }
         if(cfg.qa_recovery_exposure&&(!cfg.qa_recovery_exposure->valid()||!cfg.recovery_policy)){
             fail("QA recovery exposure requires bounded timeout and reviewed recovery policy");return false;
@@ -592,7 +846,7 @@ public:
                     ";deadline-ms="+std::to_string(request.deadline_monotonic_ms)+
                     ";reply-ms="+std::to_string(cfg.loot_policy->reply_ms)+";"+before);
             };
-            const auto action=loot_.tick(*cfg.loot_policy,view,budget,receiver,schema,now,sequence_,start_loot,finish,send,true);
+            const auto action=loot_.tick(*cfg.loot_policy,view,budget,receiver,schema,now,sequence_,start_loot,loot_finish(finish,now),send,true);
             if(action.approach){
                 if(!cfg.grids.contains(map)||loot_approaches_>=cfg.loot_policy->max_requests||
                    now>UINT64_MAX-cfg.move_wait_ms||sequence_==UINT64_MAX){
@@ -607,6 +861,13 @@ public:
                 if(!wait){block("ground-loot approach exceeds movement duration budget");return false;}
                 Pending p;p.kind=Kind::move;p.task=t.id;p.map=map;p.db=active?active->db_id:0;
                 p.target=*action.approach;p.request=move.command->request;p.request.deadline_monotonic_ms=now+*wait;
+                if(cfg.movement_policy){
+                    if(begin_movement(std::move(p),std::move(*move.command),cfg,view,budget,schema,now,start,finish,send,"ground-loot-approach")){
+                        ++loot_approaches_;
+                        std::cout<<"main-step=QUEUED task="<<t.id<<" kind=move purpose=ground-loot-approach\n"<<std::flush;
+                    }
+                    return false;
+                }
                 if(!start(p.request,"task="+std::to_string(t.id)+";map="+std::to_string(map)+";purpose=ground-loot-approach")){
                     fail("ground-loot approach journal admission rejected");return false;
                 }
@@ -642,6 +903,7 @@ public:
                 auto intent=[&](const char* action){return std::string("main-")+std::to_string(view.session.lease_epoch)+"-"+
                     std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-"+action;};
                 std::optional<ktmcore::serialization::Frame> packet;
+                std::optional<gm::MoveCommand> movement;
                 if((here-gate->approach).length()>cfg.limits.arrival_tolerance){
                     auto plan=gm::plan_move(view,budget,gm::terrain(cfg.grids.at(map),cfg.search_limit),gate->approach,
                         cfg.limits,schema,now,now+cfg.move_wait_ms,intent("hunt-return-move"));
@@ -649,7 +911,7 @@ public:
                     const auto wait=gm::route_wait_ms(plan.command->route_distance,role.number(50),cfg.move_wait_ms);
                     if(!wait){block("hunt return route exceeds bounded movement duration");return false;}
                     p.kind=Kind::move;p.request=plan.command->request;p.request.deadline_monotonic_ms=now+*wait;
-                    packet=std::move(plan.command->packet);
+                    packet=plan.command->packet;movement=std::move(*plan.command);
                 }else{
                     const auto attempt=std::uint32_t(sequence_%UINT32_MAX)+1;
                     auto plan=gm::plan_portal(view,budget,gate->gate,map,schema,attempt,now,now+cfg.reply_ms,intent("hunt-return-portal"));
@@ -661,6 +923,12 @@ public:
                     ";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
                     ";target-x="+std::to_string(int(p.target.x))+";target-y="+std::to_string(int(p.target.y));
                 if(p.gate)before+=";portal="+std::to_string(p.gate->gate.id);
+                if(movement&&cfg.movement_policy){
+                    if(begin_movement(std::move(p),std::move(*movement),cfg,view,budget,schema,now,start,finish,send,"hunt-return"))
+                        std::cout<<"main-step=QUEUED task="<<t.id<<" kind=move return-hunt=1 from="<<map
+                                 <<" to="<<gate->gate.destination<<"\n"<<std::flush;
+                    return false;
+                }
                 if(!start(p.request,before)){fail("hunt return journal admission rejected");return false;}
                 pending_=std::move(p);
                 if(!send(packet->command,packet->body)){(void)unresolved(finish);fail("hunt return send failed; no replay");return false;}
@@ -704,6 +972,7 @@ public:
             const auto& rule=resource->second.rule;
             Pending p;p.task=t.id;p.map=map;p.db=active->db_id;p.progress=active->progress;p.npc=t.target_npc;p.actor=id;
             std::optional<ktmcore::serialization::Frame> packet;
+            std::optional<gm::MoveCommand> movement;
             std::optional<geo::Position> destination;
             if(mob&&(here-mob->point).length()<=rule.range&&grid.clear(here,mob->point)){
                 auto& learned=seen->learned.front();
@@ -740,10 +1009,17 @@ public:
                 auto wait=gm::route_wait_ms(move.command->route_distance,role.number(50),cfg.move_wait_ms);
                 if(!wait){block("hunt route exceeds bounded movement duration");return false;}
                 p.kind=Kind::move;p.target=*destination;p.request=move.command->request;p.request.deadline_monotonic_ms=now+*wait;
-                packet=std::move(move.command->packet);hunt_wait_until_=0;
+                packet=move.command->packet;movement=std::move(*move.command);hunt_wait_until_=0;
             }
             auto before="task="+std::to_string(t.id)+";map="+std::to_string(map)+";monster="+std::to_string(t.target_npc)+";actor="+std::to_string(id)+";progress="+std::to_string(active->progress);
             if(p.attack)before+=";hp="+std::to_string(p.attack->target_hp_before);
+            if(movement&&cfg.movement_policy){
+                if(begin_movement(std::move(p),std::move(*movement),cfg,view,budget,schema,now,start,finish,send,"hunt-move")){
+                    hunt_target_.admitted(id);++hunt_attempts_;
+                    std::cout<<"main-step=QUEUED task="<<t.id<<" kind=move monster="<<t.target_npc<<" actor="<<id<<"\n"<<std::flush;
+                }
+                return false;
+            }
             if(!start(p.request,before)){fail("hunt journal admission rejected");return false;}
             hunt_target_.admitted(id);
             ++hunt_attempts_;pending_=std::move(p);
@@ -805,6 +1081,7 @@ public:
         auto intent=[&](const char* op){return std::string("main-")+std::to_string(view.session.lease_epoch)+"-"+
             std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-"+op;};
         std::optional<ktmcore::serialization::Frame> packet;
+        std::optional<gm::MoveCommand> movement;
         if((here-*target).length()>cfg.limits.arrival_tolerance){
             auto plan=gm::plan_move(view,budget,gm::terrain(cfg.grids.at(map),cfg.search_limit),*target,cfg.limits,
                                    schema,now,now+cfg.move_wait_ms,intent("move"));
@@ -812,7 +1089,7 @@ public:
             const auto wait=gm::route_wait_ms(plan.command->route_distance,role.number(50),cfg.move_wait_ms);
             if(!wait||now>UINT64_MAX-*wait){block("route duration exceeds bounded movement policy or speed unknown");return false;}
             p.kind=Kind::move;p.request=plan.command->request;p.request.deadline_monotonic_ms=now+*wait;
-            packet=std::move(plan.command->packet);
+            packet=plan.command->packet;movement=std::move(*plan.command);
             std::cout<<"main-move-budget task="<<t.id<<" distance="<<plan.command->route_distance
                      <<" speed="<<role.number(50)<<" wait-ms="<<*wait<<"\n"<<std::flush;
         }else if(travel){
@@ -892,6 +1169,11 @@ public:
         if(p.buy)before+=";shop="+std::to_string(p.buy->rule.tab)+";offer="+std::to_string(p.buy->rule.offer)+";item="+std::to_string(p.buy->rule.item)+";before-count="+std::to_string(p.buy->before_count)+";before-bound-silver="+std::to_string(p.buy->before_balance)+";quantity="+std::to_string(p.buy->count)+";cost="+std::to_string(p.buy->count*p.buy->rule.price);
         if(p.use)before+=";item="+std::to_string(p.use->item)+";item-db="+std::to_string(p.use->item_db)+
             ";before-count="+std::to_string(p.use->before_count)+";progress="+std::to_string(p.use->progress);
+        if(movement&&cfg.movement_policy){
+            if(begin_movement(std::move(p),std::move(*movement),cfg,view,budget,schema,now,start,finish,send,"move"))
+                std::cout<<"main-step=QUEUED task="<<t.id<<" kind=move npc="<<code<<"\n"<<std::flush;
+            return false;
+        }
         if(!start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return false;}
         pending_=std::move(p);
         bool ok=false;

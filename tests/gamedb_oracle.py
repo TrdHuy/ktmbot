@@ -20,6 +20,7 @@ from quest_shop_source import rules_for
 from monster_drop_oracle import validated_money_ledger, validated_wire_ledger
 from food_oracle import validated_food_ledger
 from recovery_oracle import validated_recovery_ledger
+from loot_oracle import validated_loot_ledger
 
 TABLES = ('t_roles', 't_tasks', 't_taskslog', 't_goods')
 
@@ -177,7 +178,8 @@ def hunt_kill_counts(bundle, chain, receipts):
 
 
 def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None, wire_capture=None, receipts=(),
-                      food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None):
+                      food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None,
+                      loot_intents=(), loot_selections=(), loot_options=None):
     """Calculate expected persisted rewards independently of the C++ planner.
 
     Scope: deterministic mainline talk/quiz, reviewed item use, transfer and
@@ -195,6 +197,8 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
     items=bag_counts(before)
     food = validated_food_ledger(bundle, before, chain, receipts, food_intents, food_items, food_maps)
     recovery = validated_recovery_ledger(bundle, before, chain, receipts, recovery_intents, recovery_options, wire_capture)
+    loot = validated_loot_ledger(bundle, before, chain, receipts, loot_intents,
+                                 loot_selections, wire_capture, loot_options)
     # Only the source-qualified free, low-level, Peace-mode path is supported.
     # It has no reward, cost or penalty to learn from the final database delta.
     if recovery is not None:
@@ -274,6 +278,14 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
         drop_evidence = validated_money_ledger(config, tasks, kill_counts, before, silver, bound, money_events)
     if drop_evidence is not None:
         bound += drop_evidence['bound_granted']
+    if loot is not None:
+        # Only independently joined source/kill/pack/bag/removal/echo evidence
+        # contributes to expected bag quantities. Final DB is never an input.
+        for item, count in loot['additions'].items():
+            require(type(item) is int and item > 0 and type(count) is int and count > 0,
+                    'invalid independent ground-loot addition')
+            items[item] += count
+        require('instances' in loot, 'missing independent final loot-instance proof')
     # Independent final-map/location assertion from the destination NPC source.
     positions=[]
     final=tasks[chain[-1]]
@@ -294,6 +306,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
             **({'kill_counts':kill_counts} if kill_counts else {}),
             **({'food_consumption':food} if food is not None else {}),
             **({'recovery':recovery} if recovery is not None else {}),
+            **({'ground_loot':loot} if loot is not None else {}),
             **({'monster_money':drop_evidence} if drop_evidence is not None else {})}
 
 
@@ -313,12 +326,21 @@ def compare_mainline(expected, actual):
             'GameDB quest lifecycle mismatch')
     require(dict(bag_counts(actual))==expected['bag'],
             f'GameDB bag mismatch: expected={expected["bag"]} actual={dict(bag_counts(actual))}')
+    if 'ground_loot' in expected:
+        actual_instances = {row[0]: row[1:] for row in actual['goods']}
+        require(len(actual_instances) == len(actual['goods']), 'duplicate persisted bag instance')
+        for item in expected['ground_loot']['instances']:
+            wanted = [item['item'], item['count_after'], item['binding'], item['slot']]
+            require(actual_instances.get(item['db']) == wanted,
+                    'persisted ground-loot instance/count/binding/slot mismatch')
 
 
 def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=None, money_events=None, wire_capture=None, receipts=(),
-                    food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None):
+                    food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None,
+                    loot_intents=(), loot_selections=(), loot_options=None):
     expected=expected_mainline(oracle.bundle,before,chain,kill_counts,money_events,wire_capture,receipts,
-                               food_intents,food_items,food_maps,recovery_intents,recovery_options)
+                               food_intents,food_items,food_maps,recovery_intents,recovery_options,
+                               loot_intents,loot_selections,loot_options)
     path=Path(evidence)/'gamedb-oracle.json'
     deadline=time.monotonic()+timeout; error='no sample'; actual=None; previous=None
     while time.monotonic()<deadline:
