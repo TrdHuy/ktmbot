@@ -1113,7 +1113,7 @@ public:
             Pending p;p.task=t.id;p.map=map;p.db=active->db_id;p.progress=active->progress;p.npc=t.target_npc;p.actor=id;
             std::optional<ktmcore::serialization::Frame> packet;
             std::optional<gm::MoveCommand> movement;
-            std::optional<geo::Position> destination;
+            std::vector<geo::Position> destinations;
             if(mob&&(here-mob->point).length()<=rule.range&&grid.clear(here,mob->point)){
                 auto& learned=seen->learned.front();
                 if(!hunt_cooldown_.ready(learned.id,learned.start,learned.cooldown,now)){block("waiting for observed skill or action cooldown");return false;}
@@ -1133,23 +1133,33 @@ public:
                 // projected or static spawn identity.
                 const auto delta=here-mob->point;const auto length=delta.length();
                 if(length>0){auto point=mob->point+delta*(float(rule.range)*0.45f/length);
-                    if(grid.walkable(point)&&grid.clear(point,mob->point))destination=point;}
-                if(!destination&&grid.walkable(mob->point))destination=mob->point;
+                    if(grid.walkable(point)&&grid.clear(point,mob->point))destinations.push_back(point);}
+                if(destinations.empty()&&grid.walkable(mob->point))destinations.push_back(mob->point);
             }else{
-                float nearest=std::numeric_limits<float>::max();
-                for(const auto& spawn:resource->second.spawns){auto d=(here-spawn).length();
-                    if(d<nearest&&d>cfg.limits.arrival_tolerance){nearest=d;destination=spawn;}}
                 if(!hunt_wait_until_)hunt_wait_until_=now+cfg.reply_ms;
                 if(now<hunt_wait_until_){block("waiting for visible quest monsters");return false;}
+                // A walkable source anchor can still have no valid journey.
+                // Try the bounded reviewed list nearest first; no candidate is
+                // admitted until its route and duration pass the ordinary gates.
+                for(const auto& spawn:resource->second.spawns){const auto distance=(here-spawn).length();
+                    if(std::isfinite(distance)&&distance>cfg.limits.arrival_tolerance)destinations.push_back(spawn);}
+                std::stable_sort(destinations.begin(),destinations.end(),[&](auto a,auto b){
+                    return (here-a).length()<(here-b).length();});
             }
             if(!packet){
-                if(!destination||(here-*destination).length()<=cfg.limits.arrival_tolerance){block("no reachable hunt approach");return false;}
-                auto move=gm::plan_move(view,budget,gm::terrain(cfg.grids.at(map),cfg.search_limit),*destination,cfg.limits,schema,now,now+cfg.move_wait_ms,intent("hunt-move"));
-                if(!move.command){block(move.result.reason);return false;}
-                auto wait=gm::route_wait_ms(move.command->route_distance,role.number(50),cfg.move_wait_ms);
-                if(!wait){block("hunt route exceeds bounded movement duration");return false;}
-                p.kind=Kind::move;p.target=*destination;p.request=move.command->request;p.request.deadline_monotonic_ms=now+*wait;
-                packet=move.command->packet;movement=std::move(*move.command);hunt_wait_until_=0;
+                std::string reason="no reachable hunt approach";
+                const auto move_intent=intent("hunt-move");
+                for(const auto& destination:destinations){
+                    if((here-destination).length()<=cfg.limits.arrival_tolerance)continue;
+                    auto move=gm::plan_move(view,budget,gm::terrain(cfg.grids.at(map),cfg.search_limit),destination,cfg.limits,schema,now,now+cfg.move_wait_ms,move_intent);
+                    if(!move.command){reason=move.result.reason;continue;}
+                    auto wait=gm::route_wait_ms(move.command->route_distance,role.number(50),cfg.move_wait_ms);
+                    if(!wait){reason="hunt route exceeds bounded movement duration";continue;}
+                    p.kind=Kind::move;p.target=destination;p.request=move.command->request;p.request.deadline_monotonic_ms=now+*wait;
+                    packet=move.command->packet;movement=std::move(*move.command);hunt_wait_until_=0;
+                    break;
+                }
+                if(!packet){block(reason);return false;}
             }
             auto before="task="+std::to_string(t.id)+";map="+std::to_string(map)+";monster="+std::to_string(t.target_npc)+";actor="+std::to_string(id)+";progress="+std::to_string(active->progress);
             if(p.attack)before+=";hp="+std::to_string(p.attack->target_hp_before);
