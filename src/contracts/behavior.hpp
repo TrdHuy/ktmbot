@@ -29,6 +29,16 @@ struct Behavior {
         if(value.empty()||value.size()>3||value.find_first_not_of("0123456789")!=std::string::npos)return false;
         const int n=std::stoi(value);return n>=it->second.first&&n<=it->second.second;
     }
+    // Vietnamese operator message for a rejected value (manager and dashboard).
+    static std::string hint(const std::string& key){
+        if(key=="food_buy"||key=="food_eat"||key=="potion"||key=="revive")return key+" chỉ nhận enabled hoặc disabled";
+        if(key=="food_money")return "food_money chỉ nhận bound hoặc bound_then_silver";
+        if(key=="food_min")return "food_min phải là số nguyên từ 0 đến 50";
+        if(key=="food_batch")return "food_batch phải là số nguyên từ 1 đến 50";
+        if(key=="potion_hp")return "potion_hp phải là số nguyên từ 1 đến 99";
+        if(key=="revive_per_hour")return "revive_per_hour phải là số nguyên từ 0 đến 60";
+        return "Khóa hành vi không tồn tại: "+key;
+    }
     static bool known(const std::string& key){
         return key=="food_buy"||key=="food_min"||key=="food_batch"||key=="food_money"||key=="food_eat"||
             key=="potion"||key=="potion_hp"||key=="revive"||key=="revive_per_hour";

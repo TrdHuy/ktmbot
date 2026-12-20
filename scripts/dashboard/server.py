@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Web dashboard for ktmbot processes. Standard library only; see README.md."""
+import behavior
 import argparse
 import getpass
 import hashlib
@@ -124,6 +125,7 @@ class App:
             if detail is None:
                 raise Refused('Không có bot này')
             detail['config'] = cluster.effective(detail['bot']['id']) if cluster else None
+            detail['behavior'] = behavior.view(detail['config'], detail.pop('config_history', []))
             return detail
         if path == '/api/trace':
             trace = self.source(query)[0].trace(query.get('id'), query.get('file'))
@@ -156,6 +158,15 @@ class App:
             if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
                 raise Refused('Mã bot không hợp lệ')
             return self.cluster(body.get('cluster')).bot(bot, body.get('action'), body.get('now') is True)
+        if path == '/api/bot-behavior':
+            bot, key, value = body.get('id'), body.get('key'), body.get('value')
+            if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
+                raise Refused('Mã bot không hợp lệ')
+            if value is not None and behavior.problem(key, value):
+                raise Refused(behavior.problem(key, value))
+            if key not in behavior.KEYS:
+                raise Refused('Không có mục hành vi này')
+            return self.cluster(body.get('cluster')).behavior(bot, key, value)
         if path == '/api/cluster-action':
             self.cluster(body.get('cluster')).change(body.get('action'))
             return {'accepted': True}

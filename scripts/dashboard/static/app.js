@@ -23,7 +23,7 @@ const STEPS = {'b1.move': 'Di chuyển', 'b1.move.portal': 'Qua cổng', 'b1.com
   'main.quest.open': 'Nói chuyện NPC', 'main.quest.offer': 'Xem nhiệm vụ', 'main.quest.accept': 'Nhận nhiệm vụ',
   'main.quest.turnin': 'Trả nhiệm vụ', 'main.quest.complete': 'Xong nhiệm vụ', 'main.quest.answer': 'Trả lời câu hỏi',
   'main.quest.use-item': 'Dùng vật phẩm', 'main.quest.shop-open': 'Mở cửa hàng', 'main.quest.shop-select': 'Chọn cửa hàng',
-  'main.quest.buy-item': 'Mua đồ'};
+  'main.quest.buy-item': 'Mua đồ', 'main.supply.buy-food': 'Mua thức ăn', 'b4.food.use': 'Ăn'};
 const OUTCOMES = {pending: ['đang chờ', 'muted'], confirmed: ['thành công', 'ok'], rejected: ['bị từ chối', 'warn'], indeterminate: ['chưa rõ kết quả', 'bad']};
 const RESULTS = {running: ['Đang chạy', 'ok'], passed: ['Đạt', 'ok'], failed: ['Không đạt', 'bad'], stopped: ['Đã dừng', 'muted'], unknown: ['Chưa rõ', 'warn']};
 const UNKNOWN = 'chưa rõ';
@@ -76,6 +76,42 @@ async function botTrace(cluster, bot, on) {
   try { await api('/api/bot-trace', {cluster, id: bot, on}); toast(on ? `Đã bật trace cho ${bot}, có hiệu lực sau vài giây` : `Đã tắt trace cho ${bot}`); }
   catch (e) { toast(message(e)); }
   refresh(true);
+}
+// Behavior keeps one panel per open bot, so a refresh never wipes what the operator is typing.
+const ORIGIN = o => o === 'default' ? 'mặc định' : o.startsWith('bot:') ? 'riêng bot này' :
+  o.startsWith('group:') ? `theo nhóm ${o.slice(6)}` : o.startsWith('world:') ? `theo world ${o.slice(6)}` : o;
+function behaviorPanel(now, data) {
+  const box = now.behaviorBox ||= el('div', {class: 'behavior'});
+  if (!data || box.contains(document.activeElement) || now.behaviorSaving) return box;
+  const editable = Boolean(now.cluster);
+  const save = async (key, value) => {
+    now.behaviorSaving = true;
+    try { await api('/api/bot-behavior', {cluster: now.cluster, id: now.id, key, value});
+      toast(value === null ? 'Đã đưa về mặc định; bot áp dụng ở bước kế tiếp' : 'Đã lưu; bot áp dụng ở bước kế tiếp'); }
+    catch (e) { toast(message(e)); }
+    finally { now.behaviorSaving = false; document.activeElement?.blur(); refresh(true); }
+  };
+  const rows = data.rows.map(row => {
+    const input = row.kind === 'switch'
+      ? el('input', {type: 'checkbox', checked: row.value === 'enabled', disabled: !editable, ariaLabel: row.label})
+      : row.kind === 'choice'
+        ? el('select', {disabled: !editable, ariaLabel: row.label}, row.options.map(([value, textContent]) => el('option', {value, textContent, selected: value === row.value})))
+        : el('input', {type: 'number', min: row.min, max: row.max, step: 1, value: row.value, placeholder: row.note || '', disabled: !editable, ariaLabel: row.label});
+    const value = () => row.kind === 'switch' ? (input.checked ? 'enabled' : 'disabled') : input.value.trim();
+    const store = el('button', {textContent: 'Lưu', disabled: true, on: {click: () => value() === '' ? save(row.key, null) : save(row.key, value())}});
+    input.addEventListener(row.kind === 'number' ? 'input' : 'change', () => { store.disabled = value() === row.value; });
+    return el('tr', {}, el('td', {data: {l: 'Hành vi'}}, row.label, row.note ? el('div', {class: 'muted', textContent: row.note}) : null),
+      el('td', {data: {l: 'Giá trị'}}, input),
+      el('td', {data: {l: 'Nguồn'}, class: row.own ? 'ok' : 'muted', textContent: ORIGIN(row.origin)}),
+      el('td', {}, editable ? [store, row.own ? el('button', {textContent: 'Về mặc định', on: {click: () => save(row.key, null)}}) : null] : null));
+  });
+  const history = data.history.map(h => `${clock(h.at_ms)}  ${h.scope}:${h.subject}  ${h.key}: ${h.old_value ?? '(mặc định)'} → ${h.new_value ?? '(mặc định)'}  (${h.actor})`);
+  box.replaceChildren(el('h3', {textContent: 'Hành vi'}),
+    editable ? null : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
+    el('table', {}, el('tbody', {}, rows)),
+    history.length ? el('details', {open: now.historyOpen, on: {toggle: e => { now.historyOpen = e.target.open; }}},
+      el('summary', {}, `Lịch sử thay đổi (${history.length})`), el('pre', {textContent: history.join('\n')})) : null);
+  return box;
 }
 async function clusterAction(cluster, action) {
   const online = cluster.bots.filter(b => b.desired === 'online').length;
@@ -144,6 +180,8 @@ function keepFocus(root, change) {
   const focusable = () => [...root.querySelectorAll('button,summary')];
   const active = document.activeElement, at = focusable().indexOf(active), text = active?.textContent;
   change();
+  // A reused node (the behavior panel) is moved, not rebuilt: give its focus back.
+  if (active && active !== document.body && document.contains(active) && document.activeElement !== active) { active.focus({preventScroll: true}); return; }
   if (at >= 0) { const all = focusable(); (all[at]?.textContent === text ? all[at] : all.find(b => b.textContent === text))?.focus({preventScroll: true}); }
 }
 function draw() {
@@ -260,6 +298,7 @@ async function refreshDetail() {
           item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần kết nối lại do lỗi', String(b.retries))),
         el('p', {class: 'muted', textContent: `Tài khoản ${b.account} · nhóm ${b.group} · DB cập nhật ${ago(b.updated_at)}`}),
         traceBar(now, b, d.trace_files),
+        behaviorPanel(now, d.behavior),
         el('h3', {textContent: 'Các bước gần nhất'}), d.steps.length ? el('table', {}, el('tbody', {}, d.steps.slice(0, 30).map(s => { const [text, tone] = label(OUTCOMES, s.status);
           return el('tr', {}, el('td', {data: {l: 'Lúc'}}, clock(s.at)), el('td', {data: {l: 'Việc'}}, el('span', {}, fold(s.id, STEPS[s.operation] || s.operation, el('pre', {textContent: `${s.before}\n→ ${s.result || '(chưa có phản hồi)'}`})))),
             el('td', {data: {l: 'Kết quả'}, class: tone}, text)); }))) : el('p', {class: 'muted', textContent: 'Bot chưa làm gì.'}),

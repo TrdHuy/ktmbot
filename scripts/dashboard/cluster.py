@@ -196,6 +196,18 @@ class Cluster:
         self.source.cached = None
         return {'id': bot_id, 'trace': on}
 
+    def behavior(self, bot_id, key, value):
+        """Save one behavior value for this bot (None = back to group/world/default)."""
+        self.own_manager()
+        if bot_id not in self.desired():
+            raise Refused('Không có bot này')
+        if value is None:
+            self.call('POST', '/config-reset', scope='bot', subject=bot_id, key=key, actor='dashboard')
+        else:
+            self.call('POST', '/config', scope='bot', subject=bot_id, key=key, value=value, actor='dashboard')
+        self.source.cached = None
+        return {'id': bot_id, 'key': key, 'value': value}
+
     def effective(self, bot_id):
         try:
             self.own_manager()

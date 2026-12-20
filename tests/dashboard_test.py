@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 from cluster import read_env
 from collector import Log, Runs, Source, process_table
 import server as web
+import behavior
 
 MANAGER, WORKER = (str(Path(p).resolve()) for p in sys.argv[1:3])
 TOKEN, BOT_PASSWORD, PASSWORD = secrets.token_hex(20), 'bot-' + secrets.token_hex(12), 'dash-' + secrets.token_hex(8)
@@ -262,6 +263,30 @@ class SourceTest(unittest.TestCase):
         self.assertNotIn(('ktmbot-worker', self.source.database), process_table())
 
 
+class BehaviorSpecTest(unittest.TestCase):
+    def test_dashboard_spec_matches_the_worker_defaults(self):
+        import re
+        source = (Path(__file__).resolve().parents[1]/'src/contracts/behavior.hpp').read_text()
+        defaults = dict(re.findall(r'(?:bool|int) (\w+)=(\w+);', source))
+        spec = {row['key']: row['default'] for row in behavior.SPEC}
+        switch = {'true': 'enabled', 'false': 'disabled'}
+        for key in ('food_buy', 'food_eat', 'potion', 'revive'):
+            self.assertEqual(spec[key], switch[defaults[key]], key)
+        for key in ('food_min', 'food_batch', 'revive_per_hour'):
+            self.assertEqual(spec[key], defaults[key], key)
+        self.assertEqual((spec['food_money'], defaults['food_silver']), ('bound', 'false'))
+        self.assertEqual((spec['potion_hp'], defaults['potion_hp']), ('', '0'))
+        for row in behavior.SPEC:
+            if row['kind'] == 'number':
+                self.assertIn(f'{{"{row["key"]}",{{{row["min"]},{row["max"]}}}}}', source.replace(' ', ''), row['key'])
+
+    def test_problem_messages(self):
+        self.assertIsNone(behavior.problem('food_min', '0'))
+        self.assertIn('từ 0 đến 50', behavior.problem('food_min', '-1'))
+        self.assertIn('từ 1 đến 99', behavior.problem('potion_hp', '０'))
+        self.assertIsNone(behavior.problem('revive', 'disabled'))
+
+
 class RunsTest(unittest.TestCase):
     def test_verdicts_and_paths(self):
         with tempfile.TemporaryDirectory() as d:
@@ -373,7 +398,7 @@ class Live(unittest.TestCase):
         self.assertIn("default-src 'none'", (self.request('GET', '/'), self.last.headers['Content-Security-Policy'])[1])
         for path in ('/api/state', '/api/session', '/api/names', '/api/log?cluster=qa&role=worker', '/api/trace?cluster=qa&id=a&file=live', '/api/trace-file?cluster=qa&id=a&file=live', '/api/nothing'):
             self.assertEqual(self.request('GET', path)[0], 401, path)
-        for path in ('/api/bot-action', '/api/bot-trace', '/api/cluster-action', '/api/logout'):
+        for path in ('/api/bot-action', '/api/bot-trace', '/api/bot-behavior', '/api/cluster-action', '/api/logout'):
             self.assertEqual(self.request('POST', path, {'cluster': 'qa', 'action': 'start'})[0], 401, path)
         self.login()
         start = {'cluster': 'qa', 'action': 'start'}
@@ -441,6 +466,30 @@ class Live(unittest.TestCase):
         detail = self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]
         self.assertTrue(detail['audit'])
         self.assertIsInstance(detail['config'], dict)
+
+        # Behavior: saved per bot through the manager, shown with its origin, reset back to default.
+        rows = lambda: {r['key']: r for r in self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['rows']}
+        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), ('2', 'default'))
+        def behave(key, value, bot='bot1'):
+            return self.request('POST', '/api/bot-behavior', {'cluster': 'qa', 'id': bot, 'key': key, 'value': value})
+        self.assertEqual(behave('food_min', '7')[0], 200)
+        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), ('7', 'bot:bot1'))
+        self.assertEqual(behave('food_money', 'bound_then_silver')[0], 200)
+        self.assertEqual(rows()['food_money']['value'], 'bound_then_silver')
+        other = {r['key']: r for r in self.request('GET', '/api/bot?cluster=qa&id=bot2')[1]['behavior']['rows']}
+        self.assertEqual(other['food_min']['origin'], 'default')
+        for key, value, text in (('food_min', '51', 'từ 0 đến 50'), ('food_batch', 'x', 'từ 1 đến 50'),
+                                 ('revive', 'yes', 'bật hoặc tắt'), ('food_money', 'gold', 'Lựa chọn'),
+                                 ('max_sessions', '5', 'Không có mục hành vi')):
+            code, body = behave(key, value)
+            self.assertEqual(code, 409, key)
+            self.assertIn(text, body['error'])
+        self.assertEqual(behave('food_min', '3', bot='nobody')[0], 409)
+        self.assertEqual(behave('food_min', None)[0], 200)
+        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), ('2', 'default'))
+        history = self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['history']
+        self.assertEqual([(h['key'], h['old_value'], h['new_value'], h['actor']) for h in history[:2]],
+                         [('food_min', '7', None, 'dashboard'), ('food_money', None, 'bound_then_silver', 'dashboard')])
 
         # A bot is taken out only between two actions, unless told otherwise.
         def leave(**more):

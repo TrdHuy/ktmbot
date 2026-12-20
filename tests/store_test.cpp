@@ -72,6 +72,14 @@ int main(){
             rejected=false;try{a.config_set("bot","bot01",k,v);}catch(...){rejected=true;}
             req(rejected,"invalid behavior value rejected");
         }
+        {std::string why;try{a.config_set("bot","bot01","food_min","99");}catch(const std::exception& e){why=e.what();}
+         req(why=="food_min phải là số nguyên từ 0 đến 50","behavior rejection is explained in Vietnamese");}
+        a.config_unset("bot","bot01","food_min");
+        config=a.effective(*a.bot("bot01"));
+        req(config.at("food_min").value=="3"&&config.at("food_min").origin=="world:qa","reset falls back to the world value");
+        a.config_unset("bot","bot01","food_min");   // nothing to reset: no-op
+        rejected=false;try{a.config_unset("bot","bot01","max_sessions");}catch(...){rejected=true;}
+        req(rejected,"only behavior/trace settings can be reset");
         req(a.audit_count()>=5,"audit captured");
         req(a.start_intent("bot01","enhance_0001","enhance","money=100;xt=4"),"new intent");
         req(!b.start_intent("bot01","enhance_0001","enhance","money=100;xt=4"),"duplicate request blocked");

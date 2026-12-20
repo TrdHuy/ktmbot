@@ -49,6 +49,24 @@ Trang chi tiết bot có công tắc **Bật trace**, có hiệu lực sau vài 
 
 Có thể lọc theo loại dòng hoặc chữ, và tải cả file về. Trang đọc file trong `<database>.trace`, hoặc thư mục đặt ở `KTM_BOT_TRACE_DIR` trong `worker_env`. Bản worker cũ chưa có trace sẽ từ chối công tắc.
 
+## Hành vi từng bot
+
+Trang chi tiết bot có mục **Hành vi**. Mỗi dòng cho biết giá trị đang áp dụng và nguồn của nó: mặc định, theo world hoặc nhóm, hay riêng bot này. Bấm **Lưu** để đặt riêng cho bot, **Về mặc định** để bỏ giá trị riêng. Worker đọc lại cấu hình mỗi giây, nên bot áp dụng ngay ở quyết định kế tiếp mà không phải vào lại game.
+
+| Mục | Khóa | Mặc định |
+|---|---|---|
+| Tự mua thức ăn ở Tửu Lầu (Đại Lão Bạch) | `food_buy` | bật |
+| Mua khi còn ít hơn (phần) | `food_min` | 2 |
+| Số phần mỗi lần mua | `food_batch` | 5 |
+| Trả bằng | `food_money` | `bound` (chỉ bạc khóa); `bound_then_silver` thì hết bạc khóa mới dùng bạc thường |
+| Tự ăn khi hết buff thức ăn | `food_eat` | bật |
+| Tự uống bình máu | `potion` | bật |
+| Uống khi HP dưới (%) | `potion_hp` | để trống: theo cấu hình đã duyệt |
+| Tự hồi sinh về thành | `revive` | bật |
+| Số lần hồi sinh tối đa mỗi giờ | `revive_per_hour` | 6 |
+
+Bot chỉ đi mua khi đang có nhiệm vụ săn quái và knowledge có `food-shop.txt`. Nếu không mua được, bot vẫn săn tiếp và ghi lý do vào log (`main-supply=SKIP`). Dashboard và manager đều kiểm tra giá trị, báo lỗi bằng tiếng Việt. Mọi thay đổi được ghi vào lịch sử ở cuối mục, kèm người sửa (`dashboard` hoặc `operator`). Lượt chạy chỉ xem thì không sửa được.
+
 ## Giới hạn
 
 - Bản worker cũ không ghi tên bot ở mọi dòng log. Khi chạy nhiều bot, trang chi tiết chỉ lọc được các dòng có tên hoặc role của bot đó; xem đủ ở "Log worker".

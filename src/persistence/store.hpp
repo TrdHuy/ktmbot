@@ -185,6 +185,7 @@ public:
     void config_set(const std::string& scope,const std::string& subject,const std::string& key,
                     const std::string& value,const std::string& actor="operator",bool dry_run=false){
         require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile") && token(subject)&&token(actor),"Invalid config scope/subject/actor");
+        if(contracts::Behavior::known(key))require(contracts::Behavior::valid(key,value),contracts::Behavior::hint(key));
         require(policy_value(key,value),"Invalid configuration key/value: "+key);
         if(key=="hard_deny")require(scope=="world","hard_deny only editable at world scope");
         if(dry_run)return;
@@ -199,6 +200,20 @@ public:
         Statement update(db_,"INSERT INTO settings(scope,subject,key,value,revision) VALUES(?,?,?,?,?) ON CONFLICT(scope,subject,key) DO UPDATE SET value=excluded.value,revision=excluded.revision");
         update.text(1,scope);update.text(2,subject);update.text(3,key);update.text(4,value);update.integer(5,rev);
         require(update.step()==SQLITE_DONE,"Config update failed");tx.commit();
+    }
+    // Remove one override so the value falls back to group/world/default; audited like a change.
+    void config_unset(const std::string& scope,const std::string& subject,const std::string& key,const std::string& actor="operator"){
+        require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile")&&token(subject)&&token(actor),"Invalid config scope/subject/actor");
+        require(contracts::Behavior::known(key)||key=="trace","Only behavior and trace settings can be reset");
+        Tx tx(*this);
+        Statement old(db_,"SELECT value FROM settings WHERE scope=? AND subject=? AND key=?");old.text(1,scope);old.text(2,subject);old.text(3,key);
+        if(old.step()!=SQLITE_ROW){tx.commit();return;}
+        auto previous=old.value(0);
+        Statement log(db_,"INSERT INTO config_history(at_ms,scope,subject,key,old_value,new_value,actor) VALUES(?,?,?,?,?,NULL,?)");
+        log.integer(1,current_ms());log.text(2,scope);log.text(3,subject);log.text(4,key);log.text(5,previous);log.text(6,actor);
+        require(log.step()==SQLITE_DONE,"Config audit failed");
+        Statement del(db_,"DELETE FROM settings WHERE scope=? AND subject=? AND key=?");del.text(1,scope);del.text(2,subject);del.text(3,key);
+        require(del.step()==SQLITE_DONE,"Config reset failed");tx.commit();
     }
     void config_rollback(std::int64_t revision){
         Statement s(db_,"SELECT scope,subject,key,old_value FROM config_history WHERE revision=?");s.integer(1,revision);
