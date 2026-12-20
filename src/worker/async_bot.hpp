@@ -569,7 +569,9 @@ public:
         metrics_.error=std::move(error);
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
            request_tracker_.command()==102)creation_indeterminate_=true;
-        observability::trace_fault(metrics_.error);
+        // Stopping a bot while it enters the game also lands here; that is not a fault.
+        if(!cfg_.qa_lease_valid||cfg_.qa_lease_valid())observability::trace_fault(metrics_.error);
+        else observability::trace("phase","interrupted by stop: ",metrics_.error);
         request_tracker_.disconnect();accumulate();auth_inflight_=false;
         if(recoveries_>=cfg_.reconnect_budget){phase(Phase::failed,"quarantined");std::cout<<"async-bot-quarantined="<<cfg_.bot_id<<"\n";return;}
         ++recoveries_;next_action_=monotonic_ms()+cfg_.retry_backoff_ms;
