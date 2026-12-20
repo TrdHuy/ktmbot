@@ -1,6 +1,7 @@
 """QA trace regressions: safe payload selection and unchanged TCP transport."""
 import asyncio
 import contextlib
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -144,6 +145,104 @@ class FrameAuditTest(unittest.TestCase):
 
 
 class RelayTest(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_fault_drops_only_first_complete_move_and_preserves_other_bytes(self):
+        secret = b'fake-private-login-and-heartbeat'
+        first = client_frame(107, b'\x08\x11\x10\x64\x18\x64\x20\x90\x03\x28\x64\x32\x0f100_100|400_100')
+        second = client_frame(107, b'\x08\x11\x10\x64\x18\x64\x20\xa4\x03\x28\x64\x32\x0f100_100|420_100')
+        third = client_frame(107, b'\x08\x11\x10\xa4\x03\x18\x64\x20\xb8\x03\x28\x64\x32\x0f420_100|440_100')
+        login, heartbeat, ready_packet = client_frame(100,secret), client_frame(23,secret), client_frame(124)
+        requests = [login+first+second+heartbeat+ready_packet, third+ready_packet]
+        expected = [login+second+heartbeat+ready_packet, third+ready_packet]
+        response = server_frame(104,secret)+server_frame(166,b'\x08\x11\x10\x64\x28\x64')
+        loop = asyncio.get_running_loop()
+        received = [loop.create_future(),loop.create_future()]
+        closed = [asyncio.Event(),asyncio.Event()]
+        count = 0
+
+        async def upstream(reader,writer):
+            nonlocal count
+            index=count;count+=1
+            try:
+                data=await reader.readexactly(len(expected[index]))
+                writer.write(response);await writer.drain()
+                data += await reader.read()
+                received[index].set_result(data)
+            except Exception as error:
+                if not received[index].done():received[index].set_exception(error)
+            finally:
+                writer.close();await writer.wait_closed();closed[index].set()
+
+        server=await asyncio.start_server(upstream,'127.0.0.1',0)
+        with tempfile.TemporaryDirectory(prefix='ktmbot-move-loss-') as folder:
+            directory=Path(folder);output=directory/'wire.jsonl';ready=directory/'ready';fault=directory/'fault.json'
+            relay=asyncio.create_task(serve(output,ready,upstream_port=server.sockets[0].getsockname()[1],
+                                           drop_first_move=True,fault_output=fault))
+            writers=[]
+            try:
+                async with asyncio.timeout(5):
+                    while not ready.exists():await asyncio.sleep(.001)
+                    frozen_fault=None
+                    for index,request in enumerate(requests):
+                        reader,writer=await asyncio.open_connection('127.0.0.1',int(ready.read_text()));writers.append(writer)
+                        if index==0:
+                            # The targeted frame is incomplete after the first
+                            # write. The final byte is coalesced with unrelated
+                            # frames and the next move, which must survive.
+                            cut=len(login)+len(first)-1
+                            writer.write(request[:cut]);await writer.drain();await asyncio.sleep(.01)
+                            self.assertFalse(fault.exists())
+                            writer.write(request[cut:])
+                        else:writer.write(request)
+                        await writer.drain()
+                        self.assertEqual(await reader.readexactly(len(response)),response)
+                        writer.close();await writer.wait_closed()
+                        self.assertEqual(await received[index],expected[index])
+                        await closed[index].wait()
+                        while sum(json.loads(line)['kind']=='close' for line in output.read_text().splitlines())<index+1:
+                            await asyncio.sleep(.001)
+                        if index==0:frozen_fault=fault.read_bytes()
+                        else:self.assertEqual(fault.read_bytes(),frozen_fault)
+                raw=output.read_text();rows=[json.loads(line) for line in raw.splitlines()]
+                moves=[row for row in rows if row.get('kind')=='C' and row.get('cmd')==107]
+                self.assertEqual(len(moves),3)
+                self.assertEqual([row['seq'] for row in rows],list(range(1,len(rows)+1)))
+                self.assertEqual([row['mono_ns'] for row in rows],sorted(row['mono_ns'] for row in rows))
+                self.assertNotIn('error',[row['kind'] for row in rows])
+                self.assertEqual([row['conn'] for row in moves],[1,1,2])
+                event=json.loads(fault.read_text())
+                self.assertEqual(event['action'],'DROP_FORWARD');self.assertIs(event['forwarded'],False)
+                self.assertEqual(event['capture_boundary'],'client_to_relay_receive')
+                self.assertEqual((event['seq'],event['conn'],event['mono_ns']),
+                                 (moves[0]['seq'],moves[0]['conn'],moves[0]['mono_ns']))
+                self.assertEqual(event['payload_sha256'],hashlib.sha256(bytes.fromhex(moves[0]['hex'])).hexdigest())
+                self.assertEqual(event['wire_frame_sha256'],hashlib.sha256(first).hexdigest())
+                self.assertEqual(event['capture_record_sha256'],
+                                 hashlib.sha256((raw.splitlines()[moves[0]['seq']-1]+'\n').encode()).hexdigest())
+                self.assertEqual(moves[1]['hex'],list(FrameAudit(True).feed(second))[0][1])
+                self.assertEqual(moves[2]['hex'],list(FrameAudit(True).feed(third))[0][1])
+                for private in (secret.decode(),secret.hex()):
+                    self.assertNotIn(private,raw);self.assertNotIn(private,fault.read_text())
+                self.assertFalse(any(row.get('cmd')==104 and row['kind']=='S' for row in rows))
+            finally:
+                for writer in writers:writer.close();await writer.wait_closed()
+                relay.cancel()
+                with contextlib.suppress(asyncio.CancelledError):await relay
+                server.close();await server.wait_closed()
+
+    async def test_fault_opt_in_requires_a_fresh_separate_artifact(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);output=root/'wire';ready=root/'ready';fault=root/'fault'
+            for options in ({'drop_first_move':True}, {'fault_output':fault},
+                            {'drop_first_move':1,'fault_output':fault},
+                            {'drop_first_move':True,'fault_output':output},
+                            {'drop_first_move':True,'fault_output':ready}):
+                with self.subTest(options=options),self.assertRaises(ValueError):
+                    await serve(output,ready,**options)
+                self.assertFalse(output.exists());self.assertFalse(ready.exists())
+            fault.write_text('preserve')
+            with self.assertRaises(ValueError):await serve(output,ready,drop_first_move=True,fault_output=fault)
+            self.assertEqual(fault.read_text(),'preserve')
+
     async def test_loopback_preserves_bytes_and_records_monotonic_private_trace(self):
         secret = b'fake-token-not-for-evidence'
         request = (client_frame(100, secret) + client_frame(107, b'route') + client_frame(124)

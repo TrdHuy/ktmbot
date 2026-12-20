@@ -473,6 +473,122 @@ def movement_qa_options(args, oracle):
     return options, cancel
 
 
+def movement_fault_qa_options(args, oracle, movement_options, movement_cancel):
+    enabled = getattr(args, 'qa_drop_first_move', False)
+    require(type(enabled) is bool, 'QA move fault requires an explicit boolean opt-in')
+    if not enabled:
+        return False
+    require(oracle is not None and args.scenario == 'mainline' and args.count == 2
+            and tuple(args.mainline_maps) == (6,) and args.wire_money_audit
+            and not args.resume_oracle and not args.server_events
+            and movement_options is not None and movement_cancel is None,
+            'QA drop-first-move requires fresh2 map6 mainline Oracle with movement recovery and closed wire capture')
+    require(not args.require_hunt and not args.require_portal and not args.allocate
+            and not getattr(args, 'ground_loot', False) and not getattr(args, 'require_ground_loot', False)
+            and not getattr(args, 'combat_potion', ()) and not getattr(args, 'hunt_food', ())
+            and getattr(args, 'hunt_recovery_hp', None) is None
+            and getattr(args, 'qa_recovery_exposure_ms', None) is None,
+            'QA move fault must be separate from hunt/loot/potion/food/recovery/cancel cases')
+    return True
+
+
+def _fault_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, 'duplicate QA movement fault JSON field')
+        result[key] = value
+    return result
+
+
+def check_movement_fault(capture, movement_proof, enabled, evidence):
+    """Supplement the unchanged movement Oracle with explicit relay-loss proof.
+
+    Client capture means received by relay. It never means upstream delivery.
+    The full encoded-frame digest is a collector attestation; stripped capture
+    independently binds its payload/record, not the omitted checksum/timing bytes.
+    """
+    artifact = Path(evidence) / 'qa-movement-fault.json'
+    try:
+        if not enabled:
+            require(not artifact.exists(), 'unexpected movement fault without explicit QA opt-in')
+            return None
+        require(artifact.is_file(), 'movement fault NOT_EXERCISED: no dropped first C107')
+        require(isinstance(capture, str) and capture.endswith('\n') and isinstance(movement_proof, dict)
+                and movement_proof.get('trace', {}).get('closed') is True
+                and movement_proof.get('wire_sha256') == hashlib.sha256(capture.encode()).hexdigest(),
+                'movement fault requires the original validated complete closed trace')
+        require(artifact.stat().st_size <= 8192, 'movement fault artifact exceeds bound')
+        fault = json.loads(artifact.read_text(), object_pairs_hook=_fault_json_object)
+        keys = {'schema','action','cmd','capture_boundary','forwarded','seq','conn','mono_ns',
+                'capture_record_sha256','payload_sha256','wire_frame_sha256'}
+        require(isinstance(fault, dict) and set(fault) == keys
+                and type(fault['schema']) is int and fault['schema'] == 1
+                and fault['action'] == 'DROP_FORWARD' and type(fault['cmd']) is int and fault['cmd'] == 107
+                and fault['capture_boundary'] == 'client_to_relay_receive' and fault['forwarded'] is False,
+                'invalid movement fault action/count/scope')
+        require(all(type(fault[k]) is int and fault[k] > 0 for k in ('seq','conn','mono_ns'))
+                and all(isinstance(fault[k], str) and re.fullmatch('[0-9a-f]{64}',fault[k])
+                        for k in ('capture_record_sha256','payload_sha256','wire_frame_sha256')),
+                'invalid movement fault identity/clock/hash')
+        lines = capture.splitlines()
+        require(all(len(line) <= 1024*1024 for line in lines), 'movement fault trace row exceeds bound')
+        records = [json.loads(line,object_pairs_hook=_fault_json_object) for line in lines]
+        require(records and records[-1]['kind'] == 'close'
+                and len(records) == movement_proof['trace']['records'], 'movement fault trace not closed/exact')
+        requests = [row for row in records if row.get('kind') == 'C' and row.get('cmd') == 107]
+        require(len(requests) >= 2, 'movement fault lacks original move and distinct subsequent request')
+        first = requests[0]
+        require(all(fault[k] == first[k] for k in ('seq','conn','mono_ns','cmd')),
+                'movement fault is not the exact first client C107')
+        require(fault['capture_record_sha256'] == hashlib.sha256((lines[first['seq']-1]+'\n').encode()).hexdigest()
+                and fault['payload_sha256'] == hashlib.sha256(bytes.fromhex(first['hex'])).hexdigest(),
+                'movement fault record/payload provenance mismatch')
+        actions = movement_proof.get('actions')
+        require(isinstance(actions,list) and len(actions) >= 2
+                and movement_proof.get('confirmed_cancellations') == 0
+                and movement_proof.get('cancellation') is None and movement_proof.get('replans',0) >= 1,
+                'movement fault requires nonarrival with bounded replan, not cancellation')
+        original, following = actions[:2]
+        require(original['move_seq'] == first['seq'] and original['connection'] == first['conn']
+                and original['move_mono_ns'] == first['mono_ns'] and original['verdict'] == 'nonarrival'
+                and original['status'] == 'rejected' and original['repath'] == 0,
+                'dropped C107 does not match the original terminal nonarrival intent')
+        require(original['started_ms']*1000000 <= fault['mono_ns'] < original['stop_mono_ns']
+                < original['close_mono_ns'] < original['deadline_ms']*1000000
+                and original['confirmed_ms'] < original['deadline_ms']
+                and original['stop_delivery_ack'] == 'UNKNOWN',
+                'movement fault lost original authority/deadline or claims a stop ACK')
+        require(following['intent'] != original['intent'] and following['bot_id'] == original['bot_id']
+                and following['authority'] == original['fresh_authority']
+                and following['connection'] == original['fresh_connection']
+                and following['origin'] == original['journal_fresh_position']
+                and following['destination'] == original['destination']
+                and all(following[k] == original[k] for k in ('task','map','purpose'))
+                and following['repath'] == 1 <= movement_proof['options']['max_repaths']
+                and following['started_ms'] >= original['confirmed_ms'] + movement_proof['options']['retry_delay_ms']
+                and following['move_seq'] == requests[1]['seq'] > original['fresh_sync_request_seq'],
+                'movement fault lacks a distinct bounded replan from exact fresh authority/origin')
+        proof = {'basis':'explicit loopback relay loss + unchanged source/journal/closed-wire movement validation',
+                 'dropped_client_moves':1,'fault':fault,'original_intent':original['intent'],
+                 'replan_intent':following['intent'],'original_action':original,'next_action':following,
+                 'replans':movement_proof['replans'],'wire_sha256':movement_proof['wire_sha256'],
+                 'trace':movement_proof['trace'],
+                 'movement_proof_sha256':hashlib.sha256(json.dumps(movement_proof,sort_keys=True,separators=(',',':')).encode()).hexdigest(),
+                 'limits':['The first C107 was received by the QA relay and deliberately not forwarded; raw C107 is not proof of upstream delivery.',
+                           'wire_frame_sha256 is the relay attestation of original encoded bytes; only retained payload and record hashes can be recomputed from this capture.',
+                           'Fresh S104 position is the tested callback and durable journal, not a captured S104 payload. C413 delivery/ACK remains UNKNOWN.',
+                           'Final GameDB remains a separate independent comparison; this component result does not establish full E2E PASS.']}
+        (Path(evidence)/'movement-fault-oracle.json').write_text(json.dumps(
+            {'result':'PASS','proof':proof,'full_e2e_pass':False},indent=2)+'\n')
+        return proof
+    except (RuntimeError,ValueError,TypeError,KeyError,IndexError,OSError) as exc:
+        (Path(evidence)/'movement-fault-oracle-fail.json').write_text(json.dumps(
+            {'result':'FAIL','error':str(exc),'enabled':enabled,
+             'coverage':'NOT_EXERCISED' if 'NOT_EXERCISED' in str(exc) else 'FAILED',
+             'full_e2e_pass':False},indent=2)+'\n')
+        raise
+
+
 def check_potion_receipts(bundle, before, chain, rows, contexts, options, capture, evidence):
     try:
         proof = validated_potion_ledger(bundle, before, chain, rows, contexts, options, capture)
@@ -553,6 +669,7 @@ def run(args):
     loot_options = loot_qa_options(args, oracle)
     potion_options = potion_qa_options(args, oracle)
     movement_options, movement_cancel = movement_qa_options(args, oracle)
+    movement_fault = movement_fault_qa_options(args, oracle, movement_options, movement_cancel)
     before=None;resume=None;prefix=[]
     if args.wire_money_audit:
         require(oracle is not None and not args.resume_oracle and not args.server_events,
@@ -595,6 +712,11 @@ def run(args):
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
     prepare_recovery_exposure(directory,recovery_exposure_timeout,root)
+    if movement_fault:
+        (root/'qa-movement-fault-config.json').write_text(json.dumps({
+            'enabled':True,'action':'DROP_FORWARD','command':107,'count':1,
+            'scope':'first complete client C107 on isolated loopback QA relay only',
+            'capture_boundary':'client_to_relay_receive','full_e2e_pass':False},indent=2)+'\n')
     food_maps = json.loads((directory/'hunt-food-source.json').read_text())['maps'] if food_items else ()
     loot_selections = json.loads((directory/'ground-loot-source.json').read_text())['selections'] if loot_options else ()
     if prefix:require(expected[:len(prefix)]==prefix,'resume chain differs from source')
@@ -652,8 +774,11 @@ def run(args):
         key={'mainline':'KTM_BOT_MAIN_QUEST_DIR','party':'KTM_BOT_PARTY_DIR','portal':'KTM_BOT_QA_MOVE_DIR'}[args.scenario]
         env[key]=str(directory)
         if args.wire_money_audit:
-            relay=spawn('wire-relay',[sys.executable,str(Path(__file__).with_name('wire_money_audit.py').resolve()),
-                        '--output',str(root/'wire-money.jsonl'),'--ready',str(root/'wire-port.txt')],{})
+            relay_command=[sys.executable,str(Path(__file__).with_name('wire_money_audit.py').resolve()),
+                           '--output',str(root/'wire-money.jsonl'),'--ready',str(root/'wire-port.txt')]
+            if movement_fault:
+                relay_command += ['--qa-drop-first-move','--fault-output',str(root/'qa-movement-fault.json')]
+            relay=spawn('wire-relay',relay_command,{})
             ready=root/'wire-port.txt'
             until=time.monotonic()+10
             while time.monotonic()<until:
@@ -811,6 +936,7 @@ def run(args):
                 check_potion_receipts(bundle,before,expected,rows,potion_contexts,potion_options,wire_capture,root)
                 movement_proof = check_movement_receipts(bundle,before,expected,rows,movement_contexts,
                     movement_options,movement_cancel,wire_capture,log,root)
+                check_movement_fault(wire_capture,movement_proof,movement_fault,root)
                 accepted_moves = set() if movement_proof is None else {
                     (a['bot_id'],a['intent'],a['status']) for a in movement_proof['actions']}
                 require(all(terminal_receipt(r[2],r[3],r[4],
@@ -836,6 +962,12 @@ def run(args):
                 raise
         print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity} db_oracle={bool(oracle)}',flush=True)
     except (Exception, KeyboardInterrupt) as exc:
+        if movement_fault and not (root/'movement-fault-oracle-fail.json').exists():
+            (root/'movement-fault-oracle-fail.json').write_text(json.dumps({
+                'result':'FAIL','stage':'gameplay did not complete full fault/replan/persisted verification',
+                'error':str(exc) or type(exc).__name__,
+                'coverage':'INCOMPLETE' if (root/'qa-movement-fault.json').exists() else 'NOT_EXERCISED',
+                'full_e2e_pass':False},indent=2)+'\n')
         for name, options in (('potion',potion_options),('movement',movement_options),('ground-loot',loot_options)):
             if options is not None and not (root/(name+'-oracle-fail.json')).exists():
                 (root/(name+'-oracle-fail.json')).write_text(json.dumps({'result':'FAIL',
@@ -929,6 +1061,7 @@ if __name__=='__main__':
     p.add_argument('--movement-recovery-retry-delay-ms',type=int,default=None)
     p.add_argument('--qa-movement-cancel-delay-ms',type=int,default=None)
     p.add_argument('--qa-movement-cancel-continue',type=int,default=None,choices=(0,1))
+    p.add_argument('--qa-drop-first-move',action='store_true',help='separate fresh2 map6 QA: drop forwarding of exactly the first complete C107, then require source/journal-proven nonarrival and distinct bounded replan')
     p.add_argument('--hunt-food',type=int,action='append',default=[],metavar='ITEM_ID',
                    help='explicit reviewed food item, repeatable; disabled by default; requires fresh mainline Oracle hunt')
     p.add_argument('--hunt-recovery-hp',type=int,default=None,metavar='PERCENT',

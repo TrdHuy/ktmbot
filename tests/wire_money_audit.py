@@ -1,11 +1,14 @@
-"""Isolated QA TCP relay: forward unchanged; retain only action headers,
+"""Isolated QA TCP relay: forward unchanged by default; retain only action headers,
 movement/cast/item-use/recovery payloads, and selected server gameplay packets, never login payloads.
 No dependency on GameDB and no changes to the GameServer or bot binary.
+An explicit QA fault may suppress forwarding of the first complete client C107.
+Its client-to-relay capture remains truthful; a separate artifact records the drop.
 Framing is independently checked against ktmcore serialization/framing.cpp;
 client XOR 0x8c is the existing isolated AsyncPeer transport setting.
 """
 import argparse
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -46,6 +49,12 @@ class FrameAudit:
         self.pending = bytearray()
 
     def feed(self, chunk):
+        for cmd, payload, _ in self.frames(chunk):
+            if self.client or cmd in SERVER_PAYLOAD_COMMANDS:
+                yield cmd, payload
+
+    def frames(self, chunk):
+        """Validated complete frame boundaries; never expose login/header bytes."""
         self.pending.extend(bytes(x ^ 0x8c for x in chunk) if self.client else chunk)
         while len(self.pending) >= 4:
             size = struct.unpack_from('<I', self.pending)[0]
@@ -59,19 +68,28 @@ class FrameAudit:
                 if ((zlib.crc32(frame[7:]) % 255) ^ (cmd % 255)) != frame[6]:
                     raise RuntimeError('invalid QA client frame checksum')
                 # Never retain token/login/role creation or other arbitrary data.
-                yield cmd, frame[11:].hex() if cmd in CLIENT_PAYLOAD_COMMANDS else None
-            elif cmd in SERVER_PAYLOAD_COMMANDS:
-                yield cmd, frame[6:].hex()
+                payload = frame[11:].hex() if cmd in CLIENT_PAYLOAD_COMMANDS else None
+            else:
+                payload = frame[6:].hex() if cmd in SERVER_PAYLOAD_COMMANDS else None
+            yield cmd, payload, len(frame)
 
 
-async def serve(output, ready, *, upstream_port=23011):
+async def serve(output, ready, *, upstream_port=23011, drop_first_move=False, fault_output=None):
+    if type(drop_first_move) is not bool or drop_first_move != (fault_output is not None):
+        raise ValueError('QA drop-first-move and a separate fault output must be explicit together')
+    if fault_output is not None:
+        fault_output = Path(fault_output)
+        if fault_output.exists() or fault_output.resolve() in (output.resolve(), ready.resolve()):
+            raise ValueError('QA fault output must be a fresh separate artifact')
     seq = connection = 0
+    dropped = False
     with output.open('x', buffering=1) as audit:
         def emit(conn, kind, **fields):
             nonlocal seq
             seq += 1
-            audit.write(json.dumps({'seq':seq,'conn':conn,'kind':kind,
-                                   'mono_ns':time.monotonic_ns(),**fields},separators=(',',':'))+'\n')
+            record = {'seq':seq,'conn':conn,'kind':kind,'mono_ns':time.monotonic_ns(),**fields}
+            audit.write(json.dumps(record,separators=(',',':'))+'\n')
+            return record
 
         async def handle(client_reader, client_writer):
             nonlocal connection
@@ -80,12 +98,39 @@ async def serve(output, ready, *, upstream_port=23011):
             try:
                 upstream_reader, upstream_writer = await asyncio.open_connection('127.0.0.1',upstream_port)
                 async def pump(reader, writer, from_client):
+                    nonlocal dropped
                     parser = FrameAudit(from_client)
+                    original = bytearray() if from_client and drop_first_move else None
                     while data := await reader.read(32768):
-                        for cmd, payload in parser.feed(data):
-                            emit(conn,'C' if from_client else 'S',cmd=cmd,
-                                 **({'hex':payload} if payload is not None else {}))
-                        writer.write(data); await writer.drain()
+                        if original is None:
+                            for cmd, payload in parser.feed(data):
+                                emit(conn,'C' if from_client else 'S',cmd=cmd,
+                                     **({'hex':payload} if payload is not None else {}))
+                            writer.write(data)
+                        else:
+                            # Only the opt-in fault path buffers full frames.
+                            # Forward the original encoded bytes, never rebuild
+                            # checksum/timing/auth fields from parsed values.
+                            original.extend(data); forwarded = bytearray()
+                            for cmd, payload, size in parser.frames(data):
+                                frame = bytes(original[:size]); del original[:size]
+                                record = emit(conn,'C',cmd=cmd,
+                                              **({'hex':payload} if payload is not None else {}))
+                                if cmd == 107 and not dropped:
+                                    dropped = True
+                                    fault = {'schema':1,'action':'DROP_FORWARD','cmd':107,
+                                        'capture_boundary':'client_to_relay_receive','forwarded':False,
+                                        'seq':record['seq'],'conn':conn,'mono_ns':record['mono_ns'],
+                                        'capture_record_sha256':hashlib.sha256((json.dumps(record,separators=(',',':'))+'\n').encode()).hexdigest(),
+                                        'payload_sha256':hashlib.sha256(bytes.fromhex(payload)).hexdigest(),
+                                        'wire_frame_sha256':hashlib.sha256(frame).hexdigest()}
+                                    with fault_output.open('x') as stream:
+                                        stream.write(json.dumps(fault,indent=2)+'\n')
+                                else:
+                                    forwarded.extend(frame)
+                            if forwarded:
+                                writer.write(forwarded)
+                        await writer.drain()
                     if parser.pending:
                         raise RuntimeError('truncated QA wire frame at EOF')
                 tasks = [asyncio.create_task(pump(client_reader,upstream_writer,True)),
@@ -114,5 +159,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--ready',type=Path,required=True)
+    p.add_argument('--qa-drop-first-move',action='store_true',help='isolated loopback QA only: do not forward the first complete client C107')
+    p.add_argument('--fault-output',type=Path,default=None,help='fresh separate drop artifact; required only with --qa-drop-first-move')
     args=p.parse_args()
-    asyncio.run(serve(args.output,args.ready))
+    asyncio.run(serve(args.output,args.ready,drop_first_move=args.qa_drop_first_move,fault_output=args.fault_output))
