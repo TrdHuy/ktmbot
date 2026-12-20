@@ -169,13 +169,14 @@ def _journal(before, chain, receipts, contexts, rules, tasks, options):
             hit = _CAST.fullmatch(receipt or '') if status == 'confirmed' else None
             reject = _REJECT.fullmatch(receipt or '') if status == 'rejected' else None
             require(hit or reject, 'unresolved/invalid original kill receipt')
-            original = _fields(context.get('before_state'), ('task', 'map', 'monster', 'actor', 'progress'))
+            original = _fields(context.get('before_state'), ('task', 'map', 'monster', 'actor', 'progress', 'hp'))
             v = list(map(int, (hit or reject).groups()))
             action.update(task=v[0], map=v[1], actor=v[5] if hit else v[2],
                           monster=v[4] if hit else original['monster'], ack=19 if hit else v[3],
                           hit=(v[5], v[9], v[8], v[7]) if hit else None)
             require((original['task'], original['map'], original['monster'], original['actor']) ==
-                    (action['task'], action['map'], action['monster'], action['actor']), 'kill receipt changed original intent')
+                    (action['task'], action['map'], action['monster'], action['actor'])
+                    and original['hp'] > 0 and (not hit or original['hp'] == v[6]), 'kill receipt changed original intent')
         else:
             require(status == 'confirmed', 'unresolved/rejected ground pickup')
             original = _fields(context.get('before_state'), HOST + BEFORE)
@@ -227,7 +228,7 @@ def _validate(before, chain, receipts, contexts, rules, tasks, capture, options)
         bag[db] = dict(db=db, item=item, count=count, binding=binding, slot=slot, site=0)
     opened, connection_authority, authority_connection = set(), {}, {}
     active = cast = pickup = None
-    actors, packs = {}, {}
+    actors, packs, drops = {}, {}, {}
     last_seq, last_stamp, next_action = 0, -1, 0
     proofs, cast_proofs, used_kills, protected = [], {}, set(), {}
 
@@ -335,10 +336,11 @@ def _validate(before, chain, receipts, contexts, rules, tasks, capture, options)
                 origin = pack.get('origin')
                 require(origin and origin['complete'] and origin['action']['hit'] and
                         origin['action']['hit'][2] > 0 and origin['action']['hit'][3] == 0
-                        and origin['action']['authority'] == action['authority']
+                        and origin['action']['authority'][:4] == action['authority'][:4]
+                        and origin['action']['authority'][4] <= action['authority'][4]
                         and origin['action']['journal_index'] < action['journal_index']
                         and origin['action']['intent'] not in used_kills,
-                        'ground pack lacks unique same-authority confirmed ordinary kill window')
+                        'ground pack lacks unique same-lease confirmed ordinary kill window')
                 key = (f['map'], f['item'], origin['monster'])
                 require(key in permissions, 'raw killed monster/profile does not permit selected item/map')
                 used_kills.add(origin['action']['intent'])
@@ -380,7 +382,11 @@ def _validate(before, chain, receipts, contexts, rules, tasks, capture, options)
         elif cmd == 147:
             pack = _pack(data)
             require(pack['auto'] not in packs, 'duplicate ground-pack announcement')
-            pack.update(seq=seq, conn=conn, removed=False, origin=cast)
+            # Walking to a drop reloads the role, and the server announces the live
+            # pack again. Only the identical instance keeps its first-seen origin, so
+            # a repeat is never attributed to a later cast either.
+            identity = (current_map,) + tuple(sorted(pack.items()))
+            pack.update(seq=seq, conn=conn, removed=False, origin=drops.setdefault(identity, cast), identity=identity)
             packs[pack['auto']]=pack
         elif cmd in (130, 131):
             old = None; changed = None; positive = 0
@@ -427,7 +433,9 @@ def _validate(before, chain, receipts, contexts, rules, tasks, capture, options)
         elif cmd == 148:
             require(re.fullmatch(rb'[1-9][0-9]*:-?(?:0|[1-9][0-9]*)', data), 'malformed raw pack removal')
             auto, recipient=map(int,data.split(b':')); pack=packs.get(auto)
-            if pack: pack['removed']=True
+            if pack:
+                pack['removed']=True
+                drops[pack['identity']]=None
             if (pickup and auto == pickup['action']['fields']['auto'] and recipient == -1
                     and 'remove_seq' in pickup and 'cleanup_seq' not in pickup):
                 # The server clears the pack from the map after the own-recipient removal.

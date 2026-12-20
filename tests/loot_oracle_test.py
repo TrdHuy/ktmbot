@@ -67,7 +67,7 @@ class LootOracleTest(unittest.TestCase):
         self.receipts.append((self.bot,'cast-'+suffix,oracle.CAST,'confirmed',
             f'server hunt-cast task=117;map=35;xp=50;level=5;monster=2201;actor={actor};hp-before=10;hp-after=0;damage=10;hit-kind=4'))
         self.contexts.append(authority|{'intent_id':'cast-'+suffix,'operation':oracle.CAST,
-            'before_state':f'task=117;map=35;monster=2201;actor={actor};progress=0'})
+            'before_state':f'task=117;map=35;monster=2201;actor={actor};progress=0;hp=10'})
         b=dict(zip(oracle.BEFORE,(35,auto,501,1,17,110,100,90000+auto,0,0,total,self.rules['source_sha'])))
         after=dict(zip(oracle.AFTER,(total+1,6001,db_before,db_after,0,4,-1,0,0,1,1,1)))
         a={'bot-hex':self.bot.encode().hex(),'world-hex':self.world.encode().hex(),'role':17,'lease':2,'generation':generation}
@@ -194,6 +194,43 @@ class LootOracleTest(unittest.TestCase):
         for bodies in ((b'301:-1',b'301:-1'),(b'301:99',),(b'301:17',)):
             cleanup(*bodies)
             with self.subTest(bodies=bodies),self.assertRaises(RuntimeError):self.validate()
+
+    def reconnect_before_pickup(self,created=None,generation=4,removed=False):
+        # kill on connection 1, reload, same live pack announced again on connection 2
+        cut=next(i for i,e in enumerate(self.events) if e.get('cmd')==150)
+        tail=self.events[cut:-1];self.events=self.events[:cut]
+        pack=next(e for e in self.events if e.get('cmd')==147)
+        if removed:self.event('S',148,b'301:-1')
+        self.event('close');self.event('open',conn=2)
+        again=dict(pack,conn=2)
+        if created:again['hex']=protobuf({1:17,2:301,3:110,4:100,5:501,6:created,7:-1,9:1}).hex()
+        for e in [again]+tail:
+            e['conn']=2;e['_ms']=(tail[0]['_ms'] if e is again else e['_ms'])+20;self.events.append(e)
+        self.event('close',conn=2)
+        for key,value in {'started-ms':20,'deadline-ms':3020}.items():
+            host=dict(p.split('=',1) for p in self.contexts[1]['before_state'].split(';'));host[key]=value
+            self.contexts[1]['before_state']=fields(host)
+        self.change_receipt('confirmed-ms',30)
+        a=self.contexts[1];a['connection_generation']=generation
+        r=self.receipts[1];self.receipts[1]=r[:4]+(r[4].replace('generation=3',f'generation={generation}'),)
+
+    def test_same_live_pack_survives_role_reload(self):
+        self.reconnect_before_pickup()
+        self.assertEqual(self.validate()['confirmed_pickups'],1)
+
+    def test_reload_requires_identical_live_pack(self):
+        self.reconnect_before_pickup(created=90302)
+        self.receipts[1]=self.receipts[1][:4]+(self.receipts[1][4].replace('drop-created=90301','drop-created=90302'),)
+        self.contexts[1]['before_state']=self.contexts[1]['before_state'].replace('drop-created=90301','drop-created=90302')
+        with self.assertRaisesRegex(RuntimeError,'same-lease confirmed ordinary kill'):self.validate()
+
+    def test_removed_pack_does_not_survive_role_reload(self):
+        self.reconnect_before_pickup(removed=True)
+        with self.assertRaisesRegex(RuntimeError,'same-lease confirmed ordinary kill'):self.validate()
+
+    def test_cast_health_must_match_hit_receipt(self):
+        self.contexts[0]['before_state']=self.contexts[0]['before_state'].replace('hp=10','hp=9')
+        with self.assertRaisesRegex(RuntimeError,'changed original intent'):self.validate()
 
     def test_unrelated_action_splits_natural_drop_window(self):
         i=self.index(147);self.events.insert(i,{'kind':'C','conn':1,'cmd':107,'hex':protobuf({1:17,2:110,3:100}).hex(),'_ms':4})
