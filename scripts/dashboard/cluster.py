@@ -1,0 +1,297 @@
+"""Start and stop one configured manager/worker pair, and forward bot commands to its manager."""
+import http.client
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.parse
+
+from collector import Source, process_table
+
+BOT_ACTIONS = ('start', 'pause', 'resume', 'drain', 'stop')
+ADMIN_TOKEN = 'KTM_ADMIN_TOKEN'
+
+
+class Refused(Exception):
+    """A request that was not carried out; the text is shown to the operator."""
+
+
+def read_env(path):
+    path = Path(path)
+    if path.stat().st_mode & 0o077:
+        raise ValueError(f'{path}: cần quyền 0600')
+    out = {}
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        key, mark, value = line.removeprefix('export ').partition('=')
+        if not mark or not key.isidentifier():
+            raise ValueError(f'{path}:{number}: sai định dạng TEN=gia_tri')
+        if len(value) > 1 and value[0] == value[-1] and value[0] in '"\'':
+            value = value[1:-1]
+        out[key] = value
+    return out
+
+
+class Cluster:
+    """The worker refuses every new action of a bot that has an unsettled one, and that refusal
+    ends the whole worker. So a bot is only taken out between two actions, and a bot left with an
+    unsettled action is not put back next to healthy ones."""
+    START_WAIT, STOP_WAIT, STEP_WAIT, QUIET = 10, 30, 180, 2
+
+    def __init__(self, spec, base, idle_seconds):
+        place = lambda value: str((base / os.path.expanduser(value)).resolve())
+        self.id, self.name = spec['id'], spec.get('name') or spec['id']
+        self.world = spec.get('world', 'qa')
+        self.port = int(spec['manager_port'])
+        self.database = place(spec['database'])
+        self.log_path = {role: place(spec[role + '_log']) for role in ('manager', 'worker')}
+        self.binary = {role: place(spec[role]) for role in ('manager', 'worker')}
+        for role, path in self.binary.items():
+            if os.path.basename(path) != 'ktmbot-' + role:
+                raise ValueError(f'{self.id}: {role} phải trỏ tới ktmbot-{role}')
+        secret = read_env(place(spec['env_file']))
+        self.token = secret.pop(ADMIN_TOKEN, '')
+        if len(self.token) < 16:
+            raise ValueError(f'{self.id}: thiếu {ADMIN_TOKEN} (ít nhất 16 ký tự)')
+        self.worker_env = {**{k: str(v) for k, v in spec.get('worker_env', {}).items()}, **secret}
+        hidden = [self.token] + [v for k, v in secret.items() if any(x in k for x in ('PASS', 'TOKEN', 'SECRET', 'KEY'))]
+        self.source = Source(self.database, self.log_path['manager'], self.log_path['worker'], hidden, idle_seconds)
+        self.lock = threading.Lock()
+        self.children = {}
+        self.operation = None
+        self.leaving, self.leave_lock = {}, threading.Lock()
+        self.resume_file = Path(self.database + '.resume.json')
+
+    def running(self, role):
+        self.reap()
+        return [row['pid'] for row in process_table().get(('ktmbot-' + role, os.path.realpath(self.database)), [])]
+
+    def reap(self):
+        for role, child in list(self.children.items()):
+            if child.poll() is not None:
+                del self.children[role]
+
+    def state(self):
+        self.reap()
+        return {'id': self.id, 'name': self.name, 'world': self.world, 'operation': self.operation,
+                'leaving': dict(self.leaving), 'resuming': self.resumable(), **self.source.snapshot()}
+
+    def resumable(self):
+        try:
+            return [b for b in json.loads(self.resume_file.read_text()) if isinstance(b, str)]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def unsettled(self):
+        """Bots holding an action whose result is not known yet."""
+        db = self.source.open()
+        try:
+            return {r[0] for r in db.execute("SELECT DISTINCT bot_id FROM intents WHERE status IN ('pending','indeterminate')")}
+        finally:
+            db.close()
+
+    def desired(self):
+        db = self.source.open()
+        try:
+            return dict(db.execute('SELECT id,desired FROM bots').fetchall())
+        finally:
+            db.close()
+
+    def call(self, method, path, **params):
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
+        try:
+            query = '?' + urllib.parse.urlencode(params) if params else ''
+            connection.request(method, path + query, headers={'Authorization': 'Bearer ' + self.token})
+            reply = connection.getresponse()
+            body = json.loads(reply.read(4 * 1024 * 1024))
+        except TimeoutError as error:
+            # The request may sit in the manager's socket queue and still run once it wakes up.
+            raise Refused('Manager không trả lời kịp' + (', lệnh có thể vẫn được chạy sau' if method == 'POST' else '')) from error
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            raise Refused('Manager không phản hồi') from error
+        finally:
+            connection.close()
+        if reply.status == 401:
+            raise Refused('Manager từ chối token; có thể cổng này thuộc manager khác')
+        if reply.status >= 400:
+            raise Refused('Manager từ chối: ' + str(body.get('error', reply.status))[:200])
+        return body
+
+    def own_manager(self):
+        # Another manager may hold the configured port; never send it commands for this DB.
+        if not self.running('manager'):
+            raise Refused('Manager đang tắt, hãy bật cụm trước')
+
+    def bot(self, bot_id, action, now=False):
+        if action not in BOT_ACTIONS:
+            raise Refused('Lệnh không hợp lệ')
+        self.own_manager()
+        desired = self.desired().get(bot_id)
+        if desired is None:
+            raise Refused('Không có bot này')
+        if action in ('start', 'resume'):
+            if bot_id in self.leaving and self.leaving[bot_id]['error'] is None:
+                raise Refused('Bot đang được dừng, hãy chờ xong')
+            if bot_id in self.unsettled() and desired != 'online':
+                raise Refused('Bot còn thao tác chưa rõ kết quả. Chạy lại sẽ làm worker tắt và kéo theo các bot khác')
+            self.leaving.pop(bot_id, None)
+        elif desired == 'online' and not now and self.running('worker'):
+            with self.leave_lock:
+                if self.leaving.get(bot_id, {'error': ''})['error'] is None:
+                    raise Refused('Bot đang chờ làm xong bước hiện tại')
+                self.leaving[bot_id] = {'action': action, 'since': time.time(), 'error': None}
+            threading.Thread(target=self.leave, args=(bot_id, action), daemon=True).start()
+            return {'id': bot_id, 'waiting': True}
+        else:
+            self.leaving.pop(bot_id, None)
+        result = self.call('POST', '/' + action, id=bot_id)
+        self.source.cached = None
+        return result
+
+    def leave(self, bot_id, action):
+        """Send the command right after an action settles: the bot waits before the next one."""
+        mine, error = self.leaving[bot_id], None
+        try:
+            deadline = time.monotonic() + self.STEP_WAIT
+            busy, quiet = False, time.monotonic()
+            while True:
+                if self.leaving.get(bot_id) is not mine:
+                    return None  # replaced by "now"
+                if bot_id in self.unsettled():
+                    busy = True
+                elif busy or time.monotonic() - quiet > self.QUIET:
+                    break
+                if time.monotonic() > deadline:
+                    raise Refused(f'Bot chưa xong bước hiện tại sau {self.STEP_WAIT} giây, chưa gửi lệnh')
+                if not self.running('worker'):
+                    break
+                time.sleep(.04)
+            self.call('POST', '/' + action, id=bot_id)
+            time.sleep(1)
+            if bot_id in self.unsettled():
+                raise Refused('Đã dừng nhưng bot còn thao tác chưa rõ kết quả')
+        except (Refused, OSError, sqlite3.Error) as problem:
+            error = str(problem)
+        finally:
+            if self.leaving.get(bot_id) is mine:
+                if error:
+                    mine['error'] = error
+                else:
+                    del self.leaving[bot_id]
+            self.source.cached = None
+        return error
+
+    def effective(self, bot_id):
+        try:
+            self.own_manager()
+            return self.call('GET', '/effective', id=bot_id).get('effective')
+        except Refused:
+            return None
+
+    def change(self, action):
+        if action not in ('start', 'stop'):
+            raise Refused('Lệnh không hợp lệ')
+        if not self.lock.acquire(blocking=False):
+            raise Refused('Cụm đang được bật hoặc tắt, hãy chờ xong')
+        self.operation = {'action': action, 'running': True, 'ok': None, 'text': 'Đang bật' if action == 'start' else 'Đang tắt'}
+        threading.Thread(target=self.perform, args=(action,), daemon=True).start()
+
+    def perform(self, action):
+        ok, text = False, 'Lỗi không xác định'
+        try:
+            text = self.start() if action == 'start' else self.stop()
+            ok = True
+        except (Refused, OSError, sqlite3.Error) as error:
+            text = str(error)
+        finally:
+            self.operation = {'action': action, 'running': False, 'ok': ok, 'text': text, 'at': time.time()}
+            self.source.cached = None
+            self.lock.release()
+
+    def spawn(self, role, arguments, environment):
+        log = Path(self.log_path[role])
+        log.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if log.exists() and log.stat().st_size > 64 * 1024 * 1024:
+            log.replace(log.with_name(log.name + '.1'))
+        base = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'TZ', 'LD_LIBRARY_PATH') if k in os.environ}
+        with open(os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'ab') as stream:
+            self.children[role] = subprocess.Popen(
+                [self.binary[role], self.database, *arguments], env={**base, **environment},
+                cwd=log.parent, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+                start_new_session=True, umask=0o077)
+        return self.children[role]
+
+    def start(self):
+        started = []
+        Path(self.database).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not self.running('manager'):
+            child = self.spawn('manager', [str(self.port)], {ADMIN_TOKEN: self.token})
+            started.append('manager')
+            deadline = time.monotonic() + self.START_WAIT
+            while True:
+                if child.poll() is not None:
+                    raise Refused(f'Manager thoát ngay với mã {child.returncode}, xem log manager')
+                try:
+                    self.call('GET', '/health')
+                    break
+                except Refused:
+                    if time.monotonic() > deadline:
+                        raise Refused('Manager chưa sẵn sàng sau 10 giây') from None
+                    time.sleep(.1)
+        if not self.running('worker'):
+            # Started bots that still hold an unsettled action would end this worker at once.
+            stuck = sorted(b for b, wanted in self.desired().items() if wanted == 'online' and b in self.unsettled())
+            if stuck:
+                raise Refused('Manager đã bật, worker chưa bật. Hãy bấm Dừng các bot còn thao tác chưa rõ kết quả rồi bật lại: ' + ', '.join(stuck)[:300])
+            child = self.spawn('worker', [self.world], self.worker_env)
+            started.append('worker')
+            time.sleep(1.5)
+            if child.poll() is not None:
+                raise Refused(f'Worker thoát ngay với mã {child.returncode}, xem log worker')
+        waiting, unsettled = self.resumable(), self.unsettled()
+        known = self.desired()
+        for bot in waiting:
+            if known.get(bot) == 'paused' and bot not in unsettled:
+                self.call('POST', '/resume', id=bot)
+        self.resume_file.unlink(missing_ok=True)
+        return 'Đã bật ' + ' và '.join(started) if started else 'Cụm đã chạy sẵn'
+
+    def stop(self):
+        # Bots leave between actions first and are listed on disk, so the next start brings back
+        # exactly these. Never SIGKILL: it would strand actions.
+        if self.running('worker') and self.running('manager'):
+            online = sorted(b for b, wanted in self.desired().items() if wanted == 'online')
+            if online:
+                temporary = Path(str(self.resume_file) + '.new')
+                temporary.write_text(json.dumps(sorted({*online, *self.resumable()})))
+                temporary.replace(self.resume_file)
+                self.operation['text'] = f'Đang chờ {len(online)} bot làm xong bước hiện tại'
+                for bot in online:
+                    try:
+                        self.bot(bot, 'pause')
+                    except Refused:
+                        pass  # already leaving
+                while any(self.leaving.get(b, {'error': ''})['error'] is None for b in online):
+                    time.sleep(.1)
+                failed = [b for b in online if b in self.leaving]
+                if any(self.desired().get(b) == 'online' for b in failed):
+                    raise Refused('Chưa tắt cụm vì có bot chưa dừng được: ' + ', '.join(failed)[:300])
+        stopped = []
+        for role in ('worker', 'manager'):
+            pids = self.running(role)
+            for pid in pids:
+                os.kill(pid, signal.SIGTERM)
+            deadline = time.monotonic() + self.STOP_WAIT
+            while pids and self.running(role):
+                if time.monotonic() > deadline:
+                    raise Refused(f'{role} chưa thoát sau {self.STOP_WAIT} giây, cần kiểm tra bằng tay')
+                time.sleep(.1)
+            if pids:
+                stopped.append(role)
+        return 'Đã tắt ' + ' và '.join(stopped) if stopped else 'Cụm đã tắt sẵn'

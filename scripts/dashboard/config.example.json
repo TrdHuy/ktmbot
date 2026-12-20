@@ -1,0 +1,28 @@
+{
+  "listen": ["127.0.0.1:8727"],
+  "extra_hosts": [],
+  "password_file": "password.hash",
+  "idle_seconds": 180,
+  "run_folders": ["runs"],
+  "tasks_file": "knowledge/SystemTasks.xml",
+  "maps_file": "resources/MapConfig.xml",
+  "clusters": [
+    {
+      "id": "qa",
+      "name": "Bot trên server QA",
+      "world": "qa",
+      "manager": "bin/ktmbot-manager",
+      "worker": "bin/ktmbot-worker",
+      "manager_port": 38779,
+      "database": "state/bots.sqlite",
+      "manager_log": "state/manager.log",
+      "worker_log": "state/worker.log",
+      "env_file": "secret.env",
+      "worker_env": {
+        "KTM_BOT_HOST": "127.0.0.1",
+        "KTM_BOT_GS_PORT": 23011,
+        "KTM_BOT_SDK_PORT": 23870
+      }
+    }
+  ]
+}
