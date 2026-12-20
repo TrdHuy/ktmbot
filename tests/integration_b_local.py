@@ -27,6 +27,7 @@ from gamedb_oracle import GameDBOracle, verify_mainline, expected_mainline, comp
 from monster_drop_oracle import read_role_money_events
 from quest_hunt_source import hunt_rules
 from quest_shop_source import rules_for
+from supply_oracle import tavern_rules
 from quest_food_source import food_rules, write_food_policy
 from quest_loot_source import loot_rules, write_loot_policy
 from loot_oracle import OPERATION as LOOT_OPERATION, read_loot_intents, validated_loot_ledger
@@ -111,7 +112,7 @@ def prepare_item_use(bundle, directory, folder, map_id, tasks):
 
 def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,), completed_prefix=0,
                      food_items=(), recovery_options=None, loot_options=None, potion_options=None,
-                     movement_options=None, movement_cancel=None):
+                     movement_options=None, movement_cancel=None, food_shop=False):
     task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
     tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
     roots = [t for t in tasks.values() if t['TaskClass'] == '0' and int(t['PrevTask']) <= 0 and int(t['MinLevel']) <= 1]
@@ -202,6 +203,15 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         food = food_rules(bundle, food_items, sorted({row['map'] for row in hunts}))
         write_food_policy(directory, food)
         (directory/'hunt-food-source.json').write_text(json.dumps(food, indent=2)+'\n')
+        if food_shop:
+            # Restock at the reviewed tavern; spending per purchase is bounded by the 50-portion batch cap.
+            shop = tavern_rules(bundle, food_items)
+            data = ''.join(f'{x["map"]} {x["npc"]} {x["item"]} {x["offer"]} {x["tab"]} {x["choice"]} {x["price"]} '
+                           f'{50*x["price"]} {x["currency"]} {x["config_sha"]} {json.dumps(x["label"],ensure_ascii=False)}\n'
+                           for x in shop).encode()
+            (directory/'food-shop.txt').write_bytes(data)
+            (directory/'food-shop.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
+            (directory/'food-shop-source.json').write_text(json.dumps(shop, indent=2, ensure_ascii=False)+'\n')
     recovery = None
     if recovery_options is not None:
         require(hunts and completed_prefix == 0, 'recovery QA requires a fresh reviewed source hunt')
@@ -210,8 +220,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         (directory/'hunt-recovery-source.json').write_text(json.dumps(recovery, indent=2)+'\n')
     potion = None
     if potion_options is not None:
-        require(hunts and completed_prefix == 0 and not food_items and recovery_options is None,
-                'potion QA requires fresh reviewed hunt without competing food/sitting recovery')
+        require(hunts and completed_prefix == 0, 'potion QA requires a fresh reviewed hunt')
         potion = potion_rules(bundle, potion_options['server_source'], potion_options['allowed_items'],
             potion_options['map_ids'], hp_percent=potion_options['hp_percent'],
             mp_percent=potion_options['mp_percent'], max_uses=potion_options['max_uses'],
@@ -433,9 +442,8 @@ def potion_qa_options(args, oracle):
     require(items and len(set(items)) == len(items) and all(type(x) is int and x > 0 for x in items)
             and all(value is not None for value in values), 'all potion QA options must be explicit')
     require(oracle is not None and args.scenario == 'mainline' and args.require_hunt
-            and args.wire_money_audit and not args.resume_oracle and not args.server_events
-            and not getattr(args, 'hunt_food', ()) and getattr(args, 'hunt_recovery_hp', None) is None,
-            'potion QA requires fresh wire-audited mainline Oracle hunt without food/sitting recovery')
+            and args.wire_money_audit and not args.resume_oracle and not args.server_events,
+            'potion QA requires fresh wire-audited mainline Oracle hunt')
     hp, mp, uses, reply, source = values
     require(type(hp) is int and type(mp) is int and 0 <= hp <= 99 and 0 <= mp <= 99
             and hp + mp > 0 and type(uses) is int and 1 <= uses <= 128
@@ -443,7 +451,9 @@ def potion_qa_options(args, oracle):
             'potion QA thresholds/budget/deadline outside explicit bounds')
     return {'server_source':str(Path(source).resolve()), 'allowed_items':list(items),
             'map_ids':args.mainline_maps, 'hp_percent':hp, 'mp_percent':mp,
-            'max_uses':uses, 'reply_ms':reply, 'isolated_no_food_sit':True}
+            'max_uses':uses, 'reply_ms':reply,
+            'isolated_no_food_sit':not getattr(args, 'hunt_food', ()) and getattr(args, 'hunt_recovery_hp', None) is None,
+            **({'food_items':list(args.hunt_food)} if getattr(args, 'hunt_food', ()) else {})}
 
 
 def movement_qa_options(args, oracle):
@@ -664,6 +674,7 @@ def run(args):
     if food_items:
         require(oracle is not None and args.scenario == 'mainline' and args.require_hunt and not args.resume_oracle,
                 '--hunt-food requires fresh mainline --db-oracle --require-hunt')
+    require(not getattr(args, 'food_shop', False) or food_items, '--food-shop requires --hunt-food')
     recovery_options = recovery_qa_options(args, oracle)
     recovery_exposure_timeout = recovery_exposure_qa_options(args, recovery_options)
     loot_options = loot_qa_options(args, oracle)
@@ -708,7 +719,7 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix),food_items,recovery_options,loot_options,potion_options,movement_options,movement_cancel)
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix),food_items,recovery_options,loot_options,potion_options,movement_options,movement_cancel,getattr(args,'food_shop',False))
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
     prepare_recovery_exposure(directory,recovery_exposure_timeout,root)
@@ -949,7 +960,7 @@ def run(args):
                                 loot_selections=loot_selections,loot_options=loot_options,
                                 potion_intents=potion_contexts,potion_options=potion_options,
                                 movement_intents=movement_contexts,movement_options=movement_options,
-                                movement_cancel=movement_cancel,worker_log=log)
+                                movement_cancel=movement_cancel,worker_log=log,food_shop=getattr(args,'food_shop',False))
             except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
                 if food_items:
                     (root/'food-oracle-fail.json').write_text(json.dumps({'result':'FAIL',
@@ -1064,6 +1075,8 @@ if __name__=='__main__':
     p.add_argument('--qa-drop-first-move',action='store_true',help='separate fresh2 map6 QA: drop forwarding of exactly the first complete C107, then require source/journal-proven nonarrival and distinct bounded replan')
     p.add_argument('--hunt-food',type=int,action='append',default=[],metavar='ITEM_ID',
                    help='explicit reviewed food item, repeatable; disabled by default; requires fresh mainline Oracle hunt')
+    p.add_argument('--food-shop',action='store_true',
+                   help='let the bot restock --hunt-food items at the reviewed tavern (bound silver, then silver if allowed)')
     p.add_argument('--hunt-recovery-hp',type=int,default=None,metavar='PERCENT',
                    help='explicit ordinary recovery HP target; requires the other recovery options and fresh wire-audited Oracle hunt')
     p.add_argument('--recovery-max-revives',type=int,default=None,help='explicit bounded ordinary town revival count')

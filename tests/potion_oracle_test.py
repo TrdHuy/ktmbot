@@ -99,6 +99,55 @@ class PotionOracleTest(unittest.TestCase):
         arguments.update(overrides)
         return oracle.validated_potion_ledger(**arguments)
 
+    def fed(self, rise_events):
+        """Food buff 100020 active before the potion; food 128 (+15/tick) is all a level-1 role can eat."""
+        from unittest import mock
+        patcher = mock.patch.object(oracle, 'food_rules', lambda bundle, items, maps: {'items': [
+            {'item': 128, 'buff': 100020, 'min_level': 0, 'life_growth': 15},
+            {'item': 129, 'buff': 100020, 'min_level': 30, 'life_growth': 30}]})
+        patcher.start(); self.addCleanup(patcher.stop)
+        self.options.update(isolated_no_food_sit=False, food_items=[128, 129])
+        self.result['proof'] = 'consumption-and-tick-above-food'
+        self.result['food-margin'] = 15
+        names = ('task','confirmed-ms')+oracle.BEFORE+oracle.AFTER+('food-margin',)+oracle.AUTHORITY
+        receipt = 'server potion '+text_fields(self.result, names)
+        self.receipts = [('bot','potion-1',oracle.OPERATION,'confirmed',receipt)]
+        buff = numeric([(1,7),(2,100020),(4,1000),(5,1800000),(6,1),(7,1)])
+        self.events = [self.events[0], self.events[1], ('S',45015,buff,50,1), self.events[2], self.events[3],
+                       *rise_events, ('close',None,None,121,1)]
+
+    def test_food_buff_potion_proven_by_tick_above_food(self):
+        self.fed([('S',131,self.bag(4),110.5,1),('S',166,self.health(55),111.0,1),('S',166,self.health(140),111.9,1)])
+        self.assertEqual(self.validate()['confirmed_uses'],1)
+
+    def test_food_ticks_alone_never_prove_the_potion(self):
+        self.result['hp-after']=70
+        self.fed([('S',131,self.bag(4),110.5,1),('S',166,self.health(55),111.0,1),('S',166,self.health(70),111.9,1)])
+        with self.assertRaises(RuntimeError): self.validate()
+
+    def test_food_margin_must_match_raw_buff_and_source(self):
+        self.fed([('S',131,self.bag(4),110.5,1),('S',166,self.health(140),111.9,1)])
+        for margin in (14, 30):
+            self.result['food-margin']=margin
+            names=('task','confirmed-ms')+oracle.BEFORE+oracle.AFTER+('food-margin',)+oracle.AUTHORITY
+            self.receipts=[('bot','potion-1',oracle.OPERATION,'confirmed','server potion '+text_fields(self.result,names))]
+            with self.subTest(margin=margin), self.assertRaises(RuntimeError): self.validate()
+
+    def test_food_proof_without_raw_food_buff_rejected(self):
+        self.fed([('S',131,self.bag(4),110.5,1),('S',166,self.health(140),111.9,1)])
+        self.events=[e for e in self.events if e[1]!=45015]
+        with self.assertRaises(RuntimeError): self.validate()
+
+    def test_food_reapplied_during_pending_potion_rejected(self):
+        buff = numeric([(1,7),(2,100020),(4,2000),(5,1800000),(6,1),(7,1)])
+        self.fed([('S',45015,buff,105,1),('S',131,self.bag(4),110.5,1),('S',166,self.health(140),111.9,1)])
+        with self.assertRaises(RuntimeError): self.validate()
+
+    def test_food_proof_needs_food_options(self):
+        self.fed([('S',131,self.bag(4),110.5,1),('S',166,self.health(140),111.9,1)])
+        self.options.pop('food_items'); 
+        with self.assertRaises(RuntimeError): self.validate()
+
     def test_complete_source_journal_and_raw_proof(self):
         result=self.validate()
         self.assertEqual(result['confirmed_uses'],1)

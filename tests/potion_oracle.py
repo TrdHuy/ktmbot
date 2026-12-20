@@ -12,6 +12,7 @@ import re
 import xml.etree.ElementTree as ET
 import zlib
 
+from quest_food_source import food_rules
 from quest_potion_source import potion_rules
 from recovery_oracle import _protobuf, _ints
 from wire_money_audit import CLIENT_PAYLOAD_COMMANDS, SERVER_PAYLOAD_COMMANDS
@@ -26,6 +27,10 @@ AFTER = ('count-after', 'consumed', 'own-vital-rise', 'hp-after', 'mp-after',
 AUTHORITY = ('bot-hex', 'world-hex', 'role', 'lease', 'generation')
 OPTIONS = {'server_source', 'allowed_items', 'map_ids', 'hp_percent', 'mp_percent',
            'max_uses', 'reply_ms', 'isolated_no_food_sit'}
+# Optional: reviewed food items eaten in the same run. With a food buff active an
+# HP potion is proven by one own raw 166 rising more than that food's tick.
+FOOD_OPTION = 'food_items'
+PROOFS = ('consumption-and-own-vital-rise', 'consumption-and-tick-above-food')
 PULSES = {23, 112, 613, 831}
 COMPRESSED = {107, 119, 122, 123, 130, 147, 166, 413, 45009, 45014, 45022}
 MAX_INFLATED = 4 * 1024 * 1024
@@ -65,7 +70,7 @@ def _fields(text, names, prefix=''):
             except (ValueError, UnicodeError) as exc:
                 raise RuntimeError('invalid potion authority encoding') from exc
         elif key == 'proof':
-            require(value == 'consumption-and-own-vital-rise', 'unreviewed causal potion proof claim')
+            require(value in PROOFS, 'unreviewed causal potion proof claim')
         else:
             require(re.fullmatch(r'-?(?:0|[1-9][0-9]*)', value, re.ASCII), 'invalid potion journal integer')
             value = int(value)
@@ -74,7 +79,7 @@ def _fields(text, names, prefix=''):
     return result
 
 
-def _journal(before, chain, receipts, contexts, rules, tasks):
+def _journal(before, chain, receipts, contexts, rules, tasks, food_growth=None):
     require(chain and len(set(chain)) == len(chain) and all(type(x) is int for x in chain),
             'invalid potion quest chain')
     require(type(before.get('role')) is int and before['role'] > 0 and before.get('level') == 1
@@ -104,7 +109,10 @@ def _journal(before, chain, receipts, contexts, rules, tasks):
         require(key in authorities and status == 'confirmed', 'unresolved/missing original potion intent')
         context = authorities[key]; used.add(key); worlds.add(context['world'])
         original = _fields(context.get('before_state'), HOST + BEFORE)
-        result = _fields(receipt, ('task', 'confirmed-ms') + BEFORE + AFTER + AUTHORITY, 'server potion ')
+        fed = isinstance(receipt, str) and ';proof=consumption-and-tick-above-food;' in receipt
+        result = _fields(receipt, ('task', 'confirmed-ms') + BEFORE + AFTER + (('food-margin',) if fed else ()) + AUTHORITY,
+                         'server potion ')
+        require(not fed or (food_growth and result['food-margin'] > 0), 'food-aware potion proof without reviewed food')
         require(all(result[k] == original[k] for k in BEFORE + ('task',)),
                 'potion receipt changed original context/instance/vitals')
         authority = (bot, context['world'], context['role_id'], context['lease_epoch'], context['connection_generation'])
@@ -130,9 +138,11 @@ def _journal(before, chain, receipts, contexts, rules, tasks):
                 and 0 < result['hp-after'] <= result['max-hp']
                 and 0 <= result['mp-after'] <= result['max-mp'], 'invalid potion vital bounds')
         vital = 'hp' if rule['resource'] == 0 else 'mp'
-        require(result[vital+'-after'] > result[vital+'-before'] and
+        require((fed or result[vital+'-after'] > result[vital+'-before']) and
                 result[vital+'-before']*100//result['max-'+vital] <= result['threshold'],
                 'potion lacks selected-vital deficit and observed rise')
+        require(not fed or (rule['resource'] == 0 and result['food-margin'] < rule['per_tick']),
+                'food-aware proof needs an HP potion whose tick exceeds the food tick')
         require(0 < original['started-ms'] < original['deadline-ms']
                 and original['reply-ms'] == rules['reply_ms']
                 and original['deadline-ms'] - original['started-ms'] == original['reply-ms']
@@ -228,7 +238,7 @@ def _use(data):
     return role, ids
 
 
-def _wire(before, actions, rules, recovery_items, capture):
+def _wire(before, actions, rules, recovery_items, capture, food_growth=None):
     require(isinstance(capture, str) and capture and capture.endswith('\n'), 'missing/truncated potion trace')
     position = before.get('position', '').split(':')
     require(len(position) == 4 and all(re.fullmatch('[0-9]+', x) for x in position), 'missing initial potion map')
@@ -238,7 +248,8 @@ def _wire(before, actions, rules, recovery_items, capture):
         require(db > 0 and db not in bag, 'duplicate/invalid initial potion instance')
         bag[db] = dict(db=db, item=item, count=count, binding=binding, slot=slot, site=0, complete=False)
     selected = set(r['item'] for r in rules['items'])
-    excluded = set(rules['excluded_buffs']); active_buffs = set()
+    excluded = set(rules['excluded_buffs']); active_buffs = {}
+    food_growth = food_growth or {}
     last_seq, last_stamp, cursor = 0, -1, 0
     active = pending = health = None
     sitting = False
@@ -326,7 +337,16 @@ def _wire(before, actions, rules, recovery_items, capture):
             require(current_map == f['map'] and health and health['hp'] == f['hp-before'] and health['mp'] == f['mp-before']
                     and health['max_hp'] == f['max-hp'] and health['max_mp'] == f['max-mp'],
                     'potion original vitals/map differ from prior raw state')
-            require(not active_buffs and not sitting, 'competing known recovery buff or sitting during potion')
+            require(not sitting, 'sitting during potion')
+            if active_buffs:
+                margin = 0
+                for buff in active_buffs:
+                    eligible = [hp for level, hp in food_growth.get(buff, ()) if f['level'] >= level]
+                    require(eligible, 'competing known recovery buff during potion')
+                    margin = max(margin, max(eligible))
+                require(f.get('food-margin') == margin, 'food-aware potion margin differs from raw buffs and source')
+            else:
+                require('food-margin' not in f, 'food-aware potion proof without a raw food buff')
             authority=action['authority']
             require(connections.get(conn,authority) == authority and authorities.get(authority,conn) == conn,
                     'potion connection contradicts original full authority')
@@ -338,14 +358,16 @@ def _wire(before, actions, rules, recovery_items, capture):
         if cmd == 123:
             f=_ints(data,8,unsigned_fields=(8,))
             if f.get(1,0) == role and f.get(7,0) == -1:
-                require(pending is None and f.get(3,0)>0, 'map transfer during potion');current_map=f[3]
+                require(pending is None and f.get(3,0)>0, 'map transfer during potion');current_map=f[3];sitting=False
         elif cmd == 45015:
             f=_mixed(data,set(range(1,8)),{8},longs={4,5})
             if f.get(1,0) == role and f.get(2,0) in excluded:
                 require(f.get(7,0) in (0,1), 'invalid recovery buff transition')
-                if f.get(7,0) == 1: active_buffs.add(f[2])
-                else: active_buffs.discard(f[2])
-                require(pending is None or not active_buffs, 'competing recovery buff appeared during potion')
+                if f.get(7,0) == 1:
+                    # Neither a new nor a refreshed recovery buff may overlap a pending potion.
+                    require(pending is None, 'competing recovery buff appeared during potion')
+                    active_buffs[f[2]] = f.get(6,0)
+                else: active_buffs.pop(f[2], None)
         elif cmd == 50007:
             f=_ints(data,5)
             if f.get(1,0) == role:
@@ -379,12 +401,17 @@ def _wire(before, actions, rules, recovery_items, capture):
                 hp,mp,mhp,mmp=(f.get(k,0) for k in (2,3,5,6))
                 require(0<=hp<=mhp<=2147483647 and mhp>0 and 0<=mp<=mmp<=2147483647 and mmp>0,
                         'invalid own raw potion vitals')
+                previous=None if health is None else health['hp']
                 health=dict(hp=hp,mp=mp,max_hp=mhp,max_mp=mmp,seq=seq)
                 if pending:
                     fence(stamp); target=pending['action']['fields']
                     require(hp>0 and (mhp,mmp)==(target['max-hp'],target['max-mp']), 'potion vital maxima or life changed')
                     vital='hp' if target['resource']==0 else 'mp'
-                    if health[vital] > target[vital+'-before'] and (hp,mp)==(target['hp-after'],target['mp-after']):
+                    if 'food-margin' in target:
+                        if previous is not None and hp-previous > target['food-margin']: pending['rise']=True
+                        if pending.get('rise') and (hp,mp)==(target['hp-after'],target['mp-after']):
+                            pending['health_seq']=seq;pending['health_mono_ns']=stamp
+                    elif health[vital] > target[vital+'-before'] and (hp,mp)==(target['hp-after'],target['mp-after']):
                         pending['health_seq']=seq;pending['health_mono_ns']=stamp
         elif cmd in (130,131):
             if cmd==130:
@@ -420,19 +447,27 @@ def validated_potion_ledger(bundle, before, chain, receipts, contexts=(), potion
     if potion_options is None:
         require(not selected and not contexts,'potion receipts without explicit policy')
         return None
-    require(isinstance(potion_options,dict) and set(potion_options)==OPTIONS
-            and potion_options['isolated_no_food_sit'] is True,'missing/invalid isolated potion options')
+    require(isinstance(potion_options,dict) and set(potion_options)-{FOOD_OPTION}==OPTIONS
+            and type(potion_options['isolated_no_food_sit']) is bool,'missing/invalid potion options')
     options=potion_options
+    food_items=list(options.get(FOOD_OPTION) or ())
+    require(not (food_items and options['isolated_no_food_sit']), 'potion isolation flag contradicts food options')
+    food_growth={}
+    if food_items:
+        food=food_rules(bundle,food_items,options['map_ids'])
+        for row in food['items']:
+            food_growth.setdefault(row['buff'],[]).append((row['min_level'],row['life_growth']))
     rules=potion_rules(bundle,options['server_source'],options['allowed_items'],options['map_ids'],
         hp_percent=options['hp_percent'],mp_percent=options['mp_percent'],max_uses=options['max_uses'],reply_ms=options['reply_ms'])
     config=Path(bundle)/'resources/Config/Config'
     tasks={int(t.get('ID')):t.attrib for t in ET.parse(config/'KT_Task/SystemTasks.xml').iter('Task')}
-    actions=_journal(before,chain,receipts,contexts,rules,tasks)
+    actions=_journal(before,chain,receipts,contexts,rules,tasks,food_growth)
     recovery_items={int(item.get('ItemID')) for item in ET.parse(config/'KT_Item/Other/medicine.xml').iter('ItemData')
                     if item.get('Genre')=='17' and any(p.get('MagicName') in
                         ('lifepotion_v','manapotion_v','lifegrow_v','managrow_v') and int(p.get('Value','0'))>0
                         for p in item.findall('MedicineProp'))}
-    proofs,trace=_wire(before,actions,rules,recovery_items,wire_capture)
+    # Eating a reviewed food is not a competing potion; its buff is checked per use.
+    proofs,trace=_wire(before,actions,rules,recovery_items-set(food_items),wire_capture,food_growth)
     consumed=Counter(p['item'] for p in proofs)
     return {'basis':'source + original authority/deadline + closed raw160/131/166; final DB is comparison only',
             'confirmed_uses':len(proofs),'consumed':dict(sorted(consumed.items())),'uses':proofs,'source':rules,

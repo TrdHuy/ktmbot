@@ -209,6 +209,27 @@ int main(int argc,char** argv){
     run("new_food_buff_during_pending",[]{Driver d;d.start();auto data=s::encode_message(*d.schema,"g2_c_sprite_buff",{
         {1,{I(17)}},{2,{I(100020)}},{4,{I(1000)}},{5,{I(1800000)}},{6,{I(1)}},{7,{I(1)}}});
         check(bool(data),"food buff source-shaped packet");d.receive(45015,*data,110,d.id);d.tick(111);d.expect_indeterminate();});
+    // Food buff 100020 level 1 heals 15 HP per tick. An HP potion is still proven by
+    // one own 166 rising more than that, without waiting for the food to expire.
+    auto fed=[](Driver& d){d.policy.food_growth[100020]={{0,15},{30,30}};d.set_buffs(100020);};
+    run("food_buff_allows_hp_potion",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,70);d.tick(112);d.confirmed();
+        check(d.row().receipt.find("proof=consumption-and-tick-above-food;food-margin=15")!=std::string::npos,"food-aware proof recorded");});
+    run("food_tick_alone_is_not_proof",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,55);d.tick(112);d.expire();});
+    run("food_ticks_then_potion_tick",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,55);d.health(112,70);d.health(113,140);d.tick(114);d.confirmed();});
+    run("food_buff_expiring_during_potion",[&]{Driver d;fed(d);d.start();auto off=s::encode_message(*d.schema,"g2_c_sprite_buff",{
+        {1,{I(17)}},{2,{I(100020)}},{4,{I(1000)}},{5,{I(1800000)}},{6,{I(1)}},{7,{I(0)}}});check(bool(off),"buff end packet");
+        d.receive(45015,*off,110,d.id);std::erase_if(d.receiver.world.character.role.fields,[](const auto& f){return f.first==36;});
+        d.receiver.world.character.role.fields.emplace_back(36,s::Value{s::List{}});
+        d.bag(111);d.health(112,70);d.tick(113);d.confirmed();});
+    run("food_reapplied_during_potion",[&]{Driver d;fed(d);d.start();auto on=s::encode_message(*d.schema,"g2_c_sprite_buff",{
+        {1,{I(17)}},{2,{I(100020)}},{4,{I(1000)}},{5,{I(1800000)}},{6,{I(1)}},{7,{I(1)}}});check(bool(on),"buff packet");
+        d.receive(45015,*on,110,d.id);d.tick(111);d.expect_indeterminate();});
+    run("food_above_role_level_not_eligible",[]{Driver d;d.policy.food_growth[100020]={{30,30}};d.set_buffs(100020);d.tick(100);
+        check(d.packets.empty()&&d.rows().empty(),"no food the role can eat explains the buff: block");});
+    run("potion_buff_still_blocks_under_food_policy",[]{Driver d;d.policy.food_growth[100020]={{0,15}};d.set_buffs(100021);d.tick(100);
+        check(d.packets.empty()&&d.rows().empty(),"active potion buff never stacks");});
+    run("food_margin_at_or_above_potion_tick_blocks",[]{Driver d;d.policy.food_growth[100020]={{0,100}};d.set_buffs(100020);d.tick(100);
+        check(d.packets.empty()&&d.rows().empty(),"potion tick must exceed food tick to be provable");});
     run("missing_typed_vitals",[]{Driver d;std::erase_if(d.receiver.world.character.role.fields,[](const auto& p){return p.first==17;});
         d.tick(100);check(d.packets.empty()&&d.rows().empty(),"missing max HP is not guessed");});
     run("malformed_buff_snapshot",[]{Driver d;std::erase_if(d.receiver.world.character.role.fields,[](const auto& p){return p.first==36;});

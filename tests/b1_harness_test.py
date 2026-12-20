@@ -37,13 +37,18 @@ class B1HarnessTest(unittest.TestCase):
         self.assertIsNone(potion_qa_options(SimpleNamespace(), None))
         for changes in ({'combat_potion':[]}, {'combat_potion':[100,100]},
                         {'potion_hp_percent':100}, {'potion_reply_ms':0},
-                        {'potion_max_uses':129}, {'hunt_food':[128]},
-                        {'hunt_recovery_hp':100}, {'wire_money_audit':False},
+                        {'potion_max_uses':129}, {'wire_money_audit':False},
                         {'resume_oracle':'old'}, {'server_events':'alternative'}):
             with self.subTest(changes=changes), self.assertRaises(RuntimeError):
                 potion_qa_options(self.args(**changes), object())
         with self.assertRaises(RuntimeError):
             potion_qa_options(self.args(), None)
+        # Food, revival and potions now run together: the potion proof becomes food-aware.
+        self.assertTrue(potion_qa_options(self.args(), object())['isolated_no_food_sit'])
+        self.assertNotIn('food_items', potion_qa_options(self.args(), object()))
+        fed = potion_qa_options(self.args(hunt_food=[128]), object())
+        self.assertEqual((fed['isolated_no_food_sit'], fed['food_items']), (False, [128]))
+        self.assertFalse(potion_qa_options(self.args(hunt_recovery_hp=50), object())['isolated_no_food_sit'])
 
     def test_movement_requires_explicit_complete_bounded_policy(self):
         options, cancel = movement_qa_options(self.args(), object())

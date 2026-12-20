@@ -1187,6 +1187,9 @@ public:
             if(cfg.potion_policy&&behavior_.potion&&item_click_ready(cfg,now)&&bag_settled(now)){
                 auto potion_policy=*cfg.potion_policy;
                 if(behavior_.potion_hp>0&&potion_policy.ids[0])potion_policy.thresholds[0]=behavior_.potion_hp;
+                if(cfg.food_policy)for(const auto& [id,food]:cfg.food_policy->items)
+                    if(potion_policy.excluded_buffs.contains(food.buff))
+                        potion_policy.food_growth[food.buff].emplace_back(food.min_level,food.life_growth);
                 const QaStartIntent start_potion=[&](const contracts::ProtocolRequest& request,const std::string& before){
                     if(pending_||movement_||loot_.active()||recovery_.active()||potion_context_)return false;
                     const auto original="task="+std::to_string(t.id)+";started-ms="+std::to_string(now)+

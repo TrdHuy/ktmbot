@@ -32,6 +32,12 @@ struct PotionPolicy {
     std::map<int,PotionRule> items;
     // All source-reviewed medicine/food recovery buffs, including unselected items.
     std::set<int> excluded_buffs;
+    // Runtime only (not in the reviewed file): food buff -> largest HP gain per
+    // tick. With such a buff active an HP potion still proves itself by one own
+    // 166 whose rise exceeds what the food alone can give in one tick.
+    // buff -> (food minimum role level, HP per tick). Every source food shares buff
+    // level 1, so the margin is the best food this role is able to have eaten.
+    std::map<int,std::vector<std::pair<int,int>>> food_growth;
     std::set<std::pair<int,int>> permissions;
     bool valid()const {
         if(items.empty()||excluded_buffs.empty()||permissions.empty()||!max_uses||!reply_ms||reply_ms>INT64_MAX)return false;
@@ -119,8 +125,12 @@ inline bool bag_is(const ktmcore::session::World& world,const ktmcore::protocol:
     }
     return found==(count==0?0u:1u);
 }
+inline std::optional<std::map<int,int>> active_recovery(const ktmcore::state::Entity& role,const std::set<int>& excluded);
 inline std::optional<bool> recovery_buff(const ktmcore::state::Entity& role,const std::set<int>& excluded){
-    bool supplied=false,present=false;std::set<std::int64_t> ids;
+    auto active=active_recovery(role,excluded);if(!active)return {};return !active->empty();
+}
+inline std::optional<std::map<int,int>> active_recovery(const ktmcore::state::Entity& role,const std::set<int>& excluded){
+    bool supplied=false;std::map<int,int> present;std::set<std::int64_t> ids; // present: buff -> level
     for(const auto& [tag,value]:role.fields)if(tag==36){
         if(supplied)return {};supplied=true;
         // A decoded omitted repeated field is a known empty list, not a fabricated number.
@@ -132,7 +142,7 @@ inline std::optional<bool> recovery_buff(const ktmcore::state::Entity& role,cons
             if(excluded.contains(int(*id))){
                 auto start=number(*row,2),duration=number(*row,3),level=number(*row,4);
                 if(!start||*start<0||!duration||*duration<=0||!level||*level<=0)return {};
-                present=true;
+                present[int(*id)]=int(*level);
             }
         }
     }
@@ -149,6 +159,9 @@ inline std::string authority_fields(const contracts::SessionIdentity& id){
 class PotionUse {
     potion_detail::Snapshot before_,last_health_;
     std::set<int> excluded_;
+    std::map<int,int> food_;  // food buffs (and levels) active at admission: may expire, never appear
+    int margin_=0;            // largest food HP gain per tick; 0 = no food buff, any rise proves
+    std::int64_t last_hp_=0;
     int threshold_=0;
     bool admitted_=false,invalid_=false,bag_seen_=false,health_seen_=false;
     std::uint64_t admitted_at_=0,last_receipt_at_=0;
@@ -165,17 +178,24 @@ public:
     PotionRule rule;
     ktmcore::protocol::Item before;
     PotionUse(PotionRule r,ktmcore::protocol::Item item,potion_detail::Snapshot state,std::set<int> excluded,
-              int threshold,contracts::ProtocolRequest req,ktmcore::serialization::Frame frame)
-        :before_(state),excluded_(std::move(excluded)),threshold_(threshold),request(std::move(req)),
-         packet(std::move(frame)),rule(std::move(r)),before(item){}
+              int threshold,contracts::ProtocolRequest req,ktmcore::serialization::Frame frame,
+              std::map<int,int> food={},int margin=0)
+        :before_(state),excluded_(std::move(excluded)),food_(std::move(food)),margin_(margin),last_hp_(state.values[0]),
+         threshold_(threshold),request(std::move(req)),packet(std::move(frame)),rule(std::move(r)),before(item){}
+    // Only the food buffs known at admission may be present; none may appear.
+    bool buffs_allowed(const ktmcore::state::Entity& role)const{
+        auto active=potion_detail::active_recovery(role,excluded_);if(!active)return false;
+        for(const auto& [id,level]:*active){auto it=food_.find(id);if(it==food_.end()||it->second!=level)return false;}
+        return true;
+    }
     bool admit(const contracts::CoreStateView& view,const contracts::WorkerBudget& budget,std::uint64_t now){
         if(admitted_||invalid_){fail("duplicate potion admission; no replay");return false;}
         if(!rule.valid()||!request.valid()||!request.has_side_effect||!budget.can_dispatch(view)||
            !contracts::same_authority(request.session,view.session)||!now||now>=request.deadline_monotonic_ms||
            view.observed_at_monotonic_ms>now){fail("potion admission authority or deadline unavailable");return false;}
         auto state=potion_detail::snapshot(*view.server_state);
-        auto buff=potion_detail::recovery_buff(view.server_state->character.role,excluded_);
-        if(!state||*state!=before_||state->values[0]<=0||!buff||*buff||
+        auto active=potion_detail::active_recovery(view.server_state->character.role,excluded_);
+        if(!state||*state!=before_||state->values[0]<=0||!active||*active!=food_||
            view.server_state->transition.waiting()||!potion_detail::bag_is(*view.server_state,before,before.count)){
             fail("potion baseline changed before admission");return false;}
         admitted_=true;admitted_at_=now;return true;
@@ -190,6 +210,7 @@ public:
         if(command==45015&&event.buff&&potion_detail::number(event.buff->event,1)==request.session.role_id){
             auto buff=potion_detail::number(event.buff->event,2),active=potion_detail::number(event.buff->event,7);
             if(buff&&excluded_.contains(int(*buff))&&active==1){fail("another recovery buff appeared during potion");return;}
+            if(buff&&food_.contains(int(*buff))&&active!=1)food_.erase(int(*buff));
         }
         if(event.goods.event&&potion_detail::number(event.goods.event->row,1)==before.db){
             auto after=potion_detail::item(event.goods.event->row);
@@ -211,16 +232,20 @@ public:
         if(mp_fields>1||!hp||*hp<=0||!max_hp||!max_mp||*max_hp!=before_.limits[0]||*max_mp!=before_.limits[1]||
            *hp!=current->values[0]||mp.value_or(0)!=current->values[1]||!event.close_revival){
             fail("potion own vital receipt disagrees with authoritative state");return;}
-        last_health_=*current;health_seen_=current->values[rule.resource]>before_.values[rule.resource];
+        if(margin_){
+            // One own tick above the food's per-tick gain needs the potion.
+            if(current->values[0]-last_hp_>margin_)health_seen_=true;
+        }else health_seen_=current->values[rule.resource]>before_.values[rule.resource];
+        last_hp_=current->values[0];last_health_=*current;
         last_receipt_at_=now;
     }
     bool confirmed(const contracts::CoreStateView& view,std::uint64_t now){
         if(!accepts(view.session,now)||!bag_seen_||!health_seen_||!view.fresh_for(request.session)||
            view.observed_at_monotonic_ms<last_receipt_at_||view.observed_at_monotonic_ms>now)return false;
         auto current=potion_detail::snapshot(*view.server_state);
-        auto buff=potion_detail::recovery_buff(view.server_state->character.role,excluded_);
-        if(!current||!potion_detail::same_context(before_,*current)||!buff||*buff||view.server_state->transition.waiting())return false;
-        return current->values==last_health_.values&&current->values[rule.resource]>before_.values[rule.resource]&&
+        if(!current||!potion_detail::same_context(before_,*current)||!buffs_allowed(view.server_state->character.role)||
+           view.server_state->transition.waiting())return false;
+        return current->values==last_health_.values&&(margin_||current->values[rule.resource]>before_.values[rule.resource])&&
             potion_detail::bag_is(*view.server_state,before,before.count-1);
     }
     bool ambiguous()const{return invalid_;}
@@ -239,7 +264,8 @@ public:
     std::string receipt_fields()const {
         return ";"+before_fields()+";count-after="+std::to_string(before.count-1)+";consumed=1;own-vital-rise=1;hp-after="+
             std::to_string(last_health_.values[0])+";mp-after="+std::to_string(last_health_.values[1])+
-            ";causal-item-id=0;proof=consumption-and-own-vital-rise"+potion_detail::authority_fields(request.session);
+            ";causal-item-id=0;proof="+(margin_?"consumption-and-tick-above-food;food-margin="+std::to_string(margin_):
+                std::string("consumption-and-own-vital-rise"))+potion_detail::authority_fields(request.session);
     }
 };
 struct PotionDecision {bool blocked=false;std::optional<PotionUse> use;std::string reason;};
@@ -257,15 +283,26 @@ public:
         auto state=potion_detail::snapshot(*view.server_state);
         if(!state||state->role!=view.session.role_id||state->values[0]<=0||view.server_state->transition.waiting())
             return block("potion needs complete living role vitals in current map");
-        auto buff=potion_detail::recovery_buff(view.server_state->character.role,policy.excluded_buffs);
-        if(!buff)return block("potion buff snapshot malformed or unavailable");
-        if(*buff)return block("known recovery buff present; fresh absence required");
+        auto active=potion_detail::active_recovery(view.server_state->character.role,policy.excluded_buffs);
+        if(!active)return block("potion buff snapshot malformed or unavailable");
+        int margin=0;
+        for(const auto& [id,level]:*active){
+            auto food=policy.food_growth.find(id);
+            if(food==policy.food_growth.end()||!policy.ids[0])return block("known recovery buff present; fresh absence required");
+            int growth=0;for(const auto& [min_level,hp]:food->second)if(state->level>=min_level)growth=std::max(growth,hp);
+            if(!growth)return block("food buff without a level-eligible reviewed food");
+            margin=std::max(margin,growth);
+        }
         core::Products products;core::SupplyConfig config;config.medicine=true;
         for(unsigned resource=0;resource<2;++resource){
             auto id=policy.ids[resource];if(!id)continue;const auto& rule=policy.items.at(id);
             if(policy.permissions.contains({int(state->map),id})&&state->level>=rule.min_level){
                 products[id].medicine=true;config.ids[resource]=id;config.thresholds[resource]=policy.thresholds[resource];
             }
+        }
+        if(!active->empty()){
+            // With food active only the HP potion has a provable effect.
+            products.erase(policy.ids[1]);config.ids[1]=0;config.thresholds[1]=0;
         }
         if(products.empty())return block("potion map or level not reviewed");
         std::vector<ktmcore::protocol::Item> goods;std::set<std::int64_t> db_ids;
@@ -289,8 +326,10 @@ public:
             auto packet=ktmcore::session::Outgoing{schema,view.session.role_id,true}.use({selected});
             if(!packet)return block("missing core potion use schema");
             contracts::ProtocolRequest request{view.session,"b1.potion.use",std::move(intent),now+policy.reply_ms,true};
+            if(margin&&rule.resource!=0)return block("only HP potion is provable under a food buff");
+            if(margin&&rule.per_tick<=margin)return block("potion tick does not exceed active food tick");
             return {false,PotionUse{rule,item,*state,policy.excluded_buffs,policy.thresholds[rule.resource],
-                std::move(request),std::move(*packet)},"ordinary potion prepared"};
+                std::move(request),std::move(*packet),*active,margin},margin?"potion prepared under food buff":"ordinary potion prepared"};
         }
         return block("core selected an unobserved potion instance");
     }
