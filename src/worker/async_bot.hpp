@@ -48,6 +48,7 @@ struct Settings {
     std::shared_ptr<const QaMove> qa_move;
     std::shared_ptr<const QuestResources> main_quest;
     std::function<bool()> main_policy;
+    std::function<ktmbot::contracts::Behavior()> behavior; // live per-bot behavior, re-read each decision
     std::optional<PartyConfig> party;
     std::function<bool()> party_policy;
     std::function<bool()> qa_lease_valid;
@@ -653,6 +654,7 @@ public:
                 const bool owns=cfg_.qa_lease_valid&&cfg_.qa_lease_valid();
                 const bool allowed=cfg_.main_policy&&cfg_.main_policy();
                 const contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,1,owns,true,allowed};
+                if(cfg_.behavior)main_quest_.set_behavior(cfg_.behavior());
                 if(main_quest_.tick(*cfg_.main_quest,view,budget,*receiver_,*cfg_.gameplay_catalog,now,
                     cfg_.qa_start_intent,cfg_.qa_finish_intent,[&](int cmd,std::span<const std::uint8_t> body){
                         return cfg_.qa_lease_valid()&&cfg_.main_policy()&&peer_&&transmit({cmd,ser::Bytes{body.begin(),body.end()}});

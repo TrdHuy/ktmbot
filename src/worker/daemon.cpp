@@ -155,6 +155,17 @@ int main(int argc,char** argv){
                         auto enabled=pol.find("main_quest");
                         return enabled!=pol.end()&&enabled->second.value=="enabled";
                     };
+                    // Re-read at most once a second so a dashboard change applies at the next decision.
+                    cfg.behavior=[&store,bid=b.id,cache=std::make_shared<std::pair<std::uint64_t,ktmbot::contracts::Behavior>>()]{
+                        const auto now=std::uint64_t(db::current_ms());
+                        if(cache->first&&now-cache->first<1000)return cache->second;
+                        if(auto bot=store.bot(bid)){
+                            std::map<std::string,std::string> values;
+                            for(const auto& [key,value]:store.effective(*bot))values[key]=value.value;
+                            cache->second=ktmbot::contracts::Behavior::from(values);
+                        }
+                        cache->first=now;return cache->second;
+                    };
                     if(cfg.party)cfg.party_policy=[&store,bid=b.id,mode=cfg.party->mode,partner=cfg.party->partner]{
                         auto bot=store.bot(bid);if(!bot)return false;
                         auto pol=store.effective(*bot);auto m=pol.find("party"),p=pol.find("party_partner");

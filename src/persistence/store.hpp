@@ -1,6 +1,7 @@
 #pragma once
 #include <sqlite3.h>
 #include "../contracts/protocol.hpp"
+#include "../contracts/behavior.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -81,6 +82,7 @@ class Store {
         if(key=="hard_deny")return value.size()<8192; // only enforced from world scope
         if(key=="chat_mode")return value=="rules"||value=="hybrid";
         if(key=="schedule")return value.size()<=256;
+        if(contracts::Behavior::known(key))return contracts::Behavior::valid(key,value);
         return false;
     }
 public:

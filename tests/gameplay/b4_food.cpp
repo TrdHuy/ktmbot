@@ -1,3 +1,4 @@
+#include "../../src/contracts/behavior.hpp"
 #include "../../src/worker/main_quest.hpp"
 #include "../../src/protocol/gameplay_catalog.hpp"
 #include <ktmcore/session/batch.hpp>
@@ -28,7 +29,7 @@ struct Driver {
     std::vector<c::ProtocolRequest> admitted;
     std::vector<std::string> before,evidence;
     unsigned indeterminate=0;
-    bool admit=true,send_ok=true,resync=false;
+    bool admit=true,send_ok=true,resync=false,any_command=false;
     Driver(bool enabled=true){
         std::string error;
         auto tasks=ktmbot::gameplay::quest::Catalog::load(R"(<Tasks>
@@ -70,6 +71,7 @@ struct Driver {
     void tick(std::uint64_t now){quest.tick(cfg,view(now),budget(),receiver,*schema,now,
         [&](const c::ProtocolRequest& request,const std::string& text){if(admit){admitted.push_back(request);before.push_back(text);}return admit;},finish(),
         [&](int command,std::span<const std::uint8_t> body){
+            if(any_command){sent.push_back({command,-1});return send_ok;}
             check(command==160||command==45009,"only ordinary food or cast packets");
             auto row=s::decode_message(*schema,command==160?"cs_spr_use_goods":"c2_g_use_skill",body);
             check(bool(row),"outgoing core packet decodes");I selected=-1;
@@ -258,8 +260,45 @@ static void main_quest_tests(){
     Driver off(false);off.tick(100);check(off.sent.size()==1&&off.sent[0].command==45009,"absent optional food policy preserves old behavior");
     Driver already;already.buff();++already.id.connection_generation;already.quest.bind(already.receiver.world,already.id,already.cfg);already.tick(100);
     check(already.sent.size()==1&&already.sent[0].command==45009,"fresh reconnect with existing food buff never consumes again");
-    Driver no_food;check(no_food.receiver.world.goods.storage.replace(0,{}),"missing food fixture");no_food.tick(100);no_food.tick(5000);
-    check(no_food.sent.empty()&&!no_food.quest.failed(),"enabled policy without food blocks hunt");
+    Driver no_food;check(no_food.receiver.world.goods.storage.replace(0,{}),"missing food fixture");no_food.tick(100);
+    check(no_food.sent.size()==1&&no_food.sent[0].command==45009&&!no_food.quest.failed(),
+          "no food and no reviewed tavern: hunt continues, revival and potions stay the safety net");
+    Driver no_eat;c::Behavior quiet;quiet.food_eat=false;no_eat.quest.set_behavior(quiet);no_eat.tick(100);
+    check(no_eat.sent.size()==1&&no_eat.sent[0].command==45009,"auto-eat disabled hunts without consuming food");
+    // A reviewed tavern offer for the same food on this map.
+    auto tavern=[](Driver& d,I bound){
+        d.any_command=true;
+        e::QuestShopRule rule{35,6782,501,821,201,-31,1,100,std::string(64,'e'),"Thuc pham",0};
+        d.cfg.food_shops.push_back(rule);rule.tab=21;rule.currency=1;rule.choice=-32;d.cfg.food_shops.push_back(rule);
+        d.cfg.npcs.push_back({35,6782,{400,100}});
+        d.cfg.limits={128,20,5};d.cfg.search_limit=2000;d.cfg.move_wait_ms=30000;
+        auto role=d.receiver.world.character.role.fields;role.emplace_back(41,s::Value{bound});role.emplace_back(50,s::Value{I(10)});
+        auto bag=d.receiver.world.goods.storage.rows(0);std::vector<s::Object> rows(bag.begin(),bag.end());
+        d.receiver.world.bind(std::move(role));check(d.receiver.world.goods.storage.replace(0,rows),"keep fixture bag");
+        d.quest.bind(d.receiver.world,d.id,d.cfg);
+    };
+    Driver restock;tavern(restock,1000);check(restock.receiver.world.goods.storage.replace(0,{}),"empty bag");
+    restock.tick(100);
+    check(!restock.sent.empty()&&restock.sent[0].command!=45009&&restock.sent[0].command!=160,
+          "empty bag with a reviewed tavern goes to buy food before hunting");
+    Driver low;tavern(low,1000);c::Behavior strict;strict.food_min=5;low.quest.set_behavior(strict);low.tick(100);
+    check(!low.sent.empty()&&low.sent[0].command!=45009,"fewer portions than the bot minimum triggers a restock");
+    Driver enough;tavern(enough,1000);enough.tick(100);
+    check(!enough.sent.empty()&&enough.sent[0].command==160,"enough portions: eat and hunt without a trip");
+    Driver off_buy;tavern(off_buy,1000);c::Behavior nobuy;nobuy.food_buy=false;off_buy.quest.set_behavior(nobuy);
+    check(off_buy.receiver.world.goods.storage.replace(0,{}),"empty bag");off_buy.tick(100);
+    check(off_buy.sent.size()==1&&off_buy.sent[0].command==45009,"auto-buy disabled never leaves the hunt");
+    Driver poor;tavern(poor,4);check(poor.receiver.world.goods.storage.replace(0,{}),"empty bag");poor.tick(100);
+    check(poor.sent.size()==1&&poor.sent[0].command==45009,"not enough bound silver for one batch: hunt continues");
+    Driver silver;tavern(silver,4);c::Behavior either;either.food_silver=true;silver.quest.set_behavior(either);
+    check(silver.receiver.world.goods.storage.replace(0,{}),"empty bag");silver.tick(100);
+    check(silver.sent.size()==1&&silver.sent[0].command==45009,"bound_then_silver with no silver either keeps hunting");
+    Driver rich;tavern(rich,4);rich.quest.set_behavior(either);
+    {auto role=rich.receiver.world.character.role.fields;role.emplace_back(7,s::Value{I(500)});
+     auto bag=rich.receiver.world.goods.storage.rows(0);(void)bag;rich.receiver.world.bind(std::move(role));
+     check(rich.receiver.world.goods.storage.replace(0,{}),"empty bag");rich.quest.bind(rich.receiver.world,rich.id,rich.cfg);}
+    rich.tick(100);
+    check(!rich.sent.empty()&&rich.sent[0].command!=45009,"bound silver short but silver allowed and present: go restock");
     Driver refused;refused.admit=false;refused.tick(100);
     check(refused.quest.failed()&&refused.sent.empty()&&refused.admitted.empty(),"journal refusal sends no food");
     Driver send_failure;send_failure.send_ok=false;send_failure.tick(100);send_failure.tick(5000);

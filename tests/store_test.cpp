@@ -55,6 +55,23 @@ int main(){
         req(rejected,"hard deny only world");
         rejected=false;try{a.config_set("world","qa","max_sessions","-1","admin",true);}catch(...){rejected=true;}
         req(rejected,"dry-run rejects invalid config");
+        // Per-bot gameplay behavior: validated by the manager, read live by the worker.
+        a.config_set("world","qa","food_min","3");
+        a.config_set("bot","bot01","food_min","6");
+        a.config_set("bot","bot01","food_money","bound_then_silver");
+        a.config_set("bot","bot01","revive","disabled");
+        a.config_set("bot","bot01","potion_hp","55");
+        config=a.effective(*a.bot("bot01"));
+        req(config.at("food_min").value=="6"&&config.at("food_min").origin=="bot:bot01","bot behavior overrides world");
+        {std::map<std::string,std::string> values;for(const auto& [k,v]:config)values[k]=v.value;
+         auto b=ktmbot::contracts::Behavior::from(values);
+         req(b.food_min==6&&b.food_silver&&!b.revive&&b.potion_hp==55&&b.food_batch==5&&b.food_eat,"worker reads effective behavior with defaults");}
+        for(auto [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+                {"food_min","51"},{"food_min","-1"},{"food_batch","0"},{"food_money","gold"},{"potion_hp","100"},
+                {"revive","yes"},{"revive_per_hour","61"},{"food_min","5x"},{"food_min",""}}){
+            rejected=false;try{a.config_set("bot","bot01",k,v);}catch(...){rejected=true;}
+            req(rejected,"invalid behavior value rejected");
+        }
         req(a.audit_count()>=5,"audit captured");
         req(a.start_intent("bot01","enhance_0001","enhance","money=100;xt=4"),"new intent");
         req(!b.start_intent("bot01","enhance_0001","enhance","money=100;xt=4"),"duplicate request blocked");

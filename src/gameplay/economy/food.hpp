@@ -170,6 +170,7 @@ struct FoodDecision {
     bool hunt_allowed=false;
     std::optional<FoodUse> use;
     std::string reason;
+    bool missing=false; // no usable food in the bag: hunt on, restock is separate
 };
 class FoodPlanner {
     ktmcore::gameplay::Consumables supplies_;
@@ -204,7 +205,7 @@ public:
                 return blocked("reviewed food inventory instance malformed or unavailable");
             goods.push_back(*item);
         }
-        if(goods.empty())return blocked("reviewed food missing from current bag");
+        if(goods.empty()){auto d=blocked("reviewed food missing from current bag");d.missing=true;return d;}
         core::SupplyConfig config;config.food=true;
         auto choice=supplies_.tick(std::int64_t(now),&config,core::Goods{goods},products,false,nullptr);
         if(!choice||choice->uses.empty())return blocked("waiting for core food decision gate");

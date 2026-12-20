@@ -153,6 +153,17 @@ static void lifecycle_failures(){
     Driver one;one.cfg.recovery_policy->max_revives=1;one.tick(100);one.revival();one.transfer();check(one.enter(),"first revival within budget");
     ++one.id.connection_generation;one.bind(35,0,150);one.tick(200);
     check(one.packets.size()==2,"configured revival budget persists across fresh binds");
+    // Bot behavior: revival switch and a rolling one-hour limit, applied live.
+    Driver off;c::Behavior no_revive;no_revive.revive=false;off.quest.set_behavior(no_revive);off.tick(100);
+    check(off.packets.empty()&&!off.quest.failed(),"revival disabled by behavior sends nothing");
+    c::Behavior on;off.quest.set_behavior(on);off.tick(200);
+    check(off.packets.size()==1,"re-enabling revival applies at the next decision");
+    Driver hourly;c::Behavior once;once.revive_per_hour=1;hourly.quest.set_behavior(once);hourly.tick(100);hourly.revival();hourly.transfer();
+    check(hourly.enter(),"first revival inside the hourly limit");
+    ++hourly.id.connection_generation;hourly.bind(35,0,150);hourly.tick(200);
+    check(hourly.packets.size()==2,"second death in the same hour waits for the rolling window");
+    hourly.tick(100+3600000);
+    check(hourly.packets.size()==3,"revival resumes once the oldest one leaves the hour");
     Driver same;same.bind(6,0);same.tick(100);same.revival();
     check(same.tick(111)&&same.receipts.size()==1&&!same.quest.region_entry(),"same-map119 proves revival then requests fresh role without fake portal");
     Driver pending;pending.bind(35,100);pending.receiver.world.population.monsters[901]=std::make_shared<ktmcore::state::Entity>(s::Object{

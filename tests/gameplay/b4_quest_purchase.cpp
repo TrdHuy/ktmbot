@@ -30,5 +30,23 @@ int main(){try{
     plan->receipt=ktmcore::session::WorldEvent::ShopPurchase{0,1248,821};check(e::purchased(*plan,view,11),"exact correlated cost+goods");
     w.character.role.set(41,1249);check(!e::purchased(*plan,view,11),"incorrect debit denied");
     w.shop.close();check(!e::reviewed_offer(rule,w.shop),"no stale closed shop");
+    {   // Silver tavern (ShopTab.MoneyType 1): debit and remaining follow RoleData 7, not bound silver.
+        ktmcore::session::World v;
+        v.bind({{1,n(7)},{5,n(4)},{12,n(6)},{25,n(60)},{41,n(3)},{7,n(900)}});
+        const contracts::CoreStateView sview{id,&v,10,false};
+        auto silver=rule;silver.tab=21;silver.choice=-32;silver.currency=1;
+        v.shop.open({{2,n(201)},{3,s::Value{s::List{{offer}}}},{4,n(0)},{5,n(0)}});
+        check(!e::reviewed_offer(silver,v.shop),"bound-silver tab never satisfies a silver rule");
+        v.shop.close();v.shop.open({{2,n(21)},{3,s::Value{s::List{{offer}}}},{4,n(1)},{5,n(0)}});
+        check(e::reviewed_offer(silver,v.shop)&&!e::reviewed_offer(rule,v.shop),"silver tab matches only the silver rule");
+        auto p=e::plan_quest_purchase(silver,sview,request,5,10);
+        check(p&&p->count==5&&p->before_balance==900,"silver quote uses ordinary silver balance");
+        check(v.goods.storage.replace(0,{item(9,5)}),"silver bag fixture");v.character.role.set(7,895);
+        p->receipt=ktmcore::session::WorldEvent::ShopPurchase{0,895,821};
+        check(e::purchased(*p,sview,11),"silver purchase proven by silver remaining and bag");
+        v.character.role.set(41,2);check(e::purchased(*p,sview,11),"bound silver is not part of silver proof");
+        v.character.role.set(7,896);check(!e::purchased(*p,sview,11),"wrong silver debit denied");
+        auto poor=silver;v.character.role.set(7,4);check(!e::plan_quest_purchase(poor,sview,request,10,10),"insufficient silver denied");
+    }
     std::cout<<"b4-quest-purchase=PASS\n";return 0;
 }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 1;}}

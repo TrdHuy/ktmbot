@@ -1,4 +1,5 @@
 #pragma once
+#include <deque>
 #include "../gameplay/movement/ordinary_recovery.hpp"
 #include "../gameplay/quest/mainline.hpp"
 #include "qa_quest.hpp"
@@ -15,6 +16,7 @@ namespace ktmbot::worker {
 // One ordinary recovery intent at a time. MainQuest invokes this only when
 // its own action slot is empty; AsyncBot remains the socket/region owner.
 class RecoverySession {
+    bool revive_enabled_=true;int revive_per_hour_=-1;std::deque<std::uint64_t> revive_times_;
     using Revive=gameplay::movement::TownRevive;
     using Sit=gameplay::movement::SitRecovery;
     using Action=std::variant<Revive,Sit>;
@@ -129,6 +131,8 @@ public:
         rebound();
         if(pending_)fail("connection lost with pending recovery",finish);
     }
+    // Operator behavior: revival on/off and a rolling one-hour budget (negative: policy budget only).
+    void limit_revives(bool enabled,int per_hour){revive_enabled_=enabled;revive_per_hour_=per_hour;}
     Tick tick(const gameplay::movement::RecoveryPolicy& policy,const contracts::CoreStateView& view,
               const contracts::WorkerBudget& budget,const gameplay::quest::Observed& observed,
               const gameplay::quest::Catalog& catalog,const ktmcore::serialization::Schema& schema,
@@ -184,7 +188,10 @@ public:
         if(snap->hp==0){
             auto rule=policy.towns.find(snap->map);
             if(rule==policy.towns.end()){block("dead role outside reviewed town revival maps");return {true,false};}
+            if(!revive_enabled_){block("revival disabled by bot behavior");return {true,false};}
             if(revive_attempts_>=policy.max_revives){block("configured revival budget exhausted");return {true,false};}
+            while(!revive_times_.empty()&&now-revive_times_.front()>=3600000)revive_times_.pop_front();
+            if(revive_per_hour_>=0&&revive_times_.size()>=std::size_t(revive_per_hour_)){block("hourly revival limit reached");return {true,false};}
             if(!reply_ms||now>UINT64_MAX-reply_ms){block("invalid revival deadline");return {true,false};}
             auto plan=gameplay::movement::plan_town_revive(rule->second,view,budget,schema,now,now+reply_ms,next_intent("town-revive"));
             if(!plan.command){block(plan.result.reason);return {true,false};}action=std::move(*plan.command);
@@ -215,7 +222,7 @@ public:
         },*action);
         if(!admitted){fail("recovery journal admission rejected",finish);return {true,false};}
         pending_=std::move(action);before_context_=std::move(*before);
-        if(revive)++revive_attempts_;
+        if(revive){++revive_attempts_;revive_times_.push_back(now);}
         const bool sent=std::visit([&](auto& prepared){return prepared.admit(view,budget,now)&&send(prepared.packet.command,prepared.packet.body);},*pending_);
         if(!sent){fail("recovery send failed",finish);return {true,false};}
         std::cout<<"main-recovery=QUEUED kind="<<(revive?"town-revive":"sit")

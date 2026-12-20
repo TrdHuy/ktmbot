@@ -14,8 +14,9 @@ struct QuestShopRule {
     int map=0,npc=0,item=0,offer=0,tab=0;
     std::int64_t choice=0,price=0,max_spend=0;
     std::string config_sha,choice_label;
+    int currency=0; // server MoneyType: 0 bound silver, 1 silver
     bool valid()const {
-        return map>0&&npc>0&&item>0&&offer>0&&tab>0&&choice<0&&choice>=INT32_MIN&&
+        return map>0&&npc>0&&item>0&&offer>0&&tab>0&&(currency==0||currency==1)&&choice<0&&choice>=INT32_MIN&&
             price>0&&price<=INT32_MAX&&max_spend>=price&&max_spend<=INT32_MAX&&
             config_sha.size()==64&&config_sha.find_first_not_of("0123456789abcdef")==std::string::npos&&
             !choice_label.empty()&&choice_label.size()<=256;
@@ -53,9 +54,10 @@ inline bool reviewed_offer(const QuestShopRule& rule,const ktmcore::protocol::Sh
     using namespace purchase_detail;
     if(!rule.valid())return false;
     const auto& tab=shop.tab();
-    // Only bound silver, no discount or special currency. The offer must
-    // match both the shop-entry ID and the actual item template.
-    if(number(tab,2)!=rule.tab||number(tab,4)!=0||number(tab,5)!=0)return false;
+    // Only the reviewed silver currency, no discount or special currency. The
+    // offer must match both the shop-entry ID and the actual item template.
+    // ShopTab.MoneyType 0 is omitted on the wire, so absent reads as 0.
+    if(number(tab,2)!=rule.tab||number(tab,4)!=rule.currency||number(tab,5)!=0)return false;
     const auto* rows=list(tab,3);if(!rows)return false;
     int matches=0;
     for(const auto& v:*rows)if(const auto* row=std::get_if<Object>(&v.data)){
@@ -85,15 +87,15 @@ inline std::optional<QuestPurchase> plan_quest_purchase(const QuestShopRule& rul
     if(count>rule.max_spend/rule.price)return {};
     Quote q;q.action=Action::shop_buy;q.config_sha=rule.config_sha;q.server_offer_observed=true;
     q.server_offer_key="shop:"+std::to_string(rule.tab)+":"+std::to_string(rule.offer);
-    q.debit.currency[0]=count*rule.price;q.target_template=rule.item;q.target_count=count;
+    q.debit.currency[rule.currency]=count*rule.price;q.target_template=rule.item;q.target_count=count;
     // Conservative one free slot per purchased item, no guessed stack capacity.
     q.minimum_free_slots=count;
-    Policy policy;policy.permitted=true;policy.spending_limit[0]=rule.max_spend;
+    Policy policy;policy.permitted=true;policy.spending_limit[rule.currency]=rule.max_spend;
     Journal journal;
     if(!journal.prepare(request,q,*before,policy))return {};
     auto packet=shop_buy(*journal.active(),view.server_state->shop,rule.offer,count,128);
     if(!packet)return {};
-    return QuestPurchase{rule,count,held,before->money.at(0),{},std::move(*packet)};
+    return QuestPurchase{rule,count,held,before->money.at(rule.currency),{},std::move(*packet)};
 }
 inline bool purchased(const QuestPurchase& p,const contracts::CoreStateView& view,std::uint64_t sequence){
     if(!p.rule.valid()||p.count<=0||p.count>p.rule.max_spend/p.rule.price||
@@ -102,6 +104,6 @@ inline bool purchased(const QuestPurchase& p,const contracts::CoreStateView& vie
        p.receipt->remaining!=p.before_balance-p.count*p.rule.price)return false;
     auto after=purchase_detail::assets(view,sequence);if(!after)return false;
     return after->bag_count(p.rule.item)==p.before_count+p.count&&
-        after->money.at(0)==p.before_balance-p.count*p.rule.price;
+        after->money.at(p.rule.currency)==p.before_balance-p.count*p.rule.price;
 }
 } // namespace ktmbot::gameplay::economy

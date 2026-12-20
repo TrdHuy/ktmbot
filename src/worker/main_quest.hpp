@@ -15,6 +15,7 @@
 #include "movement_session.hpp"
 #include "movement_policy.hpp"
 #include "../protocol/wire_helpers.hpp"
+#include "../contracts/behavior.hpp"
 #include <openssl/sha.h>
 #include <filesystem>
 #include <fstream>
@@ -41,6 +42,7 @@ struct QuestResources {
     std::map<std::pair<int,int>,HuntResource> hunts;
     std::map<std::pair<int,int>,mq::ItemUseRule> item_rules;
     std::map<std::tuple<int,int,int>,ec::QuestShopRule> shop_rules;
+    std::vector<ec::QuestShopRule> food_shops; // reviewed tavern offers for restocking food
     std::string config_sha,resource_sha;
     int search_limit=0;
     unsigned max_completed=0;
@@ -152,6 +154,19 @@ struct QuestResources {
             }
             if(!rules.eof()||r->shop_rules.empty())throw std::runtime_error("invalid quest shop index");
         }
+        if(std::filesystem::exists(dir/"food-shop.txt")){
+            const auto data=read(dir/"food-shop.txt",1024*1024);
+            std::ifstream hash_file(dir/"food-shop.sha256");std::string digest;
+            if(!(hash_file>>digest)||(hash_file>>extra)||hash(data)!=digest)throw std::runtime_error("food shop policy SHA mismatch");
+            std::istringstream rules(data);ec::QuestShopRule rule;
+            while(rules>>rule.map>>rule.npc>>rule.item>>rule.offer>>rule.tab>>rule.choice>>rule.price>>rule.max_spend>>rule.currency>>rule.config_sha>>std::quoted(rule.choice_label)){
+                if(!rule.valid()||!r->grids.contains(rule.map)||r->food_shops.size()>=64)throw std::runtime_error("invalid food shop rule");
+                for(const auto& o:r->food_shops)if(o.map==rule.map&&o.npc==rule.npc&&o.item==rule.item&&o.currency==rule.currency)
+                    throw std::runtime_error("duplicate food shop rule");
+                r->food_shops.push_back(rule);
+            }
+            if(!rules.eof()||r->food_shops.empty())throw std::runtime_error("invalid food shop index");
+        }
         if(std::filesystem::exists(dir/"npc-probe.txt")){
             std::ifstream probe(dir/"npc-probe.txt");
             if(!(probe>>r->npc_probes>>r->npc_probe_radius)||(probe>>extra)||r->npc_probes==0||r->npc_probes>8||
@@ -262,6 +277,7 @@ class MainQuest {
         std::optional<ec::QuestPurchase> buy;
         std::optional<ec::QuestShopRule> shop;
         bool tab_received=false;
+        bool supply=false; // restock errand, not a quest objective
         std::optional<hc::CastCommand> attack;
         std::optional<ec::FoodUse> food;
         hc::HuntReceipt hit;
@@ -269,6 +285,50 @@ class MainQuest {
         bool portal_reply=false,portal_entered=false,portal_invalid=false;
         std::uint64_t confirm_after=0;
     };
+    contracts::Behavior behavior_;
+    struct Supply {ec::QuestShopRule rule;std::int64_t required=0,held=0;};
+    std::string supply_note_;
+    // Restock food for an accepted hunt when fewer usable portions remain than
+    // the bot's minimum. Only a reviewed tavern rule for a reviewed food is used.
+    std::optional<Supply> supply_need(const QuestResources& cfg,const ktmcore::session::World& world,
+                                      const mq::Task& t,const mq::Active* active){
+        auto quiet=[&](std::string why){if(why!=supply_note_){supply_note_=why;if(!why.empty())std::cout<<"main-supply=SKIP reason="<<why<<"\n"<<std::flush;}return std::nullopt;};
+        if(!behavior_.food_buy||!cfg.food_policy||!active||(t.target_type!=1&&t.target_type!=2)||mq::ready(t,*active))return quiet("");
+        const auto& role=world.character.role;const auto level=role.number(5);
+        std::int64_t usable=0;
+        for(const auto& row:world.goods.storage.rows(0)){
+            const auto id=ktmbot::gameplay::economy::purchase_detail::number(row,2),count=ktmbot::gameplay::economy::purchase_detail::number(row,9);
+            const auto site=ktmbot::gameplay::economy::purchase_detail::number(row,7);
+            auto food=cfg.food_policy->items.find(int(id));
+            if(site==0&&count>0&&food!=cfg.food_policy->items.end()&&level>=food->second.min_level)usable+=count;
+        }
+        if(usable>=behavior_.food_min)return quiet("");
+        // Highest food the level allows; bound silver first, then silver if the bot allows it.
+        int best_level=-1;
+        for(const auto& rule:cfg.food_shops){
+            auto food=cfg.food_policy->items.find(rule.item);
+            if(food!=cfg.food_policy->items.end()&&level>=food->second.min_level)best_level=std::max(best_level,food->second.min_level);
+        }
+        if(best_level<0)return quiet("no reviewed tavern offer for a usable food");
+        const std::int64_t batch=behavior_.food_batch;
+        const ec::QuestShopRule* best=nullptr;
+        for(int currency:{0,1}){
+            if(currency==1&&!behavior_.food_silver)break;
+            const auto balance=role.number(currency==0?41:7);
+            for(const auto& rule:cfg.food_shops)
+                if(rule.currency==currency&&cfg.food_policy->items.at(rule.item).min_level==best_level&&balance>=batch*rule.price){best=&rule;break;}
+            if(best)break;
+        }
+        if(!best)return quiet(std::string("not enough ")+(behavior_.food_silver?"bound silver or silver":"bound silver")+" for "+std::to_string(batch)+" food");
+        std::int64_t held=0;
+        for(const auto& row:world.goods.storage.rows(0))
+            if(ktmbot::gameplay::economy::purchase_detail::number(row,2)==best->item&&ktmbot::gameplay::economy::purchase_detail::number(row,7)==0)
+                held+=ktmbot::gameplay::economy::purchase_detail::number(row,9);
+        const std::int64_t cost=batch*best->price;
+        auto rule=*best;rule.max_spend=std::max<std::int64_t>(rule.max_spend,cost);
+        quiet("");
+        return Supply{rule,held+batch,held};
+    }
     mq::Observed observed_;
     hc::HuntCooldown hunt_cooldown_;
     hc::HuntTarget hunt_target_;
@@ -406,7 +466,8 @@ class MainQuest {
         };
     }
     static bool same_potion_policy(const hc::PotionPolicy& a,const hc::PotionPolicy& b){
-        if(a.ids!=b.ids||a.thresholds!=b.thresholds||a.max_uses!=b.max_uses||a.reply_ms!=b.reply_ms||
+        // Thresholds may change live (bot behavior); they only gate new uses.
+        if(a.ids!=b.ids||a.max_uses!=b.max_uses||a.reply_ms!=b.reply_ms||
            a.excluded_buffs!=b.excluded_buffs||a.permissions!=b.permissions||a.items.size()!=b.items.size())return false;
         for(const auto& [id,x]:a.items){
             const auto it=b.items.find(id);if(it==b.items.end())return false;const auto& y=it->second;
@@ -472,7 +533,7 @@ class MainQuest {
            view.server_state->character.role.number(12)!=context.map){
             potion_fail("pending potion hunt objective changed",finish);return;
         }
-        const auto action=potion_.tick(*cfg.potion_policy,view,budget,schema,now,sequence_,start,
+        const auto action=potion_.tick(potion_context_->policy,view,budget,schema,now,sequence_,start,
                                        potion_finish(finish,context.task,now),send);
         if(action.confirmed){
             if(!note_item_click(cfg,now)){fail("confirmed potion item-click clock unavailable");return;}
@@ -587,6 +648,8 @@ class MainQuest {
         return false;
     }
 public:
+    void set_behavior(const contracts::Behavior& b){behavior_=b;recovery_.limit_revives(b.revive,b.revive_per_hour);}
+    const contracts::Behavior& behavior()const{return behavior_;}
     bool failed()const{return failed_||recovery_.failed()||recovery_exposure_.failed()||loot_.failed()||potion_.failed();}
     bool done()const{return done_;}
     bool movement_pending()const{return movement_&&movement_->active();}
@@ -677,6 +740,7 @@ public:
         recovery_catalog_=&cfg.tasks;
         for(const auto& [key,rule]:cfg.item_rules)w.items.insert(rule.item);
         for(const auto& [key,rule]:cfg.shop_rules)w.items.insert(rule.item);
+        for(const auto& rule:cfg.food_shops)w.items.insert(rule.item);
         if(cfg.food_policy)for(const auto& [key,rule]:cfg.food_policy->items)w.items.insert(rule.item);
         if(cfg.potion_policy)for(const auto& [key,rule]:cfg.potion_policy->items)w.items.insert(rule.item);
         if(cfg.loot_policy)for(const auto& [key,rule]:cfg.loot_policy->items)w.items.insert(rule.item);
@@ -907,8 +971,10 @@ public:
                     proof=p.hit.confirmed(now);break;
                 }
                 case Kind::buy_item:
-                    if(!active||active->db_id!=p.db||map!=p.map||!p.buy){(void)unresolved(finish);fail("purchase authority changed");return false;}
-                    proof=ec::purchased(*p.buy,view,now)&&mq::ready(*task,*active);
+                    if((!p.supply&&(!active||active->db_id!=p.db))||map!=p.map||!p.buy){(void)unresolved(finish);fail("purchase authority changed");return false;}
+                    proof=ec::purchased(*p.buy,view,now)&&(p.supply||mq::ready(*task,*active));
+                    if(proof&&p.supply)std::cout<<"main-supply=BOUGHT item="<<p.buy->rule.item<<" count="<<p.buy->count
+                        <<" bound-silver="<<p.buy->before_balance-p.buy->count*p.buy->rule.price<<"\n"<<std::flush;
                     if(proof){receiver.world.shop.close();verified_shop_.reset();}
                     break;
                 case Kind::offer:
@@ -954,7 +1020,7 @@ public:
                     ";map="+std::to_string(map)+";xp="+std::to_string(role.number(9))+
                     ";level="+std::to_string(role.number(5))+(p.kind==Kind::move?
                     ";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14)):"");
-                auto evidence=p.attack&&p.hit.hit()?receipt+";monster="+std::to_string(task->target_npc)+";actor="+std::to_string(p.attack->target)+";hp-before="+std::to_string(p.attack->target_hp_before)+";hp-after="+std::to_string(p.hit.hit()->hp)+";damage="+std::to_string(p.hit.hit()->amount)+";hit-kind="+std::to_string(p.hit.hit()->kind):p.gate&&p.kind==Kind::portal?receipt+";from="+std::to_string(p.map)+";gate="+std::to_string(p.gate->gate.id)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+";same-socket="+std::to_string(p.portal_entered):p.buy?receipt+";offer="+std::to_string(p.buy->rule.offer)+";item="+std::to_string(p.buy->rule.item)+";quantity="+std::to_string(p.buy->count)+";cost="+std::to_string(p.buy->count*p.buy->rule.price)+";server-purchase-ack=0":p.use?receipt+";item="+std::to_string(p.use->item)+";db="+std::to_string(p.use->item_db)+
+                auto evidence=p.attack&&p.hit.hit()?receipt+";monster="+std::to_string(task->target_npc)+";actor="+std::to_string(p.attack->target)+";hp-before="+std::to_string(p.attack->target_hp_before)+";hp-after="+std::to_string(p.hit.hit()->hp)+";damage="+std::to_string(p.hit.hit()->amount)+";hit-kind="+std::to_string(p.hit.hit()->kind):p.gate&&p.kind==Kind::portal?receipt+";from="+std::to_string(p.map)+";gate="+std::to_string(p.gate->gate.id)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+";same-socket="+std::to_string(p.portal_entered):p.buy?receipt+";offer="+std::to_string(p.buy->rule.offer)+";item="+std::to_string(p.buy->rule.item)+";quantity="+std::to_string(p.buy->count)+";cost="+std::to_string(p.buy->count*p.buy->rule.price)+";currency="+std::to_string(p.buy->rule.currency)+";supply="+std::to_string(p.supply)+";server-purchase-ack=0":p.use?receipt+";item="+std::to_string(p.use->item)+";db="+std::to_string(p.use->item_db)+
                     ";consumed=1;progress="+std::to_string(active->progress):receipt;
                 if(p.food)evidence+=p.food->receipt_fields();
                 if(!finish({p.request,contracts::RequestPhase::confirmed,true,true},view.session,evidence,newer)){
@@ -1057,7 +1123,8 @@ public:
         if(!active&&(t.target_type==1||t.target_type==2)&&!cfg.hunts.contains({map,t.target_npc})){
             block("hunt capability not enabled for this map/monster");return false;
         }
-        const bool hunt=active&&(t.target_type==1||t.target_type==2)&&!mq::ready(t,*active);
+        const auto supply=pending_?std::nullopt:supply_need(cfg,world,t,active);
+        const bool hunt=!supply&&active&&(t.target_type==1||t.target_type==2)&&!mq::ready(t,*active);
         if(!hunt)hunt_target_.reset();
         if(hunt){
             auto resource=cfg.hunts.find({map,t.target_npc});
@@ -1117,17 +1184,19 @@ public:
             if(!seen){block("unarmed learned skill or alive role precondition not verified");return false;}
             auto intent=[&](const char* action){return std::string("main-")+std::to_string(view.session.lease_epoch)+"-"+
                 std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-"+action;};
-            if(cfg.potion_policy&&item_click_ready(cfg,now)&&bag_settled(now)){
+            if(cfg.potion_policy&&behavior_.potion&&item_click_ready(cfg,now)&&bag_settled(now)){
+                auto potion_policy=*cfg.potion_policy;
+                if(behavior_.potion_hp>0&&potion_policy.ids[0])potion_policy.thresholds[0]=behavior_.potion_hp;
                 const QaStartIntent start_potion=[&](const contracts::ProtocolRequest& request,const std::string& before){
                     if(pending_||movement_||loot_.active()||recovery_.active()||potion_context_)return false;
                     const auto original="task="+std::to_string(t.id)+";started-ms="+std::to_string(now)+
                         ";deadline-ms="+std::to_string(request.deadline_monotonic_ms)+
                         ";reply-ms="+std::to_string(cfg.potion_policy->reply_ms)+";"+before;
                     if(!start(request,original))return false;
-                    potion_context_=PotionContext{*cfg.potion_policy,request,t.id,map,active->progress,active->db_id,now};
+                    potion_context_=PotionContext{potion_policy,request,t.id,map,active->progress,active->db_id,now};
                     return true;
                 };
-                const auto action=potion_.tick(*cfg.potion_policy,view,budget,schema,now,sequence_,start_potion,
+                const auto action=potion_.tick(potion_policy,view,budget,schema,now,sequence_,start_potion,
                     potion_finish(finish,t.id,now),[&](int command,std::span<const std::uint8_t> body){
                         return send_item(cfg,now,command,body,send);
                     });
@@ -1135,14 +1204,14 @@ public:
                 // No owned item, a known recovery buff, a due-time gap or an
                 // exhausted optional budget defers potion use, not combat.
             }
-            if(cfg.food_policy){
+            if(cfg.food_policy&&behavior_.food_eat){
                 // Core's food selector advances its own interval when it
                 // selects a packet. Do not consume that decision before the
                 // shared item-click slot is available for an actual send.
                 if(!item_click_ready(cfg,now)){block("waiting for shared source item-click gap before food");return false;}
                 if(!bag_settled(now)){block("waiting for post-login bag rewrite before food");return false;}
                 auto food=food_planner_.plan(*cfg.food_policy,view,budget,schema,now);
-                if(!food.hunt_allowed){
+                if(!food.hunt_allowed&&!food.missing){
                     if(!food.use){block(food.reason);return false;}
                     const auto& learned=seen->learned.front();
                     if(!hunt_cooldown_.ready(learned.id,learned.start,learned.cooldown,now)){
@@ -1235,9 +1304,9 @@ public:
             return false;
         }
         const bool use=active&&t.target_type==4&&!mq::ready(t,*active);
-        const bool buy=active&&t.target_type==3&&!mq::ready(t,*active);
+        const bool buy=supply||(active&&t.target_type==3&&!mq::ready(t,*active));
         if(active&&t.target_type==5&&!mq::ready(t,*active)){block("waiting for server-observed transfer progress");return false;}
-        const int code=active?(use||mq::ready(t,*active)?t.destination_npc:t.target_npc):t.source_npc;
+        const int code=supply?supply->rule.npc:active?(use||mq::ready(t,*active)?t.destination_npc:t.target_npc):t.source_npc;
         // For talk quests TargetMapCode is sometimes a stale hint even when
         // the NPC is in the current starter map. Require source NPC presence
         // in this map rather than infer a forced transfer from that hint.
@@ -1308,15 +1377,16 @@ public:
             // Shop, quest item and NPC clicks share the server's click clock.
             block("waiting for post-login bag rewrite before click");return false;
         }else if(buy){
-            auto item=mq::required_item(t);auto rule=item?cfg.shop_rules.find({map,code,*item}):cfg.shop_rules.end();
-            if(rule==cfg.shop_rules.end()||actor<0){block("no reviewed shop rule or observed shop NPC");return false;}
-            p.shop=rule->second;
+            auto item=mq::required_item(t);
+            auto rule=supply||!item?cfg.shop_rules.end():cfg.shop_rules.find({map,code,*item});
+            if((!supply&&rule==cfg.shop_rules.end())||actor<0||(supply&&supply->rule.map!=map)){block("no reviewed shop rule or observed shop NPC");return false;}
+            p.shop=supply?supply->rule:rule->second;p.supply=supply.has_value();
             const auto& menu=observed_.menu();
             const bool tab=verified_shop_&&*verified_shop_==std::tuple{t.id,p.shop->tab,view.session.connection_generation}&&ec::reviewed_offer(*p.shop,world.shop);
             if(tab){
                 p.kind=Kind::buy_item;
-                p.request={view.session,"main.quest.buy-item",intent("buy-item"),now+cfg.reply_ms,true};
-                p.buy=ec::plan_quest_purchase(*p.shop,view,p.request,t.target_num,now);
+                p.request={view.session,supply?"main.supply.buy-food":"main.quest.buy-item",intent("buy-item"),now+cfg.reply_ms,true};
+                p.buy=ec::plan_quest_purchase(*p.shop,view,p.request,supply?supply->required:t.target_num,now);
                 if(!p.buy){block("shop quote or inventory/budget precondition not verified");return false;}
                 packet=ktmcore::serialization::Frame{p.buy->packet.opcode,p.buy->packet.body};
             }else{
