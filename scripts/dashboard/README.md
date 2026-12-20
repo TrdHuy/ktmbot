@@ -40,9 +40,18 @@ Trang dùng HTTP. Chỉ mở ở `127.0.0.1` hoặc mạng riêng đã mã hóa 
 - **Tắt cụm**: cho từng bot dừng như trên, rồi tắt worker và manager. Lần bật sau, các bot đó tự chạy tiếp. Dashboard không bao giờ tắt cưỡng bức tiến trình.
 - **Bật cụm**: không bật worker nếu có bot đang đặt "Chạy" mà còn thao tác chưa rõ kết quả, vì worker sẽ tắt ngay và kéo theo các bot khác. Hãy dừng bot được nêu tên rồi bật lại.
 
+## Trace từng bot
+
+Trang chi tiết bot có công tắc **Bật trace**, có hiệu lực sau vài giây và không phải vào lại game.
+
+- **Ghi liên tục**: mọi thứ bot làm từ lúc bật: gói tin gửi và nhận, thao tác, mục tiêu, sát thương, trạng thái.
+- **Lúc bot lỗi**: khoảng 500 dòng ngay trước khi bot hoặc worker lỗi. Phần này luôn có, kể cả khi công tắc đang tắt.
+
+Có thể lọc theo loại dòng hoặc chữ, và tải cả file về. Trang đọc file trong `<database>.trace`, hoặc thư mục đặt ở `KTM_BOT_TRACE_DIR` trong `worker_env`. Bản worker cũ chưa có trace sẽ từ chối công tắc.
+
 ## Giới hạn
 
-- Phần lớn dòng log của worker không ghi tên bot. Khi worker chạy nhiều bot, trang chi tiết chỉ lọc được các dòng có tên hoặc role của bot đó; xem đủ ở "Log worker".
+- Bản worker cũ không ghi tên bot ở mọi dòng log. Khi chạy nhiều bot, trang chi tiết chỉ lọc được các dòng có tên hoặc role của bot đó; xem đủ ở "Log worker".
 - Dashboard nhận ra tiến trình theo tên file chạy và đường dẫn dữ liệu, chỉ trong cùng tài khoản Linux.
 - Mọi lần đăng nhập và lệnh được ghi ra đầu ra chuẩn (`journalctl --user -u ktmbot-dashboard`).
 

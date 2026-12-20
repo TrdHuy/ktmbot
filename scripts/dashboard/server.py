@@ -18,7 +18,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from cluster import Cluster, Refused
-from collector import BOT_ID, Runs, xml_names
+from collector import BOT_ID, Runs, TRACE_DOWNLOAD, xml_names
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
           '/style.css': ('style.css', 'text/css')}
@@ -125,6 +125,11 @@ class App:
                 raise Refused('Không có bot này')
             detail['config'] = cluster.effective(detail['bot']['id']) if cluster else None
             return detail
+        if path == '/api/trace':
+            trace = self.source(query)[0].trace(query.get('id'), query.get('file'))
+            if trace is None:
+                raise Refused('Không có trace này')
+            return trace
         if path == '/api/log':
             role = query.get('role')
             if role not in ('manager', 'worker'):
@@ -133,7 +138,19 @@ class App:
             return {'lines': self.source(query)[0].log_tail(role, int(after) if after.isdecimal() else 0)}
         return None
 
+    def download(self, query):
+        source = self.source(query)[0]
+        path = source.trace_path(query.get('id'), query.get('file'))
+        data = source.trace_bytes(path, TRACE_DOWNLOAD)[0] if path else b''
+        if not data:
+            raise Refused('Chưa có trace để tải')
+        return path.name, data
+
     def post(self, path, body):
+        if path == '/api/bot-trace':
+            if not isinstance(body.get('id'), str) or not isinstance(body.get('on'), bool):
+                raise Refused('Lệnh không hợp lệ')
+            return self.cluster(body.get('cluster')).trace(body['id'], body['on'])
         if path == '/api/bot-action':
             bot = body.get('id')
             if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
@@ -211,6 +228,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/api/session':
             return self.reply(200, {'form': form})
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == '/api/trace-file':
+            name, data = self.app.download(query)
+            return self.reply(200, data, 'text/plain', headers=[('Content-Disposition', f'attachment; filename="{name}"')])
         result = self.app.get(url.path, query)
         self.reply(404, {'error': 'Không có trang này'}) if result is None else self.reply(200, result)
 
@@ -247,7 +267,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/api/logout':
             self.app.guard.logout(key)
             return self.reply(200, {}, headers=[('Set-Cookie', f'{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')])
-        target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'action')).encode('unicode_escape').decode()
+        target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'action', 'on')).encode('unicode_escape').decode()
         try:
             result = self.app.post(url.path, body)
         except Refused as error:

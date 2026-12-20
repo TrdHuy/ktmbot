@@ -4,6 +4,7 @@ Bot facts come from the per-bot intent journal, because most worker log lines do
 not name their bot. Anything the sources do not say stays None; it is never guessed.
 """
 from collections import deque
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,10 @@ ONLINE = re.compile(r'async-bot-online=PASS bot=(\S+) role=(\d+) level=(\d+) map
 RETRY = re.compile(r'async-bot-retry=(\S+) attempt=(\d+)')
 HEARTBEAT = re.compile(r'worker-heartbeat=OK active=(\d+) online=(\d+) pending-auth=(\d+)')
 FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=|async-bot-quarantined=)')
+# Newer workers end each line with its time and bot; older ones print neither.
+STAMP = re.compile(r' at=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4})(?: bot=([A-Za-z0-9_-]{1,64}))?$')
+TRACE_TAIL, TRACE_DOWNLOAD = 512 * 1024, 64 * 1024 * 1024
+TRACE_FILES = {'live': 'trace', 'fault': 'fault'}
 FIELD = re.compile(r'(?:^|[ ;])(task|map|level|xp|kind|monster|item)=(-?\d+)(?=;|$)')
 
 
@@ -70,7 +75,7 @@ class Log:
         self.reset_facts()
 
     def reset_facts(self):
-        self.online, self.retries = {}, {}
+        self.online, self.retries, self.named = {}, {}, False
         self.heartbeat = None
         self.failures = deque(maxlen=20)
 
@@ -103,6 +108,11 @@ class Log:
     def line(self, text):
         for secret in self.secrets:
             text = text.replace(secret, '***')
+        stamp = STAMP.search(text)
+        at, owner = time.time() if self.live else None, None
+        if stamp:
+            at, owner, text = datetime.strptime(stamp[1], '%Y-%m-%dT%H:%M:%S.%f%z').timestamp(), stamp[2], text[:stamp.start()]
+            self.named = True
         beat = HEARTBEAT.match(text)
         if beat:
             self.heartbeat = dict(zip(('active', 'online', 'pending_auth'), map(int, beat.groups())))
@@ -124,12 +134,12 @@ class Log:
         if FAILURE.match(text):
             self.failures.append(text)
         self.sequence += 1
-        # Log lines carry no time of their own; only lines seen arriving get one.
-        self.lines.append((self.sequence, time.time() if self.live else None, text))
+        # An unstamped line gets a time only when it was seen arriving.
+        self.lines.append((self.sequence, at, text, owner))
 
     def tail(self, after=0, limit=300, wanted=None):
-        rows = [r for r in self.lines if r[0] > after and (wanted is None or wanted(r[2]))]
-        return [{'n': n, 'at': at, 'text': text} for n, at, text in rows[-limit:]]
+        rows = [r for r in self.lines if r[0] > after and (wanted is None or wanted(r[2], r[3]))]
+        return [{'n': n, 'at': at, 'text': text, 'bot': owner} for n, at, text, owner in rows[-limit:]]
 
 
 def facts(*texts):
@@ -154,8 +164,10 @@ def xml_names(path, tag, attribute):
 class Source:
     """One manager/worker pair sharing a BotStore."""
 
-    def __init__(self, database, manager_log, worker_log, secrets=(), idle_seconds=180):
+    def __init__(self, database, manager_log, worker_log, secrets=(), idle_seconds=180, trace_folder=None):
         self.database = os.path.realpath(database)
+        self.trace_folder = Path(trace_folder or self.database + '.trace')
+        self.secrets = [s for s in secrets if s]
         self.logs = {'manager': Log(manager_log, secrets), 'worker': Log(worker_log, secrets)}
         self.idle_seconds = idle_seconds
         self.cpu = {}
@@ -220,6 +232,7 @@ class Source:
                 newest[r['bot_id']] = max(newest.get(r['bot_id'], 0), r['last'])
             intents = {bot: db.execute('SELECT * FROM intents WHERE rowid=?', (row,)).fetchone()
                        for bot, row in newest.items()}
+            traced = self.traced(db, rows)
             settled = {}
             for bot, row in newest.items():
                 # The newest receipts; a pending action has none yet.
@@ -242,10 +255,10 @@ class Source:
                 'status': row['status'], 'updated_at': row['updated_at'], 'owned': row['expires'] > now,
                 'level': max(levels) if levels else None, 'xp': known.get('xp'),
                 'map': log.get('map') or known.get('map'), 'task': None, 'action': None,
-                # A pending action is normal while a worker owns the bot, unresolved once nobody does.
-                'unsettled': sum(s.get('indeterminate', 0) + (0 if row['expires'] > now else s.get('pending', 0))
-                                 for s in totals.get(bot, {}).values()),
-                'retries': worker.retries.get(bot, 0),
+                # Normal while a worker owns the bot (each move waits for a fresh login), unresolved once nobody does.
+                'unsettled': 0 if row['expires'] > now else sum(
+                    s.get('indeterminate', 0) + s.get('pending', 0) for s in totals.get(bot, {}).values()),
+                'retries': worker.retries.get(bot, 0), 'trace': traced.get(bot, False),
                 'counts': {'tasks': count('main.quest.complete') + count('main.quest.answer'), 'hits': count('b1.combat.cast'),
                            'loot': count('b1.loot.take'), 'potions': count('b1.potion.use'),
                            'revives': count('b1.revive.town'), 'rests': count('b1.recover.sit')}}
@@ -255,6 +268,76 @@ class Source:
             item['state'] = self.state(item)
             result.append(item)
         return result
+
+    @staticmethod
+    def traced(db, rows):
+        """The trace switch as the worker resolves it: world, profile, group, then bot."""
+        try:
+            found = {(r['scope'], r['subject'], r['key']): r['value'] for r in db.execute(
+                "SELECT scope,subject,key,value FROM settings WHERE key IN ('trace','profile')")}
+        except sqlite3.Error:
+            return {}
+        out = {}
+        for row in rows:
+            own = (('world', row['world']), ('group', row['group_name']), ('bot', row['id']))
+            profile = row['profile']
+            for scope in own:
+                profile = found.get((*scope, 'profile'), profile)
+            value = None
+            for scope in (own[0], ('profile', profile), *own[1:]):
+                value = found.get((*scope, 'trace'), value)
+            out[row['id']] = value == 'enabled'
+        return out
+
+    def trace_path(self, bot_id, kind):
+        """Only files of a bot in this store; the name never comes straight from the request."""
+        if kind not in TRACE_FILES or not BOT_ID.fullmatch(bot_id or '') or \
+                all(b['id'] != bot_id for b in self.snapshot()['bots']):
+            return None
+        return self.trace_folder / f'{bot_id}.{TRACE_FILES[kind]}.log'
+
+    def trace_bytes(self, path, limit):
+        """The newest bytes over both generations, from whole lines, without secrets."""
+        parts, cut = [], False
+        for part in (path, path.with_name(path.name + '.1')):
+            if limit <= 0:
+                cut = cut or part.exists()
+                break
+            try:
+                with part.open('rb') as stream:
+                    size = os.fstat(stream.fileno()).st_size
+                    stream.seek(max(0, size - limit))
+                    data = stream.read(limit)
+            except OSError:
+                continue
+            cut = cut or size > limit
+            limit -= len(data)
+            parts.insert(0, data)
+        data = b''.join(parts)
+        if cut:
+            data = data[data.find(b'\n') + 1:]
+        for secret in self.secrets:
+            data = data.replace(secret.encode(), b'***')
+        return data, cut
+
+    def trace(self, bot_id, kind, limit=3000):
+        path = self.trace_path(bot_id, kind)
+        if path is None:
+            return None
+        data, cut = self.trace_bytes(path, TRACE_TAIL)
+        lines = data.decode('utf-8', 'replace').splitlines()
+        return {'lines': lines[-limit:], 'cut': cut or len(lines) > limit}
+
+    def trace_files(self, bot_id):
+        out = {}
+        for kind in TRACE_FILES:
+            path = self.trace_path(bot_id, kind)
+            try:
+                info = path.stat()
+                out[kind] = {'at': info.st_mtime, 'size': sum(p.stat().st_size for p in (path, path.with_name(path.name + '.1')) if p.exists())}
+            except (OSError, AttributeError):
+                out[kind] = None
+        return out
 
     @staticmethod
     def state(bot):
@@ -317,8 +400,11 @@ class Source:
             alone = len(self.cached['bots']) == 1
             names = re.compile(r'(?<![\w.:-])(?:%s%s)(?![\w.:-])' % (
                 re.escape(bot_id), f"|role={bot['role']}" if bot['role'] else ''))
-            log = self.logs['worker'].tail(limit=200, wanted=None if alone else names.search)
-        return {'bot': bot, 'steps': steps, 'audit': [dict(r) for r in audit], 'log': log, 'log_complete': alone}
+            named = self.logs['worker'].named
+            log = self.logs['worker'].tail(limit=200, wanted=None if alone else
+                                           lambda text, owner: owner == bot_id if owner else names.search(text))
+        return {'bot': bot, 'steps': steps, 'audit': [dict(r) for r in audit], 'log': log,
+                'log_complete': alone or named, 'trace_files': self.trace_files(bot_id)}
 
     def log_tail(self, role, after):
         self.snapshot()

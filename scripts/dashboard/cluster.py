@@ -61,7 +61,8 @@ class Cluster:
             raise ValueError(f'{self.id}: thiếu {ADMIN_TOKEN} (ít nhất 16 ký tự)')
         self.worker_env = {**{k: str(v) for k, v in spec.get('worker_env', {}).items()}, **secret}
         hidden = [self.token] + [v for k, v in secret.items() if any(x in k for x in ('PASS', 'TOKEN', 'SECRET', 'KEY'))]
-        self.source = Source(self.database, self.log_path['manager'], self.log_path['worker'], hidden, idle_seconds)
+        self.source = Source(self.database, self.log_path['manager'], self.log_path['worker'], hidden, idle_seconds,
+                             place(folder).resolve() if (folder := self.worker_env.get('KTM_BOT_TRACE_DIR')) else None)
         self.lock = threading.Lock()
         self.children = {}
         self.operation = None
@@ -186,6 +187,14 @@ class Cluster:
                     del self.leaving[bot_id]
             self.source.cached = None
         return error
+
+    def trace(self, bot_id, on):
+        self.own_manager()
+        if bot_id not in self.desired():
+            raise Refused('Không có bot này')
+        self.call('POST', '/config', scope='bot', subject=bot_id, key='trace', value='enabled' if on else 'disabled')
+        self.source.cached = None
+        return {'id': bot_id, 'trace': on}
 
     def effective(self, bot_id):
         try:

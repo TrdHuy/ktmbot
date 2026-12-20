@@ -72,6 +72,11 @@ async function botAction(cluster, bot, action, now = false) {
   } catch (e) { toast(message(e)); }
   refresh(true);
 }
+async function botTrace(cluster, bot, on) {
+  try { await api('/api/bot-trace', {cluster, id: bot, on}); toast(on ? `Đã bật trace cho ${bot}, có hiệu lực sau vài giây` : `Đã tắt trace cho ${bot}`); }
+  catch (e) { toast(message(e)); }
+  refresh(true);
+}
 async function clusterAction(cluster, action) {
   const online = cluster.bots.filter(b => b.desired === 'online').length;
   if (action === 'stop' && !await ask(`Tắt cụm ${cluster.name}?`, `${online} bot đang chạy sẽ làm xong bước hiện tại rồi thoát game, có thể mất vài phút. Khi bật lại cụm, các bot này tự chạy tiếp.`, 'Tắt cụm')) return;
@@ -110,7 +115,7 @@ function botRows(list, source, alive) {
     cell('Bot', el('button', {class: 'link', textContent: bot.id, on: {click: () => openDetail({...source, id: bot.id})}}),
       el('span', {class: 'muted', textContent: bot.role ? `role ${bot.role}` : 'chưa có role'})),
     cell('Trạng thái', stateText(bot), source.cluster ? order(source.cluster, bot) : null,
-      DESIRED[bot.desired] && source.cluster ? el('span', {class: 'muted', textContent: `Đặt: ${DESIRED[bot.desired]}`}) : null),
+      DESIRED[bot.desired] && source.cluster ? el('span', {class: 'muted', textContent: `Đặt: ${DESIRED[bot.desired]}${bot.trace ? ' · Đang trace' : ''}`}) : null),
     cell('Cấp', String(bot.level ?? UNKNOWN)), cell('Map', named(names.maps, bot.map)),
     cell('Nhiệm vụ', named(names.tasks, bot.task)), cell('Việc gần nhất', actionText(bot)),
     source.cluster ? el('td', {}, buttons(source.cluster, bot, alive)) : null));
@@ -177,6 +182,38 @@ function show(title, next) {
 const openDetail = source => show(source.id, {kind: 'bot', ...source});
 const openRun = name => show('Lượt ' + name, {kind: 'run', run: name});
 const openLog = (c, role) => show(`Log ${role} · ${c.name}`, {kind: 'log', cluster: c.id, role});
+const openTrace = (source, file) => show(`Trace · ${source.id}`, {kind: 'trace', cluster: source.cluster, run: source.run, id: source.id, file});
+const GROUPS = {'': 'Mọi loại dòng', 'intent|log|fault|trace': 'Thao tác và log', 'hunt|cast|hit|state': 'Đánh quái và trạng thái', 'send|recv|phase': 'Gói tin và kết nối'};
+const size = n => n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toLocaleString('vi-VN', {maximumFractionDigits: 1})} MB`;
+// Built once so typing in the filter survives refreshes; only the lines and labels are updated.
+function traceBar(now, bot, files) {
+  const open = file => el('button', {textContent: file === 'live' ? 'Xem trace' : 'Xem trace lúc lỗi', on: {click: () => openTrace(now, file)}});
+  return el('div', {}, el('h3', {textContent: 'Trace'}), el('div', {class: 'bar'},
+    now.cluster ? el('button', {textContent: bot.trace ? 'Tắt trace' : 'Bật trace', ariaPressed: String(bot.trace), on: {click: () => botTrace(now.cluster, bot.id, !bot.trace)}}) : null,
+    bot.trace || files.live ? open('live') : null, files.fault ? open('fault') : null,
+    el('span', {class: 'muted', textContent: [bot.trace && now.cluster ? 'Đang ghi' : '', files.live ? size(files.live.size) : '',
+      files.fault ? `Lỗi gần nhất ${ago(files.fault.at * 1000)}` : 'Chưa ghi nhận lỗi'].filter(Boolean).join(' · ')})));
+}
+function traceView(now) {
+  const v = now.view = {lines: [], box: el('pre', {tabIndex: 0}), note: el('p', {class: 'muted'}),
+    toggle: now.cluster ? el('button', {on: {click: () => botTrace(now.cluster, now.id, !v.on)}}) : null,
+    file: el('select', {ariaLabel: 'Chọn trace', on: {change: () => { now.file = v.file.value; v.lines = []; paintTrace(now); refreshDetail(); }}},
+      el('option', {value: 'live', textContent: 'Ghi liên tục'}), el('option', {value: 'fault', textContent: 'Lúc bot lỗi'})),
+    group: el('select', {ariaLabel: 'Loại dòng', on: {change: () => paintTrace(now)}}, Object.entries(GROUPS).map(([value, textContent]) => el('option', {value, textContent}))),
+    search: el('input', {type: 'search', placeholder: 'Lọc dòng', ariaLabel: 'Lọc dòng', on: {input: () => paintTrace(now)}}),
+    save: el('a', {textContent: 'Tải về', download: ''})};
+  v.file.value = now.file;
+  $('detail-body').replaceChildren(el('div', {class: 'bar filters'}, el('button', {textContent: '← Về bot', on: {click: () => openDetail(now)}}), v.toggle, v.file, v.group, v.search, v.save), v.note, v.box);
+}
+function paintTrace(now) {
+  const v = now.view, q = v.search.value.trim().toLowerCase(), kind = v.group.value && new RegExp(`^\\S+ (${v.group.value}) |^===`);
+  const shown = v.lines.filter(l => (!kind || kind.test(l)) && (!q || l.toLowerCase().includes(q)));
+  const follow = v.box.scrollHeight - v.box.scrollTop - v.box.clientHeight < 40;
+  // 2026-12-20T18:34:05.123+0700 hit ... -> 18:34:05.123 hit ...
+  v.box.textContent = shown.map(l => l.startsWith('===') ? '\n' + l : l.replace(/^[\d-]+T([\d:.]+)[+-]\d{4} /, '$1  ')).join('\n').trim() ||
+    (v.lines.length ? 'Không có dòng khớp bộ lọc.' : now.file === 'live' ? 'Chưa có trace. Bật công tắc để bắt đầu ghi.' : 'Chưa có lần lỗi nào được ghi.');
+  if (follow) v.box.scrollTop = v.box.scrollHeight;
+}
 const logLine = l => (l.at ? new Date(l.at * 1000).toLocaleTimeString('vi-VN', {hour12: false}) + '  ' : '') + l.text;
 function logBox(lines) {
   const old = $('detail-body').querySelector('pre'), follow = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 40, top = old?.scrollTop || 0;
@@ -192,6 +229,18 @@ async function refreshDetail() {
   try {
     const query = extra => '?' + new URLSearchParams({...(now.cluster ? {cluster: now.cluster} : {run: now.run}), ...extra});
     let body;
+    if (now.kind === 'trace') {
+      if (!now.view) traceView(now);
+      const v = now.view, file = now.file, data = await api('/api/trace' + query({id: now.id, file}));
+      if (detail !== now || now.file !== file) return;
+      v.on = !!state.clusters.find(c => c.id === now.cluster)?.bots.find(b => b.id === now.id)?.trace;
+      if (v.toggle) { v.toggle.textContent = v.on ? 'Tắt trace' : 'Bật trace'; v.toggle.ariaPressed = String(v.on); }
+      v.save.href = '/api/trace-file' + query({id: now.id, file}); v.save.hidden = !data.lines.length;
+      v.note.textContent = (now.cluster ? v.on ? 'Đang ghi trace. ' : 'Trace đang tắt. ' : '') + (data.cut ? 'Chỉ hiện phần mới nhất, tải về để xem đủ.' : '');
+      if (v.lines.length !== data.lines.length || v.lines.at(-1) !== data.lines.at(-1)) { v.lines = data.lines; paintTrace(now); }
+      else if (!v.lines.length) paintTrace(now);
+      return;
+    }
     if (now.kind === 'log') {
       const data = await api('/api/log' + query({role: now.role}));
       body = [logBox(data.lines)];
@@ -210,12 +259,13 @@ async function refreshDetail() {
           item('Map', named(names.maps, b.map)), item('Nhiệm vụ', named(names.tasks, b.task)), item('Nhiệm vụ đã xong', String(c.tasks)),
           item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần kết nối lại do lỗi', String(b.retries))),
         el('p', {class: 'muted', textContent: `Tài khoản ${b.account} · nhóm ${b.group} · DB cập nhật ${ago(b.updated_at)}`}),
+        traceBar(now, b, d.trace_files),
         el('h3', {textContent: 'Các bước gần nhất'}), d.steps.length ? el('table', {}, el('tbody', {}, d.steps.slice(0, 30).map(s => { const [text, tone] = label(OUTCOMES, s.status);
           return el('tr', {}, el('td', {data: {l: 'Lúc'}}, clock(s.at)), el('td', {data: {l: 'Việc'}}, el('span', {}, fold(s.id, STEPS[s.operation] || s.operation, el('pre', {textContent: `${s.before}\n→ ${s.result || '(chưa có phản hồi)'}`})))),
             el('td', {data: {l: 'Kết quả'}, class: tone}, text)); }))) : el('p', {class: 'muted', textContent: 'Bot chưa làm gì.'}),
         el('h3', {textContent: 'Lệnh và quyền chạy'}), fold('audit', `${d.audit.length} dòng gần nhất`, el('pre', {textContent: d.audit.map(a => `${clock(a.at_ms)}  ${a.action}  ${a.detail}`).join('\n')})),
         d.config && Object.keys(d.config).length ? [el('h3', {textContent: 'Cấu hình đang áp dụng'}), fold('config', `${Object.keys(d.config).length} mục`, el('pre', {textContent: Object.entries(d.config).map(([k, v]) => `${k} = ${v.value}  (${v.origin})`).join('\n')}))] : null,
-        el('h3', {textContent: 'Log'}), d.log_complete ? null : el('p', {class: 'muted', textContent: 'Worker chạy nhiều bot nên chỉ lọc được các dòng có ghi tên hoặc role của bot này.'}), logBox(d.log)].flat();
+        el('h3', {textContent: 'Log'}), d.log_complete ? null : el('p', {class: 'muted', textContent: 'Bản worker này không ghi tên bot ở mọi dòng, nên chỉ lọc được các dòng có tên hoặc role của bot này.'}), logBox(d.log)].flat();
     }
     if (detail === now) keepFocus($('detail-body'), () => $('detail-body').replaceChildren(...body.filter(Boolean)));
   } catch (e) { if (detail === now) $('detail-body').replaceChildren(el('p', {class: 'bad', textContent: message(e)})); }

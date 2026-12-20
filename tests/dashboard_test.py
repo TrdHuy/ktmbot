@@ -102,6 +102,15 @@ class LogTest(unittest.TestCase):
         log.poll()
         self.assertEqual(self.texts(log), ['rotated file with more bytes than before'])
 
+    def test_stamped_lines(self):
+        self.path.write_text('async-bot-online=PASS bot=a role=7 level=9 map=6 at=2026-12-20T18:34:05.500+0700 bot=a\nmain-quest=BLOCKED reason=x at=2026-12-20T18:34:06.000+0700\n')
+        log = Log(self.path)
+        log.poll()
+        first, second = log.tail()
+        self.assertEqual((first['text'], first['bot'], first['at']), ('async-bot-online=PASS bot=a role=7 level=9 map=6', 'a', 1797766445.5))
+        self.assertEqual((second['text'], second['bot']), ('main-quest=BLOCKED reason=x', None))
+        self.assertEqual(log.online['a']['map'], 6)
+
     def test_secrets_bad_bytes_and_long_lines(self):
         self.path.write_bytes(b'password=hunter2secret\n\xff\xfe\n' + b'x' * 9000 + b'\n')
         log = Log(self.path, ['hunter2secret', ''])
@@ -205,6 +214,42 @@ class SourceTest(unittest.TestCase):
         self.assertEqual([l['text'] for l in detail['log']], ['async-bot-retry=a attempt=1', 'main-loot=CONFIRMED role=11 x'])
         self.assertFalse(detail['log_complete'])
         self.assertIsNone(self.source.detail('zzz'))
+
+    def test_stamped_log_is_complete_per_bot(self):
+        add_bot(self.db, 'a', 11)
+        add_bot(self.db, 'b', 12)
+        stamp = ' at=2026-12-20T18:34:05.500+0700'
+        (self.folder / 'worker.log').write_text(f'main-step=X{stamp} bot=a\nmain-loot=Y role=11{stamp} bot=b\nworker-heartbeat=odd{stamp}\n')
+        detail = self.source.detail('a')
+        self.assertEqual([l['text'] for l in detail['log']], ['main-step=X'])
+        self.assertTrue(detail['log_complete'])
+
+    def test_trace_switch_scope_order(self):
+        self.db.execute('CREATE TABLE settings(scope TEXT,subject TEXT,key TEXT,value TEXT)')
+        for name in ('a', 'b'):
+            add_bot(self.db, name)
+        put = lambda *row: (self.db.execute('INSERT INTO settings VALUES(?,?,?,?)', row), self.db.commit())
+        traced = lambda: [self.bot(n)['trace'] for n in ('a', 'b')]
+        self.assertEqual(traced(), [False, False])
+        put('group', 'helpers', 'trace', 'enabled')
+        self.assertEqual(traced(), [True, True])
+        put('bot', 'b', 'trace', 'disabled')
+        self.assertEqual(traced(), [True, False])
+
+    def test_trace_files(self):
+        add_bot(self.db, 'a')
+        folder = self.folder / 'bots.sqlite.trace'
+        folder.mkdir()
+        self.source.secrets = ['s3cret']
+        self.assertEqual((self.source.trace('a', 'live'), self.source.trace_files('a')), ({'lines': [], 'cut': False}, {'live': None, 'fault': None}))
+        (folder / 'a.trace.log.1').write_text('old\n')
+        (folder / 'a.trace.log').write_text('new s3cret\n')
+        self.assertEqual(self.source.trace('a', 'live'), {'lines': ['old', 'new ***'], 'cut': False})
+        data, cut = self.source.trace_bytes(folder / 'a.trace.log', 13)
+        self.assertEqual((data, cut), (b'new ***\n', True))
+        (folder / 'secret.trace.log').write_text('x')
+        for name, kind in (('secret', 'live'), ('../a', 'live'), ('a', '../a'), ('', 'live'), (None, None)):
+            self.assertIsNone(self.source.trace(name, kind))
 
     def test_process_identity_needs_binary_and_database(self):
         fake = self.folder / 'ktmbot-worker'
@@ -326,9 +371,9 @@ class Live(unittest.TestCase):
 
     def test_security(self):
         self.assertIn("default-src 'none'", (self.request('GET', '/'), self.last.headers['Content-Security-Policy'])[1])
-        for path in ('/api/state', '/api/session', '/api/names', '/api/log?cluster=qa&role=worker', '/api/nothing'):
+        for path in ('/api/state', '/api/session', '/api/names', '/api/log?cluster=qa&role=worker', '/api/trace?cluster=qa&id=a&file=live', '/api/trace-file?cluster=qa&id=a&file=live', '/api/nothing'):
             self.assertEqual(self.request('GET', path)[0], 401, path)
-        for path in ('/api/bot-action', '/api/cluster-action', '/api/logout'):
+        for path in ('/api/bot-action', '/api/bot-trace', '/api/cluster-action', '/api/logout'):
             self.assertEqual(self.request('POST', path, {'cluster': 'qa', 'action': 'start'})[0], 401, path)
         self.login()
         start = {'cluster': 'qa', 'action': 'start'}
@@ -373,6 +418,25 @@ class Live(unittest.TestCase):
             self.assertEqual(self.bot()['desired'], desired)
             self.assertEqual(self.bot('bot2')['desired'], 'offline')
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'nobody', 'action': 'stop'})[0], 409)
+        for body in ({'cluster': 'qa', 'id': 'nobody', 'on': True}, {'cluster': 'qa', 'id': 'bot1', 'on': 'yes'}):
+            self.assertEqual(self.request('POST', '/api/bot-trace', body)[0], 409)
+        self.assertEqual(self.request('GET', '/api/trace-file?cluster=qa&id=bot1&file=live')[0], 409)
+        code, body = self.request('POST', '/api/bot-trace', {'cluster': 'qa', 'id': 'bot1', 'on': True})
+        if code == 200:  # a worker built with the trace switch
+            self.assertTrue(self.bot()['trace'])
+            self.assertFalse(self.bot('bot2')['trace'])
+            self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'start'})
+            until(lambda: self.request('GET', '/api/trace?cluster=qa&id=bot1&file=live')[1]['lines'], 8)
+            code, text = self.request('GET', '/api/trace-file?cluster=qa&id=bot1&file=live')
+            self.assertEqual((code, 'trace enabled' in text), (200, True))
+            self.assertIn('bot1.trace.log', self.last.headers['Content-Disposition'])
+            self.assertNotIn(BOT_PASSWORD, text)
+            self.request('POST', '/api/bot-trace', {'cluster': 'qa', 'id': 'bot1', 'on': False})
+            self.assertFalse(self.bot()['trace'])
+            self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'stop'})
+            until(lambda: self.bot()['state'] == 'offline')
+        else:
+            self.assertIn('trace', body['error'])
         detail = self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]
         self.assertTrue(detail['audit'])
         self.assertIsInstance(detail['config'], dict)
