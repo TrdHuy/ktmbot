@@ -1,0 +1,16 @@
+# Sửa hai đường dẫn rồi chép vào ~/.config/systemd/user/
+[Unit]
+Description=ktmbot dashboard
+
+[Service]
+WorkingDirectory=%h/ktmbot/scripts/dashboard
+ExecStart=/usr/bin/python3 -B server.py --config %h/ktmbot-dashboard/config.json
+# Chỉ dừng trang web, không dừng bot.
+KillMode=process
+NoNewPrivileges=true
+UMask=0077
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target
