@@ -272,6 +272,7 @@ class MainQuest {
     mq::Observed observed_;
     hc::HuntCooldown hunt_cooldown_;
     hc::HuntTarget hunt_target_;
+    std::uint64_t traced_menu_=0;
     ec::FoodPlanner food_planner_;
     std::uint64_t hunt_wait_until_=0;
     unsigned hunt_attempts_=0,hunt_rejections_=0;
@@ -676,7 +677,12 @@ public:
         hunt_cooldown_.reset();hunt_target_.reset();food_planner_.reset();
     }
     void observe(int cmd,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& w,
-                 const contracts::SessionIdentity& id,std::uint64_t now,std::span<const std::uint8_t> payload={}){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
+                 const contracts::SessionIdentity& id,std::uint64_t now,std::span<const std::uint8_t> payload={}){observed_.observe(cmd,ev,w,id,now);
+        if(const auto& menu=observed_.menu();menu&&menu->serial!=traced_menu_){
+            traced_menu_=menu->serial;
+            observability::trace("dialog","open id=",menu->dialog.conversation_id," actor=",menu->dialog.actor_id," choices=",menu->dialog.choices.size());
+        }
+        attributes_.observe(cmd,ev,id,now);
         recovery_.observe(cmd,ev,w,id,now,payload);
         recovery_exposure_.observe(cmd,w,id,observed_,now,payload);
         if(cmd==237&&ev.goods.reload)bag_rewritten_=true;
@@ -1353,6 +1359,7 @@ public:
                 if(choice.kind!=gameplay::npc::Selection::Kind::choice){block(choice.reason);return false;}
                 packet=world.dialog_reply(schema,{menu->dialog.conversation_id,actor,{}},choice.option,-1);
                 if(!packet){block("core rejected dialog reply");return false;}
+                observability::trace("dialog","reply id=",menu->dialog.conversation_id," actor=",actor," option=",choice.option);
             }
             p.request={view.session,std::string("main.quest.")+label(p.kind),intent(label(p.kind)),now+cfg.reply_ms,true};
         }

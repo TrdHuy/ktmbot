@@ -105,6 +105,7 @@ POST /config?scope=bot&subject=<bot>&key=trace&value=disabled
 | `send`, `recv` | Số hiệu và kích thước gói tin, không có nội dung |
 | `intent` | Thao tác bắt đầu, kết thúc, thời gian còn lại và kết quả |
 | `state` | Map, vị trí, máu, nội lực, cấp khi thay đổi |
+| `dialog` | ID hộp thoại NPC server mở và ID bot gửi lại khi chọn |
 | `hunt`, `cast`, `hit` | Mục tiêu được chọn, phản hồi đòn đánh, sát thương liên quan |
 | `log` | Các dòng log của bot |
 
