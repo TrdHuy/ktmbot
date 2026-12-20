@@ -237,6 +237,13 @@ int main() {
     receipt.target_fell(newer,300);CHECK(!receipt.target_lost(300+settle)); // other session
     receipt.begin(slow);receipt.target_fell(authority,100);receipt.observe(45009,denied,authority,200);
     CHECK(!receipt.target_lost(200+settle)&&receipt.denial(300)==2);
+    // The server may also answer our swing with a miss on the dead target (live: kind 1, amount 0, hp 0).
+    auto miss=damage;miss.combat.hits[0].hit={17,102,1,0,0};
+    receipt.begin(slow);receipt.observe(45009,ack,authority,200);receipt.observe(45022,miss,authority,600);
+    CHECK(!receipt.ambiguous()&&!receipt.confirmed(600)&&receipt.target_lost(600)&&!receipt.target_lost(20000));
+    receipt.observe(45022,miss,authority,700);CHECK(receipt.ambiguous()&&!receipt.target_lost(700));
+    receipt.begin(slow);receipt.observe(45022,miss,authority,100);CHECK(!receipt.target_lost(100)); // no ACK yet
+    receipt.observe(45009,denied,authority,200);CHECK(receipt.ambiguous()&&!receipt.target_lost(300));
     combat::HuntCooldown cooldown;
     ktmcore::gameplay::Learned ability{1,1,0,100000000000,500,true};
     const auto gap=combat::basic_attack_action_gap_ms();CHECK(gap>=900);

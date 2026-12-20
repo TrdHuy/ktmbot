@@ -105,7 +105,7 @@ class HuntReceipt {
     std::uint64_t deadline_=0;
     contracts::SessionIdentity authority_;
     std::optional<std::int64_t> ack_;
-    bool invalid_=false, own_action_=false;
+    bool invalid_=false, own_action_=false,missed_dead_=false;
     const char* reason_="awaiting cast receipt";
     std::optional<ktmcore::protocol::Hit> hit_;
     std::optional<std::uint64_t> ack_at_,fell_at_;
@@ -119,7 +119,7 @@ public:
     void begin(const CastCommand& cast){
         authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
         ack_.reset();hit_.reset();ack_at_.reset();fell_at_.reset();
-        invalid_=own_action_=false;reason_="awaiting cast receipt";
+        invalid_=own_action_=missed_dead_=false;reason_="awaiting cast receipt";
     }
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
                  std::uint64_t now){
@@ -149,11 +149,13 @@ public:
             // potentially stale client HP. A miss can coincide with regen.
             const bool damaged=(h.kind==4||h.kind==5)&&h.amount>0&&h.hp>=0;
             const bool resisted=h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp>0;
+            if(hit_||missed_dead_){invalidate("multiple matching hit outcomes");return;}
+            // A miss on zero HP: the swing landed after somebody else's kill.
+            if(h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp==0){missed_dead_=true;continue;}
             if(!damaged&&!resisted){invalidate("invalid hit outcome");return;}
-            if(hit_){invalidate("multiple matching hit outcomes");return;}
             hit_=h;
         }
-        if(ack_&&*ack_!=19&&(hit_||own_action_))invalidate("denial contradicts server action/hit");
+        if(ack_&&*ack_!=19&&(hit_||missed_dead_||own_action_))invalidate("denial contradicts server action/hit");
     }
     bool confirmed(std::uint64_t now)const{return now<deadline_&&ack_&&*ack_==19&&hit_.has_value()&&!invalid_;}
     bool ambiguous()const{return invalid_;}
@@ -170,8 +172,8 @@ public:
         if(contracts::same_authority(authority_,authority)&&target_>0&&now<deadline_&&!fell_at_)fell_at_=now;
     }
     bool target_lost(std::uint64_t now)const{
-        return now<deadline_&&!invalid_&&ack_&&*ack_==19&&!hit_&&fell_at_&&
-            now-std::max(*ack_at_,*fell_at_)>=death_settle_ms;
+        return now<deadline_&&!invalid_&&ack_&&*ack_==19&&!hit_&&(missed_dead_||
+            (fell_at_&&now-std::max(*ack_at_,*fell_at_)>=death_settle_ms));
     }
     const char* reason()const{return reason_;}
     const auto& ack()const{return ack_;}
