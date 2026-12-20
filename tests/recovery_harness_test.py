@@ -206,13 +206,13 @@ class RecoveryExposureHarnessTest(unittest.TestCase):
 
     def test_opt_in_requires_explicit_recovery_and_bounded_timeout(self):
         self.assertIsNone(harness.recovery_exposure_qa_options(SimpleNamespace(), None))
-        for timeout in (1000, 300000):
+        for timeout in (1000, 300000, 1800000):
             args = SimpleNamespace(qa_recovery_exposure_ms=timeout)
             self.assertEqual(harness.recovery_exposure_qa_options(args, {'enabled': True}), timeout)
             with self.assertRaisesRegex(RuntimeError, 'requires the complete fresh recovery'):
                 harness.recovery_exposure_qa_options(args, None)
-        for timeout in (True, 999, 300001, 0, -1, '300000'):
-            with self.subTest(timeout=timeout), self.assertRaisesRegex(RuntimeError, '1000..300000'):
+        for timeout in (True, 999, 1800001, 0, -1, '1800000'):
+            with self.subTest(timeout=timeout), self.assertRaisesRegex(RuntimeError, '1000..1800000'):
                 harness.recovery_exposure_qa_options(
                     SimpleNamespace(qa_recovery_exposure_ms=timeout), {'enabled': True})
 

@@ -14,7 +14,7 @@ namespace ktmbot::worker {
 // nor sends a gameplay packet. Absence of the optional file leaves it disabled.
 struct RecoveryExposurePolicy {
     std::uint64_t timeout_ms=0;
-    bool valid()const{return timeout_ms>=1000&&timeout_ms<=300000;}
+    bool valid()const{return timeout_ms>=1000&&timeout_ms<=1800000;}
     static std::optional<RecoveryExposurePolicy> parse(std::string_view text){
         std::istringstream input{std::string(text)};RecoveryExposurePolicy policy;std::string extra;
         if(!(input>>policy.timeout_ms)||(input>>extra)||!policy.valid())return {};

@@ -114,8 +114,11 @@ struct Driver {
 };
 
 static void policy_tests(){
-    for(const char* value:{"1000","300000"," 1000\n"})check(bool(w::RecoveryExposurePolicy::parse(value)),"bounded explicit policy");
-    for(const char* value:{"","0","999","300001","-1000","1000 extra","1000 2000","NaN","18446744073709551616"})
+    for(const char* value:{"1000","300000","300001","1800000"," 1000\n"}){
+        const auto policy=w::RecoveryExposurePolicy::parse(value);
+        check(policy&&policy->timeout_ms==std::stoull(value),"bounded explicit policy preserves exact timeout");
+    }
+    for(const char* value:{"","0","999","1800001","-1000","1000 extra","1000 2000","NaN","18446744073709551615","18446744073709551616"})
         check(!w::RecoveryExposurePolicy::parse(value),"invalid QA policy rejected");
     struct Directory {
         std::filesystem::path path=std::filesystem::temp_directory_path()/("ktmbot-exposure-"+
@@ -135,7 +138,35 @@ static void policy_tests(){
     const auto recovery="limit 2 10000\ntown 35 35 100 100 49 "+source+"\nsit 35 100 100 "+source+"\n";
     dir.put("hunt-recovery.txt",recovery);dir.put("hunt-recovery.sha256",w::QuestResources::hash(recovery)+"\n");
     check(w::QuestResources::load(dir.path)->qa_recovery_exposure->timeout_ms==1000,"explicit file interoperates with recovery policy");
+    dir.put("qa-recovery-exposure.txt","1800000\n");
+    check(w::QuestResources::load(dir.path)->qa_recovery_exposure->timeout_ms==1800000,"maximum explicit file preserves thirty-minute budget");
+    dir.put("qa-recovery-exposure.txt","1800001\n");check(denied(),"file above maximum fails closed");
     dir.put("qa-recovery-exposure.txt","1000 extra\n");check(denied(),"extra QA policy data rejected");
+}
+
+static void extended_deadline_tests(){
+    Log log;
+    for(const std::uint64_t timeout:{300000,1800000}){
+        Driver d;d.cfg.qa_recovery_exposure=w::RecoveryExposurePolicy{timeout};d.armed();
+        d.tick(110+timeout-1);
+        check(!d.quest.failed()&&d.packets.size()==1&&d.requests.size()==1&&d.quest.scene_pulse_allowed(),
+              "old and extended budgets preserve hold through final millisecond");
+        d.tick(110+timeout);
+        check(d.quest.failed()&&d.packets.size()==1&&d.requests.size()==1,
+              "old and extended deadlines fail without death or new admission");
+    }
+    Driver d;w::RecoveryExposure exposure;
+    ktmbot::gameplay::quest::Observed observed;observed.bind(d.receiver.world,d.id);
+    const auto* task=d.cfg.tasks.find(117);const auto* active=observed.active(117);
+    check(task&&active,"overflow fixture retains actual observed hunt");
+    c::WorkerBudget budget{d.id,1,0,4096,1,true,true,true};
+    c::ProtocolRequest cast{d.id,"b1.combat.cast","overflow-check",UINT64_MAX,true};
+    const ktmcore::protocol::Hit hit{17,101,4,10,124};
+    const auto now=UINT64_MAX-1800000;
+    check(!exposure.arm({1800000},cast,d.view(now+1),budget,*task,*active,hit,*d.schema,now+1,true)&&
+          !exposure.used(),"deadline addition overflow cannot arm or consume one-use hold");
+    check(exposure.arm({1800000},cast,d.view(now),budget,*task,*active,hit,*d.schema,now,true)&&
+          exposure.holding(),"largest nonoverflowing deadline remains valid");
 }
 
 static void arming_tests(){
@@ -227,6 +258,6 @@ static void failure_tests(){
     check(missing.quest.failed()&&missing.packets.size()==1,"missing HP never means own death");
 }
 
-int main(){try{policy_tests();arming_tests();admission_tests();death_tests();failure_tests();
+int main(){try{policy_tests();extended_deadline_tests();arming_tests();admission_tests();death_tests();failure_tests();
     std::cout<<"b2-recovery-exposure=PASS checks="<<checks<<" (synthetic MainQuest/core integration; no live death claim)\n";return 0;
 }catch(const std::exception& e){std::cerr<<"b2-recovery-exposure=FAIL "<<e.what()<<'\n';return 1;}}

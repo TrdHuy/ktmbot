@@ -283,8 +283,8 @@ def recovery_exposure_qa_options(args, recovery_options):
         return None
     require(recovery_options is not None,
             'QA recovery exposure requires the complete fresh recovery QA policy')
-    require(type(timeout) is int and 1000 <= timeout <= 300000,
-            'QA recovery exposure timeout must be 1000..300000 ms')
+    require(type(timeout) is int and 1000 <= timeout <= 1800000,
+            'QA recovery exposure timeout must be 1000..1800000 ms')
     return timeout
 
 
@@ -699,7 +699,7 @@ if __name__=='__main__':
     p.add_argument('--recovery-sit-timeout-ms',type=int,default=None,help='explicit bounded sitting recovery timeout')
     p.add_argument('--recovery-server-source',type=Path,default=None,help='exact reviewed GameServer source; QA only, never sent to worker')
     p.add_argument('--qa-recovery-exposure-ms',type=int,default=None,
-                   help='explicit one-use online QA admission hold after a confirmed nonlethal hit; requires fresh recovery QA, bounded own-death wait1000..300000ms')
+                   help='explicit one-use online QA admission hold after a confirmed nonlethal hit; requires fresh recovery QA, bounded own-death wait1000..1800000ms')
     p.add_argument('--mainline-maps',type=lambda x:tuple(map(int,x.split(','))),default=(6,),help='explicit bounded verified maps for this QA case; runtime chooses gates from config')
     p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
     p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')
