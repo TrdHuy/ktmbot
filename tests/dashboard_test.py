@@ -435,6 +435,7 @@ class Live(unittest.TestCase):
             self.assertFalse(self.bot()['trace'])
             self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'stop'})
             until(lambda: self.bot()['state'] == 'offline')
+            until(lambda: not self.state()['leaving'])
         else:
             self.assertIn('trace', body['error'])
         detail = self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]
@@ -448,7 +449,7 @@ class Live(unittest.TestCase):
             with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
                 db.execute("UPDATE intents SET status=? WHERE bot_id='bot1'", (status,))
             db.close()
-        self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'start'})
+        self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'start'})[0], 200)
         until(lambda: self.bot()['owned'])
         with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
             db.execute("INSERT INTO intents VALUES('bot1','i1','b1.move','task=100','pending','',1)")
