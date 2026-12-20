@@ -1,6 +1,9 @@
 #include "../../src/gameplay/movement/recovery.hpp"
 #include <stdexcept>
-#define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (0)
+#include <iostream>
+#include <limits>
+static unsigned checks=0;
+#define CHECK(condition) do { ++checks; if (!(condition)) throw std::runtime_error(#condition); } while (0)
 
 using namespace ktmbot;
 using namespace ktmbot::gameplay::movement;
@@ -40,4 +43,57 @@ int main() {
     try { StuckRecovery invalid({0,10,1,2}); }
     catch (const std::invalid_argument&) { threw = true; }
     CHECK(threw);
+
+    // A position received at/after the original intent deadline cannot turn
+    // an unresolved movement into successful arrival.
+    for (std::uint64_t observed_at : {1050U,1051U}) {
+        StuckRecovery bounded({100,20,2,3});
+        auto expiring=request;expiring.deadline_monotonic_ms=1050;expiring.has_side_effect=true;
+        bounded.begin(expiring,{10,10},{100,10},1000);
+        CHECK(bounded.observe(a,{100,10},true,observed_at)!=TravelPhase::arrived);
+        CHECK(!bounded.result(a).succeeded_for(a));
+        CHECK(bounded.result(a).outcome->phase==contracts::RequestPhase::indeterminate);
+    }
+    {
+        StuckRecovery bounded({100,20,2,3});
+        auto expiring=request;expiring.deadline_monotonic_ms=1050;
+        bounded.begin(expiring,{10,10},{100,10},1000);
+        CHECK(bounded.observe(a,{100,10},true,1049)==TravelPhase::arrived);
+        CHECK(!bounded.replan(a,{10,10},true,1051));
+        CHECK(bounded.phase()==TravelPhase::arrived);
+    }
+    for (std::uint64_t deadline : {999U,1000U}) {
+        StuckRecovery bounded({100,20,2,3});
+        auto expired=request;expired.deadline_monotonic_ms=deadline;
+        bool rejected=false;
+        try {bounded.begin(expired,{10,10},{100,10},1000);}
+        catch (const std::invalid_argument&) {rejected=true;}
+        CHECK(rejected);
+    }
+    {
+        StuckRecovery bounded({100,20,2,3});
+        auto expiring=request;expiring.deadline_monotonic_ms=1250;expiring.has_side_effect=true;
+        bounded.begin(expiring,{10,10},{100,10},1000);
+        CHECK(bounded.observe(a,{10,10},false,1100)==TravelPhase::repath_needed);
+        CHECK(!bounded.replan(a,{10,10},true,1250));
+        CHECK(bounded.phase()==TravelPhase::exhausted);
+        CHECK(bounded.result(a).outcome->phase==contracts::RequestPhase::indeterminate);
+    }
+    {
+        StuckRecovery bounded({100,20,2,3});
+        bounded.begin(request,{10,10},{100,10},1000);
+        CHECK(bounded.observe(a,{20,10},true,1100)==TravelPhase::moving);
+        CHECK(bounded.observe(a,{100,10},true,1099)==TravelPhase::resync_required);
+        CHECK(!bounded.result(a).succeeded_for(a));
+    }
+    {
+        StuckRecovery bounded({100,200,2,3});
+        auto far=request;far.deadline_monotonic_ms=std::numeric_limits<std::uint64_t>::max();
+        far.has_side_effect=true;
+        bounded.begin(far,{10,10},{100,10},far.deadline_monotonic_ms-1000);
+        CHECK(bounded.observe(a,{10,10},false,far.deadline_monotonic_ms-100)==TravelPhase::exhausted);
+        CHECK(!bounded.replan(a,{10,10},true,far.deadline_monotonic_ms-99));
+        CHECK(bounded.result(a).outcome->phase==contracts::RequestPhase::indeterminate);
+    }
+    std::cout<<"b1-movement=PASS checks="<<checks<<" (synthetic watchdog contract, no live proof)\n";
 }
