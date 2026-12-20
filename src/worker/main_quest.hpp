@@ -313,7 +313,7 @@ public:
                     pending_->portal_invalid=!pending_->portal_reply;
                 }
             }
-            if(pending_->kind==Kind::hunt_cast)pending_->hit.observe(cmd,ev,id);
+            if(pending_->kind==Kind::hunt_cast)pending_->hit.observe(cmd,ev,id,now);
             if(pending_->kind==Kind::hunt_food&&pending_->food)pending_->food->observe(cmd,ev,id);
             if(pending_->kind==Kind::shop_select&&cmd==50032&&!w.shop.tab().empty())pending_->tab_received=true;
             if(pending_->kind==Kind::buy_item&&pending_->buy&&ev.shop_purchase&&ev.shop_purchase->offer==pending_->buy->rule.offer)
@@ -424,6 +424,13 @@ public:
                     }
                     proof=p.food->confirmed(view);break;
                 case Kind::hunt_cast: {
+                    // Even timely receipts require host confirmation strictly
+                    // before the original deadline. Never upgrade an expired
+                    // side effect to success or a retryable server rejection.
+                    if(now>=p.request.deadline_monotonic_ms){
+                        (void)unresolved(finish,"hunt cast deadline elapsed; no replay");
+                        fail("hunt cast deadline elapsed; no replay");return false;
+                    }
                     if(!active||active->db_id!=p.db||map!=p.map||!p.attack){
                         (void)unresolved(finish);fail("hunt cast authority changed; no replay");return false;
                     }
@@ -433,7 +440,7 @@ public:
                         (void)unresolved(finish,std::string("hunt ambiguous ack=")+std::to_string(p.hit.ack().value_or(-1))+";"+p.hit.reason()+";no replay");
                         fail("conflicting or unreviewed cast evidence; no replay");return false;
                     }
-                    if(auto denied=p.hit.denial()){
+                    if(auto denied=p.hit.denial(now)){
                         const auto evidence="server hunt-rejected task="+std::to_string(p.task)+
                             ";map="+std::to_string(map)+";actor="+std::to_string(p.actor)+";ack="+std::to_string(*denied);
                         if(!finish({p.request,contracts::RequestPhase::rejected,true,true},view.session,evidence,false)){
@@ -450,7 +457,7 @@ public:
                         hunt_cooldown_.defer(now,hc::basic_attack_action_gap_ms());
                         next_=now+cfg.decision_ms;last_reason_.clear();return true;
                     }
-                    proof=p.hit.confirmed();break;
+                    proof=p.hit.confirmed(now);break;
                 }
                 case Kind::buy_item:
                     if(!active||active->db_id!=p.db||map!=p.map||!p.buy){(void)unresolved(finish);fail("purchase authority changed");return false;}

@@ -101,6 +101,7 @@ inline std::uint64_t basic_attack_action_gap_ms(){
 // indeterminate, not a server denial. HP can regenerate between snapshots.
 class HuntReceipt {
     std::int64_t target_=0;
+    std::uint64_t deadline_=0;
     contracts::SessionIdentity authority_;
     std::optional<std::int64_t> ack_;
     bool invalid_=false, own_action_=false;
@@ -114,11 +115,16 @@ public:
     }
     static bool transient_denial(std::int64_t code){return code==0||code==2||code==6||code==7||code==12;}
     void begin(const CastCommand& cast){
-        authority_=cast.request.session;target_=cast.target;ack_.reset();hit_.reset();
+        authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
+        ack_.reset();hit_.reset();
         invalid_=own_action_=false;reason_="awaiting cast receipt";
     }
-    void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority){
+    void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
+                 std::uint64_t now){
         if(!contracts::same_authority(authority_,authority)||target_<=0||invalid_)return;
+        // A late receipt cannot become a fresh cast verdict. Check the host's
+        // arrival time independently of the later confirmation tick.
+        if(now>=deadline_){invalidate("cast receipt deadline elapsed");return;}
         if(command==45009){
             if(ack_){invalidate("duplicate cast ACK");return;}
             if(!event.combat.cast){invalidate("undecodable cast ACK");return;}
@@ -147,10 +153,10 @@ public:
         }
         if(ack_&&*ack_!=19&&(hit_||own_action_))invalidate("denial contradicts server action/hit");
     }
-    bool confirmed()const{return ack_&&*ack_==19&&hit_.has_value()&&!invalid_;}
+    bool confirmed(std::uint64_t now)const{return now<deadline_&&ack_&&*ack_==19&&hit_.has_value()&&!invalid_;}
     bool ambiguous()const{return invalid_;}
-    std::optional<std::int64_t> denial()const{
-        if(!invalid_&&ack_&&precondition_denial(*ack_)&&!hit_&&!own_action_)return ack_;
+    std::optional<std::int64_t> denial(std::uint64_t now)const{
+        if(now<deadline_&&!invalid_&&ack_&&precondition_denial(*ack_)&&!hit_&&!own_action_)return ack_;
         return {};
     }
     const char* reason()const{return reason_;}
