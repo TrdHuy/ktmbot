@@ -99,6 +99,14 @@ int main(){
         f.tick(1200);check(!f.confirmed(),"each mandatory receipt is independent");
         f.tick(4000);check(f.loot.failed()&&f.indeterminate()==1,"missing receipt expires without replay");f.tick(7000);check(f.sent.size()==1,"timeout never replays");
     }
+    {
+        Fixture f;f.pack();f.tick();f.add();f.text(148,"301:17");f.text(150,"17:501");f.text(148,"301:-1");f.tick(1200);
+        check(f.confirmed()==1&&!f.loot.failed(),"server map cleanup after own removal is not an expiry");
+    }
+    for(const std::string extra:{"301:-1","301:99","301:17"}){
+        Fixture f;f.pack();f.tick();f.add();f.text(148,"301:17");f.text(148,"301:-1");f.text(148,extra);f.text(150,"17:501");f.tick(1200);
+        check(f.loot.failed()&&!f.confirmed(),"only one map cleanup may follow own removal");
+    }
     for(const std::string recipient:{"-1","99"}){
         Fixture f;f.pack();f.tick();f.add();f.text(148,"301:"+recipient);f.text(150,"17:501");f.tick(1200);
         check(f.loot.failed()&&!f.confirmed()&&f.indeterminate()==1,"expiry/foreign removal cannot prove own pickup");

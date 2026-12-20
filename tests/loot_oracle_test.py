@@ -183,6 +183,18 @@ class LootOracleTest(unittest.TestCase):
             self.events=copy.deepcopy(original);self.payload(cmd,data)
             with self.subTest(command=cmd),self.assertRaises(RuntimeError):self.validate()
 
+    def test_one_map_cleanup_may_follow_own_removal(self):
+        original=copy.deepcopy(self.events);i=self.index(150)
+        def cleanup(*bodies):
+            self.events=copy.deepcopy(original)
+            for body in reversed(bodies):
+                row=copy.deepcopy(self.events[self.index(148)]);row['hex']=body.hex();row['_ms']=self.events[i]['_ms']
+                self.events.insert(i+1,row)
+        cleanup(b'301:-1');self.validate()
+        for bodies in ((b'301:-1',b'301:-1'),(b'301:99',),(b'301:17',)):
+            cleanup(*bodies)
+            with self.subTest(bodies=bodies),self.assertRaises(RuntimeError):self.validate()
+
     def test_unrelated_action_splits_natural_drop_window(self):
         i=self.index(147);self.events.insert(i,{'kind':'C','conn':1,'cmd':107,'hex':protobuf({1:17,2:110,3:100}).hex(),'_ms':4})
         with self.assertRaises(RuntimeError):self.validate()

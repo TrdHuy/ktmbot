@@ -428,7 +428,11 @@ def _validate(before, chain, receipts, contexts, rules, tasks, capture, options)
             require(re.fullmatch(rb'[1-9][0-9]*:-?(?:0|[1-9][0-9]*)', data), 'malformed raw pack removal')
             auto, recipient=map(int,data.split(b':')); pack=packs.get(auto)
             if pack: pack['removed']=True
-            if pickup and auto == pickup['action']['fields']['auto']:
+            if (pickup and auto == pickup['action']['fields']['auto'] and recipient == -1
+                    and 'remove_seq' in pickup and 'cleanup_seq' not in pickup):
+                # The server clears the pack from the map after the own-recipient removal.
+                pickup['cleanup_seq']=seq
+            elif pickup and auto == pickup['action']['fields']['auto']:
                 require(recipient == role and 'remove_seq' not in pickup, 'expiry/foreign/duplicate removal cannot prove pickup')
                 pickup['remove_seq']=seq; pickup['remove_mono_ns']=stamp
         elif cmd == 150:

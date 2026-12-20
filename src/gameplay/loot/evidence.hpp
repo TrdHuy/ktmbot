@@ -13,7 +13,7 @@ class PickupEvidence {
     std::optional<loot_detail::Item> added_;
     std::int64_t map_=0,total_before_=0,db_before_=0;
     std::uint64_t started_=0;
-    bool ack_=false,removed_=false,invalid_=false;
+    bool ack_=false,removed_=false,invalid_=false,cleaned_=false;
     std::string reason_;
     contracts::RequestPhase phase_=contracts::RequestPhase::not_sent;
     void invalid(std::string reason){
@@ -84,7 +84,11 @@ public:
         }
         if(command==148){
             const auto selected=std::to_string(pack.auto_id)+":";
-            if(text.starts_with(selected)){
+            if(removed_&&!cleaned_&&text==selected+"-1"){
+                // After the recipient-specific removal, the server also clears the
+                // pack from the map. That notice is not a foreign pickup/expiry.
+                cleaned_=true;
+            }else if(text.starts_with(selected)){
                 if(removed_||text!=selected+std::to_string(source.role_id)){
                     invalid("selected drop expired or was removed for another recipient");return;
                 }
