@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 
 import potion_oracle_test as fixture
+import recovery_oracle
 from gamedb_oracle import expected_mainline, compare_mainline
 from integration_b_local import (potion_qa_options, movement_qa_options,
     recovery_qa_options, check_potion_receipts, terminal_receipt)
@@ -21,6 +22,15 @@ class B1HarnessTest(unittest.TestCase):
             movement_recovery_retry_delay_ms=250, qa_movement_cancel_delay_ms=100,
             qa_movement_cancel_continue=1)
         return SimpleNamespace(**(values | changes))
+
+    def test_target_killed_by_someone_else_is_a_reviewed_rejection(self):
+        prefix='server hunt-rejected task=117;map=35;actor=901;'
+        for tail,valid in (('ack=19;target-dead=1',True),('ack=7',True),('ack=19',False),
+                           ('ack=7;target-dead=1',False),('ack=19;target-dead=0',False)):
+            with self.subTest(tail=tail):
+                self.assertEqual(bool(terminal_receipt('b1.combat.cast','rejected',prefix+tail)),valid)
+                self.assertEqual(recovery_oracle._REJECT.fullmatch(prefix+tail) is not None,valid)
+        self.assertFalse(terminal_receipt('b1.combat.cast','indeterminate',prefix+'ack=19;target-dead=1'))
 
     def test_potion_opt_in_and_isolated_proof_requirements(self):
         self.assertEqual(potion_qa_options(self.args(), object())['allowed_items'], [100])

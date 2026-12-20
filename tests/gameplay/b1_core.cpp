@@ -223,6 +223,20 @@ int main() {
     receipt.observe(45009,denied,authority,deadline-1);
     CHECK(receipt.denial(deadline-1)==2);
     CHECK(!receipt.denial(deadline)&&!receipt.denial(deadline+1));
+    // Another caster kills the target while this accepted cast is in flight.
+    const auto settle=combat::HuntReceipt::death_settle_ms;
+    auto slow=*actual.command;slow.request.deadline_monotonic_ms=20000;
+    receipt.begin(slow);receipt.target_fell(authority,100);
+    CHECK(!receipt.target_lost(100+settle));                            // no ACK yet
+    receipt.observe(45009,ack,authority,200);
+    CHECK(!receipt.target_lost(200+settle-1)&&receipt.target_lost(200+settle));
+    CHECK(!receipt.confirmed(200+settle)&&!receipt.denial(200+settle)&&!receipt.target_lost(20000));
+    receipt.observe(45014,damage,authority,300);CHECK(!receipt.target_lost(200+settle)&&receipt.confirmed(300)); // own late result wins
+    receipt.begin(slow);receipt.observe(45009,ack,authority,200);
+    CHECK(!receipt.target_lost(200+settle));                            // target still alive
+    receipt.target_fell(newer,300);CHECK(!receipt.target_lost(300+settle)); // other session
+    receipt.begin(slow);receipt.target_fell(authority,100);receipt.observe(45009,denied,authority,200);
+    CHECK(!receipt.target_lost(200+settle)&&receipt.denial(300)==2);
     combat::HuntCooldown cooldown;
     ktmcore::gameplay::Learned ability{1,1,0,100000000000,500,true};
     const auto gap=combat::basic_attack_action_gap_ms();CHECK(gap>=900);

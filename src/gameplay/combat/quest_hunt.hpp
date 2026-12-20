@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include "planner.hpp"
 #include "hunt_cooldown.hpp"
 #include <ktmcore/gameplay/combat_state.hpp>
@@ -107,6 +108,7 @@ class HuntReceipt {
     bool invalid_=false, own_action_=false;
     const char* reason_="awaiting cast receipt";
     std::optional<ktmcore::protocol::Hit> hit_;
+    std::optional<std::uint64_t> ack_at_,fell_at_;
     void invalidate(const char* why){invalid_=true;reason_=why;}
 public:
     static bool precondition_denial(std::int64_t code){
@@ -116,7 +118,7 @@ public:
     static bool transient_denial(std::int64_t code){return code==0||code==2||code==6||code==7||code==12;}
     void begin(const CastCommand& cast){
         authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
-        ack_.reset();hit_.reset();
+        ack_.reset();hit_.reset();ack_at_.reset();fell_at_.reset();
         invalid_=own_action_=false;reason_="awaiting cast receipt";
     }
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
@@ -135,7 +137,7 @@ public:
             const auto* x=wire::get<std::int64_t>(row,2);
             const auto* y=wire::get<std::int64_t>(row,3);
             if(!code&&!x&&!y){invalidate("empty cast ACK");return;}
-            ack_=code?*code:0;
+            ack_=code?*code:0;ack_at_=now;
             if(*ack_!=19&&!precondition_denial(*ack_)){invalidate("unreviewed cast ACK status");return;}
         }
         if(command==45010&&event.combat.skill&&wire::number(*event.combat.skill,1)==authority.role_id)
@@ -158,6 +160,18 @@ public:
     std::optional<std::int64_t> denial(std::uint64_t now)const{
         if(now<deadline_&&!invalid_&&ack_&&precondition_denial(*ack_)&&!hit_&&!own_action_)return ack_;
         return {};
+    }
+    // The server announces a monster's death at once, but a hit result only
+    // after the swing (about 0.4 s live) and only to its own caster. An accepted
+    // cast with neither outcome this long after both facts did no damage:
+    // somebody else killed the target first.
+    static constexpr std::uint64_t death_settle_ms=2000;
+    void target_fell(const contracts::SessionIdentity& authority,std::uint64_t now){
+        if(contracts::same_authority(authority_,authority)&&target_>0&&now<deadline_&&!fell_at_)fell_at_=now;
+    }
+    bool target_lost(std::uint64_t now)const{
+        return now<deadline_&&!invalid_&&ack_&&*ack_==19&&!hit_&&fell_at_&&
+            now-std::max(*ack_at_,*fell_at_)>=death_settle_ms;
     }
     const char* reason()const{return reason_;}
     const auto& ack()const{return ack_;}

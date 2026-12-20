@@ -30,7 +30,8 @@ AUTHORITY = ('bot-hex', 'world-hex', 'role', 'lease', 'generation')
 SHA_FIELDS = {'quest-state-sha', 'bag-sha', 'recovery-source'}
 _CAST = re.compile(r'server hunt-cast task=(\d+);map=(\d+);xp=(\d+);level=(\d+);monster=(\d+);'
                    r'actor=(\d+);hp-before=(\d+);hp-after=(\d+);damage=(\d+);hit-kind=(\d+)')
-_REJECT = re.compile(r'server hunt-rejected task=(\d+);map=(\d+);actor=(\d+);ack=(\d+)')
+_REJECT = re.compile(r'server hunt-rejected task=(\d+);map=(\d+);actor=(\d+);'
+                     r'ack=(19(?=;)|(?!19)\d+)(?:(?<=19);target-dead=1)?')
 _PORTAL = re.compile(r'server portal task=(\d+);map=(\d+);xp=(\d+);level=(\d+);from=(\d+);'
                      r'gate=(\d+);x=(\d+);y=(\d+);same-socket=1')
 

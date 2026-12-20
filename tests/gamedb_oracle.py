@@ -160,7 +160,7 @@ def hunt_kill_counts(bundle, chain, receipts):
         require((bot,intent) not in seen,'duplicate combat journal receipt')
         seen.add((bot,intent))
         if status=='rejected':
-            denial=re.fullmatch(r'server hunt-rejected task=(\d+);map=(\d+);actor=(\d+);ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18)',receipt or '')
+            denial=re.fullmatch(r'server hunt-rejected task=(\d+);map=(\d+);actor=(\d+);ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18|19;target-dead=1)',receipt or '')
             require(denial is not None,'unreviewed combat rejection receipt')
             task,map_id,actor=map(int,denial.groups())
             require(task in chain and tasks.get(task,{}).get('TargetType') in ('1','2') and map_id>0 and actor>0,

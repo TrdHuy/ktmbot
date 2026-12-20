@@ -696,6 +696,13 @@ public:
             }
             if(pending_->kind==Kind::hunt_cast){
                 pending_->hit.observe(cmd,ev,id,now);
+                if(cmd==183){
+                    const auto mob=w.population.monsters.find(pending_->actor);
+                    if(mob!=w.population.monsters.end()&&mob->second&&mob->second->number(9)==0){
+                        pending_->hit.target_fell(id,now);
+                        observability::trace("cast","target=",pending_->actor," died");
+                    }
+                }
                 if(cmd==45009||!ev.combat.hits.empty())observability::trace("cast","target=",pending_->actor," cmd=",cmd,
                     " ack=",pending_->hit.ack().value_or(-1)," hit=",pending_->hit.hit().has_value()," ambiguous=",pending_->hit.ambiguous());
             }
@@ -869,6 +876,19 @@ public:
                         // before planning a distinct new action, never replay it.
                         hunt_cooldown_.defer(now,hc::basic_attack_action_gap_ms());
                         next_=now+cfg.decision_ms;last_reason_.clear();return true;
+                    }
+                    if(p.hit.target_lost(now)){
+                        const auto evidence="server hunt-rejected task="+std::to_string(p.task)+
+                            ";map="+std::to_string(map)+";actor="+std::to_string(p.actor)+";ack=19;target-dead=1";
+                        if(!finish({p.request,contracts::RequestPhase::rejected,true,true},view.session,evidence,false)){
+                            fail("lost target journal refused");return false;
+                        }
+                        std::cout<<"main-step=REJECTED task="<<p.task<<" kind=hunt-cast ack=19 target-dead=1 generation="
+                                 <<view.session.connection_generation<<"\n"<<std::flush;
+                        // The swing was used, so its cooldown runs; only the target is given up.
+                        hunt_cooldown_.sent(now,hc::basic_attack_action_gap_ms());
+                        hunt_target_.confirmed_dead(p.attack->target,view.session);
+                        pending_.reset();next_=now+cfg.decision_ms;last_reason_.clear();return false;
                     }
                     proof=p.hit.confirmed(now);break;
                 }

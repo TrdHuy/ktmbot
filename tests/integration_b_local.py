@@ -280,7 +280,7 @@ def terminal_receipt(operation, status, receipt, *, validated_movement=False):
     return bool(receipt) and (status == 'confirmed' or (status == 'rejected' and (
         (operation == 'b1.move' and validated_movement) or
         (operation == 'b1.combat.cast' and re.fullmatch(
-            r'server hunt-rejected task=\d+;map=\d+;actor=\d+;ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18)',receipt)))))
+            r'server hunt-rejected task=\d+;map=\d+;actor=\d+;ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18|19;target-dead=1)',receipt)))))
 
 
 def check_food_receipts(bundle, before, chain, rows, contexts, items, maps, evidence):

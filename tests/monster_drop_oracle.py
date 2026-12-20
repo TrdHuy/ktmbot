@@ -152,7 +152,7 @@ def validated_wire_ledger(config,tasks,kills,before,deterministic_silver,determi
             task,_,_,_,monster,actor,_,hp,_,_=map(int,m.groups())
             cast_rows.append((intent,actor,monster if hp==0 else None))
         else:
-            m=re.fullmatch(r'server hunt-rejected task=(\d+);map=(\d+);actor=(\d+);ack=\d+',receipt)
+            m=re.fullmatch(r'server hunt-rejected task=(\d+);map=(\d+);actor=(\d+);ack=(?:(?!19)\d+|19;target-dead=1)',receipt)
             require(status=='rejected' and m is not None,'unresolved wire-correlated cast')
             cast_rows.append((intent,int(m[3]),None))
     initial={0:before['bound_silver'],1:before['silver']}; balance=initial.copy()
