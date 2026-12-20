@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quản lý bot</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>Quản lý bot</h1>
+  <label for="password">Mật khẩu</label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <button class="primary">Đăng nhập</button>
+  <p id="login-error" class="bad" role="alert"></p>
+</form>
+<div id="app" hidden>
+  <header>
+    <h1>Quản lý bot</h1>
+    <span id="fresh" role="status"></span>
+    <button id="logout">Đăng xuất</button>
+  </header>
+  <main>
+    <div id="clusters"></div>
+    <section id="runs-section">
+      <h2>Lượt chạy thử</h2>
+      <p class="muted">Chỉ xem. Bấm vào một lượt để xem bot và log.</p>
+      <div id="runs"></div>
+    </section>
+  </main>
+</div>
+<dialog id="detail" aria-labelledby="detail-title">
+  <div class="bar"><h2 id="detail-title"></h2><button id="detail-close">Đóng</button></div>
+  <div id="detail-body"></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <div class="bar end"><button id="confirm-no">Không</button><button id="confirm-yes" class="danger"></button></div>
+</dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>

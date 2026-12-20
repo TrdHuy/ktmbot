@@ -1,0 +1,64 @@
+# Dashboard quản lý bot
+
+Trang web để xem và điều khiển các bot đang chạy: manager, worker, trạng thái từng bot, log và các lượt chạy thử. Chỉ cần Python 3.10 trở lên trên Linux, không cài thêm thư viện.
+
+Dashboard đọc file SQLite (chỉ đọc), log và `/proc`. Mọi lệnh cho bot đi qua API của `ktmbot-manager`. Tắt hay khởi động lại dashboard không ảnh hưởng tới bot.
+
+## Cài đặt
+
+1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.
+2. Tạo `secret.env` với quyền `0600`:
+
+   ```
+   KTM_ADMIN_TOKEN=<chuỗi ngẫu nhiên, ít nhất 16 ký tự>
+   KTM_BOT_PASSWORD=<mật khẩu tài khoản bot>
+   ```
+
+3. Đặt mật khẩu đăng nhập trang: `python3 server.py --set-password /đường/dẫn/password.hash`
+4. Chạy: `python3 server.py --config /đường/dẫn/config.json`
+
+Để tự chạy cùng máy, sửa đường dẫn trong `ktmbot-dashboard.service`, chép vào `~/.config/systemd/user/` rồi chạy `systemctl --user enable --now ktmbot-dashboard`.
+
+Trang dùng HTTP. Chỉ mở ở `127.0.0.1` hoặc mạng riêng đã mã hóa như Tailscale, không mở ra Internet.
+
+## Cấu hình
+
+| Khóa | Ý nghĩa |
+|---|---|
+| `listen` | Các địa chỉ `host:cổng` để mở trang |
+| `extra_hosts` | Tên miền khác dùng để vào trang, nếu có |
+| `idle_seconds` | Cảnh báo khi bot đang chơi mà không có hành động mới lâu hơn số giây này |
+| `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
+| `tasks_file`, `maps_file` | File `SystemTasks.xml` và `MapConfig.xml` để hiện tên nhiệm vụ, tên map (không bắt buộc) |
+| `clusters` | Mỗi cụm gồm một manager, một worker và một file dữ liệu |
+| `worker_env` | Biến môi trường cho worker. Không đặt mật khẩu ở đây |
+
+## Điều khiển
+
+- **Tạm dừng, Rút, Dừng**: dashboard chờ bot làm xong bước hiện tại rồi mới gửi lệnh. Ngắt giữa chừng sẽ để lại thao tác chưa rõ kết quả, và bot đó không làm thêm được gì nữa.
+- **Dừng ngay**: hiện ra trong lúc chờ, dùng khi bot bị kẹt. Có rủi ro nêu trên.
+- **Tắt cụm**: cho từng bot dừng như trên, rồi tắt worker và manager. Lần bật sau, các bot đó tự chạy tiếp. Dashboard không bao giờ tắt cưỡng bức tiến trình.
+- **Bật cụm**: không bật worker nếu có bot đang đặt "Chạy" mà còn thao tác chưa rõ kết quả, vì worker sẽ tắt ngay và kéo theo các bot khác. Hãy dừng bot được nêu tên rồi bật lại.
+
+## Trace từng bot
+
+Trang chi tiết bot có công tắc **Bật trace**, có hiệu lực sau vài giây và không phải vào lại game.
+
+- **Ghi liên tục**: mọi thứ bot làm từ lúc bật: gói tin gửi và nhận, thao tác, mục tiêu, sát thương, trạng thái.
+- **Lúc bot lỗi**: khoảng 500 dòng ngay trước khi bot hoặc worker lỗi. Phần này luôn có, kể cả khi công tắc đang tắt.
+
+Có thể lọc theo loại dòng hoặc chữ, và tải cả file về. Trang đọc file trong `<database>.trace`, hoặc thư mục đặt ở `KTM_BOT_TRACE_DIR` trong `worker_env`. Bản worker cũ chưa có trace sẽ từ chối công tắc.
+
+## Giới hạn
+
+- Bản worker cũ không ghi tên bot ở mọi dòng log. Khi chạy nhiều bot, trang chi tiết chỉ lọc được các dòng có tên hoặc role của bot đó; xem đủ ở "Log worker".
+- Dashboard nhận ra tiến trình theo tên file chạy và đường dẫn dữ liệu, chỉ trong cùng tài khoản Linux.
+- Mọi lần đăng nhập và lệnh được ghi ra đầu ra chuẩn (`journalctl --user -u ktmbot-dashboard`).
+
+## Kiểm thử
+
+```
+python3 tests/dashboard_test.py <đường dẫn ktmbot-manager> <đường dẫn ktmbot-worker>
+```
+
+CTest chạy cùng bộ test này với tên `dashboard`.
