@@ -30,6 +30,9 @@ struct SitRule {
 struct RecoveryPolicy {
     std::uint32_t max_revives=0;
     std::uint64_t sit_timeout_ms=0;
+    // Optional entry delay only; elapsed time never proves server posture.
+    // Zero preserves policies recorded before entry settling was introduced.
+    std::uint64_t sit_entry_settle_ms=0;
     std::map<std::int64_t,TownReviveRule> towns; // reviewed ordinary origin maps
     std::map<std::int64_t,SitRule> sits; // reviewed town destinations only
     bool valid()const;
@@ -190,7 +193,8 @@ inline bool SitRule::valid()const {
         recovery_detail::source_sha(source_sha);
 }
 inline bool RecoveryPolicy::valid()const {
-    if(max_revives<1||max_revives>16||sit_timeout_ms<1000||sit_timeout_ms>300000||towns.empty()||sits.empty())return false;
+    if(max_revives<1||max_revives>16||sit_timeout_ms<1000||sit_timeout_ms>300000||
+       sit_entry_settle_ms>10000||towns.empty()||sits.empty())return false;
     const auto& source=towns.begin()->second.source_sha;
     for(const auto& [map,rule]:towns)
         if(map!=rule.from_map||!rule.valid()||rule.source_sha!=source||!sits.contains(rule.to_map))return false;
@@ -202,13 +206,17 @@ inline bool RecoveryPolicy::valid()const {
     return true;
 }
 inline std::optional<RecoveryPolicy> RecoveryPolicy::parse(std::string_view data){
-    RecoveryPolicy out;bool limit=false;std::istringstream input{std::string(data)};std::string line;
+    RecoveryPolicy out;bool limit=false,settle=false;std::istringstream input{std::string(data)};std::string line;
     while(std::getline(input,line)){
         std::istringstream row(line);std::string kind,extra;if(!(row>>kind))continue;
         if(kind=="limit"){
             std::int64_t revives,timeout;
             if(limit||!(row>>revives>>timeout)||(row>>extra)||revives<1||revives>16||timeout<1000||timeout>300000)return {};
             limit=true;out.max_revives=std::uint32_t(revives);out.sit_timeout_ms=std::uint64_t(timeout);
+        }else if(kind=="settle"){
+            std::int64_t delay;
+            if(settle||!(row>>delay)||(row>>extra)||delay<0||delay>10000)return {};
+            settle=true;out.sit_entry_settle_ms=std::uint64_t(delay);
         }else if(kind=="town"){
             TownReviveRule rule;
             if(!(row>>rule.from_map>>rule.to_map>>rule.x>>rule.y>>rule.max_level>>rule.source_sha)||(row>>extra)||

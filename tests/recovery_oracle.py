@@ -228,6 +228,8 @@ def _wire(capture, actions, casts, portals, role, rules):
     opened, death_used = set(), set()
     last_seq, last_time, ai, ci, pi = 0, -1, 0, 0, 0
     death, alive, last_known_alive = None, None, None
+    entry_play, entry_ready = None, None
+    settle_ms = rules.get('sit_entry_settle_ms', 0)
     connection_authority, authority_connection = {}, {}
     proofs, cast_proofs, portal_proofs = {}, {}, {}
 
@@ -267,6 +269,7 @@ def _wire(capture, actions, casts, portals, role, rules):
             require(active is None and conn not in opened, 'overlapping recovery role connections')
             opened.add(conn)
             active, death, alive, cast, portal = conn, None, None, None, None
+            entry_play, entry_ready = None, None
             continue
         require(conn == active, 'recovery wire event outside active connection')
         if kind == 'close':
@@ -286,6 +289,16 @@ def _wire(capture, actions, casts, portals, role, rules):
                     and len(payload) <= 262142, 'invalid bounded recovery wire payload')
             data = bytes.fromhex(payload)
         if kind == 'C':
+            if cmd == 104:
+                entry_play, entry_ready = None, None
+            elif cmd == 106:
+                entry_play, entry_ready = seq, None
+            elif cmd == 124:
+                if settle_ms:
+                    require(not data and entry_play is not None,
+                            'sit entry settle lacks fresh ordered PLAY/ready markers')
+                entry_ready = {'seq': seq, 'mono_ns': stamp, 'play_seq': entry_play} if entry_play else None
+                entry_play = None
             handshake = pending is not None and pending[0]['operation'] == REVIVE and cmd in (123, 106, 124)
             if cmd not in (23, 112, 613, 831) and not handshake:
                 finish()
@@ -315,6 +328,12 @@ def _wire(capture, actions, casts, portals, role, rules):
                             and values.get(3, 0) == f['y'] and 0 <= values.get(1, 0) <= 7,
                             'raw sitting request differs from admitted position/action')
                     proof['direction'] = values.get(1, 0)
+                    if settle_ms:
+                        require(entry_ready is not None and stamp - entry_ready['mono_ns'] >= settle_ms * 1000000,
+                                'raw sit entry settle interval is missing or below configured policy')
+                        proof.update(entry_play_seq=entry_ready['play_seq'], entry_ready_seq=entry_ready['seq'],
+                                     entry_ready_mono_ns=entry_ready['mono_ns'], entry_settle_ms=settle_ms,
+                                     entry_elapsed_ns=stamp - entry_ready['mono_ns'])
                 pending = (action, proof)
             elif handshake:
                 f, proof = pending[0]['fields'], pending[1]
@@ -607,4 +626,7 @@ def validated_recovery_ledger(bundle, before, chain, receipts, contexts=(), reco
             'limitations': ['Runtime before/after hashes are state projections, not independent GameDB snapshots.',
                             'Lease/generation are verified against original journal authority; they are not raw protocol fields.',
                             'Observed HP threshold plus sit receipt does not attribute every HP gain exclusively to sitting.',
+                            *(['Configured entry settle is a scheduling heuristic, not observed cache readiness; '
+                               'actual own S50007 posture and own S166 health remain mandatory.']
+                              if rules.get('sit_entry_settle_ms', 0) else []),
                             'Closed relay records do not prove bidirectional TCP drain.']}

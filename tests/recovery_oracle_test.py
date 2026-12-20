@@ -240,6 +240,60 @@ class RecoveryOracleTest(unittest.TestCase):
         self.assertLess(proof['health_seq'], proof['posture_seq'])
         self.assertLess(proof['complete_mono_ns'] - proof['request_mono_ns'], 10000000)
 
+    def settled_entry(self, milliseconds=1000):
+        self.options['sit_entry_settle_ms'] = milliseconds
+        at = self.find(50008, 'C')
+        entry = []
+        for command in (106, 124):
+            self.add('C', 2, command)
+            entry.append(self.events.pop())
+        self.events[at:at] = entry
+        # capture() already separates adjacent records by exactly 1ms.
+        self.events[at + 2]['_jump'] = (milliseconds - 1) * 1000000
+
+    def test_entry_settle_is_bound_to_raw_fresh_connection_timing(self):
+        self.settled_entry()
+        result = self.validate()
+        proof = result['wire']['actions']['sit']
+        self.assertEqual(proof['entry_settle_ms'], 1000)
+        self.assertEqual(proof['entry_elapsed_ns'], 1000000000)
+        self.assertLess(proof['entry_play_seq'], proof['entry_ready_seq'])
+        self.assertLess(proof['entry_ready_seq'], proof['request_seq'])
+        self.assertEqual(proof['conn'], 2)
+        self.assertIn('heuristic', ' '.join(result['limitations']))
+
+    def test_entry_settle_rejects_early_or_missing_fresh_ready(self):
+        self.options['sit_entry_settle_ms'] = 1000
+        # Connection1's genuine ready marker cannot authorize connection2.
+        with self.assertRaisesRegex(RuntimeError, 'entry settle'):
+            self.validate()
+        self.settled_entry()
+        original = copy.deepcopy(self.events)
+        self.events[self.find(50008, 'C')]['_jump'] -= 1
+        with self.assertRaisesRegex(RuntimeError, 'entry settle'):
+            self.validate()
+        self.events = copy.deepcopy(original)
+        self.events = [r for r in self.events if not (r['conn'] == 2 and r.get('cmd') == 106
+                                                     and r['kind'] == 'C')]
+        with self.assertRaisesRegex(RuntimeError, 'entry settle'):
+            self.validate()
+
+    def test_entry_settle_keeps_real_tag5_posture_mandatory(self):
+        self.settled_entry()
+        original = copy.deepcopy(self.events)
+        del self.events[self.find(50007)]
+        with self.assertRaisesRegex(RuntimeError, 'missing own raw sit/HP'):
+            self.validate()
+        self.events = original
+        self.events[self.find(50007)]['hex'] = protobuf({1: 7, 2: 2, 3: 40, 4: 8}).hex()
+        with self.assertRaisesRegex(RuntimeError, 'sitting posture'):
+            self.validate()
+
+    def test_entry_settle_zero_preserves_legacy_ledger(self):
+        legacy = self.validate()
+        self.options['sit_entry_settle_ms'] = 0
+        self.assertEqual(self.validate(), legacy)
+
     def test_same_map_revive_has_no_forced_handshake_and_keeps_same_authority(self):
         self.replace_receipt(0, 'from-map', 11, original=True)
         for field in ('forced-notice', 'forced-request', 'map-transfer', 'region-entered'):

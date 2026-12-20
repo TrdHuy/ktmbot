@@ -30,6 +30,9 @@ from quest_shop_source import rules_for
 from quest_food_source import food_rules, write_food_policy
 from quest_loot_source import loot_rules, write_loot_policy
 from loot_oracle import OPERATION as LOOT_OPERATION, read_loot_intents, validated_loot_ledger
+from quest_potion_source import potion_rules, write_potion_policy
+from potion_oracle import OPERATION as POTION_OPERATION, read_potion_intents, validated_potion_ledger
+from movement_oracle import read_movement_intents, validated_movement_ledger
 from food_oracle import OPERATION as FOOD_OPERATION, read_food_intents, validated_food_ledger
 from quest_recovery_source import recovery_rules, write_recovery_policy
 from recovery_oracle import OPERATIONS as RECOVERY_OPERATIONS, REVIVE, read_recovery_intents, validated_recovery_ledger
@@ -107,7 +110,8 @@ def prepare_item_use(bundle, directory, folder, map_id, tasks):
 
 
 def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,), completed_prefix=0,
-                     food_items=(), recovery_options=None, loot_options=None):
+                     food_items=(), recovery_options=None, loot_options=None, potion_options=None,
+                     movement_options=None, movement_cancel=None):
     task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
     tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
     roots = [t for t in tasks.values() if t['TaskClass'] == '0' and int(t['PrevTask']) <= 0 and int(t['MinLevel']) <= 1]
@@ -204,11 +208,36 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         recovery = recovery_rules(bundle, **recovery_options)
         write_recovery_policy(directory, recovery)
         (directory/'hunt-recovery-source.json').write_text(json.dumps(recovery, indent=2)+'\n')
+    potion = None
+    if potion_options is not None:
+        require(hunts and completed_prefix == 0 and not food_items and recovery_options is None,
+                'potion QA requires fresh reviewed hunt without competing food/sitting recovery')
+        potion = potion_rules(bundle, potion_options['server_source'], potion_options['allowed_items'],
+            potion_options['map_ids'], hp_percent=potion_options['hp_percent'],
+            mp_percent=potion_options['mp_percent'], max_uses=potion_options['max_uses'],
+            reply_ms=potion_options['reply_ms'])
+        write_potion_policy(directory, potion)
+    if movement_options is not None:
+        require(completed_prefix == 0 and
+                all(movement_options[k] == v for k, v in
+                    (('arrival_tolerance', 40), ('max_wait_ms', 120000), ('max_waypoints', 128))),
+                'movement QA must match generated host route policy')
+        (directory/'movement-recovery.txt').write_text(
+            'limit {max_repaths} {reload_timeout_ms} {retry_delay_ms}\n'.format(**movement_options))
+        (directory/'movement-recovery-source.json').write_text(json.dumps({
+            'options':movement_options, 'policy_sha256':digest(directory/'policy.txt'),
+            'source':'source-qualified normal C107/C413 + disconnect/fresh S104 reconciliation',
+            'fresh104_payload_captured':False},indent=2)+'\n')
+    if movement_cancel is not None:
+        require(movement_options is not None, 'QA movement cancellation requires explicit movement policy')
+        (directory/'qa-movement-cancel.txt').write_text(
+            'once {delay_ms} {continue_after_reconcile}\n'.format(**movement_cancel))
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
                       'reviewed_hunt_rules':hunts,'completed_prefix':completed_prefix,
                       'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence,
                       'reviewed_shop_rules':shop_rules,'reviewed_food':food,'reviewed_recovery':recovery,
-                      'reviewed_ground_loot':loot,
+                      'reviewed_ground_loot':loot, 'reviewed_potions':potion,
+                      'movement_options':movement_options, 'qa_movement_cancel':movement_cancel,
                       'map_ids':list(map_ids),'portal_index_sha256':hashlib.sha256(''.join(portals).encode()).hexdigest()}), flush=True)
     return expected
 
@@ -247,10 +276,11 @@ def prepare_portal(bundle, directory, resource_sha, destination):
     (directory/'portal.txt').write_text(f'{gid} {destination} {ex} {ey} {radius} {x} {y}\n')
 
 
-def terminal_receipt(operation, status, receipt):
-    return bool(receipt) and (status=='confirmed' or (status=='rejected' and
-        operation=='b1.combat.cast' and re.fullmatch(
-            r'server hunt-rejected task=\d+;map=\d+;actor=\d+;ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18)',receipt)))
+def terminal_receipt(operation, status, receipt, *, validated_movement=False):
+    return bool(receipt) and (status == 'confirmed' or (status == 'rejected' and (
+        (operation == 'b1.move' and validated_movement) or
+        (operation == 'b1.combat.cast' and re.fullmatch(
+            r'server hunt-rejected task=\d+;map=\d+;actor=\d+;ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18)',receipt)))))
 
 
 def check_food_receipts(bundle, before, chain, rows, contexts, items, maps, evidence):
@@ -277,13 +307,20 @@ def recovery_qa_options(args, oracle):
     values = [getattr(args, key, None) for key in ('hunt_recovery_hp', 'recovery_max_revives',
               'recovery_sit_timeout_ms', 'recovery_server_source')]
     if all(value is None for value in values):
+        require(getattr(args, 'recovery_entry_settle_ms', None) is None,
+                'recovery entry settle requires the complete recovery QA policy')
         return None
     require(all(value is not None for value in values), 'all four recovery QA options must be explicit')
     require(oracle is not None and args.scenario == 'mainline' and args.require_hunt
             and args.wire_money_audit and not args.resume_oracle and not args.server_events,
             'recovery QA requires fresh mainline --db-oracle --require-hunt --wire-money-audit')
-    return {'server_source': str(Path(values[3]).resolve()), 'map_ids': args.mainline_maps,
-            'hp_percent': values[0], 'max_revives': values[1], 'sit_timeout_ms': values[2]}
+    options = {'server_source': str(Path(values[3]).resolve()), 'map_ids': args.mainline_maps,
+               'hp_percent': values[0], 'max_revives': values[1], 'sit_timeout_ms': values[2]}
+    settle = getattr(args, 'recovery_entry_settle_ms', None)
+    if settle is not None:
+        require(type(settle) is int and 1 <= settle <= 10000, 'recovery entry settle must be 1..10000ms')
+        options['sit_entry_settle_ms'] = settle
+    return options
 
 
 def recovery_exposure_qa_options(args, recovery_options):
@@ -386,6 +423,90 @@ def loot_qa_options(args, oracle):
     return {'radius': 1200, 'reply_ms': 15000, 'request_gap_ms': 750, 'max_requests': 128}
 
 
+def potion_qa_options(args, oracle):
+    items = getattr(args, 'combat_potion', ())
+    values = [getattr(args, key, None) for key in
+              ('potion_hp_percent', 'potion_mp_percent', 'potion_max_uses',
+               'potion_reply_ms', 'potion_server_source')]
+    if not items and all(value is None for value in values):
+        return None
+    require(items and len(set(items)) == len(items) and all(type(x) is int and x > 0 for x in items)
+            and all(value is not None for value in values), 'all potion QA options must be explicit')
+    require(oracle is not None and args.scenario == 'mainline' and args.require_hunt
+            and args.wire_money_audit and not args.resume_oracle and not args.server_events
+            and not getattr(args, 'hunt_food', ()) and getattr(args, 'hunt_recovery_hp', None) is None,
+            'potion QA requires fresh wire-audited mainline Oracle hunt without food/sitting recovery')
+    hp, mp, uses, reply, source = values
+    require(type(hp) is int and type(mp) is int and 0 <= hp <= 99 and 0 <= mp <= 99
+            and hp + mp > 0 and type(uses) is int and 1 <= uses <= 128
+            and type(reply) is int and 1000 <= reply <= 60000,
+            'potion QA thresholds/budget/deadline outside explicit bounds')
+    return {'server_source':str(Path(source).resolve()), 'allowed_items':list(items),
+            'map_ids':args.mainline_maps, 'hp_percent':hp, 'mp_percent':mp,
+            'max_uses':uses, 'reply_ms':reply, 'isolated_no_food_sit':True}
+
+
+def movement_qa_options(args, oracle):
+    values = [getattr(args, key, None) for key in
+              ('movement_recovery_max_repaths', 'movement_recovery_reload_timeout_ms',
+               'movement_recovery_retry_delay_ms')]
+    cancel_values = [getattr(args, key, None) for key in
+                     ('qa_movement_cancel_delay_ms', 'qa_movement_cancel_continue')]
+    if all(value is None for value in values + cancel_values):
+        return None, None
+    require(all(value is not None for value in values), 'all movement recovery QA options must be explicit')
+    require(oracle is not None and args.scenario == 'mainline' and args.wire_money_audit
+            and not args.resume_oracle and not args.server_events,
+            'movement recovery QA requires fresh wire-audited mainline Oracle')
+    repaths, reload_ms, retry_ms = values
+    require(all(type(x) is int for x in values) and 1 <= repaths <= 16
+            and 1000 <= reload_ms <= 60000 and 1 <= retry_ms <= 60000,
+            'movement recovery QA budget outside explicit bounds')
+    options = {'max_repaths':repaths, 'reload_timeout_ms':reload_ms, 'retry_delay_ms':retry_ms,
+               'arrival_tolerance':40, 'max_wait_ms':120000, 'max_waypoints':128}
+    cancel = None
+    if any(value is not None for value in cancel_values):
+        delay, proceed = cancel_values
+        require(type(delay) is int and 1 <= delay <= 60000 and type(proceed) is int and proceed in (0, 1),
+                'QA movement cancellation requires explicit bounded delay and continue0/1')
+        cancel = {'delay_ms':delay, 'continue_after_reconcile':proceed}
+    return options, cancel
+
+
+def check_potion_receipts(bundle, before, chain, rows, contexts, options, capture, evidence):
+    try:
+        proof = validated_potion_ledger(bundle, before, chain, rows, contexts, options, capture)
+        if proof is not None:
+            require(proof['confirmed_uses'] > 0, 'potion NOT_EXERCISED')
+            (Path(evidence)/'potion-oracle.json').write_text(json.dumps(
+                {'result':'PASS', 'proof':proof, 'full_e2e_pass':False}, indent=2)+'\n')
+        return proof
+    except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
+        (Path(evidence)/'potion-oracle-fail.json').write_text(json.dumps(
+            {'result':'FAIL', 'error':str(exc), 'options':options,
+             'coverage':'NOT_EXERCISED' if 'NOT_EXERCISED' in str(exc) else 'FAILED',
+             'full_e2e_pass':False}, indent=2)+'\n')
+        raise
+
+
+def check_movement_receipts(bundle, before, chain, rows, contexts, options, cancel,
+                            capture, worker_log, evidence):
+    try:
+        proof = validated_movement_ledger(bundle, before, chain, rows, contexts,
+            wire_capture=capture, movement_options=options, movement_cancel=cancel, worker_log=worker_log)
+        if proof is not None:
+            require(proof['movements'] > 0, 'movement NOT_EXERCISED')
+            (Path(evidence)/'movement-oracle.json').write_text(json.dumps(
+                {'result':'PASS', 'proof':proof, 'full_e2e_pass':False}, indent=2)+'\n')
+        return proof
+    except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
+        (Path(evidence)/'movement-oracle-fail.json').write_text(json.dumps(
+            {'result':'FAIL', 'error':str(exc), 'options':options, 'cancel':cancel,
+             'coverage':'NOT_EXERCISED' if 'NOT_EXERCISED' in str(exc) else 'FAILED',
+             'full_e2e_pass':False}, indent=2)+'\n')
+        raise
+
+
 def check_loot_receipts(bundle, before, chain, rows, contexts, selections, options,
                         capture, evidence, required=False):
     try:
@@ -430,6 +551,8 @@ def run(args):
     recovery_options = recovery_qa_options(args, oracle)
     recovery_exposure_timeout = recovery_exposure_qa_options(args, recovery_options)
     loot_options = loot_qa_options(args, oracle)
+    potion_options = potion_qa_options(args, oracle)
+    movement_options, movement_cancel = movement_qa_options(args, oracle)
     before=None;resume=None;prefix=[]
     if args.wire_money_audit:
         require(oracle is not None and not args.resume_oracle and not args.server_events,
@@ -468,7 +591,7 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix),food_items,recovery_options,loot_options)
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix),food_items,recovery_options,loot_options,potion_options,movement_options,movement_cancel)
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
     prepare_recovery_exposure(directory,recovery_exposure_timeout,root)
@@ -567,7 +690,7 @@ def run(args):
         deadline=time.monotonic()+args.timeout
         while time.monotonic()<deadline:
             log=(root/'worker.log').read_text(errors='replace')
-            require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','main-loot=FAIL','main-recovery=FAIL','main-qa-recovery-exposure=FAIL','b6-party=FAIL','b1-move=FAIL','b1-portal=FAIL')),'worker failed')
+            require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','main-loot=FAIL','combat-potion=FAIL','main-recovery=FAIL','main-qa-recovery-exposure=FAIL','b6-party=FAIL','b1-move=FAIL','b1-portal=FAIL')),'worker failed')
             if log.count(terminal)>=len(accounts):break
             time.sleep(.25)
         else: raise RuntimeError('gameplay proof timeout')
@@ -576,6 +699,8 @@ def run(args):
             food_contexts=read_food_intents(sql)
             recovery_contexts=read_recovery_intents(sql)
             loot_contexts=read_loot_intents(sql) if loot_options or any(r[2] == LOOT_OPERATION for r in rows) else []
+            potion_contexts=read_potion_intents(sql)
+            movement_contexts=read_movement_intents(sql)
             require(prior_rows.issubset(set(rows)),'prior intent receipts changed')
             receipts=[(r[0],r[2],r[3],r[4]) for r in rows if (r[0],r[1]) not in prior_intents]
         check_recovery_opt_in(rows,recovery_contexts,recovery_options)
@@ -590,7 +715,18 @@ def run(args):
         if loot_options is not None or any(r[2] == LOOT_OPERATION for r in rows):
             (root/'ground-loot-intents.json').write_text(json.dumps({'intents':loot_contexts,
                 'rows':rows, 'selections':loot_selections, 'options':loot_options},indent=2)+'\n')
-        require(receipts and all(terminal_receipt(op,status,receipt) for _,op,status,receipt in receipts),'unresolved or missing journal receipts')
+        if potion_options is not None or potion_contexts:
+            (root/'potion-intents.json').write_text(json.dumps({'intents':potion_contexts,
+                'rows':rows, 'options':potion_options},indent=2)+'\n')
+        if movement_options is not None:
+            (root/'movement-intents.json').write_text(json.dumps({'intents':movement_contexts,
+                'rows':rows, 'options':movement_options, 'cancel':movement_cancel},indent=2)+'\n')
+        require(receipts, 'missing journal receipts')
+        # A cancelled/nonarriving move is not a server rejection. Its terminal
+        # row is accepted only after the stopped, closed-trace validator below.
+        if movement_options is None:
+            require(all(terminal_receipt(op,status,receipt) for _,op,status,receipt in receipts),
+                    'unresolved or missing journal receipts')
         if args.scenario=='mainline':
             completed=[int(x) for x in re.findall(r'main-task=COMPLETE task=(\d+)',log)]
             require(completed==expected[len(prefix):],'wrong quest chain')
@@ -599,19 +735,24 @@ def run(args):
                 require(any(int(h[2])>0 for h in hits) and any(int(h[2])>0 and int(h[3])==0 for h in hits),'missing positive server damage/kill proof')
             recovery_receipts=[r for r in receipts if r[1] in RECOVERY_OPERATIONS]
             loot_receipts=[r for r in receipts if r[1] == LOOT_OPERATION]
-            quest_receipts=[r for r in receipts if r[1] not in ('b3.attributes.allocate',LOOT_OPERATION) and r[1] not in RECOVERY_OPERATIONS]
-            require(len(quest_receipts)==log.count('main-step=QUEUED')==log.count('main-step=CONFIRMED')+log.count('main-step=REJECTED'),'send/receipt mismatch')
-            require(sum(r[2]=='rejected' for r in quest_receipts)==log.count('main-step=REJECTED'),'rejection receipt mismatch')
+            potion_receipts=[r for r in receipts if r[1] == POTION_OPERATION]
+            quest_receipts=[r for r in receipts if r[1] not in ('b3.attributes.allocate',LOOT_OPERATION,POTION_OPERATION) and r[1] not in RECOVERY_OPERATIONS]
+            require(len(quest_receipts)==log.count('main-step=QUEUED')==log.count('main-step=CONFIRMED')+log.count('main-step=REJECTED')+log.count('main-step=RECONCILED'),'send/receipt mismatch')
+            require(sum(r[2]=='rejected' and r[1]!='b1.move' for r in quest_receipts)==log.count('main-step=REJECTED'),'rejection receipt mismatch')
+            require(sum(r[2]=='rejected' and r[1]=='b1.move' for r in quest_receipts)==log.count('main-step=RECONCILED'),
+                    'movement reconciliation receipt mismatch')
             require(len(recovery_receipts)==log.count('main-recovery=QUEUED')==log.count('main-recovery=CONFIRMED'),
                     'recovery send/receipt mismatch')
             require(len(loot_receipts)==log.count('main-loot=QUEUED')==log.count('main-loot=CONFIRMED'),
                     'ground-loot send/receipt mismatch')
+            require(len(potion_receipts)==log.count('combat-potion=QUEUED')==log.count('combat-potion=CONFIRMED'),
+                    'potion send/receipt mismatch')
             if args.require_portal:
                 revive_regions=sum(r[1] == REVIVE and ';map-transfer=1;region-entered=1;' in r[3] for r in recovery_receipts)
                 require(log.count('main-portal=PASS')>0 and log.count('main-portal=PASS')+revive_regions==log.count('main-portal-region=PASS'),
                         'normal portal plus distinct revival region confirmation required')
             if args.allocate:
-                require(len(receipts)==len(quest_receipts)+len(recovery_receipts)+len(loot_receipts)+1 and log.count('b3-attributes=QUEUED')==log.count('b3-attributes=PASS')==1,'missing real B3 allocation and fresh profile proof')
+                require(len(receipts)==len(quest_receipts)+len(recovery_receipts)+len(loot_receipts)+len(potion_receipts)+1 and log.count('b3-attributes=QUEUED')==log.count('b3-attributes=PASS')==1,'missing real B3 allocation and fresh profile proof')
         elif args.scenario=='party':
             rows=re.findall(r'b6-party=PASS role=(\d+) peer=(\d+) team=(\d+) leader=(\d+) mode=(lead|join) members=(\d+) generation=(\d+)',log)
             require(len(rows)==2 and rows[0][0]!=rows[1][0] and rows[0][1]==rows[1][0] and rows[1][1]==rows[0][0] and rows[0][2:4]==rows[1][2:4] and all(r[5]=='2' for r in rows),'party membership mismatch')
@@ -667,11 +808,22 @@ def run(args):
                 check_recovery_receipts(bundle,before,expected,rows,recovery_contexts,recovery_options,wire_capture,root)
                 check_loot_receipts(bundle,before,expected,rows,loot_contexts,loot_selections,loot_options,
                                     wire_capture,root,getattr(args,'require_ground_loot',False))
+                check_potion_receipts(bundle,before,expected,rows,potion_contexts,potion_options,wire_capture,root)
+                movement_proof = check_movement_receipts(bundle,before,expected,rows,movement_contexts,
+                    movement_options,movement_cancel,wire_capture,log,root)
+                accepted_moves = set() if movement_proof is None else {
+                    (a['bot_id'],a['intent'],a['status']) for a in movement_proof['actions']}
+                require(all(terminal_receipt(r[2],r[3],r[4],
+                    validated_movement=(r[0],r[1],r[3]) in accepted_moves) for r in rows),
+                    'unresolved or independently unproven journal receipt')
                 verify_mainline(oracle,before,expected,root,kill_counts=kills,money_events=money_events,
                                 wire_capture=wire_capture,receipts=rows,food_intents=food_contexts,
                                 food_items=food_items,food_maps=food_maps,recovery_intents=recovery_contexts,
                                 recovery_options=recovery_options,loot_intents=loot_contexts,
-                                loot_selections=loot_selections,loot_options=loot_options)
+                                loot_selections=loot_selections,loot_options=loot_options,
+                                potion_intents=potion_contexts,potion_options=potion_options,
+                                movement_intents=movement_contexts,movement_options=movement_options,
+                                movement_cancel=movement_cancel,worker_log=log)
             except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
                 if food_items:
                     (root/'food-oracle-fail.json').write_text(json.dumps({'result':'FAIL',
@@ -684,6 +836,12 @@ def run(args):
                 raise
         print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity} db_oracle={bool(oracle)}',flush=True)
     except (Exception, KeyboardInterrupt) as exc:
+        for name, options in (('potion',potion_options),('movement',movement_options),('ground-loot',loot_options)):
+            if options is not None and not (root/(name+'-oracle-fail.json')).exists():
+                (root/(name+'-oracle-fail.json')).write_text(json.dumps({'result':'FAIL',
+                    'stage':'gameplay did not complete full component verification',
+                    'error':str(exc) or type(exc).__name__, 'options':options,
+                    'full_e2e_pass':False},indent=2)+'\n')
         if recovery_options is not None and not (root/'recovery-oracle-fail.json').exists():
             (root/'recovery-oracle-fail.json').write_text(json.dumps({'result':'FAIL',
                 'stage':'gameplay did not complete recovery verification',
@@ -721,6 +879,19 @@ def run(args):
                     'intents':contexts,'rows':recovery_rows,'options':recovery_options},indent=2)+'\n')
             except (sqlite3.Error, OSError) as exc:
                 print('recovery-intents diagnostic unavailable: '+type(exc).__name__,flush=True)
+        for name, enabled, reader, options in (
+                ('ground-loot',loot_options is not None,read_loot_intents,loot_options),
+                ('potion',potion_options is not None,read_potion_intents,potion_options),
+                ('movement',movement_options is not None,read_movement_intents,movement_options)):
+            if enabled and db.is_file() and not (root/(name+'-intents.json')).exists():
+                try:
+                    with sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True) as sql:
+                        contexts=reader(sql)
+                        diagnostic_rows=sql.execute('SELECT bot_id,intent_id,operation,status,server_result FROM intents ORDER BY rowid').fetchall()
+                    (root/(name+'-intents.json')).write_text(json.dumps({'result':'DIAGNOSTIC_ONLY',
+                        'intents':contexts,'rows':diagnostic_rows,'options':options},indent=2)+'\n')
+                except (sqlite3.Error, OSError) as exc:
+                    print(name+'-intents diagnostic unavailable: '+type(exc).__name__,flush=True)
         if oracle and before and not (root/'gamedb-oracle.json').exists():
             # Diagnostic state for a FAILED scenario; never promote partial
             # progress to PASS. Keep original test failure authoritative.
@@ -747,12 +918,24 @@ if __name__=='__main__':
     p.add_argument('--require-hunt',action='store_true',help='require actual own damage and kill evidence in this run')
     p.add_argument('--ground-loot',action='store_true',help='explicit normal ground-drop pickup policy for fresh wire-audited source hunt')
     p.add_argument('--require-ground-loot',action='store_true',help='require at least one independently proven natural pickup; RNG absence is NOT_EXERCISED')
+    p.add_argument('--combat-potion',type=int,action='append',default=[],metavar='ITEM_ID',help='explicit ordinary potion item; earned through normal source rewards')
+    p.add_argument('--potion-hp-percent',type=int,default=None)
+    p.add_argument('--potion-mp-percent',type=int,default=None)
+    p.add_argument('--potion-max-uses',type=int,default=None)
+    p.add_argument('--potion-reply-ms',type=int,default=None)
+    p.add_argument('--potion-server-source',type=Path,default=None,help='exact reviewed server source; QA only')
+    p.add_argument('--movement-recovery-max-repaths',type=int,default=None)
+    p.add_argument('--movement-recovery-reload-timeout-ms',type=int,default=None)
+    p.add_argument('--movement-recovery-retry-delay-ms',type=int,default=None)
+    p.add_argument('--qa-movement-cancel-delay-ms',type=int,default=None)
+    p.add_argument('--qa-movement-cancel-continue',type=int,default=None,choices=(0,1))
     p.add_argument('--hunt-food',type=int,action='append',default=[],metavar='ITEM_ID',
                    help='explicit reviewed food item, repeatable; disabled by default; requires fresh mainline Oracle hunt')
     p.add_argument('--hunt-recovery-hp',type=int,default=None,metavar='PERCENT',
                    help='explicit ordinary recovery HP target; requires the other recovery options and fresh wire-audited Oracle hunt')
     p.add_argument('--recovery-max-revives',type=int,default=None,help='explicit bounded ordinary town revival count')
     p.add_argument('--recovery-sit-timeout-ms',type=int,default=None,help='explicit bounded sitting recovery timeout')
+    p.add_argument('--recovery-entry-settle-ms',type=int,default=None,help='explicit bounded heuristic delay after fresh entry; actual server posture and HP receipts remain mandatory')
     p.add_argument('--recovery-server-source',type=Path,default=None,help='exact reviewed GameServer source; QA only, never sent to worker')
     p.add_argument('--qa-recovery-exposure-ms',type=int,default=None,
                    help='explicit one-use online QA admission hold after a confirmed nonlethal hit; requires fresh recovery QA, bounded own-death wait1000..1800000ms')

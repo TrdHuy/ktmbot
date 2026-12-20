@@ -18,7 +18,13 @@ class RecoverySession {
     using Revive=gameplay::movement::TownRevive;
     using Sit=gameplay::movement::SitRecovery;
     using Action=std::variant<Revive,Sit>;
+    struct Entry {
+        contracts::SessionIdentity authority;
+        gameplay::movement::recovery_detail::Snapshot position;
+        std::uint64_t started=0;
+    };
     std::optional<Action> pending_;
+    std::optional<Entry> entry_;
     std::string before_context_,last_reason_;
     std::uint32_t revive_attempts_=0;
     bool failed_=false;
@@ -97,6 +103,10 @@ public:
     struct Tick {bool handled=false,reload=false;};
     bool active()const{return pending_.has_value();}
     bool failed()const{return failed_;}
+    // MainQuest calls this on every fresh role bind, even if the authority
+    // fields repeat. The first valid online tick starts the delay, after the
+    // owning socket has queued normal C124. Never erase an admitted action.
+    void rebound(){entry_.reset();}
     std::optional<std::pair<contracts::SessionIdentity,int>> region_entry()const{
         if(failed_||!pending_)return {};
         const auto* revive=std::get_if<Revive>(&*pending_);if(!revive)return {};
@@ -116,6 +126,7 @@ public:
         if(!failed_&&pending_)std::visit([&](auto& action){action.observe(command,event,world,authority,now,payload);},*pending_);
     }
     void interrupted(const QaFinishIntent& finish){
+        rebound();
         if(pending_)fail("connection lost with pending recovery",finish);
     }
     Tick tick(const gameplay::movement::RecoveryPolicy& policy,const contracts::CoreStateView& view,
@@ -151,10 +162,22 @@ public:
             if(proof){const bool revive=std::holds_alternative<Revive>(*pending_);return {true,complete(view,observed,catalog,finish)&&revive};}
             return {true,false};
         }
-        if(!budget.can_dispatch(view)||!start||!finish||!send||!policy.valid())return {true,false};
+        if(!budget.can_dispatch(view)||!start||!finish||!send||!policy.valid()){
+            rebound();return {true,false};
+        }
         const auto& world=*view.server_state;
         const auto snap=gameplay::movement::recovery_detail::snapshot(world);
-        if(!snap){block("recovery role snapshot incomplete");return {true,false};}
+        if(!snap){rebound();block("recovery role snapshot incomplete");return {true,false};}
+        bool new_entry=false;
+        if(policy.sit_entry_settle_ms){
+            if(!now||view.observed_at_monotonic_ms>now||snap->role!=view.session.role_id){
+                rebound();block("recovery entry clock or role mismatch");return {true,false};
+            }
+            if(!entry_||!contracts::same_authority(entry_->authority,view.session)||
+               !gameplay::movement::recovery_detail::same_position(entry_->position,*snap)||now<entry_->started){
+                entry_=Entry{view.session,*snap,now};new_entry=true;
+            }
+        }else rebound();
         auto next_intent=[&](const char* label){return "main-"+std::to_string(view.session.lease_epoch)+"-"+
             std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence)+"-"+label;};
         std::optional<Action> action;
@@ -168,6 +191,17 @@ public:
         }else{
             const auto rule=policy.sits.find(snap->map);
             if(rule==policy.sits.end()||snap->hp*100>=snap->max_hp*rule->second.start_hp_percent)return {};
+            if(policy.sit_entry_settle_ms&&now-entry_->started<policy.sit_entry_settle_ms){
+                // The server's periodic nearby-player cache update can lag
+                // entry. This bounded configured delay is only a heuristic:
+                // own S50007 and own S166 remain required after the one send.
+                // Keep the parent's gameplay slot blocked before admission;
+                // active()==false deliberately leaves scene pulses enabled.
+                if(new_entry)std::cout<<"main-recovery=WAIT kind=sit-entry-settle settle-ms="<<policy.sit_entry_settle_ms
+                    <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation
+                    <<" map="<<snap->map<<"\n"<<std::flush;
+                return {true,false};
+            }
             if(now>UINT64_MAX-policy.sit_timeout_ms){block("invalid sitting deadline");return {true,false};}
             auto plan=gameplay::movement::plan_sit(rule->second,view,budget,schema,server_tick,now,
                 now+policy.sit_timeout_ms,next_intent("sit"));

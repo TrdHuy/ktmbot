@@ -10,6 +10,7 @@
 #include "recovery_session.hpp"
 #include "recovery_exposure.hpp"
 #include "loot_session.hpp"
+#include "potion_session.hpp"
 #include "movement_session.hpp"
 #include "movement_policy.hpp"
 #include "../protocol/wire_helpers.hpp"
@@ -44,6 +45,7 @@ struct QuestResources {
     unsigned max_completed=0;
     std::optional<AttributePolicy> attribute_policy;
     std::optional<ec::FoodPolicy> food_policy;
+    std::optional<hc::PotionPolicy> potion_policy;
     std::optional<gameplay::loot::LootPolicy> loot_policy;
     std::optional<gm::RecoveryPolicy> recovery_policy;
     std::optional<RecoveryExposurePolicy> qa_recovery_exposure;
@@ -167,6 +169,16 @@ struct QuestResources {
             r->food_policy=ec::FoodPolicy::parse(data);
             if(!r->food_policy)throw std::runtime_error("invalid reviewed food item/buff/map policy");
         }
+        if(std::filesystem::exists(dir/"combat-potions.txt")){
+            const auto data=read(dir/"combat-potions.txt",1024*1024);
+            std::ifstream hash_file(dir/"combat-potions.sha256");std::string digest;
+            if(!(hash_file>>digest)||(hash_file>>extra)||hash(data)!=digest)
+                throw std::runtime_error("potion policy SHA mismatch");
+            r->potion_policy=hc::PotionPolicy::parse(data);
+            if(!r->potion_policy)throw std::runtime_error("invalid reviewed potion policy");
+            for(const auto& [map,item]:r->potion_policy->permissions)
+                if(!r->grids.contains(map))throw std::runtime_error("potion map lacks collision metadata");
+        }
         if(std::filesystem::exists(dir/"hunt-recovery.txt")){
             const auto data=read(dir/"hunt-recovery.txt",1024*1024);
             std::ifstream hash_file(dir/"hunt-recovery.sha256");std::string digest;
@@ -267,6 +279,18 @@ class MainQuest {
     RecoverySession recovery_;
     RecoveryExposure recovery_exposure_;
     LootSession loot_;
+    PotionSession potion_;
+    struct PotionContext {
+        hc::PotionPolicy policy;
+        contracts::ProtocolRequest request;
+        int task=0,map=0,progress=0;
+        std::int64_t task_db=0;
+        std::uint64_t started_at=0;
+    };
+    std::optional<PotionContext> potion_context_;
+    // Retained across ordinary bind/reconnect. The source item-click floor
+    // covers food, potions and reviewed quest-item uses in this parent.
+    std::uint64_t item_click_at_=0,item_click_not_before_=0;
     unsigned loot_approaches_=0;
     struct MoveContext {
         MovementPolicy policy;
@@ -361,6 +385,79 @@ class MainQuest {
             }
             return finish(outcome,authority,receipt,reconciled);
         };
+    }
+    static bool same_potion_policy(const hc::PotionPolicy& a,const hc::PotionPolicy& b){
+        if(a.ids!=b.ids||a.thresholds!=b.thresholds||a.max_uses!=b.max_uses||a.reply_ms!=b.reply_ms||
+           a.excluded_buffs!=b.excluded_buffs||a.permissions!=b.permissions||a.items.size()!=b.items.size())return false;
+        for(const auto& [id,x]:a.items){
+            const auto it=b.items.find(id);if(it==b.items.end())return false;const auto& y=it->second;
+            if(std::tie(x.item,x.resource,x.buff,x.min_level,x.per_tick,x.duration_ms,x.item_click_ms,x.source_sha)!=
+               std::tie(y.item,y.resource,y.buff,y.min_level,y.per_tick,y.duration_ms,y.item_click_ms,y.source_sha))return false;
+        }
+        return true;
+    }
+    static std::uint64_t item_click_floor(const QuestResources& cfg){
+        std::uint64_t gap=0;
+        if(cfg.potion_policy)for(const auto& [id,rule]:cfg.potion_policy->items)gap=std::max(gap,rule.item_click_ms);
+        return gap;
+    }
+    bool item_click_ready(const QuestResources& cfg,std::uint64_t now)const{
+        const auto gap=item_click_floor(cfg);
+        return !gap||(now&&now>=item_click_at_&&now>=item_click_not_before_&&now<=UINT64_MAX-gap);
+    }
+    bool note_item_click(const QuestResources& cfg,std::uint64_t now){
+        const auto gap=item_click_floor(cfg);if(!gap)return true;
+        if(!now||now<item_click_at_||now>UINT64_MAX-gap)return false;
+        item_click_at_=now;item_click_not_before_=std::max(item_click_not_before_,now+gap);return true;
+    }
+    bool send_item(const QuestResources& cfg,std::uint64_t now,int command,std::span<const std::uint8_t> body,
+                   const ktmcore::session::Send& send){
+        // Reserve before the send attempt. An uncertain send cannot reopen
+        // the shared item-click slot. Confirmed effects extend it once more.
+        return command==160&&send&&item_click_ready(cfg,now)&&note_item_click(cfg,now)&&send(command,body);
+    }
+    static QaFinishIntent potion_finish(const QaFinishIntent& finish,int task,std::uint64_t now){
+        return [finish,task,now](const contracts::ProtocolOutcome& outcome,const contracts::SessionIdentity& authority,
+                                const std::string& receipt,bool reconciled){
+            if(!finish)return false;
+            if(outcome.phase==contracts::RequestPhase::confirmed){
+                constexpr std::string_view prefix="server;";
+                if(!receipt.starts_with(prefix))return false;
+                return finish(outcome,authority,"server potion task="+std::to_string(task)+
+                    ";confirmed-ms="+std::to_string(now)+";"+receipt.substr(prefix.size()),reconciled);
+            }
+            return finish(outcome,authority,receipt,reconciled);
+        };
+    }
+    void potion_fail(const std::string& reason,const QaFinishIntent& finish){
+        if(potion_context_&&finish){
+            const auto& request=potion_context_->request;
+            (void)finish({request,contracts::RequestPhase::indeterminate,false,false},request.session,reason+"; no replay",false);
+        }
+        fail(reason+"; no replay");
+    }
+    void tick_pending_potion(const QuestResources& cfg,const contracts::CoreStateView& view,
+                             const contracts::WorkerBudget& budget,const ktmcore::serialization::Schema& schema,
+                             std::uint64_t now,const QaStartIntent& start,const QaFinishIntent& finish,
+                             const ktmcore::session::Send& send){
+        if(!potion_context_||!cfg.potion_policy||!same_potion_policy(*cfg.potion_policy,potion_context_->policy)||
+           pending_||movement_||loot_.active()||recovery_.active()||!view.fresh_for(view.session)||
+           !observed_.valid_for(view.session)||!now||now<potion_context_->started_at){
+            potion_fail("pending potion context, policy or clock changed",finish);return;
+        }
+        const auto& context=*potion_context_;const auto* task=cfg.tasks.find(context.task);
+        const auto* active=observed_.active(context.task);
+        if(!task||(task->target_type!=1&&task->target_type!=2)||!active||active->db_id!=context.task_db||
+           active->progress!=context.progress||observed_.completed(context.task)||
+           view.server_state->character.role.number(12)!=context.map){
+            potion_fail("pending potion hunt objective changed",finish);return;
+        }
+        const auto action=potion_.tick(*cfg.potion_policy,view,budget,schema,now,sequence_,start,
+                                       potion_finish(finish,context.task,now),send);
+        if(action.confirmed){
+            if(!note_item_click(cfg,now)){fail("confirmed potion item-click clock unavailable");return;}
+            potion_context_.reset();next_=now+cfg.decision_ms;last_reason_.clear();
+        }
     }
     void qa_cancel_log(const char* state,std::uint64_t now,const std::string& reason={},
                        const contracts::CoreStateView* fresh=nullptr){
@@ -470,7 +567,7 @@ class MainQuest {
         return false;
     }
 public:
-    bool failed()const{return failed_||recovery_.failed()||recovery_exposure_.failed()||loot_.failed();}
+    bool failed()const{return failed_||recovery_.failed()||recovery_exposure_.failed()||loot_.failed()||potion_.failed();}
     bool done()const{return done_;}
     bool movement_pending()const{return movement_&&movement_->active();}
     bool movement_cancelled()const{return movement_&&movement_->cancelled();}
@@ -523,6 +620,10 @@ public:
             movement_fail(movement_->reason().empty()?"fresh104 lacks authorized movement disconnect":movement_->reason(),now);
             return false;
         }
+        if(movement_->cancelled()||movement_->needs_replan())
+            std::cout<<"main-step=RECONCILED task="<<pending_->task<<" kind=move result="
+                <<(movement_->cancelled()?"cancel":"nonarrival")<<" generation="<<view.session.connection_generation
+                <<" intent="<<pending_->request.intent_id<<"\n"<<std::flush;
         movement_context_->reloaded_authority=view.session;
         movement_context_->reloaded_origin={float(view.server_state->character.role.number(13)),float(view.server_state->character.role.number(14))};
         if(movement_->needs_replan())movement_context_->retry_at=now+movement_context_->policy.retry_delay_ms;
@@ -557,15 +658,18 @@ public:
         for(const auto& [key,rule]:cfg.item_rules)w.items.insert(rule.item);
         for(const auto& [key,rule]:cfg.shop_rules)w.items.insert(rule.item);
         if(cfg.food_policy)for(const auto& [key,rule]:cfg.food_policy->items)w.items.insert(rule.item);
+        if(cfg.potion_policy)for(const auto& [key,rule]:cfg.potion_policy->items)w.items.insert(rule.item);
         if(cfg.loot_policy)for(const auto& [key,rule]:cfg.loot_policy->items)w.items.insert(rule.item);
         verified_shop_.reset();
-        observed_.bind(w,id);attributes_.bind();hunt_cooldown_.reset();hunt_target_.reset();food_planner_.reset();
+        observed_.bind(w,id);attributes_.bind();recovery_.rebound();
+        hunt_cooldown_.reset();hunt_target_.reset();food_planner_.reset();
     }
     void observe(int cmd,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& w,
                  const contracts::SessionIdentity& id,std::uint64_t now,std::span<const std::uint8_t> payload={}){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
         recovery_.observe(cmd,ev,w,id,now,payload);
         recovery_exposure_.observe(cmd,w,id,observed_,now,payload);
         loot_.observe(cmd,ev,w,id,now,payload);
+        potion_.observe(cmd,ev,w,id,now,payload);
         if(pending_&&contracts::same_authority(pending_->request.session,id)){
             if(pending_->kind==Kind::portal&&pending_->gate&&ev.map_reply){
                 const auto& gate=pending_->gate->gate;const auto& role=w.character.role;
@@ -586,6 +690,7 @@ public:
         recovery_exposure_.interrupted();
         recovery_.interrupted(finish);
         loot_.interrupted(finish);
+        if(!failed_)potion_.interrupted(finish);
         if(final_reload_)attributes_.interrupted(finish);
         // The movement adapter must see the actual socket-close boundary.
         // AsyncBot invokes movement_disconnected() after accumulate() closes it.
@@ -601,6 +706,11 @@ public:
               ktmcore::session::Receiver& receiver,const ktmcore::serialization::Schema& schema,std::uint64_t now,
               const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
         if(failed()||done_)return false;
+        // A durably admitted potion owns the parent slot even when ordinary
+        // admission/policy gates close. Always evaluate its original deadline.
+        if(potion_.active()){
+            tick_pending_potion(cfg,view,budget,schema,now,start,finish,send);return false;
+        }
         if(movement_)return tick_movement(cfg,view,budget,schema,now,start,finish,send);
         // A pending pickup owns the admission slot even if scheduling/state
         // gates close. Its original deadline must still be evaluated.
@@ -612,6 +722,11 @@ public:
         if((cfg.movement_policy&&!cfg.movement_policy->valid())||
            (cfg.qa_movement_cancel&&(!cfg.qa_movement_cancel->valid()||!cfg.movement_policy))){
             fail("invalid explicit movement recovery or QA cancellation policy");return false;
+        }
+        if(cfg.potion_policy){
+            if(!cfg.potion_policy->valid()){fail("invalid explicit potion policy");return false;}
+            for(const auto& [map,item]:cfg.potion_policy->permissions)
+                if(!cfg.grids.contains(map)){fail("potion map lacks collision metadata");return false;}
         }
         if(cfg.qa_recovery_exposure&&(!cfg.qa_recovery_exposure->valid()||!cfg.recovery_policy)){
             fail("QA recovery exposure requires bounded timeout and reviewed recovery policy");return false;
@@ -778,6 +893,9 @@ public:
                 }
             }
             if(proof){
+                if((p.kind==Kind::hunt_food||p.kind==Kind::use_item)&&!note_item_click(cfg,now)){
+                    (void)unresolved(finish,"item-click confirmation clock unavailable");fail("item-click confirmation clock unavailable");return false;
+                }
                 const std::string receipt=std::string("server ")+label(p.kind)+" task="+std::to_string(p.task)+
                     ";map="+std::to_string(map)+";xp="+std::to_string(role.number(9))+
                     ";level="+std::to_string(role.number(5))+(p.kind==Kind::move?
@@ -945,7 +1063,29 @@ public:
             if(!seen){block("unarmed learned skill or alive role precondition not verified");return false;}
             auto intent=[&](const char* action){return std::string("main-")+std::to_string(view.session.lease_epoch)+"-"+
                 std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-"+action;};
+            if(cfg.potion_policy&&item_click_ready(cfg,now)){
+                const QaStartIntent start_potion=[&](const contracts::ProtocolRequest& request,const std::string& before){
+                    if(pending_||movement_||loot_.active()||recovery_.active()||potion_context_)return false;
+                    const auto original="task="+std::to_string(t.id)+";started-ms="+std::to_string(now)+
+                        ";deadline-ms="+std::to_string(request.deadline_monotonic_ms)+
+                        ";reply-ms="+std::to_string(cfg.potion_policy->reply_ms)+";"+before;
+                    if(!start(request,original))return false;
+                    potion_context_=PotionContext{*cfg.potion_policy,request,t.id,map,active->progress,active->db_id,now};
+                    return true;
+                };
+                const auto action=potion_.tick(*cfg.potion_policy,view,budget,schema,now,sequence_,start_potion,
+                    potion_finish(finish,t.id,now),[&](int command,std::span<const std::uint8_t> body){
+                        return send_item(cfg,now,command,body,send);
+                    });
+                if(action.admitted||potion_.active()||potion_.failed())return false;
+                // No owned item, a known recovery buff, a due-time gap or an
+                // exhausted optional budget defers potion use, not combat.
+            }
             if(cfg.food_policy){
+                // Core's food selector advances its own interval when it
+                // selects a packet. Do not consume that decision before the
+                // shared item-click slot is available for an actual send.
+                if(!item_click_ready(cfg,now)){block("waiting for shared source item-click gap before food");return false;}
                 auto food=food_planner_.plan(*cfg.food_policy,view,budget,schema,now);
                 if(!food.hunt_allowed){
                     if(!food.use){block(food.reason);return false;}
@@ -959,7 +1099,7 @@ public:
                     auto packet=food.use->packet;p.food=std::move(food.use);
                     if(!start(p.request,before)){fail("food journal admission rejected");return false;}
                     ++hunt_attempts_;pending_=std::move(p);
-                    if(!send(packet.command,packet.body)){(void)unresolved(finish);fail("food send failed; no replay");return false;}
+                    if(!send_item(cfg,now,packet.command,packet.body,send)){(void)unresolved(finish);fail("food send failed; no replay");return false;}
                     std::cout<<"main-step=QUEUED task="<<t.id<<" kind=hunt-food item="<<pending_->food->rule.item
                              <<" db="<<pending_->food->before.db<<"\n"<<std::flush;
                     return false;
@@ -1120,6 +1260,7 @@ public:
                 p.request={view.session,std::string("main.quest.")+label(p.kind),intent(label(p.kind)),now+cfg.reply_ms,true};
             }
         }else if(use){
+            if(!item_click_ready(cfg,now)){block("waiting for shared source item-click gap before quest item");return false;}
             auto item=mq::required_item(t);auto rule=item?cfg.item_rules.find({map,*item}):cfg.item_rules.end();
             if(rule==cfg.item_rules.end()){block("no reviewed item use policy");return false;}
             p.use=mq::plan_use(t,*active,rule->second,world,observed_.serial());
@@ -1177,7 +1318,7 @@ public:
         if(!start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return false;}
         pending_=std::move(p);
         bool ok=false;
-        if(packet)ok=send(packet->command,packet->body);
+        if(packet)ok=packet->command==160?send_item(cfg,now,packet->command,packet->body,send):send(packet->command,packet->body);
         else ok=ktmcore::session::perform(receiver,schema,{ktmcore::session::PlayAction::Kind::talk,actor},send)==ktmcore::session::ActionResult::sent;
         if(!ok){(void)unresolved(finish);fail("send failed; no replay");return false;}
         std::cout<<"main-step=QUEUED task="<<t.id<<" kind="<<label(pending_->kind)<<" npc="<<code<<"\n"<<std::flush;

@@ -96,7 +96,8 @@ def _source_contract(server_source):
             'faction_maps': [low, high], 'sources': hashes}
 
 
-def recovery_rules(bundle, server_source, map_ids, *, hp_percent, max_revives, sit_timeout_ms):
+def recovery_rules(bundle, server_source, map_ids, *, hp_percent, max_revives, sit_timeout_ms,
+                   sit_entry_settle_ms=0):
     """Build an optional policy without reading character state or GameDB.
 
     Initial support requires one default village, explicit loaded normal maps,
@@ -111,6 +112,7 @@ def recovery_rules(bundle, server_source, map_ids, *, hp_percent, max_revives, s
     hp_percent = _policy_int(hp_percent, 'HP threshold', 1, 100)
     max_revives = _policy_int(max_revives, 'revive limit', 1, 16)
     sit_timeout_ms = _policy_int(sit_timeout_ms, 'sit timeout', 1000, 300000)
+    sit_entry_settle_ms = _policy_int(sit_entry_settle_ms, 'sit entry settle', 0, 10000)
     contract = _source_contract(server_source)
     sources = dict(contract['sources'])
     bundle = Path(bundle).resolve()
@@ -213,6 +215,7 @@ def recovery_rules(bundle, server_source, map_ids, *, hp_percent, max_revives, s
     sitting = [{'map': town, 'start_hp_percent': hp_percent, 'target_hp_percent': hp_percent,
                 'source_sha': source_sha}]
     return {'maps': maps_selected, 'max_revives': max_revives, 'sit_timeout_ms': sit_timeout_ms,
+            **({'sit_entry_settle_ms': sit_entry_settle_ms} if sit_entry_settle_ms else {}),
             'towns': towns, 'sitting': sitting, 'revive_method': 1,
             'revive_hp_percent': contract['revive_hp_percent'], 'pk_mode': contract['pk_mode'],
             'max_level': contract['max_level'], 'town_sit_hp_per_tick': sit_heal,
@@ -226,6 +229,11 @@ def recovery_rules(bundle, server_source, map_ids, *, hp_percent, max_revives, s
 
 def write_recovery_policy(directory, rules):
     rows = [f'limit {rules["max_revives"]} {rules["sit_timeout_ms"]}\n']
+    settle = _policy_int(rules.get('sit_entry_settle_ms', 0), 'sit entry settle', 0, 10000)
+    if settle:
+        # A configured scheduling heuristic, not a claim that the nearby-player
+        # cache is ready. Real own posture and HP receipts remain mandatory.
+        rows.append(f'settle {settle}\n')
     for row in rules['towns']:
         rows.append('town ' + ' '.join(str(row[k]) for k in
                     ('from_map', 'to_map', 'x', 'y', 'max_level', 'source_sha')) + '\n')

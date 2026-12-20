@@ -355,6 +355,24 @@ def _wire(before, actions, rules, recovery_items, capture):
         elif cmd == 183:
             require(re.fullmatch(rb'[1-9][0-9]*',data), 'malformed raw death actor')
             require(pending is None or int(data) != role, 'own death during potion')
+        elif cmd in (45014, 45022):
+            messages = [data]
+            if cmd == 45022:
+                fields = _protobuf(data)
+                require(all(tag == 1 and isinstance(value, bytes) for tag, value in fields),
+                        'invalid potion incoming hit batch')
+                messages = [value for _, value in fields]
+            for message in messages:
+                hit = _ints(message, 5)
+                # Source/core resolve_hit writes only incoming, nonzero-kind
+                # own-target HP. It supplies neither MP nor vital maxima and
+                # cannot replace the independent post-use own166 proof.
+                if hit.get(2, 0) == role and hit.get(1, 0) != role and hit.get(3, 0) != 0:
+                    hp = hit.get(5, 0)
+                    require(0 <= hp <= 2147483647, 'invalid own hit HP baseline')
+                    require(pending is None or hp > 0, 'own killing hit during potion')
+                    if health is not None:
+                        health = dict(health, hp=hp, seq=seq)
         elif cmd == 166:
             f=_ints(data,7)
             if f.get(1,0) == role:

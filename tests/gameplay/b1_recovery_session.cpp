@@ -42,7 +42,7 @@ struct Driver {
     void bind(int map,int hp,int x=100){
         s::List tasks{s::Value{s::Object{{1,{I(33)}},{2,{I(117)}},{3,{I(3)}}}}};
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
-        auto fields=s::Object{{1,{I(17)}},{5,{I(5)}},{7,{I(0)}},{9,{I(1500)}},{10,{I(0)}},
+        auto fields=s::Object{{1,{I(id.role_id)}},{5,{I(5)}},{7,{I(0)}},{9,{I(1500)}},{10,{I(0)}},
             {12,{I(map)}},{13,{I(x)}},{14,{I(100)}},{15,{I(2)}},{16,{I(hp)}},{17,{I(100)}},
             {18,{I(20)}},{19,{I(100)}},{20,{I(20)}},{21,{I(100)}},{41,{I(1348)}},{50,{I(10)}},{51,{I(1)}},
             {26,{std::move(tasks)}},{28,{std::move(skills)}}};
@@ -188,6 +188,66 @@ static void forced_map_failures(){
     check(disabled.packets.empty(),"unadmitted server notice never grants generic forced-map authority");
 }
 
-int main(){try{complete_cycle();lifecycle_failures();forced_map_failures();
+static void entry_settle_tests(){
+    Driver waiting;waiting.cfg.recovery_policy->sit_entry_settle_ms=1000;waiting.bind(6,20);
+    waiting.tick(100);
+    check(waiting.packets.empty()&&waiting.requests.empty(),"entry settle precedes any sit admission or packet");
+    check(waiting.quest.scene_pulse_allowed(),"entry waiting keeps ordinary scene pulses available");
+    waiting.tick(1090);
+    check(waiting.packets.empty()&&waiting.requests.empty(),"low-HP entry wait blocks unrelated gameplay too");
+    waiting.tick(1100);
+    check(waiting.requests.size()==1&&waiting.packets.size()==1&&waiting.packets[0].command==50008,
+          "configured settle boundary admits exactly one ordinary sit");
+    check(waiting.requests[0].deadline_monotonic_ms==11100,
+          "sitting deadline starts at actual admission, not entry wait");
+    waiting.health(100,1110);waiting.tick(1120);
+    check(waiting.receipts.empty()&&waiting.packets.size()==1,
+          "full HP after settle does not substitute for mandatory own posture receipt");
+    waiting.tick(11100);waiting.tick(11200);
+    check(waiting.quest.failed()&&waiting.indeterminate==1&&waiting.receipts.empty()&&waiting.packets.size()==1,
+          "missing posture still times out once without retransmission");
+
+    Driver proof;proof.cfg.recovery_policy->sit_entry_settle_ms=1000;proof.bind(6,20);
+    proof.tick(100);proof.tick(1100);proof.health(100,1110);proof.posture(1120);proof.tick(1130);
+    check(proof.receipts.size()==1&&!proof.quest.failed()&&proof.packets.size()==1,
+          "real own health before posture confirms after the one settled request");
+
+    Driver fresh;fresh.cfg.recovery_policy->sit_entry_settle_ms=1000;fresh.bind(6,20);fresh.tick(100);
+    fresh.bind(6,20);fresh.tick(500);fresh.tick(1100);
+    check(fresh.requests.empty(),"fresh role bind resets entry wait even with identical session and position");
+    fresh.tick(1500);check(fresh.requests.size()==1,"newly bound role gets its full configured entry wait");
+    for(int changed=0;changed<5;++changed){
+        Driver authority;authority.cfg.recovery_policy->sit_entry_settle_ms=1000;authority.bind(6,20);authority.tick(100);
+        if(changed==0)authority.id.bot_id="other-bot";
+        if(changed==1)authority.id.world_id="other-world";
+        if(changed==2)++authority.id.role_id;
+        if(changed==3)++authority.id.lease_epoch;
+        if(changed==4)++authority.id.connection_generation;
+        authority.bind(6,20);authority.tick(500);authority.tick(1100);
+        check(authority.requests.empty(),"entry wait is not inherited across any authority component");
+        authority.tick(1500);
+        check(authority.requests.size()==1&&c::same_authority(authority.requests[0].session,authority.id),
+              "settled request journals the complete current authority");
+    }
+    Driver moved;moved.cfg.recovery_policy->sit_entry_settle_ms=1000;moved.bind(6,20);moved.tick(100);
+    moved.receiver.world.character.role.set(13,101);moved.tick(500);moved.tick(1100);
+    check(moved.requests.empty(),"changed authoritative position resets pre-admission settle");
+    moved.tick(1500);check(moved.requests.size()==1,"stable updated position may admit after its full wait");
+    Driver disconnected;disconnected.cfg.recovery_policy->sit_entry_settle_ms=1000;disconnected.bind(6,20);disconnected.tick(100);
+    disconnected.quest.interrupted(disconnected.finish());disconnected.tick(500);disconnected.tick(1100);
+    check(disconnected.requests.empty()&&!disconnected.quest.failed(),"pre-admission disconnect resets wait without inventing a pending intent");
+    disconnected.tick(1500);check(disconnected.requests.size()==1,"restarted fresh wait can admit once");
+    Driver future;future.cfg.recovery_policy->sit_entry_settle_ms=1000;future.bind(6,20);future.observed_at=500;
+    future.tick(100);future.tick(500);future.tick(1100);
+    check(future.requests.empty(),"future-dated view cannot start an entry timer before its actual clock");
+    future.tick(1500);check(future.requests.size()==1,"valid observation starts the full entry wait");
+    Driver dead;dead.cfg.recovery_policy->sit_entry_settle_ms=1000;dead.tick(100);
+    check(dead.packets.size()==1&&dead.packets[0].command==50011,"sit delay does not postpone ordinary revival");
+    Driver full;full.cfg.recovery_policy->sit_entry_settle_ms=1000;full.bind(6,100);full.tick(100);
+    check(full.packets.size()==1&&full.packets[0].command==123,
+          "already full HP follows the normal route without an unnecessary sit");
+}
+
+int main(){try{entry_settle_tests();complete_cycle();lifecycle_failures();forced_map_failures();
     std::cout<<"b1-recovery-session=PASS checks="<<checks<<" (synthetic MainQuest/core integration)\n";return 0;
 }catch(const std::exception& e){std::cerr<<"b1-recovery-session=FAIL "<<e.what()<<'\n';return 1;}}

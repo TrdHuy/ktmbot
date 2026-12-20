@@ -116,13 +116,34 @@ class RecoverySourceTest(unittest.TestCase):
 
     def test_explicit_policy_values_and_maps_are_bounded(self):
         for key, values in {'hp_percent': (None, True, 0, 101), 'max_revives': (None, True, 0, 17),
-                            'sit_timeout_ms': (None, True, 999, 300001)}.items():
+                            'sit_timeout_ms': (None, True, 999, 300001),
+                            'sit_entry_settle_ms': (None, True, -1, 10001)}.items():
             for value in values:
                 with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
                     self.rules(**{key: value})
         for maps in ((), (11, 11), (0, 11), (True, 11), (11, 999), (22,), tuple(range(1, 18))):
             with self.subTest(maps=maps), self.assertRaises(RuntimeError):
                 self.rules(maps=maps)
+
+    def test_optional_settle_preserves_legacy_bytes_and_source_identity(self):
+        legacy = self.rules()
+        recovery.write_recovery_policy(self.root, legacy)
+        original = (self.root / 'hunt-recovery.txt').read_bytes()
+        zero = self.rules(sit_entry_settle_ms=0)
+        self.assertEqual(zero, legacy)
+        recovery.write_recovery_policy(self.root, zero)
+        self.assertEqual((self.root / 'hunt-recovery.txt').read_bytes(), original)
+        for delay in (1, 1000, 10000):
+            with self.subTest(delay=delay):
+                rules = self.rules(sit_entry_settle_ms=delay)
+                self.assertEqual(rules['source_sha'], legacy['source_sha'])
+                self.assertEqual(rules['sources'], legacy['sources'])
+                recovery.write_recovery_policy(self.root, rules)
+                data = (self.root / 'hunt-recovery.txt').read_bytes()
+                self.assertEqual(data, original.replace(b'limit 2 180000\n',
+                    f'limit 2 180000\nsettle {delay}\n'.encode(), 1))
+                self.assertEqual((self.root / 'hunt-recovery.sha256').read_text().strip(),
+                                 hashlib.sha256(data).hexdigest())
 
     def test_unreviewed_source_and_unknown_or_kuafu_line_fail_closed(self):
         source = self.source / 'GameServer/KiemThe/Network/KT_TCPHandler_Revive.cs'

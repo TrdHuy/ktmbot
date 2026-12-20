@@ -109,6 +109,47 @@ class PotionOracleTest(unittest.TestCase):
         self.assertIn('no causal item ID',result['proof_scope'])
         self.assertIn('Raw104',result['limitations'][0])
 
+    def test_own_incoming_hit_updates_hp_baseline_from_prior_complete_vitals(self):
+        original = deepcopy(self.events)
+        hit = numeric([(1, 901), (2, 7), (3, 1), (4, 10), (5, 40)])
+        batch = varint(10) + varint(len(hit)) + hit
+        for command, data in ((45014, hit), (45022, batch), (45022, zlib.compress(batch))):
+            self.events = deepcopy(original)
+            self.events[2] = ('S', 166, self.health(50), 95, 1)
+            self.events.insert(3, ('S', command, data, 99, 1))
+            with self.subTest(command=command, compressed=data != batch and command == 45022):
+                proof = self.validate()
+                self.assertEqual(proof['uses'][0]['hp_before'], 40)
+                self.assertEqual(proof['uses'][0]['mp_before'], 25)
+
+    def test_foreign_self_source_and_zero_kind_hits_do_not_change_own_baseline(self):
+        original = deepcopy(self.events)
+        for attacker, target, kind in ((901, 8, 1), (7, 7, 1), (901, 7, 0)):
+            self.events = deepcopy(original)
+            self.events.insert(3, ('S', 45014, numeric([(1, attacker), (2, target),
+                (3, kind), (4, 10), (5, 20)]), 99, 1))
+            with self.subTest(attacker=attacker, target=target, kind=kind):
+                self.assertEqual(self.validate()['confirmed_uses'], 1)
+
+    def test_hit_cannot_supply_missing_maxima_or_mana_baseline(self):
+        self.events[2] = ('S', 45014, numeric([(1, 901), (2, 7), (3, 1), (4, 10), (5, 40)]), 95, 1)
+        with self.assertRaises(RuntimeError):
+            self.validate()
+
+    def test_hit_cannot_replace_the_required_post_use_166_receipt(self):
+        self.events[5] = ('S', 45014, numeric([(1, 901), (2, 7), (3, 1), (4, 0), (5, 140)]), 111.9, 1)
+        with self.assertRaises(RuntimeError):
+            self.validate()
+
+    def test_malformed_incoming_hit_batch_or_duplicate_field_fails_closed(self):
+        original = deepcopy(self.events)
+        for command, data in ((45022, numeric([(1, 7)])),
+                              (45014, numeric([(1, 901), (2, 7), (2, 7), (3, 1), (5, 40)]))):
+            self.events = deepcopy(original)
+            self.events.insert(3, ('S', command, data, 99, 1))
+            with self.subTest(command=command), self.assertRaises(RuntimeError):
+                self.validate()
+
     def test_both_arrival_orders(self):
         self.events[4]=('S',166,self.health(140),110.5,1)
         self.events[5]=('S',131,self.bag(4),111.9,1)

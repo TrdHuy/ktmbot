@@ -105,6 +105,15 @@ struct Driver {
 
 static void policy_and_plan_tests(){
     auto policy=m::RecoveryPolicy::parse(policy_text());check(bool(policy),"explicit complete policy parses");
+    check(policy->sit_entry_settle_ms==0,"legacy policy has no implicit entry delay");
+    for(int delay:{0,1,1000,10000}){
+        auto settled=m::RecoveryPolicy::parse(policy_text()+"settle "+std::to_string(delay)+"\n");
+        check(settled&&settled->sit_entry_settle_ms==unsigned(delay),"explicit bounded entry settle parses");
+    }
+    for(const char* row:{"settle -1\n","settle 10001\n","settle\n","settle 1 extra\n","settle 1\nsettle 1\n"})
+        check(!m::RecoveryPolicy::parse(policy_text()+row),"invalid or duplicate entry settle rejected");
+    auto unbounded=*policy;unbounded.sit_entry_settle_ms=10001;
+    check(!unbounded.valid(),"programmatic entry settle remains bounded");
     const std::string sha(64,'a');
     for(const auto& text:std::vector<std::string>{"",policy_text()+"limit 2 30000\n",policy_text()+"sit 6 100 100 "+sha+"\n",
         policy_text()+"town 35 6 7800 3400 49 "+sha+"\n",policy_text()+"unknown 1\n",

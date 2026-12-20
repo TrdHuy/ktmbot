@@ -21,6 +21,8 @@ from monster_drop_oracle import validated_money_ledger, validated_wire_ledger
 from food_oracle import validated_food_ledger
 from recovery_oracle import validated_recovery_ledger
 from loot_oracle import validated_loot_ledger
+from potion_oracle import validated_potion_ledger
+from movement_oracle import validated_movement_ledger
 
 TABLES = ('t_roles', 't_tasks', 't_taskslog', 't_goods')
 
@@ -179,7 +181,9 @@ def hunt_kill_counts(bundle, chain, receipts):
 
 def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None, wire_capture=None, receipts=(),
                       food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None,
-                      loot_intents=(), loot_selections=(), loot_options=None):
+                      loot_intents=(), loot_selections=(), loot_options=None,
+                      potion_intents=(), potion_options=None, movement_intents=(), movement_options=None,
+                      movement_cancel=None, worker_log=None):
     """Calculate expected persisted rewards independently of the C++ planner.
 
     Scope: deterministic mainline talk/quiz, reviewed item use, transfer and
@@ -199,6 +203,11 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
     recovery = validated_recovery_ledger(bundle, before, chain, receipts, recovery_intents, recovery_options, wire_capture)
     loot = validated_loot_ledger(bundle, before, chain, receipts, loot_intents,
                                  loot_selections, wire_capture, loot_options)
+    potion = validated_potion_ledger(bundle, before, chain, receipts, potion_intents,
+                                    potion_options, wire_capture)
+    movement = validated_movement_ledger(bundle, before, chain, receipts, movement_intents,
+        wire_capture=wire_capture, movement_options=movement_options,
+        movement_cancel=movement_cancel, worker_log=worker_log)
     # Only the source-qualified free, low-level, Peace-mode path is supported.
     # It has no reward, cost or penalty to learn from the final database delta.
     if recovery is not None:
@@ -229,6 +238,12 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
             item = use['item']
             require(items[item] >= use['count_before'] >= use['consumed'],
                     'food receipt exceeds source-derived available inventory')
+            items[item] -= use['consumed']
+        for use in (() if potion is None else potion['uses']):
+            if use['task'] != taskid: continue
+            item = use['item']
+            require(items[item] >= use['count_before'] >= use['consumed'],
+                    'potion receipt exceeds source-derived inventory before the hunt')
             items[item] -= use['consumed']
         if kind in (1,2):
             had_hunt = True
@@ -307,6 +322,8 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
             **({'food_consumption':food} if food is not None else {}),
             **({'recovery':recovery} if recovery is not None else {}),
             **({'ground_loot':loot} if loot is not None else {}),
+            **({'potion_consumption':potion} if potion is not None else {}),
+            **({'movement_recovery':movement} if movement is not None else {}),
             **({'monster_money':drop_evidence} if drop_evidence is not None else {})}
 
 
@@ -337,10 +354,13 @@ def compare_mainline(expected, actual):
 
 def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=None, money_events=None, wire_capture=None, receipts=(),
                     food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None,
-                    loot_intents=(), loot_selections=(), loot_options=None):
+                    loot_intents=(), loot_selections=(), loot_options=None,
+                    potion_intents=(), potion_options=None, movement_intents=(), movement_options=None,
+                    movement_cancel=None, worker_log=None):
     expected=expected_mainline(oracle.bundle,before,chain,kill_counts,money_events,wire_capture,receipts,
                                food_intents,food_items,food_maps,recovery_intents,recovery_options,
-                               loot_intents,loot_selections,loot_options)
+                               loot_intents,loot_selections,loot_options,potion_intents,potion_options,
+                               movement_intents,movement_options,movement_cancel,worker_log)
     path=Path(evidence)/'gamedb-oracle.json'
     deadline=time.monotonic()+timeout; error='no sample'; actual=None; previous=None
     while time.monotonic()<deadline:
