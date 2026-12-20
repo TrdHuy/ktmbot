@@ -34,10 +34,15 @@ int main(){
         check(!projection.view(wrong).fresh_for(wrong),"connection generation mismatch");
         wrong=identity; wrong.world_id="other";
         check(!projection.view(wrong).fresh_for(wrong),"world mismatch");
-        int chats=0;
+        int chats=0,echoes=0,others=0;
         projection.set_observer([&](const ser::Frame& f,const k::session::WorldEvent& e,std::uint64_t t){
             if(f.command==159){check(e.profile.row.has_value()&&t==200,"typed compressed chat event");++chats;}
+            else if(f.command==150){check(!e.handled&&t==190&&std::string(f.body.begin(),f.body.end())=="77:501","raw pickup echo");++echoes;}
+            else ++others;
         });
+        projection.observe({150,ktmbot::protocol::bytes("77:501")},1000,190);
+        projection.observe({59999,ktmbot::protocol::bytes("77:501")},1000,191);
+        check(echoes==1&&others==0,"only the core-delegated pickup echo reaches the host");
         auto chat=ser::encode_message(*catalog,"sprite_chat",{{1,{std::string{"QA"}}},
             {2,{std::string{"QA"}}},{3,{std::string{"test"}}},{4,{std::int64_t{1}}}});
         check(bool(chat),"chat encode");

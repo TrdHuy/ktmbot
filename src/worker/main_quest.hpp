@@ -279,6 +279,16 @@ class MainQuest {
     RecoverySession recovery_;
     RecoveryExposure recovery_exposure_;
     LootSession loot_;
+    // GameServer rewrites the whole bag (237) once, 10 s after every login
+    // (KTLogic ExpCallAddDelay). An item action spanning that rewrite has no exact
+    // before/after proof, so none is admitted shortly before it is due.
+    static constexpr std::uint64_t bag_rewrite_guard_ms=7000,bag_rewrite_overdue_ms=12000;
+    std::uint64_t bag_bound_at_=0;
+    bool bag_rewritten_=false;
+    bool bag_settled(std::uint64_t now)const{
+        return bag_rewritten_||!bag_bound_at_||now<bag_bound_at_||now-bag_bound_at_<bag_rewrite_guard_ms||
+            now-bag_bound_at_>=bag_rewrite_overdue_ms;
+    }
     PotionSession potion_;
     struct PotionContext {
         hc::PotionPolicy policy;
@@ -660,7 +670,7 @@ public:
         if(cfg.food_policy)for(const auto& [key,rule]:cfg.food_policy->items)w.items.insert(rule.item);
         if(cfg.potion_policy)for(const auto& [key,rule]:cfg.potion_policy->items)w.items.insert(rule.item);
         if(cfg.loot_policy)for(const auto& [key,rule]:cfg.loot_policy->items)w.items.insert(rule.item);
-        verified_shop_.reset();
+        verified_shop_.reset();bag_bound_at_=0;bag_rewritten_=false;
         observed_.bind(w,id);attributes_.bind();recovery_.rebound();
         hunt_cooldown_.reset();hunt_target_.reset();food_planner_.reset();
     }
@@ -668,6 +678,7 @@ public:
                  const contracts::SessionIdentity& id,std::uint64_t now,std::span<const std::uint8_t> payload={}){observed_.observe(cmd,ev,w,id,now);attributes_.observe(cmd,ev,id,now);
         recovery_.observe(cmd,ev,w,id,now,payload);
         recovery_exposure_.observe(cmd,w,id,observed_,now,payload);
+        if(cmd==237&&ev.goods.reload)bag_rewritten_=true;
         loot_.observe(cmd,ev,w,id,now,payload);
         potion_.observe(cmd,ev,w,id,now,payload);
         if(pending_&&contracts::same_authority(pending_->request.session,id)){
@@ -706,6 +717,7 @@ public:
               ktmcore::session::Receiver& receiver,const ktmcore::serialization::Schema& schema,std::uint64_t now,
               const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
         if(failed()||done_)return false;
+        if(!bag_bound_at_)bag_bound_at_=now;
         // A durably admitted potion owns the parent slot even when ordinary
         // admission/policy gates close. Always evaluate its original deadline.
         if(potion_.active()){
@@ -964,7 +976,7 @@ public:
                     ";deadline-ms="+std::to_string(request.deadline_monotonic_ms)+
                     ";reply-ms="+std::to_string(cfg.loot_policy->reply_ms)+";"+before);
             };
-            const auto action=loot_.tick(*cfg.loot_policy,view,budget,receiver,schema,now,sequence_,start_loot,loot_finish(finish,now),send,true);
+            const auto action=loot_.tick(*cfg.loot_policy,view,budget,receiver,schema,now,sequence_,start_loot,loot_finish(finish,now),send,bag_settled(now));
             if(action.approach){
                 if(!cfg.grids.contains(map)||loot_approaches_>=cfg.loot_policy->max_requests||
                    now>UINT64_MAX-cfg.move_wait_ms||sequence_==UINT64_MAX){
@@ -1063,7 +1075,7 @@ public:
             if(!seen){block("unarmed learned skill or alive role precondition not verified");return false;}
             auto intent=[&](const char* action){return std::string("main-")+std::to_string(view.session.lease_epoch)+"-"+
                 std::to_string(view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-"+action;};
-            if(cfg.potion_policy&&item_click_ready(cfg,now)){
+            if(cfg.potion_policy&&item_click_ready(cfg,now)&&bag_settled(now)){
                 const QaStartIntent start_potion=[&](const contracts::ProtocolRequest& request,const std::string& before){
                     if(pending_||movement_||loot_.active()||recovery_.active()||potion_context_)return false;
                     const auto original="task="+std::to_string(t.id)+";started-ms="+std::to_string(now)+
@@ -1086,6 +1098,7 @@ public:
                 // selects a packet. Do not consume that decision before the
                 // shared item-click slot is available for an actual send.
                 if(!item_click_ready(cfg,now)){block("waiting for shared source item-click gap before food");return false;}
+                if(!bag_settled(now)){block("waiting for post-login bag rewrite before food");return false;}
                 auto food=food_planner_.plan(*cfg.food_policy,view,budget,schema,now);
                 if(!food.hunt_allowed){
                     if(!food.use){block(food.reason);return false;}

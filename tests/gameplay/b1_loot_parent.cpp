@@ -1,3 +1,4 @@
+#include <tuple>
 #include "../../src/worker/main_quest.hpp"
 #include "../../src/protocol/gameplay_catalog.hpp"
 #include "../../src/persistence/store.hpp"
@@ -168,6 +169,15 @@ int main(){
         {
             Driver d;d.start_loot();d.receipts(2000);d.tick(2003);
             check(d.quest.failed()&&d.row().status=="indeterminate","late incoming receipts cannot confirm through parent");
+        }
+        for(const auto& [age,rewritten,loots]:{std::tuple{6999,false,true},{7000,false,false},{11999,false,false},
+                                              {12000,false,true},{9000,true,true}}){
+            // The post-login bag rewrite (237) has no place inside a pickup proof.
+            Driver d;d.enable();const bool owns=false;
+            d.tick(1000,0,owns);check(d.packets.empty(),"closed gate only starts the login clock");
+            if(rewritten){ktmcore::session::WorldEvent reload;reload.goods.reload=true;d.quest.observe(237,reload,d.receiver.world,d.id,5000);}
+            d.pack();d.tick(1000+age);
+            check(d.packets.size()==1&&(d.packets.front().command==150)==loots,"pickup avoids only the pending bag rewrite window");
         }
         {
             Driver d;d.tick(1000);
