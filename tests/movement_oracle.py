@@ -33,6 +33,8 @@ RECEIPT = re.compile(
     r'reconciled-route-(arrival|cancel|nonarrival); disconnect\+fresh104 quiesced position; '
     r'C413 delivery/ACK UNKNOWN;(.*)', re.ASCII)
 QA_PREFIX = 'main-qa-movement-cancel='
+# The worker ends every log line with its time and the bot it belongs to.
+LOG_STAMP = re.compile(r' at=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4}(?: bot=[A-Za-z0-9_-]{1,64})?$', re.MULTILINE)
 QA_LOG = re.compile(
     r'main-qa-movement-cancel=(ARMED|REQUESTED|RECONCILED) intent=(\S+) '
     r'task=(\d+) role=(\d+) map=(\d+) lease=(\d+) generation=(\d+) old-generation=(\d+) '
@@ -448,7 +450,7 @@ def _wire(before, actions, capture, options, sources):
 
 def _logs(actions, proofs, worker_log, cancel):
     require(worker_log is None or isinstance(worker_log, str), 'invalid movement worker log')
-    lines = (worker_log or '').splitlines()
+    lines = [LOG_STAMP.sub('', line) for line in (worker_log or '').splitlines()]
     qa, terminal = [], []
     for line in lines:
         if QA_PREFIX in line:

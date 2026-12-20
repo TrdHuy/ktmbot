@@ -1,4 +1,5 @@
 #pragma once
+#include "../observability/trace.hpp"
 #include "../gameplay/quest/item_objective.hpp"
 #include "../gameplay/economy/quest_purchase.hpp"
 #include "../gameplay/economy/food.hpp"
@@ -681,6 +682,9 @@ public:
         if(cmd==237&&ev.goods.reload)bag_rewritten_=true;
         loot_.observe(cmd,ev,w,id,now,payload);
         potion_.observe(cmd,ev,w,id,now,payload);
+        for(const auto& value:ev.combat.hits){const auto& h=value.hit;
+            if(h.source==id.role_id||h.target==id.role_id||(pending_&&h.target==pending_->actor))
+                observability::trace("hit","source=",h.source," target=",h.target," kind=",h.kind," amount=",h.amount," hp=",h.hp);}
         if(pending_&&contracts::same_authority(pending_->request.session,id)){
             if(pending_->kind==Kind::portal&&pending_->gate&&ev.map_reply){
                 const auto& gate=pending_->gate->gate;const auto& role=w.character.role;
@@ -690,7 +694,11 @@ public:
                     pending_->portal_invalid=!pending_->portal_reply;
                 }
             }
-            if(pending_->kind==Kind::hunt_cast)pending_->hit.observe(cmd,ev,id,now);
+            if(pending_->kind==Kind::hunt_cast){
+                pending_->hit.observe(cmd,ev,id,now);
+                if(cmd==45009||!ev.combat.hits.empty())observability::trace("cast","target=",pending_->actor," cmd=",cmd,
+                    " ack=",pending_->hit.ack().value_or(-1)," hit=",pending_->hit.hit().has_value()," ambiguous=",pending_->hit.ambiguous());
+            }
             if(pending_->kind==Kind::hunt_food&&pending_->food)pending_->food->observe(cmd,ev,id);
             if(pending_->kind==Kind::shop_select&&cmd==50032&&!w.shop.tab().empty())pending_->tab_received=true;
             if(pending_->kind==Kind::buy_item&&pending_->buy&&ev.shop_purchase&&ev.shop_purchase->offer==pending_->buy->rule.offer)
@@ -1123,6 +1131,8 @@ public:
             const auto id=hunt_target_.select(scene,view.session,t.id,map,t.target_npc,6000);
             const auto* mob=scene.monster(id);
             const auto& rule=resource->second.rule;
+            observability::trace("hunt","task=",t.id," progress=",active->progress," visible=",seen->monsters.size()," target=",id,
+                " distance=",mob?(here-mob->point).length():-1.f," range=",rule.range);
             Pending p;p.task=t.id;p.map=map;p.db=active->db_id;p.progress=active->progress;p.npc=t.target_npc;p.actor=id;
             std::optional<ktmcore::serialization::Frame> packet;
             std::optional<gm::MoveCommand> movement;

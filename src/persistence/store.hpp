@@ -74,7 +74,7 @@ class Store {
             catch(...){return false;}
         }
         if(key=="pvp"||key=="trading"||key=="boss_contest")return value=="disabled"||value=="limited"||value=="full";
-        if(key=="main_quest")return value=="enabled"||value=="disabled";
+        if(key=="main_quest"||key=="trace")return value=="enabled"||value=="disabled";
         if(key=="party")return value=="disabled"||value=="lead"||value=="join";
         if(key=="party_partner")return token(value);
         if(key=="profile")return token(value);

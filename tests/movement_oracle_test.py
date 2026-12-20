@@ -138,6 +138,12 @@ class MovementOracleTest(unittest.TestCase):
         args.update(overrides)
         return oracle.validated_movement_ledger(self.bundle, self.before, self.chain, self.receipts, **args)
 
+    def test_worker_log_stamps_do_not_change_the_verdict(self):
+        stamped=''.join(line+' at=2026-12-20T18:34:05.123+0700 bot=ktd1-a_B\n' for line in self.logs().splitlines())
+        self.assertEqual(self.validate(worker_log=stamped),self.validate())
+        with self.assertRaises(RuntimeError):
+            self.validate(worker_log=stamped.replace(' bot=ktd1-a_B',' bot=ktd1-a_B extra=1'))
+
     def event_index(self, command, occurrence=0, kind='C'):
         return [i for i, row in enumerate(self.events) if row['kind'] == kind and row.get('cmd') == command][occurrence]
 

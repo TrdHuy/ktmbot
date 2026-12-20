@@ -32,7 +32,7 @@ from quest_loot_source import loot_rules, write_loot_policy
 from loot_oracle import OPERATION as LOOT_OPERATION, read_loot_intents, validated_loot_ledger
 from quest_potion_source import potion_rules, write_potion_policy
 from potion_oracle import OPERATION as POTION_OPERATION, read_potion_intents, validated_potion_ledger
-from movement_oracle import read_movement_intents, validated_movement_ledger
+from movement_oracle import LOG_STAMP, read_movement_intents, validated_movement_ledger
 from food_oracle import OPERATION as FOOD_OPERATION, read_food_intents, validated_food_ledger
 from quest_recovery_source import recovery_rules, write_recovery_policy
 from recovery_oracle import OPERATIONS as RECOVERY_OPERATIONS, REVIVE, read_recovery_intents, validated_recovery_ledger
@@ -814,7 +814,7 @@ def run(args):
         if args.party_leave: terminal='b6-party-leave=PASS'
         deadline=time.monotonic()+args.timeout
         while time.monotonic()<deadline:
-            log=(root/'worker.log').read_text(errors='replace')
+            log=LOG_STAMP.sub('',(root/'worker.log').read_text(errors='replace'))
             require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','main-loot=FAIL','combat-potion=FAIL','main-recovery=FAIL','main-qa-recovery-exposure=FAIL','b6-party=FAIL','b1-move=FAIL','b1-portal=FAIL')),'worker failed')
             if log.count(terminal)>=len(accounts):break
             time.sleep(.25)

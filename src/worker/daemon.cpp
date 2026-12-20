@@ -1,5 +1,6 @@
 #include "async_bot.hpp"
 #include "../persistence/store.hpp"
+#include "../observability/trace.hpp"
 #include <ktmcore/version.hpp>
 #include <curl/curl.h>
 #include <openssl/evp.h>
@@ -24,12 +25,16 @@
 namespace db=ktmbot::persistence;
 namespace worker=ktmbot::worker;
 namespace sdk=ktmbot::protocol;
+namespace obs=ktmbot::observability;
 namespace {
 volatile sig_atomic_t alive=1;
 void signal_handler(int){alive=0;}
 int param(const char* key,int fallback,int min,int max){
     if(!getenv(key))return fallback;
     int v=std::stoi(getenv(key));db::require(v>=min&&v<=max,std::string(key)+" out of range");return v;
+}
+bool trace_on(const std::map<std::string,db::Value>& policy){
+    auto it=policy.find("trace");return it!=policy.end()&&it->second.value=="enabled";
 }
 struct Managed {
     std::unique_ptr<worker::AsyncBot> client;
@@ -41,6 +46,8 @@ int from_policy(const std::map<std::string,db::Value>& p,const std::string& key,
 }
 }
 int main(int argc,char** argv){
+    obs::LogStamp stamp_out(std::cout),stamp_err(std::cerr);
+    std::unique_ptr<obs::TraceBook> traces;
     try {
         if(argc<2||argc>3)throw std::runtime_error("usage: ktmbot-worker <botstore.sqlite> [world]");
         const auto world=argc==3?argv[2]:"qa";
@@ -86,6 +93,12 @@ int main(int argc,char** argv){
         signal(SIGINT,signal_handler);signal(SIGTERM,signal_handler);
         curl_global_init(CURL_GLOBAL_DEFAULT);
         db::Store store(argv[1]);
+        const char* trace_dir=getenv("KTM_BOT_TRACE_DIR");
+        traces=std::make_unique<obs::TraceBook>(obs::TraceOptions{
+            trace_dir&&*trace_dir?std::string(trace_dir):std::string(argv[1])+".trace",
+            std::size_t(param("KTM_BOT_TRACE_LINES",500,0,20000)),
+            std::uint64_t(param("KTM_BOT_TRACE_MAX_MB",16,1,4096))*1024*1024});
+        std::set<std::string> trace_errors;
         sdk::AsyncSdk auth(auth_limit);
         auto since=db::current_ms();
         std::mt19937_64 engine(std::random_device{}());
@@ -104,6 +117,7 @@ int main(int argc,char** argv){
                 for(const auto& b:bots)if(b.desired=="online")valid.insert(b.id);
                 for(auto it=active.begin();it!=active.end();){
                     if(valid.contains(it->first)){++it;continue;}
+                    obs::BotScope scope(traces->bot(it->first));
                     totals[it->first]={it->second.client->heartbeats_sent(),it->second.client->heartbeats_ack()};
                     it->second.client->close();store.release(it->first,it->second.lease);store.mark_status(it->first,"offline");
                     std::cout<<"bot-stopped="<<it->first<<"\n";
@@ -117,6 +131,8 @@ int main(int argc,char** argv){
                     if(max_world<=0)continue;
                     auto lease=store.acquire(b.id,worker_id,lease_ttl,max_world);
                     if(!lease.granted)continue;
+                    obs::BotScope scope(traces->bot(b.id));
+                    traces->bot(b.id)->enable(trace_on(pol));
                     worker::Settings cfg;
                     cfg.bot_id=b.id;cfg.user=b.account;cfg.password=pass;
                     cfg.host=host;cfg.sdk=sdk_port;cfg.gs=gs_port;cfg.expected_role=b.role;
@@ -170,6 +186,7 @@ int main(int argc,char** argv){
                 for(auto it=active.begin();it!=active.end();){
                     bool still_owns=store.renew(it->first,it->second.lease,lease_ttl);
                     if(!still_owns){
+                        obs::BotScope scope(traces->bot(it->first));obs::trace_fault("lease lost");
                         std::cerr<<"worker-fenced="<<it->first<<"\n";
                         it->second.client->close();it=active.erase(it);continue;
                     }
@@ -180,15 +197,18 @@ int main(int argc,char** argv){
             for(auto& completion:auth.completed()){
                 auto it=active.find(completion.bot);
                 if(it==active.end())continue;
+                obs::BotScope scope(traces->bot(it->first));
                 if(!store.holds(it->first,it->second.lease)) {it->second.client->close();continue;}
                 try {it->second.client->on_auth(completion);}
                 catch(const std::exception& e){it->second.client->suspend(e.what());}
             }
             // Admit bounded asynchronous SDK jobs; no shared event loop waiting on one SDK request.
             for(auto& [id,item]:active){
+                obs::BotScope scope(traces->bot(id));
                 if(!item.client->pending_auth())item.client->request_auth(auth);
             }
             for(auto& [id,item]:active){
+                obs::BotScope scope(traces->bot(id));
                 try{item.client->tick();}
                 catch(const std::exception& e){item.client->suspend(e.what());}
             }
@@ -202,8 +222,10 @@ int main(int argc,char** argv){
                 int rc=::poll(fds.data(),fds.size(),30);
                 if(rc<0&&errno!=EINTR)throw std::runtime_error("socket poll failed");
                 for(size_t i=0;i<fds.size();++i){
-                    if(fds[i].revents && store.holds(sockets[i]->id(),active.at(sockets[i]->id()).lease))
+                    if(fds[i].revents && store.holds(sockets[i]->id(),active.at(sockets[i]->id()).lease)){
+                        obs::BotScope scope(traces->bot(sockets[i]->id()));
                         sockets[i]->on_network(fds[i].revents);
+                    }
                 }
             }else std::this_thread::sleep_for(std::chrono::milliseconds(30));
             if(qa_move){
@@ -223,12 +245,20 @@ int main(int argc,char** argv){
                     else if(item.client->online())store.mark_status(id,"online");
                     else if(item.client->recovering())store.mark_status(id,"recovering");
                 }
+                // The switch is re-read here, so it needs no new login.
+                for(const auto& b:store.bots(world))if(active.contains(b.id)){
+                    auto* trace=traces->bot(b.id);trace->enable(trace_on(store.effective(b)));
+                    if(!trace->failed())trace_errors.erase(b.id);
+                    else if(trace_errors.insert(b.id).second)std::cerr<<"bot-trace=FAIL bot="<<b.id<<" reason=cannot write trace files\n";
+                }
+                traces->flush();
                 std::cout<<"worker-heartbeat=OK active="<<active.size()<<" online="<<online
                          <<" pending-auth="<<auth.pending()<<"\n"<<std::flush;
             }
         }
         std::uint64_t frames=0,sent=0,ack=0,reconnects=0;
         for(auto& [id,item]:active){
+            obs::BotScope scope(traces->bot(id));
             frames+=item.client->frames();sent+=item.client->heartbeats_sent();ack+=item.client->heartbeats_ack();
             reconnects+=item.client->recoveries();
             totals[id]={item.client->heartbeats_sent(),item.client->heartbeats_ack()};
@@ -245,6 +275,7 @@ int main(int argc,char** argv){
                  <<" heartbeats="<<sent<<"/"<<ack<<" recoveries="<<reconnects<<" max_auth="<<auth_limit<<"\n"<<std::flush;
         curl_global_cleanup();return 0;
     }catch(const std::exception& e){
+        if(traces)traces->fault_all(std::string("worker stopped: ")+e.what());
         std::cerr<<"worker-summary=FAIL reason="<<e.what()<<"\n";
         curl_global_cleanup();return 1;
     }
