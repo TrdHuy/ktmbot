@@ -25,6 +25,11 @@ int main(){
         auto next=b.acquire("bot01","worker2",1200);req(next.granted&&next.epoch>first.epoch,"second acquire increments epoch");
         req(!a.holds("bot01",first),"old owner invalid after release");
         b.release("bot01",next);
+        // Pause then resume in one worker starts a new session: reusing the epoch would reuse intent IDs.
+        auto again=b.acquire("bot01","worker2",1200);
+        req(again.granted&&again.epoch>next.epoch&&!b.holds("bot01",next),"same worker reacquire after release increments epoch");
+        auto held=b.acquire("bot01","worker2",1200);req(held.granted&&held.epoch==again.epoch,"acquire of a held lease keeps its epoch");
+        b.release("bot01",again);
         a.config_set("world","qa","max_sessions","10");
         a.config_set("world","qa","hard_deny","pvp,trading");
         a.config_set("profile","eco","decision_per_minute","20");

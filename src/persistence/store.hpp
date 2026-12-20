@@ -158,7 +158,7 @@ public:
         if(cur.step()==SQLITE_ROW){
             auto prior=cur.value(0);auto epoch=cur.number(1);auto expires=cur.number(2);
             if(prior!=worker && expires>current_ms())return {};
-            lease.epoch=prior==worker?epoch:epoch+1;
+            lease.epoch=prior==worker&&expires>current_ms()?epoch:epoch+1;
         }
         Statement replace(db_,"INSERT INTO leases(bot_id,worker,epoch,expires) VALUES(?,?,?,?) ON CONFLICT(bot_id) DO UPDATE SET worker=excluded.worker,epoch=excluded.epoch,expires=excluded.expires");
         replace.text(1,id);replace.text(2,worker);replace.integer(3,lease.epoch);replace.integer(4,lease.expires);
