@@ -78,10 +78,10 @@ class App:
         spec = json.loads(path.read_text())
         base = path.parent
         place = lambda value: base / os.path.expanduser(value)
-        password = place(spec['password_file'])
-        if password.stat().st_mode & 0o077:
-            raise ValueError(f'{password}: cần quyền 0600')
-        self.guard = Guard(password.read_text().strip())
+        hash_file = place(spec['password_file'])
+        if hash_file.stat().st_mode & 0o077:
+            raise ValueError(f'{hash_file}: cần quyền 0600')
+        self.guard = Guard(hash_file.read_text().strip())
         self.listen = [(h, int(p)) for h, p in (x.rsplit(':', 1) for x in spec.get('listen', ['127.0.0.1:8727']))]
         self.hosts = {f'{h}:{p}' for h, p in self.listen} | {f'localhost:{p}' for h, p in self.listen if h == '127.0.0.1'}
         self.hosts |= set(spec.get('extra_hosts', []))
