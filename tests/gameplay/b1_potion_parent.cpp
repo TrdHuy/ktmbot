@@ -235,6 +235,26 @@ int main(){
         d.buff(100020,0,113);d.add(100,5,5001,114);d.load(40,115);d.monster();d.tick(200);d.tick(1101);d.tick(1611);
         check(d.packets.size()==1,"normal bind cannot erase global gate after core's separate 1000ms selector interval");d.tick(1621);
         check(d.packets.size()==2&&d.row().operation=="b1.potion.use","potion begins only after food global gap");});
+    run("login_bag_rewrite_closes_item_click",[]{
+        // The server drops any item or dialog click for 500 ms after its own post-login bag rewrite.
+        for(const auto& [age,used]:{std::pair{161,false},std::pair{499,false},std::pair{500,true}}){
+            Driver d;d.add();ktmcore::session::WorldEvent reload;reload.goods.reload=true;
+            d.quest.observe(237,reload,d.receiver.world,d.id,1000);d.tick(1000+age);
+            const bool sent=!d.packets.empty()&&d.packets.front().command==160;
+            check(sent==used,"potion waits out the server's click lock after the bag rewrite");
+        }});
+    run("login_bag_rewrite_closes_dialog_click",[]{
+        for(const auto& [age,rewritten,opened]:{std::tuple{6999,0,true},std::tuple{7000,0,false},std::tuple{11999,0,false},
+                std::tuple{12000,0,true},std::tuple{9000,8501,false},std::tuple{9000,8500,true}}){
+            Driver d(false);d.progress=8;d.load(200,90,150);
+            d.receiver.world.population.residents[77]=std::make_shared<ktmcore::state::Entity>(s::Object{
+                {1,{I(77)}},{2,{I(900)}},{5,{I(150)}},{6,{I(100)}}});
+            d.allowed=false;d.tick(1000);d.allowed=true;check(d.packets.empty(),"closed gate only starts the login clock");
+            if(rewritten){ktmcore::session::WorldEvent reload;reload.goods.reload=true;
+                d.quest.observe(237,reload,d.receiver.world,d.id,1000+rewritten);}
+            d.tick(1000+age);const bool sent=!d.packets.empty()&&d.packets.front().command==50004;
+            check(sent==opened,"NPC click avoids the pending rewrite and the lock it leaves");
+        }});
     run("source_gap_not_hardcoded",[]{Driver d;d.cfg.potion_policy->items.at(100).item_click_ms=700;d.food();d.begin();d.bag();d.health();d.confirmed();
         d.tick(700);d.tick(811);check(d.packets.size()==1,"configured source floor above500 retained");d.tick(821);
         check(d.row().operation=="b4.food.use"&&d.packet_times.back()-112>=700,"shared gate derives source rule");});

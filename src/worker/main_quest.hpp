@@ -287,6 +287,13 @@ class MainQuest {
     static constexpr std::uint64_t bag_rewrite_guard_ms=7000,bag_rewrite_overdue_ms=12000;
     std::uint64_t bag_bound_at_=0;
     bool bag_rewritten_=false;
+    // The same rewrite stamps LastClickDialog, so the server silently drops every
+    // item use and NPC click for ItemClickDelay/DialogClickDelay (500 ms) after it.
+    static constexpr std::uint64_t bag_rewrite_click_lock_ms=500;
+    std::uint64_t bag_rewritten_at_=0;
+    bool click_lock_over(std::uint64_t now)const{
+        return !bag_rewritten_||(now>=bag_rewritten_at_&&now-bag_rewritten_at_>=bag_rewrite_click_lock_ms);
+    }
     bool bag_settled(std::uint64_t now)const{
         return bag_rewritten_||!bag_bound_at_||now<bag_bound_at_||now-bag_bound_at_<bag_rewrite_guard_ms||
             now-bag_bound_at_>=bag_rewrite_overdue_ms;
@@ -414,6 +421,7 @@ class MainQuest {
         return gap;
     }
     bool item_click_ready(const QuestResources& cfg,std::uint64_t now)const{
+        if(!click_lock_over(now))return false;
         const auto gap=item_click_floor(cfg);
         return !gap||(now&&now>=item_click_at_&&now>=item_click_not_before_&&now<=UINT64_MAX-gap);
     }
@@ -672,7 +680,7 @@ public:
         if(cfg.food_policy)for(const auto& [key,rule]:cfg.food_policy->items)w.items.insert(rule.item);
         if(cfg.potion_policy)for(const auto& [key,rule]:cfg.potion_policy->items)w.items.insert(rule.item);
         if(cfg.loot_policy)for(const auto& [key,rule]:cfg.loot_policy->items)w.items.insert(rule.item);
-        verified_shop_.reset();bag_bound_at_=0;bag_rewritten_=false;
+        verified_shop_.reset();bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;
         observed_.bind(w,id);attributes_.bind();recovery_.rebound();
         hunt_cooldown_.reset();hunt_target_.reset();food_planner_.reset();
     }
@@ -685,7 +693,7 @@ public:
         attributes_.observe(cmd,ev,id,now);
         recovery_.observe(cmd,ev,w,id,now,payload);
         recovery_exposure_.observe(cmd,w,id,observed_,now,payload);
-        if(cmd==237&&ev.goods.reload)bag_rewritten_=true;
+        if(cmd==237&&ev.goods.reload){bag_rewritten_=true;bag_rewritten_at_=now;}
         loot_.observe(cmd,ev,w,id,now,payload);
         potion_.observe(cmd,ev,w,id,now,payload);
         for(const auto& value:ev.combat.hits){const auto& h=value.hit;
@@ -1296,6 +1304,9 @@ public:
             auto plan=gm::plan_portal(view,budget,travel->gate,map,schema,attempt,now,now+cfg.reply_ms,intent("portal"));
             if(!plan.command){block(plan.result.reason);return false;}
             p.kind=Kind::portal;p.request=plan.command->request;p.gate=*travel;packet=std::move(plan.command->packet);
+        }else if(!bag_settled(now)||!click_lock_over(now)){
+            // Shop, quest item and NPC clicks share the server's click clock.
+            block("waiting for post-login bag rewrite before click");return false;
         }else if(buy){
             auto item=mq::required_item(t);auto rule=item?cfg.shop_rules.find({map,code,*item}):cfg.shop_rules.end();
             if(rule==cfg.shop_rules.end()||actor<0){block("no reviewed shop rule or observed shop NPC");return false;}
