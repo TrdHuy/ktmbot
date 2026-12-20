@@ -74,6 +74,10 @@ class FrameAudit:
             yield cmd, payload, len(frame)
 
 
+class ClientReset(Exception):
+    """The bot closed its socket with server bytes still unread, so TCP sent RST."""
+
+
 async def serve(output, ready, *, upstream_port=23011, drop_first_move=False, fault_output=None):
     if type(drop_first_move) is not bool or drop_first_move != (fault_output is not None):
         raise ValueError('QA drop-first-move and a separate fault output must be explicit together')
@@ -95,13 +99,23 @@ async def serve(output, ready, *, upstream_port=23011, drop_first_move=False, fa
             nonlocal connection
             connection += 1; conn = connection; emit(conn,'open')
             upstream_writer = None
+            closing = {}
             try:
                 upstream_reader, upstream_writer = await asyncio.open_connection('127.0.0.1',upstream_port)
                 async def pump(reader, writer, from_client):
                     nonlocal dropped
                     parser = FrameAudit(from_client)
                     original = bytearray() if from_client and drop_first_move else None
-                    while data := await reader.read(32768):
+                    while True:
+                        try:
+                            data = await reader.read(32768)
+                        except ConnectionError as exc:
+                            if not from_client: raise
+                            if parser.pending:
+                                raise RuntimeError('truncated QA wire frame at reset') from exc
+                            raise ClientReset from exc
+                        if not data:
+                            break
                         if original is None:
                             for cmd, payload in parser.feed(data):
                                 emit(conn,'C' if from_client else 'S',cmd=cmd,
@@ -130,7 +144,11 @@ async def serve(output, ready, *, upstream_port=23011, drop_first_move=False, fa
                                     forwarded.extend(frame)
                             if forwarded:
                                 writer.write(forwarded)
-                        await writer.drain()
+                        try:
+                            await writer.drain()
+                        except ConnectionError as exc:
+                            if from_client: raise
+                            raise ClientReset from exc
                     if parser.pending:
                         raise RuntimeError('truncated QA wire frame at EOF')
                 tasks = [asyncio.create_task(pump(client_reader,upstream_writer,True)),
@@ -138,7 +156,11 @@ async def serve(output, ready, *, upstream_port=23011, drop_first_move=False, fa
                 done,pending = await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
                 for task in pending: task.cancel()
                 await asyncio.gather(*pending,return_exceptions=True)
-                for task in done: task.result()
+                failures = [task.exception() for task in done if task.exception()]
+                # A reset by the bot is its own close; any other failure stays an error.
+                for failure in failures:
+                    if not isinstance(failure, ClientReset): raise failure
+                if failures: closing = {'client_reset':True}
             except Exception as exc:
                 # Exception text may include connection internals; no payload.
                 emit(conn,'error',error=type(exc).__name__)
@@ -148,7 +170,7 @@ async def serve(output, ready, *, upstream_port=23011, drop_first_move=False, fa
                         writer.close()
                         try: await writer.wait_closed()
                         except (ConnectionError,OSError): pass
-                emit(conn,'close')
+                emit(conn,'close',**closing)
 
         server=await asyncio.start_server(handle,'127.0.0.1',0,limit=262144)
         ready.write_text(str(server.sockets[0].getsockname()[1])+'\n')

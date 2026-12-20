@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 from pathlib import Path
+import socket
 import struct
 import tempfile
 import time
@@ -324,6 +325,40 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
                     await relay
                 upstream_server.close()
                 await upstream_server.wait_closed()
+
+    async def test_bot_reset_is_a_close_and_server_reset_or_cut_frame_is_an_error(self):
+        # A bot reload closes its socket with server bytes unread, so TCP sends RST.
+        def reset(writer):
+            writer.get_extra_info('socket').setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+            writer.transport.abort()
+        for case, expected in (('bot', ['C', 'close']), ('bot-cut', ['C', 'error', 'close']), ('server', ['C', 'error', 'close'])):
+            with self.subTest(case), tempfile.TemporaryDirectory(prefix='ktmbot-wire-test-') as directory:
+                request = client_frame(107, b'route') + (client_frame(124)[:3] if case == 'bot-cut' else b'')
+                seen = asyncio.Event()
+
+                async def upstream(reader, writer):
+                    await reader.readexactly(len(request))
+                    if case == 'server': reset(writer)
+                    seen.set()
+                    with contextlib.suppress(ConnectionError): await reader.read()
+                    writer.close()
+
+                server = await asyncio.start_server(upstream, '127.0.0.1', 0)
+                output, ready = Path(directory) / 'wire.jsonl', Path(directory) / 'ready'
+                relay = asyncio.create_task(serve(output, ready, upstream_port=server.sockets[0].getsockname()[1]))
+                try:
+                    async with asyncio.timeout(5):
+                        while not ready.exists(): await asyncio.sleep(.001)
+                        _, writer = await asyncio.open_connection('127.0.0.1', int(ready.read_text()))
+                        writer.write(request); await writer.drain(); await seen.wait()
+                        if case != 'server': reset(writer)
+                        while not output.read_text().count('"close"'): await asyncio.sleep(.001)
+                    rows = [json.loads(line) for line in output.read_text().splitlines()]
+                    self.assertEqual([r['kind'] for r in rows], ['open', *expected])
+                    self.assertEqual(rows[-1].get('client_reset', False), case == 'bot')
+                finally:
+                    writer.close(); relay.cancel(); server.close()
+                    with contextlib.suppress(asyncio.CancelledError): await relay
 
 
 if __name__ == '__main__':
