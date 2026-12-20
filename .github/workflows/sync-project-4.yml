@@ -1,0 +1,39 @@
+name: Đồng bộ issue và PR vào Project Kiếm Thế
+
+on:
+  issues:
+    types: [opened, reopened]
+  pull_request_target:
+    types: [opened, reopened]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Thêm thẻ vào Project số 4
+        env:
+          GH_TOKEN: ${{ secrets.KIEMTHE_PROJECT_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Thiếu secret KIEMTHE_PROJECT_TOKEN}"
+
+          add_item() {
+            gh project item-add 4 --owner TrdHuy --url "$1" --format json |
+              jq -er '.id' > /dev/null
+            echo "Đã đồng bộ $1"
+          }
+
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # API issues trả về cả issue và pull request của repo hiện tại.
+            gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+              --jq '.[].html_url' | while IFS= read -r url; do
+                add_item "$url"
+              done
+          else
+            url=$(jq -er '.issue.html_url // .pull_request.html_url' "$GITHUB_EVENT_PATH")
+            add_item "$url"
+          fi
