@@ -1,4 +1,5 @@
 #include "../../src/gameplay/build/attributes.hpp"
+#include "../../src/gameplay/build/config.hpp"
 #include "../../src/gameplay/skills/plan.hpp"
 #include "../../src/gameplay/progression/journal.hpp"
 #include <cstdlib>
@@ -181,7 +182,50 @@ static void stale_gating() {
     b::Preference policy;policy.attribute_weights={1,1,1,1};
     require(!b::plan_attributes(state,policy,5),"level-1 bot has no invented potential");
 }
+static bool rejected_policy(std::string_view text){
+    try{(void)b::ProgressionPolicy::parse(text);}catch(const std::exception&){return true;}
+    return false;
+}
+// Policy và Faction.xml là nguồn duy nhất cho phái/nhánh/ưu tiên kỹ năng (không viết cứng).
+static void policy_and_catalog() {
+    auto policy=b::ProgressionPolicy::parse("# ghi chú\nfaction=1\nbranch=2\nnpc=3512\nchoice=1\n"
+                                             "attempts=2\nwait_ms=5000\nmin_level=10\nskill=29:3\nskill=30:1\n");
+    require(policy.preference.faction==1&&policy.preference.branch==2&&policy.npc==3512&&policy.choice==1,"policy ids");
+    require(policy.attempts==2&&policy.wait_ms==5000&&policy.min_level==10,"policy limits");
+    require(policy.preference.skills.size()==2&&policy.preference.skills[0].id==29&&
+            policy.preference.skills[0].target_invested_level==3&&policy.preference.skills[1].id==30,"skill order is policy order");
+    auto defaults=b::ProgressionPolicy::parse("faction=5\nbranch=1\n");
+    require(defaults.attempts==1&&defaults.wait_ms==30000&&defaults.preference.skills.empty(),"conservative defaults");
+    require(rejected_policy("branch=1\n")&&rejected_policy("faction=1\n"),"faction and branch required");
+    require(rejected_policy("faction=1\nfaction=2\nbranch=1\n"),"duplicate key rejected");
+    require(rejected_policy("faction=1\nbranch=1\nlucky=7\n"),"unknown key rejected");
+    require(rejected_policy("faction=1\nbranch=1\nattempts=0\n")&&rejected_policy("faction=1\nbranch=1\nattempts=6\n"),"attempt bound");
+    require(rejected_policy("faction=1\nbranch=1\nwait_ms=10\n"),"wait bound");
+    require(rejected_policy("faction=1\nbranch=1\nskill=9\n")&&rejected_policy("faction=1\nbranch=1\nskill=9:1\nskill=9:2\n"),"skill format and duplicate");
+    require(rejected_policy("faction=x\nbranch=1\n")&&rejected_policy("faction 1\nbranch=1\n"),"malformed lines");
+
+    const char* xml=R"(<?xml version="1.0"?><Factions>
+<!-- ghi chú --><Faction ID="0" Name="Tân thủ" Elemental="0" Gender="-1"></Faction>
+<Faction ID="1" Name="A &amp; B" Elemental="1" Gender="0">
+ <Sub ID="1" Name="x" IsPhysical="1" UseAS="true"><Skill ID="21"/><Skill ID="22" /></Sub>
+ <Sub ID="2" Name="y" IsPhysical="0" UseAS="false"><Skill ID="29"/></Sub></Faction></Factions>)";
+    std::string error;
+    auto catalog=b::load_faction_catalog(xml,"sha-x",error);
+    require(catalog&&catalog->config_sha=="sha-x"&&catalog->find(1)&&catalog->find(1)->gender_limit==0,"catalog loads gender");
+    require(catalog->find(1)->branches.size()==2&&catalog->find(1)->branches[0].physical&&!catalog->find(1)->branches[1].physical,"catalog loads branches");
+    require(catalog->find(1)->branches[0].skill_ids==std::vector<int>({21,22})&&catalog->find(0)->branches.empty(),"catalog loads skills");
+    require(!b::load_faction_catalog(xml,"",error)&&error=="missing_config_sha","catalog needs SHA");
+    require(!b::load_faction_catalog("<Factions><Sub ID=\"1\" IsPhysical=\"1\"/></Factions>","s",error),"Sub outside Faction rejected");
+    require(!b::load_faction_catalog("<Factions><Faction ID=\"1\" Elemental=\"1\" Gender=\"0\"><Faction ID=\"1\" Elemental=\"1\" Gender=\"0\"/></Faction></Factions>","s",error),"duplicate faction rejected");
+    require(!b::load_faction_catalog("<Factions><Faction ID=\"1\" Gender=\"0>","s",error),"unterminated tag rejected");
+    // Cổng giới tính lấy từ Faction.xml: Gender=0 chỉ nhận role có giới tính 0.
+    p::Snapshot role=observed();role.faction=0;role.route=0;
+    b::Preference want;want.faction=1;want.branch=1;
+    require(b::decide(role,*catalog,want,1).step==b::Next::blocked,"gender mismatch blocked by config");
+    require(b::decide(role,*catalog,want,0).step==b::Next::join_via_quest,"gender match joins via NPC");
+    require(b::decide(role,*catalog,want,{}).step==b::Next::blocked,"unknown gender never assumed");
+}
 int main() {
-    selection_and_build();skills_and_attributes();journal_skills();faction_quest_gate();journal_attributes();stale_gating();
+    selection_and_build();skills_and_attributes();journal_skills();faction_quest_gate();journal_attributes();stale_gating();policy_and_catalog();
     std::cout << "b3-unit=PASS checks=" << checks << " (no GameServer E2E)\n";
 }
