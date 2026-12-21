@@ -24,13 +24,21 @@ inline MainGoal main_goal(const Catalog& catalog,const Observed& observed,int le
     if(selected)return {selected,true,{}};
     // Completion history may contain only the last persisted main task.
     // Identify a frontier by explicit prev/next links, not numerical task ID order.
+    // The server only accepts a main task after its predecessor, so a completed
+    // task implies its whole chain. Without this, a stale login entry (the server
+    // reports the last DB row, in storage order) forks the frontier.
+    std::set<int> done;
+    for(int id:observed.completed_tasks())
+        for(const auto* row=catalog.find(id);row&&row->category==0&&done.insert(row->id).second;){
+            const auto* prev=row->prev>0?catalog.find(row->prev):nullptr;
+            if(!prev||prev->next!=row->id)break;
+            row=prev;
+        }
     std::set<int> candidates;
-    bool has_history=false;
-    for(int id:observed.completed_tasks()){
+    const bool has_history=!done.empty();
+    for(int id:done){
         const auto* prev=catalog.find(id);
-        if(!prev||prev->category!=0)continue;
-        has_history=true;
-        if(prev->next<=0||observed.completed(prev->next))continue;
+        if(prev->next<=0||done.contains(prev->next))continue;
         const auto* next=catalog.find(prev->next);
         if(!next||next->prev!=id||next->category!=0)
             return {nullptr,false,"invalid main quest chain"};

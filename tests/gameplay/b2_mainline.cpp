@@ -22,6 +22,20 @@ int main(){try{
     check(main_goal(*cat,o,1,0,0).active,"actual active");
     e.task=std::vector<std::int32_t>{20,27,-2,0,0};o.observe(139,e,w,id,2);
     goal=main_goal(*cat,o,1,0,0);check(goal.task&&goal.task->id==12&&!goal.active,"linked successor not numerical order");
+    {   // A stale login entry (last DB row in storage order) must not fork the frontier.
+        std::string xml="<Tasks>";
+        for(int i=1;i<=5;++i)xml+="<Task ID=\""+std::to_string(i)+"\" TaskClass=\"0\" PrevTask=\""+std::to_string(i>1?i-1:-1)+
+            "\" NextTask=\""+std::to_string(i<5?i+1:-1)+"\" MinLevel=\"1\" MaxLevel=\"20\" SourceNPC=\"5\" DestNPC=\"5\" TargetType=\"0\" TargetNPC=\"5\"/>";
+        auto chain=Catalog::load(xml+"</Tasks>","config",error);check(bool(chain),"chain catalog");
+        ktmcore::session::World v;
+        v.character.role=ktmcore::state::Entity({{1,{std::int64_t(7)}},
+            {26,{ser::List{ser::Value{ser::Object{{1,{std::int64_t(20)}},{2,{std::int64_t(4)}},{3,{std::int64_t(0)}}}}}}},
+            {61,{ser::List{ser::Value{ser::Object{{1,{std::int64_t(0)}},{2,{std::int64_t(2)}}}}}}}});
+        Observed q;q.bind(v,id);check(main_goal(*chain,q,1,0,0).active,"active task wins over history");
+        ktmcore::session::WorldEvent done;done.task=std::vector<std::int32_t>{20,4,-2,0,0};q.observe(139,done,v,id,2);
+        auto next=main_goal(*chain,q,1,0,0);
+        check(next.task&&next.task->id==5&&!next.active,"completed task implies its predecessors: frontier stays unique");
+    }
     ObservedMenu m;m.dialog.session=id;m.dialog.actor_id=9;m.dialog.template_id=5;m.dialog.choices={12};m.dialog.conversation_id=0;m.dialog.observed_at_monotonic_ms=3;m.params[12]="ACCPECT|STEP1";
     check(talk_decision(*goal.task,nullptr,&m,id,9,5).action==TalkAction::offer,"offer");
     m.params[12]="ACCPECT|STEP2";

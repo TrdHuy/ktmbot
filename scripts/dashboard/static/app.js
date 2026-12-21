@@ -103,14 +103,14 @@ function behaviorPanel(now, data) {
     return el('tr', {}, el('td', {data: {l: 'Hành vi'}}, row.label, row.note ? el('div', {class: 'muted', textContent: row.note}) : null),
       el('td', {data: {l: 'Giá trị'}}, input),
       el('td', {data: {l: 'Nguồn'}, class: row.own ? 'ok' : 'muted', textContent: ORIGIN(row.origin)}),
-      el('td', {}, editable ? [store, row.own ? el('button', {textContent: 'Về mặc định', on: {click: () => save(row.key, null)}}) : null] : null));
+      el('td', {}, editable ? el('div', {class: 'bar'}, store, row.own ? el('button', {textContent: 'Về mặc định', on: {click: () => save(row.key, null)}}) : null) : null));
   });
   const history = data.history.map(h => `${clock(h.at_ms)}  ${h.scope}:${h.subject}  ${h.key}: ${h.old_value ?? '(mặc định)'} → ${h.new_value ?? '(mặc định)'}  (${h.actor})`);
-  box.replaceChildren(el('h3', {textContent: 'Hành vi'}),
+  box.replaceChildren(...[el('h3', {textContent: 'Hành vi'}),
     editable ? null : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
     el('table', {}, el('tbody', {}, rows)),
     history.length ? el('details', {open: now.historyOpen, on: {toggle: e => { now.historyOpen = e.target.open; }}},
-      el('summary', {}, `Lịch sử thay đổi (${history.length})`), el('pre', {textContent: history.join('\n')})) : null);
+      el('summary', {}, `Lịch sử thay đổi (${history.length})`), el('pre', {textContent: history.join('\n')})) : null].filter(Boolean));
   return box;
 }
 async function clusterAction(cluster, action) {
