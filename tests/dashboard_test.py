@@ -20,11 +20,10 @@ sys.path.insert(0, str(ROOT / 'scripts/dashboard'))
 sys.dont_write_bytecode = True
 from cluster import read_env
 from collector import Log, Runs, Source, process_table
-import server as web
 import behavior
 
 MANAGER, WORKER = (str(Path(p).resolve()) for p in sys.argv[1:3])
-TOKEN, BOT_PASSWORD, PASSWORD = secrets.token_hex(20), 'bot-' + secrets.token_hex(12), 'dash-' + secrets.token_hex(8)
+TOKEN, BOT_PASSWORD = secrets.token_hex(20), 'bot-' + secrets.token_hex(12)
 
 
 def free_port():
@@ -313,10 +312,9 @@ class Live(unittest.TestCase):
         self.folder = Path(folder.name)
         self.port, self.web_port = free_port(), free_port()
         self.write('secret.env', f'KTM_ADMIN_TOKEN={TOKEN}\nKTM_BOT_PASSWORD={BOT_PASSWORD}\n')
-        self.write('password', web.hash_password(PASSWORD))
         closed = free_port()
         self.write('config.json', json.dumps({
-            'listen': [f'127.0.0.1:{self.web_port}'], 'password_file': 'password', 'run_folders': ['runs'],
+            'listen': [f'127.0.0.1:{self.web_port}'], 'run_folders': ['runs'],
             'clusters': [{'id': 'qa', 'name': 'QA', 'world': 'qa', 'manager': MANAGER, 'worker': WORKER, 'database': 'state/bots.sqlite',
                           'manager_port': self.port, 'manager_log': 'state/manager.log', 'worker_log': 'state/worker.log', 'env_file': 'secret.env',
                           'worker_env': {'KTM_BOT_SDK_PORT': closed, 'KTM_BOT_GS_PORT': closed}}]}))
@@ -324,7 +322,7 @@ class Live(unittest.TestCase):
         self.addCleanup(self.output.close)
         self.boot()
         self.addCleanup(self.cleanup)
-        self.cookie = self.form = None
+        self.form = None
 
     def write(self, name, text):
         path = self.folder / name
@@ -356,8 +354,6 @@ class Live(unittest.TestCase):
         connection = http.client.HTTPConnection('127.0.0.1', self.web_port, timeout=10)
         try:
             sent = {}
-            if getattr(self, 'cookie', None):
-                sent['Cookie'] = self.cookie
             if method == 'POST':
                 sent.update({'Content-Type': 'application/json', 'X-Form-Token': self.form or ''})
             sent.update(headers or {})
@@ -370,10 +366,9 @@ class Live(unittest.TestCase):
             connection.close()
 
     def login(self):
-        status, body = self.request('POST', '/api/login', {'password': PASSWORD})
+        status, body = self.request('GET', '/api/session')
         self.assertEqual(status, 200)
-        self.cookie, self.form = self.last.headers['Set-Cookie'].split(';')[0], body['form']
-        self.assertIn('HttpOnly; SameSite=Strict', self.last.headers['Set-Cookie'])
+        self.form = body['form']
 
     def state(self):
         return self.request('GET', '/api/state')[1]['clusters'][0]
@@ -396,10 +391,10 @@ class Live(unittest.TestCase):
 
     def test_security(self):
         self.assertIn("default-src 'none'", (self.request('GET', '/'), self.last.headers['Content-Security-Policy'])[1])
-        for path in ('/api/state', '/api/session', '/api/names', '/api/log?cluster=qa&role=worker', '/api/trace?cluster=qa&id=a&file=live', '/api/trace-file?cluster=qa&id=a&file=live', '/api/nothing'):
-            self.assertEqual(self.request('GET', path)[0], 401, path)
-        for path in ('/api/bot-action', '/api/bot-trace', '/api/bot-behavior', '/api/cluster-action', '/api/logout'):
-            self.assertEqual(self.request('POST', path, {'cluster': 'qa', 'action': 'start'})[0], 401, path)
+        self.assertEqual(self.request('GET', '/api/state')[0], 200)
+        for path in ('/api/bot-action', '/api/bot-trace', '/api/bot-behavior', '/api/cluster-action'):
+            self.assertEqual(self.request('POST', path, {'cluster': 'qa', 'action': 'start'})[0], 403, path)
+        self.assertEqual(self.request('GET', '/api/session', headers={'Host': 'evil.example'})[0], 421)
         self.login()
         start = {'cluster': 'qa', 'action': 'start'}
         self.assertEqual(self.request('POST', '/api/cluster-action', start, {'X-Form-Token': 'x'})[0], 403)
@@ -416,16 +411,6 @@ class Live(unittest.TestCase):
             self.assertIn(self.request('POST', '/api/cluster-action', body)[0], (409, 500), body)
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'a&id=b', 'action': 'stop'})[0], 409)
         self.assertEqual(self.pids('manager') + self.pids('worker'), [])
-        self.assertEqual(self.request('POST', '/api/logout', {})[0], 200)
-        self.assertEqual(self.request('GET', '/api/state')[0], 401)
-
-    def test_login_throttle_also_for_parallel_guesses(self):
-        results = []
-        threads = [threading.Thread(target=lambda: results.append(web_login(self.web_port))) for _ in range(12)]
-        for t in threads: t.start()
-        for t in threads: t.join()
-        self.assertEqual(sum('Sai mật khẩu' in r for r in results), 5)
-        self.assertIn('chờ', self.request('POST', '/api/login', {'password': PASSWORD})[1]['error'])
 
     def test_control_real_processes(self):
         self.login()
@@ -578,7 +563,7 @@ class Live(unittest.TestCase):
         output = ''.join(str(self.request('GET', p)[1]) for p in ('/', '/app.js', '/api/state', '/api/names', '/api/bot?cluster=qa&id=bot2', '/api/log?cluster=qa&role=worker', '/api/log?cluster=qa&role=manager'))
         self.output.flush()
         output += (self.folder / 'dashboard.out').read_text()
-        for secret in (TOKEN, BOT_PASSWORD, PASSWORD):
+        for secret in (TOKEN, BOT_PASSWORD):
             self.assertNotIn(secret, output)
         for name in ('manager.log', 'worker.log'):
             self.assertEqual((self.folder / 'state' / name).stat().st_mode & 0o077, 0)
@@ -587,7 +572,7 @@ class Live(unittest.TestCase):
         self.login()
         body = {'cluster': 'qa', 'action': 'start'}
         codes = []
-        threads = [threading.Thread(target=lambda: codes.append(post(self.web_port, '/api/cluster-action', body, self.cookie, self.form)[0])) for _ in range(6)]
+        threads = [threading.Thread(target=lambda: codes.append(post(self.web_port, '/api/cluster-action', body, self.form)[0])) for _ in range(6)]
         for t in threads: t.start()
         for t in threads: t.join()
         until(lambda: not self.state()['operation']['running'])
@@ -611,18 +596,14 @@ class Live(unittest.TestCase):
             read_env(self.folder / 'secret.env')
 
 
-def post(port, path, body, cookie=None, form=None):
+def post(port, path, body, form=None):
     connection = http.client.HTTPConnection('127.0.0.1', port, timeout=20)
     try:
-        connection.request('POST', path, json.dumps(body), {'Content-Type': 'application/json', 'Cookie': cookie or '', 'X-Form-Token': form or ''})
+        connection.request('POST', path, json.dumps(body), {'Content-Type': 'application/json', 'X-Form-Token': form or ''})
         reply = connection.getresponse()
         return reply.status, json.loads(reply.read())
     finally:
         connection.close()
-
-
-def web_login(port):
-    return post(port, '/api/login', {'password': 'wrong'})[1]['error']
 
 
 if __name__ == '__main__':

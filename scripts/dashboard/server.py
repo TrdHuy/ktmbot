@@ -2,10 +2,7 @@
 """Web dashboard for ktmbot processes. Standard library only; see README.md."""
 import behavior
 import argparse
-import getpass
-import hashlib
 import hmac
-from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -13,7 +10,6 @@ from pathlib import Path
 import secrets
 import signal
 import sqlite3
-import sys
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -23,54 +19,6 @@ from collector import BOT_ID, Runs, TRACE_DOWNLOAD, xml_names
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
           '/style.css': ('style.css', 'text/css')}
-SESSION_SECONDS = 12 * 3600
-COOKIE = 'ktmbot_dashboard'
-
-
-def hash_password(password, salt=None):
-    salt = salt or secrets.token_bytes(16)
-    return salt.hex() + ':' + hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
-
-
-def check_password(password, stored):
-    return hmac.compare_digest(hash_password(password, bytes.fromhex(stored.split(':')[0])), stored)
-
-
-class Guard:
-    """Sessions plus a login throttle."""
-    TRIES, WINDOW, SESSIONS = 5, 60, 32
-
-    def __init__(self, stored):
-        self.stored = stored
-        self.sessions, self.failed = {}, {}
-        self.lock = threading.Lock()
-
-    def login(self, address, password):
-        now = time.monotonic()
-        with self.lock:
-            # Counted before hashing, so parallel guesses cannot slip past the limit.
-            self.failed = {a: r for a, r in ((a, [t for t in r if now - t < self.WINDOW]) for a, r in self.failed.items()) if r}
-            if len(self.failed.get(address, ())) >= self.TRIES:
-                raise Refused('Sai quá nhiều lần, hãy chờ 1 phút')
-            self.failed.setdefault(address, []).append(now)
-            if not check_password(password, self.stored):
-                raise Refused('Sai mật khẩu')
-            self.failed.pop(address, None)
-            self.sessions = {k: v for k, v in self.sessions.items() if v[1] > now}
-            if len(self.sessions) >= self.SESSIONS:
-                self.sessions.pop(next(iter(self.sessions)))
-            key, form = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-            self.sessions[key] = (form, now + SESSION_SECONDS)
-            return key, form
-
-    def session(self, key):
-        with self.lock:
-            row = self.sessions.get(key)
-            return row[0] if row and row[1] > time.monotonic() else None
-
-    def logout(self, key):
-        with self.lock:
-            self.sessions.pop(key, None)
 
 
 class App:
@@ -79,10 +27,9 @@ class App:
         spec = json.loads(path.read_text())
         base = path.parent
         place = lambda value: base / os.path.expanduser(value)
-        hash_file = place(spec['password_file'])
-        if hash_file.stat().st_mode & 0o077:
-            raise ValueError(f'{hash_file}: cần quyền 0600')
-        self.guard = Guard(hash_file.read_text().strip())
+        # No login: whoever reaches a listen address controls the bots. The token only
+        # stops other web pages in the same browser from sending commands.
+        self.form = secrets.token_urlsafe(32)
         self.listen = [(h, int(p)) for h, p in (x.rsplit(':', 1) for x in spec.get('listen', ['127.0.0.1:8727']))]
         self.hosts = {f'{h}:{p}' for h, p in self.listen} | {f'localhost:{p}' for h, p in self.listen if h == '127.0.0.1'}
         self.hosts |= set(spec.get('extra_hosts', []))
@@ -199,14 +146,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def session(self):
-        try:
-            jar = SimpleCookie(self.headers.get('Cookie', ''))
-        except CookieError:
-            return None, None
-        key = jar[COOKIE].value if COOKIE in jar else ''
-        return key, self.app.guard.session(key)
-
     def do_GET(self):
         self.handle_request(self.read)
 
@@ -233,11 +172,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in STATIC:
             name, kind = STATIC[url.path]
             return self.reply(200, (Path(__file__).parent / 'static' / name).read_bytes(), kind)
-        _, form = self.session()
-        if form is None:
-            return self.reply(401, {'error': 'Chưa đăng nhập'})
         if url.path == '/api/session':
-            return self.reply(200, {'form': form})
+            return self.reply(200, {'form': self.app.form})
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path == '/api/trace-file':
             name, data = self.app.download(query)
@@ -260,24 +196,8 @@ class Handler(BaseHTTPRequestHandler):
             assert isinstance(body, dict)
         except (ValueError, AssertionError):
             return self.reply(400, {'error': 'Nội dung không hợp lệ'})
-        if url.path == '/api/login':
-            password = body.get('password')
-            try:
-                key, form = self.app.guard.login(self.client_address[0], password if isinstance(password, str) else '')
-            except Refused as error:
-                self.audit('login refused')
-                return self.reply(401, {'error': str(error)})
-            self.audit('login')
-            return self.reply(200, {'form': form}, headers=[(
-                'Set-Cookie', f'{COOKIE}={key}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}')])
-        key, form = self.session()
-        if form is None:
-            return self.reply(401, {'error': 'Chưa đăng nhập'})
-        if not hmac.compare_digest(self.headers.get('X-Form-Token', '').encode(), form.encode()):
+        if not hmac.compare_digest(self.headers.get('X-Form-Token', '').encode(), self.app.form.encode()):
             return self.reply(403, {'error': 'Phiên không hợp lệ, hãy tải lại trang'})
-        if url.path == '/api/logout':
-            self.app.guard.logout(key)
-            return self.reply(200, {}, headers=[('Set-Cookie', f'{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')])
         target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'action', 'on')).encode('unicode_escape').decode()
         try:
             result = self.app.post(url.path, body)
@@ -288,22 +208,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {'error': 'Không có lệnh này'})
         self.audit(f'{url.path} {target} ok')
         self.reply(200, result)
-
-
-def set_password(path):
-    path = Path(path)
-    password = getpass.getpass('Mật khẩu mới: ') if sys.stdin.isatty() else sys.stdin.readline().rstrip('\n')
-    if len(password) < 10:
-        raise SystemExit('Mật khẩu cần ít nhất 10 ký tự')
-    if sys.stdin.isatty() and getpass.getpass('Nhập lại: ') != password:
-        raise SystemExit('Hai lần nhập không giống nhau')
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_name(path.name + '.new')
-    temporary.unlink(missing_ok=True)
-    with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
-        stream.write(hash_password(password) + '\n')
-    temporary.replace(path)
-    print('Đã lưu. Khởi động lại dashboard để áp dụng.')
 
 
 def serve(config):
@@ -324,8 +228,5 @@ def serve(config):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument('--config', help='file cấu hình JSON')
-    group.add_argument('--set-password', metavar='FILE', help='ghi mật khẩu đăng nhập đã băm vào FILE')
-    options = parser.parse_args()
-    set_password(options.set_password) if options.set_password else serve(options.config)
+    parser.add_argument('--config', required=True, help='file cấu hình JSON')
+    serve(parser.parse_args().config)

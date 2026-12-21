@@ -30,12 +30,13 @@ const UNKNOWN = 'chưa rõ';
 let form = null, names = {tasks: {}, maps: {}}, state = null, detail = null, received = 0, busy = false;
 const sent = new Map(), panels = new Map();
 
-async function api(path, body) {
+async function api(path, body, again) {
   const reply = await fetch(path, body === undefined ? {signal: AbortSignal.timeout(10000)} : {
     method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
     headers: {'Content-Type': 'application/json', 'X-Form-Token': form || ''}});
   const data = await reply.json();
-  if (reply.status === 401 && path !== '/api/login') { showLogin(); throw new Error('Hãy đăng nhập lại'); }
+  // The token changes when the dashboard restarts: fetch the new one and send once more.
+  if (reply.status === 403 && body !== undefined && !again) { form = (await api('/api/session')).form; return api(path, body, true); }
   if (!reply.ok) throw new Error(data.error);
   return data;
 }
@@ -314,7 +315,7 @@ async function refresh(now) {
   if (!form || busy || (document.hidden && !now)) return;
   busy = true;
   try { state = await api('/api/state'); received = Date.now(); draw(); await refreshDetail(); }
-  catch (e) { if (!form) return; }
+  catch {}
   finally { busy = false; age(); }
 }
 function age() {
@@ -322,19 +323,12 @@ function age() {
   $('fresh').className = late > 8 ? 'stale' : '';
   $('fresh').textContent = !received ? 'Đang tải…' : late > 8 ? `Mất kết nối, số liệu cũ ${duration(late)}` : 'Đang cập nhật trực tiếp';
 }
-function showLogin() { form = null; state = null; received = 0; $('detail').close(); $('app').hidden = true; $('login').hidden = false; $('password').focus(); }
-async function enter(token) {
-  form = token; $('login').hidden = true; $('app').hidden = false;
-  names = await api('/api/names'); refresh(true);
+async function open() {
+  try { form = (await api('/api/session')).form; names = await api('/api/names'); refresh(true); }
+  catch { form = null; age(); setTimeout(open, 3000); }
 }
-$('login').addEventListener('submit', async e => {
-  e.preventDefault(); $('login-error').textContent = '';
-  try { const r = await api('/api/login', {password: $('password').value}); $('password').value = ''; await enter(r.form); }
-  catch (x) { $('login-error').textContent = message(x); }
-});
-$('logout').onclick = async () => { try { await api('/api/logout', {}); } catch {} showLogin(); };
 $('detail-close').onclick = () => $('detail').close();
 $('detail').addEventListener('close', () => { detail = null; });
 document.addEventListener('visibilitychange', () => refresh(true));
 setInterval(refresh, 2000); setInterval(() => { if (form) age(); }, 1000);
-api('/api/session').then(r => enter(r.form)).catch(() => showLogin());
+open();

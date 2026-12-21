@@ -14,12 +14,11 @@ Dashboard đọc file SQLite (chỉ đọc), log và `/proc`. Mọi lệnh cho b
    KTM_BOT_PASSWORD=<mật khẩu tài khoản bot>
    ```
 
-3. Đặt mật khẩu đăng nhập trang: `python3 server.py --set-password /đường/dẫn/password.hash`
-4. Chạy: `python3 server.py --config /đường/dẫn/config.json`
+3. Chạy: `python3 server.py --config /đường/dẫn/config.json`
 
 Để tự chạy cùng máy, sửa đường dẫn trong `ktmbot-dashboard.service`, chép vào `~/.config/systemd/user/` rồi chạy `systemctl --user enable --now ktmbot-dashboard`.
 
-Trang dùng HTTP. Chỉ mở ở `127.0.0.1` hoặc mạng riêng đã mã hóa như Tailscale, không mở ra Internet.
+Trang dùng HTTP và **không có đăng nhập**: ai vào được địa chỉ trong `listen` đều xem và điều khiển được bot. Chỉ mở ở `127.0.0.1` hoặc mạng riêng đã mã hóa như Tailscale, không mở ra Internet.
 
 ## Cấu hình
 
@@ -71,7 +70,7 @@ Bot chỉ đi mua khi đang có nhiệm vụ săn quái và knowledge có `food-
 
 - Bản worker cũ không ghi tên bot ở mọi dòng log. Khi chạy nhiều bot, trang chi tiết chỉ lọc được các dòng có tên hoặc role của bot đó; xem đủ ở "Log worker".
 - Dashboard nhận ra tiến trình theo tên file chạy và đường dẫn dữ liệu, chỉ trong cùng tài khoản Linux.
-- Mọi lần đăng nhập và lệnh được ghi ra đầu ra chuẩn (`journalctl --user -u ktmbot-dashboard`).
+- Mọi lệnh, kèm địa chỉ máy gửi, được ghi ra đầu ra chuẩn (`journalctl --user -u ktmbot-dashboard`).
 
 ## Kiểm thử
 
