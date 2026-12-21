@@ -1,6 +1,7 @@
 #pragma once
 #include <sqlite3.h>
 #include "../contracts/protocol.hpp"
+#include "../contracts/activity.hpp"
 #include "../contracts/behavior.hpp"
 #include <cstdint>
 #include <cstdlib>
@@ -75,6 +76,7 @@ class Store {
             catch(...){return false;}
         }
         if(key=="pvp"||key=="trading"||key=="boss_contest")return value=="disabled"||value=="limited"||value=="full";
+        if(key=="activity_order"){std::vector<std::string> order;return contracts::parse_activity_order(value,order);}
         if(key=="main_quest"||key=="trace")return value=="enabled"||value=="disabled";
         if(key=="party")return value=="disabled"||value=="lead"||value=="join";
         if(key=="party_partner")return token(value);
@@ -204,7 +206,7 @@ public:
     // Remove one override so the value falls back to group/world/default; audited like a change.
     void config_unset(const std::string& scope,const std::string& subject,const std::string& key,const std::string& actor="operator"){
         require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile")&&token(subject)&&token(actor),"Invalid config scope/subject/actor");
-        require(contracts::Behavior::known(key)||key=="trace","Only behavior and trace settings can be reset");
+        require(contracts::Behavior::known(key)||key=="trace"||key=="main_quest"||key=="activity_order","Only behavior, activity and trace settings can be reset");
         Tx tx(*this);
         Statement old(db_,"SELECT value FROM settings WHERE scope=? AND subject=? AND key=?");old.text(1,scope);old.text(2,subject);old.text(3,key);
         if(old.step()!=SQLITE_ROW){tx.commit();return;}
