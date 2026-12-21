@@ -70,6 +70,20 @@ class OracleTest(unittest.TestCase):
         self.before['xp']=1
         with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,[100])
 
+    def test_checkpoint_start_is_explicit_and_exact(self):
+        before={**self.before,'seeded':True,'xp':500,'bound_silver':100,'main_task':100,'history':[[100,1,0]],
+                'tasks':[[10,100,1,0,1],[11,101,0,0,0]],'goods':[[1,781,1,1,-1],[2,296,1,1,-1]]}
+        expect=expected_mainline(self.bundle,before,[101,102])
+        self.assertEqual(expect['checkpoint_prefix'],[100])
+        compare_mainline(expect,self.actual)
+        lost=deepcopy(self.actual);lost['history'].pop(0)
+        with self.assertRaises(RuntimeError):compare_mainline(expect,lost)
+        for change in (dict(seeded=False),dict(history=[]),dict(history=[[100,2,0]]),dict(main_task=101),
+                       dict(tasks=[[11,101,1,0,0]]),dict(tasks=[[11,102,0,0,0]])):
+            with self.subTest(change=change),self.assertRaises(RuntimeError):
+                expected_mainline(self.bundle,{**before,**change},[101,102])
+        with self.assertRaises(RuntimeError):expected_mainline(self.bundle,{**self.before,'seeded':True},[100,101])
+
     def test_solo_monster_exp_source_formula(self):
         for base,player,monster,want in [(0,5,5,50),(0,9,9,100),(100,5,20,1),
             (100,5,15,40),(100,15,5,80),(100,40,5,40),(100,100,5,1),(100,100,95,100)]:

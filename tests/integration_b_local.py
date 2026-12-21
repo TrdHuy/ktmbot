@@ -214,7 +214,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
             (directory/'food-shop-source.json').write_text(json.dumps(shop, indent=2, ensure_ascii=False)+'\n')
     recovery = None
     if recovery_options is not None:
-        require(hunts and completed_prefix == 0, 'recovery QA requires a fresh reviewed source hunt')
+        require(hunts, 'recovery QA requires a reviewed source hunt')
         recovery = recovery_rules(bundle, **recovery_options)
         write_recovery_policy(directory, recovery)
         (directory/'hunt-recovery-source.json').write_text(json.dumps(recovery, indent=2)+'\n')
@@ -681,7 +681,13 @@ def run(args):
     potion_options = potion_qa_options(args, oracle)
     movement_options, movement_cancel = movement_qa_options(args, oracle)
     movement_fault = movement_fault_qa_options(args, oracle, movement_options, movement_cancel)
-    before=None;resume=None;prefix=[]
+    before=None;resume=None;prefix=[];seeded=None
+    if getattr(args,'seeded_role',None):
+        match=re.fullmatch(r'(ktt[a-f0-9]{7}):(\d+):(\d+)',args.seeded_role)
+        require(match and oracle is not None and args.wire_money_audit and not args.resume_oracle and
+                potion_options is None and loot_options is None and 0<int(match[3])<args.count,
+                'seeded role needs account:role:completed of a checkpointed QA role, and a wire-audited Oracle run')
+        seeded=(match[1],int(match[2]),int(match[3]))
     if args.wire_money_audit:
         require(oracle is not None and not args.resume_oracle and not args.server_events,
                 'wire money audit requires a fresh one-role mainline Oracle run, no alternate evidence')
@@ -719,7 +725,7 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,len(prefix),food_items,recovery_options,loot_options,potion_options,movement_options,movement_cancel,getattr(args,'food_shop',False))
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,seeded[2] if seeded else len(prefix),food_items,recovery_options,loot_options,potion_options,movement_options,movement_cancel,getattr(args,'food_shop',False))
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
     prepare_recovery_exposure(directory,recovery_exposure_timeout,root)
@@ -731,6 +737,7 @@ def run(args):
     food_maps = json.loads((directory/'hunt-food-source.json').read_text())['maps'] if food_items else ()
     loot_selections = json.loads((directory/'ground-loot-source.json').read_text())['selections'] if loot_options else ()
     if prefix:require(expected[:len(prefix)]==prefix,'resume chain differs from source')
+    if seeded:expected=expected[seeded[2]:]
     if args.allocate:
         require(args.scenario=='mainline','allocation requires naturally earned quest points')
         (directory/'attribute-policy.txt').write_text('1 1 1 1 4\n')
@@ -774,8 +781,12 @@ def run(args):
                 require(manager.poll() is None,'manager exited'); time.sleep(.05)
         else: raise RuntimeError('manager startup timeout')
         accounts=['kt'+resume['actual']['name'][1:]] if resume else ['ktb'+secrets.token_hex(4) for _ in range(2 if args.scenario=='party' else 1)]
+        if seeded:accounts=[seeded[0]]
         for i,a in enumerate(accounts):
             if not resume:api('POST','/bot',{'id':a,'account':a,'world':'qa','group':'helpers','profile':'eco'})
+            if seeded:
+                with sqlite3.connect(db,timeout=5) as sql:
+                    require(sql.execute('UPDATE bots SET role_id=? WHERE id=?',(seeded[1],a)).rowcount==1,'seeded bot not registered')
             settings=[]
             if args.scenario=='mainline': settings=[('main_quest','disabled' if oracle else 'enabled')]
             if args.scenario=='party': settings=[('party','lead' if i==0 else 'join'),('party_partner','P'+accounts[1-i][2:])]
@@ -816,6 +827,9 @@ def run(args):
             if resume:
                 require(current==resume['actual'],'resumed role differs from persisted proof')
                 (root/'gamedb-resume.json').write_text(json.dumps(current,indent=2)+'\n')
+            elif seeded:
+                require(int(match[1])==seeded[1],'worker entered another role')
+                before=dict(current,seeded=True)
             else:
                 before=current
                 require(before['level']==1 and before['xp']==0 and not before['history'] and before['main_task']==0 and int(match[2])==1 and int(match[3])==6,'not a fresh unseeded role in GameDB')
@@ -841,6 +855,7 @@ def run(args):
             receipts=[(r[0],r[2],r[3],r[4]) for r in rows if (r[0],r[1]) not in prior_intents]
         check_recovery_opt_in(rows,recovery_contexts,recovery_options)
         check_recovery_exposure(log,recovery_exposure_timeout,root)
+        require(not (seeded and recovery_options) or any(r[2]==REVIVE for r in rows),'checkpoint recovery run never died: NOT_EXERCISED')
         if food_items or food_contexts:
             (root/'food-intents.json').write_text(json.dumps({'intents': food_contexts,
                 'rows': [r for r in rows if r[2] == FOOD_OPERATION]}, indent=2)+'\n')
@@ -971,7 +986,7 @@ def run(args):
                         'stage':'mainline expected/persisted comparison with recovery', 'error':str(exc),
                         'options':recovery_options,'full_e2e_pass':False},indent=2)+'\n')
                 raise
-        print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity} db_oracle={bool(oracle)}',flush=True)
+        print(f'local-gameplay=PASS scenario={args.scenario} receipts={len(receipts)} source_parity={source_parity} db_oracle={bool(oracle)} start={"checkpoint" if seeded else "fresh"}',flush=True)
     except (Exception, KeyboardInterrupt) as exc:
         if movement_fault and not (root/'movement-fault-oracle-fail.json').exists():
             (root/'movement-fault-oracle-fail.json').write_text(json.dumps({
@@ -1056,6 +1071,7 @@ if __name__=='__main__':
     p.add_argument('--db-oracle',type=Path,help='private 0600 loopback QA SELECT-only connection file (never passed to worker)')
     p.add_argument('--count',type=int,default=6)
     p.add_argument('--resume-oracle',type=Path,help='resume prior PASS role through normal login; count remains total chain length')
+    p.add_argument('--seeded-role',metavar='ACCOUNT:ROLE:COMPLETED',help='start from an already loaded QA checkpoint after COMPLETED quests; --count stays the total chain length; never a level-1 proof')
     p.add_argument('--wire-money-audit',action='store_true',help='fresh isolated one-role QA TCP relay for independent raw wallet evidence')
     p.add_argument('--server-events',type=Path,help='QA-only real GameServer Events directory; full role money ledger required for hunt Oracle')
     p.add_argument('--require-hunt',action='store_true',help='require actual own damage and kill evidence in this run')

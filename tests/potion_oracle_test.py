@@ -125,6 +125,20 @@ class PotionOracleTest(unittest.TestCase):
         self.fed([('S',131,self.bag(4),110.5,1),('S',166,self.health(55),111.0,1),('S',166,self.health(70),111.9,1)])
         with self.assertRaises(RuntimeError): self.validate()
 
+    def test_login_may_renumber_the_bag_cell_but_the_receipt_must_match(self):
+        self.original['index']=self.result['index']=8;self.sync()
+        bag=next(i for i,e in enumerate(self.events) if e[1]==131)
+        with self.assertRaises(RuntimeError): self.validate()
+        self.events[bag]=('S',131,self.bag(4,index=8),110.5,1)
+        self.assertEqual(self.validate()['confirmed_uses'],1)
+
+    def test_empty_own_vitals_only_outside_a_potion(self):
+        empty=('S',166,numeric([(1,7)]),90,1)
+        self.events.insert(2,empty)
+        self.assertEqual(self.validate()['confirmed_uses'],1)
+        self.events.pop(2);self.events.insert(-2,('S',166,numeric([(1,7)]),111,1))
+        with self.assertRaises(RuntimeError): self.validate()
+
     def test_food_buff_potion_proven_by_full_hp(self):
         full='consumption-and-full-under-food'
         for before,after,proof,ok in ((40,200,full,True),(40,190,full,False),

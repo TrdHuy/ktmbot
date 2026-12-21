@@ -337,7 +337,10 @@ def _wire(before, actions, rules, recovery_items, capture, food_growth=None):
             action=actions[cursor]; cursor+=1; f=action['fields']; current=bag[ids[0]]
             require(current.get('complete') and all(current[k] == f[v] for k,v in
                     (('db','db'),('item','item'),('count','count-before'),('binding','binding'),('slot','slot'),
-                     ('forge','forge'),('site','site'),('index','index'))), 'potion before instance differs from prior raw addition/ledger')
+                     ('forge','forge'),('site','site'))), 'potion before instance differs from prior raw addition/ledger')
+            # The server renumbers bag cells after every login in a reply the relay does not
+            # retain. The cell is not identity: it must only match the raw 131 receipt below.
+            current['index'] = f['index']
             require(current_map == f['map'] and health and health['hp'] == f['hp-before'] and health['mp'] == f['mp-before']
                     and health['max_hp'] == f['max-hp'] and health['max_mp'] == f['max-mp'],
                     'potion original vitals/map differ from prior raw state')
@@ -402,6 +405,10 @@ def _wire(before, actions, rules, recovery_items, capture, food_growth=None):
         elif cmd == 166:
             f=_ints(data,7)
             if f.get(1,0) == role:
+                if set(f)=={1}:
+                    # Role still loading after entry: the server reports no vitals at all.
+                    require(pending is None,'own vitals missing during potion');health=None
+                    continue
                 hp,mp,mhp,mmp=(f.get(k,0) for k in (2,3,5,6))
                 require(0<=hp<=mhp<=2147483647 and mhp>0 and 0<=mp<=mmp<=2147483647 and mmp>0,
                         'invalid own raw potion vitals')

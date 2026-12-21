@@ -180,6 +180,26 @@ def hunt_kill_counts(bundle, chain, receipts):
     return dict(counts)
 
 
+def seeded_prefix(tasks, before, chain):
+    """Quests a checkpointed QA role had finished before this run ([] for a fresh role).
+
+    A checkpoint is only a starting point: everything after it is still derived
+    from source, journal and wire. It is never evidence of a level-1 journey.
+    """
+    if not before.get('seeded'):
+        require(before['level']==1 and before['xp']==0 and not before['history'] and before['main_task']==0,
+                'DB oracle requires an unseeded level-1 role')
+        return []
+    prefix=[];previous=int(tasks[chain[0]]['PrevTask'])
+    while previous>0:
+        prefix.insert(0,previous);previous=int(tasks[previous]['PrevTask'])
+    require(prefix and before['history']==[[t,1,0] for t in sorted(prefix)] and before['main_task']==prefix[-1],
+            'checkpoint history is not exactly the chain before the first quest')
+    active=[row[1:4] for row in before['tasks'] if row[4]==0]
+    require(active in ([],[[chain[0],0,0]]), 'checkpoint must hold no quest progress')
+    return prefix
+
+
 def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None, wire_capture=None, receipts=(),
                       food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None,
                       loot_intents=(), loot_selections=(), loot_options=None,
@@ -196,8 +216,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
     tasks={int(t.attrib['ID']):t.attrib for t in ET.parse(task_file).iter('Task')}
     thresholds={int(t.attrib['Level']):int(t.attrib['ExpNeed']) for t in ET.parse(levels_file).iter('Attribute')}
     require(chain and len(set(chain))==len(chain),'invalid expected quest chain')
-    require(before['level']==1 and before['xp']==0 and not before['history'] and before['main_task']==0,
-            'DB oracle requires an unseeded level-1 role')
+    prefix=seeded_prefix(tasks,before,chain)
     level,xp,silver,bound=before['level'],before['xp'],before['silver'],before['bound_silver']
     items=bag_counts(before)
     food = validated_food_ledger(bundle, before, chain, receipts, food_intents, food_items, food_maps)
@@ -326,6 +345,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
     return {'role':before['role'],'name':before['name'],'level':level,'xp':xp,'silver':silver,
             'bound_silver':bound,'main_task':chain[-1],'chain':chain,'bag':dict(sorted((k,v) for k,v in items.items() if v)),
             'task_config_sha256':sha(task_file),'level_config_sha256':sha(levels_file),'destination_npcs':positions,
+            **({'checkpoint_prefix':prefix} if prefix else {}),
             **({'kill_counts':kill_counts} if kill_counts else {}),
             **({'food_consumption':food} if food is not None else {}),
             **({'food_purchases':supply} if supply is not None else {}),
@@ -345,7 +365,7 @@ def compare_mainline(expected, actual):
         m,_,x,y=map(int,parts)
         require(any(m==mid and math.hypot(x-nx,y-ny)<=240 for mid,nx,ny in expected['destination_npcs']),
                 'persisted map/position not within QA arrival range of destination NPC')
-    require(actual['history']==[[task,1,0] for task in sorted(expected['chain'])],
+    require(actual['history']==[[task,1,0] for task in sorted(expected.get('checkpoint_prefix',[])+expected['chain'])],
             'GameDB task history missing, duplicated, or unexpected completion')
     records=Counter(row[1] for row in actual['tasks'] if row[4]==1)
     require(all(records[t]==1 for t in expected['chain']) and not any(row[1] in expected['chain'] and row[4]==0 for row in actual['tasks']),
@@ -377,7 +397,7 @@ def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=Non
         try:
             compare_mainline(expected,actual)
             if actual==previous:
-                path.write_text(json.dumps({'result':'PASS','before':before,'expected':expected,'actual':actual},indent=2)+'\n')
+                path.write_text(json.dumps({'result':'PASS','start':'checkpoint' if before.get('seeded') else 'fresh','before':before,'expected':expected,'actual':actual},indent=2)+'\n')
                 print(f'gamedb-oracle=PASS role={actual["role"]} tasks={len(chain)} level={actual["level"]} xp={actual["xp"]} bound_silver={actual["bound_silver"]}',flush=True)
                 return actual
         except RuntimeError as exc:

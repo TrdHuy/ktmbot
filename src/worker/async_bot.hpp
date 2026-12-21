@@ -98,6 +98,8 @@ class AsyncBot {
     std::optional<contracts::ProtocolRequest> qa_portal_intent_;
     bool qa_portal_reply_=false,qa_portal_entered_=false,qa_portal_receipt_withheld_=false;
     std::uint64_t qa_portal_deadline_=0;
+    static constexpr std::uint64_t region_load_ms=1000;
+    std::uint64_t region_enter_at_=0;
 
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
     static std::string text_frame(const ser::Frame& f){return std::string(f.body.begin(),f.body.end());}
@@ -154,6 +156,7 @@ class AsyncBot {
         const bool closed_main_socket=bool(peer_)&&bool(cfg_.main_quest);
         const contracts::SessionIdentity old{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
         if(monitor_){previous_hb_sent_+=monitor_->heartbeats_sent();previous_hb_ack_+=monitor_->heartbeats_received();previous_frames_+=monitor_->frames_observed();}
+        region_enter_at_=0;
         monitor_.reset();projection_.reset();receiver_.reset();peer_.reset();login_.reset();pending_.reset();buffered_.clear();dispatcher_.clear();
         request_tracker_=proto::RequestTracker{};
         // The old socket is now destroyed. A queue flush or a requested
@@ -172,10 +175,10 @@ class AsyncBot {
                (main_entry&&(!cfg_.main_policy||!cfg_.main_policy()))||
                !projection_->acknowledge_region_play(*identity,text_frame(f)))
                 throw std::runtime_error("portal destination PLAY denied");
-            if(!peer_||!transmit({124,{}}))throw std::runtime_error("portal region queue full");
-            phase(Phase::region_sync,"portal-region-sync");
-            std::cout<<"b1-portal-region=ENTER_QUEUED role="<<role_<<" generation="
-                     <<auth_generation_<<"\n"<<std::flush;
+            // A real client loads the map before it announces itself. Announcing at once
+            // can precede the server's own placement of the role, and then the entry
+            // sync (sent to players found on the map grid) never reaches this role.
+            region_enter_at_=monotonic_ms()+region_load_ms;
             return;
         }
         if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
@@ -584,6 +587,13 @@ public:
         const auto now=monotonic_ms();
         if(phase_==Phase::waiting_game && now>=next_action_ && !peer_){
             open_peer(Phase::login,"login");return;
+        }
+        if(phase_==Phase::region_play&&region_enter_at_&&now>=region_enter_at_){
+            region_enter_at_=0;
+            if(!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||!peer_||!transmit({124,{}})){suspend("portal region enter not sent");return;}
+            phase(Phase::region_sync,"portal-region-sync");
+            std::cout<<"b1-portal-region=ENTER_QUEUED role="<<role_<<" generation="
+                     <<auth_generation_<<"\n"<<std::flush;
         }
         if(phase_==Phase::region_sync&&projection_&&!projection_->snapshot().map_resync_required){
             if(cfg_.main_quest&&!qa_portal_intent_){
