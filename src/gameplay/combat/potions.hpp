@@ -163,7 +163,7 @@ class PotionUse {
     int margin_=0;            // largest food HP gain per tick; 0 = no food buff, any rise proves
     std::int64_t last_hp_=0;
     int threshold_=0;
-    bool admitted_=false,invalid_=false,bag_seen_=false,health_seen_=false;
+    bool admitted_=false,invalid_=false,bag_seen_=false,health_seen_=false,rise_=false;
     std::uint64_t admitted_at_=0,last_receipt_at_=0;
     std::string reason_;
     void fail(std::string reason){invalid_=true;if(reason_.empty())reason_=std::move(reason);}
@@ -233,8 +233,10 @@ public:
            *hp!=current->values[0]||mp.value_or(0)!=current->values[1]||!event.close_revival){
             fail("potion own vital receipt disagrees with authoritative state");return;}
         if(margin_){
-            // One own tick above the food's per-tick gain needs the potion.
-            if(current->values[0]-last_hp_>margin_)health_seen_=true;
+            // One own tick above the food's per-tick gain needs the potion. Near full HP
+            // no tick can rise that far; own HP at its maximum then ends the use.
+            rise_|=current->values[0]-last_hp_>margin_;
+            health_seen_=rise_||current->values[0]==before_.limits[0];
         }else health_seen_=current->values[rule.resource]>before_.values[rule.resource];
         last_hp_=current->values[0];last_health_=*current;
         last_receipt_at_=now;
@@ -264,7 +266,7 @@ public:
     std::string receipt_fields()const {
         return ";"+before_fields()+";count-after="+std::to_string(before.count-1)+";consumed=1;own-vital-rise=1;hp-after="+
             std::to_string(last_health_.values[0])+";mp-after="+std::to_string(last_health_.values[1])+
-            ";causal-item-id=0;proof="+(margin_?"consumption-and-tick-above-food;food-margin="+std::to_string(margin_):
+            ";causal-item-id=0;proof="+(margin_?(rise_?"consumption-and-tick-above-food;food-margin=":"consumption-and-full-under-food;food-margin=")+std::to_string(margin_):
                 std::string("consumption-and-own-vital-rise"))+potion_detail::authority_fields(request.session);
     }
 };

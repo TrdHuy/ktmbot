@@ -99,7 +99,7 @@ class PotionOracleTest(unittest.TestCase):
         arguments.update(overrides)
         return oracle.validated_potion_ledger(**arguments)
 
-    def fed(self, rise_events):
+    def fed(self, rise_events, proof='consumption-and-tick-above-food'):
         """Food buff 100020 active before the potion; food 128 (+15/tick) is all a level-1 role can eat."""
         from unittest import mock
         patcher = mock.patch.object(oracle, 'food_rules', lambda bundle, items, maps: {'items': [
@@ -107,7 +107,7 @@ class PotionOracleTest(unittest.TestCase):
             {'item': 129, 'buff': 100020, 'min_level': 30, 'life_growth': 30}]})
         patcher.start(); self.addCleanup(patcher.stop)
         self.options.update(isolated_no_food_sit=False, food_items=[128, 129])
-        self.result['proof'] = 'consumption-and-tick-above-food'
+        self.result['proof'] = proof
         self.result['food-margin'] = 15
         names = ('task','confirmed-ms')+oracle.BEFORE+oracle.AFTER+('food-margin',)+oracle.AUTHORITY
         receipt = 'server potion '+text_fields(self.result, names)
@@ -124,6 +124,20 @@ class PotionOracleTest(unittest.TestCase):
         self.result['hp-after']=70
         self.fed([('S',131,self.bag(4),110.5,1),('S',166,self.health(55),111.0,1),('S',166,self.health(70),111.9,1)])
         with self.assertRaises(RuntimeError): self.validate()
+
+    def test_food_buff_potion_proven_by_full_hp(self):
+        full='consumption-and-full-under-food'
+        for before,after,proof,ok in ((40,200,full,True),(40,190,full,False),
+                                      (190,200,'consumption-and-tick-above-food',False),(190,200,full,True)):
+            with self.subTest(before=before,after=after,proof=proof):
+                self.setUp()
+                self.original['threshold']=self.result['threshold']=self.options['hp_percent']=99
+                self.original['hp-before']=self.result['hp-before']=before;self.result['hp-after']=after
+                self.events[2]=('S',166,self.health(before),95,1);self.sync()
+                self.fed([('S',131,self.bag(4),110.5,1),('S',166,self.health(after),111.9,1)],proof)
+                if ok: self.assertEqual(self.validate()['confirmed_uses'],1)
+                else:
+                    with self.assertRaises(RuntimeError): self.validate()
 
     def test_food_margin_must_match_raw_buff_and_source(self):
         self.fed([('S',131,self.bag(4),110.5,1),('S',166,self.health(140),111.9,1)])

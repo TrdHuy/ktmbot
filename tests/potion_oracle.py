@@ -28,9 +28,11 @@ AUTHORITY = ('bot-hex', 'world-hex', 'role', 'lease', 'generation')
 OPTIONS = {'server_source', 'allowed_items', 'map_ids', 'hp_percent', 'mp_percent',
            'max_uses', 'reply_ms', 'isolated_no_food_sit'}
 # Optional: reviewed food items eaten in the same run. With a food buff active an
-# HP potion is proven by one own raw 166 rising more than that food's tick.
+# HP potion is proven by one own raw 166 rising more than that food's tick, or, when
+# too little HP is missing for such a tick, by own HP reaching its maximum.
 FOOD_OPTION = 'food_items'
-PROOFS = ('consumption-and-own-vital-rise', 'consumption-and-tick-above-food')
+FED_PROOFS = ('consumption-and-tick-above-food', 'consumption-and-full-under-food')
+PROOFS = ('consumption-and-own-vital-rise',) + FED_PROOFS
 PULSES = {23, 112, 613, 831}
 COMPRESSED = {107, 119, 122, 123, 130, 147, 166, 413, 45009, 45014, 45022}
 MAX_INFLATED = 4 * 1024 * 1024
@@ -109,7 +111,7 @@ def _journal(before, chain, receipts, contexts, rules, tasks, food_growth=None):
         require(key in authorities and status == 'confirmed', 'unresolved/missing original potion intent')
         context = authorities[key]; used.add(key); worlds.add(context['world'])
         original = _fields(context.get('before_state'), HOST + BEFORE)
-        fed = isinstance(receipt, str) and ';proof=consumption-and-tick-above-food;' in receipt
+        fed = isinstance(receipt, str) and any(f';proof={p};' in receipt for p in FED_PROOFS)
         result = _fields(receipt, ('task', 'confirmed-ms') + BEFORE + AFTER + (('food-margin',) if fed else ()) + AUTHORITY,
                          'server potion ')
         require(not fed or (food_growth and result['food-margin'] > 0), 'food-aware potion proof without reviewed food')
@@ -143,6 +145,8 @@ def _journal(before, chain, receipts, contexts, rules, tasks, food_growth=None):
                 'potion lacks selected-vital deficit and observed rise')
         require(not fed or (rule['resource'] == 0 and result['food-margin'] < rule['per_tick']),
                 'food-aware proof needs an HP potion whose tick exceeds the food tick')
+        require(result['proof'] != FED_PROOFS[1] or result['hp-after'] == result['max-hp'],
+                'full-HP potion proof without full HP')
         require(0 < original['started-ms'] < original['deadline-ms']
                 and original['reply-ms'] == rules['reply_ms']
                 and original['deadline-ms'] - original['started-ms'] == original['reply-ms']
@@ -409,7 +413,7 @@ def _wire(before, actions, rules, recovery_items, capture, food_growth=None):
                     vital='hp' if target['resource']==0 else 'mp'
                     if 'food-margin' in target:
                         if previous is not None and hp-previous > target['food-margin']: pending['rise']=True
-                        if pending.get('rise') and (hp,mp)==(target['hp-after'],target['mp-after']):
+                        if (pending.get('rise') if target['proof']==FED_PROOFS[0] else hp==mhp) and (hp,mp)==(target['hp-after'],target['mp-after']):
                             pending['health_seq']=seq;pending['health_mono_ns']=stamp
                     elif health[vital] > target[vital+'-before'] and (hp,mp)==(target['hp-after'],target['mp-after']):
                         pending['health_seq']=seq;pending['health_mono_ns']=stamp

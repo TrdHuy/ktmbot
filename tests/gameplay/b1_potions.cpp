@@ -215,6 +215,11 @@ int main(int argc,char** argv){
     run("food_buff_allows_hp_potion",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,70);d.tick(112);d.confirmed();
         check(d.row().receipt.find("proof=consumption-and-tick-above-food;food-margin=15")!=std::string::npos,"food-aware proof recorded");});
     run("food_tick_alone_is_not_proof",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,55);d.tick(112);d.expire();});
+    run("food_near_full_hp_ends_at_maximum",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,190);d.health(112,200);d.tick(113);d.confirmed();});
+    run("food_full_hp_without_a_big_tick",[&]{Driver d;fed(d);d.policy.thresholds[0]=99;d.receiver.world.character.role.set(16,I(192));d.start();
+        d.bag();d.health(111,200);d.tick(112);d.confirmed();
+        check(d.row().receipt.find("proof=consumption-and-full-under-food;food-margin=15")!=std::string::npos,"full-HP proof recorded");});
+    run("food_full_hp_still_needs_the_bag",[&]{Driver d;fed(d);d.start();d.health(111,200);d.tick(112);d.expire();});
     run("food_ticks_then_potion_tick",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,55);d.health(112,70);d.health(113,140);d.tick(114);d.confirmed();});
     run("food_buff_expiring_during_potion",[&]{Driver d;fed(d);d.start();auto off=s::encode_message(*d.schema,"g2_c_sprite_buff",{
         {1,{I(17)}},{2,{I(100020)}},{4,{I(1000)}},{5,{I(1800000)}},{6,{I(1)}},{7,{I(0)}}});check(bool(off),"buff end packet");
