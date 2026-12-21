@@ -974,7 +974,7 @@ public:
                     if((!p.supply&&(!active||active->db_id!=p.db))||map!=p.map||!p.buy){(void)unresolved(finish);fail("purchase authority changed");return false;}
                     proof=ec::purchased(*p.buy,view,now)&&(p.supply||mq::ready(*task,*active));
                     if(proof&&p.supply)std::cout<<"main-supply=BOUGHT item="<<p.buy->rule.item<<" count="<<p.buy->count
-                        <<" bound-silver="<<p.buy->before_balance-p.buy->count*p.buy->rule.price<<"\n"<<std::flush;
+                        <<(p.buy->rule.currency?" silver=":" bound-silver=")<<p.buy->before_balance-p.buy->count*p.buy->rule.price<<"\n"<<std::flush;
                     if(proof){receiver.world.shop.close();verified_shop_.reset();}
                     break;
                 case Kind::offer:
