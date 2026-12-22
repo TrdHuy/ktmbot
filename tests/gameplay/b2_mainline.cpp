@@ -1,6 +1,6 @@
 #include "../../src/gameplay/quest/item_objective.hpp"
 #include "../../src/gameplay/quest/npc_approach.hpp"
-#include "../../src/protocol/gameplay_catalog.hpp"
+#include "../../src/session/protocol/gameplay_catalog.hpp"
 #include <stdexcept>
 #include <iostream>
 using namespace ktmbot::gameplay::quest;

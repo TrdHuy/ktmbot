@@ -14,7 +14,7 @@
 #include "potion_session.hpp"
 #include "movement_session.hpp"
 #include "movement_policy.hpp"
-#include "../protocol/wire_helpers.hpp"
+#include "../session/protocol/wire_helpers.hpp"
 #include "../contracts/behavior.hpp"
 #include <openssl/sha.h>
 #include <filesystem>

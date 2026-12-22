@@ -2,7 +2,7 @@
 
 #include <ktmcore/session/batch.hpp>
 #include <ktmcore/session/lifecycle.hpp>
-#include "../contracts/state.hpp"
+#include "../../contract/state.hpp"
 #include <functional>
 #include <span>
 #include <ktmcore/serialization/message.hpp>

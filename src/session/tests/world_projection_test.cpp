@@ -1,4 +1,4 @@
-#include "../src/world_projection.hpp"
+#include "../world_projection.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <iostream>
 #include <stdexcept>

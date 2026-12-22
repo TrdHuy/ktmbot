@@ -46,9 +46,9 @@ dùng chung giữa các module anh em (architecture §8, quy tắc 5).
 ## Code chuyển về đây hoặc đi nơi khác
 
 - `src/contracts/*` đã chuyển sang `src/contract/`. File cũ chỉ còn chuyển tiếp; xóa khi hết người include.
-- `src/main.cpp`, `src/pool.cpp`: chương trình POC đăng nhập. Chuyển sang `app/poc/` hoặc xóa, owner quyết.
+- `src/main.cpp`, `src/pool.cpp`: chương trình POC đăng nhập, đã dời sang `app/poc/` (giữ target `ktmbot-login-poc`, `ktmbot-pool-poc`).
 - `src/gameplay/{npc,inventory,crafting,progression,skills,pvp}`: gộp vào module con ghi trong `AGENTS.md` của con.
-- `src/protocol`, `src/state`, `src/social`: chuyển vào `session` và `gameplay/social`.
+- `src/protocol`, `src/state`: đã dời vào `session/`. `src/social`: chuyển vào `gameplay/social`.
 
 ## Build và test riêng
 

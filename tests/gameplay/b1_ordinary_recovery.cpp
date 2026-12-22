@@ -1,6 +1,6 @@
 #include "../../src/gameplay/movement/ordinary_recovery.hpp"
-#include "../../src/protocol/gameplay_catalog.hpp"
-#include "../../src/state/world_projection.hpp"
+#include "../../src/session/protocol/gameplay_catalog.hpp"
+#include "../../src/session/state/world_projection.hpp"
 #include <algorithm>
 #include <functional>
 #include <iostream>

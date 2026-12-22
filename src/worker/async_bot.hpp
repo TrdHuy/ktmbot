@@ -1,17 +1,17 @@
 #pragma once
-#include "../protocol/async_network.hpp"
-#include "../protocol/async_sdk.hpp"
-#include "../protocol/dispatcher.hpp"
-#include "../protocol/gameplay_catalog.hpp"
+#include "../session/protocol/async_network.hpp"
+#include "../session/protocol/async_sdk.hpp"
+#include "../session/protocol/dispatcher.hpp"
+#include "../session/protocol/gameplay_catalog.hpp"
 #include "qa_move.hpp"
 #include "main_quest.hpp"
 #include "party_session.hpp"
 #include "../contracts/activity.hpp"
 #include "../gameplay/activities/priority.hpp"
-#include "../state/world_projection.hpp"
+#include "../session/state/world_projection.hpp"
 #include "../observability/trace.hpp"
-#include "../protocol/session_monitor.hpp"
-#include "../protocol/wire_helpers.hpp"  // Pure wire adapters; never import blocking login harness
+#include "../session/protocol/session_monitor.hpp"
+#include "../session/protocol/wire_helpers.hpp"  // Pure wire adapters; never import blocking login harness
 #include <ktmcore/session/world_login.hpp>
 #include <ktmcore/session/roles.hpp>
 #include <ktmcore/session/batch.hpp>

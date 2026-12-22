@@ -16,16 +16,21 @@ ktmcore; `src/contract/` (connection, common, protocol, state).
 
 ## Code chuyển về đây
 
-- src/client.hpp
-- src/session_monitor.hpp
-- src/world_projection.hpp
-- src/protocol/*
-- src/state/*
-- phần kết nối trong src/worker/async_bot.hpp (login, phase, backoff, region enter, transmit)
+Đã dời (giữ nguyên logic):
+
+- src/client.hpp → `client.hpp`
+- src/session_monitor.hpp, src/world_projection.hpp → `session_monitor.hpp`, `world_projection.hpp` (chuyển tiếp)
+- src/protocol/* → `protocol/`
+- src/state/* → `state/`
+- tests/{session_monitor,world_projection,dispatcher,async_network}_test.cpp → `tests/`
+
+Còn lại:
+
+- phần kết nối trong src/worker/async_bot.hpp (login, phase, backoff, region enter, transmit), chờ contract mới
 
 ## Build và test riêng
 
-- Target `ktmbot_session` (contract là public, phần cài đặt private).
+- Target `ktmbot_session` (INTERFACE, khai báo trong `CMakeLists.txt` của module).
 - `ctest -R module_session` chạy test trong `tests/` của module.
 
 ## Điều cấm
