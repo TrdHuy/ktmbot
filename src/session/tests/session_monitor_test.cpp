@@ -1,4 +1,4 @@
-#include "../src/session_monitor.hpp"
+#include "../session_monitor.hpp"
 
 #include <iostream>
 #include <span>

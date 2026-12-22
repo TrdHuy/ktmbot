@@ -1,5 +1,5 @@
 #include "../../src/worker/potion_session.hpp"
-#include "../../src/protocol/gameplay_catalog.hpp"
+#include "../../src/session/protocol/gameplay_catalog.hpp"
 #include "../../src/persistence/store.hpp"
 #include <chrono>
 #include <filesystem>
