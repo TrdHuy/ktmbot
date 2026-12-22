@@ -1,0 +1,64 @@
+# Module `src` (gốc)
+
+Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyển`, test ranh giới bắt đầu ép quy tắc cho module này.
+
+## Làm gì
+
+Gốc dựng các module con trực tiếp và nối chúng với nhau. Các chương trình ở `app/`
+(`ktmbot-worker`, `ktmbot-manager`) chỉ gọi hai hàm trong `contract/app.hpp`.
+
+## Cây module
+
+```text
+src/
+  contract/        kiểu dùng chung toàn dự án: phiên, ý định, budget, hành vi, hoạt động,
+                   GameIo/Capability/Brain, GameData, Store, GameConnection, trace, app
+  session/         một kết nối game của một bot (bọc ktmcore)
+  gamedata/        đọc config server thành GameData (data-driven)
+  persistence/     kho SQLite: bot, lease, cấu hình, nhật ký ý định
+  observability/   trace theo từng bot
+  manager/         admin HTTP API cho dashboard
+  worker/          tiến trình worker: lease, kết nối, gọi bộ não mỗi nhịp
+  gameplay/        bộ não: sống sót trước, rồi hoạt động theo thứ tự ưu tiên
+    contract/      ports.hpp: Mover, Hunter, Buyer, Survival, Looter, Builder, Activity
+    movement/      đi, tìm đường, qua cổng
+    survival/      hồi sinh, ăn, uống bình, mua lại thức ăn
+    combat/        đánh quái
+    loot/          nhặt đồ
+    economy/       mua bán ở NPC, ví, túi, báo giá chế tạo
+    build/         điểm tiềm năng, phái, nhánh, kỹ năng
+    social/        tổ đội
+    quest/         một routine chính tuyến theo dữ liệu
+    activities/    danh sách hoạt động và luật chọn theo ưu tiên
+```
+
+Gốc nối như sau:
+
+- `run_worker`: mở `persistence`, nạp `gamedata`, dựng `observability`. Sau đó đưa
+  `session::make_game_connection` và `gameplay::make_brain` vào `worker::run` qua `WorkerPorts`.
+- `run_manager`: mở `persistence` rồi gọi `manager::serve`.
+
+## Contract cung cấp
+
+`contract/app.hpp`: `run_worker`, `run_manager`. Các file khác trong `contract/` là kiểu
+dùng chung giữa các module anh em (architecture §8, quy tắc 5).
+
+## Code chuyển về đây hoặc đi nơi khác
+
+- `src/contracts/*` đã chuyển sang `src/contract/`. File cũ chỉ còn chuyển tiếp; xóa khi hết người include.
+- `src/main.cpp`, `src/pool.cpp`: chương trình POC đăng nhập. Chuyển sang `app/poc/` hoặc xóa, owner quyết.
+- `src/gameplay/{npc,inventory,crafting,progression,skills,pvp}`: gộp vào module con ghi trong `AGENTS.md` của con.
+- `src/protocol`, `src/state`, `src/social`: chuyển vào `session` và `gameplay/social`.
+
+## Build và test riêng
+
+- Mỗi module có target `ktmbot_<đường_dẫn>_contract` và test `module_<đường_dẫn>`.
+- `module_boundary` kiểm quy tắc include trên toàn `src/` cho các module đã chuyển.
+- Test liên module và test với server thật vẫn nằm ở `tests/` gốc.
+
+## Điều cấm
+
+- Không đặt luật chơi ở gốc.
+- Không gọi phần cài đặt của module con.
+
+Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
