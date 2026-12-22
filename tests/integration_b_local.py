@@ -26,6 +26,8 @@ import xml.etree.ElementTree as ET
 from gamedb_oracle import GameDBOracle, verify_mainline, expected_mainline, compare_mainline, hunt_kill_counts
 from monster_drop_oracle import read_role_money_events
 from quest_hunt_source import hunt_rules
+from quest_map_source import group_table
+from quest_objective_source import craft_rules, craft_table, faction_rule, faction_table
 from quest_shop_source import rules_for
 from supply_oracle import tavern_rules
 from quest_food_source import food_rules, write_food_policy
@@ -112,7 +114,7 @@ def prepare_item_use(bundle, directory, folder, map_id, tasks):
 
 def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,), completed_prefix=0,
                      food_items=(), recovery_options=None, loot_options=None, potion_options=None,
-                     movement_options=None, movement_cancel=None, food_shop=False):
+                     movement_options=None, movement_cancel=None, food_shop=False, faction_options=None):
     task_file = bundle / 'resources/Config/Config/KT_Task/SystemTasks.xml'
     tasks = {int(t.attrib['ID']): t.attrib for t in ET.parse(task_file).iter('Task')}
     roots = [t for t in tasks.values() if t['TaskClass'] == '0' and int(t['PrevTask']) <= 0 and int(t['MinLevel']) <= 1]
@@ -181,6 +183,20 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         data=''.join(rows).encode()
         (directory/'quest-shop.txt').write_bytes(data)
         (directory/'quest-shop.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
+    def write_table(name, table):
+        data=table.encode()
+        (directory/f'{name}.txt').write_bytes(data)
+        (directory/f'{name}.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
+    chain=[tasks[x] for x in expected]
+    if any(int(t.get('TargetMapCode','0'))<0 for t in chain):write_table('map-groups',group_table(bundle))
+    crafts=craft_rules(bundle,chain)
+    if crafts:write_table('quest-craft',craft_table(crafts))
+    faction=None
+    if faction_options is not None:
+        require(any(t['TargetType']=='9' for t in chain),'faction chosen but no faction quest in this chain')
+        faction=faction_rule(bundle,**faction_options)
+        require(faction['entry'][0] in map_ids,'faction map must be one of the selected maps')
+        write_table('quest-faction',faction_table(faction))
     hunts=[]
     for map_id in sorted(map_ids):
         hunts.extend(hunt_rules(bundle,map_metadata(bundle,map_id),map_id,[tasks[x] for x in expected]))
@@ -244,7 +260,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
                       'reviewed_hunt_rules':hunts,'completed_prefix':completed_prefix,
                       'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence,
-                      'reviewed_shop_rules':shop_rules,'reviewed_food':food,'reviewed_recovery':recovery,
+                      'reviewed_shop_rules':shop_rules,'reviewed_crafts':crafts,'reviewed_faction':faction,'reviewed_food':food,'reviewed_recovery':recovery,
                       'reviewed_ground_loot':loot, 'reviewed_potions':potion,
                       'movement_options':movement_options, 'qa_movement_cancel':movement_cancel,
                       'map_ids':list(map_ids),'portal_index_sha256':hashlib.sha256(''.join(portals).encode()).hexdigest()}), flush=True)
@@ -454,6 +470,16 @@ def potion_qa_options(args, oracle):
             'max_uses':uses, 'reply_ms':reply,
             'isolated_no_food_sit':not getattr(args, 'hunt_food', ()) and getattr(args, 'hunt_recovery_hp', None) is None,
             **({'food_items':list(args.hunt_food)} if getattr(args, 'hunt_food', ()) else {})}
+
+
+def faction_qa_options(args):
+    """The case, never the harness, names the faction for quest 136."""
+    faction, source = getattr(args, 'mainline_faction', None), getattr(args, 'faction_server_source', None)
+    if faction is None and source is None:
+        return None
+    require(faction is not None and source is not None and args.scenario == 'mainline',
+            'faction QA requires mainline with both --mainline-faction and --faction-server-source')
+    return {'server_source': str(Path(source).resolve()), 'faction': faction, 'home': 6}
 
 
 def movement_qa_options(args, oracle):
@@ -710,7 +736,7 @@ def run(args):
         require(not prior_kills or 'wire_sha256' not in resume['expected'].get('monster_money',{}),
                 'resume after wire-audited hunt requires multi-run wire attribution review')
         prior_events=(args.resume_oracle.parent/'server-money-events.tsv').read_text() if prior_kills else None
-        proof=expected_mainline(bundle,resume['before'],prefix,prior_kills,prior_events)
+        proof=expected_mainline(bundle,resume['before'],prefix,prior_kills,prior_events,faction_options=faction_qa_options(args))
         if prior_kills:
             require(json.loads(json.dumps(proof['monster_money']))==resume['expected'].get('monster_money'), 'prior money evidence mismatch')
         compare_mainline(proof,resume['actual'])
@@ -725,7 +751,8 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,seeded[2] if seeded else len(prefix),food_items,recovery_options,loot_options,potion_options,movement_options,movement_cancel,getattr(args,'food_shop',False))
+    faction_options=faction_qa_options(args)
+    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,seeded[2] if seeded else len(prefix),food_items,recovery_options,loot_options,potion_options,movement_options,movement_cancel,getattr(args,'food_shop',False),faction_options)
     elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
     else: prepare_portal(bundle,directory,resource_sha,args.destination)
     prepare_recovery_exposure(directory,recovery_exposure_timeout,root)
@@ -947,7 +974,8 @@ def run(args):
                         money_events=read_role_money_events(args.server_events,before['role'])
                         (root/'server-money-events.tsv').write_text(money_events)
                         expected_mainline(bundle,before,expected,kills,money_events,receipts=rows,
-                                          food_intents=food_contexts,food_items=food_items,food_maps=food_maps)
+                                          food_intents=food_contexts,food_items=food_items,food_maps=food_maps,
+                                          faction_options=faction_options)
                         error=None
                         break
                     except RuntimeError as exc:
@@ -975,7 +1003,8 @@ def run(args):
                                 loot_selections=loot_selections,loot_options=loot_options,
                                 potion_intents=potion_contexts,potion_options=potion_options,
                                 movement_intents=movement_contexts,movement_options=movement_options,
-                                movement_cancel=movement_cancel,worker_log=log,food_shop=getattr(args,'food_shop',False))
+                                movement_cancel=movement_cancel,worker_log=log,food_shop=getattr(args,'food_shop',False),
+                                faction_options=faction_options)
             except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
                 if food_items:
                     (root/'food-oracle-fail.json').write_text(json.dumps({'result':'FAIL',
@@ -1102,6 +1131,8 @@ if __name__=='__main__':
     p.add_argument('--qa-recovery-exposure-ms',type=int,default=None,
                    help='explicit one-use online QA admission hold after a confirmed nonlethal hit; requires fresh recovery QA, bounded own-death wait1000..1800000ms')
     p.add_argument('--mainline-maps',type=lambda x:tuple(map(int,x.split(','))),default=(6,),help='explicit bounded verified maps for this QA case; runtime chooses gates from config')
+    p.add_argument('--mainline-faction',type=int,default=None,help='explicit faction ID for the JoinFaction quest; no default')
+    p.add_argument('--faction-server-source',type=Path,default=None,help='exact GameServer source for the faction gifts; QA only, never sent to worker')
     p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
     p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')
     p.add_argument('--allocate',action='store_true',help='B3 opt-in: allocate 4 naturally earned points after mainline, verify persistence')

@@ -49,6 +49,7 @@ class HuntSourceGuardTest(unittest.TestCase):
         (self.folder / 'MapSetting.xml').write_text(
             '<MapSetting><Skill AllowUseSkill="true" AllowUseOffensiveSkill="true" BanSkills=""/></MapSetting>',
             encoding='utf-8')
+        self.map_id = 35
         self.tasks = [{'ID': '117', 'TargetType': '1', 'TargetNPC': '2201',
                        'TargetNum': '8', 'TargetMapCode': '35'}]
 
@@ -58,7 +59,7 @@ class HuntSourceGuardTest(unittest.TestCase):
     def rules(self):
         self.write('KT_Skill/SkillData.xml', ET.tostring(self.skills, encoding='unicode'))
         self.write('KT_Skill/SkillPropertiesLua.xml', ET.tostring(self.props, encoding='unicode'))
-        return hunt_rules(self.bundle, self.folder, 35, self.tasks)
+        return hunt_rules(self.bundle, self.folder, self.map_id, self.tasks)
 
     def test_reviewed_source_basic_attack_is_qualified(self):
         rows = self.rules()
@@ -66,6 +67,26 @@ class HuntSourceGuardTest(unittest.TestCase):
         self.assertEqual({k: rows[0][k] for k in ('map', 'skill', 'monster', 'range', 'min_level', 'x', 'y')},
                          {'map': 35, 'skill': 1, 'monster': 2201, 'range': 140,
                           'min_level': 0, 'x': 240, 'y': 100})
+
+    def test_negative_map_code_is_its_autopath_group_only(self):
+        (self.config / 'KT_AutoPath').mkdir()
+        self.write('KT_AutoPath/AutoPath.xml', '<AutoPath><MapGroup><Group ID="-4" MapList="30;35"/>'
+                   '<Group ID="-6" MapList="38;43"/></MapGroup><Other><Group ID="-9" MapList="35"/></Other></AutoPath>')
+        for code, map_id, want in (('-4', 35, 1), ('-4', 43, 0), ('-6', 43, 1), ('-6', 35, 0), ('-9', 35, 0),
+                                   ('0', 43, 1), ('43', 35, 0)):
+            with self.subTest(code=code, map=map_id):
+                self.tasks[0]['TargetMapCode'], self.map_id = code, map_id
+                self.assertEqual(len(self.rules()), want)
+
+    def test_broken_group_table_fails_closed(self):
+        (self.config / 'KT_AutoPath').mkdir()
+        self.tasks[0]['TargetMapCode'] = '-4'
+        for groups in ('', '<Group ID="4" MapList="35"/>', '<Group ID="-4" MapList="35;35"/>',
+                       '<Group ID="-4" MapList="35"/><Group ID="-4" MapList="36"/>'):
+            with self.subTest(groups=groups):
+                self.write('KT_AutoPath/AutoPath.xml', f'<AutoPath><MapGroup>{groups}</MapGroup></AutoPath>')
+                with self.assertRaises(RuntimeError):
+                    self.rules()
 
     def test_nonzero_mp_cost_added_to_basic_curve_is_rejected(self):
         self.assertEqual(len(self.rules()), 1)

@@ -54,7 +54,7 @@ inline MainGoal main_goal(const Catalog& catalog,const Observed& observed,int le
         return {nullptr,false,"next task conditions not met"};
     return {selected,false,{}};
 }
-inline bool supported_main_target(int type){return type==0||type==1||type==2||type==3||type==4||type==5||type==8;}
+inline bool supported_main_target(int type){return (type>=0&&type<=5)||type==8||type==9||type==10;}
 inline std::optional<int> required_item(const Task& t){
     int id=0;const auto& v=t.props;
     const auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),id);
@@ -92,6 +92,8 @@ inline TalkDecision talk_decision(const Task& t,const Active* active,const Obser
             return {TalkAction::complete,t.id,{}};
         return {TalkAction::open,0,"need verified turn-in dialog"};
     }
+    // Talking never advances these: the faction or craft step has to run first.
+    if(t.target_type==9||t.target_type==10)return {TalkAction::blocked,0,"quest needs its faction or craft step"};
     if(t.target_type==8){
         const auto choice=quiz_answer(t.question);
         if(choice&&dialog.choices.contains(*choice)&&param.empty()&&dialog.choices.contains(100))

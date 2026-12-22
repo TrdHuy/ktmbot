@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from quest_map_source import admits
 
 
 def hunt_rules(bundle, folder, map_id, tasks):
@@ -33,7 +34,7 @@ def hunt_rules(bundle, folder, map_id, tasks):
     if len(candidates)!=1:return []
     s=candidates[0]
     catalog={int(m.attrib['ID']):m.attrib for m in ET.parse(mobs_path).iter('Monster')}
-    codes={int(t['TargetNPC']) for t in tasks if t.get('TargetType') in ('1','2') and int(t.get('TargetNum','0'))>0 and int(t.get('TargetMapCode','-1')) in (-4,-1,0,map_id)}
+    codes={int(t['TargetNPC']) for t in tasks if t.get('TargetType') in ('1','2') and int(t.get('TargetNum','0'))>0 and admits(bundle,int(t.get('TargetMapCode','0')),map_id)}
     sha=hashlib.sha256(b''.join(p.read_bytes() for p in (skill_path,props_path,mobs_path,spawns_path,settings_path))).hexdigest()
     rows=[]
     for m in ET.parse(spawns_path).iter('Monster'):

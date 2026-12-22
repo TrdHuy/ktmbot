@@ -16,6 +16,8 @@ import stat
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from quest_map_source import admits
+from quest_objective_source import craft_rules, faction_rule
 from quest_shop_source import rules_for
 from monster_drop_oracle import validated_money_ledger, validated_wire_ledger
 from food_oracle import validated_food_ledger
@@ -173,7 +175,7 @@ def hunt_kill_counts(bundle, chain, receipts):
         task,map_id,_,_,monster,actor,hp0,hp1,damage,kind=map(int,match.groups())
         t=tasks.get(task,{})
         require(task in chain and t.get('TargetType') in ('1','2') and int(t.get('TargetNPC','0'))==monster and
-                map_id>0 and actor>0 and hp0>0,'unrelated combat receipt')
+                admits(bundle,int(t.get('TargetMapCode','0')),map_id) and actor>0 and hp0>0,'unrelated combat receipt')
         require((kind in (4,5) and damage>0) or (kind in (1,2,3) and damage==0 and hp1>0),
                 'invalid combat outcome')
         if hp1==0: counts[task]+=1
@@ -204,11 +206,12 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
                       food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None,
                       loot_intents=(), loot_selections=(), loot_options=None,
                       potion_intents=(), potion_options=None, movement_intents=(), movement_options=None,
-                      movement_cancel=None, worker_log=None, food_shop=False):
+                      movement_cancel=None, worker_log=None, food_shop=False, faction_options=None):
     """Calculate expected persisted rewards independently of the C++ planner.
 
-    Scope: deterministic mainline talk/quiz, reviewed item use, transfer and
-    bound-silver purchase. Unsupported target/reward shapes cannot produce a DB PASS.
+    Scope: deterministic mainline talk/quiz, reviewed item use, transfer,
+    bound-silver purchase, certain one-material crafting and joining the one
+    faction the case chose (faction_options). Unsupported target/reward shapes cannot produce a DB PASS.
     """
     config=Path(bundle)/'resources/Config/Config'
     task_file=config/'KT_Task/SystemTasks.xml'
@@ -250,7 +253,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
         require(not t.get('OtherTaskaward') and not t.get('RandomTaskaward') and int(t.get('DongKhoa','0'))==0,
                 'unsupported variable reward in oracle')
         kind=int(t['TargetType'])
-        require(kind in (0,1,2,3,4,5,8),'unsupported target type in DB oracle')
+        require(kind in (0,1,2,3,4,5,8,9,10),'unsupported target type in DB oracle')
         # Apply only independently source-validated normal-food receipts at
         # their hunt objective, before later rewards/purchases. Never infer
         # how much food was used from the final persisted bag difference.
@@ -307,6 +310,18 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
             item,count=int(t['PropsName']),int(t['TargetNum'])
             require(count>0 and items[item]>=count,'expected item unavailable before objective')
             items[item]-=count
+        if kind==9:
+            # Joining happens once, before turn-in: 3 tokens (Lua) + 2 faction items (C#).
+            require(faction_options is not None,'faction quest needs the faction chosen for this case')
+            for item,count in faction_rule(bundle,**faction_options)['gifts'].items():items[item]+=count
+        if kind==10:
+            item,count=int(t['PropsName']),int(t['TargetNum'])
+            # The server counts copies already in the bag; the product is kept.
+            for _ in range(max(0,count-items[item])):
+                rule=craft_rules(bundle,[t]).get(item)
+                require(rule is not None and rule['skill_level']==1 and rule['cost']==0,'unsupported craft recipe in oracle')
+                require(items[rule['material']]>=rule['material_count'],'expected craft material unavailable')
+                items[rule['material']]-=rule['material_count'];items[item]+=1
         for entry in filter(None,t.get('Taskaward','').split('#')):
             v=entry.split(','); require(len(v)>=2,'invalid fixed reward')
             item,count=map(int,v[:2]);require(item>0 and count>0,'invalid reward values')
@@ -336,7 +351,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
         require(maps_file.is_file(),'missing destination NPC map config')
         for entry in ET.parse(maps_file).iter('Map'):
             map_id=int(entry.attrib['ID'])
-            if int(final.get('DestMapCode','0'))>0 and map_id!=int(final['DestMapCode']):continue
+            if not admits(bundle,int(final.get('DestMapCode','0')),map_id):continue
             npc_file=Path(bundle)/'resources/Config/MapConfig'/entry.attrib['MapCode']/'npcs.xml'
             if not npc_file.is_file():continue
             for npc in ET.parse(npc_file).iter('NPC'):
@@ -385,11 +400,11 @@ def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=Non
                     food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None,
                     loot_intents=(), loot_selections=(), loot_options=None,
                     potion_intents=(), potion_options=None, movement_intents=(), movement_options=None,
-                    movement_cancel=None, worker_log=None, food_shop=False):
+                    movement_cancel=None, worker_log=None, food_shop=False, faction_options=None):
     expected=expected_mainline(oracle.bundle,before,chain,kill_counts,money_events,wire_capture,receipts,
                                food_intents,food_items,food_maps,recovery_intents,recovery_options,
                                loot_intents,loot_selections,loot_options,potion_intents,potion_options,
-                               movement_intents,movement_options,movement_cancel,worker_log,food_shop)
+                               movement_intents,movement_options,movement_cancel,worker_log,food_shop,faction_options)
     path=Path(evidence)/'gamedb-oracle.json'
     deadline=time.monotonic()+timeout; error='no sample'; actual=None; previous=None
     while time.monotonic()<deadline:

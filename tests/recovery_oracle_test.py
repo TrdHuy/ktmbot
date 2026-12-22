@@ -161,6 +161,10 @@ class RecoveryOracleTest(unittest.TestCase):
                                       '<Map ID="35" MapCode="hunt" MapType="fight" MapLevel="0"/></Maps>')
         self.fixture.villages.write_text('<NewbieVillage><Village ID="6" PosX="40" PosY="60"/></NewbieVillage>')
         self.options['map_ids'] = [6, 35]
+        # Negative TargetMapCode is an AutoPath map group (-1 villages, -4 near fields).
+        (self.fixture.config / 'KT_AutoPath').mkdir()
+        (self.fixture.config / 'KT_AutoPath/AutoPath.xml').write_text(
+            '<AutoPath><MapGroup><Group ID="-1" MapList="6"/><Group ID="-4" MapList="35"/></MapGroup></AutoPath>')
         self.chain = [116, 117]
         (self.fixture.config / 'KT_Task/SystemTasks.xml').write_text(
             '<Tasks><Task ID="116" TargetType="0"/>'
