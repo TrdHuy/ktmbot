@@ -102,6 +102,27 @@ class RecoveryHarnessTest(unittest.TestCase):
         self.assertFalse((self.evidence / 'recovery-journal-check.json').exists())
         self.assertFalse((self.evidence / 'gamedb-oracle.json').exists())
 
+    def test_optional_recovery_without_death_is_recorded_as_not_exercised(self):
+        capture = self.recovery.capture([
+            {'kind': 'open', 'conn': 1}, {'kind': 'close', 'conn': 1}])
+        proof = harness.check_recovery_receipts(
+            self.bundle, self.recovery.before, self.recovery.chain, [], [],
+            dict(self.options, optional=True), capture, self.evidence)
+        self.assertEqual((proof['completed_cycles'], proof['coverage']), (0, 'NOT_EXERCISED'))
+        recorded = json.loads((self.evidence / 'recovery-journal-check.json').read_text())
+        self.assertEqual(recorded['result'], 'NOT_EXERCISED')
+        self.assertIs(recorded['full_e2e_pass'], False)
+
+    def test_optional_recovery_still_rejects_an_incomplete_cycle(self):
+        rows = [r for r in self.recovery.receipts if r[2] == harness.REVIVE]
+        keep = {(r[0], r[1]) for r in rows}
+        contexts = [c for c in self.recovery.contexts if (c['bot_id'], c['intent_id']) in keep]
+        self.assertTrue(rows)
+        with self.assertRaises(RuntimeError):
+            harness.check_recovery_receipts(
+                self.bundle, self.recovery.before, self.recovery.chain, rows, contexts,
+                dict(self.options, optional=True), self.recovery.capture(), self.evidence)
+
     def test_valid_recovery_component_does_not_claim_persisted_or_full_pass(self):
         proof = harness.check_recovery_receipts(
             self.bundle, self.recovery.before, self.recovery.chain,

@@ -611,15 +611,18 @@ def validated_recovery_ledger(bundle, before, chain, receipts, contexts=(), reco
     if recovery_options is None:
         require(not selected and not contexts, 'recovery receipts without explicit recovery policy')
         return None
-    rules = recovery_rules(bundle, **recovery_options)
+    # optional: a long run may never die; any death it does have must still form a full cycle.
+    optional = recovery_options.get('optional') is True
+    rules = recovery_rules(bundle, **{k: v for k, v in recovery_options.items() if k != 'optional'})
     tasks = {int(x.attrib['ID']): x.attrib for x in ET.parse(Path(bundle) /
              'resources/Config/Config/KT_Task/SystemTasks.xml').iter('Task')}
     actions = _journal(before, chain, receipts, contexts, rules, tasks)
     casts, portals = _journal_actions(receipts)
     wire = _wire(wire_capture, actions, casts, portals, before['role'], rules)
     cycles, gate_sources = _cycles(bundle, rules, tasks, actions, casts, portals, wire)
-    require(cycles, 'explicit recovery QA did not exercise a complete death/revive/sit/return/hit cycle')
-    return {'basis': 'reviewed source + original authority-bound journal + independent raw packets; final DB is comparison only',
+    require(cycles or (optional and not actions),
+            'explicit recovery QA did not exercise a complete death/revive/sit/return/hit cycle')
+    return {'coverage': 'PASS' if cycles else 'NOT_EXERCISED', 'basis': 'reviewed source + original authority-bound journal + independent raw packets; final DB is comparison only',
             'confirmed_revives': sum(a['operation'] == REVIVE for a in actions),
             'confirmed_sits': sum(a['operation'] == SIT for a in actions), 'completed_cycles': len(cycles),
             'expected_costs': {'xp': 0, 'silver': 0, 'bound_silver': 0, 'items': {}},

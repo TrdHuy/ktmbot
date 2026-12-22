@@ -215,7 +215,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
     recovery = None
     if recovery_options is not None:
         require(hunts, 'recovery QA requires a reviewed source hunt')
-        recovery = recovery_rules(bundle, **recovery_options)
+        recovery = recovery_rules(bundle, **{k: v for k, v in recovery_options.items() if k != 'optional'})
         write_recovery_policy(directory, recovery)
         (directory/'hunt-recovery-source.json').write_text(json.dumps(recovery, indent=2)+'\n')
     potion = None
@@ -329,6 +329,8 @@ def recovery_qa_options(args, oracle):
     if settle is not None:
         require(type(settle) is int and 1 <= settle <= 10000, 'recovery entry settle must be 1..10000ms')
         options['sit_entry_settle_ms'] = settle
+    if getattr(args, 'recovery_optional', False):
+        options['optional'] = True
     return options
 
 
@@ -411,7 +413,7 @@ def check_recovery_receipts(bundle, before, chain, rows, contexts, options, capt
         raise
     if proof is not None:
         (Path(evidence)/'recovery-journal-check.json').write_text(json.dumps({
-            'result': 'WIRE_JOURNAL_VALIDATED', 'full_e2e_pass': False, 'proof': proof}, indent=2)+'\n')
+            'result': 'WIRE_JOURNAL_VALIDATED' if proof['completed_cycles'] else 'NOT_EXERCISED', 'full_e2e_pass': False, 'proof': proof}, indent=2)+'\n')
     return proof
 
 
@@ -1095,6 +1097,7 @@ if __name__=='__main__':
                    help='let the bot restock --hunt-food items at the reviewed tavern (bound silver, then silver if allowed)')
     p.add_argument('--hunt-recovery-hp',type=int,default=None,metavar='PERCENT',
                    help='explicit ordinary recovery HP target; requires the other recovery options and fresh wire-audited Oracle hunt')
+    p.add_argument('--recovery-optional',action='store_true',help='a run without any death is NOT_EXERCISED, not FAIL; any death must still complete a full cycle')
     p.add_argument('--recovery-max-revives',type=int,default=None,help='explicit bounded ordinary town revival count')
     p.add_argument('--recovery-sit-timeout-ms',type=int,default=None,help='explicit bounded sitting recovery timeout')
     p.add_argument('--recovery-entry-settle-ms',type=int,default=None,help='explicit bounded heuristic delay after fresh entry; actual server posture and HP receipts remain mandatory')
