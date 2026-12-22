@@ -1,11 +1,12 @@
 #include "async_bot.hpp"
+#include "../session/contract/session.hpp"
+#include "../session/protocol/gameplay_catalog.hpp"
 #include "../persistence/store.hpp"
 #include "../observability/trace.hpp"
 #include <ktmcore/version.hpp>
 #include <curl/curl.h>
 #include <openssl/evp.h>
 #include <signal.h>
-#include <poll.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <memory>
@@ -99,7 +100,8 @@ int main(int argc,char** argv){
             std::size_t(param("KTM_BOT_TRACE_LINES",500,0,20000)),
             std::uint64_t(param("KTM_BOT_TRACE_MAX_MB",16,1,4096))*1024*1024});
         std::set<std::string> trace_errors;
-        sdk::AsyncSdk auth(auth_limit);
+        // Khai báo trước danh sách bot: kết nối phải hủy trước pool.
+        const auto pool=ktmbot::session::make_connection_pool(std::size_t(auth_limit));
         auto since=db::current_ms();
         std::mt19937_64 engine(std::random_device{}());
         std::string worker_id="wk"+std::to_string(getpid())+std::to_string(engine()&0xffff);
@@ -186,11 +188,12 @@ int main(int argc,char** argv){
                     cfg.reconnect_budget=from_policy(pol,"reconnect_budget",3);
                     cfg.retry_backoff_ms=from_policy(pol,"retry_backoff_ms",5500);
                     cfg.max_queued_bytes=std::size_t(from_policy(pol,"max_queued_bytes",1048576));
+                    cfg.holds_lease=[&store,bid=b.id,lease]{return store.holds(bid,lease);};
                     auto role_callback=[&store,bid=b.id,lease](std::int64_t role){
                         return store.holds(bid,lease)&&store.update_role(bid,role);
                     };
                     try{
-                        Managed managed{std::make_unique<worker::AsyncBot>(std::move(cfg),std::move(role_callback)),lease,now,0};
+                        Managed managed{std::make_unique<worker::AsyncBot>(*pool,std::move(cfg),std::move(role_callback),traces->bot(b.id)),lease,now,0};
                         active.emplace(b.id,std::move(managed));
                         store.mark_status(b.id,"starting");
                     }catch(...){store.release(b.id,lease);throw;}
@@ -208,41 +211,16 @@ int main(int argc,char** argv){
                     ++it;
                 }
             }
-            auth.poll();
-            for(auto& completion:auth.completed()){
-                auto it=active.find(completion.bot);
-                if(it==active.end())continue;
-                obs::BotScope scope(traces->bot(it->first));
-                if(!store.holds(it->first,it->second.lease)) {it->second.client->close();continue;}
-                try {it->second.client->on_auth(completion);}
-                catch(const std::exception& e){it->second.client->suspend(e.what());}
-            }
-            // Admit bounded asynchronous SDK jobs; no shared event loop waiting on one SDK request.
+            // Một lần chờ chung cho mọi socket và lượt đăng nhập SDK, rồi từng bot chạy một nhịp
+            // (I/O, đăng nhập, nhịp tim trong session; gameplay trong AsyncBot) trong phạm vi log của bot.
+            pool->wait(30);
             for(auto& [id,item]:active){
                 obs::BotScope scope(traces->bot(id));
-                if(!item.client->pending_auth())item.client->request_auth(auth);
-            }
-            for(auto& [id,item]:active){
-                obs::BotScope scope(traces->bot(id));
-                try{item.client->tick();}
+                try{item.client->turn();}
                 catch(const std::exception& e){item.client->suspend(e.what());}
-            }
-            std::vector<pollfd> fds;std::vector<worker::AsyncBot*> sockets;
-            for(auto& [id,item]:active){
-                if(item.client->fd()>=0){fds.push_back({item.client->fd(),item.client->events(),0});sockets.push_back(item.client.get());}
             }
             auto online=std::count_if(active.begin(),active.end(),[](const auto& x){return x.second.client->online();});
             peak_online=std::max(peak_online,static_cast<std::uint64_t>(online));
-            if(!fds.empty()){
-                int rc=::poll(fds.data(),fds.size(),30);
-                if(rc<0&&errno!=EINTR)throw std::runtime_error("socket poll failed");
-                for(size_t i=0;i<fds.size();++i){
-                    if(fds[i].revents && store.holds(sockets[i]->id(),active.at(sockets[i]->id()).lease)){
-                        obs::BotScope scope(traces->bot(sockets[i]->id()));
-                        sockets[i]->on_network(fds[i].revents);
-                    }
-                }
-            }else std::this_thread::sleep_for(std::chrono::milliseconds(30));
             if(qa_move){
                 for(const auto& [id,item]:active)if(item.client->qa_move_failed())
                     throw std::runtime_error("QA movement failed; no automatic replay");
@@ -268,7 +246,7 @@ int main(int argc,char** argv){
                 }
                 traces->flush();
                 std::cout<<"worker-heartbeat=OK active="<<active.size()<<" online="<<online
-                         <<" pending-auth="<<auth.pending()<<"\n"<<std::flush;
+                         <<" pending-auth="<<pool->pending_auth()<<"\n"<<std::flush;
             }
         }
         std::uint64_t frames=0,sent=0,ack=0,reconnects=0;

@@ -17,7 +17,7 @@ Tiến trình worker: nhận bot từ store, giữ lease, mỗi bot một kết 
 ## Code chuyển về đây
 
 - src/worker/daemon.cpp
-- phần điều phối trong src/worker/async_bot.hpp (lease, budget, gọi brain, log activity)
+- phần điều phối trong src/worker/async_bot.hpp (lease, budget, gọi brain, log activity); phần kết nối đã tách sang `session` (dùng qua `ConnectionPool`/`GameConnection` và `ConnectionHooks`)
 - app/poc/pool.cpp (POC, nếu giữ)
 
 ## Build và test riêng

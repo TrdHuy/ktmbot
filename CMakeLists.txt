@@ -24,7 +24,7 @@ target_compile_features(ktmbot-manager PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-manager PRIVATE SQLite::SQLite3 Threads::Threads)
 add_executable(ktmbot-worker src/worker/daemon.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
-target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
+target_link_libraries(ktmbot-worker PRIVATE ktmbot_session ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
 if(BUILD_TESTING)
   add_executable(ktmbot-store-test tests/store_test.cpp)
@@ -140,5 +140,4 @@ if(BUILD_TESTING)
 endif()
 
 # Module đã chuyển
-# session: mới dời file, AGENTS.md còn "đang chuyển" tới khi cài make_game_connection.
 add_subdirectory(src/session)

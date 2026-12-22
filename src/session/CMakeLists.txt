@@ -1,8 +1,8 @@
-# Module session (architecture §8). Hiện chỉ có header: kết nối, giao thức, trạng thái thế giới.
-# make_game_connection chưa cài; phần kết nối còn nằm trong src/worker/async_bot.hpp.
-add_library(ktmbot_session INTERFACE)
-target_link_libraries(ktmbot_session INTERFACE ktmcore::ktmcore)
-target_compile_features(ktmbot_session INTERFACE cxx_std_20)
+# Module session (architecture §8): một kết nối game của một bot.
+# Public: contract/session.hpp (make_connection_pool). Phần còn lại là cài đặt riêng của module.
+add_library(ktmbot_session STATIC connection_pool.cpp)
+target_compile_features(ktmbot_session PUBLIC cxx_std_20)
+target_link_libraries(ktmbot_session PUBLIC ktmcore::ktmcore PRIVATE PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB)
 
 if(BUILD_TESTING)
   add_executable(ktmbot-session-test tests/session_monitor_test.cpp)
@@ -17,4 +17,7 @@ if(BUILD_TESTING)
   add_executable(ktmbot-async-network-test tests/async_network_test.cpp)
   target_link_libraries(ktmbot-async-network-test PRIVATE ktmbot_session Threads::Threads)
   add_test(NAME async_network COMMAND ktmbot-async-network-test)
+  add_executable(ktmbot-session-connection-test tests/connection_test.cpp)
+  target_link_libraries(ktmbot-session-connection-test PRIVATE ktmbot_session)
+  add_test(NAME session_connection COMMAND ktmbot-session-connection-test)
 endif()
