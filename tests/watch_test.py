@@ -358,6 +358,8 @@ class WatchTest(unittest.TestCase):
         self.assertIn(f'"watchRoute": "ws://127.0.0.1:{self.port}/watch/bot1"', page)
         self.assertIn('<base href="/game/">', page)
         self.assertIn("'nonce-", self.last.headers['Content-Security-Policy'])
+        # Bản web Godot gọi JavaScriptBridge.eval (đọc window.ktmOrigin, kho lưu trữ trình duyệt).
+        self.assertIn("'unsafe-eval'", self.last.headers['Content-Security-Policy'])
         self.assertEqual(self.ws(ticket).status, 101, 'vé trong trang dùng được')
         self.assertEqual(self.get('/watch-page/bot2?cluster=qa')[0], 409)
 

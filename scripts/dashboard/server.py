@@ -228,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
         html = index.read_text(errors='replace').replace('<script', f'<script nonce="{nonce}"', )
         head = html.find('<head>')
         html = html[:head + 6] + '<base href="/game/">' + script + html[head + 6:] if head >= 0 else script + html
-        csp = (f"default-src 'self' data: blob:; script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval' blob:; "
+        csp = (f"default-src 'self' data: blob:; script-src 'self' 'nonce-{nonce}' 'unsafe-eval' 'wasm-unsafe-eval' blob:; "
                "style-src 'self' 'unsafe-inline'; connect-src * data: blob:; img-src * data: blob:; media-src * data: blob:; "
                "worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'")
         self.reply(200, html.encode(), 'text/html', headers=[('Content-Security-Policy', csp), *self.app.watch.isolation_headers()])
