@@ -30,6 +30,7 @@ Trang dùng HTTP và **không có đăng nhập**: ai vào được địa chỉ
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
 | `tasks_file`, `maps_file` | File `SystemTasks.xml` và `MapConfig.xml` để hiện tên nhiệm vụ, tên map (không bắt buộc) |
 | `web_client_dir` | Thư mục bản web của ktmcli (`scripts/export_web.py`). Có thì dashboard phục vụ ở `/game/` và bật nút **Xem trong game** (không bắt buộc) |
+| `content_origin` | URL dịch vụ content (không có CORS). Có thì dashboard chuyển `GET /content/<đường dẫn>` tới đó và trang xem đặt `window.ktmOrigin` |
 | `web_globals` | Biến `window` thêm cho trang xem, nếu bản web cần (không bắt buộc) |
 | `web_isolation` | `true` thì thêm COOP/COEP cho `/game/`. Bản export đơn luồng không cần, mặc định tắt |
 | `clusters` | Mỗi cụm gồm một manager, một worker và một file dữ liệu |

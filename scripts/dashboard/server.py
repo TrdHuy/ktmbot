@@ -3,6 +3,7 @@
 import behavior
 import argparse
 import hmac
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -12,7 +13,7 @@ import signal
 import sqlite3
 import threading
 import time
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from cluster import Cluster, Refused
 import watch
@@ -42,6 +43,9 @@ class App:
                 raise ValueError(f'Mã cụm không hợp lệ hoặc bị trùng: {cluster.id}')
             self.clusters[cluster.id] = cluster
         folder = spec.get('web_client_dir')
+        self.content_origin = spec.get('content_origin')
+        if self.content_origin and urlsplit(self.content_origin).scheme not in ('http', 'https'):
+            raise ValueError('content_origin phải là URL http hoặc https')
         self.watch = watch.Watch(self, place(folder) if folder else None, spec.get('web_globals', {}),
                                  spec.get('web_isolation') is True)
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
@@ -217,7 +221,9 @@ class Handler(BaseHTTPRequestHandler):
         ticket = self.app.watch.issue(cluster, bot)['ticket']
         scheme = 'wss' if self.headers.get('X-Forwarded-Proto') == 'https' else 'ws'
         nonce = secrets.token_urlsafe(16)
-        values = {**self.app.watch.globals, 'watchRoute': f"{scheme}://{self.headers['Host']}/watch/{bot}", 'watchTicket': ticket}
+        scheme_page = 'https' if scheme == 'wss' else 'http'
+        extra = {'ktmOrigin': f"{scheme_page}://{self.headers['Host']}/content/"} if self.app.content_origin else {}
+        values = {**self.app.watch.globals, **extra, 'watchRoute': f"{scheme}://{self.headers['Host']}/watch/{bot}", 'watchTicket': ticket}
         script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});</script>'
         html = index.read_text(errors='replace').replace('<script', f'<script nonce="{nonce}"', )
         head = html.find('<head>')
@@ -244,7 +250,42 @@ class Handler(BaseHTTPRequestHandler):
             while chunk := stream.read(1 << 16):
                 self.wfile.write(chunk)
 
+    def content_proxy(self, url):
+        """GET /content/<đường dẫn>: lấy từ content_origin và chuyển tiếp theo khối (dịch vụ content không có CORS)."""
+        base = self.app.content_origin
+        relative = unquote(url.path[len('/content/'):])
+        if not base or '\\' in relative or '\0' in relative or '..' in relative.split('/'):
+            return self.reply(404, {'error': 'Không có tệp này'})
+        target = urlsplit(base)
+        path = target.path.rstrip('/') + '/' + quote(relative) + ('?' + url.query if url.query else '')
+        connection = (http.client.HTTPSConnection if target.scheme == 'https' else http.client.HTTPConnection)(target.netloc, timeout=20)
+        started = False
+        try:
+            connection.request('GET', path, headers={'Accept-Encoding': 'identity', 'User-Agent': 'ktmbot-dashboard'})
+            upstream = connection.getresponse()
+            started = True
+            self.send_response(upstream.status)
+            self.send_header('Content-Type', upstream.getheader('Content-Type', 'application/octet-stream'))
+            length = upstream.getheader('Content-Length')
+            if length and length.isdecimal():
+                self.send_header('Content-Length', length)
+            else:
+                self.close_connection = True
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
+            while chunk := upstream.read(1 << 16):
+                self.wfile.write(chunk)
+        except (OSError, http.client.HTTPException):
+            if not started:
+                return self.reply(502, {'error': 'Không nối được dịch vụ content'})
+            self.close_connection = True
+        finally:
+            connection.close()
+
     def read(self, url):
+        if url.path.startswith('/content/'):
+            return self.content_proxy(url)
         if url.path.startswith('/watch/'):
             return self.watch_socket(url.path[7:])
         if url.path.startswith('/watch-page/'):

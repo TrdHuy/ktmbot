@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts/dashboard'))
@@ -380,6 +380,66 @@ class WatchTest(unittest.TestCase):
         (self.folder / 'w.log').write_text('x\n')   # bị cắt: worker mới chưa in cổng
         log.poll()
         self.assertIsNone(log.viewer_port)
+
+    # --- proxy content ---
+    def content_server(self):
+        seen, payload = [], bytes(range(256)) * 1000 + b'\x00end'
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                seen.append(self.path)
+                if self.path.startswith('/v2/catalog.json'):
+                    body, kind = b'{"a":1}', 'application/json'
+                else:
+                    body, kind = payload, 'application/octet-stream'
+                self.send_response(200 if not self.path.startswith('/v2/missing') else 404)
+                self.send_header('Content-Type', kind)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        upstream = ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
+        threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        self.addCleanup(upstream.server_close)
+        self.addCleanup(upstream.shutdown)
+        self.config['content_origin'] = f'http://127.0.0.1:{upstream.server_address[1]}/v2/'
+        self.start()
+        return seen, payload
+
+    def test_content_proxy_streams_exact_bytes_and_blocks_traversal(self):
+        seen, payload = self.content_server()
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        c.request('GET', '/content/regions/a.zip?x=1')
+        r = c.getresponse()
+        self.assertEqual((r.status, r.getheader('Content-Type'), r.read()), (200, 'application/octet-stream', payload))
+        c.close()
+        self.assertEqual(seen, ['/v2/regions/a.zip?x=1'])
+        self.assertEqual(self.get('/content/catalog.json')[1], '{"a":1}')
+        self.assertEqual(self.last.headers['Content-Type'], 'application/json')
+        self.assertEqual(self.get('/content/missing')[0], 404, 'giữ mã trạng thái upstream')
+        before = len(seen)
+        for bad in ('/content/../x', '/content/%2e%2e/x', '/content/a/%2E%2E/b', '/content/a%5c..%5cb'):
+            self.assertEqual(self.get(bad)[0], 404, bad)
+        c = http.client.HTTPConnection('127.0.0.1', self.port)
+        c.request('POST', '/content/catalog.json', '{}', {'Content-Type': 'application/json'})
+        self.assertIn(c.getresponse().status, (403, 404))
+        self.assertEqual(len(seen), before, 'không yêu cầu nào tới upstream')
+
+    def test_content_proxy_off_without_config_and_upstream_down(self):
+        self.assertEqual(self.get('/content/catalog.json')[0], 404)
+        self.config['content_origin'] = f'http://127.0.0.1:{free_port()}/'
+        self.start()
+        self.assertEqual(self.get('/content/catalog.json')[0], 502)
+
+    def test_host_page_sets_ktm_origin_only_with_content_origin(self):
+        self.serve_hub([])
+        self.assertNotIn('ktmOrigin', self.get('/watch-page/bot1?cluster=qa')[1])
+        self.content_server()
+        page = self.get('/watch-page/bot1?cluster=qa')[1]
+        self.assertIn(f'"ktmOrigin": "http://127.0.0.1:{self.port}/content/"', page)
 
     # --- nút ---
     def test_state_tells_the_button(self):
