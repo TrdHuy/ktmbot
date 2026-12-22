@@ -27,7 +27,7 @@ class QaQuest {
     gameplay::quest::Observed observed_;
     std::optional<contracts::ProtocolRequest> pending_;
     std::uint64_t generation_=0,sent_serial_=0,next_=0;
-    std::int64_t before_level_=0,before_xp_=0,after_level_=0,after_xp_=0,actor_=0,base_gain_=0;
+    std::int64_t before_level_=0,before_xp_=0,after_level_=0,after_xp_=0,actor_=-1,base_gain_=0;
     gameplay::quest::TurnInBaseline turn_in_;
     bool started_=false,next_round_=false,drop_requested_=false,drop_injected_=false;
     bool indeterminate(const QaFinishIntent& finish){
@@ -119,7 +119,7 @@ public:
                 // The ordinary server automatically grants the initial task at
                 // first login. Verify a separate client-driven acceptance of its
                 // source-config successor, which has the same quest giver.
-                next_round_=true;stage_=Stage::open;started_=false;actor_=0;next_=now+cfg.click_gap;
+                next_round_=true;stage_=Stage::open;started_=false;actor_=-1;next_=now+cfg.click_gap;
                 return false;
             }
             const auto* successor=observed_.active(cfg.next_task);
@@ -137,7 +137,7 @@ public:
             if(next_round_&&(!observed_.completed(cfg.task)||observed_.active(cfg.next_task)||observed_.completed(cfg.next_task))){fail("successor must be unaccepted after starter reload");return false;}
             for(const auto& [id,npc]:world.population.residents)
                 if(npc&&npc->number(2)==cfg.npc&&std::hypot(double(npc->number(5)-role.number(13)),double(npc->number(6)-role.number(14)))<=100){actor_=id;break;}
-            if(!actor_)return false; // harness owns bounded timeout if NPC never becomes visible
+            if(actor_<0)return false; // harness owns bounded timeout if NPC never becomes visible
             started_=true;generation_=view.session.connection_generation;
             if(!next_round_){
                 before_level_=role.number(5);before_xp_=role.number(9);

@@ -392,6 +392,12 @@ class Source:
                               'WHERE bot_id=? ORDER BY rowid DESC LIMIT ?', (bot_id, limit)).fetchall()
             audit = db.execute("SELECT at_ms,action,detail FROM audit WHERE bot_id=? AND action<>'role' "
                                'ORDER BY id DESC LIMIT 20', (bot_id,)).fetchall()
+            try:
+                history = db.execute("SELECT at_ms,scope,subject,key,old_value,new_value,actor FROM config_history "
+                                     "WHERE (scope='bot' AND subject=?) OR scope='world' OR (scope='group' AND subject=?) "
+                                     'ORDER BY revision DESC LIMIT 40', (bot_id, bot['group'])).fetchall()
+            except sqlite3.OperationalError:  # older store without history
+                history = []
         finally:
             db.close()
         steps = [{'id': r['intent_id'], 'operation': r['operation'], 'status': r['status'], 'at': r['at_ms'],
@@ -404,6 +410,7 @@ class Source:
             log = self.logs['worker'].tail(limit=200, wanted=None if alone else
                                            lambda text, owner: owner == bot_id if owner else names.search(text))
         return {'bot': bot, 'steps': steps, 'audit': [dict(r) for r in audit], 'log': log,
+                'config_history': [dict(r) for r in history],
                 'log_complete': alone or named, 'trace_files': self.trace_files(bot_id)}
 
     def log_tail(self, role, after):

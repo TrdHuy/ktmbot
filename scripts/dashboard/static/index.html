@@ -8,18 +8,10 @@
 <script src="/app.js" defer></script>
 </head>
 <body>
-<form id="login" hidden>
-  <h1>Quản lý bot</h1>
-  <label for="password">Mật khẩu</label>
-  <input id="password" type="password" autocomplete="current-password" required>
-  <button class="primary">Đăng nhập</button>
-  <p id="login-error" class="bad" role="alert"></p>
-</form>
-<div id="app" hidden>
+<div id="app">
   <header>
     <h1>Quản lý bot</h1>
     <span id="fresh" role="status"></span>
-    <button id="logout">Đăng xuất</button>
   </header>
   <main>
     <div id="clusters"></div>

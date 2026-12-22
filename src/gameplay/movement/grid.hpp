@@ -75,9 +75,17 @@ public:
         route.configure_scene();route.limit=search_limit;route.diagonal=false;
         const auto nodes=route.find(cell(from),cell(to));
         if(nodes.size()<2)return result;
+        const auto center=[](Point p){
+            return Position{float(p.x*cell_size+cell_size/2),float(p.y*cell_size+cell_size/2)};
+        };
+        // Route::find proves center-to-center segments, while the real endpoints
+        // can be anywhere inside their cells. When that offset makes the first or
+        // last segment clip an obstacle, travel through the endpoint's own center.
         std::vector<Position> points{from};
-        for(std::size_t i=1;i+1<nodes.size();++i)
-            points.push_back({float(nodes[i].x*cell_size+cell_size/2),float(nodes[i].y*cell_size+cell_size/2)});
+        const auto first=nodes.size()>2?center(nodes[1]):to;
+        if(!clear(from,first))points.push_back(center(nodes.front()));
+        for(std::size_t i=1;i+1<nodes.size();++i)points.push_back(center(nodes[i]));
+        if(!clear(points.back(),to))points.push_back(center(nodes.back()));
         points.push_back(to);
         for(std::size_t i=1;i<points.size();++i)if(!clear(points[i-1],points[i]))return result;
         result.path=std::move(points);return result;

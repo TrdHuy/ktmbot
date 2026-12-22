@@ -1,7 +1,6 @@
 {
   "listen": ["127.0.0.1:8727"],
   "extra_hosts": [],
-  "password_file": "password.hash",
   "idle_seconds": 180,
   "run_folders": ["runs"],
   "tasks_file": "knowledge/SystemTasks.xml",

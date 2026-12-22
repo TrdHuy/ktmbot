@@ -2,6 +2,7 @@
 
 #include "../../contracts/capability.hpp"
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -13,7 +14,8 @@ struct Position2D {
     friend constexpr bool operator==(const Position2D&, const Position2D&) = default;
 };
 
-struct RecoveryPolicy {
+// Separate from the ordinary revival/sitting RecoveryPolicy in this category.
+struct StuckPolicy {
     std::uint64_t stuck_after_ms = 0;
     std::uint64_t retry_delay_ms = 0;
     std::uint32_t max_repaths = 0;
@@ -30,18 +32,19 @@ enum class TravelPhase { idle, moving, arrived, repath_needed, exhausted, resync
 // The worker owns dispatch/lease; this object never sends packets or schedules retries.
 class StuckRecovery {
 public:
-    explicit StuckRecovery(RecoveryPolicy policy) : policy_(policy) {
+    explicit StuckRecovery(StuckPolicy policy) : policy_(policy) {
         if (!policy_.valid()) throw std::invalid_argument("invalid movement recovery policy");
     }
 
     void begin(contracts::ProtocolRequest request, Position2D origin,
                Position2D target, std::uint64_t now_ms) {
-        if (!request.valid() || request.capability_id != "b1.move")
+        if (!request.valid() || request.capability_id != "b1.move" ||
+            !now_ms || request.deadline_monotonic_ms <= now_ms)
             throw std::invalid_argument("invalid movement intent");
         request_ = std::move(request);
         origin_ = last_position_ = origin;
         goal_ = target;
-        last_progress_at_ = now_ms;
+        last_progress_at_ = last_observation_at_ = now_ms;
         next_retry_at_ = 0;
         repaths_ = 0;
         phase_ = TravelPhase::moving;
@@ -64,6 +67,15 @@ public:
             return phase_;
         }
         if (phase_ != TravelPhase::moving) return phase_;
+        if (now_ms < last_observation_at_) {
+            phase_ = TravelPhase::resync_required;
+            return phase_;
+        }
+        last_observation_at_ = now_ms;
+        if (now_ms >= request_->deadline_monotonic_ms) {
+            phase_ = TravelPhase::exhausted;
+            return phase_;
+        }
         if (server_position_event) {
             if (position != last_position_) {
                 last_position_ = position;
@@ -75,7 +87,10 @@ public:
             }
         }
         if (now_ms >= last_progress_at_ && now_ms - last_progress_at_ >= policy_.stuck_after_ms) {
-            if (repaths_ >= policy_.max_repaths) phase_ = TravelPhase::exhausted;
+            if (repaths_ >= policy_.max_repaths ||
+                now_ms > std::numeric_limits<std::uint64_t>::max() - policy_.retry_delay_ms ||
+                now_ms + policy_.retry_delay_ms >= request_->deadline_monotonic_ms)
+                phase_ = TravelPhase::exhausted;
             else {
                 phase_ = TravelPhase::repath_needed;
                 next_retry_at_ = now_ms + policy_.retry_delay_ms;
@@ -89,11 +104,16 @@ public:
                               Position2D observed_position, bool server_position_event,
                               std::uint64_t now_ms) {
         if (!request_ || phase_ != TravelPhase::repath_needed || !server_position_event ||
-            !contracts::same_authority(authority, request_->session) || now_ms < next_retry_at_)
+            !contracts::same_authority(authority, request_->session)) return false;
+        if (now_ms >= request_->deadline_monotonic_ms) {
+            phase_ = TravelPhase::exhausted;
+            return false;
+        }
+        if (now_ms < next_retry_at_ || now_ms < last_observation_at_)
             return false;
         ++repaths_;
         last_position_ = observed_position;
-        last_progress_at_ = now_ms;
+        last_progress_at_ = last_observation_at_ = now_ms;
         phase_ = TravelPhase::moving;
         return true;
     }
@@ -121,7 +141,7 @@ public:
             r.reason = "waiting for server position";
             break;
         case TravelPhase::repath_needed:
-            out.phase = contracts::RequestPhase::timed_out;
+            out.phase = contracts::on_lost_ack(request_->has_side_effect);
             r.phase = contracts::CapabilityPhase::needs_reconciliation;
             r.reason = "stuck: requires server-position replan";
             break;
@@ -131,7 +151,7 @@ public:
             r.reason = "server location must resync";
             break;
         case TravelPhase::exhausted:
-            out.phase = contracts::RequestPhase::timed_out;
+            out.phase = contracts::on_lost_ack(request_->has_side_effect);
             r.phase = contracts::CapabilityPhase::failed;
             r.reason = "bounded stuck recovery exhausted";
             break;
@@ -155,10 +175,10 @@ private:
         return dx * dx + dy * dy <= t * t;
     }
 
-    RecoveryPolicy policy_;
+    StuckPolicy policy_;
     std::optional<contracts::ProtocolRequest> request_;
     Position2D origin_{}, goal_{}, last_position_{};
-    std::uint64_t last_progress_at_ = 0, next_retry_at_ = 0;
+    std::uint64_t last_progress_at_ = 0, last_observation_at_ = 0, next_retry_at_ = 0;
     std::uint32_t repaths_ = 0;
     TravelPhase phase_ = TravelPhase::idle;
 };

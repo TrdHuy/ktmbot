@@ -95,7 +95,16 @@ public:
                 [&](const auto& decoded,const auto* event){
                     delivered=true;
                     ++processed_;
-                    if(!event){++unknown_;return;}
+                    if(!event){
+                        ++unknown_;
+                        // Core has no state for the pickup echo and delegates it to the
+                        // host. Without it a live ground pickup can never be confirmed.
+                        if(decoded.command==150&&observer_){
+                            ktmcore::session::WorldEvent delegated;delegated.handled=false;
+                            observer_(decoded,delegated,monotonic_ms);
+                        }
+                        return;
+                    }
                     if(monotonic_ms>observed_at_)observed_at_=monotonic_ms;
                     count(decoded,*event,before_level,before_hp);
                     // The pinned GameServer's 124 handler emits the owning

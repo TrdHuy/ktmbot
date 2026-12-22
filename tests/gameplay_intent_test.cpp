@@ -52,6 +52,13 @@ int main(){
             check(b.unresolved_intents("bot1").empty(),"journal resolved");
             second.session=new_owner;
             check(b.start_gameplay_intent(second,next,"gold=50"),"next distinct intent allowed");
+            c::ProtocolOutcome denied{second,c::RequestPhase::rejected,true,false};
+            check(!b.finish_gameplay_intent(denied,new_owner,next,"unverified rejection"),"unverified rejection denied");
+            denied.postcondition_verified=true;
+            check(b.finish_gameplay_intent(denied,new_owner,next,"fixture definitive server rejection"),"terminal rejection accepted");
+            check(!b.start_gameplay_intent(second,next,"gold=50"),"rejected intent ID cannot replay");
+            auto third=second;third.intent_id="intent-3";
+            check(b.start_gameplay_intent(third,next,"gold=50"),"new intent after terminal rejection");
         }
         {
             db::Store restarted(path.string());

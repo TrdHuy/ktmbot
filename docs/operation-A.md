@@ -87,3 +87,32 @@ API dùng URL-encoded query trên loopback, **không nhận secret trong query**
 - E2E QA: tối thiểu 5 bot cùng process; thử SDK login song song; role 1..N khác nhau, heartbeat ACK, server state; thử forced socket drop rồi resume cùng role.
 - Multiworker: cùng BotStore, chỉ một owner mỗi bot; kill worker đang giữ lease, worker khác tiếp quản; SIGSTOP owner trước khi hết hạn, sau đó SIGCONT để xác nhận tự fence. Lưu epoch và role ID trước/sau.
 - Đo RAM/CPU BotWorker và GameServer riêng, không suy ra hàng trăm bot từ vài bot idle.
+
+## Log và trace của worker
+
+Mỗi dòng log của worker kết thúc bằng ` at=<giờ>` và ` bot=<tên bot>` khi dòng đó thuộc về một bot.
+
+Mỗi bot luôn giữ các dòng trace mới nhất trong bộ nhớ và chỉ ghi ra `<bot>.fault.log` khi bot hoặc worker lỗi. Muốn ghi liên tục ra `<bot>.trace.log` thì bật công tắc, có hiệu lực sau khoảng 2 giây và không phải đăng nhập lại:
+
+```
+POST /config?scope=bot&subject=<bot>&key=trace&value=enabled
+POST /config?scope=bot&subject=<bot>&key=trace&value=disabled
+```
+
+| Loại dòng | Nội dung |
+|---|---|
+| `phase` | Bước đăng nhập, vào game, kết nối lại |
+| `send`, `recv` | Số hiệu và kích thước gói tin, không có nội dung |
+| `intent` | Thao tác bắt đầu, kết thúc, thời gian còn lại và kết quả |
+| `state` | Map, vị trí, máu, nội lực, cấp khi thay đổi |
+| `dialog` | ID hộp thoại NPC server mở và ID bot gửi lại khi chọn |
+| `hunt`, `cast`, `hit` | Mục tiêu được chọn, phản hồi đòn đánh, sát thương liên quan |
+| `log` | Các dòng log của bot |
+
+| Biến môi trường | Mặc định | Ý nghĩa |
+|---|---|---|
+| `KTM_BOT_TRACE_DIR` | `<botstore>.trace` | Thư mục trace, quyền `0700` |
+| `KTM_BOT_TRACE_LINES` | `500` | Số dòng giữ trong bộ nhớ cho mỗi bot; `0` là tắt |
+| `KTM_BOT_TRACE_MAX_MB` | `16` | Dung lượng tối đa trên đĩa cho mỗi bot |
+
+Tiến trình bị `SIGKILL` hoặc crash thì phần đang ở trong bộ nhớ bị mất.

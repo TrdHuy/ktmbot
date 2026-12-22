@@ -25,6 +25,11 @@ int main(){
         auto next=b.acquire("bot01","worker2",1200);req(next.granted&&next.epoch>first.epoch,"second acquire increments epoch");
         req(!a.holds("bot01",first),"old owner invalid after release");
         b.release("bot01",next);
+        // Pause then resume in one worker starts a new session: reusing the epoch would reuse intent IDs.
+        auto again=b.acquire("bot01","worker2",1200);
+        req(again.granted&&again.epoch>next.epoch&&!b.holds("bot01",next),"same worker reacquire after release increments epoch");
+        auto held=b.acquire("bot01","worker2",1200);req(held.granted&&held.epoch==again.epoch,"acquire of a held lease keeps its epoch");
+        b.release("bot01",again);
         a.config_set("world","qa","max_sessions","10");
         a.config_set("world","qa","hard_deny","pvp,trading");
         a.config_set("profile","eco","decision_per_minute","20");
@@ -50,6 +55,31 @@ int main(){
         req(rejected,"hard deny only world");
         rejected=false;try{a.config_set("world","qa","max_sessions","-1","admin",true);}catch(...){rejected=true;}
         req(rejected,"dry-run rejects invalid config");
+        // Per-bot gameplay behavior: validated by the manager, read live by the worker.
+        a.config_set("world","qa","food_min","3");
+        a.config_set("bot","bot01","food_min","6");
+        a.config_set("bot","bot01","food_money","bound_then_silver");
+        a.config_set("bot","bot01","revive","disabled");
+        a.config_set("bot","bot01","potion_hp","55");
+        config=a.effective(*a.bot("bot01"));
+        req(config.at("food_min").value=="6"&&config.at("food_min").origin=="bot:bot01","bot behavior overrides world");
+        {std::map<std::string,std::string> values;for(const auto& [k,v]:config)values[k]=v.value;
+         auto b=ktmbot::contracts::Behavior::from(values);
+         req(b.food_min==6&&b.food_silver&&!b.revive&&b.potion_hp==55&&b.food_batch==5&&b.food_eat,"worker reads effective behavior with defaults");}
+        for(auto [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+                {"food_min","51"},{"food_min","-1"},{"food_batch","0"},{"food_money","gold"},{"potion_hp","100"},
+                {"revive","yes"},{"revive_per_hour","61"},{"food_min","5x"},{"food_min",""}}){
+            rejected=false;try{a.config_set("bot","bot01",k,v);}catch(...){rejected=true;}
+            req(rejected,"invalid behavior value rejected");
+        }
+        {std::string why;try{a.config_set("bot","bot01","food_min","99");}catch(const std::exception& e){why=e.what();}
+         req(why=="food_min phải là số nguyên từ 0 đến 50","behavior rejection is explained in Vietnamese");}
+        a.config_unset("bot","bot01","food_min");
+        config=a.effective(*a.bot("bot01"));
+        req(config.at("food_min").value=="3"&&config.at("food_min").origin=="world:qa","reset falls back to the world value");
+        a.config_unset("bot","bot01","food_min");   // nothing to reset: no-op
+        rejected=false;try{a.config_unset("bot","bot01","max_sessions");}catch(...){rejected=true;}
+        req(rejected,"only behavior/trace settings can be reset");
         req(a.audit_count()>=5,"audit captured");
         req(a.start_intent("bot01","enhance_0001","enhance","money=100;xt=4"),"new intent");
         req(!b.start_intent("bot01","enhance_0001","enhance","money=100;xt=4"),"duplicate request blocked");

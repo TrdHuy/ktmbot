@@ -18,7 +18,7 @@ struct Task {
     int source_npc=-1, destination_npc=-1, target_type=-1, target_npc=-1, target_num=0;
     int source_map=-1, destination_map=-1, target_map=-1;
     std::int64_t experience=0, silver=0, bound_silver=0, bound_coins=0;
-    std::string title, props, question, reward_items, other_rewards, random_rewards;
+    std::string title, props, question, target_position, reward_items, other_rewards, random_rewards;
 };
 
 // Only XML *metadata*, never an authoritative claim about an active/completed task.
@@ -113,7 +113,7 @@ class Catalog {
         const auto str=[&](const char* key,std::string& dest){
             const auto it=a.find(key);if(it!=a.end())dest=it->second;
         };
-        str("Title",t.title);str("PropsName",t.props);str("QuestionTable",t.question);
+        str("Title",t.title);str("PropsName",t.props);str("QuestionTable",t.question);str("TargetPos",t.target_position);
         str("Taskaward",t.reward_items);str("OtherTaskaward",t.other_rewards);
         str("RandomTaskaward",t.random_rewards);
         return true;

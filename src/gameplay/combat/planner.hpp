@@ -66,7 +66,7 @@ struct CastPlan {
     const auto id = ktmcore::gameplay::AutoTarget::search(
         pve,max_search_radius,false,false,0,{},-1);
     const auto* mob = pve.monster(id);
-    if (!mob || !mob->eligible(pve.camp)) {
+    if (!mob || !mob->eligible(pve.camp) || (mob->point-pve.hero).length()>max_search_radius) {
         plan.result.reason = "no eligible server-visible monster";
         return plan;
     }
@@ -85,7 +85,7 @@ struct CastPlan {
         plan.result.reason = "approach target using B1 movement; cast withheld";
         return plan;
     }
-    if (cast.skill != skill_id || (cast.target != -1 && cast.target != id)) {
+    if (cast.skill != skill_id || (cast.target != -1 && cast.target != id) || (skills.book.skill(skill_id)->needs_target() && cast.target!=id)) {
         plan.result.reason = "ktmcore rejected target or skill";
         return plan;
     }

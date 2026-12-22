@@ -99,6 +99,10 @@ Result route(db::Store& store,const std::string& method,const std::string& path,
         store.config_set(val(q,"scope"),val(q,"subject"),val(q,"key"),val(q,"value"),val(q,"actor","operator"),val(q,"dry_run")=="1");
         return {200,std::string("{\"status\":\"validated\",\"dry_run\":")+(val(q,"dry_run")=="1"?"true":"false")+"}"};
     }
+    if(method=="POST" && path=="/config-reset"){
+        store.config_unset(val(q,"scope"),val(q,"subject"),val(q,"key"),val(q,"actor","operator"));
+        return {200,"{\"status\":\"reset\"}"};
+    }
     if(method=="POST" && path=="/rollback"){
         store.config_rollback(std::stoll(val(q,"revision")));return {200,"{\"status\":\"rolled_back\"}"};
     }
