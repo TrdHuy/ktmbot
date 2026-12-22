@@ -22,7 +22,7 @@ BOT_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 ONLINE = re.compile(r'async-bot-online=PASS bot=(\S+) role=(\d+) level=(\d+) map=(\d+)')
 RETRY = re.compile(r'async-bot-retry=(\S+) attempt=(\d+)')
 HEARTBEAT = re.compile(r'worker-heartbeat=OK active=(\d+) online=(\d+) pending-auth=(\d+)')
-VIEWER = re.compile(r'(?:^|\s)viewer-port=(\d{1,5})\s*$')
+VIEWER = re.compile(r'(?:^|\s)viewer-port=(\d{1,5})(?:\s|$)')
 FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=|async-bot-quarantined=)')
 # Newer workers end each line with its time and bot; older ones print neither.
 STAMP = re.compile(r' at=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4})(?: bot=([A-Za-z0-9_-]{1,64}))?$')

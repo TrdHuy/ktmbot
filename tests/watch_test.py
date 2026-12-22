@@ -373,6 +373,10 @@ class WatchTest(unittest.TestCase):
         (self.folder / 'w.log').write_text('worker-ready=PASS\nviewer-port=43210\n')
         log.poll()
         self.assertEqual(log.viewer_port, 43210)
+        with (self.folder / 'w.log').open('a') as out:
+            out.write('viewer-port=43211 at=2026-12-23T00:00:00.000+0700\nviewer-port=99999\n')
+        log.poll()
+        self.assertEqual(log.viewer_port, 43211, 'dòng có dấu thời gian; cổng sai bị bỏ')
         (self.folder / 'w.log').write_text('x\n')   # bị cắt: worker mới chưa in cổng
         log.poll()
         self.assertIsNone(log.viewer_port)
