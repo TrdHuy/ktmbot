@@ -35,7 +35,7 @@ src/
 Gốc nối như sau:
 
 - `run_worker`: mở `persistence`, nạp `gamedata`, dựng `observability`. Sau đó đưa
-  `session::make_game_connection` và `gameplay::make_brain` vào `worker::run` qua `WorkerPorts`.
+  pool kết nối `session::make_connection_pool` và `gameplay::make_brain` vào `worker::run` qua `WorkerPorts`.
 - `run_manager`: mở `persistence` rồi gọi `manager::serve`.
 
 ## Contract cung cấp

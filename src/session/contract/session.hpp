@@ -1,9 +1,11 @@
 #pragma once
 
     #include "../../contract/connection.hpp"
-    #include <memory>
+    #include <cstddef>
+#include <memory>
 
     namespace ktmbot::session {
-    // Không tự kết nối trong hàm dựng; lần poll() đầu tiên mới bắt đầu.
-    [[nodiscard]] std::unique_ptr<contracts::GameConnection> make_game_connection(const contracts::ConnectionConfig& config);
+    // max_auth: số lượt đăng nhập SDK cùng lúc (KTM_BOT_MAX_AUTH). Kết nối không tự mở trong open();
+    // lần poll() đầu tiên mới bắt đầu.
+    [[nodiscard]] std::unique_ptr<contracts::ConnectionPool> make_connection_pool(std::size_t max_auth);
     } // namespace ktmbot::session

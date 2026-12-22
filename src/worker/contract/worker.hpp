@@ -17,7 +17,7 @@
 
     struct WorkerPorts {
         contracts::Store& store;
-        contracts::ConnectionFactory connect;
+        contracts::ConnectionPool& connections;
         BrainFactory brain;
         contracts::TraceBook& traces;
         std::string worker_id;
