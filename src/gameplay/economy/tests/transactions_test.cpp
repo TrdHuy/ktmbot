@@ -1,6 +1,6 @@
-#include "../../src/gameplay/inventory/observed.hpp"
-#include "../../src/gameplay/economy/transactions.hpp"
-#include "../../src/gameplay/crafting/quotes.hpp"
+#include "../inventory/observed.hpp"
+#include "../transactions.hpp"
+#include "../crafting/quotes.hpp"
 #include <cassert>
 #include <iostream>
 #include <limits>

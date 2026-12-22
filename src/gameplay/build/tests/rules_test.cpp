@@ -1,6 +1,6 @@
-#include "../../src/gameplay/build/attributes.hpp"
-#include "../../src/gameplay/skills/plan.hpp"
-#include "../../src/gameplay/progression/journal.hpp"
+#include "../attributes.hpp"
+#include "../skills/plan.hpp"
+#include "../progression/journal.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <string_view>

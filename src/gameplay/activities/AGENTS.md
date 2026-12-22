@@ -1,6 +1,6 @@
 # Module `src/gameplay/activities`
 
-Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyển`, test ranh giới bắt đầu ép quy tắc cho module này.
+Trạng thái: đã chuyển
 
 ## Làm gì
 
@@ -8,7 +8,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 ## Contract cung cấp
 
-`choose_activity(...)` thuần, không gửi gói.
+`choose_activity(...)` thuần, không gửi gói. Cài đặt ở `choose_activity.cpp` (target `ktmbot_gameplay_activities`); worker và test gameplay link target này.
 
 ## Contract dùng
 
@@ -17,7 +17,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 ## Code chuyển về đây
 
 - src/gameplay/activities/*
-- src/gameplay/pvp/eligibility.hpp
+- src/gameplay/pvp/eligibility.hpp (đã dời sang `pvp/eligibility.hpp`)
 
 ## Build và test riêng
 

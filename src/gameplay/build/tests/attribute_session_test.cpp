@@ -1,4 +1,4 @@
-#include "../../src/worker/attribute_session.hpp"
+#include "../attribute_session.hpp"
 #include <cstdlib>
 #include <iostream>
 namespace w=ktmbot::worker;

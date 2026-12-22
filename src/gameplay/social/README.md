@@ -55,7 +55,7 @@ policy is disabled; no hidden numeric defaults or LLM path. Use effective_config
 ## Verification and acceptance status
 
 Direct ChatGPT workspace run:
-  bash tests/social/run_engine.sh
+  bash src/gameplay/social/tests/run_engine.sh
   C++20 local in-process two-bot state simulation; pass/fail is a *unit simulation*,
   not a network E2E and not a proof of client visibility.
 

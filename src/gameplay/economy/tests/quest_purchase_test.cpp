@@ -1,4 +1,4 @@
-#include "gameplay/economy/quest_purchase.hpp"
+#include "../quest_purchase.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace ktmbot;

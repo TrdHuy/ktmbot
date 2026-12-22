@@ -1,5 +1,5 @@
-#include "../../src/gameplay/progression/core_snapshot.hpp"
-#include "../../src/gameplay/skills/core_plan.hpp"
+#include "../progression/core_snapshot.hpp"
+#include "../skills/core_plan.hpp"
 #include <ktmcore/serialization/message.hpp>
 #include <cstdlib>
 #include <iostream>

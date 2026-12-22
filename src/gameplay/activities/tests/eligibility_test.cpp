@@ -1,8 +1,8 @@
-#include "../../src/gameplay/activities/eligibility.hpp"
-#include "../../src/gameplay/activities/profiles.hpp"
-#include "../../src/gameplay/pvp/eligibility.hpp"
-#include "../../src/contracts/activity.hpp"
-#include "../../src/gameplay/activities/priority.hpp"
+#include "../eligibility.hpp"
+#include "../profiles.hpp"
+#include "../pvp/eligibility.hpp"
+#include "../../../contract/activity.hpp"
+#include "../contract/activities.hpp"
 #include <cstdlib>
 #include <iostream>
 

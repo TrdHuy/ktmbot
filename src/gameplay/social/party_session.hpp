@@ -1,6 +1,6 @@
 #pragma once
-#include "../social/core_adapter.hpp"
-#include "qa_quest.hpp"
+#include "core_adapter.hpp"
+#include "../../contract/game_io.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -92,14 +92,14 @@ public:
                chat->message.size()<=cfg.resources->policy.max_incoming_bytes)incoming_=std::move(*chat);
         }
     }
-    void interrupted(const QaFinishIntent& finish){
+    void interrupted(const contracts::FinishIntent& finish){
         if(pending_&&finish)(void)finish({pending_->request,contracts::RequestPhase::indeterminate,false,false},
             pending_->request.session,"party receipt lost; no replay",false);
         if(!done_)fail("party connection interrupted; reconcile before new actions");
     }
     void tick(const PartyConfig& cfg,const contracts::CoreStateView& view,const contracts::WorkerBudget& budget,
               const ktmcore::serialization::Schema& schema,std::uint64_t now,
-              const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
+              const contracts::StartIntent& start,const contracts::FinishIntent& finish,const ktmcore::session::Send& send){
         if(failed_||done_||!engine_||!budget.can_dispatch(view)||!start||!finish)return;
         const auto& world=*view.server_state;const auto& role=world.character.role;
         const auto map=cfg.resources->maps.find(int(role.number(12)));
