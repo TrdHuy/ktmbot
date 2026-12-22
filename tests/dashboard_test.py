@@ -265,7 +265,7 @@ class SourceTest(unittest.TestCase):
 class BehaviorSpecTest(unittest.TestCase):
     def test_dashboard_spec_matches_the_worker_defaults(self):
         import re
-        source = (Path(__file__).resolve().parents[1]/'src/contracts/behavior.hpp').read_text()
+        source = (Path(__file__).resolve().parents[1]/'src/contract/behavior.hpp').read_text()
         defaults = dict(re.findall(r'(?:bool|int) (\w+)=(\w+);', source))
         spec = {row['key']: row['default'] for row in behavior.SPEC}
         switch = {'true': 'enabled', 'false': 'disabled'}
@@ -281,7 +281,7 @@ class BehaviorSpecTest(unittest.TestCase):
 
     def test_activities_match_the_worker_and_keep_the_saved_order(self):
         import re
-        source = (Path(__file__).resolve().parents[1]/'src/contracts/activity.hpp').read_text()
+        source = (Path(__file__).resolve().parents[1]/'src/contract/activity.hpp').read_text()
         worker = [(i, playable == 'true') for i, playable in re.findall(r'Activity\{"(\w+)",(true|false)\}', source)]
         self.assertEqual(worker, [(i, playable) for i, _, playable in behavior.ACTIVITIES])
         effective = {'activity_order': {'value': 'pirate,main_quest', 'origin': 'bot:a'},

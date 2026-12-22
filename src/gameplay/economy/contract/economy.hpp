@@ -1,0 +1,11 @@
+#pragma once
+
+    #include "../../contract/ports.hpp"
+    #include <memory>
+
+    namespace ktmbot::gameplay::economy {
+    struct Ports { Mover& mover; };
+    [[nodiscard]] std::unique_ptr<Buyer> make_buyer(const PolicyValues& policy,
+                                                    std::shared_ptr<const ktmbot::contracts::GameData> data,
+                                                    Ports ports);
+    } // namespace ktmbot::gameplay::economy
