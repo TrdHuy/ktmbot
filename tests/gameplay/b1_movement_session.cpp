@@ -1,7 +1,7 @@
 #include "../../src/worker/movement_session.hpp"
 #include "../../src/gameplay/movement/grid.hpp"
 #include "../../src/gameplay/movement/ordinary_recovery.hpp"
-#include "../../src/protocol/gameplay_catalog.hpp"
+#include "../../src/session/protocol/gameplay_catalog.hpp"
 #include "../../src/persistence/store.hpp"
 #include <filesystem>
 #include <cstdlib>

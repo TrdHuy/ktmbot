@@ -1,6 +1,6 @@
 #include <tuple>
 #include "../../src/worker/main_quest.hpp"
-#include "../../src/protocol/gameplay_catalog.hpp"
+#include "../../src/session/protocol/gameplay_catalog.hpp"
 #include "../../src/persistence/store.hpp"
 #include <chrono>
 #include <filesystem>

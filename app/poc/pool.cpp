@@ -1,5 +1,5 @@
-#include "client.hpp"
-#include "world_projection.hpp"
+#include "../../src/session/client.hpp"
+#include "../../src/session/world_projection.hpp"
 #include <memory>
 #include <set>
 #include <algorithm>
