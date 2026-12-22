@@ -1,7 +1,7 @@
 #pragma once
 // Source-reviewed ordinary food only. The worker owns durable admission/send;
 // core supplies item selection, packet encoding and authoritative projections.
-#include "../../contracts/worker.hpp"
+#include "../../contract/worker.hpp"
 #include <ktmcore/gameplay/consumables.hpp>
 #include <ktmcore/gameplay/combat_state.hpp>
 #include <ktmcore/session/outgoing.hpp>

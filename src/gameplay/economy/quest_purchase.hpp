@@ -3,7 +3,7 @@
 // NPC shop offer. The parent worker owns interaction, durable intent and send.
 // No DB queries or QA oracle data reach this code.
 #include "core_commands.hpp"
-#include "../../contracts/state.hpp"
+#include "../../contract/state.hpp"
 #include <ktmcore/session/world.hpp>
 #include <algorithm>
 #include <limits>

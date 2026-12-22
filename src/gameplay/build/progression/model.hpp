@@ -1,6 +1,6 @@
 #pragma once
-#include "../../contracts/capability.hpp"
-#include "../../contracts/worker.hpp"
+#include "../../../contract/capability.hpp"
+#include "../../../contract/worker.hpp"
 #include <array>
 #include <cstdint>
 #include <optional>

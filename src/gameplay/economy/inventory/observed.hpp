@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../contracts/common.hpp"
+#include "../../../contract/common.hpp"
 #include <cstdint>
 #include <functional>
 #include <limits>

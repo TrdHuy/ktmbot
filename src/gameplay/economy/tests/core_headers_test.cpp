@@ -1,4 +1,4 @@
-#include "gameplay/economy/core_commands.hpp"
+#include "../core_commands.hpp"
 #include <stdexcept>
 #include <iostream>
 

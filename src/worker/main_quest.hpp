@@ -7,7 +7,7 @@
 #include "../gameplay/movement/map_route.hpp"
 #include "../gameplay/combat/quest_hunt.hpp"
 #include "qa_quest.hpp" // shared journal callback types; no QA quest logic is invoked
-#include "attribute_session.hpp"
+#include "../gameplay/build/attribute_session.hpp"
 #include "recovery_session.hpp"
 #include "recovery_exposure.hpp"
 #include "loot_session.hpp"

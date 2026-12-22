@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../contracts/capability.hpp"
-#include "../contracts/worker.hpp"
+#include "../../contract/capability.hpp"
+#include "../../contract/worker.hpp"
 
 #include <algorithm>
 #include <cctype>

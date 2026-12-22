@@ -1,6 +1,6 @@
 # Module `src/gameplay/social`
 
-Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyển`, test ranh giới bắt đầu ép quy tắc cho module này.
+Trạng thái: đã chuyển
 
 ## Làm gì
 
@@ -10,14 +10,16 @@ Tổ đội: tạo, mời, nhận lời, rời đội, chat theo luật. Sau nà
 
 `make_party(policy, data)` trả `Capability` của tổ đội.
 
+Khóa chính sách: `party.mode` (`lead` hoặc `join`), `party.partner` (tên nhân vật đồng đội), `party.resources_dir` (thư mục có `party.txt`, `chat.txt`, tùy chọn `party-leave.txt`). Thiếu hoặc sai khóa thì Capability trả `failed` và `status().reason` nêu rõ.
+
 ## Contract dùng
 
 `src/gameplay/contract/ports.hpp`, `src/contract/game_io.hpp`, `src/contract/game_data.hpp`.
 
 ## Code chuyển về đây
 
-- src/social/*
-- src/worker/party_session.hpp
+- src/social/* (đã dời)
+- src/worker/party_session.hpp (đã dời; `PartySession` vẫn ở namespace `ktmbot::worker`)
 
 ## Build và test riêng
 

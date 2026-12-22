@@ -1,6 +1,6 @@
 # Module `src/gameplay/economy`
 
-Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyển`, test ranh giới bắt đầu ép quy tắc cho module này.
+Trạng thái: đã chuyển
 
 ## Làm gì
 
@@ -10,15 +10,17 @@ Mua bán ở NPC có giới hạn chi tiêu, đọc ví và túi, báo giá ch�
 
 `make_buyer(policy, data, ports)` trả `Buyer`.
 
+Hiện `make_buyer` trả `Buyer` báo `chưa nối` (`tick` trả `failed`, `status().reason == "chưa nối"`, `buy` trả false): logic mua đang nằm trong `src/worker/main_quest.hpp`, tách ra sẽ đổi hành vi. Các khối đã dời vào module: `transactions`, `core_commands`, `quest_purchase`, `food`, `inventory/observed`, `crafting/quotes`.
+
 ## Contract dùng
 
 `src/gameplay/contract/ports.hpp`, `src/contract/game_io.hpp`, `src/contract/game_data.hpp`.
 
 ## Code chuyển về đây
 
-- src/gameplay/economy/{transactions,core_commands,quest_purchase}.hpp
-- src/gameplay/inventory/*
-- src/gameplay/crafting/quotes.hpp
+- src/gameplay/economy/{transactions,core_commands,quest_purchase}.hpp (đã ở đây)
+- src/gameplay/inventory/* (đã dời sang `inventory/`)
+- src/gameplay/crafting/quotes.hpp (đã dời sang `crafting/quotes.hpp`)
 
 ## Build và test riêng
 

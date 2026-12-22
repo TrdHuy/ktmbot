@@ -1,4 +1,4 @@
-#include "../../src/social/core_adapter.hpp"
+#include "../core_adapter.hpp"
 #include <ktmcore/protocol/team.hpp>
 #include <iostream>
 #include <stdexcept>

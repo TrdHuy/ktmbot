@@ -1,8 +1,8 @@
 #pragma once
-#include "../gameplay/progression/core_snapshot.hpp"
-#include "../gameplay/progression/journal.hpp"
-#include "../gameplay/skills/core_plan.hpp"
-#include "qa_quest.hpp"
+#include "progression/core_snapshot.hpp"
+#include "progression/journal.hpp"
+#include "skills/core_plan.hpp"
+#include "../../contract/game_io.hpp"
 #include <fstream>
 #include <filesystem>
 #include <iostream>
@@ -41,7 +41,7 @@ class AttributeSession {
                old.lease_epoch==current.lease_epoch&&current.connection_generation>old.connection_generation;
     }
     void fail(const char* why){stage_=Stage::failed;std::cout<<"b3-attributes=FAIL reason="<<why<<"\n"<<std::flush;}
-    bool mark_uncertain(const QaFinishIntent& finish){
+    bool mark_uncertain(const contracts::FinishIntent& finish){
         if(!pending_)return true;
         if(indeterminate_)return true;
         indeterminate_=finish&&finish({*pending_,contracts::RequestPhase::indeterminate,false,false},
@@ -74,7 +74,7 @@ public:
             report_=ap::AttributeEvent{id,a,now};
         }else if(cmd==516&&pending_&&ev.profile.allocated.has_value())journal_.attribute_ack(id,*ev.profile.allocated);
     }
-    void interrupted(const QaFinishIntent& finish){
+    void interrupted(const contracts::FinishIntent& finish){
         if(stage_==Stage::passed||stage_==Stage::failed||stage_==Stage::reload||stage_==Stage::await_reload_profile)return;
         if(pending_){
             if(mark_uncertain(finish)){stage_=Stage::reload;return;}
@@ -84,7 +84,7 @@ public:
     // True requests planned normal reconnect. No 516 is ever resent.
     bool tick(const AttributePolicy& policy,const contracts::CoreStateView& view,const contracts::WorkerBudget& budget,
               const ktmcore::serialization::Schema& schema,std::uint64_t now,std::uint64_t reply_ms,
-              const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
+              const contracts::StartIntent& start,const contracts::FinishIntent& finish,const ktmcore::session::Send& send){
         if(done()||failed())return false;
         if(!budget.can_dispatch(view)||!start||!finish)return false;
         if(stage_==Stage::query||stage_==Stage::reload){

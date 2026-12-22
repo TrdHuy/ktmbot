@@ -1,6 +1,6 @@
 #pragma once
 #include "plan.hpp"
-#include "../build/attributes.hpp"
+#include "../attributes.hpp"
 #include <ktmcore/gameplay/skill_tree.hpp>
 #include <ktmcore/session/play_actions.hpp>
 #include <ktmcore/session/outgoing.hpp>
