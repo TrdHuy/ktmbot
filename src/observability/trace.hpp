@@ -1,4 +1,6 @@
 #pragma once
+#include "contract/observability.hpp"
+#include "../contract/trace.hpp"
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -21,7 +23,8 @@
 // disk only when that bot fails, or continuously while its switch is on.
 // Callers must never pass credentials, tokens or packet bodies.
 namespace ktmbot::observability {
-struct TraceOptions {
+// Tùy chọn đầy đủ của cài đặt; TraceOptions trong contract chỉ có phần dùng chung.
+struct BotTraceOptions {
     std::filesystem::path directory;
     std::size_t lines=0;          // kept in memory for each bot
     std::uint64_t bot_bytes=0;    // disk ceiling for each bot, all its files together
@@ -80,24 +83,24 @@ public:
     void retry(){failed_=false;}
     bool failed()const{return failed_;}
 };
-class BotTrace {
+class BotTrace final : public contracts::BotTracer {
     std::string bot_;std::size_t lines_;
     std::deque<std::string> recent_;
     BoundedFile live_,faults_;bool enabled_=false;
 public:
-    BotTrace(std::string bot,const TraceOptions& options):bot_(std::move(bot)),lines_(options.lines),
+    BotTrace(std::string bot,const BotTraceOptions& options):bot_(std::move(bot)),lines_(options.lines),
         live_(options.directory/(bot_+".trace.log"),options.bot_bytes/4),
         faults_(options.directory/(bot_+".fault.log"),options.bot_bytes/4){}
     const std::string& bot()const{return bot_;}
-    bool enabled()const{return enabled_;}
+    bool enabled()const override{return enabled_;}
     bool wanted()const{return enabled_||lines_>0;}
     bool failed()const{return live_.failed()||faults_.failed();}
-    void enable(bool on){
+    void enable(bool on) override{
         if(on==enabled_)return;
         if(on){live_.retry();enabled_=true;add("trace","enabled");}
         else{add("trace","disabled");enabled_=false;live_.close();}
     }
-    void add(std::string_view kind,std::string_view text){
+    void add(std::string_view kind,std::string_view text) override{
         if(!wanted())return;
         std::string line=local_stamp();
         line.append(" ").append(kind).append(" ").append(text.substr(0,4096));
@@ -107,9 +110,9 @@ public:
         recent_.push_back(std::move(line));
         if(recent_.size()>lines_)recent_.pop_front();
     }
-    void flush(){live_.flush();}
+    void flush() override{live_.flush();}
     // Writes what led to the failure once; a second fault starts from new lines.
-    void fault(std::string_view reason){
+    void fault(std::string_view reason) override{
         add("fault",reason);live_.flush();
         if(recent_.empty())return;
         faults_.retry();faults_.line("=== "+local_stamp()+" bot="+bot_+" lines="+std::to_string(recent_.size()));
@@ -133,10 +136,10 @@ template<class... Parts> void trace(std::string_view kind,const Parts&... parts)
 }
 inline void trace_fault(std::string_view reason){if(current_bot)current_bot->fault(reason);}
 class TraceBook {
-    TraceOptions options_;
+    BotTraceOptions options_;
     std::map<std::string,std::unique_ptr<BotTrace>> bots_;
 public:
-    explicit TraceBook(TraceOptions options):options_(std::move(options)){}
+    explicit TraceBook(BotTraceOptions options):options_(std::move(options)){}
     BotTrace* bot(const std::string& id){
         auto& entry=bots_[id];if(!entry)entry=std::make_unique<BotTrace>(id,options_);return entry.get();
     }

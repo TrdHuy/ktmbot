@@ -94,7 +94,7 @@ int main(int argc,char** argv){
         curl_global_init(CURL_GLOBAL_DEFAULT);
         db::Store store(argv[1]);
         const char* trace_dir=getenv("KTM_BOT_TRACE_DIR");
-        traces=std::make_unique<obs::TraceBook>(obs::TraceOptions{
+        traces=std::make_unique<obs::TraceBook>(obs::BotTraceOptions{
             trace_dir&&*trace_dir?std::string(trace_dir):std::string(argv[1])+".trace",
             std::size_t(param("KTM_BOT_TRACE_LINES",500,0,20000)),
             std::uint64_t(param("KTM_BOT_TRACE_MAX_MB",16,1,4096))*1024*1024});

@@ -1,6 +1,6 @@
 # Module `src/observability`
 
-Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyển`, test ranh giới bắt đầu ép quy tắc cho module này.
+Trạng thái: đã chuyển
 
 ## Làm gì
 

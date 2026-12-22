@@ -1,0 +1,12 @@
+# Module persistence: kho SQLite. Contract là public, phần cài đặt private.
+add_library(ktmbot_persistence STATIC open_store.cpp)
+target_include_directories(ktmbot_persistence PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
+target_compile_features(ktmbot_persistence PUBLIC cxx_std_20)
+target_link_libraries(ktmbot_persistence PRIVATE SQLite::SQLite3 Threads::Threads)
+
+if(BUILD_TESTING)
+  add_executable(ktmbot-store-test tests/store_test.cpp)
+  target_compile_features(ktmbot-store-test PRIVATE cxx_std_20)
+  target_link_libraries(ktmbot-store-test PRIVATE SQLite::SQLite3 Threads::Threads)
+  add_test(NAME store COMMAND ktmbot-store-test)
+endif()
