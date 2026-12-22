@@ -1,4 +1,4 @@
-#include "../src/persistence/store.hpp"
+#include "../store.hpp"
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>

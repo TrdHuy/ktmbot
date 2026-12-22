@@ -1,8 +1,10 @@
 #pragma once
 #include <sqlite3.h>
-#include "../contracts/protocol.hpp"
-#include "../contracts/activity.hpp"
-#include "../contracts/behavior.hpp"
+#include "contract/persistence.hpp"
+#include "../contract/activity.hpp"
+#include "../contract/behavior.hpp"
+#include "../contract/protocol.hpp"
+#include "../contract/store.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -22,12 +24,10 @@ inline std::int64_t current_ms(){
        std::chrono::system_clock::now().time_since_epoch()).count();
 }
 inline void require(bool v, const std::string& reason){if(!v)throw std::runtime_error(reason);}
-struct Bot {
-    std::string id,world,group,account,profile,desired,status;
-    std::int64_t role=0;
-};
-struct Value {std::string value,origin;};
-struct Lease {std::string worker;std::int64_t epoch=0,expires=0;bool granted=false;};
+// Tên cũ cho code chưa chuyển (worker, test); kiểu thật nằm trong contract.
+using Bot=contracts::BotRecord;
+using Value=contracts::ConfigValue;
+using Lease=contracts::Lease;
 class Statement {
     sqlite3_stmt* stmt_=nullptr;
 public:
@@ -43,7 +43,7 @@ public:
     std::string value(int col)const {const unsigned char* t=sqlite3_column_text(stmt_,col);return t?reinterpret_cast<const char*>(t):"";}
     std::int64_t number(int col)const{return sqlite3_column_int64(stmt_,col);}
 };
-class Store {
+class Store final : public contracts::Store {
     sqlite3* db_=nullptr;
     static bool token(std::string_view s){
         if(s.empty()||s.size()>64)return false;
@@ -110,31 +110,31 @@ public:
     }
     ~Store(){sqlite3_close(db_);}
     Store(const Store&)=delete;Store& operator=(const Store&)=delete;
-    void register_bot(const Bot& b){
+    void register_bot(const Bot& b) override{
         require(token(b.id)&&token(b.world)&&token(b.group)&&token(b.profile)&&token(b.account),"Invalid bot identity");
         Tx tx(*this);
         Statement s(db_,"INSERT INTO bots(id,world,group_name,account,profile,desired,status,updated_at) VALUES(?,?,?,?,?,'offline','offline',?)");
         s.text(1,b.id);s.text(2,b.world);s.text(3,b.group);s.text(4,b.account);s.text(5,b.profile);s.integer(6,current_ms());
         require(s.step()==SQLITE_DONE,"Cannot register bot: duplicate identity/account?");audit("register",b.id,b.account);tx.commit();
     }
-    std::optional<Bot> bot(const std::string& id){
+    std::optional<Bot> bot(const std::string& id) override{
         Statement s(db_,"SELECT id,world,group_name,account,role_id,profile,desired,status FROM bots WHERE id=?");s.text(1,id);
         if(s.step()!=SQLITE_ROW)return {};
         return Bot{s.value(0),s.value(1),s.value(2),s.value(3),s.value(5),s.value(6),s.value(7),s.number(4)};
     }
-    std::vector<Bot> bots(const std::string& world=""){
+    std::vector<Bot> bots(const std::string& world="") override{
         Statement s(db_,"SELECT id,world,group_name,account,role_id,profile,desired,status FROM bots WHERE (?='' OR world=?) ORDER BY id");s.text(1,world);s.text(2,world);
         std::vector<Bot> output;
         while(s.step()==SQLITE_ROW)output.push_back(Bot{s.value(0),s.value(1),s.value(2),s.value(3),s.value(5),s.value(6),s.value(7),s.number(4)});
         return output;
     }
-    void desired(const std::string& id,const std::string& value){
+    void desired(const std::string& id,const std::string& value) override{
         require(value=="online"||value=="paused"||value=="draining"||value=="offline","Invalid bot desired state");
         Tx tx(*this);
         Statement s(db_,"UPDATE bots SET desired=?,updated_at=? WHERE id=?");s.text(1,value);s.integer(2,current_ms());s.text(3,id);
         require(s.step()==SQLITE_DONE&&sqlite3_changes(db_)==1,"Bot does not exist");audit("desired",id,value);tx.commit();
     }
-    bool update_role(const std::string& id,std::int64_t role){
+    bool update_role(const std::string& id,std::int64_t role) override{
         if(role<=0)return false;
         Tx tx(*this);
         Statement s(db_,"UPDATE bots SET role_id=?,updated_at=? WHERE id=? AND (role_id=0 OR role_id=?)");
@@ -142,11 +142,11 @@ public:
         require(s.step()==SQLITE_DONE,"Could not save role");bool ok=sqlite3_changes(db_)==1;
         if(ok)audit("role",id,std::to_string(role));tx.commit();return ok;
     }
-    void mark_status(const std::string& id,const std::string& status){
+    void mark_status(const std::string& id,const std::string& status) override{
         Statement s(db_,"UPDATE bots SET status=?,updated_at=? WHERE id=?");s.text(1,status);s.integer(2,current_ms());s.text(3,id);
         require(s.step()==SQLITE_DONE,"Status write failed");
     }
-    Lease acquire(const std::string& id,const std::string& worker,std::int64_t ttl_ms,std::int64_t max_world_online=100000){
+    Lease acquire(const std::string& id,const std::string& worker,std::int64_t ttl_ms,std::int64_t max_world_online=100000) override{
         require(token(worker)&&ttl_ms>=500&&ttl_ms<=120000,"Invalid lease request");
         Tx tx(*this);
         Statement exists(db_,"SELECT id FROM bots WHERE id=?");exists.text(1,id);
@@ -169,23 +169,23 @@ public:
         require(replace.step()==SQLITE_DONE,"Lease acquire failed");
         audit("acquire",id,worker+":"+std::to_string(lease.epoch));tx.commit();return lease;
     }
-    bool renew(const std::string& id,const Lease& lease,std::int64_t ttl_ms){
+    bool renew(const std::string& id,const Lease& lease,std::int64_t ttl_ms) override{
         Statement s(db_,"UPDATE leases SET expires=? WHERE bot_id=? AND worker=? AND epoch=? AND expires>=?");
         auto now=current_ms();s.integer(1,now+ttl_ms);s.text(2,id);s.text(3,lease.worker);s.integer(4,lease.epoch);s.integer(5,now);
         require(s.step()==SQLITE_DONE,"Lease renew failed");return sqlite3_changes(db_)==1;
     }
-    bool holds(const std::string& id,const Lease& lease){
+    bool holds(const std::string& id,const Lease& lease) override{
         Statement s(db_,"SELECT 1 FROM leases WHERE bot_id=? AND worker=? AND epoch=? AND expires>?");
         s.text(1,id);s.text(2,lease.worker);s.integer(3,lease.epoch);s.integer(4,current_ms());return s.step()==SQLITE_ROW;
     }
-    void release(const std::string& id,const Lease& lease){
+    void release(const std::string& id,const Lease& lease) override{
         // Retain the epoch across releases; a new owner must get a strictly
         // higher generation even after a clean stop (fencing tokens never reset).
         Statement s(db_,"UPDATE leases SET expires=0 WHERE bot_id=? AND worker=? AND epoch=?");
         s.text(1,id);s.text(2,lease.worker);s.integer(3,lease.epoch);require(s.step()==SQLITE_DONE,"Lease release failed");
     }
     void config_set(const std::string& scope,const std::string& subject,const std::string& key,
-                    const std::string& value,const std::string& actor="operator",bool dry_run=false){
+                    const std::string& value,const std::string& actor="operator",bool dry_run=false) override{
         require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile") && token(subject)&&token(actor),"Invalid config scope/subject/actor");
         if(contracts::Behavior::known(key))require(contracts::Behavior::valid(key,value),contracts::Behavior::hint(key));
         require(policy_value(key,value),"Invalid configuration key/value: "+key);
@@ -204,7 +204,7 @@ public:
         require(update.step()==SQLITE_DONE,"Config update failed");tx.commit();
     }
     // Remove one override so the value falls back to group/world/default; audited like a change.
-    void config_unset(const std::string& scope,const std::string& subject,const std::string& key,const std::string& actor="operator"){
+    void config_unset(const std::string& scope,const std::string& subject,const std::string& key,const std::string& actor="operator") override{
         require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile")&&token(subject)&&token(actor),"Invalid config scope/subject/actor");
         require(contracts::Behavior::known(key)||key=="trace"||key=="main_quest"||key=="activity_order","Only behavior, activity and trace settings can be reset");
         Tx tx(*this);
@@ -217,7 +217,7 @@ public:
         Statement del(db_,"DELETE FROM settings WHERE scope=? AND subject=? AND key=?");del.text(1,scope);del.text(2,subject);del.text(3,key);
         require(del.step()==SQLITE_DONE,"Config reset failed");tx.commit();
     }
-    void config_rollback(std::int64_t revision){
+    void config_rollback(std::int64_t revision) override{
         Statement s(db_,"SELECT scope,subject,key,old_value FROM config_history WHERE revision=?");s.integer(1,revision);
         require(s.step()==SQLITE_ROW,"Config revision does not exist");
         auto scope=s.value(0),subject=s.value(1),key=s.value(2),previous=s.value(3);
@@ -227,7 +227,7 @@ public:
             require(del.step()==SQLITE_DONE,"Rollback failed");audit("config_rollback",subject,std::to_string(revision));tx.commit();
         }else config_set(scope,subject,key,previous,"rollback");
     }
-    std::map<std::string,Value> effective(const Bot& b){
+    std::map<std::string,Value> effective(const Bot& b) override{
         std::map<std::string,Value> out;
         // A world/group/bot may change which profile template applies, not
         // merely report a different profile name while using old values.
@@ -290,7 +290,7 @@ public:
         s.text(1,status);s.text(2,server_result);s.text(3,bot);s.text(4,intent_id);
         require(s.step()==SQLITE_DONE&&sqlite3_changes(db_)==1,"Intent not pending or already resolved");
     }
-    std::vector<std::pair<std::string,std::string>> unresolved_intents(const std::string& bot){
+    std::vector<std::pair<std::string,std::string>> unresolved_intents(const std::string& bot) override{
         Statement s(db_,"SELECT intent_id,status FROM intents WHERE bot_id=? AND status IN ('pending','indeterminate')");s.text(1,bot);
         std::vector<std::pair<std::string,std::string>> out;
         while(s.step()==SQLITE_ROW)out.emplace_back(s.value(0),s.value(1));return out;
@@ -299,7 +299,7 @@ public:
     // SQLite write transaction as journal insertion. The worker must check
     // ownership again before socket flush; this is not cross-host fencing.
     bool start_gameplay_intent(const contracts::ProtocolRequest& request,
-                               const Lease& lease,const std::string& before_state){
+                               const Lease& lease,const std::string& before_state) override{
         const auto& identity=request.session;
         auto operation_valid=[](std::string_view value){
             if(value.empty()||value.size()>128)return false;
@@ -337,7 +337,7 @@ public:
     // explicit fresh server-state verdict can close the original journal.
     bool finish_gameplay_intent(const contracts::ProtocolOutcome& outcome,
                                 const contracts::SessionIdentity& current,const Lease& lease,
-                                const std::string& receipt,bool reconciled=false){
+                                const std::string& receipt,bool reconciled=false) override{
         const auto& request=outcome.request;
         if(!request.valid()||!request.has_side_effect||!current.valid()||!lease.granted||
            lease.epoch<=0||current.lease_epoch!=static_cast<std::uint64_t>(lease.epoch)||
@@ -378,6 +378,6 @@ public:
         if(sqlite3_changes(db_)!=1)return false;
         tx.commit();return true;
     }
-    std::int64_t audit_count(){Statement s(db_,"SELECT COUNT(*) FROM audit");require(s.step()==SQLITE_ROW,"Audit read failed");return s.number(0);}
+    std::int64_t audit_count() override{Statement s(db_,"SELECT COUNT(*) FROM audit");require(s.step()==SQLITE_ROW,"Audit read failed");return s.number(0);}
 };
 } // namespace ktmbot::persistence

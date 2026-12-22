@@ -1,4 +1,4 @@
-#include "../src/observability/trace.hpp"
+#include "../trace.hpp"
 #include <fstream>
 #include <iostream>
 #include <regex>
