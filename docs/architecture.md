@@ -2,15 +2,23 @@
 
 # KTMBot — Architecture Decision Record (ADR-001)
 
-**Ngày:** 18/12/2026 · **Trạng thái:** Accepted for implementation (EPIC [KiemTheMobile#25](https://github.com/TrdHuy/KiemTheMobile/issues/25)) · **Phạm vi:** C++20 bot runtime, không phải GameServer.
+**Ngày:** 18/12/2026, bổ sung 22/12/2026 (§1.1, §7–§9) · **Trạng thái:** Accepted for implementation (EPIC [KiemTheMobile#25](https://github.com/TrdHuy/KiemTheMobile/issues/25)) · **Phạm vi:** C++20 bot runtime, không phải GameServer.
 
 ## 1. Quyết định đã chốt
 
 - Một bot = một tài khoản thật + một role/KPlayer thật, xuất phát cấp 1; GameServer quyết định toàn bộ thay đổi gameplay. Không seed tài nguyên, level, kỹ năng hoặc bypass luật.
 - Dùng **latest pinned SHA ở mỗi build** của [ktmcore](https://github.com/TrdHuy/ktmcore) làm engine-independent transport/protocol/session/state core. Không dùng engine Godot/Unity và không sao chép implementation protocol sang bot. `ktmcli` là consumer khác, không phải runtime dependency của bot.
-- **Bot Manager độc lập** quản lý nhiều bot. Trong một worker **nhiều session trên một event loop** (mỗi session sở hữu network socket, Core WorldLogin/Receiver/Character state, timers/limits). Không có process/thread/LLM riêng cho mỗi bot.
+- **Bot Manager độc lập** quản lý nhiều bot. Trong một worker **nhiều session trên một event loop** (mỗi session sở hữu network socket, Core WorldLogin/Receiver/Character state, timers/limits). Không có process/thread riêng cho mỗi bot.
 - Dependency chỉ **một chiều**: parent orchestration -> child capability. Trong mỗi category parent được chứa file; child không được import parent. Contracts/DTO chung nằm ở module trung lập. Không có circular imports.
-- Mỗi bot có kế hoạch và tính cách độc lập; bot không phải pet điều khiển bởi người thật. AI/LLM tùy chọn chỉ sử dụng thông qua capability allowlist, gameplay không phụ thuộc LLM.
+- Mỗi bot có kế hoạch và tính cách độc lập; bot không phải pet điều khiển bởi người thật. **Không dùng LLM/AI** (xem §1.1): mọi quyết định của bot là luật và script chạy theo cấu hình.
+
+## 1.1 Quyết định bổ sung — 22/12/2026
+
+Owner chốt ngày 22/12/2026, thay thế mọi chỗ trong tài liệu này còn nhắc tới LLM hoặc AI:
+
+1. **Không dùng LLM/AI để điều khiển bot.** Toàn bộ hành vi là luật, script và công cụ chạy theo cấu hình. Chat (nếu có) cũng theo luật. Không có đường gọi LLM nào trong runtime.
+2. **Phát triển hướng dữ liệu (data-driven)**, chi tiết ở §7.
+3. **Modular monolith phân cấp, contract-first**: mọi folder trong `src/` là một module có `contract/` và `AGENTS.md` riêng, chi tiết ở §8–§9.
 
 ## 2. Ranh giới và trách nhiệm
 
@@ -62,9 +70,9 @@ observability/ (bounded metrics+audit), contracts/ (DTOs, schema, API version).
 ## 3. Config, constraints và resource budgets
 
 - Schema versioned, `world → group → bot` overrides, with non-overridable **world hard deny/resource ceilings**. `effective_config` must expose origin of every value; invalid config retains last valid revision.
-- Presets Eco, Standard, Social change decision rate, memory/chat/LLM budget but not allowed gameplay logic. LLM off = bot gameplay still functional.
+- Presets Eco, Standard, Social change decision rate, memory/chat budget but not allowed gameplay logic. No LLM is used (§1.1).
 - **Worker pool model:** one process, one event loop and N concurrent sockets per worker. Overheads measured using RSS/PSS/USS & CPU/time separately from GameServer. Per-bot resource budgets are **logical** (queue/bytes/action rate), not kernel RSS guarantees.
-- Enforce maximum sessions, queue capacities, deadlines and retry budgets by config. Backpressure should reduce optional AI/planning/chat before heartbeat or live combat. Rescale worker count by measured hardware and server latency, not by every bot requiring a thread.
+- Enforce maximum sessions, queue capacities, deadlines and retry budgets by config. Backpressure should reduce optional planning/chat before heartbeat or live combat. Rescale worker count by measured hardware and server latency, not by every bot requiring a thread.
 - Bot lifecycle and credentials are managed by Manager; credentials always provided via secret store/environment, never committed, echoed or logged. World isolation is mandatory.
 
 ## 4. Delivery & stages
@@ -94,3 +102,51 @@ observability/ (bounded metrics+audit), contracts/ (DTOs, schema, API version).
 - Each state transition has test for failure and repeat invocation; no unbounded buffers/loops; no secrets in logs.
 - Public protocol/core API changes must be coordinated with ktmcli and tested across consumers; don't fork/reinvent core logic in ktmbot.
 - Work on QA only; isolate temporary accounts and state, clean processes and port use after each run. Production deployment remains separate.
+
+## 7. Phát triển hướng dữ liệu (data-driven)
+
+- Nhiệm vụ, hoạt động, NPC, map, cổng, quái, cửa hàng và vật phẩm lấy từ **cấu hình của game** (ví dụ `KT_Task/SystemTasks.xml`) lúc chạy. Không viết code riêng cho từng nhiệm vụ, NPC hay map.
+- Code viết theo **loại**, mỗi loại một lần: mỗi loại mục tiêu nhiệm vụ của server (`TaskTypes` của GameServer), mỗi loại hoạt động, mỗi loại thao tác. Nhiệm vụ mới cùng loại chạy được mà không thêm code.
+- Gặp loại chưa hỗ trợ thì bot dừng và báo rõ "chưa hỗ trợ loại X"; không đoán.
+- Hành vi của người vận hành (bật tắt hoạt động, thứ tự ưu tiên, thức ăn, bình, hồi sinh, giới hạn chi) là cấu hình theo `world → group → bot` (§3), không viết cứng trong code.
+- Danh sách duyệt tay (map, quái, cửa hàng được phép) chỉ là giới hạn an toàn tùy chọn trong cấu hình; bot không được phụ thuộc vào dữ liệu do script test sinh ra để chơi được.
+
+## 8. Modular monolith phân cấp, contract-first
+
+**Mọi folder trong `src/`, ở mọi cấp, là một module**, trừ chính các folder `contract/`. Mỗi module gồm:
+
+```text
+<module>/
+  AGENTS.md      module làm gì, contract cung cấp và contract dùng, cách build/test riêng, điều cấm
+  contract/      chỉ interface và kiểu dữ liệu module cung cấp cho cha; không có logic
+  tests/         test riêng của module, mock các module con qua contract của chúng
+  ...            cài đặt bên trong và các module con
+```
+
+Quy tắc:
+
+1. **Phụ thuộc một chiều.** Module cha chỉ dùng `contract/` của module con trực tiếp. Module con không biết cha. Hai module anh em không gọi nhau trực tiếp; cha nối chúng.
+2. **Chỉ thấy contract.** Bên ngoài một module chỉ được include `contract/` của nó, không include phần cài đặt bên trong.
+3. **Ép bằng build.** Mỗi module là một target CMake: `contract/` là phần public, phần cài đặt là private. Include sai ranh giới thì build hỏng. Một test trong CTest kiểm tra lại quy tắc 1–2 trên toàn `src/`.
+4. **Ai dựng ai.** Module cha tạo module con qua hàm khai báo trong `contract/` của con (ví dụ `make_quest_engine(config)`).
+5. **Kiểu dữ liệu dùng chung** nhiều nhánh đặt ở `contract/` của tổ tiên chung gần nhất. `src/contract/` chứa những gì `src` cung cấp cho các chương trình (`ktmbot-manager`, `ktmbot-worker`) và test, cùng kiểu dữ liệu dùng chung toàn dự án.
+6. **Module không cần thiết thì gộp.** Folder quá nhỏ, không có gì đáng khai báo trong contract, thì gộp vào cha thay vì tách riêng.
+7. **Test trong từng module** (`<module>/tests/`), độc lập, mock module con theo contract. Test liên module và test với server thật vẫn nằm ở `tests/` gốc.
+
+## 9. Agent theo module và quy trình đổi contract
+
+**Phạm vi agent.** Mỗi module có một agent sở hữu. Agent của một module:
+
+- chỉ sửa file trong module đó (trừ các module con có agent riêng);
+- nắm từng module con làm gì qua `AGENTS.md` và `contract/` của con, không cần đọc phần cài đặt bên trong;
+- tự sửa phần cài đặt bên trong mà không cần duyệt contract, miễn không đổi `contract/`.
+
+**Đổi contract** (thêm, sửa, xóa interface hoặc kiểu dữ liệu trong bất kỳ `contract/` nào):
+
+1. Agent điều phối soạn thay đổi và mở **PR riêng chỉ chứa contract**: chỉ sửa file trong `contract/`, `AGENTS.md` liên quan, và **test của contract** mô tả hành vi mong đợi. Test này là tiêu chí xong của các module phải cài đặt.
+2. **Owner duyệt** PR contract. Chưa duyệt thì không module nào bắt đầu cài đặt theo contract mới.
+3. PR contract được merge vào **nhánh tích hợp** của đợt thay đổi, không merge thẳng vào `master`.
+4. Agent điều phối chia việc: mỗi module bị ảnh hưởng giao cho đúng agent sở hữu module đó. Mỗi agent dùng worktree, nhánh và PR riêng nhắm vào nhánh tích hợp.
+5. Agent của module phát hiện contract sai hoặc thiếu thì dừng và báo agent điều phối; không tự sửa contract. Việc sửa đi lại từ bước 1.
+6. Đủ các module và toàn bộ test đạt thì agent điều phối mở PR từ nhánh tích hợp vào `master` để owner merge.
+
