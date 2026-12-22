@@ -8,7 +8,7 @@ Một kết nối game của một bot: đăng nhập SDK, chọn role, vào th�
 
 ## Contract cung cấp
 
-`make_game_connection(config)` trả `contracts::GameConnection` (`src/contract/connection.hpp`).
+`make_connection_pool(max_auth)` trả `contracts::ConnectionPool`; `open(config)` trả `contracts::GameConnection` (`src/contract/connection.hpp`). Worker gắn `ConnectionHooks` để duyệt chuyển vùng, nhận role và đóng ý định khi mất kết nối.
 
 ## Contract dùng
 
