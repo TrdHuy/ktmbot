@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 from quest_shop_source import rules_for
 from monster_drop_oracle import validated_money_ledger, validated_wire_ledger
 from food_oracle import validated_food_ledger
-from recovery_oracle import validated_recovery_ledger
+from recovery_oracle import validated_recovery_ledger, _protobuf, _ints
 from loot_oracle import validated_loot_ledger
 from potion_oracle import validated_potion_ledger
 from supply_oracle import validated_supply_ledger
@@ -149,7 +149,8 @@ def solo_monster_exp(base_exp, player_level, monster_level):
 def hunt_kill_counts(bundle, chain, receipts):
     """Derive counts from distinct server-confirmed journal hits, never DB XP.
 
-    Scope: solo quest hunt using one outstanding direct single-target cast.
+    Scope: solo quest hunt using one outstanding direct cast. Neighbours killed by
+    the same cast (splash) are counted separately by splash_kill_counts from raw hits.
     This is independent expected reward calculation, not an independent
     packet capture; mismatched final DB XP fails instead of being normalized.
     """
@@ -177,6 +178,41 @@ def hunt_kill_counts(bundle, chain, receipts):
         require((kind in (4,5) and damage>0) or (kind in (1,2,3) and damage==0 and hp1>0),
                 'invalid combat outcome')
         if hp1==0: counts[task]+=1
+    return dict(counts)
+
+
+def splash_kill_counts(wire_capture, receipts, role):
+    """Quái chết vì đòn lan của bot (trúng thêm con đứng cạnh mục tiêu), theo gói thô.
+
+    Gói cast thứ i của client (45009, trường 3 là mục tiêu) ứng với dòng b1.combat.cast thứ i
+    trong nhật ký. Hit của mình làm một con KHÁC mục tiêu về 0 máu là chết do đòn lan: server
+    cộng XP và tiến độ cho con đó nhưng bot không ghi nhật ký vì không nhắm nó. Chỉ chấp nhận
+    con cùng loại quái với mục tiêu nhiệm vụ đang làm; loại khác thì fail.
+    """
+    casts=[]; monster_of={}
+    for _bot,_intent,operation,_status,receipt in receipts:
+        if operation!='b1.combat.cast': continue
+        task=re.search(r'task=(\d+)',receipt or '')
+        casts.append(int(task.group(1)) if task else 0)
+        m=re.search(r'monster=(\d+);actor=(\d+)',receipt or '')
+        if m: monster_of[int(m.group(2))]=int(m.group(1))
+    counts=Counter(); ci=0; target=None; task=None
+    for line in (wire_capture or '').splitlines():
+        row=json.loads(line)
+        if row.get('cmd')==45009 and row.get('kind')=='C':
+            require(ci<len(casts),'unjournaled cast in wire capture')
+            target=_ints(bytes.fromhex(row['hex']),5).get(3,0); task=casts[ci]; ci+=1
+            continue
+        if row.get('kind')!='S' or row.get('cmd') not in (45014,45022): continue
+        data=bytes.fromhex(row['hex'])
+        messages=[data] if row['cmd']==45014 else [v for _,v in _protobuf(data)]
+        for message in messages:
+            hit=_ints(message,5)
+            actor=hit.get(2,0)
+            if hit.get(1,0)!=role or actor==target or hit.get(3,0) not in (4,5) or hit.get(5,0)!=0: continue
+            require(task and actor in monster_of and target in monster_of and monster_of[actor]==monster_of[target],
+                    'splash kill of a monster type the quest did not target')
+            counts[task]+=1
     return dict(counts)
 
 
@@ -235,6 +271,9 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
         require(recovery['expected_costs'] == {'xp': 0, 'silver': 0, 'bound_silver': 0, 'items': {}},
                 'unreviewed recovery cost or penalty')
     kill_counts={} if kill_counts is None else {int(k):v for k,v in kill_counts.items()}
+    if kill_counts and wire_capture:
+        for task,extra in splash_kill_counts(wire_capture,receipts,before['role']).items():
+            kill_counts[task]=kill_counts.get(task,0)+extra
     require(all(k in chain and type(v) is int and 0<v<=1024 for k,v in kill_counts.items()),'invalid kill counts')
     def gain(amount):
         nonlocal level,xp

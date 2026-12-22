@@ -463,6 +463,27 @@ class RecoveryOracleTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'did not exercise'):
             self.validate()
 
+    def test_one_cast_may_also_hit_a_neighbour_in_the_same_batch(self):
+        def batch(*hits):
+            out = b''
+            for hit in hits:
+                body = protobuf(hit)
+                out += varint((1 << 3) | 2) + varint(len(body)) + body
+            return out
+        index = self.find(45014)
+        own = {1: 7, 2: 8, 3: 4, 4: 6, 5: 0}
+        self.events[index]['cmd'] = 45022
+        self.events[index]['hex'] = batch(own, {**own, 2: 9, 5: 3}).hex()
+        self.validate()
+        self.events[index]['hex'] = batch(own, {1: 7, 2: 9, 3: 1}).hex()   # quái bên cạnh né
+        self.validate()
+        self.events[index]['hex'] = batch(own, {**own, 4: 7}).hex()        # mục tiêu bị ghi hai kết quả khác nhau
+        with self.assertRaisesRegex(RuntimeError, 'raw own hit differs'):
+            self.validate()
+        self.events[index]['hex'] = batch({**own, 2: 9}).hex()
+        with self.assertRaisesRegex(RuntimeError, 'did not exercise|hit'):
+            self.validate()
+
     def test_original_authority_query_preserves_missing_join_as_a_failure(self):
         with sqlite3.connect(':memory:') as sql:
             sql.executescript('CREATE TABLE intents(bot_id TEXT,intent_id TEXT,operation TEXT,before_state TEXT);'

@@ -464,10 +464,17 @@ def _wire(capture, actions, casts, portals, role, rules):
             for message in messages:
                 hit = _ints(message, 5)
                 if hit.get(1, 0) == role:
-                    require(cast is not None and cast['hit'] is not None
-                            and [hit.get(k, 0) for k in (2, 3, 4, 5)] == cast['hit'],
-                            'raw own hit differs from admitted cast/journal')
-                    cast_proofs[cast['intent']]['hits'].append(seq)
+                    require(cast is not None and cast['hit'] is not None, 'raw own hit without admitted cast')
+                    fields = [hit.get(k, 0) for k in (2, 3, 4, 5)]
+                    if fields == cast['hit']:
+                        cast_proofs[cast['intent']]['hits'].append(seq)
+                    else:
+                        # Một đòn có thể trúng thêm quái đứng cạnh mục tiêu (cùng gói 45022).
+                        # Con bị trúng thêm có kết quả riêng (trúng, né, sát thương, máu còn lại), bot không ghi
+                        # vào nhật ký. Chỉ chấp nhận khi khác mục tiêu của đòn; mục tiêu vẫn phải có đúng một hit khớp.
+                        require(fields[0] != cast['hit'][0],
+                                'raw own hit differs from admitted cast/journal')
+                        cast_proofs[cast['intent']].setdefault('splash', []).append(seq)
     require(opened and active is None and ai == len(actions) and ci == len(casts) and pi == len(portals)
             and len(portal_proofs) == len(portals), 'incomplete recovery trace/actions/connection close')
     for entry in casts:
