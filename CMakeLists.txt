@@ -72,6 +72,10 @@ if(BUILD_TESTING)
   target_compile_features(ktmbot-contracts-test PRIVATE cxx_std_20)
   target_include_directories(ktmbot-contracts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   add_test(NAME contracts COMMAND ktmbot-contracts-test)
+  # Kênh xem (#228): test contract, chưa có cài đặt.
+  add_executable(ktmbot-viewer-contract-test src/viewer/tests/contract_test.cpp)
+  target_compile_features(ktmbot-viewer-contract-test PRIVATE cxx_std_20)
+  add_test(NAME viewer_contract COMMAND ktmbot-viewer-contract-test)
   # Section B integration: actual feature tests, compiled against the same core.
   function(add_ktmbot_gameplay_test name source)
     add_executable(ktmbot-${name}-test "${source}")
