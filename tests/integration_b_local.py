@@ -790,7 +790,7 @@ def run(args):
                 with sqlite3.connect(db,timeout=5) as sql:
                     require(sql.execute('UPDATE bots SET role_id=? WHERE id=?',(seeded[1],a)).rowcount==1,'seeded bot not registered')
             settings=[]
-            if args.scenario=='mainline': settings=[('main_quest','disabled' if oracle else 'enabled')]
+            if args.scenario=='mainline': settings=[('main_quest','disabled'),('revive','disabled')] if oracle else [('main_quest','enabled')]
             if args.scenario=='party': settings=[('party','lead' if i==0 else 'join'),('party_partner','P'+accounts[1-i][2:])]
             for key,value in settings: api('POST','/config',{'scope':'bot','subject':a,'key':key,'value':value})
             api('POST','/start',{'id':a})
@@ -836,6 +836,7 @@ def run(args):
                 before=current
                 require(before['level']==1 and before['xp']==0 and not before['history'] and before['main_task']==0 and int(match[2])==1 and int(match[3])==6,'not a fresh unseeded role in GameDB')
             (root/'gamedb-before.json').write_text(json.dumps(before,indent=2)+'\n')
+            api('POST','/config-reset',{'scope':'bot','subject':accounts[0],'key':'revive'})
             api('POST','/config',{'scope':'bot','subject':accounts[0],'key':'main_quest','value':'enabled'})
         terminal={'mainline':'main-quest=PASS','party':'b6-party=PASS','portal':'b1-portal=PASS'}[args.scenario]
         if args.party_leave: terminal='b6-party-leave=PASS'

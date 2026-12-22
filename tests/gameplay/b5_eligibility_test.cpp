@@ -1,6 +1,8 @@
 #include "../../src/gameplay/activities/eligibility.hpp"
 #include "../../src/gameplay/activities/profiles.hpp"
 #include "../../src/gameplay/pvp/eligibility.hpp"
+#include "../../src/contracts/activity.hpp"
+#include "../../src/gameplay/activities/priority.hpp"
 #include <cstdlib>
 #include <iostream>
 
@@ -226,5 +228,28 @@ int main() {
     EXPECT(a::observe_outcome(outcome,id).phase == c::CapabilityPhase::needs_reconciliation);
     outcome.phase = c::RequestPhase::rejected;
     EXPECT(a::observe_outcome(outcome,id).phase == c::CapabilityPhase::failed);
+    // Two activities ready together: the operator's rank decides, but only between two actions.
+    using Ids = std::vector<std::string>;
+    auto both = [](const std::string&) { return true; };
+    auto only_b = [](const std::string& id) { return id == "B"; };
+    auto nothing = [](const std::string&) { return false; };
+    EXPECT(a::choose_activity(Ids{"A", "B"}, "", true, both) == "A");
+    EXPECT(a::choose_activity(Ids{"B", "A"}, "", true, both) == "B");
+    EXPECT(a::choose_activity(Ids{"B", "A"}, "A", false, both) == "A");
+    EXPECT(a::choose_activity(Ids{"B", "A"}, "A", true, both) == "B");
+    EXPECT(a::choose_activity(Ids{"A", "B"}, "", true, only_b) == "B");
+    EXPECT(a::choose_activity(Ids{"A", "B"}, "A", true, only_b) == "B"); // A closed
+    EXPECT(a::choose_activity(Ids{"A", "B"}, "B", true, nothing).empty());
+    EXPECT(a::choose_activity(Ids{}, "A", false, both) == "A");          // switched off: finish first
+    EXPECT(a::choose_activity(Ids{}, "A", true, both).empty());
+    Ids order;
+    EXPECT(c::parse_activity_order("pirate,main_quest", order) && order.size() == 2);
+    EXPECT(!c::parse_activity_order("pirate,pirate", order) && !c::parse_activity_order("revive", order) &&
+           !c::parse_activity_order("", order) && !c::parse_activity_order("pirate,", order));
+    const auto ranked = c::activity_order({{"activity_order", "pirate,main_quest"}});
+    EXPECT(ranked.size() == c::activities.size() && ranked[0] == "pirate" && ranked[1] == "main_quest" && ranked[2] == "army");
+    EXPECT(c::enabled_activities({}).empty());
+    EXPECT(c::enabled_activities({{"main_quest", "disabled"}}).empty());
+    EXPECT((c::enabled_activities({{"main_quest", "enabled"}, {"pirate", "enabled"}}) == Ids{"main_quest"}));
     std::cout << "b5-eligibility=PASS checks=" << checks << " (pure deterministic preflight; no live GameServer E2E)\n";
 }

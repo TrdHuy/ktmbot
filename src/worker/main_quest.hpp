@@ -286,6 +286,7 @@ class MainQuest {
         std::uint64_t confirm_after=0;
     };
     contracts::Behavior behavior_;
+    bool active_=true;
     struct Supply {ec::QuestShopRule rule;std::int64_t required=0,held=0;};
     std::string supply_note_;
     // Restock food for an accepted hunt when fewer usable portions remain than
@@ -650,6 +651,9 @@ class MainQuest {
 public:
     void set_behavior(const contracts::Behavior& b){behavior_=b;recovery_.limit_revives(b.revive,b.revive_per_hour);}
     const contracts::Behavior& behavior()const{return behavior_;}
+    // Off: finish the action in flight, keep reviving, start nothing new.
+    void set_active(bool on){active_=on;}
+    bool busy()const{return pending_||movement_||loot_.active()||potion_.active()||recovery_.active()||final_reload_;}
     bool failed()const{return failed_||recovery_.failed()||recovery_exposure_.failed()||loot_.failed()||potion_.failed();}
     bool done()const{return done_;}
     bool movement_pending()const{return movement_&&movement_->active();}
@@ -1071,6 +1075,7 @@ public:
             if(recovery.handled){hunt_target_.reset();hunt_wait_until_=0;return recovery.reload;}
         }
         if(role.number(16)<=0){block("role dead; revive capability unavailable");return false;}
+        if(!active_){block("activity switched off");return false;}
         auto goal=mq::main_goal(cfg.tasks,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
         if(!goal.task){block(goal.reason);return false;}
         const auto& t=*goal.task;

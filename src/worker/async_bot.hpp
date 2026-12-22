@@ -6,6 +6,8 @@
 #include "qa_move.hpp"
 #include "main_quest.hpp"
 #include "party_session.hpp"
+#include "../contracts/activity.hpp"
+#include "../gameplay/activities/priority.hpp"
 #include "../state/world_projection.hpp"
 #include "../observability/trace.hpp"
 #include "../protocol/session_monitor.hpp"
@@ -48,6 +50,8 @@ struct Settings {
     std::shared_ptr<const QaMove> qa_move;
     std::shared_ptr<const QuestResources> main_quest;
     std::function<bool()> main_policy;
+    // Enabled activities, highest rank first; absent = main quest only.
+    std::function<std::vector<std::string>()> activities;
     std::function<ktmbot::contracts::Behavior()> behavior; // live per-bot behavior, re-read each decision
     std::optional<PartyConfig> party;
     std::function<bool()> party_policy;
@@ -93,6 +97,7 @@ class AsyncBot {
     QaQuest qa_quest_;
     MainQuest main_quest_;
     PartySession party_;
+    std::string activity_;bool activity_known_=false;std::uint64_t next_activity_=0;
     enum class QaPortalStage { idle, waiting, reload, passed, failed };
     QaPortalStage qa_portal_stage_=QaPortalStage::idle;
     std::optional<contracts::ProtocolRequest> qa_portal_intent_;
@@ -665,6 +670,16 @@ public:
                 const bool allowed=cfg_.main_policy&&cfg_.main_policy();
                 const contracts::WorkerBudget budget{view.session,1,peer_->queued_bytes(),cfg_.max_queued_bytes,1,owns,true,allowed};
                 if(cfg_.behavior)main_quest_.set_behavior(cfg_.behavior());
+                if(cfg_.activities&&now>=next_activity_){
+                    next_activity_=now+1000;
+                    const auto chosen=gameplay::activities::choose_activity(cfg_.activities(),activity_,!main_quest_.busy(),
+                        [](const std::string& id){return id=="main_quest";});
+                    if(chosen!=activity_||!activity_known_){
+                        std::cout<<"activity="<<(chosen.empty()?"none":chosen)<<"\n"<<std::flush;
+                        activity_=chosen;activity_known_=true;
+                    }
+                    main_quest_.set_active(activity_=="main_quest");
+                }
                 if(main_quest_.tick(*cfg_.main_quest,view,budget,*receiver_,*cfg_.gameplay_catalog,now,
                     cfg_.qa_start_intent,cfg_.qa_finish_intent,[&](int cmd,std::span<const std::uint8_t> body){
                         return cfg_.qa_lease_valid()&&cfg_.main_policy()&&peer_&&transmit({cmd,ser::Bytes{body.begin(),body.end()}});

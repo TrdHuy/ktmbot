@@ -92,7 +92,7 @@ function behaviorPanel(now, data) {
     catch (e) { toast(message(e)); }
     finally { now.behaviorSaving = false; document.activeElement?.blur(); refresh(true); }
   };
-  const rows = data.rows.map(row => {
+  const line = row => {
     const input = row.kind === 'switch'
       ? el('input', {type: 'checkbox', checked: row.value === 'enabled', disabled: !editable, ariaLabel: row.label})
       : row.kind === 'choice'
@@ -105,11 +105,30 @@ function behaviorPanel(now, data) {
       el('td', {data: {l: 'Giá trị'}}, input),
       el('td', {data: {l: 'Nguồn'}, class: row.own ? 'ok' : 'muted', textContent: ORIGIN(row.origin)}),
       el('td', {}, editable ? el('div', {class: 'bar'}, store, row.own ? el('button', {textContent: 'Về mặc định', on: {click: () => save(row.key, null)}}) : null) : null));
-  });
+  };
+  // Groups stay folded; the summary line says what is set without opening them.
+  const opened = now.behaviorOpen ||= new Set();
+  const group = (key, title, brief, ...x) => el('details', {class: 'group', open: opened.has(key), on: {toggle: e => { opened[e.target.open ? 'add' : 'delete'](key); }}},
+    el('summary', {}, el('b', {}, title), el('span', {class: 'muted', textContent: brief})), ...x);
+  const short = row => row.kind === 'switch' ? `${row.label}: ${row.value === 'enabled' ? 'bật' : 'tắt'}` :
+    row.kind === 'choice' ? row.options.find(o => o[0] === row.value)?.[1] : `${row.label}: ${row.value || 'theo bản chạy'}`;
+  const acts = data.activities.rows, on = acts.filter(a => a.on);
+  const swap = (i, j) => { const ids = acts.map(a => a.id); [ids[i], ids[j]] = [ids[j], ids[i]]; save('activity_order', ids.join(',')); };
+  const activities = el('ol', {class: 'activities'}, acts.map((a, i) => el('li', {},
+    el('label', {}, el('input', {type: 'checkbox', checked: a.on, disabled: !editable || !a.playable, ariaLabel: a.label,
+      on: {change: e => save(a.id, e.target.checked ? 'enabled' : 'disabled')}}),
+      el('span', {}, a.label, a.playable ? null : el('span', {class: 'muted', textContent: ' chưa hỗ trợ'}), a.note ? el('span', {class: 'warn note', textContent: a.note}) : null)),
+    editable ? el('span', {class: 'bar'},
+      el('button', {textContent: '↑', ariaLabel: `Đưa ${a.label} lên trước`, disabled: i === 0, on: {click: () => swap(i, i - 1)}}),
+      el('button', {textContent: '↓', ariaLabel: `Đưa ${a.label} xuống sau`, disabled: i === acts.length - 1, on: {click: () => swap(i, i + 1)}})) : null)));
   const history = data.history.map(h => `${clock(h.at_ms)}  ${h.scope}:${h.subject}  ${h.key}: ${h.old_value ?? '(mặc định)'} → ${h.new_value ?? '(mặc định)'}  (${h.actor})`);
-  box.replaceChildren(...[el('h3', {textContent: 'Hành vi'}),
+  box.replaceChildren(...[el('h3', {textContent: 'Cấu hình bot'}),
     editable ? null : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
-    el('table', {}, el('tbody', {}, rows)),
+    group('activity', 'Hoạt động', on.length ? on.map(a => a.label).join(' → ') : 'chưa bật hoạt động nào',
+      el('p', {class: 'muted', textContent: 'Khi nhiều hoạt động cùng làm được, bot làm mục xếp trên. Bot xong thao tác đang dở rồi mới đổi.'}), activities,
+      editable && data.activities.origin.startsWith('bot:') ? el('button', {textContent: 'Về thứ tự mặc định', on: {click: () => save('activity_order', null)}}) : null),
+    ...data.groups.map(([key, title]) => { const mine = data.rows.filter(r => r.group === key);
+      return group(key, title, mine.slice(0, 3).map(short).join(' · '), el('table', {}, el('tbody', {}, mine.map(line)))); }),
     history.length ? el('details', {open: now.historyOpen, on: {toggle: e => { now.historyOpen = e.target.open; }}},
       el('summary', {}, `Lịch sử thay đổi (${history.length})`), el('pre', {textContent: history.join('\n')})) : null].filter(Boolean));
   return box;

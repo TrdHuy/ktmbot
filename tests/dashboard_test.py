@@ -279,6 +279,26 @@ class BehaviorSpecTest(unittest.TestCase):
             if row['kind'] == 'number':
                 self.assertIn(f'{{"{row["key"]}",{{{row["min"]},{row["max"]}}}}}', source.replace(' ', ''), row['key'])
 
+    def test_activities_match_the_worker_and_keep_the_saved_order(self):
+        import re
+        source = (Path(__file__).resolve().parents[1]/'src/contracts/activity.hpp').read_text()
+        worker = [(i, playable == 'true') for i, playable in re.findall(r'Activity\{"(\w+)",(true|false)\}', source)]
+        self.assertEqual(worker, [(i, playable) for i, _, playable in behavior.ACTIVITIES])
+        effective = {'activity_order': {'value': 'pirate,main_quest', 'origin': 'bot:a'},
+                     'main_quest': {'value': 'enabled', 'origin': 'bot:a'}}
+        stuck = ['main-step=QUEUED task=1', 'main-quest=BLOCKED reason=next task conditions not met at=2026-12-21T22:00:00.000+0700 bot=a']
+        view = behavior.activities(effective, stuck)
+        self.assertEqual([r['id'] for r in view['rows']][:3], ['pirate', 'main_quest', 'army'])
+        self.assertEqual((view['rows'][1]['on'], view['rows'][0]['on']), (True, False))
+        self.assertIn('Chờ đủ điều kiện', view['rows'][1]['note'])
+        self.assertIsNone(behavior.waiting(stuck + ['main-step=QUEUED task=2']))
+        self.assertFalse(behavior.activities({})['rows'][0]['on'])
+        self.assertIsNone(behavior.problem('activity_order', 'pirate,main_quest'))
+        for bad in ('', 'pirate,pirate', 'revive', None):
+            self.assertIn('không hợp lệ', behavior.problem('activity_order', bad))
+        self.assertIsNotNone(behavior.problem('pirate', 'enabled'))  # not playable yet
+        self.assertEqual({r['group'] for r in behavior.SPEC}, {g for g, _ in behavior.GROUPS})
+
     def test_problem_messages(self):
         self.assertIsNone(behavior.problem('food_min', '0'))
         self.assertIn('từ 0 đến 50', behavior.problem('food_min', '-1'))
@@ -475,6 +495,16 @@ class Live(unittest.TestCase):
         history = self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['history']
         self.assertEqual([(h['key'], h['old_value'], h['new_value'], h['actor']) for h in history[:2]],
                          [('food_min', '7', None, 'dashboard'), ('food_money', None, 'bound_then_silver', 'dashboard')])
+
+        # Activities: saved order and switch, reset back to default.
+        acts = lambda: self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['activities']['rows']
+        self.assertEqual(behave('activity_order', 'pirate,main_quest')[0], 200)
+        self.assertEqual([a['id'] for a in acts()][:2], ['pirate', 'main_quest'])
+        self.assertEqual(behave('main_quest', 'enabled')[0], 200)
+        self.assertTrue(acts()[1]['on'])
+        self.assertEqual(behave('activity_order', None)[0], 200)
+        self.assertEqual([a['id'] for a in acts()][0], 'main_quest')
+        self.assertEqual(behave('main_quest', None)[0], 200)
 
         # A bot is taken out only between two actions, unless told otherwise.
         def leave(**more):

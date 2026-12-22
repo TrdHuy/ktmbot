@@ -149,11 +149,15 @@ int main(int argc,char** argv){
                     if(qa_move||main_quest||cfg.party)cfg.qa_lease_valid=[&store,bid=b.id,lease]{
                         auto bot=store.bot(bid);return bot&&bot->desired=="online"&&store.holds(bid,lease);
                     };
-                    if(main_quest)cfg.main_policy=[&store,bid=b.id]{
+                    if(main_quest)cfg.main_policy=[&store,bid=b.id,world=b.world]{
                         auto bot=store.bot(bid);if(!bot)return false;
-                        const auto pol=store.effective(*bot);
-                        auto enabled=pol.find("main_quest");
-                        return enabled!=pol.end()&&enabled->second.value=="enabled";
+                        return bot->world==world;
+                    };
+                    // Which activity to play; survival stays on even when every activity is off.
+                    if(main_quest)cfg.activities=[&store,bid=b.id]{
+                        std::map<std::string,std::string> values;
+                        if(auto bot=store.bot(bid))for(const auto& [key,value]:store.effective(*bot))values[key]=value.value;
+                        return ktmbot::contracts::enabled_activities(values);
                     };
                     // Re-read at most once a second so a dashboard change applies at the next decision.
                     cfg.behavior=[&store,bid=b.id,cache=std::make_shared<std::pair<std::uint64_t,ktmbot::contracts::Behavior>>()]{

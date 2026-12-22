@@ -72,7 +72,8 @@ class App:
             if detail is None:
                 raise Refused('Không có bot này')
             detail['config'] = cluster.effective(detail['bot']['id']) if cluster else None
-            detail['behavior'] = behavior.view(detail['config'], detail.pop('config_history', []))
+            detail['behavior'] = behavior.view(detail['config'], detail.pop('config_history', []),
+                                                [row['text'] for row in detail['log']])
             return detail
         if path == '/api/trace':
             trace = self.source(query)[0].trace(query.get('id'), query.get('file'))
@@ -111,7 +112,7 @@ class App:
                 raise Refused('Mã bot không hợp lệ')
             if value is not None and behavior.problem(key, value):
                 raise Refused(behavior.problem(key, value))
-            if key not in behavior.KEYS:
+            if key not in behavior.EDITABLE:
                 raise Refused('Không có mục hành vi này')
             return self.cluster(body.get('cluster')).behavior(bot, key, value)
         if path == '/api/cluster-action':
