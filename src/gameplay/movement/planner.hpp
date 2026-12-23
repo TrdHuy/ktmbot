@@ -36,6 +36,7 @@ struct MoveCommand {
     ktmcore::gameplay::Position destination;
     std::int64_t source_map = 0;
     double route_distance = 0;
+    std::vector<ktmcore::gameplay::Position> path;   // các điểm của đường đã kiểm va chạm, từ vị trí hiện tại
 };
 
 // Use a conservative walk-speed estimate (server converts run speed to
@@ -48,6 +49,29 @@ inline std::optional<std::uint64_t> route_wait_ms(double distance,std::int64_t r
     const double duration=std::ceil(distance*1000.0/(double(run_speed)*7.5)*1.25+2000.0);
     if(!std::isfinite(duration)||duration>double(max_wait_ms))return {};
     return static_cast<std::uint64_t>(duration);
+}
+
+// Quãng đường xa nhất còn đi kịp trong max_wait_ms (nghịch đảo của route_wait_ms).
+inline double route_reach(std::int64_t run_speed,std::uint64_t max_wait_ms){
+    if(run_speed<=0||max_wait_ms<=2000)return 0;
+    return (double(max_wait_ms)-2000.0)/1.25*(double(run_speed)*7.5)/1000.0;
+}
+
+// Điểm dừng chặng trên đường đã kiểm va chạm: đi được tối đa reach, lùi 10% cho an toàn.
+// Trả nullopt nếu không có điểm nào cách đủ xa vị trí đầu.
+inline std::optional<ktmcore::gameplay::Position> route_leg(const std::vector<ktmcore::gameplay::Position>& path,double reach){
+    if(path.size()<2||!(reach>0))return std::nullopt;
+    double left=reach*0.9;
+    for(std::size_t i=1;i<path.size();++i){
+        const auto step=path[i]-path[i-1];const double len=step.length();
+        if(len>=left){
+            if(left<=0)return path[i-1];
+            const float t=float(left/len);
+            return ktmcore::gameplay::Position{path[i-1].x+step.x*t,path[i-1].y+step.y*t};
+        }
+        left-=len;
+    }
+    return std::nullopt;
 }
 
 struct MovePlan {
@@ -125,7 +149,8 @@ struct MovePlan {
     contracts::ProtocolRequest request{observed.session,"b1.move",std::move(intent_id),
                                        deadline_ms,true};
     if (!request.valid()) { result.reason = "invalid movement authority"; return plan; }
-    plan.command = MoveCommand{std::move(request),std::move(*frame),destination,map,distance};
+    plan.command = MoveCommand{std::move(request),std::move(*frame),destination,map,distance,
+                               std::vector<Position>(route.begin(),route.end())};
     result.phase = contracts::CapabilityPhase::ready;
     result.reason = "route planned; awaiting worker dispatch";
     return plan;
