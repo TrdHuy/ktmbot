@@ -10,6 +10,10 @@ Tiến trình worker: nhận bot từ store, giữ lease, mỗi bot một kết 
 
 `run(ports, world)` chạy vòng worker; `WorkerPorts` là những gì gốc phải đưa vào.
 
+Port bên nhận khung `FrameTap`/`FrameSink` (§8 quy tắc 8): worker đưa mọi khung của bot và lý do đóng kết nối ra port này, gọi `poll()` mỗi vòng lặp. Worker không biết ai nhận (gốc cắm kênh xem vào).
+
+Tạm thời: `run_daemon(args, frames)` là vòng worker hiện có (`daemon.cpp`, trước đây là `main`). Gốc gọi hàm này trong `run_worker`. Xóa khi `run(ports, world)` xong.
+
 ## Contract dùng
 
 `src/contract/` (store, connection, game_io, trace, game_data).
@@ -27,6 +31,6 @@ Tiến trình worker: nhận bot từ store, giữ lease, mỗi bot một kết 
 
 ## Điều cấm
 
-Không chứa luật chơi: mọi quyết định gameplay đi qua `contracts::Brain`. Không include session/, gameplay/, persistence/ trực tiếp.
+Không chứa luật chơi: mọi quyết định gameplay đi qua `contracts::Brain`. Không include session/, gameplay/, persistence/, viewer/ trực tiếp. Không có hàm `main`.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).

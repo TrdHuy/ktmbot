@@ -35,7 +35,10 @@ public:
     // Gọi cho từng khung sau khi worker đã xử lý. Trước khung 104 (role_data) của phiên hiện tại,
     // mọi khung bị bỏ: kênh xem không chứa gói đăng nhập, SDK hay danh sách role.
     virtual void frame(Direction direction, int command, std::span<const std::uint8_t> body) = 0;
-    // Mất kết nối hoặc bị dừng: người xem nhận thông báo, ảnh chụp bị xóa tới phiên sau.
+    // Kết nối của bot đóng; ảnh chụp bị xóa tới phiên sau. Theo reason:
+    //   "bot dừng": người xem nhận bản ghi kết thúc (loại 3) ngay.
+    //   lý do khác ("bot vào lại phiên", "bot mất kết nối"): giữ người xem, chờ phiên mới
+    //   (khung 104) tối đa 120 giây; quá hạn thì gửi loại 3 với lý do đó.
     virtual void disconnected(const std::string& reason) = 0;
 };
 
@@ -60,7 +63,10 @@ public:
 //     loại 0: khung server_to_bot, nội dung = [u32 độ dài][u16 command][body] như trên dây
 //     loại 1: khung bot_to_server đã bỏ lớp XOR, cùng dạng
 //     loại 2: hết ảnh chụp, từ đây là live
-//     loại 3: kết thúc, nội dung = lý do (UTF-8): "bot không online", "bot mất kết nối", "chậm"...
+//     loại 3: kết thúc, nội dung = lý do (UTF-8), một trong: "bot không online", "bot dừng",
+//             "bot mất kết nối", "bot vào lại phiên" (hai lý do này: hết hạn chờ phiên mới), "chậm",
+//             "quá nhiều người xem", "lệnh không hợp lệ", "kênh xem dừng"
+//   Giữa hai phiên, người xem đang nối nhận khung 104 của phiên mới rồi live tiếp, không có loại 2 mới.
 inline constexpr std::uint8_t kRecordServer = 0, kRecordBot = 1, kRecordLive = 2, kRecordEnd = 3;
 
 } // namespace ktmbot::viewer
