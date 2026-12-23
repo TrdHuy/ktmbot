@@ -15,7 +15,7 @@
 #include "movement_session.hpp"
 #include "movement_policy.hpp"
 #include "../session/protocol/wire_helpers.hpp"
-#include "../contracts/behavior.hpp"
+#include "../../libs/gametypes/src/contract/behavior.hpp"
 #include <openssl/sha.h>
 #include <filesystem>
 #include <fstream>
@@ -27,7 +27,7 @@
 #include <bit>
 #include <mutex>
 #include <set>
-#include "../contract/game_data.hpp"
+#include "../../libs/gametypes/src/contract/game_data.hpp"
 
 namespace ktmbot::worker {
 namespace mq=gameplay::quest;

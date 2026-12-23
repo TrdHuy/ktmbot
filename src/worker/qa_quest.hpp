@@ -1,6 +1,6 @@
 #pragma once
 #include "../gameplay/quest/observed.hpp"
-#include "../contracts/protocol.hpp"
+#include "../../libs/gametypes/src/contract/protocol.hpp"
 #include <ktmcore/session/play_actions.hpp>
 #include <cmath>
 #include <functional>

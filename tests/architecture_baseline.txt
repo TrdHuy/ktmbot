@@ -44,7 +44,6 @@ src/session/protocol: thiếu tests
 src/session/state: thiếu AGENTS.md
 src/session/state: thiếu contract
 src/session/state: thiếu tests
-src/worker/async_bot.hpp: include src/contracts/activity.hpp (cài đặt của tổ tiên) vượt ranh giới module src/worker
 src/worker/async_bot.hpp: include src/gameplay/activities/contract/activities.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/async_bot.hpp: include src/gameplay/social/party_session.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/async_bot.hpp: include src/observability/trace.hpp (module khác nhánh) vượt ranh giới module src/worker
@@ -55,16 +54,9 @@ src/worker/async_bot.hpp: include src/session/protocol/gameplay_catalog.hpp (mod
 src/worker/async_bot.hpp: include src/session/protocol/session_monitor.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/async_bot.hpp: include src/session/protocol/wire_helpers.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/async_bot.hpp: include src/session/state/world_projection.hpp (module khác nhánh) vượt ranh giới module src/worker
-src/worker/contract/worker.hpp: include src/contract/connection.hpp (contract của tổ tiên) vượt ranh giới module src/worker
-src/worker/contract/worker.hpp: include src/contract/game_data.hpp (contract của tổ tiên) vượt ranh giới module src/worker
-src/worker/contract/worker.hpp: include src/contract/game_io.hpp (contract của tổ tiên) vượt ranh giới module src/worker
-src/worker/contract/worker.hpp: include src/contract/store.hpp (contract của tổ tiên) vượt ranh giới module src/worker
-src/worker/contract/worker.hpp: include src/contract/trace.hpp (contract của tổ tiên) vượt ranh giới module src/worker
 src/worker/daemon.cpp: include src/observability/trace.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/daemon.cpp: include src/persistence/store.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/loot_session.hpp: include src/gameplay/loot/evidence.hpp (module khác nhánh) vượt ranh giới module src/worker
-src/worker/main_quest.hpp: include src/contract/game_data.hpp (contract của tổ tiên) vượt ranh giới module src/worker
-src/worker/main_quest.hpp: include src/contracts/behavior.hpp (cài đặt của tổ tiên) vượt ranh giới module src/worker
 src/worker/main_quest.hpp: include src/gameplay/build/attribute_session.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/main_quest.hpp: include src/gameplay/combat/quest_hunt.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/main_quest.hpp: include src/gameplay/economy/food.hpp (module khác nhánh) vượt ranh giới module src/worker
@@ -77,14 +69,9 @@ src/worker/main_quest.hpp: include src/session/protocol/wire_helpers.hpp (module
 src/worker/movement_session.hpp: include src/gameplay/movement/planner.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/movement_session.hpp: include src/gameplay/movement/recovery.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/potion_session.hpp: include src/gameplay/combat/potions.hpp (module khác nhánh) vượt ranh giới module src/worker
-src/worker/qa_move.hpp: include src/contracts/protocol.hpp (cài đặt của tổ tiên) vượt ranh giới module src/worker
-src/worker/qa_move.hpp: include src/contracts/worker.hpp (cài đặt của tổ tiên) vượt ranh giới module src/worker
 src/worker/qa_move.hpp: include src/gameplay/movement/grid.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/qa_move.hpp: include src/gameplay/movement/portal.hpp (module khác nhánh) vượt ranh giới module src/worker
-src/worker/qa_quest.hpp: include src/contracts/protocol.hpp (cài đặt của tổ tiên) vượt ranh giới module src/worker
 src/worker/qa_quest.hpp: include src/gameplay/quest/observed.hpp (module khác nhánh) vượt ranh giới module src/worker
-src/worker/recovery_exposure.hpp: include src/contracts/protocol.hpp (cài đặt của tổ tiên) vượt ranh giới module src/worker
-src/worker/recovery_exposure.hpp: include src/contracts/worker.hpp (cài đặt của tổ tiên) vượt ranh giới module src/worker
 src/worker/recovery_exposure.hpp: include src/gameplay/quest/observed.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/recovery_session.hpp: include src/gameplay/movement/ordinary_recovery.hpp (module khác nhánh) vượt ranh giới module src/worker
 src/worker/recovery_session.hpp: include src/gameplay/quest/mainline.hpp (module khác nhánh) vượt ranh giới module src/worker

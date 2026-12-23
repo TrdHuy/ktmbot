@@ -1,6 +1,6 @@
 #pragma once
-#include "../contracts/protocol.hpp"
-#include "../contracts/worker.hpp"
+#include "../../libs/gametypes/src/contract/protocol.hpp"
+#include "../../libs/gametypes/src/contract/budget.hpp"
 #include "../gameplay/quest/observed.hpp"
 #include <ktmcore/serialization/message.hpp>
 #include <iostream>
