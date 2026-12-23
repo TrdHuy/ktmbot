@@ -60,7 +60,4 @@
     // data: dữ liệu game gốc đã nạp; worker tra quái, NPC, map, cổng từ đây thay cho file sinh sẵn.
     int run_daemon(const std::vector<std::string>& args, FrameTap* frames,
                    std::shared_ptr<const contracts::GameData> data);
-    // Bản cũ đọc file sinh sẵn trong KTM_BOT_MAIN_QUEST_DIR. PR cài đặt gamedata xóa bản này cùng lúc
-    // gốc chuyển sang bản có data; không thêm người gọi mới.
-    int run_daemon(const std::vector<std::string>& args, FrameTap* frames);
     } // namespace ktmbot::worker
