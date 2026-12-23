@@ -13,7 +13,6 @@ Gốc dựng các module con trực tiếp và nối chúng với nhau. Các ch�
 src/
   contract/        app.hpp: run_worker, run_manager. Các file còn lại chỉ chuyển tiếp tới libs/
   session/         một kết nối game của một bot (bọc ktmcore)
-  gamedata/        đọc config server thành GameData (data-driven)
   persistence/     kho SQLite: bot, lease, cấu hình, nhật ký ý định
   observability/   trace theo từng bot
   manager/         admin HTTP API cho dashboard
@@ -34,7 +33,7 @@ src/
 
 Gốc nối như sau:
 
-- `run_worker`: mở `persistence`, nạp `gamedata`, dựng `observability`. Sau đó đưa
+- `run_worker`: mở `persistence`, nạp `libs/gamedata`, dựng `observability`. Sau đó đưa
   pool kết nối `session::make_connection_pool` và `gameplay::make_brain` vào `worker::run` qua `WorkerPorts`.
 - `run_manager`: mở `persistence` rồi gọi `manager::serve`.
 - Kênh xem (file lắp ráp `worker_app.cpp`): `run_worker` dựng `viewer::make_feed_hub` (trừ khi `KTM_BOT_VIEWER=0`; lỗi mở hub thì in `viewer=OFF reason=...` và chạy tiếp), in `viewer-port=<n>`, rồi đưa adapter `FrameTap` → `FeedHub` vào worker. Chỉ file này thấy cả `worker/contract` và `viewer/contract`.
@@ -48,7 +47,7 @@ Kiểu dùng chung đã dời sang thư viện (architecture §8, quy tắc 5 v�
 
 - `libs/gametypes`: phiên, ý định, budget (`worker.hpp` cũ đổi tên `budget.hpp`), hành vi, hoạt động, `GameIo`/`Capability`/`Brain`, `GameData`.
 - `libs/services`: `GameConnection`, `ConnectionPool`, `Store`, trace.
-- `libs/gamedata`: `load_game_data`.
+- `libs/gamedata`: `load_game_data`, đọc config server thành `GameData` (data-driven). Cả contract lẫn phần cài đặt nằm ở thư viện này.
 
 Các file cùng tên trong `contract/` và `src/contracts/` chỉ còn chuyển tiếp tạm. Mỗi module đổi include sang đường `libs/.../src/contract/` rồi xóa dòng tương ứng trong `tests/architecture_baseline.txt`. Hết người include thì xóa file chuyển tiếp.
 
