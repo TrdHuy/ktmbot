@@ -1,0 +1,36 @@
+# Module `src/worker`
+
+Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyển`, test ranh giới bắt đầu ép quy tắc cho module này.
+
+## Làm gì
+
+Tiến trình worker: nhận bot từ store, giữ lease, mỗi bot một kết nối và một bộ não; ghi nhật ký ý định trước khi gửi; đọc lại cấu hình hành vi/hoạt động mỗi giây.
+
+## Contract cung cấp
+
+`run(ports, world)` chạy vòng worker; `WorkerPorts` là những gì gốc phải đưa vào.
+
+Port bên nhận khung `FrameTap`/`FrameSink` (§8 quy tắc 8): worker đưa mọi khung của bot và lý do đóng kết nối ra port này, gọi `poll()` mỗi vòng lặp. Worker không biết ai nhận (gốc cắm kênh xem vào).
+
+Tạm thời: `run_daemon(args, frames, data)` là vòng worker hiện có (`daemon.cpp`, trước đây là `main`). Gốc gọi hàm này trong `run_worker`. Xóa khi `run(ports, world)` xong.
+
+## Contract dùng
+
+`src/contract/` (store, connection, game_io, trace, game_data). Quái, NPC, map, cổng, đòn đánh thường lấy từ `contracts::GameData` gốc đưa vào; không đọc `quest-hunt.txt`, `npcs.txt`, `maps.txt`, `portals.txt` sinh sẵn.
+
+## Code chuyển về đây
+
+- src/worker/daemon.cpp
+- phần điều phối trong src/worker/async_bot.hpp (lease, budget, gọi brain, log activity)
+- app/poc/pool.cpp (POC, nếu giữ)
+
+## Build và test riêng
+
+- Target `ktmbot_worker` (contract là public, phần cài đặt private).
+- `ctest -R module_worker` chạy test trong `tests/` của module.
+
+## Điều cấm
+
+Không chứa luật chơi: mọi quyết định gameplay đi qua `contracts::Brain`. Không include session/, gameplay/, persistence/, viewer/ trực tiếp. Không có hàm `main`.
+
+Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).

@@ -1,6 +1,7 @@
 #include "../../src/worker/main_quest.hpp"
-#include "../../src/protocol/gameplay_catalog.hpp"
+#include "../../src/session/protocol/gameplay_catalog.hpp"
 #include <ktmcore/session/batch.hpp>
+#include "fake_game_data.hpp"
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -126,20 +127,21 @@ static void policy_tests(){
         Directory(){std::filesystem::create_directory(path);}~Directory(){std::filesystem::remove_all(path);}
         void put(const char* name,const std::string& value){std::ofstream file(path/name,std::ios::binary);file<<value;}
     } dir;
-    const std::string mask(1024,'\1'),npcs="35 3583 100 100\n",source(64,'a');
-    const auto maps="35 640 640 "+w::QuestResources::hash(mask)+"\n";
-    dir.put("SystemTasks.xml",tasks_xml);dir.put("obs-35.bin",mask);dir.put("maps.txt",maps);dir.put("npcs.txt",npcs);
-    dir.put("policy.txt",w::QuestResources::hash(tasks_xml)+" "+source+" "+w::QuestResources::hash(maps+npcs)+
-        " 500 10000 3000 2000 64 20 10 1\n");
-    check(!w::QuestResources::load(dir.path)->qa_recovery_exposure,"optional file absent defaults OFF");
+    const std::string source(64,'a');
+    auto game=std::make_shared<ktmbot::tests::FakeGameData>();
+    game->add_map(35);game->npc_spots.push_back({35,3583,{100,100}});
+    dir.put("SystemTasks.xml",tasks_xml);
+    dir.put("policy.txt","500 10000 3000 2000 64 20 10 1\n");
+    auto load=[&]{return w::QuestResources::load(dir.path,game,dir.path/"SystemTasks.xml");};
+    check(!load()->qa_recovery_exposure,"optional file absent defaults OFF");
     dir.put("qa-recovery-exposure.txt","1000\n");
-    auto denied=[&]{try{(void)w::QuestResources::load(dir.path);return false;}catch(const std::runtime_error&){return true;}};
+    auto denied=[&]{try{(void)load();return false;}catch(const std::runtime_error&){return true;}};
     check(denied(),"exposure file without recovery policy fails closed");
     const auto recovery="limit 2 10000\ntown 35 35 100 100 49 "+source+"\nsit 35 100 100 "+source+"\n";
     dir.put("hunt-recovery.txt",recovery);dir.put("hunt-recovery.sha256",w::QuestResources::hash(recovery)+"\n");
-    check(w::QuestResources::load(dir.path)->qa_recovery_exposure->timeout_ms==1000,"explicit file interoperates with recovery policy");
+    check(load()->qa_recovery_exposure->timeout_ms==1000,"explicit file interoperates with recovery policy");
     dir.put("qa-recovery-exposure.txt","1800000\n");
-    check(w::QuestResources::load(dir.path)->qa_recovery_exposure->timeout_ms==1800000,"maximum explicit file preserves thirty-minute budget");
+    check(load()->qa_recovery_exposure->timeout_ms==1800000,"maximum explicit file preserves thirty-minute budget");
     dir.put("qa-recovery-exposure.txt","1800001\n");check(denied(),"file above maximum fails closed");
     dir.put("qa-recovery-exposure.txt","1000 extra\n");check(denied(),"extra QA policy data rejected");
 }

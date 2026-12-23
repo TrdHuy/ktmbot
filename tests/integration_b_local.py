@@ -128,7 +128,8 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
     folder = map_metadata(bundle, 6)
     require(len(map_ids)<=16 and 6 in map_ids and len(set(map_ids))==len(map_ids),'invalid bounded map selection')
     directory.mkdir()
-    (directory / 'SystemTasks.xml').write_bytes(task_file.read_bytes())
+    # Worker đọc SystemTasks.xml, map, NPC, cổng, quái thẳng từ KTM_BOT_GAME_CONFIG; ở đây chỉ dựng
+    # chỉ mục để đối chiếu bằng chứng, không ghi ra thư mục chính sách.
     map_config=bundle/'resources/Config/Config/KT_Map/MapConfig.xml'
     levels={int(x.attrib['ID']):int(x.attrib['MapLevel']) for x in ET.parse(map_config).iter('Map')}
     index,npcs,portals='', '', []
@@ -141,7 +142,6 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
         cols=1<<(((width+19)//20-1).bit_length()); rows=1<<(((height+19)//20-1).bit_length())
         require(len(raw)==cols*rows,'invalid collision mask length')
         masks[map_id]=(width,height,cols,rows,raw)
-        (directory/f'obs-{map_id}.bin').write_bytes(raw)
         index+=f'{map_id} {width} {height} {digest(mask)}\n'
         npcs+=''.join(f"{map_id} {n.attrib['Code']} {n.attrib['X']} {n.attrib['Y']}\n" for n in ET.parse(source/'npcs.xml').iter('NPC'))
     def walkable(map_id,x,y):
@@ -161,15 +161,10 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
             if not candidates:continue
             ax,ay=min(candidates,key=lambda p:math.hypot(p[0]-x,p[1]-y))
             portals.append(f'{map_id} {gid} {dest} {levels[dest]} {x} {y} {ex} {ey} {radius} {ax} {ay}\n')
-    (directory/'maps.txt').write_text(index)
-    (directory/'npcs.txt').write_text(npcs)
-    if portals:
-        data=''.join(portals).encode()
-        (directory/'portals.txt').write_bytes(data)
-        (directory/'portals.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
     config = digest(task_file)
     index_sha = hashlib.sha256((index + npcs).encode()).hexdigest()
-    (directory / 'policy.txt').write_text(f'{config} {resource_sha} {index_sha} 750 120000 15000 100000 128 2 40 {count-completed_prefix}\n')
+    # policy.txt chỉ còn giới hạn lối chơi; max_completed giới hạn lượt QA.
+    (directory / 'policy.txt').write_text(f'750 120000 15000 100000 128 2 40 {count-completed_prefix}\n')
     (directory / 'npc-probe.txt').write_text('4 200\n')
     item_evidence = prepare_item_use(bundle, directory, folder, 6, [tasks[x] for x in expected])
     shop_rules=rules_for(bundle,folder,6,[tasks[x] for x in expected])
@@ -185,9 +180,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
     for map_id in sorted(map_ids):
         hunts.extend(hunt_rules(bundle,map_metadata(bundle,map_id),map_id,[tasks[x] for x in expected]))
     if hunts:
-        data=''.join(f'{r["map"]} {r["skill"]} {r["monster"]} {r["range"]} {r["min_level"]} {r["x"]} {r["y"]} {r["sha"]}\n' for r in hunts).encode()
-        (directory/'quest-hunt.txt').write_bytes(data)
-        (directory/'quest-hunt.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
+        # Luật săn của worker lấy từ GameData; hunts ở đây chỉ để đối chiếu bằng chứng.
         # Bounded QA recovery policy for reviewed explicit pre-action denials.
         (directory/'hunt-policy.txt').write_text('8\n')
     food = None
@@ -797,6 +790,7 @@ def run(args):
         env=dict(os.environ,KTM_BOT_MAX_SESSIONS=str(len(accounts)),KTM_BOT_MAX_AUTH=str(len(accounts)),KTM_BOT_OBSERVE_GAMEPLAY='1',KTM_BOT_RUN_SECONDS='0',KTM_BOT_TEST_DISCONNECT_AFTER_SECONDS='0')
         key={'mainline':'KTM_BOT_MAIN_QUEST_DIR','party':'KTM_BOT_PARTY_DIR','portal':'KTM_BOT_QA_MOVE_DIR'}[args.scenario]
         env[key]=str(directory)
+        if args.scenario=='mainline':env['KTM_BOT_GAME_CONFIG']=str(bundle/'resources/Config')
         if args.wire_money_audit:
             relay_command=[sys.executable,str(Path(__file__).with_name('wire_money_audit.py').resolve()),
                            '--output',str(root/'wire-money.jsonl'),'--ready',str(root/'wire-port.txt')]

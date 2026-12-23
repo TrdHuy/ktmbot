@@ -1,4 +1,6 @@
-#include "../persistence/store.hpp"
+#include "contract/manager.hpp"
+#include "../contract/behavior.hpp"
+#include "../contract/activity.hpp"
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <netinet/in.h>
@@ -17,11 +19,18 @@
 #include <optional>
 #include <charconv>
 #include <chrono>
+#include <stdexcept>
 
-namespace db=ktmbot::persistence;
+namespace ktmbot::manager {
 namespace {
+namespace contracts=ktmbot::contracts;
 volatile sig_atomic_t alive=1;
 void handler(int){alive=0;}
+void require(bool v,const std::string& reason){if(!v)throw std::runtime_error(reason);}
+std::int64_t current_ms(){
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
 std::string escape(const std::string& s){
     std::string out="\"";
     for(unsigned char c:s){switch(c){
@@ -43,7 +52,7 @@ std::string decode(std::string_view s){
                 return -1;
             };
             int a=from_hex(s[i+1]),b=from_hex(s[i+2]);
-            db::require(a>=0&&b>=0,"Malformed percent encoding");
+            require(a>=0&&b>=0,"Malformed percent encoding");
             out+=char(a*16+b);i+=2;
         }else out+=c;
     }return out;
@@ -55,15 +64,15 @@ std::map<std::string,std::string> query(std::string_view input){
         auto end=input.find('&',pos);if(end==std::string_view::npos)end=input.size();
         auto part=input.substr(pos,end-pos);auto eq=part.find('=');
         if(eq!=std::string_view::npos){auto k=decode(part.substr(0,eq)); auto v=decode(part.substr(eq+1));
-            db::require(k.size()<=64&&v.size()<=8192,"Request parameter too large");out[k]=v;}
+            require(k.size()<=64&&v.size()<=8192,"Request parameter too large");out[k]=v;}
         pos=end+1;
     }return out;
 }
 std::string val(const std::map<std::string,std::string>& q,std::string_view key,const std::string& fallback=""){
     auto it=q.find(std::string(key));return it==q.end()?fallback:it->second;
 }
-std::string json_bot(const db::Bot& b){return "{\"id\":"+escape(b.id)+",\"world\":"+escape(b.world)+",\"group\":"+escape(b.group)+",\"account\":"+escape(b.account)+",\"role\":"+std::to_string(b.role)+",\"profile\":"+escape(b.profile)+",\"desired\":"+escape(b.desired)+",\"status\":"+escape(b.status)+"}";}
-std::string json_effective(db::Store& store,const db::Bot& bot){
+std::string json_bot(const contracts::BotRecord& b){return "{\"id\":"+escape(b.id)+",\"world\":"+escape(b.world)+",\"group\":"+escape(b.group)+",\"account\":"+escape(b.account)+",\"role\":"+std::to_string(b.role)+",\"profile\":"+escape(b.profile)+",\"desired\":"+escape(b.desired)+",\"status\":"+escape(b.status)+"}";}
+std::string json_effective(contracts::Store& store,const contracts::BotRecord& bot){
     std::string out="{\"bot\":"+escape(bot.id)+",\"effective\":{";
     bool first=true;
     for(auto& [key,v]:store.effective(bot)){
@@ -71,42 +80,42 @@ std::string json_effective(db::Store& store,const db::Bot& bot){
         out+=escape(key)+":{\"value\":"+escape(v.value)+",\"origin\":"+escape(v.origin)+"}";
     }return out+"}}";
 }
-struct Result{int code=200;std::string body;};
-Result route(db::Store& store,const std::string& method,const std::string& path,
+using Result=Response;
+Result route(contracts::Store& store,const std::string& method,const std::string& path,
              const std::map<std::string,std::string>& q){
     auto id=val(q,"id");
-    if(method=="GET" && path=="/health")return {200,"{\"status\":\"ok\",\"db\":\"open\"}"};
-    if(method=="GET" && path=="/metrics")return {200,"{\"bots\":"+std::to_string(store.bots().size())+",\"audited_actions\":"+std::to_string(store.audit_count())+"}"};
+    if(method=="GET" && path=="/health")return Result{200,"{\"status\":\"ok\",\"db\":\"open\"}"};
+    if(method=="GET" && path=="/metrics")return Result{200,"{\"bots\":"+std::to_string(store.bots().size())+",\"audited_actions\":"+std::to_string(store.audit_count())+"}"};
     if(method=="GET" && path=="/bots"){
         std::string out="[";bool first=true;
-        for(const auto& bot:store.bots(val(q,"world"))){if(!first)out+=',';first=false;out+=json_bot(bot);}return {200,out+"]"};
+        for(const auto& bot:store.bots(val(q,"world"))){if(!first)out+=',';first=false;out+=json_bot(bot);}return Result{200,out+"]"};
     }
     if(method=="GET" && path=="/bot"){
-        auto bot=store.bot(id);if(!bot)return {404,"{\"error\":\"bot not found\"}"};return {200,json_bot(*bot)};
+        auto bot=store.bot(id);if(!bot)return Result{404,"{\"error\":\"bot not found\"}"};return Result{200,json_bot(*bot)};
     }
     if(method=="GET" && path=="/effective"){
-        auto bot=store.bot(id);if(!bot)return {404,"{\"error\":\"bot not found\"}"};return {200,json_effective(store,*bot)};
+        auto bot=store.bot(id);if(!bot)return Result{404,"{\"error\":\"bot not found\"}"};return Result{200,json_effective(store,*bot)};
     }
     if(method=="POST" && path=="/bot"){
-        store.register_bot(db::Bot{id,val(q,"world","qa"),val(q,"group","default"),val(q,"account"),val(q,"profile","eco"),"offline","offline",0});
-        return {201,"{\"created\":"+escape(id)+"}"};
+        store.register_bot(contracts::BotRecord{id,val(q,"world","qa"),val(q,"group","default"),val(q,"account"),val(q,"profile","eco"),"offline","offline",0});
+        return Result{201,"{\"created\":"+escape(id)+"}"};
     }
     if(method=="POST" && (path=="/start"||path=="/pause"||path=="/resume"||path=="/drain"||path=="/stop")){
         auto desired=path=="/start"||path=="/resume"?"online":path=="/pause"?"paused":path=="/drain"?"draining":"offline";
-        store.desired(id,desired);return {200,"{\"id\":"+escape(id)+",\"desired\":"+escape(desired)+"}"};
+        store.desired(id,desired);return Result{200,"{\"id\":"+escape(id)+",\"desired\":"+escape(desired)+"}"};
     }
     if(method=="POST" && path=="/config"){
         store.config_set(val(q,"scope"),val(q,"subject"),val(q,"key"),val(q,"value"),val(q,"actor","operator"),val(q,"dry_run")=="1");
-        return {200,std::string("{\"status\":\"validated\",\"dry_run\":")+(val(q,"dry_run")=="1"?"true":"false")+"}"};
+        return Result{200,std::string("{\"status\":\"validated\",\"dry_run\":")+(val(q,"dry_run")=="1"?"true":"false")+"}"};
     }
     if(method=="POST" && path=="/config-reset"){
         store.config_unset(val(q,"scope"),val(q,"subject"),val(q,"key"),val(q,"actor","operator"));
-        return {200,"{\"status\":\"reset\"}"};
+        return Result{200,"{\"status\":\"reset\"}"};
     }
     if(method=="POST" && path=="/rollback"){
-        store.config_rollback(std::stoll(val(q,"revision")));return {200,"{\"status\":\"rolled_back\"}"};
+        store.config_rollback(std::stoll(val(q,"revision")));return Result{200,"{\"status\":\"rolled_back\"}"};
     }
-    return {404,"{\"error\":\"unknown endpoint\"}"};
+    return Result{404,"{\"error\":\"unknown endpoint\"}"};
 }
 std::string respond(int code,const std::string& body){
     auto label=code==200?"OK":code==201?"Created":code==400?"Bad Request":code==401?"Unauthorized":code==404?"Not Found":"Internal Server Error";
@@ -119,38 +128,36 @@ bool equals_secret(const std::string& actual,const std::string& expected){
     for(size_t i=0;i<maxlen;++i)d |= (i<actual.size()?actual[i]:0)^(i<expected.size()?expected[i]:0);
     return d==0;
 }
-Result handle(db::Store& store,const std::string& request,const std::string& secret){
+} // namespace
+
+Response handle_request(contracts::Store& store,const std::string& request,const std::string& secret){
     try{
-        const auto end=request.find("\r\n\r\n");if(end==std::string::npos)return {400,"{\"error\":\"incomplete headers\"}"};
+        if(secret.empty())return Result{401,"{\"error\":\"unauthorized\"}"};
+        const auto end=request.find("\r\n\r\n");if(end==std::string::npos)return Result{400,"{\"error\":\"incomplete headers\"}"};
         std::istringstream stream(request.substr(0,end));std::string first,method,path,version;
         std::getline(stream,first);std::istringstream req(first);req>>method>>path>>version;
         if((method!="GET"&&method!="POST")||version.rfind("HTTP/1.",0)!=0||path.size()>4096)
-            return {400,"{\"error\":\"invalid request\"}"};
+            return Result{400,"{\"error\":\"invalid request\"}"};
         std::string auth="",line;
         while(std::getline(stream,line)){
             if(!line.empty()&&line.back()=='\r')line.pop_back();
             if(line.starts_with("Authorization: "))auth=line.substr(15);
         }
         // Every endpoint, including /health, is protected by the admin secret.
-        if(!equals_secret(auth,"Bearer "+secret))return {401,"{\"error\":\"unauthorized\"}"};
+        if(!equals_secret(auth,"Bearer "+secret))return Result{401,"{\"error\":\"unauthorized\"}"};
         auto qm=path.find('?');auto uri=path.substr(0,qm);
         auto args=qm==std::string::npos?std::map<std::string,std::string>{}:query(std::string_view(path).substr(qm+1));
         return route(store,method,uri,args);
-    }catch(const std::exception& e){return {400,"{\"error\":"+escape(e.what())+"}"};}
+    }catch(const std::exception& e){return Result{400,"{\"error\":"+escape(e.what())+"}"};}
 }
-}
-int main(int argc,char** argv){
+int serve(contracts::Store& store,int port,const std::string& secret){
     try{
-        if(argc!=3)throw std::runtime_error("usage: ktmbot-manager <sqlite-state-path> <loopback-port>");
-        const char* secret=getenv("KTM_ADMIN_TOKEN");db::require(secret&&std::strlen(secret)>=16,"KTM_ADMIN_TOKEN env (min 16 chars) is mandatory");
-        const int port=std::stoi(argv[2]);db::require(port>=1024&&port<=65535,"invalid manager port");
-        db::Store store(argv[1]);
         signal(SIGINT,handler);signal(SIGTERM,handler);
-        int fd=::socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);db::require(fd>=0,"socket failed");
+        int fd=::socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);require(fd>=0,"socket failed");
         int reuse=1;setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof reuse);
         sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(port);addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-        db::require(bind(fd,reinterpret_cast<sockaddr*>(&addr),sizeof addr)==0,"bind failed");
-        db::require(listen(fd,32)==0,"listen failed");
+        require(bind(fd,reinterpret_cast<sockaddr*>(&addr),sizeof addr)==0,"bind failed");
+        require(listen(fd,32)==0,"listen failed");
         std::cout<<"manager-ready=PASS addr=127.0.0.1:"<<port<<"\n"<<std::flush;
         while(alive){
             pollfd pfd{fd,POLLIN,0};int ready=poll(&pfd,1,200);
@@ -158,15 +165,15 @@ int main(int argc,char** argv){
             if(ready==0||!(pfd.revents&POLLIN))continue;
             int client=accept4(fd,nullptr,nullptr,SOCK_CLOEXEC|SOCK_NONBLOCK);
             if(client<0)continue;
-            std::string request; char buf[2048];const auto deadline=db::current_ms()+1000;
-            while(request.size()<16384&&db::current_ms()<deadline){
+            std::string request; char buf[2048];const auto deadline=current_ms()+1000;
+            while(request.size()<16384&&current_ms()<deadline){
                 ssize_t n=recv(client,buf,sizeof buf,MSG_DONTWAIT);
                 if(n>0){request.append(buf,n);if(request.find("\r\n\r\n")!=std::string::npos)break;}
                 else if(n==0)break;
                 else if(errno==EAGAIN||errno==EINTR){pollfd p{client,POLLIN,0};poll(&p,1,40);}
                 else break;
             }
-            auto response=handle(store,request,secret);auto data=respond(response.code,response.body);
+            auto response=handle_request(store,request,secret);auto data=respond(response.status,response.body);
             // Small bounded replies only. A slow malicious client must not block the manager.
             pollfd sendp{client,POLLOUT,0};if(poll(&sendp,1,100)>0){
                 (void)send(client,data.data(),data.size(),MSG_NOSIGNAL|MSG_DONTWAIT);
@@ -177,3 +184,4 @@ int main(int argc,char** argv){
         return 0;
     }catch(const std::exception& e){std::cerr<<"manager-error="<<e.what()<<"\n";return 1;}
 }
+} // namespace ktmbot::manager

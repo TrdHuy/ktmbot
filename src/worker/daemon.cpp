@@ -1,4 +1,5 @@
 #include "async_bot.hpp"
+#include "contract/worker.hpp"
 #include "../persistence/store.hpp"
 #include "../observability/trace.hpp"
 #include <ktmcore/version.hpp>
@@ -21,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <filesystem>
 
 namespace db=ktmbot::persistence;
 namespace worker=ktmbot::worker;
@@ -44,8 +46,16 @@ struct Managed {
 int from_policy(const std::map<std::string,db::Value>& p,const std::string& key,int fallback){
     auto it=p.find(key);if(it==p.end())return fallback;try{return std::stoi(it->second.value);}catch(...){return fallback;}
 }
-}
-int main(int argc,char** argv){
+}  // namespace
+
+// Tạm thời (worker/contract): vòng worker cũ, trước đây là main(). Xóa khi worker::run(ports, world) xong.
+// data: dữ liệu game gốc đã nạp từ KTM_BOT_GAME_CONFIG; nullptr khi gốc không được cấu hình (khi đó
+// không chạy được luồng chính tuyến).
+int ktmbot::worker::run_daemon(const std::vector<std::string>& args,FrameTap* frames,
+                               std::shared_ptr<const contracts::GameData> data){
+    const int argc=static_cast<int>(args.size());
+    std::vector<const char*> argv_store;for(const auto& a:args)argv_store.push_back(a.c_str());
+    const char* const* argv=argv_store.data();
     obs::LogStamp stamp_out(std::cout),stamp_err(std::cerr);
     std::unique_ptr<obs::TraceBook> traces;
     try {
@@ -79,9 +89,13 @@ int main(int argc,char** argv){
         if(const char* resources=getenv("KTM_BOT_MAIN_QUEST_DIR")){
             db::require(observe_gameplay&&!qa_move&&host=="127.0.0.1"&&std::string(world)=="qa"&&force_drop==0,
                 "experimental mainline dispatch requires isolated QA, verified resources and no fault fixture");
-            main_quest=worker::QuestResources::load(resources);
+            const char* config=getenv("KTM_BOT_GAME_CONFIG");
+            db::require(data&&config&&*config,"main quest requires game data loaded from KTM_BOT_GAME_CONFIG");
+            main_quest=worker::QuestResources::load(resources,data,
+                std::filesystem::path(config)/"Config"/"KT_Task"/"SystemTasks.xml");
             std::cout<<"main-quest-resources=PASS tasks="<<main_quest->tasks.size()
-                     <<" config_sha="<<main_quest->config_sha<<" resource_sha="<<main_quest->resource_sha<<"\n";
+                     <<" config_sha="<<main_quest->config_sha<<" game_sha="<<data->source_sha()
+                     <<" gates="<<main_quest->gates.size()<<" hunts="<<main_quest->hunts.size()<<"\n";
         }
         std::shared_ptr<const worker::PartyResources> party;
         if(const char* resources=getenv("KTM_BOT_PARTY_DIR")){
@@ -94,7 +108,7 @@ int main(int argc,char** argv){
         curl_global_init(CURL_GLOBAL_DEFAULT);
         db::Store store(argv[1]);
         const char* trace_dir=getenv("KTM_BOT_TRACE_DIR");
-        traces=std::make_unique<obs::TraceBook>(obs::TraceOptions{
+        traces=std::make_unique<obs::TraceBook>(obs::BotTraceOptions{
             trace_dir&&*trace_dir?std::string(trace_dir):std::string(argv[1])+".trace",
             std::size_t(param("KTM_BOT_TRACE_LINES",500,0,20000)),
             std::uint64_t(param("KTM_BOT_TRACE_MAX_MB",16,1,4096))*1024*1024});
@@ -191,6 +205,7 @@ int main(int argc,char** argv){
                     };
                     try{
                         Managed managed{std::make_unique<worker::AsyncBot>(std::move(cfg),std::move(role_callback)),lease,now,0};
+                        if(frames)managed.client->attach_viewer(frames->open(b.id));
                         active.emplace(b.id,std::move(managed));
                         store.mark_status(b.id,"starting");
                     }catch(...){store.release(b.id,lease);throw;}
@@ -243,6 +258,7 @@ int main(int argc,char** argv){
                     }
                 }
             }else std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            if(frames)frames->poll();
             if(qa_move){
                 for(const auto& [id,item]:active)if(item.client->qa_move_failed())
                     throw std::runtime_error("QA movement failed; no automatic replay");

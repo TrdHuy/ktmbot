@@ -7,14 +7,14 @@
 #include "../gameplay/movement/map_route.hpp"
 #include "../gameplay/combat/quest_hunt.hpp"
 #include "qa_quest.hpp" // shared journal callback types; no QA quest logic is invoked
-#include "attribute_session.hpp"
+#include "../gameplay/build/attribute_session.hpp"
 #include "recovery_session.hpp"
 #include "recovery_exposure.hpp"
 #include "loot_session.hpp"
 #include "potion_session.hpp"
 #include "movement_session.hpp"
 #include "movement_policy.hpp"
-#include "../protocol/wire_helpers.hpp"
+#include "../session/protocol/wire_helpers.hpp"
 #include "../contracts/behavior.hpp"
 #include <openssl/sha.h>
 #include <filesystem>
@@ -24,6 +24,10 @@
 #include <limits>
 #include <algorithm>
 #include <utility>
+#include <bit>
+#include <mutex>
+#include <set>
+#include "../contract/game_data.hpp"
 
 namespace ktmbot::worker {
 namespace mq=gameplay::quest;
@@ -31,11 +35,62 @@ namespace ec=gameplay::economy;
 namespace hc=gameplay::combat;
 namespace gm=gameplay::movement;
 namespace geo=ktmcore::gameplay;
+// Lưới va chạm theo map, dựng lười từ contracts::GameData (architecture §7): config server có
+// hàng trăm map nên chỉ dựng lưới của map bot thực sự cần. emplace/erase/operator[] cho phép test
+// và lượt QA đặt lưới riêng; lưới đặt tay luôn thắng dữ liệu game.
+class GridSet {
+    std::shared_ptr<const contracts::GameData> data_;
+    std::map<int,std::shared_ptr<const gm::Grid>> local_;
+    std::set<int> erased_;
+    mutable std::mutex lock_;
+    mutable std::map<int,std::shared_ptr<const gm::Grid>> cache_;
+    static int padded(int extent){return int(std::bit_ceil(unsigned((extent-1)/20+1)));}
+public:
+    GridSet()=default;
+    explicit GridSet(std::shared_ptr<const contracts::GameData> data):data_(std::move(data)){}
+    GridSet(const GridSet& o):data_(o.data_),local_(o.local_),erased_(o.erased_){}
+    GridSet& operator=(const GridSet& o){if(this!=&o){data_=o.data_;local_=o.local_;erased_=o.erased_;std::lock_guard g(lock_);cache_.clear();}return *this;}
+    // MapInfo đúng định dạng Obs.txt mà gm::Grid đọc được (ô 20, cạnh luỹ thừa 2, theo cột).
+    static bool usable(const contracts::MapInfo& m){
+        return m.cell==20&&m.width>0&&m.height>0&&m.width<=81920&&m.height<=81920&&
+            m.cols==padded(m.width)&&m.rows==padded(m.height)&&m.walkable.size()==std::size_t(m.cols)*std::size_t(m.rows);
+    }
+    // Cùng luật với gm::Grid::walkable nhưng không cần dựng lưới.
+    static bool walkable(const contracts::MapInfo& m,geo::Position p){
+        if(!usable(m)||!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>=m.width||p.y>=m.height)return false;
+        const int x=int(p.x/20),y=int(p.y/20);
+        return x<m.cols-1&&y<m.rows-1&&m.walkable[std::size_t(x)*m.rows+y]==1;
+    }
+    const contracts::MapInfo* info(int map)const{
+        if(!data_||erased_.contains(map))return nullptr;
+        const auto* m=data_->map(map);return m&&usable(*m)?m:nullptr;
+    }
+    bool contains(int map)const{return local_.contains(map)||info(map);}
+    bool walkable(int map,geo::Position p)const{
+        if(auto it=local_.find(map);it!=local_.end())return it->second->walkable(p);
+        const auto* m=info(map);return m&&walkable(*m,p);
+    }
+    std::shared_ptr<const gm::Grid> at(int map)const{
+        if(auto it=local_.find(map);it!=local_.end())return it->second;
+        const auto* m=info(map);
+        if(!m)throw std::out_of_range("map lacks collision metadata");
+        std::lock_guard g(lock_);
+        auto& grid=cache_[map];
+        if(!grid)grid=std::make_shared<const gm::Grid>(m->width,m->height,m->walkable);
+        return grid;
+    }
+    std::size_t built()const{std::lock_guard g(lock_);return cache_.size();}
+    void emplace(int map,std::shared_ptr<const gm::Grid> grid){erased_.erase(map);local_.emplace(map,std::move(grid));}
+    std::shared_ptr<const gm::Grid>& operator[](int map){erased_.erase(map);return local_[map];}
+    void erase(int map){local_.erase(map);erased_.insert(map);std::lock_guard g(lock_);cache_.erase(map);}
+};
+
 struct QuestResources {
     mq::Catalog tasks;
     struct Npc {int map,code;geo::Position point;};
-    std::vector<Npc> npcs;
-    std::map<int,std::shared_ptr<const gm::Grid>> grids;
+    std::vector<Npc> npcs; // NPC đặt tay (test); NPC của server lấy qua spots() từ GameData
+    std::shared_ptr<const contracts::GameData> game;
+    GridSet grids;
     gm::MoveLimits limits;
     std::vector<gm::MapGate> gates;
     struct HuntResource {hc::BasicAttackRule rule;std::vector<geo::Position> spawns;std::string source_sha;};
@@ -43,9 +98,9 @@ struct QuestResources {
     std::map<std::pair<int,int>,mq::ItemUseRule> item_rules;
     std::map<std::tuple<int,int,int>,ec::QuestShopRule> shop_rules;
     std::vector<ec::QuestShopRule> food_shops; // reviewed tavern offers for restocking food
-    std::string config_sha,resource_sha;
+    std::string config_sha; // SHA-256 thật của SystemTasks.xml đang đọc, chỉ để ghi bằng chứng
     int search_limit=0;
-    unsigned max_completed=0;
+    unsigned max_completed=0; // 0 = không giới hạn; giới hạn chỉ dùng cho lượt QA
     std::optional<AttributePolicy> attribute_policy;
     std::optional<ec::FoodPolicy> food_policy;
     std::optional<hc::PotionPolicy> potion_policy;
@@ -70,68 +125,83 @@ struct QuestResources {
         for(auto b:digest)out<<std::setw(2)<<unsigned(b);
         return out.str();
     }
-    static std::shared_ptr<const QuestResources> load(const std::filesystem::path& dir){
+    // Cổng đi được từ dữ liệu game: bỏ cổng sang phụ bản, cổng về chính map, cổng có điểm ra không
+    // đi được; approach là điểm đi được gần tâm cổng nhất, nằm sâu trong bán kính một khoảng tolerance.
+    static std::vector<gm::MapGate> gates_from(const contracts::GameData& game,const GridSet& grids,float tolerance){
+        std::vector<gm::MapGate> out;std::set<std::pair<int,int>> ids;
+        for(const auto& g:game.gates()){
+            const auto* from=grids.info(g.from_map);const auto* to=grids.info(g.to_map);
+            if(!from||!to||to->copy_scene||g.from_map==g.to_map||g.radius<=tolerance)continue;
+            if(!GridSet::walkable(*to,{float(g.arrive.x),float(g.arrive.y)}))continue;
+            const geo::Position centre{float(g.at.x),float(g.at.y)};
+            std::optional<geo::Position> best;float distance=std::numeric_limits<float>::max();
+            auto consider=[&](geo::Position p){
+                const auto d=(p-centre).length();
+                if(d+tolerance<g.radius&&d<distance&&GridSet::walkable(*from,p)){best=p;distance=d;}
+            };
+            consider(centre);
+            for(int dx=-g.radius;dx<=g.radius;dx+=20)for(int dy=-g.radius;dy<=g.radius;dy+=20)
+                consider({float(g.at.x+dx),float(g.at.y+dy)});
+            if(!best||!ids.emplace(g.from_map,g.code).second)continue;
+            gm::MapGate edge;edge.from=g.from_map;edge.min_level=std::max(0,to->level);
+            edge.gate.id=g.code;edge.gate.destination=g.to_map;edge.gate.position=centre;
+            edge.gate.exit={g.arrive.x,g.arrive.y};edge.gate.radius=g.radius;edge.approach=*best;
+            // Cùng điều kiện với gm::MapGate::valid nhưng xét trên MapInfo để khỏi dựng lưới mọi map.
+            if(g.code>=0&&g.from_map>0&&g.to_map>0)out.push_back(std::move(edge));
+        }
+        return out;
+    }
+    // Mọi quái thường trên map cho đánh mà nhiệm vụ nào đó cần (TargetType 1/2), đòn đánh thường từ SkillData.
+    static std::map<std::pair<int,int>,HuntResource> hunts_from(const contracts::GameData& game,const GridSet& grids,const mq::Catalog& tasks){
+        std::map<std::pair<int,int>,HuntResource> out;
+        const auto* attack=game.basic_attack();
+        if(!attack)return out;
+        std::set<int> monsters;
+        for(const auto& [id,t]:tasks.all())if((t.target_type==1||t.target_type==2)&&t.target_npc>0)monsters.insert(t.target_npc);
+        for(int monster:monsters)for(const auto& s:game.spawns(monster)){
+            const auto* m=grids.info(s.map);
+            if(!m||!s.ordinary||!m->allow_attack||s.monster!=monster)continue;
+            HuntResource h{{s.map,attack->id,monster,attack->range,attack->min_level},{},game.source_sha()};
+            if(!h.rule.valid())continue;
+            for(const auto& a:s.areas){
+                const geo::Position p{float(a.at.x),float(a.at.y)};
+                if(GridSet::walkable(*m,p)&&std::find(h.spawns.begin(),h.spawns.end(),p)==h.spawns.end())h.spawns.push_back(p);
+            }
+            if(!h.spawns.empty())out.emplace(std::pair{s.map,monster},std::move(h));
+        }
+        return out;
+    }
+    // policy.txt chỉ còn giới hạn lối chơi:
+    //   decision_ms move_wait_ms reply_ms search_limit max_waypoints origin_tolerance arrival_tolerance [max_completed]
+    // Dữ liệu game (map, NPC, cổng, quái, đòn đánh) lấy từ game; tasks_xml là SystemTasks.xml của server.
+    static std::shared_ptr<const QuestResources> load(const std::filesystem::path& dir,
+                                                      std::shared_ptr<const contracts::GameData> game,
+                                                      const std::filesystem::path& tasks_xml){
+        if(!game)throw std::runtime_error("main quest requires loaded game data");
         auto r=std::make_shared<QuestResources>();
-        std::ifstream cfg(dir/"policy.txt");
-        std::string extra,npc_sha;
-        if(!(cfg>>r->config_sha>>r->resource_sha>>npc_sha>>r->decision_ms>>r->move_wait_ms>>r->reply_ms
-            >>r->search_limit>>r->limits.max_waypoints>>r->limits.origin_tolerance>>r->limits.arrival_tolerance
-            >>r->max_completed)||(cfg>>extra)||r->decision_ms<500||r->decision_ms>60000||
+        r->game=game;r->grids=GridSet(game);
+        std::istringstream cfg(read(dir/"policy.txt",4096));
+        std::string extra;
+        if(!(cfg>>r->decision_ms>>r->move_wait_ms>>r->reply_ms
+            >>r->search_limit>>r->limits.max_waypoints>>r->limits.origin_tolerance>>r->limits.arrival_tolerance))
+            throw std::runtime_error("invalid bounded quest policy");
+        if(!(cfg>>r->max_completed)){
+            if(!cfg.eof())throw std::runtime_error("invalid bounded quest policy");
+            r->max_completed=0;
+        }
+        cfg.clear();
+        if((cfg>>extra)||r->decision_ms<500||r->decision_ms>60000||
             r->move_wait_ms<1000||r->move_wait_ms>120000||r->reply_ms<1000||r->reply_ms>60000||
             r->search_limit<=0||r->search_limit>200000||!r->limits.valid()||r->limits.max_waypoints>128||
-            !r->max_completed||r->max_completed>1000||r->resource_sha.size()!=64)
+            r->max_completed>1000)
             throw std::runtime_error("invalid bounded quest policy");
-        const auto xml=read(dir/"SystemTasks.xml",16*1024*1024);
-        if(hash(xml)!=r->config_sha)throw std::runtime_error("quest XML SHA mismatch");
+        const auto xml=read(tasks_xml,16*1024*1024);
+        r->config_sha=hash(xml);
         std::string err;auto tasks=mq::Catalog::load(xml,r->config_sha,err);
         if(!tasks)throw std::runtime_error("invalid quest XML: "+err);
         r->tasks=std::move(*tasks);
-        const auto index=read(dir/"maps.txt",1024*1024);
-        const auto npcs=read(dir/"npcs.txt",1024*1024);
-        if(hash(index+npcs)!=npc_sha)throw std::runtime_error("quest resource index SHA mismatch");
-        std::istringstream maps(index);int map,width,height;std::string mask_sha;
-        while(maps>>map>>width>>height>>mask_sha){
-            if(map<=0||r->grids.contains(map)||r->grids.size()>=16)throw std::runtime_error("invalid or duplicate map");
-            auto file=dir/("obs-"+std::to_string(map)+".bin");
-            if(hash(read(file,16*1024*1024))!=mask_sha)throw std::runtime_error("collision SHA mismatch");
-            r->grids.emplace(map,gm::Grid::load(width,height,file));
-        }
-        if(!maps.eof()||r->grids.empty())throw std::runtime_error("invalid map index");
-        std::istringstream points(npcs);int code,x,y;
-        while(points>>map>>code>>x>>y){
-            if(code<=0||!r->grids.contains(map)||r->npcs.size()>=100000)throw std::runtime_error("invalid NPC index");
-            if(r->grids.at(map)->walkable({float(x),float(y)}))r->npcs.push_back({map,code,{float(x),float(y)}});
-        }
-        if(!points.eof()||r->npcs.empty())throw std::runtime_error("invalid NPC index");
-        if(std::filesystem::exists(dir/"portals.txt")){
-            const auto data=read(dir/"portals.txt",1024*1024);
-            std::ifstream hash_file(dir/"portals.sha256");std::string digest;
-            if(!(hash_file>>digest)||(hash_file>>extra)||hash(data)!=digest)throw std::runtime_error("portal index SHA mismatch");
-            std::istringstream rows(data);gm::MapGate edge;std::set<std::pair<int,int>> ids;
-            while(rows>>edge.from>>edge.gate.id>>edge.gate.destination>>edge.min_level>>edge.gate.position.x>>edge.gate.position.y
-                      >>edge.gate.exit.x>>edge.gate.exit.y>>edge.gate.radius>>edge.approach.x>>edge.approach.y){
-                if(!edge.valid(r->grids,r->limits.arrival_tolerance)||!ids.emplace(edge.from,edge.gate.id).second||r->gates.size()>=1024)
-                    throw std::runtime_error("invalid or duplicate portal");
-                r->gates.push_back(edge);
-            }
-            if(!rows.eof()||r->gates.empty())throw std::runtime_error("invalid portal index");
-        }
-        if(std::filesystem::exists(dir/"quest-hunt.txt")){
-            const auto data=read(dir/"quest-hunt.txt",1024*1024);
-            std::ifstream hash_file(dir/"quest-hunt.sha256");std::string digest;
-            if(!(hash_file>>digest)||(hash_file>>extra)||hash(data)!=digest)throw std::runtime_error("hunt index SHA mismatch");
-            std::istringstream rows(data);hc::BasicAttackRule rule;geo::Position spawn;std::string source;
-            while(rows>>rule.map>>rule.skill>>rule.monster>>rule.range>>rule.min_level>>spawn.x>>spawn.y>>source){
-                if(!rule.valid()||!r->grids.contains(rule.map)||source.size()!=64||source.find_first_not_of("0123456789abcdef")!=std::string::npos||r->hunts.size()>=1024)
-                    throw std::runtime_error("invalid hunt rule");
-                auto& h=r->hunts[{rule.map,rule.monster}];
-                if(h.spawns.empty()){h.rule=rule;h.source_sha=source;}
-                if(h.rule.skill!=rule.skill||h.rule.range!=rule.range||h.rule.min_level!=rule.min_level||h.source_sha!=source||h.spawns.size()>=128)
-                    throw std::runtime_error("inconsistent hunt rule");
-                if(r->grids.at(rule.map)->walkable(spawn))h.spawns.push_back(spawn);
-            }
-            if(!rows.eof()||r->hunts.empty())throw std::runtime_error("invalid hunt index");
-        }
+        r->gates=gates_from(*game,r->grids,r->limits.arrival_tolerance);
+        r->hunts=hunts_from(*game,r->grids,r->tasks);
         if(std::filesystem::exists(dir/"item-use.txt")){
             const auto data=read(dir/"item-use.txt",1024*1024);
             std::ifstream hash_file(dir/"item-use.sha256");std::string digest,extra;
@@ -237,10 +307,20 @@ struct QuestResources {
         }
         return r;
     }
+    // NPC đặt tay cộng NPC của server (GameData), chỉ giữ điểm đi được trên map có lưới.
+    std::vector<Npc> spots(int code)const{
+        std::vector<Npc> out;
+        for(const auto& n:npcs)if(n.code==code)out.push_back(n);
+        if(game&&code>0)for(const auto& n:game->npcs(code)){
+            const geo::Position p{float(n.at.x),float(n.at.y)};
+            if(n.npc==code&&grids.contains(n.map)&&grids.walkable(n.map,p))out.push_back({n.map,code,p});
+        }
+        return out;
+    }
     std::optional<geo::Position> landmark(int map,int code,geo::Position here)const{
         std::optional<geo::Position> best;
         float distance=std::numeric_limits<float>::max();
-        for(const auto& n:npcs)if(n.map==map&&n.code==code){
+        for(const auto& n:spots(code))if(n.map==map){
             auto d=(n.point-here).length();if(d<distance){best=n.point;distance=d;}
         }
         return best;
@@ -253,6 +333,12 @@ struct QuestResources {
                !hunt.spawns.empty()&&grids.contains(key.first)&&
                (task.target_map<=0||task.target_map==key.first))goals.push_back(key.first);
         return gm::next_map_gate(gates,map,level,goals,here);
+    }
+    // Nhận nhiệm vụ đánh quái khi quái có ở map hiện tại hoặc tới được map có quái qua cổng đủ cấp.
+    bool can_hunt(int map,int level,const mq::Task& task,geo::Position here)const{
+        if(task.target_map>0&&task.target_map!=map&&!grids.contains(task.target_map))return false;
+        if(auto it=hunts.find({map,task.target_npc});it!=hunts.end()&&(task.target_map<=0||task.target_map==map))return true;
+        return hunt_gate(map,level,task,here)!=nullptr;
     }
 };
 
@@ -1053,7 +1139,7 @@ public:
                     ++completed_;
                     std::cout<<"main-task=COMPLETE task="<<task_id<<" count="<<completed_<<" level="<<role.number(5)
                              <<" xp="<<role.number(9)<<"\n"<<std::flush;
-                    if(completed_>=cfg.max_completed){
+                    if(cfg.max_completed&&completed_>=cfg.max_completed){
                         final_task_=task_id;final_level_=role.number(5);final_xp_=role.number(9);
                         final_generation_=view.session.connection_generation;final_reload_=true;return true;
                     }
@@ -1125,7 +1211,7 @@ public:
         }
         // The initial hunt slice is current-map only. Do not accept a new
         // kill quest unless an explicitly reviewed capability is available.
-        if(!active&&(t.target_type==1||t.target_type==2)&&!cfg.hunts.contains({map,t.target_npc})){
+        if(!active&&(t.target_type==1||t.target_type==2)&&!cfg.can_hunt(map,int(role.number(5)),t,here)){
             block("hunt capability not enabled for this map/monster");return false;
         }
         const auto supply=pending_?std::nullopt:supply_need(cfg,world,t,active);
@@ -1323,7 +1409,7 @@ public:
         const gm::MapGate* travel=nullptr;
         if(!target){
             std::vector<geo::MapId> goals;
-            for(const auto& npc:cfg.npcs)if(npc.code==code&&std::find(goals.begin(),goals.end(),npc.map)==goals.end())goals.push_back(npc.map);
+            for(const auto& npc:cfg.spots(code))if(std::find(goals.begin(),goals.end(),npc.map)==goals.end())goals.push_back(npc.map);
             travel=gm::next_map_gate(cfg.gates,map,int(role.number(5)),goals,here);
             if(!travel){block("target NPC not reachable through verified level-eligible gates");return false;}
             target=travel->approach;

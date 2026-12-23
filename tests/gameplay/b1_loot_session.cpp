@@ -1,5 +1,5 @@
 #include "../../src/worker/loot_session.hpp"
-#include "../../src/protocol/gameplay_catalog.hpp"
+#include "../../src/session/protocol/gameplay_catalog.hpp"
 #include <iostream>
 #include <stdexcept>
 namespace c=ktmbot::contracts;

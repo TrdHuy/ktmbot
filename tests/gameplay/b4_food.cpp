@@ -1,6 +1,6 @@
 #include "../../src/contracts/behavior.hpp"
 #include "../../src/worker/main_quest.hpp"
-#include "../../src/protocol/gameplay_catalog.hpp"
+#include "../../src/session/protocol/gameplay_catalog.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <iostream>
 #include <stdexcept>
