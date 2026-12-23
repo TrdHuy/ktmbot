@@ -3,6 +3,7 @@
 import behavior
 import argparse
 import hmac
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -12,9 +13,10 @@ import signal
 import sqlite3
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from cluster import Cluster, Refused
+import watch
 from collector import BOT_ID, Runs, TRACE_DOWNLOAD, xml_names
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
@@ -40,6 +42,12 @@ class App:
             if not BOT_ID.fullmatch(cluster.id) or cluster.id in self.clusters:
                 raise ValueError(f'Mã cụm không hợp lệ hoặc bị trùng: {cluster.id}')
             self.clusters[cluster.id] = cluster
+        folder = spec.get('web_client_dir')
+        self.content_origin = spec.get('content_origin')
+        if self.content_origin and urlsplit(self.content_origin).scheme not in ('http', 'https'):
+            raise ValueError('content_origin phải là URL http hoặc https')
+        self.watch = watch.Watch(self, place(folder) if folder else None, spec.get('web_globals', {}),
+                                 spec.get('web_isolation') is True)
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
         names = lambda key, tag, attribute: xml_names(place(spec[key]) if spec.get(key) else None, tag, attribute)
         self.names = {'tasks': names('tasks_file', 'Task', 'Title'), 'maps': names('maps_file', 'Map', 'Name')}
@@ -115,6 +123,11 @@ class App:
             if key not in behavior.EDITABLE:
                 raise Refused('Không có mục hành vi này')
             return self.cluster(body.get('cluster')).behavior(bot, key, value)
+        if path == '/api/watch-ticket':
+            bot = body.get('bot', body.get('id'))
+            if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
+                raise Refused('Mã bot không hợp lệ')
+            return self.watch.issue(body.get('cluster'), bot)
         if path == '/api/cluster-action':
             self.cluster(body.get('cluster')).change(body.get('action'))
             return {'accepted': True}
@@ -140,8 +153,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
-        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; "
-                         "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        if not any(name == 'Content-Security-Policy' for name, _ in headers):
+            self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; "
+                             "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
@@ -169,7 +183,121 @@ class Handler(BaseHTTPRequestHandler):
             self.audit(f'error {type(error).__name__}: {error}')
             self.reply(500, {'error': 'Lỗi trong dashboard, xem log của service'})
 
+    def watch_socket(self, bot):
+        """GET /watch/<bot>: nâng cấp lên WebSocket khi vé trong subprotocol đúng, ngược lại 403."""
+        origin, key = self.headers.get('Origin'), self.headers.get('Sec-WebSocket-Key', '')
+        offered = [x.strip() for x in self.headers.get('Sec-WebSocket-Protocol', '').split(',')]
+        upgrade = self.headers.get('Upgrade', '').lower() == 'websocket' and 'upgrade' in self.headers.get('Connection', '').lower()
+        if not upgrade or self.headers.get('Sec-WebSocket-Version') != '13' or len(key) != 24:
+            return self.reply(400, {'error': 'Không phải yêu cầu WebSocket'})
+        if (origin is not None and urlsplit(origin).netloc != self.headers['Host']) or \
+                len(offered) != 2 or offered[0] != watch.SUBPROTOCOL or not BOT_ID.fullmatch(bot):
+            return self.reply(403, {'error': 'Vé xem không hợp lệ'})
+        try:
+            hub = self.app.watch.connect(offered[1], bot)
+        except OSError:
+            return self.reply(502, {'error': 'Không nối được kênh xem của worker'})
+        if hub is None:
+            self.audit(f'/watch {bot} refused: vé sai hoặc hết hạn')
+            return self.reply(403, {'error': 'Vé xem không hợp lệ hoặc đã hết hạn'})
+        with hub:
+            self.send_response(101, 'Switching Protocols')
+            for name, value in (('Upgrade', 'websocket'), ('Connection', 'Upgrade'), ('Sec-WebSocket-Accept', watch.accept_key(key)),
+                                ('Sec-WebSocket-Protocol', watch.SUBPROTOCOL)):
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.flush()
+            self.close_connection = True
+            self.audit(f'/watch {bot} open')
+            self.connection.settimeout(None)
+            watch.bridge(self.connection, hub, bot)
+            self.audit(f'/watch {bot} closed')
+
+    def watch_page(self, bot):
+        """Trang host: vé mới, biến cho bản web, rồi nạp game từ /game/."""
+        index = self.app.watch.file('index.html')
+        if index is None or not BOT_ID.fullmatch(bot):
+            return self.reply(404, {'error': 'Chưa cấu hình web_client_dir hoặc chưa có bản web'})
+        cluster = urlsplit(self.path).query and parse_qs(urlsplit(self.path).query).get('cluster', [''])[0]
+        ticket = self.app.watch.issue(cluster, bot, page=True)['ticket']
+        scheme = 'wss' if self.headers.get('X-Forwarded-Proto') == 'https' else 'ws'
+        nonce = secrets.token_urlsafe(16)
+        scheme_page = 'https' if scheme == 'wss' else 'http'
+        extra = {'ktmOrigin': f"{scheme_page}://{self.headers['Host']}/content/"} if self.app.content_origin else {}
+        values = {**self.app.watch.globals, **extra, 'watchRoute': f"{scheme}://{self.headers['Host']}/watch/{bot}", 'watchTicket': ticket}
+        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});</script>'
+        html = index.read_text(errors='replace').replace('<script', f'<script nonce="{nonce}"', )
+        head = html.find('<head>')
+        html = html[:head + 6] + '<base href="/game/">' + script + html[head + 6:] if head >= 0 else script + html
+        csp = (f"default-src 'self' data: blob:; script-src 'self' 'nonce-{nonce}' 'unsafe-eval' 'wasm-unsafe-eval' blob:; "
+               "style-src 'self' 'unsafe-inline'; connect-src * data: blob:; img-src * data: blob:; media-src * data: blob:; "
+               "worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'")
+        self.reply(200, html.encode(), 'text/html', headers=[('Content-Security-Policy', csp), *self.app.watch.isolation_headers()])
+
+    def game_file(self, relative):
+        path = self.app.watch.file(relative)
+        if path is None:
+            return self.reply(404, {'error': 'Không có tệp này'})
+        packed = self.app.watch.gzipped(path) if 'gzip' in self.headers.get('Accept-Encoding', '') else None
+        body = packed or path
+        size = body.stat().st_size
+        self.send_response(200)
+        self.send_header('Content-Type', self.app.watch.kind(path))
+        self.send_header('Content-Length', str(size))
+        self.send_header('Vary', 'Accept-Encoding')
+        if packed:
+            self.send_header('Content-Encoding', 'gzip')
+        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        for name, value in self.app.watch.isolation_headers():
+            self.send_header(name, value)
+        self.end_headers()
+        with body.open('rb') as stream:
+            while chunk := stream.read(1 << 16):
+                self.wfile.write(chunk)
+
+    def content_proxy(self, url):
+        """GET /content/<đường dẫn>: lấy từ content_origin và chuyển tiếp theo khối (dịch vụ content không có CORS)."""
+        base = self.app.content_origin
+        relative = unquote(url.path[len('/content/'):])
+        if not base or '\\' in relative or '\0' in relative or '..' in relative.split('/'):
+            return self.reply(404, {'error': 'Không có tệp này'})
+        target = urlsplit(base)
+        path = target.path.rstrip('/') + '/' + quote(relative) + ('?' + url.query if url.query else '')
+        connection = (http.client.HTTPSConnection if target.scheme == 'https' else http.client.HTTPConnection)(target.netloc, timeout=20)
+        started = False
+        try:
+            connection.request('GET', path, headers={'Accept-Encoding': 'identity', 'User-Agent': 'ktmbot-dashboard'})
+            upstream = connection.getresponse()
+            started = True
+            self.send_response(upstream.status)
+            self.send_header('Content-Type', upstream.getheader('Content-Type', 'application/octet-stream'))
+            length = upstream.getheader('Content-Length')
+            if length and length.isdecimal():
+                self.send_header('Content-Length', length)
+            else:
+                self.close_connection = True
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
+            while chunk := upstream.read(1 << 16):
+                self.wfile.write(chunk)
+        except (OSError, http.client.HTTPException):
+            if not started:
+                return self.reply(502, {'error': 'Không nối được dịch vụ content'})
+            self.close_connection = True
+        finally:
+            connection.close()
+
     def read(self, url):
+        if url.path.startswith('/content/'):
+            return self.content_proxy(url)
+        if url.path.startswith('/watch/'):
+            return self.watch_socket(url.path[7:])
+        if url.path.startswith('/watch-page/'):
+            return self.watch_page(url.path[12:])
+        if url.path.startswith('/game/'):
+            return self.game_file(unquote(url.path[6:]))
         if url.path in STATIC:
             name, kind = STATIC[url.path]
             return self.reply(200, (Path(__file__).parent / 'static' / name).read_bytes(), kind)

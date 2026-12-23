@@ -149,6 +149,12 @@ function buttons(cluster, bot, alive) {
   return el('div', {class: 'bar'}, bot.desired === 'paused' ? b('resume', true) : b('start', !run),
     b('pause', run), b('drain', run), b('stop', bot.desired !== 'offline', 'danger'));
 }
+// Mở kênh xem ở tab mới; trang host tự lấy vé. Bot chưa online thì nút mờ, có giải thích.
+function watchButton(cluster, bot) {
+  const label = 'Xem trong game';
+  if (!cluster || !bot.watch) return el('span', {class: 'watch off', title: cluster && bot.state === 'online' ? 'Worker chưa mở kênh xem' : 'Bot chưa online'}, el('button', {disabled: true, textContent: label}));
+  return el('a', {class: 'watch button', href: `/watch-page/${encodeURIComponent(bot.id)}?cluster=${encodeURIComponent(cluster)}`, target: '_blank', rel: 'noopener', textContent: label});
+}
 const stateText = bot => { const [text, tone] = label(STATES, bot.state); return el('span', {class: 'state ' + tone, textContent: text}); };
 function actionText(bot) {
   if (!bot.action) return el('span', {class: 'muted', textContent: 'Chưa có'});
@@ -313,6 +319,7 @@ async function refreshDetail() {
       const opened = new Set([...$('detail-body').querySelectorAll('details[open]')].map(x => x.dataset.key));
       const fold = (key, title, ...x) => el('details', {data: {key}, open: opened.has(key)}, el('summary', {}, title), ...x);
       body = [now.run ? el('button', {textContent: '← Về lượt ' + now.run, on: {click: () => openRun(now.run)}}) : buttons(now.cluster, b, !!cluster?.manager),
+        now.run ? null : watchButton(now.cluster, b),
         el('div', {class: 'facts'}, item('Trạng thái', stateText(b)), item('Cấp · EXP', `${b.level ?? UNKNOWN} · ${b.xp ?? UNKNOWN}`),
           item('Map', named(names.maps, b.map)), item('Nhiệm vụ', named(names.tasks, b.task)), item('Nhiệm vụ đã xong', String(c.tasks)),
           item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần kết nối lại do lỗi', String(b.retries))),
