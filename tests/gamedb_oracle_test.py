@@ -183,3 +183,49 @@ class OracleTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):o._query(sql)
 
 if __name__=='__main__':unittest.main()
+
+
+class SplashKillTest(unittest.TestCase):
+    """Đòn đánh trúng thêm quái đứng cạnh: con chết vì đòn lan vẫn được tính XP và tiến độ."""
+
+    @staticmethod
+    def pb(fields):
+        def varint(n):
+            out = b''
+            while True:
+                b = n & 0x7f; n >>= 7
+                out += bytes([b | (0x80 if n else 0)])
+                if not n: return out
+        return b''.join(varint(k << 3) + varint(v) for k, v in fields.items() if v)
+
+    def batch(self, *hits):
+        out = b''
+        for hit in hits:
+            body = self.pb(hit)
+            out += bytes([(1 << 3) | 2, len(body)]) + body
+        return out
+
+    def wire(self, *events):
+        return '\n'.join(json.dumps({'seq': i, 'kind': k, 'cmd': c, 'hex': h.hex()})
+                         for i, (k, c, h) in enumerate(events))
+
+    def receipt(self, actor, monster=2009, after=5):
+        return ('b', f'i{actor}', 'b1.combat.cast', 'confirmed',
+                f'server hunt-cast task=119;map=35;xp=0;level=7;monster={monster};actor={actor};'
+                f'hp-before=9;hp-after={after};damage=4;hit-kind=4')
+
+    def test_neighbour_killed_by_splash_counts_for_the_cast_task(self):
+        from gamedb_oracle import splash_kill_counts
+        rows = [self.receipt(11), self.receipt(12)]
+        cast = lambda target: ('C', 45009, self.pb({1: 1, 3: target}))
+        wire = self.wire(cast(11), ('S', 45022, self.batch({1: 7, 2: 11, 3: 4, 4: 4, 5: 5}, {1: 7, 2: 12, 3: 4, 4: 4})))
+        self.assertEqual(splash_kill_counts(wire, rows, 7), {119: 1})
+        # Con bên cạnh chỉ bị thương hoặc né thì không tính; hit của người khác không tính.
+        wire = self.wire(cast(11), ('S', 45022, self.batch({1: 7, 2: 12, 3: 4, 4: 4, 5: 3}, {1: 7, 2: 12, 3: 1},
+                                                           {1: 8, 2: 12, 3: 4, 4: 9})))
+        self.assertEqual(splash_kill_counts(wire, rows, 7), {})
+        # Con chết vì đòn lan thuộc loại quái khác: không suy được XP, phải fail.
+        rows = [self.receipt(11), self.receipt(12, monster=2201)]
+        wire = self.wire(cast(11), ('S', 45022, self.batch({1: 7, 2: 12, 3: 4, 4: 4})))
+        with self.assertRaisesRegex(RuntimeError, 'monster type'):
+            splash_kill_counts(wire, rows, 7)
