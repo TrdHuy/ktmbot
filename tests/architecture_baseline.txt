@@ -4,7 +4,6 @@
 src/contracts: thiếu AGENTS.md
 src/contracts: thiếu contract
 src/contracts: thiếu tests
-src/gamedata/contract/gamedata.hpp: include src/contract/game_data.hpp (contract của tổ tiên) vượt ranh giới module src/gamedata
 src/gameplay/activities/CMakeLists.txt: công khai ${PROJECT_SOURCE_DIR}/src (PUBLIC), chỉ được công khai contract/
 src/gameplay/activities/contract/activities.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/activities
 src/gameplay/activities/eligibility.hpp: include src/contract/capability.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/activities

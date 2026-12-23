@@ -27,6 +27,10 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp src/worker
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_gameplay_activities ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
+# Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
+add_subdirectory(libs/gametypes)
+add_subdirectory(libs/services)
+add_subdirectory(libs/gamedata)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
 add_subdirectory(src/viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)

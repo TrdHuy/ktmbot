@@ -1,6 +1,6 @@
 """Per-bot gameplay behavior shown and edited on the dashboard.
 
-Keys, ranges and defaults mirror src/contract/behavior.hpp; a test keeps the
+Keys, ranges and defaults mirror libs/gametypes/src/contract/behavior.hpp; a test keeps the
 two in step. The manager validates again before storing a value.
 """
 
@@ -9,7 +9,7 @@ import re
 SWITCH = ('enabled', 'disabled')
 # Survival groups always run and are never ranked; only game activities have a priority.
 GROUPS = [('food', 'Thức ăn'), ('potion', 'Bình máu'), ('revive', 'Hồi sinh')]
-# id, label, playable: default priority order, same as src/contract/activity.hpp.
+# id, label, playable: default priority order, same as libs/gametypes/src/contract/activity.hpp.
 ACTIVITIES = [
     ('main_quest', 'Nhiệm vụ chính tuyến', True),
     ('army', 'Nghĩa Quân', False),

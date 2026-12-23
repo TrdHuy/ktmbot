@@ -1,6 +1,6 @@
 # Module `src/gamedata`
 
-Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyển`, test ranh giới bắt đầu ép quy tắc cho module này.
+Trạng thái: đang chuyển. Contract đã dời sang `libs/gamedata` (refactor/libs); phần cài đặt dời theo ở PR cài đặt.
 
 ## Làm gì
 
