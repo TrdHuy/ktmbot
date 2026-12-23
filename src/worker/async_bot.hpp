@@ -12,6 +12,7 @@
 #include "../observability/trace.hpp"
 #include "../session/protocol/session_monitor.hpp"
 #include "../session/protocol/wire_helpers.hpp"  // Pure wire adapters; never import blocking login harness
+#include "contract/worker.hpp"
 #include <ktmcore/session/world_login.hpp>
 #include <ktmcore/session/roles.hpp>
 #include <ktmcore/session/batch.hpp>
@@ -105,6 +106,8 @@ class AsyncBot {
     std::uint64_t qa_portal_deadline_=0;
     static constexpr std::uint64_t region_load_ms=1000;
     std::uint64_t region_enter_at_=0;
+    // Kênh xem (#228): chỉ nhận bản sao khung, không bao giờ gửi gì lên server hay đổi trạng thái bot.
+    std::unique_ptr<ktmbot::worker::FrameSink> viewer_;
 
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
     static std::string text_frame(const ser::Frame& f){return std::string(f.body.begin(),f.body.end());}
@@ -112,6 +115,7 @@ class AsyncBot {
     bool transmit(const ser::Frame& f){
         const bool sent=peer_->send(f);
         observability::trace("send","cmd=",f.command," bytes=",f.body.size()," queued=",peer_->queued_bytes()," ok=",sent);
+        if(sent&&viewer_)viewer_->frame(ktmbot::worker::FrameDirection::bot_to_server,f.command,f.body);
         return sent;
     }
     // Wait time and verdict of every journaled action, for every gameplay lane.
@@ -157,7 +161,8 @@ class AsyncBot {
         phase(p,state);
         if(pending_) {emit(*pending_);pending_.reset();}
     }
-    void accumulate(){
+    void accumulate(const char* viewer_reason="bot mất kết nối"){
+        if(viewer_)viewer_->disconnected(viewer_reason);
         const bool closed_main_socket=bool(peer_)&&bool(cfg_.main_quest);
         const contracts::SessionIdentity old{cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
         if(monitor_){previous_hb_sent_+=monitor_->heartbeats_sent();previous_hb_ack_+=monitor_->heartbeats_received();previous_frames_+=monitor_->frames_observed();}
@@ -489,6 +494,8 @@ public:
     explicit AsyncBot(Settings config,std::function<bool(std::int64_t)> role_callback={}):cfg_(std::move(config)),
         role_(cfg_.expected_role),role_callback_(std::move(role_callback)){trace_intents();}
     [[nodiscard]] const std::string& id()const{return cfg_.bot_id;}
+    // Nhận mọi khung server gửi (sau khi xử lý) và khung bot gửi đi; feed tự lọc theo contract.
+    void attach_viewer(std::unique_ptr<ktmbot::worker::FrameSink> feed){viewer_=std::move(feed);}
     [[nodiscard]] bool online()const{return phase_==Phase::online;}
     [[nodiscard]] bool qa_move_passed()const{return qa_move_stage_==QaMoveStage::passed;}
     [[nodiscard]] bool qa_move_failed()const{return qa_move_stage_==QaMoveStage::failed||qa_quest_.failed()||qa_portal_stage_==QaPortalStage::failed;}
@@ -512,7 +519,7 @@ public:
         return projection_->view(identity);
     }
     [[nodiscard]] WorldProjection::Snapshot snapshot()const{return projection_?projection_->snapshot():WorldProjection::Snapshot{};}
-    void close(){accumulate();phase_=Phase::offline;metrics_.state="offline";requested_stop_=true;}
+    void close(){accumulate("bot dừng");phase_=Phase::offline;metrics_.state="offline";requested_stop_=true;}
     bool request_auth(proto::AsyncSdk& sdk){
         if(requested_stop_||auth_inflight_||peer_||
            (phase_!=Phase::offline&&phase_!=Phase::backoff))return false;
@@ -541,7 +548,10 @@ public:
         auto* current=peer_.get();
         try{
             current->ready_events(revents,[&](const ser::Frame& f){dispatcher_.push(f);});
-            dispatcher_.drain([&](const ser::Frame& f){handle_frame(f);});
+            dispatcher_.drain([&](const ser::Frame& f){
+                handle_frame(f);
+                if(viewer_)viewer_->frame(ktmbot::worker::FrameDirection::server_to_bot,f.command,f.body);
+            });
         }catch(const std::exception& e){suspend(e.what());return;}
         if(phase_==Phase::waiting_game)peer_.reset();
     }
@@ -579,9 +589,11 @@ public:
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
            request_tracker_.command()==102)creation_indeterminate_=true;
         // Stopping a bot while it enters the game also lands here; that is not a fault.
-        if(!cfg_.qa_lease_valid||cfg_.qa_lease_valid())observability::trace_fault(metrics_.error);
+        const bool stopping=cfg_.qa_lease_valid&&!cfg_.qa_lease_valid();
+        if(!stopping)observability::trace_fault(metrics_.error);
         else observability::trace("phase","interrupted by stop: ",metrics_.error);
-        request_tracker_.disconnect();accumulate();auth_inflight_=false;
+        // Người xem cần biết bot bị dừng chủ động, không phải mất kết nối.
+        request_tracker_.disconnect();accumulate(stopping?"bot dừng":"bot mất kết nối");auth_inflight_=false;
         if(recoveries_>=cfg_.reconnect_budget){phase(Phase::failed,"quarantined");std::cout<<"async-bot-quarantined="<<cfg_.bot_id<<"\n";return;}
         ++recoveries_;next_action_=monotonic_ms()+cfg_.retry_backoff_ms;
         phase(Phase::backoff,"recovering");
@@ -608,7 +620,7 @@ public:
                     suspend("main quest portal region lost authority");return;
                 }
                 std::cout<<"main-portal-region=PASS role="<<role_<<" map="<<projection_->snapshot().map<<" generation="<<auth_generation_<<"\n"<<std::flush;
-                metrics_.online_ms+=now-start_online_;accumulate();auth_inflight_=false;next_action_=now+cfg_.retry_backoff_ms;
+                metrics_.online_ms+=now-start_online_;accumulate("bot vào lại phiên");auth_inflight_=false;next_action_=now+cfg_.retry_backoff_ms;
                 phase(Phase::backoff,"main-portal-reload");return;
             }
             if(!qa_portal_intent_||!cfg_.qa_lease_valid||!cfg_.qa_lease_valid()||
@@ -687,7 +699,7 @@ public:
                     // Planned snapshot reload does not spend the unexpected
                     // network-failure budget; the ordinary bounded backoff stays.
                     metrics_.online_ms+=now-start_online_;
-                    accumulate();auth_inflight_=false;next_action_=now+cfg_.retry_backoff_ms;
+                    accumulate("bot vào lại phiên");auth_inflight_=false;next_action_=now+cfg_.retry_backoff_ms;
                     phase(Phase::backoff,"main-quest-reload");
                     return;
                 }

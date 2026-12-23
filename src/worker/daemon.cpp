@@ -1,4 +1,5 @@
 #include "async_bot.hpp"
+#include "contract/worker.hpp"
 #include "../persistence/store.hpp"
 #include "../observability/trace.hpp"
 #include <ktmcore/version.hpp>
@@ -44,8 +45,13 @@ struct Managed {
 int from_policy(const std::map<std::string,db::Value>& p,const std::string& key,int fallback){
     auto it=p.find(key);if(it==p.end())return fallback;try{return std::stoi(it->second.value);}catch(...){return fallback;}
 }
-}
-int main(int argc,char** argv){
+}  // namespace
+
+// Tạm thời (worker/contract): vòng worker cũ, trước đây là main(). Xóa khi worker::run(ports, world) xong.
+int ktmbot::worker::run_daemon(const std::vector<std::string>& args,FrameTap* frames){
+    const int argc=static_cast<int>(args.size());
+    std::vector<const char*> argv_store;for(const auto& a:args)argv_store.push_back(a.c_str());
+    const char* const* argv=argv_store.data();
     obs::LogStamp stamp_out(std::cout),stamp_err(std::cerr);
     std::unique_ptr<obs::TraceBook> traces;
     try {
@@ -191,6 +197,7 @@ int main(int argc,char** argv){
                     };
                     try{
                         Managed managed{std::make_unique<worker::AsyncBot>(std::move(cfg),std::move(role_callback)),lease,now,0};
+                        if(frames)managed.client->attach_viewer(frames->open(b.id));
                         active.emplace(b.id,std::move(managed));
                         store.mark_status(b.id,"starting");
                     }catch(...){store.release(b.id,lease);throw;}
@@ -243,6 +250,7 @@ int main(int argc,char** argv){
                     }
                 }
             }else std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            if(frames)frames->poll();
             if(qa_move){
                 for(const auto& [id,item]:active)if(item.client->qa_move_failed())
                     throw std::runtime_error("QA movement failed; no automatic replay");

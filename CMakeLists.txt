@@ -22,10 +22,14 @@ target_link_libraries(ktmbot-pool-poc PRIVATE ktmcore::ktmcore PkgConfig::CURL_P
 add_executable(ktmbot-manager app/ktmbot-manager.cpp)
 target_compile_features(ktmbot-manager PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_manager ktmbot_persistence)
-add_executable(ktmbot-worker src/worker/daemon.cpp)
+# Chương trình ở app/ chỉ gọi run_worker; file lắp ráp gốc src/worker_app.cpp nối worker với viewer.
+add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp src/worker/daemon.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_gameplay_activities ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
+# Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
+add_subdirectory(src/viewer)
+target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")
@@ -48,7 +52,7 @@ if(BUILD_TESTING)
   target_compile_features(ktmbot-contracts-test PRIVATE cxx_std_20)
   target_include_directories(ktmbot-contracts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   add_test(NAME contracts COMMAND ktmbot-contracts-test)
-  # Kênh xem (#228): test contract, chưa có cài đặt.
+  # Kênh xem (#228): test contract; test cài đặt nằm trong src/viewer/CMakeLists.txt.
   add_executable(ktmbot-viewer-contract-test src/viewer/tests/contract_test.cpp)
   target_compile_features(ktmbot-viewer-contract-test PRIVATE cxx_std_20)
   add_test(NAME viewer_contract COMMAND ktmbot-viewer-contract-test)
