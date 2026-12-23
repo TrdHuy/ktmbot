@@ -11,7 +11,7 @@ Gốc dựng các module con trực tiếp và nối chúng với nhau. Các ch�
 
 ```text
 src/
-  contract/        app.hpp: run_worker, run_manager. Các file còn lại chỉ chuyển tiếp tới libs/
+  contract/        app.hpp: run_worker, run_manager
   session/         một kết nối game của một bot (bọc ktmcore)
   persistence/     kho SQLite: bot, lease, cấu hình, nhật ký ý định
   observability/   trace theo từng bot
@@ -49,11 +49,11 @@ Kiểu dùng chung đã dời sang thư viện (architecture §8, quy tắc 5 v�
 - `libs/services`: `GameConnection`, `ConnectionPool`, `Store`, trace.
 - `libs/gamedata`: `load_game_data`, đọc config server thành `GameData` (data-driven). Cả contract lẫn phần cài đặt nằm ở thư viện này.
 
-Các file cùng tên trong `contract/` và `src/contracts/` chỉ còn chuyển tiếp tạm. Mỗi module đổi include sang đường `libs/.../src/contract/` rồi xóa dòng tương ứng trong `tests/architecture_baseline.txt`. Hết người include thì xóa file chuyển tiếp.
+File chuyển tiếp ở `contract/` và `src/contracts/` đã xóa; mọi module include thẳng `libs/<tên>/src/contract/`.
 
 ## Code chuyển về đây hoặc đi nơi khác
 
-- `src/contracts/*` và kiểu dùng chung trong `src/contract/` đã chuyển sang `libs/`. File cũ chỉ còn chuyển tiếp; xóa khi hết người include.
+- `src/contracts/*` và kiểu dùng chung trong `src/contract/` đã chuyển sang `libs/` và đã xóa file cũ.
 - `src/main.cpp`, `src/pool.cpp`: chương trình POC đăng nhập, đã dời sang `app/poc/` (giữ target `ktmbot-login-poc`, `ktmbot-pool-poc`).
 - `src/gameplay/{npc,inventory,crafting,progression,skills,pvp}`: gộp vào module con ghi trong `AGENTS.md` của con.
 - `src/protocol`, `src/state`: đã dời vào `session/`. `src/social`: chuyển vào `gameplay/social`.

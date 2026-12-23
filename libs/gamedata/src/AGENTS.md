@@ -10,7 +10,7 @@ Dùng thư viện: gametypes
 
 ## Contract cung cấp
 
-`src/contract/gamedata.hpp`: `ktmbot::gamedata::load_game_data(config_root, error)` trả `contracts::GameData` (kiểu ở `libs/gametypes`).
+`libs/gametypes/src/contract/gamedata.hpp`: `ktmbot::gamedata::load_game_data(config_root, error)` trả `contracts::GameData` (kiểu ở `libs/gametypes`).
 
 ## Build và test riêng
 

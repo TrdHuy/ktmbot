@@ -1,6 +1,6 @@
 # Thư viện `libs/gametypes`
 
-Trạng thái: contract đã dời (refactor/libs). Module trong `src/` còn include qua file chuyển tiếp `src/contract/*.hpp`.
+Trạng thái: đã chuyển (refactor/libs). Mọi module include thẳng `src/contract/` của thư viện này.
 
 ## Làm gì
 

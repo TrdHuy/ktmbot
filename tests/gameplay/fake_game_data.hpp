@@ -1,6 +1,6 @@
 #pragma once
 // GameData giả cho test worker: cài contracts::GameData trong bộ nhớ, không đọc config server.
-#include "../../src/contract/game_data.hpp"
+#include "../../libs/gametypes/src/contract/game_data.hpp"
 #include <map>
 #include <vector>
 

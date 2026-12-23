@@ -1,4 +1,4 @@
-#include "../../src/contracts/behavior.hpp"
+#include "../../libs/gametypes/src/contract/behavior.hpp"
 #include "../../src/worker/main_quest.hpp"
 #include "../../src/session/protocol/gameplay_catalog.hpp"
 #include <ktmcore/session/batch.hpp>

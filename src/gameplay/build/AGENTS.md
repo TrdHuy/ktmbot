@@ -12,7 +12,7 @@ Phát triển nhân vật: cộng điểm tiềm năng, vào phái, chọn nhán
 
 ## Contract dùng
 
-`src/gameplay/contract/ports.hpp`, `src/contract/game_io.hpp`, `src/contract/game_data.hpp`.
+`src/gameplay/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
 
 ## Code chuyển về đây
 
