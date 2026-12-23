@@ -287,12 +287,15 @@ void load_quests(const Element& root, Data& data) {
         q.faction = std::max(number_or(e, "OccupCondition", 0), 0);
         q.prev = std::max(number_or(e, "PrevTask", 0), 0);
         // PropsName: một hoặc nhiều mã vật phẩm cách nhau bởi ','; server dùng chung TargetNum cho cả danh sách.
-        for (const auto part : split(text(e, "PropsName"), ',')) {
+        // split trả string_view: giữ chuỗi gốc trong biến để view không trỏ vào chuỗi tạm đã hủy.
+        const auto props = text(e, "PropsName");
+        for (const auto part : split(props, ',')) {
             const auto item = as_int(part);
             if (item && *item > 0) q.target_items.push_back({*item, q.target_count});
         }
         // TargetPos "x|y"; "-1|-1" hoặc "0|0" nghĩa là không chỉ định vị trí.
-        if (const auto pos = split(text(e, "TargetPos"), '|'); pos.size() == 2) {
+        const auto target_pos = text(e, "TargetPos");
+        if (const auto pos = split(target_pos, '|'); pos.size() == 2) {
             const auto x = as_int(pos[0]), y = as_int(pos[1]);
             if (x && y && *x > 0 && *y > 0) q.target_pos = contracts::Point{*x, *y};
         }
@@ -303,7 +306,8 @@ void load_quests(const Element& root, Data& data) {
         q.reward.bound_coins = number64_or(e, "DongKhoa");
         // Taskaward "id,số[,khóa]#id,số[,khóa]". Dạng lạ thì coi như thưởng không biết trước, không đoán.
         q.reward.other = !text(e, "OtherTaskaward").empty() || !text(e, "RandomTaskaward").empty();
-        for (const auto entry : split(text(e, "Taskaward"), '#')) {
+        const auto award = text(e, "Taskaward");
+        for (const auto entry : split(award, '#')) {
             const auto fields = split(entry, ',');
             const auto item = fields.size() >= 2 ? as_int(fields[0]) : std::nullopt;
             const auto count = fields.size() >= 2 ? as_int64(fields[1]) : std::nullopt;
