@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Kênh xem của dashboard (#228): vé, WebSocket RFC6455, chuyển bản ghi từ hub giả, nút Xem trong game."""
 import base64
+import gzip
 import http.client
 import json
 from pathlib import Path
@@ -345,6 +346,22 @@ class WatchTest(unittest.TestCase):
         client.close()
 
     # --- trang host và tệp tĩnh ---
+    def test_large_game_file_is_served_gzipped_when_accepted(self):
+        self.serve_hub([])
+        raw = bytes(range(256)) * 1024  # 256 KiB, đủ lớn để nén
+        (self.folder / 'web/index.side.wasm').write_bytes(raw)
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        c.request('GET', '/game/index.side.wasm', headers={'Accept-Encoding': 'gzip, br'})
+        r = c.getresponse(); body = r.read(); c.close()
+        self.assertEqual((r.status, r.headers['Content-Encoding'], r.headers['Content-Type']), (200, 'gzip', 'application/wasm'))
+        self.assertLess(len(body), len(raw))
+        self.assertEqual(gzip.decompress(body), raw)
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        c.request('GET', '/game/index.side.wasm')
+        r = c.getresponse(); body = r.read(); c.close()
+        self.assertIsNone(r.headers['Content-Encoding'])
+        self.assertEqual(body, raw)
+
     def test_game_files_and_host_page(self):
         self.serve_hub([])
         status, _ = self.get('/game/index.wasm')

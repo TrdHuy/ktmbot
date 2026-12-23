@@ -5,6 +5,8 @@ dashboard là bên nối vào, gửi `WATCH <bot>\\n` rồi chuyển từng bả
 `[u8 loại][u32 LE độ dài][nội dung]` thành đúng một message WebSocket binary.
 """
 import base64
+import gzip
+import os
 import hashlib
 import mimetypes
 from pathlib import Path
@@ -213,6 +215,28 @@ class Watch:
         if self.web_dir not in path.parents or not path.is_file():
             return None
         return path
+
+    PACKABLE = {'.wasm', '.js', '.pck'}
+    _pack_lock = threading.Lock()
+
+    def gzipped(self, path):
+        """Bản gzip của tệp game lớn (tạo một lần cạnh tệp gốc), hoặc None nếu không nên/không tạo được.
+
+        index.side.wasm bản web khoảng 44 MB; điện thoại qua mạng di động tải bản nén nhanh hơn nhiều."""
+        if path.suffix.lower() not in self.PACKABLE or path.stat().st_size < 1 << 16:
+            return None
+        packed = path.with_name(path.name + '.gz')
+        with self._pack_lock:
+            try:
+                if not packed.exists() or packed.stat().st_mtime < path.stat().st_mtime:
+                    temporary = packed.with_name(packed.name + '.part')
+                    with path.open('rb') as source, gzip.open(temporary, 'wb', compresslevel=6) as target:
+                        while chunk := source.read(1 << 20):
+                            target.write(chunk)
+                    os.replace(temporary, packed)
+            except OSError:
+                return None
+        return packed
 
     @staticmethod
     def kind(path):

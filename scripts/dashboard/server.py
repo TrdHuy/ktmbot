@@ -237,16 +237,21 @@ class Handler(BaseHTTPRequestHandler):
         path = self.app.watch.file(relative)
         if path is None:
             return self.reply(404, {'error': 'Không có tệp này'})
-        size = path.stat().st_size
+        packed = self.app.watch.gzipped(path) if 'gzip' in self.headers.get('Accept-Encoding', '') else None
+        body = packed or path
+        size = body.stat().st_size
         self.send_response(200)
         self.send_header('Content-Type', self.app.watch.kind(path))
         self.send_header('Content-Length', str(size))
+        self.send_header('Vary', 'Accept-Encoding')
+        if packed:
+            self.send_header('Content-Encoding', 'gzip')
         self.send_header('Cache-Control', 'no-cache')
         self.send_header('X-Content-Type-Options', 'nosniff')
         for name, value in self.app.watch.isolation_headers():
             self.send_header(name, value)
         self.end_headers()
-        with path.open('rb') as stream:
+        with body.open('rb') as stream:
             while chunk := stream.read(1 << 16):
                 self.wfile.write(chunk)
 
