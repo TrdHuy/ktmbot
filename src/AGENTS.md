@@ -33,7 +33,7 @@ src/
 
 Gốc nối như sau:
 
-- `run_worker`: mở `persistence`, nạp `libs/gamedata`, dựng `observability`. Sau đó đưa
+- `run_worker`: mở `persistence`, nạp `GameData` bằng `load_game_data` của `libs/gametypes`, dựng `observability`. Sau đó đưa
   pool kết nối `session::make_connection_pool` và `gameplay::make_brain` vào `worker::run` qua `WorkerPorts`.
 - `run_manager`: mở `persistence` rồi gọi `manager::serve`.
 - Kênh xem (file lắp ráp `worker_app.cpp`): `run_worker` dựng `viewer::make_feed_hub` (trừ khi `KTM_BOT_VIEWER=0`; lỗi mở hub thì in `viewer=OFF reason=...` và chạy tiếp), in `viewer-port=<n>`, rồi đưa adapter `FrameTap` → `FeedHub` vào worker. Chỉ file này thấy cả `worker/contract` và `viewer/contract`.
@@ -45,9 +45,7 @@ Gốc nối như sau:
 
 Kiểu dùng chung đã dời sang thư viện (architecture §8, quy tắc 5 và 9):
 
-- `libs/gametypes`: phiên, ý định, budget (`worker.hpp` cũ đổi tên `budget.hpp`), hành vi, hoạt động, `GameIo`/`Capability`/`Brain`, `GameData`.
-- `libs/services`: `GameConnection`, `ConnectionPool`, `Store`, trace.
-- `libs/gamedata`: `load_game_data`, đọc config server thành `GameData` (data-driven). Cả contract lẫn phần cài đặt nằm ở thư viện này.
+- `libs/gametypes` (thư viện duy nhất, độc lập hoàn toàn): phiên, ý định, budget (`worker.hpp` cũ đổi tên `budget.hpp`), hành vi, hoạt động, `GameIo`/`Capability`/`Brain`, `GameData` và bộ đọc `load_game_data` (data-driven), `GameConnection`, `ConnectionPool`, `Store`, trace, năng lực gameplay `ports.hpp`.
 
 File chuyển tiếp ở `contract/` và `src/contracts/` đã xóa; mọi module include thẳng `libs/<tên>/src/contract/`.
 

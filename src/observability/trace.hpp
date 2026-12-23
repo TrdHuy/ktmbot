@@ -1,6 +1,6 @@
 #pragma once
 #include "contract/observability.hpp"
-#include "../../libs/services/src/contract/trace.hpp"
+#include "../../libs/gametypes/src/contract/trace.hpp"
 #include <cerrno>
 #include <chrono>
 #include <cstdint>

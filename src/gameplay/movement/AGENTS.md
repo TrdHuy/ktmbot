@@ -12,7 +12,7 @@ Tìm đường trên lưới map, đi từng đoạn có xác nhận của serve
 
 ## Contract dùng
 
-`src/gameplay/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
+`libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
 
 ## Code chuyển về đây
 

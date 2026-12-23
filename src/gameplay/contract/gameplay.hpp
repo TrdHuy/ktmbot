@@ -1,7 +1,7 @@
 #pragma once
 
-    #include "ports.hpp"
-    #include "../../../libs/services/src/contract/store.hpp"
+    #include "../../../libs/gametypes/src/contract/ports.hpp"
+    #include "../../../libs/gametypes/src/contract/store.hpp"
     #include <map>
     #include <memory>
     #include <string>

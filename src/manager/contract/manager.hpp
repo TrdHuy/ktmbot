@@ -1,6 +1,6 @@
 #pragma once
 
-    #include "../../../libs/services/src/contract/store.hpp"
+    #include "../../../libs/gametypes/src/contract/store.hpp"
     #include <string>
 
     namespace ktmbot::manager {

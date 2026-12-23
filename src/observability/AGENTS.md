@@ -8,11 +8,11 @@ Log trace theo từng bot, file có giới hạn dung lượng, bật tắt từ
 
 ## Contract cung cấp
 
-`make_trace_book(options)` trả `contracts::TraceBook` (`libs/services/src/contract/trace.hpp`).
+`make_trace_book(options)` trả `contracts::TraceBook` (`libs/gametypes/src/contract/trace.hpp`).
 
 ## Contract dùng
 
-`libs/services/src/contract/trace.hpp`.
+`libs/gametypes/src/contract/trace.hpp`.
 
 ## Code chuyển về đây
 

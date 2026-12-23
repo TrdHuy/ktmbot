@@ -2,7 +2,7 @@
 
 # KTMBot — Architecture Decision Record (ADR-001)
 
-**Ngày:** 18/12/2026, bổ sung 22/12/2026 (§1.1, §7–§9), 23/12/2026 (§8 thư viện `libs/`, §8.1 cổng CI kiến trúc) · **Trạng thái:** Accepted for implementation (EPIC [KiemTheMobile#25](https://github.com/TrdHuy/KiemTheMobile/issues/25)) · **Phạm vi:** C++20 bot runtime, không phải GameServer.
+**Ngày:** 18/12/2026, bổ sung 22/12/2026 (§1.1, §7–§9), 23/12/2026 (§8 thư viện `libs/` độc lập hoàn toàn, §8.1 cổng CI kiến trúc) · **Trạng thái:** Accepted for implementation (EPIC [KiemTheMobile#25](https://github.com/TrdHuy/KiemTheMobile/issues/25)) · **Phạm vi:** C++20 bot runtime, không phải GameServer.
 
 ## 1. Quyết định đã chốt
 
@@ -125,13 +125,13 @@ observability/ (bounded metrics+audit), contracts/ (DTOs, schema, API version).
 
 Ngoài `src/` là `app/`: mỗi chương trình (`ktmbot-worker`, `ktmbot-manager`) có một file `main` chỉ gọi hàm trong `src/contract/app.hpp`. Trong `src/` không có hàm `main`.
 
-Ngoài `src/` còn có `libs/`: mỗi thư viện dùng chung là một khối độc lập hoàn toàn, có cấu trúc y hệt `src/`:
+Ngoài `src/` còn có `libs/`: mỗi thư viện dùng chung là một khối **độc lập hoàn toàn**, có cấu trúc y hệt `src/`. Thư viện không dùng thư viện khác và không biết gì về `src/`:
 
 ```text
 libs/<tên>/          ví dụ libs/gametypes, libs/gamedata, libs/store, libs/combat
   CMakeLists.txt     một target ktmbot_lib_<tên>; chỉ src/contract/ là public
   src/               cùng cấu trúc và cùng quy tắc với src/ của dự án
-    AGENTS.md        thư viện làm gì, contract cung cấp, thư viện khác nó dùng
+    AGENTS.md        thư viện làm gì, contract cung cấp, điều cấm
     contract/        API public duy nhất của thư viện
     tests/
     ...              cài đặt, file lắp ráp và các module con của thư viện
@@ -155,11 +155,12 @@ Quy tắc:
 6. **Module không cần thiết thì gộp.** Folder quá nhỏ, không có gì đáng khai báo trong contract, thì gộp vào cha thay vì tách riêng.
 7. **Test trong từng module** (`<module>/tests/`), độc lập, mock module con theo contract. Test liên module và test với server thật vẫn nằm ở `tests/` gốc.
 8. **Cha nối anh em bằng file lắp ráp.** Việc dựng và nối các module con nằm trong một file lắp ráp (composition root) đặt ngay trong folder cha, ví dụ `src/worker_app.cpp` cài đặt `run_worker`. Đây là nơi duy nhất thấy contract của cả hai module anh em.
-   - Module con cần đưa dữ liệu hoặc gọi ra ngoài thì tự khai báo port trong `contract/` của chính nó (ví dụ worker khai báo "bên nhận khung"), hoặc dùng port ở `contract/` của tổ tiên chung khi nhiều anh em cùng dùng (quy tắc 5). Nó không include `contract/` của anh em.
+   - Module con cần đưa dữ liệu hoặc gọi ra ngoài thì tự khai báo port trong `contract/` của chính nó (ví dụ worker khai báo "bên nhận khung"), hoặc dùng interface trong một thư viện khi nhiều module cùng dùng (quy tắc 5). Nó không include `contract/` của anh em hay của tổ tiên.
    - File lắp ráp chuyển cài đặt của anh em này thành port của anh em kia (adapter), rồi đưa vào lúc dựng. Bỏ hoặc thay một module con chỉ sửa file lắp ráp.
-9. **Thư viện độc lập.** Thư viện trong `libs/` theo đúng quy tắc 1–8 bên trong nó.
-   - Thư viện không include bất cứ gì trong `src/` hay `app/`.
-   - Thư viện chỉ dùng `src/contract/` của thư viện khác khi đã khai báo trong `AGENTS.md` của nó, ở dòng `Dùng thư viện: <tên>, <tên>`. Phụ thuộc giữa các thư viện không được tạo vòng.
+9. **Thư viện độc lập hoàn toàn.** Thư viện trong `libs/` theo đúng quy tắc 1–8 bên trong nó.
+   - Thư viện không include bất cứ gì trong `src/`, `app/` hay thư viện khác trong `libs/`. Ngoài chính nó, thư viện chỉ dùng ktmcore và thư viện chuẩn.
+   - Target CMake của thư viện không link target của thư viện khác.
+   - Hai thư viện cần chung một kiểu dữ liệu thì gộp làm một thư viện. Nếu không muốn gộp, mỗi thư viện tự khai báo kiểu của mình, và module trong `src/` dùng cả hai sẽ tự chuyển đổi giữa hai kiểu.
    - Module bất kỳ trong `src/` được dùng `src/contract/` của mọi thư viện mà không cần cha nối.
    - Thư viện là khối nhiều module dùng; đặt logic vào thư viện khi ít nhất hai module ở hai nhánh khác nhau cùng cần, nếu không thì để trong module.
 
@@ -167,11 +168,11 @@ Quy tắc:
 
 Test `architecture_gate` trong CTest chạy ở mọi PR và push. Nó kiểm:
 
-1. Include theo quy tắc 1, 2, 9 trên mọi file `.hpp`, `.cpp`, `.h` của `src/` và `libs/`, kể cả include viết không theo đường tương đối.
+1. Include theo quy tắc 1, 2, 9 trên mọi file `.hpp`, `.cpp`, `.h` của `src/` và `libs/`, kể cả include viết không theo đường tương đối. File trong một thư viện include bất kỳ file nào của thư viện khác là lỗi.
 2. Mỗi folder trong `src/` và `libs/<tên>/src/` (trừ `contract/`, `tests/` và folder bên trong chúng) có `AGENTS.md`, `contract/`, `tests/`.
 3. Không có hàm `main` trong `src/` và `libs/`, ngoài `tests/`.
 4. `CMakeLists.txt` không công khai (`PUBLIC`, `INTERFACE`) thư mục nào ngoài `contract/` của module hoặc thư viện.
-5. Phụ thuộc giữa các thư viện khai báo đủ và không tạo vòng.
+5. `CMakeLists.txt` của thư viện không link target của thư viện khác (`ktmbot_lib_*`) hay của module trong `src/`.
 
 Vi phạm có sẵn lúc bật cổng được ghi trong `tests/architecture_baseline.txt`. Cổng hỏng khi có vi phạm không nằm trong danh sách, và cả khi danh sách còn dòng đã hết vi phạm. Vì vậy danh sách chỉ được giảm, không thêm dòng mới; thêm dòng là đổi kiến trúc và phải qua owner. PR từ nhánh tích hợp vào `master` chỉ ready khi danh sách rỗng.
 

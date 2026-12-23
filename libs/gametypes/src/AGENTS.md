@@ -1,31 +1,35 @@
 # Thư viện `libs/gametypes`
 
-Trạng thái: đã chuyển (refactor/libs). Mọi module include thẳng `src/contract/` của thư viện này.
+Trạng thái: đã chuyển (refactor/libs).
 
 ## Làm gì
 
-Kiểu dữ liệu và interface dùng chung cho nhiều module (architecture §8 quy tắc 5, 9): dữ liệu game đọc từ config server (`GameData`, `QuestDef`, `MapInfo`, `Point`...), mô tả gói tin và kết quả (`ProtocolRequest`, `ProtocolOutcome`), trạng thái quan sát (`ObservedStateView`), năng lực và bộ não (`Capability`, `Brain`, `GameIo`), hành vi và hoạt động của bot (`Behavior`, `Activity`), ngân sách gửi (`WorkerBudget`).
+Thư viện độc lập hoàn toàn (architecture §8 quy tắc 9), chứa mọi kiểu, interface và phần đọc dữ liệu game dùng chung cho nhiều module trong `src/`:
 
-Thư viện chỉ có contract, không có phần cài đặt.
+- dữ liệu game đọc từ config server (`GameData`, `QuestDef`, `MapInfo`, `Point`...) và bộ đọc `load_game_data`, nạp mọi thứ có trong config, không lọc theo danh sách nào (§7);
+- gói tin, trạng thái quan sát, ngân sách gửi (`ProtocolRequest`, `ObservedStateView`, `WorkerBudget`);
+- năng lực và bộ não (`Capability`, `Brain`, `GameIo`), hành vi và hoạt động (`Behavior`, `Activity`);
+- interface dịch vụ nền (`GameConnection`, `ConnectionPool`, `Store`, `BotTracer`, `TraceBook`), do `session`, `persistence`, `observability` cài đặt;
+- năng lực gameplay dùng chung (`Mover`, `Hunter`, `Buyer`, `Survival`, `Looter`, `Builder`, `Activity`), do các module con của `gameplay` cài đặt.
+
+Các phần này gộp chung một thư viện vì chúng dùng kiểu của nhau, mà thư viện không được dùng thư viện khác.
 
 ## Contract cung cấp
 
-`src/contract/`: `common.hpp`, `protocol.hpp`, `state.hpp`, `budget.hpp`, `behavior.hpp`, `activity.hpp`, `capability.hpp`, `game_io.hpp`, `game_data.hpp`. Namespace giữ là `ktmbot::contracts`.
+`src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
 
 Include bằng đường tương đối tới `libs/gametypes/src/contract/<file>`.
 
-## Dùng thư viện
-
-Không dùng thư viện nào khác; chỉ ktmcore và thư viện chuẩn.
-
 ## Build và test riêng
 
-- Target `ktmbot_lib_gametypes` (INTERFACE, chỉ `src/contract/` public).
-- `ctest -R lib_gametypes`: `src/tests/contract_test.cpp`, mọi header biên dịch độc lập và giữ đúng giá trị đã chốt.
+- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.cpp`, `xml.hpp` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
+- `ctest -R lib_gametypes`: test contract trong `src/tests/` (header biên dịch độc lập, chữ ký `load_game_data`).
+- `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
+- `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua.
 
 ## Điều cấm
 
-- Không include gì trong `src/` hay `app/` của dự án.
-- Không có logic chơi game, chính sách bot hay danh sách thực thể game duyệt tay.
+- Không include gì trong `src/`, `app/` hay thư viện khác trong `libs/`; CMake không link `ktmbot_lib_*` khác.
+- Không chứa chính sách bot, không phụ thuộc file do script test sinh ra, không có danh sách quái, NPC, map, cổng duyệt tay.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).

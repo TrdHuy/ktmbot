@@ -29,13 +29,11 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_gameplay_activities ktmcore::
 include(CTest)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
-add_subdirectory(libs/services)
-add_subdirectory(libs/gamedata)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
 add_subdirectory(src/viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
-# Gốc (worker_app.cpp) nạp GameData (libs/gamedata) rồi đưa vào worker.
-target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gamedata)
+# Gốc (worker_app.cpp) nạp GameData (libs/gametypes) rồi đưa vào worker.
+target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")

@@ -1,7 +1,7 @@
 #pragma once
 // Kho bot dùng chung cho manager và worker: bot, lease, cấu hình theo phạm vi, nhật ký ý định.
 // Cài đặt SQLite nằm trong module persistence; manager và worker chỉ thấy giao diện này.
-#include "../../../gametypes/src/contract/protocol.hpp"
+#include "protocol.hpp"
 #include <cstdint>
 #include <map>
 #include <optional>

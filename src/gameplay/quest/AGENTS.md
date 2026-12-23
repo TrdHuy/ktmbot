@@ -12,7 +12,7 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 
 ## Contract dùng
 
-`src/gameplay/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
+`libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
 
 ## Code chuyển về đây
 
