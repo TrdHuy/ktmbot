@@ -647,7 +647,16 @@ public:
         else { decision_ms_ = *decision; reply_ms_ = *reply; }
         if (!data_) policy_error_ = "builder cần game data (GameData) đã nạp";
         else factions_ = data_->factions();
-        if (!ports_.pick) ports_.pick = [this](std::size_t n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng_); };
+        // Mặc định: ngẫu nhiên giữa các bot nhưng ổn định cho từng role (băm role_id), để khởi động lại
+        // giữa đường không đổi sang phái khác. Chưa biết role thì dùng nguồn ngẫu nhiên.
+        if (!ports_.pick) ports_.pick = [this](std::size_t n) {
+            if (role_ > 0) {
+                std::uint64_t x = std::uint64_t(role_) + 0x9e3779b97f4a7c15ULL;
+                x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL; x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL; x ^= x >> 31;
+                return std::size_t(x % n);
+            }
+            return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng_);
+        };
     }
 
     bool join_faction(const FactionGoal& goal) override {
