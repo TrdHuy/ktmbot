@@ -24,14 +24,24 @@ ktmcore; `src/contract/` (connection, common, protocol, state).
 - src/state/* → `state/`
 - tests/{session_monitor,world_projection,dispatcher,async_network}_test.cpp → `tests/`
 
-Còn lại:
+- phần kết nối trong src/worker/async_bot.hpp (login, phase, backoff, region enter, transmit) → `connection_pool.cpp`
+  cài `make_connection_pool` (bản sao chạy song song; đường cũ trong worker còn dùng tới PR ghép)
 
-- phần kết nối trong src/worker/async_bot.hpp (login, phase, backoff, region enter, transmit), chờ contract mới
+Đóng socket game: không `close()` thẳng. `Pool` gửi FIN bằng `shutdown(SHUT_WR)`, đọc bỏ dữ liệu tới khi
+server đóng (tối đa 2 giây) rồi mới `close()` (`socket_close.hpp`). `close()` lúc còn dữ liệu chưa đọc làm
+Linux gửi TCP reset, server ghi `client_reset`.
+
+Còn lại (PR ghép):
+
+- worker chuyển sang contract; khi đó dời `protocol/*`, `state/*` vào gốc module (hai folder này đang thiếu
+  AGENTS.md/contract/tests). Hiện worker và tests/gameplay còn include thẳng các header đó.
 
 ## Build và test riêng
 
-- Target `ktmbot_session` (INTERFACE, khai báo trong `CMakeLists.txt` của module).
-- `ctest -R module_session` chạy test trong `tests/` của module.
+- Target `ktmbot_session` (STATIC `connection_pool.cpp`, khai báo trong `CMakeLists.txt` của module).
+- `ctest -R 'module_session|session_|world_projection|dispatcher|async_network'` chạy test trong `tests/`
+  của module; `session_connection` kiểm vòng đời kết nối không cần server, `session_socket_close` kiểm
+  đóng socket ra FIN chứ không phải RST.
 
 ## Điều cấm
 
