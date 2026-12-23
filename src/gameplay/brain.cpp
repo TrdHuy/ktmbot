@@ -181,6 +181,10 @@ public:
             const auto r=builder_->tick(io);
             if(r==TickResult::failed)return failed(*builder_);
             if(r==TickResult::reload)return r;
+            // Nhật ký chỉ nhận một ý định dở mỗi lúc: builder đang chờ server xác nhận (cộng điểm, hội thoại
+            // vào phái) thì các con khác đợi, nếu không ý định của chúng bị từ chối và bot dừng hẳn.
+            // Khi builder đang đi đường (Mover bận) thì để sống sót vẫn chạy.
+            if(builder_->status().busy&&!mover_->status().busy)return TickResult::working;
         }
         survival_->set_focus(main_quest_->focus());
         // Sống sót luôn trước, nhưng không cắt ngang một hành động đang chờ server của con khác.
