@@ -5,6 +5,7 @@
   "run_folders": ["runs"],
   "tasks_file": "knowledge/SystemTasks.xml",
   "maps_file": "resources/MapConfig.xml",
+  "web_client_dir": "web-client",
   "clusters": [
     {
       "id": "qa",

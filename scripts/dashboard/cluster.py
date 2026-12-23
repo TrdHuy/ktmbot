@@ -83,6 +83,11 @@ class Cluster:
         return {'id': self.id, 'name': self.name, 'world': self.world, 'operation': self.operation,
                 'leaving': dict(self.leaving), 'resuming': self.resumable(), **self.source.snapshot()}
 
+    def viewer_port(self):
+        """Cổng hub kênh xem trên 127.0.0.1 của worker đang chạy (dòng `viewer-port=` trong log), hoặc None."""
+        snapshot = self.source.snapshot()
+        return self.source.logs['worker'].viewer_port if snapshot['worker'] else None
+
     def resumable(self):
         try:
             return [b for b in json.loads(self.resume_file.read_text()) if isinstance(b, str)]

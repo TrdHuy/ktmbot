@@ -22,6 +22,7 @@ BOT_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 ONLINE = re.compile(r'async-bot-online=PASS bot=(\S+) role=(\d+) level=(\d+) map=(\d+)')
 RETRY = re.compile(r'async-bot-retry=(\S+) attempt=(\d+)')
 HEARTBEAT = re.compile(r'worker-heartbeat=OK active=(\d+) online=(\d+) pending-auth=(\d+)')
+VIEWER = re.compile(r'(?:^|\s)viewer-port=(\d{1,5})(?:\s|$)')
 FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=|async-bot-quarantined=)')
 # Newer workers end each line with its time and bot; older ones print neither.
 STAMP = re.compile(r' at=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4})(?: bot=([A-Za-z0-9_-]{1,64}))?$')
@@ -77,6 +78,7 @@ class Log:
     def reset_facts(self):
         self.online, self.retries, self.named = {}, {}, False
         self.heartbeat = None
+        self.viewer_port = None
         self.failures = deque(maxlen=20)
 
     def poll(self):
@@ -117,6 +119,9 @@ class Log:
         if beat:
             self.heartbeat = dict(zip(('active', 'online', 'pending_auth'), map(int, beat.groups())))
             return
+        match = VIEWER.search(text)
+        if match and 0 < int(match[1]) < 65536:
+            self.viewer_port = int(match[1])
         match = ONLINE.match(text)
         if match:
             bot, role, level, place = match.groups()
@@ -266,6 +271,7 @@ class Source:
                 item['task'] = facts(last['before_state']).get('task') or known.get('task')
                 item['action'] = {'operation': last['operation'], 'status': last['status'], 'at': last['at_ms']}
             item['state'] = self.state(item)
+            item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)
         return result
 
