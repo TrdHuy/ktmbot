@@ -19,4 +19,12 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-real-config-probe PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_real_config COMMAND ktmbot-gamedata-real-config-probe ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(gamedata_real_config PROPERTIES SKIP_RETURN_CODE 77)
+  # Tiêu chí xong của contract B3 (phái, kỹ năng, dịch vụ từ LuaScripts). Tắt mặc định vì bộ đọc chưa cài;
+  # PR cài đặt bỏ điều kiện KTMBOT_B3_CRITERIA để test chạy ở mọi lần build.
+  option(KTMBOT_B3_CRITERIA "Build và chạy test tiêu chí xong của contract B3" OFF)
+  if(KTMBOT_B3_CRITERIA)
+    add_executable(ktmbot-gamedata-b3-test src/tests/b3_load_test.cpp)
+    target_link_libraries(ktmbot-gamedata-b3-test PRIVATE ktmbot_lib_gametypes)
+    add_test(NAME gamedata_b3 COMMAND ktmbot-gamedata-b3-test)
+  endif()
 endif()

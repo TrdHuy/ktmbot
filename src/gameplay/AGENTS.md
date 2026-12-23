@@ -16,6 +16,11 @@ Khóa chính sách thêm của bộ não: `resources_dir` (thư mục `KTM_BOT_M
 
 Vòng đời phiên: `role_loaded` đặt lại khóa click sau khi server ghi lại túi; `region_entry`/`region_entered` gom Survival (hồi sinh về thành) trước, rồi Mover (cổng), như `MainQuest::region_entry` cũ; `socket_closed` chuyển `interrupted` cho mọi con.
 
+Builder (contract B3): dựng bằng `build::make_builder(policy, data, {*mover, &clicks, {}})`, tức là đưa cả
+`ClickClock` chung (vào phái bằng vật phẩm là một lần click) và để `pick` trống (nguồn ngẫu nhiên hệ thống).
+Builder vẫn được tick đầu mỗi nhịp để cộng điểm khi rảnh; khi `builder->status().busy` (giữa hội thoại vào phái hoặc
+chờ server xác nhận) thì `busy_except` tính cả builder như các con khác, để sống sót và nhặt đồ không chen hội thoại.
+
 Bộ não giữ một `ClickClock` chung (khoảng cách = max `item_click_ms` của `combat-potions`, cộng 500 ms sau gói 237 ghi lại túi) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
 
 Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối chiếu hành trình dở chạy ở nhịp đầu của phiên mới (lỗi lộ ra ở nhịp đó, không chặn vào thế giới); `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.

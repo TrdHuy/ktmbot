@@ -14,6 +14,20 @@ Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `
 
 Khóa: chung + tùy chọn `item-use`, `npc-probe`. Danh sách nhiệm vụ dựng từ `GameData::main_line()`/`quest()`: điều kiện (`max_level`, `sex`, `faction`, `prev`), vật phẩm mục tiêu (`target_items`), vị trí (`target_pos`), câu đố (`question`) và thưởng (`reward`) đều từ `QuestDef`. Trước khi trả kiểm túi đủ chỗ (`reward_capacity`); trả xong chỉ xác nhận khi exp, bạc, bạc khóa, vật phẩm về đúng `reward` (`rewards_observed`). Click vật phẩm theo `Ports::clicks`. `focus()` báo nhiệm vụ đang làm cho sống sót. Vết `dialog` qua `GameIo::trace`. Cài đặt `main_quest.cpp`; log `main-step=`, `main-task=`, `main-quest=BLOCKED reason=`, `main-quest=PASS`.
 
+### Nhiệm vụ vào phái (TaskType 9, contract B3)
+
+`supported(QuestTarget::join_faction)` trả true. Handler chung, không riêng nhiệm vụ 136:
+
+- `Ports::builder.faction() != 0`: không gọi builder; server tự tính tiến độ khi nhận (`TaskManager.cs:398`,
+  `Task/GiaNhapMonPhai.lua`) hoặc khi đổi phái (`KPlayer_Events.cs:1066`), chờ tiến độ rồi trả như mọi nhiệm vụ.
+- Chưa có phái: gọi `builder.join_faction({0, 0, "nhiệm vụ <id>"})` một lần (phái ngẫu nhiên theo giới tính, Builder
+  tự chọn); false thì `main-quest=BLOCKED reason=<builder.status().reason>`. Trong lúc builder làm, quest không gửi
+  gói và không mở hội thoại; `focus()` vẫn báo nhiệm vụ.
+- Builder `done` và server báo tiến độ đủ thì trả ở `finish_npc` như thường. Builder `failed` thì quest dừng với lý do
+  của builder.
+- Tiêu chí xong: `tests/main_quest_test.cpp` đổi kiểm `supported(join_faction)` thành true, thêm ca builder giả nhận
+  việc rồi báo phái, quest trả nhiệm vụ không gửi gói nào trong lúc chờ.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
