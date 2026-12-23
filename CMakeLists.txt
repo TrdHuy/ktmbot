@@ -32,6 +32,8 @@ add_subdirectory(src/viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 # GameData: module src/gamedata, khai báo trước khối test để đăng ký gamedata_load.
 add_subdirectory(src/gamedata)
+# Gốc (worker_app.cpp) nạp GameData rồi đưa vào worker.
+target_link_libraries(ktmbot-worker PRIVATE ktmbot_gamedata)
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")

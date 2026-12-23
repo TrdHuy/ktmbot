@@ -1,11 +1,15 @@
 // File lắp ráp của gốc src/ cho ktmbot-worker (architecture §8 quy tắc 8).
-// Đây là nơi duy nhất thấy cả worker/contract và viewer/contract: dựng kênh xem rồi cắm vào
-// port bên nhận khung của worker. Worker không biết viewer, viewer không biết worker.
+// Đây là nơi duy nhất thấy cả worker/contract, viewer/contract và gamedata/contract: dựng kênh xem rồi
+// cắm vào port bên nhận khung của worker, nạp dữ liệu game rồi đưa vào worker. Worker không biết
+// viewer hay gamedata, viewer không biết worker.
 #include "contract/app.hpp"
+#include "gamedata/contract/gamedata.hpp"
 #include "viewer/contract/viewer.hpp"
 #include "worker/contract/worker.hpp"
+#include <chrono>
 #include <cstdlib>
 #include <exception>
+#include <stdexcept>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -61,12 +65,40 @@ std::unique_ptr<HubTap> make_viewer_tap() {
     }
 }
 
+// Nạp dữ liệu game từ thư mục resources/Config của server (KTM_BOT_GAME_CONFIG). Không đặt biến thì
+// worker chạy không có dữ liệu game (luồng chính tuyến sẽ từ chối chạy). Đặt mà nạp lỗi thì ném lỗi.
+// Không in đường dẫn: chỉ số map, SHA và thời gian.
+std::shared_ptr<const contracts::GameData> load_game_data() {
+    const char* root = std::getenv("KTM_BOT_GAME_CONFIG");
+    if (!root || !*root) {
+        std::cout << "game-data=OFF reason=KTM_BOT_GAME_CONFIG chưa đặt\n" << std::flush;
+        return nullptr;
+    }
+    const auto begin = std::chrono::steady_clock::now();
+    std::string error;
+    auto data = gamedata::load_game_data(root, error);
+    if (!data) throw std::runtime_error("nạp dữ liệu game thất bại: " + error);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+    // Contract không liệt kê map, nên đếm bằng cách dò theo mã (MapConfig.xml dùng mã nhỏ).
+    int maps = 0;
+    for (int id = 0; id <= 100'000; ++id) maps += data->map(id) != nullptr;
+    std::cout << "game-data=PASS maps=" << maps << " sha=" << data->source_sha() << " ms=" << ms << "\n" << std::flush;
+    return data;
+}
+
 }  // namespace
 
 // args giữ nguyên argv của chương trình (args[0] là tên chương trình).
 int contracts::run_worker(const std::vector<std::string>& args) {
+    std::shared_ptr<const contracts::GameData> data;
+    try {
+        data = load_game_data();
+    } catch (const std::exception& e) {
+        std::cerr << "worker-summary=FAIL reason=" << e.what() << "\n";
+        return 1;
+    }
     auto tap = make_viewer_tap();
-    return worker::run_daemon(args, tap.get());
+    return worker::run_daemon(args, tap.get(), std::move(data));
 }
 
 }  // namespace ktmbot
