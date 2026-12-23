@@ -284,7 +284,25 @@ class GridMover final : public Mover {
             auto plan=plan_move(view,io.budget,terrain(grids_.at(map),search_limit_),target,limits_,
                                 io.schema,now,now+move_wait_ms_,intent(io,"move"));
             if(!plan.command){reason_=plan.result.reason;goal_.reset();return TickResult::idle;}
-            const auto wait=route_wait_ms(plan.command->route_distance,role.number(50),move_wait_ms_);
+            auto wait=route_wait_ms(plan.command->route_distance,role.number(50),move_wait_ms_);
+            if(!wait&&role.number(50)>0){
+                // Đường dài hơn một lần đi được phép: đi tới điểm xa nhất còn kịp trên chính đường đó,
+                // nhịp sau lập đường tiếp từ chỗ mới (goal_ vẫn giữ).
+                const auto leg=route_leg(plan.command->path,route_reach(role.number(50),move_wait_ms_));
+                const auto& grid=grids_.at(map);
+                if(leg&&(*leg-here).length()>limits_.arrival_tolerance){
+                    auto part=plan_move(view,io.budget,terrain(grid,search_limit_),*leg,limits_,
+                                        io.schema,now,now+move_wait_ms_,intent(io,"move"));
+                    if(part.command){
+                        wait=route_wait_ms(part.command->route_distance,role.number(50),move_wait_ms_);
+                        if(wait){
+                            std::cout<<"main-move-leg "<<head()<<" total="<<plan.command->route_distance
+                                     <<" leg="<<part.command->route_distance<<"\n"<<std::flush;
+                            target=*leg;plan=std::move(part);p.target=target;
+                        }
+                    }
+                }
+            }
             if(!wait||now>UINT64_MAX-*wait){reason_="route duration exceeds bounded movement policy or speed unknown";goal_.reset();return TickResult::idle;}
             std::cout<<"main-move-budget "<<head()<<" distance="<<plan.command->route_distance
                      <<" speed="<<role.number(50)<<" wait-ms="<<*wait<<"\n"<<std::flush;
