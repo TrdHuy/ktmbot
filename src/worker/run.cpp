@@ -1,0 +1,517 @@
+// Vòng worker theo contract (worker/contract/worker.hpp): chỉ dùng interface trong WorkerPorts.
+// Kết nối thuộc module session (contracts::ConnectionPool), luật chơi thuộc gameplay (contracts::Brain),
+// kho thuộc persistence (contracts::Store), trace thuộc observability (contracts::TraceBook).
+// Tham số vận hành đọc từ biến môi trường như vòng cũ (run_daemon), trừ KTM_BOT_MAX_AUTH (gốc đưa vào pool).
+#include "contract/worker.hpp"
+#include "../../libs/gametypes/src/contract/activity.hpp"
+#include "../../libs/gametypes/src/contract/behavior.hpp"
+#include <algorithm>
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <random>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <unistd.h>
+#include <utility>
+#include <vector>
+
+namespace ktmbot::worker {
+namespace {
+
+volatile std::sig_atomic_t alive = 1;
+void on_signal(int) { alive = 0; }
+
+std::uint64_t monotonic_ms() {
+    return std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+std::uint64_t wall_ms() {
+    return std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
+int param(const char* key, int fallback, int min, int max) {
+    const char* raw = std::getenv(key);
+    if (!raw || !*raw) return fallback;
+    int v = 0;
+    try { v = std::stoi(raw); } catch (...) { throw std::runtime_error(std::string(key) + " is not a number"); }
+    if (v < min || v > max) throw std::runtime_error(std::string(key) + " out of range");
+    return v;
+}
+int from_policy(const std::map<std::string, contracts::ConfigValue>& p, const std::string& key, int fallback) {
+    auto it = p.find(key);
+    if (it == p.end()) return fallback;
+    try { return std::stoi(it->second.value); } catch (...) { return fallback; }
+}
+std::map<std::string, std::string> values_of(const std::map<std::string, contracts::ConfigValue>& p) {
+    std::map<std::string, std::string> out;
+    for (const auto& [key, value] : p) out[key] = value.value;
+    return out;
+}
+bool trace_on(const std::map<std::string, std::string>& values) {
+    auto it = values.find("trace");
+    return it != values.end() && it->second == "enabled";
+}
+
+struct Settings {
+    std::string password, host;
+    int sdk_port = 23870, gs_port = 23011, capacity = 32, lease_ttl = 5000, duration = 0, min_heartbeat = 0;
+    int world_limit = 100000;
+    bool observe_gameplay = false;
+};
+
+// Một bot được giao: lease, bộ não, bên nhận khung và kết nối. Kết nối khai báo cuối để hủy trước,
+// vì hook của nó trỏ vào bot.
+struct Bot {
+    contracts::BotRecord record;
+    contracts::Lease lease;
+    contracts::BotTracer* tracer = nullptr;
+    std::unique_ptr<contracts::Brain> brain;
+    std::unique_ptr<FrameSink> sink;
+    std::map<std::string, std::string> config;       // cấu hình hiệu lực lần đọc gần nhất
+    bool policy_allows = true;                        // bot còn ở đúng world được giao
+    bool stopped = false;                             // worker đã dừng bot; bỏ qua on_disconnect
+    bool reload_requested = false;                    // bộ não xin nạp lại; lần đóng kế tiếp là "vào lại phiên"
+    bool brain_failed = false;
+    bool activity_known = false;
+    std::string activity;
+    std::uint64_t next_config = 0;
+    int region_destination = 0;                       // map đích của lần chuyển vùng đã duyệt
+    contracts::StartIntent start;
+    contracts::FinishIntent finish;
+    contracts::Send send;
+    std::unique_ptr<contracts::GameConnection> connection;
+};
+
+class Loop {
+public:
+    Loop(WorkerPorts& ports, std::string world, Settings settings)
+        : p_(ports), world_(std::move(world)), s_(std::move(settings)) {}
+
+    ~Loop() {
+        for (auto& [id, bot] : active_) stop(*bot, "bot dừng");
+    }
+
+    int run() {
+        try {
+            return loop();
+        } catch (const std::exception& e) {
+            for (auto& [id, bot] : active_) bot->tracer->fault(std::string("worker stopped: ") + e.what());
+            throw;
+        }
+    }
+
+private:
+    int loop() {
+        const auto since = monotonic_ms();
+        std::cout << "worker-ready=PASS worker=" << p_.worker_id << " max_sessions=" << s_.capacity
+                  << " io_threads=1\n" << std::flush;
+        while (alive && (s_.duration == 0 || monotonic_ms() - since < std::uint64_t(s_.duration) * 1000)) {
+            const auto now = monotonic_ms();
+            if (now - last_admin_ >= 400) { last_admin_ = now; admit(now); }
+            if (now - last_lease_ >= 800) { last_lease_ = now; renew(); }
+            for (auto& [id, bot] : active_) refresh_config(*bot, now);
+            p_.connections.wait(30);
+            for (auto& [id, bot] : active_) poll(*bot);
+            for (auto& [id, bot] : active_) tick(*bot);
+            if (p_.frames) p_.frames->poll();
+            std::uint64_t online = 0;
+            for (const auto& [id, bot] : active_)
+                if (bot->connection->phase() == contracts::ConnectionPhase::online) ++online;
+            peak_online_ = std::max(peak_online_, online);
+            if (now - last_report_ >= 2000) { last_report_ = now; report(online); }
+        }
+        return shutdown();
+    }
+
+    bool owns(const Bot& bot) { return p_.store.holds(bot.record.id, bot.lease); }
+
+    void admit(std::uint64_t now) {
+        auto bots = p_.store.bots(world_);
+        std::set<std::string> wanted;
+        for (const auto& b : bots) if (b.desired == "online") wanted.insert(b.id);
+        for (auto it = active_.begin(); it != active_.end();) {
+            if (wanted.contains(it->first)) { ++it; continue; }
+            auto& bot = *it->second;
+            totals_[it->first] = {bot.connection->metrics().hb_sent, bot.connection->metrics().hb_ack};
+            stop(bot, "bot dừng");
+            p_.store.release(bot.record.id, bot.lease);
+            p_.store.mark_status(bot.record.id, "offline");
+            std::cout << "bot-stopped=" << it->first << "\n";
+            it = active_.erase(it);
+        }
+        for (const auto& b : bots) {
+            if (b.desired != "online" || active_.contains(b.id) || int(active_.size()) >= s_.capacity) continue;
+            auto pol = p_.store.effective(b);
+            const auto max_world = std::min(s_.world_limit, from_policy(pol, "max_online", s_.world_limit));
+            if (max_world <= 0) continue;
+            auto lease = p_.store.acquire(b.id, p_.worker_id, s_.lease_ttl, max_world);
+            if (!lease.granted) continue;
+            try {
+                start_bot(b, std::move(pol), lease, now);
+            } catch (...) {
+                p_.store.release(b.id, lease);
+                throw;
+            }
+        }
+    }
+
+    void start_bot(const contracts::BotRecord& b, std::map<std::string, contracts::ConfigValue> pol,
+                   const contracts::Lease& lease, std::uint64_t now) {
+        auto bot = std::make_unique<Bot>();
+        Bot* self = bot.get();
+        bot->record = b;
+        bot->lease = lease;
+        bot->tracer = &p_.traces.bot(b.id);
+        bot->config = values_of(pol);
+        bot->tracer->enable(trace_on(bot->config));
+        bot->brain = p_.brain ? p_.brain(b, pol) : nullptr;
+        if (!bot->brain) throw std::runtime_error("brain factory returned no brain for bot " + b.id);
+        bot->brain->set_behavior(contracts::Behavior::from(bot->config));
+        bot->brain->set_activities(contracts::enabled_activities(bot->config));
+        bot->next_config = now + 1000;
+        bind_io(*bot);
+
+        contracts::ConnectionConfig cfg;
+        cfg.bot_id = b.id;
+        cfg.world_id = b.world;
+        cfg.user = b.account;
+        cfg.password = s_.password;
+        cfg.host = s_.host;
+        cfg.sdk_port = s_.sdk_port;
+        cfg.game_port = s_.gs_port;
+        cfg.expected_role = b.role;
+        cfg.reconnect_budget = from_policy(pol, "reconnect_budget", 3);
+        cfg.retry_backoff_ms = from_policy(pol, "retry_backoff_ms", 5500);
+        cfg.max_queued_bytes = std::size_t(from_policy(pol, "max_queued_bytes", 1048576));
+        cfg.lease_epoch = std::uint64_t(lease.epoch);
+        cfg.owns_lease = [this, self] {
+            auto record = p_.store.bot(self->record.id);
+            return record && record->desired == "online" && owns(*self);
+        };
+        cfg.assign_role = [this, self](std::int64_t role) {
+            return owns(*self) && p_.store.update_role(self->record.id, role);
+        };
+        cfg.gameplay = true;
+        cfg.observe_gameplay = s_.observe_gameplay;
+        cfg.catalog = nullptr;                        // session dùng catalog gameplay mặc định
+        cfg.tracer = bot->tracer;
+        bot->connection = p_.connections.open(cfg);
+        if (!bot->connection) throw std::runtime_error("connection pool refused bot " + b.id);
+
+        contracts::ConnectionHooks hooks;
+        // Vòng đời phiên đi qua bộ não: role_loaded → (region_entry/region_entered)* → socket_closed.
+        hooks.on_role_loaded = [this, self](const contracts::SessionIdentity& identity) {
+            if (self->stopped || self->brain_failed || identity.bot_id != self->record.id || !owns(*self)) return false;
+            const bool ok = with_io(*self, [&](contracts::GameIo& io) { return self->brain->role_loaded(io); });
+            if (!ok) self->tracer->fault("role load rejected by brain: " + self->brain->status().reason);
+            return ok;
+        };
+        hooks.approve_region_entry = [this, self](const contracts::SessionIdentity& identity, int destination) {
+            const auto entry = self->brain->region_entry();
+            const bool ok = !self->stopped && !self->brain_failed && self->policy_allows && entry &&
+                            contracts::same_authority(entry->session, identity) &&
+                            entry->destination_map == destination && owns(*self);
+            if (ok) self->region_destination = destination;
+            self->tracer->add("phase", "region-entry map=" + std::to_string(destination) +
+                                           " approved=" + (ok ? "1" : "0"));
+            return ok;
+        };
+        hooks.on_region_entered = [this, self](const contracts::SessionIdentity& identity) {
+            const bool ok = !self->stopped && owns(*self) &&
+                            with_io(*self, [&](contracts::GameIo& io) { return self->brain->region_entered(io); });
+            if (!ok) {
+                self->connection->suspend("main quest portal region lost authority");
+                return;
+            }
+            std::cout << "main-portal-region=PASS role=" << identity.role_id << " map=" << self->region_destination
+                      << " generation=" << identity.connection_generation << "\n" << std::flush;
+            // Đăng nhập lại để server xác nhận vị trí ở map mới; không tính vào ngân sách lỗi mạng.
+            self->reload_requested = true;
+            self->connection->reload("bot vào lại phiên");
+        };
+        hooks.on_disconnect = [this, self](const contracts::SessionIdentity& old, const std::string& reason) {
+            if (self->stopped) return;
+            const bool stopping = !owns(*self);
+            const bool reload = self->reload_requested;
+            self->reload_requested = false;
+            // Nạp lại có chủ đích không phải lỗi: chỉ đóng socket, không ngắt việc đang làm.
+            if (!reload) self->brain->interrupted(self->finish);
+            self->brain->socket_closed(old, monotonic_ms(), self->finish);
+            const char* why = stopping ? "bot dừng" : reload ? "bot vào lại phiên" : "bot mất kết nối";
+            if (stopping) self->tracer->add("phase", "interrupted by stop: " + reason);
+            else self->tracer->add("phase", std::string("disconnected: ") + reason);
+            if (self->sink) self->sink->disconnected(why);
+        };
+        // Mọi gói kết nối đã gửi (cả đăng nhập, nhịp tim của session) tới bên nhận khung đúng một lần.
+        hooks.on_sent = [self](int command, std::span<const std::uint8_t> body) {
+            if (self->sink) self->sink->frame(FrameDirection::bot_to_server, command, body);
+        };
+        bot->connection->set_hooks(std::move(hooks));
+        if (p_.frames) bot->sink = p_.frames->open(b.id);
+        active_.emplace(b.id, std::move(bot));
+        p_.store.mark_status(b.id, "starting");
+    }
+
+    // Nhật ký ý định (ghi trước khi gửi, kèm lease) và đường gửi gói của bộ não.
+    void bind_io(Bot& bot) {
+        Bot* self = &bot;
+        bot.start = [this, self](const contracts::ProtocolRequest& request, const std::string& before) {
+            const bool ok = p_.store.start_gameplay_intent(request, self->lease, before);
+            const auto now = monotonic_ms();
+            std::ostringstream text;
+            text << "start=" << request.intent_id << " op=" << request.capability_id << " admitted=" << ok
+                 << " allowed-ms=" << (request.deadline_monotonic_ms > now ? request.deadline_monotonic_ms - now : 0)
+                 << " before=" << before;
+            self->tracer->add("intent", text.str());
+            return ok;
+        };
+        bot.finish = [this, self](const contracts::ProtocolOutcome& outcome, const contracts::SessionIdentity& current,
+                                  const std::string& receipt, bool reconciled) {
+            const bool ok = p_.store.finish_gameplay_intent(outcome, current, self->lease, receipt, reconciled);
+            static constexpr const char* phases[] = {"not-sent", "pending", "confirmed", "rejected", "timed-out", "indeterminate"};
+            const auto now = monotonic_ms();
+            const auto deadline = outcome.request.deadline_monotonic_ms;
+            std::ostringstream text;
+            text << "finish=" << outcome.request.intent_id << " phase=" << phases[std::size_t(outcome.phase) % 6]
+                 << " saved=" << ok << " left-ms="
+                 << (deadline > now ? std::int64_t(deadline - now) : -std::int64_t(now - deadline))
+                 << " result=" << receipt;
+            self->tracer->add("intent", text.str());
+            return ok;
+        };
+        bot.send = [this, self](int command, std::span<const std::uint8_t> body) {
+            if (self->stopped || !self->connection || !self->policy_allows || !owns(*self)) return false;
+            const bool sent = self->connection->transmit(
+                ktmcore::serialization::Frame{command, ktmcore::serialization::Bytes(body.begin(), body.end())});
+            std::ostringstream text;
+            text << "cmd=" << command << " bytes=" << body.size()
+                 << " queued=" << self->connection->queued_bytes() << " ok=" << sent;
+            self->tracer->add("send", text.str());
+            return sent;
+        };
+    }
+
+    // Dựng GameIo của bot cho một lần gọi bộ não; mượn, không giữ qua lần gọi sau.
+    template<class F>
+    auto with_io(Bot& bot, F&& fn) -> decltype(fn(std::declval<contracts::GameIo&>())) {
+        const auto view = bot.connection->view();
+        const auto budget = budget_of(bot, view);
+        contracts::GameIo io{view, budget, bot.connection->receiver(), bot.connection->schema(),
+                             monotonic_ms(), bot.start, bot.finish, bot.send, bot.tracer};
+        return fn(io);
+    }
+
+    // Dừng chủ động: đóng ý định đang chờ, đóng kết nối, báo bên nhận khung.
+    void stop(Bot& bot, const char* reason) {
+        if (bot.stopped) return;
+        bot.stopped = true;
+        try {
+            bot.brain->interrupted(bot.finish);
+            // Socket còn sống thì báo bộ não trước khi đóng; đã đóng rồi thì socket_closed đã được gọi.
+            const auto old = bot.connection->identity();
+            if (old.valid()) bot.brain->socket_closed(old, monotonic_ms(), bot.finish);
+        } catch (const std::exception& e) { bot.tracer->fault(e.what()); }
+        bot.connection->close();
+        if (bot.sink) bot.sink->disconnected(reason);
+    }
+
+    void renew() {
+        for (auto it = active_.begin(); it != active_.end();) {
+            auto& bot = *it->second;
+            if (!p_.store.renew(bot.record.id, bot.lease, s_.lease_ttl)) {
+                bot.tracer->fault("lease lost");
+                std::cerr << "worker-fenced=" << it->first << "\n";
+                stop(bot, "bot dừng");
+                it = active_.erase(it);
+                continue;
+            }
+            ++it;
+        }
+    }
+
+    // Đọc lại cấu hình hiệu lực mỗi giây; đổi thì báo bộ não ngay, không cần đăng nhập lại.
+    void refresh_config(Bot& bot, std::uint64_t now) {
+        if (now < bot.next_config) return;
+        bot.next_config = now + 1000;
+        auto record = p_.store.bot(bot.record.id);
+        if (!record) return;
+        bot.policy_allows = record->world == bot.record.world;
+        auto values = values_of(p_.store.effective(*record));
+        if (values == bot.config) return;
+        bot.config = std::move(values);
+        bot.brain->set_behavior(contracts::Behavior::from(bot.config));
+        bot.brain->set_activities(contracts::enabled_activities(bot.config));
+        bot.tracer->add("phase", "config-reloaded");
+    }
+
+    void poll(Bot& bot) {
+        if (bot.stopped) return;
+        const auto now = monotonic_ms();
+        try {
+            bot.connection->poll(now, [&](const ktmcore::serialization::Frame& frame,
+                                          const ktmcore::session::WorldEvent& event) {
+                if (!bot.brain_failed)
+                    with_io(bot, [&](contracts::GameIo& io) { bot.brain->observe(frame, event, io); });
+                if (bot.sink) bot.sink->frame(FrameDirection::server_to_bot, frame.command, frame.body);
+            });
+        } catch (const std::exception& e) {
+            bot.connection->suspend(e.what());
+        }
+    }
+
+    contracts::WorkerBudget budget_of(Bot& bot, const contracts::CoreStateView&) {
+        contracts::WorkerBudget budget;
+        budget.session = bot.connection->identity();
+        budget.policy_revision = 1;
+        budget.queued_bytes = bot.connection->queued_bytes();
+        budget.max_queued_bytes = std::size_t(from_policy_values(bot.config, "max_queued_bytes", 1048576));
+        budget.decision_tokens = 1;
+        budget.worker_owns_lease = owns(bot);
+        budget.online = bot.connection->phase() == contracts::ConnectionPhase::online;
+        budget.policy_allows = bot.policy_allows;
+        return budget;
+    }
+    static int from_policy_values(const std::map<std::string, std::string>& v, const std::string& key, int fallback) {
+        auto it = v.find(key);
+        if (it == v.end()) return fallback;
+        try { return std::stoi(it->second); } catch (...) { return fallback; }
+    }
+
+    void tick(Bot& bot) {
+        if (bot.stopped || bot.brain_failed || bot.connection->phase() != contracts::ConnectionPhase::online) return;
+        const auto now = monotonic_ms();
+        try {
+            // Xung vị trí/tầm nhìn bình thường, chỉ khi bộ não không chờ server xác nhận di chuyển.
+            if (bot.brain->scene_pulse_allowed() && (!owns(bot) || !bot.connection->tick_scene(now, wall_ms()))) {
+                bot.connection->suspend("scene pulse failed or lost ownership");
+                return;
+            }
+            const auto result = with_io(bot, [&](contracts::GameIo& io) { return bot.brain->tick(io); });
+            log_activity(bot);
+            switch (result) {
+            case contracts::TickResult::reload:
+                // Nạp lại có chủ đích, không tính vào ngân sách lỗi mạng.
+                bot.reload_requested = true;
+                bot.connection->reload(bot.brain->status().reason.empty() ? "brain-reload" : bot.brain->status().reason);
+                break;
+            case contracts::TickResult::failed: {
+                bot.brain_failed = true;
+                const auto reason = bot.brain->status().reason;
+                bot.tracer->fault("brain failed: " + reason);
+                std::cerr << "brain-failed=" << bot.record.id << " reason=" << reason << "\n";
+                p_.store.mark_status(bot.record.id, "quarantined");
+                break;
+            }
+            default: break;
+            }
+        } catch (const std::exception& e) {
+            bot.connection->suspend(e.what());
+        }
+    }
+
+    void log_activity(Bot& bot) {
+        auto chosen = bot.brain->activity();
+        if (bot.activity_known && chosen == bot.activity) return;
+        std::cout << "activity=" << (chosen.empty() ? "none" : chosen) << " bot=" << bot.record.id << "\n" << std::flush;
+        bot.activity = std::move(chosen);
+        bot.activity_known = true;
+    }
+
+    void report(std::uint64_t online) {
+        for (auto& [id, bot] : active_) {
+            if (!owns(*bot)) continue;
+            const auto phase = bot->connection->phase();
+            if (bot->brain_failed || phase == contracts::ConnectionPhase::failed) p_.store.mark_status(id, "quarantined");
+            else if (phase == contracts::ConnectionPhase::online) p_.store.mark_status(id, "online");
+            else if (phase == contracts::ConnectionPhase::backoff) p_.store.mark_status(id, "recovering");
+            // Công tắc trace đọc lại ở đây, không cần đăng nhập lại.
+            bot->tracer->enable(trace_on(bot->config));
+        }
+        p_.traces.flush_all();
+        std::cout << "worker-heartbeat=OK active=" << active_.size() << " online=" << online
+                  << " pending-auth=" << p_.connections.pending_auth() << "\n" << std::flush;
+    }
+
+    int shutdown() {
+        std::uint64_t frames = 0, sent = 0, ack = 0, reconnects = 0;
+        for (auto& [id, bot] : active_) {
+            const auto& m = bot->connection->metrics();
+            frames += m.frames; sent += m.hb_sent; ack += m.hb_ack; reconnects += m.reconnects;
+            totals_[id] = {m.hb_sent, m.hb_ack};
+            std::cout << "worker-bot=" << id << " role=" << bot->connection->identity().role_id
+                      << " frames=" << m.frames << " heartbeat=" << m.hb_sent << "/" << m.hb_ack
+                      << " retries=" << m.reconnects << "\n";
+            stop(*bot, "bot dừng");
+            p_.store.release(id, bot->lease);
+            p_.store.mark_status(id, "offline");
+        }
+        active_.clear();
+        p_.traces.flush_all();
+        if (s_.min_heartbeat > 0 && peak_online_ > 0)
+            for (const auto& [id, stats] : totals_)
+                if (stats.second < std::uint64_t(s_.min_heartbeat))
+                    throw std::runtime_error("Missing required heartbeat for bot " + id);
+        std::cout << "worker-summary=PASS peak-online=" << peak_online_ << " total-frames=" << frames
+                  << " heartbeats=" << sent << "/" << ack << " recoveries=" << reconnects << "\n" << std::flush;
+        return 0;
+    }
+
+    WorkerPorts& p_;
+    std::string world_;
+    Settings s_;
+    std::map<std::string, std::unique_ptr<Bot>> active_;
+    std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> totals_;
+    std::uint64_t last_admin_ = 0, last_lease_ = 0, last_report_ = 0, peak_online_ = 0;
+};
+
+Settings read_settings() {
+    Settings s;
+    const char* pass = std::getenv("KTM_BOT_PASSWORD");
+    if (!pass || std::strlen(pass) <= 4) throw std::runtime_error("KTM_BOT_PASSWORD required from secret env");
+    s.password = pass;
+    const char* host = std::getenv("KTM_BOT_HOST");
+    s.host = host && *host ? host : "127.0.0.1";
+    s.sdk_port = param("KTM_BOT_SDK_PORT", 23870, 1, 65535);
+    s.gs_port = param("KTM_BOT_GS_PORT", 23011, 1, 65535);
+    s.capacity = param("KTM_BOT_MAX_SESSIONS", 32, 1, 4096);
+    s.lease_ttl = param("KTM_BOT_LEASE_TTL_MS", 5000, 1000, 120000);
+    s.duration = param("KTM_BOT_RUN_SECONDS", 0, 0, 86400);
+    s.min_heartbeat = param("KTM_BOT_MIN_HEARTBEATS", 0, 0, 20);
+    s.world_limit = param("KTM_BOT_WORLD_MAX_ONLINE", 100000, 1, 100000);
+    s.observe_gameplay = param("KTM_BOT_OBSERVE_GAMEPLAY", 0, 0, 1) != 0;
+    return s;
+}
+
+} // namespace
+
+int run(WorkerPorts ports, const std::string& world) {
+    alive = 1;
+    auto old_int = std::signal(SIGINT, on_signal);
+    auto old_term = std::signal(SIGTERM, on_signal);
+    int code = 1;
+    try {
+        if (ports.worker_id.empty()) {
+            std::mt19937_64 engine(std::random_device{}());
+            ports.worker_id = "wk" + std::to_string(getpid()) + std::to_string(engine() & 0xffff);
+        }
+        Loop loop(ports, world, read_settings());
+        code = loop.run();
+    } catch (const std::exception& e) {
+        std::cerr << "worker-summary=FAIL reason=" << e.what() << "\n";
+        code = 1;
+    }
+    std::signal(SIGINT, old_int);
+    std::signal(SIGTERM, old_term);
+    return code;
+}
+
+} // namespace ktmbot::worker
