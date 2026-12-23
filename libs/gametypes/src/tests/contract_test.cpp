@@ -6,6 +6,7 @@
 #include "../contract/common.hpp"
 #include "../contract/game_data.hpp"
 #include "../contract/game_io.hpp"
+#include "../contract/ports.hpp"
 #include "../contract/protocol.hpp"
 #include "../contract/state.hpp"
 #include <type_traits>
@@ -14,6 +15,8 @@ using namespace ktmbot::contracts;
 static_assert(std::is_abstract_v<Capability>);
 static_assert(std::is_base_of_v<Capability, Brain>);
 static_assert(std::is_abstract_v<GameData>);
+static_assert(std::is_abstract_v<ktmbot::gameplay::Mover> && std::is_abstract_v<ktmbot::gameplay::Hunter>);
+static_assert(std::is_abstract_v<ktmbot::gameplay::Buyer> && std::is_abstract_v<ktmbot::gameplay::Builder>);
 
 int main() {
     Point p;

@@ -1,4 +1,4 @@
-// Test contract của libs/gamedata: chữ ký load_game_data giữ đúng như đã chốt (#34),
+// Test contract phần đọc dữ liệu game (gamedata.hpp) của libs/gametypes: chữ ký load_game_data giữ đúng như đã chốt (#34),
 // cùng các giá trị GameData mà thư viện này nạp và bên dùng dựa vào.
 #include "../contract/gamedata.hpp"
 #include <type_traits>

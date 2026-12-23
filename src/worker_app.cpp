@@ -1,9 +1,9 @@
 // File lắp ráp của gốc src/ cho ktmbot-worker (architecture §8 quy tắc 8).
-// Đây là nơi duy nhất thấy cả worker/contract, viewer/contract và libs/gamedata: dựng kênh xem rồi
+// Đây là nơi duy nhất thấy cả worker/contract và viewer/contract: dựng kênh xem rồi
 // cắm vào port bên nhận khung của worker, nạp dữ liệu game rồi đưa vào worker. Worker không biết
 // viewer hay gamedata, viewer không biết worker.
 #include "contract/app.hpp"
-#include "../libs/gamedata/src/contract/gamedata.hpp"
+#include "../libs/gametypes/src/contract/gamedata.hpp"
 #include "viewer/contract/viewer.hpp"
 #include "worker/contract/worker.hpp"
 #include <chrono>

@@ -6,7 +6,7 @@ Kiểm trên mọi module của src/ và libs/<tên>/src/, không phụ thuộc 
   2. mỗi folder có AGENTS.md, contract/, tests/;
   3. không có hàm main ngoài tests/;
   4. CMakeLists.txt chỉ công khai thư mục contract/;
-  5. phụ thuộc giữa thư viện được khai báo và không tạo vòng.
+  5. thư viện độc lập hoàn toàn: không include, không link thư viện khác.
 
 Vi phạm có sẵn ghi trong tests/architecture_baseline.txt. Cổng hỏng khi có vi phạm mới, hoặc khi
 danh sách còn dòng đã hết vi phạm (danh sách chỉ được giảm).
@@ -23,7 +23,7 @@ import tempfile
 
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
 MAIN = re.compile(r'^\s*(?:int|auto)\s+main\s*\(', re.M)
-USES = re.compile(r'^\s*Dùng thư viện:\s*(.*)$', re.M)
+LINK = re.compile(r'target_link_libraries\s*\((.*?)\)', re.S)
 TARGET_INCLUDE = re.compile(r'target_include_directories\s*\((.*?)\)', re.S)
 SOURCE_EXT = (".hpp", ".cpp", ".h")
 SPECIAL = ("contract", "tests")
@@ -95,16 +95,6 @@ class Repo:
             return None
         return self.owner(tree, m.rsplit("/", 1)[0])
 
-    def uses(self, tree):
-        """Thư viện mà thư viện tree khai báo trong AGENTS.md gốc của nó."""
-        agents = self.trees[tree] + "/AGENTS.md"
-        if not os.path.isfile(self.path(agents)):
-            return set()
-        names = set()
-        for line in USES.findall(self.read(agents)):
-            names.update("libs/" + n.strip().strip("`") for n in line.split(",") if n.strip())
-        return names
-
 
 def in_contract(rel, module):
     return rel.startswith(module + "/contract/")
@@ -149,11 +139,11 @@ def check_includes(repo):
             if not ttree.startswith("libs/"):
                 errors.append(f"{rel}: thư viện {tree} include {target} trong src/")
                 continue
+            if tree.startswith("libs/"):
+                errors.append(f"{rel}: thư viện {tree} include thư viện khác {ttree} ({target}), thư viện phải độc lập hoàn toàn")
+                continue
             if tm != repo.trees[ttree] or not in_contract(target, tm):
                 errors.append(f"{rel}: include {target} không phải contract public của {ttree}")
-                continue
-            if tree.startswith("libs/") and ttree not in repo.uses(tree):
-                errors.append(f"{rel}: dùng {ttree} chưa khai báo trong {repo.trees[tree]}/AGENTS.md")
     return errors
 
 
@@ -201,37 +191,29 @@ def check_cmake(repo):
     return errors
 
 
-def check_lib_cycles(repo):
+def check_lib_links(repo):
+    """CMake của thư viện không link thư viện khác (ktmbot_lib_*) hay target của src/ (ktmbot_*)."""
     errors = []
-    libs = [t for t in repo.trees if t.startswith("libs/")]
-    graph = {t: repo.uses(t) for t in libs}
-    for t, deps in graph.items():
-        for d in sorted(deps):
-            if d not in graph:
-                errors.append(f"{repo.trees[t]}/AGENTS.md: khai báo thư viện không tồn tại {d}")
-    state = {}
-
-    def visit(n, stack):
-        state[n] = 1
-        for d in sorted(graph.get(n, ())):
-            if d not in graph:
-                continue
-            if state.get(d) == 1:
-                cyc = stack[stack.index(d):] + [d]
-                errors.append("vòng phụ thuộc thư viện: " + " -> ".join(cyc))
-            elif d not in state:
-                visit(d, stack + [d])
-        state[n] = 2
-
-    for n in libs:
-        if n not in state:
-            visit(n, [n])
+    for tree in repo.trees:
+        if not tree.startswith("libs/"):
+            continue
+        name = tree.split("/", 1)[1]
+        cmake = f"{tree}/CMakeLists.txt"
+        if not os.path.isfile(repo.path(cmake)):
+            continue
+        own = "ktmbot_lib_" + name
+        for body in LINK.findall(repo.read(cmake)):
+            tokens = re.findall(r'"[^"]*"|\S+', body)
+            for tok in tokens[1:]:
+                tok = tok.strip('"')
+                if tok.startswith("ktmbot_") and tok != own and not tok.startswith(own + "_"):
+                    errors.append(f"{cmake}: link {tok}, thư viện phải độc lập hoàn toàn")
     return errors
 
 
 def violations(root):
     repo = Repo(root)
-    found = check_includes(repo) + check_structure(repo) + check_main(repo) + check_cmake(repo) + check_lib_cycles(repo)
+    found = check_includes(repo) + check_structure(repo) + check_main(repo) + check_cmake(repo) + check_lib_links(repo)
     return sorted(set(found))
 
 
@@ -260,14 +242,14 @@ def self_test():
         with open(full, "w", encoding="utf-8") as f:
             f.write(text)
 
-    def module(root, d, uses=""):
-        w(root, f"{d}/AGENTS.md", f"Dùng thư viện: {uses}\n" if uses else "")
+    def module(root, d):
+        w(root, f"{d}/AGENTS.md")
         w(root, f"{d}/contract/api.hpp")
         w(root, f"{d}/tests/t.cpp", "int main() { return 0; }\n")
 
     with tempfile.TemporaryDirectory() as root:
         for d in ("src", "src/a", "src/a/x", "src/b", "libs/geo/src", "libs/geo/src/grid", "libs/store/src"):
-            module(root, d, "geo" if d == "libs/store/src" else "")
+            module(root, d)
         w(root, "src/a/impl.hpp")
         w(root, "src/a/x/inner.hpp")
         w(root, "libs/geo/src/impl.hpp")
@@ -276,7 +258,9 @@ def self_test():
                                  '#include "impl.hpp"\n#include "../../libs/geo/src/contract/api.hpp"\n#include <vector>\n'
                                  '#include "ktmcore/session.hpp"\n')
         w(root, "libs/geo/src/good.cpp", '#include "grid/contract/api.hpp"\n#include "impl.hpp"\n')
-        w(root, "libs/store/src/good.cpp", '#include "../../geo/src/contract/api.hpp"\n')
+        w(root, "libs/store/src/good.cpp", '#include "contract/api.hpp"\n#include <vector>\n')
+        w(root, "libs/geo/CMakeLists.txt", 'target_link_libraries(ktmbot_lib_geo PUBLIC ktmcore::ktmcore PRIVATE OpenSSL::Crypto)\n'
+                                           'target_link_libraries(ktmbot-lib-geo-test PRIVATE ktmbot_lib_geo)\n')
         w(root, "CMakeLists.txt", 'target_include_directories(t INTERFACE "${X}/src/a/contract")\n'
                                   'target_include_directories(u PRIVATE "${X}/src")\n')
         assert violations(root) == [], violations(root)
@@ -290,7 +274,7 @@ def self_test():
             "src/a/bad6.cpp": '#include "../../libs/geo/src/impl.hpp"\n',          # cài đặt của thư viện
             "src/a/bad7.cpp": '#include "../../libs/geo/src/grid/contract/api.hpp"\n',  # module con của thư viện
             "libs/geo/src/bad8.cpp": '#include "../../../src/a/contract/api.hpp"\n',     # thư viện include src/
-            "libs/geo/src/bad9.cpp": '#include "../../store/src/contract/api.hpp"\n',    # chưa khai báo
+            "libs/geo/src/bad9.cpp": '#include "../../store/src/contract/api.hpp"\n',    # thư viện gọi thư viện
             "src/a/bad10.cpp": '#include "x/inner.hpp"\n#include "a/x/inner.hpp"\n',     # không tương đối
             "src/a/bad11.cpp": "int main() {}\n",                                   # main ngoài tests/
             "src/a/bad12.cpp": '#include "../../tests/helper.hpp"\n',              # ngoài src/
@@ -300,7 +284,7 @@ def self_test():
             w(root, p, text)
         os.makedirs(os.path.join(root, "src/a/loose"))                             # folder thiếu cả ba
         w(root, "src/b/CMakeLists.txt", 'target_include_directories(b PUBLIC "${P}/src")\n')
-        w(root, "libs/geo/src/AGENTS.md", "Dùng thư viện: store\n")                 # vòng geo <-> store
+        w(root, "libs/store/CMakeLists.txt", 'target_link_libraries(ktmbot_lib_store PUBLIC ktmbot_lib_geo)\n')  # link thư viện khác
         errs = violations(root)
         expect = [
             "bad1.cpp: include src/a/x/inner.hpp (cài đặt của module con)",
@@ -316,13 +300,12 @@ def self_test():
             "bad12.cpp: include tests/helper.hpp ngoài src/",
             "src/a/loose: thiếu AGENTS.md", "src/a/loose: thiếu contract", "src/a/loose: thiếu tests",
             "src/b/CMakeLists.txt: công khai ${P}/src (PUBLIC)",
-            "vòng phụ thuộc thư viện: libs/geo -> libs/store -> libs/geo",
+            "bad9.cpp: thư viện libs/geo include thư viện khác libs/store",
+            "libs/store/CMakeLists.txt: link ktmbot_lib_geo",
         ]
         for e in expect:
             assert any(e in x for x in errs), (e, errs)
-        assert not any("bad9.cpp" in x for x in errs), errs                      # đã khai báo qua vòng
-        w(root, "libs/geo/src/AGENTS.md", "")
-        assert any("bad9.cpp: dùng libs/store chưa khai báo" in x for x in violations(root))
+        assert not any("libs/geo/CMakeLists.txt" in x for x in errs), errs        # link chính nó, ktmcore: được
 
         w(root, BASELINE, "# chú thích\n" + "\n".join(violations(root)) + "\n")
         assert gate(root)[:3] == ([], [], [])

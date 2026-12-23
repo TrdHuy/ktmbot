@@ -2,9 +2,9 @@
 #include "../contract/app.hpp"
 #include "../../libs/gametypes/src/contract/game_data.hpp"
 #include "../../libs/gametypes/src/contract/game_io.hpp"
-#include "../../libs/services/src/contract/connection.hpp"
-#include "../../libs/services/src/contract/store.hpp"
-#include "../../libs/services/src/contract/trace.hpp"
+#include "../../libs/gametypes/src/contract/connection.hpp"
+#include "../../libs/gametypes/src/contract/store.hpp"
+#include "../../libs/gametypes/src/contract/trace.hpp"
 #include <type_traits>
 using namespace ktmbot::contracts;
 

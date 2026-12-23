@@ -2,20 +2,11 @@
 # Thêm dòng là đổi kiến trúc: cần owner duyệt. Sửa xong một vi phạm thì xóa đúng dòng đó.
 # In lại danh sách hiện có: python3 tests/architecture_gate.py . --print
 src/gameplay/activities/CMakeLists.txt: công khai ${PROJECT_SOURCE_DIR}/src (PUBLIC), chỉ được công khai contract/
-src/gameplay/activities/contract/activities.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/activities
-src/gameplay/build/contract/build.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/build
-src/gameplay/combat/contract/combat.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/combat
 src/gameplay/combat/quest_hunt.hpp: include src/gameplay/movement/grid.hpp (module khác nhánh) vượt ranh giới module src/gameplay/combat
 src/gameplay/combat/quest_hunt.hpp: include src/gameplay/quest/observed.hpp (module khác nhánh) vượt ranh giới module src/gameplay/combat
 src/gameplay/economy/CMakeLists.txt: công khai ${PROJECT_SOURCE_DIR}/src (PUBLIC), chỉ được công khai contract/
-src/gameplay/economy/contract/economy.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/economy
-src/gameplay/loot/contract/loot.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/loot
-src/gameplay/movement/contract/movement.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/movement
-src/gameplay/quest/contract/quest.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/quest
 src/gameplay/quest/npc_approach.hpp: include src/gameplay/movement/grid.hpp (module khác nhánh) vượt ranh giới module src/gameplay/quest
 src/gameplay/social/CMakeLists.txt: công khai ${PROJECT_SOURCE_DIR}/src (PUBLIC), chỉ được công khai contract/
-src/gameplay/social/contract/social.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/social
-src/gameplay/survival/contract/survival.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/survival
 src/session/protocol: thiếu AGENTS.md
 src/session/protocol: thiếu contract
 src/session/protocol: thiếu tests

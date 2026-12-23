@@ -8,7 +8,7 @@ Kho SQLite (WAL) cho bot, lease, cấu hình theo phạm vi, lịch sử, audit 
 
 ## Contract cung cấp
 
-`open_store(path)` trả `contracts::Store` (`libs/services/src/contract/store.hpp`).
+`open_store(path)` trả `contracts::Store` (`libs/gametypes/src/contract/store.hpp`).
 
 ## Contract dùng
 

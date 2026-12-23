@@ -1,4 +1,4 @@
-// Test contract của libs/services: header biên dịch độc lập, chỉ cần libs/gametypes.
+// Test contract interface dịch vụ nền của libs/gametypes: header biên dịch độc lập.
 #include "../contract/connection.hpp"
 #include "../contract/store.hpp"
 #include "../contract/trace.hpp"

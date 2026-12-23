@@ -1,8 +1,8 @@
 #pragma once
 // Một kết nối game của một bot: đăng nhập SDK, vào thế giới, giữ nhịp tim, qua cổng, đăng nhập lại có giới hạn.
 // Cài đặt (bọc ktmcore) nằm trong module session; worker chỉ thấy giao diện này.
-#include "../../../gametypes/src/contract/common.hpp"
-#include "../../../gametypes/src/contract/state.hpp"
+#include "common.hpp"
+#include "state.hpp"
 #include "trace.hpp"
 #include <cstddef>
 #include <cstdint>

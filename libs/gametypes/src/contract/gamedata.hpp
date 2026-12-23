@@ -1,6 +1,6 @@
 #pragma once
 
-    #include "../../../gametypes/src/contract/game_data.hpp"
+    #include "game_data.hpp"
     #include <filesystem>
     #include <memory>
     #include <string>
