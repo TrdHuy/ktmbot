@@ -7,14 +7,14 @@ implementation. All catalogs/weights/priorities are inputs, **not seeded bots**.
 - `model.hpp` / `core_snapshot.hpp`: read-only role/level/EXP, faction/route,
   server skill list (45000), current points, and externally decoded attributes;
   a reconnected role requires fresh server data. Missing data is **unknown**.
-- `build/selection.hpp`: validates the desired faction/branch against the
+- `selection.hpp`: validates the desired faction/branch against the
   GameServer `Config/KT_Faction/Faction.xml` catalog and content SHA, and
   routes faction entry through **B2 quest/NPC** only, gated by a
   session-bound NPC/quest evidence token. The first valid 45001
   skill allocation can select a branch; no fake join-faction wire command.
-- `build/attributes.hpp`: configurable nonnegative attribute ratios and a
+- `attributes.hpp`: configurable nonnegative attribute ratios and a
   spending cap derived solely from confirmed unallocated potential.
-- `skills/core_plan.hpp`: reuses **ktmcore `SkillTree`**, the server-observed
+- `core_plan.hpp`: reuses **ktmcore `SkillTree`**, the server-observed
   skill list and points, then constructs **ktmcore `PlayAction::distribute`
   (45001)** or **ktmcore `Outgoing::allocate` (516)**. Server validates again.
 - `journal.hpp`: one side-effecting action per role/session, lease/policy/queue

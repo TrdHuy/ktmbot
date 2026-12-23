@@ -1,7 +1,7 @@
 #pragma once
-#include "progression/core_snapshot.hpp"
-#include "progression/journal.hpp"
-#include "skills/core_plan.hpp"
+#include "core_snapshot.hpp"
+#include "journal.hpp"
+#include "core_plan.hpp"
 #include "../../../libs/gametypes/src/contract/game_io.hpp"
 #include <fstream>
 #include <filesystem>

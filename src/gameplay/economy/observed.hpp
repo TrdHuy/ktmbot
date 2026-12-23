@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../../libs/gametypes/src/contract/common.hpp"
+#include "../../../libs/gametypes/src/contract/common.hpp"
 #include <cstdint>
 #include <functional>
 #include <limits>

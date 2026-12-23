@@ -1,6 +1,6 @@
 #pragma once
 #include "catalog.hpp"
-#include "../npc/dialogue.hpp"
+#include "dialogue.hpp"
 #include "../../../libs/gametypes/src/contract/capability.hpp"
 #include "../../../libs/gametypes/src/contract/budget.hpp"
 #include <algorithm>

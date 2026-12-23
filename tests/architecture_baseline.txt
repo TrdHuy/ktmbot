@@ -2,28 +2,9 @@
 # Thêm dòng là đổi kiến trúc: cần owner duyệt. Sửa xong một vi phạm thì xóa đúng dòng đó.
 # In lại danh sách hiện có: python3 tests/architecture_gate.py . --print
 src/gameplay/activities/CMakeLists.txt: công khai ${PROJECT_SOURCE_DIR}/src (PUBLIC), chỉ được công khai contract/
-src/gameplay/activities/pvp: thiếu AGENTS.md
-src/gameplay/activities/pvp: thiếu contract
-src/gameplay/activities/pvp: thiếu tests
-src/gameplay/build/progression: thiếu AGENTS.md
-src/gameplay/build/progression: thiếu contract
-src/gameplay/build/progression: thiếu tests
-src/gameplay/build/skills: thiếu AGENTS.md
-src/gameplay/build/skills: thiếu contract
-src/gameplay/build/skills: thiếu tests
 src/gameplay/combat/quest_hunt.hpp: include src/gameplay/movement/grid.hpp (module khác nhánh) vượt ranh giới module src/gameplay/combat
 src/gameplay/combat/quest_hunt.hpp: include src/gameplay/quest/observed.hpp (module khác nhánh) vượt ranh giới module src/gameplay/combat
 src/gameplay/economy/CMakeLists.txt: công khai ${PROJECT_SOURCE_DIR}/src (PUBLIC), chỉ được công khai contract/
-src/gameplay/economy/crafting: thiếu AGENTS.md
-src/gameplay/economy/crafting: thiếu contract
-src/gameplay/economy/crafting: thiếu tests
-src/gameplay/economy/inventory: thiếu AGENTS.md
-src/gameplay/economy/inventory: thiếu contract
-src/gameplay/economy/inventory: thiếu tests
-src/gameplay/npc: thiếu AGENTS.md
-src/gameplay/npc: thiếu contract
-src/gameplay/npc: thiếu tests
-src/gameplay/quest/engine.hpp: include src/gameplay/npc/dialogue.hpp (cài đặt của tổ tiên) vượt ranh giới module src/gameplay/quest
 src/gameplay/quest/npc_approach.hpp: include src/gameplay/movement/grid.hpp (module khác nhánh) vượt ranh giới module src/gameplay/quest
 src/gameplay/social/CMakeLists.txt: công khai ${PROJECT_SOURCE_DIR}/src (PUBLIC), chỉ được công khai contract/
 src/session/protocol: thiếu AGENTS.md

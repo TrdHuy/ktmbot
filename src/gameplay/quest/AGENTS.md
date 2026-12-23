@@ -17,7 +17,7 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 ## Code chuyển về đây
 
 - src/gameplay/quest/*
-- src/gameplay/npc/dialogue.hpp
+- src/gameplay/npc/dialogue.hpp (đã dời sang `dialogue.hpp`)
 - src/worker/main_quest.hpp
 - src/worker/qa_quest.hpp (QA)
 
