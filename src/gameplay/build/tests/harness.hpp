@@ -20,6 +20,7 @@ struct Data final : c::GameData {
     std::map<int,c::MapInfo> maps;std::vector<c::NpcSpot> npc_spots;std::vector<c::Gate> gate_list;
     std::vector<c::MonsterSpawn> monsters;std::optional<c::AttackSkill> attack=c::AttackSkill{1,200,0};
     std::map<int,c::QuestDef> quests;std::vector<int> chain;
+    std::vector<c::FactionDef> faction_list;std::map<int,c::SkillDef> skill_list;std::vector<c::NpcService> joins;
     c::MapInfo& add_map(int id,int level=0){
         auto& m=maps[id];m.id=id;m.level=level;m.allow_attack=true;m.width=m.height=640;m.cols=m.rows=32;m.walkable.assign(32*32,1);return m;
     }
@@ -32,6 +33,11 @@ struct Data final : c::GameData {
     std::vector<c::ShopOffer> offers(int)const override{return {};}
     const c::QuestDef* quest(int id)const override{auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{return chain;}
+    std::vector<c::FactionDef> factions()const override{return faction_list;}
+    const c::SkillDef* skill(int id)const override{auto it=skill_list.find(id);return it==skill_list.end()?nullptr:&it->second;}
+    std::vector<c::NpcService> services(c::NpcServiceKind kind)const override{
+        return kind==c::NpcServiceKind::join_faction?joins:std::vector<c::NpcService>{};
+    }
 };
 inline ktmbot::gameplay::PolicyValues policy(){
     return {{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
@@ -42,6 +48,9 @@ struct World {
     s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<int> sent;
+    std::vector<s::Bytes> bodies;
+    std::vector<std::string> intents;
+    std::vector<c::RequestPhase> outcomes;
     std::uint64_t now=1000;
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
@@ -52,9 +61,9 @@ struct World {
     template<class F> auto with(F&& f){
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
-        const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
-        const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
-        const c::Send send=[&](int command,std::span<const std::uint8_t>){sent.push_back(command);return true;};
+        const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string&){intents.push_back(r.capability_id);return true;};
+        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){outcomes.push_back(o.phase);return true;};
+        const c::Send send=[&](int command,std::span<const std::uint8_t> body){sent.push_back(command);bodies.emplace_back(body.begin(),body.end());return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);
     }
