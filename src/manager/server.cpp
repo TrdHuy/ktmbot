@@ -1,6 +1,6 @@
 #include "contract/manager.hpp"
-#include "../contract/behavior.hpp"
-#include "../contract/activity.hpp"
+#include "../../libs/gametypes/src/contract/behavior.hpp"
+#include "../../libs/gametypes/src/contract/activity.hpp"
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <netinet/in.h>
