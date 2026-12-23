@@ -21,7 +21,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 tests/architecture_gate.py .
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ github.base_ref }}" = "master" ]; then
+            python3 tests/architecture_gate.py . --require-empty
+          else
+            python3 tests/architecture_gate.py .
+          fi
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             python3 tests/architecture_pr_check.py "origin/${{ github.base_ref }}"
           fi

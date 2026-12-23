@@ -14,6 +14,7 @@ danh sách còn dòng đã hết vi phạm (danh sách chỉ được giảm).
 Cách dùng:
   architecture_gate.py [repo]                    kiểm, so với danh sách
   architecture_gate.py [repo] --print            in mọi vi phạm hiện có, không so danh sách
+  architecture_gate.py [repo] --require-empty    như trên và hỏng nếu danh sách chưa rỗng (PR vào master)
 """
 import os
 import re
@@ -352,6 +353,9 @@ def main(argv):
     left = total - len(new)
     print(f"architecture_gate: {total} vi phạm, {len(new)} mới, {len(gone)} cần xóa khỏi danh sách, "
           f"{left} còn trong danh sách")
+    if "--require-empty" in argv and left:
+        print(f"PR vào master cần {BASELINE} rỗng (architecture §8.1): còn {left} vi phạm cũ")
+        return 1
     return 1 if new or gone or dup else 0
 
 
