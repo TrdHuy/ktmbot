@@ -10,6 +10,10 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 
 `make_main_quest(policy, data, ports)` trả `Activity` có id `main_quest`; `supported(target)` cho test độ phủ.
 
+Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
+
+Khóa: chung + tùy chọn `SystemTasks.xml` (nội dung, đủ thưởng và tiền điều kiện như đường cũ), `item-use`, `npc-probe`, `combat-potions` (khoảng cách click vật phẩm). Không có `SystemTasks.xml` thì danh sách nhiệm vụ dựng từ `GameData::main_line()`/`quest()` (thiếu thưởng nên bằng chứng hoàn thành chỉ dựa vào gói 139 và lịch sử nhiệm vụ). Cài đặt `main_quest.cpp`; log `main-step=`, `main-task=`, `main-quest=BLOCKED reason=`, `main-quest=PASS`.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
@@ -24,7 +28,7 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_quest` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_quest` chạy test trong `tests/` của module.
+- `ctest -R module_gameplay_quest` chạy test trong `tests/` của module (gồm `module_gameplay_quest_impl` thử factory với cổng giả).
 
 ## Điều cấm
 

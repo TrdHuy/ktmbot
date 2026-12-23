@@ -10,6 +10,10 @@ Tìm đường trên lưới map, đi từng đoạn có xác nhận của serve
 
 `make_mover(policy, data)` trả `Mover`.
 
+Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
+
+Khóa: chung + tùy chọn `movement-recovery` (nội dung file `movement-recovery.txt`, bật hành trình tự gỡ kẹt). Cài đặt `mover.cpp` (`GridMover`), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
@@ -24,7 +28,7 @@ Tìm đường trên lưới map, đi từng đoạn có xác nhận của serve
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_movement` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_movement` chạy test trong `tests/` của module.
+- `ctest -R module_gameplay_movement` chạy test trong `tests/` của module (gồm `module_gameplay_movement_impl` thử factory với cổng giả).
 
 ## Điều cấm
 

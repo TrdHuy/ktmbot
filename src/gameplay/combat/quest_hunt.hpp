@@ -3,14 +3,13 @@
 #include "planner.hpp"
 #include "hunt_cooldown.hpp"
 #include <ktmcore/gameplay/combat_state.hpp>
-#include "../movement/grid.hpp"
-#include "../quest/observed.hpp"
+#include "wire.hpp"
+#include <ktmcore/session/world.hpp>
 #include <limits>
 #include <tuple>
 
 namespace ktmbot::gameplay::combat {
 namespace geo=ktmcore::gameplay;
-namespace wire=ktmbot::gameplay::quest::wire;
 // A deliberately narrow first PvE capability: reviewed, cost-free, unarmed
 // basic attack against a quest's actual monster template. Static spawn points
 // may guide travel, never serve as actor identities or proof of a kill.

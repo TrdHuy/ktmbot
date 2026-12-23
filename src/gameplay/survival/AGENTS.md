@@ -10,6 +10,10 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 
 `make_survival(policy, data, ports)` trả `Survival`.
 
+Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
+
+Khóa: chung + tùy chọn `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop` (nội dung file cùng tên). Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn trên map săn được phép, mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`). Chưa thấy nhiệm vụ đang làm nên ăn theo map săn, không theo nhiệm vụ săn đang mở.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
@@ -26,7 +30,7 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_survival` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_survival` chạy test trong `tests/` của module.
+- `ctest -R module_gameplay_survival` chạy test trong `tests/` của module (gồm `module_gameplay_survival_impl` thử factory với cổng giả).
 
 ## Điều cấm
 

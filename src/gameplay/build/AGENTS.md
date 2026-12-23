@@ -10,6 +10,8 @@ Phát triển nhân vật: cộng điểm tiềm năng, vào phái, chọn nhán
 
 `make_builder(policy, data, ports)` trả `Builder`.
 
+Cài đặt `builder.cpp`: `faction()` đọc từ trạng thái server; `join_faction` trả false với lý do `chưa hỗ trợ vào phái` (B3 làm sau).
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
@@ -25,7 +27,7 @@ Phát triển nhân vật: cộng điểm tiềm năng, vào phái, chọn nhán
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_build` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_build` chạy test trong `tests/` của module.
+- `ctest -R module_gameplay_build` chạy test trong `tests/` của module (gồm `module_gameplay_build_impl` thử factory với cổng giả).
 
 ## Điều cấm
 

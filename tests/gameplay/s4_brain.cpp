@@ -1,0 +1,194 @@
+// Bộ não gameplay (make_brain) chạy trên GameData giả: nhận nhiệm vụ săn quái ở NPC, đánh đủ số quái
+// theo xác nhận của server, trả nhiệm vụ, rồi đăng nhập lại để kiểm trạng thái đã lưu (max_completed=1).
+// Gói server dựng bằng schema thật của core; bộ não chỉ thấy GameIo (architecture §8).
+#include "../../src/gameplay/contract/gameplay.hpp"
+#include "../../src/session/protocol/gameplay_catalog.hpp"
+#include "fake_game_data.hpp"
+#include <ktmcore/session/batch.hpp>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
+namespace c=ktmbot::contracts;
+namespace g=ktmbot::gameplay;
+namespace s=ktmcore::serialization;
+using I=std::int64_t;
+static unsigned checks=0;
+static std::ostringstream logs;
+static void check(bool ok,const std::string& why){
+    ++checks;if(!ok)throw std::runtime_error(why+"\n--- log ---\n"+logs.str());
+}
+
+constexpr int quest_id=117,npc=3583,monster=2201,town=35;
+
+static std::shared_ptr<ktmbot::tests::FakeGameData> game(){
+    auto d=std::make_shared<ktmbot::tests::FakeGameData>();
+    d->add_map(6);d->add_map(town);
+    d->npc_spots.push_back({town,npc,{150,100}});
+    d->gate_list.push_back({6,7,{300,100},60,town,{100,100}});
+    d->monsters.push_back({town,monster,5,"Quái thử",true,{{{300,300},100,5}}});
+    c::QuestDef q;q.id=quest_id;q.kind=0;q.min_level=1;q.accept_npc=npc;q.accept_map=town;q.finish_npc=npc;q.finish_map=town;
+    q.target=c::QuestTarget::kill_monster;q.target_map=town;q.target_id=monster;q.target_count=2;
+    d->quests[quest_id]=q;d->chain={quest_id};
+    return d;
+}
+
+static g::BrainConfig config(){
+    g::BrainConfig cfg;cfg.bot.id="bot";
+    cfg.policy={{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
+                {"max_waypoints","64"},{"origin_tolerance","20"},{"arrival_tolerance","10"},{"max_completed","1"}};
+    return cfg;
+}
+
+struct Driver {
+    ktmcore::session::Receiver receiver;
+    decltype(ktmbot::protocol::gameplay_reference_catalog()) schema=ktmbot::protocol::gameplay_reference_catalog();
+    std::unique_ptr<c::Brain> brain;
+    c::SessionIdentity id{"bot","qa",17,2,3};
+    std::vector<s::Frame> sent;
+    std::vector<c::ProtocolRequest> started;
+    unsigned confirmed=0,rejected=0,indeterminate=0;
+    std::uint64_t now=1000;
+    Driver(std::shared_ptr<const c::GameData> data,g::BrainConfig cfg=config()){
+        receiver.context.active=true;   // worker bật khi phiên đã vào thế giới
+        brain=g::make_brain(cfg,std::move(data));
+        bind(town,150,100,{},{});
+        resident(7,npc,150,100);
+    }
+    void bind(int map,int x,int y,s::List active,s::List completed,I level=5,I xp=0){
+        s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
+        receiver.world.bind({{1,{I(17)}},{5,{level}},{9,{xp}},{12,{I(map)}},{13,{I(x)}},{14,{I(y)}},
+            {16,{I(100)}},{17,{I(100)}},{18,{I(100)}},{20,{I(100)}},{25,{I(30)}},{50,{I(10)}},{51,{I(1)}},
+            {26,{std::move(active)}},{28,{std::move(skills)}},{61,{std::move(completed)}}});
+    }
+    void resident(I actor,I code,I x,I y){
+        receiver.world.population.residents[actor]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{actor}},{2,{code}},{5,{x}},{6,{y}}});
+    }
+    void mob(I actor,I x,I y,I hp){
+        receiver.world.population.monsters[actor]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{actor}},{6,{x}},{7,{y}},{9,{hp}},{11,{I(monster)}},{12,{I(2)}}});
+    }
+    template<class F> auto with_io(F&& f){
+        const c::CoreStateView view{id,&receiver.world,now,false};
+        const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
+        const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string&){started.push_back(r);return true;};
+        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){
+            if(o.phase==c::RequestPhase::confirmed)++confirmed;
+            else if(o.phase==c::RequestPhase::rejected)++rejected;
+            else if(o.phase==c::RequestPhase::indeterminate)++indeterminate;
+            return true;
+        };
+        const c::Send send=[&](int command,std::span<const std::uint8_t> body){sent.push_back({command,{body.begin(),body.end()}});return true;};
+        c::GameIo io{view,budget,receiver,*schema,now,start,finish,send};
+        return f(io);
+    }
+    c::TickResult tick(std::uint64_t step=600){
+        now+=step;
+        auto* old=std::cout.rdbuf(logs.rdbuf());
+        auto r=with_io([&](c::GameIo& io){return brain->tick(io);});
+        std::cout.rdbuf(old);
+        return r;
+    }
+    void receive(int command,s::Bytes body){
+        auto event=receiver.world.receive({command,body},*schema,true);
+        auto* old=std::cout.rdbuf(logs.rdbuf());
+        with_io([&](c::GameIo& io){brain->observe({command,body},event,io);return 0;});
+        std::cout.rdbuf(old);
+    }
+    void message(int command,const char* layout,s::Object fields){
+        auto body=s::encode_message(*schema,layout,fields);check(bool(body),std::string("encode ")+layout);
+        receive(command,*body);
+    }
+    void dialog(I conversation,s::Object choices,s::Object params){
+        message(50005,"g2_c_lua_npcdialog",{{1,{conversation}},{2,{I(7)}},{3,{std::string("hội thoại")}},
+            {4,{std::move(choices)}},{7,{std::move(params)}}});
+    }
+    void text(int command,const std::string& value){receive(command,s::Bytes(value.begin(),value.end()));}
+    std::string log()const{return logs.str();}
+};
+
+static void accept_hunt_and_turn_in(){
+    logs.str("");
+    Driver d(game());
+    // 1. Mở hội thoại với NPC nhận nhiệm vụ (đứng sẵn cạnh NPC nên không cần đi).
+    d.tick();
+    check(d.brain->activity()=="main_quest","hoạt động mặc định là chính tuyến");
+    check(d.sent.size()==1&&d.log().find("main-step=QUEUED task=117 kind=open npc=3583")!=std::string::npos,"mở hội thoại NPC nhận nhiệm vụ");
+    d.dialog(1,{{quest_id,{std::string("Nhận")}}},{{quest_id,{std::string("ACCPECT|STEP1")}}});
+    d.tick();check(d.confirmed==1,"server mở đúng hội thoại nhận");
+    d.tick();check(d.sent.size()==2&&d.sent.back().command==50006,"chọn nhiệm vụ trong hội thoại");
+    d.dialog(2,{{quest_id,{std::string("Đồng ý")}}},{{quest_id,{std::string("ACCPECT|STEP2")}}});
+    d.tick();check(d.confirmed==2,"server đưa bước xác nhận");
+    d.tick();check(d.sent.size()==3&&d.sent.back().command==50006,"đồng ý nhận");
+    d.message(125,"task_data",{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}});
+    d.tick();check(d.confirmed==3&&d.log().find("kind=accept generation")!=std::string::npos,"server xác nhận đã nhận nhiệm vụ");
+    // 2. Săn quái: hai con, mỗi đòn hạ một con, tiến độ theo gói 139 của server.
+    d.mob(101,160,100,10);
+    d.tick();
+    check(d.sent.size()==4&&d.sent.back().command==45009,"đánh quái nhìn thấy trong tầm");
+    check(d.log().find("main-step=QUEUED task=117 kind=hunt-cast monster=2201 actor=101")!=std::string::npos,"dòng log săn giữ định dạng cũ");
+    d.message(45009,"g2_c_use_skill_result",{{1,{I(19)}}});
+    d.message(45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(10)}},{5,{I(0)}}});
+    d.tick(10);check(d.confirmed==4&&d.log().find("main-hunt=HIT task=117 target=101")!=std::string::npos,"đòn trúng được server xác nhận");
+    d.receiver.world.population.monsters.erase(101);
+    d.text(139,"33:117:1:0:0");
+    d.mob(102,170,100,10);
+    for(int i=0;i<6&&d.sent.back().command!=45009;++i)d.tick();
+    d.tick(1500);
+    check(d.sent.back().command==45009&&d.started.back().capability_id=="b1.combat.cast","đánh con thứ hai sau thời gian hồi");
+    d.message(45009,"g2_c_use_skill_result",{{1,{I(19)}}});
+    d.message(45014,"skill_result",{{1,{I(17)}},{2,{I(102)}},{3,{I(4)}},{4,{I(10)}},{5,{I(0)}}});
+    d.tick(10);check(d.confirmed==5,"đòn thứ hai được xác nhận");
+    d.receiver.world.population.monsters.erase(102);
+    d.text(139,"33:117:2:0:0");
+    // 3. Đủ tiến độ: về NPC trả nhiệm vụ.
+    const auto before=d.sent.size();
+    for(int i=0;i<4&&d.sent.size()==before;++i)d.tick();
+    check(d.sent.size()==before+1&&d.log().find("kind=open npc=3583")!=std::string::npos,"mở hội thoại trả nhiệm vụ");
+    d.dialog(3,{{quest_id,{std::string("Trả")}}},{{quest_id,{std::string("END|STEP1")}}});
+    d.tick();d.tick();
+    check(d.sent.back().command==50006,"chọn trả nhiệm vụ");
+    d.dialog(4,{{quest_id,{std::string("Nhận thưởng")}}},{});
+    // 7-12 giây sau đăng nhập server ghi lại cả túi: không click trong khoảng đó (như đường cũ).
+    const auto turned=d.sent.size();
+    for(int i=0;i<12&&d.sent.size()==turned;++i)d.tick();
+    check(d.log().find("waiting for post-login bag rewrite before click")!=std::string::npos,"chờ server ghi lại túi trước khi click");
+    check(d.sent.back().command==50006&&d.log().find("kind=complete npc=3583")!=std::string::npos,"xác nhận hoàn thành");
+    d.text(139,"33:117:-2:0:0");
+    check(d.tick()==c::TickResult::reload,"đủ max_completed thì xin nạp lại trạng thái từ server");
+    check(d.log().find("main-task=COMPLETE task=117 count=1")!=std::string::npos,"dòng main-task giữ định dạng cũ");
+    // 4. Đăng nhập lại: trạng thái đã lưu (nhiệm vụ trong lịch sử, cùng cấp và kinh nghiệm) thì PASS.
+    ++d.id.connection_generation;
+    d.bind(town,150,100,{},s::List{s::Value{s::Object{{2,{I(quest_id)}}}}});
+    check(d.tick()==c::TickResult::done&&d.log().find("main-quest=PASS count=1 last=117")!=std::string::npos,"PASS sau khi trạng thái đã lưu");
+    check(d.indeterminate==0&&d.rejected==0,"không ý định nào bỏ dở");
+}
+
+static void blocked_reasons(){
+    // Không có GameData: bộ não báo lỗi rõ, không gửi gói.
+    logs.str("");
+    Driver none(nullptr);
+    check(none.tick()==c::TickResult::failed&&none.sent.empty(),"thiếu GameData thì dừng");
+    check(none.brain->status().reason.find("game data")!=std::string::npos,"lý do dừng nêu GameData");
+    // Chính sách sai: dừng ngay.
+    auto bad=config();bad.policy["decision_ms"]="10";
+    Driver wrong(game(),bad);
+    check(wrong.tick()==c::TickResult::failed&&wrong.sent.empty(),"chính sách ngoài khoảng thì dừng");
+    // Hoạt động bị tắt: không bắt đầu việc mới.
+    auto off=config();off.effective["main_quest"]={"disabled","bot:bot"};
+    Driver idle(game(),off);
+    idle.tick();
+    check(idle.sent.empty()&&idle.brain->activity().empty(),"tắt chính tuyến thì không làm gì");
+    // NPC ở map khác: Mover đi tới cổng trước.
+    logs.str("");
+    Driver far(game());far.bind(6,100,100,{},{});
+    far.tick();
+    check(far.sent.size()==1&&far.sent[0].command==107,"NPC ở map khác: đi tới cổng");
+    check(far.log().find("main-step=QUEUED task=117 kind=move npc=3583")!=std::string::npos,"dòng log di chuyển giữ định dạng cũ");
+    check(!far.brain->scene_pulse_allowed(),"không gửi xung vị trí khi đang chờ xác nhận di chuyển");
+}
+
+int main(){try{accept_hunt_and_turn_in();blocked_reasons();
+    std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
+}catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}

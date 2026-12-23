@@ -1,6 +1,14 @@
-# gameplay/build: điểm tiềm năng, kỹ năng, tiến trình. Contract ở #26; make_builder cài ở PR sau, module còn "đang chuyển".
+# gameplay/build: điểm tiềm năng, kỹ năng, tiến trình. make_builder: đọc phái; vào phái (B3) chưa hỗ trợ.
+add_library(ktmbot_gameplay_build STATIC builder.cpp)
+target_compile_features(ktmbot_gameplay_build PUBLIC cxx_std_20)
+target_link_libraries(ktmbot_gameplay_build PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
   add_ktmbot_gameplay_test(b3_rules tests/rules_test.cpp)
   add_ktmbot_gameplay_test(b3_core tests/core_test.cpp)
   add_ktmbot_gameplay_test(b3_attribute_session tests/attribute_session_test.cpp)
+endif()
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-build-impl-test tests/builder_test.cpp)
+  target_link_libraries(ktmbot-gameplay-build-impl-test PRIVATE ktmbot_gameplay_build)
+  add_test(NAME module_gameplay_build_impl COMMAND ktmbot-gameplay-build-impl-test)
 endif()
