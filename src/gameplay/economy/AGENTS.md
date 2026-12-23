@@ -14,7 +14,7 @@ Hiện `make_buyer` trả `Buyer` báo `chưa nối` (`tick` trả `failed`, `st
 
 ## Contract dùng
 
-`src/gameplay/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
+`libs/capabilities/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
 
 ## Code chuyển về đây
 

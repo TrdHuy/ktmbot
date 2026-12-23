@@ -12,7 +12,7 @@ Nhặt đồ rơi của mình quanh bot khi an toàn, đối chiếu túi sau kh
 
 ## Contract dùng
 
-`src/gameplay/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
+`libs/capabilities/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
 
 ## Code chuyển về đây
 

@@ -30,6 +30,7 @@ include(CTest)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 add_subdirectory(libs/services)
+add_subdirectory(libs/capabilities)
 add_subdirectory(libs/gamedata)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
 add_subdirectory(src/viewer)

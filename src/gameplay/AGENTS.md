@@ -4,11 +4,11 @@ Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyể
 
 ## Làm gì
 
-Bộ não của một bot. Dựng các module con, nối chúng qua `contract/ports.hpp`, và quyết định mỗi nhịp: sống sót luôn trước, sau đó hoạt động đứng đầu danh sách đang bật và sẵn sàng; chỉ đổi hoạt động khi hoạt động cũ không bận.
+Bộ não của một bot. Dựng các module con, nối chúng qua các interface trong `libs/capabilities/src/contract/ports.hpp`, và quyết định mỗi nhịp: sống sót luôn trước, sau đó hoạt động đứng đầu danh sách đang bật và sẵn sàng; chỉ đổi hoạt động khi hoạt động cũ không bận.
 
 ## Contract cung cấp
 
-`make_brain(config, data)` trả `contracts::Brain`; `contract/ports.hpp` là giao diện chung giữa các con.
+`make_brain(config, data)` trả `contracts::Brain`; giao diện chung giữa các con nằm ở thư viện `libs/capabilities`.
 
 ## Contract dùng
 

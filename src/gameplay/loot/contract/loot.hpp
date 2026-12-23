@@ -1,6 +1,6 @@
 #pragma once
 
-    #include "../../contract/ports.hpp"
+    #include "../../../../libs/capabilities/src/contract/ports.hpp"
     #include <memory>
 
     namespace ktmbot::gameplay::loot {

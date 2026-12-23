@@ -1,0 +1,10 @@
+# Thư viện libs/capabilities (architecture §8 quy tắc 9): chỉ src/contract/ là public.
+add_library(ktmbot_lib_capabilities INTERFACE)
+target_include_directories(ktmbot_lib_capabilities INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src/contract")
+target_link_libraries(ktmbot_lib_capabilities INTERFACE ktmbot_lib_gametypes)
+target_compile_features(ktmbot_lib_capabilities INTERFACE cxx_std_20)
+if(BUILD_TESTING)
+  add_executable(ktmbot-lib-capabilities-test src/tests/contract_test.cpp)
+  target_link_libraries(ktmbot-lib-capabilities-test PRIVATE ktmbot_lib_capabilities)
+  add_test(NAME lib_capabilities COMMAND ktmbot-lib-capabilities-test)
+endif()

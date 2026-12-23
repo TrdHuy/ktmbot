@@ -19,7 +19,7 @@ src/
   worker/          tiến trình worker: lease, kết nối, gọi bộ não mỗi nhịp
   viewer/          kênh xem live cho client Godot chế độ khán giả (#228)
   gameplay/        bộ não: sống sót trước, rồi hoạt động theo thứ tự ưu tiên
-    contract/      ports.hpp: Mover, Hunter, Buyer, Survival, Looter, Builder, Activity
+    contract/      gameplay.hpp: make_brain (năng lực chung ở libs/capabilities)
     movement/      đi, tìm đường, qua cổng
     survival/      hồi sinh, ăn, uống bình, mua lại thức ăn
     combat/        đánh quái
