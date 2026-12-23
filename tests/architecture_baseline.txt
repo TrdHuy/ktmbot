@@ -1,9 +1,6 @@
 # Vi phạm kiến trúc có sẵn lúc bật cổng (docs/architecture.md §8.1). Chỉ được XÓA dòng.
 # Thêm dòng là đổi kiến trúc: cần owner duyệt. Sửa xong một vi phạm thì xóa đúng dòng đó.
 # In lại danh sách hiện có: python3 tests/architecture_gate.py . --print
-src/contracts: thiếu AGENTS.md
-src/contracts: thiếu contract
-src/contracts: thiếu tests
 src/gameplay/activities/CMakeLists.txt: công khai ${PROJECT_SOURCE_DIR}/src (PUBLIC), chỉ được công khai contract/
 src/gameplay/activities/contract/activities.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/activities
 src/gameplay/activities/pvp: thiếu AGENTS.md

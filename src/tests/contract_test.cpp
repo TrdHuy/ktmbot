@@ -1,10 +1,10 @@
 // Test contract của gốc src/: mọi header dùng chung biên dịch độc lập và giữ đúng các giá trị đã chốt.
 #include "../contract/app.hpp"
-#include "../contract/connection.hpp"
-#include "../contract/game_data.hpp"
-#include "../contract/game_io.hpp"
-#include "../contract/store.hpp"
-#include "../contract/trace.hpp"
+#include "../../libs/gametypes/src/contract/game_data.hpp"
+#include "../../libs/gametypes/src/contract/game_io.hpp"
+#include "../../libs/services/src/contract/connection.hpp"
+#include "../../libs/services/src/contract/store.hpp"
+#include "../../libs/services/src/contract/trace.hpp"
 #include <type_traits>
 using namespace ktmbot::contracts;
 

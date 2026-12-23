@@ -12,7 +12,7 @@ Admin HTTP API (Bearer token) cho dashboard: danh sách bot, desired state, cấ
 
 ## Contract dùng
 
-`src/contract/store.hpp`, `src/contract/behavior.hpp`, `src/contract/activity.hpp`.
+`libs/services/src/contract/store.hpp`, `libs/gametypes/src/contract/behavior.hpp`, `libs/gametypes/src/contract/activity.hpp`.
 
 ## Code chuyển về đây
 

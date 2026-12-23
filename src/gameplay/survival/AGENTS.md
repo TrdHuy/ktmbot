@@ -12,7 +12,7 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 
 ## Contract dùng
 
-`src/gameplay/contract/ports.hpp`, `src/contract/game_io.hpp`, `src/contract/game_data.hpp`.
+`src/gameplay/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
 
 ## Code chuyển về đây
 
