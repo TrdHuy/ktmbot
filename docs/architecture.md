@@ -120,18 +120,23 @@ observability/ (bounded metrics+audit), contracts/ (DTOs, schema, API version).
   AGENTS.md      module làm gì, contract cung cấp và contract dùng, cách build/test riêng, điều cấm
   contract/      chỉ interface và kiểu dữ liệu module cung cấp cho cha; không có logic
   tests/         test riêng của module, mock các module con qua contract của chúng
-  ...            cài đặt bên trong và các module con
+  ...            cài đặt bên trong, file lắp ráp và các module con
 ```
+
+Ngoài `src/` là `app/`: mỗi chương trình (`ktmbot-worker`, `ktmbot-manager`) có một file `main` chỉ gọi hàm trong `src/contract/app.hpp`. Trong `src/` không có hàm `main`.
 
 Quy tắc:
 
 1. **Phụ thuộc một chiều.** Module cha chỉ dùng `contract/` của module con trực tiếp. Module con không biết cha. Hai module anh em không gọi nhau trực tiếp; cha nối chúng.
 2. **Chỉ thấy contract.** Bên ngoài một module chỉ được include `contract/` của nó, không include phần cài đặt bên trong.
-3. **Ép bằng build.** Mỗi module là một target CMake: `contract/` là phần public, phần cài đặt là private. Include sai ranh giới thì build hỏng. Một test trong CTest kiểm tra lại quy tắc 1–2 trên toàn `src/`.
+3. **Ép bằng build.** Mỗi module là một target CMake: `contract/` là phần public, phần cài đặt là private. Include sai ranh giới thì build hỏng. Một test trong CTest kiểm tra lại quy tắc 1–2 trên toàn `src/`, gồm cả việc module anh em include `contract/` của nhau (quy tắc 8).
 4. **Ai dựng ai.** Module cha tạo module con qua hàm khai báo trong `contract/` của con (ví dụ `make_quest_engine(config)`).
 5. **Kiểu dữ liệu dùng chung** nhiều nhánh đặt ở `contract/` của tổ tiên chung gần nhất. `src/contract/` chứa những gì `src` cung cấp cho các chương trình (`ktmbot-manager`, `ktmbot-worker`) và test, cùng kiểu dữ liệu dùng chung toàn dự án.
 6. **Module không cần thiết thì gộp.** Folder quá nhỏ, không có gì đáng khai báo trong contract, thì gộp vào cha thay vì tách riêng.
 7. **Test trong từng module** (`<module>/tests/`), độc lập, mock module con theo contract. Test liên module và test với server thật vẫn nằm ở `tests/` gốc.
+8. **Cha nối anh em bằng file lắp ráp.** Việc dựng và nối các module con nằm trong một file lắp ráp (composition root) đặt ngay trong folder cha, ví dụ `src/worker_app.cpp` cài đặt `run_worker`. Đây là nơi duy nhất thấy contract của cả hai module anh em.
+   - Module con cần đưa dữ liệu hoặc gọi ra ngoài thì tự khai báo port trong `contract/` của chính nó (ví dụ worker khai báo "bên nhận khung"), hoặc dùng port ở `contract/` của tổ tiên chung khi nhiều anh em cùng dùng (quy tắc 5). Nó không include `contract/` của anh em.
+   - File lắp ráp chuyển cài đặt của anh em này thành port của anh em kia (adapter), rồi đưa vào lúc dựng. Bỏ hoặc thay một module con chỉ sửa file lắp ráp.
 
 ## 9. Agent theo module và quy trình đổi contract
 
