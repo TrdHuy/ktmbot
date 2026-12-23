@@ -5,7 +5,9 @@
 #include "item_objective.hpp"
 #include "npc_approach.hpp"
 #include "policy_values.hpp"
+#include <ktmcore/gameplay/graph.hpp>
 #include <ktmcore/session/play_actions.hpp>
+#include <algorithm>
 #include <climits>
 #include <iomanip>
 #include <iostream>
@@ -142,6 +144,27 @@ class MainQuest final : public Activity {
             const Walk w{data_->map(n.map)};
             if(n.npc==code&&w.walkable({float(n.at.x),float(n.at.y)}))out.push_back(n);
         }
+        return out;
+    }
+    // Số chặng cổng từ map tới từng chỗ đặt NPC, chỉ qua cổng tới map không phải phụ bản và đủ cấp.
+    // Mover vẫn tự kiểm đường đi thật; đây chỉ là thứ tự thử.
+    std::vector<contracts::NpcSpot> nearest_first(std::vector<contracts::NpcSpot> all,int map,int level)const{
+        ktmcore::gameplay::MapGraph graph;
+        for(const auto& g:data_->gates()){
+            const auto* to=data_->map(g.to_map);
+            if(to&&!to->copy_scene&&g.from_map!=g.to_map&&to->level<=level)graph.add(g.from_map,g.to_map,1);
+        }
+        auto hops=[&](int goal)->std::size_t{
+            if(goal==map)return 0;
+            const ktmcore::gameplay::MapId goals[]{goal};
+            const auto path=graph.path(map,goals);
+            return path.size()<2?SIZE_MAX:path.size()-1;
+        };
+        std::vector<std::pair<std::size_t,contracts::NpcSpot>> ranked;
+        for(auto& n:all)ranked.emplace_back(hops(n.map),n);
+        std::stable_sort(ranked.begin(),ranked.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+        std::vector<contracts::NpcSpot> out;
+        for(auto& [h,n]:ranked)out.push_back(n);
         return out;
     }
     std::optional<geo::Position> landmark(int map,int code,geo::Position here)const{
@@ -395,7 +418,9 @@ public:
         auto target=landmark(map,code,here);
         if(!target){
             // NPC ở map khác: Mover tìm cổng đủ cấp và đi từng chặng.
-            for(const auto& spot:spots(code))
+            // Cùng mã NPC có thể đặt ở nhiều map (DestMapCode âm: server nhận NPC đúng mã ở bất kỳ đâu).
+            // Thử chỗ ít chặng cổng nhất trước, như người chơi đi tới NPC gần nhất.
+            for(const auto& spot:nearest_first(spots(code),map,int(role.number(5))))
                 if(ports_.mover.go({spot.map,spot.at,0,"task="+std::to_string(t.id)+" npc="+std::to_string(code)})){
                     moving_=true;probe_point_.reset();probe_after_=0;return drive_mover(io);
                 }
