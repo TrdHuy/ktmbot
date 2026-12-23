@@ -10,7 +10,7 @@ Mua bán ở NPC có giới hạn chi tiêu, đọc ví và túi, báo giá ch�
 
 `make_buyer(policy, data, ports)` trả `Buyer`.
 
-Hiện `make_buyer` trả `Buyer` báo `chưa nối` (`tick` trả `failed`, `status().reason == "chưa nối"`, `buy` trả false): logic mua đang nằm trong `src/worker/main_quest.hpp`, tách ra sẽ đổi hành vi. Các khối đã dời vào module: `transactions`, `core_commands`, `quest_purchase`, `food`, `observed`, `quotes`.
+Cài đặt `buyer.cpp` (`ShopBuyer`): chỉ mua theo luật đã duyệt trong khóa `quest-shop` và `food-shop` (nội dung file cùng tên), đi tới NPC qua Mover, mở hội thoại, chọn cửa hàng, mua bằng `quest_purchase`; log `main-supply=BOUGHT`. Khóa chung: `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`. Logic cũ trong `src/worker/main_quest.hpp` vẫn giữ cho đường cũ.
 
 ## Contract dùng
 
@@ -25,7 +25,7 @@ Hiện `make_buyer` trả `Buyer` báo `chưa nối` (`tick` trả `failed`, `st
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_economy` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_economy` chạy test trong `tests/` của module.
+- `ctest -R module_gameplay_economy` chạy test trong `tests/` của module (gồm `module_gameplay_economy_impl`).
 
 ## Điều cấm
 
