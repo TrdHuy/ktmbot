@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <filesystem>
 
 namespace db=ktmbot::persistence;
 namespace worker=ktmbot::worker;
@@ -48,7 +49,16 @@ int from_policy(const std::map<std::string,db::Value>& p,const std::string& key,
 }  // namespace
 
 // Tạm thời (worker/contract): vòng worker cũ, trước đây là main(). Xóa khi worker::run(ports, world) xong.
+// data: dữ liệu game gốc đã nạp từ KTM_BOT_GAME_CONFIG; nullptr khi gốc không được cấu hình (khi đó
+// không chạy được luồng chính tuyến).
+// Bản cũ theo contract, giữ tới khi gốc chuyển sang bản có data (PR gốc xóa cùng lúc).
+// Worker không còn đọc file sinh sẵn nên không có data thì chính tuyến từ chối chạy.
 int ktmbot::worker::run_daemon(const std::vector<std::string>& args,FrameTap* frames){
+    return run_daemon(args,frames,nullptr);
+}
+
+int ktmbot::worker::run_daemon(const std::vector<std::string>& args,FrameTap* frames,
+                               std::shared_ptr<const contracts::GameData> data){
     const int argc=static_cast<int>(args.size());
     std::vector<const char*> argv_store;for(const auto& a:args)argv_store.push_back(a.c_str());
     const char* const* argv=argv_store.data();
@@ -85,9 +95,13 @@ int ktmbot::worker::run_daemon(const std::vector<std::string>& args,FrameTap* fr
         if(const char* resources=getenv("KTM_BOT_MAIN_QUEST_DIR")){
             db::require(observe_gameplay&&!qa_move&&host=="127.0.0.1"&&std::string(world)=="qa"&&force_drop==0,
                 "experimental mainline dispatch requires isolated QA, verified resources and no fault fixture");
-            main_quest=worker::QuestResources::load(resources);
+            const char* config=getenv("KTM_BOT_GAME_CONFIG");
+            db::require(data&&config&&*config,"main quest requires game data loaded from KTM_BOT_GAME_CONFIG");
+            main_quest=worker::QuestResources::load(resources,data,
+                std::filesystem::path(config)/"Config"/"KT_Task"/"SystemTasks.xml");
             std::cout<<"main-quest-resources=PASS tasks="<<main_quest->tasks.size()
-                     <<" config_sha="<<main_quest->config_sha<<" resource_sha="<<main_quest->resource_sha<<"\n";
+                     <<" config_sha="<<main_quest->config_sha<<" game_sha="<<data->source_sha()
+                     <<" gates="<<main_quest->gates.size()<<" hunts="<<main_quest->hunts.size()<<"\n";
         }
         std::shared_ptr<const worker::PartyResources> party;
         if(const char* resources=getenv("KTM_BOT_PARTY_DIR")){

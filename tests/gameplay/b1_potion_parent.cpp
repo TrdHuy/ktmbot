@@ -1,6 +1,7 @@
 #include "../../src/worker/main_quest.hpp"
 #include "../../src/session/protocol/gameplay_catalog.hpp"
 #include "../../src/persistence/store.hpp"
+#include "fake_game_data.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -156,10 +157,17 @@ struct Driver {
 
 static void write(const std::filesystem::path& path,const std::string& text){std::ofstream out(path,std::ios::binary);out<<text;check(bool(out),"write isolated fixture");}
 static void write_policy_fixture(const std::filesystem::path& path){
-    const std::string mask(32*32,1),npcs="35 900 150 100\n";
-    const std::string maps="35 640 640 "+w::QuestResources::hash(mask)+"\n";
-    write(path/"SystemTasks.xml",tasks_xml);write(path/"obs-35.bin",mask);write(path/"maps.txt",maps);write(path/"npcs.txt",npcs);
-    write(path/"policy.txt",w::QuestResources::hash(tasks_xml)+" "+source+" "+w::QuestResources::hash(maps+npcs)+" 750 10000 3000 2000 128 20 5 1\n");
+    write(path/"SystemTasks.xml",tasks_xml);
+    write(path/"policy.txt","750 10000 3000 2000 128 20 5 1\n");
+}
+// Dữ liệu game thu nhỏ: map 35 và NPC 900, như config server đã nạp.
+static std::shared_ptr<const ktmbot::contracts::GameData> fixture_game(){
+    auto game=std::make_shared<ktmbot::tests::FakeGameData>();
+    game->add_map(35);game->npc_spots.push_back({35,900,{150,100}});
+    return game;
+}
+static std::shared_ptr<const w::QuestResources> load_fixture(const std::filesystem::path& path){
+    return w::QuestResources::load(path,fixture_game(),path/"SystemTasks.xml");
 }
 
 int main(){
@@ -259,15 +267,15 @@ int main(){
         d.tick(700);d.tick(811);check(d.packets.size()==1,"configured source floor above500 retained");d.tick(821);
         check(d.row().operation=="b4.food.use"&&d.packet_times.back()-112>=700,"shared gate derives source rule");});
     for(int variant:{0,1,2,3,4})run("source_policy_loader_"+std::to_string(variant),[&]{Temporary temp;write_policy_fixture(temp.path);
-        if(variant==0){auto loaded=w::QuestResources::load(temp.path);check(!loaded->potion_policy,"absent file remains off");return;}
+        if(variant==0){auto loaded=load_fixture(temp.path);check(!loaded->potion_policy,"absent file remains off");return;}
         auto text=policy_text();if(variant==3)text.replace(text.find("map 35 100"),10,"map 6 100");
         if(variant==4)text+="item 100 0 100021 0 100 5000 500 "+source+"\n";
         write(temp.path/"combat-potions.txt",text);
         if(variant!=2)write(temp.path/"combat-potions.sha256",w::QuestResources::hash(text)+'\n');
-        bool failed=false;try{auto loaded=w::QuestResources::load(temp.path);check(variant==1&&loaded->potion_policy&&loaded->potion_policy->items.at(100).source_sha==source,"source-hashed optional policy loads");}
+        bool failed=false;try{auto loaded=load_fixture(temp.path);check(variant==1&&loaded->potion_policy&&loaded->potion_policy->items.at(100).source_sha==source,"source-hashed optional policy loads");}
         catch(const std::runtime_error&){failed=true;}check(failed==(variant!=1),"hash/collision/duplicate policy drift fails closed");});
     run("source_policy_hash_mismatch",[]{Temporary temp;write_policy_fixture(temp.path);write(temp.path/"combat-potions.txt",policy_text());
-        write(temp.path/"combat-potions.sha256",std::string(64,'b')+'\n');bool failed=false;try{(void)w::QuestResources::load(temp.path);}catch(const std::runtime_error&){failed=true;}
+        write(temp.path/"combat-potions.sha256",std::string(64,'b')+'\n');bool failed=false;try{(void)load_fixture(temp.path);}catch(const std::runtime_error&){failed=true;}
         check(failed,"policy bytes must match pinned SHA");});
     for(bool cancelled:{false,true})run(cancelled?"move_cancel_terminal_log_once":"move_nonarrival_terminal_log_once",[&]{Driver d(false);d.monster(500);d.cfg.movement_policy=w::MovementPolicy{2,5000,20};d.tick(100);
         check(d.packets.size()==1&&d.packets[0].command==107,"real parent move admitted");

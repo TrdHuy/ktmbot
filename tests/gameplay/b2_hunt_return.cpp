@@ -34,7 +34,8 @@ struct Driver {
         for(int map:{6,35,28})cfg.grids.emplace(map,std::make_shared<const m::Grid>(640,640,std::vector<std::uint8_t>(32*32,1)));
         cfg.hunts.emplace(std::pair{35,2201},w::QuestResources::HuntResource{{35,1,2201,200,0},{{150,100}},"synthetic-unit"});
         cfg.gates.push_back(m::MapGate{6,1,{7,"ordinary",{300,100},35,0,{100,100},60},{260,100}});
-        check(cfg.gates.front().valid(cfg.grids,cfg.limits.arrival_tolerance),"test gate passes normal resource validation");
+        std::map<int,std::shared_ptr<const m::Grid>> plain;for(int map:{6,35,28})plain.emplace(map,cfg.grids.at(map));
+        check(cfg.gates.front().valid(plain,cfg.limits.arrival_tolerance),"test gate passes normal resource validation");
         bind(6,100,active);
     }
     void bind(int map,int x,bool active=true){
