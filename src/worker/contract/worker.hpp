@@ -55,9 +55,4 @@
     };
     // Chạy tới khi nhận tín hiệu dừng. world rỗng = mọi world. Trả mã thoát.
     int run(WorkerPorts ports, const std::string& world);
-    // Tạm thời, tới khi run(ports, world) được cài đặt ở đợt dời worker: vòng worker hiện có
-    // (daemon) nhận args của ktmbot-worker, bên nhận khung (nullptr = không có) và dữ liệu game. Xóa khi run() xong.
-    // data: dữ liệu game gốc đã nạp; worker tra quái, NPC, map, cổng từ đây thay cho file sinh sẵn.
-    int run_daemon(const std::vector<std::string>& args, FrameTap* frames,
-                   std::shared_ptr<const contracts::GameData> data);
     } // namespace ktmbot::worker
