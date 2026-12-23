@@ -18,7 +18,7 @@ Nhặt đồ rơi của mình quanh bot khi an toàn, đối chiếu túi sau kh
 
 - src/gameplay/loot/*
 - src/worker/loot_session.hpp
-- src/gameplay/inventory/observed.hpp (phần đọc túi dùng chung đưa lên ports nếu cần)
+- src/gameplay/economy/observed.hpp (trước ở `inventory/`; phần đọc túi dùng chung đưa vào thư viện nếu cần)
 
 ## Build và test riêng
 
