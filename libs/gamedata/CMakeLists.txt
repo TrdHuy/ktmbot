@@ -1,0 +1,10 @@
+# Thư viện libs/gamedata (architecture §8 quy tắc 9): chỉ src/contract/ là public.
+add_library(ktmbot_lib_gamedata_contract INTERFACE)
+target_include_directories(ktmbot_lib_gamedata_contract INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src/contract")
+target_link_libraries(ktmbot_lib_gamedata_contract INTERFACE ktmbot_lib_gametypes)
+target_compile_features(ktmbot_lib_gamedata_contract INTERFACE cxx_std_20)
+if(BUILD_TESTING)
+  add_executable(ktmbot-lib-gamedata-test src/tests/contract_test.cpp)
+  target_link_libraries(ktmbot-lib-gamedata-test PRIVATE ktmbot_lib_gamedata_contract)
+  add_test(NAME lib_gamedata COMMAND ktmbot-lib-gamedata-test)
+endif()

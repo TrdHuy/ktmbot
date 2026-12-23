@@ -11,8 +11,7 @@ Gốc dựng các module con trực tiếp và nối chúng với nhau. Các ch�
 
 ```text
 src/
-  contract/        kiểu dùng chung toàn dự án: phiên, ý định, budget, hành vi, hoạt động,
-                   GameIo/Capability/Brain, GameData, Store, GameConnection, trace, app
+  contract/        app.hpp: run_worker, run_manager. Các file còn lại chỉ chuyển tiếp tới libs/
   session/         một kết nối game của một bot (bọc ktmcore)
   gamedata/        đọc config server thành GameData (data-driven)
   persistence/     kho SQLite: bot, lease, cấu hình, nhật ký ý định
@@ -43,12 +42,19 @@ Gốc nối như sau:
 
 ## Contract cung cấp
 
-`contract/app.hpp`: `run_worker`, `run_manager`. Các file khác trong `contract/` là kiểu
-dùng chung giữa các module anh em (architecture §8, quy tắc 5).
+`contract/app.hpp`: `run_worker`, `run_manager`.
+
+Kiểu dùng chung đã dời sang thư viện (architecture §8, quy tắc 5 và 9):
+
+- `libs/gametypes`: phiên, ý định, budget (`worker.hpp` cũ đổi tên `budget.hpp`), hành vi, hoạt động, `GameIo`/`Capability`/`Brain`, `GameData`.
+- `libs/services`: `GameConnection`, `ConnectionPool`, `Store`, trace.
+- `libs/gamedata`: `load_game_data`.
+
+Các file cùng tên trong `contract/` và `src/contracts/` chỉ còn chuyển tiếp tạm. Mỗi module đổi include sang đường `libs/.../src/contract/` rồi xóa dòng tương ứng trong `tests/architecture_baseline.txt`. Hết người include thì xóa file chuyển tiếp.
 
 ## Code chuyển về đây hoặc đi nơi khác
 
-- `src/contracts/*` đã chuyển sang `src/contract/`. File cũ chỉ còn chuyển tiếp; xóa khi hết người include.
+- `src/contracts/*` và kiểu dùng chung trong `src/contract/` đã chuyển sang `libs/`. File cũ chỉ còn chuyển tiếp; xóa khi hết người include.
 - `src/main.cpp`, `src/pool.cpp`: chương trình POC đăng nhập, đã dời sang `app/poc/` (giữ target `ktmbot-login-poc`, `ktmbot-pool-poc`).
 - `src/gameplay/{npc,inventory,crafting,progression,skills,pvp}`: gộp vào module con ghi trong `AGENTS.md` của con.
 - `src/protocol`, `src/state`: đã dời vào `session/`. `src/social`: chuyển vào `gameplay/social`.

@@ -1,0 +1,10 @@
+# Thư viện libs/gametypes (architecture §8 quy tắc 9): chỉ src/contract/ là public.
+add_library(ktmbot_lib_gametypes INTERFACE)
+target_include_directories(ktmbot_lib_gametypes INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src/contract")
+target_link_libraries(ktmbot_lib_gametypes INTERFACE ktmcore::ktmcore)
+target_compile_features(ktmbot_lib_gametypes INTERFACE cxx_std_20)
+if(BUILD_TESTING)
+  add_executable(ktmbot-lib-gametypes-test src/tests/contract_test.cpp)
+  target_link_libraries(ktmbot-lib-gametypes-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME lib_gametypes COMMAND ktmbot-lib-gametypes-test)
+endif()
