@@ -1,6 +1,6 @@
 # Thư viện `libs/gamedata`
 
-Trạng thái: contract đã dời (refactor/libs). Phần cài đặt còn ở `src/gamedata/`, dời về `libs/gamedata/src/` ở PR cài đặt.
+Trạng thái: đã chuyển (refactor/libs). Contract ở `src/contract/`, phần cài đặt (`load.cpp`, `xml.cpp`, `xml.hpp`) và test ở `src/`.
 
 ## Làm gì
 
@@ -14,9 +14,10 @@ Dùng thư viện: gametypes
 
 ## Build và test riêng
 
-- Target `ktmbot_lib_gamedata_contract` (INTERFACE). Khi phần cài đặt dời về: target `ktmbot_lib_gamedata`, chỉ `src/contract/` public.
+- Target `ktmbot_lib_gamedata` (STATIC), chỉ `src/contract/` public, dùng OpenSSL (SHA-256) ở phần private.
 - `ctest -R lib_gamedata`: `src/tests/contract_test.cpp` kiểm chữ ký hàm.
-- Test hành vi `gamedata_load` (config thu nhỏ, ca "Gấu Bố", thiếu file) dời theo phần cài đặt.
+- `ctest -R gamedata_load`: test hành vi `src/tests/load_test.cpp` (config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc).
+- `ctest -R gamedata_real_config`: `src/tests/real_config_probe.cpp` đo trên config thật khi đặt `-DKTMBOT_SERVER_CONFIG=<thư mục resources/Config>`; không đặt thì bỏ qua (mã thoát 77).
 
 ## Điều cấm
 

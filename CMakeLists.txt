@@ -34,10 +34,8 @@ add_subdirectory(libs/gamedata)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
 add_subdirectory(src/viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
-# GameData: module src/gamedata, khai báo trước khối test để đăng ký gamedata_load.
-add_subdirectory(src/gamedata)
-# Gốc (worker_app.cpp) nạp GameData rồi đưa vào worker.
-target_link_libraries(ktmbot-worker PRIVATE ktmbot_gamedata)
+# Gốc (worker_app.cpp) nạp GameData (libs/gamedata) rồi đưa vào worker.
+target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gamedata)
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")
@@ -134,12 +132,6 @@ if(BUILD_TESTING)
       add_test(NAME module_${target} COMMAND ktmbot-module-${target}-test)
     endif()
   endforeach()
-  # Tiêu chí xong của cài đặt gamedata (architecture §9): chạy khi module có target cài đặt.
-  if(TARGET ktmbot_gamedata)
-    add_executable(ktmbot-gamedata-load-test src/gamedata/tests/load_test.cpp)
-    target_link_libraries(ktmbot-gamedata-load-test PRIVATE ktmbot_gamedata)
-    add_test(NAME gamedata_load COMMAND ktmbot-gamedata-load-test)
-  endif()
   add_executable(ktmbot-module-src-test src/tests/contract_test.cpp)
   target_include_directories(ktmbot-module-src-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/contract")
   target_link_libraries(ktmbot-module-src-test PRIVATE ktmcore::ktmcore)
