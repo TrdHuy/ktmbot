@@ -71,21 +71,9 @@ src/gameplay/social/engine.hpp: include src/contract/capability.hpp (contract c�
 src/gameplay/social/engine.hpp: include src/contract/worker.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/social
 src/gameplay/social/party_session.hpp: include src/contract/game_io.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/social
 src/gameplay/survival/contract/survival.hpp: include src/gameplay/contract/ports.hpp (contract của tổ tiên) vượt ranh giới module src/gameplay/survival
-src/manager/contract/manager.hpp: include src/contract/store.hpp (contract của tổ tiên) vượt ranh giới module src/manager
-src/manager/server.cpp: include src/contract/activity.hpp (contract của tổ tiên) vượt ranh giới module src/manager
-src/manager/server.cpp: include src/contract/behavior.hpp (contract của tổ tiên) vượt ranh giới module src/manager
-src/observability/contract/observability.hpp: include src/contract/trace.hpp (contract của tổ tiên) vượt ranh giới module src/observability
-src/observability/trace.hpp: include src/contract/trace.hpp (contract của tổ tiên) vượt ranh giới module src/observability
-src/persistence/contract/persistence.hpp: include src/contract/store.hpp (contract của tổ tiên) vượt ranh giới module src/persistence
-src/persistence/store.hpp: include src/contract/activity.hpp (contract của tổ tiên) vượt ranh giới module src/persistence
-src/persistence/store.hpp: include src/contract/behavior.hpp (contract của tổ tiên) vượt ranh giới module src/persistence
-src/persistence/store.hpp: include src/contract/protocol.hpp (contract của tổ tiên) vượt ranh giới module src/persistence
-src/persistence/store.hpp: include src/contract/store.hpp (contract của tổ tiên) vượt ranh giới module src/persistence
-src/session/contract/session.hpp: include src/contract/connection.hpp (contract của tổ tiên) vượt ranh giới module src/session
 src/session/protocol: thiếu AGENTS.md
 src/session/protocol: thiếu contract
 src/session/protocol: thiếu tests
-src/session/state/world_projection.hpp: include src/contract/state.hpp (contract của tổ tiên) vượt ranh giới module src/session
 src/session/state: thiếu AGENTS.md
 src/session/state: thiếu contract
 src/session/state: thiếu tests

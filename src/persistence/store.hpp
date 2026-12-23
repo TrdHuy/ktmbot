@@ -1,10 +1,10 @@
 #pragma once
 #include <sqlite3.h>
 #include "contract/persistence.hpp"
-#include "../contract/activity.hpp"
-#include "../contract/behavior.hpp"
-#include "../contract/protocol.hpp"
-#include "../contract/store.hpp"
+#include "../../libs/gametypes/src/contract/activity.hpp"
+#include "../../libs/gametypes/src/contract/behavior.hpp"
+#include "../../libs/gametypes/src/contract/protocol.hpp"
+#include "../../libs/services/src/contract/store.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <map>
