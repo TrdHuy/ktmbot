@@ -627,7 +627,7 @@ public:
         if (!decision || !reply || *decision < 500 || *decision > 60000 || *reply < 1000 || *reply > 60000)
             policy_error_ = "chính sách decision_ms/reply_ms không hợp lệ";
         else { decision_ms_ = *decision; reply_ms_ = *reply; }
-        if (!data_) policy_error_ = "builder cần GameData đã nạp";
+        if (!data_) policy_error_ = "builder cần game data (GameData) đã nạp";
         else factions_ = data_->factions();
         if (!ports_.pick) ports_.pick = [this](std::size_t n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng_); };
     }
