@@ -18,8 +18,16 @@ static_assert(std::is_abstract_v<GameData>);
 static_assert(std::is_abstract_v<ktmbot::gameplay::Mover> && std::is_abstract_v<ktmbot::gameplay::Hunter>);
 static_assert(std::is_abstract_v<ktmbot::gameplay::Buyer> && std::is_abstract_v<ktmbot::gameplay::Builder>);
 
+static_assert(std::is_abstract_v<ktmbot::gameplay::ClickClock>);
+static_assert(std::is_same_v<decltype(QuestDef{}.target_items), std::vector<ItemCount>>);
+static_assert(std::is_same_v<decltype(QuestDef{}.reward.items), std::vector<ItemCount>>);
+static_assert(std::is_same_v<decltype(RegionEntry{}.destination_map), int>);
+
 int main() {
     Point p;
     WorkerBudget budget;
-    return (p.x == 0 && p.y == 0 && !budget.worker_owns_lease) ? 0 : 1;
+    QuestDef q;
+    // Mặc định "không ràng buộc" cho các điều kiện mới, để config thiếu thuộc tính vẫn đọc đúng.
+    const bool open = q.max_level == 0 && q.sex == 0 && q.faction == 0 && q.prev == 0 && !q.target_pos && !q.reward.other;
+    return (p.x == 0 && p.y == 0 && !budget.worker_owns_lease && open) ? 0 : 1;
 }
