@@ -151,6 +151,41 @@ int number(const Element& element, std::string_view key) {
     return *value;
 }
 
+// Thuộc tính số nguyên không bắt buộc: thiếu thì dùng giá trị mặc định, có mà sai thì lỗi.
+int number_or(const Element& element, std::string_view key, int fallback) {
+    const auto* raw = element.attribute(key);
+    if (!raw || raw->empty()) return fallback;
+    const auto value = as_int(*raw);
+    if (!value) fail("thẻ " + element.name + " sai số " + std::string(key));
+    return *value;
+}
+
+std::optional<std::int64_t> as_int64(std::string_view text) {
+    std::int64_t value = 0;
+    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (text.empty() || ec != std::errc{} || end != text.data() + text.size()) return std::nullopt;
+    return value;
+}
+
+std::int64_t number64_or(const Element& element, std::string_view key) {
+    const auto* raw = element.attribute(key);
+    if (!raw || raw->empty()) return 0;
+    const auto value = as_int64(*raw);
+    if (!value) fail("thẻ " + element.name + " sai số " + std::string(key));
+    return *value;
+}
+
+std::vector<std::string_view> split(std::string_view value, char sep) {
+    std::vector<std::string_view> out;
+    while (!value.empty()) {
+        const auto at = value.find(sep);
+        out.push_back(value.substr(0, at));
+        if (at == std::string_view::npos) break;
+        value.remove_prefix(at + 1);
+    }
+    return out;
+}
+
 bool flag(const Element* element, std::string_view key) {
     if (!element) return false;
     auto value = text(*element, key);
@@ -246,6 +281,35 @@ void load_quests(const Element& root, Data& data) {
             q.drop_percent = number(e, "FallPercent");
         }
         if (q.target == QuestTarget::answer) q.answers = quiz_answers(text(e, "QuestionTable"));
+        // Điều kiện nhận: config ghi 0 hoặc -1 khi không ràng buộc; QuestDef dùng 0.
+        q.max_level = std::max(number_or(e, "MaxLevel", 0), 0);
+        q.sex = std::max(number_or(e, "SexCondition", 0), 0);
+        q.faction = std::max(number_or(e, "OccupCondition", 0), 0);
+        q.prev = std::max(number_or(e, "PrevTask", 0), 0);
+        // PropsName: một hoặc nhiều mã vật phẩm cách nhau bởi ','; server dùng chung TargetNum cho cả danh sách.
+        for (const auto part : split(text(e, "PropsName"), ',')) {
+            const auto item = as_int(part);
+            if (item && *item > 0) q.target_items.push_back({*item, q.target_count});
+        }
+        // TargetPos "x|y"; "-1|-1" hoặc "0|0" nghĩa là không chỉ định vị trí.
+        if (const auto pos = split(text(e, "TargetPos"), '|'); pos.size() == 2) {
+            const auto x = as_int(pos[0]), y = as_int(pos[1]);
+            if (x && y && *x > 0 && *y > 0) q.target_pos = contracts::Point{*x, *y};
+        }
+        q.question = text(e, "QuestionTable");
+        q.reward.exp = number64_or(e, "Experienceaward");
+        q.reward.silver = number64_or(e, "Bac");
+        q.reward.bound_silver = number64_or(e, "BacKhoa");
+        q.reward.bound_coins = number64_or(e, "DongKhoa");
+        // Taskaward "id,số[,khóa]#id,số[,khóa]". Dạng lạ thì coi như thưởng không biết trước, không đoán.
+        q.reward.other = !text(e, "OtherTaskaward").empty() || !text(e, "RandomTaskaward").empty();
+        for (const auto entry : split(text(e, "Taskaward"), '#')) {
+            const auto fields = split(entry, ',');
+            const auto item = fields.size() >= 2 ? as_int(fields[0]) : std::nullopt;
+            const auto count = fields.size() >= 2 ? as_int64(fields[1]) : std::nullopt;
+            if (fields.size() > 3 || !item || !count || *item <= 0 || *count <= 0) { q.reward.other = true; continue; }
+            q.reward.items.push_back({*item, *count});
+        }
         if (q.id <= 0) fail("ID nhiệm vụ không hợp lệ");
         if (!data.quests.emplace(q.id, std::move(q)).second) fail("trùng ID nhiệm vụ");
     });

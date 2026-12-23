@@ -49,6 +49,8 @@ static std::string tasks(int monster) {
     return R"(<?xml version="1.0" encoding="utf-8"?><Config><Tasks>
   <Task ID="119" TaskClass="0" PrevTask="118" NextTask="120" MinLevel="5" SourceNPC="3583" SourceMapCode="-4" DestNPC="3583" DestMapCode="-4" TargetType="0" TargetNPC="3583" TargetMapCode="-4" PropsName="" FallPercent="0" TargetNum="0" />
   <Task ID="120" TaskClass="0" PrevTask="119" NextTask="0" MinLevel="5" SourceNPC="3583" SourceMapCode="-4" DestNPC="3583" DestMapCode="-4" TargetType="2" TargetNPC=")" + std::to_string(monster) + R"(" TargetMapCode="-4" PropsName="2917" FallPercent="50" TargetNum="8" />
+  <Task ID="300" TaskClass="1" PrevTask="-1" NextTask="0" MinLevel="20" MaxLevel="59" SexCondition="1" OccupCondition="3" SourceNPC="3583" SourceMapCode="35" DestNPC="3583" DestMapCode="35" TargetType="3" TargetNPC="3583" TargetMapCode="35" PropsName="2492,2493" FallPercent="0" TargetNum="2" TargetPos="7278|3285" QuestionTable="" Experienceaward="160000" Bac="500" BacKhoa="1120" DongKhoa="0" Taskaward="3141,1#3375,2,1" OtherTaskaward="" RandomTaskaward="" />
+  <Task ID="301" TaskClass="1" PrevTask="300" NextTask="0" MinLevel="20" SourceNPC="3583" SourceMapCode="35" DestNPC="3583" DestMapCode="35" TargetType="8" TargetNPC="3583" TargetMapCode="35" PropsName="" FallPercent="0" TargetNum="0" TargetPos="-1|-1" QuestionTable="Hỏi?|Sai&#xA;#Đúng" Taskaward="3141" />
 </Tasks></Config>)";
 }
 
@@ -99,6 +101,20 @@ int main() {
     const auto* q = data->quest(120);
     check(q && q->target == contracts::QuestTarget::monster_drop && q->target_id == 2010 && q->target_count == 8 &&
           q->target_item == 2917 && q->drop_percent == 50 && q->target_map <= 0, "QuestDef monster_drop từ SystemTasks");
+    // Các trường điều kiện, vật phẩm, vị trí, câu đố, thưởng (#56).
+    const auto* buy = data->quest(300);
+    check(buy && buy->max_level == 59 && buy->sex == 1 && buy->faction == 3 && buy->prev == 0, "điều kiện nhận; PrevTask -1 thành 0");
+    check(buy && buy->target_items.size() == 2 && buy->target_items[0].item == 2492 && buy->target_items[1].item == 2493 &&
+          buy->target_items[1].count == 2, "PropsName nhiều món, mỗi món TargetNum");
+    check(buy && buy->target_pos && buy->target_pos->x == 7278 && buy->target_pos->y == 3285, "TargetPos x|y");
+    check(buy && buy->reward.exp == 160000 && buy->reward.silver == 500 && buy->reward.bound_silver == 1120 &&
+          buy->reward.items.size() == 2 && buy->reward.items[1].item == 3375 && buy->reward.items[1].count == 2 && !buy->reward.other,
+          "thưởng từ Experienceaward, Bac, BacKhoa, Taskaward");
+    const auto* quiz = data->quest(301);
+    check(quiz && !quiz->target_pos && quiz->question.find("#Đúng") != std::string::npos && quiz->answers == std::vector<int>{2},
+          "TargetPos -1|-1 là không có; QuestionTable giữ nguyên văn");
+    check(quiz && quiz->reward.other && quiz->reward.items.empty(), "Taskaward dạng lạ thì coi là thưởng không biết trước");
+    check(q && q->target_items.size() == 1 && q->target_items[0].item == 2917 && q->max_level == 0, "monster_drop cũng có target_items; thiếu MaxLevel là 0");
     const auto spawns = data->spawns(2010);
     check(spawns.size() == 1 && spawns[0].map == 35 && spawns[0].ordinary && spawns[0].areas.size() == 2 &&
           spawns[0].areas[0].radius == 15 && spawns[0].name == "Gấu Con", "vùng quái từ Monsters.xml của map");
