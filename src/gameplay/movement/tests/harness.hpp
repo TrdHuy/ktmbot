@@ -71,9 +71,17 @@ struct MockMover final : ktmbot::gameplay::Mover {
     bool go(const ktmbot::gameplay::MoveGoal& g)override{if(accept)goals.push_back(g);return accept;}
     void cancel()override{}
     bool arrived()const override{return false;}
+    std::optional<c::RegionEntry> region_entry()const override{return {};}
+    bool region_entered(const c::GameIo&)override{return false;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {false,"mock"};}
+};
+// Nhịp click giả: luôn sẵn sàng, đếm số lần click.
+struct MockClicks final : ktmbot::gameplay::ClickClock {
+    unsigned notes=0;bool open=true;
+    bool ready(std::uint64_t)const override{return open;}
+    void note(std::uint64_t)override{++notes;}
 };
 } // namespace t

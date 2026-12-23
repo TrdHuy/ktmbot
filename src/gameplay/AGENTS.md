@@ -12,9 +12,13 @@ Bộ não của một bot. Dựng các module con, nối chúng qua `contract/po
 
 Cài đặt ở `brain.cpp` (target `ktmbot_gameplay`): dựng Mover, Buyer, Hunter, Builder, Survival, Looter rồi `main_quest`, nối bằng `ports.hpp`. Mỗi nhịp: Survival trước (trừ khi con khác đang chờ server), rồi Looter, rồi hoạt động được `activities::choose_activity` chọn lại mỗi giây (log `activity=<id|none>`). `observe`/`interrupted` chuyển cho mọi con. `scene_pulse_allowed()` sai khi Mover hoặc Survival đang bận.
 
-Khóa chính sách thêm của bộ não: `resources_dir` (thư mục `KTM_BOT_MAIN_QUEST_DIR` của đường cũ: đọc `policy.txt` thành các khóa giới hạn, đọc các file `<khóa>.txt` thành nội dung khóa cùng tên và kiểm `.sha256` như `QuestResources::load`) và `tasks_xml` (đường dẫn `SystemTasks.xml`, nạp thành khóa `SystemTasks.xml`). Khóa đã có trong `policy` thì giữ nguyên. Lỗi nạp thì `make_brain` trả bộ não luôn `failed` với lý do rõ. `config.effective` dựng `Behavior` và danh sách hoạt động; không bật hoạt động nào thì chạy `main_quest`.
+Khóa chính sách thêm của bộ não: `resources_dir` (thư mục `KTM_BOT_MAIN_QUEST_DIR` của đường cũ: đọc `policy.txt` thành các khóa giới hạn, đọc các file `<khóa>.txt` thành nội dung khóa cùng tên và kiểm `.sha256` như `QuestResources::load`). Đây là luật lối chơi (`policy.txt`, `quest-shop`, `food-shop`, `item-use`, `combat-potions`, `hunt-*`, `ground-loot`), giữ tạm tới PR contract B3/B4. Nhiệm vụ không đọc từ file: mọi trường tra `GameData::quest()` lúc chạy. Khóa đã có trong `policy` thì giữ nguyên. Lỗi nạp thì `make_brain` trả bộ não luôn `failed` với lý do rõ. `config.effective` dựng `Behavior` và danh sách hoạt động; không bật hoạt động nào thì chạy `main_quest`.
 
-Chưa làm được do contract (xem PR bước 4): GameData thiếu thưởng, `max_level`, giới tính, phái, nhiệm vụ trước, vị trí mục tiêu và vật phẩm mục tiêu của TaskType 3/4/5; Brain không có móc vào vùng (region entry) nên cổng được xác nhận qua lần đăng nhập mới.
+Vòng đời phiên: `role_loaded` đặt lại khóa click sau khi server ghi lại túi; `region_entry`/`region_entered` gom Survival (hồi sinh về thành) trước, rồi Mover (cổng), như `MainQuest::region_entry` cũ; `socket_closed` chuyển `interrupted` cho mọi con.
+
+Bộ não giữ một `ClickClock` chung (khoảng cách = max `item_click_ms` của `combat-potions`, cộng 500 ms sau gói 237 ghi lại túi) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
+
+Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối chiếu hành trình dở chạy ở nhịp đầu của phiên mới (lỗi lộ ra ở nhịp đó, không chặn vào thế giới); `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
 
 ## Contract dùng
 

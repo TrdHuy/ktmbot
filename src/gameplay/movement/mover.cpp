@@ -384,6 +384,19 @@ public:
             pending_->portal_invalid=!pending_->portal_reply;
         }
     }
+    // Chép MainQuest::region_entry/region_entered: worker lo bắt tay 106/124, Mover giữ ý định cổng.
+    [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{
+        if(failed_||!pending_||pending_->kind!=Kind::portal||!pending_->gate||pending_->reloading||
+           pending_->portal_invalid||!pending_->portal_reply)return {};
+        return contracts::RegionEntry{pending_->request.session,pending_->gate->gate.destination};
+    }
+    bool region_entered(const GameIo& io)override{
+        if(!region_entry()||!io.view.fresh_for(pending_->request.session)||
+           io.view.server_state->character.role.number(12)!=pending_->gate->gate.destination)return false;
+        pending_->portal_entered=true;
+        if(!unresolved(io.finish))return false;
+        pending_->reloading=true;return true;
+    }
     void interrupted(const contracts::FinishIntent& finish)override{
         if(journey_){
             if(!journey_->active()){

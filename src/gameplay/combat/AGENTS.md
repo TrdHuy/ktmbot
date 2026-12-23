@@ -12,7 +12,7 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 
 Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
 
-Khóa: chung + tùy chọn `hunt-policy` (giới hạn lần bị từ chối). Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện, đòn đánh thường lấy từ GameData; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT`. `HuntGoal.why` là mã nhiệm vụ.
+Khóa: chung + tùy chọn `hunt-policy` (giới hạn lần bị từ chối). Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện, đòn đánh thường lấy từ GameData; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
 
 ## Contract dùng
 

@@ -38,8 +38,8 @@ std::string read(const fs::path& p,std::size_t max){
 }
 
 // Khóa "resources_dir" (thư mục KTM_BOT_MAIN_QUEST_DIR của đường cũ) được mở ra thành các khóa nội dung
-// mà module con đọc; khóa "tasks_xml" (đường dẫn SystemTasks.xml) thành nội dung "SystemTasks.xml".
-// Kiểm SHA-256 như QuestResources::load. Khóa đã có trong PolicyValues thì giữ nguyên.
+// luật lối chơi mà module con đọc; kiểm SHA-256 như QuestResources::load. Khóa đã có trong PolicyValues thì
+// giữ nguyên. Nhiệm vụ không đọc từ đây: mọi trường nhiệm vụ tra GameData::quest() lúc chạy.
 PolicyValues expand(PolicyValues policy){
     if(auto it=policy.find("resources_dir");it!=policy.end()){
         const fs::path dir=it->second;
@@ -74,10 +74,36 @@ PolicyValues expand(PolicyValues policy){
             policy.emplace(f.key,std::move(data));
         }
     }
-    if(auto it=policy.find("tasks_xml");it!=policy.end()&&!policy.contains("SystemTasks.xml"))
-        policy.emplace("SystemTasks.xml",read(it->second,16*1024*1024));
     return policy;
 }
+
+// Nhịp click vật phẩm dùng chung của quest và survival (MainQuest::item_click_ready/note_item_click của đường cũ):
+// khoảng cách = max item_click_ms trong combat-potions, và chờ 500 ms sau khi server ghi lại cả túi (237).
+class SharedClicks final : public ClickClock {
+    std::uint64_t gap_=0,at_=0,not_before_=0,rewritten_at_=0;
+    bool rewritten_=false;
+    static constexpr std::uint64_t bag_rewrite_click_lock_ms=500;
+public:
+    explicit SharedClicks(const PolicyValues& policy){
+        auto it=policy.find("combat-potions");if(it==policy.end())return;
+        std::istringstream lines(it->second);std::string line;
+        while(std::getline(lines,line)){
+            // item <item> <resource> <buff> <min_level> <per_tick> <duration_ms> <item_click_ms> <sha>
+            std::istringstream row(line);std::string kind;std::uint64_t f[7]{};
+            if(row>>kind&&kind=="item"&&row>>f[0]>>f[1]>>f[2]>>f[3]>>f[4]>>f[5]>>f[6])gap_=std::max(gap_,f[6]);
+        }
+    }
+    [[nodiscard]] bool ready(std::uint64_t now)const override{
+        if(rewritten_&&(now<rewritten_at_||now-rewritten_at_<bag_rewrite_click_lock_ms))return false;
+        return !gap_||(now&&now>=at_&&now>=not_before_&&now<=UINT64_MAX-gap_);
+    }
+    void note(std::uint64_t now)override{
+        if(!gap_||!now||now<at_||now>UINT64_MAX-gap_)return;
+        at_=now;not_before_=std::max(not_before_,now+gap_);
+    }
+    void bag_rewritten(std::uint64_t now){rewritten_=true;rewritten_at_=now;}
+    void session_bound(){rewritten_=false;rewritten_at_=0;}
+};
 
 class FailedBrain final : public contracts::Brain {
     std::string reason_;
@@ -91,9 +117,14 @@ public:
     void set_activities(const std::vector<std::string>&)override{}
     [[nodiscard]] std::string activity()const override{return {};}
     [[nodiscard]] bool scene_pulse_allowed()const override{return false;}
+    [[nodiscard]] bool role_loaded(const GameIo&)override{return false;}
+    [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{return {};}
+    [[nodiscard]] bool region_entered(const GameIo&)override{return false;}
+    void socket_closed(const contracts::SessionIdentity&,std::uint64_t,const contracts::FinishIntent&)override{}
 };
 
 class GameBrain final : public contracts::Brain {
+    SharedClicks clicks_;
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
     std::unique_ptr<Hunter> hunter_;
@@ -118,14 +149,14 @@ class GameBrain final : public contracts::Brain {
         failed_=true;reason_=child.status().reason;return TickResult::failed;
     }
 public:
-    GameBrain(const BrainConfig& config,std::shared_ptr<const contracts::GameData> data,const PolicyValues& policy){
+    GameBrain(const BrainConfig& config,std::shared_ptr<const contracts::GameData> data,const PolicyValues& policy):clicks_(policy){
         mover_=movement::make_mover(policy,data);
         buyer_=economy::make_buyer(policy,data,{*mover_});
         hunter_=combat::make_hunter(policy,data,{*mover_});
         builder_=build::make_builder(policy,data,{*mover_});
-        survival_=survival::make_survival(policy,data,{*mover_,*buyer_});
+        survival_=survival::make_survival(policy,data,{*mover_,*buyer_,clicks_});
         looter_=loot::make_looter(policy,{*mover_});
-        main_quest_=quest::make_main_quest(policy,data,{*mover_,*hunter_,*buyer_,*builder_});
+        main_quest_=quest::make_main_quest(policy,data,{*mover_,*hunter_,*buyer_,*builder_,clicks_});
         std::map<std::string,std::string> values;
         for(const auto& [key,value]:config.effective)values.emplace(key,value.value);
         set_behavior(contracts::Behavior::from(values));
@@ -144,6 +175,7 @@ public:
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
         (void)builder_->tick(io);
+        survival_->set_focus(main_quest_->focus());
         // Sống sót luôn trước, nhưng không cắt ngang một hành động đang chờ server của con khác.
         if(survival_->status().busy||!busy_except(survival_.get())){
             const auto r=survival_->tick(io);
@@ -172,10 +204,34 @@ public:
         return r;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& event,const GameIo& io)override{
+        if(frame.command==237&&event.goods.reload)clicks_.bag_rewritten(io.now_ms);
         for(auto* c:all())c->observe(frame,event,io);
     }
     void interrupted(const contracts::FinishIntent& finish)override{
         for(auto* c:all())c->interrupted(finish);
+    }
+    // Phiên mới đã tải role (104). Đối chiếu di chuyển dở chạy ở nhịp đầu của Mover với view mới (Mover port
+    // không có móc riêng); ở đây chỉ dừng vào thế giới khi bộ não hoặc một con đã hỏng.
+    [[nodiscard]] bool role_loaded(const GameIo&)override{
+        clicks_.session_bound();
+        return !failed_;
+    }
+    // Như MainQuest::region_entry của đường cũ: hồi sinh về thành trước, rồi cổng của Mover.
+    [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{
+        if(failed_)return {};
+        if(auto entry=survival_->region_entry())return entry;
+        return mover_->region_entry();
+    }
+    [[nodiscard]] bool region_entered(const GameIo& io)override{
+        if(failed_)return false;
+        if(survival_->region_entry())return survival_->region_entered(io);
+        if(mover_->region_entry())return mover_->region_entered(io);
+        return false;
+    }
+    // Socket cũ đã hủy: mọi con đóng ý định đang chờ thành indeterminate. Port không mang now_ms nên Mover
+    // tính hạn thử lại của hành trình theo nhịp gần nhất nó đã thấy.
+    void socket_closed(const contracts::SessionIdentity&,std::uint64_t,const contracts::FinishIntent& finish)override{
+        interrupted(finish);
     }
     [[nodiscard]] CapabilityStatus status()const override{
         if(failed_)return {false,reason_};

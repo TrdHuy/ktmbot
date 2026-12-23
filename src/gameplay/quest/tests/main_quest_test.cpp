@@ -41,10 +41,10 @@ static std::shared_ptr<Data> data(c::QuestTarget target){
     d->quests[117]=q;d->chain={117};return d;
 }
 struct Rig {
-    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;World w;
+    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;World w;
     std::unique_ptr<g::Activity> quest;
     explicit Rig(std::shared_ptr<Data> d,g::PolicyValues p=policy()){
-        quest=g::quest::make_main_quest(p,std::move(d),{mover,hunter,buyer,builder});
+        quest=g::quest::make_main_quest(p,std::move(d),{mover,hunter,buyer,builder,clicks});
     }
 };
 static s::List active(I progress){return s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(117)}},{3,{progress}}}}};}
@@ -58,8 +58,11 @@ int main(){try{
         r.w.tick(*r.quest);
         check(r.hunter.goals.size()==1&&r.hunter.goals[0].monster==2201&&r.hunter.goals[0].kills==2&&
               r.hunter.goals[0].map==35&&r.hunter.goals[0].why=="117","Hunter nhận đúng mục tiêu");
+        auto f=r.quest->focus();
+        check(f&&f->task==117&&f->target==c::QuestTarget::kill_monster&&f->progress==0&&!f->ready&&f->db_id==33,"focus: đang săn nhiệm vụ 117");
         ktmcore::session::WorldEvent ev;ev.task=std::vector<std::int32_t>{33,117,2,0,0};
         r.w.observe(*r.quest,139,ev);
+        f=r.quest->focus();check(f&&f->progress==2&&f->ready,"focus: đủ tiến độ");
         r.w.tick(*r.quest);
         check(r.hunter.stops==1,"đủ tiến độ thì dừng Hunter");
         check(r.mover.goals.size()==1&&r.mover.goals[0].map==35&&r.mover.goals[0].at.x==150&&
@@ -76,9 +79,21 @@ int main(){try{
         r.mover.accept=false;Rig x(data(c::QuestTarget::kill_monster));x.mover.accept=false;x.w.bind(6,100,100);x.w.tick(*x.quest);
         check(x.w.sent.empty()&&x.quest->status().reason.find("not reachable")!=std::string::npos,"Mover từ chối thì báo chặn rõ");
     }
-    {   // Mua: GameData chưa có vật phẩm mục tiêu cho TaskType 3 nên chặn rõ (thiếu contract).
-        Rig r(data(c::QuestTarget::buy));r.w.bind(35,400,400,active(0));r.w.tick(*r.quest);
-        check(r.buyer.goals.empty()&&r.quest->status().reason.find("shop")!=std::string::npos,"mua thiếu vật phẩm thì chặn");
+    {   // Mua: vật phẩm mục tiêu lấy từ QuestDef::target_items (PropsName), giao cho Buyer.
+        auto d=data(c::QuestTarget::buy);d->quests[117].target_items={{128,2}};
+        Rig r(d);r.w.bind(35,400,400,active(0));r.w.tick(*r.quest);
+        check(r.buyer.goals.size()==1&&r.buyer.goals[0].offer.item==128&&r.buyer.goals[0].count==2&&
+              r.buyer.goals[0].offer.npc==2201&&r.buyer.goals[0].why=="task=117","mua đúng vật phẩm mục tiêu");
+        Rig none(data(c::QuestTarget::buy));none.w.bind(35,400,400,active(0));none.w.tick(*none.quest);
+        check(none.buyer.goals.empty()&&none.quest->status().reason.find("shop")!=std::string::npos,"thiếu vật phẩm mục tiêu thì chặn");
+    }
+    {   // Điều kiện nhận từ QuestDef: cấp tối đa, nhiệm vụ trước.
+        auto d=data(c::QuestTarget::kill_monster);d->quests[117].max_level=4;
+        Rig r(d);r.w.bind(35,150,100);r.w.tick(*r.quest);
+        check(r.mover.goals.empty()&&r.w.sent.empty()&&!r.quest->focus(),"vượt cấp tối đa thì không nhận");
+        auto e=data(c::QuestTarget::kill_monster);e->quests[117].prev=116;
+        Rig x(e);x.w.bind(35,150,100);x.w.tick(*x.quest);
+        check(x.w.sent.empty(),"chưa xong nhiệm vụ trước thì không nhận");
     }
     {   // Tắt hoạt động: không bắt đầu việc mới.
         Rig r(data(c::QuestTarget::kill_monster));r.w.bind(35,400,400,active(0));r.quest->set_active(false);r.w.tick(*r.quest);

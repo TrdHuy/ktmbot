@@ -6,6 +6,7 @@
 #include "fake_game_data.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 
@@ -29,6 +30,7 @@ static std::shared_ptr<ktmbot::tests::FakeGameData> game(){
     d->monsters.push_back({town,monster,5,"Quái thử",true,{{{300,300},100,5}}});
     c::QuestDef q;q.id=quest_id;q.kind=0;q.min_level=1;q.accept_npc=npc;q.accept_map=town;q.finish_npc=npc;q.finish_map=town;
     q.target=c::QuestTarget::kill_monster;q.target_map=town;q.target_id=monster;q.target_count=2;
+    q.max_level=20;q.prev=0;q.reward.exp=100;q.reward.bound_silver=50;   // thưởng dùng để xác nhận trả nhiệm vụ
     d->quests[quest_id]=q;d->chain={quest_id};
     return d;
 }
@@ -40,7 +42,18 @@ static g::BrainConfig config(){
     return cfg;
 }
 
+// Vết ghi lại theo loại (dialog, hit, cast, hunt).
+struct Tracer final : c::BotTracer {
+    std::map<std::string,unsigned> kinds;
+    bool enabled()const override{return true;}
+    void enable(bool)override{}
+    void add(std::string_view kind,std::string_view)override{++kinds[std::string(kind)];}
+    void fault(std::string_view)override{}
+    void flush()override{}
+};
+
 struct Driver {
+    Tracer tracer;
     ktmcore::session::Receiver receiver;
     decltype(ktmbot::protocol::gameplay_reference_catalog()) schema=ktmbot::protocol::gameplay_reference_catalog();
     std::unique_ptr<c::Brain> brain;
@@ -80,7 +93,7 @@ struct Driver {
             return true;
         };
         const c::Send send=[&](int command,std::span<const std::uint8_t> body){sent.push_back({command,{body.begin(),body.end()}});return true;};
-        c::GameIo io{view,budget,receiver,*schema,now,start,finish,send};
+        c::GameIo io{view,budget,receiver,*schema,now,start,finish,send,&tracer};
         return f(io);
     }
     c::TickResult tick(std::uint64_t step=600){
@@ -149,6 +162,7 @@ static void accept_hunt_and_turn_in(){
     d.dialog(3,{{quest_id,{std::string("Trả")}}},{{quest_id,{std::string("END|STEP1")}}});
     d.tick();d.tick();
     check(d.sent.back().command==50006,"chọn trả nhiệm vụ");
+    // Túi đầy: không trả (reward_capacity) — chỉ áp dụng khi có thưởng vật phẩm, ở đây kiểm tiếp bằng thưởng exp/bạc.
     d.dialog(4,{{quest_id,{std::string("Nhận thưởng")}}},{});
     // 7-12 giây sau đăng nhập server ghi lại cả túi: không click trong khoảng đó (như đường cũ).
     const auto turned=d.sent.size();
@@ -156,13 +170,38 @@ static void accept_hunt_and_turn_in(){
     check(d.log().find("waiting for post-login bag rewrite before click")!=std::string::npos,"chờ server ghi lại túi trước khi click");
     check(d.sent.back().command==50006&&d.log().find("kind=complete npc=3583")!=std::string::npos,"xác nhận hoàn thành");
     d.text(139,"33:117:-2:0:0");
+    check(d.tick()==c::TickResult::working&&d.log().find("main-task=COMPLETE")==std::string::npos,"server báo xong nhưng chưa thấy thưởng: chưa xác nhận");
+    d.text(141,"17:5:100:0");      // exp +100 như reward.exp
+    d.text(138,"17:0:50");         // bạc khóa +50 như reward.bound_silver
     check(d.tick()==c::TickResult::reload,"đủ max_completed thì xin nạp lại trạng thái từ server");
     check(d.log().find("main-task=COMPLETE task=117 count=1")!=std::string::npos,"dòng main-task giữ định dạng cũ");
     // 4. Đăng nhập lại: trạng thái đã lưu (nhiệm vụ trong lịch sử, cùng cấp và kinh nghiệm) thì PASS.
     ++d.id.connection_generation;
-    d.bind(town,150,100,{},s::List{s::Value{s::Object{{2,{I(quest_id)}}}}});
+    d.bind(town,150,100,{},s::List{s::Value{s::Object{{2,{I(quest_id)}}}}},5,100);
     check(d.tick()==c::TickResult::done&&d.log().find("main-quest=PASS count=1 last=117")!=std::string::npos,"PASS sau khi trạng thái đã lưu");
     check(d.indeterminate==0&&d.rejected==0,"không ý định nào bỏ dở");
+    check(d.tracer.kinds["dialog"]>=4&&d.tracer.kinds["hit"]>=2&&d.tracer.kinds["cast"]>=2&&d.tracer.kinds["hunt"]>=2,"vết dialog/hit/cast/hunt ghi qua GameIo::trace");
+}
+
+// Qua cổng cùng socket: Mover giữ ý định cổng, bộ não báo region_entry cho worker, rồi đăng nhập lại xác nhận.
+static void portal_region(){
+    logs.str("");
+    Driver d(game());d.bind(6,300,100,{},{});
+    check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới: role_loaded");
+    d.tick();
+    check(d.sent.size()==1&&d.sent[0].command==123,"đứng ở cổng: gửi yêu cầu qua cổng");
+    check(!d.brain->region_entry(),"chưa có phản hồi map thì chưa chờ chuyển vùng");
+    d.message(123,"scmap_change",{{1,{I(17)}},{2,{I(7)}},{3,{I(town)}},{4,{I(100)}},{5,{I(100)}},{7,{I(-1)}}});
+    auto entry=d.brain->region_entry();
+    check(entry&&entry->destination_map==town&&c::same_authority(entry->session,d.id),"phản hồi map đúng cửa ra: chờ chuyển vùng sang map đích");
+    check(!d.brain->scene_pulse_allowed(),"không gửi xung vị trí khi đang qua cổng");
+    check(d.with_io([&](c::GameIo& io){return d.brain->region_entered(io);}),"server đặt bot lên map đích: ghi nhận");
+    check(d.indeterminate==1&&!d.brain->region_entry(),"ý định cổng chờ đối chiếu ở lần đăng nhập mới");
+    d.brain->socket_closed(d.id,d.now,[](auto&&...){return true;});
+    ++d.id.connection_generation;d.bind(town,100,100,{},{});
+    check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới sau cổng");
+    d.tick();
+    check(d.confirmed==1&&d.log().find("main-portal=PASS task=117 from=6 to=35 entry=100,100 same-socket=1")!=std::string::npos,"đăng nhập lại xác nhận cổng");
 }
 
 static void blocked_reasons(){
@@ -189,6 +228,6 @@ static void blocked_reasons(){
     check(!far.brain->scene_pulse_allowed(),"không gửi xung vị trí khi đang chờ xác nhận di chuyển");
 }
 
-int main(){try{accept_hunt_and_turn_in();blocked_reasons();
+int main(){try{accept_hunt_and_turn_in();portal_region();blocked_reasons();
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}

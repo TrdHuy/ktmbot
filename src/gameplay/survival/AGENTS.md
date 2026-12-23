@@ -12,7 +12,7 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 
 Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
 
-Khóa: chung + tùy chọn `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop` (nội dung file cùng tên). Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn trên map săn được phép, mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`). Chưa thấy nhiệm vụ đang làm nên ăn theo map săn, không theo nhiệm vụ săn đang mở.
+Khóa: chung + tùy chọn `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop` (nội dung file cùng tên). Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) chỉ khi `set_focus` báo đang săn TaskType 1/2 chưa đủ tiến độ, như đường cũ. Kiểm hồi phục so cả nhiệm vụ, tiến độ trong focus. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
 
 ## Contract dùng
 

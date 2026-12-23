@@ -12,7 +12,7 @@ Tìm đường trên lưới map, đi từng đoạn có xác nhận của serve
 
 Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
 
-Khóa: chung + tùy chọn `movement-recovery` (nội dung file `movement-recovery.txt`, bật hành trình tự gỡ kẹt). Cài đặt `mover.cpp` (`GridMover`), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`.
+Khóa: chung + tùy chọn `movement-recovery` (nội dung file `movement-recovery.txt`, bật hành trình tự gỡ kẹt). Cài đặt `mover.cpp` (`GridMover`), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`. Cổng cùng socket: `region_entry` có giá trị khi đã nhận phản hồi map đúng cửa ra; `region_entered` ghi nhận rồi chờ đăng nhập lại để xác nhận.
 
 ## Contract dùng
 

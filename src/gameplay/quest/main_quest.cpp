@@ -6,7 +6,7 @@
 #include "npc_approach.hpp"
 #include "policy_values.hpp"
 #include <ktmcore/session/play_actions.hpp>
-#include <openssl/sha.h>
+#include <climits>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -15,12 +15,10 @@ namespace ktmbot::gameplay::quest {
 namespace {
 namespace geo=ktmcore::gameplay;
 
-std::string sha256(std::string_view s){
-    unsigned char digest[SHA256_DIGEST_LENGTH];
-    SHA256(reinterpret_cast<const unsigned char*>(s.data()),s.size(),digest);
-    std::ostringstream out;out<<std::hex<<std::setfill('0');
-    for(auto b:digest)out<<std::setw(2)<<unsigned(b);
-    return out.str();
+// Ghép số thành chuỗi cho vết (trace), như observability::trace của đường cũ.
+template<class... A> void trace(const GameIo& io,std::string_view kind,const A&... parts){
+    if(!io.trace||!io.trace->enabled())return;
+    std::ostringstream out;(out<<...<<parts);io.trace->add(kind,out.str());
 }
 // Ô đi được theo Obs.txt của MapInfo (cùng luật với GridSet::walkable của đường cũ).
 struct Walk {
@@ -36,20 +34,23 @@ struct Walk {
         return x<map->cols-1&&y<map->rows-1&&map->walkable[std::size_t(x)*map->rows+y]==1;
     }
 };
-// QuestDef -> Task. GameData chưa có phần thưởng, cấp tối đa, giới tính, phái, vị trí dùng vật phẩm:
-// các trường đó để trống và rewards_known=false (xem AGENTS.md, mục thiếu contract).
-Task task_from(const contracts::QuestDef& q,int prev){
-    Task t;t.id=q.id;t.category=q.kind;t.prev=prev>0?prev:-1;t.next=q.next>0?q.next:-1;
-    t.min_level=q.min_level;t.max_level=std::max(q.min_level,1000);
+// QuestDef (GameData tra từ config server lúc chạy) -> Task của engine chính tuyến: cùng ý nghĩa với các
+// attribute SystemTasks.xml mà Catalog::load của đường cũ đọc.
+Task task_from(const contracts::QuestDef& q){
+    Task t;t.id=q.id;t.category=q.kind;t.prev=q.prev>0?q.prev:-1;t.next=q.next>0?q.next:-1;
+    t.min_level=q.min_level;t.max_level=q.max_level>0?q.max_level:INT_MAX;t.sex=q.sex;t.faction=q.faction;
     t.source_npc=q.accept_npc;t.destination_npc=q.finish_npc;t.target_type=int(q.target);
     t.target_npc=q.target_id;t.target_num=q.target_count;
     t.source_map=q.accept_map;t.destination_map=q.finish_map;t.target_map=q.target_map;
-    if(q.target_item>0)t.props=std::to_string(q.target_item);
-    t.target_position="-1|-1";
-    if(!q.answers.empty()&&q.answers.front()>0){
-        t.question="?|";
-        for(int i=1;i<=q.answers.front();++i){if(i>1)t.question+="\n";t.question+=i==q.answers.front()?"#":"-";}
-    }
+    // Engine chỉ nhận đúng một vật phẩm mục tiêu (required_item); nhiều món thì để chuỗi ghép để bị chặn rõ.
+    if(q.target==contracts::QuestTarget::monster_drop&&q.target_item>0)t.props=std::to_string(q.target_item);
+    else for(std::size_t i=0;i<q.target_items.size();++i)t.props+=(i?",":"")+std::to_string(q.target_items[i].item);
+    t.target_position=q.target_pos?std::to_string(q.target_pos->x)+"|"+std::to_string(q.target_pos->y):"-1|-1";
+    t.question=q.question;
+    t.experience=q.reward.exp;t.silver=q.reward.silver;t.bound_silver=q.reward.bound_silver;t.bound_coins=q.reward.bound_coins;
+    for(std::size_t i=0;i<q.reward.items.size();++i)
+        t.reward_items+=(i?"#":"")+std::to_string(q.reward.items[i].item)+","+std::to_string(q.reward.items[i].count);
+    if(q.reward.other)t.other_rewards="1";
     return t;
 }
 
@@ -71,10 +72,10 @@ class MainQuest final : public Activity {
     std::string id_="main_quest";
     policy::Bounded limits_;
     Catalog tasks_;
-    bool rewards_known_=false;
+    int current_task_=0;
+    std::uint64_t traced_menu_=0;
     std::map<std::pair<int,int>,ItemUseRule> item_rules_;
     unsigned npc_probes_=0;float npc_probe_radius_=0;
-    std::uint64_t item_click_gap_=0;
     Observed observed_;
     std::optional<Pending> pending_;
     bool active_=true,moving_=false,hunting_=false,buying_=false;
@@ -92,7 +93,6 @@ class MainQuest final : public Activity {
     static constexpr std::uint64_t bag_rewrite_guard_ms=7000,bag_rewrite_overdue_ms=12000,bag_rewrite_click_lock_ms=500;
     std::uint64_t bag_bound_at_=0,bag_rewritten_at_=0;
     bool bag_rewritten_=false;
-    std::uint64_t item_click_at_=0,item_click_not_before_=0;
 
     bool click_lock_over(std::uint64_t now)const{
         return !bag_rewritten_||(now>=bag_rewritten_at_&&now-bag_rewritten_at_>=bag_rewrite_click_lock_ms);
@@ -101,15 +101,9 @@ class MainQuest final : public Activity {
         return bag_rewritten_||!bag_bound_at_||now<bag_bound_at_||now-bag_bound_at_<bag_rewrite_guard_ms||
             now-bag_bound_at_>=bag_rewrite_overdue_ms;
     }
-    bool item_click_ready(std::uint64_t now)const{
-        if(!click_lock_over(now))return false;
-        return !item_click_gap_||(now&&now>=item_click_at_&&now>=item_click_not_before_&&now<=UINT64_MAX-item_click_gap_);
-    }
-    bool note_item_click(std::uint64_t now){
-        if(!item_click_gap_)return true;
-        if(!now||now<item_click_at_||now>UINT64_MAX-item_click_gap_)return false;
-        item_click_at_=now;item_click_not_before_=std::max(item_click_not_before_,now+item_click_gap_);return true;
-    }
+    // Click vật phẩm (gói 160) theo nhịp chung với sống sót; click NPC chỉ chờ khóa sau khi server ghi lại túi.
+    bool item_click_ready(std::uint64_t now)const{return ports_.clicks.ready(now);}
+    bool note_item_click(std::uint64_t now){if(!now)return false;ports_.clicks.note(now);return true;}
     void block(std::string why){
         if(why!=last_reason_){std::cout<<"main-quest=BLOCKED reason="<<why<<"\n"<<std::flush;last_reason_=std::move(why);}
     }
@@ -126,10 +120,10 @@ class MainQuest final : public Activity {
         if(!pending_||!finish)return false;
         return finish({pending_->request,contracts::RequestPhase::indeterminate,false,false},pending_->request.session,reason,false);
     }
-    // Nhiệm vụ server báo (đang làm, đã xong) mà catalog dựng từ GameData chưa có thì thêm từ GameData.
+    // Nhiệm vụ server báo (đang làm, đã xong) mà catalog dựng từ main_line() chưa có thì thêm từ GameData.
     void ensure_known(){
-        if(rewards_known_||!data_)return;
-        auto add=[&](int id){if(!tasks_.find(id))if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q,-1));};
+        if(!data_)return;
+        auto add=[&](int id){if(!tasks_.find(id))if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q));};
         for(const auto& [id,a]:observed_.active_tasks())add(id);
         for(int id:observed_.completed_tasks())add(id);
     }
@@ -250,9 +244,9 @@ class MainQuest final : public Activity {
         }
         case Kind::turnin:proof=new_menu&&menu->dialog.choices.size()==1&&menu->dialog.choices.contains(p.task)&&param().empty();break;
         case Kind::complete:case Kind::answer:
-            // GameData chưa có phần thưởng: khi đó chỉ đòi server báo xong và nhiệm vụ không còn đang làm.
-            proof=observed_.completed(p.task)&&!active&&(!rewards_known_||rewards_observed(*task,p.items,world,
-                 observed_.gained()-p.gain,p.silver,p.bound));
+            // Server báo xong, nhiệm vụ không còn đang làm, và thưởng (exp, bạc, vật phẩm) về đúng như QuestDef.
+            proof=observed_.completed(p.task)&&!active&&rewards_observed(*task,p.items,world,
+                 observed_.gained()-p.gain,p.silver,p.bound);
             turned=proof;break;
         }
         if(!proof){
@@ -291,19 +285,8 @@ public:
         if(!v){fail(error);return;}
         limits_=*v;
         if(!data_){fail("main quest requires loaded game data");return;}
-        if(const auto* xml=policy::text(values,"SystemTasks.xml")){
-            // Cùng nguồn với đường cũ (Config/KT_Task/SystemTasks.xml của server): đủ phần thưởng và điều kiện.
-            auto loaded=Catalog::load(*xml,sha256(*xml),error);
-            if(!loaded){fail("invalid quest XML: "+error);return;}
-            tasks_=std::move(*loaded);rewards_known_=true;
-        }else{
-            tasks_=Catalog(data_->source_sha());
-            int prev=-1;
-            for(int id:data_->main_line()){
-                if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q,prev));
-                prev=id;
-            }
-        }
+        tasks_=Catalog(data_->source_sha());
+        for(int id:data_->main_line())if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q));
         if(const auto* text=policy::text(values,"item-use")){
             std::istringstream rules(*text);ItemUseRule rule;
             while(rules>>rule.map>>rule.item>>rule.min_level>>rule.choice>>rule.script_sha>>std::quoted(rule.choice_label)){
@@ -320,18 +303,16 @@ public:
                 fail("invalid NPC probe policy");return;
             }
         }
-        // Khoảng cách click vật phẩm dùng chung của server (cột item_click_ms trong combat-potions.txt).
-        if(const auto* text=policy::text(values,"combat-potions")){
-            std::istringstream lines(*text);std::string line;
-            while(std::getline(lines,line)){
-                std::istringstream row(line);std::string kind;std::uint64_t f[7]{};
-                if(row>>kind&&kind=="item"&&row>>f[0]>>f[1]>>f[2]>>f[3]>>f[4]>>f[5]>>f[6])item_click_gap_=std::max(item_click_gap_,f[6]);
-            }
-        }
     }
     [[nodiscard]] const std::string& id()const override{return id_;}
     [[nodiscard]] bool ready(const GameIo&)const override{return !failed_&&!done_;}
     void set_active(bool active)override{active_=active;}
+    [[nodiscard]] std::optional<ActivityFocus> focus()const override{
+        if(failed_||done_||!current_task_)return {};
+        const auto* t=tasks_.find(current_task_);const auto* a=observed_.active(current_task_);
+        if(!t||!a)return {};
+        return ActivityFocus{t->id,contracts::QuestTarget(t->target_type),a->progress,quest::ready(*t,*a),int(a->db_id)};
+    }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
         if(done_)return TickResult::done;
@@ -368,6 +349,7 @@ public:
         auto goal=main_goal(tasks_,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
         if(!goal.task){block(goal.reason);return TickResult::idle;}
         const auto& t=*goal.task;
+        current_task_=t.id;
         if(!supported_main_target(t.target_type)){block("target type "+std::to_string(t.target_type)+" not yet dispatched");return TickResult::idle;}
         const auto* active=observed_.active(t.id);
         if(!active&&(t.target_type==1||t.target_type==2)&&!can_hunt(map,t)){
@@ -472,7 +454,7 @@ public:
             default:block(decision.reason);return TickResult::idle;
             }
             if(p.kind==Kind::complete||p.kind==Kind::answer){
-                if(!active||(rewards_known_&&!reward_capacity(t,world))||!item_totals(world)||t.bound_coins!=0){
+                if(!active||!reward_capacity(t,world)||!item_totals(world)||t.bound_coins!=0){
                     block("reward capacity/shape not verified");return TickResult::idle;
                 }
                 p.items=*item_totals(world);p.gain=observed_.gained();p.silver=role.number(7);p.bound=role.number(41);
@@ -484,6 +466,7 @@ public:
                 if(choice.kind!=npc::Selection::Kind::choice){block(choice.reason);return TickResult::idle;}
                 packet=world.dialog_reply(io.schema,{menu->dialog.conversation_id,actor,{}},choice.option,-1);
                 if(!packet){block("core rejected dialog reply");return TickResult::idle;}
+                trace(io,"dialog","reply id=",menu->dialog.conversation_id," actor=",actor," option=",choice.option);
             }
             p.request={view.session,std::string("main.quest.")+label(p.kind),intent(io,label(p.kind)),now+limits_.reply_ms,true};
         }
@@ -512,6 +495,10 @@ public:
             bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;
         }
         observed_.observe(frame.command,ev,*io.view.server_state,io.view.session,io.now_ms);
+        if(const auto& menu=observed_.menu();menu&&menu->serial!=traced_menu_){
+            traced_menu_=menu->serial;
+            trace(io,"dialog","open id=",menu->dialog.conversation_id," actor=",menu->dialog.actor_id," choices=",menu->dialog.choices.size());
+        }
         if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;bag_rewritten_at_=io.now_ms;}
     }
     void interrupted(const contracts::FinishIntent& finish)override{

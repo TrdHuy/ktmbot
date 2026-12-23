@@ -12,7 +12,7 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 
 Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
 
-Khóa: chung + tùy chọn `SystemTasks.xml` (nội dung, đủ thưởng và tiền điều kiện như đường cũ), `item-use`, `npc-probe`, `combat-potions` (khoảng cách click vật phẩm). Không có `SystemTasks.xml` thì danh sách nhiệm vụ dựng từ `GameData::main_line()`/`quest()` (thiếu thưởng nên bằng chứng hoàn thành chỉ dựa vào gói 139 và lịch sử nhiệm vụ). Cài đặt `main_quest.cpp`; log `main-step=`, `main-task=`, `main-quest=BLOCKED reason=`, `main-quest=PASS`.
+Khóa: chung + tùy chọn `item-use`, `npc-probe`. Danh sách nhiệm vụ dựng từ `GameData::main_line()`/`quest()`: điều kiện (`max_level`, `sex`, `faction`, `prev`), vật phẩm mục tiêu (`target_items`), vị trí (`target_pos`), câu đố (`question`) và thưởng (`reward`) đều từ `QuestDef`. Trước khi trả kiểm túi đủ chỗ (`reward_capacity`); trả xong chỉ xác nhận khi exp, bạc, bạc khóa, vật phẩm về đúng `reward` (`rewards_observed`). Click vật phẩm theo `Ports::clicks`. `focus()` báo nhiệm vụ đang làm cho sống sót. Vết `dialog` qua `GameIo::trace`. Cài đặt `main_quest.cpp`; log `main-step=`, `main-task=`, `main-quest=BLOCKED reason=`, `main-quest=PASS`.
 
 ## Contract dùng
 

@@ -13,6 +13,11 @@
 
 namespace ktmbot::gameplay::combat {
 namespace {
+// Vết chi tiết (hit, cast, hunt) như observability::trace của đường cũ; GameIo::trace null thì bỏ qua.
+template<class... A> void trace(const GameIo& io,std::string_view kind,const A&... parts){
+    if(!io.trace||!io.trace->enabled())return;
+    std::ostringstream out;(out<<...<<parts);io.trace->add(kind,out.str());
+}
 namespace geo=ktmcore::gameplay;
 
 struct HuntResource {BasicAttackRule rule;std::vector<geo::Position> spawns;};
@@ -231,6 +236,8 @@ public:
         const auto id=target_.select(scene,view.session,task_id(),map,goal_->monster,6000);
         const auto* mob=scene.monster(id);
         const auto& rule=res->rule;
+        trace(io,"hunt","task=",task_id()," progress=",kills_," visible=",seen->monsters.size()," target=",id,
+              " distance=",mob?(here-mob->point).length():-1.f," range=",rule.range);
         std::vector<geo::Position> destinations;
         if(mob&&(here-mob->point).length()<=rule.range&&grid->clear(here,mob->point)){
             auto& learned=seen->learned.front();
@@ -276,14 +283,23 @@ public:
         return TickResult::working;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
+        const auto& id=io.view.session;
+        for(const auto& value:ev.combat.hits){const auto& h=value.hit;
+            if(h.source==id.role_id||h.target==id.role_id||(pending_&&h.target==pending_->actor))
+                trace(io,"hit","source=",h.source," target=",h.target," kind=",h.kind," amount=",h.amount," hp=",h.hp);}
         if(!pending_||!contracts::same_authority(pending_->request.session,io.view.session))return;
         const int cmd=frame.command;
         pending_->hit.observe(cmd,ev,io.view.session,io.now_ms);
         if(cmd==183&&io.view.server_state){
             const auto& monsters=io.view.server_state->population.monsters;
             const auto mob=monsters.find(pending_->actor);
-            if(mob!=monsters.end()&&mob->second&&mob->second->number(9)==0)pending_->hit.target_fell(io.view.session,io.now_ms);
+            if(mob!=monsters.end()&&mob->second&&mob->second->number(9)==0){
+                pending_->hit.target_fell(io.view.session,io.now_ms);
+                trace(io,"cast","target=",pending_->actor," died");
+            }
         }
+        if(cmd==45009||!ev.combat.hits.empty())trace(io,"cast","target=",pending_->actor," cmd=",cmd,
+            " ack=",pending_->hit.ack().value_or(-1)," hit=",pending_->hit.hit().has_value()," ambiguous=",pending_->hit.ambiguous());
     }
     void interrupted(const contracts::FinishIntent& finish)override{
         if(pending_){(void)unresolved(finish);fail("connection lost with pending action; manual reconciliation required");}

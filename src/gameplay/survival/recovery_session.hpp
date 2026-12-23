@@ -47,7 +47,9 @@ class RecoverySession {
         for(auto byte:value)out<<std::setw(2)<<unsigned(byte);
         return out.str();
     }
-    static std::optional<std::string> context(const contracts::CoreStateView& view){
+    // Việc hoạt động đang làm (ActivityFocus): hồi phục không được làm đổi nhiệm vụ hay tiến độ.
+    std::string focus_="task=0;progress=0;db=0";
+    std::optional<std::string> context(const contracts::CoreStateView& view)const{
         if(!view.fresh_for(view.session))return {};
         const auto& world=*view.server_state;const auto& role=world.character.role;
         std::array<std::int64_t,4> values{};const std::array<int,4> tags{5,9,7,41};
@@ -70,7 +72,7 @@ class RecoverySession {
             for(std::size_t i=0;i<row.size();++i){if(i)bag+=",";bag+=std::to_string(row[i]);}bag+="\n";
         }
         return "level="+std::to_string(values[0])+";xp="+std::to_string(values[1])+";silver="+
-            std::to_string(values[2])+";bound="+std::to_string(values[3])+";bag-sha="+digest(bag);
+            std::to_string(values[2])+";bound="+std::to_string(values[3])+";"+focus_+";bag-sha="+digest(bag);
     }
     void block(std::string why){
         if(last_reason_!=why){last_reason_=std::move(why);std::cout<<"main-recovery=BLOCKED reason="<<last_reason_<<"\n"<<std::flush;}
@@ -109,6 +111,9 @@ public:
     // fields repeat. The first valid online tick starts the delay, after the
     // owning socket has queued normal C124. Never erase an admitted action.
     void rebound(){entry_.reset();}
+    void set_focus(int task,int progress,int db){
+        focus_="task="+std::to_string(task)+";progress="+std::to_string(progress)+";db="+std::to_string(db);
+    }
     std::optional<std::pair<contracts::SessionIdentity,int>> region_entry()const{
         if(failed_||!pending_)return {};
         const auto* revive=std::get_if<Revive>(&*pending_);if(!revive)return {};
