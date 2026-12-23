@@ -79,6 +79,22 @@ int main(){try{
         r.mover.accept=false;Rig x(data(c::QuestTarget::kill_monster));x.mover.accept=false;x.w.bind(6,100,100);x.w.tick(*x.quest);
         check(x.w.sent.empty()&&x.quest->status().reason.find("not reachable")!=std::string::npos,"Mover từ chối thì báo chặn rõ");
     }
+    {   // Cùng mã NPC ở nhiều map (DestMapCode âm): đi tới chỗ ít chặng cổng nhất, không theo thứ tự config.
+        // Config liệt kê chỗ ở map 90 (3 chặng 6→28→91→90) trước chỗ ở map 35 (1 chặng 6→35).
+        auto d=data(c::QuestTarget::kill_monster);d->add_map(28);d->add_map(91);d->add_map(90);
+        d->npc_spots.insert(d->npc_spots.begin(),c::NpcSpot{90,3583,{150,100}});
+        d->gate_list.push_back({6,8,{100,300},60,28,{100,100}});
+        d->gate_list.push_back({28,9,{300,100},60,91,{100,100}});
+        d->gate_list.push_back({91,10,{300,100},60,90,{100,100}});
+        Rig r(d);r.w.bind(6,100,100);r.w.tick(*r.quest);
+        check(r.mover.goals.size()==1&&r.mover.goals[0].map==35,"NPC nhiều map: chọn map ít chặng nhất");
+        // Map gần hơn vượt cấp bot thì không tính đường đó.
+        auto e=data(c::QuestTarget::kill_monster);e->maps[35].level=99;e->add_map(90);
+        e->npc_spots.push_back(c::NpcSpot{90,3583,{150,100}});
+        e->gate_list.push_back({6,8,{100,300},60,90,{100,100}});
+        Rig x(e);x.w.bind(6,100,100);x.w.tick(*x.quest);
+        check(x.mover.goals.size()==1&&x.mover.goals[0].map==90,"map vượt cấp thì đi chỗ khác đủ cấp");
+    }
     {   // Mua: vật phẩm mục tiêu lấy từ QuestDef::target_items (PropsName), giao cho Buyer.
         auto d=data(c::QuestTarget::buy);d->quests[117].target_items={{128,2}};
         Rig r(d);r.w.bind(35,400,400,active(0));r.w.tick(*r.quest);
