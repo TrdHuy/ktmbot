@@ -19,6 +19,7 @@ src/
   observability/   trace theo từng bot
   manager/         admin HTTP API cho dashboard
   worker/          tiến trình worker: lease, kết nối, gọi bộ não mỗi nhịp
+  viewer/          kênh xem live cho client Godot chế độ khán giả (#228)
   gameplay/        bộ não: sống sót trước, rồi hoạt động theo thứ tự ưu tiên
     contract/      ports.hpp: Mover, Hunter, Buyer, Survival, Looter, Builder, Activity
     movement/      đi, tìm đường, qua cổng
@@ -37,6 +38,8 @@ Gốc nối như sau:
 - `run_worker`: mở `persistence`, nạp `gamedata`, dựng `observability`. Sau đó đưa
   pool kết nối `session::make_connection_pool` và `gameplay::make_brain` vào `worker::run` qua `WorkerPorts`.
 - `run_manager`: mở `persistence` rồi gọi `manager::serve`.
+- Kênh xem (file lắp ráp `worker_app.cpp`): `run_worker` dựng `viewer::make_feed_hub` (trừ khi `KTM_BOT_VIEWER=0`; lỗi mở hub thì in `viewer=OFF reason=...` và chạy tiếp), in `viewer-port=<n>`, rồi đưa adapter `FrameTap` → `FeedHub` vào worker. Chỉ file này thấy cả `worker/contract` và `viewer/contract`.
+- Tạm thời tới khi `worker::run` xong: `run_worker` gọi `worker::run_daemon(args, frames)`; chương trình `app/ktmbot-worker.cpp` chỉ gọi `run_worker`.
 
 ## Contract cung cấp
 
