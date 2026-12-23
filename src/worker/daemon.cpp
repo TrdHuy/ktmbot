@@ -51,12 +51,6 @@ int from_policy(const std::map<std::string,db::Value>& p,const std::string& key,
 // Tạm thời (worker/contract): vòng worker cũ, trước đây là main(). Xóa khi worker::run(ports, world) xong.
 // data: dữ liệu game gốc đã nạp từ KTM_BOT_GAME_CONFIG; nullptr khi gốc không được cấu hình (khi đó
 // không chạy được luồng chính tuyến).
-// Bản cũ theo contract, giữ tới khi gốc chuyển sang bản có data (PR gốc xóa cùng lúc).
-// Worker không còn đọc file sinh sẵn nên không có data thì chính tuyến từ chối chạy.
-int ktmbot::worker::run_daemon(const std::vector<std::string>& args,FrameTap* frames){
-    return run_daemon(args,frames,nullptr);
-}
-
 int ktmbot::worker::run_daemon(const std::vector<std::string>& args,FrameTap* frames,
                                std::shared_ptr<const contracts::GameData> data){
     const int argc=static_cast<int>(args.size());
