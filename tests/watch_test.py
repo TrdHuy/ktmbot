@@ -258,8 +258,14 @@ class WatchTest(unittest.TestCase):
         now[0] += 59.9
         self.assertEqual(tickets.redeem(c, 'bot1'), 'qa')
         d = tickets.issue('qa', 'bot1')
+        page = tickets.issue('qa', 'bot1', page=True)
         now[0] += 60.1
         self.assertIsNone(tickets.redeem(d, 'bot1'), 'hết hạn')
+        # Vé của trang xem chờ game web tải xong (điện thoại có thể mất vài phút) nhưng vẫn có hạn.
+        self.assertEqual(tickets.redeem(page, 'bot1'), 'qa')
+        late = tickets.issue('qa', 'bot1', page=True)
+        now[0] += 600.1
+        self.assertIsNone(tickets.redeem(late, 'bot1'), 'vé trang cũng hết hạn')
 
     # --- WebSocket ---
     def test_rfc6455_accept_key(self):

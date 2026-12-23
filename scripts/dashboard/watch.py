@@ -22,6 +22,10 @@ from cluster import Refused
 GUID = b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 SUBPROTOCOL = 'ktm-watch'
 TICKET_SECONDS = 60
+# Vé nhúng trong trang xem sống gấp PAGE_TICKET_FACTOR lần (mặc định 10 phút): game web phải tải engine và
+# content (lần đầu ~70 MB) rồi mới nối kênh xem, điện thoại qua mạng di động mất hơn một phút.
+# Vé vẫn dùng một lần và gắn đúng một bot.
+PAGE_TICKET_FACTOR = 10
 MAX_TICKETS = 256
 MAX_RECORD = 8 << 20          # bản ghi hub lớn hơn mức này là lỗi giao thức
 MAX_BACKLOG = 2 << 20         # trình duyệt chậm hơn mức này thì đóng
@@ -54,14 +58,14 @@ class Tickets:
         self.seconds, self.clock = seconds, clock
         self.items, self.lock = {}, threading.Lock()
 
-    def issue(self, cluster, bot):
+    def issue(self, cluster, bot, page=False):
         with self.lock:
             now = self.clock()
             self.items = {t: v for t, v in self.items.items() if v[2] > now}
             if len(self.items) >= MAX_TICKETS:
                 raise Refused('Có quá nhiều vé xem đang chờ, hãy thử lại sau ít giây')
             ticket = secrets.token_urlsafe(32)
-            self.items[ticket] = (cluster, bot, now + self.seconds)
+            self.items[ticket] = (cluster, bot, now + self.seconds * (PAGE_TICKET_FACTOR if page else 1))
             return ticket
 
     def redeem(self, ticket, bot):
@@ -190,13 +194,13 @@ class Watch:
         found = next((b for b in cluster.source.snapshot()['bots'] if b['id'] == bot), None)
         return found is not None and found['state'] == 'online'
 
-    def issue(self, cluster_name, bot):
+    def issue(self, cluster_name, bot, page=False):
         cluster = self.app.cluster(cluster_name)
         if not self.online(cluster, bot):
             raise Refused('Bot chưa online')
         if cluster.viewer_port() is None:
             raise Refused('Worker chưa mở kênh xem')
-        return {'ticket': self.tickets.issue(cluster_name, bot), 'expires_in': TICKET_SECONDS}
+        return {'ticket': self.tickets.issue(cluster_name, bot, page), 'expires_in': self.tickets.seconds * (PAGE_TICKET_FACTOR if page else 1)}
 
     def connect(self, ticket, bot):
         """Socket tới hub nếu vé đúng; ngược lại None (vé đã bị hủy)."""

@@ -198,6 +198,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return self.reply(502, {'error': 'Không nối được kênh xem của worker'})
         if hub is None:
+            self.audit(f'/watch {bot} refused: vé sai hoặc hết hạn')
             return self.reply(403, {'error': 'Vé xem không hợp lệ hoặc đã hết hạn'})
         with hub:
             self.send_response(101, 'Switching Protocols')
@@ -218,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
         if index is None or not BOT_ID.fullmatch(bot):
             return self.reply(404, {'error': 'Chưa cấu hình web_client_dir hoặc chưa có bản web'})
         cluster = urlsplit(self.path).query and parse_qs(urlsplit(self.path).query).get('cluster', [''])[0]
-        ticket = self.app.watch.issue(cluster, bot)['ticket']
+        ticket = self.app.watch.issue(cluster, bot, page=True)['ticket']
         scheme = 'wss' if self.headers.get('X-Forwarded-Proto') == 'https' else 'ws'
         nonce = secrets.token_urlsafe(16)
         scheme_page = 'https' if scheme == 'wss' else 'http'
