@@ -1,8 +1,8 @@
 #pragma once
 #include "catalog.hpp"
 #include "../npc/dialogue.hpp"
-#include "../../contracts/capability.hpp"
-#include "../../contracts/worker.hpp"
+#include "../../../libs/gametypes/src/contract/capability.hpp"
+#include "../../../libs/gametypes/src/contract/budget.hpp"
 #include <algorithm>
 #include <optional>
 #include <set>

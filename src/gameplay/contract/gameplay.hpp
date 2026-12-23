@@ -1,7 +1,7 @@
 #pragma once
 
     #include "ports.hpp"
-    #include "../../contract/store.hpp"
+    #include "../../../libs/services/src/contract/store.hpp"
     #include <map>
     #include <memory>
     #include <string>

@@ -1,8 +1,8 @@
 #pragma once
 // Giao diện các module gameplay con cung cấp cho nhau. Module con không gọi nhau trực tiếp:
 // gameplay dựng từng con rồi đưa con trỏ giao diện này cho con cần dùng (architecture §8, quy tắc 1 và 5).
-#include "../../contract/game_data.hpp"
-#include "../../contract/game_io.hpp"
+#include "../../../libs/gametypes/src/contract/game_data.hpp"
+#include "../../../libs/gametypes/src/contract/game_io.hpp"
 #include <cstdint>
 #include <map>
 #include <string>
