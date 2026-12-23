@@ -33,6 +33,7 @@ def free_port():
 
 
 def until(check, seconds=12, step=.05):
+    # Máy CI chạy nhiều test song song: tiến trình thật có thể khởi động chậm vài giây.
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         value = check()
@@ -443,8 +444,8 @@ class Live(unittest.TestCase):
         self.register('bot1', 'bot2')
         for action, desired, state in (('start', 'online', None), ('pause', 'paused', 'paused'), ('resume', 'online', None), ('drain', 'draining', 'draining'), ('start', 'online', None), ('stop', 'offline', 'offline')):
             self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': action})[0], 200)
-            until(lambda: self.bot()['state'] == state if state else self.bot()['owned'], 8)
-            until(lambda: not self.state()['leaving'])
+            until(lambda: self.bot()['state'] == state if state else self.bot()['owned'], 30)
+            until(lambda: not self.state()['leaving'], 30)
             self.assertEqual(self.bot()['desired'], desired)
             self.assertEqual(self.bot('bot2')['desired'], 'offline')
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'nobody', 'action': 'stop'})[0], 409)
@@ -456,7 +457,7 @@ class Live(unittest.TestCase):
             self.assertTrue(self.bot()['trace'])
             self.assertFalse(self.bot('bot2')['trace'])
             self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'start'})
-            until(lambda: self.request('GET', '/api/trace?cluster=qa&id=bot1&file=live')[1]['lines'], 8)
+            until(lambda: self.request('GET', '/api/trace?cluster=qa&id=bot1&file=live')[1]['lines'], 30)
             code, text = self.request('GET', '/api/trace-file?cluster=qa&id=bot1&file=live')
             self.assertEqual((code, 'trace enabled' in text), (200, True))
             self.assertIn('bot1.trace.log', self.last.headers['Content-Disposition'])
@@ -464,8 +465,8 @@ class Live(unittest.TestCase):
             self.request('POST', '/api/bot-trace', {'cluster': 'qa', 'id': 'bot1', 'on': False})
             self.assertFalse(self.bot()['trace'])
             self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'stop'})
-            until(lambda: self.bot()['state'] == 'offline')
-            until(lambda: not self.state()['leaving'])
+            until(lambda: self.bot()['state'] == 'offline', 30)
+            until(lambda: not self.state()['leaving'], 30)
         else:
             self.assertIn('trace', body['error'])
         detail = self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]
