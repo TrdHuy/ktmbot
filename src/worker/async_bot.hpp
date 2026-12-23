@@ -6,7 +6,7 @@
 #include "qa_move.hpp"
 #include "main_quest.hpp"
 #include "../gameplay/social/party_session.hpp"
-#include "../contracts/activity.hpp"
+#include "../../libs/gametypes/src/contract/activity.hpp"
 #include "../gameplay/activities/contract/activities.hpp"
 #include "../session/state/world_projection.hpp"
 #include "../observability/trace.hpp"

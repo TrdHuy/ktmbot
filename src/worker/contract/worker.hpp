@@ -1,10 +1,10 @@
 #pragma once
 
-    #include "../../contract/connection.hpp"
-    #include "../../contract/game_data.hpp"
-    #include "../../contract/game_io.hpp"
-    #include "../../contract/store.hpp"
-    #include "../../contract/trace.hpp"
+    #include "../../../libs/services/src/contract/connection.hpp"
+    #include "../../../libs/gametypes/src/contract/game_data.hpp"
+    #include "../../../libs/gametypes/src/contract/game_io.hpp"
+    #include "../../../libs/services/src/contract/store.hpp"
+    #include "../../../libs/services/src/contract/trace.hpp"
     #include <cstdint>
     #include <functional>
     #include <map>

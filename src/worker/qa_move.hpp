@@ -1,8 +1,8 @@
 #pragma once
 #include "../gameplay/movement/grid.hpp"
 #include "../gameplay/movement/portal.hpp"
-#include "../contracts/worker.hpp"
-#include "../contracts/protocol.hpp"
+#include "../../libs/gametypes/src/contract/budget.hpp"
+#include "../../libs/gametypes/src/contract/protocol.hpp"
 #include "qa_quest.hpp"
 #include <filesystem>
 #include <fstream>
