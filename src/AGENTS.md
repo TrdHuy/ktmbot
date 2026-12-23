@@ -39,7 +39,7 @@ Gốc nối như sau:
   pool kết nối `session::make_connection_pool` và `gameplay::make_brain` vào `worker::run` qua `WorkerPorts`.
 - `run_manager`: mở `persistence` rồi gọi `manager::serve`.
 - Kênh xem (file lắp ráp `worker_app.cpp`): `run_worker` dựng `viewer::make_feed_hub` (trừ khi `KTM_BOT_VIEWER=0`; lỗi mở hub thì in `viewer=OFF reason=...` và chạy tiếp), in `viewer-port=<n>`, rồi đưa adapter `FrameTap` → `FeedHub` vào worker. Chỉ file này thấy cả `worker/contract` và `viewer/contract`.
-- Tạm thời tới khi `worker::run` xong: `run_worker` gọi `worker::run_daemon(args, frames)`; chương trình `app/ktmbot-worker.cpp` chỉ gọi `run_worker`.
+- Tạm thời tới khi `worker::run` xong: `run_worker` nạp `gamedata::load_game_data` từ thư mục config server (`KTM_BOT_GAME_CONFIG`; lỗi nạp thì thoát với lý do) rồi gọi `worker::run_daemon(args, frames, data)`; chương trình `app/ktmbot-worker.cpp` chỉ gọi `run_worker`.
 
 ## Contract cung cấp
 

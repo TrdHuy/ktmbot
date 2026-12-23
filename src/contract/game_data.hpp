@@ -1,6 +1,7 @@
 #pragma once
 // Dữ liệu game lấy từ config của chính server (data-driven, architecture §7).
-// Bot chỉ được dựa vào dữ liệu này, không dựa vào file do script test sinh ra.
+// Bot chỉ được dựa vào dữ liệu này, không dựa vào file do script test sinh ra hay danh sách
+// duyệt tay (quái, NPC, map, cổng, cửa hàng). Server đổi config thì nạp lại là bot chạy theo.
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -12,15 +13,32 @@ struct Point { int x = 0; int y = 0; };
 
 struct MapInfo {
     int id = 0;
-    int width = 0, height = 0;
-    std::vector<std::uint8_t> walkable;   // lưới ô đi được, hàng nối hàng
+    int level = 0;                        // MapLevel: cấp tối thiểu để vào
+    bool copy_scene = false;              // phụ bản: cổng và NPC thường không đưa vào được
+    bool allow_attack = false;            // MapSetting cho dùng kỹ năng tấn công
+    int width = 0, height = 0;            // kích thước map, đơn vị toạ độ game
+    int cell = 20;                        // cạnh một ô lưới, đơn vị toạ độ game
+    int cols = 0, rows = 0;               // số ô theo x và y (Obs.txt)
+    std::vector<std::uint8_t> walkable;   // 1 = đi được; ô (x/cell, y/cell) ở chỉ số col*rows+row (theo cột, như Obs.txt)
 };
 
 struct NpcSpot { int map = 0; int npc = 0; Point at; };
 
-struct Gate { int from_map = 0; Point at; int to_map = 0; Point arrive; };
+// Một cổng trong teleports.xml. Đứng trong radius quanh at thì được đưa tới arrive ở to_map.
+struct Gate { int from_map = 0; int code = 0; Point at; int radius = 0; int to_map = 0; Point arrive; };
 
-struct MonsterSpawn { int map = 0; int monster = 0; int level = 0; std::vector<Point> points; };
+// Một vùng quái trong Monsters.xml của map: count con xuất hiện trong radius quanh at.
+struct SpawnArea { Point at; int radius = 0; int count = 0; };
+
+struct MonsterSpawn {
+    int map = 0; int monster = 0; int level = 0;
+    std::string name;                     // tên trong config, chỉ để ghi log và bằng chứng
+    bool ordinary = false;                // quái thường (MonsterType 0), không phải boss hay quái đặc biệt
+    std::vector<SpawnArea> areas;
+};
+
+// Đòn đánh thường không cần vũ khí, chọn theo thuộc tính trong SkillData (không theo ID cố định).
+struct AttackSkill { int id = 0; int range = 0; int min_level = 0; };
 
 struct ShopOffer {
     int map = 0, npc = 0, shop = 0, tab = 0, offer = 0;
@@ -42,7 +60,12 @@ struct QuestDef {
     int finish_npc = 0, finish_map = 0;
     int next = 0;                          // nhiệm vụ kế tiếp trong chuỗi, 0 nếu hết
     QuestTarget target = QuestTarget::none;
-    int target_map = 0, target_id = 0, target_count = 0;   // NPC, quái, vật phẩm... tùy target
+    // NPC, quái, vật phẩm... tùy target. target_map <= 0 nghĩa là không chỉ định map (TargetMapCode -1, -4, 0):
+    // bot tìm map có target_id qua npcs()/spawns().
+    int target_map = 0, target_id = 0, target_count = 0;
+    // monster_drop: đánh target_id tới khi đủ target_count vật phẩm target_item (PropsName), mỗi con rơi
+    // với tỉ lệ drop_percent (FallPercent). Loại khác để 0.
+    int target_item = 0, drop_percent = 0;
     std::vector<int> answers;              // lựa chọn hội thoại nếu có
 };
 
@@ -55,7 +78,10 @@ public:
     [[nodiscard]] virtual const MapInfo* map(int id) const = 0;
     [[nodiscard]] virtual std::vector<NpcSpot> npcs(int npc) const = 0;
     [[nodiscard]] virtual const std::vector<Gate>& gates() const = 0;
+    // Mọi map có quái này, mỗi map một phần tử. Rỗng nếu config không có.
     [[nodiscard]] virtual std::vector<MonsterSpawn> spawns(int monster) const = 0;
+    // Đòn đánh thường; nullptr nếu config không có đúng một đòn thoả điều kiện.
+    [[nodiscard]] virtual const AttackSkill* basic_attack() const = 0;
     [[nodiscard]] virtual std::vector<ShopOffer> offers(int item) const = 0;
     [[nodiscard]] virtual const QuestDef* quest(int id) const = 0;
     [[nodiscard]] virtual std::vector<int> main_line() const = 0;   // thứ tự chính tuyến theo config

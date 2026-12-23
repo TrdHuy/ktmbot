@@ -12,11 +12,11 @@ Tiến trình worker: nhận bot từ store, giữ lease, mỗi bot một kết 
 
 Port bên nhận khung `FrameTap`/`FrameSink` (§8 quy tắc 8): worker đưa mọi khung của bot và lý do đóng kết nối ra port này, gọi `poll()` mỗi vòng lặp. Worker không biết ai nhận (gốc cắm kênh xem vào).
 
-Tạm thời: `run_daemon(args, frames)` là vòng worker hiện có (`daemon.cpp`, trước đây là `main`). Gốc gọi hàm này trong `run_worker`. Xóa khi `run(ports, world)` xong.
+Tạm thời: `run_daemon(args, frames, data)` là vòng worker hiện có (`daemon.cpp`, trước đây là `main`). Gốc gọi hàm này trong `run_worker`. Xóa khi `run(ports, world)` xong.
 
 ## Contract dùng
 
-`src/contract/` (store, connection, game_io, trace, game_data).
+`src/contract/` (store, connection, game_io, trace, game_data). Quái, NPC, map, cổng, đòn đánh thường lấy từ `contracts::GameData` gốc đưa vào; không đọc `quest-hunt.txt`, `npcs.txt`, `maps.txt`, `portals.txt` sinh sẵn.
 
 ## Code chuyển về đây
 

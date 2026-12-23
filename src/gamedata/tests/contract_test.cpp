@@ -6,4 +6,13 @@ static_assert(static_cast<int>(contracts::QuestTarget::talk)==0);
 static_assert(static_cast<int>(contracts::QuestTarget::join_faction)==9);
 static_assert(static_cast<int>(contracts::QuestTarget::crafting)==10);
 static_assert(static_cast<int>(contracts::QuestTarget::join_event)==12);
-int main(){ return 0; }
+static_assert(std::is_same_v<decltype(&gamedata::load_game_data),
+    std::shared_ptr<const contracts::GameData>(*)(const std::filesystem::path&, std::string&)>);
+static_assert(std::is_same_v<decltype(&contracts::GameData::basic_attack), const contracts::AttackSkill* (contracts::GameData::*)() const>);
+int main(){
+    contracts::MapInfo m;
+    contracts::QuestDef q;
+    contracts::SpawnArea a;
+    contracts::Gate g;
+    return (m.cell == 20 && q.target_item == 0 && q.drop_percent == 0 && a.count == 0 && g.radius == 0) ? 0 : 1;
+}
