@@ -399,6 +399,9 @@ class FactionBuilder final : public Builder {
                 return TickResult::idle;
             }
             if (ports_.mover.status().busy) return TickResult::working;
+            // Mover dừng mà chưa tới: ghi lý do (như quest), không lặp im lặng.
+            if (!ports_.mover.arrived() && !ports_.mover.status().reason.empty())
+                say(j.label + ": chưa tới NPC: " + ports_.mover.status().reason);
             j.stage = Stage::route;
             j.retry = now + decision_ms_;
             return TickResult::working;
