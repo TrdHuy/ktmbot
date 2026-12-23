@@ -193,7 +193,7 @@ inline std::shared_ptr<const ktmcore::serialization::Schema> gameplay_reference_
         {"yue_ka_data", "bool int text int config_card int text", {}},
         });
         if(!result)throw std::runtime_error("invalid pinned gameplay layout catalog");
-        session::install_world_layouts(*result);
+        ktmcore::session::install_world_layouts(*result);
         return std::make_shared<const serialization::Schema>(std::move(*result));
     }();
     return catalog;

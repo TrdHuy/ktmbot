@@ -143,10 +143,12 @@ public:
             CURL* easy=m->easy_handle;
             auto it=running_.find(easy);if(it==running_.end())continue;
             long status=0;curl_easy_getinfo(easy,CURLINFO_RESPONSE_CODE,&status);
+            // Đọc kết quả trước khi dọn handle: m thuộc handle, hết hiệu lực sau curl_easy_cleanup.
+            const CURLcode result=m->data.result;
             auto job=std::move(it->second);running_.erase(it);
             curl_multi_remove_handle(multi_,easy);curl_easy_cleanup(easy);curl_slist_free_all(job->headers);
             job->headers=nullptr;job->curl=nullptr;
-            finish(std::move(job),m->data.result,status);
+            finish(std::move(job),result,status);
         }
     }
     std::vector<AuthResult> completed(){auto out=std::move(results_);results_.clear();return out;}
