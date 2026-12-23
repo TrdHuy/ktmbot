@@ -84,6 +84,7 @@ struct Bot {
     bool activity_known = false;
     std::string activity;
     std::uint64_t next_config = 0;
+    int region_destination = 0;                       // map đích của lần chuyển vùng đã duyệt
     contracts::StartIntent start;
     contracts::FinishIntent finish;
     contracts::Send send;
@@ -201,36 +202,58 @@ private:
         };
         cfg.gameplay = true;
         cfg.observe_gameplay = s_.observe_gameplay;
+        cfg.catalog = nullptr;                        // session dùng catalog gameplay mặc định
         cfg.tracer = bot->tracer;
         bot->connection = p_.connections.open(cfg);
         if (!bot->connection) throw std::runtime_error("connection pool refused bot " + b.id);
 
         contracts::ConnectionHooks hooks;
+        // Vòng đời phiên đi qua bộ não: role_loaded → (region_entry/region_entered)* → socket_closed.
         hooks.on_role_loaded = [this, self](const contracts::SessionIdentity& identity) {
-            return !self->stopped && identity.bot_id == self->record.id && owns(*self);
+            if (self->stopped || self->brain_failed || identity.bot_id != self->record.id || !owns(*self)) return false;
+            const bool ok = with_io(*self, [&](contracts::GameIo& io) { return self->brain->role_loaded(io); });
+            if (!ok) self->tracer->fault("role load rejected by brain: " + self->brain->status().reason);
+            return ok;
         };
-        // Brain chưa có hàm "đang chờ chuyển vùng tới map này" (xem báo cáo PR): tạm duyệt khi bộ não
-        // đang giữa một hành động không được ngắt (đi qua cổng), worker còn giữ lease và chính sách cho phép.
-        hooks.approve_region_entry = [this, self](const contracts::SessionIdentity&, int destination) {
-            const bool ok = !self->stopped && !self->brain_failed && self->policy_allows &&
-                            self->brain->status().busy && owns(*self);
+        hooks.approve_region_entry = [this, self](const contracts::SessionIdentity& identity, int destination) {
+            const auto entry = self->brain->region_entry();
+            const bool ok = !self->stopped && !self->brain_failed && self->policy_allows && entry &&
+                            contracts::same_authority(entry->session, identity) &&
+                            entry->destination_map == destination && owns(*self);
+            if (ok) self->region_destination = destination;
             self->tracer->add("phase", "region-entry map=" + std::to_string(destination) +
                                            " approved=" + (ok ? "1" : "0"));
             return ok;
         };
-        hooks.on_region_entered = [self](const contracts::SessionIdentity& identity) {
-            self->tracer->add("phase", "region-entered generation=" +
-                                           std::to_string(identity.connection_generation));
+        hooks.on_region_entered = [this, self](const contracts::SessionIdentity& identity) {
+            const bool ok = !self->stopped && owns(*self) &&
+                            with_io(*self, [&](contracts::GameIo& io) { return self->brain->region_entered(io); });
+            if (!ok) {
+                self->connection->suspend("main quest portal region lost authority");
+                return;
+            }
+            std::cout << "main-portal-region=PASS role=" << identity.role_id << " map=" << self->region_destination
+                      << " generation=" << identity.connection_generation << "\n" << std::flush;
+            // Đăng nhập lại để server xác nhận vị trí ở map mới; không tính vào ngân sách lỗi mạng.
+            self->reload_requested = true;
+            self->connection->reload("bot vào lại phiên");
         };
-        hooks.on_disconnect = [this, self](const contracts::SessionIdentity&, const std::string& reason) {
+        hooks.on_disconnect = [this, self](const contracts::SessionIdentity& old, const std::string& reason) {
             if (self->stopped) return;
             const bool stopping = !owns(*self);
-            self->brain->interrupted(self->finish);
-            const char* why = stopping ? "bot dừng" : self->reload_requested ? "bot vào lại phiên" : "bot mất kết nối";
+            const bool reload = self->reload_requested;
             self->reload_requested = false;
+            // Nạp lại có chủ đích không phải lỗi: chỉ đóng socket, không ngắt việc đang làm.
+            if (!reload) self->brain->interrupted(self->finish);
+            self->brain->socket_closed(old, monotonic_ms(), self->finish);
+            const char* why = stopping ? "bot dừng" : reload ? "bot vào lại phiên" : "bot mất kết nối";
             if (stopping) self->tracer->add("phase", "interrupted by stop: " + reason);
             else self->tracer->add("phase", std::string("disconnected: ") + reason);
             if (self->sink) self->sink->disconnected(why);
+        };
+        // Mọi gói kết nối đã gửi (cả đăng nhập, nhịp tim của session) tới bên nhận khung đúng một lần.
+        hooks.on_sent = [self](int command, std::span<const std::uint8_t> body) {
+            if (self->sink) self->sink->frame(FrameDirection::bot_to_server, command, body);
         };
         bot->connection->set_hooks(std::move(hooks));
         if (p_.frames) bot->sink = p_.frames->open(b.id);
@@ -273,16 +296,30 @@ private:
             text << "cmd=" << command << " bytes=" << body.size()
                  << " queued=" << self->connection->queued_bytes() << " ok=" << sent;
             self->tracer->add("send", text.str());
-            if (sent && self->sink) self->sink->frame(FrameDirection::bot_to_server, command, body);
             return sent;
         };
+    }
+
+    // Dựng GameIo của bot cho một lần gọi bộ não; mượn, không giữ qua lần gọi sau.
+    template<class F>
+    auto with_io(Bot& bot, F&& fn) -> decltype(fn(std::declval<contracts::GameIo&>())) {
+        const auto view = bot.connection->view();
+        const auto budget = budget_of(bot, view);
+        contracts::GameIo io{view, budget, bot.connection->receiver(), bot.connection->schema(),
+                             monotonic_ms(), bot.start, bot.finish, bot.send, bot.tracer};
+        return fn(io);
     }
 
     // Dừng chủ động: đóng ý định đang chờ, đóng kết nối, báo bên nhận khung.
     void stop(Bot& bot, const char* reason) {
         if (bot.stopped) return;
         bot.stopped = true;
-        try { bot.brain->interrupted(bot.finish); } catch (const std::exception& e) { bot.tracer->fault(e.what()); }
+        try {
+            bot.brain->interrupted(bot.finish);
+            // Socket còn sống thì báo bộ não trước khi đóng; đã đóng rồi thì socket_closed đã được gọi.
+            const auto old = bot.connection->identity();
+            if (old.valid()) bot.brain->socket_closed(old, monotonic_ms(), bot.finish);
+        } catch (const std::exception& e) { bot.tracer->fault(e.what()); }
         bot.connection->close();
         if (bot.sink) bot.sink->disconnected(reason);
     }
@@ -322,13 +359,8 @@ private:
         try {
             bot.connection->poll(now, [&](const ktmcore::serialization::Frame& frame,
                                           const ktmcore::session::WorldEvent& event) {
-                if (!bot.brain_failed) {
-                    const auto view = bot.connection->view();
-                    const auto budget = budget_of(bot, view);
-                    contracts::GameIo io{view, budget, bot.connection->receiver(), bot.connection->schema(),
-                                         monotonic_ms(), bot.start, bot.finish, bot.send};
-                    bot.brain->observe(frame, event, io);
-                }
+                if (!bot.brain_failed)
+                    with_io(bot, [&](contracts::GameIo& io) { bot.brain->observe(frame, event, io); });
                 if (bot.sink) bot.sink->frame(FrameDirection::server_to_bot, frame.command, frame.body);
             });
         } catch (const std::exception& e) {
@@ -363,11 +395,7 @@ private:
                 bot.connection->suspend("scene pulse failed or lost ownership");
                 return;
             }
-            const auto view = bot.connection->view();
-            const auto budget = budget_of(bot, view);
-            contracts::GameIo io{view, budget, bot.connection->receiver(), bot.connection->schema(),
-                                 now, bot.start, bot.finish, bot.send};
-            const auto result = bot.brain->tick(io);
+            const auto result = with_io(bot, [&](contracts::GameIo& io) { return bot.brain->tick(io); });
             log_activity(bot);
             switch (result) {
             case contracts::TickResult::reload:

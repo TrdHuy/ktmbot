@@ -8,6 +8,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -93,13 +94,24 @@ struct FakeConnection : c::GameConnection {
             current = c::ConnectionPhase::online;   // phiên mới
             return;
         }
+        if (heartbeat_once && hooks.on_sent) {
+            heartbeat_once = false;
+            const std::uint8_t hb[] = {0};
+            hooks.on_sent(23, hb);
+        }
         ktmcore::session::WorldEvent event;
         for (int cmd : pending_frames) on_frame(ktmcore::serialization::Frame{cmd, {1, 2}}, event);
         pending_frames.clear();
     }
     c::ConnectionPhase phase() const override { return current; }
     const c::ConnectionMetrics& metrics() const override { return stats; }
-    bool transmit(const ktmcore::serialization::Frame& f) override { transmitted.push_back(f.command); return true; }
+    bool transmit(const ktmcore::serialization::Frame& f) override {
+        transmitted.push_back(f.command);
+        if (hooks.on_sent) hooks.on_sent(f.command, f.body);
+        return true;
+    }
+    int suspends = 0;
+    bool heartbeat_once = true;          // session tự gửi một gói nhịp tim (không qua bộ não)
     std::size_t queued_bytes() const override { return 0; }
     bool tick_scene(std::uint64_t, std::uint64_t) override { ++scenes; return true; }
     void reload(std::string reason) override {
@@ -107,7 +119,7 @@ struct FakeConnection : c::GameConnection {
         if (hooks.on_disconnect) hooks.on_disconnect(identity(), "reload: " + reason);
         current = c::ConnectionPhase::backoff;
     }
-    void suspend(std::string) override { current = c::ConnectionPhase::backoff; }
+    void suspend(std::string) override { ++suspends; current = c::ConnectionPhase::backoff; }
     void close() override { ++closes; current = c::ConnectionPhase::offline; }
     ktmcore::session::Receiver& receiver() override { return rx; }
     const ktmcore::serialization::Schema& schema() const override { return catalog; }
@@ -166,11 +178,13 @@ struct FakePool : c::ConnectionPool {
 struct FakeBrain : c::Brain {
     std::vector<c::TickResult> script;     // kết quả lần lượt của tick; hết thì working
     int ticks = 0, interrupts = 0, behaviors = 0, activities_set = 0;
+    c::BotTracer* tick_trace = nullptr;
     c::Behavior last_behavior;
     std::vector<std::string> ranked;
     bool send_once = true;
     c::TickResult tick(c::GameIo& io) override {
         ++ticks;
+        tick_trace = io.trace;
         g_log.push_back("tick");
         if (send_once && io.budget.worker_owns_lease) {
             send_once = false;
@@ -191,6 +205,18 @@ struct FakeBrain : c::Brain {
     void set_activities(const std::vector<std::string>& r) override { ++activities_set; ranked = r; }
     std::string activity() const override { return "main_quest"; }
     bool scene_pulse_allowed() const override { return true; }
+    // Vòng đời phiên
+    bool role_ok = true, region_ok = true;
+    std::optional<c::RegionEntry> entry;
+    int role_loads = 0, region_enters = 0;
+    std::vector<c::SessionIdentity> closed;
+    c::BotTracer* seen_trace = nullptr;
+    bool role_loaded(const c::GameIo& io) override { ++role_loads; seen_trace = io.trace; return role_ok; }
+    std::optional<c::RegionEntry> region_entry() const override { return entry; }
+    bool region_entered(const c::GameIo& io) override { ++region_enters; seen_trace = io.trace; return region_ok; }
+    void socket_closed(const c::SessionIdentity& old, std::uint64_t, const c::FinishIntent&) override {
+        closed.push_back(old); g_log.push_back("socket_closed");
+    }
 };
 
 struct BrainProxy : c::Brain {
@@ -206,6 +232,12 @@ struct BrainProxy : c::Brain {
     void set_activities(const std::vector<std::string>& r) override { t->set_activities(r); }
     std::string activity() const override { return t->activity(); }
     bool scene_pulse_allowed() const override { return t->scene_pulse_allowed(); }
+    bool role_loaded(const c::GameIo& io) override { return t->role_loaded(io); }
+    std::optional<c::RegionEntry> region_entry() const override { return t->region_entry(); }
+    bool region_entered(const c::GameIo& io) override { return t->region_entered(io); }
+    void socket_closed(const c::SessionIdentity& o, std::uint64_t n, const c::FinishIntent& f) override {
+        t->socket_closed(o, n, f);
+    }
 };
 
 struct FakeTracer : c::BotTracer {
@@ -299,7 +331,15 @@ void lease_open_tick_frames_and_signal(const std::string& password) {
     // Bộ não gửi: ghi ý định kèm lease trước, gói đi qua kết nối và tới FrameSink.
     CHECK(rig.store.intents == 1 && rig.store.intent_epoch == 42);
     CHECK(conn->transmitted == std::vector<int>{55});
-    CHECK(has("sink:b2s:55"));
+    // on_sent: gói của bộ não và gói session tự gửi đều tới FrameSink, mỗi gói đúng một lần.
+    CHECK(std::count(g_log.begin(), g_log.end(), "sink:b2s:55") == 1);
+    CHECK(std::count(g_log.begin(), g_log.end(), "sink:b2s:23") == 1);
+    // GameIo::trace là BotTracer của bot; catalog để session tự chọn.
+    CHECK(rig.brain->tick_trace == &rig.traces.bots["b1"]);
+    CHECK(conn->config.catalog == nullptr && conn->config.observe_gameplay);
+    CHECK(conn->hooks.on_sent && conn->hooks.on_region_entered);
+    // Dừng chủ động khi socket còn sống: socket_closed với identity của phiên đó.
+    CHECK(rig.brain->closed.size() == 1 && rig.brain->closed[0].connection_generation == 1);
     CHECK(std::find(rig.store.statuses.begin(), rig.store.statuses.end(), "starting") != rig.store.statuses.end());
     CHECK(std::find(rig.store.statuses.begin(), rig.store.statuses.end(), "online") != rig.store.statuses.end());
     // Dừng sạch: đóng ý định, đóng kết nối, báo "bot dừng", trả lease, offline.
@@ -351,7 +391,8 @@ void reload_and_network_drop() {
     CHECK(rig.conn()->reloads.size() == 1);
     CHECK(has("disc:bot vào lại phiên"));
     CHECK(index_of("disc:bot vào lại phiên") < index_of("disc:bot mất kết nối"));
-    CHECK(rig.brain->interrupts >= 2);
+    CHECK(rig.brain->interrupts >= 1);
+    CHECK(rig.brain->closed.size() >= 2);            // socket_closed cho cả reload lẫn mất mạng
     CHECK(rig.store.acquired == 1);                  // vẫn cùng lease, không nhận lại bot
 }
 
@@ -387,6 +428,48 @@ void desired_offline() {
     CHECK(rig.store.statuses.back() == "offline");
 }
 
+// Vòng đời phiên: role_loaded, duyệt chuyển vùng theo region_entry, region_entered rồi đăng nhập lại.
+void session_lifecycle() {
+    Rig rig;
+    int step = 0;
+    bool role_true = false, role_false = false, no_entry = true, approve_ok = false, wrong_map = true,
+         wrong_generation = true, entered_failed_suspends = false;
+    rig.pool.each = [&] {
+        auto* conn = rig.conn();
+        if (!conn || !rig.brain || rig.brain->ticks < 1 || step > 0) return;
+        step = 1;
+        const auto id = conn->identity();
+        auto& h = conn->hooks;
+        role_true = h.on_role_loaded(id);
+        rig.brain->role_ok = false;
+        role_false = !h.on_role_loaded(id);
+        rig.brain->role_ok = true;
+        no_entry = !h.approve_region_entry(id, 5);                // bộ não không chờ: không duyệt
+        rig.brain->entry = c::RegionEntry{id, 5};
+        approve_ok = h.approve_region_entry(id, 5);
+        wrong_map = !h.approve_region_entry(id, 6);
+        auto other = id; other.connection_generation = 2;
+        wrong_generation = !h.approve_region_entry(other, 5);
+        h.on_region_entered(id);                                   // true: log PASS rồi reload
+        rig.brain->region_ok = false;
+        conn->current = c::ConnectionPhase::online;
+        const int before = conn->suspends;
+        h.on_region_entered(id);                                   // false: suspend
+        entered_failed_suspends = conn->suspends == before + 1;
+    };
+    rig.pool.stop_when = [&] { return step == 1; };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out);
+    if (!rig.brain || !rig.conn()) { ++failures; return; }
+    CHECK(role_true && role_false && rig.brain->role_loads == 2);
+    CHECK(rig.brain->seen_trace == &rig.traces.bots["b1"]);
+    CHECK(no_entry && approve_ok && wrong_map && wrong_generation);
+    CHECK(rig.brain->region_enters == 2);
+    CHECK(rig.conn()->reloads == std::vector<std::string>{"bot vào lại phiên"});
+    CHECK(has("disc:bot vào lại phiên"));
+    CHECK(entered_failed_suspends);
+}
+
 // Thiếu mật khẩu thì không chạy.
 void missing_password() {
     unsetenv("KTM_BOT_PASSWORD");
@@ -400,11 +483,13 @@ int main() {
     // Mật khẩu giả dựng lúc chạy, không phải bí mật.
     const std::string password = std::string("pw") + "-" + "fake" + std::to_string(1234);
     setenv("KTM_BOT_PASSWORD", password.c_str(), 1);
+    setenv("KTM_BOT_OBSERVE_GAMEPLAY", "1", 1);
     lease_open_tick_frames_and_signal(password);
     lease_lost();
     reload_and_network_drop();
     config_change();
     desired_offline();
+    session_lifecycle();
     missing_password();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "worker run test PASS\n";
