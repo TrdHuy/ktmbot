@@ -4,7 +4,7 @@
     #include <memory>
 
     namespace ktmbot::gameplay::quest {
-    struct Ports { Mover& mover; Hunter& hunter; Buyer& buyer; Builder& builder; };
+    struct Ports { Mover& mover; Hunter& hunter; Buyer& buyer; Builder& builder; ClickClock& clicks; };
     [[nodiscard]] std::unique_ptr<Activity> make_main_quest(const PolicyValues& policy,
                                                             std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                             Ports ports);

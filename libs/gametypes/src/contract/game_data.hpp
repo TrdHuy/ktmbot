@@ -11,6 +11,9 @@ namespace ktmbot::contracts {
 
 struct Point { int x = 0; int y = 0; };
 
+// Một loại vật phẩm và số lượng (PropsName, Taskaward...).
+struct ItemCount { int item = 0; std::int64_t count = 0; };
+
 struct MapInfo {
     int id = 0;
     int level = 0;                        // MapLevel: cấp tối thiểu để vào
@@ -67,6 +70,25 @@ struct QuestDef {
     // với tỉ lệ drop_percent (FallPercent). Loại khác để 0.
     int target_item = 0, drop_percent = 0;
     std::vector<int> answers;              // lựa chọn hội thoại nếu có
+    // Điều kiện nhận (SystemTasks.xml). 0 hoặc -1 trong config nghĩa là không ràng buộc.
+    int max_level = 0;                     // MaxLevel; 0 = không giới hạn
+    int sex = 0;                           // SexCondition; 0 = mọi giới tính
+    int faction = 0;                       // OccupCondition; 0 = mọi phái
+    int prev = 0;                          // PrevTask; 0 = không có (config ghi -1)
+    // Vật phẩm mục tiêu (PropsName, có thể nhiều món) cho mua (3), dùng (4), chuyển (5), thu thập (7), chế (10).
+    // monster_drop vẫn dùng target_item/drop_percent ở trên; target_items khi đó chứa đúng món đó.
+    std::vector<ItemCount> target_items;
+    std::optional<Point> target_pos;       // TargetPos "x|y"; "-1|-1" hoặc "0|0" = không có
+    std::string question;                  // QuestionTable nguyên văn (câu hỏi|đáp án, '#' đánh dấu đáp án đúng)
+    // Thưởng khi trả: dùng để kiểm túi đủ chỗ trước khi trả và xác nhận server đã trả đúng.
+    struct Reward {
+        std::int64_t exp = 0;              // Experienceaward
+        std::int64_t silver = 0;           // Bac
+        std::int64_t bound_silver = 0;     // BacKhoa
+        std::int64_t bound_coins = 0;      // DongKhoa
+        std::vector<ItemCount> items;      // Taskaward "id,count#id,count"
+        bool other = false;                // OtherTaskaward hoặc RandomTaskaward khác rỗng (không biết trước)
+    } reward;
 };
 
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <ktmcore/serialization/framing.hpp>
 #include <ktmcore/serialization/message.hpp>
@@ -34,6 +35,7 @@ struct ConnectionConfig {
     // Bot có chạy gameplay không: quyết định gửi 124 ban đầu và các dòng log gameplay-*.
     bool gameplay = false;
     bool observe_gameplay = false;          // KTM_BOT_OBSERVE_GAMEPLAY
+    // Catalog gói gameplay. nullptr với observe_gameplay = true thì session dùng catalog gameplay mặc định của nó.
     std::shared_ptr<const ktmcore::serialization::Schema> catalog;
     BotTracer* tracer = nullptr;            // mượn; sống lâu hơn kết nối
 };
@@ -49,6 +51,9 @@ struct ConnectionHooks {
     std::function<void(const SessionIdentity&)> on_region_entered;
     // Trước khi hủy socket, với identity cũ: đóng mọi ý định đang chờ thành indeterminate.
     std::function<void(const SessionIdentity& old_identity, const std::string& reason)> on_disconnect;
+    // Mỗi gói kết nối đã gửi đi thành công, kể cả gói đăng nhập và nhịp tim do session tự gửi;
+    // body đã bỏ lớp XOR. Dùng cho bên nhận khung (kênh xem).
+    std::function<void(int command, std::span<const std::uint8_t> body)> on_sent;
 };
 
 enum class ConnectionPhase : std::uint8_t { offline, connecting, online, backoff, failed };
@@ -91,7 +96,8 @@ public:
     [[nodiscard]] virtual std::unique_ptr<GameConnection> open(const ConnectionConfig& config) = 0;
     // Số lượt đăng nhập SDK đang chờ (in trong worker-heartbeat pending-auth=).
     [[nodiscard]] virtual std::size_t pending_auth() const = 0;
-    // Chờ tới khi có socket sẵn sàng hoặc hết timeout, rồi chạy poll() của các kết nối đang mở.
+    // Chờ tới khi có socket sẵn sàng hoặc hết timeout, rồi gom kết quả đăng nhập SDK về từng kết nối.
+    // Không gọi GameConnection::poll(): worker tự gọi poll() của từng kết nối sau wait().
     virtual void wait(int timeout_ms) = 0;
 };
 
