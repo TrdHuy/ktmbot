@@ -151,6 +151,7 @@ class FactionBuilder final : public Builder {
     std::vector<int> bag_items_;
     std::optional<Menu> menu_;
     std::uint64_t serial_ = 0;
+    std::uint64_t spend_after_ = 0; // nhật ký từ chối (con khác đang có ý định dở): thử lại sau decision_ms
     std::uint64_t dialog_at_ = 0;   // 50005/50030 gần nhất chưa có 50033; quá reply_ms coi như đã đóng
     std::optional<std::int64_t> remaining_;   // 50001 trường 1 của RoleAttributes
     std::int64_t remaining_level_ = 0;
@@ -525,7 +526,11 @@ class FactionBuilder final : public Builder {
     bool start_pending(GameIo& io, std::optional<Pending>& slot, Pending p, const char* capability, const char* op,
                        const std::string& before) {
         p.request = {io.view.session, capability, intent(io, op), io.now_ms + reply_ms_, true};
-        if (!io.start(p.request, before)) { say(std::string(capability) + ": nhật ký từ chối ý định"); return false; }
+        if (!io.start(p.request, before)) {
+            say(std::string(capability) + ": nhật ký từ chối ý định, thử lại sau");
+            spend_after_ = io.now_ms + decision_ms_;
+            return false;
+        }
         slot = std::move(p);
         return true;
     }
@@ -642,7 +647,16 @@ public:
         else { decision_ms_ = *decision; reply_ms_ = *reply; }
         if (!data_) policy_error_ = "builder cần game data (GameData) đã nạp";
         else factions_ = data_->factions();
-        if (!ports_.pick) ports_.pick = [this](std::size_t n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng_); };
+        // Mặc định: ngẫu nhiên giữa các bot nhưng ổn định cho từng role (băm role_id), để khởi động lại
+        // giữa đường không đổi sang phái khác. Chưa biết role thì dùng nguồn ngẫu nhiên.
+        if (!ports_.pick) ports_.pick = [this](std::size_t n) {
+            if (role_ > 0) {
+                std::uint64_t x = std::uint64_t(role_) + 0x9e3779b97f4a7c15ULL;
+                x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL; x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL; x ^= x >> 31;
+                return std::size_t(x % n);
+            }
+            return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng_);
+        };
     }
 
     bool join_faction(const FactionGoal& goal) override {
@@ -707,6 +721,8 @@ public:
         const auto* r = route(io.view.server_state);
         if (!r) return TickResult::idle;
         if (!io.budget.can_dispatch(io.view) || !io.start || !io.finish) return TickResult::idle;
+        // Cộng điểm là việc nền: không chen khi Mover đang có việc, và lùi lại khi nhật ký từ chối.
+        if (!potential_ && !skill_ && (ports_.mover.status().busy || io.now_ms < spend_after_)) return TickResult::idle;
         if (tick_potential(io, *r)) return TickResult::working;
         if (tick_skills(io, *r)) return TickResult::working;
         return potential_ || skill_ ? TickResult::working : TickResult::idle;
