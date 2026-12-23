@@ -1,6 +1,6 @@
 #pragma once
 
-    #include "../../contract/trace.hpp"
+    #include "../../../libs/services/src/contract/trace.hpp"
     #include <cstddef>
     #include <filesystem>
     #include <memory>

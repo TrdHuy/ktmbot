@@ -1,10 +1,20 @@
-# Thư viện libs/gamedata (architecture §8 quy tắc 9): chỉ src/contract/ là public.
-add_library(ktmbot_lib_gamedata_contract INTERFACE)
-target_include_directories(ktmbot_lib_gamedata_contract INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src/contract")
-target_link_libraries(ktmbot_lib_gamedata_contract INTERFACE ktmbot_lib_gametypes)
-target_compile_features(ktmbot_lib_gamedata_contract INTERFACE cxx_std_20)
+# Thư viện libs/gamedata (architecture §8 quy tắc 9): chỉ src/contract/ là public; xml.hpp là phần cài đặt.
+# Không thêm thư viện ngoài OpenSSL (SHA-256).
+add_library(ktmbot_lib_gamedata STATIC src/load.cpp src/xml.cpp)
+target_include_directories(ktmbot_lib_gamedata PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/contract")
+target_link_libraries(ktmbot_lib_gamedata PUBLIC ktmbot_lib_gametypes PRIVATE OpenSSL::Crypto)
+target_compile_features(ktmbot_lib_gamedata PUBLIC cxx_std_20)
 if(BUILD_TESTING)
   add_executable(ktmbot-lib-gamedata-test src/tests/contract_test.cpp)
-  target_link_libraries(ktmbot-lib-gamedata-test PRIVATE ktmbot_lib_gamedata_contract)
+  target_link_libraries(ktmbot-lib-gamedata-test PRIVATE ktmbot_lib_gamedata)
   add_test(NAME lib_gamedata COMMAND ktmbot-lib-gamedata-test)
+  add_executable(ktmbot-gamedata-load-test src/tests/load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-load-test PRIVATE ktmbot_lib_gamedata)
+  add_test(NAME gamedata_load COMMAND ktmbot-gamedata-load-test)
+  # Đo trên config server thật khi có; không có thì CTest ghi là bỏ qua (mã thoát 77).
+  set(KTMBOT_SERVER_CONFIG "" CACHE PATH "Thư mục resources/Config của server để chạy gamedata_real_config")
+  add_executable(ktmbot-gamedata-real-config-probe src/tests/real_config_probe.cpp)
+  target_link_libraries(ktmbot-gamedata-real-config-probe PRIVATE ktmbot_lib_gamedata)
+  add_test(NAME gamedata_real_config COMMAND ktmbot-gamedata-real-config-probe ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(gamedata_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
