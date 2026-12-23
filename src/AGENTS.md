@@ -1,6 +1,6 @@
 # Module `src` (gốc)
 
-Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyển`, test ranh giới bắt đầu ép quy tắc cho module này.
+Trạng thái: đang chuyển (refactor/module). Cổng `architecture_gate` ép quy tắc trên mọi module, không phụ thuộc trạng thái này.
 
 ## Làm gì
 
@@ -56,7 +56,7 @@ dùng chung giữa các module anh em (architecture §8, quy tắc 5).
 ## Build và test riêng
 
 - Mỗi module có target `ktmbot_<đường_dẫn>_contract` và test `module_<đường_dẫn>`.
-- `module_boundary` kiểm quy tắc include trên toàn `src/` cho các module đã chuyển.
+- `architecture_gate` kiểm toàn bộ quy tắc §8 trên `src/` và `libs/` (docs/architecture.md §8.1). Vi phạm cũ nằm trong `tests/architecture_baseline.txt`: sửa xong vi phạm nào thì xóa đúng dòng đó, không thêm dòng mới.
 - Test liên module và test với server thật vẫn nằm ở `tests/` gốc.
 
 ## Điều cấm

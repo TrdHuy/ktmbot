@@ -115,7 +115,7 @@ if(BUILD_TESTING)
   add_ktmbot_gameplay_test(gameplay_projection tests/gameplay_projection_test.cpp)
   target_link_libraries(ktmbot-gameplay_projection-test PRIVATE ZLIB::ZLIB)
   # Cây module (architecture §8): mỗi module có target contract INTERFACE và test contract riêng.
-  # Module có AGENTS.md "Trạng thái: đã chuyển" bị test module_boundary ép quy tắc include.
+  # Cổng kiến trúc architecture_gate (§8.1) ép quy tắc trên mọi module của src/ và libs/.
   file(GLOB_RECURSE KTMBOT_MODULE_AGENTS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src" CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*/AGENTS.md")
   foreach(agents ${KTMBOT_MODULE_AGENTS})
     get_filename_component(module "${agents}" DIRECTORY)
@@ -141,7 +141,7 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-module-src-test PRIVATE ktmcore::ktmcore)
   target_compile_features(ktmbot-module-src-test PRIVATE cxx_std_20)
   add_test(NAME module_src COMMAND ktmbot-module-src-test)
-  add_test(NAME module_boundary COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/module_boundary_test.py" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  add_test(NAME architecture_gate COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/architecture_gate.py" "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
 # Module đã chuyển (mỗi module tự khai báo target và test trong CMakeLists.txt của nó).

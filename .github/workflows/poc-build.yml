@@ -15,6 +15,16 @@ jobs:
     steps:
       - name: Checkout bot PoC
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Cổng kiến trúc (architecture §8.1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tests/architecture_gate.py .
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python3 tests/architecture_pr_check.py "origin/${{ github.base_ref }}"
+          fi
       - name: Checkout latest ktmcore master
         uses: actions/checkout@v4
         with:
