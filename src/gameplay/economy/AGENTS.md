@@ -10,7 +10,7 @@ Mua bán ở NPC có giới hạn chi tiêu, đọc ví và túi, báo giá ch�
 
 `make_buyer(policy, data, ports)` trả `Buyer`.
 
-Cài đặt `buyer.cpp` (`ShopBuyer`): chỉ mua theo luật đã duyệt trong khóa `quest-shop` và `food-shop` (nội dung file cùng tên), đi tới NPC qua Mover, mở hội thoại, chọn cửa hàng, mua bằng `quest_purchase`; log `main-supply=BOUGHT`. Khóa chung: `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`. Logic cũ trong `src/worker/main_quest.hpp` vẫn giữ cho đường cũ.
+Cài đặt `buyer.cpp` (`ShopBuyer`): chỉ mua theo luật đã duyệt trong khóa `quest-shop` và `food-shop` (nội dung file cùng tên), đi tới NPC qua Mover, mở hội thoại, chọn cửa hàng, mua bằng `quest_purchase`; log `main-supply=BOUGHT`. Khóa chung: `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`.
 
 ## Contract dùng
 

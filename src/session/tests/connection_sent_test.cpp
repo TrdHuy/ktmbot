@@ -4,7 +4,7 @@
 //  - Hàng đợi gửi quá nhỏ thì gửi thất bại và on_sent không được gọi.
 //  - observe_gameplay mà không có catalog thì dùng catalog gameplay mặc định của session.
 #include "../contract/session.hpp"
-#include "../protocol/gameplay_catalog.hpp"
+#include "../gameplay_catalog.hpp"
 #include <ktmcore/serialization/message.hpp>
 #include <arpa/inet.h>
 #include <netinet/in.h>

@@ -1,7 +1,7 @@
 # Module gameplay/social: tổ đội.
 add_library(ktmbot_gameplay_social STATIC party_capability.cpp)
 target_compile_features(ktmbot_gameplay_social PUBLIC cxx_std_20)
-target_include_directories(ktmbot_gameplay_social PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_include_directories(ktmbot_gameplay_social PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_social PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
   add_executable(ktmbot-b6-engine-test tests/b6_engine_test.cpp)

@@ -1,9 +1,9 @@
-#include "../../src/worker/loot_session.hpp"
-#include "../../src/session/protocol/gameplay_catalog.hpp"
+#include "../../src/gameplay/loot/session.hpp"
+#include "../../src/session/gameplay_catalog.hpp"
 #include <iostream>
 #include <stdexcept>
 namespace c=ktmbot::contracts;
-namespace w=ktmbot::worker;
+namespace w=ktmbot::gameplay::loot;
 namespace l=ktmbot::gameplay::loot;
 namespace s=ktmcore::serialization;
 using I=std::int64_t;

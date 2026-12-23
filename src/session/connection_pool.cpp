@@ -5,13 +5,13 @@
 // để hook on_disconnect chạy trước khi hủy socket không làm dữ liệu chưa đọc biến thành TCP reset.
 #include "contract/session.hpp"
 #include "socket_close.hpp"
-#include "protocol/async_network.hpp"
-#include "protocol/async_sdk.hpp"
-#include "protocol/dispatcher.hpp"
-#include "protocol/gameplay_catalog.hpp"
-#include "protocol/session_monitor.hpp"
-#include "protocol/wire_helpers.hpp"
-#include "state/world_projection.hpp"
+#include "async_network.hpp"
+#include "async_sdk.hpp"
+#include "dispatcher.hpp"
+#include "gameplay_catalog.hpp"
+#include "session_monitor.hpp"
+#include "wire_helpers.hpp"
+#include "world_projection.hpp"
 #include <ktmcore/session/world_login.hpp>
 #include <ktmcore/session/roles.hpp>
 #include <ktmcore/session/batch.hpp>

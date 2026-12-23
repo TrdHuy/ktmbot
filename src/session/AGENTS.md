@@ -19,22 +19,21 @@ ktmcore; `src/contract/` (connection, common, protocol, state).
 Đã dời (giữ nguyên logic):
 
 - src/client.hpp → `client.hpp`
-- src/session_monitor.hpp, src/world_projection.hpp → `session_monitor.hpp`, `world_projection.hpp` (chuyển tiếp)
-- src/protocol/* → `protocol/`
-- src/state/* → `state/`
+- src/protocol/* → gốc module (`async_network.hpp`, `async_sdk.hpp`, `dispatcher.hpp`, `gameplay_catalog.hpp`,
+  `session_monitor.hpp`, `wire_helpers.hpp`); trước đây ở `protocol/`
+- src/state/* → gốc module (`world_projection.hpp`); trước đây ở `state/`
 - tests/{session_monitor,world_projection,dispatcher,async_network}_test.cpp → `tests/`
 
 - phần kết nối trong src/worker/async_bot.hpp (login, phase, backoff, region enter, transmit) → `connection_pool.cpp`
-  cài `make_connection_pool` (bản sao chạy song song; đường cũ trong worker còn dùng tới PR ghép)
+  cài `make_connection_pool`; đường cũ trong worker đã xóa ở PR ghép
 
 Đóng socket game: không `close()` thẳng. `Pool` gửi FIN bằng `shutdown(SHUT_WR)`, đọc bỏ dữ liệu tới khi
 server đóng (tối đa 2 giây) rồi mới `close()` (`socket_close.hpp`). `close()` lúc còn dữ liệu chưa đọc làm
 Linux gửi TCP reset, server ghi `client_reset`.
 
-Còn lại (PR ghép):
-
-- worker chuyển sang contract; khi đó dời `protocol/*`, `state/*` vào gốc module (hai folder này đang thiếu
-  AGENTS.md/contract/tests). Hiện worker và tests/gameplay còn include thẳng các header đó.
+`protocol/` và `state/` đã gộp vào gốc module (architecture §8 quy tắc 6): không có gì đáng khai báo contract
+riêng, và ngoài session chỉ còn test gốc `tests/` và `app/poc/` include thẳng các header này (module khác
+trong `src/` không include).
 
 ## Build và test riêng
 

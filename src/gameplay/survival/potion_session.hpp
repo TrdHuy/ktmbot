@@ -1,5 +1,5 @@
 #pragma once
-// Chép từ src/worker/potion_session.hpp (đường cũ còn chạy song song).
+// Chép từ src/worker/potion_session.hpp (đường cũ đã xóa ở PR ghép).
 #include "potions.hpp"
 #include "../../../libs/gametypes/src/contract/game_io.hpp"
 #include <ktmcore/session/pulse.hpp>

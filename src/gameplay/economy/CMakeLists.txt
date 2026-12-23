@@ -1,7 +1,7 @@
 # Module gameplay/economy: mua bán ở NPC, ví, túi, báo giá chế tạo.
 add_library(ktmbot_gameplay_economy STATIC buyer.cpp)
 target_compile_features(ktmbot_gameplay_economy PUBLIC cxx_std_20)
-target_include_directories(ktmbot_gameplay_economy PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_include_directories(ktmbot_gameplay_economy PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_economy PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
   add_ktmbot_gameplay_test(b4_transactions tests/transactions_test.cpp)

@@ -1,10 +1,11 @@
 // Vòng worker theo contract (worker/contract/worker.hpp): chỉ dùng interface trong WorkerPorts.
 // Kết nối thuộc module session (contracts::ConnectionPool), luật chơi thuộc gameplay (contracts::Brain),
 // kho thuộc persistence (contracts::Store), trace thuộc observability (contracts::TraceBook).
-// Tham số vận hành đọc từ biến môi trường như vòng cũ (run_daemon), trừ KTM_BOT_MAX_AUTH (gốc đưa vào pool).
+// Tham số vận hành đọc từ biến môi trường, trừ KTM_BOT_MAX_AUTH (gốc đưa vào pool).
 #include "contract/worker.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
 #include "../../libs/gametypes/src/contract/behavior.hpp"
+#include <ktmcore/version.hpp>
 #include <algorithm>
 #include <chrono>
 #include <csignal>
@@ -112,7 +113,8 @@ public:
 private:
     int loop() {
         const auto since = monotonic_ms();
-        std::cout << "worker-ready=PASS worker=" << p_.worker_id << " max_sessions=" << s_.capacity
+        std::cout << "worker-ready=PASS worker=" << p_.worker_id << " core-api=" << ktmcore::api_version()
+                  << " max_sessions=" << s_.capacity
                   << " io_threads=1\n" << std::flush;
         while (alive && (s_.duration == 0 || monotonic_ms() - since < std::uint64_t(s_.duration) * 1000)) {
             const auto now = monotonic_ms();

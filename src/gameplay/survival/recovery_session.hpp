@@ -1,6 +1,6 @@
 #pragma once
 #include <deque>
-// Chép từ src/worker/recovery_session.hpp (đường cũ còn chạy song song). Khác: survival không thấy trạng thái
+// Chép từ src/worker/recovery_session.hpp (đường cũ đã xóa ở PR ghép). Khác: survival không thấy trạng thái
 // nhiệm vụ của quest nên ảnh chụp trước/sau chỉ gồm cấp, kinh nghiệm, bạc, bạc khóa và túi.
 #include "ordinary_recovery.hpp"
 #include "../../../libs/gametypes/src/contract/game_io.hpp"

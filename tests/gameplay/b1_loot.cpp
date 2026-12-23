@@ -1,5 +1,5 @@
 #include "../../src/gameplay/loot/planner.hpp"
-#include "../../src/session/protocol/gameplay_catalog.hpp"
+#include "../../src/session/gameplay_catalog.hpp"
 #include <iostream>
 #include <stdexcept>
 using I=std::int64_t;

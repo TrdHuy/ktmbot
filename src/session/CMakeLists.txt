@@ -1,6 +1,5 @@
 # Module session (architecture §8): một kết nối game của một bot.
 # Public: contract/session.hpp (make_connection_pool). Phần còn lại là cài đặt riêng của module.
-# Đường cũ (src/worker/async_bot.hpp) vẫn include protocol/ và state/ trực tiếp tới PR ghép.
 add_library(ktmbot_session STATIC connection_pool.cpp)
 target_compile_features(ktmbot_session PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_session PUBLIC ktmcore::ktmcore PRIVATE PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB)
