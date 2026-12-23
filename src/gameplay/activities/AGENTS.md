@@ -17,7 +17,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 ## Code chuyển về đây
 
 - src/gameplay/activities/*
-- src/gameplay/pvp/eligibility.hpp (đã dời sang `pvp/eligibility.hpp`)
+- src/gameplay/pvp/eligibility.hpp (đã dời sang `pvp_eligibility.hpp`)
 
 ## Build và test riêng
 

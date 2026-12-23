@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../transactions.hpp"
+#include "transactions.hpp"
 #include <cstdint>
 #include <limits>
 #include <optional>

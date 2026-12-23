@@ -17,8 +17,8 @@ Phát triển nhân vật: cộng điểm tiềm năng, vào phái, chọn nhán
 ## Code chuyển về đây
 
 - src/gameplay/build/*
-- src/gameplay/skills/*
-- src/gameplay/progression/*
+- src/gameplay/skills/* (đã dời sang `plan.hpp`, `core_plan.hpp`)
+- src/gameplay/progression/* (đã dời sang `model.hpp`, `journal.hpp`, `core_snapshot.hpp`, `README.md`)
 - src/worker/attribute_session.hpp
 - logic vào phái và cộng điểm kỹ năng của PR #17 (chưa merge)
 
