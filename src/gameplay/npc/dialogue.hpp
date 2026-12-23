@@ -1,7 +1,7 @@
 #pragma once
 // Choose only options offered by the live GameServer dialog. Parent converts this
 // semantic choice using ktmcore::session::World::dialog_reply() (50006 / 50031).
-#include "../../contracts/common.hpp"
+#include "../../../libs/gametypes/src/contract/common.hpp"
 #include <cstdint>
 #include <optional>
 #include <set>

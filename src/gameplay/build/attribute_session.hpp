@@ -2,7 +2,7 @@
 #include "progression/core_snapshot.hpp"
 #include "progression/journal.hpp"
 #include "skills/core_plan.hpp"
-#include "../../contract/game_io.hpp"
+#include "../../../libs/gametypes/src/contract/game_io.hpp"
 #include <fstream>
 #include <filesystem>
 #include <iostream>

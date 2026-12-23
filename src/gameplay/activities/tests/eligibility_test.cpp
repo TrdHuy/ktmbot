@@ -1,7 +1,7 @@
 #include "../eligibility.hpp"
 #include "../profiles.hpp"
 #include "../pvp/eligibility.hpp"
-#include "../../../contract/activity.hpp"
+#include "../../../../libs/gametypes/src/contract/activity.hpp"
 #include "../contract/activities.hpp"
 #include <cstdlib>
 #include <iostream>
