@@ -102,6 +102,11 @@ static void npc_path(){
     for(int i=0;i<3;++i)bot.w.tick(*bot.b);
     check(bot.w.sent.empty()&&bot.b->status().reason.find("túi cần 3 ô trống")!=std::string::npos,"chờ túi đủ 3 ô trống: "+bot.b->status().reason);
     bot.bag({});
+    // Mover còn ý định dở (chờ đối chiếu di chuyển sau đăng nhập lại): để Mover xong trước, không ghi ý định mới.
+    bot.mover.busy=true;const int before=bot.mover.ticks;
+    bot.w.tick(*bot.b);
+    check(bot.w.sent.empty()&&bot.w.intents.empty()&&bot.mover.ticks==before+1,"Mover còn việc dở thì builder tick Mover, không gửi");
+    bot.mover.busy=false;
     bot.w.tick(*bot.b);
     check(bot.w.sent==std::vector<int>{50004}&&bot.w.intents==std::vector<std::string>{"build.join_faction"},"bấm NPC 50004 sau khi ghi ý định");
     check(bot.b->status().busy,"giữa hội thoại thì bận");

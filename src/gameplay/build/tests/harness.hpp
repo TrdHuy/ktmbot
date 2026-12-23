@@ -82,10 +82,11 @@ struct MockMover final : ktmbot::gameplay::Mover {
     bool arrived()const override{return false;}
     std::optional<c::RegionEntry> region_entry()const override{return {};}
     bool region_entered(const c::GameIo&)override{return false;}
-    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    bool busy=false;int ticks=0;   // busy: Mover còn ý định dở (vd. chờ đối chiếu sau đăng nhập lại)
+    c::TickResult tick(c::GameIo&)override{++ticks;return busy?c::TickResult::working:c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {false,"mock"};}
+    c::CapabilityStatus status()const override{return {busy,"mock"};}
 };
 // Nhịp click giả: luôn sẵn sàng, đếm số lần click.
 struct MockClicks final : ktmbot::gameplay::ClickClock {

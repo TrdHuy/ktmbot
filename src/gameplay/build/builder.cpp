@@ -352,6 +352,16 @@ class FactionBuilder final : public Builder {
             join_.reset();
             return TickResult::done;
         }
+        // Mover còn ý định dở (vd. di chuyển chờ đối chiếu sau khi đăng nhập lại): để Mover xong trước.
+        // Bỏ qua thì ý định đó treo trong nhật ký và mọi gói sau bị từ chối.
+        if (j.stage != Stage::moving && ports_.mover.status().busy) {
+            const auto r = ports_.mover.tick(io);
+            if (r == TickResult::reload || r == TickResult::failed) {
+                if (r == TickResult::failed) say(j.label + ": di chuyển hỏng: " + ports_.mover.status().reason);
+                return r == TickResult::reload ? r : TickResult::idle;
+            }
+            if (ports_.mover.status().busy) return TickResult::working;
+        }
         switch (j.stage) {
         case Stage::reconcile:
             if (!j.request || io.view.session.connection_generation <= j.request->session.connection_generation) {
