@@ -1,10 +1,12 @@
 #pragma once
 // Giao diện một nhịp chơi giữa worker (giữ kết nối) và gameplay (ra quyết định).
-// Kiểu dùng chung của hai module anh em nên đặt ở contract gốc (architecture §8, quy tắc 5).
+// Kiểu dùng chung của hai module anh em nên đặt ở thư viện (architecture §8, quy tắc 5, 9).
 #include "protocol.hpp"
 #include "state.hpp"
 #include "budget.hpp"
 #include "behavior.hpp"
+#include "trace.hpp"
+#include <optional>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -35,7 +37,11 @@ struct GameIo {
     const StartIntent& start;
     const FinishIntent& finish;
     const Send& send;
+    BotTracer* trace = nullptr;            // vết chi tiết của bot (dialog, hit, cast, hunt...); nullptr = không ghi
 };
+
+// Bộ não đang chờ server chuyển bot sang map khác (qua cổng, hồi sinh về thành) trong phiên session.
+struct RegionEntry { SessionIdentity session; int destination_map = 0; };
 
 enum class TickResult : std::uint8_t {
     idle,     // không có gì để làm ở nhịp này
@@ -73,6 +79,20 @@ public:
     [[nodiscard]] virtual std::string activity() const = 0;
     // Có được gửi xung vị trí ở nhịp này không (không gửi khi đang chờ server xác nhận di chuyển).
     [[nodiscard]] virtual bool scene_pulse_allowed() const = 0;
+
+    // Vòng đời phiên, worker gọi theo thứ tự: role_loaded → (region_entry/region_entered)* → socket_closed.
+    // Server tải role (104) ở phiên mới, trước 105. false thì worker dừng vào thế giới, không gửi lại gì
+    // (lý do ở status().reason, ví dụ đối chiếu di chuyển dở thất bại).
+    [[nodiscard]] virtual bool role_loaded(const GameIo& io) = 0;
+    // Khi server báo cần đồng bộ map: có giá trị nghĩa là bộ não đang chờ đúng lần chuyển này; worker
+    // gửi 106 rồi 124 cho destination_map. Không có giá trị thì worker suspend("server-map-transition-resync").
+    [[nodiscard]] virtual std::optional<RegionEntry> region_entry() const = 0;
+    // Sau khi server đặt bot lên lưới map mới. true: đã ghi nhận, worker đăng nhập lại để server xác nhận
+    // (log main-portal-region=PASS); false: worker suspend vì mất quyền.
+    [[nodiscard]] virtual bool region_entered(const GameIo& io) = 0;
+    // Socket cũ đã hủy (mất mạng, mất lease, đóng chủ động). Không gọi khi chỉ xin nạp lại trong cùng phiên.
+    // Ý định đang chờ của phiên old đóng là indeterminate qua finish; now_ms để tính hạn thử lại.
+    virtual void socket_closed(const SessionIdentity& old, std::uint64_t now_ms, const FinishIntent& finish) = 0;
 };
 
 } // namespace ktmbot::contracts
