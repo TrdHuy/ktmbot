@@ -1,6 +1,6 @@
 #include "../attributes.hpp"
-#include "../skills/plan.hpp"
-#include "../progression/journal.hpp"
+#include "../plan.hpp"
+#include "../journal.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <string_view>

@@ -10,7 +10,7 @@ Mua bán ở NPC có giới hạn chi tiêu, đọc ví và túi, báo giá ch�
 
 `make_buyer(policy, data, ports)` trả `Buyer`.
 
-Hiện `make_buyer` trả `Buyer` báo `chưa nối` (`tick` trả `failed`, `status().reason == "chưa nối"`, `buy` trả false): logic mua đang nằm trong `src/worker/main_quest.hpp`, tách ra sẽ đổi hành vi. Các khối đã dời vào module: `transactions`, `core_commands`, `quest_purchase`, `food`, `inventory/observed`, `crafting/quotes`.
+Hiện `make_buyer` trả `Buyer` báo `chưa nối` (`tick` trả `failed`, `status().reason == "chưa nối"`, `buy` trả false): logic mua đang nằm trong `src/worker/main_quest.hpp`, tách ra sẽ đổi hành vi. Các khối đã dời vào module: `transactions`, `core_commands`, `quest_purchase`, `food`, `observed`, `quotes`.
 
 ## Contract dùng
 
@@ -19,8 +19,8 @@ Hiện `make_buyer` trả `Buyer` báo `chưa nối` (`tick` trả `failed`, `st
 ## Code chuyển về đây
 
 - src/gameplay/economy/{transactions,core_commands,quest_purchase}.hpp (đã ở đây)
-- src/gameplay/inventory/* (đã dời sang `inventory/`)
-- src/gameplay/crafting/quotes.hpp (đã dời sang `crafting/quotes.hpp`)
+- src/gameplay/inventory/* (đã dời sang `observed.hpp`)
+- src/gameplay/crafting/quotes.hpp (đã dời sang `quotes.hpp`)
 
 ## Build và test riêng
 

@@ -1,5 +1,5 @@
 #pragma once
-#include "progression/model.hpp"
+#include "model.hpp"
 #include <algorithm>
 #include <array>
 #include <map>

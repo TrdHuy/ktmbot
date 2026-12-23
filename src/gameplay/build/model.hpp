@@ -1,6 +1,6 @@
 #pragma once
-#include "../../../../libs/gametypes/src/contract/capability.hpp"
-#include "../../../../libs/gametypes/src/contract/budget.hpp"
+#include "../../../libs/gametypes/src/contract/capability.hpp"
+#include "../../../libs/gametypes/src/contract/budget.hpp"
 #include <array>
 #include <cstdint>
 #include <optional>

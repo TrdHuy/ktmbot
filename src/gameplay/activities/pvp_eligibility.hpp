@@ -1,5 +1,5 @@
 #pragma once
-#include "../eligibility.hpp"
+#include "eligibility.hpp"
 #include <optional>
 
 namespace ktmbot::gameplay::pvp {
