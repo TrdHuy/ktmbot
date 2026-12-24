@@ -1,0 +1,110 @@
+// make_main_quest với cổng giả: săn quái giao cho Hunter, đi tới NPC giao cho Mover, mua giao cho Buyer.
+#include "../contract/quest.hpp"
+#include "harness.hpp"
+using namespace t;
+namespace g=ktmbot::gameplay;
+
+struct MockHunter final : g::Hunter {
+    std::vector<g::HuntGoal> goals;unsigned stops=0;
+    bool hunt(const g::HuntGoal& h)override{goals.push_back(h);return true;}
+    void stop()override{++stops;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
+struct MockBuyer final : g::Buyer {
+    std::vector<g::PurchaseGoal> goals;
+    bool buy(const g::PurchaseGoal& p)override{goals.push_back(p);return true;}
+    int count_in_bag(int)const override{return 0;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
+struct MockBuilder final : g::Builder {
+    bool join_faction(const g::FactionGoal&)override{return false;}
+    int faction()const override{return 0;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
+static std::shared_ptr<Data> data(c::QuestTarget target){
+    auto d=std::make_shared<Data>();d->add_map(6);d->add_map(35);
+    d->npc_spots.push_back({35,3583,{150,100}});
+    d->gate_list.push_back({6,7,{300,100},60,35,{100,100}});
+    d->monsters.push_back({35,2201,5,"Quái",true,{{{300,300},100,5}}});
+    c::QuestDef q;q.id=117;q.kind=0;q.min_level=1;q.accept_npc=3583;q.finish_npc=3583;q.accept_map=q.finish_map=35;
+    q.target=target;q.target_map=35;q.target_id=2201;q.target_count=2;
+    if(target==c::QuestTarget::monster_drop)q.target_item=900;
+    d->quests[117]=q;d->chain={117};return d;
+}
+struct Rig {
+    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;World w;
+    std::unique_ptr<g::Activity> quest;
+    explicit Rig(std::shared_ptr<Data> d,g::PolicyValues p=policy()){
+        quest=g::quest::make_main_quest(p,std::move(d),{mover,hunter,buyer,builder,clicks});
+    }
+};
+static s::List active(I progress){return s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(117)}},{3,{progress}}}}};}
+
+int main(){try{
+    check(g::quest::supported(c::QuestTarget::kill_monster)&&g::quest::supported(c::QuestTarget::talk)&&
+          !g::quest::supported(c::QuestTarget::join_faction),"TaskType có handler");
+    {   // Đang làm nhiệm vụ săn quái: giao cho Hunter đúng quái, số lượng, map; xong thì dừng Hunter và về NPC.
+        Rig r(data(c::QuestTarget::kill_monster));r.w.bind(35,400,400,active(0));
+        check(r.quest->id()=="main_quest"&&r.w.with([&](c::GameIo& io){return r.quest->ready(io);}),"hoạt động main_quest sẵn sàng");
+        r.w.tick(*r.quest);
+        check(r.hunter.goals.size()==1&&r.hunter.goals[0].monster==2201&&r.hunter.goals[0].kills==2&&
+              r.hunter.goals[0].map==35&&r.hunter.goals[0].why=="117","Hunter nhận đúng mục tiêu");
+        auto f=r.quest->focus();
+        check(f&&f->task==117&&f->target==c::QuestTarget::kill_monster&&f->progress==0&&!f->ready&&f->db_id==33,"focus: đang săn nhiệm vụ 117");
+        ktmcore::session::WorldEvent ev;ev.task=std::vector<std::int32_t>{33,117,2,0,0};
+        r.w.observe(*r.quest,139,ev);
+        f=r.quest->focus();check(f&&f->progress==2&&f->ready,"focus: đủ tiến độ");
+        r.w.tick(*r.quest);
+        check(r.hunter.stops==1,"đủ tiến độ thì dừng Hunter");
+        check(r.mover.goals.size()==1&&r.mover.goals[0].map==35&&r.mover.goals[0].at.x==150&&
+              r.mover.goals[0].why=="task=117 npc=3583","về NPC trả nhiệm vụ qua Mover");
+        check(r.w.sent.empty(),"quest không tự gửi gói di chuyển");
+    }
+    {   // monster_drop: mục tiêu là vật phẩm rơi.
+        Rig r(data(c::QuestTarget::monster_drop));r.w.bind(35,400,400,active(0));r.w.tick(*r.quest);
+        check(r.hunter.goals.size()==1&&r.hunter.goals[0].drop_item==900&&r.hunter.goals[0].drop_count==2&&r.hunter.goals[0].kills==0,"rơi đồ");
+    }
+    {   // Chưa nhận, NPC ở map khác: Mover đi sang map của NPC.
+        Rig r(data(c::QuestTarget::kill_monster));r.w.bind(6,100,100);r.w.tick(*r.quest);
+        check(r.mover.goals.size()==1&&r.mover.goals[0].map==35,"NPC ở map khác: giao Mover đi map đó");
+        r.mover.accept=false;Rig x(data(c::QuestTarget::kill_monster));x.mover.accept=false;x.w.bind(6,100,100);x.w.tick(*x.quest);
+        check(x.w.sent.empty()&&x.quest->status().reason.find("not reachable")!=std::string::npos,"Mover từ chối thì báo chặn rõ");
+    }
+    {   // Mua: vật phẩm mục tiêu lấy từ QuestDef::target_items (PropsName), giao cho Buyer.
+        auto d=data(c::QuestTarget::buy);d->quests[117].target_items={{128,2}};
+        Rig r(d);r.w.bind(35,400,400,active(0));r.w.tick(*r.quest);
+        check(r.buyer.goals.size()==1&&r.buyer.goals[0].offer.item==128&&r.buyer.goals[0].count==2&&
+              r.buyer.goals[0].offer.npc==2201&&r.buyer.goals[0].why=="task=117","mua đúng vật phẩm mục tiêu");
+        Rig none(data(c::QuestTarget::buy));none.w.bind(35,400,400,active(0));none.w.tick(*none.quest);
+        check(none.buyer.goals.empty()&&none.quest->status().reason.find("shop")!=std::string::npos,"thiếu vật phẩm mục tiêu thì chặn");
+    }
+    {   // Điều kiện nhận từ QuestDef: cấp tối đa, nhiệm vụ trước.
+        auto d=data(c::QuestTarget::kill_monster);d->quests[117].max_level=4;
+        Rig r(d);r.w.bind(35,150,100);r.w.tick(*r.quest);
+        check(r.mover.goals.empty()&&r.w.sent.empty()&&!r.quest->focus(),"vượt cấp tối đa thì không nhận");
+        auto e=data(c::QuestTarget::kill_monster);e->quests[117].prev=116;
+        Rig x(e);x.w.bind(35,150,100);x.w.tick(*x.quest);
+        check(x.w.sent.empty(),"chưa xong nhiệm vụ trước thì không nhận");
+    }
+    {   // Tắt hoạt động: không bắt đầu việc mới.
+        Rig r(data(c::QuestTarget::kill_monster));r.w.bind(35,400,400,active(0));r.quest->set_active(false);r.w.tick(*r.quest);
+        check(r.hunter.goals.empty()&&r.quest->status().reason=="activity switched off","tắt thì không săn");
+    }
+    {   // Chính sách sai và thiếu GameData: dừng hẳn.
+        auto p=policy();p["reply_ms"]="1";Rig r(data(c::QuestTarget::kill_monster),p);r.w.bind(35,1,1);
+        check(r.w.tick(*r.quest)==c::TickResult::failed,"chính sách sai");
+        Rig n(nullptr);n.w.bind(35,1,1);check(n.w.tick(*n.quest)==c::TickResult::failed,"thiếu GameData");
+        auto bad=policy();bad["npc-probe"]="9 200";Rig b(data(c::QuestTarget::kill_monster),bad);b.w.bind(35,1,1);
+        check(b.w.tick(*b.quest)==c::TickResult::failed,"npc-probe sai");
+    }
+    std::cout<<"gameplay-quest=PASS checks="<<checks<<"\n";return 0;
+}catch(const std::exception& e){std::cerr<<"gameplay-quest=FAIL "<<e.what()<<"\n";return 1;}}
