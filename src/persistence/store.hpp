@@ -346,7 +346,11 @@ public:
              current.connection_generation>request.session.connection_generation);
         if(!same&&(!reconciled||!newer))return false;
         std::string phase;
-        if(outcome.phase==contracts::RequestPhase::indeterminate){
+        if(outcome.evidence==contracts::Evidence::client_prediction){
+            // Chặng đi đóng theo cách client tin vị trí (protocol.hpp): chỉ b1.move, cùng phiên, confirmed/superseded.
+            if(!outcome.predicted_for(current)||reconciled||receipt.empty())return false;
+            phase=outcome.phase==contracts::RequestPhase::confirmed?"confirmed":"superseded";
+        }else if(outcome.phase==contracts::RequestPhase::indeterminate){
             if(!same||reconciled)return false;
             phase="indeterminate";
         }else{

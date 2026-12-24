@@ -87,7 +87,7 @@ Cài đặt (PR `feat/di-an-toan`, các điểm owner chưa chốt dùng mặc �
   cạnh tối ưu, ngang nhau thì điểm bắt đầu chặng gần nhất. `plan_route` dựng cổng như Mover với sai số 0; Mover gọi
   `plan_route_on` (`route.hpp`) với chính `gates_` của nó và các cạnh NPC đang bị bỏ.
 - Map tránh: map bot chết khi đi xuyên qua (không phải map đích), giữ tới khi cấp vượt cấp lúc chết (ý tưởng
-  `choose_map_route` của `feat/b4-ghep`, chép cả `on_death` và `MovementSession::died`).
+  `choose_map_route` của `feat/b4-ghep`, chép cả `on_death`).
 - Chặng NPC: đứng trong 400 đơn vị của `NpcSpot` (ô đi được gần nhất nếu vị trí NPC không đi được), chờ thấy NPC tối
   đa `reply_ms`. Ý định `movement.travel` mở trước 50004; mỗi 50006 chỉ gửi khi hộp thoại mới của đúng NPC có lựa
   chọn `-selection`, cách lần gửi trước ≥ 600 ms. Server gửi 162 (`NotifyChangeMap`) thì trả 123 bằng chính trường
@@ -128,6 +128,58 @@ Tiêu chí xong (chạy ở mọi lần build):
   (`map_spawns`, `route_danger_margin`).
 - Chết giữa chặng NPC dịch chuyển: đóng ý định `movement.travel` bằng snapshot (`confirmed` nếu server đã gửi 162
   về đúng map đang đứng, không thì `rejected`, vì `ChangeScene` bỏ qua role chết).
+
+## Đi như client thật (contract `contract/di-nhu-client`)
+
+Vấn đề chạy thật (ca nghiệm thu PR #81, `moc-qa/ca/nt-cfg`): khi đuổi quái, chặng đi nào cũng kết thúc bằng
+`movement awaiting disconnect+fresh104; C413 delivery/ACK UNKNOWN` rồi `phase disconnected: brain-reload`. Ca đó có
+51 chặng, cả 51 đều tới đích, nhưng bot vào lại game 57 lần. Nguyên nhân: server không gửi gì cho chính role khi nhận
+đường đi hợp lệ, nên bot chỉ biết vị trí của mình khi đăng nhập lại. Client thật không đăng nhập lại.
+
+Client thật (`kiemthe-linux/Client`, Unity C#, bản QA) làm như sau. Đường dẫn dưới đây tính từ `Assets/Scripts/FSPlay/`.
+
+| Việc | Client | Dẫn chứng |
+|---|---|---|
+| Gửi đường đi | Tìm đường trên lưới của client, gửi **một** C107 cho cả đường, gốc là vị trí client đang tin | `KiemVu/Logic/KTLeaderMovingManager.cs:145-245`, `GameEngine/Network/TCPGame.cs:470-489` |
+| Biết đã tới nơi | Tự đi theo đường với vận tốc `tốc_chạy × 15` px/s (đi bộ chia 2, thể lực ≤ 5 % thì đi bộ) rồi gọi `MoveDone`. Không có gói server nào báo tới nơi | `GameEngine/Sprite/GSprite_Moving.cs:37-69, 77-161`, `KiemVu/Logic/Global/KTGlobal_RoleAttributes.cs:54-57`, `KTLeaderMovingManager.cs:223-228, 362-377` |
+| Vị trí trong lúc đi | Mỗi khung hình đặt `Coordinate` theo nội suy trên đoạn đang đi | `GSprite_Moving.cs:41-69, 111-128` |
+| Đồng bộ vị trí | Gửi 112 mỗi 800 ms, cả lúc đang đi, với vị trí tự tính | `GameEngine/Scene/GScene.cs:37-42`, `GScene_BackgroundWork.cs:68-84`, `TCPGame.cs:541-559` |
+| Đuổi mục tiêu | Mục tiêu ngoài tầm thì `ChaseTarget(target, tầm − 20)`. Cứ 0,2 s: đã đủ gần thì xuất chiêu, không thì đi một bước `vận tốc × 0,2 s` về phía mục tiêu bằng một C107 mới từ vị trí đang tin | `KiemVu/Control/Component/Skill/SkillManager_UseSkill.cs:558-581`, `KTLeaderMovingManager.cs:50-117` |
+| Dừng tay | Gửi C413 với vị trí đang tin | `KTLeaderMovingManager.cs:384-419`, `TCPGame.cs:495-516` |
+| Server kéo về | Nhận 161: dừng đường, ngừng đuổi, bỏ mục tiêu đang chờ đánh, đặt vị trí theo server. Không gửi C413 | `KiemVu/Logic/PlayZone/PlayZone_Network.cs:1619-1632`, `GameEngine/Scene/GScene_Network.cs:871-916`, `GSprite_Moving.cs:248-283` |
+
+Phía server (`ktmbot-gs` c0f5a92):
+
+- Đi cùng công thức với client: `KiemThe/Logic/Manager/Storyboard/KTStoryBoardLogic.cs:129`, `KTGlobal.cs:429-432`.
+- C107 mới dừng đường cũ (`Network/KT_TCPHandler_Moving.cs:79`), rồi kiểm gốc với vị trí của server
+  (`:149-153`, `Logic/CheatDetector/SpeedCheatDetector.cs:53-111`): gốc lệch tới 100 thì nhận; lệch 100–200 thì nhận
+  tối đa 3 lần liền; vật cản hoặc lệch quá 200 thì gửi 161 và bỏ gói.
+- 112 không sửa vị trí, chỉ kiểm map và người chơi xung quanh (`Network/KT_TCPHandler_Position.cs:59-156`).
+
+Vậy client tin vị trí tự tính, và chỉ có 161 là sự thật từ server. Mover làm đúng như thế:
+
+1. **Gửi.** Mỗi chặng đi bộ gửi một C107 (như hiện nay: `plan_move`, chia chặng theo `move_wait_ms`). Ghi ý định
+   trước khi gửi.
+2. **Vị trí dự tính.** Mỗi nhịp, Mover ghi vị trí trên đường theo thời gian đã qua vào role (thẻ 13, 14, 15 của World,
+   `GameIo::receiver`). Vận tốc là `Motion::velocity` của ktmcore (`tốc_chạy × 15`, đi bộ chia 2). Hunter, xung 112 và
+   module khác đọc vị trí như client.
+3. **Tới nơi.** Hết thời gian đi dự tính mà không nhận 161 nào kể từ lúc gửi: đóng ý định `confirmed` bằng
+   `Evidence::client_prediction` (`protocol.hpp`), cùng phiên. Receipt dạng `client-prediction-arrival;map=;x=;y=;speed=;
+   elapsed-ms=;no-161`. Không C413, không `TickResult::reload`.
+4. **Đổi đích khi đuổi.** `go` lúc `walking()`: nhịp sau đóng chặng cũ `superseded` tại vị trí dự tính (receipt
+   `client-prediction-superseded;x=;y=`), rồi gửi C107 mới với gốc là vị trí đó (server dừng đường cũ ở `:79`).
+5. **Dừng tay.** `cancel` lúc `walking()`: nhịp sau gửi C413 tại vị trí dự tính và đóng chặng `superseded`.
+6. **Server kéo về.** Nhận 161 của chính role trong lúc đi: dừng như client, không gửi C413. Ghi vị trí theo 161 và đóng
+   ý định bằng `Evidence::server`: `confirmed` nếu 161 trong sai số tới nơi, còn lại `rejected`, receipt có `161`.
+   `stuck_recovery` bật thì sau `stuck_retry_ms` đi lại từ vị trí 161, tối đa `stuck_max_repaths` lần. Tắt thì bỏ mục
+   tiêu và nêu lý do.
+7. **Lỗi thật mới đăng nhập lại.** Mất kết nối giữa chặng thì ý định thành `indeterminate`, đăng nhập lại và đối chiếu
+   ở fresh104 như hiện nay (`stuck_reload_timeout_ms`). Cổng và NPC dịch chuyển giữ nguyên.
+
+Tiêu chí xong: `tests/client_move_criteria_test.cpp` (Mover, ca log thật `nt-cfg`) và
+`src/persistence/tests/client_prediction_criteria_test.cpp` (Store). Hai test chạy ở mọi lần build.
+Cài đặt: `Walk` trong `mover.cpp` thay `MovementSession` (journey.hpp, đã xóa). Brain cho xung 112 chạy khi `Mover::walking()`. Hunter đổi đích giữa đường mỗi `decision_ms` (vào tầm thì `cancel`, quái chạy thì `go`) trong
+combat, contract Hunter không đổi.
 
 ## Đường dài vượt ngân sách tìm đường
 

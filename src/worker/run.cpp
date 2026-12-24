@@ -335,11 +335,13 @@ private:
         bot.finish = [this, self](const contracts::ProtocolOutcome& outcome, const contracts::SessionIdentity& current,
                                   const std::string& receipt, bool reconciled) {
             const bool ok = p_.store.finish_gameplay_intent(outcome, current, self->lease, receipt, reconciled);
-            static constexpr const char* phases[] = {"not-sent", "pending", "confirmed", "rejected", "timed-out", "indeterminate"};
+            static constexpr const char* phases[] = {"not-sent", "pending", "confirmed", "rejected", "timed-out", "indeterminate",
+                                                     "superseded"};
             const auto now = monotonic_ms();
             const auto deadline = outcome.request.deadline_monotonic_ms;
             std::ostringstream text;
-            text << "finish=" << outcome.request.intent_id << " phase=" << phases[std::size_t(outcome.phase) % 6]
+            text << "finish=" << outcome.request.intent_id << " phase=" << phases[std::size_t(outcome.phase) % 7]
+                 << (outcome.evidence == contracts::Evidence::client_prediction ? " evidence=client-prediction" : "")
                  << " saved=" << ok << " left-ms="
                  << (deadline > now ? std::int64_t(deadline - now) : -std::int64_t(now - deadline))
                  << " result=" << receipt;

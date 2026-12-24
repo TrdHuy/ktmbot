@@ -51,6 +51,7 @@ class BasicHunter final : public Hunter {
     int kills_=0;
     int low_skill_=0;   // kỹ năng đứng đầu đang thiếu tài nguyên đã log main-hunt=LOW (0: không có)
     bool moving_=false,failed_=false;
+    std::optional<geo::Position> chase_to_;   // đích đang đi tới quái (để đổi đích giữa đường như client đuổi)
     std::string reason_,last_block_;
     contracts::SessionIdentity bound_;
 
@@ -212,7 +213,7 @@ class BasicHunter final : public Hunter {
         if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
         if(mover_.status().busy)return TickResult::working;
-        moving_=false;
+        moving_=false;chase_to_.reset();
         if(!mover_.arrived()&&!mover_.status().reason.empty())block(mover_.status().reason);
         return TickResult::working;
     }
@@ -346,7 +347,10 @@ public:
             bound_=view.session;cooldowns_.clear();cast_at_.clear();target_.reset();
         }
         if(pending_)return tick_pending(io);
-        if(moving_)return drive_mover(io);
+        // Đang đi tới quái: mỗi nhịp quyết định xem lại quái như client đuổi mục tiêu (KTLeaderMovingManager.cs:50-107):
+        // vào tầm thì dừng để đánh, quái chạy thì đổi đích giữa đường. Đi map hoặc tới điểm xuất hiện thì đi tiếp.
+        const bool chasing=moving_&&chase_to_&&mover_.walking()&&goal_&&now>=next_;
+        if(moving_&&!chasing)return drive_mover(io);
         if(!goal_)return TickResult::idle;
         if(role_dead(view)){
             // Chết khi đang săn hoặc đang tới map săn: giữ mục tiêu, không đi, không đánh; Survival hồi sinh rồi săn tiếp.
@@ -359,6 +363,7 @@ public:
         const int map=int(role.number(12));
         const geo::Position here{float(role.number(13)),float(role.number(14))};
         const auto* res=(goal_->map<=0||goal_->map==map)?resource(map,goal_->monster):nullptr;
+        if(chasing&&!res)return drive_mover(io);
         if(!res){
             // Nhiệm vụ đã nhận vẫn còn sau khi đi map hoặc hồi sinh: tới map có quái qua Mover (cổng đủ cấp).
             target_.reset();wait_until_=0;
@@ -423,6 +428,11 @@ public:
             if(cast.command){plan=std::move(cast);pick=&c;break;}
             if(refused.empty())refused=cast.result.reason;
         }
+        if(chasing&&mob&&in_range){
+            // Vào tầm giữa đường: dừng như client (C413 tại vị trí đang tin), nhịp sau đánh.
+            mover_.cancel();next_=now;const auto r=drive_mover(io);chase_to_.reset();return r;
+        }
+        if(chasing&&!mob)return drive_mover(io);
         if(mob&&!pick&&in_range){
             block(refused.empty()?"waiting for observed skill or action cooldown":refused);return TickResult::working;
         }
@@ -454,10 +464,21 @@ public:
             std::stable_sort(destinations.begin(),destinations.end(),[&](auto a,auto b){
                 return (here-a).length()<(here-b).length();});
         }
+        if(chasing){
+            // Quái chạy: đổi đích khi điểm tới mới lệch quá sai số tới nơi; không tính là một lượt săn mới.
+            for(const auto& destination:destinations){
+                if((destination-*chase_to_).length()<=arrival_tolerance())return drive_mover(io);
+                if(!go(map,destination,"monster="+std::to_string(goal_->monster)+" actor="+std::to_string(id)+" chase=1"))continue;
+                trace(io,"chase","actor=",id," from-x=",int(chase_to_->x)," from-y=",int(chase_to_->y),
+                      " to-x=",int(destination.x)," to-y=",int(destination.y));
+                chase_to_=destination;return drive_mover(io);
+            }
+            return drive_mover(io);
+        }
         for(const auto& destination:destinations){
             if((here-destination).length()<=arrival_tolerance())continue;
             if(!go(map,destination,"monster="+std::to_string(goal_->monster)+" actor="+std::to_string(id)))continue;
-            moving_=true;
+            moving_=true;chase_to_.reset();if(mob)chase_to_=destination;
             const auto r=drive_mover(io);
             if(moving_||r!=TickResult::working){target_.admitted(id);++attempts_;wait_until_=0;return r;}
         }

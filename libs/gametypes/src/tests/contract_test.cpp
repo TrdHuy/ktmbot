@@ -104,7 +104,28 @@ private:
 };
 } // namespace
 
+// Contract di-nhu-client: chặng đi đóng theo cách client tin vị trí (protocol.hpp Evidence, RequestPhase::superseded).
+static_assert(static_cast<int>(RequestPhase::superseded) == 6, "superseded thêm ở cuối, không đổi mã cũ");
+static_assert(std::is_same_v<decltype(ProtocolOutcome{}.evidence), Evidence>);
+static_assert(std::is_same_v<decltype(&ktmbot::gameplay::Mover::walking), bool (ktmbot::gameplay::Mover::*)() const>);
+
+static bool client_prediction_rules() {
+    const SessionIdentity id{"bot", "qa", 17, 2, 3};
+    ProtocolOutcome move{{id, "b1.move", "main-2-3-1-move", 10, true}, RequestPhase::confirmed, false, true,
+                         Evidence::client_prediction};
+    const ProtocolOutcome dflt;
+    if (dflt.evidence != Evidence::server || !move.predicted_for(id) || move.committed_for(id)) return false;
+    move.phase = RequestPhase::superseded;
+    if (!move.predicted_for(id)) return false;
+    auto other = move;other.request.capability_id = "b1.hunt";       // chỉ di chuyển được dùng dự tính
+    auto rejected = move;rejected.phase = RequestPhase::rejected;     // dự tính chỉ có confirmed/superseded
+    auto observed = move;observed.server_observed = true;             // 161 thì là Evidence::server
+    auto newer = id;newer.connection_generation = 4;                  // không dùng để đối chiếu phiên khác
+    return !other.predicted_for(id) && !rejected.predicted_for(id) && !observed.predicted_for(id) && !move.predicted_for(newer);
+}
+
 int main() {
+    if (!client_prediction_rules()) return 1;
     const OldData old;
     const NpcService travel;
     const bool travel_defaults = old.map_spawns(38).empty() && old.services(NpcServiceKind::travel).empty() &&

@@ -67,7 +67,32 @@ static std::shared_ptr<Data> data(){
     d->monsters.push_back({35,2999,9,"Boss",false,{{{200,200},100,1}}});
     return d;
 }
+// Đuổi quái như client (KTLeaderMovingManager.cs:50-107), ca log thật nt-cfg: quái chạy khi bot đang đi tới thì đổi
+// đích giữa đường, vào tầm thì dừng rồi đánh; không chờ hết chặng, không đăng nhập lại.
+static void chase(){
+    Fight f({1},false);
+    auto& mob=*f.w.receiver.world.population.monsters[101];
+    auto& role=f.w.receiver.world.character.role;
+    mob.set(6,600);mob.set(7,300);
+    f.m.walk=true;   // Mover nhận đích thì đi bộ ngay
+    for(int i=0;i<4&&f.m.goals.empty();++i)f.w.tick(*f.h);
+    check(f.m.goals.size()==1&&f.m.goals[0].at.x==537&&f.m.goals[0].at.y==300,"quái ngoài tầm: đi tới điểm trong tầm");
+    mob.set(6,600);mob.set(7,500);
+    for(int i=0;i<3;++i)f.w.tick(*f.h,200);
+    check(f.m.goals.size()==2&&f.m.goals[1].why.find("chase=1")!=std::string::npos,"quái chạy: đổi đích giữa đường");
+    check(f.m.cancels==0&&f.w.frames.empty(),"chưa vào tầm: không dừng, không đánh");
+    const auto to=f.m.goals[1].at;
+    mob.set(6,602);
+    for(int i=0;i<3;++i)f.w.tick(*f.h,200);
+    check(f.m.goals.size()==2,"quái nhích trong sai số tới nơi: giữ đích");
+    role.set(13,to.x);role.set(14,to.y);   // Mover ghi vị trí dự tính vào role
+    for(int i=0;i<3&&!f.m.cancels;++i)f.w.tick(*f.h,200);
+    check(f.m.cancels==1&&f.w.frames.empty(),"vào tầm giữa đường: dừng (Mover gửi C413), chưa đánh");
+    f.m.walk=false;
+    check(f.cast()==1,"nhịp sau: đánh");
+}
 int main(){try{
+    chase();
     {
         MockMover m;World w;auto h=hunter(data(),m);w.bind(6,100,100);
         check(h->hunt({0,2201,2,0,0,"117"}),"nhận mục tiêu săn");

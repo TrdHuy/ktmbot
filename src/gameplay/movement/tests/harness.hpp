@@ -46,6 +46,10 @@ struct World {
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<int> sent;
     std::vector<std::uint64_t> sent_at;
+    std::vector<s::Bytes> bodies;                 // thân từng gói đã gửi, cùng thứ tự với sent
+    std::vector<c::ProtocolOutcome> outcomes;     // mọi lần đóng ý định, kèm receipt và cờ đối chiếu
+    std::vector<std::string> receipts;
+    std::vector<bool> reconciled;
     unsigned started=0,confirmed=0,rejected=0,indeterminate=0;
     std::uint64_t now=1000;
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
@@ -58,13 +62,16 @@ struct World {
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[&](const c::ProtocolRequest&,const std::string&){++started;return true;};
-        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){
+        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string& text,bool again){
+            outcomes.push_back(o);receipts.push_back(text);reconciled.push_back(again);
             if(o.phase==c::RequestPhase::confirmed)++confirmed;
             else if(o.phase==c::RequestPhase::rejected)++rejected;
             else if(o.phase==c::RequestPhase::indeterminate)++indeterminate;
             return true;
         };
-        const c::Send send=[&](int command,std::span<const std::uint8_t>){sent.push_back(command);sent_at.push_back(now);return true;};
+        const c::Send send=[&](int command,std::span<const std::uint8_t> body){
+            sent.push_back(command);sent_at.push_back(now);bodies.emplace_back(body.begin(),body.end());return true;
+        };
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);
     }
