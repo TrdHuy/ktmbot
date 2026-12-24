@@ -56,7 +56,8 @@
         // Config hành vi (contract config-hanh-vi, config/README.md). Có thì worker: nạp load(bot) trước khi nhận lease,
         // lỗi thì không chạy bot đó (mark_status "config_invalid", log behavior-config=INVALID); hợp lệ thì
         // brain->set_behavior_config trước nhịp đầu; mỗi giây so stamp(bot), đổi thì nạp lại: hợp lệ thì áp ngay
-        // (behavior-config=APPLIED), sai thì giữ bản hợp lệ trước và báo INVALID. nullptr = đường cũ (bảng settings).
+        // (behavior-config=APPLIED), sai thì giữ bản hợp lệ trước và báo INVALID. nullptr: không có config hành vi (bộ
+        // não không nhận set_behavior_config), chỉ cho test không chơi gameplay; không đọc khóa hành vi từ settings.
         contracts::BehaviorFiles* behavior = nullptr;
     };
     // Chạy tới khi nhận tín hiệu dừng. world rỗng = mọi world. Trả mã thoát.

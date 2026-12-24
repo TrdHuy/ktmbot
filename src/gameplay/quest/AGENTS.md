@@ -8,15 +8,14 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 
 ## Contract cung cấp
 
-`make_main_quest(policy, data, ports)` trả `Activity` có id `main_quest`; `supported(target)` cho test độ phủ.
+`make_main_quest(data, ports)` trả `Activity` có id `main_quest`; `supported(target)` cho test độ phủ.
 
 Config hành vi (contract `config/README.md`): quest override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
 mặc định trong code. Khóa: `quest_max_completed` (0 là không giới hạn), `npc_probe_attempts` (0 là không dò),
 `npc_probe_radius`, `decision_ms`, `reply_ms`, `arrival_tolerance`. Vào phái giao Builder `join_faction({0, 0})`: phái
 và nhánh do Builder đọc từ `build_faction`, `build_branch` (AGENTS build). Bật tắt hoạt động (`activity_main_quest`) do
-bộ não đọc rồi gọi `set_active`. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Tham số `policy` của
-`make_main_quest` không được đọc, còn tới PR contract cuối (bước 8). Test dựng `BehaviorConfig` bằng
+bộ não đọc rồi gọi `set_active`. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Test dựng `BehaviorConfig` bằng
 `tests/behavior_fixture.hpp`.
 
 Dùng vật phẩm theo dịch vụ `consume` của GameData, chế đồ qua `Ports::crafter` (B4). Danh sách nhiệm vụ dựng từ `GameData::main_line()`/`quest()`: điều kiện (`max_level`, `sex`, `faction`, `prev`), vật phẩm mục tiêu (`target_items`), vị trí (`target_pos`), câu đố (`question`) và thưởng (`reward`) đều từ `QuestDef`. Trước khi trả kiểm túi đủ chỗ (`reward_capacity`); trả xong chỉ xác nhận khi exp, bạc, bạc khóa, vật phẩm về đúng `reward` (`rewards_observed`). Click vật phẩm theo `Ports::clicks`. `focus()` báo nhiệm vụ đang làm cho sống sót. Vết `dialog` qua `GameIo::trace`. Cài đặt `main_quest.cpp`; log `main-step=`, `main-task=`, `main-quest=BLOCKED reason=`, `main-quest=PASS`.

@@ -162,14 +162,18 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potion_reply_ms` `loot_reply_ms` | ky_thuat | `survival.cpp:52`, `looter.cpp:21` (thiếu là `reply_ms`) | 15000 |
 | `sit_entry_settle_ms` | ky_thuat | `survival.cpp:50` | 1000 |
 | `stuck_reload_timeout_ms` | ky_thuat | `movement-recovery.txt` | 15000 |
+| `party_mode` | to_doi | `party.mode` của `PolicyValues` (`social/party_capability.cpp:55`); bộ não chưa dựng tổ đội nên thực tế không tổ đội | off (bước 8) |
+| `party_partner` | to_doi | `party.partner` của `PolicyValues` (`party_capability.cpp:56`) | [] (bước 8) |
 
 Không đưa vào schema:
 
-- Khóa bảng `settings` chưa có code đọc: `pvp`, `trading`, `boss_contest`, `party`, `party_partner`, `chat_mode`,
-  `schedule`. Thêm vào schema khi module cài hành vi đó (đổi schema). `llm_tokens_per_day` trái §1.1 (không dùng LLM),
+- Khóa bảng `settings` chưa có code đọc: `pvp`, `trading`, `boss_contest`, `party`, `chat_mode`, `schedule`. Thêm
+  vào schema khi module cài hành vi đó (đổi schema). `party_partner` của bảng `settings` trùng tên khóa schema mới
+  (bước 8) nên `behavior-migrate` chuyển như khóa cùng tên. `llm_tokens_per_day` trái §1.1 (không dùng LLM),
   đề xuất xóa khỏi bảng `settings`.
-- `social` đọc `party.mode`, `party.partner`, `party.resources_dir` nhưng chưa được bộ não dựng; khi nối vào bộ não thì
-  thêm khóa `party_*` vào schema.
+- Thư mục luật tổ đội QA (`party.txt`, `chat.txt`, `party-leave.txt`, trước đây khóa `party.resources_dir`): dữ liệu
+  triển khai của lượt chạy QA cô lập, truyền qua `social::Ports::rules_dir`, không phải khóa hành vi. `party_mode`,
+  `party_partner` (bước 8) thay `party.mode`, `party.partner`.
 - Hằng luật server, đồng bộ gói tin, vận hành và giới hạn bộ đọc ở bảng "Ranh giới".
 
 ## Contract C++ (`libs/gametypes/src/contract/behavior_config.hpp`)
@@ -243,9 +247,14 @@ Mỗi bước là một PR riêng vào nhánh tích hợp; đường cũ chạy 
 6. Từng module gameplay (quest, combat, movement, survival, economy, loot, build) và brain: đọc khóa từ
    `BehaviorConfig`, xóa bản chép `policy_values.hpp`, xóa giá trị dự phòng và hằng viết cứng trong bảng "Kiểm kê".
 7. Dashboard: form sinh từ schema, gọi `/behavior*`.
-8. PR contract cuối: xóa `behavior.hpp` (`Behavior`), `PolicyValues`, `set_behavior(const Behavior&)` của Brain,
-   Survival, Outfitter, tham số `policy` của các `make_*`, `enabled_activities`; xóa `RouteRules` mặc định; xóa
-   overload cũ của manager. `behavior_hardcode` bỏ cờ.
+8. PR contract cuối: xóa `PolicyValues`, `set_behavior(const Behavior&)` của Brain, Survival, Outfitter,
+   `Brain::set_activities`, tham số `policy` của các `make_*` (kể cả `BrainConfig::policy`), `enabled_activities` và
+   `activity_order(map)`, `movement::route_rules(PolicyValues)`; xóa giá trị mặc định thành viên của `RouteRules`; thêm
+   `party_mode`, `party_partner` (`x-version` 2, chỉ thêm khóa nên file ghi đè cũ không cần chuyển). `game_io.hpp`
+   không include `behavior.hpp` nữa; `behavior.hpp` chỉ còn cho persistence/manager, xóa cùng overload cũ của manager
+   khi PR cài đặt Store bỏ `Behavior::known` (bước 4). CTest `behavior_hardcode` bỏ cờ, chạy ở mọi lần build cho mọi
+   module trong bảng "Tiêu chí xong" đã đạt; `libs/gametypes`, `src/persistence`, `scripts/dashboard` vào danh sách khi
+   PR cài đặt Store và dashboard đạt.
 
 | Khóa cũ (settings) | Khóa mới | Đổi giá trị |
 |---|---|---|
@@ -269,14 +278,14 @@ trong `behavior-migrate`. Đổi mô tả, nhãn hay khoảng hẹp lại thì k
 
 ## Tiêu chí xong
 
-`tests/behavior_hardcode_test.py` (CTest `behavior_hardcode`, cờ `-DKTMBOT_BEHAVIOR_CRITERIA=ON`) in bảng PASS/FAIL
+`tests/behavior_hardcode_test.py` (CTest `behavior_hardcode`, chạy ở mọi lần build từ bước 8) in bảng PASS/FAIL
 theo module: không còn `PolicyValues`, bản chép `policy_values.hpp`, đọc `policy.txt`/file ngưỡng, `Behavior` cứng, khóa
 của schema đọc kèm giá trị dự phòng, và các hằng viết cứng trong bảng "Kiểm kê". Chạy riêng một module:
 `python3 tests/behavior_hardcode_test.py . src/gameplay/survival`.
 
 | Module | Tiêu chí xong |
 |---|---|
-| `libs/gametypes` | `lib_gametypes_behavior_config` đạt (bỏ cờ); `behavior_hardcode` PASS sau bước 8 |
+| `libs/gametypes` | `lib_gametypes_behavior_config` đạt (bỏ cờ); `behavior_hardcode` PASS khi xóa `behavior.hpp` (sau PR cài đặt Store) |
 | `src/persistence`, `src/manager` | API `/behavior*` như bảng trên; `Store::audit`/`audits`/`audit_row`/`settings` cài trong persistence; `behavior-migrate` chuyển đủ settings của DB QA và `policy.txt`/file ngưỡng khi có `<knowledge_dir> <world>`; `/config` từ chối khóa hành vi; test HTTP: 200, 409, 422 |
 | `src/worker`, `src/worker_app.cpp` | test `run()`: config sai thì bot `config_invalid`, không xin lease; đổi file thì `set_behavior_config` trong ≤ 2 s; file sai lúc chạy giữ bản cũ và log `INVALID`; không còn `KTM_BOT_MAIN_QUEST_DIR` |
 | `src/gameplay` (brain) | chuyển `set_behavior_config` cho mọi con; `activity_check_ms` từ config; không còn `expand()` |
@@ -287,6 +296,6 @@ của schema đọc kèm giá trị dự phòng, và các hằng viết cứng t
 | `economy` | `equip*`, `buy_weapon`, `enhance*`, `sell*` (cả `sell_where`, `sell_kinds`, `sell_forged`), `buy_max_spend`, `trade_money` (Buyer, Outfitter và Crafter cùng dùng; Crafter hiện chỉ bạc khóa), `craft_allow_cost` từ config; PASS |
 | `loot` | `loot`, `loot_*` từ config; `loot = false` thì không nhặt; PASS |
 | `build` | `build_*`, `potential_*`, `skill_auto`, `decision_ms`, `reply_ms` từ config; `split_potential`/`plan_skill_points` nhận cách chia, thứ tự từ config; không còn `role_ % n` cố định; PASS |
-| `social` | không dùng `PolicyValues`; khóa tổ đội vào schema khi nối vào bộ não |
+| `social` | `party_mode`, `party_partner` từ config; `party_mode = off` thì không gửi gì; không dùng `PolicyValues`; PASS |
 | dashboard | form sinh từ schema (thêm khóa vào schema là hiện trên form, không sửa Python/JS); test `dashboard` sửa, về mặc định, 409, 422; PASS |
 | Ca 175 (agent điều phối) | đổi `potion_hp_percent` của một bot trên dashboard thì log `behavior-config=APPLIED` và bot uống theo ngưỡng mới, không vào lại game |

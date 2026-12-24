@@ -8,13 +8,13 @@ Nhặt đồ rơi của mình quanh bot khi an toàn, đối chiếu túi sau kh
 
 ## Contract cung cấp
 
-`make_looter(policy, ports)` trả `Looter`.
+`make_looter(ports)` trả `Looter`.
 
 Config hành vi (contract `config/README.md`): Looter override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất, không chép ra biến có giá trị mặc định. Khóa (kiểu, khoảng, giá trị ở `config/behavior.schema.json` và
 `config/behavior.default.json`): `loot` (tắt thì không bắt đầu lần nhặt mới, việc dở vẫn làm xong), `loot_radius`,
 `loot_gap_ms`, `loot_max_requests`, `loot_reply_ms`, `decision_ms`. Chưa nhận config thì `tick` trả `failed` với lý do
-rõ; không có giá trị dự phòng. Tham số `policy` của `make_looter` không được đọc, còn tới PR contract cuối (bước 8).
+rõ; không có giá trị dự phòng.
 Không có `Ports::data` thì Looter nghỉ. Cài đặt `looter.cpp`: danh mục nhặt dựng dần từ các gói rơi của mình mà `GameData::item()` biết (trang bị khi genre 1–4, số chồng `stack`), nạp mọi `items()` vào danh mục vật phẩm của core để core giữ gói rơi. Túi đầy thì không nhặt: server đòi `IsHaveSpace(1)` kể cả khi chỉ cộng dồn (`GoodsPackManager.ProcessGetThing`).
 
 ## Nhặt đồ theo dữ liệu server (contract B4)

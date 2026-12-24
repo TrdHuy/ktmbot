@@ -1,7 +1,7 @@
 #pragma once
-// Per-bot gameplay behavior chosen by the operator (dashboard, manager API).
-// Values come from the effective world/group/bot policy and are re-read while
-// the bot plays, so a change applies at the next decision without a restart.
+// ĐƯỜNG CŨ, chỉ còn cho src/persistence và src/manager kiểm dòng settings cũ (Behavior::known/valid/hint) tới khi
+// PR cài đặt Store (contract #78) bỏ nhánh đó; khi ấy xóa file này (config/README.md "Chuyển đổi" bước 8). Gameplay,
+// worker và game_io.hpp không include file này nữa: hành vi đọc từ BehaviorConfig.
 #include <cstdint>
 #include <map>
 #include <optional>

@@ -12,11 +12,11 @@ Bộ não của một bot. Dựng các module con, nối chúng qua `contract/po
 
 Cài đặt ở `brain.cpp` (target `ktmbot_gameplay`): dựng Mover, Buyer, Hunter, Builder, Survival, Looter rồi `main_quest`, nối bằng `ports.hpp`. Mỗi nhịp: Survival trước (trừ khi con khác đang chờ server), rồi Looter, rồi hoạt động được `activities::choose_activity` chọn lại sau mỗi `activity_check_ms` (log `activity=<id|none>`). `observe`/`interrupted` chuyển cho mọi con. `scene_pulse_allowed()` sai khi Mover hoặc Survival đang bận.
 
-Bộ não không đọc file nào: `config.policy` chuyển nguyên cho `make_*` của module con (chữ ký còn tới PR contract cuối), mọi khóa hành vi tới qua `set_behavior_config` (mục "Contract config hành vi" bên dưới). Nhiệm vụ tra `GameData::quest()` lúc chạy. Lỗi dựng con thì `make_brain` trả bộ não luôn `failed` với lý do rõ.
+Bộ não không đọc file nào: `make_*` của module con chỉ nhận GameData và cổng, mọi khóa hành vi tới qua `set_behavior_config` (mục "Contract config hành vi" bên dưới). Nhiệm vụ tra `GameData::quest()` lúc chạy. Lỗi dựng con thì `make_brain` trả bộ não luôn `failed` với lý do rõ.
 
 Vòng đời phiên: `role_loaded` đặt lại khóa click sau khi server ghi lại túi; `region_entry`/`region_entered` gom Survival (hồi sinh về thành) trước, rồi Mover (cổng), như `MainQuest::region_entry` cũ; `socket_closed` chuyển `interrupted` cho mọi con.
 
-Builder (contract B3): dựng bằng `build::make_builder(policy, data, {*mover, &clicks, {}})`, tức là đưa cả
+Builder (contract B3): dựng bằng `build::make_builder(data, {*mover, &clicks, {}})`, tức là đưa cả
 `ClickClock` chung (vào phái bằng vật phẩm là một lần click) và để `pick` trống (nguồn ngẫu nhiên hệ thống).
 Builder vẫn được tick đầu mỗi nhịp để cộng điểm khi rảnh; khi `builder->status().busy` (giữa hội thoại vào phái hoặc
 chờ server xác nhận) thì `busy_except` tính cả builder như các con khác, để sống sót và nhặt đồ không chen hội thoại.
@@ -32,9 +32,8 @@ Contract B4 (kinh tế, bỏ file luật ghim SHA):
   `item-use`, `combat-potions`, `hunt-food`, `hunt-recovery`, `ground-loot`. File cũ còn trong thư mục thì bỏ qua.
 - `ClickClock` chung: khoảng cách là khóa `item_click_ms` (mặc định 500, `KTGlobal.ItemClickDelay`), không còn lấy
   từ `combat-potions`.
-- Dựng thêm `economy::make_outfitter(policy, data, {*mover, *buyer, &clicks})` và
-  `economy::make_crafter(policy, data, {*buyer})`; đưa `crafter` vào `quest::Ports`, `data` vào `loot::Ports`;
-  `outfitter->set_behavior(behavior)`.
+- Dựng thêm `economy::make_outfitter(data, {*mover, *buyer, &clicks})` và
+  `economy::make_crafter(data, {*buyer})`; đưa `crafter` vào `quest::Ports`, `data` vào `loot::Ports`.
 - Outfitter chạy sau Survival và Looter, trước hoạt động, chỉ khi `wants_turn` và hoạt động hiện tại không bận; khi
   `outfitter->status().busy` thì `busy_except` tính cả Outfitter.
 - Cài đặt: `brain_impl.hpp` (không phải contract) tách `brain_detail::make_brain(config, data, children)` để
@@ -52,7 +51,7 @@ Contract config hành vi (`config/README.md`):
 - `brain_detail::ranked_activities(config)`: `activity_order` rồi các hoạt động còn lại của `contracts::activities`;
   giữ hoạt động `implemented` có công tắc `activity_<id>` trong schema bằng `true`. Config mới thì chọn lại hoạt động
   ở nhịp kế tiếp. Chưa có config hành vi thì `tick` trả `idle` (không giá trị dự phòng).
-- `set_behavior`/`set_activities` (đường cũ) còn tới PR contract cuối; worker có `WorkerPorts::behavior` thì không gọi.
+- Bước 8 đã bỏ `set_behavior`/`set_activities` và `BrainConfig::policy`: hành vi và hoạt động chỉ tới qua config.
 - Đã bỏ `expand()` và khóa `resources_dir`: `policy.txt`, `hunt-policy.txt`, `npc-probe.txt`, `movement-recovery.txt`
   thành khóa của schema (bảng "Kiểm kê"). Khóa của từng module con ghi trong AGENTS của con chỉ còn là tham chiếu tới
   schema, không ghi giá trị mặc định.

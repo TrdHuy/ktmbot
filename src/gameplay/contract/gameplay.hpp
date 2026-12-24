@@ -10,7 +10,6 @@
     struct BrainConfig {
         contracts::BotRecord bot;
         std::map<std::string, contracts::ConfigValue> effective;   // cấu hình hiệu lực world/group/bot/profile
-        PolicyValues policy;                                       // chính sách đã duyệt của bundle
     };
     [[nodiscard]] std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,
                                                                std::shared_ptr<const contracts::GameData> data);

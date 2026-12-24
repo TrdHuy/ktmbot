@@ -18,8 +18,7 @@ using Pick = std::function<std::size_t(std::size_t n)>;
 // clicks: nhịp click vật phẩm dùng chung với quest và survival (vào phái bằng vật phẩm là một lần click);
 // nullptr thì Builder không dùng dịch vụ mở bằng vật phẩm, chỉ đi tới NPC.
 struct Ports { Mover& mover; ClickClock* clicks = nullptr; Pick pick; };
-[[nodiscard]] std::unique_ptr<Builder> make_builder(const PolicyValues& policy,
-                                                    std::shared_ptr<const ktmbot::contracts::GameData> data,
+[[nodiscard]] std::unique_ptr<Builder> make_builder(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                     Ports ports);
 
 // Các phái chọn được khi FactionGoal::faction = 0, theo thứ tự factions(): id > 0, sex_limit là -1 hoặc bằng sex

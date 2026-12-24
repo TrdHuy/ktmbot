@@ -13,21 +13,18 @@
 
 namespace ktmbot::gameplay::economy {
 struct Ports { Mover& mover; };
-[[nodiscard]] std::unique_ptr<Buyer> make_buyer(const PolicyValues& policy,
-                                                std::shared_ptr<const ktmbot::contracts::GameData> data,
+[[nodiscard]] std::unique_ptr<Buyer> make_buyer(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                 Ports ports);
 
 // B4. Outfitter đi tới NPC qua Mover, mua Huyền Tinh qua Buyer. clicks: không dùng (bán, mặc, cường hóa không phải
 // click vật phẩm) nhưng giữ để mở vật phẩm script về sau; được để nullptr.
 struct OutfitterPorts { Mover& mover; Buyer& buyer; ClickClock* clicks = nullptr; };
-[[nodiscard]] std::unique_ptr<Outfitter> make_outfitter(const PolicyValues& policy,
-                                                        std::shared_ptr<const ktmbot::contracts::GameData> data,
+[[nodiscard]] std::unique_ptr<Outfitter> make_outfitter(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                         OutfitterPorts ports);
 
 // B4. Crafter mua nguyên liệu qua Buyer (đi tới NPC qua Buyer); chế đồ không cần NPC (KT_TCPHandler_Crafting.cs:34).
 struct CrafterPorts { Buyer& buyer; };
-[[nodiscard]] std::unique_ptr<Crafter> make_crafter(const PolicyValues& policy,
-                                                    std::shared_ptr<const ktmbot::contracts::GameData> data,
+[[nodiscard]] std::unique_ptr<Crafter> make_crafter(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                     CrafterPorts ports);
 
 // ----- Quy tắc thuần (tiêu chí xong: tests/b4_criteria_test.cpp) -----

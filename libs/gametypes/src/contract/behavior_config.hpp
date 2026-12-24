@@ -8,7 +8,7 @@
 //   default → worlds/<world>.json → groups/<group>.json → bots/<bot_id>.json, lớp sau đè lớp trước theo từng khóa.
 // - Config sai schema thì không có BehaviorConfig: bot không chạy với config sai (xem BehaviorFiles).
 //
-// Thay `Behavior` (behavior.hpp) và phần hành vi của `PolicyValues` (ports.hpp); hai kiểu cũ còn tới PR ghép cuối.
+// Thay `Behavior` (behavior.hpp, chỉ còn cho persistence/manager tới PR cài đặt Store) và `PolicyValues` (đã xóa).
 #include "store.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +24,7 @@ namespace ktmbot::contracts {
 
 // Phiên bản schema code này hiểu. Khác "x-version" của file schema thì không nạp. Tăng khi thêm, bớt, đổi tên hoặc
 // đổi kiểu khóa (kèm bước chuyển file ghi đè cũ, config/README.md mục "Đổi schema").
-inline constexpr int kBehaviorSchemaVersion = 1;
+inline constexpr int kBehaviorSchemaVersion = 2;   // 2: thêm party_mode, party_partner
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false

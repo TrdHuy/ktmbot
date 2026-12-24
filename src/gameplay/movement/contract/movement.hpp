@@ -9,10 +9,9 @@
     #include <vector>
 
     namespace ktmbot::gameplay::movement {
-    // Khóa chính sách: move_wait_ms, max_waypoints, origin_tolerance, arrival_tolerance, recovery_max_repaths...
-    // Đi đường an toàn: route_travel, route_danger_margin, route_travel_max_price (AGENTS.md, mục "Đi đường an toàn").
-    [[nodiscard]] std::unique_ptr<Mover> make_mover(const PolicyValues& policy,
-                                                    std::shared_ptr<const ktmbot::contracts::GameData> data);
+    // Khóa config hành vi (set_behavior_config): move_wait_ms, max_waypoints, origin_tolerance, arrival_tolerance,
+    // stuck_*, route_* (AGENTS.md, mục "Đi đường an toàn").
+    [[nodiscard]] std::unique_ptr<Mover> make_mover(std::shared_ptr<const ktmbot::contracts::GameData> data);
 
     // ----- Đi đường an toàn: quy tắc thuần (tiêu chí xong: tests/travel_criteria_test.cpp) -----
     // Đồ thị map gồm cổng (GameData::gates) và dịch chuyển bằng NPC (GameData::services(travel), item == 0). Mọi map,
@@ -24,11 +23,12 @@
     // true khi strongest_ordinary(data, map) > level + margin. Boss và quái đặc biệt không tính.
     [[nodiscard]] bool dangerous(const ktmbot::contracts::GameData& data, int map, int level, int margin);
 
+    // Không có giá trị mặc định: người dựng điền đủ mọi trường (Mover lấy từ config hành vi, test ghi tường minh).
     struct RouteRules {
-        int level = 0;                       // cấp bot (RoleData trường 5)
-        int danger_margin = 5;               // khóa route_danger_margin
-        bool travel = true;                  // khóa route_travel: false thì chỉ đi cổng như trước
-        std::int64_t max_travel_price = 0;   // khóa route_travel_max_price: 0 = chỉ dùng NPC miễn phí
+        int level;                           // cấp bot (RoleData trường 5)
+        int danger_margin;                   // khóa route_danger_margin
+        bool travel;                         // khóa route_travel: false thì chỉ đi cổng
+        std::int64_t max_travel_price;       // khóa route_travel_max_price: 0 = chỉ dùng NPC miễn phí
         std::set<int> avoid;                 // map tránh do quan sát (ví dụ vừa chết khi đi xuyên qua), ngoài luật cấp quái
     };
 
@@ -72,8 +72,4 @@
     [[nodiscard]] RoutePlan plan_route(const ktmbot::contracts::GameData& data, int from_map, contracts::Point here,
                                        std::span<const int> goals, const RouteRules& rules);
 
-    // Đọc ba khóa route_* từ policy; thiếu khóa thì giữ mặc định của RouteRules. Giá trị sai hoặc ngoài khoảng
-    // (route_travel: enabled|disabled; route_danger_margin 0–50; route_travel_max_price 0–1000000) thì trả false và
-    // ghi lý do tiếng Việt vào error. level và avoid không đọc từ policy.
-    [[nodiscard]] bool route_rules(const PolicyValues& policy, RouteRules& out, std::string& error);
     } // namespace ktmbot::gameplay::movement

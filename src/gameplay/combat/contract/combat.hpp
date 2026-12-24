@@ -7,8 +7,7 @@
 
     namespace ktmbot::gameplay::combat {
     struct Ports { Mover& mover; };
-    [[nodiscard]] std::unique_ptr<Hunter> make_hunter(const PolicyValues& policy,
-                                                      std::shared_ptr<const ktmbot::contracts::GameData> data,
+    [[nodiscard]] std::unique_ptr<Hunter> make_hunter(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                       Ports ports);
 
     // ----- B4: đánh bằng kỹ năng phái đã học thay vì chỉ đòn thường (tiêu chí xong: tests/b4_criteria_test.cpp) -----

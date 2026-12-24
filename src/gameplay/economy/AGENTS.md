@@ -8,7 +8,7 @@ Mua bán ở NPC có giới hạn chi tiêu, mặc/bán/cường hóa trang bị
 
 ## Contract cung cấp
 
-`make_buyer(policy, data, ports)` trả `Buyer`; `make_outfitter` trả `Outfitter`; `make_crafter` trả `Crafter`.
+`make_buyer(data, ports)` trả `Buyer`; `make_outfitter` trả `Outfitter`; `make_crafter` trả `Crafter`.
 
 Cài đặt (B4):
 
@@ -24,8 +24,7 @@ Cài đặt (B4):
 Config hành vi (contract `config/README.md`): Buyer, Outfitter, Crafter override `set_behavior_config` và đọc khóa ở
 mỗi quyết định từ bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`,
 không có giá trị mặc định trong code. Chưa nhận config thì `tick` trả `failed` với lý do rõ, `buy`/`craft` từ chối,
-Outfitter không xin lượt. `Outfitter::set_behavior(Behavior)` còn trong `ports.hpp` nhưng không làm gì; tham số
-`policy` của `make_buyer`/`make_outfitter`/`make_crafter` không được đọc (cả hai bỏ ở PR contract cuối, bước 8). Test
+Outfitter không xin lượt. Test
 dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp` (`cfg()`, `configured()` trong `tests/b4_fakes.hpp`). Khóa:
 
 | Khóa | Dùng ở |

@@ -4,7 +4,6 @@
 #include "protocol.hpp"
 #include "state.hpp"
 #include "budget.hpp"
-#include "behavior.hpp"
 #include "behavior_config.hpp"
 #include "trace.hpp"
 #include <optional>
@@ -71,17 +70,16 @@ public:
     [[nodiscard]] virtual CapabilityStatus status() const = 0;
     // Config hành vi hiệu lực (contract config-hanh-vi, config/README.md). Worker gọi trên Brain trước nhịp đầu và mỗi
     // lần file config của bot đổi (bản mới đã hợp lệ); Brain chuyển cho mọi module con. Module đọc khóa từ bản mới nhất
-    // ở mỗi quyết định, không giữ giá trị mặc định riêng. Thân rỗng chỉ để code cũ còn build; PR cài đặt của từng module
-    // override (tiêu chí xong trong config/README.md).
+    // ở mỗi quyết định, không giữ giá trị mặc định riêng. Thân rỗng cho module không đọc khóa nào (ví dụ Mover giả của
+    // test); module có khóa override và chưa nhận config thì không làm gì có side effect.
     virtual void set_behavior_config(std::shared_ptr<const BehaviorConfig> config) { (void)config; }
 };
 
 // Bộ não của một bot: sống sót luôn ưu tiên, rồi mới tới hoạt động theo thứ tự cấu hình.
+// Hành vi và danh sách hoạt động (activity_order, activity_<id>) đều đọc từ config hành vi (set_behavior_config), không
+// cần khởi động lại; không còn kênh Behavior hay danh sách hoạt động dựng từ bảng settings.
 class Brain : public Capability {
 public:
-    // Hành vi và danh sách hoạt động đọc lại mỗi lần ra quyết định, không cần khởi động lại.
-    virtual void set_behavior(const Behavior& behavior) = 0;
-    virtual void set_activities(const std::vector<std::string>& ranked) = 0;
     // Hoạt động đang chạy ("" nếu không có), để worker ghi log và dashboard hiển thị.
     [[nodiscard]] virtual std::string activity() const = 0;
     // Có được gửi xung vị trí ở nhịp này không (không gửi khi đang chờ server xác nhận di chuyển).

@@ -30,8 +30,8 @@ Dòng log worker in (dashboard và script QA đọc): `worker-ready=PASS worker=
 
 ## Config hành vi (contract config-hanh-vi)
 
-`WorkerPorts::behavior` (`contracts::BehaviorFiles*`). Có thì worker không dùng `Behavior::from`/`enabled_activities`
-nữa:
+`WorkerPorts::behavior` (`contracts::BehaviorFiles*`). Worker không đọc khóa hành vi từ bảng settings (bước 8 đã
+xóa `Behavior::from`/`enabled_activities` khỏi đường worker):
 
 - nạp `load(bot)` trước khi xin lease; lỗi thì không chạy bot (`mark_status(bot, "config_invalid")`), log
   `behavior-config=INVALID bot=<id> origin=<nguồn> key=<khóa> reason=<lý do>` cho từng lỗi;
@@ -43,8 +43,8 @@ nữa:
   mỗi lỗi chỉ log một lần;
 - bảng settings vẫn đọc mỗi giây cho khóa vận hành (`trace`, `max_online`, `reconnect_budget`...).
 
-`nullptr` là đường cũ (`Behavior::from`, `enabled_activities` của bảng settings), giữ tới PR contract cuối; gốc
-`worker_app.cpp` luôn đưa `BehaviorFiles`.
+`nullptr`: không có config hành vi, bộ não không nhận `set_behavior_config` (module con dừng với lý do "chưa nhận
+config"); chỉ dùng cho test không chơi gameplay. Gốc `worker_app.cpp` luôn đưa `BehaviorFiles`.
 
 Gốc `worker_app.cpp` mở `open_behavior_files(KTM_BOT_BEHAVIOR_DIR hoặc <botstore>.behavior)`, in
 `behavior-files=PASS dir=<dir> keys=<n> schema_sha=<sha>`; lỗi thì in từng `behavior-config=INVALID origin= key= reason=`

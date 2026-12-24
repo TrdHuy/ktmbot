@@ -8,7 +8,7 @@ Tìm đường trên lưới map, đi từng đoạn có xác nhận của serve
 
 ## Contract cung cấp
 
-`make_mover(policy, data)` trả `Mover`.
+`make_mover(data)` trả `Mover`.
 
 Config hành vi (contract `config/README.md`): Mover override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
@@ -16,9 +16,8 @@ mặc định trong code. Khóa: `route_travel`, `route_danger_margin`, `route_t
 trường ở mỗi lần lập đường), `stuck_recovery`, `stuck_max_repaths`, `stuck_retry_ms`, `stuck_reload_timeout_ms`
 (hành trình tự gỡ kẹt, chụp lại lúc bắt đầu một hành trình), `move_wait_ms`, `reply_ms`, `search_limit`,
 `max_waypoints`, `origin_tolerance`, `arrival_tolerance` (cổng đã kiểm dựng lại khi sai số đổi). Chưa nhận config thì
-`go` trả false và `tick` trả `failed` với lý do rõ. Tham số `policy` của `make_mover` không được đọc; `route_rules`
-(đọc `PolicyValues`) và giá trị mặc định của `RouteRules` còn trong contract tới PR contract cuối (bước 8), Mover không
-dùng chúng. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`.
+`go` trả false và `tick` trả `failed` với lý do rõ. `RouteRules` không có giá trị mặc định: Mover điền đủ mọi trường từ
+config, test ghi tường minh. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`.
 
 Cài đặt `mover.cpp` (`GridMover`) và `route.cpp` (quy tắc đi đường an toàn), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`, `main-route=PLAN|UNSAFE`, `main-travel=PASS|REJECTED`. Cổng cùng socket: `region_entry` có giá trị khi đã nhận phản hồi map đúng cửa ra; `region_entered` ghi nhận rồi chờ đăng nhập lại để xác nhận.
 

@@ -4,7 +4,6 @@
 #include "game_data.hpp"
 #include "game_io.hpp"
 #include <cstdint>
-#include <map>
 #include <string>
 
 namespace ktmbot::gameplay {
@@ -14,9 +13,6 @@ using contracts::CapabilityStatus;
 using contracts::GameIo;
 using contracts::Point;
 using contracts::TickResult;
-
-// Giá trị chính sách đã duyệt (thời gian chờ, giới hạn...). Khóa của từng module ghi trong AGENTS.md của module đó.
-using PolicyValues = std::map<std::string, std::string>;
 
 // Đi tới một điểm, qua cổng nếu khác map. Hủy được khi chưa gửi gói.
 struct MoveGoal { int map = 0; Point at; int tolerance = 0; std::string why; };
@@ -73,7 +69,6 @@ class Survival : public Capability {
 public:
     // true khi sống sót cần nắm quyền điều khiển ở nhịp này (chết, máu thấp, hết thức ăn...).
     [[nodiscard]] virtual bool needs_control() const = 0;
-    virtual void set_behavior(const contracts::Behavior& behavior) = 0;
     virtual void set_focus(const std::optional<ActivityFocus>& focus) = 0;
     // Hồi sinh về thành ở map khác: chờ đúng lần chuyển vùng này (xem Brain::region_entry).
     [[nodiscard]] virtual std::optional<contracts::RegionEntry> region_entry() const = 0;
@@ -116,9 +111,8 @@ public:
 // cường hóa. Không phải hoạt động và không chen sống sót. Bộ não chỉ cho chạy khi hoạt động hiện tại không bận.
 class Outfitter : public Capability {
 public:
-    // true khi có việc nên làm ở nhịp này theo Behavior (túi gần đầy, có đồ tốt hơn chưa mặc, có thể cường hóa...).
+    // true khi có việc nên làm ở nhịp này theo config hành vi (túi gần đầy, có đồ tốt hơn chưa mặc, có thể cường hóa...).
     [[nodiscard]] virtual bool wants_turn(const GameIo& io) const = 0;
-    virtual void set_behavior(const contracts::Behavior& behavior) = 0;
 };
 
 // Một hoạt động game (chính tuyến, Bạch Hổ Đường, Quân Doanh...). Sống sót không phải hoạt động.
