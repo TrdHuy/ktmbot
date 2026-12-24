@@ -1,6 +1,6 @@
 // make_main_quest: hoạt động chính tuyến theo dữ liệu. Chép MainQuest::tick của src/worker/main_quest.hpp:
 // chọn nhiệm vụ (main_goal), nhận/trả qua hội thoại NPC, dùng vật phẩm đã duyệt, dò quanh NPC chưa thấy,
-// và giao phần đi lại cho Mover, săn quái cho Hunter, mua cho Buyer. Không gửi gói của con khác.
+// và giao phần đi lại cho Mover, săn quái cho Hunter, mua cho Buyer, vào phái cho Builder. Không gửi gói của con khác.
 #include "contract/quest.hpp"
 #include "item_objective.hpp"
 #include "npc_approach.hpp"
@@ -74,7 +74,7 @@ class MainQuest final : public Activity {
     std::string id_="main_quest";
     policy::Bounded limits_;
     Catalog tasks_;
-    int current_task_=0;
+    int current_task_=0,joining_task_=0;   // nhiệm vụ đã giao Builder việc vào phái
     std::uint64_t traced_menu_=0;
     std::map<std::pair<int,int>,ItemUseRule> item_rules_;
     unsigned npc_probes_=0;float npc_probe_radius_=0;
@@ -134,7 +134,7 @@ class MainQuest final : public Activity {
         auto& world=io.receiver.world;
         for(const auto& [key,rule]:item_rules_)world.items.insert(rule.item);
         observed_.bind(world,io.view.session);
-        bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;
+        bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         ensure_known();
     }
     std::vector<contracts::NpcSpot> spots(int code)const{
@@ -391,6 +391,19 @@ public:
         const bool use=active&&t.target_type==4&&!quest::ready(t,*active);
         const bool buy=active&&t.target_type==3&&!quest::ready(t,*active);
         if(active&&t.target_type==5&&!quest::ready(t,*active)){block("waiting for server-observed transfer progress");return TickResult::idle;}
+        if(active&&t.target_type==9&&!quest::ready(t,*active)){
+            // Vào phái: chỉ giao việc một lần. Bộ não tick Builder, quest không gửi gói trong lúc chờ.
+            // Đã có phái thì server tự tính tiến độ (139), chỉ chờ.
+            if(ports_.builder.faction()!=0){block("waiting for server-observed faction progress");return TickResult::idle;}
+            if(joining_task_!=t.id){
+                if(!ports_.builder.join_faction({0,0,"nhiệm vụ "+std::to_string(t.id)})){
+                    block(ports_.builder.status().reason);return TickResult::idle;
+                }
+                joining_task_=t.id;last_reason_.clear();
+                std::cout<<"main-step=DELEGATED task="<<t.id<<" kind=join-faction\n"<<std::flush;
+            }
+            return TickResult::working;
+        }
         if(buy){
             auto item=required_item(t);
             if(!item){block("no reviewed shop rule or observed shop NPC");return TickResult::idle;}
@@ -520,7 +533,7 @@ public:
         if(!observed_.valid_for(io.view.session)){
             for(const auto& [key,rule]:item_rules_)io.receiver.world.items.insert(rule.item);
             observed_.bind(io.receiver.world,io.view.session);
-            bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;
+            bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         }
         observed_.observe(frame.command,ev,*io.view.server_state,io.view.session,io.now_ms);
         if(const auto& menu=observed_.menu();menu&&menu->serial!=traced_menu_){
@@ -530,6 +543,7 @@ public:
         if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;bag_rewritten_at_=io.now_ms;}
     }
     void interrupted(const contracts::FinishIntent& finish)override{
+        joining_task_=0;   // phiên sau chưa có phái thì giao lại
         if(pending_){(void)unresolved(finish);fail("connection lost with pending action; manual reconciliation required");}
     }
     [[nodiscard]] CapabilityStatus status()const override{
