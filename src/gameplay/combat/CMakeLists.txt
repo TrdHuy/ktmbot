@@ -14,14 +14,11 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-b4-criteria-test tests/b4_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-b4-criteria-test PRIVATE ktmbot_gameplay_combat)
   add_test(NAME module_gameplay_combat_b4_criteria COMMAND ktmbot-gameplay-combat-b4-criteria-test)
-  # Tiêu chí xong của contract nội lực (cast_shortage, Hunter lọc kỹ năng thiếu nội lực, ack 3 không vào lại game). Cờ
-  # khai báo ở libs/gametypes/CMakeLists.txt; PR cài đặt bỏ điều kiện KTMBOT_MANA_CRITERIA cho test này.
-  if(KTMBOT_MANA_CRITERIA)
-    add_executable(ktmbot-gameplay-combat-mana-criteria-test tests/mana_criteria_test.cpp)
-    target_link_libraries(ktmbot-gameplay-combat-mana-criteria-test PRIVATE ktmbot_gameplay_combat)
-    target_compile_definitions(ktmbot-gameplay-combat-mana-criteria-test PRIVATE
-      KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
-      KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
-    add_test(NAME module_gameplay_combat_mana_criteria COMMAND ktmbot-gameplay-combat-mana-criteria-test)
-  endif()
+  # Tiêu chí xong của contract nội lực (chạy ở mọi lần build).
+  add_executable(ktmbot-gameplay-combat-mana-criteria-test tests/mana_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-mana-criteria-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-mana-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_mana_criteria COMMAND ktmbot-gameplay-combat-mana-criteria-test)
 endif()

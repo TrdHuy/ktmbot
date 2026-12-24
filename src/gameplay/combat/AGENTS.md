@@ -89,7 +89,7 @@ còn 23/203 mà Hunter vẫn ra đòn 194; server trả `ack=3` (`UseSkillResult
 
 - Target `ktmbot_gameplay_combat` (contract là public, phần cài đặt private).
 - `ctest -R module_gameplay_combat` chạy test trong `tests/` của module (gồm `module_gameplay_combat_impl` thử factory với cổng giả).
-- `-DKTMBOT_MANA_CRITERIA=ON` thêm `module_gameplay_combat_mana_criteria` (tiêu chí xong contract nội lực).
+- `module_gameplay_combat_mana_criteria` (tiêu chí xong contract nội lực) chạy ở mọi lần build.
 
 ## Điều cấm
 

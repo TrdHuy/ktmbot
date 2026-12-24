@@ -603,7 +603,6 @@ void behavior_reload() {
     CHECK(rig.store.acquired == 1);
 }
 
-#ifdef KTMBOT_RUNNING_CONFIG_CRITERIA
 // Contract bản config đang chạy (config/README.md, "Bản đang chạy"; ca 3b của PR #81): bản đầu ghi vào Store trước nhịp
 // đầu; file sai thì giữ sha, values, applied_ms của bản đang chạy và đặt file_ok = false kèm lỗi; sửa lại đúng bản đó
 // thì file_ok = true; dừng thì xóa đúng dòng của worker này.
@@ -650,7 +649,6 @@ void behavior_running_reported() {
                     std::pair<std::string, std::string>{"b1", "wk-test"}) != rig.store.running_clears.end());
     CHECK(!rig.store.running);                                                         // dừng thì xóa
 }
-#endif
 
 // Thiếu mật khẩu thì không chạy.
 void missing_password() {
@@ -688,9 +686,7 @@ int main() {
     session_lifecycle();
     behavior_invalid_blocks_lease();
     behavior_reload();
-#ifdef KTMBOT_RUNNING_CONFIG_CRITERIA
     behavior_running_reported();
-#endif
     missing_password();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "worker run test PASS\n";

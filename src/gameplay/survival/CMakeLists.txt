@@ -14,14 +14,11 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-survival-b4-criteria-test tests/b4_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-survival-b4-criteria-test PRIVATE ktmbot_gameplay_survival)
   add_test(NAME module_gameplay_survival_b4_criteria COMMAND ktmbot-gameplay-survival-b4-criteria-test)
-  # Tiêu chí xong của contract nội lực (uống và mua bình nội lực theo potion_mp_percent). Cờ khai báo ở
-  # libs/gametypes/CMakeLists.txt; PR cài đặt bỏ điều kiện KTMBOT_MANA_CRITERIA cho test này.
-  if(KTMBOT_MANA_CRITERIA)
-    add_executable(ktmbot-gameplay-survival-mana-criteria-test tests/mana_criteria_test.cpp)
-    target_link_libraries(ktmbot-gameplay-survival-mana-criteria-test PRIVATE ktmbot_gameplay_survival)
-    target_compile_definitions(ktmbot-gameplay-survival-mana-criteria-test PRIVATE
-      KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
-      KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
-    add_test(NAME module_gameplay_survival_mana_criteria COMMAND ktmbot-gameplay-survival-mana-criteria-test)
-  endif()
+  # Tiêu chí xong của contract nội lực (chạy ở mọi lần build).
+  add_executable(ktmbot-gameplay-survival-mana-criteria-test tests/mana_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-survival-mana-criteria-test PRIVATE ktmbot_gameplay_survival)
+  target_compile_definitions(ktmbot-gameplay-survival-mana-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_survival_mana_criteria COMMAND ktmbot-gameplay-survival-mana-criteria-test)
 endif()
