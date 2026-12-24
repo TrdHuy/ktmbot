@@ -44,6 +44,10 @@ Các phần này gộp chung một thư viện vì chúng dùng kiểu của nha
   - Hàm có hành động mà không nhánh hội thoại nào gọi tới (code chết, ví dụ `NPC/Common/TrinhBatCo.lua`) không
     tính. Mẫu không đọc được chắc chắn thì bỏ, không đoán.
   - Mọi file Lua đã đọc tính vào `source_sha()`.
+  - Cài đặt (`lua.cpp`) nhận thêm, vì đều chắc chắn: chuỗi `if ... elseif selectionID == N`, `AddSelection` gọi bằng
+    `.` hoặc `:`, hội thoại con (nhánh N thêm `AddSelection(M, ...)` thì `selections = {N, M}`, tối đa 4 bước), phái là
+    số cố định truyền qua nhiều tầng `self:F(...)`. Hành động phải là lời gọi duy nhất cùng loại trong nhánh và không
+    nằm trong khối con (`if`, vòng lặp): ví dụ lựa chọn 6 của `ChuongMon.lua` mở cửa hàng theo phái nên bị bỏ.
 - Tiêu chí xong: `src/tests/b3_load_test.cpp` (test `gamedata_b3`) đạt và bỏ điều kiện `KTMBOT_B3_CRITERIA`
   trong `CMakeLists.txt`; `real_config_probe` in số phái, số dịch vụ từng loại và các dịch vụ vào phái. Với config
   server hiện tại mong đợi 13 phái (0–12), 12 dịch vụ Chưởng Môn (script 152) ở 12 map trong
@@ -57,11 +61,13 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 
 ## Build và test riêng
 
-- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.cpp`, `xml.hpp` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
+- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.*`, `lua.*` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
 - `ctest -R lib_gametypes`: test contract trong `src/tests/` (header biên dịch độc lập, chữ ký `load_game_data`).
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
-- `-DKTMBOT_B3_CRITERIA=ON` thêm `gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3).
-- `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua.
+- `ctest -R gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3, chạy ở mọi lần build).
+- `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.
+- `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,
+  nhánh nội/ngoại, dịch vụ vào phái và thời gian nạp (bản Release khoảng 0,2 giây với config hiện tại, gồm 9 MB `TotalItem`).
 
 ## Điều cấm
 
