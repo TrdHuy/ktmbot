@@ -5,7 +5,6 @@
 #include "contract/quest.hpp"
 #include "item_objective.hpp"
 #include "npc_approach.hpp"
-#include "policy_values.hpp"
 #include <ktmcore/gameplay/graph.hpp>
 #include <ktmcore/session/play_actions.hpp>
 #include <algorithm>
@@ -73,12 +72,18 @@ class MainQuest final : public Activity {
     };
     Ports ports_;
     std::shared_ptr<const contracts::GameData> data_;
+    std::uint64_t decision_ms()const{return std::uint64_t(config_->integer("decision_ms"));}
+    std::uint64_t reply_ms()const{return std::uint64_t(config_->integer("reply_ms"));}
+    float arrival_tolerance()const{return float(config_->integer("arrival_tolerance"));}
+    // Dò quanh vị trí NPC trong config khi không thấy NPC (thay file npc-probe.txt): 0 điểm là không dò.
+    unsigned npc_probes()const{return unsigned(config_->integer("npc_probe_attempts"));}
+    float npc_probe_radius()const{return float(config_->number("npc_probe_radius"));}
     std::string id_="main_quest";
-    policy::Bounded limits_;
+    // Config hành vi (config/README.md): đọc ở mỗi quyết định, không chép ra biến có giá trị mặc định.
+    std::shared_ptr<const contracts::BehaviorConfig> config_;
     Catalog tasks_;
     int current_task_=0,joining_task_=0;   // nhiệm vụ đã giao Builder việc vào phái
     std::uint64_t traced_menu_=0;
-    unsigned npc_probes_=0;float npc_probe_radius_=0;
     Observed observed_;
     std::optional<Pending> pending_;
     bool active_=true,moving_=false,hunting_=false,buying_=false,crafting_=false;
@@ -210,7 +215,7 @@ class MainQuest final : public Activity {
     TickResult drive_crafter(GameIo& io){
         const auto r=ports_.crafter->tick(io);
         if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.crafter->status(),"craft");
-        if(r==TickResult::done||r==TickResult::idle){crafting_=false;next_=io.now_ms+limits_.decision_ms;}
+        if(r==TickResult::done||r==TickResult::idle){crafting_=false;next_=io.now_ms+decision_ms();}
         return TickResult::working;
     }
     std::string intent(const GameIo& io,const char* op){
@@ -239,7 +244,7 @@ class MainQuest final : public Activity {
     TickResult drive_buyer(GameIo& io){
         const auto r=ports_.buyer.tick(io);
         if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.buyer.status(),"purchase");
-        if(r==TickResult::done||r==TickResult::idle){buying_=false;next_=io.now_ms+limits_.decision_ms;}
+        if(r==TickResult::done||r==TickResult::idle){buying_=false;next_=io.now_ms+decision_ms();}
         return TickResult::working;
     }
     TickResult tick_pending(GameIo& io){
@@ -280,7 +285,7 @@ class MainQuest final : public Activity {
                 const auto& im=observed_.item_menu();
                 std::string why;auto rule=use_rule(map,p.use->item,why);
                 if(im&&im->serial>p.use->menu_serial&&rule){
-                    if(!p.confirm_after)p.confirm_after=now+limits_.decision_ms;
+                    if(!p.confirm_after)p.confirm_after=now+decision_ms();
                     if(now>=p.confirm_after){
                         auto packet=confirm_use(*p.use,*rule,*im,view.session,world,io.schema);
                         if(!packet){(void)unresolved(io.finish);fail("unexpected item dialog; no selection sent");return TickResult::failed;}
@@ -315,12 +320,13 @@ class MainQuest final : public Activity {
         }
         std::cout<<"main-step=CONFIRMED task="<<p.task<<" kind="<<label(p.kind)<<" generation="
                  <<view.session.connection_generation<<"\n"<<std::flush;
-        const auto task_id=p.task;pending_.reset();next_=now+limits_.decision_ms;last_reason_.clear();
+        const auto task_id=p.task;pending_.reset();next_=now+decision_ms();last_reason_.clear();
         if(turned){
             ++completed_;
             std::cout<<"main-task=COMPLETE task="<<task_id<<" count="<<completed_<<" level="<<role.number(5)
                      <<" xp="<<role.number(9)<<"\n"<<std::flush;
-            if(limits_.max_completed&&completed_>=limits_.max_completed){
+            // quest_max_completed: 0 là không giới hạn.
+            if(const auto max=std::uint64_t(config_->integer("quest_max_completed"));max&&completed_>=max){
                 final_task_=task_id;final_level_=role.number(5);final_xp_=role.number(9);
                 final_generation_=view.session.connection_generation;final_reload_=true;return TickResult::reload;
             }
@@ -328,23 +334,12 @@ class MainQuest final : public Activity {
         return TickResult::working;
     }
 public:
-    MainQuest(const PolicyValues& values,std::shared_ptr<const contracts::GameData> data,Ports ports)
-        :ports_(ports),data_(std::move(data)){
-        std::string error;
-        auto v=policy::bounded_quest_policy(values,error);
-        if(!v){fail(error);return;}
-        limits_=*v;
+    MainQuest(std::shared_ptr<const contracts::GameData> data,Ports ports):ports_(ports),data_(std::move(data)){
         if(!data_){fail("main quest requires loaded game data");return;}
         tasks_=Catalog(data_->source_sha());
         for(int id:data_->main_line())if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q));
-        if(const auto* text=policy::text(values,"npc-probe")){
-            std::istringstream probe(*text);std::string extra;
-            if(!(probe>>npc_probes_>>npc_probe_radius_)||(probe>>extra)||npc_probes_==0||npc_probes_>8||
-               !std::isfinite(npc_probe_radius_)||npc_probe_radius_<=limits_.arrival_tolerance*2||npc_probe_radius_>1000){
-                fail("invalid NPC probe policy");return;
-            }
-        }
     }
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
     [[nodiscard]] const std::string& id()const override{return id_;}
     [[nodiscard]] bool ready(const GameIo&)const override{return !failed_&&!done_;}
     void set_active(bool active)override{active_=active;}
@@ -356,6 +351,7 @@ public:
     }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
+        if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         if(done_)return TickResult::done;
         bind(io);
         const auto& view=io.view;const auto now=io.now_ms;
@@ -381,7 +377,7 @@ public:
         }
         if(pending_)return tick_pending(io);
         if(now<next_)return hunting_?drive_hunter(io):TickResult::idle;
-        next_=now+limits_.decision_ms;
+        next_=now+decision_ms();
         if(role.number(16)<=0){block("role dead; survival owns revival");return TickResult::idle;}
         if(!active_){
             if(hunting_){ports_.hunter.stop();hunting_=false;}
@@ -465,29 +461,29 @@ public:
         for(const auto& [id,npc]:world.population.residents)
             if(npc&&npc->number(2)==code){
                 geo::Position p{float(npc->number(5)),float(npc->number(6))};
-                auto d=(here-p).length();if(d<best&&(*target-p).length()<=limits_.arrival_tolerance){best=d;actor=id;}
+                auto d=(here-p).length();if(d<best&&(*target-p).length()<=arrival_tolerance()){best=d;actor=id;}
             }
         if(probe_task_!=t.id||probe_map_!=map||probe_npc_!=code){
             probe_task_=t.id;probe_map_=map;probe_npc_=code;probe_next_=0;probe_after_=0;probe_point_.reset();
         }
         if(actor>=0||use){
-            if(actor>=0&&probe_point_&&(here-*probe_point_).length()<=limits_.arrival_tolerance&&
-               (here-*target).length()<=npc_probe_radius_+limits_.arrival_tolerance)target=here;
+            if(actor>=0&&probe_point_&&(here-*probe_point_).length()<=arrival_tolerance()&&
+               (here-*target).length()<=npc_probe_radius()+arrival_tolerance())target=here;
             probe_point_.reset();probe_after_=0;
-        }else if(npc_probes_){
+        }else if(npc_probes()){
             if(probe_point_)target=probe_point_;
-            if((here-*target).length()<=limits_.arrival_tolerance){
-                if(!probe_after_)probe_after_=now+limits_.reply_ms;
+            if((here-*target).length()<=arrival_tolerance()){
+                if(!probe_after_)probe_after_=now+reply_ms();
                 if(now>=probe_after_){
                     auto mark=landmark(map,code,here);
                     const Walk walk{data_->map(map)};
-                    auto next=npc_probe(walk,*mark,here,npc_probe_radius_,limits_.arrival_tolerance,probe_next_,npc_probes_);
+                    auto next=npc_probe(walk,*mark,here,npc_probe_radius(),arrival_tolerance(),probe_next_,npc_probes());
                     if(next){probe_point_=next;target=next;probe_after_=0;
                         std::cout<<"main-npc-probe=QUEUED task="<<t.id<<" npc="<<code<<" attempt="<<probe_next_<<"\n"<<std::flush;}
                 }
             }
         }
-        if((here-*target).length()>limits_.arrival_tolerance){
+        if((here-*target).length()>arrival_tolerance()){
             if(!ports_.mover.go({map,{int(target->x),int(target->y)},0,"task="+std::to_string(t.id)+" npc="+std::to_string(code)})){
                 block("target NPC not reachable through verified level-eligible gates");return TickResult::idle;
             }
@@ -509,7 +505,7 @@ public:
             const ktmcore::session::Outgoing out{io.schema,view.session.role_id,true};
             packet=out.use({p.use->item_db});
             if(!packet){block("core refused item use packet");return TickResult::idle;}
-            p.kind=Kind::use_item;p.request={view.session,"main.quest.use-item",intent(io,"use-item"),now+limits_.reply_ms*2,true};
+            p.kind=Kind::use_item;p.request={view.session,"main.quest.use-item",intent(io,"use-item"),now+reply_ms()*2,true};
         }else{
             if(actor<0){
                 std::string why="waiting for observed NPC actor code="+std::to_string(code)+" map="+std::to_string(map)+
@@ -546,7 +542,7 @@ public:
                 if(!packet){block("core rejected dialog reply");return TickResult::idle;}
                 trace(io,"dialog","reply id=",menu->dialog.conversation_id," actor=",actor," option=",choice.option);
             }
-            p.request={view.session,std::string("main.quest.")+label(p.kind),intent(io,label(p.kind)),now+limits_.reply_ms,true};
+            p.request={view.session,std::string("main.quest.")+label(p.kind),intent(io,label(p.kind)),now+reply_ms(),true};
         }
         auto before="task="+std::to_string(t.id)+";map="+std::to_string(map)+";db="+std::to_string(p.db)+
             ";actor="+std::to_string(actor)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
@@ -592,8 +588,9 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Activity> make_main_quest(const PolicyValues& policy,std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
-    return std::make_unique<MainQuest>(policy,std::move(data),ports);
+// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); quest không đọc nó.
+std::unique_ptr<Activity> make_main_quest(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
+    return std::make_unique<MainQuest>(std::move(data),ports);
 }
 bool supported(ktmbot::contracts::QuestTarget target){return supported_main_target(int(target));}
 } // namespace ktmbot::gameplay::quest

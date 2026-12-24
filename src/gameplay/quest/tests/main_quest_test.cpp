@@ -1,11 +1,20 @@
 // make_main_quest với cổng giả: săn quái giao cho Hunter, đi tới NPC giao cho Mover, mua giao cho Buyer, chế đồ giao
 // cho Crafter (B4), dùng vật phẩm theo dịch vụ consume của GameData (B4, không còn file luật duyệt tay).
 #include "../contract/quest.hpp"
+#include "behavior_fixture.hpp"
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
+#include <cmath>
 using namespace t;
 namespace g=ktmbot::gameplay;
+// Config hành vi của test: mặc định của repo với nhịp và sai số như policy() cũ của harness (không có file npc-probe
+// nên không dò NPC), cộng ghi đè từng ca.
+static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
+    return fixture::behavior(R"({"decision_ms":500,"move_wait_ms":10000,"reply_ms":3000,"search_limit":2000,)"
+        R"("max_waypoints":64,"origin_tolerance":20,"arrival_tolerance":10,"npc_probe_attempts":0)"+
+        (extra.empty()?"":","+extra)+"}");
+}
 
 struct MockHunter final : g::Hunter {
     std::vector<g::HuntGoal> goals;unsigned stops=0;
@@ -56,8 +65,9 @@ static std::shared_ptr<Data> data(c::QuestTarget target){
 struct Rig {
     MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockCrafter crafter;World w;
     std::unique_ptr<g::Activity> quest;
-    explicit Rig(std::shared_ptr<Data> d,g::PolicyValues p=policy(),bool with_crafter=true){
-        quest=g::quest::make_main_quest(p,std::move(d),{mover,hunter,buyer,builder,clicks,with_crafter?&crafter:nullptr});
+    explicit Rig(std::shared_ptr<Data> d,const std::string& extra="",bool with_crafter=true,bool configured=true){
+        quest=g::quest::make_main_quest({},std::move(d),{mover,hunter,buyer,builder,clicks,with_crafter?&crafter:nullptr});
+        if(configured)quest->set_behavior_config(cfg(extra));
     }
 };
 static s::List active(I progress){return s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(117)}},{3,{progress}}}}};}
@@ -161,7 +171,7 @@ int main(){try{
         r.w.observe(*r.quest,139,ev);
         r.w.tick(*r.quest);
         check(r.mover.goals.size()==1&&r.mover.goals[0].why=="task=117 npc=3583","đủ tiến độ thì về NPC trả");
-        Rig none(d,policy(),false);none.w.bind(35,400,400,active(0));none.w.tick(*none.quest);
+        Rig none(d,"",false);none.w.bind(35,400,400,active(0));none.w.tick(*none.quest);
         check(none.quest->status().reason=="chưa có Crafter"&&none.w.sent.empty(),"không có Crafter thì chặn");
         Rig refused(d);refused.crafter.accept=false;refused.w.bind(35,400,400,active(0));refused.w.tick(*refused.quest);
         check(refused.quest->status().reason=="craft refused: thiếu nguyên liệu","Crafter từ chối thì chặn kèm lý do");
@@ -198,12 +208,22 @@ int main(){try{
         Rig r(data(c::QuestTarget::kill_monster));r.w.bind(35,400,400,active(0));r.quest->set_active(false);r.w.tick(*r.quest);
         check(r.hunter.goals.empty()&&r.quest->status().reason=="activity switched off","tắt thì không săn");
     }
-    {   // Chính sách sai và thiếu GameData: dừng hẳn.
-        auto p=policy();p["reply_ms"]="1";Rig r(data(c::QuestTarget::kill_monster),p);r.w.bind(35,1,1);
-        check(r.w.tick(*r.quest)==c::TickResult::failed,"chính sách sai");
+    {   // Chưa nhận config hành vi và thiếu GameData: dừng hẳn.
+        Rig r(data(c::QuestTarget::kill_monster),"",true,false);r.w.bind(35,1,1);
+        check(r.w.tick(*r.quest)==c::TickResult::failed&&!r.quest->status().reason.empty(),"chưa nhận config hành vi");
         Rig n(nullptr);n.w.bind(35,1,1);check(n.w.tick(*n.quest)==c::TickResult::failed,"thiếu GameData");
-        auto bad=policy();bad["npc-probe"]="9 200";Rig b(data(c::QuestTarget::kill_monster),bad);b.w.bind(35,1,1);
-        check(b.w.tick(*b.quest)==c::TickResult::failed,"npc-probe sai");
+    }
+    {   // npc_probe_attempts: đứng ở vị trí NPC trong config mà không thấy NPC. 0 thì không dò; 4 thì hết reply_ms đi
+        // tới điểm dò cách npc_probe_radius.
+        auto probes=[](const std::string& extra){
+            Rig r(data(c::QuestTarget::kill_monster),extra);r.w.bind(35,150,100);
+            for(int i=0;i<10&&r.mover.goals.empty();++i)r.w.tick(*r.quest);
+            return r.mover.goals;
+        };
+        check(probes("").empty(),"npc_probe_attempts = 0: không dò");
+        const auto goals=probes(R"("npc_probe_attempts":4,"npc_probe_radius":200)");
+        check(goals.size()==1&&goals[0].map==35&&std::hypot(goals[0].at.x-150.0,goals[0].at.y-100.0)>190,
+              "npc_probe_attempts = 4: đi tới điểm dò cách npc_probe_radius");
     }
     std::cout<<"gameplay-quest=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest=FAIL "<<e.what()<<"\n";return 1;}}
