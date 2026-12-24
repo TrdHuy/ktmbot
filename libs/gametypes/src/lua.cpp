@@ -232,6 +232,19 @@ Expr resolve(const Expr& expr, const Bindings& bind) {
 
 class Analyzer {
     const Script& s_;
+    std::string_view item_;                // tham số vật phẩm của OnSelection (chỉ khi mở bằng vật phẩm)
+
+    // Player.RemoveItem(player, item:GetID()): đối số thứ hai là đúng vật phẩm đang dùng.
+    [[nodiscard]] bool removes_used_item(std::size_t open, const Bindings& bind) const {
+        if (item_.empty()) return false;
+        const auto a = s_.args(open);
+        if (!a || a->size() != 2) return false;
+        const auto& e = (*a)[1];
+        if (e.size() != 5 || e[0].kind != Kind::name || e[1].text != ":" || e[2].text != "GetID" || e[3].text != "(" || e[4].text != ")")
+            return false;
+        const auto owner = resolve({e[0]}, bind);
+        return owner.size() == 1 && owner[0].kind == Kind::name && owner[0].text == item_;
+    }
 
     // Gom lời gọi hành động trong [b, e). top là độ sâu khối của câu lệnh ngoài cùng trong đoạn này.
     void collect(std::size_t b, std::size_t e, int top, const Bindings& bind, bool certain, Guards g,
@@ -255,6 +268,10 @@ class Analyzer {
             }
             if (player_call && s_.is(i + 2, "RepairAllItem")) {
                 out.push_back({NpcServiceKind::repair, here, {}, g});
+                continue;
+            }
+            if (player_call && s_.is(i + 2, "RemoveItem") && removes_used_item(i + 3, bind)) {
+                out.push_back({NpcServiceKind::consume, here, {}, g});
                 continue;
             }
             if (!s_.name(i) || !(s_.is(i + 1, ":") || s_.is(i + 1, ".")) || !s_.name(i + 2) || !s_.is(i + 3, "(")) continue;
@@ -282,7 +299,7 @@ class Analyzer {
     }
 
 public:
-    explicit Analyzer(const Script& script) : s_(script) {}
+    Analyzer(const Script& script, std::string_view item) : s_(script), item_(item) {}
 
     std::vector<Found> found(std::size_t b, std::size_t e, int top) const {
         std::vector<Found> out;
@@ -316,8 +333,23 @@ std::vector<Action> analyze(std::string_view source, std::string_view opener) {
     Script s;
     if (!s.parse(source)) return {};
     const auto open = s.functions.find(opener);
+    if (open == s.functions.end()) return {};
+    std::vector<Action> out;
+    const bool by_item = opener == "OnUse";
+    // B4: Player.SetLastEquipMasterNPC(player, npc) ở mức ngoài cùng của :OnOpen (luôn chạy khi mở NPC).
+    if (!by_item) {
+        const auto& f = open->second;
+        const int top = s.depth[f.begin];
+        for (std::size_t i = f.begin; i + 3 < f.end; ++i)
+            if (s.depth[i] == top && s.is(i, "Player") && s.is(i + 1, ".") && s.is(i + 2, "SetLastEquipMasterNPC") && s.is(i + 3, "(")) {
+                Action a;
+                a.kind = NpcServiceKind::enhance;
+                out.push_back(std::move(a));
+                break;
+            }
+    }
     const auto sel = s.functions.find("OnSelection");
-    if (open == s.functions.end() || sel == s.functions.end() || sel->second.params.size() < 4) return {};
+    if (sel == s.functions.end() || sel->second.params.size() < 4) return out;
     const auto scene = sel->second.params[0];
     const auto selection = sel->second.params[3];
     const Token sel_token{Kind::name, selection};
@@ -376,10 +408,17 @@ std::vector<Action> analyze(std::string_view source, std::string_view opener) {
         return false;
     };
 
-    const Analyzer analyzer(s);
-    std::vector<Action> out;
+    const Analyzer analyzer(s, by_item ? sel->second.params[1] : std::string_view{});
     const auto take = [&](const Branch& br, const std::vector<int>& path, int base) {
         const auto found = analyzer.found(br.begin, br.end, br.top);
+        // consume (B4): nhánh có Player.RemoveItem(player, item:GetID()) là nhánh thật sự dùng vật phẩm, kể cả khi lời
+        // gọi nằm trong điều kiện (ví dụ PhaoHoa.lua chỉ xóa khi UseSkill thành công).
+        if (base == 0 && std::any_of(found.begin(), found.end(), [](const Found& f) { return f.kind == NpcServiceKind::consume; })) {
+            Action a;
+            a.kind = NpcServiceKind::consume;
+            a.selections = path;
+            out.push_back(std::move(a));
+        }
         for (const auto kind : {NpcServiceKind::join_faction, NpcServiceKind::shop, NpcServiceKind::repair}) {
             const Found* only = nullptr;
             int count = 0;

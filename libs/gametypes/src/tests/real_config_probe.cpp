@@ -1,6 +1,7 @@
 // Đo trên config server thật: nhận thư mục resources/Config qua tham số hoặc biến môi trường
 // KTMBOT_SERVER_CONFIG. Không có thì thoát 77 (CTest ghi là bỏ qua).
 #include "../contract/gamedata.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -94,6 +95,86 @@ int main(int argc, char** argv) {
     std::cout << "\nsửa_đồ theo script:";
     for (const int script : repair_scripts) std::cout << " " << script;
     std::cout << "\n";
+
+    // B4: vật phẩm, món bán, giá trị trang bị, chế đồ, hồi sinh, kỹ năng tấn công theo nhánh.
+    const auto items = data->items();
+    std::map<int, int> genres;
+    std::size_t offers = 0, restricted = 0, barter = 0, offer_items = 0, scripted = 0, medicine = 0;
+    std::map<std::string, std::size_t> currencies;
+    for (const auto& item : items) {
+        ++genres[item.genre];
+        scripted += item.script > 0;
+        medicine += !item.effects.empty();
+        const auto list = data->offers(item.id);
+        offer_items += !list.empty();
+        for (const auto& o : list) { ++offers; restricted += o.restricted; barter += o.barter_item != 0; ++currencies[o.currency]; }
+    }
+    std::cout << "items: " << items.size() << " vật phẩm (có script " << scripted << ", có MedicineProp " << medicine << "), theo genre:";
+    for (const auto& [genre, n] : genres) std::cout << " " << genre << ":" << n;
+    std::cout << "\noffers: " << offers << " món bán cho " << offer_items << " vật phẩm (restricted " << restricted << ", đổi vật phẩm "
+              << barter << "), theo tiền:";
+    for (const auto& [c, n] : currencies) std::cout << " " << c << ":" << n;
+    std::cout << "\n";
+    if (const auto* food = data->item(128)) {
+        std::cout << "item(128): " << food->name << " genre=" << food->genre << " price=" << food->price << " buff=" << food->buff;
+        for (const auto& e : food->effects) std::cout << " " << e.magic << "=" << e.value << "/" << e.duration_ms << "ms";
+        std::cout << "\n";
+    }
+    {
+        const auto food_offers = data->offers(128);
+        std::set<int> food_maps;
+        for (const auto& o : food_offers) food_maps.insert(o.map);
+        std::cout << "offers(128): " << food_offers.size() << " món ở " << food_maps.size() << " map";
+        std::set<std::string> shown;
+        for (const auto& o : food_offers)
+            if (shown.insert(o.currency).second)
+                std::cout << " | map=" << o.map << " npc=" << o.npc << " shop=" << o.shop << " offer=" << o.offer << " giá=" << o.price << " "
+                          << o.currency << " giảm=" << o.discount << " lựa_chọn=" << (o.selections.empty() ? 0 : o.selections.front());
+        std::cout << "\n";
+    }
+    const auto values = data->equip_values();
+    std::cout << "equip_values: type_rate=" << values.type_rate.size() << " level_rate=" << values.level_rate.size()
+              << " enhance_value=" << values.enhance_value.size() << " magic_value=" << values.magic_value.size()
+              << " combine=" << values.combine_source.size() << "/" << values.combine_target.size() << "\n";
+    const auto recipes = data->recipes();
+    std::size_t random_recipes = 0;
+    for (const auto& r : recipes) random_recipes += r.products.size() > 1;
+    std::cout << "life_skills=" << data->life_skills().size() << " recipes=" << recipes.size() << " (nhiều sản phẩm ngẫu nhiên "
+              << random_recipes << ")\n";
+    std::cout << "enhance=" << data->services(NpcServiceKind::enhance).size()
+              << " consume=" << data->services(NpcServiceKind::consume).size() << "\n";
+    std::cout << "revive_points:";
+    for (const auto& r : data->revive_points()) std::cout << " map " << r.map << " (" << r.at.x << ", " << r.at.y << ")";
+    std::cout << "\n";
+    if (const auto* m = data->map(38))
+        std::cout << "map(38): type=" << m->type << " allow_use_item=" << m->allow_use_item << " banned=" << m->banned_items.size()
+                  << " revive_at_pos=" << m->allow_revive_at_pos << " -> hồi sinh về thành: điểm của revive_points()\n";
+    // Kỹ năng tấn công của từng nhánh (tra FactionRoute::skills, không tra FactionID của SkillData): Type khác 3 và -1,
+    // đánh kẻ địch, có sát thương; in kèm WeaponLimit (Category vũ khí phải cầm).
+    for (const auto& f : factions)
+        for (const auto& r : f.routes) {
+            std::cout << "tấn_công phái " << f.id << " " << f.name << " / nhánh " << r.id << " " << r.name << ":";
+            std::map<int, int> weapons;
+            for (const int id : r.skills) {
+                const auto* sk = data->skill(id);
+                if (!sk || sk->type == 3 || sk->type == -1 || !sk->target_enemy || !sk->damage) continue;
+                std::cout << " " << id << "(cấp " << sk->require_level << ", vũ_khí " << sk->weapon_limit << ", tầm " << sk->range << ")";
+                ++weapons[sk->weapon_limit];
+            }
+            std::cout << " | vũ khí theo Category:";
+            for (const auto& [category, n] : weapons) {
+                if (category == 0) { std::cout << " 0=mọi vũ khí"; continue; }
+                std::size_t count = 0, sold = 0;
+                for (const auto& item : items) {
+                    if (item.genre < 1 || item.genre > 4 || (item.detail != 1 && item.detail != 2) || item.category != category) continue;
+                    ++count;
+                    const auto list = data->offers(item.id);
+                    sold += std::any_of(list.begin(), list.end(), [](const auto& o) { return !o.restricted && o.barter_item == 0; });
+                }
+                std::cout << " " << category << "=" << count << " món (bán ở NPC " << sold << ")";
+            }
+            std::cout << "\n";
+        }
     std::cout << "thời_gian_nạp=" << ms << "ms\n";
     return 0;
 }

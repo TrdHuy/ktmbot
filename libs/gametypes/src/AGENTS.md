@@ -94,6 +94,21 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
 - Tiêu chí xong: `src/tests/b4_load_test.cpp` (test `gamedata_b4`) đạt và bỏ điều kiện `KTMBOT_B4_CRITERIA`;
   `real_config_probe` in thêm số vật phẩm, số món bán, số công thức, số điểm hồi sinh và `item(128)`, `offers(128)`.
   Với config server hiện tại mong đợi `revive_points()` chỉ có map 6 (7800, 3400), map 38 có `type == "fight"`.
+- Cài đặt (`load.cpp`, `lua.cpp`) chốt thêm, đều theo code server:
+  - Vật phẩm đọc đúng 33 file `ItemManager.ItemSetup` gọi `LoadItemFromPath`, theo đúng thứ tự (không đọc file lạ như
+    `BasicItem/horse_.xml`, `BasicItem/mask.xml`). Thuộc tính thiếu lấy mặc định của XmlSerializer (số 0, `Series` 0),
+    riêng `Stack` thiếu giữ 1; số có khoảng trắng hai đầu vẫn đọc như `XmlConvert` (config thật có `ScriptID=" 200060"`).
+  - Món bán chỉ lấy từ dịch vụ shop mở bằng NPC (món bán gắn với `map`, `npc`). ShopTab, ShopItem trùng mã thì giữ mục
+    đầu (`FirstOrDefault`); món không có `ItemDef` thì bỏ. Cùng NPC, cùng ShopTab mà nhiều đường hội thoại thì giữ đường
+    ngắn nhất. `GoodsIndex` khác -1 thì `barter_item = GoodsIndex`, `barter_count = GoodsPrice`. `TimeSaleEnd` khác rỗng
+    cũng là `restricted`. MoneyType 4, 5 ghi `guild_money`, `store_money`.
+  - `enhance`: lời gọi `Player.SetLastEquipMasterNPC(` phải ở mức ngoài cùng của `:OnOpen` (luôn chạy). `consume`: nhánh
+    có `Player.RemoveItem(<player>, <item>:GetID())` với `<item>` là tham số vật phẩm của `:OnSelection` (kể cả truyền
+    qua `self:F(item)`); nhận cả khi lời gọi nằm trong điều kiện (ví dụ `PhaoHoa.lua` chỉ xóa khi `UseSkill` thành công).
+  - `EquipType` không có trong `KE_ITEM_EQUIP_DETAILTYPE` là lỗi nạp như XmlSerializer của server. Mục trùng khóa trong
+    `ItemValueCaculation.xml`, `MagicAttribLevel.xml`, `LifeSkill.xml` giữ mục đầu.
+  - `SystemTasks.xml` vẫn bắt buộc nhưng `<Tasks />` rỗng nạp được (config thu nhỏ của `gamedata_b4`).
+  - Parser XML giữ chữ trực tiếp trong thẻ (`<ShopItem>821</ShopItem>` của ShopTab.xml).
 
 ## Contract cung cấp
 
@@ -108,9 +123,10 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
 - `ctest -R gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3, chạy ở mọi lần build).
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.
-- `-DKTMBOT_B4_CRITERIA=ON` thêm `gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4).
+- `ctest -R gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4, chạy ở mọi lần build).
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,
-  nhánh nội/ngoại, dịch vụ vào phái và thời gian nạp (bản Release khoảng 0,2 giây với config hiện tại, gồm 9 MB `TotalItem`).
+  nhánh nội/ngoại, dịch vụ vào phái, số vật phẩm, món bán, công thức, điểm hồi sinh, MapType của map 38, kỹ năng tấn
+  công từng nhánh kèm `WeaponLimit` và thời gian nạp (bản Release khoảng 0,3 giây với config hiện tại).
 
 ## Điều cấm
 

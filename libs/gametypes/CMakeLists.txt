@@ -27,12 +27,8 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-lua-test src/tests/lua_test.cpp)
   target_link_libraries(ktmbot-gamedata-lua-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_lua COMMAND ktmbot-gamedata-lua-test)
-  # Tiêu chí xong của contract B4 (vật phẩm, cửa hàng, giá trị trang bị, chế đồ, hồi sinh). Tắt mặc định vì bộ đọc
-  # chưa cài; PR cài đặt bỏ điều kiện KTMBOT_B4_CRITERIA.
-  option(KTMBOT_B4_CRITERIA "Build và chạy test tiêu chí xong của contract B4" OFF)
-  if(KTMBOT_B4_CRITERIA)
-    add_executable(ktmbot-gamedata-b4-test src/tests/b4_load_test.cpp)
-    target_link_libraries(ktmbot-gamedata-b4-test PRIVATE ktmbot_lib_gametypes)
-    add_test(NAME gamedata_b4 COMMAND ktmbot-gamedata-b4-test)
-  endif()
+  # Tiêu chí xong của contract B4: vật phẩm, cửa hàng, giá trị trang bị, chế đồ, hồi sinh từ config thu nhỏ.
+  add_executable(ktmbot-gamedata-b4-test src/tests/b4_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-b4-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_b4 COMMAND ktmbot-gamedata-b4-test)
 endif()
