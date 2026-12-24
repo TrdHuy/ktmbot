@@ -41,6 +41,9 @@ xóa `Behavior::from`/`enabled_activities` khỏi đường worker):
   não;
 - bot bị từ chối không nạp lại mỗi vòng: chỉ nạp lại khi `stamp` đổi (hay bot thôi `desired=online` rồi bật lại), nên
   mỗi lỗi chỉ log một lần;
+- `hard_deny` của world (bảng settings) thắng mọi lớp file: token `X` tắt `activity_X` (nguồn `world:<w>`) ở bản đưa
+  cho bộ não và bản ghi `put_running_behavior`; đặt hay gỡ lúc chạy áp trong ≤ 2 s (trace `hard-deny`), `sha` giữ của
+  bản file;
 - bảng settings vẫn đọc mỗi giây cho khóa vận hành (`trace`, `max_online`, `reconnect_budget`...).
 
 `nullptr`: không có config hành vi, bộ não không nhận `set_behavior_config` (module con dừng với lý do "chưa nhận

@@ -84,6 +84,56 @@ bool trace_on(const std::map<std::string, std::string>& values) {
     return it != values.end() && it->second == "enabled";
 }
 
+// hard_deny của world (bảng settings, architecture §3) thắng mọi lớp config hành vi: token X tắt công tắc
+// "activity_X" nếu schema có khóa đó. Token khác (pvp, trading...) không ứng với hoạt động nào.
+std::set<std::string> denied_keys(const std::map<std::string, std::string>& values,
+                                  const contracts::BehaviorSchema& schema) {
+    std::set<std::string> out;
+    const auto it = values.find("hard_deny");
+    if (it == values.end()) return out;
+    std::string token;
+    for (const char c : it->second + ',') {
+        if (c == ',' || c == ';') {
+            const auto* key = schema.find("activity_" + token);
+            if (key && key->type == contracts::BehaviorType::boolean) out.insert(key->key);
+            token.clear();
+        } else if (c != ' ') token.push_back(c);
+    }
+    return out;
+}
+
+// Bản config bot đang chạy khi world chặn: khóa bị chặn luôn false, nguồn là world. sha giữ của bản hợp nhất từ file
+// để manager so được với bản của nó (RunningBehavior::matches).
+class DeniedConfig final : public contracts::BehaviorConfig {
+public:
+    DeniedConfig(std::shared_ptr<const contracts::BehaviorConfig> base, std::set<std::string> denied,
+                 const std::string& world)
+        : base_(std::move(base)), denied_(std::move(denied)), origin_("world:" + world) {}
+    bool flag(std::string_view key) const override { return !denies(key) && base_->flag(key); }
+    std::int64_t integer(std::string_view key) const override { return base_->integer(key); }
+    double number(std::string_view key) const override { return base_->number(key); }
+    const std::string& choice(std::string_view key) const override { return base_->choice(key); }
+    const std::vector<std::string>& list(std::string_view key) const override { return base_->list(key); }
+    const std::string& origin(std::string_view key) const override { return denies(key) ? origin_ : base_->origin(key); }
+    const std::string& sha() const override { return base_->sha(); }
+    std::string json() const override {
+        auto out = base_->json();
+        for (const auto& key : denied_) {
+            const auto at = out.find(json_text(key) + ":{");
+            if (at == std::string::npos) continue;
+            out.replace(at, out.find('}', at) + 1 - at,
+                        json_text(key) + ":{\"value\":false,\"origin\":" + json_text(origin_) + "}");
+        }
+        return out;
+    }
+    const contracts::BehaviorSchema& schema() const override { return base_->schema(); }
+private:
+    bool denies(std::string_view key) const { return denied_.contains(std::string(key)); }
+    std::shared_ptr<const contracts::BehaviorConfig> base_;
+    std::set<std::string> denied_;
+    std::string origin_;
+};
+
 struct Settings {
     std::string password, host;
     int sdk_port = 23870, gs_port = 23011, capacity = 32, lease_ttl = 5000, duration = 0, min_heartbeat = 0;
@@ -104,6 +154,9 @@ struct Bot {
     std::shared_ptr<const contracts::BehaviorConfig> behavior;
     std::string behavior_stamp;
     bool behavior_invalid = false;
+    std::string behavior_problems = "[]";            // lỗi của lần nạp gần nhất
+    std::set<std::string> denied;                     // công tắc bị hard_deny của world tắt
+    std::shared_ptr<const contracts::BehaviorConfig> live;   // bản đưa cho bộ não: behavior đã áp hard_deny
     // Contract bản config đang chạy: giờ hệ thống lúc áp bản đang chạy, đã ghi dòng vào Store, đã log lỗi ghi.
     std::int64_t behavior_applied_ms = 0;
     bool running_written = false;
@@ -230,10 +283,10 @@ private:
             // Trước nhịp đầu: bộ não chuyển bản này cho mọi module con.
             bot->behavior = std::move(behavior);
             bot->behavior_stamp = std::move(stamp);
-            bot->brain->set_behavior_config(bot->behavior);
-            bot->behavior_applied_ms = std::int64_t(wall_ms());
+            bot->denied = denied_keys(bot->config, bot->behavior->schema());
+            apply_behavior(*bot);
             report_applied(*bot);
-            put_running(*bot, true, "[]");
+            put_running(*bot);
         }
         bot->next_config = now + 1000;
         bind_io(*bot);
@@ -408,6 +461,7 @@ private:
         bot.policy_allows = record->world == bot.record.world;
         if (p_.behavior) reload_behavior(bot, *record);
         auto values = values_of(p_.store.effective(*record));
+        if (bot.behavior) enforce_hard_deny(bot, values);
         if (values == bot.config) return;
         // Khóa hành vi chỉ đọc từ file config hành vi; bảng settings chỉ còn khóa vận hành (trace, trần...).
         bot.config = std::move(values);
@@ -424,26 +478,47 @@ private:
             report_invalid(bot.record.id, loaded.problems);
             bot.behavior_invalid = true;
             bot.tracer->add("phase", "config-invalid keep sha=" + bot.behavior->sha());
-            put_running(bot, false, problems_json(loaded.problems));
+            bot.behavior_problems = problems_json(loaded.problems);
+            put_running(bot);
             return;
         }
         const bool changed = loaded.config->sha() != bot.behavior->sha();
         if (!changed && !bot.behavior_invalid) return;
         bot.behavior_invalid = false;
+        bot.behavior_problems = "[]";
         if (changed) {
             bot.behavior = std::move(loaded.config);
-            bot.brain->set_behavior_config(bot.behavior);
-            bot.behavior_applied_ms = std::int64_t(wall_ms());
+            apply_behavior(bot);
             bot.tracer->add("phase", "config-reloaded sha=" + bot.behavior->sha());
         }
         report_applied(bot);
-        put_running(bot, true, "[]");
+        put_running(bot);
+    }
+    // World đặt hay gỡ hard_deny lúc bot đang chạy: áp ngay, không vào lại game.
+    void enforce_hard_deny(Bot& bot, const std::map<std::string, std::string>& values) {
+        auto denied = denied_keys(values, bot.behavior->schema());
+        if (denied == bot.denied) return;
+        bot.denied = std::move(denied);
+        apply_behavior(bot);
+        std::string keys;
+        for (const auto& key : bot.denied) keys += (keys.empty() ? "" : ",") + key;
+        bot.tracer->add("phase", "hard-deny keys=" + (keys.empty() ? std::string("none") : keys));
+        report_applied(bot);
+        put_running(bot);
+    }
+    void apply_behavior(Bot& bot) {
+        bot.live = bot.denied.empty()
+                       ? bot.behavior
+                       : std::make_shared<const DeniedConfig>(bot.behavior, bot.denied, bot.record.world);
+        bot.brain->set_behavior_config(bot.live);
+        bot.behavior_applied_ms = std::int64_t(wall_ms());
     }
     // Contract bản config đang chạy (config/README.md, "Bản đang chạy"): ghi bản bot đang giữ; lỗi ghi không dừng bot.
-    void put_running(Bot& bot, bool file_ok, std::string problems) {
-        if (!bot.behavior || bot.stopped || bot.brain_failed) return;
-        contracts::RunningBehavior row{bot.record.id, p_.worker_id, bot.behavior->sha(), bot.behavior->json(),
-                                       bot.behavior_applied_ms, std::int64_t(wall_ms()), file_ok, std::move(problems)};
+    void put_running(Bot& bot) {
+        if (!bot.live || bot.stopped || bot.brain_failed) return;
+        contracts::RunningBehavior row{bot.record.id, p_.worker_id, bot.live->sha(), bot.live->json(),
+                                       bot.behavior_applied_ms, std::int64_t(wall_ms()), !bot.behavior_invalid,
+                                       bot.behavior_problems};
         running_store(bot, [&] { p_.store.put_running_behavior(row); bot.running_written = true; });
     }
     // Thôi chạy bot (dừng, mất lease, quarantined, thoát): xóa đúng dòng của worker này.
