@@ -51,6 +51,15 @@ int main(){try{
         w.observe(*b,128,ev);
         check(w.tick(*b)==c::TickResult::done&&b->count_in_bag(128)==7,"đủ số món thì xong");
     }
+    {   // Ca thật 25/12 (ktte76029c): vào game còn 3 thức ăn, sống sót mua thêm 2 (đích 5, trần 2 món × 2 = 4).
+        // Buyer chưa tick lần nào nên túi của nó rỗng: tính thiếu 5 món (10 > 4) và từ chối "spending limit" mãi.
+        Mover m;World w;auto b=configured(e::make_buyer(data(),{m}));w.bind(6,100,100);
+        w.put({goods(31,128,3)});
+        w.observe(*b,237);   // gói túi đồ của server sau đăng nhập
+        check(b->count_in_bag(128)==3,"Buyer biết túi theo gói server dù chưa tick");
+        check(b->buy({want,5,4,false,"supply task=192"}),"còn 3, mua thêm 2 trong trần 4 bạc khóa");
+        check(!b->buy({want,6,4,false,"supply task=192"}),"thiếu 3 món (6 bạc) vẫn vượt trần 4");
+    }
     {   // Lọc theo tiền và theo trường khác 0 của goal.
         Mover m;World w;auto b=configured(e::make_buyer(data(),{m}));w.bind(6,100,100);
         auto none=want;none.item=9999;check(!b->buy({none,1,0,false,"x"}),"không ai bán thì từ chối");
