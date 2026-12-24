@@ -56,6 +56,8 @@ if(BUILD_TESTING)
   add_test(NAME dashboard_watch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_test.py")
   # Contract config hành vi (config/README.md): schema đúng tập con đã chốt, không có giá trị mặc định.
   add_test(NAME behavior_schema COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_schema_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
+  # Giá trị mặc định (owner duyệt): đủ khóa, đúng schema.
+  add_test(NAME behavior_default COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_default_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
   # Tiêu chí xong theo module: không còn hằng số hành vi trong code (cờ khai báo ở libs/gametypes/CMakeLists.txt).
   if(KTMBOT_BEHAVIOR_CRITERIA)
     add_test(NAME behavior_hardcode COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_hardcode_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
