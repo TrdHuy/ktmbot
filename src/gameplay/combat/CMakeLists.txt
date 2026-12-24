@@ -5,6 +5,10 @@ target_link_libraries(ktmbot_gameplay_combat PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-impl-test tests/hunter_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-impl-test PRIVATE ktmbot_gameplay_combat)
+  # Fixture config hành vi (tests/behavior_fixture.hpp): schema và mặc định của đúng bản repo.
+  target_compile_definitions(ktmbot-gameplay-combat-impl-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_impl COMMAND ktmbot-gameplay-combat-impl-test)
   # Tiêu chí xong của contract B4 (quy tắc thuần trong contract/combat.hpp), chạy ở mọi lần build.
   add_executable(ktmbot-gameplay-combat-b4-criteria-test tests/b4_criteria_test.cpp)

@@ -19,8 +19,10 @@ class SkillCrafter final : public Crafter {
     };
     Buyer& buyer_;
     std::shared_ptr<const c::GameData> data_;
-    policy::Bounded limits_;
-    bool allow_cost_=true;
+    // Config hành vi (config/README.md): đọc ở mỗi quyết định, không chép ra biến có giá trị mặc định.
+    std::shared_ptr<const c::BehaviorConfig> config_;
+    std::uint64_t ms(std::string_view k)const{return std::uint64_t(config_->integer(k));}
+    float arrival()const{return float(config_->integer("arrival_tolerance"));}
     std::optional<CraftGoal> goal_;
     std::optional<Pending> pending_;
     std::map<int,std::int64_t> bag_;
@@ -49,13 +51,15 @@ class SkillCrafter final : public Crafter {
         const auto& w=*io.view.server_state;
         bag_=counts(bag(w));skills_=life_skills(w);
     }
+    // trade_money: bound chỉ mua nguyên liệu bằng bạc khóa; bound_then_silver cho cả bạc thường.
+    bool trade_silver()const{return config_->choice("trade_money")=="bound_then_silver";}
     // Món cần mua trước: món thiếu đầu tiên có trong offers().
     std::optional<PurchaseGoal> purchase(const CraftPlan& plan)const{
         for(const auto& m:plan.missing){
-            auto o=cheapest_offer(*data_,m.item,false);
+            auto o=cheapest_offer(*data_,m.item,trade_silver());
             if(!o)return std::nullopt;
             const auto have=bag_.contains(m.item)?bag_.at(m.item):0;
-            return PurchaseGoal{*o,int(std::min<std::int64_t>(have+m.count,INT32_MAX)),0,false,
+            return PurchaseGoal{*o,int(std::min<std::int64_t>(have+m.count,INT32_MAX)),0,trade_silver(),
                                 "craft item="+std::to_string(goal_?goal_->item:0)+" material="+std::to_string(m.item)};
         }
         return std::nullopt;
@@ -93,26 +97,22 @@ class SkillCrafter final : public Crafter {
         std::cout<<"main-craft=CRAFTED recipe="<<p.recipe<<" item="<<(goal_?goal_->item:0)<<"\n"<<std::flush;
         pending_.reset();
         // Vật phẩm tạo ra tới sau 50059 (130): chờ một nhịp quyết định rồi mới lập lại kế hoạch.
-        next_=now+limits_.decision_ms;
+        next_=now+ms("decision_ms");
         return TickResult::working;
     }
 public:
-    SkillCrafter(const PolicyValues& values,std::shared_ptr<const c::GameData> data,CrafterPorts ports)
+    SkillCrafter(std::shared_ptr<const c::GameData> data,CrafterPorts ports)
         :buyer_(ports.buyer),data_(std::move(data)){
-        std::string error;
-        auto v=policy::bounded_quest_policy(values,error);
-        if(!v){fail(error);return;}
-        limits_=*v;
-        allow_cost_=integer(values,"craft_allow_cost",1)!=0;
         if(!data_)fail("crafter requires loaded game data");
     }
+    void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> config)override{config_=std::move(config);}
     bool craft(const CraftGoal& goal)override{
-        if(failed_||goal.item<=0||goal.count<=0)return false;
+        if(failed_||!config_||goal.item<=0||goal.count<=0)return false;
         if(goal_&&goal_->item==goal.item&&goal_->count==goal.count){goal_->why=goal.why;return true;}
         if(pending_||buying_){block("crafter busy");return false;}
-        const auto plan=plan_craft(*data_,goal.item,goal.count,skills_,bag_,allow_cost_);
+        const auto plan=plan_craft(*data_,goal.item,goal.count,skills_,bag_,config_->flag("craft_allow_cost"));
         if(!plan.feasible&&plan.missing.empty()){block("no recipe for item "+std::to_string(goal.item)+" at current life skill level");return false;}
-        for(const auto& m:plan.missing)if(!cheapest_offer(*data_,m.item,false)){
+        for(const auto& m:plan.missing)if(!cheapest_offer(*data_,m.item,trade_silver())){
             block("material "+std::to_string(m.item)+" neither craftable nor sold");return false;
         }
         goal_=goal;last_block_.clear();reason_.clear();
@@ -123,19 +123,20 @@ public:
     }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
+        if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         refresh(io);
         if(pending_)return tick_pending(io);
         if(buying_)return drive_buyer(io);
         if(!goal_)return TickResult::idle;
         const auto now=io.now_ms;
         if(now<next_)return TickResult::working;
-        next_=now+limits_.decision_ms;
+        next_=now+ms("decision_ms");
         if(count_in_bag(goal_->item)>=goal_->count){
             std::cout<<"main-craft=DONE item="<<goal_->item<<" count="<<count_in_bag(goal_->item)<<"\n"<<std::flush;
             goal_.reset();last_block_.clear();return TickResult::done;
         }
         if(!io.budget.can_dispatch(io.view)||!io.start||!io.finish){block("authority/policy unavailable");return TickResult::working;}
-        const auto plan=plan_craft(*data_,goal_->item,goal_->count,skills_,bag_,allow_cost_);
+        const auto plan=plan_craft(*data_,goal_->item,goal_->count,skills_,bag_,config_->flag("craft_allow_cost"));
         if(!plan.missing.empty()){
             auto goal=purchase(plan);
             if(!goal)return give_up("material not sold by any shop");
@@ -150,7 +151,7 @@ public:
         int skill=0;std::int64_t make_ms=0;
         for(const auto& r:data_->recipes())if(r.id==first.recipe){skill=r.skill;make_ms=r.make_ms;}
         Pending p;p.recipe=first.recipe;p.skill=skill;
-        p.request={io.view.session,"economy.craft",intent(io,sequence_,"craft"),now+std::uint64_t(std::max<std::int64_t>(make_ms,0))+limits_.reply_ms,true};
+        p.request={io.view.session,"economy.craft",intent(io,sequence_,"craft"),now+std::uint64_t(std::max<std::int64_t>(make_ms,0))+ms("reply_ms"),true};
         const auto before="recipe="+std::to_string(first.recipe)+";item="+std::to_string(goal_->item)+";have="+
             std::to_string(count_in_bag(goal_->item))+";want="+std::to_string(goal_->count);
         if(!io.start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return TickResult::failed;}
@@ -181,8 +182,9 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Crafter> make_crafter(const PolicyValues& policy,std::shared_ptr<const ktmbot::contracts::GameData> data,
+// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Crafter không đọc nó.
+std::unique_ptr<Crafter> make_crafter(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data,
                                       CrafterPorts ports){
-    return std::make_unique<SkillCrafter>(policy,std::move(data),ports);
+    return std::make_unique<SkillCrafter>(std::move(data),ports);
 }
 } // namespace ktmbot::gameplay::economy

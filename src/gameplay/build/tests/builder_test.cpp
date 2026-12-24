@@ -1,7 +1,8 @@
 // make_builder theo contract B3 (AGENTS.md của module) với GameData giả, World của ktmcore và cổng giả:
 // chọn phái hợp giới tính bằng pick cố định, loại phái không hợp; vật phẩm trước (160 rồi 50031 với lựa chọn 1 và
 // 100 + phái), không có thì đi tới NPC (Mover) rồi 50004, 50006; chờ túi đủ ô trống; xác nhận bằng 50003 của đúng role;
-// mất kết nối thì indeterminate, không gửi lại; cộng tiềm năng một gói 516 theo nhánh; cộng kỹ năng 45001.
+// mất kết nối thì indeterminate, không gửi lại; cộng tiềm năng một gói 516 theo nhánh; cộng kỹ năng 45001. Mọi lựa
+// chọn (build_*, potential_*, skill_auto) lấy từ config hành vi dựng bằng tests/behavior_fixture.hpp.
 // Mã phái, NPC, vật phẩm ở đây chỉ là dữ liệu test, không phải danh sách duyệt tay.
 #include "../contract/build.hpp"
 #include "harness.hpp"
@@ -39,16 +40,19 @@ static std::shared_ptr<Data> data(){
     d->npc_spots={{9,3600,{100,100}},{16,6771,{200,200}},{15,3537,{300,300}}};
     d->skill_list[128]={128,7,1,1,20,false,true};
     d->skill_list[126]={126,7,1,10,10,false,false};
+    d->skill_list[10]={10,1,1,1,5,true,false};
+    d->skill_list[11]={11,1,1,1,20,true,true};
     return d;
 }
 struct Bot {
     World w;MockMover mover;MockClicks clicks;std::vector<std::size_t> asked;std::size_t choice=0;
     std::unique_ptr<g::Builder> b;
-    explicit Bot(std::shared_ptr<Data> d,bool with_clicks=false,int sex=0){
+    explicit Bot(std::shared_ptr<Data> d,bool with_clicks=false,int sex=0,const std::string& extra="",bool configured=true){
         w.schema=schema();w.receiver.context.active=true;
         w.bind(1,10,10,{},5,0);
         auto& role=w.receiver.world.character.role;role.set(3,sex);role.set(25,10);
-        b=b::make_builder(policy(),d,{mover,with_clicks?&clicks:nullptr,[this](std::size_t n){asked.push_back(n);return choice;}});
+        b=b::make_builder({},d,{mover,with_clicks?&clicks:nullptr,[this](std::size_t n){asked.push_back(n);return choice;}});
+        if(configured)b->set_behavior_config(cfg(extra));
         (void)w.tick(*b);   // nhịp đầu đọc role server báo
     }
     ktmcore::session::WorldEvent feed(int cmd,const s::Bytes& body){
@@ -233,7 +237,98 @@ static void points(){
     check(std::get<I>((*row)[0].second.data)==1&&std::get<s::Object>((*row)[1].second.data)==expect,"nhánh 1, 128 +10 (trần cấp 10), 126 +1");
 }
 
+// Chưa nhận config hành vi: không nhận việc, tick failed với lý do, không gửi gì.
+static void unconfigured(){
+    Bot bot(data(),false,0,"",false);
+    check(!bot.b->join_faction({7,0,"test"})&&bot.b->status().reason.find("set_behavior_config")!=std::string::npos,"chưa có config thì từ chối");
+    check(bot.w.tick(*bot.b)==c::TickResult::failed&&bot.w.sent.empty(),"chưa có config thì tick failed");
+}
+
+// build_faction, build_branch: chỉ định phái, nhánh khi người gọi để 0; không hợp thì báo lý do, không tự đổi.
+static void chosen(){
+    Bot bot(data(),false,0,R"("build_faction":7,"build_branch":1)");
+    check(bot.b->join_faction({0,0,"nhiệm vụ 136"})&&bot.asked.empty(),"build_faction 7: không bốc ngẫu nhiên");
+    check(bot.b->status().reason.find("Cái Bang (chỉ định), nhánh Chưởng Cái")!=std::string::npos,"phái, nhánh chỉ định: "+bot.b->status().reason);
+    Bot girl(data(),false,0,R"("build_faction":5)");
+    check(!girl.b->join_faction({0,0,"x"})&&girl.b->status().reason.find("không hợp")!=std::string::npos,"build_faction phái chỉ nữ cho nam: từ chối");
+    Bot wrong(data(),false,0,R"("build_faction":7,"build_branch":3)");
+    check(!wrong.b->join_faction({0,0,"x"})&&wrong.b->status().reason.find("không có nhánh 3")!=std::string::npos,"nhánh không có: từ chối");
+    Bot caller(data(),false,0,R"("build_faction":7)");
+    check(caller.b->join_faction({1,0,"x"})&&caller.b->status().reason.find("Thiếu Lâm")!=std::string::npos,"FactionGoal khác 0 đi trước config");
+}
+
+// build_join_via: npc_only bỏ vật phẩm trong túi, đi tới NPC; item_only không có vật phẩm thì không vào được.
+static void join_via(){
+    auto d=data();
+    c::NpcService bag;bag.kind=c::NpcServiceKind::join_faction;bag.script=200095;bag.item=781;bag.selections={1};bag.faction_selection_base=100;
+    d->joins.push_back(bag);
+    Bot npc(d,true,0,R"("build_join_via":"npc_only","build_faction":7)");
+    npc.bag({item_row(55,781)});npc.w.tick(*npc.b);
+    check(npc.b->join_faction({0,0,"x"}),"npc_only: nhận việc");
+    npc.w.tick(*npc.b);
+    check(npc.w.sent.empty()&&npc.mover.goals.size()==1&&npc.mover.goals[0].map==15,"npc_only: không dùng túi, đi tới NPC");
+    Bot item(d,true,0,R"("build_join_via":"item_only")");
+    check(!item.b->join_faction({0,0,"x"}),"item_only, túi không có vật phẩm: không vào được");
+    Bot both(d,true,0,R"("build_join_via":"item_only","build_faction":7)");
+    both.bag({item_row(55,781)});both.w.tick(*both.b);
+    check(both.b->join_faction({0,0,"x"}),"item_only có vật phẩm: nhận");
+    both.w.tick(*both.b);
+    check(both.w.sent==std::vector<int>{160}&&both.mover.goals.empty(),"item_only: dùng vật phẩm 160");
+}
+
+// Gói 516 đầu tiên của nhân vật Cái Bang cấp 10 có 10 điểm tiềm năng, với config extra.
+static s::Bytes potential(const std::string& extra,bool* sent=nullptr){
+    Bot bot(data(),false,0,extra);
+    bot.w.bind(1,10,10,{},10,7);
+    bot.w.tick(*bot.b);
+    ktmcore::session::WorldEvent ev;
+    ev.profile.row=s::Object{{1,{s::Object{{1,{I(10)}}}}}};
+    bot.w.with([&](c::GameIo& io){bot.b->observe({50001,{}},ev,io);return 0;});
+    bot.w.tick(*bot.b);
+    const bool ok=!bot.w.sent.empty()&&bot.w.sent.back()==516;
+    if(sent)*sent=ok;
+    return ok?bot.w.bodies.back():s::Bytes{};
+}
+// potential_auto, potential_mode, potential_single, potential_manual_*, build_branch_auto.
+static void potential_modes(){
+    // CSPropAddPoint: role, Sức mạnh (2), Nội công (3), Thân pháp (4), Ngoại công (5); ô 0 không lên dây.
+    check(potential(R"("potential_mode":"weights")")==s::Bytes{8,17,16,4,32,2,40,4},"weights: theo trọng số nhánh 4/2/4/0");
+    check(potential(R"("potential_mode":"single","potential_single":"route_main")")==s::Bytes{8,17,16,10},"single route_main: dồn vào Sức mạnh");
+    check(potential(R"("potential_mode":"single","potential_single":"energy")")==s::Bytes{8,17,24,10},"single energy: dồn vào Nội công");
+    check(potential(R"("potential_mode":"manual","potential_manual_strength":1,"potential_manual_dexterity":0,)"
+                    R"("potential_manual_stamina":0,"potential_manual_energy":1)")==s::Bytes{8,17,16,5,24,5},"manual 1:0:0:1");
+    bool sent=true;(void)potential(R"("potential_auto":false)",&sent);
+    check(!sent,"potential_auto tắt: không gửi 516");
+    check(potential(R"("build_branch_auto":"magic")")==s::Bytes{8,17,24,5,40,5},"build_branch_auto magic: nhánh nội công Chưởng Cái");
+    check(potential(R"("build_branch_auto":"physical")")==s::Bytes{8,17,16,4,32,2,40,4},"build_branch_auto physical: Bổng Cái");
+}
+
+// Gói 45001 đầu tiên: nhân vật cấp 10 của faction (nhánh 1), kỹ năng skills cấp 0, points điểm.
+static std::optional<s::Object> skill_points(const std::string& extra,int faction,std::vector<I> skills,I points){
+    Bot bot(data(),false,0,R"("potential_auto":false,"build_branch":1,)"+extra);
+    bot.w.bind(1,10,10,{},10,faction);
+    auto& role=bot.w.receiver.world.character.role;
+    std::erase_if(role.fields,[](const auto& p){return p.first==28;});
+    s::List list;for(auto id:skills)list.push_back(s::Value{s::Object{{2,{id}},{3,{I(0)}}}});
+    role.fields.push_back({28,{list}});role.set(49,points);
+    bot.w.tick(*bot.b);
+    if(bot.w.sent.empty()||bot.w.sent.back()!=45001)return std::nullopt;
+    auto row=s::decode_message(bot.w.schema,"c2_g_distribute_skill_point",bot.w.bodies.back());
+    check(row&&row->size()==2,"45001 giải mã được");
+    return std::get<s::Object>((*row)[1].second.data);
+}
+// skill_auto, build_skill_order.
+static void skill_orders(){
+    check(skill_points(R"("build_skill_order":"route_order")",7,{128,126},12)==s::Object{{128,{I(10)}},{126,{I(1)}}},"route_order: 128 rồi 126");
+    check(skill_points(R"("build_skill_order":"highest_level_first")",7,{128,126},12)==s::Object{{126,{I(1)}},{128,{I(10)}}},
+          "highest_level_first: 126 (yêu cầu cấp 10) trước");
+    check(skill_points(R"("build_skill_order":"route_order")",1,{10,11},6)==s::Object{{10,{I(5)}},{11,{I(1)}}},"route_order: 10 rồi 11");
+    check(skill_points(R"("build_skill_order":"attack_first")",1,{10,11},6)==s::Object{{11,{I(6)}}},"attack_first: kỹ năng sát thương 11 trước");
+    check(!skill_points(R"("skill_auto":false)",7,{128,126},12),"skill_auto tắt: không gửi 45001");
+}
+
 int main(){try{
     npc_path();female();item_path();disconnect();rejected();points();
+    unconfigured();chosen();join_via();potential_modes();skill_orders();
     std::cout<<"gameplay-build=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-build=FAIL "<<e.what()<<"\n";return 1;}}

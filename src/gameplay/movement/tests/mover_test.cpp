@@ -1,12 +1,23 @@
 // make_mover: nhận mục tiêu, kiểm tới được qua cổng đủ cấp, đã ở đích thì xong ngay; đi chặng NPC dịch chuyển
 // (đi đường an toàn): 50004, 50006 theo selections cách nhau >= 500 ms, trả lời 162 bằng 123, chờ đổi map như cổng.
 #include "../contract/movement.hpp"
+#include "behavior_fixture.hpp"
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
 #include <sstream>
 using namespace t;
 namespace g=ktmbot::gameplay;
+// Config hành vi của test: mặc định của repo với nhịp và sai số như policy() cũ của harness (không có file
+// movement-recovery nên stuck_recovery tắt), cộng ghi đè từng ca.
+static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
+    return fixture::behavior(R"({"decision_ms":500,"move_wait_ms":10000,"reply_ms":3000,"search_limit":2000,)"
+        R"("max_waypoints":64,"origin_tolerance":20,"arrival_tolerance":10,"stuck_recovery":false)"+
+        (extra.empty()?"":","+extra)+"}");
+}
+static std::unique_ptr<g::Mover> mover(std::shared_ptr<const c::GameData> d,const std::string& extra=""){
+    auto m=g::movement::make_mover({},std::move(d));m->set_behavior_config(cfg(extra));return m;
+}
 
 // Map 6 (thôn) có Xa Phu 3698 đưa sang map 1 (thôn), cổng 1 -> 38 (bãi cấp 15). Đường cổng 6 -> 101 -> 38 qua map
 // quái cấp 60. Mã chỉ là dữ liệu test.
@@ -56,7 +67,7 @@ static World travel_world(){
 static void travel_tests(){
     {
         // Đủ chặng: bấm NPC, hai lựa chọn cách nhau >= 500 ms, 162 -> 123, vào map 1, đăng nhập lại thì xác nhận.
-        Log log;World w=travel_world();auto m=g::movement::make_mover(policy(),travel_data());w.tick(*m);
+        Log log;World w=travel_world();auto m=mover(travel_data());w.tick(*m);
         check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
         check(w.tick(*m)==c::TickResult::working&&w.sent==std::vector<int>{50004}&&w.started==1,"bấm Xa Phu (50004) sau khi ghi ý định");
         check(log.has("main-route=PLAN maps=6>1>38 legs=npc,gate"),"log đường an toàn");
@@ -87,7 +98,7 @@ static void travel_tests(){
     }
     {
         // NPC đang giữ nhiệm vụ: hộp thoại không có lựa chọn của Lua -> REJECTED, bỏ cạnh, đi cổng và báo UNSAFE.
-        Log log;World w=travel_world();auto m=g::movement::make_mover(policy(),travel_data());w.tick(*m);
+        Log log;World w=travel_world();auto m=mover(travel_data());w.tick(*m);
         check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
         w.tick(*m);
         dialog(w,*m,1,{{1370,{std::string("Nhiệm vụ")}}});
@@ -99,17 +110,43 @@ static void travel_tests(){
               std::count(w.sent.begin(),w.sent.end(),50004)==1,"lập lại đường qua cổng");
     }
     {
-        // route_travel=disabled: chỉ đi cổng, không bấm NPC.
-        Log log;auto p=policy();p["route_travel"]="disabled";World w=travel_world();auto m=g::movement::make_mover(p,travel_data());w.tick(*m);
+        // route_travel = false: chỉ đi cổng, không bấm NPC.
+        Log log;World w=travel_world();auto m=mover(travel_data(),R"("route_travel":false)");w.tick(*m);
         check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38 bằng cổng");
         w.tick(*m);
         check(log.has("main-route=UNSAFE maps=6>101>38")&&std::find(w.sent.begin(),w.sent.end(),50004)==w.sent.end(),"tắt NPC: không 50004");
-        auto bad=policy();bad["route_danger_margin"]="99";
-        check(w.tick(*g::movement::make_mover(bad,travel_data()))==c::TickResult::failed,"khóa route_* sai thì dừng");
+    }
+    {
+        // route_danger_margin = 50: quái cấp 60 không vượt cấp 12 + 50, map 101 không còn nguy hiểm (PLAN, không UNSAFE).
+        Log log;World w=travel_world();auto m=mover(travel_data(),R"("route_travel":false,"route_danger_margin":50)");w.tick(*m);
+        check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38 bằng cổng");
+        w.tick(*m);
+        check(log.has("main-route=PLAN maps=6>101>38 legs=gate,gate"),"biên cấp từ config: map 101 không nguy hiểm");
+    }
+    {
+        // route_travel_max_price: Xa Phu lấy 100 bạc. Trần 0 thì không dùng; trần 100 thì dùng.
+        auto paid=[]{auto d=travel_data();d->service_list[0].price=100;d->service_list[0].currency="silver";return d;};
+        Log log;World w=travel_world();auto m=mover(paid());w.tick(*m);
+        check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
+        w.tick(*m);
+        check(std::find(w.sent.begin(),w.sent.end(),50004)==w.sent.end()&&log.has("main-route=UNSAFE maps=6>101>38"),
+              "route_travel_max_price = 0: không dùng NPC thu phí");
+        Log log2;World x=travel_world();auto n=mover(paid(),R"("route_travel_max_price":100)");x.tick(*n);
+        check(n->go({38,{100,100},0,"task=137 hunt"})&&x.tick(*n)==c::TickResult::working&&x.sent==std::vector<int>{50004},
+              "route_travel_max_price = 100: bấm Xa Phu");
+    }
+    {
+        // Đổi config lúc chạy (không dựng lại Mover): tắt route_travel thì lần lập đường kế tiếp chỉ đi cổng.
+        Log log;World w=travel_world();auto m=mover(travel_data());w.tick(*m);
+        m->set_behavior_config(cfg(R"("route_travel":false)"));
+        check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
+        w.tick(*m);
+        check(std::find(w.sent.begin(),w.sent.end(),50004)==w.sent.end()&&log.has("main-route=UNSAFE maps=6>101>38"),
+              "config mới áp ở quyết định kế tiếp");
     }
     {
         // Không có 50005 trong reply_ms: REJECTED no-dialog, rồi đi cổng.
-        Log log;World w=travel_world();auto m=g::movement::make_mover(policy(),travel_data());w.tick(*m);
+        Log log;World w=travel_world();auto m=mover(travel_data());w.tick(*m);
         check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
         w.tick(*m);w.tick(*m,3100);
         check(w.rejected==1&&log.has("reason=no-dialog"),"không có hộp thoại: rejected");
@@ -122,7 +159,7 @@ static std::shared_ptr<Data> data(){
 }
 int main(){try{
     {
-        World w;auto m=g::movement::make_mover(policy(),data());w.bind(6,100,100);
+        World w;auto m=mover(data());w.bind(6,100,100);
         check(!m->go({77,{1,1},0,"x"}),"map không có lưới thì từ chối");
         check(m->go({6,{105,100},0,"task=1 npc=2"}),"cùng map nhận");
         check(w.tick(*m)==c::TickResult::done&&m->arrived()&&w.sent.empty(),"đã trong sai số tới nơi: xong, không gửi");
@@ -132,13 +169,20 @@ int main(){try{
         check(m->go({35,{100,100},0,"x"}),"đủ cấp thì tới được qua cổng");
     }
     {
-        auto p=policy();p["arrival_tolerance"]="abc";World w;auto m=g::movement::make_mover(p,data());w.bind(6,1,1);
-        check(w.tick(*m)==c::TickResult::failed&&!m->go({6,{1,1},0,""}),"chính sách sai thì dừng");
-        auto q=policy();q["movement-recovery"]="limit 0 1 1";auto n=g::movement::make_mover(q,data());
-        check(w.tick(*n)==c::TickResult::failed,"movement-recovery sai thì dừng");
-        auto ok=policy();ok["movement-recovery"]="limit 2 15000 250";auto j=g::movement::make_mover(ok,data());
-        check(w.tick(*j)==c::TickResult::idle,"movement-recovery hợp lệ");
-        auto none=g::movement::make_mover(policy(),nullptr);check(w.tick(*none)==c::TickResult::failed,"thiếu GameData");
+        World w;auto m=g::movement::make_mover({},data());w.bind(6,1,1);
+        check(!m->go({6,{1,1},0,""})&&w.tick(*m)==c::TickResult::failed&&!m->status().reason.empty(),
+              "chưa nhận config hành vi thì từ chối mục tiêu và dừng");
+        auto j=mover(data(),R"("stuck_recovery":true)");
+        check(w.tick(*j)==c::TickResult::idle,"stuck_recovery bật: nhận config, nghỉ khi không có mục tiêu");
+        auto none=mover(nullptr);check(w.tick(*none)==c::TickResult::failed,"thiếu GameData");
+    }
+    {
+        // arrival_tolerance từ config: đích cách 5 là đã tới khi sai số 10; sai số 2 thì phải đi (schema thử không có
+        // gói đi nên Mover báo lý do và nghỉ, không xong).
+        World w;auto m=mover(data());w.bind(6,100,100);
+        check(m->go({6,{105,100},0,"x"})&&w.tick(*m)==c::TickResult::done,"arrival_tolerance 10: đã tới");
+        auto n=mover(data(),R"("arrival_tolerance":2)");
+        check(n->go({6,{105,100},0,"x"})&&w.tick(*n)!=c::TickResult::done&&!n->arrived(),"arrival_tolerance 2: chưa tới");
     }
     travel_tests();
     std::cout<<"gameplay-movement=PASS checks="<<checks<<"\n";return 0;

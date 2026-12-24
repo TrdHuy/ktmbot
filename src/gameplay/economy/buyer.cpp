@@ -23,8 +23,10 @@ class ShopBuyer final : public Buyer {
     };
     Mover& mover_;
     std::shared_ptr<const contracts::GameData> data_;
-    policy::Bounded limits_;
-    std::int64_t max_spend_=0;
+    // Config hành vi (config/README.md): đọc ở mỗi quyết định, không chép ra biến có giá trị mặc định.
+    std::shared_ptr<const contracts::BehaviorConfig> config_;
+    std::uint64_t ms(std::string_view k)const{return std::uint64_t(config_->integer(k));}
+    float arrival()const{return float(config_->integer("arrival_tolerance"));}
     std::optional<PurchaseGoal> goal_;
     std::optional<contracts::ShopOffer> offer_;
     std::int64_t spent_=0;
@@ -62,7 +64,7 @@ class ShopBuyer final : public Buyer {
         if(offer_)io.receiver.world.items.insert(offer_->item);
     }
     std::int64_t cap()const{
-        std::int64_t c=max_spend_;
+        std::int64_t c=config_->integer("buy_max_spend");
         if(goal_&&goal_->max_spend>0)c=std::min<std::int64_t>(c,goal_->max_spend);
         return std::max<std::int64_t>(c-spent_,0);
     }
@@ -145,22 +147,18 @@ class ShopBuyer final : public Buyer {
                      <<" npc="<<p.buy->offer.npc<<" count="<<p.buy->count<<" spent="<<p.buy->cost<<" currency="<<p.buy->offer.currency
                      <<" task="<<task()<<"\n"<<std::flush;
         }
-        pending_.reset();next_=now+limits_.decision_ms;last_block_.clear();
+        pending_.reset();next_=now+ms("decision_ms");last_block_.clear();
         if(bought&&purchase_detail::bag_count(world,offer_->item)>=goal_->count){finish_goal(io);return TickResult::done;}
         return TickResult::working;
     }
 public:
-    ShopBuyer(const PolicyValues& values,std::shared_ptr<const contracts::GameData> data,Mover& mover)
+    ShopBuyer(std::shared_ptr<const contracts::GameData> data,Mover& mover)
         :mover_(mover),data_(std::move(data)){
-        std::string error;
-        auto v=policy::bounded_quest_policy(values,error);
-        if(!v){fail(error);return;}
-        limits_=*v;
-        max_spend_=integer(values,"buy_max_spend",50000);
         if(!data_)fail("buyer requires loaded game data");
     }
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
     bool buy(const PurchaseGoal& goal)override{
-        if(failed_||goal.count<=0||goal.offer.item<=0)return false;
+        if(failed_||!config_||goal.count<=0||goal.offer.item<=0)return false;
         auto offer=choose(goal);
         if(!offer){block("no shop offer for item "+std::to_string(goal.offer.item));return false;}
         if(goal_&&offer_&&offer_->offer==offer->offer&&offer_->shop==offer->shop&&offer_->npc==offer->npc&&goal_->count==goal.count){
@@ -168,7 +166,7 @@ public:
         }
         if(pending_)return false;
         const auto held=bag_.contains(goal.offer.item)?bag_.at(goal.offer.item):0;
-        std::int64_t limit=max_spend_;if(goal.max_spend>0)limit=std::min<std::int64_t>(limit,goal.max_spend);
+        std::int64_t limit=config_->integer("buy_max_spend");if(goal.max_spend>0)limit=std::min<std::int64_t>(limit,goal.max_spend);
         if(held<goal.count&&shop_cost(offer->price,offer->discount,goal.count-held)>limit){
             block("spending limit for item "+std::to_string(goal.offer.item));return false;
         }
@@ -181,6 +179,7 @@ public:
     }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
+        if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         rebind(io);
         if(io.view.fresh_for(io.view.session))bag_=counts(bag(*io.view.server_state));
         if(pending_)return tick_pending(io);
@@ -188,7 +187,7 @@ public:
         if(!goal_||!offer_)return TickResult::idle;
         const auto& view=io.view;const auto now=io.now_ms;
         if(now<next_)return TickResult::working;
-        next_=now+limits_.decision_ms;
+        next_=now+ms("decision_ms");
         if(!io.budget.can_dispatch(view)||!io.start||!io.finish){block("authority/policy unavailable");return TickResult::working;}
         const auto& world=*view.server_state;const auto& role=world.character.role;
         const int map=int(role.number(12));
@@ -196,13 +195,13 @@ public:
         if(count_in_bag(offer_->item)>=goal_->count){finish_goal(io);return TickResult::done;}
         auto at=spot(*data_,offer_->npc,offer_->map,me);
         if(!at){block("shop NPC "+std::to_string(offer_->npc)+" missing on map "+std::to_string(offer_->map));return TickResult::working;}
-        if(map!=offer_->map||(me-*at).length()>limits_.arrival_tolerance){
+        if(map!=offer_->map||(me-*at).length()>arrival()){
             if(!mover_.go({offer_->map,{int(at->x),int(at->y)},0,"task="+task()+" npc="+std::to_string(offer_->npc)})){
                 block("target NPC not reachable through verified level-eligible gates");return TickResult::working;
             }
             moving_=true;return drive_mover(io);
         }
-        const auto who=actor(world,offer_->npc,*at,limits_.arrival_tolerance);
+        const auto who=actor(world,offer_->npc,*at,arrival());
         if(who<0){block("shop NPC not observed near its config spot");return TickResult::working;}
         if(!guard_.ready(now)){block("waiting for post-login bag rewrite before click");return TickResult::working;}
         Pending p;p.actor=who;p.serial=dialogs_.serial;
@@ -211,7 +210,7 @@ public:
         std::string why;
         if(tab){
             p.kind=Kind::buy;
-            p.request={view.session,"economy.buy",intent(io,sequence_,"buy-item"),now+limits_.reply_ms,true};
+            p.request={view.session,"economy.buy",intent(io,sequence_,"buy-item"),now+ms("reply_ms"),true};
             p.buy=plan_purchase(*offer_,view,p.request,goal_->count,batch(),cap(),&why);
             if(!p.buy){block("shop purchase precondition: "+why);return TickResult::working;}
             packet=ktmcore::serialization::Frame{p.buy->packet.opcode,p.buy->packet.body};
@@ -225,7 +224,7 @@ public:
                 p.kind=Kind::select;p.selection=*next_selection_;
             }else p.kind=Kind::open;
             io.receiver.world.shop.close();verified_.reset();
-            p.request={view.session,std::string("economy.")+label(p.kind),intent(io,sequence_,label(p.kind)),now+limits_.reply_ms,true};
+            p.request={view.session,std::string("economy.")+label(p.kind),intent(io,sequence_,label(p.kind)),now+ms("reply_ms"),true};
         }
         auto before="task="+task()+";map="+std::to_string(map)+";actor="+std::to_string(who)+";npc="+std::to_string(offer_->npc)+
             ";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14));
@@ -261,7 +260,8 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Buyer> make_buyer(const PolicyValues& policy,std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
-    return std::make_unique<ShopBuyer>(policy,std::move(data),ports.mover);
+// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Buyer không đọc nó.
+std::unique_ptr<Buyer> make_buyer(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
+    return std::make_unique<ShopBuyer>(std::move(data),ports.mover);
 }
 } // namespace ktmbot::gameplay::economy

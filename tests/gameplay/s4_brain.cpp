@@ -87,9 +87,11 @@ struct Driver {
         bind(town,150,100,{},{});
         resident(7,npc,150,100);
     }
+    // Role như server gửi (RoleData): có hướng (15), máu (16, 17). Mover theo stuck_recovery (mặc định bật) chụp đủ
+    // các trường này trước khi gửi 107.
     void bind(int map,int x,int y,s::List active,s::List completed,I level=5,I xp=0){
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
-        receiver.world.bind({{1,{I(17)}},{5,{level}},{9,{xp}},{12,{I(map)}},{13,{I(x)}},{14,{I(y)}},
+        receiver.world.bind({{1,{I(17)}},{5,{level}},{9,{xp}},{12,{I(map)}},{13,{I(x)}},{14,{I(y)}},{15,{I(0)}},
             {16,{I(100)}},{17,{I(100)}},{18,{I(100)}},{20,{I(100)}},{25,{I(30)}},{50,{I(10)}},{51,{I(1)}},
             {26,{std::move(active)}},{28,{std::move(skills)}},{61,{std::move(completed)}}});
     }
@@ -229,10 +231,10 @@ static void blocked_reasons(){
     Driver none(nullptr);
     check(none.tick()==c::TickResult::failed&&none.sent.empty(),"thiếu GameData thì dừng");
     check(none.brain->status().reason.find("game data")!=std::string::npos,"lý do dừng nêu GameData");
-    // Chính sách sai: dừng ngay.
-    auto bad=config();bad.policy["decision_ms"]="10";
-    Driver wrong(game(),bad);
-    check(wrong.tick()==c::TickResult::failed&&wrong.sent.empty(),"chính sách ngoài khoảng thì dừng");
+    // Config hành vi sai: bị từ chối khi hợp nhất theo schema, trước khi tới bộ não (worker đánh dấu config_invalid).
+    bool rejected=false;
+    try{(void)behavior(R"({"decision_ms": 10})");}catch(const std::runtime_error&){rejected=true;}
+    check(rejected,"config ngoài khoảng bị schema từ chối");
     // Hoạt động bị tắt: không bắt đầu việc mới.
     Driver idle(game(),config(),R"({"activity_main_quest": false})");
     idle.tick();

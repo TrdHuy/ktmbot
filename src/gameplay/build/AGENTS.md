@@ -16,8 +16,21 @@ lại config là bot chạy theo.
 - `make_builder(policy, data, ports)` trả `Builder` (`libs/gametypes/src/contract/ports.hpp`).
   `Ports{mover, clicks, pick}`: `clicks` là `ClickClock` chung của bộ não (null thì không dùng dịch vụ vật phẩm),
   `pick` là nguồn ngẫu nhiên (trống thì dùng nguồn của hệ thống).
-- Khóa chính sách: `decision_ms` (500–60000, cũng là khoảng cách giữa hai lần trả lời hội thoại vì server bỏ click
-  cách nhau dưới `DialogClickDelay` 500 ms) và `reply_ms` (1000–60000). Sai thì `tick` trả `failed`, `join_faction` false.
+- Config hành vi (contract `config/README.md`): Builder override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
+  bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá
+  trị mặc định trong code. Chưa nhận config (hoặc thiếu GameData) thì `tick` trả `failed`, `join_faction` false, có lý
+  do. Tham số `policy` của `make_builder` không được đọc (bỏ ở PR contract cuối, bước 8). Test dựng `BehaviorConfig`
+  bằng `tests/behavior_fixture.hpp`. Khóa:
+
+  | Khóa | Dùng ở |
+  |---|---|
+  | `decision_ms` | nhịp quyết định, cũng là khoảng cách giữa hai lần trả lời hội thoại (server bỏ click cách nhau dưới `DialogClickDelay` 500 ms, schema `minimum` 500) |
+  | `reply_ms` | chờ server xác nhận |
+  | `build_faction`, `build_branch` | phái, nhánh chỉ định khi `FactionGoal` để 0 (xem "Vào phái", "Chọn nhánh") |
+  | `build_branch_auto` | cách tự chọn nhánh |
+  | `build_join_via` | `item_then_npc`, `npc_only`, `item_only` |
+  | `potential_auto`, `potential_mode`, `potential_single`, `potential_manual_*` | cộng điểm tiềm năng |
+  | `skill_auto`, `build_skill_order` | cộng điểm kỹ năng |
 - Ba quy tắc thuần, không gửi gói, để test độc lập: `eligible_factions`, `split_potential`, `plan_skill_points`
   (định nghĩa chính xác ở comment trong `build.hpp`).
 
@@ -27,11 +40,15 @@ Dẫn chứng server ở cuối file. "Server báo" nghĩa là đọc từ `Worl
 
 ### Vào phái
 
-1. `join_faction(goal)` trả false, ghi lý do, nếu: `faction() != 0`; đang có việc dở; `goal.faction > 0` mà phái đó
-   không có trong `eligible_factions`; hoặc `eligible_factions` rỗng (lý do nêu giới tính và số phái đã xét).
-2. `goal.faction = 0`: chọn đều một phái trong `eligible_factions(data, sex, bag_items)` bằng `pick(n)`.
-   `sex` là `RoleData.RoleSex` (trường 3 của role), `bag_items` là mã vật phẩm trong túi server báo.
-3. Chọn dịch vụ cho phái đó: ưu tiên dịch vụ vật phẩm có trong túi (không phải đi), rồi dịch vụ NPC; nhiều NPC thì
+1. Phái chỉ định là `goal.faction`, bằng 0 thì `build_faction`. `join_faction(goal)` trả false, ghi lý do, nếu:
+   `faction() != 0`; đang có việc dở; phái chỉ định khác 0 mà không có trong `eligible_factions` (không tự đổi phái
+   khác); nhánh chỉ định khác 0 mà phái không có; hoặc `eligible_factions` rỗng (lý do nêu giới tính và số phái đã
+   xét).
+2. Phái chỉ định bằng 0: chọn đều một phái trong `eligible_factions(data, sex, bag_items)` bằng `pick(n)`.
+   `sex` là `RoleData.RoleSex` (trường 3 của role), `bag_items` là mã vật phẩm trong túi server báo (rỗng khi
+   `build_join_via = npc_only`; `item_only` chỉ giữ phái có vật phẩm vào phái trong túi).
+3. Chọn dịch vụ cho phái đó theo `build_join_via`: `item_then_npc` ưu tiên dịch vụ vật phẩm có trong túi (không phải
+   đi), rồi dịch vụ NPC; `npc_only` chỉ NPC; `item_only` chỉ vật phẩm. Nhiều NPC thì
    để `Mover` đi (Mover tự chọn đường ít chặng). Bỏ dịch vụ có `min_level` lớn hơn cấp hiện tại. Thiếu ô trống
    (`free_slots`) thì trả lý do `túi cần N ô trống`, không tự vứt đồ.
 4. Gửi đúng chuỗi gói, mỗi gói ghi ý định trước qua `io.start` (capability `build.join_faction`, có side effect):
@@ -49,24 +66,31 @@ Dẫn chứng server ở cuối file. "Server báo" nghĩa là đọc từ `Worl
 ### Chọn nhánh
 
 Server không lưu nhánh cho người chơi (`KPlayerFaction` bỏ qua `routeID`), nên nhánh do bot giữ ổn định:
-`goal.branch > 0` thì theo đó; nếu không, kỹ năng chỉ thuộc một nhánh mà server báo đã có cấp cộng > 0 thì theo nhánh
-đó; nếu chưa có, chọn `routes[role_id % routes.size()]` (mỗi bot một nhánh, giống nhau qua các lần khởi động).
+nhánh chỉ định là `goal.branch`, bằng 0 thì `build_branch`; khác 0 thì theo đó (phái không có nhánh đó thì báo lý do,
+không cộng điểm). Nếu không chỉ định, kỹ năng chỉ thuộc một nhánh mà server báo đã có cấp cộng > 0 thì theo nhánh đó;
+nếu chưa có thì theo `build_branch_auto`: `physical`/`magic` là nhánh đầu tiên có `FactionRoute::physical` đúng/sai;
+phái không có loại đó, hoặc `role_id`, thì chọn theo mã nhân vật (mỗi bot một nhánh, giống nhau qua các lần khởi
+động). Combat đoán nhánh cùng cách (AGENTS combat).
 
 ### Cộng điểm tiềm năng
 
-Chỉ khi đã vào phái và biết nhánh. Điểm còn lại đọc từ báo cáo thuộc tính của server (50001, trường 1 của
+Chỉ khi đã vào phái, biết nhánh và `potential_auto` bật. Điểm còn lại đọc từ báo cáo thuộc tính của server (50001, trường 1 của
 `RoleAttributes`), không suy từ cấp. Có điểm thì gửi một gói 516 (`Outgoing::allocate`) với
-`split_potential(nhánh, còn lại)`, đổi sang thứ tự của `CSPropAddPoint` (Sức mạnh, Nội công, Thân pháp, Ngoại công).
+điểm chia theo `potential_mode`, đổi sang thứ tự của `CSPropAddPoint` (Sức mạnh, Nội công, Thân pháp, Ngoại công).
 Xác nhận bằng phản hồi 516 `1:<roleID>` và báo cáo 50001 sau đó có điểm còn lại giảm đúng. Phản hồi `-1` thì dừng
 cộng tới khi cấp đổi, ghi lý do. Code cũ trong `attribute_session.hpp`, `journal.hpp` dùng lại được.
 
-Nhánh nội công có trọng số Sức mạnh và Thân pháp bằng 0 nên chỉ cộng Ngoại công và Nội công; nhánh ngoại công có
-trọng số Nội công bằng 0. Trọng số lấy từ `FactionAttributes.xml` theo phái và nhánh.
+`potential_mode`: `weights` là `split_potential(nhánh, còn lại)` (trọng số từ `FactionAttributes.xml` theo phái và
+nhánh; nhánh nội công có trọng số Sức mạnh và Thân pháp bằng 0, nhánh ngoại công có trọng số Nội công bằng 0);
+`single` dồn hết vào `potential_single` (`route_main` là ô có trọng số nhánh lớn nhất, bằng nhau thì ô đứng trước);
+`manual` chia theo bốn `potential_manual_*`. Cả ba dùng cùng cách chia, làm tròn của `split_potential`.
 
 ### Cộng điểm kỹ năng
 
-Chỉ khi đã vào phái và biết nhánh, sau khi server báo danh sách kỹ năng (45000) có điểm kỹ năng còn lại. Gửi một gói
-45001 (`PlayAction::distribute`, nhánh và các cặp từ `plan_skill_points`). Xác nhận bằng danh sách kỹ năng mới (45000)
+Chỉ khi đã vào phái, biết nhánh và `skill_auto` bật, sau khi server báo danh sách kỹ năng (45000) có điểm kỹ năng còn
+lại. Gửi một gói 45001 (`PlayAction::distribute`, nhánh và các cặp từ `plan_skill_points` trên kỹ năng nhánh xếp theo
+`build_skill_order`: `route_order` giữ thứ tự `Faction.xml`; `highest_level_first` xếp `RequireLevel` cao trước;
+`attack_first` xếp kỹ năng `IsDamageSkill` trước; xếp ổn định). Xác nhận bằng danh sách kỹ năng mới (45000)
 có cấp tăng đúng. Server từ chối thì không gửi lại tới khi cấp đổi.
 
 ### Nhịp và ưu tiên
@@ -99,7 +123,9 @@ có cấp tăng đúng. Server từ chối thì không gửi lại tới khi c�
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_build` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_build` chạy test trong `tests/` của module (gồm `module_gameplay_build_impl` thử factory với cổng giả).
+- `ctest -R module_gameplay_build` chạy test trong `tests/` của module (gồm `module_gameplay_build_impl` thử factory với
+  cổng giả và từng lựa chọn của config: `build_faction`, `build_branch`, `build_branch_auto`, `build_join_via`,
+  `potential_auto`, `potential_mode` cả ba cách, `skill_auto`, `build_skill_order` cả ba thứ tự, chưa nhận config).
 - `-DKTMBOT_B3_CRITERIA=ON` thêm `module_gameplay_build_b3_criteria` (tiêu chí xong B3).
 
 ## Dẫn chứng server
