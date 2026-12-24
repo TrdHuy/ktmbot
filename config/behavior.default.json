@@ -68,6 +68,8 @@
   "loot_radius": 1200,
   "loot_gap_ms": 500,
   "loot_max_requests": 1024,
+  "gather_reach": 45,
+  "gather_fail_limit": 10,
   "npc_probe_attempts": 4,
   "npc_probe_radius": 200,
   "decision_ms": 750,

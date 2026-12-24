@@ -11,3 +11,14 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_impl COMMAND ktmbot-gameplay-quest-impl-test)
 endif()
+# Tiêu chí xong của contract hái vật (nhiệm vụ thu thập TaskType 7, AGENTS.md): bật bằng -DKTMBOT_GATHER_CRITERIA=ON tới
+# khi quest cài xong; PR cài đặt bỏ cờ để test chạy ở mọi lần build.
+option(KTMBOT_GATHER_CRITERIA "Chạy tiêu chí xong của contract hái vật" OFF)
+if(BUILD_TESTING AND KTMBOT_GATHER_CRITERIA)
+  add_executable(ktmbot-gameplay-quest-gather-test tests/gather_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-quest-gather-test PRIVATE ktmbot_gameplay_quest)
+  target_compile_definitions(ktmbot-gameplay-quest-gather-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_quest_gather COMMAND ktmbot-gameplay-quest-gather-test)
+endif()

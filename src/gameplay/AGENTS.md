@@ -43,6 +43,15 @@ Contract B4 (kinh tế, bỏ file luật ghim SHA):
 - Tiêu chí xong: test brain với `resources_dir` chỉ có `policy.txt` vẫn dựng đủ con, không `failed`;
   `grep -rn "config_sha\|\.sha256" src/gameplay` chỉ còn ở test cũ đã ghi rõ.
 
+Contract hái vật (nhiệm vụ thu thập TaskType 7):
+
+- Dựng `loot::make_gatherer({*mover, data})`, đưa vào `quest::Ports::gatherer`, thêm vào `all()` để nhận config hành vi,
+  `observe`, `interrupted` như mọi con. Bộ não không tick Gatherer (quest tick, như Hunter); khi
+  `gatherer->status().busy` (đang chờ thanh thu thập) thì `busy_except` tính cả Gatherer, để sống sót, nhặt đồ,
+  Outfitter không chen giữa lúc server đang chạy thanh (đi hay đánh đều làm server hủy).
+- Tiêu chí xong: `brain.cpp` dựng Gatherer, đưa vào `quest::Ports` và `all()`; `ctest -R module_gameplay_brain` vẫn
+  đạt; `python3 tests/behavior_hardcode_test.py . src/gameplay` PASS.
+
 Contract config hành vi (`config/README.md`):
 
 - Bộ não override `set_behavior_config` và chuyển bản mới cho mọi con (Mover, Buyer, Hunter, Builder, Survival, Looter,

@@ -35,6 +35,10 @@ struct Data final : c::GameData {
     const c::ItemDef* item(int id)const override{auto it=item_list.find(id);return it==item_list.end()?nullptr:&it->second;}
     const c::QuestDef* quest(int id)const override{auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{return chain;}
+    // Contract hái vật: điểm thu thập giả (như GrowPoints.xml).
+    std::vector<c::GrowPointDef> grow_list;
+    std::vector<c::GrowPointDef> grow_points(int code)const override{
+        std::vector<c::GrowPointDef> o;for(auto& g:grow_list)if(g.code==code)o.push_back(g);return o;}
 };
 struct World {
     ktmcore::session::Receiver receiver;
