@@ -36,6 +36,9 @@ static_assert(std::is_same_v<decltype(&Store::audit_row), std::optional<AuditRow
 static_assert(std::is_same_v<decltype(&Store::settings), std::vector<SettingRow> (Store::*)()>);
 static_assert(std::is_same_v<decltype(AuditRow{}.detail), std::string> && std::is_same_v<decltype(AuditRow{}.id), std::int64_t>);
 static_assert(std::is_same_v<decltype(SettingRow{}.value), std::string>);
+// GET /behavior/schema, /behavior/default trả nguyên văn hai file (giữ x-suggest, x-enum-labels...).
+static_assert(std::is_same_v<decltype(BehaviorSchema{}.text), std::string>);
+static_assert(std::is_same_v<decltype(&BehaviorFiles::defaults), std::string (BehaviorFiles::*)() const>);
 static_assert(std::is_same_v<decltype(QuestDef{}.target_items), std::vector<ItemCount>>);
 static_assert(std::is_same_v<decltype(QuestDef{}.reward.items), std::vector<ItemCount>>);
 static_assert(std::is_same_v<decltype(RegionEntry{}.destination_map), int>);

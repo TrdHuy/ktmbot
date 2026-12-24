@@ -178,7 +178,9 @@ Không đưa vào schema:
   Không có giá trị mặc định; đọc khóa lạ hay sai kiểu ném `std::logic_error`.
 - `check_behavior_layer`, `merge_behavior`, `patch_behavior_layer`: hàm thuần, dùng chung cho worker, manager và test.
 - `BehaviorFiles` (`open_behavior_files(dir)`): `load(bot)`, `stamp(bot)`, `read(scope, subject)`,
-  `write(scope, subject, patch, base_sha, bot, dry_run)`.
+  `write(scope, subject, patch, base_sha, bot, dry_run)`, `defaults()` (nội dung `behavior.default.json`).
+  `BehaviorSchema::text` giữ nguyên văn file schema. Manager trả nguyên văn hai file ở `GET /behavior/schema` và
+  `GET /behavior/default` (không dựng lại từ `BehaviorKey`, để không mất `x-suggest`, `x-enum-labels`).
 - `Capability::set_behavior_config(std::shared_ptr<const BehaviorConfig>)` trong `game_io.hpp`: thân rỗng để code cũ còn
   build; Brain và từng module override khi chuyển.
 - `worker::WorkerPorts::behavior` (`BehaviorFiles*`), `manager::handle_request`/`serve` có thêm `BehaviorFiles&`.
