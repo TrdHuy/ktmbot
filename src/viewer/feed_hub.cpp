@@ -32,7 +32,7 @@ constexpr std::size_t kMaxBotId = 128;
 constexpr std::size_t kMaxConnections = 256;   // mọi kết nối loopback của một hub
 constexpr std::uint64_t kLineTimeoutMs = 5000; // chưa gửi WATCH sau 5 giây thì đóng
 constexpr std::uint64_t kCloseGraceMs = 2000;  // thời gian chờ đẩy bản ghi kết thúc
-// Bot vào lại phiên hoặc mất kết nối thì người xem được giữ, chờ phiên mới tối đa chừng này.
+// Bot mất kết nối thì người xem được giữ, chờ phiên mới (người vận hành tắt rồi bật bot) tối đa chừng này.
 constexpr std::uint64_t kReconnectWaitMs = 120000;
 const std::string kStopReason = "bot dừng";  // lý do duy nhất kết thúc người xem ngay
 

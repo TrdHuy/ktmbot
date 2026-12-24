@@ -113,7 +113,7 @@ Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị 
 - Manager: `GET /behavior/effective?id=<bot>` thêm trường `running`:
   `{"sha","values","worker","applied_ms","checked_ms","file_ok","problems","matches"}` với `values` là object nguyên văn
   của worker, `problems` là mảng, `matches = (running.sha == sha)` (`sha` của bản manager vừa hợp nhất, rỗng khi file
-  sai). Không có dòng, hoặc trạng thái bot không phải `starting`/`online`/`recovering` (dòng cũ do worker chết giữa
+  sai). Không có dòng, hoặc trạng thái bot không phải `starting`/`online` (dòng cũ do worker chết giữa
   chừng) thì `running: null`. Các trường cũ giữ nguyên.
 - Dashboard (`scripts/dashboard/README.md`, mục "Hành vi từng bot"): `GET /api/bot` chuyển `running` vào
   `behavior.running`.
@@ -135,9 +135,9 @@ Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị 
     báo), chạy khi đặt `KTMBOT_RUNNING_CONFIG_CRITERIA=1` trong môi trường của CTest `dashboard`;
   - ca 175 (agent điều phối): lặp ca 3b của PR #81, ảnh form có giá trị đang chạy và cảnh báo đỏ thay vì "chưa rõ".
 
-## Nghĩa Quân (contract B5, `x-version` 3)
+## Nghĩa Quân (contract B5, `x-version` 4)
 
-Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 3 cùng schema. Hành vi
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 4 cùng schema (bản 3 là của contract nhat-ky-bot, merge trước). Hành vi
 đầy đủ ở `src/gameplay/quest/AGENTS.md` mục "Nghĩa Quân (contract B5)", bộ não ở `src/gameplay/AGENTS.md`.
 
 | Khóa | Nhóm | Mặc định | Lý do |
@@ -160,8 +160,12 @@ xem "Điểm cần chốt" của PR contract.
 | Kỹ thuật (`x-kind: technical`) | thời gian chờ server trả lời (`reply_ms`), chờ một đoạn đi, ngân sách tìm đường, sai số vị trí | schema, dashboard mục "Nâng cao" |
 | Luật server, giao thức | `KTGlobal.ItemClickDelay` 500, `DialogClickDelay` 500, `LastPickUpDropItemTicks` 500, NPC xa quá 400 không mở hội thoại, nhặt ≤ 100, cường hóa 10–120 %, `forge < 8` | ở lại code thành hằng có trích dẫn dòng server; schema dùng làm `minimum` của khóa tương ứng |
 | Đồng bộ quan sát gói tin | chờ server ghi lại túi (237) 7000/12000 ms, khóa click 500 ms sau 237, chờ kết quả đòn 2000 ms | ở lại code (kỹ thuật nội bộ, không phải lựa chọn lối chơi) |
-| Vận hành worker, world | `max_sessions`, `max_online`, `max_auth_inflight`, `reconnect_budget`, `retry_backoff_ms`, `max_queued_bytes`, `heartbeat_grace_ms`, `decision_per_minute`, `memory_events`, `hard_deny`, `play_seconds`, `trace`, `profile`; env `KTM_BOT_MAX_AUTH`, `KTM_BOT_TRACE_MAX_MB` | bảng `settings` (scope world cho trần) hoặc env, như hiện nay |
+| Vận hành worker, world | `max_sessions`, `max_online`, `max_auth_inflight`, `max_queued_bytes`, `heartbeat_grace_ms`, `decision_per_minute`, `memory_events`, `hard_deny`, `play_seconds`, `trace`, `profile`; env `KTM_BOT_MAX_AUTH`, `KTM_BOT_TRACE_MAX_MB` | bảng `settings` (scope world cho trần) hoặc env, như hiện nay |
 | Giới hạn bộ đọc dữ liệu | số token Lua, độ sâu XML, `cell_size` 20, kích thước map 81920 | ở lại code |
+
+Giới hạn giữ nhật ký hoạt động của bot (`journal_keep_days`, `journal_max_mb`, contract nhat-ky-bot) nằm trong schema,
+là khóa kỹ thuật ở mục "Nâng cao". Nó không làm bot chơi khác, nhưng anh cần chỉnh được trên dashboard theo từng bot,
+nhóm hoặc world. Hai khóa này khác `KTM_BOT_TRACE_MAX_MB` của trace: env đó vẫn để nguyên.
 
 Phân loại: một giá trị là hành vi nếu đổi nó làm bot **chơi khác** (làm gì, khi nào, tốn bao nhiêu) trong khi server vẫn
 chấp nhận cả hai cách. Giá trị chỉ đúng một cách vì server bắt buộc thì là luật server. Giá trị chỉ ảnh hưởng tới việc
@@ -224,6 +228,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potion_reply_ms` `loot_reply_ms` | ky_thuat | `survival.cpp:52`, `looter.cpp:21` (thiếu là `reply_ms`) | 15000 |
 | `sit_entry_settle_ms` | ky_thuat | `survival.cpp:50` | 1000 |
 | `stuck_reload_timeout_ms` | ky_thuat | `movement-recovery.txt` | 15000 |
+| `journal_keep_days` `journal_max_mb` | ky_thuat | chưa có: contract nhat-ky-bot thêm nhật ký từng bot (`libs/gametypes/src/contract/journal.hpp`), `x-version` 3 | 14, 64 |
 | `party_mode` | to_doi | `party.mode` của `PolicyValues` (`social/party_capability.cpp:55`); bộ não chưa dựng tổ đội nên thực tế không tổ đội | off (bước 8) |
 | `party_partner` | to_doi | `party.partner` của `PolicyValues` (`party_capability.cpp:56`) | [] (bước 8) |
 
@@ -332,6 +337,10 @@ Mỗi bước là một PR riêng vào nhánh tích hợp; đường cũ chạy 
 | `policy.txt` 8 trường | `decision_ms` … `quest_max_completed` | theo thứ tự trong bảng "Kiểm kê" |
 
 ## Đổi schema
+
+`x-version` 3 (contract nhat-ky-bot) chỉ thêm `journal_keep_days` và `journal_max_mb`, nên file ghi đè cũ không cần
+chuyển. Bước cài đặt chép lại `behavior.schema.json` và `behavior.default.json` của bản build vào `<dir>`. Worker và
+manager cũ (phiên bản 2) không nạp schema 3, nên phải thay cả hai cùng lúc.
 
 Thêm, bớt, đổi tên hoặc đổi kiểu khóa là đổi contract: PR riêng sửa schema, tăng `x-version` và
 `kBehaviorSchemaVersion`, cập nhật `behavior.default.json` (owner duyệt giá trị mới), kèm bước chuyển file ghi đè cũ

@@ -35,6 +35,9 @@ Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ă
 
 Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng quy tắc thuần ở `contract/survival.hpp`.
 
+- Chết là khi server đã mở bảng hồi sinh (S50010) cho phiên đó và chưa đóng (máu dương 166, hồi sinh 120, đổi map
+  123), như client chỉ hiện nút "Về thành" khi nhận gói này. Máu 0 mà chưa có bảng thì chờ, không gửi (ca 175 ngày
+  24/12/2026: role mới cấp 1 vừa vào game báo máu 0, server bỏ qua lệnh hồi sinh vì role không chết).
 - Hồi sinh: chết ở map nào thì gửi lựa chọn 1 (về thành) khi `revive_destinations(data, map)` khác rỗng, chờ vào
   một trong các map đích (báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản, sự kiện) và báo
   `reason=revive handled by server for map type <type>`, không `failed`. Không dùng lựa chọn 2 (hồi tại chỗ cần
@@ -89,3 +92,12 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
 Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Hồi sinh về thành: server đổi map (162 → 123 → 106/124) trên cùng socket. `RecoverySession` xác nhận hồi sinh bằng máu
+và map của role sau 123 rồi trả quyền điều khiển (`working`), không trả `reload` (trước: `complete(...) && revive`
+xin worker đăng nhập lại). Client đóng khung hồi sinh khi nhận 123 (`PlayZone_Network.cs:599-602`) và chơi tiếp.
+`RegionEntry::cause` là `"revive"`. Mất kết nối khi đang chờ hồi sinh: đóng indeterminate (`interrupted`), không chờ
+phiên mới. Tiêu chí: test bảo vệ `tests/in_game_guard_test.py` (không còn `TickResult::reload`) và `survival_test.cpp`
+cập nhật ca hồi sinh: xác nhận cùng thế hệ kết nối.

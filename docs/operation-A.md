@@ -78,7 +78,7 @@ API dùng URL-encoded query trên loopback, **không nhận secret trong query**
 - Socket TCP `O_NONBLOCK`; SDK HTTP dùng curl-multi đồng thời; auth jobs có `KTM_BOT_MAX_AUTH` limit. Timer heartbeat khác bot tiếp tục được xử lý khi một yêu cầu SDK chậm.
 - Mọi packet được giao cho bounded `Dispatcher`, không bị bỏ lặng khi khác command đang chờ. Những command chưa có schema chỉ được ghi nhận `unknown`; không suy diễn thành gameplay state. State đầu vào từ role snapshot 104, các update đã hiểu từ `ktmcore::session::World` (EXP/vitals/di chuyển/quest/inventory/team/map). Map transfer đã biết sẽ yêu cầu resync với server; bài chuyển map đầy đủ cần QA map khác map6.
 - Lost ACK của action có side effect: `RequestTracker` đưa trạng thái `indeterminate`; BotStore journal cho phép lưu `pending → indeterminate → confirmed/rejected`. **Không gửi lại tự động** trước khi server xác nhận. Khi triển khai gameplay B phải nối thực tế từng thao tác vào ledger, không tuyên bố có exactly-once chỉ nhờ unit test.
-- Log gồm Role ID, trạng thái, số packet, heartbeat, retries nhưng không có password, token SDK.
+- Log gồm Role ID, trạng thái, số packet, heartbeat, dòng vòng đời phiên `bot-session=` nhưng không có password, token SDK.
 - Phần đã xây là **hạ tầng A**; chưa có bot tự nhiệm vụ/farm/build đồ/party. Những tính năng thuộc B/C/D cần evidence riêng, và benchmark bot idle không chứng minh capacity khi gameplay active.
 
 ## 7. Kiểm thử lỗi
@@ -114,5 +114,6 @@ POST /config?scope=bot&subject=<bot>&key=trace&value=disabled
 | `KTM_BOT_TRACE_DIR` | `<botstore>.trace` | Thư mục trace, quyền `0700` |
 | `KTM_BOT_TRACE_LINES` | `500` | Số dòng giữ trong bộ nhớ cho mỗi bot; `0` là tắt |
 | `KTM_BOT_TRACE_MAX_MB` | `16` | Dung lượng tối đa trên đĩa cho mỗi bot |
+| `KTM_BOT_JOURNAL_DIR` | `<botstore>.journal` | Thư mục nhật ký từng bot (luôn ghi), quyền `0700`. Giữ bao lâu và bao nhiêu do khóa `journal_keep_days`, `journal_max_mb` của config hành vi |
 
 Tiến trình bị `SIGKILL` hoặc crash thì phần đang ở trong bộ nhớ bị mất.

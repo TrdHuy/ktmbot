@@ -148,13 +148,12 @@ class Army final : public Activity {
         return out;
     }
     TickResult port_result(TickResult r,const CapabilityStatus& status,const char* what){
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail(std::string(what)+": "+status.reason);return TickResult::failed;}
         return TickResult::working;
     }
     TickResult drive_mover(GameIo& io){
         const auto r=ports_.mover.tick(io);
-        if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.mover.status(),"movement");
+        if(r==TickResult::failed)return port_result(r,ports_.mover.status(),"movement");
         if(ports_.mover.status().busy)return TickResult::working;
         moving_=false;
         if(ports_.mover.arrived())next_=io.now_ms;
@@ -163,12 +162,12 @@ class Army final : public Activity {
     }
     TickResult drive_hunter(GameIo& io){
         const auto r=ports_.hunter.tick(io);
-        if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.hunter.status(),"hunt");
+        if(r==TickResult::failed)return port_result(r,ports_.hunter.status(),"hunt");
         return TickResult::working;
     }
     TickResult drive_crafter(GameIo& io){
         const auto r=ports_.crafter->tick(io);
-        if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.crafter->status(),"craft");
+        if(r==TickResult::failed)return port_result(r,ports_.crafter->status(),"craft");
         if(r==TickResult::done||r==TickResult::idle){crafting_=false;next_=io.now_ms+decision_ms();}
         return TickResult::working;
     }

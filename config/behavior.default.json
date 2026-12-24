@@ -89,6 +89,8 @@
   "loot_reply_ms": 15000,
   "sit_entry_settle_ms": 1000,
   "stuck_reload_timeout_ms": 15000,
+  "journal_keep_days": 14,
+  "journal_max_mb": 64,
   "party_mode": "off",
   "party_partner": []
 }

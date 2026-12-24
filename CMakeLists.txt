@@ -54,8 +54,14 @@ if(BUILD_TESTING)
   add_test(NAME b1_harness COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/b1_harness_test.py")
   add_test(NAME movement_fault_harness COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/movement_fault_harness_test.py")
   add_test(NAME hunt_source_guard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hunt_source_guard_test.py")
+  # Test bảo vệ contract luôn ở trong game: không còn đường nào tự đăng nhập lại (trừ tắt/bật trên dashboard).
+  add_test(NAME in_game_guard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/in_game_guard_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME dashboard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
+  # Tiêu chí xong của contract nhật ký từng bot: Source đọc nhật ký, API, giao diện, worker thật ghi nhật ký.
+  add_test(NAME dashboard_journal_criteria COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_journal_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
   add_test(NAME dashboard_watch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_test.py")
+  # Đọc log worker theo định dạng hiện tại (main-hunt=HIT skill=, main-route=PLAN, behavior-config=...), mẫu log thật.
+  add_test(NAME worker_log COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_log_test.py")
   # Contract config hành vi (config/README.md): schema đúng tập con đã chốt, không có giá trị mặc định.
   add_test(NAME behavior_schema COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_schema_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
   # Giá trị mặc định (owner duyệt): đủ khóa, đúng schema.

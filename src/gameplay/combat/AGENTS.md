@@ -102,3 +102,14 @@ Không include module gameplay anh em; cần gì thì nhận giao diện qua tha
 `KiemVu/Logic/KTLeaderMovingManager.cs:50-107`). Quái đã vào tầm kỹ năng thì `Mover::cancel` (C413 tại vị trí đang tin),
 nhịp sau đánh. Quái chạy làm điểm tới lệch quá `arrival_tolerance` thì `Mover::go` với điểm mới: Mover đổi đích giữa
 đường, không đăng nhập lại, và lượt đổi đích không tính vào `hunt_max_actions`. Vết `chase` ghi điểm cũ và điểm mới.
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Hunter không trả `reload` ở bất kỳ nhánh nào (`TickResult` không còn giá trị đó):
+
+| Nhánh | Trước | Sau | Client |
+|---|---|---|---|
+| ack 0 (`None`) hoặc 7 (`No_Target_Found`) sau đòn | `TickResult::reload` | Bỏ mục tiêu này, nhịp sau chọn mục tiêu khác (hoặc đánh lại khi quái còn thấy); tính vào `hunt_reject_limit`, quá giới hạn thì như cũ `failed` (bộ não dừng, bot vẫn đứng trong game) | `KTTCPSkilManager.cs:160-225`: chỉ báo lỗi, `ChangeAutoFightTarget` khi 2, 7, 9 |
+| Sau ack 2 không có chặng đồng bộ nào đi được | `TickResult::reload` để lấy vị trí từ server | Bỏ mục tiêu đó, chọn mục tiêu khác ở nhịp sau, log `main-hunt=RETARGET actor= reason=no-resync-leg` | như trên |
+
+Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_gameplay_combat_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): ack 7 và ack 0 không dừng săn, Hunter đánh tiếp.

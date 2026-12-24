@@ -60,7 +60,27 @@ public:
         at_=now;not_before_=std::max(not_before_,now+g);
     }
     void bag_rewritten(std::uint64_t now){rewritten_=true;rewritten_at_=now;}
+    // Server giữ MỘT mốc click cho cả hội thoại và vật phẩm (KPlayer.LastClickDialog): trả lời hội thoại NPC
+    // (50006, KT_TCPHandler_NPCAndItem.cs:345-350), hội thoại vật phẩm (50031, :505-510) và dùng vật phẩm (160, :660-668)
+    // đều ghi mốc đó, và gói đến sớm hơn DialogClickDelay/ItemClickDelay (500 ms, KTGlobal.cs:300, 305) bị bỏ im lặng.
+    // Ca 175 ngày 24/12/2026: nhận nhiệm vụ 137 (50006) rồi ăn 128 (160) sau 418 ms, server bỏ gói ăn, ý định
+    // b4.food.use hết hạn và bot bị khóa. Vì vậy mọi gói đã gửi trong ba loại này đều ghi nhịp chung.
+    void sent(int command,std::uint64_t now){if(command==50006||command==50031||command==160)note(now);}
     void session_bound(){rewritten_=false;rewritten_at_=0;}
+};
+
+// Server chặn thao tác túi đồ dồn dập bằng một mốc chung (KPlayer.LastPickUpDropItemTicks): nhặt đồ (150) cần cách
+// 700 ms (KT_TCPHandler_NPCAndItem.cs:1099-1106), sửa túi/mặc đồ (131) 1000 ms (:818-824, gửi "Thao tác quá nhanh!"),
+// bán cho NPC (129) 500 ms (KT_TCPHandler_Shop.cs:322-329); cả ba đều ghi mốc đó, gói đến sớm bị bỏ.
+// Ca 175 ngày 24/12/2026 (ktta9a584c): nhặt đồ rồi 784 ms sau mặc đồ, server bỏ gói 131, ý định economy.equip hết
+// hạn, bot bị khóa. Đây là luật dây của server (như khóa 500 ms sau gói 237), không phải hành vi chỉnh được.
+class GoodsGap {
+    std::uint64_t at_=0;bool seen_=false;
+public:
+    static constexpr std::uint64_t pickup_ms=700,modify_ms=1000;
+    void sent(int command,std::uint64_t now){if(command==129||command==131||command==150){at_=now;seen_=true;}}
+    [[nodiscard]] bool ready(std::uint64_t now,std::uint64_t gap)const{return !seen_||now>=at_+gap;}
+    void session_bound(){seen_=false;at_=0;}
 };
 
 class FailedBrain final : public contracts::Brain {
@@ -81,6 +101,7 @@ public:
 
 class GameBrain final : public contracts::Brain {
     SharedClicks clicks_;
+    GoodsGap goods_;
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
     std::unique_ptr<Hunter> hunter_;
@@ -145,10 +166,20 @@ public:
     [[nodiscard]] std::string activity()const override{return activity_;}
     [[nodiscard]] bool scene_pulse_allowed()const override{
         // Như client gửi 112 mỗi 800 ms cả lúc đang đi (GScene.cs:37-42): đi bộ thì vẫn gửi, với vị trí dự tính.
-        // Không gửi khi đang qua cổng/NPC, chờ đối chiếu sau khi đăng nhập lại, hoặc đang hồi phục.
+        // Không gửi khi đang qua cổng/NPC, chờ server xác nhận đổi map, hoặc đang hồi phục.
         return (!mover_->status().busy||mover_->walking())&&!survival_->status().busy;
     }
-    TickResult tick(GameIo& io)override{
+    // Mọi con gửi qua đây để nhịp click chung thấy cả hội thoại NPC (xem SharedClicks::sent).
+    TickResult tick(GameIo& outer)override{
+        const contracts::Send send=[&](int command,std::span<const std::uint8_t> body){
+            const bool ok=outer.send&&outer.send(command,body);
+            if(ok){clicks_.sent(command,outer.now_ms);goods_.sent(command,outer.now_ms);}
+            return ok;
+        };
+        GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,outer.start,outer.finish,send,outer.trace};
+        return decide(io);
+    }
+    TickResult decide(GameIo& io){
         if(failed_)return TickResult::failed;
         // Không có giá trị dự phòng: chưa có config hành vi thì chưa ra quyết định nào.
         if(!config_)return TickResult::idle;
@@ -157,7 +188,6 @@ public:
         if(builder_->status().busy||(!survival_->status().busy&&!looter_->status().busy)){
             const auto r=builder_->tick(io);
             if(r==TickResult::failed)return failed(*builder_);
-            if(r==TickResult::reload)return r;
             // Nhật ký chỉ nhận một ý định dở mỗi lúc: builder đang chờ server xác nhận (cộng điểm, hội thoại
             // vào phái) thì các con khác đợi, nếu không ý định của chúng bị từ chối và bot dừng hẳn.
             // Khi builder đang đi đường (Mover bận) thì để sống sót vẫn chạy.
@@ -170,20 +200,19 @@ public:
         if(survival_->status().busy||!busy_except(survival_.get())){
             const auto r=survival_->tick(io);
             if(r==TickResult::failed)return failed(*survival_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
-        if(looter_->status().busy||!busy_except(looter_.get())){
+        // Lượt mới của Looter (nhặt, 150) và Outfitter (mặc 131, bán 129) chờ đủ khoảng của server sau gói túi đồ trước.
+        if(looter_->status().busy||(!busy_except(looter_.get())&&goods_.ready(io.now_ms,GoodsGap::pickup_ms))){
             const auto r=looter_->tick(io);
             if(r==TickResult::failed)return failed(*looter_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
-        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&outfitter_->wants_turn(io))){
+        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&goods_.ready(io.now_ms,GoodsGap::modify_ms)&&
+                                       outfitter_->wants_turn(io))){
             const auto r=outfitter_->tick(io);
             if(r==TickResult::failed)return failed(*outfitter_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
         if(io.now_ms>=next_activity_){
@@ -203,7 +232,6 @@ public:
             if(a==running()||!a->status().busy)continue;
             const auto r=a->tick(io);
             if(r==TickResult::failed)return failed(*a);
-            if(r==TickResult::reload)return r;
             return TickResult::working;
         }
         Activity* a=running();
@@ -220,10 +248,9 @@ public:
     void interrupted(const contracts::FinishIntent& finish)override{
         for(auto* c:all())c->interrupted(finish);
     }
-    // Phiên mới đã tải role (104). Đối chiếu di chuyển dở chạy ở nhịp đầu của Mover với view mới (Mover port
-    // không có móc riêng); ở đây chỉ dừng vào thế giới khi bộ não hoặc một con đã hỏng.
+    // Phiên đã tải role (104); mỗi phiên một bộ não. Chỉ từ chối vào thế giới khi bộ não hoặc một con đã hỏng.
     [[nodiscard]] bool role_loaded(const GameIo&)override{
-        clicks_.session_bound();
+        clicks_.session_bound();goods_.session_bound();
         return !failed_;
     }
     // Như MainQuest::region_entry của đường cũ: hồi sinh về thành trước, rồi cổng của Mover.
@@ -232,14 +259,14 @@ public:
         if(auto entry=survival_->region_entry())return entry;
         return mover_->region_entry();
     }
+    // Đã vào map mới trên cùng phiên. true: đúng lần đổi map một con đang chờ (hồi sinh, cổng, Xa Phu). false: server tự
+    // chuyển; Mover bỏ chặng dở và nhịp sau lập lại đường từ map mới. Cả hai trường hợp bot vẫn ở trong game.
     [[nodiscard]] bool region_entered(const GameIo& io)override{
         if(failed_)return false;
         if(survival_->region_entry())return survival_->region_entered(io);
-        if(mover_->region_entry())return mover_->region_entered(io);
-        return false;
+        return mover_->region_entered(io);
     }
-    // Socket cũ đã hủy: mọi con đóng ý định đang chờ thành indeterminate. Port không mang now_ms nên Mover
-    // tính hạn thử lại của hành trình theo nhịp gần nhất nó đã thấy.
+    // Phiên kết thúc: mọi con đóng ý định đang chờ thành indeterminate. Không có phiên sau cho bộ não này.
     void socket_closed(const contracts::SessionIdentity&,std::uint64_t,const contracts::FinishIntent& finish)override{
         interrupted(finish);
     }

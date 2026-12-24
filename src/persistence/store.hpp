@@ -62,8 +62,7 @@ class Store final : public contracts::Store {
         const std::map<std::string,std::pair<int,int>> numeric{
             {"max_sessions",{1,100000}},{"decision_per_minute",{1,50000}},
             {"memory_events",{0,1000000}},{"llm_tokens_per_day",{0,10000000}},
-            {"max_auth_inflight",{1,10000}},{"reconnect_budget",{0,1000}},
-            {"retry_backoff_ms",{100,600000}},{"max_queued_bytes",{4096,16777216}},
+            {"max_auth_inflight",{1,10000}},{"max_queued_bytes",{4096,16777216}},
             {"heartbeat_grace_ms",{1000,120000}},{"max_online",{0,100000}},
             {"play_seconds",{0,86400}}};
         if(auto it=numeric.find(key);it!=numeric.end()){

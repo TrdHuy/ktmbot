@@ -5,6 +5,7 @@
     #include "../../../libs/gametypes/src/contract/game_data.hpp"
     #include "../../../libs/gametypes/src/contract/game_io.hpp"
     #include "../../../libs/gametypes/src/contract/store.hpp"
+    #include "../../../libs/gametypes/src/contract/journal.hpp"
     #include "../../../libs/gametypes/src/contract/trace.hpp"
     #include <cstdint>
     #include <functional>
@@ -31,10 +32,11 @@
         virtual ~FrameSink() = default;
         // Mọi khung đi qua kết nối của bot, cả trước khi vào game. Bên nhận tự lọc.
         virtual void frame(FrameDirection direction, int command, std::span<const std::uint8_t> body) = 0;
-        // Kết nối của bot đóng. reason là một trong:
-        //   "bot dừng"           dừng chủ động (lệnh dừng, mất lease); bot không quay lại phiên này;
-        //   "bot vào lại phiên"   worker chủ động đăng nhập lại (nạp lại map), sẽ có phiên mới ngay;
-        //   "bot mất kết nối"     lỗi mạng hoặc server đóng; worker có thể kết nối lại.
+        // Kết nối của bot đóng (đúng một lần mỗi phiên). reason là một trong:
+        //   "bot dừng"           người vận hành tắt bot, mất lease hoặc worker thoát;
+        //   "bot mất kết nối"     phiên kết thúc vì mạng, server đóng, đăng nhập lỗi hay lỗi phiên; bot ở ngoài game
+        //                         (status disconnected) tới khi người vận hành tắt rồi bật lại.
+        // Worker không bao giờ tự đăng nhập lại; phiên sau (nếu có) chỉ tới sau lần bật lại trên dashboard.
         virtual void disconnected(const std::string& reason) = 0;
     };
     class FrameTap {
@@ -62,6 +64,10 @@
         // đang áp qua store.put_running_behavior (lúc áp bản đầu, mỗi lần APPLIED, và file_ok = false khi INVALID mà vẫn
         // giữ bản cũ), và store.clear_running_behavior(bot, worker_id) khi thôi chạy bot.
         contracts::BehaviorFiles* behavior = nullptr;
+        // Nhật ký hoạt động từng bot (contract nhat-ky-bot, src/worker/AGENTS.md "Nhật ký"). Có thì worker ghi ý định,
+        // kết quả, lỗi và giới hạn giữ nhật ký của từng bot; mọi dòng log bot ghi ra stdout vào nhật ký qua gốc
+        // worker_app.cpp. nullptr chỉ cho test không cần nhật ký. PR cài đặt: gốc luôn truyền sổ thật.
+        contracts::JournalBook* journal = nullptr;
     };
     // Chạy tới khi nhận tín hiệu dừng. world rỗng = mọi world. Trả mã thoát.
     int run(WorkerPorts ports, const std::string& world);

@@ -84,6 +84,56 @@ bool trace_on(const std::map<std::string, std::string>& values) {
     return it != values.end() && it->second == "enabled";
 }
 
+// hard_deny của world (bảng settings, architecture §3) thắng mọi lớp config hành vi: token X tắt công tắc
+// "activity_X" nếu schema có khóa đó. Token khác (pvp, trading...) không ứng với hoạt động nào.
+std::set<std::string> denied_keys(const std::map<std::string, std::string>& values,
+                                  const contracts::BehaviorSchema& schema) {
+    std::set<std::string> out;
+    const auto it = values.find("hard_deny");
+    if (it == values.end()) return out;
+    std::string token;
+    for (const char c : it->second + ',') {
+        if (c == ',' || c == ';') {
+            const auto* key = schema.find("activity_" + token);
+            if (key && key->type == contracts::BehaviorType::boolean) out.insert(key->key);
+            token.clear();
+        } else if (c != ' ') token.push_back(c);
+    }
+    return out;
+}
+
+// Bản config bot đang chạy khi world chặn: khóa bị chặn luôn false, nguồn là world. sha giữ của bản hợp nhất từ file
+// để manager so được với bản của nó (RunningBehavior::matches).
+class DeniedConfig final : public contracts::BehaviorConfig {
+public:
+    DeniedConfig(std::shared_ptr<const contracts::BehaviorConfig> base, std::set<std::string> denied,
+                 const std::string& world)
+        : base_(std::move(base)), denied_(std::move(denied)), origin_("world:" + world) {}
+    bool flag(std::string_view key) const override { return !denies(key) && base_->flag(key); }
+    std::int64_t integer(std::string_view key) const override { return base_->integer(key); }
+    double number(std::string_view key) const override { return base_->number(key); }
+    const std::string& choice(std::string_view key) const override { return base_->choice(key); }
+    const std::vector<std::string>& list(std::string_view key) const override { return base_->list(key); }
+    const std::string& origin(std::string_view key) const override { return denies(key) ? origin_ : base_->origin(key); }
+    const std::string& sha() const override { return base_->sha(); }
+    std::string json() const override {
+        auto out = base_->json();
+        for (const auto& key : denied_) {
+            const auto at = out.find(json_text(key) + ":{");
+            if (at == std::string::npos) continue;
+            out.replace(at, out.find('}', at) + 1 - at,
+                        json_text(key) + ":{\"value\":false,\"origin\":" + json_text(origin_) + "}");
+        }
+        return out;
+    }
+    const contracts::BehaviorSchema& schema() const override { return base_->schema(); }
+private:
+    bool denies(std::string_view key) const { return denied_.contains(std::string(key)); }
+    std::shared_ptr<const contracts::BehaviorConfig> base_;
+    std::set<std::string> denied_;
+    std::string origin_;
+};
+
 struct Settings {
     std::string password, host;
     int sdk_port = 23870, gs_port = 23011, capacity = 32, lease_ttl = 5000, duration = 0, min_heartbeat = 0;
@@ -97,6 +147,8 @@ struct Bot {
     contracts::BotRecord record;
     contracts::Lease lease;
     contracts::BotTracer* tracer = nullptr;
+    contracts::BotJournal* journal = nullptr;         // nhật ký hoạt động (WorkerPorts::journal); nullptr = không ghi
+    std::int64_t journal_days = -1, journal_mb = -1;  // giới hạn nhật ký đang áp
     std::unique_ptr<contracts::Brain> brain;
     std::unique_ptr<FrameSink> sink;
     std::map<std::string, std::string> config;       // cấu hình hiệu lực lần đọc gần nhất (bảng settings)
@@ -104,18 +156,24 @@ struct Bot {
     std::shared_ptr<const contracts::BehaviorConfig> behavior;
     std::string behavior_stamp;
     bool behavior_invalid = false;
+    std::string behavior_problems = "[]";            // lỗi của lần nạp gần nhất
+    std::set<std::string> denied;                     // công tắc bị hard_deny của world tắt
+    std::shared_ptr<const contracts::BehaviorConfig> live;   // bản đưa cho bộ não: behavior đã áp hard_deny
     // Contract bản config đang chạy: giờ hệ thống lúc áp bản đang chạy, đã ghi dòng vào Store, đã log lỗi ghi.
     std::int64_t behavior_applied_ms = 0;
     bool running_written = false;
     bool running_fail_logged = false;
     bool policy_allows = true;                        // bot còn ở đúng world được giao
-    bool stopped = false;                             // worker đã dừng bot; bỏ qua on_disconnect
-    bool reload_requested = false;                    // bộ não xin nạp lại; lần đóng kế tiếp là "vào lại phiên"
+    bool stopped = false;                             // worker đã dừng bot (người vận hành tắt, mất lease, thoát)
     bool brain_failed = false;
+    // Nhật ký vòng đời phiên (AGENTS.md, "Nhật ký vòng đời phiên"): đã vào game chưa, lúc nào, đang ở map nào.
+    bool online = false;
+    std::uint64_t online_since = 0;
+    std::int64_t map = 0;
+    std::string entry_cause;                          // lý do của lần đổi map đang diễn ra (portal/travel/revive/server)
     bool activity_known = false;
     std::string activity;
     std::uint64_t next_config = 0;
-    int region_destination = 0;                       // map đích của lần chuyển vùng đã duyệt
     contracts::StartIntent start;
     contracts::FinishIntent finish;
     contracts::Send send;
@@ -160,6 +218,7 @@ private:
                 if (bot->connection->phase() == contracts::ConnectionPhase::online) ++online;
             peak_online_ = std::max(peak_online_, online);
             if (now - last_report_ >= 2000) { last_report_ = now; report(online); }
+            if (p_.journal && now - last_journal_ >= 1000) { last_journal_ = now; p_.journal->flush_all(); }
         }
         return shutdown();
     }
@@ -177,7 +236,7 @@ private:
             stop(bot, "bot dừng");
             p_.store.release(bot.record.id, bot.lease);
             p_.store.mark_status(bot.record.id, "offline");
-            std::cout << "bot-stopped=" << it->first << "\n";
+            say(std::cout, bot.journal, "bot-stopped=" + it->first);
             it = active_.erase(it);
         }
         for (auto it = rejected_.begin(); it != rejected_.end();)
@@ -224,19 +283,23 @@ private:
         bot->tracer = &p_.traces.bot(b.id);
         bot->config = values_of(pol);
         bot->tracer->enable(trace_on(bot->config));
+        bot->journal = journal_of(b.id);
         bot->brain = p_.brain ? p_.brain(b, pol) : nullptr;
         if (!bot->brain) throw std::runtime_error("brain factory returned no brain for bot " + b.id);
         if (behavior) {
             // Trước nhịp đầu: bộ não chuyển bản này cho mọi module con.
             bot->behavior = std::move(behavior);
             bot->behavior_stamp = std::move(stamp);
-            bot->brain->set_behavior_config(bot->behavior);
-            bot->behavior_applied_ms = std::int64_t(wall_ms());
+            bot->denied = denied_keys(bot->config, bot->behavior->schema());
+            apply_behavior(*bot);
+            apply_journal_limits(*bot);
             report_applied(*bot);
-            put_running(*bot, true, "[]");
+            put_running(*bot);
         }
         bot->next_config = now + 1000;
         bind_io(*bot);
+        session_line(*bot, "login-start", "bot=" + b.id + " world=" + b.world + " account=" + b.account +
+                                              " cause=operator_start");
 
         contracts::ConnectionConfig cfg;
         cfg.bot_id = b.id;
@@ -247,8 +310,6 @@ private:
         cfg.sdk_port = s_.sdk_port;
         cfg.game_port = s_.gs_port;
         cfg.expected_role = b.role;
-        cfg.reconnect_budget = from_policy(pol, "reconnect_budget", 3);
-        cfg.retry_backoff_ms = from_policy(pol, "retry_backoff_ms", 5500);
         cfg.max_queued_bytes = std::size_t(from_policy(pol, "max_queued_bytes", 1048576));
         cfg.lease_epoch = std::uint64_t(lease.epoch);
         cfg.owns_lease = [this, self] {
@@ -266,48 +327,82 @@ private:
         if (!bot->connection) throw std::runtime_error("connection pool refused bot " + b.id);
 
         contracts::ConnectionHooks hooks;
-        // Vòng đời phiên đi qua bộ não: role_loaded → (region_entry/region_entered)* → socket_closed.
+        // Vòng đời phiên (một phiên, một bộ não): role_loaded → on_online → (on_map_change → on_region_entered)* →
+        // on_ended. Không có đường nào đăng nhập lại; chỉ người vận hành tắt rồi bật mới dựng phiên mới.
         hooks.on_role_loaded = [this, self](const contracts::SessionIdentity& identity) {
             if (self->stopped || self->brain_failed || identity.bot_id != self->record.id || !owns(*self)) return false;
             const bool ok = with_io(*self, [&](contracts::GameIo& io) { return self->brain->role_loaded(io); });
             if (!ok) self->tracer->fault("role load rejected by brain: " + self->brain->status().reason);
             return ok;
         };
-        hooks.approve_region_entry = [this, self](const contracts::SessionIdentity& identity, int destination) {
-            const auto entry = self->brain->region_entry();
-            const bool ok = !self->stopped && !self->brain_failed && self->policy_allows && entry &&
-                            contracts::same_authority(entry->session, identity) &&
-                            entry->destination_map == destination && owns(*self);
-            if (ok) self->region_destination = destination;
-            self->tracer->add("phase", "region-entry map=" + std::to_string(destination) +
-                                           " approved=" + (ok ? "1" : "0"));
-            return ok;
+        hooks.on_online = [this, self](const contracts::SessionIdentity& identity) {
+            const auto at = where(*self);
+            self->online = true;
+            self->online_since = monotonic_ms();
+            self->map = at.map;
+            session_line(*self, "login-ok", "bot=" + self->record.id + " role=" + std::to_string(identity.role_id) +
+                                                " map=" + std::to_string(at.map) + " x=" + std::to_string(at.x) +
+                                                " y=" + std::to_string(at.y) + " level=" + std::to_string(at.level) +
+                                                " generation=" + std::to_string(identity.connection_generation));
+            if (owns(*self)) p_.store.mark_status(self->record.id, "online");
         };
+        // Server đã gửi 123: kết nối luôn làm theo (cùng socket). Worker chỉ hỏi bộ não lần đổi map này có phải do
+        // nó (cổng, Xa Phu, hồi sinh) để ghi lý do; không khớp thì lý do là server.
+        hooks.on_map_change = [self](const contracts::SessionIdentity& identity, int destination) {
+            const auto entry = self->brain_failed ? std::nullopt : self->brain->region_entry();
+            const bool mine = entry && contracts::same_authority(entry->session, identity) &&
+                              entry->destination_map == destination;
+            self->entry_cause = mine ? (entry->cause.empty() ? std::string("portal") : entry->cause) : "server";
+            self->tracer->add("phase", "region-entry map=" + std::to_string(destination) + " cause=" + self->entry_cause);
+        };
+        // Đã vào map mới trên cùng phiên: bộ não xác nhận (true) hoặc lập lại kế hoạch (false); phiên giữ nguyên.
         hooks.on_region_entered = [this, self](const contracts::SessionIdentity& identity) {
-            const bool ok = !self->stopped && owns(*self) &&
-                            with_io(*self, [&](contracts::GameIo& io) { return self->brain->region_entered(io); });
-            if (!ok) {
-                self->connection->suspend("main quest portal region lost authority");
-                return;
-            }
-            std::cout << "main-portal-region=PASS role=" << identity.role_id << " map=" << self->region_destination
-                      << " generation=" << identity.connection_generation << "\n" << std::flush;
-            // Đăng nhập lại để server xác nhận vị trí ở map mới; không tính vào ngân sách lỗi mạng.
-            self->reload_requested = true;
-            self->connection->reload("bot vào lại phiên");
+            const auto at = where(*self);
+            const auto from = self->map;
+            self->map = at.map;
+            const auto cause = self->entry_cause.empty() ? std::string("server") : self->entry_cause;
+            self->entry_cause.clear();
+            session_line(*self, "map-change", "bot=" + self->record.id + " role=" + std::to_string(identity.role_id) +
+                                                  " from=" + std::to_string(from) + " to=" + std::to_string(at.map) +
+                                                  " x=" + std::to_string(at.x) + " y=" + std::to_string(at.y) +
+                                                  " cause=" + cause +
+                                                  " generation=" + std::to_string(identity.connection_generation));
+            if (self->stopped || self->brain_failed || !owns(*self)) return;
+            const bool expected =
+                with_io(*self, [&](contracts::GameIo& io) { return self->brain->region_entered(io); });
+            if (expected)
+                say(std::cout, self->journal, "main-portal-region=PASS role=" + std::to_string(identity.role_id) +
+                                                  " map=" + std::to_string(at.map) + " generation=" +
+                                                  std::to_string(identity.connection_generation));
         };
-        hooks.on_disconnect = [this, self](const contracts::SessionIdentity& old, const std::string& reason) {
+        // Phiên kết thúc (contract connection.hpp): ghi đúng một dòng logout hoặc login-failed có lý do và ai gây ra.
+        // Không do người vận hành thì bot ra ngoài game (disconnected) và chờ người vận hành tắt rồi bật lại.
+        hooks.on_ended = [this, self](const contracts::SessionIdentity& old, const contracts::SessionEnd& end) {
+            const auto cause = std::string(contracts::session_end_cause_name(end.cause));
+            if (self->online) {
+                const auto at = where(*self);
+                session_line(*self, "logout", "bot=" + self->record.id + " role=" + std::to_string(old.role_id) +
+                                                  " cause=" + cause + " code=" + std::to_string(end.server_code) +
+                                                  " map=" + std::to_string(at.map) + " x=" + std::to_string(at.x) +
+                                                  " y=" + std::to_string(at.y) + " online-ms=" +
+                                                  std::to_string(monotonic_ms() - self->online_since) +
+                                                  " reason=\"" + end.reason + "\"");
+            } else {
+                session_line(*self, "login-failed", "bot=" + self->record.id + " cause=" + cause +
+                                                        " code=" + std::to_string(end.server_code) +
+                                                        " reason=\"" + end.reason + "\"");
+            }
+            self->online = false;
+            // Worker tự dừng bot (stop) đã báo bộ não và bên nhận khung.
             if (self->stopped) return;
-            const bool stopping = !owns(*self);
-            const bool reload = self->reload_requested;
-            self->reload_requested = false;
-            // Nạp lại có chủ đích không phải lỗi: chỉ đóng socket, không ngắt việc đang làm.
-            if (!reload) self->brain->interrupted(self->finish);
+            self->brain->interrupted(self->finish);
             self->brain->socket_closed(old, monotonic_ms(), self->finish);
-            const char* why = stopping ? "bot dừng" : reload ? "bot vào lại phiên" : "bot mất kết nối";
-            if (stopping) self->tracer->add("phase", "interrupted by stop: " + reason);
-            else self->tracer->add("phase", std::string("disconnected: ") + reason);
-            if (self->sink) self->sink->disconnected(why);
+            const bool operator_stop = end.cause == contracts::SessionEndCause::operator_stop;
+            if (self->sink) self->sink->disconnected(operator_stop ? "bot dừng" : "bot mất kết nối");
+            if (!operator_stop && owns(*self)) {
+                p_.store.mark_status(self->record.id, "disconnected");
+                clear_running(*self);
+            }
         };
         // Mọi gói kết nối đã gửi (cả đăng nhập, nhịp tim của session) tới bên nhận khung đúng một lần.
         hooks.on_sent = [self](int command, std::span<const std::uint8_t> body) {
@@ -323,18 +418,35 @@ private:
     void bind_io(Bot& bot) {
         Bot* self = &bot;
         bot.start = [this, self](const contracts::ProtocolRequest& request, const std::string& before) {
-            const bool ok = p_.store.start_gameplay_intent(request, self->lease, before);
+            bool ok = false;
+            try {
+                ok = p_.store.start_gameplay_intent(request, self->lease, before);
+            } catch (const std::exception& e) {
+                journal_error(*self, "store", e.what());
+                throw;
+            }
             const auto now = monotonic_ms();
             std::ostringstream text;
             text << "start=" << request.intent_id << " op=" << request.capability_id << " admitted=" << ok
                  << " allowed-ms=" << (request.deadline_monotonic_ms > now ? request.deadline_monotonic_ms - now : 0)
                  << " before=" << before;
             self->tracer->add("intent", text.str());
+            if (self->journal)
+                self->journal->record(contracts::JournalKind::intent, request.capability_id,
+                                      "id=" + request.intent_id + " admitted=" + (ok ? "1" : "0") + " allowed-ms=" +
+                                          std::to_string(request.deadline_monotonic_ms > now ? request.deadline_monotonic_ms - now : 0) +
+                                          " before=" + quoted(before));
             return ok;
         };
         bot.finish = [this, self](const contracts::ProtocolOutcome& outcome, const contracts::SessionIdentity& current,
                                   const std::string& receipt, bool reconciled) {
-            const bool ok = p_.store.finish_gameplay_intent(outcome, current, self->lease, receipt, reconciled);
+            bool ok = false;
+            try {
+                ok = p_.store.finish_gameplay_intent(outcome, current, self->lease, receipt, reconciled);
+            } catch (const std::exception& e) {
+                journal_error(*self, "store", e.what());
+                throw;
+            }
             static constexpr const char* phases[] = {"not-sent", "pending", "confirmed", "rejected", "timed-out", "indeterminate",
                                                      "superseded"};
             const auto now = monotonic_ms();
@@ -346,6 +458,12 @@ private:
                  << (deadline > now ? std::int64_t(deadline - now) : -std::int64_t(now - deadline))
                  << " result=" << receipt;
             self->tracer->add("intent", text.str());
+            if (self->journal)
+                self->journal->record(contracts::JournalKind::result, outcome.request.capability_id,
+                                      "id=" + outcome.request.intent_id + " phase=" + phases[std::size_t(outcome.phase) % 7] +
+                                          " evidence=" + (outcome.evidence == contracts::Evidence::client_prediction ? "client-prediction" : "server") +
+                                          " reconciled=" + (reconciled ? "1" : "0") + " saved=" + (ok ? "1" : "0") +
+                                          " result=" + quoted(receipt));
             return ok;
         };
         bot.send = [this, self](int command, std::span<const std::uint8_t> body) {
@@ -370,6 +488,64 @@ private:
         return fn(io);
     }
 
+    // Nhật ký của bot; lần đầu lấy thì che mật khẩu trước mọi dòng.
+    contracts::BotJournal* journal_of(const std::string& id) {
+        if (!p_.journal) return nullptr;
+        auto& journal = p_.journal->bot(id);
+        journal.hide(s_.password);
+        return &journal;
+    }
+    // Dòng worker tự in ngoài phạm vi bot của gốc: ra log như cũ và vào nhật ký của bot theo classify_journal_line.
+    static void say(std::ostream& out, contracts::BotJournal* journal, const std::string& line) {
+        out << line << "\n" << std::flush;
+        if (!journal) return;
+        const auto entry = contracts::classify_journal_line(line);
+        journal->record(entry.kind, entry.event, entry.text);
+    }
+    // Nhật ký (contract nhat-ky-bot, src/worker/AGENTS.md "Nhật ký"). Giá trị đặt trong "..." và cắt ở 512 byte.
+    static std::string quoted(std::string_view text) {
+        std::string out(text.substr(0, 512));
+        for (char& c : out) if (c == '"') c = '\'';
+        return "\"" + out + "\"";
+    }
+    // Một dòng nhật ký vòng đời phiên: stdout (worker.log), trace `phase` của bot cùng nội dung, và nhật ký của bot
+    // (loại session, sự kiện bot-session, nội dung là phần sau "bot-session="; gốc bỏ qua dòng stdout này).
+    // Không bao giờ chứa mật khẩu hay token: chỉ ghi các trường do worker chọn.
+    static void session_line(Bot& bot, const char* kind, const std::string& fields) {
+        const auto text = std::string("bot-session=") + kind + " " + fields;
+        std::cout << text << "\n" << std::flush;
+        bot.tracer->add("phase", text);
+        if (bot.journal) bot.journal->record(contracts::JournalKind::session, "bot-session", text.substr(12));
+    }
+    static void journal_error(Bot& bot, const char* where, const std::string& reason) {
+        if (bot.journal)
+            bot.journal->record(contracts::JournalKind::error, "worker-error",
+                                std::string("where=") + where + " reason=" + quoted(reason));
+    }
+    // Giới hạn giữ nhật ký từ config hành vi của bot; gọi lại chỉ khi một trong hai khóa đổi. Schema thiếu khóa (chỉ có
+    // ở schema thu nhỏ của test) thì không gọi: không có giá trị dự phòng.
+    static void apply_journal_limits(Bot& bot) {
+        if (!bot.journal || !bot.behavior) return;
+        const auto& schema = bot.behavior->schema();
+        if (!schema.find("journal_keep_days") || !schema.find("journal_max_mb")) return;
+        const auto days = bot.behavior->integer("journal_keep_days"), mb = bot.behavior->integer("journal_max_mb");
+        if (days == bot.journal_days && mb == bot.journal_mb) return;
+        bot.journal_days = days;
+        bot.journal_mb = mb;
+        bot.journal->limits({days, mb * 1024 * 1024});
+        bot.journal->record(contracts::JournalKind::config, "journal-limits",
+                            "keep_days=" + std::to_string(days) + " max_mb=" + std::to_string(mb) + " sha=" +
+                                bot.behavior->sha());
+    }
+    struct Where { std::int64_t map = 0, x = 0, y = 0, level = 0; };
+    // Vị trí server đặt cho role (gói 104 lúc vào game, 123 lúc đổi map); 0 khi không còn trạng thái.
+    static Where where(Bot& bot) {
+        try {
+            const auto& role = bot.connection->receiver().world.character.role;
+            return {role.number(12), role.number(13), role.number(14), role.number(5)};
+        } catch (const std::exception&) { return {}; }
+    }
+
     // Dừng chủ động: đóng ý định đang chờ, đóng kết nối, báo bên nhận khung.
     void stop(Bot& bot, const char* reason) {
         if (bot.stopped) return;
@@ -380,7 +556,10 @@ private:
             // Socket còn sống thì báo bộ não trước khi đóng; đã đóng rồi thì socket_closed đã được gọi.
             const auto old = bot.connection->identity();
             if (old.valid()) bot.brain->socket_closed(old, monotonic_ms(), bot.finish);
-        } catch (const std::exception& e) { bot.tracer->fault(e.what()); }
+        } catch (const std::exception& e) {
+            bot.tracer->fault(e.what());
+            journal_error(bot, "stop", e.what());
+        }
         bot.connection->close();
         if (bot.sink) bot.sink->disconnected(reason);
     }
@@ -390,7 +569,7 @@ private:
             auto& bot = *it->second;
             if (!p_.store.renew(bot.record.id, bot.lease, s_.lease_ttl)) {
                 bot.tracer->fault("lease lost");
-                std::cerr << "worker-fenced=" << it->first << "\n";
+                say(std::cerr, bot.journal, "worker-fenced=" + it->first);
                 stop(bot, "bot dừng");
                 it = active_.erase(it);
                 continue;
@@ -408,6 +587,7 @@ private:
         bot.policy_allows = record->world == bot.record.world;
         if (p_.behavior) reload_behavior(bot, *record);
         auto values = values_of(p_.store.effective(*record));
+        if (bot.behavior) enforce_hard_deny(bot, values);
         if (values == bot.config) return;
         // Khóa hành vi chỉ đọc từ file config hành vi; bảng settings chỉ còn khóa vận hành (trace, trần...).
         bot.config = std::move(values);
@@ -424,26 +604,48 @@ private:
             report_invalid(bot.record.id, loaded.problems);
             bot.behavior_invalid = true;
             bot.tracer->add("phase", "config-invalid keep sha=" + bot.behavior->sha());
-            put_running(bot, false, problems_json(loaded.problems));
+            bot.behavior_problems = problems_json(loaded.problems);
+            put_running(bot);
             return;
         }
         const bool changed = loaded.config->sha() != bot.behavior->sha();
         if (!changed && !bot.behavior_invalid) return;
         bot.behavior_invalid = false;
+        bot.behavior_problems = "[]";
         if (changed) {
             bot.behavior = std::move(loaded.config);
-            bot.brain->set_behavior_config(bot.behavior);
-            bot.behavior_applied_ms = std::int64_t(wall_ms());
+            apply_behavior(bot);
+            apply_journal_limits(bot);
             bot.tracer->add("phase", "config-reloaded sha=" + bot.behavior->sha());
         }
         report_applied(bot);
-        put_running(bot, true, "[]");
+        put_running(bot);
+    }
+    // World đặt hay gỡ hard_deny lúc bot đang chạy: áp ngay, không vào lại game.
+    void enforce_hard_deny(Bot& bot, const std::map<std::string, std::string>& values) {
+        auto denied = denied_keys(values, bot.behavior->schema());
+        if (denied == bot.denied) return;
+        bot.denied = std::move(denied);
+        apply_behavior(bot);
+        std::string keys;
+        for (const auto& key : bot.denied) keys += (keys.empty() ? "" : ",") + key;
+        bot.tracer->add("phase", "hard-deny keys=" + (keys.empty() ? std::string("none") : keys));
+        report_applied(bot);
+        put_running(bot);
+    }
+    void apply_behavior(Bot& bot) {
+        bot.live = bot.denied.empty()
+                       ? bot.behavior
+                       : std::make_shared<const DeniedConfig>(bot.behavior, bot.denied, bot.record.world);
+        bot.brain->set_behavior_config(bot.live);
+        bot.behavior_applied_ms = std::int64_t(wall_ms());
     }
     // Contract bản config đang chạy (config/README.md, "Bản đang chạy"): ghi bản bot đang giữ; lỗi ghi không dừng bot.
-    void put_running(Bot& bot, bool file_ok, std::string problems) {
-        if (!bot.behavior || bot.stopped || bot.brain_failed) return;
-        contracts::RunningBehavior row{bot.record.id, p_.worker_id, bot.behavior->sha(), bot.behavior->json(),
-                                       bot.behavior_applied_ms, std::int64_t(wall_ms()), file_ok, std::move(problems)};
+    void put_running(Bot& bot) {
+        if (!bot.live || bot.stopped || bot.brain_failed) return;
+        contracts::RunningBehavior row{bot.record.id, p_.worker_id, bot.live->sha(), bot.live->json(),
+                                       bot.behavior_applied_ms, std::int64_t(wall_ms()), !bot.behavior_invalid,
+                                       bot.behavior_problems};
         running_store(bot, [&] { p_.store.put_running_behavior(row); bot.running_written = true; });
     }
     // Thôi chạy bot (dừng, mất lease, quarantined, thoát): xóa đúng dòng của worker này.
@@ -457,19 +659,19 @@ private:
             bot.running_fail_logged = false;
         } catch (const std::exception& e) {
             if (!bot.running_fail_logged)
-                std::cout << "behavior-running=FAIL bot=" << bot.record.id << " reason=" << e.what() << "\n" << std::flush;
+                say(std::cout, bot.journal, "behavior-running=FAIL bot=" + bot.record.id + " reason=" + e.what());
             bot.running_fail_logged = true;
         }
     }
     void report_applied(const Bot& bot) {
-        std::cout << "behavior-config=APPLIED bot=" << bot.record.id << " sha=" << bot.behavior->sha() << "\n" << std::flush;
+        say(std::cout, bot.journal, "behavior-config=APPLIED bot=" + bot.record.id + " sha=" + bot.behavior->sha());
     }
-    static void report_invalid(const std::string& id, const std::vector<contracts::BehaviorProblem>& problems) {
+    void report_invalid(const std::string& id, const std::vector<contracts::BehaviorProblem>& problems) {
+        auto* journal = journal_of(id);
         for (const auto& p : problems)
-            std::cout << "behavior-config=INVALID bot=" << id << " origin=" << p.origin << " key=" << p.key
-                      << " reason=" << p.reason << "\n";
-        if (problems.empty()) std::cout << "behavior-config=INVALID bot=" << id << " origin= key= reason=không có config\n";
-        std::cout << std::flush;
+            say(std::cout, journal, "behavior-config=INVALID bot=" + id + " origin=" + p.origin + " key=" + p.key +
+                                        " reason=" + p.reason);
+        if (problems.empty()) say(std::cout, journal, "behavior-config=INVALID bot=" + id + " origin= key= reason=không có config");
     }
 
     void poll(Bot& bot) {
@@ -485,7 +687,8 @@ private:
                 if (bot.sink) bot.sink->frame(FrameDirection::server_to_bot, frame.command, frame.body);
             });
         } catch (const std::exception& e) {
-            bot.connection->suspend(e.what());
+            journal_error(bot, "poll", e.what());
+            bot.connection->end({contracts::SessionEndCause::bot_fault, e.what(), 0});
         }
     }
 
@@ -512,23 +715,25 @@ private:
         const auto now = monotonic_ms();
         try {
             // Xung vị trí/tầm nhìn bình thường, chỉ khi bộ não không chờ server xác nhận di chuyển.
-            if (bot.brain->scene_pulse_allowed() && (!owns(bot) || !bot.connection->tick_scene(now, wall_ms()))) {
-                bot.connection->suspend("scene pulse failed or lost ownership");
-                return;
+            if (bot.brain->scene_pulse_allowed()) {
+                if (!owns(bot)) {
+                    bot.connection->end({contracts::SessionEndCause::operator_stop, "mất lease", 0});
+                    return;
+                }
+                if (!bot.connection->tick_scene(now, wall_ms())) {
+                    bot.connection->end({contracts::SessionEndCause::bot_fault, "không gửi được xung vị trí", 0});
+                    return;
+                }
             }
             const auto result = with_io(bot, [&](contracts::GameIo& io) { return bot.brain->tick(io); });
             log_activity(bot);
             switch (result) {
-            case contracts::TickResult::reload:
-                // Nạp lại có chủ đích, không tính vào ngân sách lỗi mạng.
-                bot.reload_requested = true;
-                bot.connection->reload(bot.brain->status().reason.empty() ? "brain-reload" : bot.brain->status().reason);
-                break;
             case contracts::TickResult::failed: {
+                // Bộ não ngừng chơi; bot vẫn đứng trong game (nhịp tim vẫn chạy), không đăng nhập lại.
                 bot.brain_failed = true;
                 const auto reason = bot.brain->status().reason;
                 bot.tracer->fault("brain failed: " + reason);
-                std::cerr << "brain-failed=" << bot.record.id << " reason=" << reason << "\n";
+                say(std::cerr, bot.journal, "brain-failed=" + bot.record.id + " reason=" + reason);
                 p_.store.mark_status(bot.record.id, "quarantined");
                 clear_running(bot);
                 break;
@@ -536,14 +741,15 @@ private:
             default: break;
             }
         } catch (const std::exception& e) {
-            bot.connection->suspend(e.what());
+            journal_error(bot, "tick", e.what());
+            bot.connection->end({contracts::SessionEndCause::bot_fault, e.what(), 0});
         }
     }
 
     void log_activity(Bot& bot) {
         auto chosen = bot.brain->activity();
         if (bot.activity_known && chosen == bot.activity) return;
-        std::cout << "activity=" << (chosen.empty() ? "none" : chosen) << " bot=" << bot.record.id << "\n" << std::flush;
+        say(std::cout, bot.journal, "activity=" + (chosen.empty() ? std::string("none") : chosen) + " bot=" + bot.record.id);
         bot.activity = std::move(chosen);
         bot.activity_known = true;
     }
@@ -552,12 +758,13 @@ private:
         for (auto& [id, bot] : active_) {
             if (!owns(*bot)) continue;
             const auto phase = bot->connection->phase();
-            if (bot->brain_failed || phase == contracts::ConnectionPhase::failed) {
+            // Phiên đã kết thúc (không do người vận hành): ra ngoài game, chờ người vận hành tắt rồi bật lại.
+            if (phase == contracts::ConnectionPhase::ended) p_.store.mark_status(id, "disconnected");
+            else if (bot->brain_failed) {
                 p_.store.mark_status(id, "quarantined");
                 clear_running(*bot);
             }
             else if (phase == contracts::ConnectionPhase::online) p_.store.mark_status(id, "online");
-            else if (phase == contracts::ConnectionPhase::backoff) p_.store.mark_status(id, "recovering");
             // Công tắc trace đọc lại ở đây, không cần đăng nhập lại.
             bot->tracer->enable(trace_on(bot->config));
         }
@@ -567,26 +774,27 @@ private:
     }
 
     int shutdown() {
-        std::uint64_t frames = 0, sent = 0, ack = 0, reconnects = 0;
+        std::uint64_t frames = 0, sent = 0, ack = 0;
         for (auto& [id, bot] : active_) {
             const auto& m = bot->connection->metrics();
-            frames += m.frames; sent += m.hb_sent; ack += m.hb_ack; reconnects += m.reconnects;
+            frames += m.frames; sent += m.hb_sent; ack += m.hb_ack;
             totals_[id] = {m.hb_sent, m.hb_ack};
             std::cout << "worker-bot=" << id << " role=" << bot->connection->identity().role_id
                       << " frames=" << m.frames << " heartbeat=" << m.hb_sent << "/" << m.hb_ack
-                      << " retries=" << m.reconnects << "\n";
+                      << " logins=" << m.auth_attempts << "\n";
             stop(*bot, "bot dừng");
             p_.store.release(id, bot->lease);
             p_.store.mark_status(id, "offline");
         }
         active_.clear();
         p_.traces.flush_all();
+        if (p_.journal) p_.journal->flush_all();
         if (s_.min_heartbeat > 0 && peak_online_ > 0)
             for (const auto& [id, stats] : totals_)
                 if (stats.second < std::uint64_t(s_.min_heartbeat))
                     throw std::runtime_error("Missing required heartbeat for bot " + id);
         std::cout << "worker-summary=PASS peak-online=" << peak_online_ << " total-frames=" << frames
-                  << " heartbeats=" << sent << "/" << ack << " recoveries=" << reconnects << "\n" << std::flush;
+                  << " heartbeats=" << sent << "/" << ack << "\n" << std::flush;
         return 0;
     }
 
@@ -596,7 +804,7 @@ private:
     std::map<std::string, std::unique_ptr<Bot>> active_;
     std::map<std::string, std::string> rejected_;   // bot có config hành vi sai -> dấu file lúc từ chối
     std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> totals_;
-    std::uint64_t last_admin_ = 0, last_lease_ = 0, last_report_ = 0, peak_online_ = 0;
+    std::uint64_t last_admin_ = 0, last_lease_ = 0, last_report_ = 0, last_journal_ = 0, peak_online_ = 0;
 };
 
 Settings read_settings() {

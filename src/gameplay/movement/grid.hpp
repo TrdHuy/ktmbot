@@ -73,7 +73,10 @@ public:
     std::optional<std::vector<Position>> fine(Position from,Position to,int search_limit)const{
         if(clear(from,to))return std::vector<Position>{from,to};
         Route route(cells_,side_);
-        route.configure_scene();route.limit=search_limit;route.diagonal=false;
+        // Không mở lại ô đã đóng: mỗi ô duyệt nhiều nhất một lần, nên search_limit là số ô của vùng tìm. Ước lượng
+        // của configure_scene gấp đôi khoảng cách (estimate = 2) nên khi được mở lại, A* duyệt lại cùng ô nhiều lần:
+        // ca nghiệm thu chung map 55 cần hơn 1000000 lượt dù vùng đi được chỉ 75402 ô, bot đứng yên ở điểm vào map.
+        route.configure_scene();route.limit=search_limit;route.diagonal=false;route.reopen=false;
         const auto nodes=route.find(cell(from),cell(to));
         if(nodes.size()<2)return std::nullopt;
         // Route::find proves center-to-center segments, while the real endpoints
@@ -112,7 +115,7 @@ public:
         // Ô thô chứa điểm đầu/cuối luôn coi là đi được: đoạn mịn đầu và cuối đi từ chính điểm đó.
         cells[std::size_t(ca.x)*side+ca.y]=1;cells[std::size_t(cb.x)*side+cb.y]=1;
         Route route(cells,side);
-        route.configure_scene();route.limit=search_limit;route.diagonal=false;
+        route.configure_scene();route.limit=search_limit;route.diagonal=false;route.reopen=false;
         const auto nodes=route.find(ca,cb);
         if(nodes.size()<2)return std::nullopt;
         std::vector<Position> stops;
