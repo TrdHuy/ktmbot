@@ -360,8 +360,8 @@ class GearOutfitter final : public Outfitter {
         Pending p;p.actor=who;p.serial=dialogs_.serial;p.request.deadline_monotonic_ms=ms("reply_ms");
         const auto before="npc="+std::to_string(job_->npc)+";map="+std::to_string(job_->map)+";actor="+std::to_string(who);
         if(next_selection_&&*next_selection_<sel.size()&&m&&m->actor==who&&m->npc==job_->npc&&!m->select_reward&&
-           c::same_authority(m->session,io.view.session)&&m->labels.contains(sel[*next_selection_])){
-            auto packet=w.dialog_reply(io.schema,{m->conversation,who,{}},sel[*next_selection_],-1);
+           c::same_authority(m->session,io.view.session)&&m->labels.contains(lua_choice(sel[*next_selection_]))){
+            auto packet=w.dialog_reply(io.schema,{m->conversation,who,{}},lua_choice(sel[*next_selection_]),-1);
             if(!packet){block("core rejected shop selection");return TickResult::working;}
             p.kind=Kind::select;p.selection=*next_selection_;
             return send(io,std::move(p),"shop-select",before,std::move(packet));
@@ -464,7 +464,7 @@ class GearOutfitter final : public Outfitter {
                 if(proof)next_selection_=0;
             }else if(job_&&next<job_->selections.size()){
                 const auto* m=dialogs_.fresh(p.serial,p.actor,view.session);
-                proof=m&&m->npc==job_->npc&&m->labels.contains(job_->selections[next]);
+                proof=m&&m->npc==job_->npc&&m->labels.contains(lua_choice(job_->selections[next]));
                 if(proof)next_selection_=next;
             }else if(job_){
                 proof=p.tab&&number(w.shop.tab(),2)==job_->shop;

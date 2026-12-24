@@ -28,7 +28,7 @@ static std::shared_ptr<Data> data(){
         c::ShopOffer o;o.map=6;o.npc=6782;o.shop=o.tab=shop;o.offer=id;o.item=item;o.price=price;o.currency="bound_silver";return o;
     };
     d->offer_list={offer(10,201,1,20),offer(12,201,2,5),offer(184,203,3,1)};
-    c::NpcService shop;shop.kind=c::NpcServiceKind::shop;shop.npc=6783;shop.map=6;shop.shop=202;shop.selections={-40};
+    c::NpcService shop;shop.kind=c::NpcServiceKind::shop;shop.npc=6783;shop.map=6;shop.shop=202;shop.selections={40};
     c::NpcService forge;forge.kind=c::NpcServiceKind::enhance;forge.npc=6790;forge.map=6;
     d->service_list={shop,forge};
     d->spots={{6,6782,{200,200}},{6,6783,{300,300}},{6,6790,{400,400}}};
