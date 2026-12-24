@@ -105,7 +105,7 @@ class PotionPersistenceTest(unittest.TestCase):
     def add_cast(self):
         f=self.f
         f.receipts.append(('bot','cast-1','b1.combat.cast','confirmed',
-            'server hunt-cast task=101;map=35;xp=50;level=1;monster=44;actor=901;hp-before=10;hp-after=0;damage=10;hit-kind=4'))
+            'server hunt-cast task=101;map=35;xp=50;level=1;monster=44;actor=901;hp-before=10;hp-after=0;damage=10;hit-kind=4;skill=1'))
         f.events[-1:-1]=[
             ('C',45009,fixture.numeric([(1,1),(2,2),(3,901),(4,10),(5,10)]),120.5,1),
             ('S',45009,fixture.numeric([(1,19)]),120.6,1),

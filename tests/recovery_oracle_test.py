@@ -73,7 +73,7 @@ class RecoveryOracleTest(unittest.TestCase):
             (self.bot, 'gate', 'b1.move.portal', 'confirmed',
              'server portal task=101;map=22;xp=0;level=1;from=11;gate=5;x=80;y=60;same-socket=1'),
             (self.bot, 'cast', 'b1.combat.cast', 'confirmed',
-             'server hunt-cast task=101;map=22;xp=50;level=1;monster=44;actor=8;hp-before=6;hp-after=0;damage=6;hit-kind=4')]
+             'server hunt-cast task=101;map=22;xp=50;level=1;monster=44;actor=8;hp-before=6;hp-after=0;damage=6;hit-kind=4;skill=1')]
         self.events = []
         self.add('open', 1)
         self.add('S', 1, 183, b'7')
@@ -204,7 +204,7 @@ class RecoveryOracleTest(unittest.TestCase):
         self.receipts[2] = (self.bot, 'gate', 'b1.move.portal', 'confirmed',
             'server portal task=117;map=35;xp=1500;level=5;from=6;gate=5;x=80;y=60;same-socket=1')
         self.receipts[3] = (self.bot, 'cast', 'b1.combat.cast', 'confirmed',
-            'server hunt-cast task=117;map=35;xp=1650;level=5;monster=2201;actor=8;hp-before=6;hp-after=0;damage=6;hit-kind=4')
+            'server hunt-cast task=117;map=35;xp=1650;level=5;monster=2201;actor=8;hp-before=6;hp-after=0;damage=6;hit-kind=4;skill=1')
         self.events[self.find(162)]['hex'] = b'7:6:40:60:2:0'.hex()
         for kind, occurrence, payload in (
                 ('C', 0, {1: 7, 2: -1, 3: 6, 4: 40, 5: 60}),
