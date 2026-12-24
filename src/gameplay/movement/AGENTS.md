@@ -122,6 +122,14 @@ Tiêu chí xong (chạy ở mọi lần build):
 - Chết giữa chặng NPC dịch chuyển: đóng ý định `movement.travel` bằng snapshot (`confirmed` nếu server đã gửi 162
   về đúng map đang đứng, không thì `rejected`, vì `ChangeScene` bỏ qua role chết).
 
+## Đường dài vượt ngân sách tìm đường
+
+`Grid::journey` (grid.hpp) tìm trên lưới mịn trong `search_limit` nút; không được thì tìm trên lưới thô 8×8 ô (trước
+là ô thô đi được khi mọi ô mịn đi được, sau là theo ô mịn ở tâm) rồi nối các đoạn mịn giữa các điểm ngoặt, mỗi đoạn
+vẫn trong `search_limit` và qua `clear()`. Ca chạy thật nhiệm vụ 139 (map 38, từ (4254, 4307) về cổng (680, 984)):
+lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên mọi lần đi đều báo `no collision-valid route` và bot
+đứng yên; lưới thô tìm được đường 8 điểm.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
