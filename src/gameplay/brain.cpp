@@ -135,7 +135,7 @@ public:
     [[nodiscard]] std::string activity()const override{return activity_;}
     [[nodiscard]] bool scene_pulse_allowed()const override{
         // Như client gửi 112 mỗi 800 ms cả lúc đang đi (GScene.cs:37-42): đi bộ thì vẫn gửi, với vị trí dự tính.
-        // Không gửi khi đang qua cổng/NPC, chờ đối chiếu sau khi đăng nhập lại, hoặc đang hồi phục.
+        // Không gửi khi đang qua cổng/NPC, chờ server xác nhận đổi map, hoặc đang hồi phục.
         return (!mover_->status().busy||mover_->walking())&&!survival_->status().busy;
     }
     TickResult tick(GameIo& io)override{
@@ -147,7 +147,6 @@ public:
         if(builder_->status().busy||(!survival_->status().busy&&!looter_->status().busy)){
             const auto r=builder_->tick(io);
             if(r==TickResult::failed)return failed(*builder_);
-            if(r==TickResult::reload)return r;
             // Nhật ký chỉ nhận một ý định dở mỗi lúc: builder đang chờ server xác nhận (cộng điểm, hội thoại
             // vào phái) thì các con khác đợi, nếu không ý định của chúng bị từ chối và bot dừng hẳn.
             // Khi builder đang đi đường (Mover bận) thì để sống sót vẫn chạy.
@@ -158,20 +157,17 @@ public:
         if(survival_->status().busy||!busy_except(survival_.get())){
             const auto r=survival_->tick(io);
             if(r==TickResult::failed)return failed(*survival_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
         if(looter_->status().busy||!busy_except(looter_.get())){
             const auto r=looter_->tick(io);
             if(r==TickResult::failed)return failed(*looter_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
         if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&outfitter_->wants_turn(io))){
             const auto r=outfitter_->tick(io);
             if(r==TickResult::failed)return failed(*outfitter_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
         if(io.now_ms>=next_activity_){
@@ -195,8 +191,7 @@ public:
     void interrupted(const contracts::FinishIntent& finish)override{
         for(auto* c:all())c->interrupted(finish);
     }
-    // Phiên mới đã tải role (104). Đối chiếu di chuyển dở chạy ở nhịp đầu của Mover với view mới (Mover port
-    // không có móc riêng); ở đây chỉ dừng vào thế giới khi bộ não hoặc một con đã hỏng.
+    // Phiên đã tải role (104); mỗi phiên một bộ não. Chỉ từ chối vào thế giới khi bộ não hoặc một con đã hỏng.
     [[nodiscard]] bool role_loaded(const GameIo&)override{
         clicks_.session_bound();
         return !failed_;
@@ -207,14 +202,14 @@ public:
         if(auto entry=survival_->region_entry())return entry;
         return mover_->region_entry();
     }
+    // Đã vào map mới trên cùng phiên. true: đúng lần đổi map một con đang chờ (hồi sinh, cổng, Xa Phu). false: server tự
+    // chuyển; Mover bỏ chặng dở và nhịp sau lập lại đường từ map mới. Cả hai trường hợp bot vẫn ở trong game.
     [[nodiscard]] bool region_entered(const GameIo& io)override{
         if(failed_)return false;
         if(survival_->region_entry())return survival_->region_entered(io);
-        if(mover_->region_entry())return mover_->region_entered(io);
-        return false;
+        return mover_->region_entered(io);
     }
-    // Socket cũ đã hủy: mọi con đóng ý định đang chờ thành indeterminate. Port không mang now_ms nên Mover
-    // tính hạn thử lại của hành trình theo nhịp gần nhất nó đã thấy.
+    // Phiên kết thúc: mọi con đóng ý định đang chờ thành indeterminate. Không có phiên sau cho bộ não này.
     void socket_closed(const contracts::SessionIdentity&,std::uint64_t,const contracts::FinishIntent& finish)override{
         interrupted(finish);
     }

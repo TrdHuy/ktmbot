@@ -1,5 +1,4 @@
-// Tiêu chí xong của contract "luôn ở trong game" cho Hunter (owner chốt 24/12/2026). Chỉ build khi bật
-// -DKTMBOT_IN_GAME_CRITERIA=ON; PR cài đặt bỏ cờ cho test này. Fixture chép từ mana_criteria_test.cpp (Minh Giáo cầm
+// Tiêu chí xong của contract "luôn ở trong game" cho Hunter (owner chốt 24/12/2026). Fixture chép từ mana_criteria_test.cpp (Minh Giáo cầm
 // chùy, quái 2204 ở map 38).
 //
 // Server trả 0 (None) hoặc 7 (No_Target_Found) cho đòn: trước đây Hunter trả TickResult::reload (bot vào lại game).

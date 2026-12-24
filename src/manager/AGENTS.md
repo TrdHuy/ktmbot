@@ -26,7 +26,7 @@ và, nếu có, `policy.txt`/file ngưỡng sang file (mục "Chuyển đổi").
 `GET /behavior/effective?id=<bot>` thêm trường `running` lấy từ `Store::running_behavior(bot)` (contract ở
 `config/README.md`, mục "Bản đang chạy"): `{"sha","values","worker","applied_ms","checked_ms","file_ok","problems",
 "matches"}`, `values` và `problems` chèn nguyên văn JSON worker ghi, `matches` là `running.sha == sha`. Không có dòng,
-hoặc `BotRecord::status` không phải `starting`/`online`/`recovering`, thì `"running":null`. Các trường cũ giữ nguyên;
+hoặc `BotRecord::status` không phải `starting`/`online`, thì `"running":null`. Các trường cũ giữ nguyên;
 trả 200 cả khi file sai (như hiện nay). Store ném lỗi khi đọc thì `"running":null`, không làm hỏng request. Manager
 không ghi bảng này. Tiêu chí xong: `tests/running_criteria_test.cpp` (`module_manager_running_criteria`) đạt, bỏ điều
 kiện `KTMBOT_RUNNING_CONFIG_CRITERIA` cho test này.

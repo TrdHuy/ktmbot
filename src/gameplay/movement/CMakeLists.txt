@@ -32,8 +32,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_movement_client_move COMMAND ktmbot-gameplay-movement-client-move-test)
 endif()
-# Tiêu chí xong của contract luôn ở trong game (cờ khai báo ở CMakeLists.txt gốc); PR cài đặt bỏ điều kiện.
-if(BUILD_TESTING AND KTMBOT_IN_GAME_CRITERIA)
+# Tiêu chí xong của contract luôn ở trong game.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-movement-in-game-criteria-test tests/in_game_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-movement-in-game-criteria-test PRIVATE ktmbot_gameplay_movement)
   target_compile_definitions(ktmbot-gameplay-movement-in-game-criteria-test PRIVATE

@@ -1,5 +1,4 @@
-// Tiêu chí xong của contract "luôn ở trong game" cho worker (owner chốt 24/12/2026). Chỉ build khi bật
-// -DKTMBOT_IN_GAME_CRITERIA=ON; PR cài đặt bỏ cờ cho test này.
+// Tiêu chí xong của contract "luôn ở trong game" cho worker (owner chốt 24/12/2026).
 //
 // Bot ở trong game như client thật: đổi map (qua cổng, Xa Phu, hồi sinh, server tự chuyển) trên cùng kết nối; worker
 // không bao giờ gọi reload/suspend và không mở kết nối mới. Mất kết nối thật thì bot ra ngoài game (status
@@ -7,8 +6,7 @@
 // do và ai gây ra (src/worker/AGENTS.md, mục "Nhật ký vòng đời phiên").
 //
 // Kết nối giả theo contract đích: hook on_role_loaded → on_online → (on_map_change → on_region_entered)* → on_ended.
-// reload()/suspend() khai báo không `override` để test build được cả khi contract còn phần chuyển tiếp lẫn sau khi
-// PR cài đặt xóa chúng; mọi lần gọi đều bị ghi lại và làm test hỏng.
+// Contract không còn reload()/suspend(); bản giả vẫn giữ hai hàm thường (không `override`) để ghi lại nếu có ai gọi tới.
 #include "../contract/worker.hpp"
 #include <algorithm>
 #include <chrono>

@@ -206,8 +206,8 @@ người vận hành tắt rồi bật bot trên dashboard.
   `on_ended`; `GameConnection::end`, `ended`; pha `ended`. Bỏ `reload`, `suspend`, `approve_region_entry`,
   `on_disconnect`, `reconnect_budget`, `retry_backoff_ms`, `reconnects`, `backoff`, `failed`.
 - `store.hpp`: trạng thái `disconnected`, bỏ `recovering`.
-- Các phần bỏ còn giữ trong PR contract với chú thích `CHUYỂN TIẾP` để build không gãy; PR cài đặt xóa hết, test bảo
-  vệ `tests/in_game_guard_test.py` (cờ `KTMBOT_IN_GAME_CRITERIA` tới khi PR cài đặt bỏ cờ) kiểm đã xóa.
+- Các phần bỏ đã xóa hết ở PR cài đặt `feat/luon-trong-game`; test bảo vệ `tests/in_game_guard_test.py` (CTest
+  `in_game_guard`, chạy luôn) kiểm không còn đường nào tự đăng nhập lại.
 - `tests/contract_test.cpp` kiểm tên ổn định của `SessionEndCause` và giá trị mặc định của `SessionEnd`.
 
 ## Contract cung cấp

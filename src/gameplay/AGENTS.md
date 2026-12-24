@@ -81,7 +81,7 @@ Không gửi gói trực tiếp; chỉ con gửi qua `GameIo::send`. Không incl
 ## Contract luôn ở trong game (`contract/luon-trong-game`)
 
 - Bộ não sống đúng một phiên. Không có `TickResult::reload`: bộ não không chuyển kết quả đó từ con nào (các dòng
-  `if(r==TickResult::reload)return r;` bị xóa ở PR cài đặt).
+  `if(r==TickResult::reload)return r;` đã xóa).
 - `region_entry()` gom Survival ("revive") trước rồi Mover ("portal"/"travel"), chỉ để worker ghi `cause` vào log;
   `region_entered(io)` chuyển cho con đang chờ, trả true nếu con đó xác nhận. Không con nào chờ thì trả false và báo
   mọi con có việc gắn với map cũ (Mover bỏ chặng, Hunter bỏ mục tiêu ở nhịp sau vì map đổi) để lập lại kế hoạch.

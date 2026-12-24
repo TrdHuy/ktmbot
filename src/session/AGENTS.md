@@ -71,7 +71,7 @@ Owner chốt 24/12/2026: một `GameConnection` đăng nhập đúng một lần
 `ConnectionPhase` không còn `backoff`, `failed` (thay bằng `ended`). Log `gameplay-session-reload`, `async-bot-retry`,
 `async-bot-quarantined` bỏ; session in `session-ended=<bot> cause=<tên> code=<mã> reason=<lý do>` một lần.
 
-Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `session_in_game_criteria`, cờ `KTMBOT_IN_GAME_CRITERIA`):
+Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `session_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`):
 SDK không nối được thì `ended` với `network` sau đúng một lượt đăng nhập, `on_ended` một lần, poll tiếp vài giây vẫn
 một lượt; `close()` khi chưa vào game cho `operator_stop`; trace không chứa mật khẩu. Test bảo vệ
-`tests/in_game_guard_test.py` không thấy `reload(`, `suspend(`, `reconnect_budget`, `backoff`. PR cài đặt bỏ cờ.
+`tests/in_game_guard_test.py` không thấy `reload(`, `suspend(`, `reconnect_budget`, `backoff`.

@@ -120,6 +120,5 @@ cách trừ `reason="..."` ở cuối dòng (không bao giờ chứa mật khẩ
 trong bot. `cause` của đổi map lấy từ `brain->region_entry()->cause` lúc `on_map_change`; không có thì `server`.
 FrameSink nhận `"bot dừng"` với `operator_stop`, `"bot mất kết nối"` với mọi cause khác.
 
-Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_worker_in_game_criteria`, cờ
-`KTMBOT_IN_GAME_CRITERIA`): đổi map không mở kết nối mới và không gọi `reload`/`suspend`; mất mạng thì `disconnected`,
-không mở kết nối mới cho tới khi tắt rồi bật; đủ năm loại dòng `bot-session=` đúng khóa. PR cài đặt bỏ cờ.
+Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_worker_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): đổi map không mở kết nối mới và không gọi `reload`/`suspend`; mất mạng thì `disconnected`,
+không mở kết nối mới cho tới khi tắt rồi bật; đủ năm loại dòng `bot-session=` đúng khóa.

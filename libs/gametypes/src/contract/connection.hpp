@@ -30,9 +30,6 @@ struct ConnectionConfig {
     int sdk_port = 23870, game_port = 23011;
     int world_server_id = 1;
     std::int64_t expected_role = 0;
-    // CHUYỂN TIẾP: reconnect_budget, retry_backoff_ms không còn nghĩa (không tự đăng nhập lại). PR cài đặt xóa hai
-    // trường này; test bảo vệ tests/in_game_guard_test.py kiểm đã xóa.
-    int reconnect_budget = 3, retry_backoff_ms = 5500;
     int connect_timeout_ms = 15000;
     int region_enter_delay_ms = 1000;      // chờ sau 106 rồi mới gửi 124 (sửa lỗi qua cổng)
     std::size_t max_queued_bytes = 1048576;
@@ -94,10 +91,6 @@ struct ConnectionHooks {
     // Phiên kết thúc, trước khi hủy socket, với identity cũ: đóng mọi ý định đang chờ thành indeterminate. Gọi đúng
     // một lần (cả khi close()). end.cause cho biết ai gây ra; chưa từng on_online thì đây là lần đăng nhập lỗi.
     std::function<void(const SessionIdentity& old_identity, const SessionEnd& end)> on_ended;
-    // CHUYỂN TIẾP: approve_region_entry thay bằng on_map_change (kết nối không hỏi, không từ chối đổi map);
-    // on_disconnect thay bằng on_ended. PR cài đặt xóa hai trường này.
-    std::function<bool(const SessionIdentity&, int destination_map)> approve_region_entry;
-    std::function<void(const SessionIdentity& old_identity, const std::string& reason)> on_disconnect;
     // Mỗi gói kết nối đã gửi đi thành công, kể cả gói đăng nhập và nhịp tim do session tự gửi;
     // body đã bỏ lớp XOR. Dùng cho bên nhận khung (kênh xem).
     std::function<void(int command, std::span<const std::uint8_t> body)> on_sent;
@@ -105,12 +98,10 @@ struct ConnectionHooks {
 
 // offline: chưa poll lần nào; connecting: đang đăng nhập (SDK, token, role, 104, 105, 106) hoặc đang đổi map
 // (106/124 sau gói 123); online: trong game; ended: phiên đã kết thúc (ended() có giá trị), không bao giờ rời pha này.
-// CHUYỂN TIẾP: backoff và failed thuộc đường tự đăng nhập lại cũ; PR cài đặt xóa, failed đổi thành ended.
-enum class ConnectionPhase : std::uint8_t { offline, connecting, online, backoff, failed, ended };
+enum class ConnectionPhase : std::uint8_t { offline, connecting, online, ended };
 
 struct ConnectionMetrics {
-    // CHUYỂN TIẾP: reconnects luôn 0 khi không tự đăng nhập lại; PR cài đặt xóa trường này.
-    std::uint64_t frames = 0, hb_sent = 0, hb_ack = 0, auth_attempts = 0, reconnects = 0, online_ms = 0;
+    std::uint64_t frames = 0, hb_sent = 0, hb_ack = 0, auth_attempts = 0, online_ms = 0;
     std::uint64_t last_ack_ms = 0;
     std::string state = "offline", error;
 };
@@ -136,15 +127,11 @@ public:
     // Kết thúc phiên (worker gọi khi lỗi trong bot hoặc mất quyền; session tự gọi khi mất mạng, server đóng,
     // đăng nhập bị từ chối): gọi on_ended đúng một lần, hủy socket, pha thành ended, ended() trả end.
     // Không bao giờ hẹn đăng nhập lại. Gọi lần nữa khi đã ended thì không làm gì.
-    // CHUYỂN TIẾP: thân mặc định gọi suspend để build không gãy; PR cài đặt đổi thành `= 0`.
-    virtual void end(SessionEnd end) { suspend(end.reason); }
-    // Lý do phiên kết thúc; nullopt khi phiên chưa kết thúc. CHUYỂN TIẾP: PR cài đặt đổi thành `= 0`.
-    [[nodiscard]] virtual std::optional<SessionEnd> ended() const { return std::nullopt; }
+    virtual void end(SessionEnd end) = 0;
+    // Lý do phiên kết thúc; nullopt khi phiên chưa kết thúc.
+    [[nodiscard]] virtual std::optional<SessionEnd> ended() const = 0;
     // Người vận hành tắt bot (hoặc worker thoát): như end({operator_stop, ...}); sau đó pha ended.
     virtual void close() = 0;
-    // CHUYỂN TIẾP — CẤM dùng: hai hàm của đường tự đăng nhập lại cũ. PR cài đặt xóa; test bảo vệ kiểm đã xóa.
-    virtual void reload(std::string reason) = 0;
-    virtual void suspend(std::string reason) = 0;
     [[nodiscard]] virtual ktmcore::session::Receiver& receiver() = 0;
     [[nodiscard]] virtual const ktmcore::serialization::Schema& schema() const = 0;
 };

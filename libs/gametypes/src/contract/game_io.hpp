@@ -53,7 +53,6 @@ struct RegionEntry { SessionIdentity session; int destination_map = 0; std::stri
 enum class TickResult : std::uint8_t {
     idle,     // không có gì để làm ở nhịp này
     working,  // đang làm, đã hoặc chưa gửi gói
-    reload,   // CHUYỂN TIẾP — CẤM trả: PR cài đặt xóa giá trị này; test bảo vệ tests/in_game_guard_test.py kiểm
     done,     // xong mục tiêu được giao
     failed    // dừng hẳn việc của module; lý do ở status().reason. Bot vẫn ở trong game (không đăng xuất)
 };

@@ -13,7 +13,7 @@ const el = (tag, props = {}, ...children) => {
   node.append(...children.flat().filter(x => x !== null && x !== undefined && x !== false));
   return node;
 };
-const STATES = {online: ['Đang chơi', 'ok'], starting: ['Đang vào game', 'warn'], recovering: ['Đang vào lại game', 'warn'],
+const STATES = {online: ['Đang chơi', 'ok'], starting: ['Đang vào game', 'warn'], disconnected: ['Mất kết nối, chờ bật lại', 'bad'],
   stopping: ['Đang dừng', 'warn'], lost: ['Mất worker', 'bad'], quarantined: ['Bị cách ly', 'bad'],
   paused: ['Tạm dừng', 'muted'], draining: ['Đã rút', 'muted'], offline: ['Đã dừng', 'muted']};
 const DESIRED = {online: 'Chạy', paused: 'Tạm dừng', draining: 'Rút', offline: 'Dừng'};
@@ -391,7 +391,7 @@ async function refreshDetail() {
         now.run ? null : watchButton(now.cluster, b),
         el('div', {class: 'facts'}, item('Trạng thái', stateText(b)), item('Cấp · EXP', `${b.level ?? UNKNOWN} · ${b.xp ?? UNKNOWN}`),
           item('Map', named(names.maps, b.map)), item('Nhiệm vụ', named(names.tasks, b.task)), item('Nhiệm vụ đã xong', String(c.tasks)),
-          item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần kết nối lại do lỗi', String(b.retries))),
+          item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần ra khỏi game gần nhất', b.ended ? `${b.ended.cause} · mã ${b.ended.code} · ${b.ended.reason}` : '—')),
         el('p', {class: 'muted', textContent: `Tài khoản ${b.account} · nhóm ${b.group} · DB cập nhật ${ago(b.updated_at)}`}),
         traceBar(now, b, d.trace_files),
         behaviorPanel(now, d.behavior),

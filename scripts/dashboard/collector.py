@@ -20,10 +20,12 @@ FIRST_READ = 4 * 1024 * 1024
 LINE_LIMIT = 2000
 BOT_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 ONLINE = re.compile(r'async-bot-online=PASS bot=(\S+) role=(\d+) level=(\d+) map=(\d+)')
-RETRY = re.compile(r'async-bot-retry=(\S+) attempt=(\d+)')
+# Nhật ký vòng đời phiên (src/worker/AGENTS.md): lần ra khỏi game gần nhất của bot, kèm ai/cái gì gây ra.
+SESSION_END = re.compile(r'bot-session=(?:logout|login-failed) bot=(\S+).*? cause=(\S+) code=(-?\d+).*? reason="(.*)"')
+SESSION_START = re.compile(r'bot-session=login-start bot=(\S+)')
 HEARTBEAT = re.compile(r'worker-heartbeat=OK active=(\d+) online=(\d+) pending-auth=(\d+)')
 VIEWER = re.compile(r'(?:^|\s)viewer-port=(\d{1,5})(?:\s|$)')
-FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=|async-bot-quarantined=)')
+FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=)')
 # Newer workers end each line with its time and bot; older ones print neither.
 STAMP = re.compile(r' at=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4})(?: bot=([A-Za-z0-9_-]{1,64}))?$')
 TRACE_TAIL, TRACE_DOWNLOAD = 512 * 1024, 64 * 1024 * 1024
@@ -76,7 +78,7 @@ class Log:
         self.reset_facts()
 
     def reset_facts(self):
-        self.online, self.retries, self.named = {}, {}, False
+        self.online, self.ended, self.named = {}, {}, False
         self.heartbeat = None
         self.viewer_port = None
         self.failures = deque(maxlen=20)
@@ -126,14 +128,12 @@ class Log:
         if match:
             bot, role, level, place = match.groups()
             self.online[bot] = {'role': int(role), 'level': int(level), 'map': int(place)}
-        match = RETRY.match(text)
+        match = SESSION_START.match(text)
         if match:
-            self.retries[match[1]] = self.retries.get(match[1], 0) + 1
-        elif self.lines and text.startswith('bot-stopped='):
-            # Stopping a bot while it enters the game logs a retry too; that is not a fault.
-            match = RETRY.match(self.lines[-1][2])
-            if match and match[1] == text[12:]:
-                self.retries[match[1]] -= 1
+            self.ended.pop(match[1], None)
+        match = SESSION_END.match(text)
+        if match:
+            self.ended[match[1]] = {'cause': match[2], 'code': int(match[3]), 'reason': match[4]}
         if text.startswith(('manager-ready=', 'worker-ready=')):
             self.failures.clear()
         if FAILURE.match(text):
@@ -270,10 +270,10 @@ class Source:
                 'status': row['status'], 'updated_at': row['updated_at'], 'owned': row['expires'] > now,
                 'level': max(levels) if levels else None, 'xp': known.get('xp'),
                 'map': log.get('map') or known.get('map'), 'task': None, 'action': None,
-                # Normal while a worker owns the bot (each move waits for a fresh login), unresolved once nobody does.
+                # Normal while a worker owns the bot (a step waits for its server reply), unresolved once nobody does.
                 'unsettled': 0 if row['expires'] > now else sum(
                     s.get('indeterminate', 0) + s.get('pending', 0) for s in totals.get(bot, {}).values()),
-                'retries': worker.retries.get(bot, 0), 'trace': traced.get(bot, False),
+                'ended': worker.ended.get(bot), 'trace': traced.get(bot, False),
                 'counts': {'tasks': count('main.quest.complete') + count('main.quest.answer'), 'hits': count('b1.combat.cast'),
                            'loot': count('b1.loot.take'), 'potions': count('b1.potion.use'),
                            'revives': count('b1.revive.town'), 'rests': count('b1.recover.sit')}}
@@ -387,12 +387,14 @@ class Source:
         now = time.time() * 1000
         for bot in out['bots']:
             if bot['state'] == 'quarantined':
-                add('error', 'Bị cách ly vì kết nối lại quá số lần cho phép', bot['id'])
+                add('error', 'Bộ não ngừng chơi, bot đứng yên trong game', bot['id'])
+            elif bot['state'] == 'disconnected':
+                # Bot không tự vào lại game (contract luôn ở trong game): người vận hành tắt rồi bật.
+                why = bot['ended']
+                text = f"{why['cause']} mã {why['code']}: {why['reason']}" if why else 'không rõ lý do'
+                add('error', f'Mất kết nối ({text}). Tắt rồi bật bot để vào lại game', bot['id'])
             elif bot['state'] == 'lost' and out['worker']:
                 add('warn', 'Chưa được worker nào nhận', bot['id'])
-            elif bot['state'] == 'recovering' and now - bot['updated_at'] > 15000:
-                # Short ones are normal: the bot re-enters on purpose to confirm each move.
-                add('warn', 'Đang kết nối lại', bot['id'])
             elif bot['state'] == 'online' and bot['action'] and now - bot['action']['at'] > self.idle_seconds * 1000:
                 add('warn', f"Không có hành động mới trong {int((now - bot['action']['at']) / 60000)} phút", bot['id'])
             if bot['unsettled']:
