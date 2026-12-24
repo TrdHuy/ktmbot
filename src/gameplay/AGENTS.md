@@ -23,6 +23,20 @@ chờ server xác nhận) thì `busy_except` tính cả builder như các con kh
 
 Bộ não giữ một `ClickClock` chung (khoảng cách = max `item_click_ms` của `combat-potions`, cộng 500 ms sau gói 237 ghi lại túi) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
 
+Contract B4 (kinh tế, bỏ file luật ghim SHA):
+
+- `resources_dir` chỉ còn đọc `policy.txt` (khóa giới hạn); bỏ nạp và kiểm `.sha256` của `quest-shop`, `food-shop`,
+  `item-use`, `combat-potions`, `hunt-food`, `hunt-recovery`, `ground-loot`. File cũ còn trong thư mục thì bỏ qua.
+- `ClickClock` chung: khoảng cách là khóa `item_click_ms` (mặc định 500, `KTGlobal.ItemClickDelay`), không còn lấy
+  từ `combat-potions`.
+- Dựng thêm `economy::make_outfitter(policy, data, {*mover, *buyer, &clicks})` và
+  `economy::make_crafter(policy, data, {*buyer})`; đưa `crafter` vào `quest::Ports`, `data` vào `loot::Ports`;
+  `outfitter->set_behavior(behavior)`.
+- Outfitter chạy sau Survival và Looter, trước hoạt động, chỉ khi `wants_turn` và hoạt động hiện tại không bận; khi
+  `outfitter->status().busy` thì `busy_except` tính cả Outfitter.
+- Tiêu chí xong: test brain với `resources_dir` chỉ có `policy.txt` vẫn dựng đủ con, không `failed`;
+  `grep -rn "config_sha\|\.sha256" src/gameplay` chỉ còn ở test cũ đã ghi rõ.
+
 Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối chiếu hành trình dở chạy ở nhịp đầu của phiên mới (lỗi lộ ra ở nhịp đó, không chặn vào thế giới); `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
 
 ## Contract dùng

@@ -14,6 +14,31 @@ Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `
 
 Khóa: chung + tùy chọn `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop` (nội dung file cùng tên). Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) chỉ khi `set_focus` báo đang săn TaskType 1/2 chưa đủ tiến độ, như đường cũ. Kiểm hồi phục so cả nhiệm vụ, tiến độ trong focus. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
 
+## Hồi sinh, thuốc, thức ăn từ dữ liệu server (contract B4)
+
+Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng quy tắc thuần ở `contract/survival.hpp`.
+
+- Hồi sinh: chết ở map nào thì gửi lựa chọn 1 (về thành) khi `revive_destinations(data, map)` khác rỗng, chờ vào
+  một trong các map đích (báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản, sự kiện) và báo
+  `reason=revive handled by server for map type <type>`, không `failed`. Không dùng lựa chọn 2 (hồi tại chỗ cần
+  buff hồi sinh). Ca chạy thật: bot cấp 12 chết ở map 38 (`MapType="fight"`) từng dừng với `main-recovery=BLOCKED
+  reason=dead role outside reviewed town revival maps`; sau B4 về map 6 (NewbieVillages).
+- Ngồi hồi: như cũ; `MapInfo::sit_heal_hp` chỉ để ghi log, không chặn. Ngưỡng ở khóa `sit_hp_percent` (mặc định 40),
+  `sit_timeout_ms`, `sit_entry_settle_ms`.
+- Bình: `consumables(data)` có `food == false`, `min_level <= cấp`, `usable_here(data, map, item)`; uống khi máu
+  (nội lực) dưới `potion_hp_percent` (`potion_mp_percent`) và chưa có buff đó; mua lại qua Buyer
+  (`PurchaseGoal{item, ...}` lấy currency từ `offers`). Giới hạn `potion_max_uses`, `potion_reply_ms`.
+- Thức ăn: `consumables(data)` có `food == true`, `min_level <= cấp`, `usable_here`; ăn khi chưa có buff thức ăn nào
+  trong `recovery_buffs(data)`; chọn món có `per_tick` lớn nhất trong túi, không có thì mua món rẻ nhất có bán
+  (`food_stock` món, mặc định 5). Ca chạy thật: `food item/map/level permission not reviewed` không còn; ở map 38
+  thức ăn 128 dùng được vì MapSetting map 38 không cấm.
+- Click vật phẩm theo `Ports::clicks` (khoảng cách `item_click_ms`, mặc định 500, `KTGlobal.cs:305`).
+- Tiêu chí xong của PR cài đặt:
+  - `tests/b4_criteria_test.cpp` (`module_gameplay_survival_b4_criteria`) đạt, bỏ điều kiện `KTMBOT_B4_CRITERIA`.
+  - Test cài đặt: chết ở map `fight` không có khóa `hunt-recovery` thì gửi lựa chọn 1 và báo `region_entry` tới map
+    6; thiếu buff thức ăn thì mua 128 qua Buyer rồi dùng; map có `BanItems` chứa thuốc thì không uống.
+  - `grep -rn "hunt-recovery\|combat-potions\|hunt-food\|food-shop" src/gameplay/survival` rỗng.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

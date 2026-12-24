@@ -4,7 +4,10 @@
     #include <memory>
 
     namespace ktmbot::gameplay::quest {
-    struct Ports { Mover& mover; Hunter& hunter; Buyer& buyer; Builder& builder; ClickClock& clicks; };
+    // B4: crafter cho nhiệm vụ chế đồ (TaskType 10); nullptr thì supported(crafting) vẫn true nhưng nhiệm vụ đó dừng
+    // với lý do "chưa có Crafter".
+    struct Ports { Mover& mover; Hunter& hunter; Buyer& buyer; Builder& builder; ClickClock& clicks;
+                   Crafter* crafter = nullptr; };
     [[nodiscard]] std::unique_ptr<Activity> make_main_quest(const PolicyValues& policy,
                                                             std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                             Ports ports);

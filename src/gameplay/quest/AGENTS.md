@@ -28,6 +28,18 @@ Khóa: chung + tùy chọn `item-use`, `npc-probe`. Danh sách nhiệm vụ dự
 - Tiêu chí xong: `tests/main_quest_test.cpp` đổi kiểm `supported(join_faction)` thành true, thêm ca builder giả nhận
   việc rồi báo phái, quest trả nhiệm vụ không gửi gói nào trong lúc chờ.
 
+### Mua, dùng vật phẩm, chế đồ (contract B4)
+
+- Bỏ khóa `item-use`: vật phẩm mục tiêu có script thì dùng qua dịch vụ `services(consume)` có `item` đó (lựa chọn
+  `selections`), click theo `Ports::clicks`. Không có dịch vụ thì `BLOCKED reason=no consume service for item <id>`.
+- Mua vật phẩm nhiệm vụ: `PurchaseGoal{item}` qua Buyer; nếu `QuestDef` có NPC đích thì điền `npc` để Buyer lọc
+  `offers`.
+- Nhiệm vụ chế (TaskType 10, chính tuyến 144–157): `supported(QuestTarget::crafting)` true; gọi
+  `crafter->craft({target_item, target_count, "nhiệm vụ <id>"})`, chờ `count_in_bag` đủ rồi trả. `Ports::crafter`
+  nullptr thì `BLOCKED reason=chưa có Crafter`.
+- Tiêu chí xong: test quest có Crafter giả: nhiệm vụ chế gọi `craft` đúng vật phẩm và số lượng, trả khi túi đủ;
+  `grep -rn "item-use" src/gameplay/quest` rỗng.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

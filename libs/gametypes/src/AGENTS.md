@@ -27,8 +27,9 @@ Các phần này gộp chung một thư viện vì chúng dùng kiểu của nha
   `SubID`, `RequireLevel`, `MaxSkillLevel`, `IsPhysical`, `IsDamageSkill`).
 - Dịch vụ: thư mục `LuaScripts` cạnh `config_root` (`config_root/../LuaScripts`). Không có thì `services()` rỗng.
   - `ScriptIndex.xml`: `<Script ID Dir>`; ID đọc như số (`000152` là 152), ID 0 bỏ qua.
-  - Nguồn mở script: `npcs.xml` của mọi map đã nạp (`ScriptID` > 0, mỗi map một dịch vụ) và `ItemData@ScriptID` > 0
-    trong mọi `*.xml` dưới `Config/KT_Item/TotalItem` (đúng thư mục server nạp, `Item_Manager.cs:526,820`).
+  - Nguồn mở script: `npcs.xml` của mọi map đã nạp (`ScriptID` > 0, mỗi map một dịch vụ) và `ItemDef::script` > 0
+    của mọi vật phẩm trong danh mục server nạp (xem phần B4; sửa ở contract B4: server Linux biên dịch cây
+    `KiemThe/`, không nạp `TotalItem` như cây `VLTK/`).
   - Trong file Lua: lựa chọn mở đầu là `AddSelection(N, ...)` trong `:OnOpen` (NPC) hoặc `:OnUse` (vật phẩm). Nhánh
     `if selectionID == N then ... end` trong `:OnSelection` dẫn tới hành động nếu trong nhánh có lời gọi hành động
     trực tiếp, hoặc gọi `self:F(`/`<Tên>:F(` mà thân hàm `F` có lời gọi đó. Hành động: `player:JoinFaction(`
@@ -49,6 +50,47 @@ Các phần này gộp chung một thư viện vì chúng dùng kiểu của nha
   server hiện tại mong đợi 13 phái (0–12), 12 dịch vụ Chưởng Môn (script 152) ở 12 map trong
   `Global_NameMapItemPhaiID`, không có dịch vụ ở `HoaSonPhai` hay `TrinhBatCo`.
 
+## Bộ đọc vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (contract B4)
+
+Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, `combat-potions`, `hunt-food`,
+`hunt-recovery`, `ground-loot`): module tra các hàm dưới đây lúc chạy. Server chạy thật build bằng
+`GameServer.Linux.csproj`, chỉ biên dịch cây `KiemThe/` (cây `VLTK/` không được biên dịch, xem
+`tests/GameplayMath/README.md:21` của server), nên mọi dẫn chứng dưới đây là `KiemThe/...`.
+
+- Vật phẩm (`item()`, `items()`): đúng danh mục `ItemManager.ItemSetup` nạp (`KiemThe/Core/Item/ItemManager.cs:674-760`):
+  `Config/KT_Item/BasicItem/*.xml`, `Crafting/*.xml`, `SetItem/greenequip.xml`, `Other/{medicine,scriptitem,stuffitem,taskquest}.xml`.
+  Không đọc `TotalItem/`. Mỗi `<ItemData>` thành `ItemDef`: `ItemID`, `Name`, `Genre`, `DetailType`, `Category`,
+  `ParticularType`, `Level`, `Stack`, `Price`, `ItemValue`, `Series`, `BindType`, `ReqLevel`, `ListReqProp`
+  (`ReqPropType`, `ReqPropValue`), `BuffID` (-1 thành 0), `DeductOnUse`, `ScriptID` (-1 thành 0), `IsArtifact`,
+  `MedicineProp` (`MagicName`, `Value`, `Time * 1000 / 18`), `GreenProp` rồi `HiddenProp` (`MagicName`, `MagicLevel`).
+  ItemID trùng giữa các file là lỗi nạp như server (`ToDictionary`, `ItemManager.cs:780`). `items()` theo ItemID tăng.
+- Cửa hàng (`offers(item)`): `Config/KT_Shop/ShopTab.xml` (`ShopID`, `MoneyType` 0/1/2/3 thành
+  `bound_silver`/`silver`/`coin`/`bound_coin`, `Discount`, danh sách `<ShopItem>`) nối `ShopItem.xml` (`ID`, `ItemID`,
+  `Bind`, `GoodsIndex`/`GoodsPrice` đổi vật phẩm, `LimitType`, `LimitValue`), nối dịch vụ `shop` (B3) có
+  `shop == ShopID` để ra `map`, `npc`, `selections`. ShopTab không dịch vụ nào mở thì không có món. Giá:
+  `MoneyType` 2/3 dùng `GoodsPrice`, loại khác dùng `ItemDef::price` (`ShopManager.cs:233-318`).
+  `restricted = true` khi có `ReputeDBID`, `OfficialLevel`, `Honor`, `TongFund` khác -1 hoặc `TimeSaleStart` khác rỗng.
+  Sắp theo `(map, npc, shop, offer)`.
+- Dịch vụ thêm (`services()`): `enhance` khi `:OnOpen` gọi `Player.SetLastEquipMasterNPC(player, npc)` (server đòi
+  NPC này cho gói 50047, `KT_TCPHandler_Equip.cs:74-170`), `selections` rỗng; `consume` khi nhánh lựa chọn của vật
+  phẩm script có `Player.RemoveItem(player, item:GetID())`.
+- `MapInfo`: `MapType` trong `MapConfig.xml` thành `type`; `MapSetting.xml` `<Base AllowPK SitHealHP>`,
+  `<Item AllowUseItem BanItems>` (thiếu thẻ thì cho dùng, `BanItems` cách nhau bằng `;`), `<Revive AllowReviveAtPos>`.
+- `equip_values()`: `Config/KT_Item/ItemValueCaculation.xml` (tên `EquipType` đổi ra DetailType theo
+  `KE_ITEM_EQUIP_DETAILTYPE`) và `Config/KT_Item/MagicAttribLevel.xml`.
+- `life_skills()`, `recipes()`: `Config/KT_Item/LifeSkill.xml` (`TotalSkill`, `TotalRecipe` có `ListStuffRequest`,
+  `ListProduceOut`; `MakeTime * 1000 / 18`), theo ID tăng.
+- `revive_points()`: `<Village ID PosX PosY>` không bị comment trong `Config/KT_Setting/NewbieVillages.xml`
+  (`KTGlobal.cs:2183`). Lựa chọn hồi sinh "về thành" ở map thường đưa về ngẫu nhiên một điểm này, với mọi map chết
+  (`KT_TCPHandler_Revive.cs:283-289`).
+- `SkillDef` thêm `Type`, `TargetType == "enemy"`, `AttackRadius`, `IsMelee`, `IsArua`, `WeaponLimit`, `HorseLimit`.
+- Thiếu file B4 nào thì phần đó rỗng, không phải lỗi nạp. Mọi file đã đọc tính vào `source_sha()`.
+- Hằng số chỉ có trong code server (không có trong config) không đưa vào GameData; module đọc từ `PolicyValues`
+  (ví dụ `item_click_ms` 500 theo `KTGlobal.ItemClickDelay`, `KTGlobal.cs:305`).
+- Tiêu chí xong: `src/tests/b4_load_test.cpp` (test `gamedata_b4`) đạt và bỏ điều kiện `KTMBOT_B4_CRITERIA`;
+  `real_config_probe` in thêm số vật phẩm, số món bán, số công thức, số điểm hồi sinh và `item(128)`, `offers(128)`.
+  Với config server hiện tại mong đợi `revive_points()` chỉ có map 6 (7800, 3400), map 38 có `type == "fight"`.
+
 ## Contract cung cấp
 
 `src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
@@ -61,6 +103,7 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - `ctest -R lib_gametypes`: test contract trong `src/tests/` (header biên dịch độc lập, chữ ký `load_game_data`).
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
 - `-DKTMBOT_B3_CRITERIA=ON` thêm `gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3).
+- `-DKTMBOT_B4_CRITERIA=ON` thêm `gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4).
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua.
 
 ## Điều cấm

@@ -14,6 +14,26 @@ Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `
 
 Khóa: chung + tùy chọn `hunt-policy` (giới hạn lần bị từ chối). Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện, đòn đánh thường lấy từ GameData; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
 
+## Đánh bằng kỹ năng phái đã học (contract B4)
+
+Ca chạy thật: bot cấp 12 Minh Giáo săn quái 2204 ở map 38 chỉ đánh thường 15 sát thương mỗi đòn với quái hơn 300
+máu. Nguyên nhân: Hunter chỉ dùng `basic_attack()`, và kỹ năng nhánh chùy (194) đòi cầm chùy (`WeaponLimit=16`,
+`KTSkillManager.cs:283-360`).
+
+- Nguồn dữ liệu: `GameData::factions()` (kỹ năng của nhánh theo `FactionRoute::skills`, vì `SkillData.xml` ghi
+  `FactionID=0` cho kỹ năng phái) và `GameData::skill()` (B3, thêm `type`, `target_enemy`, `range`, `aura`,
+  `weapon_limit`, `horse_limit` ở B4). Cấp đã học lấy từ danh sách kỹ năng server gửi (45000, như Builder B3); phái,
+  nhánh từ trạng thái nhân vật; Category vũ khí đang mặc tra `GameData::item()`.
+- Mỗi đòn: `attack_skills(data, ctx)`; dùng kỹ năng đầu tiên không đang hồi chiêu và quái trong `range`; server từ
+  chối (hồi chiêu, thiếu nội lực) thì thử kỹ năng kế, cuối cùng là đòn thường. Log `main-hunt=HIT skill=<id>`.
+- Vũ khí đúng loại do Outfitter (economy) mặc; Hunter không tự mặc đồ.
+- Tiêu chí xong của PR cài đặt:
+  - `tests/b4_criteria_test.cpp` (`module_gameplay_combat_b4_criteria`) đạt, bỏ điều kiện `KTMBOT_B4_CRITERIA`.
+  - Test cài đặt: Minh Giáo nhánh 1 đã học 194, cầm chùy thì gói đánh dùng 194; không cầm vũ khí thì dùng kỹ năng
+    `weapon_limit` 11 hoặc đòn thường; kỹ năng bị từ chối thì đòn sau dùng kỹ năng kế.
+  - Chạy thật (agent điều phối): cùng nhân vật ở map 38 có `main-hunt=HIT skill=` khác đòn thường và sát thương mỗi
+    đòn lớn hơn 15.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

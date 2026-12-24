@@ -14,6 +14,14 @@ Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `
 
 Khóa: chung + tùy chọn `ground-loot` (luật nhặt đồ đã duyệt, kiểm SHA trong luật). Không có khóa này thì Looter nghỉ. Cài đặt `looter.cpp`.
 
+## Nhặt đồ theo dữ liệu server (contract B4)
+
+`Ports` thêm `data` (mặc định nullptr để brain hiện tại vẫn build). Bỏ khóa `ground-loot`: nhặt mọi vật phẩm rơi
+của mình có `GameData::item()` (không còn ràng buộc map và mã vật phẩm duyệt tay); túi đầy thì chỉ nhặt món cộng
+dồn được vào chồng chưa đầy (`ItemDef::stack`). Giới hạn chuyển sang `PolicyValues`: `loot_radius`, `loot_reply_ms`,
+`loot_gap_ms` (mặc định 500 như `LastPickUpDropItemTicks`), `loot_max_requests`.
+Tiêu chí xong: test cài đặt nhặt món không có trong luật cũ khi có `data`; `grep -rn "ground-loot" src/gameplay/loot` rỗng.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
