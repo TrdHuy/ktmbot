@@ -165,7 +165,8 @@ class PotionUse {
     int margin_=0;            // largest food HP gain per tick; 0 = no food buff, any rise proves
     std::int64_t last_hp_=0;
     int threshold_=0;
-    bool admitted_=false,invalid_=false,bag_seen_=false,health_seen_=false,rise_=false;
+    bool admitted_=false,invalid_=false,bag_seen_=false,health_seen_=false,rise_=false,resync_=false;
+    std::string resync_reason_;
     std::uint64_t admitted_at_=0,last_receipt_at_=0;
     std::string reason_;
     void fail(std::string reason){invalid_=true;if(reason_.empty())reason_=std::move(reason);}
@@ -205,10 +206,13 @@ public:
     void observe(int command,const ktmcore::session::WorldEvent& event,const ktmcore::session::World& world,
                  const contracts::SessionIdentity& identity,std::uint64_t now,std::span<const std::uint8_t> payload){
         if(!accepts(identity,now))return;
+        if(resync_)return;
         auto current=potion_detail::snapshot(world);
+        // Lên cấp, cộng tiềm năng (đổi máu tối đa), đổi map, chết hay server tải lại túi là chuyện thường khi chơi.
+        // Không đoán từ biên nhận dở dang nữa: chờ túi đồ của server cho biết bình đã mất hay chưa (verdict()).
         if(!current||!potion_detail::same_context(before_,*current)||world.transition.waiting()){
-            fail("potion role, level, maxima, map or life changed");return;}
-        if(event.goods.reload){fail("inventory reload during pending potion");return;}
+            resync_reason_="potion role, level, maxima, map or life changed";resync_=true;return;}
+        if(event.goods.reload){resync_reason_="inventory reload during pending potion";resync_=true;return;}
         if(command==45015&&event.buff&&potion_detail::number(event.buff->event,1)==request.session.role_id){
             auto buff=potion_detail::number(event.buff->event,2),active=potion_detail::number(event.buff->event,7);
             if(buff&&excluded_.contains(int(*buff))&&active==1){fail("another recovery buff appeared during potion");return;}
@@ -254,6 +258,16 @@ public:
     }
     bool ambiguous()const{return invalid_;}
     const std::string& reason()const{return reason_;}
+    // Trạng thái đổi giữa chừng: kết quả lấy từ túi đồ server (đối chiếu theo nhật ký), không từ biên nhận.
+    bool resyncing()const{return resync_&&!invalid_;}
+    const std::string& resync_reason()const{return resync_reason_;}
+    // Túi server: bình đã mất một (true), còn nguyên (false), hay chưa rõ (món đổi chỗ, túi chưa về).
+    std::optional<bool> consumed(const ktmcore::session::World& world)const{
+        if(world.transition.waiting())return {};
+        if(potion_detail::bag_is(world,before,before.count-1))return true;
+        if(potion_detail::bag_is(world,before,before.count))return false;
+        return {};
+    }
     void interrupted(){fail("potion interrupted; original consumption unresolved, no replay");}
     std::string before_fields()const {
         return "item="+std::to_string(rule.item)+";db="+std::to_string(before.db)+";count-before="+std::to_string(before.count)+

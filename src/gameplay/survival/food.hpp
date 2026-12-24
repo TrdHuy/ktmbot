@@ -99,7 +99,7 @@ inline std::optional<bool> food_buff(const FoodPolicy& policy,const ktmcore::sta
 }
 }
 class FoodUse {
-    bool buff_seen_=false,bag_seen_=false,invalid_=false;
+    bool buff_seen_=false,bag_seen_=false,invalid_=false,resync_=false;
     std::int64_t buff_duration_=0;
     std::string reason_;
     void invalid(std::string why){invalid_=true;reason_=std::move(why);}
@@ -114,7 +114,7 @@ public:
         :rule(std::move(r)),before(item),session(std::move(authority)),map(current_map),packet(std::move(frame)){}
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority){
         using food_detail::number;
-        if(!contracts::same_authority(session,authority)||invalid_)return;
+        if(!contracts::same_authority(session,authority)||invalid_||resync_)return;
         if(command==45015&&event.buff){
             const auto& row=event.buff->event;
             if(number(row,1)!=session.role_id||number(row,2)!=rule.buff)return;
@@ -125,7 +125,9 @@ public:
             }
             buff_seen_=true;buff_duration_=*duration;
         }
-        if(event.goods.reload){invalid("inventory reload during pending food use");return;}
+        // Server tải lại túi (vd. ngay sau đăng nhập) là chuyện thường: không đọc biên nhận dở dang nữa, kết quả lấy
+        // từ túi và buff của server (consumed()).
+        if(event.goods.reload){resync_=true;return;}
         if(event.goods.event&&number(event.goods.event->row,1)==before.db){
             auto after=food_detail::item(event.goods.event->row);
             if(command!=131||bag_seen_||!after||!food_detail::same_instance(before,*after)||
@@ -136,6 +138,24 @@ public:
     bool ambiguous()const{return invalid_;}
     const std::string& reason()const{return reason_;}
     bool receipts_complete()const{return buff_seen_&&bag_seen_;}
+    bool resyncing()const{return resync_&&!invalid_;}
+    // Sau khi server tải lại túi: món mất một và có buff của món thì đã ăn (true); món còn nguyên và không có buff
+    // đó thì chưa ăn (false); lệch nhau thì chưa rõ.
+    std::optional<bool> consumed(const ktmcore::session::World& world)const{
+        const auto& role=world.character.role;
+        if(role.number(1)!=session.role_id||role.number(12)!=map)return {};
+        bool buff=false;for(const auto& b:ktmcore::state::effects(role,36))buff|=b.id==rule.buff;
+        int found=0;std::int64_t count=0;
+        for(const auto& row:world.goods.storage.rows(0))if(food_detail::number(row,1)==before.db){
+            auto after=food_detail::item(row);if(!after||!food_detail::same_instance(before,*after))return {};
+            ++found;count=after->count;
+        }
+        if(found>1)return {};
+        if(found==0)count=0;
+        if(count==before.count-1&&buff)return true;
+        if(count==before.count&&!buff)return false;
+        return {};
+    }
     bool confirmed(const contracts::CoreStateView& view)const {
         if(invalid_||!receipts_complete()||!view.fresh_for(session))return false;
         const auto& world=*view.server_state;const auto& role=world.character.role;

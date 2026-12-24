@@ -118,6 +118,13 @@ struct Driver {
             {1,{buff}},{2,{I(1)}},{3,{I(5000)}},{4,{I(1)}}}}}});
     }
     void expire(){tick(deadline);expect_indeterminate();}
+    void expect_reconciled(c::RequestPhase phase){
+        check(!session.failed()&&!session.active(),"reconciled potion leaves session usable");
+        check(row().status==(phase==c::RequestPhase::confirmed?"confirmed":"rejected"),"journal closed from server bag");
+        check(outcomes.size()==1&&outcomes.front().phase==phase&&outcomes.front().server_observed&&
+              outcomes.front().postcondition_verified,"one outcome verified by authoritative bag");
+        check(row().receipt.find("potion-reconciled=bag")!=std::string::npos,"receipt names bag reconciliation");
+    }
     void expect_indeterminate(){
         check(session.failed()&&row().status=="indeterminate","uncertain original stays durably indeterminate");
         check(outcomes.size()==1&&outcomes.front().phase==c::RequestPhase::indeterminate&&
@@ -194,9 +201,18 @@ int main(int argc,char** argv){
     for(int bad=0;bad<4;++bad)run("context_change_"+std::to_string(bad),[&]{Driver d;d.start();
         if(bad==0)d.receiver.world.character.role.set(12,6);if(bad==1)d.receiver.world.character.role.set(5,7);
         d.bag();if(bad==2)d.health(111,140,25,17,201,100);else if(bad==3)d.health(111,0);else d.health();
-        d.tick(112);d.expect_indeterminate();});
+        d.tick(112);d.expect_reconciled(c::RequestPhase::confirmed);});
+    // Đổi trạng thái là chuyện thường khi chơi: đóng ý định theo túi server, không dừng (ca 175 ngày 24/12/2026).
+    run("context_change_bag_unchanged",[]{Driver d;d.start();d.receiver.world.character.role.set(5,7);d.health();
+        check(!d.tick(112).confirmed&&!d.session.failed()&&d.row().status=="pending","bag unchanged: wait for deadline");
+        d.tick(d.deadline);d.expect_reconciled(c::RequestPhase::rejected);});
     run("inventory_reload",[]{Driver d;d.start();ktmcore::session::WorldEvent event;event.goods.reload=true;
-        d.session.observe(237,event,d.receiver.world,d.id,110,{});d.tick(111);d.expect_indeterminate();});
+        d.session.observe(237,event,d.receiver.world,d.id,110,{});d.tick(111);
+        check(!d.session.failed()&&d.row().status=="pending","reload with bag unchanged: wait for deadline");
+        d.tick(d.deadline);d.expect_reconciled(c::RequestPhase::rejected);});
+    run("inventory_reload_consumed",[]{Driver d;d.start();ktmcore::session::WorldEvent event;event.goods.reload=true;
+        check(d.receiver.world.goods.storage.replace(0,{bag_row(5001,100,2)}),"server rewrote bag");
+        d.session.observe(237,event,d.receiver.world,d.id,110,{});d.tick(111);d.expect_reconciled(c::RequestPhase::confirmed);});
     run("reconnect_never_replays",[]{Driver d;d.start();++d.id.connection_generation;d.tick(110);d.expect_indeterminate();});
     run("lost_connection",[]{Driver d;d.start();d.session.interrupted(d.finish());d.expect_indeterminate();});
     run("send_failure",[]{Driver d;d.send_ok=false;d.start();d.expect_indeterminate();});
