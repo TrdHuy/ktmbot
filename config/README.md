@@ -1,0 +1,254 @@
+# Config hành vi bot (contract `contract/config-hanh-vi`)
+
+Yêu cầu của owner: không viết cứng hành vi gameplay của bot. Mọi khóa và ngưỡng hành vi chỉnh được trên dashboard,
+mỗi bot có file JSON config riêng, giá trị mặc định nằm trong một PR riêng để owner duyệt từng giá trị.
+
+Tài liệu này là contract. Code cài theo đúng các mục dưới đây; muốn đổi thì đi lại quy trình §9 của
+`docs/architecture.md` (PR contract riêng, owner duyệt).
+
+## File
+
+| File | Ai sửa | Nội dung |
+|---|---|---|
+| `config/behavior.schema.json` | PR contract | Mọi khóa: kiểu, khoảng, nhóm, nhãn và mô tả tiếng Việt. Không có giá trị mặc định |
+| `config/behavior.default.json` | PR mặc định, owner duyệt | Giá trị cho **mọi** khóa của schema. Là nơi duy nhất có giá trị mặc định |
+| `<dir>/worlds/<world>.json` | manager (API) | Ghi đè theo world, tùy chọn |
+| `<dir>/groups/<group>.json` | manager (API) | Ghi đè theo nhóm bot, tùy chọn |
+| `<dir>/bots/<bot_id>.json` | manager (API) | Ghi đè riêng một bot, tùy chọn. Chỉ chứa khóa khác lớp dưới |
+
+`<dir>` là thư mục config hành vi lúc chạy: biến môi trường `KTM_BOT_BEHAVIOR_DIR` của manager và worker, không đặt thì
+là `<botstore.sqlite>.behavior/` (giống thư mục trace `<botstore.sqlite>.trace`). Bước cài đặt chép
+`config/behavior.schema.json` và `config/behavior.default.json` của đúng bản build vào `<dir>`; hai file này chỉ đọc lúc
+chạy. Thư mục `<dir>` nằm ngoài repo, không commit.
+
+File ghi đè là JSON object phẳng, khóa đúng tên trong schema, giá trị đúng kiểu JSON (công tắc là `true`/`false`, không
+phải `"enabled"`). Ví dụ `bots/qa-minhgiao-1.json`:
+
+```json
+{
+  "food_min": 3,
+  "potion_hp_percent": 60,
+  "route_travel": false
+}
+```
+
+Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1–64, không bắt đầu bằng dấu chấm.
+
+## Schema
+
+`config/behavior.schema.json` dùng một tập con của JSON Schema 2020-12, cộng các trường `x-`:
+
+- Gốc: `x-version` (bằng `kBehaviorSchemaVersion` trong code), `type: object`, `additionalProperties: false`,
+  `x-groups` (thứ tự nhóm trên dashboard), `x-checks` (ràng buộc giữa hai khóa số), `properties`.
+- Mỗi khóa: `type` (`boolean`, `integer`, `number`, `string` có `enum`, `array` chuỗi có `items.enum` hoặc
+  `items.pattern`, `uniqueItems`, `minItems`, `maxItems`), `minimum`/`maximum` cho số, `description`, `x-label`,
+  `x-group`, `x-kind` (`behavior` hoặc `technical`), tùy chọn `x-unit`, `x-enum-labels`, `x-ordered`, `x-suggest`.
+- **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
+- `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
+
+Hiện có 61 khóa trong 12 nhóm (bảng "Kiểm kê" bên dưới).
+
+## Hợp nhất
+
+Thứ tự: `default` → `worlds/<world>` → `groups/<group>` → `bots/<bot_id>`. Lớp sau đè lớp trước theo từng khóa; danh
+sách thay cả danh sách, không nối. Lớp `default` phải đủ mọi khóa; lớp khác chỉ có khóa cần đè. Mỗi giá trị hiệu lực
+mang nguồn (`default`, `world:qa`, `group:g1`, `bot:b1`) để dashboard và log cho biết giá trị lấy từ đâu (§3).
+
+Sau khi hợp nhất kiểm `x-checks`, ví dụ `npc_probe_radius > 2 × arrival_tolerance`.
+
+Trần tài nguyên và `hard_deny` của world (§3, không ghi đè được) không phải hành vi: vẫn ở bảng `settings` scope world.
+
+## Ai ghi, ghi thế nào
+
+- `behavior.default.json` chỉ đổi qua PR có owner duyệt. Dashboard hiển thị, không sửa.
+- File ghi đè chỉ manager ghi, qua `BehaviorFiles::write`: áp JSON merge patch (RFC 7396, `null` là bỏ ghi đè), kiểm
+  lớp mới và bản hợp nhất, rồi ghi nguyên tử (file tạm cùng thư mục, `fsync`, `rename`). File không hợp lệ không bao giờ
+  được ghi. Patch làm file rỗng thì xóa file.
+- Chống ghi đè lẫn nhau: người sửa gửi `base_sha` (SHA nội dung file lúc tải); khác hiện tại thì 409, không ghi.
+- Mỗi lần ghi có một dòng `audit` trong SQLite (`action = behavior_set`, `detail` gồm scope, subject, patch,
+  `before_sha`, `after_sha`, nội dung file trước). Rollback là ghi lại nội dung trước đó qua cùng đường.
+- Dashboard không ghi file trực tiếp: mọi lệnh đi qua API manager (như hiện nay).
+- Sửa tay file trên máy được, nhưng sai thì worker từ chối (mục dưới).
+
+## Worker nạp và nạp lại
+
+- Khởi động: `open_behavior_files(dir)`. Schema hoặc default sai, thiếu khóa, sai `x-version` thì worker dừng với
+  `worker-summary=FAIL reason=behavior-config ...`. Không có giá trị dự phòng trong code.
+- Nhận bot: `load(bot)` trước khi xin lease. Lỗi thì không chạy bot đó: `mark_status(bot, "config_invalid")`, log
+  `behavior-config=INVALID bot=<id> origin=<nguồn> key=<khóa> reason=<lý do>` cho từng lỗi.
+- Hợp lệ: `brain->set_behavior_config(config)` trước nhịp đầu, log `behavior-config=APPLIED bot=<id> sha=<sha>`.
+- Mỗi giây so `stamp(bot)`. Đổi thì `load(bot)`:
+  - hợp lệ và `sha` khác: `set_behavior_config`, Brain chuyển cho mọi module con, áp ở quyết định kế tiếp, không vào lại
+    game; log `behavior-config=APPLIED` và trace `config-reloaded`;
+  - sai: giữ bản hợp lệ đang chạy (§3 "invalid config retains last valid revision"), log `behavior-config=INVALID`,
+    trạng thái bot có `config_problems` để dashboard tô đỏ. Bot dừng hoặc khởi động lại thì không chạy được tới khi
+    sửa file (xem "Điểm cần chốt").
+- Module đọc khóa ở mỗi quyết định từ bản mới nhất (`config->integer("food_min")`...), không chép ra biến có giá trị
+  mặc định. Đọc khóa không có trong schema ném `std::logic_error`: lỗi lộ ra ngay ở test của module.
+
+## Ranh giới: cái gì là hành vi
+
+| Loại | Ví dụ | Ở đâu |
+|---|---|---|
+| Hành vi (`x-kind: behavior`) | bật tắt, ngưỡng máu, số lượng mua, loại map, trần tiền, bán kính, nhịp thao tác bot tự chọn | schema, dashboard nhóm thường |
+| Kỹ thuật (`x-kind: technical`) | thời gian chờ server trả lời (`reply_ms`), chờ một đoạn đi, ngân sách tìm đường, sai số vị trí | schema, dashboard mục "Nâng cao" |
+| Luật server, giao thức | `KTGlobal.ItemClickDelay` 500, `DialogClickDelay` 500, `LastPickUpDropItemTicks` 500, NPC xa quá 400 không mở hội thoại, nhặt ≤ 100, cường hóa 10–120 %, `forge < 8` | ở lại code thành hằng có trích dẫn dòng server; schema dùng làm `minimum` của khóa tương ứng |
+| Đồng bộ quan sát gói tin | chờ server ghi lại túi (237) 7000/12000 ms, khóa click 500 ms sau 237, chờ kết quả đòn 2000 ms | ở lại code (kỹ thuật nội bộ, không phải lựa chọn lối chơi) |
+| Vận hành worker, world | `max_sessions`, `max_online`, `max_auth_inflight`, `reconnect_budget`, `retry_backoff_ms`, `max_queued_bytes`, `heartbeat_grace_ms`, `decision_per_minute`, `memory_events`, `hard_deny`, `play_seconds`, `trace`, `profile`; env `KTM_BOT_MAX_AUTH`, `KTM_BOT_TRACE_MAX_MB` | bảng `settings` (scope world cho trần) hoặc env, như hiện nay |
+| Giới hạn bộ đọc dữ liệu | số token Lua, độ sâu XML, `cell_size` 20, kích thước map 81920 | ở lại code |
+
+Phân loại: một giá trị là hành vi nếu đổi nó làm bot **chơi khác** (làm gì, khi nào, tốn bao nhiêu) trong khi server vẫn
+chấp nhận cả hai cách. Giá trị chỉ đúng một cách vì server bắt buộc thì là luật server. Giá trị chỉ ảnh hưởng tới việc
+chờ, đo và giới hạn tính toán thì là kỹ thuật.
+
+## Kiểm kê hằng số
+
+Khảo sát trên `feat/b4-ghep` (đã ghép B3 + B4) và `contract/di-an-toan`. Cột "Hiện tại" là chỗ code đọc hoặc viết cứng
+giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc định trong code, hoặc file của lượt chạy thật
+`ktmbot-qa/runs/s4-ghep1/knowledge/`).
+
+| Khóa mới | Nhóm | Hiện tại | Giá trị |
+|---|---|---|---|
+| `activity_order` | hoat_dong | settings `activity_order`; thứ tự trong `activity.hpp:17` | thứ tự code |
+| `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
+| `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
+| `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:11-15` | true, 2, 5, bound, true |
+| `potion` | binh | `behavior.hpp:16` | true |
+| `potion_hp_percent` | binh | `behavior.hpp` `potion_hp` (0 = theo policy) và `survival.cpp:51` | 50 |
+| `potion_mp_percent` `potion_stock` `potion_max_uses` | binh | `survival.cpp:51-52` | 0, 5, 100 |
+| `revive` `revive_per_hour` | song_sot | `behavior.hpp:18-19` | true, 6 |
+| `revive_max` `sit_hp_percent` `sit_timeout_ms` | song_sot | `survival.cpp:49-50` | 16, 40, 180000 |
+| `sit_map_types` | song_sot | `survival.cpp:60` `safe_map` viết cứng | village, city, faction |
+| `supply_retry_ms` | song_sot | `survival.cpp:81` `supply_backoff_ms` viết cứng | 60000 |
+| `equip` `enhance` `enhance_max` | trang_bi | `behavior.hpp:21-24` | true, false, 4 |
+| `equip_gap_ms` `enhance_min_prob` `enhance_map_types` | trang_bi | `outfitter.cpp:469,472,474` | 1000, 100, village+city |
+| `trade_money` | mua_ban | `behavior.hpp:25` `trade_silver` | bound |
+| `buy_max_spend` | mua_ban | `buyer.cpp:159` (contract B4 chưa chốt) | 50000 |
+| `sell` | mua_ban | `behavior.hpp:20` | true |
+| `sell_free_slots` `sell_gap_ms` `sell_map_types` | mua_ban | `outfitter.cpp:470-473` | 5, 500, village+city+faction |
+| `craft_allow_cost` | mua_ban | `crafter.cpp:106` (số 0/1) | 1 → true |
+| `route_travel` `route_danger_margin` `route_travel_max_price` | duong_di | `movement/contract/movement.hpp:29-31` (#72) | true, 5, 0 |
+| `stuck_recovery` `stuck_max_repaths` `stuck_retry_ms` | duong_di | file `movement-recovery.txt` (`mover.cpp:396`, `journey_policy.hpp`) | có file, 2, 250 |
+| `hunt_reject_limit` | san_quai | file `hunt-policy.txt` (`hunter.cpp:295`, thiếu là 0) | 8 |
+| `hunt_target_radius` | san_quai | `hunter.cpp:355` viết cứng | 6000 |
+| `hunt_max_actions` | san_quai | `hunter.cpp:349` viết cứng | 1024 |
+| `loot` | nhat_do | chưa có công tắc (luôn nhặt khi có GameData) | bật |
+| `loot_radius` `loot_gap_ms` `loot_max_requests` | nhat_do | `looter.cpp:21-22` | 1200, 500, 1024 |
+| `npc_probe_attempts` `npc_probe_radius` | tim_npc | file `npc-probe.txt` (`main_quest.cpp:340`, thiếu là không dò) | 4, 200 |
+| `decision_ms` | nhip | `policy.txt` trường 1 | 750 |
+| `item_click_ms` | nhip | `brain.cpp:76`, `survival.cpp:52` | 500 |
+| `activity_check_ms` | nhip | `brain.cpp:204` viết cứng | 1000 |
+| `reply_ms` `move_wait_ms` `search_limit` `max_waypoints` `origin_tolerance` `arrival_tolerance` | ky_thuat | `policy.txt` trường 2–7 | 15000, 120000, 100000, 128, 2, 40 |
+| `potion_reply_ms` `loot_reply_ms` | ky_thuat | `survival.cpp:52`, `looter.cpp:21` (thiếu là `reply_ms`) | 15000 |
+| `sit_entry_settle_ms` | ky_thuat | `survival.cpp:50` | 1000 |
+| `stuck_reload_timeout_ms` | ky_thuat | `movement-recovery.txt` | 15000 |
+
+Không đưa vào schema:
+
+- Khóa bảng `settings` chưa có code đọc: `pvp`, `trading`, `boss_contest`, `party`, `party_partner`, `chat_mode`,
+  `schedule`. Thêm vào schema khi module cài hành vi đó (đổi schema). `llm_tokens_per_day` trái §1.1 (không dùng LLM),
+  đề xuất xóa khỏi bảng `settings`.
+- `social` đọc `party.mode`, `party.partner`, `party.resources_dir` nhưng chưa được bộ não dựng; khi nối vào bộ não thì
+  thêm khóa `party_*` vào schema.
+- Hằng luật server, đồng bộ gói tin, vận hành và giới hạn bộ đọc ở bảng "Ranh giới".
+
+## Contract C++ (`libs/gametypes/src/contract/behavior_config.hpp`)
+
+- `BehaviorSchema`, `parse_behavior_schema`: đọc schema theo tập con ở trên.
+- `BehaviorConfig`: bản hiệu lực đủ mọi khóa, chỉ đọc, `flag`/`integer`/`number`/`choice`/`list`/`origin`/`sha`/`json`.
+  Không có giá trị mặc định; đọc khóa lạ hay sai kiểu ném `std::logic_error`.
+- `check_behavior_layer`, `merge_behavior`, `patch_behavior_layer`: hàm thuần, dùng chung cho worker, manager và test.
+- `BehaviorFiles` (`open_behavior_files(dir)`): `load(bot)`, `stamp(bot)`, `read(scope, subject)`,
+  `write(scope, subject, patch, base_sha, bot, dry_run)`.
+- `Capability::set_behavior_config(std::shared_ptr<const BehaviorConfig>)` trong `game_io.hpp`: thân rỗng để code cũ còn
+  build; Brain và từng module override khi chuyển.
+- `worker::WorkerPorts::behavior` (`BehaviorFiles*`), `manager::handle_request`/`serve` có thêm `BehaviorFiles&`.
+- Bộ đọc JSON nằm trong phần cài đặt của `libs/gametypes` (không thêm thư viện ngoài, không include thư viện khác).
+
+## API manager
+
+Bearer token như các API khác. Lỗi kiểm trả 422 với `{"problems":[{"origin","key","reason"}]}`, lý do tiếng Việt.
+
+| Lệnh | Việc |
+|---|---|
+| `GET /behavior/schema` | Nội dung `behavior.schema.json` và `sha` |
+| `GET /behavior/default` | Nội dung `behavior.default.json` (chỉ đọc) |
+| `GET /behavior?scope=world\|group\|bot&subject=<tên>` | `{"json": {...}, "sha": "..."}` của file ghi đè (`{}` nếu chưa có) |
+| `GET /behavior/effective?id=<bot>` | `{"values": {"<khóa>": {"value", "origin"}}, "sha", "problems": [...]}` |
+| `POST /behavior?scope=&subject=&base=<sha>&actor=&dry_run=0\|1` | Thân là JSON merge patch. 200 kèm file mới, 409 khi `base` cũ, 422 khi sai |
+| `GET /behavior/history?scope=&subject=` | Các dòng audit `behavior_set` |
+| `POST /behavior/rollback?scope=&subject=&audit=<id>` | Ghi lại nội dung trước của dòng audit đó, cùng luật kiểm |
+
+Sau khi chuyển, `POST /config` và `/config-reset` từ chối mọi khóa có trong schema với lý do "khóa hành vi sửa qua
+/behavior".
+
+## Dashboard
+
+Contract ở `scripts/dashboard/README.md`, mục "Hành vi từng bot (config JSON)": form sinh từ schema lấy qua manager,
+không có danh sách khóa hay mặc định riêng trong Python/JS.
+
+## Chuyển đổi
+
+Mỗi bước là một PR riêng vào nhánh tích hợp; đường cũ chạy tới bước 7.
+
+1. PR này (contract). Owner duyệt.
+2. PR mặc định `config/behavior.default.json` (owner duyệt từng giá trị).
+3. `libs/gametypes`: bộ đọc JSON, `merge_behavior`, `BehaviorFiles`; bỏ cờ `KTMBOT_BEHAVIOR_CRITERIA` cho
+   `lib_gametypes_behavior_config`.
+4. `persistence` + `manager`: API `/behavior*`; lệnh một lần `ktmbot-manager behavior-migrate <botstore> <dir>`:
+   - đọc dòng `settings` có khóa hành vi theo scope (world → `worlds/`, group → `groups/`, bot → `bots/`), đổi tên và
+     kiểu theo bảng dưới, ghi qua `BehaviorFiles::write` (actor `migrate`), rồi xóa các dòng đó khỏi `settings`;
+   - khóa không chuyển được (giá trị sai) thì in ra và dừng, không ghi nửa chừng;
+   - `Store::config_set` từ chối khóa có trong schema; `policy_value` bỏ nhánh `Behavior::known`.
+5. Worker và gốc `worker_app.cpp`: `WorkerPorts::behavior`, nạp, nạp lại, từ chối config sai; bỏ `expand()` và
+   `resources_dir`. `policy.txt` và các file ngưỡng của lượt chạy QA chuyển thành `worlds/qa.json` nếu khác mặc định.
+6. Từng module gameplay (quest, combat, movement, survival, economy, loot, build) và brain: đọc khóa từ
+   `BehaviorConfig`, xóa bản chép `policy_values.hpp`, xóa giá trị dự phòng và hằng viết cứng trong bảng "Kiểm kê".
+7. Dashboard: form sinh từ schema, gọi `/behavior*`.
+8. PR contract cuối: xóa `behavior.hpp` (`Behavior`), `PolicyValues`, `set_behavior(const Behavior&)` của Brain,
+   Survival, Outfitter, tham số `policy` của các `make_*`, `enabled_activities`; xóa `RouteRules` mặc định; xóa
+   overload cũ của manager. `behavior_hardcode` bỏ cờ.
+
+| Khóa cũ (settings) | Khóa mới | Đổi giá trị |
+|---|---|---|
+| `food_buy` `food_eat` `potion` `revive` `sell` `equip` `enhance` | cùng tên | `enabled`/`disabled` → `true`/`false` |
+| `food_min` `food_batch` `revive_per_hour` `enhance_max` | cùng tên | chuỗi số → số |
+| `potion_hp` | `potion_hp_percent` | chuỗi số → số |
+| `food_money` `trade_money` | cùng tên | giữ nguyên |
+| `main_quest` | `activity_main_quest` | `enabled`/`disabled` → `true`/`false` |
+| `activity_order` | cùng tên | `"a,b,c"` → `["a","b","c"]` |
+| `craft_allow_cost` (PolicyValues) | cùng tên | `0`/`1` → `false`/`true` |
+| `movement-recovery` `limit R T D` | `stuck_recovery` true, `stuck_max_repaths` R, `stuck_reload_timeout_ms` T, `stuck_retry_ms` D | |
+| `hunt-policy` `N` | `hunt_reject_limit` N | |
+| `npc-probe` `N R` | `npc_probe_attempts` N, `npc_probe_radius` R | |
+| `policy.txt` 8 trường | `decision_ms` … `quest_max_completed` | theo thứ tự trong bảng "Kiểm kê" |
+
+## Đổi schema
+
+Thêm, bớt, đổi tên hoặc đổi kiểu khóa là đổi contract: PR riêng sửa schema, tăng `x-version` và
+`kBehaviorSchemaVersion`, cập nhật `behavior.default.json` (owner duyệt giá trị mới), kèm bước chuyển file ghi đè cũ
+trong `behavior-migrate`. Đổi mô tả, nhãn hay khoảng hẹp lại thì không tăng phiên bản, nhưng vẫn là PR contract.
+
+## Tiêu chí xong
+
+`tests/behavior_hardcode_test.py` (CTest `behavior_hardcode`, cờ `-DKTMBOT_BEHAVIOR_CRITERIA=ON`) in bảng PASS/FAIL
+theo module: không còn `PolicyValues`, bản chép `policy_values.hpp`, đọc `policy.txt`/file ngưỡng, `Behavior` cứng, khóa
+của schema đọc kèm giá trị dự phòng, và các hằng viết cứng trong bảng "Kiểm kê". Chạy riêng một module:
+`python3 tests/behavior_hardcode_test.py . src/gameplay/survival`.
+
+| Module | Tiêu chí xong |
+|---|---|
+| `libs/gametypes` | `lib_gametypes_behavior_config` đạt (bỏ cờ); `behavior_hardcode` PASS sau bước 8 |
+| `src/persistence`, `src/manager` | API `/behavior*` như bảng trên; `behavior-migrate` chuyển đủ settings của DB QA; `/config` từ chối khóa hành vi; test HTTP: 200, 409, 422 |
+| `src/worker`, `src/worker_app.cpp` | test `run()`: config sai thì bot `config_invalid`, không xin lease; đổi file thì `set_behavior_config` trong ≤ 2 s; file sai lúc chạy giữ bản cũ và log `INVALID`; không còn `KTM_BOT_MAIN_QUEST_DIR` |
+| `src/gameplay` (brain) | chuyển `set_behavior_config` cho mọi con; `activity_check_ms` từ config; không còn `expand()` |
+| `quest` | `quest_max_completed`, `npc_probe_*`, `decision_ms`, khóa kỹ thuật từ config; `behavior_hardcode` PASS |
+| `combat` | `hunt_reject_limit`, `hunt_target_radius`, `hunt_max_actions` từ config; PASS |
+| `movement` | `route_*`, `stuck_*` từ config; `RouteRules` không có mặc định; PASS |
+| `survival` | `food_*`, `potion_*`, `revive*`, `sit_*`, `supply_retry_ms`, `item_click_ms` từ config; không còn `safe_map`; PASS |
+| `economy` | `equip*`, `enhance*`, `sell*`, `buy_max_spend`, `trade_money`, `craft_allow_cost` từ config; PASS |
+| `loot` | `loot`, `loot_*` từ config; `loot = false` thì không nhặt; PASS |
+| `build` | `decision_ms`, `reply_ms` từ config; PASS |
+| `social` | không dùng `PolicyValues`; khóa tổ đội vào schema khi nối vào bộ não |
+| dashboard | form sinh từ schema (thêm khóa vào schema là hiện trên form, không sửa Python/JS); test `dashboard` sửa, về mặc định, 409, 422; PASS |
+| Ca 175 (agent điều phối) | đổi `potion_hp_percent` của một bot trên dashboard thì log `behavior-config=APPLIED` và bot uống theo ngưỡng mới, không vào lại game |

@@ -1,5 +1,6 @@
 #pragma once
 
+    #include "../../../libs/gametypes/src/contract/behavior_config.hpp"
     #include "../../../libs/gametypes/src/contract/connection.hpp"
     #include "../../../libs/gametypes/src/contract/game_data.hpp"
     #include "../../../libs/gametypes/src/contract/game_io.hpp"
@@ -52,6 +53,11 @@
         contracts::TraceBook& traces;
         std::string worker_id;
         FrameTap* frames = nullptr;  // bên nhận khung; nullptr = không có
+        // Config hành vi (contract config-hanh-vi, config/README.md). Có thì worker: nạp load(bot) trước khi nhận lease,
+        // lỗi thì không chạy bot đó (mark_status "config_invalid", log behavior-config=INVALID); hợp lệ thì
+        // brain->set_behavior_config trước nhịp đầu; mỗi giây so stamp(bot), đổi thì nạp lại: hợp lệ thì áp ngay
+        // (behavior-config=APPLIED), sai thì giữ bản hợp lệ trước và báo INVALID. nullptr = đường cũ (bảng settings).
+        contracts::BehaviorFiles* behavior = nullptr;
     };
     // Chạy tới khi nhận tín hiệu dừng. world rỗng = mọi world. Trả mã thoát.
     int run(WorkerPorts ports, const std::string& world);

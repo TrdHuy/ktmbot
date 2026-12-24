@@ -37,6 +37,16 @@ Contract B4 (kinh tế, bỏ file luật ghim SHA):
 - Tiêu chí xong: test brain với `resources_dir` chỉ có `policy.txt` vẫn dựng đủ con, không `failed`;
   `grep -rn "config_sha\|\.sha256" src/gameplay` chỉ còn ở test cũ đã ghi rõ.
 
+Contract config hành vi (`config/README.md`):
+
+- Bộ não override `set_behavior_config` và chuyển bản mới cho mọi con (Mover, Buyer, Hunter, Builder, Survival, Looter,
+  Outfitter, Crafter, hoạt động). Danh sách hoạt động lấy từ `activity_order` và `activity_main_quest`; nhịp chọn
+  hoạt động từ `activity_check_ms`; khoảng click từ `item_click_ms`.
+- Bỏ `expand()` và khóa `resources_dir`: `policy.txt`, `hunt-policy.txt`, `npc-probe.txt`, `movement-recovery.txt`
+  thành khóa của schema (bảng "Kiểm kê"). Khóa của từng module con ghi trong AGENTS của con chỉ còn là tham chiếu tới
+  schema, không ghi giá trị mặc định.
+- Tiêu chí xong: `python3 tests/behavior_hardcode_test.py . src/gameplay` và từng module con PASS.
+
 Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối chiếu hành trình dở chạy ở nhịp đầu của phiên mới (lỗi lộ ra ở nhịp đó, không chặn vào thế giới); `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
 
 ## Contract dùng
