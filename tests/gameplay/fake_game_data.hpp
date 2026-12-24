@@ -16,6 +16,7 @@ public:
     std::map<int,contracts::QuestDef> quests;
     std::vector<int> chain;                 // main_line(): thứ tự chính tuyến
     std::vector<contracts::ShopOffer> shop;  // offers(): mọi ưu đãi, lọc theo vật phẩm
+    std::vector<contracts::RevivePoint> villages;   // revive_points(): NewbieVillages
     // Map 640x640, ô 20: 32x32 ô theo cột, mọi ô đi được.
     contracts::MapInfo& add_map(int id,int level=0,bool copy_scene=false,bool allow_attack=true){
         auto& m=maps[id];m.id=id;m.level=level;m.copy_scene=copy_scene;m.allow_attack=allow_attack;
@@ -36,5 +37,6 @@ public:
     }
     const contracts::QuestDef* quest(int id) const override { auto it=quests.find(id); return it==quests.end()?nullptr:&it->second; }
     std::vector<int> main_line() const override { return chain; }
+    std::vector<contracts::RevivePoint> revive_points() const override { return villages; }
 };
 } // namespace ktmbot::tests

@@ -116,5 +116,24 @@ int main(){try{
         check(f.w.tick(*f.h,10)!=c::TickResult::failed,"sai vũ khí không dừng săn");
         check(f.cast()==199,"cầm chùy không gửi đòn tay không; hết thời gian bỏ qua thì dùng lại 199");
     }
+    {   // Role chết khi đòn đang chờ (không có trúng): đóng rejected, không dừng săn, không đi, giữ mục tiêu.
+        Fight f({1,194},true);
+        check(f.cast()==194,"gửi đòn");
+        f.w.receiver.world.character.role.set(16,I(0));
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&!f.h->status().busy,"chết khi đòn đang chờ: không dừng, không bận");
+        check(f.h->status().reason=="role dead; survival owns revival","lý do chờ hồi sinh");
+        const auto sent=f.w.frames.size();
+        for(int i=0;i<3;++i)check(f.w.tick(*f.h)!=c::TickResult::failed,"chết thì chờ");
+        check(f.w.frames.size()==sent,"chết thì không đánh, không đi");
+        f.w.receiver.world.character.role.set(16,I(100));
+        check(f.cast()==194,"hồi sinh xong thì săn tiếp");
+    }
+    {   // Server trả Caster_Is_Dead (10) cho đòn đang chờ: không phải lỗi săn.
+        Fight f({1,194},true);
+        check(f.cast()==194,"gửi đòn");
+        f.w.receiver.world.character.role.set(16,I(0));
+        f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(10)}}});
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&!f.h->status().busy,"ack 10 khi chết: không dừng");
+    }
     std::cout<<"gameplay-combat=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-combat=FAIL "<<e.what()<<"\n";return 1;}}

@@ -5,6 +5,7 @@
 #include "../../src/session/gameplay_catalog.hpp"
 #include "fake_game_data.hpp"
 #include <ktmcore/session/batch.hpp>
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -228,6 +229,63 @@ static void blocked_reasons(){
     check(!far.brain->scene_pulse_allowed(),"không gửi xung vị trí khi đang chờ xác nhận di chuyển");
 }
 
-int main(){try{accept_hunt_and_turn_in();portal_region();blocked_reasons();
+
+// Ca chạy thật (bot cấp 12 chết ở map 101 trên đường tới map 38): role chết giữa lúc di chuyển không làm bộ não dừng.
+// Mover đóng ý định đi (rejected theo snapshot server), bỏ mục tiêu; Survival hồi sinh về thôn; nhiệm vụ săn giao lại
+// việc và Mover tránh map vừa chết (đi đường vòng 6>51>52>35 thay vì 6>50>35).
+static std::shared_ptr<ktmbot::tests::FakeGameData> deadly_route(){
+    auto d=game();
+    d->maps[6].type="village";d->maps[town].type="fight";
+    d->add_map(50).type="fight";d->add_map(51).type="city";d->add_map(52).type="city";
+    d->gate_list={{6,1,{300,100},60,50,{100,100}},{50,2,{300,300},60,town,{100,100}},
+                  {6,3,{100,300},60,51,{100,100}},{51,4,{300,300},60,52,{100,100}},{52,5,{300,300},60,town,{100,100}}};
+    d->villages={{6,{200,200}}};
+    return d;
+}
+static void death_mid_move(bool journey){
+    logs.str("");
+    auto cfg=config();if(journey)cfg.policy["movement-recovery"]="limit 2 15000 250";
+    Driver d(deadly_route(),cfg);
+    const s::List active{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}}}};
+    auto bind=[&](int map,int x,int y,I hp){
+        d.bind(map,x,y,active,{});
+        auto& role=d.receiver.world.character.role;
+        role.set(16,hp);role.set(10,I(0));role.set(15,I(0));role.set(7,I(0));role.set(41,I(1000));
+        role.set(19,I(100));role.set(21,I(100));role.fields.emplace_back(36,s::Value{s::List{}});
+        d.receiver.world.goods.storage.replace(0,{});
+    };
+    bind(50,100,100,100);
+    for(int i=0;i<4&&d.sent.empty();++i)check(d.tick()!=c::TickResult::failed,"săn ở map khác: đi tới cổng");
+    check(!d.sent.empty()&&d.sent.back().command==107,"đi tới cổng 50>35 (107)");
+    check(d.log().find("kind=move monster=2201")!=std::string::npos,"Hunter giao Mover đi tới map săn");
+    // Bị đánh chết giữa đường (hp 0 trong snapshot server).
+    d.receiver.world.character.role.set(16,I(0));
+    for(int i=0;i<3;++i)check(d.tick()!=c::TickResult::failed,"chết giữa lúc đi không làm bộ não dừng");
+    check(d.log().find("main-move=DEAD task=117")!=std::string::npos,"Mover ghi lý do chết");
+    check(d.rejected==1&&d.indeterminate==0,"ý định đi đóng rejected bằng snapshot, không để indeterminate chặn nhật ký");
+    check(d.brain->status().reason.find("brain")==std::string::npos,"không có lỗi bộ não");
+    check(std::count_if(d.sent.begin(),d.sent.end(),[](const s::Frame& f){return f.command==50011;})==1,"Survival gửi hồi sinh về thành (50011)");
+    check(d.started.back().capability_id!="b1.move","không đi tiếp khi đang chết");
+    // Server hồi sinh ở thôn 6 (NewbieVillages), bot vào vùng mới.
+    d.message(119,"monster_realive_data",{{1,{I(17)}},{2,{I(200)}},{3,{I(200)}},{4,{I(0)}},{5,{I(100)}},{6,{I(100)}},{7,{I(100)}},{8,{I(100)}}});
+    d.text(162,"17:6:200:200:0:0");
+    for(int i=0;i<3&&d.sent.back().command!=123;++i)check(d.tick()!=c::TickResult::failed,"server đổi map hồi sinh");
+    check(d.sent.back().command==123,"trả lời đổi map về thôn (123)");
+    d.message(123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(6)}},{4,{I(200)}},{5,{I(200)}},{6,{I(0)}},{7,{I(-1)}}});
+    auto entry=d.brain->region_entry();
+    check(entry&&entry->destination_map==6,"chờ vào vùng ở thôn 6");
+    auto* out=std::cout.rdbuf(logs.rdbuf());
+    const bool entered=d.with_io([&](c::GameIo& io){return d.brain->region_entered(io);});
+    std::cout.rdbuf(out);
+    check(entered,"hồi sinh xác nhận ở thôn 6");
+    check(d.log().find("main-recovery=CONFIRMED kind=town-revive")!=std::string::npos,"Survival xác nhận hồi sinh");
+    // Nhiệm vụ giao lại việc: đi lại tới map săn, tránh map 50 vừa chết.
+    const auto before=d.sent.size();
+    for(int i=0;i<6&&d.sent.size()==before;++i)check(d.tick()!=c::TickResult::failed,"sau hồi sinh săn tiếp");
+    check(d.sent.size()>before&&d.sent.back().command==107,"đi lại tới map săn");
+    check(d.log().find("main-route=DETOUR task=117 path=6>51>52>35 avoid=50")!=std::string::npos,"tránh map vừa chết khi còn đường khác");
+}
+
+int main(){try{accept_hunt_and_turn_in();portal_region();blocked_reasons();death_mid_move(false);death_mid_move(true);
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}

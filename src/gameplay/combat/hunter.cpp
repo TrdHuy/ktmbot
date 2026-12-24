@@ -161,6 +161,7 @@ class BasicHunter final : public Hunter {
            now-at->second>std::max<std::uint64_t>(std::uint64_t(c.learned.cooldown),limits_.reply_ms))cd.give_up_update();
         return cd.ready(c.id,c.learned.start,c.learned.cooldown,now);
     }
+    static constexpr std::int64_t caster_is_dead=10;   // KTSkillManager.UseSkillResult.Caster_Is_Dead
     static std::uint64_t skip_ms(std::int64_t code){
         if(code==6)return 1000;                        // hồi chiêu: thử lại sớm
         if(code==3||code==17||code==18)return 5000;    // thiếu nội lực, sinh lực, thể lực
@@ -182,6 +183,30 @@ class BasicHunter final : public Hunter {
     bool go(int map,geo::Position at,const std::string& extra){
         return mover_.go({map,{int(at.x),int(at.y)},0,"task="+task()+" "+extra});
     }
+    // Role đã chết theo snapshot server mới (thẻ 16 có mặt và <= 0). Thiếu thẻ thì không coi là chết.
+    static bool role_dead(const contracts::CoreStateView& view){
+        if(!view.fresh_for(view.session))return false;
+        for(const auto& [key,value]:view.server_state->character.role.fields)if(key==16){
+            const auto* n=std::get_if<std::int64_t>(&value.data);
+            return n&&*n<=0;
+        }
+        return false;
+    }
+    // Đòn đang chờ mà role chết (hoặc server trả Caster_Is_Dead): server không xuất chiêu cho role chết
+    // (KTSkillManager.UseSkill trả Caster_Is_Dead), đóng rejected bằng snapshot, bỏ mục tiêu, để Survival hồi sinh.
+    TickResult close_dead(GameIo& io,const char* why){
+        auto& p=*pending_;const auto& view=io.view;const auto& role=view.server_state->character.role;
+        const auto evidence="server hunt-rejected task="+task()+";map="+std::to_string(role.number(12))+
+            ";actor="+std::to_string(p.actor)+";role-dead=1;hp="+std::to_string(role.number(16))+";"+why;
+        if(!io.finish({p.request,contracts::RequestPhase::rejected,true,true},view.session,evidence,false)){
+            fail("dead role cast journal refused");return TickResult::failed;
+        }
+        std::cout<<"main-step=REJECTED task="<<task()<<" kind=hunt-cast role-dead=1 generation="
+                 <<view.session.connection_generation<<"\n"<<std::flush;
+        pending_.reset();target_.reset();wait_until_=0;next_=io.now_ms+limits_.decision_ms;
+        block("role dead; survival owns revival");
+        return TickResult::idle;
+    }
     TickResult tick_pending(GameIo& io){
         auto& p=*pending_;const auto& view=io.view;const auto now=io.now_ms;
         if(!contracts::same_authority(p.request.session,view.session)){
@@ -189,6 +214,7 @@ class BasicHunter final : public Hunter {
         }
         if(!io.budget.can_dispatch(view))return TickResult::working;
         const auto& role=view.server_state->character.role;const int map=int(role.number(12));
+        if(map==p.map&&role_dead(view)&&!p.hit.hit()&&!p.hit.ambiguous()&&!p.hit.denial(now))return close_dead(io,"no-hit-observed");
         if(now>=p.request.deadline_monotonic_ms){
             (void)unresolved(io.finish,"hunt cast deadline elapsed; no replay");
             fail("hunt cast deadline elapsed; no replay");return TickResult::failed;
@@ -201,6 +227,7 @@ class BasicHunter final : public Hunter {
             fail("conflicting or unreviewed cast evidence; no replay");return TickResult::failed;
         }
         if(auto denied=p.hit.denial(now)){
+            if(*denied==caster_is_dead)return close_dead(io,"ack=10");
             const auto evidence="server hunt-rejected task="+task()+";map="+std::to_string(map)+
                 ";actor="+std::to_string(p.actor)+";ack="+std::to_string(*denied);
             if(!io.finish({p.request,contracts::RequestPhase::rejected,true,true},view.session,evidence,false)){
@@ -292,6 +319,10 @@ public:
         if(pending_)return tick_pending(io);
         if(moving_)return drive_mover(io);
         if(!goal_)return TickResult::idle;
+        if(role_dead(view)){
+            // Chết khi đang săn hoặc đang tới map săn: giữ mục tiêu, không đi, không đánh; Survival hồi sinh rồi săn tiếp.
+            target_.reset();wait_until_=0;block("role dead; survival owns revival");return TickResult::idle;
+        }
         if(now<next_)return TickResult::working;
         next_=now+limits_.decision_ms;
         if(!io.budget.can_dispatch(view)||!io.start||!io.finish){block("authority/policy unavailable");return TickResult::working;}
