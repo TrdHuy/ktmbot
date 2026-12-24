@@ -113,14 +113,14 @@ Giao diện, ở trang chi tiết bot:
 
 Tiêu chí xong của PR cài đặt:
 
-- `tests/dashboard_journal_test.py` (CTest `dashboard_journal_criteria`, cờ `KTMBOT_JOURNAL_CRITERIA`) đạt. Test kiểm:
+- `tests/dashboard_journal_test.py` (CTest `dashboard_journal_criteria`, chạy ở mọi lần build) đạt. Test kiểm:
   - lọc theo loại, chữ, thời gian và `limit`/`cut`;
   - đọc qua nhiều file và nhiều ngày;
   - che bí mật cả khi xem lẫn khi tải;
   - từ chối id lạ hoặc đường dẫn lạ;
   - đủ route API và mục giao diện.
 - Ảnh chụp mục Nhật ký trong PR cài đặt.
-- PR cài đặt bỏ cờ cho test này.
+- PR cài đặt `feat/nhat-ky-bot` đã bỏ cờ `KTMBOT_JOURNAL_CRITERIA`.
 
 ## Hành vi từng bot
 

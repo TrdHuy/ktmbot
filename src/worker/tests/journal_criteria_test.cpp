@@ -1,5 +1,5 @@
-// Tiêu chí xong của PR cài đặt nhật ký trong worker (contract nhat-ky-bot, src/worker/AGENTS.md mục "Nhật ký"). Chỉ
-// build khi bật -DKTMBOT_JOURNAL_CRITERIA=ON; PR cài đặt bỏ cờ cho test này. Store, ConnectionPool, Brain, TraceBook
+// Tiêu chí xong của PR cài đặt nhật ký trong worker (contract nhat-ky-bot, src/worker/AGENTS.md mục "Nhật ký"). Chạy
+// ở mọi lần build (PR cài đặt đã bỏ cờ KTMBOT_JOURNAL_CRITERIA). Store, ConnectionPool, Brain, TraceBook
 // giả chép từ tests/run_test.cpp; JournalBook giả ghi lại mọi lần gọi theo thứ tự.
 #include "../contract/worker.hpp"
 #include <algorithm>

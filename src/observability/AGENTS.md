@@ -54,10 +54,10 @@ Lỗi đĩa:
 
 Tiêu chí xong của PR cài đặt:
 
-- `tests/journal_criteria_test.cpp` (CTest `module_observability_journal_criteria`, cờ `KTMBOT_JOURNAL_CRITERIA`) đạt.
+- `tests/journal_criteria_test.cpp` (CTest `module_observability_journal_criteria`, chạy ở mọi lần build) đạt.
   Test kiểm: định dạng dòng, che theo tên và theo `hide`, ghi khi chưa có `limits`, dọn theo ngày và theo dung lượng,
   không xóa file lạ, quyền file, lỗi thư mục không ném ra ngoài.
-- PR cài đặt bỏ cờ cho test này.
+- PR cài đặt `feat/nhat-ky-bot` đã bỏ cờ `KTMBOT_JOURNAL_CRITERIA`.
 
 ## Code chuyển về đây
 

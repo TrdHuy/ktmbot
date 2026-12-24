@@ -1,5 +1,5 @@
 // Tiêu chí xong của PR cài đặt nhật ký trong module observability (contract nhat-ky-bot, src/observability/AGENTS.md
-// mục "Nhật ký"). Chỉ build khi bật -DKTMBOT_JOURNAL_CRITERIA=ON; PR cài đặt bỏ cờ cho test này. Chỉ dùng contract:
+// mục "Nhật ký"). Chạy ở mọi lần build (PR cài đặt đã bỏ cờ KTMBOT_JOURNAL_CRITERIA). Chỉ dùng contract:
 // make_journal_book, BotJournal, JournalLimits.
 #include "../contract/observability.hpp"
 #include <chrono>

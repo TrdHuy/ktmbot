@@ -116,11 +116,13 @@ std::string env_text(const char* key, std::string fallback = {}) {
 struct CurrentBot {
     const std::string* id = nullptr;
     contracts::BotTracer* tracer = nullptr;
+    contracts::BotJournal* journal = nullptr;   // nhật ký hoạt động của bot (contract nhat-ky-bot)
 };
 thread_local CurrentBot current_bot;
 class BotScope {
 public:
-    BotScope(const std::string& id, contracts::BotTracer* tracer) : previous_(current_bot) { current_bot = {&id, tracer}; }
+    BotScope(const std::string& id, contracts::BotTracer* tracer, contracts::BotJournal* journal)
+        : previous_(current_bot) { current_bot = {&id, tracer, journal}; }
     ~BotScope() { current_bot = previous_; }
     BotScope(const BotScope&) = delete;
     BotScope& operator=(const BotScope&) = delete;
@@ -143,7 +145,8 @@ std::string local_stamp() {
 }
 
 // Mỗi dòng log kết thúc bằng " at=<giờ>" và, khi đang phục vụ một bot, " bot=<id>"; dòng đó cũng vào
-// trace của bot (loại "log"). Dashboard đọc hậu tố này để gắn dòng cho bot; tiền tố dòng giữ nguyên.
+// trace của bot (loại "log") và nhật ký của bot (phân loại bằng classify_journal_line, trừ dòng phiên worker đã ghi
+// thẳng). Dashboard đọc hậu tố này để gắn dòng cho bot; tiền tố dòng giữ nguyên.
 class LogStamp final : public std::streambuf {
 public:
     explicit LogStamp(std::ostream& stream) : stream_(stream), target_(stream.rdbuf(this)) {}
@@ -177,13 +180,22 @@ protected:
 
 private:
     void finish() {
-        if (current_bot.tracer) current_bot.tracer->add("log", line_);
-        line_.append(" at=").append(local_stamp());
-        if (current_bot.id) line_.append(" bot=").append(*current_bot.id);
-        line_.push_back('\n');
-        target_->sputn(line_.data(), std::streamsize(line_.size()));
-        line_.clear();
+        std::string line;
+        line.swap(line_);
+        if (current_bot.tracer) current_bot.tracer->add("log", line);
+        // Nhật ký có thể in "journal=FAIL" ra chính luồng này: dòng đó không quay lại nhật ký.
+        if (current_bot.journal && !in_journal_ && !contracts::journal_line_owned_by_worker(line)) {
+            in_journal_ = true;
+            const auto entry = contracts::classify_journal_line(line);
+            current_bot.journal->record(entry.kind, entry.event, entry.text);
+            in_journal_ = false;
+        }
+        line.append(" at=").append(local_stamp());
+        if (current_bot.id) line.append(" bot=").append(*current_bot.id);
+        line.push_back('\n');
+        target_->sputn(line.data(), std::streamsize(line.size()));
     }
+    static inline thread_local bool in_journal_ = false;
     std::ostream& stream_;
     std::streambuf* target_;
     std::string line_;
@@ -193,8 +205,9 @@ private:
 // mang bot=<id>. Không thêm luật chơi.
 class ScopedBrain final : public contracts::Brain {
 public:
-    ScopedBrain(std::string id, contracts::BotTracer* tracer, std::unique_ptr<contracts::Brain> inner)
-        : id_(std::move(id)), tracer_(tracer), inner_(std::move(inner)) {}
+    ScopedBrain(std::string id, contracts::BotTracer* tracer, contracts::BotJournal* journal,
+                std::unique_ptr<contracts::Brain> inner)
+        : id_(std::move(id)), tracer_(tracer), journal_(journal), inner_(std::move(inner)) {}
     contracts::TickResult tick(contracts::GameIo& io) override { auto s = scope(); return inner_->tick(io); }
     void observe(const ktmcore::serialization::Frame& frame, const ktmcore::session::WorldEvent& event,
                  const contracts::GameIo& io) override { auto s = scope(); inner_->observe(frame, event, io); }
@@ -217,9 +230,10 @@ public:
 
 private:
     // Trả theo giá trị (C++17 bảo đảm không chép), sống tới hết câu lệnh gọi bộ não.
-    [[nodiscard]] BotScope scope() const { return BotScope(id_, tracer_); }
+    [[nodiscard]] BotScope scope() const { return BotScope(id_, tracer_, journal_); }
     std::string id_;
     contracts::BotTracer* tracer_;
+    contracts::BotJournal* journal_;
     std::unique_ptr<contracts::Brain> inner_;
 };
 
@@ -282,6 +296,7 @@ int contracts::run_worker(const std::vector<std::string>& args) {
     CurlGlobal curl;
     std::unique_ptr<contracts::Store> store;
     std::unique_ptr<contracts::TraceBook> traces;
+    std::unique_ptr<contracts::JournalBook> journals;
     std::unique_ptr<contracts::ConnectionPool> connections;
     std::unique_ptr<contracts::BehaviorFiles> behavior;
     std::shared_ptr<const contracts::GameData> data;
@@ -309,6 +324,8 @@ int contracts::run_worker(const std::vector<std::string>& args) {
         trace_options.dir = env_text("KTM_BOT_TRACE_DIR", args[1] + ".trace");
         trace_options.max_bytes_per_bot = std::size_t(env_int("KTM_BOT_TRACE_MAX_MB", 16, 1, 4096)) * 1024 * 1024;
         traces = observability::make_trace_book(trace_options);
+        // Nhật ký từng bot (contract nhat-ky-bot): luôn ghi; giữ bao lâu, bao nhiêu do config hành vi của bot.
+        journals = observability::make_journal_book({env_text("KTM_BOT_JOURNAL_DIR", args[1] + ".journal")});
         connections = session::make_connection_pool(std::size_t(env_int("KTM_BOT_MAX_AUTH", 8, 1, 256)));
     } catch (const std::exception& e) {
         std::cerr << "worker-summary=FAIL reason=" << e.what() << "\n";
@@ -316,17 +333,20 @@ int contracts::run_worker(const std::vector<std::string>& args) {
     }
     auto tap = make_viewer_tap();
     auto& book = *traces;
-    worker::BrainFactory brain = [&book, data, gameplay_on](
+    auto& journal_book = *journals;
+    worker::BrainFactory brain = [&book, &journal_book, data, gameplay_on](
         const contracts::BotRecord& bot, const std::map<std::string, contracts::ConfigValue>& effective)
         -> std::unique_ptr<contracts::Brain> {
         auto* tracer = &book.bot(bot.id);
-        BotScope scope(bot.id, tracer);
+        auto* journal = &journal_book.bot(bot.id);    // worker đã che mật khẩu trước khi gọi factory
+        BotScope scope(bot.id, tracer, journal);
         std::unique_ptr<contracts::Brain> inner;
         if (gameplay_on) inner = gameplay::make_brain(gameplay::BrainConfig{bot, effective}, data);
         else inner = std::make_unique<OnlineOnlyBrain>();
-        return std::make_unique<ScopedBrain>(bot.id, tracer, std::move(inner));
+        return std::make_unique<ScopedBrain>(bot.id, tracer, journal, std::move(inner));
     };
-    return worker::run(worker::WorkerPorts{*store, *connections, std::move(brain), *traces, {}, tap.get(), behavior.get()},
+    return worker::run(worker::WorkerPorts{*store, *connections, std::move(brain), *traces, {}, tap.get(), behavior.get(),
+                                           journals.get()},
                        world);
 }
 
