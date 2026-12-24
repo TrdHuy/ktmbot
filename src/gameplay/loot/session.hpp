@@ -1,5 +1,5 @@
 #pragma once
-// Chép từ src/worker/loot_session.hpp (đường cũ còn chạy song song); khác: kiểu nhật ký lấy từ game_io.hpp.
+// Chép từ src/worker/loot_session.hpp (đường cũ đã xóa ở PR ghép); khác: kiểu nhật ký lấy từ game_io.hpp.
 #include "evidence.hpp"
 #include "../../../libs/gametypes/src/contract/game_io.hpp"
 #include <ktmcore/session/pulse.hpp>

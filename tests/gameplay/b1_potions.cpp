@@ -1,5 +1,6 @@
-#include "../../src/worker/potion_session.hpp"
-#include "../../src/session/protocol/gameplay_catalog.hpp"
+#include "../../src/gameplay/survival/potion_session.hpp"
+#include "../../src/gameplay/quest/observed.hpp"
+#include "../../src/session/gameplay_catalog.hpp"
 #include "../../src/persistence/store.hpp"
 #include <chrono>
 #include <filesystem>
@@ -9,8 +10,8 @@
 #include <stdexcept>
 
 namespace c=ktmbot::contracts;
-namespace b=ktmbot::gameplay::combat;
-namespace w=ktmbot::worker;
+namespace b=ktmbot::gameplay::survival;
+namespace w=ktmbot::gameplay::survival;
 namespace db=ktmbot::persistence;
 namespace s=ktmcore::serialization;
 using I=std::int64_t;

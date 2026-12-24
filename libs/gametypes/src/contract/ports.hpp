@@ -81,12 +81,18 @@ public:
     [[nodiscard]] virtual bool has_pending_drop() const = 0;
 };
 
-// Phát triển nhân vật: điểm tiềm năng, vào phái, nhánh, kỹ năng.
+// Phát triển nhân vật: vào phái, cộng điểm tiềm năng và điểm kỹ năng theo nhánh. Phái, nhánh, trọng số và dịch vụ
+// vào phái tra GameData lúc chạy (factions(), services()), không có bảng phái viết tay.
+// faction = 0: Builder chọn ngẫu nhiên đều trong các phái hợp giới tính bot (FactionDef::sex_limit -1 hoặc bằng
+// RoleData.RoleSex) và có dịch vụ vào phái dùng được. branch = 0: Builder tự chọn nhánh (AGENTS.md của build).
 struct FactionGoal { int faction = 0; int branch = 0; std::string why; };
 class Builder : public Capability {
 public:
+    // Nhận việc vào phái. false (lý do ở status().reason) nếu đã có phái, đang bận, phái không hợp giới tính hoặc
+    // không có dịch vụ vào phái dùng được. true thì các nhịp sau tự làm: dùng vật phẩm hoặc đi tới NPC, chọn hội
+    // thoại theo NpcService, rồi trả done khi server báo phái mới (50003 hoặc RoleData của phiên mới).
     virtual bool join_faction(const FactionGoal& goal) = 0;
-    [[nodiscard]] virtual int faction() const = 0;
+    [[nodiscard]] virtual int faction() const = 0;   // phái server báo; 0 = chưa vào phái
 };
 
 // Một hoạt động game (chính tuyến, Bạch Hổ Đường, Quân Doanh...). Sống sót không phải hoạt động.

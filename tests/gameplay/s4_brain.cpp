@@ -2,7 +2,7 @@
 // theo xác nhận của server, trả nhiệm vụ, rồi đăng nhập lại để kiểm trạng thái đã lưu (max_completed=1).
 // Gói server dựng bằng schema thật của core; bộ não chỉ thấy GameIo (architecture §8).
 #include "../../src/gameplay/contract/gameplay.hpp"
-#include "../../src/session/protocol/gameplay_catalog.hpp"
+#include "../../src/session/gameplay_catalog.hpp"
 #include "fake_game_data.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <iostream>

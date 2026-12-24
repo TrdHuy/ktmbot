@@ -45,6 +45,18 @@ int main() {
     CHECK(!movement::route_wait_ms(4000,10,20000));
     CHECK(!movement::route_wait_ms(4000,0,120000));
     CHECK(!movement::route_wait_ms(-1,10,120000));
+    // Đường dài hơn một lần đi: cắt chặng trên chính đường đã kiểm, chặng vừa thời gian cho phép.
+    {
+        const double reach=movement::route_reach(10,60000);
+        CHECK(reach>0&&movement::route_wait_ms(reach,10,60000).has_value());
+        const std::vector<ktmcore::gameplay::Position> path{{0,0},{1000,0},{1000,5000}};
+        const auto leg=movement::route_leg(path,reach);
+        CHECK(!movement::route_wait_ms(6000,10,60000));   // cả đường không vừa một lần đi
+        CHECK(leg&&leg->x==1000&&leg->y>0&&leg->y<5000);
+        CHECK(movement::route_wait_ms(1000+leg->y,10,60000).has_value());
+        CHECK(!movement::route_leg(path,0)&&!movement::route_leg({{0,0}},reach));
+        CHECK(!movement::route_leg(path,1e9));   // cả đường đã vừa thì không cắt
+    }
     CHECK(move.command && move.command->packet.command == 107 &&
            move.command->source_map == 1 && !move.result.succeeded_for(authority));
     terrain.segment_clear = [](ktmcore::gameplay::Position,ktmcore::gameplay::Position) { return false; };

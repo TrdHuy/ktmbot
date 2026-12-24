@@ -1,5 +1,4 @@
 # Module worker: vòng worker theo contract (run.cpp). Contract là public, phần cài đặt private.
-# Đường cũ (daemon.cpp, run_daemon) vẫn build trong target ktmbot-worker ở CMakeLists.txt gốc tới khi ghép.
 add_library(ktmbot_worker STATIC run.cpp)
 target_include_directories(ktmbot_worker PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_worker PUBLIC ktmbot_lib_gametypes)

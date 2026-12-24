@@ -1,11 +1,13 @@
 // make_main_quest: hoạt động chính tuyến theo dữ liệu. Chép MainQuest::tick của src/worker/main_quest.hpp:
 // chọn nhiệm vụ (main_goal), nhận/trả qua hội thoại NPC, dùng vật phẩm đã duyệt, dò quanh NPC chưa thấy,
-// và giao phần đi lại cho Mover, săn quái cho Hunter, mua cho Buyer. Không gửi gói của con khác.
+// và giao phần đi lại cho Mover, săn quái cho Hunter, mua cho Buyer, vào phái cho Builder. Không gửi gói của con khác.
 #include "contract/quest.hpp"
 #include "item_objective.hpp"
 #include "npc_approach.hpp"
 #include "policy_values.hpp"
+#include <ktmcore/gameplay/graph.hpp>
 #include <ktmcore/session/play_actions.hpp>
+#include <algorithm>
 #include <climits>
 #include <iomanip>
 #include <iostream>
@@ -72,7 +74,7 @@ class MainQuest final : public Activity {
     std::string id_="main_quest";
     policy::Bounded limits_;
     Catalog tasks_;
-    int current_task_=0;
+    int current_task_=0,joining_task_=0;   // nhiệm vụ đã giao Builder việc vào phái
     std::uint64_t traced_menu_=0;
     std::map<std::pair<int,int>,ItemUseRule> item_rules_;
     unsigned npc_probes_=0;float npc_probe_radius_=0;
@@ -132,7 +134,7 @@ class MainQuest final : public Activity {
         auto& world=io.receiver.world;
         for(const auto& [key,rule]:item_rules_)world.items.insert(rule.item);
         observed_.bind(world,io.view.session);
-        bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;
+        bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         ensure_known();
     }
     std::vector<contracts::NpcSpot> spots(int code)const{
@@ -142,6 +144,27 @@ class MainQuest final : public Activity {
             const Walk w{data_->map(n.map)};
             if(n.npc==code&&w.walkable({float(n.at.x),float(n.at.y)}))out.push_back(n);
         }
+        return out;
+    }
+    // Số chặng cổng từ map tới từng chỗ đặt NPC, chỉ qua cổng tới map không phải phụ bản và đủ cấp.
+    // Mover vẫn tự kiểm đường đi thật; đây chỉ là thứ tự thử.
+    std::vector<contracts::NpcSpot> nearest_first(std::vector<contracts::NpcSpot> all,int map,int level)const{
+        ktmcore::gameplay::MapGraph graph;
+        for(const auto& g:data_->gates()){
+            const auto* to=data_->map(g.to_map);
+            if(to&&!to->copy_scene&&g.from_map!=g.to_map&&to->level<=level)graph.add(g.from_map,g.to_map,1);
+        }
+        auto hops=[&](int goal)->std::size_t{
+            if(goal==map)return 0;
+            const ktmcore::gameplay::MapId goals[]{goal};
+            const auto path=graph.path(map,goals);
+            return path.size()<2?SIZE_MAX:path.size()-1;
+        };
+        std::vector<std::pair<std::size_t,contracts::NpcSpot>> ranked;
+        for(auto& n:all)ranked.emplace_back(hops(n.map),n);
+        std::stable_sort(ranked.begin(),ranked.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+        std::vector<contracts::NpcSpot> out;
+        for(auto& [h,n]:ranked)out.push_back(n);
         return out;
     }
     std::optional<geo::Position> landmark(int map,int code,geo::Position here)const{
@@ -368,6 +391,19 @@ public:
         const bool use=active&&t.target_type==4&&!quest::ready(t,*active);
         const bool buy=active&&t.target_type==3&&!quest::ready(t,*active);
         if(active&&t.target_type==5&&!quest::ready(t,*active)){block("waiting for server-observed transfer progress");return TickResult::idle;}
+        if(active&&t.target_type==9&&!quest::ready(t,*active)){
+            // Vào phái: chỉ giao việc một lần. Bộ não tick Builder, quest không gửi gói trong lúc chờ.
+            // Đã có phái thì server tự tính tiến độ (139), chỉ chờ.
+            if(ports_.builder.faction()!=0){block("waiting for server-observed faction progress");return TickResult::idle;}
+            if(joining_task_!=t.id){
+                if(!ports_.builder.join_faction({0,0,"nhiệm vụ "+std::to_string(t.id)})){
+                    block(ports_.builder.status().reason);return TickResult::idle;
+                }
+                joining_task_=t.id;last_reason_.clear();
+                std::cout<<"main-step=DELEGATED task="<<t.id<<" kind=join-faction\n"<<std::flush;
+            }
+            return TickResult::working;
+        }
         if(buy){
             auto item=required_item(t);
             if(!item){block("no reviewed shop rule or observed shop NPC");return TickResult::idle;}
@@ -382,7 +418,9 @@ public:
         auto target=landmark(map,code,here);
         if(!target){
             // NPC ở map khác: Mover tìm cổng đủ cấp và đi từng chặng.
-            for(const auto& spot:spots(code))
+            // Cùng mã NPC có thể đặt ở nhiều map (DestMapCode âm: server nhận NPC đúng mã ở bất kỳ đâu).
+            // Thử chỗ ít chặng cổng nhất trước, như người chơi đi tới NPC gần nhất.
+            for(const auto& spot:nearest_first(spots(code),map,int(role.number(5))))
                 if(ports_.mover.go({spot.map,spot.at,0,"task="+std::to_string(t.id)+" npc="+std::to_string(code)})){
                     moving_=true;probe_point_.reset();probe_after_=0;return drive_mover(io);
                 }
@@ -455,7 +493,10 @@ public:
             }
             if(p.kind==Kind::complete||p.kind==Kind::answer){
                 if(!active||!reward_capacity(t,world)||!item_totals(world)||t.bound_coins!=0){
-                    block("reward capacity/shape not verified");return TickResult::idle;
+                    block("reward capacity/shape not verified active="+std::to_string(active!=nullptr)+
+                          " rewards="+std::to_string(fixed_items(t).has_value())+" bag="+std::to_string(item_totals(world).has_value())+
+                          " rows="+std::to_string(world.goods.storage.rows(0).size())+" slots="+std::to_string(world.character.role.number(25))+
+                          " award="+t.reward_items+" other="+t.other_rewards);return TickResult::idle;
                 }
                 p.items=*item_totals(world);p.gain=observed_.gained();p.silver=role.number(7);p.bound=role.number(41);
                 if(t.target_type==5||t.target_type==2){auto item=required_item(t);if(!item||unequipped_count(world,*item)<t.target_num){block("transfer items absent");return TickResult::idle;}}
@@ -492,7 +533,7 @@ public:
         if(!observed_.valid_for(io.view.session)){
             for(const auto& [key,rule]:item_rules_)io.receiver.world.items.insert(rule.item);
             observed_.bind(io.receiver.world,io.view.session);
-            bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;
+            bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         }
         observed_.observe(frame.command,ev,*io.view.server_state,io.view.session,io.now_ms);
         if(const auto& menu=observed_.menu();menu&&menu->serial!=traced_menu_){
@@ -502,6 +543,7 @@ public:
         if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;bag_rewritten_at_=io.now_ms;}
     }
     void interrupted(const contracts::FinishIntent& finish)override{
+        joining_task_=0;   // phiên sau chưa có phái thì giao lại
         if(pending_){(void)unresolved(finish);fail("connection lost with pending action; manual reconciliation required");}
     }
     [[nodiscard]] CapabilityStatus status()const override{

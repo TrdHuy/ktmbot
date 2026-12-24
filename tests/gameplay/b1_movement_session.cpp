@@ -1,7 +1,7 @@
-#include "../../src/worker/movement_session.hpp"
+#include "../../src/gameplay/movement/journey.hpp"
 #include "../../src/gameplay/movement/grid.hpp"
 #include "../../src/gameplay/movement/ordinary_recovery.hpp"
-#include "../../src/session/protocol/gameplay_catalog.hpp"
+#include "../../src/session/gameplay_catalog.hpp"
 #include "../../src/persistence/store.hpp"
 #include <filesystem>
 #include <cstdlib>
@@ -12,7 +12,7 @@
 
 namespace c=ktmbot::contracts;
 namespace m=ktmbot::gameplay::movement;
-namespace w=ktmbot::worker;
+namespace w=ktmbot::gameplay::movement;
 namespace db=ktmbot::persistence;
 namespace s=ktmcore::serialization;
 using I=std::int64_t;
