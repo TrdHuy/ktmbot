@@ -194,6 +194,22 @@ Thay `Behavior` cứng và `PolicyValues` (đã xóa ở bước 8) bằng confi
 - Tiêu chí xong: `src/tests/behavior_config_test.cpp` (test `lib_gametypes_behavior_config`) đạt; đã bỏ cờ, chạy ở mọi
   lần build. Bước 8 đã xóa `PolicyValues`, `enabled_activities` và `behavior.hpp` (`struct Behavior`).
 
+## Luôn ở trong game (contract `contract/luon-trong-game`)
+
+Owner chốt 24/12/2026: bot ở trong game như client thật, không tự đăng nhập lại vì bất kỳ lý do gì; chỉ vào lại khi
+người vận hành tắt rồi bật bot trên dashboard.
+
+- `game_io.hpp`: `TickResult` chỉ còn `idle`, `working`, `done`, `failed`; `RegionEntry::cause` (`portal`, `travel`,
+  `revive`); `Brain::region_entered` true/false đều giữ phiên; mỗi Brain sống đúng một phiên.
+- `ports.hpp`: `Mover`/`Survival::region_entered` xác nhận ngay trong phiên bằng map, tọa độ của 123.
+- `connection.hpp`: `SessionEndCause`, `SessionEnd`, `session_end_cause_name`; hook `on_online`, `on_map_change`,
+  `on_ended`; `GameConnection::end`, `ended`; pha `ended`. Bỏ `reload`, `suspend`, `approve_region_entry`,
+  `on_disconnect`, `reconnect_budget`, `retry_backoff_ms`, `reconnects`, `backoff`, `failed`.
+- `store.hpp`: trạng thái `disconnected`, bỏ `recovering`.
+- Các phần bỏ đã xóa hết ở PR cài đặt `feat/luon-trong-game`; test bảo vệ `tests/in_game_guard_test.py` (CTest
+  `in_game_guard`, chạy luôn) kiểm không còn đường nào tự đăng nhập lại.
+- `tests/contract_test.cpp` kiểm tên ổn định của `SessionEndCause` và giá trị mặc định của `SessionEnd`.
+
 ## Contract cung cấp
 
 `src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `behavior_config`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.

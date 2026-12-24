@@ -78,7 +78,7 @@ int main(){try{
         check(w.outcomes.size()==1&&predicted(w.outcomes[0],c::RequestPhase::superseded)&&!w.reconciled[0],"chặng cũ superseded");
         auto next=decoded(w,1,"sprite_move_data");
         check(near(w,610)&&next.number(2)==x(w)&&next.number(3)==y(w)&&next.number(4)==8900,"gốc C107 mới là vị trí dự tính");
-        for(int i=0;i<6;++i)check(w.tick(*m,300)!=c::TickResult::reload,"không nạp lại khi đuổi");
+        for(int i=0;i<6;++i)check(w.tick(*m,300)!=c::TickResult::failed,"không dừng khi đuổi");
         check(m->arrived()&&x(w)==8900&&y(w)==2596&&predicted(w.outcomes.back(),c::RequestPhase::confirmed),"chặng mới tới nơi");
         check(std::count(w.sent.begin(),w.sent.end(),413)==0,"đổi đích không gửi C413");
     }
@@ -87,14 +87,14 @@ int main(){try{
         World w=world();auto m=mover();
         check(m->go(goal),"giao đích");w.tick(*m,0);w.tick(*m,600);
         relocate(w,*m,8690,2790);
-        check(w.tick(*m,10)!=c::TickResult::reload&&!w.outcomes.empty(),"161: đóng chặng");
+        check(w.tick(*m,10)!=c::TickResult::failed&&!w.outcomes.empty(),"161: đóng chặng");
         const auto& o=w.outcomes[0];
         check(o.evidence==c::Evidence::server&&o.server_observed&&o.phase==c::RequestPhase::rejected&&
               w.receipts[0].find("161")!=std::string::npos,"đóng rejected bằng bằng chứng server");
         check(x(w)==8690&&y(w)==2790&&std::count(w.sent.begin(),w.sent.end(),413)==0,"vị trí role theo 161, không C413");
         bool again=false;
         for(int i=0;i<4&&!again;++i){
-            check(w.tick(*m,100)!=c::TickResult::reload,"không nạp lại");
+            check(w.tick(*m,100)!=c::TickResult::failed,"không dừng");
             for(std::size_t k=1;k<w.sent.size();++k)if(w.sent[k]==107){
                 auto row=decoded(w,k,"sprite_move_data");again=row.number(2)==8690&&row.number(3)==2790;
             }
@@ -105,7 +105,7 @@ int main(){try{
         World w=world();auto m=mover(R"({"stuck_recovery":false})");
         check(m->go(goal),"giao đích");w.tick(*m,0);w.tick(*m,600);
         relocate(w,*m,8690,2790);
-        for(int i=0;i<4;++i)check(w.tick(*m,300)!=c::TickResult::reload,"không nạp lại");
+        for(int i=0;i<4;++i)check(w.tick(*m,300)!=c::TickResult::failed,"không dừng");
         check(!m->walking()&&!m->status().busy&&!m->arrived()&&!m->status().reason.empty()&&w.sent.size()==1,
               "stuck_recovery tắt: 161 thì dừng, nêu lý do, không tự đi lại");
     }
@@ -114,7 +114,7 @@ int main(){try{
         World w=world();auto m=mover();
         check(m->go(goal),"giao đích");w.tick(*m,0);w.tick(*m,600);
         m->cancel();
-        check(w.tick(*m,10)!=c::TickResult::reload&&w.sent.size()==2&&w.sent[1]==413,"gửi C413");
+        check(w.tick(*m,10)!=c::TickResult::failed&&w.sent.size()==2&&w.sent[1]==413,"gửi C413");
         auto stop=decoded(w,1,"sprite_stop_move");
         check(near(w,610)&&stop.number(2)==x(w)&&stop.number(3)==y(w),"C413 tại vị trí dự tính");
         check(w.outcomes.size()==1&&predicted(w.outcomes[0],c::RequestPhase::superseded)&&!m->walking()&&!m->status().busy,

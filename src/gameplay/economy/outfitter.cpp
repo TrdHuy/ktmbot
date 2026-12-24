@@ -320,7 +320,6 @@ class GearOutfitter final : public Outfitter {
     // ----- Thực hiện -----
     TickResult drive_mover(GameIo& io){
         const auto r=mover_.tick(io);
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
         if(mover_.status().busy)return TickResult::working;
         moving_=false;
@@ -329,7 +328,6 @@ class GearOutfitter final : public Outfitter {
     }
     TickResult drive_buyer(GameIo& io){
         const auto r=buyer_.tick(io);
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("purchase: "+buyer_.status().reason);return TickResult::failed;}
         if(r==TickResult::working||buyer_.status().busy)return TickResult::working;
         buying_=false;

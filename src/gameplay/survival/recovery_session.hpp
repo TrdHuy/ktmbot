@@ -104,7 +104,7 @@ class RecoverySession {
         pending_.reset();before_context_.clear();last_reason_.clear();return true;
     }
 public:
-    struct Tick {bool handled=false,reload=false;};
+    struct Tick {bool handled=false;};
     bool active()const{return pending_.has_value();}
     bool failed()const{return failed_;}
     // MainQuest calls this on every fresh role bind, even if the authority
@@ -141,44 +141,44 @@ public:
               const contracts::WorkerBudget& budget,const ktmcore::serialization::Schema& schema,
               std::int64_t server_tick,std::uint64_t now,std::uint64_t reply_ms,std::uint64_t& sequence,
               const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send){
-        if(failed_)return {true,false};
+        if(failed_)return {true};
         if(pending_){
             bool changed=std::visit([&](const auto& action){return !contracts::same_authority(action.request.session,view.session);},*pending_);
-            if(changed){fail("recovery authority changed",finish);return {true,false};}
-            if(!budget.can_dispatch(view)||!start||!finish)return {true,false};
+            if(changed){fail("recovery authority changed",finish);return {true};}
+            if(!budget.can_dispatch(view)||!start||!finish)return {true};
             const bool expired=std::visit([&](const auto& action){return now>=action.request.deadline_monotonic_ms;},*pending_);
-            if(expired){fail("recovery postcondition timed out",finish);return {true,false};}
+            if(expired){fail("recovery postcondition timed out",finish);return {true};}
             std::string invalid;bool proof=false;
             std::visit([&](auto& action){
                 if(action.ambiguous())invalid=action.reason();
                 else proof=action.confirmed(view);
             },*pending_);
-            if(!invalid.empty()){fail(invalid,finish);return {true,false};}
+            if(!invalid.empty()){fail(invalid,finish);return {true};}
             if(auto* revive=std::get_if<Revive>(&*pending_)){
                 auto packet=revive->take_forced_map_request(view,budget,schema,now);
-                if(revive->ambiguous()){fail(revive->reason(),finish);return {true,false};}
+                if(revive->ambiguous()){fail(revive->reason(),finish);return {true};}
                 if(packet){
                     // This is a single server-requested follow-up to the
                     // already durable revival, consumed before queueing.
                     if(!send||!send(packet->command,packet->body))fail("revival map reply send failed",finish);
                     else std::cout<<"main-recovery-map=QUEUED role="<<view.session.role_id
                                   <<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
-                    return {true,false};
+                    return {true};
                 }
             }
-            if(proof){const bool revive=std::holds_alternative<Revive>(*pending_);return {true,complete(view,finish)&&revive};}
-            return {true,false};
+            if(proof){(void)complete(view,finish);return {true};}
+            return {true};
         }
         if(!budget.can_dispatch(view)||!start||!finish||!send||!policy.valid()){
-            rebound();return {true,false};
+            rebound();return {true};
         }
         const auto& world=*view.server_state;
         const auto snap=recovery_detail::snapshot(world);
-        if(!snap){rebound();block("recovery role snapshot incomplete");return {true,false};}
+        if(!snap){rebound();block("recovery role snapshot incomplete");return {true};}
         bool new_entry=false;
         if(policy.sit_entry_settle_ms){
             if(!now||view.observed_at_monotonic_ms>now||snap->role!=view.session.role_id){
-                rebound();block("recovery entry clock or role mismatch");return {true,false};
+                rebound();block("recovery entry clock or role mismatch");return {true};
             }
             if(!entry_||!contracts::same_authority(entry_->authority,view.session)||
                !recovery_detail::same_position(entry_->position,*snap)||now<entry_->started){
@@ -190,14 +190,14 @@ public:
         std::optional<Action> action;
         if(snap->hp==0){
             auto rule=policy.towns.find(snap->map);
-            if(rule==policy.towns.end()){block("no revive point for map "+std::to_string(snap->map));return {true,false};}
-            if(!revive_enabled_){block("revival disabled by bot behavior");return {true,false};}
-            if(revive_attempts_>=policy.max_revives){block("configured revival budget exhausted");return {true,false};}
+            if(rule==policy.towns.end()){block("no revive point for map "+std::to_string(snap->map));return {true};}
+            if(!revive_enabled_){block("revival disabled by bot behavior");return {true};}
+            if(revive_attempts_>=policy.max_revives){block("configured revival budget exhausted");return {true};}
             while(!revive_times_.empty()&&now-revive_times_.front()>=3600000)revive_times_.pop_front();
-            if(revive_per_hour_>=0&&revive_times_.size()>=std::size_t(revive_per_hour_)){block("hourly revival limit reached");return {true,false};}
-            if(!reply_ms||now>UINT64_MAX-reply_ms){block("invalid revival deadline");return {true,false};}
+            if(revive_per_hour_>=0&&revive_times_.size()>=std::size_t(revive_per_hour_)){block("hourly revival limit reached");return {true};}
+            if(!reply_ms||now>UINT64_MAX-reply_ms){block("invalid revival deadline");return {true};}
             auto plan=plan_town_revive(rule->second,view,budget,schema,now,now+reply_ms,next_intent("town-revive"));
-            if(!plan.command){block(plan.result.reason);return {true,false};}action=std::move(*plan.command);
+            if(!plan.command){block(plan.result.reason);return {true};}action=std::move(*plan.command);
         }else{
             const auto rule=policy.sits.find(snap->map);
             if(rule==policy.sits.end()||snap->hp*100>=snap->max_hp*rule->second.start_hp_percent)return {};
@@ -210,27 +210,27 @@ public:
                 if(new_entry)std::cout<<"main-recovery=WAIT kind=sit-entry-settle settle-ms="<<policy.sit_entry_settle_ms
                     <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation
                     <<" map="<<snap->map<<"\n"<<std::flush;
-                return {true,false};
+                return {true};
             }
-            if(now>UINT64_MAX-policy.sit_timeout_ms){block("invalid sitting deadline");return {true,false};}
+            if(now>UINT64_MAX-policy.sit_timeout_ms){block("invalid sitting deadline");return {true};}
             auto plan=plan_sit(rule->second,view,budget,schema,server_tick,now,
                 now+policy.sit_timeout_ms,next_intent("sit"));
-            if(!plan.command){block(plan.result.reason);return {true,false};}action=std::move(*plan.command);
+            if(!plan.command){block(plan.result.reason);return {true};}action=std::move(*plan.command);
         }
         auto before=context(view);
-        if(!before){block("recovery quest/inventory snapshot incomplete");return {true,false};}
+        if(!before){block("recovery quest/inventory snapshot incomplete");return {true};}
         const bool revive=std::holds_alternative<Revive>(*action);
         const bool admitted=std::visit([&](auto& prepared){
             return start(prepared.request,*before+";"+prepared.before_fields());
         },*action);
-        if(!admitted){fail("recovery journal admission rejected",finish);return {true,false};}
+        if(!admitted){fail("recovery journal admission rejected",finish);return {true};}
         pending_=std::move(action);before_context_=std::move(*before);
         if(revive){++revive_attempts_;revive_times_.push_back(now);}
         const bool sent=std::visit([&](auto& prepared){return prepared.admit(view,budget,now)&&send(prepared.packet.command,prepared.packet.body);},*pending_);
-        if(!sent){fail("recovery send failed",finish);return {true,false};}
+        if(!sent){fail("recovery send failed",finish);return {true};}
         std::cout<<"main-recovery=QUEUED kind="<<(revive?"town-revive":"sit")
                  <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
-        return {true,false};
+        return {true};
     }
 };
 } // namespace ktmbot::gameplay::survival

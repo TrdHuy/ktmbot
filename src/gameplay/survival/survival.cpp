@@ -304,7 +304,6 @@ class Reflexes final : public Survival {
     }
     TickResult drive_buyer(GameIo& io){
         const auto r=buyer_.tick(io);
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("purchase: "+buyer_.status().reason);return TickResult::failed;}
         if(r==TickResult::done||r==TickResult::idle){buying_=false;return TickResult::working;}
         return TickResult::working;
@@ -360,7 +359,7 @@ class Reflexes final : public Survival {
                 auto r=recovery_.tick(policy,view,io.budget,io.schema,server_ms(),now,ms("reply_ms"),sequence_,
                                       io.start,io.finish,io.send);
                 if(recovery_.failed()){fail("recovery failed");return TickResult::failed;}
-                if(r.handled)return r.reload?TickResult::reload:TickResult::working;
+                if(r.handled)return TickResult::working;
             }else recovery_.rebound();
         }
         if(!io.budget.can_dispatch(view)||!io.start||!io.finish)return TickResult::idle;
@@ -431,7 +430,7 @@ public:
     [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{
         auto entry=recovery_.region_entry();
         if(!entry)return {};
-        return contracts::RegionEntry{entry->first,entry->second};
+        return contracts::RegionEntry{entry->first,entry->second,"revive"};
     }
     bool region_entered(const GameIo& io)override{
         return recovery_.region_entered(io.view,io.finish,io.now_ms);

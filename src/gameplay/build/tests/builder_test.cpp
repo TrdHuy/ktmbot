@@ -159,7 +159,8 @@ static void item_path(){
     check(bot.w.tick(*bot.b)==c::TickResult::done,"50003 xong");
 }
 
-// Mất kết nối giữa hội thoại: indeterminate, không gửi lại; phiên mới có phái thì xong.
+// Mất kết nối giữa hội thoại (contract luôn ở trong game): indeterminate, không gửi lại; bộ não này không có phiên sau,
+// nên bỏ việc vào phái (bật lại bot là bộ não mới).
 static void disconnect(){
     Bot bot(data());
     bot.stand(15,300,300);bot.resident(900,3537,300,300);
@@ -170,9 +171,8 @@ static void disconnect(){
     bot.b->interrupted([&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){phases.push_back(o.phase);return true;});
     check(phases==std::vector<c::RequestPhase>{c::RequestPhase::indeterminate},"ý định đóng indeterminate");
     bot.w.tick(*bot.b);
-    check(bot.w.sent.size()==1&&bot.b->status().busy,"cùng phiên: không gửi lại, chờ đối chiếu");
-    bot.w.id.connection_generation=4;bot.w.bind(15,300,300,{},5,7);
-    check(bot.w.tick(*bot.b)==c::TickResult::done&&bot.b->faction()==7&&bot.w.sent.size()==1,"phiên mới báo phái thì xong, không gửi gì");
+    check(bot.w.sent.size()==1&&!bot.b->status().busy,"không gửi lại, không chờ phiên mới để đối chiếu");
+    check(bot.b->status().reason.find("phiên kết thúc")!=std::string::npos,"lý do: phiên kết thúc giữa lúc vào phái");
 }
 
 // Hộp thoại trả về mà không có 50003: failed với nội dung hộp thoại, và giữ failed để quest không chờ mãi.

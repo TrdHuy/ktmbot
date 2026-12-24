@@ -106,7 +106,7 @@ struct Menu {
 };
 
 class FactionBuilder final : public Builder {
-    enum class Stage { route, moving, open, dialog, confirm, reconcile };
+    enum class Stage { route, moving, open, dialog, confirm };
     struct Join {
         FactionGoal goal;
         int faction = 0;
@@ -390,14 +390,11 @@ class FactionBuilder final : public Builder {
         auto& j = *join_;
         const auto& world = *io.view.server_state;
         const auto now = io.now_ms;
-        // Xác nhận: 50003 của đúng role (ktmcore chỉ ghi trường 4 khi id là role) hoặc role phiên mới có phái.
+        // Xác nhận trong phiên: 50003 của đúng role (ktmcore chỉ ghi trường 4 khi id là role).
         if (faction_ != 0) {
-            if (j.request && io.finish) {
-                const bool fresh_session = io.view.session.connection_generation > j.request->session.connection_generation;
+            if (j.request && io.finish)
                 (void)io.finish({*j.request, c::RequestPhase::confirmed, true, true}, io.view.session,
-                                "server faction=" + std::to_string(faction_) + (fresh_session ? ";role-reload" : ";50003"),
-                                fresh_session);
-            }
+                                "server faction=" + std::to_string(faction_) + ";50003", false);
             const auto* r = route(&world);
             std::cout << "build-faction=PASS faction=" << faction_ << " role=" << role_
                       << " route=" << (r ? r->id : 0) << "\n" << std::flush;
@@ -405,29 +402,17 @@ class FactionBuilder final : public Builder {
             join_.reset();
             return TickResult::done;
         }
-        // Mover còn ý định dở (vd. di chuyển chờ đối chiếu sau khi đăng nhập lại): để Mover xong trước.
+        // Mover còn ý định dở (vd. chặng cổng đang chờ 123): để Mover xong trước.
         // Bỏ qua thì ý định đó treo trong nhật ký và mọi gói sau bị từ chối.
         if (j.stage != Stage::moving && ports_.mover.status().busy) {
             const auto r = ports_.mover.tick(io);
-            if (r == TickResult::reload || r == TickResult::failed) {
-                if (r == TickResult::failed) say(j.label + ": di chuyển hỏng: " + ports_.mover.status().reason);
-                return r == TickResult::reload ? r : TickResult::idle;
+            if (r == TickResult::failed) {
+                say(j.label + ": di chuyển hỏng: " + ports_.mover.status().reason);
+                return TickResult::idle;
             }
             if (ports_.mover.status().busy) return TickResult::working;
         }
         switch (j.stage) {
-        case Stage::reconcile:
-            if (!j.request || io.view.session.connection_generation <= j.request->session.connection_generation) {
-                say("chờ phiên mới để đối chiếu vào phái");
-                return TickResult::working;
-            }
-            // Phiên mới chưa có phái: làm lại từ bước chọn phái (intent cũ đã đóng là indeterminate).
-            {
-                auto goal = j.goal;
-                join_.reset();
-                if (!join_faction(goal)) return fail_join(&io, nullptr, reason_, c::RequestPhase::not_sent, false);
-            }
-            return TickResult::working;
         case Stage::route: {
             if (now < j.retry) return TickResult::idle;
             if (!j.chosen && !pick_service(j, world))
@@ -454,7 +439,6 @@ class FactionBuilder final : public Builder {
         }
         case Stage::moving: {
             const auto r = ports_.mover.tick(io);
-            if (r == TickResult::reload) return r;
             if (r == TickResult::failed) {
                 say(j.label + ": di chuyển hỏng: " + ports_.mover.status().reason);
                 j.stage = Stage::route;
@@ -771,12 +755,11 @@ public:
         if (const auto why = blocked(); !why.empty()) { reason_ = why; return TickResult::failed; }
         if (!io.view.fresh_for(io.view.session)) return join_ ? TickResult::working : TickResult::idle;
         if (join_) {
-            if (join_->stage != Stage::reconcile && join_->request &&
-                !c::same_authority(join_->request->session, io.view.session)) {
-                // Phiên đổi mà interrupted chưa được gọi: không gửi lại, đối chiếu như mất kết nối.
+            if (join_->request && !c::same_authority(join_->request->session, io.view.session)) {
+                // Mỗi phiên một bộ não: phiên đổi là lỗi của bộ não. Không gửi lại, đóng indeterminate rồi dừng vào phái.
                 (void)io.finish({*join_->request, c::RequestPhase::indeterminate, false, false},
                                 join_->request->session, "phiên đổi giữa lúc vào phái", false);
-                join_->stage = Stage::reconcile;
+                return fail_join(&io, nullptr, "phiên đổi giữa lúc vào phái; không gửi lại", c::RequestPhase::not_sent, false);
             }
             return tick_join(io);
         }
@@ -852,16 +835,13 @@ public:
         };
         close_lost(potential_, potential_blocked_);
         close_lost(skill_, skill_blocked_);
+        // Phiên kết thúc: bộ não này không có phiên sau. Đóng ý định dở, bỏ việc vào phái.
         if (join_) {
-            if (join_->request && join_->stage != Stage::reconcile) {
-                if (finish) (void)finish({*join_->request, c::RequestPhase::indeterminate, false, false},
-                                         join_->request->session, "mất kết nối giữa lúc vào phái; không gửi lại", false);
-                join_->stage = Stage::reconcile;
-                reason_ = join_->label + ": mất kết nối, chờ phiên mới để đối chiếu";
-            } else if (!join_->request) {
-                join_->stage = Stage::route;
-                join_->chosen = false;
-            }
+            if (join_->request && finish)
+                (void)finish({*join_->request, c::RequestPhase::indeterminate, false, false},
+                             join_->request->session, "mất kết nối giữa lúc vào phái; không gửi lại", false);
+            reason_ = join_->label + ": phiên kết thúc giữa lúc vào phái";
+            join_.reset();
         }
         menu_.reset();
         dialog_at_ = 0;
@@ -870,8 +850,7 @@ public:
     }
 
     [[nodiscard]] CapabilityStatus status() const override {
-        const bool busy = (join_ && (join_->stage == Stage::dialog || join_->stage == Stage::confirm ||
-                                     join_->stage == Stage::reconcile)) ||
+        const bool busy = (join_ && (join_->stage == Stage::dialog || join_->stage == Stage::confirm)) ||
                           potential_.has_value() || skill_.has_value();
         return {busy, reason_};
     }
