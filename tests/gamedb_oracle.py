@@ -257,11 +257,12 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
     items=bag_counts(before)
     food = validated_food_ledger(bundle, before, chain, receipts, food_intents, food_items, food_maps, game_sha)
     supply = validated_supply_ledger(bundle, chain, receipts, food_items, food_shop)
-    recovery = validated_recovery_ledger(bundle, before, chain, receipts, recovery_intents, recovery_options, wire_capture)
+    recovery = validated_recovery_ledger(bundle, before, chain, receipts, recovery_intents, recovery_options, wire_capture,
+                                         game_sha)
     loot = validated_loot_ledger(bundle, before, chain, receipts, loot_intents,
                                  loot_selections, wire_capture, loot_options, game_sha)
     potion = validated_potion_ledger(bundle, before, chain, receipts, potion_intents,
-                                    potion_options, wire_capture)
+                                    potion_options, wire_capture, game_sha)
     movement = validated_movement_ledger(bundle, before, chain, receipts, movement_intents,
         wire_capture=wire_capture, movement_options=movement_options,
         movement_cancel=movement_cancel, worker_log=worker_log)

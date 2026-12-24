@@ -13,6 +13,9 @@ import recovery_oracle as oracle
 import recovery_source_test
 from wire_money_audit import CLIENT_PAYLOAD_COMMANDS, SERVER_PAYLOAD_COMMANDS
 
+# SHA config server worker đã nạp (dòng gameplay=ON game_sha=); recovery-source= của biên nhận là SHA này.
+GAME_SHA = '187e5df94b6029542c6d3b88886ec54cb5cc055fcb1264abf8e46fba4fce9312'
+
 
 def varint(value):
     value &= (1 << 64) - 1
@@ -60,18 +63,18 @@ class RecoveryOracleTest(unittest.TestCase):
             'method': 1, 'from-map': 22, 'from-x': 100, 'from-y': 100,
             'to-map': 11, 'to-x': 40, 'to-y': 60, 'level-limit': 49,
             'pk-mode': 0, 'level-before': 1, 'hp-before': 0, 'max-hp-before': 100,
-            'recovery-source': self.rules['source_sha']}, {
+            'recovery-source': GAME_SHA}, {
             'hp-revived': 20, 'hp-after': 20, 'max-hp-after': 100,
             'own-revive': 1, 'forced-notice': 1, 'forced-request': 1, 'map-transfer': 1, 'region-entered': 1})
         self.admission(oracle.SIT, 'sit', 3, {
             'action': 8, 'town-map': 11, 'x': 40, 'y': 60,
             'start-hp-percent': 100, 'target-hp-percent': 100,
             'pk-mode': 0, 'level-before': 1, 'hp-before': 20, 'max-hp-before': 100,
-            'recovery-source': self.rules['source_sha']}, {
+            'recovery-source': GAME_SHA}, {
             'hp-after': 100, 'max-hp-after': 100, 'own-sit': 1, 'own-health': 1})
         self.receipts += [
             (self.bot, 'gate', 'b1.move.portal', 'confirmed',
-             'server portal task=101;map=22;xp=0;level=1;from=11;gate=5;x=80;y=60;same-socket=1'),
+             'server portal purpose=task=101;map=22;xp=0;level=1;from=11;gate=5;x=80;y=60;same-socket=1'),
             (self.bot, 'cast', 'b1.combat.cast', 'confirmed',
              'server hunt-cast task=101;map=22;xp=50;level=1;monster=44;actor=8;hp-before=6;hp-after=0;damage=6;hit-kind=4;skill=1')]
         self.events = []
@@ -135,7 +138,8 @@ class RecoveryOracleTest(unittest.TestCase):
         return '\n'.join(out) + '\n'
 
     def validate(self, **kwargs):
-        args = {'contexts': self.contexts, 'recovery_options': self.options, 'wire_capture': self.capture()}
+        args = {'contexts': self.contexts, 'recovery_options': self.options, 'wire_capture': self.capture(),
+                'game_sha': GAME_SHA}
         args.update(kwargs)
         return oracle.validated_recovery_ledger(self.bundle, self.before, self.chain, self.receipts, **args)
 
@@ -196,13 +200,13 @@ class RecoveryOracleTest(unittest.TestCase):
         self.rules = self.fixture.rules(maps=(6, 35))
         for index in (0, 1):
             for key, value in (('task', 117), ('level', 5), ('level-before', 5), ('xp', 1500),
-                               ('bound', 1348), ('progress', 2), ('recovery-source', self.rules['source_sha'])):
+                               ('bound', 1348), ('progress', 2), ('recovery-source', GAME_SHA)):
                 self.replace_receipt(index, key, value, original=True)
         for key, value in (('from-map', 35), ('to-map', 6)):
             self.replace_receipt(0, key, value, original=True)
         self.replace_receipt(1, 'town-map', 6, original=True)
         self.receipts[2] = (self.bot, 'gate', 'b1.move.portal', 'confirmed',
-            'server portal task=117;map=35;xp=1500;level=5;from=6;gate=5;x=80;y=60;same-socket=1')
+            'server portal purpose=task=117 monster=2201 return-hunt=1;map=35;xp=1500;level=5;from=6;gate=5;x=80;y=60;same-socket=1')
         self.receipts[3] = (self.bot, 'cast', 'b1.combat.cast', 'confirmed',
             'server hunt-cast task=117;map=35;xp=1650;level=5;monster=2201;actor=8;hp-before=6;hp-after=0;damage=6;hit-kind=4;skill=1')
         self.events[self.find(162)]['hex'] = b'7:6:40:60:2:0'.hex()
@@ -216,7 +220,17 @@ class RecoveryOracleTest(unittest.TestCase):
     def refresh_wildcard_source(self):
         self.rules = self.fixture.rules(maps=(6, 35))
         for index in (0, 1):
-            self.replace_receipt(index, 'recovery-source', self.rules['source_sha'], original=True)
+            self.replace_receipt(index, 'recovery-source', GAME_SHA, original=True)
+
+    def test_receipts_bind_worker_game_sha_and_current_portal_format(self):
+        for sha in (None, 'a' * 64, 'x'):
+            with self.subTest(sha=sha), self.assertRaises(RuntimeError):
+                self.validate(game_sha=sha)
+        old = list(self.receipts[2])
+        old[4] = 'server portal task=101;map=22;xp=0;level=1;from=11;gate=5;x=80;y=60;same-socket=1'
+        self.receipts[2] = tuple(old)
+        with self.assertRaisesRegex(RuntimeError, 'invalid portal'):
+            self.validate()
 
     def test_complete_cycle_uses_original_authority_raw_bytes_and_source_gate(self):
         result = self.validate()

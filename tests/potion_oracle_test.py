@@ -9,6 +9,9 @@ import potion_oracle as oracle
 import quest_potion_source as policy_source
 import quest_potion_source_test as source_fixture
 
+# SHA config server worker đã nạp (dòng gameplay=ON game_sha=); potion-source= của biên nhận là SHA này.
+GAME_SHA='187e5df94b6029542c6d3b88886ec54cb5cc055fcb1264abf8e46fba4fce9312'
+
 
 def varint(value):
     value &= (1 << 64)-1
@@ -45,7 +48,7 @@ class PotionOracleTest(unittest.TestCase):
         self.original = dict(task=101, **{'started-ms':100, 'deadline-ms':3100, 'reply-ms':3000,
             'item':100, 'db':5001, 'count-before':5, 'slot':-1, 'forge':0, 'site':0, 'binding':1, 'index':3,
             'resource':0, 'map':35, 'level':1, 'hp-before':40, 'mp-before':25, 'max-hp':200, 'max-mp':100,
-            'threshold':60, 'buff':100021, 'duration':5000, 'source-per-tick':100, 'potion-source':self.rules['source_sha']})
+            'threshold':60, 'buff':100021, 'duration':5000, 'source-per-tick':100, 'potion-source':GAME_SHA})
         self.result = {key:self.original[key] for key in ('task',)+oracle.BEFORE}
         self.result.update({'confirmed-ms':120, 'count-after':4, 'consumed':1, 'own-vital-rise':1,
                             'hp-after':140, 'mp-after':25, 'causal-item-id':0,
@@ -95,7 +98,7 @@ class PotionOracleTest(unittest.TestCase):
 
     def validate(self, **overrides):
         arguments=dict(bundle=self.bundle,before=self.before,chain=self.chain,receipts=self.receipts,
-                       contexts=self.contexts,potion_options=self.options,wire_capture=self.capture())
+                       contexts=self.contexts,potion_options=self.options,wire_capture=self.capture(),game_sha=GAME_SHA)
         arguments.update(overrides)
         return oracle.validated_potion_ledger(**arguments)
 
@@ -274,7 +277,7 @@ class PotionOracleTest(unittest.TestCase):
         self.options.update(allowed_items=[111],hp_percent=0,mp_percent=50)
         self.rules=self.source_rules()
         changes={'item':111,'db':5002,'resource':1,'buff':100022,'threshold':50,
-                 'hp-before':200,'mp-before':10,'potion-source':self.rules['source_sha']}
+                 'hp-before':200,'mp-before':10,'potion-source':GAME_SHA}
         self.original.update(changes);self.result.update(changes)
         self.result.update({'hp-after':200,'mp-after':75});self.sync()
         self.events[1]=('S',130,numeric([(1,7),(2,5002),(3,111),(5,5),(6,1),(8,1),(11,3),(13,-1)]),10,1)
@@ -402,6 +405,11 @@ class PotionOracleTest(unittest.TestCase):
         for event in changes:
             self.events=deepcopy(original);self.events[5]=event
             with self.subTest(command=event[1]),self.assertRaises(RuntimeError):self.validate()
+
+    def test_receipts_bind_worker_game_sha(self):
+        self.assertTrue(self.validate()['confirmed_uses']>0)
+        for sha in (None,'a'*64,'x'):
+            with self.subTest(sha=sha),self.assertRaises(RuntimeError):self.validate(game_sha=sha)
 
     def test_no_exact_heal_or_changed_source_claim(self):
         for key,value in (('proof','exact-potion-heal'),('causal-item-id',1),('potion-source','a'*64)):

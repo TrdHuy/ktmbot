@@ -318,10 +318,10 @@ def check_recovery_exposure(log, timeout, evidence):
     return proof
 
 
-def check_recovery_receipts(bundle, before, chain, rows, contexts, options, capture, evidence):
+def check_recovery_receipts(bundle, before, chain, rows, contexts, options, capture, evidence, game_sha=None):
     """Keep wire/journal validation separate from the final persisted comparison."""
     try:
-        proof = validated_recovery_ledger(bundle, before, chain, rows, contexts, options, capture)
+        proof = validated_recovery_ledger(bundle, before, chain, rows, contexts, options, capture, game_sha)
     except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
         (Path(evidence)/'recovery-oracle-fail.json').write_text(json.dumps({
             'result': 'FAIL', 'stage': 'recovery source/journal/raw-wire validation', 'error': str(exc),
@@ -518,9 +518,9 @@ def check_movement_fault(capture, movement_proof, enabled, evidence):
         raise
 
 
-def check_potion_receipts(bundle, before, chain, rows, contexts, options, capture, evidence):
+def check_potion_receipts(bundle, before, chain, rows, contexts, options, capture, evidence, game_sha=None):
     try:
-        proof = validated_potion_ledger(bundle, before, chain, rows, contexts, options, capture)
+        proof = validated_potion_ledger(bundle, before, chain, rows, contexts, options, capture, game_sha)
         if proof is not None:
             require(proof['confirmed_uses'] > 0, 'potion NOT_EXERCISED')
             (Path(evidence)/'potion-oracle.json').write_text(json.dumps(
@@ -869,10 +869,10 @@ def run(args):
                     (root/'server-money-ledger-fail.json').write_text(json.dumps({'error':error,'kill_counts':kills},indent=2)+'\n')
                     raise RuntimeError(error)
             try:
-                check_recovery_receipts(bundle,before,expected,rows,recovery_contexts,recovery_options,wire_capture,root)
+                check_recovery_receipts(bundle,before,expected,rows,recovery_contexts,recovery_options,wire_capture,root,game_sha)
                 check_loot_receipts(bundle,before,expected,rows,loot_contexts,loot_selections,loot_options,
                                     wire_capture,root,getattr(args,'require_ground_loot',False),game_sha)
-                check_potion_receipts(bundle,before,expected,rows,potion_contexts,potion_options,wire_capture,root)
+                check_potion_receipts(bundle,before,expected,rows,potion_contexts,potion_options,wire_capture,root,game_sha)
                 movement_proof = check_movement_receipts(bundle,before,expected,rows,movement_contexts,
                     movement_options,movement_cancel,wire_capture,log,root)
                 check_movement_fault(wire_capture,movement_proof,movement_fault,root)
