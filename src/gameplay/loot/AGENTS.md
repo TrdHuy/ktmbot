@@ -94,8 +94,7 @@ Một lần bấm:
 Log: `gather-step=QUEUED point=<id> code=<code>`, `gather-step=CONFIRMED item=<item> count=<n>/<count>`,
 `gather-step=REJECTED reason=<...>`, `gather=BLOCKED reason=<...>`, `gather=FAIL reason=<...>`.
 
-Tiêu chí xong: `tests/gather_criteria_test.cpp` (CTest `module_gameplay_loot_gather`, bật bằng
-`-DKTMBOT_GATHER_CRITERIA=ON`; PR cài đặt bỏ cờ): Mover giả, GameData giả có điểm như map 55, World của core nhận
+Tiêu chí xong: `tests/gather_criteria_test.cpp` (CTest `module_gameplay_loot_gather`): Mover giả, GameData giả có điểm như map 55, World của core nhận
 50039/50040/50042 và túi. Các ca: từ chối khi không có điểm; đi tới đúng đích cách điểm `gather_reach`; bấm gửi đúng
 một 50041 "ID" khi trong tầm; không gửi gì khi đang chờ; Type 1, Type 2 và túi tăng thì `confirmed`, đủ số thì `done`;
 Type 2 không tăng túi thì `rejected` và bấm lại; hỏng `gather_fail_limit` lần thì `failed`; không thấy điểm thì đi tới
@@ -117,7 +116,7 @@ chỗ trong config rồi chờ mọc lại; túi đầy thì không bấm; `beha
 
 - Target `ktmbot_gameplay_loot` (contract là public, phần cài đặt private).
 - `ctest -R module_gameplay_loot` chạy test trong `tests/` của module (gồm `module_gameplay_loot_impl` thử factory với cổng giả).
-- `module_gameplay_loot_gather`: tiêu chí xong của contract hái vật (sau cờ `KTMBOT_GATHER_CRITERIA` tới khi cài xong).
+- `module_gameplay_loot_gather`: tiêu chí xong của contract hái vật.
 
 ## Điều cấm
 

@@ -189,8 +189,8 @@ map 55) vì bot không biết điểm thu thập ở đâu. `load_game_data` ove
   sách nào. File đã đọc tính vào `source_sha()`.
 - Không đọc bảng `ProductID` của `GrowPoint_Default.lua`: tiến độ do server tính bằng số món `PropsName` trong túi; điểm
   cho sai vật phẩm thì Gatherer thấy túi không tăng và báo rõ.
-- Tiêu chí xong: `src/tests/gather_load_test.cpp` (CTest `gamedata_gather`, bật bằng `-DKTMBOT_GATHER_CRITERIA=ON`; PR
-  cài đặt bỏ cờ) với config thu nhỏ; ca config thật `gamedata_gather_real_config` (cùng cờ, chạy với
+- Tiêu chí xong: `src/tests/gather_load_test.cpp` (CTest `gamedata_gather`) với config thu nhỏ; ca config thật
+  `gamedata_gather_real_config` (chạy với
   `-DKTMBOT_SERVER_CONFIG=<resources/Config>`, không đặt thì bỏ qua): nhiệm vụ 199 là `collect`, `target_id` 1552,
   `target_map` 55, `target_items` {2504, 5}; `grow_points(1552)` có 8 điểm ở map 55, mỗi điểm `collect_ms` 5000,
   `respawn_ms` 20000, `script` 300001, `interrupt_on_damage`; mọi nhiệm vụ `collect` trong `main_line()` có ít nhất một
@@ -233,7 +233,7 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.
 - `ctest -R gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4, chạy ở mọi lần build).
 - `ctest -R gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn, chạy ở mọi lần build).
-- `ctest -R gamedata_gather`: điểm thu thập từ `GrowPoints.xml` (tiêu chí xong contract hái vật, sau cờ `KTMBOT_GATHER_CRITERIA`).
+- `ctest -R gamedata_gather`: điểm thu thập từ `GrowPoints.xml` (tiêu chí xong contract hái vật).
 - `ctest -R gamedata_skill_cost`: tiêu chí xong contract nội lực (`cost_type`, `cost` nội suy như server), chạy ở mọi
   lần build.
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,

@@ -1,6 +1,6 @@
 // Tiêu chí xong của PR cài đặt bộ đọc (contract hái vật, architecture §9): điểm thu thập đọc từ
-// MapConfig/<MapCode>/GrowPoints.xml của server (KTGrowPointManager.cs:30-55, GrowPointXML.cs:49-60). Bật bằng
-// -DKTMBOT_GATHER_CRITERIA=ON tới khi bộ đọc cài xong; PR cài đặt bỏ cờ. Config thu nhỏ dùng đúng tên file và thuộc tính
+// MapConfig/<MapCode>/GrowPoints.xml của server (KTGrowPointManager.cs:30-55, GrowPointXML.cs:49-60).
+// Config thu nhỏ dùng đúng tên file và thuộc tính
 // của server thật (thẻ chép từ MapConfig/qingluodao/GrowPoints.xml); mã map, điểm, vật phẩm chỉ là dữ liệu test.
 // Ca đổi config: server dời điểm hay đổi thời gian thu thập thì nạp lại thấy ngay, không sửa code.
 #include "../contract/gamedata.hpp"

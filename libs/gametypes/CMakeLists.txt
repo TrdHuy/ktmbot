@@ -48,10 +48,8 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-skill-cost-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_skill_cost COMMAND ktmbot-gamedata-skill-cost-test)
 endif()
-# Tiêu chí xong của contract hái vật (điểm thu thập từ GrowPoints.xml, AGENTS.md mục "Điểm thu thập"): bật bằng
-# -DKTMBOT_GATHER_CRITERIA=ON tới khi bộ đọc cài xong; PR cài đặt bỏ cờ để test chạy ở mọi lần build.
-option(KTMBOT_GATHER_CRITERIA "Chạy tiêu chí xong của contract hái vật" OFF)
-if(BUILD_TESTING AND KTMBOT_GATHER_CRITERIA)
+# Tiêu chí xong của contract hái vật (điểm thu thập từ GrowPoints.xml, AGENTS.md mục "Điểm thu thập").
+if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-gather-test src/tests/gather_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-gather-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_gather COMMAND ktmbot-gamedata-gather-test)

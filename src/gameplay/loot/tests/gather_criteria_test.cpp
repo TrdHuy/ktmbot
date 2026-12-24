@@ -1,6 +1,5 @@
 // Tiêu chí xong của contract hái vật cho module loot (AGENTS.md mục "Hái vật"): make_gatherer hái điểm thu thập như
-// client tự làm nhiệm vụ thu thập (Client AutoQuest_CollectGrowPoint.cs:28-60, GScene_Actions.cs:28-148). Bật bằng
-// -DKTMBOT_GATHER_CRITERIA=ON tới khi Gatherer cài xong; PR cài đặt bỏ cờ.
+// client tự làm nhiệm vụ thu thập (Client AutoQuest_CollectGrowPoint.cs:28-60, GScene_Actions.cs:28-148).
 // Dữ liệu như chính tuyến 199 (điểm 1552 cho vật phẩm 2504 ở map 55), thu nhỏ vào map 640 x 640 của khung test. Server
 // được giả bằng World của ktmcore nhận đúng gói server gửi: 50039 điểm mới, 50040 xóa điểm, 50042 thanh thu thập.
 #include "../contract/loot.hpp"
