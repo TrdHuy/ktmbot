@@ -1,27 +1,17 @@
 #pragma once
-// A deliberately narrow B4 capability: a reviewed, unlimited bound-silver
-// NPC shop offer. The parent worker owns interaction, durable intent and send.
-// No DB queries or QA oracle data reach this code.
+// Mua một món ở cửa hàng NPC đang mở, theo đúng ShopOffer lấy từ GameData::offers() (B4: không còn file luật
+// cửa hàng ghim SHA). Gói 128 do ktmcore dựng (protocol::Shop::buy); tiền phải trả tính như
+// ShopManager.BuyItem (KiemThe/Core/Shop/ShopManager.cs:270-318): t = n * price; t -= discount * t / 100.
+// Chỉ bạc khóa (MoneyType 0) và bạc (MoneyType 1); đồng không bao giờ được tiêu.
 #include "core_commands.hpp"
 #include "../../../libs/gametypes/src/contract/state.hpp"
+#include "../../../libs/gametypes/src/contract/game_data.hpp"
 #include <ktmcore/session/world.hpp>
 #include <algorithm>
 #include <limits>
 #include <string>
 
 namespace ktmbot::gameplay::economy {
-struct QuestShopRule {
-    int map=0,npc=0,item=0,offer=0,tab=0;
-    std::int64_t choice=0,price=0,max_spend=0;
-    std::string config_sha,choice_label;
-    int currency=0; // server MoneyType: 0 bound silver, 1 silver
-    bool valid()const {
-        return map>0&&npc>0&&item>0&&offer>0&&tab>0&&(currency==0||currency==1)&&choice<0&&choice>=INT32_MIN&&
-            price>0&&price<=INT32_MAX&&max_spend>=price&&max_spend<=INT32_MAX&&
-            config_sha.size()==64&&config_sha.find_first_not_of("0123456789abcdef")==std::string::npos&&
-            !choice_label.empty()&&choice_label.size()<=256;
-    }
-};
 namespace purchase_detail {
 using Object=ktmcore::serialization::Object;
 using List=ktmcore::serialization::List;
@@ -32,78 +22,81 @@ inline std::int64_t number(const Object& row,int tag,std::int64_t fallback=0){
 inline const List* list(const Object& row,int tag){
     for(const auto& [key,value]:row)if(key==tag)return std::get_if<List>(&value.data);return nullptr;
 }
-inline std::optional<inventory::Assets> assets(const contracts::CoreStateView& view,std::uint64_t sequence){
-    if(!view.fresh_for(view.session)||!sequence)return {};
-    const auto& w=*view.server_state;const auto& r=w.character.role;
-    if(r.number(1)!=view.session.role_id||r.number(25)<=0)return {};
-    inventory::Assets a;a.session=view.session;a.sequence=sequence;a.server_observed=true;
-    // The role load and subsequent core inventory events supply the complete
-    // bag, including worn items, and current money fields (RoleData 7,41).
-    a.full_bag=a.full_wallet=a.full_equipment=true;a.resync_required=false;a.bag_capacity=r.number(25);
-    a.money={{0,r.number(41)},{1,r.number(7)}};
-    for(const auto& row:w.goods.storage.rows(0)){
-        inventory::Item i;i.db_id=number(row,1);i.template_id=number(row,2);i.slot=number(row,3);
-        i.forge=number(row,4);i.site=number(row,7);i.count=number(row,9);i.binding=number(row,10);i.index=number(row,11);
-        if(!a.items.emplace(i.db_id,i).second)return {};
-    }
-    if(!a.complete_for(view.session))return {};
-    return a;
+// Số món trong túi (Site 0, không đang mặc) theo ItemID.
+inline std::int64_t bag_count(const ktmcore::session::World& w,std::int64_t item){
+    std::int64_t n=0;
+    for(const auto& row:w.goods.storage.rows(0))
+        if(number(row,7)==0&&number(row,3,-1)<0&&number(row,2)==item)n+=number(row,9);
+    return n;
+}
+inline std::int64_t free_slots(const ktmcore::session::World& w){
+    std::int64_t used=0;
+    for(const auto& row:w.goods.storage.rows(0))if(number(row,7)==0&&number(row,3,-1)<0)++used;
+    return w.character.role.number(25)-used;
 }
 }
-inline bool reviewed_offer(const QuestShopRule& rule,const ktmcore::protocol::Shop& shop){
+// MoneyType của ShopTab: 0 bạc khóa (RoleData 41), 1 bạc (RoleData 7); -1 nếu không được tiêu.
+inline int money_type(const std::string& currency){return currency=="bound_silver"?0:currency=="silver"?1:-1;}
+inline int balance_tag(int money){return money==0?41:7;}
+inline std::int64_t shop_cost(std::int64_t price,int discount,std::int64_t count){
+    std::int64_t t=count*price;
+    if(discount>0)t-=discount*t/100;
+    return t;
+}
+// Cửa hàng server đang mở đúng là ShopTab của offer: đúng ShopID, MoneyType, Discount và có đúng một ShopItem
+// cùng ID bán đúng ItemID.
+inline bool live_offer(const contracts::ShopOffer& o,const ktmcore::protocol::Shop& shop){
     using namespace purchase_detail;
-    if(!rule.valid())return false;
     const auto& tab=shop.tab();
-    // Only the reviewed silver currency, no discount or special currency. The
-    // offer must match both the shop-entry ID and the actual item template.
-    // ShopTab.MoneyType 0 is omitted on the wire, so absent reads as 0.
-    if(number(tab,2)!=rule.tab||number(tab,4)!=rule.currency||number(tab,5)!=0)return false;
+    const int money=money_type(o.currency);
+    if(money<0||tab.empty()||number(tab,2)!=o.shop||number(tab,4)!=money||number(tab,5)!=o.discount)return false;
     const auto* rows=list(tab,3);if(!rows)return false;
     int matches=0;
     for(const auto& v:*rows)if(const auto* row=std::get_if<Object>(&v.data)){
-        if(number(*row,1)!=rule.offer)continue;
-        if(number(*row,2)!=rule.item)return false;
-        for(int tag:{5,7,8,9,10,11,12,13,14})if(number(*row,tag)!=-1)return false;
+        if(number(*row,1)!=o.offer)continue;
+        if(number(*row,2)!=o.item)return false;
         ++matches;
     }
     return matches==1;
 }
-struct QuestPurchase {
-    QuestShopRule rule;
-    std::int64_t count=0,before_count=0,before_balance=0;
+struct ShopPurchase {
+    contracts::ShopOffer offer;
+    int money=0;
+    std::int64_t count=0,cost=0,before_count=0,before_balance=0;
     std::optional<ktmcore::session::WorldEvent::ShopPurchase> receipt;
     Packet packet;
 };
-inline std::optional<QuestPurchase> plan_quest_purchase(const QuestShopRule& rule,
-        const contracts::CoreStateView& view,const contracts::ProtocolRequest& request,
-        std::int64_t required,std::uint64_t sequence){
-    if(!view.fresh_for(view.session)||!contracts::same_authority(request.session,view.session)||
-       !rule.valid()||required<=0||required>=10000||view.server_state->character.role.number(12)!=rule.map||
-       !reviewed_offer(rule,view.server_state->shop))return {};
-    auto before=purchase_detail::assets(view,sequence);if(!before)return {};
-    const auto held=before->bag_count(rule.item);
-    if(held<0||held>=required)return {};
-    const auto count=required-held;
-    if(count>rule.max_spend/rule.price)return {};
-    Quote q;q.action=Action::shop_buy;q.config_sha=rule.config_sha;q.server_offer_observed=true;
-    q.server_offer_key="shop:"+std::to_string(rule.tab)+":"+std::to_string(rule.offer);
-    q.debit.currency[rule.currency]=count*rule.price;q.target_template=rule.item;q.target_count=count;
-    // Conservative one free slot per purchased item, no guessed stack capacity.
-    q.minimum_free_slots=count;
-    Policy policy;policy.permitted=true;policy.spending_limit[rule.currency]=rule.max_spend;
-    Journal journal;
-    if(!journal.prepare(request,q,*before,policy))return {};
-    auto packet=shop_buy(*journal.active(),view.server_state->shop,rule.offer,count,128);
-    if(!packet)return {};
-    return QuestPurchase{rule,count,held,before->money.at(rule.currency),{},std::move(*packet)};
+// Mua thêm tối đa batch món để túi có required món. Không vượt cap (tổng tiền), không vượt số dư, đủ ô trống.
+inline std::optional<ShopPurchase> plan_purchase(const contracts::ShopOffer& offer,const contracts::CoreStateView& view,
+        const contracts::ProtocolRequest& request,std::int64_t required,std::int64_t batch,std::int64_t cap,
+        std::string* why=nullptr){
+    auto no=[&](const char* reason)->std::optional<ShopPurchase>{if(why)*why=reason;return std::nullopt;};
+    if(!view.fresh_for(view.session)||!contracts::same_authority(request.session,view.session)||!request.valid())
+        return no("stale authority");
+    const auto& w=*view.server_state;const auto& role=w.character.role;
+    const int money=money_type(offer.currency);
+    if(money<0||offer.price<0||offer.offer<=0||offer.item<=0||offer.restricted||offer.barter_item!=0)return no("offer not purchasable");
+    if(role.number(1)!=view.session.role_id||role.number(12)!=offer.map||!live_offer(offer,w.shop))return no("shop tab not verified");
+    const auto held=purchase_detail::bag_count(w,offer.item);
+    if(held>=required)return no("already held");
+    const auto count=std::min<std::int64_t>(required-held,std::max<std::int64_t>(batch,1));
+    const auto cost=shop_cost(offer.price,offer.discount,count);
+    const auto balance=role.number(balance_tag(money));
+    if(cost>cap)return no("spending limit");
+    if(cost>balance)return no("insufficient money");
+    if(purchase_detail::free_slots(w)<1)return no("insufficient bag slots");
+    auto text=w.shop.buy(view.session.role_id,offer.offer,count);
+    if(!text)return no("core rejected shop buy");
+    auto packet=ascii_packet(128,*text);
+    if(!packet)return no("core rejected shop buy");
+    return ShopPurchase{offer,money,count,cost,held,balance,{},std::move(*packet)};
 }
-inline bool purchased(const QuestPurchase& p,const contracts::CoreStateView& view,std::uint64_t sequence){
-    if(!p.rule.valid()||p.count<=0||p.count>p.rule.max_spend/p.rule.price||
-       p.before_balance<p.count*p.rule.price||p.before_count<0||p.before_count>INT64_MAX-p.count||
-       !p.receipt||p.receipt->status!=0||p.receipt->offer!=p.rule.offer||
-       p.receipt->remaining!=p.before_balance-p.count*p.rule.price)return false;
-    auto after=purchase_detail::assets(view,sequence);if(!after)return false;
-    return after->bag_count(p.rule.item)==p.before_count+p.count&&
-        after->money.at(p.rule.currency)==p.before_balance-p.count*p.rule.price;
+// Server xác nhận đúng món (128 "0:CountLess:offer"), túi tăng đúng số món, ví giảm đúng số tiền.
+inline bool purchased(const ShopPurchase& p,const contracts::CoreStateView& view){
+    if(!view.fresh_for(view.session)||!p.receipt||p.receipt->status!=0||p.receipt->offer!=p.offer.offer||
+       p.receipt->remaining!=p.before_balance-p.cost)return false;
+    const auto& w=*view.server_state;
+    return purchase_detail::bag_count(w,p.offer.item)==p.before_count+p.count&&
+        w.character.role.number(balance_tag(p.money))==p.before_balance-p.cost;
 }
 } // namespace ktmbot::gameplay::economy
