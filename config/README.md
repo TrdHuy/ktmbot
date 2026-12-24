@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 92 khóa trong 15 nhóm (bảng "Kiểm kê" bên dưới và mục "Nghĩa Quân").
+Hiện có 94 khóa trong 15 nhóm (bảng "Kiểm kê" bên dưới và mục "Nghĩa Quân").
 
 ## Hợp nhất
 
