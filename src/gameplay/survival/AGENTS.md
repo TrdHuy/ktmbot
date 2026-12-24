@@ -35,6 +35,9 @@ Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ă
 
 Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng quy tắc thuần ở `contract/survival.hpp`.
 
+- Chết là khi server đã mở bảng hồi sinh (S50010) cho phiên đó và chưa đóng (máu dương 166, hồi sinh 120, đổi map
+  123), như client chỉ hiện nút "Về thành" khi nhận gói này. Máu 0 mà chưa có bảng thì chờ, không gửi (ca 175 ngày
+  24/12/2026: role mới cấp 1 vừa vào game báo máu 0, server bỏ qua lệnh hồi sinh vì role không chết).
 - Hồi sinh: chết ở map nào thì gửi lựa chọn 1 (về thành) khi `revive_destinations(data, map)` khác rỗng, chờ vào
   một trong các map đích (báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản, sự kiện) và báo
   `reason=revive handled by server for map type <type>`, không `failed`. Không dùng lựa chọn 2 (hồi tại chỗ cần

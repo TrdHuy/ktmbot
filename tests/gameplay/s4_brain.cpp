@@ -441,6 +441,8 @@ static void death_mid_move(bool journey){
     check(d.log().find("kind=move monster=2201")!=std::string::npos,"Hunter giao Mover đi tới map săn");
     // Bị đánh chết giữa đường (hp 0 trong snapshot server).
     d.receiver.world.character.role.set(16,I(0));
+    // Server mở bảng hồi sinh khi role chết (S50010, GameObject_FightProperties.cs:922).
+    d.message(50010,"g2_c_show_revive_frame",{{1,{std::string("Địa điểm trọng thương")}},{2,{false}}});
     for(int i=0;i<3;++i)check(d.tick()!=c::TickResult::failed,"chết giữa lúc đi không làm bộ não dừng");
     check(d.log().find("main-move=DEAD task=117")!=std::string::npos,"Mover ghi lý do chết");
     check(d.rejected==1&&d.indeterminate==0,"ý định đi đóng rejected bằng snapshot, không để indeterminate chặn nhật ký");
