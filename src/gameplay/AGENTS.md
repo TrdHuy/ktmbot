@@ -25,6 +25,13 @@ Builder đang rảnh mà sống sót hoặc nhặt đồ đang dở thì bỏ ti
 `reload` thì chuyển cho worker.
 
 Bộ não giữ một `ClickClock` chung (khoảng cách = khóa `item_click_ms` của config hành vi, cộng 500 ms sau gói 237 ghi lại túi; chưa có config thì không click) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
+Server dùng một mốc click chung (`KPlayer.LastClickDialog`) cho trả lời hội thoại NPC (50006), hội thoại vật phẩm
+(50031) và dùng vật phẩm (160), bỏ im lặng gói đến sớm hơn 500 ms; nên `tick` gói `io.send` của mọi con để gói nào
+trong ba loại này gửi được cũng ghi nhịp chung (ca 175 ngày 24/12/2026: ăn 418 ms sau khi nhận nhiệm vụ, server bỏ gói
+ăn, ý định `b4.food.use` hết hạn).
+Thao tác túi đồ có mốc chung khác (`KPlayer.LastPickUpDropItemTicks`): nhặt (150) cần 700 ms, sửa túi/mặc đồ (131)
+1000 ms, bán NPC (129) 500 ms, gói đến sớm bị bỏ. Bộ não nhớ lúc gửi gói túi đồ cuối và chỉ cho Looter lượt mới sau
+700 ms, Outfitter lượt mới sau 1000 ms (ca 175 ngày 24/12/2026: nhặt rồi 784 ms sau mặc đồ, `economy.equip` hết hạn).
 
 Contract B4 (kinh tế, bỏ file luật ghim SHA):
 
