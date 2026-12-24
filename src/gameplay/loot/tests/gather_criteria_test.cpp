@@ -178,7 +178,8 @@ int main(){try{
         for(int i=0;i<10;++i)r.tick();
         check(r.mover.goals.size()==2&&r.clicks()==0,"ghé hết: chờ respawn_ms, không đi lại ngay");
         r.tick(20000);for(int i=0;i<3;++i)r.tick();
-        check(r.mover.goals.size()==3,"hết respawn_ms: bắt đầu vòng mới");
+        check(r.mover.goals.size()>=3&&(dist(r.mover.goals[2].at,500,500)<=45.5||dist(r.mover.goals[2].at,100,100)<=45.5),
+              "hết respawn_ms: bắt đầu vòng mới, lại ghé chỗ config");
         r.plant(11,1552,520,480);
         check(r.tick_until_click(1,10)&&r.sent.back().second=="11","điểm mọc lại hiện ra: tới và bấm");
         Rig gone;check(gone.gatherer->gather({55,1548,2504,1,"x"}),"điểm 1548 không mọc lại");
