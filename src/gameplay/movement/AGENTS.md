@@ -129,6 +129,28 @@ Tiêu chí xong (chạy ở mọi lần build):
 - Chết giữa chặng NPC dịch chuyển: đóng ý định `movement.travel` bằng snapshot (`confirmed` nếu server đã gửi 162
   về đúng map đang đứng, không thì `rejected`, vì `ChangeScene` bỏ qua role chết).
 
+## Xác nhận chặng đi cùng phiên (hỏi vị trí server)
+
+Vấn đề chạy thật (ca nghiệm thu PR #81, `moc-qa/ca/nt-cfg`): khi đuổi quái, mỗi chặng đi đều kết thúc bằng
+`movement awaiting disconnect+fresh104; C413 delivery/ACK UNKNOWN` rồi `phase disconnected: brain-reload`, nên bot vào
+lại game sau mỗi 10–60 s (51 chặng, 57 lần vào lại). Nguyên nhân: server nhận đường đi hợp lệ thì không gửi gì cho
+chính role (`KT_TCPHandler_Moving.cs:167-185`, `ClientManager.cs:551-555` bỏ qua bản thân), nên trước đây chỉ có
+đăng nhập lại mới biết vị trí.
+
+Cách làm (`probe.hpp`): hết thời gian dự trù của chặng thì gửi một C107 có gốc (-1, -1). Server dừng đường đang đi
+(`:79`), thấy gốc ngoài map là vật cản (`Global.cs:1047-1053`, `SpeedCheatDetector.cs:60-67`) và gửi 161
+"role:x:y:hướng" chỉ cho bản thân (`ClientManager.cs:1212-1227`); ktmcore ghi tọa độ vào role. Chặng nằm trong sai số
+tới nơi thì đóng ý định `confirmed` ngay trong phiên (receipt `server-position-arrival; same-socket 161 ...`), journal
+nhận ý định kế mà không đăng nhập lại.
+
+- Thời gian chờ 161 là `reply_ms`; hạn của ý định đi gồm thời gian dự trù + `reply_ms` + `stuck_reload_timeout_ms`.
+- 161 đến trước lúc hỏi (server từ chối gốc của chính đường đi) không tính là câu trả lời.
+- Không có 161 trong `reply_ms` (role chết, đang chờ chuyển map, đang lướt: `KT_TCPHandler_Moving.cs:72-76`, `:85-138` trả im lặng) hoặc 161
+  chưa tới đích: làm như cũ (C413, đăng nhập lại, đối chiếu ở fresh104, gỡ kẹt có giới hạn). Đó là lỗi thật.
+- Áp cho cả hành trình gỡ kẹt (`stuck_recovery` bật, `journey.hpp`) và chặng đi thường (`stuck_recovery` tắt).
+- Chưa làm: đổi đích giữa chặng khi quái chạy (vượt ý định). Contract `Mover::go` trả false khi bận và `cancel` chỉ
+  hủy khi chưa gửi gói (`libs/gametypes/src/contract/ports.hpp:17-22`), nên cần PR contract.
+
 ## Đường dài vượt ngân sách tìm đường
 
 `Grid::journey` (grid.hpp) tìm trên lưới mịn trong `search_limit` nút; không được thì tìm trên lưới thô 8×8 ô (trước

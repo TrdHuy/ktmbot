@@ -6,6 +6,7 @@
 #include "journey.hpp"
 #include "journey_policy.hpp"
 #include "map_route.hpp"
+#include "probe.hpp"
 #include "route.hpp"
 #include <ktmcore/session/play_actions.hpp>
 #include <bit>
@@ -64,6 +65,7 @@ class GridMover final : public Mover {
         geo::Position target{};
         std::optional<MapGate> gate;
         bool reloading=false,portal_reply=false,portal_entered=false,portal_invalid=false;
+        PositionProbe probe;   // chặng đi: hỏi vị trí server cùng phiên khi hết thời gian dự trù (probe.hpp)
     };
     struct Journey {
         std::uint64_t window_ms=0,retry_at=0;
@@ -71,6 +73,7 @@ class GridMover final : public Mover {
         geo::Position target{};
         bool await_reload=false;
         MovementPolicy recovery{};   // khóa stuck_* lúc bắt đầu hành trình: đổi config không đổi hành trình đang đi
+        std::uint64_t probe_ms=0;    // reply_ms lúc bắt đầu: chờ server trả vị trí cùng phiên
     };
     std::shared_ptr<const contracts::GameData> data_;
     Grids grids_;
@@ -175,9 +178,11 @@ class GridMover final : public Mover {
         if(!pending_||!finish)return false;
         return finish({pending_->request,contracts::RequestPhase::indeterminate,false,false},pending_->request.session,reason,false);
     }
-    static std::optional<std::uint64_t> move_deadline(std::uint64_t now,std::uint64_t wait,std::uint64_t reload){
-        if(!now||!wait||!reload||now>UINT64_MAX-wait||now+wait>UINT64_MAX-reload)return {};
-        return now+wait+reload;
+    // Hạn của ý định đi: thời gian dự trù của đường, chờ server trả vị trí (probe.hpp, reply_ms), rồi chờ đăng nhập lại.
+    static std::optional<std::uint64_t> move_deadline(std::uint64_t now,std::uint64_t wait,std::uint64_t probe,std::uint64_t reload){
+        if(!now||!wait||!probe||!reload||now>UINT64_MAX-wait||now+wait>UINT64_MAX-probe||
+           now+wait+probe>UINT64_MAX-reload)return {};
+        return now+wait+probe+reload;
     }
     std::string intent(const GameIo& io,const char* op){
         return "main-"+std::to_string(io.view.session.lease_epoch)+"-"+
@@ -238,7 +243,7 @@ class GridMover final : public Mover {
         if(journey_->cancelled()){leg_done(io);return TickResult::idle;}
         if(!journey_->needs_replan()||now<context_->retry_at||!io.budget.can_dispatch(view))return TickResult::working;
         if(!grids_.contains(context_->map)||sequence_==UINT64_MAX){fail("movement replan metadata or intent budget unavailable");return TickResult::failed;}
-        const auto deadline=move_deadline(now,context_->window_ms,context_->recovery.reload_timeout_ms);
+        const auto deadline=move_deadline(now,context_->window_ms,context_->probe_ms,context_->recovery.reload_timeout_ms);
         if(!deadline){fail("movement replan deadline overflow");return TickResult::failed;}
         auto plan=plan_move(view,io.budget,terrain(grids_.at(context_->map),search_limit()),context_->target,
                             limits(),io.schema,now,*deadline,intent(io,"move-repath"));
@@ -272,8 +277,21 @@ class GridMover final : public Mover {
                 proof=map==p.map&&(here-p.target).length()<=limits().arrival_tolerance;
                 if(!proof){fail("fresh role position did not reach goal; no replay");return TickResult::failed;}
             }else if(now>=p.request.deadline_monotonic_ms&&!p.reloading){
-                if(!unresolved(io.finish)){fail("movement journal update rejected");return TickResult::failed;}
-                p.reloading=true;return TickResult::reload;
+                // Hết thời gian dự trù: hỏi vị trí server cùng phiên trước (probe.hpp); tới đích thì xác nhận luôn.
+                if(!p.probe.was_sent()){
+                    auto probe=position_probe(io.schema,view.session.role_id,role.number(13),role.number(14));
+                    if(!probe||now>UINT64_MAX-reply_ms()){fail("core position probe unavailable");return TickResult::failed;}
+                    p.probe.sent(now+reply_ms());
+                    if(!io.send(probe->command,probe->body)){(void)unresolved(io.finish);fail("send failed; no replay");return TickResult::failed;}
+                    return TickResult::working;
+                }
+                const auto& r=p.probe.answer();
+                proof=r&&map==p.map&&r->x==role.number(13)&&r->y==role.number(14)&&
+                      (here-p.target).length()<=limits().arrival_tolerance;
+                if(!proof&&(r||p.probe.expired(now))){
+                    if(!unresolved(io.finish)){fail("movement journal update rejected");return TickResult::failed;}
+                    p.reloading=true;return TickResult::reload;
+                }
             }
         }else{
             if(p.portal_invalid||!p.gate){(void)unresolved(io.finish);fail("invalid portal reply; no replay");return TickResult::failed;}
@@ -289,7 +307,8 @@ class GridMover final : public Mover {
         const char* kind=p.kind==Kind::move?"move":"portal";
         std::string evidence=std::string("server ")+kind+" purpose="+purpose()+";map="+std::to_string(map)+
             ";xp="+std::to_string(role.number(9))+";level="+std::to_string(role.number(5));
-        if(p.kind==Kind::move)evidence+=";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14));
+        if(p.kind==Kind::move)evidence+=";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
+            (newer?"":";same-socket 161 answered C107 probe origin=-1,-1");
         else evidence+=";from="+std::to_string(p.map)+";gate="+std::to_string(p.gate->gate.id)+";x="+std::to_string(role.number(13))+
             ";y="+std::to_string(role.number(14))+";same-socket="+std::to_string(p.portal_entered);
         if(!io.finish({p.request,contracts::RequestPhase::confirmed,true,true},view.session,evidence,newer)){
@@ -580,12 +599,12 @@ class GridMover final : public Mover {
                std::floor(limits().arrival_tolerance)!=limits().arrival_tolerance){
                 fail("movement recovery policy or journey slot unavailable");return TickResult::failed;
             }
-            const auto deadline=move_deadline(now,*wait,recovery->reload_timeout_ms);
+            const auto deadline=move_deadline(now,*wait,reply_ms(),recovery->reload_timeout_ms);
             if(!deadline){fail("movement route and reload deadline budget unavailable");return TickResult::failed;}
             auto command=std::move(*plan.command);command.request.deadline_monotonic_ms=*deadline;
-            journey_.emplace();context_=Journey{*wait,0,map,target,false,*recovery};
+            journey_.emplace();context_=Journey{*wait,0,map,target,false,*recovery,reply_ms()};
             const MovementRecoveryPolicy policy{*wait,recovery->reload_timeout_ms,
-                recovery->retry_delay_ms,recovery->max_repaths,std::uint32_t(limits().arrival_tolerance)};
+                recovery->retry_delay_ms,recovery->max_repaths,std::uint32_t(limits().arrival_tolerance),reply_ms()};
             if(!journey_->begin(std::move(command),policy,view,io.budget,io.schema,now,
                                 journey_start(io.start,now),journey_finish(io.finish,now),io.send)){
                 fail(journey_->reason());return TickResult::failed;
@@ -677,6 +696,12 @@ public:
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         const int cmd=frame.command;
+        if(cmd==161&&ev.relocation){
+            // Câu trả lời của server cho gói hỏi vị trí (probe.hpp), cùng phiên với chặng đang chờ.
+            if(journey_)journey_->relocated(io.view,*ev.relocation);
+            if(pending_&&pending_->kind==Kind::move&&contracts::same_authority(pending_->request.session,io.view.session))
+                (void)pending_->probe.observe(*ev.relocation,io.view.session.role_id);
+        }
         if(cmd==50033)menu_.reset();
         if(cmd==50005&&ev.dialog_row){
             Menu m;m.serial=++serial_;m.session=io.view.session;

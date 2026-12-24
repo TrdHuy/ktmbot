@@ -152,6 +152,104 @@ static void travel_tests(){
         check(w.rejected==1&&log.has("reason=no-dialog"),"không có hộp thoại: rejected");
     }
 }
+// Đuổi quái (ca nghiệm thu PR #81, moc-qa/ca/nt-cfg, trace dòng 907-955): bot ở map 51 (8685, 2800), tốc 12, Hunter
+// giao đi tới (8704, 2596) cạnh quái 2130775447. Log thật: "main-move-budget task=184 distance=204.883 speed=12
+// wait-ms=4846", rồi sau 4846 ms "intent finish=... phase=indeterminate ... result=movement awaiting
+// disconnect+fresh104; C413 delivery/ACK UNKNOWN; no replay", "send cmd=413", "phase disconnected: brain-reload".
+// Server không gửi gì cho chính role khi nhận đường đi (KT_TCPHandler_Moving.cs:167-185), nên trước đây mọi chặng đi
+// đều phải đăng nhập lại mới biết vị trí. Config: mặc định của repo (stuck_recovery bật, reply_ms 15000).
+static s::Schema chase_schema(){
+    auto schema=s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}},
+                                 {"sprite_stop_move","int int int long int int",{}}});
+    if(!schema)throw std::runtime_error("schema");
+    return *schema;
+}
+static std::shared_ptr<Data> chase_data(){
+    auto d=std::make_shared<Data>();auto& m=d->add_map(51);
+    m.width=9600;m.height=3200;m.cols=512;m.rows=256;m.walkable.assign(512*256,1);   // lưới đệm lũy thừa 2 (map_route.hpp:77)
+    return d;
+}
+static World chase_world(int x=8685,int y=2800){
+    World w;w.schema=chase_schema();w.receiver.context.active=true;
+    w.receiver.world.bind({{1,{I(17)}},{5,{I(21)}},{12,{I(51)}},{13,{I(x)}},{14,{I(y)}},{15,{I(0)}},
+        {16,{I(100)}},{17,{I(100)}},{18,{I(100)}},{20,{I(100)}},{50,{I(12)}},{51,{I(1)}}});
+    return w;
+}
+static void relocate(World& w,g::Capability& m,int x,int y){
+    const std::string text="17:"+std::to_string(x)+":"+std::to_string(y)+":0";
+    receive(w,m,161,s::Bytes(text.begin(),text.end()));
+}
+static std::unique_ptr<g::Mover> chaser(std::shared_ptr<const c::GameData> d,const std::string& extra="{}"){
+    auto m=g::movement::make_mover(std::move(d));m->set_behavior_config(fixture::behavior(extra));return m;
+}
+static void chase_tests(){
+    const g::MoveGoal goal{51,{8704,2596},0,"task=184 monster=2042 actor=2130775447"};
+    {
+        // Tới nơi: hết 4846 ms thì hỏi vị trí server cùng phiên (C107 gốc -1,-1), không C413, không đăng nhập lại.
+        Log log;World w=chase_world();auto m=chaser(chase_data());
+        check(m->go(goal),"Hunter giao điểm cạnh quái");
+        check(w.tick(*m,0)==c::TickResult::working&&w.sent==std::vector<int>{107}&&w.started==1,"đi: một C107 sau khi ghi ý định");
+        check(log.has("main-move-budget task=184 distance=204.883 speed=12 wait-ms=4846"),"cùng ngân sách với log thật");
+        check(w.tick(*m,4000)==c::TickResult::working&&w.sent.size()==1,"chưa hết thời gian dự trù: chờ");
+        const auto at_check=w.tick(*m,846);
+        check(at_check!=c::TickResult::reload&&w.sent==std::vector<int>{107,107}&&w.indeterminate==0,
+              "hết thời gian dự trù: hỏi vị trí bằng C107, không dừng/đăng nhập lại");
+        auto probe=s::decode_message(w.schema,"sprite_move_data",w.bodies.back(),{1});
+        check(probe&&ktmcore::state::Entity(*probe).number(1)==17&&ktmcore::state::Entity(*probe).number(2)==-1&&
+              ktmcore::state::Entity(*probe).number(3)==-1,"gói hỏi có gốc ngoài map (-1, -1)");
+        check(w.tick(*m,100)==c::TickResult::working&&w.confirmed==0,"chờ 161 của server");
+        relocate(w,*m,8704,2596);
+        const auto done=w.tick(*m,10);
+        check(done==c::TickResult::done&&m->arrived()&&w.confirmed==1&&w.indeterminate==0&&w.rejected==0,
+              "161 ở đích: xác nhận ý định ngay trong phiên");
+        check(std::count(w.sent.begin(),w.sent.end(),413)==0&&log.has("main-step=CONFIRMED task=184 kind=move generation=3"),
+              "không có C413, log CONFIRMED cùng thế hệ kết nối");
+        // Chặng kế (quái đã chạy): đi tiếp từ vị trí server vừa trả, vẫn không đăng nhập lại.
+        check(m->go({51,{8900,2596},0,"task=184 monster=2042 actor=2130775448"})&&w.tick(*m)==c::TickResult::working&&
+              w.sent.size()==3&&w.started==2,"chặng sau đi từ vị trí 161, journal nhận ý định mới");
+    }
+    {
+        // Server im lặng (ví dụ đang chờ chuyển map: KT_TCPHandler_Moving.cs:116-120): hết reply_ms mới dừng và đăng nhập lại.
+        World w=chase_world();auto m=chaser(chase_data());
+        check(m->go(goal),"giao điểm");w.tick(*m,0);w.tick(*m,4846);
+        check(w.sent==std::vector<int>{107,107},"đã hỏi vị trí");
+        check(w.tick(*m,14000)==c::TickResult::working&&w.indeterminate==0,"còn trong reply_ms: chờ");
+        w.tick(*m,1000);
+        check(w.sent.back()==413&&w.indeterminate==1,"không có 161: dừng (C413), ý định chờ đối chiếu");
+        check(w.tick(*m,10)==c::TickResult::reload,"lỗi thật: đăng nhập lại để server đồng bộ vị trí");
+    }
+    {
+        // 161 chưa tới đích (kẹt thật): gỡ kẹt như cũ, dừng rồi đăng nhập lại.
+        World w=chase_world();auto m=chaser(chase_data());
+        check(m->go(goal),"giao điểm");w.tick(*m,0);w.tick(*m,4846);
+        relocate(w,*m,8690,2790);
+        w.tick(*m,10);
+        check(w.sent.back()==413&&w.indeterminate==1&&w.confirmed==0,"161 xa đích: không xác nhận, dừng");
+        check(w.tick(*m,10)==c::TickResult::reload,"đăng nhập lại để gỡ kẹt");
+    }
+    {
+        // 161 đến trước lúc hỏi (server từ chối gốc của chính đường đi) không phải câu trả lời cho gói hỏi.
+        World w=chase_world();auto m=chaser(chase_data());
+        check(m->go(goal),"giao điểm");w.tick(*m,0);
+        relocate(w,*m,8704,2596);
+        check(w.tick(*m,1000)==c::TickResult::working&&w.confirmed==0&&w.sent.size()==1,"chưa hỏi thì chưa xác nhận");
+        w.tick(*m,3846);
+        check(w.sent==std::vector<int>{107,107}&&w.confirmed==0,"vẫn hỏi khi hết thời gian dự trù");
+        relocate(w,*m,8704,2596);
+        check(w.tick(*m,10)==c::TickResult::done&&w.confirmed==1,"câu trả lời sau lúc hỏi mới xác nhận");
+    }
+    {
+        // stuck_recovery tắt: cùng cách hỏi vị trí, tới nơi thì xác nhận cùng phiên.
+        Log log;World w=chase_world();auto m=chaser(chase_data(),R"({"stuck_recovery":false})");
+        check(m->go(goal),"giao điểm");w.tick(*m,0);
+        check(w.tick(*m,4846)==c::TickResult::working&&w.sent==std::vector<int>{107,107}&&w.indeterminate==0,"hết hạn: hỏi vị trí");
+        relocate(w,*m,8704,2596);
+        check(w.tick(*m,10)==c::TickResult::done&&w.confirmed==1&&w.indeterminate==0,"161 ở đích: xác nhận cùng phiên");
+        World x=chase_world();auto n=chaser(chase_data(),R"({"stuck_recovery":false})");
+        check(n->go(goal),"giao điểm");x.tick(*n,0);x.tick(*n,4846);
+        check(x.tick(*n,15000)==c::TickResult::reload&&x.indeterminate==1,"không có 161 trong reply_ms: đăng nhập lại");
+    }
+}
 static std::shared_ptr<Data> data(){
     auto d=std::make_shared<Data>();d->add_map(6);d->add_map(35,9);d->add_map(40);
     d->gate_list.push_back({6,7,{300,100},60,35,{100,100}});
@@ -185,5 +283,6 @@ int main(){try{
         check(n->go({6,{105,100},0,"x"})&&w.tick(*n)!=c::TickResult::done&&!n->arrived(),"arrival_tolerance 2: chưa tới");
     }
     travel_tests();
+    chase_tests();
     std::cout<<"gameplay-movement=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-movement=FAIL "<<e.what()<<"\n";return 1;}}

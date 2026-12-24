@@ -1,6 +1,7 @@
 #pragma once
 // Chép từ src/worker/movement_session.hpp (đường cũ đã xóa ở PR ghép); khác: kiểu nhật ký lấy từ game_io.hpp.
 #include "planner.hpp"
+#include "probe.hpp"
 #include "recovery.hpp"
 #include "../../../libs/gametypes/src/contract/game_io.hpp"
 #include <ktmcore/session/pulse.hpp>
@@ -20,9 +21,12 @@ using QaFinishIntent=contracts::FinishIntent;
 
 // Explicit host policy; a default-constructed policy cannot enable movement.
 // position_check_ms is a conservative route budget, not predicted arrival.
+// probe_reply_ms > 0: hết position_check_ms thì hỏi vị trí server cùng phiên (probe.hpp) và chờ 161 tối đa chừng ấy;
+// 0 thì đi thẳng đường dừng rồi đăng nhập lại như trước.
 struct MovementRecoveryPolicy {
     std::uint64_t position_check_ms=0,reload_timeout_ms=0,retry_delay_ms=0;
     std::uint32_t max_repaths=0,arrival_tolerance=0;
+    std::uint64_t probe_reply_ms=0;
     bool valid()const {
         return position_check_ms && reload_timeout_ms && retry_delay_ms &&
                max_repaths && arrival_tolerance;
@@ -45,7 +49,7 @@ class MovementSession {
     using View=contracts::CoreStateView;
     using Budget=contracts::WorkerBudget;
     using Schema=ktmcore::serialization::Schema;
-    enum class Phase {idle,moving,stop_queued,reload_requested,await_snapshot,retry_wait,
+    enum class Phase {idle,moving,probing,stop_queued,reload_requested,await_snapshot,retry_wait,
                       arrived,cancelled,exhausted,failed};
     struct Snapshot {
         std::int64_t role=0,map=0,x=0,y=0,direction=0,hp=0,max_hp=0;
@@ -60,6 +64,7 @@ class MovementSession {
     std::uint64_t last_now_=0,reload_deadline_=0,closed_at_=0,retry_at_=0;
     std::uint32_t repaths_=0;
     std::set<std::string> intent_ids_;
+    PositionProbe probe_;
     Phase phase_=Phase::idle;
     bool cancel_requested_=false,stop_taken_=false,locally_flushed_=false,indeterminate_=false;
     std::string reason_,receipt_;
@@ -143,7 +148,8 @@ class MovementSession {
              const ktmcore::session::Send& send,bool retry) {
         auto own=snapshot(view);
         auto check_at=add(now,policy_.position_check_ms);
-        auto through=check_at?add(*check_at,policy_.reload_timeout_ms):std::nullopt;
+        auto probed=check_at?add(*check_at,policy_.probe_reply_ms):std::nullopt;
+        auto through=probed?add(*probed,policy_.reload_timeout_ms):std::nullopt;
         if(!policy_.valid()||!now||now<last_now_||!own||view.observed_at_monotonic_ms>now||
            !budget.can_dispatch(view)||!start||!finish||!send||!through||
            !command.request.valid()||!command.request.has_side_effect||
@@ -170,7 +176,7 @@ class MovementSession {
         repaths_=attempt;last_now_=now;intent_ids_.insert(command.request.intent_id);
         pending_=std::move(command);phase_=Phase::moving;
         stop_taken_=locally_flushed_=indeterminate_=cancel_requested_=false;
-        reload_deadline_=closed_at_=retry_at_=0;receipt_.clear();reason_.clear();
+        reload_deadline_=closed_at_=retry_at_=0;receipt_.clear();reason_.clear();probe_.reset();
         watch_.emplace(StuckPolicy{policy_.position_check_ms,policy_.retry_delay_ms,
                                                      policy_.max_repaths,policy_.arrival_tolerance});
         watch_->begin(pending_->request,{own->x,own->y},{target.x,target.y},now);
@@ -200,7 +206,7 @@ public:
         policy_=policy;return leg(std::move(command),view,budget,schema,now,start,finish,send,false);
     }
     bool request_cancel(const View& view,std::uint64_t now) {
-        if(!pending_||(phase_!=Phase::moving&&phase_!=Phase::stop_queued)||cancel_requested_||
+        if(!pending_||(phase_!=Phase::moving&&phase_!=Phase::probing&&phase_!=Phase::stop_queued)||cancel_requested_||
            !now||now<last_now_||now>=pending_->request.deadline_monotonic_ms||
            !contracts::same_authority(view.session,pending_->request.session))return false;
         const auto own=snapshot(view);
@@ -235,10 +241,42 @@ public:
             }
             return {true,false};
         }
-        // Own role coordinates normally remain the initial snapshot during
-        // movement. Passing false prevents the watchdog from inventing progress.
-        const auto phase=watch_->observe(view.session,{own->x,own->y},false,now);
-        if(!cancel_requested_&&phase==TravelPhase::moving)return {true,false};
+        if(phase_==Phase::probing){
+            if(const auto& r=probe_.answer()){
+                // 161 của server đã ghi vào snapshot (ktmcore Character::relocate); hai nguồn phải khớp.
+                if(r->x!=own->x||r->y!=own->y){fail("server position answer disagrees with role snapshot",finish);return {true,false};}
+                const auto dx=static_cast<long double>(own->x)-destination_.x;
+                const auto dy=static_cast<long double>(own->y)-destination_.y;
+                const auto tolerance=static_cast<long double>(policy_.arrival_tolerance);
+                if(dx*dx+dy*dy<=tolerance*tolerance){
+                    receipt_="server-position-arrival; same-socket 161 answered C107 probe origin=-1,-1;map="+
+                        std::to_string(own->map)+";x="+std::to_string(own->x)+";y="+std::to_string(own->y)+
+                        ";repath="+std::to_string(repaths_)+authority(view.session);
+                    if(!finish||!finish({pending_->request,contracts::RequestPhase::confirmed,true,true},view.session,receipt_,false)){
+                        fail("movement same-socket position journal rejected",finish);return {true,false};
+                    }
+                    pending_.reset();watch_.reset();phase_=Phase::arrived;
+                    reason_="server position answer reached original destination";
+                    return {true,false};
+                }
+                // Chưa tới đích: server đã dừng đường (KT_TCPHandler_Moving.cs:79); gỡ kẹt như cũ (dừng, đăng nhập lại).
+            }else if(!probe_.expired(now)&&!cancel_requested_)return {true,false};
+            phase_=Phase::moving;
+        }else{
+            // Own role coordinates normally remain the initial snapshot during
+            // movement. Passing false prevents the watchdog from inventing progress.
+            const auto phase=watch_->observe(view.session,{own->x,own->y},false,now);
+            if(!cancel_requested_&&phase==TravelPhase::moving)return {true,false};
+            if(!cancel_requested_&&policy_.probe_reply_ms&&!probe_.was_sent()){
+                if(!budget.can_dispatch(view)||!send)return {true,false};
+                const auto deadline=add(now,policy_.probe_reply_ms);
+                auto probe=position_probe(schema,view.session.role_id,own->x,own->y);
+                if(!deadline||!probe){fail("core position probe unavailable",finish);return {true,false};}
+                probe_.sent(*deadline);phase_=Phase::probing;
+                if(!send(probe->command,probe->body))fail("movement position probe send failed; delivery unknown",finish);
+                return {true,false};
+            }
+        }
         if(!budget.can_dispatch(view)||!send||server_ms<=0)return {true,false};
         const auto limit=add(now,policy_.reload_timeout_ms);
         if(!limit){fail("movement reload deadline overflow",finish);return {true,false};}
@@ -252,6 +290,11 @@ public:
         phase_=Phase::stop_queued;
         if(!send(stop->command,stop->body))fail("movement stop send failed; delivery unknown",finish);
         return {true,false};
+    }
+    // Mỗi 161 server gửi (WorldEvent::relocation). Chỉ câu trả lời cho gói hỏi của chặng này, cùng phiên, mới được dùng.
+    void relocated(const View& view,const ktmcore::state::Relocation& r) {
+        if(phase_!=Phase::probing||!pending_||!contracts::same_authority(view.session,pending_->request.session))return;
+        (void)probe_.observe(r,view.session.role_id);
     }
     // Called for the actual closing of the old socket after tick requested
     // reload. A stray disconnect is not permission to recover a new action.

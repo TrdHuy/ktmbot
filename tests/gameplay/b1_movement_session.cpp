@@ -298,6 +298,35 @@ static void policy_and_packet_guards(){
     }
 }
 
+// Hỏi vị trí server cùng phiên (probe.hpp) với journal SQLite thật: 161 ở đích đóng ý định confirmed ngay trong phiên,
+// giải phóng chỗ trong journal cho ý định kế; không có C413, không xin đăng nhập lại. 161 đến trước lúc hỏi không tính.
+static void same_socket_probe(){
+    Driver d;d.policy.probe_reply_ms=50;check(d.begin(),"move with probe policy admitted");
+    auto relocate=[&](int x,std::uint64_t now){
+        const std::string text="17:"+std::to_string(x)+":100:2";
+        auto ev=d.world.receive({161,s::Bytes(text.begin(),text.end())},*d.schema,true);
+        check(ev.relocation.has_value(),"core decodes 161 as relocation");
+        d.observed_at=now;d.session.relocated(d.view(),*ev.relocation);
+    };
+    relocate(500,150);
+    check(!d.tick(150).reload&&d.packets.size()==1&&d.terminals()==0,"161 before the probe is not an answer");
+    check(!d.tick(200).reload&&d.packets.size()==2&&d.packets.back().command==107,"route budget elapsed: one C107 probe");
+    auto probe=s::decode_message(*d.schema,"sprite_move_data",d.packets.back().body,{1});
+    check(probe&&ktmcore::state::Entity(*probe).number(2)==-1&&ktmcore::state::Entity(*probe).number(3)==-1,
+          "probe origin is outside every map");
+    d.unresolved("pending");
+    check(!d.tick(220).reload&&d.terminals()==0,"waiting for the server answer");
+    relocate(500,230);
+    check(!d.tick(231).reload&&d.session.arrived()&&!d.session.active()&&d.terminals()==1,"161 at destination finalizes");
+    check(!d.receipts.back().reconciled&&d.receipts.back().outcome.phase==c::RequestPhase::confirmed&&
+          c::same_authority(d.receipts.back().authority,d.id),"same-socket confirmed receipt, not cross-generation");
+    check(d.session.receipt().starts_with("server-position-arrival; same-socket 161"),"receipt names the server answer");
+    check(d.store->unresolved_intents("bot").empty(),"journal slot freed without reload");
+    auto next=d.requests[0];next.intent_id="next-chase-leg";
+    check(d.store->start_gameplay_intent(next,d.lease,"origin=500,100"),"next chase leg admitted on the same socket");
+    check(std::none_of(d.packets.begin(),d.packets.end(),[](const auto& f){return f.command==413;}),"no C413");
+}
+
 int main(){
     try{
         // Both headers must coexist in the real parent: the old shared
@@ -305,7 +334,7 @@ int main(){
         m::StuckPolicy stuck{100,20,2,3};m::RecoveryPolicy ordinary;
         check(stuck.valid()&&!ordinary.valid(),"stuck and ordinary recovery policy names are distinct");
         arrival_and_flush();cancellation();bounded_replans();no_proof_no_retry();failed_callbacks();
-        identity_and_snapshot();policy_and_packet_guards();
+        identity_and_snapshot();policy_and_packet_guards();same_socket_probe();
         std::cout<<"b1-movement-session=PASS cases="<<cases<<" checks="<<checks<<" (real core Codec/SQLite fixtures; no live movement proof)\n";
         return 0;
     }catch(const std::exception& error){std::cerr<<"b1-movement-session=FAIL checks="<<checks<<" "<<error.what()<<"\n";return 1;}

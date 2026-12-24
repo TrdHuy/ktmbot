@@ -46,6 +46,7 @@ struct World {
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<int> sent;
     std::vector<std::uint64_t> sent_at;
+    std::vector<s::Bytes> bodies;
     unsigned started=0,confirmed=0,rejected=0,indeterminate=0;
     std::uint64_t now=1000;
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
@@ -64,7 +65,9 @@ struct World {
             else if(o.phase==c::RequestPhase::indeterminate)++indeterminate;
             return true;
         };
-        const c::Send send=[&](int command,std::span<const std::uint8_t>){sent.push_back(command);sent_at.push_back(now);return true;};
+        const c::Send send=[&](int command,std::span<const std::uint8_t> body){
+            sent.push_back(command);sent_at.push_back(now);bodies.emplace_back(body.begin(),body.end());return true;
+        };
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);
     }
