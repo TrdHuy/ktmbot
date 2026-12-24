@@ -343,6 +343,39 @@ class BehaviorFormTest(unittest.TestCase):
         self.assertIn('Chờ đủ điều kiện', behavior.waiting(stuck))
         self.assertIsNone(behavior.waiting(stuck + ['main-step=QUEUED task=2']))
 
+    def test_invalid_file_shows_running_values(self):
+        # Ca 3b của PR #81: file bot sai, manager không hợp nhất được (values rỗng) nhưng worker báo bản đang chạy.
+        props = self.schema['properties']
+        defaults = json.loads((ROOT / 'config/behavior.default.json').read_text(encoding='utf-8'))
+        values = {k: {'value': defaults[k], 'origin': 'default'} for k in props}
+        values['potion_hp_percent'] = {'value': 90, 'origin': 'bot:a'}
+        problem = {'origin': 'bot:a', 'key': 'potion_hp_percent', 'reason': 'potion_hp_percent phải từ 0 đến 99'}
+        sha = 'c016d17f' + '0' * 56
+        state = behavior_state(self.schema, problems=[problem])
+        state['effective'].update(values={}, sha='', running={
+            'sha': sha, 'values': values, 'worker': 'wk1', 'applied_ms': 1766567375971, 'checked_ms': 1766567339398,
+            'file_ok': False, 'problems': [problem], 'matches': False})
+        view = behavior.form(state)
+        rows = {r['key']: r for g in view['groups'] for r in g['rows']}
+        rows.update({r['key']: r for r in view['advanced']})
+        self.assertEqual((rows['potion_hp_percent']['value'], rows['potion_hp_percent']['origin']), (90, 'bot:a'))
+        self.assertEqual([k for k in props if rows[k]['value'] is None], [], 'không còn ô "chưa rõ"')
+        self.assertEqual((view['running']['sha'], view['running']['file_ok']), (sha, False))
+        self.assertIn('File config đang sai', view['warning'])
+        self.assertIn('c016d17f', view['warning'])
+        self.assertEqual(view['problems'][0]['reason'], problem['reason'])
+        # Không có bản đang chạy (bot chưa chạy được): giữ "chưa rõ", không bịa giá trị.
+        none = behavior_state(self.schema, problems=[problem])
+        none['effective'].update(values={}, sha='', running=None)
+        empty = behavior.form(none)
+        self.assertIsNone(empty['running'])
+        self.assertTrue(all(r['value'] is None for g in empty['groups'] for r in g['rows']))
+        # File đúng, bot đang chạy đúng bản: không cảnh báo.
+        same = behavior_state(self.schema)
+        same['effective']['running'] = {'sha': 'e', 'values': values, 'worker': 'wk1', 'applied_ms': 1, 'checked_ms': 1,
+                                        'file_ok': True, 'problems': [], 'matches': True}
+        self.assertFalse(behavior.form(same)['warning'])
+
 
 class RunsTest(unittest.TestCase):
     def test_verdicts_and_paths(self):

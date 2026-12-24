@@ -53,6 +53,24 @@ rồi `worker-summary=FAIL reason=behavior-config <lý do>`. Tiêu chí xong ở
   `INVALID` một lần; sửa file thì nhận bot, config có trước nhịp đầu) và `behavior_reload` (đổi file áp trong ≤ 2 s,
   không vào lại game; file sai giữ bản cũ).
 
+## Bản config đang chạy (contract noi-luc-va-ban-dang-chay)
+
+Contract chính ở `config/README.md`, mục "Bản đang chạy". Ca chạy thật (PR #81, ca 3b): file bot sai thì dashboard hiện
+"chưa rõ" ở mọi ô dù bot vẫn chạy bản đúng gần nhất, vì chỉ log worker biết bản đó.
+
+- Áp bản đầu (trước nhịp đầu) và mỗi lần `behavior-config=APPLIED`: `store.put_running_behavior({bot, worker_id, sha,
+  config->json(), applied_ms, checked_ms, true, "[]"})`.
+- Nạp lại bị `INVALID` khi bot đang chạy: ghi lại dòng với `sha`, `values`, `applied_ms` của bản đang giữ,
+  `file_ok = false`, `problems` là mảng JSON `[{"origin","key","reason"}]` của lần nạp đó. Sửa lại đúng bản đang chạy:
+  ghi `file_ok = true`, `problems = "[]"`, giữ `applied_ms`.
+- Thôi chạy bot (mọi chỗ đang `mark_status` `offline` hoặc `quarantined`, mất lease, dừng sạch):
+  `store.clear_running_behavior(bot, worker_id)`.
+- Bot bị từ chối trước lease (`config_invalid`) không ghi gì. Store ném lỗi khi ghi thì không dừng bot: log
+  `behavior-running=FAIL bot=<id> reason=<lý do>` một lần cho tới lần ghi thành công kế tiếp.
+- Tiêu chí xong của PR cài đặt: ca `behavior_running_reported` trong `tests/run_test.cpp` đạt (CTest
+  `module_worker_running_criteria`); bỏ điều kiện `KTMBOT_RUNNING_CONFIG_CRITERIA` để ca này chạy trong
+  `module_worker_run`.
+
 ## Build và test riêng
 
 - Target `ktmbot_worker` (`CMakeLists.txt` của module, cài đặt `run.cpp`; contract là public, phần cài đặt private). `run.cpp` chỉ include contract của worker và `libs/gametypes`.

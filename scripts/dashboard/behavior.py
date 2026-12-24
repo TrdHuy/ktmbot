@@ -8,6 +8,7 @@ dashboard so hai bản.
 
 import math
 import re
+import time
 
 # Lý do worker báo khi chính tuyến đứng yên, lấy từ log; không phải khóa hành vi.
 WAITING = [
@@ -109,14 +110,31 @@ def row(key, spec, current, files, suggest):
     return out
 
 
-def form(state, suggest=None, lines=()):
+def running_warning(problems, running, status):
+    """Cảnh báo đầu mục Hành vi (contract bản config đang chạy, config/README.md "Bản đang chạy"); rỗng khi không có gì."""
+    if not problems:
+        return ''
+    if running:
+        at = time.strftime('%H:%M:%S ngày %d/%m/%Y', time.localtime(running.get('applied_ms', 0) / 1000))
+        return (f'File config đang sai, bot vẫn chạy bản áp lúc {at} (sha {str(running.get("sha", ""))[:8]}). '
+                'Sửa các ô báo đỏ rồi bấm Lưu.')
+    return 'Bot chưa chạy được vì file config sai' if status == 'config_invalid' else ''
+
+
+def form(state, suggest=None, lines=(), status=None):
     """Form hành vi của một bot từ trạng thái manager (Cluster.behavior_state): nhóm theo x-groups đúng thứ tự,
-    khóa x-kind technical gom vào mục "Nâng cao". suggest: {tên x-suggest: [giá trị]} (map_types từ maps_file)."""
+    khóa x-kind technical gom vào mục "Nâng cao". suggest: {tên x-suggest: [giá trị]} (map_types từ maps_file).
+    status: trạng thái bot (BotRecord::status) để báo bot chưa chạy được vì file sai."""
     if not state:
         return None
     schema = state['schema']['json']
     effective = state['effective']
     values = effective.get('values') or {}
+    running = effective.get('running') or None
+    problems = effective.get('problems') or []
+    # File sai mà worker còn giữ bản đang chạy: hiện đúng giá trị bot đang dùng thay vì "chưa rõ".
+    if problems and running and isinstance(running.get('values'), dict):
+        values = running['values']
     files = state['files']
     suggest = suggest or {}
     rows = [row(k, spec, values.get(k), files, suggest) for k, spec in schema['properties'].items()]
@@ -129,7 +147,7 @@ def form(state, suggest=None, lines=()):
             'advanced': [r for r in rows if r['technical']],
             'advanced_label': next((g['label'] for g in schema.get('x-groups', []) for r in rows
                                     if r['technical'] and schema['properties'][r['key']]['x-group'] == g['id']), ''),
-            'problems': effective.get('problems') or [],
+            'problems': problems, 'running': running, 'warning': running_warning(problems, running, status),
             'files': {scope: {'subject': f['subject'], 'sha': f['sha'], 'json': f.get('json', {}),
                               'problems': f.get('problems') or []} for scope, f in files.items()},
             'history': state['history'], 'note': waiting(lines)}

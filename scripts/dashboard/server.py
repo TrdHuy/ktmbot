@@ -84,7 +84,8 @@ class App:
             detail.pop('config_history', None)
             detail['config'] = cluster.effective(detail['bot']['id']) if cluster else None
             detail['behavior'] = behavior.form(cluster.behavior_state(detail['bot']['id']) if cluster else None,
-                                               self.suggest, [row['text'] for row in detail['log']])
+                                               self.suggest, [row['text'] for row in detail['log']],
+                                               detail['bot'].get('status'))
             return detail
         if path == '/api/trace':
             trace = self.source(query)[0].trace(query.get('id'), query.get('file'))

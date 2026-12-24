@@ -1,7 +1,6 @@
 // Tiêu chí xong của contract di-nhu-client cho Store (libs/gametypes/src/contract/store.hpp, protocol.hpp):
 // journal nhận chặng đi đóng theo dự tính như client (Evidence::client_prediction) chỉ khi predicted_for(current),
 // cùng phiên, receipt không rỗng; ghi "confirmed" hoặc "superseded" và giải phóng chỗ cho ý định kế.
-// Bật bằng -DKTMBOT_CLIENT_MOVE_CRITERIA=ON tới khi persistence cài xong (PR cài đặt bỏ cờ).
 #include "../store.hpp"
 #include <filesystem>
 #include <iostream>

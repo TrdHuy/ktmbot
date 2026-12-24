@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -52,6 +53,27 @@ int from_policy(const std::map<std::string, contracts::ConfigValue>& p, const st
     if (it == p.end()) return fallback;
     try { return std::stoi(it->second.value); } catch (...) { return fallback; }
 }
+// Chuỗi JSON (có ngoặc kép) cho problems của bản đang chạy.
+std::string json_text(const std::string& value) {
+    std::string out = "\"";
+    for (const unsigned char c : value) {
+        if (c == '"' || c == '\\') { out += '\\'; out += char(c); }
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else if (c < 0x20) { char buf[8]; std::snprintf(buf, sizeof buf, "\\u%04x", c); out += buf; }
+        else out += char(c);
+    }
+    return out + "\"";
+}
+std::string problems_json(const std::vector<contracts::BehaviorProblem>& problems) {
+    std::string out = "[";
+    for (const auto& p : problems) {
+        if (out.size() > 1) out += ",";
+        out += "{\"origin\":" + json_text(p.origin) + ",\"key\":" + json_text(p.key) + ",\"reason\":" + json_text(p.reason) + "}";
+    }
+    return out + "]";
+}
 std::map<std::string, std::string> values_of(const std::map<std::string, contracts::ConfigValue>& p) {
     std::map<std::string, std::string> out;
     for (const auto& [key, value] : p) out[key] = value.value;
@@ -82,6 +104,10 @@ struct Bot {
     std::shared_ptr<const contracts::BehaviorConfig> behavior;
     std::string behavior_stamp;
     bool behavior_invalid = false;
+    // Contract bản config đang chạy: giờ hệ thống lúc áp bản đang chạy, đã ghi dòng vào Store, đã log lỗi ghi.
+    std::int64_t behavior_applied_ms = 0;
+    bool running_written = false;
+    bool running_fail_logged = false;
     bool policy_allows = true;                        // bot còn ở đúng world được giao
     bool stopped = false;                             // worker đã dừng bot; bỏ qua on_disconnect
     bool reload_requested = false;                    // bộ não xin nạp lại; lần đóng kế tiếp là "vào lại phiên"
@@ -205,7 +231,9 @@ private:
             bot->behavior = std::move(behavior);
             bot->behavior_stamp = std::move(stamp);
             bot->brain->set_behavior_config(bot->behavior);
+            bot->behavior_applied_ms = std::int64_t(wall_ms());
             report_applied(*bot);
+            put_running(*bot, true, "[]");
         }
         bot->next_config = now + 1000;
         bind_io(*bot);
@@ -307,11 +335,13 @@ private:
         bot.finish = [this, self](const contracts::ProtocolOutcome& outcome, const contracts::SessionIdentity& current,
                                   const std::string& receipt, bool reconciled) {
             const bool ok = p_.store.finish_gameplay_intent(outcome, current, self->lease, receipt, reconciled);
-            static constexpr const char* phases[] = {"not-sent", "pending", "confirmed", "rejected", "timed-out", "indeterminate"};
+            static constexpr const char* phases[] = {"not-sent", "pending", "confirmed", "rejected", "timed-out", "indeterminate",
+                                                     "superseded"};
             const auto now = monotonic_ms();
             const auto deadline = outcome.request.deadline_monotonic_ms;
             std::ostringstream text;
-            text << "finish=" << outcome.request.intent_id << " phase=" << phases[std::size_t(outcome.phase) % 6]
+            text << "finish=" << outcome.request.intent_id << " phase=" << phases[std::size_t(outcome.phase) % 7]
+                 << (outcome.evidence == contracts::Evidence::client_prediction ? " evidence=client-prediction" : "")
                  << " saved=" << ok << " left-ms="
                  << (deadline > now ? std::int64_t(deadline - now) : -std::int64_t(now - deadline))
                  << " result=" << receipt;
@@ -344,6 +374,7 @@ private:
     void stop(Bot& bot, const char* reason) {
         if (bot.stopped) return;
         bot.stopped = true;
+        clear_running(bot);
         try {
             bot.brain->interrupted(bot.finish);
             // Socket còn sống thì báo bộ não trước khi đóng; đã đóng rồi thì socket_closed đã được gọi.
@@ -393,6 +424,7 @@ private:
             report_invalid(bot.record.id, loaded.problems);
             bot.behavior_invalid = true;
             bot.tracer->add("phase", "config-invalid keep sha=" + bot.behavior->sha());
+            put_running(bot, false, problems_json(loaded.problems));
             return;
         }
         const bool changed = loaded.config->sha() != bot.behavior->sha();
@@ -401,9 +433,33 @@ private:
         if (changed) {
             bot.behavior = std::move(loaded.config);
             bot.brain->set_behavior_config(bot.behavior);
+            bot.behavior_applied_ms = std::int64_t(wall_ms());
             bot.tracer->add("phase", "config-reloaded sha=" + bot.behavior->sha());
         }
         report_applied(bot);
+        put_running(bot, true, "[]");
+    }
+    // Contract bản config đang chạy (config/README.md, "Bản đang chạy"): ghi bản bot đang giữ; lỗi ghi không dừng bot.
+    void put_running(Bot& bot, bool file_ok, std::string problems) {
+        if (!bot.behavior || bot.stopped || bot.brain_failed) return;
+        contracts::RunningBehavior row{bot.record.id, p_.worker_id, bot.behavior->sha(), bot.behavior->json(),
+                                       bot.behavior_applied_ms, std::int64_t(wall_ms()), file_ok, std::move(problems)};
+        running_store(bot, [&] { p_.store.put_running_behavior(row); bot.running_written = true; });
+    }
+    // Thôi chạy bot (dừng, mất lease, quarantined, thoát): xóa đúng dòng của worker này.
+    void clear_running(Bot& bot) {
+        if (!bot.running_written) return;
+        running_store(bot, [&] { p_.store.clear_running_behavior(bot.record.id, p_.worker_id); bot.running_written = false; });
+    }
+    template<class F> void running_store(Bot& bot, F&& write) {
+        try {
+            write();
+            bot.running_fail_logged = false;
+        } catch (const std::exception& e) {
+            if (!bot.running_fail_logged)
+                std::cout << "behavior-running=FAIL bot=" << bot.record.id << " reason=" << e.what() << "\n" << std::flush;
+            bot.running_fail_logged = true;
+        }
     }
     void report_applied(const Bot& bot) {
         std::cout << "behavior-config=APPLIED bot=" << bot.record.id << " sha=" << bot.behavior->sha() << "\n" << std::flush;
@@ -474,6 +530,7 @@ private:
                 bot.tracer->fault("brain failed: " + reason);
                 std::cerr << "brain-failed=" << bot.record.id << " reason=" << reason << "\n";
                 p_.store.mark_status(bot.record.id, "quarantined");
+                clear_running(bot);
                 break;
             }
             default: break;
@@ -495,7 +552,10 @@ private:
         for (auto& [id, bot] : active_) {
             if (!owns(*bot)) continue;
             const auto phase = bot->connection->phase();
-            if (bot->brain_failed || phase == contracts::ConnectionPhase::failed) p_.store.mark_status(id, "quarantined");
+            if (bot->brain_failed || phase == contracts::ConnectionPhase::failed) {
+                p_.store.mark_status(id, "quarantined");
+                clear_running(*bot);
+            }
             else if (phase == contracts::ConnectionPhase::online) p_.store.mark_status(id, "online");
             else if (phase == contracts::ConnectionPhase::backoff) p_.store.mark_status(id, "recovering");
             // Công tắc trace đọc lại ở đây, không cần đăng nhập lại.

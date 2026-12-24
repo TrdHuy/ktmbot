@@ -151,15 +151,18 @@ function behaviorPanel(now, data) {
   };
   const save = (key, value) => send('/api/bot-behavior', {patch: {[key]: value}, base: file.sha},
     value === null ? 'Đã bỏ giá trị riêng; bot áp dụng ở quyết định kế tiếp' : 'Đã lưu; bot áp dụng ở quyết định kế tiếp');
+  // Contract bản config đang chạy: ô có lỗi trong file (problems của manager) cũng báo đỏ cạnh ô.
+  const fileErrors = Object.fromEntries(data.problems.filter(p => p.key).map(p => [p.key, p.reason]));
   const line = row => {
     const input = behaviorInput(row, editable);
+    const wrong = errors[row.key] || fileErrors[row.key];
     const own = row.set_in.includes(scope);
     const store = el('button', {textContent: 'Lưu', disabled: true, on: {click: () => { const v = input.read(); if (v !== undefined) save(row.key, v); }}});
     const changed = () => { const v = input.read(); store.disabled = v === undefined || JSON.stringify(v) === JSON.stringify(row.value); };
     (input.listen || (fn => input.node.addEventListener(input.event, fn, true)))(changed);
-    return el('tr', {class: errors[row.key] ? 'invalid' : null},
+    return el('tr', {class: wrong ? 'invalid' : null},
       el('td', {data: {l: 'Hành vi'}, title: row.description}, el('span', {textContent: row.label}), el('div', {class: 'muted small', textContent: row.key}),
-        errors[row.key] ? el('div', {class: 'bad', role: 'alert', textContent: errors[row.key]}) : null),
+        wrong ? el('div', {class: 'bad', role: 'alert', textContent: wrong}) : null),
       el('td', {data: {l: 'Giá trị'}}, input.node),
       el('td', {data: {l: 'Nguồn'}, class: row.origin.startsWith(scope + ':') ? 'ok' : 'muted', textContent: ORIGIN(row.origin)}),
       el('td', {}, editable ? el('div', {class: 'bar'}, store, own ? el('button', {textContent: 'Về mặc định', title: 'Bỏ giá trị đặt ở lớp này, dùng giá trị của lớp dưới', on: {click: () => save(row.key, null)}}) : null) : null));
@@ -175,14 +178,22 @@ function behaviorPanel(now, data) {
     return el('li', {}, el('span', {textContent: `${clock(h.at_ms)}  ${h.subject}  ${JSON.stringify(d.patch ?? {})}  (${d.actor ?? '?'}) ${String(d.before_sha || '—').slice(0, 8)} → ${String(d.after_sha || '—').slice(0, 8)}`}),
       editable && d.scope === scope ? el('button', {textContent: 'Khôi phục', title: 'Ghi lại nội dung file trước lần sửa này', on: {click: () => send('/api/bot-behavior-rollback', {audit: h.id}, 'Đã khôi phục')}}) : null); });
   box.classList.toggle('broken', problems.length > 0);
+  // File đúng mà bot chưa nhận bản mới quá 5 s (so checked_ms và lúc trang thấy lệch lần đầu): dòng vàng.
+  const run = data.running;
+  const lag = run && !problems.length && !run.matches ? `${run.sha}|${data.sha}` : '';
+  if (lag !== now.lagKey) { now.lagKey = lag; now.lagSince = Date.now(); }
+  const stale = lag && Date.now() - now.lagSince > 5000 && Date.now() - run.checked_ms > 5000;
   box.replaceChildren(...[el('h3', {textContent: 'Cấu hình hành vi'}),
     editable ? el('div', {class: 'bar'}, el('span', {textContent: 'Sửa cho:'}), ...Object.keys(SCOPE_TEXT).map(s => el('button', {
       class: s === scope ? 'primary' : null, ariaPressed: String(s === scope),
       textContent: s === 'bot' ? SCOPE_TEXT.bot : `${SCOPE_TEXT[s]} ${data.files[s].subject}`,
       on: {click: () => { now.behaviorScope = s; behaviorPanel(now, data); }}}))) : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
     el('p', {class: 'muted', textContent: 'Giá trị mặc định nằm trong behavior.default.json, chỉ đổi qua PR có owner duyệt. Bot áp dụng thay đổi ở quyết định kế tiếp, không phải vào lại game.'}),
-    problems.length ? el('div', {class: 'bad', role: 'alert'}, el('b', {textContent: 'Config hành vi sai, bot không chạy được với file này:'}),
+    problems.length ? el('div', {class: run ? 'bad alert-box' : 'bad', role: 'alert'},
+      el('b', {textContent: data.warning || 'Config hành vi sai, bot không chạy được với file này:'}),
+      data.warning && !run ? el('p', {textContent: 'Config hành vi sai, bot không chạy được với file này:'}) : null,
       el('ul', {}, problems.map(p => el('li', {textContent: `${p.origin} ${p.key ? p.key + ': ' : ''}${p.reason}`})))) : null,
+    stale ? el('p', {class: 'warn', role: 'status', textContent: `Bot chưa nhận bản mới (đang chạy sha ${String(run.sha).slice(0, 8)})`}) : null,
     data.note ? el('p', {class: 'warn', textContent: 'Chính tuyến: ' + data.note}) : null, other,
     ...data.groups.map(g => group(g.id, g.label, brief(g.rows), table(g.rows))),
     data.advanced.length ? group('advanced', data.advanced_label || 'Nâng cao', brief(data.advanced),

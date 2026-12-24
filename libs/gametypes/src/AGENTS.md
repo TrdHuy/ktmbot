@@ -154,6 +154,27 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
   3698 ở map 6 có `selections = {102, 1}`, `to_map = 1`, `arrive = (8242, 675)`, `price = 0`, không có đích map 6;
   `map_spawns(6)` và `map_spawns(1)` rỗng; `map_spawns(38)` có quái 2204.
 
+## Chi phí kỹ năng (contract nội lực)
+
+Ca chạy thật (PR #81, nghiệm thu config hành vi): nội lực còn 23/203 mà Hunter vẫn ra đòn 194, server từ chối
+`ack=3` (`UseSkillResult.Not_Enough_Mana`, `KTSkillManager.cs:68-71`) 8 lần trong 2 phút. Bot không biết kỹ năng tốn bao
+nhiêu vì `SkillDef` chưa có chi phí. `load_game_data` điền thêm hai trường cuối của `SkillDef`:
+
+- `cost_type` = `SkillCostType` của `<Skill>` trong `Config/KT_Skill/SkillData.xml` (đọc như server,
+  `SkillDataEx.cs:400`); thiếu thuộc tính thì -1.
+- `cost`: mảng 50 phần tử (`SkillDataEx.SystemMaxLevel`, `SkillDataEx.cs:20`) lấy từ `<Skill Name="<Properties>">` của
+  `Config/KT_Skill/SkillPropertiesLua.xml` (file `load_attack` đã đọc), `<Symbol Name="skill_cost_v">`, `<Value ID="1">`,
+  các `<SkillLevelValue Level Value>`. Tính đúng như server (`SkillConfigAttribute.cs:110-159`, `SkillDataEx.cs:407-455`):
+  sắp mốc theo `Level`; mốc đầu giữ giá trị; giữa hai mốc `v0 + (v1 - v0) / (L1 - L0) * (j - L0)` tính bằng `float`;
+  sau mốc cuối kéo tiếp bằng độ dốc của đoạn cuối (một mốc thì độ dốc 0); cấp dưới mốc đầu là 0; mỗi cấp lấy
+  `(int)` của giá trị (cắt phần lẻ). Server kiểm `skillPd.ContainsKey(magic_skill_cost_v)` nên kỹ năng không có symbol
+  này, hoặc `Properties` không có trong file, thì `cost` rỗng (không tốn gì).
+- Không có ngưỡng hay danh sách kỹ năng viết tay: server đổi `SkillPropertiesLua.xml` thì nạp lại là chi phí đổi theo.
+- Tiêu chí xong: `src/tests/skill_cost_load_test.cpp` (test `gamedata_skill_cost`) đạt và bỏ điều kiện
+  `KTMBOT_MANA_CRITERIA` cho test này trong `CMakeLists.txt`; `real_config_probe` in thêm `cost_type` và `cost` của
+  194, 199, 205. Với config server hiện tại mong đợi 194 (`kaitianshi`): `cost_type` 1, cấp 1 là 2, cấp 10 là 10, cấp
+  20–50 là 20; 199 (`kunhuyunxiao`): cấp 1 là 10, cấp 4 là 23, cấp 10–50 là 50; đòn thường 1..6 (`normalattack`) rỗng.
+
 ## Config hành vi (contract config-hanh-vi)
 
 Thay `Behavior` cứng và `PolicyValues` (đã xóa ở bước 8) bằng config JSON theo schema, mỗi bot một file (chi tiết ở
@@ -191,6 +212,8 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.
 - `ctest -R gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4, chạy ở mọi lần build).
 - `ctest -R gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn, chạy ở mọi lần build).
+- `ctest -R gamedata_skill_cost`: tiêu chí xong contract nội lực (`cost_type`, `cost` nội suy như server), chạy ở mọi
+  lần build.
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,
   nhánh nội/ngoại, dịch vụ vào phái, số vật phẩm, món bán, công thức, điểm hồi sinh, MapType của map 38, kỹ năng tấn
   công từng nhánh kèm `WeaponLimit`, dịch vụ travel của map 6, `map_spawns` của map 6, 1, 38 và thời gian nạp.

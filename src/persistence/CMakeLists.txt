@@ -9,11 +9,13 @@ if(BUILD_TESTING)
   target_compile_features(ktmbot-store-test PRIVATE cxx_std_20)
   target_link_libraries(ktmbot-store-test PRIVATE SQLite::SQLite3 Threads::Threads)
   add_test(NAME store COMMAND ktmbot-store-test)
+  # Tiêu chí xong của contract bản config đang chạy (chạy ở mọi lần build).
+  add_executable(ktmbot-persistence-running-criteria-test tests/running_criteria_test.cpp)
+  target_link_libraries(ktmbot-persistence-running-criteria-test PRIVATE ktmbot_persistence)
+  add_test(NAME module_persistence_running_criteria COMMAND ktmbot-persistence-running-criteria-test)
 endif()
-# Tiêu chí xong của contract di-nhu-client (Evidence::client_prediction, RequestPhase::superseded): bật bằng
-# -DKTMBOT_CLIENT_MOVE_CRITERIA=ON tới khi Store cài xong; PR cài đặt bỏ cờ.
-option(KTMBOT_CLIENT_MOVE_CRITERIA "Chạy tiêu chí xong của contract di-nhu-client" OFF)
-if(BUILD_TESTING AND KTMBOT_CLIENT_MOVE_CRITERIA)
+# Tiêu chí xong của contract di-nhu-client (đi như client thật).
+if(BUILD_TESTING)
   add_executable(ktmbot-store-client-prediction-test tests/client_prediction_criteria_test.cpp)
   target_compile_features(ktmbot-store-client-prediction-test PRIVATE cxx_std_20)
   target_link_libraries(ktmbot-store-client-prediction-test PRIVATE SQLite::SQLite3 Threads::Threads)

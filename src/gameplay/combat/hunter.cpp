@@ -2,6 +2,7 @@
 // tiêu, tiếp cận, đi tới vùng quái, đi map khác) và QuestResources::hunts_from.
 // B4: mỗi đòn chọn kỹ năng qua attack_skills (kỹ năng nhánh đã học, đúng vũ khí đang cầm, mạnh nhất trước), thêm đòn
 // thường theo loại vũ khí đã học, cuối cùng là đòn thường GameData; server từ chối kỹ năng thì thử kỹ năng kế.
+// Contract nội lực: bỏ kỹ năng thiếu tài nguyên (cast_shortage) trước khi gửi; bị từ chối kỹ năng thì không vào lại game.
 // Đi lại qua Mover; thuốc và thức ăn thuộc Survival nên không nằm ở đây.
 #include "contract/combat.hpp"
 #include "quest_hunt.hpp"
@@ -48,7 +49,9 @@ class BasicHunter final : public Hunter {
     std::uint64_t next_=0,wait_until_=0,sequence_=0;
     unsigned attempts_=0,rejections_=0;
     int kills_=0;
+    int low_skill_=0;   // kỹ năng đứng đầu đang thiếu tài nguyên đã log main-hunt=LOW (0: không có)
     bool moving_=false,failed_=false;
+    std::optional<geo::Position> chase_to_;   // đích đang đi tới quái (để đổi đích giữa đường như client đuổi)
     std::string reason_,last_block_;
     contracts::SessionIdentity bound_;
 
@@ -178,6 +181,16 @@ class BasicHunter final : public Hunter {
         }
         return out;
     }
+    // Log một lần khi kỹ năng đứng đầu chuyển sang thiếu tài nguyên (contract nội lực, AGENTS combat).
+    void log_low(const GameIo& io,const Candidate& c,int code,const Vitals& v)const{
+        const auto& cost=data_->skill(c.id)->cost;
+        const auto need=cost[std::size_t(c.learned.level+c.learned.bonus-1)];
+        const char* resource=code==17?"hp":code==18?"stamina":"mp";
+        const auto have=code==17?v.hp:code==18?v.stamina:v.mp;
+        std::cout<<"main-hunt=LOW skill="<<c.id<<" need="<<need<<" have="<<have<<" resource="<<resource
+                 <<" task="<<task()<<"\n"<<std::flush;
+        trace(io,"cast","skill=",c.id," need=",need," have=",have," resource=",resource);
+    }
     bool skill_ready(const Candidate& c,std::uint64_t now){
         if(now<action_until_)return false;
         auto& cd=cooldowns_[c.id];
@@ -200,7 +213,7 @@ class BasicHunter final : public Hunter {
         if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
         if(mover_.status().busy)return TickResult::working;
-        moving_=false;
+        moving_=false;chase_to_.reset();
         if(!mover_.arrived()&&!mover_.status().reason.empty())block(mover_.status().reason);
         return TickResult::working;
     }
@@ -266,7 +279,8 @@ class BasicHunter final : public Hunter {
                 skip_until_[skill]=now+skip_ms(*denied);
                 action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
                 std::cout<<"main-hunt=SKIP skill="<<skill<<" ack="<<*denied<<" task="<<task()<<"\n"<<std::flush;
-                next_=now+decision_ms();last_block_.clear();return TickResult::reload;
+                // Contract nội lực: vào lại game không sửa được nội lực, vũ khí hay phái, nên không trả reload.
+                next_=now+decision_ms();last_block_.clear();return TickResult::working;
             }
             if(!HuntReceipt::transient_denial(*denied)||++rejections_>std::uint64_t(config_->integer("hunt_reject_limit"))){
                 fail("cast denial outside recovery policy");return TickResult::failed;
@@ -333,7 +347,10 @@ public:
             bound_=view.session;cooldowns_.clear();cast_at_.clear();target_.reset();
         }
         if(pending_)return tick_pending(io);
-        if(moving_)return drive_mover(io);
+        // Đang đi tới quái: mỗi nhịp quyết định xem lại quái như client đuổi mục tiêu (KTLeaderMovingManager.cs:50-107):
+        // vào tầm thì dừng để đánh, quái chạy thì đổi đích giữa đường. Đi map hoặc tới điểm xuất hiện thì đi tiếp.
+        const bool chasing=moving_&&chase_to_&&mover_.walking()&&goal_&&now>=next_;
+        if(moving_&&!chasing)return drive_mover(io);
         if(!goal_)return TickResult::idle;
         if(role_dead(view)){
             // Chết khi đang săn hoặc đang tới map săn: giữ mục tiêu, không đi, không đánh; Survival hồi sinh rồi săn tiếp.
@@ -346,6 +363,7 @@ public:
         const int map=int(role.number(12));
         const geo::Position here{float(role.number(13)),float(role.number(14))};
         const auto* res=(goal_->map<=0||goal_->map==map)?resource(map,goal_->monster):nullptr;
+        if(chasing&&!res)return drive_mover(io);
         if(!res){
             // Nhiệm vụ đã nhận vẫn còn sau khi đi map hoặc hồi sinh: tới map có quái qua Mover (cổng đủ cấp).
             target_.reset();wait_until_=0;
@@ -372,10 +390,20 @@ public:
                                    float(config_->integer("hunt_target_radius")));
         const auto* mob=scene.monster(id);
         const auto ctx=cast_context(world,seen->learned,view.session.role_id);
-        std::vector<Candidate> usable;
-        for(const auto& c:candidates(ctx,seen->learned))
-            if(auto it=skip_until_.find(c.id);it==skip_until_.end()||now>=it->second)usable.push_back(c);
-        if(usable.empty()){block("no attack skill usable now (learned, weapon, server refusals)");return TickResult::working;}
+        std::vector<Candidate> usable;bool short_any=false;int lead_short=0;
+        const Vitals vitals{role.number(16),role.number(18),role.number(20)};
+        for(const auto& c:candidates(ctx,seen->learned)){
+            if(auto it=skip_until_.find(c.id);it!=skip_until_.end()&&now<it->second)continue;
+            // Contract nội lực: bỏ kỹ năng server chắc chắn từ chối vì thiếu sinh lực/nội lực/thể lực (không gửi gói).
+            if(const auto code=cast_shortage(*data_,c.id,c.learned.level,c.learned.bonus,vitals)){
+                if(!short_any&&usable.empty()){lead_short=c.id;if(c.id!=low_skill_)log_low(io,c,*code,vitals);}
+                short_any=true;continue;
+            }
+            usable.push_back(c);
+        }
+        low_skill_=lead_short;
+        if(usable.empty()){block(short_any?"not enough hp/mp/stamina for any attack skill":
+                                 "no attack skill usable now (learned, weapon, server refusals)");return TickResult::working;}
         const auto& lead=usable.front();
         trace(io,"hunt","task=",task_id()," progress=",kills_," visible=",seen->monsters.size()," target=",id,
               " distance=",mob?(here-mob->point).length():-1.f," skill=",lead.id," range=",lead.range);
@@ -400,6 +428,11 @@ public:
             if(cast.command){plan=std::move(cast);pick=&c;break;}
             if(refused.empty())refused=cast.result.reason;
         }
+        if(chasing&&mob&&in_range){
+            // Vào tầm giữa đường: dừng như client (C413 tại vị trí đang tin), nhịp sau đánh.
+            mover_.cancel();next_=now;const auto r=drive_mover(io);chase_to_.reset();return r;
+        }
+        if(chasing&&!mob)return drive_mover(io);
         if(mob&&!pick&&in_range){
             block(refused.empty()?"waiting for observed skill or action cooldown":refused);return TickResult::working;
         }
@@ -431,10 +464,21 @@ public:
             std::stable_sort(destinations.begin(),destinations.end(),[&](auto a,auto b){
                 return (here-a).length()<(here-b).length();});
         }
+        if(chasing){
+            // Quái chạy: đổi đích khi điểm tới mới lệch quá sai số tới nơi; không tính là một lượt săn mới.
+            for(const auto& destination:destinations){
+                if((destination-*chase_to_).length()<=arrival_tolerance())return drive_mover(io);
+                if(!go(map,destination,"monster="+std::to_string(goal_->monster)+" actor="+std::to_string(id)+" chase=1"))continue;
+                trace(io,"chase","actor=",id," from-x=",int(chase_to_->x)," from-y=",int(chase_to_->y),
+                      " to-x=",int(destination.x)," to-y=",int(destination.y));
+                chase_to_=destination;return drive_mover(io);
+            }
+            return drive_mover(io);
+        }
         for(const auto& destination:destinations){
             if((here-destination).length()<=arrival_tolerance())continue;
             if(!go(map,destination,"monster="+std::to_string(goal_->monster)+" actor="+std::to_string(id)))continue;
-            moving_=true;
+            moving_=true;chase_to_.reset();if(mob)chase_to_=destination;
             const auto r=drive_mover(io);
             if(moving_||r!=TickResult::working){target_.admitted(id);++attempts_;wait_until_=0;return r;}
         }

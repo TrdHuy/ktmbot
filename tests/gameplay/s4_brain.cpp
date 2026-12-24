@@ -243,7 +243,7 @@ static void blocked_reasons(){
     far.tick();
     check(far.sent.size()==1&&far.sent[0].command==107,"NPC ở map khác: đi tới cổng");
     check(far.log().find("main-step=QUEUED task=117 kind=move npc=3583")!=std::string::npos,"dòng log di chuyển giữ định dạng cũ");
-    check(!far.brain->scene_pulse_allowed(),"không gửi xung vị trí khi đang chờ xác nhận di chuyển");
+    check(far.brain->scene_pulse_allowed(),"đang đi bộ: vẫn gửi xung vị trí như client (GScene.cs:37-42)");
 }
 
 

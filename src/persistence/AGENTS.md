@@ -14,6 +14,12 @@ Contract config-hanh-vi: cài `audit`, `audits`, `audit_row` (bảng `audit`, c�
 (mọi dòng bảng `settings`). `policy_value` bỏ nhánh `Behavior::known`: khóa hành vi không còn lưu trong `settings`.
 Persistence không biết schema hành vi; manager từ chối khóa của schema trước khi gọi `config_set`.
 
+Contract bản config đang chạy (`config/README.md`, mục "Bản đang chạy"): cài `put_running_behavior`,
+`running_behavior`, `clear_running_behavior` trên bảng mới `behavior_running (bot_id TEXT PRIMARY KEY, worker, sha,
+values_json, applied_ms, checked_ms, file_ok, problems_json)`; `put` là upsert theo `bot_id`, `clear` chỉ xóa khi
+`worker` khớp. Không ghi audit, không đọc schema. Tiêu chí xong: `tests/running_criteria_test.cpp`
+(`module_persistence_running_criteria`) đạt, bỏ điều kiện `KTMBOT_RUNNING_CONFIG_CRITERIA` cho test này.
+
 ## Contract dùng
 
 SQLite; `src/contract/` (store, protocol, behavior, activity).
@@ -38,4 +44,4 @@ Không biết manager hay worker. Kiểm tra giá trị cấu hình bằng hàm 
 `finish_gameplay_intent` nhận `Evidence::client_prediction` (`libs/gametypes/src/contract/protocol.hpp`) chỉ khi
 `outcome.predicted_for(current)`, `reconciled == false` và receipt không rỗng. Khi đó ghi status `confirmed` hoặc
 `superseded`. `superseded` không dùng với `Evidence::server`. Tiêu chí xong là
-`tests/client_prediction_criteria_test.cpp`, chạy sau cờ `KTMBOT_CLIENT_MOVE_CRITERIA`.
+`tests/client_prediction_criteria_test.cpp`.

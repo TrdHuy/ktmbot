@@ -58,6 +58,9 @@
         // brain->set_behavior_config trước nhịp đầu; mỗi giây so stamp(bot), đổi thì nạp lại: hợp lệ thì áp ngay
         // (behavior-config=APPLIED), sai thì giữ bản hợp lệ trước và báo INVALID. nullptr: không có config hành vi (bộ
         // não không nhận set_behavior_config), chỉ cho test không chơi gameplay; không đọc khóa hành vi từ settings.
+        // Contract bản config đang chạy (config/README.md, "Bản đang chạy"): khi behavior khác nullptr, worker ghi bản
+        // đang áp qua store.put_running_behavior (lúc áp bản đầu, mỗi lần APPLIED, và file_ok = false khi INVALID mà vẫn
+        // giữ bản cũ), và store.clear_running_behavior(bot, worker_id) khi thôi chạy bot.
         contracts::BehaviorFiles* behavior = nullptr;
     };
     // Chạy tới khi nhận tín hiệu dừng. world rỗng = mọi world. Trả mã thoát.

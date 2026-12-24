@@ -134,8 +134,9 @@ public:
     }
     [[nodiscard]] std::string activity()const override{return activity_;}
     [[nodiscard]] bool scene_pulse_allowed()const override{
-        // Không gửi xung vị trí khi đang chờ server xác nhận di chuyển/cổng hoặc đang hồi phục.
-        return !mover_->status().busy&&!survival_->status().busy;
+        // Như client gửi 112 mỗi 800 ms cả lúc đang đi (GScene.cs:37-42): đi bộ thì vẫn gửi, với vị trí dự tính.
+        // Không gửi khi đang qua cổng/NPC, chờ đối chiếu sau khi đăng nhập lại, hoặc đang hồi phục.
+        return (!mover_->status().busy||mover_->walking())&&!survival_->status().busy;
     }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
