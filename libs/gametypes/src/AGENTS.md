@@ -91,6 +91,32 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
   `real_config_probe` in thêm số vật phẩm, số món bán, số công thức, số điểm hồi sinh và `item(128)`, `offers(128)`.
   Với config server hiện tại mong đợi `revive_points()` chỉ có map 6 (7800, 3400), map 38 có `type == "fight"`.
 
+## Quái theo map và dịch chuyển bằng NPC (contract đi đường an toàn)
+
+`load_game_data` override thêm `map_spawns()` và đọc thêm dịch vụ `travel` cho `services()`:
+
+- `map_spawns(map)`: chính các `MonsterSpawn` đã dựng cho `spawns(monster)`, gom theo map, theo mã quái tăng dần.
+  Không đọc thêm file nào.
+- `travel` (nguồn mở script như B3: `npcs.xml` và `ItemDef::script`):
+  - Hành động là `player:ChangeScene(A, B, C)` trong nhánh của `:OnSelection`. Nhánh lồng hai cấp như Xa Phu
+    (`NPC/Common/XaPhu.lua`): lựa chọn `N` ở `:OnOpen`/`:OnUse` mở hộp thoại con
+    `for key, value in pairs(T) do ... AddSelection(key, ...)`; nhánh `T[selectionID] ~= nil` gọi
+    `ChangeScene(T[selectionID].ID, T[selectionID].PosX, T[selectionID].PosY)`. Mỗi khóa `k` của bảng `T` trong
+    `ScriptGlobal.lua` thành một dịch vụ `selections = {N, k}`, `to_map = T[k].ID`, `arrive = (T[k].PosX, T[k].PosY)`.
+  - `ChangeScene` với ba hằng số trong nhánh của lựa chọn mở đầu `N` (ví dụ `10011` → map 1616) thành
+    `selections = {N}`.
+  - Theo đúng thứ tự `if`/`elseif`: khóa có trong nhiều bảng thì lấy bảng server kiểm trước.
+  - `:OnOpen` rẽ theo `scene:GetID() == M`: NPC đặt ở map `M` chỉ có các lựa chọn của nhánh đó; map khác lấy nhánh
+    `else`. Bộ lọc trong vòng lặp (`key ~= scene:GetID()`, `value.ID ~= scene:GetID()`) áp với map đặt NPC.
+  - Bỏ: nhánh phụ thuộc trạng thái người chơi (`player:GetFactionID()`...), bảng hay hằng số không đọc chắc chắn,
+    `to_map` không có trong `MapConfig.xml` hoặc là phụ bản, lựa chọn bị comment (`-- dialog:AddSelection`).
+  - `Player.MinusMoney(player, T, N)` trên cùng nhánh trước `ChangeScene` thành `price = N`, `currency` theo `T`.
+    Nhánh có `Player.CheckMoney` hay điều kiện khác không mô hình hóa thì bỏ dịch vụ đó.
+- Tiêu chí xong: `src/tests/travel_load_test.cpp` (test `gamedata_travel`, cờ `KTMBOT_TRAVEL_CRITERIA`) đạt rồi bỏ
+  cờ; `real_config_probe` in số dịch vụ `travel` và các dịch vụ của map 6. Với config server hiện tại mong đợi Xa Phu
+  3698 ở map 6 có `selections = {102, 1}`, `to_map = 1`, `arrive = (8242, 675)`, `price = 0`, không có đích map 6;
+  `map_spawns(6)` và `map_spawns(1)` rỗng; `map_spawns(38)` có quái 2204.
+
 ## Contract cung cấp
 
 `src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
@@ -104,6 +130,7 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
 - `-DKTMBOT_B3_CRITERIA=ON` thêm `gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3).
 - `-DKTMBOT_B4_CRITERIA=ON` thêm `gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4).
+- `-DKTMBOT_TRAVEL_CRITERIA=ON` thêm `gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn).
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua.
 
 ## Điều cấm

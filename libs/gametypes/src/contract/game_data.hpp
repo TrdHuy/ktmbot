@@ -175,7 +175,14 @@ enum class NpcServiceKind : int {
     enhance = 3,
     // B4. Vật phẩm có script: nhánh hội thoại của :OnSelection gọi Player.RemoveItem(player, item:GetID()), tức là
     // nhánh thật sự dùng vật phẩm (ví dụ Item/Common/PhaoHoa.lua lựa chọn 1). Chỉ có dịch vụ mở bằng vật phẩm.
-    consume = 4
+    consume = 4,
+    // Đi đường an toàn. Nhánh hội thoại gọi player:ChangeScene(map, x, y) (LuaSystem/Entities/Object/Lua_Player.cs:384),
+    // ví dụ Xa Phu NPC/Common/XaPhu.lua (ScriptID 13): OnOpen thêm 101 Thành Thị, 102 Tân Thủ Thôn, 103 Môn Phái;
+    // OnSelection của lựa chọn con (khóa của Global_NameMapThanhID, Global_NameMapThonID, Global_NameMapPhaiID trong
+    // ScriptGlobal.lua) đổi map tới ID, PosX, PosY của phần tử đó. Mỗi đích một phần tử, xem NpcService::to_map.
+    // Vật phẩm Truyền Tống Phù (Item/Common/TruyenThongPhu*.lua, ví dụ ItemID 496 script 200005) cũng là travel, khi
+    // đó item khác 0; Mover hiện chỉ dùng travel mở bằng NPC (item == 0), xem AGENTS của movement.
+    travel = 5
 };
 
 // Một dịch vụ đọc từ LuaScripts của server, mở bằng NPC hoặc bằng vật phẩm trong túi:
@@ -202,6 +209,20 @@ struct NpcService {
     // Điều kiện script kiểm trước hành động; 0 = không kiểm.
     int min_level = 0;                     // player:GetLevel() < N thì từ chối
     int free_slots = 0;                    // Player.HasFreeBagSpaces(player, N)
+    // Đi đường an toàn. Thêm cuối struct để khởi tạo kiểu aggregate đang có vẫn đúng. Chỉ có nghĩa với travel.
+    // Đích là map và tọa độ server thật sự đưa tới khi chọn đủ selections: đọc giá trị bảng Global_* trong
+    // ScriptGlobal.lua hoặc hằng số trong lời gọi ChangeScene, theo đúng thứ tự if/elseif của OnSelection. Nhánh OnOpen
+    // rẽ theo scene:GetID() được tính với map đặt NPC (Xa Phu ở map 1616 chỉ có lựa chọn 100012 về map 5). Bảng lọc
+    // "key ~= scene:GetID()" hoặc "value.ID ~= scene:GetID()" thì bỏ đích bị lọc ở map đó. Nhánh phụ thuộc trạng thái
+    // người chơi (player:GetFactionID(), số lần, giờ...) hoặc đích không có trong MapConfig.xml (server báo "Bản đồ
+    // này chưa được mở", ClientManager.cs:1959-1965) thì bỏ, không đoán. Đích là phụ bản thì cũng bỏ (cùng hàm, :1967).
+    int to_map = 0;
+    Point arrive;                          // tọa độ đến; server đặt lại (-1, -1) nếu ô đến không đi được
+    // Giá: Player.MinusMoney(player, MoneyType, N) trên cùng nhánh, trước ChangeScene (KTLuaLib_Player.cs:193). currency
+    // theo MoneyType như ShopOffer ("bound_silver" 0, "silver" 1, "coin" 2, "bound_coin" 3). Server hiện tại: mọi
+    // Xa Phu đều miễn phí (price 0, currency rỗng).
+    std::int64_t price = 0;
+    std::string currency;
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -329,6 +350,12 @@ public:
     [[nodiscard]] virtual std::vector<RecipeDef> recipes() const { return {}; }
     // Mọi điểm hồi sinh mặc định theo thứ tự trong file.
     [[nodiscard]] virtual std::vector<RevivePoint> revive_points() const { return {}; }
+
+    // Đi đường an toàn. Bản mặc định rỗng để GameData đang có vẫn build; bộ đọc phải override (tiêu chí:
+    // test gamedata_travel). Mọi quái có trong MapConfig/<mã map>/Monsters.xml của map, mỗi mã quái một phần tử, nội
+    // dung giống hệt phần tử cùng map của spawns(monster) (level, ordinary lấy từ Config/KT_Monster/Monsters.xml).
+    // Thứ tự theo mã quái tăng dần. Map không có quái hoặc không có trong config thì rỗng.
+    [[nodiscard]] virtual std::vector<MonsterSpawn> map_spawns(int /*map*/) const { return {}; }
 };
 
 } // namespace ktmbot::contracts
