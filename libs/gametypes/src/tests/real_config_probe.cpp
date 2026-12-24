@@ -34,6 +34,12 @@ int main(int argc, char** argv) {
     if (const auto* q = data->quest(120))
         std::cout << "quest(120): target=" << static_cast<int>(q->target) << " target_id=" << q->target_id << " item=" << q->target_item
                   << " drop=" << q->drop_percent << " count=" << q->target_count << "\n";
+    // Thưởng đọc được của chính tuyến: dòng "other=1" là thưởng không biết trước, bot sẽ không trả nhiệm vụ đó.
+    int unknown = 0;
+    for (const int id : data->main_line()) if (const auto* q = data->quest(id); q && q->reward.other) {
+        if (unknown++ < 5) std::cout << "quest(" << id << "): reward other=1 items=" << q->reward.items.size() << "\n";
+    }
+    std::cout << "main_line: " << data->main_line().size() << " nhiệm vụ, thưởng không biết trước=" << unknown << "\n";
     if (const auto* a = data->basic_attack()) std::cout << "basic_attack: id=" << a->id << " range=" << a->range << "\n";
     else std::cout << "basic_attack: không có\n";
     return 0;
