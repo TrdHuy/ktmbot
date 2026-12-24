@@ -30,6 +30,9 @@ struct Data final : c::GameData {
     std::vector<c::MonsterSpawn> spawns(int m)const override{std::vector<c::MonsterSpawn> o;for(auto& x:monsters)if(x.monster==m)o.push_back(x);return o;}
     const c::AttackSkill* basic_attack()const override{return attack?&*attack:nullptr;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
+    std::map<int,c::ItemDef> item_list;   // B4: danh mục vật phẩm giả
+    std::vector<c::ItemDef> items()const override{std::vector<c::ItemDef> o;for(auto& [id,i]:item_list)o.push_back(i);return o;}
+    const c::ItemDef* item(int id)const override{auto it=item_list.find(id);return it==item_list.end()?nullptr:&it->second;}
     const c::QuestDef* quest(int id)const override{auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{return chain;}
 };

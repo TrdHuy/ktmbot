@@ -31,6 +31,11 @@ struct Data final : c::GameData {
     const c::AttackSkill* basic_attack()const override{return attack?&*attack:nullptr;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
     const c::QuestDef* quest(int id)const override{auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
+    // B4: dịch vụ NPC/vật phẩm và danh mục vật phẩm giả.
+    std::vector<c::NpcService> service_list;std::map<int,c::ItemDef> item_list;
+    std::vector<c::NpcService> services(c::NpcServiceKind kind)const override{
+        std::vector<c::NpcService> o;for(auto& x:service_list)if(x.kind==kind)o.push_back(x);return o;}
+    const c::ItemDef* item(int id)const override{auto it=item_list.find(id);return it==item_list.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{return chain;}
 };
 inline ktmbot::gameplay::PolicyValues policy(){

@@ -1,6 +1,9 @@
-// make_main_quest với cổng giả: săn quái giao cho Hunter, đi tới NPC giao cho Mover, mua giao cho Buyer.
+// make_main_quest với cổng giả: săn quái giao cho Hunter, đi tới NPC giao cho Mover, mua giao cho Buyer, chế đồ giao
+// cho Crafter (B4), dùng vật phẩm theo dịch vụ consume của GameData (B4, không còn file luật duyệt tay).
 #include "../contract/quest.hpp"
 #include "harness.hpp"
+#include <ktmcore/serialization/layouts.hpp>
+#include <algorithm>
 using namespace t;
 namespace g=ktmbot::gameplay;
 
@@ -31,6 +34,15 @@ struct MockBuilder final : g::Builder {
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {false,reason};}
 };
+struct MockCrafter final : g::Crafter {
+    std::vector<g::CraftGoal> goals;bool accept=true;c::TickResult result=c::TickResult::working;
+    bool craft(const g::CraftGoal& goal)override{if(accept)goals.push_back(goal);return accept;}
+    int count_in_bag(int)const override{return 0;}
+    c::TickResult tick(c::GameIo&)override{return result;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {result==c::TickResult::working,accept?"":"thiếu nguyên liệu"};}
+};
 static std::shared_ptr<Data> data(c::QuestTarget target){
     auto d=std::make_shared<Data>();d->add_map(6);d->add_map(35);
     d->npc_spots.push_back({35,3583,{150,100}});
@@ -42,17 +54,17 @@ static std::shared_ptr<Data> data(c::QuestTarget target){
     d->quests[117]=q;d->chain={117};return d;
 }
 struct Rig {
-    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;World w;
+    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockCrafter crafter;World w;
     std::unique_ptr<g::Activity> quest;
-    explicit Rig(std::shared_ptr<Data> d,g::PolicyValues p=policy()){
-        quest=g::quest::make_main_quest(p,std::move(d),{mover,hunter,buyer,builder,clicks});
+    explicit Rig(std::shared_ptr<Data> d,g::PolicyValues p=policy(),bool with_crafter=true){
+        quest=g::quest::make_main_quest(p,std::move(d),{mover,hunter,buyer,builder,clicks,with_crafter?&crafter:nullptr});
     }
 };
 static s::List active(I progress){return s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(117)}},{3,{progress}}}}};}
 
 int main(){try{
     check(g::quest::supported(c::QuestTarget::kill_monster)&&g::quest::supported(c::QuestTarget::talk)&&
-          g::quest::supported(c::QuestTarget::join_faction),"TaskType có handler");
+          g::quest::supported(c::QuestTarget::join_faction)&&g::quest::supported(c::QuestTarget::crafting),"TaskType có handler");
     ktmcore::session::WorldEvent joined;joined.task=std::vector<std::int32_t>{33,117,1,0,0};
     {   // Vào phái: giao Builder đúng một lần, không gửi gói khi chờ; có phái và tiến độ 139 thì về NPC trả.
         Rig r(data(c::QuestTarget::join_faction));r.w.bind(35,400,400,active(0));
@@ -133,7 +145,46 @@ int main(){try{
         check(r.buyer.goals.size()==1&&r.buyer.goals[0].offer.item==128&&r.buyer.goals[0].count==2&&
               r.buyer.goals[0].offer.npc==2201&&r.buyer.goals[0].why=="task=117","mua đúng vật phẩm mục tiêu");
         Rig none(data(c::QuestTarget::buy));none.w.bind(35,400,400,active(0));none.w.tick(*none.quest);
-        check(none.buyer.goals.empty()&&none.quest->status().reason.find("shop")!=std::string::npos,"thiếu vật phẩm mục tiêu thì chặn");
+        check(none.buyer.goals.empty()&&none.quest->status().reason.find("target item")!=std::string::npos,"thiếu vật phẩm mục tiêu thì chặn");
+    }
+    {   // B4. Nhiệm vụ chế (TaskType 10): giao Crafter đúng vật phẩm và số lượng một lần; đủ tiến độ thì về NPC trả.
+        auto d=data(c::QuestTarget::crafting);d->quests[117].target_items={{1500,3}};d->quests[117].target_count=3;
+        Rig r(d);r.w.bind(35,400,400,active(0));
+        r.w.tick(*r.quest);
+        check(r.crafter.goals.size()==1&&r.crafter.goals[0].item==1500&&r.crafter.goals[0].count==3&&
+              r.crafter.goals[0].why=="nhiệm vụ 117","Crafter nhận đúng vật phẩm, số lượng");
+        r.w.tick(*r.quest);
+        check(r.crafter.goals.size()==1&&r.quest->status().busy,"đang chế thì không giao lại");
+        r.crafter.result=c::TickResult::done;r.w.tick(*r.quest);r.w.tick(*r.quest);
+        check(r.crafter.goals.size()==1&&r.quest->status().reason.find("crafting progress")!=std::string::npos,"chế xong chờ server báo tiến độ");
+        ktmcore::session::WorldEvent ev;ev.task=std::vector<std::int32_t>{33,117,3,0,0};
+        r.w.observe(*r.quest,139,ev);
+        r.w.tick(*r.quest);
+        check(r.mover.goals.size()==1&&r.mover.goals[0].why=="task=117 npc=3583","đủ tiến độ thì về NPC trả");
+        Rig none(d,policy(),false);none.w.bind(35,400,400,active(0));none.w.tick(*none.quest);
+        check(none.quest->status().reason=="chưa có Crafter"&&none.w.sent.empty(),"không có Crafter thì chặn");
+        Rig refused(d);refused.crafter.accept=false;refused.w.bind(35,400,400,active(0));refused.w.tick(*refused.quest);
+        check(refused.quest->status().reason=="craft refused: thiếu nguyên liệu","Crafter từ chối thì chặn kèm lý do");
+    }
+    {   // B4. Dùng vật phẩm có script (TaskType 4): lựa chọn lấy từ dịch vụ consume của GameData.
+        auto make=[](bool service,bool banned){
+            auto d=data(c::QuestTarget::use_item);d->quests[117].target_items={{296,1}};d->quests[117].target_count=1;
+            d->maps[35].allow_use_item=true;if(banned)d->maps[35].banned_items={296};
+            if(service){c::NpcService u;u.kind=c::NpcServiceKind::consume;u.script=200030;u.item=296;u.selections={1};d->service_list={u};}
+            return d;
+        };
+        auto bag=[](Rig& r){
+            auto schema=s::build_schema({{"cs_spr_use_goods","int *int",{}}});check(bool(schema),"schema thử");r.w.schema=*schema;
+            check(r.w.receiver.world.goods.storage.replace(0,{s::Object{{1,{I(7001)}},{2,{I(296)}},{3,{I(-1)}},{4,{I(0)}},
+                {7,{I(0)}},{9,{I(1)}},{10,{I(1)}},{11,{I(0)}}}}),"túi có vật phẩm nhiệm vụ");
+        };
+        Rig r(make(true,false));r.w.bind(35,150,100,active(0));bag(r);
+        for(int i=0;i<4&&r.w.sent.empty();++i)r.w.tick(*r.quest);
+        check(r.w.sent==std::vector<int>{160},"có dịch vụ consume thì dùng vật phẩm (gửi 160)");
+        Rig none(make(false,false));none.w.bind(35,150,100,active(0));bag(none);none.w.tick(*none.quest);
+        check(none.w.sent.empty()&&none.quest->status().reason=="no consume service for item 296","không có dịch vụ thì chặn");
+        Rig ban(make(true,true));ban.w.bind(35,150,100,active(0));bag(ban);ban.w.tick(*ban.quest);
+        check(ban.w.sent.empty()&&ban.quest->status().reason=="item 296 not usable on map 35","map cấm vật phẩm thì chặn");
     }
     {   // Điều kiện nhận từ QuestDef: cấp tối đa, nhiệm vụ trước.
         auto d=data(c::QuestTarget::kill_monster);d->quests[117].max_level=4;

@@ -12,7 +12,7 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 
 Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
 
-Khóa: chung + tùy chọn `hunt-policy` (giới hạn lần bị từ chối). Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện, đòn đánh thường lấy từ GameData; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
+Khóa: chung + tùy chọn `hunt-policy` (giới hạn lần bị từ chối). Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ GameData; kỹ năng mỗi đòn theo `attack_skills` (`skills.cpp`), thêm đòn thường đúng loại vũ khí đã học (SkillData 1..6) trước đòn thường GameData; server từ chối kỹ năng (mã 3, 4, 5, 6, 13–18) thì bỏ qua kỹ năng đó một lúc (1 s hồi chiêu, 5 s thiếu nội lực/sinh lực/thể lực, 60 s lỗi khác) và thử kỹ năng kế; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT skill=<id> task=...`, `main-hunt=SKIP skill=<id> ack=<mã>`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
 
 ## Đánh bằng kỹ năng phái đã học (contract B4)
 

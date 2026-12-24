@@ -1,6 +1,7 @@
 // make_main_quest: hoạt động chính tuyến theo dữ liệu. Chép MainQuest::tick của src/worker/main_quest.hpp:
-// chọn nhiệm vụ (main_goal), nhận/trả qua hội thoại NPC, dùng vật phẩm đã duyệt, dò quanh NPC chưa thấy,
-// và giao phần đi lại cho Mover, săn quái cho Hunter, mua cho Buyer, vào phái cho Builder. Không gửi gói của con khác.
+// chọn nhiệm vụ (main_goal), nhận/trả qua hội thoại NPC, dùng vật phẩm theo dịch vụ consume của GameData, dò quanh
+// NPC chưa thấy, và giao phần đi lại cho Mover, săn quái cho Hunter, mua cho Buyer, vào phái cho Builder (B3),
+// chế đồ cho Crafter (B4). Không gửi gói của con khác.
 #include "contract/quest.hpp"
 #include "item_objective.hpp"
 #include "npc_approach.hpp"
@@ -45,7 +46,8 @@ Task task_from(const contracts::QuestDef& q){
     t.target_npc=q.target_id;t.target_num=q.target_count;
     t.source_map=q.accept_map;t.destination_map=q.finish_map;t.target_map=q.target_map;
     // Engine chỉ nhận đúng một vật phẩm mục tiêu (required_item); nhiều món thì để chuỗi ghép để bị chặn rõ.
-    if(q.target==contracts::QuestTarget::monster_drop&&q.target_item>0)t.props=std::to_string(q.target_item);
+    if((q.target==contracts::QuestTarget::monster_drop||(q.target==contracts::QuestTarget::crafting&&q.target_items.empty()))&&
+       q.target_item>0)t.props=std::to_string(q.target_item);
     else for(std::size_t i=0;i<q.target_items.size();++i)t.props+=(i?",":"")+std::to_string(q.target_items[i].item);
     t.target_position=q.target_pos?std::to_string(q.target_pos->x)+"|"+std::to_string(q.target_pos->y):"-1|-1";
     t.question=q.question;
@@ -76,11 +78,11 @@ class MainQuest final : public Activity {
     Catalog tasks_;
     int current_task_=0,joining_task_=0;   // nhiệm vụ đã giao Builder việc vào phái
     std::uint64_t traced_menu_=0;
-    std::map<std::pair<int,int>,ItemUseRule> item_rules_;
     unsigned npc_probes_=0;float npc_probe_radius_=0;
     Observed observed_;
     std::optional<Pending> pending_;
-    bool active_=true,moving_=false,hunting_=false,buying_=false;
+    bool active_=true,moving_=false,hunting_=false,buying_=false,crafting_=false;
+    int crafting_task_=0;   // nhiệm vụ đã giao Crafter (mỗi nhiệm vụ một lần)
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
     bool failed_=false,done_=false,final_reload_=false;
@@ -132,7 +134,7 @@ class MainQuest final : public Activity {
     void bind(GameIo& io){
         if(!io.view.server_state||observed_.valid_for(io.view.session))return;
         auto& world=io.receiver.world;
-        for(const auto& [key,rule]:item_rules_)world.items.insert(rule.item);
+        for(const auto& s:data_->services(contracts::NpcServiceKind::consume))world.items.insert(s.item);
         observed_.bind(world,io.view.session);
         bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         ensure_known();
@@ -185,6 +187,31 @@ class MainQuest final : public Activity {
             (void)map;return true;
         }
         return false;
+    }
+    // Cách dùng vật phẩm item ở map (B4, thay file luật dùng vật phẩm duyệt tay): dịch vụ consume có đúng một lựa chọn gọi RemoveItem,
+    // map cho dùng vật phẩm và không cấm món đó (MapSetting).
+    std::optional<ItemUseRule> use_rule(int map,int item,std::string& why)const{
+        const auto* m=data_->map(map);
+        if(!m||!m->allow_use_item||std::find(m->banned_items.begin(),m->banned_items.end(),item)!=m->banned_items.end()){
+            why="item "+std::to_string(item)+" not usable on map "+std::to_string(map);return {};
+        }
+        for(const auto& s:data_->services(contracts::NpcServiceKind::consume)){
+            if(s.item!=item)continue;
+            if(s.selections.size()!=1||s.selections[0]<=0){
+                why="item "+std::to_string(item)+" dialog needs "+std::to_string(s.selections.size())+" selections";return {};
+            }
+            const auto* def=data_->item(item);
+            ItemUseRule rule{map,item,std::max(s.min_level,def?def->req_level:0),-std::int64_t(s.selections[0]),data_->source_sha(),""};
+            if(!rule.valid()){why="consume service for item "+std::to_string(item)+" malformed";return {};}
+            return rule;
+        }
+        why="no consume service for item "+std::to_string(item);return {};
+    }
+    TickResult drive_crafter(GameIo& io){
+        const auto r=ports_.crafter->tick(io);
+        if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.crafter->status(),"craft");
+        if(r==TickResult::done||r==TickResult::idle){crafting_=false;next_=io.now_ms+limits_.decision_ms;}
+        return TickResult::working;
     }
     std::string intent(const GameIo& io,const char* op){
         return std::string("main-")+std::to_string(io.view.session.lease_epoch)+"-"+
@@ -251,11 +278,11 @@ class MainQuest final : public Activity {
             }
             if(!p.use->selected){
                 const auto& im=observed_.item_menu();
-                auto rule=item_rules_.find({map,p.use->item});
-                if(im&&im->serial>p.use->menu_serial&&rule!=item_rules_.end()){
+                std::string why;auto rule=use_rule(map,p.use->item,why);
+                if(im&&im->serial>p.use->menu_serial&&rule){
                     if(!p.confirm_after)p.confirm_after=now+limits_.decision_ms;
                     if(now>=p.confirm_after){
-                        auto packet=confirm_use(*p.use,rule->second,*im,view.session,world,io.schema);
+                        auto packet=confirm_use(*p.use,*rule,*im,view.session,world,io.schema);
                         if(!packet){(void)unresolved(io.finish);fail("unexpected item dialog; no selection sent");return TickResult::failed;}
                         p.use->selected=true;
                         if(!io.send(packet->command,packet->body)){(void)unresolved(io.finish);fail("item confirmation send failed; no replay");return TickResult::failed;}
@@ -310,15 +337,6 @@ public:
         if(!data_){fail("main quest requires loaded game data");return;}
         tasks_=Catalog(data_->source_sha());
         for(int id:data_->main_line())if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q));
-        if(const auto* text=policy::text(values,"item-use")){
-            std::istringstream rules(*text);ItemUseRule rule;
-            while(rules>>rule.map>>rule.item>>rule.min_level>>rule.choice>>rule.script_sha>>std::quoted(rule.choice_label)){
-                const auto* m=data_->map(rule.map);
-                if(!rule.valid()||!m||!Walk::usable(*m)||item_rules_.size()>=1024||
-                   !item_rules_.emplace(std::pair{rule.map,rule.item},rule).second){fail("invalid item use rule");return;}
-            }
-            if(!rules.eof()||item_rules_.empty()){fail("invalid item use index");return;}
-        }
         if(const auto* text=policy::text(values,"npc-probe")){
             std::istringstream probe(*text);std::string extra;
             if(!(probe>>npc_probes_>>npc_probe_radius_)||(probe>>extra)||npc_probes_==0||npc_probes_>8||
@@ -344,6 +362,7 @@ public:
         if(!bag_bound_at_)bag_bound_at_=now;
         if(moving_)return drive_mover(io);
         if(buying_)return drive_buyer(io);
+        if(crafting_&&ports_.crafter)return drive_crafter(io);
         if(hunting_&&ports_.hunter.status().busy)return drive_hunter(io);
         if(!io.budget.can_dispatch(view)||!observed_.valid_for(view.session)||!io.start||!io.finish){
             block("authority/policy unavailable");return TickResult::idle;
@@ -404,12 +423,28 @@ public:
             }
             return TickResult::working;
         }
+        if(active&&t.target_type==10&&!quest::ready(t,*active)){
+            // Nhiệm vụ chế: server đếm vật phẩm trong túi khi tạo xong (ProseccTaskBeforeDoTask, gói 139).
+            if(!ports_.crafter){block("chưa có Crafter");return TickResult::idle;}
+            auto item=required_item(t);
+            if(!item){block("crafting task needs exactly one target item");return TickResult::idle;}
+            if(crafting_task_!=t.id){
+                if(!ports_.crafter->craft({*item,t.target_num,"nhiệm vụ "+std::to_string(t.id)})){
+                    block("craft refused: "+ports_.crafter->status().reason);return TickResult::idle;
+                }
+                crafting_task_=t.id;crafting_=true;
+                std::cout<<"main-step=QUEUED task="<<t.id<<" kind=craft item="<<*item<<" count="<<t.target_num<<"\n"<<std::flush;
+                return drive_crafter(io);
+            }
+            block("waiting for server-observed crafting progress");return TickResult::idle;
+        }
         if(buy){
             auto item=required_item(t);
-            if(!item){block("no reviewed shop rule or observed shop NPC");return TickResult::idle;}
-            contracts::ShopOffer offer;offer.npc=t.target_npc;offer.item=*item;offer.currency="bound_silver";
+            if(!item){block("buy task needs exactly one target item");return TickResult::idle;}
+            // B4: Buyer chọn món trong offers(item) (contract: điền item, currency); NPC đích của nhiệm vụ (nếu có) để lọc.
+            contracts::ShopOffer offer;offer.npc=t.target_npc>0?t.target_npc:0;offer.item=*item;offer.currency="bound_silver";
             if(!ports_.buyer.buy({offer,t.target_num,0,false,"task="+std::to_string(t.id)})){
-                block("no reviewed shop rule or observed shop NPC");return TickResult::idle;
+                block("purchase refused: "+ports_.buyer.status().reason);return TickResult::idle;
             }
             buying_=true;return drive_buyer(io);
         }
@@ -465,9 +500,11 @@ public:
         std::optional<ktmcore::serialization::Frame> packet;
         if(use){
             if(!item_click_ready(now)){block("waiting for shared source item-click gap before quest item");return TickResult::idle;}
-            auto item=required_item(t);auto rule=item?item_rules_.find({map,*item}):item_rules_.end();
-            if(rule==item_rules_.end()){block("no reviewed item use policy");return TickResult::idle;}
-            p.use=plan_use(t,*active,rule->second,world,observed_.serial());
+            auto item=required_item(t);
+            if(!item){block("item use task needs exactly one target item");return TickResult::idle;}
+            std::string why;auto rule=use_rule(map,*item,why);
+            if(!rule){block(why);return TickResult::idle;}
+            p.use=plan_use(t,*active,*rule,world,observed_.serial());
             if(!p.use){block("item use preconditions not verified");return TickResult::idle;}
             const ktmcore::session::Outgoing out{io.schema,view.session.role_id,true};
             packet=out.use({p.use->item_db});
@@ -531,7 +568,7 @@ public:
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         if(!io.view.server_state)return;
         if(!observed_.valid_for(io.view.session)){
-            for(const auto& [key,rule]:item_rules_)io.receiver.world.items.insert(rule.item);
+            if(data_)for(const auto& s:data_->services(contracts::NpcServiceKind::consume))io.receiver.world.items.insert(s.item);
             observed_.bind(io.receiver.world,io.view.session);
             bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         }
@@ -548,7 +585,8 @@ public:
     }
     [[nodiscard]] CapabilityStatus status()const override{
         const bool busy=bool(pending_)||final_reload_||(moving_&&ports_.mover.status().busy)||
-            (buying_&&ports_.buyer.status().busy)||(hunting_&&ports_.hunter.status().busy);
+            (buying_&&ports_.buyer.status().busy)||(hunting_&&ports_.hunter.status().busy)||
+            (crafting_&&ports_.crafter&&ports_.crafter->status().busy);
         return {busy,last_reason_};
     }
 };

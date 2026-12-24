@@ -12,7 +12,7 @@ Nhặt đồ rơi của mình quanh bot khi an toàn, đối chiếu túi sau kh
 
 Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
 
-Khóa: chung + tùy chọn `ground-loot` (luật nhặt đồ đã duyệt, kiểm SHA trong luật). Không có khóa này thì Looter nghỉ. Cài đặt `looter.cpp`.
+Khóa: chung + giới hạn tùy chọn có mặc định (B4): `loot_radius` 1200, `loot_reply_ms` (= `reply_ms`), `loot_gap_ms` 500 (tối thiểu 500), `loot_max_requests` 1024 (trần số lần nhặt và số lần đi tới đồ rơi của một Looter). Không có `Ports::data` thì Looter nghỉ. Cài đặt `looter.cpp`: danh mục nhặt dựng dần từ các gói rơi của mình mà `GameData::item()` biết (trang bị khi genre 1–4, số chồng `stack`), nạp mọi `items()` vào danh mục vật phẩm của core để core giữ gói rơi. Túi đầy thì không nhặt: server đòi `IsHaveSpace(1)` kể cả khi chỉ cộng dồn (`GoodsPackManager.ProcessGetThing`).
 
 ## Nhặt đồ theo dữ liệu server (contract B4)
 
