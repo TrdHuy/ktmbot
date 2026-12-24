@@ -14,6 +14,15 @@ Thư viện độc lập hoàn toàn (architecture §8 quy tắc 9), chứa mọ
 
 Các phần này gộp chung một thư viện vì chúng dùng kiểu của nhau, mà thư viện không được dùng thư viện khác.
 
+## Bộ đọc Lua chung
+
+Mọi bộ đọc tĩnh script Lua dùng chung `lua_syntax.*`: tách từ (chú thích, chuỗi dài, số hệ 10/16), cây câu lệnh tối
+thiểu (`if`/`elseif`/`else`, `for`, `while`, `do`, `function`, `return`) và bảng hằng cấp file
+`Ten = { [số] = { Trường = số, ... } }` (`lua::tables`). Trên đó có hai bộ phân tích: `lua.*` (vào phái, cửa hàng,
+sửa đồ, dã luyện, dùng vật phẩm) và `travel.*` (dịch chuyển bằng `ChangeScene`). `load_services` đọc
+`ScriptIndex.xml`, `ScriptGlobal.lua` và mỗi file Lua một lần cho cả hai; `faction_by_map` và bảng đích Xa Phu cùng
+lấy từ bảng hằng của `ScriptGlobal.lua`.
+
 ## Bộ đọc phái, kỹ năng và dịch vụ Lua (contract B3)
 
 `load_game_data` override `factions()`, `skill()`, `services()` của `GameData`:
@@ -110,6 +119,41 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
   - `SystemTasks.xml` vẫn bắt buộc nhưng `<Tasks />` rỗng nạp được (config thu nhỏ của `gamedata_b4`).
   - Parser XML giữ chữ trực tiếp trong thẻ (`<ShopItem>821</ShopItem>` của ShopTab.xml).
 
+## Quái theo map và dịch chuyển bằng NPC (contract đi đường an toàn)
+
+`load_game_data` override thêm `map_spawns()` và đọc thêm dịch vụ `travel` cho `services()`:
+
+- `map_spawns(map)`: chính các `MonsterSpawn` đã dựng cho `spawns(monster)`, gom theo map, theo mã quái tăng dần.
+  Không đọc thêm file nào.
+- `travel` (nguồn mở script như B3: `npcs.xml` và `ItemDef::script`):
+  - Hành động là `player:ChangeScene(A, B, C)` trong nhánh của `:OnSelection`. Nhánh lồng hai cấp như Xa Phu
+    (`NPC/Common/XaPhu.lua`): lựa chọn `N` ở `:OnOpen`/`:OnUse` mở hộp thoại con
+    `for key, value in pairs(T) do ... AddSelection(key, ...)`; nhánh `T[selectionID] ~= nil` gọi
+    `ChangeScene(T[selectionID].ID, T[selectionID].PosX, T[selectionID].PosY)`. Mỗi khóa `k` của bảng `T` trong
+    `ScriptGlobal.lua` thành một dịch vụ `selections = {N, k}`, `to_map = T[k].ID`, `arrive = (T[k].PosX, T[k].PosY)`.
+  - `ChangeScene` với ba hằng số trong nhánh của lựa chọn mở đầu `N` (ví dụ `10011` → map 1616) thành
+    `selections = {N}`.
+  - Theo đúng thứ tự `if`/`elseif`: khóa có trong nhiều bảng thì lấy bảng server kiểm trước.
+  - `:OnOpen` rẽ theo `scene:GetID() == M`: NPC đặt ở map `M` chỉ có các lựa chọn của nhánh đó; map khác lấy nhánh
+    `else`. Bộ lọc trong vòng lặp (`key ~= scene:GetID()`, `value.ID ~= scene:GetID()`) áp với map đặt NPC.
+  - Bỏ: nhánh phụ thuộc trạng thái người chơi (`player:GetFactionID()`...), bảng hay hằng số không đọc chắc chắn,
+    `to_map` không có trong `MapConfig.xml` hoặc là phụ bản, lựa chọn bị comment (`-- dialog:AddSelection`).
+  - `Player.MinusMoney(player, T, N)` trên cùng nhánh trước `ChangeScene` thành `price = N`, `currency` theo `T`.
+    Nhánh có `Player.CheckMoney` hay điều kiện khác không mô hình hóa thì bỏ dịch vụ đó.
+- Cài đặt (`travel.cpp` trên `lua_syntax.*`, `load.cpp`): đọc tĩnh `OnOpen`/`OnSelection` với `scene` là map đặt NPC và `selectionID` là
+  lựa chọn đang thử; tính được hằng số, `selectionID`, `scene:GetID()`, biến vòng lặp `for k, v in pairs(T)` và bảng
+  hằng `[số] = { Trường = số, ... }` của `ScriptGlobal.lua` hoặc bảng `local` cấp file (che bảng global cùng tên, ví
+  dụ `IDMapTele` của `NPC/AllCity/Xaphu.lua`). Bảng gán hơn một lần hoặc sai dạng thì không dùng. `AddSelection` gọi
+  bằng `.` hay `:` đều nhận; hội thoại con tối đa 3 bước. Trong `OnSelection`, điều kiện không tính được mà nhánh có
+  `ChangeScene`/`AddSelection`/`MinusMoney`/`return` thì bỏ cả lựa chọn đó; trong `OnOpen` thì chỉ bỏ câu `if` đó.
+  File có `repeat ... until` hoặc không tách được câu lệnh thì bỏ cả file. Mỗi (NPC, map) mỗi đích một phần tử (lựa
+  chọn gặp trước theo thứ tự hội thoại). Chưa đọc travel mở bằng vật phẩm (Truyền Tống Phù): nhánh này chưa có danh
+  mục vật phẩm; Mover cũng chưa dùng.
+- Tiêu chí xong: `src/tests/travel_load_test.cpp` (test `gamedata_travel`) đạt, chạy ở mọi lần build;
+  `real_config_probe` in số dịch vụ `travel` và các dịch vụ của map 6. Với config server hiện tại mong đợi Xa Phu
+  3698 ở map 6 có `selections = {102, 1}`, `to_map = 1`, `arrive = (8242, 675)`, `price = 0`, không có đích map 6;
+  `map_spawns(6)` và `map_spawns(1)` rỗng; `map_spawns(38)` có quái 2204.
+
 ## Contract cung cấp
 
 `src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
@@ -118,15 +162,16 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 
 ## Build và test riêng
 
-- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.*`, `lua.*` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
+- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.*`, `lua_syntax.*`, `lua.*`, `travel.*` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
 - `ctest -R lib_gametypes`: test contract trong `src/tests/` (header biên dịch độc lập, chữ ký `load_game_data`).
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
 - `ctest -R gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3, chạy ở mọi lần build).
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.
 - `ctest -R gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4, chạy ở mọi lần build).
+- `ctest -R gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn, chạy ở mọi lần build).
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,
   nhánh nội/ngoại, dịch vụ vào phái, số vật phẩm, món bán, công thức, điểm hồi sinh, MapType của map 38, kỹ năng tấn
-  công từng nhánh kèm `WeaponLimit` và thời gian nạp (bản Release khoảng 0,3 giây với config hiện tại).
+  công từng nhánh kèm `WeaponLimit`, dịch vụ travel của map 6, `map_spawns` của map 6, 1, 38 và thời gian nạp.
 
 ## Điều cấm
 

@@ -283,7 +283,7 @@ static void death_mid_move(bool journey){
     const auto before=d.sent.size();
     for(int i=0;i<6&&d.sent.size()==before;++i)check(d.tick()!=c::TickResult::failed,"sau hồi sinh săn tiếp");
     check(d.sent.size()>before&&d.sent.back().command==107,"đi lại tới map săn");
-    check(d.log().find("main-route=DETOUR task=117 path=6>51>52>35 avoid=50")!=std::string::npos,"tránh map vừa chết khi còn đường khác");
+    check(d.log().find("main-route=PLAN maps=6>51>52>35 legs=gate,gate,gate avoid=50 task=117")!=std::string::npos,"tránh map vừa chết khi còn đường khác");
 }
 
 int main(){try{accept_hunt_and_turn_in();portal_region();blocked_reasons();death_mid_move(false);death_mid_move(true);

@@ -1,9 +1,8 @@
-// Đọc tĩnh script Lua của server (contract B3). Chỉ nhận các mẫu ghi trong AGENTS.md; mẫu khác bỏ, không đoán.
+// Đọc tĩnh script Lua của server (contract B3, B4) trên phần tách từ chung lua_syntax.hpp. Chỉ nhận các mẫu ghi trong AGENTS.md; mẫu khác bỏ, không đoán.
 #include "lua.hpp"
 
 #include <algorithm>
-#include <cctype>
-#include <charconv>
+#include <cstdint>
 #include <deque>
 #include <optional>
 #include <set>
@@ -15,98 +14,12 @@ namespace {
 using contracts::NpcServiceKind;
 
 constexpr std::size_t npos = std::string_view::npos;
-constexpr std::size_t max_tokens = 4'000'000;
 constexpr std::size_t max_call_depth = 4;     // self:F gọi tiếp self:G...
 constexpr std::size_t max_selections = 4;     // độ dài chuỗi lựa chọn hội thoại
 
-enum class Kind { name, number, string, op };
-struct Token { Kind kind = Kind::op; std::string_view text; };
 using Expr = std::vector<Token>;
 
-bool space(unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v'; }
-bool digit(unsigned char c) { return c >= '0' && c <= '9'; }
-bool name_start(unsigned char c) { return std::isalpha(c) || c == '_' || c >= 0x80; }
-bool name_char(unsigned char c) { return name_start(c) || digit(c); }
-
-// Độ dài dấu mở chuỗi dài "[==[" tại i; 0 nếu không phải.
-std::size_t long_open(std::string_view s, std::size_t i) {
-    if (i >= s.size() || s[i] != '[') return 0;
-    std::size_t j = i + 1;
-    while (j < s.size() && s[j] == '=') ++j;
-    return j < s.size() && s[j] == '[' ? j - i + 1 : 0;
-}
-
-// Vị trí ngay sau dấu đóng của chuỗi dài mở tại i; npos nếu không đóng.
-std::size_t long_close(std::string_view s, std::size_t i, std::size_t open) {
-    const std::string close = "]" + std::string(open - 2, '=') + "]";
-    const auto end = s.find(close, i + open);
-    return end == npos ? npos : end + close.size();
-}
-
-bool tokenize(std::string_view s, std::vector<Token>& out) {
-    if (s.starts_with("\xef\xbb\xbf")) s.remove_prefix(3);
-    static constexpr std::string_view two[] = {"==", "~=", "<=", ">=", "..", "::", "//", "<<", ">>"};
-    std::size_t i = 0;
-    while (i < s.size()) {
-        const auto c = static_cast<unsigned char>(s[i]);
-        if (space(c)) { ++i; continue; }
-        if (s.substr(i, 2) == "--") {
-            i += 2;
-            if (const auto open = long_open(s, i)) {
-                i = long_close(s, i, open);
-                if (i == npos) return false;
-            } else {
-                const auto line = s.find('\n', i);
-                i = line == npos ? s.size() : line;
-            }
-            continue;
-        }
-        const auto begin = i;
-        Kind kind = Kind::op;
-        if (c == '"' || c == '\'') {
-            ++i;
-            while (i < s.size() && s[i] != static_cast<char>(c) && s[i] != '\n') i += s[i] == '\\' ? 2 : 1;
-            if (i >= s.size() || s[i] != static_cast<char>(c)) return false;
-            ++i;
-            kind = Kind::string;
-        } else if (const auto open = long_open(s, i)) {
-            i = long_close(s, i, open);
-            if (i == npos) return false;
-            kind = Kind::string;
-        } else if (digit(c) || (c == '.' && i + 1 < s.size() && digit(static_cast<unsigned char>(s[i + 1])))) {
-            ++i;
-            while (i < s.size()) {
-                const auto d = static_cast<unsigned char>(s[i]);
-                const auto prev = static_cast<unsigned char>(s[i - 1]);
-                const bool exponent = (d == '+' || d == '-') && (prev == 'e' || prev == 'E') && digit(static_cast<unsigned char>(s[begin])) &&
-                                      s.substr(begin, 2) != "0x" && s.substr(begin, 2) != "0X";
-                if (!(name_char(d) || d == '.' || exponent)) break;
-                ++i;
-            }
-            kind = Kind::number;
-        } else if (name_start(c)) {
-            while (i < s.size() && name_char(static_cast<unsigned char>(s[i]))) ++i;
-            kind = Kind::name;
-        } else if (s.substr(i, 3) == "...") {
-            i += 3;
-        } else if (std::find(std::begin(two), std::end(two), s.substr(i, 2)) != std::end(two)) {
-            i += 2;
-        } else {
-            ++i;
-        }
-        out.push_back({kind, s.substr(begin, i - begin)});
-        if (out.size() > max_tokens) return false;
-    }
-    return true;
-}
-
-std::optional<int> integer(const Token& token) {
-    if (token.kind != Kind::number) return std::nullopt;
-    int value = 0;
-    const auto [end, ec] = std::from_chars(token.text.data(), token.text.data() + token.text.size(), value);
-    if (ec != std::errc{} || end != token.text.data() + token.text.size()) return std::nullopt;
-    return value;
-}
+std::optional<int> integer(const Token& token) { return int_value(token); }
 
 bool same(const Expr& a, const Expr& b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const Token& x, const Token& y) {
@@ -173,24 +86,12 @@ public:
 
     // Đối số của lời gọi có '(' tại open, tách theo ',' ở mức ngoài cùng. nullopt nếu không đóng.
     [[nodiscard]] std::optional<std::vector<Expr>> args(std::size_t open) const {
-        if (!is(open, "(")) return std::nullopt;
+        const auto ranges = arguments(t, open);
+        if (!ranges) return std::nullopt;
         std::vector<Expr> out;
-        Expr current;
-        int nest = 0;
-        for (std::size_t i = open + 1; i < t.size(); ++i) {
-            const bool op = t[i].kind == Kind::op;
-            if (op && (t[i].text == "(" || t[i].text == "[" || t[i].text == "{")) ++nest;
-            if (op && (t[i].text == ")" || t[i].text == "]" || t[i].text == "}")) {
-                if (nest == 0) {
-                    if (!current.empty() || !out.empty()) out.push_back(std::move(current));
-                    return out;
-                }
-                --nest;
-            }
-            if (op && nest == 0 && t[i].text == ",") { out.push_back(std::move(current)); current.clear(); continue; }
-            current.push_back(t[i]);
-        }
-        return std::nullopt;
+        for (const auto& [b, e] : *ranges)
+            out.emplace_back(t.begin() + static_cast<std::ptrdiff_t>(b), t.begin() + static_cast<std::ptrdiff_t>(e));
+        return out;
     }
 
 private:
@@ -313,11 +214,11 @@ struct Branch { std::size_t begin = 0, end = 0; int top = 0; };
 
 // Bỏ cặp ngoặc bao ngoài điều kiện.
 Expr unwrap(Expr cond) {
-    while (cond.size() >= 2 && cond.front().text == "(" && cond.back().text == ")" && cond.front().kind == Kind::op) {
+    while (cond.size() >= 2 && cond.front().text == "(" && cond.back().text == ")" && cond.front().kind == Kind::symbol) {
         int nest = 0;
         bool whole = true;
         for (std::size_t i = 0; i < cond.size(); ++i) {
-            if (cond[i].kind != Kind::op) continue;
+            if (cond[i].kind != Kind::symbol) continue;
             if (cond[i].text == "(") ++nest;
             if (cond[i].text == ")" && --nest == 0 && i + 1 < cond.size()) { whole = false; break; }
         }
@@ -433,7 +334,7 @@ std::vector<Action> analyze(std::string_view source, std::string_view opener) {
             if (base > 0) {
                 // Nhánh danh sách: chỉ nhận JoinFaction(selectionID - B).
                 const auto& arg = only->arg;
-                if (kind != NpcServiceKind::join_faction || arg.size() != 3 || !same({arg[0], arg[1]}, {sel_token, {Kind::op, "-"}}) ||
+                if (kind != NpcServiceKind::join_faction || arg.size() != 3 || !same({arg[0], arg[1]}, {sel_token, {Kind::symbol, "-"}}) ||
                     integer(arg[2]) != base)
                     continue;
                 a.faction_from = Action::FactionFrom::chosen;
@@ -487,42 +388,18 @@ std::vector<Action> analyze(std::string_view source, std::string_view opener) {
     return out;
 }
 
-std::map<int, int> faction_by_map(std::string_view source) {
-    std::vector<Token> t;
-    if (!tokenize(source, t)) return {};
-    const auto is = [&](std::size_t i, std::string_view text) { return i < t.size() && t[i].kind != Kind::string && t[i].text == text; };
-    std::size_t at = npos;
-    for (std::size_t i = 0; i + 2 < t.size(); ++i) {
-        if (!is(i, "Global_NameMapItemPhaiID") || !is(i + 1, "=")) continue;
-        if (at != npos || !is(i + 2, "{")) return {};           // gán nhiều lần hoặc không phải hằng bảng: không chắc
-        at = i + 3;
-    }
-    if (at == npos) return {};
+std::map<int, int> faction_by_map(const Tables& globals) {
+    const auto it = globals.find("Global_NameMapItemPhaiID");
+    if (it == globals.end() || !it->second) return {};
     std::map<int, int> out;
-    for (std::size_t i = at; i < t.size();) {
-        if (is(i, "}")) return out;
-        // [map] = { ..., FactionID = N, ... }
-        if (!is(i, "[") || !is(i + 2, "]") || !is(i + 3, "=") || !is(i + 4, "{")) return {};
-        const auto map = integer(t[i + 1]);
-        if (!map) return {};
-        std::optional<int> faction;
-        int nest = 0;
-        std::size_t j = i + 5;
-        for (; j < t.size(); ++j) {
-            if (is(j, "{")) ++nest;
-            if (is(j, "}") && nest-- == 0) break;
-            if (nest == 0 && is(j, "FactionID") && is(j + 1, "=") && j + 2 < t.size()) {
-                if (faction) return {};
-                faction = integer(t[j + 2]);
-                if (!faction) return {};
-            }
-        }
-        if (j >= t.size() || !faction) return {};
-        out[*map] = *faction;
-        i = j + 1;
-        if (is(i, ",") || is(i, ";")) ++i;
+    for (const auto& [map, entry] : *it->second) {
+        const auto faction = entry.numbers.find("FactionID");
+        if (faction == entry.numbers.end() || map < INT32_MIN || map > INT32_MAX || faction->second < INT32_MIN ||
+            faction->second > INT32_MAX)
+            return {};                                         // phần tử thiếu phái: không chắc cả bảng
+        out[static_cast<int>(map)] = static_cast<int>(faction->second);
     }
-    return {};
+    return out;
 }
 
 } // namespace ktmbot::gamedata::lua

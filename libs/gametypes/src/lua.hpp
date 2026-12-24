@@ -1,8 +1,10 @@
 #pragma once
 // Đọc tĩnh script Lua của server để biết nhánh hội thoại nào dẫn tới vào phái, mở cửa hàng, sửa đồ (contract B3), NPC
 // dã luyện và nhánh dùng vật phẩm script (contract B4).
-// Không chạy Lua: chỉ nhận đúng các mẫu ghi trong AGENTS.md của thư viện; mẫu khác thì bỏ, không đoán.
+// Không chạy Lua: chỉ nhận đúng các mẫu ghi trong AGENTS.md của thư viện; mẫu khác thì bỏ, không đoán. Tách từ và bảng
+// hằng dùng chung với travel.cpp (lua_syntax.hpp).
 #include "contract/game_data.hpp"
+#include "lua_syntax.hpp"
 
 #include <map>
 #include <string_view>
@@ -27,8 +29,8 @@ struct Action {
 // với "OnOpen" (selections rỗng), consume chỉ có với "OnUse".
 [[nodiscard]] std::vector<Action> analyze(std::string_view source, std::string_view opener);
 
-// Bảng Global_NameMapItemPhaiID trong ScriptGlobal.lua: mã map -> FactionID. Bảng không có hoặc không phải một
-// hằng bảng duy nhất thì rỗng.
-[[nodiscard]] std::map<int, int> faction_by_map(std::string_view source);
+// Bảng Global_NameMapItemPhaiID trong bảng hằng của ScriptGlobal.lua (tables()): mã map -> FactionID. Bảng không có,
+// không phải một hằng bảng duy nhất, hoặc có phần tử thiếu FactionID thì rỗng.
+[[nodiscard]] std::map<int, int> faction_by_map(const Tables& globals);
 
 } // namespace ktmbot::gamedata::lua

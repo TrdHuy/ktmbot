@@ -12,7 +12,97 @@ Tìm đường trên lưới map, đi từng đoạn có xác nhận của serve
 
 Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
 
-Khóa: chung + tùy chọn `movement-recovery` (nội dung file `movement-recovery.txt`, bật hành trình tự gỡ kẹt). Cài đặt `mover.cpp` (`GridMover`), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`. Cổng cùng socket: `region_entry` có giá trị khi đã nhận phản hồi map đúng cửa ra; `region_entered` ghi nhận rồi chờ đăng nhập lại để xác nhận.
+Khóa: chung + tùy chọn `movement-recovery` (nội dung file `movement-recovery.txt`, bật hành trình tự gỡ kẹt). Cài đặt `mover.cpp` (`GridMover`) và `route.cpp` (quy tắc đi đường an toàn), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`, `main-route=PLAN|UNSAFE`, `main-travel=PASS|REJECTED`. Cổng cùng socket: `region_entry` có giá trị khi đã nhận phản hồi map đúng cửa ra; `region_entered` ghi nhận rồi chờ đăng nhập lại để xác nhận.
+
+## Đi đường an toàn (contract `contract/di-an-toan`)
+
+Vấn đề chạy thật: bot cấp 12 đi map 6 → 38 (nhiệm vụ 137) chỉ bằng cổng thì mọi đường đều qua map có quái thường cấp
+55–85 (91, 90, 104, 111, 101...) và bị đánh chết. Người chơi thật đi Xa Phu: map 6 → Vân Trung Trấn (map 1) → cổng
+1 → 38, không qua map dã ngoại nào.
+
+Dẫn chứng (config `ktmbot-qa/bundle/resources`, source server `ktmbot-gs/GameServer/KiemThe`):
+
+- Xa Phu (NPC 3698, `ScriptID="13"` → `LuaScripts/ScriptIndex.xml:24` `NPC/Common/XaPhu.lua`) đặt ở mọi thôn và
+  thành, ví dụ `MapConfig/shiguzhen/npcs.xml:8,21` (map 6: (6290,670), (12410,5170)),
+  `MapConfig/yunzhongzhen/npcs.xml:5,21` (map 1). `XaPhu.lua:13-32` mở 101 Thành Thị, 102 Tân Thủ Thôn, 103 Môn Phái,
+  10011 Hoàng Thành liên server (map 1616); ở map 1616 chỉ có 100012 về map 5. `XaPhu.lua:46-100`: lựa chọn con là
+  khóa của `Global_NameMapThanhID`, `Global_NameMapThonID`, `Global_NameMapPhaiID` (`ScriptGlobal.lua:274-339,
+  670-695`), gọi `player:ChangeScene(ID, PosX, PosY)`. Ví dụ map 6 → map 1: lựa chọn `102` rồi `1`, đến (8242, 675).
+- Miễn phí, không điều kiện cấp: không nhánh nào của Xa Phu gọi `Player.MinusMoney` hay `player:GetLevel()`.
+  `ChangeScene` bỏ qua khi đã chết (`Lua_Player.cs:384-390`); `NotifyChangeMap` từ chối map không có hoặc phụ bản
+  (`ClientManager.cs:1956-1971`), rồi gửi `CMD_SPR_NOTIFYCHGMAP` như khi qua cổng.
+- Gói tin: bấm NPC 50004 (`KT_TCPHandler_NPCAndItem.cs:43`), server kiểm khoảng cách ≤ 5400 (`:88-99`) rồi chạy
+  `OnOpen`, gửi hộp thoại 50005; trả lời 50006 (`:307-369`) **không** kiểm khoảng cách và không kiểm lựa chọn có trong
+  hộp thoại; hai lần trả lời phải cách nhau ≥ `KTGlobal.DialogClickDelay` = 500 ms (`KTGlobal.cs:300`, `:344-350`).
+  NPC đang có nhiệm vụ chính tuyến của bot thì hộp thoại là của nhiệm vụ, không phải Lua (`:139-142`).
+- Cổng 1 → 38: `MapConfig/yunzhongzhen/teleports.xml` Code 2, (10250, 830) bán kính 100, đến (970, 1023). Map 6 và 1
+  không có quái (`Monsters.xml` rỗng).
+- Đường khác server cũng nhận (chưa dùng, xem "Điểm cần chốt" ở PR): gói 50038 `C2G_AutoPathChangeMap{ToMapCode,
+  ItemID, UseNPC}` (`KT_TCPHandler_SystemAndAuto.cs:173-303`), server kiểm cách nút `TransferNPC` trong
+  `Config/KT_AutoPath/AutoPath.xml` ≤ 100 (`KTAutoPathManager.cs:36-53`) rồi đổi map, không cần hội thoại.
+
+Contract:
+
+- `GameData::map_spawns(map)` và `NpcServiceKind::travel` (đích `to_map`, `arrive`, `price`, `currency`), xem
+  `libs/gametypes/src/contract/game_data.hpp`.
+- Quy tắc thuần trong `contract/movement.hpp`: `strongest_ordinary`, `dangerous`, `plan_route`, `route_rules`.
+  Mover dùng `plan_route` cho mọi mục tiêu khác map, thay `next_map_gate`/`choose_map_route`.
+
+Khóa `PolicyValues` mới (đều tùy chọn; thiếu thì dùng mặc định, sai thì `tick` trả `failed` như khóa chung):
+
+| Khóa | Mặc định | Khoảng | Ý nghĩa |
+|---|---|---|---|
+| `route_travel` | `enabled` | `enabled`/`disabled` | dùng Xa Phu và NPC dịch chuyển khác |
+| `route_danger_margin` | `5` | 0–50 | map có quái thường cấp > cấp bot + biên là map nguy hiểm |
+| `route_travel_max_price` | `0` | 0–1000000 | giá tối đa một chặng NPC; 0 = chỉ NPC miễn phí |
+
+Biên 5: Truyền Tống Phù của server chia bãi luyện theo dải 10 cấp quanh mốc ("Bản đồ luyện cấp 15" gồm map 38,
+`ScriptGlobal.lua:368-395`, `Item/Common/TruyenThongPhu.lua:165-181`), nên quái ≤ cấp + 5 là vùng server dành cho
+cấp đó.
+
+Hành vi Mover khi cài đặt:
+
+1. Mỗi lần nhận mục tiêu khác map và mỗi lần vào map mới: `plan_route` với cấp hiện tại và tập `avoid` (map vừa chết
+   khi đi xuyên qua, còn tránh khi cấp chưa vượt cấp lúc chết). Log `main-route=PLAN maps=6>1>38 legs=npc,gate`;
+   có `unsafe_maps` thì `main-route=UNSAFE maps=... reason=strongest=<cấp>` và vẫn đi (như hiện tại).
+2. Chặng `gate`: như cũ.
+3. Chặng `npc_travel`: đi tới `at` (sai số dưới 400 như build/economy), ghi ý định `movement.travel` trước khi gửi;
+   bấm NPC (50004), chờ 50005 trong `reply_ms`, trả lời lần lượt `selections` bằng `World::dialog_reply` (50006),
+   mỗi lần cách ≥ 500 ms. Server đổi map thì báo qua `region_entry`/`region_entered` với `destination_map = to_map`,
+   giống cổng; log `main-travel=PASS npc= from= to=`.
+4. Hộp thoại không phải của Lua (nhiệm vụ), không có 50005, hoặc sau lựa chọn cuối không đổi map trong `reply_ms`:
+   log `main-travel=REJECTED reason=...`, bỏ cạnh NPC đó tới khi đổi cấp hoặc đăng nhập lại, rồi lập lại đường.
+   Không `failed` chỉ vì một cạnh NPC hỏng khi còn đường khác.
+
+Cài đặt (PR `feat/di-an-toan`, các điểm owner chưa chốt dùng mặc định của contract):
+
+- `route.cpp`: Dijkstra ngược từ map đích với chi phí (map nguy hiểm, số chặng, số chặng NPC, giá), rồi đi xuôi chọn
+  cạnh tối ưu, ngang nhau thì điểm bắt đầu chặng gần nhất. `plan_route` dựng cổng như Mover với sai số 0; Mover gọi
+  `plan_route_on` (`route.hpp`) với chính `gates_` của nó và các cạnh NPC đang bị bỏ.
+- Map tránh: map bot chết khi đi xuyên qua (không phải map đích), giữ tới khi cấp vượt cấp lúc chết (ý tưởng
+  `choose_map_route` của `feat/b4-ghep`, chép cả `on_death` và `MovementSession::died`).
+- Chặng NPC: đứng trong 400 đơn vị của `NpcSpot` (ô đi được gần nhất nếu vị trí NPC không đi được), chờ thấy NPC tối
+  đa `reply_ms`. Ý định `movement.travel` mở trước 50004; mỗi 50006 chỉ gửi khi hộp thoại mới của đúng NPC có lựa
+  chọn `-selection`, cách lần gửi trước ≥ 600 ms. Server gửi 162 (`NotifyChangeMap`) thì trả 123 bằng chính trường
+  ktmcore dựng (như hồi sinh), chờ 123 phản hồi rồi báo `region_entry` với map trong 162; `region_entered` đóng
+  indeterminate và đăng nhập lại, nhịp đầu phiên mới đối chiếu map, tọa độ rồi đóng confirmed. Đến map khác `to_map`
+  thì vẫn nhận nhưng bỏ cạnh đó.
+- REJECTED (đóng ý định rejected theo snapshot): `dialog-not-lua` (hộp thoại không có lựa chọn, ví dụ nhiệm vụ),
+  `selection-missing`, `no-dialog`, `no-next-dialog`, `no-map-change`, `map-change-rejected`; không gửi gì thì
+  `npc-not-visible`, `npc-unreachable`. Không phản hồi 123 trong `reply_ms` sau khi trả 162 thì indeterminate và đăng
+  nhập lại để đối chiếu, như cổng.
+- Còn phải qua map nguy hiểm thì vẫn đi và log `main-route=UNSAFE ... reason=strongest=<cấp>`. Chưa dùng Truyền
+  Tống Phù và gói 50038.
+
+Tiêu chí xong (chạy ở mọi lần build):
+
+- `module_gameplay_movement_travel_criteria` đạt (GameData giả, không cần server).
+- `module_gameplay_movement_travel_real_config` đạt với `KTMBOT_SERVER_CONFIG` trỏ tới config thật: cấp 12 từ map 6
+  tới 38 có đường, không map trung gian nào có quái thường cấp > 17 (dự kiến 6 > 1 > 38: Xa Phu rồi cổng).
+- Test cài đặt (thêm vào `mover_test.cpp`): chặng NPC gửi đúng 50004 rồi 50006 theo `selections`, chờ đổi map như
+  cổng; NPC trả hộp thoại nhiệm vụ thì đổi đường; `route_travel=disabled` thì chỉ đi cổng.
+- **Ca 175** (agent điều phối chạy): Minh Giáo cấp 12 ở map 6 nhận nhiệm vụ 137 thì log có
+  `main-route=PLAN maps=6>1>38`, `main-travel=PASS npc=3698 from=6 to=1`, vào map 38 không chết dọc đường.
 
 ## Chết giữa lúc đi và tránh map nguy hiểm
 
@@ -22,15 +112,15 @@ Khóa: chung + tùy chọn `movement-recovery` (nội dung file `movement-recove
   survival owns revival` và log `main-move=DEAD`. Không bao giờ `failed` vì chết, không để `indeterminate` chặn nhật
   ký: Survival cần nhật ký trống để gửi hồi sinh. Căn cứ server: role chết bị bỏ đường đi (`KPlayer_Events`,
   `KTPlayerStoryBoardEx.Remove`) và gói di chuyển của role chết bị bỏ qua (`KT_TCPHandler_Moving`).
-- Chọn đường qua cổng (`choose_map_route` trong `map_route.hpp`): mỗi map trong tập tránh (trừ map đích) tốn hơn mọi
-  đường không đi xuyên qua nó, nên đường chọn đi xuyên qua ít map tránh nhất rồi mới ít chặng nhất. Còn phải đi xuyên
-  qua map tránh thì log `main-route=UNSAFE ... reason=...`; có đường vòng thì log `main-route=DETOUR`.
-- Tập tránh hiện lấy từ quan sát server: map bot đã chết khi đi xuyên qua (không phải map đích), còn tránh khi cấp
-  chưa vượt cấp lúc chết. Không có danh sách map tay, không có khóa chính sách mới.
-- Chưa tránh theo cấp quái của map trong config: contract `GameData` chỉ có `spawns(monster)`, không liệt kê được quái
-  theo map. Cần thêm truy vấn quái theo map ở contract (PR contract riêng) rồi mới đưa "quái thường cấp > cấp bot +
-  biên" vào tập tránh. Probe `route_real_config` (config thật) cho thấy với cổng hiện có, bot cấp 12 không có đường
-  nào từ 6 tới 38 tránh được hết map có quái thường cấp > 17.
+- Chọn đường: `plan_route_on` (phần "Đi đường an toàn") nhận tập tránh trong `RouteRules::avoid`, nên đường đi xuyên
+  qua ít map tránh nhất rồi mới ít chặng. Có map đang tránh thì dòng `main-route=PLAN|UNSAFE` thêm `avoid=<map,...>`
+  (thay dòng `main-route=DETOUR` cũ của `choose_map_route`; `choose_map_route` còn trong `map_route.hpp` cho probe
+  và test cũ).
+- Tập tránh lấy từ quan sát server: map bot đã chết khi đi xuyên qua (không phải map đích), còn tránh khi cấp chưa
+  vượt cấp lúc chết. Không có danh sách map tay. Tránh theo cấp quái của config là phần "Đi đường an toàn"
+  (`map_spawns`, `route_danger_margin`).
+- Chết giữa chặng NPC dịch chuyển: đóng ý định `movement.travel` bằng snapshot (`confirmed` nếu server đã gửi 162
+  về đúng map đang đứng, không thì `rejected`, vì `ChangeScene` bỏ qua role chết).
 
 ## Contract dùng
 

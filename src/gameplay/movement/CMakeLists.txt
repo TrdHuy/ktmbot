@@ -1,9 +1,21 @@
 # Module gameplay/movement: tìm đường trên lưới map từ GameData, đi có xác nhận, qua cổng.
-add_library(ktmbot_gameplay_movement STATIC mover.cpp)
+add_library(ktmbot_gameplay_movement STATIC mover.cpp route.cpp)
 target_compile_features(ktmbot_gameplay_movement PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_movement PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-movement-impl-test tests/mover_test.cpp)
   target_link_libraries(ktmbot-gameplay-movement-impl-test PRIVATE ktmbot_gameplay_movement)
   add_test(NAME module_gameplay_movement_impl COMMAND ktmbot-gameplay-movement-impl-test)
+endif()
+# Tiêu chí xong của contract đi đường an toàn (quy tắc thuần trong contract/movement.hpp): chạy ở mọi lần build.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-movement-travel-criteria-test tests/travel_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-movement-travel-criteria-test PRIVATE ktmbot_gameplay_movement)
+  add_test(NAME module_gameplay_movement_travel_criteria COMMAND ktmbot-gameplay-movement-travel-criteria-test)
+  # Config server thật: chạy với -DKTMBOT_SERVER_CONFIG=<resources/Config>; không đặt thì bỏ qua (mã 77).
+  add_executable(ktmbot-gameplay-movement-travel-real-config-test tests/travel_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-movement-travel-real-config-test PRIVATE ktmbot_gameplay_movement ktmbot_lib_gametypes)
+  add_test(NAME module_gameplay_movement_travel_real_config
+           COMMAND ktmbot-gameplay-movement-travel-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_movement_travel_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
