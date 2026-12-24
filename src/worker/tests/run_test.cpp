@@ -216,7 +216,11 @@ struct FakeBrain : c::Brain {
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg) override {
         ++configs; config = std::move(cfg); g_log.push_back("behavior-config");
     }
-    std::string activity() const override { return "main_quest"; }
+    // Như bộ não thật: công tắc activity_main_quest của bản config đang giữ (schema test không có khóa này thì bật).
+    std::string activity() const override {
+        const bool off = config && config->schema().find("activity_main_quest") && !config->flag("activity_main_quest");
+        return off ? "" : "main_quest";
+    }
     bool scene_pulse_allowed() const override { return true; }
     // Vòng đời phiên
     bool role_ok = true, region_ok = true;
@@ -493,8 +497,10 @@ struct BehaviorDir {
         put("behavior.schema.json", R"({"x-version": 2, "type": "object", "additionalProperties": false,
   "x-groups": [{"id": "a", "label": "A"}],
   "properties": {"n": {"type": "integer", "x-group": "a", "x-kind": "behavior", "x-label": "Số", "description": "Số.",
-                       "minimum": 0, "maximum": 50}}})");
-        put("behavior.default.json", R"({"n": 2})");
+                       "minimum": 0, "maximum": 50},
+                 "activity_main_quest": {"type": "boolean", "x-group": "a", "x-kind": "behavior", "x-label": "Chính tuyến",
+                                         "description": "Chính tuyến."}}})");
+        put("behavior.default.json", R"({"n": 2, "activity_main_quest": false})");
         std::vector<c::BehaviorProblem> problems;
         files = c::open_behavior_files(dir.string(), problems);
         CHECK(files && problems.empty());
@@ -650,6 +656,47 @@ void behavior_running_reported() {
     CHECK(!rig.store.running);                                                         // dừng thì xóa
 }
 
+// hard_deny của world thắng file bot: đang chặn thì bot không làm chính tuyến dù file bot bật, gỡ thì làm lại;
+// đặt lại lúc đang chạy thì dừng ngay, không vào lại game.
+void world_hard_deny_stops_main_quest() {
+    BehaviorDir files("harddeny");
+    files.put("bots/b1.json", R"({"activity_main_quest": true})");
+    Rig rig;
+    rig.behavior = files.files.get();
+    rig.store.config["hard_deny"] = {"pvp, main_quest", "world:w1"};
+    int phase = 0;
+    std::optional<c::RunningBehavior> denied, allowed;
+    Capture out;
+    rig.pool.each = [&] {
+        if (!rig.brain || !rig.brain->config) return;
+        if (phase == 0 && out.count("activity=none bot=b1") == 1) {
+            CHECK(!rig.brain->config->flag("activity_main_quest"));
+            CHECK(rig.brain->config->origin("activity_main_quest") == "world:w1");
+            CHECK(out.count("activity=main_quest bot=b1") == 0);
+            denied = rig.store.running;
+            rig.store.config.erase("hard_deny");
+            phase = 1;
+        } else if (phase == 1 && out.count("activity=main_quest bot=b1") == 1) {
+            CHECK(rig.brain->config->flag("activity_main_quest"));
+            CHECK(rig.brain->config->origin("activity_main_quest") == "bot:b1");
+            allowed = rig.store.running;
+            rig.store.config["hard_deny"] = {"main_quest", "world:w1"};
+            phase = 2;
+        } else if (phase == 2 && out.count("activity=none bot=b1") == 2) {
+            phase = 3;
+        }
+    };
+    rig.pool.stop_when = [&] { return phase == 3; };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out);
+    CHECK(denied && denied->values.find(R"("activity_main_quest":{"value":false,"origin":"world:w1"})") !=
+                        std::string::npos);
+    CHECK(allowed && allowed->values.find(R"("activity_main_quest":{"value":true,"origin":"bot:b1"})") !=
+                         std::string::npos);
+    CHECK(denied && allowed && denied->sha == allowed->sha);
+    CHECK(rig.pool.opened.size() == 1 && rig.conn() && rig.conn()->reloads.empty());
+}
+
 // Thiếu mật khẩu thì không chạy.
 void missing_password() {
     unsetenv("KTM_BOT_PASSWORD");
@@ -687,6 +734,7 @@ int main() {
     behavior_invalid_blocks_lease();
     behavior_reload();
     behavior_running_reported();
+    world_hard_deny_stops_main_quest();
     missing_password();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "worker run test PASS\n";
