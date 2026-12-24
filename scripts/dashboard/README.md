@@ -72,13 +72,15 @@ Thư mục:
 Đọc (`collector.py`, lớp `Source`):
 
 - `journal(bot_id, kinds=None, q='', since=None, until=None, limit=1000)` trả
-  `{"lines":[{"at":<ms>,"kind":"…","event":"…","text":"…"}],"cut":bool,"usage":{"files":n,"bytes":n,"oldest":<ms|null>}}`.
+  `{"lines":[{"at":<ms>,"kind":"…","event":"…","text":"…"}],"cut":bool,"usage":{"files":n,"bytes":n,"oldest":<ms|null>,"keep_days":<n|null>,"max_mb":<n|null>}}`.
   - `lines` là các dòng mới nhất khớp bộ lọc, cũ trước mới sau, tối đa `limit` (trần 5000).
   - `kinds` là tập con của tên trong `journal_kind_name`.
   - `q` lọc chữ, không phân biệt hoa thường, trên `event` và `text`.
   - `since`, `until` là ms epoch, đã tính cả hai đầu.
   - `cut` là `true` khi còn dòng khớp cũ hơn mà chưa trả.
   - Dòng không đọc được định dạng thì trả với `kind` là `decision`, `event` là `log`, `at` lấy từ dòng trước.
+  - `keep_days`, `max_mb` lấy từ dòng `config journal-limits` mới nhất trong nhật ký, tức bản worker đang áp. Chưa
+    có dòng đó thì là `null`. Dashboard không viết tên khóa hành vi trong code (`tests/dashboard_test.py`).
 - `journal_file(bot_id, kinds=None, q='', since=None, until=None)` trả `(tên file, bytes)` với các dòng khớp, cũ trước.
   - Tên file là `<bot_id>-journal-<YYYYMMDD-HHMM từ>-<YYYYMMDD-HHMM tới>.log`.
   - Trần dung lượng là `TRACE_DOWNLOAD`.
@@ -97,8 +99,7 @@ API (`server.py`):
 Giao diện, ở trang chi tiết bot:
 
 - Mục **Nhật ký** nằm ngay dưới tình trạng bot, trên mục Trace.
-- Dòng đầu: "Giữ <journal_keep_days> ngày, tối đa <journal_max_mb> MB · đang dùng <dung lượng> · từ <ngày cũ nhất>".
-  Giá trị giữ lấy từ config hiệu lực của bot (`config`).
+- Dòng đầu: "Giữ <keep_days> ngày, tối đa <max_mb> MB · đang dùng <dung lượng> · từ <ngày cũ nhất>", lấy từ `usage`.
 - Bộ lọc:
   - nút bật tắt theo loại: Phiên, Quyết định, Ý định, Kết quả, Lỗi, Config (mặc định bật hết);
   - khoảng thời gian: 1 giờ, Hôm nay, 7 ngày, Tất cả, hoặc Từ–Tới (`datetime-local`);
