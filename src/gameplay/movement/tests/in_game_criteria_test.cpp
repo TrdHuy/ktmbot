@@ -1,5 +1,4 @@
-// Tiêu chí xong của contract "luôn ở trong game" cho Mover (owner chốt 24/12/2026). Chỉ build khi bật
-// -DKTMBOT_IN_GAME_CRITERIA=ON; PR cài đặt bỏ cờ cho test này.
+// Tiêu chí xong của contract "luôn ở trong game" cho Mover (owner chốt 24/12/2026).
 //
 // Như client thật (PlayZone_Network.cs:599-614, 4210-4223): server đổi map bằng 123, client đặt map và tọa độ từ gói
 // đó rồi tải map, gửi 106, 124 trên cùng socket. Mover xác nhận chặng cổng / Xa Phu ngay trong phiên (cùng thế hệ kết

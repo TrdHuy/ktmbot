@@ -105,7 +105,6 @@ int main() try {
         check(f.cast() == 194, "đủ nội lực theo quan sát: gửi 194");
         f.w.message(*f.h, 45009, "g2_c_use_skill_result", {{1, {I(3)}}});
         const auto result = f.w.tick(*f.h, 10);
-        check(result != c::TickResult::reload, "ack 3: không trả reload (không vào lại game)");
         check(result != c::TickResult::failed, "ack 3: không dừng săn");
         check(f.cast() == 6, "ack 3: đòn sau đánh thường, không gửi lại 194 ngay");
         f.hit();
@@ -118,7 +117,7 @@ int main() try {
         Fight f(100);
         check(f.cast() == 194, "gửi 194");
         f.w.message(*f.h, 45009, "g2_c_use_skill_result", {{1, {I(14)}}});
-        check(f.w.tick(*f.h, 10) != c::TickResult::reload, "ack 14: không trả reload");
+        check(f.w.tick(*f.h, 10) != c::TickResult::failed, "ack 14: không dừng săn");
     }
     std::cout << "combat-mana-criteria=PASS checks=" << checks << "\n";
     return 0;

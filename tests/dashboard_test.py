@@ -120,11 +120,15 @@ class LogTest(unittest.TestCase):
         self.assertEqual(self.texts(log)[0], 'password=***')
         self.assertLessEqual(max(map(len, self.texts(log))), 2000)
 
-    def test_retry_caused_by_stopping_is_not_counted(self):
-        self.path.write_text('async-bot-retry=a attempt=1\nasync-bot-retry=a attempt=2\nbot-stopped=a\nasync-bot-retry=b attempt=1\nbot-stopped=a\n')
+    def test_last_session_end_per_bot(self):
+        # Nhật ký vòng đời phiên: lần ra khỏi game gần nhất (ai/cái gì gây ra); vào lại game thì xóa.
+        self.path.write_text('bot-session=login-start bot=a world=w account=x cause=operator_start\n'
+                             'bot-session=logout bot=a role=7 cause=network code=0 map=6 x=1 y=2 online-ms=9 reason="tcp server EOF"\n'
+                             'bot-session=login-failed bot=b cause=login_rejected code=5 reason="SDK login rejected"\n'
+                             'bot-session=login-start bot=b world=w account=y cause=operator_start\n')
         log = Log(self.path)
         log.poll()
-        self.assertEqual(log.retries, {'a': 1, 'b': 1})
+        self.assertEqual(log.ended, {'a': {'cause': 'network', 'code': 0, 'reason': 'tcp server EOF'}})
 
     def test_restart_clears_old_failure(self):
         self.path.write_text('worker-summary=FAIL reason=x\n')
@@ -196,7 +200,7 @@ class SourceTest(unittest.TestCase):
         self.assertFalse((self.folder / 'none.sqlite').exists())
         add_bot(self.db, 'a')
         self.db.execute('BEGIN IMMEDIATE')
-        self.db.execute("UPDATE bots SET status='recovering'")
+        self.db.execute("UPDATE bots SET status='disconnected'")
         self.assertEqual(self.bot()['status'], 'online')
         self.db.rollback()
 
@@ -211,9 +215,9 @@ class SourceTest(unittest.TestCase):
     def test_detail_filters_log_to_the_named_bot(self):
         add_bot(self.db, 'a', 11)
         add_bot(self.db, 'ab', 111)
-        (self.folder / 'worker.log').write_text('async-bot-retry=a attempt=1\nasync-bot-retry=ab attempt=1\nmain-loot=CONFIRMED role=111 x\nmain-loot=CONFIRMED role=11 x\n')
+        (self.folder / 'worker.log').write_text('bot-session=login-start bot=a world=w\nbot-session=login-start bot=ab world=w\nmain-loot=CONFIRMED role=111 x\nmain-loot=CONFIRMED role=11 x\n')
         detail = self.source.detail('a')
-        self.assertEqual([l['text'] for l in detail['log']], ['async-bot-retry=a attempt=1', 'main-loot=CONFIRMED role=11 x'])
+        self.assertEqual([l['text'] for l in detail['log']], ['bot-session=login-start bot=a world=w', 'main-loot=CONFIRMED role=11 x'])
         self.assertFalse(detail['log_complete'])
         self.assertIsNone(self.source.detail('zzz'))
 

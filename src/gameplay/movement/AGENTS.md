@@ -227,6 +227,5 @@ kết quả `reload` (`TickResult` không còn giá trị đó) và không chờ
 
 `RegionEntry::cause`: `"portal"` cho cổng, `"travel"` cho chặng NPC.
 
-Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_gameplay_movement_in_game_criteria`, cờ
-`KTMBOT_IN_GAME_CRITERIA`): Xa Phu và cổng xác nhận trong cùng thế hệ kết nối; quá hạn không có 123 thì không
-`failed`, thử lại hoặc bỏ mục tiêu có lý do; đổi map lạ thì lập lại đường. PR cài đặt bỏ cờ cho test này.
+Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_gameplay_movement_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): Xa Phu và cổng xác nhận trong cùng thế hệ kết nối; quá hạn không có 123 thì không
+`failed`, thử lại hoặc bỏ mục tiêu có lý do; đổi map lạ thì lập lại đường.

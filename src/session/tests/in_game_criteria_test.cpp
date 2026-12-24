@@ -1,5 +1,4 @@
-// Tiêu chí xong của contract "luôn ở trong game" cho session (owner chốt 24/12/2026). Chỉ build khi bật
-// -DKTMBOT_IN_GAME_CRITERIA=ON; PR cài đặt bỏ cờ cho test này. Không cần server: SDK ở cổng đóng.
+// Tiêu chí xong của contract "luôn ở trong game" cho session (owner chốt 24/12/2026). Không cần server: SDK ở cổng đóng.
 //
 // - Không nối được SDK: đúng một lượt đăng nhập, on_ended một lần với cause network, pha ended; poll tiếp vài giây
 //   (lâu hơn backoff cũ 200 ms nhiều lần) vẫn một lượt, không có pha connecting nào nữa.

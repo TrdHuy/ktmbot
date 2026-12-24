@@ -119,7 +119,6 @@ int main(){
     cfg.bot_id="b1";cfg.world_id="qa";cfg.user="ktt001";
     cfg.password="s"+std::to_string(now_ms());    // dựng lúc chạy
     cfg.sdk_port=sdk_port;cfg.game_port=game_port;cfg.expected_role=5;cfg.lease_epoch=1;
-    cfg.reconnect_budget=0;cfg.retry_backoff_ms=60000;
     cfg.owns_lease=[]{return true;};
     cfg.observe_gameplay=true;cfg.catalog=role_schema();   // có catalog thì session gọi on_role_loaded
 
