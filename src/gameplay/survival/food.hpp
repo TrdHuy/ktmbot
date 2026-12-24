@@ -183,7 +183,7 @@ public:
                       const contracts::WorkerBudget& budget,const ktmcore::serialization::Schema& schema,std::uint64_t now){
         namespace core=ktmcore::gameplay;
         auto blocked=[](std::string why){return FoodDecision{false,{},std::move(why)};};
-        if(!policy.valid())return blocked("food policy lacks reviewed item/buff/map metadata");
+        if(!policy.valid())return blocked("no food item, buff or map data");
         if(!budget.can_dispatch(view)||now>std::uint64_t(INT64_MAX-core::interval_ms::food))
             return blocked("food authority or clock unavailable");
         const auto& world=*view.server_state;const auto& role=world.character.role;
@@ -198,16 +198,16 @@ public:
             core::Consumable item;item.life_growth=rule.life_growth;item.mana_growth=rule.mana_growth;
             products.emplace(id,std::move(item));
         }
-        if(products.empty())return blocked("food item/map/level permission not reviewed");
+        if(products.empty())return blocked("no food usable on this map at this level");
         for(const auto& row:world.goods.storage.rows(0)){
             auto id=food_detail::number(row,2);if(!id||!products.contains(*id))continue;
             auto item=food_detail::item(row);
             if(!item||item->db<=0||item->db>INT32_MAX||item->count<=0||item->count>INT32_MAX||
                item->site!=0||item->slot>=0||!ids.insert(item->db).second)
-                return blocked("reviewed food inventory instance malformed or unavailable");
+                return blocked("food inventory instance malformed or unavailable");
             goods.push_back(*item);
         }
-        if(goods.empty()){auto d=blocked("reviewed food missing from current bag");d.missing=true;return d;}
+        if(goods.empty()){auto d=blocked("no usable food in bag");d.missing=true;return d;}
         core::SupplyConfig config;config.food=true;
         auto choice=supplies_.tick(std::int64_t(now),&config,core::Goods{goods},products,false,nullptr);
         if(!choice||choice->uses.empty())return blocked("waiting for core food decision gate");

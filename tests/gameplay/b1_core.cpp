@@ -120,6 +120,20 @@ int main() {
     CHECK(movement::next_map_gate(gates,1,5,goals,{10,10})->gate.id==3);
     CHECK(!movement::next_map_gate(gates,4,5,goals,{10,10}));
     CHECK(!movement::next_map_gate(gates,9,5,goals,{10,10}));
+    // Tránh map đi xuyên qua khi còn đường khác; không còn thì đi đường ít chặng nhất và đánh dấu unsafe.
+    // Map đích không bao giờ bị tránh.
+    {
+        const auto shortest=movement::choose_map_route(gates,1,5,goals,{10,10});
+        CHECK(shortest.gate->gate.id==3&&!shortest.unsafe&&shortest.path==(std::vector<ktmcore::gameplay::MapId>{1,4}));
+        const auto around=movement::choose_map_route(gates,1,1,goals,{10,10},{3});
+        CHECK(around.gate->gate.id==4&&!around.unsafe&&around.path==(std::vector<ktmcore::gameplay::MapId>{1,2,4}));
+        const auto forced=movement::choose_map_route(gates,1,1,goals,{10,10},{2});
+        CHECK(forced.gate->gate.id==4&&forced.unsafe);
+        const auto goal=movement::choose_map_route(gates,1,5,goals,{10,10},{4});
+        CHECK(goal.gate->gate.id==3&&!goal.unsafe);
+        const auto detour=movement::choose_map_route(gates,1,5,goals,{10,10},{2});
+        CHECK(detour.gate->gate.id==3&&!detour.unsafe);
+    }
 
     // The server-derived drop is represented in ktmcore's scene before
     // the independent B1 loot planner can propose a side-effect.

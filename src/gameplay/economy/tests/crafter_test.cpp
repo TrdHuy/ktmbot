@@ -1,0 +1,64 @@
+// make_crafter (B4) với GameData, GameIo, Buyer giả: nhiệm vụ chế (TaskType 10) gửi 50058 đúng công thức, chờ 50059,
+// xong khi túi có đủ vật phẩm; thiếu nguyên liệu không chế được thì mua qua Buyer; không có công thức thì từ chối.
+#include "../contract/economy.hpp"
+#include "b4_fakes.hpp"
+using namespace fake;
+namespace e=ktmbot::gameplay::economy;
+
+static std::shared_ptr<Data> data(){
+    auto d=std::make_shared<Data>();
+    d->add_map(6,"village");
+    auto recipe=[](int id,int skill,int level,int cost,std::vector<c::ItemCount> in,std::vector<c::RecipeDef::Product> out){
+        c::RecipeDef r;r.id=id;r.skill=skill;r.skill_level=level;r.cost=cost;r.make_ms=1000;r.materials=std::move(in);r.products=std::move(out);return r;
+    };
+    d->recipe_list={recipe(1291,6,1,0,{{2385,1}},{{3787,100,0}})};
+    c::ShopOffer o;o.map=6;o.npc=6782;o.shop=o.tab=201;o.offer=7;o.item=2385;o.price=3;o.currency="bound_silver";
+    d->offer_list={o};
+    return d;
+}
+int main(){try{
+    {   // Đủ nguyên liệu: gửi 50058 "1291", 50059 về, túi có 3787 thì xong.
+        Buyer b;World w;auto cr=e::make_crafter(policy(),data(),{b});
+        w.bind(6,100,100,12,11,1,0,60,1000,0,s::Object{{6,s::Value{s::Object{{1,n(6)},{2,n(1)},{3,n(0)}}}}});
+        w.put({goods(9,2385)});
+        w.tick(*cr);
+        check(cr->craft({3787,1,"nhiệm vụ 150"}),"có công thức và đủ nguyên liệu thì nhận");
+        w.tick(*cr);
+        check(w.count(50058)==1&&w.sent.back().body=="1291","gửi 50058 đúng mã công thức");
+        w.put({goods(10,3787)});
+        w.observe(*cr,50059,{},"6:1:5");
+        check(w.tick(*cr)==c::TickResult::working,"50059 về: xác nhận rồi chờ một nhịp");
+        check(w.tick(*cr)==c::TickResult::done&&cr->count_in_bag(3787)==1,"túi có 3787 thì xong");
+    }
+    {   // Ca chạy thật nhiệm vụ 144: nguyên liệu là phần thưởng nhiệm vụ trước, Crafter chưa từng được tick. craft() phải
+        // xét túi mới nhất (cập nhật khi nhận gói), không phải túi rỗng lúc khởi tạo.
+        Buyer b;World w;
+        w.bind(6,100,100,12,11,1,0,60,1000,0,s::Object{{6,s::Value{s::Object{{1,n(6)},{2,n(1)},{3,n(0)}}}}});
+        w.put({goods(9,2385)});
+        auto none=data();none->offer_list.clear();
+        auto bare=e::make_crafter(policy(),none,{b});
+        w.observe(*bare,130,{},"");
+        check(bare->craft({3787,1,"nhiệm vụ 144"}),"nguyên liệu đã có trong túi (không bán ở đâu) thì nhận dù chưa tick");
+    }
+    {   // Thiếu nguyên liệu không chế được: mua qua Buyer món có trong offers().
+        Buyer b;World w;auto cr=e::make_crafter(policy(),data(),{b});
+        w.bind(6,100,100);w.put({});w.tick(*cr);
+        check(cr->craft({3787,2,"nhiệm vụ 150"}),"nguyên liệu bán được thì nhận");
+        w.tick(*cr);
+        check(b.goals.size()==1&&b.goals[0].offer.item==2385&&b.goals[0].count==2&&w.sent.empty(),"mua 2 nguyên liệu trước");
+    }
+    {   // Không có công thức ra vật phẩm: từ chối.
+        Buyer b;World w;auto cr=e::make_crafter(policy(),data(),{b});
+        w.bind(6,100,100);w.tick(*cr);
+        check(!cr->craft({9999,1,"x"})&&!cr->status().reason.empty(),"không có công thức thì từ chối và ghi lý do");
+    }
+    {   // Server từ chối công thức (50059 "-1"): dừng việc với lý do.
+        Buyer b;World w;auto cr=e::make_crafter(policy(),data(),{b});
+        w.bind(6,100,100);w.put({goods(9,2385)});w.tick(*cr);
+        check(cr->craft({3787,1,"x"}),"nhận");
+        w.tick(*cr);w.observe(*cr,50059,{},"-1");
+        check(w.tick(*cr)==c::TickResult::failed&&!cr->status().busy,"server từ chối thì dừng, không gửi lại");
+        check(w.count(50058)==1,"không gửi lại 50058");
+    }
+    std::cout<<"economy-crafter=PASS checks="<<checks<<"\n";return 0;
+}catch(const std::exception& ex){std::cerr<<"economy-crafter=FAIL "<<ex.what()<<"\n";return 1;}}

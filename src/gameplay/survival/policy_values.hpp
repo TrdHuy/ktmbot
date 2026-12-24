@@ -46,6 +46,14 @@ inline std::optional<Bounded> bounded_quest_policy(const PolicyValues& p,std::st
     }
     return b;
 }
+// Khóa tùy chọn có mặc định (B4): thiếu thì fallback; có mà sai hoặc ngoài [lo, hi] thì ghi error và trả nullopt.
+inline std::optional<std::uint64_t> optional_value(const PolicyValues& p,const char* key,std::uint64_t fallback,
+                                                   std::uint64_t lo,std::uint64_t hi,std::string& error){
+    if(!p.contains(key))return fallback;
+    auto v=unsigned_value(p,key);
+    if(!v||*v<lo||*v>hi){error=std::string("invalid policy value ")+key;return {};}
+    return v;
+}
 inline const std::string* text(const PolicyValues& p,const char* key){
     auto it=p.find(key);return it==p.end()?nullptr:&it->second;
 }

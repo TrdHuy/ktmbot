@@ -12,7 +12,7 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 
 Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
 
-Khóa: chung + tùy chọn `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop` (nội dung file cùng tên). Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) chỉ khi `set_focus` báo đang săn TaskType 1/2 chưa đủ tiến độ, như đường cũ. Kiểm hồi phục so cả nhiệm vụ, tiến độ trong focus. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
+Khóa: chung + ngưỡng tùy chọn có mặc định (B4, thiếu thì dùng mặc định, có mà sai thì `failed`): `sit_hp_percent` 40, `sit_timeout_ms` 180000, `sit_entry_settle_ms` 1000, `revive_max` 16, `potion_hp_percent` 50, `potion_mp_percent` 0 (tắt), `potion_max_uses` 100, `potion_reply_ms` (= `reply_ms`), `item_click_ms` 500, `potion_stock` 5 (số bình mua lại khi hết; 0 là không mua). Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`, mỗi mẻ `Behavior::food_batch` món) chỉ khi `set_focus` báo đang săn TaskType 1/2 chưa đủ tiến độ, như đường cũ. Kiểm hồi phục so cả nhiệm vụ, tiến độ trong focus. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
 
 ## Hồi sinh, thuốc, thức ăn từ dữ liệu server (contract B4)
 

@@ -1,0 +1,531 @@
+// make_outfitter (B4): lo đồ đạc giữa các hoạt động. Thứ tự: mặc vũ khí đúng loại kỹ năng nhánh cần (thiếu thì mua),
+// mặc đồ tốt hơn, bán đồ thừa khi túi gần đầy ở map cho bán, cường hóa (tắt mặc định). Mọi vật phẩm, cửa hàng, NPC dã
+// luyện tra GameData lúc chạy; gói 131, 129, 50047 do ktmcore dựng. Luồng và khóa chính sách: AGENTS.md của module.
+#include "session.hpp"
+#include <ktmcore/session/outgoing.hpp>
+#include <ktmcore/session/play_actions.hpp>
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <functional>
+#include <iostream>
+
+namespace ktmbot::gameplay::economy {
+namespace {
+using namespace detail;
+namespace c=ktmbot::contracts;
+
+struct Job {
+    enum class Kind {equip,buy,sell,enhance} kind=Kind::equip;
+    std::int64_t db=0;               // equip, enhance: món cần mặc/cường hóa
+    int item=0,slot=-1,forge=0;
+    PurchaseGoal goal;               // buy
+    int map=0,npc=0,shop=0;          // sell, enhance: NPC dịch vụ
+    std::vector<int> selections;     // sell: lựa chọn mở cửa hàng
+    std::vector<std::int64_t> dbs;   // sell: món cần bán; enhance: Huyền Tinh
+    int money=0;                     // enhance: MoneyType
+};
+
+class GearOutfitter final : public Outfitter {
+    enum class Kind {open,select,equip,sell,enhance};
+    struct Pending {
+        c::ProtocolRequest request;
+        Kind kind=Kind::open;
+        std::int64_t actor=-1,db=0,before=0,gain=0;
+        int tag=0,slot=-1;
+        std::uint64_t serial=0;
+        std::size_t selection=0;
+        bool tab=false;
+        std::optional<int> ret;      // 50047
+    };
+    Mover& mover_;
+    Buyer& buyer_;
+    std::shared_ptr<const c::GameData> data_;
+    policy::Bounded limits_;
+    c::Behavior behavior_;
+    std::uint64_t equip_gap_=1000,sell_gap_=500;
+    std::int64_t sell_free_=5,min_prob_=100;
+    std::set<std::string> sell_maps_,enhance_maps_;
+    std::optional<Job> job_;
+    std::optional<Pending> pending_;
+    Dialogs dialogs_;
+    std::optional<std::size_t> next_selection_;
+    std::optional<std::uint64_t> verified_;
+    BagGuard guard_;
+    std::set<std::int64_t> skip_;    // món đã thử mà server không xác nhận: không thử lại trong phiên
+    std::set<int> skip_buy_,skip_npc_;
+    int misses_=0;                   // số lần tới nơi mà chưa thấy NPC
+    std::uint64_t sequence_=0,next_=0,last_equip_=0,last_sell_=0;
+    c::SessionIdentity bound_;
+    bool moving_=false,buying_=false,failed_=false;
+    std::string reason_,last_block_,enhance_off_;
+    // Kế hoạch tính lại tối đa mỗi decision_ms (wants_turn gọi mỗi nhịp).
+    mutable std::optional<Job> cached_;
+    mutable std::uint64_t cached_at_=0;
+    mutable bool cached_valid_=false;
+    mutable std::map<std::tuple<int,int,int,int,bool>,std::optional<c::ShopOffer>> weapon_offer_;
+    mutable std::optional<std::vector<c::ItemDef>> crystals_;
+
+    void block(std::string why){
+        if(why!=last_block_){std::cout<<"main-outfit=BLOCKED reason="<<why<<"\n"<<std::flush;last_block_=why;}
+        reason_=std::move(why);
+    }
+    void fail(const std::string& why){failed_=true;reason_=why;std::cout<<"main-outfit=FAIL reason="<<why<<"\n"<<std::flush;}
+    void forget(){job_.reset();cached_valid_=false;misses_=0;}
+    bool close(const c::FinishIntent& finish,c::RequestPhase phase,const std::string& why){
+        if(!pending_||!finish)return false;
+        return finish({pending_->request,phase,phase!=c::RequestPhase::indeterminate,false},pending_->request.session,why,false);
+    }
+    void rebind(const GameIo& io){
+        if(!io.view.fresh_for(io.view.session)||c::same_authority(bound_,io.view.session))return;
+        bound_=io.view.session;dialogs_.reset();verified_.reset();next_selection_.reset();guard_.bind(io.now_ms);
+    }
+    std::int64_t balance(const ktmcore::session::World& w,int money)const{return w.character.role.number(balance_tag(money));}
+
+    // ----- Lập kế hoạch -----
+    std::optional<c::ShopOffer> weapon_to_buy(const Wearer& who,const std::set<int>& cats)const{
+        const auto key=std::make_tuple(who.level,who.faction,who.route,who.sex,behavior_.trade_silver);
+        if(auto it=weapon_offer_.find(key);it!=weapon_offer_.end())return it->second;
+        std::optional<c::ShopOffer> best;std::int64_t best_cost=0;
+        for(const auto& d:data_->items()){
+            if(equip_slot(d)!=3||!cats.contains(d.category)||!can_wear(d,who))continue;
+            auto o=cheapest_offer(*data_,d.id,behavior_.trade_silver);
+            if(!o)continue;
+            const auto cost=shop_cost(o->price,o->discount,1);
+            if(!best||cost<best_cost){best=o;best_cost=cost;}
+        }
+        weapon_offer_[key]=best;
+        return best;
+    }
+    const std::vector<c::ItemDef>& crystal_items()const{
+        if(!crystals_){crystals_.emplace();for(const auto& d:data_->items())if(is_crystal(d))crystals_->push_back(d);}
+        return *crystals_;
+    }
+    std::optional<Job> plan_equip(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who)const{
+        const auto factions=data_->factions();
+        const auto* r=route(factions,who.faction,who.route);
+        const auto cats=r?route_weapon_categories(*data_,*r):std::set<int>{};
+        auto picks=better_equipment(*data_,who,cats,gear(rows));
+        std::erase_if(picks,[&](const auto& p){return skip_.contains(p.first);});
+        std::stable_sort(picks.begin(),picks.end(),[](const auto& a,const auto& b){return (a.second==3)>(b.second==3);});
+        if(!picks.empty()){
+            Job j;j.kind=Job::Kind::equip;j.db=picks.front().first;j.slot=picks.front().second;
+            if(const auto* row=find(rows,j.db))j.item=int(row->item);
+            return j;
+        }
+        if(cats.empty())return std::nullopt;
+        for(const auto& row:rows)if(row.slot==3)if(const auto* d=data_->item(int(row.item));d&&cats.contains(d->category))return std::nullopt;
+        auto offer=weapon_to_buy(who,cats);
+        if(!offer||skip_buy_.contains(offer->item))return std::nullopt;
+        Job j;j.kind=Job::Kind::buy;j.item=offer->item;
+        j.goal={*offer,int(std::min<std::int64_t>(counts(rows)[offer->item]+1,INT_MAX)),0,behavior_.trade_silver,
+                "outfit weapon category for route "+std::to_string(who.route)};
+        (void)w;
+        return j;
+    }
+    std::optional<Job> plan_sell(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who)const{
+        const int map=int(w.character.role.number(12));
+        const auto* info=data_->map(map);
+        if(!info||!sell_maps_.contains(info->type))return std::nullopt;
+        if(purchase_detail::free_slots(w)>=sell_free_)return std::nullopt;
+        std::vector<std::int64_t> dbs;
+        for(auto db:surplus_equipment(*data_,who,gear(rows),{}))
+            if(const auto* row=find(rows,db);row&&!expires(*row)&&!skip_.contains(db))dbs.push_back(db);
+        if(dbs.empty())return std::nullopt;
+        std::optional<Job> best;float distance=std::numeric_limits<float>::max();
+        for(const auto& s:data_->services(c::NpcServiceKind::shop)){
+            if(s.map!=map||s.npc<=0||skip_npc_.contains(s.npc))continue;
+            auto at=spot(*data_,s.npc,map,here(w));
+            if(!at)continue;
+            if(auto d=(*at-here(w)).length();d<distance){
+                distance=d;Job j;j.kind=Job::Kind::sell;j.map=map;j.npc=s.npc;j.shop=s.shop;j.selections=s.selections;j.dbs=dbs;best=j;
+            }
+        }
+        return best;
+    }
+    // Đủ Huyền Tinh trong túi cho cost: ít viên nhất để floor(tổng / cost * 100) trong [min_prob, 120].
+    std::optional<std::vector<std::int64_t>> pick_crystals(const std::vector<BagRow>& rows,double cost)const{
+        struct Kind {std::int64_t value;std::vector<std::int64_t> dbs;};
+        std::map<std::int64_t,Kind,std::greater<>> by_value;
+        for(const auto& r:rows){
+            if(r.slot>=0||r.count!=1)continue;   // DoEnhItem bỏ cả chồng: chỉ dùng ô một viên
+            const auto* d=data_->item(int(r.item));
+            if(!d||!is_crystal(*d))continue;
+            auto& k=by_value[d->value];k.value=d->value;k.dbs.push_back(r.db);
+        }
+        std::vector<Kind> kinds;for(auto& [v,k]:by_value)kinds.push_back(k);
+        auto ok=[&](std::int64_t sum){const double p=std::floor(double(sum)/cost*100);return p>=double(min_prob_)&&p>=10&&p<=120;};
+        std::vector<int> take(kinds.size(),0),best;int best_n=INT_MAX;unsigned budget=20000;
+        std::function<void(std::size_t,std::int64_t,int)> dfs=[&](std::size_t i,std::int64_t sum,int n){
+            if(!budget--||n>=best_n)return;
+            if(ok(sum)){best=take;best_n=n;return;}
+            if(i==kinds.size()||std::floor(double(sum)/cost*100)>120)return;
+            for(int k=int(kinds[i].dbs.size());k>=0;--k){take[i]=k;dfs(i+1,sum+k*kinds[i].value,n+k);}
+            take[i]=0;
+        };
+        dfs(0,0,0);
+        if(best.empty())return std::nullopt;
+        std::vector<std::int64_t> out;
+        for(std::size_t i=0;i<kinds.size();++i)for(int k=0;k<best[i];++k)out.push_back(kinds[i].dbs[std::size_t(k)]);
+        return out;
+    }
+    std::optional<Job> plan_enhance(const ktmcore::session::World& w,const std::vector<BagRow>& rows)const{
+        const int map=int(w.character.role.number(12));
+        std::optional<c::NpcService> npc;
+        for(const auto& s:data_->services(c::NpcServiceKind::enhance)){
+            const auto* info=data_->map(s.map);
+            if(s.npc<=0||!info||!enhance_maps_.contains(info->type))continue;
+            if(skip_npc_.contains(s.npc))continue;
+            if(!npc||(s.map==map&&npc->map!=map)||((s.map==map)==(npc->map==map)&&std::pair{s.map,s.npc}<std::pair{npc->map,npc->npc}))npc=s;
+        }
+        if(!npc)return std::nullopt;
+        std::vector<const BagRow*> worn;
+        for(const auto& r:rows)if(r.slot>=0)worn.push_back(&r);
+        std::stable_sort(worn.begin(),worn.end(),[](auto a,auto b){return std::pair{a->slot!=3,a->slot}<std::pair{b->slot!=3,b->slot};});
+        const auto table=data_->equip_values();
+        for(const auto* r:worn){
+            const auto* d=data_->item(int(r->item));
+            if(!d||skip_.contains(r->db))continue;
+            const int limit=std::min(behavior_.enhance_max,max_forge(*d));
+            if(r->forge>=limit)continue;
+            const auto quote=enhance_quote(*data_,d->id,int(r->forge),{});
+            if(!quote)continue;
+            // Cùng công thức GetEnhItem: cost sau khi trừ tiền công (ItemEnhance.cs:600-615).
+            int rate=100;if(auto it=table.type_rate.find(d->detail);it!=table.type_rate.end())rate=it->second;
+            const auto need=table.enhance_value.contains(int(r->forge)+1)?table.enhance_value.at(int(r->forge)+1):0;
+            const double cost=double(rate/100)*double(need)-double(quote->money);
+            if(cost<=0)continue;
+            const int money=!behavior_.trade_silver||balance(w,0)>=quote->money?0:1;
+            if(balance(w,money)<quote->money)continue;
+            if(auto stones=pick_crystals(rows,cost)){
+                std::vector<int> ids;for(auto db:*stones)if(const auto* x=find(rows,db))ids.push_back(int(x->item));
+                const auto q=enhance_quote(*data_,d->id,int(r->forge),ids);
+                if(!q||q->true_prob<min_prob_||q->true_prob>120)continue;
+                Job j;j.kind=Job::Kind::enhance;j.db=r->db;j.item=d->id;j.forge=int(r->forge);j.map=npc->map;j.npc=npc->npc;
+                j.dbs=*stones;j.money=money;return j;
+            }
+            // Thiếu Huyền Tinh: mua đủ một loại, rẻ nhất.
+            const auto low=std::int64_t(std::ceil(double(min_prob_)*cost/100));
+            std::optional<Job> buy;std::int64_t buy_cost=0;
+            for(const auto& x:crystal_items()){
+                if(x.value<=0||skip_buy_.contains(x.id))continue;
+                auto o=cheapest_offer(*data_,x.id,behavior_.trade_silver);
+                if(!o)continue;
+                std::int64_t n=(low+x.value-1)/x.value;
+                while(n>0&&std::floor(double(n*x.value)/cost*100)<double(min_prob_))++n;
+                if(n<=0||n>64||std::floor(double(n*x.value)/cost*100)>120)continue;
+                const auto price=shop_cost(o->price,o->discount,n);
+                if(!buy||price<buy_cost){
+                    Job j;j.kind=Job::Kind::buy;j.item=x.id;
+                    j.goal={*o,int(counts(rows)[x.id]+n),0,behavior_.trade_silver,"outfit enhance crystal for "+std::to_string(d->id)};
+                    buy=j;buy_cost=price;
+                }
+            }
+            if(buy)return buy;
+        }
+        return std::nullopt;
+    }
+    std::optional<Job> plan(const GameIo& io)const{
+        if(!io.view.fresh_for(io.view.session)||!data_)return std::nullopt;
+        const auto& w=*io.view.server_state;
+        const auto rows=bag(w);
+        const auto who=wearer(w,*data_);
+        if(behavior_.equip)if(auto j=plan_equip(w,rows,who))return j;
+        if(behavior_.sell)if(auto j=plan_sell(w,rows,who))return j;
+        if(behavior_.enhance&&enhance_off_.empty())if(auto j=plan_enhance(w,rows))return j;
+        return std::nullopt;
+    }
+    std::optional<Job> cached_plan(const GameIo& io)const{
+        if(!cached_valid_||io.now_ms<cached_at_||io.now_ms-cached_at_>=limits_.decision_ms){
+            cached_=plan(io);cached_at_=io.now_ms;cached_valid_=true;
+        }
+        return cached_;
+    }
+
+    // ----- Thực hiện -----
+    TickResult drive_mover(GameIo& io){
+        const auto r=mover_.tick(io);
+        if(r==TickResult::reload)return r;
+        if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
+        if(mover_.status().busy)return TickResult::working;
+        moving_=false;
+        if(!mover_.arrived()&&!mover_.status().reason.empty()){block(mover_.status().reason);forget();}
+        return TickResult::working;
+    }
+    TickResult drive_buyer(GameIo& io){
+        const auto r=buyer_.tick(io);
+        if(r==TickResult::reload)return r;
+        if(r==TickResult::failed){fail("purchase: "+buyer_.status().reason);return TickResult::failed;}
+        if(r==TickResult::working||buyer_.status().busy)return TickResult::working;
+        buying_=false;
+        if(r!=TickResult::done&&job_)skip_buy_.insert(job_->item);
+        forget();
+        return TickResult::working;
+    }
+    // Đi tới NPC của job; true khi đã đứng gần và thấy NPC (actor ở out).
+    std::optional<TickResult> approach(GameIo& io,std::int64_t& out){
+        const auto& w=*io.view.server_state;
+        const auto me=here(w);
+        auto at=spot(*data_,job_->npc,job_->map,me);
+        if(!at){block("NPC "+std::to_string(job_->npc)+" missing on map "+std::to_string(job_->map));forget();return TickResult::working;}
+        if(int(w.character.role.number(12))!=job_->map||(me-*at).length()>limits_.arrival_tolerance){
+            if(!mover_.go({job_->map,{int(at->x),int(at->y)},0,"outfit npc="+std::to_string(job_->npc)})){
+                block("target NPC not reachable through verified level-eligible gates");forget();return TickResult::working;
+            }
+            moving_=true;return drive_mover(io);
+        }
+        out=actor(w,job_->npc,*at,limits_.arrival_tolerance);
+        if(out<0){
+            block("NPC "+std::to_string(job_->npc)+" not observed near its config spot");
+            if(++misses_>=5){skip_npc_.insert(job_->npc);forget();}
+            return TickResult::working;
+        }
+        return std::nullopt;
+    }
+    TickResult send(GameIo& io,Pending p,const std::string& op,const std::string& before,
+                    std::optional<ktmcore::serialization::Frame> packet){
+        const auto& view=io.view;
+        p.request={view.session,"economy."+op,intent(io,sequence_,op.c_str()),io.now_ms+p.request.deadline_monotonic_ms,true};
+        if(!io.start(p.request,before)){block("journal admission rejected (possibly prior unresolved intent)");forget();return TickResult::working;}
+        pending_=std::move(p);
+        bool ok=false;
+        if(packet)ok=io.send(packet->command,packet->body);
+        else ok=ktmcore::session::perform(io.receiver,io.schema,{ktmcore::session::PlayAction::Kind::talk,pending_->actor},io.send)==
+                ktmcore::session::ActionResult::sent;
+        if(!ok){(void)close(io.finish,c::RequestPhase::indeterminate,"send failed; no replay");fail("send failed; no replay");return TickResult::failed;}
+        std::cout<<"main-outfit=QUEUED kind="<<op<<"\n"<<std::flush;
+        return TickResult::working;
+    }
+    // Mở hội thoại và chọn lựa chọn tới khi server mở đúng cửa hàng (sell) hoặc NPC đã nhận hội thoại (enhance).
+    TickResult converse(GameIo& io,std::int64_t who){
+        const auto& w=*io.view.server_state;
+        const auto& sel=job_->selections;
+        const auto* m=dialogs_.menu?&*dialogs_.menu:nullptr;
+        Pending p;p.actor=who;p.serial=dialogs_.serial;p.request.deadline_monotonic_ms=limits_.reply_ms;
+        const auto before="npc="+std::to_string(job_->npc)+";map="+std::to_string(job_->map)+";actor="+std::to_string(who);
+        if(next_selection_&&*next_selection_<sel.size()&&m&&m->actor==who&&m->npc==job_->npc&&!m->select_reward&&
+           c::same_authority(m->session,io.view.session)&&m->labels.contains(sel[*next_selection_])){
+            auto packet=w.dialog_reply(io.schema,{m->conversation,who,{}},sel[*next_selection_],-1);
+            if(!packet){block("core rejected shop selection");return TickResult::working;}
+            p.kind=Kind::select;p.selection=*next_selection_;
+            return send(io,std::move(p),"shop-select",before,std::move(packet));
+        }
+        io.receiver.world.shop.close();verified_.reset();next_selection_.reset();
+        p.kind=Kind::open;
+        return send(io,std::move(p),"npc-open",before,std::nullopt);
+    }
+    TickResult step(GameIo& io){
+        const auto& view=io.view;const auto now=io.now_ms;
+        const auto& w=*view.server_state;const auto& role=w.character.role;
+        const auto rows=bag(w);
+        switch(job_->kind){
+        case Job::Kind::buy:
+            if(!buyer_.buy(job_->goal)){skip_buy_.insert(job_->item);block("buyer refused item "+std::to_string(job_->item));forget();return TickResult::working;}
+            buying_=true;
+            std::cout<<"main-outfit=BUY item="<<job_->item<<" count="<<job_->goal.count<<"\n"<<std::flush;
+            return drive_buyer(io);
+        case Job::Kind::equip: {
+            const auto* row=find(rows,job_->db);
+            if(!row||row->slot>=0){forget();return TickResult::working;}
+            if(last_equip_&&now-last_equip_<equip_gap_)return TickResult::working;
+            ktmcore::protocol::ItemCheck check{row->db,row->item,row->count,row->binding,row->index,std::nullopt,job_->slot};
+            auto text=ktmcore::protocol::modify(view.session.role_id,view.session.role_id,row->core(),check,
+                                                ktmcore::protocol::Action::equip,true);
+            auto packet=text.empty()?std::nullopt:ascii_packet(131,text);
+            if(!packet){skip_.insert(job_->db);block("core rejected equip");forget();return TickResult::working;}
+            Pending p;p.kind=Kind::equip;p.db=row->db;p.slot=job_->slot;p.request.deadline_monotonic_ms=limits_.reply_ms;
+            last_equip_=now;
+            return send(io,std::move(p),"equip","db="+std::to_string(row->db)+";item="+std::to_string(row->item)+
+                        ";slot="+std::to_string(job_->slot),ktmcore::serialization::Frame{packet->opcode,packet->body});
+        }
+        case Job::Kind::sell: {
+            std::erase_if(job_->dbs,[&](auto db){const auto* r=find(rows,db);return !r||r->slot>=0||skip_.contains(db);});
+            if(job_->dbs.empty()){io.receiver.world.shop.close();verified_.reset();forget();return TickResult::working;}
+            std::int64_t who=-1;
+            if(auto r=approach(io,who))return *r;
+            const auto& tab=w.shop.tab();
+            if(!(verified_&&*verified_==view.session.connection_generation&&!tab.empty()&&number(tab,2)==job_->shop))
+                return converse(io,who);
+            if(last_sell_&&now-last_sell_<sell_gap_)return TickResult::working;
+            const auto* row=find(rows,job_->dbs.front());
+            const auto* def=data_->item(int(row->item));
+            ktmcore::protocol::SaleKey key{view.session.role_id,row->item,row->index,row->count,row->binding,row->forge};
+            auto text=w.shop.sell(view.session.role_id,row->db,row->core(),key);
+            auto packet=text?ascii_packet(129,*text):std::nullopt;
+            if(!packet||!def){skip_.insert(row->db);block("core rejected sale");return TickResult::working;}
+            Pending p;p.kind=Kind::sell;p.db=row->db;p.tag=row->binding==1?41:7;p.before=role.number(p.tag);
+            p.gain=std::max(def->price/2,0);p.request.deadline_monotonic_ms=limits_.reply_ms;
+            last_sell_=now;
+            return send(io,std::move(p),"sell","db="+std::to_string(row->db)+";item="+std::to_string(row->item)+
+                        ";npc="+std::to_string(job_->npc)+";before-balance="+std::to_string(role.number(row->binding==1?41:7)),
+                        ktmcore::serialization::Frame{packet->opcode,packet->body});
+        }
+        case Job::Kind::enhance: {
+            const auto* row=find(rows,job_->db);
+            if(!row||row->slot<0||row->forge!=job_->forge){forget();return TickResult::working;}
+            for(auto db:job_->dbs)if(!find(rows,db)){forget();return TickResult::working;}
+            std::int64_t who=-1;
+            if(auto r=approach(io,who))return *r;
+            const auto* m=dialogs_.menu?&*dialogs_.menu:nullptr;
+            if(!(next_selection_&&m&&m->actor==who&&m->npc==job_->npc&&c::same_authority(m->session,view.session)))
+                return converse(io,who);
+            ktmcore::protocol::ForgeOrder order{job_->db,job_->money,0,0,0,{}};
+            for(auto db:job_->dbs)order.stones.push_back(db);
+            auto packet=ktmcore::session::Outgoing{io.schema,view.session.role_id,true}.forge(50047,order);
+            if(!packet){enhance_off_="core rejected enhance packet";block(enhance_off_);forget();return TickResult::working;}
+            Pending p;p.kind=Kind::enhance;p.db=job_->db;p.request.deadline_monotonic_ms=limits_.reply_ms;
+            next_selection_.reset();
+            return send(io,std::move(p),"enhance","db="+std::to_string(job_->db)+";item="+std::to_string(job_->item)+
+                        ";forge="+std::to_string(job_->forge)+";stones="+std::to_string(job_->dbs.size())+
+                        ";money-type="+std::to_string(job_->money),std::move(packet));
+        }
+        }
+        return TickResult::working;
+    }
+    TickResult tick_pending(GameIo& io){
+        auto& p=*pending_;const auto& view=io.view;const auto now=io.now_ms;
+        if(view.session.connection_generation!=p.request.session.connection_generation){
+            (void)close(io.finish,c::RequestPhase::indeterminate,"generation changed");pending_.reset();forget();return TickResult::working;
+        }
+        const auto& w=*view.server_state;
+        const auto rows=bag(w);
+        bool proof=false;
+        std::string evidence;
+        switch(p.kind){
+        case Kind::open:
+        case Kind::select: {
+            const std::size_t next=p.kind==Kind::open?0:p.selection+1;
+            if(job_&&job_->kind==Job::Kind::enhance){
+                const auto* m=dialogs_.fresh(p.serial,p.actor,view.session);
+                proof=m&&m->npc==job_->npc;
+                if(proof)next_selection_=0;
+            }else if(job_&&next<job_->selections.size()){
+                const auto* m=dialogs_.fresh(p.serial,p.actor,view.session);
+                proof=m&&m->npc==job_->npc&&m->labels.contains(job_->selections[next]);
+                if(proof)next_selection_=next;
+            }else if(job_){
+                proof=p.tab&&number(w.shop.tab(),2)==job_->shop;
+                if(proof){verified_=view.session.connection_generation;next_selection_.reset();}
+            }
+            evidence="server dialog npc="+std::to_string(job_?job_->npc:0);
+            break;
+        }
+        case Kind::equip: {
+            const auto* r=find(rows,p.db);
+            proof=r&&r->slot==p.slot;
+            if(proof){
+                evidence="server equip db="+std::to_string(p.db)+";item="+std::to_string(r->item)+";slot="+std::to_string(p.slot);
+                std::cout<<"main-outfit=EQUIPPED item="<<r->item<<" db="<<p.db<<" slot="<<p.slot<<"\n"<<std::flush;
+            }
+            break;
+        }
+        case Kind::sell: {
+            const auto after=w.character.role.number(p.tag);
+            proof=!find(rows,p.db)&&(p.gain<=0||after>=p.before+p.gain);
+            if(proof){
+                evidence="server sell db="+std::to_string(p.db)+";gain="+std::to_string(after-p.before);
+                std::cout<<"main-outfit=SOLD db="<<p.db<<" gain="<<after-p.before<<"\n"<<std::flush;
+                if(job_)std::erase(job_->dbs,p.db);
+            }
+            break;
+        }
+        case Kind::enhance:
+            if(p.ret&&*p.ret==-1){
+                (void)close(io.finish,c::RequestPhase::rejected,"server enhance rejected ret=-1");
+                enhance_off_="server từ chối cường hóa (ret -1)";block(enhance_off_);
+                pending_.reset();forget();next_=now+limits_.decision_ms;return TickResult::working;
+            }
+            proof=p.ret.has_value();
+            if(proof){
+                evidence="server enhance db="+std::to_string(p.db)+";ret="+std::to_string(*p.ret);
+                std::cout<<"main-outfit=ENHANCED db="<<p.db<<" result="<<(*p.ret==1?"success":"fail")<<"\n"<<std::flush;
+            }
+            break;
+        }
+        if(!proof){
+            if(now<p.request.deadline_monotonic_ms)return TickResult::working;
+            (void)close(io.finish,c::RequestPhase::indeterminate,"server postcondition timed out; no replay");
+            if(p.db)skip_.insert(p.db);
+            if((p.kind==Kind::open||p.kind==Kind::select)&&job_)skip_npc_.insert(job_->npc);
+            if(p.kind==Kind::enhance){enhance_off_="enhance not confirmed by server";block(enhance_off_);}
+            else block("server did not confirm "+std::string(p.kind==Kind::equip?"equip":p.kind==Kind::sell?"sale":"dialog"));
+            pending_.reset();forget();next_=now+limits_.decision_ms;return TickResult::working;
+        }
+        if(!io.finish({p.request,c::RequestPhase::confirmed,true,true},view.session,evidence+";config="+data_->source_sha(),false)){
+            fail("journal receipt rejected");return TickResult::failed;
+        }
+        const bool terminal=p.kind==Kind::equip||p.kind==Kind::enhance;
+        pending_.reset();last_block_.clear();next_=now+limits_.decision_ms;
+        if(terminal)forget();
+        return TickResult::working;
+    }
+public:
+    GearOutfitter(const PolicyValues& values,std::shared_ptr<const c::GameData> data,OutfitterPorts ports)
+        :mover_(ports.mover),buyer_(ports.buyer),data_(std::move(data)){
+        std::string error;
+        auto v=policy::bounded_quest_policy(values,error);
+        if(!v){fail(error);return;}
+        limits_=*v;
+        equip_gap_=std::uint64_t(integer(values,"equip_gap_ms",1000));
+        sell_gap_=std::uint64_t(integer(values,"sell_gap_ms",500));
+        sell_free_=integer(values,"sell_free_slots",5);
+        min_prob_=std::clamp<std::int64_t>(integer(values,"enhance_min_prob",100),10,120);
+        sell_maps_=words(values,"sell_map_types","village,city,faction");
+        enhance_maps_=words(values,"enhance_map_types","village,city");
+        if(!data_)fail("outfitter requires loaded game data");
+    }
+    [[nodiscard]] bool wants_turn(const GameIo& io)const override{
+        if(failed_)return false;
+        if(pending_||moving_||buying_||job_)return true;
+        return cached_plan(io).has_value();
+    }
+    void set_behavior(const c::Behavior& behavior)override{
+        if(behavior.equip!=behavior_.equip||behavior.sell!=behavior_.sell||behavior.enhance!=behavior_.enhance||
+           behavior.enhance_max!=behavior_.enhance_max||behavior.trade_silver!=behavior_.trade_silver)cached_valid_=false;
+        behavior_=behavior;
+    }
+    TickResult tick(GameIo& io)override{
+        if(failed_)return TickResult::failed;
+        rebind(io);
+        if(pending_)return tick_pending(io);
+        if(buying_)return drive_buyer(io);
+        if(moving_)return drive_mover(io);
+        if(!io.view.fresh_for(io.view.session))return job_?TickResult::working:TickResult::idle;
+        const auto now=io.now_ms;
+        if(now<next_)return job_?TickResult::working:TickResult::idle;
+        next_=now+limits_.decision_ms;
+        if(!job_){
+            cached_valid_=false;
+            job_=cached_plan(io);
+            if(!job_){reason_.clear();return TickResult::idle;}
+        }
+        if(!io.budget.can_dispatch(io.view)||!io.start||!io.finish){block("authority/policy unavailable");return TickResult::working;}
+        if(job_->kind!=Job::Kind::buy&&!guard_.ready(now)){block("waiting for post-login bag rewrite before click");return TickResult::working;}
+        return step(io);
+    }
+    void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
+        const int cmd=frame.command;
+        guard_.observe(cmd,ev,io.now_ms);
+        dialogs_.observe(cmd,ev,io);
+        if(cmd==237||cmd==130||cmd==131||cmd==174)cached_valid_=false;
+        if(!pending_||!c::same_authority(pending_->request.session,io.view.session))return;
+        if(cmd==50032&&io.view.server_state&&!io.view.server_state->shop.tab().empty())pending_->tab=true;
+        if(cmd==50047&&pending_->kind==Kind::enhance){
+            std::string text(frame.body.begin(),frame.body.end());
+            try{pending_->ret=std::stoi(text);}catch(const std::exception&){}
+        }
+    }
+    void interrupted(const c::FinishIntent& finish)override{
+        bound_={};moving_=false;
+        if(pending_){(void)close(finish,c::RequestPhase::indeterminate,"connection lost; no replay");pending_.reset();}
+        forget();
+    }
+    [[nodiscard]] CapabilityStatus status()const override{return {bool(pending_)||moving_||buying_,reason_};}
+};
+} // namespace
+
+std::unique_ptr<Outfitter> make_outfitter(const PolicyValues& policy,std::shared_ptr<const ktmbot::contracts::GameData> data,
+                                          OutfitterPorts ports){
+    return std::make_unique<GearOutfitter>(policy,std::move(data),ports);
+}
+} // namespace ktmbot::gameplay::economy

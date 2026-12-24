@@ -1,11 +1,14 @@
-// make_mover: đi tới một điểm, qua cổng nếu khác map. Chép logic di chuyển của src/worker/main_quest.hpp
-// (begin_movement, tick_movement, nhánh Kind::move/Kind::portal) và GridSet/gates_from của QuestResources.
-// Lưới và cổng dựng từ GameData (architecture §7), không có danh sách duyệt tay.
+// make_mover: đi tới một điểm, qua cổng hoặc NPC dịch chuyển nếu khác map. Chép logic di chuyển của
+// src/worker/main_quest.hpp (begin_movement, tick_movement, nhánh Kind::move/Kind::portal) và GridSet/gates_from của
+// QuestResources. Đường giữa các map chọn bằng plan_route (đi đường an toàn, AGENTS.md). Lưới, cổng, NPC và cấp quái
+// dựng từ GameData (architecture §7), không có danh sách duyệt tay.
 #include "contract/movement.hpp"
 #include "journey.hpp"
 #include "journey_policy.hpp"
 #include "map_route.hpp"
 #include "policy_values.hpp"
+#include "route.hpp"
+#include <ktmcore/session/play_actions.hpp>
 #include <bit>
 #include <chrono>
 #include <iostream>
@@ -28,21 +31,9 @@ class Grids {
     std::shared_ptr<const contracts::GameData> data_;
     mutable std::mutex lock_;
     mutable std::map<int,std::shared_ptr<const Grid>> cache_;
-    static int padded(int extent){return int(std::bit_ceil(unsigned((extent-1)/20+1)));}
 public:
     explicit Grids(std::shared_ptr<const contracts::GameData> data):data_(std::move(data)){}
-    static bool usable(const contracts::MapInfo& m){
-        return m.cell==20&&m.width>0&&m.height>0&&m.width<=81920&&m.height<=81920&&
-            m.cols==padded(m.width)&&m.rows==padded(m.height)&&m.walkable.size()==std::size_t(m.cols)*std::size_t(m.rows);
-    }
-    static bool walkable(const contracts::MapInfo& m,geo::Position p){
-        if(!usable(m)||!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>=m.width||p.y>=m.height)return false;
-        const int x=int(p.x/20),y=int(p.y/20);
-        return x<m.cols-1&&y<m.rows-1&&m.walkable[std::size_t(x)*m.rows+y]==1;
-    }
-    const contracts::MapInfo* info(int map)const{
-        if(!data_)return nullptr;const auto* m=data_->map(map);return m&&usable(*m)?m:nullptr;
-    }
+    const contracts::MapInfo* info(int map)const{return collision::info(data_.get(),map);}
     bool contains(int map)const{return info(map)!=nullptr;}
     std::shared_ptr<const Grid> at(int map)const{
         const auto* m=info(map);
@@ -52,32 +43,18 @@ public:
         if(!grid)grid=std::make_shared<const Grid>(m->width,m->height,m->walkable);
         return grid;
     }
-    // Chép QuestResources::gates_from.
-    std::vector<MapGate> gates(float tolerance)const{
-        std::vector<MapGate> out;std::set<std::pair<int,int>> ids;
-        if(!data_)return out;
-        for(const auto& g:data_->gates()){
-            const auto* from=info(g.from_map);const auto* to=info(g.to_map);
-            if(!from||!to||to->copy_scene||g.from_map==g.to_map||g.radius<=tolerance)continue;
-            if(!walkable(*to,{float(g.arrive.x),float(g.arrive.y)}))continue;
-            const geo::Position centre{float(g.at.x),float(g.at.y)};
-            std::optional<geo::Position> best;float distance=std::numeric_limits<float>::max();
-            auto consider=[&](geo::Position p){
-                const auto d=(p-centre).length();
-                if(d+tolerance<g.radius&&d<distance&&walkable(*from,p)){best=p;distance=d;}
-            };
-            consider(centre);
-            for(int dx=-g.radius;dx<=g.radius;dx+=20)for(int dy=-g.radius;dy<=g.radius;dy+=20)
-                consider({float(g.at.x+dx),float(g.at.y+dy)});
-            if(!best||!ids.emplace(g.from_map,g.code).second)continue;
-            MapGate edge;edge.from=g.from_map;edge.min_level=std::max(0,to->level);
-            edge.gate.id=g.code;edge.gate.destination=g.to_map;edge.gate.position=centre;
-            edge.gate.exit={g.arrive.x,g.arrive.y};edge.gate.radius=g.radius;edge.approach=*best;
-            if(g.code>=0&&g.from_map>0&&g.to_map>0)out.push_back(std::move(edge));
-        }
-        return out;
-    }
+    std::vector<MapGate> gates(float tolerance)const{return collision::gates(data_.get(),tolerance);}
 };
+
+// Role đã chết theo snapshot server mới (thẻ 16 = sinh lực có mặt và <= 0). Thiếu thẻ thì không coi là chết.
+bool role_dead(const contracts::CoreStateView& view){
+    if(!view.fresh_for(view.session))return false;
+    for(const auto& [key,value]:view.server_state->character.role.fields)if(key==16){
+        const auto* n=std::get_if<std::int64_t>(&value.data);
+        return n&&*n<=0;
+    }
+    return false;
+}
 
 class GridMover final : public Mover {
     enum class Kind {move,portal};
@@ -111,6 +88,45 @@ class GridMover final : public Mover {
     int map_=0,level_=0;
     bool failed_=false;
     std::string reason_;
+    // Map bot đã chết khi đi xuyên qua (không phải map đích) -> cấp lúc chết. Chặng sau tránh đi xuyên qua map đó khi
+    // cấp chưa vượt cấp lúc chết, nếu còn đường khác (dữ liệu quan sát từ server, không phải danh sách tay).
+    std::map<int,int> deaths_;
+    std::string last_route_;
+    // Đi đường an toàn: khóa route_* của chính sách; cấp và map tránh điền lúc lập đường.
+    RouteRules rules_;
+    std::uint64_t generation_=0;
+    // Cạnh NPC vừa hỏng (main-travel=REJECTED): bỏ tới khi đổi cấp hoặc đăng nhập lại.
+    std::set<TravelBan> banned_;
+    int banned_level_=0;
+    std::uint64_t banned_generation_=0;
+    // Server không mở hội thoại khi NPC xa hơn 5400 (KT_TCPHandler_NPCAndItem.cs:88-99); bot đứng gần như build/economy.
+    static constexpr float npc_reach=400;
+    // Hai lần trả lời hội thoại cách nhau dưới KTGlobal.DialogClickDelay = 500 ms thì server bỏ qua (KTGlobal.cs:300);
+    // chừa 100 ms cho độ trễ mạng.
+    static constexpr std::uint64_t dialog_gap_ms=600;
+    // Hộp thoại NPC server vừa mở (50005). Lựa chọn trên dây là -AddSelection (Lua_NPCDialog.cs:52-59).
+    struct Menu {
+        std::int64_t conversation=-1,actor=-1;
+        std::set<std::int64_t> choices;
+        std::uint64_t serial=0;
+        contracts::SessionIdentity session;
+    };
+    std::optional<Menu> menu_;
+    std::uint64_t serial_=0;
+    // Chặng NPC dịch chuyển đang làm: một ý định movement.travel từ lúc bấm NPC tới khi server xác nhận map mới.
+    struct Travel {
+        RouteLeg leg;
+        contracts::ProtocolRequest request;
+        std::int64_t actor=-1;
+        std::size_t next=0;                     // số lựa chọn đã trả lời
+        std::uint64_t answered=0,last_send=0,deadline=0;
+        std::optional<ktmcore::serialization::Object> forced;   // gói 162 server gửi sau ChangeScene
+        int forced_map=0;
+        std::int64_t forced_x=-1,forced_y=-1;
+        bool forced_sent=false,transfer=false,invalid=false,entered=false,reloading=false;
+    };
+    std::optional<Travel> travel_;
+    std::optional<std::pair<TravelBan,std::uint64_t>> waiting_npc_;   // chặng NPC đang chờ thấy NPC: cạnh, từ lúc
 
     float tolerance()const{return goal_&&goal_->tolerance>0?float(goal_->tolerance):limits_.arrival_tolerance;}
     // MoveGoal.why: "task=<id> <phần còn lại>" giữ dòng log cũ "main-step=QUEUED task=<id> kind=move <phần còn lại>".
@@ -162,7 +178,7 @@ class GridMover final : public Mover {
         };
     }
     void leg_done(const GameIo& io){
-        journey_.reset();context_.reset();pending_.reset();reason_.clear();
+        journey_.reset();context_.reset();pending_.reset();travel_.reset();reason_.clear();
         if(!goal_)return;
         const auto& role=io.view.server_state->character.role;
         const geo::Position here{float(role.number(13)),float(role.number(14))};
@@ -263,6 +279,306 @@ class GridMover final : public Mover {
         leg_done(io);
         return arrived_?TickResult::done:TickResult::idle;
     }
+    std::set<int> avoided(int level)const{
+        std::set<int> out;
+        for(const auto& [map,at]:deaths_)if(level<=at)out.insert(map);
+        return out;
+    }
+    // Lập đường từ map đang đứng: cổng đã kiểm (gates_) và NPC dịch chuyển, tránh map vừa chết và cạnh NPC vừa hỏng.
+    RoutePlan route_for(int map,geo::Position here,int level,std::uint64_t generation,int goal){
+        if(level!=banned_level_||generation!=banned_generation_){banned_.clear();banned_level_=level;banned_generation_=generation;}
+        RouteRules rules=rules_;rules.level=level;rules.avoid=avoided(level);
+        const std::vector<int> goals{goal};
+        return plan_route_on(*data_,gates_,map,{int(here.x),int(here.y)},goals,rules,banned_);
+    }
+    // main-route=PLAN maps=6>1>38 legs=npc,gate; còn phải qua map nguy hiểm thì UNSAFE và vẫn đi (owner chưa chốt từ chối).
+    // Map vừa chết đang tránh (route_for) in thêm " avoid=50,..." để thấy đường vòng.
+    void note_plan(const RoutePlan& route,int level){
+        std::string maps,legs,unsafe,avoid;
+        for(auto m:avoided(level))avoid+=(avoid.empty()?" avoid=":",")+std::to_string(m);
+        int strongest=0;
+        for(auto m:route.maps)maps+=(maps.empty()?"":">")+std::to_string(m);
+        for(const auto& l:route.legs)legs+=std::string(legs.empty()?"":",")+(l.kind==LegKind::gate?"gate":"npc");
+        for(auto m:route.unsafe_maps){
+            unsafe+=(unsafe.empty()?"":",")+std::to_string(m);
+            strongest=std::max(strongest,strongest_ordinary(*data_,m));
+        }
+        const auto line=unsafe.empty()?"main-route=PLAN maps="+maps+" legs="+legs+avoid+" "+head():
+            "main-route=UNSAFE maps="+maps+" legs="+legs+" unsafe="+unsafe+" reason=strongest="+std::to_string(strongest)+avoid+" "+head();
+        if(line!=last_route_){std::cout<<line<<"\n"<<std::flush;last_route_=line;}
+    }
+    std::string edge(const RouteLeg& leg)const{
+        return "npc="+std::to_string(leg.npc)+" from="+std::to_string(leg.from_map)+" to="+std::to_string(leg.to_map);
+    }
+    void ban(const RouteLeg& leg){banned_.insert({leg.from_map,leg.npc,leg.to_map});}
+    // Cạnh NPC hỏng khi chưa gửi gì (NPC không hiện): log, bỏ cạnh, nhịp sau lập lại đường.
+    TickResult skip_edge(const RouteLeg& leg,const std::string& why){
+        std::cout<<"main-travel=REJECTED "<<edge(leg)<<" reason="<<why<<" "<<head()<<"\n"<<std::flush;
+        ban(leg);reason_.clear();return TickResult::working;
+    }
+    bool unresolved_travel(const contracts::FinishIntent& finish){
+        if(!travel_||!finish)return false;
+        return finish({travel_->request,contracts::RequestPhase::indeterminate,false,false},travel_->request.session,
+                      "travel lost receipt; no replay",false);
+    }
+    std::string where(const contracts::CoreStateView& view)const{
+        const auto& role=view.server_state->character.role;
+        return ";map="+std::to_string(role.number(12))+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
+            ";level="+std::to_string(role.number(5));
+    }
+    // Server trả lời nhưng không đổi map (hộp thoại nhiệm vụ, thiếu lựa chọn, không có 162...): đóng rejected theo
+    // snapshot, bỏ cạnh, giữ mục tiêu để nhịp sau lập đường khác. Không failed vì một cạnh NPC hỏng.
+    TickResult reject_travel(GameIo& io,const std::string& why,bool reconciled=false){
+        auto& t=*travel_;
+        const auto receipt="server travel rejected purpose="+purpose()+";reason="+why+";npc="+std::to_string(t.leg.npc)+
+            ";from="+std::to_string(t.leg.from_map)+";to="+std::to_string(t.leg.to_map)+";answered="+std::to_string(t.next)+where(io.view);
+        if(!io.finish({t.request,contracts::RequestPhase::rejected,true,true},io.view.session,receipt,reconciled)){
+            fail("travel journal update rejected");return TickResult::failed;
+        }
+        const auto leg=t.leg;travel_.reset();
+        return skip_edge(leg,why);
+    }
+    // Đi tới NPC dịch chuyển rồi bấm (50004). Server chỉ kiểm khoảng cách ở bước bấm.
+    TickResult npc_leg(GameIo& io,const RouteLeg& leg){
+        const auto& view=io.view;const auto now=io.now_ms;
+        const auto& world=*view.server_state;const auto& role=world.character.role;
+        const int map=int(role.number(12));
+        const geo::Position here{float(role.number(13)),float(role.number(14))};
+        const geo::Position spot{float(leg.at.x),float(leg.at.y)};
+        const TravelBan key{leg.from_map,leg.npc,leg.to_map};
+        if((here-spot).length()>npc_reach){
+            waiting_npc_.reset();
+            const auto target=approach(map,spot);
+            if(!target)return skip_edge(leg,"npc-unreachable");
+            return start_move(io,map,here,*target);
+        }
+        std::int64_t actor=-1;float best=npc_reach;
+        for(const auto& [id,npc]:world.population.residents)if(npc&&npc->number(2)==leg.npc){
+            const geo::Position p{float(npc->number(5)),float(npc->number(6))};
+            if(const auto d=(p-here).length();d<=best){best=d;actor=id;}
+        }
+        if(actor<0){
+            if(!waiting_npc_||waiting_npc_->first!=key)waiting_npc_={key,now};
+            if(now-waiting_npc_->second>=reply_ms_){waiting_npc_.reset();return skip_edge(leg,"npc-not-visible");}
+            reason_="waiting for travel NPC "+std::to_string(leg.npc)+" to be visible";
+            return TickResult::working;
+        }
+        waiting_npc_.reset();
+        Travel t;t.leg=leg;t.actor=actor;
+        t.request={view.session,"movement.travel",intent(io,"travel"),now+reply_ms_*(leg.selections.size()+3),true};
+        if(!t.request.valid()){fail("invalid travel authority");return TickResult::failed;}
+        std::string selections;
+        for(int s:leg.selections)selections+=(selections.empty()?"":",")+std::to_string(s);
+        const auto before=purpose()+where(view)+";npc="+std::to_string(leg.npc)+";actor="+std::to_string(actor)+
+            ";selections="+selections+";to-map="+std::to_string(leg.to_map)+";arrive-x="+std::to_string(leg.arrive.x)+
+            ";arrive-y="+std::to_string(leg.arrive.y)+";price="+std::to_string(leg.price)+";currency="+leg.currency;
+        if(!io.start(t.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return TickResult::failed;}
+        t.answered=serial_;t.last_send=now;t.deadline=now+reply_ms_;
+        travel_=std::move(t);
+        if(ktmcore::session::perform(io.receiver,io.schema,{ktmcore::session::PlayAction::Kind::talk,actor},io.send)!=
+           ktmcore::session::ActionResult::sent){
+            (void)unresolved_travel(io.finish);fail("send failed; no replay");return TickResult::failed;
+        }
+        std::cout<<"main-step=QUEUED "<<label("travel")<<" "<<edge(leg)<<"\n"<<std::flush;
+        return TickResult::working;
+    }
+    // Điểm đứng để bấm NPC: chính vị trí NPC nếu đi được, không thì ô đi được gần nhất trong tầm bấm.
+    std::optional<geo::Position> approach(int map,geo::Position spot)const{
+        const auto* info=grids_.info(map);
+        if(!info)return {};
+        if(collision::walkable(*info,spot))return spot;
+        std::optional<geo::Position> best;float distance=std::numeric_limits<float>::max();
+        const int reach=int(npc_reach)-40;
+        for(int dx=-reach;dx<=reach;dx+=20)for(int dy=-reach;dy<=reach;dy+=20){
+            const geo::Position p{spot.x+float(dx),spot.y+float(dy)};
+            const auto d=(p-spot).length();
+            if(d<=float(reach)&&d<distance&&collision::walkable(*info,p)){best=p;distance=d;}
+        }
+        return best;
+    }
+    // Sau khi đăng nhập lại (đổi map xong hoặc mất kết nối giữa chặng): đối chiếu snapshot mới, không gửi lại gì.
+    TickResult reconcile_travel(GameIo& io){
+        auto& t=*travel_;const auto& view=io.view;
+        const auto& role=view.server_state->character.role;
+        const int map=int(role.number(12));
+        if(t.forced&&map==t.forced_map&&(t.forced_x<0||t.forced_y<0||(role.number(13)==t.forced_x&&role.number(14)==t.forced_y))){
+            const auto receipt="server travel purpose="+purpose()+";npc="+std::to_string(t.leg.npc)+";from="+
+                std::to_string(t.leg.from_map)+";to="+std::to_string(map)+";entered="+std::to_string(t.entered)+where(view);
+            if(!io.finish({t.request,contracts::RequestPhase::confirmed,true,true},view.session,receipt,true)){
+                fail("travel journal receipt rejected");return TickResult::failed;
+            }
+            std::cout<<"main-step=CONFIRMED "<<head()<<" kind=travel generation="<<view.session.connection_generation<<"\n"<<std::flush;
+            std::cout<<"main-travel=PASS npc="<<t.leg.npc<<" from="<<t.leg.from_map<<" to="<<map<<" entry="<<role.number(13)<<","
+                     <<role.number(14)<<" "<<head()<<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
+            if(map!=t.leg.to_map){
+                std::cout<<"main-travel=REJECTED "<<edge(t.leg)<<" reason=destination-differs actual="<<map<<" "<<head()<<"\n"<<std::flush;
+                ban(t.leg);
+            }
+            leg_done(io);
+            return arrived_?TickResult::done:TickResult::idle;
+        }
+        if(map==t.leg.from_map)return reject_travel(io,t.forced?"map-change-not-completed":"interrupted-before-map-change",true);
+        fail("fresh role snapshot does not prove travel destination; no replay");
+        return TickResult::failed;
+    }
+    // Chặng NPC: trả lời lần lượt selections (50006), rồi trả lời gói đổi map 162 của server bằng 123 như hồi sinh.
+    TickResult tick_travel(GameIo& io){
+        auto& t=*travel_;const auto& view=io.view;const auto now=io.now_ms;
+        const auto& s=t.request.session;
+        const bool same=contracts::same_authority(s,view.session);
+        const bool newer=s.bot_id==view.session.bot_id&&s.world_id==view.session.world_id&&s.role_id==view.session.role_id&&
+            s.lease_epoch==view.session.lease_epoch&&view.session.connection_generation>s.connection_generation;
+        if(!same&&!newer){fail("travel authority changed");return TickResult::failed;}
+        if(!view.fresh_for(view.session))return TickResult::working;
+        if(newer){
+            if(!t.reloading){fail("travel generation changed without reconciliation");return TickResult::failed;}
+            return reconcile_travel(io);
+        }
+        if(t.reloading)return TickResult::working;
+        if(t.invalid)return reject_travel(io,"map-change-rejected");
+        const auto& world=*view.server_state;
+        if(t.forced){
+            if(!t.forced_sent){
+                if(!world.transition.waiting()){fail("travel map change state lost before response");return TickResult::failed;}
+                auto body=ktmcore::serialization::encode_message(io.schema,"scmap_change",*t.forced);
+                if(!body){(void)unresolved_travel(io.finish);fail("ktmcore map change layout unavailable");return TickResult::failed;}
+                if(!io.send(123,*body)){(void)unresolved_travel(io.finish);fail("send failed; no replay");return TickResult::failed;}
+                t.forced_sent=true;t.deadline=now+reply_ms_;
+                std::cout<<"main-travel-map=QUEUED "<<edge(t.leg)<<" map="<<t.forced_map<<" "<<head()<<"\n"<<std::flush;
+                return TickResult::working;
+            }
+            if(t.transfer||now<t.deadline)return TickResult::working;   // chờ worker vào map mới (region_entry)
+            if(!unresolved_travel(io.finish)){fail("travel journal update rejected");return TickResult::failed;}
+            t.reloading=true;return TickResult::reload;
+        }
+        if(t.next<t.leg.selections.size()){
+            const bool fresh=menu_&&menu_->serial>t.answered&&menu_->actor==t.actor&&contracts::same_authority(menu_->session,view.session);
+            if(!fresh)return now>=t.deadline?reject_travel(io,t.next==0?"no-dialog":"no-next-dialog"):TickResult::working;
+            if(now<t.last_send+dialog_gap_ms)return TickResult::working;
+            const auto choice=-std::int64_t(t.leg.selections[t.next]);
+            // Hộp thoại không có lựa chọn của Lua: NPC đang mở hộp thoại nhiệm vụ (KT_TCPHandler_NPCAndItem.cs:139-142).
+            if(!menu_->choices.contains(choice))return reject_travel(io,t.next==0?"dialog-not-lua":"selection-missing");
+            auto packet=world.dialog_reply(io.schema,{menu_->conversation,menu_->actor,{}},choice,-1);
+            if(!packet)return reject_travel(io,"core-rejected-selection");
+            if(!io.send(packet->command,packet->body)){(void)unresolved_travel(io.finish);fail("send failed; no replay");return TickResult::failed;}
+            t.answered=menu_->serial;t.last_send=now;t.deadline=now+reply_ms_;++t.next;
+            return TickResult::working;
+        }
+        return now>=t.deadline?reject_travel(io,"no-map-change"):TickResult::working;
+    }
+    // Role chết giữa lúc đi: server bỏ đường đi khi chết (KPlayer_Events: KTPlayerStoryBoardEx.Remove) và bỏ gói di
+    // chuyển của role chết (KT_TCPHandler_Moving). Đóng ý định đang chờ bằng snapshot server (rejected, hoặc confirmed
+    // nếu cổng đã đưa sang map đích), bỏ mục tiêu, trả idle để Survival nắm quyền hồi sinh. Không phải lỗi của bộ não.
+    TickResult on_death(GameIo& io){
+        const auto& view=io.view;const auto now=io.now_ms;
+        const auto& role=view.server_state->character.role;
+        const int map=int(role.number(12));
+        const auto where=";map="+std::to_string(map)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
+            ";hp="+std::to_string(role.number(16))+";level="+std::to_string(role.number(5));
+        if(travel_){
+            auto& t=*travel_;
+            const auto& s=t.request.session;
+            const bool same=contracts::same_authority(s,view.session);
+            const bool newer=s.bot_id==view.session.bot_id&&s.world_id==view.session.world_id&&s.role_id==view.session.role_id&&
+                s.lease_epoch==view.session.lease_epoch&&view.session.connection_generation>s.connection_generation;
+            if(!same&&!newer){fail("travel authority changed");return TickResult::failed;}
+            const bool reached=t.forced&&map==t.forced_map;
+            const auto evidence="server travel role-dead purpose="+purpose()+where+";npc="+std::to_string(t.leg.npc)+
+                (reached?";reached=1":";reached=0;ChangeScene ignores dead role");
+            if(!io.finish({t.request,reached?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected,true,true},
+                          view.session,evidence,newer)){
+                fail("movement death journal update rejected");return TickResult::failed;
+            }
+            travel_.reset();
+        }else if(journey_){
+            if(!journey_->died(view,now,journey_finish(io.finish,now))){
+                fail(journey_->reason().empty()?"movement death reconciliation rejected":journey_->reason());return TickResult::failed;
+            }
+        }else if(pending_){
+            auto& p=*pending_;
+            const bool same=contracts::same_authority(p.request.session,view.session);
+            const auto& s=p.request.session;
+            const bool newer=s.bot_id==view.session.bot_id&&s.world_id==view.session.world_id&&s.role_id==view.session.role_id&&
+                s.lease_epoch==view.session.lease_epoch&&view.session.connection_generation>s.connection_generation;
+            if(!same&&!newer){fail("pending task authority changed");return TickResult::failed;}
+            bool reached=false;
+            if(p.kind==Kind::portal)reached=p.gate&&map==p.gate->gate.destination;
+            else reached=map==p.map&&(geo::Position{float(role.number(13)),float(role.number(14))}-p.target).length()<=limits_.arrival_tolerance;
+            const char* kind=p.kind==Kind::move?"move":"portal";
+            const auto evidence=std::string("server ")+kind+" role-dead purpose="+purpose()+where+
+                (reached?";reached=1":";reached=0;server drops route and movement of dead role");
+            if(!io.finish({p.request,reached?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected,true,true},
+                          view.session,evidence,newer)){
+                fail("movement death journal update rejected");return TickResult::failed;
+            }
+        }
+        if(goal_&&map!=goal_->map&&map>0){
+            auto& at=deaths_[map];at=std::max(at,int(role.number(5)));
+        }
+        const auto task=head();
+        journey_.reset();context_.reset();pending_.reset();goal_.reset();arrived_=false;
+        reason_="role died during movement; survival owns revival";
+        std::cout<<"main-move=DEAD "<<task<<" "<<where.substr(1)<<" reason="<<reason_<<"\n"<<std::flush;
+        return TickResult::idle;
+    }
+    // Đi trên lưới map hiện tại tới target (chép nhánh Kind::move của đường cũ).
+    TickResult start_move(GameIo& io,int map,geo::Position here,geo::Position target){
+        const auto& view=io.view;const auto now=io.now_ms;
+        const auto& role=view.server_state->character.role;
+        Pending p;p.map=map;p.target=target;
+        auto plan=plan_move(view,io.budget,terrain(grids_.at(map),search_limit_),target,limits_,
+                            io.schema,now,now+move_wait_ms_,intent(io,"move"));
+        if(!plan.command){reason_=plan.result.reason;goal_.reset();return TickResult::idle;}
+        auto wait=route_wait_ms(plan.command->route_distance,role.number(50),move_wait_ms_);
+        if(!wait&&role.number(50)>0){
+            // Đường dài hơn một lần đi được phép: đi tới điểm xa nhất còn kịp trên chính đường đó,
+            // nhịp sau lập đường tiếp từ chỗ mới (goal_ vẫn giữ).
+            const auto leg=route_leg(plan.command->path,route_reach(role.number(50),move_wait_ms_));
+            const auto& grid=grids_.at(map);
+            if(leg&&(*leg-here).length()>limits_.arrival_tolerance){
+                auto part=plan_move(view,io.budget,terrain(grid,search_limit_),*leg,limits_,
+                                    io.schema,now,now+move_wait_ms_,intent(io,"move"));
+                if(part.command){
+                    wait=route_wait_ms(part.command->route_distance,role.number(50),move_wait_ms_);
+                    if(wait){
+                        std::cout<<"main-move-leg "<<head()<<" total="<<plan.command->route_distance
+                                 <<" leg="<<part.command->route_distance<<"\n"<<std::flush;
+                        target=*leg;plan=std::move(part);p.target=target;
+                    }
+                }
+            }
+        }
+        if(!wait||now>UINT64_MAX-*wait){reason_="route duration exceeds bounded movement policy or speed unknown";goal_.reset();return TickResult::idle;}
+        std::cout<<"main-move-budget "<<head()<<" distance="<<plan.command->route_distance
+                 <<" speed="<<role.number(50)<<" wait-ms="<<*wait<<"\n"<<std::flush;
+        p.kind=Kind::move;p.request=plan.command->request;p.request.deadline_monotonic_ms=now+*wait;
+        if(journey_policy_){
+            if(!limits_.valid()||limits_.arrival_tolerance>double(UINT32_MAX)||
+               std::floor(limits_.arrival_tolerance)!=limits_.arrival_tolerance){
+                fail("movement recovery policy or journey slot unavailable");return TickResult::failed;
+            }
+            const auto deadline=move_deadline(now,*wait,journey_policy_->reload_timeout_ms);
+            if(!deadline){fail("movement route and reload deadline budget unavailable");return TickResult::failed;}
+            auto command=std::move(*plan.command);command.request.deadline_monotonic_ms=*deadline;
+            journey_.emplace();context_=Journey{*wait,0,map,target,false};
+            const MovementRecoveryPolicy policy{*wait,journey_policy_->reload_timeout_ms,
+                journey_policy_->retry_delay_ms,journey_policy_->max_repaths,std::uint32_t(limits_.arrival_tolerance)};
+            if(!journey_->begin(std::move(command),policy,view,io.budget,io.schema,now,
+                                journey_start(io.start,now),journey_finish(io.finish,now),io.send)){
+                fail(journey_->reason());return TickResult::failed;
+            }
+            std::cout<<"main-step=QUEUED "<<label("move")<<"\n"<<std::flush;
+            return TickResult::working;
+        }
+        auto before=purpose()+";map="+std::to_string(map)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
+            ";target-x="+std::to_string(int(target.x))+";target-y="+std::to_string(int(target.y));
+        if(!io.start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return TickResult::failed;}
+        const auto packet=plan.command->packet;
+        pending_=std::move(p);
+        if(!io.send(packet.command,packet.body)){(void)unresolved(io.finish);fail("send failed; no replay");return TickResult::failed;}
+        std::cout<<"main-step=QUEUED "<<label("move")<<"\n"<<std::flush;
+        return TickResult::working;
+    }
     TickResult plan_leg(GameIo& io){
         const auto& view=io.view;const auto now=io.now_ms;
         const auto& role=view.server_state->character.role;
@@ -274,67 +590,21 @@ class GridMover final : public Mover {
         geo::Position target=goal;
         const MapGate* travel=nullptr;
         if(map!=goal_->map){
-            const std::vector<geo::MapId> goals{goal_->map};
-            travel=next_map_gate(gates_,map,int(role.number(5)),goals,here);
-            if(!travel){reason_="target not reachable through verified level-eligible gates";goal_.reset();return TickResult::idle;}
+            const auto route=route_for(map,here,int(role.number(5)),view.session.connection_generation,goal_->map);
+            if(route.legs.empty()){
+                reason_="target not reachable through verified level-eligible gates or travel NPCs";goal_.reset();return TickResult::idle;
+            }
+            note_plan(route,int(role.number(5)));
+            const auto& leg=route.legs.front();
+            if(leg.kind==LegKind::npc_travel)return npc_leg(io,leg);
+            for(const auto& g:gates_)if(g.from==map&&g.gate.id==leg.gate&&g.gate.destination==leg.to_map){travel=&g;break;}
+            if(!travel){reason_="planned gate missing from verified gate list";goal_.reset();return TickResult::idle;}
             target=travel->approach;
         }
-        Pending p;p.map=map;p.target=target;
-        if((here-target).length()>limits_.arrival_tolerance){
-            auto plan=plan_move(view,io.budget,terrain(grids_.at(map),search_limit_),target,limits_,
-                                io.schema,now,now+move_wait_ms_,intent(io,"move"));
-            if(!plan.command){reason_=plan.result.reason;goal_.reset();return TickResult::idle;}
-            auto wait=route_wait_ms(plan.command->route_distance,role.number(50),move_wait_ms_);
-            if(!wait&&role.number(50)>0){
-                // Đường dài hơn một lần đi được phép: đi tới điểm xa nhất còn kịp trên chính đường đó,
-                // nhịp sau lập đường tiếp từ chỗ mới (goal_ vẫn giữ).
-                const auto leg=route_leg(plan.command->path,route_reach(role.number(50),move_wait_ms_));
-                const auto& grid=grids_.at(map);
-                if(leg&&(*leg-here).length()>limits_.arrival_tolerance){
-                    auto part=plan_move(view,io.budget,terrain(grid,search_limit_),*leg,limits_,
-                                        io.schema,now,now+move_wait_ms_,intent(io,"move"));
-                    if(part.command){
-                        wait=route_wait_ms(part.command->route_distance,role.number(50),move_wait_ms_);
-                        if(wait){
-                            std::cout<<"main-move-leg "<<head()<<" total="<<plan.command->route_distance
-                                     <<" leg="<<part.command->route_distance<<"\n"<<std::flush;
-                            target=*leg;plan=std::move(part);p.target=target;
-                        }
-                    }
-                }
-            }
-            if(!wait||now>UINT64_MAX-*wait){reason_="route duration exceeds bounded movement policy or speed unknown";goal_.reset();return TickResult::idle;}
-            std::cout<<"main-move-budget "<<head()<<" distance="<<plan.command->route_distance
-                     <<" speed="<<role.number(50)<<" wait-ms="<<*wait<<"\n"<<std::flush;
-            p.kind=Kind::move;p.request=plan.command->request;p.request.deadline_monotonic_ms=now+*wait;
-            if(journey_policy_){
-                if(!limits_.valid()||limits_.arrival_tolerance>double(UINT32_MAX)||
-                   std::floor(limits_.arrival_tolerance)!=limits_.arrival_tolerance){
-                    fail("movement recovery policy or journey slot unavailable");return TickResult::failed;
-                }
-                const auto deadline=move_deadline(now,*wait,journey_policy_->reload_timeout_ms);
-                if(!deadline){fail("movement route and reload deadline budget unavailable");return TickResult::failed;}
-                auto command=std::move(*plan.command);command.request.deadline_monotonic_ms=*deadline;
-                journey_.emplace();context_=Journey{*wait,0,map,target,false};
-                const MovementRecoveryPolicy policy{*wait,journey_policy_->reload_timeout_ms,
-                    journey_policy_->retry_delay_ms,journey_policy_->max_repaths,std::uint32_t(limits_.arrival_tolerance)};
-                if(!journey_->begin(std::move(command),policy,view,io.budget,io.schema,now,
-                                    journey_start(io.start,now),journey_finish(io.finish,now),io.send)){
-                    fail(journey_->reason());return TickResult::failed;
-                }
-                std::cout<<"main-step=QUEUED "<<label("move")<<"\n"<<std::flush;
-                return TickResult::working;
-            }
-            auto before=purpose()+";map="+std::to_string(map)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
-                ";target-x="+std::to_string(int(target.x))+";target-y="+std::to_string(int(target.y));
-            if(!io.start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return TickResult::failed;}
-            const auto packet=plan.command->packet;
-            pending_=std::move(p);
-            if(!io.send(packet.command,packet.body)){(void)unresolved(io.finish);fail("send failed; no replay");return TickResult::failed;}
-            std::cout<<"main-step=QUEUED "<<label("move")<<"\n"<<std::flush;
-            return TickResult::working;
-        }
+        waiting_npc_.reset();
+        if((here-target).length()>limits_.arrival_tolerance)return start_move(io,map,here,target);
         if(!travel){arrived_=true;goal_.reset();return TickResult::done;}
+        Pending p;p.map=map;p.target=target;
         const auto attempt=std::uint32_t(sequence_%UINT32_MAX)+1;
         auto plan=plan_portal(view,io.budget,travel->gate,map,io.schema,attempt,now,now+reply_ms_,intent(io,"portal"));
         if(!plan.command){reason_=plan.result.reason;goal_.reset();return TickResult::idle;}
@@ -357,6 +627,7 @@ public:
         decision_ms_=v->decision_ms;move_wait_ms_=v->move_wait_ms;reply_ms_=v->reply_ms;search_limit_=v->search_limit;
         limits_.max_waypoints=v->max_waypoints;limits_.origin_tolerance=v->origin_tolerance;limits_.arrival_tolerance=v->arrival_tolerance;
         if(!data){reason_="main quest requires loaded game data";failed_=true;return;}
+        if(!route_rules(values,rules_,error)){reason_=error;failed_=true;return;}
         if(auto it=values.find("movement-recovery");it!=values.end()){
             journey_policy_=MovementPolicy::parse(it->second);
             if(!journey_policy_||limits_.arrival_tolerance>double(UINT32_MAX)||
@@ -371,10 +642,7 @@ public:
         if(same&&!failed_){goal_->why=goal.why;return true;}
         if(failed_||status().busy||journey_)return false;
         if(goal.map<=0||!grids_.contains(goal.map))return false;
-        if(map_>0&&goal.map!=map_&&level_>0){
-            const std::vector<geo::MapId> goals{goal.map};
-            if(!next_map_gate(gates_,map_,level_,goals,{}))return false;
-        }
+        if(map_>0&&goal.map!=map_&&level_>0&&route_for(map_,{},level_,generation_,goal.map).legs.empty())return false;
         goal_=goal;arrived_=false;reason_.clear();
         return true;
     }
@@ -385,14 +653,52 @@ public:
         last_now_=io.now_ms;
         if(io.view.fresh_for(io.view.session)){
             map_=int(io.view.server_state->character.role.number(12));level_=int(io.view.server_state->character.role.number(5));
+            generation_=io.view.session.connection_generation;
         }
+        if((journey_||pending_||goal_||travel_)&&role_dead(io.view))return on_death(io);
+        if(travel_)return tick_travel(io);
         if(journey_)return tick_journey(io);
         if(pending_)return tick_pending(io);
         if(!goal_)return TickResult::idle;
         if(!io.budget.can_dispatch(io.view)||!io.start||!io.finish){reason_="authority/policy unavailable";return TickResult::idle;}
         return plan_leg(io);
     }
-    void observe(const ktmcore::serialization::Frame&,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
+    void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
+        const int cmd=frame.command;
+        if(cmd==50033)menu_.reset();
+        if(cmd==50005&&ev.dialog_row){
+            Menu m;m.serial=++serial_;m.session=io.view.session;
+            for(const auto& [key,value]:*ev.dialog_row){
+                const auto* n=std::get_if<std::int64_t>(&value.data);
+                if(key==1&&n)m.conversation=*n;
+                if(key==2&&n)m.actor=*n;
+                if(key==4)if(const auto* o=std::get_if<ktmcore::serialization::Object>(&value.data))
+                    for(const auto& [choice,label]:*o)m.choices.insert(choice);
+            }
+            menu_=std::move(m);
+        }
+        if(travel_&&!travel_->reloading&&io.view.server_state&&contracts::same_authority(travel_->request.session,io.view.session)){
+            auto& t=*travel_;
+            // ChangeScene của Lua: server gửi 162 (ClientManager.NotifyChangeMap) như khi hồi sinh về thành.
+            if(cmd==162&&ev.forced&&!t.forced){
+                std::optional<std::int64_t> to,x,y;
+                for(const auto& [key,value]:*ev.forced)if(const auto* n=std::get_if<std::int64_t>(&value.data)){
+                    if(key==3)to=*n;
+                    if(key==4)x=*n;
+                    if(key==5)y=*n;
+                }
+                if(!to||*to<=0||*to>INT32_MAX){t.invalid=true;return;}
+                t.forced=*ev.forced;t.forced_map=int(*to);t.forced_x=x.value_or(-1);t.forced_y=y.value_or(-1);
+            }
+            if(cmd==123&&ev.map_reply&&t.forced_sent&&!t.transfer){
+                if(ev.map_reply->error||ev.map_reply->rejection||ev.map_reply->malformed)t.invalid=true;
+                else if(ev.map_reply->transfer){
+                    t.transfer=io.view.server_state->character.role.number(12)==t.forced_map;
+                    t.invalid=!t.transfer;
+                }
+            }
+            return;
+        }
         if(!pending_||pending_->kind!=Kind::portal||!pending_->gate||!ev.map_reply||
            !contracts::same_authority(pending_->request.session,io.view.session)||!io.view.server_state)return;
         const auto& gate=pending_->gate->gate;const auto& role=io.view.server_state->character.role;
@@ -404,11 +710,20 @@ public:
     }
     // Chép MainQuest::region_entry/region_entered: worker lo bắt tay 106/124, Mover giữ ý định cổng.
     [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{
+        if(!failed_&&travel_&&travel_->transfer&&!travel_->invalid&&!travel_->reloading)
+            return contracts::RegionEntry{travel_->request.session,travel_->forced_map};
         if(failed_||!pending_||pending_->kind!=Kind::portal||!pending_->gate||pending_->reloading||
            pending_->portal_invalid||!pending_->portal_reply)return {};
         return contracts::RegionEntry{pending_->request.session,pending_->gate->gate.destination};
     }
     bool region_entered(const GameIo& io)override{
+        if(travel_){
+            if(!region_entry()||!io.view.fresh_for(travel_->request.session)||
+               io.view.server_state->character.role.number(12)!=travel_->forced_map)return false;
+            travel_->entered=true;
+            if(!unresolved_travel(io.finish))return false;
+            travel_->reloading=true;return true;   // worker đăng nhập lại; nhịp sau đối chiếu map và tọa độ đến
+        }
         if(!region_entry()||!io.view.fresh_for(pending_->request.session)||
            io.view.server_state->character.role.number(12)!=pending_->gate->gate.destination)return false;
         pending_->portal_entered=true;
@@ -416,6 +731,12 @@ public:
         pending_->reloading=true;return true;
     }
     void interrupted(const contracts::FinishIntent& finish)override{
+        if(travel_){
+            if(travel_->reloading)return;
+            if(unresolved_travel(finish))travel_->reloading=true;   // đăng nhập lại rồi đối chiếu map; không gửi lại
+            else fail("connection lost with pending travel; manual reconciliation required");
+            return;
+        }
         if(journey_){
             if(!journey_->active()){
                 if(journey_->needs_replan())fail("movement reconnect interrupted bounded replan decision");
@@ -432,7 +753,7 @@ public:
         }
     }
     [[nodiscard]] CapabilityStatus status()const override{
-        return {bool(pending_)||(journey_&&journey_->active()),reason_};
+        return {bool(pending_)||bool(travel_)||(journey_&&journey_->active()),reason_};
     }
 };
 } // namespace

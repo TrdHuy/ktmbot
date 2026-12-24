@@ -1,10 +1,13 @@
 // Đọc config server thành contracts::GameData. Mọi thứ trong config đều được nạp, không lọc theo danh sách.
 #include "contract/gamedata.hpp"
+#include "lua.hpp"
+#include "travel.hpp"
 #include "xml.hpp"
 
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <charconv>
 #include <fstream>
@@ -12,19 +15,30 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 
 namespace ktmbot::gamedata {
 namespace {
 
 namespace fs = std::filesystem;
 using contracts::AttackSkill;
+using contracts::EquipValueTable;
+using contracts::ItemDef;
+using contracts::LifeSkillDef;
+using contracts::RecipeDef;
+using contracts::RevivePoint;
+using contracts::FactionDef;
+using contracts::FactionRoute;
 using contracts::Gate;
 using contracts::MapInfo;
 using contracts::MonsterSpawn;
+using contracts::NpcService;
+using contracts::NpcServiceKind;
 using contracts::NpcSpot;
 using contracts::QuestDef;
 using contracts::QuestTarget;
 using contracts::ShopOffer;
+using contracts::SkillDef;
 using xml::Element;
 
 // Giới hạn để config hỏng không làm cạn bộ nhớ.
@@ -45,6 +59,15 @@ public:
     std::optional<AttackSkill> attack;
     std::map<int, QuestDef> quests;
     std::vector<int> chain;
+    std::vector<FactionDef> faction_list;
+    std::map<int, SkillDef> skill_defs;
+    std::vector<NpcService> service_list;
+    std::map<int, ItemDef> item_defs;
+    std::map<int, std::vector<ShopOffer>> offer_map;   // ItemID -> món bán, đã sắp
+    EquipValueTable value_table;
+    std::vector<LifeSkillDef> life_skill_list;
+    std::vector<RecipeDef> recipe_list;
+    std::vector<RevivePoint> revive_list;
 
     const std::string& source_sha() const override { return sha; }
     const MapInfo* map(int id) const override {
@@ -62,13 +85,48 @@ public:
         return it == monsters.end() ? std::vector<MonsterSpawn>{} : it->second;
     }
     const AttackSkill* basic_attack() const override { return attack ? &*attack : nullptr; }
-    // Chưa nạp: config không nói NPC nào mở tab cửa hàng nào (chỉ có trong script Lua).
-    std::vector<ShopOffer> offers(int) const override { return {}; }
+    std::vector<ShopOffer> offers(int item) const override {
+        const auto it = offer_map.find(item);
+        return it == offer_map.end() ? std::vector<ShopOffer>{} : it->second;
+    }
     const QuestDef* quest(int id) const override {
         const auto it = quests.find(id);
         return it == quests.end() ? nullptr : &it->second;
     }
     std::vector<int> main_line() const override { return chain; }
+    std::vector<FactionDef> factions() const override { return faction_list; }
+    const SkillDef* skill(int id) const override {
+        const auto it = skill_defs.find(id);
+        return it == skill_defs.end() ? nullptr : &it->second;
+    }
+    std::vector<NpcService> services(NpcServiceKind kind) const override {
+        std::vector<NpcService> out;
+        for (const auto& s : service_list)
+            if (s.kind == kind) out.push_back(s);
+        return out;
+    }
+    const ItemDef* item(int id) const override {
+        const auto it = item_defs.find(id);
+        return it == item_defs.end() ? nullptr : &it->second;
+    }
+    std::vector<ItemDef> items() const override {
+        std::vector<ItemDef> out;
+        out.reserve(item_defs.size());
+        for (const auto& [id, def] : item_defs) out.push_back(def);
+        return out;
+    }
+    EquipValueTable equip_values() const override { return value_table; }
+    std::vector<LifeSkillDef> life_skills() const override { return life_skill_list; }
+    std::vector<RecipeDef> recipes() const override { return recipe_list; }
+    std::vector<RevivePoint> revive_points() const override { return revive_list; }
+    // Đi đường an toàn: cùng MonsterSpawn đã dựng cho spawns(monster), gom theo map, theo mã quái tăng dần.
+    std::vector<MonsterSpawn> map_spawns(int map) const override {
+        std::vector<MonsterSpawn> out;
+        for (const auto& [monster, list] : monsters)
+            for (const auto& spawn : list)
+                if (spawn.map == map) out.push_back(spawn);
+        return out;
+    }
 };
 
 // Đọc file và băm SHA-256 theo đúng thứ tự đọc (tên tương đối, độ dài, nội dung).
@@ -92,6 +150,8 @@ public:
     ~Source() { EVP_MD_CTX_free(digest_); }
 
     [[nodiscard]] bool exists(const std::string& relative) const { return fs::is_regular_file(root_ / relative); }
+    [[nodiscard]] bool directory(const std::string& relative) const { return fs::is_directory(root_ / relative); }
+    [[nodiscard]] const fs::path& root() const { return root_; }
 
     std::string read(const std::string& relative) {
         const auto path = root_ / relative;
@@ -132,7 +192,15 @@ template <class Visit> void each(const Element& element, std::string_view tag, c
     for (const auto& child : element.children) each(child, tag, visit);
 }
 
+// Bỏ khoảng trắng hai đầu như XmlConvert.ToInt32 của XmlSerializer (config thật có ScriptID=" 200060").
+std::string_view trimmed(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n')) text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r' || text.back() == '\n')) text.remove_suffix(1);
+    return text;
+}
+
 std::optional<int> as_int(std::string_view text) {
+    text = trimmed(text);
     int value = 0;
     const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (text.empty() || ec != std::errc{} || end != text.data() + text.size()) return std::nullopt;
@@ -161,6 +229,7 @@ int number_or(const Element& element, std::string_view key, int fallback) {
 }
 
 std::optional<std::int64_t> as_int64(std::string_view text) {
+    text = trimmed(text);
     std::int64_t value = 0;
     const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (text.empty() || ec != std::errc{} || end != text.data() + text.size()) return std::nullopt;
@@ -317,7 +386,7 @@ void load_quests(const Element& root, Data& data) {
         if (q.id <= 0) fail("ID nhiệm vụ không hợp lệ");
         if (!data.quests.emplace(q.id, std::move(q)).second) fail("trùng ID nhiệm vụ");
     });
-    if (data.quests.empty()) fail("không có nhiệm vụ nào");
+    // SystemTasks.xml vẫn bắt buộc, nhưng <Tasks /> rỗng nạp được (config thu nhỏ của test B4 chỉ cần map, vật phẩm).
 }
 
 // Chính tuyến: chuỗi TaskClass=0 nối theo NextTask. Nhiều điểm đầu thì lấy chuỗi dài nhất
@@ -345,8 +414,14 @@ std::vector<int> main_chain(const std::map<int, QuestDef>& quests) {
 // Map thiếu một trong các file này thì bỏ qua cả map.
 constexpr const char* map_files[] = {"Obs.xml", "Obs.txt", "MapSetting.xml", "npcs.xml", "teleports.xml", "Monsters.xml"};
 
-void load_map(Source& source, int id, int level, const std::string& code,
-              const std::map<int, MonsterDef>& catalog, Data& data) {
+// NPC có script trên một map đã nạp (npcs.xml@ScriptID > 0).
+struct NpcScript {
+    int map = 0, npc = 0, script = 0;
+    auto operator<=>(const NpcScript&) const = default;
+};
+
+void load_map(Source& source, int id, int level, const std::string& code, const std::string& type,
+              const std::map<int, MonsterDef>& catalog, Data& data, std::vector<NpcScript>& scripts) {
     const auto dir = "MapConfig/" + code + "/";
     for (const char* file : map_files)
         if (!source.exists(dir + file)) return;
@@ -367,13 +442,30 @@ void load_map(Source& source, int id, int level, const std::string& code,
     for (char byte : mask) info.walkable.push_back(byte == 1 ? 1 : 0);
 
     const auto setting = source.document(dir + "MapSetting.xml");
-    info.copy_scene = flag(setting.child("Base"), "IsCopyScene");
+    const auto* base = setting.child("Base");
+    info.copy_scene = flag(base, "IsCopyScene");
     const auto* skill = setting.child("Skill");
     info.allow_attack = flag(skill, "AllowUseSkill") && flag(skill, "AllowUseOffensiveSkill") && text(*skill, "BanSkills").empty();
+    // B4 (GameMap.cs:340-396). Thiếu thẻ <Item> thì cho dùng vật phẩm (contract); BanItems ngăn bởi ';'.
+    info.type = type;
+    info.allow_pk = flag(base, "AllowPK");
+    info.sit_heal_hp = base ? number_or(*base, "SitHealHP", 0) : 0;
+    if (const auto* item = setting.child("Item")) {
+        info.allow_use_item = flag(item, "AllowUseItem");
+        const auto banned = text(*item, "BanItems");
+        for (const auto part : split(banned, ';')) {
+            const auto id = as_int(part);
+            if (!id) fail(dir + "MapSetting.xml sai BanItems");
+            info.banned_items.push_back(*id);
+        }
+    }
+    info.allow_revive_at_pos = flag(setting.child("Revive"), "AllowReviveAtPos");
 
     each(source.document(dir + "npcs.xml"), "NPC", [&](const Element& e) {
         const int npc = number(e, "Code");
         data.npc_spots.emplace(npc, NpcSpot{id, npc, {number(e, "X"), number(e, "Y")}});
+        // ScriptID chỉ dùng cho dịch vụ (B3): sai hoặc thiếu thì coi như NPC không có script.
+        if (const auto script = as_int(text(e, "ScriptID")); script && *script > 0) scripts.push_back({id, npc, *script});
     });
     each(source.document(dir + "teleports.xml"), "Teleport", [&](const Element& e) {
         data.all_gates.push_back({id, number(e, "Code"), {number(e, "X"), number(e, "Y")}, number(e, "Radius"),
@@ -401,7 +493,452 @@ void load_map(Source& source, int id, int level, const std::string& code,
     data.maps.emplace(id, std::move(info));
 }
 
-struct MapEntry { int level = 0; std::string code; };
+bool truthy(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value == "1" || value == "true";
+}
+
+// Số nguyên không bắt buộc, đọc dễ dãi: thiếu hoặc sai thì fallback (dữ liệu B3 không làm hỏng lần nạp cũ).
+int loose(const Element& element, std::string_view key, int fallback = 0) {
+    return as_int(text(element, key)).value_or(fallback);
+}
+
+// Phái và nhánh: Faction.xml, trọng số tiềm năng theo FactionID + SubID trong FactionAttributes.xml.
+void load_factions(Source& source, Data& data) {
+    const std::string factions = "Config/KT_Faction/Faction.xml";
+    const std::string attributes = "Config/KT_Faction/FactionAttributes.xml";
+    if (!source.exists(factions)) return;
+    const auto root = source.document(factions);
+    std::map<std::pair<int, int>, std::array<int, 4>> weights;
+    if (source.exists(attributes))
+        each(source.document(attributes), "Attribute", [&](const Element& e) {
+            weights.emplace(std::pair{loose(e, "FactionID", -1), loose(e, "SubID", -1)},
+                            std::array<int, 4>{loose(e, "StrPerLevel"), loose(e, "DexPerLevel"), loose(e, "StaPerLevel"), loose(e, "IntPerLevel")});
+        });
+    each(root, "Faction", [&](const Element& e) {
+        FactionDef faction;
+        faction.id = number(e, "ID");
+        faction.name = text(e, "Name");
+        faction.element = loose(e, "Elemental");
+        faction.sex_limit = loose(e, "Gender", -1);
+        for (const auto& sub : e.children) {
+            if (sub.name != "Sub") continue;
+            FactionRoute route;
+            route.id = number(sub, "ID");
+            route.name = text(sub, "Name");
+            route.physical = truthy(text(sub, "IsPhysical"));
+            for (const auto& skill : sub.children)
+                if (skill.name == "Skill") route.skills.push_back(number(skill, "ID"));
+            if (const auto w = weights.find({faction.id, route.id}); w != weights.end()) route.potential_weights = w->second;
+            faction.routes.push_back(std::move(route));
+        }
+        data.faction_list.push_back(std::move(faction));
+    });
+}
+
+void load_skills(const Element& skills, Data& data) {
+    each(skills, "Skill", [&](const Element& e) {
+        const auto id = as_int(text(e, "ID"));
+        if (!id) return;
+        SkillDef def{*id, loose(e, "FactionID"), loose(e, "SubID"), loose(e, "RequireLevel"),
+                     loose(e, "MaxSkillLevel"), truthy(text(e, "IsPhysical")), truthy(text(e, "IsDamageSkill"))};
+        // B4: thuộc tính server kiểm khi đánh (KTSkillManager.cs:283-360).
+        def.type = loose(e, "Type");
+        def.target_enemy = text(e, "TargetType") == "enemy";
+        def.range = loose(e, "AttackRadius");
+        def.melee = truthy(text(e, "IsMelee"));
+        def.aura = truthy(text(e, "IsArua"));
+        def.weapon_limit = loose(e, "WeaponLimit");
+        def.horse_limit = truthy(text(e, "HorseLimit"));
+        data.skill_defs.emplace(*id, std::move(def));
+    });
+}
+
+const std::string lua_root = "../LuaScripts/";
+
+// Dir trong ScriptIndex.xml thành đường dẫn tương đối với config_root; không cho thoát khỏi LuaScripts.
+std::optional<std::string> script_file(std::string dir) {
+    std::replace(dir.begin(), dir.end(), '\\', '/');
+    const fs::path path(dir);
+    if (dir.empty() || path.is_absolute()) return std::nullopt;
+    for (const auto& part : path)
+        if (part == ".." || part == ".") return std::nullopt;
+    return lua_root + path.generic_string();
+}
+
+// Vật phẩm có script: ItemDef::script > 0 của đúng danh mục server nạp (sửa ở contract B4, không còn đọc TotalItem).
+std::vector<std::pair<int, int>> item_scripts(const Data& data) {
+    std::vector<std::pair<int, int>> out;
+    for (const auto& [id, def] : data.item_defs)
+        if (id > 0 && def.script > 0) out.emplace_back(id, def.script);
+    return out;
+}
+
+// Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md): vào phái,
+// cửa hàng, sửa đồ, dã luyện, dùng vật phẩm (lua.hpp) và dịch chuyển (travel.hpp). Mỗi file Lua đọc một lần.
+void load_services(Source& source, std::vector<NpcScript> npcs, Data& data) {
+    if (!source.exists(lua_root + "ScriptIndex.xml")) return;
+    std::map<int, std::string> index;
+    each(source.document(lua_root + "ScriptIndex.xml"), "Script", [&](const Element& e) {
+        const auto id = as_int(text(e, "ID"));
+        if (!id || *id <= 0) return;
+        if (auto file = script_file(text(e, "Dir"))) index.emplace(*id, std::move(*file));
+    });
+    // Bảng hằng của ScriptGlobal.lua đọc một lần, dùng cho phái theo map (B3) và bảng đích Xa Phu (travel).
+    lua::Tables globals;
+    if (source.exists(lua_root + "ScriptGlobal.lua")) globals = lua::tables(source.read(lua_root + "ScriptGlobal.lua"));
+    const auto faction_of_map = lua::faction_by_map(globals);
+    const auto items = item_scripts(data);
+    std::sort(npcs.begin(), npcs.end());
+    npcs.erase(std::unique(npcs.begin(), npcs.end()), npcs.end());
+
+    // Đọc mỗi file Lua được trỏ tới một lần, theo thứ tự ScriptID (SHA cố định).
+    std::set<int> used;
+    for (const auto& n : npcs) used.insert(n.script);
+    for (const auto& [item, script] : items) used.insert(script);
+    std::map<std::string, std::string> sources;
+    for (const int script : used)
+        if (const auto it = index.find(script); it != index.end() && !sources.contains(it->second) && source.exists(it->second))
+            sources.emplace(it->second, source.read(it->second));
+
+    std::map<std::pair<int, bool>, std::vector<lua::Action>> analyzed;
+    const auto actions = [&](int script, bool item) -> const std::vector<lua::Action>& {
+        auto [it, fresh] = analyzed.try_emplace({script, item});
+        if (fresh)
+            if (const auto file = index.find(script); file != index.end())
+                if (const auto text = sources.find(file->second); text != sources.end())
+                    it->second = lua::analyze(text->second, item ? "OnUse" : "OnOpen");
+        return it->second;
+    };
+    const auto add = [&](const lua::Action& a, int script, int npc, int map, int item) {
+        NpcService s;
+        s.kind = a.kind;
+        s.script = script;
+        s.npc = npc;
+        s.map = map;
+        s.item = item;
+        s.selections = a.selections;
+        s.shop = a.shop;
+        s.min_level = a.min_level;
+        s.free_slots = a.free_slots;
+        if (a.kind == NpcServiceKind::join_faction) {
+            switch (a.faction_from) {
+            case lua::Action::FactionFrom::fixed: s.faction = a.faction; break;
+            case lua::Action::FactionFrom::chosen: s.faction_selection_base = a.faction_selection_base; break;
+            case lua::Action::FactionFrom::by_map: {
+                const auto f = faction_of_map.find(map);
+                if (item || f == faction_of_map.end()) return;   // map không có trong bảng phái: không phải dịch vụ
+                s.faction = f->second;
+                break;
+            }
+            }
+        }
+        data.service_list.push_back(std::move(s));
+    };
+    for (const auto& n : npcs)
+        for (const auto& a : actions(n.script, false)) add(a, n.script, n.npc, n.map, 0);
+    for (const auto& [item, script] : items)
+        for (const auto& a : actions(script, true)) add(a, script, 0, 0, item);
+
+    // Dịch chuyển bằng NPC (contract đi đường an toàn): nhánh player:ChangeScene theo map đặt NPC (travel.hpp). Mỗi
+    // (NPC, map) một bộ dịch vụ, mỗi đích một phần tử (lựa chọn đầu tiên theo thứ tự hội thoại). Đích phải là map đã
+    // nạp, không phải phụ bản, khác map đặt NPC.
+    std::map<std::pair<int, int>, std::vector<travel::Hop>> hops_of;    // (script, map đặt NPC)
+    std::set<std::tuple<int, int, int>> done;                           // (map, npc, script)
+    for (const auto& n : npcs) {
+        if (!done.insert({n.map, n.npc, n.script}).second) continue;
+        const auto file = index.find(n.script);
+        if (file == index.end()) continue;
+        const auto text = sources.find(file->second);
+        if (text == sources.end()) continue;
+        auto [hops, fresh] = hops_of.try_emplace({n.script, n.map});
+        if (fresh) hops->second = travel::analyze(text->second, n.map, globals);
+        std::set<int> reached;
+        for (const auto& hop : hops->second) {
+            const auto to = data.maps.find(hop.to_map);
+            if (to == data.maps.end() || to->second.copy_scene || hop.to_map == n.map || !reached.insert(hop.to_map).second) continue;
+            NpcService s;
+            s.kind = NpcServiceKind::travel;
+            s.script = n.script;
+            s.npc = n.npc;
+            s.map = n.map;
+            s.selections = hop.selections;
+            s.to_map = hop.to_map;
+            s.arrive = hop.arrive;
+            s.price = hop.price;
+            s.currency = hop.currency;
+            data.service_list.push_back(std::move(s));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// B4: vật phẩm, cửa hàng, giá trị trang bị, chế đồ, điểm hồi sinh. Thiếu file thì phần đó rỗng, không phải lỗi.
+
+// Số nguyên 64 bit không bắt buộc: thiếu thì fallback, có mà sai thì lỗi.
+std::int64_t number64_or(const Element& element, std::string_view key, std::int64_t fallback) {
+    const auto* raw = element.attribute(key);
+    if (!raw || raw->empty()) return fallback;
+    const auto value = as_int64(*raw);
+    if (!value) fail("thẻ " + element.name + " sai số " + std::string(key));
+    return *value;
+}
+
+// bool của XmlSerializer: "true"/"false"/"1"/"0"; thiếu thì fallback, giá trị khác là lỗi như server.
+bool boolean_or(const Element& element, std::string_view key, bool fallback) {
+    const auto* raw = element.attribute(key);
+    if (!raw || raw->empty()) return fallback;
+    if (*raw == "true" || *raw == "1") return true;
+    if (*raw == "false" || *raw == "0") return false;
+    fail("thẻ " + element.name + " sai bool " + std::string(key));
+}
+
+// Danh mục vật phẩm đúng thứ tự ItemManager.ItemSetup của server Linux (KiemThe/Core/Item/ItemManager.cs:40-90, 674-760).
+// Đây là danh sách file server nạp (code server), không phải danh sách vật phẩm duyệt tay.
+constexpr const char* item_files[] = {
+    "BasicItem/amulet.xml", "BasicItem/armor.xml", "BasicItem/belt.xml", "BasicItem/book.xml", "BasicItem/boots.xml",
+    "BasicItem/chop.xml", "BasicItem/cuff.xml", "BasicItem/helm.xml", "BasicItem/horse.xml", "BasicItem/mantle.xml",
+    "BasicItem/meleeweapon.xml", "BasicItem/necklace.xml", "BasicItem/pendant.xml", "BasicItem/rangeweapon.xml",
+    "BasicItem/ring.xml", "BasicItem/signet.xml", "BasicItem/zhen.xml",
+    "Crafting/amulet.xml", "Crafting/armor.xml", "Crafting/belt.xml", "Crafting/boots.xml", "Crafting/cuff.xml",
+    "Crafting/helm.xml", "Crafting/meleeweapon.xml", "Crafting/necklace.xml", "Crafting/pendant.xml",
+    "Crafting/rangeweapon.xml", "Crafting/ring.xml",
+    "SetItem/greenequip.xml",
+    "Other/medicine.xml", "Other/scriptitem.xml", "Other/stuffitem.xml", "Other/taskquest.xml"};
+
+// Mỗi <ItemData> thành ItemDef (ItemDef.cs: ItemData). Thuộc tính thiếu lấy mặc định của XmlSerializer (số 0,
+// BuffID/ScriptID -1 rồi đổi thành 0); Stack thiếu giữ 1 của contract. ItemID trùng là lỗi (ToDictionary).
+void load_items(Source& source, Data& data) {
+    for (const char* name : item_files) {
+        const std::string file = std::string("Config/KT_Item/") + name;
+        if (!source.exists(file)) continue;
+        each(source.document(file), "ItemData", [&](const Element& e) {
+            ItemDef d;
+            d.id = number(e, "ItemID");
+            d.name = text(e, "Name");
+            d.genre = number_or(e, "Genre", 0);
+            d.detail = number_or(e, "DetailType", 0);
+            d.category = number_or(e, "Category", 0);
+            d.particular = number_or(e, "ParticularType", 0);
+            d.level = number_or(e, "Level", 0);
+            d.stack = number_or(e, "Stack", 1);
+            d.price = number_or(e, "Price", 0);
+            d.value = number64_or(e, "ItemValue", 0);
+            d.series = number_or(e, "Series", 0);
+            d.bind_type = number_or(e, "BindType", 0);
+            d.req_level = number_or(e, "ReqLevel", 0);
+            d.buff = std::max(number_or(e, "BuffID", -1), 0);
+            d.consumed = boolean_or(e, "DeductOnUse", false);
+            d.script = std::max(number_or(e, "ScriptID", -1), 0);
+            d.artifact = boolean_or(e, "IsArtifact", false);
+            std::vector<contracts::ItemMagic> green, hidden;
+            for (const auto& c : e.children) {
+                if (c.name == "ListReqProp") d.requirements.push_back({number_or(c, "ReqPropType", 0), number_or(c, "ReqPropValue", 0)});
+                else if (c.name == "MedicineProp")
+                    d.effects.push_back({text(c, "MagicName"), number_or(c, "Value", 0), number64_or(c, "Time", 0) * 1000 / 18});
+                else if (c.name == "GreenProp") green.push_back({text(c, "MagicName"), number_or(c, "MagicLevel", 0)});
+                else if (c.name == "HiddenProp") hidden.push_back({text(c, "MagicName"), number_or(c, "MagicLevel", 0)});
+            }
+            d.magic = std::move(green);
+            d.magic.insert(d.magic.end(), hidden.begin(), hidden.end());
+            const int id = d.id;
+            if (!data.item_defs.emplace(id, std::move(d)).second) fail("trùng ItemID " + std::to_string(id) + " (" + file + ")");
+        });
+    }
+}
+
+// MoneyType của ShopTab (Entities/Enumeration.cs: MoneyType).
+std::string currency(int money_type) {
+    switch (money_type) {
+    case 0: return "bound_silver";
+    case 1: return "silver";
+    case 2: return "coin";
+    case 3: return "bound_coin";
+    case 4: return "guild_money";
+    case 5: return "store_money";
+    default: return "money_type_" + std::to_string(money_type);
+    }
+}
+
+// Món bán: dịch vụ shop mở bằng NPC x ShopTab.xml x ShopItem.xml x ItemDef (ShopManager.BuyItem, ShopManager.cs:216-330).
+// Server lấy ShopTab và ShopItem đầu tiên trùng mã (FirstOrDefault); vật phẩm không có trong danh mục thì không bán được.
+void load_shops(Source& source, Data& data) {
+    const std::string tabs_file = "Config/KT_Shop/ShopTab.xml";
+    const std::string items_file = "Config/KT_Shop/ShopItem.xml";
+    if (!source.exists(tabs_file) || !source.exists(items_file)) return;
+    struct Goods {
+        int item = 0, bind = 0, goods_index = -1, goods_price = -1, limit_kind = -1, limit = -1;
+        bool restricted = false;
+    };
+    std::map<int, Goods> goods;
+    each(source.document(items_file), "ShopItem", [&](const Element& e) {
+        Goods g;
+        g.item = number_or(e, "ItemID", 0);
+        g.bind = number_or(e, "Bind", 0);
+        g.goods_index = number_or(e, "GoodsIndex", -1);
+        g.goods_price = number_or(e, "GoodsPrice", -1);
+        g.limit_kind = number_or(e, "LimitType", -1);
+        g.limit = number_or(e, "LimitValue", -1);
+        g.restricted = number_or(e, "ReputeDBID", -1) != -1 || number_or(e, "OfficialLevel", -1) != -1 ||
+                       number_or(e, "Honor", -1) != -1 || number_or(e, "TongFund", -1) != -1;
+        goods.try_emplace(number(e, "ID"), g);
+    });
+    struct Tab { int money = 0, discount = 0; bool timed = false; std::vector<int> offers; };
+    std::map<int, Tab> tabs;
+    each(source.document(tabs_file), "ShopTab", [&](const Element& e) {
+        Tab t;
+        t.money = number_or(e, "MoneyType", 0);
+        t.discount = number_or(e, "Discount", 0);
+        t.timed = !text(e, "TimeSaleStart").empty() || !text(e, "TimeSaleEnd").empty();
+        for (const auto& c : e.children) {
+            if (c.name != "ShopItem") continue;
+            const auto id = as_int(c.text);
+            if (!id) fail(tabs_file + ": <ShopItem> sai số");
+            t.offers.push_back(*id);
+        }
+        tabs.try_emplace(number(e, "ShopID"), std::move(t));
+    });
+
+    // Chỉ dịch vụ mở bằng NPC: món bán gắn với nơi đặt NPC (ShopOffer::map, npc). Cùng NPC và ShopTab mà nhiều đường
+    // hội thoại thì giữ đường đọc trước (ngắn nhất, analyze đi theo chiều rộng).
+    std::set<std::tuple<int, int, int, int>> seen;
+    for (const auto& svc : data.service_list) {
+        if (svc.kind != NpcServiceKind::shop || svc.npc == 0) continue;
+        const auto tab = tabs.find(svc.shop);
+        if (tab == tabs.end()) continue;
+        for (const int id : tab->second.offers) {
+            const auto g = goods.find(id);
+            if (g == goods.end()) continue;
+            const auto* def = data.item(g->second.item);
+            if (!def || !seen.emplace(svc.map, svc.npc, svc.shop, id).second) continue;
+            ShopOffer o;
+            o.map = svc.map;
+            o.npc = svc.npc;
+            o.shop = svc.shop;
+            o.tab = svc.shop;
+            o.offer = id;
+            o.item = g->second.item;
+            // ShopManager.cs:270-290: shop đồng, đồng khóa tính GoodsPrice; loại khác tính Price của vật phẩm.
+            const int money = tab->second.money;
+            o.price = money == 2 || money == 3 ? g->second.goods_price : def->price;
+            o.currency = currency(money);
+            o.selections = svc.selections;
+            o.discount = tab->second.discount;
+            o.bind = g->second.bind;
+            if (g->second.goods_index != -1) {
+                o.barter_item = g->second.goods_index;
+                o.barter_count = g->second.goods_price;
+            }
+            o.limit_kind = g->second.limit_kind;
+            o.limit = g->second.limit;
+            o.restricted = g->second.restricted || tab->second.timed;
+            data.offer_map[o.item].push_back(std::move(o));
+        }
+    }
+    for (auto& [item, list] : data.offer_map)
+        std::sort(list.begin(), list.end(), [](const ShopOffer& a, const ShopOffer& b) {
+            return std::tie(a.map, a.npc, a.shop, a.offer) < std::tie(b.map, b.npc, b.shop, b.offer);
+        });
+}
+
+// Tên KE_ITEM_EQUIP_DETAILTYPE (KiemThe/Entities/Enumeration.cs:281-370) ra DetailType, như XmlSerializer đọc enum
+// EquipType của Equip_Type_Rate. Đây là bảng enum của code server, không phải dữ liệu game duyệt tay.
+int equip_detail(const std::string& name) {
+    static const std::map<std::string, int, std::less<>> names{
+        {"equip_meleeweapon", 1}, {"equip_rangeweapon", 2}, {"equip_armor", 3}, {"equip_ring", 4}, {"equip_necklace", 5},
+        {"equip_amulet", 6}, {"equip_boots", 7}, {"equip_belt", 8}, {"equip_helm", 9}, {"equip_cuff", 10},
+        {"equip_pendant", 11}, {"equip_horse", 12}, {"equip_mask", 13}, {"equip_book", 14}, {"equip_zhen", 15},
+        {"equip_signet", 16}, {"equip_mantle", 17}, {"equip_chop", 18}, {"equip_detailnum", 18}};
+    const auto it = names.find(name);
+    if (it == names.end()) fail("ItemValueCaculation.xml: EquipType không có trong KE_ITEM_EQUIP_DETAILTYPE: " + name);
+    return it->second;
+}
+
+// Bảng giá trị trang bị: ItemValueCaculation.xml (ItemValueObject.cs) và MagicAttribLevel.xml. Mục trùng khóa: giữ mục
+// đầu, như server tra bằng FirstOrDefault.
+void load_values(Source& source, Data& data) {
+    auto& t = data.value_table;
+    const std::string calc = "Config/KT_Item/ItemValueCaculation.xml";
+    if (source.exists(calc)) {
+        const auto root = source.document(calc);
+        for (const auto& e : root.children) {
+            if (e.name == "List_Equip_Type_Rate") t.type_rate.try_emplace(equip_detail(text(e, "EquipType")), number(e, "Value"));
+            else if (e.name == "List_Equip_Level") t.level_rate.try_emplace(number(e, "Level"), number(e, "Value"));
+            else if (e.name == "List_Enhance_Value") t.enhance_value.try_emplace(number(e, "EnhanceTimes"), number64_or(e, "Value", 0));
+            else if (e.name == "List_Equip_Random_Pos") t.magic_position_rate.try_emplace(number(e, "MAGIC_POS"), number(e, "Value"));
+            else if (e.name == "Magic_Combine_Def") {
+                for (const auto& c : e.children) {
+                    if (c.name == "MagicSourceDef") t.combine_source.try_emplace(text(c, "MagicName"), number(c, "Index"));
+                    if (c.name != "MagicDescDef") continue;
+                    // ListValue là List<int> ghi cách nhau bằng khoảng trắng.
+                    std::vector<double> values;
+                    std::string list = text(c, "ListValue");
+                    std::replace_if(list.begin(), list.end(), [](unsigned char ch) { return ch == '\t' || ch == '\r' || ch == '\n'; }, ' ');
+                    for (const auto part : split(list, ' ')) {
+                        if (part.empty()) continue;
+                        const auto v = as_int(part);
+                        if (!v) fail(calc + ": ListValue sai số");
+                        values.push_back(*v);
+                    }
+                    t.combine_target.try_emplace(text(c, "MagicName"), std::move(values));
+                }
+            }
+        }
+    }
+    const std::string levels = "Config/KT_Item/MagicAttribLevel.xml";
+    if (source.exists(levels))
+        each(source.document(levels), "MagicAttribLevel", [&](const Element& e) {
+            t.magic_value.try_emplace(std::pair{text(e, "MagicName"), number(e, "Level")}, number64_or(e, "ItemValue", 0));
+        });
+}
+
+// Kỹ năng sống và công thức: LifeSkill.xml (ItemCraftingDef.cs: LifeSkillData.Parse, Recipe.Parse). Theo ID tăng dần;
+// ID công thức trùng thì giữ công thức đầu (server tra FirstOrDefault).
+void load_crafting(Source& source, Data& data) {
+    const std::string file = "Config/KT_Item/LifeSkill.xml";
+    if (!source.exists(file)) return;
+    const auto root = source.document(file);
+    std::map<int, LifeSkillDef> skills;
+    std::map<int, RecipeDef> recipes;
+    for (const auto& e : root.children) {
+        if (e.name == "TotalSkill") {
+            LifeSkillDef d;
+            d.id = number(e, "Belong");
+            d.name = text(e, "Name");
+            d.gene = number(e, "Gene");
+            d.max_level = number(e, "MaxLevel");
+            skills.try_emplace(d.id, std::move(d));
+        } else if (e.name == "TotalRecipe") {
+            RecipeDef r;
+            r.id = number(e, "ID");
+            r.name = text(e, "Name");
+            r.skill = number(e, "Belong");
+            r.skill_level = number(e, "SkillLevel");
+            r.cost = number(e, "Cost");
+            r.exp = number(e, "ExpGain");
+            r.make_ms = static_cast<std::int64_t>(number(e, "MakeTime")) * 1000 / 18;
+            for (const auto& c : e.children) {
+                if (c.name == "ListStuffRequest") r.materials.push_back({number(c, "ItemTemplateID"), number(c, "Number")});
+                else if (c.name == "ListProduceOut")
+                    r.products.push_back({number(c, "ItemTemplateID"), number(c, "Rate"), number(c, "Bind")});
+            }
+            recipes.try_emplace(r.id, std::move(r));
+        }
+    }
+    for (auto& [id, d] : skills) data.life_skill_list.push_back(std::move(d));
+    for (auto& [id, r] : recipes) data.recipe_list.push_back(std::move(r));
+}
+
+// Điểm hồi sinh mặc định: mọi thẻ con của NewbieVillages.xml (KTGlobal.cs:2179-2190, NewbieVillage.Parse); dòng bị
+// comment không phải thẻ.
+void load_revives(Source& source, Data& data) {
+    const std::string file = "Config/KT_Setting/NewbieVillages.xml";
+    if (!source.exists(file)) return;
+    for (const auto& e : source.document(file).children)
+        if (e.name == "Village") data.revive_list.push_back({number(e, "ID"), {number(e, "PosX"), number(e, "PosY")}});
+}
+
+struct MapEntry { int level = 0; std::string code; std::string type; };
 
 std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     Source source(config_root);
@@ -421,11 +958,20 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
         const auto code = text(e, "MapCode");
         if (code.empty() || code == "." || code == ".." || code.find_first_of("/\\") != std::string::npos)
             fail("MapCode không hợp lệ ở map " + std::to_string(id));
-        if (!entries.emplace(id, MapEntry{number(e, "MapLevel"), code}).second) fail("trùng ID map");
+        if (!entries.emplace(id, MapEntry{number(e, "MapLevel"), code, text(e, "MapType")}).second) fail("trùng ID map");
         if (entries.size() > max_maps) fail("quá nhiều map");
     });
-    for (const auto& [id, entry] : entries) load_map(source, id, entry.level, entry.code, catalog, *data);
+    std::vector<NpcScript> npc_scripts;
+    for (const auto& [id, entry] : entries) load_map(source, id, entry.level, entry.code, entry.type, catalog, *data, npc_scripts);
     if (data->maps.empty()) fail("không nạp được map nào");
+    load_skills(skills, *data);
+    load_factions(source, *data);
+    load_items(source, *data);
+    load_services(source, std::move(npc_scripts), *data);
+    load_shops(source, *data);
+    load_values(source, *data);
+    load_crafting(source, *data);
+    load_revives(source, *data);
 
     data->sha = source.hex();
     return data;

@@ -1,6 +1,6 @@
 // Tiêu chí xong trên config server thật (contract đi đường an toàn). Ca chạy thật: Minh Giáo cấp 12 ở map 6 đi tới map
 // 38 (nhiệm vụ 137) bị đánh chết ở map quái cấp cao khi chỉ đi cổng. Đạt khi có đường không qua map trung gian nào có
-// quái thường cấp > 12 + 5. Chỉ build khi bật -DKTMBOT_TRAVEL_CRITERIA=ON. Nhận thư mục resources/Config qua tham số
+// quái thường cấp > 12 + 5. Chạy ở mọi lần build. Nhận thư mục resources/Config qua tham số
 // hoặc KTMBOT_SERVER_CONFIG; không có thì thoát 77 (CTest ghi bỏ qua). Không có map hay NPC nào viết tay ngoài ca
 // được giao (6, 38, cấp 12).
 #include "../contract/movement.hpp"
