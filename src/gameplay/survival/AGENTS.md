@@ -10,9 +10,28 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 
 `make_survival(policy, data, ports)` trả `Survival`.
 
-Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
+Config hành vi (contract `config/README.md`): Survival override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
+bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
+mặc định trong code. Chưa nhận config thì `tick` trả `failed` với lý do rõ. `set_behavior(Behavior)` còn trong
+`ports.hpp` nhưng không làm gì; tham số `policy` của `make_survival` không được đọc (cả hai bỏ ở PR contract cuối,
+bước 8). Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`. Khóa:
 
-Khóa: chung + ngưỡng tùy chọn có mặc định (B4, thiếu thì dùng mặc định, có mà sai thì `failed`): `sit_hp_percent` 40, `sit_timeout_ms` 180000, `sit_entry_settle_ms` 1000, `revive_max` 16, `potion_hp_percent` 50, `potion_mp_percent` 0 (tắt), `potion_max_uses` 100, `potion_reply_ms` (= `reply_ms`), `item_click_ms` 500, `potion_stock` 5 (số bình mua lại khi hết; 0 là không mua). Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`, mỗi mẻ `Behavior::food_batch` món) chỉ khi `set_focus` báo đang săn TaskType 1/2 chưa đủ tiến độ, như đường cũ. Kiểm hồi phục so cả nhiệm vụ, tiến độ trong focus. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
+| Khóa | Dùng ở |
+|---|---|
+| `food_buy`, `food_min`, `food_batch`, `food_money` | thức ăn dùng được ít hơn `food_min` thì mua cho túi có `food_batch` phần; tiền theo `food_money` (cả khi mua bình) |
+| `food_eat` | ăn khi không còn buff thức ăn (chỉ khi đang săn, như đường cũ) |
+| `potion`, `potion_hp_percent`, `potion_mp_percent` | uống bình khi dưới ngưỡng; ngưỡng 0 là không uống bình loại đó |
+| `potion_min`, `potion_stock` | bình máu ít hơn `potion_min` thì mua cho đủ `potion_stock`; `potion_stock` 0 là không mua |
+| `potion_max_uses`, `potion_reply_ms`, `item_click_ms` | trần số lần uống mỗi phiên, chờ xác nhận, khoảng click của luật bình |
+| `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành, trần mỗi giờ và mỗi phiên |
+| `sit_hp_percent`, `sit_timeout_ms`, `sit_entry_settle_ms`, `sit_map_types` | ngồi hồi ở map có `MapType` thuộc `sit_map_types` |
+| `supply_retry_ms` | Buyer từ chối thì chờ chừng này mới thử mua lại |
+| `supply_only_when_hunting` | bật: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ; tắt: thiếu là mua |
+| `supply_use_choice` | `strongest`/`weakest`: dùng món có `per_tick` lớn nhất/nhỏ nhất trong túi (bình và thức ăn) |
+| `supply_buy_choice` | `cheapest`/`strongest`: mua món rẻ nhất/hồi nhiều nhất trong `offers` (bằng nhau thì rẻ hơn) |
+| `decision_ms`, `reply_ms` | nhịp quyết định, chờ server |
+
+Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) theo các khóa trên. Kiểm hồi phục so cả nhiệm vụ, tiến độ trong focus. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
 
 ## Hồi sinh, thuốc, thức ăn từ dữ liệu server (contract B4)
 
@@ -23,16 +42,16 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
   `reason=revive handled by server for map type <type>`, không `failed`. Không dùng lựa chọn 2 (hồi tại chỗ cần
   buff hồi sinh). Ca chạy thật: bot cấp 12 chết ở map 38 (`MapType="fight"`) từng dừng với `main-recovery=BLOCKED
   reason=dead role outside reviewed town revival maps`; sau B4 về map 6 (NewbieVillages).
-- Ngồi hồi: như cũ; `MapInfo::sit_heal_hp` chỉ để ghi log, không chặn. Ngưỡng ở khóa `sit_hp_percent` (mặc định 40),
-  `sit_timeout_ms`, `sit_entry_settle_ms`.
+- Ngồi hồi: như cũ; `MapInfo::sit_heal_hp` chỉ để ghi log, không chặn. Ngưỡng ở khóa `sit_hp_percent`,
+  `sit_timeout_ms`, `sit_entry_settle_ms`; loại map ở `sit_map_types` (không còn hàm `safe_map` viết cứng).
 - Bình: `consumables(data)` có `food == false`, `min_level <= cấp`, `usable_here(data, map, item)`; uống khi máu
   (nội lực) dưới `potion_hp_percent` (`potion_mp_percent`) và chưa có buff đó; mua lại qua Buyer
   (`PurchaseGoal{item, ...}` lấy currency từ `offers`). Giới hạn `potion_max_uses`, `potion_reply_ms`.
 - Thức ăn: `consumables(data)` có `food == true`, `min_level <= cấp`, `usable_here`; ăn khi chưa có buff thức ăn nào
-  trong `recovery_buffs(data)`; chọn món có `per_tick` lớn nhất trong túi, không có thì mua món rẻ nhất có bán
-  (`food_stock` món, mặc định 5). Ca chạy thật: `food item/map/level permission not reviewed` không còn; ở map 38
+  trong `recovery_buffs(data)`; chọn món trong túi theo `supply_use_choice`, không có thì mua theo `supply_buy_choice`
+  cho túi có `food_batch` phần. Ca chạy thật: `food item/map/level permission not reviewed` không còn; ở map 38
   thức ăn 128 dùng được vì MapSetting map 38 không cấm.
-- Click vật phẩm theo `Ports::clicks` (khoảng cách `item_click_ms`, mặc định 500, `KTGlobal.cs:305`).
+- Click vật phẩm theo `Ports::clicks` (khoảng cách `item_click_ms`, `minimum` 500 trong schema vì `KTGlobal.cs:305`).
 - Tiêu chí xong của PR cài đặt:
   - `tests/b4_criteria_test.cpp` (`module_gameplay_survival_b4_criteria`) đạt, bỏ điều kiện `KTMBOT_B4_CRITERIA`.
   - Test cài đặt: chết ở map `fight` không có khóa `hunt-recovery` thì gửi lựa chọn 1 và báo `region_entry` tới map
@@ -41,7 +60,8 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
 
 ## Contract dùng
 
-`libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
+`libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`,
+`libs/gametypes/src/contract/behavior_config.hpp`.
 
 ## Code chuyển về đây
 

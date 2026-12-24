@@ -3,6 +3,7 @@
 // của ktmcore với túi/ví/NPC đặt tay, GameIo ghi lại gói đã gửi (lệnh và nội dung), Mover và Buyer giả. Mã vật phẩm,
 // NPC, map trong test chỉ là dữ liệu giả, không phải danh sách duyệt tay.
 #include "../../../../libs/gametypes/src/contract/ports.hpp"
+#include "behavior_fixture.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <ktmcore/session/batch.hpp>
 #include <iostream>
@@ -53,10 +54,13 @@ inline c::ItemDef equip(int id,int detail,int category,int level,I value,std::ve
     c::ItemDef i;i.id=id;i.genre=1;i.detail=detail;i.category=category;i.level=level;i.value=value;i.requirements=std::move(req);
     i.price=20;return i;
 }
-inline g::PolicyValues policy(){
-    return {{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
-            {"max_waypoints","64"},{"origin_tolerance","20"},{"arrival_tolerance","10"}};
+// Config hành vi của test: behavior.default.json + nhịp ngắn của test + extra (đối tượng JSON, không có ngoặc ngoài).
+inline std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
+    return fixture::behavior(std::string(R"({"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10)")+
+                             (extra.empty()?"":","+extra)+"}");
 }
+// Gắn config cho Capability vừa tạo.
+template<class T> T configured(T cap,const std::string& extra=""){cap->set_behavior_config(cfg(extra));return cap;}
 // Một dòng GoodsData của túi.
 inline s::Object goods(I db,I item,I count=1,I slot=-1,I forge=0,I binding=1){
     return {{1,n(db)},{2,n(item)},{3,n(slot)},{4,n(forge)},{6,s::Value{std::string("1900-01-01 12:00:00")}},{7,n(0)},

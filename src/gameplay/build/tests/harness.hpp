@@ -1,6 +1,7 @@
 #pragma once
 // Khung test chung (chép trong từng module vì test của module không include module khác):
 // GameData giả trong bộ nhớ, World của core, GameIo với nhật ký và gửi gói ghi lại.
+#include "behavior_fixture.hpp"
 #include "../../../../libs/gametypes/src/contract/ports.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <iostream>
@@ -39,9 +40,9 @@ struct Data final : c::GameData {
         return kind==c::NpcServiceKind::join_faction?joins:std::vector<c::NpcService>{};
     }
 };
-inline ktmbot::gameplay::PolicyValues policy(){
-    return {{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
-            {"max_waypoints","64"},{"origin_tolerance","20"},{"arrival_tolerance","10"}};
+// Config hành vi của test: behavior.default.json + nhịp ngắn của test + extra (cặp khóa JSON, không có ngoặc ngoài).
+inline std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
+    return fixture::behavior(std::string(R"({"decision_ms":500,"reply_ms":3000)")+(extra.empty()?"":","+extra)+"}");
 }
 struct World {
     ktmcore::session::Receiver receiver;

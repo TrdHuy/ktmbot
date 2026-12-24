@@ -4,7 +4,6 @@
 // thường theo loại vũ khí đã học, cuối cùng là đòn thường GameData; server từ chối kỹ năng thì thử kỹ năng kế.
 // Đi lại qua Mover; thuốc và thức ăn thuộc Survival nên không nằm ở đây.
 #include "contract/combat.hpp"
-#include "policy_values.hpp"
 #include "quest_hunt.hpp"
 #include "terrain.hpp"
 #include <algorithm>
@@ -35,8 +34,8 @@ class BasicHunter final : public Hunter {
     };
     Mover& mover_;
     std::shared_ptr<const contracts::GameData> data_;
-    policy::Bounded limits_;
-    unsigned reject_limit_=0;
+    // Config hành vi (config/README.md): đọc ở mỗi quyết định, không chép ra biến có giá trị mặc định.
+    std::shared_ptr<const contracts::BehaviorConfig> config_;
     std::optional<HuntGoal> goal_;
     std::map<std::pair<int,int>,std::optional<HuntResource>> resources_;
     std::map<int,std::shared_ptr<const Terrain>> terrain_;
@@ -53,6 +52,9 @@ class BasicHunter final : public Hunter {
     std::string reason_,last_block_;
     contracts::SessionIdentity bound_;
 
+    std::uint64_t decision_ms()const{return std::uint64_t(config_->integer("decision_ms"));}
+    std::uint64_t reply_ms()const{return std::uint64_t(config_->integer("reply_ms"));}
+    float arrival_tolerance()const{return float(config_->integer("arrival_tolerance"));}
     // HuntGoal.why là mã nhiệm vụ (giữ dòng log cũ "task=<id>").
     std::string task()const{return goal_&&!goal_->why.empty()?goal_->why:"0";}
     int task_id()const{
@@ -108,24 +110,46 @@ class BasicHunter final : public Hunter {
             const auto* item=data_->item(int(wire::number(row,2)));
             ctx.weapon_category=item?item->category:-1;
         }
-        // Server không lưu nhánh (KPlayerFaction bỏ routeID): như Builder, nhánh có kỹ năng riêng đã học, nếu chưa có
-        // thì routes[role_id % số nhánh].
+        // Server không lưu nhánh (KPlayerFaction bỏ routeID): đoán như Builder chọn (AGENTS build): build_branch khác 0
+        // và phái có nhánh đó; nếu không, nhánh có kỹ năng riêng đã học; chưa có thì theo build_branch_auto.
         for(const auto& f:data_->factions())if(f.id==ctx.faction&&!f.routes.empty()){
+            const int wanted=int(config_->integer("build_branch"));
+            for(const auto& r:f.routes)if(wanted>0&&r.id==wanted)ctx.route=r.id;
             auto only=[&](int skill,const contracts::FactionRoute& mine){
                 for(const auto& r:f.routes)if(&r!=&mine&&std::find(r.skills.begin(),r.skills.end(),skill)!=r.skills.end())return false;
                 return true;
             };
             for(const auto& r:f.routes)for(int id:r.skills)
                 if(!ctx.route&&ctx.learned.contains(id)&&ctx.learned.at(id)>0&&only(id,r))ctx.route=r.id;
+            const auto& by=config_->choice("build_branch_auto");
+            for(const auto& r:f.routes)
+                if(!ctx.route&&((by=="physical"&&r.physical)||(by=="magic"&&!r.physical)))ctx.route=r.id;
             if(!ctx.route)ctx.route=f.routes[std::size_t(role_id>0?role_id:0)%f.routes.size()].id;
         }
         return ctx;
     }
     // attack_skills + đòn thường theo loại vũ khí (kỹ năng đã học không thuộc nhánh nào, WeaponLimit đúng Category
     // vũ khí: SkillData 1..6) trước đòn thường GameData, vì cầm vũ khí thì đòn tay không bị từ chối (14).
+    // Thứ tự theo khóa hunt_skill_order: strongest là attack_skills; route_order xếp kỹ năng nhánh theo thứ tự trong
+    // Faction.xml; basic_only chỉ giữ đòn thường (theo loại vũ khí rồi đòn thường GameData).
     std::vector<Candidate> candidates(const CastContext& ctx,const std::vector<LearnedRow>& learned)const{
         auto ids=attack_skills(*data_,ctx);
         const auto* basic=data_->basic_attack();
+        const auto& order=config_->choice("hunt_skill_order");
+        if(order=="basic_only"){
+            ids.clear();if(basic)ids.push_back(basic->id);
+        }else if(order=="route_order"){
+            const contracts::FactionRoute* route=nullptr;
+            const auto factions=data_->factions();
+            for(const auto& f:factions)if(f.id==ctx.faction)for(const auto& r:f.routes)if(r.id==ctx.route)route=&r;
+            auto rank=[&](int id){
+                if(!route)return std::size_t(0);
+                const auto at=std::find(route->skills.begin(),route->skills.end(),id);
+                return at==route->skills.end()?route->skills.size():std::size_t(at-route->skills.begin());
+            };
+            auto end=basic&&!ids.empty()&&ids.back()==basic->id?ids.end()-1:ids.end();
+            std::stable_sort(ids.begin(),end,[&](int a,int b){return rank(a)<rank(b);});
+        }
         if(ctx.weapon_category>0&&ctx.weapon_category!=11){
             std::set<int> routed;
             for(const auto& f:data_->factions())for(const auto& r:f.routes)routed.insert(r.skills.begin(),r.skills.end());
@@ -158,7 +182,7 @@ class BasicHunter final : public Hunter {
         if(now<action_until_)return false;
         auto& cd=cooldowns_[c.id];
         if(auto at=cast_at_.find(c.id);at!=cast_at_.end()&&cd.waiting()&&
-           now-at->second>std::max<std::uint64_t>(std::uint64_t(c.learned.cooldown),limits_.reply_ms))cd.give_up_update();
+           now-at->second>std::max<std::uint64_t>(std::uint64_t(c.learned.cooldown),reply_ms()))cd.give_up_update();
         return cd.ready(c.id,c.learned.start,c.learned.cooldown,now);
     }
     static constexpr std::int64_t caster_is_dead=10;   // KTSkillManager.UseSkillResult.Caster_Is_Dead
@@ -203,7 +227,7 @@ class BasicHunter final : public Hunter {
         }
         std::cout<<"main-step=REJECTED task="<<task()<<" kind=hunt-cast role-dead=1 generation="
                  <<view.session.connection_generation<<"\n"<<std::flush;
-        pending_.reset();target_.reset();wait_until_=0;next_=io.now_ms+limits_.decision_ms;
+        pending_.reset();target_.reset();wait_until_=0;next_=io.now_ms+decision_ms();
         block("role dead; survival owns revival");
         return TickResult::idle;
     }
@@ -242,13 +266,13 @@ class BasicHunter final : public Hunter {
                 skip_until_[skill]=now+skip_ms(*denied);
                 action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
                 std::cout<<"main-hunt=SKIP skill="<<skill<<" ack="<<*denied<<" task="<<task()<<"\n"<<std::flush;
-                next_=now+limits_.decision_ms;last_block_.clear();return TickResult::reload;
+                next_=now+decision_ms();last_block_.clear();return TickResult::reload;
             }
-            if(!HuntReceipt::transient_denial(*denied)||++rejections_>reject_limit_){
+            if(!HuntReceipt::transient_denial(*denied)||++rejections_>std::uint64_t(config_->integer("hunt_reject_limit"))){
                 fail("cast denial outside recovery policy");return TickResult::failed;
             }
             action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
-            next_=now+limits_.decision_ms;last_block_.clear();return TickResult::reload;
+            next_=now+decision_ms();last_block_.clear();return TickResult::reload;
         }
         if(p.hit.target_lost(now)){
             const auto evidence="server hunt-rejected task="+task()+";map="+std::to_string(map)+
@@ -261,7 +285,7 @@ class BasicHunter final : public Hunter {
             cooldowns_[p.skill].sent(now,basic_attack_action_gap_ms());cast_at_[p.skill]=now;
             action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
             target_.confirmed_dead(p.attack.target,view.session);
-            pending_.reset();next_=now+limits_.decision_ms;last_block_.clear();return TickResult::working;
+            pending_.reset();next_=now+decision_ms();last_block_.clear();return TickResult::working;
         }
         if(!p.hit.confirmed(now))return TickResult::working;
         const auto& h=*p.hit.hit();
@@ -281,23 +305,14 @@ class BasicHunter final : public Hunter {
         if(h.hp==0){target_.confirmed_dead(p.attack.target,view.session);++kills_;}
         std::cout<<"main-hunt=HIT skill="<<p.skill<<" task="<<task()<<" target="<<p.attack.target<<" amount="<<h.amount
                  <<" hp="<<h.hp<<" kills="<<kills_<<"\n"<<std::flush;
-        pending_.reset();next_=now+limits_.decision_ms;last_block_.clear();
+        pending_.reset();next_=now+decision_ms();last_block_.clear();
         return goal_&&goal_->kills>0&&goal_->drop_count==0&&kills_>=goal_->kills?TickResult::done:TickResult::working;
     }
 public:
-    BasicHunter(const PolicyValues& values,std::shared_ptr<const contracts::GameData> data,Mover& mover)
-        :mover_(mover),data_(std::move(data)){
-        std::string error;
-        auto v=policy::bounded_quest_policy(values,error);
-        if(!v){fail(error);return;}
-        limits_=*v;
-        // hunt-policy.txt của đường cũ: số lần server từ chối tạm thời được chịu; thiếu thì 0 (đóng an toàn).
-        if(const auto* text=policy::text(values,"hunt-policy")){
-            std::istringstream in(*text);std::string extra;
-            if(!(in>>reject_limit_)||(in>>extra)||reject_limit_>64){fail("invalid hunt rejection policy");return;}
-        }
+    BasicHunter(std::shared_ptr<const contracts::GameData> data,Mover& mover):mover_(mover),data_(std::move(data)){
         if(!data_)fail("main quest requires loaded game data");
     }
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
     bool hunt(const HuntGoal& goal)override{
         if(failed_||goal.monster<=0)return false;
         if(goal_&&goal_->monster==goal.monster&&goal_->map==goal.map&&goal_->why==goal.why){goal_=goal;return true;}
@@ -312,6 +327,7 @@ public:
     }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
+        if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         const auto& view=io.view;const auto now=io.now_ms;
         if(view.fresh_for(view.session)&&!contracts::same_authority(bound_,view.session)){
             bound_=view.session;cooldowns_.clear();cast_at_.clear();target_.reset();
@@ -324,7 +340,7 @@ public:
             target_.reset();wait_until_=0;block("role dead; survival owns revival");return TickResult::idle;
         }
         if(now<next_)return TickResult::working;
-        next_=now+limits_.decision_ms;
+        next_=now+decision_ms();
         if(!io.budget.can_dispatch(view)||!io.start||!io.finish){block("authority/policy unavailable");return TickResult::working;}
         const auto& world=*view.server_state;const auto& role=world.character.role;
         const int map=int(role.number(12));
@@ -346,13 +362,14 @@ public:
             return TickResult::working;
         }
         if(moving_==false&&!mover_.status().busy)mover_.cancel();
-        if(attempts_>=1024){block("bounded hunt action budget exhausted");return TickResult::working;}
+        if(attempts_>=std::uint64_t(config_->integer("hunt_max_actions"))){block("bounded hunt action budget exhausted");return TickResult::working;}
         auto seen=observed_targets(res->rule,view);
         if(!seen){block("alive role or learned skill list not observed");return TickResult::working;}
         auto grid=terrain(map);
         if(!grid){block("hunt requires current-map monster/skill metadata");return TickResult::working;}
         geo::Population scene{seen->monsters,{},here,int(role.number(51)),0,false,{}};
-        const auto id=target_.select(scene,view.session,task_id(),map,goal_->monster,6000);
+        const auto id=target_.select(scene,view.session,task_id(),map,goal_->monster,
+                                   float(config_->integer("hunt_target_radius")));
         const auto* mob=scene.monster(id);
         const auto ctx=cast_context(world,seen->learned,view.session.role_id);
         std::vector<Candidate> usable;
@@ -379,7 +396,7 @@ public:
             if(ctx.weapon_category>=0){school.category=ctx.weapon_category;school.equipped=true;}
             geo::CombatSkills skills{book,school,learned,true,{role.number(16),role.number(18),role.number(20)},std::int64_t(now)};
             auto one=scene;one.monsters=std::span<const geo::Monster>(mob,1);
-            auto cast=plan_cast(view,io.budget,one,skills,c.id,c.range,true,io.schema,now,now+limits_.reply_ms,intent(io,"hunt-cast"));
+            auto cast=plan_cast(view,io.budget,one,skills,c.id,c.range,true,io.schema,now,now+reply_ms(),intent(io,"hunt-cast"));
             if(cast.command){plan=std::move(cast);pick=&c;break;}
             if(refused.empty())refused=cast.result.reason;
         }
@@ -407,15 +424,15 @@ public:
                 if(grid->walkable(point)&&grid->clear(point,mob->point))destinations.push_back(point);}
             if(destinations.empty()&&grid->walkable(mob->point))destinations.push_back(mob->point);
         }else{
-            if(!wait_until_)wait_until_=now+limits_.reply_ms;
+            if(!wait_until_)wait_until_=now+reply_ms();
             if(now<wait_until_){block("waiting for visible quest monsters");return TickResult::working;}
             for(const auto& spawn:res->spawns){const auto distance=(here-spawn).length();
-                if(std::isfinite(distance)&&distance>limits_.arrival_tolerance)destinations.push_back(spawn);}
+                if(std::isfinite(distance)&&distance>arrival_tolerance())destinations.push_back(spawn);}
             std::stable_sort(destinations.begin(),destinations.end(),[&](auto a,auto b){
                 return (here-a).length()<(here-b).length();});
         }
         for(const auto& destination:destinations){
-            if((here-destination).length()<=limits_.arrival_tolerance)continue;
+            if((here-destination).length()<=arrival_tolerance())continue;
             if(!go(map,destination,"monster="+std::to_string(goal_->monster)+" actor="+std::to_string(id)))continue;
             moving_=true;
             const auto r=drive_mover(io);
@@ -450,7 +467,8 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Hunter> make_hunter(const PolicyValues& policy,std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
-    return std::make_unique<BasicHunter>(policy,std::move(data),ports.mover);
+// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Hunter không đọc nó.
+std::unique_ptr<Hunter> make_hunter(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
+    return std::make_unique<BasicHunter>(std::move(data),ports.mover);
 }
 } // namespace ktmbot::gameplay::combat

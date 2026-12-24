@@ -6,7 +6,6 @@
 #include "journey.hpp"
 #include "journey_policy.hpp"
 #include "map_route.hpp"
-#include "policy_values.hpp"
 #include "route.hpp"
 #include <ktmcore/session/play_actions.hpp>
 #include <bit>
@@ -71,14 +70,14 @@ class GridMover final : public Mover {
         int map=0;
         geo::Position target{};
         bool await_reload=false;
+        MovementPolicy recovery{};   // khóa stuck_* lúc bắt đầu hành trình: đổi config không đổi hành trình đang đi
     };
     std::shared_ptr<const contracts::GameData> data_;
     Grids grids_;
-    MoveLimits limits_;
-    std::uint64_t decision_ms_=0,move_wait_ms_=0,reply_ms_=0;
-    int search_limit_=0;
-    std::optional<MovementPolicy> journey_policy_;
-    std::vector<MapGate> gates_;
+    // Config hành vi (config/README.md): đọc ở mỗi quyết định, không chép ra biến có giá trị mặc định.
+    std::shared_ptr<const contracts::BehaviorConfig> config_;
+    std::vector<MapGate> gates_;   // cổng đã kiểm theo arrival_tolerance gates_tolerance_
+    float gates_tolerance_=-1;
     std::optional<MoveGoal> goal_;
     bool arrived_=false;
     std::optional<Pending> pending_;
@@ -92,8 +91,6 @@ class GridMover final : public Mover {
     // cấp chưa vượt cấp lúc chết, nếu còn đường khác (dữ liệu quan sát từ server, không phải danh sách tay).
     std::map<int,int> deaths_;
     std::string last_route_;
-    // Đi đường an toàn: khóa route_* của chính sách; cấp và map tránh điền lúc lập đường.
-    RouteRules rules_;
     std::uint64_t generation_=0;
     // Cạnh NPC vừa hỏng (main-travel=REJECTED): bỏ tới khi đổi cấp hoặc đăng nhập lại.
     std::set<TravelBan> banned_;
@@ -101,6 +98,7 @@ class GridMover final : public Mover {
     std::uint64_t banned_generation_=0;
     // Server không mở hội thoại khi NPC xa hơn 5400 (KT_TCPHandler_NPCAndItem.cs:88-99); bot đứng gần như build/economy.
     static constexpr float npc_reach=400;
+    static constexpr const char* no_config="chưa nhận config hành vi (set_behavior_config)";
     // Hai lần trả lời hội thoại cách nhau dưới KTGlobal.DialogClickDelay = 500 ms thì server bỏ qua (KTGlobal.cs:300);
     // chừa 100 ms cho độ trễ mạng.
     static constexpr std::uint64_t dialog_gap_ms=600;
@@ -128,7 +126,33 @@ class GridMover final : public Mover {
     std::optional<Travel> travel_;
     std::optional<std::pair<TravelBan,std::uint64_t>> waiting_npc_;   // chặng NPC đang chờ thấy NPC: cạnh, từ lúc
 
-    float tolerance()const{return goal_&&goal_->tolerance>0?float(goal_->tolerance):limits_.arrival_tolerance;}
+    std::uint64_t move_wait_ms()const{return std::uint64_t(config_->integer("move_wait_ms"));}
+    std::uint64_t reply_ms()const{return std::uint64_t(config_->integer("reply_ms"));}
+    int search_limit()const{return int(config_->integer("search_limit"));}
+    MoveLimits limits()const{
+        MoveLimits l;l.max_waypoints=std::size_t(config_->integer("max_waypoints"));
+        l.origin_tolerance=float(config_->number("origin_tolerance"));l.arrival_tolerance=float(config_->integer("arrival_tolerance"));
+        return l;
+    }
+    // Hành trình tự gỡ kẹt (khóa stuck_*): nullopt khi stuck_recovery tắt (đi như trước, không tìm lại đường).
+    std::optional<MovementPolicy> recovery()const{
+        if(!config_->flag("stuck_recovery"))return {};
+        return MovementPolicy{std::uint32_t(config_->integer("stuck_max_repaths")),
+            std::uint64_t(config_->integer("stuck_reload_timeout_ms")),std::uint64_t(config_->integer("stuck_retry_ms"))};
+    }
+    // Đi đường an toàn: khóa route_*; cấp và map tránh điền lúc lập đường.
+    RouteRules rules(int level)const{
+        RouteRules r;r.level=level;r.travel=config_->flag("route_travel");
+        r.danger_margin=int(config_->integer("route_danger_margin"));
+        r.max_travel_price=config_->integer("route_travel_max_price");r.avoid=avoided(level);
+        return r;
+    }
+    const std::vector<MapGate>& gates(){
+        const float t=limits().arrival_tolerance;
+        if(t!=gates_tolerance_){gates_=grids_.gates(t);gates_tolerance_=t;}
+        return gates_;
+    }
+    float tolerance()const{return goal_&&goal_->tolerance>0?float(goal_->tolerance):limits().arrival_tolerance;}
     // MoveGoal.why: "task=<id> <phần còn lại>" giữ dòng log cũ "main-step=QUEUED task=<id> kind=move <phần còn lại>".
     std::string head()const{
         const auto& why=goal_?goal_->why:std::string{};
@@ -201,7 +225,7 @@ class GridMover final : public Mover {
                 std::cout<<"main-step=RECONCILED "<<head()<<" kind=move result="
                     <<(journey_->cancelled()?"cancel":"nonarrival")<<" generation="<<view.session.connection_generation
                     <<" intent="<<request.intent_id<<"\n"<<std::flush;
-            if(journey_->needs_replan())context_->retry_at=now+journey_policy_->retry_delay_ms;
+            if(journey_->needs_replan())context_->retry_at=now+context_->recovery.retry_delay_ms;
             if(journey_->failed()){fail(journey_->reason());return TickResult::failed;}
         }
         if(context_->await_reload)return TickResult::working;
@@ -215,12 +239,12 @@ class GridMover final : public Mover {
         if(journey_->cancelled()){leg_done(io);return TickResult::idle;}
         if(!journey_->needs_replan()||now<context_->retry_at||!io.budget.can_dispatch(view))return TickResult::working;
         if(!grids_.contains(context_->map)||sequence_==UINT64_MAX){fail("movement replan metadata or intent budget unavailable");return TickResult::failed;}
-        const auto deadline=move_deadline(now,context_->window_ms,journey_policy_->reload_timeout_ms);
+        const auto deadline=move_deadline(now,context_->window_ms,context_->recovery.reload_timeout_ms);
         if(!deadline){fail("movement replan deadline overflow");return TickResult::failed;}
-        auto plan=plan_move(view,io.budget,terrain(grids_.at(context_->map),search_limit_),context_->target,
-                            limits_,io.schema,now,*deadline,intent(io,"move-repath"));
+        auto plan=plan_move(view,io.budget,terrain(grids_.at(context_->map),search_limit()),context_->target,
+                            limits(),io.schema,now,*deadline,intent(io,"move-repath"));
         const auto wait=plan.command?route_wait_ms(plan.command->route_distance,
-            view.server_state->character.role.number(50),move_wait_ms_):std::nullopt;
+            view.server_state->character.role.number(50),move_wait_ms()):std::nullopt;
         if(!plan.command||!wait||*wait>context_->window_ms){
             fail("fresh movement replan exceeds original conservative route window or collision policy");return TickResult::failed;
         }
@@ -246,7 +270,7 @@ class GridMover final : public Mover {
         bool proof=false;
         if(p.kind==Kind::move){
             if(p.reloading&&newer){
-                proof=map==p.map&&(here-p.target).length()<=limits_.arrival_tolerance;
+                proof=map==p.map&&(here-p.target).length()<=limits().arrival_tolerance;
                 if(!proof){fail("fresh role position did not reach goal; no replay");return TickResult::failed;}
             }else if(now>=p.request.deadline_monotonic_ms&&!p.reloading){
                 if(!unresolved(io.finish)){fail("movement journal update rejected");return TickResult::failed;}
@@ -287,9 +311,9 @@ class GridMover final : public Mover {
     // Lập đường từ map đang đứng: cổng đã kiểm (gates_) và NPC dịch chuyển, tránh map vừa chết và cạnh NPC vừa hỏng.
     RoutePlan route_for(int map,geo::Position here,int level,std::uint64_t generation,int goal){
         if(level!=banned_level_||generation!=banned_generation_){banned_.clear();banned_level_=level;banned_generation_=generation;}
-        RouteRules rules=rules_;rules.level=level;rules.avoid=avoided(level);
+        const auto rules=this->rules(level);
         const std::vector<int> goals{goal};
-        return plan_route_on(*data_,gates_,map,{int(here.x),int(here.y)},goals,rules,banned_);
+        return plan_route_on(*data_,gates(),map,{int(here.x),int(here.y)},goals,rules,banned_);
     }
     // main-route=PLAN maps=6>1>38 legs=npc,gate; còn phải qua map nguy hiểm thì UNSAFE và vẫn đi (owner chưa chốt từ chối).
     // Map vừa chết đang tránh (route_for) in thêm " avoid=50,..." để thấy đường vòng.
@@ -359,13 +383,13 @@ class GridMover final : public Mover {
         }
         if(actor<0){
             if(!waiting_npc_||waiting_npc_->first!=key)waiting_npc_={key,now};
-            if(now-waiting_npc_->second>=reply_ms_){waiting_npc_.reset();return skip_edge(leg,"npc-not-visible");}
+            if(now-waiting_npc_->second>=reply_ms()){waiting_npc_.reset();return skip_edge(leg,"npc-not-visible");}
             reason_="waiting for travel NPC "+std::to_string(leg.npc)+" to be visible";
             return TickResult::working;
         }
         waiting_npc_.reset();
         Travel t;t.leg=leg;t.actor=actor;
-        t.request={view.session,"movement.travel",intent(io,"travel"),now+reply_ms_*(leg.selections.size()+3),true};
+        t.request={view.session,"movement.travel",intent(io,"travel"),now+reply_ms()*(leg.selections.size()+3),true};
         if(!t.request.valid()){fail("invalid travel authority");return TickResult::failed;}
         std::string selections;
         for(int s:leg.selections)selections+=(selections.empty()?"":",")+std::to_string(s);
@@ -373,7 +397,7 @@ class GridMover final : public Mover {
             ";selections="+selections+";to-map="+std::to_string(leg.to_map)+";arrive-x="+std::to_string(leg.arrive.x)+
             ";arrive-y="+std::to_string(leg.arrive.y)+";price="+std::to_string(leg.price)+";currency="+leg.currency;
         if(!io.start(t.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return TickResult::failed;}
-        t.answered=serial_;t.last_send=now;t.deadline=now+reply_ms_;
+        t.answered=serial_;t.last_send=now;t.deadline=now+reply_ms();
         travel_=std::move(t);
         if(ktmcore::session::perform(io.receiver,io.schema,{ktmcore::session::PlayAction::Kind::talk,actor},io.send)!=
            ktmcore::session::ActionResult::sent){
@@ -443,7 +467,7 @@ class GridMover final : public Mover {
                 auto body=ktmcore::serialization::encode_message(io.schema,"scmap_change",*t.forced);
                 if(!body){(void)unresolved_travel(io.finish);fail("ktmcore map change layout unavailable");return TickResult::failed;}
                 if(!io.send(123,*body)){(void)unresolved_travel(io.finish);fail("send failed; no replay");return TickResult::failed;}
-                t.forced_sent=true;t.deadline=now+reply_ms_;
+                t.forced_sent=true;t.deadline=now+reply_ms();
                 std::cout<<"main-travel-map=QUEUED "<<edge(t.leg)<<" map="<<t.forced_map<<" "<<head()<<"\n"<<std::flush;
                 return TickResult::working;
             }
@@ -461,7 +485,7 @@ class GridMover final : public Mover {
             auto packet=world.dialog_reply(io.schema,{menu_->conversation,menu_->actor,{}},choice,-1);
             if(!packet)return reject_travel(io,"core-rejected-selection");
             if(!io.send(packet->command,packet->body)){(void)unresolved_travel(io.finish);fail("send failed; no replay");return TickResult::failed;}
-            t.answered=menu_->serial;t.last_send=now;t.deadline=now+reply_ms_;++t.next;
+            t.answered=menu_->serial;t.last_send=now;t.deadline=now+reply_ms();++t.next;
             return TickResult::working;
         }
         return now>=t.deadline?reject_travel(io,"no-map-change"):TickResult::working;
@@ -503,7 +527,7 @@ class GridMover final : public Mover {
             if(!same&&!newer){fail("pending task authority changed");return TickResult::failed;}
             bool reached=false;
             if(p.kind==Kind::portal)reached=p.gate&&map==p.gate->gate.destination;
-            else reached=map==p.map&&(geo::Position{float(role.number(13)),float(role.number(14))}-p.target).length()<=limits_.arrival_tolerance;
+            else reached=map==p.map&&(geo::Position{float(role.number(13)),float(role.number(14))}-p.target).length()<=limits().arrival_tolerance;
             const char* kind=p.kind==Kind::move?"move":"portal";
             const auto evidence=std::string("server ")+kind+" role-dead purpose="+purpose()+where+
                 (reached?";reached=1":";reached=0;server drops route and movement of dead role");
@@ -526,20 +550,20 @@ class GridMover final : public Mover {
         const auto& view=io.view;const auto now=io.now_ms;
         const auto& role=view.server_state->character.role;
         Pending p;p.map=map;p.target=target;
-        auto plan=plan_move(view,io.budget,terrain(grids_.at(map),search_limit_),target,limits_,
-                            io.schema,now,now+move_wait_ms_,intent(io,"move"));
+        auto plan=plan_move(view,io.budget,terrain(grids_.at(map),search_limit()),target,limits(),
+                            io.schema,now,now+move_wait_ms(),intent(io,"move"));
         if(!plan.command){reason_=plan.result.reason;goal_.reset();return TickResult::idle;}
-        auto wait=route_wait_ms(plan.command->route_distance,role.number(50),move_wait_ms_);
+        auto wait=route_wait_ms(plan.command->route_distance,role.number(50),move_wait_ms());
         if(!wait&&role.number(50)>0){
             // Đường dài hơn một lần đi được phép: đi tới điểm xa nhất còn kịp trên chính đường đó,
             // nhịp sau lập đường tiếp từ chỗ mới (goal_ vẫn giữ).
-            const auto leg=route_leg(plan.command->path,route_reach(role.number(50),move_wait_ms_));
+            const auto leg=route_leg(plan.command->path,route_reach(role.number(50),move_wait_ms()));
             const auto& grid=grids_.at(map);
-            if(leg&&(*leg-here).length()>limits_.arrival_tolerance){
-                auto part=plan_move(view,io.budget,terrain(grid,search_limit_),*leg,limits_,
-                                    io.schema,now,now+move_wait_ms_,intent(io,"move"));
+            if(leg&&(*leg-here).length()>limits().arrival_tolerance){
+                auto part=plan_move(view,io.budget,terrain(grid,search_limit()),*leg,limits(),
+                                    io.schema,now,now+move_wait_ms(),intent(io,"move"));
                 if(part.command){
-                    wait=route_wait_ms(part.command->route_distance,role.number(50),move_wait_ms_);
+                    wait=route_wait_ms(part.command->route_distance,role.number(50),move_wait_ms());
                     if(wait){
                         std::cout<<"main-move-leg "<<head()<<" total="<<plan.command->route_distance
                                  <<" leg="<<part.command->route_distance<<"\n"<<std::flush;
@@ -552,17 +576,17 @@ class GridMover final : public Mover {
         std::cout<<"main-move-budget "<<head()<<" distance="<<plan.command->route_distance
                  <<" speed="<<role.number(50)<<" wait-ms="<<*wait<<"\n"<<std::flush;
         p.kind=Kind::move;p.request=plan.command->request;p.request.deadline_monotonic_ms=now+*wait;
-        if(journey_policy_){
-            if(!limits_.valid()||limits_.arrival_tolerance>double(UINT32_MAX)||
-               std::floor(limits_.arrival_tolerance)!=limits_.arrival_tolerance){
+        if(const auto recovery=this->recovery()){
+            if(!limits().valid()||limits().arrival_tolerance>double(UINT32_MAX)||
+               std::floor(limits().arrival_tolerance)!=limits().arrival_tolerance){
                 fail("movement recovery policy or journey slot unavailable");return TickResult::failed;
             }
-            const auto deadline=move_deadline(now,*wait,journey_policy_->reload_timeout_ms);
+            const auto deadline=move_deadline(now,*wait,recovery->reload_timeout_ms);
             if(!deadline){fail("movement route and reload deadline budget unavailable");return TickResult::failed;}
             auto command=std::move(*plan.command);command.request.deadline_monotonic_ms=*deadline;
-            journey_.emplace();context_=Journey{*wait,0,map,target,false};
-            const MovementRecoveryPolicy policy{*wait,journey_policy_->reload_timeout_ms,
-                journey_policy_->retry_delay_ms,journey_policy_->max_repaths,std::uint32_t(limits_.arrival_tolerance)};
+            journey_.emplace();context_=Journey{*wait,0,map,target,false,*recovery};
+            const MovementRecoveryPolicy policy{*wait,recovery->reload_timeout_ms,
+                recovery->retry_delay_ms,recovery->max_repaths,std::uint32_t(limits().arrival_tolerance)};
             if(!journey_->begin(std::move(command),policy,view,io.budget,io.schema,now,
                                 journey_start(io.start,now),journey_finish(io.finish,now),io.send)){
                 fail(journey_->reason());return TickResult::failed;
@@ -597,16 +621,16 @@ class GridMover final : public Mover {
             note_plan(route,int(role.number(5)));
             const auto& leg=route.legs.front();
             if(leg.kind==LegKind::npc_travel)return npc_leg(io,leg);
-            for(const auto& g:gates_)if(g.from==map&&g.gate.id==leg.gate&&g.gate.destination==leg.to_map){travel=&g;break;}
+            for(const auto& g:gates())if(g.from==map&&g.gate.id==leg.gate&&g.gate.destination==leg.to_map){travel=&g;break;}
             if(!travel){reason_="planned gate missing from verified gate list";goal_.reset();return TickResult::idle;}
             target=travel->approach;
         }
         waiting_npc_.reset();
-        if((here-target).length()>limits_.arrival_tolerance)return start_move(io,map,here,target);
+        if((here-target).length()>limits().arrival_tolerance)return start_move(io,map,here,target);
         if(!travel){arrived_=true;goal_.reset();return TickResult::done;}
         Pending p;p.map=map;p.target=target;
         const auto attempt=std::uint32_t(sequence_%UINT32_MAX)+1;
-        auto plan=plan_portal(view,io.budget,travel->gate,map,io.schema,attempt,now,now+reply_ms_,intent(io,"portal"));
+        auto plan=plan_portal(view,io.budget,travel->gate,map,io.schema,attempt,now,now+reply_ms(),intent(io,"portal"));
         if(!plan.command){reason_=plan.result.reason;goal_.reset();return TickResult::idle;}
         p.kind=Kind::portal;p.request=plan.command->request;p.gate=*travel;
         auto before=purpose()+";map="+std::to_string(map)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
@@ -620,24 +644,12 @@ class GridMover final : public Mover {
         return TickResult::working;
     }
 public:
-    GridMover(const PolicyValues& values,std::shared_ptr<const contracts::GameData> data):data_(data),grids_(data){
-        std::string error;
-        const auto v=policy::bounded_quest_policy(values,error);
-        if(!v){reason_=error;failed_=true;return;}
-        decision_ms_=v->decision_ms;move_wait_ms_=v->move_wait_ms;reply_ms_=v->reply_ms;search_limit_=v->search_limit;
-        limits_.max_waypoints=v->max_waypoints;limits_.origin_tolerance=v->origin_tolerance;limits_.arrival_tolerance=v->arrival_tolerance;
-        if(!data){reason_="main quest requires loaded game data";failed_=true;return;}
-        if(!route_rules(values,rules_,error)){reason_=error;failed_=true;return;}
-        if(auto it=values.find("movement-recovery");it!=values.end()){
-            journey_policy_=MovementPolicy::parse(it->second);
-            if(!journey_policy_||limits_.arrival_tolerance>double(UINT32_MAX)||
-               std::floor(limits_.arrival_tolerance)!=limits_.arrival_tolerance){
-                reason_="invalid bounded movement recovery policy or integral arrival tolerance";failed_=true;return;
-            }
-        }
-        gates_=grids_.gates(limits_.arrival_tolerance);
+    GridMover(std::shared_ptr<const contracts::GameData> data):data_(data),grids_(data){
+        if(!data){reason_="main quest requires loaded game data";failed_=true;}
     }
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
     bool go(const MoveGoal& goal)override{
+        if(!config_){reason_=no_config;return false;}
         const bool same=goal_&&goal_->map==goal.map&&goal_->at.x==goal.at.x&&goal_->at.y==goal.at.y&&goal_->tolerance==goal.tolerance;
         if(same&&!failed_){goal_->why=goal.why;return true;}
         if(failed_||status().busy||journey_)return false;
@@ -650,6 +662,7 @@ public:
     [[nodiscard]] bool arrived()const override{return arrived_;}
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
+        if(!config_){fail(no_config);return TickResult::failed;}
         last_now_=io.now_ms;
         if(io.view.fresh_for(io.view.session)){
             map_=int(io.view.server_state->character.role.number(12));level_=int(io.view.server_state->character.role.number(5));
@@ -758,7 +771,8 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Mover> make_mover(const PolicyValues& policy,std::shared_ptr<const ktmbot::contracts::GameData> data){
-    return std::make_unique<GridMover>(policy,std::move(data));
+// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Mover không đọc nó.
+std::unique_ptr<Mover> make_mover(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data){
+    return std::make_unique<GridMover>(std::move(data));
 }
 } // namespace ktmbot::gameplay::movement

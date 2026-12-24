@@ -1,5 +1,6 @@
 // make_looter (B4): nhặt mọi món rơi của mình mà GameData biết, không cần file luật duyệt tay map x vật phẩm.
 #include "../contract/loot.hpp"
+#include "behavior_fixture.hpp"
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
@@ -20,12 +21,11 @@ static void pack(World& w,I owner,I item,I auto_id){
 int main(){try{
     {
         MockMover m;World w;w.bind(6,1,1);
-        auto l=g::loot::make_looter(policy(),{m});
+        auto l=g::loot::make_looter({},{m});l->set_behavior_config(fixture::behavior());
         check(w.tick(*l)==c::TickResult::idle&&!l->has_pending_drop()&&w.sent.empty(),"không có GameData thì nghỉ");
-        auto q=policy();q.erase("decision_ms");auto none=g::loot::make_looter(q,{m,data()});
-        check(w.tick(*none)==c::TickResult::failed,"thiếu chính sách giới hạn thì dừng");
-        auto p=policy();p["loot_gap_ms"]="499";auto bad=g::loot::make_looter(p,{m,data()});
-        check(w.tick(*bad)==c::TickResult::failed,"khoảng cách nhặt dưới 500 ms thì dừng");
+        auto none=g::loot::make_looter({},{m,data()});
+        check(w.tick(*none)==c::TickResult::failed&&!none->status().reason.empty(),
+              "chưa nhận config hành vi thì dừng, không có giá trị dự phòng");
     }
     {   // Món rơi của mình ở map 38, có ItemDef: nhặt (gửi 150).
         MockMover m;World w;
@@ -33,7 +33,7 @@ int main(){try{
         check(bool(schema),"schema thử");w.schema=*schema;
         w.bind(38,100,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));   // sức chứa túi
         check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
-        auto l=g::loot::make_looter(policy(),{m,data()});
+        auto l=g::loot::make_looter({},{m,data()});l->set_behavior_config(fixture::behavior());
         check(w.tick(*l)==c::TickResult::idle,"chưa có đồ rơi thì nghỉ");
         check(w.receiver.world.items.contains(2950),"danh mục vật phẩm của core nạp từ GameData");
         pack(w,99,2950,300);   // của người khác: không nhặt
@@ -50,13 +50,44 @@ int main(){try{
         check(bool(schema),"schema thử");w.schema=*schema;
         w.bind(38,600,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));
         check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
-        auto l=g::loot::make_looter(policy(),{m,data()});
+        auto l=g::loot::make_looter({},{m,data()});l->set_behavior_config(fixture::behavior());
         (void)w.tick(*l);
         pack(w,17,2950,301);   // ở (110, 100), cách bot 490: phải đi tới
         c::TickResult last=c::TickResult::working;
         for(int i=0;i<10;++i)last=w.tick(*l);
         check(m.goals.size()==1&&m.goals[0].at.x==110&&m.goals[0].at.y==100,"đi tới đồ rơi đúng một lần");
         check(last==c::TickResult::idle&&!l->has_pending_drop()&&w.sent.empty(),"Mover không tới được: bỏ món, nhường bộ não");
+    }
+    {   // Khóa loot = false: không nhặt dù có món rơi của mình; bật lại (config mới, không dựng lại Looter) thì nhặt.
+        MockMover m;World w;
+        auto schema=s::build_schema({{"new_goods_pack_data","int int int int int long int text int int int",{}}});
+        check(bool(schema),"schema thử");w.schema=*schema;
+        w.bind(38,100,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));
+        check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
+        auto l=g::loot::make_looter({},{m,data()});l->set_behavior_config(fixture::behavior(R"({"loot":false})"));
+        (void)w.tick(*l);
+        pack(w,17,2950,301);
+        for(int i=0;i<10;++i)check(w.tick(*l)==c::TickResult::idle,"loot = false: nghỉ");
+        check(w.sent.empty()&&m.goals.empty()&&!l->has_pending_drop(),"loot = false: không gửi 150, không đi tới đồ rơi");
+        l->set_behavior_config(fixture::behavior(R"({"loot":true})"));
+        for(int i=0;i<10&&std::count(w.sent.begin(),w.sent.end(),150)==0;++i)w.tick(*l);
+        check(std::count(w.sent.begin(),w.sent.end(),150)==1,"bật lại loot ở quyết định kế tiếp thì nhặt");
+    }
+    {   // loot_radius từ config: đồ rơi cách 490 nằm ngoài bán kính 300 thì không đi tới; bán kính 1200 thì đi.
+        auto run=[](const std::string& cfg){
+            MockMover m;World w;
+            auto schema=s::build_schema({{"new_goods_pack_data","int int int int int long int text int int int",{}}});
+            check(bool(schema),"schema thử");w.schema=*schema;
+            w.bind(38,600,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));
+            check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
+            auto l=g::loot::make_looter({},{m,data()});l->set_behavior_config(fixture::behavior(cfg));
+            (void)w.tick(*l);
+            pack(w,17,2950,301);
+            for(int i=0;i<6;++i)(void)w.tick(*l);
+            return m.goals.size();
+        };
+        check(run(R"({"loot_radius":300})")==0,"đồ rơi ngoài loot_radius: không đi tới");
+        check(run(R"({"loot_radius":1200})")==1,"đồ rơi trong loot_radius: đi tới");
     }
     std::cout<<"gameplay-loot=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-loot=FAIL "<<e.what()<<"\n";return 1;}}

@@ -1,12 +1,10 @@
 #pragma once
 // Phần dùng chung của Buyer, Outfitter, Crafter (cài đặt riêng của module, không phải contract): đọc túi và nhân
-// vật từ World của ktmcore, theo dõi hội thoại NPC (50005/50030/50033), chờ server ghi lại túi sau đăng nhập, đọc
-// khóa chính sách B4.
+// vật từ World của ktmcore, theo dõi hội thoại NPC (50005/50030/50033), chờ server ghi lại túi sau đăng nhập.
 #include "contract/economy.hpp"
-#include "policy_values.hpp"
+#include "../../../libs/gametypes/src/contract/behavior_config.hpp"
 #include "quest_purchase.hpp"
 #include <ktmcore/gameplay/motion.hpp>
-#include <charconv>
 #include <limits>
 #include <set>
 #include <sstream>
@@ -148,21 +146,6 @@ struct BagGuard {
     }
 };
 
-// Khóa PolicyValues B4 (AGENTS economy). Giá trị sai hoặc thiếu thì dùng mặc định.
-inline std::int64_t integer(const PolicyValues& p,const char* key,std::int64_t fallback){
-    auto it=p.find(key);if(it==p.end()||it->second.empty())return fallback;
-    std::int64_t v=0;const auto& s=it->second;
-    auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),v);
-    return ec!=std::errc{}||end!=s.data()+s.size()||v<0?fallback:v;
-}
-inline std::set<std::string> words(const PolicyValues& p,const char* key,const char* fallback){
-    auto it=p.find(key);
-    std::string text=it==p.end()||it->second.empty()?fallback:it->second;
-    for(auto& ch:text)if(ch==',')ch=' ';
-    std::istringstream in(text);std::set<std::string> out;std::string w;
-    while(in>>w)out.insert(w);
-    return out;
-}
 inline std::string intent(const contracts::GameIo& io,std::uint64_t& sequence,const char* op){
     return std::string("eco-")+std::to_string(io.view.session.lease_epoch)+"-"+
         std::to_string(io.view.session.connection_generation)+"-"+std::to_string(++sequence)+"-"+op;
