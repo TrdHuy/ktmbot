@@ -23,10 +23,8 @@ if(BUILD_TESTING)
            COMMAND ktmbot-gameplay-movement-travel-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_movement_travel_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
-# Tiêu chí xong của contract di-nhu-client (đi như client thật, AGENTS.md): bật bằng -DKTMBOT_CLIENT_MOVE_CRITERIA=ON
-# tới khi Mover cài xong; PR cài đặt bỏ cờ để test chạy ở mọi lần build.
-option(KTMBOT_CLIENT_MOVE_CRITERIA "Chạy tiêu chí xong của contract di-nhu-client" OFF)
-if(BUILD_TESTING AND KTMBOT_CLIENT_MOVE_CRITERIA)
+# Tiêu chí xong của contract di-nhu-client (đi như client thật).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-movement-client-move-test tests/client_move_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-movement-client-move-test PRIVATE ktmbot_gameplay_movement)
   target_compile_definitions(ktmbot-gameplay-movement-client-move-test PRIVATE

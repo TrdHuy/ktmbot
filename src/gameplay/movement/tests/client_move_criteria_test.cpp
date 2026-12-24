@@ -3,10 +3,10 @@
 // chạy 12, Hunter giao đi tới (8704, 2596). Trước đây: "main-move-budget task=184 distance=204.883 speed=12
 // wait-ms=4846", 4846 ms sau "movement awaiting disconnect+fresh104; C413 delivery/ACK UNKNOWN", "phase disconnected:
 // brain-reload". Như client thật: vận tốc 12 × 15 = 180 px/s, tới nơi sau 204.883 / 180 = 1138 ms, không gói server nào.
-// Bật bằng -DKTMBOT_CLIENT_MOVE_CRITERIA=ON tới khi Mover cài xong (PR cài đặt bỏ cờ).
 #include "../contract/movement.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
+#include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
 #include <cmath>
 using namespace t;

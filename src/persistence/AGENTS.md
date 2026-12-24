@@ -38,4 +38,4 @@ Không biết manager hay worker. Kiểm tra giá trị cấu hình bằng hàm 
 `finish_gameplay_intent` nhận `Evidence::client_prediction` (`libs/gametypes/src/contract/protocol.hpp`) chỉ khi
 `outcome.predicted_for(current)`, `reconciled == false` và receipt không rỗng. Khi đó ghi status `confirmed` hoặc
 `superseded`. `superseded` không dùng với `Evidence::server`. Tiêu chí xong là
-`tests/client_prediction_criteria_test.cpp`, chạy sau cờ `KTMBOT_CLIENT_MOVE_CRITERIA`.
+`tests/client_prediction_criteria_test.cpp`.

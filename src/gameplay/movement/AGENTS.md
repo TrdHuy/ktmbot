@@ -87,7 +87,7 @@ Cài đặt (PR `feat/di-an-toan`, các điểm owner chưa chốt dùng mặc �
   cạnh tối ưu, ngang nhau thì điểm bắt đầu chặng gần nhất. `plan_route` dựng cổng như Mover với sai số 0; Mover gọi
   `plan_route_on` (`route.hpp`) với chính `gates_` của nó và các cạnh NPC đang bị bỏ.
 - Map tránh: map bot chết khi đi xuyên qua (không phải map đích), giữ tới khi cấp vượt cấp lúc chết (ý tưởng
-  `choose_map_route` của `feat/b4-ghep`, chép cả `on_death` và `MovementSession::died`).
+  `choose_map_route` của `feat/b4-ghep`, chép cả `on_death`).
 - Chặng NPC: đứng trong 400 đơn vị của `NpcSpot` (ô đi được gần nhất nếu vị trí NPC không đi được), chờ thấy NPC tối
   đa `reply_ms`. Ý định `movement.travel` mở trước 50004; mỗi 50006 chỉ gửi khi hộp thoại mới của đúng NPC có lựa
   chọn `-selection`, cách lần gửi trước ≥ 600 ms. Server gửi 162 (`NotifyChangeMap`) thì trả 123 bằng chính trường
@@ -177,8 +177,8 @@ Vậy client tin vị trí tự tính, và chỉ có 161 là sự thật từ se
    ở fresh104 như hiện nay (`stuck_reload_timeout_ms`). Cổng và NPC dịch chuyển giữ nguyên.
 
 Tiêu chí xong: `tests/client_move_criteria_test.cpp` (Mover, ca log thật `nt-cfg`) và
-`src/persistence/tests/client_prediction_criteria_test.cpp` (Store). Hai test chạy sau cờ `KTMBOT_CLIENT_MOVE_CRITERIA`;
-PR cài đặt bỏ cờ. Brain cho xung 112 chạy khi `Mover::walking()`. Hunter đổi đích giữa đường thuộc PR cài đặt của
+`src/persistence/tests/client_prediction_criteria_test.cpp` (Store). Hai test chạy ở mọi lần build.
+Cài đặt: `Walk` trong `mover.cpp` thay `MovementSession` (journey.hpp, đã xóa). Brain cho xung 112 chạy khi `Mover::walking()`. Hunter đổi đích giữa đường mỗi `decision_ms` (vào tầm thì `cancel`, quái chạy thì `go`) trong
 combat, contract Hunter không đổi.
 
 ## Đường dài vượt ngân sách tìm đường

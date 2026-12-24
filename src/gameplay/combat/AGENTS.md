@@ -63,3 +63,9 @@ máu. Nguyên nhân: Hunter chỉ dùng `basic_attack()`, và kỹ năng nhánh 
 Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+Đuổi quái như client thật (`src/gameplay/movement/AGENTS.md`, "Đi như client thật"): khi đang đi bộ tới một quái
+(`Mover::walking()`), mỗi `decision_ms` Hunter xem lại quái như client `DoFollowTarget` (Client
+`KiemVu/Logic/KTLeaderMovingManager.cs:50-107`). Quái đã vào tầm kỹ năng thì `Mover::cancel` (C413 tại vị trí đang tin),
+nhịp sau đánh. Quái chạy làm điểm tới lệch quá `arrival_tolerance` thì `Mover::go` với điểm mới: Mover đổi đích giữa
+đường, không đăng nhập lại, và lượt đổi đích không tính vào `hunt_max_actions`. Vết `chase` ghi điểm cũ và điểm mới.

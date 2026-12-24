@@ -157,7 +157,25 @@ static std::shared_ptr<Data> data(){
     d->gate_list.push_back({6,7,{300,100},60,35,{100,100}});
     return d;
 }
+// Lỗi thật mới đăng nhập lại: mất kết nối giữa chặng đi bộ thì ý định chờ đối chiếu, phiên mới (fresh104) đóng theo
+// vị trí server. Trong lúc chờ, Mover không nhận đích mới và không coi là đang đi bộ.
+static void walk_disconnect(){
+    auto d=std::make_shared<Data>();d->add_map(6);
+    World w;w.bind(6,100,100);
+    auto schema=s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}}});
+    check(bool(schema),"schema");w.schema=*schema;w.receiver.context.active=true;
+    auto m=g::movement::make_mover(d);m->set_behavior_config(fixture::behavior("{}"));
+    check(m->go({6,{400,100},0,"task=1"})&&w.tick(*m,0)==c::TickResult::working&&m->walking(),"đi bộ");
+    w.with([&](c::GameIo& io){m->interrupted(io.finish);return 0;});
+    check(w.indeterminate==1&&!m->walking()&&m->status().busy&&!m->go({6,{500,100},0,"task=1"}),"mất kết nối: chờ đối chiếu");
+    check(w.tick(*m)==c::TickResult::working&&w.outcomes.size()==1,"cùng thế hệ: chưa đối chiếu");
+    w.id.connection_generation=4;
+    w.receiver.world.character.role.set(13,400);
+    check(w.tick(*m)==c::TickResult::done&&m->arrived()&&w.outcomes.size()==2&&w.reconciled[1]&&
+          w.outcomes[1].phase==c::RequestPhase::confirmed&&w.outcomes[1].server_observed,"fresh104 ở đích: đối chiếu confirmed");
+}
 int main(){try{
+    walk_disconnect();
     {
         World w;auto m=mover(data());w.bind(6,100,100);
         check(!m->go({77,{1,1},0,"x"}),"map không có lưới thì từ chối");
