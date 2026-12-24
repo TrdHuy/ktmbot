@@ -42,6 +42,11 @@ int main(int argc, char** argv) {
         if (unknown++ < 5) std::cout << "quest(" << id << "): reward other=1 items=" << q->reward.items.size() << "\n";
     }
     std::cout << "main_line: " << data->main_line().size() << " nhiệm vụ, thưởng không biết trước=" << unknown << "\n";
+    // Contract B5: số nhiệm vụ mỗi loại (TaskClass) và NPC nhận/trả của Nghĩa Quân.
+    for (int kind = 0; kind <= 5; ++kind) std::cout << "quests_of_kind(" << kind << ")=" << data->quests_of_kind(kind).size() << "\n";
+    std::set<int> army_npcs;
+    for (const int id : data->quests_of_kind(2)) if (const auto* q = data->quest(id)) { army_npcs.insert(q->accept_npc); army_npcs.insert(q->finish_npc); }
+    for (const int npc : army_npcs) std::cout << "army npc=" << npc << " spots=" << data->npcs(npc).size() << "\n";
     if (const auto* a = data->basic_attack()) std::cout << "basic_attack: id=" << a->id << " range=" << a->range << "\n";
     else std::cout << "basic_attack: không có\n";
 

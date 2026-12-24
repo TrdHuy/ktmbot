@@ -90,6 +90,7 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Outfitter> outfitter_;
     std::unique_ptr<Crafter> crafter_;
     std::unique_ptr<Activity> main_quest_;
+    std::unique_ptr<Activity> army_;
     std::shared_ptr<const contracts::BehaviorConfig> config_;   // bản hợp lệ mới nhất worker đưa vào
     std::vector<std::string> ranked_;
     std::string activity_;
@@ -99,7 +100,7 @@ class GameBrain final : public contracts::Brain {
     bool failed_=false;
     std::vector<Capability*> all()const{
         return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),main_quest_.get()};
+                crafter_.get(),main_quest_.get(),army_.get()};
     }
     bool busy_except(const Capability* skip)const{
         for(const auto* c:all())if(c!=skip&&c->status().busy)return true;
@@ -122,7 +123,16 @@ public:
         crafter_=children.crafter(data,*buyer_);
         if(!outfitter_||!crafter_)throw std::runtime_error("outfitter or crafter unavailable");
         main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
+        if(children.army)army_=children.army(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
+        if(!army_)throw std::runtime_error("army activity unavailable");
     }
+    // Hoạt động có id đó (chính tuyến hoặc Nghĩa Quân), nullptr nếu không có.
+    Activity* activity_by_id(const std::string& id)const{
+        if(id==main_quest_->id())return main_quest_.get();
+        if(id==army_->id())return army_.get();
+        return nullptr;
+    }
+    Activity* running()const{return activity_by_id(activity_);}
     // Bản mới chuyển cho mọi con và nhịp click; danh sách hoạt động dựng lại và chọn lại ở nhịp kế tiếp.
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
         if(!config)return;
@@ -153,7 +163,9 @@ public:
             // Khi builder đang đi đường (Mover bận) thì để sống sót vẫn chạy.
             if(builder_->status().busy&&!mover_->status().busy)return TickResult::working;
         }
-        survival_->set_focus(main_quest_->focus());
+        {   // Sống sót biết việc của hoạt động đang chạy (không có thì của chính tuyến như trước).
+            const auto* r=running();survival_->set_focus((r?r:main_quest_.get())->focus());
+        }
         // Sống sót luôn trước, nhưng không cắt ngang một hành động đang chờ server của con khác.
         if(survival_->status().busy||!busy_except(survival_.get())){
             const auto r=survival_->tick(io);
@@ -176,16 +188,29 @@ public:
         }
         if(io.now_ms>=next_activity_){
             next_activity_=io.now_ms+std::uint64_t(config_->integer("activity_check_ms"));
-            const auto chosen=activities::choose_activity(ranked_,activity_,!main_quest_->status().busy,
-                [&](const std::string& id){return id==main_quest_->id()&&main_quest_->ready(io);});
+            const auto* current=running();
+            const auto chosen=activities::choose_activity(ranked_,activity_,!current||!current->status().busy,
+                [&](const std::string& id){const auto* a=activity_by_id(id);return a&&a->ready(io);});
             if(chosen!=activity_||!activity_known_){
                 std::cout<<"activity="<<(chosen.empty()?"none":chosen)<<"\n"<<std::flush;
                 activity_=chosen;activity_known_=true;
             }
             main_quest_->set_active(activity_==main_quest_->id());
+            army_->set_active(activity_==army_->id());
         }
-        const auto r=main_quest_->tick(io);
-        if(r==TickResult::failed)return failed(*main_quest_);
+        // Hoạt động không được chọn mà còn bận (hành động đang chờ server) thì làm cho xong.
+        for(Activity* a:{main_quest_.get(),army_.get()}){
+            if(a==running()||!a->status().busy)continue;
+            const auto r=a->tick(io);
+            if(r==TickResult::failed)return failed(*a);
+            if(r==TickResult::reload)return r;
+            return TickResult::working;
+        }
+        Activity* a=running();
+        // Chưa có hoạt động nào được chọn: chính tuyến vẫn tick ở trạng thái tắt (báo lý do, như trước B5).
+        if(!a)a=main_quest_.get();
+        const auto r=a->tick(io);
+        if(r==TickResult::failed)return failed(*a);
         return r;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& event,const GameIo& io)override{
@@ -220,7 +245,8 @@ public:
     }
     [[nodiscard]] CapabilityStatus status()const override{
         if(failed_)return {false,reason_};
-        return {busy_except(nullptr),main_quest_->status().reason};
+        const auto* r=running();
+        return {busy_except(nullptr),(r?r:main_quest_.get())->status().reason};
     }
 };
 } // namespace
@@ -241,6 +267,7 @@ std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,std::shar
         return economy::make_outfitter(std::move(d),{m,b,c});};
     children.crafter=[](std::shared_ptr<const contracts::GameData> d,Buyer& b){
         return economy::make_crafter(std::move(d),{b});};
+    children.army=[](std::shared_ptr<const contracts::GameData> d,quest::Ports p){return quest::make_army(std::move(d),p);};
     return brain_detail::make_brain(config,std::move(data),children);
 }
 } // namespace ktmbot::gameplay

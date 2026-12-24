@@ -94,6 +94,12 @@ public:
         return it == quests.end() ? nullptr : &it->second;
     }
     std::vector<int> main_line() const override { return chain; }
+    // Contract B5: mọi nhiệm vụ có TaskClass = kind, ID tăng dần (thứ tự của bảng quests).
+    std::vector<int> quests_of_kind(int kind) const override {
+        std::vector<int> out;
+        for (const auto& [id, q] : quests) if (q.kind == kind) out.push_back(id);
+        return out;
+    }
     std::vector<FactionDef> factions() const override { return faction_list; }
     const SkillDef* skill(int id) const override {
         const auto it = skill_defs.find(id);
