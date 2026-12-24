@@ -1,0 +1,31 @@
+{
+  "x-version": 1,
+  "description": "Bảng cho lệnh một lần ktmbot-manager behavior-migrate (config/README.md, mục Chuyển đổi). settings_rename: khóa cũ của bảng settings đổi tên; khóa cũ trùng tên khóa schema giữ tên. files: cách đọc policy.txt và file ngưỡng trong <knowledge_dir> (các từ cách nhau bởi khoảng trắng, bỏ skip từ đầu, word là từ phải đứng trước, fields theo thứ tự, thiếu các trường từ vị trí optional_from trở đi thì bỏ qua, set là khóa đặt thêm khi có file).",
+  "settings_rename": {
+    "potion_hp": "potion_hp_percent",
+    "main_quest": "activity_main_quest"
+  },
+  "files": [
+    {
+      "file": "policy.txt",
+      "skip": 3,
+      "fields": ["decision_ms", "move_wait_ms", "reply_ms", "search_limit", "max_waypoints", "origin_tolerance",
+                 "arrival_tolerance", "quest_max_completed"],
+      "optional_from": 7
+    },
+    {
+      "file": "movement-recovery.txt",
+      "word": "limit",
+      "fields": ["stuck_max_repaths", "stuck_reload_timeout_ms", "stuck_retry_ms"],
+      "set": {"stuck_recovery": true}
+    },
+    {
+      "file": "hunt-policy.txt",
+      "fields": ["hunt_reject_limit"]
+    },
+    {
+      "file": "npc-probe.txt",
+      "fields": ["npc_probe_attempts", "npc_probe_radius"]
+    }
+  ]
+}

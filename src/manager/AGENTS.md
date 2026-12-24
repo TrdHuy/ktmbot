@@ -17,7 +17,8 @@ Admin HTTP API (Bearer token) cho dashboard: danh sách bot, desired state, cấ
 mỗi lần ghi một dòng audit `behavior_set` qua `Store::audit` (subject `"<scope>:<tên>"`), lịch sử đọc bằng
 `Store::audits`, rollback bằng `Store::audit_row`. Nhận thân request JSON (merge patch) cho `POST /behavior`. Sau khi
 chuyển, `/config` và `/config-reset` từ chối khóa có trong schema (`behavior.schema().find`). Lệnh một lần
-`behavior-migrate <botstore> <dir> [<knowledge_dir> <world>]` chuyển khóa hành vi từ bảng `settings` (`Store::settings`)
+`behavior-migrate <botstore> <dir> [<knowledge_dir> <world>]` (`manager::behavior_migrate`, bảng tên khóa cũ và file
+ngưỡng ở `behavior.migrate.json`, không viết trong code) chuyển khóa hành vi từ bảng `settings` (`Store::settings`)
 và, nếu có, `policy.txt`/file ngưỡng sang file (mục "Chuyển đổi").
 
 ## Contract dùng

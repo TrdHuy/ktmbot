@@ -14,12 +14,13 @@ Tài liệu này là contract. Code cài theo đúng các mục dưới đây; m
 | `config/behavior.default.json` | PR mặc định, owner duyệt | Giá trị cho **mọi** khóa của schema. Là nơi duy nhất có giá trị mặc định |
 | `<dir>/worlds/<world>.json` | manager (API) | Ghi đè theo world, tùy chọn |
 | `<dir>/groups/<group>.json` | manager (API) | Ghi đè theo nhóm bot, tùy chọn |
+| `config/behavior.migrate.json` | PR contract | Bảng cho lệnh `behavior-migrate`: đổi tên khóa settings cũ, cách đọc `policy.txt` và file ngưỡng |
 | `<dir>/bots/<bot_id>.json` | manager (API) | Ghi đè riêng một bot, tùy chọn. Chỉ chứa khóa khác lớp dưới |
 
 `<dir>` là thư mục config hành vi lúc chạy: biến môi trường `KTM_BOT_BEHAVIOR_DIR` của manager và worker, không đặt thì
 là `<botstore.sqlite>.behavior/` (giống thư mục trace `<botstore.sqlite>.trace`). Bước cài đặt chép
 `config/behavior.schema.json` và `config/behavior.default.json` của đúng bản build vào `<dir>`; hai file này chỉ đọc lúc
-chạy. Thư mục `<dir>` nằm ngoài repo, không commit.
+chạy. Khi cần chạy `behavior-migrate` thì chép thêm `config/behavior.migrate.json`. Thư mục `<dir>` nằm ngoài repo, không commit.
 
 File ghi đè là JSON object phẳng, khóa đúng tên trong schema, giá trị đúng kiểu JSON (công tắc là `true`/`false`, không
 phải `"enabled"`). Ví dụ `bots/qa-minhgiao-1.json`:
@@ -224,6 +225,10 @@ Mỗi bước là một PR riêng vào nhánh tích hợp; đường cũ chạy 
    - đọc mọi dòng `settings` (`Store::settings()`), lấy dòng có khóa hành vi theo scope (world → `worlds/`, group →
      `groups/`, bot → `bots/`), đổi tên và kiểu theo bảng dưới, ghi qua `BehaviorFiles::write` (actor `migrate`, mỗi
      file một dòng audit), rồi xóa các dòng đó khỏi `settings` (`Store::config_unset`, actor `migrate`);
+   - tên khóa cũ, tên file ngưỡng và cách đọc từng file lấy từ `<dir>/behavior.migrate.json` (bản cài từ
+     `config/behavior.migrate.json`), không viết trong code; khóa cũ trùng tên khóa schema giữ tên, đổi kiểu theo
+     schema (`enabled`/`disabled`/`0`/`1` → boolean, chuỗi số → số, `"a,b"` → danh sách);
+   - code ở `manager::behavior_migrate` (contract của manager), chương trình `ktmbot-manager` mở store và thư mục rồi gọi;
    - có `<knowledge_dir> <world>` thì đọc thêm `policy.txt`, `movement-recovery.txt`, `hunt-policy.txt`,
      `npc-probe.txt` trong thư mục đó (file nào không có thì bỏ qua) và gộp vào `worlds/<world>.json`, chỉ giữ khóa
      khác `behavior.default.json`; dòng `settings` scope world của cùng world đè giá trị lấy từ file;
