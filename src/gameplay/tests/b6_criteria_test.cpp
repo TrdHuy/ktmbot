@@ -1,7 +1,7 @@
 // Tiêu chí xong của contract B6 cho bộ não (AGENTS.md mục "Contract B6"): dựng tổ đội thật, Follower, gia tộc/bang
 // qua brain_detail::Children; theo đội trưởng thì dừng hoạt động và Outfitter; điểm vào map (MapEntry) theo
 // movement::plan_route với route_* của config. Follower, tổ đội, gia tộc, Outfitter, Crafter là bản giả.
-// Đối số 1: thư mục config/ của repo. Chỉ build khi bật -DKTMBOT_B6_CRITERIA=ON; PR cài đặt bộ não bỏ cờ.
+// Đối số 1: thư mục config/ của repo.
 #include "../brain_impl.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <filesystem>

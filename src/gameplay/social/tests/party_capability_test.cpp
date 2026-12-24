@@ -1,6 +1,6 @@
 // make_party: party_mode, party_partner đọc từ config hành vi (tests/behavior_fixture.hpp dựng từ schema và mặc định
 // thật); thư mục luật QA qua Ports::rules_dir. off thì không gửi gì; thiếu đối tác, thiếu luật hoặc chưa có config
-// thì failed với lý do.
+// thì failed với lý do (lane QA); rules_dir rỗng là chế độ thật (contract B6).
 #include "../contract/social.hpp"
 #include "behavior_fixture.hpp"
 #include <ktmcore/session/batch.hpp>
@@ -56,10 +56,10 @@ int main(){try{
         p->set_behavior_config(fixture::behavior(R"({"party_mode":"lead"})"));
         check(w.tick(*p)==c::TickResult::failed&&has(*p,"party_partner"),"lead cần party_partner");
     }
-    {   // join có đối tác mà không có thư mục luật: failed nêu Ports::rules_dir.
+    {   // join có đối tác, không có thư mục luật: chế độ thật (B6). Không có GameData thì idle có lý do, không gửi gì.
         World w;auto p=g::social::make_party(nullptr,{});
         p->set_behavior_config(fixture::behavior(R"({"party_mode":"join","party_partner":["BanDong"]})"));
-        check(w.tick(*p)==c::TickResult::failed&&has(*p,"rules_dir"),"join cần thư mục luật");
+        check(w.tick(*p)==c::TickResult::idle&&has(*p,"GameData")&&w.sent.empty(),"chế độ thật thiếu GameData: idle");
     }
     {   // Luật sai dạng: failed nêu luật tổ đội không hợp lệ.
         const auto bad=dir/"bad";fs::create_directories(bad);std::ofstream(bad/"party.txt")<<"x\n";

@@ -1,7 +1,7 @@
 // Tiêu chí xong của contract B6 cho module social (AGENTS.md mục "Contract B6"): tổ đội thật (không thư mục luật QA),
 // đi theo đội trưởng (Follower) và gia tộc, bang hội (make_clan). Server giả là World của ktmcore nhận đúng gói
 // GameServer gửi (dòng trích ở AGENTS.md); Mover giả ghi mục tiêu. Config hành vi dựng từ schema và mặc định thật
-// (tests/behavior_fixture.hpp). Chỉ build khi bật -DKTMBOT_B6_CRITERIA=ON; PR cài đặt social bỏ cờ cho test này.
+// (tests/behavior_fixture.hpp).
 #include "../contract/social.hpp"
 #include "behavior_fixture.hpp"
 #include <ktmcore/session/batch.hpp>

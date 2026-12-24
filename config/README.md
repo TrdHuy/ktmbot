@@ -345,7 +345,7 @@ map trong `MapSetting.xml` (`GameData::map(id)->team`), không chat, không tự
 Phiên bản: #94 (B5) và #97 (hái vật) cùng nâng lên 3. Thứ tự merge đề xuất #94 (3) → #97 (4) → B6 (5); PR nào merge
 lệch thứ tự thì lấy bản tiếp theo của bản đang có trên nhánh tích hợp, gộp ghi chú phiên bản trong `behavior_config.hpp`.
 
-Tiêu chí xong (test sau cờ `KTMBOT_B6_CRITERIA`, mỗi PR cài đặt bỏ điều kiện cho test của mình):
+Tiêu chí xong (ba test đạt, chạy ở mọi lần build):
 
 | Module | Test | Tiêu chí |
 |---|---|---|
