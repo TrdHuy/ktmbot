@@ -1,11 +1,13 @@
 // Bộ não gameplay (make_brain) chạy trên GameData giả: nhận nhiệm vụ săn quái ở NPC, đánh đủ số quái
 // theo xác nhận của server, trả nhiệm vụ, rồi đăng nhập lại để kiểm trạng thái đã lưu (max_completed=1).
-// Gói server dựng bằng schema thật của core; bộ não chỉ thấy GameIo (architecture §8).
+// Gói server dựng bằng schema thật của core; bộ não chỉ thấy GameIo (architecture §8). Config hành vi dựng từ
+// config/ của repo (KTMBOT_CONFIG_DIR) cộng lớp bot của từng ca, đưa vào như worker trước nhịp đầu.
 #include "../../src/gameplay/contract/gameplay.hpp"
 #include "../../src/session/gameplay_catalog.hpp"
 #include "fake_game_data.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <algorithm>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -36,6 +38,21 @@ static std::shared_ptr<ktmbot::tests::FakeGameData> game(){
     return d;
 }
 
+static std::string slurp(const std::string& p){std::ifstream in(p,std::ios::binary);std::ostringstream t;t<<in.rdbuf();return t.str();}
+// Lớp bot giữ cùng giới hạn với PolicyValues bên dưới (module con chưa chuyển còn đọc PolicyValues lúc dựng).
+constexpr const char* kBotLayer=R"({"decision_ms": 500, "move_wait_ms": 10000, "reply_ms": 3000, "search_limit": 2000,
+  "max_waypoints": 64, "origin_tolerance": 20, "arrival_tolerance": 10, "quest_max_completed": 1})";
+static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& extra="{}"){
+    c::BehaviorSchema schema;std::string error;
+    if(!c::parse_behavior_schema(slurp(KTMBOT_CONFIG_DIR "/behavior.schema.json"),schema,error))
+        throw std::runtime_error("nạp schema: "+error);
+    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(KTMBOT_CONFIG_DIR "/behavior.default.json")},
+                                     {"group:s4","groups/s4.json",kBotLayer},{"bot:bot","bots/bot.json",extra}};
+    auto r=c::merge_behavior(schema,layers);
+    if(!r.ok())throw std::runtime_error("config hành vi sai: "+r.problems.front().reason);
+    return r.config;
+}
+
 static g::BrainConfig config(){
     g::BrainConfig cfg;cfg.bot.id="bot";
     cfg.policy={{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
@@ -63,9 +80,10 @@ struct Driver {
     std::vector<c::ProtocolRequest> started;
     unsigned confirmed=0,rejected=0,indeterminate=0;
     std::uint64_t now=1000;
-    Driver(std::shared_ptr<const c::GameData> data,g::BrainConfig cfg=config()){
+    Driver(std::shared_ptr<const c::GameData> data,g::BrainConfig cfg=config(),const std::string& bot_layer="{}"){
         receiver.context.active=true;   // worker bật khi phiên đã vào thế giới
         brain=g::make_brain(cfg,std::move(data));
+        brain->set_behavior_config(behavior(bot_layer));
         bind(town,150,100,{},{});
         resident(7,npc,150,100);
     }
@@ -216,8 +234,7 @@ static void blocked_reasons(){
     Driver wrong(game(),bad);
     check(wrong.tick()==c::TickResult::failed&&wrong.sent.empty(),"chính sách ngoài khoảng thì dừng");
     // Hoạt động bị tắt: không bắt đầu việc mới.
-    auto off=config();off.effective["main_quest"]={"disabled","bot:bot"};
-    Driver idle(game(),off);
+    Driver idle(game(),config(),R"({"activity_main_quest": false})");
     idle.tick();
     check(idle.sent.empty()&&idle.brain->activity().empty(),"tắt chính tuyến thì không làm gì");
     // NPC ở map khác: Mover đi tới cổng trước.
@@ -245,7 +262,8 @@ static std::shared_ptr<ktmbot::tests::FakeGameData> deadly_route(){
 static void death_mid_move(bool journey){
     logs.str("");
     auto cfg=config();if(journey)cfg.policy["movement-recovery"]="limit 2 15000 250";
-    Driver d(deadly_route(),cfg);
+    Driver d(deadly_route(),cfg,journey?R"({"stuck_recovery": true, "stuck_max_repaths": 2, "stuck_reload_timeout_ms": 15000,
+                                             "stuck_retry_ms": 250})":"{}");
     const s::List active{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}}}};
     auto bind=[&](int map,int x,int y,I hp){
         d.bind(map,x,y,active,{});

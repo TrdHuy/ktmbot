@@ -13,6 +13,7 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <random>
@@ -77,7 +78,11 @@ struct Bot {
     contracts::BotTracer* tracer = nullptr;
     std::unique_ptr<contracts::Brain> brain;
     std::unique_ptr<FrameSink> sink;
-    std::map<std::string, std::string> config;       // cấu hình hiệu lực lần đọc gần nhất
+    std::map<std::string, std::string> config;       // cấu hình hiệu lực lần đọc gần nhất (bảng settings)
+    // Config hành vi (WorkerPorts::behavior): bản hợp lệ đang chạy, dấu file lần đọc gần nhất, file hiện có đang sai.
+    std::shared_ptr<const contracts::BehaviorConfig> behavior;
+    std::string behavior_stamp;
+    bool behavior_invalid = false;
     bool policy_allows = true;                        // bot còn ở đúng world được giao
     bool stopped = false;                             // worker đã dừng bot; bỏ qua on_disconnect
     bool reload_requested = false;                    // bộ não xin nạp lại; lần đóng kế tiếp là "vào lại phiên"
@@ -150,15 +155,33 @@ private:
             std::cout << "bot-stopped=" << it->first << "\n";
             it = active_.erase(it);
         }
+        for (auto it = rejected_.begin(); it != rejected_.end();)
+            it = wanted.contains(it->first) ? std::next(it) : rejected_.erase(it);
         for (const auto& b : bots) {
             if (b.desired != "online" || active_.contains(b.id) || int(active_.size()) >= s_.capacity) continue;
+            // Config hành vi nạp trước khi xin lease: sai thì không chạy bot này tới khi file đổi.
+            std::shared_ptr<const contracts::BehaviorConfig> behavior;
+            std::string stamp;
+            if (p_.behavior) {
+                stamp = p_.behavior->stamp(b);
+                if (auto r = rejected_.find(b.id); r != rejected_.end() && r->second == stamp) continue;
+                auto loaded = p_.behavior->load(b);
+                if (!loaded.ok()) {
+                    report_invalid(b.id, loaded.problems);
+                    rejected_[b.id] = stamp;
+                    p_.store.mark_status(b.id, "config_invalid");
+                    continue;
+                }
+                rejected_.erase(b.id);
+                behavior = std::move(loaded.config);
+            }
             auto pol = p_.store.effective(b);
             const auto max_world = std::min(s_.world_limit, from_policy(pol, "max_online", s_.world_limit));
             if (max_world <= 0) continue;
             auto lease = p_.store.acquire(b.id, p_.worker_id, s_.lease_ttl, max_world);
             if (!lease.granted) continue;
             try {
-                start_bot(b, std::move(pol), lease, now);
+                start_bot(b, std::move(pol), lease, now, std::move(behavior), std::move(stamp));
             } catch (...) {
                 p_.store.release(b.id, lease);
                 throw;
@@ -167,7 +190,8 @@ private:
     }
 
     void start_bot(const contracts::BotRecord& b, std::map<std::string, contracts::ConfigValue> pol,
-                   const contracts::Lease& lease, std::uint64_t now) {
+                   const contracts::Lease& lease, std::uint64_t now,
+                   std::shared_ptr<const contracts::BehaviorConfig> behavior, std::string stamp) {
         auto bot = std::make_unique<Bot>();
         Bot* self = bot.get();
         bot->record = b;
@@ -177,8 +201,16 @@ private:
         bot->tracer->enable(trace_on(bot->config));
         bot->brain = p_.brain ? p_.brain(b, pol) : nullptr;
         if (!bot->brain) throw std::runtime_error("brain factory returned no brain for bot " + b.id);
-        bot->brain->set_behavior(contracts::Behavior::from(bot->config));
-        bot->brain->set_activities(contracts::enabled_activities(bot->config));
+        if (behavior) {
+            // Trước nhịp đầu: bộ não chuyển bản này cho mọi module con.
+            bot->behavior = std::move(behavior);
+            bot->behavior_stamp = std::move(stamp);
+            bot->brain->set_behavior_config(bot->behavior);
+            report_applied(*bot);
+        } else {
+            bot->brain->set_behavior(contracts::Behavior::from(bot->config));
+            bot->brain->set_activities(contracts::enabled_activities(bot->config));
+        }
         bot->next_config = now + 1000;
         bind_io(*bot);
 
@@ -347,12 +379,48 @@ private:
         auto record = p_.store.bot(bot.record.id);
         if (!record) return;
         bot.policy_allows = record->world == bot.record.world;
+        if (p_.behavior) reload_behavior(bot, *record);
         auto values = values_of(p_.store.effective(*record));
         if (values == bot.config) return;
         bot.config = std::move(values);
+        if (p_.behavior) return;   // khóa hành vi đọc từ file; bảng settings chỉ còn khóa vận hành (trace, trần...)
         bot.brain->set_behavior(contracts::Behavior::from(bot.config));
         bot.brain->set_activities(contracts::enabled_activities(bot.config));
         bot.tracer->add("phase", "config-reloaded");
+    }
+
+    // File config hành vi của bot đổi (so dấu file): hợp lệ và khác sha thì áp ngay, không vào lại game; sai thì giữ
+    // bản hợp lệ đang chạy và báo INVALID (config/README.md, "Worker nạp và nạp lại").
+    void reload_behavior(Bot& bot, const contracts::BotRecord& record) {
+        auto stamp = p_.behavior->stamp(record);
+        if (stamp == bot.behavior_stamp) return;
+        bot.behavior_stamp = std::move(stamp);
+        auto loaded = p_.behavior->load(record);
+        if (!loaded.ok()) {
+            report_invalid(bot.record.id, loaded.problems);
+            bot.behavior_invalid = true;
+            bot.tracer->add("phase", "config-invalid keep sha=" + bot.behavior->sha());
+            return;
+        }
+        const bool changed = loaded.config->sha() != bot.behavior->sha();
+        if (!changed && !bot.behavior_invalid) return;
+        bot.behavior_invalid = false;
+        if (changed) {
+            bot.behavior = std::move(loaded.config);
+            bot.brain->set_behavior_config(bot.behavior);
+            bot.tracer->add("phase", "config-reloaded sha=" + bot.behavior->sha());
+        }
+        report_applied(bot);
+    }
+    void report_applied(const Bot& bot) {
+        std::cout << "behavior-config=APPLIED bot=" << bot.record.id << " sha=" << bot.behavior->sha() << "\n" << std::flush;
+    }
+    static void report_invalid(const std::string& id, const std::vector<contracts::BehaviorProblem>& problems) {
+        for (const auto& p : problems)
+            std::cout << "behavior-config=INVALID bot=" << id << " origin=" << p.origin << " key=" << p.key
+                      << " reason=" << p.reason << "\n";
+        if (problems.empty()) std::cout << "behavior-config=INVALID bot=" << id << " origin= key= reason=không có config\n";
+        std::cout << std::flush;
     }
 
     void poll(Bot& bot) {
@@ -471,6 +539,7 @@ private:
     std::string world_;
     Settings s_;
     std::map<std::string, std::unique_ptr<Bot>> active_;
+    std::map<std::string, std::string> rejected_;   // bot có config hành vi sai -> dấu file lúc từ chối
     std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> totals_;
     std::uint64_t last_admin_ = 0, last_lease_ = 0, last_report_ = 0, peak_online_ = 0;
 };

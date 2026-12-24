@@ -164,8 +164,13 @@ Thay `Behavior` cứng và phần hành vi của `PolicyValues` bằng config JS
 - `game_io.hpp`: `Capability::set_behavior_config` (thân rỗng tới khi module chuyển).
 - Thư viện không chứa khóa hay giá trị mặc định nào: khóa nằm trong `config/behavior.schema.json`, giá trị trong
   `config/behavior.default.json`. Bộ đọc JSON viết trong phần cài đặt (không thêm thư viện ngoài).
-- Tiêu chí xong: `src/tests/behavior_config_test.cpp` (test `lib_gametypes_behavior_config`, cờ
-  `KTMBOT_BEHAVIOR_CRITERIA`) đạt rồi bỏ cờ. `behavior.hpp`, `PolicyValues`, `enabled_activities` xóa ở PR contract
+- Cài đặt: `behavior_config.cpp` (schema, kiểm lớp, hợp nhất, `x-checks`, merge patch, `BehaviorFiles` ghi nguyên tử)
+  và `json.*` (bộ đọc JSON giữ thứ tự khóa, từ chối khóa trùng). Lý do lỗi tiếng Việt cùng luật với
+  `tests/behavior_schema_test.py`. Lỗi `x-checks` mang nguồn của lớp cuối đặt một trong các khóa liên quan (kể cả khóa
+  `when`), khóa là phần tử đầu của `left`. `stamp` gồm đường dẫn, mtime ns, kích thước, inode của file ghi đè;
+  schema và default đọc một lần lúc `open_behavior_files`.
+- Tiêu chí xong: `src/tests/behavior_config_test.cpp` (test `lib_gametypes_behavior_config`) đạt; đã bỏ cờ, chạy ở mọi
+  lần build. `behavior.hpp`, `PolicyValues`, `enabled_activities` xóa ở PR contract
   cuối (bước 8 của `config/README.md`).
 
 ## Contract cung cấp
@@ -176,10 +181,11 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 
 ## Build và test riêng
 
-- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.*`, `lua_syntax.*`, `lua.*`, `travel.*` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
+- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.*`, `lua_syntax.*`, `lua.*`, `travel.*`, `json.*`, `behavior_config.cpp` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
 - `ctest -R lib_gametypes`: test contract trong `src/tests/` (header biên dịch độc lập, chữ ký `load_game_data`).
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
-- `-DKTMBOT_BEHAVIOR_CRITERIA=ON` thêm `lib_gametypes_behavior_config` (config hành vi) và `behavior_hardcode` ở gốc.
+- `ctest -R lib_gametypes_behavior_config`: config hành vi (chạy ở mọi lần build). `-DKTMBOT_BEHAVIOR_CRITERIA=ON` chỉ
+  còn thêm `behavior_hardcode` ở gốc.
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua.
 - `ctest -R gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3, chạy ở mọi lần build).
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.

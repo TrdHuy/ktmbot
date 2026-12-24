@@ -1,7 +1,8 @@
 # Thư viện libs/gametypes (architecture §8 quy tắc 9): độc lập hoàn toàn, không link thư viện nào khác trong libs/.
-# Chỉ src/contract/ là public; xml.*, lua_syntax.*, lua.*, travel.*, load.cpp là phần cài đặt. Ngoài ktmcore chỉ dùng
-# OpenSSL (SHA-256).
-add_library(ktmbot_lib_gametypes STATIC src/load.cpp src/lua_syntax.cpp src/lua.cpp src/travel.cpp src/xml.cpp)
+# Chỉ src/contract/ là public; xml.*, lua_syntax.*, lua.*, travel.*, json.*, load.cpp, behavior_config.cpp là phần cài
+# đặt. Ngoài ktmcore chỉ dùng OpenSSL (SHA-256).
+add_library(ktmbot_lib_gametypes STATIC src/load.cpp src/lua_syntax.cpp src/lua.cpp src/travel.cpp src/xml.cpp
+            src/json.cpp src/behavior_config.cpp)
 target_include_directories(ktmbot_lib_gametypes PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/contract")
 target_link_libraries(ktmbot_lib_gametypes PUBLIC ktmcore::ktmcore PRIVATE OpenSSL::Crypto)
 target_compile_features(ktmbot_lib_gametypes PUBLIC cxx_std_20)
@@ -21,15 +22,13 @@ if(BUILD_TESTING)
   add_test(NAME gamedata_real_config COMMAND ktmbot-gamedata-real-config-probe ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(gamedata_real_config PROPERTIES SKIP_RETURN_CODE 77)
   # Tiêu chí xong của contract config hành vi (schema, hợp nhất default → world → group → bot, ghi nguyên tử, không có
-  # giá trị mặc định trong code). Tắt mặc định vì bộ đọc chưa cài; PR cài đặt bỏ điều kiện KTMBOT_BEHAVIOR_CRITERIA.
-  # Cùng cờ bật tests/behavior_hardcode_test.py ở gốc (grep hằng số hành vi còn sót theo module).
-  option(KTMBOT_BEHAVIOR_CRITERIA "Build và chạy test tiêu chí xong của contract config hành vi" OFF)
-  if(KTMBOT_BEHAVIOR_CRITERIA)
-    add_executable(ktmbot-gamedata-behavior-test src/tests/behavior_config_test.cpp)
-    target_link_libraries(ktmbot-gamedata-behavior-test PRIVATE ktmbot_lib_gametypes)
-    add_test(NAME lib_gametypes_behavior_config
-             COMMAND ktmbot-gamedata-behavior-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
-  endif()
+  # giá trị mặc định trong code): chạy ở mọi lần build.
+  add_executable(ktmbot-gamedata-behavior-test src/tests/behavior_config_test.cpp)
+  target_link_libraries(ktmbot-gamedata-behavior-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME lib_gametypes_behavior_config
+           COMMAND ktmbot-gamedata-behavior-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+  # Cờ còn bật tests/behavior_hardcode_test.py ở gốc (grep hằng số hành vi còn sót theo module) tới PR contract cuối.
+  option(KTMBOT_BEHAVIOR_CRITERIA "Chạy test behavior_hardcode (hằng số hành vi còn sót theo module)" OFF)
   # Tiêu chí xong của contract B3: phái, kỹ năng, dịch vụ từ LuaScripts thu nhỏ.
   add_executable(ktmbot-gamedata-b3-test src/tests/b3_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-b3-test PRIVATE ktmbot_lib_gametypes)
