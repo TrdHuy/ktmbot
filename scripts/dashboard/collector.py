@@ -166,6 +166,16 @@ def xml_names(path, tag, attribute):
         return {}
 
 
+def xml_values(path, tag, attribute):
+    """Các giá trị khác nhau của một thuộc tính (ví dụ MapType của MapConfig.xml), sắp theo chữ."""
+    if not path:
+        return []
+    try:
+        return sorted({t.get(attribute) for t in ET.parse(path).iter(tag) if t.get(attribute)})
+    except (OSError, ET.ParseError):
+        return []
+
+
 class Source:
     """One manager/worker pair sharing a BotStore."""
 

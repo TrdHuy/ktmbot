@@ -55,31 +55,42 @@ int main(){
         req(rejected,"hard deny only world");
         rejected=false;try{a.config_set("world","qa","max_sessions","-1","admin",true);}catch(...){rejected=true;}
         req(rejected,"dry-run rejects invalid config");
-        // Per-bot gameplay behavior: validated by the manager, read live by the worker.
-        a.config_set("world","qa","food_min","3");
-        a.config_set("bot","bot01","food_min","6");
-        a.config_set("bot","bot01","food_money","bound_then_silver");
-        a.config_set("bot","bot01","revive","disabled");
-        a.config_set("bot","bot01","potion_hp","55");
-        config=a.effective(*a.bot("bot01"));
-        req(config.at("food_min").value=="6"&&config.at("food_min").origin=="bot:bot01","bot behavior overrides world");
-        {std::map<std::string,std::string> values;for(const auto& [k,v]:config)values[k]=v.value;
-         auto b=ktmbot::contracts::Behavior::from(values);
-         req(b.food_min==6&&b.food_silver&&!b.revive&&b.potion_hp==55&&b.food_batch==5&&b.food_eat,"worker reads effective behavior with defaults");}
+        // Khóa hành vi gameplay không còn lưu ở settings (file JSON qua manager, config/README.md).
         for(auto [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
-                {"food_min","51"},{"food_min","-1"},{"food_batch","0"},{"food_money","gold"},{"potion_hp","100"},
-                {"revive","yes"},{"revive_per_hour","61"},{"food_min","5x"},{"food_min",""}}){
+                {"food_min","3"},{"potion_hp","55"},{"revive","disabled"},{"main_quest","enabled"},
+                {"activity_order","main_quest,army"},{"potion_hp_percent","50"}}){
             rejected=false;try{a.config_set("bot","bot01",k,v);}catch(...){rejected=true;}
-            req(rejected,"invalid behavior value rejected");
+            req(rejected,"behavior key rejected by settings");
         }
-        {std::string why;try{a.config_set("bot","bot01","food_min","99");}catch(const std::exception& e){why=e.what();}
-         req(why=="food_min phải là số nguyên từ 0 đến 50","behavior rejection is explained in Vietnamese");}
-        a.config_unset("bot","bot01","food_min");
-        config=a.effective(*a.bot("bot01"));
-        req(config.at("food_min").value=="3"&&config.at("food_min").origin=="world:qa","reset falls back to the world value");
+        // settings(): mọi dòng chưa hợp nhất, cho behavior-migrate.
+        {auto rows=a.settings();
+         req(rows.size()==10,"settings lists every stored row");
+         req(rows.front().scope=="bot"&&rows.front().subject=="bot01"&&rows.front().key=="decision_per_minute"&&rows.front().value=="75",
+             "settings sorted by scope, subject, key");
+         bool group=false;for(const auto& r:rows)group|=r.scope=="group"&&r.key=="profile"&&r.value=="social";
+         req(group,"settings keeps rows hidden by a higher layer");}
+        // config_unset nhận mọi khóa đã lưu (migrate dọn dòng cũ); không có dòng thì không làm gì.
+        a.config_set("bot","bot01","trace","enabled");
+        a.config_unset("bot","bot01","trace");
+        req(!a.effective(*a.bot("bot01")).contains("trace"),"unset removes the row");
         a.config_unset("bot","bot01","food_min");   // nothing to reset: no-op
-        rejected=false;try{a.config_unset("bot","bot01","max_sessions");}catch(...){rejected=true;}
-        req(rejected,"only behavior/trace settings can be reset");
+        a.config_unset("bot","bot01","max_sessions");
+        {auto m=a.effective(*a.bot("bot01")).at("max_sessions");req(m.value=="4"&&m.origin=="group:helpers","unset falls back to the group value");}
+        // Audit behavior_set: ghi, đọc theo subject, đọc một dòng.
+        {auto before=a.audit_count();
+         auto id1=a.audit("behavior_set","bot:bot01","{\"n\":1}");
+         auto id2=a.audit("behavior_set","world:qa","{\"n\":2}");
+         auto id3=b.audit("behavior_set","bot:bot01","{\"n\":3}");
+         req(id1<id2&&id2<id3&&a.audit_count()==before+3,"audit ids increase");
+         auto rows=a.audits("behavior_set","bot:bot01",10);
+         req(rows.size()==2&&rows[0].id==id3&&rows[1].id==id1&&rows[0].detail=="{\"n\":3}","audits newest first per subject");
+         req(a.audits("behavior_set","",10).size()==3&&a.audits("behavior_set","",1).size()==1,"audits all subjects and limit");
+         req(a.audits("register","",10).size()==1,"audits filter by action");
+         auto one=a.audit_row(id2);
+         req(one&&one->action=="behavior_set"&&one->subject=="world:qa"&&one->at_ms>0,"audit_row by id");
+         req(!a.audit_row(id3+100),"missing audit row");
+         rejected=false;try{(void)a.audit("","bot:bot01","x");}catch(...){rejected=true;}
+         req(rejected,"audit needs action");}
         req(a.audit_count()>=5,"audit captured");
         req(a.start_intent("bot01","enhance_0001","enhance","money=100;xt=4"),"new intent");
         req(!b.start_intent("bot01","enhance_0001","enhance","money=100;xt=4"),"duplicate request blocked");

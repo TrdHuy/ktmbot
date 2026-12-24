@@ -23,7 +23,7 @@ và, nếu có, `policy.txt`/file ngưỡng sang file (mục "Chuyển đổi").
 
 ## Contract dùng
 
-`libs/gametypes/src/contract/store.hpp`, `libs/gametypes/src/contract/behavior.hpp`, `libs/gametypes/src/contract/behavior_config.hpp`, `libs/gametypes/src/contract/activity.hpp`.
+`libs/gametypes/src/contract/store.hpp`, `libs/gametypes/src/contract/behavior_config.hpp`, `libs/gametypes/src/contract/activity.hpp`.
 
 ## Code chuyển về đây
 

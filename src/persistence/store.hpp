@@ -1,8 +1,6 @@
 #pragma once
 #include <sqlite3.h>
 #include "contract/persistence.hpp"
-#include "../../libs/gametypes/src/contract/activity.hpp"
-#include "../../libs/gametypes/src/contract/behavior.hpp"
 #include "../../libs/gametypes/src/contract/protocol.hpp"
 #include "../../libs/gametypes/src/contract/store.hpp"
 #include <cstdint>
@@ -28,6 +26,7 @@ inline void require(bool v, const std::string& reason){if(!v)throw std::runtime_
 using Bot=contracts::BotRecord;
 using Value=contracts::ConfigValue;
 using Lease=contracts::Lease;
+using AuditRow=contracts::AuditRow;
 class Statement {
     sqlite3_stmt* stmt_=nullptr;
 public:
@@ -58,11 +57,7 @@ class Store final : public contracts::Store {
         void commit(){s.exec("COMMIT");commit_=true;}
         ~Tx(){if(!commit_)try{s.exec("ROLLBACK");}catch(...){}}
     };
-    void audit(std::string_view kind,const std::string& bot,const std::string& detail){
-        Statement q(db_,"INSERT INTO audit(at_ms,action,bot_id,detail) VALUES(?,?,?,?)");
-        q.integer(1,current_ms());q.text(2,std::string(kind));q.text(3,bot);q.text(4,detail);
-        require(q.step()==SQLITE_DONE,"audit failed");
-    }
+    static AuditRow audit_of(const Statement& q){return AuditRow{q.number(0),q.number(1),q.value(2),q.value(3),q.value(4)};}
     static bool policy_value(const std::string& key,const std::string& value){
         const std::map<std::string,std::pair<int,int>> numeric{
             {"max_sessions",{1,100000}},{"decision_per_minute",{1,50000}},
@@ -76,15 +71,14 @@ class Store final : public contracts::Store {
             catch(...){return false;}
         }
         if(key=="pvp"||key=="trading"||key=="boss_contest")return value=="disabled"||value=="limited"||value=="full";
-        if(key=="activity_order"){std::vector<std::string> order;return contracts::parse_activity_order(value,order);}
-        if(key=="main_quest"||key=="trace")return value=="enabled"||value=="disabled";
+        if(key=="trace")return value=="enabled"||value=="disabled";
         if(key=="party")return value=="disabled"||value=="lead"||value=="join";
         if(key=="party_partner")return token(value);
         if(key=="profile")return token(value);
         if(key=="hard_deny")return value.size()<8192; // only enforced from world scope
         if(key=="chat_mode")return value=="rules"||value=="hybrid";
         if(key=="schedule")return value.size()<=256;
-        if(contracts::Behavior::known(key))return contracts::Behavior::valid(key,value);
+        // Khóa hành vi gameplay không lưu ở đây: file JSON qua manager (config/README.md).
         return false;
     }
 public:
@@ -187,7 +181,6 @@ public:
     void config_set(const std::string& scope,const std::string& subject,const std::string& key,
                     const std::string& value,const std::string& actor="operator",bool dry_run=false) override{
         require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile") && token(subject)&&token(actor),"Invalid config scope/subject/actor");
-        if(contracts::Behavior::known(key))require(contracts::Behavior::valid(key,value),contracts::Behavior::hint(key));
         require(policy_value(key,value),"Invalid configuration key/value: "+key);
         if(key=="hard_deny")require(scope=="world","hard_deny only editable at world scope");
         if(dry_run)return;
@@ -203,10 +196,10 @@ public:
         update.text(1,scope);update.text(2,subject);update.text(3,key);update.text(4,value);update.integer(5,rev);
         require(update.step()==SQLITE_DONE,"Config update failed");tx.commit();
     }
-    // Remove one override so the value falls back to group/world/default; audited like a change.
+    // Bỏ một dòng ghi đè để giá trị về lớp dưới; ghi lịch sử như một lần sửa. Nhận mọi khóa đã lưu, kể cả khóa hành vi
+    // cũ, để behavior-migrate dọn bảng (manager chặn khóa của schema ở /config-reset).
     void config_unset(const std::string& scope,const std::string& subject,const std::string& key,const std::string& actor="operator") override{
-        require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile")&&token(subject)&&token(actor),"Invalid config scope/subject/actor");
-        require(contracts::Behavior::known(key)||key=="trace"||key=="main_quest"||key=="activity_order","Only behavior, activity and trace settings can be reset");
+        require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile")&&token(subject)&&token(actor)&&token(key),"Invalid config scope/subject/key/actor");
         Tx tx(*this);
         Statement old(db_,"SELECT value FROM settings WHERE scope=? AND subject=? AND key=?");old.text(1,scope);old.text(2,subject);old.text(3,key);
         if(old.step()!=SQLITE_ROW){tx.commit();return;}
@@ -264,7 +257,7 @@ public:
             std::string token;
             for(const char c:it->second.value+','){
                 if(c==',' || c==';'){
-                    if(token=="pvp"||token=="trading"||token=="boss_contest"||token=="main_quest"||token=="party")
+                    if(token=="pvp"||token=="trading"||token=="boss_contest"||token=="party")
                         out[token]={"disabled","world:"+b.world+"/hard_deny"};
                     token.clear();
                 }else if(c!=' ')token.push_back(c);
@@ -377,6 +370,31 @@ public:
         require(update.step()==SQLITE_DONE,"Gameplay intent resolution failed");
         if(sqlite3_changes(db_)!=1)return false;
         tx.commit();return true;
+    }
+    std::int64_t audit(const std::string& action,const std::string& subject,const std::string& detail) override{
+        require(!action.empty()&&action.size()<=64&&!subject.empty()&&subject.size()<=160,"Invalid audit action/subject");
+        Statement q(db_,"INSERT INTO audit(at_ms,action,bot_id,detail) VALUES(?,?,?,?)");
+        q.integer(1,current_ms());q.text(2,action);q.text(3,subject);q.text(4,detail);
+        require(q.step()==SQLITE_DONE,"audit failed");
+        return sqlite3_last_insert_rowid(db_);
+    }
+    std::vector<AuditRow> audits(const std::string& action,const std::string& subject,std::size_t limit) override{
+        Statement q(db_,"SELECT id,at_ms,action,bot_id,detail FROM audit WHERE action=? AND (?='' OR bot_id=?) ORDER BY id DESC LIMIT ?");
+        q.text(1,action);q.text(2,subject);q.text(3,subject);q.integer(4,static_cast<std::int64_t>(std::min<std::size_t>(limit,INT64_MAX)));
+        std::vector<AuditRow> out;
+        while(q.step()==SQLITE_ROW)out.push_back(audit_of(q));
+        return out;
+    }
+    std::optional<AuditRow> audit_row(std::int64_t id) override{
+        Statement q(db_,"SELECT id,at_ms,action,bot_id,detail FROM audit WHERE id=?");q.integer(1,id);
+        if(q.step()!=SQLITE_ROW)return {};
+        return audit_of(q);
+    }
+    std::vector<contracts::SettingRow> settings() override{
+        Statement q(db_,"SELECT scope,subject,key,value FROM settings ORDER BY scope,subject,key");
+        std::vector<contracts::SettingRow> out;
+        while(q.step()==SQLITE_ROW)out.push_back({q.value(0),q.value(1),q.value(2),q.value(3)});
+        return out;
     }
     std::int64_t audit_count() override{Statement s(db_,"SELECT COUNT(*) FROM audit");require(s.step()==SQLITE_ROW,"Audit read failed");return s.number(0);}
 };

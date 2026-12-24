@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import re
 import time
 import unittest
 
@@ -263,48 +264,84 @@ class SourceTest(unittest.TestCase):
         self.assertNotIn(('ktmbot-worker', self.source.database), process_table())
 
 
-class BehaviorSpecTest(unittest.TestCase):
-    def test_dashboard_spec_matches_the_worker_defaults(self):
-        import re
-        source = (Path(__file__).resolve().parents[1]/'libs/gametypes/src/contract/behavior.hpp').read_text()
-        defaults = dict(re.findall(r'(?:bool|int) (\w+)=(\w+);', source))
-        spec = {row['key']: row['default'] for row in behavior.SPEC}
-        switch = {'true': 'enabled', 'false': 'disabled'}
-        for key in ('food_buy', 'food_eat', 'potion', 'revive'):
-            self.assertEqual(spec[key], switch[defaults[key]], key)
-        for key in ('food_min', 'food_batch', 'revive_per_hour'):
-            self.assertEqual(spec[key], defaults[key], key)
-        self.assertEqual((spec['food_money'], defaults['food_silver']), ('bound', 'false'))
-        self.assertEqual((spec['potion_hp'], defaults['potion_hp']), ('', '0'))
-        for row in behavior.SPEC:
-            if row['kind'] == 'number':
-                self.assertIn(f'{{"{row["key"]}",{{{row["min"]},{row["max"]}}}}}', source.replace(' ', ''), row['key'])
+def behavior_state(schema, files=None, problems=()):
+    """Trạng thái manager giả cho behavior.form: mọi khóa theo default."""
+    defaults = json.loads((ROOT / 'config/behavior.default.json').read_text(encoding='utf-8'))
+    blank = {'subject': 'x', 'sha': 's', 'json': {}}
+    return {'schema': {'json': schema, 'sha': 'sha'},
+            'effective': {'values': {k: {'value': defaults.get(k), 'origin': 'default'} for k in schema['properties']},
+                          'sha': 'e', 'problems': list(problems)},
+            'files': {scope: {**blank, **(files or {}).get(scope, {})} for scope in ('bot', 'group', 'world')},
+            'history': []}
 
-    def test_activities_match_the_worker_and_keep_the_saved_order(self):
-        import re
-        source = (Path(__file__).resolve().parents[1]/'libs/gametypes/src/contract/activity.hpp').read_text()
-        worker = [(i, playable == 'true') for i, playable in re.findall(r'Activity\{"(\w+)",(true|false)\}', source)]
-        self.assertEqual(worker, [(i, playable) for i, _, playable in behavior.ACTIVITIES])
-        effective = {'activity_order': {'value': 'pirate,main_quest', 'origin': 'bot:a'},
-                     'main_quest': {'value': 'enabled', 'origin': 'bot:a'}}
+
+class BehaviorFormTest(unittest.TestCase):
+    """Form hành vi sinh từ schema (scripts/dashboard/README.md): thêm khóa vào schema là hiện, không sửa Python/JS."""
+
+    def setUp(self):
+        self.schema = json.loads((ROOT / 'config/behavior.schema.json').read_text(encoding='utf-8'))
+
+    def keys(self, view):
+        return [r['key'] for g in view['groups'] for r in g['rows']] + [r['key'] for r in view['advanced']]
+
+    def test_every_schema_key_once_grouped_in_order(self):
+        view = behavior.form(behavior_state(self.schema), {'map_types': ['city', 'village']})
+        props = self.schema['properties']
+        self.assertEqual(sorted(self.keys(view)), sorted(props))
+        self.assertEqual(len(self.keys(view)), len(set(self.keys(view))))
+        order = [g['id'] for g in self.schema['x-groups']]
+        self.assertEqual([g['id'] for g in view['groups']], [g for g in order if any(
+            props[k]['x-group'] == g and props[k]['x-kind'] == 'behavior' for k in props)])
+        self.assertEqual({r['key'] for r in view['advanced']}, {k for k, v in props.items() if v['x-kind'] == 'technical'})
+        self.assertTrue(view['advanced_label'])
+        for r in [r for g in view['groups'] for r in g['rows']] + view['advanced']:
+            spec = props[r['key']]
+            self.assertEqual((r['label'], r['description']), (spec['x-label'], spec['description']))
+            labels = spec.get('x-enum-labels', {})
+            self.assertEqual([o[1] for o in r['options']], [labels.get(v, v) for v in spec.get('enum') or spec.get('items', {}).get('enum', [])])
+            if spec.get('x-suggest') == 'map_types':
+                self.assertEqual(r['suggest'], ['city', 'village'])
+            if spec['type'] in ('integer', 'number'):
+                self.assertEqual((r['min'], r['max']), (spec['minimum'], spec['maximum']))
+
+    def test_new_schema_key_shows_without_code_change(self):
+        schema = json.loads(json.dumps(self.schema))
+        schema['x-groups'].insert(0, {'id': 'nhom_moi', 'label': 'Nhóm thử'})
+        schema['properties']['khoa_moi'] = {'type': 'integer', 'x-group': 'nhom_moi', 'x-kind': 'behavior', 'minimum': 1,
+                                            'maximum': 9, 'x-label': 'Khóa thử', 'description': 'Chỉ để test'}
+        view = behavior.form(behavior_state(schema, {'bot': {'json': {'khoa_moi': 3}}}))
+        self.assertEqual(view['groups'][0]['id'], 'nhom_moi')
+        row = view['groups'][0]['rows'][0]
+        self.assertEqual((row['key'], row['label'], row['min'], row['max'], row['set_in']), ('khoa_moi', 'Khóa thử', 1, 9, ['bot']))
+        self.assertEqual(behavior.patch_problems(schema, {'khoa_moi': 10})[0][0], 'khoa_moi')
+        self.assertEqual(behavior.patch_problems(schema, {'khoa_moi': None}), [])
+
+    def test_no_key_or_value_written_in_dashboard_code(self):
+        # Phần đọc, sửa config hành vi (collector đếm thao tác trong log, không phải khóa hành vi).
+        code = '\n'.join((ROOT / 'scripts/dashboard' / name).read_text(encoding='utf-8')
+                         for name in ('behavior.py', 'server.py', 'cluster.py', 'static/app.js'))
+        found = [k for k in self.schema['properties'] if re.search(r"""['"`]%s['"`]""" % re.escape(k), code)]
+        self.assertEqual(found, [], 'dashboard còn viết tên khóa hành vi trong code')
+
+    def test_validation_matches_the_contract_rules(self):
+        sys.path.insert(0, str(ROOT / 'tests'))
+        import behavior_schema_test as contract
+        samples = [True, False, 0, 1, -1, 2.5, 10**9, 'x', 'village', [], ['village'], ['village', 'village'], None, {}]
+        for key, spec in self.schema['properties'].items():
+            extra = (spec.get('enum') or spec.get('items', {}).get('enum') or [])[:2]
+            for value in samples + extra + [extra] + [spec.get('minimum'), spec.get('maximum')]:
+                self.assertEqual(behavior.value_problem(spec, value), contract.value_problem(spec, value), (key, value))
+        self.assertEqual(behavior.validate_layer(self.schema, {'la': 1}, False), contract.validate_layer(self.schema, {'la': 1}, False))
+        self.assertTrue(behavior.patch_problems(self.schema, {}))
+        self.assertTrue(behavior.patch_problems(self.schema, {'la': None}))
+
+    def test_problems_and_waiting(self):
+        view = behavior.form(behavior_state(self.schema, problems=[{'origin': 'bot:a', 'key': 'k', 'reason': 'sai'}]))
+        self.assertEqual(view['problems'][0]['reason'], 'sai')
+        self.assertIsNone(behavior.form(None))
         stuck = ['main-step=QUEUED task=1', 'main-quest=BLOCKED reason=next task conditions not met at=2026-12-21T22:00:00.000+0700 bot=a']
-        view = behavior.activities(effective, stuck)
-        self.assertEqual([r['id'] for r in view['rows']][:3], ['pirate', 'main_quest', 'army'])
-        self.assertEqual((view['rows'][1]['on'], view['rows'][0]['on']), (True, False))
-        self.assertIn('Chờ đủ điều kiện', view['rows'][1]['note'])
+        self.assertIn('Chờ đủ điều kiện', behavior.waiting(stuck))
         self.assertIsNone(behavior.waiting(stuck + ['main-step=QUEUED task=2']))
-        self.assertFalse(behavior.activities({})['rows'][0]['on'])
-        self.assertIsNone(behavior.problem('activity_order', 'pirate,main_quest'))
-        for bad in ('', 'pirate,pirate', 'revive', None):
-            self.assertIn('không hợp lệ', behavior.problem('activity_order', bad))
-        self.assertIsNotNone(behavior.problem('pirate', 'enabled'))  # not playable yet
-        self.assertEqual({r['group'] for r in behavior.SPEC}, {g for g, _ in behavior.GROUPS})
-
-    def test_problem_messages(self):
-        self.assertIsNone(behavior.problem('food_min', '0'))
-        self.assertIn('từ 0 đến 50', behavior.problem('food_min', '-1'))
-        self.assertIn('từ 1 đến 99', behavior.problem('potion_hp', '０'))
-        self.assertIsNone(behavior.problem('revive', 'disabled'))
 
 
 class RunsTest(unittest.TestCase):
@@ -427,7 +464,7 @@ class Live(unittest.TestCase):
         self.assertEqual(self.request('POST', '/api/cluster-action', start, {'Origin': 'http://evil.example'})[0], 403)
         self.assertEqual(self.request('POST', '/api/cluster-action', start, {'Content-Type': 'text/plain'})[0], 403)
         self.assertEqual(self.request('GET', '/api/state', headers={'Host': 'evil.example'})[0], 421)
-        self.assertEqual(self.request('POST', '/api/cluster-action', raw='x' * 5000)[0], 413)
+        self.assertEqual(self.request('POST', '/api/cluster-action', raw='x' * 70000)[0], 413)
         self.assertEqual(self.request('POST', '/api/cluster-action', raw='[]')[0], 400)
         for path in ('/../server.py', '/static/app.js', '/config.json', '/%2e%2e/secret.env'):
             self.assertEqual(self.request('GET', path)[0], 404, path)
@@ -478,39 +515,63 @@ class Live(unittest.TestCase):
         self.assertTrue(detail['audit'])
         self.assertIsInstance(detail['config'], dict)
 
-        # Behavior: saved per bot through the manager, shown with its origin, reset back to default.
-        rows = lambda: {r['key']: r for r in self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['rows']}
-        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), ('2', 'default'))
-        def behave(key, value, bot='bot1'):
-            return self.request('POST', '/api/bot-behavior', {'cluster': 'qa', 'id': bot, 'key': key, 'value': value})
-        self.assertEqual(behave('food_min', '7')[0], 200)
-        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), ('7', 'bot:bot1'))
-        self.assertEqual(behave('food_money', 'bound_then_silver')[0], 200)
-        self.assertEqual(rows()['food_money']['value'], 'bound_then_silver')
-        other = {r['key']: r for r in self.request('GET', '/api/bot?cluster=qa&id=bot2')[1]['behavior']['rows']}
-        self.assertEqual(other['food_min']['origin'], 'default')
-        for key, value, text in (('food_min', '51', 'từ 0 đến 50'), ('food_batch', 'x', 'từ 1 đến 50'),
-                                 ('revive', 'yes', 'bật hoặc tắt'), ('food_money', 'gold', 'Lựa chọn'),
-                                 ('max_sessions', '5', 'Không có mục hành vi')):
-            code, body = behave(key, value)
-            self.assertEqual(code, 409, key)
-            self.assertIn(text, body['error'])
-        self.assertEqual(behave('food_min', '3', bot='nobody')[0], 409)
-        self.assertEqual(behave('food_min', None)[0], 200)
-        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), ('2', 'default'))
-        history = self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['history']
-        self.assertEqual([(h['key'], h['old_value'], h['new_value'], h['actor']) for h in history[:2]],
-                         [('food_min', '7', None, 'dashboard'), ('food_money', None, 'bound_then_silver', 'dashboard')])
-
-        # Activities: saved order and switch, reset back to default.
-        acts = lambda: self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['activities']['rows']
-        self.assertEqual(behave('activity_order', 'pirate,main_quest')[0], 200)
-        self.assertEqual([a['id'] for a in acts()][:2], ['pirate', 'main_quest'])
-        self.assertEqual(behave('main_quest', 'enabled')[0], 200)
-        self.assertTrue(acts()[1]['on'])
-        self.assertEqual(behave('activity_order', None)[0], 200)
-        self.assertEqual([a['id'] for a in acts()][0], 'main_quest')
-        self.assertEqual(behave('main_quest', None)[0], 200)
+        # Hành vi: form từ schema qua manager, sửa riêng bot, về mặc định, 409, 422, theo world, lịch sử và khôi phục.
+        defaults = json.loads((ROOT / 'config/behavior.default.json').read_text(encoding='utf-8'))
+        view = lambda bot='bot1': self.request('GET', f'/api/bot?cluster=qa&id={bot}')[1]['behavior']
+        rows = lambda bot='bot1': {r['key']: r for g in view(bot)['groups'] for r in g['rows']} | {r['key']: r for r in view(bot)['advanced']}
+        def behave(patch, base=None, scope='bot', bot='bot1'):
+            base = view(bot)['files'][scope]['sha'] if base is None else base
+            return self.request('POST', '/api/bot-behavior', {'cluster': 'qa', 'bot': bot, 'scope': scope, 'patch': patch, 'base': base})
+        self.assertEqual(len(rows()), len(json.loads((ROOT / 'config/behavior.schema.json').read_text(encoding='utf-8'))['properties']))
+        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), (defaults['food_min'], 'default'))
+        stale = view()['files']['bot']['sha']
+        code, body = behave({'food_min': 4})
+        self.assertEqual((code, body.get('json')), (200, {'food_min': 4}), body)
+        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin'], rows()['food_min']['set_in']), (4, 'bot:bot1', ['bot']))
+        self.assertTrue((self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').exists())
+        self.assertEqual(rows('bot2')['food_min']['origin'], 'default')
+        # 409: file đã đổi từ lúc tải.
+        code, body = behave({'food_min': 3}, base=stale)
+        self.assertEqual((code, body['error']), (409, 'Có người vừa sửa, tải lại'))
+        # 422 do dashboard kiểm trước (cùng luật schema), lý do tiếng Việt theo đúng khóa.
+        for patch, key, text in (({'food_min': 51}, 'food_min', 'từ 0 đến 50'), ({'food_buy': 'enabled'}, 'food_buy', 'true hoặc false'),
+                                 ({'max_sessions': 5}, 'max_sessions', 'không có trong schema'), ({'food_money': 'gold'}, 'food_money', 'chỉ nhận')):
+            code, body = behave(patch)
+            self.assertEqual(code, 422, patch)
+            self.assertEqual(body['problems'][0]['key'], key)
+            self.assertIn(text, body['problems'][0]['reason'])
+        # 422 do manager (ràng buộc x-checks trên bản hợp nhất: food_batch không nhỏ hơn food_min).
+        code, body = behave({'food_batch': 1})
+        self.assertEqual(code, 422, body)
+        self.assertTrue(body['error'].startswith('Manager từ chối'), body)
+        self.assertEqual(rows()['food_batch']['origin'], 'default')
+        self.assertEqual(behave({'food_min': 3}, bot='nobody', base='')[0], 409)
+        # Danh sách có thứ tự.
+        order = list(reversed(defaults['activity_order']))
+        self.assertEqual(behave({'activity_order': order})[0], 200)
+        self.assertEqual(rows()['activity_order']['value'], order)
+        # Theo world: bot2 cũng nhận, nguồn là world.
+        self.assertEqual(behave({'potion': not defaults['potion']}, scope='world')[0], 200)
+        self.assertEqual((rows('bot2')['potion']['value'], rows('bot2')['potion']['origin']), (not defaults['potion'], 'world:qa'))
+        self.assertEqual(behave({'potion': None}, scope='world')[0], 200)
+        # Về mặc định: patch null.
+        self.assertEqual(behave({'food_min': None, 'activity_order': None})[0], 200)
+        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), (defaults['food_min'], 'default'))
+        self.assertFalse((self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').exists())
+        # Lịch sử từ manager, khôi phục bản trước lần về mặc định.
+        history = view()['history']
+        mine = [h for h in history if h['subject'] == 'bot:bot1']
+        self.assertEqual([h['detail']['patch'] for h in mine][:2], [{'food_min': None, 'activity_order': None}, {'activity_order': order}])
+        self.assertTrue(all(h['detail']['actor'] == 'dashboard' for h in history))
+        code, body = self.request('POST', '/api/bot-behavior-rollback', {'cluster': 'qa', 'bot': 'bot1', 'scope': 'bot', 'audit': mine[0]['id']})
+        self.assertEqual(code, 200, body)
+        self.assertEqual((rows()['food_min']['value'], rows()['activity_order']['value']), (4, order))
+        self.assertEqual(behave({'food_min': None, 'activity_order': None})[0], 200)
+        # File sửa tay sai: mục Hành vi báo lỗi theo nguồn và khóa.
+        (self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').write_text('{"food_min": "x"}')
+        problems = view()['problems']
+        self.assertTrue(problems and problems[0]['origin'] == 'bot:bot1' and problems[0]['key'] == 'food_min', problems)
+        (self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').unlink()
 
         # A bot is taken out only between two actions, unless told otherwise.
         def leave(**more):
@@ -615,6 +676,10 @@ class Live(unittest.TestCase):
         self.assertEqual(codes.count(200), 1, codes)
         self.assertEqual((len(self.pids('manager')), len(self.pids('worker'))), (1, 1))
         self.assertTrue(self.cluster('stop')['ok'])
+        # Manager khác (DB khác, đã cài config hành vi) giữ cổng của cụm.
+        (self.folder / 'other.sqlite.behavior').mkdir()
+        for name in ('behavior.schema.json', 'behavior.default.json'):
+            (self.folder / 'other.sqlite.behavior' / name).write_bytes((ROOT / 'config' / name).read_bytes())
         other = subprocess.Popen([MANAGER, str(self.folder / 'other.sqlite'), str(self.port)], env=dict(os.environ, KTM_ADMIN_TOKEN='z' * 20), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             time.sleep(.3)

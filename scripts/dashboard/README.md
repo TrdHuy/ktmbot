@@ -60,26 +60,28 @@ Có thể lọc theo loại dòng hoặc chữ, và tải cả file về. Trang 
 
 ## Hành vi từng bot
 
-Trang chi tiết bot có mục **Hành vi**. Mỗi dòng cho biết giá trị đang áp dụng và nguồn của nó: mặc định, theo world hoặc nhóm, hay riêng bot này. Bấm **Lưu** để đặt riêng cho bot, **Về mặc định** để bỏ giá trị riêng. Worker đọc lại cấu hình mỗi giây, nên bot áp dụng ngay ở quyết định kế tiếp mà không phải vào lại game.
+Trang chi tiết bot có mục **Cấu hình hành vi**, sinh từ schema lấy qua manager (`GET /behavior/schema`): mỗi khóa của
+`config/behavior.schema.json` là một dòng, nhóm theo `x-groups`, khóa kỹ thuật nằm trong mục gập **Nâng cao**. Thêm khóa
+vào schema là khóa hiện trên form, không sửa Python hay JS. Mỗi dòng cho biết giá trị đang áp dụng và nguồn: mặc định,
+theo world, theo nhóm hay riêng bot này; rê chuột lên tên để đọc mô tả.
 
-| Mục | Khóa | Mặc định |
-|---|---|---|
-| Tự mua thức ăn ở Tửu Lầu (Đại Lão Bạch) | `food_buy` | bật |
-| Mua khi còn ít hơn (phần) | `food_min` | 2 |
-| Số phần mỗi lần mua | `food_batch` | 5 |
-| Trả bằng | `food_money` | `bound` (chỉ bạc khóa); `bound_then_silver` thì hết bạc khóa mới dùng bạc thường |
-| Tự ăn khi hết buff thức ăn | `food_eat` | bật |
-| Tự uống bình máu | `potion` | bật |
-| Uống khi HP dưới (%) | `potion_hp` | để trống: theo cấu hình đã duyệt |
-| Tự hồi sinh về thành | `revive` | bật |
-| Số lần hồi sinh tối đa mỗi giờ | `revive_per_hour` | 6 |
-
-Bot chỉ đi mua khi đang có nhiệm vụ săn quái và knowledge có `food-shop.txt`. Nếu không mua được, bot vẫn săn tiếp và ghi lý do vào log (`main-supply=SKIP`). Dashboard và manager đều kiểm tra giá trị, báo lỗi bằng tiếng Việt. Mọi thay đổi được ghi vào lịch sử ở cuối mục, kèm người sửa (`dashboard` hoặc `operator`). Lượt chạy chỉ xem thì không sửa được.
+- **Sửa cho**: riêng bot này, nhóm hoặc world của bot. **Lưu** gửi merge patch `{khóa: giá trị}` tới manager, **Về mặc
+  định** gửi `{khóa: null}` (bỏ giá trị đặt ở lớp đó). Worker đọc lại file mỗi giây và áp ở quyết định kế tiếp, không
+  phải vào lại game.
+- Dashboard kiểm trước bằng cùng luật với manager (`behavior.py`, chép từ `tests/behavior_schema_test.py`), manager kiểm
+  lại cả bản hợp nhất (`x-checks`). Sai thì hiện lý do tiếng Việt cạnh đúng ô (422). Có người vừa sửa file thì báo "Có
+  người vừa sửa, tải lại" (409).
+- File ghi đè sai (sửa tay trên máy) thì mục tô đỏ, liệt kê nguồn, khóa và lý do.
+- **Lịch sử thay đổi**: lấy từ `GET /behavior/history`, mỗi dòng có người sửa, patch, SHA trước và sau; **Khôi phục**
+  ghi lại nội dung file trước lần sửa đó.
+- `behavior.default.json` chỉ xem, đổi qua PR có owner duyệt. Khóa có `x-suggest: "map_types"` gợi ý các `MapType` đọc
+  từ `maps_file`.
+- Lượt chạy chỉ xem không có manager nên không hiện mục này.
 
 ## Hành vi từng bot (config JSON, contract `contract/config-hanh-vi`)
 
 Contract cho bản dashboard sau khi chuyển (chi tiết và tiêu chí xong ở `config/README.md`). Mục "Hành vi từng bot" ở trên
-là bản hiện tại, bị thay khi dashboard cài theo contract này.
+mô tả bản đã cài theo contract này.
 
 - Không có danh sách khóa, nhãn, khoảng hay giá trị mặc định trong Python hoặc JS. Dashboard lấy schema qua manager
   (`GET /behavior/schema`) và sinh form:
