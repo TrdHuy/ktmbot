@@ -118,15 +118,16 @@ struct World {
 };
 struct Mover final : g::Mover {
     std::vector<g::MoveGoal> goals;bool accept=true;
+    bool busy=false;int ticks=0;   // busy: còn chặng dở (ví dụ cổng chờ đăng nhập lại); ticks: số lần được tick
     bool go(const g::MoveGoal& goal)override{if(accept)goals.push_back(goal);return accept;}
     void cancel()override{}
     bool arrived()const override{return false;}
     std::optional<c::RegionEntry> region_entry()const override{return {};}
     bool region_entered(const c::GameIo&)override{return false;}
-    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    c::TickResult tick(c::GameIo&)override{++ticks;return busy?c::TickResult::working:c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {false,""};}
+    c::CapabilityStatus status()const override{return {busy,""};}
 };
 struct Buyer final : g::Buyer {
     std::vector<g::PurchaseGoal> goals;bool accept=true;c::TickResult next=c::TickResult::working;std::map<int,int> bag;

@@ -568,7 +568,11 @@ public:
         }
     }
     void interrupted(const c::FinishIntent& finish)override{
-        bound_={};moving_=false;
+        bound_={};
+        // Mover còn chặng dở (cổng chờ đăng nhập lại) chỉ đối chiếu khi được tick ở phiên mới, như MainQuest giữ moving_:
+        // giữ lượt đi và việc đang làm, nếu không Mover bận mãi và mọi con khác đứng chờ.
+        if(!pending_&&moving_&&mover_.status().busy)return;
+        moving_=false;
         if(pending_){(void)close(finish,c::RequestPhase::indeterminate,"connection lost; no replay");pending_.reset();}
         forget();
     }
