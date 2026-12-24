@@ -85,14 +85,39 @@ static void chase(){
     mob.set(6,602);
     for(int i=0;i<3;++i)f.w.tick(*f.h,200);
     check(f.m.goals.size()==2,"quái nhích trong sai số tới nơi: giữ đích");
+    role.set(13,602);role.set(14,370);     // cách quái 130: trong tầm 140 nhưng chưa tới tầm − 20 của client
+    for(int i=0;i<3;++i)f.w.tick(*f.h,200);
+    check(f.m.cancels==0&&f.w.frames.empty(),"đang đuổi, trong tầm mà chưa tới tầm − 20: đi tiếp, chưa đánh");
     role.set(13,to.x);role.set(14,to.y);   // Mover ghi vị trí dự tính vào role
     for(int i=0;i<3&&!f.m.cancels;++i)f.w.tick(*f.h,200);
     check(f.m.cancels==1&&f.w.frames.empty(),"vào tầm giữa đường: dừng (Mover gửi C413), chưa đánh");
     f.m.walk=false;
     check(f.cast()==1,"nhịp sau: đánh");
 }
+// Ca nghiệm thu chung (moc-qa/ca/nt-chung, 24/12): dừng giữa đường cách quái 59 (tầm 80), đánh ngay thì server trả
+// ack 2 vì server dừng role ở nhịp storyboard gần nhất; bot vào lại game. Client chỉ báo lỗi, không đăng nhập lại.
+static void out_of_range(){
+    Fight f({1,194},true);
+    check(f.cast()==194,"gửi đòn");
+    f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(2)}}});
+    const auto r=f.w.tick(*f.h,10);
+    check(r!=c::TickResult::reload&&r!=c::TickResult::failed,"ack 2: không vào lại game, không dừng săn");
+    f.m.walk=true;
+    const auto sent=f.w.frames.size();
+    for(int i=0;i<4&&f.m.goals.empty();++i)f.w.tick(*f.h);
+    check(f.m.goals.size()==1&&f.m.goals[0].why.find("resync=1")!=std::string::npos,"ack 2: đi một chặng tới quái");
+    check(f.m.goals[0].at.x==360&&f.m.goals[0].at.y==300,"điểm trong tầm quá gần (24 <= sai số 40): đi tới chỗ quái");
+    check(f.w.frames.size()==sent,"chưa đi lại thì không đánh lại");
+    const auto cancels=f.m.cancels;
+    for(int i=0;i<3;++i)f.w.tick(*f.h,200);
+    check(f.m.cancels==cancels&&f.m.goals.size()==1,"chặng đồng bộ đi hết, không dừng hay đổi đích giữa đường");
+    auto& role=f.w.receiver.world.character.role;role.set(13,360);role.set(14,300);
+    f.m.walk=false;
+    check(f.cast()==194,"tới nơi thì đánh lại");
+}
 int main(){try{
     chase();
+    out_of_range();
     {
         MockMover m;World w;auto h=hunter(data(),m);w.bind(6,100,100);
         check(h->hunt({0,2201,2,0,0,"117"}),"nhận mục tiêu săn");
