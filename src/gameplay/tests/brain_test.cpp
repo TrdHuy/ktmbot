@@ -160,5 +160,17 @@ int main(int argc,char** argv){try{
             check(r.outfit.clicks->ready(r.now+1),"gói khác (131 mặc đồ) không giữ nhịp click");
         }
     }
+    {   // Ca 175 ngày 24/12/2026 (ktta9a584c): nhặt đồ (150) rồi 784 ms sau mặc đồ (131); server cần 1000 ms giữa hai gói
+        // túi đồ (LastPickUpDropItemTicks), bỏ gói mặc, ý định economy.equip hết hạn, bot bị khóa.
+        for(int command:{150,131,129}){
+            Rig r;r.brain->set_behavior_config(behavior());
+            r.outfit.wants=true;r.outfit.send=command;
+            check(r.tick()==c::TickResult::working&&r.outfit.ticks==1,"gửi gói túi đồ "+std::to_string(command));
+            (void)r.tick();   // 600 ms sau
+            check(r.outfit.ticks==1,"chưa đủ 1000 ms sau gói "+std::to_string(command)+" thì Outfitter chưa được lượt mặc đồ");
+            (void)r.tick();   // 1200 ms sau
+            check(r.outfit.ticks==2,"đủ 1000 ms thì Outfitter được lượt");
+        }
+    }
     std::cout<<"gameplay-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-brain=FAIL "<<e.what()<<"\n";return 1;}}

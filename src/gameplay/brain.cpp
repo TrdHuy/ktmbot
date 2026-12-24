@@ -69,6 +69,20 @@ public:
     void session_bound(){rewritten_=false;rewritten_at_=0;}
 };
 
+// Server chặn thao tác túi đồ dồn dập bằng một mốc chung (KPlayer.LastPickUpDropItemTicks): nhặt đồ (150) cần cách
+// 700 ms (KT_TCPHandler_NPCAndItem.cs:1099-1106), sửa túi/mặc đồ (131) 1000 ms (:818-824, gửi "Thao tác quá nhanh!"),
+// bán cho NPC (129) 500 ms (KT_TCPHandler_Shop.cs:322-329); cả ba đều ghi mốc đó, gói đến sớm bị bỏ.
+// Ca 175 ngày 24/12/2026 (ktta9a584c): nhặt đồ rồi 784 ms sau mặc đồ, server bỏ gói 131, ý định economy.equip hết
+// hạn, bot bị khóa. Đây là luật dây của server (như khóa 500 ms sau gói 237), không phải hành vi chỉnh được.
+class GoodsGap {
+    std::uint64_t at_=0;bool seen_=false;
+public:
+    static constexpr std::uint64_t pickup_ms=700,modify_ms=1000;
+    void sent(int command,std::uint64_t now){if(command==129||command==131||command==150){at_=now;seen_=true;}}
+    [[nodiscard]] bool ready(std::uint64_t now,std::uint64_t gap)const{return !seen_||now>=at_+gap;}
+    void session_bound(){seen_=false;at_=0;}
+};
+
 class FailedBrain final : public contracts::Brain {
     std::string reason_;
 public:
@@ -87,6 +101,7 @@ public:
 
 class GameBrain final : public contracts::Brain {
     SharedClicks clicks_;
+    GoodsGap goods_;
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
     std::unique_ptr<Hunter> hunter_;
@@ -148,7 +163,7 @@ public:
     TickResult tick(GameIo& outer)override{
         const contracts::Send send=[&](int command,std::span<const std::uint8_t> body){
             const bool ok=outer.send&&outer.send(command,body);
-            if(ok)clicks_.sent(command,outer.now_ms);
+            if(ok){clicks_.sent(command,outer.now_ms);goods_.sent(command,outer.now_ms);}
             return ok;
         };
         GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,outer.start,outer.finish,send,outer.trace};
@@ -177,14 +192,16 @@ public:
             if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
-        if(looter_->status().busy||!busy_except(looter_.get())){
+        // Lượt mới của Looter (nhặt, 150) và Outfitter (mặc 131, bán 129) chờ đủ khoảng của server sau gói túi đồ trước.
+        if(looter_->status().busy||(!busy_except(looter_.get())&&goods_.ready(io.now_ms,GoodsGap::pickup_ms))){
             const auto r=looter_->tick(io);
             if(r==TickResult::failed)return failed(*looter_);
             if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
-        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&outfitter_->wants_turn(io))){
+        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&goods_.ready(io.now_ms,GoodsGap::modify_ms)&&
+                                       outfitter_->wants_turn(io))){
             const auto r=outfitter_->tick(io);
             if(r==TickResult::failed)return failed(*outfitter_);
             if(r==TickResult::reload)return r;
@@ -214,7 +231,7 @@ public:
     // Phiên mới đã tải role (104). Đối chiếu di chuyển dở chạy ở nhịp đầu của Mover với view mới (Mover port
     // không có móc riêng); ở đây chỉ dừng vào thế giới khi bộ não hoặc một con đã hỏng.
     [[nodiscard]] bool role_loaded(const GameIo&)override{
-        clicks_.session_bound();
+        clicks_.session_bound();goods_.session_bound();
         return !failed_;
     }
     // Như MainQuest::region_entry của đường cũ: hồi sinh về thành trước, rồi cổng của Mover.
