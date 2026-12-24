@@ -112,8 +112,17 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
     `to_map` không có trong `MapConfig.xml` hoặc là phụ bản, lựa chọn bị comment (`-- dialog:AddSelection`).
   - `Player.MinusMoney(player, T, N)` trên cùng nhánh trước `ChangeScene` thành `price = N`, `currency` theo `T`.
     Nhánh có `Player.CheckMoney` hay điều kiện khác không mô hình hóa thì bỏ dịch vụ đó.
-- Tiêu chí xong: `src/tests/travel_load_test.cpp` (test `gamedata_travel`, cờ `KTMBOT_TRAVEL_CRITERIA`) đạt rồi bỏ
-  cờ; `real_config_probe` in số dịch vụ `travel` và các dịch vụ của map 6. Với config server hiện tại mong đợi Xa Phu
+- Cài đặt (`travel.cpp`, `load.cpp`): đọc tĩnh `OnOpen`/`OnSelection` với `scene` là map đặt NPC và `selectionID` là
+  lựa chọn đang thử; tính được hằng số, `selectionID`, `scene:GetID()`, biến vòng lặp `for k, v in pairs(T)` và bảng
+  hằng `[số] = { Trường = số, ... }` của `ScriptGlobal.lua` hoặc bảng `local` cấp file (che bảng global cùng tên, ví
+  dụ `IDMapTele` của `NPC/AllCity/Xaphu.lua`). Bảng gán hơn một lần hoặc sai dạng thì không dùng. `AddSelection` gọi
+  bằng `.` hay `:` đều nhận; hội thoại con tối đa 3 bước. Trong `OnSelection`, điều kiện không tính được mà nhánh có
+  `ChangeScene`/`AddSelection`/`MinusMoney`/`return` thì bỏ cả lựa chọn đó; trong `OnOpen` thì chỉ bỏ câu `if` đó.
+  File có `repeat ... until` hoặc không tách được câu lệnh thì bỏ cả file. Mỗi (NPC, map) mỗi đích một phần tử (lựa
+  chọn gặp trước theo thứ tự hội thoại). Chưa đọc travel mở bằng vật phẩm (Truyền Tống Phù): nhánh này chưa có danh
+  mục vật phẩm; Mover cũng chưa dùng.
+- Tiêu chí xong: `src/tests/travel_load_test.cpp` (test `gamedata_travel`) đạt, chạy ở mọi lần build;
+  `real_config_probe` in số dịch vụ `travel` và các dịch vụ của map 6. Với config server hiện tại mong đợi Xa Phu
   3698 ở map 6 có `selections = {102, 1}`, `to_map = 1`, `arrive = (8242, 675)`, `price = 0`, không có đích map 6;
   `map_spawns(6)` và `map_spawns(1)` rỗng; `map_spawns(38)` có quái 2204.
 
@@ -125,12 +134,12 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 
 ## Build và test riêng
 
-- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.cpp`, `xml.hpp` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
+- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `travel.cpp`, `travel.hpp`, `xml.cpp`, `xml.hpp` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
 - `ctest -R lib_gametypes`: test contract trong `src/tests/` (header biên dịch độc lập, chữ ký `load_game_data`).
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
 - `-DKTMBOT_B3_CRITERIA=ON` thêm `gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3).
 - `-DKTMBOT_B4_CRITERIA=ON` thêm `gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4).
-- `-DKTMBOT_TRAVEL_CRITERIA=ON` thêm `gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn).
+- `ctest -R gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn).
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua.
 
 ## Điều cấm

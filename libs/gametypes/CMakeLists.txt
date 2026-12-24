@@ -1,6 +1,6 @@
 # Thư viện libs/gametypes (architecture §8 quy tắc 9): độc lập hoàn toàn, không link thư viện nào khác trong libs/.
 # Chỉ src/contract/ là public; xml.hpp, load.cpp, xml.cpp là phần cài đặt. Ngoài ktmcore chỉ dùng OpenSSL (SHA-256).
-add_library(ktmbot_lib_gametypes STATIC src/load.cpp src/xml.cpp)
+add_library(ktmbot_lib_gametypes STATIC src/load.cpp src/travel.cpp src/xml.cpp)
 target_include_directories(ktmbot_lib_gametypes PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/contract")
 target_link_libraries(ktmbot_lib_gametypes PUBLIC ktmcore::ktmcore PRIVATE OpenSSL::Crypto)
 target_compile_features(ktmbot_lib_gametypes PUBLIC cxx_std_20)
@@ -35,12 +35,8 @@ if(BUILD_TESTING)
     target_link_libraries(ktmbot-gamedata-b4-test PRIVATE ktmbot_lib_gametypes)
     add_test(NAME gamedata_b4 COMMAND ktmbot-gamedata-b4-test)
   endif()
-  # Tiêu chí xong của contract đi đường an toàn (map_spawns, dịch vụ travel từ Lua). Tắt mặc định vì bộ đọc chưa cài;
-  # PR cài đặt bỏ điều kiện KTMBOT_TRAVEL_CRITERIA. Cùng cờ bật test tiêu chí của src/gameplay/movement.
-  option(KTMBOT_TRAVEL_CRITERIA "Build và chạy test tiêu chí xong của contract đi đường an toàn" OFF)
-  if(KTMBOT_TRAVEL_CRITERIA)
-    add_executable(ktmbot-gamedata-travel-test src/tests/travel_load_test.cpp)
-    target_link_libraries(ktmbot-gamedata-travel-test PRIVATE ktmbot_lib_gametypes)
-    add_test(NAME gamedata_travel COMMAND ktmbot-gamedata-travel-test)
-  endif()
+  # Tiêu chí xong của contract đi đường an toàn (map_spawns, dịch vụ travel từ Lua): chạy ở mọi lần build.
+  add_executable(ktmbot-gamedata-travel-test src/tests/travel_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-travel-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_travel COMMAND ktmbot-gamedata-travel-test)
 endif()

@@ -1,5 +1,6 @@
 // Đọc config server thành contracts::GameData. Mọi thứ trong config đều được nạp, không lọc theo danh sách.
 #include "contract/gamedata.hpp"
+#include "travel.hpp"
 #include "xml.hpp"
 
 #include <openssl/evp.h>
@@ -12,6 +13,7 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 
 namespace ktmbot::gamedata {
 namespace {
@@ -21,6 +23,8 @@ using contracts::AttackSkill;
 using contracts::Gate;
 using contracts::MapInfo;
 using contracts::MonsterSpawn;
+using contracts::NpcService;
+using contracts::NpcServiceKind;
 using contracts::NpcSpot;
 using contracts::QuestDef;
 using contracts::QuestTarget;
@@ -45,6 +49,7 @@ public:
     std::optional<AttackSkill> attack;
     std::map<int, QuestDef> quests;
     std::vector<int> chain;
+    std::vector<NpcService> service_list;
 
     const std::string& source_sha() const override { return sha; }
     const MapInfo* map(int id) const override {
@@ -69,6 +74,20 @@ public:
         return it == quests.end() ? nullptr : &it->second;
     }
     std::vector<int> main_line() const override { return chain; }
+    std::vector<NpcService> services(NpcServiceKind kind) const override {
+        std::vector<NpcService> out;
+        for (const auto& s : service_list)
+            if (s.kind == kind) out.push_back(s);
+        return out;
+    }
+    // Đi đường an toàn: cùng MonsterSpawn đã dựng cho spawns(monster), gom theo map, theo mã quái tăng dần.
+    std::vector<MonsterSpawn> map_spawns(int map) const override {
+        std::vector<MonsterSpawn> out;
+        for (const auto& [monster, list] : monsters)
+            for (const auto& spawn : list)
+                if (spawn.map == map) out.push_back(spawn);
+        return out;
+    }
 };
 
 // Đọc file và băm SHA-256 theo đúng thứ tự đọc (tên tương đối, độ dài, nội dung).
@@ -345,8 +364,21 @@ std::vector<int> main_chain(const std::map<int, QuestDef>& quests) {
 // Map thiếu một trong các file này thì bỏ qua cả map.
 constexpr const char* map_files[] = {"Obs.xml", "Obs.txt", "MapSetting.xml", "npcs.xml", "teleports.xml", "Monsters.xml"};
 
+// NPC có script trên một map đã nạp (npcs.xml@ScriptID > 0).
+struct NpcScript {
+    int map = 0, npc = 0, script = 0;
+    auto operator<=>(const NpcScript&) const = default;
+};
+
+// Bỏ khoảng trắng hai đầu như XmlConvert.ToInt32 của XmlSerializer (config thật có ScriptID=" 200060").
+std::string_view trimmed(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n')) text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r' || text.back() == '\n')) text.remove_suffix(1);
+    return text;
+}
+
 void load_map(Source& source, int id, int level, const std::string& code,
-              const std::map<int, MonsterDef>& catalog, Data& data) {
+              const std::map<int, MonsterDef>& catalog, Data& data, std::vector<NpcScript>& scripts) {
     const auto dir = "MapConfig/" + code + "/";
     for (const char* file : map_files)
         if (!source.exists(dir + file)) return;
@@ -374,6 +406,8 @@ void load_map(Source& source, int id, int level, const std::string& code,
     each(source.document(dir + "npcs.xml"), "NPC", [&](const Element& e) {
         const int npc = number(e, "Code");
         data.npc_spots.emplace(npc, NpcSpot{id, npc, {number(e, "X"), number(e, "Y")}});
+        // ScriptID chỉ dùng cho dịch vụ: sai hoặc thiếu thì coi như NPC không có script.
+        if (const auto script = as_int(trimmed(text(e, "ScriptID"))); script && *script > 0) scripts.push_back({id, npc, *script});
     });
     each(source.document(dir + "teleports.xml"), "Teleport", [&](const Element& e) {
         data.all_gates.push_back({id, number(e, "Code"), {number(e, "X"), number(e, "Y")}, number(e, "Radius"),
@@ -403,6 +437,72 @@ void load_map(Source& source, int id, int level, const std::string& code,
 
 struct MapEntry { int level = 0; std::string code; };
 
+const std::string lua_root = "../LuaScripts/";
+
+// Dir trong ScriptIndex.xml thành đường dẫn tương đối với config_root; không cho thoát khỏi LuaScripts.
+std::optional<std::string> script_file(std::string dir) {
+    std::replace(dir.begin(), dir.end(), '\\', '/');
+    const fs::path path(dir);
+    if (dir.empty() || path.is_absolute()) return std::nullopt;
+    for (const auto& part : path)
+        if (part == ".." || part == ".") return std::nullopt;
+    return lua_root + path.generic_string();
+}
+
+// Dịch chuyển bằng NPC (contract đi đường an toàn): npcs.xml@ScriptID -> ScriptIndex.xml -> file Lua, đọc nhánh
+// player:ChangeScene theo map đặt NPC (travel.hpp). Mỗi (NPC, map) một bộ dịch vụ, mỗi đích một phần tử (lựa chọn
+// đầu tiên theo thứ tự hội thoại). Đích phải là map đã nạp, không phải phụ bản, khác map đặt NPC.
+// Thiếu LuaScripts thì không có travel, không phải lỗi.
+void load_travel(Source& source, std::vector<NpcScript> npcs, Data& data) {
+    if (!source.exists(lua_root + "ScriptIndex.xml")) return;
+    std::map<int, std::string> index;
+    each(source.document(lua_root + "ScriptIndex.xml"), "Script", [&](const Element& e) {
+        const auto id = as_int(trimmed(text(e, "ID")));
+        if (!id || *id <= 0) return;
+        if (auto file = script_file(text(e, "Dir"))) index.emplace(*id, std::move(*file));
+    });
+    travel::Tables globals;
+    if (source.exists(lua_root + "ScriptGlobal.lua")) globals = travel::tables(source.read(lua_root + "ScriptGlobal.lua"));
+    std::sort(npcs.begin(), npcs.end());
+    npcs.erase(std::unique(npcs.begin(), npcs.end()), npcs.end());
+
+    // Đọc mỗi file Lua được trỏ tới một lần, theo thứ tự ScriptID (SHA cố định).
+    std::set<int> used;
+    for (const auto& n : npcs) used.insert(n.script);
+    std::map<std::string, std::string> sources;
+    for (const int script : used)
+        if (const auto it = index.find(script); it != index.end() && !sources.contains(it->second) && source.exists(it->second))
+            sources.emplace(it->second, source.read(it->second));
+
+    std::map<std::pair<int, int>, std::vector<travel::Hop>> analyzed;   // (script, map đặt NPC)
+    std::set<std::tuple<int, int, int>> done;                           // (map, npc, script)
+    for (const auto& n : npcs) {
+        if (!done.insert({n.map, n.npc, n.script}).second) continue;
+        const auto file = index.find(n.script);
+        if (file == index.end()) continue;
+        const auto text = sources.find(file->second);
+        if (text == sources.end()) continue;
+        auto [hops, fresh] = analyzed.try_emplace({n.script, n.map});
+        if (fresh) hops->second = travel::analyze(text->second, n.map, globals);
+        std::set<int> reached;
+        for (const auto& hop : hops->second) {
+            const auto to = data.maps.find(hop.to_map);
+            if (to == data.maps.end() || to->second.copy_scene || hop.to_map == n.map || !reached.insert(hop.to_map).second) continue;
+            NpcService s;
+            s.kind = NpcServiceKind::travel;
+            s.script = n.script;
+            s.npc = n.npc;
+            s.map = n.map;
+            s.selections = hop.selections;
+            s.to_map = hop.to_map;
+            s.arrive = hop.arrive;
+            s.price = hop.price;
+            s.currency = hop.currency;
+            data.service_list.push_back(std::move(s));
+        }
+    }
+}
+
 std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     Source source(config_root);
     auto data = std::make_shared<Data>();
@@ -424,8 +524,10 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
         if (!entries.emplace(id, MapEntry{number(e, "MapLevel"), code}).second) fail("trùng ID map");
         if (entries.size() > max_maps) fail("quá nhiều map");
     });
-    for (const auto& [id, entry] : entries) load_map(source, id, entry.level, entry.code, catalog, *data);
+    std::vector<NpcScript> npc_scripts;
+    for (const auto& [id, entry] : entries) load_map(source, id, entry.level, entry.code, catalog, *data, npc_scripts);
     if (data->maps.empty()) fail("không nạp được map nào");
+    load_travel(source, std::move(npc_scripts), *data);
 
     data->sha = source.hex();
     return data;
