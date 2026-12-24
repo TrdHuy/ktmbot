@@ -192,5 +192,13 @@ int main(int argc, char** argv) {
         for (const auto& s : data->map_spawns(map)) std::cout << " " << s.monster << "(cấp " << s.level << (s.ordinary ? "" : ", đặc biệt") << ")";
         std::cout << "\n";
     }
+    // Contract nội lực: loại và chi phí theo cấp của vài kỹ năng Minh Giáo và đòn thường.
+    for (const int id : {194, 199, 205, 1}) {
+        const auto* sk = data->skill(id);
+        if (!sk) { std::cout << "chi_phí " << id << ": không có\n"; continue; }
+        std::cout << "chi_phí " << id << ": cost_type=" << sk->cost_type << " cost(" << sk->cost.size() << "):";
+        for (const int c : sk->cost) std::cout << " " << c;
+        std::cout << "\n";
+    }
     return 0;
 }

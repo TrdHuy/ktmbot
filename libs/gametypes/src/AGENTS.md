@@ -212,8 +212,8 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.
 - `ctest -R gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4, chạy ở mọi lần build).
 - `ctest -R gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn, chạy ở mọi lần build).
-- `-DKTMBOT_MANA_CRITERIA=ON` thêm `gamedata_skill_cost` (tiêu chí xong contract nội lực: `cost_type`, `cost` nội suy như
-  server).
+- `ctest -R gamedata_skill_cost`: tiêu chí xong contract nội lực (`cost_type`, `cost` nội suy như server), chạy ở mọi
+  lần build.
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,
   nhánh nội/ngoại, dịch vụ vào phái, số vật phẩm, món bán, công thức, điểm hồi sinh, MapType của map 38, kỹ năng tấn
   công từng nhánh kèm `WeaponLimit`, dịch vụ travel của map 6, `map_spawns` của map 6, 1, 38 và thời gian nạp.

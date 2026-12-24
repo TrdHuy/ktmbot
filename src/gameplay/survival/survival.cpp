@@ -222,8 +222,8 @@ class Reflexes final : public Survival {
         return PurchaseGoal{*pick,int(in_bag(world,pick->item)+batch),int(std::min<std::int64_t>(unit*batch,INT32_MAX)),
                             silver,"supply task="+task()};
     }
-    // supply_need của đường cũ: thức ăn dùng được ít hơn food_min thì mua cho túi có food_batch phần; bình máu dùng
-    // được ít hơn potion_min thì mua cho đủ potion_stock bình.
+    // supply_need của đường cũ: thức ăn dùng được ít hơn food_min thì mua cho túi có food_batch phần; mỗi loại bình
+    // đang bật ngưỡng dùng được ít hơn potion_min thì mua cho đủ potion_stock bình.
     std::optional<PurchaseGoal> supply_need(const ktmcore::session::World& world){
         const auto& role=world.character.role;const int map=int(role.number(12)),level=int(role.number(5));
         if(config_->flag("food_buy")){
@@ -232,13 +232,18 @@ class Reflexes final : public Survival {
             if(!foods.empty()&&held<key("food_min")&&held<key("food_batch"))
                 if(auto goal=restock(world,foods,int(key("food_batch")-held),"food"))return goal;
         }
-        if(config_->flag("potion")&&key("potion_stock")>0&&key("potion_hp_percent")>0){
-            auto potions=usable(map,level,false,0);
+        // Contract nội lực: từng loại bình đang bật ngưỡng (máu: potion_hp_percent, nội lực: potion_mp_percent) tính riêng
+        // số bình, cùng potion_min và potion_stock.
+        auto potion=[&](int resource,bool wanted,const char* what)->std::optional<PurchaseGoal>{
+            if(!wanted||!config_->flag("potion")||key("potion_stock")<=0)return {};
+            auto potions=usable(map,level,false,resource);
             std::int64_t held=0;for(const auto* c:potions)held+=in_bag(world,c->item);
             if(!potions.empty()&&held<key("potion_min")&&held<key("potion_stock"))
-                if(auto goal=restock(world,potions,int(key("potion_stock")-held),"potion"))return goal;
-        }
-        return {};
+                return restock(world,potions,int(key("potion_stock")-held),what);
+            return {};
+        };
+        if(auto goal=potion(0,key("potion_hp_percent")>0,"potion"))return goal;
+        return potion(1,key("potion_mp_percent")>0,"mana potion");
     }
     // Server tải lại túi lúc đang chờ ăn: đóng ý định theo túi và buff của server (ăn rồi: confirmed; hết hạn chờ mà
     // món còn nguyên, không buff: rejected), rồi survival tính lại ở nhịp sau. Chưa rõ tới hạn thì như trước.
