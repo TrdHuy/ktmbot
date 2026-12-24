@@ -5,6 +5,10 @@ target_link_libraries(ktmbot_gameplay_movement PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-movement-impl-test tests/mover_test.cpp)
   target_link_libraries(ktmbot-gameplay-movement-impl-test PRIVATE ktmbot_gameplay_movement)
+  # Fixture config hành vi (tests/behavior_fixture.hpp): schema và mặc định của đúng bản repo.
+  target_compile_definitions(ktmbot-gameplay-movement-impl-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_movement_impl COMMAND ktmbot-gameplay-movement-impl-test)
 endif()
 # Tiêu chí xong của contract đi đường an toàn (quy tắc thuần trong contract/movement.hpp): chạy ở mọi lần build.

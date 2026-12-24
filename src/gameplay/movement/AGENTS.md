@@ -10,9 +10,17 @@ Tìm đường trên lưới map, đi từng đoạn có xác nhận của serve
 
 `make_mover(policy, data)` trả `Mover`.
 
-Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
+Config hành vi (contract `config/README.md`): Mover override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
+bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
+mặc định trong code. Khóa: `route_travel`, `route_danger_margin`, `route_travel_max_price` (dựng `RouteRules` đủ mọi
+trường ở mỗi lần lập đường), `stuck_recovery`, `stuck_max_repaths`, `stuck_retry_ms`, `stuck_reload_timeout_ms`
+(hành trình tự gỡ kẹt, chụp lại lúc bắt đầu một hành trình), `move_wait_ms`, `reply_ms`, `search_limit`,
+`max_waypoints`, `origin_tolerance`, `arrival_tolerance` (cổng đã kiểm dựng lại khi sai số đổi). Chưa nhận config thì
+`go` trả false và `tick` trả `failed` với lý do rõ. Tham số `policy` của `make_mover` không được đọc; `route_rules`
+(đọc `PolicyValues`) và giá trị mặc định của `RouteRules` còn trong contract tới PR contract cuối (bước 8), Mover không
+dùng chúng. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`.
 
-Khóa: chung + tùy chọn `movement-recovery` (nội dung file `movement-recovery.txt`, bật hành trình tự gỡ kẹt). Cài đặt `mover.cpp` (`GridMover`) và `route.cpp` (quy tắc đi đường an toàn), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`, `main-route=PLAN|UNSAFE`, `main-travel=PASS|REJECTED`. Cổng cùng socket: `region_entry` có giá trị khi đã nhận phản hồi map đúng cửa ra; `region_entered` ghi nhận rồi chờ đăng nhập lại để xác nhận.
+Cài đặt `mover.cpp` (`GridMover`) và `route.cpp` (quy tắc đi đường an toàn), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`, `main-route=PLAN|UNSAFE`, `main-travel=PASS|REJECTED`. Cổng cùng socket: `region_entry` có giá trị khi đã nhận phản hồi map đúng cửa ra; `region_entered` ghi nhận rồi chờ đăng nhập lại để xác nhận.
 
 ## Đi đường an toàn (contract `contract/di-an-toan`)
 
@@ -48,13 +56,13 @@ Contract:
 - Quy tắc thuần trong `contract/movement.hpp`: `strongest_ordinary`, `dangerous`, `plan_route`, `route_rules`.
   Mover dùng `plan_route` cho mọi mục tiêu khác map, thay `next_map_gate`/`choose_map_route`.
 
-Khóa `PolicyValues` mới (đều tùy chọn; thiếu thì dùng mặc định, sai thì `tick` trả `failed` như khóa chung):
+Khóa config hành vi (kiểu, khoảng trong schema; giá trị trong `behavior.default.json`):
 
-| Khóa | Mặc định | Khoảng | Ý nghĩa |
-|---|---|---|---|
-| `route_travel` | `enabled` | `enabled`/`disabled` | dùng Xa Phu và NPC dịch chuyển khác |
-| `route_danger_margin` | `5` | 0–50 | map có quái thường cấp > cấp bot + biên là map nguy hiểm |
-| `route_travel_max_price` | `0` | 0–1000000 | giá tối đa một chặng NPC; 0 = chỉ NPC miễn phí |
+| Khóa | Ý nghĩa |
+|---|---|
+| `route_travel` | dùng Xa Phu và NPC dịch chuyển khác; `false` thì chỉ đi cổng |
+| `route_danger_margin` | map có quái thường cấp > cấp bot + biên là map nguy hiểm |
+| `route_travel_max_price` | giá tối đa một chặng NPC; 0 = chỉ NPC miễn phí |
 
 Biên 5: Truyền Tống Phù của server chia bãi luyện theo dải 10 cấp quanh mốc ("Bản đồ luyện cấp 15" gồm map 38,
 `ScriptGlobal.lua:368-395`, `Item/Common/TruyenThongPhu.lua:165-181`), nên quái ≤ cấp + 5 là vùng server dành cho
@@ -100,7 +108,7 @@ Tiêu chí xong (chạy ở mọi lần build):
 - `module_gameplay_movement_travel_real_config` đạt với `KTMBOT_SERVER_CONFIG` trỏ tới config thật: cấp 12 từ map 6
   tới 38 có đường, không map trung gian nào có quái thường cấp > 17 (dự kiến 6 > 1 > 38: Xa Phu rồi cổng).
 - Test cài đặt (thêm vào `mover_test.cpp`): chặng NPC gửi đúng 50004 rồi 50006 theo `selections`, chờ đổi map như
-  cổng; NPC trả hộp thoại nhiệm vụ thì đổi đường; `route_travel=disabled` thì chỉ đi cổng.
+  cổng; NPC trả hộp thoại nhiệm vụ thì đổi đường; `route_travel = false` thì chỉ đi cổng.
 - **Ca 175** (agent điều phối chạy): Minh Giáo cấp 12 ở map 6 nhận nhiệm vụ 137 thì log có
   `main-route=PLAN maps=6>1>38`, `main-travel=PASS npc=3698 from=6 to=1`, vào map 38 không chết dọc đường.
 
