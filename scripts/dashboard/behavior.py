@@ -1,30 +1,15 @@
-"""Per-bot gameplay behavior shown and edited on the dashboard.
+"""Hành vi từng bot trên dashboard: form sinh từ schema lấy qua manager (GET /behavior/schema).
 
-Keys, ranges and defaults mirror libs/gametypes/src/contract/behavior.hpp; a test keeps the
-two in step. The manager validates again before storing a value.
+Không có danh sách khóa, nhãn, khoảng hay giá trị nào ở đây (config/README.md, scripts/dashboard/README.md mục
+"Hành vi từng bot"). Thêm khóa vào config/behavior.schema.json là khóa hiện trên form.
+`key_type`, `value_problem`, `validate_layer` chép từ tests/behavior_schema_test.py (cùng luật với bộ đọc C++); test
+dashboard so hai bản.
 """
 
+import math
 import re
 
-SWITCH = ('enabled', 'disabled')
-# Survival groups always run and are never ranked; only game activities have a priority.
-GROUPS = [('food', 'Thức ăn'), ('potion', 'Bình máu'), ('revive', 'Hồi sinh')]
-# id, label, playable: default priority order, same as libs/gametypes/src/contract/activity.hpp.
-ACTIVITIES = [
-    ('main_quest', 'Nhiệm vụ chính tuyến', True),
-    ('army', 'Nghĩa Quân', False),
-    ('pirate', 'Truy nã Hải Tặc', False),
-    ('firm', 'Thương Hội', False),
-    ('bai_hu_tang', 'Bạch Hổ Đường', False),
-    ('military_camp', 'Quân Doanh', False),
-    ('xoyo', 'Tiêu Dao Cốc', False),
-    ('song_jin', 'Tống Kim', False),
-    ('you_long', 'Du Long Các', False),
-    ('mi_jing', 'Bí Cảnh', False),
-    ('emperor_tomb', 'Tần Lăng', False),
-]
-PLAYABLE = {i for i, _, playable in ACTIVITIES if playable}
-# Worker reasons worth telling the operator; short pauses such as cooldowns are left out.
+# Lý do worker báo khi chính tuyến đứng yên, lấy từ log; không phải khóa hành vi.
 WAITING = [
     ('next task conditions not met', 'Chờ đủ điều kiện cho nhiệm vụ kế tiếp (cấp, phái hoặc giới tính)'),
     ('no unique main quest frontier', 'Không còn nhiệm vụ chính tuyến phù hợp để nhận'),
@@ -33,43 +18,65 @@ WAITING = [
     ('not reachable', 'Chưa có đường đi đã duyệt tới nơi làm nhiệm vụ'),
     ('waiting for visible quest monsters', 'Đang chờ quái xuất hiện'),
 ]
-SPEC = [
-    {'key': 'food_buy', 'group': 'food', 'label': 'Tự mua thức ăn ở Tửu Lầu', 'kind': 'switch', 'default': 'enabled'},
-    {'key': 'food_min', 'group': 'food', 'label': 'Mua khi còn ít hơn (phần)', 'kind': 'number', 'default': '2', 'min': 0, 'max': 50},
-    {'key': 'food_batch', 'group': 'food', 'label': 'Số phần mỗi lần mua', 'kind': 'number', 'default': '5', 'min': 1, 'max': 50},
-    {'key': 'food_money', 'group': 'food', 'label': 'Trả bằng', 'kind': 'choice', 'default': 'bound',
-     'options': [['bound', 'Chỉ bạc khóa'], ['bound_then_silver', 'Bạc khóa trước, hết thì bạc thường']]},
-    {'key': 'food_eat', 'group': 'food', 'label': 'Tự ăn khi hết buff thức ăn', 'kind': 'switch', 'default': 'enabled'},
-    {'key': 'potion', 'group': 'potion', 'label': 'Tự uống bình máu', 'kind': 'switch', 'default': 'enabled'},
-    {'key': 'potion_hp', 'group': 'potion', 'label': 'Uống khi HP dưới (%)', 'kind': 'number', 'default': '', 'min': 1, 'max': 99,
-     'note': 'Để trống: theo cấu hình đã duyệt của bản chạy'},
-    {'key': 'revive', 'group': 'revive', 'label': 'Tự hồi sinh về thành', 'kind': 'switch', 'default': 'enabled'},
-    {'key': 'revive_per_hour', 'group': 'revive', 'label': 'Số lần hồi sinh tối đa mỗi giờ', 'kind': 'number', 'default': '6', 'min': 0, 'max': 60},
-]
-KEYS = {row['key']: row for row in SPEC}
-EDITABLE = {*KEYS, *PLAYABLE, 'activity_order'}
+SCOPES = ('bot', 'group', 'world')
 
 
-def problem(key, value):
-    """Vietnamese reason a value is rejected, or None when it is valid."""
-    if key in PLAYABLE:
-        return None if value in SWITCH else 'Chỉ nhận bật hoặc tắt'
-    if key == 'activity_order':
-        order = value.split(',') if isinstance(value, str) else []
-        known = {i for i, _, _ in ACTIVITIES}
-        return None if order and known.issuperset(order) and len(set(order)) == len(order) else 'Thứ tự hoạt động không hợp lệ'
-    row = KEYS.get(key)
-    if row is None:
-        return 'Không có mục hành vi này'
-    if not isinstance(value, str):
-        return 'Giá trị không hợp lệ'
-    if row['kind'] == 'switch':
-        return None if value in SWITCH else 'Chỉ nhận bật hoặc tắt'
-    if row['kind'] == 'choice':
-        return None if value in [o[0] for o in row['options']] else 'Lựa chọn không hợp lệ'
-    if not value.isascii() or not value.isdecimal() or len(value) > 3 or not row['min'] <= int(value) <= row['max']:
-        return f'Phải là số nguyên từ {row["min"]} đến {row["max"]}'
+def key_type(spec):
+    """boolean, integer, number, choice hoặc list (như BehaviorType)."""
+    if spec['type'] == 'string':
+        return 'choice'
+    if spec['type'] == 'array':
+        return 'list'
+    return spec['type']
+
+
+def value_problem(spec, value):
+    """Lý do tiếng Việt một giá trị sai, hoặc None (cùng luật với check_behavior_layer)."""
+    t = key_type(spec)
+    if t == 'boolean':
+        return None if isinstance(value, bool) else 'chỉ nhận true hoặc false'
+    if t in ('integer', 'number'):
+        ok_type = isinstance(value, int) if t == 'integer' else isinstance(value, (int, float))
+        if isinstance(value, bool) or not ok_type or (isinstance(value, float) and not math.isfinite(value)):
+            return 'phải là số nguyên' if t == 'integer' else 'phải là số'
+        if not spec['minimum'] <= value <= spec['maximum']:
+            return f'phải từ {spec["minimum"]} đến {spec["maximum"]}'
+        return None
+    if t == 'choice':
+        return None if value in spec['enum'] else 'chỉ nhận ' + ', '.join(spec['enum'])
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        return 'phải là danh sách chuỗi'
+    items = spec['items']
+    bad = [v for v in value if ('enum' in items and v not in items['enum']) or
+           ('pattern' in items and not re.fullmatch(items['pattern'], v))]
+    if bad:
+        return 'giá trị không hợp lệ: ' + ', '.join(bad)
+    if len(set(value)) != len(value):
+        return 'không được trùng'
+    if not spec['minItems'] <= len(value) <= spec['maxItems']:
+        return f'số phần tử phải từ {spec["minItems"]} đến {spec["maxItems"]}'
     return None
+
+
+def validate_layer(schema, layer, complete):
+    """[(khóa, lý do)] của một lớp; complete = True cho lớp default (đủ mọi khóa)."""
+    if not isinstance(layer, dict):
+        return [('', 'file phải là JSON object')]
+    props = schema['properties']
+    out = [(k, f'khóa {k} không có trong schema') for k in layer if k not in props]
+    out += [(k, f'{k} {p}') for k, v in layer.items() if k in props and (p := value_problem(props[k], v))]
+    if complete:
+        out += [(k, f'thiếu khóa {k}') for k in props if k not in layer]
+    return out
+
+
+def patch_problems(schema, patch):
+    """Lỗi của một merge patch trước khi gửi manager: null là bỏ ghi đè, giá trị khác kiểm như một lớp."""
+    if not isinstance(patch, dict) or not patch:
+        return [('', 'patch phải là JSON object có ít nhất một khóa')]
+    props = schema['properties']
+    unknown = [(k, f'khóa {k} không có trong schema') for k, v in patch.items() if v is None and k not in props]
+    return unknown + validate_layer(schema, {k: v for k, v in patch.items() if v is not None}, False)
 
 
 def waiting(lines):
@@ -83,31 +90,46 @@ def waiting(lines):
     return None
 
 
-def activities(effective, lines=()):
-    """Activities in the order the worker ranks them."""
-    saved = effective.get('activity_order')
-    order = [i for i in saved['value'].split(',')] if saved else []
-    default = [i for i, _, _ in ACTIVITIES]
-    names = {i: (label, playable) for i, label, playable in ACTIVITIES}
-    rows = []
-    for i in [x for x in order if x in names] + [x for x in default if x not in order]:
-        current = effective.get(i) if names[i][1] else None
-        on = bool(current) and current['value'] == 'enabled'
-        rows.append({'id': i, 'label': names[i][0], 'playable': names[i][1], 'on': on,
-                     'origin': current['origin'] if current else 'default',
-                     'note': waiting(lines) if on and i == 'main_quest' else None})
-    return {'rows': rows, 'origin': saved['origin'] if saved else 'default'}
+def row(key, spec, current, files, suggest):
+    """Một dòng form: mô tả khóa từ schema, giá trị hiệu lực, nguồn và lớp nào đang ghi đè."""
+    t = key_type(spec)
+    labels = spec.get('x-enum-labels') or {}
+    enum = spec.get('enum') or spec.get('items', {}).get('enum') or []
+    out = {'key': key, 'type': t, 'label': spec['x-label'], 'description': spec['description'],
+           'unit': spec.get('x-unit', ''), 'technical': spec['x-kind'] == 'technical',
+           'options': [[v, labels.get(v, v)] for v in enum],
+           'value': current.get('value') if current else None, 'origin': current.get('origin', '') if current else '',
+           'set_in': [scope for scope in SCOPES if key in files.get(scope, {}).get('json', {})]}
+    if t in ('integer', 'number'):
+        out.update(min=spec['minimum'], max=spec['maximum'])
+    if t == 'list':
+        out.update(ordered=spec.get('x-ordered') is True, min_items=spec['minItems'], max_items=spec['maxItems'],
+                   pattern=spec['items'].get('pattern', ''),
+                   suggest=list(suggest.get(spec.get('x-suggest'), [])) if spec.get('x-suggest') else [])
+    return out
 
 
-def view(effective, history, lines=()):
-    """Rows for the panel: current value, where it comes from, and recent changes."""
-    effective = effective or {}
-    rows = []
-    for spec in SPEC:
-        current = effective.get(spec['key'])
-        value, origin = (current['value'], current['origin']) if current else (spec['default'], 'default')
-        rows.append({**spec, 'value': value, 'origin': origin, 'own': origin.startswith('bot:')})
-    # The store writes '' for "no earlier value" and NULL for a reset; both mean the default.
-    changes = [{**h, 'old_value': h['old_value'] or None, 'new_value': h['new_value'] or None}
-               for h in history if h['key'] in EDITABLE]
-    return {'rows': rows, 'groups': GROUPS, 'activities': activities(effective, lines), 'history': changes}
+def form(state, suggest=None, lines=()):
+    """Form hành vi của một bot từ trạng thái manager (Cluster.behavior_state): nhóm theo x-groups đúng thứ tự,
+    khóa x-kind technical gom vào mục "Nâng cao". suggest: {tên x-suggest: [giá trị]} (map_types từ maps_file)."""
+    if not state:
+        return None
+    schema = state['schema']['json']
+    effective = state['effective']
+    values = effective.get('values') or {}
+    files = state['files']
+    suggest = suggest or {}
+    rows = [row(k, spec, values.get(k), files, suggest) for k, spec in schema['properties'].items()]
+    groups = [{'id': g['id'], 'label': g['label'],
+               'rows': [r for r in rows if not r['technical'] and schema['properties'][r['key']]['x-group'] == g['id']]}
+              for g in schema.get('x-groups', [])]
+    return {'schema_sha': state['schema']['sha'], 'sha': effective.get('sha', ''), 'values': values,
+            'file': files['bot'].get('json', {}), 'file_sha': files['bot']['sha'],
+            'groups': [g for g in groups if g['rows']],
+            'advanced': [r for r in rows if r['technical']],
+            'advanced_label': next((g['label'] for g in schema.get('x-groups', []) for r in rows
+                                    if r['technical'] and schema['properties'][r['key']]['x-group'] == g['id']), ''),
+            'problems': effective.get('problems') or [],
+            'files': {scope: {'subject': f['subject'], 'sha': f['sha'], 'json': f.get('json', {}),
+                              'problems': f.get('problems') or []} for scope, f in files.items()},
+            'history': state['history'], 'note': waiting(lines)}
