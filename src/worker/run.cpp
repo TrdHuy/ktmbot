@@ -429,7 +429,9 @@ private:
         try {
             bot.connection->poll(now, [&](const ktmcore::serialization::Frame& frame,
                                           const ktmcore::session::WorldEvent& event) {
-                if (!bot.brain_failed)
+                // Gói 104 (tải role) chỉ tới lúc bắt tay; bộ não đã nhận nó qua on_role_loaded, nên chỉ chuyển cho
+                // bên nhận khung để kênh xem bắt đầu phiên.
+                if (!bot.brain_failed && frame.command != 104)
                     with_io(bot, [&](contracts::GameIo& io) { bot.brain->observe(frame, event, io); });
                 if (bot.sink) bot.sink->frame(FrameDirection::server_to_bot, frame.command, frame.body);
             });
