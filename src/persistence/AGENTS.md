@@ -10,6 +10,10 @@ Kho SQLite (WAL) cho bot, lease, cấu hình theo phạm vi, lịch sử, audit 
 
 `open_store(path)` trả `contracts::Store` (`libs/gametypes/src/contract/store.hpp`).
 
+Contract config-hanh-vi: cài `audit`, `audits`, `audit_row` (bảng `audit`, cột `bot_id` là subject) và `settings()`
+(mọi dòng bảng `settings`). `policy_value` bỏ nhánh `Behavior::known`: khóa hành vi không còn lưu trong `settings`.
+Persistence không biết schema hành vi; manager từ chối khóa của schema trước khi gọi `config_set`.
+
 ## Contract dùng
 
 SQLite; `src/contract/` (store, protocol, behavior, activity).

@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -69,6 +70,7 @@ struct BehaviorCheck {
 struct BehaviorSchema {
     int version = 0;                          // "x-version"
     std::string sha;                          // SHA-256 hex của nội dung file schema
+    std::string text;                         // nội dung file schema đúng như đã đọc (manager trả ở GET /behavior/schema)
     std::vector<BehaviorGroup> groups;        // theo thứ tự trong file (thứ tự hiện trên dashboard)
     std::vector<BehaviorKey> keys;            // theo thứ tự trong file
     std::vector<BehaviorCheck> checks;
@@ -166,6 +168,9 @@ public:
     [[nodiscard]] virtual std::string stamp(const BotRecord& bot) const = 0;
     // Nội dung file ghi đè ("{}\n" nếu chưa có).
     [[nodiscard]] virtual std::string read(BehaviorScope scope, const std::string& subject) const = 0;
+    // Nội dung behavior.default.json đúng như đã đọc lúc mở (manager trả ở GET /behavior/default, chỉ đọc). Thân mặc
+    // định ném std::logic_error để BehaviorFiles giả trong test cũ còn build; bản cài của libs/gametypes override.
+    [[nodiscard]] virtual std::string defaults() const { throw std::logic_error("BehaviorFiles::defaults chưa cài"); }
     // Chỉ manager gọi. Áp patch (patch_behavior_layer) lên file hiện tại; base_sha rỗng thì không kiểm xung đột. Kiểm
     // lớp mới, rồi kiểm bản hợp nhất: scope bot thì với đúng bot (bản ghi trong store), world/group thì default + lớp
     // mới. Hợp lệ và không dry_run thì ghi nguyên tử (file tạm cùng thư mục, fsync, rename); patch làm file rỗng thì

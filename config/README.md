@@ -14,12 +14,13 @@ Tài liệu này là contract. Code cài theo đúng các mục dưới đây; m
 | `config/behavior.default.json` | PR mặc định, owner duyệt | Giá trị cho **mọi** khóa của schema. Là nơi duy nhất có giá trị mặc định |
 | `<dir>/worlds/<world>.json` | manager (API) | Ghi đè theo world, tùy chọn |
 | `<dir>/groups/<group>.json` | manager (API) | Ghi đè theo nhóm bot, tùy chọn |
+| `config/behavior.migrate.json` | PR contract | Bảng cho lệnh `behavior-migrate`: đổi tên khóa settings cũ, cách đọc `policy.txt` và file ngưỡng |
 | `<dir>/bots/<bot_id>.json` | manager (API) | Ghi đè riêng một bot, tùy chọn. Chỉ chứa khóa khác lớp dưới |
 
 `<dir>` là thư mục config hành vi lúc chạy: biến môi trường `KTM_BOT_BEHAVIOR_DIR` của manager và worker, không đặt thì
 là `<botstore.sqlite>.behavior/` (giống thư mục trace `<botstore.sqlite>.trace`). Bước cài đặt chép
 `config/behavior.schema.json` và `config/behavior.default.json` của đúng bản build vào `<dir>`; hai file này chỉ đọc lúc
-chạy. Thư mục `<dir>` nằm ngoài repo, không commit.
+chạy. Khi cần chạy `behavior-migrate` thì chép thêm `config/behavior.migrate.json`. Thư mục `<dir>` nằm ngoài repo, không commit.
 
 File ghi đè là JSON object phẳng, khóa đúng tên trong schema, giá trị đúng kiểu JSON (công tắc là `true`/`false`, không
 phải `"enabled"`). Ví dụ `bots/qa-minhgiao-1.json`:
@@ -68,7 +69,9 @@ Trần tài nguyên và `hard_deny` của world (§3, không ghi đè được) 
   được ghi. Patch làm file rỗng thì xóa file.
 - Chống ghi đè lẫn nhau: người sửa gửi `base_sha` (SHA nội dung file lúc tải); khác hiện tại thì 409, không ghi.
 - Mỗi lần ghi có một dòng `audit` trong SQLite (`action = behavior_set`, `detail` gồm scope, subject, patch,
-  `before_sha`, `after_sha`, nội dung file trước). Rollback là ghi lại nội dung trước đó qua cùng đường.
+  `before_sha`, `after_sha`, nội dung file trước). Manager ghi dòng này bằng `Store::audit(action, subject, detail)` với
+  subject `"<scope>:<tên>"` (`bot:b1`, `world:qa`), đọc lại bằng `Store::audits` (lịch sử) và `Store::audit_row`
+  (rollback). Rollback là ghi lại nội dung trước đó qua cùng đường.
 - Dashboard không ghi file trực tiếp: mọi lệnh đi qua API manager (như hiện nay).
 - Sửa tay file trên máy được, nhưng sai thì worker từ chối (mục dưới).
 
@@ -176,10 +179,15 @@ Không đưa vào schema:
   Không có giá trị mặc định; đọc khóa lạ hay sai kiểu ném `std::logic_error`.
 - `check_behavior_layer`, `merge_behavior`, `patch_behavior_layer`: hàm thuần, dùng chung cho worker, manager và test.
 - `BehaviorFiles` (`open_behavior_files(dir)`): `load(bot)`, `stamp(bot)`, `read(scope, subject)`,
-  `write(scope, subject, patch, base_sha, bot, dry_run)`.
+  `write(scope, subject, patch, base_sha, bot, dry_run)`, `defaults()` (nội dung `behavior.default.json`).
+  `BehaviorSchema::text` giữ nguyên văn file schema. Manager trả nguyên văn hai file ở `GET /behavior/schema` và
+  `GET /behavior/default` (không dựng lại từ `BehaviorKey`, để không mất `x-suggest`, `x-enum-labels`).
 - `Capability::set_behavior_config(std::shared_ptr<const BehaviorConfig>)` trong `game_io.hpp`: thân rỗng để code cũ còn
   build; Brain và từng module override khi chuyển.
 - `worker::WorkerPorts::behavior` (`BehaviorFiles*`), `manager::handle_request`/`serve` có thêm `BehaviorFiles&`.
+- `Store` (`store.hpp`) có thêm `audit`, `audits`, `audit_row` (kiểu `AuditRow`) và `settings()` (kiểu `SettingRow`,
+  mọi dòng bảng `settings` chưa hợp nhất). Thân mặc định ném `std::logic_error` để Store giả trong test cũ còn build;
+  persistence cài cả bốn hàm.
 - Bộ đọc JSON nằm trong phần cài đặt của `libs/gametypes` (không thêm thư viện ngoài, không include thư viện khác).
 
 ## API manager
@@ -197,7 +205,7 @@ Bearer token như các API khác. Lỗi kiểm trả 422 với `{"problems":[{"o
 | `POST /behavior/rollback?scope=&subject=&audit=<id>` | Ghi lại nội dung trước của dòng audit đó, cùng luật kiểm |
 
 Sau khi chuyển, `POST /config` và `/config-reset` từ chối mọi khóa có trong schema với lý do "khóa hành vi sửa qua
-/behavior".
+/behavior". Manager kiểm bằng `behavior.schema().find(key)` trước khi gọi `Store`; persistence không biết schema.
 
 ## Dashboard
 
@@ -212,13 +220,26 @@ Mỗi bước là một PR riêng vào nhánh tích hợp; đường cũ chạy 
 2. PR mặc định `config/behavior.default.json` (owner duyệt từng giá trị).
 3. `libs/gametypes`: bộ đọc JSON, `merge_behavior`, `BehaviorFiles`; bỏ cờ `KTMBOT_BEHAVIOR_CRITERIA` cho
    `lib_gametypes_behavior_config`.
-4. `persistence` + `manager`: API `/behavior*`; lệnh một lần `ktmbot-manager behavior-migrate <botstore> <dir>`:
-   - đọc dòng `settings` có khóa hành vi theo scope (world → `worlds/`, group → `groups/`, bot → `bots/`), đổi tên và
-     kiểu theo bảng dưới, ghi qua `BehaviorFiles::write` (actor `migrate`), rồi xóa các dòng đó khỏi `settings`;
-   - khóa không chuyển được (giá trị sai) thì in ra và dừng, không ghi nửa chừng;
-   - `Store::config_set` từ chối khóa có trong schema; `policy_value` bỏ nhánh `Behavior::known`.
+4. `persistence` + `manager`: API `/behavior*`; lệnh một lần
+   `ktmbot-manager behavior-migrate <botstore> <dir> [<knowledge_dir> <world>]`:
+   - đọc mọi dòng `settings` (`Store::settings()`), lấy dòng có khóa hành vi theo scope (world → `worlds/`, group →
+     `groups/`, bot → `bots/`), đổi tên và kiểu theo bảng dưới, ghi qua `BehaviorFiles::write` (actor `migrate`, mỗi
+     file một dòng audit), rồi xóa các dòng đó khỏi `settings` (`Store::config_unset`, actor `migrate`);
+   - tên khóa cũ, tên file ngưỡng và cách đọc từng file lấy từ `<dir>/behavior.migrate.json` (bản cài từ
+     `config/behavior.migrate.json`), không viết trong code; khóa cũ trùng tên khóa schema giữ tên, đổi kiểu theo
+     schema (`enabled`/`disabled`/`0`/`1` → boolean, chuỗi số → số, `"a,b"` → danh sách);
+   - code ở `manager::behavior_migrate` (contract của manager), chương trình `ktmbot-manager` mở store và thư mục rồi gọi;
+   - có `<knowledge_dir> <world>` thì đọc thêm `policy.txt`, `movement-recovery.txt`, `hunt-policy.txt`,
+     `npc-probe.txt` trong thư mục đó (file nào không có thì bỏ qua) và gộp vào `worlds/<world>.json`, chỉ giữ khóa
+     khác `behavior.default.json`; dòng `settings` scope world của cùng world đè giá trị lấy từ file;
+   - kiểm hết (dry run) trước khi ghi: khóa không chuyển được (giá trị sai, file ngưỡng sai dạng) thì in ra và dừng,
+     không ghi file nào, không xóa dòng nào;
+   - manager từ chối khóa có trong schema ở `/config`, `/config-reset` (mục "API manager"); `policy_value` của
+     persistence bỏ nhánh `Behavior::known` nên `config_set` không nhận khóa hành vi cũ nữa; `config_unset` vẫn xóa
+     được các dòng cũ để lệnh migrate dọn bảng `settings`.
 5. Worker và gốc `worker_app.cpp`: `WorkerPorts::behavior`, nạp, nạp lại, từ chối config sai; bỏ `expand()` và
-   `resources_dir`. `policy.txt` và các file ngưỡng của lượt chạy QA chuyển thành `worlds/qa.json` nếu khác mặc định.
+   `resources_dir`. Worker chỉ đọc JSON: `policy.txt` và các file ngưỡng của lượt chạy QA đã chuyển thành
+   `worlds/qa.json` bằng `behavior-migrate ... <knowledge_dir> qa` ở bước 4, worker không đọc các file đó nữa.
 6. Từng module gameplay (quest, combat, movement, survival, economy, loot, build) và brain: đọc khóa từ
    `BehaviorConfig`, xóa bản chép `policy_values.hpp`, xóa giá trị dự phòng và hằng viết cứng trong bảng "Kiểm kê".
 7. Dashboard: form sinh từ schema, gọi `/behavior*`.
@@ -256,7 +277,7 @@ của schema đọc kèm giá trị dự phòng, và các hằng viết cứng t
 | Module | Tiêu chí xong |
 |---|---|
 | `libs/gametypes` | `lib_gametypes_behavior_config` đạt (bỏ cờ); `behavior_hardcode` PASS sau bước 8 |
-| `src/persistence`, `src/manager` | API `/behavior*` như bảng trên; `behavior-migrate` chuyển đủ settings của DB QA; `/config` từ chối khóa hành vi; test HTTP: 200, 409, 422 |
+| `src/persistence`, `src/manager` | API `/behavior*` như bảng trên; `Store::audit`/`audits`/`audit_row`/`settings` cài trong persistence; `behavior-migrate` chuyển đủ settings của DB QA và `policy.txt`/file ngưỡng khi có `<knowledge_dir> <world>`; `/config` từ chối khóa hành vi; test HTTP: 200, 409, 422 |
 | `src/worker`, `src/worker_app.cpp` | test `run()`: config sai thì bot `config_invalid`, không xin lease; đổi file thì `set_behavior_config` trong ≤ 2 s; file sai lúc chạy giữ bản cũ và log `INVALID`; không còn `KTM_BOT_MAIN_QUEST_DIR` |
 | `src/gameplay` (brain) | chuyển `set_behavior_config` cho mọi con; `activity_check_ms` từ config; không còn `expand()` |
 | `quest` | `quest_max_completed`, `npc_probe_*`, `decision_ms`, khóa kỹ thuật từ config; `behavior_hardcode` PASS |

@@ -10,6 +10,7 @@
 #include "../contract/ports.hpp"
 #include "../contract/protocol.hpp"
 #include "../contract/state.hpp"
+#include "../contract/store.hpp"
 #include <type_traits>
 using namespace ktmbot::contracts;
 
@@ -26,6 +27,18 @@ static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
 static_assert(kBehaviorSchemaVersion == 1);
+// Contract config-hanh-vi (cfg-store): Store ghi, đọc audit behavior_set và liệt kê settings cho behavior-migrate.
+static_assert(std::is_same_v<decltype(&Store::audit),
+                             std::int64_t (Store::*)(const std::string&, const std::string&, const std::string&)>);
+static_assert(std::is_same_v<decltype(&Store::audits),
+                             std::vector<AuditRow> (Store::*)(const std::string&, const std::string&, std::size_t)>);
+static_assert(std::is_same_v<decltype(&Store::audit_row), std::optional<AuditRow> (Store::*)(std::int64_t)>);
+static_assert(std::is_same_v<decltype(&Store::settings), std::vector<SettingRow> (Store::*)()>);
+static_assert(std::is_same_v<decltype(AuditRow{}.detail), std::string> && std::is_same_v<decltype(AuditRow{}.id), std::int64_t>);
+static_assert(std::is_same_v<decltype(SettingRow{}.value), std::string>);
+// GET /behavior/schema, /behavior/default trả nguyên văn hai file (giữ x-suggest, x-enum-labels...).
+static_assert(std::is_same_v<decltype(BehaviorSchema{}.text), std::string>);
+static_assert(std::is_same_v<decltype(&BehaviorFiles::defaults), std::string (BehaviorFiles::*)() const>);
 static_assert(std::is_same_v<decltype(QuestDef{}.target_items), std::vector<ItemCount>>);
 static_assert(std::is_same_v<decltype(QuestDef{}.reward.items), std::vector<ItemCount>>);
 static_assert(std::is_same_v<decltype(RegionEntry{}.destination_map), int>);

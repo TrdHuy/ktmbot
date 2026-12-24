@@ -2,8 +2,10 @@
 // Kho bot dùng chung cho manager và worker: bot, lease, cấu hình theo phạm vi, nhật ký ý định.
 // Cài đặt SQLite nằm trong module persistence; manager và worker chỉ thấy giao diện này.
 #include "protocol.hpp"
+#include <cstddef>
 #include <cstdint>
 #include <map>
+#include <stdexcept>
 #include <optional>
 #include <string>
 #include <utility>
@@ -17,6 +19,11 @@ struct BotRecord {
 };
 struct ConfigValue { std::string value, origin; };   // origin: "world:w1", "bot:b1"...
 struct Lease { std::string worker; std::int64_t epoch = 0, expires = 0; bool granted = false; };
+// Một dòng bảng audit. subject: id bot với hành động của bot (register, desired...), "<scope>:<tên>" với
+// behavior_set ("bot:b1", "world:qa", "group:g1"); detail do bên ghi chọn (behavior_set: JSON, config/README.md).
+struct AuditRow { std::int64_t id = 0, at_ms = 0; std::string action, subject, detail; };
+// Một dòng bảng settings đúng như đã lưu (chưa hợp nhất), cho lệnh behavior-migrate.
+struct SettingRow { std::string scope, subject, key, value; };
 
 class Store {
 public:
@@ -48,6 +55,28 @@ public:
                                         const Lease& lease, const std::string& receipt, bool reconciled) = 0;
     [[nodiscard]] virtual std::vector<std::pair<std::string, std::string>> unresolved_intents(const std::string& bot) = 0;
     [[nodiscard]] virtual std::int64_t audit_count() = 0;
+    // ----- Contract config-hanh-vi (config/README.md, mục "Ai ghi, ghi thế nào" và "Chuyển đổi") -----
+    // Thân mặc định ném std::logic_error để Store giả trong test cũ còn build; persistence override cả bốn hàm.
+    // Ghi một dòng audit (action, subject, detail; at_ms là giờ ghi). Trả id của dòng. action, subject không rỗng.
+    virtual std::int64_t audit(const std::string& action, const std::string& subject, const std::string& detail) {
+        (void)action; (void)subject; (void)detail;
+        throw std::logic_error("Store::audit chưa cài");
+    }
+    // Các dòng có đúng action; subject rỗng thì mọi subject. Mới nhất trước, nhiều nhất limit dòng.
+    [[nodiscard]] virtual std::vector<AuditRow> audits(const std::string& action, const std::string& subject,
+                                                       std::size_t limit) {
+        (void)action; (void)subject; (void)limit;
+        throw std::logic_error("Store::audits chưa cài");
+    }
+    // Một dòng audit theo id; không có thì nullopt.
+    [[nodiscard]] virtual std::optional<AuditRow> audit_row(std::int64_t id) {
+        (void)id;
+        throw std::logic_error("Store::audit_row chưa cài");
+    }
+    // Mọi dòng bảng settings (mọi scope, kể cả profile), sắp theo scope, subject, key.
+    [[nodiscard]] virtual std::vector<SettingRow> settings() {
+        throw std::logic_error("Store::settings chưa cài");
+    }
 };
 
 } // namespace ktmbot::contracts
