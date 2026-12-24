@@ -3,6 +3,9 @@
 //   1. chết ở map đánh quái không thuộc danh sách tay vẫn hồi sinh về thành theo NewbieVillages;
 //   2. thiếu thức ăn khi săn thì mua ở NPC bán (tra offers) rồi ăn, không cần luật food duyệt tay;
 //   3. map cấm vật phẩm (MapSetting BanItems) thì không uống bình; map khác thì uống.
+// Đổi trạng thái giữa lúc chờ (ca 175 ngày 24/12/2026, bộ não từng dừng hẳn):
+//   4. `potion role, level, maxima, map or life changed`: đóng ý định theo túi server, rồi tính lại;
+//   5. `inventory reload during pending food use`: như trên với thức ăn.
 #include "../contract/survival.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
@@ -230,6 +233,66 @@ int main(){try{
         for(int i=0;i<6;++i)w.tick(*sv);   // 3,6 s < 5 s
         check(buyer.asked==1,"chưa hết supply_retry_ms: không hỏi lại");
         w.tick(*sv,2000);check(buyer.asked==2,"hết supply_retry_ms: hỏi lại");
+    }
+    {   // Ca 4 (log 175: combat-potion=FAIL reason=potion role, level, maxima, map or life changed, sau đó brain-failed).
+        // Đang chờ bình thì cộng tiềm năng làm máu tối đa đổi. Túi server cho biết kết quả: bình mất một -> confirmed;
+        // hết hạn chờ mà bình còn nguyên -> rejected. Bộ não không dừng, lượt sau tính lại và uống tiếp.
+        for(bool used:{true,false}){
+            Bot b(38,20);
+            b.w.receiver.world.goods.storage.replace(0,{bag_row(9002,100,10)});b.w.now+=12000;
+            for(int i=0;i<3&&!b.sent(160);++i)b.w.tick(*b.sv);
+            check(b.sent(160),"máu thấp: uống bình");
+            auto& role=b.w.receiver.world.character.role;
+            role.set(17,I(140));                                        // cộng tiềm năng: máu tối đa 100 -> 140
+            if(used)b.w.receiver.world.goods.storage.replace(0,{bag_row(9002,100,9)});
+            b.w.observe(*b.sv,166,{});
+            std::ostringstream log;auto* old=std::cout.rdbuf(log.rdbuf());
+            auto r=b.w.tick(*b.sv,100);
+            if(!used)for(int i=0;i<10&&b.w.finished.empty();++i)r=b.w.tick(*b.sv,1000);   // tới hạn potion_reply_ms
+            std::cout.rdbuf(old);
+            check(r!=c::TickResult::failed&&b.w.finished.size()==1,used?"bình đã mất: đóng ngay, không dừng":"bình còn nguyên: đóng khi hết hạn chờ, không dừng");
+            check(b.w.finished[0].first==(used?c::RequestPhase::confirmed:c::RequestPhase::rejected),
+                  used?"bình mất một: confirmed":"bình còn nguyên: rejected");
+            check(b.w.finished[0].second.find("potion-reconciled=bag;why=potion role, level, maxima, map or life changed")!=std::string::npos,
+                  "biên nhận ghi lý do và nguồn đối chiếu");
+            check(log.str().find("combat-potion=RECONCILED")!=std::string::npos&&log.str().find("FAIL")==std::string::npos,"log RECONCILED, không FAIL");
+            const auto before=std::count(b.w.sent.begin(),b.w.sent.end(),160);
+            for(int i=0;i<20&&std::count(b.w.sent.begin(),b.w.sent.end(),160)==before;++i)b.w.tick(*b.sv,1000);
+            check(std::count(b.w.sent.begin(),b.w.sent.end(),160)>before,"máu vẫn dưới ngưỡng: survival tính lại và uống tiếp");
+        }
+    }
+    {   // Ca 5 (log 175: main-quest=FAIL reason=inventory reload during pending food use; no replay, sau đó brain-failed).
+        // Đang chờ ăn thì server tải lại túi. Ăn rồi (món mất một, có buff 100020) -> confirmed; hết hạn chờ mà món còn
+        // nguyên, không buff -> rejected, rồi ăn lại.
+        for(bool eaten:{true,false}){
+            Bot b(38);
+            b.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});
+            b.w.receiver.world.goods.storage.replace(0,{bag_row(9001,128,8)});b.w.now+=12000;
+            for(int i=0;i<3&&!b.sent(160);++i)b.w.tick(*b.sv);
+            check(b.sent(160),"thiếu buff thức ăn khi săn: ăn");
+            auto& role=b.w.receiver.world.character.role;
+            if(eaten){
+                b.w.receiver.world.goods.storage.replace(0,{bag_row(9001,128,7)});
+                for(auto& [tag,value]:role.fields)if(tag==36)
+                    value=s::Value{s::List{s::Value{s::Object{{1,{I(100020)}},{2,{I(1)}},{3,{I(1800000)}},{4,{I(1)}}}}}};
+            }
+            ktmcore::session::WorldEvent reload;reload.goods.reload=true;
+            b.w.observe(*b.sv,237,reload);
+            std::ostringstream log;auto* old=std::cout.rdbuf(log.rdbuf());
+            auto r=b.w.tick(*b.sv,100);
+            if(!eaten)for(int i=0;i<10&&b.w.finished.empty();++i)r=b.w.tick(*b.sv,1000);   // tới hạn reply_ms
+            std::cout.rdbuf(old);
+            check(r!=c::TickResult::failed&&b.w.finished.size()==1,eaten?"đã ăn: đóng ngay, không dừng":"chưa ăn: đóng khi hết hạn chờ, không dừng");
+            check(b.w.finished[0].first==(eaten?c::RequestPhase::confirmed:c::RequestPhase::rejected),
+                  eaten?"món mất một và có buff: confirmed":"món còn nguyên, không buff: rejected");
+            check(b.w.finished[0].second.find("reconciled=bag;why=inventory reload during pending food use")!=std::string::npos,
+                  "biên nhận ghi lý do và nguồn đối chiếu");
+            check(log.str().find("kind=food consumed=")!=std::string::npos&&log.str().find("FAIL")==std::string::npos,"log RECONCILED, không FAIL");
+            const auto before=std::count(b.w.sent.begin(),b.w.sent.end(),160);
+            for(int i=0;i<30;++i)b.w.tick(*b.sv,1000);
+            const auto after=std::count(b.w.sent.begin(),b.w.sent.end(),160);
+            check(eaten?after==before:after>before,eaten?"đã có buff: không ăn thêm":"chưa ăn: survival tính lại và ăn lại");
+        }
     }
     std::cout<<"gameplay-survival=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-survival=FAIL "<<e.what()<<"\n";return 1;}}

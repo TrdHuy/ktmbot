@@ -241,6 +241,10 @@ class Connection final : public contracts::GameConnection {
                         throw std::runtime_error("role load rejected by worker");
                 }else projection_=std::make_unique<WorldProjection>(std::move(*row));
                 level_=*level;
+                // poll() gọi on_frame cho từng gói (contract connection.hpp). Gói 104 lúc bắt tay cũng vậy, với
+                // WorldEvent rỗng: bên nhận khung (kênh xem) bắt đầu phiên từ chính gói này, thiếu nó thì hub
+                // báo "bot không online". Các gói đăng nhập khác (20, 100–103, 105, 106) vẫn không chuyển.
+                deliver(f,k::WorldEvent{});
                 queue(105,std::to_string(role_)+":"+std::to_string(dotnet_ticks()));
                 phase(Phase::clock,"time-sync");
             }else capture(f);

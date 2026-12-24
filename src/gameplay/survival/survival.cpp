@@ -240,12 +240,37 @@ class Reflexes final : public Survival {
         }
         return {};
     }
+    // Server tải lại túi lúc đang chờ ăn: đóng ý định theo túi và buff của server (ăn rồi: confirmed; hết hạn chờ mà
+    // món còn nguyên, không buff: rejected), rồi survival tính lại ở nhịp sau. Chưa rõ tới hạn thì như trước.
+    TickResult reconcile_food(GameIo& io){
+        auto& p=*food_;const auto& view=io.view;const auto now=io.now_ms;
+        if(!view.fresh_for(p.request.session))return TickResult::working;
+        const auto verdict=p.food.consumed(*view.server_state);
+        const bool expired=now>=p.request.deadline_monotonic_ms;
+        if(!verdict||(!*verdict&&!expired)){
+            if(!expired)return TickResult::working;
+            (void)food_unresolved(io.finish,"inventory reload during pending food use; server bag unresolved at deadline; no replay");
+            fail("inventory reload during pending food use; server bag unresolved at deadline; no replay");return TickResult::failed;
+        }
+        const auto& role=view.server_state->character.role;
+        const auto receipt="server food reconciled=bag;why=inventory reload during pending food use;task="+task()+
+            ";map="+std::to_string(role.number(12))+";level="+std::to_string(role.number(5))+";"+p.food.before_fields()+
+            ";count-after="+std::to_string(*verdict?p.food.before.count-1:p.food.before.count)+";consumed="+(*verdict?"1":"0");
+        const auto phase=*verdict?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected;
+        if(!io.finish({p.request,phase,true,true},view.session,receipt,false)){fail("journal receipt rejected");return TickResult::failed;}
+        if(*verdict&&!note_item_click(now)){fail("item-click confirmation clock unavailable");return TickResult::failed;}
+        std::cout<<"main-step=RECONCILED task="<<task()<<" kind=food consumed="<<*verdict
+                 <<" reason=inventory reload during pending food use\n"<<std::flush;
+        food_.reset();next_=now+ms("decision_ms");last_block_.clear();
+        return TickResult::working;
+    }
     TickResult tick_food(GameIo& io){
         auto& p=*food_;const auto& view=io.view;const auto now=io.now_ms;
         const auto& role=view.server_state->character.role;const int map=int(role.number(12));
         if(!contracts::same_authority(p.request.session,view.session)||map!=p.food.map){
             (void)food_unresolved(io.finish,"food authority changed; no replay");fail("food authority changed; no replay");return TickResult::failed;
         }
+        if(p.food.resyncing())return reconcile_food(io);
         if(p.food.ambiguous()||(p.food.receipts_complete()&&!p.food.confirmed(view))){
             const auto reason=p.food.ambiguous()?p.food.reason():"food postconditions no longer match observed state";
             (void)food_unresolved(io.finish,reason+"; no replay");fail(reason+"; no replay");return TickResult::failed;
