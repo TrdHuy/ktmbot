@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 // Khung test chung (chép trong từng module vì test của module không include module khác):
 // GameData giả trong bộ nhớ, World của core, GameIo với nhật ký và gửi gói ghi lại.
 #include "behavior_fixture.hpp"
@@ -52,6 +53,9 @@ struct World {
     std::vector<s::Bytes> bodies;
     std::vector<std::string> intents;
     std::vector<c::RequestPhase> outcomes;
+    std::vector<std::string> refused;   // ý định nhật ký từ chối (journal=true)
+    // journal=true: như nhật ký thật (store.hpp start_gameplay_intent), chỉ nhận một ý định chưa đóng mỗi bot.
+    bool journal=false;std::set<std::string> open;
     std::uint64_t now=1000;
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
@@ -62,8 +66,13 @@ struct World {
     template<class F> auto with(F&& f){
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
-        const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string&){intents.push_back(r.capability_id);return true;};
-        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){outcomes.push_back(o.phase);return true;};
+        const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string&){
+            if(journal&&!open.empty()){refused.push_back(r.capability_id);return false;}
+            intents.push_back(r.capability_id);if(journal)open.insert(r.intent_id);return true;
+        };
+        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){
+            outcomes.push_back(o.phase);open.erase(o.request.intent_id);return true;
+        };
         const c::Send send=[&](int command,std::span<const std::uint8_t> body){sent.push_back(command);bodies.emplace_back(body.begin(),body.end());return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);
