@@ -611,12 +611,26 @@ void missing_password() {
 }
 } // namespace
 
+// Gói 104 lúc bắt tay (session chuyển qua on_frame): chỉ tới FrameSink để kênh xem bắt đầu phiên, bộ não không
+// observe (nó đã nhận role qua on_role_loaded). Các khung sau vẫn tới cả hai, đúng thứ tự.
+void role_frame_reaches_sink_only() {
+    Rig rig;
+    rig.pool.initial_frames = {104, 7};
+    rig.pool.stop_when = [&] { return rig.brain && rig.brain->ticks >= 3; };
+    CHECK(rig.run() == 0);
+    CHECK(index_of("observe:104") < 0);
+    const long s104 = index_of("sink:s2b:104"), o7 = index_of("observe:7"), s7 = index_of("sink:s2b:7");
+    CHECK(s104 >= 0 && s104 < o7 && o7 < s7);
+    CHECK(std::count(g_log.begin(), g_log.end(), "sink:s2b:104") == 1);
+}
+
 int main() {
     // Mật khẩu giả dựng lúc chạy, không phải bí mật.
     const std::string password = std::string("pw") + "-" + "fake" + std::to_string(1234);
     setenv("KTM_BOT_PASSWORD", password.c_str(), 1);
     setenv("KTM_BOT_OBSERVE_GAMEPLAY", "1", 1);
     lease_open_tick_frames_and_signal(password);
+    role_frame_reaches_sink_only();
     lease_lost();
     reload_and_network_drop();
     config_change();
