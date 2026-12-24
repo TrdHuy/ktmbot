@@ -39,14 +39,15 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 `config/behavior.schema.json` dùng một tập con của JSON Schema 2020-12, cộng các trường `x-`:
 
 - Gốc: `x-version` (bằng `kBehaviorSchemaVersion` trong code), `type: object`, `additionalProperties: false`,
-  `x-groups` (thứ tự nhóm trên dashboard), `x-checks` (ràng buộc giữa hai khóa số), `properties`.
+  `x-groups` (thứ tự nhóm trên dashboard), `x-checks` (ràng buộc trên bản hợp nhất: tổng một hay nhiều khóa số so với khóa số khác nhân hệ số hoặc với hằng
+  `value`, tùy chọn `when` chỉ kiểm khi một khóa lựa chọn bằng giá trị cho trước), `properties`.
 - Mỗi khóa: `type` (`boolean`, `integer`, `number`, `string` có `enum`, `array` chuỗi có `items.enum` hoặc
   `items.pattern`, `uniqueItems`, `minItems`, `maxItems`), `minimum`/`maximum` cho số, `description`, `x-label`,
   `x-group`, `x-kind` (`behavior` hoặc `technical`), tùy chọn `x-unit`, `x-enum-labels`, `x-ordered`, `x-suggest`.
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 61 khóa trong 12 nhóm (bảng "Kiểm kê" bên dưới).
+Hiện có 84 khóa trong 13 nhóm (bảng "Kiểm kê" bên dưới).
 
 ## Hợp nhất
 
@@ -54,7 +55,8 @@ Thứ tự: `default` → `worlds/<world>` → `groups/<group>` → `bots/<bot_i
 sách thay cả danh sách, không nối. Lớp `default` phải đủ mọi khóa; lớp khác chỉ có khóa cần đè. Mỗi giá trị hiệu lực
 mang nguồn (`default`, `world:qa`, `group:g1`, `bot:b1`) để dashboard và log cho biết giá trị lấy từ đâu (§3).
 
-Sau khi hợp nhất kiểm `x-checks`, ví dụ `npc_probe_radius > 2 × arrival_tolerance`.
+Sau khi hợp nhất kiểm `x-checks`, ví dụ `npc_probe_radius > 2 × arrival_tolerance`, hay khi `potential_mode = manual`
+thì tổng bốn `potential_manual_*` phải lớn hơn 0.
 
 Trần tài nguyên và `hard_deny` của world (§3, không ghi đè được) không phải hành vi: vẫn ở bảng `settings` scope world.
 
@@ -110,16 +112,28 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | Khóa mới | Nhóm | Hiện tại | Giá trị |
 |---|---|---|---|
 | `activity_order` | hoat_dong | settings `activity_order`; thứ tự trong `activity.hpp:17` | thứ tự code |
+| `build_faction` `build_branch` | phat_trien | `quest/main_quest.cpp:418` gọi `join_faction({0,0})`; Builder chọn ngẫu nhiên (`builder.cpp:685`) | 0, 0 (tự chọn) |
+| `build_branch_auto` | phat_trien | `builder.cpp:256-257` `routes[role_id % n]` viết cứng | role_id |
+| `build_join_via` | phat_trien | AGENTS build "Vào phái" bước 3: vật phẩm trong túi trước rồi NPC | item_then_npc |
+| `potential_auto` `skill_auto` | phat_trien | luôn cộng khi có điểm (`builder.cpp:569,619`) | true, true |
+| `potential_mode` `potential_single` `potential_manual_*` | phat_trien | luôn `split_potential` theo `FactionAttributes.xml` (`builder.cpp:41,569`) | weights; route_main; 25 × 4 (chỉ dùng khi manual) |
+| `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | route_order |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
 | `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:12-16` | true, 2, 5, bound, true |
 | `potion` | binh | `behavior.hpp:17` | true |
 | `potion_hp_percent` | binh | `behavior.hpp:18` `potion_hp` (0 = theo policy) và `survival.cpp:51` | 50 |
+| `potion_min` | binh | `survival.cpp:243` chỉ mua khi `held==0` | 1 |
 | `potion_mp_percent` `potion_stock` `potion_max_uses` | binh | `survival.cpp:51-52` | 0, 5, 100 |
 | `revive` `revive_per_hour` | song_sot | `behavior.hpp:19-20` | true, 6 |
 | `revive_max` `sit_hp_percent` `sit_timeout_ms` | song_sot | `survival.cpp:49-50` | 16, 40, 180000 |
 | `sit_map_types` | song_sot | `survival.cpp:60` `safe_map` viết cứng | village, city, faction |
 | `supply_retry_ms` | song_sot | `survival.cpp:81` `supply_backoff_ms` viết cứng | 60000 |
+| `supply_only_when_hunting` | song_sot | AGENTS survival: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ | true |
+| `supply_use_choice` | song_sot | `survival.cpp:156-158,177-178` chọn `per_tick` lớn nhất | strongest |
+| `supply_buy_choice` | song_sot | `survival.cpp:197-208` món rẻ nhất | cheapest |
+| `buy_weapon` | trang_bi | `outfitter.cpp` luôn mua vũ khí rẻ nhất khi thiếu (AGENTS economy) | true |
+| `enhance_targets` | trang_bi | `outfitter.cpp` vũ khí trước rồi món khác | weapon_then_others |
 | `equip` `enhance` `enhance_max` | trang_bi | `behavior.hpp:23-25` | true, false, 4 |
 | `equip_gap_ms` `enhance_min_prob` `enhance_map_types` | trang_bi | `outfitter.cpp:469,472,474` | 1000, 100, village+city |
 | `trade_money` | mua_ban | `behavior.hpp:26` `trade_silver` | bound |
@@ -127,11 +141,14 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `sell` | mua_ban | `behavior.hpp:22` | true |
 | `sell_free_slots` `sell_gap_ms` `sell_map_types` | mua_ban | `outfitter.cpp:470-473` | 5, 500, village+city+faction |
 | `craft_allow_cost` | mua_ban | `crafter.cpp:106` (số 0/1) | 1 → true |
+| `sell_where` | mua_ban | `outfitter.cpp:129` đi tới NPC cửa hàng gần nhất cùng map; server không kiểm NPC khi bán | npc_same_map |
+| `sell_kinds` `sell_forged` | mua_ban | `surplus_equipment` (contract economy): không mặc được hoặc không hơn đồ đang mặc, kể cả đồ đã cường hóa dưới 8 | cả hai loại, true |
 | `route_travel` `route_danger_margin` `route_travel_max_price` | duong_di | `movement/contract/movement.hpp:29-31` (#72) | true, 5, 0 |
 | `stuck_recovery` `stuck_max_repaths` `stuck_retry_ms` | duong_di | file `movement-recovery.txt` (`mover.cpp:396`, `journey_policy.hpp`) | có file, 2, 250 |
 | `hunt_reject_limit` | san_quai | file `hunt-policy.txt` (`hunter.cpp:295`, thiếu là 0) | 8 |
 | `hunt_target_radius` | san_quai | `hunter.cpp:355` viết cứng | 6000 |
 | `hunt_max_actions` | san_quai | `hunter.cpp:349` viết cứng | 1024 |
+| `hunt_skill_order` | san_quai | `attack_skills` (contract combat): RequireLevel lớn trước | strongest |
 | `loot` | nhat_do | chưa có công tắc (luôn nhặt khi có GameData) | bật |
 | `loot_radius` `loot_gap_ms` `loot_max_requests` | nhat_do | `looter.cpp:21-22` | 1200, 500, 1024 |
 | `npc_probe_attempts` `npc_probe_radius` | tim_npc | file `npc-probe.txt` (`main_quest.cpp:340`, thiếu là không dò) | 4, 200 |
@@ -243,12 +260,12 @@ của schema đọc kèm giá trị dự phòng, và các hằng viết cứng t
 | `src/worker`, `src/worker_app.cpp` | test `run()`: config sai thì bot `config_invalid`, không xin lease; đổi file thì `set_behavior_config` trong ≤ 2 s; file sai lúc chạy giữ bản cũ và log `INVALID`; không còn `KTM_BOT_MAIN_QUEST_DIR` |
 | `src/gameplay` (brain) | chuyển `set_behavior_config` cho mọi con; `activity_check_ms` từ config; không còn `expand()` |
 | `quest` | `quest_max_completed`, `npc_probe_*`, `decision_ms`, khóa kỹ thuật từ config; `behavior_hardcode` PASS |
-| `combat` | `hunt_reject_limit`, `hunt_target_radius`, `hunt_max_actions` từ config; PASS |
+| `combat` | `hunt_reject_limit`, `hunt_target_radius`, `hunt_max_actions`, `hunt_skill_order` từ config; PASS |
 | `movement` | `route_*`, `stuck_*` từ config; `RouteRules` không có mặc định; PASS |
-| `survival` | `food_*`, `potion_*`, `revive*`, `sit_*`, `supply_retry_ms`, `item_click_ms` từ config; không còn `safe_map`; PASS |
-| `economy` | `equip*`, `enhance*`, `sell*`, `buy_max_spend`, `trade_money`, `craft_allow_cost` từ config; PASS |
+| `survival` | `food_*`, `potion_*`, `revive*`, `sit_*`, `supply_*`, `item_click_ms` từ config; không còn `safe_map`, `held==0`; PASS |
+| `economy` | `equip*`, `buy_weapon`, `enhance*`, `sell*` (cả `sell_where`, `sell_kinds`, `sell_forged`), `buy_max_spend`, `trade_money` (Buyer, Outfitter và Crafter cùng dùng; Crafter hiện chỉ bạc khóa), `craft_allow_cost` từ config; PASS |
 | `loot` | `loot`, `loot_*` từ config; `loot = false` thì không nhặt; PASS |
-| `build` | `decision_ms`, `reply_ms` từ config; PASS |
+| `build` | `build_*`, `potential_*`, `skill_auto`, `decision_ms`, `reply_ms` từ config; `split_potential`/`plan_skill_points` nhận cách chia, thứ tự từ config; không còn `role_ % n` cố định; PASS |
 | `social` | không dùng `PolicyValues`; khóa tổ đội vào schema khi nối vào bộ não |
 | dashboard | form sinh từ schema (thêm khóa vào schema là hiện trên form, không sửa Python/JS); test `dashboard` sửa, về mặc định, 409, 422; PASS |
 | Ca 175 (agent điều phối) | đổi `potion_hp_percent` của một bot trên dashboard thì log `behavior-config=APPLIED` và bot uống theo ngưỡng mới, không vào lại game |

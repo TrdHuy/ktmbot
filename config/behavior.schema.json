@@ -8,6 +8,7 @@
   "additionalProperties": false,
   "x-groups": [
     {"id": "hoat_dong", "label": "Hoạt động"},
+    {"id": "phat_trien", "label": "Phát triển nhân vật: phái, nhánh, điểm"},
     {"id": "thuc_an", "label": "Thức ăn"},
     {"id": "binh", "label": "Bình thuốc"},
     {"id": "song_sot", "label": "Hồi sinh và ngồi hồi"},
@@ -24,7 +25,10 @@
     {"left": "npc_probe_radius", "op": ">", "right": "arrival_tolerance", "factor": 2,
      "message": "npc_probe_radius phải lớn hơn hai lần arrival_tolerance"},
     {"left": "food_batch", "op": ">=", "right": "food_min", "factor": 1,
-     "message": "food_batch phải không nhỏ hơn food_min, nếu không bot mua xong vẫn thiếu"}
+     "message": "food_batch phải không nhỏ hơn food_min, nếu không bot mua xong vẫn thiếu"},
+    {"left": ["potential_manual_strength", "potential_manual_dexterity", "potential_manual_stamina", "potential_manual_energy"],
+     "op": ">", "value": 0, "when": {"key": "potential_mode", "equals": "manual"},
+     "message": "Chia tay điểm tiềm năng cần ít nhất một tỉ lệ lớn hơn 0"}
   ],
   "properties": {
     "activity_order": {
@@ -44,6 +48,76 @@
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 0, "maximum": 1000, "x-unit": "nhiệm vụ",
       "x-label": "Dừng sau số nhiệm vụ hoàn thành",
       "description": "Số nhiệm vụ chính tuyến hoàn thành trong một lượt chạy thì dừng hoạt động. 0 là không giới hạn."
+    },
+    "build_faction": {
+      "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",
+      "x-label": "Phái muốn vào",
+      "description": "0 là chọn ngẫu nhiên đều trong các phái hợp giới tính và có dịch vụ vào phái (như hiện tại). Khác 0 là FactionID trong Faction.xml; phái không hợp giới tính hoặc không có dịch vụ thì Builder báo lý do, không tự đổi phái khác."
+    },
+    "build_branch": {
+      "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã nhánh",
+      "x-label": "Nhánh",
+      "description": "0 là tự chọn theo build_branch_auto. Khác 0 là SubID của nhánh trong Faction.xml; phái không có nhánh này thì Builder báo lý do."
+    },
+    "build_branch_auto": {
+      "type": "string", "x-group": "phat_trien", "x-kind": "behavior", "enum": ["role_id", "physical", "magic"],
+      "x-enum-labels": {"role_id": "Theo mã nhân vật (mỗi bot một nhánh, ổn định)", "physical": "Nhánh ngoại công đầu tiên", "magic": "Nhánh nội công đầu tiên"},
+      "x-label": "Tự chọn nhánh theo",
+      "description": "Dùng khi build_branch = 0 và server chưa báo kỹ năng của nhánh nào. Ngoại công/nội công theo IsPhysical của nhánh trong Faction.xml; phái không có loại đó thì lấy theo mã nhân vật."
+    },
+    "build_join_via": {
+      "type": "string", "x-group": "phat_trien", "x-kind": "behavior", "enum": ["item_then_npc", "npc_only", "item_only"],
+      "x-enum-labels": {"item_then_npc": "Vật phẩm trong túi trước, không có thì đi tới NPC", "npc_only": "Chỉ đi tới NPC", "item_only": "Chỉ dùng vật phẩm trong túi"},
+      "x-label": "Cách vào phái",
+      "description": "Dịch vụ vào phái tra GameData::services(join_faction): vật phẩm (ví dụ Túi Tân Thủ) hoặc NPC Chưởng Môn."
+    },
+    "potential_auto": {
+      "type": "boolean", "x-group": "phat_trien", "x-kind": "behavior",
+      "x-label": "Tự cộng điểm tiềm năng",
+      "description": "Có điểm tiềm năng server báo thì cộng theo potential_mode."
+    },
+    "potential_mode": {
+      "type": "string", "x-group": "phat_trien", "x-kind": "behavior", "enum": ["weights", "single", "manual"],
+      "x-enum-labels": {"weights": "Theo trọng số của nhánh (FactionAttributes.xml)", "single": "Dồn hết vào một thuộc tính", "manual": "Theo tỉ lệ tự đặt"},
+      "x-label": "Cách cộng điểm tiềm năng",
+      "description": "weights: chia theo StrPerLevel, DexPerLevel, StaPerLevel, IntPerLevel của nhánh (như hiện tại). single: dồn vào potential_single. manual: chia theo bốn tỉ lệ potential_manual_*."
+    },
+    "potential_single": {
+      "type": "string", "x-group": "phat_trien", "x-kind": "behavior", "enum": ["route_main", "strength", "dexterity", "stamina", "energy"],
+      "x-enum-labels": {"route_main": "Thuộc tính có trọng số lớn nhất của nhánh", "strength": "Sức mạnh", "dexterity": "Thân pháp", "stamina": "Ngoại công", "energy": "Nội công"},
+      "x-label": "Thuộc tính dồn điểm",
+      "description": "Chỉ dùng khi potential_mode = single."
+    },
+    "potential_manual_strength": {
+      "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 100, "x-unit": "phần",
+      "x-label": "Tỉ lệ tự đặt: Sức mạnh",
+      "description": "Chỉ dùng khi potential_mode = manual. Bốn tỉ lệ chia điểm như trọng số (cùng cách làm tròn của split_potential)."
+    },
+    "potential_manual_dexterity": {
+      "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 100, "x-unit": "phần",
+      "x-label": "Tỉ lệ tự đặt: Thân pháp",
+      "description": "Chỉ dùng khi potential_mode = manual."
+    },
+    "potential_manual_stamina": {
+      "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 100, "x-unit": "phần",
+      "x-label": "Tỉ lệ tự đặt: Ngoại công",
+      "description": "Chỉ dùng khi potential_mode = manual."
+    },
+    "potential_manual_energy": {
+      "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 100, "x-unit": "phần",
+      "x-label": "Tỉ lệ tự đặt: Nội công",
+      "description": "Chỉ dùng khi potential_mode = manual."
+    },
+    "skill_auto": {
+      "type": "boolean", "x-group": "phat_trien", "x-kind": "behavior",
+      "x-label": "Tự cộng điểm kỹ năng",
+      "description": "Có điểm kỹ năng server báo thì cộng cho nhánh theo build_skill_order."
+    },
+    "build_skill_order": {
+      "type": "string", "x-group": "phat_trien", "x-kind": "behavior", "enum": ["route_order", "highest_level_first", "attack_first"],
+      "x-enum-labels": {"route_order": "Theo thứ tự kỹ năng của nhánh trong Faction.xml", "highest_level_first": "Kỹ năng yêu cầu cấp cao trước", "attack_first": "Kỹ năng tấn công trước, rồi theo thứ tự nhánh"},
+      "x-label": "Thứ tự cộng điểm kỹ năng",
+      "description": "Mỗi kỹ năng cộng tới trần server cho ở cấp hiện tại rồi sang kỹ năng kế tiếp. route_order là cách hiện tại (plan_skill_points)."
     },
     "food_buy": {
       "type": "boolean", "x-group": "thuc_an", "x-kind": "behavior",
@@ -85,6 +159,11 @@
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 99, "x-unit": "%",
       "x-label": "Uống bình nội lực khi nội lực dưới",
       "description": "Phần trăm nội lực tối đa. 0 là không uống bình nội lực."
+    },
+    "potion_min": {
+      "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "bình",
+      "x-label": "Mua bình khi còn ít hơn",
+      "description": "Số bình dùng được trong túi dưới mức này thì mua lại cho đủ potion_stock. 1 là chỉ mua khi hết (như hiện tại)."
     },
     "potion_stock": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "bình",
@@ -133,6 +212,23 @@
       "x-label": "Chờ trước khi thử mua lại",
       "description": "Mua thức ăn hoặc bình bị từ chối thì chờ chừng này mới thử lại (thay supply_backoff_ms viết cứng)."
     },
+    "supply_only_when_hunting": {
+      "type": "boolean", "x-group": "song_sot", "x-kind": "behavior",
+      "x-label": "Chỉ mua thức ăn, bình khi đang săn",
+      "description": "Bật thì chỉ đi mua bổ sung khi đang săn quái cho nhiệm vụ chưa đủ tiến độ (như hiện tại); tắt thì mua bất cứ khi nào thiếu."
+    },
+    "supply_use_choice": {
+      "type": "string", "x-group": "song_sot", "x-kind": "behavior", "enum": ["strongest", "weakest"],
+      "x-enum-labels": {"strongest": "Món hồi nhiều nhất mỗi nhịp", "weakest": "Món hồi ít nhất mỗi nhịp (dành món tốt)"},
+      "x-label": "Dùng thức ăn, bình nào trước",
+      "description": "Chọn trong các món có trong túi, dùng được ở map và cấp hiện tại."
+    },
+    "supply_buy_choice": {
+      "type": "string", "x-group": "song_sot", "x-kind": "behavior", "enum": ["cheapest", "strongest"],
+      "x-enum-labels": {"cheapest": "Món rẻ nhất có bán", "strongest": "Món hồi nhiều nhất có bán"},
+      "x-label": "Mua thức ăn, bình nào",
+      "description": "Chọn trong GameData::offers của các món dùng được."
+    },
     "equip": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Tự mặc trang bị tốt hơn",
@@ -142,6 +238,11 @@
       "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 1000, "maximum": 60000, "x-unit": "ms",
       "x-label": "Khoảng cách giữa hai lần mặc",
       "description": "Không nhỏ hơn 1000 vì server từ chối nhanh hơn (KT_TCPHandler_NPCAndItem.cs:817)."
+    },
+    "buy_weapon": {
+      "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
+      "x-label": "Mua vũ khí khi thiếu",
+      "description": "Không có vũ khí hợp loại kỹ năng của nhánh trong túi thì mua món rẻ nhất mặc được có bán."
     },
     "enhance": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
@@ -157,6 +258,12 @@
       "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 10, "maximum": 120, "x-unit": "%",
       "x-label": "Tỉ lệ thành công tối thiểu",
       "description": "Chỉ cường hóa khi số Huyền Tinh đủ cho tỉ lệ này. Server nhận 10 đến 120 (ItemEnhance.DoEnhItem)."
+    },
+    "enhance_targets": {
+      "type": "string", "x-group": "trang_bi", "x-kind": "behavior", "enum": ["weapon_then_others", "weapon_only"],
+      "x-enum-labels": {"weapon_then_others": "Vũ khí trước, rồi các món khác", "weapon_only": "Chỉ vũ khí"},
+      "x-label": "Cường hóa món nào",
+      "description": "Chỉ món đang mặc, chưa tới enhance_max và trần của server."
     },
     "enhance_map_types": {
       "type": "array", "x-group": "trang_bi", "x-kind": "behavior",
@@ -180,6 +287,25 @@
       "type": "boolean", "x-group": "mua_ban", "x-kind": "behavior",
       "x-label": "Tự bán đồ thừa",
       "description": "Bán trang bị kém hơn đồ đang mặc hoặc không bao giờ mặc được khi túi gần đầy."
+    },
+    "sell_where": {
+      "type": "string", "x-group": "mua_ban", "x-kind": "behavior", "enum": ["here", "npc_same_map", "travel_to_shop"],
+      "x-enum-labels": {"here": "Bán ngay tại chỗ", "npc_same_map": "Đi tới NPC cửa hàng gần nhất cùng map rồi bán", "travel_to_shop": "Đi về map được bán gần nhất, tới NPC cửa hàng rồi bán"},
+      "x-label": "Bán ở đâu",
+      "description": "Server chỉ kiểm loại map khi bán, không kiểm khoảng cách tới NPC (KT_TCPHandler_Shop.cs:302). here và npc_same_map chỉ bán khi đang ở map loại sell_map_types; travel_to_shop đi tới map đó khi túi gần đầy."
+    },
+    "sell_kinds": {
+      "type": "array", "x-group": "mua_ban", "x-kind": "behavior",
+      "x-label": "Loại đồ đem bán",
+      "description": "Chỉ trang bị trong túi server cho bán (không phải Ngũ Hành Ấn, cường hóa dưới 8, không có hạn dùng); không bao giờ bán đồ đang mặc hay đồ nhiệm vụ cần giữ. Danh sách rỗng là không bán gì.",
+      "items": {"type": "string", "enum": ["unwearable", "worse"]},
+      "x-enum-labels": {"unwearable": "Không bao giờ mặc được (sai phái, nhánh, giới tính)", "worse": "Kém hơn hoặc bằng món đang mặc cùng vị trí"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 2
+    },
+    "sell_forged": {
+      "type": "boolean", "x-group": "mua_ban", "x-kind": "behavior",
+      "x-label": "Bán cả đồ đã cường hóa",
+      "description": "Tắt thì giữ lại trang bị có cấp cường hóa lớn hơn 0."
     },
     "sell_free_slots": {
       "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 0, "maximum": 100, "x-unit": "ô",
@@ -237,6 +363,12 @@
       "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 0, "maximum": 64, "x-unit": "lần",
       "x-label": "Số lần server từ chối đòn được chịu",
       "description": "Server từ chối đòn đánh tạm thời quá số lần này thì dừng săn mục tiêu (thay file hunt-policy.txt)."
+    },
+    "hunt_skill_order": {
+      "type": "string", "x-group": "san_quai", "x-kind": "behavior", "enum": ["strongest", "route_order", "basic_only"],
+      "x-enum-labels": {"strongest": "Kỹ năng mạnh nhất trước", "route_order": "Theo thứ tự kỹ năng của nhánh", "basic_only": "Chỉ đòn đánh thường"},
+      "x-label": "Chọn kỹ năng đánh",
+      "description": "strongest: RequireLevel lớn trước, rồi cấp đã học lớn trước, rồi thứ tự nhánh (attack_skills hiện tại). Server từ chối hoặc đang hồi chiêu thì thử kỹ năng kế tiếp; cuối cùng luôn là đòn thường."
     },
     "hunt_target_radius": {
       "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 100, "maximum": 20000, "x-unit": "đơn vị map",

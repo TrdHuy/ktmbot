@@ -54,8 +54,17 @@ struct BehaviorKey {
     std::size_t min_items = 0, max_items = 0; // list
 };
 struct BehaviorGroup { std::string id, label; };
-// Ràng buộc giữa hai khóa số ("x-checks"): giá trị left <op> giá trị right * factor; op là ">", ">=", "<", "<=".
-struct BehaviorCheck { std::string left, op, right; double factor = 1; std::string message; };
+// Ràng buộc trên bản hợp nhất ("x-checks"): tổng giá trị các khóa số trong left <op> (right rỗng ? value : giá trị
+// khóa right * factor); op là ">", ">=", "<", "<=". JSON: "left" là tên một khóa hoặc mảng tên khóa; có "right" thì
+// không có "value" và ngược lại. when_key khác rỗng ("when": {"key", "equals"}) thì chỉ kiểm khi khóa choice when_key
+// bằng when_equals (ví dụ bốn tỉ lệ potential_manual_* chỉ kiểm khi potential_mode = manual).
+struct BehaviorCheck {
+    std::vector<std::string> left;
+    std::string op, right;
+    double factor = 1, value = 0;
+    std::string when_key, when_equals;
+    std::string message;
+};
 
 struct BehaviorSchema {
     int version = 0;                          // "x-version"
@@ -105,7 +114,7 @@ struct BehaviorResult {
 // "type", "description", "x-label", "x-group" (có trong "x-groups") hoặc "x-kind"; integer/number thiếu "minimum" hay
 // "maximum"; choice không có "enum"; list không có "items" với "enum" hoặc "pattern"; có từ khóa "default" ở bất kỳ đâu
 // (giá trị mặc định chỉ nằm trong behavior.default.json); dùng từ khóa JSON Schema ngoài tập trên; "x-checks" nhắc tới
-// khóa không có hoặc không phải số.
+// khóa không có hoặc không phải số, hay "when" nhắc tới khóa không phải choice hoặc giá trị không có trong enum.
 [[nodiscard]] bool parse_behavior_schema(std::string_view json, BehaviorSchema& out, std::string& error);
 
 // Kiểm một lớp: là JSON object, mọi khóa có trong schema, đúng kiểu, trong khoảng. complete = true (lớp default) thì

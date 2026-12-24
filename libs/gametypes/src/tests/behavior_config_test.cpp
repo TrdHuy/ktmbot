@@ -35,7 +35,9 @@ void put(const fs::path& p, const std::string& text) {
 const std::string kSchema = R"({
   "x-version": 1, "type": "object", "additionalProperties": false,
   "x-groups": [{"id": "a", "label": "Nhóm A"}, {"id": "k", "label": "Kỹ thuật"}],
-  "x-checks": [{"left": "probe", "op": ">", "right": "tol", "factor": 2, "message": "probe phải lớn hơn hai lần tol"}],
+  "x-checks": [{"left": "probe", "op": ">", "right": "tol", "factor": 2, "message": "probe phải lớn hơn hai lần tol"},
+               {"left": ["n", "tol"], "op": ">", "value": 100, "when": {"key": "money", "equals": "bound_then_silver"},
+                "message": "n + tol phải lớn hơn 100 khi trả bằng bạc thường"}],
   "properties": {
     "on":    {"type": "boolean", "x-group": "a", "x-kind": "behavior", "x-label": "Bật", "description": "Công tắc."},
     "n":     {"type": "integer", "x-group": "a", "x-kind": "behavior", "x-label": "Số", "description": "Số nguyên.",
@@ -68,7 +70,11 @@ void schema_rules() {
     const auto* order = s.find("order");
     expect(order && order->type == BehaviorType::list && order->ordered && order->options.size() == 3, "list có enum");
     expect(s.find("khong_co") == nullptr, "find khóa lạ trả nullptr");
-    expect(s.checks.size() == 1 && s.checks[0].factor == 2, "đọc x-checks");
+    expect(s.checks.size() == 2 && s.checks[0].factor == 2 && s.checks[0].left == std::vector<std::string>{"probe"},
+           "đọc x-checks một khóa");
+    expect(s.checks[1].left.size() == 2 && s.checks[1].right.empty() && s.checks[1].value == 100 &&
+               s.checks[1].when_key == "money" && s.checks[1].when_equals == "bound_then_silver",
+           "đọc x-checks tổng nhiều khóa có điều kiện");
 
     auto rejects = [](std::string text, const std::string& what) {
         BehaviorSchema s; std::string error;
@@ -86,6 +92,7 @@ void schema_rules() {
                  R"("x-group": "zz", "x-kind": "behavior", "x-label": "Bật")"), "nhóm không có trong x-groups");
     rejects(swap(kSchema, R"("minimum": 0, "maximum": 50)", R"("minimum": 0)"), "integer thiếu maximum");
     rejects(swap(kSchema, R"("right": "tol")", R"("right": "money")"), "x-checks nhắc khóa không phải số");
+    rejects(swap(kSchema, R"("when": {"key": "money")", R"("when": {"key": "n")"), "when nhắc khóa không phải choice");
     rejects("{", "JSON hỏng");
 }
 
@@ -146,6 +153,14 @@ void merge_rules() {
     bad = merge_behavior(s, with_check);
     expect(!bad.config && (has_problem(bad.problems, "bot:b1", "probe") || has_problem(bad.problems, "bot:b1", "tol")),
            "x-checks kiểm trên bản hợp nhất");
+    // Ràng buộc có điều kiện: default (money = bound) bỏ qua; bot chọn bound_then_silver thì n + tol = 42 <= 100 là lỗi.
+    const BehaviorLayer when_on{"bot:b1", "bots/b1.json", R"({"money": "bound_then_silver"})"};
+    const BehaviorLayer with_when[] = {d, when_on};
+    bad = merge_behavior(s, with_when);
+    expect(!bad.config && !bad.problems.empty(), "x-checks có when kiểm khi điều kiện đúng");
+    const BehaviorLayer when_ok{"bot:b1", "bots/b1.json", R"({"money": "bound_then_silver", "tol": 99})"};
+    const BehaviorLayer with_when_ok[] = {d, when_ok};
+    expect(merge_behavior(s, with_when_ok).ok(), "x-checks có when đạt khi tổng đủ");
     const auto layer_only = check_behavior_layer(s, wrong, false);
     expect(has_problem(layer_only, "bot:b1", "n") && !has_problem(layer_only, "bot:b1", "tol"),
            "check_behavior_layer không đòi đủ khóa khi complete = false");

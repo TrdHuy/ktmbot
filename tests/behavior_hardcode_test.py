@@ -37,10 +37,14 @@ SPECIFIC = {
     'src/gameplay/survival': [
         (r'\bsafe_map\s*\(', 'survival: loại map ngồi hồi viết cứng (sit_map_types)'),
         (r'supply_backoff_ms\s*=', 'survival: chờ mua lại 60000 viết cứng (supply_retry_ms)'),
+        (r'held\s*==\s*0', 'survival: chỉ mua bình khi hết viết cứng (potion_min)'),
     ],
     'src/gameplay/combat': [
         (r'attempts_\s*>=\s*\d', 'hunter: trần thao tác 1024 viết cứng (hunt_max_actions)'),
         (r'monster\s*,\s*\d{3,}\s*\)', 'hunter: bán kính tìm quái 6000 viết cứng (hunt_target_radius)'),
+    ],
+    'src/gameplay/build': [
+        (r'role_\s*%\s*n', 'builder: chọn nhánh theo role_id viết cứng (build_branch_auto)'),
     ],
     'src/gameplay/movement': [
         (r'danger_margin\s*=\s*\d|max_travel_price\s*=\s*\d|bool travel\s*=\s*(true|false)',

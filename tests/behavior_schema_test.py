@@ -92,12 +92,22 @@ def schema_problems(schema):
         if t == 'string' and not labels:
             out.append(where + 'lựa chọn cần x-enum-labels để hiện trên dashboard')
     for check in schema.get('x-checks', []):
-        for side in ('left', 'right'):
-            spec = props.get(check.get(side), {})
-            if spec.get('type') not in ('integer', 'number'):
-                out.append(f'x-checks: {check.get(side)} không phải khóa số')
-        if check.get('op') not in OPS or not isinstance(check.get('factor'), (int, float)) or not check.get('message'):
-            out.append('x-checks cần op (>, >=, <, <=), factor số và message')
+        if set(check) - {'left', 'op', 'right', 'factor', 'value', 'when', 'message'}:
+            out.append('x-checks chỉ hỗ trợ left, op, right, factor, value, when, message')
+        left = check.get('left')
+        names = (left if isinstance(left, list) else [left]) + ([check['right']] if 'right' in check else [])
+        for name in names:
+            if props.get(name, {}).get('type') not in ('integer', 'number'):
+                out.append(f'x-checks: {name} không phải khóa số')
+        if ('right' in check) == ('value' in check):
+            out.append('x-checks cần đúng một trong right, value')
+        if check.get('op') not in OPS or not isinstance(check.get('factor', 1), (int, float)) or \
+                not isinstance(check.get('value', 0), (int, float)) or not check.get('message'):
+            out.append('x-checks cần op (>, >=, <, <=), factor/value là số và message')
+        when = check.get('when')
+        if when is not None and (props.get(when.get('key'), {}).get('type') != 'string' or
+                                 when.get('equals') not in props[when['key']].get('enum', [])):
+            out.append('x-checks: when phải nhắc khóa choice và một giá trị trong enum của nó')
     return out
 
 
@@ -145,8 +155,13 @@ def merged_problems(schema, merged):
     """Lỗi x-checks trên bản hợp nhất."""
     out = []
     for c in schema.get('x-checks', []):
-        if not OPS[c['op']](merged[c['left']], merged[c['right']] * c['factor']):
-            out.append((c['left'], c['message']))
+        when = c.get('when')
+        if when and merged[when['key']] != when['equals']:
+            continue
+        left = c['left'] if isinstance(c['left'], list) else [c['left']]
+        right = merged[c['right']] * c.get('factor', 1) if 'right' in c else c['value']
+        if not OPS[c['op']](sum(merged[k] for k in left), right):
+            out.append((left[0], c['message']))
     return out
 
 
@@ -185,6 +200,13 @@ def main():
     bad = dict(sample, npc_probe_radius=10, arrival_tolerance=40)
     if not merged_problems(schema, bad):
         failures.append('x-checks không bị bắt')
+    manual = {k: 0 for k in props if k.startswith('potential_manual_')}
+    if not any(k.startswith('potential_manual_') for k, _ in
+               merged_problems(schema, dict(sample, potential_mode='manual', **manual))):
+        failures.append('x-checks có when không bị bắt')
+    if any(k.startswith('potential_manual_') for k, _ in
+           merged_problems(schema, dict(sample, potential_mode='weights', **manual))):
+        failures.append('x-checks có when bị kiểm khi điều kiện sai')
     for f in failures:
         print('FAIL', f)
     if failures:
