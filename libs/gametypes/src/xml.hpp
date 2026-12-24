@@ -1,5 +1,5 @@
 #pragma once
-// Parser XML tối thiểu cho config server: cây phần tử và thuộc tính, bỏ qua nội dung chữ.
+// Parser XML tối thiểu cho config server: cây phần tử, thuộc tính và nội dung chữ trực tiếp (đã bỏ khoảng trắng hai đầu).
 #include <string>
 #include <string_view>
 #include <utility>
@@ -11,6 +11,7 @@ struct Element {
     std::string name;
     std::vector<std::pair<std::string, std::string>> attributes;
     std::vector<Element> children;
+    std::string text;                      // chữ trực tiếp trong thẻ, ví dụ <ShopItem>821</ShopItem>; rỗng nếu chỉ có khoảng trắng
 
     // nullptr nếu không có thuộc tính này.
     [[nodiscard]] const std::string* attribute(std::string_view key) const;
