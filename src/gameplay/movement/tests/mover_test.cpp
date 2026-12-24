@@ -1,8 +1,120 @@
-// make_mover: nhận mục tiêu, kiểm tới được qua cổng đủ cấp, đã ở đích thì xong ngay.
+// make_mover: nhận mục tiêu, kiểm tới được qua cổng đủ cấp, đã ở đích thì xong ngay; đi chặng NPC dịch chuyển
+// (đi đường an toàn): 50004, 50006 theo selections cách nhau >= 500 ms, trả lời 162 bằng 123, chờ đổi map như cổng.
 #include "../contract/movement.hpp"
 #include "harness.hpp"
+#include <ktmcore/serialization/layouts.hpp>
+#include <algorithm>
+#include <sstream>
 using namespace t;
 namespace g=ktmbot::gameplay;
+
+// Map 6 (thôn) có Xa Phu 3698 đưa sang map 1 (thôn), cổng 1 -> 38 (bãi cấp 15). Đường cổng 6 -> 101 -> 38 qua map
+// quái cấp 60. Mã chỉ là dữ liệu test.
+static std::shared_ptr<Data> travel_data(){
+    auto d=std::make_shared<Data>();d->add_map(6);d->add_map(1);d->add_map(38);d->add_map(101);
+    d->gate_list.push_back({6,1,{400,100},60,101,{100,100}});
+    d->gate_list.push_back({101,2,{400,100},60,38,{100,100}});
+    d->gate_list.push_back({1,8,{400,100},60,38,{100,100}});
+    d->monsters.push_back({38,2204,15,"Quái bãi",true,{{{300,300},100,5}}});
+    d->monsters.push_back({101,3000,60,"Quái mạnh",true,{{{300,300},100,5}}});
+    d->npc_spots.push_back({6,3698,{120,100}});
+    c::NpcService xa;xa.kind=c::NpcServiceKind::travel;xa.script=13;xa.npc=3698;xa.map=6;xa.selections={102,1};
+    xa.to_map=1;xa.arrive={100,100};
+    d->service_list.push_back(xa);
+    return d;
+}
+static s::Schema travel_schema(){
+    auto schema=s::build_schema({
+        {"dialog_item_selection_info","int int int",{}},
+        {"c2_g_lua_npcdialog","int int int dialog_item_selection_info %text",{}},
+        {"g2_c_lua_npcdialog","int int text %text *dialog_item_selection_info bool %text",{}},
+        {"scmap_change","int int int int int int int uint",{}}});
+    if(!schema)throw std::runtime_error("schema");
+    return *schema;
+}
+struct Log {
+    std::ostringstream text;std::streambuf* old=std::cout.rdbuf(text.rdbuf());
+    ~Log(){std::cout.rdbuf(old);}
+    bool has(const std::string& s)const{return text.str().find(s)!=std::string::npos;}
+};
+static void receive(World& w,g::Capability& m,int command,s::Bytes body){
+    auto ev=w.receiver.world.receive({command,body},w.schema,true);
+    w.with([&](c::GameIo& io){m.observe({command,body},ev,io);return 0;});
+}
+static void message(World& w,g::Capability& m,int command,const char* layout,s::Object fields){
+    auto body=s::encode_message(w.schema,layout,fields);check(bool(body),std::string("encode ")+layout);
+    receive(w,m,command,*body);
+}
+static void dialog(World& w,g::Capability& m,I conversation,s::Object choices){
+    message(w,m,50005,"g2_c_lua_npcdialog",{{1,{conversation}},{2,{I(7)}},{3,{std::string("Xa Phu")}},{4,{std::move(choices)}},{7,{s::Object{}}}});
+}
+static World travel_world(){
+    World w;w.schema=travel_schema();w.receiver.context.active=true;w.bind(6,120,100,{},12);
+    w.receiver.world.population.residents[7]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(7)}},{2,{I(3698)}},{5,{I(120)}},{6,{I(100)}}});
+    return w;
+}
+static void travel_tests(){
+    {
+        // Đủ chặng: bấm NPC, hai lựa chọn cách nhau >= 500 ms, 162 -> 123, vào map 1, đăng nhập lại thì xác nhận.
+        Log log;World w=travel_world();auto m=g::movement::make_mover(policy(),travel_data());w.tick(*m);
+        check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
+        check(w.tick(*m)==c::TickResult::working&&w.sent==std::vector<int>{50004}&&w.started==1,"bấm Xa Phu (50004) sau khi ghi ý định");
+        check(log.has("main-route=PLAN maps=6>1>38 legs=npc,gate"),"log đường an toàn");
+        dialog(w,*m,1,{{-102,{std::string("Tân Thủ Thôn")}},{-101,{std::string("Thành Thị")}}});
+        w.tick(*m,100);
+        check(w.sent.size()==1,"chưa đủ 500 ms từ lần bấm: chưa trả lời");
+        w.tick(*m,600);
+        check(w.sent.size()==2&&w.sent[1]==50006,"trả lời lựa chọn 102 (50006)");
+        dialog(w,*m,2,{{-1,{std::string("Vân Trung Trấn")}},{-5,{std::string("Giang Tân Thôn")}}});
+        w.tick(*m,100);
+        check(w.sent.size()==2,"hai lần trả lời cách nhau dưới 500 ms thì chờ");
+        w.tick(*m,500);
+        check(w.sent.size()==3&&w.sent[2]==50006&&w.sent_at[2]-w.sent_at[1]>=500,"trả lời lựa chọn 1 sau >= 500 ms");
+        const std::string notice="17:1:100:100:0:0";
+        receive(w,*m,162,s::Bytes(notice.begin(),notice.end()));
+        w.tick(*m);
+        check(w.sent.size()==4&&w.sent[3]==123,"trả lời gói đổi map 162 bằng 123");
+        check(!m->region_entry(),"chưa có phản hồi đổi map");
+        message(w,*m,123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(1)}},{4,{I(100)}},{5,{I(100)}},{6,{I(0)}},{7,{I(-1)}},{8,{I(0)}}});
+        auto entry=m->region_entry();
+        check(entry&&entry->destination_map==1&&m->status().busy,"region_entry tới map 1 như cổng");
+        check(w.with([&](c::GameIo& io){return m->region_entered(io);})&&w.indeterminate==1,"vào map 1, chờ đăng nhập lại");
+        w.id.connection_generation++;w.bind(1,100,100,{},12);
+        w.tick(*m);
+        check(w.confirmed==1&&log.has("main-travel=PASS npc=3698 from=6 to=1"),"đăng nhập lại ở map 1: xác nhận chặng NPC");
+        w.tick(*m);
+        check(log.has("main-route=PLAN maps=1>38 legs=gate")&&std::count(w.sent.begin(),w.sent.end(),50004)==1,"chặng sau: cổng 1 -> 38");
+    }
+    {
+        // NPC đang giữ nhiệm vụ: hộp thoại không có lựa chọn của Lua -> REJECTED, bỏ cạnh, đi cổng và báo UNSAFE.
+        Log log;World w=travel_world();auto m=g::movement::make_mover(policy(),travel_data());w.tick(*m);
+        check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
+        w.tick(*m);
+        dialog(w,*m,1,{{1370,{std::string("Nhiệm vụ")}}});
+        check(w.tick(*m)==c::TickResult::working&&w.rejected==1&&log.has("main-travel=REJECTED npc=3698 from=6 to=1 reason=dialog-not-lua"),
+              "hộp thoại nhiệm vụ: đóng rejected, không failed");
+        w.tick(*m);
+        // Schema thu nhỏ của test không có gói đi bộ nên chỉ kiểm đường đã lập và không bấm NPC lần nữa.
+        check(log.has("main-route=UNSAFE maps=6>101>38 legs=gate,gate unsafe=101 reason=strongest=60")&&
+              std::count(w.sent.begin(),w.sent.end(),50004)==1,"lập lại đường qua cổng");
+    }
+    {
+        // route_travel=disabled: chỉ đi cổng, không bấm NPC.
+        Log log;auto p=policy();p["route_travel"]="disabled";World w=travel_world();auto m=g::movement::make_mover(p,travel_data());w.tick(*m);
+        check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38 bằng cổng");
+        w.tick(*m);
+        check(log.has("main-route=UNSAFE maps=6>101>38")&&std::find(w.sent.begin(),w.sent.end(),50004)==w.sent.end(),"tắt NPC: không 50004");
+        auto bad=policy();bad["route_danger_margin"]="99";
+        check(w.tick(*g::movement::make_mover(bad,travel_data()))==c::TickResult::failed,"khóa route_* sai thì dừng");
+    }
+    {
+        // Không có 50005 trong reply_ms: REJECTED no-dialog, rồi đi cổng.
+        Log log;World w=travel_world();auto m=g::movement::make_mover(policy(),travel_data());w.tick(*m);
+        check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
+        w.tick(*m);w.tick(*m,3100);
+        check(w.rejected==1&&log.has("reason=no-dialog"),"không có hộp thoại: rejected");
+    }
+}
 static std::shared_ptr<Data> data(){
     auto d=std::make_shared<Data>();d->add_map(6);d->add_map(35,9);d->add_map(40);
     d->gate_list.push_back({6,7,{300,100},60,35,{100,100}});
@@ -28,5 +140,6 @@ int main(){try{
         check(w.tick(*j)==c::TickResult::idle,"movement-recovery hợp lệ");
         auto none=g::movement::make_mover(policy(),nullptr);check(w.tick(*none)==c::TickResult::failed,"thiếu GameData");
     }
+    travel_tests();
     std::cout<<"gameplay-movement=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-movement=FAIL "<<e.what()<<"\n";return 1;}}
