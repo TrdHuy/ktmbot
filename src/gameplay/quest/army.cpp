@@ -253,7 +253,9 @@ class Army final : public Activity {
     // Gửi một gói có ý định ghi trước (io.start) và chờ server xác nhận ở tick_pending.
     TickResult send(GameIo& io,Pending p,const std::optional<ktmcore::serialization::Frame>& packet,const std::string& before){
         const auto kind=p.kind;
-        p.request={io.view.session,std::string("army.")+label(kind),intent(io,label(kind)),io.now_ms+reply_ms(),kind!=Kind::talk};
+        // Mọi gói kể cả bấm NPC đều ghi ý định (AGENTS.md: army.talk qua io.start); Store chỉ nhận ý định có tác dụng
+        // phụ (store.hpp start_gameplay_intent), như main.quest.talk của chính tuyến.
+        p.request={io.view.session,std::string("army.")+label(kind),intent(io,label(kind)),io.now_ms+reply_ms(),true};
         p.gain=observed_.gained();
         if(!io.start(p.request,before)){pause(io.now_ms,"nhật ký không nhận ý định mới");return TickResult::idle;}
         const auto actor=p.actor;
