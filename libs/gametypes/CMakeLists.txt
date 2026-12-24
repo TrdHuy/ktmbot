@@ -43,4 +43,14 @@ if(BUILD_TESTING)
     target_link_libraries(ktmbot-gamedata-travel-test PRIVATE ktmbot_lib_gametypes)
     add_test(NAME gamedata_travel COMMAND ktmbot-gamedata-travel-test)
   endif()
+  # Tiêu chí xong của contract config hành vi (schema, hợp nhất default → world → group → bot, ghi nguyên tử, không có
+  # giá trị mặc định trong code). Tắt mặc định vì bộ đọc chưa cài; PR cài đặt bỏ điều kiện KTMBOT_BEHAVIOR_CRITERIA.
+  # Cùng cờ bật tests/behavior_hardcode_test.py ở gốc (grep hằng số hành vi còn sót theo module).
+  option(KTMBOT_BEHAVIOR_CRITERIA "Build và chạy test tiêu chí xong của contract config hành vi" OFF)
+  if(KTMBOT_BEHAVIOR_CRITERIA)
+    add_executable(ktmbot-gamedata-behavior-test src/tests/behavior_config_test.cpp)
+    target_link_libraries(ktmbot-gamedata-behavior-test PRIVATE ktmbot_lib_gametypes)
+    add_test(NAME lib_gametypes_behavior_config
+             COMMAND ktmbot-gamedata-behavior-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+  endif()
 endif()
