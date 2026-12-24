@@ -26,6 +26,30 @@ class PotionSession {
     }
 public:
     struct Tick {bool handled=false,admitted=false,confirmed=false;};
+private:
+    // Đóng ý định theo túi đồ server sau khi trạng thái đổi giữa chừng: bình mất một thì confirmed, hết hạn chờ mà
+    // vẫn còn nguyên thì rejected (server đã không dùng). Chưa rõ tới hạn thì mới indeterminate như trước.
+    Tick reconcile(const contracts::CoreStateView& view,std::uint64_t now,const QaFinishIntent& finish){
+        if(!finish||!view.fresh_for(pending_->request.session))return {true};
+        const auto verdict=pending_->consumed(*view.server_state);
+        const bool expired=now>=pending_->request.deadline_monotonic_ms;
+        if(!verdict||(!*verdict&&!expired)){
+            if(expired)fail(pending_->resync_reason()+"; server bag unresolved at deadline",finish);
+            return {true};
+        }
+        const auto phase=*verdict?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected;
+        const auto receipt=std::string(*verdict?"server;":"")+"potion-reconciled=bag;why="+pending_->resync_reason()+";"+
+            pending_->before_fields()+";count-after="+std::to_string(*verdict?pending_->before.count-1:pending_->before.count)+
+            ";consumed="+(*verdict?"1":"0");
+        if(!finish({pending_->request,phase,true,true},view.session,receipt,false)){
+            fail("potion journal receipt rejected",finish);return {true};}
+        std::cout<<"combat-potion=RECONCILED role="<<view.session.role_id<<" consumed="<<*verdict
+                 <<" reason="<<pending_->resync_reason()<<"\n"<<std::flush;
+        if(*verdict)next_=now+pending_->rule.duration_ms+pending_->rule.item_click_ms;
+        pending_.reset();reason_.clear();
+        return {true,false,*verdict};
+    }
+public:
     bool active()const{return pending_.has_value();}
     bool failed()const{return failed_;}
     std::uint32_t uses()const{return uses_;}
@@ -44,6 +68,7 @@ public:
         if(pending_){
             if(!contracts::same_authority(pending_->request.session,view.session)){
                 fail("potion authority changed",finish);return {true};}
+            if(pending_->resyncing())return reconcile(view,now,finish);
             if(now>=pending_->request.deadline_monotonic_ms){fail("potion deadline elapsed",finish);return {true};}
             if(pending_->ambiguous()){fail(pending_->reason(),finish);return {true};}
             if(!budget.can_dispatch(view)||!finish)return {true};
