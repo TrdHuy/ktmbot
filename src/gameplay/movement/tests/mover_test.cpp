@@ -152,6 +152,38 @@ static void travel_tests(){
         check(w.rejected==1&&log.has("reason=no-dialog"),"không có hộp thoại: rejected");
     }
 }
+// Server trả ErrorCode 5 (ngoài tầm cổng, KT_TCPHandler_Map.cs:94-112) kèm đúng mã lần thử: vị trí phía server chưa
+// tới bán kính dù vị trí dự tính đã ở tâm cổng (ca 175 B5: map 55 cổng 2, vừa tới tâm sau 35 s đi bộ). Đóng rejected
+// bằng phản hồi đó, thử lại sau stuck_retry_ms tối đa stuck_max_repaths lần, hết lượt thì bỏ mục tiêu, không failed.
+static void portal_out_of_range(){
+    auto reject=[](World& w,g::Capability& m,I attempt){
+        message(w,m,123,"scmap_change",{{1,{I(17)}},{2,{I(8)}},{3,{I(38)}},{4,{I(0)}},{5,{I(0)}},{6,{I(0)}},{7,{I(5)}},{8,{attempt}}});
+    };
+    {
+        Log log;World w;w.schema=travel_schema();w.receiver.context.active=true;w.bind(1,400,100,{},12);
+        auto m=mover(travel_data(),R"("stuck_recovery":true,"stuck_max_repaths":1,"stuck_retry_ms":250)");w.tick(*m);
+        check(m->go({38,{100,100},0,"task=1"}),"tới được map 38 qua cổng 8");
+        check(w.tick(*m)==c::TickResult::working&&w.sent==std::vector<int>{123}&&w.started==1,"đứng ở tâm cổng: gửi 123");
+        reject(w,*m,1);
+        check(!m->region_entry(),"bị từ chối: không vào map");
+        check(w.tick(*m)==c::TickResult::working&&w.rejected==1&&w.indeterminate==0&&m->status().busy,
+              "ngoài tầm cổng: rejected, không indeterminate, chờ thử lại");
+        check(log.has("main-portal=REJECTED")&&log.has("reason=out-of-range from=1 gate=8 to=38 attempt=1"),"log REJECTED");
+        check(w.tick(*m,300)==c::TickResult::working&&w.sent.size()==2&&w.sent[1]==123&&w.started==2,
+              "sau stuck_retry_ms: gửi lại 123 với ý định mới");
+        reject(w,*m,2);
+        check(w.tick(*m)==c::TickResult::idle&&w.rejected==2&&!m->status().busy&&!m->arrived()&&
+              m->status().reason.find("ngoài tầm cổng 8")!=std::string::npos,"hết stuck_max_repaths: bỏ mục tiêu, không failed");
+    }
+    {
+        // Mã lần thử không khớp: không phải phản hồi của lần gửi này, giữ luật cũ (failed, không gửi lại).
+        Log log;World w;w.schema=travel_schema();w.receiver.context.active=true;w.bind(1,400,100,{},12);
+        auto m=mover(travel_data(),R"("stuck_recovery":true,"stuck_max_repaths":1,"stuck_retry_ms":250)");w.tick(*m);
+        check(m->go({38,{100,100},0,"task=1"})&&w.tick(*m)==c::TickResult::working,"gửi 123");
+        reject(w,*m,99);
+        check(w.tick(*m)==c::TickResult::failed&&w.indeterminate==1,"mã lần thử lạ: failed như trước");
+    }
+}
 static std::shared_ptr<Data> data(){
     auto d=std::make_shared<Data>();d->add_map(6);d->add_map(35,9);d->add_map(40);
     d->gate_list.push_back({6,7,{300,100},60,35,{100,100}});
@@ -237,5 +269,6 @@ int main(){try{
         check(n->go({6,{105,100},0,"x"})&&w.tick(*n)!=c::TickResult::done&&!n->arrived(),"arrival_tolerance 2: chưa tới");
     }
     travel_tests();
+    portal_out_of_range();
     std::cout<<"gameplay-movement=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-movement=FAIL "<<e.what()<<"\n";return 1;}}
