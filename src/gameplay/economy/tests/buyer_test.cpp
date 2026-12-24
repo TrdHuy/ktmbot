@@ -19,9 +19,14 @@ static std::shared_ptr<Data> data(){
 }
 int main(){try{
     c::ShopOffer want;want.item=128;want.currency="bound_silver";
-    {   // Mua thức ăn 128 khi policy chỉ có khóa giới hạn (không file luật cửa hàng): món lấy từ offers(128).
-        auto p=policy();check(p.size()==7,"chỉ có bảy khóa giới hạn");
-        Mover m;World w;auto b=e::make_buyer(p,data(),{m});
+    {   // Chưa nhận config hành vi: không nhận mua, tick báo lỗi rõ, không gửi gì.
+        Mover m;World w;auto b=e::make_buyer({},data(),{m});w.bind(6,100,100);
+        check(!b->buy({want,1,0,false,"x"}),"chưa có config thì từ chối");
+        check(w.tick(*b)==c::TickResult::failed&&b->status().reason.find("set_behavior_config")!=std::string::npos&&w.sent.empty(),
+              "chưa có config thì tick failed với lý do");
+    }
+    {   // Mua thức ăn 128, không file luật cửa hàng: món lấy từ offers(128).
+        Mover m;World w;auto b=configured(e::make_buyer({},data(),{m}));
         w.bind(6,100,100);
         check(b->buy({want,7,0,false,"supply task=0"}),"có món trong offers thì nhận");
         w.tick(*b);
@@ -47,16 +52,19 @@ int main(){try{
         check(w.tick(*b)==c::TickResult::done&&b->count_in_bag(128)==7,"đủ số món thì xong");
     }
     {   // Lọc theo tiền và theo trường khác 0 của goal.
-        Mover m;World w;auto b=e::make_buyer(policy(),data(),{m});w.bind(6,100,100);
+        Mover m;World w;auto b=configured(e::make_buyer({},data(),{m}));w.bind(6,100,100);
         auto none=want;none.item=9999;check(!b->buy({none,1,0,false,"x"}),"không ai bán thì từ chối");
         auto silver=want;silver.currency="silver";check(b->buy({silver,1,0,false,"x"}),"món bạc có trong offers");
         auto wrong=want;wrong.npc=1;check(!b->buy({wrong,1,0,false,"x"}),"lọc theo NPC");
         auto restricted=want;restricted.offer=900;check(!b->buy({restricted,1,0,false,"x"}),"không mua món restricted");
     }
     {   // Trần chi tiêu: goal.max_spend và khóa buy_max_spend.
-        Mover m;World w;auto p=policy();p["buy_max_spend"]="5";auto b=e::make_buyer(p,data(),{m});
+        Mover m;World w;auto b=configured(e::make_buyer({},data(),{m}),R"("buy_max_spend":5)");
         check(!b->buy({want,3,0,false,"x"}),"3 món 6 bạc khóa vượt buy_max_spend");
-        auto b2=e::make_buyer(policy(),data(),{m});
+        check(b->buy({want,2,0,false,"x"}),"2 món 4 bạc khóa trong buy_max_spend");
+        b->set_behavior_config(cfg(R"("buy_max_spend":6)"));
+        check(b->buy({want,3,0,false,"x"}),"đổi config lúc chạy: buy_max_spend 6 thì nhận 3 món");
+        auto b2=configured(e::make_buyer({},data(),{m}));
         check(!b2->buy({want,3,5,false,"x"}),"vượt max_spend của lần mua");
         check(b2->buy({want,2,0,false,"x"}),"trong trần thì nhận");
     }
