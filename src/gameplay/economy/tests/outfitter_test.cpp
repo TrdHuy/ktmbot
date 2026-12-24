@@ -192,6 +192,25 @@ int main(){try{
         auto all=configured(e::make_outfitter(data(),{m,b}),only(false,false,true,R"("enhance_targets":"weapon_then_others")"));
         check(wants(w,*all),"weapon_then_others: cường hóa mũ khi không có vũ khí");
     }
+    {   // Đang đi qua cổng tới NPC dã luyện thì mất kết nối (đổi map phải đăng nhập lại): Mover còn chặng dở và chỉ đối
+        // chiếu khi được tick ở phiên mới. Outfitter giữ lượt đi để tick Mover, không bỏ rơi nó (bot đứng yên mãi).
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,true));
+        w.bind(38,100,100,12,11,1);w.now+=12000;
+        w.put({goods(2,10,1,3),goods(50,184),goods(51,184),goods(52,184),goods(53,184),goods(54,184)});
+        m.busy=true;w.tick(*o);
+        check(m.goals.size()==1&&m.goals[0].map==6&&o->status().busy,"đi tới NPC dã luyện ở map 6");
+        o->interrupted({});
+        check(o->status().busy,"mất kết nối giữa chặng: vẫn giữ lượt đi");
+        const int before=m.ticks;w.tick(*o);
+        check(m.ticks==before+1&&m.goals.size()==1,"phiên mới: tick Mover để đối chiếu cổng, không xin đường mới");
+        m.busy=false;w.tick(*o);
+        check(!o->status().busy,"Mover xong chặng thì nhả lượt đi");
+        Mover idle;World w2;auto o2=configured(e::make_outfitter(data(),{idle,b}),only(false,false,true));
+        w2.bind(38,100,100,12,11,1);w2.now+=12000;
+        w2.put({goods(2,10,1,3),goods(50,184),goods(51,184),goods(52,184),goods(53,184),goods(54,184)});
+        w2.tick(*o2);o2->interrupted({});
+        check(!o2->status().busy,"Mover không còn chặng dở: mất kết nối thì bỏ việc, lập lại kế hoạch ở phiên mới");
+    }
     {   // Thiếu Huyền Tinh: mua đủ một loại qua Buyer (4 viên 360 cho cost 1440).
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,true));
         w.bind(6,400,400,12,11,1);w.now+=12000;w.put({goods(2,10,1,3)});
