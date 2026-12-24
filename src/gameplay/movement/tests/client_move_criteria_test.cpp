@@ -7,6 +7,7 @@
 #include "../contract/movement.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
+#include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
 #include <cmath>
 using namespace t;
