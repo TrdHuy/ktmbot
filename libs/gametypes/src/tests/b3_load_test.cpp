@@ -240,16 +240,17 @@ static void build(const fs::path& resources, int faction_of_town) {
     put(root / "Config/KT_Skill/SkillPropertiesLua.xml", kSkillProps);
     put(root / "Config/KT_Faction/Faction.xml", kFactions);
     put(root / "Config/KT_Faction/FactionAttributes.xml", kFactionAttributes);
-    // Vật phẩm đọc như server (Item_Manager.cs: ITEMROOTPATH = Config/KT_Item/TotalItem, mọi *.xml kể cả thư mục con).
-    // File ngoài TotalItem server không nạp, nên vật phẩm ở đó không phải dịch vụ dù có script vào phái.
-    put(root / "Config/KT_Item/TotalItem/magicscript.xml", R"(<?xml version="1.0" encoding="utf-8"?>
+    // Vật phẩm đọc như server Linux (KiemThe/Core/Item/ItemManager.cs:36-90, ItemSetup 674-760): BasicItem, Crafting,
+    // SetItem, Other; sửa ở contract B4. TotalItem chỉ có trong cây VLTK/ không được biên dịch, nên vật phẩm ở đó
+    // không phải dịch vụ dù có script vào phái.
+    put(root / "Config/KT_Item/Other/scriptitem.xml", R"(<?xml version="1.0" encoding="utf-8"?>
 <ArrayOfItemData xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <ItemData ItemID="781" Name="Túi Tân Thủ" Genre="18" ScriptID="200095" />
   <ItemData ItemID="782" Name="Không có script" Genre="18" ScriptID="-1" />
 </ArrayOfItemData>)");
-    put(root / "Config/KT_Item/Other/scriptitem.xml", R"(<?xml version="1.0" encoding="utf-8"?>
+    put(root / "Config/KT_Item/TotalItem/magicscript.xml", R"(<?xml version="1.0" encoding="utf-8"?>
 <ArrayOfItemData xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
-  <ItemData ItemID="783" Name="Ngoài TotalItem" Genre="18" ScriptID="200095" />
+  <ItemData ItemID="783" Name="Chỉ có trong TotalItem" Genre="18" ScriptID="200095" />
 </ArrayOfItemData>)");
     for (const char* code : {"town", "wild"}) {
         const fs::path m = root / "MapConfig" / code;
@@ -336,7 +337,7 @@ int main() {
     check(!find(joins, 3537, 35, 0), "Chưởng Môn ở map không có trong bảng phái thì không phải dịch vụ");
     check(!find(joins, 4038, 6, 0), "hàm JoinFaction không nhánh hội thoại nào gọi (code chết) thì bỏ");
     check(!find(joins, 6786, 6, 0) && !find(joins, 0, 0, 782), "NPC, vật phẩm không có script thì không có dịch vụ");
-    check(!find(joins, 0, 0, 783), "vật phẩm ngoài Config/KT_Item/TotalItem thì server không nạp, không tính");
+    check(!find(joins, 0, 0, 783), "vật phẩm chỉ có trong Config/KT_Item/TotalItem thì server Linux không nạp, không tính");
     check(joins.size() == 2, "chỉ hai dịch vụ vào phái");
 
     const auto shops = data->services(NpcServiceKind::shop);

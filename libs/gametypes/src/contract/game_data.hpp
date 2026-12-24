@@ -4,8 +4,10 @@
 // duyệt tay (quái, NPC, map, cổng, cửa hàng). Server đổi config thì nạp lại là bot chạy theo.
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ktmbot::contracts {
@@ -24,6 +26,14 @@ struct MapInfo {
     int cell = 20;                        // cạnh một ô lưới, đơn vị toạ độ game
     int cols = 0, rows = 0;               // số ô theo x và y (Obs.txt)
     std::vector<std::uint8_t> walkable;   // 1 = đi được; ô (x/cell, y/cell) ở chỉ số col*rows+row (theo cột, như Obs.txt)
+    // B4. Thêm cuối struct để khởi tạo kiểu aggregate đang có vẫn đúng.
+    std::string type;                     // MapType trong MapConfig.xml ("village", "city", "fight"...), như server
+                                          // so chuỗi (bán đồ, cường hóa chỉ ở một số loại map; xem AGENTS economy)
+    bool allow_use_item = true;           // MapSetting.xml <Item AllowUseItem>; thiếu thẻ thì true
+    std::vector<int> banned_items;        // MapSetting.xml <Item BanItems> (ItemID, ngăn bởi ';')
+    bool allow_pk = false;                // MapSetting.xml <Base AllowPK>
+    int sit_heal_hp = 0;                  // MapSetting.xml <Base SitHealHP>: máu hồi mỗi nửa giây khi ngồi
+    bool allow_revive_at_pos = false;     // MapSetting.xml <Revive AllowReviveAtPos> (hồi sinh tại chỗ, lựa chọn 2)
 };
 
 struct NpcSpot { int map = 0; int npc = 0; Point at; };
@@ -44,10 +54,30 @@ struct MonsterSpawn {
 // Đòn đánh thường không cần vũ khí, chọn theo thuộc tính trong SkillData (không theo ID cố định).
 struct AttackSkill { int id = 0; int range = 0; int min_level = 0; };
 
+// Một món bán ở một NPC: dịch vụ shop (NpcService) x ShopTab.xml x ShopItem.xml x ItemDef (B4).
+// Server chỉ nhận mua khi ShopTab có ShopItem này và vật phẩm có trong danh mục vật phẩm (ShopManager.BuyItem,
+// KiemThe/Core/Shop/ShopManager.cs:233-330). Gói mua 128 "roleID:offer:count:shop:coupon".
 struct ShopOffer {
-    int map = 0, npc = 0, shop = 0, tab = 0, offer = 0;
-    int item = 0, price = 0;
-    std::string currency;                 // "bound_silver" | "silver" | ...
+    int map = 0, npc = 0;                 // nơi đặt NPC của dịch vụ shop
+    int shop = 0;                         // ShopID của ShopTab, cũng là tham số Player.OpenShop(npc, player, shop)
+    int tab = 0;                          // giữ cho code cũ; bộ đọc đặt tab = shop
+    int offer = 0;                        // ShopItem ID (goodsID trong gói 128)
+    int item = 0;                         // ItemID nhận được
+    // Đơn giá trước giảm, đúng như server tính: MoneyType 2, 3 (đồng, đồng khóa) dùng ShopItem.GoodsPrice, loại khác
+    // dùng ItemDef.price (ShopManager.cs:270-318). Tổng phải trả cho n món: t = n * price; t -= discount * t / 100.
+    int price = 0;
+    // MoneyType của ShopTab: 0 "bound_silver", 1 "silver", 2 "coin", 3 "bound_coin".
+    std::string currency;
+    // B4. Thêm cuối struct để khởi tạo kiểu aggregate đang có vẫn đúng.
+    std::vector<int> selections;          // lựa chọn hội thoại mở cửa hàng, lấy từ NpcService shop
+    int discount = 0;                     // ShopTab.Discount (%)
+    int bind = 0;                         // ShopItem.Bind
+    // ShopItem.GoodsIndex != -1: đổi vật phẩm, không trừ tiền: mất barter_count * n vật phẩm barter_item.
+    int barter_item = 0, barter_count = 0;
+    int limit_kind = -1, limit = -1;      // ShopItem.LimitType (0 ngày, 1 tuần, 2 trọn đời), LimitValue
+    // Cần điều kiện bot không mô hình hóa: ReputeDBID, OfficialLevel, Honor hoặc TongFund khác -1, hoặc ShopTab có
+    // TimeSaleStart/TimeSaleEnd. Buyer không chọn món restricted.
+    bool restricted = false;
 };
 
 // Mục tiêu của một nhiệm vụ, giữ nguyên TaskType của server (GameServer/Logic/Enumeration.cs).
@@ -121,19 +151,38 @@ struct SkillDef {
     int max_level = 0;                     // MaxSkillLevel; trần ở cấp L là min(max_level, L - require_level + 1)
     bool physical = false;                 // IsPhysical
     bool damage = false;                   // IsDamageSkill
+    // B4 (đánh bằng kỹ năng phái). Thêm cuối struct. Lưu ý: kỹ năng phái trong SkillData.xml thật ghi FactionID="0"
+    // SubID="0" (ví dụ 194, 205 của Minh Giáo), nên kỹ năng thuộc nhánh nào phải tra FactionRoute::skills, không
+    // tra faction/route ở đây. Server kiểm khi đánh ở KTSkillManager.cs:283-360.
+    int type = 0;                          // Type: 3 bị động (server từ chối dùng), -1 không dùng được
+    bool target_enemy = false;             // TargetType == "enemy"
+    int range = 0;                         // AttackRadius
+    bool melee = false;                    // IsMelee
+    bool aura = false;                     // IsArua
+    // WeaponLimit = Category của vũ khí đang mặc (KE_EQUIP_WEAPON_CATEGORY): 0 mọi vũ khí; 11 tay không hoặc vũ khí
+    // Category 11; số khác bắt buộc cầm vũ khí đúng Category đó.
+    int weapon_limit = 0;
+    bool horse_limit = false;              // HorseLimit: không dùng khi đang cưỡi
 };
 
 // Việc một script Lua của server làm khi người chơi chọn đúng nhánh hội thoại.
 enum class NpcServiceKind : int {
     join_faction = 0,                      // gọi player:JoinFaction(...)
     shop = 1,                              // gọi Player.OpenShop(npc, player, shop)
-    repair = 2                             // gọi Player.RepairAllItem(player)
+    repair = 2,                            // gọi Player.RepairAllItem(player)
+    // B4. Dã Luyện Đại Sư: :OnOpen gọi Player.SetLastEquipMasterNPC(player, npc), server chỉ nhận cường hóa (50047)
+    // khi đã mở đúng NPC này, cùng map, cách không quá 100 (KT_TCPHandler_Equip.cs:108-133). selections rỗng.
+    enhance = 3,
+    // B4. Vật phẩm có script: nhánh hội thoại của :OnSelection gọi Player.RemoveItem(player, item:GetID()), tức là
+    // nhánh thật sự dùng vật phẩm (ví dụ Item/Common/PhaoHoa.lua lựa chọn 1). Chỉ có dịch vụ mở bằng vật phẩm.
+    consume = 4
 };
 
 // Một dịch vụ đọc từ LuaScripts của server, mở bằng NPC hoặc bằng vật phẩm trong túi:
 //   NPC: npcs.xml@ScriptID của map -> LuaScripts/ScriptIndex.xml (ID -> Dir) -> file Lua;
-//   vật phẩm: ItemData@ScriptID trong Config/KT_Item/TotalItem (mọi *.xml, như Item_Manager.cs của server)
-//   -> ScriptIndex.xml -> file Lua.
+//   vật phẩm: ItemDef::script (đúng danh mục vật phẩm server nạp, xem items()) -> ScriptIndex.xml -> file Lua.
+// Sửa ở B4: server chạy thật (GameServer.Linux.csproj) biên dịch cây KiemThe/, không biên dịch VLTK/, nên vật phẩm
+// đọc theo KiemThe/Core/Item/ItemManager.cs:674-760 (BasicItem, Crafting, SetItem, Other), không phải TotalItem.
 // Chỉ gồm nhánh hội thoại thực sự dẫn tới hành động (OnOpen/OnUse thêm lựa chọn, OnSelection của đúng lựa chọn
 // đó gọi hành động). Hàm có trong file mà không nhánh nào gọi tới (code chết) thì không tính. Mẫu Lua không đọc
 // được chắc chắn thì bỏ, không đoán. Không có danh sách NPC hay vật phẩm duyệt tay (§7).
@@ -155,6 +204,91 @@ struct NpcService {
     int free_slots = 0;                    // Player.HasFreeBagSpaces(player, N)
 };
 
+// ---------------------------------------------------------------------------------------------------------------
+// B4: vật phẩm, giá trị trang bị, cường hóa, chế đồ, điểm hồi sinh. Mọi thứ đọc từ config server lúc chạy (§7).
+
+// Yêu cầu khi mặc: <ListReqProp ReqPropType ReqPropValue>. kind giữ nguyên KE_ITEM_REQUIREMENT của server
+// (KiemThe/Entities/Enumeration.cs:242-272): 1 nhánh, 5 cấp, 6 phái, 7 ngũ hành, 8 giới tính.
+struct ItemRequirement { int kind = 0; int value = 0; };
+
+// Hiệu ứng thuốc, thức ăn: <MedicineProp MagicName Value Time>.
+struct ItemEffect {
+    std::string magic;                     // "lifepotion_v", "manapotion_v", "lifegrow_v", "managrow_v"...
+    int value = 0;                         // Value: lượng hồi mỗi lần
+    std::int64_t duration_ms = 0;          // Time là số khung 18 khung/giây của server: Time * 1000 / 18
+};
+
+// Thuộc tính ẩn, xanh của mẫu trang bị: <GreenProp> rồi <HiddenProp>, đúng thứ tự trong file (giá trị trang bị
+// đánh số vị trí theo thứ tự này, ItemManager.ItemValueCalculation).
+struct ItemMagic { std::string name; int level = 0; };
+
+// Một mẫu vật phẩm, đọc đúng danh mục server nạp (KiemThe/Core/Item/ItemManager.cs:36-90 và ItemSetup 674-760):
+// Config/KT_Item/BasicItem/*.xml, Crafting/*.xml, SetItem/greenequip.xml, Other/{medicine,scriptitem,stuffitem,
+// taskquest}.xml. Không đọc TotalItem (server Linux không nạp).
+struct ItemDef {
+    int id = 0;                            // ItemID
+    std::string name;                      // chỉ để ghi log và bằng chứng
+    int genre = 0;                         // Genre: 1–4 trang bị (KD_ISEQUIP), 17 thuốc/thức ăn, 18 script...
+    int detail = 0;                        // DetailType: với trang bị là KE_ITEM_EQUIP_DETAILTYPE (1 vũ khí cận...)
+    int category = 0;                      // Category: với vũ khí là loại vũ khí, so với SkillDef::weapon_limit
+    int particular = 0;                    // ParticularType
+    int level = 0;                         // Level (bậc của mẫu, quyết định cấp cường hóa tối đa)
+    int stack = 1;                         // Stack
+    int price = 0;                         // Price: giá mua ở shop bạc; bán vào NPC được price / 2
+    std::int64_t value = 0;                // ItemValue: giá trị gốc (tài phú), Huyền Tinh dùng làm điểm cường hóa
+    int series = -1;                       // Series; -1 = server chọn ngẫu nhiên khi tạo trang bị
+    int bind_type = 0;                     // BindType
+    int req_level = 0;                     // ReqLevel: cấp tối thiểu để dùng (thuốc, thức ăn, vật phẩm script)
+    std::vector<ItemRequirement> requirements;   // ListReqProp, server kiểm khi mặc (KPlayerEquipBody.IsCanUsing)
+    int buff = 0;                          // BuffID; 0 khi config ghi -1
+    bool consumed = false;                 // DeductOnUse
+    int script = 0;                        // ScriptID; 0 khi config ghi -1 hoặc 0
+    bool artifact = false;                 // IsArtifact
+    std::vector<ItemEffect> effects;       // MedicineProp
+    std::vector<ItemMagic> magic;          // GreenProp rồi HiddenProp
+};
+
+// Bảng tính giá trị trang bị và cường hóa: Config/KT_Item/ItemValueCaculation.xml và MagicAttribLevel.xml.
+// Khóa DetailType đổi từ tên enum (EquipType="equip_meleeweapon" là 1...) theo KE_ITEM_EQUIP_DETAILTYPE.
+struct EquipValueTable {
+    std::map<int, int> type_rate;                       // List_Equip_Type_Rate: DetailType -> Value
+    std::map<int, int> level_rate;                      // List_Equip_Level: Level -> Value
+    std::map<int, std::int64_t> enhance_value;          // List_Enhance_Value: EnhanceTimes -> Value
+    std::map<int, int> magic_position_rate;             // List_Equip_Random_Pos: MAGIC_POS -> Value
+    std::map<std::pair<std::string, int>, std::int64_t> magic_value;   // MagicAttribLevel: (MagicName, Level) -> ItemValue
+    std::map<std::string, int> combine_source;          // Magic_Combine_Def/MagicSourceDef: MagicName -> Index
+    std::map<std::string, std::vector<double>> combine_target;   // Magic_Combine_Def/MagicDescDef: MagicName -> ListValue
+};
+
+// Kỹ năng sống: <TotalSkill> trong Config/KT_Item/LifeSkill.xml.
+struct LifeSkillDef {
+    int id = 0;                            // Belong (mã kỹ năng trong công thức)
+    std::string name;
+    int gene = 0;                          // Gene: 1 gia công, tốn hoạt lực; 0 chế tạo, tốn tinh lực
+    int max_level = 0;
+};
+
+// Một công thức chế: <TotalRecipe> trong LifeSkill.xml (ItemCraftingManager.DoCrafting).
+struct RecipeDef {
+    int id = 0;                            // ID, cũng là nội dung gói 50058
+    std::string name;
+    int skill = 0;                         // Belong
+    int skill_level = 0;                   // SkillLevel tối thiểu
+    int cost = 0;                          // Cost: hoạt lực (gene 1) hoặc tinh lực (gene 0)
+    int exp = 0;                           // ExpGain
+    std::int64_t make_ms = 0;              // MakeTime * 1000 / 18
+    std::vector<ItemCount> materials;      // ListStuffRequest (ItemTemplateID, Number)
+    struct Product { int item = 0; int rate = 0; int bind = 0; };
+    std::vector<Product> products;         // ListProduceOut (ItemTemplateID, Rate %, Bind); server rút ngẫu nhiên
+};
+
+// Điểm hồi sinh mặc định: <Village ID PosX PosY> trong Config/KT_Setting/NewbieVillages.xml (dòng bị comment thì
+// không tính). Hồi sinh "về thành" (lựa chọn 1) ở map thường đưa về một điểm ngẫu nhiên trong danh sách này, cho
+// MỌI map, không theo map chết (KT_TCPHandler_Revive.cs:120-156, GetPlayerDefaultRelivePos :283-289; đọc file ở
+// KTGlobal.cs:2183). Ngoại lệ server tự xử lý: phụ bản (ReliveMapCode của KT_CopyScenes, chỉ cho lựa chọn 1),
+// Tống Kim, Môn phái chiến, và map có sự kiện (GameMapEventsManager.OnPlayerClickReliveButton).
+struct RevivePoint { int map = 0; Point at; };
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -168,6 +302,8 @@ public:
     [[nodiscard]] virtual std::vector<MonsterSpawn> spawns(int monster) const = 0;
     // Đòn đánh thường; nullptr nếu config không có đúng một đòn thoả điều kiện.
     [[nodiscard]] virtual const AttackSkill* basic_attack() const = 0;
+    // Mọi món bán vật phẩm item ở mọi NPC có dịch vụ shop, kể cả món restricted (B4: xem ShopOffer). Rỗng nếu
+    // không NPC nào bán. Thứ tự: theo map, npc, shop, offer tăng dần.
     [[nodiscard]] virtual std::vector<ShopOffer> offers(int item) const = 0;
     [[nodiscard]] virtual const QuestDef* quest(int id) const = 0;
     [[nodiscard]] virtual std::vector<int> main_line() const = 0;   // thứ tự chính tuyến theo config
@@ -180,6 +316,19 @@ public:
     [[nodiscard]] virtual const SkillDef* skill(int /*id*/) const { return nullptr; }
     // Mọi dịch vụ loại kind đọc được từ LuaScripts. Thiếu thư mục LuaScripts thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::vector<NpcService> services(NpcServiceKind /*kind*/) const { return {}; }
+
+    // Kinh tế, trang bị, chế đồ (B4). Cũng có bản mặc định rỗng để GameData đang có vẫn build; bộ đọc phải override
+    // hết (tiêu chí: test gamedata_b4).
+    // nullptr nếu server không có vật phẩm này.
+    [[nodiscard]] virtual const ItemDef* item(int /*id*/) const { return nullptr; }
+    // Mọi vật phẩm theo ItemID tăng dần.
+    [[nodiscard]] virtual std::vector<ItemDef> items() const { return {}; }
+    [[nodiscard]] virtual EquipValueTable equip_values() const { return {}; }
+    [[nodiscard]] virtual std::vector<LifeSkillDef> life_skills() const { return {}; }
+    // Mọi công thức theo ID tăng dần. Thiếu LifeSkill.xml thì rỗng.
+    [[nodiscard]] virtual std::vector<RecipeDef> recipes() const { return {}; }
+    // Mọi điểm hồi sinh mặc định theo thứ tự trong file.
+    [[nodiscard]] virtual std::vector<RevivePoint> revive_points() const { return {}; }
 };
 
 } // namespace ktmbot::contracts

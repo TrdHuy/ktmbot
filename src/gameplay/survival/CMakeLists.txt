@@ -1,9 +1,13 @@
-# Module gameplay/survival: hồi sinh, ngồi hồi, bình máu, thức ăn, mua lại thức ăn qua Buyer.
-add_library(ktmbot_gameplay_survival STATIC survival.cpp)
+# Module gameplay/survival: hồi sinh, ngồi hồi, bình máu, thức ăn, mua lại thức ăn và bình qua Buyer.
+add_library(ktmbot_gameplay_survival STATIC survival.cpp rules.cpp)
 target_compile_features(ktmbot_gameplay_survival PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_survival PUBLIC ktmcore::ktmcore OpenSSL::Crypto)
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-survival-impl-test tests/survival_test.cpp)
   target_link_libraries(ktmbot-gameplay-survival-impl-test PRIVATE ktmbot_gameplay_survival)
   add_test(NAME module_gameplay_survival_impl COMMAND ktmbot-gameplay-survival-impl-test)
+  # Tiêu chí xong của contract B4 (quy tắc thuần trong contract/survival.hpp), chạy ở mọi lần build.
+  add_executable(ktmbot-gameplay-survival-b4-criteria-test tests/b4_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-survival-b4-criteria-test PRIVATE ktmbot_gameplay_survival)
+  add_test(NAME module_gameplay_survival_b4_criteria COMMAND ktmbot-gameplay-survival-b4-criteria-test)
 endif()

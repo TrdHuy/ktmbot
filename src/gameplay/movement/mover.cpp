@@ -28,21 +28,9 @@ class Grids {
     std::shared_ptr<const contracts::GameData> data_;
     mutable std::mutex lock_;
     mutable std::map<int,std::shared_ptr<const Grid>> cache_;
-    static int padded(int extent){return int(std::bit_ceil(unsigned((extent-1)/20+1)));}
 public:
     explicit Grids(std::shared_ptr<const contracts::GameData> data):data_(std::move(data)){}
-    static bool usable(const contracts::MapInfo& m){
-        return m.cell==20&&m.width>0&&m.height>0&&m.width<=81920&&m.height<=81920&&
-            m.cols==padded(m.width)&&m.rows==padded(m.height)&&m.walkable.size()==std::size_t(m.cols)*std::size_t(m.rows);
-    }
-    static bool walkable(const contracts::MapInfo& m,geo::Position p){
-        if(!usable(m)||!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>=m.width||p.y>=m.height)return false;
-        const int x=int(p.x/20),y=int(p.y/20);
-        return x<m.cols-1&&y<m.rows-1&&m.walkable[std::size_t(x)*m.rows+y]==1;
-    }
-    const contracts::MapInfo* info(int map)const{
-        if(!data_)return nullptr;const auto* m=data_->map(map);return m&&usable(*m)?m:nullptr;
-    }
+    const contracts::MapInfo* info(int map)const{return collision::info(data_.get(),map);}
     bool contains(int map)const{return info(map)!=nullptr;}
     std::shared_ptr<const Grid> at(int map)const{
         const auto* m=info(map);
@@ -52,32 +40,18 @@ public:
         if(!grid)grid=std::make_shared<const Grid>(m->width,m->height,m->walkable);
         return grid;
     }
-    // Chép QuestResources::gates_from.
-    std::vector<MapGate> gates(float tolerance)const{
-        std::vector<MapGate> out;std::set<std::pair<int,int>> ids;
-        if(!data_)return out;
-        for(const auto& g:data_->gates()){
-            const auto* from=info(g.from_map);const auto* to=info(g.to_map);
-            if(!from||!to||to->copy_scene||g.from_map==g.to_map||g.radius<=tolerance)continue;
-            if(!walkable(*to,{float(g.arrive.x),float(g.arrive.y)}))continue;
-            const geo::Position centre{float(g.at.x),float(g.at.y)};
-            std::optional<geo::Position> best;float distance=std::numeric_limits<float>::max();
-            auto consider=[&](geo::Position p){
-                const auto d=(p-centre).length();
-                if(d+tolerance<g.radius&&d<distance&&walkable(*from,p)){best=p;distance=d;}
-            };
-            consider(centre);
-            for(int dx=-g.radius;dx<=g.radius;dx+=20)for(int dy=-g.radius;dy<=g.radius;dy+=20)
-                consider({float(g.at.x+dx),float(g.at.y+dy)});
-            if(!best||!ids.emplace(g.from_map,g.code).second)continue;
-            MapGate edge;edge.from=g.from_map;edge.min_level=std::max(0,to->level);
-            edge.gate.id=g.code;edge.gate.destination=g.to_map;edge.gate.position=centre;
-            edge.gate.exit={g.arrive.x,g.arrive.y};edge.gate.radius=g.radius;edge.approach=*best;
-            if(g.code>=0&&g.from_map>0&&g.to_map>0)out.push_back(std::move(edge));
-        }
-        return out;
-    }
+    std::vector<MapGate> gates(float tolerance)const{return collision::gates(data_.get(),tolerance);}
 };
+
+// Role đã chết theo snapshot server mới (thẻ 16 = sinh lực có mặt và <= 0). Thiếu thẻ thì không coi là chết.
+bool role_dead(const contracts::CoreStateView& view){
+    if(!view.fresh_for(view.session))return false;
+    for(const auto& [key,value]:view.server_state->character.role.fields)if(key==16){
+        const auto* n=std::get_if<std::int64_t>(&value.data);
+        return n&&*n<=0;
+    }
+    return false;
+}
 
 class GridMover final : public Mover {
     enum class Kind {move,portal};
@@ -111,6 +85,10 @@ class GridMover final : public Mover {
     int map_=0,level_=0;
     bool failed_=false;
     std::string reason_;
+    // Map bot đã chết khi đi xuyên qua (không phải map đích) -> cấp lúc chết. Chặng sau tránh đi xuyên qua map đó khi
+    // cấp chưa vượt cấp lúc chết, nếu còn đường khác (dữ liệu quan sát từ server, không phải danh sách tay).
+    std::map<int,int> deaths_;
+    std::string last_route_;
 
     float tolerance()const{return goal_&&goal_->tolerance>0?float(goal_->tolerance):limits_.arrival_tolerance;}
     // MoveGoal.why: "task=<id> <phần còn lại>" giữ dòng log cũ "main-step=QUEUED task=<id> kind=move <phần còn lại>".
@@ -263,6 +241,60 @@ class GridMover final : public Mover {
         leg_done(io);
         return arrived_?TickResult::done:TickResult::idle;
     }
+    std::set<int> avoided(int level)const{
+        std::set<int> out;
+        for(const auto& [map,at]:deaths_)if(level<=at)out.insert(map);
+        return out;
+    }
+    void note_route(const MapRoute& route,const std::set<int>& avoid){
+        if(avoid.empty())return;
+        std::string path,skip;
+        for(auto m:route.path)path+=(path.empty()?"":">")+std::to_string(m);
+        for(auto m:avoid)skip+=(skip.empty()?"":",")+std::to_string(m);
+        const auto line=std::string(route.unsafe?"main-route=UNSAFE ":"main-route=DETOUR ")+head()+" path="+path+" avoid="+skip+
+            (route.unsafe?" reason=no route avoids maps where the role died; using fewest gates":"");
+        if(line!=last_route_){std::cout<<line<<"\n"<<std::flush;last_route_=line;}
+    }
+    // Role chết giữa lúc đi: server bỏ đường đi khi chết (KPlayer_Events: KTPlayerStoryBoardEx.Remove) và bỏ gói di
+    // chuyển của role chết (KT_TCPHandler_Moving). Đóng ý định đang chờ bằng snapshot server (rejected, hoặc confirmed
+    // nếu cổng đã đưa sang map đích), bỏ mục tiêu, trả idle để Survival nắm quyền hồi sinh. Không phải lỗi của bộ não.
+    TickResult on_death(GameIo& io){
+        const auto& view=io.view;const auto now=io.now_ms;
+        const auto& role=view.server_state->character.role;
+        const int map=int(role.number(12));
+        const auto where=";map="+std::to_string(map)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
+            ";hp="+std::to_string(role.number(16))+";level="+std::to_string(role.number(5));
+        if(journey_){
+            if(!journey_->died(view,now,journey_finish(io.finish,now))){
+                fail(journey_->reason().empty()?"movement death reconciliation rejected":journey_->reason());return TickResult::failed;
+            }
+        }else if(pending_){
+            auto& p=*pending_;
+            const bool same=contracts::same_authority(p.request.session,view.session);
+            const auto& s=p.request.session;
+            const bool newer=s.bot_id==view.session.bot_id&&s.world_id==view.session.world_id&&s.role_id==view.session.role_id&&
+                s.lease_epoch==view.session.lease_epoch&&view.session.connection_generation>s.connection_generation;
+            if(!same&&!newer){fail("pending task authority changed");return TickResult::failed;}
+            bool reached=false;
+            if(p.kind==Kind::portal)reached=p.gate&&map==p.gate->gate.destination;
+            else reached=map==p.map&&(geo::Position{float(role.number(13)),float(role.number(14))}-p.target).length()<=limits_.arrival_tolerance;
+            const char* kind=p.kind==Kind::move?"move":"portal";
+            const auto evidence=std::string("server ")+kind+" role-dead purpose="+purpose()+where+
+                (reached?";reached=1":";reached=0;server drops route and movement of dead role");
+            if(!io.finish({p.request,reached?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected,true,true},
+                          view.session,evidence,newer)){
+                fail("movement death journal update rejected");return TickResult::failed;
+            }
+        }
+        if(goal_&&map!=goal_->map&&map>0){
+            auto& at=deaths_[map];at=std::max(at,int(role.number(5)));
+        }
+        const auto task=head();
+        journey_.reset();context_.reset();pending_.reset();goal_.reset();arrived_=false;
+        reason_="role died during movement; survival owns revival";
+        std::cout<<"main-move=DEAD "<<task<<" "<<where.substr(1)<<" reason="<<reason_<<"\n"<<std::flush;
+        return TickResult::idle;
+    }
     TickResult plan_leg(GameIo& io){
         const auto& view=io.view;const auto now=io.now_ms;
         const auto& role=view.server_state->character.role;
@@ -275,8 +307,12 @@ class GridMover final : public Mover {
         const MapGate* travel=nullptr;
         if(map!=goal_->map){
             const std::vector<geo::MapId> goals{goal_->map};
-            travel=next_map_gate(gates_,map,int(role.number(5)),goals,here);
+            const int level=int(role.number(5));
+            const auto avoid=avoided(level);
+            const auto route=choose_map_route(gates_,map,level,goals,here,avoid);
+            travel=route.gate;
             if(!travel){reason_="target not reachable through verified level-eligible gates";goal_.reset();return TickResult::idle;}
+            note_route(route,avoid);
             target=travel->approach;
         }
         Pending p;p.map=map;p.target=target;
@@ -386,6 +422,7 @@ public:
         if(io.view.fresh_for(io.view.session)){
             map_=int(io.view.server_state->character.role.number(12));level_=int(io.view.server_state->character.role.number(5));
         }
+        if((journey_||pending_||goal_)&&role_dead(io.view))return on_death(io);
         if(journey_)return tick_journey(io);
         if(pending_)return tick_pending(io);
         if(!goal_)return TickResult::idle;

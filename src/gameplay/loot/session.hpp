@@ -62,7 +62,7 @@ public:
             if(pending_->ambiguous()){fail(pending_->reason(),finish);return {true,{}};}
             if(!complete||!budget.can_dispatch(view)||!finish)return {true,{}};
             if(!finish({pending_->request(),contracts::RequestPhase::confirmed,true,true},view.session,
-                       "server ground-loot "+pending_->receipt_fields(),false)){
+                       "server loot "+pending_->receipt_fields(),false)){
                 fail("pickup journal confirmation rejected",finish);return {true,{}};
             }
             ++confirmed_;pending_.reset();reason_.clear();
@@ -71,23 +71,23 @@ public:
             return {true,{}};
         }
         if(!available||!budget.can_dispatch(view)||!start||!finish||!send)return {};
-        if(!policy.valid()){fail("invalid ground-loot policy",finish);return {true,{}};}
+        if(!policy.valid()){fail("invalid loot policy",finish);return {true,{}};}
         if(view.server_state!=&receiver.world||!receiver.context.active||now==0||now>INT64_MAX||
-           view.observed_at_monotonic_ms>now){fail("invalid ground-loot observation context",finish);return {true,{}};}
+           view.observed_at_monotonic_ms>now){fail("invalid loot observation context",finish);return {true,{}};}
         if(!authority_||!contracts::same_authority(*authority_,view.session)){
             authority_=view.session;picker_={};frame_=0;next_request_=0;
         }
         if(now<next_request_||attempts_>=policy.max_requests)return {};
         if(now>UINT64_MAX-policy.reply_ms||now>UINT64_MAX-policy.request_gap_ms||sequence==UINT64_MAX){
-            fail("ground-loot clock or sequence exhausted",finish);return {true,{}};
+            fail("loot clock or sequence exhausted",finish);return {true,{}};
         }
         auto& world=receiver.world;
         auto bag=loot_detail::inventory(world);
-        if(!bag){reason_="ground-loot inventory snapshot incomplete";return {true,{}};}
+        if(!bag){reason_="loot inventory snapshot incomplete";return {true,{}};}
         // Core deliberately advances one queued pack per eligible frame.
         // Unique multiples of five perform one bounded advance per decision;
         // no synthetic packet or replacement population is introduced.
-        if(frame_>INT64_MAX-5){fail("ground-loot frame budget exhausted",finish);return {true,{}};}
+        if(frame_>INT64_MAX-5){fail("loot frame budget exhausted",finish);return {true,{}};}
         frame_+=5;world.population.packs.advance(frame_,std::int64_t(now),0);
         std::vector<ktmcore::gameplay::Drop> drops;
         ktmcore::gameplay::BagCatalog catalog;
@@ -96,13 +96,13 @@ public:
         if(!map||*map<=0||*map>INT32_MAX)return {};
         for(const auto& [id,row]:world.population.packs.live){
             auto p=row?observed_pack(*row,view.session):std::nullopt;
-            if(!p||p->auto_id!=id||!policy.permissions.contains({int(*map),int(p->item)}))continue;
+            if(!p||p->auto_id!=id||!policy.allowed(int(*map),int(p->item)))continue;
             drops.push_back({p->auto_id,p->item,{float(p->x),float(p->y)},int(p->stars)});
         }
         std::vector<ktmcore::protocol::Item> inventory;
         inventory.reserve(bag->size());for(const auto& [db,row]:*bag)inventory.push_back(row);
         const auto intent="main-"+std::to_string(view.session.lease_epoch)+"-"+
-            std::to_string(view.session.connection_generation)+"-"+std::to_string(sequence+1)+"-ground-loot";
+            std::to_string(view.session.connection_generation)+"-"+std::to_string(sequence+1)+"-loot";
         auto plan=plan_pickup(view,budget,picker_,drops,catalog,inventory,policy.selection,true,true,
             now,now+policy.reply_ms,intent);
         if(plan.approach)return {true,plan.approach};

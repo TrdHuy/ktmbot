@@ -39,6 +39,11 @@ public:
 };
 
 // Mua ở NPC bán hàng; số tiền tối đa luôn có giới hạn.
+// B4: Buyer chỉ mua món có trong GameData::offers(offer.item), không đọc file luật. Người gọi điền ít nhất offer.item
+// và offer.currency; điền thêm map, npc, shop, offer thì Buyer chỉ chọn món khớp mọi trường khác 0. Không chọn món
+// restricted. count là số món phải có trong túi khi xong (không phải số mua thêm). max_spend > 0 là trần tổng tiền của
+// lần này; 0 nghĩa là đúng giá server tính, và luôn không vượt khóa chính sách buy_max_spend (AGENTS economy).
+// allow_silver: món bạc khóa không mua được thì được mua món cùng vật phẩm bằng bạc thường.
 struct PurchaseGoal { contracts::ShopOffer offer; int count = 0; int max_spend = 0; bool allow_silver = false; std::string why; };
 class Buyer : public Capability {
 public:
@@ -93,6 +98,27 @@ public:
     // thoại theo NpcService, rồi trả done khi server báo phái mới (50003 hoặc RoleData của phiên mới).
     virtual bool join_faction(const FactionGoal& goal) = 0;
     [[nodiscard]] virtual int faction() const = 0;   // phái server báo; 0 = chưa vào phái
+};
+
+// B4. Chế đồ bằng kỹ năng sống tới khi túi có đủ vật phẩm (nhiệm vụ chế đồ TaskType 10: server chỉ đếm PropsName
+// trong túi, ProcessTask.cs:771-800). Công thức, nguyên liệu tra GameData::recipes(), items(), offers().
+struct CraftGoal { int item = 0; int count = 0; std::string why; };
+class Crafter : public Capability {
+public:
+    // Nhận việc. false (lý do ở status().reason) nếu đang bận, không có công thức nào ra item, kỹ năng sống chưa đủ
+    // cấp, hoặc thiếu nguyên liệu mà không chế được và không có món bán. true thì các nhịp sau tự làm: mua hoặc chế
+    // nguyên liệu, gửi 50058, chờ 50059, lặp tới khi túi có count món (công thức Rate < 100 có thể phải chế lại).
+    virtual bool craft(const CraftGoal& goal) = 0;
+    [[nodiscard]] virtual int count_in_bag(int item) const = 0;
+};
+
+// B4. Lo đồ đạc giữa các hoạt động: bán đồ thừa, mặc trang bị tốt hơn hợp phái/nhánh/giới/cấp, mua Huyền Tinh và
+// cường hóa. Không phải hoạt động và không chen sống sót. Bộ não chỉ cho chạy khi hoạt động hiện tại không bận.
+class Outfitter : public Capability {
+public:
+    // true khi có việc nên làm ở nhịp này theo Behavior (túi gần đầy, có đồ tốt hơn chưa mặc, có thể cường hóa...).
+    [[nodiscard]] virtual bool wants_turn(const GameIo& io) const = 0;
+    virtual void set_behavior(const contracts::Behavior& behavior) = 0;
 };
 
 // Một hoạt động game (chính tuyến, Bạch Hổ Đường, Quân Doanh...). Sống sót không phải hoạt động.

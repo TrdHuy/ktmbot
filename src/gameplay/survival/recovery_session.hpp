@@ -190,7 +190,7 @@ public:
         std::optional<Action> action;
         if(snap->hp==0){
             auto rule=policy.towns.find(snap->map);
-            if(rule==policy.towns.end()){block("dead role outside reviewed town revival maps");return {true,false};}
+            if(rule==policy.towns.end()){block("no revive point for map "+std::to_string(snap->map));return {true,false};}
             if(!revive_enabled_){block("revival disabled by bot behavior");return {true,false};}
             if(revive_attempts_>=policy.max_revives){block("configured revival budget exhausted");return {true,false};}
             while(!revive_times_.empty()&&now-revive_times_.front()>=3600000)revive_times_.pop_front();
