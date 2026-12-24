@@ -152,4 +152,5 @@ if(BUILD_TESTING)
   # Bộ não chạy trên GameData giả: nhận nhiệm vụ săn quái, đánh, trả, đăng nhập lại kiểm trạng thái.
   add_ktmbot_gameplay_test(s4_brain tests/gameplay/s4_brain.cpp)
   target_link_libraries(ktmbot-s4_brain-test PRIVATE ktmbot_gameplay)
+  target_compile_definitions(ktmbot-s4_brain-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
 endif()
