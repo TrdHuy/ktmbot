@@ -1,6 +1,6 @@
 // Tiêu chí xong của PR cài đặt bộ đọc (contract đi đường an toàn, architecture §9): quái theo map (map_spawns) và
-// dịch chuyển bằng NPC (NpcServiceKind::travel) đọc từ config và LuaScripts của server. Chỉ build khi bật
-// -DKTMBOT_TRAVEL_CRITERIA=ON; PR cài đặt bỏ cờ này. Bộ config thu nhỏ dùng đúng tên file, thuộc tính và mẫu Lua của
+// dịch chuyển bằng NPC (NpcServiceKind::travel) đọc từ config và LuaScripts của server. Chạy ở mọi lần build
+// (PR cài đặt đã bỏ cờ KTMBOT_TRAVEL_CRITERIA). Bộ config thu nhỏ dùng đúng tên file, thuộc tính và mẫu Lua của
 // server thật (NPC/Common/XaPhu.lua chép nguyên phần OnOpen/OnSelection, bảng Global_* như ScriptGlobal.lua); mã map,
 // NPC, quái chỉ là dữ liệu test, không phải danh sách duyệt tay.
 // Ca đổi config: server đổi tọa độ trong ScriptGlobal.lua thì nạp lại thấy ngay, không sửa code.
