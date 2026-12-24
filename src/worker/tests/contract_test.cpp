@@ -5,7 +5,6 @@
 #include <vector>
 using namespace ktmbot;
 static_assert(std::is_same_v<decltype(&worker::run), int(*)(worker::WorkerPorts, const std::string&)>);
-// run_daemon (đường cũ) đã xóa phần cài đặt; khai báo trong contract chờ PR contract gỡ, không lấy địa chỉ ở đây.
 static_assert(std::is_abstract_v<worker::FrameSink> && std::is_abstract_v<worker::FrameTap>);
 static_assert(static_cast<int>(worker::FrameDirection::server_to_bot) == 0 && static_cast<int>(worker::FrameDirection::bot_to_server) == 1);
 static_assert(std::is_same_v<decltype(worker::WorkerPorts::frames), worker::FrameTap*>);

@@ -12,7 +12,6 @@ Tiến trình worker: nhận bot từ store, giữ lease, mỗi bot một kết 
 
 Port bên nhận khung `FrameTap`/`FrameSink` (§8 quy tắc 8): worker đưa mọi khung của bot và lý do đóng kết nối ra port này, gọi `poll()` mỗi vòng lặp. Worker không biết ai nhận (gốc cắm kênh xem vào).
 
-`run_daemon(args, frames, data)` còn khai báo trong `contract/worker.hpp` nhưng đã xóa phần cài đặt (đường cũ `daemon.cpp`, `async_bot.hpp`, `main_quest.hpp`...). Không gọi; gỡ khai báo cần PR contract riêng (architecture §9).
 
 ## Contract dùng
 
