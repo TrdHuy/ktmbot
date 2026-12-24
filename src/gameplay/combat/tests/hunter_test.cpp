@@ -188,6 +188,19 @@ static void keep_target(){
     const auto next=again.str();const auto q=next.rfind("main-step=QUEUED");
     check(third!=0&&q!=std::string::npos&&next.find("actor=102",q)!=std::string::npos,"quái cũ chết: chọn quái mới 102\n"+next);
 }
+// Mọi đường tới quái đều không đi được (Mover từ chối mọi đích, kể cả khi quá move_wait_ms): không ghi ý định,
+// không gửi gói, báo lý do (b1_hunt_route_selection all_unroutable_no_admission, all_over_duration_no_admission).
+static void unroutable(){
+    Fight f({1,194},true);f.m.accept=false;
+    f.w.receiver.world.population.monsters[101]->set(6,I(450));   // cách 150: ngoài tầm 194 (80)
+    auto& w=f.w;auto& m=f.m;auto& h=f.h;
+    std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+    bool ok=true;for(int i=0;i<8;++i)ok=ok&&w.tick(*h)!=c::TickResult::failed;
+    std::cout.rdbuf(old);
+    check(ok,"không có đường: không dừng hẳn");
+    check(w.sent.empty()&&w.finished.empty()&&m.goals.empty(),"không có đường: không ý định, không gói");
+    check(out.str().find("main-quest=BLOCKED reason=no reachable hunt approach")!=std::string::npos,"không có đường: báo lý do của Mover; lý do: "+h->status().reason+" log:\n"+out.str());
+}
 static std::shared_ptr<Data> data(){
     auto d=std::make_shared<Data>();d->add_map(6);d->add_map(35);
     d->monsters.push_back({35,2201,5,"Quái",true,{{{300,300},100,5}}});
@@ -248,6 +261,7 @@ int main(){try{
     cast_receipts();
     range_and_sight();
     keep_target();
+    unroutable();
     {
         MockMover m;World w;auto h=hunter(data(),m);w.bind(6,100,100);
         check(h->hunt({0,2201,2,0,0,"117"}),"nhận mục tiêu săn");

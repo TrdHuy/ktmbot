@@ -313,6 +313,79 @@ static void pending_pickup_blocks_hunt(){
     check(count(150)==1&&count(45009)==0,"đang chờ nhặt: không gửi lại 150, không đánh quái trong tầm");
 }
 
+// Di chuyển, hồi phục, thức ăn đang chờ server thì việc khác đợi (b1_potion_parent movement/recovery/food_pending_owns_slot).
+static c::ItemDef medicine(int id,int buff,std::vector<c::ItemEffect> effects){
+    c::ItemDef i;i.id=id;i.genre=17;i.buff=buff;i.effects=std::move(effects);i.consumed=true;i.stack=50;return i;
+}
+static s::Object bag_row(I db,I item,I count){
+    return {{1,{db}},{2,{item}},{3,{I(-1)}},{4,{I(0)}},{7,{I(0)}},{9,{count}},{10,{I(1)}},{11,{I(0)}}};
+}
+// Trường role survival cần (như role_data thật) và túi cho trước.
+static void vitals(Driver& d,I hp,std::vector<s::Object> bag){
+    auto& role=d.receiver.world.character.role;
+    role.set(10,I(0));role.set(19,I(100));role.set(21,I(100));role.set(41,I(1000));role.set(16,hp);
+    std::erase_if(role.fields,[](const auto& f){return f.first==36;});role.fields.emplace_back(36,s::Value{s::List{}});
+    check(d.receiver.world.goods.storage.replace(0,std::move(bag)),"túi thử");
+}
+static long sent_count(const Driver& d,int cmd){
+    return std::count_if(d.sent.begin(),d.sent.end(),[&](const s::Frame& f){return f.command==cmd;});
+}
+static void movement_pending_owns_slot(){
+    logs.str("");
+    auto data=game();data->item_list[100]=medicine(100,100021,{{"lifepotion_v",100,5000}});
+    Driver d(data,config(),R"({"food_eat":false,"food_buy":false})");d.bind(6,300,100,{},{});
+    check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới");
+    d.now+=12000;
+    d.tick();
+    check(sent_count(d,123)==1,"đứng ở cổng: gửi yêu cầu qua cổng");
+    vitals(d,20,{bag_row(9002,100,10)});
+    for(int i=0;i<3;++i)d.tick(100);
+    check(sent_count(d,160)==0,"cổng đang chờ server: không uống thuốc dù máu thấp");
+    d.message(123,"scmap_change",{{1,{I(17)}},{2,{I(7)}},{3,{I(town)}},{4,{I(100)}},{5,{I(100)}},{7,{I(-1)}}});
+    check(d.with_io([&](c::GameIo& io){return d.brain->region_entered(io);}),"server đặt bot lên map đích");
+    d.brain->socket_closed(d.id,d.now,[](auto&&...){return true;});
+    ++d.id.connection_generation;d.bind(town,100,100,{},{});vitals(d,20,{bag_row(9002,100,10)});
+    check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới sau cổng");
+    d.now+=12000;
+    for(int i=0;i<6&&sent_count(d,160)==0;++i)d.tick();
+    check(d.log().find("main-portal=PASS")!=std::string::npos&&sent_count(d,160)==1,"cổng đã xác nhận: tới lượt bình máu");
+}
+static void food_pending_owns_slot(){
+    logs.str("");
+    auto data=game();data->maps[town].type="fight";
+    data->item_list[128]=medicine(128,100020,{{"lifegrow_v",15,1800000},{"managrow_v",15,1800000}});
+    Driver d(data,config(),R"({"food_buy":false,"potion":false})");
+    d.bind(town,150,100,s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}}}},{});
+    vitals(d,100,{bag_row(9003,128,5)});
+    d.mob(101,160,100,10);
+    d.now+=12000;
+    // Nhịp đầu nhiệm vụ mới giao săn (đòn đầu); xong đòn đó survival mới thấy đang săn và ăn.
+    for(int i=0;i<6&&sent_count(d,45009)==0;++i)d.tick();
+    check(sent_count(d,45009)==1,"đòn đầu của nhiệm vụ săn");
+    d.message(45009,"g2_c_use_skill_result",{{1,{I(19)}}});
+    d.message(45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(5)}},{5,{I(5)}}});
+    for(int i=0;i<8&&sent_count(d,160)==0&&sent_count(d,45009)==1;++i)d.tick();
+    check(sent_count(d,160)==1&&sent_count(d,45009)==1,"đang săn, thiếu hiệu ứng thức ăn: ăn trước đòn kế");
+    for(int i=0;i<3;++i)check(d.tick(100)!=c::TickResult::failed,"thức ăn đang chờ: không dừng");
+    check(sent_count(d,45009)==1&&sent_count(d,160)==1,"thức ăn đang chờ server: không đánh, không ăn lại");
+}
+static void recovery_pending_owns_slot(){
+    // Cùng cảnh, chỉ khác máu: đủ máu thì đánh ngay; máu dưới sit_hp_percent ở thôn thì survival nắm quyền ngồi hồi
+    // (chờ ổn định, ngồi, chờ server báo hồi máu) và suốt lúc đó không đánh quái trong tầm.
+    for(I hp:{I(100),I(30)}){
+        logs.str("");
+        auto data=game();data->maps[town].type="village";
+        Driver d(data,config(),R"({"food_eat":false,"food_buy":false,"potion":false})");
+        d.bind(town,150,100,s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}}}},{});
+        vitals(d,hp,{});
+        d.mob(101,160,100,10);
+        d.now+=12000;
+        for(int i=0;i<8&&sent_count(d,45009)==0;++i)check(d.tick()!=c::TickResult::failed,"không dừng; máu "+std::to_string(hp)+" lý do: "+d.brain->status().reason);
+        if(hp==100)check(sent_count(d,45009)==1,"đủ máu: đánh quái trong tầm");
+        else check(sent_count(d,45009)==0,"hồi phục đang làm: không đánh quái trong tầm");
+    }
+}
+
 static void blocked_reasons(){
     // Không có GameData: bộ não báo lỗi rõ, không gửi gói.
     logs.str("");
@@ -396,6 +469,7 @@ static void death_mid_move(bool journey){
 
 int main(){try{accept_hunt_and_turn_in();portal_region();
     for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout}){portal_lost_reply(loss,true);portal_lost_reply(loss,false);}
-    cast_pending_owns_slot();pending_pickup_blocks_hunt();blocked_reasons();death_mid_move(false);death_mid_move(true);
+    cast_pending_owns_slot();pending_pickup_blocks_hunt();
+    movement_pending_owns_slot();food_pending_owns_slot();recovery_pending_owns_slot();blocked_reasons();death_mid_move(false);death_mid_move(true);
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}

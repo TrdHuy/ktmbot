@@ -517,7 +517,8 @@ public:
             const auto r=drive_mover(io);
             if(moving_||r!=TickResult::working){target_.admitted(id);++attempts_;wait_until_=0;return r;}
         }
-        block(destinations.empty()?"no reachable hunt approach":reason_);
+        // Mover từ chối mọi đích (không có đường): reason_ chưa có gì thì vẫn báo lý do, không chặn im lặng.
+        block(destinations.empty()||reason_.empty()?"no reachable hunt approach":reason_);
         return TickResult::working;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
