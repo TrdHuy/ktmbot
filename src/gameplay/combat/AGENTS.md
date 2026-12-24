@@ -14,6 +14,10 @@ Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `
 
 Khóa: chung + tùy chọn `hunt-policy` (giới hạn lần bị từ chối). Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ GameData; kỹ năng mỗi đòn theo `attack_skills` (`skills.cpp`), thêm đòn thường đúng loại vũ khí đã học (SkillData 1..6) trước đòn thường GameData; server từ chối kỹ năng (mã 3, 4, 5, 6, 13–18) thì bỏ qua kỹ năng đó một lúc (1 s hồi chiêu, 5 s thiếu nội lực/sinh lực/thể lực, 60 s lỗi khác) và thử kỹ năng kế; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT skill=<id> task=...`, `main-hunt=SKIP skill=<id> ack=<mã>`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
 
+Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter giữ mục tiêu nhưng không đánh, không đi, không
+bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)
+đóng `rejected` bằng snapshot (`role-dead=1`). Survival hồi sinh, rồi Hunter săn tiếp (đi lại qua Mover nếu cần).
+
 ## Đánh bằng kỹ năng phái đã học (contract B4)
 
 Ca chạy thật: bot cấp 12 Minh Giáo săn quái 2204 ở map 38 chỉ đánh thường 15 sát thương mỗi đòn với quái hơn 300

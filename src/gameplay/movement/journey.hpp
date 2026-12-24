@@ -299,6 +299,43 @@ public:
         else{phase_=Phase::retry_wait;retry_at_=*next;reason_="fresh104 nonarrival; bounded new route may be planned";}
         return true;
     }
+    // Role chết giữa hành trình (snapshot server: thẻ 16 <= 0). Server bỏ đường đi của role chết và không nhận gói
+    // di chuyển của nó, nên chặng đang chờ đóng bằng chính snapshot đó: confirmed nếu đã ở đích, còn lại rejected.
+    // Cùng phiên: đóng thường. Đã đóng socket chờ fresh104 (await_snapshot): chỉ nhận phiên mới hơn cùng chủ, đóng
+    // dạng đối chiếu. Không còn chặng nào đang chờ thì chỉ kết thúc hành trình.
+    bool died(const View& view,std::uint64_t now,const QaFinishIntent& finish) {
+        if(failed())return false;
+        if(!pending_){phase_=Phase::cancelled;reason_="role died; no movement leg in flight";return true;}
+        if(!now||now<last_now_){fail("movement clock regressed",finish);return false;}
+        last_now_=now;
+        const auto& original=pending_->request.session;
+        const bool newer=same_owner(original,view.session)&&
+            view.session.connection_generation>original.connection_generation;
+        const bool reconciled=phase_==Phase::await_snapshot;
+        if(reconciled?(!newer||view.observed_at_monotonic_ms<=closed_at_):!contracts::same_authority(original,view.session)){
+            fail("movement death authority changed",finish);return false;
+        }
+        if(!view.fresh_for(view.session)){fail("movement death snapshot unavailable",finish);return false;}
+        const auto& row=view.server_state->character.role.fields;
+        const auto role=number(row,1),map=number(row,12),x=number(row,13),y=number(row,14),hp=number(row,16);
+        if(!role||*role!=view.session.role_id||!map||!x||!y||!hp||*hp>0){
+            fail("movement death snapshot invalid",finish);return false;
+        }
+        const auto dx=static_cast<long double>(*x)-destination_.x;
+        const auto dy=static_cast<long double>(*y)-destination_.y;
+        const auto tolerance=static_cast<long double>(policy_.arrival_tolerance);
+        const bool at_goal=*map==map_&&dx*dx+dy*dy<=tolerance*tolerance;
+        receipt_=std::string(at_goal?"role-dead-at-route-destination":"role-dead-during-route")+
+            "; server drops route and movement of dead role;map="+std::to_string(*map)+";x="+std::to_string(*x)+
+            ";y="+std::to_string(*y)+";hp="+std::to_string(*hp)+";repath="+std::to_string(repaths_)+
+            ";old-generation="+std::to_string(original.connection_generation)+authority(view.session);
+        const auto outcome=at_goal?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected;
+        if(!finish||!finish({pending_->request,outcome,true,true},view.session,receipt_,reconciled)){
+            fail("movement death journal reconciliation rejected",finish);return false;
+        }
+        pending_.reset();watch_.reset();phase_=Phase::cancelled;reason_="role died during movement";
+        return true;
+    }
     bool replan(Command command,const View& view,const Budget& budget,const Schema& schema,
                 std::uint64_t now,const QaStartIntent& start,const QaFinishIntent& finish,
                 const ktmcore::session::Send& send) {

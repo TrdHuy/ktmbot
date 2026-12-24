@@ -382,7 +382,7 @@ public:
         if(pending_)return tick_pending(io);
         if(now<next_)return hunting_?drive_hunter(io):TickResult::idle;
         next_=now+limits_.decision_ms;
-        if(role.number(16)<=0){block("role dead; revive capability unavailable");return TickResult::idle;}
+        if(role.number(16)<=0){block("role dead; survival owns revival");return TickResult::idle;}
         if(!active_){
             if(hunting_){ports_.hunter.stop();hunting_=false;}
             block("activity switched off");return TickResult::idle;
