@@ -1,5 +1,5 @@
 // Tiêu chí xong của contract config-hanh-vi cho libs/gametypes (config/README.md, mục "Tiêu chí xong").
-// Bật bằng -DKTMBOT_BEHAVIOR_CRITERIA=ON; PR cài đặt bỏ cờ để test chạy ở mọi lần build.
+// Chạy ở mọi lần build (cờ KTMBOT_BEHAVIOR_CRITERIA đã bỏ cho test này).
 // Đối số 1: thư mục config/ của repo (behavior.schema.json, behavior.default.json).
 #include "../contract/behavior_config.hpp"
 #include <filesystem>

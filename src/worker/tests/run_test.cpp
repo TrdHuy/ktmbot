@@ -5,13 +5,17 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <optional>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 using namespace ktmbot;
@@ -177,7 +181,8 @@ struct FakePool : c::ConnectionPool {
 
 struct FakeBrain : c::Brain {
     std::vector<c::TickResult> script;     // kết quả lần lượt của tick; hết thì working
-    int ticks = 0, interrupts = 0, behaviors = 0, activities_set = 0;
+    int ticks = 0, interrupts = 0, behaviors = 0, activities_set = 0, configs = 0;
+    std::shared_ptr<const c::BehaviorConfig> config;
     c::BotTracer* tick_trace = nullptr;
     c::Behavior last_behavior;
     std::vector<std::string> ranked;
@@ -203,6 +208,9 @@ struct FakeBrain : c::Brain {
     c::CapabilityStatus status() const override { return {}; }
     void set_behavior(const c::Behavior& b) override { ++behaviors; last_behavior = b; }
     void set_activities(const std::vector<std::string>& r) override { ++activities_set; ranked = r; }
+    void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg) override {
+        ++configs; config = std::move(cfg); g_log.push_back("behavior-config");
+    }
     std::string activity() const override { return "main_quest"; }
     bool scene_pulse_allowed() const override { return true; }
     // Vòng đời phiên
@@ -230,6 +238,7 @@ struct BrainProxy : c::Brain {
     c::CapabilityStatus status() const override { return t->status(); }
     void set_behavior(const c::Behavior& b) override { t->set_behavior(b); }
     void set_activities(const std::vector<std::string>& r) override { t->set_activities(r); }
+    void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg) override { t->set_behavior_config(std::move(cfg)); }
     std::string activity() const override { return t->activity(); }
     bool scene_pulse_allowed() const override { return t->scene_pulse_allowed(); }
     bool role_loaded(const c::GameIo& io) override { return t->role_loaded(io); }
@@ -277,6 +286,7 @@ struct Rig {
     FakeBrain* brain = nullptr;
     std::vector<c::TickResult> script;
     int factory_calls = 0;
+    c::BehaviorFiles* behavior = nullptr;   // nullptr = đường cũ (bảng settings)
     Rig() {
         g_log.clear();
         store.records.push_back({"b1", "w1", "", "ac01", "", "online", "offline", 7});
@@ -291,7 +301,7 @@ struct Rig {
                 brain->script = script;
                 return std::unique_ptr<c::Brain>(std::make_unique<BrainProxy>(brain));
             },
-            traces, "wk-test", &tap};
+            traces, "wk-test", &tap, behavior};
         return worker::run(std::move(ports), "w1");
     }
     FakeConnection* conn() { return pool.opened.empty() ? nullptr : pool.opened.back(); }
@@ -470,6 +480,128 @@ void session_lifecycle() {
     CHECK(entered_failed_suspends);
 }
 
+// Thư mục config hành vi thật (open_behavior_files) với schema nhỏ một khóa; file ghi kiểu nguyên tử như manager.
+namespace fs = std::filesystem;
+struct BehaviorDir {
+    fs::path dir;
+    std::unique_ptr<c::BehaviorFiles> files;
+    explicit BehaviorDir(const std::string& name)
+        : dir(fs::temp_directory_path() / ("ktmbot-worker-" + name + "-" + std::to_string(::getpid()))) {
+        fs::remove_all(dir);
+        put("behavior.schema.json", R"({"x-version": 1, "type": "object", "additionalProperties": false,
+  "x-groups": [{"id": "a", "label": "A"}],
+  "properties": {"n": {"type": "integer", "x-group": "a", "x-kind": "behavior", "x-label": "Số", "description": "Số.",
+                       "minimum": 0, "maximum": 50}}})");
+        put("behavior.default.json", R"({"n": 2})");
+        std::vector<c::BehaviorProblem> problems;
+        files = c::open_behavior_files(dir.string(), problems);
+        CHECK(files && problems.empty());
+    }
+    ~BehaviorDir() { fs::remove_all(dir); }
+    void put(const std::string& rel, const std::string& text) {
+        const auto path = dir / rel;
+        fs::create_directories(path.parent_path());
+        const auto tmp = path.string() + ".tmp";
+        std::ofstream(tmp, std::ios::binary) << text;
+        fs::rename(tmp, path);
+    }
+};
+// Gom stdout của worker để kiểm dòng behavior-config=.
+struct Capture {
+    std::ostringstream text;
+    std::streambuf* old = std::cout.rdbuf(text.rdbuf());
+    ~Capture() { std::cout.rdbuf(old); }
+    std::string str() const { return text.str(); }
+    std::size_t count(const std::string& needle) const {
+        std::size_t n = 0;
+        const auto t = text.str();
+        for (auto at = t.find(needle); at != std::string::npos; at = t.find(needle, at + 1)) ++n;
+        return n;
+    }
+};
+using Clock = std::chrono::steady_clock;
+double seconds_since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
+
+// Config sai: không xin lease, không dựng bộ não, bot config_invalid, log INVALID một lần cho tới khi file đổi;
+// sửa file thì bot được nhận và bộ não có config trước nhịp đầu.
+void behavior_invalid_blocks_lease() {
+    BehaviorDir files("invalid");
+    files.put("bots/b1.json", R"({"n": 99})");
+    Rig rig;
+    rig.behavior = files.files.get();
+    const auto begin = Clock::now();
+    bool fixed = false;
+    int acquired_before_fix = -1, factory_before_fix = -1;
+    std::size_t invalid_before_fix = 0;
+    Capture out;
+    rig.pool.each = [&] {
+        if (!fixed && seconds_since(begin) > 1.3) {
+            acquired_before_fix = rig.store.acquired;
+            factory_before_fix = rig.factory_calls;
+            invalid_before_fix = out.count("behavior-config=INVALID bot=b1");
+            fixed = true;
+            files.put("bots/b1.json", R"({"n": 7})");
+        }
+    };
+    rig.pool.stop_when = [&] { return rig.brain && rig.brain->ticks >= 1; };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out);
+    CHECK(acquired_before_fix == 0 && factory_before_fix == 0);
+    CHECK(invalid_before_fix == 1);                  // lặp lại mỗi 400 ms nhưng file không đổi: không báo lại
+    CHECK(out.str().find("behavior-config=INVALID bot=b1 origin=bot:b1 key=n reason=n phải từ 0 đến 50") !=
+          std::string::npos);
+    CHECK(std::find(rig.store.statuses.begin(), rig.store.statuses.end(), "config_invalid") != rig.store.statuses.end());
+    CHECK(rig.store.acquired == 1 && rig.factory_calls == 1);
+    if (!rig.brain) { ++failures; return; }
+    CHECK(rig.brain->configs == 1 && rig.brain->config && rig.brain->config->integer("n") == 7);
+    CHECK(rig.brain->behaviors == 0 && rig.brain->activities_set == 0);   // không dùng Behavior/settings cũ
+    CHECK(index_of("behavior-config") >= 0 && index_of("behavior-config") < index_of("tick"));
+    CHECK(out.str().find("behavior-config=APPLIED bot=b1 sha=" + rig.brain->config->sha()) != std::string::npos);
+}
+
+// Đổi file lúc chạy: set_behavior_config trong ≤ 2 s, không mở kết nối mới; file sai giữ bản cũ và báo INVALID;
+// sửa lại đúng bản đang chạy thì báo APPLIED, không gọi lại bộ não.
+void behavior_reload() {
+    BehaviorDir files("reload");
+    Rig rig;
+    rig.behavior = files.files.get();
+    int phase = 0;
+    Clock::time_point changed_at;
+    double apply_seconds = -1;
+    int configs_after_apply = 0;
+    std::size_t invalid_seen = 0;
+    Capture out;
+    rig.pool.each = [&] {
+        if (!rig.brain) return;
+        if (phase == 0 && rig.brain->ticks >= 1) {
+            phase = 1;
+            changed_at = Clock::now();
+            files.put("bots/b1.json", R"({"n": 5})");
+        } else if (phase == 1 && rig.brain->config && rig.brain->config->integer("n") == 5) {
+            apply_seconds = seconds_since(changed_at);
+            configs_after_apply = rig.brain->configs;
+            phase = 2;
+            changed_at = Clock::now();
+            files.put("bots/b1.json", R"({"n": "nhiều"})");
+        } else if (phase == 2 && seconds_since(changed_at) > 2.2) {
+            invalid_seen = out.count("behavior-config=INVALID bot=b1 origin=bot:b1 key=n");
+            phase = 3;
+            files.put("bots/b1.json", "{\n  \"n\": 5\n}\n");
+        }
+    };
+    rig.pool.stop_when = [&] { return phase == 3 && out.count("behavior-config=APPLIED bot=b1") >= 3; };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out);
+    if (!rig.brain) { ++failures; return; }
+    CHECK(index_of("behavior-config") >= 0 && index_of("behavior-config") < index_of("tick"));
+    CHECK(apply_seconds >= 0 && apply_seconds <= 2.0);
+    CHECK(configs_after_apply == 2);
+    CHECK(invalid_seen == 1);                          // file sai: báo một lần, giữ bản đang chạy
+    CHECK(rig.brain->configs == 2 && rig.brain->config->integer("n") == 5);
+    CHECK(rig.pool.opened.size() == 1 && rig.conn() && rig.conn()->reloads.empty());   // không vào lại game
+    CHECK(rig.store.acquired == 1);
+}
+
 // Thiếu mật khẩu thì không chạy.
 void missing_password() {
     unsetenv("KTM_BOT_PASSWORD");
@@ -490,6 +622,8 @@ int main() {
     config_change();
     desired_offline();
     session_lifecycle();
+    behavior_invalid_blocks_lease();
+    behavior_reload();
     missing_password();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "worker run test PASS\n";

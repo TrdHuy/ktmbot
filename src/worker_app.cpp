@@ -3,6 +3,7 @@
 // (session), sổ trace (observability), bộ não (gameplay) và kênh xem (viewer), nạp dữ liệu game
 // (libs/gametypes), rồi đưa tất cả vào worker::run qua WorkerPorts. Các module con không biết nhau.
 #include "contract/app.hpp"
+#include "../libs/gametypes/src/contract/behavior_config.hpp"
 #include "../libs/gametypes/src/contract/gamedata.hpp"
 #include "gameplay/contract/gameplay.hpp"
 #include "observability/contract/observability.hpp"
@@ -200,6 +201,10 @@ public:
     void interrupted(const contracts::FinishIntent& finish) override { auto s = scope(); inner_->interrupted(finish); }
     [[nodiscard]] contracts::CapabilityStatus status() const override { auto s = scope(); return inner_->status(); }
     void set_behavior(const contracts::Behavior& behavior) override { auto s = scope(); inner_->set_behavior(behavior); }
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config) override {
+        auto s = scope();
+        inner_->set_behavior_config(std::move(config));
+    }
     void set_activities(const std::vector<std::string>& ranked) override { auto s = scope(); inner_->set_activities(ranked); }
     [[nodiscard]] std::string activity() const override { auto s = scope(); return inner_->activity(); }
     [[nodiscard]] bool scene_pulse_allowed() const override { auto s = scope(); return inner_->scene_pulse_allowed(); }
@@ -220,7 +225,7 @@ private:
     std::unique_ptr<contracts::Brain> inner_;
 };
 
-// Bộ não khi chưa bật lối chơi (KTM_BOT_MAIN_QUEST_DIR chưa đặt), như đường cũ không có làn gameplay:
+// Bộ não khi chưa bật lối chơi (chưa nạp GameData: KTM_BOT_GAME_CONFIG chưa đặt), như đường cũ không có làn gameplay:
 // bot chỉ vào thế giới, giữ nhịp tim và xung vị trí, không gửi gói gameplay nào.
 class OnlineOnlyBrain final : public contracts::Brain {
 public:
@@ -249,6 +254,24 @@ void reject_old_qa_flags() {
             throw std::runtime_error(std::string(key) + " chưa hỗ trợ ở worker mới (đường cũ run_daemon đã xóa)");
 }
 
+// Mở thư mục config hành vi (KTM_BOT_BEHAVIOR_DIR, không đặt thì <botstore>.behavior). Schema hoặc default sai thì
+// ném lỗi: không có giá trị dự phòng trong code.
+std::unique_ptr<contracts::BehaviorFiles> open_behavior(const std::string& store_path) {
+    const auto dir = env_text("KTM_BOT_BEHAVIOR_DIR", store_path + ".behavior");
+    std::vector<contracts::BehaviorProblem> problems;
+    auto files = contracts::open_behavior_files(dir, problems);
+    if (!files) {
+        for (const auto& p : problems)
+            std::cout << "behavior-config=INVALID origin=" << p.origin << " key=" << p.key << " reason=" << p.reason << "\n";
+        std::cout << std::flush;
+        throw std::runtime_error("behavior-config " +
+                                 (problems.empty() ? std::string("không mở được ") + dir : problems.front().reason));
+    }
+    std::cout << "behavior-files=PASS dir=" << dir << " keys=" << files->schema().keys.size()
+              << " schema_sha=" << files->schema().sha << "\n" << std::flush;
+    return files;
+}
+
 class CurlGlobal {
 public:
     CurlGlobal() { curl_global_init(CURL_GLOBAL_DEFAULT); }
@@ -264,26 +287,26 @@ int contracts::run_worker(const std::vector<std::string>& args) {
     std::unique_ptr<contracts::Store> store;
     std::unique_ptr<contracts::TraceBook> traces;
     std::unique_ptr<contracts::ConnectionPool> connections;
+    std::unique_ptr<contracts::BehaviorFiles> behavior;
     std::shared_ptr<const contracts::GameData> data;
-    gameplay::PolicyValues policy;
     bool gameplay_on = false;
     std::string world;
     try {
         if (args.size() < 2 || args.size() > 3) throw std::runtime_error("usage: ktmbot-worker <botstore.sqlite> [world]");
         world = args.size() == 3 ? args[2] : "qa";
         reject_old_qa_flags();
+        behavior = open_behavior(args[1]);
         data = load_game_data();
-        if (const auto dir = env_text("KTM_BOT_MAIN_QUEST_DIR"); !dir.empty()) {
-            // Như đường cũ: chính tuyến chỉ chạy ở world QA cô lập qua loopback, có quan sát gameplay và GameData.
+        if (data) {
+            // Như đường cũ: lối chơi chỉ chạy ở world QA cô lập qua loopback, có quan sát gameplay. Bật tắt từng hoạt
+            // động và mọi ngưỡng lấy từ config hành vi của bot (activity_main_quest, activity_order...).
             if (env_int("KTM_BOT_OBSERVE_GAMEPLAY", 0, 0, 1) != 1 || env_text("KTM_BOT_HOST", "127.0.0.1") != "127.0.0.1" ||
                 world != "qa")
                 throw std::runtime_error("experimental mainline dispatch requires isolated QA, verified resources and no fault fixture");
-            if (!data) throw std::runtime_error("main quest requires game data loaded from KTM_BOT_GAME_CONFIG");
-            policy["resources_dir"] = dir;
             gameplay_on = true;
             std::cout << "gameplay=ON game_sha=" << data->source_sha() << "\n" << std::flush;
         } else {
-            std::cout << "gameplay=OFF reason=KTM_BOT_MAIN_QUEST_DIR chưa đặt\n" << std::flush;
+            std::cout << "gameplay=OFF reason=KTM_BOT_GAME_CONFIG chưa đặt\n" << std::flush;
         }
         store = persistence::open_store(args[1]);
         observability::TraceOptions trace_options;
@@ -297,17 +320,18 @@ int contracts::run_worker(const std::vector<std::string>& args) {
     }
     auto tap = make_viewer_tap();
     auto& book = *traces;
-    worker::BrainFactory brain = [&book, data, policy, gameplay_on](
+    worker::BrainFactory brain = [&book, data, gameplay_on](
         const contracts::BotRecord& bot, const std::map<std::string, contracts::ConfigValue>& effective)
         -> std::unique_ptr<contracts::Brain> {
         auto* tracer = &book.bot(bot.id);
         BotScope scope(bot.id, tracer);
         std::unique_ptr<contracts::Brain> inner;
-        if (gameplay_on) inner = gameplay::make_brain(gameplay::BrainConfig{bot, effective, policy}, data);
+        if (gameplay_on) inner = gameplay::make_brain(gameplay::BrainConfig{bot, effective, {}}, data);
         else inner = std::make_unique<OnlineOnlyBrain>();
         return std::make_unique<ScopedBrain>(bot.id, tracer, std::move(inner));
     };
-    return worker::run(worker::WorkerPorts{*store, *connections, std::move(brain), *traces, {}, tap.get()}, world);
+    return worker::run(worker::WorkerPorts{*store, *connections, std::move(brain), *traces, {}, tap.get(), behavior.get()},
+                       world);
 }
 
 }  // namespace ktmbot
