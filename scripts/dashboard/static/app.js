@@ -110,7 +110,7 @@ function behaviorInput(row, editable) {
   if (picks.length) {
     let order = [...(v || []), ...picks.map(p => p[0]).filter(x => !(v || []).includes(x))];
     const chosen = new Set(v || []);
-    const list = el(row.ordered ? 'ol' : 'ul', {class: 'activities'});
+    const list = el(row.ordered ? 'ol' : 'ul', {class: row.ordered ? 'activities' : 'chips'});
     const paint = () => list.replaceChildren(...order.map((id, i) => el('li', {},
       el('label', {}, el('input', {type: 'checkbox', checked: chosen.has(id), disabled: !editable, ariaLabel: picks.find(p => p[0] === id)?.[1] ?? id,
         on: {change: e => { chosen[e.target.checked ? 'add' : 'delete'](id); list.dispatchEvent(new Event('change')); }}}),
@@ -185,7 +185,7 @@ function behaviorPanel(now, data) {
       el('ul', {}, problems.map(p => el('li', {textContent: `${p.origin} ${p.key ? p.key + ': ' : ''}${p.reason}`})))) : null,
     data.note ? el('p', {class: 'warn', textContent: 'Chính tuyến: ' + data.note}) : null, other,
     ...data.groups.map(g => group(g.id, g.label, brief(g.rows), table(g.rows))),
-    data.advanced.length ? group('advanced', 'Nâng cao' + (data.advanced_label ? ` · ${data.advanced_label}` : ''), brief(data.advanced),
+    data.advanced.length ? group('advanced', data.advanced_label || 'Nâng cao', brief(data.advanced),
       el('p', {class: 'muted', textContent: 'Thời gian chờ server và ngân sách tính toán. Chỉ đổi khi biết rõ ảnh hưởng.'}), table(data.advanced)) : null,
     history.length ? el('details', {open: now.historyOpen, on: {toggle: e => { now.historyOpen = e.target.open; }}},
       el('summary', {}, `Lịch sử thay đổi (${history.length})`), el('ul', {class: 'history'}, history)) : null].filter(Boolean));
