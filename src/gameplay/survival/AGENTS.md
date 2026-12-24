@@ -19,7 +19,7 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 | `food_buy`, `food_min`, `food_batch`, `food_money` | thức ăn dùng được ít hơn `food_min` thì mua cho túi có `food_batch` phần; tiền theo `food_money` (cả khi mua bình) |
 | `food_eat` | ăn khi không còn buff thức ăn (chỉ khi đang săn, như đường cũ) |
 | `potion`, `potion_hp_percent`, `potion_mp_percent` | uống bình khi dưới ngưỡng; ngưỡng 0 là không uống bình loại đó |
-| `potion_min`, `potion_stock` | bình máu ít hơn `potion_min` thì mua cho đủ `potion_stock`; `potion_stock` 0 là không mua |
+| `potion_min`, `potion_stock` | mỗi loại bình đang bật ngưỡng (máu khi `potion_hp_percent` > 0, nội lực khi `potion_mp_percent` > 0): ít hơn `potion_min` thì mua cho đủ `potion_stock`; `potion_stock` 0 là không mua |
 | `potion_max_uses`, `potion_reply_ms`, `item_click_ms` | trần số lần uống mỗi phiên, chờ xác nhận, khoảng click của luật bình |
 | `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành, trần mỗi giờ và mỗi phiên |
 | `sit_hp_percent`, `sit_timeout_ms`, `sit_entry_settle_ms`, `sit_map_types` | ngồi hồi ở map có `MapType` thuộc `sit_map_types` |
@@ -49,6 +49,14 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
   trong `recovery_buffs(data)`; chọn món trong túi theo `supply_use_choice`, không có thì mua theo `supply_buy_choice`
   cho túi có `food_batch` phần. Ca chạy thật: `food item/map/level permission not reviewed` không còn; ở map 38
   thức ăn 128 dùng được vì MapSetting map 38 không cấm.
+- Bình nội lực (contract nội lực): như bình máu, với `Consumable::resource == 1` (`manapotion_v`, ví dụ 111 Ngưng
+  Thần Đơn (tiểu)), ngưỡng `potion_mp_percent` trên nội lực tối đa (thẻ 19). Ca chạy thật (PR #81): tắt "Tự ăn" với
+  `potion_mp_percent = 0` thì không có gì hồi nội lực khi săn, nội lực còn 23/203 và Hunter bị từ chối `ack=3`. Mua lại:
+  `supply_need` xét riêng từng loại bình đang bật ngưỡng, cùng `potion_min`, `potion_stock` (hiện chỉ xét bình máu).
+  Mặc định `potion_mp_percent` đổi 0 → 30 (`config/behavior.default.json`, owner duyệt). Hunter tự đánh thường khi
+  thiếu nội lực (AGENTS combat), Survival không cần biết Hunter.
+  - Tiêu chí xong của PR cài đặt: `tests/mana_criteria_test.cpp` (`module_gameplay_survival_mana_criteria`) đạt, bỏ
+    điều kiện `KTMBOT_MANA_CRITERIA` cho test này; `survival_test.cpp` vẫn đạt.
 - Click vật phẩm theo `Ports::clicks` (khoảng cách `item_click_ms`, `minimum` 500 trong schema vì `KTGlobal.cs:305`).
 - Tiêu chí xong của PR cài đặt:
   - `tests/b4_criteria_test.cpp` (`module_gameplay_survival_b4_criteria`) đạt, bỏ điều kiện `KTMBOT_B4_CRITERIA`.

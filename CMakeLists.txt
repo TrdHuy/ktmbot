@@ -55,6 +55,11 @@ if(BUILD_TESTING)
   add_test(NAME movement_fault_harness COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/movement_fault_harness_test.py")
   add_test(NAME hunt_source_guard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hunt_source_guard_test.py")
   add_test(NAME dashboard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
+  # Tiêu chí xong của contract bản config đang chạy (cờ khai báo ở libs/gametypes/CMakeLists.txt): bật ca
+  # test_invalid_file_shows_running_values; PR cài đặt dashboard bỏ điều kiện (ca chạy ở mọi lần build).
+  if(KTMBOT_RUNNING_CONFIG_CRITERIA)
+    set_tests_properties(dashboard PROPERTIES ENVIRONMENT KTMBOT_RUNNING_CONFIG_CRITERIA=1)
+  endif()
   add_test(NAME dashboard_watch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_test.py")
   # Contract config hành vi (config/README.md): schema đúng tập con đã chốt, không có giá trị mặc định.
   add_test(NAME behavior_schema COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_schema_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")

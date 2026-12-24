@@ -69,6 +69,15 @@ struct FakeStore : c::Store {
                                 const std::string&, bool) override { return true; }
     std::vector<std::pair<std::string, std::string>> unresolved_intents(const std::string&) override { return {}; }
     std::int64_t audit_count() override { return 0; }
+    // Contract bản config đang chạy: ghi lại để ca behavior_running_reported kiểm.
+    std::optional<c::RunningBehavior> running;
+    std::vector<std::pair<std::string, std::string>> running_clears;
+    void put_running_behavior(const c::RunningBehavior& r) override { g_log.push_back("running-put"); running = r; }
+    std::optional<c::RunningBehavior> running_behavior(const std::string&) override { return running; }
+    void clear_running_behavior(const std::string& bot, const std::string& worker) override {
+        running_clears.emplace_back(bot, worker);
+        if (running && running->bot == bot && running->worker == worker) running.reset();
+    }
 };
 
 struct FakeConnection : c::GameConnection {
@@ -594,6 +603,55 @@ void behavior_reload() {
     CHECK(rig.store.acquired == 1);
 }
 
+#ifdef KTMBOT_RUNNING_CONFIG_CRITERIA
+// Contract bản config đang chạy (config/README.md, "Bản đang chạy"; ca 3b của PR #81): bản đầu ghi vào Store trước nhịp
+// đầu; file sai thì giữ sha, values, applied_ms của bản đang chạy và đặt file_ok = false kèm lỗi; sửa lại đúng bản đó
+// thì file_ok = true; dừng thì xóa đúng dòng của worker này.
+void behavior_running_reported() {
+    BehaviorDir files("running");
+    Rig rig;
+    rig.behavior = files.files.get();
+    int phase = 0;
+    std::optional<c::RunningBehavior> first, invalid, fixed;
+    std::string first_sha, first_json;
+    Capture out;
+    rig.pool.each = [&] {
+        if (!rig.brain || !rig.brain->config) return;
+        if (phase == 0 && rig.brain->ticks >= 1) {
+            first = rig.store.running;
+            first_sha = rig.brain->config->sha();
+            first_json = rig.brain->config->json();
+            phase = 1;
+            files.put("bots/b1.json", R"({"n": "nhiều"})");
+        } else if (phase == 1 && out.count("behavior-config=INVALID bot=b1") >= 1) {
+            invalid = rig.store.running;
+            phase = 2;
+            files.put("bots/b1.json", "{}\n");
+        } else if (phase == 2 && out.count("behavior-config=APPLIED bot=b1") >= 2) {
+            fixed = rig.store.running;
+            phase = 3;
+        }
+    };
+    rig.pool.stop_when = [&] { return phase == 3; };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out);
+    CHECK(index_of("running-put") >= 0 && index_of("running-put") < index_of("tick"));   // trước nhịp đầu
+    CHECK(first && first->bot == "b1" && first->worker == "wk-test");
+    CHECK(first && first->sha == first_sha && first->values == first_json && first->file_ok && first->problems == "[]");
+    CHECK(first && first->applied_ms > 0 && first->checked_ms >= first->applied_ms);
+    CHECK(invalid && first && invalid->sha == first->sha && invalid->values == first->values &&
+          invalid->applied_ms == first->applied_ms);                                   // vẫn chạy bản cũ
+    CHECK(invalid && !invalid->file_ok && invalid->problems.find("\"key\":\"n\"") != std::string::npos &&
+          invalid->problems.find("\"origin\":\"bot:b1\"") != std::string::npos);
+    CHECK(fixed && first && fixed->file_ok && fixed->problems == "[]" && fixed->sha == first->sha &&
+          fixed->applied_ms == first->applied_ms);
+    CHECK(rig.brain && rig.brain->configs == 1);                                       // không gọi lại bộ não
+    CHECK(std::find(rig.store.running_clears.begin(), rig.store.running_clears.end(),
+                    std::pair<std::string, std::string>{"b1", "wk-test"}) != rig.store.running_clears.end());
+    CHECK(!rig.store.running);                                                         // dừng thì xóa
+}
+#endif
+
 // Thiếu mật khẩu thì không chạy.
 void missing_password() {
     unsetenv("KTM_BOT_PASSWORD");
@@ -630,6 +688,9 @@ int main() {
     session_lifecycle();
     behavior_invalid_blocks_lease();
     behavior_reload();
+#ifdef KTMBOT_RUNNING_CONFIG_CRITERIA
+    behavior_running_reported();
+#endif
     missing_password();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "worker run test PASS\n";
