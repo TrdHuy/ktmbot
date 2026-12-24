@@ -45,7 +45,7 @@ thật, mục "Tổ đội thật" bên dưới (contract B6).
 | Báo đổi gia tộc, bang | 50122 `roleID:guildID:guildRank:familyID:familyRank:office` tới mọi người trong 9 ô quanh role; ktmcore ghi vào thẻ 6, 38, 8, 39 của role. RoleData lúc vào game cũng có thẻ 6 (bang), 8 (gia tộc), 38, 39 (chức); không có tên gia tộc | `Network/KT_TCPHandler_RoleFightProperties.cs:434-447`; `Network/Data/Role/RoleData.cs:45-58, 237-244`; ktmcore `src/state/updates.cpp:58-74` |
 
 Lỗi có sẵn phát hiện khi khảo sát: `core_adapter.hpp` `encode_guild_leave` gửi 50112 (giải tán bang). Contract B6 cấm
-50112; PR cài đặt sửa thành 50121.
+50112; đã sửa thành 50121.
 
 ### Tổ đội thật (`rules_dir` rỗng)
 
@@ -125,7 +125,7 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
 - Cấm: 50082 (tạo gia tộc), 50086 (giải tán gia tộc), 50100 (tạo bang), 50112 (giải tán bang), 50084, 50089, 50090,
   50103, 50104, 50117 (quản lý). Lỗi cổng gửi: `indeterminate`, không gửi lại; mất kết nối: như tổ đội thật.
 
-### Tiêu chí xong (cờ `KTMBOT_B6_CRITERIA`)
+### Tiêu chí xong (đạt, chạy ở mọi lần build)
 
 `module_gameplay_social_b6_criteria` (`tests/b6_criteria_test.cpp`): server giả bằng World của ktmcore, Mover giả.
 

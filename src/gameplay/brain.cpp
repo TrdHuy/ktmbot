@@ -1,6 +1,7 @@
 // File lắp ráp của gameplay (architecture §8 quy tắc 8): dựng các module con qua contract của chúng,
 // nối bằng giao diện trong ports.hpp, và cài make_brain. Bộ não: sống sót trước, rồi nhặt đồ,
-// rồi Outfitter (B4) khi có việc và hoạt động không bận, rồi hoạt động đứng đầu danh sách đang bật và sẵn sàng (chọn
+// rồi tổ đội, gia tộc (B6), rồi đi theo đội trưởng (B6) thay cho Outfitter và hoạt động khi đang theo, không thì
+// Outfitter (B4) khi có việc và hoạt động không bận, rồi hoạt động đứng đầu danh sách đang bật và sẵn sàng (chọn
 // lại sau mỗi activity_check_ms của config hành vi).
 #include "brain_impl.hpp"
 #include "activities/contract/activities.hpp"
@@ -10,6 +11,7 @@
 #include "loot/contract/loot.hpp"
 #include "movement/contract/movement.hpp"
 #include "quest/contract/quest.hpp"
+#include "social/contract/social.hpp"
 #include "survival/contract/survival.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
 #include <algorithm>
@@ -90,6 +92,11 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Outfitter> outfitter_;
     std::unique_ptr<Crafter> crafter_;
     std::unique_ptr<Activity> main_quest_;
+    std::unique_ptr<Capability> party_;
+    std::unique_ptr<social::Follower> follower_;
+    std::unique_ptr<Capability> clan_;
+    std::shared_ptr<const contracts::GameData> data_;
+    bool follow_logged_=false;
     std::shared_ptr<const contracts::BehaviorConfig> config_;   // bản hợp lệ mới nhất worker đưa vào
     std::vector<std::string> ranked_;
     std::string activity_;
@@ -99,7 +106,7 @@ class GameBrain final : public contracts::Brain {
     bool failed_=false;
     std::vector<Capability*> all()const{
         return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),main_quest_.get()};
+                crafter_.get(),main_quest_.get(),party_.get(),follower_.get(),clan_.get()};
     }
     bool busy_except(const Capability* skip)const{
         for(const auto* c:all())if(c!=skip&&c->status().busy)return true;
@@ -122,6 +129,33 @@ public:
         crafter_=children.crafter(data,*buyer_);
         if(!outfitter_||!crafter_)throw std::runtime_error("outfitter or crafter unavailable");
         main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
+        data_=data;
+        party_=children.party?children.party(data,{""}):social::make_party(data,{""});
+        social::FollowPorts follow{*mover_,[this](int from,contracts::Point here,int to,int level){
+            return map_entry(from,here,to,level);}};
+        follower_=children.follower?children.follower(data,std::move(follow)):social::make_follower(data,std::move(follow));
+        clan_=children.clan?children.clan(data):social::make_clan(data);
+        if(!party_||!follower_||!clan_)throw std::runtime_error("social unavailable");
+    }
+    // Điểm vào map to_map theo đúng luật đường đi của Mover (plan_route, route_* của config hiện tại): nơi đến của
+    // chặng cuối. Không có GameData, config hoặc đường thì nullopt.
+    [[nodiscard]] std::optional<contracts::Point> map_entry(int from,contracts::Point here,int to,int level)const{
+        if(!data_||!config_)return {};
+        const int goals[]={to};
+        const movement::RouteRules rules{level,int(config_->integer("route_danger_margin")),config_->flag("route_travel"),
+            config_->integer("route_travel_max_price"),{}};
+        const auto plan=movement::plan_route(*data_,from,here,goals,rules);
+        if(plan.legs.empty())return {};
+        return plan.legs.back().arrive;
+    }
+    // Một con tổ đội/gia tộc: chỉ khi nó bận hoặc không con nào khác bận. idle thì nhịp đi tiếp.
+    std::optional<TickResult> social_turn(Capability& child,GameIo& io){
+        if(!child.status().busy&&busy_except(&child))return {};
+        const auto r=child.tick(io);
+        if(r==TickResult::failed)return failed(child);
+        if(r==TickResult::reload)return r;
+        if(r!=TickResult::idle)return TickResult::working;
+        return {};
     }
     // Bản mới chuyển cho mọi con và nhịp click; danh sách hoạt động dựng lại và chọn lại ở nhịp kế tiếp.
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
@@ -164,6 +198,32 @@ public:
         if(looter_->status().busy||!busy_except(looter_.get())){
             const auto r=looter_->tick(io);
             if(r==TickResult::failed)return failed(*looter_);
+            if(r==TickResult::reload)return r;
+            if(r!=TickResult::idle)return TickResult::working;
+        }
+        for(auto* child:{party_.get(),clan_.get()})
+            if(auto r=social_turn(*child,io))return *r;
+        // Theo đội trưởng: hoạt động chỉ làm xong việc dở, không Outfitter, không chọn hoạt động. Follower còn bận
+        // (vừa thôi theo, đang dừng Mover) thì tick cho nó dừng hẳn.
+        if(follower_->following(io)){
+            if(!follow_logged_){
+                std::cout<<"activity=follow_leader\n"<<std::flush;
+                follow_logged_=true;activity_="follow_leader";
+            }
+            main_quest_->set_active(false);
+            Capability& turn=main_quest_->status().busy?static_cast<Capability&>(*main_quest_):*follower_;
+            const auto r=turn.tick(io);
+            if(r==TickResult::failed)return failed(turn);
+            if(r==TickResult::reload)return r;
+            return TickResult::working;
+        }
+        if(follow_logged_){
+            // Thôi theo: chọn lại hoạt động ngay ở nhịp này.
+            follow_logged_=false;activity_known_=false;next_activity_=0;
+        }
+        if(follower_->status().busy){
+            const auto r=follower_->tick(io);
+            if(r==TickResult::failed)return failed(*follower_);
             if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }

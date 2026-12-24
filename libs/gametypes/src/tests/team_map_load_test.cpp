@@ -1,6 +1,5 @@
 // Tiêu chí xong của contract B6 cho bộ đọc (architecture §9): quyền tổ đội của map (MapInfo::team) đọc từ thẻ <Team>
-// của MapSetting.xml như server (GameMap.cs:375-381), thay bảng map viết tay trong party.txt của lượt chạy QA. Chỉ
-// build khi bật -DKTMBOT_B6_CRITERIA=ON; PR cài đặt bộ đọc bỏ cờ cho test này.
+// của MapSetting.xml như server (GameMap.cs:375-381), thay bảng map viết tay trong party.txt của lượt chạy QA.
 // Ca đổi config: server đổi một cờ trong MapSetting.xml thì nạp lại thấy ngay, không sửa code.
 #include "../contract/gamedata.hpp"
 #include <cstdlib>

@@ -186,8 +186,7 @@ Thay bảng map viết tay trong `party.txt` của lượt chạy QA (quyền t�
   bot không thao tác đội). 292/292 MapSetting.xml của config QA có thẻ này.
 - Đội tối đa 6 người là hằng của server (`KTTeamManager.MaxTeamSize`, `Logic/Manager/Player/Features/KTTeamManager.cs:17`),
   không có trong config: module tổ đội ghi hằng kèm dòng trích dẫn, không đặt ở đây.
-- Tiêu chí xong: `src/tests/team_map_load_test.cpp` (test `gamedata_team_map`, cờ `KTMBOT_B6_CRITERIA`) đạt và bỏ cờ
-  cho test này; `real_config_probe` in thêm `team` của map 6 và một map `AllowTeam = false`.
+- Tiêu chí xong: `src/tests/team_map_load_test.cpp` (test `gamedata_team_map`) đạt, chạy ở mọi lần build; `real_config_probe` in thêm `team` của map 6 và một map `AllowTeam = false`.
 
 ## Config hành vi (contract config-hanh-vi)
 

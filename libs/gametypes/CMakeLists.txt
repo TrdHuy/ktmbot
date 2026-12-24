@@ -47,13 +47,8 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-skill-cost-test src/tests/skill_cost_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-skill-cost-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_skill_cost COMMAND ktmbot-gamedata-skill-cost-test)
-  # Tiêu chí xong của contract B6 (đi theo đội trưởng, gia tộc, bang hội): MapInfo::team từ MapSetting.xml. Cùng cờ
-  # bật tiêu chí của social (module_gameplay_social_b6_criteria) và bộ não (module_gameplay_b6_criteria); mỗi PR cài
-  # đặt bỏ điều kiện cho test của mình.
-  option(KTMBOT_B6_CRITERIA "Build và chạy test tiêu chí xong của contract B6 (đi theo đội trưởng, gia tộc, bang hội)" OFF)
-  if(KTMBOT_B6_CRITERIA)
-    add_executable(ktmbot-gamedata-team-map-test src/tests/team_map_load_test.cpp)
-    target_link_libraries(ktmbot-gamedata-team-map-test PRIVATE ktmbot_lib_gametypes)
-    add_test(NAME gamedata_team_map COMMAND ktmbot-gamedata-team-map-test)
-  endif()
+  # Tiêu chí xong của contract B6: MapInfo::team từ thẻ <Team> của MapSetting.xml (src/AGENTS.md).
+  add_executable(ktmbot-gamedata-team-map-test src/tests/team_map_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-team-map-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_team_map COMMAND ktmbot-gamedata-team-map-test)
 endif()

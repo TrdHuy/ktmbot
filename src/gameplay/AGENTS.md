@@ -69,9 +69,10 @@ Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md
   bận; trả `idle` thì đi tiếp); rồi theo đội trưởng: `follower->following(io)` thì `main_quest->set_active(false)`,
   hoạt động đang bận thì chỉ tick hoạt động cho xong việc dở, không thì tick Follower; không tick Outfitter và không
   chọn hoạt động trong lúc theo. `activity()` trả `follow_leader`, log `activity=follow_leader` khi bắt đầu theo; thôi
-  theo thì chọn lại hoạt động ngay ở nhịp đó (log `activity=<id|none>`).
+  theo thì chọn lại hoạt động ngay ở nhịp đó (log `activity=<id|none>`). Không theo mà Follower còn bận (vừa thôi
+  theo, Mover đang dừng) thì tick Follower trước Outfitter để nó `cancel` và dừng hẳn.
 - Follower `failed` thì bộ não `failed` với lý do của Follower; `party`, `clan` `failed` cũng vậy.
-- Tiêu chí xong (cờ `KTMBOT_B6_CRITERIA`): `module_gameplay_b6_criteria` (`tests/b6_criteria_test.cpp`): dựng đủ ba
+- Tiêu chí xong (đạt, chạy ở mọi lần build): `module_gameplay_b6_criteria` (`tests/b6_criteria_test.cpp`): dựng đủ ba
   con với đúng cổng (`rules_dir` rỗng, `entry` có), chuyển config; `following = false` thì chính tuyến chạy như cũ;
   `following = true` thì Follower được tick, Outfitter không, `activity()` là `follow_leader`; thôi theo thì quay về
   chính tuyến; `party`, `clan` được tick khi rảnh; `observe`, `interrupted` tới cả ba; `entry` trả điểm đến của cổng
