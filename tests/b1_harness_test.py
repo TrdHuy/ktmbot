@@ -98,14 +98,14 @@ class PotionPersistenceTest(unittest.TestCase):
             'KT_Drop/MonsterDropRate.xml':'<Root/>'}.items():
             f.fixture.write(config/rel,text)
         f.rules=f.source_rules()
-        f.original['potion-source']=f.result['potion-source']=f.rules['source_sha'];f.sync()
+        f.original['potion-source']=f.result['potion-source']=fixture.GAME_SHA;f.sync()
         self.add_cast()
         self.evidence=f.bundle/'evidence';self.evidence.mkdir()
 
     def add_cast(self):
         f=self.f
         f.receipts.append(('bot','cast-1','b1.combat.cast','confirmed',
-            'server hunt-cast task=101;map=35;xp=50;level=1;monster=44;actor=901;hp-before=10;hp-after=0;damage=10;hit-kind=4'))
+            'server hunt-cast task=101;map=35;xp=50;level=1;monster=44;actor=901;hp-before=10;hp-after=0;damage=10;hit-kind=4;skill=1'))
         f.events[-1:-1]=[
             ('C',45009,fixture.numeric([(1,1),(2,2),(3,901),(4,10),(5,10)]),120.5,1),
             ('S',45009,fixture.numeric([(1,19)]),120.6,1),
@@ -114,7 +114,7 @@ class PotionPersistenceTest(unittest.TestCase):
     def expected(self):
         f=self.f
         return expected_mainline(f.bundle,f.before,f.chain,{101:1},wire_capture=f.capture(),
-            receipts=f.receipts,potion_intents=f.contexts,potion_options=f.options)
+            receipts=f.receipts,potion_intents=f.contexts,potion_options=f.options,game_sha=fixture.GAME_SHA)
 
     def test_real_potion_ledger_changes_expected_bag_before_db_comparison(self):
         f=self.f;wanted=self.expected()
@@ -131,7 +131,7 @@ class PotionPersistenceTest(unittest.TestCase):
     def test_original_component_report_equals_saved_expected_proof(self):
         f=self.f
         proof=check_potion_receipts(f.bundle,f.before,f.chain,f.receipts,f.contexts,
-                                   f.options,f.capture(),self.evidence)
+                                   f.options,f.capture(),self.evidence,fixture.GAME_SHA)
         saved=json.loads((self.evidence/'potion-oracle.json').read_text())
         self.assertEqual(saved['result'],'PASS');self.assertFalse(saved['full_e2e_pass'])
         self.assertEqual(proof,self.expected()['potion_consumption'])
@@ -139,7 +139,7 @@ class PotionPersistenceTest(unittest.TestCase):
     def test_not_exercised_does_not_become_a_db_pass(self):
         f=self.f
         with self.assertRaisesRegex(RuntimeError,'NOT_EXERCISED'):
-            check_potion_receipts(f.bundle,f.before,f.chain,[],[],f.options,f.capture(),self.evidence)
+            check_potion_receipts(f.bundle,f.before,f.chain,[],[],f.options,f.capture(),self.evidence,fixture.GAME_SHA)
         saved=json.loads((self.evidence/'potion-oracle-fail.json').read_text())
         self.assertEqual(saved['coverage'],'NOT_EXERCISED')
         self.assertFalse((self.evidence/'potion-oracle.json').exists())

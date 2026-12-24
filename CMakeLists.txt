@@ -56,6 +56,8 @@ if(BUILD_TESTING)
   add_test(NAME hunt_source_guard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hunt_source_guard_test.py")
   add_test(NAME dashboard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
   add_test(NAME dashboard_watch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_test.py")
+  # Đọc log worker theo định dạng hiện tại (main-hunt=HIT skill=, main-route=PLAN, behavior-config=...), mẫu log thật.
+  add_test(NAME worker_log COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_log_test.py")
   # Contract config hành vi (config/README.md): schema đúng tập con đã chốt, không có giá trị mặc định.
   add_test(NAME behavior_schema COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_schema_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
   # Giá trị mặc định (owner duyệt): đủ khóa, đúng schema.

@@ -2,8 +2,14 @@
 """Local-only gameplay integration harness; never silently treats a reduced/old backend as acceptance.
 
 Start a real isolated QA server first. Resource metadata is taken from the same
-bundle the server runs. This harness writes only worker policies and BotStore
-through the normal Manager API; it does not seed GameDB or alter rules.
+bundle the server runs. This harness writes only BotStore and per-bot behavior config
+(config/README.md) through the normal Manager API; it does not seed GameDB or alter rules.
+
+Worker hiện tại (worker::run + bộ não gameplay) lấy map, NPC, cổng, quái, nhiệm vụ thẳng từ KTM_BOT_GAME_CONFIG và
+mọi ngưỡng từ config hành vi: harness không còn ghi policy.txt hay file luật ghim SHA (hunt-food.txt, ground-loot,
+quest-shop, item-use...). Các tùy chọn QA cũ được đổi thành khóa config hành vi tương ứng của bot. Lane portal, party
+và forced disconnect đã chuyển thành test hành vi C++ (tests/gameplay/s4_brain.cpp, src/gameplay/social/tests,
+src/worker/tests/run_test.cpp) vì worker từ chối cờ QA của đường cũ.
 """
 import argparse
 import hashlib
@@ -28,14 +34,15 @@ from monster_drop_oracle import read_role_money_events
 from quest_hunt_source import hunt_rules
 from quest_shop_source import rules_for
 from supply_oracle import tavern_rules
-from quest_food_source import food_rules, write_food_policy
-from quest_loot_source import loot_rules, write_loot_policy
+from quest_food_source import food_rules
+from quest_loot_source import loot_rules
 from loot_oracle import OPERATION as LOOT_OPERATION, read_loot_intents, validated_loot_ledger
-from quest_potion_source import potion_rules, write_potion_policy
+from quest_potion_source import potion_rules
 from potion_oracle import OPERATION as POTION_OPERATION, read_potion_intents, validated_potion_ledger
-from movement_oracle import LOG_STAMP, read_movement_intents, validated_movement_ledger
+from movement_oracle import read_movement_intents, validated_movement_ledger
 from food_oracle import OPERATION as FOOD_OPERATION, read_food_intents, validated_food_ledger
-from quest_recovery_source import recovery_rules, write_recovery_policy
+from quest_recovery_source import recovery_rules
+import worker_log
 from recovery_oracle import OPERATIONS as RECOVERY_OPERATIONS, REVIVE, read_recovery_intents, validated_recovery_ledger
 
 
@@ -63,53 +70,6 @@ def map_metadata(bundle, map_id):
     return root / 'MapConfig' / entry[0].attrib['MapCode']
 
 
-# Allow only reviewed script content, not a guessed dialog option. The script
-# advances the objective at OnUse, but deducts the item only on successful
-# OnSelection; the worker must observe both. IDs are resolved from XML below.
-REVIEWED_USE_SCRIPTS = {
-    '535d4254ee480a01c7e08de257088c90c3d9528c81dadf91e5714d139043e769': (-1, 'Đốt pháo'),
-}
-
-
-def prepare_item_use(bundle, directory, folder, map_id, tasks):
-    resources = bundle / 'resources'
-    flags = ET.parse(folder / 'MapSetting.xml').getroot().find('Item')
-    if flags is None or flags.get('AllowUseItem') != 'true':
-        return []
-    # Do not guess the syntax of a nonempty deny list.
-    if flags.get('BanItems', ''):
-        return []
-    items_file = resources / 'Config/Config/KT_Item/Other/scriptitem.xml'
-    scripts_file = resources / 'LuaScripts/ScriptIndex.xml'
-    items = {int(x.attrib['ItemID']): x.attrib for x in ET.parse(items_file).iter('ItemData')}
-    scripts = {int(x.attrib['ID']): x.attrib['Dir'] for x in ET.parse(scripts_file).iter('Script')}
-    rows, evidence = [], []
-    for item_id in sorted({int(t['PropsName']) for t in tasks if t.get('TargetType') == '4'
-                           and t.get('PropsName', '').isdigit()}):
-        item = items.get(item_id)
-        if not item or item.get('DeductOnUse') != 'false':
-            continue
-        relative = scripts.get(int(item['ScriptID']))
-        if not relative:
-            continue
-        root = (resources / 'LuaScripts').resolve()
-        script = (root / relative).resolve()
-        require(script.is_relative_to(root) and script.is_file(), 'invalid item script path')
-        sha = digest(script)
-        if sha not in REVIEWED_USE_SCRIPTS:
-            continue
-        choice, label = REVIEWED_USE_SCRIPTS[sha]
-        rows.append(f'{map_id} {item_id} {int(item["ReqLevel"])} {choice} {sha} {json.dumps(label, ensure_ascii=False)}\n')
-        evidence.append({'item': item_id, 'script': relative, 'script_sha256': sha,
-                         'item_config_sha256': digest(items_file), 'script_index_sha256': digest(scripts_file),
-                         'map_setting_sha256': digest(folder / 'MapSetting.xml')})
-    if rows:
-        data = ''.join(rows).encode()
-        (directory / 'item-use.txt').write_bytes(data)
-        (directory / 'item-use.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
-    return evidence
-
-
 def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100, map_ids=(6,), completed_prefix=0,
                      food_items=(), recovery_options=None, loot_options=None, potion_options=None,
                      movement_options=None, movement_cancel=None, food_shop=False):
@@ -129,7 +89,7 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
     require(len(map_ids)<=16 and 6 in map_ids and len(set(map_ids))==len(map_ids),'invalid bounded map selection')
     directory.mkdir()
     # Worker đọc SystemTasks.xml, map, NPC, cổng, quái thẳng từ KTM_BOT_GAME_CONFIG; ở đây chỉ dựng
-    # chỉ mục để đối chiếu bằng chứng, không ghi ra thư mục chính sách.
+    # chỉ mục để đối chiếu bằng chứng. Thư mục chỉ giữ bằng chứng nguồn (*.json), worker không đọc.
     map_config=bundle/'resources/Config/Config/KT_Map/MapConfig.xml'
     levels={int(x.attrib['ID']):int(x.attrib['MapLevel']) for x in ET.parse(map_config).iter('Map')}
     index,npcs,portals='', '', []
@@ -163,54 +123,48 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
             portals.append(f'{map_id} {gid} {dest} {levels[dest]} {x} {y} {ex} {ey} {radius} {ax} {ay}\n')
     config = digest(task_file)
     index_sha = hashlib.sha256((index + npcs).encode()).hexdigest()
-    # policy.txt chỉ còn giới hạn lối chơi; max_completed giới hạn lượt QA.
-    (directory / 'policy.txt').write_text(f'750 120000 15000 100000 128 2 40 {count-completed_prefix}\n')
-    (directory / 'npc-probe.txt').write_text('4 200\n')
-    item_evidence = prepare_item_use(bundle, directory, folder, 6, [tasks[x] for x in expected])
+    # Giới hạn lượt QA và công tắc từng phần: khóa config hành vi của bot (thay policy.txt và các file luật cũ).
+    behavior = {'quest_max_completed': count-completed_prefix}
     shop_rules=rules_for(bundle,folder,6,[tasks[x] for x in expected])
     if shop_rules:
         require(0<max_shop_spend<=2147483647,'invalid isolated QA bound-silver spending cap')
-        rows=[]
-        for r in shop_rules:
-            rows.append(f'{r["map"]} {r["npc"]} {r["item"]} {r["offer"]} {r["tab"]} {r["choice"]} {r["price"]} {max_shop_spend} {r["config_sha"]} {json.dumps(r["label"],ensure_ascii=False)}\n')
-        data=''.join(rows).encode()
-        (directory/'quest-shop.txt').write_bytes(data)
-        (directory/'quest-shop.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
+        behavior['buy_max_spend'] = max_shop_spend
     hunts=[]
     for map_id in sorted(map_ids):
         hunts.extend(hunt_rules(bundle,map_metadata(bundle,map_id),map_id,[tasks[x] for x in expected]))
-    if hunts:
-        # Luật săn của worker lấy từ GameData; hunts ở đây chỉ để đối chiếu bằng chứng.
-        # Bounded QA recovery policy for reviewed explicit pre-action denials.
-        (directory/'hunt-policy.txt').write_text('8\n')
     food = None
     loot = None
     if loot_options is not None:
         require(hunts and completed_prefix == 0, 'ground-loot QA requires a fresh reviewed source hunt')
         selections = sorted({(row['map'], row['monster']) for row in hunts})
         loot = loot_rules(bundle, selections)
-        write_loot_policy(directory, loot, **loot_options)
+        behavior.update(loot=True, loot_radius=loot_options['radius'], loot_reply_ms=loot_options['reply_ms'],
+                        loot_gap_ms=loot_options['request_gap_ms'], loot_max_requests=loot_options['max_requests'])
         (directory/'ground-loot-source.json').write_text(json.dumps(loot, indent=2)+'\n')
+    else:
+        behavior['loot'] = False
     if food_items:
         require(hunts, 'explicit food policy requires a reviewed source hunt')
         food = food_rules(bundle, food_items, sorted({row['map'] for row in hunts}))
-        write_food_policy(directory, food)
         (directory/'hunt-food-source.json').write_text(json.dumps(food, indent=2)+'\n')
+        behavior.update(food_eat=True, food_buy=bool(food_shop))
         if food_shop:
-            # Restock at the reviewed tavern; spending per purchase is bounded by the 50-portion batch cap.
+            # Mua lại ở tửu lâu theo GameData; bằng chứng nguồn chỉ để đối chiếu.
             shop = tavern_rules(bundle, food_items)
-            data = ''.join(f'{x["map"]} {x["npc"]} {x["item"]} {x["offer"]} {x["tab"]} {x["choice"]} {x["price"]} '
-                           f'{50*x["price"]} {x["currency"]} {x["config_sha"]} {json.dumps(x["label"],ensure_ascii=False)}\n'
-                           for x in shop).encode()
-            (directory/'food-shop.txt').write_bytes(data)
-            (directory/'food-shop.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
             (directory/'food-shop-source.json').write_text(json.dumps(shop, indent=2, ensure_ascii=False)+'\n')
+    else:
+        behavior.update(food_eat=False, food_buy=False)
     recovery = None
     if recovery_options is not None:
         require(hunts, 'recovery QA requires a reviewed source hunt')
         recovery = recovery_rules(bundle, **{k: v for k, v in recovery_options.items() if k != 'optional'})
-        write_recovery_policy(directory, recovery)
+        behavior.update(revive=True, revive_max=recovery_options['max_revives'],
+                        sit_hp_percent=recovery_options['hp_percent'], sit_timeout_ms=recovery_options['sit_timeout_ms'])
+        if 'sit_entry_settle_ms' in recovery_options:
+            behavior['sit_entry_settle_ms'] = recovery_options['sit_entry_settle_ms']
         (directory/'hunt-recovery-source.json').write_text(json.dumps(recovery, indent=2)+'\n')
+    else:
+        behavior['revive'] = False
     potion = None
     if potion_options is not None:
         require(hunts and completed_prefix == 0, 'potion QA requires a fresh reviewed hunt')
@@ -218,64 +172,34 @@ def prepare_mainline(bundle, directory, count, resource_sha, max_shop_spend=100,
             potion_options['map_ids'], hp_percent=potion_options['hp_percent'],
             mp_percent=potion_options['mp_percent'], max_uses=potion_options['max_uses'],
             reply_ms=potion_options['reply_ms'])
-        write_potion_policy(directory, potion)
+        behavior.update(potion=True, potion_hp_percent=potion_options['hp_percent'],
+                        potion_mp_percent=potion_options['mp_percent'], potion_max_uses=potion_options['max_uses'],
+                        potion_reply_ms=potion_options['reply_ms'])
+    else:
+        behavior['potion'] = False
     if movement_options is not None:
         require(completed_prefix == 0 and
                 all(movement_options[k] == v for k, v in
                     (('arrival_tolerance', 40), ('max_wait_ms', 120000), ('max_waypoints', 128))),
                 'movement QA must match generated host route policy')
-        (directory/'movement-recovery.txt').write_text(
-            'limit {max_repaths} {reload_timeout_ms} {retry_delay_ms}\n'.format(**movement_options))
+        behavior.update(stuck_recovery=True, stuck_max_repaths=movement_options['max_repaths'],
+                        stuck_reload_timeout_ms=movement_options['reload_timeout_ms'],
+                        stuck_retry_ms=movement_options['retry_delay_ms'],
+                        arrival_tolerance=movement_options['arrival_tolerance'],
+                        move_wait_ms=movement_options['max_wait_ms'], max_waypoints=movement_options['max_waypoints'])
         (directory/'movement-recovery-source.json').write_text(json.dumps({
-            'options':movement_options, 'policy_sha256':digest(directory/'policy.txt'),
+            'options':movement_options, 'behavior':{k: v for k, v in behavior.items() if k.startswith('stuck_')},
             'source':'source-qualified normal C107/C413 + disconnect/fresh S104 reconciliation',
             'fresh104_payload_captured':False},indent=2)+'\n')
-    if movement_cancel is not None:
-        require(movement_options is not None, 'QA movement cancellation requires explicit movement policy')
-        (directory/'qa-movement-cancel.txt').write_text(
-            'once {delay_ms} {continue_after_reconcile}\n'.format(**movement_cancel))
+    require(movement_cancel is None, 'QA movement cancellation hook was removed with the old worker')
     print(json.dumps({'scenario': 'mainline', 'expected_tasks': expected, 'task_sha256': config,
                       'reviewed_hunt_rules':hunts,'completed_prefix':completed_prefix,
-                      'map_index_sha256': index_sha, 'reviewed_item_scripts': item_evidence,
+                      'map_index_sha256': index_sha, 'behavior': behavior,
                       'reviewed_shop_rules':shop_rules,'reviewed_food':food,'reviewed_recovery':recovery,
                       'reviewed_ground_loot':loot, 'reviewed_potions':potion,
                       'movement_options':movement_options, 'qa_movement_cancel':movement_cancel,
                       'map_ids':list(map_ids),'portal_index_sha256':hashlib.sha256(''.join(portals).encode()).hexdigest()}), flush=True)
-    return expected
-
-
-def prepare_party(bundle, directory, resource_sha, capacity, leave=False):
-    folder = map_metadata(bundle, 6)
-    flags = ET.parse(folder / 'MapSetting.xml').getroot().find('Team')
-    require(flags is not None and flags.get('AllowTeam') == 'true', 'party disabled')
-    permissions = [flags.attrib[x] for x in ('AllowCreateTeam','AllowInviteToTeam','AllowJoinTeam','AllowLeaveTeam')]
-    require(all(x in ('true','false') for x in permissions), 'invalid map permissions')
-    require(2 <= capacity <= 64, 'verify capacity from source first')
-    directory.mkdir()
-    (directory / 'party.txt').write_text(f"{resource_sha} 20000 1500 128 512 4 200\n6 {' '.join(str(int(x == 'true')) for x in permissions)} {capacity}\n")
-    (directory / 'chat.txt').write_text('Hello party\nReady for quest\n')
-    if leave:
-        require(permissions[3]=='true','source does not permit party leave in this map')
-        (directory / 'party-leave.txt').write_text('QA cooperative goal complete\n')
-
-
-def prepare_portal(bundle, directory, resource_sha, destination):
-    folder = map_metadata(bundle, 6)
-    map_metadata(bundle, destination)
-    gates = [x.attrib for x in ET.parse(folder / 'teleports.xml').iter('Teleport') if int(x.get('To', '-1')) == destination]
-    require(len(gates) == 1, 'unique gate required')
-    gate = gates[0]; x,y,ex,ey,radius,gid = map(int, (gate['X'],gate['Y'],gate['ToX'],gate['ToY'],gate['Radius'],gate['Code']))
-    size = ET.parse(folder / 'Obs.xml').getroot().attrib
-    width,height = int(size['MapWidth']),int(size['MapHeight'])
-    cols = 1 << (((width+19)//20-1).bit_length()); rows = 1 << (((height+19)//20-1).bit_length())
-    raw = (folder/'Obs.txt').read_bytes()
-    require(len(raw) == cols*rows and radius > 40, 'invalid source gate/mask')
-    points = [(x,y)] + [(x+dx,y+dy) for dx in range(-radius,radius+1,20) for dy in range(-radius,radius+1,20)]
-    valid = [p for p in points if 0 <= p[0] < width and 0 <= p[1] < height and math.hypot(p[0]-x,p[1]-y)+40<radius and raw[(p[0]//20)*rows+p[1]//20]==1]
-    require(valid, 'no walkable approach'); tx,ty=min(valid,key=lambda p:math.hypot(p[0]-x,p[1]-y))
-    directory.mkdir(); (directory/'Obs.txt').write_bytes(raw)
-    (directory/'move.txt').write_text(f'6 {width} {height} {tx} {ty} 50000 100000 128 2 40 {resource_sha}\n')
-    (directory/'portal.txt').write_text(f'{gid} {destination} {ex} {ey} {radius} {x} {y}\n')
+    return expected, behavior
 
 
 def terminal_receipt(operation, status, receipt, *, validated_movement=False):
@@ -285,10 +209,10 @@ def terminal_receipt(operation, status, receipt, *, validated_movement=False):
             r'server hunt-rejected task=\d+;map=\d+;actor=\d+;ack=(?:0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17|18|19;target-dead=1)',receipt)))))
 
 
-def check_food_receipts(bundle, before, chain, rows, contexts, items, maps, evidence):
+def check_food_receipts(bundle, before, chain, rows, contexts, items, maps, evidence, game_sha=None):
     """Preserve a concrete failure even if expected-state calculation raises."""
     try:
-        proof = validated_food_ledger(bundle, before, chain, rows, contexts, items, maps)
+        proof = validated_food_ledger(bundle, before, chain, rows, contexts, items, maps, game_sha)
         if items:
             require(proof is not None and proof['confirmed_uses'] > 0,
                     'explicit food QA policy did not exercise a confirmed normal-food use')
@@ -394,10 +318,10 @@ def check_recovery_exposure(log, timeout, evidence):
     return proof
 
 
-def check_recovery_receipts(bundle, before, chain, rows, contexts, options, capture, evidence):
+def check_recovery_receipts(bundle, before, chain, rows, contexts, options, capture, evidence, game_sha=None):
     """Keep wire/journal validation separate from the final persisted comparison."""
     try:
-        proof = validated_recovery_ledger(bundle, before, chain, rows, contexts, options, capture)
+        proof = validated_recovery_ledger(bundle, before, chain, rows, contexts, options, capture, game_sha)
     except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
         (Path(evidence)/'recovery-oracle-fail.json').write_text(json.dumps({
             'result': 'FAIL', 'stage': 'recovery source/journal/raw-wire validation', 'error': str(exc),
@@ -594,9 +518,9 @@ def check_movement_fault(capture, movement_proof, enabled, evidence):
         raise
 
 
-def check_potion_receipts(bundle, before, chain, rows, contexts, options, capture, evidence):
+def check_potion_receipts(bundle, before, chain, rows, contexts, options, capture, evidence, game_sha=None):
     try:
-        proof = validated_potion_ledger(bundle, before, chain, rows, contexts, options, capture)
+        proof = validated_potion_ledger(bundle, before, chain, rows, contexts, options, capture, game_sha)
         if proof is not None:
             require(proof['confirmed_uses'] > 0, 'potion NOT_EXERCISED')
             (Path(evidence)/'potion-oracle.json').write_text(json.dumps(
@@ -629,10 +553,10 @@ def check_movement_receipts(bundle, before, chain, rows, contexts, options, canc
 
 
 def check_loot_receipts(bundle, before, chain, rows, contexts, selections, options,
-                        capture, evidence, required=False):
+                        capture, evidence, required=False, game_sha=None):
     try:
         proof = validated_loot_ledger(bundle, before, chain, rows, contexts,
-                                      selections, capture, options)
+                                      selections, capture, options, game_sha)
         require(not required or proof is not None and proof['confirmed_pickups'] > 0,
                 'ground-loot NOT_EXERCISED: no independently confirmed natural pickup')
         if proof is not None:
@@ -661,6 +585,11 @@ def run(args):
                       'fixture':fixture,'resource_sha256':resource_sha,'manager_sha256':digest(args.manager),
                       'worker_sha256':digest(args.worker)}),flush=True)
     require(os.environ.get('KTM_BOT_PASSWORD'), 'QA credential required')
+    # Worker hiện tại từ chối KTM_BOT_PARTY_DIR/KTM_BOT_QA_MOVE_DIR; lane party/portal là test hành vi C++.
+    require(args.scenario == 'mainline', 'party/portal lanes moved to C++ behavior tests (s4_brain, social party_lane)')
+    require(not args.allocate, '--allocate removed: build allocates potential from behavior config (potential_mode)')
+    require(getattr(args, 'qa_recovery_exposure_ms', None) is None,
+            '--qa-recovery-exposure-ms removed: worker QA admission hold was deleted with the old worker')
     oracle=None
     if args.db_oracle:
         require(args.scenario=='mainline' and not args.allocate, 'DB oracle currently supports fixed-reward mainline only')
@@ -720,10 +649,11 @@ def run(args):
     root=args.evidence.resolve(); root.mkdir(parents=True,exist_ok=False)
     directory=root/'knowledge'
     expected=None
-    if args.scenario=='mainline': expected=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,seeded[2] if seeded else len(prefix),food_items,recovery_options,loot_options,potion_options,movement_options,movement_cancel,getattr(args,'food_shop',False))
-    elif args.scenario=='party': prepare_party(bundle,directory,resource_sha,args.team_capacity,args.party_leave)
-    else: prepare_portal(bundle,directory,resource_sha,args.destination)
-    prepare_recovery_exposure(directory,recovery_exposure_timeout,root)
+    expected,behavior=prepare_mainline(bundle,directory,args.count,resource_sha,args.max_shop_spend,args.mainline_maps,seeded[2] if seeded else len(prefix),food_items,recovery_options,loot_options,potion_options,movement_options,movement_cancel,getattr(args,'food_shop',False))
+    # Config hành vi của lượt: schema và mặc định của đúng bản repo này, ghi đè riêng bot qua API manager.
+    behavior_dir=root/'behavior'; behavior_dir.mkdir()
+    for name in ('behavior.schema.json','behavior.default.json'):
+        (behavior_dir/name).write_bytes((Path(__file__).resolve().parent.parent/'config'/name).read_bytes())
     if movement_fault:
         (root/'qa-movement-fault-config.json').write_text(json.dumps({
             'enabled':True,'action':'DROP_FORWARD','command':107,'count':1,
@@ -733,9 +663,6 @@ def run(args):
     loot_selections = json.loads((directory/'ground-loot-source.json').read_text())['selections'] if loot_options else ()
     if prefix:require(expected[:len(prefix)]==prefix,'resume chain differs from source')
     if seeded:expected=expected[seeded[2]:]
-    if args.allocate:
-        require(args.scenario=='mainline','allocation requires naturally earned quest points')
-        (directory/'attribute-policy.txt').write_text('1 1 1 1 4\n')
     db=root/'bots.sqlite'; token=secrets.token_hex(24); procs=[]
     prior_intents=set()
     prior_rows=set()
@@ -762,35 +689,39 @@ def run(args):
         log=(root/(name+'.log')).open('w')
         p=subprocess.Popen(argv,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         procs.append((p,log)); return p
-    def api(method,path,params=None):
+    def api(method,path,params=None,body=None):
         conn=http.client.HTTPConnection('127.0.0.1',port,timeout=3)
         try:
-            conn.request(method,path+('?' + urllib.parse.urlencode(params) if params else ''),headers={'Authorization':'Bearer '+token})
-            res=conn.getresponse(); payload=res.read(); require(res.status<400,f'API {path} {res.status}'); return json.loads(payload)
+            conn.request(method,path+('?' + urllib.parse.urlencode(params) if params else ''),
+                         body=None if body is None else json.dumps(body).encode(),
+                         headers={'Authorization':'Bearer '+token})
+            res=conn.getresponse(); payload=res.read(); require(res.status<400,f'API {path} {res.status} {payload[:300]!r}'); return json.loads(payload)
         finally: conn.close()
+    def bot_behavior(bot,patch):
+        """JSON merge patch lên bots/<bot>.json qua API manager (config/README.md, mục API manager)."""
+        current=api('GET','/behavior',{'scope':'bot','subject':bot})
+        api('POST','/behavior',{'scope':'bot','subject':bot,'base':current['sha'],'actor':'integration_b_local'},patch)
     try:
-        manager=spawn('manager',[str(args.manager.resolve()),str(db),str(port)],dict(os.environ,KTM_ADMIN_TOKEN=token))
+        manager=spawn('manager',[str(args.manager.resolve()),str(db),str(port)],
+                      dict(os.environ,KTM_ADMIN_TOKEN=token,KTM_BOT_BEHAVIOR_DIR=str(behavior_dir)))
         for _ in range(100):
             try: api('GET','/health'); break
             except (OSError, RuntimeError):
                 require(manager.poll() is None,'manager exited'); time.sleep(.05)
         else: raise RuntimeError('manager startup timeout')
-        accounts=['kt'+resume['actual']['name'][1:]] if resume else ['ktb'+secrets.token_hex(4) for _ in range(2 if args.scenario=='party' else 1)]
+        accounts=['kt'+resume['actual']['name'][1:]] if resume else ['ktb'+secrets.token_hex(4)]
         if seeded:accounts=[seeded[0]]
         for i,a in enumerate(accounts):
             if not resume:api('POST','/bot',{'id':a,'account':a,'world':'qa','group':'helpers','profile':'eco'})
             if seeded:
                 with sqlite3.connect(db,timeout=5) as sql:
                     require(sql.execute('UPDATE bots SET role_id=? WHERE id=?',(seeded[1],a)).rowcount==1,'seeded bot not registered')
-            settings=[]
-            if args.scenario=='mainline': settings=[('main_quest','disabled'),('revive','disabled')] if oracle else [('main_quest','enabled')]
-            if args.scenario=='party': settings=[('party','lead' if i==0 else 'join'),('party_partner','P'+accounts[1-i][2:])]
-            for key,value in settings: api('POST','/config',{'scope':'bot','subject':a,'key':key,'value':value})
+            # Có Oracle: giữ chính tuyến và hồi sinh tắt tới khi đã chụp trạng thái GameDB ban đầu.
+            hold={'activity_main_quest':False,'revive':False} if oracle else {'activity_main_quest':True}
+            bot_behavior(a,dict(behavior,**hold))
             api('POST','/start',{'id':a})
-        env=dict(os.environ,KTM_BOT_MAX_SESSIONS=str(len(accounts)),KTM_BOT_MAX_AUTH=str(len(accounts)),KTM_BOT_OBSERVE_GAMEPLAY='1',KTM_BOT_RUN_SECONDS='0',KTM_BOT_TEST_DISCONNECT_AFTER_SECONDS='0')
-        key={'mainline':'KTM_BOT_MAIN_QUEST_DIR','party':'KTM_BOT_PARTY_DIR','portal':'KTM_BOT_QA_MOVE_DIR'}[args.scenario]
-        env[key]=str(directory)
-        if args.scenario=='mainline':env['KTM_BOT_GAME_CONFIG']=str(bundle/'resources/Config')
+        env=dict(os.environ,KTM_BOT_MAX_SESSIONS=str(len(accounts)),KTM_BOT_MAX_AUTH=str(len(accounts)),KTM_BOT_OBSERVE_GAMEPLAY='1',KTM_BOT_RUN_SECONDS='0',
+                 KTM_BOT_BEHAVIOR_DIR=str(behavior_dir),KTM_BOT_GAME_CONFIG=str(bundle/'resources/Config'))
         if args.wire_money_audit:
             relay_command=[sys.executable,str(Path(__file__).with_name('wire_money_audit.py').resolve()),
                            '--output',str(root/'wire-money.jsonl'),'--ready',str(root/'wire-port.txt')]
@@ -830,14 +761,12 @@ def run(args):
                 before=current
                 require(before['level']==1 and before['xp']==0 and not before['history'] and before['main_task']==0 and int(match[2])==1 and int(match[3])==6,'not a fresh unseeded role in GameDB')
             (root/'gamedb-before.json').write_text(json.dumps(before,indent=2)+'\n')
-            api('POST','/config-reset',{'scope':'bot','subject':accounts[0],'key':'revive'})
-            api('POST','/config',{'scope':'bot','subject':accounts[0],'key':'main_quest','value':'enabled'})
-        terminal={'mainline':'main-quest=PASS','party':'b6-party=PASS','portal':'b1-portal=PASS'}[args.scenario]
-        if args.party_leave: terminal='b6-party-leave=PASS'
+            bot_behavior(accounts[0],{'activity_main_quest':True,'revive':behavior['revive']})
+        terminal='main-quest=PASS'
         deadline=time.monotonic()+args.timeout
         while time.monotonic()<deadline:
-            log=LOG_STAMP.sub('',(root/'worker.log').read_text(errors='replace'))
-            require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','main-loot=FAIL','combat-potion=FAIL','main-recovery=FAIL','main-qa-recovery-exposure=FAIL','b6-party=FAIL','b1-move=FAIL','b1-portal=FAIL')),'worker failed')
+            log=(root/'worker.log').read_text(errors='replace')
+            require(worker.poll() is None and not any(x in log for x in ('main-quest=FAIL','main-loot=FAIL','combat-potion=FAIL','main-recovery=FAIL','behavior-config=INVALID')),'worker failed')
             if log.count(terminal)>=len(accounts):break
             time.sleep(.25)
         else: raise RuntimeError('gameplay proof timeout')
@@ -856,7 +785,7 @@ def run(args):
         if food_items or food_contexts:
             (root/'food-intents.json').write_text(json.dumps({'intents': food_contexts,
                 'rows': [r for r in rows if r[2] == FOOD_OPERATION]}, indent=2)+'\n')
-            check_food_receipts(bundle,before,expected,rows,food_contexts,food_items,food_maps,root)
+            check_food_receipts(bundle,before,expected,rows,food_contexts,food_items,food_maps,root,worker_log.game_sha(log))
         if recovery_options is not None or recovery_contexts:
             (root/'recovery-intents.json').write_text(json.dumps({'intents': recovery_contexts,
                 'rows': rows, 'options': recovery_options}, indent=2)+'\n')
@@ -875,46 +804,32 @@ def run(args):
         if movement_options is None:
             require(all(terminal_receipt(op,status,receipt) for _,op,status,receipt in receipts),
                     'unresolved or missing journal receipts')
-        if args.scenario=='mainline':
-            completed=[int(x) for x in re.findall(r'main-task=COMPLETE task=(\d+)',log)]
-            require(completed==expected[len(prefix):],'wrong quest chain')
-            if args.require_hunt:
-                hits=re.findall(r'main-hunt=HIT task=(\d+) target=(\d+) amount=(\d+) hp=(\d+) progress=(\d+)',log)
-                require(any(int(h[2])>0 for h in hits) and any(int(h[2])>0 and int(h[3])==0 for h in hits),'missing positive server damage/kill proof')
-            recovery_receipts=[r for r in receipts if r[1] in RECOVERY_OPERATIONS]
-            loot_receipts=[r for r in receipts if r[1] == LOOT_OPERATION]
-            potion_receipts=[r for r in receipts if r[1] == POTION_OPERATION]
-            quest_receipts=[r for r in receipts if r[1] not in ('b3.attributes.allocate',LOOT_OPERATION,POTION_OPERATION) and r[1] not in RECOVERY_OPERATIONS]
-            require(len(quest_receipts)==log.count('main-step=QUEUED')==log.count('main-step=CONFIRMED')+log.count('main-step=REJECTED')+log.count('main-step=RECONCILED'),'send/receipt mismatch')
-            require(sum(r[2]=='rejected' and r[1]!='b1.move' for r in quest_receipts)==log.count('main-step=REJECTED'),'rejection receipt mismatch')
-            require(sum(r[2]=='rejected' and r[1]=='b1.move' for r in quest_receipts)==log.count('main-step=RECONCILED'),
-                    'movement reconciliation receipt mismatch')
-            require(len(recovery_receipts)==log.count('main-recovery=QUEUED')==log.count('main-recovery=CONFIRMED'),
-                    'recovery send/receipt mismatch')
-            require(len(loot_receipts)==log.count('main-loot=QUEUED')==log.count('main-loot=CONFIRMED'),
-                    'ground-loot send/receipt mismatch')
-            require(len(potion_receipts)==log.count('combat-potion=QUEUED')==log.count('combat-potion=CONFIRMED'),
-                    'potion send/receipt mismatch')
-            if args.require_portal:
-                revive_regions=sum(r[1] == REVIVE and ';map-transfer=1;region-entered=1;' in r[3] for r in recovery_receipts)
-                require(log.count('main-portal=PASS')>0 and log.count('main-portal=PASS')+revive_regions==log.count('main-portal-region=PASS'),
-                        'normal portal plus distinct revival region confirmation required')
-            if args.allocate:
-                require(len(receipts)==len(quest_receipts)+len(recovery_receipts)+len(loot_receipts)+len(potion_receipts)+1 and log.count('b3-attributes=QUEUED')==log.count('b3-attributes=PASS')==1,'missing real B3 allocation and fresh profile proof')
-        elif args.scenario=='party':
-            rows=re.findall(r'b6-party=PASS role=(\d+) peer=(\d+) team=(\d+) leader=(\d+) mode=(lead|join) members=(\d+) generation=(\d+)',log)
-            require(len(rows)==2 and rows[0][0]!=rows[1][0] and rows[0][1]==rows[1][0] and rows[1][1]==rows[0][0] and rows[0][2:4]==rows[1][2:4] and all(r[5]=='2' for r in rows),'party membership mismatch')
-            require(len(receipts)==(4 if args.party_leave else 3) and log.count('b6-chat=GREETING')==log.count('b6-chat=REPLY')==1,'missing party/chat proof')
-            if args.party_leave:
-                require(log.count('b6-party-goal=RELEASE_SIGNAL')==1 and log.count('b6-party-commitment=DENIED_EARLY_LEAVE')==1,'missing commitment gate proof')
-                leaves=re.findall(r'b6-party-leave=PASS role=(\d+) peer=(\d+) old_team=(\d+) team=(-?\d+) members=(\d+) mode=(lead|join)',log)
-                require(len(leaves)==2 and {r[5] for r in leaves}=={'lead','join'} and {r[0] for r in leaves}=={r[0] for r in rows} and
-                        all(r[2]==rows[0][2] for r in leaves),'leave roster identity mismatch')
-                follower=next(r for r in leaves if r[5]=='join');leader=next(r for r in leaves if r[5]=='lead')
-                require(follower[3:5]==('-1','0') and leader[3:5] in (('-1','0'),(rows[0][2],'1')),'wrong post-leave server roster')
-                require(sum('server team=-1;leader=' in r[3] and ';members=0;' in r[3] for r in receipts)==1,'missing durable leave receipt')
-        else:
-            require(log.count('b1-portal=QUEUED')==1 and log.count('b1-portal-region=PASS')==1 and len(receipts)==2,'same-socket + persistent portal proof required')
+        game_sha=worker_log.game_sha(log)
+        (root/'worker-log-check.json').write_text(json.dumps({'game_sha':game_sha,
+            'routes':worker_log.route_plans(log),'travels':worker_log.travels(log),'portals':worker_log.portals(log),
+            'behavior':worker_log.behavior_configs(log)},indent=2)+'\n')
+        completed=worker_log.completed_tasks(log)
+        require(completed==expected[len(prefix):],'wrong quest chain')
+        if args.require_hunt:
+            hits=worker_log.hunt_hits(log)
+            require(any(h['amount']>0 for h in hits) and any(h['amount']>0 and h['hp']==0 for h in hits),'missing positive server damage/kill proof')
+        recovery_receipts=[r for r in receipts if r[1] in RECOVERY_OPERATIONS]
+        loot_receipts=[r for r in receipts if r[1] == LOOT_OPERATION]
+        potion_receipts=[r for r in receipts if r[1] == POTION_OPERATION]
+        worker_log.check_steps(log,receipts,RECOVERY_OPERATIONS)
+        require(len(recovery_receipts)==worker_log.count(log,'main-recovery','QUEUED')==worker_log.count(log,'main-recovery','CONFIRMED'),
+                'recovery send/receipt mismatch')
+        require(len(loot_receipts)==worker_log.count(log,'main-loot','QUEUED')==worker_log.count(log,'main-loot','CONFIRMED'),
+                'ground-loot send/receipt mismatch')
+        require(len(potion_receipts)==worker_log.count(log,'combat-potion','QUEUED')==
+                worker_log.count(log,'combat-potion','CONFIRMED')+worker_log.count(log,'combat-potion','RECONCILED'),
+                'potion send/receipt mismatch')
+        if args.require_portal:
+            revive_regions=sum(r[1] == REVIVE and ';map-transfer=1;region-entered=1;' in r[3] for r in recovery_receipts)
+            # Xa Phu cũng vào vùng mới (main-portal-region=PASS) nên đếm cả chặng Xa Phu đã qua.
+            regions=len(worker_log.portals(log))+len(worker_log.travels(log))+revive_regions
+            require(worker_log.portals(log) and regions==worker_log.count(log,'main-portal-region','PASS'),
+                    'normal portal plus distinct revival region confirmation required')
         if oracle:
             # Stop the session normally before checking persisted rows.
             api('POST','/stop',{'id':accounts[0]})
@@ -944,7 +859,8 @@ def run(args):
                         money_events=read_role_money_events(args.server_events,before['role'])
                         (root/'server-money-events.tsv').write_text(money_events)
                         expected_mainline(bundle,before,expected,kills,money_events,receipts=rows,
-                                          food_intents=food_contexts,food_items=food_items,food_maps=food_maps)
+                                          food_intents=food_contexts,food_items=food_items,food_maps=food_maps,
+                                          game_sha=game_sha)
                         error=None
                         break
                     except RuntimeError as exc:
@@ -953,10 +869,10 @@ def run(args):
                     (root/'server-money-ledger-fail.json').write_text(json.dumps({'error':error,'kill_counts':kills},indent=2)+'\n')
                     raise RuntimeError(error)
             try:
-                check_recovery_receipts(bundle,before,expected,rows,recovery_contexts,recovery_options,wire_capture,root)
+                check_recovery_receipts(bundle,before,expected,rows,recovery_contexts,recovery_options,wire_capture,root,game_sha)
                 check_loot_receipts(bundle,before,expected,rows,loot_contexts,loot_selections,loot_options,
-                                    wire_capture,root,getattr(args,'require_ground_loot',False))
-                check_potion_receipts(bundle,before,expected,rows,potion_contexts,potion_options,wire_capture,root)
+                                    wire_capture,root,getattr(args,'require_ground_loot',False),game_sha)
+                check_potion_receipts(bundle,before,expected,rows,potion_contexts,potion_options,wire_capture,root,game_sha)
                 movement_proof = check_movement_receipts(bundle,before,expected,rows,movement_contexts,
                     movement_options,movement_cancel,wire_capture,log,root)
                 check_movement_fault(wire_capture,movement_proof,movement_fault,root)
@@ -972,7 +888,8 @@ def run(args):
                                 loot_selections=loot_selections,loot_options=loot_options,
                                 potion_intents=potion_contexts,potion_options=potion_options,
                                 movement_intents=movement_contexts,movement_options=movement_options,
-                                movement_cancel=movement_cancel,worker_log=log,food_shop=getattr(args,'food_shop',False))
+                                movement_cancel=movement_cancel,worker_log=log,food_shop=getattr(args,'food_shop',False),
+                                game_sha=game_sha)
             except (RuntimeError, ValueError, TypeError, KeyError, OSError, ET.ParseError) as exc:
                 if food_items:
                     (root/'food-oracle-fail.json').write_text(json.dumps({'result':'FAIL',
@@ -1063,7 +980,8 @@ def run(args):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('bundle','manager','worker','evidence'): p.add_argument('--'+name,type=Path,required=True)
-    p.add_argument('--scenario',choices=['mainline','party','portal'],required=True)
+    p.add_argument('--scenario',choices=['mainline'],default='mainline',
+                   help='party/portal lanes are C++ behavior tests now (worker rejects their old QA flags)')
     p.add_argument('--development-fixture',action='store_true')
     p.add_argument('--db-oracle',type=Path,help='private 0600 loopback QA SELECT-only connection file (never passed to worker)')
     p.add_argument('--count',type=int,default=6)
@@ -1102,11 +1020,7 @@ if __name__=='__main__':
     p.add_argument('--mainline-maps',type=lambda x:tuple(map(int,x.split(','))),default=(6,),help='explicit bounded verified maps for this QA case; runtime chooses gates from config')
     p.add_argument('--require-portal',action='store_true',help='require a normal portal send and fresh destination proof for mainline')
     p.add_argument('--max-shop-spend',type=int,default=100,help='per-purchase bound silver cap for isolated QA only')
-    p.add_argument('--allocate',action='store_true',help='B3 opt-in: allocate 4 naturally earned points after mainline, verify persistence')
-    p.add_argument('--party-leave',action='store_true',help='isolated QA: prove commitment gate and both server rosters after release/leave')
-    p.add_argument('--team-capacity',type=int,default=0,help='verified from exact source KTTeamManager.MaxTeamSize')
-    p.add_argument('--destination',type=int,default=28)
+    p.add_argument('--allocate',action='store_true',help='removed: build allocates potential from behavior config')
     p.add_argument('--timeout',type=int,default=360)
     args=p.parse_args()
-    if args.party_leave and args.scenario!='party':p.error('--party-leave requires party scenario')
     run(args)

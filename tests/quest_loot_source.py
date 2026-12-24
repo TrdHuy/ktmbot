@@ -138,24 +138,3 @@ def loot_rules(bundle, selections):
     return {'selections': [list(pair) for pair in selected], 'items': items,
             'permissions': permissions, 'profiles': normal_profiles,
             'sources': hashes, 'source_sha': source_sha}
-
-
-def write_loot_policy(directory, rules, *, radius=1200, reply_ms=15000,
-                      request_gap_ms=750, max_requests=128):
-    require(all(type(v) is int for v in (radius, reply_ms, request_gap_ms, max_requests))
-            and 0 < radius <= 6000 and 1000 <= reply_ms <= 60000
-            and 700 <= request_gap_ms <= 60000 and 0 < max_requests <= 1024,
-            'invalid bounded ground-loot policy')
-    require(rules['items'] and rules['permissions'], 'empty ground-loot source policy')
-    # All reviewed equipment (including zero-star) and ordinary items; crystal
-    # classification is deliberately disabled in this normal-item slice.
-    rows = [f'limit {radius} {reply_ms} {request_gap_ms} {max_requests}\n',
-            'filter 0 0 1 -1 1\n']
-    rows.extend(f'item {r["item"]} {int(r["equipment"])} {r["max_stack"]} {r["source_sha"]}\n'
-                for r in rules['items'])
-    pairs = sorted({(r['map'], r['item']) for r in rules['permissions']})
-    rows.extend(f'map {map_id} {item}\n' for map_id, item in pairs)
-    data = ''.join(rows).encode()
-    directory = Path(directory)
-    (directory / 'ground-loot.txt').write_bytes(data)
-    (directory / 'ground-loot.sha256').write_text(hashlib.sha256(data).hexdigest() + '\n')

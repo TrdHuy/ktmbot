@@ -174,8 +174,42 @@ static void walk_disconnect(){
     check(w.tick(*m)==c::TickResult::done&&m->arrived()&&w.outcomes.size()==2&&w.reconciled[1]&&
           w.outcomes[1].phase==c::RequestPhase::confirmed&&w.outcomes[1].server_observed,"fresh104 ở đích: đối chiếu confirmed");
 }
+// Nhật ký từ chối, đường không đi được, đường dài hơn move_wait_ms (b1_combat_guards move_journal_refusal,
+// b1_hunt_route_selection all_unroutable_no_admission, nearest_route_exceeds_wait_budget của đường worker cũ).
+static void admission_guards(){
+    auto schema=s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}}});
+    check(bool(schema),"schema");
+    {   // Nhật ký từ chối ý định đi: dừng có lý do, không gửi gói đi.
+        auto d=std::make_shared<Data>();d->add_map(6);
+        World w;w.bind(6,100,100);w.schema=*schema;w.receiver.context.active=true;w.start_ok=false;
+        auto m=g::movement::make_mover(d);m->set_behavior_config(fixture::behavior("{}"));
+        check(m->go({6,{400,100},0,"task=1"}),"nhận mục tiêu");
+        check(w.tick(*m,0)==c::TickResult::failed&&w.sent.empty()&&m->status().reason.find("journal admission rejected")!=std::string::npos,
+              "nhật ký từ chối: không gửi, dừng có lý do");
+    }
+    {   // Đích bị tường bao kín: không có đường, không ghi ý định, không gửi.
+        auto d=std::make_shared<Data>();auto& map=d->add_map(6);
+        for(int x=18;x<=22;++x)for(int y=3;y<=7;++y)if(x==18||x==22||y==3||y==7)map.walkable[std::size_t(x*32+y)]=0;
+        World w;w.bind(6,100,100);w.schema=*schema;w.receiver.context.active=true;
+        auto m=g::movement::make_mover(d);m->set_behavior_config(fixture::behavior("{}"));
+        (void)m->go({6,{410,100},0,"task=1"});
+        for(int i=0;i<3;++i)check(w.tick(*m)!=c::TickResult::failed,"không có đường: không dừng hẳn");
+        check(w.started==0&&w.sent.empty()&&!m->status().reason.empty(),"không có đường: không ghi ý định, không gửi, có lý do");
+    }
+    {   // Đường dài hơn move_wait_ms: chỉ đi một chặng còn kịp trong move_wait_ms, chặng sau mới đi tiếp.
+        auto d=std::make_shared<Data>();d->add_map(6);
+        World w;w.bind(6,100,100);w.schema=*schema;w.receiver.context.active=true;
+        auto m=g::movement::make_mover(d);m->set_behavior_config(fixture::behavior(R"({"move_wait_ms":1000})"));
+        const bool accepted=m->go({6,{400,100},0,"task=1"});
+        const auto r=w.tick(*m,0);
+        check(accepted&&r==c::TickResult::working&&w.started==1,"đi chặng đầu; lý do: "+m->status().reason);
+        const auto& before=w.befores.front();const auto at=before.find("walk-ms=");
+        check(at!=std::string::npos&&std::stoul(before.substr(at+8))<=1000,"chặng đầu không quá move_wait_ms: "+before);
+    }
+}
 int main(){try{
     walk_disconnect();
+    admission_guards();
     {
         World w;auto m=mover(data());w.bind(6,100,100);
         check(!m->go({77,{1,1},0,"x"}),"map không có lưới thì từ chối");

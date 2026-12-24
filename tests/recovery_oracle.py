@@ -28,12 +28,16 @@ TOWN_AFTER = ('hp-revived', 'hp-after', 'max-hp-after', 'own-revive', 'forced-no
 SIT_AFTER = ('hp-after', 'max-hp-after', 'own-sit', 'own-health')
 AUTHORITY = ('bot-hex', 'world-hex', 'role', 'lease', 'generation')
 SHA_FIELDS = {'quest-state-sha', 'bag-sha', 'recovery-source'}
+# combat/hunter.cpp: đòn đánh ghi kỹ năng đã dùng (`;skill=<id>`), nhóm thứ 11.
 _CAST = re.compile(r'server hunt-cast task=(\d+);map=(\d+);xp=(\d+);level=(\d+);monster=(\d+);'
-                   r'actor=(\d+);hp-before=(\d+);hp-after=(\d+);damage=(\d+);hit-kind=(\d+)')
+                   r'actor=(\d+);hp-before=(\d+);hp-after=(\d+);damage=(\d+);hit-kind=(\d+);skill=(\d+)')
 _REJECT = re.compile(r'server hunt-rejected task=(\d+);map=(\d+);actor=(\d+);'
                      r'ack=(19(?=;)|(?!19)\d+)(?:(?<=19);target-dead=1)?')
-_PORTAL = re.compile(r'server portal task=(\d+);map=(\d+);xp=(\d+);level=(\d+);from=(\d+);'
+# movement/mover.cpp: biên nhận cổng ghi mục đích đi (purpose=task=<id>[ ...]) rồi trạng thái server; same-socket=1 là
+# server đặt bot lên map đích ngay trên socket đó (lane hồi phục chỉ nhận cổng có gói đổi map trong vết wire).
+_PORTAL = re.compile(r'server portal purpose=task=(\d+)(?: [^;]*)?;map=(\d+);xp=(\d+);level=(\d+);from=(\d+);'
                      r'gate=(\d+);x=(\d+);y=(\d+);same-socket=1')
+_GAME_SHA = re.compile(r'[0-9a-f]{64}')
 
 
 def require(value, message):
@@ -76,7 +80,7 @@ def _fields(text, names, label, prefix=''):
     return result
 
 
-def _journal(before, chain, receipts, contexts, rules, tasks):
+def _journal(before, chain, receipts, contexts, rules, tasks, game_sha):
     require(len({r[0] for r in receipts}) <= 1, 'multiple bot identities in recovery ledger')
     require(len({(r[0], r[1]) for r in receipts}) == len(receipts), 'duplicate journal intent')
     authorities = {}
@@ -123,7 +127,7 @@ def _journal(before, chain, receipts, contexts, rules, tasks):
         require(result['task'] in chain and task.get('TargetType') in ('1', '2')
                 and 0 <= result['progress'] <= int(task.get('TargetNum', '-1')),
                 'recovery is not scoped to a source hunt task/progress')
-        require(result['recovery-source'] == rules['source_sha'] and result['pk-mode'] == rules['pk_mode']
+        require(result['recovery-source'] == game_sha and result['pk-mode'] == rules['pk_mode']
                 and 1 <= result['level'] == result['level-before'] <= rules['max_level']
                 and 0 < result['max-hp-before'] == result['max-hp-after'] <= 2147483647
                 and 0 < result['hp-after'] <= result['max-hp-after'],
@@ -613,7 +617,8 @@ def _cycles(bundle, rules, tasks, actions, casts, portals, wire):
     return cycles, sources
 
 
-def validated_recovery_ledger(bundle, before, chain, receipts, contexts=(), recovery_options=None, wire_capture=None):
+def validated_recovery_ledger(bundle, before, chain, receipts, contexts=(), recovery_options=None, wire_capture=None,
+                              game_sha=None):
     selected = [r for r in receipts if r[2] in OPERATIONS]
     if recovery_options is None:
         require(not selected and not contexts, 'recovery receipts without explicit recovery policy')
@@ -623,7 +628,10 @@ def validated_recovery_ledger(bundle, before, chain, receipts, contexts=(), reco
     rules = recovery_rules(bundle, **{k: v for k, v in recovery_options.items() if k != 'optional'})
     tasks = {int(x.attrib['ID']): x.attrib for x in ET.parse(Path(bundle) /
              'resources/Config/Config/KT_Task/SystemTasks.xml').iter('Task')}
-    actions = _journal(before, chain, receipts, contexts, rules, tasks)
+    # recovery-source= là SHA config server worker đã nạp (dòng gameplay=ON game_sha= của log worker).
+    require(isinstance(game_sha, str) and _GAME_SHA.fullmatch(game_sha),
+            'recovery oracle needs the worker game_sha (gameplay=ON game_sha=)')
+    actions = _journal(before, chain, receipts, contexts, rules, tasks, game_sha)
     casts, portals = _journal_actions(receipts)
     wire = _wire(wire_capture, actions, casts, portals, before['role'], rules)
     cycles, gate_sources = _cycles(bundle, rules, tasks, actions, casts, portals, wire)
@@ -634,6 +642,7 @@ def validated_recovery_ledger(bundle, before, chain, receipts, contexts=(), reco
             'confirmed_sits': sum(a['operation'] == SIT for a in actions), 'completed_cycles': len(cycles),
             'expected_costs': {'xp': 0, 'silver': 0, 'bound_silver': 0, 'items': {}},
             'actions': actions, 'cycles': cycles, 'wire': wire, 'return_gate_sources': gate_sources, 'source': rules,
+            'game_sha': game_sha,
             'limitations': ['Runtime before/after hashes are state projections, not independent GameDB snapshots.',
                             'Lease/generation are verified against original journal authority; they are not raw protocol fields.',
                             'Observed HP threshold plus sit receipt does not attribute every HP gain exclusively to sitting.',

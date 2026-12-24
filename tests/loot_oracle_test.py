@@ -10,6 +10,9 @@ import zlib
 import loot_oracle as oracle
 from quest_loot_source import ITEM_FILES, loot_rules
 
+# SHA config server worker đã nạp (dòng gameplay=ON game_sha=); mọi loot-source= bằng nó.
+GAME_SHA = '187e5df94b6029542c6d3b88886ec54cb5cc055fcb1264abf8e46fba4fce9312'
+
 
 def varint(value):
     value &= (1 << 64) - 1
@@ -65,14 +68,14 @@ class LootOracleTest(unittest.TestCase):
     def action_pair(self,suffix,auto,actor,started,total,db_before,db_after,generation=3):
         authority={'bot_id':self.bot,'world':self.world,'role_id':17,'lease_epoch':2,'connection_generation':generation}
         self.receipts.append((self.bot,'cast-'+suffix,oracle.CAST,'confirmed',
-            f'server hunt-cast task=117;map=35;xp=50;level=5;monster=2201;actor={actor};hp-before=10;hp-after=0;damage=10;hit-kind=4'))
+            f'server hunt-cast task=117;map=35;xp=50;level=5;monster=2201;actor={actor};hp-before=10;hp-after=0;damage=10;hit-kind=4;skill=1'))
         self.contexts.append(authority|{'intent_id':'cast-'+suffix,'operation':oracle.CAST,
-            'before_state':f'task=117;map=35;monster=2201;actor={actor};progress=0;hp=10'})
-        b=dict(zip(oracle.BEFORE,(35,auto,501,1,17,110,100,90000+auto,0,0,total,self.rules['source_sha'])))
+            'before_state':f'task=117;map=35;monster=2201;actor={actor};hp=10;skill=1'})
+        b=dict(zip(oracle.BEFORE,(35,auto,501,1,17,110,100,90000+auto,0,0,total,GAME_SHA)))
         after=dict(zip(oracle.AFTER,(total+1,6001,db_before,db_after,0,4,-1,0,0,1,1,1)))
         a={'bot-hex':self.bot.encode().hex(),'world-hex':self.world.encode().hex(),'role':17,'lease':2,'generation':generation}
         self.receipts.append((self.bot,'loot-'+suffix,oracle.OPERATION,'confirmed',
-            'server ground-loot '+fields({'confirmed-ms':started+4}|b|after|a)))
+            'server loot '+fields({'confirmed-ms':started+4}|b|after|a)))
         host={'task':117,'started-ms':started,'deadline-ms':started+3000,'reply-ms':3000}
         self.contexts.append(authority|{'intent_id':'loot-'+suffix,'operation':oracle.OPERATION,'before_state':fields(host|b)})
 
@@ -105,7 +108,8 @@ class LootOracleTest(unittest.TestCase):
         return '\n'.join(result)+'\n'
 
     def validate(self,**kwargs):
-        args={'contexts':self.contexts,'selections':[(35,2201)],'wire_capture':self.capture(),'loot_options':self.options}
+        args={'contexts':self.contexts,'selections':[(35,2201)],'wire_capture':self.capture(),'loot_options':self.options,
+              'game_sha':GAME_SHA}
         args.update(kwargs)
         return oracle.validated_loot_ledger(self.bundle,self.before,self.chain,self.receipts,**args)
 
@@ -116,7 +120,7 @@ class LootOracleTest(unittest.TestCase):
         self.events[self.index(cmd,kind,occurrence)]['hex']=data.hex()
 
     def change_receipt(self,key,value,index=1,original=False):
-        row=list(self.receipts[index]);prefix='server ground-loot '
+        row=list(self.receipts[index]);prefix='server loot '
         values=dict(p.split('=',1) for p in row[4][len(prefix):].split(';'));values[key]=value
         row[4]=prefix+fields(values);self.receipts[index]=tuple(row)
         if original:
@@ -322,6 +326,25 @@ class LootOracleTest(unittest.TestCase):
         self.receipts,self.contexts=receipts,contexts
         self.action_pair('b',302,9002,706,1,1,2);self.options['max_requests']=1
         with self.assertRaisesRegex(RuntimeError,'^ground loot configured budget exceeded$'):self.validate()
+
+    def test_current_worker_format(self):
+        # Looter của bộ não nhặt ngoài nhiệm vụ (task=0, như ca nt-cfg) trên map săn đã chọn.
+        self.contexts[1]['before_state']=self.contexts[1]['before_state'].replace('task=117;','task=0;',1)
+        self.assertEqual(self.validate()['confirmed_pickups'],1)
+        self.assertEqual(self.validate()['game_sha'],GAME_SHA)
+        with self.assertRaisesRegex(RuntimeError,'game_sha'):self.validate(game_sha=None)
+        with self.assertRaisesRegex(RuntimeError,'single normal pack'):self.validate(game_sha='a'*64)
+        original=copy.deepcopy(self.receipts)
+        # Định dạng cũ: tiền tố server ground-loot, ý định đánh có progress= và không có skill=.
+        self.receipts[1]=(*self.receipts[1][:4],self.receipts[1][4].replace('server loot ','server ground-loot ',1))
+        with self.assertRaisesRegex(RuntimeError,'journal text'):self.validate()
+        self.receipts=copy.deepcopy(original)
+        self.contexts[0]['before_state']='task=117;map=35;monster=2201;actor=9001;progress=0;hp=10'
+        with self.assertRaisesRegex(RuntimeError,'fields/order'):self.validate()
+
+    def test_pickup_outside_selected_hunt_maps(self):
+        self.change_receipt('map',36,original=True)
+        with self.assertRaises(RuntimeError):self.validate()
 
     def test_readonly_context_export_retains_order_and_authority(self):
         db=sqlite3.connect(':memory:');self.addCleanup(db.close)

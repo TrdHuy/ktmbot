@@ -1,6 +1,5 @@
 """Focused food-source, durable receipt and independent inventory tests."""
 from copy import deepcopy
-import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -11,7 +10,10 @@ import xml.etree.ElementTree as ET
 from food_oracle import OPERATION, read_food_intents, validated_food_ledger
 from gamedb_oracle import compare_mainline, expected_mainline
 from integration_b_local import check_food_receipts
-from quest_food_source import food_rules, write_food_policy
+from quest_food_source import food_rules
+
+# SHA config server worker đã nạp (dòng gameplay=ON game_sha= của ca dat-137).
+GAME_SHA = '187e5df94b6029542c6d3b88886ec54cb5cc055fcb1264abf8e46fba4fce9312'
 
 
 class FoodTest(unittest.TestCase):
@@ -63,25 +65,25 @@ class FoodTest(unittest.TestCase):
         self.row, self.context = self.receipt()
 
     def receipt(self, intent='food-1', before=4, generation=2):
-        sha = self.rules['source_sha']
+        sha = GAME_SHA
         context = {'bot_id': 'bot', 'intent_id': intent,
                    'before_state': f'task=101;map=35;item=128;db=11;count-before={before};buff=100020;buff-level=1;food-source={sha}',
                    'world': 'qa', 'role_id': 7, 'lease_epoch': 1, 'connection_generation': generation}
-        receipt = (f'server hunt-food task=101;map=35;xp=0;level=1;item=128;db=11;count-before={before};'
+        receipt = (f'server food task=101;map=35;xp=0;level=1;item=128;db=11;count-before={before};'
                    f'count-after={before-1};consumed=1;buff=100020;buff-level=1;buff-duration=1800000;own-buff=1;'
                    f'food-source={sha};bot-hex=626f74;world-hex=7161;role=7;lease=1;generation={generation}')
         return ('bot', intent, OPERATION, 'confirmed', receipt), context
 
-    def ledger(self, rows=None, contexts=None, items=(128,), maps=(35,)):
+    def ledger(self, rows=None, contexts=None, items=(128,), maps=(35,), game_sha=GAME_SHA):
         return validated_food_ledger(self.bundle, self.before, [100, 101],
                                      [self.row] if rows is None else rows,
-                                     [self.context] if contexts is None else contexts, items, maps)
+                                     [self.context] if contexts is None else contexts, items, maps, game_sha)
 
     def expected(self, rows=None, contexts=None):
         return expected_mainline(self.bundle, self.before, [100, 101], {101: 1}, '',
                                  receipts=[self.row] if rows is None else rows,
                                  food_intents=[self.context] if contexts is None else contexts,
-                                 food_items=[128], food_maps=[35])
+                                 food_items=[128], food_maps=[35], game_sha=GAME_SHA)
 
     def mutate_xml(self, file, callback):
         tree = ET.parse(file); callback(tree.getroot()); tree.write(file)
@@ -96,12 +98,6 @@ class FoodTest(unittest.TestCase):
         selected = food_rules(self.bundle, [129], [35])
         self.assertEqual(selected['items'][0]['buff'], 100030)
         self.assertEqual(selected['items'][0]['mana_growth'], 0)
-        write_food_policy(self.bundle, self.rules)
-        data = (self.bundle/'hunt-food.txt').read_bytes()
-        self.assertIn(b'buff 100030\n', data)
-        self.assertNotIn(b'item 129 ', data)
-        self.assertIn(b'map 35 128\n', data)
-        self.assertEqual((self.bundle/'hunt-food.sha256').read_text().strip(), hashlib.sha256(data).hexdigest())
         for items, maps in (([], [35]), ([128, 128], [35]), ([122], [35]), ([999], [35]), ([128], []), ([128], [35, 35])):
             with self.subTest(items=items, maps=maps), self.assertRaises(RuntimeError):
                 food_rules(self.bundle, items, maps)
@@ -125,10 +121,17 @@ class FoodTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError): food_rules(self.bundle, [128], [35])
                 file.write_bytes(originals[file])
 
-    def test_source_hash_binds_map_permissions_and_receipts(self):
-        self.settings.write_text('<Map><!-- changed source bytes --><Item AllowUseItem="true" BanItems=""/></Map>')
-        self.assertNotEqual(food_rules(self.bundle, [128], [35])['source_sha'], self.rules['source_sha'])
-        with self.assertRaisesRegex(RuntimeError, 'intent/source'): self.ledger()
+    def test_receipts_bind_worker_game_sha(self):
+        # food-source= là SHA config server worker đã nạp: lượt khác config (SHA khác) không đối chiếu được.
+        with self.assertRaisesRegex(RuntimeError, 'intent/source'): self.ledger(game_sha='a' * 64)
+        with self.assertRaisesRegex(RuntimeError, 'game_sha'): self.ledger(game_sha=None)
+        # Định dạng cũ (server hunt-food, trước khi dời module) không còn được đọc.
+        old = self.row[4].replace('server food ', 'server hunt-food ')
+        with self.assertRaisesRegex(RuntimeError, 'format'): self.ledger([(*self.row[:4], old)])
+        # Biên nhận đối chiếu túi sau khi server ghi lại túi không có bằng chứng buff.
+        reconciled = ('server food reconciled=bag;why=inventory reload during pending food use;task=101;map=35;level=1;'
+                      f'item=128;db=11;count-before=4;buff=100020;buff-level=1;food-source={GAME_SHA};count-after=3;consumed=1')
+        with self.assertRaisesRegex(RuntimeError, 'own-buff'): self.ledger([(*self.row[:4], reconciled)])
 
     def test_durable_food_consumption_is_independent_of_final_db(self):
         self.assertEqual(self.ledger()['consumed'], {128: 1})
@@ -199,18 +202,18 @@ class FoodTest(unittest.TestCase):
 
     def test_harness_requires_exercised_food_and_preserves_failure(self):
         with self.assertRaisesRegex(RuntimeError, 'did not exercise'):
-            check_food_receipts(self.bundle, self.before, [100, 101], [], [], [128], [35], self.bundle)
+            check_food_receipts(self.bundle, self.before, [100, 101], [], [], [128], [35], self.bundle, GAME_SHA)
         failure = json.loads((self.bundle/'food-oracle-fail.json').read_text())
         self.assertEqual(failure['result'], 'FAIL')
         self.assertFalse(failure['full_e2e_pass'])
         proof = check_food_receipts(self.bundle, self.before, [100, 101], [self.row], [self.context],
-                                    [128], [35], self.bundle)
+                                    [128], [35], self.bundle, GAME_SHA)
         self.assertEqual(proof['confirmed_uses'], 1)
         self.assertEqual(json.loads((self.bundle/'food-journal-check.json').read_text())['result'], 'JOURNAL_VALIDATED')
         self.medicine.unlink()
         with self.assertRaises(OSError):
             check_food_receipts(self.bundle, self.before, [100, 101], [self.row], [self.context],
-                                [128], [35], self.bundle)
+                                [128], [35], self.bundle, GAME_SHA)
         self.assertEqual(json.loads((self.bundle/'food-oracle-fail.json').read_text())['result'], 'FAIL')
 
 
