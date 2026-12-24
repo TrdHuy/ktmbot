@@ -490,6 +490,7 @@ public:
         : dir_(std::move(dir)), schema_(std::move(schema)), default_(std::move(defaults)) {}
 
     const BehaviorSchema& schema() const override { return schema_; }
+    std::string defaults() const override { return default_.json; }
 
     BehaviorResult load(const BotRecord& bot) const override {
         std::vector<BehaviorLayer> layers{default_};
@@ -677,6 +678,7 @@ bool parse_behavior_schema(std::string_view text, BehaviorSchema& out, std::stri
             if (!parse_check(c, out, error)) { out = BehaviorSchema{}; return false; }
     }
     out.sha = sha256_hex(text);
+    out.text = std::string(text);
     return true;
 }
 
