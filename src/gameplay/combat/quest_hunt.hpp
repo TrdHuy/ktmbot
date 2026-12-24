@@ -195,7 +195,9 @@ public:
                 missed_dead_=true;continue;
             }
             if(!damaged&&!resisted){invalidate("invalid hit outcome");return;}
-            if(missed_dead_){invalidate("multiple matching hit outcomes");return;}
+            // Né trên xác (hp 0) cùng đòn sát thương đưa quái về 0: đòn trúng là đòn kết liễu, phần né rơi vào xác.
+            // Server có thể ghi phần né trước trong cùng một khung 45022 (ca nghiệm thu chung, QA 24/12/2026).
+            if(missed_dead_&&!(damaged&&h.hp==0)){invalidate("multiple matching hit outcomes");return;}
             // B4: kỹ năng đánh nhiều lần lên cùng mục tiêu: cộng sát thương, giữ HP server báo sau cùng. Chỉ khi mục
             // tiêu còn sống ở lần trước và HP không tăng; trùng lặp sau khi đã về 0 vẫn là bằng chứng mâu thuẫn.
             if(hit_&&(hit_->hp<=0||h.hp>hit_->hp)){invalidate("multiple matching hit outcomes");return;}
