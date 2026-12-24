@@ -68,6 +68,7 @@ class GearOutfitter final : public Outfitter {
     static constexpr const char* op_sell="sell";
     static constexpr const char* op_enhance="enhance";
     mutable std::optional<std::vector<c::ItemDef>> crystals_;
+    mutable std::optional<std::set<int>> quest_items_;
 
     void block(std::string why){
         if(why!=last_block_){std::cout<<"main-outfit=BLOCKED reason="<<why<<"\n"<<std::flush;last_block_=why;}
@@ -113,6 +114,23 @@ class GearOutfitter final : public Outfitter {
         }
         return keep;
     }
+    // Món là vật phẩm mục tiêu (PropsName) của một nhiệm vụ trong config thì không phải đồ thừa: nhiệm vụ chế (10),
+    // mua (3), dùng (4), chuyển (5), thu thập (7), đánh rơi cần đúng món đó trong túi lúc trả. Ví dụ nhiệm vụ 145
+    // "Chế tạo Huyễn Kiếm": bot vừa chế xong 3787, Outfitter bán ngay vì kiếm kém hơn món đang mặc, rồi không chế lại
+    // được (nguyên liệu không cửa hàng nào bán) và bot bị cách ly.
+    const std::set<int>& quest_items()const{
+        if(quest_items_)return *quest_items_;
+        std::set<int> ids,out;
+        for(int id:data_->main_line())ids.insert(id);
+        for(auto kind:{c::QuestKind::main,c::QuestKind::faction,c::QuestKind::army,c::QuestKind::firm,c::QuestKind::pirate,
+                       c::QuestKind::world})
+            for(int id:data_->quests_of_kind(int(kind)))ids.insert(id);
+        for(int id:ids)if(const auto* q=data_->quest(id)){
+            if(q->target_item>0)out.insert(q->target_item);
+            for(const auto& t:q->target_items)if(t.item>0)out.insert(t.item);
+        }
+        return *(quest_items_=std::move(out));
+    }
     std::vector<std::int64_t> surplus(const std::vector<BagRow>& rows,const Wearer& who)const{
         Wearer any_level=who;any_level.level=INT_MAX;
         const auto& kinds=config_->list("sell_kinds");
@@ -120,7 +138,7 @@ class GearOutfitter final : public Outfitter {
         std::vector<std::int64_t> out;
         for(auto db:surplus_equipment(*data_,who,gear(rows),branch_weapons(rows,who))){
             const auto* row=find(rows,db);
-            if(!row||expires(*row)||skip_.contains(db))continue;
+            if(!row||expires(*row)||skip_.contains(db)||quest_items().contains(int(row->item)))continue;
             if(row->forge>0&&!config_->flag("sell_forged"))continue;
             const auto* d=data_->item(int(row->item));
             const bool never=d&&!can_wear(*d,any_level);

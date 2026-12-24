@@ -143,6 +143,14 @@ int main(){try{
         fits.tick(*o3);
         check(fits.count(129)==1&&fits.sent.back().body=="17:3","mặc chùy đúng loại: bán chùy 12 kém hơn như cũ");
     }
+    {   // Món mục tiêu của nhiệm vụ không phải đồ thừa. Ca thật 25/12 (ktt3f74187): nhiệm vụ 145 "Chế tạo Huyễn Kiếm"
+        // (TaskType 10, PropsName 3787), bot chế xong, Outfitter bán ngay vì kém món đang mặc, rồi bị cách ly.
+        auto d=data();c::QuestDef q;q.id=145;q.target=c::QuestTarget::crafting;q.target_items={{23,1}};d->quest_list[145]=q;
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),only(false,true,false,R"("sell_where":"here")"));
+        w.bind(6,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
+        w.tick(*o);
+        check(w.count(129)==1&&w.sent.back().body=="17:9","mũ 23 là món của nhiệm vụ 145: giữ, chỉ bán mũ 24 không mặc được");
+    }
     {   // sell_where here ở map không thuộc sell_map_types: không bán.
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
         w.bind(38,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
