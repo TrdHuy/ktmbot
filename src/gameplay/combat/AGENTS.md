@@ -13,7 +13,8 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 Config hành vi (contract `config/README.md`): Hunter override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng và giá trị ở `config/behavior.schema.json`, `config/behavior.default.json`, không có giá trị
 mặc định trong code. Khóa: `hunt_reject_limit` (số lần server từ chối tạm thời được chịu), `hunt_target_radius` (bán
-kính chọn quái quanh bot), `hunt_max_actions` (trần số lần ra đòn hoặc đi tới quái của một mục tiêu), `hunt_skill_order`
+kính chọn quái quanh bot), `hunt_max_actions` (trần số lần ra đòn hoặc đi tới quái của một mục tiêu; quái chết thì đếm lại từ 0, nên trần
+chặn một con quái đánh mãi không chết chứ không chặn cả nhiệm vụ nhiều con), `hunt_skill_order`
 (`strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
 đòn thường đúng loại vũ khí rồi đòn thường GameData), `decision_ms`, `reply_ms`, `arrival_tolerance`. Đoán nhánh khi
 server chưa báo (server không lưu nhánh) theo đúng luật Builder: `build_branch` khác 0, rồi nhánh có kỹ năng riêng đã
