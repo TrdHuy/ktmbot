@@ -103,7 +103,7 @@ chờ, đo và giới hạn tính toán thì là kỹ thuật.
 
 ## Kiểm kê hằng số
 
-Khảo sát trên `feat/b4-ghep` (đã ghép B3 + B4) và `contract/di-an-toan`. Cột "Hiện tại" là chỗ code đọc hoặc viết cứng
+Khảo sát trên `feat/b4-ghep` (đã ghép B3 + B4, dòng code theo nhánh này) và `contract/di-an-toan`. Cột "Hiện tại" là chỗ code đọc hoặc viết cứng
 giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc định trong code, hoặc file của lượt chạy thật
 `ktmbot-qa/runs/s4-ghep1/knowledge/`).
 
@@ -112,19 +112,19 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `activity_order` | hoat_dong | settings `activity_order`; thứ tự trong `activity.hpp:17` | thứ tự code |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
-| `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:11-15` | true, 2, 5, bound, true |
-| `potion` | binh | `behavior.hpp:16` | true |
-| `potion_hp_percent` | binh | `behavior.hpp` `potion_hp` (0 = theo policy) và `survival.cpp:51` | 50 |
+| `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:12-16` | true, 2, 5, bound, true |
+| `potion` | binh | `behavior.hpp:17` | true |
+| `potion_hp_percent` | binh | `behavior.hpp:18` `potion_hp` (0 = theo policy) và `survival.cpp:51` | 50 |
 | `potion_mp_percent` `potion_stock` `potion_max_uses` | binh | `survival.cpp:51-52` | 0, 5, 100 |
-| `revive` `revive_per_hour` | song_sot | `behavior.hpp:18-19` | true, 6 |
+| `revive` `revive_per_hour` | song_sot | `behavior.hpp:19-20` | true, 6 |
 | `revive_max` `sit_hp_percent` `sit_timeout_ms` | song_sot | `survival.cpp:49-50` | 16, 40, 180000 |
 | `sit_map_types` | song_sot | `survival.cpp:60` `safe_map` viết cứng | village, city, faction |
 | `supply_retry_ms` | song_sot | `survival.cpp:81` `supply_backoff_ms` viết cứng | 60000 |
-| `equip` `enhance` `enhance_max` | trang_bi | `behavior.hpp:21-24` | true, false, 4 |
+| `equip` `enhance` `enhance_max` | trang_bi | `behavior.hpp:23-25` | true, false, 4 |
 | `equip_gap_ms` `enhance_min_prob` `enhance_map_types` | trang_bi | `outfitter.cpp:469,472,474` | 1000, 100, village+city |
-| `trade_money` | mua_ban | `behavior.hpp:25` `trade_silver` | bound |
+| `trade_money` | mua_ban | `behavior.hpp:26` `trade_silver` | bound |
 | `buy_max_spend` | mua_ban | `buyer.cpp:159` (contract B4 chưa chốt) | 50000 |
-| `sell` | mua_ban | `behavior.hpp:20` | true |
+| `sell` | mua_ban | `behavior.hpp:22` | true |
 | `sell_free_slots` `sell_gap_ms` `sell_map_types` | mua_ban | `outfitter.cpp:470-473` | 5, 500, village+city+faction |
 | `craft_allow_cost` | mua_ban | `crafter.cpp:106` (số 0/1) | 1 → true |
 | `route_travel` `route_danger_margin` `route_travel_max_price` | duong_di | `movement/contract/movement.hpp:29-31` (#72) | true, 5, 0 |
