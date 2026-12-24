@@ -44,5 +44,19 @@ int main(){try{
         check(std::count(w.sent.begin(),w.sent.end(),150)==1,"nhặt món GameData biết, không cần luật map x vật phẩm");
         check(l->has_pending_drop(),"đang chờ server xác nhận nhặt");
     }
+    {   // Ca chạy thật nhiệm vụ 139: Mover không tới được đồ rơi (không có đường) thì bỏ món đó, không đòi đi mãi.
+        MockMover m;World w;
+        auto schema=s::build_schema({{"new_goods_pack_data","int int int int int long int text int int int",{}}});
+        check(bool(schema),"schema thử");w.schema=*schema;
+        w.bind(38,600,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));
+        check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
+        auto l=g::loot::make_looter(policy(),{m,data()});
+        (void)w.tick(*l);
+        pack(w,17,2950,301);   // ở (110, 100), cách bot 490: phải đi tới
+        c::TickResult last=c::TickResult::working;
+        for(int i=0;i<10;++i)last=w.tick(*l);
+        check(m.goals.size()==1&&m.goals[0].at.x==110&&m.goals[0].at.y==100,"đi tới đồ rơi đúng một lần");
+        check(last==c::TickResult::idle&&!l->has_pending_drop()&&w.sent.empty(),"Mover không tới được: bỏ món, nhường bộ não");
+    }
     std::cout<<"gameplay-loot=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-loot=FAIL "<<e.what()<<"\n";return 1;}}

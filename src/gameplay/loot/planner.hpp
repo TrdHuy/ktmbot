@@ -151,6 +151,7 @@ struct LootCommand {
 struct LootPlan {
     contracts::CapabilityResult result;
     std::optional<ktmcore::gameplay::Position> approach;
+    std::int64_t approach_id = 0;   // đồ rơi cần đi tới (approach)
     std::optional<LootCommand> command;
 };
 
@@ -229,6 +230,7 @@ struct LootPlan {
     }
     if ((hero-it->point).length() > 50) {
         plan.approach = it->point;
+        plan.approach_id = auto_id;
         plan.result.phase = contracts::CapabilityPhase::ready;
         plan.result.reason = "approach selected drop using B1 movement";
         return plan;
