@@ -308,7 +308,7 @@ public:
             // With food active only the HP potion has a provable effect.
             products.erase(policy.ids[1]);config.ids[1]=0;config.thresholds[1]=0;
         }
-        if(products.empty())return block("potion map or level not reviewed");
+        if(products.empty())return block("potion not usable on this map or at this level");
         std::vector<ktmcore::protocol::Item> goods;std::set<std::int64_t> db_ids;
         for(const auto& row:view.server_state->goods.storage.rows(0)){
             auto db=potion_detail::number(row,1),id=potion_detail::number(row,2);

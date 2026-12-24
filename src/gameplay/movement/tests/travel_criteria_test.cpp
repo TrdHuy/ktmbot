@@ -1,5 +1,5 @@
-// Tiêu chí xong của contract đi đường an toàn (contract/movement.hpp, architecture §9). Chỉ build khi bật
-// -DKTMBOT_TRAVEL_CRITERIA=ON; PR cài đặt bỏ cờ. GameData giả dựng lại tình huống chạy thật: bot cấp 12 ở map 6 cần tới
+// Tiêu chí xong của contract đi đường an toàn (contract/movement.hpp, architecture §9). Chạy ở mọi lần build (PR cài
+// đặt đã bỏ cờ KTMBOT_TRAVEL_CRITERIA). GameData giả dựng lại tình huống chạy thật: bot cấp 12 ở map 6 cần tới
 // map 38; đi cổng thì phải xuyên qua map quái cấp cao (101, 90), còn Xa Phu đưa sang thôn 1 rồi đi cổng 1 -> 38.
 // Mã map, NPC, quái chỉ là dữ liệu test, không phải danh sách duyệt tay.
 #include "../contract/movement.hpp"

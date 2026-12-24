@@ -4,7 +4,7 @@ using namespace ktmbot::gameplay;
 namespace mv = ktmbot::gameplay::movement;
 namespace c = ktmbot::contracts;
 static_assert(std::is_abstract_v<Mover>);
-// Đi đường an toàn: chữ ký quy tắc thuần (cài đặt kiểm ở travel_criteria_test sau cờ KTMBOT_TRAVEL_CRITERIA).
+// Đi đường an toàn: chữ ký quy tắc thuần (cài đặt kiểm ở travel_criteria_test).
 static_assert(std::is_same_v<decltype(&mv::strongest_ordinary), int (*)(const c::GameData&, int)>);
 static_assert(std::is_same_v<decltype(&mv::dangerous), bool (*)(const c::GameData&, int, int, int)>);
 static_assert(std::is_same_v<decltype(&mv::plan_route),

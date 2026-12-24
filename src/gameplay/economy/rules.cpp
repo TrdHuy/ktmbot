@@ -1,0 +1,249 @@
+// Quy tắc thuần của contract B4 (contract/economy.hpp). Mỗi hàm chép đúng công thức server ở cây KiemThe/ (server
+// Linux chỉ biên dịch cây này); dòng code được dẫn ở contract. Không gửi gói, không đọc trạng thái nhân vật.
+#include "contract/economy.hpp"
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <functional>
+#include <tuple>
+
+namespace ktmbot::gameplay::economy {
+namespace c = ktmbot::contracts;
+namespace {
+bool is_equip(const c::ItemDef& i) { return i.genre >= 1 && i.genre <= 4; }   // ItemManager.KD_ISEQUIP
+
+// equip_value với bảng đã lấy sẵn (equip_values() trả bản sao, tránh chép lại cho mỗi món).
+std::int64_t value_of(const c::EquipValueTable& t, const c::ItemDef& item, int forge) {
+    if (!is_equip(item) || item.detail > 11) return item.value;   // CanEquipBeEnhance: DetailType <= 11
+    auto rate = [](const std::map<int, int>& m, int k) { auto it = m.find(k); return it == m.end() ? 0.0 : double(it->second); };
+    double total = double(item.value);
+    std::vector<std::optional<double>> magic(item.magic.size());
+    for (std::size_t k = 0; k < item.magic.size(); ++k) {
+        const auto pos = t.magic_position_rate.find(int(k) + 1);
+        const double r = pos == t.magic_position_rate.end() ? 1.0 : double(pos->second) / 100;
+        const auto mv = t.magic_value.find({item.magic[k].name, item.magic[k].level});
+        if (mv == t.magic_value.end()) continue;
+        magic[k] = std::floor(r * double(mv->second));
+        total += *magic[k];
+    }
+    for (std::size_t i = 0; i < item.magic.size(); ++i)
+        for (std::size_t j = 0; j < item.magic.size(); ++j) {
+            if (!magic[i] || !magic[j]) continue;
+            const auto source = t.combine_source.find(item.magic[i].name);
+            const auto target = t.combine_target.find(item.magic[j].name);
+            if (source == t.combine_source.end() || target == t.combine_target.end() || source->second < 0 ||
+                std::size_t(source->second) >= target->second.size()) continue;
+            double n = std::sqrt(target->second[std::size_t(source->second)]) / 10;
+            n = (n - 1) * item.magic[i].level * item.magic[j].level / 400;
+            total += std::floor((*magic[i] + *magic[j]) * n);
+        }
+    const double level_rate = rate(t.level_rate, item.level), type_rate = rate(t.type_rate, item.detail);
+    double enhance = 0;
+    for (int f = 0; f <= forge; ++f) if (auto it = t.enhance_value.find(f); it != t.enhance_value.end()) enhance += double(it->second);
+    total = std::floor(total / 100 * level_rate);
+    total = std::floor(total / 100 * type_rate);
+    total += std::floor(enhance / 100 * type_rate);
+    return std::int64_t(total);
+}
+bool currency_allowed(const std::string& currency, bool allow_silver) {
+    return currency == "bound_silver" || (allow_silver && currency == "silver");
+}
+} // namespace
+
+bool can_wear(const c::ItemDef& item, const Wearer& who) {
+    if (!is_equip(item)) return false;
+    for (const auto& r : item.requirements) {
+        if (r.kind == 1 && who.route != r.value) return false;
+        if (r.kind == 5 && who.level < r.value) return false;
+        if (r.kind == 6 && who.faction != r.value) return false;
+        if (r.kind == 7 && who.series != r.value) return false;
+        if (r.kind == 8 && who.sex != r.value) return false;
+    }
+    return true;
+}
+
+int equip_slot(const c::ItemDef& item) {
+    // ItemManager.g_anEquipPos: chỉ số DetailType 0..18 -> KE_EQUIP_POSITION (HEAD 0, BODY 1, BELT 2, WEAPON 3, FOOT 4,
+    // CUFF 5, AMULET 6, RING 7, NECKLACE 8, PENDANT 9, HORSE 10, MASK 11, BOOK 12, ZHEN 13, SIGNET 14, MANTLE 15, CHOP 16).
+    static constexpr int pos[] = {-1, 3, 3, 1, 7, 8, 6, 4, 2, 0, 5, 9, 10, 11, 12, 13, 14, 15, 16};
+    if (!is_equip(item) || item.detail < 0 || item.detail >= int(std::size(pos))) return -1;
+    return pos[item.detail];
+}
+
+std::int64_t equip_value(const c::GameData& data, int item, int forge) {
+    const auto* def = data.item(item);
+    if (!def) return 0;
+    if (!is_equip(*def) || def->detail > 11) return def->value;
+    return value_of(data.equip_values(), *def, forge);
+}
+
+std::set<int> route_weapon_categories(const c::GameData& data, const c::FactionRoute& route) {
+    std::set<int> out;
+    for (int id : route.skills)
+        if (const auto* s = data.skill(id); s && s->damage && s->target_enemy && s->type != 3 && s->weapon_limit != 0 &&
+                                            s->weapon_limit != 11)
+            out.insert(s->weapon_limit);
+    return out;
+}
+
+std::vector<std::pair<std::int64_t, int>> better_equipment(const c::GameData& data, const Wearer& who,
+                                                           const std::set<int>& weapon_categories,
+                                                           const std::vector<Gear>& owned) {
+    const auto table = data.equip_values();
+    constexpr int weapon = 3;
+    auto fits = [&](const c::ItemDef& d) { return weapon_categories.empty() || weapon_categories.contains(d.category); };
+    std::map<int, std::int64_t> worn;
+    for (const auto& g : owned) {
+        if (g.slot < 0) continue;
+        const auto* d = data.item(g.item);
+        if (!d) continue;
+        worn[g.slot] = g.slot == weapon && !fits(*d) ? 0 : value_of(table, *d, g.forge);
+    }
+    std::map<int, std::pair<std::int64_t, std::int64_t>> best;   // vị trí -> (giá trị, db)
+    for (const auto& g : owned) {
+        if (g.slot >= 0) continue;
+        const auto* d = data.item(g.item);
+        if (!d || !can_wear(*d, who)) continue;
+        const int slot = equip_slot(*d);
+        if (slot < 0 || (slot == weapon && !fits(*d))) continue;
+        const auto v = value_of(table, *d, g.forge);
+        auto it = best.find(slot);
+        if (it == best.end() || v > it->second.first || (v == it->second.first && g.db < it->second.second))
+            best[slot] = {v, g.db};
+    }
+    std::vector<std::pair<std::int64_t, int>> out;
+    for (const auto& [slot, pick] : best) {
+        auto w = worn.find(slot);
+        if (w == worn.end() || pick.first > w->second) out.emplace_back(pick.second, slot);
+    }
+    return out;
+}
+
+bool sellable(const c::ItemDef& item, int forge, bool expires) {
+    return item.detail != 16 && forge < 8 && !expires;   // KD_ISSIGNET, Forge_level >= 8, Endtime != ConstGoodsEndTime
+}
+
+std::vector<std::int64_t> surplus_equipment(const c::GameData& data, const Wearer& who,
+                                            const std::vector<Gear>& owned, const std::set<int>& keep) {
+    const auto table = data.equip_values();
+    std::map<int, std::int64_t> worn;
+    for (const auto& g : owned)
+        if (g.slot >= 0) if (const auto* d = data.item(g.item)) worn[g.slot] = value_of(table, *d, g.forge);
+    Wearer any_level = who;
+    any_level.level = INT_MAX;
+    std::vector<std::int64_t> out;
+    for (const auto& g : owned) {
+        if (g.slot >= 0 || keep.contains(g.item)) continue;
+        const auto* d = data.item(g.item);
+        if (!d || !is_equip(*d) || !sellable(*d, g.forge, false)) continue;
+        const int slot = equip_slot(*d);
+        const bool never = !can_wear(*d, any_level);
+        const auto w = worn.find(slot);
+        if (never || (w != worn.end() && value_of(table, *d, g.forge) <= w->second)) out.push_back(g.db);
+    }
+    return out;
+}
+
+int max_forge(const c::ItemDef& item) {
+    if (!is_equip(item) || item.detail < 1 || item.detail > 11) return 0;
+    if (item.level <= 3) return 4;
+    if (item.level <= 6) return 8;
+    if (item.level <= 8) return 12;
+    if (item.level <= 9) return 14;
+    return item.artifact ? 16 : 14;
+}
+
+bool is_crystal(const c::ItemDef& item) {
+    return item.genre == 18 && item.detail == 1 && (item.particular == 1 || item.particular == 114);
+}
+
+std::optional<EnhanceQuote> enhance_quote(const c::GameData& data, int item, int forge, const std::vector<int>& crystals) {
+    const auto* def = data.item(item);
+    if (!def || forge < 0 || forge >= max_forge(*def)) return std::nullopt;
+    std::int64_t all = 0;
+    for (int id : crystals) {
+        const auto* x = data.item(id);
+        if (!x || !is_crystal(*x)) return std::nullopt;
+        all += x->value;
+    }
+    const auto table = data.equip_values();
+    const auto need_it = table.enhance_value.find(forge + 1);
+    const std::int64_t need = need_it == table.enhance_value.end() ? 0 : need_it->second;
+    int type_rate = 100;   // GetEnhItem: thiếu dòng thì 100
+    if (auto it = table.type_rate.find(def->detail); it != table.type_rate.end()) type_rate = it->second;
+    type_rate = type_rate / 100;   // "Chia 100 cho cẩn thận": chia nguyên như server
+    double cost = double(type_rate) * double(need);
+    const auto money = std::int64_t(cost * 0.1);
+    cost -= double(money);
+    if (cost <= 0) return std::nullopt;
+    const double prob = std::floor(double(all) / cost * 100);
+    EnhanceQuote q;
+    q.money = money;
+    q.true_prob = prob > INT_MAX ? INT_MAX : int(prob);
+    q.prob = std::min(q.true_prob, 100);
+    return q;
+}
+
+CraftPlan plan_craft(const c::GameData& data, int item, int count, const std::map<int, int>& skill_levels,
+                     const std::map<int, std::int64_t>& bag, bool allow_cost) {
+    const auto recipes = data.recipes();
+    auto level_of = [&](int skill) { auto it = skill_levels.find(skill); return it == skill_levels.end() ? 1 : it->second; };
+    auto pick = [&](int wanted, const std::set<int>& planning) -> const c::RecipeDef* {
+        const c::RecipeDef* best = nullptr;
+        int best_rate = -1;
+        for (const auto& r : recipes) {
+            int rate = -1;
+            for (const auto& p : r.products) if (p.item == wanted) rate = std::max(rate, p.rate);
+            if (rate < 0 || r.skill_level > level_of(r.skill) || (r.cost != 0 && !allow_cost)) continue;
+            if (std::any_of(r.materials.begin(), r.materials.end(), [&](const c::ItemCount& m) { return m.item == wanted || planning.contains(m.item); }))
+                continue;
+            if (rate > best_rate || (rate == best_rate && best && r.id < best->id)) { best = &r; best_rate = rate; }
+        }
+        return best;
+    };
+    CraftPlan plan;
+    auto stock = bag;
+    // Đưa túi tới need món wanted. false khi không có công thức (để người gọi xếp vào missing).
+    std::function<bool(int, std::int64_t, std::set<int>, int)> reach = [&](int wanted, std::int64_t need,
+                                                                         std::set<int> planning, int depth) {
+        const std::int64_t have = stock[wanted];
+        if (have >= need) return true;
+        const auto* r = depth < 4 ? pick(wanted, planning) : nullptr;
+        if (!r) return false;
+        planning.insert(wanted);
+        const std::int64_t times = need - have;
+        for (const auto& m : r->materials) {
+            const std::int64_t total = times * m.count;
+            if (stock[m.item] >= total) continue;
+            if (!reach(m.item, total, planning, depth + 1)) {
+                const std::int64_t lack = total - stock[m.item];
+                auto it = std::find_if(plan.missing.begin(), plan.missing.end(), [&](const c::ItemCount& x) { return x.item == m.item; });
+                if (it == plan.missing.end()) plan.missing.push_back({m.item, lack});
+                else it->count += lack;
+                stock[m.item] = total;   // coi như đã mua, để lập tiếp phần còn lại
+            }
+        }
+        for (const auto& m : r->materials) stock[m.item] -= times * m.count;
+        stock[wanted] += times;
+        plan.steps.push_back({r->id, int(std::min<std::int64_t>(times, INT_MAX))});
+        return true;
+    };
+    const bool found = reach(item, count, {}, 0);
+    plan.feasible = found && plan.missing.empty();
+    if (!plan.feasible) plan.steps.clear();
+    return plan;
+}
+
+std::optional<c::ShopOffer> cheapest_offer(const c::GameData& data, int item, bool allow_silver) {
+    std::optional<c::ShopOffer> best;
+    auto unit = [](const c::ShopOffer& o) { return std::int64_t(o.price) - std::int64_t(o.price) * o.discount / 100; };
+    auto key = [&](const c::ShopOffer& o) {
+        return std::make_tuple(unit(o), o.currency == "bound_silver" ? 0 : 1, o.map, o.npc, o.shop, o.offer);
+    };
+    for (const auto& o : data.offers(item)) {
+        if (o.restricted || o.barter_item != 0 || o.item != item || !currency_allowed(o.currency, allow_silver)) continue;
+        if (!best || key(o) < key(*best)) best = o;
+    }
+    return best;
+}
+} // namespace ktmbot::gameplay::economy

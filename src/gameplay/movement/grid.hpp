@@ -8,6 +8,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -29,6 +30,7 @@ class Grid {
         return int(std::bit_ceil(unsigned((extent-1)/cell_size+1)));
     }
     static Point cell(Position p){return {int(p.x/cell_size),int(p.y/cell_size)};}
+    static Position center(Point p){return Position{float(p.x*cell_size+cell_size/2),float(p.y*cell_size+cell_size/2)};}
     bool inside(Position p)const{
         return std::isfinite(p.x)&&std::isfinite(p.y)&&p.x>=0&&p.y>=0&&p.x<width_&&p.y<height_;
     }
@@ -67,17 +69,13 @@ public:
         for(int i=1;i<steps;++i)if(!walkable(from+(to-from)*(float(i)/steps)))return false;
         return true;
     }
-    Journey journey(Position from,Position to,int search_limit)const{
-        Journey result{from,to,{}};
-        if(!walkable(from)||!walkable(to)||search_limit<=0)return result;
-        if(clear(from,to)){result.path=std::vector<Position>{from,to};return result;}
+    // Đường trên lưới mịn với ngân sách search_limit nút; nullopt khi không tìm được trong ngân sách.
+    std::optional<std::vector<Position>> fine(Position from,Position to,int search_limit)const{
+        if(clear(from,to))return std::vector<Position>{from,to};
         Route route(cells_,side_);
         route.configure_scene();route.limit=search_limit;route.diagonal=false;
         const auto nodes=route.find(cell(from),cell(to));
-        if(nodes.size()<2)return result;
-        const auto center=[](Point p){
-            return Position{float(p.x*cell_size+cell_size/2),float(p.y*cell_size+cell_size/2)};
-        };
+        if(nodes.size()<2)return std::nullopt;
         // Route::find proves center-to-center segments, while the real endpoints
         // can be anywhere inside their cells. When that offset makes the first or
         // last segment clip an obstacle, travel through the endpoint's own center.
@@ -87,8 +85,58 @@ public:
         for(std::size_t i=1;i+1<nodes.size();++i)points.push_back(center(nodes[i]));
         if(!clear(points.back(),to))points.push_back(center(nodes.back()));
         points.push_back(to);
-        for(std::size_t i=1;i<points.size();++i)if(!clear(points[i-1],points[i]))return result;
-        result.path=std::move(points);return result;
+        for(std::size_t i=1;i<points.size();++i)if(!clear(points[i-1],points[i]))return std::nullopt;
+        return points;
+    }
+    // Đường dài vượt ngân sách search_limit trên lưới mịn (ca chạy thật map 38: 100000 nút không đủ từ giữa bãi về
+    // cổng): tìm trước trên lưới thô coarse x coarse ô (ô thô đi được khi ô mịn ở tâm đi được), rồi nối các đoạn
+    // mịn giữa các điểm ngoặt của đường thô, mỗi đoạn vẫn trong ngân sách search_limit. Đoạn nào hỏng thì không có
+    // đường, như trước. Mọi đoạn vẫn qua clear() nên không đi xuyên vật cản. Thử lưới thô chặt (mọi ô mịn đi được)
+    // trước, rồi lưới thô theo ô tâm (qua được hành lang hẹp hơn một ô thô).
+    static constexpr int coarse=8;
+    // whole: ô thô đi được khi mọi ô mịn trong ô đó đi được (không bỏ sót tường mỏng); không thì chỉ xét ô mịn ở tâm.
+    std::optional<std::vector<Position>> layered(Position from,Position to,int search_limit,bool whole)const{
+        const int side=side_/coarse;
+        if(side<2)return std::nullopt;
+        const auto hub=[](Point c){return Point{c.x*coarse+coarse/2,c.y*coarse+coarse/2};};
+        std::vector<std::uint8_t> cells(std::size_t(side)*side,0);
+        for(int x=0;x<side;++x)for(int y=0;y<side;++y){
+            const auto f=hub({x,y});
+            bool open=cells_[std::size_t(f.x)*side_+f.y]==1;
+            if(whole)for(int dx=0;dx<coarse&&open;++dx)for(int dy=0;dy<coarse&&open;++dy)
+                open=cells_[std::size_t(x*coarse+dx)*side_+y*coarse+dy]==1;
+            cells[std::size_t(x)*side+y]=open;
+        }
+        const auto a=cell(from),b=cell(to);
+        const Point ca{a.x/coarse,a.y/coarse},cb{b.x/coarse,b.y/coarse};
+        // Ô thô chứa điểm đầu/cuối luôn coi là đi được: đoạn mịn đầu và cuối đi từ chính điểm đó.
+        cells[std::size_t(ca.x)*side+ca.y]=1;cells[std::size_t(cb.x)*side+cb.y]=1;
+        Route route(cells,side);
+        route.configure_scene();route.limit=search_limit;route.diagonal=false;
+        const auto nodes=route.find(ca,cb);
+        if(nodes.size()<2)return std::nullopt;
+        std::vector<Position> stops;
+        for(std::size_t i=1;i+1<nodes.size();++i)stops.push_back(center(hub(nodes[i])));
+        stops.push_back(to);
+        std::vector<Position> points{from};
+        auto here=from;
+        for(std::size_t i=0;i<stops.size();++i){
+            if(i+1<stops.size()&&clear(here,stops[i+1]))continue;   // đi thẳng được tới điểm sau: bỏ điểm này
+            const auto leg=fine(here,stops[i],search_limit);
+            if(!leg)return std::nullopt;
+            points.insert(points.end(),leg->begin()+1,leg->end());
+            here=stops[i];
+        }
+        return points;
+    }
+    Journey journey(Position from,Position to,int search_limit)const{
+        Journey result{from,to,{}};
+        if(!walkable(from)||!walkable(to)||search_limit<=0)return result;
+        auto path=fine(from,to,search_limit);
+        if(!path)path=layered(from,to,search_limit,true);
+        if(!path)path=layered(from,to,search_limit,false);
+        if(path)result.path=std::move(*path);
+        return result;
     }
 };
 inline Terrain terrain(std::shared_ptr<const Grid> grid,int search_limit){

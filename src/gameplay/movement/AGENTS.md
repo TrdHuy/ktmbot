@@ -12,7 +12,7 @@ Tìm đường trên lưới map, đi từng đoạn có xác nhận của serve
 
 Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
 
-Khóa: chung + tùy chọn `movement-recovery` (nội dung file `movement-recovery.txt`, bật hành trình tự gỡ kẹt). Cài đặt `mover.cpp` (`GridMover`), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`. Cổng cùng socket: `region_entry` có giá trị khi đã nhận phản hồi map đúng cửa ra; `region_entered` ghi nhận rồi chờ đăng nhập lại để xác nhận.
+Khóa: chung + tùy chọn `movement-recovery` (nội dung file `movement-recovery.txt`, bật hành trình tự gỡ kẹt). Cài đặt `mover.cpp` (`GridMover`) và `route.cpp` (quy tắc đi đường an toàn), log `main-step=QUEUED|CONFIRMED|RECONCILED`, `main-portal=PASS`, `main-route=PLAN|UNSAFE`, `main-travel=PASS|REJECTED`. Cổng cùng socket: `region_entry` có giá trị khi đã nhận phản hồi map đúng cửa ra; `region_entered` ghi nhận rồi chờ đăng nhập lại để xác nhận.
 
 ## Đi đường an toàn (contract `contract/di-an-toan`)
 
@@ -74,7 +74,27 @@ Hành vi Mover khi cài đặt:
    log `main-travel=REJECTED reason=...`, bỏ cạnh NPC đó tới khi đổi cấp hoặc đăng nhập lại, rồi lập lại đường.
    Không `failed` chỉ vì một cạnh NPC hỏng khi còn đường khác.
 
-Tiêu chí xong (cờ `-DKTMBOT_TRAVEL_CRITERIA=ON`, PR cài đặt bỏ cờ):
+Cài đặt (PR `feat/di-an-toan`, các điểm owner chưa chốt dùng mặc định của contract):
+
+- `route.cpp`: Dijkstra ngược từ map đích với chi phí (map nguy hiểm, số chặng, số chặng NPC, giá), rồi đi xuôi chọn
+  cạnh tối ưu, ngang nhau thì điểm bắt đầu chặng gần nhất. `plan_route` dựng cổng như Mover với sai số 0; Mover gọi
+  `plan_route_on` (`route.hpp`) với chính `gates_` của nó và các cạnh NPC đang bị bỏ.
+- Map tránh: map bot chết khi đi xuyên qua (không phải map đích), giữ tới khi cấp vượt cấp lúc chết (ý tưởng
+  `choose_map_route` của `feat/b4-ghep`, chép cả `on_death` và `MovementSession::died`).
+- Chặng NPC: đứng trong 400 đơn vị của `NpcSpot` (ô đi được gần nhất nếu vị trí NPC không đi được), chờ thấy NPC tối
+  đa `reply_ms`. Ý định `movement.travel` mở trước 50004; mỗi 50006 chỉ gửi khi hộp thoại mới của đúng NPC có lựa
+  chọn `-selection`, cách lần gửi trước ≥ 600 ms. Server gửi 162 (`NotifyChangeMap`) thì trả 123 bằng chính trường
+  ktmcore dựng (như hồi sinh), chờ 123 phản hồi rồi báo `region_entry` với map trong 162; `region_entered` đóng
+  indeterminate và đăng nhập lại, nhịp đầu phiên mới đối chiếu map, tọa độ rồi đóng confirmed. Đến map khác `to_map`
+  thì vẫn nhận nhưng bỏ cạnh đó.
+- REJECTED (đóng ý định rejected theo snapshot): `dialog-not-lua` (hộp thoại không có lựa chọn, ví dụ nhiệm vụ),
+  `selection-missing`, `no-dialog`, `no-next-dialog`, `no-map-change`, `map-change-rejected`; không gửi gì thì
+  `npc-not-visible`, `npc-unreachable`. Không phản hồi 123 trong `reply_ms` sau khi trả 162 thì indeterminate và đăng
+  nhập lại để đối chiếu, như cổng.
+- Còn phải qua map nguy hiểm thì vẫn đi và log `main-route=UNSAFE ... reason=strongest=<cấp>`. Chưa dùng Truyền
+  Tống Phù và gói 50038.
+
+Tiêu chí xong (chạy ở mọi lần build):
 
 - `module_gameplay_movement_travel_criteria` đạt (GameData giả, không cần server).
 - `module_gameplay_movement_travel_real_config` đạt với `KTMBOT_SERVER_CONFIG` trỏ tới config thật: cấp 12 từ map 6
@@ -83,6 +103,32 @@ Tiêu chí xong (cờ `-DKTMBOT_TRAVEL_CRITERIA=ON`, PR cài đặt bỏ cờ):
   cổng; NPC trả hộp thoại nhiệm vụ thì đổi đường; `route_travel=disabled` thì chỉ đi cổng.
 - **Ca 175** (agent điều phối chạy): Minh Giáo cấp 12 ở map 6 nhận nhiệm vụ 137 thì log có
   `main-route=PLAN maps=6>1>38`, `main-travel=PASS npc=3698 from=6 to=1`, vào map 38 không chết dọc đường.
+
+## Chết giữa lúc đi và tránh map nguy hiểm
+
+- Snapshot server báo role chết (thẻ 16 có mặt và `<= 0`) khi Mover còn mục tiêu hoặc ý định đang chờ: Mover đóng
+  ý định bằng chính snapshot đó (`rejected`, hoặc `confirmed` nếu đã ở đích / cổng đã đưa sang map đích; phiên mới
+  sau khi đóng socket thì đóng dạng đối chiếu), bỏ mục tiêu, trả `idle` với lý do `role died during movement;
+  survival owns revival` và log `main-move=DEAD`. Không bao giờ `failed` vì chết, không để `indeterminate` chặn nhật
+  ký: Survival cần nhật ký trống để gửi hồi sinh. Căn cứ server: role chết bị bỏ đường đi (`KPlayer_Events`,
+  `KTPlayerStoryBoardEx.Remove`) và gói di chuyển của role chết bị bỏ qua (`KT_TCPHandler_Moving`).
+- Chọn đường: `plan_route_on` (phần "Đi đường an toàn") nhận tập tránh trong `RouteRules::avoid`, nên đường đi xuyên
+  qua ít map tránh nhất rồi mới ít chặng. Có map đang tránh thì dòng `main-route=PLAN|UNSAFE` thêm `avoid=<map,...>`
+  (thay dòng `main-route=DETOUR` cũ của `choose_map_route`; `choose_map_route` còn trong `map_route.hpp` cho probe
+  và test cũ).
+- Tập tránh lấy từ quan sát server: map bot đã chết khi đi xuyên qua (không phải map đích), còn tránh khi cấp chưa
+  vượt cấp lúc chết. Không có danh sách map tay. Tránh theo cấp quái của config là phần "Đi đường an toàn"
+  (`map_spawns`, `route_danger_margin`).
+- Chết giữa chặng NPC dịch chuyển: đóng ý định `movement.travel` bằng snapshot (`confirmed` nếu server đã gửi 162
+  về đúng map đang đứng, không thì `rejected`, vì `ChangeScene` bỏ qua role chết).
+
+## Đường dài vượt ngân sách tìm đường
+
+`Grid::journey` (grid.hpp) tìm trên lưới mịn trong `search_limit` nút; không được thì tìm trên lưới thô 8×8 ô (trước
+là ô thô đi được khi mọi ô mịn đi được, sau là theo ô mịn ở tâm) rồi nối các đoạn mịn giữa các điểm ngoặt, mỗi đoạn
+vẫn trong `search_limit` và qua `clear()`. Ca chạy thật nhiệm vụ 139 (map 38, từ (4254, 4307) về cổng (680, 984)):
+lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên mọi lần đi đều báo `no collision-valid route` và bot
+đứng yên; lưới thô tìm được đường 8 điểm.
 
 ## Contract dùng
 
