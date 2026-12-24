@@ -94,7 +94,8 @@ int main() {
           !mv::dangerous(data, 40, 12, 5) && !mv::dangerous(data, 102, 1, 0), "dangerous: quái thường > cấp + biên");
 
     // Ca chạy thật: cấp 12, mặc định. Xa Phu 6 -> 1 (vị trí NPC gần bot nhất), rồi cổng 1 -> 38; không qua map nguy hiểm.
-    mv::RouteRules rules; rules.level = 12;
+    // Ghi tường minh như route_* của config mặc định (RouteRules không có giá trị mặc định).
+    auto rules = mv::RouteRules{.level = 12, .danger_margin = 5, .travel = true, .max_travel_price = 0, .avoid = {}};
     auto plan = mv::plan_route(data, 6, {290, 290}, goal, rules);
     check(plan.maps == std::vector<int>{6, 1, 38} && plan.legs.size() == 2 && plan.unsafe_maps.empty(), "cấp 12: 6 > 1 > 38");
     if (plan.legs.size() == 2) {
@@ -140,20 +141,6 @@ int main() {
     const std::vector<int> nowhere{999};
     plan = mv::plan_route(data, 6, {200, 200}, nowhere, rules);
     check(plan.legs.empty() && plan.maps.empty(), "không có đường");
-
-    // Khóa chính sách.
-    std::string error;
-    mv::RouteRules read;
-    check(mv::route_rules({}, read, error) && read.travel && read.danger_margin == 5 && read.max_travel_price == 0,
-          "thiếu khóa: mặc định");
-    check(mv::route_rules({{"route_travel", "disabled"}, {"route_danger_margin", "0"}, {"route_travel_max_price", "1000"}}, read, error) &&
-          !read.travel && read.danger_margin == 0 && read.max_travel_price == 1000, "đọc đủ ba khóa");
-    error.clear();
-    check(!mv::route_rules({{"route_danger_margin", "51"}}, read, error) && !error.empty(), "biên ngoài khoảng");
-    error.clear();
-    check(!mv::route_rules({{"route_travel", "yes"}}, read, error) && !error.empty(), "route_travel sai giá trị");
-    error.clear();
-    check(!mv::route_rules({{"route_travel_max_price", "-1"}}, read, error) && !error.empty(), "giá âm");
 
     if (failures == 0) std::cout << "movement_travel_criteria=PASS\n";
     return failures == 0 ? 0 : 1;

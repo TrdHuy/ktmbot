@@ -43,12 +43,11 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
     return r.config;
 }
-struct Counts { unsigned ticks=0,observed=0,behaviors=0,configs=0,interrupted=0; bool wants=false; c::Behavior last;
+struct Counts { unsigned ticks=0,observed=0,configs=0,interrupted=0; bool wants=false;
                  std::shared_ptr<const c::BehaviorConfig> config; };
 struct MockOutfitter final : g::Outfitter {
     Counts& n;explicit MockOutfitter(Counts& c):n(c){}
     bool wants_turn(const c::GameIo&)const override{return n.wants;}
-    void set_behavior(const c::Behavior& b)override{++n.behaviors;n.last=b;}
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg)override{++n.configs;n.config=std::move(cfg);}
     c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{++n.observed;}
@@ -72,15 +71,12 @@ struct Rig {
     std::uint64_t now=1000;
     std::unique_ptr<c::Brain> brain;
     Rig(){
-        // Chữ ký make_* của module con còn nhận PolicyValues tới PR contract cuối; module con chưa chuyển còn đọc các
-        // khóa giới hạn này lúc dựng. Bộ não không thêm khóa nào vào đây.
+        // Module con chỉ nhận GameData và cổng; mọi khóa hành vi tới qua set_behavior_config.
         g::BrainConfig config;
-        config.policy={{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
-                       {"max_waypoints","64"},{"origin_tolerance","20"},{"arrival_tolerance","10"}};
         g::brain_detail::Children children;
-        children.outfitter=[this](const g::PolicyValues&,std::shared_ptr<const c::GameData> d,g::Mover&,g::Buyer&,g::ClickClock* k)
+        children.outfitter=[this](std::shared_ptr<const c::GameData> d,g::Mover&,g::Buyer&,g::ClickClock* k)
             ->std::unique_ptr<g::Outfitter>{check(d&&k,"Outfitter nhận GameData và nhịp click chung");return std::make_unique<MockOutfitter>(outfit);};
-        children.crafter=[this](const g::PolicyValues&,std::shared_ptr<const c::GameData> d,g::Buyer&)
+        children.crafter=[this](std::shared_ptr<const c::GameData> d,g::Buyer&)
             ->std::unique_ptr<g::Crafter>{check(bool(d),"Crafter nhận GameData");return std::make_unique<MockCrafter>(craft);};
         auto data=std::make_shared<Data>();
         brain=g::brain_detail::make_brain(config,data,children);
@@ -109,7 +105,6 @@ int main(int argc,char** argv){try{
     {   // Dựng đủ con, không failed; chưa có config thì không ra quyết định.
         Rig r;
         check(r.brain->status().reason.find("FAIL")==std::string::npos,"dựng được bộ não");
-        check(r.outfit.behaviors==0,"bộ não không dựng Behavior cứng lúc dựng");
         r.outfit.wants=true;
         check(r.tick()==c::TickResult::idle&&r.outfit.ticks==0,"chưa có config hành vi thì không ra quyết định");
         r.outfit.wants=false;
@@ -124,8 +119,6 @@ int main(int argc,char** argv){try{
         const auto next=behavior(R"({"food_min": 3})");
         r.brain->set_behavior_config(next);
         check(r.outfit.configs==2&&r.outfit.config==next&&r.craft.config==next,"bản mới chuyển cho mọi con");
-        c::Behavior b;b.sell=false;r.brain->set_behavior(b);
-        check(r.outfit.behaviors==1&&!r.outfit.last.sell,"đường cũ set_behavior còn chuyển cho Outfitter");
         r.with([&](c::GameIo& io){r.brain->observe({237,{}},{},io);return 0;});
         check(r.outfit.observed==1&&r.craft.observed==1,"Outfitter và Crafter nhận gói server");
         r.brain->interrupted([](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;});
@@ -137,14 +130,14 @@ int main(int argc,char** argv){try{
         (void)r.tick();
         const auto first=r.brain->activity();
         check(first=="main_quest","chính tuyến được chọn khi bật và sẵn sàng");
-        r.brain->set_activities({});   // đổi danh sách không qua config: chỉ áp ở lần chọn kế tiếp
-        (void)r.tick();
+        r.now+=1000;(void)r.tick();
         check(r.brain->activity()==first,"chưa tới activity_check_ms thì giữ hoạt động");
-        r.now+=60000;(void)r.tick();
-        check(r.brain->activity().empty(),"tới activity_check_ms thì chọn lại theo danh sách mới");
+        r.brain->set_behavior_config(behavior(R"({"activity_check_ms": 60000, "activity_main_quest": false})"));
+        (void)r.tick();
+        check(r.brain->activity().empty(),"config tắt activity_main_quest thì chọn lại ngay ở nhịp kế tiếp");
         r.brain->set_behavior_config(behavior(R"({"activity_check_ms": 60000})"));
         (void)r.tick();
-        check(r.brain->activity()==first,"config mới thì chọn lại ngay ở nhịp kế tiếp");
+        check(r.brain->activity()==first,"config bật lại thì chọn lại ngay ở nhịp kế tiếp");
     }
     std::cout<<"gameplay-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-brain=FAIL "<<e.what()<<"\n";return 1;}}

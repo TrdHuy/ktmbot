@@ -182,8 +182,7 @@ public:
 };
 } // namespace
 
-// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Crafter không đọc nó.
-std::unique_ptr<Crafter> make_crafter(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data,
+std::unique_ptr<Crafter> make_crafter(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                       CrafterPorts ports){
     return std::make_unique<SkillCrafter>(std::move(data),ports);
 }

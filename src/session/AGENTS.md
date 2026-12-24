@@ -39,7 +39,8 @@ trong `src/` không include).
 
 - Target `ktmbot_session` (STATIC `connection_pool.cpp`, khai báo trong `CMakeLists.txt` của module).
 - `ctest -R 'module_session|session_|world_projection|dispatcher|async_network'` chạy test trong `tests/`
-  của module; `session_connection` kiểm vòng đời kết nối không cần server, `session_socket_close` kiểm
+  của module; `session_connection` kiểm vòng đời kết nối không cần server, `session_connection_role_frame` kiểm gói 104
+  lúc bắt tay tới `on_frame` (để kênh xem bắt đầu phiên), `session_socket_close` kiểm
   đóng socket ra FIN chứ không phải RST.
 
 ## Điều cấm

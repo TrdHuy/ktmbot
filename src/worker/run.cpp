@@ -4,7 +4,6 @@
 // Tham số vận hành đọc từ biến môi trường, trừ KTM_BOT_MAX_AUTH (gốc đưa vào pool).
 #include "contract/worker.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
-#include "../../libs/gametypes/src/contract/behavior.hpp"
 #include <ktmcore/version.hpp>
 #include <algorithm>
 #include <chrono>
@@ -207,9 +206,6 @@ private:
             bot->behavior_stamp = std::move(stamp);
             bot->brain->set_behavior_config(bot->behavior);
             report_applied(*bot);
-        } else {
-            bot->brain->set_behavior(contracts::Behavior::from(bot->config));
-            bot->brain->set_activities(contracts::enabled_activities(bot->config));
         }
         bot->next_config = now + 1000;
         bind_io(*bot);
@@ -382,11 +378,8 @@ private:
         if (p_.behavior) reload_behavior(bot, *record);
         auto values = values_of(p_.store.effective(*record));
         if (values == bot.config) return;
+        // Khóa hành vi chỉ đọc từ file config hành vi; bảng settings chỉ còn khóa vận hành (trace, trần...).
         bot.config = std::move(values);
-        if (p_.behavior) return;   // khóa hành vi đọc từ file; bảng settings chỉ còn khóa vận hành (trace, trần...)
-        bot.brain->set_behavior(contracts::Behavior::from(bot.config));
-        bot.brain->set_activities(contracts::enabled_activities(bot.config));
-        bot.tracer->add("phase", "config-reloaded");
     }
 
     // File config hành vi của bot đổi (so dấu file): hợp lệ và khác sha thì áp ngay, không vào lại game; sai thì giữ
@@ -429,7 +422,9 @@ private:
         try {
             bot.connection->poll(now, [&](const ktmcore::serialization::Frame& frame,
                                           const ktmcore::session::WorldEvent& event) {
-                if (!bot.brain_failed)
+                // Gói 104 (tải role) chỉ tới lúc bắt tay; bộ não đã nhận nó qua on_role_loaded, nên chỉ chuyển cho
+                // bên nhận khung để kênh xem bắt đầu phiên.
+                if (!bot.brain_failed && frame.command != 104)
                     with_io(bot, [&](contracts::GameIo& io) { bot.brain->observe(frame, event, io); });
                 if (bot.sink) bot.sink->frame(FrameDirection::server_to_bot, frame.command, frame.body);
             });

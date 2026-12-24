@@ -8,7 +8,7 @@
 #include <cmath>
 using namespace t;
 namespace g=ktmbot::gameplay;
-// Config hành vi của test: mặc định của repo với nhịp và sai số như policy() cũ của harness (không có file npc-probe
+// Config hành vi của test: mặc định của repo với nhịp và sai số như các ca chạy nhanh (không có file npc-probe
 // nên không dò NPC), cộng ghi đè từng ca.
 static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
     return fixture::behavior(R"({"decision_ms":500,"move_wait_ms":10000,"reply_ms":3000,"search_limit":2000,)"
@@ -66,7 +66,7 @@ struct Rig {
     MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockCrafter crafter;World w;
     std::unique_ptr<g::Activity> quest;
     explicit Rig(std::shared_ptr<Data> d,const std::string& extra="",bool with_crafter=true,bool configured=true){
-        quest=g::quest::make_main_quest({},std::move(d),{mover,hunter,buyer,builder,clicks,with_crafter?&crafter:nullptr});
+        quest=g::quest::make_main_quest(std::move(d),{mover,hunter,buyer,builder,clicks,with_crafter?&crafter:nullptr});
         if(configured)quest->set_behavior_config(cfg(extra));
     }
 };

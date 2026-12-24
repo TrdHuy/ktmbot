@@ -181,11 +181,9 @@ struct FakePool : c::ConnectionPool {
 
 struct FakeBrain : c::Brain {
     std::vector<c::TickResult> script;     // kết quả lần lượt của tick; hết thì working
-    int ticks = 0, interrupts = 0, behaviors = 0, activities_set = 0, configs = 0;
+    int ticks = 0, interrupts = 0, configs = 0;
     std::shared_ptr<const c::BehaviorConfig> config;
     c::BotTracer* tick_trace = nullptr;
-    c::Behavior last_behavior;
-    std::vector<std::string> ranked;
     bool send_once = true;
     c::TickResult tick(c::GameIo& io) override {
         ++ticks;
@@ -206,8 +204,6 @@ struct FakeBrain : c::Brain {
     }
     void interrupted(const c::FinishIntent&) override { ++interrupts; g_log.push_back("interrupted"); }
     c::CapabilityStatus status() const override { return {}; }
-    void set_behavior(const c::Behavior& b) override { ++behaviors; last_behavior = b; }
-    void set_activities(const std::vector<std::string>& r) override { ++activities_set; ranked = r; }
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg) override {
         ++configs; config = std::move(cfg); g_log.push_back("behavior-config");
     }
@@ -236,8 +232,6 @@ struct BrainProxy : c::Brain {
     }
     void interrupted(const c::FinishIntent& f) override { t->interrupted(f); }
     c::CapabilityStatus status() const override { return t->status(); }
-    void set_behavior(const c::Behavior& b) override { t->set_behavior(b); }
-    void set_activities(const std::vector<std::string>& r) override { t->set_activities(r); }
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg) override { t->set_behavior_config(std::move(cfg)); }
     std::string activity() const override { return t->activity(); }
     bool scene_pulse_allowed() const override { return t->scene_pulse_allowed(); }
@@ -286,7 +280,7 @@ struct Rig {
     FakeBrain* brain = nullptr;
     std::vector<c::TickResult> script;
     int factory_calls = 0;
-    c::BehaviorFiles* behavior = nullptr;   // nullptr = đường cũ (bảng settings)
+    c::BehaviorFiles* behavior = nullptr;   // nullptr = không có config hành vi (test không chơi gameplay)
     Rig() {
         g_log.clear();
         store.records.push_back({"b1", "w1", "", "ac01", "", "online", "offline", 7});
@@ -332,7 +326,7 @@ void lease_open_tick_frames_and_signal(const std::string& password) {
     CHECK(owned_during_run);
     CHECK(conn->hooks.on_disconnect && conn->hooks.approve_region_entry && conn->hooks.on_role_loaded);
     CHECK(rig.traces.bots["b1"].on);                 // trace=enabled trong cấu hình hiệu lực
-    CHECK(rig.brain->behaviors >= 1 && rig.brain->activities_set >= 1);
+    CHECK(rig.brain->configs == 0);                  // không có BehaviorFiles: không dựng config từ bảng settings
     CHECK(rig.brain->ticks >= 3 && conn->scenes >= 3);
     CHECK(rig.tap.opens == 1 && rig.tap.polls >= 3);
     // Thứ tự: observe trước FrameSink cho từng khung, khung giữ đúng thứ tự.
@@ -406,7 +400,7 @@ void reload_and_network_drop() {
     CHECK(rig.store.acquired == 1);                  // vẫn cùng lease, không nhận lại bot
 }
 
-// Đổi cấu hình hiệu lực: set_behavior/set_activities lại mà không mở kết nối mới.
+// Đổi khóa trong bảng settings lúc chạy: không mở kết nối mới, không dựng hành vi từ settings cho bộ não.
 void config_change() {
     Rig rig;
     bool changed = false;
@@ -417,12 +411,11 @@ void config_change() {
             rig.store.config["main_quest"] = {"enabled", "bot:b1"};
         }
     };
-    rig.pool.stop_when = [&] { return rig.brain && rig.brain->last_behavior.food_min == 7; };
+    rig.pool.stop_when = [&] { return changed && rig.brain && rig.brain->ticks >= 6; };
     CHECK(rig.run() == 0);
     CHECK(!rig.pool.timed_out);
     if (!rig.brain) { ++failures; return; }
-    CHECK(rig.brain->behaviors >= 2);
-    CHECK(rig.brain->ranked == std::vector<std::string>{"main_quest"});
+    CHECK(rig.brain->configs == 0);
     CHECK(rig.pool.opened.size() == 1);
 }
 
@@ -488,7 +481,7 @@ struct BehaviorDir {
     explicit BehaviorDir(const std::string& name)
         : dir(fs::temp_directory_path() / ("ktmbot-worker-" + name + "-" + std::to_string(::getpid()))) {
         fs::remove_all(dir);
-        put("behavior.schema.json", R"({"x-version": 1, "type": "object", "additionalProperties": false,
+        put("behavior.schema.json", R"({"x-version": 2, "type": "object", "additionalProperties": false,
   "x-groups": [{"id": "a", "label": "A"}],
   "properties": {"n": {"type": "integer", "x-group": "a", "x-kind": "behavior", "x-label": "Số", "description": "Số.",
                        "minimum": 0, "maximum": 50}}})");
@@ -554,7 +547,6 @@ void behavior_invalid_blocks_lease() {
     CHECK(rig.store.acquired == 1 && rig.factory_calls == 1);
     if (!rig.brain) { ++failures; return; }
     CHECK(rig.brain->configs == 1 && rig.brain->config && rig.brain->config->integer("n") == 7);
-    CHECK(rig.brain->behaviors == 0 && rig.brain->activities_set == 0);   // không dùng Behavior/settings cũ
     CHECK(index_of("behavior-config") >= 0 && index_of("behavior-config") < index_of("tick"));
     CHECK(out.str().find("behavior-config=APPLIED bot=b1 sha=" + rig.brain->config->sha()) != std::string::npos);
 }
@@ -611,12 +603,26 @@ void missing_password() {
 }
 } // namespace
 
+// Gói 104 lúc bắt tay (session chuyển qua on_frame): chỉ tới FrameSink để kênh xem bắt đầu phiên, bộ não không
+// observe (nó đã nhận role qua on_role_loaded). Các khung sau vẫn tới cả hai, đúng thứ tự.
+void role_frame_reaches_sink_only() {
+    Rig rig;
+    rig.pool.initial_frames = {104, 7};
+    rig.pool.stop_when = [&] { return rig.brain && rig.brain->ticks >= 3; };
+    CHECK(rig.run() == 0);
+    CHECK(index_of("observe:104") < 0);
+    const long s104 = index_of("sink:s2b:104"), o7 = index_of("observe:7"), s7 = index_of("sink:s2b:7");
+    CHECK(s104 >= 0 && s104 < o7 && o7 < s7);
+    CHECK(std::count(g_log.begin(), g_log.end(), "sink:s2b:104") == 1);
+}
+
 int main() {
     // Mật khẩu giả dựng lúc chạy, không phải bí mật.
     const std::string password = std::string("pw") + "-" + "fake" + std::to_string(1234);
     setenv("KTM_BOT_PASSWORD", password.c_str(), 1);
     setenv("KTM_BOT_OBSERVE_GAMEPLAY", "1", 1);
     lease_open_tick_frames_and_signal(password);
+    role_frame_reaches_sink_only();
     lease_lost();
     reload_and_network_drop();
     config_change();

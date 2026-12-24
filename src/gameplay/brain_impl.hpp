@@ -6,9 +6,8 @@
 
 namespace ktmbot::gameplay::brain_detail {
 struct Children {
-    std::function<std::unique_ptr<Outfitter>(const PolicyValues&,std::shared_ptr<const contracts::GameData>,
-                                             Mover&,Buyer&,ClickClock*)> outfitter;
-    std::function<std::unique_ptr<Crafter>(const PolicyValues&,std::shared_ptr<const contracts::GameData>,Buyer&)> crafter;
+    std::function<std::unique_ptr<Outfitter>(std::shared_ptr<const contracts::GameData>,Mover&,Buyer&,ClickClock*)> outfitter;
+    std::function<std::unique_ptr<Crafter>(std::shared_ptr<const contracts::GameData>,Buyer&)> crafter;
 };
 // Hoạt động đang bật theo config hành vi: activity_order rồi các hoạt động còn lại của danh mục, chỉ giữ hoạt động
 // code chơi được và có công tắc activity_<id> bằng true.

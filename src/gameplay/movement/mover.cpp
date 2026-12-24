@@ -142,10 +142,9 @@ class GridMover final : public Mover {
     }
     // Đi đường an toàn: khóa route_*; cấp và map tránh điền lúc lập đường.
     RouteRules rules(int level)const{
-        RouteRules r;r.level=level;r.travel=config_->flag("route_travel");
-        r.danger_margin=int(config_->integer("route_danger_margin"));
-        r.max_travel_price=config_->integer("route_travel_max_price");r.avoid=avoided(level);
-        return r;
+        return RouteRules{.level=level,.danger_margin=int(config_->integer("route_danger_margin")),
+                          .travel=config_->flag("route_travel"),.max_travel_price=config_->integer("route_travel_max_price"),
+                          .avoid=avoided(level)};
     }
     const std::vector<MapGate>& gates(){
         const float t=limits().arrival_tolerance;
@@ -771,8 +770,7 @@ public:
 };
 } // namespace
 
-// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Mover không đọc nó.
-std::unique_ptr<Mover> make_mover(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data){
+std::unique_ptr<Mover> make_mover(std::shared_ptr<const ktmbot::contracts::GameData> data){
     return std::make_unique<GridMover>(std::move(data));
 }
 } // namespace ktmbot::gameplay::movement

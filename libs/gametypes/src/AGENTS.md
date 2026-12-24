@@ -184,8 +184,8 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.*`, `lua_syntax.*`, `lua.*`, `travel.*`, `json.*`, `behavior_config.cpp` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
 - `ctest -R lib_gametypes`: test contract trong `src/tests/` (header biên dịch độc lập, chữ ký `load_game_data`).
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
-- `ctest -R lib_gametypes_behavior_config`: config hành vi (chạy ở mọi lần build). `-DKTMBOT_BEHAVIOR_CRITERIA=ON` chỉ
-  còn thêm `behavior_hardcode` ở gốc.
+- `ctest -R lib_gametypes_behavior_config`: config hành vi (chạy ở mọi lần build). `behavior_hardcode` ở gốc cũng chạy
+  ở mọi lần build, gồm `libs/gametypes`.
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua.
 - `ctest -R gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3, chạy ở mọi lần build).
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.

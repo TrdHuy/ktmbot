@@ -18,7 +18,7 @@ static std::shared_ptr<Data> data(){
 }
 int main(){try{
     {   // Đủ nguyên liệu: gửi 50058 "1291", 50059 về, túi có 3787 thì xong.
-        Buyer b;World w;auto cr=configured(e::make_crafter({},data(),{b}));
+        Buyer b;World w;auto cr=configured(e::make_crafter(data(),{b}));
         w.bind(6,100,100,12,11,1,0,60,1000,0,s::Object{{6,s::Value{s::Object{{1,n(6)},{2,n(1)},{3,n(0)}}}}});
         w.put({goods(9,2385)});
         w.tick(*cr);
@@ -36,24 +36,24 @@ int main(){try{
         w.bind(6,100,100,12,11,1,0,60,1000,0,s::Object{{6,s::Value{s::Object{{1,n(6)},{2,n(1)},{3,n(0)}}}}});
         w.put({goods(9,2385)});
         auto none=data();none->offer_list.clear();
-        auto bare=configured(e::make_crafter({},none,{b}));
+        auto bare=configured(e::make_crafter(none,{b}));
         w.observe(*bare,130,{},"");
         check(bare->craft({3787,1,"nhiệm vụ 144"}),"nguyên liệu đã có trong túi (không bán ở đâu) thì nhận dù chưa tick");
     }
     {   // Thiếu nguyên liệu không chế được: mua qua Buyer món có trong offers().
-        Buyer b;World w;auto cr=configured(e::make_crafter({},data(),{b}));
+        Buyer b;World w;auto cr=configured(e::make_crafter(data(),{b}));
         w.bind(6,100,100);w.put({});w.tick(*cr);
         check(cr->craft({3787,2,"nhiệm vụ 150"}),"nguyên liệu bán được thì nhận");
         w.tick(*cr);
         check(b.goals.size()==1&&b.goals[0].offer.item==2385&&b.goals[0].count==2&&w.sent.empty(),"mua 2 nguyên liệu trước");
     }
     {   // Không có công thức ra vật phẩm: từ chối.
-        Buyer b;World w;auto cr=configured(e::make_crafter({},data(),{b}));
+        Buyer b;World w;auto cr=configured(e::make_crafter(data(),{b}));
         w.bind(6,100,100);w.tick(*cr);
         check(!cr->craft({9999,1,"x"})&&!cr->status().reason.empty(),"không có công thức thì từ chối và ghi lý do");
     }
     {   // Server từ chối công thức (50059 "-1"): dừng việc với lý do.
-        Buyer b;World w;auto cr=configured(e::make_crafter({},data(),{b}));
+        Buyer b;World w;auto cr=configured(e::make_crafter(data(),{b}));
         w.bind(6,100,100);w.put({goods(9,2385)});w.tick(*cr);
         check(cr->craft({3787,1,"x"}),"nhận");
         w.tick(*cr);w.observe(*cr,50059,{},"-1");
@@ -61,7 +61,7 @@ int main(){try{
         check(w.count(50058)==1,"không gửi lại 50058");
     }
     {   // Chưa nhận config hành vi: không nhận việc chế, tick failed.
-        Buyer b;World w;auto cr=e::make_crafter({},data(),{b});
+        Buyer b;World w;auto cr=e::make_crafter(data(),{b});
         w.bind(6,100,100);w.put({goods(9,2385)});
         check(!cr->craft({3787,1,"x"}),"chưa có config thì từ chối");
         check(w.tick(*cr)==c::TickResult::failed&&w.sent.empty(),"chưa có config thì tick failed");
@@ -70,10 +70,10 @@ int main(){try{
         auto costly=data();costly->recipe_list[0].cost=5;
         const s::Object life{{6,s::Value{s::Object{{1,n(6)},{2,n(1)},{3,n(0)}}}}};
         Buyer b;World w;w.bind(6,100,100,12,11,1,0,60,1000,0,life);w.put({goods(9,2385)});
-        auto off=configured(e::make_crafter({},costly,{b}),R"("craft_allow_cost":false)");
+        auto off=configured(e::make_crafter(costly,{b}),R"("craft_allow_cost":false)");
         w.tick(*off);
         check(!off->craft({3787,1,"x"}),"craft_allow_cost tắt: công thức tốn hoạt lực không được dùng");
-        auto on=configured(e::make_crafter({},costly,{b}),R"("craft_allow_cost":true)");
+        auto on=configured(e::make_crafter(costly,{b}),R"("craft_allow_cost":true)");
         w.tick(*on);
         check(on->craft({3787,1,"x"}),"craft_allow_cost bật: nhận");
         w.tick(*on);
@@ -82,10 +82,10 @@ int main(){try{
     {   // trade_money: nguyên liệu chỉ bán bằng bạc thường; bound thì không mua được, bound_then_silver thì mua.
         auto silver=data();silver->offer_list[0].currency="silver";
         Buyer b;World w;w.bind(6,100,100);w.put({});
-        auto bound=configured(e::make_crafter({},silver,{b}),R"("trade_money":"bound")");
+        auto bound=configured(e::make_crafter(silver,{b}),R"("trade_money":"bound")");
         w.tick(*bound);
         check(!bound->craft({3787,1,"x"}),"trade_money bound: nguyên liệu bán bằng bạc thường thì từ chối");
-        auto both=configured(e::make_crafter({},silver,{b}),R"("trade_money":"bound_then_silver")");
+        auto both=configured(e::make_crafter(silver,{b}),R"("trade_money":"bound_then_silver")");
         w.tick(*both);
         check(both->craft({3787,1,"x"}),"bound_then_silver: nhận");
         w.tick(*both);

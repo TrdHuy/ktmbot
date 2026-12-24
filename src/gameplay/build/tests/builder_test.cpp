@@ -51,7 +51,7 @@ struct Bot {
         w.schema=schema();w.receiver.context.active=true;
         w.bind(1,10,10,{},5,0);
         auto& role=w.receiver.world.character.role;role.set(3,sex);role.set(25,10);
-        b=b::make_builder({},d,{mover,with_clicks?&clicks:nullptr,[this](std::size_t n){asked.push_back(n);return choice;}});
+        b=b::make_builder(d,{mover,with_clicks?&clicks:nullptr,[this](std::size_t n){asked.push_back(n);return choice;}});
         if(configured)b->set_behavior_config(cfg(extra));
         (void)w.tick(*b);   // nhịp đầu đọc role server báo
     }
