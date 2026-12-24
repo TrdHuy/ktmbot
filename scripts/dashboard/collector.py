@@ -21,6 +21,7 @@ LINE_LIMIT = 2000
 BOT_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 ONLINE = re.compile(r'async-bot-online=PASS bot=(\S+) role=(\d+) level=(\d+) map=(\d+)')
 RETRY = re.compile(r'async-bot-retry=(\S+) attempt=(\d+)')
+RUNNING = ('starting', 'online', 'recovering')   # statuses only a worker holding the lease may write
 HEARTBEAT = re.compile(r'worker-heartbeat=OK active=(\d+) online=(\d+) pending-auth=(\d+)')
 VIEWER = re.compile(r'(?:^|\s)viewer-port=(\d{1,5})(?:\s|$)')
 FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=|async-bot-quarantined=)')
@@ -281,6 +282,7 @@ class Source:
                 item['task'] = facts(last['before_state']).get('task') or known.get('task')
                 item['action'] = {'operation': last['operation'], 'status': last['status'], 'at': last['at_ms']}
             item['state'] = self.state(item)
+            item['stale'] = self.stale(item)
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)
         return result
@@ -363,6 +365,12 @@ class Source:
         if bot['owned']:
             return bot['status'] if bot['desired'] == 'online' else 'stopping'
         return 'lost' if bot['desired'] == 'online' else bot['desired']
+
+    @staticmethod
+    def stale(bot):
+        """The running status a worker left behind when it died or was killed: no lease holds the bot any more,
+        yet the DB still says it plays. Shown beside the real state so nobody reads it as running."""
+        return bot['status'] if not bot['owned'] and bot['status'] in RUNNING else None
 
     def alerts(self, out):
         for bot in out['bots']:  # just started: give a live worker time to pick it up
