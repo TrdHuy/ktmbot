@@ -11,6 +11,10 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-build-impl-test tests/builder_test.cpp)
   target_link_libraries(ktmbot-gameplay-build-impl-test PRIVATE ktmbot_gameplay_build)
   add_test(NAME module_gameplay_build_impl COMMAND ktmbot-gameplay-build-impl-test)
+  # Config hành vi của test dựng từ schema và mặc định thật (tests/behavior_fixture.hpp).
+  target_compile_definitions(ktmbot-gameplay-build-impl-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
 endif()
 # Tiêu chí xong của contract B3 (quy tắc thuần trong contract/build.hpp), chạy ở mọi lần build.
 if(BUILD_TESTING)

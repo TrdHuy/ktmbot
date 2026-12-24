@@ -1,15 +1,16 @@
 // make_builder: phát triển nhân vật theo contract B3 (AGENTS.md của module).
 // - Vào phái: chọn phái hợp giới tính bằng pick, dùng dịch vụ đọc từ Lua của server (vật phẩm trước, NPC sau),
 //   trả lời hội thoại đúng lựa chọn Lua (AddSelection(id) lên dây là -id), xác nhận bằng 50003 hoặc role phiên mới.
-// - Cộng tiềm năng (516) theo trọng số nhánh khi server báo điểm còn lại (50001).
-// - Cộng kỹ năng (45001) theo plan_skill_points khi role có điểm kỹ năng và danh sách kỹ năng (45000).
-// Mọi gói dựng bằng ktmcore (Outgoing, PlayAction, World::dialog_reply); không có bảng phái, NPC hay vật phẩm viết tay.
+// - Cộng tiềm năng (516) theo potential_mode khi server báo điểm còn lại (50001).
+// - Cộng kỹ năng (45001) theo build_skill_order khi role có điểm kỹ năng và danh sách kỹ năng (45000).
+// Mọi lựa chọn (phái, nhánh, cách vào phái, cách cộng điểm, nhịp) đọc từ config hành vi ở mỗi quyết định
+// (config/README.md). Mọi gói dựng bằng ktmcore (Outgoing, PlayAction, World::dialog_reply); không có bảng phái, NPC
+// hay vật phẩm viết tay.
 #include "contract/build.hpp"
 #include <ktmcore/session/outgoing.hpp>
 #include <ktmcore/session/play_actions.hpp>
 #include <ktmcore/session/world.hpp>
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -87,15 +88,6 @@ std::string text(const s::Object& row, int tag) {
     if (const auto* v = field(row, tag)) if (const auto* t = std::get_if<std::string>(&v->data)) return *t;
     return {};
 }
-std::optional<std::uint64_t> policy_ms(const PolicyValues& p, const char* key) {
-    auto it = p.find(key);
-    if (it == p.end() || it->second.empty()) return {};
-    std::uint64_t v = 0;
-    const auto& str = it->second;
-    auto [end, ec] = std::from_chars(str.data(), str.data() + str.size(), v);
-    if (ec != std::errc{} || end != str.data() + str.size()) return {};
-    return v;
-}
 
 // Server không mở hội thoại khi NPC xa hơn 400 đơn vị (KT_TCPHandler_NPCAndItem.cs:99).
 constexpr double npc_reach = 400;
@@ -139,8 +131,9 @@ class FactionBuilder final : public Builder {
     Ports ports_;
     std::shared_ptr<const c::GameData> data_;
     std::vector<c::FactionDef> factions_;   // GameData chỉ đọc: nạp một lần
-    std::uint64_t decision_ms_ = 0, reply_ms_ = 0;
-    std::string policy_error_;
+    // Config hành vi (config/README.md): đọc ở mỗi quyết định, không chép ra biến có giá trị mặc định.
+    std::shared_ptr<const c::BehaviorConfig> config_;
+    std::string data_error_;
     std::mt19937_64 rng_{std::random_device{}()};
 
     // Quan sát của phiên hiện tại.
@@ -166,6 +159,60 @@ class FactionBuilder final : public Builder {
     std::int64_t potential_blocked_ = -1, skill_blocked_ = -1;
     std::uint64_t sequence_ = 0;
     std::string reason_;
+
+    std::uint64_t decision_ms() const { return std::uint64_t(config_->integer("decision_ms")); }
+    std::uint64_t reply_ms() const { return std::uint64_t(config_->integer("reply_ms")); }
+    // Lỗi khiến Builder không chạy được: thiếu GameData hoặc chưa nhận config.
+    std::string blocked() const {
+        if (!data_error_.empty()) return data_error_;
+        if (!config_) return "chưa nhận config hành vi (set_behavior_config)";
+        return {};
+    }
+    // build_join_via: item_then_npc, npc_only, item_only.
+    bool use_items() const { return ports_.clicks && config_->choice("build_join_via") != "npc_only"; }
+    bool use_npcs() const { return config_->choice("build_join_via") != "item_only"; }
+    // Nhánh chỉ định: FactionGoal::branch của người gọi, không có thì build_branch.
+    int wanted_branch() const { return branch_goal_ > 0 ? branch_goal_ : int(config_->integer("build_branch")); }
+    // Điểm tiềm năng theo potential_mode: weights dùng trọng số nhánh; single dồn vào một ô (route_main là ô có trọng
+    // số lớn nhất, bằng nhau thì ô đứng trước); manual dùng bốn potential_manual_*. Cùng cách chia, làm tròn của
+    // split_potential (thứ tự Sức mạnh, Thân pháp, Ngoại công, Nội công).
+    std::array<int, 4> potential_split(const c::FactionRoute& r, int remaining) const {
+        const auto& mode = config_->choice("potential_mode");
+        if (mode == "weights") return split_potential(r, remaining);
+        c::FactionRoute shaped = r;
+        if (mode == "manual") {
+            shaped.potential_weights = {int(config_->integer("potential_manual_strength")),
+                                        int(config_->integer("potential_manual_dexterity")),
+                                        int(config_->integer("potential_manual_stamina")),
+                                        int(config_->integer("potential_manual_energy"))};
+            return split_potential(shaped, remaining);
+        }
+        const auto& one = config_->choice("potential_single");
+        static constexpr const char* names[] = {"strength", "dexterity", "stamina", "energy"};
+        std::size_t at = 0;
+        if (one == "route_main") {
+            for (std::size_t i = 1; i < 4; ++i) if (r.potential_weights[i] > r.potential_weights[at]) at = i;
+        } else {
+            for (std::size_t i = 0; i < 4; ++i) if (one == names[i]) at = i;
+        }
+        shaped.potential_weights = {};
+        shaped.potential_weights[at] = 1;
+        return split_potential(shaped, remaining);
+    }
+    // Kỹ năng theo build_skill_order: route_order giữ thứ tự Faction.xml; highest_level_first xếp RequireLevel cao
+    // trước; attack_first xếp kỹ năng gây sát thương (IsDamageSkill) trước. Xếp ổn định rồi plan_skill_points.
+    std::vector<std::pair<int, int>> skill_plan(const c::FactionRoute& r, int points, const std::map<int, int>& current) const {
+        const auto& order = config_->choice("build_skill_order");
+        if (order == "route_order") return plan_skill_points(*data_, r, level_, points, current);
+        c::FactionRoute shaped = r;
+        auto rank = [&](int id) {
+            const auto* d = data_->skill(id);
+            if (!d) return 0;
+            return order == "highest_level_first" ? -d->require_level : (d->damage ? 0 : 1);
+        };
+        std::stable_sort(shaped.skills.begin(), shaped.skills.end(), [&](int a, int b) { return rank(a) < rank(b); });
+        return plan_skill_points(*data_, shaped, level_, points, current);
+    }
 
     static bool same_role(const c::SessionIdentity& a, const c::SessionIdentity& b) {
         return a.bot_id == b.bot_id && a.world_id == b.world_id && a.role_id == b.role_id && a.lease_epoch == b.lease_epoch;
@@ -237,8 +284,8 @@ class FactionBuilder final : public Builder {
     const c::FactionRoute* route(const ktmcore::session::World* world) const {
         const auto* f = faction_def(faction_);
         if (!f || f->routes.empty()) return nullptr;
-        if (branch_goal_ > 0) {
-            for (const auto& r : f->routes) if (r.id == branch_goal_) return &r;
+        if (const int wanted = wanted_branch(); wanted > 0) {
+            for (const auto& r : f->routes) if (r.id == wanted) return &r;
             return nullptr;
         }
         if (world) {
@@ -253,8 +300,13 @@ class FactionBuilder final : public Builder {
             if (owners.size() == 1)
                 for (const auto& r : f->routes) if (r.id == *owners.begin()) return &r;
         }
-        const auto n = std::int64_t(f->routes.size());
-        return &f->routes[std::size_t(((role_ % n) + n) % n)];
+        // build_branch_auto: physical/magic là nhánh đầu tiên đúng loại; không có loại đó hoặc role_id thì theo mã
+        // nhân vật (mỗi bot một nhánh, ổn định qua các lần khởi động).
+        const auto& by = config_->choice("build_branch_auto");
+        for (const auto& r : f->routes)
+            if ((by == "physical" && r.physical) || (by == "magic" && !r.physical)) return &r;
+        const auto by_role = std::uint64_t(std::max<std::int64_t>(role_, 0)) % f->routes.size();
+        return &f->routes[std::size_t(by_role)];
     }
     static std::string route_label(const c::FactionRoute& r) {
         return "nhánh " + (r.name.empty() ? std::to_string(r.id) : r.name) + (r.physical ? " (ngoại công)" : " (nội công)");
@@ -278,8 +330,8 @@ class FactionBuilder final : public Builder {
             return svc.kind == c::NpcServiceKind::join_faction && svc.min_level <= level_ &&
                    (svc.faction == j.faction || (svc.faction == 0 && svc.faction_selection_base > 0));
         };
-        // Vật phẩm trong túi trước (không phải đi), rồi NPC.
-        if (ports_.clicks)
+        // build_join_via: vật phẩm trong túi trước (không phải đi), rồi NPC; hoặc chỉ một trong hai.
+        if (use_items())
             for (const auto& svc : services)
                 if (fits(svc) && svc.item > 0 &&
                     std::find(bag_items_.begin(), bag_items_.end(), svc.item) != bag_items_.end()) {
@@ -287,7 +339,7 @@ class FactionBuilder final : public Builder {
                     j.chosen = true;
                     break;
                 }
-        if (!j.chosen) {
+        if (!j.chosen && use_npcs()) {
             const int map = int(world.character.role.number(12));
             std::optional<c::NpcService> first;
             for (const auto& svc : services) {
@@ -394,7 +446,7 @@ class FactionBuilder final : public Builder {
             }
             if (!ports_.mover.go({target->map, target->at, 0, "vào phái npc=" + std::to_string(target->npc)})) {
                 say(j.label + ": chưa đi tới được NPC " + std::to_string(target->npc) + " ở map " + std::to_string(target->map));
-                j.retry = now + decision_ms_;
+                j.retry = now + decision_ms();
                 return TickResult::idle;
             }
             j.stage = Stage::moving;
@@ -406,7 +458,7 @@ class FactionBuilder final : public Builder {
             if (r == TickResult::failed) {
                 say(j.label + ": di chuyển hỏng: " + ports_.mover.status().reason);
                 j.stage = Stage::route;
-                j.retry = now + decision_ms_;
+                j.retry = now + decision_ms();
                 return TickResult::idle;
             }
             if (ports_.mover.status().busy) return TickResult::working;
@@ -414,7 +466,7 @@ class FactionBuilder final : public Builder {
             if (!ports_.mover.arrived() && !ports_.mover.status().reason.empty())
                 say(j.label + ": chưa tới NPC: " + ports_.mover.status().reason);
             j.stage = Stage::route;
-            j.retry = now + decision_ms_;
+            j.retry = now + decision_ms();
             return TickResult::working;
         }
         case Stage::open: {
@@ -454,7 +506,7 @@ class FactionBuilder final : public Builder {
                 before += ";npc=" + std::to_string(j.service.npc) + ";actor=" + std::to_string(j.actor);
             }
             j.request = c::ProtocolRequest{io.view.session, "build.join_faction", intent(io, "join-faction"),
-                                           now + reply_ms_ * (j.choices.size() + 2), true};
+                                           now + reply_ms() * (j.choices.size() + 2), true};
             if (!io.start(*j.request, before)) {
                 j.request.reset();
                 return fail_join(&io, nullptr, "nhật ký từ chối ý định vào phái", c::RequestPhase::not_sent, false);
@@ -472,7 +524,7 @@ class FactionBuilder final : public Builder {
             j.answered = serial_;
             j.next = 0;
             j.last_send = now;
-            j.deadline = now + reply_ms_;
+            j.deadline = now + reply_ms();
             j.stage = Stage::dialog;
             say(j.label + ": đã " + (packet ? "dùng vật phẩm " + std::to_string(j.service.item)
                                             : "bấm NPC " + std::to_string(j.service.npc)) + ", chờ hộp thoại");
@@ -484,12 +536,12 @@ class FactionBuilder final : public Builder {
                                     : (!menu_->identity.item && menu_->identity.npc == j.actor));
             if (!fresh) {
                 if (now >= j.deadline)
-                    return fail_join(&io, &io.finish, "server không mở hộp thoại trong " + std::to_string(reply_ms_) + " ms",
+                    return fail_join(&io, &io.finish, "server không mở hộp thoại trong " + std::to_string(reply_ms()) + " ms",
                                      c::RequestPhase::indeterminate, false);
                 return TickResult::working;
             }
             // Server bỏ qua click hội thoại cách nhau dưới DialogClickDelay; decision_ms >= 500 giữ nhịp đó.
-            if (now < j.last_send + decision_ms_) return TickResult::working;
+            if (now < j.last_send + decision_ms()) return TickResult::working;
             const auto choice = j.choices[j.next];
             if (!menu_->choices.contains(choice))
                 return fail_join(&io, &io.finish, "hộp thoại không có lựa chọn " + std::to_string(-choice) + ": " + menu_->text,
@@ -507,7 +559,7 @@ class FactionBuilder final : public Builder {
                 return fail_join(&io, &io.finish, "gửi trả lời hộp thoại hỏng, không gửi lại", c::RequestPhase::indeterminate, false);
             j.answered = menu_->serial;
             j.last_send = now;
-            j.deadline = now + reply_ms_;
+            j.deadline = now + reply_ms();
             if (++j.next == j.choices.size()) j.stage = Stage::confirm;
             return TickResult::working;
         }
@@ -516,7 +568,7 @@ class FactionBuilder final : public Builder {
             if (menu_ && menu_->serial > j.answered)
                 return fail_join(&io, &io.finish, "server trả hộp thoại, không đổi phái: " + menu_->text,
                                  c::RequestPhase::rejected, true);
-            return fail_join(&io, &io.finish, "không có 50003 trong " + std::to_string(reply_ms_) + " ms",
+            return fail_join(&io, &io.finish, "không có 50003 trong " + std::to_string(reply_ms()) + " ms",
                              c::RequestPhase::indeterminate, false);
         }
         return TickResult::idle;
@@ -525,10 +577,10 @@ class FactionBuilder final : public Builder {
     // ---- Cộng điểm ----
     bool start_pending(GameIo& io, std::optional<Pending>& slot, Pending p, const char* capability, const char* op,
                        const std::string& before) {
-        p.request = {io.view.session, capability, intent(io, op), io.now_ms + reply_ms_, true};
+        p.request = {io.view.session, capability, intent(io, op), io.now_ms + reply_ms(), true};
         if (!io.start(p.request, before)) {
             say(std::string(capability) + ": nhật ký từ chối ý định, thử lại sau");
-            spend_after_ = io.now_ms + decision_ms_;
+            spend_after_ = io.now_ms + decision_ms();
             return false;
         }
         slot = std::move(p);
@@ -562,13 +614,13 @@ class FactionBuilder final : public Builder {
         if (!remaining_ || remaining_level_ != level_) {
             if (now < next_query_) return false;
             auto packet = ktmcore::session::Outgoing{io.schema, io.view.session.role_id, true}.profile("");
-            next_query_ = now + reply_ms_;
+            next_query_ = now + reply_ms();
             return packet && io.send(packet->command, packet->body);
         }
         if (*remaining_ <= 0 || potential_blocked_ == level_ || *remaining_ > INT32_MAX) return false;
-        const auto split = split_potential(r, int(*remaining_));
+        const auto split = potential_split(r, int(*remaining_));
         const std::int64_t total = std::int64_t(split[0]) + split[1] + split[2] + split[3];
-        if (total <= 0) { say(route_label(r) + " không có trọng số tiềm năng"); return false; }
+        if (total <= 0) { say(route_label(r) + ": cách cộng tiềm năng " + config_->choice("potential_mode") + " không chia được điểm"); return false; }
         // split: Sức mạnh, Thân pháp, Ngoại công, Nội công -> CSPropAddPoint: Sức mạnh, Nội công, Thân pháp, Ngoại công.
         auto packet = ktmcore::session::Outgoing{io.schema, io.view.session.role_id, true}.allocate(
             {split[0], split[3], split[1], split[2]});
@@ -616,7 +668,7 @@ class FactionBuilder final : public Builder {
         const auto current = skill_levels(world, &present);
         const auto points = world.character.role.number(49);
         if (!present || points <= 0 || skill_blocked_ == level_ || points > INT32_MAX) return false;
-        const auto plan = plan_skill_points(*data_, r, level_, int(points), current);
+        const auto plan = skill_plan(r, int(points), current);
         if (plan.empty()) return false;
         ktmcore::session::PlayAction action{ktmcore::session::PlayAction::Kind::distribute};
         action.id = r.id;
@@ -639,15 +691,11 @@ class FactionBuilder final : public Builder {
     }
 
 public:
-    FactionBuilder(const PolicyValues& policy, std::shared_ptr<const c::GameData> data, Ports ports)
+    FactionBuilder(std::shared_ptr<const c::GameData> data, Ports ports)
         : ports_(std::move(ports)), data_(std::move(data)) {
-        const auto decision = policy_ms(policy, "decision_ms"), reply = policy_ms(policy, "reply_ms");
-        if (!decision || !reply || *decision < 500 || *decision > 60000 || *reply < 1000 || *reply > 60000)
-            policy_error_ = "chính sách decision_ms/reply_ms không hợp lệ";
-        else { decision_ms_ = *decision; reply_ms_ = *reply; }
-        if (!data_) policy_error_ = "builder cần game data (GameData) đã nạp";
+        if (!data_) data_error_ = "builder cần game data (GameData) đã nạp";
         else factions_ = data_->factions();
-        // Mặc định: ngẫu nhiên giữa các bot nhưng ổn định cho từng role (băm role_id), để khởi động lại
+        // build_faction = 0: ngẫu nhiên giữa các bot nhưng ổn định cho từng role (băm role_id), để khởi động lại
         // giữa đường không đổi sang phái khác. Chưa biết role thì dùng nguồn ngẫu nhiên.
         if (!ports_.pick) ports_.pick = [this](std::size_t n) {
             if (role_ > 0) {
@@ -659,13 +707,22 @@ public:
         };
     }
 
+    void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> config) override { config_ = std::move(config); }
+
     bool join_faction(const FactionGoal& goal) override {
-        if (!policy_error_.empty()) { reason_ = policy_error_; return false; }
+        if (const auto why = blocked(); !why.empty()) { reason_ = why; return false; }
         if (!seen_) { reason_ = "chưa có dữ liệu nhân vật từ server"; return false; }
         if (faction_ != 0) { reason_ = "đã có phái " + faction_name(faction_); return false; }
         if (join_) { reason_ = "đang vào phái: " + join_->label; return false; }
         const auto& factions = factions_;
-        const auto eligible = eligible_factions(*data_, sex_, ports_.clicks ? bag_items_ : std::vector<int>{});
+        auto eligible = eligible_factions(*data_, sex_, use_items() ? bag_items_ : std::vector<int>{});
+        // eligible_factions tính cả dịch vụ NPC; build_join_via item_only chỉ giữ phái có vật phẩm vào phái trong túi.
+        if (!use_npcs()) std::erase_if(eligible, [&](int id) {
+            for (const auto& svc : data_->services(c::NpcServiceKind::join_faction))
+                if (svc.item > 0 && (svc.faction == id || (svc.faction == 0 && svc.faction_selection_base > 0)) &&
+                    std::find(bag_items_.begin(), bag_items_.end(), svc.item) != bag_items_.end()) return false;
+            return true;
+        });
         const std::string sex = sex_ == 0 ? "nam" : sex_ == 1 ? "nữ" : "giới tính " + std::to_string(sex_);
         if (eligible.empty()) {
             reason_ = "không có phái hợp " + sex + " có dịch vụ vào phái (đã xét " + std::to_string(factions.size()) + " phái)";
@@ -673,12 +730,14 @@ public:
         }
         Join j;
         j.goal = goal;
-        if (goal.faction > 0) {
-            if (std::find(eligible.begin(), eligible.end(), goal.faction) == eligible.end()) {
-                reason_ = faction_name(goal.faction) + " không hợp " + sex + " hoặc không có dịch vụ vào phái";
+        // Phái chỉ định: FactionGoal::faction của người gọi, không có thì build_faction; 0 là chọn ngẫu nhiên.
+        const int wanted = goal.faction > 0 ? goal.faction : int(config_->integer("build_faction"));
+        if (wanted > 0) {
+            if (std::find(eligible.begin(), eligible.end(), wanted) == eligible.end()) {
+                reason_ = faction_name(wanted) + " không hợp " + sex + " hoặc không có dịch vụ vào phái";
                 return false;
             }
-            j.faction = goal.faction;
+            j.faction = wanted;
             j.label = "vào " + faction_name(j.faction) + " (chỉ định)";
         } else {
             const auto n = eligible.size();
@@ -691,8 +750,13 @@ public:
         if (f && !f->routes.empty()) {
             const int saved = faction_;
             faction_ = j.faction;
-            if (const auto* r = route(nullptr)) j.label += ", " + route_label(*r);
+            const auto* r = route(nullptr);
             faction_ = saved;
+            if (!r) {
+                reason_ = faction_name(j.faction) + " không có nhánh " + std::to_string(wanted_branch());
+                return false;
+            }
+            j.label += ", " + route_label(*r);
         }
         join_ = std::move(j);
         join_failed_ = false;
@@ -704,7 +768,7 @@ public:
 
     TickResult tick(GameIo& io) override {
         bind(io);
-        if (!policy_error_.empty()) { reason_ = policy_error_; return TickResult::failed; }
+        if (const auto why = blocked(); !why.empty()) { reason_ = why; return TickResult::failed; }
         if (!io.view.fresh_for(io.view.session)) return join_ ? TickResult::working : TickResult::idle;
         if (join_) {
             if (join_->stage != Stage::reconcile && join_->request &&
@@ -717,14 +781,18 @@ public:
             return tick_join(io);
         }
         if (join_failed_) return TickResult::failed;
-        if (faction_ == 0 || (dialog_at_ && io.now_ms < dialog_at_ + reply_ms_)) return TickResult::idle;
+        if (faction_ == 0 || (dialog_at_ && io.now_ms < dialog_at_ + reply_ms())) return TickResult::idle;
         const auto* r = route(io.view.server_state);
-        if (!r) return TickResult::idle;
+        if (!r) {
+            if (wanted_branch() > 0) say(faction_name(faction_) + " không có nhánh " + std::to_string(wanted_branch()));
+            return TickResult::idle;
+        }
         if (!io.budget.can_dispatch(io.view) || !io.start || !io.finish) return TickResult::idle;
         // Cộng điểm là việc nền: không chen khi Mover đang có việc, và lùi lại khi nhật ký từ chối.
         if (!potential_ && !skill_ && (ports_.mover.status().busy || io.now_ms < spend_after_)) return TickResult::idle;
-        if (tick_potential(io, *r)) return TickResult::working;
-        if (tick_skills(io, *r)) return TickResult::working;
+        // potential_auto, skill_auto tắt: không cộng mới (ý định đang chờ vẫn được đối chiếu tới xong).
+        if ((potential_ || config_->flag("potential_auto")) && tick_potential(io, *r)) return TickResult::working;
+        if ((skill_ || config_->flag("skill_auto")) && tick_skills(io, *r)) return TickResult::working;
         return potential_ || skill_ ? TickResult::working : TickResult::idle;
     }
 
@@ -804,7 +872,8 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Builder> make_builder(const PolicyValues& policy, std::shared_ptr<const c::GameData> data, Ports ports) {
-    return std::make_unique<FactionBuilder>(policy, std::move(data), std::move(ports));
+// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Builder không đọc nó.
+std::unique_ptr<Builder> make_builder(const PolicyValues&, std::shared_ptr<const c::GameData> data, Ports ports) {
+    return std::make_unique<FactionBuilder>(std::move(data), std::move(ports));
 }
 } // namespace ktmbot::gameplay::build
