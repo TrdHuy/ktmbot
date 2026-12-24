@@ -223,6 +223,46 @@ static void portal_region(){
     check(d.confirmed==1&&d.log().find("main-portal=PASS task=117 from=6 to=35 entry=100,100 same-socket=1")!=std::string::npos,"đăng nhập lại xác nhận cổng");
 }
 
+// Lane portal (integration_portal.py và nhánh portal của integration_b_local.py đã xóa ở ca6ac9e): mất phản hồi cổng
+// do rớt mạng hoặc quá hạn chờ. Không bao giờ gửi lại 123; lần đăng nhập sau đối chiếu cửa ra từ role server gửi.
+// Ở cửa ra map đích: xác nhận (same-socket=0). Còn ở map nguồn: thất bại có lý do, không gửi lại.
+enum class PortalLoss{disconnect,timeout};
+static void portal_lost_reply(PortalLoss loss,bool at_destination){
+    logs.str("");
+    Driver d(game());d.bind(6,300,100,{},{});
+    check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới: role_loaded");
+    d.tick();
+    check(d.sent.size()==1&&d.sent[0].command==123&&d.log().find("main-step=QUEUED task=117 kind=portal")!=std::string::npos,
+          "đứng ở cổng: gửi yêu cầu qua cổng");
+    if(loss==PortalLoss::disconnect){
+        auto finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){
+            if(o.phase==c::RequestPhase::indeterminate)++d.indeterminate;return true;};
+        d.brain->interrupted(finish);
+        d.brain->socket_closed(d.id,d.now,finish);
+    }else{
+        c::TickResult r=c::TickResult::working;
+        for(int i=0;i<10&&r!=c::TickResult::reload;++i)r=d.tick();
+        check(r==c::TickResult::reload,"quá hạn chờ phản hồi cổng: xin đăng nhập lại để đối chiếu");
+        d.brain->socket_closed(d.id,d.now,[](auto&&...){return true;});
+    }
+    check(d.indeterminate==1&&d.sent.size()==1,"ý định cổng đóng indeterminate, chưa gửi lại");
+    ++d.id.connection_generation;
+    if(at_destination)d.bind(town,100,100,{},{});else d.bind(6,300,100,{},{});
+    check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới sau khi mất phản hồi cổng");
+    c::TickResult r=c::TickResult::working;
+    for(int i=0;i<3&&r!=c::TickResult::failed&&d.confirmed==0;++i)r=d.tick();
+    check(std::count_if(d.sent.begin(),d.sent.end(),[](const s::Frame& f){return f.command==123;})==1,"không bao giờ gửi lại 123");
+    if(at_destination){
+        check(r!=c::TickResult::failed&&d.confirmed==1&&
+              d.log().find("main-portal=PASS task=117 from=6 to=35 entry=100,100 same-socket=0")!=std::string::npos,
+              "đăng nhập lại ở cửa ra: xác nhận cổng");
+    }else{
+        check(r==c::TickResult::failed&&d.confirmed==0&&
+              d.brain->status().reason.find("does not prove portal exit")!=std::string::npos,
+              "đăng nhập lại vẫn ở map nguồn: thất bại có lý do, không gửi lại; lý do: "+d.brain->status().reason);
+    }
+}
+
 static void blocked_reasons(){
     // Không có GameData: bộ não báo lỗi rõ, không gửi gói.
     logs.str("");
@@ -304,6 +344,7 @@ static void death_mid_move(bool journey){
     check(d.log().find("main-route=PLAN maps=6>51>52>35 legs=gate,gate,gate avoid=50 task=117")!=std::string::npos,"tránh map vừa chết khi còn đường khác");
 }
 
-int main(){try{accept_hunt_and_turn_in();portal_region();blocked_reasons();death_mid_move(false);death_mid_move(true);
+int main(){try{accept_hunt_and_turn_in();portal_region();
+    for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout}){portal_lost_reply(loss,true);portal_lost_reply(loss,false);}blocked_reasons();death_mid_move(false);death_mid_move(true);
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}

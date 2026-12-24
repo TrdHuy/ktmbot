@@ -92,15 +92,27 @@ struct FakeConnection : c::GameConnection {
     std::vector<std::string> reloads;
     int polls = 0, closes = 0, scenes = 0;
     bool drop_next_poll = false;           // giả lập mất mạng ở lần poll kế tiếp
+    // Lane forced disconnect: sau khi rớt mạng, session tự kết nối lại (backoff -> online) với thế hệ mới, cùng role,
+    // nạp role (on_role_loaded) rồi nhịp tim lại có ACK, như session thật (connection_pool) làm.
+    bool reconnect_after_drop = false;
+    std::uint64_t generation = 1;
     explicit FakeConnection(c::ConnectionConfig cfg) : config(std::move(cfg)) {}
     void set_hooks(c::ConnectionHooks h) override { hooks = std::move(h); }
-    c::SessionIdentity identity() const override { return {config.bot_id, config.world_id, 7, config.lease_epoch, 1}; }
+    c::SessionIdentity identity() const override { return {config.bot_id, config.world_id, 7, config.lease_epoch, generation}; }
     c::CoreStateView view() const override { return {identity(), &rx.world, 1, false}; }
     void poll(std::uint64_t, const OnFrame& on_frame) override {
         ++polls;
         if (drop_next_poll) {
             drop_next_poll = false;
             if (hooks.on_disconnect) hooks.on_disconnect(identity(), "socket closed");
+            if (reconnect_after_drop) current = c::ConnectionPhase::backoff;
+            return;
+        }
+        if (reconnect_after_drop && current == c::ConnectionPhase::backoff && reloads.empty()) {
+            ++generation; ++stats.reconnects;
+            const bool accepted = !hooks.on_role_loaded || hooks.on_role_loaded(identity());
+            current = accepted ? c::ConnectionPhase::online : c::ConnectionPhase::failed;
+            ++stats.hb_sent; ++stats.hb_ack;      // nhịp tim sau khi vào lại có ACK
             return;
         }
         if (!reloads.empty() && current == c::ConnectionPhase::backoff) {
@@ -411,6 +423,47 @@ void reload_and_network_drop() {
     CHECK(rig.brain->interrupts >= 1);
     CHECK(rig.brain->closed.size() >= 2);            // socket_closed cho cả reload lẫn mất mạng
     CHECK(rig.store.acquired == 1);                  // vẫn cùng lease, không nhận lại bot
+}
+
+// Lane forced disconnect (integration_reconnect.py cũ, KTM_BOT_TEST_DISCONNECT_AFTER_SECONDS của run_daemon đã xóa):
+// server đóng socket giữa phiên; worker giữ nguyên lease và kết nối, bộ não đóng việc dở (interrupted, socket_closed
+// với thế hệ cũ), session vào lại cùng role ở thế hệ mới (role_loaded), bot chơi tiếp; tổng kết đếm một lần phục hồi.
+void forced_disconnect_reconnects_same_role() {
+    Rig rig;
+    int drop_at_ticks = -1;
+    bool marked_recovering = false;
+    rig.pool.each = [&] {
+        auto* conn = rig.conn();
+        if (!conn || !rig.brain) return;
+        if (drop_at_ticks < 0 && rig.brain->ticks >= 2) {
+            drop_at_ticks = rig.brain->ticks;
+            conn->reconnect_after_drop = true;
+            conn->drop_next_poll = true;
+        }
+        if (conn->current == c::ConnectionPhase::backoff) marked_recovering = true;
+    };
+    rig.pool.stop_when = [&] {
+        return drop_at_ticks >= 0 && rig.conn() && rig.conn()->generation == 2 && rig.brain->ticks >= drop_at_ticks + 3;
+    };
+    std::ostringstream out;
+    auto* old = std::cout.rdbuf(out.rdbuf());
+    const int code = rig.run();
+    std::cout.rdbuf(old);
+    CHECK(code == 0);
+    CHECK(!rig.pool.timed_out);
+    if (!rig.brain || !rig.conn()) { ++failures; return; }
+    CHECK(rig.store.acquired == 1 && rig.pool.opened.size() == 1);   // cùng lease, cùng kết nối, không nhận lại bot
+    CHECK(rig.factory_calls == 1);                                    // không dựng lại bộ não
+    CHECK(has("disc:bot mất kết nối"));
+    CHECK(index_of("interrupted") >= 0 && index_of("interrupted") < index_of("disc:bot mất kết nối"));
+    CHECK(rig.brain->closed.size() >= 1 && rig.brain->closed.front().connection_generation == 1);
+    CHECK(rig.brain->role_loads == 1);                                // vào lại: bộ não nạp role của thế hệ mới
+    CHECK(rig.conn()->identity().role_id == 7 && rig.conn()->config.expected_role == 7);   // cùng role
+    CHECK(rig.brain->ticks > drop_at_ticks + 2);                      // chơi tiếp sau khi vào lại
+    CHECK(marked_recovering);
+    const auto log = out.str();
+    CHECK(log.find("worker-bot=b1 role=7 ") != std::string::npos);
+    CHECK(log.find("recoveries=1") != std::string::npos && log.find("worker-summary=PASS") != std::string::npos);
 }
 
 // Đổi khóa trong bảng settings lúc chạy: không mở kết nối mới, không dựng hành vi từ settings cho bộ não.
@@ -728,6 +781,7 @@ int main() {
     role_frame_reaches_sink_only();
     lease_lost();
     reload_and_network_drop();
+    forced_disconnect_reconnects_same_role();
     config_change();
     desired_offline();
     session_lifecycle();
