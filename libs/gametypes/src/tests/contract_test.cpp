@@ -32,6 +32,22 @@ static_assert(std::is_same_v<decltype(&GameData::factions), std::vector<FactionD
 static_assert(std::is_same_v<decltype(&GameData::skill), const SkillDef* (GameData::*)(int) const>);
 static_assert(std::is_same_v<decltype(&GameData::services), std::vector<NpcService> (GameData::*)(NpcServiceKind) const>);
 
+// B4: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh, cổng Crafter/Outfitter.
+static_assert(static_cast<int>(NpcServiceKind::enhance) == 3 && static_cast<int>(NpcServiceKind::consume) == 4);
+static_assert(std::is_same_v<decltype(&GameData::item), const ItemDef* (GameData::*)(int) const>);
+static_assert(std::is_same_v<decltype(&GameData::items), std::vector<ItemDef> (GameData::*)() const>);
+static_assert(std::is_same_v<decltype(&GameData::equip_values), EquipValueTable (GameData::*)() const>);
+static_assert(std::is_same_v<decltype(&GameData::recipes), std::vector<RecipeDef> (GameData::*)() const>);
+static_assert(std::is_same_v<decltype(&GameData::life_skills), std::vector<LifeSkillDef> (GameData::*)() const>);
+static_assert(std::is_same_v<decltype(&GameData::revive_points), std::vector<RevivePoint> (GameData::*)() const>);
+static_assert(std::is_same_v<decltype(ShopOffer{}.selections), std::vector<int>>);
+static_assert(std::is_same_v<decltype(ItemDef{}.effects), std::vector<ItemEffect>>);
+static_assert(std::is_same_v<decltype(RecipeDef{}.materials), std::vector<ItemCount>>);
+static_assert(std::is_same_v<decltype(MapInfo{}.type), std::string>);
+static_assert(std::is_same_v<decltype(SkillDef{}.weapon_limit), int>);
+static_assert(std::is_abstract_v<ktmbot::gameplay::Crafter> && std::is_abstract_v<ktmbot::gameplay::Outfitter>);
+static_assert(std::is_base_of_v<Capability, ktmbot::gameplay::Crafter> && std::is_base_of_v<Capability, ktmbot::gameplay::Outfitter>);
+
 int main() {
     Point p;
     WorkerBudget budget;
@@ -44,5 +60,15 @@ int main() {
     const NpcService s;
     const bool b3 = f.sex_limit == -1 && r.potential_weights == std::array<int, 4>{} && s.faction == 0 &&
                     s.faction_selection_base == 0 && s.min_level == 0 && s.free_slots == 0;
-    return (p.x == 0 && p.y == 0 && !budget.worker_owns_lease && open && b3) ? 0 : 1;
+    // Mặc định B4: món bán chưa ràng buộc, map cho dùng vật phẩm, hành vi mới bảo thủ (cường hóa tắt).
+    const ShopOffer o;
+    const MapInfo m;
+    const ItemDef i;
+    const Behavior beh;
+    const bool b4 = !o.restricted && o.barter_item == 0 && o.limit == -1 && m.allow_use_item && m.banned_items.empty() &&
+                    i.stack == 1 && i.series == -1 && i.script == 0 && beh.sell && beh.equip && !beh.enhance &&
+                    beh.enhance_max == 4 && !beh.trade_silver && Behavior::known("enhance_max") &&
+                    Behavior::valid("trade_money", "bound_then_silver") && !Behavior::valid("enhance_max", "17") &&
+                    Behavior::from({{"enhance", "enabled"}, {"enhance_max", "8"}}).enhance_max == 8;
+    return (p.x == 0 && p.y == 0 && !budget.worker_owns_lease && open && b3 && b4) ? 0 : 1;
 }

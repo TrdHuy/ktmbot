@@ -13,3 +13,11 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-economy-impl-test PRIVATE ktmbot_gameplay_economy)
   add_test(NAME module_gameplay_economy_impl COMMAND ktmbot-gameplay-economy-impl-test)
 endif()
+# Tiêu chí xong của contract B4 (quy tắc thuần trong contract/economy.hpp). Tắt mặc định vì chưa có cài đặt;
+# PR cài đặt bỏ điều kiện KTMBOT_B4_CRITERIA để test chạy ở mọi lần build.
+option(KTMBOT_B4_CRITERIA "Build và chạy test tiêu chí xong của contract B4" OFF)
+if(BUILD_TESTING AND KTMBOT_B4_CRITERIA)
+  add_executable(ktmbot-gameplay-economy-b4-criteria-test tests/b4_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-b4-criteria-test PRIVATE ktmbot_gameplay_economy)
+  add_test(NAME module_gameplay_economy_b4_criteria COMMAND ktmbot-gameplay-economy-b4-criteria-test)
+endif()
