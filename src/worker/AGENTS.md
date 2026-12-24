@@ -130,8 +130,8 @@ Bí mật:
 Root `worker_app.cpp`:
 
 - Gốc mở `observability::make_journal_book({KTM_BOT_JOURNAL_DIR})`; không đặt thì dùng `<botstore.sqlite>.journal`.
-- Gốc đưa sổ vào `WorkerPorts::journal`, gắn nhật ký của bot vào `BotScope` cùng tracer, và gọi `flush_all()` mỗi
-  giây và khi dừng.
+- Gốc đưa sổ vào `WorkerPorts::journal` và gắn nhật ký của bot vào `BotScope` cùng tracer.
+- Worker gọi `journal->flush_all()` mỗi giây trong vòng lặp và khi dừng (gốc không có vòng lặp riêng).
 
 Tiêu chí xong của PR cài đặt:
 
