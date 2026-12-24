@@ -60,7 +60,7 @@ static std::string tasks(int monster, bool extra = false) {
     if (extra)
         out += R"(  <Task ID="7100" TaskClass="2" Title="Mới" PrevTask="-1" NextTask="0" MinLevel="30" MaxLevel="39" SourceNPC="3573" SourceMapCode="-5" DestNPC="3573" DestMapCode="-5" TargetType="1" TargetNPC=")" + std::to_string(monster) + R"(" TargetMapCode="35" FallPercent="50" TargetNum="30" Experienceaward="20000" />
 )";
-    return out + "</Tasks></Config>)";
+    return out + "</Tasks></Config>";
 }
 
 static const char* kSkills = R"(<?xml version="1.0" encoding="utf-8"?><Config>
