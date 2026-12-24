@@ -48,7 +48,37 @@ static_assert(std::is_same_v<decltype(SkillDef{}.weapon_limit), int>);
 static_assert(std::is_abstract_v<ktmbot::gameplay::Crafter> && std::is_abstract_v<ktmbot::gameplay::Outfitter>);
 static_assert(std::is_base_of_v<Capability, ktmbot::gameplay::Crafter> && std::is_base_of_v<Capability, ktmbot::gameplay::Outfitter>);
 
+// Đi đường an toàn: quái theo map, dịch chuyển bằng NPC.
+static_assert(static_cast<int>(NpcServiceKind::travel) == 5);
+static_assert(std::is_same_v<decltype(&GameData::map_spawns), std::vector<MonsterSpawn> (GameData::*)(int) const>);
+static_assert(std::is_same_v<decltype(NpcService{}.to_map), int> && std::is_same_v<decltype(NpcService{}.arrive), Point>);
+static_assert(std::is_same_v<decltype(NpcService{}.price), std::int64_t> && std::is_same_v<decltype(NpcService{}.currency), std::string>);
+
+// GameData chỉ cài phần bắt buộc (như GameData giả của test cũ) vẫn build và map_spawns mặc định rỗng.
+namespace {
+class OldData final : public GameData {
+public:
+    const std::string& source_sha() const override { return sha_; }
+    const MapInfo* map(int) const override { return nullptr; }
+    std::vector<NpcSpot> npcs(int) const override { return {}; }
+    const std::vector<Gate>& gates() const override { return gates_; }
+    std::vector<MonsterSpawn> spawns(int) const override { return {}; }
+    const AttackSkill* basic_attack() const override { return nullptr; }
+    std::vector<ShopOffer> offers(int) const override { return {}; }
+    const QuestDef* quest(int) const override { return nullptr; }
+    std::vector<int> main_line() const override { return {}; }
+private:
+    std::string sha_;
+    std::vector<Gate> gates_;
+};
+} // namespace
+
 int main() {
+    const OldData old;
+    const NpcService travel;
+    const bool travel_defaults = old.map_spawns(38).empty() && old.services(NpcServiceKind::travel).empty() &&
+                                 travel.to_map == 0 && travel.price == 0 && travel.currency.empty();
+    if (!travel_defaults) return 1;
     Point p;
     WorkerBudget budget;
     QuestDef q;

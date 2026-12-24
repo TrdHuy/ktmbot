@@ -35,4 +35,12 @@ if(BUILD_TESTING)
     target_link_libraries(ktmbot-gamedata-b4-test PRIVATE ktmbot_lib_gametypes)
     add_test(NAME gamedata_b4 COMMAND ktmbot-gamedata-b4-test)
   endif()
+  # Tiêu chí xong của contract đi đường an toàn (map_spawns, dịch vụ travel từ Lua). Tắt mặc định vì bộ đọc chưa cài;
+  # PR cài đặt bỏ điều kiện KTMBOT_TRAVEL_CRITERIA. Cùng cờ bật test tiêu chí của src/gameplay/movement.
+  option(KTMBOT_TRAVEL_CRITERIA "Build và chạy test tiêu chí xong của contract đi đường an toàn" OFF)
+  if(KTMBOT_TRAVEL_CRITERIA)
+    add_executable(ktmbot-gamedata-travel-test src/tests/travel_load_test.cpp)
+    target_link_libraries(ktmbot-gamedata-travel-test PRIVATE ktmbot_lib_gametypes)
+    add_test(NAME gamedata_travel COMMAND ktmbot-gamedata-travel-test)
+  endif()
 endif()
