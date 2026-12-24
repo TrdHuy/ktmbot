@@ -74,7 +74,8 @@ static s::List active(I progress){return s::List{s::Value{s::Object{{1,{I(33)}},
 
 int main(){try{
     check(g::quest::supported(c::QuestTarget::kill_monster)&&g::quest::supported(c::QuestTarget::talk)&&
-          g::quest::supported(c::QuestTarget::join_faction)&&g::quest::supported(c::QuestTarget::crafting),"TaskType có handler");
+          g::quest::supported(c::QuestTarget::join_faction)&&g::quest::supported(c::QuestTarget::crafting)&&
+          g::quest::supported(c::QuestTarget::collect),"TaskType có handler");
     ktmcore::session::WorldEvent joined;joined.task=std::vector<std::int32_t>{33,117,1,0,0};
     {   // Vào phái: giao Builder đúng một lần, không gửi gói khi chờ; có phái và tiến độ 139 thì về NPC trả.
         Rig r(data(c::QuestTarget::join_faction));r.w.bind(35,400,400,active(0));

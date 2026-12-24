@@ -1,7 +1,7 @@
 // Tiêu chí xong của contract hái vật cho module quest (AGENTS.md mục "Nhiệm vụ thu thập"): nhiệm vụ TaskType 7 giao
 // Gatherer, như ca chạy thật chính tuyến 199 "Địa Căn Thảo 2/2" (SystemTasks.xml:103: TargetNPC 1552, TargetMapCode 55,
-// PropsName 2504, TargetNum 5, nhận và trả ở NPC 18 map 55). Bật bằng -DKTMBOT_GATHER_CRITERIA=ON tới khi quest cài
-// xong; PR cài đặt bỏ cờ. Mã nhiệm vụ, NPC, điểm chỉ là dữ liệu test đọc qua QuestDef, không phải danh sách duyệt tay.
+// PropsName 2504, TargetNum 5, nhận và trả ở NPC 18 map 55).
+// Mã nhiệm vụ, NPC, điểm chỉ là dữ liệu test đọc qua QuestDef, không phải danh sách duyệt tay.
 #include "../contract/quest.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"

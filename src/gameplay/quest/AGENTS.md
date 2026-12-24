@@ -67,8 +67,7 @@ code tra `QuestDef` lúc chạy. `supported(QuestTarget::collect)` trả true. H
   túi có đủ `target_count` món (server xóa đúng số đó khi trả, `ProcessTask.cs:1626-1640`), và `rewards_observed` tính
   cả phần bị xóa.
 - Tắt hoạt động (`set_active(false)`) thì `gatherer->stop()`. `focus()` báo nhiệm vụ thu thập như mọi nhiệm vụ.
-- Tiêu chí xong: `tests/gather_criteria_test.cpp` (CTest `module_gameplay_quest_gather`, bật bằng
-  `-DKTMBOT_GATHER_CRITERIA=ON`; PR cài đặt bỏ cờ): Gatherer giả nhận đúng mục tiêu của nhiệm vụ 199 một lần, quest
+- Tiêu chí xong: `tests/gather_criteria_test.cpp` (CTest `module_gameplay_quest_gather`): Gatherer giả nhận đúng mục tiêu của nhiệm vụ 199 một lần, quest
   không gửi gói khi chờ, đủ tiến độ thì dừng Gatherer và về NPC trả, thiếu Gatherer hoặc Gatherer từ chối thì chặn rõ;
   `main_quest_test.cpp` kiểm thêm `supported(collect)`.
 

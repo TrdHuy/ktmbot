@@ -1,6 +1,5 @@
 // Tiêu chí xong của contract hái vật cho module loot (AGENTS.md mục "Hái vật"): make_gatherer hái điểm thu thập như
-// client tự làm nhiệm vụ thu thập (Client AutoQuest_CollectGrowPoint.cs:28-60, GScene_Actions.cs:28-148). Bật bằng
-// -DKTMBOT_GATHER_CRITERIA=ON tới khi Gatherer cài xong; PR cài đặt bỏ cờ.
+// client tự làm nhiệm vụ thu thập (Client AutoQuest_CollectGrowPoint.cs:28-60, GScene_Actions.cs:28-148).
 // Dữ liệu như chính tuyến 199 (điểm 1552 cho vật phẩm 2504 ở map 55), thu nhỏ vào map 640 x 640 của khung test. Server
 // được giả bằng World của ktmcore nhận đúng gói server gửi: 50039 điểm mới, 50040 xóa điểm, 50042 thanh thu thập.
 #include "../contract/loot.hpp"
@@ -201,6 +200,16 @@ int main(){try{
         check(r.mover.goals.size()==1&&r.mover.goals[0].map==55&&r.clicks()==0,"giao Mover sang map 55");
         Rig no(6,100,100);no.mover.accept=false;check(no.gatherer->gather({55,1552,2504,5,"x"}),"nhận việc");
         check(no.tick()==c::TickResult::idle&&!no.gatherer->status().reason.empty(),"Mover từ chối: idle, báo lý do");
+    }
+    {   // stop() khi lần bấm đang chờ (nhiệm vụ thấy đủ số trước khi Gatherer kịp xác nhận, như chạy thật nhiệm vụ 199):
+        // lần bấm vẫn đóng confirmed theo túi, receipt đúng vật phẩm, rồi idle.
+        Rig r(55,140,100);r.plant(7,1552,100,100);r.bag({{2504,4}});
+        check(r.gatherer->gather({55,1552,2504,5,"x"})&&r.tick_until_click(1),"bấm món thứ 5");
+        r.bar(1);r.bar(2);r.bag({{2504,5}});
+        r.gatherer->stop();
+        check(r.tick()==c::TickResult::working&&r.outcomes.size()==1&&r.outcomes[0].phase==c::RequestPhase::confirmed&&
+              r.receipts[0].find("item=2504;before=4;after=5")!=std::string::npos,"stop() rồi túi tăng: vẫn confirmed");
+        check(r.tick()==c::TickResult::idle&&r.clicks()==1,"đóng xong: idle, không bấm thêm");
     }
     {   // Mất kết nối khi đang chờ thanh: đóng indeterminate, không gửi lại.
         Rig r(55,140,100);r.plant(7,1552,100,100);

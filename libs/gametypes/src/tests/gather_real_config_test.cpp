@@ -1,4 +1,4 @@
-// Tiêu chí xong contract hái vật, ca config server thật (bật bằng -DKTMBOT_GATHER_CRITERIA=ON tới khi bộ đọc cài xong).
+// Tiêu chí xong contract hái vật, ca config server thật.
 // Chạy với -DKTMBOT_SERVER_CONFIG=<resources/Config>; không có tham số thì bỏ qua (mã 77).
 // Ca chạy thật: bot dừng ở chính tuyến 199 "Địa Căn Thảo 2/2" (SystemTasks.xml:103) vì chưa biết điểm thu thập.
 // Không có danh sách nhiệm vụ viết tay: mọi nhiệm vụ collect lấy từ main_line(), điểm lấy từ grow_points().

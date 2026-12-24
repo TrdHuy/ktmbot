@@ -68,6 +68,7 @@ public:
     std::vector<LifeSkillDef> life_skill_list;
     std::vector<RecipeDef> recipe_list;
     std::vector<RevivePoint> revive_list;
+    std::vector<contracts::GrowPointDef> grow_list;   // theo map tăng dần rồi thứ tự trong GrowPoints.xml
 
     const std::string& source_sha() const override { return sha; }
     const MapInfo* map(int id) const override {
@@ -125,6 +126,13 @@ public:
         for (const auto& [monster, list] : monsters)
             for (const auto& spawn : list)
                 if (spawn.map == map) out.push_back(spawn);
+        return out;
+    }
+    // Contract hái vật: điểm thu thập có mã code, theo map tăng dần rồi thứ tự trong file.
+    std::vector<contracts::GrowPointDef> grow_points(int code) const override {
+        std::vector<contracts::GrowPointDef> out;
+        for (const auto& g : grow_list)
+            if (g.code == code) out.push_back(g);
         return out;
     }
 };
@@ -489,6 +497,34 @@ void load_map(Source& source, int id, int level, const std::string& code, const 
         spawn.areas.push_back({{number(e, "X"), number(e, "Y")}, number(e, "Radius"), count});
     });
     for (auto& [monster, spawn] : found) data.monsters[monster].push_back(std::move(spawn));
+
+    // Contract hái vật: điểm thu thập (KTGrowPointManager.cs:30-55). Thiếu file thì map không có điểm, như server; có
+    // file mà thiếu hoặc sai thuộc tính thì lỗi nạp, như GrowPointXML.Parse (GrowPointXML.cs:49-60) ném lỗi.
+    if (source.exists(dir + "GrowPoints.xml")) {
+        each(source.document(dir + "GrowPoints.xml"), "GrowPoint", [&](const Element& e) {
+            contracts::GrowPointDef g;
+            g.map = id;
+            g.code = number(e, "Code");
+            const auto* name = e.attribute("Name");
+            if (!name) fail(dir + "GrowPoints.xml: thẻ GrowPoint thiếu Name");
+            g.name = *name;
+            g.at = {number(e, "PosX"), number(e, "PosY")};
+            const auto collect = as_int64(text(e, "CollectTick"));
+            const auto respawn = as_int64(text(e, "RespawnTime"));
+            if (!collect || !respawn) fail(dir + "GrowPoints.xml: thẻ GrowPoint thiếu hoặc sai CollectTick/RespawnTime");
+            g.collect_ms = *collect;
+            g.respawn_ms = *respawn;
+            const int script = number(e, "ScriptID");
+            g.script = script < 0 ? 0 : script;
+            auto interrupt = text(e, "InteruptIfTakeDamage");
+            std::transform(interrupt.begin(), interrupt.end(), interrupt.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            interrupt = std::string(trimmed(interrupt));
+            if (interrupt != "true" && interrupt != "false") fail(dir + "GrowPoints.xml: thẻ GrowPoint sai InteruptIfTakeDamage");
+            g.interrupt_on_damage = interrupt == "true";
+            data.grow_list.push_back(std::move(g));
+        });
+    }
 
     data.maps.emplace(id, std::move(info));
 }
