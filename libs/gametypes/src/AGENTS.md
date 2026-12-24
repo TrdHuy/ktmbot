@@ -14,6 +14,15 @@ Thư viện độc lập hoàn toàn (architecture §8 quy tắc 9), chứa mọ
 
 Các phần này gộp chung một thư viện vì chúng dùng kiểu của nhau, mà thư viện không được dùng thư viện khác.
 
+## Bộ đọc Lua chung
+
+Mọi bộ đọc tĩnh script Lua dùng chung `lua_syntax.*`: tách từ (chú thích, chuỗi dài, số hệ 10/16), cây câu lệnh tối
+thiểu (`if`/`elseif`/`else`, `for`, `while`, `do`, `function`, `return`) và bảng hằng cấp file
+`Ten = { [số] = { Trường = số, ... } }` (`lua::tables`). Trên đó có hai bộ phân tích: `lua.*` (vào phái, cửa hàng,
+sửa đồ, dã luyện, dùng vật phẩm) và `travel.*` (dịch chuyển bằng `ChangeScene`). `load_services` đọc
+`ScriptIndex.xml`, `ScriptGlobal.lua` và mỗi file Lua một lần cho cả hai; `faction_by_map` và bảng đích Xa Phu cùng
+lấy từ bảng hằng của `ScriptGlobal.lua`.
+
 ## Bộ đọc phái, kỹ năng và dịch vụ Lua (contract B3)
 
 `load_game_data` override `factions()`, `skill()`, `services()` của `GameData`:
@@ -45,6 +54,10 @@ Các phần này gộp chung một thư viện vì chúng dùng kiểu của nha
   - Hàm có hành động mà không nhánh hội thoại nào gọi tới (code chết, ví dụ `NPC/Common/TrinhBatCo.lua`) không
     tính. Mẫu không đọc được chắc chắn thì bỏ, không đoán.
   - Mọi file Lua đã đọc tính vào `source_sha()`.
+  - Cài đặt (`lua.cpp`) nhận thêm, vì đều chắc chắn: chuỗi `if ... elseif selectionID == N`, `AddSelection` gọi bằng
+    `.` hoặc `:`, hội thoại con (nhánh N thêm `AddSelection(M, ...)` thì `selections = {N, M}`, tối đa 4 bước), phái là
+    số cố định truyền qua nhiều tầng `self:F(...)`. Hành động phải là lời gọi duy nhất cùng loại trong nhánh và không
+    nằm trong khối con (`if`, vòng lặp): ví dụ lựa chọn 6 của `ChuongMon.lua` mở cửa hàng theo phái nên bị bỏ.
 - Tiêu chí xong: `src/tests/b3_load_test.cpp` (test `gamedata_b3`) đạt và bỏ điều kiện `KTMBOT_B3_CRITERIA`
   trong `CMakeLists.txt`; `real_config_probe` in số phái, số dịch vụ từng loại và các dịch vụ vào phái. Với config
   server hiện tại mong đợi 13 phái (0–12), 12 dịch vụ Chưởng Môn (script 152) ở 12 map trong
@@ -90,6 +103,21 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
 - Tiêu chí xong: `src/tests/b4_load_test.cpp` (test `gamedata_b4`) đạt và bỏ điều kiện `KTMBOT_B4_CRITERIA`;
   `real_config_probe` in thêm số vật phẩm, số món bán, số công thức, số điểm hồi sinh và `item(128)`, `offers(128)`.
   Với config server hiện tại mong đợi `revive_points()` chỉ có map 6 (7800, 3400), map 38 có `type == "fight"`.
+- Cài đặt (`load.cpp`, `lua.cpp`) chốt thêm, đều theo code server:
+  - Vật phẩm đọc đúng 33 file `ItemManager.ItemSetup` gọi `LoadItemFromPath`, theo đúng thứ tự (không đọc file lạ như
+    `BasicItem/horse_.xml`, `BasicItem/mask.xml`). Thuộc tính thiếu lấy mặc định của XmlSerializer (số 0, `Series` 0),
+    riêng `Stack` thiếu giữ 1; số có khoảng trắng hai đầu vẫn đọc như `XmlConvert` (config thật có `ScriptID=" 200060"`).
+  - Món bán chỉ lấy từ dịch vụ shop mở bằng NPC (món bán gắn với `map`, `npc`). ShopTab, ShopItem trùng mã thì giữ mục
+    đầu (`FirstOrDefault`); món không có `ItemDef` thì bỏ. Cùng NPC, cùng ShopTab mà nhiều đường hội thoại thì giữ đường
+    ngắn nhất. `GoodsIndex` khác -1 thì `barter_item = GoodsIndex`, `barter_count = GoodsPrice`. `TimeSaleEnd` khác rỗng
+    cũng là `restricted`. MoneyType 4, 5 ghi `guild_money`, `store_money`.
+  - `enhance`: lời gọi `Player.SetLastEquipMasterNPC(` phải ở mức ngoài cùng của `:OnOpen` (luôn chạy). `consume`: nhánh
+    có `Player.RemoveItem(<player>, <item>:GetID())` với `<item>` là tham số vật phẩm của `:OnSelection` (kể cả truyền
+    qua `self:F(item)`); nhận cả khi lời gọi nằm trong điều kiện (ví dụ `PhaoHoa.lua` chỉ xóa khi `UseSkill` thành công).
+  - `EquipType` không có trong `KE_ITEM_EQUIP_DETAILTYPE` là lỗi nạp như XmlSerializer của server. Mục trùng khóa trong
+    `ItemValueCaculation.xml`, `MagicAttribLevel.xml`, `LifeSkill.xml` giữ mục đầu.
+  - `SystemTasks.xml` vẫn bắt buộc nhưng `<Tasks />` rỗng nạp được (config thu nhỏ của `gamedata_b4`).
+  - Parser XML giữ chữ trực tiếp trong thẻ (`<ShopItem>821</ShopItem>` của ShopTab.xml).
 
 ## Quái theo map và dịch chuyển bằng NPC (contract đi đường an toàn)
 
@@ -112,7 +140,7 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
     `to_map` không có trong `MapConfig.xml` hoặc là phụ bản, lựa chọn bị comment (`-- dialog:AddSelection`).
   - `Player.MinusMoney(player, T, N)` trên cùng nhánh trước `ChangeScene` thành `price = N`, `currency` theo `T`.
     Nhánh có `Player.CheckMoney` hay điều kiện khác không mô hình hóa thì bỏ dịch vụ đó.
-- Cài đặt (`travel.cpp`, `load.cpp`): đọc tĩnh `OnOpen`/`OnSelection` với `scene` là map đặt NPC và `selectionID` là
+- Cài đặt (`travel.cpp` trên `lua_syntax.*`, `load.cpp`): đọc tĩnh `OnOpen`/`OnSelection` với `scene` là map đặt NPC và `selectionID` là
   lựa chọn đang thử; tính được hằng số, `selectionID`, `scene:GetID()`, biến vòng lặp `for k, v in pairs(T)` và bảng
   hằng `[số] = { Trường = số, ... }` của `ScriptGlobal.lua` hoặc bảng `local` cấp file (che bảng global cùng tên, ví
   dụ `IDMapTele` của `NPC/AllCity/Xaphu.lua`). Bảng gán hơn một lần hoặc sai dạng thì không dùng. `AddSelection` gọi
@@ -134,13 +162,16 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 
 ## Build và test riêng
 
-- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `travel.cpp`, `travel.hpp`, `xml.cpp`, `xml.hpp` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
+- Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.*`, `lua_syntax.*`, `lua.*`, `travel.*` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
 - `ctest -R lib_gametypes`: test contract trong `src/tests/` (header biên dịch độc lập, chữ ký `load_game_data`).
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
-- `-DKTMBOT_B3_CRITERIA=ON` thêm `gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3).
-- `-DKTMBOT_B4_CRITERIA=ON` thêm `gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4).
-- `ctest -R gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn).
-- `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua.
+- `ctest -R gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3, chạy ở mọi lần build).
+- `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.
+- `ctest -R gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4, chạy ở mọi lần build).
+- `ctest -R gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn, chạy ở mọi lần build).
+- `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,
+  nhánh nội/ngoại, dịch vụ vào phái, số vật phẩm, món bán, công thức, điểm hồi sinh, MapType của map 38, kỹ năng tấn
+  công từng nhánh kèm `WeaponLimit`, dịch vụ travel của map 6, `map_spawns` của map 6, 1, 38 và thời gian nạp.
 
 ## Điều cấm
 

@@ -1,34 +1,64 @@
-// make_buyer: chỉ mua theo luật cửa hàng đã duyệt, đi tới NPC qua Mover, đếm túi từ World.
+// make_buyer (B4): chỉ mua món có trong GameData::offers(), không cần file luật cửa hàng nào. Đi tới NPC qua Mover,
+// mở hội thoại, chọn lựa chọn của dịch vụ shop, chờ đúng ShopTab, gửi 128, xác nhận bằng biên nhận, túi và ví.
 #include "../contract/economy.hpp"
-#include "harness.hpp"
-using namespace t;
-namespace g=ktmbot::gameplay;
-static const std::string sha(64,'e');
+#include "b4_fakes.hpp"
+using namespace fake;
+namespace e=ktmbot::gameplay::economy;
+
 static std::shared_ptr<Data> data(){
-    auto d=std::make_shared<Data>();d->add_map(6);d->npc_spots.push_back({6,6782,{200,200}});return d;
+    auto d=std::make_shared<Data>();
+    d->add_map(6,"village");d->spots.push_back({6,6782,{200,200}});
+    c::ItemDef food;food.id=128;food.genre=17;food.stack=5;food.price=2;d->item_list[128]=food;
+    auto offer=[](int shop,int id,int price,const char* currency,int discount=0){
+        c::ShopOffer o;o.map=6;o.npc=6782;o.shop=o.tab=shop;o.offer=id;o.item=128;o.price=price;o.currency=currency;
+        o.discount=discount;o.selections={-31};return o;
+    };
+    auto restricted=offer(50,900,0,"bound_silver");restricted.restricted=true;
+    d->offer_list={offer(201,821,2,"bound_silver"),offer(21,822,1,"silver"),restricted};
+    return d;
 }
 int main(){try{
-    c::ShopOffer offer;offer.map=6;offer.npc=6782;offer.item=128;offer.currency="bound_silver";
-    {
-        MockMover m;World w;auto b=g::economy::make_buyer(policy(),data(),{m});
-        check(!b->buy({offer,5,0,false,"task=1"}),"không có luật đã duyệt thì không mua");
-        check(w.tick(*b)==c::TickResult::idle,"không có việc");
-    }
-    {
-        auto p=policy();p["food-shop"]="6 6782 128 821 201 -31 1 50 0 "+sha+" \"Thực phẩm\"\n";
-        MockMover m;World w;auto b=g::economy::make_buyer(p,data(),{m});w.bind(6,100,100);
-        check(b->buy({offer,5,0,false,"supply task=0"}),"có luật thì nhận");
+    c::ShopOffer want;want.item=128;want.currency="bound_silver";
+    {   // Mua thức ăn 128 khi policy chỉ có khóa giới hạn (không file luật cửa hàng): món lấy từ offers(128).
+        auto p=policy();check(p.size()==7,"chỉ có bảy khóa giới hạn");
+        Mover m;World w;auto b=e::make_buyer(p,data(),{m});
+        w.bind(6,100,100);
+        check(b->buy({want,7,0,false,"supply task=0"}),"có món trong offers thì nhận");
         w.tick(*b);
         check(m.goals.size()==1&&m.goals[0].map==6&&m.goals[0].at.x==200&&w.sent.empty(),"đi tới NPC bán hàng qua Mover");
-        offer.currency="silver";check(!b->buy({offer,5,0,false,"x"}),"tiền khác không có luật");
-        check(!b->buy({offer,5,0,true,"supply task=0"}),"allow_silver chỉ cho bạc thay bạc khóa, không ngược lại");
-        offer.currency="bound_silver";check(b->buy({offer,5,0,true,"supply task=0"}),"bạc khóa vẫn có luật");
-        w.tick(*b);check(b->count_in_bag(128)==0,"túi trống thì đếm 0");
+        w.w().character.role.set(13,200);w.w().character.role.set(14,200);w.npc(900,6782,200,200);
+        w.now+=12000;   // quá hạn chờ server ghi lại túi sau đăng nhập
+        w.tick(*b,1000);
+        check(w.count(50004)==1,"mở hội thoại NPC");
+        w.menu(*b,900,{-31,-32});w.tick(*b);w.tick(*b);
+        check(w.count(50006)==1,"chọn lựa chọn của dịch vụ shop");
+        w.shop(*b,201,0,{{821,128}});w.tick(*b);
+        w.tick(*b);
+        check(w.count(128)==1&&w.sent.back().body=="17:821:5:201:-1","mua tối đa Stack món mỗi gói, đúng ShopItem");
+        w.put({goods(31,128,5)});w.w().character.role.set(41,990);
+        ktmcore::session::WorldEvent ev;ev.shop_purchase=ktmcore::session::WorldEvent::ShopPurchase{0,990,821};
+        w.observe(*b,128,ev);
+        check(w.tick(*b)==c::TickResult::working,"còn thiếu 2 món");
+        w.tick(*b);
+        check(w.count(128)==2&&w.sent.back().body=="17:821:2:201:-1","gói thứ hai mua phần còn thiếu");
+        w.put({goods(31,128,5),goods(32,128,2)});w.w().character.role.set(41,986);
+        ev.shop_purchase=ktmcore::session::WorldEvent::ShopPurchase{0,986,821};
+        w.observe(*b,128,ev);
+        check(w.tick(*b)==c::TickResult::done&&b->count_in_bag(128)==7,"đủ số món thì xong");
     }
-    {
-        auto p=policy();p["quest-shop"]="6 6782 128 0 201 -31 1 100 "+sha+" \"x\"\n";
-        MockMover m;World w;auto b=g::economy::make_buyer(p,data(),{m});
-        check(w.tick(*b)==c::TickResult::failed,"luật sai thì dừng");
+    {   // Lọc theo tiền và theo trường khác 0 của goal.
+        Mover m;World w;auto b=e::make_buyer(policy(),data(),{m});w.bind(6,100,100);
+        auto none=want;none.item=9999;check(!b->buy({none,1,0,false,"x"}),"không ai bán thì từ chối");
+        auto silver=want;silver.currency="silver";check(b->buy({silver,1,0,false,"x"}),"món bạc có trong offers");
+        auto wrong=want;wrong.npc=1;check(!b->buy({wrong,1,0,false,"x"}),"lọc theo NPC");
+        auto restricted=want;restricted.offer=900;check(!b->buy({restricted,1,0,false,"x"}),"không mua món restricted");
+    }
+    {   // Trần chi tiêu: goal.max_spend và khóa buy_max_spend.
+        Mover m;World w;auto p=policy();p["buy_max_spend"]="5";auto b=e::make_buyer(p,data(),{m});
+        check(!b->buy({want,3,0,false,"x"}),"3 món 6 bạc khóa vượt buy_max_spend");
+        auto b2=e::make_buyer(policy(),data(),{m});
+        check(!b2->buy({want,3,5,false,"x"}),"vượt max_spend của lần mua");
+        check(b2->buy({want,2,0,false,"x"}),"trong trần thì nhận");
     }
     std::cout<<"gameplay-economy=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-economy=FAIL "<<e.what()<<"\n";return 1;}}

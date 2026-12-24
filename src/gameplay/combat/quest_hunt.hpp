@@ -87,6 +87,36 @@ inline std::optional<HuntScene> observed_hunt(const BasicAttackRule& rule,
     }
     return out;
 }
+// B4: cảnh săn cho đánh bằng kỹ năng. Khác observed_hunt (đòn thường tay không của B1): cho phép đang mặc đồ, lấy
+// mọi kỹ năng đã học (cấp > 0) từ danh sách server gửi (role 28); Hunter tự chọn kỹ năng qua attack_skills.
+struct LearnedRow { int id=0,level=0,bonus=0; std::int64_t start=0,cooldown=0; };
+struct SkillScene {
+    std::vector<LearnedRow> learned;
+    std::vector<geo::Monster> monsters;
+};
+inline std::optional<SkillScene> observed_targets(const BasicAttackRule& rule,const contracts::CoreStateView& view){
+    if(!rule.valid()||!view.fresh_for(view.session))return {};
+    const auto& world=*view.server_state;const auto& role=world.character.role;
+    if(role.number(12)!=rule.map||role.number(5)<rule.min_level||role.number(16)<=0)return {};
+    const auto* rows=wire::get<wire::List>(role.fields,28);
+    if(!rows)return {};
+    SkillScene out;
+    for(const auto& entry:*rows)if(auto* row=std::get_if<wire::Object>(&entry.data)){
+        const auto id=wire::number(*row,2),level=wire::number(*row,3),bonus=wire::number(*row,6,0),
+            start=wire::number(*row,4,0),duration=wire::number(*row,5,0);
+        if(id<=0||id>INT32_MAX||level<=0||level>100||bonus<0||bonus>100||start<0||duration<0||duration>120000)continue;
+        if(std::any_of(out.learned.begin(),out.learned.end(),[&](const auto& l){return l.id==id;}))return {};
+        out.learned.push_back({int(id),int(level),int(bonus),start,duration});
+    }
+    for(const auto& [id,mob]:world.population.monsters){
+        if(!mob||id<=0||mob->number(1)!=id||mob->number(11)!=rule.monster||mob->number(17)!=0||mob->number(9)<=0)continue;
+        geo::Position point{float(mob->number(6)),float(mob->number(7))};
+        if(point.x<0||point.y<0||!point.truncate())continue;
+        geo::Monster monster{id,point,mob->number(9),rule.monster,int(mob->number(12)),0};
+        if(monster.eligible(int(role.number(51))))out.monsters.push_back(monster);
+    }
+    return out;
+}
 // GameServer KTGlobal.MaxAttackActionDuration is 0.8s and the global
 // attack-speed addition is 0.1s (KTSkillManager::UseSkill, GS c0f5a92).
 // Reuse the core's clamped timing formula at minimum attack speed; this
@@ -115,6 +145,11 @@ public:
         return (code>=0&&code<=7)||(code>=10&&code<=18);
     }
     static bool transient_denial(std::int64_t code){return code==0||code==2||code==6||code==7||code==12;}
+    // B4: lỗi riêng của kỹ năng vừa dùng (thiếu nội lực, không có, bị động, hồi chiêu, đang cưỡi, sai vũ khí, sai
+    // phái/nhánh, thiếu sinh lực/thể lực): Hunter bỏ qua kỹ năng đó một lúc và thử kỹ năng kế.
+    static bool skill_denial(std::int64_t code){
+        return code==3||code==4||code==5||code==6||code==13||code==14||code==15||code==16||code==17||code==18;
+    }
     void begin(const CastCommand& cast){
         authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
         ack_.reset();hit_.reset();ack_at_.reset();fell_at_.reset();
@@ -148,10 +183,27 @@ public:
             // potentially stale client HP. A miss can coincide with regen.
             const bool damaged=(h.kind==4||h.kind==5)&&h.amount>0&&h.hp>=0;
             const bool resisted=h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp>0;
-            if(hit_||missed_dead_){invalidate("multiple matching hit outcomes");return;}
-            // A miss on zero HP: the swing landed after somebody else's kill.
-            if(h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp==0){missed_dead_=true;continue;}
+            // A miss on zero HP: the swing landed after somebody else's kill (or after
+            // an earlier hit of the same multi-hit skill already killed it).
+            if(h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp==0){
+                if(missed_dead_){invalidate("multiple matching hit outcomes");return;}
+                if(hit_){
+                    // Đòn trước của cùng kỹ năng đã giết: phần đánh tiếp rơi vào xác. Còn sống thì mâu thuẫn.
+                    if(hit_->hp>0){invalidate("miss on dead target after a live hit");return;}
+                    continue;
+                }
+                missed_dead_=true;continue;
+            }
             if(!damaged&&!resisted){invalidate("invalid hit outcome");return;}
+            if(missed_dead_){invalidate("multiple matching hit outcomes");return;}
+            // B4: kỹ năng đánh nhiều lần lên cùng mục tiêu: cộng sát thương, giữ HP server báo sau cùng. Chỉ khi mục
+            // tiêu còn sống ở lần trước và HP không tăng; trùng lặp sau khi đã về 0 vẫn là bằng chứng mâu thuẫn.
+            if(hit_&&(hit_->hp<=0||h.hp>hit_->hp)){invalidate("multiple matching hit outcomes");return;}
+            if(hit_){
+                auto merged=h;merged.amount=hit_->amount+h.amount;
+                if(!damaged)merged.kind=hit_->kind;
+                hit_=merged;continue;
+            }
             hit_=h;
         }
         if(ack_&&*ack_!=19&&(hit_||missed_dead_||own_action_))invalidate("denial contradicts server action/hit");

@@ -292,8 +292,10 @@ class GridMover final : public Mover {
         return plan_route_on(*data_,gates_,map,{int(here.x),int(here.y)},goals,rules,banned_);
     }
     // main-route=PLAN maps=6>1>38 legs=npc,gate; còn phải qua map nguy hiểm thì UNSAFE và vẫn đi (owner chưa chốt từ chối).
-    void note_plan(const RoutePlan& route){
-        std::string maps,legs,unsafe;
+    // Map vừa chết đang tránh (route_for) in thêm " avoid=50,..." để thấy đường vòng.
+    void note_plan(const RoutePlan& route,int level){
+        std::string maps,legs,unsafe,avoid;
+        for(auto m:avoided(level))avoid+=(avoid.empty()?" avoid=":",")+std::to_string(m);
         int strongest=0;
         for(auto m:route.maps)maps+=(maps.empty()?"":">")+std::to_string(m);
         for(const auto& l:route.legs)legs+=std::string(legs.empty()?"":",")+(l.kind==LegKind::gate?"gate":"npc");
@@ -301,8 +303,8 @@ class GridMover final : public Mover {
             unsafe+=(unsafe.empty()?"":",")+std::to_string(m);
             strongest=std::max(strongest,strongest_ordinary(*data_,m));
         }
-        const auto line=unsafe.empty()?"main-route=PLAN maps="+maps+" legs="+legs+" "+head():
-            "main-route=UNSAFE maps="+maps+" legs="+legs+" unsafe="+unsafe+" reason=strongest="+std::to_string(strongest)+" "+head();
+        const auto line=unsafe.empty()?"main-route=PLAN maps="+maps+" legs="+legs+avoid+" "+head():
+            "main-route=UNSAFE maps="+maps+" legs="+legs+" unsafe="+unsafe+" reason=strongest="+std::to_string(strongest)+avoid+" "+head();
         if(line!=last_route_){std::cout<<line<<"\n"<<std::flush;last_route_=line;}
     }
     std::string edge(const RouteLeg& leg)const{
@@ -592,7 +594,7 @@ class GridMover final : public Mover {
             if(route.legs.empty()){
                 reason_="target not reachable through verified level-eligible gates or travel NPCs";goal_.reset();return TickResult::idle;
             }
-            note_plan(route);
+            note_plan(route,int(role.number(5)));
             const auto& leg=route.legs.front();
             if(leg.kind==LegKind::npc_travel)return npc_leg(io,leg);
             for(const auto& g:gates_)if(g.from==map&&g.gate.id==leg.gate&&g.gate.destination==leg.to_map){travel=&g;break;}

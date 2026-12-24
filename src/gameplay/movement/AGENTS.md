@@ -104,6 +104,32 @@ Tiêu chí xong (chạy ở mọi lần build):
 - **Ca 175** (agent điều phối chạy): Minh Giáo cấp 12 ở map 6 nhận nhiệm vụ 137 thì log có
   `main-route=PLAN maps=6>1>38`, `main-travel=PASS npc=3698 from=6 to=1`, vào map 38 không chết dọc đường.
 
+## Chết giữa lúc đi và tránh map nguy hiểm
+
+- Snapshot server báo role chết (thẻ 16 có mặt và `<= 0`) khi Mover còn mục tiêu hoặc ý định đang chờ: Mover đóng
+  ý định bằng chính snapshot đó (`rejected`, hoặc `confirmed` nếu đã ở đích / cổng đã đưa sang map đích; phiên mới
+  sau khi đóng socket thì đóng dạng đối chiếu), bỏ mục tiêu, trả `idle` với lý do `role died during movement;
+  survival owns revival` và log `main-move=DEAD`. Không bao giờ `failed` vì chết, không để `indeterminate` chặn nhật
+  ký: Survival cần nhật ký trống để gửi hồi sinh. Căn cứ server: role chết bị bỏ đường đi (`KPlayer_Events`,
+  `KTPlayerStoryBoardEx.Remove`) và gói di chuyển của role chết bị bỏ qua (`KT_TCPHandler_Moving`).
+- Chọn đường: `plan_route_on` (phần "Đi đường an toàn") nhận tập tránh trong `RouteRules::avoid`, nên đường đi xuyên
+  qua ít map tránh nhất rồi mới ít chặng. Có map đang tránh thì dòng `main-route=PLAN|UNSAFE` thêm `avoid=<map,...>`
+  (thay dòng `main-route=DETOUR` cũ của `choose_map_route`; `choose_map_route` còn trong `map_route.hpp` cho probe
+  và test cũ).
+- Tập tránh lấy từ quan sát server: map bot đã chết khi đi xuyên qua (không phải map đích), còn tránh khi cấp chưa
+  vượt cấp lúc chết. Không có danh sách map tay. Tránh theo cấp quái của config là phần "Đi đường an toàn"
+  (`map_spawns`, `route_danger_margin`).
+- Chết giữa chặng NPC dịch chuyển: đóng ý định `movement.travel` bằng snapshot (`confirmed` nếu server đã gửi 162
+  về đúng map đang đứng, không thì `rejected`, vì `ChangeScene` bỏ qua role chết).
+
+## Đường dài vượt ngân sách tìm đường
+
+`Grid::journey` (grid.hpp) tìm trên lưới mịn trong `search_limit` nút; không được thì tìm trên lưới thô 8×8 ô (trước
+là ô thô đi được khi mọi ô mịn đi được, sau là theo ô mịn ở tâm) rồi nối các đoạn mịn giữa các điểm ngoặt, mỗi đoạn
+vẫn trong `search_limit` và qua `clear()`. Ca chạy thật nhiệm vụ 139 (map 38, từ (4254, 4307) về cổng (680, 984)):
+lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên mọi lần đi đều báo `no collision-valid route` và bot
+đứng yên; lưới thô tìm được đường 8 điểm.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
