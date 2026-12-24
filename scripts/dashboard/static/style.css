@@ -37,7 +37,7 @@ dialog::backdrop{background:#0008}#confirm{width:min(440px,calc(100vw - 24px))}
  td>span{min-width:0;overflow-wrap:anywhere}td .bar{flex-wrap:wrap}td button:not(.link){min-height:40px;padding:6px 12px}}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
 a.button{display:inline-block;border:1px solid var(--line);border-radius:7px;padding:6px 12px;min-height:36px;text-decoration:none;color:var(--ink);background:var(--card)}a.button:hover{background:var(--soft)}.watch{display:inline-block;margin:6px 0}.watch.off{cursor:not-allowed}
-.behavior.broken{border-left:4px solid var(--bad);padding-left:10px}.behavior tr.invalid td{background:color-mix(in srgb,var(--bad) 8%,transparent)}
+.behavior.broken{border-left:4px solid var(--bad);padding-left:10px}.behavior .alert-box{border:2px solid var(--bad);border-radius:6px;padding:8px 12px;background:color-mix(in srgb,var(--bad) 8%,transparent)}.behavior tr.invalid td{background:color-mix(in srgb,var(--bad) 8%,transparent)}
 .behavior .small{font-size:.8em}.behavior .history{list-style:none;padding:0;margin:6px 0}.behavior .history li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line);font-family:ui-monospace,monospace;font-size:.85em;overflow-wrap:anywhere}
 .behavior button.primary{font-weight:600}.behavior input[type=number]{max-width:9em}
 .behavior .chips{list-style:none;display:flex;flex-wrap:wrap;gap:4px 14px;margin:4px 0 8px;padding:0}.behavior .chips label{display:flex;gap:6px;align-items:center}

@@ -343,8 +343,6 @@ class BehaviorFormTest(unittest.TestCase):
         self.assertIn('Chờ đủ điều kiện', behavior.waiting(stuck))
         self.assertIsNone(behavior.waiting(stuck + ['main-step=QUEUED task=2']))
 
-    @unittest.skipUnless(os.environ.get('KTMBOT_RUNNING_CONFIG_CRITERIA') == '1',
-                         'tiêu chí contract bản config đang chạy (config/README.md "Bản đang chạy"), sau cờ')
     def test_invalid_file_shows_running_values(self):
         # Ca 3b của PR #81: file bot sai, manager không hợp nhất được (values rỗng) nhưng worker báo bản đang chạy.
         props = self.schema['properties']
