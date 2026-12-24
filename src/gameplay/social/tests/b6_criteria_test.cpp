@@ -144,7 +144,7 @@ static s::Frame team_info(const s::Schema& schema,I team,I leader,std::initializ
     for(const auto& [role,name]:members)rows.push_back(s::Value{s::Object{{2,{role}},{3,{name}}}});
     auto body=s::encode_message(schema,"team_info",s::Object{{1,{team}},{2,{leader}},{3,{rows}}});
     check(bool(body),"dựng team_info");
-    return {50020,std::move(*body)};
+    return {50018,std::move(*body)};   // 50018: vào đội (50020 là bảng tìm đội, ktmcore không đổi đội)
 }
 // 50023: RoleID, MapCode, PosX, PosY, HP, MaxHP, ảnh, phái (KT_TCPHandler_Team.cs:1040-1058).
 static s::Frame team_change(const s::Schema& schema,std::initializer_list<std::array<I,4>> rows){
