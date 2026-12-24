@@ -87,6 +87,10 @@ struct Rig {
     c::SessionIdentity id{"A","qa",17,2,3};
     std::vector<s::Frame> sent;
     std::vector<std::string> journal;   // "start", rồi phase khi đóng
+    // Lần đóng mà nhật ký ý định thật không ghi được, theo đúng luật của Store::finish_gameplay_intent
+    // (src/persistence/store.hpp): Evidence::server chỉ ghi indeterminate, hoặc confirmed/rejected kèm server_observed,
+    // postcondition_verified và receipt không rỗng. Không ghi được thì ý định kẹt pending và bot bị khóa.
+    std::size_t unsaved=0;
     std::uint64_t now=1000;
     std::ostringstream log;
     explicit Rig(s::Object extra={}){
@@ -102,8 +106,13 @@ struct Rig {
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[&](const c::ProtocolRequest&,const std::string&){journal.push_back("start");return true;};
-        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){
-            journal.push_back(phase(o.phase));return true;};
+        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string& receipt,bool){
+            journal.push_back(phase(o.phase));
+            const bool saved=o.phase==c::RequestPhase::indeterminate||
+                ((o.phase==c::RequestPhase::confirmed||o.phase==c::RequestPhase::rejected)&&
+                 o.server_observed&&o.postcondition_verified&&!receipt.empty());
+            if(!saved)++unsaved;
+            return saved;};
         const c::Send send=[&](int command,std::span<const std::uint8_t> body){
             sent.push_back({command,s::Bytes(body.begin(),body.end())});return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
@@ -230,7 +239,8 @@ static void party_cases(){
         for(int i=0;i<5;++i)r.tick(*p);
         check(r.count(50025)==0,"đổi về off không tự rời đội");
     }
-    {   // Mời không ai vào: timed_out sau reply_ms, không mời lại trước social_retry_ms.
+    {   // Mời không ai vào: rejected sau reply_ms (nhật ký ghi được, bot không bị khóa), không mời lại trước social_retry_ms.
+        // Ca thật #101: đóng timed_out thì Store không ghi, ý định kẹt pending, đội trưởng bị khóa.
         Rig r;auto p=so::make_party(data,{""});
         p->set_behavior_config(cfg(R"({"party_mode":"lead","party_partner":["B"],"reply_ms":5000,"social_retry_ms":20000})"));
         r.tick(*p);r.deliver({p.get()},text(50017,"5"));r.tick(*p);
@@ -238,7 +248,8 @@ static void party_cases(){
         r.tick(*p);
         check(r.count(50016)==1,"mời B");
         r.tick(*p,6000);
-        check(r.phases("timed_out")==1,"B không vào trong reply_ms: timed_out");
+        check(r.phases("rejected")==1&&r.phases("timed_out")==0,"B không vào trong reply_ms: rejected");
+        check(r.unsaved==0,"lời mời không ai trả lời: nhật ký ý định ghi được, bot không bị khóa");
         for(int i=0;i<5;++i)r.tick(*p,2000);
         check(r.count(50016)==1,"chưa qua social_retry_ms thì không mời lại");
         r.tick(*p,20000);
@@ -396,6 +407,17 @@ static void clan_cases(){
         const auto before=r.sent.size();
         for(int i=0;i<5;++i)r.tick(*k,30000);
         check(r.sent.size()==before,"đã ở đúng gia tộc: không gửi gì nữa");
+    }
+    {   // Đơn xin vào không ai trả lời trong reply_ms: rejected, nhật ký ghi được (không khóa bot).
+        Rig r;auto k=so::make_clan(data);
+        k->set_behavior_config(cfg(R"({"family_mode":"join","family_name":["ThienHa"],"social_retry_ms":20000,"reply_ms":5000})"));
+        r.tick(*k);
+        r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));
+        r.tick(*k);
+        check(r.count(50083)==1,"gửi đơn 50083");
+        r.tick(*k,6000);
+        check(r.phases("rejected")==1&&r.phases("timed_out")==0,"đơn không ai trả lời trong reply_ms: rejected");
+        check(r.unsaved==0,"đơn không ai trả lời: nhật ký ý định ghi được, bot không bị khóa");
     }
     {   // Không có gia tộc tên đó: không gửi đơn, sau social_retry_ms xin lại danh sách.
         Rig r;auto k=so::make_clan(data);k->set_behavior_config(cfg(R"({"family_mode":"join","family_name":["KhongCo"],"social_retry_ms":20000})"));

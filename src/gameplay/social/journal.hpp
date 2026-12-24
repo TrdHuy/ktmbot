@@ -39,11 +39,14 @@ struct Intent {
     return Intent{std::move(request), std::move(kind), target};
 }
 
+// Nhật ký ý định (Store::finish_gameplay_intent) chỉ đóng được confirmed và rejected khi server_observed,
+// postcondition_verified và receipt không rỗng; timed_out không ghi được và làm bot bị khóa ở ý định pending. Vì vậy
+// rejected ở đây nghĩa là đã đối chiếu trạng thái server: server trả lời từ chối, hoặc hết reply_ms mà trạng thái
+// server không đổi theo ý định (lời mời đội, đơn gia tộc không ai trả lời).
 inline void close_intent(const contracts::FinishIntent& finish, const Intent& intent, contracts::RequestPhase phase,
                          const std::string& receipt) {
     if (!finish) return;
     const bool observed = phase == contracts::RequestPhase::confirmed || phase == contracts::RequestPhase::rejected;
-    (void)finish({intent.request, phase, observed, phase == contracts::RequestPhase::confirmed}, intent.request.session,
-                 receipt, false);
+    (void)finish({intent.request, phase, observed, observed}, intent.request.session, receipt, false);
 }
 } // namespace ktmbot::gameplay::social::detail

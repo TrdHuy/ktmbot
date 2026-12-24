@@ -149,8 +149,9 @@ private:
             receipt = "guild=0";
             std::cout << "guild=LEFT id=" << pending_->target << "\n" << std::flush;
         } else if (io.now_ms >= pending_->request.deadline_monotonic_ms) {
-            phase = contracts::RequestPhase::timed_out;
-            receipt = "no server change";
+            // Hết reply_ms mà server không trả lời, không đổi gia tộc/bang: đóng rejected (journal.hpp), bot làm tiếp.
+            phase = contracts::RequestPhase::rejected;
+            receipt = "no server change after reply_ms";
             if (kind == "apply") next_apply_ = io.now_ms + retry_ms();
             else next_write_ = io.now_ms + retry_ms();
             std::cout << "clan=TIMEOUT kind=" << kind << " target=" << pending_->target << "\n" << std::flush;

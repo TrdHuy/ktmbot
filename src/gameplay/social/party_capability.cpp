@@ -93,7 +93,9 @@ public:
                           << " members=" << team.members().size() << "\n" << std::flush;
                 pending_.reset();
             } else if (io.now_ms >= pending_->request.deadline_monotonic_ms) {
-                detail::close_intent(io.finish, *pending_, contracts::RequestPhase::timed_out, "no team change");
+                // Hết reply_ms mà bảng đội của server không đổi: đóng rejected (journal.hpp), bot làm tiếp.
+                detail::close_intent(io.finish, *pending_, contracts::RequestPhase::rejected,
+                                     "no team change after reply_ms");
                 std::cout << "party=TIMEOUT kind=" << pending_->kind << " target=" << pending_->target << "\n" << std::flush;
                 retry_[pending_->kind + ":" + std::to_string(pending_->target)] = io.now_ms + retry_ms();
                 pending_.reset();

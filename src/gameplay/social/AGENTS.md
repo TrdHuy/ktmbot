@@ -58,7 +58,8 @@ Bộ não dựng `make_party(data, {""})`. Mỗi nhịp đọc `party_mode`, `pa
   - là đội trưởng và `team.invite`: mời từng tên trong `party_partner` chưa có trong đội, đang thấy trong
     `World::character.peers` cùng map (như người chơi bấm vào nhân vật để mời), đội chưa đủ 6 người
     (`KTTeamManager.MaxTeamSize`, luật server ghi kèm dòng). Mỗi lúc một ý định. Người đó vào đội thì `confirmed`;
-    không vào trong `reply_ms` thì đóng `timed_out` và không mời lại người đó trước `social_retry_ms`;
+    không vào trong `reply_ms` thì đóng `rejected` (bảng đội server không đổi; nhật ký ý định không ghi được
+    `timed_out`) và không mời lại người đó trước `social_retry_ms`;
   - đang ở đội của người khác: không làm gì, không tự rời.
 - `join`: chưa có đội, nhận lời mời (50016 tới) của người có tên trong `party_partner`, `team.join` thì gửi 50018
   đúng `serial` của lời mời; xác nhận khi bảng đội có mình. Lời mời của người khác: không gửi gì (như người chơi
@@ -110,7 +111,7 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
      `family=SKIP reason=other-family`.
   4. Chưa có gia tộc: gửi 50083 (`Family::join`); server trả 50083 `0` thì đóng `confirmed` (đơn đã nhận), log
      `family=APPLY id= name=`; `-1` (đã xin) cũng là đơn đang chờ; số âm khác thì `rejected`. Không trả lời trong
-     `reply_ms`: `timed_out`. Chưa được duyệt thì xin lại sau `social_retry_ms` (server bỏ đơn trùng).
+     `reply_ms`: `rejected` (như lời mời đội). Chưa được duyệt thì xin lại sau `social_retry_ms` (server bỏ đơn trùng).
   5. Thẻ 8 đổi thành mã đó (50122 hoặc RoleData phiên sau): log `family=JOINED id=`.
 - `family_mode = leave`: có gia tộc và không phải tộc trưởng: mở bảng gia tộc (50092, `Family::open`), nhận bảng rồi
   gửi 50091 (`Family::manage(quit)`); `confirmed` khi thẻ 8 về 0, log `family=LEFT id=`. Tộc trưởng: không gửi gì,
@@ -131,7 +132,7 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
 
 - Tổ đội thật: tạo đội khi map cho phép, không tạo khi `team.create = false`; mời người trong `party_partner` đang thấy
   cùng map, không mời người chưa thấy; nhận lời mời của đối tác, bỏ lời mời của người khác; mời không ai vào thì
-  `timed_out`, không mời lại trước `social_retry_ms`; `party_partner` rỗng thì `idle` có lý do; không bao giờ gửi
+  `rejected` và nhật ký ý định ghi được, không mời lại trước `social_retry_ms`; `party_partner` rỗng thì `idle` có lý do; không bao giờ gửi
   50025; mọi gói đổi đội có ý định trước khi gửi.
 - Follower: chưa có config thì `failed`; `follow_leader = false`, không có đội, mình là đội trưởng, đã chết thì
   `following = false`; cùng map xa hơn `follow_distance` thì `go` đúng map, vị trí, sai số; trong khoảng thì không đi;
