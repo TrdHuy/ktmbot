@@ -29,7 +29,8 @@ struct MockBuyer final : g::Buyer {
 };
 static s::Schema schema(){
     auto out=s::build_schema({
-        {"c2_g_client_revive","int",{}},{"cs_spr_use_goods","int *int",{}},
+        {"c2_g_client_revive","int",{}},{"cs_spr_use_goods","int *int",{}},{"g2_c_show_revive_frame","text bool",{}},
+        {"sprite_life_change_data","int int int int int int int",{}},
         {"monster_realive_data","int int int int int int int int",{}},
         {"scmap_change","int int int int int int int uint",{}}});
     check(bool(out),"schema thử");return *out;
@@ -83,6 +84,8 @@ struct Bot {
     }
     void text(int command,const std::string& value){feed(command,s::Bytes(value.begin(),value.end()));}
     bool sent(int command)const{return std::count(w.sent.begin(),w.sent.end(),command)>0;}
+    // Server mở bảng hồi sinh khi role chết thật (S50010, GameObject_FightProperties.cs:922).
+    void revive_frame(){message(50010,"g2_c_show_revive_frame",{{1,{std::string("Địa điểm trọng thương")}},{2,{false}}});}
 };
 int main(){try{
     {   // Không chết, đủ máu, không săn: không làm gì.
@@ -97,7 +100,7 @@ int main(){try{
         check(o.w.tick(*o.sv)==c::TickResult::idle,"config hợp lệ thì chạy bình thường");
     }
     {   // Ca 175 số 1: chết ở map 38 (fight, không nằm trong danh sách tay nào) -> về thôn 6 theo NewbieVillages.
-        Bot b(38,0);
+        Bot b(38,0);b.revive_frame();
         check(b.w.tick(*b.sv)==c::TickResult::working&&b.sent(50011),"chết ở map 38 thì gửi hồi sinh về thành (50011)");
         check(b.sv->needs_control(),"đang hồi sinh thì giữ quyền điều khiển");
         b.message(119,"monster_realive_data",{{1,{I(17)}},{2,{I(7800)}},{3,{I(3400)}},{4,{I(0)}},{5,{I(12)}},
@@ -109,13 +112,27 @@ int main(){try{
         check(entry&&entry->destination_map==6,"chờ vào vùng ở thôn 6 (điểm hồi sinh tra từ GameData)");
         check(b.sv->status().reason.find("reviewed")==std::string::npos,"không còn lý do 'chưa duyệt'");
     }
+    {   // Ca 175 ngày 24/12/2026 (ktt45d0a2b): role mới cấp 1 vừa vào thôn 6, RoleData báo máu 0, chưa có bảng hồi sinh;
+        // vài trăm ms sau server báo đủ máu (166). Bot cũ gửi hồi sinh ngay, server bỏ qua (không chết), ý định hết hạn.
+        Bot b(6,0);
+        check(b.w.tick(*b.sv)!=c::TickResult::failed&&!b.sent(50011),"máu 0 lúc vào game, chưa có bảng hồi sinh: không gửi hồi sinh");
+        check(!b.sv->needs_control()&&!b.sv->region_entry(),"không giữ quyền, không chờ chuyển vùng");
+        b.message(166,"sprite_life_change_data",{{1,{I(17)}},{2,{I(200)}},{3,{I(100)}},{4,{I(0)}},{5,{I(200)}},{6,{I(100)}},{7,{I(0)}}});
+        b.w.now+=1000;
+        check(b.w.tick(*b.sv)!=c::TickResult::failed&&!b.sent(50011),"server báo đủ máu: vẫn không hồi sinh");
+        // Bảng hồi sinh của phiên đã đóng (máu dương) không còn hiệu lực: chết lần sau phải có bảng mới.
+        Bot o(6,0);o.revive_frame();
+        o.message(166,"sprite_life_change_data",{{1,{I(17)}},{2,{I(200)}},{3,{I(100)}},{4,{I(0)}},{5,{I(200)}},{6,{I(100)}},{7,{I(0)}}});
+        o.w.receiver.world.character.role.set(16,I(0));
+        check(o.w.tick(*o.sv)!=c::TickResult::failed&&!o.sent(50011),"bảng hồi sinh đã đóng thì không hồi sinh");
+    }
     {   // Chết ở chiến trường: server tự đưa về chỗ riêng; bot chờ, không gửi, không dừng.
-        Bot b(300,0);
+        Bot b(300,0);b.revive_frame();
         check(b.w.tick(*b.sv)==c::TickResult::working&&b.w.sent.empty(),"map chiến trường thì không tự hồi sinh");
         check(b.sv->status().reason.find("revive handled by server for map type battle")!=std::string::npos,"lý do ghi loại map");
     }
     {   // Hồi sinh bị tắt theo hành vi: chặn, không dừng.
-        Bot b(38,0,R"("revive":false)");
+        Bot b(38,0,R"("revive":false)");b.revive_frame();
         check(b.w.tick(*b.sv)!=c::TickResult::failed&&!b.sent(50011),"tắt hồi sinh thì không gửi");
     }
     {   // Ca 175 số 2: đang săn ở map 38, túi không có thức ăn -> mua 128 ở Tửu Lầu (tra offers), rồi ăn.

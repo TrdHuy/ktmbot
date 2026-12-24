@@ -61,6 +61,12 @@ class Reflexes final : public Survival {
     std::uint64_t bag_bound_at_=0,bag_rewritten_at_=0;
     bool bag_rewritten_=false;
     contracts::SessionIdentity bound_;
+    // Phiên mà server đã mở bảng hồi sinh (S50010) và chưa đóng. Server chỉ mở bảng khi role chết thật
+    // (GameObject_FightProperties.cs:919-922, KPlayer_FightProperties.cs:411); client chỉ hiện nút "Về thành" khi nhận
+    // gói này (Client KT_TCPHandler_Revive.cs:25-37, PlayZone_UI_Revive.cs:21-48). Máu 0 trong RoleData lúc mới vào game
+    // không phải là chết: role mới cấp 1 vào game báo máu 0 rồi vài trăm ms sau đủ máu, server bỏ qua lệnh hồi sinh
+    // (KT_TCPHandler_Revive.cs:88, IsDead() sai) và ý định hồi sinh hết hạn (ca 175 ngày 24/12/2026, ktt45d0a2b).
+    std::optional<contracts::SessionIdentity> revive_offer_;
     std::string reason_,last_block_,supply_note_;
 
     std::int64_t key(std::string_view k)const{return config_->integer(k);}
@@ -332,7 +338,14 @@ class Reflexes final : public Survival {
         if(!data_||!view.server_state)return TickResult::idle;
         {
             const auto& role=view.server_state->character.role;
-            const int map=int(role.number(12));const bool dead=role.number(16)<=0;
+            const int map=int(role.number(12));
+            const bool zero_hp=role.number(16)<=0;
+            const bool dead=zero_hp&&revive_offer_&&contracts::same_authority(*revive_offer_,view.session);
+            if(zero_hp&&!dead&&!recovery_.active()){
+                // Chưa có bảng hồi sinh của server: chờ server báo máu thật, không gửi hồi sinh, không giữ quyền.
+                block("role HP 0 but server has not offered revival; waiting for server HP");
+                return TickResult::idle;
+            }
             if(dead&&!recovery_.active()&&revive_destinations(*data_,map).empty()){
                 // Phụ bản, chiến trường, sự kiện: server tự đưa về chỗ hồi sinh riêng; bot chờ, không dừng hẳn.
                 const auto* m=data_->map(map);
@@ -430,6 +443,10 @@ public:
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;bag_rewritten_at_=io.now_ms;}
+        // 50010 = CMD_KT_G2C_SHOWREVIVEFRAME (server chỉ gửi cho chính role đó); close_revival: core thấy máu dương
+        // của chính role, hồi sinh (120) hay đổi map (123), như client đóng bảng hồi sinh.
+        if(frame.command==50010)revive_offer_=io.view.session;
+        if(ev.close_revival)revive_offer_.reset();
         if(!io.view.server_state)return;
         const auto& world=*io.view.server_state;
         recovery_.observe(frame.command,ev,world,io.view.session,io.now_ms,frame.body);
@@ -437,7 +454,7 @@ public:
         if(food_)food_->food.observe(frame.command,ev,io.view.session);
     }
     void interrupted(const contracts::FinishIntent& finish)override{
-        bound_={};
+        bound_={};revive_offer_.reset();
         recovery_.interrupted(finish);
         if(!failed_)potion_.interrupted(finish);
         if(food_){(void)food_unresolved(finish,"mainline lost receipt; no replay");fail("connection lost with pending action; manual reconciliation required");}
