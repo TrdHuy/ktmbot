@@ -57,6 +57,26 @@ Contract config hành vi (`config/README.md`):
   schema, không ghi giá trị mặc định.
 - Tiêu chí xong: `python3 tests/behavior_hardcode_test.py . src/gameplay` và từng module con PASS.
 
+Contract B5 (Nghĩa Quân, AGENTS của quest mục "Nghĩa Quân (contract B5)"):
+
+- Dựng thêm `army_ = quest::make_army(data, {*mover, *hunter, *buyer, *builder, clicks, crafter})` qua
+  `brain_detail::Children::army` (kiểu `std::function<std::unique_ptr<Activity>(std::shared_ptr<const GameData>,
+  quest::Ports)>`; `make_brain` truyền `quest::make_army`, test truyền bản giả). `army_` có trong `all()`: nhận
+  `set_behavior_config`, `observe`, `interrupted`, tính vào `busy_except`.
+- Chọn hoạt động: `choose_activity(ranked_, activity_, !<hoạt động hiện tại>.status().busy, ready)` với `ready(id)` hỏi
+  đúng hoạt động có id đó (`main_quest` hoặc `army`). Sau khi chọn, `set_active(true)` cho hoạt động được chọn và
+  `set_active(false)` cho hoạt động còn lại; tick hoạt động được chọn, và tick cả hoạt động không được chọn khi nó còn
+  bận (làm xong hành động đang chờ server). Không có hoạt động nào được chọn thì không tick hoạt động nào mới.
+- `Survival::set_focus` nhận `focus()` của hoạt động đang chạy; `status().reason` là lý do của hoạt động đang chạy
+  (không có thì của chính tuyến).
+- Thứ tự mặc định giữ `activity_order` của `behavior.default.json`: chính tuyến đứng trước Nghĩa Quân, nên khi cả hai bật
+  thì Nghĩa Quân chạy lúc chính tuyến không sẵn sàng (hết nhiệm vụ hợp cấp, đạt `quest_max_completed`). Người vận hành
+  muốn ưu tiên Nghĩa Quân thì đưa `army` lên đầu `activity_order`.
+- Tiêu chí xong (cờ `KTMBOT_B5_CRITERIA`): `tests/army_criteria_test.cpp` (CTest `module_gameplay_army_criteria`) với
+  Nghĩa Quân giả: `activity_army` bật và `army` đứng đầu thì `activity() == "army"`, Nghĩa Quân được `set_active(true)`
+  và được tick; Nghĩa Quân không sẵn sàng thì chọn `main_quest`; đang bận thì giữ; nhận config, gói server và
+  `interrupted` như mọi con.
+
 Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối chiếu hành trình dở chạy ở nhịp đầu của phiên mới (lỗi lộ ra ở nhịp đó, không chặn vào thế giới); `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
 
 ## Contract dùng

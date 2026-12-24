@@ -10,4 +10,14 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_impl COMMAND ktmbot-gameplay-quest-impl-test)
+  # Tiêu chí xong của contract B5 (Nghĩa Quân, AGENTS.md). Cờ khai báo ở libs/gametypes/CMakeLists.txt; PR cài đặt quest
+  # bỏ điều kiện.
+  if(KTMBOT_B5_CRITERIA)
+    add_executable(ktmbot-gameplay-quest-army-test tests/army_criteria_test.cpp)
+    target_link_libraries(ktmbot-gameplay-quest-army-test PRIVATE ktmbot_gameplay_quest)
+    target_compile_definitions(ktmbot-gameplay-quest-army-test PRIVATE
+      KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+      KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+    add_test(NAME module_gameplay_quest_army_criteria COMMAND ktmbot-gameplay-quest-army-test)
+  endif()
 endif()

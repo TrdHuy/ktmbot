@@ -3,11 +3,12 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 2,
+  "x-version": 3,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
     {"id": "hoat_dong", "label": "Hoạt động"},
+    {"id": "nghia_quan", "label": "Nghĩa Quân"},
     {"id": "phat_trien", "label": "Phát triển nhân vật: phái, nhánh, điểm"},
     {"id": "thuc_an", "label": "Thức ăn"},
     {"id": "binh", "label": "Bình thuốc"},
@@ -49,6 +50,37 @@
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 0, "maximum": 1000, "x-unit": "nhiệm vụ",
       "x-label": "Dừng sau số nhiệm vụ hoàn thành",
       "description": "Số nhiệm vụ chính tuyến hoàn thành trong một lượt chạy thì dừng hoạt động. 0 là không giới hạn."
+    },
+    "activity_army": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Làm nhiệm vụ Nghĩa Quân",
+      "description": "Bật hoạt động Nghĩa Quân: nhận nhiệm vụ lặp ở NPC nhận nhiệm vụ Nghĩa Quân (SourceNPC của các nhiệm vụ TaskClass 2 trong SystemTasks.xml), làm rồi trả, lặp tới khi server hết lượt trong ngày. Server chỉ cho nhận từ cấp 20 và khi đã vào phái (TaskDailyArmyManager.cs:180-187). Tắt thì bot làm xong việc dở rồi không nhận nhiệm vụ Nghĩa Quân mới."
+    },
+    "army_max_per_day": {
+      "type": "integer", "x-group": "nghia_quan", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "nhiệm vụ",
+      "x-label": "Số nhiệm vụ Nghĩa Quân mỗi ngày",
+      "description": "Bot thôi nhận nhiệm vụ Nghĩa Quân mới khi số nhiệm vụ đã hoàn thành hôm nay (server ghi trong hội thoại của NPC) đạt số này. 0 là làm tới khi server hết lượt (50 nhiệm vụ mỗi ngày, TaskDailyArmyManager.cs:190)."
+    },
+    "army_unfit": {
+      "type": "string", "x-group": "nghia_quan", "x-kind": "behavior", "enum": ["cancel", "skip"],
+      "x-enum-labels": {"cancel": "Hủy để server giao nhiệm vụ khác", "skip": "Giữ nhiệm vụ, tạm thôi Nghĩa Quân"},
+      "x-label": "Gặp nhiệm vụ không làm được",
+      "description": "Server giao ngẫu nhiên một nhiệm vụ hợp cấp (TaskDailyArmyManager.cs:1011-1076). Nhiệm vụ bot không làm được (loại mục tiêu chưa hỗ trợ, không tới được bãi quái, chế đồ khi army_craft tắt hoặc Crafter từ chối): cancel thì chọn Hủy ở NPC, server giao nhiệm vụ khác ngay (TaskDailyArmyManager.cs:780-799); skip thì giữ nhiệm vụ, bot thôi Nghĩa Quân trong army_recheck_ms rồi xét lại."
+    },
+    "army_cancel_max": {
+      "type": "integer", "x-group": "nghia_quan", "x-kind": "behavior", "minimum": 0, "maximum": 5, "x-unit": "lần",
+      "x-label": "Số lần hủy mỗi ngày",
+      "description": "Số lần hủy nhiệm vụ Nghĩa Quân trong ngày (server ghi trong hội thoại của NPC). Hết số này thì xử lý như skip. Server không thu phí khi hủy, nhưng từ lần hủy thứ sáu trong ngày thì mất chuỗi liên tiếp và phần thưởng mốc 10-20-30-40-50 (TaskDailyArmyManager.cs:788-796, ProcessTask.cs:445-473). 0 là không bao giờ hủy."
+    },
+    "army_craft": {
+      "type": "boolean", "x-group": "nghia_quan", "x-kind": "behavior",
+      "x-label": "Làm nhiệm vụ Nghĩa Quân chế đồ",
+      "description": "Nhiệm vụ Nghĩa Quân loại chế đồ (TargetType 10: nộp vật phẩm PropsName, server đếm trong túi khi trả, TaskDailyArmyManager.cs:672-685) giao cho Crafter: tốn tinh lực, hoạt lực và có thể phải mua nguyên liệu theo các khóa mua bán. Tắt thì nhiệm vụ chế đồ coi là không làm được (army_unfit)."
+    },
+    "army_recheck_ms": {
+      "type": "integer", "x-group": "nghia_quan", "x-kind": "behavior", "minimum": 60000, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Chờ trước khi quay lại NPC Nghĩa Quân",
+      "description": "Khi server không giao nhiệm vụ (hết lượt hôm nay, chưa đủ cấp hoặc chưa vào phái), khi đạt army_max_per_day, hoặc khi giữ nhiệm vụ không làm được (skip), bot thôi Nghĩa Quân trong khoảng này rồi mới về NPC xét lại. Server đặt lại lượt khi sang ngày theo giờ máy chủ (KTLogic.cs:1133-1152, gọi mỗi nhịp ở ClientManager.cs:4327); bot không biết múi giờ máy chủ nên xét lại theo khoảng này."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",

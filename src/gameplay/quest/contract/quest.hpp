@@ -12,4 +12,12 @@
                                                             Ports ports);
     // TaskType nào đã có handler. Test độ phủ dùng hàm này với toàn bộ chính tuyến trong GameData.
     [[nodiscard]] bool supported(ktmbot::contracts::QuestTarget target);
+    // Contract B5: hoạt động Nghĩa Quân (id "army"), nhiệm vụ lặp TaskClass 2 (QuestKind::army). Danh sách nhiệm vụ, NPC
+    // nhận/trả, khoảng cấp tra GameData::quests_of_kind lúc chạy; nhận, trả, hủy bằng hội thoại server mở ở NPC đó
+    // (TaskDailyArmyManager.GetNpcDataQuest). Cùng Ports với chính tuyến; khóa hành vi activity_army, army_* đọc từ
+    // set_behavior_config. Hành vi đầy đủ: AGENTS.md mục "Nghĩa Quân (contract B5)".
+    [[nodiscard]] std::unique_ptr<Activity> make_army(std::shared_ptr<const ktmbot::contracts::GameData> data, Ports ports);
+    // Loại mục tiêu Nghĩa Quân có handler (kill_monster, monster_drop qua Hunter; crafting qua Crafter khi army_craft).
+    // Loại khác là nhiệm vụ không làm được, xử lý theo army_unfit.
+    [[nodiscard]] bool army_supported(ktmbot::contracts::QuestTarget target);
     } // namespace ktmbot::gameplay::quest

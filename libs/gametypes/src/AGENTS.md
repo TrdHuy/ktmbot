@@ -224,3 +224,14 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - Không chứa chính sách bot, không phụ thuộc file do script test sinh ra, không có danh sách quái, NPC, map, cổng duyệt tay.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Nhiệm vụ theo loại (contract B5)
+
+- `QuestKind`: enum `TaskClasses` của server (`GameServer/Logic/Enumeration.cs:148-156`); `QuestDef::kind` giữ nguyên
+  `TaskClass` của `SystemTasks.xml`.
+- `GameData::quests_of_kind(kind)`: mọi nhiệm vụ có `TaskClass = kind`, ID tăng dần, không lọc. `load_game_data`
+  override bằng chỉ mục dựng lúc nạp `SystemTasks.xml` (cùng bảng `quests`). Kind không có nhiệm vụ nào thì rỗng.
+- Tiêu chí xong (cờ `KTMBOT_B5_CRITERIA`, PR cài đặt bỏ điều kiện): `src/tests/army_load_test.cpp` (CTest
+  `gamedata_army`) với config thu nhỏ: chỉ nhiệm vụ đúng loại, đúng thứ tự, `quest(id)` của từng ID có `kind` đó;
+  kind không có nhiệm vụ thì rỗng; server thêm nhiệm vụ Nghĩa Quân thì nạp lại thấy ngay. `real_config_probe` in số
+  nhiệm vụ mỗi loại; với config server hiện tại mong đợi 151 nhiệm vụ loại 2, mọi `accept_npc = finish_npc = 3573`.

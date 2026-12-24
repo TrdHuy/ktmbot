@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 84 khóa trong 13 nhóm (bảng "Kiểm kê" bên dưới).
+Hiện có 92 khóa trong 15 nhóm (bảng "Kiểm kê" bên dưới và mục "Nghĩa Quân").
 
 ## Hợp nhất
 
@@ -135,6 +135,23 @@ Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị 
     báo), chạy khi đặt `KTMBOT_RUNNING_CONFIG_CRITERIA=1` trong môi trường của CTest `dashboard`;
   - ca 175 (agent điều phối): lặp ca 3b của PR #81, ảnh form có giá trị đang chạy và cảnh báo đỏ thay vì "chưa rõ".
 
+## Nghĩa Quân (contract B5, `x-version` 3)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 3 cùng schema. Hành vi
+đầy đủ ở `src/gameplay/quest/AGENTS.md` mục "Nghĩa Quân (contract B5)", bộ não ở `src/gameplay/AGENTS.md`.
+
+| Khóa | Nhóm | Mặc định | Lý do |
+|---|---|---|---|
+| `activity_army` | hoat_dong | `false` | Hoạt động mới: giữ nguyên hành vi đang chạy (chỉ chính tuyến) tới khi người vận hành bật từng bot |
+| `army_max_per_day` | nghia_quan | `0` | Làm tới khi server hết lượt (50/ngày, `TaskDailyArmyManager.cs:190`); không tốn tiền |
+| `army_unfit` | nghia_quan | `cancel` | Hủy không mất phí và server giao nhiệm vụ khác ngay (`:780-799`); `skip` làm bot đứng ở nhiệm vụ đó cả ngày |
+| `army_cancel_max` | nghia_quan | `5` | Server không mất chuỗi liên tiếp trong 5 lần hủy đầu mỗi ngày (`:788-796`); hết thì như `skip` |
+| `army_craft` | nghia_quan | `false` | Chế đồ tốn tinh lực, hoạt lực và có thể phải mua nguyên liệu; Crafter mới qua B4, chưa chạy thật với nhiệm vụ lặp |
+| `army_recheck_ms` | nghia_quan | `3600000` | Server đặt lại lượt theo giờ máy chủ, bot không biết múi giờ: xét lại mỗi giờ, tối đa khoảng 24 lần về NPC mỗi ngày |
+
+Không thành khóa: lựa chọn "Hoàn Thành Nhanh (300 đồng)" (lựa chọn 31). Bot không bao giờ chọn vì trừ đồng (tiền nạp),
+xem "Điểm cần chốt" của PR contract.
+
 ## Ranh giới: cái gì là hành vi
 
 | Loại | Ví dụ | Ở đâu |
@@ -166,6 +183,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potential_mode` `potential_single` `potential_manual_*` | phat_trien | luôn `split_potential` theo `FactionAttributes.xml` (`builder.cpp:41,569`) | weights; route_main; 25 × 4 (chỉ dùng khi manual) |
 | `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | route_order |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
+| `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel, 5, false, 3600000 |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
 | `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:12-16` | true, 2, 5, bound, true |
 | `potion` | binh | `behavior.hpp:17` | true |
