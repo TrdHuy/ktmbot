@@ -84,8 +84,9 @@ Ai ghi gì:
 
 | Loại | Ai ghi | Khi nào | Nội dung |
 |---|---|---|---|
-| `session` | `run.cpp`, ở hook kết nối | bắt đầu đăng nhập (`start_bot`), vào game, đăng nhập lỗi, ra khỏi game, đổi map | sự kiện `bot-session`; nội dung như dòng `bot-session=` của contract luon-trong-game (#107), xem dưới |
+| `session` | `run.cpp`, ở hook kết nối và `stop` | bắt đầu đăng nhập (`start_bot`), vào game, đăng nhập lỗi, ra khỏi game, đổi map | sự kiện `bot-session`; nội dung như dòng `bot-session=` của contract luon-trong-game (#107), xem dưới |
 | mọi loại theo `classify_journal_line` | gốc `worker_app.cpp` (`LogStamp`) | mỗi dòng stdout ghi trong phạm vi một bot (cùng chỗ trace ghi loại `log`), trừ dòng `journal_line_owned_by_worker` | sự kiện là phần trước `=` đầu, nội dung là phần sau |
+| mọi loại theo `classify_journal_line` | `run.cpp` | dòng worker tự in ngoài phạm vi bot (xem dưới) | như trên |
 | `intent` | `run.cpp`, `bind_io` | sau `store.start_gameplay_intent` | sự kiện là `capability_id`; `id=<intent_id> admitted=0\|1 allowed-ms=<n> before="<tối đa 512 byte>"` |
 | `result` | `run.cpp`, `bind_io` | sau `store.finish_gameplay_intent` | sự kiện là `capability_id`; `id= phase=<pha> evidence=server\|client-prediction reconciled=0\|1 saved=0\|1 result="<receipt, tối đa 512 byte>"` |
 | `error` | `run.cpp` | các chỗ hiện chỉ gọi `suspend` hoặc `tracer->fault` mà không in dòng nào: ngoại lệ ở poll, tick, `observe`, `stop`, và Store ném lỗi khi ghi ý định | sự kiện `worker-error`; `where=<poll\|tick\|stop\|store> reason="<lý do>"` |
@@ -107,11 +108,13 @@ Nội dung dòng `session`:
   thì bỏ.
 - Sau #107 thì nội dung trùng từng chữ với dòng `bot-session=` (bỏ phần `bot-session=`).
 
-Các dòng sau đi qua `LogStamp` nên vào nhật ký mà không cần ghi riêng, và không được ghi hai lần:
+Dòng log vào nhật ký theo một trong hai đường, mỗi dòng đúng một lần:
 
-- `behavior-config=APPLIED|INVALID`;
-- mọi dòng `main-*`, `b*-` của gameplay;
-- `brain-failed=`, `worker-fenced=` (loại `error` theo `kJournalPrefixes`), `bot-stopped=`.
+- Gameplay in trong phạm vi bot (mọi dòng `main-*`, `b*-`...): gốc chép qua `LogStamp`.
+- Worker in ngoài phạm vi bot (vòng lặp, `tick` sau khi bộ não trả về, hook): worker in ra log như cũ, rồi ghi vào
+  nhật ký của bot theo `classify_journal_line`. Gồm `behavior-config=APPLIED|INVALID` (cả bot bị từ chối trước lease),
+  `behavior-running=FAIL`, `brain-failed=`, `worker-fenced=` (loại `error` theo `kJournalPrefixes`), `bot-stopped=`,
+  `activity=` và `main-portal-region=`.
 
 Giới hạn giữ nhật ký:
 
