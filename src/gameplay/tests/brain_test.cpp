@@ -1,10 +1,13 @@
-// Bộ não (contract B4): resources_dir chỉ còn đọc policy.txt; file luật ghim SHA cũ bị bỏ qua; Outfitter, Crafter
-// (bản giả, cài thật ở module economy) được dựng, nhận Behavior, nhận gói server và chỉ được lượt khi xin.
+// Bộ não (contract config hành vi, config/README.md): không đọc policy.txt hay file ngưỡng; chưa có config hành vi thì
+// không ra quyết định; set_behavior_config chuyển cho mọi con; danh sách hoạt động từ activity_order và
+// activity_main_quest; nhịp chọn hoạt động từ activity_check_ms. Outfitter, Crafter là bản giả (cài thật ở economy).
+// Đối số 1: thư mục config/ của repo (behavior.schema.json, behavior.default.json).
 #include "../brain_impl.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 namespace c=ktmbot::contracts;
@@ -27,11 +30,26 @@ struct Data final : c::GameData {
     const c::QuestDef* quest(int)const override{return nullptr;}
     std::vector<int> main_line()const override{return {};}
 };
-struct Counts { unsigned ticks=0,observed=0,behaviors=0,interrupted=0; bool wants=false; c::Behavior last; };
+
+// Config hành vi thật: schema và mặc định của repo, cộng lớp bot tùy chọn.
+static std::filesystem::path g_config;
+static std::string slurp(const std::filesystem::path& p){std::ifstream in(p,std::ios::binary);std::ostringstream t;t<<in.rdbuf();return t.str();}
+static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_layer="{}"){
+    c::BehaviorSchema schema;std::string error;
+    check(c::parse_behavior_schema(slurp(g_config/"behavior.schema.json"),schema,error),"nạp schema: "+error);
+    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},
+                                     {"bot:bot","bots/bot.json",bot_layer}};
+    auto r=c::merge_behavior(schema,layers);
+    check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
+    return r.config;
+}
+struct Counts { unsigned ticks=0,observed=0,behaviors=0,configs=0,interrupted=0; bool wants=false; c::Behavior last;
+                 std::shared_ptr<const c::BehaviorConfig> config; };
 struct MockOutfitter final : g::Outfitter {
     Counts& n;explicit MockOutfitter(Counts& c):n(c){}
     bool wants_turn(const c::GameIo&)const override{return n.wants;}
     void set_behavior(const c::Behavior& b)override{++n.behaviors;n.last=b;}
+    void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg)override{++n.configs;n.config=std::move(cfg);}
     c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{++n.observed;}
     void interrupted(const c::FinishIntent&)override{++n.interrupted;}
@@ -41,6 +59,7 @@ struct MockCrafter final : g::Crafter {
     Counts& n;explicit MockCrafter(Counts& c):n(c){}
     bool craft(const g::CraftGoal&)override{return false;}
     int count_in_bag(int)const override{return 0;}
+    void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg)override{++n.configs;n.config=std::move(cfg);}
     c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{++n.observed;}
     void interrupted(const c::FinishIntent&)override{++n.interrupted;}
@@ -52,8 +71,12 @@ struct Rig {
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::uint64_t now=1000;
     std::unique_ptr<c::Brain> brain;
-    explicit Rig(const std::filesystem::path& dir,g::PolicyValues extra={}){
-        g::BrainConfig config;config.policy=extra;config.policy["resources_dir"]=dir.string();
+    Rig(){
+        // Chữ ký make_* của module con còn nhận PolicyValues tới PR contract cuối; module con chưa chuyển còn đọc các
+        // khóa giới hạn này lúc dựng. Bộ não không thêm khóa nào vào đây.
+        g::BrainConfig config;
+        config.policy={{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
+                       {"max_waypoints","64"},{"origin_tolerance","20"},{"arrival_tolerance","10"}};
         g::brain_detail::Children children;
         children.outfitter=[this](const g::PolicyValues&,std::shared_ptr<const c::GameData> d,g::Mover&,g::Buyer&,g::ClickClock* k)
             ->std::unique_ptr<g::Outfitter>{check(d&&k,"Outfitter nhận GameData và nhịp click chung");return std::make_unique<MockOutfitter>(outfit);};
@@ -75,42 +98,53 @@ struct Rig {
     }
     c::TickResult tick(){now+=600;return with([&](c::GameIo& io){return brain->tick(io);});}
 };
-static std::filesystem::path folder(const std::string& name,bool stale){
-    auto dir=std::filesystem::temp_directory_path()/("ktmbot-brain-b4-"+name);
-    std::filesystem::remove_all(dir);std::filesystem::create_directories(dir);
-    std::ofstream(dir/"policy.txt")<<"500 10000 3000 2000 64 20 10\n";
-    if(stale){
-        // File luật cũ còn sót, SHA sai: B4 bỏ qua, không còn dừng bộ não.
-        for(const char* key:{"hunt-recovery","combat-potions","hunt-food","food-shop","quest-shop","item-use","ground-loot"}){
-            std::ofstream(dir/(std::string(key)+".txt"))<<"sai\n";
-            std::ofstream(dir/(std::string(key)+".sha256"))<<std::string(64,'0')<<"\n";
-        }
+int main(int argc,char** argv){try{
+    if(argc<2){std::cerr<<"usage: brain_test <repo>/config\n";return 2;}
+    g_config=argv[1];
+    {   // Hoạt động đang bật từ config: activity_order + công tắc activity_<id>, chỉ hoạt động code chơi được.
+        check(g::brain_detail::ranked_activities(*behavior())==std::vector<std::string>{"main_quest"},"mặc định bật chính tuyến");
+        check(g::brain_detail::ranked_activities(*behavior(R"({"activity_main_quest": false})")).empty(),
+              "activity_main_quest = false thì không có hoạt động");
     }
-    return dir;
-}
-int main(){try{
-    {   // Chỉ có policy.txt: dựng đủ con, không failed; Outfitter nhận Behavior.
-        Rig r(folder("only-policy",false));
+    {   // Dựng đủ con, không failed; chưa có config thì không ra quyết định.
+        Rig r;
         check(r.brain->status().reason.find("FAIL")==std::string::npos,"dựng được bộ não");
-        check(r.outfit.behaviors==1,"Outfitter nhận Behavior lúc dựng");
-        check(r.tick()!=c::TickResult::failed,"chỉ có policy.txt thì không failed");
+        check(r.outfit.behaviors==0,"bộ não không dựng Behavior cứng lúc dựng");
+        r.outfit.wants=true;
+        check(r.tick()==c::TickResult::idle&&r.outfit.ticks==0,"chưa có config hành vi thì không ra quyết định");
+        r.outfit.wants=false;
+        const auto cfg=behavior();
+        r.brain->set_behavior_config(cfg);
+        check(r.outfit.configs==1&&r.craft.configs==1&&r.outfit.config==cfg&&r.craft.config==cfg,
+              "set_behavior_config chuyển đúng bản cho Outfitter và Crafter");
+        check(r.tick()!=c::TickResult::failed,"có config thì không failed");
         check(r.outfit.ticks==0,"Outfitter không xin lượt thì không được tick");
         r.outfit.wants=true;
         check(r.tick()==c::TickResult::working&&r.outfit.ticks==1,"Outfitter xin lượt khi hoạt động rảnh thì được tick");
+        const auto next=behavior(R"({"food_min": 3})");
+        r.brain->set_behavior_config(next);
+        check(r.outfit.configs==2&&r.outfit.config==next&&r.craft.config==next,"bản mới chuyển cho mọi con");
         c::Behavior b;b.sell=false;r.brain->set_behavior(b);
-        check(r.outfit.behaviors==2&&!r.outfit.last.sell,"đổi Behavior thì chuyển cho Outfitter");
+        check(r.outfit.behaviors==1&&!r.outfit.last.sell,"đường cũ set_behavior còn chuyển cho Outfitter");
         r.with([&](c::GameIo& io){r.brain->observe({237,{}},{},io);return 0;});
         check(r.outfit.observed==1&&r.craft.observed==1,"Outfitter và Crafter nhận gói server");
         r.brain->interrupted([](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;});
         check(r.outfit.interrupted==1&&r.craft.interrupted==1,"mất kết nối thì báo cả Outfitter và Crafter");
     }
-    {   // File luật cũ SHA sai còn trong thư mục: bỏ qua.
-        Rig r(folder("stale-rules",true));
-        check(r.tick()!=c::TickResult::failed,"file luật ghim SHA cũ bị bỏ qua");
-    }
-    {   // item_click_ms sai thì bộ não dừng với lý do rõ.
-        Rig r(folder("bad-click",false),{{"item_click_ms","0"}});
-        check(r.tick()==c::TickResult::failed&&r.brain->status().reason=="invalid policy value item_click_ms","item_click_ms ngoài khoảng");
+    {   // Nhịp chọn lại hoạt động theo activity_check_ms.
+        Rig r;
+        r.brain->set_behavior_config(behavior(R"({"activity_check_ms": 60000})"));
+        (void)r.tick();
+        const auto first=r.brain->activity();
+        check(first=="main_quest","chính tuyến được chọn khi bật và sẵn sàng");
+        r.brain->set_activities({});   // đổi danh sách không qua config: chỉ áp ở lần chọn kế tiếp
+        (void)r.tick();
+        check(r.brain->activity()==first,"chưa tới activity_check_ms thì giữ hoạt động");
+        r.now+=60000;(void)r.tick();
+        check(r.brain->activity().empty(),"tới activity_check_ms thì chọn lại theo danh sách mới");
+        r.brain->set_behavior_config(behavior(R"({"activity_check_ms": 60000})"));
+        (void)r.tick();
+        check(r.brain->activity()==first,"config mới thì chọn lại ngay ở nhịp kế tiếp");
     }
     std::cout<<"gameplay-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-brain=FAIL "<<e.what()<<"\n";return 1;}}

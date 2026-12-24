@@ -333,6 +333,11 @@ class Live(unittest.TestCase):
         self.folder = Path(folder.name)
         self.port, self.web_port = free_port(), free_port()
         self.write('secret.env', f'KTM_ADMIN_TOKEN={TOKEN}\nKTM_BOT_PASSWORD={BOT_PASSWORD}\n')
+        # Bước cài đặt: worker đọc config hành vi ở <botstore>.behavior (config/README.md), thiếu thì không chạy.
+        behavior_dir = self.folder / 'state' / 'bots.sqlite.behavior'
+        behavior_dir.mkdir(parents=True)
+        for name in ('behavior.schema.json', 'behavior.default.json'):
+            (behavior_dir / name).write_bytes((ROOT / 'config' / name).read_bytes())
         closed = free_port()
         self.write('config.json', json.dumps({
             'listen': [f'127.0.0.1:{self.web_port}'], 'run_folders': ['runs'],

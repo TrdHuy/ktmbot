@@ -3,10 +3,10 @@ add_library(ktmbot_gameplay STATIC brain.cpp)
 target_compile_features(ktmbot_gameplay PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay PUBLIC ktmbot_gameplay_quest ktmbot_gameplay_combat ktmbot_gameplay_survival
   ktmbot_gameplay_loot ktmbot_gameplay_economy ktmbot_gameplay_build ktmbot_gameplay_movement ktmbot_gameplay_activities
-  ktmcore::ktmcore OpenSSL::Crypto)
+  ktmbot_lib_gametypes ktmcore::ktmcore OpenSSL::Crypto)
 if(BUILD_TESTING)
-  # B4: bộ não với Outfitter, Crafter giả; resources_dir chỉ còn policy.txt.
+  # Bộ não với Outfitter, Crafter giả; config hành vi dựng từ config/ của repo (schema + mặc định).
   add_executable(ktmbot-gameplay-brain-test tests/brain_test.cpp)
   target_link_libraries(ktmbot-gameplay-brain-test PRIVATE ktmbot_gameplay)
-  add_test(NAME module_gameplay_brain COMMAND ktmbot-gameplay-brain-test)
+  add_test(NAME module_gameplay_brain COMMAND ktmbot-gameplay-brain-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
 endif()

@@ -36,10 +36,12 @@ Gốc nối như sau:
 - `run_worker` (file lắp ráp `worker_app.cpp`): mở `persistence::open_store`, nạp `GameData` bằng `load_game_data` của
   `libs/gametypes` (`KTM_BOT_GAME_CONFIG`; lỗi nạp thì thoát với lý do), dựng `observability::make_trace_book`
   (`KTM_BOT_TRACE_DIR`, mặc định `<db>.trace`; `KTM_BOT_TRACE_MAX_MB`) và `session::make_connection_pool`
-  (`KTM_BOT_MAX_AUTH`), rồi gọi `worker::run(WorkerPorts{...}, world)`. `BrainFactory` gọi `gameplay::make_brain`
-  với `policy["resources_dir"]=KTM_BOT_MAIN_QUEST_DIR`; chưa đặt biến này thì bot chỉ giữ kết nối (bộ não rỗng,
-  như đường cũ không có làn gameplay). Bật chính tuyến cần `KTM_BOT_OBSERVE_GAMEPLAY=1`, host loopback, world `qa`
-  và GameData. Cờ QA của đường cũ (`KTM_BOT_QA_MOVE_DIR`, `KTM_BOT_QA_DROP_*`, `KTM_BOT_PARTY_DIR`,
+  (`KTM_BOT_MAX_AUTH`), mở thư mục config hành vi `open_behavior_files` (`KTM_BOT_BEHAVIOR_DIR`, mặc định
+  `<db>.behavior`; schema hoặc default sai thì `worker-summary=FAIL reason=behavior-config ...`), rồi gọi
+  `worker::run(WorkerPorts{..., behavior}, world)`. Có GameData thì `BrainFactory` gọi `gameplay::make_brain` (policy
+  rỗng: mọi khóa hành vi tới qua `set_behavior_config`); không có thì bot chỉ giữ kết nối (bộ não rỗng, như đường cũ
+  không có làn gameplay). Bật lối chơi cần `KTM_BOT_OBSERVE_GAMEPLAY=1`, host loopback, world `qa`; hoạt động nào
+  chạy do config hành vi của bot (`activity_main_quest`, `activity_order`). Cờ QA của đường cũ (`KTM_BOT_QA_MOVE_DIR`, `KTM_BOT_QA_DROP_*`, `KTM_BOT_PARTY_DIR`,
   `KTM_BOT_TEST_DISCONNECT_AFTER_SECONDS`, `KTM_BOT_TRACE_LINES`) bị từ chối với lý do rõ.
 - Log: mỗi dòng stdout/stderr kết thúc bằng ` at=<giờ>` và ` bot=<id>` khi đang gọi bộ não của bot đó
   (adapter bọc `Brain`), dòng đó cũng vào trace của bot; dashboard đọc hậu tố này.

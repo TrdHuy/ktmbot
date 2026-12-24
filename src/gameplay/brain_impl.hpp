@@ -10,8 +10,9 @@ struct Children {
                                              Mover&,Buyer&,ClickClock*)> outfitter;
     std::function<std::unique_ptr<Crafter>(const PolicyValues&,std::shared_ptr<const contracts::GameData>,Buyer&)> crafter;
 };
-// "resources_dir" chỉ còn đọc policy.txt (khóa giới hạn) và các file nhỏ npc-probe, hunt-policy, movement-recovery.
-[[nodiscard]] PolicyValues expand(PolicyValues policy);
+// Hoạt động đang bật theo config hành vi: activity_order rồi các hoạt động còn lại của danh mục, chỉ giữ hoạt động
+// code chơi được và có công tắc activity_<id> bằng true.
+[[nodiscard]] std::vector<std::string> ranked_activities(const contracts::BehaviorConfig& config);
 [[nodiscard]] std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,
                                                            std::shared_ptr<const contracts::GameData> data,
                                                            const Children& children);

@@ -10,9 +10,9 @@ Bộ não của một bot. Dựng các module con, nối chúng qua `contract/po
 
 `make_brain(config, data)` trả `contracts::Brain`; `contract/ports.hpp` là giao diện chung giữa các con.
 
-Cài đặt ở `brain.cpp` (target `ktmbot_gameplay`): dựng Mover, Buyer, Hunter, Builder, Survival, Looter rồi `main_quest`, nối bằng `ports.hpp`. Mỗi nhịp: Survival trước (trừ khi con khác đang chờ server), rồi Looter, rồi hoạt động được `activities::choose_activity` chọn lại mỗi giây (log `activity=<id|none>`). `observe`/`interrupted` chuyển cho mọi con. `scene_pulse_allowed()` sai khi Mover hoặc Survival đang bận.
+Cài đặt ở `brain.cpp` (target `ktmbot_gameplay`): dựng Mover, Buyer, Hunter, Builder, Survival, Looter rồi `main_quest`, nối bằng `ports.hpp`. Mỗi nhịp: Survival trước (trừ khi con khác đang chờ server), rồi Looter, rồi hoạt động được `activities::choose_activity` chọn lại sau mỗi `activity_check_ms` (log `activity=<id|none>`). `observe`/`interrupted` chuyển cho mọi con. `scene_pulse_allowed()` sai khi Mover hoặc Survival đang bận.
 
-Khóa chính sách thêm của bộ não: `resources_dir` (thư mục `KTM_BOT_MAIN_QUEST_DIR` của đường cũ: đọc `policy.txt` thành các khóa giới hạn, cộng các file nhỏ `npc-probe.txt`, `hunt-policy.txt`, `movement-recovery.txt`; từ B4 không còn file luật lối chơi ghim SHA, xem mục B4 bên dưới) và `item_click_ms`. Nhiệm vụ không đọc từ file: mọi trường tra `GameData::quest()` lúc chạy. Khóa đã có trong `policy` thì giữ nguyên. Lỗi nạp thì `make_brain` trả bộ não luôn `failed` với lý do rõ. `config.effective` dựng `Behavior` và danh sách hoạt động; không bật hoạt động nào thì chạy `main_quest`.
+Bộ não không đọc file nào: `config.policy` chuyển nguyên cho `make_*` của module con (chữ ký còn tới PR contract cuối), mọi khóa hành vi tới qua `set_behavior_config` (mục "Contract config hành vi" bên dưới). Nhiệm vụ tra `GameData::quest()` lúc chạy. Lỗi dựng con thì `make_brain` trả bộ não luôn `failed` với lý do rõ.
 
 Vòng đời phiên: `role_loaded` đặt lại khóa click sau khi server ghi lại túi; `region_entry`/`region_entered` gom Survival (hồi sinh về thành) trước, rồi Mover (cổng), như `MainQuest::region_entry` cũ; `socket_closed` chuyển `interrupted` cho mọi con.
 
@@ -24,7 +24,7 @@ Builder đang rảnh mà sống sót hoặc nhặt đồ đang dở thì bỏ ti
 `Mover`. Chỉ bộ não tick builder (quest không tick); builder trả `failed` thì bộ não dừng với lý do của builder,
 `reload` thì chuyển cho worker.
 
-Bộ não giữ một `ClickClock` chung (khoảng cách = khóa `item_click_ms`, mặc định 500, cộng 500 ms sau gói 237 ghi lại túi) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
+Bộ não giữ một `ClickClock` chung (khoảng cách = khóa `item_click_ms` của config hành vi, cộng 500 ms sau gói 237 ghi lại túi; chưa có config thì không click) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
 
 Contract B4 (kinh tế, bỏ file luật ghim SHA):
 
@@ -48,8 +48,12 @@ Contract config hành vi (`config/README.md`):
 
 - Bộ não override `set_behavior_config` và chuyển bản mới cho mọi con (Mover, Buyer, Hunter, Builder, Survival, Looter,
   Outfitter, Crafter, hoạt động). Danh sách hoạt động lấy từ `activity_order` và `activity_main_quest`; nhịp chọn
-  hoạt động từ `activity_check_ms`; khoảng click từ `item_click_ms`.
-- Bỏ `expand()` và khóa `resources_dir`: `policy.txt`, `hunt-policy.txt`, `npc-probe.txt`, `movement-recovery.txt`
+  hoạt động từ `activity_check_ms`; khoảng click từ `item_click_ms`. (Đã cài.)
+- `brain_detail::ranked_activities(config)`: `activity_order` rồi các hoạt động còn lại của `contracts::activities`;
+  giữ hoạt động `implemented` có công tắc `activity_<id>` trong schema bằng `true`. Config mới thì chọn lại hoạt động
+  ở nhịp kế tiếp. Chưa có config hành vi thì `tick` trả `idle` (không giá trị dự phòng).
+- `set_behavior`/`set_activities` (đường cũ) còn tới PR contract cuối; worker có `WorkerPorts::behavior` thì không gọi.
+- Đã bỏ `expand()` và khóa `resources_dir`: `policy.txt`, `hunt-policy.txt`, `npc-probe.txt`, `movement-recovery.txt`
   thành khóa của schema (bảng "Kiểm kê"). Khóa của từng module con ghi trong AGENTS của con chỉ còn là tham chiếu tới
   schema, không ghi giá trị mặc định.
 - Tiêu chí xong: `python3 tests/behavior_hardcode_test.py . src/gameplay` và từng module con PASS.
