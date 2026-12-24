@@ -8,7 +8,7 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 
 ## Contract cung cấp
 
-`make_main_quest(data, ports)` trả `Activity` có id `main_quest`; `supported(target)` cho test độ phủ.
+`make_main_quest(data, ports)` trả `Activity` có id `main_quest`; `supported(target)` cho test độ phủ. Nhiệm vụ thu thập giao `Ports::gatherer` (contract hái vật).
 `make_army(data, ports)` trả `Activity` id `army` (Nghĩa Quân), `army_supported(target)` (contract B5, mục dưới).
 
 Config hành vi (contract `config/README.md`): quest override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
@@ -46,6 +46,31 @@ Dùng vật phẩm theo dịch vụ `consume` của GameData, chế đồ qua `P
   nullptr thì `BLOCKED reason=chưa có Crafter`.
 - Tiêu chí xong: test quest có Crafter giả: nhiệm vụ chế gọi `craft` đúng vật phẩm và số lượng, trả khi túi đủ;
   `grep -rn "item-use" src/gameplay/quest` rỗng.
+
+### Nhiệm vụ thu thập (TaskType 7, contract hái vật)
+
+Ca chạy thật: bot dừng ở chính tuyến 199 "Địa Căn Thảo 2/2" (`TargetType="7" TargetNPC="1552" TargetMapCode="55"
+PropsName="2504" TargetNum="5"`, `SystemTasks.xml:103`) vì `supported_main_target(7)` sai. Chính tuyến hiện có 16
+nhiệm vụ loại này (199, 272–275, 321, 393, 394, 413, 432, 436, 467, 471, 475, 479, 533); danh sách chỉ để đối chiếu,
+code tra `QuestDef` lúc chạy. `supported(QuestTarget::collect)` trả true. Handler chung, không riêng nhiệm vụ nào:
+
+- Nhận và trả qua hội thoại như mọi nhiệm vụ. `Ports::gatherer` nullptr thì khi đang làm mà chưa đủ tiến độ:
+  `main-quest=BLOCKED reason=chưa có Gatherer`.
+- Cần đúng một vật phẩm mục tiêu (`target_items` một món, như mua và chế); khác thì
+  `BLOCKED reason=collect task needs exactly one target item`.
+- Đang làm, chưa đủ tiến độ: giao `gatherer->gather({target_map > 0 ? target_map : 0, target_id, item, target_count,
+  "nhiệm vụ <id>"})`. false thì `BLOCKED reason=gather refused: <gatherer.status().reason>`. Trong lúc Gatherer làm,
+  quest tick Gatherer mỗi nhịp (như Hunter, Crafter), không tự gửi gói, không gọi Mover. Gatherer `failed` thì quest
+  `failed` với lý do `gather: <lý do>`. Gatherer `done` hoặc `idle` thì chờ server báo tiến độ
+  (server đặt tiến độ bằng số món trong túi 200 ms sau khi hái xong, `ProcessTask.cs:856-893`); vẫn chưa đủ mà
+  Gatherer rảnh thì giao lại ở quyết định sau.
+- Đủ tiến độ (`progress >= target_count`): `gatherer->stop()`, về `finish_npc` trả như nhiệm vụ 2, 5: trước khi trả kiểm
+  túi có đủ `target_count` món (server xóa đúng số đó khi trả, `ProcessTask.cs:1626-1640`), và `rewards_observed` tính
+  cả phần bị xóa.
+- Tắt hoạt động (`set_active(false)`) thì `gatherer->stop()`. `focus()` báo nhiệm vụ thu thập như mọi nhiệm vụ.
+- Tiêu chí xong: `tests/gather_criteria_test.cpp` (CTest `module_gameplay_quest_gather`): Gatherer giả nhận đúng mục tiêu của nhiệm vụ 199 một lần, quest
+  không gửi gói khi chờ, đủ tiến độ thì dừng Gatherer và về NPC trả, thiếu Gatherer hoặc Gatherer từ chối thì chặn rõ;
+  `main_quest_test.cpp` kiểm thêm `supported(collect)`.
 
 ### Nghĩa Quân (contract B5)
 

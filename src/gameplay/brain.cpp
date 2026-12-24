@@ -110,6 +110,7 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Looter> looter_;
     std::unique_ptr<Outfitter> outfitter_;
     std::unique_ptr<Crafter> crafter_;
+    std::unique_ptr<Gatherer> gatherer_;   // contract hái vật: quest giao việc và tick, bộ não không tick
     std::unique_ptr<Activity> main_quest_;
     std::unique_ptr<Activity> army_;
     std::shared_ptr<const contracts::BehaviorConfig> config_;   // bản hợp lệ mới nhất worker đưa vào
@@ -121,7 +122,7 @@ class GameBrain final : public contracts::Brain {
     bool failed_=false;
     std::vector<Capability*> all()const{
         return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),main_quest_.get(),army_.get()};
+                crafter_.get(),gatherer_.get(),main_quest_.get(),army_.get()};
     }
     bool busy_except(const Capability* skip)const{
         for(const auto* c:all())if(c!=skip&&c->status().busy)return true;
@@ -143,7 +144,8 @@ public:
         outfitter_=children.outfitter(data,*mover_,*buyer_,&clicks_);
         crafter_=children.crafter(data,*buyer_);
         if(!outfitter_||!crafter_)throw std::runtime_error("outfitter or crafter unavailable");
-        main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
+        gatherer_=loot::make_gatherer({*mover_,data});
+        main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),gatherer_.get()});
         if(children.army)army_=children.army(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
         if(!army_)throw std::runtime_error("army activity unavailable");
     }

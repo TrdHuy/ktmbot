@@ -88,6 +88,9 @@ class MainQuest final : public Activity {
     std::optional<Pending> pending_;
     bool active_=true,moving_=false,hunting_=false,buying_=false,crafting_=false;
     int crafting_task_=0;   // nhiệm vụ đã giao Crafter (mỗi nhiệm vụ một lần)
+    // Contract hái vật: nhiệm vụ thu thập (TaskType 7) đang giao Gatherer; gather_stopped_: đã stop(), chờ lần bấm dở đóng.
+    bool gathering_=false,gather_stopped_=false;
+    int gathering_task_=0;
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
     bool failed_=false,done_=false;
@@ -213,6 +216,20 @@ class MainQuest final : public Activity {
         const auto r=ports_.crafter->tick(io);
         if(r==TickResult::failed)return port_result(r,ports_.crafter->status(),"craft");
         if(r==TickResult::done||r==TickResult::idle){crafting_=false;next_=io.now_ms+decision_ms();}
+        return TickResult::working;
+    }
+    // Nhiệm vụ đang hái đã đủ tiến độ server báo (139), hoặc không còn trong danh sách đang làm.
+    bool gather_complete()const{
+        const auto* a=observed_.active(gathering_task_);const auto* t=tasks_.find(gathering_task_);
+        return !a||!t||quest::ready(*t,*a);
+    }
+    TickResult drive_gatherer(GameIo& io){
+        const auto r=ports_.gatherer->tick(io);
+        if(r==TickResult::failed)return port_result(r,ports_.gatherer->status(),"gather");
+        if(r==TickResult::done||r==TickResult::idle){
+            if(r==TickResult::idle&&!ports_.gatherer->status().reason.empty())block(ports_.gatherer->status().reason);
+            gathering_=false;gather_stopped_=false;next_=io.now_ms+decision_ms();
+        }
         return TickResult::working;
     }
     std::string intent(const GameIo& io,const char* op){
@@ -361,6 +378,13 @@ public:
         if(moving_)return drive_mover(io);
         if(buying_)return drive_buyer(io);
         if(crafting_&&ports_.crafter)return drive_crafter(io);
+        if(gathering_&&ports_.gatherer){
+            // Đủ tiến độ hoặc tắt hoạt động: dừng Gatherer, vẫn tick tới khi lần bấm dở đóng ý định.
+            const bool over=!active_||gather_complete();
+            if(over&&!gather_stopped_){ports_.gatherer->stop();gather_stopped_=true;}
+            if(!over||ports_.gatherer->status().busy)return drive_gatherer(io);
+            gathering_=false;gather_stopped_=false;
+        }
         if(hunting_&&ports_.hunter.status().busy)return drive_hunter(io);
         if(!io.budget.can_dispatch(view)||!observed_.valid_for(view.session)||!io.start||!io.finish){
             block("authority/policy unavailable");return TickResult::idle;
@@ -383,6 +407,10 @@ public:
         current_task_=t.id;
         if(!supported_main_target(t.target_type)){block("target type "+std::to_string(t.target_type)+" not yet dispatched");return TickResult::idle;}
         const auto* active=observed_.active(t.id);
+        // Nhiệm vụ thu thập đã đủ tiến độ: dừng Gatherer (không hái thêm) rồi về trả.
+        if(t.target_type==7&&gathering_task_==t.id&&ports_.gatherer&&(!active||quest::ready(t,*active))){
+            ports_.gatherer->stop();gathering_task_=0;
+        }
         if(!active&&(t.target_type==1||t.target_type==2)&&!can_hunt(map,t)){
             block("hunt capability not enabled for this map/monster");return TickResult::idle;
         }
@@ -426,6 +454,21 @@ public:
                 return drive_crafter(io);
             }
             block("waiting for server-observed crafting progress");return TickResult::idle;
+        }
+        if(active&&t.target_type==7&&!quest::ready(t,*active)){
+            // Nhiệm vụ thu thập: Gatherer hái điểm Code = TargetNPC ở TargetMapCode tới khi túi đủ PropsName; server tính
+            // tiến độ theo số món trong túi (ProcessTask.cs:827-918), quest chờ 139 rồi về trả như nhiệm vụ giao đồ.
+            if(!ports_.gatherer){block("chưa có Gatherer");return TickResult::idle;}
+            auto item=required_item(t);
+            if(!item){block("collect task needs exactly one target item");return TickResult::idle;}
+            if(!ports_.gatherer->gather({t.target_map>0?t.target_map:0,t.target_npc,*item,t.target_num,"nhiệm vụ "+std::to_string(t.id)})){
+                block("gather refused: "+ports_.gatherer->status().reason);return TickResult::idle;
+            }
+            if(gathering_task_!=t.id)
+                std::cout<<"main-step=DELEGATED task="<<t.id<<" kind=gather code="<<t.target_npc<<" item="<<*item
+                         <<" count="<<t.target_num<<"\n"<<std::flush;
+            gathering_task_=t.id;gathering_=true;gather_stopped_=false;
+            return drive_gatherer(io);
         }
         if(buy){
             auto item=required_item(t);
@@ -525,7 +568,7 @@ public:
                           " award="+t.reward_items+" other="+t.other_rewards);return TickResult::idle;
                 }
                 p.items=*item_totals(world);p.gain=observed_.gained();p.silver=role.number(7);p.bound=role.number(41);
-                if(t.target_type==5||t.target_type==2){auto item=required_item(t);if(!item||unequipped_count(world,*item)<t.target_num){block("transfer items absent");return TickResult::idle;}}
+                if(t.target_type==5||t.target_type==2||t.target_type==7){auto item=required_item(t);if(!item||unequipped_count(world,*item)<t.target_num){block("transfer items absent");return TickResult::idle;}}
             }
             if(p.kind!=Kind::open){
                 if(!menu){fail("dialog unexpectedly absent");return TickResult::failed;}
@@ -575,7 +618,8 @@ public:
     [[nodiscard]] CapabilityStatus status()const override{
         const bool busy=bool(pending_)||(moving_&&ports_.mover.status().busy)||
             (buying_&&ports_.buyer.status().busy)||(hunting_&&ports_.hunter.status().busy)||
-            (crafting_&&ports_.crafter&&ports_.crafter->status().busy);
+            (crafting_&&ports_.crafter&&ports_.crafter->status().busy)||
+            (gathering_&&ports_.gatherer&&ports_.gatherer->status().busy);
         return {busy,last_reason_};
     }
 };

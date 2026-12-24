@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 94 khóa trong 15 nhóm (bảng "Kiểm kê" bên dưới và mục "Nghĩa Quân").
+Hiện có 96 khóa trong 16 nhóm (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân" và mục "Hái vật").
 
 ## Hợp nhất
 
@@ -152,6 +152,19 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 Không thành khóa: lựa chọn "Hoàn Thành Nhanh (300 đồng)" (lựa chọn 31). Bot không bao giờ chọn vì trừ đồng (tiền nạp),
 xem "Điểm cần chốt" của PR contract.
 
+## Hái vật (contract hái vật, `x-version` 5)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 5 cùng schema (3 là của nhat-ky-bot, 4 của B5, merge trước). Hành vi
+đầy đủ ở `src/gameplay/loot/AGENTS.md` mục "Hái vật (contract hái vật)", phần nhiệm vụ ở `src/gameplay/quest/AGENTS.md`.
+
+| Khóa | Nhóm | Mặc định | Lý do |
+|---|---|---|---|
+| `gather_reach` | thu_thap | `45` | Như client thật: đi tới chỗ cách điểm 45 rồi bấm, client không bấm khi xa hơn 50 (`GScene_Actions.cs:101, 129`). Server không kiểm khoảng cách nên đây là lựa chọn lối chơi, không phải luật server |
+| `gather_fail_limit` | thu_thap | `10` | Client bấm lại mãi (`AutoQuest_CollectGrowPoint.cs:28-60`); bot cần trần để không lặp vô hạn khi bị quái đánh ngắt liên tục. 10 lần hỏng liên tiếp đủ cho map 55 có 8 điểm mọc lại sau 20 s |
+
+Không thành khóa: thời gian thu thập, thời gian mọc lại, vị trí điểm (đọc `GrowPoints.xml` qua `GameData::grow_points`),
+chờ server gửi điểm khi tới chỗ đặt trong config (`decision_ms`), chờ server trả lời một lần bấm (`reply_ms`).
+
 ## Ranh giới: cái gì là hành vi
 
 | Loại | Ví dụ | Ở đâu |
@@ -220,6 +233,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `hunt_skill_order` | san_quai | `attack_skills` (contract combat): RequireLevel lớn trước | strongest |
 | `loot` | nhat_do | chưa có công tắc (luôn nhặt khi có GameData) | bật |
 | `loot_radius` `loot_gap_ms` `loot_max_requests` | nhat_do | `looter.cpp:21-22` | 1200, 500, 1024 |
+| `gather_reach` `gather_fail_limit` | thu_thap | chưa có (contract hái vật, mục "Hái vật") | 45, 10 |
 | `npc_probe_attempts` `npc_probe_radius` | tim_npc | file `npc-probe.txt` (`main_quest.cpp:340`, thiếu là không dò) | 4, 200 |
 | `decision_ms` | nhip | `policy.txt` trường 1 | 750 |
 | `item_click_ms` | nhip | `brain.cpp:76`, `survival.cpp:52` | 500 |
@@ -364,7 +378,7 @@ của schema đọc kèm giá trị dự phòng, và các hằng viết cứng t
 | `movement` | `route_*`, `stuck_*` từ config; `RouteRules` không có mặc định; PASS |
 | `survival` | `food_*`, `potion_*`, `revive*`, `sit_*`, `supply_*`, `item_click_ms` từ config; không còn `safe_map`, `held==0`; PASS |
 | `economy` | `equip*`, `buy_weapon`, `enhance*`, `sell*` (cả `sell_where`, `sell_kinds`, `sell_forged`), `buy_max_spend`, `trade_money` (Buyer, Outfitter và Crafter cùng dùng; Crafter hiện chỉ bạc khóa), `craft_allow_cost` từ config; PASS |
-| `loot` | `loot`, `loot_*` từ config; `loot = false` thì không nhặt; PASS |
+| `loot` | `loot`, `loot_*` từ config; `loot = false` thì không nhặt; Gatherer đọc `gather_*`, `decision_ms`, `reply_ms` từ config; PASS |
 | `build` | `build_*`, `potential_*`, `skill_auto`, `decision_ms`, `reply_ms` từ config; `split_potential`/`plan_skill_points` nhận cách chia, thứ tự từ config; không còn `role_ % n` cố định; PASS |
 | `social` | `party_mode`, `party_partner` từ config; `party_mode = off` thì không gửi gì; không dùng `PolicyValues`; PASS |
 | dashboard | form sinh từ schema (thêm khóa vào schema là hiện trên form, không sửa Python/JS); test `dashboard` sửa, về mặc định, 409, 422; PASS |

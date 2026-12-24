@@ -18,3 +18,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_army_criteria COMMAND ktmbot-gameplay-quest-army-test)
 endif()
+# Tiêu chí xong của contract hái vật (nhiệm vụ thu thập TaskType 7, AGENTS.md).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-quest-gather-test tests/gather_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-quest-gather-test PRIVATE ktmbot_gameplay_quest)
+  target_compile_definitions(ktmbot-gameplay-quest-gather-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_quest_gather COMMAND ktmbot-gameplay-quest-gather-test)
+endif()

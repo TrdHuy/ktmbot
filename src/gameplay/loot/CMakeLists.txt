@@ -1,5 +1,5 @@
 # Module gameplay/loot: nhặt đồ rơi đã duyệt quanh bot, đi tới đồ rơi qua Mover.
-add_library(ktmbot_gameplay_loot STATIC looter.cpp)
+add_library(ktmbot_gameplay_loot STATIC looter.cpp gatherer.cpp)
 target_compile_features(ktmbot_gameplay_loot PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_loot PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
@@ -10,4 +10,13 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_loot_impl COMMAND ktmbot-gameplay-loot-impl-test)
+endif()
+# Tiêu chí xong của contract hái vật (Gatherer, AGENTS.md mục "Hái vật").
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-loot-gather-test tests/gather_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-loot-gather-test PRIVATE ktmbot_gameplay_loot)
+  target_compile_definitions(ktmbot-gameplay-loot-gather-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_loot_gather COMMAND ktmbot-gameplay-loot-gather-test)
 endif()

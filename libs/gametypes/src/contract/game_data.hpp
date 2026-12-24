@@ -105,6 +105,9 @@ struct QuestDef {
     // monster_drop: đánh target_id tới khi đủ target_count vật phẩm target_item (PropsName), mỗi con rơi
     // với tỉ lệ drop_percent (FallPercent). Loại khác để 0.
     int target_item = 0, drop_percent = 0;
+    // collect (TaskType 7, contract hái vật): target_id là Code của điểm thu thập (grow_points), target_map là map có
+    // điểm, target_items đúng một món PropsName với số target_count. Server đặt tiến độ bằng số món đó trong túi mỗi lần
+    // hái xong một điểm có Code == target_id (ProcessTask.cs:856-893) và xóa target_count món khi trả (:1626-1640).
     std::vector<int> answers;              // lựa chọn hội thoại nếu có
     // Điều kiện nhận (SystemTasks.xml). 0 hoặc -1 trong config nghĩa là không ràng buộc.
     int max_level = 0;                     // MaxLevel; 0 = không giới hạn
@@ -328,6 +331,27 @@ struct RecipeDef {
 // Tống Kim, Môn phái chiến, và map có sự kiện (GameMapEventsManager.OnPlayerClickReliveButton).
 struct RevivePoint { int map = 0; Point at; };
 
+// Contract hái vật (nhiệm vụ thu thập, TaskType 7). Một điểm thu thập đặt sẵn trên map: <GrowPoint> trong
+// MapConfig/<MapCode>/GrowPoints.xml của map (server nạp ở Program.cs:1455 qua KTGrowPointManager.LoadMapGrowPoints,
+// KiemThe/Logic/Manager/GrowPoint/KTGrowPointManager.cs:30-55; thiếu file thì map không có điểm, không phải lỗi). Server
+// dựng mỗi thẻ thành một đối tượng GrowPoint, gửi 50039 (GrowPointObject: ID, ResID, Name, PosX, PosY) cho người chơi ở
+// gần (9 ô lưới quanh điểm) và 50040 "ID:map" khi điểm bị hái (KTGrowPointManager_Base.cs:223-273). Bấm (50041 "ID")
+// thì server chạy thanh tiến trình CollectTick ms (50042 Type 1 bắt đầu, Type 2 dừng); xong thì script ScriptID cho vật
+// phẩm (LuaScripts/GrowPoint/GrowPoint_Default.lua:72-85), điểm biến mất và mọc lại sau RespawnTime, rồi 200 ms sau
+// server tính tiến độ nhiệm vụ có TargetNPC == code (KTGrowPointManager_Logic.cs:67-149, ProcessTask.cs:827-918).
+struct GrowPointDef {
+    int map = 0;                           // map có file GrowPoints.xml (chỉ map đã nạp, map() khác nullptr)
+    int code = 0;                          // Code (GrowPointXML.ResID): so với TargetNPC của nhiệm vụ thu thập
+    std::string name;                      // Name, chỉ để ghi log và bằng chứng
+    Point at;                              // PosX, PosY
+    std::int64_t collect_ms = 0;           // CollectTick: thời gian thanh tiến trình, ms
+    // RespawnTime, ms, giữ nguyên số trong file: > 0 mọc lại sau chừng đó; -1 hái xong vẫn còn (server không gỡ điểm,
+    // KTGrowPointManager_Logic.cs:30-33); -100 hái xong biến mất, không mọc lại (:41-44).
+    std::int64_t respawn_ms = 0;
+    int script = 0;                        // ScriptID; 0 khi config ghi -1 (không có script: không cho vật phẩm nào)
+    bool interrupt_on_damage = false;      // InteruptIfTakeDamage: bị đánh thì server hủy thanh tiến trình
+};
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -379,6 +403,11 @@ public:
     // dung giống hệt phần tử cùng map của spawns(monster) (level, ordinary lấy từ Config/KT_Monster/Monsters.xml).
     // Thứ tự theo mã quái tăng dần. Map không có quái hoặc không có trong config thì rỗng.
     [[nodiscard]] virtual std::vector<MonsterSpawn> map_spawns(int /*map*/) const { return {}; }
+
+    // Contract hái vật. Mọi điểm thu thập có Code == code trong GrowPoints.xml của mọi map đã nạp, theo map tăng dần
+    // rồi thứ tự trong file. Rỗng nếu không có. Bản mặc định rỗng để GameData đang có vẫn build; bộ đọc load_game_data
+    // phải override (tiêu chí: test gamedata_gather).
+    [[nodiscard]] virtual std::vector<GrowPointDef> grow_points(int /*code*/) const { return {}; }
 };
 
 } // namespace ktmbot::contracts

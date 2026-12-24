@@ -10,7 +10,7 @@ Thư viện độc lập hoàn toàn (architecture §8 quy tắc 9), chứa mọ
 - gói tin, trạng thái quan sát, ngân sách gửi (`ProtocolRequest`, `ObservedStateView`, `WorkerBudget`);
 - năng lực và bộ não (`Capability`, `Brain`, `GameIo`), config hành vi và hoạt động (`BehaviorConfig`, `Activity`);
 - interface dịch vụ nền (`GameConnection`, `ConnectionPool`, `Store`, `BotTracer`, `TraceBook`), do `session`, `persistence`, `observability` cài đặt;
-- năng lực gameplay dùng chung (`Mover`, `Hunter`, `Buyer`, `Survival`, `Looter`, `Builder`, `Activity`), do các module con của `gameplay` cài đặt.
+- năng lực gameplay dùng chung (`Mover`, `Hunter`, `Buyer`, `Survival`, `Looter`, `Gatherer`, `Builder`, `Activity`), do các module con của `gameplay` cài đặt.
 
 Các phần này gộp chung một thư viện vì chúng dùng kiểu của nhau, mà thư viện không được dùng thư viện khác.
 
@@ -175,6 +175,27 @@ nhiêu vì `SkillDef` chưa có chi phí. `load_game_data` điền thêm hai tr�
   194, 199, 205. Với config server hiện tại mong đợi 194 (`kaitianshi`): `cost_type` 1, cấp 1 là 2, cấp 10 là 10, cấp
   20–50 là 20; 199 (`kunhuyunxiao`): cấp 1 là 10, cấp 4 là 23, cấp 10–50 là 50; đòn thường 1..6 (`normalattack`) rỗng.
 
+## Điểm thu thập (contract hái vật)
+
+Ca chạy thật: bot dừng ở chính tuyến 199 "Địa Căn Thảo 2/2" (TaskType 7, hái 5 Địa Căn Thảo 2504 ở điểm Code 1552
+map 55) vì bot không biết điểm thu thập ở đâu. `load_game_data` override `grow_points(code)`:
+
+- Với mỗi map đã nạp (đủ `map_files`), đọc thêm `MapConfig/<MapCode>/GrowPoints.xml` nếu có, đúng như server
+  (`KTGrowPointManager.cs:30-55`: thiếu file thì map không có điểm, không phải lỗi). Mỗi `<GrowPoint>` trong `<GrowPoints>`
+  thành `GrowPointDef`: `Code`, `Name`, `PosX`, `PosY`, `CollectTick` (ms), `RespawnTime` (ms, giữ nguyên -1, -100),
+  `ScriptID` (-1 thành 0), `InteruptIfTakeDamage` (`true`/`false` như `bool.Parse`). Thuộc tính bắt buộc thiếu hoặc sai
+  kiểu là lỗi nạp, như `GrowPointXML.Parse` của server ném lỗi (`GrowPointXML.cs:49-60`).
+- `grow_points(code)`: theo map tăng dần, trong một map theo thứ tự trong file. Không lọc theo nhiệm vụ, script hay danh
+  sách nào. File đã đọc tính vào `source_sha()`.
+- Không đọc bảng `ProductID` của `GrowPoint_Default.lua`: tiến độ do server tính bằng số món `PropsName` trong túi; điểm
+  cho sai vật phẩm thì Gatherer thấy túi không tăng và báo rõ.
+- Tiêu chí xong: `src/tests/gather_load_test.cpp` (CTest `gamedata_gather`) với config thu nhỏ; ca config thật
+  `gamedata_gather_real_config` (chạy với
+  `-DKTMBOT_SERVER_CONFIG=<resources/Config>`, không đặt thì bỏ qua): nhiệm vụ 199 là `collect`, `target_id` 1552,
+  `target_map` 55, `target_items` {2504, 5}; `grow_points(1552)` có 8 điểm ở map 55, mỗi điểm `collect_ms` 5000,
+  `respawn_ms` 20000, `script` 300001, `interrupt_on_damage`; mọi nhiệm vụ `collect` trong `main_line()` có ít nhất một
+  điểm `target_id` trên `target_map`, vị trí đi được.
+
 ## Config hành vi (contract config-hanh-vi)
 
 Thay `Behavior` cứng và `PolicyValues` (đã xóa ở bước 8) bằng config JSON theo schema, mỗi bot một file (chi tiết ở
@@ -241,6 +262,7 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.
 - `ctest -R gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4, chạy ở mọi lần build).
 - `ctest -R gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn, chạy ở mọi lần build).
+- `ctest -R gamedata_gather`: điểm thu thập từ `GrowPoints.xml` (tiêu chí xong contract hái vật).
 - `ctest -R gamedata_skill_cost`: tiêu chí xong contract nội lực (`cost_type`, `cost` nội suy như server), chạy ở mọi
   lần build.
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,

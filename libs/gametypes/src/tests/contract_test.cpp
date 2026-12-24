@@ -22,12 +22,19 @@ static_assert(std::is_abstract_v<ktmbot::gameplay::Mover> && std::is_abstract_v<
 static_assert(std::is_abstract_v<ktmbot::gameplay::Buyer> && std::is_abstract_v<ktmbot::gameplay::Builder>);
 
 static_assert(std::is_abstract_v<ktmbot::gameplay::ClickClock>);
+// Contract hái vật: điểm thu thập trong GameData, năng lực Gatherer qua Ports.
+static_assert(std::is_same_v<decltype(&GameData::grow_points), std::vector<GrowPointDef> (GameData::*)(int) const>);
+static_assert(std::is_same_v<decltype(GrowPointDef{}.at), Point> && std::is_same_v<decltype(GrowPointDef{}.collect_ms), std::int64_t> &&
+              std::is_same_v<decltype(GrowPointDef{}.respawn_ms), std::int64_t> && std::is_same_v<decltype(GrowPointDef{}.interrupt_on_damage), bool>);
+static_assert(std::is_abstract_v<ktmbot::gameplay::Gatherer> && std::is_base_of_v<Capability, ktmbot::gameplay::Gatherer>);
+static_assert(std::is_same_v<decltype(&ktmbot::gameplay::Gatherer::gather), bool (ktmbot::gameplay::Gatherer::*)(const ktmbot::gameplay::GatherGoal&)>);
+static_assert(std::is_same_v<decltype(&ktmbot::gameplay::Gatherer::count_in_bag), int (ktmbot::gameplay::Gatherer::*)(int) const>);
 // Contract config-hanh-vi: config hành vi đọc theo schema, không có giá trị mặc định trong code.
 static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorFiles>);
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 4);
+static_assert(kBehaviorSchemaVersion == 5);
 // Contract B5: loại nhiệm vụ theo TaskClasses của server, danh sách nhiệm vụ theo loại, Nghĩa Quân chơi được.
 static_assert(int(ktmbot::contracts::QuestKind::main) == 0 && int(ktmbot::contracts::QuestKind::army) == 2 &&
               int(ktmbot::contracts::QuestKind::pirate) == 4);

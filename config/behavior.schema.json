@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 4,
+  "x-version": 5,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -18,6 +18,7 @@
     {"id": "duong_di", "label": "Đường đi"},
     {"id": "san_quai", "label": "Săn quái"},
     {"id": "nhat_do", "label": "Nhặt đồ"},
+    {"id": "thu_thap", "label": "Thu thập (hái vật)"},
     {"id": "tim_npc", "label": "Tìm NPC"},
     {"id": "nhip", "label": "Nhịp thao tác"},
     {"id": "to_doi", "label": "Tổ đội"},
@@ -432,6 +433,16 @@
       "type": "integer", "x-group": "nhat_do", "x-kind": "behavior", "minimum": 1, "maximum": 1024, "x-unit": "lần",
       "x-label": "Số lần nhặt tối đa mỗi phiên",
       "description": "Trần số lần nhặt và số lần đi tới đồ rơi trong một phiên."
+    },
+    "gather_reach": {
+      "type": "integer", "x-group": "thu_thap", "x-kind": "behavior", "minimum": 1, "maximum": 50, "x-unit": "đơn vị map",
+      "x-label": "Khoảng cách bấm điểm thu thập",
+      "description": "Bot đi tới cách điểm thu thập trong khoảng này rồi mới bấm. Server không kiểm khoảng cách (KTGrowPointManager_Logic.cs:67-196); client thật chỉ bấm khi cách không quá 50 và đi tới chỗ cách điểm 45 (Client GScene_Actions.cs:101, 129), nên tối đa là 50."
+    },
+    "gather_fail_limit": {
+      "type": "integer", "x-group": "thu_thap", "x-kind": "behavior", "minimum": 1, "maximum": 100, "x-unit": "lần",
+      "x-label": "Số lần hái hỏng liên tiếp tối đa",
+      "description": "Một lần bấm hỏng khi server không chạy thanh thu thập (điểm đã bị người khác hái, đang bị khống chế) hoặc hủy giữa chừng (bị đánh khi điểm có InteruptIfTakeDamage, bị khống chế; KPlayer_Events.cs:533-541, 1187-1190). Hỏng liên tiếp tới số này thì bot dừng mục tiêu thu thập và báo lý do; hái được một món thì đếm lại từ 0. Client thật bấm lại mãi (AutoQuest_CollectGrowPoint.cs:28-60)."
     },
     "npc_probe_attempts": {
       "type": "integer", "x-group": "tim_npc", "x-kind": "behavior", "minimum": 0, "maximum": 8, "x-unit": "lần",

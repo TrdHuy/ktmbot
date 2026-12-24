@@ -100,6 +100,24 @@ public:
     [[nodiscard]] virtual bool has_pending_drop() const = 0;
 };
 
+// Contract hái vật. Thu thập ở điểm thu thập trên map (GameData::grow_points) tới khi túi có count món item, như client
+// tự làm nhiệm vụ thu thập (Client AutoQuest_CollectGrowPoint.cs:21-71, GScene_Actions.cs:28-148). Điểm, vị trí, thời
+// gian thu thập, thời gian mọc lại tra GameData lúc chạy; không có danh sách điểm hay vật phẩm viết tay.
+// map > 0: chỉ hái ở map đó (TargetMapCode); map <= 0: map nào có điểm code cũng được. code: Code của điểm (TargetNPC).
+// item, count: vật phẩm phải có trong túi khi xong (PropsName, TargetNum); không phải số lần hái.
+struct GatherGoal { int map = 0; int code = 0; int item = 0; int count = 0; std::string why; };
+class Gatherer : public Capability {
+public:
+    // Nhận việc. false (lý do ở status().reason) nếu đang làm mục tiêu khác, goal thiếu code/item/count, hoặc GameData
+    // không có điểm code nào ở map được phép. Cùng goal đang làm thì true và làm tiếp. true thì các nhịp sau tự làm (đi
+    // tới điểm qua Mover, bấm 50041, chờ thanh tiến trình, lặp) và trả done khi count_in_bag(item) >= count.
+    virtual bool gather(const GatherGoal& goal) = 0;
+    // Bỏ mục tiêu: không bấm lần mới; lần bấm đang chờ server vẫn đóng ý định như thường.
+    virtual void stop() = 0;
+    // Tổng số món item trong túi theo server báo (như ItemManager.GetItemCountInBag).
+    [[nodiscard]] virtual int count_in_bag(int item) const = 0;
+};
+
 // Phát triển nhân vật: vào phái, cộng điểm tiềm năng và điểm kỹ năng theo nhánh. Phái, nhánh, trọng số và dịch vụ
 // vào phái tra GameData lúc chạy (factions(), services()), không có bảng phái viết tay.
 // faction = 0: Builder chọn ngẫu nhiên đều trong các phái hợp giới tính bot (FactionDef::sex_limit -1 hoặc bằng

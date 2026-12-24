@@ -55,7 +55,7 @@ inline MainGoal main_goal(const Catalog& catalog,const Observed& observed,int le
     return {selected,false,{}};
 }
 // B3: 9 (vào phái) qua Builder; B4: 10 (chế đồ) qua Crafter.
-inline bool supported_main_target(int type){return type==0||type==1||type==2||type==3||type==4||type==5||type==8||type==9||type==10;}
+inline bool supported_main_target(int type){return type==0||type==1||type==2||type==3||type==4||type==5||type==7||type==8||type==9||type==10;}
 inline std::optional<int> required_item(const Task& t){
     int id=0;const auto& v=t.props;
     const auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),id);
@@ -156,7 +156,8 @@ inline bool rewards_observed(const Task& task,const std::map<int,std::int64_t>& 
     if(!items||!after||gained!=task.experience||task.bound_coins!=0)return false;
     // Transfer quests remove the quest items at turn-in; compare the net
     // delta, including a reward of the same template, without double counting.
-    if(task.target_type==5||task.target_type==2){
+    // Nhiệm vụ thu thập (7) cũng bị lấy TargetNum món khi trả (ProcessTask.cs:1626-1640).
+    if(task.target_type==5||task.target_type==2||task.target_type==7){
         auto id=required_item(task);if(!id||count_item(before,*id)<task.target_num)return false;
         (*items)[*id]-=task.target_num;
     }
