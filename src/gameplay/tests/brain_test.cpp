@@ -3,6 +3,7 @@
 // activity_main_quest; nhịp chọn hoạt động từ activity_check_ms. Outfitter, Crafter là bản giả (cài thật ở economy).
 // Đối số 1: thư mục config/ của repo (behavior.schema.json, behavior.default.json).
 #include "../brain_impl.hpp"
+#include "../quest/contract/quest.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <filesystem>
 #include <fstream>
@@ -78,6 +79,8 @@ struct Rig {
             ->std::unique_ptr<g::Outfitter>{check(d&&k,"Outfitter nhận GameData và nhịp click chung");return std::make_unique<MockOutfitter>(outfit);};
         children.crafter=[this](std::shared_ptr<const c::GameData> d,g::Buyer&)
             ->std::unique_ptr<g::Crafter>{check(bool(d),"Crafter nhận GameData");return std::make_unique<MockCrafter>(craft);};
+        // B5: Nghĩa Quân thật (quest::make_army); tắt theo mặc định activity_army = false.
+        children.army=[](std::shared_ptr<const c::GameData> d,g::quest::Ports p){return g::quest::make_army(std::move(d),p);};
         auto data=std::make_shared<Data>();
         brain=g::brain_detail::make_brain(config,data,children);
         receiver.world.bind({{1,{I(17)}},{5,{I(5)}},{12,{I(6)}},{13,{I(100)}},{14,{I(100)}},{16,{I(100)}},{17,{I(100)}},

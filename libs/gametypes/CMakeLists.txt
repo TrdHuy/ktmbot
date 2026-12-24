@@ -47,13 +47,10 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-skill-cost-test src/tests/skill_cost_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-skill-cost-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_skill_cost COMMAND ktmbot-gamedata-skill-cost-test)
-  # Tiêu chí xong của contract B5 (Nghĩa Quân): GameData::quests_of_kind từ SystemTasks.xml. Cùng cờ bật tiêu chí của
-  # quest (module_gameplay_quest_army_criteria) và bộ não (module_gameplay_army_criteria); mỗi PR cài đặt bỏ điều kiện
-  # cho test của mình.
-  option(KTMBOT_B5_CRITERIA "Build và chạy test tiêu chí xong của contract B5 (Nghĩa Quân)" OFF)
-  if(KTMBOT_B5_CRITERIA)
-    add_executable(ktmbot-gamedata-army-test src/tests/army_load_test.cpp)
-    target_link_libraries(ktmbot-gamedata-army-test PRIVATE ktmbot_lib_gametypes)
-    add_test(NAME gamedata_army COMMAND ktmbot-gamedata-army-test)
-  endif()
+  # Tiêu chí xong của contract B5 (Nghĩa Quân): GameData::quests_of_kind từ SystemTasks.xml. Chạy ở mọi lần build (PR
+  # cài đặt đã bỏ cờ KTMBOT_B5_CRITERIA cho cả gamedata_army, module_gameplay_quest_army_criteria,
+  # module_gameplay_army_criteria).
+  add_executable(ktmbot-gamedata-army-test src/tests/army_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-army-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_army COMMAND ktmbot-gamedata-army-test)
 endif()
