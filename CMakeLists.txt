@@ -57,6 +57,8 @@ if(BUILD_TESTING)
   # Test bảo vệ contract luôn ở trong game: không còn đường nào tự đăng nhập lại (trừ tắt/bật trên dashboard).
   add_test(NAME in_game_guard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/in_game_guard_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME dashboard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
+  # Tiêu chí xong của contract nhật ký từng bot: Source đọc nhật ký, API, giao diện, worker thật ghi nhật ký.
+  add_test(NAME dashboard_journal_criteria COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_journal_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
   add_test(NAME dashboard_watch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_test.py")
   # Đọc log worker theo định dạng hiện tại (main-hunt=HIT skill=, main-route=PLAN, behavior-config=...), mẫu log thật.
   add_test(NAME worker_log COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_log_test.py")

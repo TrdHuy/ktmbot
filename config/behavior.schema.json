@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 2,
+  "x-version": 3,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -475,6 +475,16 @@
       "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1000, "maximum": 60000, "x-unit": "ms",
       "x-label": "Chờ thêm khi cổng chưa đổi map",
       "description": "Qua cổng hoặc Xa Phu mà hết hạn phản hồi chưa có gói đổi map (123): chờ thêm tối đa chừng này trong phiên, rồi bỏ chặng và tìm lại đường. Không đăng nhập lại."
+    },
+    "journal_keep_days": {
+      "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1, "maximum": 365, "x-unit": "ngày",
+      "x-label": "Giữ nhật ký bao lâu",
+      "description": "Nhật ký hoạt động của bot (phiên, quyết định, ý định và kết quả, lỗi) giữ trong chừng này ngày gần nhất, tính cả hôm nay; file cũ hơn bị xóa. Không ảnh hưởng cách bot chơi."
+    },
+    "journal_max_mb": {
+      "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1, "maximum": 4096, "x-unit": "MB",
+      "x-label": "Dung lượng nhật ký tối đa",
+      "description": "Tổng dung lượng nhật ký của bot này trên đĩa. Vượt thì xóa file cũ nhất trước, kể cả khi chưa hết số ngày giữ."
     },
     "party_mode": {
       "type": "string", "x-group": "to_doi", "x-kind": "behavior", "enum": ["off", "lead", "join"],

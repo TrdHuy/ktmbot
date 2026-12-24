@@ -74,6 +74,80 @@ Contract chính ở `config/README.md`, mục "Bản đang chạy". Ca chạy th
   `module_worker_running_criteria`); bỏ điều kiện `KTMBOT_RUNNING_CONFIG_CRITERIA` để ca này chạy trong
   `module_worker_run`.
 
+## Nhật ký (contract nhat-ky-bot)
+
+Mục đích: mỗi bot có một nhật ký đầy đủ để debug. Nhật ký luôn ghi, không phụ thuộc công tắc trace. Dashboard xem nó ở
+trang của bot. Contract dòng nằm trong `libs/gametypes/src/contract/journal.hpp`; cách ghi file nằm trong
+`src/observability/AGENTS.md`.
+
+Ai ghi gì:
+
+| Loại | Ai ghi | Khi nào | Nội dung |
+|---|---|---|---|
+| `session` | `run.cpp`, ở hook kết nối và `stop` | bắt đầu đăng nhập (`start_bot`), vào game, đăng nhập lỗi, ra khỏi game, đổi map | sự kiện `bot-session`; nội dung như dòng `bot-session=` của contract luon-trong-game (#107), xem dưới |
+| mọi loại theo `classify_journal_line` | gốc `worker_app.cpp` (`LogStamp`) | mỗi dòng stdout ghi trong phạm vi một bot (cùng chỗ trace ghi loại `log`), trừ dòng `journal_line_owned_by_worker` | sự kiện là phần trước `=` đầu, nội dung là phần sau |
+| mọi loại theo `classify_journal_line` | `run.cpp` | dòng worker tự in ngoài phạm vi bot (xem dưới) | như trên |
+| `intent` | `run.cpp`, `bind_io` | sau `store.start_gameplay_intent` | sự kiện là `capability_id`; `id=<intent_id> admitted=0\|1 allowed-ms=<n> before="<tối đa 512 byte>"` |
+| `result` | `run.cpp`, `bind_io` | sau `store.finish_gameplay_intent` | sự kiện là `capability_id`; `id= phase=<pha> evidence=server\|client-prediction reconciled=0\|1 saved=0\|1 result="<receipt, tối đa 512 byte>"` |
+| `error` | `run.cpp` | các chỗ hiện chỉ gọi `suspend` hoặc `tracer->fault` mà không in dòng nào: ngoại lệ ở poll, tick, `observe`, `stop`, và Store ném lỗi khi ghi ý định | sự kiện `worker-error`; `where=<poll\|tick\|stop\|store> reason="<lý do>"` |
+| `config` | `run.cpp` | áp bản config đầu và mỗi lần `limits` đổi | sự kiện `journal-limits`; `keep_days=<n> max_mb=<n> sha=<sha config>` |
+
+Nội dung dòng `session`:
+
+- Hook kết nối chạy trong `poll`, ngoài phạm vi bot của gốc, nên worker ghi thẳng. Dòng stdout `bot-session=`,
+  `session-ended=` thì gốc bỏ qua.
+- Nội dung tối thiểu là `<login-start|login-ok|login-failed|logout|map-change> bot=<id>`, thêm các trường:
+  - `login-start`: `world= cause=operator_start`;
+  - `login-ok` (lần đầu thấy kết nối `online` ở thế hệ đó; sau #107 là hook `on_online`): `role= map= x= y= level=
+    generation=`;
+  - `login-failed`, `logout`: `role= generation= cause= code= reason="..."`. Worker tự đóng kết nối (`stop`: tắt bot,
+    mất lease, worker dừng) cũng ghi `logout`, với `cause=operator_stop` và `reason` của `stop`. Mỗi phiên chỉ có một
+    dòng `logout` hoặc `login-failed`;
+  - `map-change`: `from= to= x= y= cause= generation=`.
+- Trước khi #107 vào, `cause` là `unknown` ở các chỗ chưa có `SessionEnd`, `code` là `0`, và trường nào chưa đọc được
+  thì bỏ.
+- Sau #107 thì nội dung trùng từng chữ với dòng `bot-session=` (bỏ phần `bot-session=`).
+
+Dòng log vào nhật ký theo một trong hai đường, mỗi dòng đúng một lần:
+
+- Gameplay in trong phạm vi bot (mọi dòng `main-*`, `b*-`...): gốc chép qua `LogStamp`.
+- Worker in ngoài phạm vi bot (vòng lặp, `tick` sau khi bộ não trả về, hook): worker in ra log như cũ, rồi ghi vào
+  nhật ký của bot theo `classify_journal_line`. Gồm `behavior-config=APPLIED|INVALID` (cả bot bị từ chối trước lease),
+  `behavior-running=FAIL`, `brain-failed=`, `worker-fenced=` (loại `error` theo `kJournalPrefixes`), `bot-stopped=`,
+  `activity=` và `main-portal-region=`.
+
+Giới hạn giữ nhật ký:
+
+- `journal.limits({journal_keep_days, journal_max_mb * 1 MiB})` đọc từ `BehaviorConfig` của bot.
+- Worker gọi trước dòng đầu của bot (lúc áp bản config đầu, trước khi nhận lease) và mỗi lần
+  `behavior-config=APPLIED` làm đổi một trong hai khóa.
+- Không có giá trị dự phòng. `behavior == nullptr`, hoặc schema không có hai khóa này (chỉ xảy ra với schema thu nhỏ
+  của test), thì không gọi `limits`.
+
+Bí mật:
+
+- Trước dòng đầu, worker gọi `journal.hide()` với `ConnectionConfig::password` của bot (lúc dựng kết nối).
+- Session không ghi vào nhật ký.
+- Worker không truyền token hay thân gói tin vào `record`.
+
+Root `worker_app.cpp`:
+
+- Gốc mở `observability::make_journal_book({KTM_BOT_JOURNAL_DIR})`; không đặt thì dùng `<botstore.sqlite>.journal`.
+- Gốc đưa sổ vào `WorkerPorts::journal` và gắn nhật ký của bot vào `BotScope` cùng tracer.
+- Worker gọi `journal->flush_all()` mỗi giây trong vòng lặp và khi dừng (gốc không có vòng lặp riêng).
+
+Tiêu chí xong của PR cài đặt:
+
+- `tests/journal_criteria_test.cpp` (CTest `module_worker_journal_criteria`, chạy ở mọi lần build) đạt với
+  `JournalBook` giả. Test kiểm:
+  - có `session` `login-start` và `login-ok`, mỗi loại đúng một dòng, sau dòng giới hạn;
+  - có `intent` và `result` đúng id;
+  - có `config journal-limits` trước dòng đầu khác;
+  - `limits` đổi khi config đổi;
+  - có `error` khi bộ não ném;
+  - `hide` được gọi với mật khẩu trước mọi `record`, và mật khẩu không xuất hiện trong text.
+- PR cài đặt `feat/nhat-ky-bot` đã bỏ cờ `KTMBOT_JOURNAL_CRITERIA`.
+
 ## Build và test riêng
 
 - Target `ktmbot_worker` (`CMakeLists.txt` của module, cài đặt `run.cpp`; contract là public, phần cài đặt private). `run.cpp` chỉ include contract của worker và `libs/gametypes`.

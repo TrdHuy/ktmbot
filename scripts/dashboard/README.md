@@ -58,6 +58,70 @@ Trang chi tiết bot có công tắc **Bật trace**, có hiệu lực sau vài 
 
 Có thể lọc theo loại dòng hoặc chữ, và tải cả file về. Trang đọc file trong `<database>.trace`, hoặc thư mục đặt ở `KTM_BOT_TRACE_DIR` trong `worker_env`. Bản worker cũ chưa có trace sẽ từ chối công tắc.
 
+## Nhật ký từng bot (contract `contract/nhat-ky-bot`)
+
+Trace dùng để soi kỹ một lúc (có gói tin, phải bật). Nhật ký thì luôn có, để anh xem lại bot đã làm gì. Định dạng dòng
+nằm trong `libs/gametypes/src/contract/journal.hpp`. Cách xếp file nằm trong `src/observability/AGENTS.md`, mục "Nhật
+ký".
+
+Thư mục:
+
+- Mặc định là `<database>.journal/<bot_id>/`, hoặc thư mục `KTM_BOT_JOURNAL_DIR` trong `worker_env` (đọc giống trace).
+- Lượt chạy chỉ xem đọc `<run>/bots.sqlite.journal/`.
+
+Đọc (`collector.py`, lớp `Source`):
+
+- `journal(bot_id, kinds=None, q='', since=None, until=None, limit=1000)` trả
+  `{"lines":[{"at":<ms>,"kind":"…","event":"…","text":"…"}],"cut":bool,"usage":{"files":n,"bytes":n,"oldest":<ms|null>,"keep_days":<n|null>,"max_mb":<n|null>}}`.
+  - `lines` là các dòng mới nhất khớp bộ lọc, cũ trước mới sau, tối đa `limit` (trần 5000).
+  - `kinds` là tập con của tên trong `journal_kind_name`.
+  - `q` lọc chữ, không phân biệt hoa thường, trên `event` và `text`.
+  - `since`, `until` là ms epoch, đã tính cả hai đầu.
+  - `cut` là `true` khi còn dòng khớp cũ hơn mà chưa trả.
+  - Dòng không đọc được định dạng thì trả với `kind` là `decision`, `event` là `log`, `at` lấy từ dòng trước.
+  - `keep_days`, `max_mb` lấy từ dòng `config journal-limits` mới nhất trong nhật ký, tức bản worker đang áp. Chưa
+    có dòng đó thì là `null`. Dashboard không viết tên khóa hành vi trong code (`tests/dashboard_test.py`).
+- `journal_file(bot_id, kinds=None, q='', since=None, until=None)` trả `(tên file, bytes)` với các dòng khớp, cũ trước.
+  - Tên file là `<bot_id>-journal-<YYYYMMDD-HHMM từ>-<YYYYMMDD-HHMM tới>.log`.
+  - Trần dung lượng là `TRACE_DOWNLOAD`.
+- Bot không thuộc store, id sai mẫu hoặc tên chứa `/`, `..` thì trả `None`. Đường dẫn file không bao giờ lấy thẳng
+  từ request.
+- Mọi bytes trả ra (xem và tải) đều thay các bí mật của cluster (`secrets`, giống trace) bằng `***`. Đây là bước che thứ
+  hai, sau bước che của worker.
+
+API (`server.py`):
+
+- `GET /api/journal?cluster=|run=&id=&kinds=session,error&q=&since=&until=&limit=` trả kết quả `journal()`. Tham số sai
+  thì báo lỗi "Tham số nhật ký không hợp lệ".
+- `GET /api/journal-file?...` (cùng tham số, không có `limit`) tải về bằng `Content-Disposition: attachment`, dạng
+  `text/plain; charset=utf-8`. Không có dòng nào thì báo "Chưa có nhật ký để tải".
+
+Giao diện, ở trang chi tiết bot:
+
+- Mục **Nhật ký** nằm ngay dưới tình trạng bot, trên mục Trace.
+- Dòng đầu: "Giữ <keep_days> ngày, tối đa <max_mb> MB · đang dùng <dung lượng> · từ <ngày cũ nhất>", lấy từ `usage`.
+- Bộ lọc:
+  - nút bật tắt theo loại: Phiên, Quyết định, Ý định, Kết quả, Lỗi, Config (mặc định bật hết);
+  - khoảng thời gian: 1 giờ, Hôm nay, 7 ngày, Tất cả, hoặc Từ–Tới (`datetime-local`);
+  - ô tìm chữ;
+  - nút **Tải về** tải đúng bộ lọc đang chọn.
+- Danh sách mới nhất ở dưới, mỗi dòng `HH:MM:SS.mmm  <nhãn loại>  <sự kiện>  <nội dung>`. Dòng `error` tô đỏ, dòng
+  `session` đậm.
+- Đang xem cuối danh sách thì tự tải thêm dòng mới mỗi 3 s. Có `cut` thì có nút "Xem cũ hơn" (gọi lại với `until` là
+  dòng cũ nhất đang có).
+- Lượt chạy chỉ xem có cùng mục, chỉ đọc.
+
+Tiêu chí xong của PR cài đặt:
+
+- `tests/dashboard_journal_test.py` (CTest `dashboard_journal_criteria`, chạy ở mọi lần build) đạt. Test kiểm:
+  - lọc theo loại, chữ, thời gian và `limit`/`cut`;
+  - đọc qua nhiều file và nhiều ngày;
+  - che bí mật cả khi xem lẫn khi tải;
+  - từ chối id lạ hoặc đường dẫn lạ;
+  - đủ route API và mục giao diện.
+- Ảnh chụp mục Nhật ký trong PR cài đặt.
+- PR cài đặt `feat/nhat-ky-bot` đã bỏ cờ `KTMBOT_JOURNAL_CRITERIA`.
+
 ## Hành vi từng bot
 
 Trang chi tiết bot có mục **Cấu hình hành vi**, sinh từ schema lấy qua manager (`GET /behavior/schema`): mỗi khóa của

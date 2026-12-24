@@ -194,6 +194,19 @@ Thay `Behavior` cứng và `PolicyValues` (đã xóa ở bước 8) bằng confi
 - Tiêu chí xong: `src/tests/behavior_config_test.cpp` (test `lib_gametypes_behavior_config`) đạt; đã bỏ cờ, chạy ở mọi
   lần build. Bước 8 đã xóa `PolicyValues`, `enabled_activities` và `behavior.hpp` (`struct Behavior`).
 
+## Nhật ký hoạt động từng bot (contract nhat-ky-bot)
+
+- `src/contract/journal.hpp`:
+  - `JournalKind` gồm `session`, `decision`, `intent`, `result`, `error`, `config`; `journal_kind_name` cho tên.
+  - `classify_journal_line` phân loại dòng log của bot theo bảng `kJournalPrefixes` và `kJournalErrorValues`.
+  - `redact_journal_text` che giá trị các trường `kJournalSecretFields`.
+  - `JournalLimits` gồm `journal_keep_days` và `journal_max_mb` của config hành vi.
+  - Hai interface `BotJournal` và `JournalBook`.
+- Các hàm thuần viết inline trong header, không có phần cài đặt ở thư viện. Ghi file là việc của
+  `src/observability`; ai ghi dòng nào do `src/worker` quyết.
+- Tiêu chí của contract: `src/tests/contract_test.cpp` (CTest `lib_gametypes_contract`) kiểm phân loại và che bí mật,
+  và chạy ở mọi lần build.
+
 ## Luôn ở trong game (contract `contract/luon-trong-game`)
 
 Owner chốt 24/12/2026: bot ở trong game như client thật, không tự đăng nhập lại vì bất kỳ lý do gì; chỉ vào lại khi
@@ -212,7 +225,7 @@ người vận hành tắt rồi bật bot trên dashboard.
 
 ## Contract cung cấp
 
-`src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `behavior_config`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
+`src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `behavior_config`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `journal`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
 
 Include bằng đường tương đối tới `libs/gametypes/src/contract/<file>`.
 
