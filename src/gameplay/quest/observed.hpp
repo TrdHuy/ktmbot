@@ -20,6 +20,7 @@ inline std::int64_t number(const Object& o,int key,std::int64_t fallback=0){
 }
 struct ObservedMenu {
     npc::Dialog dialog;
+    std::string text;   // G2C_LuaNPCDialog.Text (thẻ 3): Nghĩa Quân đọc số lượt hôm nay từ đây
     std::map<int,std::string> params;
     std::map<std::int64_t,std::string> labels;
     std::uint64_t serial=0;
@@ -97,6 +98,8 @@ public:
                     if(it!=active_.end()&&it->second.db_id==(*row)[0]){
                         auto progress=(*row)[2];
                         if(progress==-2){completed_.insert(it->first);active_.erase(it);}
+                        // Hủy nhiệm vụ: NotifyUpdateTask(db, task, -1, 0, 0) (TaskDailyArmyManager.cs:786).
+                        else if(progress==-1)active_.erase(it);
                         else if(progress>=0)it->second.progress=progress;
                     }
                 }
@@ -129,6 +132,7 @@ public:
             ObservedMenu m;
             m.serial=serial_;m.dialog.session=authority_;m.dialog.conversation_id=id;
             m.dialog.actor_id=actor;m.dialog.template_id=int(code);m.dialog.observed_at_monotonic_ms=now;
+            if(auto words=wire::get<std::string>(row,3))m.text=*words;
             if(auto options=wire::get<wire::Object>(row,4))
                 for(const auto& [key,value]:*options)if(auto label=std::get_if<std::string>(&value.data)){m.dialog.choices.insert(key);m.labels.emplace(key,*label);}
             if(auto rewards=wire::get<wire::List>(row,5))m.dialog.reward_count=rewards->size();

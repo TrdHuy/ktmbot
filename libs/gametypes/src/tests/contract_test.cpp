@@ -27,7 +27,13 @@ static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorF
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 3);
+static_assert(kBehaviorSchemaVersion == 4);
+// Contract B5: loại nhiệm vụ theo TaskClasses của server, danh sách nhiệm vụ theo loại, Nghĩa Quân chơi được.
+static_assert(int(ktmbot::contracts::QuestKind::main) == 0 && int(ktmbot::contracts::QuestKind::army) == 2 &&
+              int(ktmbot::contracts::QuestKind::pirate) == 4);
+static_assert(std::is_same_v<decltype(&ktmbot::contracts::GameData::quests_of_kind),
+                             std::vector<int> (ktmbot::contracts::GameData::*)(int) const>);
+static_assert(ktmbot::contracts::activities[1].id == "army" && ktmbot::contracts::activities[1].implemented);
 // Contract nhat-ky-bot: sổ nhật ký là interface; tên loại cố định cho file và dashboard.
 static_assert(std::is_abstract_v<BotJournal> && std::is_abstract_v<JournalBook>);
 static_assert(journal_kind_name(JournalKind::session) == "session" && journal_kind_name(JournalKind::decision) == "decision" &&
