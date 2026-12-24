@@ -5,6 +5,7 @@
     #include "../../../libs/gametypes/src/contract/game_data.hpp"
     #include "../../../libs/gametypes/src/contract/game_io.hpp"
     #include "../../../libs/gametypes/src/contract/store.hpp"
+    #include "../../../libs/gametypes/src/contract/journal.hpp"
     #include "../../../libs/gametypes/src/contract/trace.hpp"
     #include <cstdint>
     #include <functional>
@@ -62,6 +63,10 @@
         // đang áp qua store.put_running_behavior (lúc áp bản đầu, mỗi lần APPLIED, và file_ok = false khi INVALID mà vẫn
         // giữ bản cũ), và store.clear_running_behavior(bot, worker_id) khi thôi chạy bot.
         contracts::BehaviorFiles* behavior = nullptr;
+        // Nhật ký hoạt động từng bot (contract nhat-ky-bot, src/worker/AGENTS.md "Nhật ký"). Có thì worker ghi ý định,
+        // kết quả, lỗi và giới hạn giữ nhật ký của từng bot; mọi dòng log bot ghi ra stdout vào nhật ký qua gốc
+        // worker_app.cpp. nullptr chỉ cho test không cần nhật ký. PR cài đặt: gốc luôn truyền sổ thật.
+        contracts::JournalBook* journal = nullptr;
     };
     // Chạy tới khi nhận tín hiệu dừng. world rỗng = mọi world. Trả mã thoát.
     int run(WorkerPorts ports, const std::string& world);
