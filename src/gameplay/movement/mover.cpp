@@ -64,6 +64,10 @@ class GridMover final : public Mover {
         geo::Position target{};
         std::optional<MapGate> gate;
         bool reloading=false,portal_reply=false,portal_entered=false,portal_invalid=false;
+        // Cổng: mã lần thử gửi trong C123; server trả ErrorCode 5 kèm đúng mã này khi vị trí phía server còn ngoài bán
+        // kính cổng (KT_TCPHandler_Map.cs:94-112, :298-303) và không đổi map.
+        std::uint32_t attempt=0;
+        bool out_of_range=false;
     };
     // Chặng đi bộ như client thật (AGENTS.md "Đi như client thật"): một C107 cho cả đường, vị trí dự tính theo thời
     // gian với vận tốc của client (Motion::velocity), tới nơi khi hết thời gian mà server không gửi 161.
@@ -341,6 +345,7 @@ class GridMover final : public Mover {
                 p.reloading=true;return TickResult::reload;
             }
         }else{
+            if(p.out_of_range&&!p.portal_reply&&p.gate)return portal_out_of_range(io);
             if(p.portal_invalid||!p.gate){(void)unresolved(io.finish);fail("invalid portal reply; no replay");return TickResult::failed;}
             if(p.reloading&&newer){
                 proof=reconciled_portal_entry(p.request,view,p.map,p.gate->gate);
@@ -366,6 +371,24 @@ class GridMover final : public Mover {
             <<" generation="<<view.session.connection_generation<<"\n"<<std::flush;
         leg_done(io);
         return arrived_?TickResult::done:TickResult::idle;
+    }
+    // Server từ chối cổng vì vị trí phía server chưa tới bán kính (vị trí server đi theo nhịp 200 ms của
+    // KTPlayerStoryBoardEx_Timer.cs:26 nên có thể chậm hơn vị trí dự tính khi vừa tới tâm cổng). Server trả lời rõ và
+    // không đổi map, nên đóng ý định rejected bằng chính phản hồi đó rồi thử lại như sau 161 (walk_again: stuck_recovery,
+    // stuck_max_repaths, stuck_retry_ms); hết lượt thì bỏ mục tiêu với lý do rõ, không failed.
+    TickResult portal_out_of_range(GameIo& io){
+        const auto p=*pending_;const auto& view=io.view;
+        const auto receipt="server portal out-of-range purpose="+purpose()+";from="+std::to_string(p.map)+
+            ";gate="+std::to_string(p.gate->gate.id)+";to="+std::to_string(p.gate->gate.destination)+
+            ";attempt="+std::to_string(p.attempt)+spot(io);
+        if(!io.finish({p.request,contracts::RequestPhase::rejected,true,true},view.session,receipt,false)){
+            fail("portal journal update rejected");return TickResult::failed;
+        }
+        std::cout<<"main-portal=REJECTED "<<head()<<" reason=out-of-range from="<<p.map<<" gate="<<p.gate->gate.id
+                 <<" to="<<p.gate->gate.destination<<" attempt="<<p.attempt<<spot(io)<<"\n"<<std::flush;
+        pending_.reset();
+        return walk_again(io,"server báo đứng ngoài tầm cổng "+std::to_string(p.gate->gate.id)+" (map "+
+                          std::to_string(p.map)+" -> "+std::to_string(p.gate->gate.destination)+")");
     }
     std::set<int> avoided(int level)const{
         std::set<int> out;
@@ -696,7 +719,7 @@ class GridMover final : public Mover {
         const auto attempt=std::uint32_t(sequence_%UINT32_MAX)+1;
         auto plan=plan_portal(view,io.budget,travel->gate,map,io.schema,attempt,now,now+reply_ms(),intent(io,"portal"));
         if(!plan.command){reason_=plan.result.reason;goal_.reset();return TickResult::idle;}
-        p.kind=Kind::portal;p.request=plan.command->request;p.gate=*travel;
+        p.kind=Kind::portal;p.request=plan.command->request;p.gate=*travel;p.attempt=attempt;
         auto before=purpose()+";map="+std::to_string(map)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
             ";target-x="+std::to_string(int(target.x))+";target-y="+std::to_string(int(target.y))+
             ";portal="+std::to_string(travel->gate.id)+";destination="+std::to_string(travel->gate.destination);
@@ -794,7 +817,13 @@ public:
         if(!pending_||pending_->kind!=Kind::portal||!pending_->gate||!ev.map_reply||
            !contracts::same_authority(pending_->request.session,io.view.session)||!io.view.server_state)return;
         const auto& gate=pending_->gate->gate;const auto& role=io.view.server_state->character.role;
-        if(ev.map_reply->error||ev.map_reply->rejection||ev.map_reply->malformed)pending_->portal_invalid=true;
+        if(const auto& r=ev.map_reply->rejection){
+            // ErrorCode 5 của đúng lần thử này: ngoài tầm cổng, server không đổi map. Mã khác là phản hồi lạ.
+            if(pending_->attempt!=0&&r->first==std::int64_t(pending_->attempt)&&r->second==gate.destination)
+                pending_->out_of_range=true;
+            else pending_->portal_invalid=true;
+        }
+        if(ev.map_reply->error||ev.map_reply->malformed)pending_->portal_invalid=true;
         if(ev.map_reply->transfer){
             pending_->portal_reply=role.number(12)==gate.destination&&role.number(13)==gate.exit.x&&role.number(14)==gate.exit.y;
             pending_->portal_invalid=!pending_->portal_reply;
