@@ -35,6 +35,18 @@ static_assert(std::is_same_v<decltype(&Store::audit_row), std::optional<AuditRow
 static_assert(std::is_same_v<decltype(&Store::settings), std::vector<SettingRow> (Store::*)()>);
 static_assert(std::is_same_v<decltype(AuditRow{}.detail), std::string> && std::is_same_v<decltype(AuditRow{}.id), std::int64_t>);
 static_assert(std::is_same_v<decltype(SettingRow{}.value), std::string>);
+// Contract bản config đang chạy: worker ghi, manager đọc (config/README.md, "Bản đang chạy").
+static_assert(std::is_same_v<decltype(&Store::put_running_behavior), void (Store::*)(const RunningBehavior&)>);
+static_assert(std::is_same_v<decltype(&Store::running_behavior),
+                             std::optional<RunningBehavior> (Store::*)(const std::string&)>);
+static_assert(std::is_same_v<decltype(&Store::clear_running_behavior),
+                             void (Store::*)(const std::string&, const std::string&)>);
+static_assert(std::is_same_v<decltype(RunningBehavior{}.values), std::string> &&
+              std::is_same_v<decltype(RunningBehavior{}.applied_ms), std::int64_t> &&
+              std::is_same_v<decltype(RunningBehavior{}.file_ok), bool>);
+// Contract nội lực: chi phí kỹ năng theo cấp đọc từ config server.
+static_assert(std::is_same_v<decltype(SkillDef{}.cost_type), int> &&
+              std::is_same_v<decltype(SkillDef{}.cost), std::vector<int>>);
 // GET /behavior/schema, /behavior/default trả nguyên văn hai file (giữ x-suggest, x-enum-labels...).
 static_assert(std::is_same_v<decltype(BehaviorSchema{}.text), std::string>);
 static_assert(std::is_same_v<decltype(&BehaviorFiles::defaults), std::string (BehaviorFiles::*)() const>);
@@ -136,5 +148,9 @@ int main() {
     const ItemDef i;
     const bool b4 = !o.restricted && o.barter_item == 0 && o.limit == -1 && m.allow_use_item && m.banned_items.empty() &&
                     i.stack == 1 && i.series == -1 && i.script == 0;
-    return (p.x == 0 && p.y == 0 && !budget.worker_owns_lease && open && b3 && b4) ? 0 : 1;
+    // Mặc định contract nội lực: chưa biết loại chi phí, không tốn gì. Bản đang chạy mới tạo là file hợp lệ.
+    const SkillDef k;
+    const RunningBehavior run;
+    const bool mana = k.cost_type == -1 && k.cost.empty() && run.file_ok && run.problems == "[]" && run.applied_ms == 0;
+    return (p.x == 0 && p.y == 0 && !budget.worker_owns_lease && open && b3 && b4 && mana) ? 0 : 1;
 }

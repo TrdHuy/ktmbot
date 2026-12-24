@@ -43,4 +43,8 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-travel-test src/tests/travel_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-travel-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_travel COMMAND ktmbot-gamedata-travel-test)
+  # Tiêu chí xong của contract nội lực: SkillDef::cost_type, SkillDef::cost theo cấp như server (chạy ở mọi lần build).
+  add_executable(ktmbot-gamedata-skill-cost-test src/tests/skill_cost_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-skill-cost-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_skill_cost COMMAND ktmbot-gamedata-skill-cost-test)
 endif()

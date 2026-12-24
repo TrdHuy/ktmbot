@@ -536,7 +536,48 @@ void load_factions(Source& source, Data& data) {
     });
 }
 
-void load_skills(const Element& skills, Data& data) {
+// Chi phí theo cấp 1..50 của <Value ID="1"> trong <Symbol Name="skill_cost_v">, đúng SkillConfigAttribute.Parse +
+// MakeChildLevel (SkillConfigAttribute.cs:62-159) và SkillDataEx.cs:407-455: Value đọc số nguyên, nội suy bằng float, cấp
+// dưới mốc đầu là 0, sau mốc cuối kéo theo độ dốc đoạn cuối, mỗi cấp lấy (int). Không có symbol thì rỗng.
+std::vector<int> skill_cost(const Element* curve) {
+    constexpr int max_level = 50;   // SkillDataEx.SystemMaxLevel
+    if (!curve) return {};
+    const Element* symbol = nullptr;
+    for (const auto& s : curve->children)
+        if (s.name == "Symbol" && text(s, "Name") == "skill_cost_v") symbol = &s;   // trùng tên: bản sau ghi đè
+    if (!symbol) return {};
+    std::vector<int> cost(max_level, 0);
+    const Element* value = nullptr;
+    for (const auto& v : symbol->children)
+        if (v.name == "Value" && as_int(text(v, "ID")) == 1) value = &v;
+    if (!value) return cost;   // server có symbol nhưng không có Value 1: nValue[0] = 0 ở mọi cấp
+    std::map<int, float> marks;   // Level -> Value; trùng Level thì bản sau ghi đè như Dictionary của server
+    for (const auto& m : value->children) {
+        if (m.name != "SkillLevelValue") continue;
+        const auto level = as_int(text(m, "Level"));
+        const auto amount = as_int(text(m, "Value"));
+        if (level && amount) marks[*level] = static_cast<float>(*amount);
+    }
+    if (marks.empty()) return cost;
+    std::map<int, float> levels = marks;
+    float last_delta = 0;
+    for (auto it = std::next(marks.begin()); it != marks.end(); ++it) {
+        const auto& [l0, v0] = *std::prev(it);
+        const auto& [l1, v1] = *it;
+        const float delta = (v1 - v0) / static_cast<float>(l1 - l0);
+        for (int j = l0 + 1; j < l1; ++j) levels[j] = v0 + delta * static_cast<float>(j - l0);
+        last_delta = delta;
+    }
+    const auto& [last_level, last_value] = *marks.rbegin();
+    for (int j = last_level + 1; j <= max_level; ++j) levels[j] = last_value + last_delta * static_cast<float>(j - last_level);
+    for (int j = 1; j <= max_level; ++j)
+        if (const auto it = levels.find(j); it != levels.end()) cost[j - 1] = static_cast<int>(it->second);
+    return cost;
+}
+
+void load_skills(const Element& skills, const Element& properties, Data& data) {
+    std::map<std::string, const Element*> curves;
+    each(properties, "Skill", [&](const Element& e) { curves[text(e, "Name")] = &e; });
     each(skills, "Skill", [&](const Element& e) {
         const auto id = as_int(text(e, "ID"));
         if (!id) return;
@@ -550,6 +591,10 @@ void load_skills(const Element& skills, Data& data) {
         def.aura = truthy(text(e, "IsArua"));
         def.weapon_limit = loose(e, "WeaponLimit");
         def.horse_limit = truthy(text(e, "HorseLimit"));
+        // Contract nội lực: loại và chi phí theo cấp (KTSkillManager.cs:383-402).
+        def.cost_type = loose(e, "SkillCostType", -1);
+        const auto curve = curves.find(text(e, "Properties"));
+        def.cost = skill_cost(curve == curves.end() ? nullptr : curve->second);
         data.skill_defs.emplace(*id, std::move(def));
     });
 }
@@ -949,7 +994,8 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     data->chain = main_chain(data->quests);
     const auto catalog = load_monsters(source.document("Config/KT_Monster/Monsters.xml"));
     const auto skills = source.document("Config/KT_Skill/SkillData.xml");
-    data->attack = load_attack(skills, source.document("Config/KT_Skill/SkillPropertiesLua.xml"));
+    const auto properties = source.document("Config/KT_Skill/SkillPropertiesLua.xml");
+    data->attack = load_attack(skills, properties);
 
     // Sắp theo ID để thứ tự đọc (và SHA) cố định.
     std::map<int, MapEntry> entries;
@@ -964,7 +1010,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     std::vector<NpcScript> npc_scripts;
     for (const auto& [id, entry] : entries) load_map(source, id, entry.level, entry.code, entry.type, catalog, *data, npc_scripts);
     if (data->maps.empty()) fail("không nạp được map nào");
-    load_skills(skills, *data);
+    load_skills(skills, properties, *data);
     load_factions(source, *data);
     load_items(source, *data);
     load_services(source, std::move(npc_scripts), *data);

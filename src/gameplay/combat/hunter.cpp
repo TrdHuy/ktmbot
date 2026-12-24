@@ -2,6 +2,7 @@
 // tiêu, tiếp cận, đi tới vùng quái, đi map khác) và QuestResources::hunts_from.
 // B4: mỗi đòn chọn kỹ năng qua attack_skills (kỹ năng nhánh đã học, đúng vũ khí đang cầm, mạnh nhất trước), thêm đòn
 // thường theo loại vũ khí đã học, cuối cùng là đòn thường GameData; server từ chối kỹ năng thì thử kỹ năng kế.
+// Contract nội lực: bỏ kỹ năng thiếu tài nguyên (cast_shortage) trước khi gửi; bị từ chối kỹ năng thì không vào lại game.
 // Đi lại qua Mover; thuốc và thức ăn thuộc Survival nên không nằm ở đây.
 #include "contract/combat.hpp"
 #include "quest_hunt.hpp"
@@ -48,6 +49,7 @@ class BasicHunter final : public Hunter {
     std::uint64_t next_=0,wait_until_=0,sequence_=0;
     unsigned attempts_=0,rejections_=0;
     int kills_=0;
+    int low_skill_=0;   // kỹ năng đứng đầu đang thiếu tài nguyên đã log main-hunt=LOW (0: không có)
     bool moving_=false,failed_=false;
     std::optional<geo::Position> chase_to_;   // đích đang đi tới quái (để đổi đích giữa đường như client đuổi)
     std::string reason_,last_block_;
@@ -179,6 +181,16 @@ class BasicHunter final : public Hunter {
         }
         return out;
     }
+    // Log một lần khi kỹ năng đứng đầu chuyển sang thiếu tài nguyên (contract nội lực, AGENTS combat).
+    void log_low(const GameIo& io,const Candidate& c,int code,const Vitals& v)const{
+        const auto& cost=data_->skill(c.id)->cost;
+        const auto need=cost[std::size_t(c.learned.level+c.learned.bonus-1)];
+        const char* resource=code==17?"hp":code==18?"stamina":"mp";
+        const auto have=code==17?v.hp:code==18?v.stamina:v.mp;
+        std::cout<<"main-hunt=LOW skill="<<c.id<<" need="<<need<<" have="<<have<<" resource="<<resource
+                 <<" task="<<task()<<"\n"<<std::flush;
+        trace(io,"cast","skill=",c.id," need=",need," have=",have," resource=",resource);
+    }
     bool skill_ready(const Candidate& c,std::uint64_t now){
         if(now<action_until_)return false;
         auto& cd=cooldowns_[c.id];
@@ -267,7 +279,8 @@ class BasicHunter final : public Hunter {
                 skip_until_[skill]=now+skip_ms(*denied);
                 action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
                 std::cout<<"main-hunt=SKIP skill="<<skill<<" ack="<<*denied<<" task="<<task()<<"\n"<<std::flush;
-                next_=now+decision_ms();last_block_.clear();return TickResult::reload;
+                // Contract nội lực: vào lại game không sửa được nội lực, vũ khí hay phái, nên không trả reload.
+                next_=now+decision_ms();last_block_.clear();return TickResult::working;
             }
             if(!HuntReceipt::transient_denial(*denied)||++rejections_>std::uint64_t(config_->integer("hunt_reject_limit"))){
                 fail("cast denial outside recovery policy");return TickResult::failed;
@@ -377,10 +390,20 @@ public:
                                    float(config_->integer("hunt_target_radius")));
         const auto* mob=scene.monster(id);
         const auto ctx=cast_context(world,seen->learned,view.session.role_id);
-        std::vector<Candidate> usable;
-        for(const auto& c:candidates(ctx,seen->learned))
-            if(auto it=skip_until_.find(c.id);it==skip_until_.end()||now>=it->second)usable.push_back(c);
-        if(usable.empty()){block("no attack skill usable now (learned, weapon, server refusals)");return TickResult::working;}
+        std::vector<Candidate> usable;bool short_any=false;int lead_short=0;
+        const Vitals vitals{role.number(16),role.number(18),role.number(20)};
+        for(const auto& c:candidates(ctx,seen->learned)){
+            if(auto it=skip_until_.find(c.id);it!=skip_until_.end()&&now<it->second)continue;
+            // Contract nội lực: bỏ kỹ năng server chắc chắn từ chối vì thiếu sinh lực/nội lực/thể lực (không gửi gói).
+            if(const auto code=cast_shortage(*data_,c.id,c.learned.level,c.learned.bonus,vitals)){
+                if(!short_any&&usable.empty()){lead_short=c.id;if(c.id!=low_skill_)log_low(io,c,*code,vitals);}
+                short_any=true;continue;
+            }
+            usable.push_back(c);
+        }
+        low_skill_=lead_short;
+        if(usable.empty()){block(short_any?"not enough hp/mp/stamina for any attack skill":
+                                 "no attack skill usable now (learned, weapon, server refusals)");return TickResult::working;}
         const auto& lead=usable.front();
         trace(io,"hunt","task=",task_id()," progress=",kills_," visible=",seen->monsters.size()," target=",id,
               " distance=",mob?(here-mob->point).length():-1.f," skill=",lead.id," range=",lead.range);

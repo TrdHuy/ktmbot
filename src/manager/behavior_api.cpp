@@ -49,12 +49,27 @@ Response get_override(c::BehaviorFiles& files, c::BehaviorScope scope, const std
     return Response{200, "{\"json\":" + v.raw + ",\"sha\":" + json::quote(sha256_hex(content)) + ",\"problems\":[]}"};
 }
 
+// Contract bản config đang chạy (config/README.md, "Bản đang chạy"): bản worker báo, chỉ khi bot đang chạy. Store lỗi
+// khi đọc thì null, không làm hỏng request.
+std::string running_json(c::Store& store, const c::BotRecord& bot, const std::string& sha) {
+    if (bot.status != "starting" && bot.status != "online" && bot.status != "recovering") return "null";
+    std::optional<c::RunningBehavior> run;
+    try { run = store.running_behavior(bot.id); } catch (const std::exception&) { return "null"; }
+    if (!run) return "null";
+    return "{\"sha\":" + json::quote(run->sha) + ",\"values\":" + embed(run->values.empty() ? "{}" : run->values) +
+           ",\"worker\":" + json::quote(run->worker) + ",\"applied_ms\":" + std::to_string(run->applied_ms) +
+           ",\"checked_ms\":" + std::to_string(run->checked_ms) + ",\"file_ok\":" + (run->file_ok ? "true" : "false") +
+           ",\"problems\":" + embed(run->problems.empty() ? "[]" : run->problems) +
+           ",\"matches\":" + (run->sha == sha ? "true" : "false") + "}";
+}
+
 Response effective(c::Store& store, c::BehaviorFiles& files, const std::string& id) {
     const auto bot = store.bot(id);
     if (!bot) return problem(404, "bot:" + id, "", "không có bot " + id);
     const auto r = files.load(*bot);
     std::string out = "{\"bot\":" + json::quote(id) + ",\"values\":" + (r.config ? r.config->json() : std::string("{}")) +
-                      ",\"sha\":" + json::quote(r.config ? r.config->sha() : std::string()) + ",";
+                      ",\"sha\":" + json::quote(r.config ? r.config->sha() : std::string()) +
+                      ",\"running\":" + running_json(store, *bot, r.config ? r.config->sha() : std::string()) + ",";
     return Response{200, out + problems_json(r.problems).substr(1)};
 }
 

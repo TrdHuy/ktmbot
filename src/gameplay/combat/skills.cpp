@@ -1,5 +1,6 @@
 // attack_skills (contract B4): kỹ năng tấn công phái đã học, đúng vũ khí đang cầm, mạnh nhất trước.
 // Server kiểm ở KTSkillManager.cs:283-360 (UseSkill_CheckCondition): bị động, sai vũ khí, sai phái/nhánh, đang cưỡi.
+// cast_shortage (contract nội lực): thiếu sinh lực, nội lực, thể lực theo SkillDef::cost (KTSkillManager.cs:383-402).
 #include "contract/combat.hpp"
 #include <algorithm>
 #include <tuple>
@@ -39,5 +40,20 @@ std::vector<int> attack_skills(const contracts::GameData& data, const CastContex
     for (const auto& p : picks) out.push_back(p.id);
     if (const auto* basic = data.basic_attack()) out.push_back(basic->id);
     return out;
+}
+
+// Contract nội lực: đúng phép so của server (KTSkillManager.cs:383-402), chi phí theo cấp hiệu lực = cấp + bonus.
+std::optional<int> cast_shortage(const contracts::GameData& data, int skill, int level, int bonus, const Vitals& vitals) {
+    const auto* def = data.skill(skill);
+    if (!def || def->cost.empty() || level <= 0) return std::nullopt;
+    const int effective = level + bonus;
+    if (effective < 1 || effective > static_cast<int>(def->cost.size())) return std::nullopt;
+    const std::int64_t need = def->cost[static_cast<std::size_t>(effective - 1)];
+    switch (def->cost_type) {
+    case 0: return vitals.hp < need ? std::optional<int>(17) : std::nullopt;        // Not_Enough_Life
+    case 1: return vitals.mp < need ? std::optional<int>(3) : std::nullopt;         // Not_Enough_Mana
+    case 2: return vitals.stamina < need ? std::optional<int>(18) : std::nullopt;   // Not_Enough_Stamina
+    default: return std::nullopt;
+    }
 }
 } // namespace ktmbot::gameplay::combat

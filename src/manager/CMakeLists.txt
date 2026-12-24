@@ -8,4 +8,8 @@ target_link_libraries(ktmbot_manager PRIVATE Threads::Threads OpenSSL::Crypto)
 if(BUILD_TESTING)
   add_test(NAME manager_http COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/manager_http_test.py"
            "$<TARGET_FILE:ktmbot-manager>" "${CMAKE_SOURCE_DIR}/config")
+  # Tiêu chí xong của contract bản config đang chạy (chạy ở mọi lần build).
+  add_executable(ktmbot-manager-running-criteria-test tests/running_criteria_test.cpp)
+  target_link_libraries(ktmbot-manager-running-criteria-test PRIVATE ktmbot_manager ktmbot_lib_gametypes)
+  add_test(NAME module_manager_running_criteria COMMAND ktmbot-manager-running-criteria-test)
 endif()

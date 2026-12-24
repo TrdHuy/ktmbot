@@ -159,17 +159,17 @@
     "potion_mp_percent": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 99, "x-unit": "%",
       "x-label": "Uống bình nội lực khi nội lực dưới",
-      "description": "Phần trăm nội lực tối đa. 0 là không uống bình nội lực."
+      "description": "Phần trăm nội lực tối đa. 0 là không uống và không mua bình nội lực. Hết nội lực thì Hunter chỉ đánh thường (server từ chối kỹ năng thiếu nội lực)."
     },
     "potion_min": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "bình",
       "x-label": "Mua bình khi còn ít hơn",
-      "description": "Số bình dùng được trong túi dưới mức này thì mua lại cho đủ potion_stock. 1 là chỉ mua khi hết (như hiện tại)."
+      "description": "Số bình dùng được trong túi (tính riêng bình máu và bình nội lực, mỗi loại khi ngưỡng của nó khác 0) dưới mức này thì mua lại cho đủ potion_stock. 1 là chỉ mua khi hết."
     },
     "potion_stock": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "bình",
       "x-label": "Số bình mua lại khi hết",
-      "description": "Hết bình dùng được thì mua lại cho đủ số này. 0 là không mua bình."
+      "description": "Hết bình dùng được (từng loại: máu, nội lực) thì mua lại cho đủ số này. 0 là không mua bình."
     },
     "potion_max_uses": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 1, "maximum": 100000, "x-unit": "lần",

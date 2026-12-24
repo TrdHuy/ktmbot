@@ -45,6 +45,38 @@ máu. Nguyên nhân: Hunter chỉ dùng `basic_attack()`, và kỹ năng nhánh 
   - Chạy thật (agent điều phối): cùng nhân vật ở map 38 có `main-hunt=HIT skill=` khác đòn thường và sát thương mỗi
     đòn lớn hơn 15.
 
+## Kiểm nội lực trước khi ra đòn (contract nội lực)
+
+Ca chạy thật (PR #81, nghiệm thu config hành vi, bot `ktb01d764f1`): tắt "Tự ăn" với `potion_mp_percent = 0`, nội lực
+còn 23/203 mà Hunter vẫn ra đòn 194; server trả `ack=3` (`UseSkillResult.Not_Enough_Mana`, kiểm ở
+`KTSkillManager.cs:383-402`, trừ ở `UseSkill_DoSkillCost` `KTSkillManager.cs:456-493`), `main-hunt=SKIP skill=194 ack=3`
+8 lần và bot vào lại game sau mỗi lần (nhánh từ chối kỹ năng trả `TickResult::reload`).
+
+- Nguồn dữ liệu: `SkillDef::cost_type`, `SkillDef::cost` (contract nội lực của `libs/gametypes`, đọc từ
+  `SkillData.xml` và `SkillPropertiesLua.xml`). Sinh lực, nội lực, thể lực là thẻ 16, 18, 20 của nhân vật.
+- `cast_shortage(data, skill, level, bonus, vitals)` (`contract/combat.hpp`, cài ở `skills.cpp`): trả mã server sẽ trả
+  (17, 3, 18) khi thiếu, `nullopt` khi đủ hay không có bảng chi phí. Không có ngưỡng của bot.
+- Mỗi đòn, trước `plan_cast`: bỏ mọi ứng viên có `cast_shortage(...)` khác `nullopt` với cấp và bonus đã học (45000).
+  Không gửi gói, không đặt `skip_until_`, không tính vào `hunt_reject_limit`. Đòn thường (1..6, `cost` rỗng) không bị
+  bỏ nên khi thiếu nội lực cho mọi kỹ năng thì Hunter đánh thường; nội lực hồi đủ (thức ăn, bình của Survival, hồi tự
+  nhiên) thì đòn kế tiếp dùng lại kỹ năng theo `hunt_skill_order`. Không còn ứng viên nào (GameData không có đòn
+  thường) thì chặn với lý do `not enough hp/mp/stamina for any attack skill`.
+- Log một lần mỗi khi kỹ năng đứng đầu chuyển từ đủ sang thiếu (không lặp mỗi nhịp):
+  `main-hunt=LOW skill=<id> need=<chi phí> have=<giá trị> resource=<hp|mp|stamina> task=<mã>`; vết `cast` có cùng
+  trường.
+- Server vẫn từ chối vì thiếu tài nguyên (3, 17, 18: nội lực bot thấy cũ hơn server) hay lỗi riêng khác của kỹ năng
+  (`HuntReceipt::skill_denial`): bỏ qua kỹ năng như hiện nay, đóng ý định `rejected`, trả `working`, **không trả
+  `TickResult::reload`** (không vào lại game). Nạp lại trạng thái không làm nội lực hồi, nên không phải cách xử lý.
+- Không thêm khóa config hành vi: lọc theo chi phí là luật server (gửi thì chắc chắn bị từ chối); đánh thường là đường
+  duy nhất server luôn nhận khi thiếu. Uống bình nội lực thuộc Survival (`potion_mp_percent`, xem AGENTS survival).
+- Tiêu chí xong của PR cài đặt:
+  - `tests/mana_criteria_test.cpp` (`module_gameplay_combat_mana_criteria`) đạt, bỏ điều kiện `KTMBOT_MANA_CRITERIA`
+    cho test này.
+  - `hunter_test.cpp` vẫn đạt (ca "server từ chối kỹ năng (3)" giữ nguyên ý: đòn sau dùng kỹ năng kế).
+  - Chạy thật (agent điều phối, server QA): `food_eat = false`, `potion_mp_percent = 0`, bot săn tới khi nội lực dưới chi
+    phí 194 thì có `main-hunt=LOW skill=194 ... resource=mp` rồi `main-hunt=HIT skill=6`, không có `ack=3` lặp lại và không
+    có `disconnect`/vào lại game do săn quái trong 5 phút.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
@@ -57,6 +89,7 @@ máu. Nguyên nhân: Hunter chỉ dùng `basic_attack()`, và kỹ năng nhánh 
 
 - Target `ktmbot_gameplay_combat` (contract là public, phần cài đặt private).
 - `ctest -R module_gameplay_combat` chạy test trong `tests/` của module (gồm `module_gameplay_combat_impl` thử factory với cổng giả).
+- `module_gameplay_combat_mana_criteria` (tiêu chí xong contract nội lực) chạy ở mọi lần build.
 
 ## Điều cấm
 

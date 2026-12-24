@@ -98,6 +98,8 @@ public:
         // Authority metadata for gameplay intents is additive: old A-stage journal rows
         // remain unresolved and block dispatch until explicitly reconciled.
         exec("CREATE TABLE IF NOT EXISTS gameplay_intent_authority (bot_id TEXT NOT NULL,intent_id TEXT NOT NULL,world TEXT NOT NULL,role_id INTEGER NOT NULL,lease_epoch INTEGER NOT NULL,connection_generation INTEGER NOT NULL,PRIMARY KEY(bot_id,intent_id),FOREIGN KEY(bot_id,intent_id) REFERENCES intents(bot_id,intent_id))");
+        // Contract bản config đang chạy (config/README.md, "Bản đang chạy"): mỗi bot một dòng, worker ghi đè.
+        exec("CREATE TABLE IF NOT EXISTS behavior_running (bot_id TEXT PRIMARY KEY,worker TEXT NOT NULL,sha TEXT NOT NULL,values_json TEXT NOT NULL,applied_ms INTEGER NOT NULL,checked_ms INTEGER NOT NULL,file_ok INTEGER NOT NULL,problems_json TEXT NOT NULL)");
         exec("CREATE INDEX IF NOT EXISTS idx_bot_world_status ON bots(world,desired)");
         exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_role_unique ON bots(role_id) WHERE role_id>0");
         sqlite3_busy_timeout(db_,75);
@@ -399,6 +401,29 @@ public:
         std::vector<contracts::SettingRow> out;
         while(q.step()==SQLITE_ROW)out.push_back({q.value(0),q.value(1),q.value(2),q.value(3)});
         return out;
+    }
+    // Contract bản config đang chạy: trạng thái, không ghi audit.
+    void put_running_behavior(const contracts::RunningBehavior& r) override{
+        require(!r.bot.empty()&&r.bot.size()<=160,"Invalid running behavior bot");
+        Statement q(db_,"INSERT INTO behavior_running(bot_id,worker,sha,values_json,applied_ms,checked_ms,file_ok,problems_json) "
+                        "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(bot_id) DO UPDATE SET worker=excluded.worker,sha=excluded.sha,"
+                        "values_json=excluded.values_json,applied_ms=excluded.applied_ms,checked_ms=excluded.checked_ms,"
+                        "file_ok=excluded.file_ok,problems_json=excluded.problems_json");
+        q.text(1,r.bot);q.text(2,r.worker);q.text(3,r.sha);q.text(4,r.values);q.integer(5,r.applied_ms);
+        q.integer(6,r.checked_ms);q.integer(7,r.file_ok?1:0);q.text(8,r.problems);
+        require(q.step()==SQLITE_DONE,"running behavior write failed");
+    }
+    std::optional<contracts::RunningBehavior> running_behavior(const std::string& bot) override{
+        Statement q(db_,"SELECT bot_id,worker,sha,values_json,applied_ms,checked_ms,file_ok,problems_json FROM behavior_running WHERE bot_id=?");
+        q.text(1,bot);
+        const int rc=q.step();
+        if(rc==SQLITE_DONE)return {};
+        require(rc==SQLITE_ROW,"running behavior read failed");
+        return contracts::RunningBehavior{q.value(0),q.value(1),q.value(2),q.value(3),q.number(4),q.number(5),q.number(6)!=0,q.value(7)};
+    }
+    void clear_running_behavior(const std::string& bot,const std::string& worker) override{
+        Statement q(db_,"DELETE FROM behavior_running WHERE bot_id=? AND worker=?");q.text(1,bot);q.text(2,worker);
+        require(q.step()==SQLITE_DONE,"running behavior clear failed");
     }
     std::int64_t audit_count() override{Statement s(db_,"SELECT COUNT(*) FROM audit");require(s.step()==SQLITE_ROW,"Audit read failed");return s.number(0);}
 };
