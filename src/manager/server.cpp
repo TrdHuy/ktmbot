@@ -1,6 +1,5 @@
 #include "contract/manager.hpp"
-#include "../../libs/gametypes/src/contract/behavior.hpp"
-#include "../../libs/gametypes/src/contract/activity.hpp"
+#include "behavior_api.hpp"
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <netinet/in.h>
@@ -17,6 +16,7 @@
 #include <map>
 #include <vector>
 #include <optional>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <stdexcept>
@@ -81,8 +81,14 @@ std::string json_effective(contracts::Store& store,const contracts::BotRecord& b
     }return out+"}}";
 }
 using Result=Response;
-Result route(contracts::Store& store,const std::string& method,const std::string& path,
-             const std::map<std::string,std::string>& q){
+// Contract config-hanh-vi: khóa có trong schema hành vi chỉ sửa qua /behavior (config/README.md, mục "API manager").
+std::optional<Result> behavior_key(contracts::BehaviorFiles* behavior,const std::string& key){
+    if(!behavior||!behavior->schema().find(key))return std::nullopt;
+    return Result{422,behavior::problems_json({{"settings",key,"khóa hành vi sửa qua /behavior"}})};
+}
+Result route(contracts::Store& store,contracts::BehaviorFiles* behavior,const std::string& method,const std::string& path,
+             const std::map<std::string,std::string>& q,const std::string& body){
+    if(behavior)if(auto r=behavior::route(store,*behavior,method,path,q,body))return *r;
     auto id=val(q,"id");
     if(method=="GET" && path=="/health")return Result{200,"{\"status\":\"ok\",\"db\":\"open\"}"};
     if(method=="GET" && path=="/metrics")return Result{200,"{\"bots\":"+std::to_string(store.bots().size())+",\"audited_actions\":"+std::to_string(store.audit_count())+"}"};
@@ -105,10 +111,12 @@ Result route(contracts::Store& store,const std::string& method,const std::string
         store.desired(id,desired);return Result{200,"{\"id\":"+escape(id)+",\"desired\":"+escape(desired)+"}"};
     }
     if(method=="POST" && path=="/config"){
+        if(auto r=behavior_key(behavior,val(q,"key")))return *r;
         store.config_set(val(q,"scope"),val(q,"subject"),val(q,"key"),val(q,"value"),val(q,"actor","operator"),val(q,"dry_run")=="1");
         return Result{200,std::string("{\"status\":\"validated\",\"dry_run\":")+(val(q,"dry_run")=="1"?"true":"false")+"}"};
     }
     if(method=="POST" && path=="/config-reset"){
+        if(auto r=behavior_key(behavior,val(q,"key")))return *r;
         store.config_unset(val(q,"scope"),val(q,"subject"),val(q,"key"),val(q,"actor","operator"));
         return Result{200,"{\"status\":\"reset\"}"};
     }
@@ -118,7 +126,8 @@ Result route(contracts::Store& store,const std::string& method,const std::string
     return Result{404,"{\"error\":\"unknown endpoint\"}"};
 }
 std::string respond(int code,const std::string& body){
-    auto label=code==200?"OK":code==201?"Created":code==400?"Bad Request":code==401?"Unauthorized":code==404?"Not Found":"Internal Server Error";
+    auto label=code==200?"OK":code==201?"Created":code==400?"Bad Request":code==401?"Unauthorized":code==404?"Not Found":
+        code==409?"Conflict":code==422?"Unprocessable Entity":"Internal Server Error";
     return "HTTP/1.1 "+std::to_string(code)+" "+label+"\r\nContent-Type: application/json\r\nContent-Length: "+std::to_string(body.size())+"\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n"+body;
 }
 bool equals_secret(const std::string& actual,const std::string& expected){
@@ -128,9 +137,29 @@ bool equals_secret(const std::string& actual,const std::string& expected){
     for(size_t i=0;i<maxlen;++i)d |= (i<actual.size()?actual[i]:0)^(i<expected.size()?expected[i]:0);
     return d==0;
 }
-} // namespace
-
-Response handle_request(contracts::Store& store,const std::string& request,const std::string& secret){
+constexpr std::size_t kMaxBody=65536;
+constexpr std::size_t kMaxRequest=16384+kMaxBody;
+// Độ dài thân theo Content-Length (0 nếu không có); -1 nếu sai.
+long long content_length(std::string_view headers){
+    long long n=0;std::size_t pos=0;
+    while(pos<headers.size()){
+        auto end=headers.find("\r\n",pos);if(end==std::string_view::npos)end=headers.size();
+        auto line=headers.substr(pos,end-pos);
+        constexpr std::string_view name="content-length:";
+        if(line.size()>name.size()){
+            std::string lower(line.substr(0,name.size()));
+            std::transform(lower.begin(),lower.end(),lower.begin(),[](unsigned char c){return char(std::tolower(c));});
+            if(lower==name){
+                auto v=line.substr(name.size());while(!v.empty()&&v.front()==' ')v.remove_prefix(1);
+                auto [p,ec]=std::from_chars(v.data(),v.data()+v.size(),n);
+                if(ec!=std::errc{}||p!=v.data()+v.size()||n<0)return -1;
+            }
+        }
+        pos=end+2;
+    }
+    return n;
+}
+Response handle(contracts::Store& store,contracts::BehaviorFiles* behavior,const std::string& request,const std::string& secret){
     try{
         if(secret.empty())return Result{401,"{\"error\":\"unauthorized\"}"};
         const auto end=request.find("\r\n\r\n");if(end==std::string::npos)return Result{400,"{\"error\":\"incomplete headers\"}"};
@@ -145,12 +174,50 @@ Response handle_request(contracts::Store& store,const std::string& request,const
         }
         // Every endpoint, including /health, is protected by the admin secret.
         if(!equals_secret(auth,"Bearer "+secret))return Result{401,"{\"error\":\"unauthorized\"}"};
+        const auto length=content_length(std::string_view(request).substr(0,end+2));
+        if(length<0||static_cast<std::size_t>(length)>kMaxBody)return Result{400,"{\"error\":\"invalid body length\"}"};
+        if(request.size()<end+4+static_cast<std::size_t>(length))return Result{400,"{\"error\":\"incomplete body\"}"};
+        const auto body=request.substr(end+4,static_cast<std::size_t>(length));
         auto qm=path.find('?');auto uri=path.substr(0,qm);
         auto args=qm==std::string::npos?std::map<std::string,std::string>{}:query(std::string_view(path).substr(qm+1));
-        return route(store,method,uri,args);
+        return route(store,behavior,method,uri,args,body);
     }catch(const std::exception& e){return Result{400,"{\"error\":"+escape(e.what())+"}"};}
 }
-int serve(contracts::Store& store,int port,const std::string& secret){
+// Đọc đủ header và thân (Content-Length) trong hạn 1 giây.
+std::string receive(int client){
+    std::string request;char buf[4096];const auto deadline=current_ms()+1000;
+    std::size_t want=0;
+    while(request.size()<kMaxRequest&&current_ms()<deadline){
+        ssize_t n=recv(client,buf,sizeof buf,MSG_DONTWAIT);
+        if(n>0){
+            request.append(buf,n);
+            if(!want){
+                const auto end=request.find("\r\n\r\n");
+                if(end!=std::string::npos){
+                    const auto length=content_length(std::string_view(request).substr(0,end+2));
+                    if(length<0||static_cast<std::size_t>(length)>kMaxBody)break;
+                    want=end+4+static_cast<std::size_t>(length);
+                }
+            }
+            if(want&&request.size()>=want)break;
+        }
+        else if(n==0)break;
+        else if(errno==EAGAIN||errno==EINTR){pollfd p{client,POLLIN,0};poll(&p,1,40);}
+        else break;
+    }
+    return request;
+}
+// Gửi đủ phản hồi trong hạn 1 giây: client chậm không giữ được manager.
+void transmit(int client,const std::string& data){
+    std::size_t sent=0;const auto deadline=current_ms()+1000;
+    while(sent<data.size()&&current_ms()<deadline){
+        pollfd p{client,POLLOUT,0};if(poll(&p,1,100)<=0)continue;
+        ssize_t n=send(client,data.data()+sent,data.size()-sent,MSG_NOSIGNAL|MSG_DONTWAIT);
+        if(n>0)sent+=static_cast<std::size_t>(n);
+        else if(n<0&&errno!=EAGAIN&&errno!=EINTR)break;
+    }
+}
+int serve_loop(contracts::Store& store,contracts::BehaviorFiles* behavior,int port,const std::string& secret){
     try{
         signal(SIGINT,handler);signal(SIGTERM,handler);
         int fd=::socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);require(fd>=0,"socket failed");
@@ -165,23 +232,26 @@ int serve(contracts::Store& store,int port,const std::string& secret){
             if(ready==0||!(pfd.revents&POLLIN))continue;
             int client=accept4(fd,nullptr,nullptr,SOCK_CLOEXEC|SOCK_NONBLOCK);
             if(client<0)continue;
-            std::string request; char buf[2048];const auto deadline=current_ms()+1000;
-            while(request.size()<16384&&current_ms()<deadline){
-                ssize_t n=recv(client,buf,sizeof buf,MSG_DONTWAIT);
-                if(n>0){request.append(buf,n);if(request.find("\r\n\r\n")!=std::string::npos)break;}
-                else if(n==0)break;
-                else if(errno==EAGAIN||errno==EINTR){pollfd p{client,POLLIN,0};poll(&p,1,40);}
-                else break;
-            }
-            auto response=handle_request(store,request,secret);auto data=respond(response.status,response.body);
-            // Small bounded replies only. A slow malicious client must not block the manager.
-            pollfd sendp{client,POLLOUT,0};if(poll(&sendp,1,100)>0){
-                (void)send(client,data.data(),data.size(),MSG_NOSIGNAL|MSG_DONTWAIT);
-            }
+            auto request=receive(client);
+            auto response=handle(store,behavior,request,secret);
+            transmit(client,respond(response.status,response.body));
             close(client);
         }
         close(fd);std::cout<<"manager-stop=PASS\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<"manager-error="<<e.what()<<"\n";return 1;}
+}
+} // namespace
+
+Response handle_request(contracts::Store& store,const std::string& request,const std::string& secret){
+    return handle(store,nullptr,request,secret);
+}
+Response handle_request(contracts::Store& store,contracts::BehaviorFiles& behavior,const std::string& request,
+                        const std::string& secret){
+    return handle(store,&behavior,request,secret);
+}
+int serve(contracts::Store& store,int port,const std::string& secret){return serve_loop(store,nullptr,port,secret);}
+int serve(contracts::Store& store,contracts::BehaviorFiles& behavior,int port,const std::string& secret){
+    return serve_loop(store,&behavior,port,secret);
 }
 } // namespace ktmbot::manager

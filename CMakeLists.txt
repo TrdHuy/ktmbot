@@ -22,6 +22,7 @@ target_link_libraries(ktmbot-pool-poc PRIVATE ktmcore::ktmcore PkgConfig::CURL_P
 add_executable(ktmbot-manager app/ktmbot-manager.cpp)
 target_compile_features(ktmbot-manager PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_manager ktmbot_persistence)
+# Chương trình manager mở thư mục config hành vi (open_behavior_files của libs/gametypes) rồi đưa cho manager.
 # Chương trình ở app/ chỉ gọi run_worker; file lắp ráp gốc src/worker_app.cpp dựng các module con
 # (persistence, session, observability, gameplay, viewer) rồi gọi worker::run. Target module link ở cuối file.
 add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
@@ -35,6 +36,7 @@ add_subdirectory(src/viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 # Gốc (worker_app.cpp) nạp GameData (libs/gametypes) rồi đưa vào worker.
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
+target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")
