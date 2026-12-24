@@ -171,8 +171,7 @@ Thay `Behavior` cứng và `PolicyValues` (đã xóa ở bước 8) bằng confi
   `when`), khóa là phần tử đầu của `left`. `stamp` gồm đường dẫn, mtime ns, kích thước, inode của file ghi đè;
   schema và default đọc một lần lúc `open_behavior_files`.
 - Tiêu chí xong: `src/tests/behavior_config_test.cpp` (test `lib_gametypes_behavior_config`) đạt; đã bỏ cờ, chạy ở mọi
-  lần build. Bước 8 đã xóa `PolicyValues`, `enabled_activities`; `behavior.hpp` chỉ còn cho persistence/manager, xóa
-  khi PR cài đặt Store bỏ `Behavior::known`.
+  lần build. Bước 8 đã xóa `PolicyValues`, `enabled_activities` và `behavior.hpp` (`struct Behavior`).
 
 ## Contract cung cấp
 

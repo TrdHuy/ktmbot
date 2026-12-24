@@ -8,7 +8,7 @@
 //   default → worlds/<world>.json → groups/<group>.json → bots/<bot_id>.json, lớp sau đè lớp trước theo từng khóa.
 // - Config sai schema thì không có BehaviorConfig: bot không chạy với config sai (xem BehaviorFiles).
 //
-// Thay `Behavior` (behavior.hpp, chỉ còn cho persistence/manager tới PR cài đặt Store) và `PolicyValues` (đã xóa).
+// Thay `Behavior` (behavior.hpp) và `PolicyValues`, cả hai đã xóa ở bước 8 (config/README.md "Chuyển đổi").
 #include "store.hpp"
 #include <cstddef>
 #include <cstdint>

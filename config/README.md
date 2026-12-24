@@ -251,10 +251,9 @@ Mỗi bước là một PR riêng vào nhánh tích hợp; đường cũ chạy 
    `Brain::set_activities`, tham số `policy` của các `make_*` (kể cả `BrainConfig::policy`), `enabled_activities` và
    `activity_order(map)`, `movement::route_rules(PolicyValues)`; xóa giá trị mặc định thành viên của `RouteRules`; thêm
    `party_mode`, `party_partner` (`x-version` 2, chỉ thêm khóa nên file ghi đè cũ không cần chuyển). `game_io.hpp`
-   không include `behavior.hpp` nữa; `behavior.hpp` chỉ còn cho persistence/manager, xóa cùng overload cũ của manager
-   khi PR cài đặt Store bỏ `Behavior::known` (bước 4). CTest `behavior_hardcode` bỏ cờ, chạy ở mọi lần build cho mọi
-   module trong bảng "Tiêu chí xong" đã đạt; `libs/gametypes`, `src/persistence`, `scripts/dashboard` vào danh sách khi
-   PR cài đặt Store và dashboard đạt.
+   không include `behavior.hpp` nữa; xóa `behavior.hpp` (`struct Behavior`), vì PR cài đặt Store (bước 4) đã bỏ
+   `Behavior::known` khỏi persistence/manager. CTest `behavior_hardcode` bỏ cờ, chạy ở mọi lần build cho mọi module
+   trong bảng "Tiêu chí xong".
 
 | Khóa cũ (settings) | Khóa mới | Đổi giá trị |
 |---|---|---|
@@ -285,7 +284,7 @@ của schema đọc kèm giá trị dự phòng, và các hằng viết cứng t
 
 | Module | Tiêu chí xong |
 |---|---|
-| `libs/gametypes` | `lib_gametypes_behavior_config` đạt (bỏ cờ); `behavior_hardcode` PASS khi xóa `behavior.hpp` (sau PR cài đặt Store) |
+| `libs/gametypes` | `lib_gametypes_behavior_config` đạt (bỏ cờ); `behavior_hardcode` PASS (bước 8 xóa `behavior.hpp`) |
 | `src/persistence`, `src/manager` | API `/behavior*` như bảng trên; `Store::audit`/`audits`/`audit_row`/`settings` cài trong persistence; `behavior-migrate` chuyển đủ settings của DB QA và `policy.txt`/file ngưỡng khi có `<knowledge_dir> <world>`; `/config` từ chối khóa hành vi; test HTTP: 200, 409, 422 |
 | `src/worker`, `src/worker_app.cpp` | test `run()`: config sai thì bot `config_invalid`, không xin lease; đổi file thì `set_behavior_config` trong ≤ 2 s; file sai lúc chạy giữ bản cũ và log `INVALID`; không còn `KTM_BOT_MAIN_QUEST_DIR` |
 | `src/gameplay` (brain) | chuyển `set_behavior_config` cho mọi con; `activity_check_ms` từ config; không còn `expand()` |
