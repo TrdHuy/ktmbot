@@ -16,7 +16,7 @@ ktmcore::session::Outgoing::chat, ktmcore::protocol::Family/Guild and
 ktmcore::session::World::team/character role state. Commands:
 159 chat, 50017 party create, 50016 invite, 50027 request,
 50018 accept or leader approve, 50025 leave, 50083 family apply,
-50091 family quit, 50117/50119 guild response, 50112 guild quit.
+50091 family quit, 50117/50119 guild response, 50121 guild quit (50112 là giải tán bang, không bao giờ gửi).
 All outbound actions must be validated again at worker dispatch against the
 current SessionIdentity/owner lease/generation and time budget.
 

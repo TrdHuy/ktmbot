@@ -133,7 +133,8 @@ namespace ktmbot::social {
         ktmcore::serialization::Bytes(result.body->begin(),result.body->end())};
 }
 
-// Guild quit is explicitly gated and processed by the real core permission check.
+// Guild quit is explicitly gated and processed by the real core permission check. Rời bang là 50121 thân guildID
+// (client KT_TCPHandler_Guild.cs:431-436, server :1486-1595); 50112 là giải tán bang (server :1369-1460).
 [[nodiscard]] inline std::optional<ktmcore::serialization::Frame> encode_guild_leave(
     const Action& action, ktmcore::session::World& world) {
     if (action.kind!=ActionKind::guild_leave ||
@@ -144,7 +145,7 @@ namespace ktmbot::social {
     if (actor.guild!=action.team) return {};
     const auto result=world.guild.request(actor,{ktmcore::protocol::GuildOp::quit,0,0,true});
     if (!result.body) return {};
-    return ktmcore::serialization::Frame{50112,
+    return ktmcore::serialization::Frame{50121,
         ktmcore::serialization::Bytes(result.body->begin(),result.body->end())};
 }
 

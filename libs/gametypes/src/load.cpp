@@ -474,6 +474,11 @@ void load_map(Source& source, int id, int level, const std::string& code, const 
         }
     }
     info.allow_revive_at_pos = flag(setting.child("Revive"), "AllowReviveAtPos");
+    // B6 (GameMap.cs:375-381): quyền tổ đội của map. Thiếu thẻ <Team> hoặc thuộc tính thì cờ đó false.
+    const auto* team = setting.child("Team");
+    info.team = {flag(team, "AllowTeam"), flag(team, "AllowCreateTeam"), flag(team, "AllowInviteToTeam"),
+                 flag(team, "AllowJoinTeam"), flag(team, "AllowLeaveTeam"), flag(team, "AllowKickFromTeam"),
+                 flag(team, "AllowChangeTeamLeader")};
 
     each(source.document(dir + "npcs.xml"), "NPC", [&](const Element& e) {
         const int npc = number(e, "Code");

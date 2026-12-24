@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 5,
+  "x-version": 6,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -21,7 +21,8 @@
     {"id": "thu_thap", "label": "Thu thập (hái vật)"},
     {"id": "tim_npc", "label": "Tìm NPC"},
     {"id": "nhip", "label": "Nhịp thao tác"},
-    {"id": "to_doi", "label": "Tổ đội"},
+    {"id": "to_doi", "label": "Tổ đội và đi theo đội trưởng"},
+    {"id": "gia_toc_bang", "label": "Gia tộc và bang hội"},
     {"id": "ky_thuat", "label": "Nâng cao: thời gian chờ và ngân sách tính toán"}
   ],
   "x-checks": [
@@ -31,7 +32,9 @@
      "message": "food_batch phải không nhỏ hơn food_min, nếu không bot mua xong vẫn thiếu"},
     {"left": ["potential_manual_strength", "potential_manual_dexterity", "potential_manual_stamina", "potential_manual_energy"],
      "op": ">", "value": 0, "when": {"key": "potential_mode", "equals": "manual"},
-     "message": "Chia tay điểm tiềm năng cần ít nhất một tỉ lệ lớn hơn 0"}
+     "message": "Chia tay điểm tiềm năng cần ít nhất một tỉ lệ lớn hơn 0"},
+    {"left": "follow_distance", "op": ">", "right": "arrival_tolerance", "factor": 2,
+     "message": "follow_distance phải lớn hơn hai lần arrival_tolerance, nếu không bot đổi đích liên tục quanh đội trưởng"}
   ],
   "properties": {
     "activity_order": {
@@ -533,13 +536,59 @@
       "type": "string", "x-group": "to_doi", "x-kind": "behavior", "enum": ["off", "lead", "join"],
       "x-enum-labels": {"off": "Không tổ đội", "lead": "Lập đội và mời party_partner", "join": "Nhận lời mời của party_partner"},
       "x-label": "Tổ đội",
-      "description": "Thay khóa party.mode của PolicyValues. off: không tạo, mời hay nhận đội (bộ não hiện chưa chạy tổ đội). lead/join cần party_partner và luật tổ đội của lượt chạy QA cô lập."
+      "description": "off: không tạo, mời hay nhận đội, không tự rời đội đang có. lead: chưa có đội thì lập đội (map cho phép), rồi mời từng người trong party_partner đang đứng cùng map. join: nhận lời mời của người trong party_partner, bỏ qua lời mời khác. Không bao giờ tự rời đội. Quyền tổ đội của map lấy từ MapSetting.xml của server."
     },
     "party_partner": {
       "type": "array", "x-group": "to_doi", "x-kind": "behavior",
       "x-label": "Bạn đồng đội",
-      "description": "Thay khóa party.partner: tên nhân vật cần mời (lead) hoặc nhận lời mời từ (join). Rỗng là chưa chọn; party_mode khác off mà rỗng thì tổ đội dừng với lý do.",
+      "description": "Tên nhân vật cần mời (lead) hoặc nhận lời mời từ (join), tối đa 5 vì đội tối đa 6 người (KTTeamManager.MaxTeamSize). Rỗng là chưa chọn; party_mode khác off mà rỗng thì tổ đội không làm gì và báo lý do.",
       "items": {"type": "string", "pattern": "^[^\\s,]{1,64}$"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 5
+    },
+    "follow_leader": {
+      "type": "boolean", "x-group": "to_doi", "x-kind": "behavior",
+      "x-label": "Đi theo đội trưởng",
+      "description": "Bot ở trong đội và không phải đội trưởng thì đi theo đội trưởng, tạm dừng hoạt động của mình (nhiệm vụ, mua bán đồ); sống sót và nhặt đồ vẫn chạy. Đội trưởng rời đội hay thoát game thì bot làm tiếp hoạt động của mình."
+    },
+    "follow_distance": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 100, "maximum": 1900, "x-unit": "đơn vị map",
+      "x-label": "Khoảng cách theo",
+      "description": "Xa đội trưởng hơn khoảng này thì bot đi lại gần. Dưới 2000 để còn nhận kinh nghiệm và tiến độ giết quái của đội (server chỉ chia cho đồng đội cùng map trong 2000 quanh quái chết). Phải lớn hơn hai lần arrival_tolerance."
+    },
+    "follow_cross_map": {
+      "type": "boolean", "x-group": "to_doi", "x-kind": "behavior",
+      "x-label": "Theo sang map khác",
+      "description": "Đội trưởng sang map khác (cổng, Xa Phu) thì bot đi tới map đó theo đường đi an toàn (route_*). Tắt thì bot ở lại làm hoạt động của mình tới khi đội trưởng về cùng map. Đội trưởng ở phụ bản hoặc map không có đường thì bot không theo."
+    },
+    "social_retry_ms": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 5000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Chờ trước khi thử lại",
+      "description": "Mời vào đội không thấy người đó vào, xin vào gia tộc chưa được duyệt, không tìm thấy gia tộc hay không có đường tới đội trưởng thì chờ khoảng này mới thử lại. Mỗi lời mời hiện thông báo cho người nhận nên không mời dày."
+    },
+    "family_mode": {
+      "type": "string", "x-group": "gia_toc_bang", "x-kind": "behavior", "enum": ["off", "join", "leave"],
+      "x-enum-labels": {"off": "Không làm gì với gia tộc", "join": "Xin vào gia tộc family_name", "leave": "Rời gia tộc đang ở"},
+      "x-label": "Gia tộc",
+      "description": "join: chưa có gia tộc thì tìm family_name trong danh sách gia tộc của server và gửi đơn xin vào, chờ tộc trưởng hoặc tộc phó duyệt; đang ở gia tộc khác thì không tự rời. leave: rời gia tộc (cũng rời bang của gia tộc); tộc trưởng không tự rời. Không tạo hay giải tán gia tộc."
+    },
+    "family_name": {
+      "type": "array", "x-group": "gia_toc_bang", "x-kind": "behavior",
+      "x-label": "Tên gia tộc",
+      "description": "Gia tộc muốn vào khi family_mode = join. Bot tra mã gia tộc theo tên lúc chạy. Rỗng là chưa chọn.",
+      "items": {"type": "string", "pattern": "^[^\\s,:]{1,64}$"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 1
+    },
+    "guild_mode": {
+      "type": "string", "x-group": "gia_toc_bang", "x-kind": "behavior", "enum": ["off", "accept", "leave"],
+      "x-enum-labels": {"off": "Không làm gì với bang hội", "accept": "Nhận lời chiêu mộ của bang guild_name", "leave": "Đưa gia tộc rời bang"},
+      "x-label": "Bang hội",
+      "description": "Server tính bang theo gia tộc: thành viên vào bang cùng gia tộc, chỉ tộc trưởng nhận lời chiêu mộ hay đưa cả gia tộc rời bang. accept: bot là tộc trưởng, gia tộc chưa có bang thì nhận lời chiêu mộ của bang guild_name, bỏ qua bang khác. leave: bot là tộc trưởng và không phải bang chủ thì đưa gia tộc rời bang. Không tạo hay giải tán bang."
+    },
+    "guild_name": {
+      "type": "array", "x-group": "gia_toc_bang", "x-kind": "behavior",
+      "x-label": "Tên bang hội",
+      "description": "Bang được nhận lời chiêu mộ khi guild_mode = accept. Rỗng là chưa chọn.",
+      "items": {"type": "string", "pattern": "^[^\\s,:]{1,64}$"},
       "uniqueItems": true, "minItems": 0, "maxItems": 1
     }
   }

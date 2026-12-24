@@ -196,6 +196,19 @@ map 55) vì bot không biết điểm thu thập ở đâu. `load_game_data` ove
   `respawn_ms` 20000, `script` 300001, `interrupt_on_damage`; mọi nhiệm vụ `collect` trong `main_line()` có ít nhất một
   điểm `target_id` trên `target_map`, vị trí đi được.
 
+## Quyền tổ đội của map (contract B6)
+
+Thay bảng map viết tay trong `party.txt` của lượt chạy QA (quyền tạo, mời, vào, rời đội theo map):
+
+- `MapInfo::team` (`TeamRules`): thẻ `<Team>` của `MapConfig/<map>/MapSetting.xml`, đúng bảy thuộc tính server đọc
+  (`AllowTeam`, `AllowCreateTeam`, `AllowInviteToTeam`, `AllowJoinTeam`, `AllowLeaveTeam`, `AllowKickFromTeam`,
+  `AllowChangeTeamLeader`; `GameServer KiemThe/Logic/Map/GameMap.cs:375-381`). Giá trị `"true"`/`"false"` không phân
+  biệt hoa thường như `bool.Parse`. Thiếu thẻ hoặc thuộc tính thì cờ đó `false`, nạp vẫn được (server sẽ hỏng ở map đó,
+  bot không thao tác đội). 292/292 MapSetting.xml của config QA có thẻ này.
+- Đội tối đa 6 người là hằng của server (`KTTeamManager.MaxTeamSize`, `Logic/Manager/Player/Features/KTTeamManager.cs:17`),
+  không có trong config: module tổ đội ghi hằng kèm dòng trích dẫn, không đặt ở đây.
+- Tiêu chí xong: `src/tests/team_map_load_test.cpp` (test `gamedata_team_map`) đạt, chạy ở mọi lần build; `real_config_probe` in thêm `team` của map 6 và một map `AllowTeam = false`.
+
 ## Config hành vi (contract config-hanh-vi)
 
 Thay `Behavior` cứng và `PolicyValues` (đã xóa ở bước 8) bằng config JSON theo schema, mỗi bot một file (chi tiết ở

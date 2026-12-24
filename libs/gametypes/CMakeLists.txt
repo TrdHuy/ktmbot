@@ -64,4 +64,8 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-gather-real-config-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_gather_real_config COMMAND ktmbot-gamedata-gather-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(gamedata_gather_real_config PROPERTIES SKIP_RETURN_CODE 77)
+  # Tiêu chí xong của contract B6: MapInfo::team từ thẻ <Team> của MapSetting.xml (src/AGENTS.md).
+  add_executable(ktmbot-gamedata-team-map-test src/tests/team_map_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-team-map-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_team_map COMMAND ktmbot-gamedata-team-map-test)
 endif()

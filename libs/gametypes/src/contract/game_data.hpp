@@ -34,6 +34,20 @@ struct MapInfo {
     bool allow_pk = false;                // MapSetting.xml <Base AllowPK>
     int sit_heal_hp = 0;                  // MapSetting.xml <Base SitHealHP>: máu hồi mỗi nửa giây khi ngồi
     bool allow_revive_at_pos = false;     // MapSetting.xml <Revive AllowReviveAtPos> (hồi sinh tại chỗ, lựa chọn 2)
+    // B6. Quyền tổ đội của map: MapSetting.xml <Team ...>, server đọc ở GameMap.cs:375-381 và chặn từng gói đội theo
+    // đúng cờ (KT_TCPHandler_Team.cs:68, 154, 276, 457, 535, 774, 883). Vào map AllowTeam = false thì server tự cho
+    // rời đội (KPlayer_Events.cs:855-858). Thiếu thẻ <Team> hay thuộc tính thì cờ đó false: không thao tác đội ở map
+    // không rõ quyền.
+    struct TeamRules {
+        bool allow = false;               // AllowTeam
+        bool create = false;              // AllowCreateTeam (50017)
+        bool invite = false;              // AllowInviteToTeam (50016)
+        bool join = false;                // AllowJoinTeam (50018 nhận lời, 50027 xin vào)
+        bool leave = false;               // AllowLeaveTeam (50025)
+        bool kick = false;                // AllowKickFromTeam (50021)
+        bool change_leader = false;       // AllowChangeTeamLeader (50022)
+    };
+    TeamRules team;
 };
 
 struct NpcSpot { int map = 0; int npc = 0; Point at; };

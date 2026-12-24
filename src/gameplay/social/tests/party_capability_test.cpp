@@ -1,9 +1,11 @@
 // make_party: party_mode, party_partner đọc từ config hành vi (tests/behavior_fixture.hpp dựng từ schema và mặc định
 // thật); thư mục luật QA qua Ports::rules_dir. off thì không gửi gì; thiếu đối tác, thiếu luật hoặc chưa có config
-// thì failed với lý do.
+// thì failed với lý do (lane QA); rules_dir rỗng là chế độ thật (contract B6).
 #include "../contract/social.hpp"
 #include "behavior_fixture.hpp"
+#include "../journal.hpp"
 #include <ktmcore/session/batch.hpp>
+#include <cctype>
 #include <filesystem>
 #include <unistd.h>
 #include <fstream>
@@ -56,10 +58,10 @@ int main(){try{
         p->set_behavior_config(fixture::behavior(R"({"party_mode":"lead"})"));
         check(w.tick(*p)==c::TickResult::failed&&has(*p,"party_partner"),"lead cần party_partner");
     }
-    {   // join có đối tác mà không có thư mục luật: failed nêu Ports::rules_dir.
+    {   // join có đối tác, không có thư mục luật: chế độ thật (B6). Không có GameData thì idle có lý do, không gửi gì.
         World w;auto p=g::social::make_party(nullptr,{});
         p->set_behavior_config(fixture::behavior(R"({"party_mode":"join","party_partner":["BanDong"]})"));
-        check(w.tick(*p)==c::TickResult::failed&&has(*p,"rules_dir"),"join cần thư mục luật");
+        check(w.tick(*p)==c::TickResult::idle&&has(*p,"GameData")&&w.sent.empty(),"chế độ thật thiếu GameData: idle");
     }
     {   // Luật sai dạng: failed nêu luật tổ đội không hợp lệ.
         const auto bad=dir/"bad";fs::create_directories(bad);std::ofstream(bad/"party.txt")<<"x\n";
@@ -72,6 +74,22 @@ int main(){try{
         p->set_behavior_config(fixture::behavior(R"({"party_mode":"lead","party_partner":["BanDong"]})"));
         const auto r=w.tick(*p);
         check(r!=c::TickResult::failed&&r!=c::TickResult::idle,"lead đủ config và luật: phiên tổ đội chạy, lý do: "+p->status().reason);
+    }
+    {   // Mã ý định của tổ đội và gia tộc qua được Store::token (chỉ chữ, số, '_' và '-'; src/persistence/store.hpp):
+        // mã có '.' thì nhật ký thật từ chối mọi lần gửi (ca 175 của #101).
+        for(const std::string cap:{"b6.party","b6.clan"}){
+            World w;std::string id;std::uint64_t seq=0;
+            const c::CoreStateView view{w.id,&w.receiver.world,w.now,false};
+            const c::WorkerBudget budget{w.id,1,0,4096,1,true,true,true};
+            const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string&){id=r.intent_id;return true;};
+            const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
+            const c::Send send=[](int,std::span<const std::uint8_t>){return true;};
+            c::GameIo io{view,budget,w.receiver,w.schema,w.now,start,finish,send};
+            const auto intent=g::social::detail::send_intent(io,cap,seq,15000,50017,"",cap,0,"team=-1");
+            bool token=!id.empty()&&id.size()<=64;
+            for(char ch:id)token=token&&(std::isalnum(static_cast<unsigned char>(ch))||ch=='_'||ch=='-');
+            check(intent&&intent->request.capability_id==cap&&token,"mã ý định "+cap+" hợp lệ với Store::token: "+id);
+        }
     }
     fs::remove_all(dir);
     std::cout<<"gameplay-social-party=PASS checks="<<checks<<"\n";return 0;

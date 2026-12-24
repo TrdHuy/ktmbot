@@ -48,7 +48,8 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 96 khóa trong 16 nhóm (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân" và mục "Hái vật").
+Hiện có 104 khóa trong 17 nhóm, `x-version` 6 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+và nhóm "Gia tộc và bang hội").
 
 ## Hợp nhất
 
@@ -244,7 +245,10 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `stuck_reload_timeout_ms` | ky_thuat | `movement-recovery.txt` | 15000 |
 | `journal_keep_days` `journal_max_mb` | ky_thuat | chưa có: contract nhat-ky-bot thêm nhật ký từng bot (`libs/gametypes/src/contract/journal.hpp`), `x-version` 3 | 14, 64 |
 | `party_mode` | to_doi | `party.mode` của `PolicyValues` (`social/party_capability.cpp:55`); bộ não chưa dựng tổ đội nên thực tế không tổ đội | off (bước 8) |
-| `party_partner` | to_doi | `party.partner` của `PolicyValues` (`party_capability.cpp:56`) | [] (bước 8) |
+| `party_partner` | to_doi | `party.partner` của `PolicyValues` (`party_capability.cpp:56`) | [] (bước 8); B6 cho tối đa 5 |
+| `follow_leader` `follow_distance` `follow_cross_map` | to_doi | chưa có (B6); `social::Policy::follow_*` của `engine.hpp` không ai dựng | false, 300, true |
+| `social_retry_ms` | to_doi | chưa có (B6) | 60000 |
+| `family_mode` `family_name` `guild_mode` `guild_name` | gia_toc_bang | chưa có (B6); `social::Policy::family_*`, `guild_*` của `engine.hpp` không ai dựng | off, [], off, [] |
 
 Không đưa vào schema:
 
@@ -360,6 +364,38 @@ Thêm, bớt, đổi tên hoặc đổi kiểu khóa là đổi contract: PR ri�
 `kBehaviorSchemaVersion`, cập nhật `behavior.default.json` (owner duyệt giá trị mới), kèm bước chuyển file ghi đè cũ
 trong `behavior-migrate`. Đổi mô tả, nhãn hay khoảng hẹp lại thì không tăng phiên bản, nhưng vẫn là PR contract.
 
+## Contract B6: đi theo đội trưởng, gia tộc, bang hội (`x-version` 6)
+
+Chi tiết hành vi ở `src/gameplay/social/AGENTS.md` (mục "Contract B6") và `src/gameplay/AGENTS.md` (bộ não). Khóa mới
+(chỉ thêm khóa và nới `maxItems` của `party_partner`, file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên
+`x-version` 6; 3, 4, 5 là của nhat-ky-bot, B5, hái vật merge trước):
+
+| Khóa | Kiểu | Ý nghĩa |
+|---|---|---|
+| `follow_leader` | boolean | Ở trong đội và không phải đội trưởng thì đi theo đội trưởng, tạm dừng hoạt động |
+| `follow_distance` | integer 100–1900 | Xa hơn thì đi lại gần; `x-checks`: lớn hơn 2 × `arrival_tolerance` |
+| `follow_cross_map` | boolean | Theo sang map khác bằng đường đi an toàn (`route_*`) |
+| `social_retry_ms` | integer 5000–3600000 | Chờ trước khi mời lại, xin vào gia tộc lại, tìm đường tới đội trưởng lại |
+| `family_mode` | `off` `join` `leave` | Xin vào `family_name` hoặc rời gia tộc; không tạo, không giải tán |
+| `family_name` | danh sách 0–1 tên | Tên gia tộc, bot tra mã theo tên trong danh sách của server lúc chạy |
+| `guild_mode` | `off` `accept` `leave` | Tộc trưởng nhận lời chiêu mộ của `guild_name` hoặc đưa gia tộc rời bang |
+| `guild_name` | danh sách 0–1 tên | Tên bang được nhận lời chiêu mộ |
+
+`party_mode` đổi nghĩa khi không có thư mục luật QA (bộ não dựng như vậy): lập đội, mời, nhận lời theo quyền đội của
+map trong `MapSetting.xml` (`GameData::map(id)->team`), không chat, không tự rời đội.
+
+Phiên bản: #94 (B5) và #97 (hái vật) cùng nâng lên 3. Thứ tự merge đề xuất #94 (3) → #97 (4) → B6 (5); PR nào merge
+lệch thứ tự thì lấy bản tiếp theo của bản đang có trên nhánh tích hợp, gộp ghi chú phiên bản trong `behavior_config.hpp`.
+
+Tiêu chí xong (ba test đạt, chạy ở mọi lần build):
+
+| Module | Test | Tiêu chí |
+|---|---|---|
+| `libs/gametypes` | `gamedata_team_map` (`src/tests/team_map_load_test.cpp`) | Bảy cờ `<Team>` của MapSetting.xml; thiếu thẻ thì false; đổi config nạp lại thấy ngay |
+| `src/gameplay/social` | `module_gameplay_social_b6_criteria` (`tests/b6_criteria_test.cpp`) | Tổ đội thật, Follower, gia tộc, bang hội như `social/AGENTS.md` |
+| `src/gameplay` (bộ não) | `module_gameplay_b6_criteria` (`tests/b6_criteria_test.cpp`) | Dựng ba con, theo đội trưởng thì dừng hoạt động và Outfitter, `entry` theo `plan_route` |
+| Ca 175 (agent điều phối) | | Hai bot (hoặc một người chơi client thật làm đội trưởng): bật `party_mode` và `follow_leader` trên dashboard, đội trưởng đi trong map rồi qua cổng; ảnh trang xem live lúc thành viên đi theo và sau khi sang map mới; log `party=CONFIRMED`, `follow=MOVE`, `follow=MAP`. Gia tộc: bot xin vào gia tộc có sẵn, tộc trưởng duyệt trên client, log `family=JOINED` |
+
 ## Tiêu chí xong
 
 `tests/behavior_hardcode_test.py` (CTest `behavior_hardcode`, chạy ở mọi lần build từ bước 8) in bảng PASS/FAIL
@@ -380,6 +416,6 @@ của schema đọc kèm giá trị dự phòng, và các hằng viết cứng t
 | `economy` | `equip*`, `buy_weapon`, `enhance*`, `sell*` (cả `sell_where`, `sell_kinds`, `sell_forged`), `buy_max_spend`, `trade_money` (Buyer, Outfitter và Crafter cùng dùng; Crafter hiện chỉ bạc khóa), `craft_allow_cost` từ config; PASS |
 | `loot` | `loot`, `loot_*` từ config; `loot = false` thì không nhặt; Gatherer đọc `gather_*`, `decision_ms`, `reply_ms` từ config; PASS |
 | `build` | `build_*`, `potential_*`, `skill_auto`, `decision_ms`, `reply_ms` từ config; `split_potential`/`plan_skill_points` nhận cách chia, thứ tự từ config; không còn `role_ % n` cố định; PASS |
-| `social` | `party_mode`, `party_partner` từ config; `party_mode = off` thì không gửi gì; không dùng `PolicyValues`; PASS |
+| `social` | `party_mode`, `party_partner` từ config; `party_mode = off` thì không gửi gì; không dùng `PolicyValues`; PASS. B6: `follow_*`, `social_retry_ms`, `family_*`, `guild_*` từ config, `module_gameplay_social_b6_criteria` đạt (mục "Contract B6" bên dưới) |
 | dashboard | form sinh từ schema (thêm khóa vào schema là hiện trên form, không sửa Python/JS); test `dashboard` sửa, về mặc định, 409, 422; PASS |
 | Ca 175 (agent điều phối) | đổi `potion_hp_percent` của một bot trên dashboard thì log `behavior-config=APPLIED` và bot uống theo ngưỡng mới, không vào lại game |

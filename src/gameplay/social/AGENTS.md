@@ -4,25 +4,151 @@ Trạng thái: đã chuyển
 
 ## Làm gì
 
-Tổ đội: tạo, mời, nhận lời, rời đội, chat theo luật. Sau này: đi theo đội trưởng, gia tộc, bang hội.
+Tổ đội: tạo, mời, nhận lời, rời đội, chat theo luật. Contract B6: đi theo đội trưởng, vào/rời gia tộc, nhận lời chiêu
+mộ và rời bang hội theo config hành vi.
 
 ## Contract cung cấp
 
-`make_party(data, ports)` trả `Capability` của tổ đội.
+`make_party(data, ports)` trả `Capability` của tổ đội; `make_follower(data, {mover, entry})` trả `Follower`;
+`make_clan(data)` trả `Capability` của gia tộc và bang hội (`contract/social.hpp`).
 
 Config hành vi (contract `config/README.md`): Capability override `set_behavior_config` và đọc ở mỗi nhịp
-`party_mode` (`off`, `lead`, `join`) và `party_partner` (tên nhân vật đồng đội, tối đa một). `off` thì `tick` trả
-`idle`, không gửi gì. `lead`/`join` mà `party_partner` rỗng, `Ports::rules_dir` rỗng hoặc luật trong đó sai thì `tick`
-trả `failed`, `status().reason` nêu rõ. Chưa nhận config thì `tick` trả `failed`. Đổi `party_mode`/`party_partner` giữa
-chừng chỉ có hiệu lực ở phiên tổ đội sau (lần `interrupted` kế tiếp), vì `PartySession` giữ đối tác của đội đang lập.
+`party_mode` (`off`, `lead`, `join`) và `party_partner` (tên nhân vật đồng đội, tối đa 5). `off` thì `tick` trả
+`idle`, không gửi gì. Chưa nhận config thì `tick` trả `failed`.
 
-`Ports::rules_dir`: thư mục luật tổ đội của lượt chạy QA cô lập (`party.txt`, `chat.txt`, tùy chọn `party-leave.txt`),
-là dữ liệu triển khai do nơi dựng truyền vào, không phải khóa hành vi. Bộ não chưa dựng tổ đội.
+`Ports::rules_dir` khác rỗng: lane QA cô lập như cũ (`party.txt`, `chat.txt`, tùy chọn `party-leave.txt`), dữ liệu
+triển khai do nơi dựng truyền vào, không phải khóa hành vi. `lead`/`join` mà `party_partner` rỗng hoặc luật trong thư
+mục sai thì `tick` trả `failed`, `status().reason` nêu rõ. Đổi `party_mode`/`party_partner` giữa chừng chỉ có hiệu lực ở
+phiên tổ đội sau (lần `interrupted` kế tiếp), vì `PartySession` giữ đối tác của đội đang lập. `rules_dir` rỗng: chế độ
+thật, mục "Tổ đội thật" bên dưới (contract B6).
+
+## Contract B6: đi theo đội trưởng, gia tộc, bang hội
+
+### Khảo sát (server `ktmbot-gs/GameServer/KiemThe` `c0f5a92`, GameDB `kiemthe-linux/GameDBServer` `2a977bc`, client `kiemthe-linux/Client` `fdc42ff`, config `ktmbot-qa/bundle/resources`)
+
+| Câu hỏi | Kết quả | Dẫn chứng |
+|---|---|---|
+| Client có chế độ theo đội trưởng không | Không. `KTLeaderMovingManager` là di chuyển của chính nhân vật mình điều khiển ("Leader" là nhân vật của mình): `ChaseTarget` cứ 0,2 s bước về phía một sprite tới khi trong `distance`, dùng khi đi tới tầm kỹ năng. Auto đánh chỉ tự mời người đứng gần vào đội, không đi theo ai | Client `Assets/Scripts/FSPlay/KiemVu/Logic/KTLeaderMovingManager.cs:50-117`; `Control/Component/Skill/SkillManager_UseSkill.cs:575`; `Logic/AutoFight/KTAutoFightManager_Team.cs:19-51` |
+| Thành viên biết đội trưởng ở đâu | Server gửi 50023 cho từng thành viên mỗi 5 s: RoleID, MapCode, PosX, PosY, HP, MaxHP, ảnh, phái của mọi người trong đội. Khác map hoặc khác phụ bản thì PosX, PosY, HP = -1 nhưng MapCode vẫn là map thật. Cùng màn hình thì thấy thực thể người chơi (ktmcore `World::character.peers`, thẻ 12, 13, 14) | `Network/KT_TCPHandler_Team.cs:1029-1065`; `Core/Player/KPlayer_Events.cs:77, 593-605`; ktmcore `src/session/social_frames.cpp:89-98`, `src/protocol/team.cpp:151-166` |
+| Đội trưởng qua cổng, Xa Phu | Đội giữ nguyên khi đổi map (`OnPreChangeMap` không đụng đội). Vào map `AllowTeam = false` thì server tự cho rời đội. Server không kéo thành viên theo: người chơi tự đi tới map đó | `Core/Player/KPlayer_Events.cs:797-829, 855-858` |
+| Đội trưởng rời đội, thoát game | Thoát game thì rời đội. Đội trưởng rời thì người đầu tiên còn lại lên đội trưởng, server gửi 50022 cho cả đội | `Logic/Core/KTLogic.cs:889-893`; `Core/Player/KPlayer_Events.cs:611-660` |
+| Chia kinh nghiệm | Thành viên cùng map, trong 2000 quanh quái chết, còn sống mới được chia. Kinh nghiệm quái nhân (100 + số người) / 100, lấy 90 %; người dứt điểm nhận cả phần đó, người khác 60 % (`KD_MAX_TEAMATE_EXP_SHARE`). Tiến độ nhiệm vụ giết quái (`TaskTypes.KillMonster`) cũng tính cho những người này | `Core/Monster/MonsterDeadHelper.cs:697-765`; `KTGlobal.cs:97` |
+| Chia đồ rơi | Gói rơi ghi đội của người giết; mọi thành viên đội đó nhặt được, người ngoài phải chờ hết thời gian thuộc về | `Core/Item/GoodsPackManager.cs:496-519` |
+| Quyền đội theo map | Bảy cờ trong thẻ `<Team>` của `MapConfig/<map>/MapSetting.xml`; server kiểm từng gói. 292/292 map của config QA có thẻ này. Đội tối đa 6 người | `Logic/Map/GameMap.cs:375-381`; `Network/KT_TCPHandler_Team.cs:68, 154, 172, 276, 338, 457`; `Logic/Manager/Player/Features/KTTeamManager.cs:17` |
+| Tạo gia tộc | Cấp ≥ 30, đã vào phái, chưa có gia tộc, có 1 bạc (chú thích ghi 100000 nhưng code kiểm 1), tên 6–18 ký tự chữ/số không khoảng trắng | `Network/KT_TCPHandler_Family.cs:58-113`; `Utils.cs:143-149` |
+| Vào gia tộc | 50085 `roleID` trả danh sách `FamilyInfo` (mã, tên, tộc trưởng, điểm, ..., số thành viên, tên bang). 50083 `roleID:familyID` chỉ là đơn xin; server trả 50083 `0` khi nhận đơn, `-1` đã xin rồi, `-5` đầy. Tộc trưởng hoặc tộc phó duyệt bằng 50090. Tối đa 30 người. Không có điều kiện cấp. Gia tộc đã ở trong bang thì người mới vào luôn bang | `Network/KT_TCPHandler_Family.cs:185-272, 1055-1150`; GameDB `Logic/FamilyLogic/FamilyModel.cs:134-170`, `Family_RequestJoin.cs:12, 50, 162` |
+| Rời gia tộc | 50091 `roleID:familyID`. Server đặt gia tộc và bang của role về 0. Server và GameDB không chặn tộc trưởng (gia tộc mất tộc trưởng); ktmcore chặn tộc trưởng và đòi đã mở bảng gia tộc (50092) | `Network/KT_TCPHandler_Family.cs:1219-1290`; GameDB `Server/Network/KT_TCPHandler_Family.cs:579-610`; ktmcore `src/protocol/family.cpp:117-123` |
+| Tạo bang | Tộc trưởng, cấp ≥ 30, đã vào phái, 1 bạc (chú thích 1000000), tên 6–18 ký tự | `Network/KT_TCPHandler_Guild.cs:66-117` |
+| Vào bang | Bang tính theo gia tộc. Bang chủ mời tộc trưởng (50118 tới tộc trưởng: `roleID:tên:guildID:tênBang`), tộc trưởng trả 50119 `1:bangChủ:guildID:familyID:roleID`; hoặc tộc trưởng xin (50116 tới bang chủ đang online), bang chủ trả 50117. Vào thì mọi người đang online của gia tộc vào bang | `Network/KT_TCPHandler_Guild.cs:1855-1955, 2130-2310`; client `Network/KT_TCPHandler_Guild.cs:556, 603, 663` |
+| Rời bang | Chỉ tộc trưởng không phải bang chủ đưa cả gia tộc rời bang: 50121, thân là `guildID`. 50112 là **giải tán bang** của bang chủ, không phải rời. Thành viên thường chỉ rời bang bằng cách rời gia tộc | server `Network/KT_TCPHandler_Guild.cs:1369-1460, 1486-1595`; client `Network/KT_TCPHandler_Guild.cs:431-436` |
+| Phí | Vào, rời gia tộc và bang không tốn tiền. Tạo gia tộc, tạo bang 1 bạc | như trên |
+| Báo đổi gia tộc, bang | 50122 `roleID:guildID:guildRank:familyID:familyRank:office` tới mọi người trong 9 ô quanh role; ktmcore ghi vào thẻ 6, 38, 8, 39 của role. RoleData lúc vào game cũng có thẻ 6 (bang), 8 (gia tộc), 38, 39 (chức); không có tên gia tộc | `Network/KT_TCPHandler_RoleFightProperties.cs:434-447`; `Network/Data/Role/RoleData.cs:45-58, 237-244`; ktmcore `src/state/updates.cpp:58-74` |
+
+Lỗi có sẵn phát hiện khi khảo sát: `core_adapter.hpp` `encode_guild_leave` gửi 50112 (giải tán bang). Contract B6 cấm
+50112; đã sửa thành 50121.
+
+### Tổ đội thật (`rules_dir` rỗng)
+
+Bộ não dựng `make_party(data, {""})`. Mỗi nhịp đọc `party_mode`, `party_partner`, `social_retry_ms`, `reply_ms`.
+
+- Quyền của map đang đứng: `GameData::map(id)->team` (thẻ `<Team>` của MapSetting.xml). Không có GameData hoặc map thì
+  không thao tác đội. Không đọc `party.txt`, không chat, không có tín hiệu xong việc.
+- `lead`:
+  - chưa có đội và `team.create`: gửi 50017 (ý định trước khi gửi), xác nhận khi bảng đội có mình là đội trưởng;
+  - là đội trưởng và `team.invite`: mời từng tên trong `party_partner` chưa có trong đội, đang thấy trong
+    `World::character.peers` cùng map (như người chơi bấm vào nhân vật để mời), đội chưa đủ 6 người
+    (`KTTeamManager.MaxTeamSize`, luật server ghi kèm dòng). Mỗi lúc một ý định. Người đó vào đội thì `confirmed`;
+    không vào trong `reply_ms` thì đóng `rejected` (bảng đội server không đổi; nhật ký ý định không ghi được
+    `timed_out`) và không mời lại người đó trước `social_retry_ms`;
+  - đang ở đội của người khác: không làm gì, không tự rời.
+- `join`: chưa có đội, nhận lời mời (50016 tới) của người có tên trong `party_partner`, `team.join` thì gửi 50018
+  đúng `serial` của lời mời; xác nhận khi bảng đội có mình. Lời mời của người khác: không gửi gì (như người chơi
+  không bấm).
+- `party_partner` rỗng mà `party_mode` khác `off`: `idle`, `status().reason` "party_mode <mode> cần party_partner",
+  không `failed` (bộ não vẫn chơi tiếp).
+- Không bao giờ gửi 50025 (rời đội) ở chế độ thật, kể cả khi `party_mode` đổi về `off`.
+- Mất kết nối khi ý định đang chờ: đóng `indeterminate`, không gửi lại; phiên sau đọc lại bảng đội rồi làm tiếp (không
+  `failed` như lane QA).
+- Log: `party=CREATE|INVITE|ACCEPT role= target= team=`, `party=CONFIRMED kind= team= members=`,
+  `party=TIMEOUT kind= target=`, `party=SKIP reason=`.
+
+### Đi theo đội trưởng (`make_follower`)
+
+Khóa: `follow_leader`, `follow_distance`, `follow_cross_map`, `social_retry_ms`. Vị trí đội trưởng: thực thể trong
+`World::character.peers` (thẻ 12, 13, 14) nếu đang thấy, không thì dòng của đội trưởng trong bảng đội (`World::team`,
+cập nhật bởi 50018/50020 và 50023). Tọa độ < 0 là chưa biết.
+
+- `following(io)` như comment trong `contract/social.hpp`. Không đổi trạng thái.
+- `tick` khi `following`:
+  - cùng map, xa hơn `follow_distance`: `mover.go({map, vị trí đội trưởng, follow_distance, "task=0 purpose=follow
+    leader=<id>"})` rồi tick Mover như Looter. Mover đang đi mà đội trưởng đã lệch đích cũ quá `follow_distance` thì
+    `go` lại với vị trí mới (Mover đổi đích như client đuổi mục tiêu, contract `di-nhu-client` #87/#88); lệch ít hơn
+    thì để Mover đi tiếp. Trong `follow_distance` thì không gửi gì, trả `idle`;
+  - khác map: `entry(map của bot, vị trí bot, map đội trưởng, cấp bot)`; có điểm thì `mover.go({map đội trưởng, điểm,
+    follow_distance, ...})`, Mover tự lập đường qua cổng, Xa Phu theo `route_*`. Tới map đó thì nhận vị trí qua 50023
+    (tối đa 5 s) và theo như cùng map. `entry` trả `nullopt` hoặc `go` trả false: log `follow=WAIT reason=no-route`,
+    không theo tới khi qua `social_retry_ms` (bộ não chạy lại hoạt động của bot trong lúc đó);
+  - Mover `failed` thì Follower `failed` với lý do của Mover; Mover dừng mà chưa tới (không có đường trong map) thì
+    như `no-route`.
+- Thôi theo (`follow_leader` tắt, rời đội, đội trưởng đổi, đội trưởng sang phụ bản...) mà Mover đang đi theo lệnh
+  của Follower thì `mover.cancel()` một lần, log `follow=STOP reason=`.
+- Không đánh quái, không nhặt đồ, không gửi gói nào ngoài qua Mover. Không bao giờ gửi 112, 107 trực tiếp.
+- Log: `follow=START leader= map=`, `follow=MOVE leader= map= x= y= dist=`, `follow=MAP from= to= leader=`,
+  `follow=WAIT reason=`, `follow=STOP reason=`.
+
+### Gia tộc và bang hội (`make_clan`)
+
+Khóa: `family_mode`, `family_name`, `guild_mode`, `guild_name`, `social_retry_ms`, `reply_ms`. Mỗi lúc một ý định,
+ghi nhật ký trước khi gửi (`io.start`), thân gói do ktmcore dựng (`World::family`, `World::guild`, `core_adapter.hpp`).
+Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = tộc trưởng), 6 (bang), 38 (chức bang, 1 = bang chủ).
+
+- `family_mode = join`, `family_name = [tên]`:
+  1. Chưa có danh sách: gửi 50085 (`Family::list_packet`), chờ trả lời trong `reply_ms`.
+  2. Tìm dòng có tên đúng `family_name` (so nguyên văn). Không có: log `family=SKIP reason=not-found name=`, chờ
+     `social_retry_ms` rồi xin lại danh sách. Không có tên nào trong config: `idle`, lý do "family_mode join cần
+     family_name".
+  3. Role đã ở gia tộc đó (thẻ 8 = mã tìm được): xong, không gửi gì. Ở gia tộc khác: không tự rời, log
+     `family=SKIP reason=other-family`.
+  4. Chưa có gia tộc: gửi 50083 (`Family::join`); server trả 50083 `0` thì đóng `confirmed` (đơn đã nhận), log
+     `family=APPLY id= name=`; `-1` (đã xin) cũng là đơn đang chờ; số âm khác thì `rejected`. Không trả lời trong
+     `reply_ms`: `rejected` (như lời mời đội). Chưa được duyệt thì xin lại sau `social_retry_ms` (server bỏ đơn trùng).
+  5. Thẻ 8 đổi thành mã đó (50122 hoặc RoleData phiên sau): log `family=JOINED id=`.
+- `family_mode = leave`: có gia tộc và không phải tộc trưởng: mở bảng gia tộc (50092, `Family::open`), nhận bảng rồi
+  gửi 50091 (`Family::manage(quit)`); `confirmed` khi thẻ 8 về 0, log `family=LEFT id=`. Tộc trưởng: không gửi gì,
+  `family=SKIP reason=master`.
+- `guild_mode = accept`, `guild_name = [tên]`: bot là tộc trưởng (thẻ 39 = 1), gia tộc chưa có bang (thẻ 6 = 0). Nhận
+  50118 mà tên bang đúng `guild_name` thì trả 50119 đồng ý (`Guild::answer`, `encode_guild_reply`); `confirmed` khi thẻ
+  6 thành mã bang trong lời mời, log `guild=JOINED id=`. Lời mời của bang khác: không gửi gì. Không phải tộc trưởng:
+  không gửi gì, `guild=SKIP reason=not-family-master` (thành viên vào bang theo gia tộc).
+- `guild_mode = leave`: bot là tộc trưởng, có bang, không phải bang chủ (thẻ 38 khác 1): mở thông tin bang (50101) rồi
+  gửi 50121 thân `guildID` (`Guild::request(quit)`); `confirmed` khi thẻ 6 về 0, log `guild=LEFT id=`. Bang chủ hoặc
+  không phải tộc trưởng: không gửi gì, `guild=SKIP reason=`.
+- Cấm: 50082 (tạo gia tộc), 50086 (giải tán gia tộc), 50100 (tạo bang), 50112 (giải tán bang), 50084, 50089, 50090,
+  50103, 50104, 50117 (quản lý). Lỗi cổng gửi: `indeterminate`, không gửi lại; mất kết nối: như tổ đội thật.
+
+### Tiêu chí xong (đạt, chạy ở mọi lần build)
+
+`module_gameplay_social_b6_criteria` (`tests/b6_criteria_test.cpp`): server giả bằng World của ktmcore, Mover giả.
+
+- Tổ đội thật: tạo đội khi map cho phép, không tạo khi `team.create = false`; mời người trong `party_partner` đang thấy
+  cùng map, không mời người chưa thấy; nhận lời mời của đối tác, bỏ lời mời của người khác; mời không ai vào thì
+  `rejected` và nhật ký ý định ghi được, không mời lại trước `social_retry_ms`; `party_partner` rỗng thì `idle` có lý do; không bao giờ gửi
+  50025; mọi gói đổi đội có ý định trước khi gửi.
+- Follower: chưa có config thì `failed`; `follow_leader = false`, không có đội, mình là đội trưởng, đã chết thì
+  `following = false`; cùng map xa hơn `follow_distance` thì `go` đúng map, vị trí, sai số; trong khoảng thì không đi;
+  đội trưởng đi xa thì đổi đích, đi ít thì không; khác map thì gọi `entry` đúng tham số và `go` tới điểm vào;
+  `follow_cross_map = false` hoặc `entry` trả `nullopt` thì không theo, sau `social_retry_ms` thử lại; thấy thực thể
+  thì dùng vị trí thực thể; thôi theo khi đang đi thì `cancel` một lần.
+- Gia tộc: xin danh sách, gửi đơn đúng mã của tên trong config, không gửi khi không có tên hoặc đang ở gia tộc khác,
+  xin lại sau `social_retry_ms`, báo `JOINED` khi thẻ 8 đổi; rời khi là thành viên, không rời khi là tộc trưởng.
+- Bang: tộc trưởng nhận đúng lời chiêu mộ của `guild_name`, bỏ bang khác; không phải tộc trưởng thì không trả lời;
+  rời bang bằng 50121, không bao giờ gửi 50112; bang chủ không rời.
+- Cả hai `*_mode = off` và `party_mode = off`, `follow_leader = false` (mặc định): không gửi gói nào.
 
 ## Contract dùng
 
-`libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`,
-`libs/gametypes/src/contract/behavior_config.hpp`.
+`libs/gametypes/src/contract/ports.hpp` (`Mover`), `libs/gametypes/src/contract/game_io.hpp`,
+`libs/gametypes/src/contract/game_data.hpp` (`MapInfo::team`), `libs/gametypes/src/contract/behavior_config.hpp`.
 
 ## Code chuyển về đây
 
@@ -35,9 +161,11 @@ là dữ liệu triển khai do nơi dựng truyền vào, không phải khóa h
 - `ctest -R module_gameplay_social` chạy test trong `tests/` của module.
 - `module_gameplay_social_party`: `make_party` với config dựng từ schema và mặc định thật (`tests/behavior_fixture.hpp`,
   chép từ module khác): chưa có config, `off`, thiếu `party_partner`, thiếu hay sai `rules_dir`, đủ thì lập phiên.
+  PR cài đặt B6 sửa ca "thiếu `rules_dir` thì failed" thành chế độ thật.
 
 ## Điều cấm
 
-Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
+Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số. Không danh sách map, gia tộc, bang viết
+tay: quyền đội tra GameData, mã gia tộc tra danh sách của server theo tên trong config.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).

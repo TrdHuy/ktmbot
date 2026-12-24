@@ -154,6 +154,20 @@ int main(int argc, char** argv) {
     if (const auto* m = data->map(38))
         std::cout << "map(38): type=" << m->type << " allow_use_item=" << m->allow_use_item << " banned=" << m->banned_items.size()
                   << " revive_at_pos=" << m->allow_revive_at_pos << " -> hồi sinh về thành: điểm của revive_points()\n";
+    // B6: quyền tổ đội của map 6 và số map cấm đội (AllowTeam = false), tra theo mã map, không danh sách tay.
+    using ktmbot::contracts::MapInfo;
+    const auto team_line = [](const MapInfo& m) {
+        std::cout << "map(" << m.id << ") team: allow=" << m.team.allow << " create=" << m.team.create
+                  << " invite=" << m.team.invite << " join=" << m.team.join << " leave=" << m.team.leave
+                  << " kick=" << m.team.kick << " change_leader=" << m.team.change_leader << "\n";
+    };
+    if (const auto* m = data->map(6)) team_line(*m);
+    int no_team = 0;
+    const MapInfo* first_no_team = nullptr;
+    for (int id = 1; id < 10000; ++id)
+        if (const auto* m = data->map(id); m && !m->team.allow) { ++no_team; if (!first_no_team) first_no_team = m; }
+    std::cout << "map cấm đội: " << no_team << "\n";
+    if (first_no_team) team_line(*first_no_team);
     // Kỹ năng tấn công của từng nhánh (tra FactionRoute::skills, không tra FactionID của SkillData): Type khác 3 và -1,
     // đánh kẻ địch, có sát thương; in kèm WeaponLimit (Category vũ khí phải cầm).
     for (const auto& f : factions)
