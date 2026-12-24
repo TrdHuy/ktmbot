@@ -30,6 +30,9 @@ public:
         }
         return !waiting_update_&&now>=until_&&now>=action_until_;
     }
+    // B4: kỹ năng có thời gian hồi chờ server báo mốc hồi mới; quá hạn mà không có thì thôi chờ.
+    bool waiting()const{return waiting_update_;}
+    void give_up_update(){waiting_update_=false;}
     // A conclusive precondition rejection did not start a skill cooldown.
     // Preserve a conservative action gate while refreshing the world.
     void defer(std::uint64_t now,std::uint64_t action_gap_ms){

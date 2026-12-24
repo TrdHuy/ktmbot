@@ -143,7 +143,7 @@ static void accept_hunt_and_turn_in(){
     check(d.log().find("main-step=QUEUED task=117 kind=hunt-cast monster=2201 actor=101")!=std::string::npos,"dòng log săn giữ định dạng cũ");
     d.message(45009,"g2_c_use_skill_result",{{1,{I(19)}}});
     d.message(45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(10)}},{5,{I(0)}}});
-    d.tick(10);check(d.confirmed==4&&d.log().find("main-hunt=HIT task=117 target=101")!=std::string::npos,"đòn trúng được server xác nhận");
+    d.tick(10);check(d.confirmed==4&&d.log().find("main-hunt=HIT skill=1 task=117 target=101")!=std::string::npos,"đòn trúng được server xác nhận");
     d.receiver.world.population.monsters.erase(101);
     d.text(139,"33:117:1:0:0");
     d.mob(102,170,100,10);

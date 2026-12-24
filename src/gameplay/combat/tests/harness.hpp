@@ -20,6 +20,8 @@ struct Data final : c::GameData {
     std::map<int,c::MapInfo> maps;std::vector<c::NpcSpot> npc_spots;std::vector<c::Gate> gate_list;
     std::vector<c::MonsterSpawn> monsters;std::optional<c::AttackSkill> attack=c::AttackSkill{1,200,0};
     std::map<int,c::QuestDef> quests;std::vector<int> chain;
+    // B4: phái, kỹ năng, vật phẩm giả.
+    std::vector<c::FactionDef> faction_list;std::map<int,c::SkillDef> skill_list;std::map<int,c::ItemDef> item_list;
     c::MapInfo& add_map(int id,int level=0){
         auto& m=maps[id];m.id=id;m.level=level;m.allow_attack=true;m.width=m.height=640;m.cols=m.rows=32;m.walkable.assign(32*32,1);return m;
     }
@@ -32,6 +34,9 @@ struct Data final : c::GameData {
     std::vector<c::ShopOffer> offers(int)const override{return {};}
     const c::QuestDef* quest(int id)const override{auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{return chain;}
+    std::vector<c::FactionDef> factions()const override{return faction_list;}
+    const c::SkillDef* skill(int id)const override{auto it=skill_list.find(id);return it==skill_list.end()?nullptr:&it->second;}
+    const c::ItemDef* item(int id)const override{auto it=item_list.find(id);return it==item_list.end()?nullptr:&it->second;}
 };
 inline ktmbot::gameplay::PolicyValues policy(){
     return {{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
@@ -42,6 +47,7 @@ struct World {
     s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<int> sent;
+    std::vector<s::Frame> frames;   // gói đã gửi kèm thân gói
     std::uint64_t now=1000;
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
@@ -54,7 +60,8 @@ struct World {
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
         const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
-        const c::Send send=[&](int command,std::span<const std::uint8_t>){sent.push_back(command);return true;};
+        const c::Send send=[&](int command,std::span<const std::uint8_t> body){
+            sent.push_back(command);frames.push_back({command,s::Bytes(body.begin(),body.end())});return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);
     }
@@ -63,6 +70,13 @@ struct World {
     }
     void observe(ktmbot::gameplay::Capability& cap,int command,const ktmcore::session::WorldEvent& ev){
         with([&](c::GameIo& io){cap.observe({command,{}},ev,io);return 0;});
+    }
+    // Gói server đi qua World thật của core rồi tới capability (đúng đường của bộ não).
+    void message(ktmbot::gameplay::Capability& cap,int command,std::string_view name,s::Object values){
+        auto body=s::encode_message(schema,name,values);check(bool(body),"gói server thử");
+        s::Frame frame{command,std::move(*body)};
+        auto ev=receiver.world.receive(frame,schema,true,I(now));
+        with([&](c::GameIo& io){cap.observe(frame,ev,io);return 0;});
     }
 };
 // Cổng giả: ghi lại mục tiêu được giao, không gửi gói.

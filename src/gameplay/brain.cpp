@@ -1,7 +1,8 @@
 // File lắp ráp của gameplay (architecture §8 quy tắc 8): dựng các module con qua contract của chúng,
 // nối bằng giao diện trong ports.hpp, và cài make_brain. Bộ não: sống sót trước, rồi nhặt đồ,
-// rồi hoạt động đứng đầu danh sách đang bật và sẵn sàng (chọn lại mỗi giây như async_bot.hpp).
-#include "contract/gameplay.hpp"
+// rồi Outfitter (B4) khi có việc và hoạt động không bận, rồi hoạt động đứng đầu danh sách đang bật và sẵn sàng (chọn
+// lại mỗi giây như async_bot.hpp).
+#include "brain_impl.hpp"
 #include "activities/contract/activities.hpp"
 #include "build/contract/build.hpp"
 #include "combat/contract/combat.hpp"
@@ -11,25 +12,18 @@
 #include "quest/contract/quest.hpp"
 #include "survival/contract/survival.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
-#include <openssl/sha.h>
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
 #include <sstream>
 
 namespace ktmbot::gameplay {
+namespace brain_detail {
 namespace {
 namespace fs=std::filesystem;
 
-std::string sha256(std::string_view s){
-    unsigned char digest[SHA256_DIGEST_LENGTH];
-    SHA256(reinterpret_cast<const unsigned char*>(s.data()),s.size(),digest);
-    std::ostringstream out;out<<std::hex<<std::setfill('0');
-    for(auto b:digest)out<<std::setw(2)<<unsigned(b);
-    return out.str();
-}
 std::string read(const fs::path& p,std::size_t max){
     if(fs::file_size(p)>max)throw std::runtime_error("quest resource exceeds budget");
     std::ifstream file(p,std::ios::binary);
@@ -37,9 +31,11 @@ std::string read(const fs::path& p,std::size_t max){
     return {std::istreambuf_iterator<char>(file),{}};
 }
 
-// Khóa "resources_dir" (thư mục KTM_BOT_MAIN_QUEST_DIR của đường cũ) được mở ra thành các khóa nội dung
-// luật lối chơi mà module con đọc; kiểm SHA-256 như QuestResources::load. Khóa đã có trong PolicyValues thì
-// giữ nguyên. Nhiệm vụ không đọc từ đây: mọi trường nhiệm vụ tra GameData::quest() lúc chạy.
+} // namespace
+// Khóa "resources_dir" (thư mục KTM_BOT_MAIN_QUEST_DIR của đường cũ): policy.txt thành các khóa giới hạn, cộng ba file
+// nhỏ không phải luật lối chơi. B4: không còn nạp file luật ghim SHA (quest-shop, food-shop, item-use, combat-potions,
+// hunt-food, hunt-recovery, ground-loot) và không kiểm SHA từng file: mọi thứ đó tra GameData lúc chạy. File cũ còn trong
+// thư mục thì bỏ qua. Khóa đã có trong PolicyValues thì giữ nguyên.
 PolicyValues expand(PolicyValues policy){
     if(auto it=policy.find("resources_dir");it!=policy.end()){
         const fs::path dir=it->second;
@@ -57,41 +53,31 @@ PolicyValues expand(PolicyValues policy){
             }
             if(cfg>>value)throw std::runtime_error("invalid bounded quest policy");
         }
-        struct File {const char* key;std::size_t max;bool sha;};
-        static constexpr File files[]={
-            {"item-use",1024*1024,true},{"quest-shop",1024*1024,true},{"food-shop",1024*1024,true},
-            {"hunt-food",1024*1024,true},{"combat-potions",1024*1024,true},{"hunt-recovery",1024*1024,true},
-            {"ground-loot",1024*1024,true},{"npc-probe",64,false},{"hunt-policy",64,false},{"movement-recovery",256,false}};
+        struct File {const char* key;std::size_t max;};
+        static constexpr File files[]={{"npc-probe",64},{"hunt-policy",64},{"movement-recovery",256}};
         for(const auto& f:files){
             const auto path=dir/(std::string(f.key)+".txt");
             if(policy.contains(f.key)||!fs::exists(path))continue;
-            auto data=read(path,f.max);
-            if(f.sha){
-                std::ifstream hash_file(dir/(std::string(f.key)+".sha256"));std::string digest,extra;
-                if(!(hash_file>>digest)||(hash_file>>extra)||sha256(data)!=digest)
-                    throw std::runtime_error(std::string(f.key)+" policy SHA mismatch");
-            }
-            policy.emplace(f.key,std::move(data));
+            policy.emplace(f.key,read(path,f.max));
         }
     }
     return policy;
 }
-
+namespace {
 // Nhịp click vật phẩm dùng chung của quest và survival (MainQuest::item_click_ready/note_item_click của đường cũ):
-// khoảng cách = max item_click_ms trong combat-potions, và chờ 500 ms sau khi server ghi lại cả túi (237).
+// khoảng cách = khóa item_click_ms (mặc định 500 như KTGlobal.ItemClickDelay), và chờ 500 ms sau khi server ghi
+// lại cả túi (237).
 class SharedClicks final : public ClickClock {
-    std::uint64_t gap_=0,at_=0,not_before_=0,rewritten_at_=0;
+    std::uint64_t gap_=500,at_=0,not_before_=0,rewritten_at_=0;
     bool rewritten_=false;
     static constexpr std::uint64_t bag_rewrite_click_lock_ms=500;
 public:
     explicit SharedClicks(const PolicyValues& policy){
-        auto it=policy.find("combat-potions");if(it==policy.end())return;
-        std::istringstream lines(it->second);std::string line;
-        while(std::getline(lines,line)){
-            // item <item> <resource> <buff> <min_level> <per_tick> <duration_ms> <item_click_ms> <sha>
-            std::istringstream row(line);std::string kind;std::uint64_t f[7]{};
-            if(row>>kind&&kind=="item"&&row>>f[0]>>f[1]>>f[2]>>f[3]>>f[4]>>f[5]>>f[6])gap_=std::max(gap_,f[6]);
-        }
+        auto it=policy.find("item_click_ms");if(it==policy.end())return;
+        std::uint64_t v=0;const auto& t=it->second;
+        auto [end,ec]=std::from_chars(t.data(),t.data()+t.size(),v);
+        if(ec!=std::errc{}||end!=t.data()+t.size()||v<1||v>60000)throw std::runtime_error("invalid policy value item_click_ms");
+        gap_=v;
     }
     [[nodiscard]] bool ready(std::uint64_t now)const override{
         if(rewritten_&&(now<rewritten_at_||now-rewritten_at_<bag_rewrite_click_lock_ms))return false;
@@ -131,6 +117,8 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Builder> builder_;
     std::unique_ptr<Survival> survival_;
     std::unique_ptr<Looter> looter_;
+    std::unique_ptr<Outfitter> outfitter_;
+    std::unique_ptr<Crafter> crafter_;
     std::unique_ptr<Activity> main_quest_;
     std::vector<std::string> ranked_;
     std::string activity_;
@@ -139,7 +127,8 @@ class GameBrain final : public contracts::Brain {
     std::string reason_;
     bool failed_=false;
     std::vector<Capability*> all()const{
-        return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),main_quest_.get()};
+        return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
+                crafter_.get(),main_quest_.get()};
     }
     bool busy_except(const Capability* skip)const{
         for(const auto* c:all())if(c!=skip&&c->status().busy)return true;
@@ -149,15 +138,19 @@ class GameBrain final : public contracts::Brain {
         failed_=true;reason_=child.status().reason;return TickResult::failed;
     }
 public:
-    GameBrain(const BrainConfig& config,std::shared_ptr<const contracts::GameData> data,const PolicyValues& policy):clicks_(policy){
+    GameBrain(const BrainConfig& config,std::shared_ptr<const contracts::GameData> data,const PolicyValues& policy,
+              const Children& children):clicks_(policy){
         mover_=movement::make_mover(policy,data);
         buyer_=economy::make_buyer(policy,data,{*mover_});
         hunter_=combat::make_hunter(policy,data,{*mover_});
         // pick để trống: Builder dùng nguồn ngẫu nhiên của hệ thống.
         builder_=build::make_builder(policy,data,{*mover_,&clicks_,{}});
         survival_=survival::make_survival(policy,data,{*mover_,*buyer_,clicks_});
-        looter_=loot::make_looter(policy,{*mover_});
-        main_quest_=quest::make_main_quest(policy,data,{*mover_,*hunter_,*buyer_,*builder_,clicks_});
+        looter_=loot::make_looter(policy,{*mover_,data});
+        outfitter_=children.outfitter(policy,data,*mover_,*buyer_,&clicks_);
+        crafter_=children.crafter(policy,data,*buyer_);
+        if(!outfitter_||!crafter_)throw std::runtime_error("outfitter or crafter unavailable");
+        main_quest_=quest::make_main_quest(policy,data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
         std::map<std::string,std::string> values;
         for(const auto& [key,value]:config.effective)values.emplace(key,value.value);
         set_behavior(contracts::Behavior::from(values));
@@ -166,7 +159,7 @@ public:
             [&](const auto& a){return values.contains(std::string(a.id));});
         set_activities(configured?contracts::enabled_activities(values):std::vector<std::string>{"main_quest"});
     }
-    void set_behavior(const contracts::Behavior& behavior)override{survival_->set_behavior(behavior);}
+    void set_behavior(const contracts::Behavior& behavior)override{survival_->set_behavior(behavior);outfitter_->set_behavior(behavior);}
     void set_activities(const std::vector<std::string>& ranked)override{ranked_=ranked;}
     [[nodiscard]] std::string activity()const override{return activity_;}
     [[nodiscard]] bool scene_pulse_allowed()const override{
@@ -197,6 +190,13 @@ public:
         if(looter_->status().busy||!busy_except(looter_.get())){
             const auto r=looter_->tick(io);
             if(r==TickResult::failed)return failed(*looter_);
+            if(r==TickResult::reload)return r;
+            if(r!=TickResult::idle)return TickResult::working;
+        }
+        // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
+        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&outfitter_->wants_turn(io))){
+            const auto r=outfitter_->tick(io);
+            if(r==TickResult::failed)return failed(*outfitter_);
             if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
@@ -251,12 +251,23 @@ public:
 };
 } // namespace
 
-std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,std::shared_ptr<const contracts::GameData> data){
+std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,std::shared_ptr<const contracts::GameData> data,
+                                             const Children& children){
     try{
         const auto policy=expand(config.policy);
-        return std::make_unique<GameBrain>(config,std::move(data),policy);
+        return std::make_unique<GameBrain>(config,std::move(data),policy,children);
     }catch(const std::exception& error){
         return std::make_unique<FailedBrain>(error.what());
     }
+}
+} // namespace brain_detail
+
+std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,std::shared_ptr<const contracts::GameData> data){
+    brain_detail::Children children;
+    children.outfitter=[](const PolicyValues& p,std::shared_ptr<const contracts::GameData> d,Mover& m,Buyer& b,ClickClock* c){
+        return economy::make_outfitter(p,std::move(d),{m,b,c});};
+    children.crafter=[](const PolicyValues& p,std::shared_ptr<const contracts::GameData> d,Buyer& b){
+        return economy::make_crafter(p,std::move(d),{b});};
+    return brain_detail::make_brain(config,std::move(data),children);
 }
 } // namespace ktmbot::gameplay

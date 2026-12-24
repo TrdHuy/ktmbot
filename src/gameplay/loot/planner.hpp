@@ -36,17 +36,22 @@ struct LootPolicy {
     unsigned max_requests=0;
     std::map<int,LootRule> items;
     std::set<std::pair<int,int>> permissions;
+    // B4: dựng từ GameData (mọi vật phẩm có ItemDef), không ràng buộc map x vật phẩm; permissions bỏ qua.
+    bool any_map=false;
+    bool allowed(int map,int item)const{return any_map?items.contains(item):permissions.contains({map,item});}
     bool valid()const {
+        // Khoảng cách nhặt tối thiểu 500 như LastPickUpDropItemTicks của server (GoodsPackManager).
         if(!selection.enabled||selection.radius<=0||selection.radius>6000||
            selection.minimum_level<0||selection.minimum_level>20||
            selection.minimum_stars < -1||selection.minimum_stars>100||
            (!selection.crystals&&!selection.equipment&&!selection.other)||
-           reply_ms<1000||reply_ms>60000||request_gap_ms<700||request_gap_ms>60000||
+           reply_ms<1000||reply_ms>60000||request_gap_ms<500||request_gap_ms>60000||
            !max_requests||max_requests>1024||items.empty()||items.size()>4096||
-           permissions.empty()||permissions.size()>16384)return false;
+           (!any_map&&permissions.empty())||permissions.size()>16384)return false;
         for(const auto& [map,item]:permissions)if(map<=0||!items.contains(item))return false;
         for(const auto& [id,rule]:items){
             if(id!=rule.item||!rule.valid())return false;
+            if(any_map)continue;
             bool allowed=false;for(const auto& [map,item]:permissions)allowed|=item==id;
             if(!allowed)return false;
         }

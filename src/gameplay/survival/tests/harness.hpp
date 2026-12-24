@@ -20,6 +20,8 @@ struct Data final : c::GameData {
     std::map<int,c::MapInfo> maps;std::vector<c::NpcSpot> npc_spots;std::vector<c::Gate> gate_list;
     std::vector<c::MonsterSpawn> monsters;std::optional<c::AttackSkill> attack=c::AttackSkill{1,200,0};
     std::map<int,c::QuestDef> quests;std::vector<int> chain;
+    // B4: vật phẩm, món bán, điểm hồi sinh (NewbieVillages) giả.
+    std::map<int,c::ItemDef> item_list;std::vector<c::ShopOffer> shop;std::vector<c::RevivePoint> villages;
     c::MapInfo& add_map(int id,int level=0){
         auto& m=maps[id];m.id=id;m.level=level;m.allow_attack=true;m.width=m.height=640;m.cols=m.rows=32;m.walkable.assign(32*32,1);return m;
     }
@@ -29,7 +31,10 @@ struct Data final : c::GameData {
     const std::vector<c::Gate>& gates()const override{return gate_list;}
     std::vector<c::MonsterSpawn> spawns(int m)const override{std::vector<c::MonsterSpawn> o;for(auto& x:monsters)if(x.monster==m)o.push_back(x);return o;}
     const c::AttackSkill* basic_attack()const override{return attack?&*attack:nullptr;}
-    std::vector<c::ShopOffer> offers(int)const override{return {};}
+    std::vector<c::ShopOffer> offers(int item)const override{std::vector<c::ShopOffer> o;for(auto& x:shop)if(x.item==item)o.push_back(x);return o;}
+    const c::ItemDef* item(int id)const override{auto it=item_list.find(id);return it==item_list.end()?nullptr:&it->second;}
+    std::vector<c::ItemDef> items()const override{std::vector<c::ItemDef> o;for(auto& [id,i]:item_list)o.push_back(i);return o;}
+    std::vector<c::RevivePoint> revive_points()const override{return villages;}
     const c::QuestDef* quest(int id)const override{auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{return chain;}
 };
