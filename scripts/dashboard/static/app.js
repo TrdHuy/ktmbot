@@ -37,7 +37,7 @@ async function api(path, body, again) {
   const data = await reply.json();
   // The token changes when the dashboard restarts: fetch the new one and send once more.
   if (reply.status === 403 && body !== undefined && !again) { form = (await api('/api/session')).form; return api(path, body, true); }
-  if (!reply.ok) throw new Error(data.error);
+  if (!reply.ok) throw Object.assign(new Error(data.error), {status: reply.status, problems: data.problems || []});
   return data;
 }
 const message = e => e.name === 'TimeoutError' || e instanceof TypeError ? 'Không kết nối được dashboard' : e.message;
@@ -79,58 +79,116 @@ async function botTrace(cluster, bot, on) {
   refresh(true);
 }
 // Behavior keeps one panel per open bot, so a refresh never wipes what the operator is typing.
-const ORIGIN = o => o === 'default' ? 'mặc định' : o.startsWith('bot:') ? 'riêng bot này' :
+// Form sinh từ schema (data.groups, data.advanced do dashboard dựng từ GET /behavior/schema): không có khóa nào viết ở đây.
+const ORIGIN = o => !o ? 'chưa rõ' : o === 'default' ? 'mặc định' : o.startsWith('bot:') ? 'riêng bot này' :
   o.startsWith('group:') ? `theo nhóm ${o.slice(6)}` : o.startsWith('world:') ? `theo world ${o.slice(6)}` : o;
+const SCOPE_TEXT = {bot: 'Riêng bot này', group: 'Nhóm', world: 'World'};
+const showValue = (row, v) => v === null || v === undefined ? 'chưa rõ' : row.type === 'boolean' ? (v ? 'bật' : 'tắt') :
+  row.type === 'choice' ? (row.options.find(o => o[0] === v)?.[1] ?? v) :
+  row.type === 'list' ? (v.length ? v.map(x => row.options.find(o => o[0] === x)?.[1] ?? x).join(', ') : '(trống)') :
+  `${v}${row.unit ? ' ' + row.unit : ''}`;
+// Ô nhập theo kiểu của khóa; trả {node, read()} với read() là giá trị JSON hoặc undefined khi chưa hợp lệ.
+function behaviorInput(row, editable) {
+  const v = row.value;
+  if (row.type === 'boolean') {
+    const node = el('input', {type: 'checkbox', checked: v === true, disabled: !editable, ariaLabel: row.label});
+    return {node, read: () => node.checked, event: 'change'};
+  }
+  if (row.type === 'integer' || row.type === 'number') {
+    const node = el('input', {type: 'number', min: row.min, max: row.max, step: row.type === 'integer' ? 1 : 'any', value: v ?? '',
+      disabled: !editable, ariaLabel: row.label});
+    return {node: el('span', {class: 'bar'}, node, row.unit ? el('span', {class: 'muted', textContent: row.unit}) : null),
+      read: () => node.value.trim() === '' || !Number.isFinite(Number(node.value)) ? undefined : Number(node.value), event: 'input'};
+  }
+  if (row.type === 'choice') {
+    const node = el('select', {disabled: !editable, ariaLabel: row.label},
+      row.options.map(([value, textContent]) => el('option', {value, textContent, selected: value === v})));
+    return {node, read: () => node.value, event: 'change'};
+  }
+  // Danh sách: có enum hoặc gợi ý thì từng mục là một ô chọn; x-ordered thêm nút lên/xuống.
+  const picks = row.options.length ? row.options : [...new Set([...(row.suggest || []), ...(v || [])])].map(x => [x, x]);
+  if (picks.length) {
+    let order = [...(v || []), ...picks.map(p => p[0]).filter(x => !(v || []).includes(x))];
+    const chosen = new Set(v || []);
+    const list = el(row.ordered ? 'ol' : 'ul', {class: 'activities'});
+    const paint = () => list.replaceChildren(...order.map((id, i) => el('li', {},
+      el('label', {}, el('input', {type: 'checkbox', checked: chosen.has(id), disabled: !editable, ariaLabel: picks.find(p => p[0] === id)?.[1] ?? id,
+        on: {change: e => { chosen[e.target.checked ? 'add' : 'delete'](id); list.dispatchEvent(new Event('change')); }}}),
+        el('span', {textContent: picks.find(p => p[0] === id)?.[1] ?? id})),
+      row.ordered && editable ? el('span', {class: 'bar'},
+        el('button', {textContent: '↑', ariaLabel: 'Đưa lên trước', disabled: i === 0, on: {click: () => { [order[i - 1], order[i]] = [order[i], order[i - 1]]; paint(); list.dispatchEvent(new Event('change')); }}}),
+        el('button', {textContent: '↓', ariaLabel: 'Đưa xuống sau', disabled: i === order.length - 1, on: {click: () => { [order[i + 1], order[i]] = [order[i], order[i + 1]]; paint(); list.dispatchEvent(new Event('change')); }}})) : null)));
+    paint();
+    const extra = row.options.length ? null : el('input', {type: 'text', placeholder: 'thêm giá trị khác, cách nhau bởi dấu phẩy', disabled: !editable, ariaLabel: row.label});
+    return {node: el('div', {}, list, extra), event: 'change',
+      read: () => [...order.filter(x => chosen.has(x)), ...(extra ? extra.value.split(',').map(x => x.trim()).filter(x => x && !chosen.has(x)) : [])],
+      listen: fn => { list.addEventListener('change', fn); extra?.addEventListener('input', fn); }};
+  }
+  const node = el('input', {type: 'text', value: (v || []).join(', '), disabled: !editable, ariaLabel: row.label, placeholder: 'các giá trị cách nhau bởi dấu phẩy'});
+  return {node, read: () => node.value.split(',').map(x => x.trim()).filter(Boolean), event: 'input'};
+}
 function behaviorPanel(now, data) {
   const box = now.behaviorBox ||= el('div', {class: 'behavior'});
-  if (!data || box.contains(document.activeElement) || now.behaviorSaving) return box;
+  if (box.contains(document.activeElement) || now.behaviorSaving) return box;
+  if (!data) {
+    box.replaceChildren(el('h3', {textContent: 'Cấu hình hành vi'}),
+      el('p', {class: 'muted', textContent: now.cluster ? 'Manager đang tắt: bật cụm để xem và sửa hành vi.' : 'Lượt chạy chỉ xem, không có manager để đọc config hành vi.'}));
+    return box;
+  }
   const editable = Boolean(now.cluster);
-  const save = async (key, value) => {
+  const scope = now.behaviorScope ||= 'bot';
+  const file = data.files[scope];
+  const errors = now.behaviorErrors ||= {};
+  const send = async (path, body, done) => {
     now.behaviorSaving = true;
-    try { await api('/api/bot-behavior', {cluster: now.cluster, id: now.id, key, value});
-      toast(value === null ? 'Đã đưa về mặc định; bot áp dụng ở bước kế tiếp' : 'Đã lưu; bot áp dụng ở bước kế tiếp'); }
-    catch (e) { toast(message(e)); }
+    try { await api(path, {cluster: now.cluster, bot: now.id, scope, ...body}); for (const k of Object.keys(errors)) delete errors[k]; toast(done); }
+    catch (e) {
+      for (const k of Object.keys(errors)) delete errors[k];
+      if (e.status === 422) for (const p of e.problems) errors[p.key || ''] = p.reason;
+      toast(e.status === 409 ? 'Có người vừa sửa, tải lại' : message(e));
+    }
     finally { now.behaviorSaving = false; document.activeElement?.blur(); refresh(true); }
   };
+  const save = (key, value) => send('/api/bot-behavior', {patch: {[key]: value}, base: file.sha},
+    value === null ? 'Đã bỏ giá trị riêng; bot áp dụng ở quyết định kế tiếp' : 'Đã lưu; bot áp dụng ở quyết định kế tiếp');
   const line = row => {
-    const input = row.kind === 'switch'
-      ? el('input', {type: 'checkbox', checked: row.value === 'enabled', disabled: !editable, ariaLabel: row.label})
-      : row.kind === 'choice'
-        ? el('select', {disabled: !editable, ariaLabel: row.label}, row.options.map(([value, textContent]) => el('option', {value, textContent, selected: value === row.value})))
-        : el('input', {type: 'number', min: row.min, max: row.max, step: 1, value: row.value, placeholder: row.note || '', disabled: !editable, ariaLabel: row.label});
-    const value = () => row.kind === 'switch' ? (input.checked ? 'enabled' : 'disabled') : input.value.trim();
-    const store = el('button', {textContent: 'Lưu', disabled: true, on: {click: () => value() === '' ? save(row.key, null) : save(row.key, value())}});
-    input.addEventListener(row.kind === 'number' ? 'input' : 'change', () => { store.disabled = value() === row.value; });
-    return el('tr', {}, el('td', {data: {l: 'Hành vi'}}, row.label, row.note ? el('div', {class: 'muted', textContent: row.note}) : null),
-      el('td', {data: {l: 'Giá trị'}}, input),
-      el('td', {data: {l: 'Nguồn'}, class: row.own ? 'ok' : 'muted', textContent: ORIGIN(row.origin)}),
-      el('td', {}, editable ? el('div', {class: 'bar'}, store, row.own ? el('button', {textContent: 'Về mặc định', on: {click: () => save(row.key, null)}}) : null) : null));
+    const input = behaviorInput(row, editable);
+    const own = row.set_in.includes(scope);
+    const store = el('button', {textContent: 'Lưu', disabled: true, on: {click: () => { const v = input.read(); if (v !== undefined) save(row.key, v); }}});
+    const changed = () => { const v = input.read(); store.disabled = v === undefined || JSON.stringify(v) === JSON.stringify(row.value); };
+    (input.listen || (fn => input.node.addEventListener(input.event, fn, true)))(changed);
+    return el('tr', {class: errors[row.key] ? 'invalid' : null},
+      el('td', {data: {l: 'Hành vi'}, title: row.description}, el('span', {textContent: row.label}), el('div', {class: 'muted small', textContent: row.key}),
+        errors[row.key] ? el('div', {class: 'bad', role: 'alert', textContent: errors[row.key]}) : null),
+      el('td', {data: {l: 'Giá trị'}}, input.node),
+      el('td', {data: {l: 'Nguồn'}, class: row.origin.startsWith(scope + ':') ? 'ok' : 'muted', textContent: ORIGIN(row.origin)}),
+      el('td', {}, editable ? el('div', {class: 'bar'}, store, own ? el('button', {textContent: 'Về mặc định', title: 'Bỏ giá trị đặt ở lớp này, dùng giá trị của lớp dưới', on: {click: () => save(row.key, null)}}) : null) : null));
   };
-  // Groups stay folded; the summary line says what is set without opening them.
   const opened = now.behaviorOpen ||= new Set();
   const group = (key, title, brief, ...x) => el('details', {class: 'group', open: opened.has(key), on: {toggle: e => { opened[e.target.open ? 'add' : 'delete'](key); }}},
     el('summary', {}, el('b', {}, title), el('span', {class: 'muted', textContent: brief})), ...x);
-  const short = row => row.kind === 'switch' ? `${row.label}: ${row.value === 'enabled' ? 'bật' : 'tắt'}` :
-    row.kind === 'choice' ? row.options.find(o => o[0] === row.value)?.[1] : `${row.label}: ${row.value || 'theo bản chạy'}`;
-  const acts = data.activities.rows, on = acts.filter(a => a.on);
-  const swap = (i, j) => { const ids = acts.map(a => a.id); [ids[i], ids[j]] = [ids[j], ids[i]]; save('activity_order', ids.join(',')); };
-  const activities = el('ol', {class: 'activities'}, acts.map((a, i) => el('li', {},
-    el('label', {}, el('input', {type: 'checkbox', checked: a.on, disabled: !editable || !a.playable, ariaLabel: a.label,
-      on: {change: e => save(a.id, e.target.checked ? 'enabled' : 'disabled')}}),
-      el('span', {}, a.label, a.playable ? null : el('span', {class: 'muted', textContent: ' chưa hỗ trợ'}), a.note ? el('span', {class: 'warn note', textContent: a.note}) : null)),
-    editable ? el('span', {class: 'bar'},
-      el('button', {textContent: '↑', ariaLabel: `Đưa ${a.label} lên trước`, disabled: i === 0, on: {click: () => swap(i, i - 1)}}),
-      el('button', {textContent: '↓', ariaLabel: `Đưa ${a.label} xuống sau`, disabled: i === acts.length - 1, on: {click: () => swap(i, i + 1)}})) : null)));
-  const history = data.history.map(h => `${clock(h.at_ms)}  ${h.scope}:${h.subject}  ${h.key}: ${h.old_value ?? '(mặc định)'} → ${h.new_value ?? '(mặc định)'}  (${h.actor})`);
-  box.replaceChildren(...[el('h3', {textContent: 'Cấu hình bot'}),
-    editable ? null : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
-    group('activity', 'Hoạt động', on.length ? on.map(a => a.label).join(' → ') : 'chưa bật hoạt động nào',
-      el('p', {class: 'muted', textContent: 'Khi nhiều hoạt động cùng làm được, bot làm mục xếp trên. Bot xong thao tác đang dở rồi mới đổi.'}), activities,
-      editable && data.activities.origin.startsWith('bot:') ? el('button', {textContent: 'Về thứ tự mặc định', on: {click: () => save('activity_order', null)}}) : null),
-    ...data.groups.map(([key, title]) => { const mine = data.rows.filter(r => r.group === key);
-      return group(key, title, mine.slice(0, 3).map(short).join(' · '), el('table', {}, el('tbody', {}, mine.map(line)))); }),
+  const table = rows => el('table', {}, el('tbody', {}, rows.map(line)));
+  const brief = rows => { const mine = rows.filter(r => r.origin !== 'default'); return mine.length ? mine.slice(0, 3).map(r => `${r.label}: ${showValue(r, r.value)}`).join(' · ') : 'theo mặc định'; };
+  const problems = [...data.problems, ...Object.values(data.files).flatMap(f => f.problems)];
+  const other = errors[''] ? el('p', {class: 'bad', role: 'alert', textContent: errors['']}) : null;
+  const history = data.history.map(h => { const d = h.detail || {};
+    return el('li', {}, el('span', {textContent: `${clock(h.at_ms)}  ${h.subject}  ${JSON.stringify(d.patch ?? {})}  (${d.actor ?? '?'}) ${String(d.before_sha || '—').slice(0, 8)} → ${String(d.after_sha || '—').slice(0, 8)}`}),
+      editable && d.scope === scope ? el('button', {textContent: 'Khôi phục', title: 'Ghi lại nội dung file trước lần sửa này', on: {click: () => send('/api/bot-behavior-rollback', {audit: h.id}, 'Đã khôi phục')}}) : null); });
+  box.classList.toggle('broken', problems.length > 0);
+  box.replaceChildren(...[el('h3', {textContent: 'Cấu hình hành vi'}),
+    editable ? el('div', {class: 'bar'}, el('span', {textContent: 'Sửa cho:'}), ...Object.keys(SCOPE_TEXT).map(s => el('button', {
+      class: s === scope ? 'primary' : null, ariaPressed: String(s === scope),
+      textContent: s === 'bot' ? SCOPE_TEXT.bot : `${SCOPE_TEXT[s]} ${data.files[s].subject}`,
+      on: {click: () => { now.behaviorScope = s; behaviorPanel(now, data); }}}))) : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
+    el('p', {class: 'muted', textContent: 'Giá trị mặc định nằm trong behavior.default.json, chỉ đổi qua PR có owner duyệt. Bot áp dụng thay đổi ở quyết định kế tiếp, không phải vào lại game.'}),
+    problems.length ? el('div', {class: 'bad', role: 'alert'}, el('b', {textContent: 'Config hành vi sai, bot không chạy được với file này:'}),
+      el('ul', {}, problems.map(p => el('li', {textContent: `${p.origin} ${p.key ? p.key + ': ' : ''}${p.reason}`})))) : null,
+    data.note ? el('p', {class: 'warn', textContent: 'Chính tuyến: ' + data.note}) : null, other,
+    ...data.groups.map(g => group(g.id, g.label, brief(g.rows), table(g.rows))),
+    data.advanced.length ? group('advanced', 'Nâng cao' + (data.advanced_label ? ` · ${data.advanced_label}` : ''), brief(data.advanced),
+      el('p', {class: 'muted', textContent: 'Thời gian chờ server và ngân sách tính toán. Chỉ đổi khi biết rõ ảnh hưởng.'}), table(data.advanced)) : null,
     history.length ? el('details', {open: now.historyOpen, on: {toggle: e => { now.historyOpen = e.target.open; }}},
-      el('summary', {}, `Lịch sử thay đổi (${history.length})`), el('pre', {textContent: history.join('\n')})) : null].filter(Boolean));
+      el('summary', {}, `Lịch sử thay đổi (${history.length})`), el('ul', {class: 'history'}, history)) : null].filter(Boolean));
   return box;
 }
 async function clusterAction(cluster, action) {
