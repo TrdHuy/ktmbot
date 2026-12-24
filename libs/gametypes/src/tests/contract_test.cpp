@@ -1,6 +1,5 @@
 // Test contract của libs/gametypes: mọi header biên dịch độc lập, không cần gì trong src/.
 #include "../contract/activity.hpp"
-#include "../contract/behavior.hpp"
 #include "../contract/behavior_config.hpp"
 #include "../contract/budget.hpp"
 #include "../contract/capability.hpp"
@@ -110,15 +109,11 @@ int main() {
     const NpcService s;
     const bool b3 = f.sex_limit == -1 && r.potential_weights == std::array<int, 4>{} && s.faction == 0 &&
                     s.faction_selection_base == 0 && s.min_level == 0 && s.free_slots == 0;
-    // Mặc định B4: món bán chưa ràng buộc, map cho dùng vật phẩm, hành vi mới bảo thủ (cường hóa tắt).
+    // Mặc định B4: món bán chưa ràng buộc, map cho dùng vật phẩm (hành vi đọc từ config, không còn struct Behavior).
     const ShopOffer o;
     const MapInfo m;
     const ItemDef i;
-    const Behavior beh;
     const bool b4 = !o.restricted && o.barter_item == 0 && o.limit == -1 && m.allow_use_item && m.banned_items.empty() &&
-                    i.stack == 1 && i.series == -1 && i.script == 0 && beh.sell && beh.equip && !beh.enhance &&
-                    beh.enhance_max == 4 && !beh.trade_silver && Behavior::known("enhance_max") &&
-                    Behavior::valid("trade_money", "bound_then_silver") && !Behavior::valid("enhance_max", "17") &&
-                    Behavior::from({{"enhance", "enabled"}, {"enhance_max", "8"}}).enhance_max == 8;
+                    i.stack == 1 && i.series == -1 && i.script == 0;
     return (p.x == 0 && p.y == 0 && !budget.worker_owns_lease && open && b3 && b4) ? 0 : 1;
 }

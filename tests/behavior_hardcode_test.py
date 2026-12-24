@@ -2,7 +2,7 @@
 
 Với từng module, tìm trong file không thuộc tests/: kênh cấu hình cũ (PolicyValues, policy.txt, file ngưỡng, Behavior,
 bảng settings cho khóa hành vi) và các hằng số hành vi đã kiểm kê. Module đạt khi không còn dòng nào.
-CTest behavior_hardcode chạy ở mọi lần build với danh sách module đã đạt (CMakeLists.txt gốc). Chạy tay:
+CTest behavior_hardcode chạy ở mọi lần build cho mọi module. Chạy tay:
 python3 tests/behavior_hardcode_test.py [thư mục repo] [module...] để xem riêng module, không ghi module là xem tất cả.
 """
 
