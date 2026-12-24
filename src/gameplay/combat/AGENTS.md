@@ -109,7 +109,7 @@ Hunter không trả `reload` ở bất kỳ nhánh nào (`TickResult` không cò
 
 | Nhánh | Trước | Sau | Client |
 |---|---|---|---|
-| ack 0 (`None`) hoặc 7 (`No_Target_Found`) sau đòn | `TickResult::reload` | Bỏ mục tiêu này, nhịp sau chọn mục tiêu khác (hoặc đánh lại khi quái còn thấy); tính vào `hunt_reject_limit`, quá giới hạn thì như cũ `failed` (bộ não dừng, bot vẫn đứng trong game) | `KTTCPSkilManager.cs:160-224`: chỉ báo lỗi, `ChangeAutoFightTarget` khi 2, 7, 9 |
+| ack 0 (`None`) hoặc 7 (`No_Target_Found`) sau đòn | `TickResult::reload` | Bỏ mục tiêu này, nhịp sau chọn mục tiêu khác (hoặc đánh lại khi quái còn thấy); tính vào `hunt_reject_limit`, quá giới hạn thì như cũ `failed` (bộ não dừng, bot vẫn đứng trong game) | `KTTCPSkilManager.cs:160-225`: chỉ báo lỗi, `ChangeAutoFightTarget` khi 2, 7, 9 |
 | Sau ack 2 không có chặng đồng bộ nào đi được | `TickResult::reload` để lấy vị trí từ server | Bỏ mục tiêu đó, chọn mục tiêu khác ở nhịp sau, log `main-hunt=RETARGET actor= reason=no-resync-leg` | như trên |
 
 Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_gameplay_combat_in_game_criteria`, cờ

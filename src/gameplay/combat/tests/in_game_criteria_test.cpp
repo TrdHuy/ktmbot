@@ -3,7 +3,7 @@
 // chùy, quái 2204 ở map 38).
 //
 // Server trả 0 (None) hoặc 7 (No_Target_Found) cho đòn: trước đây Hunter trả TickResult::reload (bot vào lại game).
-// Client chỉ báo lỗi và đổi mục tiêu (KTTCPSkilManager.cs:160-224, ChangeAutoFightTarget). Hunter bỏ mục tiêu đó,
+// Client chỉ báo lỗi và đổi mục tiêu (KTTCPSkilManager.cs:160-225, ChangeAutoFightTarget). Hunter bỏ mục tiêu đó,
 // đánh tiếp ở nhịp sau, không dừng săn và không bao giờ xin đăng nhập lại.
 #include "../contract/combat.hpp"
 #include "behavior_fixture.hpp"
