@@ -8,7 +8,7 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 
 ## Contract cung cấp
 
-`make_hunter(policy, data, ports)` trả `Hunter`.
+`make_hunter(data, ports)` trả `Hunter`.
 
 Config hành vi (contract `config/README.md`): Hunter override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng và giá trị ở `config/behavior.schema.json`, `config/behavior.default.json`, không có giá trị
@@ -17,8 +17,7 @@ kính chọn quái quanh bot), `hunt_max_actions` (trần số lần ra đòn ho
 (`strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
 đòn thường đúng loại vũ khí rồi đòn thường GameData), `decision_ms`, `reply_ms`, `arrival_tolerance`. Đoán nhánh khi
 server chưa báo (server không lưu nhánh) theo đúng luật Builder: `build_branch` khác 0, rồi nhánh có kỹ năng riêng đã
-học, rồi `build_branch_auto`. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Tham số `policy` của `make_hunter`
-không được đọc, còn tới PR contract cuối (bước 8). Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`.
+học, rồi `build_branch_auto`. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`.
 
 Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ GameData; kỹ năng mỗi đòn theo `attack_skills` (`skills.cpp`), thêm đòn thường đúng loại vũ khí đã học (SkillData 1..6) trước đòn thường GameData; server từ chối kỹ năng (mã 3, 4, 5, 6, 13–18) thì bỏ qua kỹ năng đó một lúc (1 s hồi chiêu, 5 s thiếu nội lực/sinh lực/thể lực, 60 s lỗi khác) và thử kỹ năng kế; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT skill=<id> task=...`, `main-hunt=SKIP skill=<id> ack=<mã>`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
 

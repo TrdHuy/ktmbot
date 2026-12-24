@@ -46,14 +46,14 @@ static std::vector<s::Object> sell_rows(I forge24=0){
 }
 int main(){try{
     {   // Chưa nhận config hành vi: không xin lượt, tick failed với lý do, không gửi gì.
-        Mover m;Buyer b;World w;auto o=e::make_outfitter({},data(),{m,b});
+        Mover m;Buyer b;World w;auto o=e::make_outfitter(data(),{m,b});
         w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3),goods(2,10)});
         check(!wants(w,*o),"chưa có config thì không xin lượt");
         check(w.tick(*o)==c::TickResult::failed&&o->status().reason.find("set_behavior_config")!=std::string::npos&&w.sent.empty(),
               "chưa có config thì tick failed với lý do");
     }
     {   // Minh Giáo nhánh 1 (kỹ năng 194 cần Category 16) có chùy trong túi: gửi 131 mặc chùy trước mọi việc khác.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}));
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}));
         w.bind(38,100,100,12,11,1);w.now+=12000;
         w.put({goods(1,11,1,3),goods(2,10),goods(4,21)});
         check(wants(w,*o),"có chùy chưa mặc thì muốn chạy");
@@ -66,12 +66,12 @@ int main(){try{
         check(w.count(131)==2&&w.sent.back().body=="17:1:4:21:0:0:1:4:","rồi mới mặc mũ, cách lần trước ít nhất equip_gap_ms");
     }
     {   // equip tắt: có đồ tốt hơn cũng không mặc.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),only(false,false,false));
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,false));
         w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3),goods(2,10)});
         check(!wants(w,*o)&&w.tick(*o)==c::TickResult::idle&&w.sent.empty(),"equip tắt thì không mặc");
     }
     {   // equip_gap_ms: món thứ hai chỉ mặc khi đủ khoảng cách từ lần mặc trước.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),R"("equip_gap_ms":5000)");
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("equip_gap_ms":5000)");
         w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3),goods(2,10),goods(4,21)});
         w.tick(*o);w.put({goods(1,11),goods(2,10,1,3),goods(4,21)});w.tick(*o);
         w.tick(*o);w.tick(*o);
@@ -80,7 +80,7 @@ int main(){try{
         check(w.count(131)==2,"đủ 5000 ms thì mặc mũ");
     }
     {   // Không có vũ khí đúng loại: mua qua Buyer món rẻ nhất mặc được (bỏ chùy cần cấp 20 dù rẻ hơn).
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}));
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}));
         w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].offer.item==10&&b.goals[0].count==1&&w.sent.empty(),"giao Buyer mua chùy mặc được");
@@ -89,20 +89,20 @@ int main(){try{
         check(!o->status().busy,"mua xong thì nhả lượt");
     }
     {   // trade_money bound_then_silver: cho Buyer trả bạc thường khi hết bạc khóa.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),R"("trade_money":"bound_then_silver")");
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound_then_silver")");
         w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].allow_silver,"bound_then_silver: cho dùng bạc thường");
     }
     {   // buy_weapon tắt: thiếu vũ khí đúng loại cũng không mua.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),R"("buy_weapon":false)");
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("buy_weapon":false)");
         w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         check(!wants(w,*o),"buy_weapon tắt thì không xin lượt");
         w.tick(*o);
         check(b.goals.empty()&&w.sent.empty(),"buy_weapon tắt thì không giao Buyer");
     }
     {   // sell_where npc_same_map: bán đồ thừa chỉ ở map village, tới NPC cửa hàng; túi còn ít hơn sell_free_slots ô.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),
             only(false,true,false,R"("sell_where":"npc_same_map","sell_kinds":["worse"])"));
         w.bind(38,300,300,12,11,1,0,4);w.now+=12000;w.put(sell_rows());
         check(!wants(w,*o),"map fight thì không bán");
@@ -120,7 +120,7 @@ int main(){try{
         check(w.count(129)==1&&!o->status().busy,"server xác nhận (món mất, bạc khóa tăng price/2) rồi thôi; sell_kinds worse giữ mũ 24");
     }
     {   // sell_where here: bán ngay tại chỗ, không đi tới NPC hay mở cửa hàng (server không kiểm NPC, khoảng cách).
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
         w.bind(6,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
         w.tick(*o);
         check(w.count(129)==1&&w.sent.back().body=="17:6"&&w.count(50004)==0&&m.goals.empty(),"bán tại chỗ, không mở NPC");
@@ -129,20 +129,20 @@ int main(){try{
         check(w.count(129)==2&&w.sent.back().body=="17:9","rồi bán mũ không bao giờ mặc được (sell_kinds mặc định có unwearable)");
     }
     {   // sell_where here ở map không thuộc sell_map_types: không bán.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
         w.bind(38,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
         check(!wants(w,*o)&&w.tick(*o)==c::TickResult::idle&&w.sent.empty(),"map fight thì không bán tại chỗ");
     }
     {   // sell_kinds: chỉ unwearable thì giữ mũ kém hơn; rỗng thì không bán gì.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),only(false,true,false,R"("sell_kinds":["unwearable"])"));
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_kinds":["unwearable"])"));
         w.bind(6,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
         w.tick(*o);
         check(w.count(129)==1&&w.sent.back().body=="17:9","chỉ unwearable: bán mũ 24, giữ mũ 23");
-        auto none=configured(e::make_outfitter({},data(),{m,b}),only(false,true,false,R"("sell_kinds":[])"));
+        auto none=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_kinds":[])"));
         check(!wants(w,*none),"sell_kinds rỗng: không bán gì");
     }
     {   // sell_forged tắt: giữ món đã cường hóa.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),
             only(false,true,false,R"("sell_kinds":["unwearable"],"sell_forged":false)"));
         w.bind(6,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows(1));
         check(!wants(w,*o),"sell_forged tắt: mũ 24 cường hóa 1 được giữ");
@@ -150,23 +150,23 @@ int main(){try{
         check(wants(w,*o),"đổi config lúc chạy: sell_forged bật thì bán");
     }
     {   // sell_free_slots: túi còn đủ ô trống thì không bán.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),only(false,true,false,R"("sell_free_slots":0)"));
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_free_slots":0)"));
         w.bind(6,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
         check(!wants(w,*o),"sell_free_slots 0: không bao giờ thiếu ô, không bán");
     }
     {   // sell_where travel_to_shop: đứng ở map không bán được thì đi tới NPC cửa hàng ở map bán được gần nhất.
         auto d=data();d->gate_list.push_back({38,1,{50,50},10,6,{60,60}});
         Mover m;Buyer b;World w;
-        auto near=configured(e::make_outfitter({},d,{m,b}),only(false,true,false,R"("sell_where":"npc_same_map")"));
+        auto near=configured(e::make_outfitter(d,{m,b}),only(false,true,false,R"("sell_where":"npc_same_map")"));
         w.bind(38,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
         check(!wants(w,*near),"npc_same_map: map fight thì không bán");
-        auto o=configured(e::make_outfitter({},d,{m,b}),only(false,true,false,R"("sell_where":"travel_to_shop")"));
+        auto o=configured(e::make_outfitter(d,{m,b}),only(false,true,false,R"("sell_where":"travel_to_shop")"));
         check(wants(w,*o),"travel_to_shop: muốn đi bán");
         w.tick(*o);
         check(m.goals.size()==1&&m.goals[0].map==6&&m.goals[0].at.x==300&&w.sent.empty(),"đi tới NPC cửa hàng ở map 6");
     }
     {   // Cường hóa: đủ Huyền Tinh cho 100%, mở NPC dã luyện rồi gửi 50047.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),only(false,false,true));
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,true));
         w.bind(6,400,400,12,11,1);w.now+=12000;w.npc(902,6790,400,400);
         w.put({goods(2,10,1,3),goods(50,184),goods(51,184),goods(52,184),goods(53,184),goods(54,184)});
         w.tick(*o);
@@ -179,21 +179,21 @@ int main(){try{
     {   // enhance_max 0: không cường hóa; enhance_map_types không có village: không dùng NPC ở map 6.
         Mover m;Buyer b;World w;w.bind(6,400,400,12,11,1);w.now+=12000;w.npc(902,6790,400,400);
         w.put({goods(2,10,1,3),goods(50,184),goods(51,184),goods(52,184),goods(53,184),goods(54,184)});
-        auto zero=configured(e::make_outfitter({},data(),{m,b}),only(false,false,true,R"("enhance_max":0)"));
+        auto zero=configured(e::make_outfitter(data(),{m,b}),only(false,false,true,R"("enhance_max":0)"));
         check(!wants(w,*zero),"enhance_max 0: không cường hóa");
-        auto city=configured(e::make_outfitter({},data(),{m,b}),only(false,false,true,R"("enhance_map_types":["city"])"));
+        auto city=configured(e::make_outfitter(data(),{m,b}),only(false,false,true,R"("enhance_map_types":["city"])"));
         check(!wants(w,*city),"enhance_map_types chỉ city: NPC ở village không dùng");
     }
     {   // enhance_targets: chỉ mặc mũ (không vũ khí) thì weapon_only không cường hóa gì, weapon_then_others cường hóa mũ.
         Mover m;Buyer b;World w;w.bind(6,400,400,12,11,1);w.now+=12000;w.npc(902,6790,400,400);
         w.put({goods(4,21,1,0),goods(50,184),goods(51,184),goods(52,184),goods(53,184),goods(54,184)});
-        auto weapon=configured(e::make_outfitter({},data(),{m,b}),only(false,false,true,R"("enhance_targets":"weapon_only")"));
+        auto weapon=configured(e::make_outfitter(data(),{m,b}),only(false,false,true,R"("enhance_targets":"weapon_only")"));
         check(!wants(w,*weapon),"weapon_only: không cường hóa mũ");
-        auto all=configured(e::make_outfitter({},data(),{m,b}),only(false,false,true,R"("enhance_targets":"weapon_then_others")"));
+        auto all=configured(e::make_outfitter(data(),{m,b}),only(false,false,true,R"("enhance_targets":"weapon_then_others")"));
         check(wants(w,*all),"weapon_then_others: cường hóa mũ khi không có vũ khí");
     }
     {   // Thiếu Huyền Tinh: mua đủ một loại qua Buyer (4 viên 360 cho cost 1440).
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter({},data(),{m,b}),only(false,false,true));
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,true));
         w.bind(6,400,400,12,11,1);w.now+=12000;w.put({goods(2,10,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].offer.item==184&&b.goals[0].count==4,"mua 4 Huyền Tinh");

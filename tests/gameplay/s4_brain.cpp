@@ -39,7 +39,7 @@ static std::shared_ptr<ktmbot::tests::FakeGameData> game(){
 }
 
 static std::string slurp(const std::string& p){std::ifstream in(p,std::ios::binary);std::ostringstream t;t<<in.rdbuf();return t.str();}
-// Lớp bot giữ cùng giới hạn với PolicyValues bên dưới (module con chưa chuyển còn đọc PolicyValues lúc dựng).
+// Lớp nhóm của ca s4: giới hạn nhịp và đường đi của bot thử.
 constexpr const char* kBotLayer=R"({"decision_ms": 500, "move_wait_ms": 10000, "reply_ms": 3000, "search_limit": 2000,
   "max_waypoints": 64, "origin_tolerance": 20, "arrival_tolerance": 10, "quest_max_completed": 1})";
 static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& extra="{}"){
@@ -55,8 +55,6 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& extr
 
 static g::BrainConfig config(){
     g::BrainConfig cfg;cfg.bot.id="bot";
-    cfg.policy={{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
-                {"max_waypoints","64"},{"origin_tolerance","20"},{"arrival_tolerance","10"},{"max_completed","1"}};
     return cfg;
 }
 
@@ -263,7 +261,7 @@ static std::shared_ptr<ktmbot::tests::FakeGameData> deadly_route(){
 }
 static void death_mid_move(bool journey){
     logs.str("");
-    auto cfg=config();if(journey)cfg.policy["movement-recovery"]="limit 2 15000 250";
+    auto cfg=config();
     Driver d(deadly_route(),cfg,journey?R"({"stuck_recovery": true, "stuck_max_repaths": 2, "stuck_reload_timeout_ms": 15000,
                                              "stuck_retry_ms": 250})":"{}");
     const s::List active{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}}}};

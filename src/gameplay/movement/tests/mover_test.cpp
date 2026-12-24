@@ -8,7 +8,7 @@
 #include <sstream>
 using namespace t;
 namespace g=ktmbot::gameplay;
-// Config hành vi của test: mặc định của repo với nhịp và sai số như policy() cũ của harness (không có file
+// Config hành vi của test: mặc định của repo với nhịp và sai số như các ca chạy nhanh (không có file
 // movement-recovery nên stuck_recovery tắt), cộng ghi đè từng ca.
 static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
     return fixture::behavior(R"({"decision_ms":500,"move_wait_ms":10000,"reply_ms":3000,"search_limit":2000,)"
@@ -16,7 +16,7 @@ static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra="")
         (extra.empty()?"":","+extra)+"}");
 }
 static std::unique_ptr<g::Mover> mover(std::shared_ptr<const c::GameData> d,const std::string& extra=""){
-    auto m=g::movement::make_mover({},std::move(d));m->set_behavior_config(cfg(extra));return m;
+    auto m=g::movement::make_mover(std::move(d));m->set_behavior_config(cfg(extra));return m;
 }
 
 // Map 6 (thôn) có Xa Phu 3698 đưa sang map 1 (thôn), cổng 1 -> 38 (bãi cấp 15). Đường cổng 6 -> 101 -> 38 qua map
@@ -169,7 +169,7 @@ int main(){try{
         check(m->go({35,{100,100},0,"x"}),"đủ cấp thì tới được qua cổng");
     }
     {
-        World w;auto m=g::movement::make_mover({},data());w.bind(6,1,1);
+        World w;auto m=g::movement::make_mover(data());w.bind(6,1,1);
         check(!m->go({6,{1,1},0,""})&&w.tick(*m)==c::TickResult::failed&&!m->status().reason.empty(),
               "chưa nhận config hành vi thì từ chối mục tiêu và dừng");
         auto j=mover(data(),R"("stuck_recovery":true)");

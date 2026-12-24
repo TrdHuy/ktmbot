@@ -872,8 +872,7 @@ public:
 };
 } // namespace
 
-// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Builder không đọc nó.
-std::unique_ptr<Builder> make_builder(const PolicyValues&, std::shared_ptr<const c::GameData> data, Ports ports) {
+std::unique_ptr<Builder> make_builder(std::shared_ptr<const c::GameData> data, Ports ports) {
     return std::make_unique<FactionBuilder>(std::move(data), std::move(ports));
 }
 } // namespace ktmbot::gameplay::build

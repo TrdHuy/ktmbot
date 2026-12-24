@@ -8,13 +8,11 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 
 ## Contract cung cấp
 
-`make_survival(policy, data, ports)` trả `Survival`.
+`make_survival(data, ports)` trả `Survival`.
 
 Config hành vi (contract `config/README.md`): Survival override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
-mặc định trong code. Chưa nhận config thì `tick` trả `failed` với lý do rõ. `set_behavior(Behavior)` còn trong
-`ports.hpp` nhưng không làm gì; tham số `policy` của `make_survival` không được đọc (cả hai bỏ ở PR contract cuối,
-bước 8). Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`. Khóa:
+mặc định trong code. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`. Khóa:
 
 | Khóa | Dùng ở |
 |---|---|

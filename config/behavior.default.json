@@ -82,5 +82,7 @@
   "potion_reply_ms": 15000,
   "loot_reply_ms": 15000,
   "sit_entry_settle_ms": 1000,
-  "stuck_reload_timeout_ms": 15000
+  "stuck_reload_timeout_ms": 15000,
+  "party_mode": "off",
+  "party_partner": []
 }

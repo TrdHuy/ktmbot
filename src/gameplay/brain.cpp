@@ -71,8 +71,6 @@ public:
     void observe(const ktmcore::serialization::Frame&,const ktmcore::session::WorldEvent&,const GameIo&)override{}
     void interrupted(const contracts::FinishIntent&)override{}
     [[nodiscard]] CapabilityStatus status()const override{return {false,reason_};}
-    void set_behavior(const contracts::Behavior&)override{}
-    void set_activities(const std::vector<std::string>&)override{}
     [[nodiscard]] std::string activity()const override{return {};}
     [[nodiscard]] bool scene_pulse_allowed()const override{return false;}
     [[nodiscard]] bool role_loaded(const GameIo&)override{return false;}
@@ -111,21 +109,19 @@ class GameBrain final : public contracts::Brain {
         failed_=true;reason_=child.status().reason;return TickResult::failed;
     }
 public:
-    // Module con vẫn nhận config.policy (chữ ký make_* tới PR contract cuối); mọi khóa hành vi tới qua
-    // set_behavior_config trước nhịp đầu.
-    GameBrain(const BrainConfig& config,std::shared_ptr<const contracts::GameData> data,const Children& children){
-        const auto& policy=config.policy;
-        mover_=movement::make_mover(policy,data);
-        buyer_=economy::make_buyer(policy,data,{*mover_});
-        hunter_=combat::make_hunter(policy,data,{*mover_});
+    // Module con chỉ nhận GameData và cổng; mọi khóa hành vi tới qua set_behavior_config trước nhịp đầu.
+    GameBrain(const BrainConfig&,std::shared_ptr<const contracts::GameData> data,const Children& children){
+        mover_=movement::make_mover(data);
+        buyer_=economy::make_buyer(data,{*mover_});
+        hunter_=combat::make_hunter(data,{*mover_});
         // pick để trống: Builder dùng nguồn ngẫu nhiên của hệ thống.
-        builder_=build::make_builder(policy,data,{*mover_,&clicks_,{}});
-        survival_=survival::make_survival(policy,data,{*mover_,*buyer_,clicks_});
-        looter_=loot::make_looter(policy,{*mover_,data});
-        outfitter_=children.outfitter(policy,data,*mover_,*buyer_,&clicks_);
-        crafter_=children.crafter(policy,data,*buyer_);
+        builder_=build::make_builder(data,{*mover_,&clicks_,{}});
+        survival_=survival::make_survival(data,{*mover_,*buyer_,clicks_});
+        looter_=loot::make_looter({*mover_,data});
+        outfitter_=children.outfitter(data,*mover_,*buyer_,&clicks_);
+        crafter_=children.crafter(data,*buyer_);
         if(!outfitter_||!crafter_)throw std::runtime_error("outfitter or crafter unavailable");
-        main_quest_=quest::make_main_quest(policy,data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
+        main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
     }
     // Bản mới chuyển cho mọi con và nhịp click; danh sách hoạt động dựng lại và chọn lại ở nhịp kế tiếp.
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
@@ -136,8 +132,6 @@ public:
         ranked_=ranked_activities(*config);
         next_activity_=0;
     }
-    void set_behavior(const contracts::Behavior& behavior)override{survival_->set_behavior(behavior);outfitter_->set_behavior(behavior);}
-    void set_activities(const std::vector<std::string>& ranked)override{ranked_=ranked;}
     [[nodiscard]] std::string activity()const override{return activity_;}
     [[nodiscard]] bool scene_pulse_allowed()const override{
         // Không gửi xung vị trí khi đang chờ server xác nhận di chuyển/cổng hoặc đang hồi phục.
@@ -242,10 +236,10 @@ std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,std::shar
 
 std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,std::shared_ptr<const contracts::GameData> data){
     brain_detail::Children children;
-    children.outfitter=[](const PolicyValues& p,std::shared_ptr<const contracts::GameData> d,Mover& m,Buyer& b,ClickClock* c){
-        return economy::make_outfitter(p,std::move(d),{m,b,c});};
-    children.crafter=[](const PolicyValues& p,std::shared_ptr<const contracts::GameData> d,Buyer& b){
-        return economy::make_crafter(p,std::move(d),{b});};
+    children.outfitter=[](std::shared_ptr<const contracts::GameData> d,Mover& m,Buyer& b,ClickClock* c){
+        return economy::make_outfitter(std::move(d),{m,b,c});};
+    children.crafter=[](std::shared_ptr<const contracts::GameData> d,Buyer& b){
+        return economy::make_crafter(std::move(d),{b});};
     return brain_detail::make_brain(config,std::move(data),children);
 }
 } // namespace ktmbot::gameplay

@@ -1,9 +1,8 @@
-// Đi đường an toàn: quy tắc thuần của contract/movement.hpp (strongest_ordinary, dangerous, plan_route, route_rules).
+// Đi đường an toàn: quy tắc thuần của contract/movement.hpp (strongest_ordinary, dangerous, plan_route).
 // Đồ thị map gồm cổng (GameData::gates) và NPC dịch chuyển (GameData::services(travel), item == 0); cấp quái tra
 // GameData::map_spawns lúc chạy. Không có danh sách map hay NPC viết tay (§7).
 #include "route.hpp"
 #include <algorithm>
-#include <charconv>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -85,16 +84,6 @@ std::vector<Edge> edges(const c::GameData& data, const std::vector<MapGate>& gat
         out.push_back(std::move(e));
     }
     return out;
-}
-
-std::optional<std::int64_t> integer(const PolicyValues& p, const char* key) {
-    const auto it = p.find(key);
-    if (it == p.end()) return std::nullopt;
-    std::int64_t v = 0;
-    const auto& s = it->second;
-    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-    if (s.empty() || ec != std::errc{} || end != s.data() + s.size()) return std::numeric_limits<std::int64_t>::min();
-    return v;
 }
 
 } // namespace
@@ -197,30 +186,6 @@ RoutePlan plan_route_on(const c::GameData& data, const std::vector<MapGate>& gat
 
 RoutePlan plan_route(const c::GameData& data, int from_map, c::Point here, std::span<const int> goals, const RouteRules& rules) {
     return plan_route_on(data, collision::gates(&data, 0.0f), from_map, here, goals, rules);
-}
-
-bool route_rules(const PolicyValues& policy, RouteRules& out, std::string& error) {
-    // Thiếu khóa: mặc định của RouteRules; level và avoid giữ nguyên.
-    const RouteRules defaults;
-    RouteRules r = out;
-    r.travel = defaults.travel;
-    r.danger_margin = defaults.danger_margin;
-    r.max_travel_price = defaults.max_travel_price;
-    if (const auto it = policy.find("route_travel"); it != policy.end()) {
-        if (it->second == "enabled") r.travel = true;
-        else if (it->second == "disabled") r.travel = false;
-        else { error = "route_travel phải là enabled hoặc disabled"; return false; }
-    }
-    if (const auto v = integer(policy, "route_danger_margin")) {
-        if (*v < 0 || *v > 50) { error = "route_danger_margin phải là số nguyên 0–50"; return false; }
-        r.danger_margin = int(*v);
-    }
-    if (const auto v = integer(policy, "route_travel_max_price")) {
-        if (*v < 0 || *v > 1'000'000) { error = "route_travel_max_price phải là số nguyên 0–1000000"; return false; }
-        r.max_travel_price = *v;
-    }
-    out = std::move(r);
-    return true;
 }
 
 } // namespace ktmbot::gameplay::movement

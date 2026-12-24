@@ -21,9 +21,9 @@ static void pack(World& w,I owner,I item,I auto_id){
 int main(){try{
     {
         MockMover m;World w;w.bind(6,1,1);
-        auto l=g::loot::make_looter({},{m});l->set_behavior_config(fixture::behavior());
+        auto l=g::loot::make_looter({m});l->set_behavior_config(fixture::behavior());
         check(w.tick(*l)==c::TickResult::idle&&!l->has_pending_drop()&&w.sent.empty(),"không có GameData thì nghỉ");
-        auto none=g::loot::make_looter({},{m,data()});
+        auto none=g::loot::make_looter({m,data()});
         check(w.tick(*none)==c::TickResult::failed&&!none->status().reason.empty(),
               "chưa nhận config hành vi thì dừng, không có giá trị dự phòng");
     }
@@ -33,7 +33,7 @@ int main(){try{
         check(bool(schema),"schema thử");w.schema=*schema;
         w.bind(38,100,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));   // sức chứa túi
         check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
-        auto l=g::loot::make_looter({},{m,data()});l->set_behavior_config(fixture::behavior());
+        auto l=g::loot::make_looter({m,data()});l->set_behavior_config(fixture::behavior());
         check(w.tick(*l)==c::TickResult::idle,"chưa có đồ rơi thì nghỉ");
         check(w.receiver.world.items.contains(2950),"danh mục vật phẩm của core nạp từ GameData");
         pack(w,99,2950,300);   // của người khác: không nhặt
@@ -50,7 +50,7 @@ int main(){try{
         check(bool(schema),"schema thử");w.schema=*schema;
         w.bind(38,600,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));
         check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
-        auto l=g::loot::make_looter({},{m,data()});l->set_behavior_config(fixture::behavior());
+        auto l=g::loot::make_looter({m,data()});l->set_behavior_config(fixture::behavior());
         (void)w.tick(*l);
         pack(w,17,2950,301);   // ở (110, 100), cách bot 490: phải đi tới
         c::TickResult last=c::TickResult::working;
@@ -64,7 +64,7 @@ int main(){try{
         check(bool(schema),"schema thử");w.schema=*schema;
         w.bind(38,100,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));
         check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
-        auto l=g::loot::make_looter({},{m,data()});l->set_behavior_config(fixture::behavior(R"({"loot":false})"));
+        auto l=g::loot::make_looter({m,data()});l->set_behavior_config(fixture::behavior(R"({"loot":false})"));
         (void)w.tick(*l);
         pack(w,17,2950,301);
         for(int i=0;i<10;++i)check(w.tick(*l)==c::TickResult::idle,"loot = false: nghỉ");
@@ -80,7 +80,7 @@ int main(){try{
             check(bool(schema),"schema thử");w.schema=*schema;
             w.bind(38,600,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));
             check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
-            auto l=g::loot::make_looter({},{m,data()});l->set_behavior_config(fixture::behavior(cfg));
+            auto l=g::loot::make_looter({m,data()});l->set_behavior_config(fixture::behavior(cfg));
             (void)w.tick(*l);
             pack(w,17,2950,301);
             for(int i=0;i<6;++i)(void)w.tick(*l);

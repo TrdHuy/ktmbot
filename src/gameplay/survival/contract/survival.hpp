@@ -8,8 +8,7 @@
     namespace ktmbot::gameplay::survival {
     // Sống sót cần đi (về thành, tới Tửu Lầu) và mua (thức ăn), nhận qua tham số.
     struct Ports { Mover& mover; Buyer& buyer; ClickClock& clicks; };
-    [[nodiscard]] std::unique_ptr<Survival> make_survival(const PolicyValues& policy,
-                                                          std::shared_ptr<const ktmbot::contracts::GameData> data,
+    [[nodiscard]] std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                           Ports ports);
 
     // ----- B4: quy tắc thuần thay các file luật hunt-recovery, combat-potions, hunt-food, food-shop -----

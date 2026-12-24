@@ -15,3 +15,12 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-b6-core-adapter-test PRIVATE ktmcore::ktmcore)
   add_test(NAME b6_social_core_adapter COMMAND ktmbot-b6-core-adapter-test)
 endif()
+# make_party với config hành vi dựng từ schema và mặc định thật (tests/behavior_fixture.hpp).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-social-party-test tests/party_capability_test.cpp)
+  target_link_libraries(ktmbot-gameplay-social-party-test PRIVATE ktmbot_gameplay_social)
+  target_compile_definitions(ktmbot-gameplay-social-party-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_social_party COMMAND ktmbot-gameplay-social-party-test)
+endif()

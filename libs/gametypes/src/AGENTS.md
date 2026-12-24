@@ -8,7 +8,7 @@ Thư viện độc lập hoàn toàn (architecture §8 quy tắc 9), chứa mọ
 
 - dữ liệu game đọc từ config server (`GameData`, `QuestDef`, `MapInfo`, `Point`...) và bộ đọc `load_game_data`, nạp mọi thứ có trong config, không lọc theo danh sách nào (§7);
 - gói tin, trạng thái quan sát, ngân sách gửi (`ProtocolRequest`, `ObservedStateView`, `WorkerBudget`);
-- năng lực và bộ não (`Capability`, `Brain`, `GameIo`), hành vi và hoạt động (`Behavior`, `Activity`);
+- năng lực và bộ não (`Capability`, `Brain`, `GameIo`), config hành vi và hoạt động (`BehaviorConfig`, `Activity`);
 - interface dịch vụ nền (`GameConnection`, `ConnectionPool`, `Store`, `BotTracer`, `TraceBook`), do `session`, `persistence`, `observability` cài đặt;
 - năng lực gameplay dùng chung (`Mover`, `Hunter`, `Buyer`, `Survival`, `Looter`, `Builder`, `Activity`), do các module con của `gameplay` cài đặt.
 
@@ -98,8 +98,8 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
   (`KT_TCPHandler_Revive.cs:283-289`).
 - `SkillDef` thêm `Type`, `TargetType == "enemy"`, `AttackRadius`, `IsMelee`, `IsArua`, `WeaponLimit`, `HorseLimit`.
 - Thiếu file B4 nào thì phần đó rỗng, không phải lỗi nạp. Mọi file đã đọc tính vào `source_sha()`.
-- Hằng số chỉ có trong code server (không có trong config) không đưa vào GameData; module đọc từ `PolicyValues`
-  (ví dụ `item_click_ms` 500 theo `KTGlobal.ItemClickDelay`, `KTGlobal.cs:305`).
+- Hằng số chỉ có trong code server (không có trong config) không đưa vào GameData; module đọc từ config hành vi
+  (ví dụ `item_click_ms`, `minimum` 500 trong schema theo `KTGlobal.ItemClickDelay`, `KTGlobal.cs:305`).
 - Tiêu chí xong: `src/tests/b4_load_test.cpp` (test `gamedata_b4`) đạt và bỏ điều kiện `KTMBOT_B4_CRITERIA`;
   `real_config_probe` in thêm số vật phẩm, số món bán, số công thức, số điểm hồi sinh và `item(128)`, `offers(128)`.
   Với config server hiện tại mong đợi `revive_points()` chỉ có map 6 (7800, 3400), map 38 có `type == "fight"`.
@@ -156,12 +156,13 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
 
 ## Config hành vi (contract config-hanh-vi)
 
-Thay `Behavior` cứng và phần hành vi của `PolicyValues` bằng config JSON theo schema, mỗi bot một file (chi tiết ở
+Thay `Behavior` cứng và `PolicyValues` (đã xóa ở bước 8) bằng config JSON theo schema, mỗi bot một file (chi tiết ở
 `config/README.md`).
 
 - `src/contract/behavior_config.hpp`: `BehaviorSchema`, `BehaviorConfig`, `parse_behavior_schema`,
   `check_behavior_layer`, `merge_behavior`, `patch_behavior_layer`, `BehaviorFiles`, `open_behavior_files`.
-- `game_io.hpp`: `Capability::set_behavior_config` (thân rỗng tới khi module chuyển).
+- `game_io.hpp`: `Capability::set_behavior_config` (thân rỗng cho module không có khóa); `Brain` không còn
+  `set_behavior`, `set_activities`: hành vi và hoạt động chỉ tới qua config.
 - Thư viện không chứa khóa hay giá trị mặc định nào: khóa nằm trong `config/behavior.schema.json`, giá trị trong
   `config/behavior.default.json`. Bộ đọc JSON viết trong phần cài đặt (không thêm thư viện ngoài).
 - Cài đặt: `behavior_config.cpp` (schema, kiểm lớp, hợp nhất, `x-checks`, merge patch, `BehaviorFiles` ghi nguyên tử)
@@ -170,8 +171,7 @@ Thay `Behavior` cứng và phần hành vi của `PolicyValues` bằng config JS
   `when`), khóa là phần tử đầu của `left`. `stamp` gồm đường dẫn, mtime ns, kích thước, inode của file ghi đè;
   schema và default đọc một lần lúc `open_behavior_files`.
 - Tiêu chí xong: `src/tests/behavior_config_test.cpp` (test `lib_gametypes_behavior_config`) đạt; đã bỏ cờ, chạy ở mọi
-  lần build. `behavior.hpp`, `PolicyValues`, `enabled_activities` xóa ở PR contract
-  cuối (bước 8 của `config/README.md`).
+  lần build. Bước 8 đã xóa `PolicyValues`, `enabled_activities` và `behavior.hpp` (`struct Behavior`).
 
 ## Contract cung cấp
 
@@ -184,8 +184,8 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - Target `ktmbot_lib_gametypes` (STATIC, chỉ `src/contract/` public; `load.cpp`, `xml.*`, `lua_syntax.*`, `lua.*`, `travel.*`, `json.*`, `behavior_config.cpp` là phần cài đặt). Chỉ link ktmcore và OpenSSL.
 - `ctest -R lib_gametypes`: test contract trong `src/tests/` (header biên dịch độc lập, chữ ký `load_game_data`).
 - `ctest -R gamedata_load`: config thu nhỏ, ca đổi mã quái "Gấu Bố", thiếu file bắt buộc.
-- `ctest -R lib_gametypes_behavior_config`: config hành vi (chạy ở mọi lần build). `-DKTMBOT_BEHAVIOR_CRITERIA=ON` chỉ
-  còn thêm `behavior_hardcode` ở gốc.
+- `ctest -R lib_gametypes_behavior_config`: config hành vi (chạy ở mọi lần build). `behavior_hardcode` ở gốc cũng chạy
+  ở mọi lần build, gồm `libs/gametypes`.
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua.
 - `ctest -R gamedata_b3`: phái, nhánh, kỹ năng và dịch vụ từ LuaScripts thu nhỏ (tiêu chí xong B3, chạy ở mọi lần build).
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.

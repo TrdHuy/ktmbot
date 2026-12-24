@@ -14,7 +14,7 @@
 #include <sstream>
 using namespace t;
 namespace g=ktmbot::gameplay;
-// Config hành vi của test: mặc định của repo với nhịp như policy() cũ của harness, cộng ghi đè từng ca.
+// Config hành vi của test: mặc định của repo với nhịp như các ca chạy nhanh, cộng ghi đè từng ca.
 static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
     return fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"potion_reply_ms":3000)"+(extra.empty()?"":","+extra)+"}");
 }
@@ -64,7 +64,7 @@ struct Bot {
     std::vector<s::Frame> frames;
     explicit Bot(int map,I hp=100,const std::string& extra="",bool configured=true){
         w.schema=schema();
-        sv=g::survival::make_survival({},d,{mover,buyer,clicks});
+        sv=g::survival::make_survival(d,{mover,buyer,clicks});
         if(configured)sv->set_behavior_config(cfg(extra));
         w.bind(map,500,500,{},12,11);
         auto& role=w.receiver.world.character.role;
@@ -225,7 +225,7 @@ int main(){try{
             c::CapabilityStatus status()const override{return {false,"bận"};}
         };
         auto d=data();MockMover mover;Refuse buyer;MockClicks clicks;World w;w.schema=schema();
-        auto sv=g::survival::make_survival({},d,{mover,buyer,clicks});sv->set_behavior_config(cfg(R"("supply_retry_ms":5000)"));
+        auto sv=g::survival::make_survival(d,{mover,buyer,clicks});sv->set_behavior_config(cfg(R"("supply_retry_ms":5000)"));
         w.bind(38,500,500,{},12,11);w.receiver.world.character.role.set(41,I(1000));
         w.receiver.world.character.role.fields.emplace_back(36,s::Value{s::List{}});w.receiver.world.goods.storage.replace(0,{});
         sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});
