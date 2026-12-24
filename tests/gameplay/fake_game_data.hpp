@@ -17,6 +17,7 @@ public:
     std::vector<int> chain;                 // main_line(): thứ tự chính tuyến
     std::vector<contracts::ShopOffer> shop;  // offers(): mọi ưu đãi, lọc theo vật phẩm
     std::vector<contracts::RevivePoint> villages;   // revive_points(): NewbieVillages
+    std::map<int,contracts::ItemDef> item_list;     // item(): vật phẩm (thuốc, thức ăn) của ca cần
     // Map 640x640, ô 20: 32x32 ô theo cột, mọi ô đi được.
     contracts::MapInfo& add_map(int id,int level=0,bool copy_scene=false,bool allow_attack=true){
         auto& m=maps[id];m.id=id;m.level=level;m.copy_scene=copy_scene;m.allow_attack=allow_attack;
@@ -38,5 +39,9 @@ public:
     const contracts::QuestDef* quest(int id) const override { auto it=quests.find(id); return it==quests.end()?nullptr:&it->second; }
     std::vector<int> main_line() const override { return chain; }
     std::vector<contracts::RevivePoint> revive_points() const override { return villages; }
+    const contracts::ItemDef* item(int id) const override { auto it=item_list.find(id); return it==item_list.end()?nullptr:&it->second; }
+    std::vector<contracts::ItemDef> items() const override {
+        std::vector<contracts::ItemDef> out;for(const auto& [id,i]:item_list)out.push_back(i);return out;
+    }
 };
 } // namespace ktmbot::tests

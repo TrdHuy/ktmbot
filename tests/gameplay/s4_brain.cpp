@@ -263,6 +263,56 @@ static void portal_lost_reply(PortalLoss loss,bool at_destination){
     }
 }
 
+// Một ý định dở mỗi lúc (b1_potion_parent cast_pending_owns_slot của đường worker cũ): đòn đánh đang chờ server thì
+// sống sót không uống thuốc dù máu dưới ngưỡng; server xác nhận đòn xong mới tới lượt bình máu.
+static void cast_pending_owns_slot(){
+    logs.str("");
+    auto data=game();data->maps[town].type="fight";
+    c::ItemDef potion;potion.id=100;potion.genre=17;potion.buff=100021;potion.effects={{"lifepotion_v",100,5000}};
+    potion.consumed=true;potion.stack=50;data->item_list[100]=potion;
+    Driver d(data,config(),R"({"food_eat":false,"food_buy":false})");
+    d.bind(town,150,100,s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}}}},{});
+    auto& role=d.receiver.world.character.role;
+    role.set(10,I(0));role.set(19,I(100));role.set(21,I(100));role.set(41,I(1000));
+    role.fields.emplace_back(36,s::Value{s::List{}});
+    d.receiver.world.goods.storage.replace(0,{});
+    d.mob(101,160,100,10);
+    d.now+=12000;   // qua cửa sổ server ghi lại túi sau đăng nhập
+    for(int i=0;i<6&&(d.sent.empty()||d.sent.back().command!=45009);++i)d.tick();
+    check(!d.sent.empty()&&d.sent.back().command==45009,"đánh quái của nhiệm vụ đang làm");
+    role.set(16,I(20));   // máu 20% dưới potion_hp_percent mặc định 50
+    check(d.receiver.world.goods.storage.replace(0,{{{1,{I(9002)}},{2,{I(100)}},{3,{I(-1)}},{4,{I(0)}},{7,{I(0)}},
+        {9,{I(10)}},{10,{I(1)}},{11,{I(0)}}}}),"túi có bình máu");
+    auto uses=[&]{return std::count_if(d.sent.begin(),d.sent.end(),[](const s::Frame& f){return f.command==160;});};
+    for(int i=0;i<3;++i)check(d.tick(100)!=c::TickResult::failed,"đang chờ đòn: không dừng");
+    check(uses()==0,"đòn đang chờ server: không uống thuốc");
+    d.message(45009,"g2_c_use_skill_result",{{1,{I(19)}}});
+    d.message(45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(5)}},{5,{I(5)}}});
+    for(int i=0;i<6&&uses()==0;++i)d.tick();
+    check(d.confirmed>=1&&uses()==1,"đòn đã xác nhận: tới lượt bình máu");
+}
+
+// Nhặt đồ đang chờ server thì không đánh (b1_loot_parent "pending pickup blocks hunt and duplicate sends"): gói nhặt 150
+// gửi đúng một lần, quái trong tầm vẫn không bị đánh tới khi biên nhận nhặt đóng.
+static void pending_pickup_blocks_hunt(){
+    logs.str("");
+    auto data=game();
+    c::ItemDef stuff;stuff.id=2950;stuff.genre=18;stuff.stack=10;data->item_list[2950]=stuff;
+    Driver d(data,config(),R"({"food_eat":false,"food_buy":false})");
+    d.bind(town,150,100,s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}}}},{});
+    d.receiver.world.goods.storage.replace(0,{});
+    d.now+=12000;
+    d.tick();   // GameData nạp danh mục vật phẩm vào core trước khi nhận gói rơi đồ
+    d.message(147,"new_goods_pack_data",{{1,{I(17)}},{2,{I(301)}},{3,{I(150)}},{4,{I(100)}},
+        {5,{I(2950)}},{6,{I(12345)}},{7,{I(-1)}},{9,{I(1)}},{10,{I(0)}},{11,{I(0)}}});
+    auto count=[&](int cmd){return std::count_if(d.sent.begin(),d.sent.end(),[&](const s::Frame& f){return f.command==cmd;});};
+    for(int i=0;i<6&&count(150)==0;++i)d.tick();
+    check(count(150)==1,"nhặt món rơi của mình đứng cạnh");
+    d.mob(101,160,100,10);
+    for(int i=0;i<4;++i)check(d.tick()!=c::TickResult::failed,"đang chờ biên nhận nhặt: không dừng");
+    check(count(150)==1&&count(45009)==0,"đang chờ nhặt: không gửi lại 150, không đánh quái trong tầm");
+}
+
 static void blocked_reasons(){
     // Không có GameData: bộ não báo lỗi rõ, không gửi gói.
     logs.str("");
@@ -345,6 +395,7 @@ static void death_mid_move(bool journey){
 }
 
 int main(){try{accept_hunt_and_turn_in();portal_region();
-    for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout}){portal_lost_reply(loss,true);portal_lost_reply(loss,false);}blocked_reasons();death_mid_move(false);death_mid_move(true);
+    for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout}){portal_lost_reply(loss,true);portal_lost_reply(loss,false);}
+    cast_pending_owns_slot();pending_pickup_blocks_hunt();blocked_reasons();death_mid_move(false);death_mid_move(true);
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}
