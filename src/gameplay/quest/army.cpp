@@ -27,6 +27,10 @@ constexpr std::int64_t kAccept=1,kTurnIn=2,kCancel=3;
 // Chữ server ghi số lượt hôm nay trong hội thoại (TaskDailyArmyManager.cs:290).
 constexpr std::string_view kDoneLabel="Tổng nhiệm vụ đã hoàn thành : ";
 constexpr std::string_view kCancelLabel="Số lần hủy còn lại :";
+// Server bỏ qua lựa chọn hội thoại gửi trong vòng KTGlobal.DialogClickDelay = 500 ms kể từ lần chọn trước hoặc lần báo
+// EXP (KTGlobal.cs:300, KT_TCPHandler_NPCAndItem.cs:345-350, PlayerManager.cs:282: trả nhiệm vụ cộng EXP); chừa 100 ms
+// cho độ trễ mạng như Mover (dialog_gap_ms).
+constexpr std::uint64_t kDialogGapMs=600;
 
 template<class... A> void trace(const GameIo& io,std::string_view kind,const A&... parts){
     if(!io.trace||!io.trace->enabled())return;
@@ -74,7 +78,7 @@ class Army final : public Activity {
     std::optional<Pending> pending_;
     bool active_=true,failed_=false,moving_=false,hunting_=false,crafting_=false;
     int crafting_task_=0,current_task_=0;
-    std::uint64_t next_=0,sequence_=0,pause_until_=0,answered_serial_=0;
+    std::uint64_t next_=0,sequence_=0,pause_until_=0,answered_serial_=0,last_reply_ms_=0;
     std::optional<int> done_today_,cancels_today_;
     std::string last_reason_;
 
@@ -214,11 +218,18 @@ class Army final : public Activity {
         }
         if(!proof){
             if(now<p.request.deadline_monotonic_ms)return TickResult::working;
-            // Không gửi lại: đóng ý định, tạm thôi rồi xét lại từ trạng thái server.
-            (void)io.finish({p.request,contracts::RequestPhase::timed_out,false,false},io.view.session,
-                            std::string("server không xác nhận ")+label(p.kind),false);
+            // Không gửi lại: hết reply_ms mà trạng thái server (danh sách nhiệm vụ, hội thoại) chưa đổi thì đóng ý định
+            // rejected bằng chính trạng thái đó (AGENTS.md: trả nhiệm vụ hết reply_ms thì rejected rồi mở lại hội thoại).
+            // Store chỉ nhận confirmed/rejected/indeterminate (store.hpp finish_gameplay_intent), không nhận timed_out.
+            const auto& r=io.view.server_state->character.role;
+            const auto receipt=std::string("server state after reply_ms: ")+label(p.kind)+" not applied task="+
+                std::to_string(p.task)+";active="+std::to_string(current()?current()->task_id:0)+";map="+std::to_string(r.number(12));
+            if(!io.finish({p.request,contracts::RequestPhase::rejected,true,true},io.view.session,receipt,false)){
+                fail("journal update rejected");return TickResult::failed;
+            }
             const auto kind=p.kind;pending_.reset();
             if(kind==Kind::talk){next_=now+decision_ms();block("NPC không mở hội thoại");return TickResult::idle;}
+            if(kind==Kind::turnin){next_=now+decision_ms();block("server chưa nhận trả nhiệm vụ, mở lại hội thoại");return TickResult::idle;}
             pause(now,std::string("server không xác nhận ")+label(kind));return TickResult::idle;
         }
         const auto& role=io.view.server_state->character.role;
@@ -264,6 +275,7 @@ class Army final : public Activity {
         if(packet)ok=io.send(packet->command,packet->body);
         else ok=ktmcore::session::perform(io.receiver,io.schema,{ktmcore::session::PlayAction::Kind::talk,actor},io.send)==
                 ktmcore::session::ActionResult::sent;
+        if(packet)last_reply_ms_=io.now_ms;
         if(!ok){
             (void)io.finish({pending_->request,contracts::RequestPhase::indeterminate,false,false},io.view.session,"send failed; no replay",false);
             pending_.reset();fail("send failed; no replay");return TickResult::failed;
@@ -313,6 +325,7 @@ class Army final : public Activity {
             Pending p;p.kind=Kind::talk;p.npc=code;p.actor=actor;p.serial=observed_.serial();p.task=a?a->task_id:0;
             return send(io,std::move(p),std::nullopt,before);
         }
+        if(last_reply_ms_&&now<last_reply_ms_+kDialogGapMs){next_=last_reply_ms_+kDialogGapMs;return TickResult::working;}
         answered_serial_=menu->serial;
         if(auto n=number_after(menu->text,kDoneLabel))done_today_=n;
         if(auto n=number_after(menu->text,kCancelLabel))cancels_today_=n;
