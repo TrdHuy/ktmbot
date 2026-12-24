@@ -20,6 +20,14 @@ class Refused(Exception):
     """A request that was not carried out; the text is shown to the operator."""
 
 
+class Rejected(Refused):
+    """Manager hoặc dashboard từ chối giá trị config hành vi: mã HTTP (409, 422) và lỗi theo từng khóa."""
+
+    def __init__(self, status, text, problems=()):
+        super().__init__(text)
+        self.status, self.problems = status, list(problems)
+
+
 def read_env(path):
     path = Path(path)
     if path.stat().st_mode & 0o077:
@@ -109,11 +117,17 @@ class Cluster:
         finally:
             db.close()
 
-    def call(self, method, path, **params):
+    def call(self, method, path, body=None, keep=(), **params):
+        """Gọi manager. body là JSON gửi kèm (merge patch). Có keep thì trả (mã, nội dung), mã lỗi trong keep không báo lỗi."""
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
         try:
             query = '?' + urllib.parse.urlencode(params) if params else ''
-            connection.request(method, path + query, headers={'Authorization': 'Bearer ' + self.token})
+            headers = {'Authorization': 'Bearer ' + self.token}
+            data = None
+            if body is not None:
+                data = json.dumps(body, ensure_ascii=False).encode()
+                headers['Content-Type'] = 'application/json'
+            connection.request(method, path + query, body=data, headers=headers)
             reply = connection.getresponse()
             body = json.loads(reply.read(4 * 1024 * 1024))
         except TimeoutError as error:
@@ -125,6 +139,8 @@ class Cluster:
             connection.close()
         if reply.status == 401:
             raise Refused('Manager từ chối token; có thể cổng này thuộc manager khác')
+        if keep and (reply.status in keep or reply.status < 400):
+            return reply.status, body
         if reply.status >= 400:
             raise Refused('Manager từ chối: ' + str(body.get('error', reply.status))[:200])
         return body
@@ -201,17 +217,64 @@ class Cluster:
         self.source.cached = None
         return {'id': bot_id, 'trace': on}
 
-    def behavior(self, bot_id, key, value):
-        """Save one behavior value for this bot (None = back to group/world/default)."""
+    def schema(self):
+        """Schema hành vi qua manager (GET /behavior/schema); giữ bản theo sha, đổi file thì manager trả bản mới."""
+        reply = self.call('GET', '/behavior/schema')
+        if getattr(self, 'cached_schema', None) is None or self.cached_schema['sha'] != reply['sha']:
+            self.cached_schema = reply
+        return self.cached_schema
+
+    def subjects(self, bot_id):
+        """{scope: tên} của các lớp ghi đè một bot dùng (bot, nhóm, world của chính bot)."""
+        bot = self.call('GET', '/bot', id=bot_id)
+        return {'bot': bot['id'], 'group': bot['group'], 'world': bot['world']}
+
+    def behavior_state(self, bot_id):
+        """Mọi thứ form hành vi cần: schema, giá trị hiệu lực, file ghi đè từng lớp và lịch sử. None khi manager tắt."""
+        try:
+            self.own_manager()
+            subjects = self.subjects(bot_id)
+            files = {scope: {'subject': name, **self.call('GET', '/behavior', scope=scope, subject=name)}
+                     for scope, name in subjects.items()}
+            history = []
+            for scope, name in subjects.items():
+                history += self.call('GET', '/behavior/history', scope=scope, subject=name, limit=20)['rows']
+            history.sort(key=lambda row: row['id'], reverse=True)
+            return {'schema': self.schema(), 'effective': self.call('GET', '/behavior/effective', id=bot_id),
+                    'files': files, 'history': history[:30]}
+        except Refused:
+            return None
+
+    def behavior_write(self, bot_id, scope, patch, base):
+        """Ghi một merge patch vào file ghi đè của bot, nhóm hoặc world của bot đó (actor dashboard)."""
         self.own_manager()
         if bot_id not in self.desired():
             raise Refused('Không có bot này')
-        if value is None:
-            self.call('POST', '/config-reset', scope='bot', subject=bot_id, key=key, actor='dashboard')
-        else:
-            self.call('POST', '/config', scope='bot', subject=bot_id, key=key, value=value, actor='dashboard')
+        subject = self.subjects(bot_id)[scope]
+        status, body = self.call('POST', '/behavior', body=patch, keep=(409, 422), scope=scope, subject=subject,
+                                 base=base, actor='dashboard')
+        self.raise_rejected(status, body)
         self.source.cached = None
-        return {'id': bot_id, 'key': key, 'value': value}
+        return {'id': bot_id, 'scope': scope, 'subject': subject, **body}
+
+    def behavior_rollback(self, bot_id, scope, audit):
+        self.own_manager()
+        if bot_id not in self.desired():
+            raise Refused('Không có bot này')
+        subject = self.subjects(bot_id)[scope]
+        status, body = self.call('POST', '/behavior/rollback', keep=(404, 409, 422), scope=scope, subject=subject,
+                                 audit=audit, actor='dashboard')
+        self.raise_rejected(status, body)
+        return {'id': bot_id, 'scope': scope, 'subject': subject, **body}
+
+    @staticmethod
+    def raise_rejected(status, body):
+        problems = [{'key': p.get('key', ''), 'reason': p.get('reason', ''), 'origin': p.get('origin', '')}
+                    for p in (body.get('problems') or [])[:50]] if isinstance(body, dict) else []
+        if status == 409:
+            raise Rejected(409, 'Có người vừa sửa, tải lại', problems)
+        if status in (404, 422):
+            raise Rejected(422, 'Manager từ chối: ' + (problems[0]['reason'] if problems else str(status)), problems)
 
     def effective(self, bot_id):
         try:

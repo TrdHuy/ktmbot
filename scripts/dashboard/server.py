@@ -15,9 +15,9 @@ import threading
 import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from cluster import Cluster, Refused
+from cluster import Cluster, Refused, Rejected
 import watch
-from collector import BOT_ID, Runs, TRACE_DOWNLOAD, xml_names
+from collector import BOT_ID, Runs, TRACE_DOWNLOAD, xml_names, xml_values
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
           '/style.css': ('style.css', 'text/css')}
@@ -51,6 +51,8 @@ class App:
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
         names = lambda key, tag, attribute: xml_names(place(spec[key]) if spec.get(key) else None, tag, attribute)
         self.names = {'tasks': names('tasks_file', 'Task', 'Title'), 'maps': names('maps_file', 'Map', 'Name')}
+        # Gợi ý cho khóa có x-suggest (schema hành vi): giá trị đọc từ config server, không có danh sách viết tay.
+        self.suggest = {'map_types': xml_values(place(spec['maps_file']) if spec.get('maps_file') else None, 'Map', 'MapType')}
 
     def cluster(self, name):
         if name not in self.clusters:
@@ -79,9 +81,10 @@ class App:
             detail = source.detail(query.get('id', ''))
             if detail is None:
                 raise Refused('Không có bot này')
+            detail.pop('config_history', None)
             detail['config'] = cluster.effective(detail['bot']['id']) if cluster else None
-            detail['behavior'] = behavior.view(detail['config'], detail.pop('config_history', []),
-                                                [row['text'] for row in detail['log']])
+            detail['behavior'] = behavior.form(cluster.behavior_state(detail['bot']['id']) if cluster else None,
+                                               self.suggest, [row['text'] for row in detail['log']])
             return detail
         if path == '/api/trace':
             trace = self.source(query)[0].trace(query.get('id'), query.get('file'))
@@ -114,15 +117,25 @@ class App:
             if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
                 raise Refused('Mã bot không hợp lệ')
             return self.cluster(body.get('cluster')).bot(bot, body.get('action'), body.get('now') is True)
-        if path == '/api/bot-behavior':
-            bot, key, value = body.get('id'), body.get('key'), body.get('value')
+        if path in ('/api/bot-behavior', '/api/bot-behavior-rollback'):
+            bot, scope = body.get('bot', body.get('id')), body.get('scope', 'bot')
             if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
                 raise Refused('Mã bot không hợp lệ')
-            if value is not None and behavior.problem(key, value):
-                raise Refused(behavior.problem(key, value))
-            if key not in behavior.EDITABLE:
-                raise Refused('Không có mục hành vi này')
-            return self.cluster(body.get('cluster')).behavior(bot, key, value)
+            if scope not in behavior.SCOPES:
+                raise Refused('Chỉ sửa được riêng bot, nhóm hoặc world của bot')
+            cluster = self.cluster(body.get('cluster'))
+            if path == '/api/bot-behavior-rollback':
+                if not isinstance(body.get('audit'), int):
+                    raise Refused('Thiếu dòng lịch sử')
+                return cluster.behavior_rollback(bot, scope, body['audit'])
+            # Kiểm trước bằng cùng luật với manager, rồi chuyển nguyên patch (manager kiểm lại cả bản hợp nhất).
+            problems = behavior.patch_problems(cluster.schema()['json'], body.get('patch'))
+            if problems:
+                raise Rejected(422, problems[0][1], [{'key': k, 'reason': r, 'origin': scope} for k, r in problems])
+            base = body.get('base', '')
+            if not isinstance(base, str) or len(base) > 64:
+                raise Refused('base không hợp lệ')
+            return cluster.behavior_write(bot, scope, body['patch'], base)
         if path == '/api/watch-ticket':
             bot = body.get('bot', body.get('id'))
             if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
@@ -173,6 +186,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Host') not in self.app.hosts:
                 return self.reply(421, {'error': 'Địa chỉ không được phép'})
             action(urlsplit(self.path))
+        except Rejected as error:
+            self.reply(error.status, {'error': str(error), 'problems': error.problems})
         except Refused as error:
             self.reply(409, {'error': str(error)})
         except sqlite3.Error:
@@ -312,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def write(self, url):
         length = self.headers.get('Content-Length', '')
-        if not length.isdecimal() or int(length) > 4096:
+        if not length.isdecimal() or int(length) > 65536:
             self.close_connection = True
             return self.reply(413, {'error': 'Nội dung không hợp lệ'})
         raw = self.rfile.read(int(length))
@@ -327,7 +342,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {'error': 'Nội dung không hợp lệ'})
         if not hmac.compare_digest(self.headers.get('X-Form-Token', '').encode(), self.app.form.encode()):
             return self.reply(403, {'error': 'Phiên không hợp lệ, hãy tải lại trang'})
-        target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'action', 'on')).encode('unicode_escape').decode()
+        target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'bot', 'scope', 'action', 'on', 'patch', 'audit')
+                          if k in body).encode('unicode_escape').decode()
         try:
             result = self.app.post(url.path, body)
         except Refused as error:
