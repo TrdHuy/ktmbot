@@ -2,6 +2,7 @@
 // Dữ liệu game lấy từ config của chính server (data-driven, architecture §7).
 // Bot chỉ được dựa vào dữ liệu này, không dựa vào file do script test sinh ra hay danh sách
 // duyệt tay (quái, NPC, map, cổng, cửa hàng). Server đổi config thì nạp lại là bot chạy theo.
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -91,6 +92,69 @@ struct QuestDef {
     } reward;
 };
 
+// Một nhánh tu luyện của phái: <Sub> trong Config/KT_Faction/Faction.xml.
+struct FactionRoute {
+    int id = 0;                            // Sub ID (1, 2...)
+    std::string name;                      // tên trong config, chỉ để ghi log và bằng chứng
+    bool physical = false;                 // IsPhysical: true là nhánh ngoại công, false là nhánh nội công
+    std::vector<int> skills;               // <Skill ID> của nhánh, giữ đúng thứ tự trong Faction.xml
+    // Trọng số cộng điểm tiềm năng theo thứ tự Sức mạnh, Thân pháp, Ngoại công, Nội công (Str, Dex, Sta, Int):
+    // StrPerLevel, DexPerLevel, StaPerLevel, IntPerLevel của dòng FactionAttributes.xml cùng FactionID và SubID.
+    // Nhánh nội công có Str = Dex = 0, nhánh ngoại công có Int = 0. Thiếu dòng thì cả bốn là 0 (không cộng).
+    std::array<int, 4> potential_weights{};
+};
+
+// Một phái trong Faction.xml. Phái 0 ("Tân thủ") là trạng thái chưa vào phái, không phải phái để chọn.
+struct FactionDef {
+    int id = 0;
+    std::string name;                      // chỉ để ghi log và bằng chứng
+    int element = 0;                       // Elemental (ngũ hành)
+    int sex_limit = -1;                    // Gender, như KFaction.nSexLimit: -1 mọi giới tính, 0 chỉ nam, 1 chỉ nữ
+    std::vector<FactionRoute> routes;
+};
+
+// Một kỹ năng trong Config/KT_Skill/SkillData.xml, đủ để cộng điểm kỹ năng đúng như server kiểm (45001).
+struct SkillDef {
+    int id = 0;
+    int faction = 0, route = 0;            // FactionID, SubID
+    int require_level = 0;                 // RequireLevel
+    int max_level = 0;                     // MaxSkillLevel; trần ở cấp L là min(max_level, L - require_level + 1)
+    bool physical = false;                 // IsPhysical
+    bool damage = false;                   // IsDamageSkill
+};
+
+// Việc một script Lua của server làm khi người chơi chọn đúng nhánh hội thoại.
+enum class NpcServiceKind : int {
+    join_faction = 0,                      // gọi player:JoinFaction(...)
+    shop = 1,                              // gọi Player.OpenShop(npc, player, shop)
+    repair = 2                             // gọi Player.RepairAllItem(player)
+};
+
+// Một dịch vụ đọc từ LuaScripts của server, mở bằng NPC hoặc bằng vật phẩm trong túi:
+//   NPC: npcs.xml@ScriptID của map -> LuaScripts/ScriptIndex.xml (ID -> Dir) -> file Lua;
+//   vật phẩm: ItemData@ScriptID trong Config/KT_Item/TotalItem (mọi *.xml, như Item_Manager.cs của server)
+//   -> ScriptIndex.xml -> file Lua.
+// Chỉ gồm nhánh hội thoại thực sự dẫn tới hành động (OnOpen/OnUse thêm lựa chọn, OnSelection của đúng lựa chọn
+// đó gọi hành động). Hàm có trong file mà không nhánh nào gọi tới (code chết) thì không tính. Mẫu Lua không đọc
+// được chắc chắn thì bỏ, không đoán. Không có danh sách NPC hay vật phẩm duyệt tay (§7).
+struct NpcService {
+    NpcServiceKind kind = NpcServiceKind::join_faction;
+    int script = 0;                        // ScriptID trong ScriptIndex.xml
+    int npc = 0, map = 0;                  // NPC (Code) và map đặt NPC; cả hai 0 khi mở bằng vật phẩm.
+                                           // Một NPC đặt ở nhiều map thì mỗi map một phần tử.
+    int item = 0;                          // ItemID khi mở bằng vật phẩm; 0 khi mở bằng NPC
+    std::vector<int> selections;           // lựa chọn hội thoại (AddSelection) phải chọn theo thứ tự, trừ lựa chọn phái
+    // join_faction: phái script cho vào. NPC Chưởng Môn lấy Global_NameMapItemPhaiID[map].FactionID trong
+    // ScriptGlobal.lua; map không có trong bảng thì không phải dịch vụ. 0 = người chơi chọn phái trong hội thoại,
+    // khi đó lựa chọn cuối cùng là faction_selection_base + mã phái (Túi Tân Thủ: AddSelection(100 + key, ...)).
+    int faction = 0;
+    int faction_selection_base = 0;
+    int shop = 0;                          // shop: mã cửa hàng trong Player.OpenShop
+    // Điều kiện script kiểm trước hành động; 0 = không kiểm.
+    int min_level = 0;                     // player:GetLevel() < N thì từ chối
+    int free_slots = 0;                    // Player.HasFreeBagSpaces(player, N)
+};
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -107,6 +171,15 @@ public:
     [[nodiscard]] virtual std::vector<ShopOffer> offers(int item) const = 0;
     [[nodiscard]] virtual const QuestDef* quest(int id) const = 0;
     [[nodiscard]] virtual std::vector<int> main_line() const = 0;   // thứ tự chính tuyến theo config
+
+    // Phát triển nhân vật (B3). Bản cài mặc định trả rỗng để các GameData đang có vẫn build trong lúc chờ cài;
+    // bộ đọc load_game_data phải override cả ba (tiêu chí: test gamedata_b3).
+    // Mọi phái trong Faction.xml, kể cả 0, theo thứ tự trong file.
+    [[nodiscard]] virtual std::vector<FactionDef> factions() const { return {}; }
+    // nullptr nếu SkillData.xml không có kỹ năng này.
+    [[nodiscard]] virtual const SkillDef* skill(int /*id*/) const { return nullptr; }
+    // Mọi dịch vụ loại kind đọc được từ LuaScripts. Thiếu thư mục LuaScripts thì rỗng, không phải lỗi nạp.
+    [[nodiscard]] virtual std::vector<NpcService> services(NpcServiceKind /*kind*/) const { return {}; }
 };
 
 } // namespace ktmbot::contracts
