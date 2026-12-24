@@ -1,6 +1,7 @@
 // Tiêu chí xong của PR cài đặt module survival (contract nội lực, architecture §9). Chỉ build khi bật
 // -DKTMBOT_MANA_CRITERIA=ON; PR cài đặt bỏ cờ cho test này. Ca chạy thật (PR #81): tắt "Tự ăn" với potion_mp_percent = 0
-// (mặc định cũ) thì không có gì hồi nội lực khi săn, nội lực tụt còn 23/203. Bình nội lực lấy từ ItemDef như bình máu
+// (mặc định, owner giữ) thì không có gì hồi nội lực khi săn, nội lực tụt còn 23/203. Người vận hành bật ngưỡng thì
+// Survival uống và mua bình nội lực. Bình nội lực lấy từ ItemDef như bình máu
 // (manapotion_v, ví dụ 111 Ngưng Thần Đơn (tiểu) trong medicine.xml, bán ở ShopItem 681), không có danh sách tay.
 #include "../contract/survival.hpp"
 #include "behavior_fixture.hpp"
@@ -67,8 +68,8 @@ struct Bot {
 };
 
 int main() try {
-    // 1. Mặc định mới: potion_mp_percent khác 0 (owner duyệt giá trị trong behavior.default.json).
-    check(cfg()->integer("potion_mp_percent") > 0, "mặc định bật uống bình nội lực");
+    // 1. Mặc định giữ potion_mp_percent = 0 (owner chốt ở #86): không uống, không mua bình nội lực.
+    check(cfg()->integer("potion_mp_percent") == 0, "mặc định không dùng bình nội lực");
 
     // 2. Nội lực 20/100 ở map 38, túi có bình 111: ngưỡng 30 thì uống 111; ngưỡng 0 thì không uống.
     auto drink = [](const std::string& extra) {

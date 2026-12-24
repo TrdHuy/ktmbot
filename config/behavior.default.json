@@ -22,7 +22,7 @@
   "food_eat": true,
   "potion": true,
   "potion_hp_percent": 50,
-  "potion_mp_percent": 30,
+  "potion_mp_percent": 0,
   "potion_min": 1,
   "potion_stock": 5,
   "potion_max_uses": 100,

@@ -53,8 +53,9 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
   Thần Đơn (tiểu)), ngưỡng `potion_mp_percent` trên nội lực tối đa (thẻ 19). Ca chạy thật (PR #81): tắt "Tự ăn" với
   `potion_mp_percent = 0` thì không có gì hồi nội lực khi săn, nội lực còn 23/203 và Hunter bị từ chối `ack=3`. Mua lại:
   `supply_need` xét riêng từng loại bình đang bật ngưỡng, cùng `potion_min`, `potion_stock` (hiện chỉ xét bình máu).
-  Mặc định `potion_mp_percent` đổi 0 → 30 (`config/behavior.default.json`, owner duyệt). Hunter tự đánh thường khi
-  thiếu nội lực (AGENTS combat), Survival không cần biết Hunter.
+  Mặc định `potion_mp_percent` giữ 0 (owner chốt ở #86: thức ăn hợp cấp lo hồi nội lực; ca nghiệm thu hết nội lực vì
+  cố ý tắt "Tự ăn"); chỉ uống và mua bình nội lực khi người vận hành đặt `potion_mp_percent` > 0. Hunter tự đánh
+  thường khi thiếu nội lực (AGENTS combat), Survival không cần biết Hunter.
   - Tiêu chí xong của PR cài đặt: `tests/mana_criteria_test.cpp` (`module_gameplay_survival_mana_criteria`) đạt, bỏ
     điều kiện `KTMBOT_MANA_CRITERIA` cho test này; `survival_test.cpp` vẫn đạt.
 - Click vật phẩm theo `Ports::clicks` (khoảng cách `item_click_ms`, `minimum` 500 trong schema vì `KTGlobal.cs:305`).
