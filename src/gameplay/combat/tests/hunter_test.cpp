@@ -2,10 +2,18 @@
 // B4: ca chạy thật trên QA, bot cấp 12 Minh Giáo săn quái 2204 ở map 38 chỉ đánh thường 15/đòn: đánh bằng kỹ năng
 // nhánh đã học đúng vũ khí đang cầm, server từ chối thì đòn sau dùng kỹ năng kế.
 #include "../contract/combat.hpp"
+#include "behavior_fixture.hpp"
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 using namespace t;
 namespace g=ktmbot::gameplay;
+// Config hành vi của test: mặc định của repo, nhịp nhanh như policy() cũ của harness, cộng ghi đè từng ca.
+static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
+    return fixture::behavior(R"({"decision_ms":500,"reply_ms":3000)"+(extra.empty()?"":","+extra)+"}");
+}
+static std::unique_ptr<g::Hunter> hunter(std::shared_ptr<const c::GameData> d,g::Mover& m,const std::string& extra=""){
+    auto h=g::combat::make_hunter({},std::move(d),{m});h->set_behavior_config(cfg(extra));return h;
+}
 static c::SkillDef attack(int id,int require,int weapon,int range){
     c::SkillDef k;k.id=id;k.type=1;k.damage=true;k.target_enemy=true;k.require_level=require;k.weapon_limit=weapon;
     k.range=range;k.max_level=20;return k;   // FactionID = SubID = 0 như SkillData.xml thật
@@ -26,11 +34,11 @@ static std::shared_ptr<Data> minh(){
 }
 struct Fight {
     MockMover m;World w;std::unique_ptr<g::Hunter> h;
-    Fight(std::vector<int> learned,bool weapon){
+    Fight(std::vector<int> learned,bool weapon,const std::string& extra=""){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
                                      {"skill_result","int int int int int",{}}});
         check(bool(schema),"schema thử");w.schema=*schema;
-        h=g::combat::make_hunter(policy(),minh(),{m});
+        h=hunter(minh(),m,extra);
         w.bind(38,300,300,{},12,11);
         auto& role=w.receiver.world.character.role;
         s::List rows;for(int id:learned)rows.push_back(s::Value{s::Object{{2,{I(id)}},{3,{I(1)}}}});
@@ -61,7 +69,7 @@ static std::shared_ptr<Data> data(){
 }
 int main(){try{
     {
-        MockMover m;World w;auto h=g::combat::make_hunter(policy(),data(),{m});w.bind(6,100,100);
+        MockMover m;World w;auto h=hunter(data(),m);w.bind(6,100,100);
         check(h->hunt({0,2201,2,0,0,"117"}),"nhận mục tiêu săn");
         w.tick(*h);
         check(m.goals.size()==1&&m.goals[0].map==35&&m.goals[0].at.x==300&&m.goals[0].at.y==300,"đi tới vùng quái map khác qua Mover");
@@ -69,26 +77,27 @@ int main(){try{
         check(w.sent.empty(),"Hunter không tự gửi gói di chuyển");
     }
     {   // Quái đặc biệt (không phải quái thường) không săn được.
-        MockMover m;World w;auto h=g::combat::make_hunter(policy(),data(),{m});w.bind(6,100,100);
+        MockMover m;World w;auto h=hunter(data(),m);w.bind(6,100,100);
         (void)h->hunt({0,2999,1,0,0,"118"});w.tick(*h);
         check(m.goals.empty()&&h->status().reason.find("not reachable")!=std::string::npos,"boss không được chọn");
     }
     {   // Map chỉ định khác map có quái: không thay bằng map khác.
-        MockMover m;World w;auto h=g::combat::make_hunter(policy(),data(),{m});w.bind(6,100,100);
+        MockMover m;World w;auto h=hunter(data(),m);w.bind(6,100,100);
         (void)h->hunt({28,2201,1,0,0,"119"});w.tick(*h);
         check(m.goals.empty(),"map chỉ định được tôn trọng");
     }
     {   // Đang đứng ở map có quái, chưa thấy quái: chờ reply_ms rồi mới đi tới vùng quái.
-        MockMover m;World w;auto h=g::combat::make_hunter(policy(),data(),{m});w.bind(35,100,100);
+        MockMover m;World w;auto h=hunter(data(),m);w.bind(35,100,100);
         (void)h->hunt({35,2201,1,0,0,"120"});w.tick(*h);
         check(m.goals.empty()&&h->status().reason=="waiting for visible quest monsters","chờ quái xuất hiện");
         for(int i=0;i<8&&m.goals.empty();++i)w.tick(*h);
         check(m.goals.size()==1&&m.goals[0].map==35,"hết chờ thì đi tới vùng quái");
     }
     {
-        auto p=policy();p["hunt-policy"]="65";MockMover m;World w;auto h=g::combat::make_hunter(p,data(),{m});w.bind(6,1,1);
-        check(w.tick(*h)==c::TickResult::failed,"hunt-policy vượt giới hạn");
-        MockMover n;auto x=g::combat::make_hunter(policy(),nullptr,{n});check(w.tick(*x)==c::TickResult::failed,"thiếu GameData");
+        MockMover m;World w;auto h=g::combat::make_hunter({},data(),{m});w.bind(6,1,1);
+        (void)h->hunt({0,2201,2,0,0,"117"});
+        check(w.tick(*h)==c::TickResult::failed&&!h->status().reason.empty(),"chưa nhận config hành vi thì dừng");
+        MockMover n;auto x=hunter(nullptr,n);check(w.tick(*x)==c::TickResult::failed,"thiếu GameData");
     }
     {   // Ca 175: cầm chùy, đã học 194 (WeaponLimit 16) -> gói đánh dùng 194, không phải đòn thường.
         Fight f({1,194},true);
@@ -134,6 +143,43 @@ int main(){try{
         f.w.receiver.world.character.role.set(16,I(0));
         f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(10)}}});
         check(f.w.tick(*f.h,10)!=c::TickResult::failed&&!f.h->status().busy,"ack 10 khi chết: không dừng");
+    }
+    {   // hunt_skill_order: strongest (199 cần cấp 30 trước), route_order (194 đứng trước trong nhánh), basic_only (đòn
+        // thường của chùy, không dùng kỹ năng nhánh).
+        Fight a({1,6,194,199},true);check(a.cast()==199,"hunt_skill_order = strongest: kỹ năng cấp yêu cầu cao trước");
+        Fight b({1,6,194,199},true,R"("hunt_skill_order":"route_order")");
+        check(b.cast()==194,"hunt_skill_order = route_order: theo thứ tự kỹ năng trong nhánh");
+        Fight d({1,6,194,199},true,R"("hunt_skill_order":"basic_only")");
+        check(d.cast()==6,"hunt_skill_order = basic_only: chỉ đòn thường (của chùy khi cầm chùy)");
+        // Đổi config lúc chạy: áp ở đòn kế tiếp, không dựng lại Hunter.
+        a.w.message(*a.h,45009,"g2_c_use_skill_result",{{1,{I(19)}}});
+        a.w.message(*a.h,45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(48)}},{5,{I(272)}}});
+        a.w.tick(*a.h,10);
+        a.h->set_behavior_config(cfg(R"("hunt_skill_order":"basic_only")"));
+        check(a.cast()==6,"đổi hunt_skill_order lúc chạy: đòn kế tiếp theo config mới");
+    }
+    {   // hunt_max_actions = 1: sau một đòn thì báo chặn, không gửi đòn thứ hai.
+        Fight f({1,194},true,R"("hunt_max_actions":1)");
+        check(f.cast()==194,"đòn đầu");
+        f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(19)}}});
+        f.w.message(*f.h,45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(48)}},{5,{I(272)}}});
+        f.w.tick(*f.h,10);
+        check(f.cast()==0&&f.h->status().reason=="bounded hunt action budget exhausted","hết hunt_max_actions thì chặn");
+    }
+    {   // hunt_target_radius: quái cách 60, bán kính 50 thì không chọn làm mục tiêu (không đánh); bán kính 100 thì đánh.
+        Fight near({1,194},true,R"("hunt_target_radius":100)");check(near.cast()==194,"quái trong hunt_target_radius: đánh");
+        Fight far({1,194},true,R"("hunt_target_radius":100)");
+        far.w.receiver.world.population.monsters[101]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{I(101)}},{6,{I(420)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
+        check(far.cast()==0,"quái ngoài hunt_target_radius (cách 120): không đánh");
+    }
+    {   // hunt_reject_limit: server từ chối tạm thời (2) lần đầu; giới hạn 0 thì dừng, mặc định 8 thì săn tiếp.
+        Fight zero({1,194},true,R"("hunt_reject_limit":0)");check(zero.cast()==194,"gửi đòn");
+        zero.w.message(*zero.h,45009,"g2_c_use_skill_result",{{1,{I(2)}}});
+        check(zero.w.tick(*zero.h,10)==c::TickResult::failed,"hunt_reject_limit = 0: từ chối đầu tiên là dừng");
+        Fight eight({1,194},true);check(eight.cast()==194,"gửi đòn");
+        eight.w.message(*eight.h,45009,"g2_c_use_skill_result",{{1,{I(2)}}});
+        check(eight.w.tick(*eight.h,10)!=c::TickResult::failed,"hunt_reject_limit = 8: chịu được lần từ chối đầu");
     }
     std::cout<<"gameplay-combat=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-combat=FAIL "<<e.what()<<"\n";return 1;}}
