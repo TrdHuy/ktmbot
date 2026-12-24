@@ -110,9 +110,15 @@ private:
         return true;
     }
     TickResult write(GameIo& io, int command, const std::string& body, std::string kind, std::int64_t target) {
+        const bool apply = kind == "apply";
         auto intent = detail::send_intent(io, "b6.clan", sequence_, reply_ms(), command, body, std::move(kind), target,
                                           "command=" + std::to_string(command) + ";target=" + std::to_string(target));
-        if (!intent) { reason_ = "không ghi được ý định gia tộc, bang"; return TickResult::idle; }
+        if (!intent) {
+            // Nhật ký từ chối: chờ social_retry_ms như lần gửi không có kết quả, không thử lại mỗi nhịp.
+            (apply ? next_apply_ : next_write_) = io.now_ms + retry_ms();
+            reason_ = "không ghi được ý định gia tộc, bang";
+            return TickResult::idle;
+        }
         pending_ = std::move(*intent);
         return TickResult::working;
     }

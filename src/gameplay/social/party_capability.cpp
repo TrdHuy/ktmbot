@@ -187,7 +187,11 @@ private:
         auto intent = detail::send_intent(io, "b6.party", sequence_, timeout, command, body, kind, target,
                                           "team=" + std::to_string(io.view.server_state->team.id()) + ";target=" +
                                               std::to_string(target));
-        if (!intent) return idle("không ghi được ý định tổ đội");
+        if (!intent) {
+            // Nhật ký từ chối (còn ý định dở của con khác...): chờ social_retry_ms, không thử lại mỗi nhịp.
+            retry_[kind + ":" + std::to_string(target)] = io.now_ms + retry_ms();
+            return idle("không ghi được ý định tổ đội");
+        }
         std::cout << "party=" << tag << " role=" << io.view.session.role_id << " target=" << target
                   << " team=" << io.view.server_state->team.id() << "\n" << std::flush;
         pending_ = std::move(*intent);

@@ -2,6 +2,7 @@
 // Phần chung của tổ đội thật và gia tộc/bang (contract B6): ghi ý định vào nhật ký trước khi gửi, đóng ý định theo
 // trạng thái server. Không phải contract: chỉ cài đặt trong module social dùng.
 #include "../../../libs/gametypes/src/contract/game_io.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -14,14 +15,17 @@ struct Intent {
     std::int64_t target = 0;     // role, gia tộc hoặc bang mà ý định nhắm tới
 };
 
-// Ghi ý định (io.start) rồi gửi gói. Nhật ký từ chối: không gửi, trả nullopt. Gửi lỗi: đóng indeterminate, không
+// Ghi ý định (io.start) rồi gửi gói. Nhật ký từ chối: không gửi, trả nullopt (bên gọi chờ social_retry_ms). Gửi lỗi: đóng indeterminate, không
 // gửi lại, trả nullopt.
 [[nodiscard]] inline std::optional<Intent> send_intent(GameIo& io, const std::string& capability, std::uint64_t& sequence,
                                                        std::uint64_t timeout_ms, int command, const std::string& body,
                                                        std::string kind, std::int64_t target, const std::string& note) {
     const auto& s = io.view.session;
+    // Mã ý định chỉ nhận chữ, số, '_' và '-' (Store::token, src/persistence/store.hpp): đổi '.' của mã capability.
+    std::string prefix = capability;
+    std::replace(prefix.begin(), prefix.end(), '.', '-');
     contracts::ProtocolRequest request{s, capability,
-        capability + "-" + std::to_string(s.lease_epoch) + "-" + std::to_string(s.connection_generation) + "-" +
+        prefix + "-" + std::to_string(s.lease_epoch) + "-" + std::to_string(s.connection_generation) + "-" +
             std::to_string(++sequence),
         io.now_ms + timeout_ms, true};
     if (!io.start || !io.send || !io.start(request, note)) return {};
