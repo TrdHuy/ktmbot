@@ -144,6 +144,8 @@ add_subdirectory(src/session)
 add_subdirectory(src/persistence)
 add_subdirectory(src/observability)
 add_subdirectory(src/manager)
+# worker: vòng run(ports, world) mới; đường cũ run_daemon còn trong target ktmbot-worker tới khi ghép.
+add_subdirectory(src/worker)
 add_subdirectory(src/gameplay/activities)
 add_subdirectory(src/gameplay/economy)
 add_subdirectory(src/gameplay/build)

@@ -26,8 +26,8 @@ Tạm thời: `run_daemon(args, frames, data)` là vòng worker hiện có (`dae
 
 ## Build và test riêng
 
-- Target `ktmbot_worker` (contract là public, phần cài đặt private).
-- `ctest -R module_worker` chạy test trong `tests/` của module.
+- Target `ktmbot_worker` (`CMakeLists.txt` của module, cài đặt `run.cpp`; contract là public, phần cài đặt private). `run.cpp` chỉ include contract của worker và `libs/gametypes`.
+- `ctest -R module_worker` chạy test trong `tests/` của module (`module_worker_run`: vòng `run()` với Store, ConnectionPool, Brain, TraceBook, FrameTap giả).
 
 ## Điều cấm
 
