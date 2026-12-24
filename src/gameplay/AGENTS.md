@@ -20,6 +20,9 @@ Builder (contract B3): dựng bằng `build::make_builder(policy, data, {*mover,
 `ClickClock` chung (vào phái bằng vật phẩm là một lần click) và để `pick` trống (nguồn ngẫu nhiên hệ thống).
 Builder vẫn được tick đầu mỗi nhịp để cộng điểm khi rảnh; khi `builder->status().busy` (giữa hội thoại vào phái hoặc
 chờ server xác nhận) thì `busy_except` tính cả builder như các con khác, để sống sót và nhặt đồ không chen hội thoại.
+Builder đang rảnh mà sống sót hoặc nhặt đồ đang dở thì bỏ tick builder ở nhịp đó, để hai bên không cùng điều khiển
+`Mover`. Chỉ bộ não tick builder (quest không tick); builder trả `failed` thì bộ não dừng với lý do của builder,
+`reload` thì chuyển cho worker.
 
 Bộ não giữ một `ClickClock` chung (khoảng cách = khóa `item_click_ms`, mặc định 500, cộng 500 ms sau gói 237 ghi lại túi) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
 

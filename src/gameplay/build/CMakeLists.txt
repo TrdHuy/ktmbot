@@ -1,4 +1,4 @@
-# gameplay/build: điểm tiềm năng, kỹ năng, tiến trình. make_builder: đọc phái; vào phái (B3) chưa hỗ trợ.
+# gameplay/build: vào phái (B3), điểm tiềm năng, kỹ năng. make_builder cài ở builder.cpp.
 add_library(ktmbot_gameplay_build STATIC builder.cpp)
 target_compile_features(ktmbot_gameplay_build PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_build PUBLIC ktmcore::ktmcore)
@@ -12,10 +12,8 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-build-impl-test PRIVATE ktmbot_gameplay_build)
   add_test(NAME module_gameplay_build_impl COMMAND ktmbot-gameplay-build-impl-test)
 endif()
-# Tiêu chí xong của contract B3 (quy tắc thuần trong contract/build.hpp). Tắt mặc định vì chưa có cài đặt;
-# PR cài đặt bỏ điều kiện KTMBOT_B3_CRITERIA để test chạy ở mọi lần build.
-option(KTMBOT_B3_CRITERIA "Build và chạy test tiêu chí xong của contract B3" OFF)
-if(BUILD_TESTING AND KTMBOT_B3_CRITERIA)
+# Tiêu chí xong của contract B3 (quy tắc thuần trong contract/build.hpp), chạy ở mọi lần build.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-build-b3-criteria-test tests/b3_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-build-b3-criteria-test PRIVATE ktmbot_gameplay_build)
   add_test(NAME module_gameplay_build_b3_criteria COMMAND ktmbot-gameplay-build-b3-criteria-test)

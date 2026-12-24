@@ -131,7 +131,7 @@ class GameBrain final : public contracts::Brain {
                 crafter_.get(),main_quest_.get()};
     }
     bool busy_except(const Capability* skip)const{
-        for(const auto* c:all())if(c!=skip&&c!=builder_.get()&&c->status().busy)return true;
+        for(const auto* c:all())if(c!=skip&&c->status().busy)return true;
         return false;
     }
     TickResult failed(const Capability& child){
@@ -143,7 +143,8 @@ public:
         mover_=movement::make_mover(policy,data);
         buyer_=economy::make_buyer(policy,data,{*mover_});
         hunter_=combat::make_hunter(policy,data,{*mover_});
-        builder_=build::make_builder(policy,data,{*mover_});
+        // pick để trống: Builder dùng nguồn ngẫu nhiên của hệ thống.
+        builder_=build::make_builder(policy,data,{*mover_,&clicks_,{}});
         survival_=survival::make_survival(policy,data,{*mover_,*buyer_,clicks_});
         looter_=loot::make_looter(policy,{*mover_,data});
         outfitter_=children.outfitter(policy,data,*mover_,*buyer_,&clicks_);
@@ -167,7 +168,17 @@ public:
     }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
-        (void)builder_->tick(io);
+        // Builder tick đầu nhịp (vào phái, cộng điểm khi rảnh). Đang rảnh thì nhường sống sót và nhặt đồ đang dở,
+        // để hai bên không cùng điều khiển Mover.
+        if(builder_->status().busy||(!survival_->status().busy&&!looter_->status().busy)){
+            const auto r=builder_->tick(io);
+            if(r==TickResult::failed)return failed(*builder_);
+            if(r==TickResult::reload)return r;
+            // Nhật ký chỉ nhận một ý định dở mỗi lúc: builder đang chờ server xác nhận (cộng điểm, hội thoại
+            // vào phái) thì các con khác đợi, nếu không ý định của chúng bị từ chối và bot dừng hẳn.
+            // Khi builder đang đi đường (Mover bận) thì để sống sót vẫn chạy.
+            if(builder_->status().busy&&!mover_->status().busy)return TickResult::working;
+        }
         survival_->set_focus(main_quest_->focus());
         // Sống sót luôn trước, nhưng không cắt ngang một hành động đang chờ server của con khác.
         if(survival_->status().busy||!busy_except(survival_.get())){

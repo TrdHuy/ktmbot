@@ -54,8 +54,8 @@ inline MainGoal main_goal(const Catalog& catalog,const Observed& observed,int le
         return {nullptr,false,"next task conditions not met"};
     return {selected,false,{}};
 }
-// B4: 10 (chế đồ) qua Crafter.
-inline bool supported_main_target(int type){return type==0||type==1||type==2||type==3||type==4||type==5||type==8||type==10;}
+// B3: 9 (vào phái) qua Builder; B4: 10 (chế đồ) qua Crafter.
+inline bool supported_main_target(int type){return type==0||type==1||type==2||type==3||type==4||type==5||type==8||type==9||type==10;}
 inline std::optional<int> required_item(const Task& t){
     int id=0;const auto& v=t.props;
     const auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),id);

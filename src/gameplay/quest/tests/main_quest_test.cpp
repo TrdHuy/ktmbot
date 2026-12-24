@@ -26,12 +26,13 @@ struct MockBuyer final : g::Buyer {
     c::CapabilityStatus status()const override{return {};}
 };
 struct MockBuilder final : g::Builder {
-    bool join_faction(const g::FactionGoal&)override{return false;}
-    int faction()const override{return 0;}
+    std::vector<g::FactionGoal> goals;bool accept=true;int joined=0;std::string reason;
+    bool join_faction(const g::FactionGoal& f)override{goals.push_back(f);return accept;}
+    int faction()const override{return joined;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {};}
+    c::CapabilityStatus status()const override{return {false,reason};}
 };
 struct MockCrafter final : g::Crafter {
     std::vector<g::CraftGoal> goals;bool accept=true;c::TickResult result=c::TickResult::working;
@@ -63,7 +64,38 @@ static s::List active(I progress){return s::List{s::Value{s::Object{{1,{I(33)}},
 
 int main(){try{
     check(g::quest::supported(c::QuestTarget::kill_monster)&&g::quest::supported(c::QuestTarget::talk)&&
-          !g::quest::supported(c::QuestTarget::join_faction)&&g::quest::supported(c::QuestTarget::crafting),"TaskType có handler");
+          g::quest::supported(c::QuestTarget::join_faction)&&g::quest::supported(c::QuestTarget::crafting),"TaskType có handler");
+    ktmcore::session::WorldEvent joined;joined.task=std::vector<std::int32_t>{33,117,1,0,0};
+    {   // Vào phái: giao Builder đúng một lần, không gửi gói khi chờ; có phái và tiến độ 139 thì về NPC trả.
+        Rig r(data(c::QuestTarget::join_faction));r.w.bind(35,400,400,active(0));
+        for(int i=0;i<4;++i)r.w.tick(*r.quest);
+        check(r.builder.goals.size()==1&&r.builder.goals[0].faction==0&&r.builder.goals[0].branch==0&&
+              r.builder.goals[0].why=="nhiệm vụ 117","gọi Builder đúng một lần, phái ngẫu nhiên");
+        check(r.w.sent.empty()&&r.mover.goals.empty()&&!r.quest->status().busy,"chờ Builder, không gửi gói, không đi");
+        auto f=r.quest->focus();check(f&&f->task==117&&f->target==c::QuestTarget::join_faction&&!f->ready,"focus: đang vào phái");
+        r.builder.joined=4;r.w.tick(*r.quest);
+        check(r.mover.goals.empty(),"có phái nhưng chưa có tiến độ thì chờ");
+        r.w.observe(*r.quest,139,joined);r.w.tick(*r.quest);
+        check(r.builder.goals.size()==1&&r.mover.goals.size()==1&&r.mover.goals[0].at.x==150&&
+              r.mover.goals[0].why=="task=117 npc=3583","đủ tiến độ thì về NPC trả");
+    }
+    {   // Đã có phái: không gọi Builder, tiến độ đủ thì trả như thường.
+        Rig r(data(c::QuestTarget::join_faction));r.builder.joined=4;r.w.bind(35,400,400,active(0),5,4);r.w.tick(*r.quest);
+        check(r.builder.goals.empty()&&r.mover.goals.empty()&&r.w.sent.empty(),"đã có phái: chỉ chờ tiến độ");
+        r.w.observe(*r.quest,139,joined);r.w.tick(*r.quest);
+        check(r.builder.goals.empty()&&r.mover.goals.size()==1,"đã có phái: trả nhiệm vụ");
+    }
+    {   // Builder từ chối thì chặn với lý do của Builder.
+        Rig r(data(c::QuestTarget::join_faction));r.builder.accept=false;r.builder.reason="túi cần 3 ô trống";
+        r.w.bind(35,400,400,active(0));r.w.tick(*r.quest);
+        check(r.quest->status().reason=="túi cần 3 ô trống"&&r.w.sent.empty(),"chặn theo lý do của Builder");
+    }
+    {   // Mất kết nối khi đang chờ vào phái: phiên sau chưa có phái thì giao lại.
+        Rig r(data(c::QuestTarget::join_faction));r.w.bind(35,400,400,active(0));r.w.tick(*r.quest);
+        const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
+        r.quest->interrupted(finish);++r.w.id.connection_generation;r.w.tick(*r.quest);
+        check(r.builder.goals.size()==2,"giao lại sau khi mất kết nối");
+    }
     {   // Đang làm nhiệm vụ săn quái: giao cho Hunter đúng quái, số lượng, map; xong thì dừng Hunter và về NPC.
         Rig r(data(c::QuestTarget::kill_monster));r.w.bind(35,400,400,active(0));
         check(r.quest->id()=="main_quest"&&r.w.with([&](c::GameIo& io){return r.quest->ready(io);}),"hoạt động main_quest sẵn sàng");
