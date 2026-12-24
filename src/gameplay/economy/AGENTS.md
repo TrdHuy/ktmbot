@@ -33,7 +33,7 @@ dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp` (`cfg()`, `configure
 | `decision_ms`, `reply_ms`, `arrival_tolerance` | nhịp quyết định, chờ server, khoảng cách coi là đã tới NPC (cả ba) |
 | `buy_max_spend` | Buyer: trần chi tiêu mỗi lần mua |
 | `equip`, `equip_gap_ms`, `buy_weapon` | Outfitter: mặc đồ tốt hơn, khoảng cách hai lần mặc, mua vũ khí khi thiếu |
-| `trade_money` | Outfitter: `bound` chỉ bạc khóa; `bound_then_silver` cho bạc thường khi mua vũ khí, Huyền Tinh và trả tiền cường hóa |
+| `trade_money` | Outfitter, Crafter: `bound` chỉ bạc khóa; `bound_then_silver` cho bạc thường khi mua vũ khí, Huyền Tinh, nguyên liệu và trả tiền cường hóa. Buyer theo `PurchaseGoal::allow_silver` người gọi đặt (Outfitter, Crafter theo `trade_money`; Survival theo `food_money`) |
 | `sell`, `sell_where`, `sell_kinds`, `sell_forged`, `sell_free_slots`, `sell_gap_ms`, `sell_map_types` | Outfitter: bán đồ thừa |
 | `enhance`, `enhance_max`, `enhance_min_prob`, `enhance_targets`, `enhance_map_types` | Outfitter: cường hóa |
 | `craft_allow_cost` | Crafter: cho dùng công thức tốn hoạt lực/tinh lực |
@@ -82,7 +82,7 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
   (`KT_TCPHandler_Crafting.cs:34`). `count_in_bag(item)` đếm cả món khóa và không khóa (server đếm theo tên,
   `ProcessTask.cs:771-800`).
 - Cách cài đặt chọn ở chỗ contract để mở:
-  - Buyer dùng `goal.allow_silver` của người gọi; Crafter mua nguyên liệu chỉ bằng bạc khóa.
+  - Buyer dùng `goal.allow_silver` của người gọi; Crafter mua nguyên liệu theo `trade_money`.
   - Mỗi lần thao tác chỉ một việc của Outfitter, theo thứ tự: mặc vũ khí đúng loại, mua vũ khí, mặc món khác, bán,
     cường hóa. Kế hoạch tính lại tối đa mỗi `decision_ms`.
   - Huyền Tinh chỉ dùng ô có `GCount` 1 (server bỏ cả chồng khi cường hóa, `ItemEnhance.cs:514-518`); thiếu thì mua
@@ -100,7 +100,8 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
     vụ chế gửi 50058 1291 rồi thấy 3787 trong túi (`crafter_test.cpp`).
   - Mỗi lựa chọn của config có test hành vi: `buy_max_spend` (kể cả đổi lúc chạy), `equip`, `equip_gap_ms`,
     `buy_weapon`, `trade_money`, `sell_where` cả ba giá trị, `sell_kinds`, `sell_forged`, `sell_free_slots`,
-    `sell_map_types`, `enhance_max`, `enhance_map_types`, `enhance_targets`, `craft_allow_cost`; chưa nhận config thì
+    `sell_map_types`, `enhance_max`, `enhance_map_types`, `enhance_targets`, `craft_allow_cost`, `trade_money` của
+    Crafter; chưa nhận config thì
     `failed`.
   - `grep` tên hai file luật cửa hàng cũ trong `src/gameplay/economy` rỗng.
 

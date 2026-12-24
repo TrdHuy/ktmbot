@@ -51,13 +51,15 @@ class SkillCrafter final : public Crafter {
         const auto& w=*io.view.server_state;
         bag_=counts(bag(w));skills_=life_skills(w);
     }
+    // trade_money: bound chỉ mua nguyên liệu bằng bạc khóa; bound_then_silver cho cả bạc thường.
+    bool trade_silver()const{return config_->choice("trade_money")=="bound_then_silver";}
     // Món cần mua trước: món thiếu đầu tiên có trong offers().
     std::optional<PurchaseGoal> purchase(const CraftPlan& plan)const{
         for(const auto& m:plan.missing){
-            auto o=cheapest_offer(*data_,m.item,false);
+            auto o=cheapest_offer(*data_,m.item,trade_silver());
             if(!o)return std::nullopt;
             const auto have=bag_.contains(m.item)?bag_.at(m.item):0;
-            return PurchaseGoal{*o,int(std::min<std::int64_t>(have+m.count,INT32_MAX)),0,false,
+            return PurchaseGoal{*o,int(std::min<std::int64_t>(have+m.count,INT32_MAX)),0,trade_silver(),
                                 "craft item="+std::to_string(goal_?goal_->item:0)+" material="+std::to_string(m.item)};
         }
         return std::nullopt;
@@ -110,7 +112,7 @@ public:
         if(pending_||buying_){block("crafter busy");return false;}
         const auto plan=plan_craft(*data_,goal.item,goal.count,skills_,bag_,config_->flag("craft_allow_cost"));
         if(!plan.feasible&&plan.missing.empty()){block("no recipe for item "+std::to_string(goal.item)+" at current life skill level");return false;}
-        for(const auto& m:plan.missing)if(!cheapest_offer(*data_,m.item,false)){
+        for(const auto& m:plan.missing)if(!cheapest_offer(*data_,m.item,trade_silver())){
             block("material "+std::to_string(m.item)+" neither craftable nor sold");return false;
         }
         goal_=goal;last_block_.clear();reason_.clear();

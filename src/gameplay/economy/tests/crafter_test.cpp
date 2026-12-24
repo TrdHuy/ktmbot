@@ -79,5 +79,17 @@ int main(){try{
         w.tick(*on);
         check(w.count(50058)==1&&w.sent.back().body=="1291","craft_allow_cost bật: gửi 50058");
     }
+    {   // trade_money: nguyên liệu chỉ bán bằng bạc thường; bound thì không mua được, bound_then_silver thì mua.
+        auto silver=data();silver->offer_list[0].currency="silver";
+        Buyer b;World w;w.bind(6,100,100);w.put({});
+        auto bound=configured(e::make_crafter({},silver,{b}),R"("trade_money":"bound")");
+        w.tick(*bound);
+        check(!bound->craft({3787,1,"x"}),"trade_money bound: nguyên liệu bán bằng bạc thường thì từ chối");
+        auto both=configured(e::make_crafter({},silver,{b}),R"("trade_money":"bound_then_silver")");
+        w.tick(*both);
+        check(both->craft({3787,1,"x"}),"bound_then_silver: nhận");
+        w.tick(*both);
+        check(b.goals.size()==1&&b.goals[0].offer.item==2385&&b.goals[0].allow_silver,"giao Buyer mua bằng cả bạc thường");
+    }
     std::cout<<"economy-crafter=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& ex){std::cerr<<"economy-crafter=FAIL "<<ex.what()<<"\n";return 1;}}
