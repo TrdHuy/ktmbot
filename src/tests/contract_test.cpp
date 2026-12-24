@@ -5,6 +5,7 @@
 #include "../../libs/gametypes/src/contract/connection.hpp"
 #include "../../libs/gametypes/src/contract/store.hpp"
 #include "../../libs/gametypes/src/contract/trace.hpp"
+#include <optional>
 #include <type_traits>
 using namespace ktmbot::contracts;
 
@@ -26,6 +27,10 @@ struct IdleBrain final : Brain {
     void set_activities(const std::vector<std::string>&) override {}
     std::string activity() const override { return {}; }
     bool scene_pulse_allowed() const override { return true; }
+    bool role_loaded(const GameIo&) override { return true; }
+    std::optional<RegionEntry> region_entry() const override { return std::nullopt; }
+    bool region_entered(const GameIo&) override { return false; }
+    void socket_closed(const SessionIdentity&, std::uint64_t, const FinishIntent&) override {}
 };
 
 int main() {

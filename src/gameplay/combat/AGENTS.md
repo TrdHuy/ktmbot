@@ -10,6 +10,10 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 
 `make_hunter(policy, data, ports)` trả `Hunter`.
 
+Khóa chính sách chung (giới hạn như `policy.txt` của đường cũ): `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`, tùy chọn `max_completed`. Thiếu hoặc ngoài khoảng thì `tick` trả `failed` và `status().reason` nêu rõ.
+
+Khóa: chung + tùy chọn `hunt-policy` (giới hạn lần bị từ chối). Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện, đòn đánh thường lấy từ GameData; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
@@ -21,7 +25,7 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_combat` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_combat` chạy test trong `tests/` của module.
+- `ctest -R module_gameplay_combat` chạy test trong `tests/` của module (gồm `module_gameplay_combat_impl` thử factory với cổng giả).
 
 ## Điều cấm
 

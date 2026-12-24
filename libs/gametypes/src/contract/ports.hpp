@@ -25,6 +25,9 @@ public:
     virtual bool go(const MoveGoal& goal) = 0;   // false nếu đang bận hoặc mục tiêu không tới được
     virtual void cancel() = 0;
     [[nodiscard]] virtual bool arrived() const = 0;
+    // Đang qua cổng và đã nhận phản hồi map của server: chờ đúng lần chuyển vùng này (xem Brain::region_entry).
+    [[nodiscard]] virtual std::optional<contracts::RegionEntry> region_entry() const = 0;
+    [[nodiscard]] virtual bool region_entered(const GameIo& io) = 0;
 };
 
 // Đánh quái tới khi đủ số lượng hoặc đủ vật phẩm rơi.
@@ -43,12 +46,33 @@ public:
     [[nodiscard]] virtual int count_in_bag(int item) const = 0;
 };
 
+// Việc hoạt động đang làm, để sống sót biết có nên mua thức ăn, kiểm hồi phục có làm đổi nhiệm vụ không.
+struct ActivityFocus {
+    int task = 0;              // mã nhiệm vụ đang làm; 0 nếu không phải nhiệm vụ
+    contracts::QuestTarget target = contracts::QuestTarget::none;
+    int progress = 0;          // tiến độ server đã báo
+    bool ready = false;        // đủ điều kiện trả
+    int db_id = 0;             // mã bản ghi nhiệm vụ phía server
+};
+
+// Nhịp click vật phẩm dùng chung (ăn, uống bình, dùng vật phẩm nhiệm vụ): server từ chối click quá dày.
+class ClickClock {
+public:
+    virtual ~ClickClock() = default;
+    [[nodiscard]] virtual bool ready(std::uint64_t now_ms) const = 0;
+    virtual void note(std::uint64_t now_ms) = 0;
+};
+
 // Sống sót: hồi sinh, ngồi hồi, ăn thức ăn, uống bình, mua lại thức ăn. Luôn được ưu tiên trước hoạt động.
 class Survival : public Capability {
 public:
     // true khi sống sót cần nắm quyền điều khiển ở nhịp này (chết, máu thấp, hết thức ăn...).
     [[nodiscard]] virtual bool needs_control() const = 0;
     virtual void set_behavior(const contracts::Behavior& behavior) = 0;
+    virtual void set_focus(const std::optional<ActivityFocus>& focus) = 0;
+    // Hồi sinh về thành ở map khác: chờ đúng lần chuyển vùng này (xem Brain::region_entry).
+    [[nodiscard]] virtual std::optional<contracts::RegionEntry> region_entry() const = 0;
+    [[nodiscard]] virtual bool region_entered(const GameIo& io) = 0;
 };
 
 // Nhặt đồ rơi quanh bot khi an toàn.
@@ -71,6 +95,7 @@ public:
     [[nodiscard]] virtual const std::string& id() const = 0;
     [[nodiscard]] virtual bool ready(const GameIo& io) const = 0;   // đủ điều kiện tham gia lúc này
     virtual void set_active(bool active) = 0;                       // tắt thì làm xong việc dở, không bắt đầu việc mới
+    [[nodiscard]] virtual std::optional<ActivityFocus> focus() const = 0;  // nullopt nếu không làm gì
 };
 
 } // namespace ktmbot::gameplay

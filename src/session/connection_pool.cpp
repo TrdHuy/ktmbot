@@ -8,6 +8,7 @@
 #include "protocol/async_network.hpp"
 #include "protocol/async_sdk.hpp"
 #include "protocol/dispatcher.hpp"
+#include "protocol/gameplay_catalog.hpp"
 #include "protocol/session_monitor.hpp"
 #include "protocol/wire_helpers.hpp"
 #include "state/world_projection.hpp"
@@ -77,6 +78,11 @@ class Connection final : public contracts::GameConnection {
     std::vector<proto::AuthResult> auth_results_;
     const OnFrame* on_frame_=nullptr;
 
+    // Không truyền catalog mà bật quan sát gameplay thì dùng catalog mặc định của session (như daemon cũ).
+    static std::shared_ptr<const ser::Schema> default_catalog(const contracts::ConnectionConfig& c){
+        if(!c.observe_gameplay)return nullptr;
+        return c.catalog?c.catalog:proto::gameplay_reference_catalog();
+    }
     static std::uint64_t monotonic_ms(){return static_cast<std::uint64_t>(ms());}
     static std::string text_frame(const ser::Frame& f){return std::string(f.body.begin(),f.body.end());}
     template<class... Parts> void trace(std::string_view kind,const Parts&... parts){
@@ -92,6 +98,8 @@ class Connection final : public contracts::GameConnection {
     bool send_frame(const ser::Frame& f){
         const bool sent=peer_->send(f);
         trace("send","cmd=",f.command," bytes=",f.body.size()," queued=",peer_->queued_bytes()," ok=",sent);
+        // Như kênh xem của đường cũ: báo khi gói đã vào hàng đợi gửi; body là bản rõ, XOR chỉ có khi mã hóa khung.
+        if(sent&&hooks_.on_sent)hooks_.on_sent(f.command,std::span<const std::uint8_t>(f.body.data(),f.body.size()));
         return sent;
     }
     void trace_state(std::uint64_t now){
@@ -511,7 +519,7 @@ public:
 };
 
 Connection::Connection(Pool& pool,const contracts::ConnectionConfig& config)
-    :pool_(pool),cfg_(config),catalog_(config.observe_gameplay?config.catalog:nullptr),role_(config.expected_role){
+    :pool_(pool),cfg_(config),catalog_(default_catalog(config)),role_(config.expected_role){
     pool_.open_.push_back(this);
 }
 Connection::~Connection(){
