@@ -12,7 +12,7 @@ Bộ não của một bot. Dựng các module con, nối chúng qua `contract/po
 
 Cài đặt ở `brain.cpp` (target `ktmbot_gameplay`): dựng Mover, Buyer, Hunter, Builder, Survival, Looter rồi `main_quest`, nối bằng `ports.hpp`. Mỗi nhịp: Survival trước (trừ khi con khác đang chờ server), rồi Looter, rồi hoạt động được `activities::choose_activity` chọn lại mỗi giây (log `activity=<id|none>`). `observe`/`interrupted` chuyển cho mọi con. `scene_pulse_allowed()` sai khi Mover hoặc Survival đang bận.
 
-Khóa chính sách thêm của bộ não: `resources_dir` (thư mục `KTM_BOT_MAIN_QUEST_DIR` của đường cũ: đọc `policy.txt` thành các khóa giới hạn, đọc các file `<khóa>.txt` thành nội dung khóa cùng tên và kiểm `.sha256` như `QuestResources::load`). Đây là luật lối chơi (`policy.txt`, `quest-shop`, `food-shop`, `item-use`, `combat-potions`, `hunt-*`, `ground-loot`), giữ tạm tới PR contract B3/B4. Nhiệm vụ không đọc từ file: mọi trường tra `GameData::quest()` lúc chạy. Khóa đã có trong `policy` thì giữ nguyên. Lỗi nạp thì `make_brain` trả bộ não luôn `failed` với lý do rõ. `config.effective` dựng `Behavior` và danh sách hoạt động; không bật hoạt động nào thì chạy `main_quest`.
+Khóa chính sách thêm của bộ não: `resources_dir` (thư mục `KTM_BOT_MAIN_QUEST_DIR` của đường cũ: đọc `policy.txt` thành các khóa giới hạn, cộng các file nhỏ `npc-probe.txt`, `hunt-policy.txt`, `movement-recovery.txt`; từ B4 không còn file luật lối chơi ghim SHA, xem mục B4 bên dưới) và `item_click_ms`. Nhiệm vụ không đọc từ file: mọi trường tra `GameData::quest()` lúc chạy. Khóa đã có trong `policy` thì giữ nguyên. Lỗi nạp thì `make_brain` trả bộ não luôn `failed` với lý do rõ. `config.effective` dựng `Behavior` và danh sách hoạt động; không bật hoạt động nào thì chạy `main_quest`.
 
 Vòng đời phiên: `role_loaded` đặt lại khóa click sau khi server ghi lại túi; `region_entry`/`region_entered` gom Survival (hồi sinh về thành) trước, rồi Mover (cổng), như `MainQuest::region_entry` cũ; `socket_closed` chuyển `interrupted` cho mọi con.
 
@@ -21,7 +21,7 @@ Builder (contract B3): dựng bằng `build::make_builder(policy, data, {*mover,
 Builder vẫn được tick đầu mỗi nhịp để cộng điểm khi rảnh; khi `builder->status().busy` (giữa hội thoại vào phái hoặc
 chờ server xác nhận) thì `busy_except` tính cả builder như các con khác, để sống sót và nhặt đồ không chen hội thoại.
 
-Bộ não giữ một `ClickClock` chung (khoảng cách = max `item_click_ms` của `combat-potions`, cộng 500 ms sau gói 237 ghi lại túi) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
+Bộ não giữ một `ClickClock` chung (khoảng cách = khóa `item_click_ms`, mặc định 500, cộng 500 ms sau gói 237 ghi lại túi) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
 
 Contract B4 (kinh tế, bỏ file luật ghim SHA):
 
@@ -34,6 +34,10 @@ Contract B4 (kinh tế, bỏ file luật ghim SHA):
   `outfitter->set_behavior(behavior)`.
 - Outfitter chạy sau Survival và Looter, trước hoạt động, chỉ khi `wants_turn` và hoạt động hiện tại không bận; khi
   `outfitter->status().busy` thì `busy_except` tính cả Outfitter.
+- Cài đặt: `brain_impl.hpp` (không phải contract) tách `brain_detail::make_brain(config, data, children)` để
+  `tests/brain_test.cpp` thay Outfitter, Crafter bằng bản giả; `make_brain` truyền `economy::make_outfitter`,
+  `economy::make_crafter`. Trong lúc PR economy B4 chưa vào, `economy/b4_pending.cpp` là bản tạm (Outfitter không xin
+  lượt, Crafter từ chối "chưa có Crafter"); ghép PR economy thì xóa file đó.
 - Tiêu chí xong: test brain với `resources_dir` chỉ có `policy.txt` vẫn dựng đủ con, không `failed`;
   `grep -rn "config_sha\|\.sha256" src/gameplay` chỉ còn ở test cũ đã ghi rõ.
 

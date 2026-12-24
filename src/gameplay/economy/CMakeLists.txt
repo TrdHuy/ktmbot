@@ -1,5 +1,5 @@
 # Module gameplay/economy: mua bán ở NPC, ví, túi, báo giá chế tạo.
-add_library(ktmbot_gameplay_economy STATIC buyer.cpp)
+add_library(ktmbot_gameplay_economy STATIC buyer.cpp b4_pending.cpp)  # b4_pending.cpp: TẠM, xóa khi ghép PR economy B4
 target_compile_features(ktmbot_gameplay_economy PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_economy PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_economy PUBLIC ktmcore::ktmcore)
