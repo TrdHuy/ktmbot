@@ -11,7 +11,7 @@ static std::shared_ptr<Data> data(){
     c::ItemDef food;food.id=128;food.genre=17;food.stack=5;food.price=2;d->item_list[128]=food;
     auto offer=[](int shop,int id,int price,const char* currency,int discount=0){
         c::ShopOffer o;o.map=6;o.npc=6782;o.shop=o.tab=shop;o.offer=id;o.item=128;o.price=price;o.currency=currency;
-        o.discount=discount;o.selections={-31};return o;
+        o.discount=discount;o.selections={31};return o;   // id AddSelection như loader; dây dùng -31
     };
     auto restricted=offer(50,900,0,"bound_silver");restricted.restricted=true;
     d->offer_list={offer(201,821,2,"bound_silver"),offer(21,822,1,"silver"),restricted};

@@ -66,7 +66,6 @@ class SkillCrafter final : public Crafter {
     }
     TickResult drive_buyer(GameIo& io){
         const auto r=buyer_.tick(io);
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("purchase: "+buyer_.status().reason);return TickResult::failed;}
         if(r==TickResult::working||buyer_.status().busy)return TickResult::working;
         buying_=false;

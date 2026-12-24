@@ -94,12 +94,31 @@ class GearOutfitter final : public Outfitter {
     }
     // Đồ thừa được bán theo sell_kinds (unwearable: không bao giờ mặc được theo phái, nhánh, giới tính; worse: không
     // hơn món đang mặc cùng vị trí) và sell_forged (tắt thì giữ món đã cường hóa).
+    // Vũ khí nhánh cần thì không bán. Vừa vào phái mà server chưa báo nhánh (RoleData 45) thì chưa biết loại vũ khí nào
+    // dùng được kỹ năng: giữ mọi vũ khí. Biết nhánh mà vũ khí đang mặc sai loại thì giữ vũ khí đúng loại (plan_equip mặc
+    // nó), không so equip_value với món đang mặc. Ví dụ server tặng Phi đao và Tụ Lí Tiễn khi vào Đường Môn
+    // (ItemManager.AddFactionItem), bot cũ bán ngay vì rẻ hơn kiếm đang mặc.
+    std::set<int> branch_weapons(const std::vector<BagRow>& rows,const Wearer& who)const{
+        std::set<int> keep;
+        if(who.faction<=0)return keep;
+        const auto factions=data_->factions();
+        const auto* r=route(factions,who.faction,who.route);
+        const auto cats=r?route_weapon_categories(*data_,*r):std::set<int>{};
+        if(r&&cats.empty())return keep;
+        for(const auto& row:rows)
+            if(row.slot==3)if(const auto* d=data_->item(int(row.item));r&&d&&cats.contains(d->category))return keep;
+        for(const auto& row:rows){
+            const auto* d=row.slot<0?data_->item(int(row.item)):nullptr;
+            if(d&&equip_slot(*d)==3&&(!r||cats.contains(d->category)))keep.insert(d->id);
+        }
+        return keep;
+    }
     std::vector<std::int64_t> surplus(const std::vector<BagRow>& rows,const Wearer& who)const{
         Wearer any_level=who;any_level.level=INT_MAX;
         const auto& kinds=config_->list("sell_kinds");
         const bool unwearable=std::ranges::find(kinds,"unwearable")!=kinds.end(),worse=std::ranges::find(kinds,"worse")!=kinds.end();
         std::vector<std::int64_t> out;
-        for(auto db:surplus_equipment(*data_,who,gear(rows),{})){
+        for(auto db:surplus_equipment(*data_,who,gear(rows),branch_weapons(rows,who))){
             const auto* row=find(rows,db);
             if(!row||expires(*row)||skip_.contains(db))continue;
             if(row->forge>0&&!config_->flag("sell_forged"))continue;
@@ -301,7 +320,6 @@ class GearOutfitter final : public Outfitter {
     // ----- Thực hiện -----
     TickResult drive_mover(GameIo& io){
         const auto r=mover_.tick(io);
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
         if(mover_.status().busy)return TickResult::working;
         moving_=false;
@@ -310,7 +328,6 @@ class GearOutfitter final : public Outfitter {
     }
     TickResult drive_buyer(GameIo& io){
         const auto r=buyer_.tick(io);
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("purchase: "+buyer_.status().reason);return TickResult::failed;}
         if(r==TickResult::working||buyer_.status().busy)return TickResult::working;
         buying_=false;
@@ -360,8 +377,8 @@ class GearOutfitter final : public Outfitter {
         Pending p;p.actor=who;p.serial=dialogs_.serial;p.request.deadline_monotonic_ms=ms("reply_ms");
         const auto before="npc="+std::to_string(job_->npc)+";map="+std::to_string(job_->map)+";actor="+std::to_string(who);
         if(next_selection_&&*next_selection_<sel.size()&&m&&m->actor==who&&m->npc==job_->npc&&!m->select_reward&&
-           c::same_authority(m->session,io.view.session)&&m->labels.contains(sel[*next_selection_])){
-            auto packet=w.dialog_reply(io.schema,{m->conversation,who,{}},sel[*next_selection_],-1);
+           c::same_authority(m->session,io.view.session)&&m->labels.contains(lua_choice(sel[*next_selection_]))){
+            auto packet=w.dialog_reply(io.schema,{m->conversation,who,{}},lua_choice(sel[*next_selection_]),-1);
             if(!packet){block("core rejected shop selection");return TickResult::working;}
             p.kind=Kind::select;p.selection=*next_selection_;
             return send(io,std::move(p),"shop-select",before,std::move(packet));
@@ -464,7 +481,7 @@ class GearOutfitter final : public Outfitter {
                 if(proof)next_selection_=0;
             }else if(job_&&next<job_->selections.size()){
                 const auto* m=dialogs_.fresh(p.serial,p.actor,view.session);
-                proof=m&&m->npc==job_->npc&&m->labels.contains(job_->selections[next]);
+                proof=m&&m->npc==job_->npc&&m->labels.contains(lua_choice(job_->selections[next]));
                 if(proof)next_selection_=next;
             }else if(job_){
                 proof=p.tab&&number(w.shop.tab(),2)==job_->shop;
@@ -568,7 +585,11 @@ public:
         }
     }
     void interrupted(const c::FinishIntent& finish)override{
-        bound_={};moving_=false;
+        bound_={};
+        // Mover còn chặng dở (cổng chờ đăng nhập lại) chỉ đối chiếu khi được tick ở phiên mới, như MainQuest giữ moving_:
+        // giữ lượt đi và việc đang làm, nếu không Mover bận mãi và mọi con khác đứng chờ.
+        if(!pending_&&moving_&&mover_.status().busy)return;
+        moving_=false;
         if(pending_){(void)close(finish,c::RequestPhase::indeterminate,"connection lost; no replay");pending_.reset();}
         forget();
     }

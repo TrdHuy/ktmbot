@@ -207,6 +207,7 @@ class BasicHunter final : public Hunter {
     }
     static constexpr std::int64_t caster_is_dead=10;   // KTSkillManager.UseSkillResult.Caster_Is_Dead
     static constexpr std::int64_t target_not_in_range=2;   // KTSkillManager.UseSkillResult.Target_Not_In_Range
+    static constexpr std::int64_t being_locked=12;   // KTSkillManager.UseSkillResult.Can_Not_Use_Skill_While_Being_Locked
     static std::uint64_t skip_ms(std::int64_t code){
         if(code==6)return 1000;                        // hồi chiêu: thử lại sớm
         if(code==3||code==17||code==18)return 5000;    // thiếu nội lực, sinh lực, thể lực
@@ -218,7 +219,6 @@ class BasicHunter final : public Hunter {
     }
     TickResult drive_mover(GameIo& io){
         const auto r=mover_.tick(io);
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
         if(mover_.status().busy)return TickResult::working;
         moving_=false;chase_to_.reset();
@@ -287,7 +287,16 @@ class BasicHunter final : public Hunter {
                 skip_until_[skill]=now+skip_ms(*denied);
                 action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
                 std::cout<<"main-hunt=SKIP skill="<<skill<<" ack="<<*denied<<" task="<<task()<<"\n"<<std::flush;
-                // Contract nội lực: vào lại game không sửa được nội lực, vũ khí hay phái, nên không trả reload.
+                // Contract nội lực: vào lại game không sửa được nội lực, vũ khí hay phái.
+                next_=now+decision_ms();last_block_.clear();return TickResult::working;
+            }
+            if(*denied==being_locked){
+                // Server từ chối khi role đang bị khống chế hoặc câm lặng (KTSkillManager.cs:426-434). Client chỉ báo
+                // "Không thể sử dụng kỹ năng khi đang trong trạng thái bị khống chế!" rồi tự đánh tiếp khi hết khống chế
+                // (KTTCPSkilManager.cs:201-202), không đăng nhập lại; vào lại game cũng không gỡ khống chế. Không tính
+                // vào hunt_reject_limit, như lỗi riêng của kỹ năng.
+                action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
+                std::cout<<"main-hunt=LOCKED actor="<<p.actor<<" ack=12 task="<<task()<<"\n"<<std::flush;
                 next_=now+decision_ms();last_block_.clear();return TickResult::working;
             }
             if(!HuntReceipt::transient_denial(*denied)||++rejections_>std::uint64_t(config_->integer("hunt_reject_limit"))){
@@ -301,7 +310,11 @@ class BasicHunter final : public Hunter {
                 std::cout<<"main-hunt=RESYNC actor="<<p.actor<<" ack=2 task="<<task()<<"\n"<<std::flush;
                 next_=now+decision_ms();last_block_.clear();return TickResult::working;
             }
-            next_=now+decision_ms();last_block_.clear();return TickResult::reload;
+            // ack 0 (None), 7 (No_Target_Found): client chỉ báo lỗi rồi đổi mục tiêu (KTTCPSkilManager.cs:160-225);
+            // vào lại game không sửa được. Bỏ con này, nhịp sau chọn con khác (hoặc chính nó khi chỉ còn nó).
+            target_.denied(geo::ActorId(p.actor));
+            std::cout<<"main-hunt=RETARGET actor="<<p.actor<<" ack="<<*denied<<" task="<<task()<<"\n"<<std::flush;
+            next_=now+decision_ms();last_block_.clear();return TickResult::working;
         }
         if(p.hit.target_lost(now)){
             const auto evidence="server hunt-rejected task="+task()+";map="+std::to_string(map)+
@@ -482,8 +495,10 @@ public:
                 const auto r=drive_mover(io);
                 if(moving_||r!=TickResult::working){++attempts_;wait_until_=0;return r;}
             }
-            // Không có chặng nào đi được: như trước, vào lại game để lấy vị trí từ server.
-            resync_actor_=0;return TickResult::reload;
+            // Không có chặng nào đi được tới chỗ trong tầm: bỏ con này, chọn con khác ở nhịp sau. Không đăng nhập lại.
+            resync_actor_=0;target_.denied(id);
+            std::cout<<"main-hunt=RETARGET actor="<<id<<" ack=2 reason=no-resync-leg task="<<task()<<"\n"<<std::flush;
+            next_=now+decision_ms();return TickResult::working;
         }
         if(mob){
             // Tới một điểm trong tầm đánh, cách xa hơn sai số tới nơi; không đánh vào điểm xuất hiện tĩnh.

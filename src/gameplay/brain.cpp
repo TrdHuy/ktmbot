@@ -62,7 +62,27 @@ public:
         at_=now;not_before_=std::max(not_before_,now+g);
     }
     void bag_rewritten(std::uint64_t now){rewritten_=true;rewritten_at_=now;}
+    // Server giữ MỘT mốc click cho cả hội thoại và vật phẩm (KPlayer.LastClickDialog): trả lời hội thoại NPC
+    // (50006, KT_TCPHandler_NPCAndItem.cs:345-350), hội thoại vật phẩm (50031, :505-510) và dùng vật phẩm (160, :660-668)
+    // đều ghi mốc đó, và gói đến sớm hơn DialogClickDelay/ItemClickDelay (500 ms, KTGlobal.cs:300, 305) bị bỏ im lặng.
+    // Ca 175 ngày 24/12/2026: nhận nhiệm vụ 137 (50006) rồi ăn 128 (160) sau 418 ms, server bỏ gói ăn, ý định
+    // b4.food.use hết hạn và bot bị khóa. Vì vậy mọi gói đã gửi trong ba loại này đều ghi nhịp chung.
+    void sent(int command,std::uint64_t now){if(command==50006||command==50031||command==160)note(now);}
     void session_bound(){rewritten_=false;rewritten_at_=0;}
+};
+
+// Server chặn thao tác túi đồ dồn dập bằng một mốc chung (KPlayer.LastPickUpDropItemTicks): nhặt đồ (150) cần cách
+// 700 ms (KT_TCPHandler_NPCAndItem.cs:1099-1106), sửa túi/mặc đồ (131) 1000 ms (:818-824, gửi "Thao tác quá nhanh!"),
+// bán cho NPC (129) 500 ms (KT_TCPHandler_Shop.cs:322-329); cả ba đều ghi mốc đó, gói đến sớm bị bỏ.
+// Ca 175 ngày 24/12/2026 (ktta9a584c): nhặt đồ rồi 784 ms sau mặc đồ, server bỏ gói 131, ý định economy.equip hết
+// hạn, bot bị khóa. Đây là luật dây của server (như khóa 500 ms sau gói 237), không phải hành vi chỉnh được.
+class GoodsGap {
+    std::uint64_t at_=0;bool seen_=false;
+public:
+    static constexpr std::uint64_t pickup_ms=700,modify_ms=1000;
+    void sent(int command,std::uint64_t now){if(command==129||command==131||command==150){at_=now;seen_=true;}}
+    [[nodiscard]] bool ready(std::uint64_t now,std::uint64_t gap)const{return !seen_||now>=at_+gap;}
+    void session_bound(){seen_=false;at_=0;}
 };
 
 class FailedBrain final : public contracts::Brain {
@@ -83,6 +103,7 @@ public:
 
 class GameBrain final : public contracts::Brain {
     SharedClicks clicks_;
+    GoodsGap goods_;
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
     std::unique_ptr<Hunter> hunter_;
@@ -91,7 +112,9 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Looter> looter_;
     std::unique_ptr<Outfitter> outfitter_;
     std::unique_ptr<Crafter> crafter_;
+    std::unique_ptr<Gatherer> gatherer_;   // contract hái vật: quest giao việc và tick, bộ não không tick
     std::unique_ptr<Activity> main_quest_;
+    std::unique_ptr<Activity> army_;
     std::unique_ptr<Capability> party_;
     std::unique_ptr<social::Follower> follower_;
     std::unique_ptr<Capability> clan_;
@@ -106,7 +129,7 @@ class GameBrain final : public contracts::Brain {
     bool failed_=false;
     std::vector<Capability*> all()const{
         return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),main_quest_.get(),party_.get(),follower_.get(),clan_.get()};
+                crafter_.get(),gatherer_.get(),main_quest_.get(),army_.get(),party_.get(),follower_.get(),clan_.get()};
     }
     bool busy_except(const Capability* skip)const{
         for(const auto* c:all())if(c!=skip&&c->status().busy)return true;
@@ -128,7 +151,10 @@ public:
         outfitter_=children.outfitter(data,*mover_,*buyer_,&clicks_);
         crafter_=children.crafter(data,*buyer_);
         if(!outfitter_||!crafter_)throw std::runtime_error("outfitter or crafter unavailable");
-        main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
+        gatherer_=loot::make_gatherer({*mover_,data});
+        main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),gatherer_.get()});
+        if(children.army)army_=children.army(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
+        if(!army_)throw std::runtime_error("army activity unavailable");
         data_=data;
         party_=children.party?children.party(data,{""}):social::make_party(data,{""});
         social::FollowPorts follow{*mover_,[this](int from,contracts::Point here,int to,int level){
@@ -153,10 +179,16 @@ public:
         if(!child.status().busy&&busy_except(&child))return {};
         const auto r=child.tick(io);
         if(r==TickResult::failed)return failed(child);
-        if(r==TickResult::reload)return r;
         if(r!=TickResult::idle)return TickResult::working;
         return {};
     }
+    // Hoạt động có id đó (chính tuyến hoặc Nghĩa Quân), nullptr nếu không có.
+    Activity* activity_by_id(const std::string& id)const{
+        if(id==main_quest_->id())return main_quest_.get();
+        if(id==army_->id())return army_.get();
+        return nullptr;
+    }
+    Activity* running()const{return activity_by_id(activity_);}
     // Bản mới chuyển cho mọi con và nhịp click; danh sách hoạt động dựng lại và chọn lại ở nhịp kế tiếp.
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
         if(!config)return;
@@ -169,10 +201,20 @@ public:
     [[nodiscard]] std::string activity()const override{return activity_;}
     [[nodiscard]] bool scene_pulse_allowed()const override{
         // Như client gửi 112 mỗi 800 ms cả lúc đang đi (GScene.cs:37-42): đi bộ thì vẫn gửi, với vị trí dự tính.
-        // Không gửi khi đang qua cổng/NPC, chờ đối chiếu sau khi đăng nhập lại, hoặc đang hồi phục.
+        // Không gửi khi đang qua cổng/NPC, chờ server xác nhận đổi map, hoặc đang hồi phục.
         return (!mover_->status().busy||mover_->walking())&&!survival_->status().busy;
     }
-    TickResult tick(GameIo& io)override{
+    // Mọi con gửi qua đây để nhịp click chung thấy cả hội thoại NPC (xem SharedClicks::sent).
+    TickResult tick(GameIo& outer)override{
+        const contracts::Send send=[&](int command,std::span<const std::uint8_t> body){
+            const bool ok=outer.send&&outer.send(command,body);
+            if(ok){clicks_.sent(command,outer.now_ms);goods_.sent(command,outer.now_ms);}
+            return ok;
+        };
+        GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,outer.start,outer.finish,send,outer.trace};
+        return decide(io);
+    }
+    TickResult decide(GameIo& io){
         if(failed_)return TickResult::failed;
         // Không có giá trị dự phòng: chưa có config hành vi thì chưa ra quyết định nào.
         if(!config_)return TickResult::idle;
@@ -181,24 +223,24 @@ public:
         if(builder_->status().busy||(!survival_->status().busy&&!looter_->status().busy)){
             const auto r=builder_->tick(io);
             if(r==TickResult::failed)return failed(*builder_);
-            if(r==TickResult::reload)return r;
             // Nhật ký chỉ nhận một ý định dở mỗi lúc: builder đang chờ server xác nhận (cộng điểm, hội thoại
             // vào phái) thì các con khác đợi, nếu không ý định của chúng bị từ chối và bot dừng hẳn.
             // Khi builder đang đi đường (Mover bận) thì để sống sót vẫn chạy.
             if(builder_->status().busy&&!mover_->status().busy)return TickResult::working;
         }
-        survival_->set_focus(main_quest_->focus());
+        {   // Sống sót biết việc của hoạt động đang chạy (không có thì của chính tuyến như trước).
+            const auto* r=running();survival_->set_focus((r?r:main_quest_.get())->focus());
+        }
         // Sống sót luôn trước, nhưng không cắt ngang một hành động đang chờ server của con khác.
         if(survival_->status().busy||!busy_except(survival_.get())){
             const auto r=survival_->tick(io);
             if(r==TickResult::failed)return failed(*survival_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
-        if(looter_->status().busy||!busy_except(looter_.get())){
+        // Lượt mới của Looter (nhặt, 150) và Outfitter (mặc 131, bán 129) chờ đủ khoảng của server sau gói túi đồ trước.
+        if(looter_->status().busy||(!busy_except(looter_.get())&&goods_.ready(io.now_ms,GoodsGap::pickup_ms))){
             const auto r=looter_->tick(io);
             if(r==TickResult::failed)return failed(*looter_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
         for(auto* child:{party_.get(),clan_.get()})
@@ -211,10 +253,11 @@ public:
                 follow_logged_=true;activity_="follow_leader";
             }
             main_quest_->set_active(false);
-            Capability& turn=main_quest_->status().busy?static_cast<Capability&>(*main_quest_):*follower_;
+            army_->set_active(false);
+            Capability& turn=main_quest_->status().busy?static_cast<Capability&>(*main_quest_):
+                             army_->status().busy?static_cast<Capability&>(*army_):*follower_;
             const auto r=turn.tick(io);
             if(r==TickResult::failed)return failed(turn);
-            if(r==TickResult::reload)return r;
             return TickResult::working;
         }
         if(follow_logged_){
@@ -224,28 +267,39 @@ public:
         if(follower_->status().busy){
             const auto r=follower_->tick(io);
             if(r==TickResult::failed)return failed(*follower_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
-        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&outfitter_->wants_turn(io))){
+        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&goods_.ready(io.now_ms,GoodsGap::modify_ms)&&
+                                       outfitter_->wants_turn(io))){
             const auto r=outfitter_->tick(io);
             if(r==TickResult::failed)return failed(*outfitter_);
-            if(r==TickResult::reload)return r;
             if(r!=TickResult::idle)return TickResult::working;
         }
         if(io.now_ms>=next_activity_){
             next_activity_=io.now_ms+std::uint64_t(config_->integer("activity_check_ms"));
-            const auto chosen=activities::choose_activity(ranked_,activity_,!main_quest_->status().busy,
-                [&](const std::string& id){return id==main_quest_->id()&&main_quest_->ready(io);});
+            const auto* current=running();
+            const auto chosen=activities::choose_activity(ranked_,activity_,!current||!current->status().busy,
+                [&](const std::string& id){const auto* a=activity_by_id(id);return a&&a->ready(io);});
             if(chosen!=activity_||!activity_known_){
                 std::cout<<"activity="<<(chosen.empty()?"none":chosen)<<"\n"<<std::flush;
                 activity_=chosen;activity_known_=true;
             }
             main_quest_->set_active(activity_==main_quest_->id());
+            army_->set_active(activity_==army_->id());
         }
-        const auto r=main_quest_->tick(io);
-        if(r==TickResult::failed)return failed(*main_quest_);
+        // Hoạt động không được chọn mà còn bận (hành động đang chờ server) thì làm cho xong.
+        for(Activity* a:{main_quest_.get(),army_.get()}){
+            if(a==running()||!a->status().busy)continue;
+            const auto r=a->tick(io);
+            if(r==TickResult::failed)return failed(*a);
+            return TickResult::working;
+        }
+        Activity* a=running();
+        // Chưa có hoạt động nào được chọn: chính tuyến vẫn tick ở trạng thái tắt (báo lý do, như trước B5).
+        if(!a)a=main_quest_.get();
+        const auto r=a->tick(io);
+        if(r==TickResult::failed)return failed(*a);
         return r;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& event,const GameIo& io)override{
@@ -255,10 +309,9 @@ public:
     void interrupted(const contracts::FinishIntent& finish)override{
         for(auto* c:all())c->interrupted(finish);
     }
-    // Phiên mới đã tải role (104). Đối chiếu di chuyển dở chạy ở nhịp đầu của Mover với view mới (Mover port
-    // không có móc riêng); ở đây chỉ dừng vào thế giới khi bộ não hoặc một con đã hỏng.
+    // Phiên đã tải role (104); mỗi phiên một bộ não. Chỉ từ chối vào thế giới khi bộ não hoặc một con đã hỏng.
     [[nodiscard]] bool role_loaded(const GameIo&)override{
-        clicks_.session_bound();
+        clicks_.session_bound();goods_.session_bound();
         return !failed_;
     }
     // Như MainQuest::region_entry của đường cũ: hồi sinh về thành trước, rồi cổng của Mover.
@@ -267,20 +320,21 @@ public:
         if(auto entry=survival_->region_entry())return entry;
         return mover_->region_entry();
     }
+    // Đã vào map mới trên cùng phiên. true: đúng lần đổi map một con đang chờ (hồi sinh, cổng, Xa Phu). false: server tự
+    // chuyển; Mover bỏ chặng dở và nhịp sau lập lại đường từ map mới. Cả hai trường hợp bot vẫn ở trong game.
     [[nodiscard]] bool region_entered(const GameIo& io)override{
         if(failed_)return false;
         if(survival_->region_entry())return survival_->region_entered(io);
-        if(mover_->region_entry())return mover_->region_entered(io);
-        return false;
+        return mover_->region_entered(io);
     }
-    // Socket cũ đã hủy: mọi con đóng ý định đang chờ thành indeterminate. Port không mang now_ms nên Mover
-    // tính hạn thử lại của hành trình theo nhịp gần nhất nó đã thấy.
+    // Phiên kết thúc: mọi con đóng ý định đang chờ thành indeterminate. Không có phiên sau cho bộ não này.
     void socket_closed(const contracts::SessionIdentity&,std::uint64_t,const contracts::FinishIntent& finish)override{
         interrupted(finish);
     }
     [[nodiscard]] CapabilityStatus status()const override{
         if(failed_)return {false,reason_};
-        return {busy_except(nullptr),main_quest_->status().reason};
+        const auto* r=running();
+        return {busy_except(nullptr),(r?r:main_quest_.get())->status().reason};
     }
 };
 } // namespace
@@ -301,6 +355,7 @@ std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,std::shar
         return economy::make_outfitter(std::move(d),{m,b,c});};
     children.crafter=[](std::shared_ptr<const contracts::GameData> d,Buyer& b){
         return economy::make_crafter(std::move(d),{b});};
+    children.army=[](std::shared_ptr<const contracts::GameData> d,quest::Ports p){return quest::make_army(std::move(d),p);};
     return brain_detail::make_brain(config,std::move(data),children);
 }
 } // namespace ktmbot::gameplay

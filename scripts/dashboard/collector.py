@@ -20,14 +20,23 @@ FIRST_READ = 4 * 1024 * 1024
 LINE_LIMIT = 2000
 BOT_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 ONLINE = re.compile(r'async-bot-online=PASS bot=(\S+) role=(\d+) level=(\d+) map=(\d+)')
-RETRY = re.compile(r'async-bot-retry=(\S+) attempt=(\d+)')
+# Nhật ký vòng đời phiên (src/worker/AGENTS.md): lần ra khỏi game gần nhất của bot, kèm ai/cái gì gây ra.
+SESSION_END = re.compile(r'bot-session=(?:logout|login-failed) bot=(\S+).*? cause=(\S+) code=(-?\d+).*? reason="(.*)"')
+SESSION_START = re.compile(r'bot-session=login-start bot=(\S+)')
 HEARTBEAT = re.compile(r'worker-heartbeat=OK active=(\d+) online=(\d+) pending-auth=(\d+)')
 VIEWER = re.compile(r'(?:^|\s)viewer-port=(\d{1,5})(?:\s|$)')
-FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=|async-bot-quarantined=)')
+FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=)')
 # Newer workers end each line with its time and bot; older ones print neither.
 STAMP = re.compile(r' at=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4})(?: bot=([A-Za-z0-9_-]{1,64}))?$')
 TRACE_TAIL, TRACE_DOWNLOAD = 512 * 1024, 64 * 1024 * 1024
 TRACE_FILES = {'live': 'trace', 'fault': 'fault'}
+# Nhật ký từng bot (contract nhat-ky-bot, README "Nhật ký từng bot"): <bot>/<YYYY-MM-DD>.<n>.log, mỗi dòng
+# "<giờ> <loại> <sự kiện> <nội dung>". Tên loại theo journal_kind_name (libs/gametypes/src/contract/journal.hpp).
+JOURNAL_KINDS = ('session', 'decision', 'intent', 'result', 'error', 'config')
+JOURNAL_ID = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}')
+JOURNAL_FILE = re.compile(r'(\d{4}-\d{2}-\d{2})\.(\d{1,9})\.log')
+JOURNAL_LINE = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4}) (\S+) (\S+) ?(.*)')
+JOURNAL_LIMIT = 5000
 FIELD = re.compile(r'(?:^|[ ;])(task|map|level|xp|kind|monster|item)=(-?\d+)(?=;|$)')
 
 
@@ -76,7 +85,7 @@ class Log:
         self.reset_facts()
 
     def reset_facts(self):
-        self.online, self.retries, self.named = {}, {}, False
+        self.online, self.ended, self.named = {}, {}, False
         self.heartbeat = None
         self.viewer_port = None
         self.failures = deque(maxlen=20)
@@ -126,14 +135,12 @@ class Log:
         if match:
             bot, role, level, place = match.groups()
             self.online[bot] = {'role': int(role), 'level': int(level), 'map': int(place)}
-        match = RETRY.match(text)
+        match = SESSION_START.match(text)
         if match:
-            self.retries[match[1]] = self.retries.get(match[1], 0) + 1
-        elif self.lines and text.startswith('bot-stopped='):
-            # Stopping a bot while it enters the game logs a retry too; that is not a fault.
-            match = RETRY.match(self.lines[-1][2])
-            if match and match[1] == text[12:]:
-                self.retries[match[1]] -= 1
+            self.ended.pop(match[1], None)
+        match = SESSION_END.match(text)
+        if match:
+            self.ended[match[1]] = {'cause': match[2], 'code': int(match[3]), 'reason': match[4]}
         if text.startswith(('manager-ready=', 'worker-ready=')):
             self.failures.clear()
         if FAILURE.match(text):
@@ -179,9 +186,11 @@ def xml_values(path, tag, attribute):
 class Source:
     """One manager/worker pair sharing a BotStore."""
 
-    def __init__(self, database, manager_log, worker_log, secrets=(), idle_seconds=180, trace_folder=None):
+    def __init__(self, database, manager_log, worker_log, secrets=(), idle_seconds=180, trace_folder=None,
+                 journal_folder=None):
         self.database = os.path.realpath(database)
         self.trace_folder = Path(trace_folder or self.database + '.trace')
+        self.journal_folder = Path(journal_folder or self.database + '.journal')
         self.secrets = [s for s in secrets if s]
         self.logs = {'manager': Log(manager_log, secrets), 'worker': Log(worker_log, secrets)}
         self.idle_seconds = idle_seconds
@@ -270,10 +279,10 @@ class Source:
                 'status': row['status'], 'updated_at': row['updated_at'], 'owned': row['expires'] > now,
                 'level': max(levels) if levels else None, 'xp': known.get('xp'),
                 'map': log.get('map') or known.get('map'), 'task': None, 'action': None,
-                # Normal while a worker owns the bot (each move waits for a fresh login), unresolved once nobody does.
+                # Normal while a worker owns the bot (a step waits for its server reply), unresolved once nobody does.
                 'unsettled': 0 if row['expires'] > now else sum(
                     s.get('indeterminate', 0) + s.get('pending', 0) for s in totals.get(bot, {}).values()),
-                'retries': worker.retries.get(bot, 0), 'trace': traced.get(bot, False),
+                'ended': worker.ended.get(bot), 'trace': traced.get(bot, False),
                 'counts': {'tasks': count('main.quest.complete') + count('main.quest.answer'), 'hits': count('b1.combat.cast'),
                            'loot': count('b1.loot.take'), 'potions': count('b1.potion.use'),
                            'revives': count('b1.revive.town'), 'rests': count('b1.recover.sit')}}
@@ -355,6 +364,157 @@ class Source:
                 out[kind] = None
         return out
 
+    def journal_dir(self, bot_id):
+        """Thư mục nhật ký của một bot trong store này; tên không bao giờ lấy thẳng từ request."""
+        if not isinstance(bot_id, str) or not JOURNAL_ID.fullmatch(bot_id) or \
+                all(b['id'] != bot_id for b in self.snapshot()['bots']):
+            return None
+        return self.journal_folder / bot_id
+
+    @staticmethod
+    def journal_files(folder):
+        """[(ngày, số, đường dẫn)] cũ trước; chỉ file đúng mẫu tên."""
+        try:
+            names = [(m.group(1), int(m.group(2)), entry) for entry in folder.iterdir()
+                     if (m := JOURNAL_FILE.fullmatch(entry.name)) and entry.is_file() and not entry.is_symlink()]
+        except OSError:
+            return []
+        return sorted(names, key=lambda x: (x[0], x[1]))
+
+    def journal_lines(self, path):
+        """Mọi dòng của một file, cũ trước, đã che bí mật. Dòng hỏng giữ nguyên, giờ lấy từ dòng trước.
+        Giữ kết quả của vài file gần nhất theo (mtime, kích thước): trang bot hỏi lại mỗi 3 s."""
+        try:
+            info = path.stat()
+        except OSError:
+            return []
+        key = (str(path), info.st_mtime_ns, info.st_size)
+        cache = self.__dict__.setdefault('journal_cache', {})
+        if key in cache:
+            return cache[key]
+        lines = self.journal_parse(path)
+        if len(cache) >= 4:
+            cache.pop(next(iter(cache)))
+        cache[key] = lines
+        return lines
+
+    def journal_parse(self, path):
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return []
+        for secret in self.secrets:
+            data = data.replace(secret.encode(), b'***')
+        out, at = [], None
+        for raw in data.decode('utf-8', 'replace').splitlines():
+            m = JOURNAL_LINE.fullmatch(raw)
+            if m and m.group(2) in JOURNAL_KINDS:
+                try:
+                    at = int(datetime.strptime(m.group(1), '%Y-%m-%dT%H:%M:%S.%f%z').timestamp() * 1000)
+                    out.append({'at': at, 'kind': m.group(2), 'event': m.group(3), 'text': m.group(4)})
+                    continue
+                except ValueError:
+                    pass
+            if raw:
+                out.append({'at': at, 'kind': 'decision', 'event': 'log', 'text': raw})
+        return out
+
+    @staticmethod
+    def journal_match(line, kinds, q, since, until):
+        if kinds is not None and line['kind'] not in kinds:
+            return False
+        if q and q not in (line['event'] + ' ' + line['text']).lower():
+            return False
+        at = line['at']
+        return (since is None or (at is not None and at >= since)) and (until is None or (at is not None and at <= until))
+
+    @staticmethod
+    def journal_day_ms(day, end=False):
+        start = datetime.strptime(day, '%Y-%m-%d').timestamp() * 1000
+        return int(start + (86400000 - 1 if end else 0))
+
+    def journal_select(self, folder, kinds, q, since, until, limit):
+        """Dòng khớp mới nhất, cũ trước; đọc từ file mới nhất lùi về, bỏ file ngoài khoảng ngày."""
+        q = (q or '').lower()
+        picked, cut = [], False
+        for day, _, path in reversed(self.journal_files(folder)):
+            # Dòng hỏng đầu file mượn giờ của file trước, nên chỉ bỏ file khi cả ngày nằm ngoài khoảng (lệch một ngày).
+            if since is not None and self.journal_day_ms(day, True) + 86400000 < since:
+                break
+            if until is not None and self.journal_day_ms(day) - 86400000 > until:
+                continue
+            for line in reversed(self.journal_lines(path)):
+                if not self.journal_match(line, kinds, q, since, until):
+                    continue
+                if limit is not None and len(picked) >= limit:
+                    cut = True
+                    break
+                picked.append(line)
+            if cut:
+                break
+        picked.reverse()
+        return picked, cut
+
+    def journal(self, bot_id, kinds=None, q='', since=None, until=None, limit=1000):
+        folder = self.journal_dir(bot_id)
+        if folder is None:
+            return None
+        limit = max(1, min(int(limit or 1000), JOURNAL_LIMIT))
+        lines, cut = self.journal_select(folder, set(kinds) if kinds is not None else None, q, since, until, limit)
+        files = self.journal_files(folder)
+        size = 0
+        for _, _, path in files:
+            try:
+                size += path.stat().st_size
+            except OSError:
+                pass
+        oldest = None
+        for _, _, path in files[:1]:
+            try:
+                with path.open('rb') as stream:
+                    head = stream.read(8192).decode('utf-8', 'replace')
+            except OSError:
+                head = ''
+            m = JOURNAL_LINE.match(head)
+            if m:
+                try:
+                    oldest = int(datetime.strptime(m.group(1), '%Y-%m-%dT%H:%M:%S.%f%z').timestamp() * 1000)
+                except ValueError:
+                    pass
+        usage = {'files': len(files), 'bytes': size, 'oldest': oldest, 'keep_days': None, 'max_mb': None}
+        usage.update(self.journal_limits(files))
+        return {'lines': lines, 'cut': cut, 'usage': usage}
+
+    def journal_limits(self, files):
+        """Giới hạn worker đang áp: dòng config journal-limits mới nhất (không đọc tên khóa config)."""
+        for _, _, path in reversed(files):
+            for line in reversed(self.journal_lines(path)):
+                if line['kind'] != 'config' or line['event'] != 'journal-limits':
+                    continue
+                values = dict(part.split('=', 1) for part in line['text'].split() if '=' in part)
+                if values.get('keep_days', '').isdecimal() and values.get('max_mb', '').isdecimal():
+                    return {'keep_days': int(values['keep_days']), 'max_mb': int(values['max_mb'])}
+        return {}
+
+    def journal_file(self, bot_id, kinds=None, q='', since=None, until=None):
+        """(tên file, bytes) của các dòng khớp, cũ trước; giữ phần mới nhất trong TRACE_DOWNLOAD."""
+        folder = self.journal_dir(bot_id)
+        if folder is None:
+            return None
+        lines, _ = self.journal_select(folder, set(kinds) if kinds is not None else None, q, since, until, None)
+        stamp = lambda ms: datetime.fromtimestamp(ms / 1000).strftime('%Y%m%d-%H%M') if ms is not None else 'unknown'
+        text = []
+        for l in lines:
+            at = datetime.fromtimestamp(l['at'] // 1000).astimezone() if l['at'] is not None else None
+            head = (at.strftime('%Y-%m-%dT%H:%M:%S.') + f"{l['at'] % 1000:03d}" + at.strftime('%z')) if at else '-'
+            text.append(f"{head} {l['kind']} {l['event']} {l['text']}\n")
+        data = ''.join(text).encode()
+        if len(data) > TRACE_DOWNLOAD:
+            data = data[-TRACE_DOWNLOAD:]
+            data = data[data.find(b'\n') + 1:]
+        name = f"{bot_id}-journal-{stamp(lines[0]['at'] if lines else None)}-{stamp(lines[-1]['at'] if lines else None)}.log"
+        return name, data
+
     @staticmethod
     def state(bot):
         """What is true now. A dead worker leaves its last status in the DB, so the lease decides."""
@@ -387,12 +547,14 @@ class Source:
         now = time.time() * 1000
         for bot in out['bots']:
             if bot['state'] == 'quarantined':
-                add('error', 'Bị cách ly vì kết nối lại quá số lần cho phép', bot['id'])
+                add('error', 'Bộ não ngừng chơi, bot đứng yên trong game', bot['id'])
+            elif bot['state'] == 'disconnected':
+                # Bot không tự vào lại game (contract luôn ở trong game): người vận hành tắt rồi bật.
+                why = bot['ended']
+                text = f"{why['cause']} mã {why['code']}: {why['reason']}" if why else 'không rõ lý do'
+                add('error', f'Mất kết nối ({text}). Tắt rồi bật bot để vào lại game', bot['id'])
             elif bot['state'] == 'lost' and out['worker']:
                 add('warn', 'Chưa được worker nào nhận', bot['id'])
-            elif bot['state'] == 'recovering' and now - bot['updated_at'] > 15000:
-                # Short ones are normal: the bot re-enters on purpose to confirm each move.
-                add('warn', 'Đang kết nối lại', bot['id'])
             elif bot['state'] == 'online' and bot['action'] and now - bot['action']['at'] > self.idle_seconds * 1000:
                 add('warn', f"Không có hành động mới trong {int((now - bot['action']['at']) / 60000)} phút", bot['id'])
             if bot['unsettled']:

@@ -974,7 +974,7 @@ def run(args):
                 print('gamedb-diagnostic unavailable: '+type(exc).__name__,flush=True)
         if (root/'worker.log').exists():
             lines=(root/'worker.log').read_text(errors='replace').splitlines()
-            print('\n'.join(l for l in lines if any(x in l for x in ('main-','b6-','b1-','b3-','async-bot-online','worker-summary','gameplay-session-reload')))[-16000:],flush=True)
+            print('\n'.join(l for l in lines if any(x in l for x in ('main-','b6-','b1-','b3-','async-bot-online','worker-summary','bot-session=')))[-16000:],flush=True)
 
 
 if __name__=='__main__':

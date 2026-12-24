@@ -21,10 +21,16 @@ Builder (contract B3): dựng bằng `build::make_builder(data, {*mover, &clicks
 Builder vẫn được tick đầu mỗi nhịp để cộng điểm khi rảnh; khi `builder->status().busy` (giữa hội thoại vào phái hoặc
 chờ server xác nhận) thì `busy_except` tính cả builder như các con khác, để sống sót và nhặt đồ không chen hội thoại.
 Builder đang rảnh mà sống sót hoặc nhặt đồ đang dở thì bỏ tick builder ở nhịp đó, để hai bên không cùng điều khiển
-`Mover`. Chỉ bộ não tick builder (quest không tick); builder trả `failed` thì bộ não dừng với lý do của builder,
-`reload` thì chuyển cho worker.
+`Mover`. Chỉ bộ não tick builder (quest không tick); builder trả `failed` thì bộ não dừng với lý do của builder.
 
 Bộ não giữ một `ClickClock` chung (khoảng cách = khóa `item_click_ms` của config hành vi, cộng 500 ms sau gói 237 ghi lại túi; chưa có config thì không click) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
+Server dùng một mốc click chung (`KPlayer.LastClickDialog`) cho trả lời hội thoại NPC (50006), hội thoại vật phẩm
+(50031) và dùng vật phẩm (160), bỏ im lặng gói đến sớm hơn 500 ms; nên `tick` gói `io.send` của mọi con để gói nào
+trong ba loại này gửi được cũng ghi nhịp chung (ca 175 ngày 24/12/2026: ăn 418 ms sau khi nhận nhiệm vụ, server bỏ gói
+ăn, ý định `b4.food.use` hết hạn).
+Thao tác túi đồ có mốc chung khác (`KPlayer.LastPickUpDropItemTicks`): nhặt (150) cần 700 ms, sửa túi/mặc đồ (131)
+1000 ms, bán NPC (129) 500 ms, gói đến sớm bị bỏ. Bộ não nhớ lúc gửi gói túi đồ cuối và chỉ cho Looter lượt mới sau
+700 ms, Outfitter lượt mới sau 1000 ms (ca 175 ngày 24/12/2026: nhặt rồi 784 ms sau mặc đồ, `economy.equip` hết hạn).
 
 Contract B4 (kinh tế, bỏ file luật ghim SHA):
 
@@ -43,6 +49,15 @@ Contract B4 (kinh tế, bỏ file luật ghim SHA):
 - Tiêu chí xong: test brain với `resources_dir` chỉ có `policy.txt` vẫn dựng đủ con, không `failed`;
   `grep -rn "config_sha\|\.sha256" src/gameplay` chỉ còn ở test cũ đã ghi rõ.
 
+Contract hái vật (nhiệm vụ thu thập TaskType 7):
+
+- Dựng `loot::make_gatherer({*mover, data})`, đưa vào `quest::Ports::gatherer`, thêm vào `all()` để nhận config hành vi,
+  `observe`, `interrupted` như mọi con. Bộ não không tick Gatherer (quest tick, như Hunter); khi
+  `gatherer->status().busy` (đang chờ thanh thu thập) thì `busy_except` tính cả Gatherer, để sống sót, nhặt đồ,
+  Outfitter không chen giữa lúc server đang chạy thanh (đi hay đánh đều làm server hủy).
+- Tiêu chí xong: `brain.cpp` dựng Gatherer, đưa vào `quest::Ports` và `all()`; `ctest -R module_gameplay_brain` vẫn
+  đạt; `python3 tests/behavior_hardcode_test.py . src/gameplay` PASS.
+
 Contract config hành vi (`config/README.md`):
 
 - Bộ não override `set_behavior_config` và chuyển bản mới cho mọi con (Mover, Buyer, Hunter, Builder, Survival, Looter,
@@ -57,6 +72,26 @@ Contract config hành vi (`config/README.md`):
   schema, không ghi giá trị mặc định.
 - Tiêu chí xong: `python3 tests/behavior_hardcode_test.py . src/gameplay` và từng module con PASS.
 
+Contract B5 (Nghĩa Quân, AGENTS của quest mục "Nghĩa Quân (contract B5)"):
+
+- Dựng thêm `army_ = quest::make_army(data, {*mover, *hunter, *buyer, *builder, clicks, crafter})` qua
+  `brain_detail::Children::army` (kiểu `std::function<std::unique_ptr<Activity>(std::shared_ptr<const GameData>,
+  quest::Ports)>`; `make_brain` truyền `quest::make_army`, test truyền bản giả). `army_` có trong `all()`: nhận
+  `set_behavior_config`, `observe`, `interrupted`, tính vào `busy_except`.
+- Chọn hoạt động: `choose_activity(ranked_, activity_, !<hoạt động hiện tại>.status().busy, ready)` với `ready(id)` hỏi
+  đúng hoạt động có id đó (`main_quest` hoặc `army`). Sau khi chọn, `set_active(true)` cho hoạt động được chọn và
+  `set_active(false)` cho hoạt động còn lại; tick hoạt động được chọn, và tick cả hoạt động không được chọn khi nó còn
+  bận (làm xong hành động đang chờ server). Không có hoạt động nào được chọn thì không tick hoạt động nào mới.
+- `Survival::set_focus` nhận `focus()` của hoạt động đang chạy; `status().reason` là lý do của hoạt động đang chạy
+  (không có thì của chính tuyến).
+- Thứ tự mặc định giữ `activity_order` của `behavior.default.json`: chính tuyến đứng trước Nghĩa Quân, nên khi cả hai bật
+  thì Nghĩa Quân chạy lúc chính tuyến không sẵn sàng (hết nhiệm vụ hợp cấp, đạt `quest_max_completed`). Người vận hành
+  muốn ưu tiên Nghĩa Quân thì đưa `army` lên đầu `activity_order`.
+- Tiêu chí xong (cờ `KTMBOT_B5_CRITERIA`): `tests/army_criteria_test.cpp` (CTest `module_gameplay_army_criteria`) với
+  Nghĩa Quân giả: `activity_army` bật và `army` đứng đầu thì `activity() == "army"`, Nghĩa Quân được `set_active(true)`
+  và được tick; Nghĩa Quân không sẵn sàng thì chọn `main_quest`; đang bận thì giữ; nhận config, gói server và
+  `interrupted` như mọi con.
+
 Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md`):
 
 - Dựng thêm qua `brain_detail::Children` (để test thay bằng bản giả): `party` (`social::make_party(data, {""})`, chế
@@ -66,8 +101,8 @@ Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md
   `RouteRules{level, route_danger_margin, route_travel, route_travel_max_price, {}}` đọc từ config hành vi hiện tại;
   trả `arrive` của chặng cuối, không có chặng thì `nullopt`. Không có GameData hoặc chưa có config thì `nullopt`.
 - Thứ tự mỗi nhịp: Builder, Survival, Looter như cũ; rồi `party`, `clan` (chỉ khi con đó bận hoặc không con nào khác
-  bận; trả `idle` thì đi tiếp); rồi theo đội trưởng: `follower->following(io)` thì `main_quest->set_active(false)`,
-  hoạt động đang bận thì chỉ tick hoạt động cho xong việc dở, không thì tick Follower; không tick Outfitter và không
+  bận; trả `idle` thì đi tiếp); rồi theo đội trưởng: `follower->following(io)` thì `main_quest->set_active(false)` và
+  `army->set_active(false)`, hoạt động (chính tuyến hoặc Nghĩa Quân) đang bận thì chỉ tick hoạt động cho xong việc dở, không thì tick Follower; không tick Outfitter và không
   chọn hoạt động trong lúc theo. `activity()` trả `follow_leader`, log `activity=follow_leader` khi bắt đầu theo; thôi
   theo thì chọn lại hoạt động ngay ở nhịp đó (log `activity=<id|none>`). Không theo mà Follower còn bận (vừa thôi
   theo, Mover đang dừng) thì tick Follower trước Outfitter để nó `cancel` và dừng hẳn.
@@ -78,7 +113,7 @@ Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md
   chính tuyến; `party`, `clan` được tick khi rảnh; `observe`, `interrupted` tới cả ba; `entry` trả điểm đến của cổng
   sang map đích, `nullopt` khi map đích cấp cao hơn bot.
 
-Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối chiếu hành trình dở chạy ở nhịp đầu của phiên mới (lỗi lộ ra ở nhịp đó, không chặn vào thế giới); `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
+Còn khác đường cũ: `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
 
 ## Contract dùng
 
@@ -99,3 +134,14 @@ Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối c
 Không gửi gói trực tiếp; chỉ con gửi qua `GameIo::send`. Không include phần cài đặt của con.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+- Bộ não sống đúng một phiên. Không có `TickResult::reload`: bộ não không chuyển kết quả đó từ con nào (các dòng
+  `if(r==TickResult::reload)return r;` đã xóa).
+- `region_entry()` gom Survival ("revive") trước rồi Mover ("portal"/"travel"), chỉ để worker ghi `cause` vào log;
+  `region_entered(io)` chuyển cho con đang chờ, trả true nếu con đó xác nhận. Không con nào chờ thì trả false và báo
+  mọi con có việc gắn với map cũ (Mover bỏ chặng, Hunter bỏ mục tiêu ở nhịp sau vì map đổi) để lập lại kế hoạch.
+- `socket_closed` chuyển `interrupted` cho mọi con; không con nào giữ trạng thái chờ phiên mới.
+- Tiêu chí: test bảo vệ `tests/in_game_guard_test.py` và các tiêu chí của movement, combat; `brain_test.cpp` cập nhật
+  ca đổi map: false khi không chờ, không bao giờ xin đăng nhập lại.

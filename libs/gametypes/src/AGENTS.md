@@ -10,7 +10,7 @@ Thư viện độc lập hoàn toàn (architecture §8 quy tắc 9), chứa mọ
 - gói tin, trạng thái quan sát, ngân sách gửi (`ProtocolRequest`, `ObservedStateView`, `WorkerBudget`);
 - năng lực và bộ não (`Capability`, `Brain`, `GameIo`), config hành vi và hoạt động (`BehaviorConfig`, `Activity`);
 - interface dịch vụ nền (`GameConnection`, `ConnectionPool`, `Store`, `BotTracer`, `TraceBook`), do `session`, `persistence`, `observability` cài đặt;
-- năng lực gameplay dùng chung (`Mover`, `Hunter`, `Buyer`, `Survival`, `Looter`, `Builder`, `Activity`), do các module con của `gameplay` cài đặt.
+- năng lực gameplay dùng chung (`Mover`, `Hunter`, `Buyer`, `Survival`, `Looter`, `Gatherer`, `Builder`, `Activity`), do các module con của `gameplay` cài đặt.
 
 Các phần này gộp chung một thư viện vì chúng dùng kiểu của nhau, mà thư viện không được dùng thư viện khác.
 
@@ -175,6 +175,27 @@ nhiêu vì `SkillDef` chưa có chi phí. `load_game_data` điền thêm hai tr�
   194, 199, 205. Với config server hiện tại mong đợi 194 (`kaitianshi`): `cost_type` 1, cấp 1 là 2, cấp 10 là 10, cấp
   20–50 là 20; 199 (`kunhuyunxiao`): cấp 1 là 10, cấp 4 là 23, cấp 10–50 là 50; đòn thường 1..6 (`normalattack`) rỗng.
 
+## Điểm thu thập (contract hái vật)
+
+Ca chạy thật: bot dừng ở chính tuyến 199 "Địa Căn Thảo 2/2" (TaskType 7, hái 5 Địa Căn Thảo 2504 ở điểm Code 1552
+map 55) vì bot không biết điểm thu thập ở đâu. `load_game_data` override `grow_points(code)`:
+
+- Với mỗi map đã nạp (đủ `map_files`), đọc thêm `MapConfig/<MapCode>/GrowPoints.xml` nếu có, đúng như server
+  (`KTGrowPointManager.cs:30-55`: thiếu file thì map không có điểm, không phải lỗi). Mỗi `<GrowPoint>` trong `<GrowPoints>`
+  thành `GrowPointDef`: `Code`, `Name`, `PosX`, `PosY`, `CollectTick` (ms), `RespawnTime` (ms, giữ nguyên -1, -100),
+  `ScriptID` (-1 thành 0), `InteruptIfTakeDamage` (`true`/`false` như `bool.Parse`). Thuộc tính bắt buộc thiếu hoặc sai
+  kiểu là lỗi nạp, như `GrowPointXML.Parse` của server ném lỗi (`GrowPointXML.cs:49-60`).
+- `grow_points(code)`: theo map tăng dần, trong một map theo thứ tự trong file. Không lọc theo nhiệm vụ, script hay danh
+  sách nào. File đã đọc tính vào `source_sha()`.
+- Không đọc bảng `ProductID` của `GrowPoint_Default.lua`: tiến độ do server tính bằng số món `PropsName` trong túi; điểm
+  cho sai vật phẩm thì Gatherer thấy túi không tăng và báo rõ.
+- Tiêu chí xong: `src/tests/gather_load_test.cpp` (CTest `gamedata_gather`) với config thu nhỏ; ca config thật
+  `gamedata_gather_real_config` (chạy với
+  `-DKTMBOT_SERVER_CONFIG=<resources/Config>`, không đặt thì bỏ qua): nhiệm vụ 199 là `collect`, `target_id` 1552,
+  `target_map` 55, `target_items` {2504, 5}; `grow_points(1552)` có 8 điểm ở map 55, mỗi điểm `collect_ms` 5000,
+  `respawn_ms` 20000, `script` 300001, `interrupt_on_damage`; mọi nhiệm vụ `collect` trong `main_line()` có ít nhất một
+  điểm `target_id` trên `target_map`, vị trí đi được.
+
 ## Quyền tổ đội của map (contract B6)
 
 Thay bảng map viết tay trong `party.txt` của lượt chạy QA (quyền tạo, mời, vào, rời đội theo map):
@@ -207,9 +228,38 @@ Thay `Behavior` cứng và `PolicyValues` (đã xóa ở bước 8) bằng confi
 - Tiêu chí xong: `src/tests/behavior_config_test.cpp` (test `lib_gametypes_behavior_config`) đạt; đã bỏ cờ, chạy ở mọi
   lần build. Bước 8 đã xóa `PolicyValues`, `enabled_activities` và `behavior.hpp` (`struct Behavior`).
 
+## Nhật ký hoạt động từng bot (contract nhat-ky-bot)
+
+- `src/contract/journal.hpp`:
+  - `JournalKind` gồm `session`, `decision`, `intent`, `result`, `error`, `config`; `journal_kind_name` cho tên.
+  - `classify_journal_line` phân loại dòng log của bot theo bảng `kJournalPrefixes` và `kJournalErrorValues`.
+  - `redact_journal_text` che giá trị các trường `kJournalSecretFields`.
+  - `JournalLimits` gồm `journal_keep_days` và `journal_max_mb` của config hành vi.
+  - Hai interface `BotJournal` và `JournalBook`.
+- Các hàm thuần viết inline trong header, không có phần cài đặt ở thư viện. Ghi file là việc của
+  `src/observability`; ai ghi dòng nào do `src/worker` quyết.
+- Tiêu chí của contract: `src/tests/contract_test.cpp` (CTest `lib_gametypes_contract`) kiểm phân loại và che bí mật,
+  và chạy ở mọi lần build.
+
+## Luôn ở trong game (contract `contract/luon-trong-game`)
+
+Owner chốt 24/12/2026: bot ở trong game như client thật, không tự đăng nhập lại vì bất kỳ lý do gì; chỉ vào lại khi
+người vận hành tắt rồi bật bot trên dashboard.
+
+- `game_io.hpp`: `TickResult` chỉ còn `idle`, `working`, `done`, `failed`; `RegionEntry::cause` (`portal`, `travel`,
+  `revive`); `Brain::region_entered` true/false đều giữ phiên; mỗi Brain sống đúng một phiên.
+- `ports.hpp`: `Mover`/`Survival::region_entered` xác nhận ngay trong phiên bằng map, tọa độ của 123.
+- `connection.hpp`: `SessionEndCause`, `SessionEnd`, `session_end_cause_name`; hook `on_online`, `on_map_change`,
+  `on_ended`; `GameConnection::end`, `ended`; pha `ended`. Bỏ `reload`, `suspend`, `approve_region_entry`,
+  `on_disconnect`, `reconnect_budget`, `retry_backoff_ms`, `reconnects`, `backoff`, `failed`.
+- `store.hpp`: trạng thái `disconnected`, bỏ `recovering`.
+- Các phần bỏ đã xóa hết ở PR cài đặt `feat/luon-trong-game`; test bảo vệ `tests/in_game_guard_test.py` (CTest
+  `in_game_guard`, chạy luôn) kiểm không còn đường nào tự đăng nhập lại.
+- `tests/contract_test.cpp` kiểm tên ổn định của `SessionEndCause` và giá trị mặc định của `SessionEnd`.
+
 ## Contract cung cấp
 
-`src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `behavior_config`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
+`src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `behavior_config`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `journal`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
 
 Include bằng đường tương đối tới `libs/gametypes/src/contract/<file>`.
 
@@ -225,6 +275,7 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - `ctest -R gamedata_lua`: bộ đọc tĩnh Lua với mẫu của LuaScripts thật và các mẫu phải bỏ.
 - `ctest -R gamedata_b4`: vật phẩm, cửa hàng, cường hóa, chế đồ, hồi sinh (tiêu chí xong B4, chạy ở mọi lần build).
 - `ctest -R gamedata_travel`: `map_spawns` và dịch vụ `travel` từ Lua (tiêu chí xong đi đường an toàn, chạy ở mọi lần build).
+- `ctest -R gamedata_gather`: điểm thu thập từ `GrowPoints.xml` (tiêu chí xong contract hái vật).
 - `ctest -R gamedata_skill_cost`: tiêu chí xong contract nội lực (`cost_type`, `cost` nội suy như server), chạy ở mọi
   lần build.
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,
@@ -237,3 +288,14 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - Không chứa chính sách bot, không phụ thuộc file do script test sinh ra, không có danh sách quái, NPC, map, cổng duyệt tay.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Nhiệm vụ theo loại (contract B5)
+
+- `QuestKind`: enum `TaskClasses` của server (`GameServer/Logic/Enumeration.cs:148-156`); `QuestDef::kind` giữ nguyên
+  `TaskClass` của `SystemTasks.xml`.
+- `GameData::quests_of_kind(kind)`: mọi nhiệm vụ có `TaskClass = kind`, ID tăng dần, không lọc. `load_game_data`
+  override bằng chỉ mục dựng lúc nạp `SystemTasks.xml` (cùng bảng `quests`). Kind không có nhiệm vụ nào thì rỗng.
+- Tiêu chí xong (cờ `KTMBOT_B5_CRITERIA`, PR cài đặt bỏ điều kiện): `src/tests/army_load_test.cpp` (CTest
+  `gamedata_army`) với config thu nhỏ: chỉ nhiệm vụ đúng loại, đúng thứ tự, `quest(id)` của từng ID có `kind` đó;
+  kind không có nhiệm vụ thì rỗng; server thêm nhiệm vụ Nghĩa Quân thì nạp lại thấy ngay. `real_config_probe` in số
+  nhiệm vụ mỗi loại; với config server hiện tại mong đợi 151 nhiệm vụ loại 2, mọi `accept_npc = finish_npc = 3573`.

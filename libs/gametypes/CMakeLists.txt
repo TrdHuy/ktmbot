@@ -47,6 +47,23 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-skill-cost-test src/tests/skill_cost_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-skill-cost-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_skill_cost COMMAND ktmbot-gamedata-skill-cost-test)
+  # Tiêu chí xong của contract B5 (Nghĩa Quân): GameData::quests_of_kind từ SystemTasks.xml. Chạy ở mọi lần build (PR
+  # cài đặt đã bỏ cờ KTMBOT_B5_CRITERIA cho cả gamedata_army, module_gameplay_quest_army_criteria,
+  # module_gameplay_army_criteria).
+  add_executable(ktmbot-gamedata-army-test src/tests/army_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-army-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_army COMMAND ktmbot-gamedata-army-test)
+endif()
+# Tiêu chí xong của contract hái vật (điểm thu thập từ GrowPoints.xml, AGENTS.md mục "Điểm thu thập").
+if(BUILD_TESTING)
+  add_executable(ktmbot-gamedata-gather-test src/tests/gather_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-gather-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_gather COMMAND ktmbot-gamedata-gather-test)
+  # Ca config thật (nhiệm vụ 199 và mọi nhiệm vụ thu thập của chính tuyến): không đặt KTMBOT_SERVER_CONFIG thì bỏ qua.
+  add_executable(ktmbot-gamedata-gather-real-config-test src/tests/gather_real_config_test.cpp)
+  target_link_libraries(ktmbot-gamedata-gather-real-config-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_gather_real_config COMMAND ktmbot-gamedata-gather-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(gamedata_gather_real_config PROPERTIES SKIP_RETURN_CODE 77)
   # Tiêu chí xong của contract B6: MapInfo::team từ thẻ <Team> của MapSetting.xml (src/AGENTS.md).
   add_executable(ktmbot-gamedata-team-map-test src/tests/team_map_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-team-map-test PRIVATE ktmbot_lib_gametypes)

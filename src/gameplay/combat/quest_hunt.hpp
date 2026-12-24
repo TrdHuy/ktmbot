@@ -30,8 +30,9 @@ class HuntTarget {
     geo::Hunt hunt_;
     contracts::SessionIdentity authority_;
     int task_=0,map_=0;
+    geo::Exclusions denied_;   // mục tiêu server vừa từ chối (ack 0, 7) hoặc không đi tới được: chọn con khác trước
 public:
-    void reset(){hunt_.clear();authority_={};task_=map_=0;}
+    void reset(){hunt_.clear();authority_={};task_=map_=0;denied_.clear();}
     geo::ActorId select(const geo::Population& scene,const contracts::SessionIdentity& authority,
                         int task,int map,int monster,int radius){
         if(!authority.valid()||task<=0||map<=0||monster<=0||radius<=0){reset();return -1;}
@@ -46,8 +47,19 @@ public:
         // Core retains an assigned actor without applying the search radius;
         // preserve the host's existing bounded pursuit for retained actors too.
         if(!valid(hunt_.assigned))hunt_.assigned=-1;
-        const auto id=hunt_.target(scene,monster,{},radius);
-        return valid(id)?id:-1;
+        const auto id=hunt_.target(scene,monster,denied_,radius);
+        if(valid(id))return id;
+        // Mọi con trong tầm đều vừa bị từ chối: như client, thử lại từ đầu thay vì đứng yên.
+        if(denied_.empty())return -1;
+        denied_.clear();
+        const auto again=hunt_.target(scene,monster,{},radius);
+        return valid(again)?again:-1;
+    }
+    // Như client đổi mục tiêu (ChangeAutoFightTarget, KTTCPSkilManager.cs:219-225): bỏ con này, lần chọn sau ưu tiên con khác.
+    void denied(geo::ActorId id){
+        if(id<=0)return;
+        denied_.insert(id);
+        if(hunt_.assigned==id)hunt_.assigned=-1;
     }
     // Selection alone must not remember a candidate whose action was rejected.
     void admitted(geo::ActorId id){hunt_.assigned=id>0?id:-1;}

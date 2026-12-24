@@ -22,8 +22,7 @@ class Mover : public Capability {
 public:
     // Rảnh: nhận mục tiêu. Đang đi bộ (walking()): đổi đích như client đuổi mục tiêu (Client
     // KTLeaderMovingManager.cs:50-107, 145-245): ở nhịp tick kế tiếp đóng chặng cũ superseded tại vị trí dự tính rồi
-    // gửi C107 mới từ đó. false nếu đang qua cổng/NPC, đang chờ đối chiếu sau khi đăng nhập lại, hoặc mục tiêu không
-    // tới được.
+    // gửi C107 mới từ đó. false nếu đang qua cổng/NPC (chờ server đổi map) hoặc mục tiêu không tới được.
     virtual bool go(const MoveGoal& goal) = 0;
     // Rảnh: bỏ mục tiêu. Đang đi bộ: dừng như client (KTLeaderMovingManager.cs:384-419, TCPGame.cs:495-516): ở nhịp
     // tick kế tiếp gửi C413 tại vị trí dự tính và đóng chặng superseded. Đang qua cổng/NPC thì không hủy.
@@ -32,8 +31,15 @@ public:
     // false để Mover giả trong test cũ còn build.
     [[nodiscard]] virtual bool walking() const { return false; }
     [[nodiscard]] virtual bool arrived() const = 0;
-    // Đang qua cổng và đã nhận phản hồi map của server: chờ đúng lần chuyển vùng này (xem Brain::region_entry).
+    // Đang qua cổng ("portal") hoặc đi NPC dịch chuyển ("travel") và đã nhận 123 đổi map của server: chờ đúng lần
+    // chuyển vùng này (xem Brain::region_entry).
     [[nodiscard]] virtual std::optional<contracts::RegionEntry> region_entry() const = 0;
+    // Như Brain::region_entered, trong cùng phiên: true thì đã xác nhận chặng cổng/NPC ngay bằng map và tọa độ của 123
+    // (ý định confirmed, log main-portal=PASS hoặc main-travel=PASS), nhịp kế đi tiếp chặng sau. false khi không chờ
+    // lần đổi map này: bỏ chặng dở, lập lại đường từ vị trí mới ở nhịp kế.
+    // Không tới hạn phản hồi (không có 123): đợi thêm tối đa stuck_reload_timeout_ms trong phiên; vẫn không có thì
+    // đóng ý định indeterminate, bỏ chặng (main-portal=REJECTED / main-travel=REJECTED reason=no-map-change) và lập
+    // lại đường từ vị trí server đang báo, tối đa stuck_max_repaths lần như ngoài tầm cổng. Không đăng nhập lại.
     [[nodiscard]] virtual bool region_entered(const GameIo& io) = 0;
 };
 
@@ -81,8 +87,10 @@ public:
     // true khi sống sót cần nắm quyền điều khiển ở nhịp này (chết, máu thấp, hết thức ăn...).
     [[nodiscard]] virtual bool needs_control() const = 0;
     virtual void set_focus(const std::optional<ActivityFocus>& focus) = 0;
-    // Hồi sinh về thành ở map khác: chờ đúng lần chuyển vùng này (xem Brain::region_entry).
+    // Hồi sinh về thành ở map khác ("revive"): chờ đúng lần chuyển vùng này (xem Brain::region_entry).
     [[nodiscard]] virtual std::optional<contracts::RegionEntry> region_entry() const = 0;
+    // Như Mover::region_entered: xác nhận hồi sinh ngay trong phiên bằng máu và map của role sau 123 (client đóng
+    // khung hồi sinh khi nhận 123, PlayZone_Network.cs:599-602), rồi nhịp kế trả quyền điều khiển. Không đăng nhập lại.
     [[nodiscard]] virtual bool region_entered(const GameIo& io) = 0;
 };
 
@@ -90,6 +98,24 @@ public:
 class Looter : public Capability {
 public:
     [[nodiscard]] virtual bool has_pending_drop() const = 0;
+};
+
+// Contract hái vật. Thu thập ở điểm thu thập trên map (GameData::grow_points) tới khi túi có count món item, như client
+// tự làm nhiệm vụ thu thập (Client AutoQuest_CollectGrowPoint.cs:21-71, GScene_Actions.cs:28-148). Điểm, vị trí, thời
+// gian thu thập, thời gian mọc lại tra GameData lúc chạy; không có danh sách điểm hay vật phẩm viết tay.
+// map > 0: chỉ hái ở map đó (TargetMapCode); map <= 0: map nào có điểm code cũng được. code: Code của điểm (TargetNPC).
+// item, count: vật phẩm phải có trong túi khi xong (PropsName, TargetNum); không phải số lần hái.
+struct GatherGoal { int map = 0; int code = 0; int item = 0; int count = 0; std::string why; };
+class Gatherer : public Capability {
+public:
+    // Nhận việc. false (lý do ở status().reason) nếu đang làm mục tiêu khác, goal thiếu code/item/count, hoặc GameData
+    // không có điểm code nào ở map được phép. Cùng goal đang làm thì true và làm tiếp. true thì các nhịp sau tự làm (đi
+    // tới điểm qua Mover, bấm 50041, chờ thanh tiến trình, lặp) và trả done khi count_in_bag(item) >= count.
+    virtual bool gather(const GatherGoal& goal) = 0;
+    // Bỏ mục tiêu: không bấm lần mới; lần bấm đang chờ server vẫn đóng ý định như thường.
+    virtual void stop() = 0;
+    // Tổng số món item trong túi theo server báo (như ItemManager.GetItemCountInBag).
+    [[nodiscard]] virtual int count_in_bag(int item) const = 0;
 };
 
 // Phát triển nhân vật: vào phái, cộng điểm tiềm năng và điểm kỹ năng theo nhánh. Phái, nhánh, trọng số và dịch vụ

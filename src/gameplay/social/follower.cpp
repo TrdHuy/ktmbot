@@ -132,7 +132,6 @@ private:
     TickResult drive(GameIo& io) {
         const auto r = mover_.tick(io);
         if (r == TickResult::failed) { reason_ = mover_.status().reason; owned_ = false; return TickResult::failed; }
-        if (r == TickResult::reload) return r;
         if (!mover_.status().busy) {
             owned_ = false;
             if (!mover_.status().reason.empty()) { wait(io, "no-route"); return TickResult::idle; }

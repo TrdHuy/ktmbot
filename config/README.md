@@ -48,7 +48,8 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 94 khóa trong 15 nhóm, `x-version` 5 (bảng "Kiểm kê" bên dưới; B6 thêm 8 khóa và nhóm "Gia tộc và bang hội").
+Hiện có 104 khóa trong 17 nhóm, `x-version` 6 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+và nhóm "Gia tộc và bang hội").
 
 ## Hợp nhất
 
@@ -113,7 +114,7 @@ Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị 
 - Manager: `GET /behavior/effective?id=<bot>` thêm trường `running`:
   `{"sha","values","worker","applied_ms","checked_ms","file_ok","problems","matches"}` với `values` là object nguyên văn
   của worker, `problems` là mảng, `matches = (running.sha == sha)` (`sha` của bản manager vừa hợp nhất, rỗng khi file
-  sai). Không có dòng, hoặc trạng thái bot không phải `starting`/`online`/`recovering` (dòng cũ do worker chết giữa
+  sai). Không có dòng, hoặc trạng thái bot không phải `starting`/`online` (dòng cũ do worker chết giữa
   chừng) thì `running: null`. Các trường cũ giữ nguyên.
 - Dashboard (`scripts/dashboard/README.md`, mục "Hành vi từng bot"): `GET /api/bot` chuyển `running` vào
   `behavior.running`.
@@ -135,6 +136,36 @@ Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị 
     báo), chạy khi đặt `KTMBOT_RUNNING_CONFIG_CRITERIA=1` trong môi trường của CTest `dashboard`;
   - ca 175 (agent điều phối): lặp ca 3b của PR #81, ảnh form có giá trị đang chạy và cảnh báo đỏ thay vì "chưa rõ".
 
+## Nghĩa Quân (contract B5, `x-version` 4)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 4 cùng schema (bản 3 là của contract nhat-ky-bot, merge trước). Hành vi
+đầy đủ ở `src/gameplay/quest/AGENTS.md` mục "Nghĩa Quân (contract B5)", bộ não ở `src/gameplay/AGENTS.md`.
+
+| Khóa | Nhóm | Mặc định | Lý do |
+|---|---|---|---|
+| `activity_army` | hoat_dong | `false` | Hoạt động mới: giữ nguyên hành vi đang chạy (chỉ chính tuyến) tới khi người vận hành bật từng bot |
+| `army_max_per_day` | nghia_quan | `0` | Làm tới khi server hết lượt (50/ngày, `TaskDailyArmyManager.cs:190`); không tốn tiền |
+| `army_unfit` | nghia_quan | `cancel` | Hủy không mất phí và server giao nhiệm vụ khác ngay (`:780-799`); `skip` làm bot đứng ở nhiệm vụ đó cả ngày |
+| `army_cancel_max` | nghia_quan | `5` | Server không mất chuỗi liên tiếp trong 5 lần hủy đầu mỗi ngày (`:788-796`); hết thì như `skip` |
+| `army_craft` | nghia_quan | `false` | Chế đồ tốn tinh lực, hoạt lực và có thể phải mua nguyên liệu; Crafter mới qua B4, chưa chạy thật với nhiệm vụ lặp |
+| `army_recheck_ms` | nghia_quan | `3600000` | Server đặt lại lượt theo giờ máy chủ, bot không biết múi giờ: xét lại mỗi giờ, tối đa khoảng 24 lần về NPC mỗi ngày |
+
+Không thành khóa: lựa chọn "Hoàn Thành Nhanh (300 đồng)" (lựa chọn 31). Bot không bao giờ chọn vì trừ đồng (tiền nạp),
+xem "Điểm cần chốt" của PR contract.
+
+## Hái vật (contract hái vật, `x-version` 5)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 5 cùng schema (3 là của nhat-ky-bot, 4 của B5, merge trước). Hành vi
+đầy đủ ở `src/gameplay/loot/AGENTS.md` mục "Hái vật (contract hái vật)", phần nhiệm vụ ở `src/gameplay/quest/AGENTS.md`.
+
+| Khóa | Nhóm | Mặc định | Lý do |
+|---|---|---|---|
+| `gather_reach` | thu_thap | `45` | Như client thật: đi tới chỗ cách điểm 45 rồi bấm, client không bấm khi xa hơn 50 (`GScene_Actions.cs:101, 129`). Server không kiểm khoảng cách nên đây là lựa chọn lối chơi, không phải luật server |
+| `gather_fail_limit` | thu_thap | `10` | Client bấm lại mãi (`AutoQuest_CollectGrowPoint.cs:28-60`); bot cần trần để không lặp vô hạn khi bị quái đánh ngắt liên tục. 10 lần hỏng liên tiếp đủ cho map 55 có 8 điểm mọc lại sau 20 s |
+
+Không thành khóa: thời gian thu thập, thời gian mọc lại, vị trí điểm (đọc `GrowPoints.xml` qua `GameData::grow_points`),
+chờ server gửi điểm khi tới chỗ đặt trong config (`decision_ms`), chờ server trả lời một lần bấm (`reply_ms`).
+
 ## Ranh giới: cái gì là hành vi
 
 | Loại | Ví dụ | Ở đâu |
@@ -143,8 +174,12 @@ Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị 
 | Kỹ thuật (`x-kind: technical`) | thời gian chờ server trả lời (`reply_ms`), chờ một đoạn đi, ngân sách tìm đường, sai số vị trí | schema, dashboard mục "Nâng cao" |
 | Luật server, giao thức | `KTGlobal.ItemClickDelay` 500, `DialogClickDelay` 500, `LastPickUpDropItemTicks` 500, NPC xa quá 400 không mở hội thoại, nhặt ≤ 100, cường hóa 10–120 %, `forge < 8` | ở lại code thành hằng có trích dẫn dòng server; schema dùng làm `minimum` của khóa tương ứng |
 | Đồng bộ quan sát gói tin | chờ server ghi lại túi (237) 7000/12000 ms, khóa click 500 ms sau 237, chờ kết quả đòn 2000 ms | ở lại code (kỹ thuật nội bộ, không phải lựa chọn lối chơi) |
-| Vận hành worker, world | `max_sessions`, `max_online`, `max_auth_inflight`, `reconnect_budget`, `retry_backoff_ms`, `max_queued_bytes`, `heartbeat_grace_ms`, `decision_per_minute`, `memory_events`, `hard_deny`, `play_seconds`, `trace`, `profile`; env `KTM_BOT_MAX_AUTH`, `KTM_BOT_TRACE_MAX_MB` | bảng `settings` (scope world cho trần) hoặc env, như hiện nay |
+| Vận hành worker, world | `max_sessions`, `max_online`, `max_auth_inflight`, `max_queued_bytes`, `heartbeat_grace_ms`, `decision_per_minute`, `memory_events`, `hard_deny`, `play_seconds`, `trace`, `profile`; env `KTM_BOT_MAX_AUTH`, `KTM_BOT_TRACE_MAX_MB` | bảng `settings` (scope world cho trần) hoặc env, như hiện nay |
 | Giới hạn bộ đọc dữ liệu | số token Lua, độ sâu XML, `cell_size` 20, kích thước map 81920 | ở lại code |
+
+Giới hạn giữ nhật ký hoạt động của bot (`journal_keep_days`, `journal_max_mb`, contract nhat-ky-bot) nằm trong schema,
+là khóa kỹ thuật ở mục "Nâng cao". Nó không làm bot chơi khác, nhưng anh cần chỉnh được trên dashboard theo từng bot,
+nhóm hoặc world. Hai khóa này khác `KTM_BOT_TRACE_MAX_MB` của trace: env đó vẫn để nguyên.
 
 Phân loại: một giá trị là hành vi nếu đổi nó làm bot **chơi khác** (làm gì, khi nào, tốn bao nhiêu) trong khi server vẫn
 chấp nhận cả hai cách. Giá trị chỉ đúng một cách vì server bắt buộc thì là luật server. Giá trị chỉ ảnh hưởng tới việc
@@ -166,6 +201,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potential_mode` `potential_single` `potential_manual_*` | phat_trien | luôn `split_potential` theo `FactionAttributes.xml` (`builder.cpp:41,569`) | weights; route_main; 25 × 4 (chỉ dùng khi manual) |
 | `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | route_order |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
+| `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel, 5, false, 3600000 |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
 | `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:12-16` | true, 2, 5, bound, true |
 | `potion` | binh | `behavior.hpp:17` | true |
@@ -198,6 +234,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `hunt_skill_order` | san_quai | `attack_skills` (contract combat): RequireLevel lớn trước | strongest |
 | `loot` | nhat_do | chưa có công tắc (luôn nhặt khi có GameData) | bật |
 | `loot_radius` `loot_gap_ms` `loot_max_requests` | nhat_do | `looter.cpp:21-22` | 1200, 500, 1024 |
+| `gather_reach` `gather_fail_limit` | thu_thap | chưa có (contract hái vật, mục "Hái vật") | 45, 10 |
 | `npc_probe_attempts` `npc_probe_radius` | tim_npc | file `npc-probe.txt` (`main_quest.cpp:340`, thiếu là không dò) | 4, 200 |
 | `decision_ms` | nhip | `policy.txt` trường 1 | 750 |
 | `item_click_ms` | nhip | `brain.cpp:76`, `survival.cpp:52` | 500 |
@@ -206,6 +243,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potion_reply_ms` `loot_reply_ms` | ky_thuat | `survival.cpp:52`, `looter.cpp:21` (thiếu là `reply_ms`) | 15000 |
 | `sit_entry_settle_ms` | ky_thuat | `survival.cpp:50` | 1000 |
 | `stuck_reload_timeout_ms` | ky_thuat | `movement-recovery.txt` | 15000 |
+| `journal_keep_days` `journal_max_mb` | ky_thuat | chưa có: contract nhat-ky-bot thêm nhật ký từng bot (`libs/gametypes/src/contract/journal.hpp`), `x-version` 3 | 14, 64 |
 | `party_mode` | to_doi | `party.mode` của `PolicyValues` (`social/party_capability.cpp:55`); bộ não chưa dựng tổ đội nên thực tế không tổ đội | off (bước 8) |
 | `party_partner` | to_doi | `party.partner` của `PolicyValues` (`party_capability.cpp:56`) | [] (bước 8); B6 cho tối đa 5 |
 | `follow_leader` `follow_distance` `follow_cross_map` | to_doi | chưa có (B6); `social::Policy::follow_*` của `engine.hpp` không ai dựng | false, 300, true |
@@ -318,15 +356,19 @@ Mỗi bước là một PR riêng vào nhánh tích hợp; đường cũ chạy 
 
 ## Đổi schema
 
+`x-version` 3 (contract nhat-ky-bot) chỉ thêm `journal_keep_days` và `journal_max_mb`, nên file ghi đè cũ không cần
+chuyển. Bước cài đặt chép lại `behavior.schema.json` và `behavior.default.json` của bản build vào `<dir>`. Worker và
+manager cũ (phiên bản 2) không nạp schema 3, nên phải thay cả hai cùng lúc.
+
 Thêm, bớt, đổi tên hoặc đổi kiểu khóa là đổi contract: PR riêng sửa schema, tăng `x-version` và
 `kBehaviorSchemaVersion`, cập nhật `behavior.default.json` (owner duyệt giá trị mới), kèm bước chuyển file ghi đè cũ
 trong `behavior-migrate`. Đổi mô tả, nhãn hay khoảng hẹp lại thì không tăng phiên bản, nhưng vẫn là PR contract.
 
-## Contract B6: đi theo đội trưởng, gia tộc, bang hội (`x-version` 5)
+## Contract B6: đi theo đội trưởng, gia tộc, bang hội (`x-version` 6)
 
 Chi tiết hành vi ở `src/gameplay/social/AGENTS.md` (mục "Contract B6") và `src/gameplay/AGENTS.md` (bộ não). Khóa mới
 (chỉ thêm khóa và nới `maxItems` của `party_partner`, file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên
-`x-version` 5):
+`x-version` 6; 3, 4, 5 là của nhat-ky-bot, B5, hái vật merge trước):
 
 | Khóa | Kiểu | Ý nghĩa |
 |---|---|---|
@@ -372,7 +414,7 @@ của schema đọc kèm giá trị dự phòng, và các hằng viết cứng t
 | `movement` | `route_*`, `stuck_*` từ config; `RouteRules` không có mặc định; PASS |
 | `survival` | `food_*`, `potion_*`, `revive*`, `sit_*`, `supply_*`, `item_click_ms` từ config; không còn `safe_map`, `held==0`; PASS |
 | `economy` | `equip*`, `buy_weapon`, `enhance*`, `sell*` (cả `sell_where`, `sell_kinds`, `sell_forged`), `buy_max_spend`, `trade_money` (Buyer, Outfitter và Crafter cùng dùng; Crafter hiện chỉ bạc khóa), `craft_allow_cost` từ config; PASS |
-| `loot` | `loot`, `loot_*` từ config; `loot = false` thì không nhặt; PASS |
+| `loot` | `loot`, `loot_*` từ config; `loot = false` thì không nhặt; Gatherer đọc `gather_*`, `decision_ms`, `reply_ms` từ config; PASS |
 | `build` | `build_*`, `potential_*`, `skill_auto`, `decision_ms`, `reply_ms` từ config; `split_potential`/`plan_skill_points` nhận cách chia, thứ tự từ config; không còn `role_ % n` cố định; PASS |
 | `social` | `party_mode`, `party_partner` từ config; `party_mode = off` thì không gửi gì; không dùng `PolicyValues`; PASS. B6: `follow_*`, `social_retry_ms`, `family_*`, `guild_*` từ config, `module_gameplay_social_b6_criteria` đạt (mục "Contract B6" bên dưới) |
 | dashboard | form sinh từ schema (thêm khóa vào schema là hiện trên form, không sửa Python/JS); test `dashboard` sửa, về mặc định, 409, 422; PASS |

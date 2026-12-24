@@ -66,7 +66,7 @@ static World travel_world(){
 }
 static void travel_tests(){
     {
-        // Đủ chặng: bấm NPC, hai lựa chọn cách nhau >= 500 ms, 162 -> 123, vào map 1, đăng nhập lại thì xác nhận.
+        // Đủ chặng: bấm NPC, hai lựa chọn cách nhau >= 500 ms, 162 -> 123, vào map 1, xác nhận ngay trong phiên.
         Log log;World w=travel_world();auto m=mover(travel_data());w.tick(*m);
         check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
         check(w.tick(*m)==c::TickResult::working&&w.sent==std::vector<int>{50004}&&w.started==1,"bấm Xa Phu (50004) sau khi ghi ý định");
@@ -89,10 +89,9 @@ static void travel_tests(){
         message(w,*m,123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(1)}},{4,{I(100)}},{5,{I(100)}},{6,{I(0)}},{7,{I(-1)}},{8,{I(0)}}});
         auto entry=m->region_entry();
         check(entry&&entry->destination_map==1&&m->status().busy,"region_entry tới map 1 như cổng");
-        check(w.with([&](c::GameIo& io){return m->region_entered(io);})&&w.indeterminate==1,"vào map 1, chờ đăng nhập lại");
-        w.id.connection_generation++;w.bind(1,100,100,{},12);
+        check(w.with([&](c::GameIo& io){return m->region_entered(io);})&&w.indeterminate==0,"vào map 1 trên cùng phiên");
         w.tick(*m);
-        check(w.confirmed==1&&log.has("main-travel=PASS npc=3698 from=6 to=1"),"đăng nhập lại ở map 1: xác nhận chặng NPC");
+        check(w.confirmed==1&&!w.reconciled.back()&&log.has("main-travel=PASS npc=3698 from=6 to=1"),"cùng phiên: xác nhận chặng NPC");
         w.tick(*m);
         check(log.has("main-route=PLAN maps=1>38 legs=gate")&&std::count(w.sent.begin(),w.sent.end(),50004)==1,"chặng sau: cổng 1 -> 38");
     }
@@ -152,13 +151,45 @@ static void travel_tests(){
         check(w.rejected==1&&log.has("reason=no-dialog"),"không có hộp thoại: rejected");
     }
 }
+// Server trả ErrorCode 5 (ngoài tầm cổng, KT_TCPHandler_Map.cs:94-112) kèm đúng mã lần thử: vị trí phía server chưa
+// tới bán kính dù vị trí dự tính đã ở tâm cổng (ca 175 B5: map 55 cổng 2, vừa tới tâm sau 35 s đi bộ). Đóng rejected
+// bằng phản hồi đó, thử lại sau stuck_retry_ms tối đa stuck_max_repaths lần, hết lượt thì bỏ mục tiêu, không failed.
+static void portal_out_of_range(){
+    auto reject=[](World& w,g::Capability& m,I attempt){
+        message(w,m,123,"scmap_change",{{1,{I(17)}},{2,{I(8)}},{3,{I(38)}},{4,{I(0)}},{5,{I(0)}},{6,{I(0)}},{7,{I(5)}},{8,{attempt}}});
+    };
+    {
+        Log log;World w;w.schema=travel_schema();w.receiver.context.active=true;w.bind(1,400,100,{},12);
+        auto m=mover(travel_data(),R"("stuck_recovery":true,"stuck_max_repaths":1,"stuck_retry_ms":250)");w.tick(*m);
+        check(m->go({38,{100,100},0,"task=1"}),"tới được map 38 qua cổng 8");
+        check(w.tick(*m)==c::TickResult::working&&w.sent==std::vector<int>{123}&&w.started==1,"đứng ở tâm cổng: gửi 123");
+        reject(w,*m,1);
+        check(!m->region_entry(),"bị từ chối: không vào map");
+        check(w.tick(*m)==c::TickResult::working&&w.rejected==1&&w.indeterminate==0&&m->status().busy,
+              "ngoài tầm cổng: rejected, không indeterminate, chờ thử lại");
+        check(log.has("main-portal=REJECTED")&&log.has("reason=out-of-range from=1 gate=8 to=38 attempt=1"),"log REJECTED");
+        check(w.tick(*m,300)==c::TickResult::working&&w.sent.size()==2&&w.sent[1]==123&&w.started==2,
+              "sau stuck_retry_ms: gửi lại 123 với ý định mới");
+        reject(w,*m,2);
+        check(w.tick(*m)==c::TickResult::idle&&w.rejected==2&&!m->status().busy&&!m->arrived()&&
+              m->status().reason.find("ngoài tầm cổng 8")!=std::string::npos,"hết stuck_max_repaths: bỏ mục tiêu, không failed");
+    }
+    {
+        // Mã lần thử không khớp: không phải phản hồi của lần gửi này, giữ luật cũ (failed, không gửi lại).
+        Log log;World w;w.schema=travel_schema();w.receiver.context.active=true;w.bind(1,400,100,{},12);
+        auto m=mover(travel_data(),R"("stuck_recovery":true,"stuck_max_repaths":1,"stuck_retry_ms":250)");w.tick(*m);
+        check(m->go({38,{100,100},0,"task=1"})&&w.tick(*m)==c::TickResult::working,"gửi 123");
+        reject(w,*m,99);
+        check(w.tick(*m)==c::TickResult::failed&&w.indeterminate==1,"mã lần thử lạ: failed như trước");
+    }
+}
 static std::shared_ptr<Data> data(){
     auto d=std::make_shared<Data>();d->add_map(6);d->add_map(35,9);d->add_map(40);
     d->gate_list.push_back({6,7,{300,100},60,35,{100,100}});
     return d;
 }
-// Lỗi thật mới đăng nhập lại: mất kết nối giữa chặng đi bộ thì ý định chờ đối chiếu, phiên mới (fresh104) đóng theo
-// vị trí server. Trong lúc chờ, Mover không nhận đích mới và không coi là đang đi bộ.
+// Mất kết nối giữa chặng đi bộ (contract luôn ở trong game): phiên kết thúc, ý định đóng indeterminate, không gửi lại.
+// Bộ não này không có phiên sau: Mover bỏ mục tiêu (có lý do), không còn chờ đối chiếu.
 static void walk_disconnect(){
     auto d=std::make_shared<Data>();d->add_map(6);
     World w;w.bind(6,100,100);
@@ -167,12 +198,8 @@ static void walk_disconnect(){
     auto m=g::movement::make_mover(d);m->set_behavior_config(fixture::behavior("{}"));
     check(m->go({6,{400,100},0,"task=1"})&&w.tick(*m,0)==c::TickResult::working&&m->walking(),"đi bộ");
     w.with([&](c::GameIo& io){m->interrupted(io.finish);return 0;});
-    check(w.indeterminate==1&&!m->walking()&&m->status().busy&&!m->go({6,{500,100},0,"task=1"}),"mất kết nối: chờ đối chiếu");
-    check(w.tick(*m)==c::TickResult::working&&w.outcomes.size()==1,"cùng thế hệ: chưa đối chiếu");
-    w.id.connection_generation=4;
-    w.receiver.world.character.role.set(13,400);
-    check(w.tick(*m)==c::TickResult::done&&m->arrived()&&w.outcomes.size()==2&&w.reconciled[1]&&
-          w.outcomes[1].phase==c::RequestPhase::confirmed&&w.outcomes[1].server_observed,"fresh104 ở đích: đối chiếu confirmed");
+    check(w.indeterminate==1&&!m->walking()&&!m->status().busy&&!m->status().reason.empty(),"mất kết nối: đóng indeterminate, bỏ mục tiêu");
+    check(w.tick(*m)==c::TickResult::idle&&w.outcomes.size()==1&&w.sent.size()==1,"không gửi lại, không đối chiếu phiên mới");
 }
 // Nhật ký từ chối, đường không đi được, đường dài hơn move_wait_ms (b1_combat_guards move_journal_refusal,
 // b1_hunt_route_selection all_unroutable_no_admission, nearest_route_exceeds_wait_budget của đường worker cũ).
@@ -237,5 +264,6 @@ int main(){try{
         check(n->go({6,{105,100},0,"x"})&&w.tick(*n)!=c::TickResult::done&&!n->arrived(),"arrival_tolerance 2: chưa tới");
     }
     travel_tests();
+    portal_out_of_range();
     std::cout<<"gameplay-movement=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-movement=FAIL "<<e.what()<<"\n";return 1;}}

@@ -24,7 +24,7 @@ Port bên nhận khung `FrameTap`/`FrameSink` (§8 quy tắc 8): worker đưa m�
 - app/poc/pool.cpp (POC, nếu giữ)
 
 Dòng log worker in (dashboard và script QA đọc): `worker-ready=PASS worker=<id> core-api=<n> max_sessions=<n> io_threads=1`,
-`worker-heartbeat=OK active= online= pending-auth=`, `activity=<id|none> bot=<id>`, `main-portal-region=PASS role= map= generation=`,
+`worker-heartbeat=OK active= online= pending-auth=`, `activity=<id|none> bot=<id>`, `bot-session=...` (mục "Nhật ký vòng đời phiên"),
 `bot-stopped=<id>`, `worker-fenced=<id>`, `brain-failed=<id> reason=`, `worker-bot=<id> ...`, `worker-summary=PASS|FAIL`,
 `behavior-config=APPLIED bot=<id> sha=<sha>`, `behavior-config=INVALID bot=<id> origin=<nguồn> key=<khóa> reason=<lý do>`.
 
@@ -44,7 +44,7 @@ xóa `Behavior::from`/`enabled_activities` khỏi đường worker):
 - `hard_deny` của world (bảng settings) thắng mọi lớp file: token `X` tắt `activity_X` (nguồn `world:<w>`) ở bản đưa
   cho bộ não và bản ghi `put_running_behavior`; đặt hay gỡ lúc chạy áp trong ≤ 2 s (trace `hard-deny`), `sha` giữ của
   bản file;
-- bảng settings vẫn đọc mỗi giây cho khóa vận hành (`trace`, `max_online`, `reconnect_budget`...).
+- bảng settings vẫn đọc mỗi giây cho khóa vận hành (`trace`, `max_online`...).
 
 `nullptr`: không có config hành vi, bộ não không nhận `set_behavior_config` (module con dừng với lý do "chưa nhận
 config"); chỉ dùng cho test không chơi gameplay. Gốc `worker_app.cpp` luôn đưa `BehaviorFiles`.
@@ -74,6 +74,80 @@ Contract chính ở `config/README.md`, mục "Bản đang chạy". Ca chạy th
   `module_worker_running_criteria`); bỏ điều kiện `KTMBOT_RUNNING_CONFIG_CRITERIA` để ca này chạy trong
   `module_worker_run`.
 
+## Nhật ký (contract nhat-ky-bot)
+
+Mục đích: mỗi bot có một nhật ký đầy đủ để debug. Nhật ký luôn ghi, không phụ thuộc công tắc trace. Dashboard xem nó ở
+trang của bot. Contract dòng nằm trong `libs/gametypes/src/contract/journal.hpp`; cách ghi file nằm trong
+`src/observability/AGENTS.md`.
+
+Ai ghi gì:
+
+| Loại | Ai ghi | Khi nào | Nội dung |
+|---|---|---|---|
+| `session` | `run.cpp`, ở hook kết nối và `stop` | bắt đầu đăng nhập (`start_bot`), vào game, đăng nhập lỗi, ra khỏi game, đổi map | sự kiện `bot-session`; nội dung như dòng `bot-session=` của contract luon-trong-game (#107), xem dưới |
+| mọi loại theo `classify_journal_line` | gốc `worker_app.cpp` (`LogStamp`) | mỗi dòng stdout ghi trong phạm vi một bot (cùng chỗ trace ghi loại `log`), trừ dòng `journal_line_owned_by_worker` | sự kiện là phần trước `=` đầu, nội dung là phần sau |
+| mọi loại theo `classify_journal_line` | `run.cpp` | dòng worker tự in ngoài phạm vi bot (xem dưới) | như trên |
+| `intent` | `run.cpp`, `bind_io` | sau `store.start_gameplay_intent` | sự kiện là `capability_id`; `id=<intent_id> admitted=0\|1 allowed-ms=<n> before="<tối đa 512 byte>"` |
+| `result` | `run.cpp`, `bind_io` | sau `store.finish_gameplay_intent` | sự kiện là `capability_id`; `id= phase=<pha> evidence=server\|client-prediction reconciled=0\|1 saved=0\|1 result="<receipt, tối đa 512 byte>"` |
+| `error` | `run.cpp` | các chỗ hiện chỉ gọi `suspend` hoặc `tracer->fault` mà không in dòng nào: ngoại lệ ở poll, tick, `observe`, `stop`, và Store ném lỗi khi ghi ý định | sự kiện `worker-error`; `where=<poll\|tick\|stop\|store> reason="<lý do>"` |
+| `config` | `run.cpp` | áp bản config đầu và mỗi lần `limits` đổi | sự kiện `journal-limits`; `keep_days=<n> max_mb=<n> sha=<sha config>` |
+
+Nội dung dòng `session`:
+
+- Hook kết nối chạy trong `poll`, ngoài phạm vi bot của gốc, nên worker ghi thẳng. Dòng stdout `bot-session=`,
+  `session-ended=` thì gốc bỏ qua.
+- Nội dung tối thiểu là `<login-start|login-ok|login-failed|logout|map-change> bot=<id>`, thêm các trường:
+  - `login-start`: `world= cause=operator_start`;
+  - `login-ok` (lần đầu thấy kết nối `online` ở thế hệ đó; sau #107 là hook `on_online`): `role= map= x= y= level=
+    generation=`;
+  - `login-failed`, `logout`: `role= generation= cause= code= reason="..."`. Worker tự đóng kết nối (`stop`: tắt bot,
+    mất lease, worker dừng) cũng ghi `logout`, với `cause=operator_stop` và `reason` của `stop`. Mỗi phiên chỉ có một
+    dòng `logout` hoặc `login-failed`;
+  - `map-change`: `from= to= x= y= cause= generation=`.
+- Trước khi #107 vào, `cause` là `unknown` ở các chỗ chưa có `SessionEnd`, `code` là `0`, và trường nào chưa đọc được
+  thì bỏ.
+- Sau #107 thì nội dung trùng từng chữ với dòng `bot-session=` (bỏ phần `bot-session=`).
+
+Dòng log vào nhật ký theo một trong hai đường, mỗi dòng đúng một lần:
+
+- Gameplay in trong phạm vi bot (mọi dòng `main-*`, `b*-`...): gốc chép qua `LogStamp`.
+- Worker in ngoài phạm vi bot (vòng lặp, `tick` sau khi bộ não trả về, hook): worker in ra log như cũ, rồi ghi vào
+  nhật ký của bot theo `classify_journal_line`. Gồm `behavior-config=APPLIED|INVALID` (cả bot bị từ chối trước lease),
+  `behavior-running=FAIL`, `brain-failed=`, `worker-fenced=` (loại `error` theo `kJournalPrefixes`), `bot-stopped=`,
+  `activity=` và `main-portal-region=`.
+
+Giới hạn giữ nhật ký:
+
+- `journal.limits({journal_keep_days, journal_max_mb * 1 MiB})` đọc từ `BehaviorConfig` của bot.
+- Worker gọi trước dòng đầu của bot (lúc áp bản config đầu, trước khi nhận lease) và mỗi lần
+  `behavior-config=APPLIED` làm đổi một trong hai khóa.
+- Không có giá trị dự phòng. `behavior == nullptr`, hoặc schema không có hai khóa này (chỉ xảy ra với schema thu nhỏ
+  của test), thì không gọi `limits`.
+
+Bí mật:
+
+- Trước dòng đầu, worker gọi `journal.hide()` với `ConnectionConfig::password` của bot (lúc dựng kết nối).
+- Session không ghi vào nhật ký.
+- Worker không truyền token hay thân gói tin vào `record`.
+
+Root `worker_app.cpp`:
+
+- Gốc mở `observability::make_journal_book({KTM_BOT_JOURNAL_DIR})`; không đặt thì dùng `<botstore.sqlite>.journal`.
+- Gốc đưa sổ vào `WorkerPorts::journal` và gắn nhật ký của bot vào `BotScope` cùng tracer.
+- Worker gọi `journal->flush_all()` mỗi giây trong vòng lặp và khi dừng (gốc không có vòng lặp riêng).
+
+Tiêu chí xong của PR cài đặt:
+
+- `tests/journal_criteria_test.cpp` (CTest `module_worker_journal_criteria`, chạy ở mọi lần build) đạt với
+  `JournalBook` giả. Test kiểm:
+  - có `session` `login-start` và `login-ok`, mỗi loại đúng một dòng, sau dòng giới hạn;
+  - có `intent` và `result` đúng id;
+  - có `config journal-limits` trước dòng đầu khác;
+  - `limits` đổi khi config đổi;
+  - có `error` khi bộ não ném;
+  - `hide` được gọi với mật khẩu trước mọi `record`, và mật khẩu không xuất hiện trong text.
+- PR cài đặt `feat/nhat-ky-bot` đã bỏ cờ `KTMBOT_JOURNAL_CRITERIA`.
+
 ## Build và test riêng
 
 - Target `ktmbot_worker` (`CMakeLists.txt` của module, cài đặt `run.cpp`; contract là public, phần cài đặt private). `run.cpp` chỉ include contract của worker và `libs/gametypes`.
@@ -84,3 +158,41 @@ Contract chính ở `config/README.md`, mục "Bản đang chạy". Ca chạy th
 Không chứa luật chơi: mọi quyết định gameplay đi qua `contracts::Brain`. Không include session/, gameplay/, persistence/, viewer/ trực tiếp. Không có hàm `main`.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Owner chốt 24/12/2026: bot luôn ở trong game như client thật; worker KHÔNG BAO GIỜ tự đăng nhập lại. Chỉ vào lại game
+khi người vận hành tắt rồi bật bot trên dashboard (`desired` thôi `online` thì `admit` dừng và xóa bot; bật lại thì
+`start_bot` dựng Brain và kết nối mới).
+
+| Chỗ (hiện tại) | Lý do | Sau |
+|---|---|---|
+| `on_region_entered` (`run.cpp:339-351`): `reload("bot vào lại phiên")` sau mỗi lần đổi map | "để server xác nhận vị trí ở map mới" | Gọi `brain->region_entered(io)`, ghi `bot-session=map-change`, giữ phiên. Map và tọa độ có sẵn từ 123 |
+| `on_region_entered`: brain trả false → `suspend("main quest portal region lost authority")` (`:342-344`) | Bộ não không chờ lần đổi map này | Giữ phiên; log `cause=server`; bộ não tự lập lại kế hoạch |
+| `approve_region_entry` (`:325-334`) | Duyệt chuyển vùng; từ chối thì session `suspend` | Thay bằng `on_map_change` chỉ để báo; worker không duyệt |
+| `TickResult::reload` (`:597-601`) | Bộ não xin nạp lại | Xóa nhánh; enum không còn giá trị |
+| `reload_requested` (`Bot`, `on_disconnect` `:353-366`) | Phân biệt "vào lại phiên" với mất mạng | Xóa; `on_ended` luôn gọi `interrupted` + `socket_closed` |
+| `suspend(...)` ở `poll`/`tick` (`:563`, `:591`, `:614`) | Lỗi → session đăng nhập lại | `connection->end({bot_fault, lý do})` (mất lease thì `operator_stop`) |
+| `report()`: `backoff` → `recovering`, `failed` → `quarantined` | | `ended` với cause khác `operator_stop` → `mark_status("disconnected")`, `clear_running`; bot ở lại trong `active_` (giữ lease) tới khi người vận hành tắt |
+| `cfg.reconnect_budget`, `cfg.retry_backoff_ms` (`:303-304`) | Ngân sách đăng nhập lại | Không đọc nữa |
+
+### Nhật ký vòng đời phiên
+
+Mỗi sự kiện một dòng stdout (worker.log) và một dòng trace `phase` cùng nội dung, khóa cố định, giá trị không có dấu
+cách trừ `reason="..."` ở cuối dòng (không bao giờ chứa mật khẩu, token):
+
+| Sự kiện | Dòng |
+|---|---|
+| Bắt đầu đăng nhập (`start_bot`) | `bot-session=login-start bot=<id> world=<w> account=<tài khoản> cause=operator_start` |
+| Vào game (`on_online`) | `bot-session=login-ok bot= role= map= x= y= level= generation=` (map, tọa độ, cấp từ `view()`) |
+| Đăng nhập lỗi (`on_ended` trước `on_online`) | `bot-session=login-failed bot= cause=<network\|server_closed\|login_rejected\|bot_fault\|operator_stop> code= reason="..."` |
+| Đăng xuất (`on_ended` sau `on_online`) | `bot-session=logout bot= role= cause=<operator_stop\|network\|server_closed\|bot_fault> code= map= x= y= online-ms= reason="..."` |
+| Đổi map (`on_region_entered`) | `bot-session=map-change bot= role= from= to= x= y= cause=<portal\|travel\|revive\|server> generation=` |
+
+`cause` của đăng xuất: `operator_stop` khi người vận hành tắt trên dashboard (hoặc mất lease, worker thoát),
+`network` khi mất mạng, `server_closed` khi server đóng/đá ra (kèm `code` nếu server gửi mã), `bot_fault` khi lỗi
+trong bot. `cause` của đổi map lấy từ `brain->region_entry()->cause` lúc `on_map_change`; không có thì `server`.
+FrameSink nhận `"bot dừng"` với `operator_stop`, `"bot mất kết nối"` với mọi cause khác.
+
+Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_worker_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): đổi map không mở kết nối mới và không gọi `reload`/`suspend`; mất mạng thì `disconnected`,
+không mở kết nối mới cho tới khi tắt rồi bật; đủ năm loại dòng `bot-session=` đúng khóa.

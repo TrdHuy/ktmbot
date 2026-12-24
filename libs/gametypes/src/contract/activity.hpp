@@ -13,8 +13,9 @@ struct Activity {
     bool implemented;            // the worker can play it; others only hold a rank
 };
 // Default rank, highest first. The dashboard keeps the same list (a test compares them).
+// Contract B5: army (Nghĩa Quân) chơi được qua quest::make_army; bật bằng khóa activity_army của config hành vi.
 inline constexpr std::array activities{
-    Activity{"main_quest",true},Activity{"army",false},Activity{"pirate",false},Activity{"firm",false},
+    Activity{"main_quest",true},Activity{"army",true},Activity{"pirate",false},Activity{"firm",false},
     Activity{"bai_hu_tang",false},Activity{"military_camp",false},Activity{"xoyo",false},Activity{"song_jin",false},
     Activity{"you_long",false},Activity{"mi_jing",false},Activity{"emperor_tomb",false}};
 

@@ -241,7 +241,7 @@ static void out_of_range(){
     check(f.cast()==194,"gửi đòn");
     f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(2)}}});
     const auto r=f.w.tick(*f.h,10);
-    check(r!=c::TickResult::reload&&r!=c::TickResult::failed,"ack 2: không vào lại game, không dừng săn");
+    check(r!=c::TickResult::failed,"ack 2: không dừng săn");
     f.m.walk=true;
     const auto sent=f.w.frames.size();
     for(int i=0;i<4&&f.m.goals.empty();++i)f.w.tick(*f.h);
@@ -255,9 +255,22 @@ static void out_of_range(){
     f.m.walk=false;
     check(f.cast()==194,"tới nơi thì đánh lại");
 }
+// Ca thử hái vật (moc-qa/ca/hai-vat, 24/12): quái 2218 khống chế bot, server trả ack 12 rồi bot vào lại game. Client chỉ
+// báo lỗi và đánh tiếp khi hết khống chế (KTTCPSkilManager.cs:201-202).
+static void locked(){
+    Fight f({1,194},true,R"("hunt_reject_limit":2)");
+    check(f.cast()==194,"gửi đòn");
+    for(int i=0;i<5;++i){   // khống chế lâu hơn hunt_reject_limit lần từ chối
+        f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(12)}}});
+        const auto r=f.w.tick(*f.h,10);
+        check(r!=c::TickResult::failed,"ack 12: không dừng săn");
+        check(f.cast()!=0,"hết nhịp chờ: đánh lại");
+    }
+}
 int main(){try{
     chase();
     out_of_range();
+    locked();
     cast_receipts();
     range_and_sight();
     keep_target();

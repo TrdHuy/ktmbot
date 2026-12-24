@@ -1,7 +1,9 @@
 #pragma once
-// Phần trong của brain.cpp, tách ra để test bộ não thay Outfitter, Crafter (và tổ đội, Follower, gia tộc) bằng bản giả (B4: hai con này do module
-// economy cài, test brain không phụ thuộc cài đặt đó). Không phải contract: chỉ brain.cpp và tests/ của gameplay dùng.
+// Phần trong của brain.cpp, tách ra để test bộ não thay Outfitter, Crafter, Nghĩa Quân (và tổ đội, Follower, gia tộc)
+// bằng bản giả (B4: hai con này do module economy cài, test brain không phụ thuộc cài đặt đó). Không phải contract:
+// chỉ brain.cpp và tests/ của gameplay dùng.
 #include "contract/gameplay.hpp"
+#include "quest/contract/quest.hpp"
 #include "social/contract/social.hpp"
 #include <functional>
 
@@ -9,6 +11,8 @@ namespace ktmbot::gameplay::brain_detail {
 struct Children {
     std::function<std::unique_ptr<Outfitter>(std::shared_ptr<const contracts::GameData>,Mover&,Buyer&,ClickClock*)> outfitter;
     std::function<std::unique_ptr<Crafter>(std::shared_ptr<const contracts::GameData>,Buyer&)> crafter;
+    // Contract B5: hoạt động Nghĩa Quân (make_brain truyền quest::make_army, test truyền bản giả).
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> army;
     // Contract B6 (AGENTS.md mục "Contract B6"). Để trống thì dùng bản thật của module social.
     std::function<std::unique_ptr<Capability>(std::shared_ptr<const contracts::GameData>,social::Ports)> party;
     std::function<std::unique_ptr<social::Follower>(std::shared_ptr<const contracts::GameData>,social::FollowPorts)> follower;
