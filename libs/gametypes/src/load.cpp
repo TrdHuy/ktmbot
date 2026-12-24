@@ -1,10 +1,12 @@
 // Đọc config server thành contracts::GameData. Mọi thứ trong config đều được nạp, không lọc theo danh sách.
 #include "contract/gamedata.hpp"
+#include "lua.hpp"
 #include "xml.hpp"
 
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <charconv>
 #include <fstream>
@@ -18,13 +20,18 @@ namespace {
 
 namespace fs = std::filesystem;
 using contracts::AttackSkill;
+using contracts::FactionDef;
+using contracts::FactionRoute;
 using contracts::Gate;
 using contracts::MapInfo;
 using contracts::MonsterSpawn;
+using contracts::NpcService;
+using contracts::NpcServiceKind;
 using contracts::NpcSpot;
 using contracts::QuestDef;
 using contracts::QuestTarget;
 using contracts::ShopOffer;
+using contracts::SkillDef;
 using xml::Element;
 
 // Giới hạn để config hỏng không làm cạn bộ nhớ.
@@ -45,6 +52,9 @@ public:
     std::optional<AttackSkill> attack;
     std::map<int, QuestDef> quests;
     std::vector<int> chain;
+    std::vector<FactionDef> faction_list;
+    std::map<int, SkillDef> skill_defs;
+    std::vector<NpcService> service_list;
 
     const std::string& source_sha() const override { return sha; }
     const MapInfo* map(int id) const override {
@@ -69,6 +79,17 @@ public:
         return it == quests.end() ? nullptr : &it->second;
     }
     std::vector<int> main_line() const override { return chain; }
+    std::vector<FactionDef> factions() const override { return faction_list; }
+    const SkillDef* skill(int id) const override {
+        const auto it = skill_defs.find(id);
+        return it == skill_defs.end() ? nullptr : &it->second;
+    }
+    std::vector<NpcService> services(NpcServiceKind kind) const override {
+        std::vector<NpcService> out;
+        for (const auto& s : service_list)
+            if (s.kind == kind) out.push_back(s);
+        return out;
+    }
 };
 
 // Đọc file và băm SHA-256 theo đúng thứ tự đọc (tên tương đối, độ dài, nội dung).
@@ -92,6 +113,8 @@ public:
     ~Source() { EVP_MD_CTX_free(digest_); }
 
     [[nodiscard]] bool exists(const std::string& relative) const { return fs::is_regular_file(root_ / relative); }
+    [[nodiscard]] bool directory(const std::string& relative) const { return fs::is_directory(root_ / relative); }
+    [[nodiscard]] const fs::path& root() const { return root_; }
 
     std::string read(const std::string& relative) {
         const auto path = root_ / relative;
@@ -345,8 +368,14 @@ std::vector<int> main_chain(const std::map<int, QuestDef>& quests) {
 // Map thiếu một trong các file này thì bỏ qua cả map.
 constexpr const char* map_files[] = {"Obs.xml", "Obs.txt", "MapSetting.xml", "npcs.xml", "teleports.xml", "Monsters.xml"};
 
+// NPC có script trên một map đã nạp (npcs.xml@ScriptID > 0).
+struct NpcScript {
+    int map = 0, npc = 0, script = 0;
+    auto operator<=>(const NpcScript&) const = default;
+};
+
 void load_map(Source& source, int id, int level, const std::string& code,
-              const std::map<int, MonsterDef>& catalog, Data& data) {
+              const std::map<int, MonsterDef>& catalog, Data& data, std::vector<NpcScript>& scripts) {
     const auto dir = "MapConfig/" + code + "/";
     for (const char* file : map_files)
         if (!source.exists(dir + file)) return;
@@ -374,6 +403,8 @@ void load_map(Source& source, int id, int level, const std::string& code,
     each(source.document(dir + "npcs.xml"), "NPC", [&](const Element& e) {
         const int npc = number(e, "Code");
         data.npc_spots.emplace(npc, NpcSpot{id, npc, {number(e, "X"), number(e, "Y")}});
+        // ScriptID chỉ dùng cho dịch vụ (B3): sai hoặc thiếu thì coi như NPC không có script.
+        if (const auto script = as_int(text(e, "ScriptID")); script && *script > 0) scripts.push_back({id, npc, *script});
     });
     each(source.document(dir + "teleports.xml"), "Teleport", [&](const Element& e) {
         data.all_gates.push_back({id, number(e, "Code"), {number(e, "X"), number(e, "Y")}, number(e, "Radius"),
@@ -401,6 +432,155 @@ void load_map(Source& source, int id, int level, const std::string& code,
     data.maps.emplace(id, std::move(info));
 }
 
+bool truthy(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value == "1" || value == "true";
+}
+
+// Số nguyên không bắt buộc, đọc dễ dãi: thiếu hoặc sai thì fallback (dữ liệu B3 không làm hỏng lần nạp cũ).
+int loose(const Element& element, std::string_view key, int fallback = 0) {
+    return as_int(text(element, key)).value_or(fallback);
+}
+
+// Phái và nhánh: Faction.xml, trọng số tiềm năng theo FactionID + SubID trong FactionAttributes.xml.
+void load_factions(Source& source, Data& data) {
+    const std::string factions = "Config/KT_Faction/Faction.xml";
+    const std::string attributes = "Config/KT_Faction/FactionAttributes.xml";
+    if (!source.exists(factions)) return;
+    const auto root = source.document(factions);
+    std::map<std::pair<int, int>, std::array<int, 4>> weights;
+    if (source.exists(attributes))
+        each(source.document(attributes), "Attribute", [&](const Element& e) {
+            weights.emplace(std::pair{loose(e, "FactionID", -1), loose(e, "SubID", -1)},
+                            std::array<int, 4>{loose(e, "StrPerLevel"), loose(e, "DexPerLevel"), loose(e, "StaPerLevel"), loose(e, "IntPerLevel")});
+        });
+    each(root, "Faction", [&](const Element& e) {
+        FactionDef faction;
+        faction.id = number(e, "ID");
+        faction.name = text(e, "Name");
+        faction.element = loose(e, "Elemental");
+        faction.sex_limit = loose(e, "Gender", -1);
+        for (const auto& sub : e.children) {
+            if (sub.name != "Sub") continue;
+            FactionRoute route;
+            route.id = number(sub, "ID");
+            route.name = text(sub, "Name");
+            route.physical = truthy(text(sub, "IsPhysical"));
+            for (const auto& skill : sub.children)
+                if (skill.name == "Skill") route.skills.push_back(number(skill, "ID"));
+            if (const auto w = weights.find({faction.id, route.id}); w != weights.end()) route.potential_weights = w->second;
+            faction.routes.push_back(std::move(route));
+        }
+        data.faction_list.push_back(std::move(faction));
+    });
+}
+
+void load_skills(const Element& skills, Data& data) {
+    each(skills, "Skill", [&](const Element& e) {
+        const auto id = as_int(text(e, "ID"));
+        if (!id) return;
+        data.skill_defs.emplace(*id, SkillDef{*id, loose(e, "FactionID"), loose(e, "SubID"), loose(e, "RequireLevel"),
+                                              loose(e, "MaxSkillLevel"), truthy(text(e, "IsPhysical")), truthy(text(e, "IsDamageSkill"))});
+    });
+}
+
+const std::string lua_root = "../LuaScripts/";
+
+// Dir trong ScriptIndex.xml thành đường dẫn tương đối với config_root; không cho thoát khỏi LuaScripts.
+std::optional<std::string> script_file(std::string dir) {
+    std::replace(dir.begin(), dir.end(), '\\', '/');
+    const fs::path path(dir);
+    if (dir.empty() || path.is_absolute()) return std::nullopt;
+    for (const auto& part : path)
+        if (part == ".." || part == ".") return std::nullopt;
+    return lua_root + path.generic_string();
+}
+
+// Vật phẩm có script, đọc như Item_Manager.cs của server: mọi *.xml dưới Config/KT_Item/TotalItem, kể cả thư mục con.
+std::vector<std::pair<int, int>> item_scripts(Source& source) {
+    const std::string dir = "Config/KT_Item/TotalItem";
+    std::vector<std::pair<int, int>> out;
+    if (!source.directory(dir)) return out;
+    std::vector<std::string> files;
+    for (const auto& entry : fs::recursive_directory_iterator(source.root() / dir))
+        if (entry.is_regular_file() && entry.path().extension() == ".xml")
+            files.push_back(fs::relative(entry.path(), source.root()).generic_string());
+    std::sort(files.begin(), files.end());
+    for (const auto& file : files)
+        each(source.document(file), "ItemData", [&](const Element& e) {
+            const auto item = as_int(text(e, "ItemID"));
+            const auto script = as_int(text(e, "ScriptID"));
+            if (item && script && *item > 0 && *script > 0) out.emplace_back(*item, *script);
+        });
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+// Dịch vụ từ LuaScripts: npcs.xml@ScriptID / TotalItem@ScriptID -> ScriptIndex.xml -> file Lua (AGENTS.md).
+void load_services(Source& source, std::vector<NpcScript> npcs, Data& data) {
+    if (!source.exists(lua_root + "ScriptIndex.xml")) return;
+    std::map<int, std::string> index;
+    each(source.document(lua_root + "ScriptIndex.xml"), "Script", [&](const Element& e) {
+        const auto id = as_int(text(e, "ID"));
+        if (!id || *id <= 0) return;
+        if (auto file = script_file(text(e, "Dir"))) index.emplace(*id, std::move(*file));
+    });
+    std::map<int, int> faction_of_map;
+    if (source.exists(lua_root + "ScriptGlobal.lua")) faction_of_map = lua::faction_by_map(source.read(lua_root + "ScriptGlobal.lua"));
+    const auto items = item_scripts(source);
+    std::sort(npcs.begin(), npcs.end());
+    npcs.erase(std::unique(npcs.begin(), npcs.end()), npcs.end());
+
+    // Đọc mỗi file Lua được trỏ tới một lần, theo thứ tự ScriptID (SHA cố định).
+    std::set<int> used;
+    for (const auto& n : npcs) used.insert(n.script);
+    for (const auto& [item, script] : items) used.insert(script);
+    std::map<std::string, std::string> sources;
+    for (const int script : used)
+        if (const auto it = index.find(script); it != index.end() && !sources.contains(it->second) && source.exists(it->second))
+            sources.emplace(it->second, source.read(it->second));
+
+    std::map<std::pair<int, bool>, std::vector<lua::Action>> analyzed;
+    const auto actions = [&](int script, bool item) -> const std::vector<lua::Action>& {
+        auto [it, fresh] = analyzed.try_emplace({script, item});
+        if (fresh)
+            if (const auto file = index.find(script); file != index.end())
+                if (const auto text = sources.find(file->second); text != sources.end())
+                    it->second = lua::analyze(text->second, item ? "OnUse" : "OnOpen");
+        return it->second;
+    };
+    const auto add = [&](const lua::Action& a, int script, int npc, int map, int item) {
+        NpcService s;
+        s.kind = a.kind;
+        s.script = script;
+        s.npc = npc;
+        s.map = map;
+        s.item = item;
+        s.selections = a.selections;
+        s.shop = a.shop;
+        s.min_level = a.min_level;
+        s.free_slots = a.free_slots;
+        if (a.kind == NpcServiceKind::join_faction) {
+            switch (a.faction_from) {
+            case lua::Action::FactionFrom::fixed: s.faction = a.faction; break;
+            case lua::Action::FactionFrom::chosen: s.faction_selection_base = a.faction_selection_base; break;
+            case lua::Action::FactionFrom::by_map: {
+                const auto f = faction_of_map.find(map);
+                if (item || f == faction_of_map.end()) return;   // map không có trong bảng phái: không phải dịch vụ
+                s.faction = f->second;
+                break;
+            }
+            }
+        }
+        data.service_list.push_back(std::move(s));
+    };
+    for (const auto& n : npcs)
+        for (const auto& a : actions(n.script, false)) add(a, n.script, n.npc, n.map, 0);
+    for (const auto& [item, script] : items)
+        for (const auto& a : actions(script, true)) add(a, script, 0, 0, item);
+}
+
 struct MapEntry { int level = 0; std::string code; };
 
 std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
@@ -424,8 +604,12 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
         if (!entries.emplace(id, MapEntry{number(e, "MapLevel"), code}).second) fail("trùng ID map");
         if (entries.size() > max_maps) fail("quá nhiều map");
     });
-    for (const auto& [id, entry] : entries) load_map(source, id, entry.level, entry.code, catalog, *data);
+    std::vector<NpcScript> npc_scripts;
+    for (const auto& [id, entry] : entries) load_map(source, id, entry.level, entry.code, catalog, *data, npc_scripts);
     if (data->maps.empty()) fail("không nạp được map nào");
+    load_skills(skills, *data);
+    load_factions(source, *data);
+    load_services(source, std::move(npc_scripts), *data);
 
     data->sha = source.hex();
     return data;
