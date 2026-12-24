@@ -41,6 +41,7 @@ class GroundLooter final : public Looter {
     bool bag_rewritten_=false;
     contracts::SessionIdentity bound_;
     bool moving_=false,pending_drop_=false,failed_=false;
+    std::int64_t approach_drop_=0;   // đồ rơi Mover đang đi tới
     std::string reason_,last_block_;
     bool bag_settled(std::uint64_t now)const{
         return bag_rewritten_||!bag_bound_at_||now<bag_bound_at_||now-bag_bound_at_<bag_rewrite_guard_ms||
@@ -70,7 +71,17 @@ class GroundLooter final : public Looter {
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
         if(mover_.status().busy)return TickResult::working;
         moving_=false;
-        if(!mover_.arrived()&&!mover_.status().reason.empty())block(mover_.status().reason);
+        if(!mover_.arrived()&&!mover_.status().reason.empty()){
+            // Mover không tới được đồ rơi (vd. "no collision-valid route"): bỏ món đó để bộ não làm việc khác, không
+            // chọn lại mãi (ca chạy thật: nhiệm vụ 139 đứng yên vì Looter đòi đi tới một món không có đường).
+            if(approach_drop_){
+                std::cout<<"main-loot=SKIP auto="<<approach_drop_<<" reason="<<mover_.status().reason<<"\n"<<std::flush;
+                session_.skip(approach_drop_);approach_drop_=0;pending_drop_=false;
+                return TickResult::idle;
+            }
+            block(mover_.status().reason);
+        }
+        approach_drop_=0;
         return TickResult::working;
     }
 public:
@@ -133,7 +144,7 @@ public:
             if(!mover_.go({int(role.number(12)),{int(action.approach->x),int(action.approach->y)},0,"task=0 purpose=loot-approach"})){
                 block("loot approach unavailable");pending_drop_=false;return TickResult::idle;
             }
-            ++approaches_;moving_=true;
+            ++approaches_;moving_=true;approach_drop_=action.drop;
             return drive_mover(io);
         }
         return action.handled?TickResult::working:TickResult::idle;

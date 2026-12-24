@@ -100,17 +100,17 @@ int main() {
           "phái cố định qua hai tầng hàm; biến cục bộ selectionID - 100 thì bỏ");
     check(lua::analyze("function X:OnOpen() if true then end", "OnOpen").empty(), "script lệch khối thì rỗng");
 
-    const auto table = lua::faction_by_map(R"(Global_NameMapItemPhaiID={
+    const auto table = lua::faction_by_map(lua::tables(R"(Global_NameMapItemPhaiID={
 	[9] = { ID = 9, Name = "Thiếu Lâm", Pos = { 1, 2 }, FactionID = 1, secret1 = 3232 },
 	[22] = {
 		ID = 22, FactionID  =2 ,secret1 = 3234
 	};
 }
-Global_NameMapItemThanhID = { [23] = { ID = 23, FactionID = 7 } })");
+Global_NameMapItemThanhID = { [23] = { ID = 23, FactionID = 7 } })"));
     check(table.size() == 2 && table.at(9) == 1 && table.at(22) == 2, "bảng phái theo map, khoảng trắng tùy ý");
-    check(lua::faction_by_map("Global_NameMapItemPhaiID = {}\nGlobal_NameMapItemPhaiID = { [1] = { FactionID = 1 } }").empty(),
+    check(lua::faction_by_map(lua::tables("Global_NameMapItemPhaiID = {}\nGlobal_NameMapItemPhaiID = { [1] = { FactionID = 1 } }")).empty(),
           "gán bảng nhiều lần thì không chắc, rỗng");
-    check(lua::faction_by_map("Global_NameMapItemPhaiID = Make()").empty(), "không phải hằng bảng thì rỗng");
+    check(lua::faction_by_map(lua::tables("Global_NameMapItemPhaiID = Make()")).empty(), "không phải hằng bảng thì rỗng");
 
     // B4: NPC dã luyện chỉ khi SetLastEquipMasterNPC chắc chắn chạy ở :OnOpen; vật phẩm script chỉ khi nhánh xóa đúng vật
     // phẩm đang dùng (item:GetID(), kể cả qua self:F(item)).

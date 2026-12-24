@@ -1,6 +1,7 @@
 // Đọc config server thành contracts::GameData. Mọi thứ trong config đều được nạp, không lọc theo danh sách.
 #include "contract/gamedata.hpp"
 #include "lua.hpp"
+#include "travel.hpp"
 #include "xml.hpp"
 
 #include <openssl/evp.h>
@@ -118,6 +119,14 @@ public:
     std::vector<LifeSkillDef> life_skills() const override { return life_skill_list; }
     std::vector<RecipeDef> recipes() const override { return recipe_list; }
     std::vector<RevivePoint> revive_points() const override { return revive_list; }
+    // Đi đường an toàn: cùng MonsterSpawn đã dựng cho spawns(monster), gom theo map, theo mã quái tăng dần.
+    std::vector<MonsterSpawn> map_spawns(int map) const override {
+        std::vector<MonsterSpawn> out;
+        for (const auto& [monster, list] : monsters)
+            for (const auto& spawn : list)
+                if (spawn.map == map) out.push_back(spawn);
+        return out;
+    }
 };
 
 // Đọc file và băm SHA-256 theo đúng thứ tự đọc (tên tương đối, độ dài, nội dung).
@@ -565,7 +574,8 @@ std::vector<std::pair<int, int>> item_scripts(const Data& data) {
     return out;
 }
 
-// Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md).
+// Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md): vào phái,
+// cửa hàng, sửa đồ, dã luyện, dùng vật phẩm (lua.hpp) và dịch chuyển (travel.hpp). Mỗi file Lua đọc một lần.
 void load_services(Source& source, std::vector<NpcScript> npcs, Data& data) {
     if (!source.exists(lua_root + "ScriptIndex.xml")) return;
     std::map<int, std::string> index;
@@ -574,8 +584,10 @@ void load_services(Source& source, std::vector<NpcScript> npcs, Data& data) {
         if (!id || *id <= 0) return;
         if (auto file = script_file(text(e, "Dir"))) index.emplace(*id, std::move(*file));
     });
-    std::map<int, int> faction_of_map;
-    if (source.exists(lua_root + "ScriptGlobal.lua")) faction_of_map = lua::faction_by_map(source.read(lua_root + "ScriptGlobal.lua"));
+    // Bảng hằng của ScriptGlobal.lua đọc một lần, dùng cho phái theo map (B3) và bảng đích Xa Phu (travel).
+    lua::Tables globals;
+    if (source.exists(lua_root + "ScriptGlobal.lua")) globals = lua::tables(source.read(lua_root + "ScriptGlobal.lua"));
+    const auto faction_of_map = lua::faction_by_map(globals);
     const auto items = item_scripts(data);
     std::sort(npcs.begin(), npcs.end());
     npcs.erase(std::unique(npcs.begin(), npcs.end()), npcs.end());
@@ -627,6 +639,37 @@ void load_services(Source& source, std::vector<NpcScript> npcs, Data& data) {
         for (const auto& a : actions(n.script, false)) add(a, n.script, n.npc, n.map, 0);
     for (const auto& [item, script] : items)
         for (const auto& a : actions(script, true)) add(a, script, 0, 0, item);
+
+    // Dịch chuyển bằng NPC (contract đi đường an toàn): nhánh player:ChangeScene theo map đặt NPC (travel.hpp). Mỗi
+    // (NPC, map) một bộ dịch vụ, mỗi đích một phần tử (lựa chọn đầu tiên theo thứ tự hội thoại). Đích phải là map đã
+    // nạp, không phải phụ bản, khác map đặt NPC.
+    std::map<std::pair<int, int>, std::vector<travel::Hop>> hops_of;    // (script, map đặt NPC)
+    std::set<std::tuple<int, int, int>> done;                           // (map, npc, script)
+    for (const auto& n : npcs) {
+        if (!done.insert({n.map, n.npc, n.script}).second) continue;
+        const auto file = index.find(n.script);
+        if (file == index.end()) continue;
+        const auto text = sources.find(file->second);
+        if (text == sources.end()) continue;
+        auto [hops, fresh] = hops_of.try_emplace({n.script, n.map});
+        if (fresh) hops->second = travel::analyze(text->second, n.map, globals);
+        std::set<int> reached;
+        for (const auto& hop : hops->second) {
+            const auto to = data.maps.find(hop.to_map);
+            if (to == data.maps.end() || to->second.copy_scene || hop.to_map == n.map || !reached.insert(hop.to_map).second) continue;
+            NpcService s;
+            s.kind = NpcServiceKind::travel;
+            s.script = n.script;
+            s.npc = n.npc;
+            s.map = n.map;
+            s.selections = hop.selections;
+            s.to_map = hop.to_map;
+            s.arrive = hop.arrive;
+            s.price = hop.price;
+            s.currency = hop.currency;
+            data.service_list.push_back(std::move(s));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

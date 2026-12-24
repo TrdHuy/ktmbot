@@ -35,6 +35,22 @@ int main(){
                     check(around.segment_clear(leg.path->at(i-1),leg.path->at(i)),"off-center route collision");
             }
         }
+        // Ca chạy thật map 38: đường dài vòng qua tường vượt ngân sách search_limit trên lưới mịn. Tìm trên lưới thô
+        // rồi nối các đoạn mịn trong ngân sách; mọi đoạn vẫn không xuyên vật cản.
+        {
+            std::vector<std::uint8_t> big(128*128,1);
+            for(int y=0;y<100;++y)for(int x=63;x<65;++x)big[std::size_t(x)*128+y]=0;   // tường, chừa khe ở dưới
+            const auto wall=std::make_shared<const m::Grid>(2560,2560,big);
+            const ktmcore::gameplay::Position a{210,210},b{2350,210};
+            check(!wall->fine(a,b,300),"lưới mịn vượt ngân sách nhỏ");
+            const auto j=wall->journey(a,b,300);
+            check(j.path&&j.path->size()>2&&(j.path->front()-a).length()==0&&(j.path->back()-b).length()==0,"đường qua lưới thô");
+            for(std::size_t i=1;i<j.path->size();++i)check(wall->clear(j.path->at(i-1),j.path->at(i)),"đường qua lưới thô không xuyên tường");
+            std::vector<std::uint8_t> closed=big;
+            for(int y=0;y<128;++y)for(int x=63;x<65;++x)closed[std::size_t(x)*128+y]=0;
+            const auto shut=std::make_shared<const m::Grid>(2560,2560,closed);
+            check(!shut->journey(a,b,300).path,"tường kín thì không có đường");
+        }
         bool bad=false;try{m::Grid x(70,130,{1,1});}catch(const std::invalid_argument&){bad=true;}
         check(bad,"reject wrong size");
         std::cout<<"b1-grid=PASS (source-format fixtures; not a live map)\n";return 0;

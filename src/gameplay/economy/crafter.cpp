@@ -164,6 +164,10 @@ public:
         return TickResult::working;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
+        // Chính tuyến gọi craft() khi Crafter chưa được tick (ca chạy thật nhiệm vụ 144: phần thưởng 2384 của nhiệm vụ
+        // 143 đã vào túi nhưng craft() xét túi cũ nên báo "material 2384 neither craftable nor sold" mãi). Cập nhật
+        // túi và kỹ năng sống ở mọi gói để craft() quyết theo snapshot server mới nhất.
+        refresh(io);
         guard_.observe(frame.command,ev,io.now_ms);
         if(frame.command!=50059||!pending_||!c::same_authority(pending_->request.session,io.view.session))return;
         const std::string text(frame.body.begin(),frame.body.end());

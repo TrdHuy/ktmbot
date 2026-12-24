@@ -30,6 +30,16 @@ int main(){try{
         check(w.tick(*cr)==c::TickResult::working,"50059 về: xác nhận rồi chờ một nhịp");
         check(w.tick(*cr)==c::TickResult::done&&cr->count_in_bag(3787)==1,"túi có 3787 thì xong");
     }
+    {   // Ca chạy thật nhiệm vụ 144: nguyên liệu là phần thưởng nhiệm vụ trước, Crafter chưa từng được tick. craft() phải
+        // xét túi mới nhất (cập nhật khi nhận gói), không phải túi rỗng lúc khởi tạo.
+        Buyer b;World w;
+        w.bind(6,100,100,12,11,1,0,60,1000,0,s::Object{{6,s::Value{s::Object{{1,n(6)},{2,n(1)},{3,n(0)}}}}});
+        w.put({goods(9,2385)});
+        auto none=data();none->offer_list.clear();
+        auto bare=e::make_crafter(policy(),none,{b});
+        w.observe(*bare,130,{},"");
+        check(bare->craft({3787,1,"nhiệm vụ 144"}),"nguyên liệu đã có trong túi (không bán ở đâu) thì nhận dù chưa tick");
+    }
     {   // Thiếu nguyên liệu không chế được: mua qua Buyer món có trong offers().
         Buyer b;World w;auto cr=e::make_crafter(policy(),data(),{b});
         w.bind(6,100,100);w.put({});w.tick(*cr);

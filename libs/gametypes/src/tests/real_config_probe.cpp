@@ -176,5 +176,21 @@ int main(int argc, char** argv) {
             std::cout << "\n";
         }
     std::cout << "thời_gian_nạp=" << ms << "ms\n";
+    // Đi đường an toàn: số dịch vụ travel, các đích từ map 6 và quái theo map của ca chạy thật (6, 1, 38).
+    const auto travel = data->services(ktmbot::contracts::NpcServiceKind::travel);
+    std::set<int> travel_npcs;
+    for (const auto& s : travel) travel_npcs.insert(s.npc);
+    std::cout << "travel: " << travel.size() << " dịch vụ, " << travel_npcs.size() << " NPC\n";
+    for (const auto& s : travel) if (s.map == 6) {
+        std::cout << "travel map 6: npc=" << s.npc << " script=" << s.script << " to=" << s.to_map << " arrive=" << s.arrive.x << ","
+                  << s.arrive.y << " price=" << s.price << " chọn";
+        for (int sel : s.selections) std::cout << " " << sel;
+        std::cout << "\n";
+    }
+    for (const int map : {6, 1, 38}) {
+        std::cout << "map_spawns(" << map << "):";
+        for (const auto& s : data->map_spawns(map)) std::cout << " " << s.monster << "(cấp " << s.level << (s.ordinary ? "" : ", đặc biệt") << ")";
+        std::cout << "\n";
+    }
     return 0;
 }
