@@ -128,6 +128,21 @@ int main(){try{
         w.tick(*o);w.tick(*o);
         check(w.count(129)==2&&w.sent.back().body=="17:9","rồi bán mũ không bao giờ mặc được (sell_kinds mặc định có unwearable)");
     }
+    {   // Vũ khí nhánh cần (chùy 10, Category 16 cho kỹ năng 194) không bán dù rẻ hơn kiếm 11 đang mặc sai loại; chưa biết
+        // nhánh (vừa vào phái, server chưa báo RoleData 45) thì giữ mọi vũ khí; đang mặc đúng loại thì món kém hơn vẫn bán.
+        auto rows=[](int worn){return std::vector<s::Object>{goods(1,worn,1,3),goods(2,10),goods(3,12),goods(7,128,5),goods(8,128,5)};};
+        Mover m;Buyer b;
+        World known;known.bind(6,100,100,12,11,1,0,4,1000);known.now+=12000;known.put(rows(11));
+        auto o=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
+        check(!wants(known,*o),"mặc kiếm sai loại: giữ cả hai chùy, không bán");
+        World unknown;unknown.bind(6,100,100,12,11,0,0,4,1000);unknown.now+=12000;unknown.put(rows(11));
+        auto o2=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
+        check(!wants(unknown,*o2),"chưa biết nhánh: giữ mọi vũ khí");
+        World fits;fits.bind(6,100,100,12,11,1,0,4,1000);fits.now+=12000;fits.put({goods(1,10,1,3),goods(3,12),goods(4,11),goods(7,128,5),goods(8,128,5)});
+        auto o3=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
+        fits.tick(*o3);
+        check(fits.count(129)==1&&fits.sent.back().body=="17:3","mặc chùy đúng loại: bán chùy 12 kém hơn như cũ");
+    }
     {   // sell_where here ở map không thuộc sell_map_types: không bán.
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
         w.bind(38,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
