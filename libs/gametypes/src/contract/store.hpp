@@ -13,6 +13,10 @@
 
 namespace ktmbot::contracts {
 
+// status do worker ghi (mark_status): starting (đang vào game), online (trong game), disconnected (phiên kết thúc do mất
+// kết nối thật, server đóng, đăng nhập lỗi hay lỗi phiên trong bot, trong khi desired vẫn là online: bot ở ngoài game
+// và CHỜ người vận hành tắt rồi bật lại, không tự vào lại), quarantined (bộ não dừng, bot vẫn đứng trong game),
+// config_invalid, offline (người vận hành tắt hoặc worker thoát). Contract "luôn ở trong game" bỏ recovering.
 struct BotRecord {
     std::string id, world, group, account, profile, desired, status;
     std::int64_t role = 0;

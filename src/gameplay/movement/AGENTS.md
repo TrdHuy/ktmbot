@@ -78,7 +78,7 @@ Hành vi Mover khi cài đặt:
    mỗi lần cách ≥ 500 ms. Server đổi map thì báo qua `region_entry`/`region_entered` với `destination_map = to_map`,
    giống cổng; log `main-travel=PASS npc= from= to=`.
 4. Hộp thoại không phải của Lua (nhiệm vụ), không có 50005, hoặc sau lựa chọn cuối không đổi map trong `reply_ms`:
-   log `main-travel=REJECTED reason=...`, bỏ cạnh NPC đó tới khi đổi cấp hoặc đăng nhập lại, rồi lập lại đường.
+   log `main-travel=REJECTED reason=...`, bỏ cạnh NPC đó tới khi đổi cấp, rồi lập lại đường.
    Không `failed` chỉ vì một cạnh NPC hỏng khi còn đường khác.
 
 Cài đặt (PR `feat/di-an-toan`, các điểm owner chưa chốt dùng mặc định của contract):
@@ -91,13 +91,13 @@ Cài đặt (PR `feat/di-an-toan`, các điểm owner chưa chốt dùng mặc �
 - Chặng NPC: đứng trong 400 đơn vị của `NpcSpot` (ô đi được gần nhất nếu vị trí NPC không đi được), chờ thấy NPC tối
   đa `reply_ms`. Ý định `movement.travel` mở trước 50004; mỗi 50006 chỉ gửi khi hộp thoại mới của đúng NPC có lựa
   chọn `-selection`, cách lần gửi trước ≥ 600 ms. Server gửi 162 (`NotifyChangeMap`) thì trả 123 bằng chính trường
-  ktmcore dựng (như hồi sinh), chờ 123 phản hồi rồi báo `region_entry` với map trong 162; `region_entered` đóng
-  indeterminate và đăng nhập lại, nhịp đầu phiên mới đối chiếu map, tọa độ rồi đóng confirmed. Đến map khác `to_map`
-  thì vẫn nhận nhưng bỏ cạnh đó.
+  ktmcore dựng (như hồi sinh), chờ 123 phản hồi rồi báo `region_entry` với map trong 162; `region_entered` đối chiếu
+  map, tọa độ của 123 rồi đóng confirmed ngay trong phiên (contract "luôn ở trong game" bên dưới). Đến map khác
+  `to_map` thì vẫn nhận nhưng bỏ cạnh đó.
 - REJECTED (đóng ý định rejected theo snapshot): `dialog-not-lua` (hộp thoại không có lựa chọn, ví dụ nhiệm vụ),
   `selection-missing`, `no-dialog`, `no-next-dialog`, `no-map-change`, `map-change-rejected`; không gửi gì thì
-  `npc-not-visible`, `npc-unreachable`. Không phản hồi 123 trong `reply_ms` sau khi trả 162 thì indeterminate và đăng
-  nhập lại để đối chiếu, như cổng.
+  `npc-not-visible`, `npc-unreachable`. Không phản hồi 123 trong `reply_ms` sau khi trả 162 thì xử lý trong phiên như
+  cổng (contract "luôn ở trong game" bên dưới).
 - Còn phải qua map nguy hiểm thì vẫn đi và log `main-route=UNSAFE ... reason=strongest=<cấp>`. Chưa dùng Truyền
   Tống Phù và gói 50038.
 
@@ -173,8 +173,8 @@ Vậy client tin vị trí tự tính, và chỉ có 161 là sự thật từ se
    ý định bằng `Evidence::server`: `confirmed` nếu 161 trong sai số tới nơi, còn lại `rejected`, receipt có `161`.
    `stuck_recovery` bật thì sau `stuck_retry_ms` đi lại từ vị trí 161, tối đa `stuck_max_repaths` lần. Tắt thì bỏ mục
    tiêu và nêu lý do.
-7. **Lỗi thật mới đăng nhập lại.** Mất kết nối giữa chặng thì ý định thành `indeterminate`, đăng nhập lại và đối chiếu
-   ở fresh104 như hiện nay (`stuck_reload_timeout_ms`). Cổng và NPC dịch chuyển giữ nguyên.
+7. **Mất kết nối giữa chặng.** Ý định thành `indeterminate`, phiên kết thúc, bot không tự đăng nhập lại (contract
+   "luôn ở trong game" bên dưới). Lần bật lại sau đối chiếu bằng nhật ký ý định của Store.
 
 Tiêu chí xong: `tests/client_move_criteria_test.cpp` (Mover, ca log thật `nt-cfg`) và
 `src/persistence/tests/client_prediction_criteria_test.cpp` (Store). Hai test chạy ở mọi lần build.
@@ -210,3 +210,23 @@ lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên m�
 Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Owner chốt 24/12/2026: bot ở trong game như client thật, không tự đăng nhập lại vì bất kỳ lý do gì. Mover không có
+kết quả `reload` (`TickResult` không còn giá trị đó) và không chờ "phiên mới" để đối chiếu.
+
+| Việc | Trước | Sau (trong phiên) | Client / server |
+|---|---|---|---|
+| Qua cổng, server trả 123 (ErrorCode -1) | `region_entered` đóng indeterminate, worker đăng nhập lại, phiên mới đối chiếu | `region_entered` đối chiếu map, cửa ra theo tọa độ của 123 rồi đóng `confirmed` ngay, log `main-portal=PASS ... same-socket=1`; nhịp sau đi tiếp | Client đặt MapCode/PosX/PosY từ 123 rồi tải map, gửi 106, 124 trên cùng socket (`PlayZone_Network.cs:599-614, 4210-4223`, `:4180-4198`, `PlayZone_Network.cs:292-306`); server đặt `client.MapCode/PosX` trước khi gửi 123 (`ClientManager.cs:2067-2068, 2100`), 124 gọi `OnEnterMap` (`KT_TCPHandler_Map.cs:29-64`) |
+| Xa Phu: 162 → 123 → đổi map | Như cổng: đăng nhập lại để xác nhận | Như cổng: `region_entered` đóng `confirmed`, log `main-travel=PASS`, chặng sau ở nhịp kế | Client trả 162 bằng 123 (`PlayZone_Network.cs:1634-1641`, `BasePlayZone.cs:134-144`) |
+| Hết `reply_ms` mà không có 123 (cổng, Xa Phu) | indeterminate rồi `TickResult::reload` | Chờ thêm tối đa `stuck_reload_timeout_ms` trong phiên. Có 123 thì như trên. Không có: đóng indeterminate, log `main-portal=REJECTED`/`main-travel=REJECTED reason=no-map-change`, bỏ chặng, lập lại đường từ vị trí server đang báo, tối đa `stuck_max_repaths` lần; hết lượt thì bỏ mục tiêu (`idle` có lý do), không `failed` | Client chỉ báo lỗi và để người chơi bấm lại (`PlayZone_Network.cs:613-636`, `BasePlayZone.cs:118-128`) |
+| Chặng đi bộ quá hạn (`pending` kind move) | indeterminate rồi `reload` | Đóng theo vị trí đang tin (dự tính hoặc 161 của server): trong sai số thì `confirmed`, không thì `rejected` và đi lại như kẹt | Client tin vị trí tự tính, server sửa bằng 161 (`GScene_Network.cs:871-916`) |
+| Server tự chuyển map (không có `region_entry` khớp) | worker `suspend("server-map-transition-resync")` | Kết nối vẫn làm 106/124; `region_entered` trả false: Mover bỏ chặng dở (đóng rejected theo snapshot) và lập lại đường từ map mới | Client luôn làm theo 123 (`ServerMapConversion`) |
+| `interrupted` (phiên kết thúc) | Đặt `reloading`, chờ phiên mới đối chiếu | Đóng indeterminate, không giữ trạng thái chờ; Brain không có phiên sau | `PlayZone_Network.cs:41-59`: mất kết nối thì client dừng tự đi |
+
+`RegionEntry::cause`: `"portal"` cho cổng, `"travel"` cho chặng NPC.
+
+Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_gameplay_movement_in_game_criteria`, cờ
+`KTMBOT_IN_GAME_CRITERIA`): Xa Phu và cổng xác nhận trong cùng thế hệ kết nối; quá hạn không có 123 thì không
+`failed`, thử lại hoặc bỏ mục tiêu có lý do; đổi map lạ thì lập lại đường. PR cài đặt bỏ cờ cho test này.

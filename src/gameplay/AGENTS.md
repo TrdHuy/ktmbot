@@ -21,8 +21,7 @@ Builder (contract B3): dựng bằng `build::make_builder(data, {*mover, &clicks
 Builder vẫn được tick đầu mỗi nhịp để cộng điểm khi rảnh; khi `builder->status().busy` (giữa hội thoại vào phái hoặc
 chờ server xác nhận) thì `busy_except` tính cả builder như các con khác, để sống sót và nhặt đồ không chen hội thoại.
 Builder đang rảnh mà sống sót hoặc nhặt đồ đang dở thì bỏ tick builder ở nhịp đó, để hai bên không cùng điều khiển
-`Mover`. Chỉ bộ não tick builder (quest không tick); builder trả `failed` thì bộ não dừng với lý do của builder,
-`reload` thì chuyển cho worker.
+`Mover`. Chỉ bộ não tick builder (quest không tick); builder trả `failed` thì bộ não dừng với lý do của builder.
 
 Bộ não giữ một `ClickClock` chung (khoảng cách = khóa `item_click_ms` của config hành vi, cộng 500 ms sau gói 237 ghi lại túi; chưa có config thì không click) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
 
@@ -57,7 +56,7 @@ Contract config hành vi (`config/README.md`):
   schema, không ghi giá trị mặc định.
 - Tiêu chí xong: `python3 tests/behavior_hardcode_test.py . src/gameplay` và từng module con PASS.
 
-Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối chiếu hành trình dở chạy ở nhịp đầu của phiên mới (lỗi lộ ra ở nhịp đó, không chặn vào thế giới); `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
+Còn khác đường cũ: `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
 
 ## Contract dùng
 
@@ -78,3 +77,14 @@ Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối c
 Không gửi gói trực tiếp; chỉ con gửi qua `GameIo::send`. Không include phần cài đặt của con.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+- Bộ não sống đúng một phiên. Không có `TickResult::reload`: bộ não không chuyển kết quả đó từ con nào (các dòng
+  `if(r==TickResult::reload)return r;` bị xóa ở PR cài đặt).
+- `region_entry()` gom Survival ("revive") trước rồi Mover ("portal"/"travel"), chỉ để worker ghi `cause` vào log;
+  `region_entered(io)` chuyển cho con đang chờ, trả true nếu con đó xác nhận. Không con nào chờ thì trả false và báo
+  mọi con có việc gắn với map cũ (Mover bỏ chặng, Hunter bỏ mục tiêu ở nhịp sau vì map đổi) để lập lại kế hoạch.
+- `socket_closed` chuyển `interrupted` cho mọi con; không con nào giữ trạng thái chờ phiên mới.
+- Tiêu chí: test bảo vệ `tests/in_game_guard_test.py` và các tiêu chí của movement, combat; `brain_test.cpp` cập nhật
+  ca đổi map: false khi không chờ, không bao giờ xin đăng nhập lại.

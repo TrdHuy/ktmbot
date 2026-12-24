@@ -89,3 +89,12 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
 Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Hồi sinh về thành: server đổi map (162 → 123 → 106/124) trên cùng socket. `RecoverySession` xác nhận hồi sinh bằng máu
+và map của role sau 123 rồi trả quyền điều khiển (`working`), không trả `reload` (trước: `complete(...) && revive`
+xin worker đăng nhập lại). Client đóng khung hồi sinh khi nhận 123 (`PlayZone_Network.cs:599-602`) và chơi tiếp.
+`RegionEntry::cause` là `"revive"`. Mất kết nối khi đang chờ hồi sinh: đóng indeterminate (`interrupted`), không chờ
+phiên mới. Tiêu chí: test bảo vệ `tests/in_game_guard_test.py` (không còn `TickResult::reload`) và `survival_test.cpp`
+cập nhật ca hồi sinh: xác nhận cùng thế hệ kết nối.

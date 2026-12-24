@@ -43,15 +43,19 @@ struct GameIo {
     BotTracer* trace = nullptr;            // vết chi tiết của bot (dialog, hit, cast, hunt...); nullptr = không ghi
 };
 
-// Bộ não đang chờ server chuyển bot sang map khác (qua cổng, hồi sinh về thành) trong phiên session.
-struct RegionEntry { SessionIdentity session; int destination_map = 0; };
+// Lần đổi map bộ não đang chờ trong phiên (qua cổng, đi Xa Phu, hồi sinh về thành). cause là tên ổn định ghi vào log
+// `bot-session=map-change cause=`: "portal", "travel", "revive". Đổi map không có RegionEntry khớp là do server tự
+// chuyển bot (cause "server").
+struct RegionEntry { SessionIdentity session; int destination_map = 0; std::string cause; };
 
+// Contract "luôn ở trong game": không có kết quả nào xin worker đăng nhập lại. Mọi việc (đối chiếu vị trí, gỡ kẹt,
+// đòn bị từ chối, hồi sinh, xác nhận nhiệm vụ, cộng điểm) xử lý trong phiên đang có, như client thật.
 enum class TickResult : std::uint8_t {
     idle,     // không có gì để làm ở nhịp này
     working,  // đang làm, đã hoặc chưa gửi gói
-    reload,   // cần worker nạp lại trạng thái từ server (đăng nhập lại), không phải lỗi mạng
+    reload,   // CHUYỂN TIẾP — CẤM trả: PR cài đặt xóa giá trị này; test bảo vệ tests/in_game_guard_test.py kiểm
     done,     // xong mục tiêu được giao
-    failed    // dừng hẳn; lý do ở status().reason
+    failed    // dừng hẳn việc của module; lý do ở status().reason. Bot vẫn ở trong game (không đăng xuất)
 };
 
 struct CapabilityStatus {
@@ -67,7 +71,8 @@ public:
     // Mỗi gói server gửi về, sau khi ktmcore đã cập nhật World.
     virtual void observe(const ktmcore::serialization::Frame& frame,
                          const ktmcore::session::WorldEvent& event, const GameIo& io) = 0;
-    // Mất kết nối hoặc mất lease: ý định đang chờ phải được đóng là indeterminate, không gửi lại.
+    // Phiên kết thúc (người vận hành tắt bot hoặc mất kết nối thật): ý định đang chờ phải được đóng là indeterminate,
+    // không gửi lại. Không có phiên sau cho cùng đối tượng: không giữ trạng thái "chờ đối chiếu ở phiên mới".
     virtual void interrupted(const FinishIntent& finish) = 0;
     [[nodiscard]] virtual CapabilityStatus status() const = 0;
     // Config hành vi hiệu lực (contract config-hanh-vi, config/README.md). Worker gọi trên Brain trước nhịp đầu và mỗi
@@ -86,21 +91,26 @@ public:
     [[nodiscard]] virtual std::string activity() const = 0;
     // Có được gửi xung vị trí 112 ở nhịp này không. Client gửi 112 mỗi 800 ms cả lúc đang đi, với vị trí tự tính
     // (Client GScene.cs:37-42, GScene_BackgroundWork.cs:68-84, TCPGame.cs:539-559); bot cũng gửi khi Mover đang đi bộ
-    // (Mover::walking). Không gửi khi đang qua cổng/NPC, đang chờ đối chiếu sau khi đăng nhập lại, hoặc đang hồi phục.
+    // (Mover::walking). Không gửi khi đang qua cổng/NPC (chờ server đổi map) hoặc đang hồi phục.
     [[nodiscard]] virtual bool scene_pulse_allowed() const = 0;
 
     // Vòng đời phiên, worker gọi theo thứ tự: role_loaded → (region_entry/region_entered)* → socket_closed.
-    // Server tải role (104) ở phiên mới, trước 105. false thì worker dừng vào thế giới, không gửi lại gì
+    // Mỗi đối tượng Brain sống đúng một phiên: socket_closed là lần gọi vòng đời cuối; bật lại bot thì worker dựng
+    // Brain mới. Ý định dở của lần chạy trước đối chiếu bằng nhật ký ý định của Store ở role_loaded.
+    // Server tải role (104), trước 105. false thì worker kết thúc phiên (SessionEnd bot_fault), không gửi lại gì
     // (lý do ở status().reason, ví dụ đối chiếu di chuyển dở thất bại).
     [[nodiscard]] virtual bool role_loaded(const GameIo& io) = 0;
-    // Khi server báo cần đồng bộ map: có giá trị nghĩa là bộ não đang chờ đúng lần chuyển này; worker
-    // gửi 106 rồi 124 cho destination_map. Không có giá trị thì worker suspend("server-map-transition-resync").
+    // Lần đổi map bộ não đang chờ (cổng, Xa Phu, hồi sinh), để worker ghi cause vào log. Worker KHÔNG dùng nó để
+    // duyệt: server đổi map thì kết nối luôn làm theo trong phiên (ConnectionHooks::on_map_change).
     [[nodiscard]] virtual std::optional<RegionEntry> region_entry() const = 0;
-    // Sau khi server đặt bot lên lưới map mới. true: đã ghi nhận, worker đăng nhập lại để server xác nhận
-    // (log main-portal-region=PASS); false: worker suspend vì mất quyền.
+    // Server đã đặt bot lên lưới map mới, cùng socket, cùng thế hệ; map và tọa độ trong io.view là của gói 123 (như
+    // client ServerMapConversion đặt RoleData.MapCode/PosX/PosY, PlayZone_Network.cs:4210-4223). Bộ não xác nhận việc
+    // đang chờ ngay bằng view này. true: đây là lần đổi map đang chờ và đã xác nhận; false: server tự chuyển bot (GM,
+    // script, bị đưa về thành): bộ não bỏ việc dở gắn với map cũ (đóng ý định rejected/indeterminate theo bằng chứng)
+    // và lập lại kế hoạch từ vị trí mới. Cả hai trường hợp worker giữ phiên, không đăng nhập lại.
     [[nodiscard]] virtual bool region_entered(const GameIo& io) = 0;
-    // Socket cũ đã hủy (mất mạng, mất lease, đóng chủ động). Không gọi khi chỉ xin nạp lại trong cùng phiên.
-    // Ý định đang chờ của phiên old đóng là indeterminate qua finish; now_ms để tính hạn thử lại.
+    // Phiên kết thúc (người vận hành tắt bot, mất lease, mất kết nối thật). Ý định đang chờ của phiên old đóng là
+    // indeterminate qua finish. Không có phiên mới cho Brain này.
     virtual void socket_closed(const SessionIdentity& old, std::uint64_t now_ms, const FinishIntent& finish) = 0;
 };
 

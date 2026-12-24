@@ -31,10 +31,11 @@
         virtual ~FrameSink() = default;
         // Mọi khung đi qua kết nối của bot, cả trước khi vào game. Bên nhận tự lọc.
         virtual void frame(FrameDirection direction, int command, std::span<const std::uint8_t> body) = 0;
-        // Kết nối của bot đóng. reason là một trong:
-        //   "bot dừng"           dừng chủ động (lệnh dừng, mất lease); bot không quay lại phiên này;
-        //   "bot vào lại phiên"   worker chủ động đăng nhập lại (nạp lại map), sẽ có phiên mới ngay;
-        //   "bot mất kết nối"     lỗi mạng hoặc server đóng; worker có thể kết nối lại.
+        // Kết nối của bot đóng (đúng một lần mỗi phiên). reason là một trong:
+        //   "bot dừng"           người vận hành tắt bot, mất lease hoặc worker thoát;
+        //   "bot mất kết nối"     phiên kết thúc vì mạng, server đóng, đăng nhập lỗi hay lỗi phiên; bot ở ngoài game
+        //                         (status disconnected) tới khi người vận hành tắt rồi bật lại.
+        // Worker không bao giờ tự đăng nhập lại; phiên sau (nếu có) chỉ tới sau lần bật lại trên dashboard.
         virtual void disconnected(const std::string& reason) = 0;
     };
     class FrameTap {

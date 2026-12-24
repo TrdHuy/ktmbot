@@ -4,11 +4,11 @@ Trạng thái: đang chuyển (refactor/module). Khi đổi thành `đã chuyể
 
 ## Làm gì
 
-Một kết nối game của một bot: đăng nhập SDK, chọn role, vào thế giới, nhịp tim, xung vị trí, qua cổng và đăng nhập lại có giới hạn. Bọc ktmcore; không ra quyết định gameplay.
+Một kết nối game của một bot: đăng nhập SDK, chọn role, vào thế giới (đúng một lần), nhịp tim, xung vị trí, đổi map trong phiên. Không bao giờ tự đăng nhập lại. Bọc ktmcore; không ra quyết định gameplay.
 
 ## Contract cung cấp
 
-`make_connection_pool(max_auth)` trả `contracts::ConnectionPool`; `open(config)` trả `contracts::GameConnection` (`libs/gametypes/src/contract/connection.hpp`). Worker gắn `ConnectionHooks` để duyệt chuyển vùng, nhận role và đóng ý định khi mất kết nối.
+`make_connection_pool(max_auth)` trả `contracts::ConnectionPool`; `open(config)` trả `contracts::GameConnection` (`libs/gametypes/src/contract/connection.hpp`). Worker gắn `ConnectionHooks` để được báo nhận role, vào game, đổi map và phiên kết thúc (`on_ended` kèm `SessionEnd`).
 
 ## Contract dùng
 
@@ -48,3 +48,30 @@ trong `src/` không include).
 Không chứa luật chơi. Không đọc store. Không ghi mật khẩu/token ra log.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Owner chốt 24/12/2026: một `GameConnection` đăng nhập đúng một lần. Bảng dưới là mọi đường tới đăng nhập lại của
+`connection_pool.cpp` hiện tại và cách thay.
+
+| Chỗ (hiện tại) | Lý do | Sau |
+|---|---|---|
+| `suspend()` (`connection_pool.cpp:438-455`): `backoff`, `recoveries_`, `reconnect_budget`, `async-bot-retry=` | Mọi lỗi đều hẹn đăng nhập lại sau `retry_backoff_ms`, tới hết ngân sách thì `failed` | `end(SessionEnd)`: gọi `on_ended` một lần, hủy socket, pha `ended`, không hẹn gì. `poll()` ở `ended` không gọi `request_auth` |
+| `reload()` (`:430-437`) | Worker xin nạp lại | Xóa |
+| `tick()` online, `map_resync_required` mà `approve_region_entry` false (`:345-357`) | `suspend("server-map-transition-resync")` | Server đã gửi 123 thành công thì luôn `begin_region_entry`, gửi 106 (pha `connecting`, trạng thái `changing-map`), báo `on_map_change`. Như client `ServerMapConversion` (`PlayZone_Network.cs:599-614, 4210-4223`) |
+| 106 trong `region_play` bị từ chối (`:152-157`) | Ném lỗi → `suspend` | Chỉ lỗi giao thức thật (106 không đúng role) mới `end(bot_fault)`; không có duyệt của gameplay |
+| `region_sync` xong (`:336-339`) | Gọi `on_region_entered`, ai không `reload` thì `suspend("portal region sync lost authority")` | Về `online` trên cùng socket, cùng `auth_generation_`, rồi gọi `on_region_entered`. Không `suspend` |
+| Gửi 124 lỗi (`:330`), hàng đợi nhịp tim đầy (`:362`) | `suspend` | `end({bot_fault, ...})` |
+| Thiếu ACK nhịp tim 60 s (`:363`), quá hạn bước đăng nhập (`:366`), lỗi socket / không nối được (`on_network`, SDK) | `suspend` → đăng nhập lại | `end({network, ...})` |
+| Server đóng socket (EOF) | `suspend` | `end({server_closed, reason, server_code})`; `server_code` là mã của gói báo lỗi cuối server gửi trước khi đóng nếu có |
+| SDK hoặc GameServer từ chối (`on_auth` lỗi, 100/101/102/104 sai) | `suspend` → thử lại | `end({login_rejected, ...})` |
+| `close()` | `offline` | `end({operator_stop, "bot dừng"})` rồi `ended` |
+
+`ConnectionConfig` không còn `reconnect_budget`, `retry_backoff_ms`; `ConnectionMetrics` không còn `reconnects`;
+`ConnectionPhase` không còn `backoff`, `failed` (thay bằng `ended`). Log `gameplay-session-reload`, `async-bot-retry`,
+`async-bot-quarantined` bỏ; session in `session-ended=<bot> cause=<tên> code=<mã> reason=<lý do>` một lần.
+
+Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `session_in_game_criteria`, cờ `KTMBOT_IN_GAME_CRITERIA`):
+SDK không nối được thì `ended` với `network` sau đúng một lượt đăng nhập, `on_ended` một lần, poll tiếp vài giây vẫn
+một lượt; `close()` khi chưa vào game cho `operator_stop`; trace không chứa mật khẩu. Test bảo vệ
+`tests/in_game_guard_test.py` không thấy `reload(`, `suspend(`, `reconnect_budget`, `backoff`. PR cài đặt bỏ cờ.

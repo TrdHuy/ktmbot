@@ -113,7 +113,7 @@ Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị 
 - Manager: `GET /behavior/effective?id=<bot>` thêm trường `running`:
   `{"sha","values","worker","applied_ms","checked_ms","file_ok","problems","matches"}` với `values` là object nguyên văn
   của worker, `problems` là mảng, `matches = (running.sha == sha)` (`sha` của bản manager vừa hợp nhất, rỗng khi file
-  sai). Không có dòng, hoặc trạng thái bot không phải `starting`/`online`/`recovering` (dòng cũ do worker chết giữa
+  sai). Không có dòng, hoặc trạng thái bot không phải `starting`/`online` (dòng cũ do worker chết giữa
   chừng) thì `running: null`. Các trường cũ giữ nguyên.
 - Dashboard (`scripts/dashboard/README.md`, mục "Hành vi từng bot"): `GET /api/bot` chuyển `running` vào
   `behavior.running`.
