@@ -60,6 +60,12 @@ public:
         at_=now;not_before_=std::max(not_before_,now+g);
     }
     void bag_rewritten(std::uint64_t now){rewritten_=true;rewritten_at_=now;}
+    // Server giữ MỘT mốc click cho cả hội thoại và vật phẩm (KPlayer.LastClickDialog): trả lời hội thoại NPC
+    // (50006, KT_TCPHandler_NPCAndItem.cs:345-350), hội thoại vật phẩm (50031, :505-510) và dùng vật phẩm (160, :660-668)
+    // đều ghi mốc đó, và gói đến sớm hơn DialogClickDelay/ItemClickDelay (500 ms, KTGlobal.cs:300, 305) bị bỏ im lặng.
+    // Ca 175 ngày 24/12/2026: nhận nhiệm vụ 137 (50006) rồi ăn 128 (160) sau 418 ms, server bỏ gói ăn, ý định
+    // b4.food.use hết hạn và bot bị khóa. Vì vậy mọi gói đã gửi trong ba loại này đều ghi nhịp chung.
+    void sent(int command,std::uint64_t now){if(command==50006||command==50031||command==160)note(now);}
     void session_bound(){rewritten_=false;rewritten_at_=0;}
 };
 
@@ -138,7 +144,17 @@ public:
         // Không gửi khi đang qua cổng/NPC, chờ đối chiếu sau khi đăng nhập lại, hoặc đang hồi phục.
         return (!mover_->status().busy||mover_->walking())&&!survival_->status().busy;
     }
-    TickResult tick(GameIo& io)override{
+    // Mọi con gửi qua đây để nhịp click chung thấy cả hội thoại NPC (xem SharedClicks::sent).
+    TickResult tick(GameIo& outer)override{
+        const contracts::Send send=[&](int command,std::span<const std::uint8_t> body){
+            const bool ok=outer.send&&outer.send(command,body);
+            if(ok)clicks_.sent(command,outer.now_ms);
+            return ok;
+        };
+        GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,outer.start,outer.finish,send,outer.trace};
+        return decide(io);
+    }
+    TickResult decide(GameIo& io){
         if(failed_)return TickResult::failed;
         // Không có giá trị dự phòng: chưa có config hành vi thì chưa ra quyết định nào.
         if(!config_)return TickResult::idle;

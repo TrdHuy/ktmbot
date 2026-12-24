@@ -44,12 +44,16 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     return r.config;
 }
 struct Counts { unsigned ticks=0,observed=0,configs=0,interrupted=0; bool wants=false;
-                 std::shared_ptr<const c::BehaviorConfig> config; };
+                 std::shared_ptr<const c::BehaviorConfig> config; g::ClickClock* clicks=nullptr; int send=0; };
 struct MockOutfitter final : g::Outfitter {
     Counts& n;explicit MockOutfitter(Counts& c):n(c){}
     bool wants_turn(const c::GameIo&)const override{return n.wants;}
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg)override{++n.configs;n.config=std::move(cfg);}
-    c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::working;}
+    c::TickResult tick(c::GameIo& io)override{
+        ++n.ticks;
+        if(n.send){const std::uint8_t body[1]{};check(io.send(n.send,body),"gửi gói thử");n.send=0;}
+        return c::TickResult::working;
+    }
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{++n.observed;}
     void interrupted(const c::FinishIntent&)override{++n.interrupted;}
     c::CapabilityStatus status()const override{return {false,"outfitter giả"};}
@@ -75,7 +79,7 @@ struct Rig {
         g::BrainConfig config;
         g::brain_detail::Children children;
         children.outfitter=[this](std::shared_ptr<const c::GameData> d,g::Mover&,g::Buyer&,g::ClickClock* k)
-            ->std::unique_ptr<g::Outfitter>{check(d&&k,"Outfitter nhận GameData và nhịp click chung");return std::make_unique<MockOutfitter>(outfit);};
+            ->std::unique_ptr<g::Outfitter>{check(d&&k,"Outfitter nhận GameData và nhịp click chung");outfit.clicks=k;return std::make_unique<MockOutfitter>(outfit);};
         children.crafter=[this](std::shared_ptr<const c::GameData> d,g::Buyer&)
             ->std::unique_ptr<g::Crafter>{check(bool(d),"Crafter nhận GameData");return std::make_unique<MockCrafter>(craft);};
         auto data=std::make_shared<Data>();
@@ -138,6 +142,23 @@ int main(int argc,char** argv){try{
         r.brain->set_behavior_config(behavior(R"({"activity_check_ms": 60000})"));
         (void)r.tick();
         check(r.brain->activity()==first,"config bật lại thì chọn lại ngay ở nhịp kế tiếp");
+    }
+    {   // Ca 175 ngày 24/12/2026 (ktt1995a11, ktt933feb1): trả lời hội thoại nhận nhiệm vụ 137 (50006) rồi 418 ms sau
+        // ăn 128 (160); server dùng chung một mốc click (LastClickDialog) nên bỏ gói ăn, ý định ăn hết hạn, bot bị khóa.
+        // Gói hội thoại do bất kỳ con nào gửi cũng phải giữ nhịp click chung như gói dùng vật phẩm.
+        for(int command:{50006,50031,160}){
+            Rig r;r.brain->set_behavior_config(behavior());
+            r.outfit.wants=true;
+            check(r.outfit.clicks&&r.outfit.clicks->ready(r.now+600),"chưa gửi gì thì click được");
+            r.outfit.send=command;
+            check(r.tick()==c::TickResult::working&&r.outfit.ticks==1,"Outfitter được lượt và gửi gói");
+            check(!r.outfit.clicks->ready(r.now+418),"gói "+std::to_string(command)+" giữ nhịp click: 418 ms sau chưa được dùng vật phẩm");
+            check(r.outfit.clicks->ready(r.now+500),"đủ item_click_ms sau gói "+std::to_string(command)+" thì click được");
+        }
+        {   Rig r;r.brain->set_behavior_config(behavior());
+            r.outfit.wants=true;r.outfit.send=131;(void)r.tick();
+            check(r.outfit.clicks->ready(r.now+1),"gói khác (131 mặc đồ) không giữ nhịp click");
+        }
     }
     std::cout<<"gameplay-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-brain=FAIL "<<e.what()<<"\n";return 1;}}
