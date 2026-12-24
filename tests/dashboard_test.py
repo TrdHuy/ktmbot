@@ -183,6 +183,23 @@ class SourceTest(unittest.TestCase):
         self.assertEqual({b['id']: b['state'] for b in self.source.snapshot(0)['bots']},
                          {'off': 'offline', 'stopping': 'stopping', 'bad': 'quarantined', 'paused': 'paused'})
 
+    def test_dead_worker_left_running_status(self):
+        # Ca thật 25/12 (qa175): ktd1dd31b5 đặt Dừng, không worker nào giữ, DB vẫn ghi online/recovering/starting từ 20/12.
+        add_bot(self.db, 'ktd1dd31b5', desired='offline', status='online', lease=-1)
+        add_bot(self.db, 'ktd20b7933', desired='offline', status='recovering', lease=None)
+        add_bot(self.db, 'ktddcb5701', desired='offline', status='starting', lease=-1)
+        add_bot(self.db, 'lost', status='online', lease=-1)
+        add_bot(self.db, 'clean', desired='offline', status='offline', lease=-1)
+        add_bot(self.db, 'playing', status='online')
+        add_bot(self.db, 'bad', desired='offline', status='quarantined', lease=-1)
+        got = {b['id']: (b['state'], b['stale']) for b in self.source.snapshot(0)['bots']}
+        self.assertEqual(got, {'ktd1dd31b5': ('offline', 'online'), 'ktd20b7933': ('offline', 'recovering'),
+                               'ktddcb5701': ('offline', 'starting'), 'lost': ('lost', 'online'),
+                               'clean': ('offline', None), 'playing': ('online', None), 'bad': ('offline', None)})
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text()
+        self.assertIn('Tắt đột ngột, trạng thái cũ', page)
+        self.assertEqual(page.count('staleText(b'), 2)   # hàng trong bảng và ô Trạng thái ở trang chi tiết
+
     def test_idle_alert(self):
         add_bot(self.db, 'a', 11)
         add_intent(self.db, 'a', '1', 'b1.move', 'task=100', 'confirmed', 'server move task=100;map=6', age=50000)
