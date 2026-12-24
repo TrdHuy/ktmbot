@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tiêu chí xong của PR cài đặt nhật ký trên dashboard (contract nhat-ky-bot, scripts/dashboard/README.md mục
-"Nhật ký từng bot"). CTest dashboard_journal_criteria, chỉ có khi bật -DKTMBOT_JOURNAL_CRITERIA=ON; PR cài đặt bỏ cờ.
+"Nhật ký từng bot"). CTest dashboard_journal_criteria, chạy ở mọi lần build (PR cài đặt đã bỏ cờ KTMBOT_JOURNAL_CRITERIA).
 
 Gồm ba phần:
 - Source đọc file nhật ký: lọc, nhiều file, nhiều ngày, che bí mật, từ chối id lạ.

@@ -138,7 +138,7 @@ Root `worker_app.cpp`:
 
 Tiêu chí xong của PR cài đặt:
 
-- `tests/journal_criteria_test.cpp` (CTest `module_worker_journal_criteria`, cờ `KTMBOT_JOURNAL_CRITERIA`) đạt với
+- `tests/journal_criteria_test.cpp` (CTest `module_worker_journal_criteria`, chạy ở mọi lần build) đạt với
   `JournalBook` giả. Test kiểm:
   - có `session` `login-start` và `login-ok`, mỗi loại đúng một dòng, sau dòng giới hạn;
   - có `intent` và `result` đúng id;
@@ -146,7 +146,7 @@ Tiêu chí xong của PR cài đặt:
   - `limits` đổi khi config đổi;
   - có `error` khi bộ não ném;
   - `hide` được gọi với mật khẩu trước mọi `record`, và mật khẩu không xuất hiện trong text.
-- PR cài đặt bỏ cờ cho test này.
+- PR cài đặt `feat/nhat-ky-bot` đã bỏ cờ `KTMBOT_JOURNAL_CRITERIA`.
 
 ## Build và test riêng
 
