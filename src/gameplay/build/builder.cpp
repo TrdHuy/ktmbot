@@ -771,11 +771,17 @@ public:
             return TickResult::idle;
         }
         if (!io.budget.can_dispatch(io.view) || !io.start || !io.finish) return TickResult::idle;
+        // Nhật ký chỉ nhận một ý định dở mỗi bot (store.hpp start_gameplay_intent): đang chờ xác nhận cộng kỹ năng thì
+        // chỉ đối chiếu nó, không mở cộng tiềm năng, và ngược lại. Ca 175 ngày 24/12/2026 (ktt1995a11, ktt933feb1 vừa
+        // vào phái): 50001 về lúc 45001 đang chờ, builder xin ý định build.potential năm lần liền và bị từ chối cả năm.
+        if (potential_) (void)tick_potential(io, *r);
+        if (skill_) (void)tick_skills(io, *r);
+        if (potential_ || skill_) return TickResult::working;
         // Cộng điểm là việc nền: không chen khi Mover đang có việc, và lùi lại khi nhật ký từ chối.
-        if (!potential_ && !skill_ && (ports_.mover.status().busy || io.now_ms < spend_after_)) return TickResult::idle;
-        // potential_auto, skill_auto tắt: không cộng mới (ý định đang chờ vẫn được đối chiếu tới xong).
-        if ((potential_ || config_->flag("potential_auto")) && tick_potential(io, *r)) return TickResult::working;
-        if ((skill_ || config_->flag("skill_auto")) && tick_skills(io, *r)) return TickResult::working;
+        if (ports_.mover.status().busy || io.now_ms < spend_after_) return TickResult::idle;
+        // potential_auto, skill_auto tắt: không cộng mới.
+        if (config_->flag("potential_auto") && tick_potential(io, *r)) return TickResult::working;
+        if (config_->flag("skill_auto") && tick_skills(io, *r)) return TickResult::working;
         return potential_ || skill_ ? TickResult::working : TickResult::idle;
     }
 

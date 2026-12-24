@@ -74,6 +74,10 @@ phái không có loại đó, hoặc `role_id`, thì chọn theo mã nhân vật
 
 ### Cộng điểm tiềm năng
 
+Nhật ký chỉ nhận một ý định dở mỗi bot, nên builder chỉ mở một ý định cộng điểm mỗi lúc: đang chờ xác nhận cộng kỹ năng
+thì không xin cộng tiềm năng, và ngược lại (ca 175 ngày 24/12/2026: xin `build.potential` lúc 45001 đang chờ, bị từ chối
+liên tục).
+
 Chỉ khi đã vào phái, biết nhánh và `potential_auto` bật. Điểm còn lại đọc từ báo cáo thuộc tính của server (50001, trường 1 của
 `RoleAttributes`), không suy từ cấp. Có điểm thì gửi một gói 516 (`Outgoing::allocate`) với
 điểm chia theo `potential_mode`, đổi sang thứ tự của `CSPropAddPoint` (Sức mạnh, Nội công, Thân pháp, Ngoại công).

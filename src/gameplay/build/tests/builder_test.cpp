@@ -237,6 +237,37 @@ static void points(){
     check(std::get<I>((*row)[0].second.data)==1&&std::get<s::Object>((*row)[1].second.data)==expect,"nhánh 1, 128 +10 (trần cấp 10), 126 +1");
 }
 
+// Ca 175 ngày 24/12/2026 (ktt1995a11, ktt933feb1 vừa vào phái ở cấp 12): đang chờ server xác nhận cộng kỹ năng (45001)
+// thì báo cáo thuộc tính 50001 về có 110 điểm tiềm năng; builder cũ xin ý định build.potential ngay ở mỗi nhịp và nhật ký
+// (một ý định dở mỗi bot) từ chối liên tục ("build.potential: nhật ký từ chối ý định"). Giờ đợi 45001 xong mới cộng.
+static void one_intent_at_a_time(){
+    Bot bot(data(),false,0,R"("build_branch":1)");
+    bot.w.journal=true;
+    bot.w.bind(1,10,10,{},12,7);
+    auto& role=bot.w.receiver.world.character.role;
+    std::erase_if(role.fields,[](const auto& p){return p.first==28;});
+    role.fields.push_back({28,{s::List{s::Value{s::Object{{2,{I(128)}},{3,{I(0)}}}},s::Value{s::Object{{2,{I(126)}},{3,{I(0)}}}}}}});
+    role.set(49,3);
+    // Chưa biết điểm tiềm năng: hỏi 50001 (không phải ý định); cùng lúc có điểm kỹ năng thì cộng kỹ năng.
+    for(int i=0;i<3&&bot.w.intents.empty();++i)bot.w.tick(*bot.b);
+    check(bot.w.intents==std::vector<std::string>{"build.skills"}&&bot.w.sent.back()==45001,"cộng kỹ năng 45001 trước");
+    ktmcore::session::WorldEvent ev;
+    ev.profile.row=s::Object{{1,{s::Object{{1,{I(110)}}}}}};
+    bot.w.with([&](c::GameIo& io){bot.b->observe({50001,{}},ev,io);return 0;});
+    for(int i=0;i<5;++i)check(bot.w.tick(*bot.b,30)==c::TickResult::working,"đang chờ 45001 thì bận");
+    check(bot.w.refused.empty(),"đang chờ 45001 thì không xin ý định cộng tiềm năng (nhật ký không từ chối lần nào)");
+    check(bot.w.intents.size()==1&&bot.w.sent.back()==45001,"chưa gửi 516 khi 45001 chưa xác nhận");
+    // Server xác nhận kỹ năng (45000 với cấp mới) rồi mới cộng tiềm năng.
+    std::erase_if(role.fields,[](const auto& p){return p.first==28;});
+    role.fields.push_back({28,{s::List{s::Value{s::Object{{2,{I(128)}},{3,{I(3)}}}},s::Value{s::Object{{2,{I(126)}},{3,{I(0)}}}}}}});
+    role.set(49,0);
+    bot.w.with([&](c::GameIo& io){bot.b->observe({45000,{}},{},io);return 0;});
+    for(int i=0;i<4&&bot.w.intents.size()<2;++i)bot.w.tick(*bot.b);
+    check(bot.w.outcomes.size()==1&&bot.w.outcomes.back()==c::RequestPhase::confirmed,"45001 xác nhận");
+    check(bot.w.intents.size()==2&&bot.w.intents.back()=="build.potential"&&bot.w.sent.back()==516,"xong 45001 thì cộng tiềm năng 516");
+    check(bot.w.refused.empty(),"không có ý định nào bị nhật ký từ chối");
+}
+
 // Chưa nhận config hành vi: không nhận việc, tick failed với lý do, không gửi gì.
 static void unconfigured(){
     Bot bot(data(),false,0,"",false);
@@ -329,6 +360,6 @@ static void skill_orders(){
 
 int main(){try{
     npc_path();female();item_path();disconnect();rejected();points();
-    unconfigured();chosen();join_via();potential_modes();skill_orders();
+    unconfigured();chosen();join_via();potential_modes();skill_orders();one_intent_at_a_time();
     std::cout<<"gameplay-build=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-build=FAIL "<<e.what()<<"\n";return 1;}}

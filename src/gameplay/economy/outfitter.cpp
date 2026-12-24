@@ -94,12 +94,31 @@ class GearOutfitter final : public Outfitter {
     }
     // Đồ thừa được bán theo sell_kinds (unwearable: không bao giờ mặc được theo phái, nhánh, giới tính; worse: không
     // hơn món đang mặc cùng vị trí) và sell_forged (tắt thì giữ món đã cường hóa).
+    // Vũ khí nhánh cần thì không bán. Vừa vào phái mà server chưa báo nhánh (RoleData 45) thì chưa biết loại vũ khí nào
+    // dùng được kỹ năng: giữ mọi vũ khí. Biết nhánh mà vũ khí đang mặc sai loại thì giữ vũ khí đúng loại (plan_equip mặc
+    // nó), không so equip_value với món đang mặc. Ví dụ server tặng Phi đao và Tụ Lí Tiễn khi vào Đường Môn
+    // (ItemManager.AddFactionItem), bot cũ bán ngay vì rẻ hơn kiếm đang mặc.
+    std::set<int> branch_weapons(const std::vector<BagRow>& rows,const Wearer& who)const{
+        std::set<int> keep;
+        if(who.faction<=0)return keep;
+        const auto factions=data_->factions();
+        const auto* r=route(factions,who.faction,who.route);
+        const auto cats=r?route_weapon_categories(*data_,*r):std::set<int>{};
+        if(r&&cats.empty())return keep;
+        for(const auto& row:rows)
+            if(row.slot==3)if(const auto* d=data_->item(int(row.item));r&&d&&cats.contains(d->category))return keep;
+        for(const auto& row:rows){
+            const auto* d=row.slot<0?data_->item(int(row.item)):nullptr;
+            if(d&&equip_slot(*d)==3&&(!r||cats.contains(d->category)))keep.insert(d->id);
+        }
+        return keep;
+    }
     std::vector<std::int64_t> surplus(const std::vector<BagRow>& rows,const Wearer& who)const{
         Wearer any_level=who;any_level.level=INT_MAX;
         const auto& kinds=config_->list("sell_kinds");
         const bool unwearable=std::ranges::find(kinds,"unwearable")!=kinds.end(),worse=std::ranges::find(kinds,"worse")!=kinds.end();
         std::vector<std::int64_t> out;
-        for(auto db:surplus_equipment(*data_,who,gear(rows),{})){
+        for(auto db:surplus_equipment(*data_,who,gear(rows),branch_weapons(rows,who))){
             const auto* row=find(rows,db);
             if(!row||expires(*row)||skip_.contains(db))continue;
             if(row->forge>0&&!config_->flag("sell_forged"))continue;
@@ -566,7 +585,11 @@ public:
         }
     }
     void interrupted(const c::FinishIntent& finish)override{
-        bound_={};moving_=false;
+        bound_={};
+        // Mover còn chặng dở (cổng chờ đăng nhập lại) chỉ đối chiếu khi được tick ở phiên mới, như MainQuest giữ moving_:
+        // giữ lượt đi và việc đang làm, nếu không Mover bận mãi và mọi con khác đứng chờ.
+        if(!pending_&&moving_&&mover_.status().busy)return;
+        moving_=false;
         if(pending_){(void)close(finish,c::RequestPhase::indeterminate,"connection lost; no replay");pending_.reset();}
         forget();
     }
