@@ -175,6 +175,20 @@ nhiêu vì `SkillDef` chưa có chi phí. `load_game_data` điền thêm hai tr�
   194, 199, 205. Với config server hiện tại mong đợi 194 (`kaitianshi`): `cost_type` 1, cấp 1 là 2, cấp 10 là 10, cấp
   20–50 là 20; 199 (`kunhuyunxiao`): cấp 1 là 10, cấp 4 là 23, cấp 10–50 là 50; đòn thường 1..6 (`normalattack`) rỗng.
 
+## Quyền tổ đội của map (contract B6)
+
+Thay bảng map viết tay trong `party.txt` của lượt chạy QA (quyền tạo, mời, vào, rời đội theo map):
+
+- `MapInfo::team` (`TeamRules`): thẻ `<Team>` của `MapConfig/<map>/MapSetting.xml`, đúng bảy thuộc tính server đọc
+  (`AllowTeam`, `AllowCreateTeam`, `AllowInviteToTeam`, `AllowJoinTeam`, `AllowLeaveTeam`, `AllowKickFromTeam`,
+  `AllowChangeTeamLeader`; `GameServer KiemThe/Logic/Map/GameMap.cs:375-381`). Giá trị `"true"`/`"false"` không phân
+  biệt hoa thường như `bool.Parse`. Thiếu thẻ hoặc thuộc tính thì cờ đó `false`, nạp vẫn được (server sẽ hỏng ở map đó,
+  bot không thao tác đội). 292/292 MapSetting.xml của config QA có thẻ này.
+- Đội tối đa 6 người là hằng của server (`KTTeamManager.MaxTeamSize`, `Logic/Manager/Player/Features/KTTeamManager.cs:17`),
+  không có trong config: module tổ đội ghi hằng kèm dòng trích dẫn, không đặt ở đây.
+- Tiêu chí xong: `src/tests/team_map_load_test.cpp` (test `gamedata_team_map`, cờ `KTMBOT_B6_CRITERIA`) đạt và bỏ cờ
+  cho test này; `real_config_probe` in thêm `team` của map 6 và một map `AllowTeam = false`.
+
 ## Config hành vi (contract config-hanh-vi)
 
 Thay `Behavior` cứng và `PolicyValues` (đã xóa ở bước 8) bằng config JSON theo schema, mỗi bot một file (chi tiết ở

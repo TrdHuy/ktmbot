@@ -24,7 +24,10 @@ namespace ktmbot::contracts {
 
 // Phiên bản schema code này hiểu. Khác "x-version" của file schema thì không nạp. Tăng khi thêm, bớt, đổi tên hoặc
 // đổi kiểu khóa (kèm bước chuyển file ghi đè cũ, config/README.md mục "Đổi schema").
-inline constexpr int kBehaviorSchemaVersion = 2;   // 2: thêm party_mode, party_partner
+// 2: thêm party_mode, party_partner. 3: B5 Nghĩa Quân (#94). 4: hái vật (#97). 5: B6 đi theo đội trưởng, gia tộc,
+// bang hội (follow_*, social_retry_ms, family_*, guild_*; party_partner tối đa 5). Thứ tự merge #94 → #97 → B6; PR nào
+// merge lệch thứ tự thì lấy bản tiếp theo của bản đang có trên nhánh tích hợp.
+inline constexpr int kBehaviorSchemaVersion = 5;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false

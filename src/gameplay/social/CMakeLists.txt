@@ -33,3 +33,13 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_social_party_lane COMMAND ktmbot-gameplay-social-party-lane-test)
 endif()
+# Tiêu chí xong của contract B6 (AGENTS.md mục "Contract B6"): tổ đội thật, Follower, gia tộc và bang hội. Cờ khai báo ở
+# libs/gametypes/CMakeLists.txt; PR cài đặt social bỏ điều kiện.
+if(BUILD_TESTING AND KTMBOT_B6_CRITERIA)
+  add_executable(ktmbot-gameplay-social-b6-test tests/b6_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-social-b6-test PRIVATE ktmbot_gameplay_social)
+  target_compile_definitions(ktmbot-gameplay-social-b6-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_social_b6_criteria COMMAND ktmbot-gameplay-social-b6-test)
+endif()

@@ -57,6 +57,26 @@ Contract config hành vi (`config/README.md`):
   schema, không ghi giá trị mặc định.
 - Tiêu chí xong: `python3 tests/behavior_hardcode_test.py . src/gameplay` và từng module con PASS.
 
+Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md`):
+
+- Dựng thêm qua `brain_detail::Children` (để test thay bằng bản giả): `party` (`social::make_party(data, {""})`, chế
+  độ thật), `follower` (`social::make_follower(data, {*mover, entry})`), `clan` (`social::make_clan(data)`). Ba con vào
+  `all()`: nhận config, `observe`, `interrupted`, tính trong `busy_except`.
+- `entry` là adapter trong `brain.cpp`: `movement::plan_route(*data, from_map, here, {to_map}, rules)` với
+  `RouteRules{level, route_danger_margin, route_travel, route_travel_max_price, {}}` đọc từ config hành vi hiện tại;
+  trả `arrive` của chặng cuối, không có chặng thì `nullopt`. Không có GameData hoặc chưa có config thì `nullopt`.
+- Thứ tự mỗi nhịp: Builder, Survival, Looter như cũ; rồi `party`, `clan` (chỉ khi con đó bận hoặc không con nào khác
+  bận; trả `idle` thì đi tiếp); rồi theo đội trưởng: `follower->following(io)` thì `main_quest->set_active(false)`,
+  hoạt động đang bận thì chỉ tick hoạt động cho xong việc dở, không thì tick Follower; không tick Outfitter và không
+  chọn hoạt động trong lúc theo. `activity()` trả `follow_leader`, log `activity=follow_leader` khi bắt đầu theo; thôi
+  theo thì chọn lại hoạt động ngay ở nhịp đó (log `activity=<id|none>`).
+- Follower `failed` thì bộ não `failed` với lý do của Follower; `party`, `clan` `failed` cũng vậy.
+- Tiêu chí xong (cờ `KTMBOT_B6_CRITERIA`): `module_gameplay_b6_criteria` (`tests/b6_criteria_test.cpp`): dựng đủ ba
+  con với đúng cổng (`rules_dir` rỗng, `entry` có), chuyển config; `following = false` thì chính tuyến chạy như cũ;
+  `following = true` thì Follower được tick, Outfitter không, `activity()` là `follow_leader`; thôi theo thì quay về
+  chính tuyến; `party`, `clan` được tick khi rảnh; `observe`, `interrupted` tới cả ba; `entry` trả điểm đến của cổng
+  sang map đích, `nullopt` khi map đích cấp cao hơn bot.
+
 Còn khác đường cũ: Mover port không có móc `role_loaded` nên đối chiếu hành trình dở chạy ở nhịp đầu của phiên mới (lỗi lộ ra ở nhịp đó, không chặn vào thế giới); `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
 
 ## Contract dùng

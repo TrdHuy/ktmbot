@@ -84,5 +84,13 @@
   "sit_entry_settle_ms": 1000,
   "stuck_reload_timeout_ms": 15000,
   "party_mode": "off",
-  "party_partner": []
+  "party_partner": [],
+  "follow_leader": false,
+  "follow_distance": 300,
+  "follow_cross_map": true,
+  "social_retry_ms": 60000,
+  "family_mode": "off",
+  "family_name": [],
+  "guild_mode": "off",
+  "guild_name": []
 }
