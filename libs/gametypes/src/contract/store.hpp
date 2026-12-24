@@ -24,6 +24,17 @@ struct Lease { std::string worker; std::int64_t epoch = 0, expires = 0; bool gra
 struct AuditRow { std::int64_t id = 0, at_ms = 0; std::string action, subject, detail; };
 // Một dòng bảng settings đúng như đã lưu (chưa hợp nhất), cho lệnh behavior-migrate.
 struct SettingRow { std::string scope, subject, key, value; };
+// Bản config hành vi worker đang chạy cho một bot (contract bản config đang chạy, config/README.md mục "Bản đang
+// chạy"). Worker ghi, manager đọc để dashboard hiện đúng giá trị bot đang dùng cả khi file trên đĩa đang sai.
+struct RunningBehavior {
+    std::string bot, worker;          // id bot; worker_id của worker đang chạy bot
+    std::string sha;                  // BehaviorConfig::sha() của bản đang áp cho bộ não
+    std::string values;               // BehaviorConfig::json() của bản đó: {"<khóa>":{"value","origin"}} theo thứ tự schema
+    std::int64_t applied_ms = 0;      // giờ hệ thống (ms) lúc set_behavior_config bản này
+    std::int64_t checked_ms = 0;      // giờ hệ thống (ms) lần cuối worker nạp file của bot (hợp lệ hay sai)
+    bool file_ok = true;              // lần nạp cuối hợp lệ; false: file đang sai, bot giữ bản sha
+    std::string problems = "[]";      // JSON mảng [{"origin","key","reason"}] của lần nạp cuối; "[]" khi file_ok
+};
 
 class Store {
 public:
@@ -76,6 +87,24 @@ public:
     // Mọi dòng bảng settings (mọi scope, kể cả profile), sắp theo scope, subject, key.
     [[nodiscard]] virtual std::vector<SettingRow> settings() {
         throw std::logic_error("Store::settings chưa cài");
+    }
+    // ----- Contract bản config đang chạy (config/README.md, mục "Bản đang chạy") -----
+    // Thân mặc định ném std::logic_error như trên; persistence override cả ba hàm.
+    // Ghi đè bản đang chạy của row.bot (mỗi bot một dòng). Không ghi audit: đây là trạng thái, không phải lần sửa.
+    virtual void put_running_behavior(const RunningBehavior& row) {
+        (void)row;
+        throw std::logic_error("Store::put_running_behavior chưa cài");
+    }
+    // Bản đang chạy của bot; chưa có (hoặc đã xóa) thì nullopt.
+    [[nodiscard]] virtual std::optional<RunningBehavior> running_behavior(const std::string& bot) {
+        (void)bot;
+        throw std::logic_error("Store::running_behavior chưa cài");
+    }
+    // Xóa bản đang chạy của bot khi worker thôi chạy bot đó. Chỉ xóa khi dòng hiện tại do đúng worker này ghi
+    // (worker khác đã nhận bot thì giữ nguyên). Không có dòng thì không làm gì.
+    virtual void clear_running_behavior(const std::string& bot, const std::string& worker) {
+        (void)bot; (void)worker;
+        throw std::logic_error("Store::clear_running_behavior chưa cài");
     }
 };
 

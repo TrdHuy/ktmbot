@@ -1,8 +1,10 @@
 #pragma once
 
     #include "../../../../libs/gametypes/src/contract/ports.hpp"
+    #include <cstdint>
     #include <map>
     #include <memory>
+    #include <optional>
     #include <vector>
 
     namespace ktmbot::gameplay::combat {
@@ -26,7 +28,20 @@
     //  - weapon_limit: 0 luôn được; 11 được khi không cầm vũ khí hoặc vũ khí Category 11; số khác chỉ khi
     //    weapon_category bằng đúng số đó; horse_limit thì không khi riding.
     // Thứ tự: require_level lớn trước, rồi cấp đã học lớn trước, rồi thứ tự trong route.skills. Cuối danh sách luôn
-    // là basic_attack() nếu GameData có. Thời gian hồi chiêu, nội lực không xét ở đây: Hunter thử kỹ năng kế tiếp khi
-    // server từ chối hoặc đang hồi chiêu.
+    // là basic_attack() nếu GameData có. Thời gian hồi chiêu, nội lực không xét ở đây: Hunter lọc nội lực bằng
+    // cast_shortage trước khi gửi, và thử kỹ năng kế tiếp khi server từ chối hoặc đang hồi chiêu.
     [[nodiscard]] std::vector<int> attack_skills(const ktmbot::contracts::GameData& data, const CastContext& context);
+
+    // ----- Contract nội lực: kiểm tài nguyên trước khi ra đòn (tiêu chí xong: tests/mana_criteria_test.cpp) -----
+
+    // Sinh lực, nội lực, thể lực hiện tại server báo (thẻ 16, 18, 20 của nhân vật).
+    struct Vitals { std::int64_t hp = 0, mp = 0, stamina = 0; };
+    // Mã server sẽ trả nếu dùng kỹ năng skill ở cấp đã học level (cộng bonus) với vitals, đúng như KTSkillManager.cs:383-402:
+    //  - cấp hiệu lực L = level + bonus khi level > 0 (SkillLevelRef.Level), chi phí = SkillDef::cost[L - 1];
+    //  - cost_type 0 so hp, 1 so mp, 2 so stamina; giá trị nhỏ hơn chi phí thì trả 17 (Not_Enough_Life),
+    //    3 (Not_Enough_Mana) hoặc 18 (Not_Enough_Stamina).
+    // nullopt khi đủ, hoặc khi không có SkillDef, cost rỗng, cost_type khác 0..2, hay L ngoài 1..cost.size() (server
+    // không có bảng chi phí cho cấp đó). Chỉ đọc GameData, không có ngưỡng nào của bot.
+    [[nodiscard]] std::optional<int> cast_shortage(const ktmbot::contracts::GameData& data, int skill, int level, int bonus,
+                                                   const Vitals& vitals);
     } // namespace ktmbot::gameplay::combat

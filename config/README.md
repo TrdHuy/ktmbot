@@ -91,6 +91,50 @@ Trần tài nguyên và `hard_deny` của world (§3, không ghi đè được) 
 - Module đọc khóa ở mỗi quyết định từ bản mới nhất (`config->integer("food_min")`...), không chép ra biến có giá trị
   mặc định. Đọc khóa không có trong schema ném `std::logic_error`: lỗi lộ ra ngay ở test của module.
 
+## Bản đang chạy (contract `contract/noi-luc-va-ban-dang-chay`)
+
+Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị sai thì `GET /behavior/effective` chỉ có
+`problems`, `values` rỗng; form dashboard hiện "chưa rõ" ở mọi ô và ô tick để trống, trong khi bot vẫn chơi bằng bản
+đúng gần nhất. Manager tự nạp file nên không biết bản worker đang giữ. Worker báo bản đó qua `Store`:
+
+- Kiểu `RunningBehavior` và `Store::put_running_behavior`, `running_behavior`, `clear_running_behavior`
+  (`libs/gametypes/src/contract/store.hpp`). Persistence lưu mỗi bot một dòng (bảng `behavior_running`, khóa `bot_id`),
+  ghi đè khi worker ghi lại, không ghi audit.
+- Worker ghi (`worker_id`, giờ hệ thống ms):
+  - áp bản đầu trước nhịp đầu và mỗi lần `APPLIED`: `sha`, `values = BehaviorConfig::json()`, `applied_ms` là lúc
+    `set_behavior_config`, `checked_ms`, `file_ok = true`, `problems = "[]"`;
+  - nạp lại bị `INVALID` khi đang chạy: giữ `sha`, `values`, `applied_ms` của bản đang chạy, đặt `file_ok = false`,
+    `problems` là mảng lỗi của lần nạp đó, `checked_ms` mới. Sửa lại đúng bản đang chạy: `file_ok = true`, không đổi
+    `applied_ms`;
+  - thôi chạy bot (dừng, mất lease, `offline`, `quarantined`, worker thoát sạch): `clear_running_behavior(bot, worker_id)`.
+  - Bot bị từ chối trước khi chạy (`config_invalid`) thì không ghi dòng nào: chưa có bản đang chạy.
+  - Lỗi khi ghi `Store` (SQLite bận...) không làm dừng bot: log `behavior-running=FAIL bot=<id> reason=<lý do>` một
+    lần, thử lại ở lần ghi kế tiếp.
+- Manager: `GET /behavior/effective?id=<bot>` thêm trường `running`:
+  `{"sha","values","worker","applied_ms","checked_ms","file_ok","problems","matches"}` với `values` là object nguyên văn
+  của worker, `problems` là mảng, `matches = (running.sha == sha)` (`sha` của bản manager vừa hợp nhất, rỗng khi file
+  sai). Không có dòng, hoặc trạng thái bot không phải `starting`/`online`/`recovering` (dòng cũ do worker chết giữa
+  chừng) thì `running: null`. Các trường cũ giữ nguyên.
+- Dashboard (`scripts/dashboard/README.md`, mục "Hành vi từng bot"): `GET /api/bot` chuyển `running` vào
+  `behavior.running`.
+  - File sai (`problems` khác rỗng) và có `running`: form hiện giá trị và nguồn của `running.values` (không còn "chưa
+    rõ"), ô vẫn sửa được; khung cảnh báo đỏ ở đầu mục: "File config đang sai, bot vẫn chạy bản áp lúc <giờ
+    applied_ms> (sha <8 ký tự đầu>). Sửa các ô báo đỏ rồi bấm Lưu." kèm danh sách `origin`, `key`, `reason` như hiện nay.
+  - File sai và `running: null`: giữ "chưa rõ", thêm dòng "Bot chưa chạy được vì file config sai" khi trạng thái bot
+    là `config_invalid`.
+  - File đúng mà `matches = false` quá 5 s: dòng vàng "Bot chưa nhận bản mới (đang chạy sha <8 ký tự>)".
+  - Lưu từ form khi file sai: patch tính từ giá trị trên form so với file đang có, như hiện nay; `base` là `file_sha`.
+- Tiêu chí xong (test sau cờ `KTMBOT_RUNNING_CONFIG_CRITERIA`, mỗi PR cài đặt bỏ điều kiện cho test của mình):
+  - persistence: `src/persistence/tests/running_criteria_test.cpp` (`module_persistence_running_criteria`): ghi, đọc,
+    ghi đè, xóa đúng worker, worker khác không xóa được, dữ liệu còn sau khi mở lại file;
+  - worker: ca `behavior_running_reported` trong `src/worker/tests/run_test.cpp` (`module_worker_running_criteria`):
+    bản đầu ghi trước nhịp đầu, file sai giữ `sha` và đặt `file_ok = false`, sửa lại thì `file_ok = true`, dừng thì xóa;
+  - manager: `src/manager/tests/running_criteria_test.cpp` (`module_manager_running_criteria`): file bot sai mà Store có
+    bản đang chạy thì `/behavior/effective` trả `running` đủ trường, `matches = false`; bot `offline` thì `running: null`;
+  - dashboard: `tests/dashboard_test.py` thêm ca file sai có bản đang chạy (form hiện giá trị đang chạy và khung cảnh
+    báo), chạy khi đặt `KTMBOT_RUNNING_CONFIG_CRITERIA=1` trong môi trường của CTest `dashboard`;
+  - ca 175 (agent điều phối): lặp ca 3b của PR #81, ảnh form có giá trị đang chạy và cảnh báo đỏ thay vì "chưa rõ".
+
 ## Ranh giới: cái gì là hành vi
 
 | Loại | Ví dụ | Ở đâu |

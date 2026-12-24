@@ -43,4 +43,15 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-travel-test src/tests/travel_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-travel-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_travel COMMAND ktmbot-gamedata-travel-test)
+  # Tiêu chí xong của contract nội lực (SkillDef::cost_type, SkillDef::cost theo cấp như server). Tắt mặc định vì bộ đọc
+  # chưa cài; PR cài đặt bỏ điều kiện KTMBOT_MANA_CRITERIA cho test này. Cùng cờ bật tiêu chí của combat và survival.
+  option(KTMBOT_MANA_CRITERIA "Build và chạy test tiêu chí xong của contract nội lực" OFF)
+  if(KTMBOT_MANA_CRITERIA)
+    add_executable(ktmbot-gamedata-skill-cost-test src/tests/skill_cost_load_test.cpp)
+    target_link_libraries(ktmbot-gamedata-skill-cost-test PRIVATE ktmbot_lib_gametypes)
+    add_test(NAME gamedata_skill_cost COMMAND ktmbot-gamedata-skill-cost-test)
+  endif()
+  # Tiêu chí xong của contract bản config đang chạy (Store::put_running_behavior...). Bật test ở persistence, worker,
+  # manager và dashboard; mỗi PR cài đặt bỏ điều kiện cho test của mình.
+  option(KTMBOT_RUNNING_CONFIG_CRITERIA "Build và chạy test tiêu chí xong của contract bản config đang chạy" OFF)
 endif()

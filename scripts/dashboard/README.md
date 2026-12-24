@@ -99,6 +99,18 @@ mô tả bản đã cài theo contract này.
   Việt cạnh đúng ô.
 - Sửa theo world hoặc nhóm: cùng form, `scope=world|group`. `behavior.default.json` chỉ xem, có ghi chú "đổi qua PR".
 - Bot có `config_problems` (worker báo file sai) thì mục Hành vi tô đỏ, liệt kê `origin`, `key`, `reason`.
+- Bản đang chạy (contract `contract/noi-luc-va-ban-dang-chay`, chi tiết ở `config/README.md` mục "Bản đang chạy"):
+  `GET /api/bot` trả thêm `behavior.running` (trường `running` của `GET /behavior/effective`, có thể `null`).
+  `behavior.form(state)` trả thêm `running` (nguyên văn hoặc `None`) và `warning` (chuỗi, rỗng khi không có gì để báo):
+  - file sai và có `running`: mỗi dòng lấy `value`, `origin` từ `running.values` thay vì để "chưa rõ"; `warning` là
+    "File config đang sai, bot vẫn chạy bản áp lúc <giờ applied_ms> (sha <8 ký tự đầu>). Sửa các ô báo đỏ rồi bấm Lưu.";
+    khung cảnh báo đỏ ở đầu mục Hành vi, ô vẫn sửa được;
+  - file sai và `running` là `null`: giữ "chưa rõ"; trạng thái bot `config_invalid` thì thêm dòng "Bot chưa chạy được
+    vì file config sai";
+  - file đúng mà `running.matches` là `false` quá 5 s (JS so `checked_ms`): dòng vàng "Bot chưa nhận bản mới (đang
+    chạy sha <8 ký tự>)";
+  - tiêu chí xong: ca `test_invalid_file_shows_running_values` của `tests/dashboard_test.py` (chạy khi CMake bật
+    `KTMBOT_RUNNING_CONFIG_CRITERIA`; PR cài đặt bỏ điều kiện) và ảnh chụp form ở ca file sai.
 - Lịch sử: `GET /behavior/history`, mỗi dòng có người sửa, patch, SHA trước/sau, nút "Khôi phục" gọi
   `/behavior/rollback`.
 - Lượt chạy chỉ xem: hiện giá trị, không sửa (như hiện nay).

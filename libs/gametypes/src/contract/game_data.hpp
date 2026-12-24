@@ -163,6 +163,19 @@ struct SkillDef {
     // Category 11; số khác bắt buộc cầm vũ khí đúng Category đó.
     int weapon_limit = 0;
     bool horse_limit = false;              // HorseLimit: không dùng khi đang cưỡi
+    // Contract nội lực (kiểm tài nguyên trước khi ra đòn). Thêm cuối struct. Server kiểm trước khi cho đánh ở
+    // KTSkillManager.cs:383-402 (thiếu thì UseSkillResult 17 Not_Enough_Life, 3 Not_Enough_Mana, 18 Not_Enough_Stamina)
+    // và trừ ở UseSkill_DoSkillCost (KTSkillManager.cs:456-493).
+    int cost_type = -1;                    // SkillCostType: 0 sinh lực, 1 nội lực, 2 thể lực; -1 khi config không ghi
+    // cost[L - 1] là số điểm mất mỗi lần dùng ở cấp hiệu lực L = 1..50 (SkillDataEx.SystemMaxLevel): giá trị
+    // <Symbol Name="skill_cost_v"><Value ID="1"> của <Skill Name> bằng thuộc tính Properties trong
+    // Config/KT_Skill/SkillPropertiesLua.xml, nội suy đúng như server (SkillConfigAttribute.MakeChildLevel,
+    // SkillConfigAttribute.cs:110-159; SkillDataEx.cs:407-455): giữa hai mốc là nội suy tuyến tính bằng float, sau mốc
+    // cuối kéo tiếp theo độ dốc của đoạn cuối, cấp dưới mốc đầu là 0; giá trị lấy phần nguyên ((int), cắt phần lẻ).
+    // Rỗng khi kỹ năng không có skill_cost_v hoặc Properties không có trong file: server không trừ gì (ví dụ đòn đánh
+    // thường 1..6, Properties="normalattack"). Ví dụ 194 Khai Thiên Thức (mốc 1:2, 20:20, 21:20): cấp 1 là 2, cấp 10
+    // là 10, cấp 20 trở lên là 20.
+    std::vector<int> cost;
 };
 
 // Việc một script Lua của server làm khi người chơi chọn đúng nhánh hội thoại.
