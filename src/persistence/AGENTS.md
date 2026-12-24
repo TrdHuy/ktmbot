@@ -32,3 +32,10 @@ SQLite; `src/contract/` (store, protocol, behavior, activity).
 Không biết manager hay worker. Kiểm tra giá trị cấu hình bằng hàm trong contract, không tự định nghĩa lại.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Chặng đi đóng theo dự tính như client (contract `contract/di-nhu-client`)
+
+`finish_gameplay_intent` nhận `Evidence::client_prediction` (`libs/gametypes/src/contract/protocol.hpp`) chỉ khi
+`outcome.predicted_for(current)`, `reconciled == false` và receipt không rỗng. Khi đó ghi status `confirmed` hoặc
+`superseded`. `superseded` không dùng với `Evidence::server`. Tiêu chí xong là
+`tests/client_prediction_criteria_test.cpp`, chạy sau cờ `KTMBOT_CLIENT_MOVE_CRITERIA`.

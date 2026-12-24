@@ -32,6 +32,8 @@ using Send = std::function<bool(int command, std::span<const std::uint8_t> body)
 struct GameIo {
     const CoreStateView& view;
     const WorkerBudget& budget;
+    // Mover là module duy nhất ghi vào đây: vị trí của role (thẻ 13, 14, 15 của World) theo đường đang đi dự tính, như
+    // client đặt Coordinate mỗi khung hình (Client GSprite_Moving.cs:56-69, 115-118). Module khác chỉ đọc.
     ktmcore::session::Receiver& receiver;
     const ktmcore::serialization::Schema& schema;
     std::uint64_t now_ms = 0;
@@ -82,7 +84,9 @@ class Brain : public Capability {
 public:
     // Hoạt động đang chạy ("" nếu không có), để worker ghi log và dashboard hiển thị.
     [[nodiscard]] virtual std::string activity() const = 0;
-    // Có được gửi xung vị trí ở nhịp này không (không gửi khi đang chờ server xác nhận di chuyển).
+    // Có được gửi xung vị trí 112 ở nhịp này không. Client gửi 112 mỗi 800 ms cả lúc đang đi, với vị trí tự tính
+    // (Client GScene.cs:37-42, GScene_BackgroundWork.cs:68-84, TCPGame.cs:539-559); bot cũng gửi khi Mover đang đi bộ
+    // (Mover::walking). Không gửi khi đang qua cổng/NPC, đang chờ đối chiếu sau khi đăng nhập lại, hoặc đang hồi phục.
     [[nodiscard]] virtual bool scene_pulse_allowed() const = 0;
 
     // Vòng đời phiên, worker gọi theo thứ tự: role_loaded → (region_entry/region_entered)* → socket_closed.

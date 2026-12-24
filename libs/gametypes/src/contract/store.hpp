@@ -48,7 +48,11 @@ public:
                               const std::string& actor) = 0;
     virtual void config_rollback(std::int64_t revision) = 0;
     [[nodiscard]] virtual std::map<std::string, ConfigValue> effective(const BotRecord& bot) = 0;
-    // Nhật ký ý định gameplay: ghi trước khi gửi, đóng khi có kết quả
+    // Nhật ký ý định gameplay: ghi trước khi gửi, đóng khi có kết quả.
+    // finish_gameplay_intent với outcome.evidence == Evidence::client_prediction (protocol.hpp): chỉ nhận khi
+    // outcome.predicted_for(current), reconciled == false và receipt không rỗng; ghi status "confirmed" hoặc
+    // "superseded". Mọi trường hợp khác của client_prediction trả false. Evidence::server giữ luật cũ (không nhận
+    // superseded).
     virtual bool start_gameplay_intent(const ProtocolRequest& request, const Lease& lease,
                                        const std::string& before_state) = 0;
     virtual bool finish_gameplay_intent(const ProtocolOutcome& outcome, const SessionIdentity& current,

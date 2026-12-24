@@ -348,7 +348,7 @@
     "stuck_recovery": {
       "type": "boolean", "x-group": "duong_di", "x-kind": "behavior",
       "x-label": "Tự gỡ kẹt khi đi",
-      "description": "Bật hành trình tự gỡ kẹt: tìm lại đường, đăng nhập lại để server đồng bộ vị trí (thay file movement-recovery.txt)."
+      "description": "Bật tự gỡ kẹt khi đi: server kéo về giữa đường (gói 161) thì tìm lại đường từ vị trí server, tối đa stuck_max_repaths lần, không đăng nhập lại; mất kết nối giữa chặng thì đăng nhập lại để đối chiếu vị trí."
     },
     "stuck_max_repaths": {
       "type": "integer", "x-group": "duong_di", "x-kind": "behavior", "minimum": 1, "maximum": 16, "x-unit": "lần",
@@ -434,7 +434,7 @@
     "move_wait_ms": {
       "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1000, "maximum": 120000, "x-unit": "ms",
       "x-label": "Chờ một đoạn di chuyển",
-      "description": "Thời gian tối đa chờ server xác nhận một đoạn đi."
+      "description": "Thời gian đi dự tính tối đa của một chặng (như client: quãng đường chia cho tốc chạy × 15 px/s); đường dài hơn thì chia chặng."
     },
     "search_limit": {
       "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1, "maximum": 200000, "x-unit": "ô",
@@ -474,7 +474,7 @@
     "stuck_reload_timeout_ms": {
       "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1000, "maximum": 60000, "x-unit": "ms",
       "x-label": "Chờ nạp lại map khi gỡ kẹt",
-      "description": "Thời gian tối đa chờ server gửi lại vị trí sau khi xin nạp lại map."
+      "description": "Thời gian tối đa chờ server gửi lại vị trí sau khi đăng nhập lại vì mất kết nối giữa chặng đi."
     },
     "party_mode": {
       "type": "string", "x-group": "to_doi", "x-kind": "behavior", "enum": ["off", "lead", "join"],

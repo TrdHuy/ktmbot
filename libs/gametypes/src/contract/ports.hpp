@@ -14,12 +14,23 @@ using contracts::GameIo;
 using contracts::Point;
 using contracts::TickResult;
 
-// Đi tới một điểm, qua cổng nếu khác map. Hủy được khi chưa gửi gói.
+// Đi tới một điểm, qua cổng nếu khác map. Đi bộ như client thật (movement/AGENTS.md, "Đi như client thật"): một C107
+// cho cả đường, tự tính vị trí theo thời gian, tới nơi khi hết thời gian đi dự tính mà server không gửi 161 (đóng ý định
+// bằng Evidence::client_prediction, protocol.hpp). Không đăng nhập lại để xác nhận chặng đi.
 struct MoveGoal { int map = 0; Point at; int tolerance = 0; std::string why; };
 class Mover : public Capability {
 public:
-    virtual bool go(const MoveGoal& goal) = 0;   // false nếu đang bận hoặc mục tiêu không tới được
+    // Rảnh: nhận mục tiêu. Đang đi bộ (walking()): đổi đích như client đuổi mục tiêu (Client
+    // KTLeaderMovingManager.cs:50-107, 145-245): ở nhịp tick kế tiếp đóng chặng cũ superseded tại vị trí dự tính rồi
+    // gửi C107 mới từ đó. false nếu đang qua cổng/NPC, đang chờ đối chiếu sau khi đăng nhập lại, hoặc mục tiêu không
+    // tới được.
+    virtual bool go(const MoveGoal& goal) = 0;
+    // Rảnh: bỏ mục tiêu. Đang đi bộ: dừng như client (KTLeaderMovingManager.cs:384-419, TCPGame.cs:495-516): ở nhịp
+    // tick kế tiếp gửi C413 tại vị trí dự tính và đóng chặng superseded. Đang qua cổng/NPC thì không hủy.
     virtual void cancel() = 0;
+    // Đang đi bộ một chặng trong map (đã gửi C107, chưa hết thời gian dự tính): go/cancel ngắt được. Thân mặc định
+    // false để Mover giả trong test cũ còn build.
+    [[nodiscard]] virtual bool walking() const { return false; }
     [[nodiscard]] virtual bool arrived() const = 0;
     // Đang qua cổng và đã nhận phản hồi map của server: chờ đúng lần chuyển vùng này (xem Brain::region_entry).
     [[nodiscard]] virtual std::optional<contracts::RegionEntry> region_entry() const = 0;
