@@ -27,6 +27,20 @@ Dòng log worker in (dashboard và script QA đọc): `worker-ready=PASS worker=
 `worker-heartbeat=OK active= online= pending-auth=`, `activity=<id|none> bot=<id>`, `main-portal-region=PASS role= map= generation=`,
 `bot-stopped=<id>`, `worker-fenced=<id>`, `brain-failed=<id> reason=`, `worker-bot=<id> ...`, `worker-summary=PASS|FAIL`.
 
+## Config hành vi (contract config-hanh-vi)
+
+`WorkerPorts::behavior` (`contracts::BehaviorFiles*`). Có thì worker không dùng `Behavior::from`/`enabled_activities`
+nữa:
+
+- nạp `load(bot)` trước khi xin lease; lỗi thì không chạy bot (`mark_status(bot, "config_invalid")`), log
+  `behavior-config=INVALID bot=<id> origin=<nguồn> key=<khóa> reason=<lý do>` cho từng lỗi;
+- hợp lệ thì `brain->set_behavior_config(config)` trước nhịp đầu, log `behavior-config=APPLIED bot=<id> sha=<sha>`;
+- mỗi giây so `stamp(bot)`, đổi thì nạp lại: hợp lệ và khác `sha` thì áp ngay; sai thì giữ bản đang chạy và log
+  `INVALID`.
+
+Gốc `worker_app.cpp` mở `open_behavior_files(KTM_BOT_BEHAVIOR_DIR hoặc <botstore>.behavior)`; lỗi thì
+`worker-summary=FAIL reason=behavior-config ...`. Tiêu chí xong ở `config/README.md`.
+
 ## Build và test riêng
 
 - Target `ktmbot_worker` (`CMakeLists.txt` của module, cài đặt `run.cpp`; contract là public, phần cài đặt private). `run.cpp` chỉ include contract của worker và `libs/gametypes`.

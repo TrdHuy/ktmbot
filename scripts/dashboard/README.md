@@ -76,6 +76,31 @@ Trang chi tiết bot có mục **Hành vi**. Mỗi dòng cho biết giá trị �
 
 Bot chỉ đi mua khi đang có nhiệm vụ săn quái và knowledge có `food-shop.txt`. Nếu không mua được, bot vẫn săn tiếp và ghi lý do vào log (`main-supply=SKIP`). Dashboard và manager đều kiểm tra giá trị, báo lỗi bằng tiếng Việt. Mọi thay đổi được ghi vào lịch sử ở cuối mục, kèm người sửa (`dashboard` hoặc `operator`). Lượt chạy chỉ xem thì không sửa được.
 
+## Hành vi từng bot (config JSON, contract `contract/config-hanh-vi`)
+
+Contract cho bản dashboard sau khi chuyển (chi tiết và tiêu chí xong ở `config/README.md`). Mục "Hành vi từng bot" ở trên
+là bản hiện tại, bị thay khi dashboard cài theo contract này.
+
+- Không có danh sách khóa, nhãn, khoảng hay giá trị mặc định trong Python hoặc JS. Dashboard lấy schema qua manager
+  (`GET /behavior/schema`) và sinh form:
+  - nhóm theo `x-groups` đúng thứ tự; khóa `x-kind: technical` nằm trong mục gập "Nâng cao";
+  - `boolean` là công tắc; `integer`/`number` là ô số có `minimum`, `maximum`, `x-unit`; `string` có `enum` là ô chọn
+    với nhãn `x-enum-labels`; `array` có `x-ordered` là danh sách kéo thả hoặc nút lên/xuống, không có thì là ô chọn
+    nhiều; `x-suggest: "map_types"` gợi ý `MapType` đọc từ `maps_file`;
+  - mỗi dòng hiện `x-label`, `description` khi rê chuột, giá trị hiệu lực và nguồn (mặc định, world, nhóm, riêng bot).
+- Đọc: `GET /api/bot` trả thêm `behavior = {"schema_sha", "values": {khóa: {value, origin}}, "file": {...},
+  "file_sha", "problems": [...]}` (từ `GET /behavior/effective` và `GET /behavior?scope=bot`).
+- Ghi: `POST /api/bot-behavior` với `{"cluster", "bot", "patch": {khóa: giá trị hoặc null}, "base": file_sha}`.
+  Dashboard kiểm trước bằng cùng luật (`validate_layer` trong `tests/behavior_schema_test.py`, chép vào
+  `scripts/dashboard`), rồi chuyển nguyên patch tới `POST /behavior?scope=bot&subject=<bot>&base=<sha>&actor=dashboard`.
+  "Về mặc định" là patch `{khóa: null}`. 409 thì báo "Có người vừa sửa, tải lại" và tải lại; 422 thì hiện lý do tiếng
+  Việt cạnh đúng ô.
+- Sửa theo world hoặc nhóm: cùng form, `scope=world|group`. `behavior.default.json` chỉ xem, có ghi chú "đổi qua PR".
+- Bot có `config_problems` (worker báo file sai) thì mục Hành vi tô đỏ, liệt kê `origin`, `key`, `reason`.
+- Lịch sử: `GET /behavior/history`, mỗi dòng có người sửa, patch, SHA trước/sau, nút "Khôi phục" gọi
+  `/behavior/rollback`.
+- Lượt chạy chỉ xem: hiện giá trị, không sửa (như hiện nay).
+
 ## Giới hạn
 
 - Bản worker cũ không ghi tên bot ở mọi dòng log. Khi chạy nhiều bot, trang chi tiết chỉ lọc được các dòng có tên hoặc role của bot đó; xem đủ ở "Log worker".

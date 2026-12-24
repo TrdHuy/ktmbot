@@ -1,6 +1,7 @@
 // Test contract của libs/gametypes: mọi header biên dịch độc lập, không cần gì trong src/.
 #include "../contract/activity.hpp"
 #include "../contract/behavior.hpp"
+#include "../contract/behavior_config.hpp"
 #include "../contract/budget.hpp"
 #include "../contract/capability.hpp"
 #include "../contract/common.hpp"
@@ -19,6 +20,12 @@ static_assert(std::is_abstract_v<ktmbot::gameplay::Mover> && std::is_abstract_v<
 static_assert(std::is_abstract_v<ktmbot::gameplay::Buyer> && std::is_abstract_v<ktmbot::gameplay::Builder>);
 
 static_assert(std::is_abstract_v<ktmbot::gameplay::ClickClock>);
+// Contract config-hanh-vi: config hành vi đọc theo schema, không có giá trị mặc định trong code.
+static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorFiles>);
+static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
+static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
+                             void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
+static_assert(kBehaviorSchemaVersion == 1);
 static_assert(std::is_same_v<decltype(QuestDef{}.target_items), std::vector<ItemCount>>);
 static_assert(std::is_same_v<decltype(QuestDef{}.reward.items), std::vector<ItemCount>>);
 static_assert(std::is_same_v<decltype(RegionEntry{}.destination_map), int>);

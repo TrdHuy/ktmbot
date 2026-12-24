@@ -54,6 +54,12 @@ if(BUILD_TESTING)
   add_test(NAME hunt_source_guard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hunt_source_guard_test.py")
   add_test(NAME dashboard COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
   add_test(NAME dashboard_watch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_test.py")
+  # Contract config hành vi (config/README.md): schema đúng tập con đã chốt, không có giá trị mặc định.
+  add_test(NAME behavior_schema COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_schema_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
+  # Tiêu chí xong theo module: không còn hằng số hành vi trong code (cờ khai báo ở libs/gametypes/CMakeLists.txt).
+  if(KTMBOT_BEHAVIOR_CRITERIA)
+    add_test(NAME behavior_hardcode COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_hardcode_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
   add_executable(ktmbot-contracts-test tests/contracts_test.cpp)
   target_compile_features(ktmbot-contracts-test PRIVATE cxx_std_20)
   target_include_directories(ktmbot-contracts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

@@ -5,10 +5,12 @@
 #include "state.hpp"
 #include "budget.hpp"
 #include "behavior.hpp"
+#include "behavior_config.hpp"
 #include "trace.hpp"
 #include <optional>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -67,6 +69,11 @@ public:
     // Mất kết nối hoặc mất lease: ý định đang chờ phải được đóng là indeterminate, không gửi lại.
     virtual void interrupted(const FinishIntent& finish) = 0;
     [[nodiscard]] virtual CapabilityStatus status() const = 0;
+    // Config hành vi hiệu lực (contract config-hanh-vi, config/README.md). Worker gọi trên Brain trước nhịp đầu và mỗi
+    // lần file config của bot đổi (bản mới đã hợp lệ); Brain chuyển cho mọi module con. Module đọc khóa từ bản mới nhất
+    // ở mỗi quyết định, không giữ giá trị mặc định riêng. Thân rỗng chỉ để code cũ còn build; PR cài đặt của từng module
+    // override (tiêu chí xong trong config/README.md).
+    virtual void set_behavior_config(std::shared_ptr<const BehaviorConfig> config) { (void)config; }
 };
 
 // Bộ não của một bot: sống sót luôn ưu tiên, rồi mới tới hoạt động theo thứ tự cấu hình.
