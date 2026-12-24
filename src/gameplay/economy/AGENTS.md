@@ -4,17 +4,28 @@ Trạng thái: đã chuyển
 
 ## Làm gì
 
-Mua bán ở NPC có giới hạn chi tiêu, đọc ví và túi, báo giá chế tạo. Chưa có giao dịch giữa người chơi.
+Mua bán ở NPC có giới hạn chi tiêu, mặc/bán/cường hóa trang bị, chế đồ bằng kỹ năng sống, đọc ví và túi. Chưa có giao dịch giữa người chơi.
 
 ## Contract cung cấp
 
-`make_buyer(policy, data, ports)` trả `Buyer`.
+`make_buyer(policy, data, ports)` trả `Buyer`; `make_outfitter` trả `Outfitter`; `make_crafter` trả `Crafter`.
 
-Cài đặt `buyer.cpp` (`ShopBuyer`): chỉ mua theo luật đã duyệt trong khóa `quest-shop` và `food-shop` (nội dung file cùng tên), đi tới NPC qua Mover, mở hội thoại, chọn cửa hàng, mua bằng `quest_purchase`; log `main-supply=BOUGHT`. Khóa chung: `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`, `arrival_tolerance`.
+Cài đặt (B4):
+
+- `buyer.cpp` (`ShopBuyer`): mua món có trong `GameData::offers()`, đi tới NPC qua Mover, mở hội thoại, chọn lần
+  lượt `ShopOffer::selections`, chờ 50032 đúng ShopTab (`live_offer`), gửi 128 bằng `quest_purchase.hpp`
+  (`plan_purchase`, `purchased`); log `main-supply=BOUGHT`. Không đọc file luật nào.
+- `outfitter.cpp` (`GearOutfitter`): mặc, mua vũ khí, bán, cường hóa; log `main-outfit=EQUIPPED|SOLD|ENHANCED|BUY`.
+- `crafter.cpp` (`SkillCrafter`): chế đồ; log `main-craft=QUEUED|CRAFTED|BUY|DONE`.
+- `rules.cpp`: quy tắc thuần của contract.
+- `session.hpp`: phần dùng chung (đọc túi, nhân vật, kỹ năng sống từ World; theo dõi hội thoại; chờ server ghi lại túi
+  sau đăng nhập; đọc khóa chính sách).
+- Khóa chung: `decision_ms`, `move_wait_ms`, `reply_ms`, `search_limit`, `max_waypoints`, `origin_tolerance`,
+  `arrival_tolerance`.
 
 ## Mua bán, trang bị, cường hóa, chế đồ (contract B4)
 
-Bỏ khóa `quest-shop`, `food-shop`: mọi món tra `GameData::offers(item)`, `item()`, `recipes()`, `services()` lúc chạy.
+Không còn file luật cửa hàng ghim SHA: mọi món tra `GameData::offers(item)`, `item()`, `recipes()`, `services()` lúc chạy.
 Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server tương ứng). Gói tin đã có trong ktmcore
 (`protocol::Shop::buy/sell`, `protocol::modify(Action::equip)`, `Outgoing::forge`, `PlayAction::craft`) và
 `core_commands.hpp`.
@@ -50,13 +61,27 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
   `ProcessTask.cs:771-800`).
 - Khóa `PolicyValues` mới (hằng số chỉ có trong code server hoặc là lựa chọn lối chơi): `buy_max_spend`,
   `equip_gap_ms`, `sell_gap_ms`, `sell_free_slots`, `sell_map_types`, `enhance_min_prob`, `enhance_map_types`,
-  `craft_allow_cost`. Thiếu khóa thì dùng mặc định ghi ở trên.
-- Tiêu chí xong của PR cài đặt:
-  - `tests/b4_criteria_test.cpp` (`module_gameplay_economy_b4_criteria`) đạt, bỏ điều kiện `KTMBOT_B4_CRITERIA`.
-  - Test cài đặt với `GameIo` giả: mua thức ăn 128 ở NPC lấy từ `offers` khi không có khóa `food-shop`; Minh Giáo
-    nhánh 1 có chùy trong túi thì gửi 131 mặc chùy trước khi đi săn; bán đồ thừa chỉ ở map `village`; cường hóa
-    gửi 50047 sau khi mở NPC dã luyện; nhiệm vụ chế (TaskType 10) gửi 50058 1291 rồi thấy 3787 trong túi.
-  - `grep -rn "quest-shop\|food-shop" src/gameplay/economy` rỗng.
+  `craft_allow_cost`. Thiếu khóa thì dùng mặc định ghi ở trên; hai khóa contract chưa ghi mặc định, cài đặt chọn
+  `buy_max_spend` 50000 và `sell_free_slots` 5 (chờ owner chốt).
+- Cách cài đặt chọn ở chỗ contract để mở:
+  - Buyer, Crafter không có `Behavior`: Buyer dùng `goal.allow_silver`; Crafter mua nguyên liệu chỉ bằng bạc khóa.
+  - Mỗi lần thao tác chỉ một việc của Outfitter, theo thứ tự: mặc vũ khí đúng loại, mua vũ khí, mặc món khác, bán,
+    cường hóa. Kế hoạch tính lại tối đa mỗi `decision_ms`.
+  - Huyền Tinh chỉ dùng ô có `GCount` 1 (server bỏ cả chồng khi cường hóa, `ItemEnhance.cs:514-518`); thiếu thì mua
+    đủ một loại, rẻ nhất.
+  - Server không xác nhận trong `reply_ms` (hoặc trả -1 với 50047, "-1" với 50059): đóng ý định là `indeterminate`
+    (hoặc `rejected`), không gửi lại món/NPC đó trong phiên; cường hóa tắt tới phiên sau. Outfitter không làm hỏng
+    bộ não vì việc phụ; Crafter trả `failed` (nhiệm vụ chế không làm tiếp được).
+  - Bán: chỉ khi đang đứng ở map loại `sell_map_types`, không đi xa để bán; NPC cửa hàng gần nhất cùng map.
+  - Cường hóa: NPC dã luyện ở map hiện tại trước, không có thì NPC có `(map, npc)` nhỏ nhất, map loại
+    `enhance_map_types`.
+- Tiêu chí xong của PR cài đặt (đã đạt):
+  - `tests/b4_criteria_test.cpp` (`module_gameplay_economy_b4_criteria`) đạt, đã bỏ điều kiện `KTMBOT_B4_CRITERIA`.
+  - Test cài đặt với `GameIo` giả (`tests/b4_fakes.hpp`): mua thức ăn 128 ở NPC lấy từ `offers` khi policy không có
+    file luật cửa hàng (`buyer_test.cpp`); Minh Giáo nhánh 1 có chùy trong túi thì gửi 131 mặc chùy trước mọi việc
+    khác, bán đồ thừa chỉ ở map `village`, cường hóa gửi 50047 sau khi mở NPC dã luyện (`outfitter_test.cpp`); nhiệm
+    vụ chế gửi 50058 1291 rồi thấy 3787 trong túi (`crafter_test.cpp`).
+  - `grep` tên hai file luật cửa hàng cũ trong `src/gameplay/economy` rỗng.
 
 ## Contract dùng
 
@@ -71,7 +96,8 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_economy` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_economy` chạy test trong `tests/` của module (gồm `module_gameplay_economy_impl`).
+- `ctest -R module_gameplay_economy` chạy test trong `tests/` của module: `module_gameplay_economy_impl` (Buyer),
+  `_outfitter`, `_crafter`, `_b4_criteria`; thêm `b4_quest_purchase` cho phần mua theo ShopTab.
 
 ## Điều cấm
 
