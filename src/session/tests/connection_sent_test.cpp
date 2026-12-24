@@ -110,7 +110,6 @@ int main(){
     cfg.bot_id="b1";cfg.world_id="qa";cfg.user="ktt001";
     cfg.password="s"+std::to_string(now_ms());    // dựng lúc chạy
     cfg.sdk_port=sdk_port;cfg.game_port=game_port;cfg.expected_role=5;cfg.lease_epoch=1;
-    cfg.reconnect_budget=0;cfg.retry_backoff_ms=60000;
     cfg.owns_lease=[]{return true;};
 
     {   // Gửi thành công: on_sent nhận gói token đúng thứ tự, body bản rõ.
@@ -137,7 +136,7 @@ int main(){
         auto c=pool->open(tiny);
         c->set_hooks({.on_sent=[&](int,std::span<const std::uint8_t>){++calls;}});
         int peer=-1;std::string wire;
-        expect(run_until(*pool,*c,game,peer,wire,[&]{return c->phase()==contracts::ConnectionPhase::failed;}),
+        expect(run_until(*pool,*c,game,peer,wire,[&]{return c->phase()==contracts::ConnectionPhase::ended;}),
                "gửi thất bại thì kết nối hỏng");
         expect(calls==0,"gửi thất bại thì không gọi on_sent");
         expect(c->metrics().error.find("queue")!=std::string::npos,"lỗi là hàng đợi gửi");

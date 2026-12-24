@@ -159,7 +159,8 @@ static void item_path(){
     check(bot.w.tick(*bot.b)==c::TickResult::done,"50003 xong");
 }
 
-// Mất kết nối giữa hội thoại: indeterminate, không gửi lại; phiên mới có phái thì xong.
+// Mất kết nối giữa hội thoại (contract luôn ở trong game): indeterminate, không gửi lại; bộ não này không có phiên sau,
+// nên bỏ việc vào phái (bật lại bot là bộ não mới).
 static void disconnect(){
     Bot bot(data());
     bot.stand(15,300,300);bot.resident(900,3537,300,300);
@@ -170,9 +171,8 @@ static void disconnect(){
     bot.b->interrupted([&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){phases.push_back(o.phase);return true;});
     check(phases==std::vector<c::RequestPhase>{c::RequestPhase::indeterminate},"ý định đóng indeterminate");
     bot.w.tick(*bot.b);
-    check(bot.w.sent.size()==1&&bot.b->status().busy,"cùng phiên: không gửi lại, chờ đối chiếu");
-    bot.w.id.connection_generation=4;bot.w.bind(15,300,300,{},5,7);
-    check(bot.w.tick(*bot.b)==c::TickResult::done&&bot.b->faction()==7&&bot.w.sent.size()==1,"phiên mới báo phái thì xong, không gửi gì");
+    check(bot.w.sent.size()==1&&!bot.b->status().busy,"không gửi lại, không chờ phiên mới để đối chiếu");
+    check(bot.b->status().reason.find("phiên kết thúc")!=std::string::npos,"lý do: phiên kết thúc giữa lúc vào phái");
 }
 
 // Hộp thoại trả về mà không có 50003: failed với nội dung hộp thoại, và giữ failed để quest không chờ mãi.
@@ -235,6 +235,37 @@ static void points(){
     check(row&&row->size()==2,"45001 giải mã được");
     s::Object expect{{128,{I(10)}},{126,{I(1)}}};
     check(std::get<I>((*row)[0].second.data)==1&&std::get<s::Object>((*row)[1].second.data)==expect,"nhánh 1, 128 +10 (trần cấp 10), 126 +1");
+}
+
+// Ca 175 ngày 24/12/2026 (ktt1995a11, ktt933feb1 vừa vào phái ở cấp 12): đang chờ server xác nhận cộng kỹ năng (45001)
+// thì báo cáo thuộc tính 50001 về có 110 điểm tiềm năng; builder cũ xin ý định build.potential ngay ở mỗi nhịp và nhật ký
+// (một ý định dở mỗi bot) từ chối liên tục ("build.potential: nhật ký từ chối ý định"). Giờ đợi 45001 xong mới cộng.
+static void one_intent_at_a_time(){
+    Bot bot(data(),false,0,R"("build_branch":1)");
+    bot.w.journal=true;
+    bot.w.bind(1,10,10,{},12,7);
+    auto& role=bot.w.receiver.world.character.role;
+    std::erase_if(role.fields,[](const auto& p){return p.first==28;});
+    role.fields.push_back({28,{s::List{s::Value{s::Object{{2,{I(128)}},{3,{I(0)}}}},s::Value{s::Object{{2,{I(126)}},{3,{I(0)}}}}}}});
+    role.set(49,3);
+    // Chưa biết điểm tiềm năng: hỏi 50001 (không phải ý định); cùng lúc có điểm kỹ năng thì cộng kỹ năng.
+    for(int i=0;i<3&&bot.w.intents.empty();++i)bot.w.tick(*bot.b);
+    check(bot.w.intents==std::vector<std::string>{"build.skills"}&&bot.w.sent.back()==45001,"cộng kỹ năng 45001 trước");
+    ktmcore::session::WorldEvent ev;
+    ev.profile.row=s::Object{{1,{s::Object{{1,{I(110)}}}}}};
+    bot.w.with([&](c::GameIo& io){bot.b->observe({50001,{}},ev,io);return 0;});
+    for(int i=0;i<5;++i)check(bot.w.tick(*bot.b,30)==c::TickResult::working,"đang chờ 45001 thì bận");
+    check(bot.w.refused.empty(),"đang chờ 45001 thì không xin ý định cộng tiềm năng (nhật ký không từ chối lần nào)");
+    check(bot.w.intents.size()==1&&bot.w.sent.back()==45001,"chưa gửi 516 khi 45001 chưa xác nhận");
+    // Server xác nhận kỹ năng (45000 với cấp mới) rồi mới cộng tiềm năng.
+    std::erase_if(role.fields,[](const auto& p){return p.first==28;});
+    role.fields.push_back({28,{s::List{s::Value{s::Object{{2,{I(128)}},{3,{I(3)}}}},s::Value{s::Object{{2,{I(126)}},{3,{I(0)}}}}}}});
+    role.set(49,0);
+    bot.w.with([&](c::GameIo& io){bot.b->observe({45000,{}},{},io);return 0;});
+    for(int i=0;i<4&&bot.w.intents.size()<2;++i)bot.w.tick(*bot.b);
+    check(bot.w.outcomes.size()==1&&bot.w.outcomes.back()==c::RequestPhase::confirmed,"45001 xác nhận");
+    check(bot.w.intents.size()==2&&bot.w.intents.back()=="build.potential"&&bot.w.sent.back()==516,"xong 45001 thì cộng tiềm năng 516");
+    check(bot.w.refused.empty(),"không có ý định nào bị nhật ký từ chối");
 }
 
 // Chưa nhận config hành vi: không nhận việc, tick failed với lý do, không gửi gì.
@@ -329,6 +360,6 @@ static void skill_orders(){
 
 int main(){try{
     npc_path();female();item_path();disconnect();rejected();points();
-    unconfigured();chosen();join_via();potential_modes();skill_orders();
+    unconfigured();chosen();join_via();potential_modes();skill_orders();one_intent_at_a_time();
     std::cout<<"gameplay-build=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-build=FAIL "<<e.what()<<"\n";return 1;}}

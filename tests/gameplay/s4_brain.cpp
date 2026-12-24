@@ -1,5 +1,5 @@
 // Bộ não gameplay (make_brain) chạy trên GameData giả: nhận nhiệm vụ săn quái ở NPC, đánh đủ số quái
-// theo xác nhận của server, trả nhiệm vụ, rồi đăng nhập lại để kiểm trạng thái đã lưu (max_completed=1).
+// theo xác nhận của server, trả nhiệm vụ, xong ngay trong phiên khi đủ max_completed=1 (contract luôn ở trong game).
 // Gói server dựng bằng schema thật của core; bộ não chỉ thấy GameIo (architecture §8). Config hành vi dựng từ
 // config/ của repo (KTMBOT_CONFIG_DIR) cộng lớp bot của từng ca, đưa vào như worker trước nhịp đầu.
 #include "../../src/gameplay/contract/gameplay.hpp"
@@ -192,17 +192,17 @@ static void accept_hunt_and_turn_in(){
     check(d.tick()==c::TickResult::working&&d.log().find("main-task=COMPLETE")==std::string::npos,"server báo xong nhưng chưa thấy thưởng: chưa xác nhận");
     d.text(141,"17:5:100:0");      // exp +100 như reward.exp
     d.text(138,"17:0:50");         // bạc khóa +50 như reward.bound_silver
-    check(d.tick()==c::TickResult::reload,"đủ max_completed thì xin nạp lại trạng thái từ server");
+    const auto generation=d.id.connection_generation;
+    check(d.tick()==c::TickResult::done,"đủ max_completed thì xong ngay trong phiên, không đăng nhập lại");
     check(d.log().find("main-task=COMPLETE task=117 count=1")!=std::string::npos,"dòng main-task giữ định dạng cũ");
-    // 4. Đăng nhập lại: trạng thái đã lưu (nhiệm vụ trong lịch sử, cùng cấp và kinh nghiệm) thì PASS.
-    ++d.id.connection_generation;
-    d.bind(town,150,100,{},s::List{s::Value{s::Object{{2,{I(quest_id)}}}}},5,100);
-    check(d.tick()==c::TickResult::done&&d.log().find("main-quest=PASS count=1 last=117")!=std::string::npos,"PASS sau khi trạng thái đã lưu");
+    check(d.log().find("main-quest=PASS count=1 last=117")!=std::string::npos&&
+          d.log().find("evidence=server-turn-in")!=std::string::npos&&d.id.connection_generation==generation,
+          "PASS bằng bằng chứng server của lần trả nhiệm vụ, cùng phiên");
     check(d.indeterminate==0&&d.rejected==0,"không ý định nào bỏ dở");
     check(d.tracer.kinds["dialog"]>=4&&d.tracer.kinds["hit"]>=2&&d.tracer.kinds["cast"]>=2&&d.tracer.kinds["hunt"]>=2,"vết dialog/hit/cast/hunt ghi qua GameIo::trace");
 }
 
-// Qua cổng cùng socket: Mover giữ ý định cổng, bộ não báo region_entry cho worker, rồi đăng nhập lại xác nhận.
+// Qua cổng cùng socket: Mover giữ ý định cổng, bộ não báo region_entry cho worker, xác nhận ngay trong phiên.
 static void portal_region(){
     logs.str("");
     Driver d(game());d.bind(6,300,100,{},{});
@@ -215,52 +215,46 @@ static void portal_region(){
     check(entry&&entry->destination_map==town&&c::same_authority(entry->session,d.id),"phản hồi map đúng cửa ra: chờ chuyển vùng sang map đích");
     check(!d.brain->scene_pulse_allowed(),"không gửi xung vị trí khi đang qua cổng");
     check(d.with_io([&](c::GameIo& io){return d.brain->region_entered(io);}),"server đặt bot lên map đích: ghi nhận");
-    check(d.indeterminate==1&&!d.brain->region_entry(),"ý định cổng chờ đối chiếu ở lần đăng nhập mới");
-    d.brain->socket_closed(d.id,d.now,[](auto&&...){return true;});
-    ++d.id.connection_generation;d.bind(town,100,100,{},{});
-    check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới sau cổng");
+    check(d.indeterminate==0&&!d.brain->region_entry(),"đã vào map đích: không còn chờ, không indeterminate");
+    const auto generation=d.id.connection_generation;
     d.tick();
-    check(d.confirmed==1&&d.log().find("main-portal=PASS task=117 from=6 to=35 entry=100,100 same-socket=1")!=std::string::npos,"đăng nhập lại xác nhận cổng");
+    check(d.confirmed==1&&d.id.connection_generation==generation&&
+          d.log().find("main-portal=PASS task=117 from=6 to=35 entry=100,100 same-socket=1")!=std::string::npos,"xác nhận cổng trong phiên");
 }
 
-// Lane portal (integration_portal.py và nhánh portal của integration_b_local.py đã xóa ở ca6ac9e): mất phản hồi cổng
-// do rớt mạng hoặc quá hạn chờ. Không bao giờ gửi lại 123; lần đăng nhập sau đối chiếu cửa ra từ role server gửi.
-// Ở cửa ra map đích: xác nhận (same-socket=0). Còn ở map nguồn: thất bại có lý do, không gửi lại.
+// Mất phản hồi cổng (contract luôn ở trong game): không bao giờ đăng nhập lại để đối chiếu.
+// - disconnect: phiên kết thúc, ý định cổng đóng indeterminate, không gửi lại; bộ não này không có phiên sau.
+// - timeout: hết reply_ms + stuck_reload_timeout_ms không có 123 thì main-portal=REJECTED reason=no-map-change, bỏ chặng,
+//   không failed; mỗi lần thử lại là một ý định mới trong cùng phiên.
 enum class PortalLoss{disconnect,timeout};
-static void portal_lost_reply(PortalLoss loss,bool at_destination){
+static void portal_lost_reply(PortalLoss loss){
     logs.str("");
     Driver d(game());d.bind(6,300,100,{},{});
     check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới: role_loaded");
     d.tick();
     check(d.sent.size()==1&&d.sent[0].command==123&&d.log().find("main-step=QUEUED task=117 kind=portal")!=std::string::npos,
           "đứng ở cổng: gửi yêu cầu qua cổng");
+    const auto generation=d.id.connection_generation;
     if(loss==PortalLoss::disconnect){
         auto finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){
             if(o.phase==c::RequestPhase::indeterminate)++d.indeterminate;return true;};
         d.brain->interrupted(finish);
         d.brain->socket_closed(d.id,d.now,finish);
-    }else{
-        c::TickResult r=c::TickResult::working;
-        for(int i=0;i<10&&r!=c::TickResult::reload;++i)r=d.tick();
-        check(r==c::TickResult::reload,"quá hạn chờ phản hồi cổng: xin đăng nhập lại để đối chiếu");
-        d.brain->socket_closed(d.id,d.now,[](auto&&...){return true;});
+        check(d.indeterminate==1&&d.sent.size()==1,"mất kết nối: ý định cổng đóng indeterminate, không gửi lại");
+        check(!d.brain->region_entry(),"không còn chờ đổi map sau khi phiên kết thúc");
+        return;
     }
-    check(d.indeterminate==1&&d.sent.size()==1,"ý định cổng đóng indeterminate, chưa gửi lại");
-    ++d.id.connection_generation;
-    if(at_destination)d.bind(town,100,100,{},{});else d.bind(6,300,100,{},{});
-    check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới sau khi mất phản hồi cổng");
     c::TickResult r=c::TickResult::working;
-    for(int i=0;i<3&&r!=c::TickResult::failed&&d.confirmed==0;++i)r=d.tick();
-    check(std::count_if(d.sent.begin(),d.sent.end(),[](const s::Frame& f){return f.command==123;})==1,"không bao giờ gửi lại 123");
-    if(at_destination){
-        check(r!=c::TickResult::failed&&d.confirmed==1&&
-              d.log().find("main-portal=PASS task=117 from=6 to=35 entry=100,100 same-socket=0")!=std::string::npos,
-              "đăng nhập lại ở cửa ra: xác nhận cổng");
-    }else{
-        check(r==c::TickResult::failed&&d.confirmed==0&&
-              d.brain->status().reason.find("does not prove portal exit")!=std::string::npos,
-              "đăng nhập lại vẫn ở map nguồn: thất bại có lý do, không gửi lại; lý do: "+d.brain->status().reason);
+    for(int i=0;i<60&&d.log().find("main-portal=REJECTED")==std::string::npos;++i){
+        r=d.tick();
+        check(r!=c::TickResult::failed,"chờ phản hồi cổng: không failed");
     }
+    check(d.log().find("main-portal=REJECTED task=117 reason=no-map-change")!=std::string::npos,
+          "hết chờ thêm: REJECTED no-map-change trong phiên");
+    check(d.indeterminate==1&&d.rejected==1&&d.id.connection_generation==generation,
+          "đóng indeterminate rồi đối chiếu rejected bằng snapshot, cùng phiên");
+    check(std::count_if(d.sent.begin(),d.sent.end(),[](const s::Frame& f){return f.command==123;})==1,
+          "chưa gửi lại 123 trong cùng ý định");
 }
 
 // Một ý định dở mỗi lúc (b1_potion_parent cast_pending_owns_slot của đường worker cũ): đòn đánh đang chờ server thì
@@ -343,10 +337,7 @@ static void movement_pending_owns_slot(){
     check(sent_count(d,160)==0,"cổng đang chờ server: không uống thuốc dù máu thấp");
     d.message(123,"scmap_change",{{1,{I(17)}},{2,{I(7)}},{3,{I(town)}},{4,{I(100)}},{5,{I(100)}},{7,{I(-1)}}});
     check(d.with_io([&](c::GameIo& io){return d.brain->region_entered(io);}),"server đặt bot lên map đích");
-    d.brain->socket_closed(d.id,d.now,[](auto&&...){return true;});
-    ++d.id.connection_generation;d.bind(town,100,100,{},{});vitals(d,20,{bag_row(9002,100,10)});
-    check(d.with_io([&](c::GameIo& io){return d.brain->role_loaded(io);}),"phiên mới sau cổng");
-    d.now+=12000;
+    // Cùng phiên (contract luôn ở trong game): nhịp sau xác nhận cổng rồi tới lượt bình máu.
     for(int i=0;i<6&&sent_count(d,160)==0;++i)d.tick();
     check(d.log().find("main-portal=PASS")!=std::string::npos&&sent_count(d,160)==1,"cổng đã xác nhận: tới lượt bình máu");
 }
@@ -441,6 +432,8 @@ static void death_mid_move(bool journey){
     check(d.log().find("kind=move monster=2201")!=std::string::npos,"Hunter giao Mover đi tới map săn");
     // Bị đánh chết giữa đường (hp 0 trong snapshot server).
     d.receiver.world.character.role.set(16,I(0));
+    // Server mở bảng hồi sinh khi role chết (S50010, GameObject_FightProperties.cs:922).
+    d.message(50010,"g2_c_show_revive_frame",{{1,{std::string("Địa điểm trọng thương")}},{2,{false}}});
     for(int i=0;i<3;++i)check(d.tick()!=c::TickResult::failed,"chết giữa lúc đi không làm bộ não dừng");
     check(d.log().find("main-move=DEAD task=117")!=std::string::npos,"Mover ghi lý do chết");
     check(d.rejected==1&&d.indeterminate==0,"ý định đi đóng rejected bằng snapshot, không để indeterminate chặn nhật ký");
@@ -468,7 +461,7 @@ static void death_mid_move(bool journey){
 }
 
 int main(){try{accept_hunt_and_turn_in();portal_region();
-    for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout}){portal_lost_reply(loss,true);portal_lost_reply(loss,false);}
+    for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout})portal_lost_reply(loss);
     cast_pending_owns_slot();pending_pickup_blocks_hunt();
     movement_pending_owns_slot();food_pending_owns_slot();recovery_pending_owns_slot();blocked_reasons();death_mid_move(false);death_mid_move(true);
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;

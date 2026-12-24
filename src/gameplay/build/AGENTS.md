@@ -74,6 +74,10 @@ phái không có loại đó, hoặc `role_id`, thì chọn theo mã nhân vật
 
 ### Cộng điểm tiềm năng
 
+Nhật ký chỉ nhận một ý định dở mỗi bot, nên builder chỉ mở một ý định cộng điểm mỗi lúc: đang chờ xác nhận cộng kỹ năng
+thì không xin cộng tiềm năng, và ngược lại (ca 175 ngày 24/12/2026: xin `build.potential` lúc 45001 đang chờ, bị từ chối
+liên tục).
+
 Chỉ khi đã vào phái, biết nhánh và `potential_auto` bật. Điểm còn lại đọc từ báo cáo thuộc tính của server (50001, trường 1 của
 `RoleAttributes`), không suy từ cấp. Có điểm thì gửi một gói 516 (`Outgoing::allocate`) với
 điểm chia theo `potential_mode`, đổi sang thứ tự của `CSPropAddPoint` (Sức mạnh, Nội công, Thân pháp, Ngoại công).
@@ -147,3 +151,15 @@ Không include module gameplay anh em; cần gì thì nhận giao diện qua tha
 viết tay; không hiểu dữ liệu thì dừng với lý do, không đoán.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+- Cộng điểm tiềm năng (`AttributeSession`): sau ACK 516 (hoặc hết hạn), không chờ đăng nhập lại để lấy "profile
+  phiên mới". Gửi lại truy vấn profile của chính role (50001, như lúc đầu) trong cùng phiên và đóng ý định bằng báo
+  cáo đó (`confirmed` nếu điểm còn lại và chỉ số khớp kế hoạch, không thì `rejected`/indeterminate, không bao giờ gửi
+  lại 516). Log `b3-attributes=PASS ... evidence=server-profile`. Client làm mới bảng điểm sau kết quả cộng điểm
+  (`PlayZone_Network.cs:640-657`).
+- Vào phái: xác nhận bằng 50003 của đúng role trong phiên; bỏ bước `Stage::reconcile` chờ phiên mới. Không thấy 50003
+  trong hạn thì đóng indeterminate, chọn lại từ bước chọn phái ở nhịp sau theo snapshot role (thẻ 4).
+- Builder không trả `reload`. Tiêu chí: test bảo vệ `tests/in_game_guard_test.py`; `builder_test.cpp` cập nhật ca cộng
+  điểm và vào phái: xác nhận cùng thế hệ kết nối.

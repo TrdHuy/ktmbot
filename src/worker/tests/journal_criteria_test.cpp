@@ -93,34 +93,26 @@ struct FakeConnection : c::GameConnection {
     ktmcore::serialization::Schema catalog;
     std::vector<int> pending_frames;
     std::vector<int> transmitted;
-    std::vector<std::string> reloads;
     int polls = 0, closes = 0, scenes = 0;
     bool drop_next_poll = false;           // giả lập mất mạng ở lần poll kế tiếp
-    // Lane forced disconnect: sau khi rớt mạng, session tự kết nối lại (backoff -> online) với thế hệ mới, cùng role,
-    // nạp role (on_role_loaded) rồi nhịp tim lại có ACK, như session thật (connection_pool) làm.
-    bool reconnect_after_drop = false;
+    bool announced = false;
+    std::optional<c::SessionEnd> finished;  // phiên đã kết thúc (contract luôn ở trong game: không vào lại)
+    std::vector<c::SessionEnd> ends;        // mọi lần end() worker gọi
     std::uint64_t generation = 1;
     explicit FakeConnection(c::ConnectionConfig cfg) : config(std::move(cfg)) {}
     void set_hooks(c::ConnectionHooks h) override { hooks = std::move(h); }
     c::SessionIdentity identity() const override { return {config.bot_id, config.world_id, 7, config.lease_epoch, generation}; }
     c::CoreStateView view() const override { return {identity(), &rx.world, 1, false}; }
     void poll(std::uint64_t, const OnFrame& on_frame) override {
+        if (finished) return;
         ++polls;
+        if (!announced) {                      // vào game xong (106) ở lần poll đầu, như session thật
+            announced = true;
+            if (hooks.on_online) hooks.on_online(identity());
+        }
         if (drop_next_poll) {
             drop_next_poll = false;
-            if (hooks.on_disconnect) hooks.on_disconnect(identity(), "socket closed");
-            if (reconnect_after_drop) current = c::ConnectionPhase::backoff;
-            return;
-        }
-        if (reconnect_after_drop && current == c::ConnectionPhase::backoff && reloads.empty()) {
-            ++generation; ++stats.reconnects;
-            const bool accepted = !hooks.on_role_loaded || hooks.on_role_loaded(identity());
-            current = accepted ? c::ConnectionPhase::online : c::ConnectionPhase::failed;
-            ++stats.hb_sent; ++stats.hb_ack;      // nhịp tim sau khi vào lại có ACK
-            return;
-        }
-        if (!reloads.empty() && current == c::ConnectionPhase::backoff) {
-            current = c::ConnectionPhase::online;   // phiên mới
+            end({c::SessionEndCause::network, "socket closed", 0});
             return;
         }
         if (heartbeat_once && hooks.on_sent) {
@@ -139,17 +131,25 @@ struct FakeConnection : c::GameConnection {
         if (hooks.on_sent) hooks.on_sent(f.command, f.body);
         return true;
     }
-    int suspends = 0;
     bool heartbeat_once = true;          // session tự gửi một gói nhịp tim (không qua bộ não)
     std::size_t queued_bytes() const override { return 0; }
     bool tick_scene(std::uint64_t, std::uint64_t) override { ++scenes; return true; }
-    void reload(std::string reason) override {
-        reloads.push_back(reason);
-        if (hooks.on_disconnect) hooks.on_disconnect(identity(), "reload: " + reason);
-        current = c::ConnectionPhase::backoff;
+    void end(c::SessionEnd e) override {
+        if (finished) return;
+        ends.push_back(e);
+        if (hooks.on_ended) hooks.on_ended(identity(), e);
+        finished = std::move(e);
+        current = c::ConnectionPhase::ended;
     }
-    void suspend(std::string) override { ++suspends; current = c::ConnectionPhase::backoff; }
-    void close() override { ++closes; current = c::ConnectionPhase::offline; }
+    std::optional<c::SessionEnd> ended() const override { return finished; }
+    void close() override {
+        ++closes;
+        if (!finished) {
+            if (hooks.on_ended) hooks.on_ended(identity(), {c::SessionEndCause::operator_stop, "bot dừng", 0});
+            finished = c::SessionEnd{c::SessionEndCause::operator_stop, "bot dừng", 0};
+        }
+        current = c::ConnectionPhase::ended;
+    }
     ktmcore::session::Receiver& receiver() override { return rx; }
     const ktmcore::serialization::Schema& schema() const override { return catalog; }
 };
@@ -167,8 +167,8 @@ struct ConnProxy : c::GameConnection {
     bool transmit(const ktmcore::serialization::Frame& f) override { return t->transmit(f); }
     std::size_t queued_bytes() const override { return t->queued_bytes(); }
     bool tick_scene(std::uint64_t a, std::uint64_t b) override { return t->tick_scene(a, b); }
-    void reload(std::string r) override { t->reload(std::move(r)); }
-    void suspend(std::string r) override { t->suspend(std::move(r)); }
+    void end(c::SessionEnd e) override { t->end(std::move(e)); }
+    std::optional<c::SessionEnd> ended() const override { return t->ended(); }
     void close() override { t->close(); }
     ktmcore::session::Receiver& receiver() override { return t->receiver(); }
     const ktmcore::serialization::Schema& schema() const override { return t->schema(); }
@@ -453,7 +453,9 @@ void intents_results_limits_and_secret(const std::string& password) {
     for (const auto& l : g_journal) CHECK(l.rfind("hide:", 0) == 0 || l.find(password) == std::string::npos);
     CHECK(count("record:intent:") == 1 && count("record:result:") == 1);
     // Phiên: worker ghi thẳng, mỗi sự kiện một dòng, sau dòng giới hạn.
-    CHECK(count("record:session:bot-session:login-start bot=b1 world=w1 cause=operator_start") == 1);
+    // Sau #107 nội dung trùng từng chữ với dòng bot-session= (có thêm account=).
+    CHECK(count("record:session:bot-session:login-start bot=b1 world=w1 account=") == 1);
+    CHECK(any_contains("bot-session:login-start bot=b1 world=w1 account=") && any_contains(" cause=operator_start"));
     CHECK(count("record:session:bot-session:login-ok bot=b1 ") == 1);
     CHECK(first("record:session:bot-session:login-start") > config &&
           first("record:session:bot-session:login-ok") > first("record:session:bot-session:login-start"));

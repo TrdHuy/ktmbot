@@ -24,7 +24,7 @@ Port bên nhận khung `FrameTap`/`FrameSink` (§8 quy tắc 8): worker đưa m�
 - app/poc/pool.cpp (POC, nếu giữ)
 
 Dòng log worker in (dashboard và script QA đọc): `worker-ready=PASS worker=<id> core-api=<n> max_sessions=<n> io_threads=1`,
-`worker-heartbeat=OK active= online= pending-auth=`, `activity=<id|none> bot=<id>`, `main-portal-region=PASS role= map= generation=`,
+`worker-heartbeat=OK active= online= pending-auth=`, `activity=<id|none> bot=<id>`, `bot-session=...` (mục "Nhật ký vòng đời phiên"),
 `bot-stopped=<id>`, `worker-fenced=<id>`, `brain-failed=<id> reason=`, `worker-bot=<id> ...`, `worker-summary=PASS|FAIL`,
 `behavior-config=APPLIED bot=<id> sha=<sha>`, `behavior-config=INVALID bot=<id> origin=<nguồn> key=<khóa> reason=<lý do>`.
 
@@ -44,7 +44,7 @@ xóa `Behavior::from`/`enabled_activities` khỏi đường worker):
 - `hard_deny` của world (bảng settings) thắng mọi lớp file: token `X` tắt `activity_X` (nguồn `world:<w>`) ở bản đưa
   cho bộ não và bản ghi `put_running_behavior`; đặt hay gỡ lúc chạy áp trong ≤ 2 s (trace `hard-deny`), `sha` giữ của
   bản file;
-- bảng settings vẫn đọc mỗi giây cho khóa vận hành (`trace`, `max_online`, `reconnect_budget`...).
+- bảng settings vẫn đọc mỗi giây cho khóa vận hành (`trace`, `max_online`...).
 
 `nullptr`: không có config hành vi, bộ não không nhận `set_behavior_config` (module con dừng với lý do "chưa nhận
 config"); chỉ dùng cho test không chơi gameplay. Gốc `worker_app.cpp` luôn đưa `BehaviorFiles`.
@@ -158,3 +158,41 @@ Tiêu chí xong của PR cài đặt:
 Không chứa luật chơi: mọi quyết định gameplay đi qua `contracts::Brain`. Không include session/, gameplay/, persistence/, viewer/ trực tiếp. Không có hàm `main`.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Owner chốt 24/12/2026: bot luôn ở trong game như client thật; worker KHÔNG BAO GIỜ tự đăng nhập lại. Chỉ vào lại game
+khi người vận hành tắt rồi bật bot trên dashboard (`desired` thôi `online` thì `admit` dừng và xóa bot; bật lại thì
+`start_bot` dựng Brain và kết nối mới).
+
+| Chỗ (hiện tại) | Lý do | Sau |
+|---|---|---|
+| `on_region_entered` (`run.cpp:339-351`): `reload("bot vào lại phiên")` sau mỗi lần đổi map | "để server xác nhận vị trí ở map mới" | Gọi `brain->region_entered(io)`, ghi `bot-session=map-change`, giữ phiên. Map và tọa độ có sẵn từ 123 |
+| `on_region_entered`: brain trả false → `suspend("main quest portal region lost authority")` (`:342-344`) | Bộ não không chờ lần đổi map này | Giữ phiên; log `cause=server`; bộ não tự lập lại kế hoạch |
+| `approve_region_entry` (`:325-334`) | Duyệt chuyển vùng; từ chối thì session `suspend` | Thay bằng `on_map_change` chỉ để báo; worker không duyệt |
+| `TickResult::reload` (`:597-601`) | Bộ não xin nạp lại | Xóa nhánh; enum không còn giá trị |
+| `reload_requested` (`Bot`, `on_disconnect` `:353-366`) | Phân biệt "vào lại phiên" với mất mạng | Xóa; `on_ended` luôn gọi `interrupted` + `socket_closed` |
+| `suspend(...)` ở `poll`/`tick` (`:563`, `:591`, `:614`) | Lỗi → session đăng nhập lại | `connection->end({bot_fault, lý do})` (mất lease thì `operator_stop`) |
+| `report()`: `backoff` → `recovering`, `failed` → `quarantined` | | `ended` với cause khác `operator_stop` → `mark_status("disconnected")`, `clear_running`; bot ở lại trong `active_` (giữ lease) tới khi người vận hành tắt |
+| `cfg.reconnect_budget`, `cfg.retry_backoff_ms` (`:303-304`) | Ngân sách đăng nhập lại | Không đọc nữa |
+
+### Nhật ký vòng đời phiên
+
+Mỗi sự kiện một dòng stdout (worker.log) và một dòng trace `phase` cùng nội dung, khóa cố định, giá trị không có dấu
+cách trừ `reason="..."` ở cuối dòng (không bao giờ chứa mật khẩu, token):
+
+| Sự kiện | Dòng |
+|---|---|
+| Bắt đầu đăng nhập (`start_bot`) | `bot-session=login-start bot=<id> world=<w> account=<tài khoản> cause=operator_start` |
+| Vào game (`on_online`) | `bot-session=login-ok bot= role= map= x= y= level= generation=` (map, tọa độ, cấp từ `view()`) |
+| Đăng nhập lỗi (`on_ended` trước `on_online`) | `bot-session=login-failed bot= cause=<network\|server_closed\|login_rejected\|bot_fault\|operator_stop> code= reason="..."` |
+| Đăng xuất (`on_ended` sau `on_online`) | `bot-session=logout bot= role= cause=<operator_stop\|network\|server_closed\|bot_fault> code= map= x= y= online-ms= reason="..."` |
+| Đổi map (`on_region_entered`) | `bot-session=map-change bot= role= from= to= x= y= cause=<portal\|travel\|revive\|server> generation=` |
+
+`cause` của đăng xuất: `operator_stop` khi người vận hành tắt trên dashboard (hoặc mất lease, worker thoát),
+`network` khi mất mạng, `server_closed` khi server đóng/đá ra (kèm `code` nếu server gửi mã), `bot_fault` khi lỗi
+trong bot. `cause` của đổi map lấy từ `brain->region_entry()->cause` lúc `on_map_change`; không có thì `server`.
+FrameSink nhận `"bot dừng"` với `operator_stop`, `"bot mất kết nối"` với mọi cause khác.
+
+Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_worker_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): đổi map không mở kết nối mới và không gọi `reload`/`suspend`; mất mạng thì `disconnected`,
+không mở kết nối mới cho tới khi tắt rồi bật; đủ năm loại dòng `bot-session=` đúng khóa.

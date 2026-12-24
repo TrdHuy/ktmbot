@@ -67,3 +67,10 @@ Dùng vật phẩm theo dịch vụ `consume` của GameData, chế đồ qua `P
 Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Đủ `quest_max_completed` nhiệm vụ: trước đây MainQuest trả `reload` để kiểm nhiệm vụ cuối đã lưu ở phiên mới. Nay
+`done` ngay trong phiên bằng bằng chứng server của lần trả nhiệm vụ (gói nhiệm vụ xong, exp/bạc/vật phẩm), log
+`main-quest=PASS count= last= level= xp= role= generation=` với thế hệ kết nối hiện tại. Kiểm đã lưu xuống GameDB là
+việc của QA oracle (`tests/gamedb_oracle.py`), không phải của bot. MainQuest không chuyển `reload` của module con.

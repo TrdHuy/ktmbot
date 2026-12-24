@@ -66,7 +66,7 @@ static World travel_world(){
 }
 static void travel_tests(){
     {
-        // Đủ chặng: bấm NPC, hai lựa chọn cách nhau >= 500 ms, 162 -> 123, vào map 1, đăng nhập lại thì xác nhận.
+        // Đủ chặng: bấm NPC, hai lựa chọn cách nhau >= 500 ms, 162 -> 123, vào map 1, xác nhận ngay trong phiên.
         Log log;World w=travel_world();auto m=mover(travel_data());w.tick(*m);
         check(m->go({38,{100,100},0,"task=137 hunt"}),"tới được map 38");
         check(w.tick(*m)==c::TickResult::working&&w.sent==std::vector<int>{50004}&&w.started==1,"bấm Xa Phu (50004) sau khi ghi ý định");
@@ -89,10 +89,9 @@ static void travel_tests(){
         message(w,*m,123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(1)}},{4,{I(100)}},{5,{I(100)}},{6,{I(0)}},{7,{I(-1)}},{8,{I(0)}}});
         auto entry=m->region_entry();
         check(entry&&entry->destination_map==1&&m->status().busy,"region_entry tới map 1 như cổng");
-        check(w.with([&](c::GameIo& io){return m->region_entered(io);})&&w.indeterminate==1,"vào map 1, chờ đăng nhập lại");
-        w.id.connection_generation++;w.bind(1,100,100,{},12);
+        check(w.with([&](c::GameIo& io){return m->region_entered(io);})&&w.indeterminate==0,"vào map 1 trên cùng phiên");
         w.tick(*m);
-        check(w.confirmed==1&&log.has("main-travel=PASS npc=3698 from=6 to=1"),"đăng nhập lại ở map 1: xác nhận chặng NPC");
+        check(w.confirmed==1&&!w.reconciled.back()&&log.has("main-travel=PASS npc=3698 from=6 to=1"),"cùng phiên: xác nhận chặng NPC");
         w.tick(*m);
         check(log.has("main-route=PLAN maps=1>38 legs=gate")&&std::count(w.sent.begin(),w.sent.end(),50004)==1,"chặng sau: cổng 1 -> 38");
     }
@@ -189,8 +188,8 @@ static std::shared_ptr<Data> data(){
     d->gate_list.push_back({6,7,{300,100},60,35,{100,100}});
     return d;
 }
-// Lỗi thật mới đăng nhập lại: mất kết nối giữa chặng đi bộ thì ý định chờ đối chiếu, phiên mới (fresh104) đóng theo
-// vị trí server. Trong lúc chờ, Mover không nhận đích mới và không coi là đang đi bộ.
+// Mất kết nối giữa chặng đi bộ (contract luôn ở trong game): phiên kết thúc, ý định đóng indeterminate, không gửi lại.
+// Bộ não này không có phiên sau: Mover bỏ mục tiêu (có lý do), không còn chờ đối chiếu.
 static void walk_disconnect(){
     auto d=std::make_shared<Data>();d->add_map(6);
     World w;w.bind(6,100,100);
@@ -199,12 +198,8 @@ static void walk_disconnect(){
     auto m=g::movement::make_mover(d);m->set_behavior_config(fixture::behavior("{}"));
     check(m->go({6,{400,100},0,"task=1"})&&w.tick(*m,0)==c::TickResult::working&&m->walking(),"đi bộ");
     w.with([&](c::GameIo& io){m->interrupted(io.finish);return 0;});
-    check(w.indeterminate==1&&!m->walking()&&m->status().busy&&!m->go({6,{500,100},0,"task=1"}),"mất kết nối: chờ đối chiếu");
-    check(w.tick(*m)==c::TickResult::working&&w.outcomes.size()==1,"cùng thế hệ: chưa đối chiếu");
-    w.id.connection_generation=4;
-    w.receiver.world.character.role.set(13,400);
-    check(w.tick(*m)==c::TickResult::done&&m->arrived()&&w.outcomes.size()==2&&w.reconciled[1]&&
-          w.outcomes[1].phase==c::RequestPhase::confirmed&&w.outcomes[1].server_observed,"fresh104 ở đích: đối chiếu confirmed");
+    check(w.indeterminate==1&&!m->walking()&&!m->status().busy&&!m->status().reason.empty(),"mất kết nối: đóng indeterminate, bỏ mục tiêu");
+    check(w.tick(*m)==c::TickResult::idle&&w.outcomes.size()==1&&w.sent.size()==1,"không gửi lại, không đối chiếu phiên mới");
 }
 // Nhật ký từ chối, đường không đi được, đường dài hơn move_wait_ms (b1_combat_guards move_journal_refusal,
 // b1_hunt_route_selection all_unroutable_no_admission, nearest_route_exceeds_wait_budget của đường worker cũ).

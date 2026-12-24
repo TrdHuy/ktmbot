@@ -348,7 +348,7 @@
     "stuck_recovery": {
       "type": "boolean", "x-group": "duong_di", "x-kind": "behavior",
       "x-label": "Tự gỡ kẹt khi đi",
-      "description": "Bật tự gỡ kẹt khi đi: server kéo về giữa đường (gói 161) thì tìm lại đường từ vị trí server, tối đa stuck_max_repaths lần, không đăng nhập lại; mất kết nối giữa chặng thì đăng nhập lại để đối chiếu vị trí."
+      "description": "Bật tự gỡ kẹt khi đi: server kéo về giữa đường (gói 161), cổng hay Xa Phu không đổi map, thì tìm lại đường từ vị trí server đang báo, tối đa stuck_max_repaths lần, trong cùng phiên, không đăng nhập lại."
     },
     "stuck_max_repaths": {
       "type": "integer", "x-group": "duong_di", "x-kind": "behavior", "minimum": 1, "maximum": 16, "x-unit": "lần",
@@ -473,8 +473,8 @@
     },
     "stuck_reload_timeout_ms": {
       "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1000, "maximum": 60000, "x-unit": "ms",
-      "x-label": "Chờ nạp lại map khi gỡ kẹt",
-      "description": "Thời gian tối đa chờ server gửi lại vị trí sau khi đăng nhập lại vì mất kết nối giữa chặng đi."
+      "x-label": "Chờ thêm khi cổng chưa đổi map",
+      "description": "Qua cổng hoặc Xa Phu mà hết hạn phản hồi chưa có gói đổi map (123): chờ thêm tối đa chừng này trong phiên, rồi bỏ chặng và tìm lại đường. Không đăng nhập lại."
     },
     "journal_keep_days": {
       "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1, "maximum": 365, "x-unit": "ngày",

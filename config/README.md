@@ -113,7 +113,7 @@ Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị 
 - Manager: `GET /behavior/effective?id=<bot>` thêm trường `running`:
   `{"sha","values","worker","applied_ms","checked_ms","file_ok","problems","matches"}` với `values` là object nguyên văn
   của worker, `problems` là mảng, `matches = (running.sha == sha)` (`sha` của bản manager vừa hợp nhất, rỗng khi file
-  sai). Không có dòng, hoặc trạng thái bot không phải `starting`/`online`/`recovering` (dòng cũ do worker chết giữa
+  sai). Không có dòng, hoặc trạng thái bot không phải `starting`/`online` (dòng cũ do worker chết giữa
   chừng) thì `running: null`. Các trường cũ giữ nguyên.
 - Dashboard (`scripts/dashboard/README.md`, mục "Hành vi từng bot"): `GET /api/bot` chuyển `running` vào
   `behavior.running`.
@@ -143,7 +143,7 @@ Ca chạy thật (PR #81, ca 3b): sửa tay `bots/<bot>.json` thành giá trị 
 | Kỹ thuật (`x-kind: technical`) | thời gian chờ server trả lời (`reply_ms`), chờ một đoạn đi, ngân sách tìm đường, sai số vị trí | schema, dashboard mục "Nâng cao" |
 | Luật server, giao thức | `KTGlobal.ItemClickDelay` 500, `DialogClickDelay` 500, `LastPickUpDropItemTicks` 500, NPC xa quá 400 không mở hội thoại, nhặt ≤ 100, cường hóa 10–120 %, `forge < 8` | ở lại code thành hằng có trích dẫn dòng server; schema dùng làm `minimum` của khóa tương ứng |
 | Đồng bộ quan sát gói tin | chờ server ghi lại túi (237) 7000/12000 ms, khóa click 500 ms sau 237, chờ kết quả đòn 2000 ms | ở lại code (kỹ thuật nội bộ, không phải lựa chọn lối chơi) |
-| Vận hành worker, world | `max_sessions`, `max_online`, `max_auth_inflight`, `reconnect_budget`, `retry_backoff_ms`, `max_queued_bytes`, `heartbeat_grace_ms`, `decision_per_minute`, `memory_events`, `hard_deny`, `play_seconds`, `trace`, `profile`; env `KTM_BOT_MAX_AUTH`, `KTM_BOT_TRACE_MAX_MB` | bảng `settings` (scope world cho trần) hoặc env, như hiện nay |
+| Vận hành worker, world | `max_sessions`, `max_online`, `max_auth_inflight`, `max_queued_bytes`, `heartbeat_grace_ms`, `decision_per_minute`, `memory_events`, `hard_deny`, `play_seconds`, `trace`, `profile`; env `KTM_BOT_MAX_AUTH`, `KTM_BOT_TRACE_MAX_MB` | bảng `settings` (scope world cho trần) hoặc env, như hiện nay |
 | Giới hạn bộ đọc dữ liệu | số token Lua, độ sâu XML, `cell_size` 20, kích thước map 81920 | ở lại code |
 
 Giới hạn giữ nhật ký hoạt động của bot (`journal_keep_days`, `journal_max_mb`, contract nhat-ky-bot) nằm trong schema,
