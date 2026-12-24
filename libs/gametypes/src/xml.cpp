@@ -96,8 +96,19 @@ class Parser {
             at_ = end + 1;
         }
         for (;;) {
+            const auto from = at_;
             at_ = text_.find('<', at_);
             if (at_ == std::string_view::npos) return false;
+            auto chunk = text_.substr(from, at_ - from);
+            while (!chunk.empty() && space(chunk.front())) chunk.remove_prefix(1);
+            while (!chunk.empty() && space(chunk.back())) chunk.remove_suffix(1);
+            if (!chunk.empty()) {
+                if (!out.text.empty()) out.text += ' ';
+                // Chữ trước đây bị bỏ qua: thực thể hỏng thì giữ nguyên chữ gốc, không làm hỏng lần nạp.
+                std::string decoded;
+                if (unescape(chunk, decoded)) out.text += decoded;
+                else out.text += chunk;
+            }
             bool ok = true;
             if (skip_misc(ok)) { if (!ok) return false; continue; }
             if (starts("</")) {

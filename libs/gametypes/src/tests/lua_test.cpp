@@ -1,6 +1,7 @@
 // Bộ đọc tĩnh Lua (lua.cpp): các mẫu có trong LuaScripts thật ngoài ca của gamedata_b3, và các mẫu phải bỏ.
 #include "../lua.hpp"
 #include <iostream>
+#include <vector>
 
 using namespace ktmbot::gamedata;
 using ktmbot::contracts::NpcServiceKind;
@@ -110,6 +111,43 @@ Global_NameMapItemThanhID = { [23] = { ID = 23, FactionID = 7 } })");
     check(lua::faction_by_map("Global_NameMapItemPhaiID = {}\nGlobal_NameMapItemPhaiID = { [1] = { FactionID = 1 } }").empty(),
           "gán bảng nhiều lần thì không chắc, rỗng");
     check(lua::faction_by_map("Global_NameMapItemPhaiID = Make()").empty(), "không phải hằng bảng thì rỗng");
+
+    // B4: NPC dã luyện chỉ khi SetLastEquipMasterNPC chắc chắn chạy ở :OnOpen; vật phẩm script chỉ khi nhánh xóa đúng vật
+    // phẩm đang dùng (item:GetID(), kể cả qua self:F(item)).
+    const auto master = lua::analyze(R"(local M = Scripts[33]
+function M:OnOpen(scene, npc, player, otherParams)
+	if player:GetLevel() > 10 then Player.SetLastEquipMasterNPC(player, npc) end
+	local dialog = GUI.CreateNPCDialog()
+	dialog:AddSelection(8, "Sửa")
+	dialog:Show(npc, player)
+end
+function M:OnSelection(scene, npc, player, selectionID, otherParams)
+	if selectionID == 8 then Player.RepairAllItem(player) end
+end
+)", "OnOpen");
+    check(master.size() == 1 && master[0].kind == NpcServiceKind::repair, "SetLastEquipMasterNPC trong điều kiện thì không phải dịch vụ dã luyện");
+    const auto use = lua::analyze(R"(local U = Scripts[200001]
+function U:OnUse(scene, item, player, otherParams)
+	local dialog = GUI.CreateItemDialog()
+	dialog:AddSelection(1, "Dùng")
+	dialog:AddSelection(2, "Dùng món khác")
+	dialog:AddSelection(3, "Thôi")
+	dialog:Show(item, player)
+end
+function U:Use(it, who)
+	Player.RemoveItem(who, it:GetID())
+end
+function U:OnSelection(scene, item, player, selectionID, otherParams)
+	if selectionID == 1 then
+		self:Use(item, player)
+	elseif selectionID == 2 then
+		Player.RemoveItem(player, other:GetID())
+	end
+end
+)", "OnUse");
+    check(use.size() == 1 && use[0].kind == NpcServiceKind::consume && use[0].selections == std::vector<int>{1},
+          "consume qua self:F(item), không tính nhánh xóa vật phẩm khác");
+    check(lua::analyze("local U = Scripts[1]\nfunction U:OnUse(scene, item, player)\nend\n", "OnUse").empty(), "không có OnSelection thì rỗng");
 
     if (failures == 0) std::cout << "gamedata-lua=PASS\n";
     return failures == 0 ? 0 : 1;

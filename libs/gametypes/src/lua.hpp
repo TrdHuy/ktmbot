@@ -1,5 +1,6 @@
 #pragma once
-// Đọc tĩnh script Lua của server để biết nhánh hội thoại nào dẫn tới vào phái, mở cửa hàng, sửa đồ (contract B3).
+// Đọc tĩnh script Lua của server để biết nhánh hội thoại nào dẫn tới vào phái, mở cửa hàng, sửa đồ (contract B3), NPC
+// dã luyện và nhánh dùng vật phẩm script (contract B4).
 // Không chạy Lua: chỉ nhận đúng các mẫu ghi trong AGENTS.md của thư viện; mẫu khác thì bỏ, không đoán.
 #include "contract/game_data.hpp"
 
@@ -22,7 +23,8 @@ struct Action {
     int free_slots = 0;
 };
 
-// opener là hàm mở hội thoại: "OnOpen" cho NPC, "OnUse" cho vật phẩm. Script hỏng cấu trúc thì rỗng.
+// opener là hàm mở hội thoại: "OnOpen" cho NPC, "OnUse" cho vật phẩm. Script hỏng cấu trúc thì rỗng. enhance chỉ có
+// với "OnOpen" (selections rỗng), consume chỉ có với "OnUse".
 [[nodiscard]] std::vector<Action> analyze(std::string_view source, std::string_view opener);
 
 // Bảng Global_NameMapItemPhaiID trong ScriptGlobal.lua: mã map -> FactionID. Bảng không có hoặc không phải một
