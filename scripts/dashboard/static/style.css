@@ -41,3 +41,7 @@ a.button{display:inline-block;border:1px solid var(--line);border-radius:7px;pad
 .behavior .small{font-size:.8em}.behavior .history{list-style:none;padding:0;margin:6px 0}.behavior .history li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line);font-family:ui-monospace,monospace;font-size:.85em;overflow-wrap:anywhere}
 .behavior button.primary{font-weight:600}.behavior input[type=number]{max-width:9em}
 .behavior .chips{list-style:none;display:flex;flex-wrap:wrap;gap:4px 14px;margin:4px 0 8px;padding:0}.behavior .chips label{display:flex;gap:6px;align-items:center}
+.journal{background:var(--soft);border-radius:8px;padding:10px 12px;margin:6px 0;max-height:420px;overflow:auto;font:12.5px/1.55 ui-monospace,monospace}
+.journal>div{display:flex;gap:10px;align-items:baseline;padding:1px 0;overflow-wrap:anywhere}.journal .j-at{flex:0 0 auto;color:var(--muted);font-variant-numeric:tabular-nums}
+.journal .j-kind{flex:0 0 84px;color:var(--muted)}.journal .j-event{flex:0 0 auto;font-weight:600}.journal .j-text{min-width:0}
+.journal .j-session{font-weight:700}.journal .j-error,.journal .j-error .j-kind{color:var(--bad)}.journal-panel .filters button{padding:4px 10px;min-height:32px}

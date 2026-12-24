@@ -4,8 +4,10 @@
 #include "../contract/budget.hpp"
 #include "../contract/capability.hpp"
 #include "../contract/common.hpp"
+#include "../contract/connection.hpp"
 #include "../contract/game_data.hpp"
 #include "../contract/game_io.hpp"
+#include "../contract/journal.hpp"
 #include "../contract/ports.hpp"
 #include "../contract/protocol.hpp"
 #include "../contract/state.hpp"
@@ -32,7 +34,23 @@ static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorF
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 3);
+static_assert(kBehaviorSchemaVersion == 5);
+// Contract B5: loại nhiệm vụ theo TaskClasses của server, danh sách nhiệm vụ theo loại, Nghĩa Quân chơi được.
+static_assert(int(ktmbot::contracts::QuestKind::main) == 0 && int(ktmbot::contracts::QuestKind::army) == 2 &&
+              int(ktmbot::contracts::QuestKind::pirate) == 4);
+static_assert(std::is_same_v<decltype(&ktmbot::contracts::GameData::quests_of_kind),
+                             std::vector<int> (ktmbot::contracts::GameData::*)(int) const>);
+static_assert(ktmbot::contracts::activities[1].id == "army" && ktmbot::contracts::activities[1].implemented);
+// Contract nhat-ky-bot: sổ nhật ký là interface; tên loại cố định cho file và dashboard.
+static_assert(std::is_abstract_v<BotJournal> && std::is_abstract_v<JournalBook>);
+static_assert(journal_kind_name(JournalKind::session) == "session" && journal_kind_name(JournalKind::decision) == "decision" &&
+              journal_kind_name(JournalKind::intent) == "intent" && journal_kind_name(JournalKind::result) == "result" &&
+              journal_kind_name(JournalKind::error) == "error" && journal_kind_name(JournalKind::config) == "config");
+static_assert(kJournalKinds.size() == 6);
+static_assert(std::is_same_v<decltype(&BotJournal::record), void (BotJournal::*)(JournalKind, std::string_view, std::string_view)>);
+static_assert(std::is_same_v<decltype(&BotJournal::limits), void (BotJournal::*)(const JournalLimits&)>);
+static_assert(std::is_same_v<decltype(JournalLimits{}.keep_days), std::int64_t> &&
+              std::is_same_v<decltype(JournalLimits{}.max_bytes), std::int64_t>);
 // Contract config-hanh-vi (cfg-store): Store ghi, đọc audit behavior_set và liệt kê settings cho behavior-migrate.
 static_assert(std::is_same_v<decltype(&Store::audit),
                              std::int64_t (Store::*)(const std::string&, const std::string&, const std::string&)>);
@@ -131,8 +149,24 @@ static bool client_prediction_rules() {
     return !other.predicted_for(id) && !rejected.predicted_for(id) && !observed.predicted_for(id) && !move.predicted_for(newer);
 }
 
+// Contract luôn ở trong game: tên cause ổn định cho log bot-session=, mặc định là lỗi trong bot (không bao giờ ngầm là
+// "người vận hành tắt"), RegionEntry mang cause của lần đổi map đang chờ.
+static bool in_game_types() {
+    using C = SessionEndCause;
+    const SessionEnd end;
+    const RegionEntry entry{SessionIdentity{}, 38, "portal"};
+    return std::string(session_end_cause_name(C::operator_stop)) == "operator_stop" &&
+           std::string(session_end_cause_name(C::network)) == "network" &&
+           std::string(session_end_cause_name(C::server_closed)) == "server_closed" &&
+           std::string(session_end_cause_name(C::login_rejected)) == "login_rejected" &&
+           std::string(session_end_cause_name(C::bot_fault)) == "bot_fault" &&
+           end.cause == C::bot_fault && end.reason.empty() && end.server_code == 0 &&
+           entry.destination_map == 38 && entry.cause == "portal" && RegionEntry{}.cause.empty();
+}
+
 int main() {
     if (!client_prediction_rules()) return 1;
+    if (!in_game_types()) return 1;
     const OldData old;
     const NpcService travel;
     const bool travel_defaults = old.map_spawns(38).empty() && old.services(NpcServiceKind::travel).empty() &&
@@ -159,5 +193,29 @@ int main() {
     const SkillDef k;
     const RunningBehavior run;
     const bool mana = k.cost_type == -1 && k.cost.empty() && run.file_ok && run.problems == "[]" && run.applied_ms == 0;
+    // Contract nhat-ky-bot: phân loại dòng log và che bí mật (hàm thuần trong journal.hpp).
+    const auto line = [](std::string_view text, JournalKind kind, std::string_view event, std::string_view rest) {
+        const auto got = classify_journal_line(text);
+        return got.kind == kind && got.event == event && got.text == rest;
+    };
+    const bool classified =
+        line("async-bot-online=b1 role=7", JournalKind::session, "async-bot-online", "b1 role=7") &&
+        line("behavior-config=APPLIED bot=b1 sha=ab", JournalKind::config, "behavior-config", "APPLIED bot=b1 sha=ab") &&
+        line("behavior-config=INVALID bot=b1 key=n", JournalKind::error, "behavior-config", "INVALID bot=b1 key=n") &&
+        line("brain-failed=b1 reason=x", JournalKind::error, "brain-failed", "b1 reason=x") &&
+        line("main-quest=FAIL reason=x", JournalKind::error, "main-quest", "FAIL reason=x") &&
+        line("main-portal=REJECTED map=1", JournalKind::decision, "main-portal", "REJECTED map=1") &&
+        line("Xin chào=1", JournalKind::decision, "log", "Xin chào=1") &&
+        line("không có dấu bằng", JournalKind::decision, "log", "không có dấu bằng");
+    const bool redacted =
+        redact_journal_text("login user=a password=xyz ok=1") == "login user=a password=*** ok=1" &&
+        redact_journal_text("sdk_token=QQ account-password=\"a b\" Pass=1 passage=2 sign=s") ==
+            "sdk_token=*** account-password=*** Pass=*** passage=2 sign=***" &&
+        redact_journal_text("reason=\"bot token=abc dừng\" x=1") == "reason=\"bot token=*** dừng\" x=1" &&
+        redact_journal_text("không có trường") == "không có trường";
+    const bool owned = journal_line_owned_by_worker("bot-session=logout bot=b1 cause=operator_stop") &&
+                       journal_line_owned_by_worker("session-ended=b1 cause=network") &&
+                       !journal_line_owned_by_worker("main-quest=PASS") && !journal_line_owned_by_worker("x bot-session=");
+    if (!classified || !redacted || !owned) return 1;
     return (p.x == 0 && p.y == 0 && !budget.worker_owns_lease && open && b3 && b4 && mana) ? 0 : 1;
 }

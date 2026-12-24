@@ -9,6 +9,7 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 ## Contract cung cấp
 
 `make_main_quest(data, ports)` trả `Activity` có id `main_quest`; `supported(target)` cho test độ phủ. Nhiệm vụ thu thập giao `Ports::gatherer` (contract hái vật).
+`make_army(data, ports)` trả `Activity` id `army` (Nghĩa Quân), `army_supported(target)` (contract B5, mục dưới).
 
 Config hành vi (contract `config/README.md`): quest override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
@@ -60,7 +61,7 @@ code tra `QuestDef` lúc chạy. `supported(QuestTarget::collect)` trả true. H
 - Đang làm, chưa đủ tiến độ: giao `gatherer->gather({target_map > 0 ? target_map : 0, target_id, item, target_count,
   "nhiệm vụ <id>"})`. false thì `BLOCKED reason=gather refused: <gatherer.status().reason>`. Trong lúc Gatherer làm,
   quest tick Gatherer mỗi nhịp (như Hunter, Crafter), không tự gửi gói, không gọi Mover. Gatherer `failed` thì quest
-  `failed` với lý do `gather: <lý do>`; `reload` chuyển lên. Gatherer `done` hoặc `idle` thì chờ server báo tiến độ
+  `failed` với lý do `gather: <lý do>`. Gatherer `done` hoặc `idle` thì chờ server báo tiến độ
   (server đặt tiến độ bằng số món trong túi 200 ms sau khi hái xong, `ProcessTask.cs:856-893`); vẫn chưa đủ mà
   Gatherer rảnh thì giao lại ở quyết định sau.
 - Đủ tiến độ (`progress >= target_count`): `gatherer->stop()`, về `finish_npc` trả như nhiệm vụ 2, 5: trước khi trả kiểm
@@ -70,6 +71,89 @@ code tra `QuestDef` lúc chạy. `supported(QuestTarget::collect)` trả true. H
 - Tiêu chí xong: `tests/gather_criteria_test.cpp` (CTest `module_gameplay_quest_gather`): Gatherer giả nhận đúng mục tiêu của nhiệm vụ 199 một lần, quest
   không gửi gói khi chờ, đủ tiến độ thì dừng Gatherer và về NPC trả, thiếu Gatherer hoặc Gatherer từ chối thì chặn rõ;
   `main_quest_test.cpp` kiểm thêm `supported(collect)`.
+
+### Nghĩa Quân (contract B5)
+
+`make_army(data, ports)` trả `Activity` id `army`: nhiệm vụ lặp hằng ngày ở NPC Nghĩa Quân. Cùng `Ports` với chính tuyến,
+cùng bộ quan sát gói nhiệm vụ (125 nhận, 139 tiến độ, 156 trả) và hội thoại NPC (50004, 50005, 50006). Không có code
+riêng cho từng nhiệm vụ hay NPC.
+
+Server (khảo sát `ktmbot-gs/GameServer/KiemThe` commit `c0f5a92`, config `ktmbot-qa/bundle/resources`):
+
+- Nhiệm vụ: `SystemTasks.xml` có `TaskClass="2"` (`TaskClasses.NghiaQuan`, `Logic/Enumeration.cs:152`), server lọc khi
+  nạp (`Core/Task/TaskManager.cs:386-388`). Config hiện tại: 151 nhiệm vụ 7000–7389, 139 giết quái (TargetType 1),
+  12 chế đồ (TargetType 10, nộp 2 vật phẩm `PropsName`); mọi nhiệm vụ `SourceNPC = DestNPC = 3573` (Bao Vạn Đồng,
+  đặt ở 15 map thành thị, thôn trong `MapConfig/*/npcs.xml`), không có `Taskaward`, không ràng buộc giới tính, phái.
+  Bot không ghi các số này vào code: mọi thứ tra `GameData::quests_of_kind(int(QuestKind::army))` lúc chạy.
+- Bấm NPC (50004): server chặn theo `npc.ResID == 3573` trước khi chạy Lua (`Network/KT_TCPHandler_NPCAndItem.cs:102-112`).
+  Có nhiệm vụ để nhận hoặc đang làm thì mở hội thoại `GetNpcDataQuest`, không thì chỉ mở bảng thông tin không có lựa
+  chọn (`GetInfoArmyTask`, `TaskDailyArmyManager.cs:343-364`).
+- Lựa chọn hội thoại là hằng của server (`TaskDailyArmyManager.cs:298-331`, xử lý ở `QuestArmyProsecc` :768-823):
+  1 Tiếp nhận (chưa có nhiệm vụ), 2 Hoàn Thành (đủ tiến độ), 31 Hoàn Thành Nhanh (trừ 300 đồng, `:528-532, 612`),
+  3 Hủy (đang làm, chưa xong), 4 Thông tin, 5 Ngày mai quay lại. Bot chỉ chọn lựa chọn server thật sự đưa ra trong
+  hội thoại vừa mở; **không bao giờ chọn 31**.
+- Nhận được khi: cấp ≥ 20, đã vào phái, hôm nay chưa đủ 50 nhiệm vụ, không có nhiệm vụ Nghĩa Quân khác, cấp trong
+  `MinLevel..MaxLevel` (`CanTakeNewTask`, `:149-238`; `AppcepTask` `:825-1003`). Nhiệm vụ được giao là ngẫu nhiên trong
+  các nhiệm vụ hợp cấp, đổi khi đăng nhập, lên cấp, trả hoặc hủy (`GiveTaskArmyDaily` `:1011-1076`;
+  `KT_TCPHandler_Core.cs:632-638`, `KPlayer_Events.cs:1133`). Hội thoại không ghi mã nhiệm vụ: bot biết nhiệm vụ sau
+  khi nhận (gói 125).
+- Trả (`CompleteTask` `:633-766`): server kiểm tiến độ đủ, với chế đồ đếm `PropsName` trong túi (`:672-685`); thưởng
+  `Experienceaward`, `BacKhoa`, danh vọng `Point2` (`ProcessTask.cs:410-441`), thêm thưởng mốc khi chuỗi liên tiếp đạt
+  10-20-30-40-50 (`ProcessTask.cs:445-473`).
+- Hủy (`:780-799`, `CancelTask` `:427-473`): xóa nhiệm vụ (139 tiến độ -1), giao nhiệm vụ khác ngay. Không thu phí; đếm
+  số lần hủy tới 5, lần thứ sáu trở đi đặt chuỗi liên tiếp về 0.
+- Số đã làm, số lần hủy hôm nay chỉ có trong chữ của hội thoại: "Tổng nhiệm vụ đã hoàn thành : N/50" và "Số lần hủy còn
+  lại :C/5" (`:290`; C thật ra là số lần đã hủy). Đặt lại khi sang ngày theo giờ máy chủ (`KTLogic.cs:1133-1152`, gọi mỗi
+  nhịp ở `ClientManager.cs:4327`; đăng nhập sau một ngày ở `KTLogic.cs:800-830`).
+
+Hành vi:
+
+- `ready(io)`: có config hành vi, đang bật (`set_active`), `quests_of_kind` không rỗng, cấp role (RoleData 5) nằm trong
+  khoảng `min(min_level)..max(max_level)` của các nhiệm vụ đó (0 là không giới hạn trên), role đã có phái (RoleData 4
+  khác 0, luật server `:185`, `:849`), và không trong thời gian tạm thôi (dưới). Đang có nhiệm vụ Nghĩa Quân dở (125/139
+  của nhiệm vụ có `kind == army`) thì vẫn `ready` để làm tiếp, trừ khi đang tạm thôi vì skip.
+- Đi tới NPC: NPC là `accept_npc` (nhận) hoặc `finish_npc` (trả, hủy) của nhiệm vụ; vị trí `npcs(code)`, chọn chỗ ít chặng
+  cổng nhất mà cấp vào được như chính tuyến; giao `Mover`, rồi bấm NPC (50004) khi thấy actor đúng mã.
+- Đọc hội thoại 50005 của đúng actor: N, C từ chữ như trên. Không đọc được thì N, C là "chưa rõ".
+- Chưa có nhiệm vụ: có lựa chọn 1 thì nhận (50006 lựa chọn 1), trừ khi `army_max_per_day > 0` và N ≥ `army_max_per_day`
+  (N chưa rõ cũng không nhận, log lý do). Không có lựa chọn 1 thì tạm thôi (server hết lượt hoặc chưa đủ điều kiện).
+- Có nhiệm vụ T (`QuestDef` từ `quest(T)`): làm theo loại, như chính tuyến:
+  - `kill_monster`: `Hunter::hunt({target_map > 0 ? target_map : 0, target_id, target_count, 0, 0, "army <T>"})`;
+    `monster_drop`: như chính tuyến (`drop_item`, `drop_count`).
+  - `crafting`: khi `army_craft` bật và có `Ports::crafter`: `craft({target_items[0].item, target_count, "army <T>"})`, xong
+    chờ server báo tiến độ đủ (139) như chính tuyến rồi về trả (server đếm túi khi trả). Nhiều món trong `PropsName` thì
+    không làm được.
+  - Không làm được: `army_supported(target)` sai, Hunter hoặc Crafter từ chối (lý do của con), `army_craft` tắt với
+    nhiệm vụ chế đồ, hoặc không có NPC/đường tới được.
+- Không làm được: `army_unfit = cancel` và C < `army_cancel_max` (C đã đọc được) thì về NPC, chọn 3 nếu server đưa ra,
+  chờ 139 tiến độ -1 của đúng `db_id` rồi nhận nhiệm vụ mới. Ngược lại (`skip`, hết lượt hủy hoặc C chưa rõ) thì tạm thôi,
+  giữ nhiệm vụ.
+- Đủ tiến độ (139): dừng Hunter, về NPC, chọn 2. Xác nhận khi nhiệm vụ biến khỏi danh sách (139 tiến độ -2 hoặc 156 đúng
+  `db_id`); log `army=PASS task=<T> today=<N+1> exp=<exp server báo từ lúc chọn 2>`. Hết `reply_ms` mà nhiệm vụ còn thì
+  ý định đóng `rejected`, bot mở lại hội thoại (server từ chối khi túi đầy hoặc thiếu vật phẩm, `:661-697`).
+- Tạm thôi: `ready` sai trong `army_recheck_ms` kể từ lúc quyết định, log `army=PAUSE reason=<lý do> until=<ms>`; bộ não
+  chọn hoạt động khác. Hết thời gian thì về NPC xét lại. Config mới (`set_behavior_config`) xóa trạng thái tạm thôi để
+  người vận hành đổi khóa là bot xét lại ngay.
+- `focus()`: nhiệm vụ đang làm (`task`, `target`, `progress`, `ready`, `db_id`) cho sống sót; nullopt khi không có.
+- `set_active(false)`: làm xong hành động đang chờ server, không nhận nhiệm vụ mới, dừng Hunter.
+- Log `army=ACCEPT task=<T> db=<db>`, `army=TURNIN task=<T>`, `army=CANCEL task=<T> reason=<lý do>`,
+  `army=PAUSE ...`, `army=BLOCKED reason=<lý do>`; vết `dialog` như chính tuyến. Mọi gói có `ProtocolRequest`
+  (`army.talk`, `army.accept`, `army.turnin`, `army.cancel`) qua `io.start`/`io.finish`, mất kết nối thì
+  indeterminate, không gửi lại.
+- Khóa hành vi: `activity_army` (bộ não), `army_max_per_day`, `army_unfit`, `army_cancel_max`, `army_craft`,
+  `army_recheck_ms`, cùng `decision_ms`, `reply_ms`, `arrival_tolerance`, `npc_probe_*` như chính tuyến. Không có giá trị
+  mặc định trong code.
+
+Chính tuyến bỏ qua nhiệm vụ khác loại: `make_main_quest` chỉ chọn nhiệm vụ đang làm có `kind == main` (hiện engine lấy
+cả nhiệm vụ Nghĩa Quân đang làm khi không có nhiệm vụ chính tuyến dở, rồi báo `target capability not implemented`).
+
+Tiêu chí xong (cờ `KTMBOT_B5_CRITERIA`; PR cài đặt bỏ điều kiện cho test của mình):
+`tests/army_criteria_test.cpp` (CTest `module_gameplay_quest_army_criteria`) với GameData, Hunter, Crafter giả:
+`army_supported`; chưa có config thì `failed`; `ready` theo cấp, phái; nhận (50004 rồi 50006 lựa chọn 1), giao Hunter
+đúng quái/map/số, focus; đủ tiến độ thì về trả lựa chọn 2, không bao giờ 31; `army_max_per_day` đạt thì không nhận và
+tạm thôi tới `army_recheck_ms`; hội thoại không có lựa chọn 1 thì tạm thôi; nhiệm vụ chế đồ khi `army_craft` tắt thì
+hủy (lựa chọn 3) rồi nhận nhiệm vụ mới; C đạt `army_cancel_max` hoặc `army_unfit = skip` thì không hủy; `army_craft`
+bật thì giao Crafter; chính tuyến không làm nhiệm vụ Nghĩa Quân đang dở.
 
 ## Contract dùng
 
@@ -92,3 +176,10 @@ code tra `QuestDef` lúc chạy. `supported(QuestTarget::collect)` trả true. H
 Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Đủ `quest_max_completed` nhiệm vụ: trước đây MainQuest trả `reload` để kiểm nhiệm vụ cuối đã lưu ở phiên mới. Nay
+`done` ngay trong phiên bằng bằng chứng server của lần trả nhiệm vụ (gói nhiệm vụ xong, exp/bạc/vật phẩm), log
+`main-quest=PASS count= last= level= xp= role= generation=` với thế hệ kết nối hiện tại. Kiểm đã lưu xuống GameDB là
+việc của QA oracle (`tests/gamedb_oracle.py`), không phải của bot. MainQuest không chuyển `reload` của module con.

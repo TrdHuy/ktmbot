@@ -93,10 +93,7 @@ class MainQuest final : public Activity {
     int gathering_task_=0;
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
-    bool failed_=false,done_=false,final_reload_=false;
-    int final_task_=0;
-    std::int64_t final_level_=0,final_xp_=0;
-    std::uint64_t final_generation_=0;
+    bool failed_=false,done_=false;
     std::string last_reason_;
     int probe_task_=0,probe_map_=0,probe_npc_=0;
     std::size_t probe_next_=0;
@@ -217,7 +214,7 @@ class MainQuest final : public Activity {
     }
     TickResult drive_crafter(GameIo& io){
         const auto r=ports_.crafter->tick(io);
-        if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.crafter->status(),"craft");
+        if(r==TickResult::failed)return port_result(r,ports_.crafter->status(),"craft");
         if(r==TickResult::done||r==TickResult::idle){crafting_=false;next_=io.now_ms+decision_ms();}
         return TickResult::working;
     }
@@ -228,7 +225,7 @@ class MainQuest final : public Activity {
     }
     TickResult drive_gatherer(GameIo& io){
         const auto r=ports_.gatherer->tick(io);
-        if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.gatherer->status(),"gather");
+        if(r==TickResult::failed)return port_result(r,ports_.gatherer->status(),"gather");
         if(r==TickResult::done||r==TickResult::idle){
             if(r==TickResult::idle&&!ports_.gatherer->status().reason.empty())block(ports_.gatherer->status().reason);
             gathering_=false;gather_stopped_=false;next_=io.now_ms+decision_ms();
@@ -240,13 +237,12 @@ class MainQuest final : public Activity {
             std::to_string(io.view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-"+op;
     }
     TickResult port_result(TickResult r,const CapabilityStatus& status,const char* what){
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail(std::string(what)+": "+status.reason);return TickResult::failed;}
         return TickResult::working;
     }
     TickResult drive_mover(GameIo& io){
         const auto r=ports_.mover.tick(io);
-        if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.mover.status(),"movement");
+        if(r==TickResult::failed)return port_result(r,ports_.mover.status(),"movement");
         if(ports_.mover.status().busy)return TickResult::working;
         moving_=false;
         if(ports_.mover.arrived())next_=io.now_ms;
@@ -255,12 +251,12 @@ class MainQuest final : public Activity {
     }
     TickResult drive_hunter(GameIo& io){
         const auto r=ports_.hunter.tick(io);
-        if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.hunter.status(),"hunt");
+        if(r==TickResult::failed)return port_result(r,ports_.hunter.status(),"hunt");
         return TickResult::working;
     }
     TickResult drive_buyer(GameIo& io){
         const auto r=ports_.buyer.tick(io);
-        if(r==TickResult::reload||r==TickResult::failed)return port_result(r,ports_.buyer.status(),"purchase");
+        if(r==TickResult::failed)return port_result(r,ports_.buyer.status(),"purchase");
         if(r==TickResult::done||r==TickResult::idle){buying_=false;next_=io.now_ms+decision_ms();}
         return TickResult::working;
     }
@@ -343,9 +339,15 @@ class MainQuest final : public Activity {
             std::cout<<"main-task=COMPLETE task="<<task_id<<" count="<<completed_<<" level="<<role.number(5)
                      <<" xp="<<role.number(9)<<"\n"<<std::flush;
             // quest_max_completed: 0 là không giới hạn.
+            // Đủ số nhiệm vụ: xong ngay trong phiên bằng bằng chứng server của lần trả nhiệm vụ này (contract luôn ở
+            // trong game: không đăng nhập lại để kiểm đã lưu; QA kiểm GameDB bằng oracle riêng).
             if(const auto max=std::uint64_t(config_->integer("quest_max_completed"));max&&completed_>=max){
-                final_task_=task_id;final_level_=role.number(5);final_xp_=role.number(9);
-                final_generation_=view.session.connection_generation;final_reload_=true;return TickResult::reload;
+                done_=true;
+                std::cout<<"main-quest=PASS count="<<completed_<<" last="<<task_id<<" level="<<role.number(5)
+                         <<" xp="<<role.number(9)<<" role="<<view.session.role_id<<" generation="
+                         <<view.session.connection_generation<<" evidence=server-turn-in config_sha="<<tasks_.source_sha()
+                         <<"\n"<<std::flush;
+                return TickResult::done;
             }
         }
         return TickResult::working;
@@ -390,15 +392,6 @@ public:
         const auto& world=*view.server_state;const auto& role=world.character.role;
         const int map=int(role.number(12));
         const geo::Position here{float(role.number(13)),float(role.number(14))};
-        if(final_reload_){
-            if(view.session.connection_generation<=final_generation_)return TickResult::working;
-            if(!observed_.loaded_completion(final_task_,final_level_,final_xp_)){fail("final quest state did not persist");return TickResult::failed;}
-            done_=true;
-            std::cout<<"main-quest=PASS count="<<completed_<<" last="<<final_task_<<" level="<<final_level_
-                     <<" xp="<<final_xp_<<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation
-                     <<" config_sha="<<tasks_.source_sha()<<"\n"<<std::flush;
-            return TickResult::done;
-        }
         if(pending_)return tick_pending(io);
         if(now<next_)return hunting_?drive_hunter(io):TickResult::idle;
         next_=now+decision_ms();
@@ -619,11 +612,11 @@ public:
         if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;bag_rewritten_at_=io.now_ms;}
     }
     void interrupted(const contracts::FinishIntent& finish)override{
-        joining_task_=0;   // phiên sau chưa có phái thì giao lại
+        joining_task_=0;
         if(pending_){(void)unresolved(finish);fail("connection lost with pending action; manual reconciliation required");}
     }
     [[nodiscard]] CapabilityStatus status()const override{
-        const bool busy=bool(pending_)||final_reload_||(moving_&&ports_.mover.status().busy)||
+        const bool busy=bool(pending_)||(moving_&&ports_.mover.status().busy)||
             (buying_&&ports_.buyer.status().busy)||(hunting_&&ports_.hunter.status().busy)||
             (crafting_&&ports_.crafter&&ports_.crafter->status().busy)||
             (gathering_&&ports_.gatherer&&ports_.gatherer->status().busy);

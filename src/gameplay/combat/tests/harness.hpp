@@ -45,6 +45,9 @@ struct World {
     std::vector<int> sent;
     std::vector<s::Frame> frames;   // gói đã gửi kèm thân gói
     std::uint64_t now=1000;
+    // Ca biên nhận: nhật ký từ chối nhận ý định, gửi gói thất bại, trạng thái chờ đồng bộ lại; pha đã đóng của ý định.
+    bool start_ok=true,send_ok=true,resync=false;
+    std::vector<c::RequestPhase> finished;
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
         receiver.world.bind({{1,{I(17)}},{4,{faction}},{5,{level}},{12,{I(map)}},{13,{I(x)}},{14,{I(y)}},
@@ -52,11 +55,13 @@ struct World {
             {26,{std::move(active)}},{28,{std::move(skills)}}});
     }
     template<class F> auto with(F&& f){
-        const c::CoreStateView view{id,&receiver.world,now,false};
+        const c::CoreStateView view{id,&receiver.world,now,resync};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
-        const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
-        const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
+        const c::StartIntent start=[&](const c::ProtocolRequest&,const std::string&){return start_ok;};
+        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){
+            finished.push_back(o.phase);return true;};
         const c::Send send=[&](int command,std::span<const std::uint8_t> body){
+            if(!send_ok)return false;
             sent.push_back(command);frames.push_back({command,s::Bytes(body.begin(),body.end())});return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);

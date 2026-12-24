@@ -2,6 +2,12 @@
   "activity_order": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb"],
   "activity_main_quest": true,
   "quest_max_completed": 0,
+  "activity_army": false,
+  "army_max_per_day": 0,
+  "army_unfit": "cancel",
+  "army_cancel_max": 5,
+  "army_craft": false,
+  "army_recheck_ms": 3600000,
   "build_faction": 0,
   "build_branch": 0,
   "build_branch_auto": "role_id",
@@ -85,6 +91,8 @@
   "loot_reply_ms": 15000,
   "sit_entry_settle_ms": 1000,
   "stuck_reload_timeout_ms": 15000,
+  "journal_keep_days": 14,
+  "journal_max_mb": 64,
   "party_mode": "off",
   "party_partner": []
 }

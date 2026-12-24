@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from cluster import Cluster, Refused, Rejected
 import watch
-from collector import BOT_ID, Runs, TRACE_DOWNLOAD, xml_names, xml_values
+from collector import BOT_ID, JOURNAL_KINDS, Runs, TRACE_DOWNLOAD, xml_names, xml_values
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
           '/style.css': ('style.css', 'text/css')}
@@ -92,6 +92,11 @@ class App:
             if trace is None:
                 raise Refused('Không có trace này')
             return trace
+        if path == '/api/journal':
+            journal = self.source(query)[0].journal(query.get('id'), **self.journal_filter(query, True))
+            if journal is None:
+                raise Refused('Không có bot này')
+            return journal
         if path == '/api/log':
             role = query.get('role')
             if role not in ('manager', 'worker'):
@@ -99,6 +104,31 @@ class App:
             after = query.get('after', '0')
             return {'lines': self.source(query)[0].log_tail(role, int(after) if after.isdecimal() else 0)}
         return None
+
+    @staticmethod
+    def journal_filter(query, with_limit):
+        """Bộ lọc nhật ký từ query (README "Nhật ký từng bot"); sai thì báo lỗi, không đoán."""
+        out = {'q': query.get('q', '')[:200]}
+        kinds = query.get('kinds')
+        if kinds:
+            out['kinds'] = set(kinds.split(','))
+            if not out['kinds'] <= set(JOURNAL_KINDS):
+                raise Refused('Tham số nhật ký không hợp lệ')
+        for key in ('since', 'until') + (('limit',) if with_limit else ()):
+            value = query.get(key, '')
+            if value and not value.isdecimal():
+                raise Refused('Tham số nhật ký không hợp lệ')
+            if value:
+                out[key] = int(value)
+        return out
+
+    def journal_download(self, query):
+        found = self.source(query)[0].journal_file(query.get('id'), **self.journal_filter(query, False))
+        if found is None:
+            raise Refused('Không có bot này')
+        if not found[1]:
+            raise Refused('Chưa có nhật ký để tải')
+        return found
 
     def download(self, query):
         source = self.source(query)[0]
@@ -320,6 +350,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/api/session':
             return self.reply(200, {'form': self.app.form})
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == '/api/journal-file':
+            name, data = self.app.journal_download(query)
+            return self.reply(200, data, 'text/plain', headers=[('Content-Disposition', f'attachment; filename="{name}"')])
         if url.path == '/api/trace-file':
             name, data = self.app.download(query)
             return self.reply(200, data, 'text/plain', headers=[('Content-Disposition', f'attachment; filename="{name}"')])

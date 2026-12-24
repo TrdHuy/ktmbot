@@ -24,3 +24,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_social_party COMMAND ktmbot-gameplay-social-party-test)
 endif()
+# Lane tổ đội: hai make_party (lead, join) qua server giả chuyển gói đội và chat; thay integration_b6_party.py đã xóa.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-social-party-lane-test tests/party_lane_test.cpp)
+  target_link_libraries(ktmbot-gameplay-social-party-lane-test PRIVATE ktmbot_gameplay_social)
+  target_compile_definitions(ktmbot-gameplay-social-party-lane-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_social_party_lane COMMAND ktmbot-gameplay-social-party-lane-test)
+endif()

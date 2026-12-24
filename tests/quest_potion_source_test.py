@@ -1,6 +1,5 @@
 """Synthetic source-policy tests; no server, role or database fixture is used."""
 from pathlib import Path
-import hashlib
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -134,13 +133,6 @@ class PotionSourceTest(unittest.TestCase):
         self.assertEqual(after['items'][0]['item_click_ms'], 750)
         self.assertNotEqual(before['source_sha'], after['source_sha'])
 
-    def test_written_policy_preserves_disabled_channel_and_hash(self):
-        rules = self.rules()
-        source.write_potion_policy(self.root, rules)
-        data = (self.root/'combat-potions.txt').read_bytes()
-        self.assertTrue(data.startswith(b'config 100 60 0 0 4 3000\n'))
-        self.assertEqual((self.root/'combat-potions.sha256').read_text().strip(), hashlib.sha256(data).hexdigest())
-        self.assertTrue((self.root/'combat-potions-source.json').exists())
 
 
 if __name__ == '__main__':

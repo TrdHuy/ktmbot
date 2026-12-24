@@ -1,8 +1,8 @@
 // Cài đặt contracts::GameConnection và contracts::ConnectionPool (architecture §8).
-// Phần kết nối tách nguyên văn từ src/worker/async_bot.hpp: đăng nhập SDK/game, phase, backoff,
-// ngân sách đăng nhập lại, nhịp tim, vào vùng sau cổng, transmit. Quyết định gameplay đi qua ConnectionHooks.
-// Khác đường cũ một chỗ: socket game không close() ngay mà đóng bằng FIN qua Pool (socket_close.hpp),
-// để hook on_disconnect chạy trước khi hủy socket không làm dữ liệu chưa đọc biến thành TCP reset.
+// Phần kết nối tách từ src/worker/async_bot.hpp: đăng nhập SDK/game, phase, nhịp tim, đổi map trong phiên, transmit.
+// Contract "luôn ở trong game": đăng nhập đúng một lần; phiên kết thúc (end) thì pha ended mãi, không bao giờ tự
+// đăng nhập lại. Socket game không close() ngay mà đóng bằng FIN qua Pool (socket_close.hpp), để hook on_ended chạy
+// trước khi hủy socket không làm dữ liệu chưa đọc biến thành TCP reset.
 #include "contract/session.hpp"
 #include "socket_close.hpp"
 #include "async_network.hpp"
@@ -48,7 +48,7 @@ class Pool;
 
 class Connection final : public contracts::GameConnection {
     friend class Pool;
-    enum class Phase {offline,waiting_auth,token,waiting_game,login,roles,create_role,role_data,clock,play,online,region_play,region_sync,backoff,failed};
+    enum class Phase {offline,waiting_auth,token,waiting_game,login,roles,create_role,role_data,clock,play,online,region_play,region_sync,ended};
     Pool& pool_;
     contracts::ConnectionConfig cfg_;
     std::shared_ptr<const ser::Schema> catalog_;
@@ -68,8 +68,8 @@ class Connection final : public contracts::GameConnection {
     std::int64_t role_=0,level_=0;
     std::uint64_t auth_generation_=0,world_revision_=0,deadline_=0,next_action_=0,start_online_=0;
     std::uint64_t previous_hb_sent_=0,previous_hb_ack_=0,previous_frames_=0;
-    int recoveries_=0;
-    bool auth_inflight_=false,requested_stop_=false;
+    bool auth_inflight_=false,requested_stop_=false,was_online_=false;
+    std::optional<contracts::SessionEnd> ended_;
     mutable contracts::ConnectionMetrics metrics_;
     std::uint64_t next_state_trace_=0;std::string last_state_trace_;
     std::uint64_t region_enter_at_=0;
@@ -125,14 +125,32 @@ class Connection final : public contracts::GameConnection {
         phase(p,state);
         if(pending_) {emit(*pending_);pending_.reset();}
     }
-    // Báo worker trước khi hủy socket. Thế hệ kết nối = 0 khi không còn socket nào để đóng
-    // (đăng nhập SDK hỏng, đang đổi socket), để worker không coi đó là một lần đóng socket nữa.
-    void notify_disconnect(const std::string& reason){
-        if(!hooks_.on_disconnect)return;
+    // Báo worker trước khi hủy socket. Thế hệ kết nối = 0 khi chưa có socket game nào (đăng nhập SDK hỏng),
+    // để worker không coi đó là một lần đóng socket.
+    void notify_ended(const contracts::SessionEnd& end){
+        if(!hooks_.on_ended)return;
         auto old=full_identity();
         if(!peer_)old.connection_generation=0;
-        hooks_.on_disconnect(old,reason);
+        hooks_.on_ended(old,end);
     }
+    // Lỗi ném ra trong lúc chạy: phân loại ai gây ra theo nơi và lúc xảy ra (contract SessionEndCause).
+    contracts::SessionEnd classify(std::string what)const{
+        using C=contracts::SessionEndCause;
+        const bool online=phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync;
+        C cause=online?C::bot_fault:C::login_rejected;
+        std::int64_t code=0;
+        if(what.rfind("tcp server EOF",0)==0||what.rfind("tcp peer closed",0)==0)cause=C::server_closed;
+        else if(what.rfind("tcp ",0)==0||what.rfind("SDK HTTP error",0)==0)cause=C::network;
+        else if(what.find("rejected packet")!=std::string::npos||what.find("rejected a command")!=std::string::npos){
+            cause=C::server_closed;code=32767;
+        }
+        else if(what.rfind("SDK ",0)==0)cause=C::login_rejected;
+        // Worker hoặc BotStore không nhận role vừa tải: lỗi trong bot, không phải server từ chối.
+        else if(what.find("rejected by worker")!=std::string::npos||what.find("BotStore rejected")!=std::string::npos)
+            cause=C::bot_fault;
+        return {cause,std::move(what),code};
+    }
+    void fail(std::string what){end(classify(std::move(what)));}
     // Trả socket cho Pool đóng bằng FIN (không close() thẳng: dễ thành TCP reset).
     void release_peer();
     void accumulate(){
@@ -151,10 +169,8 @@ class Connection final : public contracts::GameConnection {
             (void)request_tracker_.observe(f.command,auth_generation_);
         if(phase_==Phase::region_play&&f.command==106){
             const auto identity=full_identity();
-            if(!projection_||!hooks_.approve_region_entry||
-               !hooks_.approve_region_entry(identity,int(projection_->snapshot().map))||
-               !projection_->acknowledge_region_play(identity,text_frame(f)))
-                throw std::runtime_error("portal destination PLAY denied");
+            if(!projection_||!projection_->acknowledge_region_play(identity,text_frame(f)))
+                throw std::runtime_error("map change PLAY reply does not match role");
             // A real client loads the map before it announces itself. Announcing at once
             // can precede the server's own placement of the role, and then the entry
             // sync (sent to players found on the map grid) never reaches this role.
@@ -264,7 +280,7 @@ class Connection final : public contracts::GameConnection {
                 for(const auto& held:buffered_)monitor_->observe(held,ms(),wall_ms());buffered_.clear();
                 // PLAY alone is not the normal client region-entry flow.
                 // Active gameplay needs 124 to clear WaitingForChangeMap and
-                // trigger OnEnterMap, including after a verified position reload.
+                // trigger OnEnterMap.
                 if(cfg_.gameplay){
                     if(!lease_ok()||!peer_||!send_frame({124,{}}))
                         throw std::runtime_error("initial gameplay enter-map could not be queued");
@@ -278,6 +294,8 @@ class Connection final : public contracts::GameConnection {
                              <<" epoch="<<cfg_.lease_epoch<<" generation="<<auth_generation_<<" mode=read-only\n";
                 }
                 std::cout<<"async-bot-online=PASS bot="<<cfg_.bot_id<<" role="<<role_<<" level="<<snap.level<<" map="<<snap.map<<"\n";
+                was_online_=true;
+                if(hooks_.on_online)hooks_.on_online(full_identity());
             }else capture(f);
             break;
         default:capture(f);break;
@@ -287,11 +305,9 @@ class Connection final : public contracts::GameConnection {
         if(buffered_.size()>=512)throw std::runtime_error("bounded incoming queue full");
         buffered_.push_back(f);
     }
+    // Đăng nhập đúng một lần: chỉ từ pha offline ban đầu, không bao giờ từ ended.
     bool request_auth(){
-        if(requested_stop_||auth_inflight_||peer_||
-           (phase_!=Phase::offline&&phase_!=Phase::backoff))return false;
-        if(phase_==Phase::backoff&&monotonic_ms()<next_action_)return false;
-        if(phase_==Phase::failed)return false;
+        if(requested_stop_||ended_||auth_inflight_||peer_||phase_!=Phase::offline||metrics_.auth_attempts>0)return false;
         auto attempt=++auth_generation_;
         if(!sdk().start(cfg_.bot_id,cfg_.host,cfg_.sdk_port,cfg_.user,cfg_.password,role_==0&&attempt==1,attempt)){
             --auth_generation_;return false;
@@ -302,7 +318,7 @@ class Connection final : public contracts::GameConnection {
     void on_auth(proto::AuthResult& result){
         if(result.attempt!=auth_generation_||requested_stop_)return; // ignore stale response after generation change
         auth_inflight_=false;
-        if(!result.identity){suspend(result.error);return;}
+        if(!result.identity){fail(result.error.empty()?"SDK login rejected":result.error);return;}
         uid_=result.identity->uid;account_=result.identity->user;
         receiver_=std::make_unique<k::Receiver>();login_=std::make_unique<k::WorldLogin>();
         pending_=login_->authorize(*result.identity,cfg_.world_server_id,20140624,"LinuxFixture66");
@@ -316,26 +332,29 @@ class Connection final : public contracts::GameConnection {
         try{
             current->ready_events(revents,[&](const ser::Frame& f){dispatcher_.push(f);});
             dispatcher_.drain([&](const ser::Frame& f){handle_frame(f);});
-        }catch(const std::exception& e){suspend(e.what());return;}
+        }catch(const std::exception& e){fail(e.what());return;}
         if(phase_==Phase::waiting_game)release_peer();
     }
     void tick(){
-        if(requested_stop_)return;
+        if(requested_stop_||ended_)return;
         const auto now=monotonic_ms();
         if(phase_==Phase::waiting_game && now>=next_action_ && !peer_){
             open_peer(Phase::login,"login");return;
         }
         if(phase_==Phase::region_play&&region_enter_at_&&now>=region_enter_at_){
             region_enter_at_=0;
-            if(!lease_ok()||!peer_||!send_frame({124,{}})){suspend("portal region enter not sent");return;}
+            if(!lease_ok()){end({contracts::SessionEndCause::operator_stop,"mất lease khi đổi map",0});return;}
+            if(!peer_||!send_frame({124,{}})){end({contracts::SessionEndCause::bot_fault,"không gửi được 124 khi đổi map",0});return;}
             phase(Phase::region_sync,"portal-region-sync");
             std::cout<<"b1-portal-region=ENTER_QUEUED role="<<role_<<" generation="
                      <<auth_generation_<<"\n"<<std::flush;
         }
         if(phase_==Phase::region_sync&&projection_&&!projection_->snapshot().map_resync_required){
-            // Gameplay quyết định: nạp lại theo kế hoạch (reload) hoặc suspend. Không ai quyết thì dừng.
+            // Server đã đặt role lên lưới map mới: về online trên cùng socket, cùng thế hệ, rồi báo worker.
+            phase_=Phase::online;metrics_.state="online";deadline_=0;
+            const auto snap=projection_->snapshot();
+            trace("phase","map-entered map=",snap.map," x=",snap.x," y=",snap.y," generation=",auth_generation_);
             if(hooks_.on_region_entered)hooks_.on_region_entered(full_identity());
-            if(phase_==Phase::region_sync)suspend("portal region sync lost authority");
             return;
         }
         if(phase_==Phase::online){
@@ -343,27 +362,35 @@ class Connection final : public contracts::GameConnection {
             if(projection_ && projection_->snapshot().map_resync_required){
                 const auto identity=full_identity();
                 const auto destination=projection_->snapshot().map;
-                if(hooks_.approve_region_entry&&hooks_.approve_region_entry(identity,int(destination))&&
-                   projection_->begin_region_entry(identity,destination)){
-                    try {
-                        queue(106,std::to_string(role_));
-                        phase(Phase::region_play,"portal-region-play");
-                        std::cout<<"b1-portal-region=PLAY_QUEUED role="<<role_<<" generation="
-                                 <<auth_generation_<<"\n"<<std::flush;
-                    }catch(const std::exception&){
-                        suspend("portal region PLAY could not be queued; no portal replay");
-                    }
-                }else suspend("server-map-transition-resync");
+                // Như client (PlayZone_Network.cs:599-614, 4180-4223): server đã đổi map bằng 123 thì luôn làm theo
+                // trên cùng socket (106 rồi 124), không hỏi gameplay. Không có 123 hợp lệ mà World đòi đồng bộ map
+                // thì trạng thái map của bot đã hỏng: kết thúc phiên (bot_fault), không đăng nhập lại.
+                if(!projection_->begin_region_entry(identity,destination)){
+                    end({contracts::SessionEndCause::bot_fault,"trạng thái map cần đồng bộ mà không có gói đổi map 123",0});
+                    return;
+                }
+                try {
+                    queue(106,std::to_string(role_));
+                }catch(const std::exception&){
+                    end({contracts::SessionEndCause::bot_fault,"không gửi được 106 khi đổi map",0});
+                    return;
+                }
+                phase(Phase::region_play,"portal-region-play");
+                std::cout<<"b1-portal-region=PLAY_QUEUED role="<<role_<<" generation="
+                         <<auth_generation_<<"\n"<<std::flush;
+                if(hooks_.on_map_change)hooks_.on_map_change(identity,int(destination));
                 return;
             }
             if(monitor_ && peer_){
                 if(!monitor_->tick(ms(),wall_ms(),[&](int command,std::span<const std::uint8_t> body){
                     return send_frame({command,ser::Bytes{body.begin(),body.end()}});
-                })) {suspend("heartbeat queue full");return;}
-                if(heartbeats_sent()>heartbeats_ack()+2 && metrics_.last_ack_ms>0 && now-metrics_.last_ack_ms>60000){suspend("missing heartbeat ACK");return;}
+                })) {end({contracts::SessionEndCause::bot_fault,"hàng đợi nhịp tim đầy",0});return;}
+                if(heartbeats_sent()>heartbeats_ack()+2 && metrics_.last_ack_ms>0 && now-metrics_.last_ack_ms>60000){
+                    end({contracts::SessionEndCause::network,"server không trả nhịp tim quá 60 s",0});return;
+                }
             }
-        }else if(phase_!=Phase::waiting_game && phase_!=Phase::backoff && phase_!=Phase::offline && phase_!=Phase::failed &&
-                 deadline_!=0&&now>deadline_){suspend("login phase timeout");}
+        }else if(phase_!=Phase::waiting_game && phase_!=Phase::offline && phase_!=Phase::ended &&
+                 deadline_!=0&&now>deadline_){end({contracts::SessionEndCause::network,std::string("quá hạn bước ")+metrics_.state,0});}
     }
     std::uint64_t heartbeats_sent()const{return previous_hb_sent_+(monitor_?monitor_->heartbeats_sent():0);}
     std::uint64_t heartbeats_ack()const{return previous_hb_ack_+(monitor_?monitor_->heartbeats_received():0);}
@@ -384,33 +411,31 @@ public:
         return projection_->view(identity);
     }
     void poll(std::uint64_t,const OnFrame& on_frame) override {
-        if(requested_stop_){revents_=0;auth_results_.clear();return;}
+        if(requested_stop_||ended_){revents_=0;auth_results_.clear();return;}
         on_frame_=&on_frame;
         struct Release{const OnFrame*& slot;~Release(){slot=nullptr;}} release{on_frame_};
         // Gói từ server chỉ được xử lý khi worker còn giữ lease (như trước: store.holds).
         if(const short ready=std::exchange(revents_,0);ready&&(!cfg_.owns_lease||cfg_.owns_lease()))on_network(ready);
         for(auto& result:std::exchange(auth_results_,{})){
             if(cfg_.owns_lease&&!cfg_.owns_lease()){
-                // Chưa có socket: đóng như worker cũ, không qua on_disconnect.
-                accumulate();phase_=Phase::offline;metrics_.state="offline";requested_stop_=true;return;
+                // Chưa có socket: người vận hành đã tắt bot trong lúc đăng nhập SDK.
+                end({contracts::SessionEndCause::operator_stop,"bot dừng khi đang đăng nhập",0});return;
             }
-            try{on_auth(result);}catch(const std::exception& e){suspend(e.what());}
+            try{on_auth(result);}catch(const std::exception& e){fail(e.what());}
         }
         if(!auth_inflight_)request_auth();
-        try{tick();}catch(const std::exception& e){suspend(e.what());}
+        try{tick();}catch(const std::exception& e){fail(e.what());}
     }
     [[nodiscard]] ConnectionPhase phase() const override {
         switch(phase_){
         case Phase::offline:return ConnectionPhase::offline;
         case Phase::online:return ConnectionPhase::online;
-        case Phase::backoff:return ConnectionPhase::backoff;
-        case Phase::failed:return ConnectionPhase::failed;
+        case Phase::ended:return ConnectionPhase::ended;
         default:return ConnectionPhase::connecting;
         }
     }
     [[nodiscard]] const contracts::ConnectionMetrics& metrics() const override {
         metrics_.frames=frames();metrics_.hb_sent=heartbeats_sent();metrics_.hb_ack=heartbeats_ack();
-        metrics_.reconnects=std::uint64_t(recoveries_);
         return metrics_;
     }
     // role_id luôn là role đã biết; chỉ đủ hợp lệ (có thế hệ kết nối) khi online.
@@ -426,37 +451,32 @@ public:
             return peer_&&send_frame({cmd,ser::Bytes{body.begin(),body.end()}});
         });
     }
-    // Nạp lại theo kế hoạch: không tính vào ngân sách lỗi mạng, vẫn chờ backoff bình thường.
-    void reload(std::string reason) override {
-        if(requested_stop_)return;
-        const auto now=monotonic_ms();
-        notify_disconnect(reason);
-        if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync)metrics_.online_ms+=now-start_online_;
-        accumulate();auth_inflight_=false;next_action_=now+std::uint64_t(cfg_.retry_backoff_ms);
-        phase(Phase::backoff,reason.c_str());
-    }
-    void suspend(std::string error) override {
-        if(requested_stop_)return;
-        notify_disconnect(error);
-        if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync){
+    // Kết thúc phiên đúng một lần: báo on_ended, hủy socket, pha ended. Không hẹn đăng nhập lại.
+    void end(contracts::SessionEnd end) override {
+        if(ended_)return;
+        const bool owned=!cfg_.owns_lease||cfg_.owns_lease();
+        // Mất lease (người vận hành tắt, worker khác nhận bot) trong lúc lỗi: lỗi đó không phải nguyên nhân.
+        if(!owned&&end.cause!=contracts::SessionEndCause::operator_stop)
+            end={contracts::SessionEndCause::operator_stop,"bot dừng: "+end.reason,end.server_code};
+        if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync)
             metrics_.online_ms+=monotonic_ms()-start_online_;
-        }
-        if(cfg_.gameplay)std::cout<<"gameplay-session-reload reason="<<error<<" generation="<<auth_generation_<<"\n"<<std::flush;
-        metrics_.error=std::move(error);
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
            request_tracker_.command()==102)creation_indeterminate_=true;
-        // Stopping a bot while it enters the game also lands here; that is not a fault.
-        if(!cfg_.owns_lease||cfg_.owns_lease())trace_fault(metrics_.error);
-        else trace("phase","interrupted by stop: ",metrics_.error);
+        metrics_.error=end.reason;
+        if(end.cause==contracts::SessionEndCause::operator_stop)trace("phase","interrupted by stop: ",end.reason);
+        else trace_fault(end.reason);
+        std::cout<<"session-ended="<<cfg_.bot_id<<" cause="<<contracts::session_end_cause_name(end.cause)
+                 <<" code="<<end.server_code<<" online="<<was_online_<<" generation="<<auth_generation_
+                 <<" reason=\""<<end.reason<<"\"\n"<<std::flush;
+        ended_=end;
+        notify_ended(end);
         request_tracker_.disconnect();accumulate();auth_inflight_=false;
-        if(recoveries_>=cfg_.reconnect_budget){phase(Phase::failed,"quarantined");std::cout<<"async-bot-quarantined="<<cfg_.bot_id<<"\n";return;}
-        ++recoveries_;next_action_=monotonic_ms()+cfg_.retry_backoff_ms;
-        phase(Phase::backoff,"recovering");
-        std::cout<<"async-bot-retry="<<cfg_.bot_id<<" attempt="<<recoveries_<<"\n";
+        phase_=Phase::ended;metrics_.state="ended";deadline_=0;
     }
+    [[nodiscard]] std::optional<contracts::SessionEnd> ended() const override {return ended_;}
     void close() override {
-        if(!requested_stop_)notify_disconnect("close");
-        accumulate();phase_=Phase::offline;metrics_.state="offline";requested_stop_=true;
+        end({contracts::SessionEndCause::operator_stop,"bot dừng",0});
+        requested_stop_=true;
     }
     [[nodiscard]] k::Receiver& receiver() override {
         if(!receiver_)throw std::logic_error("no live game session");

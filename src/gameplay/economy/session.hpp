@@ -91,6 +91,9 @@ inline std::int64_t actor(const ktmcore::session::World& w,int npc,geo::Position
 }
 
 // Hội thoại NPC đang mở (gói 50005; 50030/50033 đóng).
+// Lựa chọn Lua (NpcService::selections, ShopOffer::selections là id của AddSelection) đi trên dây với khóa âm: server
+// ghi Selections[-id] (Lua_NPCDialog.cs:59) và nhận lại đúng khóa đó, như Mover, Builder, chính tuyến.
+inline std::int64_t lua_choice(int selection){return -std::int64_t(selection);}
 struct Menu {
     std::int64_t conversation=-1,actor=-1;
     int npc=-1;

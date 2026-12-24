@@ -86,9 +86,14 @@ enum class QuestTarget : int {
     get_item = 6, collect = 7, answer = 8, join_faction = 9, crafting = 10, enhance = 11, join_event = 12
 };
 
+// Loại nhiệm vụ: TaskClass trong SystemTasks.xml, giữ nguyên enum TaskClasses của server
+// (GameServer/Logic/Enumeration.cs:148-156). Server chia việc theo loại: TaskManager.cs:374-393 đưa mỗi loại cho một bộ
+// xử lý riêng (army: TaskDailyArmyManager).
+enum class QuestKind : int { main = 0, faction = 1, army = 2, firm = 3, pirate = 4, world = 5 };
+
 struct QuestDef {
     int id = 0;
-    int kind = 0;                          // chính tuyến, phụ tuyến... theo config
+    int kind = 0;                          // TaskClass (QuestKind): chính tuyến, Nghĩa Quân... theo config
     int min_level = 0;
     int accept_npc = 0, accept_map = 0;
     int finish_npc = 0, finish_map = 0;
@@ -365,6 +370,11 @@ public:
     [[nodiscard]] virtual std::vector<ShopOffer> offers(int item) const = 0;
     [[nodiscard]] virtual const QuestDef* quest(int id) const = 0;
     [[nodiscard]] virtual std::vector<int> main_line() const = 0;   // thứ tự chính tuyến theo config
+    // Contract B5 (hoạt động theo loại nhiệm vụ). Mọi nhiệm vụ có TaskClass = kind trong SystemTasks.xml, ID tăng dần,
+    // không lọc theo cấp, NPC hay danh sách nào. Hoạt động lặp (Nghĩa Quân: QuestKind::army) dựng danh sách nhiệm vụ,
+    // NPC nhận/trả và khoảng cấp từ đây, đúng như server lọc TaskClass khi nạp (TaskManager.cs:386). Bản mặc định
+    // rỗng để GameData đang có vẫn build; bộ đọc load_game_data phải override (tiêu chí: test gamedata_army).
+    [[nodiscard]] virtual std::vector<int> quests_of_kind(int /*kind*/) const { return {}; }
 
     // Phát triển nhân vật (B3). Bản cài mặc định trả rỗng để các GameData đang có vẫn build trong lúc chờ cài;
     // bộ đọc load_game_data phải override cả ba (tiêu chí: test gamedata_b3).

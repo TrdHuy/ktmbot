@@ -5,6 +5,8 @@
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
+#include <algorithm>
+#include <sstream>
 using namespace t;
 namespace g=ktmbot::gameplay;
 // Config hành vi của test: mặc định của repo, nhịp nhanh như các ca chạy nhanh, cộng ghi đè từng ca.
@@ -61,6 +63,144 @@ struct Fight {
         return 0;
     }
 };
+// Biên nhận đòn đánh (b1_cast_deadline, b1_combat_guards, b1_hunt_route_selection của đường worker cũ, xóa ở ca6ac9e):
+// chỉ gói của server cho đúng phiên, đúng bot, đúng mục tiêu, trước hạn mới xác nhận; còn lại đóng indeterminate,
+// dừng có lý do và không bao giờ gửi lại đòn đó.
+static std::size_t phases(const World& w,c::RequestPhase p){return std::size_t(std::count(w.finished.begin(),w.finished.end(),p));}
+static void ack(Fight& f,I code=19){f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{code}}});}
+static void hit(Fight& f,I source=17,I target=101){
+    f.w.message(*f.h,45014,"skill_result",{{1,{source}},{2,{target}},{3,{I(4)}},{4,{I(48)}},{5,{I(272)}}});
+}
+static std::size_t casts(const World& w){return std::size_t(std::count(w.sent.begin(),w.sent.end(),45009));}
+static void cast_receipts(){
+    {   // Trúng trước rồi mới có ACK: vẫn xác nhận (thứ tự gói server không cố định).
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        hit(f);ack(f);f.w.tick(*f.h,10);
+        check(phases(f.w,c::RequestPhase::confirmed)==1&&!f.h->status().busy,"trúng trước ACK: xác nhận");
+    }
+    {   // ACK trùng: bằng chứng mâu thuẫn, dừng, indeterminate, không gửi lại.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        ack(f);ack(f);hit(f);
+        check(f.w.tick(*f.h,10)==c::TickResult::failed&&phases(f.w,c::RequestPhase::indeterminate)==1&&
+              phases(f.w,c::RequestPhase::confirmed)==0,"ACK trùng thì không xác nhận");
+        check(f.h->status().reason.find("no replay")!=std::string::npos,"lý do: không gửi lại");
+        for(int i=0;i<3;++i)f.w.tick(*f.h);
+        check(casts(f.w)==1,"không gửi lại đòn");
+    }
+    {   // Trúng của người khác (nguồn 99) hoặc lên quái khác không phải bằng chứng; hết hạn thì indeterminate.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        ack(f);hit(f,99,101);hit(f,17,555);
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&phases(f.w,c::RequestPhase::confirmed)==0,"trúng lạ không xác nhận");
+        c::TickResult r=c::TickResult::working;
+        for(int i=0;i<8&&r!=c::TickResult::failed;++i)r=f.w.tick(*f.h);
+        check(r==c::TickResult::failed&&f.h->status().reason=="hunt cast deadline elapsed; no replay"&&
+              phases(f.w,c::RequestPhase::indeterminate)==1&&casts(f.w)==1,"hết hạn: indeterminate, không gửi lại");
+    }
+    {   // Biên nhận tới sau hạn: không thành xác nhận mới.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        f.w.now+=4000;ack(f);hit(f);
+        check(f.w.tick(*f.h,10)==c::TickResult::failed&&phases(f.w,c::RequestPhase::confirmed)==0&&
+              phases(f.w,c::RequestPhase::indeterminate)==1,"biên nhận trễ không xác nhận");
+    }
+    {   // Server từ chối hẳn (mã ngoài danh sách tạm thời, ví dụ 1): rejected rồi dừng, không gửi lại.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        ack(f,1);
+        std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+        const auto r=f.w.tick(*f.h,10);
+        std::cout.rdbuf(old);
+        check(r==c::TickResult::failed&&phases(f.w,c::RequestPhase::rejected)==1&&
+              f.h->status().reason=="cast denial outside recovery policy","từ chối ngoài chính sách: rejected, dừng");
+        check(out.str().find("main-step=REJECTED task=200 kind=hunt-cast ack=1")!=std::string::npos,"log REJECTED kèm mã");
+    }
+    {   // Nhật ký từ chối nhận ý định: không gửi gói đánh.
+        Fight f({1,194},true);f.w.start_ok=false;
+        check(f.cast()==0&&casts(f.w)==0&&f.h->status().reason=="hunt journal admission rejected","nhật ký từ chối thì không gửi");
+    }
+    {   // Gửi lỗi: indeterminate, dừng, không gửi lại khi mạng ổn trở lại.
+        Fight f({1,194},true);f.w.send_ok=false;
+        c::TickResult r=c::TickResult::working;
+        for(int i=0;i<12&&r!=c::TickResult::failed;++i)r=f.w.tick(*f.h);
+        f.w.send_ok=true;
+        for(int i=0;i<3;++i)f.w.tick(*f.h);
+        check(r==c::TickResult::failed&&f.h->status().reason=="hunt send failed; no replay"&&
+              phases(f.w,c::RequestPhase::indeterminate)==1&&casts(f.w)==0,"gửi lỗi: không gửi lại");
+    }
+    {   // Mất kết nối khi đòn đang chờ: indeterminate, dừng, cần đối chiếu.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        f.w.with([&](c::GameIo& io){f.h->interrupted(io.finish);return 0;});
+        check(phases(f.w,c::RequestPhase::indeterminate)==1&&f.w.tick(*f.h)==c::TickResult::failed&&casts(f.w)==1,
+              "mất kết nối: indeterminate, không gửi lại");
+    }
+    {   // Thế hệ kết nối đổi khi đòn đang chờ: không mang biên nhận sang phiên mới.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        ++f.w.id.connection_generation;
+        check(f.w.tick(*f.h,10)==c::TickResult::failed&&f.h->status().reason=="hunt cast authority changed; no replay"&&
+              phases(f.w,c::RequestPhase::indeterminate)==1,"đổi thẩm quyền: dừng, indeterminate");
+    }
+    {   // Trạng thái đang đồng bộ lại (resync): không nhận ý định, không gửi gì.
+        Fight f({1,194},true);f.w.resync=true;
+        for(int i=0;i<6;++i)check(f.w.tick(*f.h)!=c::TickResult::failed,"chờ đồng bộ không dừng");
+        check(casts(f.w)==0&&f.w.finished.empty(),"đang đồng bộ lại thì không đánh");
+        f.w.resync=false;
+        check(f.cast()==194,"đồng bộ xong thì đánh");
+    }
+}
+// Tầm đánh và tầm nhìn (b1_combat_guards cũ): quái cách đúng bằng tầm kỹ năng thì đánh, xa hơn một đơn vị thì đi lại
+// gần (qua Mover) chứ không gửi đòn; có tường chắn giữa bot và quái thì không đánh xuyên tường.
+static void range_and_sight(){
+    for(int extra:{-1,0,1}){
+        Fight f({1,194},true);   // 194: tầm 80, cần chùy
+        f.w.receiver.world.population.monsters[101]->set(6,I(300+80+extra));
+        const auto skill=f.cast();
+        if(extra<=0)check(skill==194,"quái trong tầm "+std::to_string(80+extra)+": đánh bằng 194");
+        else check(skill!=194,"quái ngoài tầm 81: không đánh bằng 194");
+    }
+    {
+        auto d=minh();auto& grid=d->maps[38];
+        for(int y=0;y<32;++y)grid.walkable[std::size_t(16*32+y)]=0;   // cột ô 16 (x 320-340) là tường; lưới xếp theo cột
+        Fight f({1,194},true);f.h=hunter(d,f.m);check(f.h->hunt({38,2204,5,0,0,"200"}),"nhận mục tiêu");
+        for(int i=0;i<6;++i)f.w.tick(*f.h);
+        check(casts(f.w)==0,"tường chắn giữa bot (300) và quái (360): không đánh xuyên tường");
+    }
+}
+// Giữ mục tiêu (b2_hunt_target cũ): quái đang đánh dở (còn máu) không bị đổi sang con khác gần hơn; quái đã chết thì
+// chọn con mới từ quái đang thấy.
+static void keep_target(){
+    Fight f({1,194},true);
+    std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+    const auto first=f.cast();
+    ack(f);hit(f);f.w.tick(*f.h,10);   // trúng, quái còn 272 máu
+    f.w.receiver.world.population.monsters[102]=std::make_shared<ktmcore::state::Entity>(s::Object{
+        {1,{I(102)}},{6,{I(320)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
+    const auto second=f.cast();
+    std::cout.rdbuf(old);
+    const auto log=out.str();
+    check(first==194&&second==194&&phases(f.w,c::RequestPhase::confirmed)==1,"hai đòn liên tiếp");
+    const auto at=log.rfind("main-step=QUEUED");
+    check(at!=std::string::npos&&log.find("actor=101",at)!=std::string::npos,"quái đánh dở còn máu: giữ mục tiêu 101 dù 102 gần hơn\n"+log);
+    // Quái 101 chết (server báo HP 0): đòn kế chọn 102.
+    std::ostringstream again;old=std::cout.rdbuf(again.rdbuf());
+    ack(f);f.w.message(*f.h,45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(272)}},{5,{I(0)}}});
+    f.w.tick(*f.h,10);
+    f.w.receiver.world.population.monsters.erase(101);
+    const auto third=f.cast();
+    std::cout.rdbuf(old);
+    const auto next=again.str();const auto q=next.rfind("main-step=QUEUED");
+    check(third!=0&&q!=std::string::npos&&next.find("actor=102",q)!=std::string::npos,"quái cũ chết: chọn quái mới 102\n"+next);
+}
+// Mọi đường tới quái đều không đi được (Mover từ chối mọi đích, kể cả khi quá move_wait_ms): không ghi ý định,
+// không gửi gói, báo lý do (b1_hunt_route_selection all_unroutable_no_admission, all_over_duration_no_admission).
+static void unroutable(){
+    Fight f({1,194},true);f.m.accept=false;
+    f.w.receiver.world.population.monsters[101]->set(6,I(450));   // cách 150: ngoài tầm 194 (80)
+    auto& w=f.w;auto& m=f.m;auto& h=f.h;
+    std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+    bool ok=true;for(int i=0;i<8;++i)ok=ok&&w.tick(*h)!=c::TickResult::failed;
+    std::cout.rdbuf(old);
+    check(ok,"không có đường: không dừng hẳn");
+    check(w.sent.empty()&&w.finished.empty()&&m.goals.empty(),"không có đường: không ý định, không gói");
+    check(out.str().find("main-quest=BLOCKED reason=no reachable hunt approach")!=std::string::npos,"không có đường: báo lý do của Mover; lý do: "+h->status().reason+" log:\n"+out.str());
+}
 static std::shared_ptr<Data> data(){
     auto d=std::make_shared<Data>();d->add_map(6);d->add_map(35);
     d->monsters.push_back({35,2201,5,"Quái",true,{{{300,300},100,5}}});
@@ -101,7 +241,7 @@ static void out_of_range(){
     check(f.cast()==194,"gửi đòn");
     f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(2)}}});
     const auto r=f.w.tick(*f.h,10);
-    check(r!=c::TickResult::reload&&r!=c::TickResult::failed,"ack 2: không vào lại game, không dừng săn");
+    check(r!=c::TickResult::failed,"ack 2: không dừng săn");
     f.m.walk=true;
     const auto sent=f.w.frames.size();
     for(int i=0;i<4&&f.m.goals.empty();++i)f.w.tick(*f.h);
@@ -115,9 +255,26 @@ static void out_of_range(){
     f.m.walk=false;
     check(f.cast()==194,"tới nơi thì đánh lại");
 }
+// Ca thử hái vật (moc-qa/ca/hai-vat, 24/12): quái 2218 khống chế bot, server trả ack 12 rồi bot vào lại game. Client chỉ
+// báo lỗi và đánh tiếp khi hết khống chế (KTTCPSkilManager.cs:201-202).
+static void locked(){
+    Fight f({1,194},true,R"("hunt_reject_limit":2)");
+    check(f.cast()==194,"gửi đòn");
+    for(int i=0;i<5;++i){   // khống chế lâu hơn hunt_reject_limit lần từ chối
+        f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(12)}}});
+        const auto r=f.w.tick(*f.h,10);
+        check(r!=c::TickResult::failed,"ack 12: không dừng săn");
+        check(f.cast()!=0,"hết nhịp chờ: đánh lại");
+    }
+}
 int main(){try{
     chase();
     out_of_range();
+    locked();
+    cast_receipts();
+    range_and_sight();
+    keep_target();
+    unroutable();
     {
         MockMover m;World w;auto h=hunter(data(),m);w.bind(6,100,100);
         check(h->hunt({0,2201,2,0,0,"117"}),"nhận mục tiêu săn");

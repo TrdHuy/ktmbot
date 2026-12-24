@@ -51,6 +51,8 @@ struct World {
     std::vector<std::string> receipts;
     std::vector<bool> reconciled;
     unsigned started=0,confirmed=0,rejected=0,indeterminate=0;
+    bool start_ok=true;                           // nhật ký nhận ý định hay không
+    std::vector<std::string> befores;             // before_state của từng ý định đã nhận
     std::uint64_t now=1000;
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
@@ -61,7 +63,8 @@ struct World {
     template<class F> auto with(F&& f){
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
-        const c::StartIntent start=[&](const c::ProtocolRequest&,const std::string&){++started;return true;};
+        const c::StartIntent start=[&](const c::ProtocolRequest&,const std::string& before){
+            if(!start_ok)return false;++started;befores.push_back(before);return true;};
         const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string& text,bool again){
             outcomes.push_back(o);receipts.push_back(text);reconciled.push_back(again);
             if(o.phase==c::RequestPhase::confirmed)++confirmed;

@@ -95,7 +95,6 @@ class ShopBuyer final : public Buyer {
     }
     TickResult drive_mover(GameIo& io){
         const auto r=mover_.tick(io);
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
         if(mover_.status().busy)return TickResult::working;
         moving_=false;
@@ -116,7 +115,7 @@ class ShopBuyer final : public Buyer {
             const std::size_t next=p.kind==Kind::open?0:p.selection+1;
             if(next<sel.size()){
                 const auto* m=dialogs_.fresh(p.serial,p.actor,view.session);
-                proof=m&&m->npc==offer_->npc&&m->labels.contains(sel[next]);
+                proof=m&&m->npc==offer_->npc&&m->labels.contains(lua_choice(sel[next]));
                 if(proof)next_selection_=next;
             }else{
                 proof=p.tab_received&&live_offer(*offer_,world.shop);
@@ -218,8 +217,8 @@ public:
             const auto& sel=offer_->selections;
             const auto* m=dialogs_.menu?&*dialogs_.menu:nullptr;
             if(next_selection_&&*next_selection_<sel.size()&&m&&m->actor==who&&m->npc==offer_->npc&&!m->select_reward&&
-               contracts::same_authority(m->session,view.session)&&m->labels.contains(sel[*next_selection_])){
-                packet=world.dialog_reply(io.schema,{m->conversation,who,{}},sel[*next_selection_],-1);
+               contracts::same_authority(m->session,view.session)&&m->labels.contains(lua_choice(sel[*next_selection_]))){
+                packet=world.dialog_reply(io.schema,{m->conversation,who,{}},lua_choice(sel[*next_selection_]),-1);
                 if(!packet){block("core rejected shop selection");return TickResult::working;}
                 p.kind=Kind::select;p.selection=*next_selection_;
             }else p.kind=Kind::open;

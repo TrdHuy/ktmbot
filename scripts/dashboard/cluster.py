@@ -70,7 +70,8 @@ class Cluster:
         self.worker_env = {**{k: str(v) for k, v in spec.get('worker_env', {}).items()}, **secret}
         hidden = [self.token] + [v for k, v in secret.items() if any(x in k for x in ('PASS', 'TOKEN', 'SECRET', 'KEY'))]
         self.source = Source(self.database, self.log_path['manager'], self.log_path['worker'], hidden, idle_seconds,
-                             place(folder).resolve() if (folder := self.worker_env.get('KTM_BOT_TRACE_DIR')) else None)
+                             place(folder).resolve() if (folder := self.worker_env.get('KTM_BOT_TRACE_DIR')) else None,
+                             place(folder).resolve() if (folder := self.worker_env.get('KTM_BOT_JOURNAL_DIR')) else None)
         self.lock = threading.Lock()
         self.children = {}
         self.operation = None

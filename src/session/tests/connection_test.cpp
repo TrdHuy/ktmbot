@@ -1,5 +1,5 @@
-// Vòng đời kết nối qua contract, không cần server: SDK không trả lời thì backoff rồi quarantine;
-// reload không tính vào ngân sách lỗi; hook on_disconnect báo không có socket; trace không chứa mật khẩu.
+// Vòng đời kết nối qua contract, không cần server: SDK không trả lời thì phiên kết thúc (ended, cause network) và không
+// đăng nhập lại; hook on_ended báo không có socket; mất lease là operator_stop; trace không chứa mật khẩu.
 #include "../contract/session.hpp"
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -61,44 +61,40 @@ int main(){
     // Chuỗi bí mật dựng lúc chạy, không có trong mã nguồn.
     const std::string secret="s"+std::to_string(now_ms())+"-"+std::to_string(::getpid());
     cfg.bot_id="b1";cfg.world_id="qa";cfg.user="ktt001";cfg.password=secret;
-    cfg.sdk_port=closed_port();cfg.reconnect_budget=1;cfg.retry_backoff_ms=200;cfg.lease_epoch=1;
+    cfg.sdk_port=closed_port();cfg.lease_epoch=1;
     Recorder tracer;cfg.tracer=&tracer;
     cfg.owns_lease=[]{return true;};
-    std::vector<std::pair<contracts::SessionIdentity,std::string>> drops;
+    std::vector<std::pair<contracts::SessionIdentity,contracts::SessionEnd>> ends;
 
     auto c=pool->open(cfg);
-    c->set_hooks({.on_disconnect=[&](const auto& old,const auto& reason){drops.push_back({old,reason});}});
+    c->set_hooks({.on_ended=[&](const auto& old,const auto& end){ends.push_back({old,end});}});
     expect(c->phase()==ConnectionPhase::offline&&pool->pending_auth()==0,"open() không tự kết nối");
     c->poll(now_ms(),[](const auto&,const auto&){});
     expect(c->phase()==ConnectionPhase::connecting&&pool->pending_auth()==1,"poll() đầu tiên bắt đầu đăng nhập SDK");
     expect(c->metrics().auth_attempts==1,"đếm lượt đăng nhập");
 
-    expect(run_until(*pool,*c,ConnectionPhase::backoff),"SDK lỗi thì backoff");
-    expect(c->metrics().reconnects==1&&!c->metrics().error.empty(),"lỗi mạng tính vào ngân sách");
-    expect(drops.size()==1&&drops[0].first.connection_generation==0&&drops[0].first.role_id==0,
-           "on_disconnect báo không có socket (thế hệ 0)");
+    // Contract luôn ở trong game: SDK lỗi thì phiên kết thúc, không hẹn đăng nhập lại.
+    expect(run_until(*pool,*c,ConnectionPhase::ended),"SDK lỗi thì ended");
+    expect(!c->metrics().error.empty()&&c->ended()&&c->ended()->cause==contracts::SessionEndCause::network,"lỗi mạng: cause network");
+    expect(ends.size()==1&&ends[0].first.connection_generation==0&&ends[0].first.role_id==0,
+           "on_ended báo không có socket (thế hệ 0)");
     expect(!c->identity().valid()&&!c->view().fresh_for(c->identity()),"chưa online thì identity/view không hợp lệ");
     expect(tracer.faults==1,"lỗi khi còn lease ghi fault");
+    for(int i=0;i<20;++i){pool->wait(10);c->poll(now_ms(),[](const auto&,const auto&){});}
+    expect(c->phase()==ConnectionPhase::ended&&c->metrics().auth_attempts==1&&ends.size()==1,"ended thì không đăng nhập lại");
 
-    c->reload("main-quest-reload");
-    expect(c->phase()==ConnectionPhase::backoff&&c->metrics().state=="main-quest-reload"&&c->metrics().reconnects==1,
-           "reload không tính vào ngân sách lỗi mạng");
-    expect(drops.size()==2&&drops[1].second=="main-quest-reload","reload báo on_disconnect trước khi hủy");
-
-    expect(run_until(*pool,*c,ConnectionPhase::failed),"hết ngân sách thì quarantine");
-    expect(c->metrics().state=="quarantined"&&c->metrics().reconnects==1,"quarantine giữ số lần thử");
-
-    // Dừng khi đã mất lease: không phải lỗi.
+    // Dừng khi đã mất lease: không phải lỗi, cause operator_stop.
     auto stopped=cfg;stopped.bot_id="b2";bool owns=true;stopped.owns_lease=[&]{return owns;};
     Recorder quiet;stopped.tracer=&quiet;
     auto s=pool->open(stopped);
     s->poll(now_ms(),[](const auto&,const auto&){});
-    owns=false;s->suspend("bị dừng");
+    owns=false;s->end({contracts::SessionEndCause::bot_fault,"bị dừng",0});
     expect(quiet.faults==0,"mất lease thì ghi interrupted by stop, không ghi fault");
+    expect(s->ended()&&s->ended()->cause==contracts::SessionEndCause::operator_stop,"mất lease: cause operator_stop");
     s->close();
-    expect(s->phase()==ConnectionPhase::offline,"close() về offline");
+    expect(s->phase()==ConnectionPhase::ended,"close() sau end vẫn ended");
     s->poll(now_ms(),[](const auto&,const auto&){});
-    expect(s->phase()==ConnectionPhase::offline,"đã close thì poll() không đăng nhập lại");
+    expect(s->phase()==ConnectionPhase::ended,"đã kết thúc thì poll() không đăng nhập lại");
 
     for(const auto* rec:{&tracer,&quiet})for(const auto& line:rec->lines)
         expect(line.find(secret)==std::string::npos,"trace không chứa mật khẩu");

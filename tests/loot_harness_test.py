@@ -26,13 +26,10 @@ class LootHarnessTest(unittest.TestCase):
         (config/'KT_Setting').mkdir()
         (config/'KT_Setting/RoleLevelUpAttributes.xml').write_text(
             '<Levels><Attribute Level="1" ExpNeed="1000"/></Levels>')
-        old_sha = self.f.rules['source_sha']
+        # loot-source= là SHA config server worker đã nạp (fixtures.GAME_SHA), không đổi theo file luật nhặt.
         self.f.rules = loot_rules(self.f.bundle, [(35, 2201)])
-        new_sha = self.f.rules['source_sha']
-        self.f.receipts = [tuple(x.replace(old_sha, new_sha).replace('level=5;', 'level=1;')
+        self.f.receipts = [tuple(x.replace('level=5;', 'level=1;')
                                 if isinstance(x, str) else x for x in row) for row in self.f.receipts]
-        for row in self.f.contexts:
-            row['before_state'] = row['before_state'].replace(old_sha, new_sha)
         self.f.before.update({'name': 'Pqa', 'level': 1, 'xp': 0, 'silver': 0,
                               'bound_silver': 0, 'main_task': 0, 'history': [], 'tasks': []})
         self.evidence = self.f.bundle / 'evidence'
@@ -41,13 +38,13 @@ class LootHarnessTest(unittest.TestCase):
     def check(self, required=True):
         f = self.f
         return check_loot_receipts(f.bundle, f.before, f.chain, f.receipts, f.contexts,
-                                  [(35, 2201)], f.options, f.capture(), self.evidence, required)
+                                  [(35, 2201)], f.options, f.capture(), self.evidence, required, fixtures.GAME_SHA)
 
     def expected(self):
         f = self.f
         return expected_mainline(f.bundle, f.before, f.chain, {117: 1},
             wire_capture=f.capture(), receipts=f.receipts, loot_intents=f.contexts,
-            loot_selections=[(35, 2201)], loot_options=f.options)
+            loot_selections=[(35, 2201)], loot_options=f.options, game_sha=fixtures.GAME_SHA)
 
     def test_explicit_cli_gate_does_not_enable_from_missing_options(self):
         args = SimpleNamespace(ground_loot=True, require_ground_loot=True,

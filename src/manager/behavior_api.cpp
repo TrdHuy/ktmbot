@@ -52,7 +52,7 @@ Response get_override(c::BehaviorFiles& files, c::BehaviorScope scope, const std
 // Contract bản config đang chạy (config/README.md, "Bản đang chạy"): bản worker báo, chỉ khi bot đang chạy. Store lỗi
 // khi đọc thì null, không làm hỏng request.
 std::string running_json(c::Store& store, const c::BotRecord& bot, const std::string& sha) {
-    if (bot.status != "starting" && bot.status != "online" && bot.status != "recovering") return "null";
+    if (bot.status != "starting" && bot.status != "online") return "null";
     std::optional<c::RunningBehavior> run;
     try { run = store.running_behavior(bot.id); } catch (const std::exception&) { return "null"; }
     if (!run) return "null";

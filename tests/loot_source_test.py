@@ -1,11 +1,10 @@
 """Independent policy boundaries: active source registry, spawn and drop paths."""
 from pathlib import Path
-import hashlib
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
-from quest_loot_source import ITEM_FILES, loot_rules, write_loot_policy
+from quest_loot_source import ITEM_FILES, loot_rules
 
 
 class LootSourceTest(unittest.TestCase):
@@ -127,26 +126,12 @@ class LootSourceTest(unittest.TestCase):
         self.assertNotEqual(first['source_sha'], second['source_sha'])
         self.assertEqual(second['items'][1]['max_stack'], 99)
 
-    def test_explicit_selection_and_policy_budgets_fail_closed(self):
+    def test_explicit_selection_fails_closed(self):
+        # Giới hạn nhặt (bán kính, thời gian chờ, khoảng cách, số lần) giờ là khóa config hành vi, không còn
+        # file luật ground-loot.txt ghim SHA: chỉ còn kiểm tập (map, quái) chọn cho Oracle.
         for selection in ([], [(35, 22), (35, 22)], [(35, True)], [(35, '22')], [(0, 22)]):
             with self.subTest(selection=selection), self.assertRaises(RuntimeError):
                 self.rules(selection)
-        r = self.rules()
-        for kwargs in ({'radius': 0}, {'reply_ms': 999}, {'request_gap_ms': 699},
-                       {'max_requests': 1025}, {'max_requests': True}):
-            with self.subTest(kwargs=kwargs), self.assertRaises(RuntimeError):
-                write_loot_policy(self.bundle, r, **kwargs)
-
-    def test_policy_bytes_hash_and_map_permissions(self):
-        r = self.rules()
-        write_loot_policy(self.bundle, r)
-        data = (self.bundle / 'ground-loot.txt').read_bytes()
-        self.assertEqual((self.bundle / 'ground-loot.sha256').read_text().strip(),
-                         hashlib.sha256(data).hexdigest())
-        self.assertTrue(data.startswith(b'limit 1200 15000 750 128\nfilter 0 0 1 -1 1\n'))
-        self.assertTrue(data.endswith(b'map 35 12\nmap 35 13\n'))
-        self.assertEqual({int(line.split()[1]) for line in data.splitlines()
-                          if line.startswith(b'item ')}, {12, 13})
 
 
 if __name__ == '__main__':

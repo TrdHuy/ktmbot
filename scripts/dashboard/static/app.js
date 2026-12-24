@@ -13,7 +13,7 @@ const el = (tag, props = {}, ...children) => {
   node.append(...children.flat().filter(x => x !== null && x !== undefined && x !== false));
   return node;
 };
-const STATES = {online: ['Đang chơi', 'ok'], starting: ['Đang vào game', 'warn'], recovering: ['Đang vào lại game', 'warn'],
+const STATES = {online: ['Đang chơi', 'ok'], starting: ['Đang vào game', 'warn'], disconnected: ['Mất kết nối, chờ bật lại', 'bad'],
   stopping: ['Đang dừng', 'warn'], lost: ['Mất worker', 'bad'], quarantined: ['Bị cách ly', 'bad'],
   paused: ['Tạm dừng', 'muted'], draining: ['Đã rút', 'muted'], offline: ['Đã dừng', 'muted']};
 const DESIRED = {online: 'Chạy', paused: 'Tạm dừng', draining: 'Rút', offline: 'Dừng'};
@@ -319,6 +319,90 @@ const openTrace = (source, file) => show(`Trace · ${source.id}`, {kind: 'trace'
 const GROUPS = {'': 'Mọi loại dòng', 'intent|log|fault|trace': 'Thao tác và log', 'hunt|cast|hit|state': 'Đánh quái và trạng thái', 'send|recv|phase': 'Gói tin và kết nối'};
 const size = n => n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toLocaleString('vi-VN', {maximumFractionDigits: 1})} MB`;
 // Built once so typing in the filter survives refreshes; only the lines and labels are updated.
+// Nhật ký từng bot (contract nhat-ky-bot, README "Nhật ký từng bot"): luôn có, lọc theo loại, giờ, chữ; tải đúng bộ lọc.
+const JOURNAL_KINDS = [['session', 'Phiên'], ['decision', 'Quyết định'], ['intent', 'Ý định'], ['result', 'Kết quả'], ['error', 'Lỗi'], ['config', 'Config']];
+const JOURNAL_RANGES = [['hour', '1 giờ'], ['today', 'Hôm nay'], ['week', '7 ngày'], ['all', 'Tất cả'], ['custom', 'Từ–Tới']];
+const journalTime = ms => { const d = new Date(ms); return d.toLocaleTimeString('vi-VN', {hour12: false}) + '.' + String(d.getMilliseconds()).padStart(3, '0'); };
+function journalFilter(j) {
+  const out = {kinds: JOURNAL_KINDS.map(k => k[0]).filter(k => j.kinds.has(k)).join(',')};
+  const q = j.search.value.trim(); if (q) out.q = q;
+  const now = Date.now(), range = j.range.value;
+  if (range === 'hour') out.since = now - 3600e3;
+  else if (range === 'today') { const d = new Date(); d.setHours(0, 0, 0, 0); out.since = d.getTime(); }
+  else if (range === 'week') out.since = now - 7 * 86400e3;
+  else if (range === 'custom') {
+    if (j.from.value) out.since = new Date(j.from.value).getTime();
+    if (j.to.value) out.until = new Date(j.to.value).getTime() + 59999;
+  }
+  return out;
+}
+function journalPanel(now) {
+  const j = now.journal ||= (() => {
+    const j = {kinds: new Set(JOURNAL_KINDS.map(k => k[0])), lines: [], cut: false, at: 0, loading: false, version: 0};
+    const reload = () => { j.version++; j.lines = []; j.at = 0; j.extended = false; loadJournal(now); };
+    j.usage = el('p', {class: 'muted'});
+    j.chips = JOURNAL_KINDS.map(([kind, text]) => el('button', {textContent: text, ariaPressed: 'true', data: {kind},
+      on: {click: e => { j.kinds.has(kind) ? j.kinds.delete(kind) : j.kinds.add(kind); e.currentTarget.ariaPressed = String(j.kinds.has(kind)); reload(); }}}));
+    j.range = el('select', {ariaLabel: 'Khoảng thời gian', on: {change: () => { j.from.hidden = j.to.hidden = j.range.value !== 'custom'; reload(); }}},
+      JOURNAL_RANGES.map(([value, textContent]) => el('option', {value, textContent})));
+    j.range.value = 'today';
+    j.from = el('input', {type: 'datetime-local', ariaLabel: 'Từ', hidden: true, on: {change: reload}});
+    j.to = el('input', {type: 'datetime-local', ariaLabel: 'Tới', hidden: true, on: {change: reload}});
+    let typing = 0;
+    j.search = el('input', {type: 'search', placeholder: 'Tìm trong nhật ký', ariaLabel: 'Tìm trong nhật ký', on: {input: () => { clearTimeout(typing); typing = setTimeout(reload, 300); }}});
+    j.save = el('a', {class: 'button', textContent: 'Tải về', download: ''});
+    j.more = el('button', {textContent: 'Xem cũ hơn', hidden: true, on: {click: () => loadJournal(now, true)}});
+    j.box = el('div', {class: 'journal', tabIndex: 0, role: 'log', ariaLabel: 'Nhật ký của bot'});
+    j.root = el('div', {class: 'journal-panel'}, el('h3', {textContent: 'Nhật ký'}), j.usage,
+      el('div', {class: 'bar filters'}, j.chips, j.range, j.from, j.to, j.search, j.save), j.more, j.box);
+    return j;
+  })();
+  paintJournalUsage(j);
+  return j.root;
+}
+function paintJournalUsage(j) {
+  const u = j.usage_data;
+  j.usage.textContent = [u?.keep_days != null && u?.max_mb != null ? `Giữ ${u.keep_days} ngày, tối đa ${u.max_mb} MB` : 'Giữ theo config của bot',
+    u ? `đang dùng ${size(u.bytes)}` : '', u?.oldest ? `từ ${clock(u.oldest)}` : ''].filter(Boolean).join(' · ');
+}
+function paintJournal(j) {
+  const follow = j.box.scrollHeight - j.box.scrollTop - j.box.clientHeight < 40, top = j.box.scrollTop;
+  const kindName = Object.fromEntries(JOURNAL_KINDS);
+  j.box.replaceChildren(...(j.lines.length ? j.lines.map(l => el('div', {class: 'j-' + l.kind},
+    el('span', {class: 'j-at', textContent: l.at ? journalTime(l.at) : '–'}), el('span', {class: 'j-kind', textContent: kindName[l.kind] || l.kind}),
+    el('span', {class: 'j-event', textContent: l.event}), el('span', {class: 'j-text', textContent: l.text})))
+    : [el('p', {class: 'muted', textContent: 'Không có dòng nào khớp bộ lọc.'})]));
+  j.more.hidden = !j.cut;
+  j.box.scrollTop = follow ? j.box.scrollHeight : top;
+}
+async function loadJournal(now, older) {
+  const j = now.journal; if (!j || j.loading) return;
+  const stayDown = j.box.scrollHeight - j.box.scrollTop - j.box.clientHeight < 40;
+  if (!older && j.at && (Date.now() - j.at < 3000 || !stayDown)) return;   // chỉ tự tải khi đang xem cuối danh sách
+  const version = j.version, filter = journalFilter(j), base = now.cluster ? {cluster: now.cluster} : {run: now.run};
+  if (!filter.kinds) { j.lines = []; j.cut = false; j.at = Date.now(); j.save.hidden = true; paintJournal(j); return; }
+  j.loading = true;
+  try {
+    const ask = {...base, id: now.id, ...filter, limit: 1000};
+    if (older && j.lines.length) ask.until = Math.min(ask.until ?? Infinity, j.lines[0].at - 1);
+    const data = await api('/api/journal?' + new URLSearchParams(ask));
+    if (detail !== now || version !== j.version) return;
+    if (older) { j.lines = [...data.lines, ...j.lines]; j.cut = data.cut; j.extended = true; }
+    else if (j.extended) {
+      // Đã xem thêm phần cũ: giữ phần đó, chỉ nối các dòng mới hơn dòng cuối đang có.
+      const last = j.lines.at(-1)?.at ?? -Infinity;
+      j.lines = [...j.lines, ...data.lines.filter(l => l.at > last)];
+    } else { j.lines = data.lines; j.cut = data.cut; }
+    j.usage_data = data.usage;
+    j.at = Date.now();
+    j.save.href = '/api/journal-file?' + new URLSearchParams({...base, id: now.id, ...filter});
+    j.save.hidden = !j.lines.length;
+    paintJournalUsage(j);
+    paintJournal(j);
+  } catch (e) {
+    j.box.replaceChildren(el('p', {class: 'bad', textContent: message(e)}));
+  } finally { j.loading = false; }
+}
 function traceBar(now, bot, files) {
   const open = file => el('button', {textContent: file === 'live' ? 'Xem trace' : 'Xem trace lúc lỗi', on: {click: () => openTrace(now, file)}});
   return el('div', {}, el('h3', {textContent: 'Trace'}), el('div', {class: 'bar'},
@@ -391,8 +475,9 @@ async function refreshDetail() {
         now.run ? null : watchButton(now.cluster, b),
         el('div', {class: 'facts'}, item('Trạng thái', stateText(b)), item('Cấp · EXP', `${b.level ?? UNKNOWN} · ${b.xp ?? UNKNOWN}`),
           item('Map', named(names.maps, b.map)), item('Nhiệm vụ', named(names.tasks, b.task)), item('Nhiệm vụ đã xong', String(c.tasks)),
-          item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần kết nối lại do lỗi', String(b.retries))),
+          item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần ra khỏi game gần nhất', b.ended ? `${b.ended.cause} · mã ${b.ended.code} · ${b.ended.reason}` : '—')),
         el('p', {class: 'muted', textContent: `Tài khoản ${b.account} · nhóm ${b.group} · DB cập nhật ${ago(b.updated_at)}`}),
+        journalPanel(now),
         traceBar(now, b, d.trace_files),
         behaviorPanel(now, d.behavior),
         el('h3', {textContent: 'Các bước gần nhất'}), d.steps.length ? el('table', {}, el('tbody', {}, d.steps.slice(0, 30).map(s => { const [text, tone] = label(OUTCOMES, s.status);
@@ -403,6 +488,7 @@ async function refreshDetail() {
         el('h3', {textContent: 'Log'}), d.log_complete ? null : el('p', {class: 'muted', textContent: 'Bản worker này không ghi tên bot ở mọi dòng, nên chỉ lọc được các dòng có tên hoặc role của bot này.'}), logBox(d.log)].flat();
     }
     if (detail === now) keepFocus($('detail-body'), () => $('detail-body').replaceChildren(...body.filter(Boolean)));
+    if (detail === now && now.journal) loadJournal(now);
   } catch (e) { if (detail === now) $('detail-body').replaceChildren(el('p', {class: 'bad', textContent: message(e)})); }
   finally { now.loading = false; }
 }

@@ -107,7 +107,6 @@ class PlantGatherer final : public Gatherer {
     }
     TickResult drive_mover(GameIo& io){
         const auto r=mover_.tick(io);
-        if(r==TickResult::reload)return r;
         if(r==TickResult::failed)return fail("movement: "+mover_.status().reason);
         if(mover_.status().busy)return TickResult::working;
         moving_=false;

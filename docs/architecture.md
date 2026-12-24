@@ -58,7 +58,7 @@ observability/ (bounded metrics+audit), contracts/ (DTOs, schema, API version).
 
 ### 2.2 Session state machine
 
-`offline → authenticating → selecting-role → entering → online → reconnecting → online`, or `offline / quarantined` on repeated failure. When GameServer disconnects, first close socket; do not reuse `Receiver`, `WorldLogin` auth generation or stale world state. Do not create a new character when resuming. Full worker ownership fencing (lease, epoch) remains **A3/C4**, not proven by A2 PoC.
+`offline → authenticating → selecting-role → entering → online ⇄ changing-map (123 → 106 → 124, cùng socket) → ended`. Contract "luôn ở trong game" (owner chốt 24/12/2026): bot ở trong game như client thật và **không bao giờ tự đăng nhập lại**; phiên kết thúc (người vận hành tắt bot, mất kết nối thật, server đóng, đăng nhập lỗi) thì kết nối ở `ended` và bot chờ người vận hành tắt rồi bật lại trên dashboard (`libs/gametypes/src/contract/connection.hpp`). When GameServer disconnects, first close socket; do not reuse `Receiver`, `WorldLogin` auth generation or stale world state. Do not create a new character when resuming. Full worker ownership fencing (lease, epoch) remains **A3/C4**, not proven by A2 PoC.
 
 ### 2.3 Inbound dispatch / authoritative state
 
