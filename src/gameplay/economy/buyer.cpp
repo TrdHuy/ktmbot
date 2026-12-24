@@ -260,8 +260,7 @@ public:
 };
 } // namespace
 
-// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Buyer không đọc nó.
-std::unique_ptr<Buyer> make_buyer(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
+std::unique_ptr<Buyer> make_buyer(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
     return std::make_unique<ShopBuyer>(std::move(data),ports.mover);
 }
 } // namespace ktmbot::gameplay::economy

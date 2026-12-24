@@ -38,10 +38,6 @@ struct Data final : c::GameData {
     const c::SkillDef* skill(int id)const override{auto it=skill_list.find(id);return it==skill_list.end()?nullptr:&it->second;}
     const c::ItemDef* item(int id)const override{auto it=item_list.find(id);return it==item_list.end()?nullptr:&it->second;}
 };
-inline ktmbot::gameplay::PolicyValues policy(){
-    return {{"decision_ms","500"},{"move_wait_ms","10000"},{"reply_ms","3000"},{"search_limit","2000"},
-            {"max_waypoints","64"},{"origin_tolerance","20"},{"arrival_tolerance","10"}};
-}
 struct World {
     ktmcore::session::Receiver receiver;
     s::Schema schema;

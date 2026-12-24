@@ -588,8 +588,7 @@ public:
 };
 } // namespace
 
-// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); quest không đọc nó.
-std::unique_ptr<Activity> make_main_quest(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
+std::unique_ptr<Activity> make_main_quest(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
     return std::make_unique<MainQuest>(std::move(data),ports);
 }
 bool supported(ktmbot::contracts::QuestTarget target){return supported_main_target(int(target));}

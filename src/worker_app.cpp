@@ -200,12 +200,10 @@ public:
                  const contracts::GameIo& io) override { auto s = scope(); inner_->observe(frame, event, io); }
     void interrupted(const contracts::FinishIntent& finish) override { auto s = scope(); inner_->interrupted(finish); }
     [[nodiscard]] contracts::CapabilityStatus status() const override { auto s = scope(); return inner_->status(); }
-    void set_behavior(const contracts::Behavior& behavior) override { auto s = scope(); inner_->set_behavior(behavior); }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config) override {
         auto s = scope();
         inner_->set_behavior_config(std::move(config));
     }
-    void set_activities(const std::vector<std::string>& ranked) override { auto s = scope(); inner_->set_activities(ranked); }
     [[nodiscard]] std::string activity() const override { auto s = scope(); return inner_->activity(); }
     [[nodiscard]] bool scene_pulse_allowed() const override { auto s = scope(); return inner_->scene_pulse_allowed(); }
     [[nodiscard]] bool role_loaded(const contracts::GameIo& io) override { auto s = scope(); return inner_->role_loaded(io); }
@@ -234,8 +232,6 @@ public:
                  const contracts::GameIo&) override {}
     void interrupted(const contracts::FinishIntent&) override {}
     [[nodiscard]] contracts::CapabilityStatus status() const override { return {}; }
-    void set_behavior(const contracts::Behavior&) override {}
-    void set_activities(const std::vector<std::string>&) override {}
     [[nodiscard]] std::string activity() const override { return {}; }
     [[nodiscard]] bool scene_pulse_allowed() const override { return true; }
     [[nodiscard]] bool role_loaded(const contracts::GameIo&) override { return true; }
@@ -326,7 +322,7 @@ int contracts::run_worker(const std::vector<std::string>& args) {
         auto* tracer = &book.bot(bot.id);
         BotScope scope(bot.id, tracer);
         std::unique_ptr<contracts::Brain> inner;
-        if (gameplay_on) inner = gameplay::make_brain(gameplay::BrainConfig{bot, effective, {}}, data);
+        if (gameplay_on) inner = gameplay::make_brain(gameplay::BrainConfig{bot, effective}, data);
         else inner = std::make_unique<OnlineOnlyBrain>();
         return std::make_unique<ScopedBrain>(bot.id, tracer, std::move(inner));
     };

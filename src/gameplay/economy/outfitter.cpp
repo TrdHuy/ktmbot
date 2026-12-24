@@ -535,9 +535,6 @@ public:
         if(pending_||moving_||buying_||job_)return true;
         return cached_plan(io).has_value();
     }
-    // Behavior cũ không còn được đọc: hành vi lấy từ config (set_behavior_config). Hàm còn vì Outfitter trong
-    // ports.hpp vẫn khai báo nó tới PR contract cuối (config/README.md "Chuyển đổi" bước 8).
-    void set_behavior(const c::Behavior&)override{}
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
@@ -579,8 +576,7 @@ public:
 };
 } // namespace
 
-// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Outfitter không đọc nó.
-std::unique_ptr<Outfitter> make_outfitter(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data,
+std::unique_ptr<Outfitter> make_outfitter(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                           OutfitterPorts ports){
     return std::make_unique<GearOutfitter>(std::move(data),ports);
 }

@@ -27,8 +27,6 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-behavior-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME lib_gametypes_behavior_config
            COMMAND ktmbot-gamedata-behavior-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
-  # Cờ còn bật tests/behavior_hardcode_test.py ở gốc (grep hằng số hành vi còn sót theo module) tới PR contract cuối.
-  option(KTMBOT_BEHAVIOR_CRITERIA "Chạy test behavior_hardcode (hằng số hành vi còn sót theo module)" OFF)
   # Tiêu chí xong của contract B3: phái, kỹ năng, dịch vụ từ LuaScripts thu nhỏ.
   add_executable(ktmbot-gamedata-b3-test src/tests/b3_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-b3-test PRIVATE ktmbot_lib_gametypes)

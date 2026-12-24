@@ -33,6 +33,8 @@ là dữ liệu triển khai do nơi dựng truyền vào, không phải khóa h
 
 - Target `ktmbot_gameplay_social` (contract là public, phần cài đặt private).
 - `ctest -R module_gameplay_social` chạy test trong `tests/` của module.
+- `module_gameplay_social_party`: `make_party` với config dựng từ schema và mặc định thật (`tests/behavior_fixture.hpp`,
+  chép từ module khác): chưa có config, `off`, thiếu `party_partner`, thiếu hay sai `rules_dir`, đủ thì lập phiên.
 
 ## Điều cấm
 

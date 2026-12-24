@@ -45,7 +45,8 @@ int main(int argc, char** argv) {
     c::Point here;
     for (const auto& r : data->revive_points()) if (r.map == from) { here = r.at; break; }
 
-    mv::RouteRules rules; rules.level = level;
+    // Ghi tường minh như route_* của config mặc định (RouteRules không có giá trị mặc định).
+    auto rules = mv::RouteRules{.level = level, .danger_margin = 5, .travel = true, .max_travel_price = 0, .avoid = {}};
     const auto safe = mv::plan_route(*data, from, here, goals, rules);
     print(*data, "đường an toàn", safe, level);
     auto gates_only = rules; gates_only.travel = false;

@@ -380,9 +380,6 @@ public:
     }
     void set_behavior_config(std::shared_ptr<const BehaviorConfig> config)override{config_=std::move(config);}
     [[nodiscard]] bool needs_control()const override{return control_||potion_.active()||food_||buying_||recovery_.active();}
-    // Behavior cũ không còn được đọc: hành vi lấy từ config (set_behavior_config). Hàm còn vì Survival trong
-    // ports.hpp vẫn khai báo nó tới PR contract cuối (config/README.md "Chuyển đổi" bước 8).
-    void set_behavior(const contracts::Behavior&)override{}
     void set_focus(const std::optional<ActivityFocus>& focus)override{
         focus_=focus;
         // Đổi nhiệm vụ giữa lúc hồi phục dở sẽ bị kiểm hồi phục bắt (context trước/sau khác nhau).
@@ -421,8 +418,7 @@ public:
 };
 } // namespace
 
-// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Survival không đọc nó.
-std::unique_ptr<Survival> make_survival(const PolicyValues&,std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
+std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
     return std::make_unique<Reflexes>(std::move(data),ports.mover,ports.buyer,ports.clicks);
 }
 } // namespace ktmbot::gameplay::survival

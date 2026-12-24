@@ -23,8 +23,6 @@ struct IdleBrain final : Brain {
     void observe(const ktmcore::serialization::Frame&, const ktmcore::session::WorldEvent&, const GameIo&) override {}
     void interrupted(const FinishIntent&) override {}
     CapabilityStatus status() const override { return {}; }
-    void set_behavior(const Behavior&) override {}
-    void set_activities(const std::vector<std::string>&) override {}
     std::string activity() const override { return {}; }
     bool scene_pulse_allowed() const override { return true; }
     bool role_loaded(const GameIo&) override { return true; }

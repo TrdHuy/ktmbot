@@ -149,8 +149,7 @@ public:
 };
 } // namespace
 
-// Tham số policy còn trong contract tới PR contract cuối (config/README.md "Chuyển đổi" bước 8); Looter không đọc nó.
-std::unique_ptr<Looter> make_looter(const PolicyValues&,Ports ports){
+std::unique_ptr<Looter> make_looter(Ports ports){
     return std::make_unique<GroundLooter>(ports.mover,std::move(ports.data));
 }
 } // namespace ktmbot::gameplay::loot

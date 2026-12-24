@@ -58,10 +58,13 @@ if(BUILD_TESTING)
   add_test(NAME behavior_schema COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_schema_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
   # Giá trị mặc định (owner duyệt): đủ khóa, đúng schema.
   add_test(NAME behavior_default COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_default_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
-  # Tiêu chí xong theo module: không còn hằng số hành vi trong code (cờ khai báo ở libs/gametypes/CMakeLists.txt).
-  if(KTMBOT_BEHAVIOR_CRITERIA)
-    add_test(NAME behavior_hardcode COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_hardcode_test.py" "${CMAKE_CURRENT_SOURCE_DIR}")
-  endif()
+  # Tiêu chí xong theo module (config/README.md bước 8): không còn hằng số hành vi trong code, chạy ở mọi lần build
+  # cho module đã đạt. libs/gametypes (behavior.hpp), src/persistence, scripts/dashboard vào danh sách khi PR cài
+  # đặt Store và dashboard đạt.
+  add_test(NAME behavior_hardcode COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_hardcode_test.py" "${CMAKE_CURRENT_SOURCE_DIR}"
+           src/worker src/worker_app.cpp src/manager src/gameplay src/gameplay/quest src/gameplay/combat
+           src/gameplay/movement src/gameplay/survival src/gameplay/economy src/gameplay/loot src/gameplay/build
+           src/gameplay/activities src/gameplay/social)
   add_executable(ktmbot-contracts-test tests/contracts_test.cpp)
   target_compile_features(ktmbot-contracts-test PRIVATE cxx_std_20)
   target_include_directories(ktmbot-contracts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

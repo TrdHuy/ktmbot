@@ -7,12 +7,12 @@
 #include <ktmcore/serialization/layouts.hpp>
 using namespace t;
 namespace g=ktmbot::gameplay;
-// Config hành vi của test: mặc định của repo, nhịp nhanh như policy() cũ của harness, cộng ghi đè từng ca.
+// Config hành vi của test: mặc định của repo, nhịp nhanh như các ca chạy nhanh, cộng ghi đè từng ca.
 static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
     return fixture::behavior(R"({"decision_ms":500,"reply_ms":3000)"+(extra.empty()?"":","+extra)+"}");
 }
 static std::unique_ptr<g::Hunter> hunter(std::shared_ptr<const c::GameData> d,g::Mover& m,const std::string& extra=""){
-    auto h=g::combat::make_hunter({},std::move(d),{m});h->set_behavior_config(cfg(extra));return h;
+    auto h=g::combat::make_hunter(std::move(d),{m});h->set_behavior_config(cfg(extra));return h;
 }
 static c::SkillDef attack(int id,int require,int weapon,int range){
     c::SkillDef k;k.id=id;k.type=1;k.damage=true;k.target_enemy=true;k.require_level=require;k.weapon_limit=weapon;
@@ -94,7 +94,7 @@ int main(){try{
         check(m.goals.size()==1&&m.goals[0].map==35,"hết chờ thì đi tới vùng quái");
     }
     {
-        MockMover m;World w;auto h=g::combat::make_hunter({},data(),{m});w.bind(6,1,1);
+        MockMover m;World w;auto h=g::combat::make_hunter(data(),{m});w.bind(6,1,1);
         (void)h->hunt({0,2201,2,0,0,"117"});
         check(w.tick(*h)==c::TickResult::failed&&!h->status().reason.empty(),"chưa nhận config hành vi thì dừng");
         MockMover n;auto x=hunter(nullptr,n);check(w.tick(*x)==c::TickResult::failed,"thiếu GameData");

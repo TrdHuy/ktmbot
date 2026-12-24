@@ -9,11 +9,10 @@ static_assert(std::is_same_v<decltype(&mv::strongest_ordinary), int (*)(const c:
 static_assert(std::is_same_v<decltype(&mv::dangerous), bool (*)(const c::GameData&, int, int, int)>);
 static_assert(std::is_same_v<decltype(&mv::plan_route),
                              mv::RoutePlan (*)(const c::GameData&, int, c::Point, std::span<const int>, const mv::RouteRules&)>);
-static_assert(std::is_same_v<decltype(&mv::route_rules), bool (*)(const PolicyValues&, mv::RouteRules&, std::string&)>);
+// RouteRules không có giá trị mặc định thành viên: người dựng điền đủ (Mover từ config hành vi).
+static_assert(std::is_aggregate_v<mv::RouteRules>);
+static_assert(std::is_same_v<decltype(&mv::make_mover), std::unique_ptr<Mover> (*)(std::shared_ptr<const c::GameData>)>);
 int main(){
-    const mv::RouteRules rules;
     const mv::RouteLeg leg;
-    // Mặc định: dùng NPC miễn phí, biên 5, không tránh map nào ngoài luật cấp quái.
-    return rules.travel && rules.danger_margin == 5 && rules.max_travel_price == 0 && rules.avoid.empty() &&
-           leg.kind == mv::LegKind::gate ? 0 : 1;
+    return leg.kind == mv::LegKind::gate ? 0 : 1;
 }
