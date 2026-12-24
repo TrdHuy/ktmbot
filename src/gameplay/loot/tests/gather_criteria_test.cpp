@@ -201,6 +201,16 @@ int main(){try{
         Rig no(6,100,100);no.mover.accept=false;check(no.gatherer->gather({55,1552,2504,5,"x"}),"nhận việc");
         check(no.tick()==c::TickResult::idle&&!no.gatherer->status().reason.empty(),"Mover từ chối: idle, báo lý do");
     }
+    {   // stop() khi lần bấm đang chờ (nhiệm vụ thấy đủ số trước khi Gatherer kịp xác nhận, như chạy thật nhiệm vụ 199):
+        // lần bấm vẫn đóng confirmed theo túi, receipt đúng vật phẩm, rồi idle.
+        Rig r(55,140,100);r.plant(7,1552,100,100);r.bag({{2504,4}});
+        check(r.gatherer->gather({55,1552,2504,5,"x"})&&r.tick_until_click(1),"bấm món thứ 5");
+        r.bar(1);r.bar(2);r.bag({{2504,5}});
+        r.gatherer->stop();
+        check(r.tick()==c::TickResult::working&&r.outcomes.size()==1&&r.outcomes[0].phase==c::RequestPhase::confirmed&&
+              r.receipts[0].find("item=2504;before=4;after=5")!=std::string::npos,"stop() rồi túi tăng: vẫn confirmed");
+        check(r.tick()==c::TickResult::idle&&r.clicks()==1,"đóng xong: idle, không bấm thêm");
+    }
     {   // Mất kết nối khi đang chờ thanh: đóng indeterminate, không gửi lại.
         Rig r(55,140,100);r.plant(7,1552,100,100);
         check(r.gatherer->gather({55,1552,2504,5,"x"})&&r.tick_until_click(1),"bấm");

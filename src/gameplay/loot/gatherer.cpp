@@ -25,6 +25,7 @@ class PlantGatherer final : public Gatherer {
     struct Click {
         c::ProtocolRequest request;
         std::int64_t point=0;
+        int code=0,item=0,want=0;              // chép từ mục tiêu lúc bấm: stop() bỏ mục tiêu nhưng lần bấm vẫn phải đóng
         std::int64_t before=0;
         std::uint64_t sent_at=0,stopped_at=0;
         bool started=false,stopped=false;
@@ -118,9 +119,8 @@ class PlantGatherer final : public Gatherer {
         return finish({click_->request,phase,observed,observed},click_->request.session,receipt,false);
     }
     std::string fields(const Click& k)const{
-        return "point="+std::to_string(k.point)+";code="+std::to_string(goal_?goal_->code:0)+";item="+
-            std::to_string(goal_?goal_->item:0)+";before="+std::to_string(k.before)+";after="+
-            std::to_string(goal_?count_in_bag(goal_->item):0);
+        return "point="+std::to_string(k.point)+";code="+std::to_string(k.code)+";item="+std::to_string(k.item)+
+            ";before="+std::to_string(k.before)+";after="+std::to_string(count_in_bag(k.item));
     }
     TickResult rejected(GameIo& io,const std::string& why){
         const auto point=click_->point;
@@ -139,13 +139,13 @@ class PlantGatherer final : public Gatherer {
             (void)close(io.finish,c::RequestPhase::indeterminate,false,"session changed while gathering; no replay");
             click_.reset();return fail("phiên đổi khi đang thu thập");
         }
-        const int item=goal_?goal_->item:0;
+        const int item=k.item;
         if(k.stopped&&item>0&&count_in_bag(item)>k.before){
             const auto receipt="server gather "+fields(k)+";config="+data_->source_sha();
             if(!io.finish({k.request,c::RequestPhase::confirmed,true,true},io.view.session,receipt,false)){
                 click_.reset();return fail("journal receipt rejected");
             }
-            std::cout<<"gather-step=CONFIRMED item="<<item<<" count="<<count_in_bag(item)<<"/"<<(goal_?goal_->count:0)
+            std::cout<<"gather-step=CONFIRMED item="<<item<<" count="<<count_in_bag(item)<<"/"<<k.want
                      <<"\n"<<std::flush;
             click_.reset();fails_=0;last_failed_=0;reason_.clear();last_block_.clear();
             return TickResult::working;
@@ -169,7 +169,7 @@ class PlantGatherer final : public Gatherer {
         const auto id=plant.number(1);
         const auto collect=def?std::max<std::int64_t>(def->collect_ms,0):0;
         if(!io.budget.can_dispatch(io.view)||!io.start||!io.finish||!io.send){block("authority/policy unavailable");return TickResult::working;}
-        Click k;k.point=id;k.before=count_in_bag(goal_->item);k.sent_at=now;
+        Click k;k.point=id;k.code=goal_->code;k.item=goal_->item;k.want=goal_->count;k.before=count_in_bag(goal_->item);k.sent_at=now;
         k.request={io.view.session,"loot.gather","gather-"+std::to_string(io.view.session.lease_epoch)+"-"+
             std::to_string(io.view.session.connection_generation)+"-"+std::to_string(++sequence_),
             now+std::uint64_t(collect)+2*std::uint64_t(ms("reply_ms")),true};
