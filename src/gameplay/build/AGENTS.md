@@ -16,6 +16,8 @@ lại config là bot chạy theo.
 - `make_builder(policy, data, ports)` trả `Builder` (`libs/gametypes/src/contract/ports.hpp`).
   `Ports{mover, clicks, pick}`: `clicks` là `ClickClock` chung của bộ não (null thì không dùng dịch vụ vật phẩm),
   `pick` là nguồn ngẫu nhiên (trống thì dùng nguồn của hệ thống).
+- Khóa chính sách: `decision_ms` (500–60000, cũng là khoảng cách giữa hai lần trả lời hội thoại vì server bỏ click
+  cách nhau dưới `DialogClickDelay` 500 ms) và `reply_ms` (1000–60000). Sai thì `tick` trả `failed`, `join_faction` false.
 - Ba quy tắc thuần, không gửi gói, để test độc lập: `eligible_factions`, `split_potential`, `plan_skill_points`
   (định nghĩa chính xác ở comment trong `build.hpp`).
 
