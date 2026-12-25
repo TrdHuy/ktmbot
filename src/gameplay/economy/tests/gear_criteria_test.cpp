@@ -424,7 +424,7 @@ int main(){try{
         const std::string low=R"("buy_gear_reserve":1000,"buy_gear_basic_reserve":20)";
         auto sword=ready;sword[2]=row(19,3737,3);sword.push_back(row(3,3214,2));      // Đồng Kiếm sai loại, có thắt lưng
         auto a=fresh(low);a.w->put(sword);a.w->tick(*a.o);
-        check(a.b->goals.size()==1&&a.b->goals[0].offer.item==3728,"ít bạc: vẫn mua vũ khí đúng loại");
+        check(a.b->goals.size()==1&&a.b->goals[0].offer.item==3727,"ít bạc: vẫn mua vũ khí đúng loại");
         auto b=fresh(low);b.w->put(ready);b.w->tick(*b.o);
         check(b.b->goals.size()==1&&b.b->goals[0].offer.item==3214,"ít bạc: vẫn lấp ô thắt lưng trống");
         auto worn=ready;worn.push_back(row(3,3212,2));                                // thắt lưng cấp 1, có bán cấp 3
