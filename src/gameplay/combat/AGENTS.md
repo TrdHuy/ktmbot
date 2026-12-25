@@ -26,9 +26,11 @@ Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ 
 khác), trúng quái khác trên đường bay, hay quái bị người khác kết liễu rồi xóa khỏi tầm nhìn. Server không gửi gì khi
 đạn không chạm ai (`KTBulletManager_Logic.cs:62-66`), client thật không chờ kết quả (nhận ACK là đánh tiếp). Hunter
 đóng ý định `rejected` bằng bằng chứng server, không cách ly bot: đạn của chính đòn (45012, CasterID là role) bay hết
-đường server báo cộng `death_settle_ms` mà không nổ (45013/45018) thì `no-effect=bullet-missed`; tới `reply_ms` mà vẫn
-không trúng thì `hit-other-target`, `exploded-no-hit`, `bullet-missed` hoặc `no-hit`; quái chết/bị xóa thì
+đường server báo cộng `death_settle_ms` mà không nổ (45013/45018) thì `no-effect=bullet-missed`; đòn đã trúng quái khác
+và mọi đạn đã hết đường bay thì `hit-other-target` sau thêm một cửa sổ động tác 0,9 s (#267: đạn xuyên hoặc đợt đạn sau
+vẫn kịp trúng mục tiêu; đòn không có đạn thì chờ `death_settle_ms`); tới `reply_ms` mà vẫn không trúng thì `hit-other-target`, `exploded-no-hit`, `bullet-missed` hoặc `no-hit`; quái chết/bị xóa thì
 `target-dead=1;target=dead|gone`. Log `main-hunt=NO-EFFECT skill=<id> actor=<id> reason=<lý do> target=alive|dead|gone`.
+Hồi chiêu và cổng tốc đánh tính từ lúc server nhận đòn (ACK).
 Sau đó: quái chết/biến mất thì chọn con khác; quái còn sống mà máu không giảm (không ai đánh trúng) thì đổi mục tiêu như
 client đánh hụt; quái vẫn mất máu (người khác đang đánh) thì đánh tiếp. Chỉ khi không có ACK hoặc bằng chứng mâu thuẫn
 mới đóng `indeterminate` và dừng (không gửi lại). Client không tránh quái người khác đang đánh

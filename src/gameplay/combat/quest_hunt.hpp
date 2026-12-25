@@ -158,6 +158,8 @@ class HuntReceipt {
     // (KTBulletManager_Logic.cs:62-66, KTBulletManager_FromTo.cs:83, 184-189).
     std::map<std::int64_t,std::uint64_t> bullets_;
     bool exploded_=false,bullet_open_=false,other_hit_=false;
+    // #267: lúc muộn nhất server còn giữ đạn đuổi mục tiêu hoặc đạn đứng yên của đòn; 0 khi không biết hạn của đạn đó.
+    std::uint64_t open_until_=0,other_at_=0;bool open_unknown_=false;
     std::optional<ktmcore::protocol::Hit> rejected_;   // kết quả đòn làm hỏng biên nhận (#247): để log loại, sát thương, máu
     void invalidate(const char* why,const ktmcore::protocol::Hit* hit=nullptr){
         invalid_=true;reason_=why;if(hit)rejected_=*hit;
@@ -192,6 +194,7 @@ public:
     void begin(const CastCommand& cast){
         authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
         ack_.reset();hit_.reset();rejected_.reset();ack_at_.reset();fell_at_.reset();bullets_.clear();
+        open_until_=other_at_=0;open_unknown_=false;
         invalid_=own_action_=missed_dead_=exploded_=bullet_open_=other_hit_=false;reason_="awaiting cast receipt";
     }
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
@@ -206,7 +209,17 @@ public:
                 // Đạn đuổi mục tiêu (TargetID) hoặc không có đường bay: không biết lúc đạn hết, chỉ chờ tới hạn.
                 const double dx=double(field(row,5)-field(row,3)),dy=double(field(row,6)-field(row,4));
                 const auto speed=field(row,8);const auto length=std::sqrt(dx*dx+dy*dy);
-                if(field(row,7)>0||speed<=0||length<=0){bullet_open_=true;continue;}
+                if(field(row,7)>0||speed<=0||length<=0){
+                    bullet_open_=true;
+                    // Server vẫn có hạn cho đạn đó: đuổi mục tiêu tối đa 5 s (KTBulletManager_ChaseTarget.cs:77); đứng yên
+                    // thì LifeTime (giây) của gói cộng 0,1 s, tối đa 20 s (KTBulletManager_Static.cs:112, 137).
+                    const auto* life=wire::get<double>(row,9);
+                    if(field(row,7)>0)open_until_=std::max(open_until_,now+5000);
+                    else if(speed<=0&&life&&*life>0)
+                        open_until_=std::max(open_until_,now+std::uint64_t(std::min(20000.0,std::ceil(*life*1000.0)+100.0)));
+                    else open_unknown_=true;
+                    continue;
+                }
                 bullets_[field(row,1)]=now+std::uint64_t(std::ceil(length*1000.0/double(speed)));
             }
         }
@@ -229,7 +242,7 @@ public:
             own_action_=true;
         for(const auto& value:event.combat.hits){
             const auto& h=value.hit;
-            if(value.monster&&h.source==authority.role_id&&h.target!=target_)other_hit_=true;
+            if(value.monster&&h.source==authority.role_id&&h.target!=target_){other_hit_=true;other_at_=now;}
             if(!value.monster||h.source!=authority.role_id||h.target!=target_)continue;
             if(empty_poison_tick(h))continue;   // độc từ đòn trước: không nói gì về đòn đang chờ
             // Damage and HP are server-authored, not a subtraction from
@@ -285,14 +298,25 @@ public:
     // bằng chứng server đủ để nói đòn không có hiệu lực, nullptr khi chưa đủ:
     //  - "bullet-missed": mọi đạn của đòn đã bay hết đường server báo (45012: từ, tới, vận tốc), thêm death_settle_ms
     //    như target_lost, mà không đạn nào nổ (45013/45018) và không có trúng: đạn không chạm ai, server im lặng;
-    //  - tới hạn (reply_ms) mà vẫn không có trúng: "hit-other-target" (đòn trúng quái khác trên đường bay),
+    //  - "hit-other-target" (#267): đòn đã trúng quái khác và mọi đạn server báo đã hết đường bay hoặc hết hạn. Đạn xuyên,
+    //    đạn của đợt sau chỉ trúng được mục tiêu khi còn bay, nên chờ thêm một cửa sổ động tác (0,9 s, dài hơn nhịp giữa hai
+    //    đợt đạn dài nhất của SkillData, BulletRoundTime 9/18 s; đợt mới có 45012 mới và kéo dài hạn này) là đủ. Đòn
+    //    không có đạn thì chờ death_settle_ms sau kết quả cuối;
+    //  - tới hạn (reply_ms) mà vẫn không có trúng: "hit-other-target" (còn đạn không biết hạn),
     //    "exploded-no-hit", "bullet-missed" hoặc "no-hit". Kết nối vẫn chạy và TCP giữ thứ tự, nên đây không phải mất gói.
     // Không có ACK, ACK khác 19 hay bằng chứng mâu thuẫn thì không phải ca này (vẫn indeterminate/rejected như cũ).
     const char* no_effect(std::uint64_t now)const{
         if(invalid_||!ack_||*ack_!=19||hit_||missed_dead_)return nullptr;
         if(now>=deadline_)return other_hit_?"hit-other-target":exploded_?"exploded-no-hit":
                                  !bullets_.empty()||bullet_open_?"bullet-missed":"no-hit";
-        if(bullets_.empty()||bullet_open_||exploded_||other_hit_)return nullptr;
+        if(other_hit_){
+            if(open_unknown_)return nullptr;
+            auto end=std::max({*ack_at_,open_until_,other_at_});
+            for(const auto& [id,at]:bullets_)end=std::max(end,at);
+            const auto settle=bullets_.empty()&&!bullet_open_?death_settle_ms:basic_attack_action_gap_ms();
+            return now>=end&&now-end>=settle?"hit-other-target":nullptr;
+        }
+        if(bullets_.empty()||bullet_open_||exploded_)return nullptr;
         std::uint64_t end=*ack_at_;
         for(const auto& [id,at]:bullets_)end=std::max(end,at);
         return now>=end&&now-end>=death_settle_ms?"bullet-missed":nullptr;
@@ -302,6 +326,7 @@ public:
     std::size_t bullets()const{return bullets_.size();}
     const char* reason()const{return reason_;}
     const auto& ack()const{return ack_;}
+    const std::optional<std::uint64_t>& ack_at()const{return ack_at_;}
     const std::optional<ktmcore::protocol::Hit>& hit()const{return hit_;}
     // Kết quả bị từ chối và kết quả đã nhận trước đó, dạng "hit-kind=4 damage=0 hp=1164" (#247). Rỗng khi biên nhận hỏng
     // không phải vì một kết quả đòn (ACK trùng, ACK lạ...).

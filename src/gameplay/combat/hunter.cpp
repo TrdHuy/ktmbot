@@ -335,9 +335,11 @@ class BasicHunter final : public Hunter {
         std::cout<<"main-hunt=NO-EFFECT skill="<<p.skill<<" actor="<<p.actor<<" reason="<<why<<" target="<<state
                  <<" hp="<<hp<<" task="<<task()<<"\n"<<std::flush;
         trace(io,"cast","target=",p.actor," no-effect=",why," target-state=",state," hp=",hp);
-        // Server đã nhận đòn: kỹ năng vào hồi chiêu và cổng tốc đánh như đòn trúng.
-        cooldowns_[p.skill].sent(now,basic_attack_action_gap_ms());cast_at_[p.skill]=now;
-        action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
+        // Server đã nhận đòn: kỹ năng vào hồi chiêu và cổng tốc đánh tính từ lúc server nhận (ACK), không phải từ lúc bot
+        // kết luận đòn không có hiệu lực (#267).
+        const auto cast_at=p.hit.ack_at().value_or(now);
+        cooldowns_[p.skill].sent(cast_at,basic_attack_action_gap_ms());cast_at_[p.skill]=cast_at;
+        action_until_=std::max(action_until_,cast_at+basic_attack_action_gap_ms());
         if(state!="alive"){
             // Quái đã chết hoặc biến mất (bot khác kết liễu): chọn con khác.
             target_.confirmed_dead(p.attack.target,view.session);end_fight();
