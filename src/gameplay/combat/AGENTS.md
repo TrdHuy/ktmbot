@@ -50,6 +50,11 @@ Kết quả nào là của đòn đang chờ (#271): 45022 không có mã kỹ n
 - đòn có đạn: đạn của đòn đã nổ vào đúng quái đó (45013, `TargetID`) và đã qua `Delay`; 45013 có thể tới trước 45012;
 - không có đạn, hoặc vụ nổ không ghi mục tiêu: quái đang trúng độc (45021, trạng thái 21) thì sát thương loại 4 phải hơn hai
   nhịp độc vừa thấy. Né, hóa giải, chí mạng luôn là của đòn.
+Nhịp độc đi cùng kết quả của đòn: 45022 chỉ có người đánh, mục tiêu, loại, sát thương, máu còn (`SkillResult.cs`), và server
+cộng dồn theo loại (`KPlayer_Events.cs:1382-1428`), nên không trường nào ghi đó là độc. Nhưng mỗi lần trúng chỉ báo đúng một
+kết quả (`AlgorithmProperty.cs`, `AttackEnemy`). Vì vậy khi quái trúng độc (hoặc vừa hết) và đúng một đạn của đòn nổ vào nó, có
+cả loại 4 lẫn né, hóa giải hay chí mạng thì loại 4 là độc, kết quả kia là của đòn; không xét độ lớn sát thương. Không tách
+được, giữ như cũ: chỉ có một dòng loại 4 (đòn trúng, độc, hoặc cả hai cộng lại), và nhiều đạn cùng nổ vào quái.
 Dòng không thuộc đòn được giữ 1,5 s theo từng quái (`EarlierDamage`). Chỉ thấy độc thì đóng `no-effect=earlier-damage-only`;
 đạn đã nổ mà không có kết quả thì `exploded-no-hit`, đều sau `death_settle_ms`. Độc giết quái thì log
 `main-hunt=KILLED-BY-EARLIER-CAST` và tính vào số quái đã hạ, đòn đang chờ không được ghi là trúng.

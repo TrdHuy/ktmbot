@@ -726,7 +726,7 @@ public:
         for(const auto& value:ev.combat.hits){const auto& h=value.hit;
             if(h.source==id.role_id||h.target==id.role_id||(pending_&&h.target==pending_->actor))
                 trace(io,"hit","source=",h.source," target=",h.target," kind=",h.kind," amount=",h.amount," hp=",h.hp);}
-        earlier_.state(ev);
+        earlier_.state(ev,io.now_ms);
         if(!pending_)for(const auto& value:ev.combat.hits)
             if(value.monster&&value.hit.source==id.role_id)earlier_.add(value.hit,io.now_ms);
         if(!pending_||!contracts::same_authority(pending_->request.session,io.view.session))return;
