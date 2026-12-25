@@ -3,6 +3,7 @@
 // kho thuộc persistence (contracts::Store), trace thuộc observability (contracts::TraceBook).
 // Tham số vận hành đọc từ biến môi trường, trừ KTM_BOT_MAX_AUTH (gốc đưa vào pool).
 #include "contract/worker.hpp"
+#include "walk_reconcile.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
 #include <ktmcore/version.hpp>
 #include <algorithm>
@@ -166,6 +167,8 @@ struct Bot {
     bool policy_allows = true;                        // bot còn ở đúng world được giao
     bool stopped = false;                             // worker đã dừng bot (người vận hành tắt, mất lease, thoát)
     bool brain_failed = false;
+    bool walks_settled = false;                       // đã đối chiếu bước đi dở của phiên trước (#250)
+    bool settle_fail_logged = false;
     // Nhật ký vòng đời phiên (AGENTS.md, "Nhật ký vòng đời phiên"): đã vào game chưa, lúc nào, đang ở map nào.
     bool online = false;
     std::uint64_t online_since = 0;
@@ -395,8 +398,13 @@ private:
             self->online = false;
             // Worker tự dừng bot (stop) đã báo bộ não và bên nhận khung.
             if (self->stopped) return;
-            self->brain->interrupted(self->finish);
-            self->brain->socket_closed(old, monotonic_ms(), self->finish);
+            // Kho lỗi lúc đóng ý định dở: ý định còn treo trong nhật ký cho lần bật lại, không được làm dừng worker.
+            try {
+                self->brain->interrupted(self->finish);
+                self->brain->socket_closed(old, monotonic_ms(), self->finish);
+            } catch (const std::exception& e) {
+                journal_error(*self, "session-end", e.what());
+            }
             const bool operator_stop = end.cause == contracts::SessionEndCause::operator_stop;
             if (self->sink) self->sink->disconnected(operator_stop ? "bot dừng" : "bot mất kết nối");
             if (!operator_stop && owns(*self)) {
@@ -710,9 +718,45 @@ private:
         try { return std::stoi(it->second); } catch (...) { return fallback; }
     }
 
+    // Bật lại sau khi mất kết nối giữa lúc đi (KiemTheMobile#250). Chạy trước nhịp đầu của bộ não, khi bot đã vào game:
+    // server bỏ đường đi lúc nhân vật thoát (KTLogic.cs:880) và gói 104 cho map, tọa độ thật (KTLogic.cs:58-61), nên bước
+    // đi dở đã hết hiệu lực dù trước đó đi được tới đâu. Đóng nó bằng vị trí đó, không gửi lại; bộ não lập đường mới từ
+    // vị trí server. Loại khác giữ nguyên trong nhật ký và Store tiếp tục chặn. false: chưa làm được, nhịp sau thử lại.
+    bool settle_earlier_walks(Bot& bot) {
+        try {
+            const auto current = bot.connection->identity();
+            if (!bot.connection->view().fresh_for(current)) return false;
+            const auto at = where(bot);
+            for (const auto& [id, status] : p_.store.unresolved_intents(bot.record.id)) {
+                const auto walk = earlier_walk(id, current);
+                const auto place = " map=" + std::to_string(at.map) + " x=" + std::to_string(at.x) + " y=" +
+                                   std::to_string(at.y);
+                const bool closed = walk && at.map > 0 &&
+                    bot.finish({*walk, contracts::RequestPhase::rejected, true, true}, current,
+                               "server position after relogin;map=" + std::to_string(at.map) + ";x=" + std::to_string(at.x) +
+                                   ";y=" + std::to_string(at.y) + ";walk ended with old session;was=" + status + ";no replay",
+                               true);
+                if (closed)
+                    say(std::cout, bot.journal, "intent-reconciled=CLOSED id=" + id + " kind=b1.move was=" + status + place +
+                                                    " result=walk-ended-with-old-session replay=0 bot=" + bot.record.id);
+                else
+                    say(std::cout, bot.journal, "intent-reconciled=KEPT id=" + id + " was=" + status + place +
+                                                    " reason=" + (walk ? "store-refused" : "not-an-earlier-walk") +
+                                                    " replay=0 bot=" + bot.record.id);
+            }
+            return true;
+        } catch (const std::exception& e) {
+            // Kho bận: bot đứng yên trong game và thử lại; không ảnh hưởng bot khác.
+            if (!bot.settle_fail_logged) journal_error(bot, "store", e.what());
+            bot.settle_fail_logged = true;
+            return false;
+        }
+    }
+
     void tick(Bot& bot) {
         if (bot.stopped || bot.brain_failed || bot.connection->phase() != contracts::ConnectionPhase::online) return;
         const auto now = monotonic_ms();
+        if (!bot.walks_settled && !(bot.walks_settled = settle_earlier_walks(bot))) return;
         try {
             // Xung vị trí/tầm nhìn bình thường, chỉ khi bộ não không chờ server xác nhận di chuyển.
             if (bot.brain->scene_pulse_allowed()) {
