@@ -1,0 +1,468 @@
+// Tiêu chí xong của contract kho bận (KiemTheMobile#275; src/worker/AGENTS.md, mục "Kho bận"): Store SQLite và vòng worker thật, kết nối và
+// bộ não giả. "Bận" là một kết nối SQLite khác giữ khóa ghi suốt lời gọi, nên Store thật chờ hết busy_timeout rồi báo lỗi.
+#include "../src/persistence/contract/persistence.hpp"
+#include "../src/worker/contract/worker.hpp"
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <sqlite3.h>
+#include <sstream>
+#include <thread>
+#include <unistd.h>
+
+namespace c = ktmbot::contracts;
+using I = std::int64_t;
+
+namespace {
+int failures = 0;
+std::string scene;
+#define CHECK(cond) do { if (!(cond)) { ++failures; std::cerr << "FAIL " << scene << " " << __LINE__ << ": " #cond "\n"; } } while (0)
+constexpr int kTtl = 1000;                      // hạn lease nhỏ nhất worker nhận
+
+// Mọi kết nối SQLite của tiến trình, theo thứ tự mở: để làm hỏng đúng một lần đọc của Store thật.
+std::vector<sqlite3*> handles;
+int remember(sqlite3* db, const char**, const sqlite3_api_routines*) { handles.push_back(db); return SQLITE_OK; }
+int countdown(void* left) { return --*static_cast<int*>(left) <= 0; }      // ngắt ở lệnh VDBE thứ `left`
+
+struct Raw {                                    // kết nối khác, giữ khóa ghi hoặc sửa schema
+    sqlite3* db = nullptr;
+    explicit Raw(const std::string& path) {
+        if (sqlite3_open(path.c_str(), &db) != SQLITE_OK) throw std::runtime_error("open");
+        sqlite3_busy_timeout(db, 2000);
+    }
+    ~Raw() { sqlite3_close(db); }
+    void exec(const char* sql) {
+        if (sqlite3_exec(db, sql, nullptr, nullptr, nullptr) != SQLITE_OK) throw std::runtime_error(std::string(sql) + ": " + sqlite3_errmsg(db));
+    }
+};
+
+// Store thật, có thể bị khóa đúng ở một loại lời gọi (`site`) trong `times` lần.
+struct LockedStore final : c::Store {
+    std::unique_ptr<c::Store> real;
+    Raw other;
+    sqlite3* handle;                            // kết nối của Store thật
+    std::string site;
+    int times = 0, hits = 0;
+    std::function<void()> on_hit, on_pass;      // lúc bị khóa; lời gọi cùng loại đầu tiên sau khi hết khóa
+    LockedStore(std::unique_ptr<c::Store> r, sqlite3* h, const std::string& path) : real(std::move(r)), other(path), handle(h) {}
+    void lock(std::string at, int n) { site = std::move(at); times = n; hits = 0; }
+    template<class F> auto at(const std::string& name, F&& call) -> decltype(call()) {
+        if (name != site) return call();
+        if (hits == times) {
+            site.clear();
+            if (on_pass) on_pass();
+            return call();
+        }
+        ++hits;
+        if (on_hit) on_hit();
+        struct Hold { Raw& o; explicit Hold(Raw& r) : o(r) { o.exec("BEGIN IMMEDIATE"); } ~Hold() { o.exec("ROLLBACK"); } } hold(other);
+        return call();
+    }
+    // Lần đọc kế lỗi giữa chừng (SQLITE_INTERRUPT, không phải bận). Thử ngắt ở từng lệnh: Store trả danh sách thiếu mà
+    // không báo lỗi thì đưa đúng danh sách đó cho worker; luôn báo lỗi thì ném lỗi cuối.
+    std::vector<c::BotRecord> bots(const std::string& w) override {
+        const auto whole = real->bots(w);
+        if (site != "read-error") return whole;
+        site.clear();
+        ++hits;
+        std::exception_ptr error;
+        for (int k = 1; k < 2000; ++k) {
+            int left = k;
+            sqlite3_progress_handler(handle, 1, countdown, &left);
+            std::optional<std::vector<c::BotRecord>> got;
+            try { got = real->bots(w); } catch (const std::exception&) { error = std::current_exception(); }
+            sqlite3_progress_handler(handle, 0, nullptr, nullptr);
+            if (got && got->size() < whole.size()) return *got;
+            if (got && left > 0) break;
+        }
+        std::rethrow_exception(error);
+    }
+    void register_bot(const c::BotRecord& b) override { real->register_bot(b); }
+    std::optional<c::BotRecord> bot(const std::string& id) override { return real->bot(id); }
+    void desired(const std::string& id, const std::string& v) override { real->desired(id, v); }
+    bool update_role(const std::string& id, I role) override { return at("update_role", [&] { return real->update_role(id, role); }); }
+    void mark_status(const std::string& id, const std::string& s) override { at("mark_status " + s, [&] { real->mark_status(id, s); }); }
+    c::Lease acquire(const std::string& id, const std::string& w, I ttl, I max) override { return at("acquire", [&] { return real->acquire(id, w, ttl, max); }); }
+    bool renew(const std::string& id, const c::Lease& l, I ttl) override { return at("renew", [&] { return real->renew(id, l, ttl); }); }
+    bool holds(const std::string& id, const c::Lease& l) override { return real->holds(id, l); }
+    void release(const std::string& id, const c::Lease& l) override { at("release", [&] { real->release(id, l); }); }
+    void config_set(const std::string& s, const std::string& j, const std::string& k, const std::string& v, const std::string& a, bool d) override { real->config_set(s, j, k, v, a, d); }
+    void config_unset(const std::string& s, const std::string& j, const std::string& k, const std::string& a) override { real->config_unset(s, j, k, a); }
+    void config_rollback(I r) override { real->config_rollback(r); }
+    std::map<std::string, c::ConfigValue> effective(const c::BotRecord& b) override { return real->effective(b); }
+    bool start_gameplay_intent(const c::ProtocolRequest& r, const c::Lease& l, const std::string& b) override { return at("start", [&] { return real->start_gameplay_intent(r, l, b); }); }
+    bool finish_gameplay_intent(const c::ProtocolOutcome& o, const c::SessionIdentity& i, const c::Lease& l, const std::string& r, bool x) override {
+        return at("finish", [&] { return real->finish_gameplay_intent(o, i, l, r, x); });
+    }
+    std::vector<std::pair<std::string, std::string>> unresolved_intents(const std::string& b) override { return real->unresolved_intents(b); }
+    std::vector<c::OpenIntent> open_intents(const std::string& b) override { return real->open_intents(b); }
+    I audit_count() override { return real->audit_count(); }
+    I audit(const std::string& a, const std::string& s, const std::string& d) override { return real->audit(a, s, d); }
+};
+
+struct Track { int logins = 0, done = 0, sent = 0; };
+
+struct Connection final : c::GameConnection {
+    c::ConnectionConfig config;
+    c::ConnectionHooks hooks;
+    c::ConnectionPhase current = c::ConnectionPhase::offline;
+    c::ConnectionMetrics stats;
+    ktmcore::session::Receiver rx;
+    ktmcore::serialization::Schema catalog;
+    std::optional<c::SessionEnd> finished;
+    Track& track;
+    Connection(c::ConnectionConfig cfg, Track& t) : config(std::move(cfg)), track(t) {
+        rx.context.active = true;
+        rx.world.bind({{1, {I(config.expected_role)}}, {5, {I(21)}}, {12, {I(51)}}, {13, {I(8685)}}, {14, {I(2800)}}});
+    }
+    c::SessionIdentity identity() const override { return {config.bot_id, config.world_id, config.expected_role, config.lease_epoch, 1}; }
+    void set_hooks(c::ConnectionHooks h) override { hooks = std::move(h); }
+    c::CoreStateView view() const override { return {identity(), &rx.world, 1, current != c::ConnectionPhase::online}; }
+    void poll(std::uint64_t, const OnFrame&) override {
+        if (finished || current != c::ConnectionPhase::offline) return;
+        if (!hooks.on_role_loaded(identity())) { end({c::SessionEndCause::bot_fault, "role load rejected", 0}); return; }
+        current = c::ConnectionPhase::online;
+        hooks.on_online(identity());
+    }
+    c::ConnectionPhase phase() const override { return current; }
+    const c::ConnectionMetrics& metrics() const override { return stats; }
+    bool transmit(const ktmcore::serialization::Frame&) override { if (finished) return false; ++track.sent; return true; }
+    std::size_t queued_bytes() const override { return 0; }
+    bool tick_scene(std::uint64_t, std::uint64_t) override { return !finished; }
+    void end(c::SessionEnd e) override {
+        if (finished) return;
+        if (e.cause != c::SessionEndCause::operator_stop && e.cause != c::SessionEndCause::lease_lost && !config.owns_lease()) e.cause = config.stop_cause();
+        finished = e;
+        hooks.on_ended(identity(), e);
+        current = c::ConnectionPhase::ended;
+    }
+    std::optional<c::SessionEnd> ended() const override { return finished; }
+    void close() override { end({c::SessionEndCause::operator_stop, "bot dừng", 0}); }
+    ktmcore::session::Receiver& receiver() override { return rx; }
+    const ktmcore::serialization::Schema& schema() const override { return catalog; }
+};
+
+struct Pool final : c::ConnectionPool {
+    std::map<std::string, Track>& tracks;
+    std::function<bool()> step;                 // mỗi vòng worker; true thì dừng worker
+    bool stopped = false, timed_out = false;
+    std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
+    explicit Pool(std::map<std::string, Track>& t) : tracks(t) {}
+    std::unique_ptr<c::GameConnection> open(const c::ConnectionConfig& cfg) override {
+        ++tracks[cfg.bot_id].logins;
+        return std::make_unique<Connection>(cfg, tracks[cfg.bot_id]);
+    }
+    std::size_t pending_auth() const override { return 0; }
+    void wait(int) override {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (stopped) return;
+        timed_out = std::chrono::steady_clock::now() - begin > std::chrono::seconds(20);
+        if (step() || timed_out) { stopped = true; std::raise(SIGTERM); }
+    }
+};
+
+// Bộ não giả: mở ý định và gửi gói ở một nhịp, đóng confirmed ở nhịp sau. Như module thật: bị từ chối thì báo failed.
+struct Worker final : c::Brain {
+    Track& track;
+    std::optional<c::ProtocolRequest> pending;
+    int number = 0;
+    explicit Worker(Track& t) : track(t) {}
+    c::TickResult tick(c::GameIo& io) override {
+        if (pending) {
+            if (!io.finish({*pending, c::RequestPhase::confirmed, true, true}, io.view.session, "server said so", false)) return c::TickResult::failed;
+            pending.reset();
+            ++track.done;
+            return c::TickResult::working;
+        }
+        c::ProtocolRequest request{io.view.session, "b1.combat.cast", "main-" + std::to_string(io.view.session.lease_epoch) + "-1-" +
+                                   std::to_string(++number) + "-hunt-cast", io.now_ms + 60000, true};
+        if (!io.start(request, "hp=1")) return c::TickResult::failed;
+        pending = request;
+        const std::uint8_t body[] = {1};
+        return io.send(45009, body) ? c::TickResult::working : c::TickResult::failed;
+    }
+    void observe(const ktmcore::serialization::Frame&, const ktmcore::session::WorldEvent&, const c::GameIo&) override {}
+    void interrupted(const c::FinishIntent& f) override {
+        if (pending) (void)f({*pending, c::RequestPhase::indeterminate, false, false}, pending->session, "session ended", false);
+        pending.reset();
+    }
+    c::CapabilityStatus status() const override { return {false, "journal refused"}; }
+    std::string activity() const override { return "main_quest"; }
+    bool scene_pulse_allowed() const override { return true; }
+    bool role_loaded(const c::GameIo&) override { return true; }
+    std::optional<c::RegionEntry> region_entry() const override { return {}; }
+    bool region_entered(const c::GameIo&) override { return false; }
+    void socket_closed(const c::SessionIdentity&, std::uint64_t, const c::FinishIntent& f) override { interrupted(f); }
+};
+
+struct Tracer final : c::BotTracer {
+    bool enabled() const override { return false; }
+    void enable(bool) override {}
+    void add(std::string_view, std::string_view) override {}
+    void fault(std::string_view) override {}
+    void flush() override {}
+};
+struct Traces final : c::TraceBook {
+    Tracer one;
+    c::BotTracer& bot(const std::string&) override { return one; }
+    void flush_all() override {}
+};
+
+std::string temporary() {
+    char name[] = "/tmp/ktmbot-busy-XXXXXX";
+    if (!mkdtemp(name)) throw std::runtime_error("mkdtemp");
+    return std::string(name) + "/bots.sqlite";
+}
+
+// b1, b2 đang chạy; b3 đăng ký sẵn, chưa bật.
+struct Rig {
+    std::string path = temporary();
+    std::unique_ptr<LockedStore> store;
+    std::map<std::string, Track> tracks;
+    Pool pool{tracks};
+    Traces traces;
+    std::ostringstream log;
+    Rig() {
+        handles.clear();
+        auto real = ktmbot::persistence::open_store(path);
+        sqlite3* handle = handles.at(0);
+        store = std::make_unique<LockedStore>(std::move(real), handle, path);
+        I role = 7;
+        for (const char* id : {"b1", "b2", "b3"}) {
+            store->register_bot({id, "qa", "default", id, "eco", "offline", "offline", 0});
+            if (!store->update_role(id, role++)) throw std::runtime_error("role");
+            (void)tracks[id];
+        }
+        store->desired("b1", "online");
+        store->desired("b2", "online");
+    }
+    int run() {
+        ktmbot::worker::WorkerPorts ports{*store, pool,
+            [this](const c::BotRecord& b, const std::map<std::string, c::ConfigValue>&) -> std::unique_ptr<c::Brain> {
+                return std::make_unique<Worker>(tracks[b.id]);
+            }, traces, "wk-busy"};
+        auto* out = std::cout.rdbuf(log.rdbuf());
+        auto* err = std::cerr.rdbuf(log.rdbuf());
+        const int code = ktmbot::worker::run(std::move(ports), "qa");
+        std::cout.rdbuf(out); std::cerr.rdbuf(err);
+        return code;
+    }
+    int played(const char* a, const char* b) { return std::min(tracks[a].done, tracks[b].done); }
+    std::size_t logged(const std::string& part) const {
+        std::size_t n = 0;
+        const auto text = log.str();
+        for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) ++n;
+        return n;
+    }
+    // Trước lúc worker thoát: chưa bot nào ra khỏi game hay bị cách ly.
+    std::string trouble() const {
+        const auto text = log.str();
+        for (const char* bad : {"bot-session=logout", "bot-session=login-failed", "worker-fenced=", "brain-failed=", "worker-summary=FAIL"})
+            if (const auto at = text.find(bad); at != std::string::npos) return text.substr(at, text.find('\n', at) - at);
+        return "";
+    }
+};
+
+// Khóa `site` trong `times` lần gọi khi b1, b2 đang chơi: không bot nào ra khỏi game, và sau đó cả hai chơi tiếp.
+void playing(const std::string& site, int times, const std::function<void(Rig&)>& arrange = {}, const std::function<bool(Rig&)>& settled = {}) {
+    scene = "[" + site + "]";
+    Rig rig;
+    int before = -1;
+    std::string trouble;
+    rig.pool.step = [&] {
+        if (before < 0) {
+            if (rig.played("b1", "b2") < 3) return false;
+            before = 0;
+            rig.store->lock(site, times);
+            if (arrange) arrange(rig);
+            return false;
+        }
+        trouble = rig.trouble();
+        if (!trouble.empty()) return true;
+        if (rig.store->hits < times) return false;
+        if (!before) before = rig.played("b1", "b2");
+        return rig.played("b1", "b2") > before + 20 && (!settled || settled(rig));
+    };
+    const int code = rig.run();
+    if (trouble.empty()) trouble = code ? rig.trouble() : "";
+    CHECK(rig.store->hits > 0);
+    CHECK(code == 0);
+    CHECK(trouble.empty());
+    if (!trouble.empty()) std::cerr << "  " << trouble << "\n";
+    if (const auto text = rig.log.str(); text.find("worker-summary=FAIL") != std::string::npos)
+        std::cerr << "  " << text.substr(text.find("worker-summary=FAIL"));
+    CHECK(!rig.pool.timed_out);
+    CHECK(rig.tracks["b1"].logins == 1 && rig.tracks["b2"].logins == 1);
+    CHECK(rig.logged("store-busy=WAIT where=") == 1 && rig.logged("store-busy=OK waited-ms=") == 1);   // một lần mỗi đợt
+}
+
+// Luật báo lỗi của Store: bận thì StoreBusy và chưa ghi gì; đọc lỗi thì ném lỗi khác, không trả kết quả thiếu.
+void store_rules() {
+    scene = "[Store]";
+    const auto path = temporary();
+    handles.clear();
+    auto store = ktmbot::persistence::open_store(path);
+    sqlite3* handle = handles.at(0);
+    Raw other(path);
+    store->register_bot({"b1", "qa", "default", "b1", "eco", "offline", "offline", 0});
+    CHECK(store->update_role("b1", 7));
+    store->desired("b1", "online");
+    const auto lease = store->acquire("b1", "wk-a", 60000, 100);
+    const c::SessionIdentity id{"b1", "qa", 7, std::uint64_t(lease.epoch), 1};
+    const c::ProtocolRequest request{id, "b1.combat.cast", "x-1", 1, true}, next{id, "b1.combat.cast", "x-2", 1, true};
+    CHECK(store->start_gameplay_intent(request, lease, "hp=1"));
+    const auto audits = store->audit_count();
+    const std::vector<std::pair<const char*, std::function<void()>>> writes{
+        {"register_bot", [&] { store->register_bot({"b2", "qa", "default", "b2", "eco", "offline", "offline", 0}); }},
+        {"desired", [&] { store->desired("b1", "offline"); }},
+        {"update_role", [&] { (void)store->update_role("b1", 7); }},
+        {"mark_status", [&] { store->mark_status("b1", "quarantined"); }},
+        {"acquire", [&] { (void)store->acquire("b1", "wk-a", 60000, 100); }},
+        {"renew", [&] { (void)store->renew("b1", lease, 60000); }},
+        {"release", [&] { store->release("b1", lease); }},
+        {"config_set", [&] { store->config_set("bot", "b1", "trace", "enabled", "operator", false); }},
+        {"config_unset", [&] { store->config_unset("bot", "b1", "trace", "operator"); }},
+        {"start_gameplay_intent", [&] { (void)store->start_gameplay_intent(next, lease, "hp=1"); }},
+        {"finish_gameplay_intent", [&] { (void)store->finish_gameplay_intent({request, c::RequestPhase::confirmed, true, true}, id, lease, "ok", false); }},
+        {"release_intent", [&] { (void)store->release_intent({"b1", "x-1", "qa", "note"}); }},
+        {"audit", [&] { (void)store->audit("test", "b1", "x"); }},
+        {"put_running_behavior", [&] { store->put_running_behavior({"b1", "wk-a", "sha", "{}", 1, 1, true, "[]"}); }},
+        {"clear_running_behavior", [&] { store->clear_running_behavior("b1", "wk-a"); }}};
+    other.exec("BEGIN IMMEDIATE");
+    for (const auto& [name, call] : writes) {
+        std::string got = "không ném";
+        try { call(); } catch (const c::StoreBusy&) { got = "StoreBusy"; } catch (const std::exception& e) { got = e.what(); }
+        if (got != "StoreBusy") { ++failures; std::cerr << "FAIL [Store] " << name << " khi kho bận: " << got << "\n"; }
+    }
+    CHECK(store->holds("b1", lease));                    // khóa ghi không chặn đọc
+    other.exec("ROLLBACK");
+    CHECK(store->audit_count() == audits && store->bot("b1")->status != "quarantined" && store->bot("b1")->desired == "online");
+    CHECK(!store->bot("b2") && store->unresolved_intents("b1").size() == 1);
+    CHECK(store->finish_gameplay_intent({request, c::RequestPhase::confirmed, true, true}, id, lease, "ok", false));   // gọi lại được
+    CHECK(store->start_gameplay_intent(next, lease, "hp=1"));
+    store->config_set("bot", "b1", "trace", "enabled", "operator", false);
+    store->put_running_behavior({"b1", "wk-a", "sha", "{}", 1, 1, true, "[]"});
+
+    // Ngắt từng lần đọc ở từng lệnh: hoặc ném lỗi khác StoreBusy, hoặc trả đúng kết quả đầy đủ.
+    const auto record = *store->bot("b1");
+    const std::vector<std::pair<const char*, std::function<bool()>>> reads{
+        {"bot", [&] { return store->bot("b1").has_value(); }},
+        {"bots", [&] { return store->bots("qa").size() == 1; }},
+        {"holds", [&] { return store->holds("b1", lease); }},
+        {"effective", [&] { const auto all = store->effective(record); const auto it = all.find("trace"); return it != all.end() && it->second.value == "enabled"; }},
+        {"unresolved_intents", [&] { return store->unresolved_intents("b1").size() == 1; }},
+        {"open_intents", [&] { return store->open_intents("b1").size() == 1; }},
+        {"audits", [&] { return store->audits("acquire", "b1", 10).size() == 1; }},
+        {"audit_row", [&] { return store->audit_row(1).has_value(); }},
+        {"settings", [&] { return store->settings().size() == 1; }},
+        {"running_behavior", [&] { return store->running_behavior("b1").has_value(); }}};
+    for (const auto& [name, read] : reads) {
+        CHECK(read());
+        int silent = 0, busy = 0;
+        for (int k = 1; k < 5000; ++k) {
+            int left = k;
+            sqlite3_progress_handler(handle, 1, countdown, &left);
+            bool ok = true;
+            try { ok = read(); } catch (const c::StoreBusy&) { ++busy; } catch (const std::exception&) {}
+            sqlite3_progress_handler(handle, 0, nullptr, nullptr);
+            if (!ok) ++silent;
+            if (left > 0) break;
+        }
+        if (silent || busy) { ++failures; std::cerr << "FAIL [Store] " << name << " đọc lỗi: nuốt lỗi " << silent << " lần, báo nhầm bận " << busy << " lần\n"; }
+    }
+    // Đọc lỗi lúc mở ý định không được thành "bị từ chối" (bộ não sẽ coi là hỏng).
+    CHECK(store->finish_gameplay_intent({next, c::RequestPhase::confirmed, true, true}, id, lease, "ok", false));
+    int refused = 0;
+    bool started = false;
+    for (int k = 1; k < 5000 && !started; ++k) {
+        int left = k;
+        sqlite3_progress_handler(handle, 1, countdown, &left);
+        try { started = store->start_gameplay_intent({id, "b1.combat.cast", "x-3", 1, true}, lease, "hp=1"); if (!started) ++refused; }
+        catch (const std::exception&) {}
+        sqlite3_progress_handler(handle, 0, nullptr, nullptr);
+    }
+    CHECK(started && refused == 0);
+}
+} // namespace
+
+int main() {
+    setenv("KTM_BOT_PASSWORD", "not-a-secret", 1);
+    setenv("KTM_BOT_LEASE_TTL_MS", std::to_string(kTtl).c_str(), 1);
+    sqlite3_auto_extension(reinterpret_cast<void (*)()>(remember));
+    store_rules();
+    playing("renew", 3);
+    playing("mark_status online", 3);
+    playing("start", 1);
+    playing("finish", 1);
+    const auto start_b3 = [](Rig& r) { r.store->desired("b3", "online"); };
+    const auto b3_plays = [](Rig& r) { return r.tracks["b3"].done > 3 && r.tracks["b3"].logins == 1; };
+    playing("acquire", 2, start_b3, b3_plays);
+    playing("mark_status starting", 1, start_b3, b3_plays);
+    // Máy đứng quá hạn lease rồi kho bận đúng lúc gia hạn lại: chưa xác nhận được quyền thì không gửi thao tác mới.
+    int sent_at_lock = -1, sent_at_pass = -1;
+    playing("renew", 3, [&](Rig& r) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(kTtl * 2));
+        r.store->on_hit = [&] { if (sent_at_lock < 0) sent_at_lock = r.tracks["b1"].sent + r.tracks["b2"].sent; };
+        r.store->on_pass = [&] { sent_at_pass = r.tracks["b1"].sent + r.tracks["b2"].sent; };
+    });
+    scene = "[quá hạn rồi bận]";
+    CHECK(sent_at_lock >= 0 && sent_at_pass == sent_at_lock);
+    // Dừng b3 đúng lúc kho bận: b3 vẫn được trả lease và ghi offline, b1 và b2 không bị ảnh hưởng.
+    for (const char* site : {"release", "mark_status offline"}) {
+        scene = std::string("[dừng bot, ") + site + "]";
+        Rig rig;
+        int stage = 0, before = 0;
+        rig.store->desired("b3", "online");
+        rig.pool.step = [&] {
+            if (stage == 0) {
+                if (rig.tracks["b3"].done < 3) return false;
+                rig.store->lock(site, 1);
+                rig.store->desired("b3", "offline");
+                stage = 1;
+                return false;
+            }
+            if (rig.store->hits == 0) return false;
+            if (stage == 1) { before = rig.played("b1", "b2"); stage = 2; }
+            return rig.played("b1", "b2") > before + 20 && rig.store->bot("b3")->status == "offline";
+        };
+        const int code = rig.run();
+        CHECK(code == 0);
+        CHECK(!rig.pool.timed_out);
+        CHECK(rig.tracks["b1"].logins == 1 && rig.tracks["b2"].logins == 1 && rig.tracks["b3"].logins == 1);
+        CHECK(rig.store->acquire("b3", "wk-next", kTtl, 100).granted);
+    }
+    // Đọc kho lỗi (không phải bận) không được hiểu là "không bot nào được bật": worker dừng và nói rõ lý do.
+    {
+        scene = "[đọc lỗi giữa chừng]";
+        Rig rig;
+        int turns = 0;
+        rig.pool.step = [&] {
+            if (rig.store->hits == 0 && rig.store->site.empty() && rig.played("b1", "b2") >= 3) rig.store->lock("read-error", 1);
+            return rig.store->hits > 0 && ++turns > 100;
+        };
+        CHECK(rig.run() == 1);
+        CHECK(!rig.pool.timed_out);
+        CHECK(rig.logged("worker-summary=FAIL reason=") == 1);
+        CHECK(rig.logged("bot-stopped=") == 0);
+        CHECK(rig.tracks["b1"].logins == 1 && rig.tracks["b2"].logins == 1);
+    }
+    // Lỗi không phải tạm thời: worker dừng và nói rõ lý do.
+    {
+        scene = "[sai schema]";
+        Rig rig;
+        bool broken = false;
+        rig.pool.step = [&] {
+            if (!broken && rig.played("b1", "b2") >= 3) { broken = true; rig.store->other.exec("ALTER TABLE leases RENAME TO leases_gone"); }
+            return false;
+        };
+        CHECK(rig.run() == 1);
+        CHECK(!rig.pool.timed_out);
+        CHECK(rig.logged("worker-summary=FAIL reason=sqlite prepare: no such table: leases") == 1);
+    }
+    if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
+    std::cout << "store-busy PASS\n";
+    return 0;
+}
