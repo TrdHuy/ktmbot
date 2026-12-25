@@ -27,9 +27,9 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-economy-b4-criteria-test PRIVATE ktmbot_gameplay_economy)
   add_test(NAME module_gameplay_economy_b4_criteria COMMAND ktmbot-gameplay-economy-b4-criteria-test)
 endif()
-# Tiêu chí xong của contract trang-bi-theo-cap (AGENTS.md mục "Trang bị theo cấp"). Cờ khai báo ở
-# libs/gametypes/CMakeLists.txt; PR cài đặt economy bỏ điều kiện.
-if(BUILD_TESTING AND KTMBOT_GEAR_CRITERIA)
+# Tiêu chí xong của contract trang-bi-theo-cap (AGENTS.md mục "Trang bị theo cấp"): đã có cài đặt nên chạy ở mọi lần
+# build (PR cài đặt đã bỏ cờ KTMBOT_GEAR_CRITERIA).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-economy-gear-criteria-test tests/gear_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-economy-gear-criteria-test PRIVATE ktmbot_gameplay_economy)
   target_compile_definitions(ktmbot-gameplay-economy-gear-criteria-test PRIVATE

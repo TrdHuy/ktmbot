@@ -1,5 +1,6 @@
-// make_outfitter (B4): lo đồ đạc giữa các hoạt động. Thứ tự: mặc vũ khí đúng loại kỹ năng nhánh cần (thiếu thì mua),
-// mặc đồ tốt hơn, bán đồ thừa khi túi gần đầy ở map cho bán, cường hóa (tắt mặc định). Mọi vật phẩm, cửa hàng, NPC dã
+// make_outfitter (B4, trang-bi-theo-cap): lo đồ đạc giữa các hoạt động. Thứ tự: mặc vũ khí đúng loại kỹ năng nhánh cần
+// (thiếu thì mua, không mua được mà kỹ năng cho tay không thì tháo vũ khí sai loại), mặc đồ tốt hơn, mua trang bị theo
+// cấp, bán đồ thừa khi túi gần đầy ở map cho bán, cường hóa. Mọi vật phẩm, cửa hàng, NPC dã
 // luyện tra GameData lúc chạy; gói 131, 129 (qua cửa hàng đang mở), 50047 do ktmcore dựng. Mọi lựa chọn đọc từ config
 // hành vi ở mỗi quyết định (config/README.md). Luồng và khóa: AGENTS.md của module.
 #include "session.hpp"
@@ -18,8 +19,8 @@ using namespace detail;
 namespace c=ktmbot::contracts;
 
 struct Job {
-    enum class Kind {equip,buy,sell,enhance} kind=Kind::equip;
-    std::int64_t db=0;               // equip, enhance: món cần mặc/cường hóa
+    enum class Kind {equip,buy,sell,enhance,unequip} kind=Kind::equip;
+    std::int64_t db=0;               // equip, enhance, unequip: món cần mặc/cường hóa/tháo
     int item=0,slot=-1,forge=0;
     PurchaseGoal goal;               // buy
     int map=0,npc=0,shop=0;          // sell, enhance: NPC dịch vụ; sell với npc = 0 là bán tại chỗ (sell_where = here)
@@ -29,7 +30,7 @@ struct Job {
 };
 
 class GearOutfitter final : public Outfitter {
-    enum class Kind {open,select,equip,sell,enhance};
+    enum class Kind {open,select,equip,sell,enhance,unequip};
     struct Pending {
         c::ProtocolRequest request;
         Kind kind=Kind::open;
@@ -65,10 +66,14 @@ class GearOutfitter final : public Outfitter {
     mutable std::map<std::tuple<int,int,int,int,bool>,std::optional<c::ShopOffer>> weapon_offer_;
     // Tên thao tác (log main-outfit=QUEUED kind=..., mã ý định economy.<thao tác>).
     static constexpr const char* op_equip="equip";
+    static constexpr const char* op_unequip="unequip";
     static constexpr const char* op_sell="sell";
     static constexpr const char* op_enhance="enhance";
     mutable std::optional<std::vector<c::ItemDef>> crystals_;
     mutable std::optional<std::set<int>> quest_items_;
+    // gear_to_buy duyệt mọi ItemDef: chỉ tính lại khi đầu vào đổi (nhân vật, túi, tiền, map, config).
+    mutable std::string gear_key_;
+    mutable std::optional<GearPurchase> gear_pick_;
 
     void block(std::string why){
         if(why!=last_block_){std::cout<<"main-outfit=BLOCKED reason="<<why<<"\n"<<std::flush;last_block_=why;}
@@ -107,10 +112,10 @@ class GearOutfitter final : public Outfitter {
         const auto cats=r?route_weapon_categories(*data_,*r):std::set<int>{};
         if(r&&cats.empty())return keep;
         for(const auto& row:rows)
-            if(row.slot==3)if(const auto* d=data_->item(int(row.item));r&&d&&cats.contains(d->category))return keep;
+            if(row.slot==3)if(const auto* d=data_->item(int(row.item));r&&d&&weapon_fits(d,cats))return keep;
         for(const auto& row:rows){
             const auto* d=row.slot<0?data_->item(int(row.item)):nullptr;
-            if(d&&equip_slot(*d)==3&&(!r||cats.contains(d->category)))keep.insert(d->id);
+            if(d&&equip_slot(*d)==3&&(!r||weapon_fits(d,cats)))keep.insert(d->id);
         }
         return keep;
     }
@@ -153,7 +158,7 @@ class GearOutfitter final : public Outfitter {
         if(auto it=weapon_offer_.find(key);it!=weapon_offer_.end())return it->second;
         std::optional<c::ShopOffer> best;std::int64_t best_cost=0;
         for(const auto& d:data_->items()){
-            if(equip_slot(d)!=3||!cats.contains(d.category)||!can_wear(d,who))continue;
+            if(equip_slot(d)!=3||!weapon_fits(&d,cats)||!can_wear(d,who))continue;
             auto o=cheapest_offer(*data_,d.id,trade_silver());
             if(!o)continue;
             const auto cost=shop_cost(o->price,o->discount,1);
@@ -166,28 +171,96 @@ class GearOutfitter final : public Outfitter {
         if(!crystals_){crystals_.emplace();for(const auto& d:data_->items())if(is_crystal(d))crystals_->push_back(d);}
         return *crystals_;
     }
+    // Map tới được trong max_hops chặng cổng (cổng tới map không phải phụ bản và đủ cấp, như travel_to_shop).
+    std::map<int,int> map_hops(int from,int level,int max_hops)const{
+        std::map<int,int> out{{from,0}};std::vector<int> frontier{from};
+        for(int hop=1;hop<=max_hops&&!frontier.empty();++hop){
+            std::vector<int> next;
+            for(int m:frontier)for(const auto& g:data_->gates()){
+                if(g.from_map!=m||g.from_map==g.to_map||out.contains(g.to_map))continue;
+                const auto* to=data_->map(g.to_map);
+                if(!to||to->copy_scene||to->level>level)continue;
+                out[g.to_map]=hop;next.push_back(g.to_map);
+            }
+            frontier=std::move(next);
+        }
+        return out;
+    }
+    // buy_gear: một món mỗi lần, theo gear_slot_priority, trong tầm tiền (contract trang-bi-theo-cap).
+    std::optional<Job> plan_gear(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who,
+                                 const std::set<int>& cats)const{
+        if(!config_->flag("buy_gear")||purchase_detail::free_slots(w)<1)return std::nullopt;
+        GearShopping shop;
+        for(const auto& name:config_->list("gear_slot_priority")){
+            const int slot=slot_by_name(name);
+            if(slot<0||(slot==3&&!config_->flag("buy_weapon")))continue;
+            shop.slots.push_back(slot);
+        }
+        if(shop.slots.empty())return std::nullopt;
+        shop.map_hops=map_hops(int(w.character.role.number(12)),who.level,int(key("buy_gear_max_hops")));
+        shop.money={{"bound_silver",balance(w,0)},{"silver",balance(w,1)}};
+        shop.allow_silver=trade_silver();shop.max_spend=key("buy_max_spend");shop.reserve=key("buy_gear_reserve");
+        const auto owned=gear(rows);
+        std::ostringstream k;
+        k<<who.level<<','<<who.faction<<','<<who.route<<','<<who.sex<<'|'<<config_->sha()<<'|'<<shop.allow_silver<<','
+         <<shop.max_spend<<','<<shop.reserve<<'|';
+        for(int x:shop.slots)k<<x<<',';
+        k<<'|';for(const auto& [m,h]:shop.map_hops)k<<m<<':'<<h<<',';
+        k<<'|';for(const auto& [cur,v]:shop.money)k<<cur<<':'<<v<<',';
+        k<<'|';for(const auto& g:owned){k<<g.db<<':'<<g.item<<':'<<g.forge<<':'<<g.slot<<':'<<g.bound;for(int x:g.rolled)k<<'.'<<x;k<<',';}
+        k<<'|';for(int x:skip_buy_)k<<x<<',';
+        if(k.str()!=gear_key_){
+            gear_key_=k.str();gear_pick_.reset();
+            // Món bị bỏ trong phiên (lần mua hỏng) thì bỏ vị trí đó, thử vị trí kế tiếp.
+            for(auto slots=shop.slots;!slots.empty();){
+                auto s2=shop;s2.slots=slots;
+                auto pick=gear_to_buy(*data_,who,cats,owned,s2);
+                if(!pick)break;
+                if(!skip_buy_.contains(pick->offer.item)){gear_pick_=pick;break;}
+                std::erase(slots,pick->slot);
+            }
+        }
+        if(!gear_pick_)return std::nullopt;
+        Job j;j.kind=Job::Kind::buy;j.item=gear_pick_->offer.item;j.slot=gear_pick_->slot;
+        j.goal={gear_pick_->offer,int(std::min<std::int64_t>(counts(rows)[j.item]+1,INT_MAX)),0,shop.allow_silver,
+                "outfit gear slot "+std::string(slot_name(j.slot))};
+        return j;
+    }
+    // Thứ tự: mặc vũ khí hợp, mua vũ khí khi thiếu, tháo vũ khí sai loại, mặc món khác, mua trang bị theo cấp.
     std::optional<Job> plan_equip(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who)const{
         const auto factions=data_->factions();
         const auto* r=route(factions,who.faction,who.route);
         const auto cats=r?route_weapon_categories(*data_,*r):std::set<int>{};
-        auto picks=better_equipment(*data_,who,cats,gear(rows));
+        const auto owned=gear(rows);
+        auto picks=better_equipment(*data_,who,cats,owned);
         std::erase_if(picks,[&](const auto& p){return skip_.contains(p.first);});
         std::stable_sort(picks.begin(),picks.end(),[](const auto& a,const auto& b){return (a.second==3)>(b.second==3);});
-        if(!picks.empty()){
-            Job j;j.kind=Job::Kind::equip;j.db=picks.front().first;j.slot=picks.front().second;
+        auto equip=[&](const std::pair<std::int64_t,int>& p){
+            Job j;j.kind=Job::Kind::equip;j.db=p.first;j.slot=p.second;
             if(const auto* row=find(rows,j.db))j.item=int(row->item);
             return j;
+        };
+        if(!picks.empty()&&picks.front().second==3)return equip(picks.front());
+        // buy_weapon: thiếu vũ khí hợp loại kỹ năng của nhánh (kể cả đang tay không) thì mua món rẻ nhất mặc được có bán.
+        bool fitted=false;
+        for(const auto& row:rows)if(row.slot==3)if(const auto* d=data_->item(int(row.item));d&&weapon_fits(d,cats))fitted=true;
+        if(!cats.empty()&&!fitted&&config_->flag("buy_weapon")){
+            auto offer=weapon_to_buy(who,cats);
+            if(offer&&!skip_buy_.contains(offer->item)){
+                Job j;j.kind=Job::Kind::buy;j.item=offer->item;j.slot=3;
+                j.goal={*offer,int(std::min<std::int64_t>(counts(rows)[offer->item]+1,INT_MAX)),0,trade_silver(),
+                        "outfit weapon category for route "+std::to_string(who.route)};
+                return j;
+            }
         }
-        // buy_weapon: thiếu vũ khí hợp loại kỹ năng của nhánh thì mua món rẻ nhất mặc được có bán.
-        if(cats.empty()||!config_->flag("buy_weapon"))return std::nullopt;
-        for(const auto& row:rows)if(row.slot==3)if(const auto* d=data_->item(int(row.item));d&&cats.contains(d->category))return std::nullopt;
-        auto offer=weapon_to_buy(who,cats);
-        if(!offer||skip_buy_.contains(offer->item))return std::nullopt;
-        Job j;j.kind=Job::Kind::buy;j.item=offer->item;
-        j.goal={*offer,int(std::min<std::int64_t>(counts(rows)[offer->item]+1,INT_MAX)),0,trade_silver(),
-                "outfit weapon category for route "+std::to_string(who.route)};
-        (void)w;
-        return j;
+        // Kỹ năng cho tay không (WeaponLimit 11) mà đang cầm vũ khí sai loại, không có và không mua được món hợp: tháo.
+        if(auto db=weapon_to_remove(*data_,who,cats,owned);db&&!skip_.contains(*db)){
+            Job j;j.kind=Job::Kind::unequip;j.db=*db;j.slot=3;
+            if(const auto* row=find(rows,*db))j.item=int(row->item);
+            return j;
+        }
+        if(!picks.empty())return equip(picks.front());
+        return plan_gear(w,rows,who,cats);
     }
     // Bán đồ thừa khi túi còn ít hơn sell_free_slots ô trống. sell_where: here bán ngay tại chỗ (server chỉ kiểm loại
     // map, không kiểm NPC hay khoảng cách: KT_TCPHandler_Shop.cs:298-318); npc_same_map tới NPC cửa hàng gần nhất cùng
@@ -413,7 +486,8 @@ class GearOutfitter final : public Outfitter {
         case Job::Kind::buy:
             if(!buyer_.buy(job_->goal)){skip_buy_.insert(job_->item);block("buyer refused item "+std::to_string(job_->item));forget();return TickResult::working;}
             buying_=true;
-            std::cout<<"main-outfit=BUY item="<<job_->item<<" count="<<job_->goal.count<<"\n"<<std::flush;
+            std::cout<<"main-outfit=BUY item="<<job_->item<<" count="<<job_->goal.count<<" slot="<<slot_name(job_->slot)
+                     <<" offer="<<job_->goal.offer.offer<<" shop="<<job_->goal.offer.shop<<"\n"<<std::flush;
             return drive_buyer(io);
         case Job::Kind::equip: {
             const auto* row=find(rows,job_->db);
@@ -428,6 +502,21 @@ class GearOutfitter final : public Outfitter {
             last_equip_=now;
             return send(io,std::move(p),op_equip,"db="+std::to_string(row->db)+";item="+std::to_string(row->item)+
                         ";slot="+std::to_string(job_->slot),ktmcore::serialization::Frame{packet->opcode,packet->body});
+        }
+        case Job::Kind::unequip: {
+            const auto* row=find(rows,job_->db);
+            if(!row||row->slot!=job_->slot){forget();return TickResult::working;}
+            if(last_equip_&&now-last_equip_<ms("equip_gap_ms"))return TickResult::working;
+            ktmcore::protocol::ItemCheck check{row->db,row->item,row->count,row->binding,row->index,
+                                               ktmcore::protocol::Worn{view.session.role_id,row->slot,row->site},std::nullopt};
+            auto text=ktmcore::protocol::modify(view.session.role_id,view.session.role_id,row->core(),check,
+                                                ktmcore::protocol::Action::unequip,true);
+            auto packet=text.empty()?std::nullopt:ascii_packet(131,text);
+            if(!packet){skip_.insert(job_->db);block("core rejected unequip");forget();return TickResult::working;}
+            Pending p;p.kind=Kind::unequip;p.db=row->db;p.slot=-1;p.request.deadline_monotonic_ms=ms("reply_ms");
+            last_equip_=now;
+            return send(io,std::move(p),op_unequip,"db="+std::to_string(row->db)+";item="+std::to_string(row->item)+
+                        ";slot="+std::to_string(row->slot),ktmcore::serialization::Frame{packet->opcode,packet->body});
         }
         case Job::Kind::sell: {
             std::erase_if(job_->dbs,[&](auto db){const auto* r=find(rows,db);return !r||r->slot>=0||skip_.contains(db);});
@@ -517,6 +606,15 @@ class GearOutfitter final : public Outfitter {
             }
             break;
         }
+        case Kind::unequip: {
+            const auto* r=find(rows,p.db);
+            proof=r&&r->slot<0;
+            if(proof){
+                evidence="server unequip db="+std::to_string(p.db)+";item="+std::to_string(r->item);
+                std::cout<<"main-outfit=UNEQUIPPED db="<<p.db<<" item="<<r->item<<"\n"<<std::flush;
+            }
+            break;
+        }
         case Kind::sell: {
             const auto after=w.character.role.number(p.tag);
             proof=!find(rows,p.db)&&(p.gain<=0||after>=p.before+p.gain);
@@ -546,13 +644,14 @@ class GearOutfitter final : public Outfitter {
             if(p.db)skip_.insert(p.db);
             if((p.kind==Kind::open||p.kind==Kind::select)&&job_)skip_npc_.insert(job_->npc);
             if(p.kind==Kind::enhance){enhance_off_="enhance not confirmed by server";block(enhance_off_);}
-            else block("server did not confirm "+std::string(p.kind==Kind::equip?"equip":p.kind==Kind::sell?"sale":"dialog"));
+            else block("server did not confirm "+std::string(p.kind==Kind::equip?"equip":p.kind==Kind::unequip?"unequip":
+                                                              p.kind==Kind::sell?"sale":"dialog"));
             pending_.reset();forget();next_=now+ms("decision_ms");return TickResult::working;
         }
         if(!io.finish({p.request,c::RequestPhase::confirmed,true,true},view.session,evidence+";config="+data_->source_sha(),false)){
             fail("journal receipt rejected");return TickResult::failed;
         }
-        const bool terminal=p.kind==Kind::equip||p.kind==Kind::enhance;
+        const bool terminal=p.kind==Kind::equip||p.kind==Kind::unequip||p.kind==Kind::enhance;
         pending_.reset();last_block_.clear();next_=now+ms("decision_ms");
         if(terminal)forget();
         return TickResult::working;
@@ -563,7 +662,7 @@ public:
         if(!data_)fail("outfitter requires loaded game data");
     }
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> config)override{
-        config_=std::move(config);cached_valid_=false;weapon_offer_.clear();
+        config_=std::move(config);cached_valid_=false;weapon_offer_.clear();gear_key_.clear();
     }
     [[nodiscard]] bool wants_turn(const GameIo& io)const override{
         if(failed_||!config_)return false;

@@ -20,6 +20,7 @@ using purchase_detail::Object;
 struct BagRow {
     std::int64_t db=0,item=0,slot=-1,forge=0,site=0,count=0,binding=0,index=-1;
     std::string endtime;
+    std::string props;               // GoodsData.Props (trường 8): base64 độ lệch chỉ số cơ bản (rolled_basic)
     [[nodiscard]] ktmcore::protocol::Item core()const{return {db,item,slot,forge,site,count,binding,index};}
 };
 inline std::vector<BagRow> bag(const ktmcore::session::World& w){
@@ -27,7 +28,7 @@ inline std::vector<BagRow> bag(const ktmcore::session::World& w){
     for(const auto& row:w.goods.storage.rows(0)){
         BagRow r;r.db=number(row,1);r.item=number(row,2);r.slot=number(row,3,-1);r.forge=number(row,4);
         r.site=number(row,7);r.count=number(row,9);r.binding=number(row,10);r.index=number(row,11,-1);
-        for(const auto& [k,v]:row)if(k==6)if(const auto* s=std::get_if<std::string>(&v.data))r.endtime=*s;
+        for(const auto& [k,v]:row)if(k==6||k==8)if(const auto* s=std::get_if<std::string>(&v.data))(k==6?r.endtime:r.props)=*s;
         if(r.site==0&&r.db>0&&r.count>0)out.push_back(std::move(r));
     }
     return out;
@@ -45,7 +46,7 @@ inline std::map<int,std::int64_t> counts(const std::vector<BagRow>& rows){
 }
 inline std::vector<Gear> gear(const std::vector<BagRow>& rows){
     std::vector<Gear> out;
-    for(const auto& r:rows)out.push_back({r.db,int(r.item),int(r.forge),r.slot>=0?int(r.slot):-1});
+    for(const auto& r:rows)out.push_back({r.db,int(r.item),int(r.forge),r.slot>=0?int(r.slot):-1,rolled_basic(r.props),r.binding==1});
     return out;
 }
 // Nhân vật như server truyền cho IsCanUsing: nhánh RoleData 45, cấp 5, phái 4, giới tính 3; ngũ hành là ngũ hành của

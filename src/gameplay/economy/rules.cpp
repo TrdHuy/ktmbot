@@ -48,6 +48,28 @@ std::int64_t value_of(const c::EquipValueTable& t, const c::ItemDef& item, int f
 bool currency_allowed(const std::string& currency, bool allow_silver) {
     return currency == "bound_silver" || (allow_silver && currency == "silver");
 }
+constexpr int kWeapon = 3;   // KE_EQUIP_POSITION.emEQUIPPOS_WEAPON
+std::int64_t unit_price(const c::ShopOffer& o) { return std::int64_t(o.price) - std::int64_t(o.price) * o.discount / 100; }
+// gear_score với bảng đã lấy sẵn.
+GearScore score_of(const c::EquipValueTable& t, const c::ItemDef& def, const Gear& g) {
+    return {def.level, value_of(t, def, g.forge), basic_total(def, g.rolled)};
+}
+// Vị trí -> điểm cao nhất của món đang mặc (vũ khí chỉ khi weapon_fits).
+std::map<int, GearScore> worn_scores(const c::GameData& data, const c::EquipValueTable& t, const std::set<int>& cats,
+                                     const std::vector<Gear>& owned) {
+    std::map<int, GearScore> out;
+    for (const auto& g : owned) {
+        if (g.slot < 0) continue;
+        const auto* d = data.item(g.item);
+        if (!d || (g.slot == kWeapon && !weapon_fits(d, cats))) continue;
+        const auto s = score_of(t, *d, g);
+        auto it = out.find(g.slot);
+        if (it == out.end() || s > it->second) out[g.slot] = s;
+    }
+    return out;
+}
+// Món đồ tặng phái hoặc đồ thưởng: khóa và có thuộc tính xanh/ẩn.
+bool gift(const c::ItemDef& d, const Gear& g) { return g.bound && !d.magic.empty(); }
 } // namespace
 
 bool can_wear(const c::ItemDef& item, const Wearer& who) {
@@ -80,33 +102,106 @@ std::int64_t equip_value(const c::GameData& data, int item, int forge) {
 std::set<int> route_weapon_categories(const c::GameData& data, const c::FactionRoute& route) {
     std::set<int> out;
     for (int id : route.skills)
-        if (const auto* s = data.skill(id); s && s->damage && s->target_enemy && s->type != 3 && s->weapon_limit != 0 &&
-                                            s->weapon_limit != 11)
+        if (const auto* s = data.skill(id); s && s->damage && s->target_enemy && s->type != 3 && s->weapon_limit != 0)
             out.insert(s->weapon_limit);
     return out;
+}
+
+bool weapon_fits(const c::ItemDef* weapon, const std::set<int>& categories) {
+    if (categories.empty()) return true;
+    if (!weapon) return categories.contains(11);   // emKEQUIP_WEAPON_CATEGORY_HAND: tay không
+    return categories.contains(weapon->category);
+}
+
+std::vector<int> rolled_basic(std::string_view props) {
+    // Base64 chuẩn (Convert.FromBase64String): bỏ khoảng trắng, '=' ở cuối.
+    std::string bytes;
+    unsigned buffer = 0;
+    int bits = 0;
+    for (char ch : props) {
+        int v;
+        if (ch >= 'A' && ch <= 'Z') v = ch - 'A';
+        else if (ch >= 'a' && ch <= 'z') v = ch - 'a' + 26;
+        else if (ch >= '0' && ch <= '9') v = ch - '0' + 52;
+        else if (ch == '+') v = 62;
+        else if (ch == '/') v = 63;
+        else if (ch == '=') break;
+        else if (ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t') continue;
+        else return {};
+        buffer = (buffer << 6) | unsigned(v);
+        bits += 6;
+        if (bits >= 8) { bits -= 8; bytes.push_back(char((buffer >> bits) & 0xFF)); }
+    }
+    std::size_t at = 0;
+    auto varint = [&](std::uint64_t& out) {
+        out = 0;
+        for (int shift = 0; shift < 64; shift += 7) {
+            if (at >= bytes.size()) return false;
+            const auto b = std::uint8_t(bytes[at++]);
+            out |= std::uint64_t(b & 0x7F) << shift;
+            if (!(b & 0x80)) return true;
+        }
+        return false;
+    };
+    std::vector<int> out;
+    while (at < bytes.size()) {
+        std::uint64_t key = 0, v = 0;
+        if (!varint(key)) return {};
+        const auto field = key >> 3;
+        switch (key & 7) {
+        case 0:
+            if (!varint(v)) return {};
+            if (field == 2) out.push_back(int(std::int32_t(std::uint32_t(v))));
+            break;
+        case 1: if (bytes.size() - at < 8) return {}; at += 8; break;
+        case 5: if (bytes.size() - at < 4) return {}; at += 4; break;
+        case 2: {
+            if (!varint(v) || v > bytes.size() - at) return {};
+            const std::size_t end = at + std::size_t(v);
+            if (field == 2) {
+                while (at < end) { std::uint64_t x = 0; if (!varint(x) || at > end) return {}; out.push_back(int(std::int32_t(std::uint32_t(x)))); }
+            } else at = end;
+            break;
+        }
+        default: return {};
+        }
+    }
+    return out;
+}
+
+std::int64_t basic_total(const c::ItemDef& item, const std::vector<int>& rolled) {
+    if (!is_equip(item)) return 0;
+    std::int64_t total = 0;
+    for (std::size_t i = 0; i < item.basic.size(); ++i)
+        for (std::size_t k = 0; k < 3; ++k) {
+            const int lo = item.basic[i].min[k], hi = item.basic[i].max[k];
+            if (lo <= 0) continue;   // GenerateProbs: PA có Min > 0 mới có giá trị
+            int d = 0;
+            if (const auto at = 3 * i + k; at < rolled.size() && rolled[at] >= 0 && rolled[at] <= hi - lo) d = rolled[at];
+            total += lo + d;
+        }
+    return total;
+}
+
+GearScore gear_score(const c::GameData& data, const Gear& gear) {
+    const auto* def = data.item(gear.item);
+    if (!def) return {};
+    return score_of(data.equip_values(), *def, gear);
 }
 
 std::vector<std::pair<std::int64_t, int>> better_equipment(const c::GameData& data, const Wearer& who,
                                                            const std::set<int>& weapon_categories,
                                                            const std::vector<Gear>& owned) {
     const auto table = data.equip_values();
-    constexpr int weapon = 3;
-    auto fits = [&](const c::ItemDef& d) { return weapon_categories.empty() || weapon_categories.contains(d.category); };
-    std::map<int, std::int64_t> worn;
-    for (const auto& g : owned) {
-        if (g.slot < 0) continue;
-        const auto* d = data.item(g.item);
-        if (!d) continue;
-        worn[g.slot] = g.slot == weapon && !fits(*d) ? 0 : value_of(table, *d, g.forge);
-    }
-    std::map<int, std::pair<std::int64_t, std::int64_t>> best;   // vị trí -> (giá trị, db)
+    const auto worn = worn_scores(data, table, weapon_categories, owned);
+    std::map<int, std::pair<GearScore, std::int64_t>> best;   // vị trí -> (điểm, db)
     for (const auto& g : owned) {
         if (g.slot >= 0) continue;
         const auto* d = data.item(g.item);
         if (!d || !can_wear(*d, who)) continue;
         const int slot = equip_slot(*d);
-        if (slot < 0 || (slot == weapon && !fits(*d))) continue;
-        const auto v = value_of(table, *d, g.forge);
+        if (slot < 0 || (slot == kWeapon && !weapon_fits(d, weapon_categories))) continue;
+        const auto v = score_of(table, *d, g);
         auto it = best.find(slot);
         if (it == best.end() || v > it->second.first || (v == it->second.first && g.db < it->second.second))
             best[slot] = {v, g.db};
@@ -119,6 +214,19 @@ std::vector<std::pair<std::int64_t, int>> better_equipment(const c::GameData& da
     return out;
 }
 
+std::optional<std::int64_t> weapon_to_remove(const c::GameData& data, const Wearer& who, const std::set<int>& weapon_categories,
+                                             const std::vector<Gear>& owned) {
+    if (!weapon_categories.contains(11)) return std::nullopt;
+    std::optional<std::int64_t> worn;
+    for (const auto& g : owned) {
+        const auto* d = data.item(g.item);
+        if (g.slot == kWeapon && d && !weapon_fits(d, weapon_categories)) worn = g.db;
+        if (g.slot < 0 && d && equip_slot(*d) == kWeapon && can_wear(*d, who) && weapon_fits(d, weapon_categories))
+            return std::nullopt;
+    }
+    return worn;
+}
+
 bool sellable(const c::ItemDef& item, int forge, bool expires) {
     return item.detail != 16 && forge < 8 && !expires;   // KD_ISSIGNET, Forge_level >= 8, Endtime != ConstGoodsEndTime
 }
@@ -126,22 +234,87 @@ bool sellable(const c::ItemDef& item, int forge, bool expires) {
 std::vector<std::int64_t> surplus_equipment(const c::GameData& data, const Wearer& who,
                                             const std::vector<Gear>& owned, const std::set<int>& keep) {
     const auto table = data.equip_values();
-    std::map<int, std::int64_t> worn;
+    std::map<int, GearScore> worn;
     for (const auto& g : owned)
-        if (g.slot >= 0) if (const auto* d = data.item(g.item)) worn[g.slot] = value_of(table, *d, g.forge);
+        if (g.slot >= 0) if (const auto* d = data.item(g.item)) {
+            const auto s = score_of(table, *d, g);
+            if (auto it = worn.find(g.slot); it == worn.end() || s > it->second) worn[g.slot] = s;
+        }
     Wearer any_level = who;
     any_level.level = INT_MAX;
     std::vector<std::int64_t> out;
     for (const auto& g : owned) {
         if (g.slot >= 0 || keep.contains(g.item)) continue;
         const auto* d = data.item(g.item);
-        if (!d || !is_equip(*d) || !sellable(*d, g.forge, false)) continue;
+        if (!d || !is_equip(*d) || !sellable(*d, g.forge, false) || gift(*d, g)) continue;
         const int slot = equip_slot(*d);
         const bool never = !can_wear(*d, any_level);
         const auto w = worn.find(slot);
-        if (never || (w != worn.end() && value_of(table, *d, g.forge) <= w->second)) out.push_back(g.db);
+        if (never || (w != worn.end() && score_of(table, *d, g) < w->second)) out.push_back(g.db);
     }
     return out;
+}
+
+int slot_by_name(std::string_view name) {
+    for (int slot = 0; slot < 10; ++slot) if (slot_name(slot) == name) return slot;
+    return -1;
+}
+
+std::string_view slot_name(int slot) {
+    // KE_EQUIP_POSITION (Entities/Enumeration.cs:474-566), chỉ các vị trí cửa hàng có bán.
+    static constexpr std::string_view names[] = {"head", "body", "belt", "weapon", "foot", "cuff", "amulet", "ring",
+                                                 "necklace", "pendant"};
+    return slot >= 0 && slot < int(std::size(names)) ? names[slot] : std::string_view{};
+}
+
+std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& who, const std::set<int>& weapon_categories,
+                                        const std::vector<Gear>& owned, const GearShopping& shopping) {
+    if (shopping.slots.empty()) return std::nullopt;
+    const auto table = data.equip_values();
+    auto have = worn_scores(data, table, weapon_categories, owned);
+    for (const auto& g : owned) {
+        if (g.slot >= 0) continue;
+        const auto* d = data.item(g.item);
+        if (!d || !can_wear(*d, who)) continue;
+        const int slot = equip_slot(*d);
+        if (slot < 0 || (slot == kWeapon && !weapon_fits(d, weapon_categories))) continue;
+        const auto s = score_of(table, *d, g);
+        if (auto it = have.find(slot); it == have.end() || s > it->second) have[slot] = s;
+    }
+    const std::set<int> wanted(shopping.slots.begin(), shopping.slots.end());
+    std::map<int, std::vector<std::pair<const c::ItemDef*, GearScore>>> candidates;   // vị trí -> ứng viên
+    for (const auto& d : data.items()) {
+        const int slot = equip_slot(d);
+        if (!wanted.contains(slot) || !can_wear(d, who) || (slot == kWeapon && !weapon_fits(&d, weapon_categories))) continue;
+        const auto s = score_of(table, d, Gear{0, d.id, 0, -1});
+        if (auto it = have.find(slot); it != have.end() && !(s > it->second)) continue;
+        candidates[slot].push_back({data.item(d.id), s});
+    }
+    for (int slot : shopping.slots) {
+        std::optional<GearPurchase> best;
+        std::tuple<int, std::int64_t, int, int, int, int, int> best_key{};
+        for (const auto& [def, score] : candidates[slot]) {
+            if (!def) continue;
+            for (const auto& o : data.offers(def->id)) {
+                if (o.restricted || o.barter_item != 0 || o.item != def->id || !currency_allowed(o.currency, shopping.allow_silver))
+                    continue;
+                const auto hops = shopping.map_hops.find(o.map);
+                if (hops == shopping.map_hops.end()) continue;
+                const auto price = unit_price(o);
+                const auto money = shopping.money.find(o.currency);
+                const std::int64_t balance = money == shopping.money.end() ? 0 : money->second;
+                if (price > shopping.max_spend || price + shopping.reserve > balance) continue;
+                const auto key = std::make_tuple(hops->second, price, o.currency == "bound_silver" ? 0 : 1, o.map, o.npc,
+                                                 o.shop, o.offer);
+                if (!best || score > best->score || (score == best->score && key < best_key)) {
+                    best = GearPurchase{o, slot, score};
+                    best_key = key;
+                }
+            }
+        }
+        if (best) return best;
+    }
+    return std::nullopt;
 }
 
 int max_forge(const c::ItemDef& item) {
