@@ -148,3 +148,41 @@ Không gửi gói trực tiếp; chỉ con gửi qua `GameIo::send`. Không incl
 - `socket_closed` chuyển `interrupted` cho mọi con; không con nào giữ trạng thái chờ phiên mới.
 - Tiêu chí: test bảo vệ `tests/in_game_guard_test.py` và các tiêu chí của movement, combat; `brain_test.cpp` cập nhật
   ca đổi map: false khi không chờ, không bao giờ xin đăng nhập lại.
+
+## Contract thao tác treo (KiemTheMobile#250)
+
+`Brain::judge_intent(intent, io)` phán quyết một ý định của phiên trước theo trạng thái server gửi ở gói 104 khi bot vào
+lại (dựng ở `KTLogic.cs:41`: map và tọa độ :58-61, máu :63-64, bạc :52-53, nhiệm vụ :72, túi :75, nhiệm vụ đã xong
+:116). Hàm thuần: không gửi gói, không ghi nhật ký. Không bao giờ gửi lại thao tác cũ.
+
+`before` là giá trị đọc từ `before_state`: tách theo `;`, khóa là phần trước dấu `=` đầu tiên của mỗi mảnh. Thiếu khóa
+cần dùng, giá trị không phải số, hoặc loại không có trong bảng thì `indeterminate`. "Không rõ" trong bảng là
+`indeterminate`. Số món tính theo tổng `GCount` của túi, không tính đồ đang mặc.
+
+| Loại (`operation`) | Server cho biết gì khi vào lại | Gửi lặp có hại không | `confirmed` | `rejected` | Không rõ |
+|---|---|---|---|---|---|
+| `b1.move` | Map, tọa độ. Đường đi bị bỏ lúc thoát (`KTLogic.cs:880`) | Không | | Luôn luôn (hết hiệu lực cùng phiên) | Chưa có map |
+| `b1.move.portal`, `movement.travel` | Map đặt trước khi gửi 123 (`ClientManager.cs:2067-2068, 2100`) | Không; Xa Phu có giá thì mất tiền | Map bằng `destination` / `to-map` | Map khác đích và `price` là 0 (cổng: luôn miễn phí) | Xa Phu có `price` khác 0 và map khác đích |
+| `b1.combat.cast`, `b1.recover.sit` | Không báo đòn cũ | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
+| `b1.revive.town` | Máu | Không | Máu > 0 | Máu = 0, bộ não hồi sinh lại | |
+| `*.npc-open`, `*.shop-open`, `*.shop-select`, `main.quest.open`, `main.quest.offer`, `main.quest.turnin`, `army.talk`, `army.accept` | Hội thoại đóng cùng phiên; Nghĩa Quân đọc lại danh sách nhiệm vụ | Không | | Luôn luôn | |
+| `b1.loot.take`, `loot.gather` | Túi | Không | Số món tăng so với `item-count-before` / `have` | Số món không tăng | |
+| `b4.food.use`, `b1.potion.use` | Túi (`KT_TCPHandler_NPCAndItem.cs:619-752`) | Mất thêm một món | Dòng túi `db` còn `count-before - 1` (hết dòng khi `count-before` là 1) | Dòng `db` còn đúng `count-before` | Khác |
+| `main.quest.use-item` | Túi | Mất thêm một món | Số món bằng `before-count - 1` | Bằng `before-count` | Khác |
+| `economy.buy` | Túi và bạc (`ShopManager.cs:506, 541`) | Mất tiền | Số món tăng đúng `quantity` và ví `money-type` giảm đúng `cost` | Cả hai không đổi | Chỉ một bên đổi, hoặc thiếu `money-type` |
+| `economy.sell` | Túi và bạc (`KT_TCPHandler_Shop.cs:394, 399`) | Server từ chối vì `db` không còn | Hết dòng `db` và ví `money-type` không dưới `before-balance + gain` | Còn dòng `db` | Hết dòng `db` mà tiền chưa đủ, hoặc thiếu khóa |
+| `economy.equip`, `economy.unequip` | Túi | Không | Dòng `db` ở đúng chỗ muốn (mặc ở `slot` / nằm trong túi) | Dòng `db` còn, ở chỗ khác | Hết dòng `db` |
+| `economy.enhance` | Cấp cường hóa, túi, bạc (`ItemEnhance.cs:491, 519, 531, 548`) | Mất đá và tiền | `Forge_level` của `db` lớn hơn `forge` | `forge` không đổi và: còn đủ mọi `stone-dbs`, ví đúng `before-balance` (server chưa làm); hoặc hết mọi `stone-dbs`, ví giảm (server làm rồi, thất bại) | Khác, hoặc thiếu khóa |
+| `economy.craft` | Túi (`ItemCraftingManager.cs:234, 247, 306`): nguyên liệu mất ngay, đồ tạo sau | Mất nguyên liệu | Số món `item` lớn hơn `have` | Số món không đổi và mọi `materials` còn đúng số trước khi chế | Nguyên liệu đã mất mà chưa có đồ, hoặc thiếu khóa |
+| `main.quest.accept` | Danh sách nhiệm vụ đang làm và đã xong | Server từ chối nhận hai lần | `task` đang làm hoặc đã xong | Không có | |
+| `main.quest.complete`, `main.quest.answer` | Như trên (`MainTaskManager.cs:659`) | Server từ chối trả hai lần | Hết nhiệm vụ `db` và `task` đã xong | Còn nhiệm vụ `db` đang làm | Hết `db` mà `task` chưa có trong danh sách đã xong |
+| `army.turnin`, `army.cancel` | Danh sách nhiệm vụ đang làm; server không báo nhiệm vụ ngày đã xong | Server từ chối vì nhiệm vụ không còn | `task` không còn đang làm | `task` còn đang làm | `task` là 0 |
+| `build.join_faction` | Phái | Server từ chối vào hai lần | Phái bằng `faction` | Phái = 0 | Phái khác |
+| `build.potential`, `build.skills` | Builder hỏi lại điểm còn trước mỗi lần cộng | Server chỉ cho cộng số điểm còn | | Luôn luôn | |
+| `b6.party`, `b6.clan` | Tổ đội, gia tộc hỏi lại trong phiên | Không | | Luôn luôn | |
+
+Khóa `before_state` phải ghi thêm để kết luận được (`src/gameplay/economy/AGENTS.md`): `economy.buy` thêm `money-type`;
+`economy.sell` thêm `money-type`, `gain`; `economy.enhance` thêm `before-balance`, `stone-dbs`; `economy.craft` thêm
+`materials`. Ý định ghi trước bản này thiếu khóa thì giữ nguyên và cần người vận hành gỡ.
+
+Tiêu chí xong: `tests/judge_criteria_test.cpp` (`module_gameplay_judge_criteria`), bỏ cờ `KTMBOT_RECONCILE_CRITERIA`.

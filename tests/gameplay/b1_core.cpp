@@ -200,7 +200,7 @@ int main() {
     session::WorldEvent denied;denied.combat.cast=serialization::Object{{1,{std::int64_t{2}}}};
     receipt.observe(45009,denied,newer,120);CHECK(!receipt.denial(120));
     receipt.observe(45009,denied,authority,120);CHECK(receipt.denial(120)==2&&!receipt.confirmed(120));
-    receipt.observe(45014,damage,authority,120);CHECK(receipt.ambiguous()&&!receipt.denial(120));
+    receipt.observe(45014,damage,authority,120);CHECK(!receipt.ambiguous()&&receipt.denial(120)==2&&!receipt.confirmed(120)); // #271: đòn bị từ chối không gây gì, kết quả đó của đòn trước
     receipt.begin(*actual.command);receipt.observe(45009,denied,authority,120);
     receipt.observe(45009,denied,authority,120);CHECK(receipt.ambiguous()&&!receipt.denial(120));
     receipt.begin(*actual.command);denied.combat.cast=serialization::Object{};
@@ -278,7 +278,7 @@ int main() {
     receipt.begin(slow);receipt.observe(45009,ack,authority,200);receipt.observe(45022,live,authority,600);
     CHECK(receipt.ambiguous()&&!receipt.confirmed(600));
     receipt.begin(slow);receipt.observe(45022,miss,authority,100);CHECK(!receipt.target_lost(100)); // no ACK yet
-    receipt.observe(45009,denied,authority,200);CHECK(receipt.ambiguous()&&!receipt.target_lost(300));
+    receipt.observe(45009,denied,authority,200);CHECK(receipt.denial(300)==2&&!receipt.ambiguous()&&!receipt.target_lost(300));
     combat::HuntCooldown cooldown;
     ktmcore::gameplay::Learned ability{1,1,0,100000000000,500,true};
     const auto gap=combat::basic_attack_action_gap_ms();CHECK(gap>=900);

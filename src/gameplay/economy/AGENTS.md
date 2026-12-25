@@ -336,3 +336,15 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE
 Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract thao tác treo (KiemTheMobile#250): khóa thêm trong `before_state`
+
+Bộ não cần các khóa này để biết server đã làm thao tác hay chưa khi bot vào lại (`src/gameplay/AGENTS.md`, mục "Contract
+thao tác treo"). Các khóa đang có giữ nguyên tên và nghĩa.
+
+| Loại | Khóa thêm | Nghĩa |
+|---|---|---|
+| `economy.buy` | `money-type` | 0 bạc khóa, 1 bạc thường: ví của `before-balance` |
+| `economy.sell` | `money-type`, `gain` | Ví nhận tiền; số tiền tối thiểu server phải cộng |
+| `economy.enhance` | `before-balance`, `stone-dbs` | Số dư ví `money-type`; mã các viên Huyền Tinh bỏ vào, cách nhau bằng `|` |
+| `economy.craft` | `materials` | `<item>*<số món trong túi trước khi chế>`, cách nhau bằng `|`, đủ mọi nguyên liệu của công thức |
