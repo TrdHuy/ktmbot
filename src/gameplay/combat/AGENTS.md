@@ -16,7 +16,7 @@ mặc định trong code. Khóa: `hunt_reject_limit` (số lần server từ ch�
 kính chọn quái quanh bot), `hunt_max_actions` (trần số lần ra đòn hoặc đi tới quái của một mục tiêu; quái chết thì đếm lại từ 0, nên trần
 chặn một con quái đánh mãi không chết chứ không chặn cả nhiệm vụ nhiều con), `hunt_skill_order`
 (`strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
-đòn thường đúng loại vũ khí rồi đòn thường GameData), `decision_ms`, `reply_ms`, `arrival_tolerance`. Đoán nhánh khi
+đòn thường đúng loại vũ khí rồi đòn thường GameData), `hunt_blocked_limit` (mục "Quái chắn đòn"), `decision_ms`, `reply_ms`, `arrival_tolerance`. Đoán nhánh khi
 server chưa báo (server không lưu nhánh) theo đúng luật Builder: `build_branch` khác 0, rồi nhánh có kỹ năng riêng đã
 học, rồi `build_branch_auto`. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`.
 
@@ -130,6 +130,51 @@ còn 23/203 mà Hunter vẫn ra đòn 194; server trả `ack=3` (`UseSkillResult
   - Chạy thật (agent điều phối, server QA): `food_eat = false`, `potion_mp_percent = 0`, bot săn tới khi nội lực dưới chi
     phí 194 thì có `main-hunt=LOW skill=194 ... resource=mp` rồi `main-hunt=HIT skill=6`, không có `ack=3` lặp lại và không
     có `disconnect`/vào lại game do săn quái trong 5 phút.
+
+## Quái chắn đòn (contract KiemTheMobile#276)
+
+Ca thật QA 175, 25/12/2026: Tinh Anh đứng cách bot 59, bot đổi mục tiêu vòng tròn và đánh trượt 47 đòn trong 95 giây.
+
+Căn cứ (GameServer `KiemThe/`, client Unity `FSPlay/KiemVu/`):
+
+- Đạn bay thẳng (`Form` 0) trúng con gặp **sớm nhất** trên đường bay, trong bán kính `ExplodeRadius × (1 +
+  ExplodeRadiusAddTimes)` (`KTSkillManager_Logic_Action.cs:212-219`). Con nào ở trong bán kính đó quanh **chỗ bắn** thì
+  trúng ngay ở thời điểm 0, không xét hướng (`KTBulletManager_Core.cs:232-247`, xếp theo thời gian ở `:273`). Đạn không xuyên thì
+  dừng ở con đầu tiên (`KTBulletManager_Logic.cs:111-118`). Chiêu 175 dùng đạn 117: 30 × 2 = 60, không xuyên.
+- Quái cận chiến đuổi tới đúng `CastRange - 20` = 60 (`KTMonsterAI_ScriptDefault.cs:49`, `:271`), nên con bám sát luôn nằm
+  trong 60 và chắn mọi hướng. Không hướng bắn nào tránh được khi đứng yên.
+- Quái cách chỗ ở quá `SeekRange` (ít nhất 500) thì bỏ đuổi và về chỗ cũ (`Monster_AI.cs:143-146`, `:164-174`).
+- Tự đánh của client chọn con gần nhất trong tầm chiêu (`KTAutoFightManager_Target.cs:128-166`), nên thường đánh luôn con chắn;
+  client không có luật dời chỗ. Tinh Anh máu gấp 40 lần quái thường (`EliteMonsterManager.cs:143-147`), bot cấp 12 đánh
+  khoảng 15 phút mới chết, nên bot làm như người chơi: bước ra chỗ khác.
+
+| Loại chiêu | Bị chắn không |
+|---|---|
+| Đạn bay thẳng tầm xa không xuyên (175, 21, 24, 59…) | Có |
+| Chiêu tay ngắn gọi đạn bay (194 gọi 195, 38, 43, 50, 143…) | Có, cùng luật đạn bay |
+| Đòn thường 1–6, chiêu đặt tại chỗ mục tiêu (`Form` 1, đạn đứng yên) | Không: nổ ngay tại mục tiêu (`KTSkillManager_Logic_Action.cs:386-402`) |
+| Đạn xuyên 100 % | Trúng con chắn trước rồi bay tiếp tới mục tiêu |
+
+Bot không cần bảng này lúc chạy: chiêu nào đã bị chắn thì biết từ kết quả server báo.
+
+Hành vi:
+
+1. Đòn đóng `no-effect=hit-other-target` thì đếm thêm một, log `main-hunt=BLOCKED actor=<con chắn> monster= x= y= distance=
+   skill= casts=<đếm>/<hunt_blocked_limit> task=`. Vẫn đổi mục tiêu và đánh tiếp ngay (#267). Đòn trúng mục tiêu thì đếm lại từ 0.
+2. Đủ `hunt_blocked_limit` đòn liên tiếp:
+   - con chắn là quái nhiệm vụ đánh được thì đánh luôn nó, log `main-hunt=FOCUS`;
+   - không thì đi hết một chặng tới chỗ cách con chắn ít nhất 500 cộng khoảng cách lúc nó chắn (đứng ở mép tầm đuổi thì nó
+     vẫn với tới bot): cạnh quái nhiệm vụ đang thấy trước, rồi tâm bãi quái, mỗi nhóm gần bot trước. Log
+     `main-hunt=RELOCATE from=<con chắn> casts= x= y= to-x= to-y= task=`.
+3. Không chạy qua lại: chỗ đã rời vì bị chắn thì không chọn lại (trong 500 quanh đó) và không đánh quái ở đó khi còn quái
+   chỗ khác. Hết quái chỗ khác thì chờ hồi sinh `reply_ms` rồi mới quay lại. Con chắn không còn thấy thì quên các chỗ đã rời.
+4. Hết chỗ dời, hoặc vừa dời xong mà đòn đầu vẫn bị chính con đó chắn (nó bám theo), thì không dời nữa và không đứng yên:
+   log `main-hunt=CORNERED`, dùng chiêu chưa bị chắn (tiến tới tầm của chiêu đó nếu cần) cho tới khi con chắn đi xa hơn 500
+   hoặc không còn thấy. Mọi chiêu đều bị chắn, hoặc không tiến tới tầm được, thì đánh tiếp như thường và thử lại sau
+   `reply_ms`.
+
+Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_blocked_criteria`), bật bằng
+`-DKTMBOT_BLOCKED_CRITERIA=ON`; PR cài đặt bỏ cờ.
 
 ## Contract dùng
 

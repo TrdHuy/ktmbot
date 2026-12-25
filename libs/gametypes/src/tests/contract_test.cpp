@@ -34,7 +34,7 @@ static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorF
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 9);
+static_assert(kBehaviorSchemaVersion == 10);
 // Contract B5: loại nhiệm vụ theo TaskClasses của server, danh sách nhiệm vụ theo loại, Nghĩa Quân chơi được.
 static_assert(int(ktmbot::contracts::QuestKind::main) == 0 && int(ktmbot::contracts::QuestKind::army) == 2 &&
               int(ktmbot::contracts::QuestKind::pirate) == 4);
