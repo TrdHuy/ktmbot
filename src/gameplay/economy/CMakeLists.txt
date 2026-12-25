@@ -43,3 +43,17 @@ if(BUILD_TESTING)
            COMMAND ktmbot-gameplay-economy-gear-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_economy_gear_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+# Tiêu chí xong của contract do-danh-vong (AGENTS.md mục "Đồ danh vọng"). Đã cài đặt, đã bỏ cờ.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-economy-repute-criteria-test tests/repute_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-repute-criteria-test PRIVATE ktmbot_gameplay_economy)
+  target_compile_definitions(ktmbot-gameplay-economy-repute-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_economy_repute_criteria COMMAND ktmbot-gameplay-economy-repute-criteria-test)
+  add_executable(ktmbot-gameplay-economy-repute-real-config-test tests/repute_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-repute-real-config-test PRIVATE ktmbot_gameplay_economy ktmbot_lib_gametypes)
+  add_test(NAME module_gameplay_economy_repute_real_config
+           COMMAND ktmbot-gameplay-economy-repute-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_economy_repute_real_config PROPERTIES SKIP_RETURN_CODE 77)
+endif()

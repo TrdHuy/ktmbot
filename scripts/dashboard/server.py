@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import secrets
 import signal
+import ssl
 import sqlite3
 import threading
 import time
@@ -32,7 +33,17 @@ class App:
         # No login: whoever reaches a listen address controls the bots. The token only
         # stops other web pages in the same browser from sending commands.
         self.form = secrets.token_urlsafe(32)
-        self.listen = [(h, int(p)) for h, p in (x.rsplit(':', 1) for x in spec.get('listen', ['127.0.0.1:8727']))]
+        # "https://host:port" nghe bằng TLS (tls_cert/tls_key): trang xem live cần secure context ngoài localhost.
+        entries = [(x.startswith('https://'), x.removeprefix('https://').removeprefix('http://'))
+                   for x in spec.get('listen', ['127.0.0.1:8727'])]
+        self.tls_listen = {(h, int(p)) for secure, x in entries if secure for h, p in [x.rsplit(':', 1)]}
+        self.listen = [(h, int(p)) for _, x in entries for h, p in [x.rsplit(':', 1)]]
+        self.tls = None
+        if self.tls_listen:
+            if not spec.get('tls_cert') or not spec.get('tls_key'):
+                raise ValueError('listen https:// cần tls_cert và tls_key')
+            self.tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            self.tls.load_cert_chain(place(spec['tls_cert']), place(spec['tls_key']))
         self.hosts = {f'{h}:{p}' for h, p in self.listen} | {f'localhost:{p}' for h, p in self.listen if h == '127.0.0.1'}
         self.hosts |= set(spec.get('extra_hosts', []))
         idle = int(spec.get('idle_seconds', 180))
@@ -266,7 +277,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {'error': 'Chưa cấu hình web_client_dir hoặc chưa có bản web'})
         cluster = urlsplit(self.path).query and parse_qs(urlsplit(self.path).query).get('cluster', [''])[0]
         ticket = self.app.watch.issue(cluster, bot, page=True)['ticket']
-        scheme = 'wss' if self.headers.get('X-Forwarded-Proto') == 'https' else 'ws'
+        secure = getattr(self.server, 'secure', False) or self.headers.get('X-Forwarded-Proto') == 'https'
+        scheme = 'wss' if secure else 'ws'
         nonce = secrets.token_urlsafe(16)
         scheme_page = 'https' if scheme == 'wss' else 'http'
         extra = {'ktmOrigin': f"{scheme_page}://{self.headers['Host']}/content/"} if self.app.content_origin else {}
@@ -389,17 +401,27 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, result)
 
 
-def serve(config):
-    app = App(config)
+def start(app):
+    """Mở mọi địa chỉ listen (https:// thì bọc TLS) và chạy nền; trả về danh sách server."""
     handler = type('BoundHandler', (Handler,), {'app': app})
     ThreadingHTTPServer.daemon_threads = True
     servers = [ThreadingHTTPServer(address, handler) for address in app.listen]
+    for server in servers:
+        server.secure = server.server_address[:2] in app.tls_listen
+        if server.secure:
+            # Bắt tay TLS ở luồng xử lý yêu cầu, không chặn vòng accept.
+            server.socket = app.tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    return servers
+
+
+def serve(config):
+    app = App(config)
     stop = threading.Event()
     for name in (signal.SIGTERM, signal.SIGINT):
         signal.signal(name, lambda *_: stop.set())
-    for server in servers:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-    print('dashboard-ready', ' '.join(f'http://{h}:{p}/' for h, p in app.listen), flush=True)
+    servers = start(app)
+    print('dashboard-ready', ' '.join(f"{'https' if (h, p) in app.tls_listen else 'http'}://{h}:{p}/" for h, p in app.listen), flush=True)
     stop.wait()
     for server in servers:
         server.shutdown()

@@ -89,9 +89,20 @@ struct ShopOffer {
     // ShopItem.GoodsIndex != -1: đổi vật phẩm, không trừ tiền: mất barter_count * n vật phẩm barter_item.
     int barter_item = 0, barter_count = 0;
     int limit_kind = -1, limit = -1;      // ShopItem.LimitType (0 ngày, 1 tuần, 2 trọn đời), LimitValue
-    // Cần điều kiện bot không mô hình hóa: ReputeDBID, OfficialLevel, Honor hoặc TongFund khác -1, hoặc ShopTab có
-    // TimeSaleStart/TimeSaleEnd. Buyer không chọn món restricted.
+    // Cần điều kiện: ReputeDBID, OfficialLevel, Honor hoặc TongFund khác -1, ShopTab có TimeSaleStart/TimeSaleEnd, hoặc
+    // (contract do-danh-vong) dịch vụ shop chỉ mở cho một phái. Nghĩa là restricted = other_limits || repute != -1 ||
+    // faction != 0. Chỗ không xét danh vọng, phái thì bỏ món restricted như cũ; Buyer và Outfitter xét bằng offer_open
+    // (economy/contract/economy.hpp).
     bool restricted = false;
+    // Contract do-danh-vong. Thêm cuối struct để khởi tạo aggregate cũ vẫn đúng.
+    // ShopItem.ReputeDBID, ReputeLevel (-1 khi không cần danh vọng). Server (ShopManager.cs:342-349) tìm mục
+    // RoleData.Repute có DBID == repute; Level < repute_level thì báo "Danh vọng không đủ". DBID = phe * 100 + loại
+    // (KT_Repute/repute.xml, ví dụ 101 Nghĩa Quân).
+    int repute = -1, repute_level = -1;
+    // Phái nhánh script mở cửa hàng đòi (NpcService::faction của dịch vụ shop); 0 = mọi phái.
+    int faction = 0;
+    // Điều kiện bot chưa mô hình hóa: OfficialLevel, Honor, TongFund khác -1, hoặc ShopTab có TimeSaleStart/TimeSaleEnd.
+    bool other_limits = false;
 };
 
 // Mục tiêu của một nhiệm vụ, giữ nguyên TaskType của server (GameServer/Logic/Enumeration.cs).
@@ -238,6 +249,10 @@ struct NpcService {
     // join_faction: phái script cho vào. NPC Chưởng Môn lấy Global_NameMapItemPhaiID[map].FactionID trong
     // ScriptGlobal.lua; map không có trong bảng thì không phải dịch vụ. 0 = người chơi chọn phái trong hội thoại,
     // khi đó lựa chọn cuối cùng là faction_selection_base + mã phái (Túi Tân Thủ: AddSelection(100 + key, ...)).
+    // shop (contract do-danh-vong): phái mà nhánh script đòi, 0 = không kiểm. Lời gọi Player.OpenShop nằm trong chuỗi
+    // if/elseif "player:GetFactionID() == N" (NPC Quân Nhu, NPC/Common/QuanQuanNhu.lua: mỗi phái một ShopTab 37–48)
+    // thì mỗi lời gọi là một dịch vụ với faction N; nhánh không có OpenShop (GetFactionID() == 0 báo "hãy vào môn
+    // phái") thì không có dịch vụ. Điều kiện khác (cấp, số lần...) vẫn bỏ như trước.
     int faction = 0;
     int faction_selection_base = 0;
     int shop = 0;                          // shop: mã cửa hàng trong Player.OpenShop

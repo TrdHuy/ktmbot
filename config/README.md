@@ -48,8 +48,8 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 116 khóa trong 17 nhóm, `x-version` 7 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
-và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa).
+Hiện có 118 khóa trong 17 nhóm, `x-version` 8 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa).
 
 ## Hợp nhất
 
@@ -228,6 +228,27 @@ Tiêu chí xong (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặt bỏ cờ):
 | `src/gameplay/survival`, `combat`, `build`, `gameplay` | test của PR cài đặt | `supplies_short`, `fight_ms`, `points_pending`, bộ não gọi `set_signals` kèm `hunt_task` (economy/AGENTS.md) |
 | `src/gameplay/economy` | `module_gameplay_economy_gear_real_config` (`tests/gear_real_config_test.cpp`) | Cùng các ca trên config server thật (`KTMBOT_SERVER_CONFIG`, không có thì bỏ qua) |
 | Ca 175 (agent điều phối) | | Bot Cái Bang Chưởng Cái cầm Triền Thủ và log dùng kỹ năng 128; bot cấp 27 thay đồ cấp 1 bằng đồ cấp 2–3 trong túi; ô trống được mua vào dịp (lên cấp, ở thôn); nhận nhiệm vụ giết quái thì ghé cửa hàng mua, thay đồ rồi mới đánh và nhật ký có `main-outfit=READY`; dashboard hiện mười hai khóa mới |
+
+## Đồ danh vọng (contract do-danh-vong, `x-version` 8)
+
+Chỉ thêm khóa và giá trị enum `repute` của `gear_steps`, nên file ghi đè cũ không cần chuyển; `behavior.migrate.json`
+chỉ lên `x-version` 8. Hành vi đầy đủ ở `src/gameplay/economy/AGENTS.md` mục "Đồ danh vọng". PR contract đặt
+`repute_gear` tắt (giữ hành vi đang chạy).
+
+| Khóa | Nhóm | Kiểu | Ý nghĩa |
+|---|---|---|---|
+| `repute_gear` | trang_bi | boolean | Đủ mức danh vọng thì mua món tốt nhất mặc được ở cửa hàng cần danh vọng (kể cả cửa hàng phái ở NPC Quân Nhu); chỉ tiêu tiền dư |
+| `repute_gear_kinds` | trang_bi | danh sách có thứ tự mã danh vọng (chuỗi số, DBID = phe * 100 + loại, ví dụ `101` Nghĩa Quân) | Rỗng: mọi loại; có mã: chỉ các loại đó, ngang điểm thì loại đứng trước |
+| `gear_steps` (thêm giá trị) | trang_bi | thêm `repute` | Bước đổi đồ danh vọng; thiếu trong danh sách thì xếp sau `upgrade`, trước `enhance` |
+
+Tiêu chí xong (cờ `KTMBOT_REPUTE_CRITERIA`, PR cài đặt bỏ cờ):
+
+| Module | Test | Tiêu chí |
+|---|---|---|
+| `libs/gametypes` | `gamedata_repute` (`src/tests/repute_load_test.cpp`) | Dịch vụ shop theo nhánh `GetFactionID() == N`; `ShopOffer::repute`, `repute_level`, `faction`, `other_limits` |
+| `src/gameplay/economy` | `module_gameplay_economy_repute_criteria` (`tests/repute_criteria_test.cpp`) | Bốn ca trong `economy/AGENTS.md`: quy tắc thuần, chọn món, Outfitter (khóa, dịp, thứ tự bước, luật tiền), Buyer |
+| `src/gameplay/economy` | `module_gameplay_economy_repute_real_config` (`tests/repute_real_config_test.cpp`) | Quân Nhu có 12 cửa hàng phái; Cái Bang cấp 34 Nghĩa Quân 2 mua được bội trên config thật |
+| Ca 175 (agent điều phối) | | Bot có Nghĩa Quân cấp 2 trở lên, cấp 34 trở lên ghé Quân Nhu mua bội; nhật ký có `main-outfit=REPUTE`; dashboard hiện hai khóa mới |
 
 ## Ranh giới: cái gì là hành vi
 

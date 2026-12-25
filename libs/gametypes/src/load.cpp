@@ -713,6 +713,7 @@ void load_services(Source& source, std::vector<NpcScript> npcs, Data& data) {
         s.shop = a.shop;
         s.min_level = a.min_level;
         s.free_slots = a.free_slots;
+        if (a.kind == NpcServiceKind::shop) s.faction = a.faction;
         if (a.kind == NpcServiceKind::join_faction) {
             switch (a.faction_from) {
             case lua::Action::FactionFrom::fixed: s.faction = a.faction; break;
@@ -873,7 +874,8 @@ void load_shops(Source& source, Data& data) {
     if (!source.exists(tabs_file) || !source.exists(items_file)) return;
     struct Goods {
         int item = 0, bind = 0, goods_index = -1, goods_price = -1, limit_kind = -1, limit = -1;
-        bool restricted = false;
+        int repute = -1, repute_level = -1;
+        bool other_limits = false;
     };
     std::map<int, Goods> goods;
     each(source.document(items_file), "ShopItem", [&](const Element& e) {
@@ -884,8 +886,11 @@ void load_shops(Source& source, Data& data) {
         g.goods_price = number_or(e, "GoodsPrice", -1);
         g.limit_kind = number_or(e, "LimitType", -1);
         g.limit = number_or(e, "LimitValue", -1);
-        g.restricted = number_or(e, "ReputeDBID", -1) != -1 || number_or(e, "OfficialLevel", -1) != -1 ||
-                       number_or(e, "Honor", -1) != -1 || number_or(e, "TongFund", -1) != -1;
+        // Contract do-danh-vong: danh vọng tách riêng (ShopManager.cs:342-349); điều kiện còn lại bot chưa mô hình hóa.
+        g.repute = number_or(e, "ReputeDBID", -1);
+        g.repute_level = number_or(e, "ReputeLevel", -1);
+        g.other_limits = number_or(e, "OfficialLevel", -1) != -1 || number_or(e, "Honor", -1) != -1 ||
+                         number_or(e, "TongFund", -1) != -1;
         goods.try_emplace(number(e, "ID"), g);
     });
     struct Tab { int money = 0, discount = 0; bool timed = false; std::vector<int> offers; };
@@ -936,7 +941,11 @@ void load_shops(Source& source, Data& data) {
             }
             o.limit_kind = g->second.limit_kind;
             o.limit = g->second.limit;
-            o.restricted = g->second.restricted || tab->second.timed;
+            o.repute = g->second.repute;
+            o.repute_level = o.repute == -1 ? -1 : g->second.repute_level;
+            o.faction = svc.faction;
+            o.other_limits = g->second.other_limits || tab->second.timed;
+            o.restricted = o.other_limits || o.repute != -1 || o.faction != 0;
             data.offer_map[o.item].push_back(std::move(o));
         }
     }

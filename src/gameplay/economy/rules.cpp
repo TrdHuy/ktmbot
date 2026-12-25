@@ -1,7 +1,9 @@
 // Quy tắc thuần của contract B4 (contract/economy.hpp). Mỗi hàm chép đúng công thức server ở cây KiemThe/ (server
 // Linux chỉ biên dịch cây này); dòng code được dẫn ở contract. Không gửi gói, không đọc trạng thái nhân vật.
 #include "contract/economy.hpp"
+#include <ktmcore/session/world.hpp>
 #include <algorithm>
+#include <charconv>
 #include <climits>
 #include <cmath>
 #include <functional>
@@ -283,7 +285,8 @@ std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& w
     }
     std::set<int> wanted(shopping.slots.begin(), shopping.slots.end());
     // Bước empty_slot chỉ vị trí trống, upgrade chỉ vị trí đã có món (contract trang-bi-theo-cap, thứ tự bước).
-    if (shopping.need != GearShopping::Need::any)
+    const bool repute = shopping.need == GearShopping::Need::repute;
+    if (shopping.need == GearShopping::Need::empty_slot || shopping.need == GearShopping::Need::upgrade)
         std::erase_if(wanted, [&](int slot) { return have.contains(slot) == (shopping.need == GearShopping::Need::empty_slot); });
     if (wanted.empty()) return std::nullopt;
     std::map<int, std::vector<std::pair<const c::ItemDef*, GearScore>>> candidates;   // vị trí -> ứng viên
@@ -297,20 +300,28 @@ std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& w
     for (int slot : shopping.slots) {
         if (!wanted.contains(slot)) continue;
         std::optional<GearPurchase> best;
-        std::tuple<int, std::int64_t, int, int, int, int, int> best_key{};
+        std::tuple<std::size_t, int, std::int64_t, int, int, int, int, int> best_key{};
         for (const auto& [def, score] : candidates[slot]) {
             if (!def) continue;
             for (const auto& o : data.offers(def->id)) {
-                if (o.restricted || o.barter_item != 0 || o.item != def->id || !currency_allowed(o.currency, shopping.allow_silver))
-                    continue;
+                if (o.item != def->id || !currency_allowed(o.currency, shopping.allow_silver)) continue;
+                // Contract do-danh-vong: món cần danh vọng chỉ ở bước repute; cửa hàng của phái bot thì mọi bước.
+                if (repute != (o.repute != -1)) continue;
+                if (!offer_open(o, who.faction, repute ? shopping.repute : std::map<int, int>{})) continue;
+                std::size_t kind = 0;
+                if (repute && !shopping.repute_kinds.empty()) {
+                    const auto it = std::find(shopping.repute_kinds.begin(), shopping.repute_kinds.end(), o.repute);
+                    if (it == shopping.repute_kinds.end()) continue;
+                    kind = std::size_t(it - shopping.repute_kinds.begin());
+                }
                 const auto hops = shopping.map_hops.find(o.map);
                 if (hops == shopping.map_hops.end()) continue;
                 const auto price = unit_price(o);
                 const auto money = shopping.money.find(o.currency);
                 const std::int64_t balance = money == shopping.money.end() ? 0 : money->second;
                 if (price > shopping.max_spend || price + shopping.reserve > balance) continue;
-                const auto key = std::make_tuple(hops->second, price, o.currency == "bound_silver" ? 0 : 1, o.map, o.npc,
-                                                 o.shop, o.offer);
+                const auto key = std::make_tuple(kind, hops->second, price, o.currency == "bound_silver" ? 0 : 1, o.map,
+                                                 o.npc, o.shop, o.offer);
                 if (!best || score > best->score || (score == best->score && key < best_key)) {
                     best = GearPurchase{o, slot, score};
                     best_key = key;
@@ -320,6 +331,51 @@ std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& w
         if (best) return best;
     }
     return std::nullopt;
+}
+
+// ----- Đồ danh vọng (contract do-danh-vong) -----
+
+std::map<int, int> repute_levels(const ktmcore::session::World& world) {
+    namespace s = ktmcore::serialization;
+    std::map<int, int> out;
+    for (const auto& [tag, value] : world.character.role.fields) {
+        if (tag != 59) continue;
+        const auto* list = std::get_if<s::List>(&value.data);
+        if (!list) continue;
+        for (const auto& v : *list) {
+            const auto* row = std::get_if<s::Object>(&v.data);
+            if (!row) continue;
+            std::optional<std::int64_t> id, level;
+            for (const auto& [k, x] : *row)
+                if (const auto* n = std::get_if<std::int64_t>(&x.data)) {
+                    if (k == 1) id = *n;
+                    else if (k == 2) level = *n;
+                }
+            if (id && level && *id > 0 && *id <= INT_MAX && *level >= 0 && *level <= INT_MAX) out[int(*id)] = int(*level);
+        }
+    }
+    return out;
+}
+
+bool offer_open(const c::ShopOffer& o, int faction, const std::map<int, int>& repute) {
+    if (o.other_limits || o.barter_item != 0) return false;
+    if (o.restricted && o.repute == -1 && o.faction == 0) return false;   // restricted không rõ lý do: như other_limits
+    if (o.faction != 0 && o.faction != faction) return false;
+    if (o.repute == -1) return true;
+    const auto it = repute.find(o.repute);
+    return it != repute.end() && it->second >= o.repute_level;
+}
+
+std::vector<int> repute_kinds(const std::vector<std::string>& names) {
+    std::vector<int> out;
+    for (const auto& name : names) {
+        int v = 0;
+        const auto* end = name.data() + name.size();
+        const auto [p, ec] = std::from_chars(name.data(), end, v);
+        if (name.empty() || ec != std::errc{} || p != end || v <= 0) continue;
+        if (std::find(out.begin(), out.end(), v) == out.end()) out.push_back(v);
+    }
+    return out;
 }
 
 int max_forge(const c::ItemDef& item) {
@@ -429,7 +485,7 @@ std::optional<c::ShopOffer> cheapest_offer(const c::GameData& data, int item, bo
 namespace {
 constexpr std::pair<GearStep, std::string_view> kSteps[] = {
     {GearStep::weapon, "weapon"}, {GearStep::bag, "bag"}, {GearStep::empty_slot, "empty_slot"},
-    {GearStep::upgrade, "upgrade"}, {GearStep::enhance, "enhance"}};
+    {GearStep::upgrade, "upgrade"}, {GearStep::repute, "repute"}, {GearStep::enhance, "enhance"}};
 constexpr std::pair<GearOccasion, std::string_view> kOccasions[] = {
     {GearOccasion::login, "login"}, {GearOccasion::level_up, "level_up"}, {GearOccasion::faction_join, "faction_join"},
     {GearOccasion::weak, "weak"}, {GearOccasion::town, "town"}};

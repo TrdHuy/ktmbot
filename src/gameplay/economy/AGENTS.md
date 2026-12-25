@@ -35,6 +35,7 @@ dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp` (`cfg()`, `configure
 | `buy_gear`, `gear_slot_priority`, `buy_gear_max_hops`, `buy_gear_reserve` | Outfitter: mua trang bị theo cấp (mục "Trang bị theo cấp") |
 | `gear_steps`, `buy_gear_occasions`, `buy_gear_town_map_types`, `weak_deaths`, `weak_deaths_window_ms`, `weak_kill_ms` | Outfitter: thứ tự bước, dịp được đi mua, bot yếu (mục "Thứ tự bước, dịp mua, luật tiền") |
 | `ready_gate`, `ready_gate_checks` | Outfitter: cổng sẵn sàng trước khi đánh (mục "Thứ tự bước, dịp mua, luật tiền") |
+| `repute_gear`, `repute_gear_kinds`, bước `repute` của `gear_steps` | Outfitter: đổi đồ danh vọng khi đủ mức (mục "Đồ danh vọng") |
 | `trade_money` | Outfitter, Crafter: `bound` chỉ bạc khóa; `bound_then_silver` cho bạc thường khi mua vũ khí, Huyền Tinh, nguyên liệu và trả tiền cường hóa. Buyer theo `PurchaseGoal::allow_silver` người gọi đặt (Outfitter, Crafter theo `trade_money`; Survival theo `food_money`) |
 | `sell`, `sell_where`, `sell_kinds`, `sell_forged`, `sell_free_slots`, `sell_gap_ms`, `sell_map_types` | Outfitter: bán đồ thừa |
 | `enhance`, `enhance_max`, `enhance_min_prob`, `enhance_targets`, `enhance_map_types` | Outfitter: cường hóa |
@@ -241,6 +242,67 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
   (còn điểm tiềm năng, kỹ năng khi `potential_auto`, `skill_auto` bật thì true; tắt hoặc hết điểm thì false).
 - `behavior_hardcode` PASS cho economy; không có hằng hành vi mới trong code (ngưỡng, thứ tự vị trí, số chặng, tiền giữ
   lại đều đọc từ config).
+
+## Đồ danh vọng (contract do-danh-vong, Nghĩa Quân trước)
+
+Owner chốt bước 5 của thứ tự tăng sức mạnh: đổi đồ danh vọng khi đủ mức, đứng sau mua đồ ở cửa hàng thường và trước
+cường hóa. Khảo sát config server thật (`ktmbot-qa/bundle/resources`) và code server (`ktmbot-gs`):
+
+- Server kiểm danh vọng khi mua (`ShopManager.cs:342-349`): tìm mục `RoleData.Repute` có `DBID == ReputeDBID`;
+  `Level < ReputeLevel` thì "Danh vọng không đủ"; không có mục thì lỗi. Server không kiểm người mua đang mở cửa hàng nào
+  (`KT_TCPHandler_Shop.cs`), nên bot tự giữ luật như người chơi: chỉ mua món của cửa hàng mà NPC mở cho chính nó.
+- `RoleData.Repute` (role tag 59, `List<ReputeInfo{1 DBID, 2 Level, 3 Exp}>`) và gói 50069 `CMD_KT_UPDATE_REPUTE`
+  đã được ktmcore áp vào role. DBID = phe * 100 + loại trong `KT_Repute/repute.xml` (101 Nghĩa Quân).
+- Đồ danh vọng Nghĩa Quân bán ở NPC Quan Quân Nhu 2711 (có ở các thôn, thành), `NPC/Common/QuanQuanNhu.lua`: lựa chọn 1,
+  rồi chuỗi `if/elseif player:GetFactionID() == N` mở một ShopTab theo phái (37–48, "<Phái>-Nhiệm vụ môn phái", bạc
+  thường). Bộ đọc hiện bỏ các lời gọi này vì nằm trong điều kiện, nên bot chưa thấy cửa hàng nào. Mỗi ShopTab bán bội
+  danh vọng cấp 4–10 (`ReputeDBID` 101, `ReputeLevel` 2–10, cần cấp 34–94).
+- ShopTab 216–220 "Trang Bị Nghĩa Quân - Kim/Mộc/Thủy/Hỏa/Thổ" không có script NPC nào mở trong bundle, nên không có món
+  bán. Sau này server thêm script mở thì bộ đọc tự thấy.
+
+Contract:
+
+- `libs/gametypes`: `ShopOffer::repute`, `repute_level`, `faction`, `other_limits` (cuối struct). `restricted` giữ nghĩa
+  cũ cho chỗ chưa xét danh vọng, phái (`other_limits || repute != -1 || faction != 0`). Dịch vụ shop có
+  `NpcService::faction` từ nhánh `GetFactionID() == N` (ghi ở `game_data.hpp`, `libs/gametypes/src/AGENTS.md`).
+- Quy tắc thuần ở `contract/economy.hpp`: `repute_levels(world)`, `offer_open(offer, faction, repute)`,
+  `repute_kinds(names)`, `GearShopping::Need::repute` với `GearShopping::repute`, `repute_kinds`; `gear_to_buy` dùng
+  `offer_open` (món thường của cửa hàng phái bot cũng được mua ở bước 3–4).
+- Outfitter, bước `repute` của `gear_steps` (sau `upgrade`, trước `enhance`): khi `equip`, `repute_gear` bật và đang trong
+  lượt mua (dịp `buy_gear_occasions`, như bước 3–4), dựng `GearShopping` với `need` repute, `slots` từ
+  `gear_slot_priority`, cửa hàng trong `buy_gear_max_hops` chặng (dịp `town`: cùng map), `repute` từ
+  `repute_levels`, `repute_kinds` từ khóa `repute_gear_kinds`, tiền là `spare_money` của từng loại tiền (luật tiền: giữ
+  `buy_gear_reserve`, trừ giá món bước 1–4 đang chờ, 0 khi thiếu thức ăn, bình) với `reserve` 0. Có món thì giao Buyer
+  mua đúng món đó (`offer`, `shop`, `npc`, `map`) và ghi `main-outfit=REPUTE item=<id> repute=<DBID> need=<cấp cần>
+  have=<cấp có> offer=<ShopItem> shop=<ShopID>`; mua xong bước `bag` mặc món đó. Bước repute không nằm trong
+  `ready_gate_checks` (cổng sẵn sàng không chờ đồ danh vọng).
+- Buyer: món `restricted` chỉ được chọn khi `offer_open` đúng với phái (RoleData 4) và `repute_levels` của nhịp gần nhất
+  (Buyer đọc ở `tick`, `observe` như túi).
+- Khóa: `repute_gear` (boolean, contract đặt `false`), `repute_gear_kinds` (danh sách chuỗi DBID có thứ tự, rỗng là mọi
+  loại; có mã thì chỉ các loại đó, ngang điểm thì loại đứng trước), enum `repute` của `gear_steps`. Schema lên
+  `x-version` 8, chỉ thêm khóa và giá trị enum.
+
+Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE_CRITERIA`, chạy ở mọi lần build):
+
+- `libs/gametypes` `gamedata_repute` (`src/tests/repute_load_test.cpp`): script Quân Nhu rút gọn ra hai dịch vụ shop
+  (37 phái 1, 46 phái 7, lựa chọn 1), nhánh phái 0 không có dịch vụ, cửa hàng thường `faction` 0; món 1294 có
+  `repute` 101, `repute_level` 2, `faction` 7, `restricted`, giá `ItemDef.Price`; ShopTab 216 không NPC thì không bán;
+  món cần Honor có `other_limits`; đổi `ReputeLevel` thì nạp lại thấy ngay.
+- `module_gameplay_economy_repute_criteria` (`tests/repute_criteria_test.cpp`):
+  1. Quy tắc thuần: `repute_levels`, `offer_open` (đủ mức, chưa có mục, phái khác, `other_limits`, món thường của cửa
+     hàng phái), `repute_kinds`.
+  2. `gear_to_buy` need repute: Cái Bang cấp 34, Nghĩa Quân 2 mua Ngọc Thiền Bội 1294; cấp 44, Nghĩa Quân 3 mua món bậc
+     cao hơn; chưa đủ mức, chưa có danh vọng, thiếu tiền, đang mặc món bằng điểm thì không; phái 1 chỉ cửa hàng 37;
+     `repute_kinds` lọc và phân thứ tự. Need khác repute không lấy món danh vọng.
+  3. Outfitter: đủ mức thì giao Buyer đúng món và ghi `main-outfit=REPUTE`; `repute_gear` tắt, chưa đủ mức, loại không
+     có trong `repute_gear_kinds`, ngoài dịp thì không; ô trống thì `empty_slot` trước; `gear_steps` đưa `repute` lên
+     đầu thì làm trước; `supplies_short` thì không; tiền dư sau `buy_gear_reserve` không đủ thì không.
+  4. Buyer: đủ mức, đúng phái thì nhận món; chưa đủ mức hoặc phái khác thì không ("no shop offer"); không chỉ định món
+     thì chọn món của phái mình.
+- `module_gameplay_economy_repute_real_config` (`tests/repute_real_config_test.cpp`) trên config thật: Quân Nhu 2711 có
+  đủ 12 dịch vụ phái -> ShopTab đúng script; 1294 đúng; 216–220 không bán; Cái Bang cấp 34 Nghĩa Quân 2 mua được bội ở
+  Quân Nhu, Nghĩa Quân 1 thì không.
+- `behavior_hardcode` PASS; không có mã danh vọng, cửa hàng, phái viết trong code.
 
 ## Contract dùng
 

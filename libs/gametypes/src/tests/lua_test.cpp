@@ -88,10 +88,12 @@ int main() {
     check(find(128) && find(128)->selections == std::vector<int>{1}, "elseif và AddSelection bằng dấu chấm");
     check(find(156) && find(156)->selections == std::vector<int>{11, 30} && find(156)->min_level == 20,
           "hội thoại con: lựa chọn 11 rồi 30, điều kiện cấp");
-    check(!find(25), "cửa hàng nằm trong điều kiện khác thì bỏ");
+    // Contract do-danh-vong: OpenShop ngay trong nhánh "if player:GetFactionID() == N then" là cửa hàng của phái N.
+    check(find(25) && find(25)->faction == 1 && find(25)->selections == std::vector<int>{6}, "cửa hàng trong nhánh phái: faction 1");
+    check(find(128) && find(128)->faction == 0 && find(156) && find(156)->faction == 0, "cửa hàng không điều kiện phái: faction 0");
     check(!find(40) && !find(41), "một nhánh mở hai cửa hàng thì bỏ");
     check(!find(999), "code trong chú thích không tính");
-    check(shop.size() == 2, "chỉ hai cửa hàng chắc chắn; nhánh 77 không có lựa chọn nào dẫn tới");
+    check(shop.size() == 3, "hai cửa hàng chắc chắn và một cửa hàng phái; nhánh 77 không có lựa chọn nào dẫn tới");
     check(lua::analyze(kShop, "OnUse").empty(), "không có OnUse thì không có dịch vụ vật phẩm");
 
     const auto join = lua::analyze(kJoin, "OnOpen");

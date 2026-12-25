@@ -261,9 +261,11 @@ int main(){try{
     using St=e::GearStep;
     check(e::gear_step_by_name("empty_slot")==St::empty_slot&&!e::gear_step_by_name("repute_x")&&e::gear_step_name(St::bag)=="bag",
           "tên bước");
-    check(e::gear_steps({})==std::vector<St>{St::weapon,St::bag,St::empty_slot,St::upgrade,St::enhance},
-          "danh sách rỗng: thứ tự owner chốt (vũ khí, đồ trong túi, ô trống, bậc cao hơn, cường hóa)");
-    check(e::gear_steps({"enhance","lạ","empty_slot","enhance"})==std::vector<St>{St::enhance,St::empty_slot,St::weapon,St::bag,St::upgrade},
+    // Contract do-danh-vong thêm bước repute giữa upgrade và enhance.
+    check(e::gear_steps({})==std::vector<St>{St::weapon,St::bag,St::empty_slot,St::upgrade,St::repute,St::enhance},
+          "danh sách rỗng: thứ tự owner chốt (vũ khí, đồ trong túi, ô trống, bậc cao hơn, đồ danh vọng, cường hóa)");
+    check(e::gear_steps({"enhance","lạ","empty_slot","enhance"})==
+          std::vector<St>{St::enhance,St::empty_slot,St::weapon,St::bag,St::upgrade,St::repute},
           "bước có tên đứng trước, tên lạ và trùng bỏ qua, bước còn lại theo danh mục");
     check(e::gear_occasion_by_name("weak")==e::GearOccasion::weak&&e::gear_occasion_by_name("town")==e::GearOccasion::town&&
           !e::gear_occasion_by_name("always"),"tên dịp mua");
