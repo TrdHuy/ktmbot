@@ -56,6 +56,7 @@ struct World {
     std::vector<std::string> refused;   // ý định nhật ký từ chối (journal=true)
     // journal=true: như nhật ký thật (store.hpp start_gameplay_intent), chỉ nhận một ý định chưa đóng mỗi bot.
     bool journal=false;std::set<std::string> open;
+    bool store_busy=false;              // kho bận: start ném StoreBusy, chưa ghi gì (KiemTheMobile#275)
     std::uint64_t now=1000;
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
@@ -67,6 +68,7 @@ struct World {
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string&){
+            if(store_busy)throw c::StoreBusy("database is locked");
             if(journal&&!open.empty()){refused.push_back(r.capability_id);return false;}
             intents.push_back(r.capability_id);if(journal)open.insert(r.intent_id);return true;
         };

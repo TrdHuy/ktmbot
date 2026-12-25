@@ -96,7 +96,9 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
   - Huyền Tinh chỉ dùng ô có `GCount` 1 (server bỏ cả chồng khi cường hóa, `ItemEnhance.cs:514-518`); thiếu thì mua
     đủ một loại, rẻ nhất.
   - Server không xác nhận trong `reply_ms` (hoặc trả -1 với 50047, "-1" với 50059): đóng ý định là `indeterminate`
-    (hoặc `rejected`), không gửi lại món/NPC đó trong phiên; cường hóa tắt tới phiên sau. Outfitter không làm hỏng
+    (hoặc `rejected`; bộ não đối chiếu lại ý định hết giờ, `src/gameplay/AGENTS.md`). Mặc, tháo, bán mà món vẫn y nguyên
+    thì thử lại, tối đa ba lần mỗi món trong phiên (KiemTheMobile#277). Còn lại không gửi lại món/NPC đó trong phiên; cường
+    hóa tắt tới phiên sau. Outfitter không làm hỏng
     bộ não vì việc phụ; Crafter trả `failed` (nhiệm vụ chế không làm tiếp được).
   - Cường hóa: NPC dã luyện ở map hiện tại trước, không có thì NPC có `(map, npc)` nhỏ nhất, map loại
     `enhance_map_types`.

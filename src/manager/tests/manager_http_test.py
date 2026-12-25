@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 
@@ -149,6 +150,46 @@ with tempfile.TemporaryDirectory(prefix='ktmbot-admin-test-') as d:
         (behavior_dir / 'bots' / 'b1.json').write_text('{bad')
         assert call('GET', '/behavior', params={'scope':'bot','subject':'b1'})[1]['problems']
         (behavior_dir / 'bots' / 'b1.json').unlink()
+
+        # ----- Kho bận (KiemTheMobile#275): tiến trình khác giữ khóa ghi đúng lúc manager nhận lệnh -----
+        look = sqlite3.connect(db, isolation_level=None)
+        def held(seconds, *args, **kwargs):
+            holder = sqlite3.connect(db, isolation_level=None, check_same_thread=False)
+            holder.execute('BEGIN IMMEDIATE')
+            timer = threading.Timer(seconds, holder.rollback)
+            timer.start()
+            began = time.monotonic()
+            try:
+                return call(*args, **kwargs), time.monotonic() - began
+            finally:
+                timer.join()
+                holder.close()
+        desired = lambda: look.execute("SELECT desired FROM bots WHERE id='b1'").fetchone()[0]
+        audits = lambda action: look.execute('SELECT count(*) FROM audit WHERE action=?', (action,)).fetchone()[0]
+        # Bận ngắn: lệnh tự chờ rồi chạy đúng một lần.
+        for step, expect in (('start', 'online'), ('stop', 'offline')):
+            count = audits('desired')
+            (status, body), took = held(.4, 'POST', '/' + step, params={'id': 'b1'})
+            assert (status, body, desired(), audits('desired')) == (200, {'id': 'b1', 'desired': expect}, expect, count + 1), (status, body)
+            assert took > .3, took
+        # Bận lâu: trả lời trong hạn, nói rõ kho bận, chưa ghi gì; gửi lại thì được.
+        count = audits('desired')
+        (status, body), took = held(3, 'POST', '/start', params={'id': 'b1'})
+        assert (status, body) == (400, {'error': 'kho đang bận, thử lại'}), (status, body)
+        assert took < 2.5 and desired() == 'offline' and audits('desired') == count, took
+        assert call('POST', '/start', params={'id': 'b1'})[0] == 200 and desired() == 'online'
+        # Ghi hành vi: file đổi một lần, chỉ dòng lịch sử được làm lại.
+        sha = call('GET', '/behavior', params={'scope': 'bot', 'subject': 'b1'})[1]['sha']
+        count = audits('behavior_set')
+        (status, body), _ = held(.4, 'POST', '/behavior', params={'scope': 'bot', 'subject': 'b1', 'base': sha, 'actor': 'test'}, body={int_key: other})
+        assert status == 200 and audits('behavior_set') == count + 1, body
+        (status, body), _ = held(3, 'POST', '/behavior', params={'scope': 'bot', 'subject': 'b1', 'base': body['sha'], 'actor': 'test'}, body={int_key: None})
+        assert status == 400 and 'đã lưu cấu hình' in body['error'] and not (behavior_dir / 'bots' / 'b1.json').exists(), body
+        # Lỗi khác không bị làm lại.
+        began = time.monotonic()
+        reply, took = call('POST', '/start', params={'id': 'nobody'}), time.monotonic() - began
+        assert reply == (400, {'error': 'Bot does not exist'}) and took < 1, (reply, took)     # làm lại thì mất ít nhất 1 giây
+        look.close()
     finally:
         p.terminate()
         try:
