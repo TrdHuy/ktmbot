@@ -123,6 +123,9 @@ struct Party final : Quiet<g::Capability> {
 };
 struct Rig {
     Shared w;unsigned party=0;bool server_equips=true;unsigned sits=0;
+    std::uint64_t silent_from=0;               // khác 0: từ lúc này không còn nghe server
+    int drop_equips=0;                         // số gói 131 kế tiếp server bỏ ("Thao tác quá nhanh!")
+    std::string open;Log closed;unsigned refused=0;   // nhật ký như Store: một ý định chưa đóng mỗi lúc
     std::shared_ptr<Data> data=std::make_shared<Data>();
     ktmcore::session::Receiver receiver;s::Schema schema;c::SessionIdentity id{"bot","qa",17,2,3};
     std::unique_ptr<FakeBuyer> buyer;std::unique_ptr<c::Brain> brain;
@@ -154,10 +157,18 @@ struct Rig {
         receiver.world.character.role.set(7,w.silver);
     }
     template<class F> void with(F&& f){
-        const c::CoreStateView view{id,&receiver.world,w.now,false};
+        const c::CoreStateView view{id,&receiver.world,silent_from?silent_from:w.now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
-        const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
-        const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
+        const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string&){
+            if(!open.empty()){++refused;return false;}
+            open=r.intent_id;return true;
+        };
+        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string& receipt,bool){
+            if(o.request.intent_id!=open)return false;
+            if(o.phase==c::RequestPhase::indeterminate)return true;      // còn treo, chặn mọi ý định sau
+            if(!o.server_observed||!o.postcondition_verified||receipt.empty())return false;
+            closed.push_back(o.request.capability_id+(o.phase==c::RequestPhase::confirmed?" confirmed":" rejected"));open.clear();return true;
+        };
         const c::Send send=[&](int command,std::span<const std::uint8_t> b){out.push_back({command,std::string(b.begin(),b.end())});return true;};
         c::GameIo io{view,budget,receiver,schema,w.now,start,finish,send};
         f(io);
@@ -175,7 +186,8 @@ struct Rig {
                 auto it=std::find_if(w.bag.begin(),w.bag.end(),[&](const Item& b){return b.db==f.at(2);});
                 check(it!=w.bag.end(),"131 đúng món trong túi");
                 w.log.push_back("mặc "+std::to_string(it->item));
-                if(server_equips){it->slot=f.at(4);sync();observe(131);}
+                if(drop_equips>0)--drop_equips;
+                else if(server_equips){it->slot=f.at(4);sync();observe(131);}
             }else if(command==50008){
                 ++sits;
             }else if(command==50004){
@@ -237,10 +249,28 @@ int main(int argc,char** argv){try{
         Rig r;r.w.slots=1;r.w.bag={{1,184}};r.enter();
         check(r.until(kWalk,1000)&&r.w.log.size()==1,"túi đầy thì đi: "+join(r.w.log));
     }
-    {   // Server bỏ gói mặc: mỗi món chờ tối đa reply_ms, bỏ món đó trong phiên, làm tiếp rồi đi.
+    {   // KiemTheMobile#277 (ktb01d764f1): mặc giày xong, món kế bị server bỏ vì "Thao tác quá nhanh!". Hết giờ chờ thì đối chiếu
+        // với túi đồ của phiên, đóng ý định, mặc lại món đó rồi chơi tiếp.
+        Rig r(R"("buy_gear":false,"reply_ms":3000)");r.w.bag={{1,3154},{2,3401},{3,3144}};r.enter();
+        for(int i=0;i<200&&r.goods_at.empty();++i)r.run(50);
+        r.drop_equips=1;
+        check(r.until(kWalk,30000),"chơi tiếp sau khi bị từ chối: "+join(r.w.log)+" / "+join(r.closed));
+        check(r.refused==0&&r.open.empty(),"không ý định nào treo hay bị nhật ký từ chối");
+        check(r.goods_at.size()==4&&std::all_of(r.w.bag.begin(),r.w.bag.end(),[](const Item& b){return b.slot>=0;}),"thử lại đúng một lần, mặc đủ ba món: "+join(r.w.log));
+        check(r.closed==Log{"economy.equip confirmed","economy.equip rejected","economy.equip confirmed","economy.equip confirmed"},"nhật ký: "+join(r.closed));
+    }
+    {   // Server im lặng từ lúc gửi gói mặc: túi đồ đang có là cũ, không chứng minh được gì, ý định vẫn treo.
+        Rig r(R"("buy_gear":false,"reply_ms":3000)");r.w.bag={{1,3154}};r.server_equips=false;r.enter();
+        for(int i=0;i<200&&r.goods_at.empty();++i)r.run(50);
+        check(r.goods_at.size()==1,"đã gửi gói mặc");
+        r.silent_from=r.goods_at.front();
+        for(int i=0;i<100;++i)r.run(50);
+        check(r.closed.empty()&&!r.open.empty(),"không đóng khi không có bằng chứng: "+join(r.closed));
+    }
+    {   // Server bỏ gói mặc mãi: mỗi lần chờ tối đa reply_ms, thử ba lần rồi bỏ món đó trong phiên, làm tiếp rồi đi.
         Rig r(R"("reply_ms":3000)");r.server_equips=false;r.enter();
-        check(r.until(kWalk,30000),"bị từ chối thì không kẹt: "+join(r.w.log));
-        check(std::count(r.w.log.begin(),r.w.log.end(),"mặc 3154")==1,"không gửi lại món bị từ chối: "+join(r.w.log));
+        check(r.until(kWalk,60000),"bị từ chối thì không kẹt: "+join(r.w.log));
+        check(std::count(r.w.log.begin(),r.w.log.end(),"mặc 3154")==3&&r.refused==0,"thử ba lần rồi thôi: "+join(r.w.log));
     }
     {   // NPC không bán (Buyer đứng không mãi): bỏ từng món sau reply_ms cộng nhịp mua, rồi đi; không thử lại món đã bỏ.
         Rig r(R"("reply_ms":3000)");r.w.shop_open=false;r.enter();

@@ -17,6 +17,7 @@
 #include "../../libs/gametypes/src/contract/activity.hpp"
 #include <algorithm>
 #include <iostream>
+#include <utility>
 
 namespace ktmbot::gameplay {
 namespace brain_detail {
@@ -105,6 +106,9 @@ public:
 class GameBrain final : public contracts::Brain {
     SharedClicks clicks_;
     GoodsGap goods_;
+    std::optional<contracts::OpenIntent> open_;   // ý định đang mở (nhật ký mỗi lúc nhận một), kèm trạng thái trước khi gửi
+    std::uint64_t opened_=0;                      // lúc mở ý định đó
+    bool timed_out_=false;                        // con vừa đóng nó vì hết giờ chờ, trong nhịp này
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
     std::unique_ptr<Hunter> hunter_;
@@ -206,6 +210,21 @@ public:
         // Không gửi khi đang qua cổng/NPC, chờ server xác nhận đổi map, hoặc đang hồi phục.
         return (!mover_->status().busy||mover_->walking())&&!survival_->status().busy;
     }
+    // Một con hết giờ chờ và đóng ý định là chưa rõ (AGENTS.md, "Hết giờ chờ trong phiên"): cuối nhịp, nếu con chưa tự đóng lại
+    // bằng bằng chứng của nó (Mover), đối chiếu với trạng thái server đang có của chính phiên này như khi bật lại bot. Server
+    // im từ lúc gửi thì trạng thái đó là cũ, không phải bằng chứng. Chứng minh được thì đóng hẳn để không chặn việc sau.
+    void reconcile_timeout(const GameIo& outer){
+        if(!std::exchange(timed_out_,false)||!open_)return;
+        const auto open=*std::exchange(open_,std::nullopt);
+        const auto& view=outer.view;const auto& request=open.request;
+        if(!contracts::same_authority(request.session,view.session)||!view.fresh_for(view.session)||view.observed_at_monotonic_ms<=opened_)return;
+        const auto verdict=judge(open,*view.server_state);
+        const bool confirmed=verdict.phase==contracts::RequestPhase::confirmed;
+        if(!confirmed&&verdict.phase!=contracts::RequestPhase::rejected)return;
+        if(!outer.finish({request,verdict.phase,true,true},view.session,"server state after timeout;"+verdict.evidence,false))return;
+        std::cout<<"intent-reconciled=CLOSED id="<<request.intent_id<<" kind="<<request.capability_id
+                 <<" was=timeout result="<<(confirmed?"confirmed":"rejected")<<" "<<verdict.evidence<<" replay=0\n"<<std::flush;
+    }
     // Mọi con gửi qua đây để nhịp click chung thấy cả hội thoại NPC (xem SharedClicks::sent).
     TickResult tick(GameIo& outer)override{
         const contracts::Send send=[&](int command,std::span<const std::uint8_t> body){
@@ -213,8 +232,25 @@ public:
             if(ok){clicks_.sent(command,outer.now_ms);goods_.sent(command,outer.now_ms);}
             return ok;
         };
-        GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,outer.start,outer.finish,send,outer.trace};
-        return decide(io);
+        contracts::StartIntent start;contracts::FinishIntent finish;   // để trống như của worker: các con hỏi !io.start
+        if(outer.start)start=[&](const contracts::ProtocolRequest& request,const std::string& before){
+            if(!outer.start(request,before))return false;
+            open_.emplace();open_->request=request;open_->before_state=before;opened_=outer.now_ms;timed_out_=false;
+            return true;
+        };
+        if(outer.finish)finish=[&](const contracts::ProtocolOutcome& outcome,const contracts::SessionIdentity& current,
+                                   const std::string& receipt,bool reconciled){
+            if(!outer.finish(outcome,current,receipt,reconciled))return false;
+            if(open_&&open_->request.intent_id==outcome.request.intent_id){
+                timed_out_=outcome.phase==contracts::RequestPhase::indeterminate&&outer.now_ms>=outcome.request.deadline_monotonic_ms;
+                if(!timed_out_)open_.reset();
+            }
+            return true;
+        };
+        GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,start,finish,send,outer.trace};
+        const auto result=decide(io);
+        reconcile_timeout(outer);
+        return result;
     }
     TickResult decide(GameIo& io){
         if(failed_)return TickResult::failed;
