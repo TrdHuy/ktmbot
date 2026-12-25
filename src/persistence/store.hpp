@@ -165,8 +165,9 @@ public:
         audit("acquire",id,worker+":"+std::to_string(lease.epoch));tx.commit();return lease;
     }
     bool renew(const std::string& id,const Lease& lease,std::int64_t ttl_ms) override{
-        Statement s(db_,"UPDATE leases SET expires=? WHERE bot_id=? AND worker=? AND epoch=? AND expires>=?");
-        auto now=current_ms();s.integer(1,now+ttl_ms);s.text(2,id);s.text(3,lease.worker);s.integer(4,lease.epoch);s.integer(5,now);
+        Statement s(db_,"UPDATE leases SET expires=? WHERE bot_id=? AND worker=? AND epoch=? AND expires<>0");
+        // Quá hạn mà chưa ai nhận thì vẫn gia hạn được (#261); worker khác nhận thì worker/epoch đã đổi, đã trả thì expires=0.
+        s.integer(1,current_ms()+ttl_ms);s.text(2,id);s.text(3,lease.worker);s.integer(4,lease.epoch);
         require(s.step()==SQLITE_DONE,"Lease renew failed");return sqlite3_changes(db_)==1;
     }
     bool holds(const std::string& id,const Lease& lease) override{

@@ -1,5 +1,5 @@
 // Vòng đời kết nối qua contract, không cần server: SDK không trả lời thì phiên kết thúc (ended, cause network) và không
-// đăng nhập lại; hook on_ended báo không có socket; mất lease là operator_stop; trace không chứa mật khẩu.
+// đăng nhập lại; hook on_ended báo không có socket; dừng khi không còn quyền theo stop_cause (operator_stop hoặc lease_lost); trace không chứa mật khẩu.
 #include "../contract/session.hpp"
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -83,18 +83,27 @@ int main(){
     for(int i=0;i<20;++i){pool->wait(10);c->poll(now_ms(),[](const auto&,const auto&){});}
     expect(c->phase()==ConnectionPhase::ended&&c->metrics().auth_attempts==1&&ends.size()==1,"ended thì không đăng nhập lại");
 
-    // Dừng khi đã mất lease: không phải lỗi, cause operator_stop.
+    // Dừng khi owns_lease false: không phải lỗi; không đặt stop_cause thì operator_stop.
     auto stopped=cfg;stopped.bot_id="b2";bool owns=true;stopped.owns_lease=[&]{return owns;};
     Recorder quiet;stopped.tracer=&quiet;
     auto s=pool->open(stopped);
     s->poll(now_ms(),[](const auto&,const auto&){});
     owns=false;s->end({contracts::SessionEndCause::bot_fault,"bị dừng",0});
     expect(quiet.faults==0,"mất lease thì ghi interrupted by stop, không ghi fault");
-    expect(s->ended()&&s->ended()->cause==contracts::SessionEndCause::operator_stop,"mất lease: cause operator_stop");
+    expect(s->ended()&&s->ended()->cause==contracts::SessionEndCause::operator_stop,"không có stop_cause: operator_stop");
     s->close();
     expect(s->phase()==ConnectionPhase::ended,"close() sau end vẫn ended");
     s->poll(now_ms(),[](const auto&,const auto&){});
     expect(s->phase()==ConnectionPhase::ended,"đã kết thúc thì poll() không đăng nhập lại");
+    // Worker khác đã nhận bot (#261): stop_cause cho lease_lost, cũng không phải lỗi.
+    for(const bool direct:{false,true}){
+        auto taken=stopped;taken.bot_id="b3";taken.stop_cause=[]{return contracts::SessionEndCause::lease_lost;};
+        owns=true;auto t=pool->open(taken);t->poll(now_ms(),[](const auto&,const auto&){});
+        owns=false;t->end({direct?contracts::SessionEndCause::lease_lost:contracts::SessionEndCause::bot_fault,"bị dừng",0});
+        expect(t->ended()&&t->ended()->cause==contracts::SessionEndCause::lease_lost&&quiet.faults==0,"worker khác nhận: lease_lost");
+        t->close();
+        expect(t->ended()->cause==contracts::SessionEndCause::lease_lost,"close() sau đó không đổi nguyên nhân");
+    }
 
     for(const auto* rec:{&tracer,&quiet})for(const auto& line:rec->lines)
         expect(line.find(secret)==std::string::npos,"trace không chứa mật khẩu");

@@ -165,6 +165,8 @@ struct Bot {
     bool running_written = false;
     bool running_fail_logged = false;
     bool policy_allows = true;                        // bot còn ở đúng world được giao
+    std::uint64_t renewed_at = 0;                     // lần cuối nhận hoặc gia hạn được lease
+    bool fenced = false;                              // worker khác đã nhận bot hoặc lease đã trả: mất quyền vĩnh viễn
     bool stopped = false;                             // worker đã dừng bot (người vận hành tắt, mất lease, thoát)
     bool brain_failed = false;
     bool walks_settled = false;                       // đã đối chiếu bước đi dở của phiên trước (#250)
@@ -226,7 +228,24 @@ private:
         return shutdown();
     }
 
-    bool owns(const Bot& bot) { return p_.store.holds(bot.record.id, bot.lease); }
+    // Còn quyền với bot không (AGENTS.md, "Giữ lease khi worker bị đứng"). Lease quá hạn vì máy đứng mà chưa ai nhận thì
+    // gia hạn và chơi tiếp; worker khác đã nhận thì mất quyền vĩnh viễn.
+    bool owns(Bot& bot) {
+        if (bot.fenced) return false;
+        if (p_.store.holds(bot.record.id, bot.lease)) return true;
+        if (!p_.store.renew(bot.record.id, bot.lease, s_.lease_ttl)) {
+            bot.fenced = true;
+            return false;
+        }
+        const auto now = monotonic_ms();
+        say(std::cout, bot.journal, "lease-kept=" + bot.record.id + " epoch=" + std::to_string(bot.lease.epoch) +
+                                        " stalled-ms=" + std::to_string(now - bot.renewed_at));
+        bot.renewed_at = now;
+        return true;
+    }
+    static contracts::SessionEnd lost() {
+        return {contracts::SessionEndCause::lease_lost, "worker khác đã nhận bot", 0};
+    }
 
     void admit(std::uint64_t now) {
         auto bots = p_.store.bots(world_);
@@ -236,9 +255,11 @@ private:
             if (wanted.contains(it->first)) { ++it; continue; }
             auto& bot = *it->second;
             totals_[it->first] = {bot.connection->metrics().hb_sent, bot.connection->metrics().hb_ack};
+            const bool mine = owns(bot);
+            if (!mine) bot.connection->end(lost());
             stop(bot, "bot dừng");
             p_.store.release(bot.record.id, bot.lease);
-            p_.store.mark_status(bot.record.id, "offline");
+            if (mine) p_.store.mark_status(bot.record.id, "offline");
             say(std::cout, bot.journal, "bot-stopped=" + it->first);
             it = active_.erase(it);
         }
@@ -283,6 +304,7 @@ private:
         Bot* self = bot.get();
         bot->record = b;
         bot->lease = lease;
+        bot->renewed_at = monotonic_ms();
         bot->tracer = &p_.traces.bot(b.id);
         bot->config = values_of(pol);
         bot->tracer->enable(trace_on(bot->config));
@@ -318,6 +340,9 @@ private:
         cfg.owns_lease = [this, self] {
             auto record = p_.store.bot(self->record.id);
             return record && record->desired == "online" && owns(*self);
+        };
+        cfg.stop_cause = [this, self] {
+            return owns(*self) ? contracts::SessionEndCause::operator_stop : contracts::SessionEndCause::lease_lost;
         };
         cfg.assign_role = [this, self](std::int64_t role) {
             return owns(*self) && p_.store.update_role(self->record.id, role);
@@ -405,9 +430,10 @@ private:
             } catch (const std::exception& e) {
                 journal_error(*self, "session-end", e.what());
             }
-            const bool operator_stop = end.cause == contracts::SessionEndCause::operator_stop;
-            if (self->sink) self->sink->disconnected(operator_stop ? "bot dừng" : "bot mất kết nối");
-            if (!operator_stop && owns(*self)) {
+            const bool stopping = end.cause == contracts::SessionEndCause::operator_stop ||
+                                  end.cause == contracts::SessionEndCause::lease_lost;
+            if (self->sink) self->sink->disconnected(stopping ? "bot dừng" : "bot mất kết nối");
+            if (!stopping && owns(*self)) {
                 p_.store.mark_status(self->record.id, "disconnected");
                 clear_running(*self);
             }
@@ -422,6 +448,9 @@ private:
         p_.store.mark_status(b.id, "starting");
     }
 
+    // Lease vừa quá hạn và đã gia hạn lại được: việc bị từ chối vì quá hạn làm lại được một lần.
+    bool lapsed(Bot& bot) { return !bot.fenced && !p_.store.holds(bot.record.id, bot.lease) && owns(bot); }
+
     // Nhật ký ý định (ghi trước khi gửi, kèm lease) và đường gửi gói của bộ não.
     void bind_io(Bot& bot) {
         Bot* self = &bot;
@@ -429,6 +458,8 @@ private:
             bool ok = false;
             try {
                 ok = p_.store.start_gameplay_intent(request, self->lease, before);
+                // Store đòi lease còn hạn: vừa quá hạn mà vẫn còn quyền thì gia hạn rồi ghi lại.
+                if (!ok && lapsed(*self)) ok = p_.store.start_gameplay_intent(request, self->lease, before);
             } catch (const std::exception& e) {
                 journal_error(*self, "store", e.what());
                 throw;
@@ -451,6 +482,8 @@ private:
             bool ok = false;
             try {
                 ok = p_.store.finish_gameplay_intent(outcome, current, self->lease, receipt, reconciled);
+                if (!ok && lapsed(*self))
+                    ok = p_.store.finish_gameplay_intent(outcome, current, self->lease, receipt, reconciled);
             } catch (const std::exception& e) {
                 journal_error(*self, "store", e.what());
                 throw;
@@ -575,13 +608,16 @@ private:
     void renew() {
         for (auto it = active_.begin(); it != active_.end();) {
             auto& bot = *it->second;
-            if (!p_.store.renew(bot.record.id, bot.lease, s_.lease_ttl)) {
+            if (!owns(bot) || !p_.store.renew(bot.record.id, bot.lease, s_.lease_ttl)) {
+                bot.fenced = true;
                 bot.tracer->fault("lease lost");
                 say(std::cerr, bot.journal, "worker-fenced=" + it->first);
+                bot.connection->end(lost());
                 stop(bot, "bot dừng");
                 it = active_.erase(it);
                 continue;
             }
+            bot.renewed_at = monotonic_ms();
             ++it;
         }
     }
@@ -650,7 +686,7 @@ private:
     }
     // Contract bản config đang chạy (config/README.md, "Bản đang chạy"): ghi bản bot đang giữ; lỗi ghi không dừng bot.
     void put_running(Bot& bot) {
-        if (!bot.live || bot.stopped || bot.brain_failed) return;
+        if (!bot.live || bot.stopped || bot.brain_failed || !owns(bot)) return;
         contracts::RunningBehavior row{bot.record.id, p_.worker_id, bot.live->sha(), bot.live->json(),
                                        bot.behavior_applied_ms, std::int64_t(wall_ms()), !bot.behavior_invalid,
                                        bot.behavior_problems};
@@ -684,6 +720,7 @@ private:
 
     void poll(Bot& bot) {
         if (bot.stopped) return;
+        if (!owns(bot)) { bot.connection->end(lost()); return; }
         const auto now = monotonic_ms();
         try {
             bot.connection->poll(now, [&](const ktmcore::serialization::Frame& frame,
@@ -755,15 +792,12 @@ private:
 
     void tick(Bot& bot) {
         if (bot.stopped || bot.brain_failed || bot.connection->phase() != contracts::ConnectionPhase::online) return;
+        if (!owns(bot)) { bot.connection->end(lost()); return; }
         const auto now = monotonic_ms();
         if (!bot.walks_settled && !(bot.walks_settled = settle_earlier_walks(bot))) return;
         try {
             // Xung vị trí/tầm nhìn bình thường, chỉ khi bộ não không chờ server xác nhận di chuyển.
             if (bot.brain->scene_pulse_allowed()) {
-                if (!owns(bot)) {
-                    bot.connection->end({contracts::SessionEndCause::operator_stop, "mất lease", 0});
-                    return;
-                }
                 if (!bot.connection->tick_scene(now, wall_ms())) {
                     bot.connection->end({contracts::SessionEndCause::bot_fault, "không gửi được xung vị trí", 0});
                     return;
@@ -773,6 +807,7 @@ private:
             log_activity(bot);
             switch (result) {
             case contracts::TickResult::failed: {
+                if (!owns(bot)) { bot.connection->end(lost()); return; }   // bộ não hỏng vì mất quyền giữa nhịp
                 // Bộ não ngừng chơi; bot vẫn đứng trong game (nhịp tim vẫn chạy), không đăng nhập lại.
                 bot.brain_failed = true;
                 const auto reason = bot.brain->status().reason;
@@ -826,9 +861,11 @@ private:
             std::cout << "worker-bot=" << id << " role=" << bot->connection->identity().role_id
                       << " frames=" << m.frames << " heartbeat=" << m.hb_sent << "/" << m.hb_ack
                       << " logins=" << m.auth_attempts << "\n";
+            const bool mine = owns(*bot);
+            if (!mine) bot->connection->end(lost());
             stop(*bot, "bot dừng");
             p_.store.release(id, bot->lease);
-            p_.store.mark_status(id, "offline");
+            if (mine) p_.store.mark_status(id, "offline");
         }
         active_.clear();
         p_.traces.flush_all();
