@@ -79,10 +79,11 @@ int main(){try{
         w.tick(*o,4000);
         check(w.count(131)==2,"đủ 5000 ms thì mặc mũ");
     }
-    {   // Không có vũ khí đúng loại: mua qua Buyer món rẻ nhất mặc được (bỏ chùy cần cấp 20 dù rẻ hơn). Ghi rõ
-        // trade_money bound vì mặc định đổi sang bound_then_silver (PR mặc định trang-bi-theo-cap).
+    {   // Không có vũ khí đúng loại: mua qua Buyer món rẻ nhất mặc được (bỏ chùy cần cấp 20 dù rẻ hơn). Contract
+        // trang-bi-theo-cap: lượt mua (dịp login) chỉ tới NPC trong buy_gear_max_hops chặng, nên đứng ở map 6 có NPC bán;
+        // ghi rõ trade_money bound vì PR mặc định đổi sang bound_then_silver.
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound")");
-        w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
+        w.bind(6,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].offer.item==10&&b.goals[0].count==1&&w.sent.empty(),"giao Buyer mua chùy mặc được");
         check(!b.goals[0].allow_silver,"trade_money bound: chỉ bạc khóa");
