@@ -322,6 +322,24 @@ void alternating(){   // Thử trên QA 175, 26/12/2026 00:58:45: hai quái nhi�
     CHECK(g.until([&]{return g.shots.size()==n+2;},15),"hai đòn kế");
     CHECK(g.shots[n].struck==m010&&g.quest(g.shots[n+1])&&g.shots[n+1].target==m010&&g.m.goals.empty(),"trúng ngay con vừa chắn");
 }
+void near_left(){   // QA 175, 26/12/2026 02:21:15: rời (7515,2439), tới (7137,1890) thì quái thường 992 ở (7168,1940) chắn 3 đòn liền. Nó
+    // cách chỗ vừa rời 608, trong vùng tránh 658, nên bot từng không nhắm nó.
+    constexpr I m992=2130774992,m981=2130774981;
+    Sim f;f.follows=false;f.m.put({7515,2439});f.w.receiver.world.population.monsters.clear();
+    f.mob(elite,{7573,2451},67000,1);
+    f.mob(m992,{7600,2700},1675);f.mob(2130774996,{7300,2650},1675);f.mob(2130774998,{7700,2300},1675);
+    f.mob(m981,{7004,1697},9000);f.mob(2130774988,{6900,1750},9000);f.mob(2130774979,{6850,1650},9000);
+    CHECK(f.until([&]{return f.hits()>=2;},30)&&f.m.goals.size()==1&&f.shots.back().target==m981,"dời rồi đánh trúng 981");
+    CHECK(gap(f.m.at(),{7137,1890})<=5,"đứng đúng chỗ trong ca thật");
+    f.m.put({7137,1890});f.move(m992,{7168,1940});const auto n=f.shots.size();
+    CHECK(f.until([&]{return f.shots.size()>=n+10;},40),"đánh tiếp");
+    CHECK(f.shots[n].target==m981&&f.shots[n].struck==m992,"992 hứng đòn");
+    for(auto k=n+1;k<n+10;++k)CHECK(f.shots[k].target==m992&&f.quest(f.shots[k]),"nhắm 992 ngay đòn sau và đánh tới cùng");
+    CHECK(f.m.goals.size()==1,"không phải dời lần nữa");
+    f.move(m992,{7480,2400});const auto k0=f.shots.size();   // nó lùi về chỗ cũ, cạnh Tinh Anh
+    CHECK(f.until([&]{return f.shots.size()>=k0+3;},20)&&f.m.goals.size()==1,"không đuổi theo về chỗ vừa rời");
+    CHECK(f.shots.back().target!=m992&&f.quest(f.shots.back()),"đánh con khác tại chỗ");
+}
 void configured(){   // hunt_blocked_limit chỉnh được, đọc ở mỗi quyết định.
     for(const std::size_t n:{1u,5u}){
         Sim f(",\"hunt_blocked_limit\":"+std::to_string(n));
@@ -331,6 +349,6 @@ void configured(){   // hunt_blocked_limit chỉnh được, đọc ở mỗi qu
 }
 }
 int main(){try{
-    ticket_case();far_home();in_front();once();cornered();relentless();free_again();killable();alternating();configured();
+    ticket_case();far_home();in_front();once();cornered();relentless();free_again();killable();alternating();near_left();configured();
     std::cout<<"combat-blocked=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-blocked=FAIL "<<e.what()<<"\n";return 1;}}
