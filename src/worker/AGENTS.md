@@ -214,7 +214,8 @@ Máy đứng lâu hơn `KTM_BOT_LEASE_TTL_MS` thì lease quá hạn, nhưng khi 
 - `ConnectionConfig::stop_cause` cho session biết `owns_lease` trả false vì người vận hành tắt hay vì mất lease.
 
 Tiêu chí xong: `tests/lease_stall_criteria_test.cpp` ở gốc (CTest `lease_stall_criteria`, worker với Store SQLite thật và
-kết nối giả), cờ `KTMBOT_LEASE_STALL_CRITERIA`; PR cài đặt bỏ cờ.
+kết nối giả), chạy ở mọi lần build. Bộ não báo `failed`, hoặc còn ý định treo không chứng minh được, đúng lúc worker khác đã nhận
+bot thì worker cũ cũng theo nhánh `false` ở trên: không ghi `quarantined`, không ghi audit.
 
 ## Contract thao tác treo (KiemTheMobile#250)
 

@@ -91,6 +91,11 @@ class Connection final : public contracts::GameConnection {
     }
     void trace_fault(std::string_view reason){if(cfg_.tracer)cfg_.tracer->fault(reason);}
     bool lease_ok()const{return cfg_.owns_lease&&cfg_.owns_lease();}
+    // owns_lease trả false: người vận hành tắt bot hay worker khác đã nhận (#261).
+    contracts::SessionEndCause stop_cause()const{return cfg_.stop_cause?cfg_.stop_cause():contracts::SessionEndCause::operator_stop;}
+    static bool stopping(contracts::SessionEndCause c){
+        return c==contracts::SessionEndCause::operator_stop||c==contracts::SessionEndCause::lease_lost;
+    }
     contracts::SessionIdentity full_identity()const{
         return {cfg_.bot_id,cfg_.world_id,role_,cfg_.lease_epoch,auth_generation_};
     }
@@ -343,7 +348,7 @@ class Connection final : public contracts::GameConnection {
         }
         if(phase_==Phase::region_play&&region_enter_at_&&now>=region_enter_at_){
             region_enter_at_=0;
-            if(!lease_ok()){end({contracts::SessionEndCause::operator_stop,"mất lease khi đổi map",0});return;}
+            if(!lease_ok()){end({stop_cause(),"bot dừng khi đổi map",0});return;}
             if(!peer_||!send_frame({124,{}})){end({contracts::SessionEndCause::bot_fault,"không gửi được 124 khi đổi map",0});return;}
             phase(Phase::region_sync,"portal-region-sync");
             std::cout<<"b1-portal-region=ENTER_QUEUED role="<<role_<<" generation="
@@ -419,7 +424,7 @@ public:
         for(auto& result:std::exchange(auth_results_,{})){
             if(cfg_.owns_lease&&!cfg_.owns_lease()){
                 // Chưa có socket: người vận hành đã tắt bot trong lúc đăng nhập SDK.
-                end({contracts::SessionEndCause::operator_stop,"bot dừng khi đang đăng nhập",0});return;
+                end({stop_cause(),"bot dừng khi đang đăng nhập",0});return;
             }
             try{on_auth(result);}catch(const std::exception& e){fail(e.what());}
         }
@@ -456,14 +461,14 @@ public:
         if(ended_)return;
         const bool owned=!cfg_.owns_lease||cfg_.owns_lease();
         // Mất lease (người vận hành tắt, worker khác nhận bot) trong lúc lỗi: lỗi đó không phải nguyên nhân.
-        if(!owned&&end.cause!=contracts::SessionEndCause::operator_stop)
-            end={contracts::SessionEndCause::operator_stop,"bot dừng: "+end.reason,end.server_code};
+        if(!owned&&!stopping(end.cause))
+            end={stop_cause(),"bot dừng: "+end.reason,end.server_code};
         if(phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync)
             metrics_.online_ms+=monotonic_ms()-start_online_;
         if(request_tracker_.status()==proto::RequestTracker::Status::waiting &&
            request_tracker_.command()==102)creation_indeterminate_=true;
         metrics_.error=end.reason;
-        if(end.cause==contracts::SessionEndCause::operator_stop)trace("phase","interrupted by stop: ",end.reason);
+        if(stopping(end.cause))trace("phase","interrupted by stop: ",end.reason);
         else trace_fault(end.reason);
         std::cout<<"session-ended="<<cfg_.bot_id<<" cause="<<contracts::session_end_cause_name(end.cause)
                  <<" code="<<end.server_code<<" online="<<was_online_<<" generation="<<auth_generation_

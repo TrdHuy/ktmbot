@@ -33,7 +33,7 @@ void add_bot(c::Store& store, const std::string& id, I role) {
 }
 
 // Chỗ worker bị đứng trong một vòng.
-enum class At { wait, poll, before_start, before_send, before_finish };
+enum class At { wait, poll, before_start, before_send, before_finish, brain_fails, judging };
 
 struct Track {
     int logins = 0;
@@ -44,6 +44,7 @@ struct Track {
     bool stall = false;                         // đứng một lần ở chỗ `at`
     At at = At::wait;
     std::function<void()> during;               // chạy trong lúc đứng
+    bool fail = false;                          // bộ não báo failed ở nhịp kế
     void hit(At here) {
         if (!stall || at != here) return;
         stall = false;
@@ -137,6 +138,7 @@ struct Worker final : c::Brain {
     int number = 0;
     explicit Worker(Track& t) : track(t) {}
     c::TickResult tick(c::GameIo& io) override {
+        if (track.fail) { track.hit(At::brain_fails); return c::TickResult::failed; }
         if (pending) {
             track.hit(At::before_finish);
             if (io.finish({*pending, c::RequestPhase::confirmed, true, true}, io.view.session, "server said so", false)) ++track.done;
@@ -159,7 +161,11 @@ struct Worker final : c::Brain {
         if (pending) (void)f({*pending, c::RequestPhase::indeterminate, false, false}, pending->session, "session ended", false);
         pending.reset();
     }
-    c::CapabilityStatus status() const override { return {false, ""}; }
+    c::CapabilityStatus status() const override { return {false, track.fail ? "brain lost its lease" : ""}; }
+    c::IntentVerdict judge_intent(const c::OpenIntent&, const c::GameIo&) const override {
+        track.hit(At::judging);
+        return {c::RequestPhase::indeterminate, "reason=no-proof"};
+    }
     std::string activity() const override { return "main_quest"; }
     bool scene_pulse_allowed() const override { return true; }
     bool role_loaded(const c::GameIo&) override { return true; }
@@ -299,6 +305,51 @@ void taken_over(At at) {
     if (failures) std::cerr << "  chỗ đứng " << int(at) << "\n";
 }
 
+// Bộ não hỏng (failed), hoặc ý định treo của phiên trước không chứng minh được, đúng lúc worker khác vừa nhận b1: worker
+// cũ dừng với lease_lost, không cách ly bot của worker mới (trạng thái, audit). `taken` false là ca đối chứng: chưa ai
+// nhận thì vẫn cách ly như thường.
+void brain_fails_when_taken(At at, bool taken) {
+    Rig rig;
+    auto other = ktmbot::persistence::open_store(rig.path);
+    c::Lease theirs;
+    auto& b1 = rig.tracks["b1"];
+    b1.at = at;
+    if (taken) b1.during = [&] {
+        theirs = other->acquire("b1", "wk-other", 60000, 100);
+        other->mark_status("b1", "online-elsewhere");
+    };
+    if (at == At::judging) {                    // phiên trước để lại một ý định treo
+        const auto old = other->acquire("b1", "wk-old", kTtl, 100);
+        const c::SessionIdentity id{"b1", "qa", 7, std::uint64_t(old.epoch), 1};
+        CHECK(other->start_gameplay_intent({id, "b1.combat.cast", "main-1-1-1-hunt-cast", 1, true}, old, "hp=1"));
+        other->release("b1", old);
+        b1.stall = true;
+    }
+    int before = -1;
+    std::string status;
+    rig.pool.step = [&] {
+        if (at == At::brain_fails && !b1.fail) {
+            if (b1.done >= 3) b1.fail = b1.stall = true;
+            return false;
+        }
+        if (b1.stall) return false;
+        if (before < 0) before = rig.tracks["b2"].done;
+        if (rig.tracks["b2"].done <= before + 40) return false;
+        status = other->bot("b1")->status;      // trước khi worker thoát (lúc đó mới ghi offline)
+        return true;
+    };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out);
+    CHECK(b1.logins == 1 && rig.tracks["b2"].logins == 1);
+    CHECK(status == (taken ? "online-elsewhere" : "quarantined"));
+    CHECK(other->audits("quarantined", "b1", 10).size() == (taken ? 0u : 1u));
+    CHECK(rig.logged("brain-failed=b1") == (taken ? 0u : 1u));
+    CHECK(rig.logged("worker-fenced=b1") == (taken ? 1u : 0u));
+    CHECK(rig.logged("bot-session=logout bot=b1 role=7 cause=lease_lost") == (taken ? 1u : 0u));
+    if (taken) CHECK(theirs.granted && other->holds("b1", theirs) && other->bot("b1")->status == "online-elsewhere");
+    if (failures) std::cerr << "  chỗ đứng " << int(at) << " bị nhận " << taken << "\n";
+}
+
 // Server đã đóng kết nối trong lúc đứng: báo mất kết nối đúng nguyên nhân, không tự đăng nhập lại.
 void server_closed_meanwhile() {
     Rig rig;
@@ -346,6 +397,7 @@ int main() {
     store_rules();
     for (const At at : {At::wait, At::poll, At::before_start, At::before_send, At::before_finish}) alone_keeps_the_session(at);
     for (const At at : {At::wait, At::poll, At::before_start, At::before_send, At::before_finish}) taken_over(at);
+    for (const At at : {At::brain_fails, At::judging}) for (const bool taken : {true, false}) brain_fails_when_taken(at, taken);
     server_closed_meanwhile();
     operator_stops_meanwhile();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
