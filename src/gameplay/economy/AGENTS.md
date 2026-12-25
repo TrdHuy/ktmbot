@@ -151,7 +151,7 @@ Outfitter:
     `route_*`;
   - `money` = bạc khóa (RoleData 41) cho `bound_silver`, bạc (RoleData 7) cho `silver`; `allow_silver` theo
     `trade_money`; `max_spend` = `buy_max_spend`; `reserve` = `buy_gear_basic_reserve` cho
-    bước `empty_slot`, `buy_gear_reserve` cho bước `upgrade`.
+    cả bước `empty_slot` và `upgrade`.
 
   `gear_to_buy` có món và túi còn ít nhất một ô trống thì giao Buyer `PurchaseGoal{offer, số đang có + 1, 0,
   allow_silver, "outfit gear slot <tên vị trí>"}`; Buyer đi tới NPC, mua, rồi lượt sau `better_equipment` mặc món mới.
@@ -185,7 +185,7 @@ sai loại (khi kỹ năng cho tay không); chọn ngũ hành của món mua đ�
     dịp (chỉ trận bắt đầu sau lúc đóng).
 - Luật tiền: mọi lần mua (vũ khí, trang bị, Huyền Tinh) và tiền công cường hóa: bạc khóa trước, hết thì bạc thường khi
   `trade_money = bound_then_silver`; số dư loại tiền trả sau khi trả không dưới khoản giữ của bước:
-  `buy_gear_basic_reserve` cho `weapon`, `empty_slot`; `buy_gear_reserve` cho `upgrade`, `repute`, `enhance`
+  `buy_gear_basic_reserve` cho `weapon`, `empty_slot`, `upgrade`; `buy_gear_reserve` cho `repute`, `enhance`
   (KiemTheMobile#264: đồ cửa hàng 1 bạc nhưng bot cấp thấp chỉ có khoảng 500 bạc thường). Món đang chờ tiền là món mà giá
   cộng khoản giữ của chính bước đó vượt số dư. Bước `enhance` (và
   bước đồ danh vọng) chỉ khi các bước `weapon`, `empty_slot`, `upgrade` không có món mua được với số dư hiện tại, và chỉ
@@ -229,8 +229,8 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
      `faction_join` khi phái từ 0 sang 7 (mua Triền Thủ); `town` ở map `village` mua, ở map `fight` không đi về thôn;
      `weak` khi chết `weak_deaths` lần trong khoảng đếm hoặc `fight_ms` không dưới `weak_kill_ms`; lượt mua đóng khi hết
      việc, sau đó không mua tới dịp mới. `bot_weak`, `gear_occasion_by_name` đúng ở biên.
-  7. Luật tiền: `buy_gear_basic_reserve` chặn mua vũ khí và lấp ô trống (khi đó tháo kiếm), `buy_gear_reserve` không chặn
-     hai bước này nhưng chặn `upgrade` (ca `tests/gear_criteria_test.cpp` sau cờ `KTMBOT_BASIC_RESERVE_CRITERIA`); còn ô trống mua được thì chưa cường hóa; hết việc
+  7. Luật tiền: `buy_gear_basic_reserve` chặn mua vũ khí (khi đó tháo kiếm), lấp ô trống và nâng cấp; `buy_gear_reserve`
+     không chặn ba bước này nhưng chặn cường hóa, đồ danh vọng (ca `tests/gear_criteria_test.cpp`); còn ô trống mua được thì chưa cường hóa; hết việc
      mua thì cường hóa; `supplies_short` thì không cường hóa; tiền công làm số dư dưới `buy_gear_reserve` thì không;
      `spare_money` trừ tiền giữ lại và giá món đang chờ.
   8. Cổng sẵn sàng: `ready_gate` bật, bot cấp 27 đồ cấp 3 thiếu thắt lưng, không có dịp nào (`buy_gear_occasions`

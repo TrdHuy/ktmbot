@@ -110,8 +110,6 @@ if(BUILD_TESTING)
   add_test(NAME gameplay_intent COMMAND ktmbot-gameplay-intent-test)
   add_ktmbot_gameplay_test(gameplay_projection tests/gameplay_projection_test.cpp)
   target_link_libraries(ktmbot-gameplay_projection-test PRIVATE ZLIB::ZLIB)
-  # Tiêu chí của contract khoản giữ cho đồ cơ bản (KiemTheMobile#264): PR cài đặt bỏ cờ.
-  option(KTMBOT_BASIC_RESERVE_CRITERIA "Chạy tiêu chí contract buy_gear_basic_reserve" OFF)
   # Cây module (architecture §8): mỗi module có target contract INTERFACE và test contract riêng.
   # Cổng kiến trúc architecture_gate (§8.1) ép quy tắc trên mọi module của src/ và libs/.
   file(GLOB_RECURSE KTMBOT_MODULE_AGENTS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src" CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*/AGENTS.md")
