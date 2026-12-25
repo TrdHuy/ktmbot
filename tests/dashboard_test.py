@@ -183,6 +183,26 @@ class SourceTest(unittest.TestCase):
         self.write_log(self.change_line('ab', 6, 38), self.change_line('a', 1, 30), mode='a')
         self.assertEqual((self.bot('a')['map'], self.bot('ab')['map']), (30, 38))
 
+    def test_blocked_bot_says_why_and_since_when(self):
+        # #249: bot vẫn "Đang chơi" nhưng chính tuyến đứng yên; dòng thử lại định kỳ giữ nguyên mốc bắt đầu.
+        add_bot(self.db, 'a', 7)
+        add_bot(self.db, 'ab', 8)
+        at = lambda second, text, bot='a': f'{text} at=2026-12-25T16:04:{second:02}.000+0700 bot={bot}'
+        lost = 'main-hunt=UNREACHABLE actor=101 monster=2026 map=38 x=1 y=2 hero-x=3 hero-y=4 distance=5 task=141 reason=no-approach'
+        self.write_log(at(10, 'main-step=QUEUED task=141 kind=hunt-cast'), at(20, lost),
+                       at(21, 'main-quest=BLOCKED reason=no reachable hunt approach'), at(36, lost),
+                       at(37, 'main-step=QUEUED task=141 kind=food item=128 db=1'), at(37, 'main-step=CONFIRMED task=141 kind=food generation=1'),
+                       at(37, 'main-step=QUEUED task=141 kind=move', 'ab'))
+        self.assertEqual((self.bot('a')['state'], self.bot('ab')['blocked']), ('online', None))
+        self.assertEqual(self.bot('a')['blocked'], {'reason': 'Không có đường tới quái nhiệm vụ, bot thử lại định kỳ', 'since': 1798189460000})
+        self.write_log(at(50, 'main-step=QUEUED task=141 kind=move'), mode='a')
+        self.assertIsNone(self.bot('a')['blocked'])
+        # Lý do thoáng qua của mỗi đòn (chờ hồi chiêu) không báo là bị chặn.
+        self.write_log(at(51, 'main-quest=BLOCKED reason=waiting for observed skill or action cooldown'), mode='a')
+        self.assertIsNone(self.bot('a')['blocked'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('blockedText(b'), 2)   # hàng trong bảng và ô Trạng thái ở trang chi tiết
+
     def test_offline_map_is_the_last_known_and_login_updates_it(self):
         add_bot(self.db, 'a', 7, desired='offline', status='offline', lease=None)
         # Biên nhận cũ của server không được đè map mới hơn trong log.
@@ -425,6 +445,10 @@ class BehaviorFormTest(unittest.TestCase):
         stuck = ['main-step=QUEUED task=1', 'main-quest=BLOCKED reason=next task conditions not met at=2026-12-21T22:00:00.000+0700 bot=a']
         self.assertIn('Chờ đủ điều kiện', behavior.waiting(stuck))
         self.assertIsNone(behavior.waiting(stuck + ['main-step=QUEUED task=2']))
+        # #249: dòng thử lại định kỳ không phải là tiến triển.
+        hunt = ['main-quest=BLOCKED reason=no reachable hunt approach: route not found', 'main-hunt=UNREACHABLE actor=9 monster=2026']
+        self.assertIn('Không có đường tới quái', behavior.waiting(hunt))
+        self.assertIsNone(behavior.waiting(hunt + ['main-hunt=HIT skill=21']))
 
     def test_invalid_file_shows_running_values(self):
         # Ca 3b của PR #81: file bot sai, manager không hợp nhất được (values rỗng) nhưng worker báo bản đang chạy.

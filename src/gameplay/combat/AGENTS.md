@@ -41,6 +41,17 @@ Nhịp độc 0 sát thương (#247): đòn có sát thương độc để lại
 thương, số âm, né mà có sát thương...) vẫn đóng `indeterminate`; dòng `main-hunt=AMBIGUOUS` và nhật ký ghi
 `hit-kind=`, `damage=`, `hp=` của kết quả bị từ chối, thêm `accepted-*` khi trước đó đã nhận một kết quả.
 
+Quái không tới được (#249): server cho quái dừng trong ô bị chặn (đường hai điểm, chỉ kiểm ô đích của chặng), còn client
+(`SkillManager_UseSkill.cs:558-600`) và server chỉ xét khoảng cách khi ra đòn.
+- `Terrain::strikes(from, to)` thay `clear` khi xét đánh được: quái ở ô đi được thì như `clear`; quái ở ô bị chặn thì
+  đường thẳng được đi vào chính khối cản chứa quái, không được xuyên khối cản khác. Đòn đầu vào con như vậy log
+  `main-hunt=DIRECT`. Ngoài tầm thì thử điểm về phía bot rồi 8 điểm quanh quái, cách quái 0,45 tầm.
+- Không chỗ nào đánh được (không có đường, hoặc đòn vào quái ở ô bị chặn không có kết quả) thì bỏ con đó trong
+  `reply_ms`, log `main-hunt=UNREACHABLE actor= monster= map= x= y= hero-x= hero-y= distance= blocked-cell= retry-ms=
+  task= reason=`. Nhịp sau chọn con khác. Hết hạn, hoặc quái đổi chỗ quá `arrival_tolerance`, thì xét lại con đó.
+- Mọi quái đang thấy đều bị bỏ thì sang vùng quái khác ngay, không chờ quái hiện ra. Không vùng nào tới được thì báo
+  `main-quest=BLOCKED reason=no reachable hunt approach` (kèm lý do của Mover) và thử lại mỗi `reply_ms`.
+
 Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter giữ mục tiêu nhưng không đánh, không đi, không
 bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)
 đóng `rejected` bằng snapshot (`role-dead=1`). Survival hồi sinh, rồi Hunter săn tiếp (đi lại qua Mover nếu cần).

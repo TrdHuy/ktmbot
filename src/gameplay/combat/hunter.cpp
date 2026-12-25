@@ -30,6 +30,7 @@ class BasicHunter final : public Hunter {
         contracts::ProtocolRequest request;
         int map=0,skill=0;
         std::int64_t actor=-1;
+        bool direct=false;   // quái đứng trong ô bị chặn (#249)
         CastCommand attack;
         HuntReceipt hit;
     };
@@ -59,6 +60,12 @@ class BasicHunter final : public Hunter {
     // nhịp storyboard 200 ms gần nhất, bỏ qua vị trí trong C413). Đòn kế tiếp với quái này đi một chặng C107 trước để
     // server đi lại từ vị trí bot đang tin, rồi mới đánh; không vào lại game.
     int resync_actor_=0;
+    // #249: quái không có chỗ đứng nào đánh được. Bỏ con đó tới hết hạn (reply_ms) hoặc tới khi nó đổi chỗ, để chọn con
+    // khác hoặc sang vùng quái khác; hết hạn thì xét lại, nên không con nào bị bỏ vĩnh viễn và bot không đứng yên.
+    struct Unreachable { int map=0;geo::Position at;std::uint64_t until=0; };
+    std::map<geo::ActorId,Unreachable> unreachable_;
+    std::uint64_t spawn_retry_=0;      // mọi vùng quái đều không có đường: lần thử kế tiếp (không tìm đường lại mỗi nhịp)
+    geo::ActorId direct_logged_=-1;    // quái trong ô bị chặn đã log main-hunt=DIRECT
     // Client đuổi mục tiêu tới tầm − 20 rồi mới xuất chiêu (SkillManager_UseSkill.cs:575, ChaseTarget(target,
     // skillCastRange - 20)): luật của client, không phải ngưỡng hành vi của bot.
     static constexpr int client_chase_margin=20;
@@ -80,6 +87,36 @@ class BasicHunter final : public Hunter {
         reason_=std::move(why);
     }
     void fail(const std::string& why){failed_=true;reason_=why;std::cout<<"main-quest=FAIL reason="<<why<<"\n"<<std::flush;}
+    // Quái, chỗ đứng của quái và của bot, để log đủ dữ kiện khi bị chặn (#249).
+    std::string spot(int map,geo::ActorId id,geo::Position at,geo::Position here)const{
+        std::ostringstream out;
+        out<<" actor="<<id<<" monster="<<(goal_?goal_->monster:0)<<" map="<<map<<" x="<<int(at.x)<<" y="<<int(at.y)
+           <<" hero-x="<<int(here.x)<<" hero-y="<<int(here.y)<<" distance="<<int((here-at).length());
+        return out.str();
+    }
+    void exclude(const GameIo& io,geo::ActorId id,const std::string& why){
+        const auto& world=*io.view.server_state;const auto& role=world.character.role;
+        const auto mob=world.population.monsters.find(id);
+        target_.denied(id);end_fight();
+        if(mob==world.population.monsters.end()||!mob->second)return;
+        const int map=int(role.number(12));
+        const geo::Position at{float(mob->second->number(6)),float(mob->second->number(7))};
+        const geo::Position here{float(role.number(13)),float(role.number(14))};
+        const auto grid=terrain(map);
+        unreachable_[id]={map,at,io.now_ms+reply_ms()};
+        std::cout<<"main-hunt=UNREACHABLE"<<spot(map,id,at,here)<<" blocked-cell="<<(grid&&!grid->walkable(at)?1:0)
+                 <<" retry-ms="<<reply_ms()<<" task="<<task()<<" reason="<<why<<"\n"<<std::flush;
+    }
+    // Bỏ khỏi danh sách quái đang thấy những con còn trong hạn; trả số con đã bỏ.
+    std::size_t drop_unreachable(std::vector<geo::Monster>& monsters,int map,std::uint64_t now){
+        std::erase_if(unreachable_,[&](const auto& e){return e.second.map!=map||now>=e.second.until;});
+        return std::erase_if(monsters,[&](const geo::Monster& m){
+            const auto it=unreachable_.find(m.id);
+            if(it==unreachable_.end())return false;
+            if((m.point-it->second.at).length()<=arrival_tolerance())return true;
+            unreachable_.erase(it);return false;   // quái đã đổi chỗ: xét lại ngay
+        });
+    }
     bool unresolved(const contracts::FinishIntent& finish,std::string reason="mainline lost receipt; no replay"){
         if(!pending_||!finish)return false;
         return finish({pending_->request,contracts::RequestPhase::indeterminate,false,false},pending_->request.session,reason,false);
@@ -220,12 +257,15 @@ class BasicHunter final : public Hunter {
         return std::string("main-")+std::to_string(io.view.session.lease_epoch)+"-"+
             std::to_string(io.view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-"+action;
     }
-    TickResult drive_mover(GameIo& io){
+    // refusal khác null: chỉ ghi lại lý do Mover không đi được, để nơi gọi thử đích khác rồi báo một lần.
+    TickResult drive_mover(GameIo& io,std::string* refusal=nullptr){
         const auto r=mover_.tick(io);
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
         if(mover_.status().busy)return TickResult::working;
         moving_=false;chase_to_.reset();
-        if(!mover_.arrived()&&!mover_.status().reason.empty())block(mover_.status().reason);
+        if(!mover_.arrived()&&!mover_.status().reason.empty()){
+            if(refusal)*refusal=mover_.status().reason;else block(mover_.status().reason);
+        }
         return TickResult::working;
     }
     bool go(int map,geo::Position at,const std::string& extra){
@@ -293,7 +333,9 @@ class BasicHunter final : public Hunter {
         }else if(hp>=p.attack.target_hp_before){
             // Không ai làm quái mất máu trong lúc chờ: như client đánh hụt mà máu quái không đổi thì đổi mục tiêu
             // (KTAutoFightManager_Logic.cs:513-519). Quái vẫn mất máu (người khác đang đánh) thì đánh tiếp con này.
-            target_.denied(geo::ActorId(p.actor));end_fight();
+            // Quái trong ô bị chặn mà đòn không tới được: bỏ có thời hạn, không đánh hụt mãi một con (#249).
+            if(p.direct)exclude(io,geo::ActorId(p.actor),std::string("no-effect:")+why);
+            else{target_.denied(geo::ActorId(p.actor));end_fight();}
         }
         pending_.reset();next_=now+decision_ms();last_block_.clear();
         return TickResult::working;
@@ -363,7 +405,8 @@ class BasicHunter final : public Hunter {
             }
             // ack 0 (None), 7 (No_Target_Found): client chỉ báo lỗi rồi đổi mục tiêu (KTTCPSkilManager.cs:160-225);
             // vào lại game không sửa được. Bỏ con này, nhịp sau chọn con khác (hoặc chính nó khi chỉ còn nó).
-            target_.denied(geo::ActorId(p.actor));end_fight();
+            if(p.direct)exclude(io,geo::ActorId(p.actor),"ack="+std::to_string(*denied));
+            else{target_.denied(geo::ActorId(p.actor));end_fight();}
             std::cout<<"main-hunt=RETARGET actor="<<p.actor<<" ack="<<*denied<<" task="<<task()<<"\n"<<std::flush;
             next_=now+decision_ms();last_block_.clear();return TickResult::working;
         }
@@ -415,6 +458,7 @@ public:
         if(goal_&&goal_->monster==goal.monster&&goal_->map==goal.map&&goal_->why==goal.why){goal_=goal;return true;}
         if(pending_)return false;
         goal_=goal;attempts_=rejections_=0;wait_until_=0;kills_=0;target_.reset();end_fight();last_block_.clear();resync_actor_=0;
+        unreachable_.clear();spawn_retry_=0;direct_logged_=-1;
         return true;
     }
     void stop()override{
@@ -432,6 +476,7 @@ public:
         const auto& view=io.view;const auto now=io.now_ms;
         if(view.fresh_for(view.session)&&!contracts::same_authority(bound_,view.session)){
             bound_=view.session;cooldowns_.clear();cast_at_.clear();target_.reset();end_fight();resync_actor_=0;
+            unreachable_.clear();spawn_retry_=0;direct_logged_=-1;
         }
         if(pending_)return tick_pending(io);
         // Đang đi tới quái: mỗi nhịp quyết định xem lại quái như client đuổi mục tiêu (KTLeaderMovingManager.cs:50-107):
@@ -472,6 +517,7 @@ public:
         if(!seen){block("alive role or learned skill list not observed");return TickResult::working;}
         auto grid=terrain(map);
         if(!grid){block("hunt requires current-map monster/skill metadata");return TickResult::working;}
+        const auto skipped=drop_unreachable(seen->monsters,map,now);
         geo::Population scene{seen->monsters,{},here,int(role.number(51)),0,false,{}};
         const auto id=target_.select(scene,view.session,task_id(),map,goal_->monster,
                                    float(config_->integer("hunt_target_radius")));
@@ -498,7 +544,7 @@ public:
         // Kỹ năng đầu tiên trong tầm, hết hồi chiêu và được core cho dùng (vũ khí, tầm, mục tiêu) thì đánh.
         std::optional<CastPlan> plan;const Candidate* pick=nullptr;std::string refused;bool in_range=false;
         const bool resync=mob&&id==resync_actor_;
-        if(mob&&!resync&&grid->clear(here,mob->point))for(const auto& c:usable){
+        if(mob&&!resync&&grid->strikes(here,mob->point))for(const auto& c:usable){
             // Đang đuổi thì như client: tới tầm − 20 mới dừng; đứng yên thì đánh khi quái trong tầm.
             if((here-mob->point).length()>float(chasing?c.range-client_chase_margin:c.range))continue;
             in_range=true;
@@ -526,12 +572,16 @@ public:
             block(refused.empty()?"waiting for observed skill or action cooldown":refused);return TickResult::working;
         }
         if(pick){
-            Pending p;p.map=map;p.skill=pick->id;p.actor=id;p.request=plan->command->request;p.attack=std::move(*plan->command);p.hit.begin(p.attack);
+            Pending p;p.map=map;p.skill=pick->id;p.actor=id;p.direct=!grid->walkable(mob->point);p.request=plan->command->request;p.attack=std::move(*plan->command);p.hit.begin(p.attack);
             auto before="task="+task()+";map="+std::to_string(map)+";monster="+std::to_string(goal_->monster)+
                 ";actor="+std::to_string(id)+";hp="+std::to_string(p.attack.target_hp_before)+";skill="+std::to_string(pick->id);
             if(!io.start(p.request,before)){fail("hunt journal admission rejected");return TickResult::failed;}
             target_.admitted(id);++attempts_;
             const auto packet=p.attack.packet;
+            if(p.direct&&id!=direct_logged_){
+                direct_logged_=id;
+                std::cout<<"main-hunt=DIRECT"<<spot(map,id,mob->point,here)<<" blocked-cell=1 task="<<task()<<"\n"<<std::flush;
+            }
             pending_=std::move(p);
             if(!io.send(packet.command,packet.body)){(void)unresolved(io.finish);fail("hunt send failed; no replay");return TickResult::failed;}
             std::cout<<"main-step=QUEUED task="<<task()<<" kind=hunt-cast monster="<<goal_->monster<<" actor="<<id
@@ -547,7 +597,7 @@ public:
             if(length>0){const auto step=delta*(float(range)*0.45f/length);points={mob->point+step,mob->point,mob->point-step};}
             else points={mob->point};
             for(const auto& point:points){
-                if((here-point).length()<=arrival_tolerance()||!grid->walkable(point)||!grid->clear(point,mob->point))continue;
+                if((here-point).length()<=arrival_tolerance()||!grid->walkable(point)||!grid->strikes(point,mob->point))continue;
                 if(!go(map,point,"monster="+std::to_string(goal_->monster)+" actor="+std::to_string(id)+" resync=1"))continue;
                 resync_actor_=0;moving_=true;chase_to_.reset();
                 trace(io,"resync","actor=",id," to-x=",int(point.x)," to-y=",int(point.y));
@@ -555,7 +605,7 @@ public:
                 if(moving_||r!=TickResult::working){++attempts_;wait_until_=0;return r;}
             }
             // Không có chặng nào đi được tới chỗ trong tầm: bỏ con này, chọn con khác ở nhịp sau. Không đăng nhập lại.
-            resync_actor_=0;target_.denied(id);end_fight();
+            resync_actor_=0;exclude(io,id,"no-resync-leg");
             std::cout<<"main-hunt=RETARGET actor="<<id<<" ack=2 reason=no-resync-leg task="<<task()<<"\n"<<std::flush;
             next_=now+decision_ms();return TickResult::working;
         }
@@ -563,11 +613,27 @@ public:
             // Tới một điểm trong tầm đánh, cách xa hơn sai số tới nơi; không đánh vào điểm xuất hiện tĩnh.
             const auto delta=here-mob->point;const auto length=delta.length();
             if(length>0){auto point=mob->point+delta*(float(range)*0.45f/length);
-                if(grid->walkable(point)&&grid->clear(point,mob->point))destinations.push_back(point);}
+                if(grid->walkable(point)&&grid->strikes(point,mob->point))destinations.push_back(point);}
             if(destinations.empty()&&grid->walkable(mob->point))destinations.push_back(mob->point);
+            if(!grid->walkable(mob->point)){
+                // Quái trong ô bị chặn (#249): không đi vào chỗ quái được, tìm chỗ đứng khác quanh nó, gần bot trước.
+                const float reach=float(range)*0.45f,side=reach*0.70710678f;
+                std::vector<geo::Position> around;
+                for(const auto& step:{geo::Position{reach,0},{-reach,0},{0,reach},{0,-reach},
+                                      {side,side},{side,-side},{-side,side},{-side,-side}}){
+                    const auto point=mob->point+step;
+                    if(grid->walkable(point)&&grid->strikes(point,mob->point))around.push_back(point);
+                }
+                std::stable_sort(around.begin(),around.end(),[&](auto a,auto b){return (here-a).length()<(here-b).length();});
+                destinations.insert(destinations.end(),around.begin(),around.end());
+            }
         }else{
-            if(!wait_until_)wait_until_=now+reply_ms();
-            if(now<wait_until_){block("waiting for visible quest monsters");return TickResult::working;}
+            // Quái đang thấy đều không tới được (#249): sang vùng quái khác ngay, không chờ quái hiện ra.
+            if(!skipped){
+                if(!wait_until_)wait_until_=now+reply_ms();
+                if(now<wait_until_){block("waiting for visible quest monsters");return TickResult::working;}
+            }
+            if(now<spawn_retry_)return TickResult::working;   // vừa thử hết các vùng, lý do đã báo
             for(const auto& spawn:res->spawns){const auto distance=(here-spawn).length();
                 if(std::isfinite(distance)&&distance>arrival_tolerance())destinations.push_back(spawn);}
             std::stable_sort(destinations.begin(),destinations.end(),[&](auto a,auto b){
@@ -575,8 +641,9 @@ public:
         }
         if(chasing){
             // Quái chạy: đổi đích khi điểm tới mới lệch quá sai số tới nơi; không tính là một lượt săn mới.
+            if(std::any_of(destinations.begin(),destinations.end(),[&](const auto& d){
+                return (d-*chase_to_).length()<=arrival_tolerance();}))return drive_mover(io);
             for(const auto& destination:destinations){
-                if((destination-*chase_to_).length()<=arrival_tolerance())return drive_mover(io);
                 if(!go(map,destination,"monster="+std::to_string(goal_->monster)+" actor="+std::to_string(id)+" chase=1"))continue;
                 trace(io,"chase","actor=",id," from-x=",int(chase_to_->x)," from-y=",int(chase_to_->y),
                       " to-x=",int(destination.x)," to-y=",int(destination.y));
@@ -584,15 +651,22 @@ public:
             }
             return drive_mover(io);
         }
+        std::string refusal;
         for(const auto& destination:destinations){
             if((here-destination).length()<=arrival_tolerance())continue;
             if(!go(map,destination,"monster="+std::to_string(goal_->monster)+" actor="+std::to_string(id)))continue;
             moving_=true;chase_to_.reset();if(mob)chase_to_=destination;
-            const auto r=drive_mover(io);
-            if(moving_||r!=TickResult::working){target_.admitted(id);++attempts_;wait_until_=0;return r;}
+            const auto r=drive_mover(io,&refusal);
+            if(moving_||r!=TickResult::working){target_.admitted(id);++attempts_;wait_until_=0;last_block_.clear();return r;}
         }
-        // Mover từ chối mọi đích (không có đường): reason_ chưa có gì thì vẫn báo lý do, không chặn im lặng.
-        block(destinations.empty()||reason_.empty()?"no reachable hunt approach":reason_);
+        if(mob){
+            // Không chỗ nào đánh được con này: bỏ có thời hạn, nhịp sau chọn con khác hoặc vùng quái khác (#249).
+            exclude(io,id,refusal.empty()?"no-approach":refusal);
+            return TickResult::working;
+        }
+        // Không quái nào, không vùng quái nào tới được: báo lý do, thử lại định kỳ. Không chặn im lặng.
+        spawn_retry_=now+reply_ms();
+        block("no reachable hunt approach"+(refusal.empty()?std::string():": "+refusal));
         return TickResult::working;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{

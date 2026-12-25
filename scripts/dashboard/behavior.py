@@ -18,7 +18,13 @@ WAITING = [
     ('not enabled for this map/monster', 'Bot chưa được cấu hình để đánh quái của nhiệm vụ này'),
     ('not reachable', 'Chưa có đường đi đã duyệt tới nơi làm nhiệm vụ'),
     ('waiting for visible quest monsters', 'Đang chờ quái xuất hiện'),
+    ('no reachable hunt approach', 'Không có đường tới quái nhiệm vụ, bot thử lại định kỳ'),
 ]
+BLOCKED = re.compile(r'main-quest=BLOCKED reason=(.*?)(?: at=\S+)?(?: bot=\S+)?$')
+# Hunter bỏ một con quái không tới được (#249); còn quái khác thì ngay sau đó có dòng main-step.
+UNREACHABLE = 'main-hunt=UNREACHABLE'
+# Ăn khi đang đứng yên không phải là làm nhiệm vụ tiếp (ca #249: bot bị chặn vẫn ăn mỗi 30 phút).
+PROGRESS = re.compile(r'main-(?:step(?!=.* kind=food )|hunt|task|recovery)=')
 SCOPES = ('bot', 'group', 'world')
 
 
@@ -83,12 +89,22 @@ def patch_problems(schema, patch):
 def waiting(lines):
     """Why the main quest is standing still, from this bot's newest log lines."""
     for line in reversed(lines):
-        blocked = re.search(r'main-quest=BLOCKED reason=(.*?)(?: at=\S+)?(?: bot=\S+)?$', line)
-        if blocked:
-            return next((text for part, text in WAITING if part in blocked[1]), None)
-        if re.search(r'main-(?:step|hunt|task|recovery)=', line):
-            return None
+        known, text = standstill(line)
+        if known:
+            return text
     return None
+
+
+def standstill(line):
+    """(dòng này có nói về chính tuyến không, lý do đứng yên hoặc None khi đang làm hay lý do không cần báo)."""
+    if UNREACHABLE in line:
+        reason = 'no reachable hunt approach'
+    else:
+        blocked = BLOCKED.search(line)
+        if not blocked:
+            return bool(PROGRESS.search(line)), None
+        reason = blocked[1]
+    return True, next((text for part, text in WAITING if part in reason), None)
 
 
 def row(key, spec, current, files, suggest):
