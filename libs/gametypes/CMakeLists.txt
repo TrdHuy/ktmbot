@@ -84,3 +84,16 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-repute-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_repute COMMAND ktmbot-gamedata-repute-test)
 endif()
+# Tiêu chí xong của contract dùng vật phẩm tại chỗ (consume dùng thẳng từ :OnUse, AGENTS.md mục "Dùng vật phẩm tại chỗ").
+# PR cài đặt đã bỏ cờ KTMBOT_USE_ITEM_CRITERIA cho gamedata_use_item, gamedata_use_item_real_config,
+# module_gameplay_quest_use_item, module_gameplay_quest_use_item_real_config; chạy ở mọi lần build.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gamedata-use-item-test src/tests/use_item_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-use-item-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_use_item COMMAND ktmbot-gamedata-use-item-test)
+  # Ca config thật (nhiệm vụ 236 và mọi nhiệm vụ use_item của chính tuyến): không đặt KTMBOT_SERVER_CONFIG thì bỏ qua.
+  add_executable(ktmbot-gamedata-use-item-real-config-test src/tests/use_item_real_config_test.cpp)
+  target_link_libraries(ktmbot-gamedata-use-item-real-config-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_use_item_real_config COMMAND ktmbot-gamedata-use-item-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(gamedata_use_item_real_config PROPERTIES SKIP_RETURN_CODE 77)
+endif()

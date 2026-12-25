@@ -329,3 +329,30 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
   lời gọi một dịch vụ, cùng đường lựa chọn. Nhánh không gọi OpenShop thì không có dịch vụ. Lời gọi trong điều kiện khác
   vẫn bỏ như trước (không đoán).
 - Test tiêu chí: `gamedata_repute` (`src/tests/repute_load_test.cpp`, đã bỏ cờ `KTMBOT_REPUTE_CRITERIA`).
+
+## Dùng vật phẩm tại chỗ (contract `contract/dung-vat-pham-tai-cho`)
+
+Ca chạy thật (KiemTheMobile#238): bot dừng ở chính tuyến 236 "Tâm Pháp Mật Tịch 3/9" (TaskType 4, dùng Trang Sách 1702
+ở map 63) với `main-quest=BLOCKED reason=no consume service for item 1702`. `Item/Common/TrangSach.lua` (ScriptID 200075)
+không mở hội thoại: `:OnUse` gọi thẳng `Player.RemoveItem(player, item:GetID())`, nên bộ đọc B4 (chỉ xét nhánh của
+`:OnSelection`) không thấy dịch vụ nào.
+
+- `lua::analyze(source, "OnUse")` thêm một `consume` với `selections` rỗng khi thân `:OnUse` có
+  `Player.RemoveItem(<player>, <item>:GetID())` với `<item>` là tham số vật phẩm của `:OnUse` (tham số thứ hai, kể cả
+  truyền qua `self:F(item)`), lời gọi ở mức ngoài cùng của `:OnUse` (không nằm trong `if`, vòng lặp; câu `if ... then
+  return end` đứng trước vẫn được). Lời gọi trong điều kiện thì bỏ, không đoán. Không cần `:OnSelection`.
+- Nhánh `:OnSelection` vẫn đọc như B4; một script có cả hai thì có cả hai dịch vụ (rỗng và theo lựa chọn).
+- `load_game_data` không đổi: mỗi vật phẩm có `ItemDef::script` trỏ tới script đó có một `NpcService` `consume`,
+  `item` là vật phẩm, `npc = map = 0`, `selections` rỗng, `min_level` từ `player:GetLevel() < N` như B4.
+- Điều kiện khác trong `:OnUse` (ví dụ `player:GetFactionID() == 0` của `TrangSach.lua`) không mô hình hóa; quest chỉ xác
+  nhận bằng tiến độ server gửi.
+- Tiêu chí xong (đã cài đặt, đã bỏ cờ `KTMBOT_USE_ITEM_CRITERIA`, chạy ở mọi lần build):
+  - `src/tests/use_item_load_test.cpp` (CTest `gamedata_use_item`): `TrangSach.lua` chép nguyên văn từ config QA ra một
+    `consume` rỗng; `RemoveItem` trong `if` của `:OnUse`, xóa vật phẩm khác, hoặc chỉ có trong hàm không ai gọi thì không;
+    `PhaoHoa` kiểu B4 (lựa chọn 1) vẫn ra `{1}`.
+  - `src/tests/use_item_real_config_test.cpp` (CTest `gamedata_use_item_real_config`, chạy với
+    `-DKTMBOT_SERVER_CONFIG=<resources/Config>`, không đặt thì bỏ qua): nhiệm vụ 236 là `use_item`, `target_items`
+    {1702, 1}, `target_map` 63, không có `target_pos`, `finish_npc` 493; `item(1702)` có `script` 200075;
+    `services(consume)` có đúng một dịch vụ cho 1702 với `selections` rỗng; Đường Phi 493 đặt ở (6399, 5149) map 63, ô đi
+    được. Độ phủ: mọi nhiệm vụ `use_item` trong `main_line()` (hiện 112 và 236, danh sách chỉ để đối chiếu) có dịch vụ
+    `consume` cho vật phẩm của nó và có chỗ dùng (target_pos hoặc NPC trả) đi được.

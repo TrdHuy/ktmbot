@@ -39,6 +39,7 @@ Dùng vật phẩm theo dịch vụ `consume` của GameData, chế đồ qua `P
 
 - Bỏ khóa `item-use`: vật phẩm mục tiêu có script thì dùng qua dịch vụ `services(consume)` có `item` đó (lựa chọn
   `selections`), click theo `Ports::clicks`. Không có dịch vụ thì `BLOCKED reason=no consume service for item <id>`.
+  Dịch vụ `selections` rỗng (dùng thẳng, không hội thoại) và chỗ dùng: mục "Dùng vật phẩm tại chỗ" bên dưới.
 - Mua vật phẩm nhiệm vụ: `PurchaseGoal{item}` qua Buyer; nếu `QuestDef` có NPC đích thì điền `npc` để Buyer lọc
   `offers`.
 - Nhiệm vụ chế (TaskType 10, chính tuyến 144–157): `supported(QuestTarget::crafting)` true; gọi
@@ -71,6 +72,45 @@ code tra `QuestDef` lúc chạy. `supported(QuestTarget::collect)` trả true. H
 - Tiêu chí xong: `tests/gather_criteria_test.cpp` (CTest `module_gameplay_quest_gather`): Gatherer giả nhận đúng mục tiêu của nhiệm vụ 199 một lần, quest
   không gửi gói khi chờ, đủ tiến độ thì dừng Gatherer và về NPC trả, thiếu Gatherer hoặc Gatherer từ chối thì chặn rõ;
   `main_quest_test.cpp` kiểm thêm `supported(collect)`.
+
+### Dùng vật phẩm tại chỗ (TaskType 4, contract `contract/dung-vat-pham-tai-cho`)
+
+Ca chạy thật (KiemTheMobile#238): bot nhận chính tuyến 236 "Tâm Pháp Mật Tịch 3/9" (`TargetType="4" TargetMapCode="63"
+PropsName="1702" TargetNum="1" TargetPos="-1|-1"`, NPC nhận/trả 493 Đường Phi, `SystemTasks.xml:140`) rồi đứng yên với
+`main-quest=BLOCKED reason=no consume service for item 1702`: Trang Sách (`TrangSach.lua`, ScriptID 200075) bị xóa ngay
+trong `:OnUse`, không qua hội thoại, nên không có dịch vụ consume B4. Chính tuyến hiện có 2 nhiệm vụ loại này (112
+"Đốt Pháo" dùng Pháo Hoa 296 qua hội thoại, 236); danh sách chỉ để đối chiếu, code tra `QuestDef` và
+`services(consume)` lúc chạy. Người chơi thật: bấm dòng nhiệm vụ để tự đi tới chỗ dùng, rồi bấm dùng vật phẩm trong túi
+(gói 160 `CS_SprUseGoods`, `PlayZone_UI_Bag.cs:65-90`); client không kiểm vị trí, server cũng không
+(`ProcessTask.cs:1283-1287` tính mà không dùng). Handler chung, không riêng nhiệm vụ nào:
+
+- Chỗ dùng (như client, `KTGlobal_Quest.cs:1016-1029, 1122-1136`): `target_pos` có và `target_map > 0` thì điểm đó trên
+  `target_map`; `target_pos` có mà `target_map <= 0` thì `BLOCKED reason=use position needs a map` (không đoán).
+  Không có `target_pos` thì chỗ đặt `finish_npc`, cùng luật tìm NPC như khi trả (map hiện tại trước, không thì chỗ ít
+  chặng cổng nhất). Chưa tới (xa hơn `arrival_tolerance`) thì giao `Mover`, `why` = `task=<id> npc=<finish_npc>` (có
+  `target_pos` thì `task=<id> use=<x>,<y>`); quest không tự gửi gói đi.
+- Tới nơi: kiểm như B4 (map cho dùng, không cấm món, cấp ≥ `min_level`, túi có đúng một dòng món đó). Dịch vụ consume
+  của món:
+  - `selections` rỗng: ghi ý định `main.quest.use-item` rồi gửi 160 một lần theo `Ports::clicks`, không chờ hội thoại
+    vật phẩm.
+  - một lựa chọn: như B4 (chờ hộp thoại vật phẩm 50030 rồi chọn).
+  - nhiều lựa chọn hoặc không có: `BLOCKED` như B4.
+- Xác nhận (`confirmed`): server báo tiến độ của đúng `db_id` nhiệm vụ tăng 1 (139), túi bớt một món và đúng dòng đã dùng
+  biến mất. Log `main-step=CONFIRMED task=<id> kind=use-item`. Hết hạn ý định (`2 * reply_ms`) mà chưa đủ bằng chứng thì
+  `failed` như B4 (mất kết nối thì `indeterminate`, không gửi lại).
+- `target_count` > 1: mỗi lần dùng là một ý định riêng, lặp tới khi server báo đủ. Đủ tiến độ thì về `finish_npc` trả
+  như mọi nhiệm vụ (nhiệm vụ 236 trả ở chính Đường Phi, nhận tiếp 237).
+- Không thêm khóa hành vi: dùng `arrival_tolerance`, `decision_ms`, `reply_ms` và nhịp click chung.
+- Tiêu chí xong (đã cài đặt, đã bỏ cờ `KTMBOT_USE_ITEM_CRITERIA`, chạy ở mọi lần build):
+  - `tests/use_item_criteria_test.cpp` (CTest `module_gameplay_quest_use_item`), GameData giả chép đúng số của nhiệm vụ 236
+    và dịch vụ consume rỗng của 1702: bot ở xa trên map 63 thì Mover đi tới (6399, 5149) của 493; ở map khác thì Mover đi
+    sang map 63; tới nơi thì gửi đúng một 160, không chờ hội thoại; server báo tiến độ 1 và túi mất dòng thì xác nhận, không
+    gửi 160 nữa và về Đường Phi trả; không có dịch vụ thì chặn như cũ; có `target_pos` thì đi tới điểm đó thay vì NPC;
+    `target_pos` không có map thì chặn rõ.
+  - `tests/use_item_real_config_test.cpp` (CTest `module_gameplay_quest_use_item_real_config`, chạy với
+    `-DKTMBOT_SERVER_CONFIG=<resources/Config>`, không đặt thì bỏ qua): GameData nạp từ config thật, bot cấp 34 có phái
+    đứng cạnh Đường Phi, nhiệm vụ 236 tiến độ 0, túi có một Trang Sách: gửi 160; server báo tiến độ 1 và túi mất dòng thì
+    `main-step=CONFIRMED task=236 kind=use-item`.
 
 ### Nghĩa Quân (contract B5)
 
