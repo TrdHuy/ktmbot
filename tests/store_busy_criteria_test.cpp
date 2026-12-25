@@ -439,7 +439,7 @@ void refused_after_busy() {
         return rig.logged("brain-failed=") > 0;
     };
     CHECK(rig.run() == 0);
-    CHECK(!rig.pool.timed_out && rig.logged("reason=kho từ chối kết quả thao tác") == 1);
+    CHECK(!rig.pool.timed_out && rig.logged("reason=kho từ chối kết quả thao tác") >= 1);     // b2 có thể cùng nhịp
 }
 
 // Worker thoát lúc kho bận: bận ngắn thì vẫn ghi xong offline và trả lease; bận mãi thì thoát trong hạn, lease tự hết hạn.
