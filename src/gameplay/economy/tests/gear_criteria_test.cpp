@@ -418,5 +418,44 @@ int main(){try{
         off.w->tick(*off.o,1100);
         check(!wants(*off.w,*off.o)&&off.b->goals.empty(),"ready_gate tắt: không mở cổng");
     }
+#ifdef KTMBOT_BASIC_RESERVE_CRITERIA
+    {   // Ca 9 khoản giữ theo bước (KiemTheMobile#264). Bot có 100 bạc thường, giữ 1000 cho nâng cấp, 20 cho đồ cơ bản.
+        auto log=[](auto&& f){std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());f();std::cout.rdbuf(old);return out.str();};
+        const std::string low=R"("buy_gear_reserve":1000,"buy_gear_basic_reserve":20)";
+        auto sword=ready;sword[2]=row(19,3737,3);sword.push_back(row(3,3214,2));      // Đồng Kiếm sai loại, có thắt lưng
+        auto a=fresh(low);a.w->put(sword);a.w->tick(*a.o);
+        check(a.b->goals.size()==1&&a.b->goals[0].offer.item==3728,"ít bạc: vẫn mua vũ khí đúng loại");
+        auto b=fresh(low);b.w->put(ready);b.w->tick(*b.o);
+        check(b.b->goals.size()==1&&b.b->goals[0].offer.item==3214,"ít bạc: vẫn lấp ô thắt lưng trống");
+        auto worn=ready;worn.push_back(row(3,3212,2));                                // thắt lưng cấp 1, có bán cấp 3
+        auto c=fresh(low);c.w->put(worn);c.w->tick(*c.o);
+        check(c.b->goals.empty(),"nâng cấp vẫn giữ buy_gear_reserve");
+        auto c2=fresh(R"("buy_gear_reserve":20,"buy_gear_basic_reserve":1000)");c2.w->put(worn);c2.w->tick(*c2.o);
+        check(c2.b->goals.size()==1&&c2.b->goals[0].offer.item==3214,"nâng cấp không dùng khoản giữ của đồ cơ bản");
+        // Biên: giá 1, bạc 100: giữ 99 thì mua, giữ 100 thì không, cho cả hai bước.
+        for(int keep:{99,100})for(const auto& have:{sword,ready}){
+            auto r=fresh(R"("buy_gear_reserve":0,"buy_gear_basic_reserve":)"+std::to_string(keep));r.w->put(have);r.w->tick(*r.o);
+            check(r.b->goals.empty()==(keep==100),"biên khoản giữ đồ cơ bản "+std::to_string(keep));
+        }
+        // Lý do money ghi đúng bước đang chờ và khoản giữ của bước đó.
+        const std::string gate=R"("buy_gear_occasions":[],"ready_gate":true,)";
+        auto ready_log=[&](const std::string& extra,const std::vector<s::Object>& have){
+            auto r=fresh(gate+extra);r.w->put(have);r.o->set_signals({false,0,145,false});
+            return log([&]{for(int i=0;i<3;++i)r.w->tick(*r.o,1100);});
+        };
+        check(ready_log(low,worn).find("reason=money item=3214 price=1 step=upgrade reserve=1000")!=std::string::npos,"chờ tiền nâng cấp");
+        const std::string high=R"("buy_gear_reserve":0,"buy_gear_basic_reserve":100)";
+        check(ready_log(high,ready).find("reason=money item=3214 price=1 step=empty_slot reserve=100")!=std::string::npos,"chờ tiền ô trống");
+        check(ready_log(high,sword).find("price=1 step=weapon reserve=100")!=std::string::npos,"chờ tiền vũ khí");
+        // Cường hóa giữ buy_gear_reserve, không dùng khoản của đồ cơ bản: đủ đồ, đủ Huyền Tinh, NPC dã luyện cạnh bot.
+        auto full=ready;full.push_back(row(3,3214,2));for(I db=50;db<54;++db)full.push_back(row(db,184));
+        const std::string forge=R"("enhance":true,"enhance_targets":"weapon_only","enhance_map_types":["village"],"enhance_max":4,"enhance_min_prob":100,)";
+        for(bool rich:{false,true}){
+            auto r=fresh(forge+(rich?R"("buy_gear_reserve":0,"buy_gear_basic_reserve":1000)":R"("buy_gear_reserve":1000,"buy_gear_basic_reserve":0)"));
+            r.w->bind(6,400,400,27,7,1,0,60,1000,100);r.w->npc(902,6790,400,400);r.w->put(full);r.w->tick(*r.o);
+            check((r.w->count(50004)==1)==rich,"cường hóa theo buy_gear_reserve");
+        }
+    }
+#endif
     std::cout<<"economy-gear-criteria=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& ex){std::cerr<<"economy-gear-criteria=FAIL "<<ex.what()<<"\n";return 1;}}

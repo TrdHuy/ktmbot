@@ -65,6 +65,7 @@
   "enhance_map_types": ["village", "city"],
   "trade_money": "bound_then_silver",
   "buy_gear_reserve": 1000,
+  "buy_gear_basic_reserve": 20,
   "buy_max_spend": 50000,
   "sell": true,
   "sell_where": "here",

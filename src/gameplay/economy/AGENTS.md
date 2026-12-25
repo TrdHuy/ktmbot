@@ -32,7 +32,7 @@ dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp` (`cfg()`, `configure
 | `decision_ms`, `reply_ms`, `arrival_tolerance` | nhịp quyết định, chờ server, khoảng cách coi là đã tới NPC (cả ba) |
 | `buy_max_spend` | Buyer: trần chi tiêu mỗi lần mua |
 | `equip`, `equip_gap_ms`, `buy_weapon` | Outfitter: mặc đồ tốt hơn, khoảng cách hai lần mặc, mua vũ khí khi thiếu (tháo vũ khí sai loại khi không mua được và kỹ năng cho tay không) |
-| `buy_gear`, `gear_slot_priority`, `buy_gear_max_hops`, `buy_gear_reserve` | Outfitter: mua trang bị theo cấp (mục "Trang bị theo cấp") |
+| `buy_gear`, `gear_slot_priority`, `buy_gear_max_hops`, `buy_gear_reserve`, `buy_gear_basic_reserve` | Outfitter: mua trang bị theo cấp (mục "Trang bị theo cấp") |
 | `gear_steps`, `buy_gear_occasions`, `buy_gear_town_map_types`, `weak_deaths`, `weak_deaths_window_ms`, `weak_kill_ms` | Outfitter: thứ tự bước, dịp được đi mua, bot yếu (mục "Thứ tự bước, dịp mua, luật tiền") |
 | `ready_gate`, `ready_gate_checks` | Outfitter: cổng sẵn sàng trước khi đánh (mục "Thứ tự bước, dịp mua, luật tiền") |
 | `repute_gear`, `repute_gear_kinds`, bước `repute` của `gear_steps` | Outfitter: đổi đồ danh vọng khi đủ mức (mục "Đồ danh vọng") |
@@ -150,7 +150,8 @@ Outfitter:
     `sell_where = travel_to_shop`), chỉ giữ map có số chặng không quá `buy_gear_max_hops`; Mover tự tìm đường thật theo
     `route_*`;
   - `money` = bạc khóa (RoleData 41) cho `bound_silver`, bạc (RoleData 7) cho `silver`; `allow_silver` theo
-    `trade_money`; `max_spend` = `buy_max_spend`; `reserve` = `buy_gear_reserve`.
+    `trade_money`; `max_spend` = `buy_max_spend`; `reserve` = `buy_gear_basic_reserve` cho
+    bước `empty_slot`, `buy_gear_reserve` cho bước `upgrade`.
 
   `gear_to_buy` có món và túi còn ít nhất một ô trống thì giao Buyer `PurchaseGoal{offer, số đang có + 1, 0,
   allow_silver, "outfit gear slot <tên vị trí>"}`; Buyer đi tới NPC, mua, rồi lượt sau `better_equipment` mặc món mới.
@@ -183,7 +184,10 @@ sai loại (khi kỹ năng cho tay không); chọn ngũ hành của món mua đ�
     đóng. `fight_ms` từ `Hunter::fight_ms` qua `OutfitSignals`; sau khi lượt `weak` đóng, trận đang đánh không mở lại
     dịp (chỉ trận bắt đầu sau lúc đóng).
 - Luật tiền: mọi lần mua (vũ khí, trang bị, Huyền Tinh) và tiền công cường hóa: bạc khóa trước, hết thì bạc thường khi
-  `trade_money = bound_then_silver`; số dư loại tiền trả sau khi trả không dưới `buy_gear_reserve`. Bước `enhance` (và
+  `trade_money = bound_then_silver`; số dư loại tiền trả sau khi trả không dưới khoản giữ của bước:
+  `buy_gear_basic_reserve` cho `weapon`, `empty_slot`; `buy_gear_reserve` cho `upgrade`, `repute`, `enhance`
+  (KiemTheMobile#264: đồ cửa hàng 1 bạc nhưng bot cấp thấp chỉ có khoảng 500 bạc thường). Món đang chờ tiền là món mà giá
+  cộng khoản giữ của chính bước đó vượt số dư. Bước `enhance` (và
   bước đồ danh vọng) chỉ khi các bước `weapon`, `empty_slot`, `upgrade` không có món mua được với số dư hiện tại, và chỉ
   tiêu `spare_money(balance, buy_gear_reserve, waiting, signals.supplies_short)` của loại tiền trả (`waiting`: giá món
   các bước đó chọn khi coi như đủ tiền, cùng loại tiền).
@@ -192,7 +196,7 @@ sai loại (khi kỹ năng cho tay không); chọn ngũ hành của món mua đ�
   (`OutfitSignals::hunt_task` đổi sang mã khác 0 chưa thấy) và khi lên cấp. Trong lượt: chờ Builder cộng hết điểm
   (`points`, `OutfitSignals::points_pending`); chạy các bước `weapon`, `bag`, `empty_slot`, `upgrade` có trong
   `ready_gate_checks` như lượt mua. Hết việc thì đóng lượt và ghi `main-outfit=READY task= result=ready` hoặc
-  `result=limited reason=money item= price=` / `reason=no_shop slots=` (dashboard thấy "đã tối đa trong khả năng").
+  `result=limited reason=money item= price= step= reserve=` (khoản giữ của bước đó) / `reason=no_shop slots=` (dashboard thấy "đã tối đa trong khả năng").
   Dịp `weak` vẫn giữ như trên. Chi tiết ở `contract/economy.hpp`.
 - Tín hiệu từ module khác (`OutfitSignals` trong `ports.hpp`): bộ não gọi `set_signals({survival.supplies_short(io),
   hunter.fight_ms(now), hunt_task, builder.points_pending(io)})` mỗi nhịp trước `wants_turn`, `tick` của Outfitter
@@ -216,7 +220,7 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
      chỉ số cơ bản thật thấp hơn (theo `rolled`) bị bán, món cao hơn được mặc.
   4. Mua thắt lưng khi ô trống: không có thắt lưng, `gear_to_buy` trả Thanh Thú Yêu Đái 3214 (cấp 3, cần cấp 25) ở
      ShopID 11; `gear_slot_priority` đổi thứ tự thì đổi vị trí mua trước; vị trí không có trong danh sách thì không mua;
-     `buy_gear_max_hops` 0 thì bỏ cửa hàng ở map khác; `buy_gear_reserve` lớn hơn số dư thì không mua; `buy_gear` tắt
+     `buy_gear_max_hops` 0 thì bỏ cửa hàng ở map khác; `buy_gear_basic_reserve` lớn hơn số dư thì không mua; `buy_gear` tắt
      thì Outfitter không mua.
   5. Thứ tự bước: `gear_steps` mặc định là thứ tự owner chốt; Chưởng Cái cầm kiếm, ô thắt lưng trống, túi có giày cấp 3:
      mặc định mua Triền Thủ trước; `bag` đứng trước thì mặc giày trước; `empty_slot` đứng trước thì mua thắt lưng trước.
@@ -225,7 +229,8 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
      `faction_join` khi phái từ 0 sang 7 (mua Triền Thủ); `town` ở map `village` mua, ở map `fight` không đi về thôn;
      `weak` khi chết `weak_deaths` lần trong khoảng đếm hoặc `fight_ms` không dưới `weak_kill_ms`; lượt mua đóng khi hết
      việc, sau đó không mua tới dịp mới. `bot_weak`, `gear_occasion_by_name` đúng ở biên.
-  7. Luật tiền: `buy_gear_reserve` chặn cả mua vũ khí (khi đó tháo kiếm); còn ô trống mua được thì chưa cường hóa; hết việc
+  7. Luật tiền: `buy_gear_basic_reserve` chặn mua vũ khí và lấp ô trống (khi đó tháo kiếm), `buy_gear_reserve` không chặn
+     hai bước này nhưng chặn `upgrade` (ca `tests/gear_criteria_test.cpp` sau cờ `KTMBOT_BASIC_RESERVE_CRITERIA`); còn ô trống mua được thì chưa cường hóa; hết việc
      mua thì cường hóa; `supplies_short` thì không cường hóa; tiền công làm số dư dưới `buy_gear_reserve` thì không;
      `spare_money` trừ tiền giữ lại và giá món đang chờ.
   8. Cổng sẵn sàng: `ready_gate` bật, bot cấp 27 đồ cấp 3 thiếu thắt lưng, không có dịp nào (`buy_gear_occasions`
