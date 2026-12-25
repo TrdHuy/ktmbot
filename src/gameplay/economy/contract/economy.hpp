@@ -192,7 +192,8 @@ enum class GearOccasion { login, level_up, faction_join, weak, town };
 //   - các bước weapon, bag, empty_slot, upgrade có trong ready_gate_checks chạy như lượt mua (NPC trong
 //     buy_gear_max_hops chặng, luật tiền), theo thứ tự gear_steps; bước không có trong ready_gate_checks không chạy
 //     trong lượt này (trừ khi lượt mua của một dịp cũng đang mở);
-//   - lượt đóng khi các bước đó không còn việc. Outfitter ghi một dòng nhật ký
+//   - mở lượt ghi main-outfit=READY-CHECK task=<hunt_task>; lượt đóng khi các bước đó không còn việc. Outfitter ghi
+//     một dòng nhật ký
 //     main-outfit=READY task=<hunt_task> result=ready                    (đã đủ mọi tiêu chí), hoặc
 //     main-outfit=READY task=<hunt_task> result=limited reason=<lý do>   (đã tối đa trong khả năng), lý do là
 //     money item=<ItemID> price=<giá> (món tốt hơn có bán nhưng chưa đủ tiền sau buy_gear_reserve) hoặc
