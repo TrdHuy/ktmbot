@@ -217,6 +217,31 @@ Tiêu chí xong: `tests/lease_stall_criteria_test.cpp` ở gốc (CTest `lease_s
 kết nối giả), chạy ở mọi lần build. Bộ não báo `failed`, hoặc còn ý định treo không chứng minh được, đúng lúc worker khác đã nhận
 bot thì worker cũ cũng theo nhánh `false` ở trên: không ghi `quarantined`, không ghi audit.
 
+## Kho bận (KiemTheMobile#275)
+
+`Store` ném `StoreBusy` khi tiến trình khác đang giữ khóa (`store.hpp`). Worker không dừng, không bot nào ra khỏi game hay
+bị cách ly vì `StoreBusy`; việc dở làm lại ở nhịp sau. Luật từng chỗ:
+
+- **Danh sách bot, nhận bot mới (`admit`)**: bỏ phần còn lại của lượt này. Bot đã xin được lease thì giữ nguyên, không trả
+  lease vì ghi trạng thái bị bận; trạng thái ghi lại sau.
+- **Dừng một bot**: đóng phiên ngay; trả lease và ghi `offline` còn thiếu thì làm lại tới khi xong, trước khi nhận lại bot.
+- **Quyền giữ bot (`owns`, gia hạn)**: không đọc hoặc gia hạn được thì **chưa biết**, khác với mất quyền. Lease worker đã ghi
+  hoặc gia hạn thành công mà chưa hết hạn (theo giờ hệ thống) thì vẫn còn quyền, vì không ai nhận được bot trước hạn đó.
+  Đã hết hạn mà chưa biết: giữ kết nối, không gửi gói nào (kể cả nhịp tim), không gọi bộ não, không ghi trạng thái, không
+  `worker-fenced`; nhịp sau kiểm lại. Server đóng kết nối trong lúc này thì theo luồng mất kết nối như thường.
+- **Bộ não mở thao tác**: `StartIntent` ném `StoreBusy`, worker bỏ nhịp này của bộ não, không gửi gói.
+- **Bộ não đóng thao tác**: worker giữ kết quả, trả true, lưu lại ở nhịp sau. Còn kết quả chưa lưu thì không gọi `tick` của
+  bộ não. Worker thoát trước khi lưu được thì ý định còn treo và theo mục "Contract thao tác treo".
+- **Cấu hình, báo cáo định kỳ, cách ly**: giữ giá trị đang dùng, làm lại lượt sau.
+- **Nhật ký**: mỗi đợt bận ghi đúng một dòng `store-busy=WAIT where=<việc> reason=<lý do>` lúc bắt đầu và một dòng
+  `store-busy=OK waited-ms=<ms>` khi kho dùng lại được, cho cả worker, không theo từng bot.
+
+Lỗi khác `StoreBusy` (kho hỏng, sai schema, đọc lỗi) vẫn dừng worker với `worker-summary=FAIL reason=<lý do>` như hiện nay ở
+các chỗ hiện đang dừng.
+
+Tiêu chí xong: `tests/store_busy_criteria_test.cpp` ở gốc (CTest `store_busy_criteria`, Store SQLite thật, một kết nối khác
+giữ khóa ghi ở từng chỗ), cờ `KTMBOT_STORE_BUSY_CRITERIA`; PR cài đặt bỏ cờ.
+
 ## Contract thao tác treo (KiemTheMobile#250)
 
 Khi bot đã online, trước `tick` đầu tiên của bộ não, worker gọi `Brain::judge_intent` cho từng `Store::open_intents`:

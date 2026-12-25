@@ -61,6 +61,18 @@ enum class ReleaseOutcome : std::uint8_t {
     invalid      // thiếu hoặc sai actor, note
 };
 
+// Kho tạm thời không ghi hoặc đọc được vì tiến trình khác đang giữ khóa (KiemTheMobile#275). Lời gọi ném lỗi này chưa đổi
+// gì trong kho; gọi lại y nguyên sau đó là an toàn.
+struct StoreBusy : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// Báo lỗi, chung cho mọi hàm của Store (KiemTheMobile#275):
+//   - Bận (SQLITE_BUSY, SQLITE_LOCKED, kể cả khi chuẩn bị câu lệnh, BEGIN và COMMIT): ném StoreBusy.
+//   - Lỗi khác (hỏng file, sai schema, hết đĩa, đọc lỗi giữa chừng...): ném std::runtime_error không phải StoreBusy, lý do có
+//     thông báo của SQLite.
+//   - Không bao giờ trả kết quả thiếu, rỗng hay false thay cho lỗi: false, nullopt, danh sách rỗng chỉ có nghĩa đã đọc
+//     xong và đúng là như vậy. Riêng holds và renew: false nghĩa là đã biết chắc, không phải "không đọc được".
 class Store {
 public:
     virtual ~Store() = default;
