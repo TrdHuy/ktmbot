@@ -4,9 +4,12 @@ import http.client
 import json
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +32,51 @@ def fetch(port, path, secure):
     connection.request('GET', path, headers={'Host': f'127.0.0.1:{port}'})
     response = connection.getresponse()
     return response.status, response.read().decode(errors='replace')
+
+
+def bridged(watch, folder, secure):
+    """Trình duyệt đọc chậm hơn hub gửi, và gửi ping dở dang. Trả về (đủ dữ liệu không, có pong không)."""
+    size, count = 60000, 69    # 4 MB: cỡ ảnh chụp lớn nhất hub gửi cho người vừa mở trang
+    page, browser = socket.socketpair()
+    worker, hub = socket.socketpair()
+    for end in (page, browser):
+        end.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+        end.settimeout(10)
+    if secure:
+        server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        server.load_cert_chain(folder / 'cert.pem', folder / 'key.pem')
+        client = ssl.create_default_context()
+        client.check_hostname, client.verify_mode = False, ssl.CERT_NONE
+        browser = server.wrap_socket(browser, server_side=True, do_handshake_on_connect=False)
+        shake = threading.Thread(target=browser.do_handshake, daemon=True)
+        shake.start()
+        page = client.wrap_socket(page)
+        shake.join(10)
+    thread = threading.Thread(target=watch.bridge, args=(browser, hub, 'bot1'), daemon=True)
+    thread.start()
+    record = b'\x01' + struct.pack('<I', size) + bytes(size)
+    feed = threading.Thread(target=worker.sendall, args=(record * count,), daemon=True)
+    feed.start()
+    time.sleep(0.5)            # bộ đệm gửi về trình duyệt đã đầy
+    ping = b'\x89\x84' + bytes(4) + b'ping'
+    page.sendall(ping[:3])
+    time.sleep(0.1)
+    page.sendall(ping[3:])
+    want = count * (len(record) + 4) + len(b'\x8a\x04ping')   # khung 60005 byte có 4 byte đầu
+    got = bytearray()
+    try:
+        while len(got) < want:
+            data = page.recv(65536)
+            if not data:
+                break
+            got += data
+    except OSError:
+        pass
+    alive = thread.is_alive()
+    for end in (page, worker):
+        end.close()
+    thread.join(5)
+    return len(got) == want and alive, b'\x8a\x04ping' in got
 
 
 def main():
@@ -66,6 +114,11 @@ def main():
         finally:
             for server in servers:
                 server.shutdown()
+        import watch
+        for secure in (False, True):
+            result = bridged(watch, folder, secure)
+            if result != (True, True):
+                failures.append(f'kênh xem {"wss" if secure else "ws"}, trình duyệt đọc chậm: (đủ dữ liệu, pong)={result}')
     for failure in failures:
         print('FAIL', failure)
     print('dashboard_https', 'FAIL' if failures else 'PASS')
