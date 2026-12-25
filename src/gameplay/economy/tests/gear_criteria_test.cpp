@@ -391,8 +391,9 @@ int main(){try{
         check(!wants(*r.w,*r.o),"cùng nhiệm vụ săn: không mở lại cổng");
         const auto again=log([&]{r.o->set_signals({false,0,146,false});r.w->tick(*r.o,1100);r.w->tick(*r.o,1100);});
         check(again.find("main-outfit=READY task=146 result=ready")!=std::string::npos,"nhiệm vụ săn khác: mở lại, đã đủ thì đóng ngay");
-        r.w->w().character.role.set(5,28);r.w->observe(*r.o,157);
-        check(wants(*r.w,*r.o),"lên cấp: mở lại cổng");
+        const auto level=log([&]{r.w->w().character.role.set(5,28);r.w->observe(*r.o,157);(void)wants(*r.w,*r.o);});
+        check(level.find("main-outfit=READY-CHECK task=146")!=std::string::npos&&
+              level.find("main-outfit=READY task=146 result=ready")!=std::string::npos,"lên cấp: mở lại cổng, đã đủ thì đóng");
         // Thiếu tiền: ghi lý do money; cửa hàng ngoài tầm: no_shop.
         auto m=fresh(gate+R"(,"buy_gear_reserve":100)");m.w->put(ready);m.o->set_signals({false,0,145,false});
         const auto poor=log([&]{for(int i=0;i<3;++i)m.w->tick(*m.o,1100);});
