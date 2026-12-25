@@ -3,7 +3,7 @@
 // khung vào map gần nhất và các khung sau đó, gộp theo nghĩa để người xem vào giữa chừng không phải phát
 // lại hàng trăm nghìn khung.
 //   - Khung trạng thái (FeedOptions::state_commands) nằm riêng, không xóa khi vào map; cách gộp theo khóa
-//     ghi ở AGENTS.md mục "Trạng thái nhân vật cho người xem vào sau".
+//     ghi ở AGENTS.md mục "Trạng thái nhân vật cho người xem vào sau"; nhiệm vụ gộp theo từng nhiệm vụ (#242).
 //   - Khung "giá trị mới đè cũ" chỉ giữ bản mới nhất theo khóa (máu 166 và di chuyển 107/413/45019 theo
 //     id đối tượng, xuất hiện 122/110 theo id, nhịp 23/613 và vị trí 112 bot gửi giữ một bản).
 //   - 127 (rời màn hình) xóa xuất hiện 122/110 cùng id và mọi cập nhật của id đó; xóa được thì bỏ luôn 127.
@@ -71,6 +71,7 @@ private:
     void trim();
     // Khung trạng thái nhân vật (#237).
     void add_state(int command, std::span<const std::uint8_t> body, Record record);
+    bool add_task(int command, std::span<const std::uint8_t> body, Record& record);
     void drop_state(Iterator it);
     bool drop_state_key(const Key& key);
     void push_state(Record record, std::optional<Key> key);
@@ -81,6 +82,7 @@ private:
     std::set<int> state_commands_;
     std::list<Entry> state_;
     std::map<Key, Iterator> state_latest_;
+    std::map<std::int64_t, std::int64_t> done_tasks_;  // id nhiệm vụ -> db id của lần trả mới nhất trong phiên (#242)
     std::size_t bytes_ = 0;
     std::size_t max_bytes_ = 4u << 20, max_frames_ = kMaxSnapshotFrames;
 };

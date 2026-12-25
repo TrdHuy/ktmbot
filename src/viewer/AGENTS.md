@@ -54,8 +54,7 @@ ktmcore để đọc nhiệm vụ và cường hóa bằng đúng luật của c
   - người xem vào sau khi bot đã đổi map nhiều lần và ảnh chụp đã bị cắt vẫn nhận đủ khung trạng thái
     (bản mới nhất, trước khung vào map), không nhận bản cũ đã bị thay (#237, test `viewer_state_criteria`);
   - phát lại ảnh chụp cho đúng nhiệm vụ đang làm, tiến độ, lịch sử đã trả và cấp cường hóa như phát lại cả phiên, và
-    số khung không tăng theo số lần cập nhật (#242, #237, test `viewer_quest_forge_criteria`, cờ
-    `KTMBOT_VIEWER_QUEST_FORGE_CRITERIA`);
+    số khung không tăng theo số lần cập nhật (#242, #237, test `viewer_quest_forge_criteria`);
   - không lọt chuỗi bí mật (tên đăng nhập, mật khẩu, token đưa vào test);
   - ảnh chụp giữ đúng giới hạn byte;
   - người xem chậm bị ngắt mà bot không chậm;

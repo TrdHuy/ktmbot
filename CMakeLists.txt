@@ -31,8 +31,6 @@ target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC 
 include(CTest)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
-# Tiêu chí xong của contract #242, #237 (nhiệm vụ và cấp cường hóa cho người xem vào sau). PR cài đặt bỏ cờ.
-option(KTMBOT_VIEWER_QUEST_FORGE_CRITERIA "Build và chạy test tiêu chí xong nhiệm vụ, cường hóa của kênh xem (#242, #237)" OFF)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
 add_subdirectory(src/viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)

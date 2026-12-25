@@ -1,4 +1,4 @@
-// Tiêu chí xong của contract #242 và #237 (cờ KTMBOT_VIEWER_QUEST_FORGE_CRITERIA): người xem vào giữa chừng thấy
+// Tiêu chí xong của contract #242 và #237: người xem vào giữa chừng thấy
 // đúng nhiệm vụ đang làm, tiến độ, lịch sử đã trả và cấp cường hóa của món, dù bot đã đổi map sau đó.
 // Cách chấm: phát lại ảnh chụp và phát lại cả phiên bằng đúng luật client (ktmcore gameplay::Tasks, forge_notice)
 // phải cho cùng kết quả. Nối socket thật vào hub trên loopback, một luồng như worker.
