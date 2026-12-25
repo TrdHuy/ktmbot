@@ -606,7 +606,7 @@ public:
                 if(!active||!reward_capacity(t,world)||!item_totals(world)||t.bound_coins!=0){
                     block("reward capacity/shape not verified active="+std::to_string(active!=nullptr)+
                           " rewards="+std::to_string(fixed_items(t).has_value())+" bag="+std::to_string(item_totals(world).has_value())+
-                          " rows="+std::to_string(world.goods.storage.rows(0).size())+" slots="+std::to_string(world.character.role.number(25))+
+                          " free="+std::to_string(free_slots(world))+" need="+std::to_string(reward_slots(t))+" slots="+std::to_string(world.character.role.number(25))+
                           " award="+t.reward_items+" other="+t.other_rewards);return TickResult::idle;
                 }
                 p.items=*item_totals(world);p.gain=observed_.gained();p.silver=role.number(7);p.bound=role.number(41);

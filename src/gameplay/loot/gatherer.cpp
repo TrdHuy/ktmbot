@@ -68,7 +68,9 @@ class PlantGatherer final : public Gatherer {
     bool bag_accepts(const ktmcore::session::World& w,int item)const{
         const auto rows=w.goods.storage.rows(0);
         const auto slots=w.character.role.number(25);
-        if(slots>0&&std::int64_t(rows.size())<slots)return true;
+        // Ô trống như server đếm (KTGlobal.IsHaveSpace): đồ đang mặc không chiếm ô túi (KiemTheMobile#284).
+        const auto used=std::count_if(rows.begin(),rows.end(),[](const auto& row){return field(row,7)==0&&field(row,9)>0&&field(row,3)<0;});
+        if(slots>0&&used<slots)return true;
         const auto* def=data_->item(item);
         if(!def)return false;
         const auto stack=std::max(def->stack,1);

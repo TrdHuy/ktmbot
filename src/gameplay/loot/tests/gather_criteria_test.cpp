@@ -203,6 +203,18 @@ int main(){try{
         r.bag({{2504,1}});
         check(r.tick_until_click(1),"chồng 2504 chưa đầy: bấm");
     }
+    {   // KiemTheMobile#284: đồ đang mặc không chiếm ô túi. 92 món trong túi, 10 món mặc, túi 100 ô: vẫn hái. 100 món trong túi: túi đầy.
+        for(int carried:{92,99,100}){
+            Rig r(55,140,100);r.w.receiver.world.character.role.set(25,I(100));r.plant(7,1552,100,100);
+            std::vector<s::Object> rows;
+            for(int i=0;i<carried+10;++i)rows.push_back(s::Object{{1,{I(7001+i)}},{2,{I(999)}},{3,{I(i<carried?-1:i-carried)}},{4,{I(0)}},
+                {7,{I(0)}},{9,{I(1)}},{10,{I(1)}},{11,{I(0)}}});
+            check(r.w.receiver.world.goods.storage.replace(0,rows),"ghi túi");
+            check(r.gatherer->gather({55,1552,2504,5,"x"}),"nhận việc");
+            for(int i=0;i<4&&r.clicks()==0;++i)r.tick();
+            check(r.clicks()==(carried<100?1u:0u),"túi "+std::to_string(carried)+" món, mặc 10");
+        }
+    }
     {   // Bot ở map khác: đi sang map của điểm qua Mover.
         Rig r(6,100,100);check(r.gatherer->gather({55,1552,2504,5,"x"}),"nhận việc");
         r.tick();

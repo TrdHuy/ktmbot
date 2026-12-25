@@ -202,6 +202,27 @@ static void accept_hunt_and_turn_in(){
     check(d.tracer.kinds["dialog"]>=4&&d.tracer.kinds["hit"]>=2&&d.tracer.kinds["cast"]>=2&&d.tracer.kinds["hunt"]>=2,"vết dialog/hit/cast/hunt ghi qua GameIo::trace");
 }
 
+// KiemTheMobile#284 qua bộ não thật: đủ tiến độ, túi carried món cộng 10 món đang mặc trên 100 ô, thưởng 186,1.
+static void turn_in_with_worn_gear(int carried,bool pays){
+    logs.str("");
+    auto data=game();data->quests[quest_id].reward.items={{186,1}};
+    Driver d(data,config(),R"({"sell":false,"equip":false})");
+    d.bind(town,150,100,s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(2)}}}}},{});
+    d.receiver.world.character.role.set(25,I(100));
+    std::vector<s::Object> rows;
+    for(int i=0;i<carried+10;++i)rows.push_back({{1,{I(9001+i)}},{2,{I(500)}},{3,{I(i<carried?-1:i-carried)}},{4,{I(0)}},{7,{I(0)}},
+        {9,{I(1)}},{10,{I(1)}},{11,{I(0)}}});
+    check(d.receiver.world.goods.storage.replace(0,std::move(rows)),"túi thử");
+    d.now+=12000;
+    d.tick();check(d.sent.size()==1,"mở hội thoại trả nhiệm vụ");
+    d.dialog(3,{{quest_id,{std::string("Trả")}}},{{quest_id,{std::string("END|STEP1")}}});d.tick();d.tick();
+    d.dialog(4,{{quest_id,{std::string("Nhận thưởng")}}},{});
+    for(int i=0;i<4;++i)check(d.tick()!=c::TickResult::failed,"không dừng");
+    const bool sent=d.log().find("kind=complete npc=3583")!=std::string::npos;
+    check(sent==pays,"túi "+std::to_string(carried)+" món, mặc 10: "+(pays?"trả được":"chưa trả"));
+    if(!pays)check(d.log().find("free="+std::to_string(100-carried)+" need=1")!=std::string::npos,"lý do ghi số ô trống và số ô cần");
+}
+
 // Qua cổng cùng socket: Mover giữ ý định cổng, bộ não báo region_entry cho worker, xác nhận ngay trong phiên.
 static void portal_region(){
     logs.str("");
@@ -488,7 +509,7 @@ static void death_mid_move(bool journey){
     check(d.log().find("main-route=PLAN maps=6>51>52>35 legs=gate,gate,gate avoid=50 task=117")!=std::string::npos,"tránh map vừa chết khi còn đường khác");
 }
 
-int main(){try{accept_hunt_and_turn_in();portal_region();
+int main(){try{accept_hunt_and_turn_in();turn_in_with_worn_gear(92,true);turn_in_with_worn_gear(99,true);turn_in_with_worn_gear(100,false);portal_region();
     for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout})portal_lost_reply(loss);
     cast_pending_owns_slot();pending_pickup_blocks_hunt();silent_quest_steps();
     movement_pending_owns_slot();food_pending_owns_slot();recovery_pending_owns_slot();blocked_reasons();death_mid_move(false);death_mid_move(true);
