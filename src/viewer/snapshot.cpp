@@ -2,6 +2,7 @@
 
 #include <zlib.h>
 
+#include <array>
 #include <charconv>
 #include <limits>
 #include <map>
@@ -54,6 +55,24 @@ std::optional<std::pair<std::int64_t, std::int64_t>> text_pair(std::span<const s
     if (a.ec != std::errc{} || a.ptr != text.data() + colon || b.ec != std::errc{} || b.ptr != text.data() + text.size())
         return std::nullopt;
     return std::pair{first, second};
+}
+
+// Đúng N số nguyên cách nhau bởi ':' như 139 và 163, hoặc nullopt.
+template <std::size_t N>
+std::optional<std::array<std::int64_t, N>> text_numbers(std::span<const std::uint8_t> body) {
+    std::array<std::int64_t, N> out{};
+    const char* at = reinterpret_cast<const char*>(body.data());
+    const char* const end = at + body.size();
+    for (std::size_t i = 0; i < N; ++i) {
+        const auto read = std::from_chars(at, end, out[i]);
+        if (read.ec != std::errc{}) return std::nullopt;
+        at = read.ptr;
+        if (i + 1 == N) break;
+        if (at == end || *at != ':') return std::nullopt;
+        ++at;
+    }
+    if (at != end) return std::nullopt;
+    return out;
 }
 
 std::optional<std::int64_t> text_id(std::span<const std::uint8_t> body) {
@@ -111,7 +130,12 @@ bool absolute_state(int command) {
 
 // Khóa đồ: (loại, id món). ModType của SCModGoods làm món rời túi: vứt, hủy, bán cho NPC.
 constexpr int kAddGoods = 130, kModGoods = 131, kMoveGoods = 174, kGoodsInfo = 428, kResetBag = 237;
+constexpr int kForge = 163;  // "kết quả:role:món:cấp cường hóa:khóa"
 bool goods_leave(std::int64_t mod_type) { return mod_type == 0 || mod_type == 4 || mod_type == 5; }
+
+// Nhiệm vụ: khóa là (loại, db id). Giá trị 1 của 139 mang nghĩa trả hoặc hủy.
+constexpr int kNewTask = 125, kModTask = 139, kAbandonTask = 156;
+constexpr std::int64_t kTaskCancelled = -1, kTaskDone = -2;
 
 // Khóa "mới đè cũ" của khung, hoặc nullopt nếu khung phải giữ nguyên.
 std::optional<std::pair<int, std::int64_t>> key_of(Direction direction, int command, std::span<const std::uint8_t> body) {
@@ -182,6 +206,7 @@ void Snapshot::clear() {
     latest_.clear();
     state_.clear();
     state_latest_.clear();
+    done_tasks_.clear();
     bytes_ = 0;
 }
 
@@ -250,11 +275,54 @@ void Snapshot::push_state(Record record, std::optional<Key> key) {
     trim();
 }
 
+// Nhiệm vụ cộng dồn: mỗi khung chỉ nói về một nhiệm vụ nên gộp theo db id. Trả về false nếu không đọc được khóa.
+bool Snapshot::add_task(int command, std::span<const std::uint8_t> body, Record& record) {
+    auto replace = [&](Key key) {
+        drop_state_key(key);
+        push_state(std::move(record), key);
+    };
+    // Hủy: nhiệm vụ nhận trong phiên thì rời hẳn; nhiệm vụ có từ 104 thì người xem cần khung hủy.
+    auto cancel = [&](std::int64_t db) {
+        const bool accepted = drop_state_key({kNewTask, db});
+        drop_state_key({kModTask, db});
+        if (!accepted) replace({command, db});
+    };
+    if (command == kModTask) {
+        const auto values = text_numbers<5>(body);  // db:nhiệm vụ:giá trị 1:giá trị 2:theo dõi
+        if (!values) return false;
+        const auto [db, task, value, second, focus] = *values;
+        if (value == kTaskCancelled) {
+            cancel(db);
+            return true;
+        }
+        // Đã trả: giữ cặp 125 và 139 để client tính lịch sử. Nhiệm vụ lặp lại thì chỉ giữ lần trả mới nhất;
+        // khung trả nhiệm vụ của 104 không có 125 nên không bao giờ bị thay.
+        if (value == kTaskDone && state_latest_.contains({kNewTask, db})) {
+            const auto [old, first] = done_tasks_.try_emplace(task, db);
+            if (!first && old->second != db) {
+                drop_state_key({kNewTask, old->second});
+                drop_state_key({kModTask, old->second});
+                old->second = db;
+            }
+        }
+        replace({kModTask, db});
+        return true;
+    }
+    const auto fields = proto_fields(body);  // TaskData: 1 = db id
+    if (!fields) return false;
+    const auto found = fields->find(1);
+    const std::int64_t db = found == fields->end() ? 0 : found->second;
+    if (db < 0) return true;  // nhận hoặc hủy thất bại: danh sách nhiệm vụ không đổi
+    if (command == kAbandonTask) cancel(db);
+    else if (!state_latest_.contains({kNewTask, db})) replace({kNewTask, db});  // client bỏ qua 125 trùng db id
+    return true;
+}
+
 void Snapshot::add_state(int command, std::span<const std::uint8_t> body, Record record) {
     // Món rời túi: mọi khung của món đó đi theo; món nhặt trong phiên thì cả khung rời túi cũng bỏ.
     auto leave = [&](std::int64_t id, Key key) {
         const bool added = drop_state_key({kAddGoods, id});
-        for (int kind : {kModGoods, kMoveGoods, kGoodsInfo}) drop_state_key({kind, id});
+        for (int kind : {kModGoods, kMoveGoods, kGoodsInfo, kForge}) drop_state_key({kind, id});
         if (!added) push_state(std::move(record), key);
     };
     auto keyed = [&](Key key) {
@@ -263,7 +331,7 @@ void Snapshot::add_state(int command, std::span<const std::uint8_t> body, Record
     };
     if (absolute_state(command)) return keyed({command, 0});
     if (command == kResetBag) {
-        for (int kind : {kAddGoods, kModGoods, kMoveGoods, kGoodsInfo, kResetBag}) {
+        for (int kind : {kAddGoods, kModGoods, kMoveGoods, kGoodsInfo, kForge, kResetBag}) {
             auto it = state_latest_.lower_bound({kind, std::numeric_limits<std::int64_t>::min()});
             while (it != state_latest_.end() && it->first.first == kind) {
                 auto entry = it->second;
@@ -272,6 +340,10 @@ void Snapshot::add_state(int command, std::span<const std::uint8_t> body, Record
             }
         }
         return push_state(std::move(record), Key{kResetBag, 0});
+    }
+    if ((command == kNewTask || command == kModTask || command == kAbandonTask) && add_task(command, body, record)) return;
+    if (command == kForge) {
+        if (const auto values = text_numbers<5>(body)) return keyed({kForge, (*values)[2]});
     }
     if (command == kMoveGoods) {
         if (auto pair = text_pair(body)) return leave(pair->second, {kMoveGoods, pair->second});
