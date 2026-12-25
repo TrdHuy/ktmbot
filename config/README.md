@@ -48,8 +48,8 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 104 khóa trong 17 nhóm, `x-version` 6 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
-và nhóm "Gia tộc và bang hội").
+Hiện có 108 khóa trong 17 nhóm, `x-version` 7 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 4 khóa).
 
 ## Hợp nhất
 
@@ -165,6 +165,36 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 
 Không thành khóa: thời gian thu thập, thời gian mọc lại, vị trí điểm (đọc `GrowPoints.xml` qua `GameData::grow_points`),
 chờ server gửi điểm khi tới chỗ đặt trong config (`decision_ms`), chờ server trả lời một lần bấm (`reply_ms`).
+
+## Trang bị theo cấp (contract trang-bi-theo-cap, `x-version` 7)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 7. Hành vi đầy đủ ở
+`src/gameplay/economy/AGENTS.md` mục "Trang bị theo cấp (contract trang-bi-theo-cap)". PR contract đặt giá trị giữ
+nguyên hành vi đang chạy (`buy_gear` tắt); đề xuất mặc định ở PR mặc định riêng để owner duyệt.
+
+| Khóa | Nhóm | Kiểu | Ý nghĩa |
+|---|---|---|---|
+| `buy_gear` | trang_bi | boolean | Mua món mặc được cho vị trí trống hoặc món cấp cao hơn món đang có, ở cửa hàng gần, trong tầm tiền |
+| `gear_slot_priority` | trang_bi | danh sách có thứ tự 0–10 vị trí (`weapon` `body` `head` `belt` `foot` `cuff` `amulet` `necklace` `ring` `pendant`) | Thứ tự ưu tiên vị trí khi mua; vị trí không có trong danh sách thì không mua; `weapon` còn cần `buy_weapon` |
+| `buy_gear_max_hops` | trang_bi | integer 0–20 chặng | Cửa hàng cách map đang đứng tối đa số chặng cổng này |
+| `buy_gear_reserve` | mua_ban | integer 0–100000000 bạc | Số dư loại tiền trả còn lại sau khi mua không dưới mức này |
+
+Đổi nghĩa, không đổi kiểu: `equip` và `sell_kinds` (`worse`) dùng chung điểm so đồ mới (cấp món, rồi tài phú, rồi chỉ số
+cơ bản thật); `worse` là "kém hơn hẳn" (bằng thì giữ); `buy_weapon` mua cả Triền Thủ cho nhánh có kỹ năng WeaponLimit 11
+và tháo vũ khí sai loại khi không mua được. Mô tả của `trade_money` ghi rõ cửa hàng trang bị cấp 1–5 chỉ bán bằng bạc
+thường.
+
+Không thành khóa: so đồ theo cấp món trước (owner chốt trong yêu cầu), không bán đồ tặng phái và đồ nhiệm vụ, mỗi lần
+mua một món (mặc xong mới mua món tiếp), chỉ mua khi túi còn ít nhất một ô trống (server từ chối khi túi đầy).
+
+Tiêu chí xong (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặt bỏ cờ):
+
+| Module | Test | Tiêu chí |
+|---|---|---|
+| `libs/gametypes` | `gamedata_gear` (`src/tests/gear_load_test.cpp`) | `ItemDef::basic` đọc `ListBasicProp` theo `Index`, thiếu thuộc tính là -1 |
+| `src/gameplay/economy` | `module_gameplay_economy_gear_criteria` (`tests/gear_criteria_test.cpp`) | Bốn ca dữ liệu thật trong `economy/AGENTS.md`: Cái Bang chọn Triền Thủ, bot cấp 27 thay đồ cấp 2–3, không bán đồ tốt, mua thắt lưng khi ô trống; mỗi khóa mới có ca hành vi |
+| `src/gameplay/economy` | `module_gameplay_economy_gear_real_config` (`tests/gear_real_config_test.cpp`) | Cùng các ca trên config server thật (`KTMBOT_SERVER_CONFIG`, không có thì bỏ qua) |
+| Ca 175 (agent điều phối) | | Bot Cái Bang Chưởng Cái cầm Triền Thủ và log dùng kỹ năng 128; bot cấp 27 thay đồ cấp 1 bằng đồ cấp 2–3 trong túi; ô trống được mua; dashboard hiện bốn khóa mới |
 
 ## Ranh giới: cái gì là hành vi
 
@@ -413,7 +443,7 @@ của schema đọc kèm giá trị dự phòng, và các hằng viết cứng t
 | `combat` | `hunt_reject_limit`, `hunt_target_radius`, `hunt_max_actions`, `hunt_skill_order` từ config; PASS |
 | `movement` | `route_*`, `stuck_*` từ config; `RouteRules` không có mặc định; PASS |
 | `survival` | `food_*`, `potion_*`, `revive*`, `sit_*`, `supply_*`, `item_click_ms` từ config; không còn `safe_map`, `held==0`; PASS |
-| `economy` | `equip*`, `buy_weapon`, `enhance*`, `sell*` (cả `sell_where`, `sell_kinds`, `sell_forged`), `buy_max_spend`, `trade_money` (Buyer, Outfitter và Crafter cùng dùng; Crafter hiện chỉ bạc khóa), `craft_allow_cost` từ config; PASS |
+| `economy` | `equip*`, `buy_weapon`, `enhance*`, `sell*` (cả `sell_where`, `sell_kinds`, `sell_forged`), `buy_max_spend`, `trade_money` (Buyer, Outfitter và Crafter cùng dùng; Crafter hiện chỉ bạc khóa), `craft_allow_cost` từ config; `buy_gear`, `gear_slot_priority`, `buy_gear_max_hops`, `buy_gear_reserve` từ config (mục "Trang bị theo cấp"); PASS |
 | `loot` | `loot`, `loot_*` từ config; `loot = false` thì không nhặt; Gatherer đọc `gather_*`, `decision_ms`, `reply_ms` từ config; PASS |
 | `build` | `build_*`, `potential_*`, `skill_auto`, `decision_ms`, `reply_ms` từ config; `split_potential`/`plan_skill_points` nhận cách chia, thứ tự từ config; không còn `role_ % n` cố định; PASS |
 | `social` | `party_mode`, `party_partner` từ config; `party_mode = off` thì không gửi gì; không dùng `PolicyValues`; PASS. B6: `follow_*`, `social_retry_ms`, `family_*`, `guild_*` từ config, `module_gameplay_social_b6_criteria` đạt (mục "Contract B6" bên dưới) |

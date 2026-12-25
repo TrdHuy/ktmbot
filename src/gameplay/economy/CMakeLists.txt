@@ -27,3 +27,19 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-economy-b4-criteria-test PRIVATE ktmbot_gameplay_economy)
   add_test(NAME module_gameplay_economy_b4_criteria COMMAND ktmbot-gameplay-economy-b4-criteria-test)
 endif()
+# Tiêu chí xong của contract trang-bi-theo-cap (AGENTS.md mục "Trang bị theo cấp"). Cờ khai báo ở
+# libs/gametypes/CMakeLists.txt; PR cài đặt economy bỏ điều kiện.
+if(BUILD_TESTING AND KTMBOT_GEAR_CRITERIA)
+  add_executable(ktmbot-gameplay-economy-gear-criteria-test tests/gear_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-gear-criteria-test PRIVATE ktmbot_gameplay_economy)
+  target_compile_definitions(ktmbot-gameplay-economy-gear-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_economy_gear_criteria COMMAND ktmbot-gameplay-economy-gear-criteria-test)
+  # Config server thật: chạy với -DKTMBOT_SERVER_CONFIG=<resources/Config>; không đặt thì bỏ qua (mã 77).
+  add_executable(ktmbot-gameplay-economy-gear-real-config-test tests/gear_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-gear-real-config-test PRIVATE ktmbot_gameplay_economy ktmbot_lib_gametypes)
+  add_test(NAME module_gameplay_economy_gear_real_config
+           COMMAND ktmbot-gameplay-economy-gear-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_economy_gear_real_config PROPERTIES SKIP_RETURN_CODE 77)
+endif()

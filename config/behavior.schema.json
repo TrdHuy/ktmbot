@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 6,
+  "x-version": 7,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -269,7 +269,7 @@
     "equip": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Tự mặc trang bị tốt hơn",
-      "description": "Mặc trang bị tốt hơn hợp phái, nhánh, giới tính, cấp; thiếu vũ khí hợp thì mua món rẻ nhất có bán."
+      "description": "Mặc món mặc được (phái, nhánh, ngũ hành, giới tính, cấp như server kiểm) tốt hơn món đang mặc: so cấp món trước, rồi tài phú (thuộc tính xanh, cường hóa), rồi chỉ số cơ bản thật của món. Vũ khí phải hợp WeaponLimit kỹ năng của nhánh trong SkillData.xml (ví dụ Cái Bang Chưởng Cái: Triền Thủ hoặc tay không)."
     },
     "equip_gap_ms": {
       "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 1000, "maximum": 60000, "x-unit": "ms",
@@ -279,7 +279,25 @@
     "buy_weapon": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Mua vũ khí khi thiếu",
-      "description": "Không có vũ khí hợp loại kỹ năng của nhánh trong túi thì mua món rẻ nhất mặc được có bán."
+      "description": "Không có vũ khí hợp loại kỹ năng của nhánh trong túi thì mua món rẻ nhất mặc được có bán; không mua được mà kỹ năng cho tay không thì tháo vũ khí sai loại. Khi bật thêm buy_gear và gear_slot_priority có weapon thì mua cả vũ khí cấp cao hơn."
+    },
+    "buy_gear": {
+      "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
+      "x-label": "Mua trang bị theo cấp",
+      "description": "Mua ở cửa hàng gần món mặc được cho vị trí đang trống, hoặc món cấp cao hơn món đang có, theo thứ tự gear_slot_priority, trong tầm tiền (buy_max_spend, buy_gear_reserve, trade_money). Mỗi lần một món, mặc xong mới mua món tiếp."
+    },
+    "gear_slot_priority": {
+      "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
+      "x-label": "Thứ tự ưu tiên vị trí khi mua",
+      "description": "Vị trí đứng trước được mua trước. Vị trí không có trong danh sách thì không mua. Vũ khí còn cần buy_weapon bật.",
+      "items": {"type": "string", "enum": ["weapon", "body", "head", "belt", "foot", "cuff", "amulet", "necklace", "ring", "pendant"]},
+      "x-enum-labels": {"weapon": "Vũ khí", "body": "Áo", "head": "Nón", "belt": "Thắt lưng", "foot": "Giày", "cuff": "Hộ uyển", "amulet": "Hộ thân phù", "necklace": "Dây chuyền", "ring": "Nhẫn", "pendant": "Ngọc bội"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 10
+    },
+    "buy_gear_max_hops": {
+      "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 0, "maximum": 20, "x-unit": "chặng",
+      "x-label": "Cửa hàng xa tối đa",
+      "description": "Chỉ mua ở NPC cửa hàng cách map đang đứng tối đa số chặng cổng này (0: chỉ cửa hàng cùng map). Đi đường theo route_* như mọi lần đi khác."
     },
     "enhance": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
@@ -313,7 +331,12 @@
       "type": "string", "x-group": "mua_ban", "x-kind": "behavior", "enum": ["bound", "bound_then_silver"],
       "x-enum-labels": {"bound": "Chỉ bạc khóa", "bound_then_silver": "Bạc khóa trước, hết thì bạc thường"},
       "x-label": "Trả tiền mua sắm, cường hóa bằng",
-      "description": "Loại tiền dùng khi mua trang bị, Huyền Tinh và cường hóa."
+      "description": "Loại tiền dùng khi mua trang bị, Huyền Tinh và cường hóa. Cửa hàng trang bị cấp 1–5 của server chỉ bán bằng bạc thường (KT_Shop/ShopTab.xml MoneyType 1), nên bound không mua được vũ khí, trang bị ở đó."
+    },
+    "buy_gear_reserve": {
+      "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 0, "maximum": 100000000, "x-unit": "bạc",
+      "x-label": "Tiền giữ lại khi mua trang bị",
+      "description": "Mua trang bị theo cấp (buy_gear) chỉ khi số dư loại tiền trả còn ít nhất mức này sau khi mua, để dành tiền cho thức ăn, bình thuốc."
     },
     "buy_max_spend": {
       "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 1, "maximum": 100000000, "x-unit": "bạc",
@@ -323,7 +346,7 @@
     "sell": {
       "type": "boolean", "x-group": "mua_ban", "x-kind": "behavior",
       "x-label": "Tự bán đồ thừa",
-      "description": "Bán trang bị kém hơn đồ đang mặc hoặc không bao giờ mặc được khi túi gần đầy."
+      "description": "Bán trang bị kém hơn hẳn đồ đang mặc (cùng cách so với mặc) hoặc không bao giờ mặc được khi túi gần đầy. Không bán món tốt hơn hoặc bằng món đang mặc, đồ nhiệm vụ, đồ tặng phái (món khóa có thuộc tính xanh)."
     },
     "sell_where": {
       "type": "string", "x-group": "mua_ban", "x-kind": "behavior", "enum": ["here", "npc_same_map", "travel_to_shop"],
@@ -334,9 +357,9 @@
     "sell_kinds": {
       "type": "array", "x-group": "mua_ban", "x-kind": "behavior",
       "x-label": "Loại đồ đem bán",
-      "description": "Chỉ trang bị trong túi server cho bán (không phải Ngũ Hành Ấn, cường hóa dưới 8, không có hạn dùng); không bao giờ bán đồ đang mặc hay đồ nhiệm vụ cần giữ. Danh sách rỗng là không bán gì.",
+      "description": "Chỉ trang bị trong túi server cho bán (không phải Ngũ Hành Ấn, cường hóa dưới 8, không có hạn dùng); không bao giờ bán đồ đang mặc, đồ nhiệm vụ cần giữ, đồ tặng phái. Danh sách rỗng là không bán gì.",
       "items": {"type": "string", "enum": ["unwearable", "worse"]},
-      "x-enum-labels": {"unwearable": "Không bao giờ mặc được (sai phái, nhánh, giới tính)", "worse": "Kém hơn hoặc bằng món đang mặc cùng vị trí"},
+      "x-enum-labels": {"unwearable": "Không bao giờ mặc được (sai phái, nhánh, giới tính)", "worse": "Kém hơn hẳn món đang mặc cùng vị trí"},
       "uniqueItems": true, "minItems": 0, "maxItems": 2
     },
     "sell_forged": {

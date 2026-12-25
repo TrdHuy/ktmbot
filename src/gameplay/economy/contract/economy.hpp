@@ -8,6 +8,8 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -51,31 +53,117 @@ struct Wearer { int level = 0; int faction = 0; int route = 0; int series = 0; i
 // DetailType > 11 hoặc không phải trang bị: ItemDef::value. Vật phẩm không có: 0.
 [[nodiscard]] std::int64_t equip_value(const ktmbot::contracts::GameData& data, int item, int forge);
 
-// Loại vũ khí (Category) mà kỹ năng tấn công của nhánh cần: mọi weapon_limit khác 0 và khác 11 của SkillDef có
-// damage, target_enemy, type khác 3 trong route.skills. Rỗng nghĩa là nhánh không đòi loại vũ khí.
+// Loại vũ khí (Category) mà kỹ năng tấn công của nhánh cần, lấy từ WeaponLimit của kỹ năng trong SkillData.xml (contract
+// trang-bi-theo-cap): mọi weapon_limit khác 0 của SkillDef có damage, target_enemy, type khác 3 trong route.skills,
+// KỂ CẢ 11. Server (KTSkillManager.cs:306-350): WeaponLimit 0 mọi vũ khí; 11 (emKEQUIP_WEAPON_CATEGORY_HAND) cho tay
+// không hoặc vũ khí Category 11 (Triền Thủ), cầm vũ khí loại khác thì từ chối Unsuitable_Weapon; số khác bắt buộc cầm
+// đúng Category. Ví dụ Cái Bang nhánh Chưởng Cái (128, 131, 134 đều WeaponLimit 11) trả {11}: cầm kiếm thì server từ
+// chối kỹ năng 128 và bot chỉ đánh thường. Rỗng nghĩa là nhánh không đòi loại vũ khí. Không có danh sách phái hay vũ
+// khí viết tay: phái đổi kỹ năng trong config thì kết quả đổi theo.
 [[nodiscard]] std::set<int> route_weapon_categories(const ktmbot::contracts::GameData& data,
                                                     const ktmbot::contracts::FactionRoute& route);
+// Vũ khí weapon (nullptr là tay không) có dùng được mọi kỹ năng của tập categories không, đúng phép kiểm của server ở
+// trên: categories rỗng thì luôn true; tay không chỉ true khi categories chứa 11; có vũ khí thì true khi Category của nó
+// thuộc categories.
+[[nodiscard]] bool weapon_fits(const ktmbot::contracts::ItemDef* weapon, const std::set<int>& categories);
 
 // Một món trong túi hoặc đang mặc. slot = -1 khi ở túi, khác -1 là vị trí đang mặc (KE_EQUIP_POSITION).
-struct Gear { std::int64_t db = 0; int item = 0; int forge = 0; int slot = -1; };
-// Chọn đồ nên mặc: với mỗi vị trí, món trong túi can_wear có equip_value lớn nhất, chỉ chọn khi lớn hơn hẳn món đang
-// mặc ở vị trí đó (hoặc vị trí trống). Vị trí vũ khí: khi weapon_categories khác rỗng chỉ xét vũ khí có Category
-// thuộc tập này, và vũ khí đang mặc không thuộc tập thì coi như giá trị 0. Bằng nhau chọn db nhỏ hơn. Trả
-// (db món trong túi, vị trí) theo vị trí tăng dần.
+// Contract trang-bi-theo-cap thêm cuối struct (khởi tạo aggregate cũ vẫn đúng):
+//  - rolled: độ lệch chỉ số cơ bản server ghi trong GoodsData.Props của chính món (rolled_basic), 3 phần tử cho mỗi
+//    ItemDef::basic theo thứ tự (PA1, PA2, PA3), -1 là PA không có. Rỗng khi chưa biết (ví dụ món đang bán ở cửa hàng).
+//  - bound: GoodsData.Binding == 1 (món khóa).
+struct Gear {
+    std::int64_t db = 0; int item = 0; int forge = 0; int slot = -1;
+    std::vector<int> rolled = {};
+    bool bound = false;
+};
+
+// Đọc độ lệch chỉ số cơ bản từ GoodsData.Props (chuỗi base64 của protobuf ItemGenByteData, ItemDef.cs:9-34; server
+// đọc lại ở KItem.cs:470-475): trả BasicPropValue (trường 2, int32 lặp, nhận cả dạng packed lẫn không packed; số âm
+// mã hóa varint 10 byte như protobuf-net). Chuỗi rỗng, base64 hỏng hoặc protobuf hỏng trả rỗng.
+[[nodiscard]] std::vector<int> rolled_basic(std::string_view props);
+// Tổng chỉ số cơ bản thật của một món: với mỗi ItemDef::basic thứ i và mỗi PA k có min > 0 (đúng điều kiện server tạo
+// giá trị), cộng min[k] + d với d = rolled[3 * i + k] nếu có và nằm trong [0, max[k] - min[k]], còn lại d = 0 (món
+// chưa biết Props coi như chỉ số thấp nhất của mẫu, bảo thủ). Không phải trang bị trả 0.
+[[nodiscard]] std::int64_t basic_total(const ktmbot::contracts::ItemDef& item, const std::vector<int>& rolled);
+
+// Điểm so đồ (contract trang-bi-theo-cap), dùng chung cho mặc, bán và mua: so theo thứ tự từ điển
+//   level: ItemDef::level (bậc của mẫu, cấp món; bậc cao hơn đòi cấp nhân vật cao hơn qua ListReqProp 5);
+//   value: equip_value(data, item, forge) (tài phú server: thuộc tính xanh/ẩn và cường hóa);
+//   basic: basic_total(item, rolled) (chỉ số cơ bản thật của món).
+// Đồ trắng có ItemValue 1 nên value bằng 0 ở mọi bậc (floor(1 / 100 * level_rate)), vì vậy không thể dùng một mình
+// equip_value: bot cấp 27 sẽ không bao giờ thay đồ cấp 1 bằng đồ cấp 2–3. Vật phẩm không có trả {0, 0, 0}.
+struct GearScore {
+    int level = 0; std::int64_t value = 0; std::int64_t basic = 0;
+    friend auto operator<=>(const GearScore&, const GearScore&) = default;
+};
+[[nodiscard]] GearScore gear_score(const ktmbot::contracts::GameData& data, const Gear& gear);
+
+// Chọn đồ nên mặc: với mỗi vị trí, món trong túi can_wear có gear_score lớn nhất, chỉ chọn khi lớn hơn hẳn món đang
+// mặc ở vị trí đó (hoặc vị trí trống). Vị trí vũ khí: chỉ xét vũ khí weapon_fits(weapon_categories), và vũ khí đang mặc
+// không weapon_fits thì coi như vị trí trống. Bằng nhau chọn db nhỏ hơn. Trả (db món trong túi, vị trí) theo vị trí
+// tăng dần.
 [[nodiscard]] std::vector<std::pair<std::int64_t, int>> better_equipment(const ktmbot::contracts::GameData& data,
                                                                          const Wearer& who,
                                                                          const std::set<int>& weapon_categories,
                                                                          const std::vector<Gear>& owned);
+// Vũ khí nên tháo (contract trang-bi-theo-cap): db của vũ khí đang mặc khi weapon_categories chứa 11 (tay không dùng
+// được kỹ năng), vũ khí đó không weapon_fits và trong túi không có vũ khí can_wear nào weapon_fits. Còn lại nullopt.
+// Outfitter chỉ tháo khi cũng không mua được vũ khí hợp (AGENTS.md).
+[[nodiscard]] std::optional<std::int64_t> weapon_to_remove(const ktmbot::contracts::GameData& data, const Wearer& who,
+                                                           const std::set<int>& weapon_categories,
+                                                           const std::vector<Gear>& owned);
 
 // Server cho bán vào NPC (KT_TCPHandler_Shop.cs:341-375): không phải Ngũ Hành Ấn (DetailType 16), forge < 8, không có
 // hạn dùng (expires = false). Giá nhận về là price / 2, bạc khóa nếu món khóa.
 [[nodiscard]] bool sellable(const ktmbot::contracts::ItemDef& item, int forge, bool expires);
-// Đồ thừa nên bán (bảo thủ, chỉ trang bị): trang bị trong túi sellable, và hoặc không bao giờ mặc được theo phái,
-// nhánh, giới tính (bỏ qua yêu cầu cấp vì cấp còn tăng), hoặc có equip_value không lớn hơn món đang mặc cùng vị trí.
-// Không bán món đang mặc, món nằm trong keep (vật phẩm nhiệm vụ, nguyên liệu người gọi cần giữ). Trả db theo thứ tự
-// owned.
+// Đồ thừa nên bán (bảo thủ, chỉ trang bị; contract trang-bi-theo-cap): trang bị trong túi sellable, và hoặc không bao
+// giờ mặc được theo phái, nhánh, ngũ hành, giới tính (bỏ qua yêu cầu cấp vì cấp còn tăng), hoặc có gear_score NHỎ HƠN
+// HẲN món đang mặc cùng vị trí (cùng điểm so đồ với mặc). Vì vậy món mặc được (theo phái, nhánh, ngũ hành, giới tính)
+// không bị bán khi tốt hơn hoặc bằng món đang mặc cùng vị trí (kể cả món cấp cao chưa đủ cấp mặc) hoặc khi vị trí đó
+// đang trống. Không bao giờ bán:
+//  - món đang mặc;
+//  - món nằm trong keep (vật phẩm nhiệm vụ, nguyên liệu, vũ khí nhánh người gọi cần giữ);
+//  - đồ tặng phái và đồ thưởng: món khóa (Gear::bound) có thuộc tính xanh/ẩn (ItemDef::magic khác rỗng). Server tạo đồ
+//    tặng khi vào phái ở trạng thái khóa (ItemManager.AddFactionItem, ItemManager.cs:3001-3100, IsBinding 1), ví dụ
+//    Thô Bố Triền Thủ xanh 10151 của Cái Bang; mã món nằm trong code server, không có trong config nên nhận theo
+//    thuộc tính, không theo danh sách.
+// Trả db theo thứ tự owned.
 [[nodiscard]] std::vector<std::int64_t> surplus_equipment(const ktmbot::contracts::GameData& data, const Wearer& who,
                                                           const std::vector<Gear>& owned, const std::set<int>& keep);
+
+// ----- Mua trang bị theo cấp (contract trang-bi-theo-cap) -----
+
+// Tên vị trí dùng trong khóa config gear_slot_priority <-> KE_EQUIP_POSITION: head 0, body 1, belt 2, weapon 3, foot 4,
+// cuff 5, amulet 6, ring 7, necklace 8, pendant 9 (Entities/Enumeration.cs:474-566). Tên lạ trả -1; vị trí ngoài
+// 0..9 trả chuỗi rỗng (cửa hàng không bán đồ các vị trí đó).
+[[nodiscard]] int slot_by_name(std::string_view name);
+[[nodiscard]] std::string_view slot_name(int slot);
+
+// Điều kiện mua của người gọi (Outfitter dựng từ trạng thái nhân vật, đồ thị cổng và config hành vi).
+struct GearShopping {
+    std::vector<int> slots;                       // gear_slot_priority đổi sang vị trí, theo thứ tự ưu tiên
+    std::map<int, int> map_hops;                  // map được tới -> số chặng cổng từ map đang đứng (0 là map đang đứng)
+    std::map<std::string, std::int64_t> money;    // số dư theo ShopOffer::currency ("bound_silver", "silver")
+    bool allow_silver = false;                    // trade_money = bound_then_silver
+    std::int64_t max_spend = 0;                   // buy_max_spend
+    std::int64_t reserve = 0;                     // buy_gear_reserve: số dư còn lại sau khi mua không dưới mức này
+};
+struct GearPurchase { ktmbot::contracts::ShopOffer offer; int slot = -1; GearScore score; };
+// Món nên mua (một món mỗi lần): đi theo shopping.slots, vị trí đầu tiên có món mua được thì trả món đó.
+//  - Hiện có ở vị trí = max(gear_score món đang mặc, món trong túi can_wear cùng vị trí); vũ khí chỉ tính món
+//    weapon_fits. Không có món nào thì vị trí trống.
+//  - Ứng viên: ItemDef trong items() có equip_slot là vị trí đó, can_wear(who), vũ khí thì weapon_fits, và
+//    gear_score(Gear{0, id, 0, -1}) (rolled rỗng: chỉ số thấp nhất của mẫu) lớn hơn hẳn hiện có (vị trí trống thì mọi
+//    món).
+//  - Món bán của ứng viên: offers(id) bỏ restricted, bỏ đổi vật phẩm (barter_item != 0), currency "bound_silver" hoặc
+//    "silver" khi allow_silver, map có trong map_hops, đơn giá sau giảm (price - price * discount / 100) không quá
+//    max_spend và đơn giá + reserve không quá money[currency].
+//  - Chọn gear_score lớn nhất, rồi ít chặng hơn, rẻ hơn, bạc khóa trước, (map, npc, shop, offer) nhỏ hơn.
+// nullopt khi không vị trí nào có món mua được.
+[[nodiscard]] std::optional<GearPurchase> gear_to_buy(const ktmbot::contracts::GameData& data, const Wearer& who,
+                                                      const std::set<int>& weapon_categories,
+                                                      const std::vector<Gear>& owned, const GearShopping& shopping);
 
 // Cường hóa: cấp tối đa theo Level của mẫu, đúng ItemEnhance.CalcMaxEnhanceTimes (ItemEnhance.cs:40-74): <=3 là 4,
 // <=6 là 8, <=8 là 12, <=9 là 14, còn lại 16 nếu artifact, 14 nếu không. Trang bị DetailType ngoài 1..11 trả 0.

@@ -33,7 +33,7 @@ void put(const fs::path& p, const std::string& text) {
 
 // Schema nhỏ đủ mọi kiểu. Không có giá trị mặc định nào.
 const std::string kSchema = R"({
-  "x-version": 6, "type": "object", "additionalProperties": false,
+  "x-version": 7, "type": "object", "additionalProperties": false,
   "x-groups": [{"id": "a", "label": "Nhóm A"}, {"id": "k", "label": "Kỹ thuật"}],
   "x-checks": [{"left": "probe", "op": ">", "right": "tol", "factor": 2, "message": "probe phải lớn hơn hai lần tol"},
                {"left": ["n", "tol"], "op": ">", "value": 100, "when": {"key": "money", "equals": "bound_then_silver"},
@@ -85,7 +85,7 @@ void schema_rules() {
     };
     rejects(swap(kSchema, R"("minimum": 0, "maximum": 50)", R"("minimum": 0, "maximum": 50, "default": 2)"),
             "có từ khóa default");
-    rejects(swap(kSchema, R"("x-version": 6)", R"("x-version": 999)"), "x-version khác code");
+    rejects(swap(kSchema, R"("x-version": 7)", R"("x-version": 999)"), "x-version khác code");
     rejects(swap(kSchema, R"("x-label": "Bật", )", ""), "thiếu x-label");
     rejects(swap(kSchema, R"("description": "Công tắc.")", R"("x-note": "")"), "thiếu description");
     rejects(swap(kSchema, R"("x-group": "a", "x-kind": "behavior", "x-label": "Bật")",

@@ -31,7 +31,8 @@ dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp` (`cfg()`, `configure
 |---|---|
 | `decision_ms`, `reply_ms`, `arrival_tolerance` | nhịp quyết định, chờ server, khoảng cách coi là đã tới NPC (cả ba) |
 | `buy_max_spend` | Buyer: trần chi tiêu mỗi lần mua |
-| `equip`, `equip_gap_ms`, `buy_weapon` | Outfitter: mặc đồ tốt hơn, khoảng cách hai lần mặc, mua vũ khí khi thiếu |
+| `equip`, `equip_gap_ms`, `buy_weapon` | Outfitter: mặc đồ tốt hơn, khoảng cách hai lần mặc, mua vũ khí khi thiếu (tháo vũ khí sai loại khi không mua được và kỹ năng cho tay không) |
+| `buy_gear`, `gear_slot_priority`, `buy_gear_max_hops`, `buy_gear_reserve` | Outfitter: mua trang bị theo cấp (mục "Trang bị theo cấp") |
 | `trade_money` | Outfitter, Crafter: `bound` chỉ bạc khóa; `bound_then_silver` cho bạc thường khi mua vũ khí, Huyền Tinh, nguyên liệu và trả tiền cường hóa. Buyer theo `PurchaseGoal::allow_silver` người gọi đặt (Outfitter, Crafter theo `trade_money`; Survival theo `food_money`) |
 | `sell`, `sell_where`, `sell_kinds`, `sell_forged`, `sell_free_slots`, `sell_gap_ms`, `sell_map_types` | Outfitter: bán đồ thừa |
 | `enhance`, `enhance_max`, `enhance_min_prob`, `enhance_targets`, `enhance_map_types` | Outfitter: cường hóa |
@@ -103,6 +104,77 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
     Crafter; chưa nhận config thì
     `failed`.
   - `grep` tên hai file luật cửa hàng cũ trong `src/gameplay/economy` rỗng.
+
+## Trang bị theo cấp (contract trang-bi-theo-cap)
+
+Vấn đề (khảo sát 25/12/2026, server `ktmbot-gs`, config `ktmbot-qa/bundle/resources/Config`):
+
+- `route_weapon_categories` bỏ WeaponLimit 11, nên nhánh Chưởng Cái (128, 131, 134 đều 11) coi như không đòi loại vũ khí:
+  bot cầm kiếm giá trị cao hơn, server từ chối kỹ năng 128 (`KTSkillManager.cs:306-350`), bot chỉ đánh thường.
+- `equip_value` của đồ trắng (ItemValue 1) luôn 0 (`floor(1 / 100 * level_rate)`, `ItemValueCaculation.xml`
+  `List_Equip_Level` 5, 10, 20...), nên `better_equipment` không bao giờ thay đồ cấp 1 bằng đồ cấp 2–3, còn
+  `sell_kinds` `worse` (`<=`) coi mọi món trắng là kém và bán cả món tốt.
+- Outfitter chỉ mua vũ khí; vị trí trống (thắt lưng, dây chuyền...) không mua. Cửa hàng ShopID 1–13, 73–76 bán trang bị
+  cấp 1–5 giá 1 bạc thường (`KT_Shop/ShopTab.xml` MoneyType 1), mà `trade_money` mặc định `bound` không cho trả bạc
+  thường.
+
+Quy tắc thuần mới hoặc đổi nghĩa ở `contract/economy.hpp`: `route_weapon_categories` (gồm 11), `weapon_fits`,
+`Gear::rolled`, `Gear::bound`, `rolled_basic`, `basic_total`, `GearScore`, `gear_score`, `better_equipment` (theo
+`gear_score`), `weapon_to_remove`, `surplus_equipment` (theo `gear_score`, giữ đồ tặng phái), `slot_by_name`,
+`slot_name`, `GearShopping`, `GearPurchase`, `gear_to_buy`. Dữ liệu mới của `libs/gametypes`: `ItemDef::basic`
+(`ListBasicProp`).
+
+Outfitter:
+
+- Đọc túi: `Gear::rolled = rolled_basic(GoodsData.Props)` (trường 8 của dòng túi), `Gear::bound = GoodsData.Binding == 1`
+  (trường 10). Mọi so sánh mặc, bán, mua dùng `gear_score`; vũ khí dùng `weapon_fits` với `route_weapon_categories` của
+  nhánh hiện tại.
+- Thứ tự việc mỗi lần thao tác (mỗi lần một việc): mặc vũ khí hợp, mua vũ khí khi thiếu (`buy_weapon`), tháo vũ khí sai
+  loại, mặc món khác, mua trang bị theo cấp (`buy_gear`), bán, cường hóa. Mua trang bị và tháo vũ khí chỉ khi `equip`
+  bật (mua để mặc).
+- Tháo vũ khí: khi `weapon_to_remove` có món và không mua được vũ khí hợp (`buy_weapon` tắt, không có món bán trong tầm
+  tiền, hoặc lần mua đã hỏng trong phiên) thì gửi 131 tháo món đó (`protocol::modify(Action::unequip)`), xác nhận khi
+  server báo món về túi (vị trí -1). Log `main-outfit=UNEQUIPPED db= item=`.
+- Mua vũ khí khi thiếu (`buy_weapon`): như B4, ứng viên là vũ khí `can_wear` và `weapon_fits` (nay gồm Triền Thủ cho
+  nhánh WeaponLimit 11).
+- Mua trang bị theo cấp (`buy_gear`): mỗi lần tính lại kế hoạch, dựng `GearShopping`:
+  - `slots` = `gear_slot_priority` đổi bằng `slot_by_name`; bỏ `weapon` khi `buy_weapon` tắt;
+  - `map_hops`: map đang đứng là 0, map khác theo số chặng cổng ít nhất (cổng tới map không phải phụ bản và đủ cấp, như
+    `sell_where = travel_to_shop`), chỉ giữ map có số chặng không quá `buy_gear_max_hops`; Mover tự tìm đường thật theo
+    `route_*`;
+  - `money` = bạc khóa (RoleData 41) cho `bound_silver`, bạc (RoleData 7) cho `silver`; `allow_silver` theo
+    `trade_money`; `max_spend` = `buy_max_spend`; `reserve` = `buy_gear_reserve`.
+
+  `gear_to_buy` có món và túi còn ít nhất một ô trống thì giao Buyer `PurchaseGoal{offer, số đang có + 1, 0,
+  allow_silver, "outfit gear slot <tên vị trí>"}`; Buyer đi tới NPC, mua, rồi lượt sau `better_equipment` mặc món mới.
+  Lần mua hỏng thì không mua lại món đó trong phiên (`skip_buy_`). Log `main-outfit=BUY item= slot= offer= shop=`.
+- Bán (`sell`): `surplus_equipment` mới, cộng các món Outfitter đã giữ như B4 (vũ khí nhánh, món nhiệm vụ, món có hạn,
+  món đã thử bán hỏng); `sell_kinds` `worse` nghĩa là kém hơn hẳn.
+
+Tiêu chí xong của PR cài đặt (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặt bỏ cờ):
+
+- `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`), dữ liệu chép từ config server thật (mã, cấp,
+  yêu cầu, chỉ số, cửa hàng ghi nguồn trong test):
+  1. Cái Bang Chưởng Cái (phái 7 nhánh 1, kỹ năng 128/131/134 WeaponLimit 11): `route_weapon_categories` là {11};
+     đang cầm Đồng Kiếm 3737 thì `better_equipment` chọn Thô Bố Triền Thủ 3727 trong túi; không có Triền Thủ trong túi
+     thì Outfitter giao Buyer mua 3727 ở ShopID 1 (bạc thường, `trade_money` `bound_then_silver`); `trade_money`
+     `bound` thì không mua được và Outfitter tháo kiếm (131 unequip).
+  2. Bot nam cấp 27 mặc đồ cấp 1 (3152, 3304, 3212, 3375, 3141, 3854), túi có sáu món cấp 3 mặc được (3154, 3306, 3214,
+     3377, 3143, 3856), Song Diện Khôi 3401 (cấp 3, cần cấp 29) và Tỏa Tử Giáp 3153 (cấp 2): `better_equipment` chọn đúng
+     sáu món cấp 3; Outfitter gửi 131 cho cả sáu, vũ khí trước nếu có.
+  3. Không bán đồ tốt: `surplus_equipment` không trả 3401 (tốt hơn, chưa đủ cấp), không trả món bằng điểm món đang mặc,
+     không trả Thô Bố Triền Thủ xanh 10151 khóa (đồ tặng phái); trả 3153 sau khi đã mặc 3154; món cùng mẫu thì món có
+     chỉ số cơ bản thật thấp hơn (theo `rolled`) bị bán, món cao hơn được mặc.
+  4. Mua thắt lưng khi ô trống: không có thắt lưng, `gear_to_buy` trả Thanh Thú Yêu Đái 3214 (cấp 3, cần cấp 25) ở
+     ShopID 11; `gear_slot_priority` đổi thứ tự thì đổi vị trí mua trước; vị trí không có trong danh sách thì không mua;
+     `buy_gear_max_hops` 0 thì bỏ cửa hàng ở map khác; `buy_gear_reserve` lớn hơn số dư thì không mua; `buy_gear` tắt
+     thì Outfitter không mua.
+  Cùng test: `rolled_basic` đọc đúng chuỗi Props mẫu (base64 protobuf, có số -1), `basic_total`, `slot_by_name`.
+- `tests/gear_real_config_test.cpp` (`module_gameplay_economy_gear_real_config`): các ca 1, 2, 4 trên config thật
+  (`KTMBOT_SERVER_CONFIG`, không có thì thoát 77).
+- `libs/gametypes`: `gamedata_gear`.
+- `behavior_hardcode` PASS cho economy; không có hằng hành vi mới trong code (ngưỡng, thứ tự vị trí, số chặng, tiền giữ
+  lại đều đọc từ config).
 
 ## Contract dùng
 

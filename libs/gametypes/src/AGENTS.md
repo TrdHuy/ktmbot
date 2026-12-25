@@ -77,6 +77,10 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
   (`ReqPropType`, `ReqPropValue`), `BuffID` (-1 thành 0), `DeductOnUse`, `ScriptID` (-1 thành 0), `IsArtifact`,
   `MedicineProp` (`MagicName`, `Value`, `Time * 1000 / 18`), `GreenProp` rồi `HiddenProp` (`MagicName`, `MagicLevel`).
   ItemID trùng giữa các file là lỗi nạp như server (`ToDictionary`, `ItemManager.cs:780`). `items()` theo ItemID tăng.
+  Contract trang-bi-theo-cap: thêm `ListBasicProp` thành `ItemDef::basic` theo `Index` tăng (`BasicPropType`,
+  `BasicPropPA{1,2,3}Min`/`Max`, thiếu thuộc tính thì -1), để module economy tính chỉ số cơ bản thật của từng món
+  (Min + độ lệch server ghi trong `GoodsData.Props`, `ItemManager.cs:1146-1197`). Tiêu chí xong: `gamedata_gear`
+  (`src/tests/gear_load_test.cpp`, cờ `KTMBOT_GEAR_CRITERIA`).
 - Cửa hàng (`offers(item)`): `Config/KT_Shop/ShopTab.xml` (`ShopID`, `MoneyType` 0/1/2/3 thành
   `bound_silver`/`silver`/`coin`/`bound_coin`, `Discount`, danh sách `<ShopItem>`) nối `ShopItem.xml` (`ID`, `ItemID`,
   `Bind`, `GoodsIndex`/`GoodsPrice` đổi vật phẩm, `LimitType`, `LimitValue`), nối dịch vụ `shop` (B3) có

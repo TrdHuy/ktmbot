@@ -278,6 +278,16 @@ struct ItemEffect {
 // đánh số vị trí theo thứ tự này, ItemManager.ItemValueCalculation).
 struct ItemMagic { std::string name; int level = 0; };
 
+// Chỉ số cơ bản của mẫu trang bị: <ListBasicProp BasicPropType BasicPropPA{1,2,3}Min/Max>, theo Index tăng dần (contract
+// trang-bi-theo-cap). Server tạo món thì với mỗi PA có Min > 0 lấy ngẫu nhiên trong [Min, Max] và ghi độ lệch so với Min
+// vào GoodsData.Props; PA có Min <= 0 ghi -1 (ItemManager.GenerateProbs, ItemManager.cs:1146-1197). Thiếu thuộc tính
+// thì -1 như server.
+struct ItemBasicProp {
+    std::string name;                      // BasicPropType ("weapondamagemin_v", "damage_series_resist"...)
+    std::array<int, 3> min{-1, -1, -1};    // BasicPropPA1Min, PA2Min, PA3Min
+    std::array<int, 3> max{-1, -1, -1};    // BasicPropPA1Max, PA2Max, PA3Max
+};
+
 // Một mẫu vật phẩm, đọc đúng danh mục server nạp (KiemThe/Core/Item/ItemManager.cs:36-90 và ItemSetup 674-760):
 // Config/KT_Item/BasicItem/*.xml, Crafting/*.xml, SetItem/greenequip.xml, Other/{medicine,scriptitem,stuffitem,
 // taskquest}.xml. Không đọc TotalItem (server Linux không nạp).
@@ -302,6 +312,8 @@ struct ItemDef {
     bool artifact = false;                 // IsArtifact
     std::vector<ItemEffect> effects;       // MedicineProp
     std::vector<ItemMagic> magic;          // GreenProp rồi HiddenProp
+    // Contract trang-bi-theo-cap. Thêm cuối struct để khởi tạo kiểu aggregate đang có vẫn đúng.
+    std::vector<ItemBasicProp> basic;      // ListBasicProp theo Index; rỗng khi mẫu không có
 };
 
 // Bảng tính giá trị trang bị và cường hóa: Config/KT_Item/ItemValueCaculation.xml và MagicAttribLevel.xml.
