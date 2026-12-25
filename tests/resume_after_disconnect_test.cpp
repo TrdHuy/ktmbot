@@ -86,7 +86,8 @@ struct Connection final : c::GameConnection {
 };
 
 // Mỗi bot: số lần vào game, gói đã gửi, công tắc đóng kết nối và chỗ server đặt nhân vật khi vào game.
-struct Track { int logins = 0; std::vector<int> sent; bool drop = false; Spot at; int arrived = 0; bool failed = false; bool store_busy = false; };
+struct Track { int logins = 0; std::vector<int> sent; bool drop = false; Spot at; int arrived = 0; bool failed = false; bool store_busy = false;
+               bool cast = false; };             // cast: lượt vào game đầu ra một đòn rồi chờ server trả lời
 
 struct Pool final : c::ConnectionPool {
     std::map<std::string, Track>& tracks;
@@ -114,6 +115,7 @@ struct Walker final : c::Brain {
     std::unique_ptr<c::Brain> real;
     Track& track;
     int leg = 0;
+    std::optional<c::ProtocolRequest> casting;
     Walker(std::shared_ptr<const c::GameData> data, Track& t) : mover(g::movement::make_mover(data)), real(g::make_brain({}, data)),
           track(t) {
         mover->set_behavior_config(fixture::behavior());
@@ -121,6 +123,11 @@ struct Walker final : c::Brain {
     c::IntentVerdict judge_intent(const c::OpenIntent& o, const c::GameIo& io) const override { return real->judge_intent(o, io); }
     c::TickResult tick(c::GameIo& io) override {
         if (track.store_busy) throw std::runtime_error("database is locked");
+        if (track.cast && track.logins == 1) {
+            if (casting) return c::TickResult::working;
+            casting = c::ProtocolRequest{io.view.session, "b1.combat.cast", "main-1-1-1312-hunt-cast", io.now_ms + 60000, true};
+            return io.start(*casting, "task=177;map=51;monster=2041;actor=101;hp=320;skill=8") ? c::TickResult::working : c::TickResult::failed;
+        }
         if (!mover->status().busy) {
             const auto map = int(io.view.server_state->character.role.number(12));
             (void)mover->go({map, leg++ % 2 ? c::Point{8685, 2800} : c::Point{8704, 2596}, 0, "task=184 monster=2042"});
@@ -134,6 +141,8 @@ struct Walker final : c::Brain {
     void interrupted(const c::FinishIntent& f) override {
         if (track.store_busy) throw std::runtime_error("database is locked");
         mover->interrupted(f);
+        // Như Hunter: phiên hết thì đóng đòn đang chờ là chưa rõ. Mất lease rồi thì Store không nhận, đòn vẫn "pending".
+        if (casting) (void)f({*casting, c::RequestPhase::indeterminate, false, false}, casting->session, "hunt cast lost; no replay", false);
     }
     c::CapabilityStatus status() const override { return mover->status(); }
     std::string activity() const override { return "main_quest"; }
@@ -285,6 +294,34 @@ void every_kind_after_disconnect() {
     }
 }
 
+// Ca 25/12 20:07 (KiemTheMobile#250): máy đứng, worker mất lease khi b1 đang chờ kết quả đòn đánh, rồi chính
+// worker đó nhận lại bot bằng lease mới, không ai bấm Chạy. Đòn còn "pending" của lease cũ được đóng, bot chơi tiếp.
+void pending_cast_after_lost_lease() {
+    Rig rig(temporary());
+    add_bot(*rig.store, "b1", 7);
+    add_bot(*rig.store, "b2", 8);
+    rig.tracks["b1"].cast = true;
+    bool lost = false;
+    rig.pool.step = [&] {
+        if (!lost && !rig.store->unresolved_intents("b1").empty()) {
+            lost = true;
+            const auto held = rig.store->unresolved_intents("b1");
+            CHECK(held.size() == 1 && held[0].second == "pending");
+            c::Lease lease;
+            lease.worker = "wk-resume"; lease.epoch = 1; lease.granted = true;
+            rig.store->release("b1", lease);   // lease 1 hết hiệu lực; worker chưa biết
+        }
+        return lost && rig.tracks["b1"].arrived >= 1 && rig.tracks["b2"].arrived >= 1;
+    };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out);
+    CHECK(rig.logged("worker-fenced=b1"));
+    CHECK(rig.logged("intent-reconciled=CLOSED id=main-1-1-1312-hunt-cast kind=b1.combat.cast was=pending result=rejected map=51 "));
+    CHECK(rig.tracks["b1"].logins == 2);
+    CHECK(!rig.tracks["b1"].failed && rig.status("b1") != "quarantined");
+    CHECK(rig.tracks["b2"].logins == 1 && !rig.tracks["b2"].failed);
+}
+
 // Kho lỗi đúng lúc phiên của b1 kết thúc: chỉ b1 mất kết nối, worker và b2 chạy tiếp.
 void store_error_at_the_end_of_one_session() {
     Rig rig(temporary());
@@ -327,6 +364,7 @@ int main(int argc, char** argv) {
     if (argc > 2) return on_copy(argv[1], {argv + 2, argv + argc});
     walk_interrupted_then_resumed();
     every_kind_after_disconnect();
+    pending_cast_after_lost_lease();
     store_error_at_the_end_of_one_session();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "resume-after-disconnect PASS\n";
