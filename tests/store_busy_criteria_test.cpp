@@ -122,6 +122,7 @@ struct Connection final : c::GameConnection {
     ktmcore::session::Receiver rx;
     ktmcore::serialization::Schema catalog;
     std::optional<c::SessionEnd> finished;
+    int waited = 0;
     Track& track;
     Connection(c::ConnectionConfig cfg, Track& t) : config(std::move(cfg)), track(t) {
         rx.context.active = true;
@@ -132,6 +133,7 @@ struct Connection final : c::GameConnection {
     c::CoreStateView view() const override { return {identity(), &rx.world, 1, current != c::ConnectionPhase::online}; }
     void poll(std::uint64_t, const OnFrame& on_frame) override {
         ++track.touched;
+        if (current == c::ConnectionPhase::offline && ++waited <= 3) return;       // đăng nhập mất vài nhịp
         if (track.reply && !finished) on_frame({1, {}}, {});
         if (finished || current != c::ConnectionPhase::offline) return;
         if (!config.assign_role(config.expected_role)) { end({c::SessionEndCause::bot_fault, "BotStore rejected role assignment", 0}); return; }
@@ -576,7 +578,8 @@ int main() {
     const auto start_b3 = [](Rig& r) { r.store->desired("b3", "online"); };
     const auto b3_plays = [](Rig& r) { return r.tracks["b3"].done > 3 && r.tracks["b3"].logins == 1; };
     playing("acquire", 2, start_b3, b3_plays);
-    playing("mark_status starting", 1, start_b3, b3_plays);
+    // Ghi lại "starting" khi đang đăng nhập, không đợi tới lúc online.
+    playing("mark_status starting", 1, start_b3, [&](Rig& r) { return b3_plays(r) && r.store->site.empty(); });
     playing("update_role", 1, start_b3, b3_plays);
     for (const char* read : {"bots", "bot", "effective", "holds"}) playing(read, 3);
     playing("start", 3, [](Rig& r) { r.tracks["b1"].reply = true; }, [](Rig& r) { return r.tracks["b1"].seen > 3; });

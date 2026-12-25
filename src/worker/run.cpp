@@ -423,8 +423,7 @@ private:
             auto pol = p_.store.effective(b);
             const auto max_world = std::min(s_.world_limit, from_policy(pol, "max_online", s_.world_limit));
             if (max_world <= 0) continue;
-            contracts::Lease lease;
-            if (!write("admit", [&] { lease = p_.store.acquire(b.id, p_.worker_id, s_.lease_ttl, max_world); })) return;
+            auto lease = p_.store.acquire(b.id, p_.worker_id, s_.lease_ttl, max_world);
             if (!lease.granted) continue;
             try {
                 start_bot(b, std::move(pol), lease, now, std::move(behavior), std::move(stamp));
@@ -1011,6 +1010,8 @@ private:
         const auto own = right(bot);
         if (own == Right::lost) { bot.connection->end(lost()); return; }
         if (own == Right::unknown || bot.role_due) return;
+        // Kho đang bận và lease sắp hết: một lần ghi trong nhịp chờ tới 75 ms, đủ để hết quyền giữa chừng và gói bị giữ lại.
+        if (busy_since_ && std::int64_t(wall_ms()) + 200 >= bot.lease_until) return;
         const auto now = monotonic_ms();
         if (!bot.intents_settled) {
             if (!(bot.intents_settled = settle_open_intents(bot))) return;
