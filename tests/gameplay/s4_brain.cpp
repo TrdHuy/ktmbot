@@ -291,6 +291,7 @@ static void cast_pending_owns_slot(){
 static void pending_pickup_blocks_hunt(){
     logs.str("");
     auto data=game();
+    data->monsters[0].areas={{{150,100},100,5}};   // bot đứng trong bãi: chờ quái, không đi chỗ khác (#252)
     c::ItemDef stuff;stuff.id=2950;stuff.genre=18;stuff.stack=10;data->item_list[2950]=stuff;
     Driver d(data,config(),R"({"food_eat":false,"food_buy":false})");
     d.bind(town,150,100,s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}}}},{});

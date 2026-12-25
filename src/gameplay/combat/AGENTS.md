@@ -26,20 +26,38 @@ Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ 
 khác), trúng quái khác trên đường bay, hay quái bị người khác kết liễu rồi xóa khỏi tầm nhìn. Server không gửi gì khi
 đạn không chạm ai (`KTBulletManager_Logic.cs:62-66`), client thật không chờ kết quả (nhận ACK là đánh tiếp). Hunter
 đóng ý định `rejected` bằng bằng chứng server, không cách ly bot: đạn của chính đòn (45012, CasterID là role) bay hết
-đường server báo cộng `death_settle_ms` mà không nổ (45013/45018) thì `no-effect=bullet-missed`; tới `reply_ms` mà vẫn
-không trúng thì `hit-other-target`, `exploded-no-hit`, `bullet-missed` hoặc `no-hit`; quái chết/bị xóa thì
+đường server báo cộng `death_settle_ms` mà không nổ (45013/45018) thì `no-effect=bullet-missed`; đòn đã trúng quái khác
+và mọi đạn đã hết đường bay thì `hit-other-target` sau thêm một cửa sổ động tác 0,9 s (#267: đạn xuyên hoặc đợt đạn sau
+vẫn kịp trúng mục tiêu; đòn không có đạn thì chờ `death_settle_ms`); tới `reply_ms` mà vẫn không trúng thì `hit-other-target`, `exploded-no-hit`, `bullet-missed` hoặc `no-hit`; quái chết/bị xóa thì
 `target-dead=1;target=dead|gone`. Log `main-hunt=NO-EFFECT skill=<id> actor=<id> reason=<lý do> target=alive|dead|gone`.
+Hồi chiêu và cổng tốc đánh tính từ lúc server nhận đòn (ACK).
 Sau đó: quái chết/biến mất thì chọn con khác; quái còn sống mà máu không giảm (không ai đánh trúng) thì đổi mục tiêu như
-client đánh hụt; quái vẫn mất máu (người khác đang đánh) thì đánh tiếp. Chỉ khi không có ACK hoặc bằng chứng mâu thuẫn
-mới đóng `indeterminate` và dừng (không gửi lại). Client không tránh quái người khác đang đánh
+client đánh hụt; quái vẫn mất máu (người khác đang đánh) thì đánh tiếp. Chỉ khi không có ACK mới đóng `indeterminate`
+và dừng (không gửi lại); bằng chứng mâu thuẫn xem mục #271 dưới. Client không tránh quái người khác đang đánh
 (`KTAutoFightManager_Target.cs:58-170`), nên Hunter cũng không.
 
 Nhịp độc 0 sát thương (#247): đòn có sát thương độc để lại độc trên quái. Mỗi 500 ms server gửi thêm kết quả loại 4
 (Normal) với máu vừa mất (`GameObject_Events.cs:276-302`); `CalcDamage` chia nguyên cho 4 nên độc 1–3 điểm thành 0. Đòn
 đánh thật chỉ báo loại 4, 5 khi máu đã giảm, nên loại 4 với 0 sát thương không phải kết quả của đòn đang chờ:
 `HuntReceipt` bỏ qua, không xác nhận và không coi là mâu thuẫn. Kết quả khác không hợp lệ (loại 5 với 0 sát
-thương, số âm, né mà có sát thương...) vẫn đóng `indeterminate`; dòng `main-hunt=AMBIGUOUS` và nhật ký ghi
+thương, số âm, né mà có sát thương...) vẫn là mâu thuẫn; dòng `main-hunt=AMBIGUOUS` và nhật ký ghi
 `hit-kind=`, `damage=`, `hp=` của kết quả bị từ chối, thêm `accepted-*` khi trước đó đã nhận một kết quả.
+
+Kết quả nào là của đòn đang chờ (#271): 45022 không có mã kỹ năng hay mã đòn, và server gom gửi mỗi 500 ms, nên độc và
+đạn bay sau của đòn trước nhìn giống hệt đòn mới trúng. `HuntReceipt` chỉ nhận một dòng khi:
+- server đã nhận đòn (ACK 19). Đòn bị từ chối không gây gì (`UseSkill_CheckCondition` chạy trước `UseSkill_DoAction`), nên
+  kết quả tới cùng lúc là của đòn trước, không phải mâu thuẫn;
+- đòn có đạn: đạn của đòn đã nổ vào đúng quái đó (45013, `TargetID`) và đã qua `Delay`; 45013 có thể tới trước 45012;
+- không có đạn, hoặc vụ nổ không ghi mục tiêu: quái đang trúng độc (45021, trạng thái 21) thì sát thương loại 4 phải hơn hai
+  nhịp độc vừa thấy. Né, hóa giải, chí mạng luôn là của đòn.
+Dòng không thuộc đòn được giữ 1,5 s theo từng quái (`EarlierDamage`). Chỉ thấy độc thì đóng `no-effect=earlier-damage-only`;
+đạn đã nổ mà không có kết quả thì `exploded-no-hit`, đều sau `death_settle_ms`. Độc giết quái thì log
+`main-hunt=KILLED-BY-EARLIER-CAST` và tính vào số quái đã hạ, đòn đang chờ không được ghi là trúng.
+
+Bằng chứng mâu thuẫn ở một đòn (ACK trùng, từ chối mà vẫn báo ra chiêu, kết quả sai định dạng): log `main-hunt=AMBIGUOUS` kèm
+loại kết quả và sát thương, đóng `indeterminate`, rồi đối chiếu bằng snapshot quái và đóng `rejected` với `outcome=unknown`
+(`main-hunt=RECONCILED`). Không bao giờ ghi `confirmed`, không gửi lại đòn đó; bot đánh đòn khác. Quá `hunt_reject_limit` lần
+liên tiếp thì dừng.
 
 Quái không tới được (#249): server cho quái dừng trong ô bị chặn (đường hai điểm, chỉ kiểm ô đích của chặng), còn client
 (`SkillManager_UseSkill.cs:558-600`) và server chỉ xét khoảng cách khi ra đòn.
@@ -51,6 +69,11 @@ Quái không tới được (#249): server cho quái dừng trong ô bị chặn
   task= reason=`. Nhịp sau chọn con khác. Hết hạn, hoặc quái đổi chỗ quá `arrival_tolerance`, thì xét lại con đó.
 - Mọi quái đang thấy đều bị bỏ thì sang vùng quái khác ngay, không chờ quái hiện ra. Không vùng nào tới được thì báo
   `main-quest=BLOCKED reason=no reachable hunt approach` (kèm lý do của Mover) và thử lại mỗi `reply_ms`.
+
+Không thấy quái nhiệm vụ (#252): bot đứng trong một vùng xuất hiện (`SpawnArea`: mỗi trục cách tâm không quá `radius` +
+`arrival_tolerance`, vì server đặt quái trong hình vuông đó, `KTGlobal_Conversion.cs:297-316`) thì chờ `reply_ms` cho quái
+hồi sinh rồi mới sang vùng khác. Ở xa mọi vùng thì đi ngay tới vùng gần nhất. Thấy quái thì hạn chờ tính lại từ đầu. Chặng
+đi tới vùng dừng giữa đường thì chờ `reply_ms` rồi thử lại, không đi lại mỗi nhịp.
 
 Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter giữ mục tiêu nhưng không đánh, không đi, không
 bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)
