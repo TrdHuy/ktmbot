@@ -74,7 +74,7 @@ API dùng URL-encoded query trên loopback, **không nhận secret trong query**
 
 ## 6. Kết quả và đảm bảo tính đúng đắn
 
-- Worker dùng lease `bot_id + owner + epoch + expires`, renew định kỳ; sau khi ngắt/crash và lease hết hạn, worker khác nhận epoch lớn hơn. Worker cũ thức lại phải tự fence và đóng socket khi không còn quyền. Mỗi bước điều phối kiểm tra lease trước khi xử lý; **không** dùng lease để bỏ qua quy tắc session của GameServer.
+- Worker dùng lease `bot_id + owner + epoch + expires`, renew định kỳ; sau khi ngắt/crash và lease hết hạn, worker khác nhận epoch lớn hơn. Worker cũ thức lại phải tự fence và đóng socket khi không còn quyền. Còn quyền nghĩa là `worker` và `epoch` trong Store vẫn là của nó và lease chưa bị trả: khi đó worker gia hạn rồi giữ phiên, không đăng xuất, dù đã quá hạn (KiemTheMobile#261). Mỗi bước điều phối kiểm tra lease trước khi xử lý; **không** dùng lease để bỏ qua quy tắc session của GameServer.
 - Socket TCP `O_NONBLOCK`; SDK HTTP dùng curl-multi đồng thời; auth jobs có `KTM_BOT_MAX_AUTH` limit. Timer heartbeat khác bot tiếp tục được xử lý khi một yêu cầu SDK chậm.
 - Mọi packet được giao cho bounded `Dispatcher`, không bị bỏ lặng khi khác command đang chờ. Những command chưa có schema chỉ được ghi nhận `unknown`; không suy diễn thành gameplay state. State đầu vào từ role snapshot 104, các update đã hiểu từ `ktmcore::session::World` (EXP/vitals/di chuyển/quest/inventory/team/map). Map transfer đã biết sẽ yêu cầu resync với server; bài chuyển map đầy đủ cần QA map khác map6.
 - Lost ACK của action có side effect: `RequestTracker` đưa trạng thái `indeterminate`; BotStore journal cho phép lưu `pending → indeterminate → confirmed/rejected`. **Không gửi lại tự động** trước khi server xác nhận. Khi triển khai gameplay B phải nối thực tế từng thao tác vào ledger, không tuyên bố có exactly-once chỉ nhờ unit test.
@@ -85,7 +85,7 @@ API dùng URL-encoded query trên loopback, **không nhận secret trong query**
 
 - `ctest`: store identity/lease/config/intent; HTTP token validation + config override; dispatcher/correlation; network nonblocking; typed world projection; heartbeat.
 - E2E QA: tối thiểu 5 bot cùng process; thử SDK login song song; role 1..N khác nhau, heartbeat ACK, server state; thử forced socket drop rồi resume cùng role.
-- Multiworker: cùng BotStore, chỉ một owner mỗi bot; kill worker đang giữ lease, worker khác tiếp quản; SIGSTOP owner trước khi hết hạn, sau đó SIGCONT để xác nhận tự fence. Lưu epoch và role ID trước/sau.
+- Multiworker: cùng BotStore, chỉ một owner mỗi bot; kill worker đang giữ lease, worker khác tiếp quản; SIGSTOP owner quá hạn lease cho worker khác tiếp quản, sau đó SIGCONT để xác nhận tự fence; lặp lại khi không có worker khác để xác nhận bot vẫn ở trong game với `epoch` cũ. Lưu epoch và role ID trước/sau.
 - Đo RAM/CPU BotWorker và GameServer riêng, không suy ra hàng trăm bot từ vài bot idle.
 
 ## Log và trace của worker
