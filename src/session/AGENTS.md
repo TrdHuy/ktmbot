@@ -65,6 +65,7 @@ Owner chốt 24/12/2026: một `GameConnection` đăng nhập đúng một lần
 | Thiếu ACK nhịp tim 60 s (`:363`), quá hạn bước đăng nhập (`:366`), lỗi socket / không nối được (`on_network`, SDK) | `suspend` → đăng nhập lại | `end({network, ...})` |
 | Server đóng socket (EOF) | `suspend` | `end({server_closed, reason, server_code})`; `server_code` là mã của gói báo lỗi cuối server gửi trước khi đóng nếu có |
 | SDK hoặc GameServer từ chối (`on_auth` lỗi, 100/101/102/104 sai) | `suspend` → thử lại | `end({login_rejected, ...})` |
+| `owns_lease` false lúc phiên phải kết thúc | `operator_stop` | `cause` theo `ConnectionConfig::stop_cause` (`operator_stop` hoặc `lease_lost`); không đặt thì `operator_stop` (KiemTheMobile#261) |
 | `close()` | `offline` | `end({operator_stop, "bot dừng"})` rồi `ended` |
 
 `ConnectionConfig` không còn `reconnect_budget`, `retry_backoff_ms`; `ConnectionMetrics` không còn `reconnects`;

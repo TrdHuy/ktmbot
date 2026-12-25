@@ -101,7 +101,7 @@ Nội dung dòng `session`:
   - `login-ok` (lần đầu thấy kết nối `online` ở thế hệ đó; sau #107 là hook `on_online`): `role= map= x= y= level=
     generation=`;
   - `login-failed`, `logout`: `role= generation= cause= code= reason="..."`. Worker tự đóng kết nối (`stop`: tắt bot,
-    mất lease, worker dừng) cũng ghi `logout`, với `cause=operator_stop` và `reason` của `stop`. Mỗi phiên chỉ có một
+    worker dừng) cũng ghi `logout`, với `cause=operator_stop` và `reason` của `stop`; mất lease thì `cause=lease_lost`. Mỗi phiên chỉ có một
     dòng `logout` hoặc `login-failed`;
   - `map-change`: `from= to= x= y= cause= generation=`.
 - Trước khi #107 vào, `cause` là `unknown` ở các chỗ chưa có `SessionEnd`, `code` là `0`, và trường nào chưa đọc được
@@ -172,8 +172,8 @@ khi người vận hành tắt rồi bật bot trên dashboard (`desired` thôi 
 | `approve_region_entry` (`:325-334`) | Duyệt chuyển vùng; từ chối thì session `suspend` | Thay bằng `on_map_change` chỉ để báo; worker không duyệt |
 | `TickResult::reload` (`:597-601`) | Bộ não xin nạp lại | Xóa nhánh; enum không còn giá trị |
 | `reload_requested` (`Bot`, `on_disconnect` `:353-366`) | Phân biệt "vào lại phiên" với mất mạng | Xóa; `on_ended` luôn gọi `interrupted` + `socket_closed` |
-| `suspend(...)` ở `poll`/`tick` (`:563`, `:591`, `:614`) | Lỗi → session đăng nhập lại | `connection->end({bot_fault, lý do})` (mất lease thì `operator_stop`) |
-| `report()`: `backoff` → `recovering`, `failed` → `quarantined` | | `ended` với cause khác `operator_stop` → `mark_status("disconnected")`, `clear_running`; bot ở lại trong `active_` (giữ lease) tới khi người vận hành tắt |
+| `suspend(...)` ở `poll`/`tick` (`:563`, `:591`, `:614`) | Lỗi → session đăng nhập lại | `connection->end({bot_fault, lý do})` (mất lease thì `lease_lost`) |
+| `report()`: `backoff` → `recovering`, `failed` → `quarantined` | | `ended` với cause khác `operator_stop`, `lease_lost` → `mark_status("disconnected")`, `clear_running`; bot ở lại trong `active_` (giữ lease) tới khi người vận hành tắt |
 | `cfg.reconnect_budget`, `cfg.retry_backoff_ms` (`:303-304`) | Ngân sách đăng nhập lại | Không đọc nữa |
 
 ### Nhật ký vòng đời phiên
@@ -185,17 +185,36 @@ cách trừ `reason="..."` ở cuối dòng (không bao giờ chứa mật khẩ
 |---|---|
 | Bắt đầu đăng nhập (`start_bot`) | `bot-session=login-start bot=<id> world=<w> account=<tài khoản> cause=operator_start` |
 | Vào game (`on_online`) | `bot-session=login-ok bot= role= map= x= y= level= generation=` (map, tọa độ, cấp từ `view()`) |
-| Đăng nhập lỗi (`on_ended` trước `on_online`) | `bot-session=login-failed bot= cause=<network\|server_closed\|login_rejected\|bot_fault\|operator_stop> code= reason="..."` |
-| Đăng xuất (`on_ended` sau `on_online`) | `bot-session=logout bot= role= cause=<operator_stop\|network\|server_closed\|bot_fault> code= map= x= y= online-ms= reason="..."` |
+| Đăng nhập lỗi (`on_ended` trước `on_online`) | `bot-session=login-failed bot= cause=<network\|server_closed\|login_rejected\|bot_fault\|operator_stop\|lease_lost> code= reason="..."` |
+| Đăng xuất (`on_ended` sau `on_online`) | `bot-session=logout bot= role= cause=<operator_stop\|network\|server_closed\|bot_fault\|lease_lost> code= map= x= y= online-ms= reason="..."` |
 | Đổi map (`on_region_entered`) | `bot-session=map-change bot= role= from= to= x= y= cause=<portal\|travel\|revive\|server> generation=` |
 
-`cause` của đăng xuất: `operator_stop` khi người vận hành tắt trên dashboard (hoặc mất lease, worker thoát),
+`cause` của đăng xuất: `operator_stop` khi người vận hành tắt trên dashboard hoặc worker thoát,
+`lease_lost` khi worker khác đã nhận bot,
 `network` khi mất mạng, `server_closed` khi server đóng/đá ra (kèm `code` nếu server gửi mã), `bot_fault` khi lỗi
 trong bot. `cause` của đổi map lấy từ `brain->region_entry()->cause` lúc `on_map_change`; không có thì `server`.
-FrameSink nhận `"bot dừng"` với `operator_stop`, `"bot mất kết nối"` với mọi cause khác.
+FrameSink nhận `"bot dừng"` với `operator_stop`, `lease_lost`, `"bot mất kết nối"` với mọi cause khác.
 
 Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_worker_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): đổi map không mở kết nối mới và không gọi `reload`/`suspend`; mất mạng thì `disconnected`,
 không mở kết nối mới cho tới khi tắt rồi bật; đủ năm loại dòng `bot-session=` đúng khóa.
+
+## Giữ lease khi worker bị đứng (KiemTheMobile#261)
+
+Máy đứng lâu hơn `KTM_BOT_LEASE_TTL_MS` thì lease quá hạn, nhưng khi chưa worker nào nhận bot thì worker vẫn còn quyền
+(`Store::renew` trong `store.hpp`). Luật:
+
+- Trước mọi việc cần quyền (gửi gói, xử lý gói nhận, mở hoặc đóng ý định, xung vị trí, ghi trạng thái), worker kiểm
+  `Store::holds`. `false` thì gọi `Store::renew` đúng cặp `worker`, `epoch` đang giữ:
+  - `true`: chơi tiếp trên cùng phiên, cùng kết nối, cùng `epoch`; ghi `lease-kept=<bot> epoch=<n> stalled-ms=<ms>`;
+  - `false`: worker khác đã nhận. Không gửi thêm gói nào, ghi `worker-fenced=<bot>`, kết thúc phiên với `lease_lost`,
+    không ghi trạng thái của bot, không trả lease của worker mới.
+- Người vận hành đã tắt bot (`desired` khác `online`) trong lúc đứng: dừng như thường, `cause=operator_stop`.
+- Server đã đóng kết nối trong lúc đứng: `cause` là `server_closed` hoặc `network`, trạng thái `disconnected`, chờ người
+  vận hành tắt rồi bật; không tự đăng nhập lại.
+- `ConnectionConfig::stop_cause` cho session biết `owns_lease` trả false vì người vận hành tắt hay vì mất lease.
+
+Tiêu chí xong: `tests/lease_stall_criteria_test.cpp` ở gốc (CTest `lease_stall_criteria`, worker với Store SQLite thật và
+kết nối giả), cờ `KTMBOT_LEASE_STALL_CRITERIA`; PR cài đặt bỏ cờ.
 
 ## Contract thao tác treo (KiemTheMobile#250)
 
