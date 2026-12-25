@@ -311,5 +311,21 @@ int main(){try{
             check(eaten?after==before:after>before,eaten?"đã có buff: không ăn thêm":"chưa ăn: survival tính lại và ăn lại");
         }
     }
+    {   // Contract trang-bi-theo-cap: supplies_short theo ngưỡng mua lại, kể cả khi không săn quái và chưa đủ tiền.
+        const std::string food=R"("food_buy":true,"food_min":2,"food_batch":5,"supply_only_when_hunting":true,"potion":false)";
+        Bot b(38,100,food);
+        auto short_now=[&](Bot& x){return x.w.with([&](c::GameIo& io){return x.sv->supplies_short(io);});};
+        check(short_now(b),"túi không có thức ăn: thiếu (không săn quái vẫn tính)");
+        b.w.receiver.world.goods.storage.replace(0,{bag_row(9001,128,1)});
+        check(short_now(b),"một phần dưới food_min 2: thiếu");
+        b.w.receiver.world.goods.storage.replace(0,{bag_row(9001,128,2)});
+        check(!short_now(b),"đủ food_min: không thiếu");
+        Bot off(38,100,R"("food_buy":false,"potion":false)");
+        check(!short_now(off),"food_buy tắt, potion tắt: không xét");
+        Bot pot(38,100,R"("food_buy":false,"potion":true,"potion_hp_percent":30,"potion_mp_percent":0,"potion_min":1,"potion_stock":5)");
+        check(short_now(pot),"bình máu đang bật mà túi không có: thiếu");
+        pot.w.receiver.world.goods.storage.replace(0,{bag_row(9002,100,3)});
+        check(!short_now(pot),"có bình máu từ potion_min: không thiếu");
+    }
     std::cout<<"gameplay-survival=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-survival=FAIL "<<e.what()<<"\n";return 1;}}

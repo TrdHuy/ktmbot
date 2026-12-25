@@ -435,6 +435,26 @@ public:
     bool region_entered(const GameIo& io)override{
         return recovery_.region_entered(io.view,io.finish,io.now_ms);
     }
+    // Contract trang-bi-theo-cap: cùng ngưỡng của supply_need (food_buy, food_min, food_batch; potion, potion_min,
+    // potion_stock theo từng loại bình đang bật), không xét tiền hay supply_only_when_hunting.
+    [[nodiscard]] bool supplies_short(const GameIo& io)const override{
+        if(!config_||!data_||!io.view.fresh_for(io.view.session))return false;
+        const auto& world=*io.view.server_state;const auto& role=world.character.role;
+        const int map=int(role.number(12)),level=int(role.number(5));
+        auto held=[&](const std::vector<const Consumable*>& v){std::int64_t n=0;for(const auto* c:v)n+=in_bag(world,c->item);return n;};
+        if(config_->flag("food_buy")){
+            const auto foods=usable(map,level,true);
+            const auto n=held(foods);
+            if(!foods.empty()&&n<key("food_min")&&n<key("food_batch"))return true;
+        }
+        auto potion=[&](int resource,bool wanted){
+            if(!wanted||!config_->flag("potion")||key("potion_stock")<=0)return false;
+            const auto v=usable(map,level,false,resource);
+            const auto n=held(v);
+            return !v.empty()&&n<key("potion_min")&&n<key("potion_stock");
+        };
+        return potion(0,key("potion_hp_percent")>0)||potion(1,key("potion_mp_percent")>0);
+    }
     TickResult tick(GameIo& io)override{
         const auto r=decide(io);
         control_=r!=TickResult::idle;
