@@ -147,7 +147,8 @@ struct GearShopping {
     std::map<std::string, std::int64_t> money;    // số dư theo ShopOffer::currency ("bound_silver", "silver")
     bool allow_silver = false;                    // trade_money = bound_then_silver
     std::int64_t max_spend = 0;                   // buy_max_spend
-    std::int64_t reserve = 0;                     // buy_gear_reserve: số dư còn lại sau khi mua không dưới mức này
+    std::int64_t reserve = 0;                     // số dư còn lại sau khi mua không dưới mức này: need empty_slot là
+                                                  // buy_gear_basic_reserve, need upgrade là buy_gear_reserve
     // Contract trang-bi-theo-cap (thứ tự bước): any như trước; empty_slot chỉ vị trí trống (bước "lấp ô trống");
     // upgrade chỉ vị trí đã có món (bước "nâng bậc"). Thêm cuối struct để khởi tạo aggregate cũ vẫn đúng.
     // Contract do-danh-vong: repute chỉ món cần danh vọng (bước "đồ danh vọng"), vị trí trống hoặc đã có món đều xét.
@@ -203,7 +204,8 @@ enum class GearOccasion { login, level_up, faction_join, weak, town };
 //     một dòng nhật ký
 //     main-outfit=READY task=<hunt_task> result=ready                    (đã đủ mọi tiêu chí), hoặc
 //     main-outfit=READY task=<hunt_task> result=limited reason=<lý do>   (đã tối đa trong khả năng), lý do là
-//     money item=<ItemID> price=<giá> (món tốt hơn có bán nhưng chưa đủ tiền sau buy_gear_reserve) hoặc
+//     money item=<ItemID> price=<giá> step=<weapon|empty_slot|upgrade> reserve=<khoản giữ của bước đó> (món của bước
+//     đó có bán nhưng chưa đủ tiền sau khoản giữ của chính bước đó) hoặc
 //     no_shop slots=<tên vị trí,...> (vị trí còn trống hoặc vũ khí sai loại mà không có cửa hàng trong tầm bán món mặc
 //     được).
 // Trong lượt sẵn sàng Outfitter đứng trước hoạt động như mọi lượt khác của nó (bộ não), nên bot không đánh khi chưa xong.
@@ -218,11 +220,13 @@ struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint6
                             const WeakRule& rule);
 
 // Luật tiền. Mọi lần mua (vũ khí, trang bị, đồ danh vọng, Huyền Tinh) và tiền công cường hóa trả bạc khóa trước, hết
-// thì bạc thường khi trade_money = bound_then_silver, và số dư loại tiền trả sau khi trả không dưới buy_gear_reserve
-// (tiền thức ăn, bình). Bước đồ danh vọng và enhance chỉ tiêu phần "dư" của một loại tiền:
+// thì bạc thường khi trade_money = bound_then_silver, và số dư loại tiền trả sau khi trả không dưới khoản giữ của
+// bước (KiemTheMobile#264): weapon và empty_slot giữ buy_gear_basic_reserve; upgrade, repute, enhance giữ
+// buy_gear_reserve. Hai khoản tính riêng cho từng loại tiền, không cộng dồn. Bước đồ danh vọng và enhance chỉ tiêu phần "dư" của một loại tiền:
 //   supplies_short (OutfitSignals) thì 0;
-//   còn lại max(0, balance - reserve - waiting), waiting = giá (sau giảm) của món bước weapon/empty_slot/upgrade
-//   đang chờ đủ tiền cùng loại tiền (món đầu tiên các bước đó chọn khi coi như đủ tiền; không có thì 0).
+//   còn lại max(0, balance - reserve - waiting), reserve = buy_gear_reserve, waiting = giá (sau giảm) của món bước weapon/empty_slot/upgrade
+//   đang chờ đủ tiền cùng loại tiền (món đầu tiên các bước đó chọn khi coi như đủ tiền mà giá cộng khoản giữ của chính
+//   bước đó vượt số dư; không có thì 0).
 // Nghĩa là bot để dành cho món của bước 1–4 trước rồi mới cường hóa.
 [[nodiscard]] std::int64_t spare_money(std::int64_t balance, std::int64_t reserve, std::int64_t waiting,
                                        bool supplies_short);
