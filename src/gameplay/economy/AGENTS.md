@@ -88,6 +88,10 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
   - Buyer dùng `goal.allow_silver` của người gọi; Crafter mua nguyên liệu theo `trade_money`.
   - Mỗi lần thao tác chỉ một việc của Outfitter, theo thứ tự: mặc vũ khí đúng loại, mua vũ khí, mặc món khác, bán,
     cường hóa. Kế hoạch tính lại tối đa mỗi `decision_ms`.
+  - Việc vừa ngã ngũ (server xác nhận, hoặc món/NPC vào danh sách bỏ) mà kế hoạch còn việc thì trong lúc chờ `decision_ms`
+    `tick` trả `working` để giữ lượt; việc bị chặn mà không có gì thay đổi (không có đường...) thì trả `idle`, nhả lượt.
+  - Buyer đứng không (không chờ server, không đi) quá `reply_ms` cộng các nhịp `decision_ms` của lần mua thì bỏ lần mua đó;
+    kế hoạch mới vẫn đòi đúng món thì bỏ món trong phiên.
   - Huyền Tinh chỉ dùng ô có `GCount` 1 (server bỏ cả chồng khi cường hóa, `ItemEnhance.cs:514-518`); thiếu thì mua
     đủ một loại, rẻ nhất.
   - Server không xác nhận trong `reply_ms` (hoặc trả -1 với 50047, "-1" với 50059): đóng ý định là `indeterminate`

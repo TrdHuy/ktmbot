@@ -31,6 +31,9 @@ trong ba loại này gửi được cũng ghi nhịp chung (ca 175 ngày 24/12/2
 Thao tác túi đồ có mốc chung khác (`KPlayer.LastPickUpDropItemTicks`): nhặt (150) cần 700 ms, sửa túi/mặc đồ (131)
 1000 ms, bán NPC (129) 500 ms, gói đến sớm bị bỏ. Bộ não nhớ lúc gửi gói túi đồ cuối và chỉ cho Looter lượt mới sau
 700 ms, Outfitter lượt mới sau 1000 ms (ca 175 ngày 24/12/2026: nhặt rồi 784 ms sau mặc đồ, `economy.equip` hết hạn).
+Giữa một lượt của Outfitter (nhịp trước Outfitter trả `working`) mà `wants_turn` còn đúng, trong 1000 ms đó bộ não trả
+`working` và không tick hoạt động, để bot không bỏ tiệm đi tới NPC nhiệm vụ rồi quay lại (KiemTheMobile#243). Sống sót,
+nhặt đồ, tổ đội đứng trước nên vẫn chen được. Test: `tests/outfit_turn_test.cpp`.
 
 Contract B4 (kinh tế, bỏ file luật ghim SHA):
 
