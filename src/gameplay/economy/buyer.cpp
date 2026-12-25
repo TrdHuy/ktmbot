@@ -35,6 +35,12 @@ class ShopBuyer final : public Buyer {
     std::optional<std::size_t> next_selection_;   // lựa chọn kế tiếp trong hội thoại đang mở
     std::optional<std::uint64_t> verified_;       // thế hệ kết nối đã thấy đúng ShopTab
     std::map<int,std::int64_t> bag_;
+    // Contract do-danh-vong: phái (RoleData 4) và danh vọng (RoleData 59) server báo ở nhịp gần nhất, cho offer_open.
+    int faction_=0;
+    std::map<int,int> repute_;
+    void remember(const ktmcore::session::World& w){
+        bag_=counts(bag(w));faction_=int(w.character.role.number(4));repute_=repute_levels(w);
+    }
     BagGuard guard_;
     std::uint64_t sequence_=0,next_=0;
     contracts::SessionIdentity bound_;
@@ -68,7 +74,8 @@ class ShopBuyer final : public Buyer {
         if(goal_&&goal_->max_spend>0)c=std::min<std::int64_t>(c,goal_->max_spend);
         return std::max<std::int64_t>(c-spent_,0);
     }
-    // Món hợp goal: trong offers(item), bỏ restricted và đổi vật phẩm, chỉ bạc khóa/bạc, khớp mọi trường khác 0.
+    // Món hợp goal: trong offers(item), bỏ đổi vật phẩm và món restricted (trừ món offer_open đúng với phái, danh vọng
+    // server báo: contract do-danh-vong), chỉ bạc khóa/bạc, khớp mọi trường khác 0.
     std::optional<contracts::ShopOffer> choose(const PurchaseGoal& g)const{
         std::set<std::string> currencies;
         if(g.offer.currency.empty()){currencies.insert("bound_silver");if(g.allow_silver)currencies.insert("silver");}
@@ -78,7 +85,8 @@ class ShopBuyer final : public Buyer {
         };
         std::optional<contracts::ShopOffer> best;
         for(const auto& o:data_->offers(g.offer.item)){
-            if(o.restricted||o.barter_item!=0||o.item!=g.offer.item||money_type(o.currency)<0||!currencies.contains(o.currency))continue;
+            if((o.restricted&&!offer_open(o,faction_,repute_))||o.barter_item!=0||o.item!=g.offer.item||money_type(o.currency)<0||
+               !currencies.contains(o.currency))continue;
             if((g.offer.map>0&&o.map!=g.offer.map)||(g.offer.npc>0&&o.npc!=g.offer.npc)||(g.offer.shop>0&&o.shop!=g.offer.shop)||
                (g.offer.offer>0&&o.offer!=g.offer.offer))continue;
             if(!best||key(o)<key(*best))best=o;
@@ -180,7 +188,7 @@ public:
         if(failed_)return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         rebind(io);
-        if(io.view.fresh_for(io.view.session))bag_=counts(bag(*io.view.server_state));
+        if(io.view.fresh_for(io.view.session))remember(*io.view.server_state);
         if(pending_)return tick_pending(io);
         if(moving_)return drive_mover(io);
         if(!goal_||!offer_)return TickResult::idle;
@@ -246,7 +254,7 @@ public:
         // Túi đồ theo server ở mọi gói, không chỉ lúc Buyer đang tick: buy() kiểm trần chi tiêu bằng số món đang có.
         // Chỉ cập nhật trong tick thì sau đăng nhập (túi rỗng trong Buyer) hoặc sau khi ăn bớt, buy() tính thiếu món
         // nhiều hơn thực tế và từ chối "spending limit" mãi tới khi hết sạch thức ăn.
-        if(io.view.server_state&&io.view.fresh_for(io.view.session))bag_=counts(bag(*io.view.server_state));
+        if(io.view.server_state&&io.view.fresh_for(io.view.session))remember(*io.view.server_state);
         guard_.observe(cmd,ev,io.now_ms);
         dialogs_.observe(cmd,ev,io);
         if(pending_&&contracts::same_authority(pending_->request.session,io.view.session)&&io.view.server_state){

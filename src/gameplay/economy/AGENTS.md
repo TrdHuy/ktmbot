@@ -282,7 +282,7 @@ Contract:
   loại; có mã thì chỉ các loại đó, ngang điểm thì loại đứng trước), enum `repute` của `gear_steps`. Schema lên
   `x-version` 8, chỉ thêm khóa và giá trị enum.
 
-Tiêu chí xong của PR cài đặt (cờ `KTMBOT_REPUTE_CRITERIA`, PR cài đặt bỏ cờ):
+Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE_CRITERIA`, chạy ở mọi lần build):
 
 - `libs/gametypes` `gamedata_repute` (`src/tests/repute_load_test.cpp`): script Quân Nhu rút gọn ra hai dịch vụ shop
   (37 phái 1, 46 phái 7, lựa chọn 1), nhánh phái 0 không có dịch vụ, cửa hàng thường `faction` 0; món 1294 có

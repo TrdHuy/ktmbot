@@ -18,7 +18,7 @@ struct Action {
     std::vector<int> selections;           // lựa chọn hội thoại theo thứ tự, trừ lựa chọn phái
     // join_faction: phái cho vào lấy từ đâu.
     enum class FactionFrom { fixed, by_map, chosen } faction_from = FactionFrom::fixed;
-    int faction = 0;                       // fixed: mã phái
+    int faction = 0;                       // fixed: mã phái; shop: phái nhánh đòi (contract do-danh-vong), 0 = mọi phái
     int faction_selection_base = 0;        // chosen: lựa chọn = base + mã phái
     int shop = 0;
     int min_level = 0;

@@ -328,4 +328,4 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
   if/elseif, như `NPC/Common/QuanQuanNhu.lua`) là một dịch vụ với `NpcService::faction` F và `ShopOffer::faction` F; mỗi
   lời gọi một dịch vụ, cùng đường lựa chọn. Nhánh không gọi OpenShop thì không có dịch vụ. Lời gọi trong điều kiện khác
   vẫn bỏ như trước (không đoán).
-- Test tiêu chí: `gamedata_repute` (`src/tests/repute_load_test.cpp`, cờ `KTMBOT_REPUTE_CRITERIA`).
+- Test tiêu chí: `gamedata_repute` (`src/tests/repute_load_test.cpp`, đã bỏ cờ `KTMBOT_REPUTE_CRITERIA`).

@@ -43,9 +43,8 @@ if(BUILD_TESTING)
            COMMAND ktmbot-gameplay-economy-gear-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_economy_gear_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
-# Tiêu chí xong của contract do-danh-vong (AGENTS.md mục "Đồ danh vọng"). Cờ khai báo ở libs/gametypes/CMakeLists.txt;
-# PR cài đặt bỏ điều kiện.
-if(BUILD_TESTING AND KTMBOT_REPUTE_CRITERIA)
+# Tiêu chí xong của contract do-danh-vong (AGENTS.md mục "Đồ danh vọng"). Đã cài đặt, đã bỏ cờ.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-economy-repute-criteria-test tests/repute_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-economy-repute-criteria-test PRIVATE ktmbot_gameplay_economy)
   target_compile_definitions(ktmbot-gameplay-economy-repute-criteria-test PRIVATE
