@@ -558,7 +558,74 @@ static void rock_249_case(){
         check(casts(f.w)==0,"không đánh xuyên tường vào khối đá\n"+f.out.str());
     }
 }
+// #252: nhận nhiệm vụ khi đứng xa mọi vùng quái thì đi ngay (ca thật kttcd55374: đứng 15 giây rồi mới đi). Chỉ đứng chờ
+// khi bot ở trong một vùng xuất hiện (đợi hồi sinh, hoặc danh sách quái chưa tới).
+struct Zones {
+    MockMover m;World w;std::unique_ptr<g::Hunter> h;
+    Zones(I x,I y){
+        auto d=data();d->monsters[0].areas={{{300,300},100,5},{{540,540},60,5}};
+        h=hunter(d,m);w.bind(35,int(x),int(y));m.walk=true;
+        check(h->hunt({35,2201,5,0,0,"171"}),"nhận mục tiêu");
+    }
+    // Số ms tới khi Mover được giao thêm một đích, tối đa limit.
+    std::uint64_t until_goal(std::uint64_t limit=20000){
+        const auto from=w.now;const auto had=m.goals.size();
+        while(m.goals.size()==had&&w.now-from<limit)check(w.tick(*h,100)!=c::TickResult::failed,"không dừng hẳn");
+        return w.now-from;
+    }
+    // Mover đi xong chặng, bot đứng ở (x,y).
+    void walked(I x,I y){
+        w.receiver.world.character.role.set(13,x);w.receiver.world.character.role.set(14,y);
+        m.walk=false;w.tick(*h,10);m.walk=true;
+    }
+    bool to(int x,int y)const{return !m.goals.empty()&&m.goals.back().at.x==x&&m.goals.back().at.y==y;}
+};
+static void zones_252(){
+    {   // Xa mọi vùng: đi ngay tới vùng gần nhất, không đợi reply_ms (3000).
+        Zones z(100,100);const auto took=z.until_goal();
+        check(took<=1000&&z.to(300,300),"xa mọi vùng: đi ngay, được "+std::to_string(took)+" ms");
+        // Tới nơi mà quái chưa hồi sinh: chờ đủ reply_ms rồi mới sang vùng kia; tới đó lại chờ, không chạy qua chạy lại.
+        z.walked(300,300);auto wait=z.until_goal();
+        check(wait>=2900&&z.to(540,540),"trong vùng: chờ "+std::to_string(wait)+" ms rồi sang vùng khác");
+        z.walked(540,540);wait=z.until_goal();
+        check(wait>=2900&&z.to(300,300),"vùng thứ hai cũng chờ, được "+std::to_string(wait)+" ms");
+    }
+    {   // Mép vùng (server đặt quái trong hình vuông tâm (300,300), nửa cạnh Radius): vẫn là trong vùng.
+        Zones z(390,390);const auto took=z.until_goal();
+        check(took>=2900,"ở mép vùng: chờ, được "+std::to_string(took)+" ms");
+    }
+    {   // Vừa vào game giữa bãi (vùng (300,300), Radius 100), danh sách quái tới sau: không bỏ đi, thấy quái thì đánh.
+        // Bãi trống trở lại thì chờ hồi sinh từ đầu, không dùng hạn chờ cũ đã qua.
+        Fight f({1,199},true);
+        f.w.receiver.world.character.role.set(13,I(350));
+        auto mob=f.w.receiver.world.population.monsters[101];f.w.receiver.world.population.monsters.clear();
+        for(int i=0;i<10;++i)f.w.tick(*f.h,200);
+        check(f.m.goals.empty()&&f.h->status().reason=="waiting for visible quest monsters","chưa có danh sách quái: đứng chờ giữa bãi");
+        f.w.receiver.world.population.monsters[101]=mob;
+        check(f.cast()!=0&&f.m.goals.empty(),"quái tới: đánh tại chỗ");
+        f.w.now+=2000;ack(f);
+        f.w.message(*f.h,45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(320)}},{5,{I(0)}}});
+        f.w.tick(*f.h,10);f.w.receiver.world.population.monsters.clear();
+        check(phases(f.w,c::RequestPhase::confirmed)==1,"con duy nhất đã chết");
+        const auto from=f.w.now;
+        while(f.m.goals.empty()&&f.w.now-from<20000)f.w.tick(*f.h,100);
+        check(f.w.now-from>=2900,"bãi vừa trống: chờ đủ, được "+std::to_string(f.w.now-from)+" ms");
+    }
+    {   // Chặng đi tới vùng kết thúc giữa đường, vẫn ở xa: thử lại theo reply_ms, không đi lại mỗi nhịp.
+        Zones z(100,100);(void)z.until_goal();
+        z.walked(120,120);const auto took=z.until_goal();
+        check(took>=2900&&z.to(300,300),"chặng dở dang: thử lại sau "+std::to_string(took)+" ms");
+    }
+    {   // Đã vào vùng rồi bị đưa ra xa (ăn, mua đồ, về thành cùng map): lại đi ngay.
+        Zones z(100,100);(void)z.until_goal();z.walked(300,300);
+        z.w.tick(*z.h);check(z.h->status().reason=="waiting for visible quest monsters","đang chờ trong vùng");
+        z.w.receiver.world.character.role.set(13,I(60));z.w.receiver.world.character.role.set(14,I(60));
+        const auto took=z.until_goal();
+        check(took<=1000&&z.to(300,300),"rời vùng: đi ngay, được "+std::to_string(took)+" ms");
+    }
+}
 int main(){try{
+    zones_252();
     bullet_missed_239();
     no_effect_239();
     poison_tick_247();
@@ -588,8 +655,8 @@ int main(){try{
         (void)h->hunt({28,2201,1,0,0,"119"});w.tick(*h);
         check(m.goals.empty(),"map chỉ định được tôn trọng");
     }
-    {   // Đang đứng ở map có quái, chưa thấy quái: chờ reply_ms rồi mới đi tới vùng quái.
-        MockMover m;World w;auto h=hunter(data(),m);w.bind(35,100,100);
+    {   // Đang đứng trong vùng quái, chưa thấy quái: chờ reply_ms rồi mới đi (xa vùng thì đi ngay, xem zones_252).
+        MockMover m;World w;auto h=hunter(data(),m);w.bind(35,220,220);
         (void)h->hunt({35,2201,1,0,0,"120"});w.tick(*h);
         check(m.goals.empty()&&h->status().reason=="waiting for visible quest monsters","chờ quái xuất hiện");
         for(int i=0;i<8&&m.goals.empty();++i)w.tick(*h);
