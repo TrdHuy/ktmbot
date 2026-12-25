@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 7,
+  "x-version": 8,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -279,10 +279,10 @@
     "gear_steps": {
       "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
       "x-label": "Thứ tự các bước lo trang bị",
-      "description": "Bước đứng trước được làm trước, mỗi lần một việc. weapon: vũ khí đúng cho kỹ năng chính (mặc, mua khi thiếu, tháo vũ khí sai loại). bag: mặc món trong túi tốt hơn món đang mặc. empty_slot: mua món cho vị trí trống. upgrade: mua món bậc cao hơn ở cửa hàng thường. enhance: cường hóa. Bước không có trong danh sách xếp sau theo thứ tự này. Từng bước còn cần công tắc của nó (equip, buy_weapon, buy_gear, enhance); cường hóa chỉ tiêu tiền dư (buy_gear_reserve).",
-      "items": {"type": "string", "enum": ["weapon", "bag", "empty_slot", "upgrade", "enhance"]},
-      "x-enum-labels": {"weapon": "Vũ khí đúng cho kỹ năng chính", "bag": "Mặc đồ tốt hơn có trong túi", "empty_slot": "Mua đồ cho ô trống", "upgrade": "Mua đồ bậc cao hơn", "enhance": "Cường hóa"},
-      "uniqueItems": true, "minItems": 0, "maxItems": 5
+      "description": "Bước đứng trước được làm trước, mỗi lần một việc. weapon: vũ khí đúng cho kỹ năng chính (mặc, mua khi thiếu, tháo vũ khí sai loại). bag: mặc món trong túi tốt hơn món đang mặc. empty_slot: mua món cho vị trí trống. upgrade: mua món bậc cao hơn ở cửa hàng thường. repute: đổi đồ danh vọng khi đủ mức. enhance: cường hóa. Bước không có trong danh sách xếp sau theo thứ tự này. Từng bước còn cần công tắc của nó (equip, buy_weapon, buy_gear, repute_gear, enhance); đồ danh vọng và cường hóa chỉ tiêu tiền dư (buy_gear_reserve).",
+      "items": {"type": "string", "enum": ["weapon", "bag", "empty_slot", "upgrade", "repute", "enhance"]},
+      "x-enum-labels": {"weapon": "Vũ khí đúng cho kỹ năng chính", "bag": "Mặc đồ tốt hơn có trong túi", "empty_slot": "Mua đồ cho ô trống", "upgrade": "Mua đồ bậc cao hơn", "repute": "Đổi đồ danh vọng", "enhance": "Cường hóa"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 6
     },
     "buy_weapon": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
@@ -349,6 +349,18 @@
       "items": {"type": "string", "enum": ["points", "weapon", "bag", "empty_slot", "upgrade"]},
       "x-enum-labels": {"points": "Đã cộng hết điểm", "weapon": "Vũ khí đúng cho kỹ năng chính", "bag": "Không còn đồ tốt hơn trong túi", "empty_slot": "Không còn ô trống", "upgrade": "Đồ ở bậc cao nhất mua được"},
       "uniqueItems": true, "minItems": 0, "maxItems": 5
+    },
+    "repute_gear": {
+      "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
+      "x-label": "Đổi đồ danh vọng khi đủ mức",
+      "description": "Bước repute của gear_steps: danh vọng server báo đủ mức thì mua món tốt nhất mặc được ở cửa hàng cần danh vọng (ShopItem ReputeDBID, ReputeLevel), kể cả cửa hàng chỉ mở cho phái của bot (NPC Quân Nhu). Theo gear_slot_priority, buy_gear_max_hops, dịp buy_gear_occasions; chỉ tiêu tiền dư (buy_gear_reserve) và không tiêu khi thiếu thức ăn, bình."
+    },
+    "repute_gear_kinds": {
+      "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
+      "x-label": "Loại danh vọng ưu tiên",
+      "description": "Mã danh vọng (DBID = phe * 100 + loại trong KT_Repute/repute.xml, ví dụ 101 Nghĩa Quân). Rỗng: mọi loại. Có mã: chỉ đổi đồ của các loại này; hai món ngang điểm thì loại đứng trước được chọn.",
+      "items": {"type": "string", "pattern": "^[1-9][0-9]{0,8}$"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 64
     },
     "enhance": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",

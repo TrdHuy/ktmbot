@@ -317,3 +317,15 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - Cổng sẵn sàng (`ready_gate`): `OutfitSignals::hunt_task`, `OutfitSignals::points_pending` và
   `Builder::points_pending(io)` (còn điểm tiềm năng, kỹ năng Builder sẽ tự cộng, hoặc đang chờ xác nhận). Bản giữ chỗ
   của PR contract trả false.
+
+## Contract do-danh-vong: món cần danh vọng, cửa hàng của phái
+
+- `ShopOffer::repute`, `repute_level` (ShopItem `ReputeDBID`, `ReputeLevel`, -1 khi không cần), `faction` (phái mà dịch
+  vụ shop đòi, 0 = mọi phái), `other_limits` (`OfficialLevel`, `Honor`, `TongFund` khác -1 hoặc ShopTab có
+  `TimeSaleStart`/`TimeSaleEnd`). `restricted = other_limits || repute != -1 || faction != 0`, giữ nghĩa cũ cho chỗ chưa
+  xét danh vọng, phái.
+- Dịch vụ shop từ Lua: lời gọi `Player.OpenShop(npc, player, N)` nằm trong nhánh `player:GetFactionID() == F` (chuỗi
+  if/elseif, như `NPC/Common/QuanQuanNhu.lua`) là một dịch vụ với `NpcService::faction` F và `ShopOffer::faction` F; mỗi
+  lời gọi một dịch vụ, cùng đường lựa chọn. Nhánh không gọi OpenShop thì không có dịch vụ. Lời gọi trong điều kiện khác
+  vẫn bỏ như trước (không đoán).
+- Test tiêu chí: `gamedata_repute` (`src/tests/repute_load_test.cpp`, cờ `KTMBOT_REPUTE_CRITERIA`).

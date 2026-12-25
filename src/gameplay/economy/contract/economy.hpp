@@ -150,7 +150,12 @@ struct GearShopping {
     std::int64_t reserve = 0;                     // buy_gear_reserve: số dư còn lại sau khi mua không dưới mức này
     // Contract trang-bi-theo-cap (thứ tự bước): any như trước; empty_slot chỉ vị trí trống (bước "lấp ô trống");
     // upgrade chỉ vị trí đã có món (bước "nâng bậc"). Thêm cuối struct để khởi tạo aggregate cũ vẫn đúng.
-    enum class Need { any, empty_slot, upgrade } need = Need::any;
+    // Contract do-danh-vong: repute chỉ món cần danh vọng (bước "đồ danh vọng"), vị trí trống hoặc đã có món đều xét.
+    enum class Need { any, empty_slot, upgrade, repute } need = Need::any;
+    // Contract do-danh-vong. repute: cấp danh vọng theo DBID (repute_levels). repute_kinds: khóa repute_gear_kinds đổi
+    // sang DBID, theo thứ tự ưu tiên; rỗng là mọi loại. Chỉ dùng khi need = repute.
+    std::map<int, int> repute;
+    std::vector<int> repute_kinds;
 };
 struct GearPurchase { ktmbot::contracts::ShopOffer offer; int slot = -1; GearScore score; };
 
@@ -162,9 +167,11 @@ struct GearPurchase { ktmbot::contracts::ShopOffer offer; int slot = -1; GearSco
 //   bag         mặc món trong túi tốt hơn món đang mặc (better_equipment, mọi vị trí);
 //   empty_slot  mua món cho vị trí trống (buy_gear, GearShopping::Need::empty_slot);
 //   upgrade     mua món bậc cao hơn ở cửa hàng thường (buy_gear, GearShopping::Need::upgrade);
+//   repute      (contract do-danh-vong) mua đồ danh vọng: món cần danh vọng đã đủ mức (repute_gear,
+//               GearShopping::Need::repute);
 //   enhance     cường hóa (enhance).
-// Contract đồ danh vọng thêm bước repute đứng trước enhance.
-enum class GearStep { weapon, bag, empty_slot, upgrade, enhance };
+// Thứ tự danh mục: weapon, bag, empty_slot, upgrade, repute, enhance (repute thêm cuối enum để giá trị cũ giữ nguyên).
+enum class GearStep { weapon, bag, empty_slot, upgrade, enhance, repute };
 // Tên bước trong khóa gear_steps <-> GearStep. Tên lạ trả nullopt.
 [[nodiscard]] std::optional<GearStep> gear_step_by_name(std::string_view name);
 [[nodiscard]] std::string_view gear_step_name(GearStep step);
@@ -229,11 +236,27 @@ struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint6
 //  - Món bán của ứng viên: offers(id) bỏ restricted, bỏ đổi vật phẩm (barter_item != 0), currency "bound_silver" hoặc
 //    "silver" khi allow_silver, map có trong map_hops, đơn giá sau giảm (price - price * discount / 100) không quá
 //    max_spend và đơn giá + reserve không quá money[currency].
-//  - Chọn gear_score lớn nhất, rồi ít chặng hơn, rẻ hơn, bạc khóa trước, (map, npc, shop, offer) nhỏ hơn.
+//    Contract do-danh-vong thay "bỏ restricted" bằng: need khác repute thì offer_open(o, who.faction, {}) (món của cửa
+//    hàng phái bot được mua, món cần danh vọng thì không); need = repute thì chỉ món repute != -1,
+//    offer_open(o, who.faction, shopping.repute) và repute_kinds rỗng hoặc chứa o.repute.
+//  - Chọn gear_score lớn nhất, rồi ít chặng hơn, rẻ hơn, bạc khóa trước, (map, npc, shop, offer) nhỏ hơn. need = repute
+//    thì sau gear_score xét vị trí của o.repute trong repute_kinds (sớm hơn trước), rồi như trên.
 // nullopt khi không vị trí nào có món mua được.
 [[nodiscard]] std::optional<GearPurchase> gear_to_buy(const ktmbot::contracts::GameData& data, const Wearer& who,
                                                       const std::set<int>& weapon_categories,
                                                       const std::vector<Gear>& owned, const GearShopping& shopping);
+
+// ----- Đồ danh vọng (contract do-danh-vong) -----
+// Cấp danh vọng server báo: RoleData.Repute (role tag 59, List<ReputeInfo{1 DBID, 2 Level, 3 Exp}>), cập nhật bằng gói
+// 50069 CMD_KT_UPDATE_REPUTE (ktmcore đã áp vào role). DBID -> Level; mục hỏng (thiếu DBID hoặc Level) bỏ qua.
+[[nodiscard]] std::map<int, int> repute_levels(const ktmcore::session::World& world);
+// Bot mua được món này ở phái faction với danh vọng repute: không other_limits, không đổi vật phẩm (barter_item == 0),
+// o.faction == 0 hoặc bằng faction, và o.repute == -1 hoặc repute[o.repute] >= o.repute_level (không có mục DBID thì
+// chưa đủ: server lỗi khi không có mục, ShopManager.cs:342-349).
+[[nodiscard]] bool offer_open(const ktmbot::contracts::ShopOffer& o, int faction, const std::map<int, int>& repute);
+// Khóa repute_gear_kinds (chuỗi DBID, ví dụ "101") đổi sang DBID theo thứ tự; chuỗi không phải số nguyên dương, trùng
+// thì bỏ qua.
+[[nodiscard]] std::vector<int> repute_kinds(const std::vector<std::string>& names);
 
 // Cường hóa: cấp tối đa theo Level của mẫu, đúng ItemEnhance.CalcMaxEnhanceTimes (ItemEnhance.cs:40-74): <=3 là 4,
 // <=6 là 8, <=8 là 12, <=9 là 14, còn lại 16 nếu artifact, 14 nếu không. Trang bị DetailType ngoài 1..11 trả 0.
