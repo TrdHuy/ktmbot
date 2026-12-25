@@ -223,7 +223,8 @@ Response handle(contracts::Store& store,contracts::BehaviorFiles* behavior,const
         const auto body=request.substr(end+4,static_cast<std::size_t>(length));
         auto qm=path.find('?');auto uri=path.substr(0,qm);
         auto args=qm==std::string::npos?std::map<std::string,std::string>{}:query(std::string_view(path).substr(qm+1));
-        return route(store,behavior,method,uri,args,body);
+        return patient([&]{return route(store,behavior,method,uri,args,body);});
+    }catch(const contracts::StoreBusy&){return Result{400,"{\"error\":\"kho đang bận, thử lại\"}"};
     }catch(const std::exception& e){return Result{400,"{\"error\":"+escape(e.what())+"}"};}
 }
 // Đọc đủ header và thân (Content-Length) trong hạn 1 giây.
