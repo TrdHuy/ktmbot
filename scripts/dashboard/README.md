@@ -20,11 +20,14 @@ Dashboard đọc file SQLite (chỉ đọc), log và `/proc`. Mọi lệnh cho b
 
 Trang dùng HTTP và **không có đăng nhập**: ai vào được địa chỉ trong `listen` đều xem và điều khiển được bot. Chỉ mở ở `127.0.0.1` hoặc mạng riêng đã mã hóa như Tailscale, không mở ra Internet.
 
+Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt chỉ cho chạy qua HTTPS. Trên LAN, dùng `https://host:cổng` trong `listen` với chứng chỉ (tự ký thì mỗi máy xác nhận một lần); sau proxy HTTPS (vd. `tailscale serve`) thì proxy phải gửi `X-Forwarded-Proto: https`.
+
 ## Cấu hình
 
 | Khóa | Ý nghĩa |
 |---|---|
-| `listen` | Các địa chỉ `host:cổng` để mở trang |
+| `listen` | Các địa chỉ `host:cổng` để mở trang; viết `https://host:cổng` để mở bằng HTTPS (cần `tls_cert`, `tls_key`) |
+| `tls_cert`, `tls_key` | Đường dẫn chứng chỉ và khóa (PEM, tính từ thư mục config) cho các địa chỉ `https://` |
 | `extra_hosts` | Tên miền khác dùng để vào trang, nếu có |
 | `idle_seconds` | Cảnh báo khi bot đang chơi mà không có hành động mới lâu hơn số giây này |
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
