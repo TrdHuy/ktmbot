@@ -33,6 +33,8 @@ dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp` (`cfg()`, `configure
 | `buy_max_spend` | Buyer: trần chi tiêu mỗi lần mua |
 | `equip`, `equip_gap_ms`, `buy_weapon` | Outfitter: mặc đồ tốt hơn, khoảng cách hai lần mặc, mua vũ khí khi thiếu (tháo vũ khí sai loại khi không mua được và kỹ năng cho tay không) |
 | `buy_gear`, `gear_slot_priority`, `buy_gear_max_hops`, `buy_gear_reserve` | Outfitter: mua trang bị theo cấp (mục "Trang bị theo cấp") |
+| `gear_steps`, `buy_gear_occasions`, `buy_gear_town_map_types`, `weak_deaths`, `weak_deaths_window_ms`, `weak_kill_ms` | Outfitter: thứ tự bước, dịp được đi mua, bot yếu (mục "Thứ tự bước, dịp mua, luật tiền") |
+| `ready_gate`, `ready_gate_checks` | Outfitter: cổng sẵn sàng trước khi đánh (mục "Thứ tự bước, dịp mua, luật tiền") |
 | `trade_money` | Outfitter, Crafter: `bound` chỉ bạc khóa; `bound_then_silver` cho bạc thường khi mua vũ khí, Huyền Tinh, nguyên liệu và trả tiền cường hóa. Buyer theo `PurchaseGoal::allow_silver` người gọi đặt (Outfitter, Crafter theo `trade_money`; Survival theo `food_money`) |
 | `sell`, `sell_where`, `sell_kinds`, `sell_forged`, `sell_free_slots`, `sell_gap_ms`, `sell_map_types` | Outfitter: bán đồ thừa |
 | `enhance`, `enhance_max`, `enhance_min_prob`, `enhance_targets`, `enhance_map_types` | Outfitter: cường hóa |
@@ -151,6 +153,48 @@ Outfitter:
 - Bán (`sell`): `surplus_equipment` mới, cộng các món Outfitter đã giữ như B4 (vũ khí nhánh, món nhiệm vụ, món có hạn,
   món đã thử bán hỏng); `sell_kinds` `worse` nghĩa là kém hơn hẳn.
 
+### Thứ tự bước, dịp mua, luật tiền (owner chốt hướng ưu tiên tăng sức mạnh)
+
+Owner chốt (25/12/2026): ưu tiên tăng sức mạnh, theo thứ tự (1) vũ khí đúng cho kỹ năng chính, (2) thay đồ trong túi tốt
+hơn đồ đang mặc, (3) lấp ô trống, (4) nâng lên bậc cao nhất mặc được ở cửa hàng thường, (5) đồ danh vọng (contract
+do-danh-vong), (6) cường hóa. Các điểm đã chốt từ vòng trước: so cấp món trước; thứ tự vị trí là danh sách
+(`gear_slot_priority`); giữ đồ tặng phái theo "khóa + có thuộc tính xanh"; không mua được vũ khí đúng thì tháo vũ khí
+sai loại (khi kỹ năng cho tay không); chọn ngũ hành của món mua để sau.
+
+- Thứ tự bước: `gear_steps(config gear_steps)` (`GearStep`: `weapon`, `bag`, `empty_slot`, `upgrade`, `enhance`; bước
+  không có trong danh sách xếp sau theo danh mục). Mỗi lần thao tác Outfitter làm bước đầu tiên có việc, rồi tới bán.
+  Từng bước còn cần công tắc: `weapon` cần `equip` (mua cần thêm `buy_weapon`), `bag` cần `equip`, `empty_slot` và
+  `upgrade` cần `equip` và `buy_gear` (`GearShopping::need` tương ứng), `enhance` cần `enhance`.
+- Dịp mua (`buy_gear_occasions`, `GearOccasion`): mua (bước `weapon` phần mua, `empty_slot`, `upgrade`, Huyền Tinh) và
+  cường hóa chỉ khi có dịp. `login`, `level_up`, `faction_join`, `weak` mở một lượt mua: NPC trong `buy_gear_max_hops`
+  chặng; lượt đóng khi kế hoạch của các bước mua, cường hóa trống, hoặc khi mất kết nối. `town`
+  không mở lượt: khi map đang đứng có `MapType` thuộc `buy_gear_town_map_types` thì mua, cường hóa ở NPC cùng map. Ngoài
+  dịp vẫn mặc đồ trong túi, tháo vũ khí sai loại, bán; không bỏ hoạt động để đi tới NPC (`wants_turn` false khi chỉ còn
+  việc cần dịp).
+  - `login`: lần đầu Outfitter thấy nhân vật của một phiên kết nối (`SessionIdentity` mới).
+  - `level_up`, `faction_join`: so RoleData 5, RoleData 4 với giá trị đã thấy trong phiên (lần thấy đầu không tính).
+  - `weak`: `bot_weak(deaths, now, signals.fight_ms, {weak_deaths, weak_deaths_window_ms, weak_kill_ms})`. Lần chết là
+    RoleData 16 chuyển từ > 0 về <= 0 (Outfitter đọc ở `observe` và `tick`); danh sách xóa khi lượt mua của dịp `weak`
+    đóng. `fight_ms` từ `Hunter::fight_ms` qua `OutfitSignals`; sau khi lượt `weak` đóng, trận đang đánh không mở lại
+    dịp (chỉ trận bắt đầu sau lúc đóng).
+- Luật tiền: mọi lần mua (vũ khí, trang bị, Huyền Tinh) và tiền công cường hóa: bạc khóa trước, hết thì bạc thường khi
+  `trade_money = bound_then_silver`; số dư loại tiền trả sau khi trả không dưới `buy_gear_reserve`. Bước `enhance` (và
+  bước đồ danh vọng) chỉ khi các bước `weapon`, `empty_slot`, `upgrade` không có món mua được với số dư hiện tại, và chỉ
+  tiêu `spare_money(balance, buy_gear_reserve, waiting, signals.supplies_short)` của loại tiền trả (`waiting`: giá món
+  các bước đó chọn khi coi như đủ tiền, cùng loại tiền).
+- Cổng sẵn sàng (`ready_gate`, `ready_gate_checks`; owner chốt: bot phải nâng sức mạnh tối đa theo cấp hiện tại trước
+  khi đi đánh, không thì đánh mãi): mở lượt sẵn sàng khi hoạt động bắt đầu một nhiệm vụ săn hoặc giết quái
+  (`OutfitSignals::hunt_task` đổi sang mã khác 0 chưa thấy) và khi lên cấp. Trong lượt: chờ Builder cộng hết điểm
+  (`points`, `OutfitSignals::points_pending`); chạy các bước `weapon`, `bag`, `empty_slot`, `upgrade` có trong
+  `ready_gate_checks` như lượt mua. Hết việc thì đóng lượt và ghi `main-outfit=READY task= result=ready` hoặc
+  `result=limited reason=money item= price=` / `reason=no_shop slots=` (dashboard thấy "đã tối đa trong khả năng").
+  Dịp `weak` vẫn giữ như trên. Chi tiết ở `contract/economy.hpp`.
+- Tín hiệu từ module khác (`OutfitSignals` trong `ports.hpp`): bộ não gọi `set_signals({survival.supplies_short(io),
+  hunter.fight_ms(now), hunt_task, builder.points_pending(io)})` mỗi nhịp trước `wants_turn`, `tick` của Outfitter
+  (`hunt_task` = `ActivityFocus::task` của hoạt động đang chạy khi target là `kill_monster` hoặc `monster_drop`, không
+  thì 0). `Survival::supplies_short`, `Hunter::fight_ms`, `Builder::points_pending` là contract mới của
+  `libs/gametypes` (ghi ở `ports.hpp`).
+
 Tiêu chí xong của PR cài đặt (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặt bỏ cờ):
 
 - `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`), dữ liệu chép từ config server thật (mã, cấp,
@@ -169,10 +213,32 @@ Tiêu chí xong của PR cài đặt (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặ
      ShopID 11; `gear_slot_priority` đổi thứ tự thì đổi vị trí mua trước; vị trí không có trong danh sách thì không mua;
      `buy_gear_max_hops` 0 thì bỏ cửa hàng ở map khác; `buy_gear_reserve` lớn hơn số dư thì không mua; `buy_gear` tắt
      thì Outfitter không mua.
+  5. Thứ tự bước: `gear_steps` mặc định là thứ tự owner chốt; Chưởng Cái cầm kiếm, ô thắt lưng trống, túi có giày cấp 3:
+     mặc định mua Triền Thủ trước; `bag` đứng trước thì mặc giày trước; `empty_slot` đứng trước thì mua thắt lưng trước.
+     `GearShopping::need` `empty_slot` bỏ vị trí đã có món, `upgrade` bỏ vị trí trống.
+  6. Dịp mua: không có dịp thì không mua và `wants_turn` false; `login` mua ngay; `level_up` chỉ khi cấp tăng;
+     `faction_join` khi phái từ 0 sang 7 (mua Triền Thủ); `town` ở map `village` mua, ở map `fight` không đi về thôn;
+     `weak` khi chết `weak_deaths` lần trong khoảng đếm hoặc `fight_ms` không dưới `weak_kill_ms`; lượt mua đóng khi hết
+     việc, sau đó không mua tới dịp mới. `bot_weak`, `gear_occasion_by_name` đúng ở biên.
+  7. Luật tiền: `buy_gear_reserve` chặn cả mua vũ khí (khi đó tháo kiếm); còn ô trống mua được thì chưa cường hóa; hết việc
+     mua thì cường hóa; `supplies_short` thì không cường hóa; tiền công làm số dư dưới `buy_gear_reserve` thì không;
+     `spare_money` trừ tiền giữ lại và giá món đang chờ.
+  8. Cổng sẵn sàng: `ready_gate` bật, bot cấp 27 đồ cấp 3 thiếu thắt lưng, không có dịp nào (`buy_gear_occasions`
+     rỗng): chưa săn thì không mua; `hunt_task` đổi sang nhiệm vụ săn thì `wants_turn` true, mua thắt lưng ô trống, rồi
+     đóng lượt với `main-outfit=READY ... result=ready`; cùng nhiệm vụ không mở lại; nhiệm vụ săn khác mở lại; lên cấp
+     mở lại (`READY-CHECK`). Thiếu tiền thì `result=limited reason=money`; cửa hàng ngoài tầm thì
+     `reason=no_shop slots=belt`. `points_pending` thì giữ lượt, không gửi gì, hết điểm thì chạy tiếp. Bỏ `points`
+     khỏi `ready_gate_checks` thì không chờ; bỏ `empty_slot` thì không mua ô trống trong lượt. `ready_gate` tắt thì
+     không mở lượt.
   Cùng test: `rolled_basic` đọc đúng chuỗi Props mẫu (base64 protobuf, có số -1), `basic_total`, `slot_by_name`.
 - `tests/gear_real_config_test.cpp` (`module_gameplay_economy_gear_real_config`): các ca 1, 2, 4 trên config thật
   (`KTMBOT_SERVER_CONFIG`, không có thì thoát 77).
 - `libs/gametypes`: `gamedata_gear`.
+- `survival`: test `supplies_short` (thức ăn dưới `food_min` thì true kể cả khi không săn quái; đủ thì false; tắt
+  `food_buy` thì không xét thức ăn). `combat`: test `fight_ms` (0 khi chưa có đòn được nhận, tăng theo thời gian khi
+  đánh cùng mục tiêu, về 0 khi mục tiêu chết hoặc `stop`). `gameplay` (bộ não): Outfitter nhận `set_signals` với giá
+  trị của Survival, Hunter, Builder và `hunt_task` của hoạt động trước `wants_turn`. `build`: test `points_pending`
+  (còn điểm tiềm năng, kỹ năng khi `potential_auto`, `skill_auto` bật thì true; tắt hoặc hết điểm thì false).
 - `behavior_hardcode` PASS cho economy; không có hằng hành vi mới trong code (ngưỡng, thứ tự vị trí, số chặng, tiền giữ
   lại đều đọc từ config).
 

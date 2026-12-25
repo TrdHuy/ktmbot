@@ -344,7 +344,9 @@ class BasicHunter final : public Hunter {
         cooldowns_[p.skill].sent(now,basic_attack_action_gap_ms());cast_at_[p.skill]=now;
         action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
         rejections_=0;
-        if(h.hp==0){target_.confirmed_dead(p.attack.target,view.session);++kills_;}
+        // Quái chết là có tiến triển: trần hunt_max_actions tính cho từng mục tiêu (một con quái), không cộng dồn cả nhiệm vụ.
+        // Cộng dồn thì nhiệm vụ cần nhiều con quái lâu chết (20 Cường Tặc, ~70 đòn mỗi con) hết trần giữa chừng, bot đứng yên.
+        if(h.hp==0){target_.confirmed_dead(p.attack.target,view.session);++kills_;attempts_=0;}
         std::cout<<"main-hunt=HIT skill="<<p.skill<<" task="<<task()<<" target="<<p.attack.target<<" amount="<<h.amount
                  <<" hp="<<h.hp<<" kills="<<kills_<<"\n"<<std::flush;
         pending_.reset();next_=now+decision_ms();last_block_.clear();
@@ -367,6 +369,8 @@ public:
         goal_.reset();target_.reset();wait_until_=0;
         if(moving_&&!mover_.status().busy){mover_.cancel();moving_=false;}
     }
+    // Contract trang-bi-theo-cap: PR cài đặt đo thời gian đánh mục tiêu; tới lúc đó 0 (không biết, không mở dịp weak).
+    [[nodiscard]] std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}

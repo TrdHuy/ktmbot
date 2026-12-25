@@ -565,6 +565,8 @@ public:
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> config)override{
         config_=std::move(config);cached_valid_=false;weapon_offer_.clear();
     }
+    // Contract trang-bi-theo-cap: PR cài đặt dùng tín hiệu cho dịp weak và luật tiền.
+    void set_signals(const OutfitSignals&)override{}
     [[nodiscard]] bool wants_turn(const GameIo& io)const override{
         if(failed_||!config_)return false;
         if(pending_||moving_||buying_||job_)return true;

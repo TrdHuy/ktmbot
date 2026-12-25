@@ -15,6 +15,7 @@ static std::shared_ptr<const c::BehaviorConfig> cfg(){
 struct MockHunter final : g::Hunter {
     bool hunt(const g::HuntGoal&)override{return true;}
     void stop()override{}
+    std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
@@ -29,6 +30,7 @@ struct MockBuyer final : g::Buyer {
     c::CapabilityStatus status()const override{return {};}
 };
 struct MockBuilder final : g::Builder {
+    bool points_pending(const c::GameIo&)const override{return false;}
     bool join_faction(const g::FactionGoal&)override{return false;}
     int faction()const override{return 0;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}

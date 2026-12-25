@@ -148,11 +148,81 @@ struct GearShopping {
     bool allow_silver = false;                    // trade_money = bound_then_silver
     std::int64_t max_spend = 0;                   // buy_max_spend
     std::int64_t reserve = 0;                     // buy_gear_reserve: số dư còn lại sau khi mua không dưới mức này
+    // Contract trang-bi-theo-cap (thứ tự bước): any như trước; empty_slot chỉ vị trí trống (bước "lấp ô trống");
+    // upgrade chỉ vị trí đã có món (bước "nâng bậc"). Thêm cuối struct để khởi tạo aggregate cũ vẫn đúng.
+    enum class Need { any, empty_slot, upgrade } need = Need::any;
 };
 struct GearPurchase { ktmbot::contracts::ShopOffer offer; int slot = -1; GearScore score; };
+
+// ----- Thứ tự bước, dịp mua, luật tiền (contract trang-bi-theo-cap, owner chốt hướng ưu tiên tăng sức mạnh) -----
+
+// Các bước lo trang bị, theo thứ tự danh mục (cũng là thứ tự owner chốt):
+//   weapon      vũ khí đúng cho kỹ năng chính: mặc vũ khí weapon_fits trong túi, không có thì mua (buy_weapon), không
+//               mua được mà kỹ năng cho tay không thì tháo vũ khí sai loại;
+//   bag         mặc món trong túi tốt hơn món đang mặc (better_equipment, mọi vị trí);
+//   empty_slot  mua món cho vị trí trống (buy_gear, GearShopping::Need::empty_slot);
+//   upgrade     mua món bậc cao hơn ở cửa hàng thường (buy_gear, GearShopping::Need::upgrade);
+//   enhance     cường hóa (enhance).
+// Contract đồ danh vọng thêm bước repute đứng trước enhance.
+enum class GearStep { weapon, bag, empty_slot, upgrade, enhance };
+// Tên bước trong khóa gear_steps <-> GearStep. Tên lạ trả nullopt.
+[[nodiscard]] std::optional<GearStep> gear_step_by_name(std::string_view name);
+[[nodiscard]] std::string_view gear_step_name(GearStep step);
+// Thứ tự bước Outfitter xét: các tên trong order theo thứ tự (tên lạ, tên trùng bỏ qua), rồi các bước chưa có theo thứ
+// tự danh mục (như activity_order). Outfitter làm bước đầu tiên có việc; mỗi lần một việc.
+[[nodiscard]] std::vector<GearStep> gear_steps(const std::vector<std::string>& order);
+
+// Dịp được đi mua (khóa buy_gear_occasions). Ngoài dịp, Outfitter vẫn mặc đồ trong túi (bước bag, mặc vũ khí có sẵn),
+// tháo vũ khí sai loại và bán, nhưng không mua, không cường hóa, không bỏ hoạt động để đi tới NPC.
+//   login         lần đầu thấy nhân vật trong một phiên kết nối;
+//   level_up      cấp server báo (RoleData 5) lớn hơn cấp đã thấy trong phiên;
+//   faction_join  phái server báo (RoleData 4) từ 0 sang khác 0;
+//   weak          bot_weak (dưới đây) đúng;
+//   town          đang đứng ở map có MapType thuộc buy_gear_town_map_types: chỉ NPC cùng map (0 chặng).
+// login, level_up, faction_join, weak mở một "lượt mua": NPC trong buy_gear_max_hops chặng; lượt đóng khi Outfitter
+// không còn việc mua hay cường hóa nào (kế hoạch trống), hoặc khi mất kết nối.
+enum class GearOccasion { login, level_up, faction_join, weak, town };
+[[nodiscard]] std::optional<GearOccasion> gear_occasion_by_name(std::string_view name);
+
+// Cổng sẵn sàng (khóa ready_gate, ready_gate_checks; owner chốt: nâng sức mạnh tối đa theo cấp hiện tại trước khi đi
+// đánh). Khi ready_gate bật, Outfitter mở "lượt sẵn sàng" lúc OutfitSignals::hunt_task đổi sang một nhiệm vụ săn khác 0
+// chưa thấy (bắt đầu săn, giết quái) và lúc cấp tăng. Trong lượt:
+//   - points trong ready_gate_checks và OutfitSignals::points_pending: Outfitter giữ lượt (wants_turn true, không gửi
+//     gì) để Builder cộng xong điểm rồi hoạt động mới chạy tiếp;
+//   - các bước weapon, bag, empty_slot, upgrade có trong ready_gate_checks chạy như lượt mua (NPC trong
+//     buy_gear_max_hops chặng, luật tiền), theo thứ tự gear_steps; bước không có trong ready_gate_checks không chạy
+//     trong lượt này (trừ khi lượt mua của một dịp cũng đang mở);
+//   - mở lượt ghi main-outfit=READY-CHECK task=<hunt_task>; lượt đóng khi các bước đó không còn việc. Outfitter ghi
+//     một dòng nhật ký
+//     main-outfit=READY task=<hunt_task> result=ready                    (đã đủ mọi tiêu chí), hoặc
+//     main-outfit=READY task=<hunt_task> result=limited reason=<lý do>   (đã tối đa trong khả năng), lý do là
+//     money item=<ItemID> price=<giá> (món tốt hơn có bán nhưng chưa đủ tiền sau buy_gear_reserve) hoặc
+//     no_shop slots=<tên vị trí,...> (vị trí còn trống hoặc vũ khí sai loại mà không có cửa hàng trong tầm bán món mặc
+//     được).
+// Trong lượt sẵn sàng Outfitter đứng trước hoạt động như mọi lượt khác của nó (bộ não), nên bot không đánh khi chưa xong.
+
+// Bot yếu so với quái: deaths là thời điểm (ms) các lần nhân vật chết (RoleData 16 từ > 0 về <= 0) kể từ khi lượt mua
+// gần nhất của dịp weak đóng. Đúng khi
+//   deaths_needed > 0 và số phần tử của deaths trong (now - window_ms, now] không dưới deaths_needed
+//   (khóa weak_deaths, weak_deaths_window_ms), hoặc
+//   kill_ms > 0 và fight_ms >= kill_ms (khóa weak_kill_ms, fight_ms từ Hunter::fight_ms qua OutfitSignals).
+struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint64_t kill_ms = 0; };
+[[nodiscard]] bool bot_weak(const std::vector<std::uint64_t>& deaths, std::uint64_t now_ms, std::uint64_t fight_ms,
+                            const WeakRule& rule);
+
+// Luật tiền. Mọi lần mua (vũ khí, trang bị, đồ danh vọng, Huyền Tinh) và tiền công cường hóa trả bạc khóa trước, hết
+// thì bạc thường khi trade_money = bound_then_silver, và số dư loại tiền trả sau khi trả không dưới buy_gear_reserve
+// (tiền thức ăn, bình). Bước đồ danh vọng và enhance chỉ tiêu phần "dư" của một loại tiền:
+//   supplies_short (OutfitSignals) thì 0;
+//   còn lại max(0, balance - reserve - waiting), waiting = giá (sau giảm) của món bước weapon/empty_slot/upgrade
+//   đang chờ đủ tiền cùng loại tiền (món đầu tiên các bước đó chọn khi coi như đủ tiền; không có thì 0).
+// Nghĩa là bot để dành cho món của bước 1–4 trước rồi mới cường hóa.
+[[nodiscard]] std::int64_t spare_money(std::int64_t balance, std::int64_t reserve, std::int64_t waiting,
+                                       bool supplies_short);
 // Món nên mua (một món mỗi lần): đi theo shopping.slots, vị trí đầu tiên có món mua được thì trả món đó.
 //  - Hiện có ở vị trí = max(gear_score món đang mặc, món trong túi can_wear cùng vị trí); vũ khí chỉ tính món
-//    weapon_fits. Không có món nào thì vị trí trống.
+//    weapon_fits. Không có món nào thì vị trí trống. need = empty_slot bỏ vị trí không trống; need = upgrade bỏ vị
+//    trí trống.
 //  - Ứng viên: ItemDef trong items() có equip_slot là vị trí đó, can_wear(who), vũ khí thì weapon_fits, và
 //    gear_score(Gear{0, id, 0, -1}) (rolled rỗng: chỉ số thấp nhất của mẫu) lớn hơn hẳn hiện có (vị trí trống thì mọi
 //    món).

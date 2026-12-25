@@ -303,3 +303,17 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
   `gamedata_army`) với config thu nhỏ: chỉ nhiệm vụ đúng loại, đúng thứ tự, `quest(id)` của từng ID có `kind` đó;
   kind không có nhiệm vụ thì rỗng; server thêm nhiệm vụ Nghĩa Quân thì nạp lại thấy ngay. `real_config_probe` in số
   nhiệm vụ mỗi loại; với config server hiện tại mong đợi 151 nhiệm vụ loại 2, mọi `accept_npc = finish_npc = 3573`.
+
+## Contract trang-bi-theo-cap: tín hiệu cho Outfitter (`ports.hpp`)
+
+- `OutfitSignals{supplies_short, fight_ms}` và `Outfitter::set_signals`: bộ não điền mỗi nhịp trước `wants_turn`,
+  `tick` của Outfitter, để economy biết điều của module khác mà không include module anh em.
+- `Survival::supplies_short(io)`: thức ăn hoặc bình dùng được dưới ngưỡng mua lại của config, kể cả khi chưa tới lúc
+  đi mua; Outfitter không tiêu tiền dư cho đồ danh vọng, cường hóa khi true.
+- `Hunter::fight_ms(now)`: đã đánh mục tiêu hiện tại bao lâu từ đòn đầu server nhận; 0 khi không đánh. Dịp `weak` của
+  `buy_gear_occasions` dùng với `weak_kill_ms`.
+- PR contract chỉ có khai báo và bản giữ chỗ trong cài đặt (`fight_ms` 0, `supplies_short` true, `set_signals` bỏ qua);
+  PR cài đặt điền. Tiêu chí ở `src/gameplay/economy/AGENTS.md` mục "Thứ tự bước, dịp mua, luật tiền".
+- Cổng sẵn sàng (`ready_gate`): `OutfitSignals::hunt_task`, `OutfitSignals::points_pending` và
+  `Builder::points_pending(io)` (còn điểm tiềm năng, kỹ năng Builder sẽ tự cộng, hoặc đang chờ xác nhận). Bản giữ chỗ
+  của PR contract trả false.
