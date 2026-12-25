@@ -17,5 +17,11 @@ int main() {
     for (int c : {20, 23, 100, 101, 104, 105}) if (has(c)) return 1;
     if (!has(107) || !has(45009)) return 2;
     if (o.max_snapshot_bytes == 0 || o.max_viewer_backlog_bytes == 0 || o.max_viewers_per_bot == 0) return 3;
+    // #237: khung trạng thái nhân vật giữ cho cả phiên. Không chứa gói đăng nhập, chọn role, nhịp tim
+    // hay khung vào map; có đủ trang bị và túi, tiền, cấp, kỹ năng, chỉ số, danh vọng.
+    auto state = [&](int c){ return std::find(o.state_commands.begin(), o.state_commands.end(), c) != o.state_commands.end(); };
+    for (int c : {20, 23, 100, 101, 102, 103, 104, 105, 123, 162}) if (state(c)) return 4;
+    for (int c : {130, 131, 174, 237, 428, 138, 170, 141, 45000, 50001, 50003, 50056, 50069, 50133})
+        if (!state(c)) return 5;
     return 0;
 }
