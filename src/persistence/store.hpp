@@ -27,18 +27,31 @@ using Bot=contracts::BotRecord;
 using Value=contracts::ConfigValue;
 using Lease=contracts::Lease;
 using AuditRow=contracts::AuditRow;
+// Báo lỗi SQLite theo contract store.hpp (#275): bận thì StoreBusy, còn lại runtime_error; luôn kèm lý do của SQLite.
+[[noreturn]] inline void fail(int rc,const std::string& what){
+    const int primary=rc&0xff;
+    if(primary==SQLITE_BUSY||primary==SQLITE_LOCKED)throw contracts::StoreBusy(what);
+    throw std::runtime_error(what);
+}
 class Statement {
     sqlite3_stmt* stmt_=nullptr;
 public:
     Statement(sqlite3* db,const char* sql){
-        if(sqlite3_prepare_v2(db,sql,-1,&stmt_,nullptr)!=SQLITE_OK)
-           throw std::runtime_error(std::string("sqlite prepare: ")+sqlite3_errmsg(db));
+        if(const int rc=sqlite3_prepare_v2(db,sql,-1,&stmt_,nullptr);rc!=SQLITE_OK)
+           fail(rc,std::string("sqlite prepare: ")+sqlite3_errmsg(db));
     }
     Statement(const Statement&)=delete;Statement& operator=(const Statement&)=delete;
     ~Statement(){sqlite3_finalize(stmt_);}
     void text(int col,const std::string& value){require(sqlite3_bind_text(stmt_,col,value.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"sqlite text bind");}
     void integer(int col,std::int64_t n){require(sqlite3_bind_int64(stmt_,col,n)==SQLITE_OK,"sqlite integer bind");}
-    int step(){return sqlite3_step(stmt_);}
+    // SQLITE_ROW, SQLITE_DONE hoặc SQLITE_CONSTRAINT (nơi gọi nêu lý do); lỗi khác thì ném, để không nơi nào hiểu lỗi đọc là
+    // "không có dòng nào".
+    int step(){
+        const int rc=sqlite3_step(stmt_);
+        if(rc==SQLITE_ROW||rc==SQLITE_DONE)return rc;
+        if((rc&0xff)==SQLITE_CONSTRAINT)return SQLITE_CONSTRAINT;
+        fail(rc,std::string("sqlite step: ")+sqlite3_errmsg(sqlite3_db_handle(stmt_)));
+    }
     std::string value(int col)const {const unsigned char* t=sqlite3_column_text(stmt_,col);return t?reinterpret_cast<const char*>(t):"";}
     std::int64_t number(int col)const{return sqlite3_column_int64(stmt_,col);}
 };
@@ -50,12 +63,14 @@ class Store final : public contracts::Store {
         return true;
     }
     void exec(const char* sql){char* err=nullptr;int rc=sqlite3_exec(db_,sql,nullptr,nullptr,&err);
-        if(rc!=SQLITE_OK){std::string why=err?err:"sqlite exec";sqlite3_free(err);throw std::runtime_error(why);}}
+        if(rc!=SQLITE_OK){std::string why=err?err:"sqlite exec";sqlite3_free(err);fail(rc,why);}}
     struct Tx {
         Store& s;bool commit_=false;
-        explicit Tx(Store& target):s(target){s.exec("BEGIN IMMEDIATE");}
+        // BEGIN lỗi giữa chừng có thể đã mở giao dịch: đóng lại, nếu không mọi lần ghi sau đều hỏng.
+        explicit Tx(Store& target):s(target){try{s.exec("BEGIN IMMEDIATE");}catch(...){undo();throw;}}
         void commit(){s.exec("COMMIT");commit_=true;}
-        ~Tx(){if(!commit_)try{s.exec("ROLLBACK");}catch(...){}}
+        ~Tx(){if(!commit_)undo();}
+        void undo(){if(!sqlite3_get_autocommit(s.db_))try{s.exec("ROLLBACK");}catch(...){}}
     };
     static std::string json(const std::string& text){
         static constexpr char hex[]="0123456789abcdef";

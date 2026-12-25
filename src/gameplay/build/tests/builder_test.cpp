@@ -111,6 +111,11 @@ static void npc_path(){
     bot.w.tick(*bot.b);
     check(bot.w.sent.empty()&&bot.w.intents.empty()&&bot.mover.ticks==before+1,"Mover còn việc dở thì builder tick Mover, không gửi");
     bot.mover.busy=false;
+    // Kho bận lúc ghi ý định (#275): không gửi, không coi là đang chờ server; nhịp sau ghi lại và làm như thường.
+    bot.w.store_busy=true;bool threw=false;
+    try{bot.w.tick(*bot.b);}catch(const c::StoreBusy&){threw=true;}
+    check(threw&&bot.w.sent.empty()&&bot.w.intents.empty()&&!bot.b->status().busy,"kho bận: chưa gửi, chưa chờ gì");
+    bot.w.store_busy=false;
     bot.w.tick(*bot.b);
     check(bot.w.sent==std::vector<int>{50004}&&bot.w.intents==std::vector<std::string>{"build.join_faction"},"bấm NPC 50004 sau khi ghi ý định");
     check(bot.b->status().busy,"giữa hội thoại thì bận");

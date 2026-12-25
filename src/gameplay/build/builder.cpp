@@ -489,12 +489,12 @@ class FactionBuilder final : public Builder {
                 }
                 before += ";npc=" + std::to_string(j.service.npc) + ";actor=" + std::to_string(j.actor);
             }
-            j.request = c::ProtocolRequest{io.view.session, "build.join_faction", intent(io, "join-faction"),
-                                           now + reply_ms() * (j.choices.size() + 2), true};
-            if (!io.start(*j.request, before)) {
-                j.request.reset();
+            const c::ProtocolRequest request{io.view.session, "build.join_faction", intent(io, "join-faction"),
+                                             now + reply_ms() * (j.choices.size() + 2), true};
+            // Kho bận thì start ném (#275): chỉ ghi nhận ý định đang chờ sau khi nhật ký đã nhận.
+            if (!io.start(request, before))
                 return fail_join(&io, nullptr, "nhật ký từ chối ý định vào phái", c::RequestPhase::not_sent, false);
-            }
+            j.request = request;
             bool ok = false;
             if (packet) {
                 ok = io.send(packet->command, packet->body);
