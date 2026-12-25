@@ -306,6 +306,33 @@ static void pending_pickup_blocks_hunt(){
     d.mob(101,160,100,10);
     for(int i=0;i<4;++i)check(d.tick()!=c::TickResult::failed,"đang chờ biên nhận nhặt: không dừng");
     check(count(150)==1&&count(45009)==0,"đang chờ nhặt: không gửi lại 150, không đánh quái trong tầm");
+    // KiemTheMobile#283: không có biên nhận tới hết hạn thì đóng, bỏ qua món đó, đánh tiếp.
+    check(d.tick(60000)!=c::TickResult::failed&&d.indeterminate==1&&d.rejected==1,"nhặt hết hạn: đóng rejected, không dừng");
+    for(int i=0;i<6&&count(45009)==0;++i)check(d.tick()!=c::TickResult::failed,"vẫn chạy");
+    check(count(150)==1&&count(45009)==1,"đánh tiếp, không nhặt lại món đó");
+}
+
+// KiemTheMobile#283: server im lặng ở từng bước nhận nhiệm vụ. Hết hạn thì đóng ý định, mở lại hội thoại, không dừng bot.
+static void silent_quest_steps(){
+    logs.str("");
+    Driver d(game());
+    auto count=[&](int cmd){return std::count_if(d.sent.begin(),d.sent.end(),[&](const s::Frame& f){return f.command==cmd;});};
+    auto offer=[&](I id){d.dialog(id,{{quest_id,{std::string("Nhận")}}},{{quest_id,{std::string("ACCPECT|STEP1")}}});};
+    d.tick();check(d.sent.size()==1,"mở hội thoại");
+    check(d.tick(60000)!=c::TickResult::failed&&d.rejected==1,"không trả lời: đóng, không dừng");
+    d.tick();check(d.sent.size()==2&&count(50006)==0,"mở lại");
+    offer(1);d.tick();d.tick();check(count(50006)==1,"chọn nhiệm vụ");
+    check(d.tick(60000)!=c::TickResult::failed&&d.rejected==2,"lần chọn bị bỏ: đóng, không dừng");
+    const auto sent=d.sent.size();
+    d.tick();d.tick();check(d.sent.size()==sent+1&&count(50006)==1,"mở lại từ đầu, không trả lời hội thoại cũ");
+    offer(2);d.tick();d.tick();check(count(50006)==2,"chọn lại");
+    d.dialog(3,{{quest_id,{std::string("Đồng ý")}}},{{quest_id,{std::string("ACCPECT|STEP2")}}});d.tick();d.tick();
+    check(d.started.back().capability_id=="main.quest.accept","gửi đồng ý nhận");
+    check(d.tick(60000)!=c::TickResult::failed&&d.rejected==3,"nhận bị bỏ: đóng, không dừng");
+    d.message(125,"task_data",{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}});   // server làm muộn
+    const auto after=d.started.size();
+    for(int i=0;i<8;++i)check(d.tick()!=c::TickResult::failed,"vẫn chạy");
+    check(count(50006)==3&&std::none_of(d.started.begin()+long(after),d.started.end(),[](const auto& r){return r.capability_id.starts_with("main.quest.");}),"nhận tới muộn: đã có trong danh sách nhiệm vụ, không nhận lần hai");
 }
 
 // Di chuyển, hồi phục, thức ăn đang chờ server thì việc khác đợi (b1_potion_parent movement/recovery/food_pending_owns_slot).
@@ -463,7 +490,7 @@ static void death_mid_move(bool journey){
 
 int main(){try{accept_hunt_and_turn_in();portal_region();
     for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout})portal_lost_reply(loss);
-    cast_pending_owns_slot();pending_pickup_blocks_hunt();
+    cast_pending_owns_slot();pending_pickup_blocks_hunt();silent_quest_steps();
     movement_pending_owns_slot();food_pending_owns_slot();recovery_pending_owns_slot();blocked_reasons();death_mid_move(false);death_mid_move(true);
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}

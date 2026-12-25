@@ -343,8 +343,11 @@ int main(int argc,char** argv){try{
     }
     // Phiên còn sống: bộ não chỉ đóng loại đã xét kết quả tới muộn. Đi bộ và các loại khác để con hoặc phiên sau quyết định.
     for(const auto& [op,closes]:std::vector<std::pair<std::string,bool>>{
-            {"economy.npc-open",true},{"economy.shop-select",true},{"build.potential",true},{"economy.craft",false},{"b1.move",false},
-            {"b1.move.portal",false},{"movement.travel",false},{"b1.combat.cast",false},{"army.accept",false},{"build.skills",false}}){
+            {"economy.npc-open",true},{"economy.shop-open",true},{"economy.shop-select",true},{"economy.buy",true},{"economy.craft",true},
+            {"b4.food.use",true},{"b1.potion.use",true},{"b1.loot.take",true},{"b1.recover.sit",true},{"b1.revive.town",true},
+            {"main.quest.open",true},{"main.quest.offer",true},{"main.quest.accept",true},{"main.quest.turnin",true},
+            {"main.quest.complete",true},{"main.quest.answer",true},{"main.quest.use-item",true},{"build.potential",true},{"build.skills",true},
+            {"b1.move",false},{"b1.move.portal",false},{"movement.travel",false},{"b1.combat.cast",false},{"army.accept",false}}){
         Rig r(R"("buy_gear":false)",op);r.enter();
         check(r.until("hết giờ",3000),op+": hết giờ");
         check(r.open.empty()==closes&&r.closed.size()==std::size_t(closes),op+(closes?": phải đóng":": phải giữ treo")+", nhật ký: "+join(r.closed));
@@ -357,6 +360,8 @@ int main(int argc,char** argv){try{
         r.silent_from=r.goods_at.front();
         for(int i=0;i<100;++i)r.run(50);
         check(r.closed.empty()&&!r.open.empty(),"không đóng khi không có bằng chứng: "+join(r.closed));
+        r.silent_from=0;r.run(200);
+        check(!r.closed.empty()&&r.closed.front()=="economy.equip rejected"&&r.refused==0,"nghe lại server thì đối chiếu, không treo mãi (#283): "+join(r.closed));
     }
     {   // Server bỏ gói mặc mãi: mỗi lần chờ tối đa reply_ms, thử ba lần rồi bỏ món đó trong phiên, làm tiếp rồi đi.
         Rig r(R"("reply_ms":3000)");r.server_equips=false;r.enter();

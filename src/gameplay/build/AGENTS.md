@@ -59,7 +59,9 @@ Dẫn chứng server ở cuối file. "Server báo" nghĩa là đọc từ `Worl
      (50004, `PlayAction::talk`), chờ hộp thoại NPC (50005), trả lời `selections` bằng `World::dialog_reply` (50006).
 5. Xác nhận: gói 50003 (`RoleFactionChanged`) của đúng role có `FactionID` khác 0, hoặc role của phiên mới (104)
    có trường 4 khác 0. Khi đó `tick` trả `done`, `faction()` trả phái mới, ghi `io.finish` confirmed.
-   Hộp thoại trả về mà không có 50003 trong `reply_ms` thì `failed` với lý do có nội dung hộp thoại.
+   Hộp thoại trả về mà không có 50003 trong `reply_ms` thì `failed` với lý do có nội dung hộp thoại. Server im lặng hẳn
+   (không mở hộp thoại, không 50003; KiemTheMobile#283) thì đóng `rejected` theo trạng thái chưa có phái và làm lại từ bấm NPC;
+   từ lần thứ hai mỗi lần nghỉ thêm một `reply_ms`.
 6. Mất kết nối giữa chừng: `interrupted` đóng ý định là indeterminate, không gửi lại. Phiên sau đọc trường 4 của role:
    đã có phái thì xong, chưa có thì làm lại từ bước 2.
 

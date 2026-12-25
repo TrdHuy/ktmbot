@@ -168,6 +168,15 @@ int main(){try{
         ok.tick(3100);ok.tick();
         check(ok.tick_until_click(2),"gather_fail_limit 3: hỏng một lần vẫn bấm lại");
     }
+    {   // KiemTheMobile#283: thanh đã chạy mà mất gói báo dừng (Type 2). Túi không tăng: rejected, bấm lại; túi đã tăng: confirmed.
+        Rig r(55,140,100);r.plant(7,1552,100,100);
+        check(r.gatherer->gather({55,1552,2504,2,"nhiệm vụ 199"})&&r.tick_until_click(1),"bấm");
+        r.bar(1);check(r.tick(600000)!=c::TickResult::failed,"quá hạn: không dừng");
+        check(r.outcomes.size()==1&&r.outcomes[0].phase==c::RequestPhase::rejected,"túi không tăng: rejected");
+        check(r.tick_until_click(2),"bấm lại");
+        r.bar(1);r.bag({{2504,1}});r.tick(600000);
+        check(r.outcomes.size()==2&&r.outcomes[1].phase==c::RequestPhase::confirmed&&r.gatherer->count_in_bag(2504)==1,"túi tăng: confirmed");
+    }
     {   // Không thấy điểm nào: đi lần lượt tới chỗ đặt trong config (gần trước), ghé hết thì chờ mọc lại rồi vòng mới.
         Rig r;check(r.gatherer->gather({55,1552,2504,5,"nhiệm vụ 199"}),"nhận việc");
         for(int i=0;i<4&&r.mover.goals.size()<1;++i)r.tick();

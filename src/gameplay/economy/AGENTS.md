@@ -55,6 +55,8 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
   và số dư ví đúng loại tiền. Luồng: đi tới `(map, npc)` qua Mover, mở hội thoại, chọn `selections` theo thứ tự,
   chờ 50032 đúng `shop`, gửi 128 `roleID:offer:num:shop:0`, xác nhận `0:count:id` và túi tăng. Log
   `main-supply=BOUGHT item= offer= shop= npc= spent=`; không có món thì `BLOCKED reason=no shop offer for item <id>`.
+  Server im lặng tới hết hạn (KiemTheMobile#283): đóng để bộ não đối chiếu, đếm lại túi rồi mở lại hội thoại một lần; im lặng hai bước
+  liên tiếp thì bỏ mục tiêu, trả `idle` kèm lý do, bên gọi quyết định. Log `main-supply=TIMEOUT`.
 - Outfitter (`make_outfitter`): `wants_turn` true khi một trong ba việc có việc làm và config bật việc đó (`equip`,
   `sell`, `enhance`).
   - Mặc (`equip`): `better_equipment` với `Wearer` từ trạng thái nhân vật và `route_weapon_categories` của nhánh
@@ -98,7 +100,8 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
     (hoặc `rejected`; bộ não đối chiếu lại ý định hết giờ, `src/gameplay/AGENTS.md`). Mặc, tháo, bán mà món vẫn y nguyên
     thì thử lại, tối đa ba lần mỗi món trong phiên (KiemTheMobile#277). Còn lại không gửi lại món/NPC đó trong phiên; cường
     hóa tắt tới phiên sau. Outfitter không làm hỏng
-    bộ não vì việc phụ; Crafter trả `failed` (nhiệm vụ chế không làm tiếp được).
+    bộ não vì việc phụ; Crafter bị server từ chối thì trả `failed` (nhiệm vụ chế không làm tiếp được), server im lặng hoặc Buyer bỏ
+    lần mua (KiemTheMobile#283) thì lập lại kế hoạch từ túi, từ lần thứ hai mỗi lần nghỉ thêm một `reply_ms`.
   - Cường hóa: NPC dã luyện ở map hiện tại trước, không có thì NPC có `(map, npc)` nhỏ nhất, map loại
     `enhance_map_types`.
 - Tiêu chí xong của PR cài đặt (đã đạt):

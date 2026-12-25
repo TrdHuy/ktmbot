@@ -21,6 +21,13 @@ bộ não đọc rồi gọi `set_active`. Chưa nhận config thì `tick` trả
 
 Dùng vật phẩm theo dịch vụ `consume` của GameData, chế đồ qua `Ports::crafter` (B4). Danh sách nhiệm vụ dựng từ `GameData::main_line()`/`quest()`: điều kiện (`max_level`, `sex`, `faction`, `prev`), vật phẩm mục tiêu (`target_items`), vị trí (`target_pos`), câu đố (`question`) và thưởng (`reward`) đều từ `QuestDef`. Trước khi trả kiểm túi đủ chỗ (`reward_capacity`); trả xong chỉ xác nhận khi exp, bạc, bạc khóa, vật phẩm về đúng `reward` (`rewards_observed`). Click vật phẩm theo `Ports::clicks`. `focus()` báo nhiệm vụ đang làm cho sống sót. Vết `dialog` qua `GameIo::trace`. Cài đặt `main_quest.cpp`; log `main-step=`, `main-task=`, `main-quest=BLOCKED reason=`, `main-quest=PASS`.
 
+### Hết hạn chờ (KiemTheMobile#283)
+
+Server im lặng tới hết hạn ở một bước chính tuyến thì không dừng bot: đóng `indeterminate` để bộ não đối chiếu (`judge_live`), log
+`main-step=TIMEOUT`, rồi mở lại hội thoại từ đầu theo danh sách nhiệm vụ server đang báo, không trả lời hội thoại cũ. Lần đầu làm lại
+ở nhịp kế; vẫn im lặng thì mỗi lần nghỉ thêm một `reply_ms`. Server đã báo xong nhiệm vụ mà thưởng không khớp `QuestDef` tới hết hạn
+thì tính là đã trả, biên nhận ghi `rewards=not-as-configured`.
+
 ### Nhiệm vụ vào phái (TaskType 9, contract B3)
 
 `supported(QuestTarget::join_faction)` trả true. Handler chung, không riêng nhiệm vụ 136:
@@ -97,7 +104,7 @@ trong `:OnUse`, không qua hội thoại, nên không có dịch vụ consume B4
   - nhiều lựa chọn hoặc không có: `BLOCKED` như B4.
 - Xác nhận (`confirmed`): server báo tiến độ của đúng `db_id` nhiệm vụ tăng 1 (139), túi bớt một món và đúng dòng đã dùng
   biến mất. Log `main-step=CONFIRMED task=<id> kind=use-item`. Hết hạn ý định (`2 * reply_ms`) mà chưa đủ bằng chứng thì
-  `failed` như B4 (mất kết nối thì `indeterminate`, không gửi lại).
+  làm như mọi bước chính tuyến (mục "Hết hạn chờ"); mất kết nối thì `indeterminate`, không gửi lại.
 - `target_count` > 1: mỗi lần dùng là một ý định riêng, lặp tới khi server báo đủ. Đủ tiến độ thì về `finish_npc` trả
   như mọi nhiệm vụ (nhiệm vụ 236 trả ở chính Đường Phi, nhận tiếp 237).
 - Không thêm khóa hành vi: dùng `arrival_tolerance`, `decision_ms`, `reply_ms` và nhịp click chung.

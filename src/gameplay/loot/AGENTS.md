@@ -23,6 +23,8 @@ Không có `Ports::data` thì Looter nghỉ. Cài đặt `looter.cpp`: danh mụ
 của mình có `GameData::item()` (không còn ràng buộc map và mã vật phẩm duyệt tay); túi đầy thì chỉ nhặt món cộng
 dồn được vào chồng chưa đầy (`ItemDef::stack`). Giới hạn nhặt là khóa config hành vi ở trên (`loot_gap_ms` có
 `minimum` 500 trong schema vì `LastPickUpDropItemTicks`).
+Hết hạn chờ mà chưa đủ biên nhận (KiemTheMobile#283): đóng để bộ não đối chiếu theo túi, bỏ qua món rơi đó, không dừng bot
+(`main-loot=TIMEOUT`). Biên nhận mâu thuẫn trước hạn vẫn dừng.
 Tiêu chí xong: test cài đặt nhặt món không có trong luật cũ khi có `data`; `grep -rn "ground-loot" src/gameplay/loot` rỗng.
 
 ## Hái vật (contract hái vật)
@@ -86,7 +88,8 @@ Một lần bấm:
     chế, `KTGrowPointManager_Logic.cs:67-95`).
   Mỗi lần `rejected` tăng đếm hỏng liên tiếp; đạt `gather_fail_limit` thì `failed`, lý do "hái hỏng <n> lần liên tiếp:
   <lý do lần cuối>".
-- Đã nhận Type 1 mà quá hạn chưa có Type 2: đóng `indeterminate`, `failed` "thu thập quá hạn, không bấm lại".
+- Đã nhận Type 1 mà quá hạn chưa có Type 2 (mất gói, KiemTheMobile#283): túi đã tăng thì `confirmed`; không tăng thì `rejected`, tính vào
+  `gather_fail_limit` như trên. Bấm lại thì server chạy thanh mới từ đầu.
 - `interrupted` (mất kết nối, mất lease): ý định đang chờ đóng `indeterminate` qua `finish`; phiên sau tính lại từ túi
   server báo, không gửi lại gói cũ.
 - `stop()`: bỏ mục tiêu, không bấm lần mới; lần bấm đang chờ vẫn đóng như trên rồi trả `idle`.

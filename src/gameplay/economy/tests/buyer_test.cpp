@@ -62,6 +62,23 @@ int main(){try{
         check(b->buy({want,5,4,false,"supply task=192"}),"còn 3, mua thêm 2 trong trần 4 bạc khóa");
         check(!b->buy({want,6,4,false,"supply task=192"}),"thiếu 3 món (6 bạc) vẫn vượt trần 4");
     }
+    {   // KiemTheMobile#283: cửa hàng im lặng tới hết hạn thì không dừng bot. Bỏ một lần: mở lại hội thoại. Hai lần liên tiếp: trả idle.
+        auto at_shop=[&](Mover& m,World& w){auto b=configured(e::make_buyer(data(),{m}));w.bind(6,200,200);w.npc(900,6782,200,200);w.tick(*b);
+            check(b->buy({want,2,0,false,"supply task=0"}),"nhận việc mua");w.now+=12000;w.tick(*b,1000);check(w.count(50004)==1,"mở hội thoại");return b;};
+        Mover m;World w;auto b=at_shop(m,w);
+        check(w.tick(*b,60000)==c::TickResult::working&&!b->status().busy,"im lặng lần đầu: không dừng");
+        w.tick(*b);check(w.count(50004)==2,"mở lại hội thoại");
+        w.menu(*b,900,{-31});w.tick(*b);w.tick(*b);check(w.count(50006)==1,"server trả lời: chọn cửa hàng");
+        w.shop(*b,201,0,{{821,128}});w.tick(*b);w.tick(*b);check(w.count(128)==1,"gửi lệnh mua");
+        // Hàng đã vào túi mà mất biên nhận: hết hạn thì đếm túi, không mua nữa.
+        w.put({goods(31,128,2)});w.w().character.role.set(41,996);
+        check(w.tick(*b,60000)==c::TickResult::working&&w.tick(*b)==c::TickResult::done&&w.count(128)==1,"mất biên nhận mua: đủ hàng là xong, không mua lần hai");
+        Mover n;World x;auto silent=at_shop(n,x);
+        check(x.tick(*silent,60000)==c::TickResult::working,"lần một");x.tick(*silent);
+        check(x.tick(*silent,60000)==c::TickResult::idle&&x.count(50004)==2&&!silent->status().reason.empty(),"lần hai: trả idle kèm lý do, không failed");
+        check(x.tick(*silent)==c::TickResult::idle&&x.count(50004)==2,"mục tiêu đã bỏ");
+        check(silent->buy({want,2,0,false,"supply task=0"}),"bên gọi giao lại được");
+    }
     {   // Lọc theo tiền và theo trường khác 0 của goal.
         Mover m;World w;auto b=configured(e::make_buyer(data(),{m}));w.bind(6,100,100);
         auto none=want;none.item=9999;check(!b->buy({none,1,0,false,"x"}),"không ai bán thì từ chối");

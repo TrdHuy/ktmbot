@@ -32,8 +32,8 @@ vẫn kịp trúng mục tiêu; đòn không có đạn thì chờ `death_settle
 `target-dead=1;target=dead|gone`. Log `main-hunt=NO-EFFECT skill=<id> actor=<id> reason=<lý do> target=alive|dead|gone`.
 Hồi chiêu và cổng tốc đánh tính từ lúc server nhận đòn (ACK).
 Sau đó: quái chết/biến mất thì chọn con khác; quái còn sống mà máu không giảm (không ai đánh trúng) thì đổi mục tiêu như
-client đánh hụt; quái vẫn mất máu (người khác đang đánh) thì đánh tiếp. Chỉ khi không có ACK mới đóng `indeterminate`
-và dừng (không gửi lại); bằng chứng mâu thuẫn xem mục #271 dưới. Client không tránh quái người khác đang đánh
+client đánh hụt; quái vẫn mất máu (người khác đang đánh) thì đánh tiếp. Không có ACK tới hết hạn
+(KiemTheMobile#283) thì xử lý như bằng chứng mâu thuẫn (mục #271 dưới): đóng, không gửi lại đòn đó, quá `hunt_reject_limit` mới dừng. Client không tránh quái người khác đang đánh
 (`KTAutoFightManager_Target.cs:58-170`), nên Hunter cũng không.
 
 Nhịp độc 0 sát thương (#247): đòn có sát thương độc để lại độc trên quái. Mỗi 500 ms server gửi thêm kết quả loại 4
