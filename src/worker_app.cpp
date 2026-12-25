@@ -202,7 +202,8 @@ private:
 };
 
 // Adapter: bọc bộ não của một bot, đặt BotScope quanh mỗi lần worker gọi vào để log của gameplay
-// mang bot=<id>. Không thêm luật chơi.
+// mang bot=<id>. Không thêm luật chơi. Mọi hàm ảo của Brain phải được chuyển tiếp ở đây, kể cả hàm có thân mặc định trong
+// contract: thiếu thì worker nhận hàm mặc định mà không báo lỗi biên dịch (KiemTheMobile#250; tests/scoped_brain_test.cpp).
 class ScopedBrain final : public contracts::Brain {
 public:
     ScopedBrain(std::string id, contracts::BotTracer* tracer, contracts::BotJournal* journal,
@@ -222,6 +223,10 @@ public:
     [[nodiscard]] bool role_loaded(const contracts::GameIo& io) override { auto s = scope(); return inner_->role_loaded(io); }
     [[nodiscard]] std::optional<contracts::RegionEntry> region_entry() const override { auto s = scope(); return inner_->region_entry(); }
     [[nodiscard]] bool region_entered(const contracts::GameIo& io) override { auto s = scope(); return inner_->region_entered(io); }
+    [[nodiscard]] contracts::IntentVerdict judge_intent(const contracts::OpenIntent& intent, const contracts::GameIo& io) const override {
+        auto s = scope();
+        return inner_->judge_intent(intent, io);
+    }
     void socket_closed(const contracts::SessionIdentity& old, std::uint64_t now_ms,
                        const contracts::FinishIntent& finish) override {
         auto s = scope();
