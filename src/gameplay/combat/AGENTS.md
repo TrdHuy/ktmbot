@@ -52,6 +52,11 @@ Quái không tới được (#249): server cho quái dừng trong ô bị chặn
 - Mọi quái đang thấy đều bị bỏ thì sang vùng quái khác ngay, không chờ quái hiện ra. Không vùng nào tới được thì báo
   `main-quest=BLOCKED reason=no reachable hunt approach` (kèm lý do của Mover) và thử lại mỗi `reply_ms`.
 
+Không thấy quái nhiệm vụ (#252): bot đứng trong một vùng xuất hiện (`SpawnArea`: mỗi trục cách tâm không quá `radius` +
+`arrival_tolerance`, vì server đặt quái trong hình vuông đó, `KTGlobal_Conversion.cs:297-316`) thì chờ `reply_ms` cho quái
+hồi sinh rồi mới sang vùng khác. Ở xa mọi vùng thì đi ngay tới vùng gần nhất. Thấy quái thì hạn chờ tính lại từ đầu. Chặng
+đi tới vùng dừng giữa đường thì chờ `reply_ms` rồi thử lại, không đi lại mỗi nhịp.
+
 Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter giữ mục tiêu nhưng không đánh, không đi, không
 bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)
 đóng `rejected` bằng snapshot (`role-dead=1`). Survival hồi sinh, rồi Hunter săn tiếp (đi lại qua Mover nếu cần).

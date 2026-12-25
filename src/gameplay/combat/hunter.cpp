@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <iostream>
 #include <charconv>
+#include <cmath>
 #include <map>
 #include <set>
 #include <sstream>
@@ -23,7 +24,8 @@ template<class... A> void trace(const GameIo& io,std::string_view kind,const A&.
 }
 namespace geo=ktmcore::gameplay;
 
-struct HuntResource {BasicAttackRule rule;std::vector<geo::Position> spawns;};
+// spawns: tâm vùng đi được (đích đi tới); areas: mọi vùng xuất hiện của quái ở map đó (để biết bot có đang ở trong bãi).
+struct HuntResource {BasicAttackRule rule;std::vector<geo::Position> spawns;std::vector<contracts::SpawnArea> areas;};
 
 class BasicHunter final : public Hunter {
     struct Pending {
@@ -64,6 +66,7 @@ class BasicHunter final : public Hunter {
     // khác hoặc sang vùng quái khác; hết hạn thì xét lại, nên không con nào bị bỏ vĩnh viễn và bot không đứng yên.
     struct Unreachable { int map=0;geo::Position at;std::uint64_t until=0; };
     std::map<geo::ActorId,Unreachable> unreachable_;
+    bool seeking_=false;               // đã đi tới vùng quái mà chưa vào vùng nào và chưa thấy quái (#252)
     std::uint64_t spawn_retry_=0;      // mọi vùng quái đều không có đường: lần thử kế tiếp (không tìm đường lại mỗi nhịp)
     geo::ActorId direct_logged_=-1;    // quái trong ô bị chặn đã log main-hunt=DIRECT
     // Client đuổi mục tiêu tới tầm − 20 rồi mới xuất chiêu (SkillManager_UseSkill.cs:575, ChaseTarget(target,
@@ -136,7 +139,7 @@ class BasicHunter final : public Hunter {
         if(!attack||!info||!Terrain::usable(*info)||!info->allow_attack)return nullptr;
         for(const auto& s:data_->spawns(monster)){
             if(s.map!=map||!s.ordinary||s.monster!=monster)continue;
-            HuntResource h{{s.map,attack->id,monster,attack->range,attack->min_level},{}};
+            HuntResource h{{s.map,attack->id,monster,attack->range,attack->min_level},{},s.areas};
             if(!h.rule.valid())continue;
             auto grid=terrain(map);
             for(const auto& a:s.areas){
@@ -146,6 +149,14 @@ class BasicHunter final : public Hunter {
             if(!h.spawns.empty()){slot=std::move(h);return &*slot;}
         }
         return nullptr;
+    }
+    // #252: bot đang ở trong một vùng xuất hiện của quái. Server đặt quái trong hình vuông tâm vùng, nửa cạnh Radius
+    // (KTGlobal_Conversion.cs:297-316), nên xét từng trục; cộng sai số tới nơi vì bot tới gần tâm trong mức đó là đã tới.
+    bool in_spawn_area(const HuntResource& res,geo::Position here)const{
+        return std::any_of(res.areas.begin(),res.areas.end(),[&](const contracts::SpawnArea& a){
+            const float reach=float(a.radius)+arrival_tolerance();
+            return std::abs(here.x-float(a.at.x))<=reach&&std::abs(here.y-float(a.at.y))<=reach;
+        });
     }
     // Một kỹ năng ứng viên cho đòn kế tiếp.
     struct Candidate { int id=0,range=0,type=5,weapon=0,max_level=1,require=0; LearnedRow learned; };
@@ -457,13 +468,13 @@ public:
         if(failed_||goal.monster<=0)return false;
         if(goal_&&goal_->monster==goal.monster&&goal_->map==goal.map&&goal_->why==goal.why){goal_=goal;return true;}
         if(pending_)return false;
-        goal_=goal;attempts_=rejections_=0;wait_until_=0;kills_=0;target_.reset();end_fight();last_block_.clear();resync_actor_=0;
+        goal_=goal;attempts_=rejections_=0;wait_until_=0;seeking_=false;kills_=0;target_.reset();end_fight();last_block_.clear();resync_actor_=0;
         unreachable_.clear();spawn_retry_=0;direct_logged_=-1;
         return true;
     }
     void stop()override{
         if(pending_)return;   // đòn đang chờ xác nhận vẫn phải được đóng
-        goal_.reset();target_.reset();end_fight();wait_until_=0;
+        goal_.reset();target_.reset();end_fight();wait_until_=0;seeking_=false;
         if(moving_&&!mover_.status().busy){mover_.cancel();moving_=false;}
     }
     // Contract trang-bi-theo-cap: từ đòn đầu server nhận vào mục tiêu hiện tại; 0 khi không đánh mục tiêu nào.
@@ -475,7 +486,7 @@ public:
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         const auto& view=io.view;const auto now=io.now_ms;
         if(view.fresh_for(view.session)&&!contracts::same_authority(bound_,view.session)){
-            bound_=view.session;cooldowns_.clear();cast_at_.clear();target_.reset();end_fight();resync_actor_=0;
+            bound_=view.session;wait_until_=0;seeking_=false;cooldowns_.clear();cast_at_.clear();target_.reset();end_fight();resync_actor_=0;
             unreachable_.clear();spawn_retry_=0;direct_logged_=-1;
         }
         if(pending_)return tick_pending(io);
@@ -486,7 +497,7 @@ public:
         if(!goal_)return TickResult::idle;
         if(role_dead(view)){
             // Chết khi đang săn hoặc đang tới map săn: giữ mục tiêu, không đi, không đánh; Survival hồi sinh rồi săn tiếp.
-            target_.reset();end_fight();wait_until_=0;block("role dead; survival owns revival");return TickResult::idle;
+            target_.reset();end_fight();wait_until_=0;seeking_=false;block("role dead; survival owns revival");return TickResult::idle;
         }
         if(now<next_)return TickResult::working;
         next_=now+decision_ms();
@@ -498,7 +509,7 @@ public:
         if(chasing&&!res)return drive_mover(io);
         if(!res){
             // Nhiệm vụ đã nhận vẫn còn sau khi đi map hoặc hồi sinh: tới map có quái qua Mover (cổng đủ cấp).
-            target_.reset();end_fight();wait_until_=0;
+            target_.reset();end_fight();wait_until_=0;seeking_=false;
             std::vector<std::pair<int,geo::Position>> maps;
             for(const auto& s:data_->spawns(goal_->monster)){
                 if(s.map==map||(goal_->map>0&&s.map!=goal_->map))continue;
@@ -568,6 +579,7 @@ public:
             mover_.cancel();next_=now;const auto r=drive_mover(io);chase_to_.reset();return r;
         }
         if(chasing&&!mob)return drive_mover(io);
+        if(mob){seeking_=false;wait_until_=0;}   // thấy quái: bãi trống lần sau thì chờ lại từ đầu
         if(mob&&!pick&&in_range){
             block(refused.empty()?"waiting for observed skill or action cooldown":refused);return TickResult::working;
         }
@@ -629,7 +641,11 @@ public:
             }
         }else{
             // Quái đang thấy đều không tới được (#249): sang vùng quái khác ngay, không chờ quái hiện ra.
-            if(!skipped){
+            // Trong bãi thì chờ quái hồi sinh (hoặc danh sách quái chưa tới); ở xa mọi bãi thì đi ngay (#252). Chặng đi tới
+            // bãi dừng giữa đường thì cũng chờ, để không đi lại mỗi nhịp.
+            const bool inside=in_spawn_area(*res,here);
+            if(inside)seeking_=false;
+            if(!skipped&&(inside||seeking_)){
                 if(!wait_until_)wait_until_=now+reply_ms();
                 if(now<wait_until_){block("waiting for visible quest monsters");return TickResult::working;}
             }
@@ -655,7 +671,7 @@ public:
         for(const auto& destination:destinations){
             if((here-destination).length()<=arrival_tolerance())continue;
             if(!go(map,destination,"monster="+std::to_string(goal_->monster)+" actor="+std::to_string(id)))continue;
-            moving_=true;chase_to_.reset();if(mob)chase_to_=destination;
+            moving_=true;chase_to_.reset();if(mob)chase_to_=destination;else seeking_=true;
             const auto r=drive_mover(io,&refusal);
             if(moving_||r!=TickResult::working){target_.admitted(id);++attempts_;wait_until_=0;last_block_.clear();return r;}
         }
