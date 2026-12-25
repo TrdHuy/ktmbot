@@ -173,8 +173,7 @@ Hành vi:
    hoặc không còn thấy. Mọi chiêu đều bị chắn, hoặc không tiến tới tầm được, thì đánh tiếp như thường và thử lại sau
    `reply_ms`.
 
-Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_blocked_criteria`), bật bằng
-`-DKTMBOT_BLOCKED_CRITERIA=ON`; PR cài đặt bỏ cờ.
+Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_blocked_criteria`), chạy ở mọi lần build.
 
 ## Contract dùng
 

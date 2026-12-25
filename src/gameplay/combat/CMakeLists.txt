@@ -31,9 +31,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_in_game_criteria COMMAND ktmbot-gameplay-combat-in-game-criteria-test)
 endif()
-# Tiêu chí xong của contract quái chắn đòn (KiemTheMobile#276): PR cài đặt bỏ cờ.
-option(KTMBOT_BLOCKED_CRITERIA "Chạy tiêu chí contract quái chắn đòn" OFF)
-if(BUILD_TESTING AND KTMBOT_BLOCKED_CRITERIA)
+# Tiêu chí xong của contract quái chắn đòn (KiemTheMobile#276).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-blocked-criteria-test tests/blocked_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-blocked-criteria-test PRIVATE ktmbot_gameplay_combat)
   target_compile_definitions(ktmbot-gameplay-combat-blocked-criteria-test PRIVATE
