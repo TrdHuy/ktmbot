@@ -72,8 +72,8 @@ class GearOutfitter final : public Outfitter {
     mutable std::optional<std::vector<c::ItemDef>> crystals_;
     mutable std::optional<std::set<int>> quest_items_;
     // gear_to_buy duyệt mọi ItemDef: chỉ tính lại khi đầu vào đổi (nhân vật, túi, tiền, map, config).
-    mutable std::string gear_key_;
-    mutable std::optional<GearPurchase> gear_pick_;
+    mutable std::string gear_key_,gear_money_;
+    mutable std::optional<GearPurchase> gear_pick_,gear_free_,gear_paid_;
 
     void block(std::string why){
         if(why!=last_block_){std::cout<<"main-outfit=BLOCKED reason="<<why<<"\n"<<std::flush;last_block_=why;}
@@ -201,23 +201,42 @@ class GearOutfitter final : public Outfitter {
         shop.money={{"bound_silver",balance(w,0)},{"silver",balance(w,1)}};
         shop.allow_silver=trade_silver();shop.max_spend=key("buy_max_spend");shop.reserve=key("buy_gear_reserve");
         const auto owned=gear(rows);
+        // gear_to_buy duyệt mọi ItemDef nên chỉ tính lại khi đầu vào đổi. Tiền đổi sau mỗi lần nhặt đồ, nên trước hết tính
+        // như không giới hạn tiền (khóa không có số dư) rồi kiểm món đó có đủ tiền; chỉ khi không đủ mới tính lại theo số dư.
         std::ostringstream k;
         k<<who.level<<','<<who.faction<<','<<who.route<<','<<who.sex<<'|'<<config_->sha()<<'|'<<shop.allow_silver<<','
          <<shop.max_spend<<','<<shop.reserve<<'|';
         for(int x:shop.slots)k<<x<<',';
         k<<'|';for(const auto& [m,h]:shop.map_hops)k<<m<<':'<<h<<',';
-        k<<'|';for(const auto& [cur,v]:shop.money)k<<cur<<':'<<v<<',';
         k<<'|';for(const auto& g:owned){k<<g.db<<':'<<g.item<<':'<<g.forge<<':'<<g.slot<<':'<<g.bound;for(int x:g.rolled)k<<'.'<<x;k<<',';}
         k<<'|';for(int x:skip_buy_)k<<x<<',';
-        if(k.str()!=gear_key_){
-            gear_key_=k.str();gear_pick_.reset();
+        auto pick=[&](const GearShopping& base){
+            std::optional<GearPurchase> out;
             // Món bị bỏ trong phiên (lần mua hỏng) thì bỏ vị trí đó, thử vị trí kế tiếp.
-            for(auto slots=shop.slots;!slots.empty();){
-                auto s2=shop;s2.slots=slots;
-                auto pick=gear_to_buy(*data_,who,cats,owned,s2);
-                if(!pick)break;
-                if(!skip_buy_.contains(pick->offer.item)){gear_pick_=pick;break;}
-                std::erase(slots,pick->slot);
+            for(auto slots=base.slots;!slots.empty();){
+                auto s2=base;s2.slots=slots;
+                auto p=gear_to_buy(*data_,who,cats,owned,s2);
+                if(!p)break;
+                if(!skip_buy_.contains(p->offer.item)){out=p;break;}
+                std::erase(slots,p->slot);
+            }
+            return out;
+        };
+        if(k.str()!=gear_key_){
+            gear_key_=k.str();
+            auto rich=shop;
+            for(auto& [cur,v]:rich.money)v=std::numeric_limits<std::int64_t>::max()/4;
+            gear_free_=pick(rich);gear_money_.clear();
+        }
+        gear_pick_=gear_free_;
+        if(gear_pick_){
+            const auto& o=gear_pick_->offer;
+            const auto it=shop.money.find(o.currency);
+            const auto price=shop_cost(o.price,o.discount,1);
+            if(it==shop.money.end()||price+shop.reserve>it->second){
+                std::ostringstream m;m<<k.str()<<'|';for(const auto& [cur,v]:shop.money)m<<cur<<':'<<v<<',';
+                if(m.str()!=gear_money_){gear_money_=m.str();gear_paid_=pick(shop);}
+                gear_pick_=gear_paid_;
             }
         }
         if(!gear_pick_)return std::nullopt;
@@ -662,7 +681,7 @@ public:
         if(!data_)fail("outfitter requires loaded game data");
     }
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> config)override{
-        config_=std::move(config);cached_valid_=false;weapon_offer_.clear();gear_key_.clear();
+        config_=std::move(config);cached_valid_=false;weapon_offer_.clear();gear_key_.clear();gear_money_.clear();
     }
     [[nodiscard]] bool wants_turn(const GameIo& io)const override{
         if(failed_||!config_)return false;
