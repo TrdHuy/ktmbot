@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory(prefix='ktmbot-admin-test-') as d:
         # Bận lâu: trả lời trong hạn, nói rõ kho bận, chưa ghi gì; gửi lại thì được.
         count = audits('desired')
         (status, body), took = held(1.6, 'POST', '/start', params={'id': 'b1'})
-        assert (status, body) == (400, {'error': 'kho đang bận, thử lại'}), (status, body)
+        assert (status, body) == (503, {'error': 'kho đang bận, thử lại'}), (status, body)
         assert took < 1.5 and desired() == 'offline' and audits('desired') == count, took
         assert call('POST', '/start', params={'id': 'b1'})[0] == 200 and desired() == 'online'
         # Ghi hành vi: file đổi một lần, chỉ dòng lịch sử được làm lại.

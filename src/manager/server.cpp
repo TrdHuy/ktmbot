@@ -170,7 +170,7 @@ Result route(contracts::Store& store,contracts::BehaviorFiles* behavior,const st
 }
 std::string respond(int code,const std::string& body){
     auto label=code==200?"OK":code==201?"Created":code==400?"Bad Request":code==401?"Unauthorized":code==404?"Not Found":
-        code==409?"Conflict":code==422?"Unprocessable Entity":"Internal Server Error";
+        code==409?"Conflict":code==422?"Unprocessable Entity":code==503?"Service Unavailable":"Internal Server Error";
     return "HTTP/1.1 "+std::to_string(code)+" "+label+"\r\nContent-Type: application/json\r\nContent-Length: "+std::to_string(body.size())+"\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n"+body;
 }
 bool equals_secret(const std::string& actual,const std::string& expected){
@@ -224,7 +224,7 @@ Response handle(contracts::Store& store,contracts::BehaviorFiles* behavior,const
         auto qm=path.find('?');auto uri=path.substr(0,qm);
         auto args=qm==std::string::npos?std::map<std::string,std::string>{}:query(std::string_view(path).substr(qm+1));
         return patient([&]{return route(store,behavior,method,uri,args,body);});
-    }catch(const contracts::StoreBusy&){return Result{400,"{\"error\":\"kho đang bận, thử lại\"}"};
+    }catch(const contracts::StoreBusy&){return Result{503,"{\"error\":\"kho đang bận, thử lại\"}"};
     }catch(const std::exception& e){return Result{400,"{\"error\":"+escape(e.what())+"}"};}
 }
 // Đọc đủ header và thân (Content-Length) trong hạn 1 giây.

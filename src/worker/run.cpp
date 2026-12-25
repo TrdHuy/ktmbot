@@ -22,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -1083,9 +1084,13 @@ private:
             retire(std::move(bot));
         }
         active_.clear();
-        // Kho bận lúc thoát: thử một lần rồi thôi; lease tự hết hạn, thao tác chưa lưu còn treo cho lần bật sau.
-        ++pass_;
-        tidy();
+        // Kho bận lúc thoát: thử lại một lúc rồi thôi; lease tự hết hạn, thao tác chưa lưu còn treo cho lần bật sau.
+        for (const auto until = monotonic_ms() + 2000;;) {
+            ++pass_;
+            tidy();
+            if (closing_.empty() || monotonic_ms() >= until) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
         for (const auto& [id, bot] : closing_) say(std::cerr, bot->journal, "worker-exit=INCOMPLETE bot=" + id + " reason=kho bận");
         p_.traces.flush_all();
         if (p_.journal) p_.journal->flush_all();
