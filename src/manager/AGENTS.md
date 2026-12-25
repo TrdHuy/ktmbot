@@ -61,4 +61,4 @@ Không mở SQLite trực tiếp. Không in token ra log.
 Bot không có trong kho thì 404 cho cả ba. Manager chỉ gọi `Store::open_intents`, `Store::release_intent`,
 `Store::audits`; không tự đóng ý định bằng đường khác.
 
-Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_manager_release_criteria`), bỏ cờ `KTMBOT_RECONCILE_CRITERIA`.
+Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_manager_release_criteria`), chạy ở mọi lần build.

@@ -216,26 +216,6 @@ Máy đứng lâu hơn `KTM_BOT_LEASE_TTL_MS` thì lease quá hạn, nhưng khi 
 Tiêu chí xong: `tests/lease_stall_criteria_test.cpp` ở gốc (CTest `lease_stall_criteria`, worker với Store SQLite thật và
 kết nối giả), cờ `KTMBOT_LEASE_STALL_CRITERIA`; PR cài đặt bỏ cờ.
 
-## Bật lại sau khi mất kết nối giữa lúc đi (KiemTheMobile#250)
-
-Mover đóng bước đi dở là `indeterminate` khi phiên kết thúc, và Store từ chối mọi ý định mới khi còn ý định treo. Khi
-người vận hành bật lại và bot đã vào game, trước nhịp đầu của bộ não worker đối chiếu bước đi đó (`settle_earlier_walks`
-trong `run.cpp`, `walk_reconcile.hpp`):
-
-- Căn cứ server: nhân vật thoát thì server bỏ đường đi (`KTLogic.cs:880`), gói 104 cho map và tọa độ thật
-  (`KTLogic.cs:58-61`). Bước đi cũ hết hiệu lực dù trước đó đi được tới đâu, nên không cần biết nó đã tới đích chưa.
-- Đóng bằng `finish_gameplay_intent(rejected, reconciled = true)` với receipt `server position after relogin;map=;x=;y=;
-  ...;no replay`. Không gửi gói nào. Bộ não lập đường mới từ vị trí server với ý định mới.
-- Log và nhật ký của bot: `intent-reconciled=CLOSED id= kind=b1.move was= map= x= y= result=walk-ended-with-old-session
-  replay=0 bot=`.
-- Chỉ đóng `b1.move` của lease cũ. Loại khác ghi `intent-reconciled=KEPT ... reason=` và giữ nguyên trong Store.
-- Store ném lỗi (kho bận): bot đứng yên, nhịp sau thử lại; không ảnh hưởng bot khác.
-- `Store::unresolved_intents` chỉ trả mã và trạng thái, nên lease và thế hệ cũ đọc từ mã Mover đặt
-  (`main-<lease>-<thế hệ>-<số>-move`). Store vẫn kiểm lại lease, thế hệ, world, role và loại trước khi đóng.
-- Kho lỗi đúng lúc phiên kết thúc: worker ghi `worker-error where=session-end` vào nhật ký của bot và chạy tiếp; ý định còn
-  treo thì lần bật lại sau đối chiếu.
-- Test: `tests/resume_after_disconnect_test.cpp` ở gốc (CTest `resume_after_disconnect`).
-
 ## Contract thao tác treo (KiemTheMobile#250)
 
 Khi bot đã online, trước `tick` đầu tiên của bộ não, worker gọi `Brain::judge_intent` cho từng `Store::open_intents`:
@@ -255,5 +235,12 @@ dừng, gỡ và bật lại. Ghi audit lỗi thì chỉ ghi nhật ký, không 
 Gỡ cách ly là: người vận hành dừng bot, gỡ từng ý định còn treo (`Store::release_intent`), rồi bật lại. Bot bị cách ly mà
 không còn ý định treo thì dừng rồi bật lại là đủ, như hiện nay.
 
-Tiêu chí xong: `tests/reconcile_criteria_test.cpp` ở gốc (CTest `reconcile_criteria`, worker với Store SQLite thật), bỏ cờ
-`KTMBOT_RECONCILE_CRITERIA`.
+Tiêu chí xong: `tests/reconcile_criteria_test.cpp` ở gốc (CTest `reconcile_criteria`, worker với Store SQLite thật), chạy ở mọi lần build.
+
+## Bật lại sau khi mất kết nối (KiemTheMobile#250)
+
+- Mover đóng bước đi dở là `indeterminate` khi phiên kết thúc, và Store từ chối mọi ý định mới khi còn ý định treo. Bước
+  đi, như mọi loại khác, được đối chiếu theo mục "Contract thao tác treo" (`settle_open_intents` trong `run.cpp`).
+- Kho lỗi đúng lúc phiên kết thúc: worker ghi `worker-error where=session-end` vào nhật ký của bot và chạy tiếp; ý định còn
+  treo thì lần bật lại sau đối chiếu.
+- Test: `tests/resume_after_disconnect_test.cpp` ở gốc (CTest `resume_after_disconnect`), Mover và bộ não thật.

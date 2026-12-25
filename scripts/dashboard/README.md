@@ -48,12 +48,9 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 - **Tạm dừng, Rút, Dừng**: dashboard chờ bot làm xong bước hiện tại rồi mới gửi lệnh. Ngắt giữa chừng sẽ để lại thao tác chưa rõ kết quả. Bot đã mất kết nối hoặc bị cách ly thì không còn bước nào để chờ, lệnh được gửi ngay.
 - **Dừng ngay**: hiện ra trong lúc chờ, dùng khi bot bị kẹt. Có rủi ro nêu trên.
 - **Tắt cụm**: cho từng bot dừng như trên, rồi tắt worker và manager. Lần bật sau, các bot đó tự chạy tiếp. Dashboard không bao giờ tắt cưỡng bức tiến trình.
-- **Chạy, Tiếp tục** khi bot còn thao tác chưa rõ kết quả:
-  - Bước đi dở (`b1.move`): bật được. Bot vào game, worker đóng bước đi theo map và vị trí server gửi, không gửi lại, rồi chơi tiếp. Log có dòng `intent-reconciled=CLOSED`.
-  - Loại khác (ra đòn, qua cổng, Xa Phu, mua, bán, trả nhiệm vụ, cường hóa, chế đồ, dùng vật phẩm): bị từ chối. Thông báo nêu thao tác nào, từ lúc nào và việc cần làm.
-- **Bật cụm**: không bật worker nếu có bot đang đặt "Chạy" mà còn thao tác thuộc nhóm bị từ chối ở trên. Hãy dừng bot được nêu tên rồi bật lại.
+- **Chạy, Chạy tiếp, Bật cụm** không bị chặn vì thao tác treo: xem mục "Thao tác treo và gỡ cách ly".
 
-## Thao tác treo và gỡ cách ly (contract, KiemTheMobile#250)
+## Thao tác treo và gỡ cách ly (KiemTheMobile#250)
 
 - **Chạy** không còn bị chặn vì thao tác treo. Bot vào game, worker đối chiếu với trạng thái server gửi. Đối chiếu được thì
   bot chơi tiếp. Không được thì bot đứng yên trong game, trạng thái "Bị cách ly".

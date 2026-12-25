@@ -3,7 +3,6 @@
 // kho thuộc persistence (contracts::Store), trace thuộc observability (contracts::TraceBook).
 // Tham số vận hành đọc từ biến môi trường, trừ KTM_BOT_MAX_AUTH (gốc đưa vào pool).
 #include "contract/worker.hpp"
-#include "walk_reconcile.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
 #include <ktmcore/version.hpp>
 #include <algorithm>
@@ -167,7 +166,8 @@ struct Bot {
     bool policy_allows = true;                        // bot còn ở đúng world được giao
     bool stopped = false;                             // worker đã dừng bot (người vận hành tắt, mất lease, thoát)
     bool brain_failed = false;
-    bool walks_settled = false;                       // đã đối chiếu bước đi dở của phiên trước (#250)
+    bool intents_settled = false;                     // đã đối chiếu ý định treo của phiên trước (#250)
+    std::string kept;                                 // ý định treo không chứng minh được: "<loại> (<mã>: <bằng chứng>), ..."
     bool settle_fail_logged = false;
     // Nhật ký vòng đời phiên (AGENTS.md, "Nhật ký vòng đời phiên"): đã vào game chưa, lúc nào, đang ở map nào.
     bool online = false;
@@ -718,45 +718,67 @@ private:
         try { return std::stoi(it->second); } catch (...) { return fallback; }
     }
 
-    // Bật lại sau khi mất kết nối giữa lúc đi (KiemTheMobile#250). Chạy trước nhịp đầu của bộ não, khi bot đã vào game:
-    // server bỏ đường đi lúc nhân vật thoát (KTLogic.cs:880) và gói 104 cho map, tọa độ thật (KTLogic.cs:58-61), nên bước
-    // đi dở đã hết hiệu lực dù trước đó đi được tới đâu. Đóng nó bằng vị trí đó, không gửi lại; bộ não lập đường mới từ
-    // vị trí server. Loại khác giữ nguyên trong nhật ký và Store tiếp tục chặn. false: chưa làm được, nhịp sau thử lại.
-    bool settle_earlier_walks(Bot& bot) {
+    // Contract thao tác treo (AGENTS.md): bot đã online, trước nhịp đầu của bộ não. Bộ não phán quyết từng ý định của
+    // phiên trước theo trạng thái server vừa gửi; worker đóng cái chứng minh được, giữ cái còn lại. Không gửi gói nào.
+    // false: chưa làm được (kho bận), nhịp sau thử lại.
+    bool settle_open_intents(Bot& bot) {
         try {
             const auto current = bot.connection->identity();
             if (!bot.connection->view().fresh_for(current)) return false;
             const auto at = where(bot);
-            for (const auto& [id, status] : p_.store.unresolved_intents(bot.record.id)) {
-                const auto walk = earlier_walk(id, current);
-                const auto place = " map=" + std::to_string(at.map) + " x=" + std::to_string(at.x) + " y=" +
-                                   std::to_string(at.y);
-                const bool closed = walk && at.map > 0 &&
-                    bot.finish({*walk, contracts::RequestPhase::rejected, true, true}, current,
-                               "server position after relogin;map=" + std::to_string(at.map) + ";x=" + std::to_string(at.x) +
-                                   ";y=" + std::to_string(at.y) + ";walk ended with old session;was=" + status + ";no replay",
-                               true);
-                if (closed)
-                    say(std::cout, bot.journal, "intent-reconciled=CLOSED id=" + id + " kind=b1.move was=" + status + place +
-                                                    " result=walk-ended-with-old-session replay=0 bot=" + bot.record.id);
-                else
-                    say(std::cout, bot.journal, "intent-reconciled=KEPT id=" + id + " was=" + status + place +
-                                                    " reason=" + (walk ? "store-refused" : "not-an-earlier-walk") +
-                                                    " replay=0 bot=" + bot.record.id);
+            const auto place = " map=" + std::to_string(at.map) + " x=" + std::to_string(at.x) + " y=" + std::to_string(at.y) + " ";
+            bot.kept.clear();
+            for (const auto& intent : p_.store.open_intents(bot.record.id)) {
+                using Phase = contracts::RequestPhase;
+                const auto& request = intent.request;
+                contracts::IntentVerdict verdict{Phase::indeterminate, "reason=no-authority-in-journal"};
+                if (request.valid())
+                    verdict = with_io(bot, [&](contracts::GameIo& io) { return bot.brain->judge_intent(intent, io); });
+                const bool proven = verdict.phase == Phase::confirmed || verdict.phase == Phase::rejected;
+                const bool closed = proven && bot.finish({request, verdict.phase, true, true}, current,
+                                                         "server state after relogin;" + verdict.evidence, true);
+                if (proven && !closed) verdict.evidence = "reason=store-refused;" + verdict.evidence;
+                const char* result = !closed ? "unproven" : verdict.phase == Phase::confirmed ? "confirmed" : "rejected";
+                say(std::cout, bot.journal, std::string("intent-reconciled=") + (closed ? "CLOSED" : "KEPT") + " id=" + request.intent_id +
+                                                " kind=" + request.capability_id + " was=" +
+                                                (intent.phase == Phase::pending ? "pending" : "indeterminate") + " result=" + result +
+                                                place + verdict.evidence + " replay=0 bot=" + bot.record.id);
+                if (!closed) bot.kept += (bot.kept.empty() ? "" : ", ") + request.capability_id + " (" + request.intent_id + ": " + verdict.evidence + ")";
             }
             return true;
         } catch (const std::exception& e) {
             // Kho bận: bot đứng yên trong game và thử lại; không ảnh hưởng bot khác.
-            if (!bot.settle_fail_logged) journal_error(bot, "store", e.what());
+            if (!bot.settle_fail_logged) journal_error(bot, "reconcile", e.what());
             bot.settle_fail_logged = true;
             return false;
         }
     }
 
+    // Bộ não ngừng chơi; bot vẫn đứng trong game (nhịp tim vẫn chạy), không đăng nhập lại. Lý do vào log và bảng audit để
+    // còn lại sau khi người vận hành gỡ. Ghi kho lỗi thì báo cáo định kỳ (report) ghi lại status.
+    void quarantine(Bot& bot, const std::string& reason) {
+        bot.brain_failed = true;
+        bot.tracer->fault("brain failed: " + reason);
+        say(std::cerr, bot.journal, "brain-failed=" + bot.record.id + " reason=" + reason);
+        try {
+            p_.store.mark_status(bot.record.id, "quarantined");
+            std::string intents;
+            for (const auto& [id, status] : p_.store.unresolved_intents(bot.record.id)) intents += (intents.empty() ? "" : ",") + json_text(id);
+            (void)p_.store.audit("quarantined", bot.record.id, "{\"reason\":" + json_text(reason) + ",\"worker\":" + json_text(p_.worker_id) +
+                                                                   ",\"intents\":[" + intents + "]}");
+        } catch (const std::exception& e) {
+            journal_error(bot, "quarantine", e.what());
+        }
+        clear_running(bot);
+    }
+
     void tick(Bot& bot) {
         if (bot.stopped || bot.brain_failed || bot.connection->phase() != contracts::ConnectionPhase::online) return;
         const auto now = monotonic_ms();
-        if (!bot.walks_settled && !(bot.walks_settled = settle_earlier_walks(bot))) return;
+        if (!bot.intents_settled) {
+            if (!(bot.intents_settled = settle_open_intents(bot))) return;
+            if (!bot.kept.empty()) { quarantine(bot, "thao tác treo chưa chứng minh được kết quả: " + bot.kept); return; }
+        }
         try {
             // Xung vị trí/tầm nhìn bình thường, chỉ khi bộ não không chờ server xác nhận di chuyển.
             if (bot.brain->scene_pulse_allowed()) {
@@ -773,13 +795,7 @@ private:
             log_activity(bot);
             switch (result) {
             case contracts::TickResult::failed: {
-                // Bộ não ngừng chơi; bot vẫn đứng trong game (nhịp tim vẫn chạy), không đăng nhập lại.
-                bot.brain_failed = true;
-                const auto reason = bot.brain->status().reason;
-                bot.tracer->fault("brain failed: " + reason);
-                say(std::cerr, bot.journal, "brain-failed=" + bot.record.id + " reason=" + reason);
-                p_.store.mark_status(bot.record.id, "quarantined");
-                clear_running(bot);
+                quarantine(bot, bot.brain->status().reason);
                 break;
             }
             default: break;

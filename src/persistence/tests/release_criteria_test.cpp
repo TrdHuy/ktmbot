@@ -1,5 +1,5 @@
 // Tiêu chí xong của contract thao tác treo cho persistence (KiemTheMobile#250; store.hpp, open_intents và release_intent).
-// Chỉ build khi bật -DKTMBOT_RECONCILE_CRITERIA=ON; PR cài đặt bỏ cờ. Chỉ dùng contract: open_store và Store.
+// Chạy ở mọi lần build. Chỉ dùng contract: open_store và Store.
 #include "../contract/persistence.hpp"
 #include <chrono>
 #include <iostream>

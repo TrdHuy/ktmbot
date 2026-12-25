@@ -148,11 +148,16 @@ public:
         if(!guard_.ready(now)){block("waiting for post-login bag rewrite before craft");return TickResult::working;}
         const auto& first=plan.steps.front();
         int skill=0;std::int64_t make_ms=0;
-        for(const auto& r:data_->recipes())if(r.id==first.recipe){skill=r.skill;make_ms=r.make_ms;}
+        std::string materials;
+        for(const auto& r:data_->recipes())if(r.id==first.recipe){
+            skill=r.skill;make_ms=r.make_ms;
+            for(const auto& m:r.materials)materials+=(materials.empty()?"":"|")+std::to_string(m.item)+"*"+std::to_string(count_in_bag(m.item));
+        }
         Pending p;p.recipe=first.recipe;p.skill=skill;
         p.request={io.view.session,"economy.craft",intent(io,sequence_,"craft"),now+std::uint64_t(std::max<std::int64_t>(make_ms,0))+ms("reply_ms"),true};
         const auto before="recipe="+std::to_string(first.recipe)+";item="+std::to_string(goal_->item)+";have="+
-            std::to_string(count_in_bag(goal_->item))+";want="+std::to_string(goal_->count);
+            std::to_string(count_in_bag(goal_->item))+";want="+std::to_string(goal_->count)+
+            ";materials="+materials;
         if(!io.start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return TickResult::failed;}
         pending_=std::move(p);
         ktmcore::session::PlayAction action{ktmcore::session::PlayAction::Kind::craft,first.recipe};

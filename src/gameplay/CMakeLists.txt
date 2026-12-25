@@ -1,5 +1,5 @@
 # Module gameplay: file lắp ráp brain.cpp cài make_brain, nối các module con qua contract của chúng.
-add_library(ktmbot_gameplay STATIC brain.cpp)
+add_library(ktmbot_gameplay STATIC brain.cpp judge.cpp)
 target_compile_features(ktmbot_gameplay PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay PUBLIC ktmbot_gameplay_quest ktmbot_gameplay_combat ktmbot_gameplay_survival
   ktmbot_gameplay_loot ktmbot_gameplay_social ktmbot_gameplay_economy ktmbot_gameplay_build ktmbot_gameplay_movement ktmbot_gameplay_activities
@@ -26,8 +26,9 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-outfit-turn-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_outfit_turn COMMAND ktmbot-gameplay-outfit-turn-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
 endif()
-# Tiêu chí xong của contract thao tác treo (KiemTheMobile#250). Cờ khai báo ở CMakeLists.txt gốc; PR cài đặt bỏ điều kiện.
-if(BUILD_TESTING AND KTMBOT_RECONCILE_CRITERIA)
+# Tiêu chí xong của contract thao tác treo (KiemTheMobile#250). PR cài đặt đã bỏ cờ
+# KTMBOT_RECONCILE_CRITERIA, chạy ở mọi lần build.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-judge-criteria-test tests/judge_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-judge-criteria-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_judge_criteria COMMAND ktmbot-gameplay-judge-criteria-test)

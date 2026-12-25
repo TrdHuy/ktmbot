@@ -185,4 +185,4 @@ Khóa `before_state` phải ghi thêm để kết luận được (`src/gameplay
 `economy.sell` thêm `money-type`, `gain`; `economy.enhance` thêm `before-balance`, `stone-dbs`; `economy.craft` thêm
 `materials`. Ý định ghi trước bản này thiếu khóa thì giữ nguyên và cần người vận hành gỡ.
 
-Tiêu chí xong: `tests/judge_criteria_test.cpp` (`module_gameplay_judge_criteria`), bỏ cờ `KTMBOT_RECONCILE_CRITERIA`.
+Tiêu chí xong: `tests/judge_criteria_test.cpp` (`module_gameplay_judge_criteria`), chạy ở mọi lần build.

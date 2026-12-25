@@ -824,7 +824,8 @@ class GearOutfitter final : public Outfitter {
             p.gain=std::max(def->price/2,0);p.request.deadline_monotonic_ms=ms("reply_ms");
             last_sell_=now;
             return send(io,std::move(p),op_sell,"db="+std::to_string(row->db)+";item="+std::to_string(row->item)+
-                        ";npc="+std::to_string(job_->npc)+";before-balance="+std::to_string(role.number(row->binding==1?41:7)),
+                        ";npc="+std::to_string(job_->npc)+";before-balance="+std::to_string(p.before)+
+                        ";money-type="+(row->binding==1?"0":"1")+";gain="+std::to_string(p.gain),
                         ktmcore::serialization::Frame{packet->opcode,packet->body});
         }
         case Job::Kind::enhance: {
@@ -842,9 +843,12 @@ class GearOutfitter final : public Outfitter {
             if(!packet){enhance_off_="core rejected enhance packet";block(enhance_off_);settle();return TickResult::working;}
             Pending p;p.kind=Kind::enhance;p.db=job_->db;p.request.deadline_monotonic_ms=ms("reply_ms");
             next_selection_.reset();
+            std::string stones;
+            for(auto db:job_->dbs)stones+=(stones.empty()?"":"|")+std::to_string(db);
             return send(io,std::move(p),op_enhance,"db="+std::to_string(job_->db)+";item="+std::to_string(job_->item)+
                         ";forge="+std::to_string(job_->forge)+";stones="+std::to_string(job_->dbs.size())+
-                        ";money-type="+std::to_string(job_->money),std::move(packet));
+                        ";money-type="+std::to_string(job_->money)+
+                        ";before-balance="+std::to_string(balance(w,job_->money))+";stone-dbs="+stones,std::move(packet));
         }
         }
         return TickResult::working;

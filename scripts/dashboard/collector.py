@@ -45,9 +45,6 @@ JOURNAL_LINE = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4}) (\S
 JOURNAL_LIMIT = 5000
 FIELD = re.compile(r'(?:^|[ ;])(task|map|level|xp|kind|monster|item)=(-?\d+)(?=;|$)')
 
-# Bước đi dở: worker đối chiếu với map, vị trí server gửi khi bot vào lại rồi đóng (src/worker/AGENTS.md, "Bật lại sau
-# khi mất kết nối giữa lúc đi"), nên không chặn việc bật bot. Mọi loại khác vẫn chặn.
-SETTLED_AT_LOGIN = ('b1.move',)
 OPERATIONS = {'b1.move': 'đi bộ', 'b1.move.portal': 'qua cổng', 'movement.travel': 'đi Xa Phu', 'b1.combat.cast': 'ra đòn',
               'b1.loot.take': 'nhặt đồ', 'loot.gather': 'hái vật', 'b4.food.use': 'ăn', 'b1.potion.use': 'uống bình',
               'main.quest.use-item': 'dùng vật phẩm', 'main.quest.turnin': 'trả nhiệm vụ', 'main.quest.complete': 'hoàn thành nhiệm vụ',
@@ -62,11 +59,6 @@ def unresolved(db):
             "SELECT bot_id,intent_id,operation,status,at_ms FROM intents WHERE status IN ('pending','indeterminate') ORDER BY at_ms"):
         found.setdefault(bot, []).append({'id': intent, 'operation': operation, 'status': status, 'at': at})
     return found
-
-
-def blocking(actions):
-    """Các thao tác giữ bot ở ngoài game; bước đi thì worker tự đối chiếu khi bot vào lại."""
-    return [a for a in actions if a['operation'] not in SETTLED_AT_LOGIN]
 
 
 def describe(actions):
@@ -388,8 +380,7 @@ class Source:
                 'level': max(levels) if levels else None, 'xp': known.get('xp'),
                 'map': worker.maps.get(bot) or known.get('map'), 'task': None, 'action': None,
                 # Normal while a worker owns the bot (a step waits for its server reply), unresolved once nobody does.
-                'unsettled': 0 if row['expires'] > now else len(left.get(bot, [])),
-                'stuck': [] if row['expires'] > now else left.get(bot, []),
+                'stuck': left.get(bot, []) if row['expires'] <= now or row['status'] == 'quarantined' else [],
                 'ended': worker.ended.get(bot), 'trace': traced.get(bot, False),
                 'counts': {'tasks': count('main.quest.complete') + count('main.quest.answer'), 'hits': count('b1.combat.cast'),
                            'loot': count('b1.loot.take'), 'potions': count('b1.potion.use'),
@@ -673,11 +664,10 @@ class Source:
                 add('warn', 'Chưa được worker nào nhận', bot['id'])
             elif bot['state'] == 'online' and bot['action'] and now - bot['action']['at'] > self.idle_seconds * 1000:
                 add('warn', f"Không có hành động mới trong {int((now - bot['action']['at']) / 60000)} phút", bot['id'])
-            if bot['unsettled']:
-                held = blocking(bot['stuck'])
-                add('warn', f"Có {bot['unsettled']} thao tác chưa rõ kết quả: {describe(held or bot['stuck'])}. " + (
-                    'Giữ bot tắt và báo người phụ trách kiểm tra túi, tiền, nhiệm vụ của nhân vật' if held else
-                    'Bước đi dở sẽ được đối chiếu với vị trí server khi bot vào lại'), bot['id'])
+            if bot['stuck']:
+                add('warn', f"Có {len(bot['stuck'])} thao tác chưa rõ kết quả: {describe(bot['stuck'])}. " + (
+                    'Trạng thái server không đủ để kết luận: bấm Dừng, kiểm nhân vật rồi gỡ ở trang của bot' if bot['state'] == 'quarantined' else
+                    'Bấm Chạy để bot vào game và tự đối chiếu với server'), bot['id'])
 
     def detail(self, bot_id, limit=60):
         bot = next((b for b in self.snapshot()['bots'] if b['id'] == bot_id), None)

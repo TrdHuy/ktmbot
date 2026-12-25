@@ -2,6 +2,7 @@
 // Ghép vòng worker, Store SQLite và Mover thật; chỉ kết nối game và bộ não chọn đích là giả.
 // Chạy tay trên bản chép DB: ktmbot-resume-after-disconnect-test <bản chép bots.sqlite> <bot> [<bot>...] bật các bot đó
 // trên chính file đưa vào (kết nối vẫn là giả) và in thao tác còn treo sau khi chạy.
+#include "../src/gameplay/contract/gameplay.hpp"
 #include "../src/gameplay/movement/contract/movement.hpp"
 #include "../src/gameplay/movement/tests/behavior_fixture.hpp"
 #include "../src/gameplay/movement/tests/harness.hpp"
@@ -85,7 +86,8 @@ struct Connection final : c::GameConnection {
 };
 
 // Mỗi bot: số lần vào game, gói đã gửi, công tắc đóng kết nối và chỗ server đặt nhân vật khi vào game.
-struct Track { int logins = 0; std::vector<int> sent; bool drop = false; Spot at; int arrived = 0; bool failed = false; bool store_busy = false; };
+struct Track { int logins = 0; std::vector<int> sent; bool drop = false; Spot at; int arrived = 0; bool failed = false; bool store_busy = false;
+               bool cast = false; };             // cast: lượt vào game đầu ra một đòn rồi chờ server trả lời
 
 struct Pool final : c::ConnectionPool {
     std::map<std::string, Track>& tracks;
@@ -107,16 +109,25 @@ struct Pool final : c::ConnectionPool {
     }
 };
 
-// Bộ não giả đi qua lại giữa hai điểm bằng Mover thật.
+// Bộ não giả đi qua lại giữa hai điểm bằng Mover thật; phán quyết ý định treo là của bộ não thật (make_brain).
 struct Walker final : c::Brain {
     std::unique_ptr<g::Mover> mover;
+    std::unique_ptr<c::Brain> real;
     Track& track;
     int leg = 0;
-    Walker(std::shared_ptr<const c::GameData> data, Track& t) : mover(g::movement::make_mover(std::move(data))), track(t) {
+    std::optional<c::ProtocolRequest> casting;
+    Walker(std::shared_ptr<const c::GameData> data, Track& t) : mover(g::movement::make_mover(data)), real(g::make_brain({}, data)),
+          track(t) {
         mover->set_behavior_config(fixture::behavior());
     }
+    c::IntentVerdict judge_intent(const c::OpenIntent& o, const c::GameIo& io) const override { return real->judge_intent(o, io); }
     c::TickResult tick(c::GameIo& io) override {
         if (track.store_busy) throw std::runtime_error("database is locked");
+        if (track.cast && track.logins == 1) {
+            if (casting) return c::TickResult::working;
+            casting = c::ProtocolRequest{io.view.session, "b1.combat.cast", "main-1-1-1312-hunt-cast", io.now_ms + 60000, true};
+            return io.start(*casting, "task=177;map=51;monster=2041;actor=101;hp=320;skill=8") ? c::TickResult::working : c::TickResult::failed;
+        }
         if (!mover->status().busy) {
             const auto map = int(io.view.server_state->character.role.number(12));
             (void)mover->go({map, leg++ % 2 ? c::Point{8685, 2800} : c::Point{8704, 2596}, 0, "task=184 monster=2042"});
@@ -130,6 +141,8 @@ struct Walker final : c::Brain {
     void interrupted(const c::FinishIntent& f) override {
         if (track.store_busy) throw std::runtime_error("database is locked");
         mover->interrupted(f);
+        // Như Hunter: phiên hết thì đóng đòn đang chờ là chưa rõ. Mất lease rồi thì Store không nhận, đòn vẫn "pending".
+        if (casting) (void)f({*casting, c::RequestPhase::indeterminate, false, false}, casting->session, "hunt cast lost; no replay", false);
     }
     c::CapabilityStatus status() const override { return mover->status(); }
     std::string activity() const override { return "main_quest"; }
@@ -230,44 +243,83 @@ void walk_interrupted_then_resumed() {
     CHECK(b1.logins == 2);                     // chỉ vào lại sau khi người vận hành bật
     CHECK(b1.arrived >= 2);
     CHECK(rig.moves("b1") > moves_before);     // đường mới của bộ não, với ý định mới
-    CHECK(rig.logged("intent-reconciled=CLOSED id=main-1-1-1-move kind=b1.move was=indeterminate map=51 x=8690 y=2750 "
-                     "result=walk-ended-with-old-session replay=0 bot=b1"));
+    CHECK(rig.logged("intent-reconciled=CLOSED id=main-1-1-1-move kind=b1.move was=indeterminate result=rejected map=51 x=8690 y=2750 "
+                     "ended-with-session=1 replay=0 bot=b1"));
     CHECK(!rig.logged("brain-failed="));
     CHECK(rig.tracks["b2"].logins == 1 && !rig.tracks["b2"].failed);
 }
 
-// Thao tác không phải bước đi (ra đòn, qua cổng, mua, bán, trả nhiệm vụ, cường hóa, chế đồ...) không được đóng ở đây:
-// Store vẫn chặn, bot đó bị cách ly, worker và bot còn lại chạy tiếp.
-void other_actions_stay_blocked() {
-    const std::pair<const char*, const char*> kinds[] = {
-        {"main-1-1-9-hunt-cast", "b1.combat.cast"}, {"main-1-1-9-portal", "b1.move.portal"},
-        {"main-1-1-9-travel", "movement.travel"},   {"main-1-1-9-food", "b4.food.use"},
-        {"eco-1-1-9-buy-item", "economy.buy"},      {"eco-1-1-9-sell", "economy.sell"},
-        {"main-1-1-9-turnin", "main.quest.turnin"}, {"eco-1-1-9-enhance", "economy.enhance"},
-        {"eco-1-1-9-craft", "economy.craft"},
-        {"main-1-1-9-move", "economy.buy"},          // mã giống bước đi nhưng loại khác: Store không cho đóng
+// Mất kết nối giữa từng loại thao tác, rồi bật lại. Server cho biết kết quả thì bot chơi tiếp; không chứng minh được thì
+// ý định giữ nguyên, bot đó bị cách ly. Cả hai trường hợp không gửi lại gì, worker và bot còn lại chạy tiếp. Nhân vật ở
+// map 51, túi rỗng, không tiền.
+void every_kind_after_disconnect() {
+    struct Kind { const char *id, *operation, *before; bool plays; };
+    const Kind kinds[] = {
+        {"main-1-1-9-hunt-cast", "b1.combat.cast", "task=1;monster=2", true},
+        {"main-1-1-9-portal", "b1.move.portal", "map=1;destination=51", true},
+        {"main-1-1-9-travel", "movement.travel", "map=1;to-map=51;price=0", true},
+        {"main-1-1-8-travel", "movement.travel", "map=51;to-map=22;price=90", false},
+        {"main-1-1-9-food", "b4.food.use", "item=128;db=5;count-before=1", true},
+        {"main-1-1-8-food", "b4.food.use", "item=128;db=5;count-before=3", false},
+        {"eco-1-1-9-buy-item", "economy.buy", "item=9;before-count=0;before-balance=0;quantity=1;cost=5;money-type=0", true},
+        {"eco-1-1-8-buy-item", "economy.buy", "item=9;before-count=0;before-balance=5;quantity=1;cost=5;money-type=0", false},
+        {"eco-1-1-9-sell", "economy.sell", "db=5;item=9;before-balance=10;money-type=0;gain=5", false},
+        {"main-1-1-9-complete", "main.quest.complete", "task=3;db=4", false},
+        {"eco-1-1-9-enhance", "economy.enhance", "db=5;item=9;forge=1;stones=1;money-type=0", false},
+        {"eco-1-1-9-craft", "economy.craft", "recipe=1;item=9;have=0;want=1;materials=40*2", false},
+        {"main-1-1-9-move", "economy.buy", "map=51", false},   // mã giống bước đi nhưng loại khác
     };
-    for (const auto& [id, operation] : kinds) {
+    for (const auto& k : kinds) {
         Rig rig(temporary());
         add_bot(*rig.store, "b1", 7);
         add_bot(*rig.store, "b2", 8);
         const auto lease = rig.store->acquire("b1", "wk-old", 30000, 100);
         const c::SessionIdentity old{"b1", "qa", 7, std::uint64_t(lease.epoch), 1};
-        CHECK(rig.store->start_gameplay_intent({old, operation, id, 1, true}, lease, "before=1"));
-        CHECK(rig.store->finish_gameplay_intent({{old, operation, id, 1, true}, c::RequestPhase::indeterminate}, old, lease,
+        CHECK(rig.store->start_gameplay_intent({old, k.operation, k.id, 1, true}, lease, k.before));
+        CHECK(rig.store->finish_gameplay_intent({{old, k.operation, k.id, 1, true}, c::RequestPhase::indeterminate}, old, lease,
                                                 "session ended", false));
         rig.store->release("b1", lease);
-        rig.pool.step = [&] { return rig.status("b1") == "quarantined" && rig.tracks["b2"].arrived >= 1; };
+        rig.pool.step = [&] {
+            return (k.plays ? rig.tracks["b1"].arrived >= 1 : rig.status("b1") == "quarantined") && rig.tracks["b2"].arrived >= 1;
+        };
         CHECK(rig.run() == 0);
         CHECK(!rig.pool.timed_out);
-        CHECK(rig.moves("b1") == 0);           // không gửi gói nào của thao tác cũ, không gửi thao tác mới
-        CHECK(rig.logged(std::string("intent-reconciled=KEPT id=") + id));
-        CHECK(!rig.logged("intent-reconciled=CLOSED"));
-        const auto left = rig.store->unresolved_intents("b1");
-        CHECK(left.size() == 1 && left[0].first == id && left[0].second == "indeterminate");
+        CHECK(rig.logged(std::string("intent-reconciled=") + (k.plays ? "CLOSED" : "KEPT") + " id=" + k.id + " kind=" + k.operation));
+        CHECK((rig.moves("b1") > 0) == k.plays);
+        bool held = false;
+        for (const auto& o : rig.store->open_intents("b1")) held = held || o.request.intent_id == k.id;
+        CHECK(held == !k.plays);
         CHECK(!rig.tracks["b2"].failed && rig.tracks["b2"].logins == 1);
-        if (failures) { std::cerr << "  ở loại " << operation << "\n"; return; }
+        if (failures) { std::cerr << "  ở loại " << k.operation << " (" << k.id << ")\n"; return; }
     }
+}
+
+// Ca 25/12 20:07 (KiemTheMobile#250): máy đứng, worker mất lease khi b1 đang chờ kết quả đòn đánh, rồi chính
+// worker đó nhận lại bot bằng lease mới, không ai bấm Chạy. Đòn còn "pending" của lease cũ được đóng, bot chơi tiếp.
+void pending_cast_after_lost_lease() {
+    Rig rig(temporary());
+    add_bot(*rig.store, "b1", 7);
+    add_bot(*rig.store, "b2", 8);
+    rig.tracks["b1"].cast = true;
+    bool lost = false;
+    rig.pool.step = [&] {
+        if (!lost && !rig.store->unresolved_intents("b1").empty()) {
+            lost = true;
+            const auto held = rig.store->unresolved_intents("b1");
+            CHECK(held.size() == 1 && held[0].second == "pending");
+            c::Lease lease;
+            lease.worker = "wk-resume"; lease.epoch = 1; lease.granted = true;
+            rig.store->release("b1", lease);   // lease 1 hết hiệu lực; worker chưa biết
+        }
+        return lost && rig.tracks["b1"].arrived >= 1 && rig.tracks["b2"].arrived >= 1;
+    };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out);
+    CHECK(rig.logged("worker-fenced=b1"));
+    CHECK(rig.logged("intent-reconciled=CLOSED id=main-1-1-1312-hunt-cast kind=b1.combat.cast was=pending result=rejected map=51 "));
+    CHECK(rig.tracks["b1"].logins == 2);
+    CHECK(!rig.tracks["b1"].failed && rig.status("b1") != "quarantined");
+    CHECK(rig.tracks["b2"].logins == 1 && !rig.tracks["b2"].failed);
 }
 
 // Kho lỗi đúng lúc phiên của b1 kết thúc: chỉ b1 mất kết nối, worker và b2 chạy tiếp.
@@ -311,7 +363,8 @@ int main(int argc, char** argv) {
     setenv("KTM_BOT_PASSWORD", "not-a-secret", 1);
     if (argc > 2) return on_copy(argv[1], {argv + 2, argv + argc});
     walk_interrupted_then_resumed();
-    other_actions_stay_blocked();
+    every_kind_after_disconnect();
+    pending_cast_after_lost_lease();
     store_error_at_the_end_of_one_session();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "resume-after-disconnect PASS\n";

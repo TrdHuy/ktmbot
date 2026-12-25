@@ -238,7 +238,7 @@ public:
         if(p.buy)before+=";shop="+std::to_string(p.buy->offer.shop)+";offer="+std::to_string(p.buy->offer.offer)+
             ";item="+std::to_string(p.buy->offer.item)+";before-count="+std::to_string(p.buy->before_count)+
             ";before-balance="+std::to_string(p.buy->before_balance)+";quantity="+std::to_string(p.buy->count)+
-            ";cost="+std::to_string(p.buy->cost);
+            ";cost="+std::to_string(p.buy->cost)+";money-type="+std::to_string(p.buy->money);
         if(!io.start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return TickResult::failed;}
         const auto kind=p.kind;
         pending_=std::move(p);

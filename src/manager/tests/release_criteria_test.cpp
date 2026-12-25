@@ -1,5 +1,5 @@
 // Tiêu chí xong của contract thao tác treo cho manager (KiemTheMobile#250; AGENTS.md, "API thao tác treo").
-// Chỉ build khi bật -DKTMBOT_RECONCILE_CRITERIA=ON; PR cài đặt bỏ cờ. Chỉ dùng contract: handle_request với Store giả.
+// Chạy ở mọi lần build. Chỉ dùng contract: handle_request với Store giả.
 #include "../contract/manager.hpp"
 #include <iostream>
 #include <string>
