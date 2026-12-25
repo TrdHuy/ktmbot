@@ -27,8 +27,9 @@ namespace ktmbot::contracts {
 // 2: thêm party_mode, party_partner. 3: journal_keep_days, journal_max_mb (nhật ký, #110). 4: activity_army, army_* (B5,
 // #94). 5: gather_* (hái vật, #97). 6: B6 đi theo đội trưởng, gia tộc, bang hội (follow_*, social_retry_ms, family_*,
 // guild_*; party_partner tối đa 5, #100). Thứ tự merge #107 → #110 → #94 → #97 → #100. 7: trang bị theo cấp (buy_gear,
-// gear_slot_priority, buy_gear_max_hops, buy_gear_reserve; contract trang-bi-theo-cap).
-inline constexpr int kBehaviorSchemaVersion = 7;
+// gear_slot_priority, buy_gear_max_hops, buy_gear_reserve; contract trang-bi-theo-cap). 8: đồ danh vọng (repute_gear,
+// repute_gear_kinds, bước repute của gear_steps; contract do-danh-vong).
+inline constexpr int kBehaviorSchemaVersion = 8;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false

@@ -58,7 +58,8 @@ public:
 // Mua ở NPC bán hàng; số tiền tối đa luôn có giới hạn.
 // B4: Buyer chỉ mua món có trong GameData::offers(offer.item), không đọc file luật. Người gọi điền ít nhất offer.item
 // và offer.currency; điền thêm map, npc, shop, offer thì Buyer chỉ chọn món khớp mọi trường khác 0. Không chọn món
-// restricted. count là số món phải có trong túi khi xong (không phải số mua thêm). max_spend > 0 là trần tổng tiền của
+// restricted, trừ món offer_open đúng với phái (RoleData 4) và danh vọng (RoleData 59) server báo (contract
+// do-danh-vong: món cần danh vọng, cửa hàng của phái). count là số món phải có trong túi khi xong (không phải số mua thêm). max_spend > 0 là trần tổng tiền của
 // lần này; 0 nghĩa là đúng giá server tính, và luôn không vượt khóa chính sách buy_max_spend (AGENTS economy).
 // allow_silver: món bạc khóa không mua được thì được mua món cùng vật phẩm bằng bạc thường.
 struct PurchaseGoal { contracts::ShopOffer offer; int count = 0; int max_spend = 0; bool allow_silver = false; std::string why; };

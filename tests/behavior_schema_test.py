@@ -12,7 +12,7 @@ import sys
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parents[1])
 SCHEMA_PATH = ROOT / 'config' / 'behavior.schema.json'
-SCHEMA_VERSION = 7   # kBehaviorSchemaVersion trong libs/gametypes/src/contract/behavior_config.hpp
+SCHEMA_VERSION = 8   # kBehaviorSchemaVersion trong libs/gametypes/src/contract/behavior_config.hpp
 TOP_KEYS = {'$schema', '$id', 'title', 'description', 'x-version', 'type', 'additionalProperties',
             'x-groups', 'x-checks', 'properties'}
 KEY_FIELDS = {'type', 'description', 'x-label', 'x-group', 'x-kind', 'x-unit', 'minimum', 'maximum', 'enum',
@@ -184,7 +184,7 @@ def main():
         sample[key] = (True if t == 'boolean' else spec['maximum'] if t in ('integer', 'number') else
                        spec['enum'][0] if t == 'choice' else
                        list(spec['items']['enum'][:max(spec['minItems'], 1)]) if 'enum' in spec['items'] else
-                       ['village'][:spec['maxItems']])
+                       [next(v for v in ('village', '101') if re.fullmatch(spec['items']['pattern'], v))][:spec['maxItems']])
     if validate_layer(schema, sample, True):
         failures.append(f'mẫu đủ khóa bị từ chối: {validate_layer(schema, sample, True)}')
     if not any(k == 'food_min' for k, _ in validate_layer(schema, {'food_min': 51}, False)):
