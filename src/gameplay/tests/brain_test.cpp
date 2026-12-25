@@ -162,6 +162,11 @@ int main(int argc,char** argv){try{
             check(r.tick()==c::TickResult::working&&r.outfit.ticks==1,"Outfitter được lượt và gửi gói");
             check(!r.outfit.clicks->ready(r.now+418),"gói "+std::to_string(command)+" giữ nhịp click: 418 ms sau chưa được dùng vật phẩm");
             check(!r.outfit.clicks->ready(r.now+500)&&r.outfit.clicks->ready(r.now+600),"đủ item_click_ms cộng 100 ms sau gói "+std::to_string(command)+" thì click được");
+            // KiemTheMobile#277: nhịp gửi có thể kéo dài, chỉ đầu nhịp kế tiếp mới chắc gói đã rời máy: tính lại từ đó.
+            r.outfit.wants=false;(void)r.tick();
+            check(!r.outfit.clicks->ready(r.now+599)&&r.outfit.clicks->ready(r.now+600),"đầu nhịp kế tiếp: tính lại mốc click của gói "+std::to_string(command));
+            (void)r.tick();
+            check(r.outfit.clicks->ready(r.now),"nhịp sau nữa không gửi gì thì không lùi mốc thêm");
         }
         {   Rig r;r.brain->set_behavior_config(behavior());
             r.outfit.wants=true;r.outfit.send=131;(void)r.tick();
