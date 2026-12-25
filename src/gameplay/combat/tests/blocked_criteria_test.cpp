@@ -67,7 +67,7 @@ struct Sim {
     struct Shot{I target,struck;int skill;Spot from;std::uint64_t at;};
     struct Dead{I id;Spot spot;std::uint64_t at;};std::vector<Dead> dead;
     std::vector<Shot> shots;std::size_t seen=0;I bullet=9000;
-    double leash=500;Spot home{2796,3097};bool returning=false,follows=true;std::uint64_t beat=0;
+    double leash=600;Spot home{2796,3097};bool returning=false,follows=true;std::uint64_t beat=0;
     explicit Sim(const std::string& extra="",std::vector<int> learned={1,swing,bolt}){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}},
@@ -105,7 +105,7 @@ struct Sim {
         if(gap(me,home)<=10)returning=false;
         if(gap(me,home)>=leash)returning=true;
         const Spot to=returning?home:hero;const double left=gap(me,to)-(returning?0:59);
-        if(left<=0||(!returning&&gap(hero,home)>leash+500))return;
+        if(left<=0||(!returning&&gap(hero,home)>leash+600))return;
         const double step=std::min(left,0.24*50)/gap(me,to);
         e->set(6,I(std::lround(me.x+(to.x-me.x)*step)));e->set(7,I(std::lround(me.y+(to.y-me.y)*step)));
     }
@@ -173,7 +173,7 @@ void ticket_case(){   // Ca thật: sau 3 đòn bị chắn thì rời xa Tinh A
     CHECK(f.shots[0].target!=f.shots[1].target&&f.shots[1].target!=f.shots[2].target,"mỗi đòn bị chắn vẫn đổi mục tiêu");
     CHECK(f.until([&]{return !f.m.goals.empty();},4)&&f.shots.size()==3,"đòn thứ ba bị chắn: dời ngay, không bắn thêm");
     const Spot to{double(f.m.goals[0].at.x),double(f.m.goals[0].at.y)};
-    CHECK(gap(to,f.where(elite))>=558,"chỗ mới cách con chắn ít nhất tầm quái chịu đuổi cộng khoảng nó với tới");
+    CHECK(gap(to,f.where(elite))>=658,"chỗ mới cách con chắn ít nhất tầm quái chịu đuổi cộng khoảng nó với tới");
     CHECK(f.logged("main-hunt=BLOCKED actor=2130787940 monster=2203")&&f.logged("casts=3/3")&&
           f.logged("main-hunt=RELOCATE from=2130787940"),"log con chắn và lúc dời");
     CHECK(f.until([&]{return f.hits()>=1;},15),"tới chỗ mới thì đánh trúng quái nhiệm vụ");
@@ -181,6 +181,28 @@ void ticket_case(){   // Ca thật: sau 3 đòn bị chắn thì rời xa Tinh A
     CHECK(f.longest_blocked()<=5,"không quá 5 đòn trúng con khác liên tiếp");
     CHECK(f.hits()>=20,"90 giây sau vẫn đánh trúng đều, được "+std::to_string(f.hits()));
     CHECK(f.count("main-hunt=RELOCATE")<=2,"không chạy qua lại");
+}
+void far_home(){   // Chỗ ở của Tinh Anh nằm về phía bot dời tới: quãng đầu chưa thoát, quãng sau tính theo server thì thoát hẳn.
+    Sim f;f.home={3300,3300};
+    f.mob(2130773390,{3760,3270},9000);f.mob(2130773391,{3800,3180},9000);   // đánh lâu: bot còn đứng đó khi nó đuổi tới
+    f.mob(700,{3200,3850},9000);   // cách chỗ bị chắn lần hai 713 nhưng vẫn trong vùng nó đuổi: không được chọn
+    for(I i=0;i<6;++i)f.mob(501+i,{4700+30.0*double(i),3480+60.0*double(i%3)},615);
+    CHECK(f.until([&]{return f.count("main-hunt=RELOCATE")==2;},60),"vẫn bị bám thì dời tiếp, xa hơn");
+    CHECK(f.longest_blocked()<=5,"không quá 5 đòn trúng con khác liên tiếp");
+    CHECK(f.m.goals.size()==2,"hai chặng");
+    const Spot to{double(f.m.goals[1].at.x),double(f.m.goals[1].at.y)};
+    CHECK(gap(to,f.home)>=660,"chỗ mới ngoài vùng đuổi dù chỗ ở của nó ở đâu");
+    const auto n=f.hits();
+    CHECK(f.until([&]{return f.hits()>=n+20;},90)&&f.longest_blocked()<=5&&!f.logged("main-hunt=CORNERED"),"thoát hẳn, đánh trúng đều");
+    // Đi xa, không còn thấy Tinh Anh: vẫn không quay lại đánh quái trong vùng nó đuổi khi ở đây còn quái.
+    f.follows=false;f.w.receiver.world.population.monsters.erase(elite);
+    const auto from=f.shots.size();(void)f.until([]{return false;},40);
+    for(auto k=from;k<f.shots.size();++k)CHECK(f.shots[k].target>500&&f.shots[k].target<510,"không quay lại chỗ bị chắn");
+    auto& all=f.w.receiver.world.population.monsters;const auto legs=f.m.goals.size();
+    for(I id:{700,501,502,503,504,505,506})all.erase(id);
+    f.dead.clear();(void)f.until([]{return false;},10);
+    CHECK(f.m.goals.size()==legs,"hết quái ở chỗ mới: chờ hồi sinh, chưa quay lại vùng vừa rời");
+    CHECK(f.count("main-hunt=RELOCATE")==2,"không chạy qua lại");
 }
 void once(){   // #267: bị chắn một, hai lần thì chỉ đổi mục tiêu và đánh tiếp ngay tại chỗ.
     for(const std::size_t blocked:{1u,2u}){
@@ -218,8 +240,10 @@ void cornered(){   // Không có chỗ nào đi được: không đứng yên, �
 void relentless(){   // Con chắn đuổi khắp map: số lần dời có hạn, sau đó đánh trúng bằng chiêu không bị chắn.
     Sim f;f.leash=1e9;
     for(I i=0;i<6;++i){f.mob(501+i,{4060+20.0*double(i),4300},615);f.mob(601+i,{4740+20.0*double(i),3540},615);}
+    // Nhiều cụm quái ở xa để lúc nào cũng còn chỗ dời.
+    f.mob(801,{7300,900},615);f.mob(802,{900,6600},615);f.mob(803,{7300,6600},615);f.mob(804,{900,900},615);
     (void)f.until([]{return false;},300);
-    CHECK(f.count("main-hunt=RELOCATE")==1,"dời một lần không thoát thì thôi, được "+std::to_string(f.count("main-hunt=RELOCATE")));
+    CHECK(f.count("main-hunt=RELOCATE")<=2,"dời hai lần không thoát thì thôi, được "+std::to_string(f.count("main-hunt=RELOCATE")));
     CHECK(f.longest_blocked()<=5&&f.hits()>=60,"vẫn đánh trúng đều, được "+std::to_string(f.hits()));
 }
 void free_again(){   // Đã thoát con chắn: chưa hết quái ở xa nó thì không quay lại; hết thì chờ hồi sinh reply_ms (15 giây).
@@ -245,6 +269,11 @@ void free_again(){   // Đã thoát con chắn: chưa hết quái ở xa nó th�
     CHECK(q.until([&]{return q.shots.size()>shot;},10)&&q.shots.back().struck==702,"con chạy ngang hứng đòn");
     q.step();q.dead.clear();q.w.receiver.world.population.monsters.erase(2130773391);const auto alone=q.w.now;
     CHECK(q.until([&]{return q.m.goals.size()>1;},30)&&q.w.now-alone>=12000,"vẫn chờ, được "+std::to_string(q.w.now-alone)+" ms");
+    // Khuất hết quái sau khi dời: đi tới bãi khác, không về bãi vừa rời dù bãi đó gần hơn.
+    Sim v;v.mob(2130773390,{3480,3250},615);
+    CHECK(v.until([&]{return v.hits()>=1;},30),"thoát và đánh trúng");
+    v.follows=false;v.w.receiver.world.population.monsters.clear();v.dead.clear();
+    CHECK(v.until([&]{return v.m.goals.size()>1;},30)&&int(v.m.goals.back().at.x)==4114,"sang bãi khác");
 }
 void killable(){   // Con chắn chính là quái nhiệm vụ thường: đánh luôn nó, không bỏ chạy.
     Sim f;f.mob(elite,{2796,3097},615);
@@ -265,6 +294,6 @@ void configured(){   // hunt_blocked_limit chỉnh được, đọc ở mỗi qu
 }
 }
 int main(){try{
-    ticket_case();once();cornered();relentless();free_again();killable();configured();
+    ticket_case();far_home();once();cornered();relentless();free_again();killable();configured();
     std::cout<<"combat-blocked=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-blocked=FAIL "<<e.what()<<"\n";return 1;}}

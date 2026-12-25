@@ -81,13 +81,14 @@ class BasicHunter final : public Hunter {
         std::set<int> skills;                    // chiêu đã bị chắn
         std::vector<geo::Position> left;         // chỗ đã rời vì bị chắn
         bool leaving=false,cornered=false;       // đang đi tới chỗ mới; dời không thoát hoặc hết chỗ dời
-        bool fled=false;                         // đã dời mà chưa trúng đòn nào
+        bool fled=false,far=false;               // đã dời mà chưa trúng đòn nào; lần dời gần nhất đã đủ xa để chắc chắn thoát
         std::uint64_t plain_until=0;             // chiêu chưa bị chắn không dùng được: đánh như thường tới lúc này
         std::uint64_t clear_until=0;             // đã dời: tới lúc này chưa quay lại chỗ cũ
     } guard_;
-    // Tầm quái chịu đuổi: SeekRange, server nâng lên ít nhất 500; xa hơn thì bỏ đuổi, về chỗ cũ
-    // (Monster_AI.cs:143-146, 164-174). Luật của server, không phải ngưỡng hành vi của bot.
-    static constexpr float monster_leash=500;
+    // Quái đuổi trong tầm này quanh CHỖ Ở của nó (StartPos), ra tới mép thì bỏ đuổi và về chỗ ở (Monster_AI.cs:164-174).
+    // Server gán cứng 600 cho mọi quái và bỏ qua SeekRange trong Monsters.xml (MonsterManager.cs:251), nên không đọc được từ
+    // GameData. Luật của server, không phải ngưỡng hành vi của bot.
+    static constexpr float monster_leash=600;
     std::string reason_,last_block_;
     contracts::SessionIdentity bound_;
 
@@ -155,26 +156,28 @@ class BasicHunter final : public Hunter {
         std::cout<<" skill="<<p.skill<<" casts="<<guard_.casts<<"/"<<config_->integer("hunt_blocked_limit")
                  <<" task="<<task()<<"\n"<<std::flush;
     }
-    // Con chắn đi mất hoặc chết thì quên hết; đã hết chỗ dời mà nó đi xa thì đánh lại như thường.
+    // Vùng con chắn còn với tới bot, tính quanh một điểm.
+    float reach()const{return monster_leash+guard_.reach;}
+    // Con chắn không còn thấy: vẫn nhớ các chỗ đã rời, vì có thể chỉ do bot đã đi xa. Đã hết chỗ dời mà nó đi xa thì đánh lại
+    // như thường.
     void review_guard(const contracts::CoreStateView& view,int map,geo::Position here){
-        if(!guard_.id)return;
-        if(!seen_at(view,guard_.id)){guard_.id=guard_.foe;guard_.casts=0;}
+        if(guard_.map!=map){guard_={};return;}
+        if(guard_.id&&!seen_at(view,guard_.id)){guard_.id=0;guard_.casts=0;}
         const auto foe=seen_at(view,guard_.foe);
-        if(guard_.map!=map||!guard_.id||(guard_.foe&&!foe)){guard_={};return;}
-        if(guard_.cornered&&foe&&(here-*foe).length()>=monster_leash){guard_.cornered=false;guard_.casts=0;guard_.left.clear();}
+        if(guard_.foe&&!foe&&(guard_.cornered||guard_.left.empty())){guard_={};return;}
+        if(guard_.cornered&&foe&&(here-*foe).length()>=reach()){guard_.cornered=false;guard_.casts=0;guard_.left.clear();}
     }
-    // Gần một chỗ đã rời vì bị chắn.
+    // Trong vùng đuổi quanh một chỗ đã rời vì bị chắn.
     bool left_behind(geo::Position p)const{
-        return std::any_of(guard_.left.begin(),guard_.left.end(),[&](auto old){return (p-old).length()<monster_leash;});
+        return std::any_of(guard_.left.begin(),guard_.left.end(),[&](auto old){return (p-old).length()<reach();});
     }
-    // Chỗ mới để đứng: cách con chắn ít nhất tầm quái chịu đuổi cộng khoảng nó còn với tới bot, cách mọi chỗ đã rời ít nhất
-    // tầm quái chịu đuổi. Cạnh quái nhiệm vụ đang thấy trước, rồi
-    // tâm bãi quái; mỗi nhóm gần bot trước.
+    // Chỗ mới để đứng, cách con chắn ít nhất `away` và ngoài vùng đuổi quanh mọi chỗ đã rời: cạnh quái nhiệm vụ cũng nằm ngoài
+    // vùng đó (tới nơi là đánh được ngay) trước, rồi tâm bãi quái; mỗi nhóm gần bot trước.
     std::vector<geo::Position> refuges(const HuntResource& res,const Terrain& grid,const std::vector<geo::Monster>& monsters,
-                                       geo::Position blocker,geo::Position here,int range)const{
+                                       geo::Position blocker,geo::Position here,int range,float away)const{
         const float radius=float(config_->integer("hunt_target_radius"));
         auto good=[&](geo::Position p){
-            return grid.walkable(p)&&(p-blocker).length()>=monster_leash+guard_.reach&&(p-here).length()>arrival_tolerance()&&
+            return grid.walkable(p)&&(p-blocker).length()>=away&&(p-here).length()>arrival_tolerance()&&
                 !left_behind(p);
         };
         auto nearest=[&](std::vector<geo::Position>& v){
@@ -205,16 +208,27 @@ class BasicHunter final : public Hunter {
             std::cout<<"main-hunt=FOCUS actor="<<guard_.id<<" casts="<<casts<<" task="<<task()<<"\n"<<std::flush;
             next_=io.now_ms;return true;
         }
-        const bool followed=guard_.fled&&guard_.id==guard_.foe;
+        // Không biết chỗ ở của con chắn, chỉ biết nó cách chỗ đó dưới monster_leash. Lần đầu dời ra ngoài vùng đuổi tính từ chỗ
+        // nó đang đứng: thường đủ, vì nó đã đuổi về phía bot. Vẫn bị chính nó chắn thì cộng thêm một monster_leash: chỗ ở của
+        // nó ở đâu thì chỗ mới cũng ngoài vùng đuổi. Đã dời đủ xa mà vẫn bị chắn ngay thì thôi dời.
+        const bool again=guard_.id==guard_.foe;
+        std::vector<geo::Position> spots;
+        if(guard_.id!=guard_.foe)guard_.far=false;
+        const bool stuck=guard_.fled&&again&&guard_.far;
         guard_.foe=guard_.id;guard_.left.push_back(here);
-        if(!followed)for(const auto& to:refuges(res,grid,monsters,blocker,here,range)){
+        bool far=again;
+        if(!stuck){
+            spots=refuges(res,grid,monsters,blocker,here,range,reach()+(far?monster_leash:0));
+            if(spots.empty()&&far&&!guard_.fled){far=false;spots=refuges(res,grid,monsters,blocker,here,range,reach());}
+        }
+        for(const auto& to:spots){
             if(!go(map,to,"monster="+std::to_string(goal_->monster)+" blocked-by="+std::to_string(guard_.id)))continue;
             moving_=true;chase_to_.reset();std::string refusal;
             const auto r=drive_mover(io,&refusal);
             if(!moving_&&r==TickResult::working)continue;   // không có đường: thử chỗ khác
             std::cout<<"main-hunt=RELOCATE from="<<guard_.id<<" casts="<<casts<<" x="<<int(here.x)<<" y="<<int(here.y)
-                     <<" to-x="<<int(to.x)<<" to-y="<<int(to.y)<<" task="<<task()<<"\n"<<std::flush;
-            guard_.leaving=guard_.fled=true;target_.reset();end_fight();++attempts_;wait_until_=0;last_block_.clear();
+                     <<" to-x="<<int(to.x)<<" to-y="<<int(to.y)<<" away="<<int((to-blocker).length())<<" task="<<task()<<"\n"<<std::flush;
+            guard_.leaving=guard_.fled=true;guard_.far=far;target_.reset();end_fight();++attempts_;wait_until_=0;last_block_.clear();
             return true;
         }
         guard_.cornered=true;
@@ -817,6 +831,7 @@ public:
                 if(std::isfinite(distance)&&distance>arrival_tolerance())destinations.push_back(spawn);}
             std::stable_sort(destinations.begin(),destinations.end(),[&](auto a,auto b){
                 return (here-a).length()<(here-b).length();});
+            std::stable_partition(destinations.begin(),destinations.end(),[&](auto p){return !left_behind(p);});   // #276
         }
         if(chasing){
             // Quái chạy: đổi đích khi điểm tới mới lệch quá sai số tới nơi; không tính là một lượt săn mới.

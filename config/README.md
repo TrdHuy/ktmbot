@@ -295,8 +295,8 @@ Vì sao là 3: một đòn trúng con khác thường do quái chạy ngang, đ�
 nhau mà vẫn trúng con khác thì con đó đứng sát bot và hứng mọi hướng. Mỗi đòn khoảng 2 giây nên bot mất khoảng 6 giây, còn
 dưới trần 5 đòn của tiêu chí nghiệm thu. Đặt 1 thì bot dời chỗ cả khi quái chỉ chạy ngang qua.
 
-Khoảng cách dời không phải khóa: 500 là tầm đuổi nhỏ nhất của quái phía server (`Monster_AI.cs:143-146`, `:164-174`), thuộc
-loại "Luật server" trong bảng dưới.
+Khoảng cách dời không phải khóa: quái đuổi trong 600 quanh chỗ ở, do server gán cứng (`MonsterManager.cs:251`, bỏ qua
+`SeekRange` trong `Monsters.xml`; `Monster_AI.cs:164-174`), thuộc loại "Luật server" trong bảng dưới.
 
 Tiêu chí xong: `module_gameplay_combat_blocked_criteria` (`src/gameplay/combat/tests/blocked_criteria_test.cpp`).
 
