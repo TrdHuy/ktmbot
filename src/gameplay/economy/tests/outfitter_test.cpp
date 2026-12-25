@@ -79,9 +79,11 @@ int main(){try{
         w.tick(*o,4000);
         check(w.count(131)==2,"đủ 5000 ms thì mặc mũ");
     }
-    {   // Không có vũ khí đúng loại: mua qua Buyer món rẻ nhất mặc được (bỏ chùy cần cấp 20 dù rẻ hơn).
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}));
-        w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
+    {   // Không có vũ khí đúng loại: mua qua Buyer món rẻ nhất mặc được (bỏ chùy cần cấp 20 dù rẻ hơn). Contract
+        // trang-bi-theo-cap: lượt mua (dịp login) chỉ tới NPC trong buy_gear_max_hops chặng, nên đứng ở map 6 có NPC bán;
+        // ghi rõ trade_money bound vì PR mặc định đổi sang bound_then_silver.
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound","buy_gear_reserve":0)");
+        w.bind(6,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].offer.item==10&&b.goals[0].count==1&&w.sent.empty(),"giao Buyer mua chùy mặc được");
         check(!b.goals[0].allow_silver,"trade_money bound: chỉ bạc khóa");
@@ -94,8 +96,8 @@ int main(){try{
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].allow_silver,"bound_then_silver: cho dùng bạc thường");
     }
-    {   // buy_weapon tắt: thiếu vũ khí đúng loại cũng không mua.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("buy_weapon":false)");
+    {   // buy_weapon tắt: thiếu vũ khí đúng loại cũng không mua. Tắt cường hóa (mặc định bật) để chỉ xét việc mua vũ khí.
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("buy_weapon":false,"enhance":false)");
         w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         check(!wants(w,*o),"buy_weapon tắt thì không xin lượt");
         w.tick(*o);
