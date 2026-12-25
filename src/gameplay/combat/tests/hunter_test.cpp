@@ -37,8 +37,11 @@ static std::shared_ptr<Data> minh(){
 struct Fight {
     MockMover m;World w;std::unique_ptr<g::Hunter> h;
     Fight(std::vector<int> learned,bool weapon,const std::string& extra=""){
+        // Đạn và động tác theo đúng layout của session/gameplay_catalog.hpp (ca #239).
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
-                                     {"skill_result","int int int int int",{}}});
+                                     {"skill_result","int int int int int",{}},{"g2_c_use_skill","int int int int int bool",{}},
+                                     {"g2_c_create_bullet","int int int int int int int int float bool float int",{}},
+                                     {"g2_c_bullet_explode","int int int int float int",{}}});
         check(bool(schema),"schema thử");w.schema=*schema;
         h=hunter(minh(),m,extra);
         w.bind(38,300,300,{},12,11);
@@ -98,14 +101,29 @@ static void cast_receipts(){
         for(int i=0;i<3;++i)f.w.tick(*f.h);
         check(casts(f.w)==1,"không gửi lại đòn");
     }
-    {   // Trúng của người khác (nguồn 99) hoặc lên quái khác không phải bằng chứng; hết hạn thì indeterminate.
+    {   // Trúng của người khác (nguồn 99) hoặc lên quái khác không phải bằng chứng xác nhận. Server đã nhận đòn (ACK 19)
+        // và đòn trúng quái khác (555) trên đường bay: tới hạn thì đóng rejected (không có hiệu lực vào mục tiêu), không
+        // cách ly bot (#239). Không có ACK thì vẫn indeterminate (ca dưới).
         Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        f.w.receiver.world.population.monsters[555]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{I(555)}},{6,{I(600)}},{7,{I(600)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
         ack(f);hit(f,99,101);hit(f,17,555);
         check(f.w.tick(*f.h,10)!=c::TickResult::failed&&phases(f.w,c::RequestPhase::confirmed)==0,"trúng lạ không xác nhận");
+        std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+        c::TickResult r=c::TickResult::working;
+        for(int i=0;i<8&&f.w.finished.empty();++i)r=f.w.tick(*f.h);
+        std::cout.rdbuf(old);
+        check(r!=c::TickResult::failed&&phases(f.w,c::RequestPhase::rejected)==1&&
+              phases(f.w,c::RequestPhase::indeterminate)==0&&casts(f.w)==1,"hết hạn sau ACK 19: rejected, không dừng\n"+out.str());
+        check(out.str().find("main-hunt=NO-EFFECT skill=194 actor=101 reason=hit-other-target")!=std::string::npos,
+              "log ghi lý do đòn không có kết quả\n"+out.str());
+    }
+    {   // Không có ACK nào tới hạn: thật sự không biết server đã làm gì, vẫn indeterminate, dừng, không gửi lại.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
         c::TickResult r=c::TickResult::working;
         for(int i=0;i<8&&r!=c::TickResult::failed;++i)r=f.w.tick(*f.h);
         check(r==c::TickResult::failed&&f.h->status().reason=="hunt cast deadline elapsed; no replay"&&
-              phases(f.w,c::RequestPhase::indeterminate)==1&&casts(f.w)==1,"hết hạn: indeterminate, không gửi lại");
+              phases(f.w,c::RequestPhase::indeterminate)==1&&casts(f.w)==1,"không ACK: indeterminate, không gửi lại");
     }
     {   // Biên nhận tới sau hạn: không thành xác nhận mới.
         Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
@@ -278,7 +296,92 @@ static void locked(){
         check(f.cast()!=0,"hết nhịp chờ: đánh lại");
     }
 }
+// #239, ca thật 25/12/2026 12:00 (worker.log 341835-341878, bots.sqlite.trace/ktt6d567c2.fault.log 192-253): bot
+// ktt6d567c2 (Đoàn Thị, kỹ năng 226 bắn đạn 141 bay thẳng, không đuổi mục tiêu) đánh quái 2204 actor 2130773323 trúng
+// 99 (máu 615 -> 516). Đòn thứ hai 12:00:12.291: server tạo đạn của bot (45012), phát động tác (45010), ACK (45009)
+// lúc 12:00:12.422, rồi không có nổ (45013) hay trúng (45022) nào của đạn đó: đạn bay hụt, server im lặng. Bot
+// ktt6d56109 đánh cùng con quái mỗi 2 giây (trúng 38, 40...). Cũ: chờ hết reply_ms 15 s, đóng indeterminate, cách ly.
+static void bullet_missed_239(){
+    Fight f({1,194},true);
+    f.h=g::combat::make_hunter(minh(),{f.m});f.h->set_behavior_config(fixture::behavior());   // decision 750, reply 15000
+    check(f.h->hunt({38,2204,15,0,0,"137"}),"nhận nhiệm vụ 137");
+    auto& mobs=f.w.receiver.world.population.monsters;
+    mobs[101]->set(9,I(615));
+    std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+    check(f.cast()==194,"đòn đầu");
+    ack(f);f.w.message(*f.h,45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(99)}},{5,{I(516)}}});
+    f.w.tick(*f.h,10);
+    check(phases(f.w,c::RequestPhase::confirmed)==1,"đòn đầu trúng 99, máu 516");
+    check(f.cast()==194,"đòn thứ hai");
+    // Thứ tự gói như fault.log 251-253: đạn của bot (CasterID 17, bay thẳng 505 px với tốc 650), động tác, ACK 19.
+    f.w.message(*f.h,45012,"g2_c_create_bullet",{{1,{I(7001)}},{2,{I(141)}},{3,{I(300)}},{4,{I(300)}},{5,{I(805)}},
+        {6,{I(300)}},{7,{I(-1)}},{8,{I(650)}},{9,{505.0}},{10,{true}},{11,{0.0}},{12,{I(17)}}});
+    f.w.message(*f.h,45010,"g2_c_use_skill",{{1,{I(17)}},{2,{I(194)}},{3,{I(101)}}});
+    ack(f);
+    // Bot kia (role 99) đánh cùng con quái: đạn của nó nổ, nó trúng, máu quái giảm. Không có gì cho đạn 7001.
+    c::TickResult r=c::TickResult::working;I hp=516;
+    for(int i=0;i<80&&f.w.finished.size()<2&&r!=c::TickResult::failed;++i){
+        if(i%8==4){
+            f.w.message(*f.h,45013,"g2_c_bullet_explode",{{1,{I(8000+i)}},{2,{I(89)}},{3,{I(360)}},{4,{I(300)}},{6,{I(101)}}});
+            hp-=38;f.w.message(*f.h,45014,"skill_result",{{1,{I(99)}},{2,{I(101)}},{3,{I(4)}},{4,{I(38)}},{5,{hp}}});
+        }
+        r=f.w.tick(*f.h,250);
+    }
+    const auto settled=f.w.now;
+    const auto next=f.cast();
+    std::cout.rdbuf(old);
+    const auto log=out.str();
+    check(r!=c::TickResult::failed&&phases(f.w,c::RequestPhase::indeterminate)==0,"đạn hụt: không cách ly bot\n"+log);
+    check(phases(f.w,c::RequestPhase::rejected)==1,"đạn hụt: đóng rejected (không có hiệu lực)\n"+log);
+    check(log.find("main-step=REJECTED task=137 kind=hunt-cast ack=19 no-effect=bullet-missed")!=std::string::npos&&
+          log.find("main-hunt=NO-EFFECT skill=194 actor=101 reason=bullet-missed target=alive")!=std::string::npos,
+          "log ghi rõ đạn bay hụt (phân biệt với mất gói)\n"+log);
+    check(next==194,"đánh tiếp như người chơi thật, không đăng nhập lại\n"+log);
+    const auto at=log.rfind("main-step=QUEUED");
+    check(at!=std::string::npos&&log.find("actor=101",at)!=std::string::npos,"quái vẫn mất máu (bot kia đang đánh): đánh tiếp con này");
+    check(settled<20000,"không phải chờ hết reply_ms: đóng sau khi đạn bay hết đường");
+}
+// #239: đòn không có đạn (hoặc đạn đuổi mục tiêu) được nhận mà tới hạn không có kết quả, quái không mất máu: rejected,
+// đổi mục tiêu như client đánh hụt mà máu quái không đổi. Quái bị bot khác kết liễu rồi server xóa khỏi tầm nhìn:
+// rejected target-dead, chọn con khác.
+static void no_effect_239(){
+    {
+        Fight f({1,194},true);
+        std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+        const auto first=f.cast();ack(f);
+        f.w.receiver.world.population.monsters[102]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{I(102)}},{6,{I(330)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
+        for(int i=0;i<10&&f.w.finished.empty();++i)f.w.tick(*f.h);
+        const auto second=f.cast();
+        std::cout.rdbuf(old);
+        const auto log=out.str();const auto at=log.rfind("main-step=QUEUED");
+        check(first==194&&second==194&&phases(f.w,c::RequestPhase::rejected)==1&&phases(f.w,c::RequestPhase::indeterminate)==0,
+              "không kết quả sau ACK 19: rejected\n"+log);
+        check(log.find("reason=no-hit target=alive")!=std::string::npos,"lý do no-hit\n"+log);
+        check(at!=std::string::npos&&log.find("actor=102",at)!=std::string::npos,"máu quái không đổi: đổi mục tiêu\n"+log);
+    }
+    {
+        Fight f({1,194},true);
+        std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+        check(f.cast()==194,"gửi đòn");ack(f);
+        f.w.message(*f.h,45014,"skill_result",{{1,{I(99)}},{2,{I(101)}},{3,{I(4)}},{4,{I(320)}},{5,{I(0)}}});
+        f.w.receiver.world.population.monsters.erase(101);
+        f.w.receiver.world.population.monsters[102]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{I(102)}},{6,{I(330)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
+        f.w.message(*f.h,45013,"g2_c_bullet_explode",{{1,{I(9)}},{6,{I(101)}}});   // gói bất kỳ sau khi quái bị xóa
+        c::TickResult r=c::TickResult::working;
+        for(int i=0;i<4&&f.w.finished.empty();++i)r=f.w.tick(*f.h);
+        const auto next=f.cast();
+        std::cout.rdbuf(old);
+        const auto log=out.str();const auto at=log.rfind("main-step=QUEUED");
+        check(r!=c::TickResult::failed&&phases(f.w,c::RequestPhase::rejected)==1&&
+              log.find("ack=19 target-dead=1")!=std::string::npos,"bot khác kết liễu, quái bị xóa: rejected trước hạn\n"+log);
+        check(next==194&&at!=std::string::npos&&log.find("actor=102",at)!=std::string::npos,"chọn con khác\n"+log);
+    }
+}
 int main(){try{
+    bullet_missed_239();
+    no_effect_239();
     chase();
     out_of_range();
     locked();
