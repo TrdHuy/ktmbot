@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 8,
+  "x-version": 9,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -398,8 +398,13 @@
     },
     "buy_gear_reserve": {
       "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 0, "maximum": 100000000, "x-unit": "bạc",
-      "x-label": "Tiền giữ lại cho thức ăn, bình",
-      "description": "Mọi lần mua vũ khí, trang bị, Huyền Tinh và trả tiền cường hóa chỉ khi số dư loại tiền trả còn ít nhất mức này sau khi trả, để dành cho thức ăn, bình thuốc. Cường hóa còn để dành trước giá món vũ khí, trang bị đang chờ đủ tiền."
+      "x-label": "Tiền giữ lại khi nâng cấp, cường hóa, đổi đồ danh vọng",
+      "description": "Các bước upgrade, repute, enhance chỉ trả tiền khi số dư loại tiền trả (bạc khóa hoặc bạc thường, tính riêng từng loại) còn ít nhất mức này sau khi trả. Cường hóa và đồ danh vọng còn để dành trước giá món vũ khí, trang bị đang chờ đủ tiền. Mua vũ khí đúng loại và lấp ô trống dùng buy_gear_basic_reserve."
+    },
+    "buy_gear_basic_reserve": {
+      "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 0, "maximum": 100000000, "x-unit": "bạc",
+      "x-label": "Tiền giữ lại khi mua vũ khí đúng loại, lấp ô trống",
+      "description": "Các bước weapon (vũ khí đúng cho kỹ năng chính) và empty_slot (vị trí đang trống) chỉ mua khi số dư loại tiền trả (bạc khóa hoặc bạc thường, tính riêng từng loại) còn ít nhất mức này sau khi mua. Để thấp hơn buy_gear_reserve thì bot ít tiền vẫn mua được đồ cơ bản."
     },
     "buy_max_spend": {
       "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 1, "maximum": 100000000, "x-unit": "bạc",

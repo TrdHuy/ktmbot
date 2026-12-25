@@ -48,8 +48,8 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 118 khóa trong 17 nhóm, `x-version` 8 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
-và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa).
+Hiện có 119 khóa trong 17 nhóm, `x-version` 9 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa).
 
 ## Hợp nhất
 
@@ -177,7 +177,7 @@ nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt
 | `buy_gear` | `true` | Bot cấp 27 còn mặc đồ cấp 1, ô thắt lưng, dây chuyền... trống; đồ cấp 1–5 ở cửa hàng chỉ 1 bạc mỗi món |
 | `gear_slot_priority` | `weapon` `body` `head` `belt` `foot` `cuff` `amulet` `necklace` `ring` `pendant` | Vũ khí quyết định sát thương kỹ năng; áo, nón, thắt lưng, giày, hộ uyển là kháng (`damage_series_resist`), dây chuyền, phù, nhẫn, bội là phòng thủ (`adddefense_v`) nhỏ hơn |
 | `buy_gear_max_hops` | `2` | Bot luyện ở map quái cạnh thôn, thành: 1–2 chặng cổng tới NPC Binh Khí, Phòng Cụ; xa hơn thì chờ lần về thôn sau |
-| `buy_gear_reserve` | `1000` | Món chỉ 1 bạc; giữ 1000 bạc để bot hết tiền không tiêu nốt phần dành cho đi Xa Phu, sửa chữa |
+| `buy_gear_reserve` | `1000` | Khoản giữ cho nâng cấp, cường hóa, đồ danh vọng. Lý do cũ (Xa Phu, sửa chữa) không đúng với server, xem mục "Khoản giữ cho đồ cơ bản" |
 | `trade_money` (đổi) | `bound_then_silver` | Cửa hàng trang bị cấp 1–5 và nguyên liệu chế chỉ bán bằng bạc thường; `bound` làm bot không mua được Triền Thủ, thắt lưng |
 | `enhance` (đổi) | `true` | Huyền Tinh nhặt được đang nằm trong túi; bot chỉ cường hóa khi đủ Huyền Tinh cho `enhance_min_prob` 100 % (không mua được Huyền Tinh bằng bạc: chỉ có ở cửa hàng đồng), tiền công 10 % chi phí; là bước cuối, chỉ tiêu tiền dư |
 | `enhance_targets` (đổi) | `weapon_only` | Owner chốt cường hóa chỉ vũ khí: Huyền Tinh ít, vũ khí tăng sát thương trực tiếp; tiền công vũ khí tới +4 là 6560 bạc |
@@ -194,7 +194,7 @@ nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt
 | `buy_gear` | trang_bi | boolean | Mua món mặc được cho vị trí trống hoặc món cấp cao hơn món đang có, ở cửa hàng gần, trong tầm tiền |
 | `gear_slot_priority` | trang_bi | danh sách có thứ tự 0–10 vị trí (`weapon` `body` `head` `belt` `foot` `cuff` `amulet` `necklace` `ring` `pendant`) | Thứ tự ưu tiên vị trí khi mua; vị trí không có trong danh sách thì không mua; `weapon` còn cần `buy_weapon` |
 | `buy_gear_max_hops` | trang_bi | integer 0–20 chặng | Cửa hàng cách map đang đứng tối đa số chặng cổng này |
-| `buy_gear_reserve` | mua_ban | integer 0–100000000 bạc | Số dư loại tiền trả còn lại sau mọi lần mua, trả tiền cường hóa không dưới mức này (tiền thức ăn, bình) |
+| `buy_gear_reserve` | mua_ban | integer 0–100000000 bạc | Số dư loại tiền trả còn lại sau khi nâng cấp, đổi đồ danh vọng, trả tiền cường hóa không dưới mức này. Vũ khí đúng loại và ô trống dùng `buy_gear_basic_reserve` |
 | `gear_steps` | trang_bi | danh sách có thứ tự 0–5 bước (`weapon` `bag` `empty_slot` `upgrade` `enhance`) | Thứ tự các bước lo trang bị; bước thiếu xếp sau theo thứ tự này |
 | `buy_gear_occasions` | trang_bi | danh sách 0–5 dịp (`login` `level_up` `faction_join` `weak` `town`) | Chỉ mua, cường hóa vào các dịp này; ngoài dịp không bỏ hoạt động để đi tới NPC |
 | `buy_gear_town_map_types` | trang_bi | danh sách `MapType` | Map tính là thành, thôn cho dịp `town` (chỉ NPC cùng map) |
@@ -205,7 +205,8 @@ nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt
 | `ready_gate_checks` | trang_bi | danh sách 0–5 tiêu chí (`points` `weapon` `bag` `empty_slot` `upgrade`) | Tiêu chí của cổng sẵn sàng |
 
 Owner chốt thứ tự ưu tiên tăng sức mạnh: vũ khí đúng cho kỹ năng chính, đồ tốt hơn trong túi, lấp ô trống, bậc cao nhất
-ở cửa hàng thường, đồ danh vọng (contract do-danh-vong), cường hóa. Luật tiền: luôn giữ `buy_gear_reserve`, bạc khóa
+ở cửa hàng thường, đồ danh vọng (contract do-danh-vong), cường hóa. Luật tiền: vũ khí đúng loại và ô trống giữ
+`buy_gear_basic_reserve`, các bước sau giữ `buy_gear_reserve`, bạc khóa
 trước rồi bạc thường (`trade_money`); đồ danh vọng và cường hóa chỉ tiêu tiền dư sau các bước mua và khi không thiếu
 thức ăn, bình. Contract `libs/gametypes/src/contract/ports.hpp` thêm `OutfitSignals`, `Outfitter::set_signals`,
 `Survival::supplies_short`, `Hunter::fight_ms`, `Builder::points_pending` (và `OutfitSignals::hunt_task` từ focus của
@@ -255,6 +256,32 @@ Tiêu chí xong (cờ `KTMBOT_REPUTE_CRITERIA`, PR cài đặt bỏ cờ):
 | `src/gameplay/economy` | `module_gameplay_economy_repute_criteria` (`tests/repute_criteria_test.cpp`) | Bốn ca trong `economy/AGENTS.md`: quy tắc thuần, chọn món, Outfitter (khóa, dịp, thứ tự bước, luật tiền), Buyer |
 | `src/gameplay/economy` | `module_gameplay_economy_repute_real_config` (`tests/repute_real_config_test.cpp`) | Quân Nhu có 12 cửa hàng phái; Cái Bang cấp 34 Nghĩa Quân 2 mua được bội trên config thật |
 | Ca 175 (agent điều phối) | | Bot có Nghĩa Quân cấp 2 trở lên, cấp 34 trở lên ghé Quân Nhu mua bội; nhật ký có `main-outfit=REPUTE`; dashboard hiện hai khóa mới |
+
+## Khoản giữ cho đồ cơ bản (KiemTheMobile#264, `x-version` 9)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 9. Outfitter chưa đọc khóa
+này cho tới PR cài đặt, nên riêng PR contract không đổi hành vi. File ghi đè đang đặt `buy_gear_reserve` vẫn giữ giá trị,
+nhưng từ PR cài đặt giá trị đó chỉ còn áp cho `upgrade`, `repute`, `enhance`.
+
+| Khóa | Nhóm | Kiểu | Mặc định | Ý nghĩa |
+|---|---|---|---|---|
+| `buy_gear_basic_reserve` | mua_ban | integer 0–100000000 bạc | `20` | Khoản giữ của bước `weapon` và `empty_slot`, tính riêng từng loại tiền |
+
+Khoản giữ bảo vệ việc gì, xét từng loại tiền theo server:
+
+| Chi tiêu của bot | Loại tiền | Căn cứ |
+|---|---|---|
+| Trang bị cấp 1–5 ở cửa hàng | bạc thường, 1 bạc mỗi món; đủ 10 vị trí là 10 bạc | `KT_Shop/ShopTab.xml` `MoneyType="1"`, `Price` của món; `ShopManager.cs:981` |
+| Xa Phu (NPC 3698) | miễn phí | `LuaScripts/NPC/Common/XaPhu.lua` không gọi `CheckMoney`, `MinusMoney` |
+| Sửa đồ | bạc khóa; bot chưa có bước sửa đồ | `KTLuaLib_Player.cs:684` (`MoneyType.BacKhoa`) |
+| Thức ăn, bình | bạc khóa khi `food_money = bound` (mặc định) | `survival.cpp`, `restock` và `cheapest` |
+
+Với mặc định hiện nay, không khoản nào ở trên cần bạc thường giữ lại. `20` chỉ còn ý nghĩa khi người vận hành đặt
+`food_money = bound_then_silver`: đủ hai lần mua `food_batch` 5 phần thức ăn và `potion_stock` 5 bình loại 1 bạc
+(2 × 10 = 20), không đủ cho loại thuốc, thức ăn đắt hơn (20 bạc trở lên mỗi phần, có từ cấp 2). Bot có 500 bạc thường mua đủ 10 món còn 490.
+
+Tiêu chí xong (cờ `KTMBOT_BASIC_RESERVE_CRITERIA`, PR cài đặt bỏ cờ): `module_gameplay_economy_gear_criteria`, ca 9 trong
+`src/gameplay/economy/tests/gear_criteria_test.cpp`.
 
 ## Ranh giới: cái gì là hành vi
 

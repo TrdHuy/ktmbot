@@ -49,3 +49,16 @@ kiện `KTMBOT_RUNNING_CONFIG_CRITERIA` cho test này.
 Không mở SQLite trực tiếp. Không in token ra log.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## API thao tác treo (KiemTheMobile#250)
+
+| Request | Trả về |
+|---|---|
+| `GET /intents?id=<bot>` | 200 `{"id","stopped":bool,"intents":[{"intent","operation","status","at_ms","before","receipt"}]}`, cũ trước. `stopped` là `desired` khác `online` |
+| `GET /intents/history?id=<bot>&limit=` | 200 `{"id","rows":[{"at_ms","action","detail"}]}`: các dòng audit `quarantined` và `intent_released` của bot, mới trước; `limit` từ 1 đến 200, mặc định 50. `detail` chèn nguyên văn JSON |
+| `POST /intents/release?id=<bot>&intent=<mã>&actor=<ai>&note=<đã kiểm gì>` | 200 `{"released":"<mã>"}`; 409 khi bot chưa dừng; 422 khi thiếu hoặc sai `actor`, `note`; 404 khi không có ý định treo đó |
+
+Bot không có trong kho thì 404 cho cả ba. Manager chỉ gọi `Store::open_intents`, `Store::release_intent`,
+`Store::audits`; không tự đóng ý định bằng đường khác.
+
+Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_manager_release_criteria`), bỏ cờ `KTMBOT_RECONCILE_CRITERIA`.
