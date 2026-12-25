@@ -170,7 +170,24 @@ chờ server gửi điểm khi tới chỗ đặt trong config (`decision_ms`), 
 
 Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 7. Hành vi đầy đủ ở
 `src/gameplay/economy/AGENTS.md` mục "Trang bị theo cấp (contract trang-bi-theo-cap)". PR contract đặt giá trị giữ
-nguyên hành vi đang chạy (`buy_gear` tắt); đề xuất mặc định ở PR mặc định riêng để owner duyệt.
+nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt giá trị dưới đây (owner duyệt):
+
+| Khóa | Mặc định | Lý do |
+|---|---|---|
+| `buy_gear` | `true` | Bot cấp 27 còn mặc đồ cấp 1, ô thắt lưng, dây chuyền... trống; đồ cấp 1–5 ở cửa hàng chỉ 1 bạc mỗi món |
+| `gear_slot_priority` | `weapon` `body` `head` `belt` `foot` `cuff` `amulet` `necklace` `ring` `pendant` | Vũ khí quyết định sát thương kỹ năng; áo, nón, thắt lưng, giày, hộ uyển là kháng (`damage_series_resist`), dây chuyền, phù, nhẫn, bội là phòng thủ (`adddefense_v`) nhỏ hơn |
+| `buy_gear_max_hops` | `2` | Bot luyện ở map quái cạnh thôn, thành: 1–2 chặng cổng tới NPC Binh Khí, Phòng Cụ; xa hơn thì chờ lần về thôn sau |
+| `buy_gear_reserve` | `1000` | Món chỉ 1 bạc; giữ 1000 bạc để bot hết tiền không tiêu nốt phần dành cho đi Xa Phu, sửa chữa |
+| `trade_money` (đổi) | `bound_then_silver` | Cửa hàng trang bị cấp 1–5 và nguyên liệu chế chỉ bán bằng bạc thường; `bound` làm bot không mua được Triền Thủ, thắt lưng |
+| `enhance` (đổi) | `true` | Huyền Tinh nhặt được đang nằm trong túi; bot chỉ cường hóa khi đủ Huyền Tinh cho `enhance_min_prob` 100 % (không mua được Huyền Tinh bằng bạc: chỉ có ở cửa hàng đồng), tiền công 10 % chi phí; là bước cuối, chỉ tiêu tiền dư |
+| `enhance_targets` (đổi) | `weapon_only` | Owner chốt cường hóa chỉ vũ khí: Huyền Tinh ít, vũ khí tăng sát thương trực tiếp; tiền công vũ khí tới +4 là 6560 bạc |
+| `gear_steps` | `weapon` `bag` `empty_slot` `upgrade` `enhance` | Thứ tự owner chốt (đồ danh vọng thêm ở contract do-danh-vong) |
+| `buy_gear_occasions` | `login` `level_up` `faction_join` `weak` `town` | Bốn dịp owner chốt, thêm `login` để bot vừa vào game với vũ khí sai loại hoặc ô trống vẫn mua được ngay |
+| `buy_gear_town_map_types` | `village` `city` | Thôn, thành của `MapConfig.xml` (cùng giá trị `enhance_map_types`); phái không tính vì ít NPC bán trang bị |
+| `weak_deaths` / `weak_deaths_window_ms` | `3` / `600000` | Chết 3 lần trong 10 phút: không phải chết lẻ do xui, mà quái mạnh hơn bot |
+| `weak_kill_ms` | `60000` | Quái thường của nhiệm vụ chết sau 10–30 giây với đồ đúng cấp; đánh một con quá 1 phút là đồ quá yếu |
+| `ready_gate` | `true` | Owner chốt: nâng sức mạnh tối đa trước khi đánh, nếu không thì đánh mãi |
+| `ready_gate_checks` | `points` `weapon` `bag` `empty_slot` `upgrade` | Đủ năm tiêu chí owner nêu |
 
 | Khóa | Nhóm | Kiểu | Ý nghĩa |
 |---|---|---|---|
