@@ -196,3 +196,25 @@ FrameSink nhận `"bot dừng"` với `operator_stop`, `"bot mất kết nối"`
 
 Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_worker_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): đổi map không mở kết nối mới và không gọi `reload`/`suspend`; mất mạng thì `disconnected`,
 không mở kết nối mới cho tới khi tắt rồi bật; đủ năm loại dòng `bot-session=` đúng khóa.
+
+## Contract thao tác treo (KiemTheMobile#250)
+
+Khi bot đã online, trước `tick` đầu tiên của bộ não, worker gọi `Brain::judge_intent` cho từng `Store::open_intents`:
+
+- `confirmed`, `rejected`: đóng bằng `finish_gameplay_intent(..., reconciled = true)`, receipt bắt đầu bằng
+  `server state after relogin;` rồi tới `evidence`. Log `intent-reconciled=CLOSED id= kind= was= result=confirmed|rejected
+  map= x= y= <evidence> replay=0 bot=`.
+- `indeterminate`: giữ nguyên, log `intent-reconciled=KEPT` cùng các trường, `result=unproven`. Còn ít nhất một ý định bị giữ thì bộ não
+  không được `tick`: bot đứng trong game ở trạng thái `quarantined`, chờ người vận hành.
+- Worker không gửi gói nào của thao tác cũ, không tự đăng nhập lại. Store lỗi thì nhịp sau thử lại; bot khác không bị
+  ảnh hưởng.
+
+Mỗi lần bot chuyển sang `quarantined` (bộ não dừng, hoặc ý định bị giữ), worker ghi một dòng audit action `quarantined`,
+subject là id bot, detail JSON `{"reason","worker","intents":["<mã>",...]}`. Lý do cách ly vì vậy còn lại sau khi bot được
+dừng, gỡ và bật lại. Ghi audit lỗi thì chỉ ghi nhật ký, không dừng bot hay worker.
+
+Gỡ cách ly là: người vận hành dừng bot, gỡ từng ý định còn treo (`Store::release_intent`), rồi bật lại. Bot bị cách ly mà
+không còn ý định treo thì dừng rồi bật lại là đủ, như hiện nay.
+
+Tiêu chí xong: `tests/reconcile_criteria_test.cpp` ở gốc (CTest `reconcile_criteria`, worker với Store SQLite thật), bỏ cờ
+`KTMBOT_RECONCILE_CRITERIA`.

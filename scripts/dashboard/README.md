@@ -50,6 +50,18 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 - **Tắt cụm**: cho từng bot dừng như trên, rồi tắt worker và manager. Lần bật sau, các bot đó tự chạy tiếp. Dashboard không bao giờ tắt cưỡng bức tiến trình.
 - **Bật cụm**: không bật worker nếu có bot đang đặt "Chạy" mà còn thao tác chưa rõ kết quả, vì worker sẽ tắt ngay và kéo theo các bot khác. Hãy dừng bot được nêu tên rồi bật lại.
 
+## Thao tác treo và gỡ cách ly (contract, KiemTheMobile#250)
+
+- **Chạy** không còn bị chặn vì thao tác treo. Bot vào game, worker đối chiếu với trạng thái server gửi. Đối chiếu được thì
+  bot chơi tiếp. Không được thì bot đứng yên trong game, trạng thái "Bị cách ly".
+- Trang chi tiết bot có mục **Thao tác treo** khi còn ít nhất một thao tác: tên thao tác, mã, từ lúc nào, trạng thái trước
+  khi làm, vì sao chưa kết luận được, và việc cần làm theo loại (kiểm túi, bạc hay nhiệm vụ nào).
+- Nút **Xác nhận gỡ** ở từng thao tác, chỉ bấm được khi bot đã dừng. Người vận hành phải nhập tên và ghi chú đã kiểm gì.
+  Dashboard gửi `actor` là `<tên>@<IP của trình duyệt>`, vì dashboard không có tài khoản.
+- Mục **Lịch sử cách ly và gỡ**: các dòng `quarantined` và `intent_released`, có giờ, lý do, ai gỡ và ghi chú.
+- API: `GET /api/intents?cluster=&id=` trả `{"stopped","intents","rows"}` gộp hai request `GET` của manager;
+  `POST /api/intent-release` với `{"cluster","id","intent","actor","note"}`, có form token như mọi lệnh khác.
+
 ## Xem trong game (#228)
 
 Chi tiết bot online có nút **Xem trong game**, mở tab mới `/watch-page/<bot>?cluster=<cụm>`. Trang này lấy vé xem mới (ngẫu nhiên, sống 60 giây, dùng một lần, gắn đúng một bot, chỉ cấp khi bot online), đặt `window.watchRoute` và `window.watchTicket` rồi nạp bản web ở `/game/`. Trình duyệt nối `GET /watch/<bot>` với subprotocol `["ktm-watch", <vé>]`; vé sai, hết hạn hoặc sai bot thì nhận 403.

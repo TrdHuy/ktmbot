@@ -40,6 +40,27 @@ struct RunningBehavior {
     std::string problems = "[]";      // JSON mảng [{"origin","key","reason"}] của lần nạp cuối; "[]" khi file_ok
 };
 
+// ----- Contract thao tác treo (KiemTheMobile#250) -----
+// Một ý định chưa có kết quả, đủ dữ liệu để bộ não phán quyết (Brain::judge_intent) và dashboard giải thích.
+struct OpenIntent {
+    // Đúng quyền lúc ghi: bot, world, role, lease_epoch, connection_generation, capability_id, intent_id;
+    // has_side_effect = true, deadline_monotonic_ms = 1. Dòng cũ không có quyền trong nhật ký thì lease_epoch = 0
+    // (request.valid() sai): không đối chiếu được, chỉ người vận hành gỡ được.
+    ProtocolRequest request;
+    RequestPhase phase = RequestPhase::indeterminate;   // pending hoặc indeterminate
+    std::string before_state, receipt;                  // nguyên văn lúc ghi và lúc phiên cũ kết thúc
+    std::int64_t at_ms = 0;                             // giờ hệ thống (ms) lúc ghi ý định
+};
+// Người vận hành xác nhận đã kiểm nhân vật và gỡ một ý định treo. actor: ai gỡ (dashboard ghi "<tên nhập>@<IP>");
+// note: đã kiểm gì. Cả hai bắt buộc, không có ký tự điều khiển; actor tối đa 64 byte, note tối đa 500 byte.
+struct IntentRelease { std::string bot, intent_id, actor, note; };
+enum class ReleaseOutcome : std::uint8_t {
+    released,
+    not_found,   // bot không có ý định treo với mã này (sai mã, đã đóng, đã gỡ)
+    running,     // bot đang được đặt "online" hoặc còn lease sống: phải dừng bot trước
+    invalid      // thiếu hoặc sai actor, note
+};
+
 class Store {
 public:
     virtual ~Store() = default;
@@ -73,6 +94,21 @@ public:
     virtual bool finish_gameplay_intent(const ProtocolOutcome& outcome, const SessionIdentity& current,
                                         const Lease& lease, const std::string& receipt, bool reconciled) = 0;
     [[nodiscard]] virtual std::vector<std::pair<std::string, std::string>> unresolved_intents(const std::string& bot) = 0;
+    // ----- Contract thao tác treo (KiemTheMobile#250) -----
+    // Thân mặc định ném std::logic_error như các contract dưới; persistence override cả hai hàm.
+    // Mọi ý định pending/indeterminate của bot, cũ trước.
+    [[nodiscard]] virtual std::vector<OpenIntent> open_intents(const std::string& bot) {
+        (void)bot;
+        throw std::logic_error("Store::open_intents chưa cài");
+    }
+    // Trong một giao dịch: kiểm bot đã dừng, đổi status của ý định thành "released" (giữ nguyên before_state và
+    // server_result) và ghi một dòng audit action "intent_released", subject là id bot, detail là JSON
+    // {"actor","note","intent","operation","status","at_ms","before","receipt"} với status, before, receipt trước khi gỡ.
+    // Khác released thì không ghi gì. Đây là đường duy nhất đóng ý định mà không có bằng chứng server.
+    [[nodiscard]] virtual ReleaseOutcome release_intent(const IntentRelease& release) {
+        (void)release;
+        throw std::logic_error("Store::release_intent chưa cài");
+    }
     [[nodiscard]] virtual std::int64_t audit_count() = 0;
     // ----- Contract config-hanh-vi (config/README.md, mục "Ai ghi, ghi thế nào" và "Chuyển đổi") -----
     // Thân mặc định ném std::logic_error để Store giả trong test cũ còn build; persistence override cả bốn hàm.
