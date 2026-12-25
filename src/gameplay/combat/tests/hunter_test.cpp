@@ -6,6 +6,7 @@
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
+#include <array>
 #include <sstream>
 using namespace t;
 namespace g=ktmbot::gameplay;
@@ -43,7 +44,7 @@ struct Fight {
                                      {"g2_c_create_bullet","int int int int int int int int float bool float int",{}},
                                      {"g2_c_bullet_explode","int int int int float int",{}},
                                      {"g2_c_sprite_series_state","int int float int int int",{}}});
-        check(bool(schema),"schema thử");w.schema=*schema;
+        check(bool(schema),"schema thử");w.schema=*schema;ktmcore::session::install_world_layouts(w.schema);
         h=hunter(minh(),m,extra);
         w.bind(38,300,300,{},12,11);
         auto& role=w.receiver.world.character.role;
@@ -518,6 +519,13 @@ static void series(Fight& f,I state,bool on,I target=101){
 static void burst(Fight& f,I id,I target,double delay){
     f.w.message(*f.h,45013,"g2_c_bullet_explode",{{1,{id}},{2,{I(39)}},{3,{I(360)}},{4,{I(300)}},{5,{delay}},{6,{target}}});
 }
+// Một 45022 có nhiều dòng cho cùng quái 101: {loại, sát thương, máu}.
+static void results(Fight& f,const std::vector<std::array<I,3>>& rows){
+    s::List list;
+    for(const auto& [kind,amount,hp]:rows)
+        list.push_back({s::Object{{1,{I(17)}},{2,{I(101)}},{3,{kind}},{4,{amount}},{5,{hp}}}});
+    f.w.message(*f.h,45022,"results",{{1,{list}}});
+}
 static void earlier_damage_271(){
     std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
     struct Restore{std::streambuf* b;~Restore(){std::cout.rdbuf(b);}} restore{old};
@@ -593,6 +601,50 @@ static void earlier_damage_271(){
         Fight f({1,194},true);start(f);bullet(f,8005,520);ack(f);result(f,4,7,0);f.w.tick(*f.h,10);
         check(n(f,P::rejected)==1&&n(f,P::confirmed)==0&&
               out.str().find("main-hunt=KILLED-BY-EARLIER-CAST task=171 target=101 kills=1")!=std::string::npos,"độc giết quái\n"+out.str());
+    }
+    // Ca thật 25/12/2026 22:51:36 (ktt3f74187, chiêu 59, quái 2130775388): đạn trừ máu sau 0,17 s, rồi một 45022 có hai dòng
+    // cho cùng quái: nhịp độc 8 máu (loại 4) đứng trước, né (loại 1) đứng sau. Bot từng ghi "HIT amount=8 hp=1117".
+    auto land=[&](Fight& f,int bullets=1){
+        start(f);result(f,4,8,298);f.w.now+=87;ack(f);
+        for(int i=0;i<bullets;++i){burst(f,8100+i,101,0.17);bullet(f,8100+i,520);}
+        f.w.tick(*f.h,345);check(f.w.finished.empty(),"chưa có kết quả của đòn");
+    };
+    using Rows=std::vector<std::array<I,3>>;
+    for(const auto& rows:{Rows{{4,8,290},{1,0,290}},Rows{{1,0,290},{4,8,290}},Rows{{4,40,290},{1,0,290}},Rows{{4,8,290},{2,0,290}}}){
+        Fight f({1,194},true);land(f);results(f,rows);f.w.tick(*f.h,1);
+        check(n(f,P::confirmed)==1&&out.str().find("amount=0 hp=290")!=std::string::npos&&
+              out.str().find("amount=8")==std::string::npos&&out.str().find("amount=40")==std::string::npos,
+              "nhịp độc kèm né: đòn này né, không phụ thuộc độ lớn hay thứ tự\n"+out.str());
+        check(f.cast()==194,"đánh tiếp");
+    }
+    {   // Cùng ca, hai dòng nằm ở hai gói tới trước khi bot kết luận.
+        Fight f({1,194},true);land(f);result(f,4,8,290);result(f,1,0,290);f.w.tick(*f.h,1);
+        check(n(f,P::confirmed)==1&&out.str().find("amount=0 hp=290")!=std::string::npos,"hai gói liền nhau\n"+out.str());
+    }
+    {   // Hết độc ngay trước lần gửi: nhịp cuối vẫn là độc.
+        Fight f({1,194},true);land(f);series(f,21,false);results(f,{{4,8,290},{1,0,290}});f.w.tick(*f.h,1);
+        check(n(f,P::confirmed)==1&&out.str().find("amount=0 hp=290")!=std::string::npos,"vừa hết độc\n"+out.str());
+    }
+    {   // Chí mạng kèm nhịp độc: ghi đúng sát thương chí mạng. Quái chết cùng lần gửi thì cả hai dòng có máu 0, không mâu thuẫn.
+        Fight f({1,194},true);land(f);results(f,{{4,8,200},{5,90,200}});f.w.tick(*f.h,1);
+        check(n(f,P::confirmed)==1&&out.str().find("amount=90 hp=200")!=std::string::npos,"chí mạng kèm độc\n"+out.str());
+        Fight k({1,194},true);land(k);results(k,{{4,8,0},{5,290,0}});k.w.tick(*k.h,1);
+        check(n(k,P::confirmed)==1&&out.str().find("amount=290 hp=0")!=std::string::npos&&
+              out.str().find("AMBIGUOUS")==std::string::npos,"chí mạng giết quái kèm độc\n"+out.str());
+    }
+    for(const auto& rows:{Rows{{4,8,0},{1,0,0}},Rows{{1,0,0},{4,8,0}}}){   // độc giết quái, đòn mới né: không ghi đòn mới trúng
+        Fight f({1,194},true);land(f);results(f,rows);f.w.tick(*f.h,1);
+        check(n(f,P::confirmed)==0&&n(f,P::rejected)==1&&
+              out.str().find("main-hunt=KILLED-BY-EARLIER-CAST")!=std::string::npos,"độc giết quái kèm né\n"+out.str());
+    }
+    {   // Hai đạn cùng nổ vào quái: một trúng, một né. Gói không đủ để tách độc khỏi đạn trúng, vẫn là đòn trúng.
+        Fight f({1,194},true);land(f,2);results(f,{{4,60,230},{1,0,230}});f.w.tick(*f.h,1);
+        check(n(f,P::confirmed)==1&&out.str().find("amount=60 hp=230")!=std::string::npos,"nhiều đạn\n"+out.str());
+    }
+    {   // Quái không trúng độc: không bỏ dòng Normal.
+        Fight f({1,194},true);start(f,false);ack(f);burst(f,8200,101,0.1);bullet(f,8200,520);f.w.tick(*f.h,345);
+        results(f,{{4,60,230},{1,0,230}});f.w.tick(*f.h,1);
+        check(n(f,P::confirmed)==1&&out.str().find("amount=60 hp=230")!=std::string::npos,"không độc\n"+out.str());
     }
     {   // Mâu thuẫn thật: server từ chối mà lại báo mình ra chiêu (45010). Vẫn bị phát hiện, log đủ, bot đánh tiếp.
         Fight f({1,194},true);start(f);
