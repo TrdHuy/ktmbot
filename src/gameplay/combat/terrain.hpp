@@ -45,5 +45,20 @@ public:
         for(int i=1;i<steps;++i)if(!walkable(from+(to-from)*(float(i)/steps)))return false;
         return true;
     }
+    // Đánh được từ from vào to. Như clear, thêm trường hợp quái đứng trong ô bị chặn (#249): server cho quái dừng ở ô đó
+    // (StepMove chỉ kiểm ô đích của chặng), còn client lẫn server chỉ xét khoảng cách khi ra đòn
+    // (SkillManager_UseSkill.cs:558-600). Đường thẳng được đi vào chính khối cản chứa quái, không được xuyên qua khối khác.
+    bool strikes(Position from,Position to)const{
+        if(!walkable(from)||walkable(to))return clear(from,to);
+        const auto distance=(to-from).length();
+        const auto steps=std::max(1,int(std::ceil(distance/2.0f)));
+        bool entered=false;
+        for(int i=1;i<steps;++i){
+            const bool open=walkable(from+(to-from)*(float(i)/steps));
+            if(open&&entered)return false;
+            if(!open)entered=true;
+        }
+        return true;
+    }
 };
 } // namespace ktmbot::gameplay::combat

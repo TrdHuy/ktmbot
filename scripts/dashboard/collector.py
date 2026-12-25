@@ -14,6 +14,8 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
+from behavior import standstill
+
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
 FIRST_READ = 4 * 1024 * 1024
@@ -90,6 +92,7 @@ class Log:
 
     def reset_facts(self):
         self.online, self.ended, self.named = {}, {}, False
+        self.blocked = {}   # bot -> lý do chính tuyến đứng yên và từ lúc nào (#249)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
         self.heartbeat = None
         self.viewer_port = None
@@ -152,6 +155,13 @@ class Log:
         match = SESSION_START.match(text)
         if match:
             self.ended.pop(match[1], None)
+            self.blocked.pop(match[1], None)
+        if owner:
+            about, reason = standstill(text)
+            if about and reason is None:
+                self.blocked.pop(owner, None)
+            elif about and self.blocked.get(owner, {}).get('reason') != reason:
+                self.blocked[owner] = {'reason': reason, 'since': int(at * 1000)}
         match = SESSION_END.match(text)
         if match:
             self.ended[match[1]] = {'cause': match[2], 'code': int(match[3]), 'reason': match[4]}
@@ -360,6 +370,7 @@ class Source:
                 item['action'] = {'operation': last['operation'], 'status': last['status'], 'at': last['at_ms']}
             item['state'] = self.state(item)
             item['stale'] = self.stale(item)
+            item['blocked'] = worker.blocked.get(bot) if item['state'] == 'online' else None
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)
         return result

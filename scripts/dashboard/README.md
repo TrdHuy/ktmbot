@@ -6,6 +6,8 @@ Dashboard đọc file SQLite (chỉ đọc), log và `/proc`. Mọi lệnh cho b
 
 Cột Map (và `map` trong `/api/state`) là map mới nhất trong log worker: `async-bot-online`, `bot-session=login-ok`, `map-change` và `logout`. Sau khi khởi động lại, dashboard chỉ đọc 4 MiB cuối log; bot nào không có dòng map trong đó thì được tìm ngược một lần ở phần trước. Log không có thì lấy map trong biên nhận server.
 
+Bot đang chơi mà chính tuyến đứng yên thì cột Trạng thái (và `blocked` trong `/api/state`) ghi "Đang bị chặn", lý do và từ lúc nào. Lý do lấy từ dòng `main-quest=BLOCKED` và `main-hunt=UNREACHABLE` của bot đó trong log worker; dòng `main-step` kế tiếp thì xóa. Chỉ hiện các lý do có trong bảng `WAITING` của `behavior.py`.
+
 ## Cài đặt
 
 1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.

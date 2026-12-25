@@ -434,10 +434,135 @@ static void poison_tick_247(){
               !=std::string::npos,"trúng sau khi chết: vẫn mâu thuẫn, đủ hai kết quả\n"+out.str());
     }
 }
+// #249, ca thật 25/12/2026 16:04 (bot ktt3132d03, nhiệm vụ 141, map 38, quái 2026): bot đứng ở (3119,4383) cạnh quái
+// hơn 45 phút, log "no reachable hunt approach". Quái dừng trong ô bị chặn của dải đá phía trên bên trái. Lưới dưới là
+// trích nguyên Obs.txt map 38 từ ô (134,212), 31x31 ô, mỗi dòng một hàng y; tọa độ thử = tọa độ thật trừ (2680,4240).
+// Vị trí quái (2936,4563) ước từ video của ticket vì log cũ không ghi tọa độ quái.
+static const char* const rock_249[31]={
+    "...............................",
+    "...............................",
+    "...............................",
+    "...............................",
+    ".....................###.......",
+    ".....................###.......",
+    ".....................###.......",
+    "...............................",
+    "...............................",
+    "...............................",
+    "....######.....................",
+    "....########...................",
+    "....#########..................",
+    "....############...............",
+    "....###########################",
+    ".....##########################",
+    ".......########################",
+    ".........######################",
+    "...........####################",
+    "...........................####",
+    "...............................",
+    "...............................",
+    "...............................",
+    "...............................",
+    "...............................",
+    "...............................",
+    "...............................",
+    "...............................",
+    "...............................",
+    "...............................",
+    "..............................."};
+static std::shared_ptr<Data> rock_map(){
+    auto d=minh();auto& m=d->maps[38];
+    for(int y=0;y<31;++y)for(int x=0;x<31;++x)m.walkable[std::size_t(x)*m.rows+y]=rock_249[y][x]=='.'?1:0;
+    d->skill_list[199].require_level=0;   // tầm 520 như kỹ năng 21 bot đang dùng
+    d->monsters[0].areas={{{560,560},100,5}};
+    return d;
+}
+static constexpr I hero_x=3119-2680,hero_y=4383-4240,rock_x=2936-2680,rock_y=4563-4240;
+static void put(World& w,I id,I x,I y){
+    w.receiver.world.population.monsters[id]=std::make_shared<ktmcore::state::Entity>(s::Object{
+        {1,{id}},{6,{x}},{7,{y}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
+}
+struct Rock : Fight {
+    std::ostringstream out;std::streambuf* old;
+    explicit Rock(std::vector<int> learned,bool route=true):Fight(learned,true){
+        m.accept=route;h=hunter(rock_map(),m);check(h->hunt({38,2204,5,0,0,"200"}),"nhận mục tiêu");
+        stand(hero_x,hero_y);put(w,101,rock_x,rock_y);
+        old=std::cout.rdbuf(out.rdbuf());
+    }
+    ~Rock(){std::cout.rdbuf(old);}
+    void stand(I x,I y){w.receiver.world.character.role.set(13,x);w.receiver.world.character.role.set(14,y);}
+    bool logged(const std::string& part)const{return out.str().find(part)!=std::string::npos;}
+    // Số giây tới khi điều kiện đúng, tối đa limit giây.
+    template<class F> double wait(F&& done,double limit=60){
+        const auto from=w.now;
+        while(!done()&&double(w.now-from)/1000<limit)check(w.tick(*h)!=c::TickResult::failed,"không dừng hẳn\n"+out.str());
+        return double(w.now-from)/1000;
+    }
+};
+static void rock_249_case(){
+    {   // Đúng ca thật: quái trong tầm, đường thẳng chỉ chạm khối đá chứa quái. Đánh tại chỗ như client, log đủ tọa độ.
+        Rock f({1,199});
+        check(f.cast()==199,"quái trong ô bị chặn, trong tầm: đánh ngay\n"+f.out.str());
+        check(f.logged("main-hunt=DIRECT actor=101 monster=2204 map=38 x=256 y=323 hero-x=439 hero-y=143 distance=256 blocked-cell=1 task=200"),
+              "log mã quái, vị trí quái và bot\n"+f.out.str());
+        ack(f);hit(f);f.w.tick(*f.h,10);
+        check(phases(f.w,c::RequestPhase::confirmed)==1&&f.cast()==199,"trúng thì đánh tiếp");
+    }
+    {   // Đòn bay hụt vì khối đá: không bắn mãi một con, bỏ có thời hạn rồi đánh con khác.
+        Rock f({1,199});check(f.cast()==199,"đòn đầu");
+        ack(f);
+        check(f.wait([&]{return f.logged("main-hunt=UNREACHABLE actor=101");})<5,"đòn hụt: bỏ quái 101\n"+f.out.str());
+        check(f.logged("blocked-cell=1 retry-ms=3000 task=200 reason=no-effect:"),"log lý do và hạn thử lại\n"+f.out.str());
+        put(f.w,102,hero_x+60,hero_y);
+        check(f.cast()==199&&f.logged("kind=hunt-cast monster=2204 actor=102"),"đánh quái 102\n"+f.out.str());
+    }
+    {   // Kỹ năng tầm ngắn, quanh quái toàn ô bị chặn: không có chỗ đứng. Đổi sang quái khác, không vào lại game.
+        Rock f({1,194});
+        check(f.wait([&]{return f.logged("main-hunt=UNREACHABLE actor=101");},30)<3,"bỏ quái 101\n"+f.out.str());
+        put(f.w,102,hero_x+60,hero_y);
+        check(f.cast()==194&&f.logged("kind=hunt-cast monster=2204 actor=102"),"đánh quái 102\n"+f.out.str());
+    }
+    {   // Chỉ có con không tới được: sang vùng quái (560,560) ngay, không chờ thêm; hết hạn thì xét lại con cũ.
+        Rock f({1,194});
+        const auto took=f.wait([&]{return !f.m.goals.empty();},30);
+        check(took<3&&f.m.goals[0].at.x==560&&f.m.goals[0].at.y==560,"sang vùng quái khác sau "+std::to_string(took)+" s\n"+f.out.str());
+        check(f.logged("main-hunt=UNREACHABLE actor=101 monster=2204 map=38 x=256 y=323 hero-x=439 hero-y=143 distance=256 blocked-cell=1"),
+              "log đủ dữ kiện khi bị chặn\n"+f.out.str());
+        const auto first=f.out.str().size();
+        (void)f.wait([&]{return f.out.str().find("main-hunt=UNREACHABLE actor=101",first)!=std::string::npos;},10);
+        check(f.out.str().find("main-hunt=UNREACHABLE actor=101",first)!=std::string::npos,"hết hạn: xét lại con cũ\n"+f.out.str());
+    }
+    {   // Quái bị bỏ mà đi ra chỗ trống cạnh bot: đánh ngay, không đợi hết hạn.
+        Rock f({1,194},false);
+        (void)f.wait([&]{return f.logged("main-hunt=UNREACHABLE actor=101");},10);
+        put(f.w,101,hero_x+60,hero_y);
+        check(f.cast()==194,"quái ra chỗ trống: đánh lại ngay\n"+f.out.str());
+    }
+    {   // Không đi được đâu cả: báo bị chặn một lần, thử lại định kỳ (không phải mỗi nhịp); có đường thì đi.
+        Rock f({1,194},false);
+        (void)f.wait([]{return false;},30);
+        const auto log=f.out.str();std::size_t blocked=0,tries=0;
+        for(auto at=log.find("main-quest=BLOCKED reason=no reachable hunt approach");at!=std::string::npos;
+            at=log.find("main-quest=BLOCKED reason=no reachable hunt approach",at+1))++blocked;
+        for(auto at=log.find("main-hunt=UNREACHABLE");at!=std::string::npos;at=log.find("main-hunt=UNREACHABLE",at+1))++tries;
+        check(blocked==1&&tries>=5&&tries<=12,"30 s bị chặn: báo 1 lần, thử lại mỗi 3 s; được "+std::to_string(blocked)+", "+
+              std::to_string(tries)+"\n"+log);
+        f.m.accept=true;
+        check(f.wait([&]{return !f.m.goals.empty();},10)<=4,"có đường lại: đi tiếp");
+    }
+    {   // Khối cản khác nằm giữa bot và quái trong ô bị chặn: không đánh xuyên.
+        Rock f({1,199});auto d=rock_map();auto& g=d->maps[38];
+        for(int x=0;x<31;++x)g.walkable[std::size_t(x)*g.rows+9]=0;   // tường ngang y 180-200 giữa bot (143) và khối đá
+        f.h=hunter(d,f.m);check(f.h->hunt({38,2204,5,0,0,"200"}),"nhận mục tiêu");
+        for(int i=0;i<8;++i)f.w.tick(*f.h);
+        check(casts(f.w)==0,"không đánh xuyên tường vào khối đá\n"+f.out.str());
+    }
+}
 int main(){try{
     bullet_missed_239();
     no_effect_239();
     poison_tick_247();
+    rock_249_case();
     chase();
     out_of_range();
     locked();
