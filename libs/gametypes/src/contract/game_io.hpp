@@ -22,6 +22,10 @@
 namespace ktmbot::contracts {
 
 // Ghi nhật ký ý định trước khi gửi và kết quả sau khi server xác nhận (đang là QaStartIntent/QaFinishIntent).
+// Kho bận (KiemTheMobile#275; src/worker/AGENTS.md, mục "Kho bận"):
+//   - StartIntent ném StoreBusy: ý định chưa được ghi, không được gửi gói. Module để ngoại lệ đi qua, và trước khi start trả
+//     về không được ghi nhận ý định là đang chờ; nhịp sau bộ não quyết định lại từ đầu.
+//   - FinishIntent không ném vì kho bận. true nghĩa là đã lưu, hoặc worker đã nhận giữ và sẽ lưu trước mọi ý định mới.
 using StartIntent = std::function<bool(const ProtocolRequest&, const std::string& before_state)>;
 using FinishIntent = std::function<bool(const ProtocolOutcome&, const SessionIdentity& current,
                                         const std::string& receipt, bool reconciled)>;

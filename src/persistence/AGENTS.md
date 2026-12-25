@@ -24,6 +24,10 @@ Contract giữ lease khi worker bị đứng (KiemTheMobile#261): `renew` là m�
 lease chưa trả (`expires <> 0`), không đòi còn hạn; `holds` và hai hàm ý định vẫn đòi còn hạn. Tiêu chí xong: phần Store của
 `tests/lease_stall_criteria_test.cpp` ở gốc.
 
+Contract kho bận (KiemTheMobile#275): mọi hàm theo mục "Báo lỗi" ở đầu `class Store` trong `store.hpp`. Mã trả về của mọi
+`sqlite3_prepare_v2`, `sqlite3_step`, `BEGIN`, `COMMIT` đều được kiểm; giao dịch dở thì `ROLLBACK`. Không đổi schema, không
+đổi `busy_timeout` 75 ms. Tiêu chí xong: phần Store của `tests/store_busy_criteria_test.cpp` ở gốc.
+
 ## Contract dùng
 
 SQLite; `src/contract/` (store, protocol, behavior, activity).
