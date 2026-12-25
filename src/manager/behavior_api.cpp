@@ -198,7 +198,9 @@ Written write_audited(c::Store& store, c::BehaviorFiles& files, c::BehaviorScope
                                    ",\"before_sha\":" + json::quote(out.result.before_sha) +
                                    ",\"after_sha\":" + json::quote(out.result.after_sha) +
                                    ",\"before\":" + json::quote(before) + "}";
-        (void)store.audit("behavior_set", origin, detail);
+        // File đã đổi: chỉ làm lại dòng lịch sử. Vẫn bận thì nói rõ, vì gửi lại cả lệnh sẽ bị coi là sửa trên bản cũ.
+        try { patient([&] { return store.audit("behavior_set", origin, detail); }); }
+        catch (const c::StoreBusy&) { throw std::runtime_error("đã lưu cấu hình nhưng chưa ghi được lịch sử vì kho đang bận"); }
     }
     return out;
 }

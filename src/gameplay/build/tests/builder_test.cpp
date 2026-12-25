@@ -111,6 +111,11 @@ static void npc_path(){
     bot.w.tick(*bot.b);
     check(bot.w.sent.empty()&&bot.w.intents.empty()&&bot.mover.ticks==before+1,"Mover còn việc dở thì builder tick Mover, không gửi");
     bot.mover.busy=false;
+    // Kho bận lúc ghi ý định (#275): không gửi, không coi là đang chờ server; nhịp sau ghi lại và làm như thường.
+    bot.w.store_busy=true;bool threw=false;
+    try{bot.w.tick(*bot.b);}catch(const c::StoreBusy&){threw=true;}
+    check(threw&&bot.w.sent.empty()&&bot.w.intents.empty()&&!bot.b->status().busy,"kho bận: chưa gửi, chưa chờ gì");
+    bot.w.store_busy=false;
     bot.w.tick(*bot.b);
     check(bot.w.sent==std::vector<int>{50004}&&bot.w.intents==std::vector<std::string>{"build.join_faction"},"bấm NPC 50004 sau khi ghi ý định");
     check(bot.b->status().busy,"giữa hội thoại thì bận");
@@ -122,6 +127,19 @@ static void npc_path(){
     bot.faction_changed(17,7);
     check(bot.w.tick(*bot.b)==c::TickResult::done&&bot.b->faction()==7,"50003 đúng role thì xong");
     check(bot.w.outcomes.back()==c::RequestPhase::confirmed,"ý định đóng confirmed");
+}
+
+// Kho bận lúc ghi ý định rồi phiên kết thúc (#275): không đóng một ý định chưa từng có trong nhật ký.
+static void busy_then_closed(){
+    Bot bot(data());bot.choice=1;
+    check(bot.b->join_faction({0,0,"test"}),"nhận việc vào phái");
+    bot.w.tick(*bot.b);check(bot.mover.goals.size()==1,"giao Mover");
+    bot.stand(15,310,300);bot.resident(900,3537,300,300);bot.bag({});
+    bot.w.store_busy=true;bool threw=false;
+    for(int i=0;i<3&&!threw;++i)try{bot.w.tick(*bot.b);}catch(const c::StoreBusy&){threw=true;}
+    check(threw,"tới bước ghi ý định");
+    bot.w.with([&](c::GameIo& io){bot.b->interrupted(io.finish);return 0;});
+    check(bot.w.outcomes.empty(),"không có ý định nào để đóng");
 }
 
 // Nữ: chỉ thấy phái hợp nữ.
@@ -381,7 +399,7 @@ static void skill_orders(){
 }
 
 int main(){try{
-    npc_path();female();item_path();disconnect();rejected();points();
+    npc_path();busy_then_closed();female();item_path();disconnect();rejected();points();
     unconfigured();chosen();join_via();potential_modes();skill_orders();one_intent_at_a_time();
     std::cout<<"gameplay-build=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-build=FAIL "<<e.what()<<"\n";return 1;}}
