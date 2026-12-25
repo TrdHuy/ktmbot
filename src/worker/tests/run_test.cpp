@@ -521,7 +521,7 @@ struct BehaviorDir {
     explicit BehaviorDir(const std::string& name)
         : dir(fs::temp_directory_path() / ("ktmbot-worker-" + name + "-" + std::to_string(::getpid()))) {
         fs::remove_all(dir);
-        put("behavior.schema.json", R"({"x-version": 8, "type": "object", "additionalProperties": false,
+        put("behavior.schema.json", R"({"x-version": 9, "type": "object", "additionalProperties": false,
   "x-groups": [{"id": "a", "label": "A"}],
   "properties": {"n": {"type": "integer", "x-group": "a", "x-kind": "behavior", "x-label": "Số", "description": "Số.",
                        "minimum": 0, "maximum": 50},
