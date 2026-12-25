@@ -48,6 +48,21 @@ int main(){try{
         w.tick(*cr);
         check(b.goals.size()==1&&b.goals[0].offer.item==2385&&b.goals[0].count==2&&w.sent.empty(),"mua 2 nguyên liệu trước");
     }
+    {   // KiemTheMobile#283: 50059 không tới. Túi còn nguyên thì chế lại; sản phẩm đã vào túi thì xong, không chế lần hai. Buyer bỏ lần
+        // mua (cửa hàng im lặng) thì chờ rồi mua lại. Không ca nào dừng bot.
+        Buyer b;World w;auto cr=configured(e::make_crafter(data(),{b}));
+        w.bind(6,100,100,12,11,1,0,60,1000,0,s::Object{{6,s::Value{s::Object{{1,n(6)},{2,n(1)},{3,n(0)}}}}});
+        w.put({goods(9,2385)});w.tick(*cr);check(cr->craft({3787,1,"x"}),"nhận");w.tick(*cr);
+        check(w.tick(*cr,600000)==c::TickResult::working&&!cr->status().busy,"hết hạn: không dừng");
+        w.tick(*cr);check(w.count(50058)==2,"nguyên liệu còn nguyên: chế lại");
+        w.put({goods(10,3787)});
+        check(w.tick(*cr,600000)==c::TickResult::working,"hết hạn lần hai");
+        check(w.tick(*cr,600000)==c::TickResult::done&&w.count(50058)==2,"đã có sản phẩm: xong");
+        Buyer q;World x;auto buying=configured(e::make_crafter(data(),{q}));x.bind(6,100,100);x.put({});x.tick(*buying);
+        check(buying->craft({3787,1,"x"}),"nhận");x.tick(*buying);check(q.goals.size()==1,"mua nguyên liệu");
+        q.next=c::TickResult::idle;check(x.tick(*buying)==c::TickResult::working,"Buyer bỏ lần mua: không dừng");
+        x.tick(*buying,60000);check(q.goals.size()==2,"mua lại");
+    }
     {   // Không có công thức ra vật phẩm: từ chối.
         Buyer b;World w;auto cr=configured(e::make_crafter(data(),{b}));
         w.bind(6,100,100);w.tick(*cr);

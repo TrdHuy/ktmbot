@@ -39,11 +39,20 @@ nhặt đồ, tổ đội đứng trước nên vẫn chen được. Test: `test
 
 Hết giờ chờ trong phiên (KiemTheMobile#277): module con đóng ý định là `indeterminate` sau hạn chờ thì cuối nhịp bộ não đối chiếu bằng
 `judge_live` (`judge.cpp`) với trạng thái server của chính phiên đó. Phiên còn sống thì server vẫn có thể xử lý gói muộn, nên
-chỉ đóng: mặc, tháo, bán, cường hóa (theo túi đồ); chế đồ khi đã thấy sản phẩm; mở NPC, chọn mục (`timed-out-no-asset=1`);
-`build.potential` (`timed-out-asks-server-before-next=1`). Thêm loại nào phải xét kết quả tới muộn. Đóng `confirmed` hoặc `rejected`
+chỉ đóng loại mà kết quả tới muộn không gây hại: mặc, tháo, bán, cường hóa (theo túi đồ); mở NPC, chọn mục, ngồi
+(`timed-out-no-asset=1`); `build.potential`, `build.skills` (`timed-out-asks-server-before-next=1`); ăn, uống, dùng vật phẩm nhiệm vụ,
+mua, chế, nhặt, nhận và trả nhiệm vụ, hồi sinh (KiemTheMobile#283): đọc lại trạng thái server, làm rồi thì `confirmed`, chưa thì `rejected`, không rõ
+thì `rejected` với `outcome=unknown`. Module con tính lại từ trạng thái đó rồi mới thử lại; muộn hơn cả hạn chờ thì tốn thêm nhiều nhất
+một món, một lượt mua. Thêm loại nào phải xét kết quả tới muộn. Đóng `confirmed` hoặc `rejected`
 và ghi `intent-reconciled=CLOSED ... was=timeout`, để ý định đó không chặn mọi việc sau; không chứng minh được thì vẫn treo.
 Con tự đóng lại bằng bằng chứng của nó trong cùng nhịp (Mover) thì bộ não không đụng tới.
-Không áp dụng cho ý định đóng trước hạn (gửi hỏng, mất kết nối) hoặc khi server im lặng từ lúc gửi. Bộ não không gửi lại gói nào; module con tự quyết định.
+Không áp dụng cho ý định đóng trước hạn (gửi hỏng, mất kết nối). Server im lặng hẳn từ lúc gửi (không gói nào) thì giữ ý định, nhịp
+sau hỏi lại, module con chưa quyết định gì tới lúc đó. Bộ não không gửi lại gói nào; module con tự quyết định.
+
+Dùng vật phẩm (160) và trạng thái của chính nhân vật (KiemTheMobile#283): server bỏ im lặng lệnh này khi nhân vật chết hoặc bị khống chế
+(`ItemManager.UseItem`, `IsCanDoLogic`) và khi cách lần bấm trước dưới 500 ms. `ClickClock` chung (`SharedClicks`) trả
+`ready() == false` trong cả hai trường hợp; trạng thái đọc từ 45021 bằng `Conditions` của ktmcore, cùng nguồn với Hunter. Khống chế
+có thể tới sau khi đã gửi, nên phần đối chiếu lúc hết giờ ở trên vẫn là chính. Test: `tests/item_timeout_test.cpp`.
 
 Contract B4 (kinh tế, bỏ file luật ghim SHA):
 

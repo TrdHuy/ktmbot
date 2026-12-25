@@ -57,6 +57,7 @@ class Reflexes final : public Survival {
     std::optional<PendingFood> food_;
     bool buying_=false,control_=false,failed_=false;
     std::uint64_t sequence_=0,next_=0,supply_retry_at_=0;
+    unsigned food_misses_=0;std::uint64_t food_retry_at_=0;   // số lần ăn liên tiếp server không làm; lúc được ăn lại
     static constexpr std::uint64_t bag_rewrite_guard_ms=7000,bag_rewrite_overdue_ms=12000;
     std::uint64_t bag_bound_at_=0,bag_rewritten_at_=0;
     bool bag_rewritten_=false;
@@ -251,45 +252,54 @@ class Reflexes final : public Survival {
         if(auto goal=potion(0,key("potion_hp_percent")>0,"potion"))return goal;
         return potion(1,key("potion_mp_percent")>0,"mana potion");
     }
-    // Server tải lại túi lúc đang chờ ăn: đóng ý định theo túi và buff của server (ăn rồi: confirmed; hết hạn chờ mà
-    // món còn nguyên, không buff: rejected), rồi survival tính lại ở nhịp sau. Chưa rõ tới hạn thì như trước.
-    TickResult reconcile_food(GameIo& io){
+    // Server tải lại túi, đổi map hoặc im lặng tới hết hạn (KiemTheMobile#283: server bỏ lệnh dùng vật phẩm mà không báo khi nhân
+    // vật bị khống chế): đóng ý định theo túi và buff của server, rồi survival tính lại ở nhịp sau. Đã ăn: confirmed. Tới hạn mà
+    // món còn nguyên: rejected, ăn lại. Tới hạn mà vẫn chưa rõ: đóng chưa rõ, bộ não đối chiếu (judge_live). Không dừng bot vì
+    // một món ăn; lệnh được làm muộn hơn cả hạn chờ thì tốn thêm nhiều nhất một món.
+    TickResult reconcile_food(GameIo& io,const std::string& why){
         auto& p=*food_;const auto& view=io.view;const auto now=io.now_ms;
         if(!view.fresh_for(p.request.session))return TickResult::working;
-        const auto verdict=p.food.consumed(*view.server_state);
+        auto verdict=p.food.consumed(*view.server_state);
         const bool expired=now>=p.request.deadline_monotonic_ms;
-        if(!verdict||(!*verdict&&!expired)){
-            if(!expired)return TickResult::working;
-            (void)food_unresolved(io.finish,"inventory reload during pending food use; server bag unresolved at deadline; no replay");
-            fail("inventory reload during pending food use; server bag unresolved at deadline; no replay");return TickResult::failed;
+        if(expired&&!verdict)verdict=p.food.spent(*view.server_state);
+        if(!expired&&(!verdict||!*verdict))return TickResult::working;
+        if(!verdict){
+            if(!food_unresolved(io.finish,why+"; server bag unresolved at deadline; no replay")){fail("journal receipt rejected");return TickResult::failed;}
+            std::cout<<"main-step=UNRESOLVED task="<<task()<<" kind=food reason="<<why<<"\n"<<std::flush;
+            retry_food(now);return TickResult::working;
         }
         const auto& role=view.server_state->character.role;
-        const auto receipt="server food reconciled=bag;why=inventory reload during pending food use;task="+task()+
+        const auto receipt="server food reconciled=bag;why="+why+";task="+task()+
             ";map="+std::to_string(role.number(12))+";level="+std::to_string(role.number(5))+";"+p.food.before_fields()+
             ";count-after="+std::to_string(*verdict?p.food.before.count-1:p.food.before.count)+";consumed="+(*verdict?"1":"0");
         const auto phase=*verdict?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected;
         if(!io.finish({p.request,phase,true,true},view.session,receipt,false)){fail("journal receipt rejected");return TickResult::failed;}
         if(*verdict&&!note_item_click(now)){fail("item-click confirmation clock unavailable");return TickResult::failed;}
         std::cout<<"main-step=RECONCILED task="<<task()<<" kind=food consumed="<<*verdict
-                 <<" reason=inventory reload during pending food use\n"<<std::flush;
-        food_.reset();next_=now+ms("decision_ms");last_block_.clear();
+                 <<" reason="<<why<<"\n"<<std::flush;
+        if(!*verdict){retry_food(now);return TickResult::working;}
+        food_.reset();food_misses_=0;next_=now+ms("decision_ms");last_block_.clear();
         return TickResult::working;
+    }
+    // Lần đầu: ăn lại ở nhịp quyết định kế tiếp. Vẫn không được thì mỗi lần nghỉ thêm một reply_ms, trong lúc nghỉ bot đánh tiếp.
+    void retry_food(std::uint64_t now){
+        food_.reset();next_=now+ms("decision_ms");last_block_.clear();
+        food_retry_at_=next_+food_misses_++*ms("reply_ms");
     }
     TickResult tick_food(GameIo& io){
         auto& p=*food_;const auto& view=io.view;const auto now=io.now_ms;
         const auto& role=view.server_state->character.role;const int map=int(role.number(12));
-        if(!contracts::same_authority(p.request.session,view.session)||map!=p.food.map){
+        if(!contracts::same_authority(p.request.session,view.session)){
             (void)food_unresolved(io.finish,"food authority changed; no replay");fail("food authority changed; no replay");return TickResult::failed;
         }
-        if(p.food.resyncing())return reconcile_food(io);
+        if(p.food.resyncing())return reconcile_food(io,"inventory reload during pending food use");
+        if(map!=p.food.map)return reconcile_food(io,"map changed during pending food use");
+        if(now>=p.request.deadline_monotonic_ms&&!p.food.ambiguous()&&!p.food.confirmed(view))return reconcile_food(io,"no server reply before deadline");
         if(p.food.ambiguous()||(p.food.receipts_complete()&&!p.food.confirmed(view))){
             const auto reason=p.food.ambiguous()?p.food.reason():"food postconditions no longer match observed state";
             (void)food_unresolved(io.finish,reason+"; no replay");fail(reason+"; no replay");return TickResult::failed;
         }
-        if(!p.food.confirmed(view)){
-            if(now>=p.request.deadline_monotonic_ms){(void)food_unresolved(io.finish,"mainline lost receipt; no replay");fail("server postcondition timed out; no replay");return TickResult::failed;}
-            return TickResult::working;
-        }
+        if(!p.food.confirmed(view))return TickResult::working;
         if(!note_item_click(now)){
             (void)food_unresolved(io.finish,"item-click confirmation clock unavailable");fail("item-click confirmation clock unavailable");return TickResult::failed;
         }
@@ -299,12 +309,14 @@ class Reflexes final : public Survival {
             fail("journal receipt rejected");return TickResult::failed;
         }
         std::cout<<"main-step=CONFIRMED task="<<task()<<" kind=food generation="<<view.session.connection_generation<<"\n"<<std::flush;
-        food_.reset();next_=now+ms("decision_ms");last_block_.clear();
+        food_.reset();food_misses_=0;next_=now+ms("decision_ms");last_block_.clear();
         return TickResult::working;
     }
     TickResult drive_buyer(GameIo& io){
         const auto r=buyer_.tick(io);
         if(r==TickResult::failed){fail("purchase: "+buyer_.status().reason);return TickResult::failed;}
+        // Buyer bỏ lần mua (idle: cửa hàng im lặng): như bị từ chối, chờ supply_retry_ms rồi mới mua lại.
+        if(r==TickResult::idle)supply_retry_at_=io.now_ms+ms("supply_retry_ms");
         if(r==TickResult::done||r==TickResult::idle){buying_=false;return TickResult::working;}
         return TickResult::working;
     }
@@ -324,8 +336,8 @@ class Reflexes final : public Survival {
             if(potion_.failed()){fail(potion_.reason());return TickResult::failed;}
             if(action.confirmed){
                 if(!note_item_click(now)){fail("confirmed potion item-click clock unavailable");return TickResult::failed;}
-                next_=now+ms("decision_ms");last_block_.clear();
             }
+            if(!potion_.active()){next_=now+ms("decision_ms");last_block_.clear();}
             return TickResult::working;
         }
         if(food_)return tick_food(io);
@@ -388,7 +400,7 @@ class Reflexes final : public Survival {
         }
         // Ăn giữ hiệu ứng hồi máu chỉ khi đang săn (như đường cũ).
         if(!hunting())return TickResult::idle;
-        if(config_->flag("food_eat")){
+        if(config_->flag("food_eat")&&now>=food_retry_at_){
             auto policy=food_policy(world);
             if(!policy)return TickResult::idle;
             if(!item_click_ready(now)){block("waiting for shared source item-click gap before food");return TickResult::working;}

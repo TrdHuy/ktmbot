@@ -124,18 +124,22 @@ static void cast_receipts(){
         check(out.str().find("main-hunt=NO-EFFECT skill=194 actor=101 reason=hit-other-target")!=std::string::npos,
               "log ghi lý do đòn không có kết quả\n"+out.str());
     }
-    {   // Không có ACK nào tới hạn: thật sự không biết server đã làm gì, vẫn indeterminate, dừng, không gửi lại.
-        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+    {   // Không có ACK nào tới hạn: không biết server đã làm gì. Đóng như bằng chứng mâu thuẫn (KiemTheMobile#283): không gửi lại
+        // đòn đó, không dừng, đánh đòn mới; im lặng quá hunt_reject_limit đòn liên tiếp mới dừng.
+        Fight f({1,194},true,R"("hunt_reject_limit":2)");check(f.cast()==194,"gửi đòn");
         c::TickResult r=c::TickResult::working;
-        for(int i=0;i<8&&r!=c::TickResult::failed;++i)r=f.w.tick(*f.h);
-        check(r==c::TickResult::failed&&f.h->status().reason=="hunt cast deadline elapsed; no replay"&&
-              phases(f.w,c::RequestPhase::indeterminate)==1&&casts(f.w)==1,"không ACK: indeterminate, không gửi lại");
+        for(int i=0;i<8&&f.w.finished.empty();++i)r=f.w.tick(*f.h);
+        check(r!=c::TickResult::failed&&phases(f.w,c::RequestPhase::indeterminate)==1&&phases(f.w,c::RequestPhase::rejected)==1&&
+              phases(f.w,c::RequestPhase::confirmed)==0&&casts(f.w)==1,"không ACK: đóng, không gửi lại, không dừng");
+        check(f.cast()==194,"đòn mới, ý định mới");
+        for(int i=0;i<60&&r!=c::TickResult::failed;++i)r=f.w.tick(*f.h);
+        check(r==c::TickResult::failed&&casts(f.w)==3&&f.h->status().reason.find("hunt_reject_limit")!=std::string::npos,"im lặng mãi: dừng theo trần");
     }
     {   // Biên nhận tới sau hạn: không thành xác nhận mới.
         Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
         f.w.now+=4000;ack(f);hit(f);
-        check(f.w.tick(*f.h,10)==c::TickResult::failed&&phases(f.w,c::RequestPhase::confirmed)==0&&
-              phases(f.w,c::RequestPhase::indeterminate)==1,"biên nhận trễ không xác nhận");
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&phases(f.w,c::RequestPhase::confirmed)==0&&
+              phases(f.w,c::RequestPhase::indeterminate)==1&&phases(f.w,c::RequestPhase::rejected)==1,"biên nhận trễ không xác nhận");
     }
     {   // Server từ chối hẳn (mã ngoài danh sách tạm thời, ví dụ 1): rejected rồi dừng, không gửi lại.
         Fight f({1,194},true);check(f.cast()==194,"gửi đòn");

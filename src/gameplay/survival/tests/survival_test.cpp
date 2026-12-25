@@ -29,7 +29,7 @@ struct MockBuyer final : g::Buyer {
 };
 static s::Schema schema(){
     auto out=s::build_schema({
-        {"c2_g_client_revive","int",{}},{"cs_spr_use_goods","int *int",{}},{"g2_c_show_revive_frame","text bool",{}},
+        {"c2_g_client_revive","int",{}},{"c2_g_sprite_change_action","int int int int long",{}},{"cs_spr_use_goods","int *int",{}},{"g2_c_show_revive_frame","text bool",{}},
         {"sprite_life_change_data","int int int int int int int",{}},
         {"monster_realive_data","int int int int int int int int",{}},
         {"scmap_change","int int int int int int int uint",{}}});
@@ -125,6 +125,29 @@ int main(){try{
         o.message(166,"sprite_life_change_data",{{1,{I(17)}},{2,{I(200)}},{3,{I(100)}},{4,{I(0)}},{5,{I(200)}},{6,{I(100)}},{7,{I(0)}}});
         o.w.receiver.world.character.role.set(16,I(0));
         check(o.w.tick(*o.sv)!=c::TickResult::failed&&!o.sent(50011),"bảng hồi sinh đã đóng thì không hồi sinh");
+    }
+    {   // KiemTheMobile#283: server bỏ im lặng lệnh hồi sinh thì hết hạn đóng ý định, gửi lại, trong trần revive_max; không dừng.
+        Bot b(38,0,R"("revive_max":2)");b.revive_frame();b.w.tick(*b.sv);
+        auto revives=[&]{return std::count(b.w.sent.begin(),b.w.sent.end(),50011);};
+        check(revives()==1,"gửi hồi sinh");
+        check(b.w.tick(*b.sv,60000)!=c::TickResult::failed&&b.w.finished.size()==1&&b.w.finished[0].first==c::RequestPhase::indeterminate,"hết hạn: để bộ não đối chiếu, không dừng");
+        for(int i=0;i<4;++i)check(b.w.tick(*b.sv)!=c::TickResult::failed,"vẫn chạy");
+        check(revives()==2,"còn chết thì hồi sinh lại");
+    }
+    {   // Ngồi hồi cũng vậy (server bỏ lệnh ngồi khi bị khống chế): ngồi lại, lần sau nghỉ thêm một reply_ms.
+        Bot b(6,30);b.w.now+=12000;
+        for(int i=0;i<30&&b.w.sent.empty();++i)b.w.tick(*b.sv);
+        check(b.w.sent==std::vector<int>{50008},"gửi lệnh ngồi: "+b.sv->status().reason);
+        check(b.w.tick(*b.sv,600000)!=c::TickResult::failed&&b.w.finished.size()==1,"hết hạn: không dừng");
+        for(int i=0;i<30&&b.w.sent.size()<2;++i)b.w.tick(*b.sv);
+        check(b.w.sent.size()==2,"ngồi lại");
+    }
+    {   // Cửa hàng thức ăn im lặng (Buyer trả idle): không dừng, chờ supply_retry_ms rồi mới mua lại.
+        Bot b(38);b.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});b.w.tick(*b.sv);
+        b.buyer.result=c::TickResult::idle;check(b.w.tick(*b.sv)==c::TickResult::working&&b.buyer.goals.size()==1,"Buyer bỏ lần mua");
+        for(int i=0;i<10;++i)b.w.tick(*b.sv);
+        check(b.buyer.goals.size()==1,"chưa tới giờ mua lại");
+        b.w.tick(*b.sv,60000);b.w.tick(*b.sv);check(b.buyer.goals.size()==2,"tới giờ thì mua lại");
     }
     {   // Chết ở chiến trường: server tự đưa về chỗ riêng; bot chờ, không gửi, không dừng.
         Bot b(300,0);b.revive_frame();
