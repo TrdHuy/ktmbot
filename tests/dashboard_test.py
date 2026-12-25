@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts/dashboard'))
 sys.dont_write_bytecode = True
 from cluster import read_env
-from collector import Log, Runs, Source, process_table
+from collector import FIRST_READ, Log, Runs, Source, earlier_maps, process_table
 import behavior
 
 MANAGER, WORKER = (str(Path(p).resolve()) for p in sys.argv[1:3])
@@ -111,7 +111,7 @@ class LogTest(unittest.TestCase):
         first, second = log.tail()
         self.assertEqual((first['text'], first['bot'], first['at']), ('async-bot-online=PASS bot=a role=7 level=9 map=6', 'a', 1797766445.5))
         self.assertEqual((second['text'], second['bot']), ('main-quest=BLOCKED reason=x', None))
-        self.assertEqual(log.online['a']['map'], 6)
+        self.assertEqual(log.maps['a'], 6)
 
     def test_secrets_bad_bytes_and_long_lines(self):
         self.path.write_bytes(b'password=hunter2secret\n\xff\xfe\n' + b'x' * 9000 + b'\n')
@@ -160,6 +160,68 @@ class SourceTest(unittest.TestCase):
         add_bot(self.db, 'a', status='starting')
         bot = self.bot()
         self.assertEqual([bot[k] for k in ('role', 'level', 'map', 'task', 'xp', 'action')], [None] * 6)
+
+    def write_log(self, *lines, mode='w'):
+        with (self.folder / 'worker.log').open(mode) as f:
+            f.write(''.join(line + '\n' for line in lines))
+
+    @staticmethod
+    def online_line(bot, place):
+        return f'async-bot-online=PASS bot={bot} role=7 level=1 map={place} at=2026-12-25T12:05:59.757+0700'
+
+    @staticmethod
+    def change_line(bot, old, new):
+        return (f'bot-session=map-change bot={bot} role=7 from={old} to={new} x=1 y=2 cause=portal generation=1 '
+                'at=2026-12-25T12:09:02.012+0700')
+
+    def test_map_follows_map_changes_of_each_bot(self):
+        add_bot(self.db, 'a', 7)
+        add_bot(self.db, 'ab', 8)
+        self.write_log(self.online_line('a', 6), self.online_line('ab', 6), self.change_line('a', 6, 1))
+        self.assertEqual((self.bot('a')['map'], self.bot('ab')['map']), (1, 6))
+        # Bot đang online đổi map tiếp, dòng của bot khác xen giữa.
+        self.write_log(self.change_line('ab', 6, 38), self.change_line('a', 1, 30), mode='a')
+        self.assertEqual((self.bot('a')['map'], self.bot('ab')['map']), (30, 38))
+
+    def test_offline_map_is_the_last_known_and_login_updates_it(self):
+        add_bot(self.db, 'a', 7, desired='offline', status='offline', lease=None)
+        # Biên nhận cũ của server không được đè map mới hơn trong log.
+        add_intent(self.db, 'a', 'i', 'b1.loot.take', '', 'confirmed', 'server ok;map=6')
+        self.write_log(self.online_line('a', 6), self.change_line('a', 6, 1),
+                       'bot-session=logout bot=a role=7 cause=operator_stop code=0 map=30 x=1 y=2 online-ms=9 reason="map=99"')
+        self.assertEqual(self.bot()['map'], 30)
+        self.write_log('bot-session=login-start bot=a world=w account=a cause=operator_start',
+                       'bot-session=login-failed bot=a cause=network code=0 reason="x"', mode='a')
+        self.assertEqual(self.bot()['map'], 30)
+        self.write_log('bot-session=login-ok bot=a role=7 map=38 x=1 y=2 level=1 generation=1', mode='a')
+        self.assertEqual(self.bot()['map'], 38)
+
+    def test_restarted_dashboard_finds_maps_before_the_tail(self):
+        for name in ('a', 'b', 'c', 'd'):
+            add_bot(self.db, name)
+        noise = 'main-step=' + 'x' * 1000
+        self.write_log(self.online_line('a', 6), self.change_line('a', 6, 30), self.online_line('b', 6),
+                       self.online_line('c', 6), *[noise] * (FIRST_READ // len(noise) + 10), self.change_line('b', 6, 1))
+        self.assertEqual([self.bot(n)['map'] for n in 'abcd'], [30, 1, 6, None])
+        self.write_log(self.change_line('a', 30, 38), mode='a')
+        self.assertEqual(self.bot('a')['map'], 38)
+
+    def test_line_cut_by_the_tail_and_by_search_blocks_is_not_lost(self):
+        path = self.folder / 'worker.log'
+        line = self.change_line('a', 6, 30)
+        after = 'y' * 99 + '\n'
+        rest = after * (FIRST_READ // len(after) + 1)
+        rest = rest[-(FIRST_READ - 20):]           # phần đuôi bắt đầu giữa dòng map-change
+        self.write_log(self.online_line('a', 6), line)
+        with path.open('a') as f:
+            f.write(rest)
+        log = Log(path)
+        log.poll()
+        self.assertNotIn('a', log.maps)
+        log.recall_maps(['a'])
+        self.assertEqual(log.maps['a'], 30)
+        for chunk in (64, 150, 200, 1 << 12):
+            self.assertEqual(earlier_maps(path, path.stat().st_size, ['a'], chunk), {'a': 30}, chunk)
 
     def test_two_bots_do_not_mix(self):
         add_bot(self.db, 'a', 11)

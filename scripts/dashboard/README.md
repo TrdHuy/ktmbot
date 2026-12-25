@@ -4,6 +4,8 @@ Trang web để xem và điều khiển các bot đang chạy: manager, worker, 
 
 Dashboard đọc file SQLite (chỉ đọc), log và `/proc`. Mọi lệnh cho bot đi qua API của `ktmbot-manager`. Tắt hay khởi động lại dashboard không ảnh hưởng tới bot.
 
+Cột Map (và `map` trong `/api/state`) là map mới nhất trong log worker: `async-bot-online`, `bot-session=login-ok`, `map-change` và `logout`. Sau khi khởi động lại, dashboard chỉ đọc 4 MiB cuối log; bot nào không có dòng map trong đó thì được tìm ngược một lần ở phần trước. Log không có thì lấy map trong biên nhận server.
+
 ## Cài đặt
 
 1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.
