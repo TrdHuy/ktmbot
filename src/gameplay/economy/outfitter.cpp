@@ -59,6 +59,11 @@ class GearOutfitter final : public Outfitter {
     std::uint64_t sequence_=0,next_=0,last_equip_=0,last_sell_=0;
     c::SessionIdentity bound_;
     bool moving_=false,buying_=false,failed_=false;
+    // Lượt đang liền mạch: việc vừa rồi đã ngã ngũ (server xác nhận, hoặc món/NPC đó vào danh sách bỏ), nên trong lúc chờ
+    // decision_ms mà còn việc thì giữ lượt, bộ não không cho hoạt động khác đi chỗ khác. Việc bị chặn mà không có gì
+    // thay đổi (không có đường tới NPC, nhật ký từ chối...) thì không: nhả lượt để không giữ mãi vì một việc làm không được.
+    bool continuing_=false;
+    std::uint64_t buyer_seen_=0,buyer_stalled_ms_=0;   // thời gian Buyer không chờ server, không đi, mà chưa mua xong
     std::string reason_,last_block_,enhance_off_;
     // Kế hoạch tính lại tối đa mỗi decision_ms (wants_turn gọi mỗi nhịp).
     mutable std::optional<Job> cached_;
@@ -97,7 +102,8 @@ class GearOutfitter final : public Outfitter {
         reason_=std::move(why);
     }
     void fail(const std::string& why){failed_=true;reason_=why;std::cout<<"main-outfit=FAIL reason="<<why<<"\n"<<std::flush;}
-    void forget(){job_.reset();cached_valid_=false;misses_=0;}
+    void forget(){job_.reset();cached_valid_=false;misses_=0;continuing_=false;}
+    void settle(){forget();continuing_=true;}
     bool close(const c::FinishIntent& finish,c::RequestPhase phase,const std::string& why){
         if(!pending_||!finish)return false;
         return finish({pending_->request,phase,phase!=c::RequestPhase::indeterminate,false},pending_->request.session,why,false);
@@ -669,13 +675,31 @@ class GearOutfitter final : public Outfitter {
         if(!mover_.arrived()&&!mover_.status().reason.empty()){block(mover_.status().reason);forget();}
         return TickResult::working;
     }
+    // Thời gian tối đa Buyer được đứng không: các nhịp decision_ms bình thường của lần mua (tới nơi, mở, từng lựa chọn,
+    // từng lượt mua) cộng một lần chờ server.
+    std::uint64_t buyer_patience()const{
+        const auto& goal=job_->goal;
+        return ms("reply_ms")+ms("decision_ms")*std::uint64_t(goal.offer.selections.size()+std::size_t(std::max(goal.count,1))+3);
+    }
     TickResult drive_buyer(GameIo& io){
+        if(!buyer_.status().busy&&io.now_ms>buyer_seen_)buyer_stalled_ms_+=io.now_ms-buyer_seen_;
+        buyer_seen_=io.now_ms;
         const auto r=buyer_.tick(io);
         if(r==TickResult::failed){fail("purchase: "+buyer_.status().reason);return TickResult::failed;}
-        if(r==TickResult::working||buyer_.status().busy)return TickResult::working;
+        if(buyer_.status().busy)return TickResult::working;
+        if(r==TickResult::working){
+            // Buyer thử lại mãi khi hết tiền, túi đầy, không thấy NPC, không có đường: quá hạn thì bỏ lần mua này. Kế hoạch
+            // mới vẫn đòi đúng món đó thì bỏ món trong phiên; không còn đòi (hết tiền, túi đầy, hết cần) thì để mua lại sau.
+            if(!job_||buyer_stalled_ms_<=buyer_patience())return TickResult::working;
+            const int item=job_->item;
+            buying_=false;block("purchase stalled item "+std::to_string(item)+": "+buyer_.status().reason);
+            settle();
+            if(const auto again=cached_plan(io);again&&again->kind==Job::Kind::buy&&again->item==item){skip_buy_.insert(item);cached_valid_=false;}
+            return TickResult::working;
+        }
         buying_=false;
         if(r!=TickResult::done&&job_)skip_buy_.insert(job_->item);
-        forget();
+        settle();
         return TickResult::working;
     }
     // Đi tới NPC của job; true khi đã đứng gần và thấy NPC (actor ở out).
@@ -693,7 +717,7 @@ class GearOutfitter final : public Outfitter {
         out=actor(w,job_->npc,*at,arrival());
         if(out<0){
             block("NPC "+std::to_string(job_->npc)+" not observed near its config spot");
-            if(++misses_>=5){skip_npc_.insert(job_->npc);forget();}
+            if(++misses_>=5){skip_npc_.insert(job_->npc);settle();}
             return TickResult::working;
         }
         return std::nullopt;
@@ -722,7 +746,7 @@ class GearOutfitter final : public Outfitter {
         if(next_selection_&&*next_selection_<sel.size()&&m&&m->actor==who&&m->npc==job_->npc&&!m->select_reward&&
            c::same_authority(m->session,io.view.session)&&m->labels.contains(lua_choice(sel[*next_selection_]))){
             auto packet=w.dialog_reply(io.schema,{m->conversation,who,{}},lua_choice(sel[*next_selection_]),-1);
-            if(!packet){block("core rejected shop selection");return TickResult::working;}
+            if(!packet){skip_npc_.insert(job_->npc);block("core rejected shop selection");settle();return TickResult::working;}
             p.kind=Kind::select;p.selection=*next_selection_;
             return send(io,std::move(p),"shop-select",before,std::move(packet));
         }
@@ -736,8 +760,8 @@ class GearOutfitter final : public Outfitter {
         const auto rows=bag(w);
         switch(job_->kind){
         case Job::Kind::buy:
-            if(!buyer_.buy(job_->goal)){skip_buy_.insert(job_->item);block("buyer refused item "+std::to_string(job_->item));forget();return TickResult::working;}
-            buying_=true;
+            if(!buyer_.buy(job_->goal)){skip_buy_.insert(job_->item);block("buyer refused item "+std::to_string(job_->item));settle();return TickResult::working;}
+            buying_=true;buyer_seen_=now;buyer_stalled_ms_=0;
             if(job_->goal.offer.repute!=-1)
                 std::cout<<"main-outfit=REPUTE item="<<job_->item<<" repute="<<job_->goal.offer.repute<<" need="
                          <<job_->goal.offer.repute_level<<" have="<<job_->repute_have<<" offer="<<job_->goal.offer.offer
@@ -753,7 +777,7 @@ class GearOutfitter final : public Outfitter {
             auto text=ktmcore::protocol::modify(view.session.role_id,view.session.role_id,row->core(),check,
                                                 ktmcore::protocol::Action::equip,true);
             auto packet=text.empty()?std::nullopt:ascii_packet(131,text);
-            if(!packet){skip_.insert(job_->db);block("core rejected equip");forget();return TickResult::working;}
+            if(!packet){skip_.insert(job_->db);block("core rejected equip");settle();return TickResult::working;}
             Pending p;p.kind=Kind::equip;p.db=row->db;p.slot=job_->slot;p.request.deadline_monotonic_ms=ms("reply_ms");
             last_equip_=now;
             return send(io,std::move(p),op_equip,"db="+std::to_string(row->db)+";item="+std::to_string(row->item)+
@@ -768,7 +792,7 @@ class GearOutfitter final : public Outfitter {
             auto text=ktmcore::protocol::modify(view.session.role_id,view.session.role_id,row->core(),check,
                                                 ktmcore::protocol::Action::unequip,true);
             auto packet=text.empty()?std::nullopt:ascii_packet(131,text);
-            if(!packet){skip_.insert(job_->db);block("core rejected unequip");forget();return TickResult::working;}
+            if(!packet){skip_.insert(job_->db);block("core rejected unequip");settle();return TickResult::working;}
             Pending p;p.kind=Kind::unequip;p.db=row->db;p.slot=-1;p.request.deadline_monotonic_ms=ms("reply_ms");
             last_equip_=now;
             return send(io,std::move(p),op_unequip,"db="+std::to_string(row->db)+";item="+std::to_string(row->item)+
@@ -776,7 +800,7 @@ class GearOutfitter final : public Outfitter {
         }
         case Job::Kind::sell: {
             std::erase_if(job_->dbs,[&](auto db){const auto* r=find(rows,db);return !r||r->slot>=0||skip_.contains(db);});
-            if(job_->dbs.empty()){io.receiver.world.shop.close();verified_.reset();forget();return TickResult::working;}
+            if(job_->dbs.empty()){io.receiver.world.shop.close();verified_.reset();settle();return TickResult::working;}
             const bool at_npc=job_->npc>0;   // npc = 0: bán tại chỗ (sell_where = here)
             if(at_npc){
                 std::int64_t who=-1;
@@ -815,7 +839,7 @@ class GearOutfitter final : public Outfitter {
             ktmcore::protocol::ForgeOrder order{job_->db,job_->money,0,0,0,{}};
             for(auto db:job_->dbs)order.stones.push_back(db);
             auto packet=ktmcore::session::Outgoing{io.schema,view.session.role_id,true}.forge(50047,order);
-            if(!packet){enhance_off_="core rejected enhance packet";block(enhance_off_);forget();return TickResult::working;}
+            if(!packet){enhance_off_="core rejected enhance packet";block(enhance_off_);settle();return TickResult::working;}
             Pending p;p.kind=Kind::enhance;p.db=job_->db;p.request.deadline_monotonic_ms=ms("reply_ms");
             next_selection_.reset();
             return send(io,std::move(p),op_enhance,"db="+std::to_string(job_->db)+";item="+std::to_string(job_->item)+
@@ -885,7 +909,7 @@ class GearOutfitter final : public Outfitter {
             if(p.ret&&*p.ret==-1){
                 (void)close(io.finish,c::RequestPhase::rejected,"server enhance rejected ret=-1");
                 enhance_off_="server từ chối cường hóa (ret -1)";block(enhance_off_);
-                pending_.reset();forget();next_=now+ms("decision_ms");return TickResult::working;
+                pending_.reset();settle();next_=now+ms("decision_ms");return TickResult::working;
             }
             proof=p.ret.has_value();
             if(proof){
@@ -902,14 +926,14 @@ class GearOutfitter final : public Outfitter {
             if(p.kind==Kind::enhance){enhance_off_="enhance not confirmed by server";block(enhance_off_);}
             else block("server did not confirm "+std::string(p.kind==Kind::equip?"equip":p.kind==Kind::unequip?"unequip":
                                                               p.kind==Kind::sell?"sale":"dialog"));
-            pending_.reset();forget();next_=now+ms("decision_ms");return TickResult::working;
+            pending_.reset();settle();next_=now+ms("decision_ms");return TickResult::working;
         }
         if(!io.finish({p.request,c::RequestPhase::confirmed,true,true},view.session,evidence+";config="+data_->source_sha(),false)){
             fail("journal receipt rejected");return TickResult::failed;
         }
         const bool terminal=p.kind==Kind::equip||p.kind==Kind::unequip||p.kind==Kind::enhance;
         pending_.reset();last_block_.clear();next_=now+ms("decision_ms");
-        if(terminal)forget();
+        if(terminal)settle();
         return TickResult::working;
     }
 public:
@@ -946,7 +970,8 @@ public:
         if(moving_)return drive_mover(io);
         if(!io.view.fresh_for(io.view.session))return job_?TickResult::working:TickResult::idle;
         const auto now=io.now_ms;
-        if(now<next_)return job_?TickResult::working:TickResult::idle;
+        if(now<next_)return job_||(continuing_&&cached_plan(io))?TickResult::working:TickResult::idle;
+        continuing_=false;
         next_=now+ms("decision_ms");
         if(!job_){
             cached_valid_=false;

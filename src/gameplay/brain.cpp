@@ -127,6 +127,7 @@ class GameBrain final : public contracts::Brain {
     std::uint64_t next_activity_=0;
     std::string reason_;
     bool failed_=false;
+    bool outfit_turn_=false;   // lượt vừa rồi là của Outfitter và chưa hoạt động nào chen vào
     std::vector<Capability*> all()const{
         return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
                 crafter_.get(),gatherer_.get(),main_quest_.get(),army_.get(),party_.get(),follower_.get(),clan_.get()};
@@ -278,12 +279,18 @@ public:
                                      builder_->points_pending(io)});
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
-        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&goods_.ready(io.now_ms,GoodsGap::modify_ms)&&
-                                       outfitter_->wants_turn(io))){
+        // Đang giữa lượt (nhịp trước của Outfitter) mà còn việc, chỉ chờ khoảng túi đồ của server, thì giữ lượt: hoạt động
+        // không được bắt đầu một bước đi dài rồi quay lại đúng tiệm cũ (KiemTheMobile#243). Giữ không quá modify_ms mỗi
+        // gói túi đồ; sống sót, nhặt đồ, tổ đội đã được hỏi ở trên nên vẫn chen được.
+        const bool goods_ready=goods_.ready(io.now_ms,GoodsGap::modify_ms);
+        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&(goods_ready||outfit_turn_)&&outfitter_->wants_turn(io))){
+            if(!outfitter_->status().busy&&!goods_ready)return TickResult::working;
             const auto r=outfitter_->tick(io);
             if(r==TickResult::failed)return failed(*outfitter_);
-            if(r!=TickResult::idle)return TickResult::working;
+            outfit_turn_=r!=TickResult::idle;
+            if(outfit_turn_)return TickResult::working;
         }
+        outfit_turn_=false;
         if(io.now_ms>=next_activity_){
             next_activity_=io.now_ms+std::uint64_t(config_->integer("activity_check_ms"));
             const auto* current=running();
