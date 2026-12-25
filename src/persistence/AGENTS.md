@@ -49,3 +49,14 @@ Không biết manager hay worker. Kiểm tra giá trị cấu hình bằng hàm 
 `outcome.predicted_for(current)`, `reconciled == false` và receipt không rỗng. Khi đó ghi status `confirmed` hoặc
 `superseded`. `superseded` không dùng với `Evidence::server`. Tiêu chí xong là
 `tests/client_prediction_criteria_test.cpp`.
+
+## Contract thao tác treo (KiemTheMobile#250)
+
+Cài `open_intents` (nối `intents` với `gameplay_intent_authority`, dòng không có quyền thì `lease_epoch = 0`) và
+`release_intent` (`libs/gametypes/src/contract/store.hpp`). Không đổi schema: `intents.status` nhận thêm giá trị
+`released`, dòng `intent_released` nằm trong bảng `audit` có sẵn, nên DB đang chạy dùng được ngay và bản worker cũ vẫn
+đọc được. "Bot đã dừng" nghĩa là `desired` khác `online` và không có lease còn hạn; kiểm trong cùng giao dịch với lệnh
+đổi status, để worker không nhận bot giữa chừng.
+
+Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_persistence_release_criteria`), bỏ cờ
+`KTMBOT_RECONCILE_CRITERIA`.

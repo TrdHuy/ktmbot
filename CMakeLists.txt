@@ -30,6 +30,8 @@ target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
+# Tiêu chí xong của contract thao tác treo (KiemTheMobile#250): bốn test chờ PR cài đặt, mặc định tắt.
+option(KTMBOT_RECONCILE_CRITERIA "Build test tiêu chí của contract thao tác treo" OFF)
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
 add_subdirectory(src/viewer)
@@ -110,6 +112,8 @@ if(BUILD_TESTING)
   add_test(NAME gameplay_intent COMMAND ktmbot-gameplay-intent-test)
   add_ktmbot_gameplay_test(gameplay_projection tests/gameplay_projection_test.cpp)
   target_link_libraries(ktmbot-gameplay_projection-test PRIVATE ZLIB::ZLIB)
+  # Tiêu chí của contract khoản giữ cho đồ cơ bản (KiemTheMobile#264): PR cài đặt bỏ cờ.
+  option(KTMBOT_BASIC_RESERVE_CRITERIA "Chạy tiêu chí contract buy_gear_basic_reserve" OFF)
   # Cây module (architecture §8): mỗi module có target contract INTERFACE và test contract riêng.
   # Cổng kiến trúc architecture_gate (§8.1) ép quy tắc trên mọi module của src/ và libs/.
   file(GLOB_RECURSE KTMBOT_MODULE_AGENTS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src" CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*/AGENTS.md")
@@ -167,6 +171,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME resume_after_disconnect COMMAND ktmbot-resume-after-disconnect-test)
   set_tests_properties(resume_after_disconnect PROPERTIES TIMEOUT 120)
+  if(KTMBOT_RECONCILE_CRITERIA)
+    add_executable(ktmbot-reconcile-criteria-test tests/reconcile_criteria_test.cpp)
+    target_link_libraries(ktmbot-reconcile-criteria-test PRIVATE ktmbot_worker ktmbot_persistence)
+    add_test(NAME reconcile_criteria COMMAND ktmbot-reconcile-criteria-test)
+    set_tests_properties(reconcile_criteria PROPERTIES TIMEOUT 90)
+  endif()
   # Tiêu chí của contract giữ lease khi worker bị đứng (KiemTheMobile#261): PR cài đặt bỏ cờ.
   option(KTMBOT_LEASE_STALL_CRITERIA "Chạy tiêu chí contract giữ lease khi worker bị đứng" OFF)
   if(KTMBOT_LEASE_STALL_CRITERIA)
