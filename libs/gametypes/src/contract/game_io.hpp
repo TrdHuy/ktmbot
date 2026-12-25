@@ -81,6 +81,13 @@ public:
     virtual void set_behavior_config(std::shared_ptr<const BehaviorConfig> config) { (void)config; }
 };
 
+// Contract thao tác treo (KiemTheMobile#250). Phán quyết một ý định của phiên trước theo trạng thái server gửi khi bot
+// vào lại. phase: confirmed (server đã làm), rejected (server không làm, hoặc việc đã hết hiệu lực cùng phiên cũ),
+// indeterminate (không chứng minh được: ý định giữ nguyên, bot không chơi). evidence: "<khóa>=<giá trị>;..." đã dùng để
+// kết luận, hoặc vì sao không kết luận được; ghi vào receipt và log, không rỗng.
+struct IntentVerdict { RequestPhase phase = RequestPhase::indeterminate; std::string evidence; };
+struct OpenIntent;                         // store.hpp
+
 // Bộ não của một bot: sống sót luôn ưu tiên, rồi mới tới hoạt động theo thứ tự cấu hình.
 // Hành vi và danh sách hoạt động (activity_order, activity_<id>) đều đọc từ config hành vi (set_behavior_config), không
 // cần khởi động lại; không còn kênh Behavior hay danh sách hoạt động dựng từ bảng settings.
@@ -95,7 +102,7 @@ public:
 
     // Vòng đời phiên, worker gọi theo thứ tự: role_loaded → (region_entry/region_entered)* → socket_closed.
     // Mỗi đối tượng Brain sống đúng một phiên: socket_closed là lần gọi vòng đời cuối; bật lại bot thì worker dựng
-    // Brain mới. Ý định dở của lần chạy trước đối chiếu bằng nhật ký ý định của Store ở role_loaded.
+    // Brain mới. Ý định dở của lần chạy trước đối chiếu qua judge_intent.
     // Server tải role (104), trước 105. false thì worker kết thúc phiên (SessionEnd bot_fault), không gửi lại gì
     // (lý do ở status().reason, ví dụ đối chiếu di chuyển dở thất bại).
     [[nodiscard]] virtual bool role_loaded(const GameIo& io) = 0;
@@ -108,6 +115,13 @@ public:
     // script, bị đưa về thành): bộ não bỏ việc dở gắn với map cũ (đóng ý định rejected/indeterminate theo bằng chứng)
     // và lập lại kế hoạch từ vị trí mới. Cả hai trường hợp worker giữ phiên, không đăng nhập lại.
     [[nodiscard]] virtual bool region_entered(const GameIo& io) = 0;
+    // Contract thao tác treo: worker gọi khi bot đã online, TRƯỚC tick đầu tiên, một lần cho mỗi Store::open_intents.
+    // Chỉ đọc io.view (và GameData); không gửi gói, không ghi nhật ký, không đổi trạng thái bộ não. Luật từng loại ở
+    // src/gameplay/AGENTS.md, mục "Contract thao tác treo". Loại lạ, before_state thiếu khóa cần dùng thì indeterminate.
+    [[nodiscard]] virtual IntentVerdict judge_intent(const OpenIntent& intent, const GameIo& io) const {
+        (void)intent; (void)io;
+        return {RequestPhase::indeterminate, "reason=judge-not-implemented"};
+    }
     // Phiên kết thúc (người vận hành tắt bot, mất lease, mất kết nối thật). Ý định đang chờ của phiên old đóng là
     // indeterminate qua finish. Không có phiên mới cho Brain này.
     virtual void socket_closed(const SessionIdentity& old, std::uint64_t now_ms, const FinishIntent& finish) = 0;
