@@ -435,6 +435,9 @@ public:
     bool region_entered(const GameIo& io)override{
         return recovery_.region_entered(io.view,io.finish,io.now_ms);
     }
+    // Contract trang-bi-theo-cap: PR cài đặt tính theo ngưỡng mua lại; tới lúc đó true (bảo thủ: Outfitter không tiêu
+    // tiền dư cho đồ danh vọng, cường hóa).
+    [[nodiscard]] bool supplies_short(const GameIo&)const override{return true;}
     TickResult tick(GameIo& io)override{
         const auto r=decide(io);
         control_=r!=TickResult::idle;

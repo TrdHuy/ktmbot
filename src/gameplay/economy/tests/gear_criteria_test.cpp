@@ -72,8 +72,13 @@ static std::shared_ptr<Data> real(){
                    sale(3212,11,426,6778,19),sale(3213,11,427,6778,19),sale(3214,11,428,6778,19),sale(3306,11,378,6778,19)};
     c::NpcService weapons;weapons.kind=c::NpcServiceKind::shop;weapons.npc=6777;weapons.map=6;weapons.shop=1;weapons.selections={1};
     c::NpcService armour;armour.kind=c::NpcServiceKind::shop;armour.npc=6778;armour.map=6;armour.shop=11;armour.selections={19};
-    d->service_list={weapons,armour};
-    d->spots={{6,6777,{5714,2965}},{6,6778,{5990,3110}}};
+    // Huyền Tinh cấp 1 (KT_Item/Other: genre 18, detail 1, particular 1, Value 360) và NPC dã luyện ở map 6 (ca bước
+    // enhance, luật tiền). Huyền Tinh chỉ bán bằng đồng nên test để sẵn trong túi.
+    c::ItemDef crystal;crystal.id=184;crystal.genre=18;crystal.detail=1;crystal.particular=1;crystal.value=360;crystal.price=1;
+    d->item_list[184]=crystal;
+    c::NpcService forge;forge.kind=c::NpcServiceKind::enhance;forge.npc=6790;forge.map=6;
+    d->service_list={weapons,armour,forge};
+    d->spots={{6,6777,{5714,2965}},{6,6778,{5990,3110}},{6,6790,{400,400}}};
     d->gate_list.push_back({38,1,{50,50},10,6,{60,60}});
     return d;
 }
@@ -250,6 +255,118 @@ int main(){try{
             w.tick(*o);
             check(b.goals.size()==std::size_t(hops),"buy_gear_max_hops "+std::to_string(hops));
         }
+    }
+    // ===== Thứ tự bước, dịp mua, luật tiền (owner chốt hướng ưu tiên tăng sức mạnh) =====
+    using St=e::GearStep;
+    check(e::gear_step_by_name("empty_slot")==St::empty_slot&&!e::gear_step_by_name("repute_x")&&e::gear_step_name(St::bag)=="bag",
+          "tên bước");
+    check(e::gear_steps({})==std::vector<St>{St::weapon,St::bag,St::empty_slot,St::upgrade,St::enhance},
+          "danh sách rỗng: thứ tự owner chốt (vũ khí, đồ trong túi, ô trống, bậc cao hơn, cường hóa)");
+    check(e::gear_steps({"enhance","lạ","empty_slot","enhance"})==std::vector<St>{St::enhance,St::empty_slot,St::weapon,St::bag,St::upgrade},
+          "bước có tên đứng trước, tên lạ và trùng bỏ qua, bước còn lại theo danh mục");
+    check(e::gear_occasion_by_name("weak")==e::GearOccasion::weak&&e::gear_occasion_by_name("town")==e::GearOccasion::town&&
+          !e::gear_occasion_by_name("always"),"tên dịp mua");
+    const e::WeakRule weak{2,60000,90000};
+    check(!e::bot_weak({100000},120000,0,weak),"chết một lần chưa đủ weak_deaths 2");
+    check(e::bot_weak({100000,150000},155000,0,weak),"chết hai lần trong weak_deaths_window_ms: yếu");
+    check(!e::bot_weak({10000,150000},155000,0,weak),"lần chết ngoài khoảng đếm không tính");
+    check(e::bot_weak({},155000,90000,weak)&&!e::bot_weak({},155000,89999,weak),"đánh một con từ weak_kill_ms trở lên: yếu");
+    check(!e::bot_weak({1,2,3},10,1000000,{0,60000,0}),"weak_deaths 0 và weak_kill_ms 0: không bao giờ yếu");
+    check(e::spare_money(1000,300,200,false)==500&&e::spare_money(1000,300,800,false)==0&&e::spare_money(1000,300,0,true)==0,
+          "tiền dư cho cường hóa: trừ tiền giữ lại và giá món đang chờ; thiếu thức ăn thì 0");
+    {   // GearShopping::need: empty_slot chỉ vị trí trống, upgrade chỉ vị trí đã có món.
+        e::GearShopping both=shop;both.slots={2,4};
+        auto shoes_worn=empty_belt;   // giày cấp 1 đang mặc (3304), thắt lưng trống
+        both.need=e::GearShopping::Need::empty_slot;
+        check(e::gear_to_buy(*d,palm27,palm,shoes_worn,both)->slot==2,"lấp ô trống: thắt lưng, bỏ qua giày đang có");
+        both.need=e::GearShopping::Need::upgrade;both.slots={2,4};
+        check(e::gear_to_buy(*d,palm27,palm,shoes_worn,both)->slot==4,"nâng bậc: giày cấp 3, bỏ qua thắt lưng trống");
+    }
+    // Đồ cấp 3 của bot cấp 27 trừ thắt lưng và nón (nón cấp 1); vũ khí đúng loại.
+    const std::vector<s::Object> ready{row(1,3154,1),row(2,3306,4),row(19,3728,3),row(4,3377,5),row(5,3143,6),row(6,3856,7),row(7,3399,0)};
+    auto fresh=[&](const std::string& extra,I map=6,I level=27,I faction=7,I route=1){
+        struct R{std::unique_ptr<Mover> m;std::unique_ptr<Buyer> b;std::unique_ptr<World> w;std::unique_ptr<g::Outfitter> o;};
+        R r{std::make_unique<Mover>(),std::make_unique<Buyer>(),std::make_unique<World>(),nullptr};
+        r.o=configured(e::make_outfitter(d,{*r.m,*r.b}),kBuy+","+extra);
+        r.w->bind(map,100,100,level,faction,route,0,60,1000,100);r.w->now+=12000;
+        return r;
+    };
+    {   // Ca 5 thứ tự bước: cầm kiếm sai loại, ô thắt lưng trống, giày cấp 1 trong khi túi có giày cấp 3.
+        auto r=fresh(R"("gear_steps":[])");
+        r.w->put({row(1,3154,1),row(2,3304,4),row(12,3306),row(19,3737,3),row(4,3377,5),row(5,3143,6),row(6,3856,7),row(7,3399,0)});
+        r.w->tick(*r.o);
+        check(r.b->goals.size()==1&&r.b->goals[0].offer.item==3727,"bước weapon trước: mua Triền Thủ");
+        auto q=fresh(R"("gear_steps":["bag","weapon"])");
+        q.w->put({row(1,3154,1),row(2,3304,4),row(12,3306),row(19,3737,3),row(4,3377,5),row(5,3143,6),row(6,3856,7),row(7,3399,0)});
+        q.w->tick(*q.o);
+        check(q.b->goals.empty()&&q.w->count(131)==1&&starts(q.w->sent.back().body,"17:1:12:3306:"),"bag trước weapon: mặc giày trong túi trước");
+        auto t=fresh(R"("gear_steps":["empty_slot","weapon"],"gear_slot_priority":["belt","weapon"])");
+        t.w->put({row(1,3154,1),row(2,3306,4),row(19,3737,3),row(4,3377,5),row(5,3143,6),row(6,3856,7),row(7,3399,0)});
+        t.w->tick(*t.o);
+        check(t.b->goals.size()==1&&t.b->goals[0].offer.item==3214,"empty_slot trước weapon: mua thắt lưng trước");
+    }
+    {   // Ca 6 dịp mua. Không có dịp: không mua dù ô trống, vẫn không bỏ việc đang làm.
+        auto r=fresh(R"("buy_gear_occasions":[])");r.w->put(ready);
+        check(!wants(*r.w,*r.o),"không có dịp: không muốn chạy");
+        r.w->tick(*r.o);check(r.b->goals.empty(),"không có dịp: không mua");
+        // login: lần đầu thấy nhân vật.
+        auto l=fresh(R"("buy_gear_occasions":["login"])");l.w->put(ready);l.w->tick(*l.o);
+        check(l.b->goals.size()==1&&l.b->goals[0].offer.item==3214,"login: mua thắt lưng");
+        // level_up: cấp lần đầu thấy không tính; cấp tăng thì mở lượt mua.
+        auto u=fresh(R"("buy_gear_occasions":["level_up"])");u.w->put(ready);u.w->tick(*u.o);
+        check(u.b->goals.empty(),"level_up: chưa lên cấp thì chưa mua");
+        u.w->w().character.role.set(5,28);u.w->observe(*u.o,157);u.w->tick(*u.o,1100);
+        check(u.b->goals.size()==1&&u.b->goals[0].offer.item==3214,"level_up: vừa lên cấp thì mua");
+        // faction_join: phái từ 0 sang 7 thì mở lượt; bước weapon mua Triền Thủ cho nhánh Chưởng Cái.
+        auto f=fresh(R"("buy_gear_occasions":["faction_join"])",6,27,0,0);
+        f.w->put({row(1,3154,1),row(2,3306,4),row(19,3737,3),row(4,3377,5),row(5,3143,6),row(6,3856,7),row(7,3399,0),row(3,3214,2)});
+        f.w->tick(*f.o);check(f.b->goals.empty(),"chưa vào phái: không mua");
+        f.w->w().character.role.set(4,7);f.w->w().character.role.set(45,1);f.w->observe(*f.o,50003);f.w->tick(*f.o,1100);
+        check(f.b->goals.size()==1&&f.b->goals[0].offer.item==3727,"faction_join: vừa vào Cái Bang thì mua Triền Thủ");
+        // town: ở map loại buy_gear_town_map_types thì mua ở NPC cùng map; map khác (dù trong buy_gear_max_hops) không.
+        auto v=fresh(R"("buy_gear_occasions":["town"],"buy_gear_town_map_types":["village"])");v.w->put(ready);v.w->tick(*v.o);
+        check(v.b->goals.size()==1,"town: đang ở thôn thì mua");
+        auto x=fresh(R"("buy_gear_occasions":["town"],"buy_gear_town_map_types":["village"])",38);x.w->put(ready);x.w->tick(*x.o);
+        check(x.b->goals.empty(),"town: đang ở map fight thì không đi về thôn để mua");
+        // weak: chết weak_deaths lần trong khoảng đếm, hoặc đánh một con quá weak_kill_ms.
+        auto k=fresh(R"("buy_gear_occasions":["weak"],"weak_deaths":2,"weak_deaths_window_ms":600000,"weak_kill_ms":0)",38);
+        k.w->put(ready);k.w->tick(*k.o);check(k.b->goals.empty(),"weak: chưa chết thì không mua");
+        auto& role=k.w->w().character.role;
+        role.set(16,0);k.w->observe(*k.o,166);role.set(16,100);k.w->observe(*k.o,166);k.w->tick(*k.o,1100);
+        check(k.b->goals.empty(),"weak: chết một lần chưa đủ");
+        role.set(16,0);k.w->observe(*k.o,166);role.set(16,100);k.w->observe(*k.o,166);k.w->tick(*k.o,1100);
+        check(k.b->goals.size()==1,"weak: chết hai lần thì được đi một chặng về map 6 mua");
+        auto h=fresh(R"("buy_gear_occasions":["weak"],"weak_deaths":0,"weak_kill_ms":60000)",38);
+        h.w->put(ready);h.o->set_signals({false,59999});h.w->tick(*h.o);check(h.b->goals.empty(),"weak: đánh chưa tới weak_kill_ms");
+        h.o->set_signals({false,60000});h.w->tick(*h.o,1100);check(h.b->goals.size()==1,"weak: đánh một con quá lâu thì đi mua");
+        // Lượt mua đóng khi hết việc: lên cấp lúc đủ đồ, sau đó mất thắt lưng (không dịp mới) thì không mua.
+        auto z=fresh(R"("buy_gear_occasions":["level_up"])");
+        auto full=ready;full.push_back(row(3,3214,2));z.w->put(full);z.w->tick(*z.o);
+        z.w->w().character.role.set(5,28);z.w->observe(*z.o,157);z.w->tick(*z.o,1100);z.w->tick(*z.o,1100);
+        z.w->put(ready);z.w->tick(*z.o,1100);z.w->tick(*z.o,1100);
+        check(z.b->goals.empty(),"lượt mua đã đóng: không mua khi chưa có dịp mới");
+    }
+    {   // Ca 7 luật tiền.
+        // Tiền giữ lại áp cho cả mua vũ khí: không đủ thì không mua, kỹ năng cho tay không nên tháo kiếm.
+        auto r=fresh(R"("buy_gear_reserve":100)");
+        r.w->put({row(1,3154,1),row(2,3306,4),row(19,3737,3),row(4,3377,5),row(5,3143,6),row(6,3856,7),row(7,3399,0),row(3,3214,2)});
+        r.w->tick(*r.o);
+        check(r.b->goals.empty()&&r.w->count(131)==1&&starts(r.w->sent.back().body,"17:2:19:3737:"),
+              "bạc 100 mà giữ lại 100: không mua Triền Thủ, tháo kiếm");
+        // Cường hóa sau bước 1–4 và chỉ tiêu tiền dư: đủ đồ, đủ Huyền Tinh, NPC dã luyện ở map 6.
+        const std::string forge=R"("enhance":true,"enhance_targets":"weapon_only","enhance_map_types":["village"],"enhance_max":4,"enhance_min_prob":100)";
+        auto stones=[](std::vector<s::Object> v){for(I db=50;db<54;++db)v.push_back(row(db,184));return v;};
+        auto a=fresh(forge);a.w->bind(6,400,400,27,7,1,0,60,1000,100);a.w->npc(902,6790,400,400);a.w->put(stones(ready));a.w->tick(*a.o);
+        check(a.b->goals.size()==1&&a.b->goals[0].offer.item==3214&&a.w->count(50004)==0,"còn ô trống mua được: mua trước, chưa cường hóa");
+        auto full=ready;full.push_back(row(3,3214,2));
+        auto b=fresh(forge);b.w->bind(6,400,400,27,7,1,0,60,1000,100);b.w->npc(902,6790,400,400);b.w->put(stones(full));b.w->tick(*b.o);
+        check(b.b->goals.empty()&&b.w->count(50004)==1,"bước 1–4 hết việc: mở NPC dã luyện");
+        auto c2=fresh(forge);c2.w->bind(6,400,400,27,7,1,0,60,1000,100);c2.w->npc(902,6790,400,400);c2.w->put(stones(full));
+        c2.o->set_signals({true,0});c2.w->tick(*c2.o);
+        check(c2.w->count(50004)==0,"thiếu thức ăn hoặc bình: không cường hóa");
+        auto r2=fresh(forge+R"(,"buy_gear_reserve":900)");r2.w->bind(6,400,400,27,7,1,0,60,1000,100);r2.w->npc(902,6790,400,400);r2.w->put(stones(full));
+        r2.w->tick(*r2.o);
+        check(r2.w->count(50004)==0,"tiền công cường hóa làm số dư dưới tiền giữ lại: không cường hóa");
     }
     std::cout<<"economy-gear-criteria=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& ex){std::cerr<<"economy-gear-criteria=FAIL "<<ex.what()<<"\n";return 1;}}
