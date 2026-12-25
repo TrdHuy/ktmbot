@@ -41,7 +41,8 @@ struct Fight {
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
                                      {"skill_result","int int int int int",{}},{"g2_c_use_skill","int int int int int bool",{}},
                                      {"g2_c_create_bullet","int int int int int int int int float bool float int",{}},
-                                     {"g2_c_bullet_explode","int int int int float int",{}}});
+                                     {"g2_c_bullet_explode","int int int int float int",{}},
+                                     {"g2_c_sprite_series_state","int int float int int int",{}}});
         check(bool(schema),"schema thử");w.schema=*schema;
         h=hunter(minh(),m,extra);
         w.bind(38,300,300,{},12,11);
@@ -68,7 +69,7 @@ struct Fight {
 };
 // Biên nhận đòn đánh (b1_cast_deadline, b1_combat_guards, b1_hunt_route_selection của đường worker cũ, xóa ở ca6ac9e):
 // chỉ gói của server cho đúng phiên, đúng bot, đúng mục tiêu, trước hạn mới xác nhận; còn lại đóng indeterminate,
-// dừng có lý do và không bao giờ gửi lại đòn đó.
+// và không bao giờ gửi lại đòn đó. Bằng chứng mâu thuẫn thì đối chiếu rồi đánh tiếp (#271); không có ACK thì dừng.
 static std::size_t phases(const World& w,c::RequestPhase p){return std::size_t(std::count(w.finished.begin(),w.finished.end(),p));}
 static void ack(Fight& f,I code=19){f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{code}}});}
 static void hit(Fight& f,I source=17,I target=101){
@@ -92,14 +93,18 @@ static void cast_receipts(){
         f.h->stop();
         check(f.h->fight_ms(start+5000)==0,"stop: về 0");
     }
-    {   // ACK trùng: bằng chứng mâu thuẫn, dừng, indeterminate, không gửi lại.
+    {   // ACK trùng: bằng chứng mâu thuẫn. Không xác nhận, không gửi lại đòn đó; đóng rồi đánh đòn khác (#271).
         Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
         ack(f);ack(f);hit(f);
-        check(f.w.tick(*f.h,10)==c::TickResult::failed&&phases(f.w,c::RequestPhase::indeterminate)==1&&
-              phases(f.w,c::RequestPhase::confirmed)==0,"ACK trùng thì không xác nhận");
-        check(f.h->status().reason.find("no replay")!=std::string::npos,"lý do: không gửi lại");
-        for(int i=0;i<3;++i)f.w.tick(*f.h);
-        check(casts(f.w)==1,"không gửi lại đòn");
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&phases(f.w,c::RequestPhase::indeterminate)==1&&
+              phases(f.w,c::RequestPhase::rejected)==1&&phases(f.w,c::RequestPhase::confirmed)==0,"ACK trùng thì không xác nhận");
+        check(casts(f.w)==1&&!f.h->status().busy&&f.cast()==194,"đòn mới, ý định mới");
+    }
+    {   // Mâu thuẫn mãi, không đòn nào được xác nhận ở giữa: quá hunt_reject_limit thì dừng có lý do.
+        Fight f({1,194},true,R"("hunt_reject_limit":2)");
+        for(int i=0;i<3;++i){check(f.cast()==194,"gửi đòn");ack(f);ack(f);f.w.tick(*f.h,10);}
+        check(f.w.tick(*f.h,10)==c::TickResult::failed&&f.h->status().reason.find("hunt_reject_limit")!=std::string::npos&&
+              f.h->status().reason.find("no replay")!=std::string::npos&&phases(f.w,c::RequestPhase::confirmed)==0,"quá trần: dừng");
     }
     {   // Trúng của người khác (nguồn 99) hoặc lên quái khác không phải bằng chứng xác nhận. Server đã nhận đòn (ACK 19)
         // và đòn trúng quái khác (555) trên đường bay: tới hạn thì đóng rejected (không có hiệu lực vào mục tiêu), không
@@ -490,7 +495,7 @@ static void poison_tick_247(){
         result(f,b.kind,b.amount,b.hp);
         const auto r=f.w.tick(*f.h,10);
         std::cout.rdbuf(old);
-        check(r==c::TickResult::failed&&phases(f.w,c::RequestPhase::indeterminate)==1,std::string("vẫn là mâu thuẫn: ")+b.log);
+        check(r!=c::TickResult::failed&&phases(f.w,c::RequestPhase::indeterminate)==1&&phases(f.w,c::RequestPhase::confirmed)==0,std::string("vẫn là mâu thuẫn: ")+b.log);
         check(out.str().find(std::string("main-hunt=AMBIGUOUS task=200 actor=101 ack=19 skill=194 ")+b.log+
               " hp-before=320 reason=invalid hit outcome")!=std::string::npos,"log đủ loại đòn, sát thương, máu\n"+out.str());
     }
@@ -500,8 +505,105 @@ static void poison_tick_247(){
         result(f,4,320,0);result(f,4,5,10);
         const auto r=f.w.tick(*f.h,10);
         std::cout.rdbuf(old);
-        check(r==c::TickResult::failed&&out.str().find("hit-kind=4 damage=5 hp=10 accepted-hit-kind=4 accepted-damage=320 accepted-hp=0")
+        check(r!=c::TickResult::failed&&phases(f.w,c::RequestPhase::confirmed)==0&&out.str().find("hit-kind=4 damage=5 hp=10 accepted-hit-kind=4 accepted-damage=320 accepted-hp=0")
               !=std::string::npos,"trúng sau khi chết: vẫn mâu thuẫn, đủ hai kết quả\n"+out.str());
+    }
+}
+// #271, ca thật 25/12/2026 20:45:41 (bots.sqlite.trace/ktt3f74187.fault.log): kỹ năng 59 có độc, đạn 39. Các 45022 có độc
+// tới lúc 40.610, 41.112, 41.621; đòn mới gửi lúc 41.618, ACK 12 (bị khống chế) lúc 41.680. Dòng 41.621 tới 3 ms sau khi
+// gửi nên không thể là kết quả của đòn đó; bot coi là "denial contradicts server action/hit" và bị cách ly.
+static void series(Fight& f,I state,bool on,I target=101){
+    f.w.message(*f.h,45021,"g2_c_sprite_series_state",{{1,{target}},{2,{state}},{3,{3.0}},{4,{I(on?1:0)}}});
+}
+static void burst(Fight& f,I id,I target,double delay){
+    f.w.message(*f.h,45013,"g2_c_bullet_explode",{{1,{id}},{2,{I(39)}},{3,{I(360)}},{4,{I(300)}},{5,{delay}},{6,{target}}});
+}
+static void earlier_damage_271(){
+    std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+    struct Restore{std::streambuf* b;~Restore(){std::cout.rdbuf(b);}} restore{old};
+    auto start=[&](Fight& f,bool poisoned=true){
+        f.h=g::combat::make_hunter(minh(),{f.m});f.h->set_behavior_config(fixture::behavior());   // decision 750, reply 15000
+        check(f.h->hunt({38,2204,15,0,0,"171"}),"nhận nhiệm vụ 171");
+        f.w.receiver.world.population.monsters[555]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{I(555)}},{6,{I(330)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2205)}},{12,{I(2)}}});
+        if(poisoned){series(f,21,true);result(f,4,7,313);f.w.now+=500;result(f,4,7,306);}
+        check(f.cast()==194,"ra đòn");out.str("");
+    };
+    auto run=[](Fight& f,std::uint64_t ms){
+        for(const auto end=f.w.now+ms;f.w.now<end&&f.w.finished.empty();)
+            check(f.w.tick(*f.h,50)!=c::TickResult::failed,"không cách ly bot");
+    };
+    auto n=[](Fight& f,c::RequestPhase p){return phases(f.w,p);};
+    using P=c::RequestPhase;
+    for(const bool known:{true,false}){   // từ chối vì bị khống chế, cùng lúc độc của đòn trước trừ máu
+        Fight f({1,194},true);start(f,known);
+        f.w.now+=3;result(f,4,7,299);f.w.now+=59;ack(f,12);result(f,4,7,292);
+        check(f.w.tick(*f.h,1)!=c::TickResult::failed&&n(f,P::rejected)==1&&n(f,P::indeterminate)==0&&n(f,P::confirmed)==0,
+              "bị khống chế kèm nhịp độc: rejected\n"+out.str());
+        check(out.str().find("main-hunt=LOCKED actor=101 ack=12")!=std::string::npos,"log LOCKED");
+        check(f.cast()==194,"hết khống chế: đánh tiếp");
+    }
+    {   // Đạn của đòn đang bay: nhịp độc không phải kết quả. Đạn nổ vào quái (45013 tới trước 45012), hết Delay mới tính.
+        Fight f({1,194},true);start(f);
+        burst(f,8001,101,0.4);bullet(f,8001,520);ack(f);f.w.tick(*f.h,100);
+        result(f,4,7,299);f.w.tick(*f.h,10);
+        check(f.w.finished.empty(),"nhịp độc trước lúc đạn trừ máu: chưa xác nhận");
+        f.w.tick(*f.h,400);result(f,4,35,264);f.w.tick(*f.h,10);
+        check(n(f,P::confirmed)==1&&out.str().find("amount=35 hp=264")!=std::string::npos&&out.str().find("amount=7")==std::string::npos,
+              "xác nhận bằng kết quả của chính đòn\n"+out.str());
+    }
+    {   // Đạn bay hụt, chỉ có nhịp độc: không ghi HIT, kết luận bullet-missed như #239.
+        Fight f({1,194},true);start(f);
+        bullet(f,8002,520);ack(f);
+        for(int i=0;i<8&&f.w.finished.empty();++i){result(f,4,7,299-7*i);run(f,500);}
+        check(n(f,P::rejected)==1&&n(f,P::confirmed)==0&&out.str().find("reason=bullet-missed")!=std::string::npos,"đạn hụt\n"+out.str());
+    }
+    {   // Đạn nổ vào quái mà server không báo kết quả nào: kết luận sau 2 s, không chờ hết 15 s.
+        Fight f({1,194},true);start(f,false);
+        burst(f,8003,101,0.1);bullet(f,8003,520);ack(f);const auto from=f.w.now;run(f,14000);
+        check(n(f,P::rejected)==1&&f.w.now-from<=3500&&out.str().find("reason=exploded-no-hit")!=std::string::npos,"nổ không kết quả\n"+out.str());
+    }
+    {   // Quái khác còn dính độc của đòn trước: không phải "đòn trúng quái khác", không kéo dài lúc chờ.
+        Fight f({1,194},true);series(f,21,true,555);start(f,false);series(f,21,true,555);
+        bullet(f,8004,520);ack(f);const auto from=f.w.now;
+        for(int i=0;i<20&&f.w.finished.empty();++i){hit(f,17,555);run(f,500);}
+        check(n(f,P::rejected)==1&&f.w.now-from<=3500&&out.str().find("reason=bullet-missed")!=std::string::npos,"độc ở quái khác\n"+out.str());
+    }
+    {   // Cận chiến, quái đang trúng độc: chỉ thấy nhịp độc (kể cả hai nhịp dồn) thì không ghi HIT, sau 2 s đánh tiếp.
+        Fight f({1,194},true);start(f);ack(f);const auto from=f.w.now;
+        result(f,4,7,299);run(f,500);result(f,4,14,285);run(f,14000);
+        check(n(f,P::rejected)==1&&n(f,P::confirmed)==0&&f.w.now-from<=2600&&
+              out.str().find("reason=earlier-damage-only")!=std::string::npos,"cận chiến chỉ có độc\n"+out.str());
+    }
+    for(const auto& [kind,amount]:std::vector<std::pair<I,I>>{{4,30},{5,9},{1,0}}){   // cận chiến: trúng thật, chí mạng, né
+        Fight f({1,194},true);start(f);ack(f);result(f,kind,amount,280);f.w.tick(*f.h,10);
+        check(n(f,P::confirmed)==1,"kết quả của chính đòn, loại "+std::to_string(kind));
+    }
+    {   // Hết độc (server xóa trạng thái): đòn nhỏ bằng nhịp độc cũ vẫn là đòn trúng.
+        Fight f({1,194},true);start(f);ack(f);series(f,21,false);result(f,4,7,280);f.w.tick(*f.h,10);
+        check(n(f,P::confirmed)==1,"hết độc");
+    }
+    {   // Kỹ năng đánh nhiều đợt không có độc: các đợt sau của đòn trước không làm đòn mới bị bỏ qua.
+        Fight f({1,194},true);
+        result(f,4,48,300);f.w.now+=500;result(f,4,48,252);
+        check(f.cast()==194,"ra đòn");ack(f);result(f,4,48,204);f.w.tick(*f.h,10);
+        check(n(f,P::confirmed)==1,"nhiều đợt, không độc");
+    }
+    {   // Độc của đòn trước giết quái trong lúc đòn mới chờ: tính là quái mình hạ, không ghi đòn mới trúng.
+        Fight f({1,194},true);start(f);bullet(f,8005,520);ack(f);result(f,4,7,0);f.w.tick(*f.h,10);
+        check(n(f,P::rejected)==1&&n(f,P::confirmed)==0&&
+              out.str().find("main-hunt=KILLED-BY-EARLIER-CAST task=171 target=101 kills=1")!=std::string::npos,"độc giết quái\n"+out.str());
+    }
+    {   // Mâu thuẫn thật: server từ chối mà lại báo mình ra chiêu (45010). Vẫn bị phát hiện, log đủ, bot đánh tiếp.
+        Fight f({1,194},true);start(f);
+        result(f,4,7,299);
+        f.w.message(*f.h,45010,"g2_c_use_skill",{{1,{I(17)}},{2,{I(1)}},{3,{I(194)}},{4,{I(300)}},{5,{I(300)}},{6,{false}}});
+        ack(f,12);
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&n(f,P::indeterminate)==1&&n(f,P::confirmed)==0,"mâu thuẫn thật");
+        check(out.str().find("main-hunt=AMBIGUOUS task=171 actor=101 ack=12 skill=194 hit-kind=4 damage=7 hp=299 hp-before=")!=std::string::npos&&
+              out.str().find("reason=denial contradicts server action")!=std::string::npos&&
+              out.str().find("main-hunt=RECONCILED skill=194 actor=101 outcome=unknown")!=std::string::npos,"log mâu thuẫn\n"+out.str());
+        check(f.cast()==194,"đánh tiếp");
     }
 }
 // #249, ca thật 25/12/2026 16:04 (bot ktt3132d03, nhiệm vụ 141, map 38, quái 2026): bot đứng ở (3119,4383) cạnh quái
@@ -696,7 +798,7 @@ static void zones_252(){
 }
 int main(){try{
     zones_252();
-    bullet_missed_239();hit_other_267();
+    bullet_missed_239();hit_other_267();earlier_damage_271();
     no_effect_239();
     poison_tick_247();
     rock_249_case();
