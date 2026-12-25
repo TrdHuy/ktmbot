@@ -37,7 +37,9 @@ static std::shared_ptr<Data> data(){
 // Chỉ bật đúng các việc của ca test; extra là các khóa đổi thêm.
 static std::string only(bool equip,bool sell,bool enhance,const std::string& extra=""){
     auto b=[](bool v){return v?"true":"false";};
-    return std::string(R"("equip":)")+b(equip)+R"(,"sell":)"+b(sell)+R"(,"enhance":)"+b(enhance)+(extra.empty()?"":","+extra);
+    // buy_gear_reserve 0: ca test không xét luật tiền của contract trang-bi-theo-cap (tiền giữ lại cho thức ăn, bình).
+    return std::string(R"("buy_gear_reserve":0,"equip":)")+b(equip)+R"(,"sell":)"+b(sell)+R"(,"enhance":)"+b(enhance)+
+           (extra.empty()?"":","+extra);
 }
 static bool wants(World& w,g::Outfitter& o){return w.with([&](c::GameIo& io){return o.wants_turn(io);});}
 // Túi khi bán: mũ 22 đang mặc (giá trị 200), mũ 23 kém hơn (10), mũ 24 không bao giờ mặc được, hai chồng thức ăn.
@@ -82,7 +84,7 @@ int main(){try{
     {   // Không có vũ khí đúng loại: mua qua Buyer món rẻ nhất mặc được (bỏ chùy cần cấp 20 dù rẻ hơn). Contract
         // trang-bi-theo-cap: lượt mua (dịp login) chỉ tới NPC trong buy_gear_max_hops chặng, nên đứng ở map 6 có NPC bán;
         // ghi rõ trade_money bound vì PR mặc định đổi sang bound_then_silver.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound")");
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound","buy_gear_reserve":0)");
         w.bind(6,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].offer.item==10&&b.goals[0].count==1&&w.sent.empty(),"giao Buyer mua chùy mặc được");
@@ -91,13 +93,13 @@ int main(){try{
         check(!o->status().busy,"mua xong thì nhả lượt");
     }
     {   // trade_money bound_then_silver: cho Buyer trả bạc thường khi hết bạc khóa.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound_then_silver")");
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound_then_silver","buy_gear_reserve":0)");
         w.bind(6,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].allow_silver,"bound_then_silver: cho dùng bạc thường");
     }
-    {   // buy_weapon tắt: thiếu vũ khí đúng loại cũng không mua.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("buy_weapon":false)");
+    {   // buy_weapon tắt: thiếu vũ khí đúng loại cũng không mua. Tắt cường hóa (mặc định bật) để chỉ xét việc mua vũ khí.
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("buy_weapon":false,"enhance":false)");
         w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         check(!wants(w,*o),"buy_weapon tắt thì không xin lượt");
         w.tick(*o);
