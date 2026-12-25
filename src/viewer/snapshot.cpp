@@ -3,6 +3,8 @@
 #include <zlib.h>
 
 #include <charconv>
+#include <limits>
+#include <map>
 #include <string_view>
 
 namespace ktmbot::viewer::detail {
@@ -41,18 +43,75 @@ bool varint(std::span<const std::uint8_t> data, std::size_t& at, std::uint64_t& 
     return false;
 }
 
-// "id:map" như 127 (Wire.text(payload).split(":")).
-std::optional<std::int64_t> text_id(std::span<const std::uint8_t> body) {
+// "a:b" như 127 "id:map" hay 174 "role:id" (Wire.text(payload).split(":")).
+std::optional<std::pair<std::int64_t, std::int64_t>> text_pair(std::span<const std::uint8_t> body) {
     const std::string_view text(reinterpret_cast<const char*>(body.data()), body.size());
     const auto colon = text.find(':');
     if (colon == std::string_view::npos || text.find(':', colon + 1) != std::string_view::npos) return std::nullopt;
-    std::int64_t id = 0, map = 0;
-    const auto a = std::from_chars(text.data(), text.data() + colon, id);
-    const auto b = std::from_chars(text.data() + colon + 1, text.data() + text.size(), map);
+    std::int64_t first = 0, second = 0;
+    const auto a = std::from_chars(text.data(), text.data() + colon, first);
+    const auto b = std::from_chars(text.data() + colon + 1, text.data() + text.size(), second);
     if (a.ec != std::errc{} || a.ptr != text.data() + colon || b.ec != std::errc{} || b.ptr != text.data() + text.size())
         return std::nullopt;
-    return id;
+    return std::pair{first, second};
 }
+
+std::optional<std::int64_t> text_id(std::span<const std::uint8_t> body) {
+    if (auto pair = text_pair(body)) return pair->first;
+    return std::nullopt;
+}
+
+// Mọi field số nguyên ở cấp ngoài của message protobuf (field vắng = 0 như protobuf-net), hoặc nullopt
+// nếu không đọc được. Body nén zlib thì giải phần đầu như proto_int.
+std::optional<std::map<int, std::int64_t>> proto_fields(std::span<const std::uint8_t> body) {
+    std::vector<std::uint8_t> inflated;
+    if (zlib_header(body)) {
+        inflated = inflate_prefix(body);
+        if (inflated.empty()) return std::nullopt;
+        body = inflated;
+    }
+    std::map<int, std::int64_t> out;
+    std::size_t at = 0;
+    while (at < body.size()) {
+        std::uint64_t tag = 0, value = 0;
+        if (!varint(body, at, tag) || tag > 0xffffffffu || (tag >> 3) == 0) return std::nullopt;
+        switch (tag & 7) {
+        case 0:
+            if (!varint(body, at, value)) return std::nullopt;
+            out[int(tag >> 3)] = static_cast<std::int64_t>(value);
+            break;
+        case 1: at += 8; break;
+        case 2:
+            if (!varint(body, at, value) || value > body.size()) return std::nullopt;
+            at += value;
+            break;
+        case 5: at += 4; break;
+        default: return std::nullopt;
+        }
+        if (at > body.size()) return std::nullopt;
+    }
+    return out;
+}
+
+// Khung trạng thái nhân vật (#237): command mang giá trị tuyệt đối của chính bot, giữ bản mới nhất.
+bool absolute_state(int command) {
+    switch (command) {
+    case 138:    // bạc, bạc khóa
+    case 170:    // đồng, đồng khóa
+    case 141:    // cấp, kinh nghiệm
+    case 45000:  // bảng kỹ năng và điểm kỹ năng còn dư
+    case 50001:  // chỉ số nhân vật, tiềm năng
+    case 50056:  // tinh lực, hoạt lực
+    case 50133:  // uy danh, vinh dự
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Khóa đồ: (loại, id món). ModType của SCModGoods làm món rời túi: vứt, hủy, bán cho NPC.
+constexpr int kAddGoods = 130, kModGoods = 131, kMoveGoods = 174, kGoodsInfo = 428, kResetBag = 237;
+bool goods_leave(std::int64_t mod_type) { return mod_type == 0 || mod_type == 4 || mod_type == 5; }
 
 // Khóa "mới đè cũ" của khung, hoặc nullopt nếu khung phải giữ nguyên.
 std::optional<std::pair<int, std::int64_t>> key_of(Direction direction, int command, std::span<const std::uint8_t> body) {
@@ -121,6 +180,8 @@ void Snapshot::clear() {
     entry_.reset();
     tail_.clear();
     latest_.clear();
+    state_.clear();
+    state_latest_.clear();
     bytes_ = 0;
 }
 
@@ -130,11 +191,15 @@ void Snapshot::begin(Record role) {
     role_ = std::move(role);
 }
 
+// Khung trạng thái ở lại: chỉ phần sau lần vào map trước bị thay.
 void Snapshot::enter_map(Record entry) {
+    for (const auto& e : tail_) bytes_ -= e.record->size();
+    if (entry_) bytes_ -= entry_->size();
     tail_.clear();
     latest_.clear();
-    bytes_ = (role_ ? role_->size() : 0) + entry->size();
+    bytes_ += entry->size();
     entry_ = std::move(entry);
+    trim();
 }
 
 void Snapshot::drop(Iterator it) {
@@ -153,11 +218,85 @@ bool Snapshot::drop_key(const Key& key) {
     return true;
 }
 
+// Bỏ khung cũ nhất sau khi vào map trước; hết rồi mới tới khung trạng thái cũ nhất.
 void Snapshot::trim() {
-    while (!tail_.empty() && (bytes_ > max_bytes_ || frames() > max_frames_)) drop(tail_.begin());
+    while (bytes_ > max_bytes_ || frames() > max_frames_) {
+        if (!tail_.empty()) drop(tail_.begin());
+        else if (!state_.empty()) drop_state(state_.begin());
+        else break;
+    }
+}
+
+void Snapshot::drop_state(Iterator it) {
+    bytes_ -= it->record->size();
+    if (it->key) {
+        auto found = state_latest_.find(*it->key);
+        if (found != state_latest_.end() && found->second == it) state_latest_.erase(found);
+    }
+    state_.erase(it);
+}
+
+bool Snapshot::drop_state_key(const Key& key) {
+    auto found = state_latest_.find(key);
+    if (found == state_latest_.end()) return false;
+    drop_state(found->second);
+    return true;
+}
+
+void Snapshot::push_state(Record record, std::optional<Key> key) {
+    bytes_ += record->size();
+    state_.push_back({std::move(record), key});
+    if (key) state_latest_[*key] = std::prev(state_.end());
+    trim();
+}
+
+void Snapshot::add_state(int command, std::span<const std::uint8_t> body, Record record) {
+    // Món rời túi: mọi khung của món đó đi theo; món nhặt trong phiên thì cả khung rời túi cũng bỏ.
+    auto leave = [&](std::int64_t id, Key key) {
+        const bool added = drop_state_key({kAddGoods, id});
+        for (int kind : {kModGoods, kMoveGoods, kGoodsInfo}) drop_state_key({kind, id});
+        if (!added) push_state(std::move(record), key);
+    };
+    auto keyed = [&](Key key) {
+        drop_state_key(key);
+        push_state(std::move(record), key);
+    };
+    if (absolute_state(command)) return keyed({command, 0});
+    if (command == kResetBag) {
+        for (int kind : {kAddGoods, kModGoods, kMoveGoods, kGoodsInfo, kResetBag}) {
+            auto it = state_latest_.lower_bound({kind, std::numeric_limits<std::int64_t>::min()});
+            while (it != state_latest_.end() && it->first.first == kind) {
+                auto entry = it->second;
+                ++it;
+                drop_state(entry);
+            }
+        }
+        return push_state(std::move(record), Key{kResetBag, 0});
+    }
+    if (command == kMoveGoods) {
+        if (auto pair = text_pair(body)) return leave(pair->second, {kMoveGoods, pair->second});
+        return push_state(std::move(record), std::nullopt);
+    }
+    if (command == kAddGoods || command == kModGoods || command == kGoodsInfo || command == 50003 || command == 50069) {
+        if (auto fields = proto_fields(body)) {
+            auto field = [&](int f) { auto it = fields->find(f); return it == fields->end() ? std::int64_t{0} : it->second; };
+            switch (command) {
+            case kAddGoods: return keyed({kAddGoods, field(2)});     // add_goods_data: 2 = id món
+            case kGoodsInfo: return keyed({kGoodsInfo, field(1)});   // GoodsData: 1 = id món
+            case kModGoods:                                          // SCModGoods: 2 = ModType, 3 = id món
+                if (goods_leave(field(2))) return leave(field(3), {kModGoods, field(3)});
+                return keyed({kModGoods, field(3)});
+            default: return keyed({command, field(1)});              // 50003: role, 50069: loại danh vọng
+            }
+        }
+    }
+    // Không đọc được khóa, hoặc command thêm qua cấu hình: giữ nguyên.
+    push_state(std::move(record), std::nullopt);
 }
 
 void Snapshot::add(Direction direction, int command, std::span<const std::uint8_t> body, Record record) {
+    if (direction == Direction::server_to_bot && state_commands_.contains(command))
+        return add_state(command, body, std::move(record));
     if (direction == Direction::server_to_bot && command == 127) {
         if (auto id = text_id(body)) {
             for (int kind : {kLife, kMotion, kSpeed}) drop_key({kind, *id});

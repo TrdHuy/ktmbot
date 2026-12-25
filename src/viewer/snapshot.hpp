@@ -1,11 +1,15 @@
 #pragma once
-// Ảnh chụp của một phiên (#228), không thuộc contract: 104, khung vào map gần nhất và các khung sau đó,
-// gộp theo nghĩa để người xem vào giữa chừng không phải phát lại hàng trăm nghìn khung.
+// Ảnh chụp của một phiên (#228), không thuộc contract: 104, khung trạng thái nhân vật của cả phiên (#237),
+// khung vào map gần nhất và các khung sau đó, gộp theo nghĩa để người xem vào giữa chừng không phải phát
+// lại hàng trăm nghìn khung.
+//   - Khung trạng thái (FeedOptions::state_commands) nằm riêng, không xóa khi vào map; cách gộp theo khóa
+//     ghi ở AGENTS.md mục "Trạng thái nhân vật cho người xem vào sau".
 //   - Khung "giá trị mới đè cũ" chỉ giữ bản mới nhất theo khóa (máu 166 và di chuyển 107/413/45019 theo
 //     id đối tượng, xuất hiện 122/110 theo id, nhịp 23/613 và vị trí 112 bot gửi giữ một bản).
 //   - 127 (rời màn hình) xóa xuất hiện 122/110 cùng id và mọi cập nhật của id đó; xóa được thì bỏ luôn 127.
 //   - Khung không biết giữ nguyên. Thứ tự tương đối của các khung còn lại không đổi.
-//   - Vượt giới hạn byte hoặc số khung thì bỏ khung cũ nhất, trừ 104 và khung vào map.
+//   - Vượt giới hạn byte hoặc số khung thì bỏ khung cũ nhất sau khi vào map, hết rồi mới tới khung trạng
+//     thái cũ nhất; không bao giờ bỏ 104 và khung vào map.
 // Khóa lấy đúng như client ktmcli giải (session.gd ingest, population.gd, layouts.gd).
 #include "contract/viewer.hpp"
 
@@ -15,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -35,6 +40,7 @@ public:
         max_bytes_ = max_bytes;
         max_frames_ = max_frames;
     }
+    void set_state_commands(std::set<int> commands) { state_commands_ = std::move(commands); }
     void clear();
     void begin(Record role);
     void enter_map(Record entry);
@@ -43,11 +49,14 @@ public:
 
     template <class F> void for_each(F&& f) const {
         if (role_) f(role_);
+        for (const auto& e : state_) f(e.record);
         if (entry_) f(entry_);
         for (const auto& e : tail_) f(e.record);
     }
     [[nodiscard]] std::size_t bytes() const { return bytes_; }
-    [[nodiscard]] std::size_t frames() const { return tail_.size() + (role_ ? 1 : 0) + (entry_ ? 1 : 0); }
+    [[nodiscard]] std::size_t frames() const {
+        return tail_.size() + state_.size() + (role_ ? 1 : 0) + (entry_ ? 1 : 0);
+    }
 
 private:
     using Key = std::pair<int, std::int64_t>;  // (loại, id)
@@ -60,10 +69,18 @@ private:
     void drop(Iterator it);
     bool drop_key(const Key& key);
     void trim();
+    // Khung trạng thái nhân vật (#237).
+    void add_state(int command, std::span<const std::uint8_t> body, Record record);
+    void drop_state(Iterator it);
+    bool drop_state_key(const Key& key);
+    void push_state(Record record, std::optional<Key> key);
 
     Record role_, entry_;
     std::list<Entry> tail_;
     std::map<Key, Iterator> latest_;
+    std::set<int> state_commands_;
+    std::list<Entry> state_;
+    std::map<Key, Iterator> state_latest_;
     std::size_t bytes_ = 0;
     std::size_t max_bytes_ = 4u << 20, max_frames_ = kMaxSnapshotFrames;
 };

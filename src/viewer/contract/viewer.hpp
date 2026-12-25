@@ -3,6 +3,16 @@
 // Worker đưa mọi khung đi qua kết nối của bot vào BotFeed; FeedHub giữ ảnh chụp và phát cho
 // người xem qua socket loopback. Dashboard nối vào hub, kiểm ticket rồi chuyển sang WebSocket.
 // Kênh xem không bao giờ gửi gì lên server game.
+//
+// Ảnh chụp cho người xem vào giữa chừng gồm ba phần, gửi theo thứ tự:
+//   1. khung 104 (role_data) của phiên hiện tại;
+//   2. khung trạng thái nhân vật (#237, FeedOptions::state_commands) của CẢ phiên, theo thứ tự đến,
+//      cùng một thứ (một món đồ, tiền, cấp, bảng kỹ năng, bảng chỉ số...) chỉ giữ bản mới nhất;
+//      không bị xóa khi bot vào map khác, nên người xem mở được bảng Trang bị, Kỹ năng, Nhân vật
+//      đúng như server dù bot đã online lâu và không phải đăng nhập lại;
+//   3. khung vào map gần nhất (123 hoặc 162) và các khung khác đến sau nó, đã gộp.
+// Khung trạng thái chỉ nằm ở phần 2, không lặp lại ở phần 3. Người xem đang nối nhận mọi khung live
+// đúng thứ tự đến như trước.
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,7 +31,16 @@ struct FeedOptions {
     // Khung bot gửi lên được chép cho người xem, để client vẽ chuyển động và kỹ năng của bot
     // (server không gửi lại chuyển động của chính nhân vật). Mặc định: di chuyển, dừng, kỹ năng, vị trí.
     std::vector<int> bot_commands{107, 413, 45009, 50008, 112};
-    // Giới hạn ảnh chụp (từ lần vào map gần nhất) cho người xem vào giữa chừng.
+    // Khung server_to_bot mang trạng thái của chính nhân vật, giữ trong ảnh chụp cho cả phiên (phần 2):
+    //   130 thêm đồ, 131 đổi đồ (mặc, tháo, số lượng, vứt), 174 đồ rời túi, 237 cả túi đồ, 428 thuộc tính một món;
+    //   138 bạc và bạc khóa, 170 đồng và đồng khóa; 141 cấp và kinh nghiệm;
+    //   45000 bảng kỹ năng và điểm kỹ năng còn dư; 50001 chỉ số nhân vật và tiềm năng;
+    //   50003 phái và nhánh; 50056 tinh lực, hoạt lực; 50069 danh vọng; 50133 uy danh và vinh dự.
+    // Không bao giờ chứa gói đăng nhập, chọn role (20, 100–105) hay nhịp tim (23).
+    std::vector<int> state_commands{130, 131, 138, 141, 170, 174, 237, 428,
+                                    45000, 50001, 50003, 50056, 50069, 50133};
+    // Giới hạn ảnh chụp cho người xem vào giữa chừng. Vượt giới hạn thì bỏ khung cũ nhất của phần 3
+    // trước; phần 2 chỉ bị cắt khi phần 3 đã hết. 104 và khung vào map không bao giờ bị bỏ.
     std::size_t max_snapshot_bytes = 4u << 20;
     // Mỗi người xem có hàng đợi riêng; đầy thì người đó bị ngắt với lý do "chậm", bot không bị chặn.
     std::size_t max_viewer_backlog_bytes = 1u << 20;
@@ -33,7 +52,8 @@ class BotFeed {
 public:
     virtual ~BotFeed() = default;
     // Gọi cho từng khung sau khi worker đã xử lý. Trước khung 104 (role_data) của phiên hiện tại,
-    // mọi khung bị bỏ: kênh xem không chứa gói đăng nhập, SDK hay danh sách role.
+    // mọi khung bị bỏ: kênh xem không chứa gói đăng nhập, SDK hay danh sách role. Khung 104 mới
+    // bắt đầu ảnh chụp mới (xóa cả phần trạng thái của phiên trước).
     virtual void frame(Direction direction, int command, std::span<const std::uint8_t> body) = 0;
     // Kết nối của bot đóng; ảnh chụp bị xóa tới phiên sau. Theo reason:
     //   "bot dừng": người xem nhận bản ghi kết thúc (loại 3) ngay.
@@ -59,7 +79,8 @@ public:
 
 // Giao thức socket loopback hub <-> dashboard (dashboard là bên nối vào):
 //   dashboard gửi một dòng: "WATCH <bot_id>\n"
-//   hub trả từng bản ghi: [u8 loại][u32 độ dài nội dung, little-endian][nội dung]
+//   hub trả ảnh chụp (104, khung trạng thái, khung vào map và các khung sau, như đầu file), loại 2,
+//   rồi live; mỗi bản ghi: [u8 loại][u32 độ dài nội dung, little-endian][nội dung]
 //     loại 0: khung server_to_bot, nội dung = [u32 độ dài][u16 command][body] như trên dây
 //     loại 1: khung bot_to_server đã bỏ lớp XOR, cùng dạng
 //     loại 2: hết ảnh chụp, từ đây là live
