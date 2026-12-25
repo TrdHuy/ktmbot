@@ -23,6 +23,9 @@ ONLINE = re.compile(r'async-bot-online=PASS bot=(\S+) role=(\d+) level=(\d+) map
 # Nhật ký vòng đời phiên (src/worker/AGENTS.md): lần ra khỏi game gần nhất của bot, kèm ai/cái gì gây ra.
 SESSION_END = re.compile(r'bot-session=(?:logout|login-failed) bot=(\S+).*? cause=(\S+) code=(-?\d+).*? reason="(.*)"')
 SESSION_START = re.compile(r'bot-session=login-start bot=(\S+)')
+# Dòng cho biết bot đang ở map nào: lúc vào game, mỗi lần đổi map (to=) và lúc ra khỏi game. Dòng sau cùng thắng.
+MAP_LINE = r'(?:async-bot-online=PASS|bot-session=(?:login-ok|map-change|logout)) bot=(\S+)[^"\n]*? (?:map|to)=([1-9]\d*)'
+PLACE, PLACES = re.compile(MAP_LINE), re.compile(('^' + MAP_LINE).encode(), re.M)
 RUNNING = ('starting', 'online')   # statuses only a worker holding the lease may write (#107 bỏ recovering)
 HEARTBEAT = re.compile(r'worker-heartbeat=OK active=(\d+) online=(\d+) pending-auth=(\d+)')
 VIEWER = re.compile(r'(?:^|\s)viewer-port=(\d{1,5})(?:\s|$)')
@@ -87,6 +90,7 @@ class Log:
 
     def reset_facts(self):
         self.online, self.ended, self.named = {}, {}, False
+        self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
         self.heartbeat = None
         self.viewer_port = None
         self.failures = deque(maxlen=20)
@@ -114,6 +118,8 @@ class Log:
             return
         chunks = (self.partial + data).split(b'\n')
         self.partial = chunks.pop()[-LINE_LIMIT:]
+        if skip:
+            self.unread = start + len(chunks[0]) + 1 if chunks else self.offset   # gồm cả dòng bị cắt đôi, đã bỏ
         for raw in chunks[1 if skip else 0:]:
             self.line(raw[:LINE_LIMIT].decode('utf-8', 'replace').rstrip('\r'))
         if skip and self.viewer_port is None:
@@ -136,10 +142,13 @@ class Log:
         match = VIEWER.search(text)
         if match and 0 < int(match[1]) < 65536:
             self.viewer_port = int(match[1])
+        match = PLACE.match(text)
+        if match:
+            self.maps[match[1]] = int(match[2])
         match = ONLINE.match(text)
         if match:
-            bot, role, level, place = match.groups()
-            self.online[bot] = {'role': int(role), 'level': int(level), 'map': int(place)}
+            bot, role, level, _ = match.groups()
+            self.online[bot] = {'role': int(role), 'level': int(level)}
         match = SESSION_START.match(text)
         if match:
             self.ended.pop(match[1], None)
@@ -153,6 +162,13 @@ class Log:
         self.sequence += 1
         # An unstamped line gets a time only when it was seen arriving.
         self.lines.append((self.sequence, at, text, owner))
+
+    def recall_maps(self, bots):
+        """Map cuối của những bot mà phần đuôi đã đọc không nhắc tới. Chỉ quét một lần sau khi mở file."""
+        missing = set(bots) - self.maps.keys()
+        if self.unread and missing:
+            self.maps.update(earlier_maps(self.path, self.unread, missing))
+            self.unread = 0
 
     def tail(self, after=0, limit=300, wanted=None):
         rows = [r for r in self.lines if r[0] > after and (wanted is None or wanted(r[2], r[3]))]
@@ -181,6 +197,29 @@ def earlier_viewer_port(path, end, chunk=1 << 20):
     except OSError:
         pass
     return None
+
+
+def earlier_maps(path, end, bots, chunk=1 << 20):
+    """{bot: map} mới nhất trước `end`, đọc ngược từng khối và dừng khi đã đủ các bot cần tìm."""
+    found, wanted = {}, {b.encode(): b for b in bots}
+    try:
+        with path.open('rb') as stream:
+            tail = b''
+            while end > 0 and wanted:
+                begin = max(0, end - chunk)
+                stream.seek(begin)
+                block = stream.read(end - begin) + tail
+                first = block.find(b'\n') + 1 if begin > 0 else 0   # dòng đầu khối có thể bị cắt, để khối sau
+                tail = block[:first] if first else block[:LINE_LIMIT] if begin > 0 else b''
+                if first or begin == 0:
+                    for bot, place in reversed(PLACES.findall(block, first)):
+                        name = wanted.pop(bot, None)
+                        if name is not None:
+                            found[name] = int(place)
+                end = begin
+    except OSError:
+        pass
+    return found
 
 
 def facts(*texts):
@@ -296,6 +335,7 @@ class Source:
             db.close()
         result = []
         worker = self.logs['worker']
+        worker.recall_maps(row['id'] for row in rows)
         for row in rows:
             bot, last = row['id'], intents.get(row['id'])
             log = worker.online.get(bot, {})
@@ -307,7 +347,7 @@ class Source:
                 'role': row['role_id'] or None, 'profile': row['profile'], 'desired': row['desired'],
                 'status': row['status'], 'updated_at': row['updated_at'], 'owned': row['expires'] > now,
                 'level': max(levels) if levels else None, 'xp': known.get('xp'),
-                'map': log.get('map') or known.get('map'), 'task': None, 'action': None,
+                'map': worker.maps.get(bot) or known.get('map'), 'task': None, 'action': None,
                 # Normal while a worker owns the bot (a step waits for its server reply), unresolved once nobody does.
                 'unsettled': 0 if row['expires'] > now else sum(
                     s.get('indeterminate', 0) + s.get('pending', 0) for s in totals.get(bot, {}).values()),
