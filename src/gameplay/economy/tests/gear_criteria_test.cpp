@@ -446,7 +446,8 @@ int main(){try{
         check(ready_log(low,worn).find("reason=money item=3214 price=1 step=upgrade reserve=1000")!=std::string::npos,"chờ tiền nâng cấp");
         const std::string high=R"("buy_gear_reserve":0,"buy_gear_basic_reserve":100)";
         check(ready_log(high,ready).find("reason=money item=3214 price=1 step=empty_slot reserve=100")!=std::string::npos,"chờ tiền ô trống");
-        check(ready_log(high,sword).find("price=1 step=weapon reserve=100")!=std::string::npos,"chờ tiền vũ khí");
+        auto bare=sword;std::erase_if(bare,[](const s::Object& r){return std::any_of(r.begin(),r.end(),[](const auto& f){return f.first==1&&std::get<I>(f.second.data)==19;});});
+        check(ready_log(high,bare).find("price=1 step=weapon reserve=100")!=std::string::npos,"chờ tiền vũ khí");
         // Cường hóa giữ buy_gear_reserve, không dùng khoản của đồ cơ bản: đủ đồ, đủ Huyền Tinh, NPC dã luyện cạnh bot.
         auto full=ready;full.push_back(row(3,3214,2));for(I db=50;db<54;++db)full.push_back(row(db,184));
         const std::string forge=R"("enhance":true,"enhance_targets":"weapon_only","enhance_map_types":["village"],"enhance_max":4,"enhance_min_prob":100,)";
