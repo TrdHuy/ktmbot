@@ -1009,8 +1009,9 @@ private:
         if (bot.stopped || bot.brain_failed || bot.connection->phase() != contracts::ConnectionPhase::online) return;
         const auto own = right(bot);
         if (own == Right::lost) { bot.connection->end(lost()); return; }
-        if (own == Right::unknown || bot.role_due) return;
-        // Kho đang bận và lease sắp hết: một lần ghi trong nhịp chờ tới 75 ms, đủ để hết quyền giữa chừng và gói bị giữ lại.
+        if (bot.role_due) return;
+        // Kho đang bận mà lease đã hết (chưa biết còn quyền) hoặc sắp hết: một lần ghi trong nhịp chờ tới 75 ms, đủ để hết
+        // quyền giữa chừng và gói bị giữ lại.
         if (busy_since_ && std::int64_t(wall_ms()) + 200 >= bot.lease_until) return;
         const auto now = monotonic_ms();
         if (!bot.intents_settled) {
