@@ -367,6 +367,8 @@ public:
         goal_.reset();target_.reset();wait_until_=0;
         if(moving_&&!mover_.status().busy){mover_.cancel();moving_=false;}
     }
+    // Contract trang-bi-theo-cap: PR cài đặt đo thời gian đánh mục tiêu; tới lúc đó 0 (không biết, không mở dịp weak).
+    [[nodiscard]] std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}

@@ -276,15 +276,23 @@
       "x-label": "Khoảng cách giữa hai lần mặc",
       "description": "Không nhỏ hơn 1000 vì server từ chối nhanh hơn (KT_TCPHandler_NPCAndItem.cs:817)."
     },
+    "gear_steps": {
+      "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
+      "x-label": "Thứ tự các bước lo trang bị",
+      "description": "Bước đứng trước được làm trước, mỗi lần một việc. weapon: vũ khí đúng cho kỹ năng chính (mặc, mua khi thiếu, tháo vũ khí sai loại). bag: mặc món trong túi tốt hơn món đang mặc. empty_slot: mua món cho vị trí trống. upgrade: mua món bậc cao hơn ở cửa hàng thường. enhance: cường hóa. Bước không có trong danh sách xếp sau theo thứ tự này. Từng bước còn cần công tắc của nó (equip, buy_weapon, buy_gear, enhance); cường hóa chỉ tiêu tiền dư (buy_gear_reserve).",
+      "items": {"type": "string", "enum": ["weapon", "bag", "empty_slot", "upgrade", "enhance"]},
+      "x-enum-labels": {"weapon": "Vũ khí đúng cho kỹ năng chính", "bag": "Mặc đồ tốt hơn có trong túi", "empty_slot": "Mua đồ cho ô trống", "upgrade": "Mua đồ bậc cao hơn", "enhance": "Cường hóa"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 5
+    },
     "buy_weapon": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Mua vũ khí khi thiếu",
-      "description": "Không có vũ khí hợp loại kỹ năng của nhánh trong túi thì mua món rẻ nhất mặc được có bán; không mua được mà kỹ năng cho tay không thì tháo vũ khí sai loại. Khi bật thêm buy_gear và gear_slot_priority có weapon thì mua cả vũ khí cấp cao hơn."
+      "description": "Không có vũ khí hợp loại kỹ năng của nhánh trong túi thì mua món rẻ nhất mặc được có bán; không mua được mà kỹ năng cho tay không thì tháo vũ khí sai loại. Khi bật thêm buy_gear và gear_slot_priority có weapon thì mua cả vũ khí cấp cao hơn. Chỉ mua vào dịp buy_gear_occasions."
     },
     "buy_gear": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Mua trang bị theo cấp",
-      "description": "Mua ở cửa hàng gần món mặc được cho vị trí đang trống, hoặc món cấp cao hơn món đang có, theo thứ tự gear_slot_priority, trong tầm tiền (buy_max_spend, buy_gear_reserve, trade_money). Mỗi lần một món, mặc xong mới mua món tiếp."
+      "description": "Mua ở cửa hàng gần món mặc được cho vị trí đang trống (bước empty_slot), hoặc món cấp cao hơn món đang có (bước upgrade), theo thứ tự gear_slot_priority, trong tầm tiền (buy_max_spend, buy_gear_reserve, trade_money), vào dịp buy_gear_occasions. Mỗi lần một món, mặc xong mới mua món tiếp."
     },
     "gear_slot_priority": {
       "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
@@ -297,12 +305,42 @@
     "buy_gear_max_hops": {
       "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 0, "maximum": 20, "x-unit": "chặng",
       "x-label": "Cửa hàng xa tối đa",
-      "description": "Chỉ mua ở NPC cửa hàng cách map đang đứng tối đa số chặng cổng này (0: chỉ cửa hàng cùng map). Đi đường theo route_* như mọi lần đi khác."
+      "description": "Lượt mua của dịp login, level_up, faction_join, weak (buy_gear_occasions) chỉ đi tới NPC cửa hàng, NPC cường hóa cách map đang đứng tối đa số chặng cổng này (0: chỉ cùng map). Đi đường theo route_* như mọi lần đi khác."
+    },
+    "buy_gear_occasions": {
+      "type": "array", "x-group": "trang_bi", "x-kind": "behavior",
+      "x-label": "Dịp được đi mua",
+      "description": "Chỉ mua vũ khí, trang bị và cường hóa vào các dịp này; ngoài dịp bot không bỏ hoạt động để đi tới NPC (vẫn mặc đồ có sẵn trong túi và bán đồ thừa). login: vừa vào game. level_up: vừa lên cấp. faction_join: vừa vào phái. weak: bot yếu so với quái (weak_deaths, weak_kill_ms). Bốn dịp này mở một lượt mua tới NPC cách tối đa buy_gear_max_hops chặng, đóng khi hết việc mua. town: đang đứng ở map loại buy_gear_town_map_types (ví dụ vừa về thành trả nhiệm vụ, mua thức ăn) thì mua ở NPC cùng map.",
+      "items": {"type": "string", "enum": ["login", "level_up", "faction_join", "weak", "town"]},
+      "x-enum-labels": {"login": "Vừa vào game", "level_up": "Vừa lên cấp", "faction_join": "Vừa vào phái", "weak": "Bot yếu so với quái", "town": "Đang ở thành, thôn"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 5
+    },
+    "buy_gear_town_map_types": {
+      "type": "array", "x-group": "trang_bi", "x-kind": "behavior",
+      "x-label": "Loại map tính là thành, thôn",
+      "description": "Giá trị MapType trong MapConfig.xml của server (ví dụ village, city). Dùng cho dịp town của buy_gear_occasions.",
+      "items": {"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}, "x-suggest": "map_types",
+      "uniqueItems": true, "minItems": 0, "maxItems": 64
+    },
+    "weak_deaths": {
+      "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 0, "maximum": 100, "x-unit": "lần",
+      "x-label": "Bot yếu: số lần chết",
+      "description": "Chết từng này lần trong weak_deaths_window_ms thì là bot yếu (dịp weak của buy_gear_occasions). 0 là không xét số lần chết."
+    },
+    "weak_deaths_window_ms": {
+      "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 1000, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Bot yếu: khoảng đếm số lần chết",
+      "description": "Chỉ đếm các lần chết trong khoảng gần nhất này. Lượt mua của dịp weak đóng thì đếm lại từ đầu."
+    },
+    "weak_kill_ms": {
+      "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 0, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Bot yếu: đánh một con quá lâu",
+      "description": "Đánh một con quái lâu ít nhất chừng này (tính từ đòn đầu được server nhận) thì là bot yếu (dịp weak). 0 là không xét."
     },
     "enhance": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Tự cường hóa",
-      "description": "Mua Huyền Tinh và cường hóa trang bị đang mặc, vũ khí trước."
+      "description": "Mua Huyền Tinh và cường hóa trang bị đang mặc, vũ khí trước (bước enhance của gear_steps). Chỉ vào dịp buy_gear_occasions, chỉ tiêu tiền dư sau các bước mua vũ khí, trang bị (buy_gear_reserve) và không tiêu khi thiếu thức ăn, bình."
     },
     "enhance_max": {
       "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 0, "maximum": 16, "x-unit": "cấp",
@@ -335,8 +373,8 @@
     },
     "buy_gear_reserve": {
       "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 0, "maximum": 100000000, "x-unit": "bạc",
-      "x-label": "Tiền giữ lại khi mua trang bị",
-      "description": "Mua trang bị theo cấp (buy_gear) chỉ khi số dư loại tiền trả còn ít nhất mức này sau khi mua, để dành tiền cho thức ăn, bình thuốc."
+      "x-label": "Tiền giữ lại cho thức ăn, bình",
+      "description": "Mọi lần mua vũ khí, trang bị, Huyền Tinh và trả tiền cường hóa chỉ khi số dư loại tiền trả còn ít nhất mức này sau khi trả, để dành cho thức ăn, bình thuốc. Cường hóa còn để dành trước giá món vũ khí, trang bị đang chờ đủ tiền."
     },
     "buy_max_spend": {
       "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 1, "maximum": 100000000, "x-unit": "bạc",

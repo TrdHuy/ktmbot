@@ -15,6 +15,7 @@ static std::shared_ptr<const c::BehaviorConfig> cfg(){
 struct MockHunter final : g::Hunter {
     bool hunt(const g::HuntGoal&)override{return true;}
     void stop()override{}
+    std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}

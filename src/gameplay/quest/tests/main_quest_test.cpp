@@ -20,6 +20,7 @@ struct MockHunter final : g::Hunter {
     std::vector<g::HuntGoal> goals;unsigned stops=0;
     bool hunt(const g::HuntGoal& h)override{goals.push_back(h);return true;}
     void stop()override{++stops;}
+    std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}

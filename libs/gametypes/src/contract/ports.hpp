@@ -49,6 +49,10 @@ class Hunter : public Capability {
 public:
     virtual bool hunt(const HuntGoal& goal) = 0;
     virtual void stop() = 0;
+    // Contract trang-bi-theo-cap: đã đánh mục tiêu hiện tại bao lâu (now_ms trừ lúc server nhận đòn đầu tiên vào mục
+    // tiêu đó). 0 khi không có mục tiêu, mục tiêu vừa chết, bị đổi hoặc bỏ, hay chưa có đòn nào được nhận. Outfitter
+    // dùng để biết bot đánh một con quá lâu (khóa weak_kill_ms).
+    [[nodiscard]] virtual std::uint64_t fight_ms(std::uint64_t now_ms) const = 0;
 };
 
 // Mua ở NPC bán hàng; số tiền tối đa luôn có giới hạn.
@@ -92,6 +96,11 @@ public:
     // Như Mover::region_entered: xác nhận hồi sinh ngay trong phiên bằng máu và map của role sau 123 (client đóng
     // khung hồi sinh khi nhận 123, PlayZone_Network.cs:599-602), rồi nhịp kế trả quyền điều khiển. Không đăng nhập lại.
     [[nodiscard]] virtual bool region_entered(const GameIo& io) = 0;
+    // Contract trang-bi-theo-cap: true khi thức ăn hoặc bình dùng được trong túi đang dưới ngưỡng mua lại của config
+    // (cùng điều kiện mua của Sống sót: food_buy với food_min, food_batch; potion với potion_min, potion_stock của
+    // từng loại bình đang bật), kể cả khi chưa tới lúc đi mua (supply_only_when_hunting) hay chưa đủ tiền. Outfitter
+    // không tiêu tiền cho đồ danh vọng và cường hóa khi true.
+    [[nodiscard]] virtual bool supplies_short(const GameIo& io) const = 0;
 };
 
 // Nhặt đồ rơi quanh bot khi an toàn.
@@ -146,10 +155,17 @@ public:
 
 // B4. Lo đồ đạc giữa các hoạt động: bán đồ thừa, mặc trang bị tốt hơn hợp phái/nhánh/giới/cấp, mua Huyền Tinh và
 // cường hóa. Không phải hoạt động và không chen sống sót. Bộ não chỉ cho chạy khi hoạt động hiện tại không bận.
+// Contract trang-bi-theo-cap: điều Outfitter cần biết từ module khác. Bộ não điền ở mỗi nhịp, trước wants_turn và
+// tick của Outfitter, từ Survival::supplies_short và Hunter::fight_ms.
+struct OutfitSignals {
+    bool supplies_short = false;   // thiếu thức ăn hoặc bình: không tiêu tiền cho đồ danh vọng, cường hóa
+    std::uint64_t fight_ms = 0;    // đã đánh mục tiêu hiện tại bao lâu: dịp "yếu" khi không dưới weak_kill_ms
+};
 class Outfitter : public Capability {
 public:
     // true khi có việc nên làm ở nhịp này theo config hành vi (túi gần đầy, có đồ tốt hơn chưa mặc, có thể cường hóa...).
     [[nodiscard]] virtual bool wants_turn(const GameIo& io) const = 0;
+    virtual void set_signals(const OutfitSignals& signals) = 0;
 };
 
 // Một hoạt động game (chính tuyến, Bạch Hổ Đường, Quân Doanh...). Sống sót không phải hoạt động.
