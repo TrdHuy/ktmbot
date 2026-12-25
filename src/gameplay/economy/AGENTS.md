@@ -223,10 +223,10 @@ Tiêu chí xong của PR cài đặt (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặ
   7. Luật tiền: `buy_gear_reserve` chặn cả mua vũ khí (khi đó tháo kiếm); còn ô trống mua được thì chưa cường hóa; hết việc
      mua thì cường hóa; `supplies_short` thì không cường hóa; tiền công làm số dư dưới `buy_gear_reserve` thì không;
      `spare_money` trừ tiền giữ lại và giá món đang chờ.
-  8. Cổng sẵn sàng: `ready_gate` bật, bot cấp 27 đồ cấp 1, có dịp nào cũng không (`buy_gear_occasions` rỗng): chưa săn
-     thì không mua; `hunt_task` đổi sang nhiệm vụ săn thì `wants_turn` true, mặc đồ tốt hơn trong túi rồi mua thắt
-     lưng ô trống, rồi đóng lượt với `main-outfit=READY ... result=ready`; cùng nhiệm vụ không mở lại; nhiệm vụ săn
-     khác mở lại; lên cấp mở lại. Thiếu tiền thì `result=limited reason=money`; cửa hàng ngoài tầm thì
+  8. Cổng sẵn sàng: `ready_gate` bật, bot cấp 27 đồ cấp 3 thiếu thắt lưng, không có dịp nào (`buy_gear_occasions`
+     rỗng): chưa săn thì không mua; `hunt_task` đổi sang nhiệm vụ săn thì `wants_turn` true, mua thắt lưng ô trống, rồi
+     đóng lượt với `main-outfit=READY ... result=ready`; cùng nhiệm vụ không mở lại; nhiệm vụ săn khác mở lại; lên cấp
+     mở lại (`READY-CHECK`). Thiếu tiền thì `result=limited reason=money`; cửa hàng ngoài tầm thì
      `reason=no_shop slots=belt`. `points_pending` thì giữ lượt, không gửi gì, hết điểm thì chạy tiếp. Bỏ `points`
      khỏi `ready_gate_checks` thì không chờ; bỏ `empty_slot` thì không mua ô trống trong lượt. `ready_gate` tắt thì
      không mở lượt.

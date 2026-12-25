@@ -369,21 +369,17 @@ int main(){try{
         r2.w->tick(*r2.o);
         check(r2.w->count(50004)==0,"tiền công cường hóa làm số dư dưới tiền giữ lại: không cường hóa");
     }
-    {   // Ca 8 cổng sẵn sàng: không có dịp mua nào, chỉ cổng. Bot cấp 27 mặc áo cấp 1, túi có áo cấp 3, ô thắt lưng trống.
+    {   // Ca 8 cổng sẵn sàng: không có dịp mua nào, chỉ cổng. Bot cấp 27 đồ cấp 3, ô thắt lưng trống. (Mặc đồ tốt hơn trong
+        // túi là bước bag, chạy cả ngoài lượt: ca 5.)
         auto log=[](auto&& f){std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());f();std::cout.rdbuf(old);return out.str();};
         const std::string gate=R"("buy_gear_occasions":[],"ready_gate":true)";
-        const std::vector<s::Object> start{row(1,3152,1),row(11,3154),row(2,3306,4),row(19,3728,3),row(4,3377,5),row(5,3143,6),
-                                           row(6,3856,7),row(7,3399,0)};
-        auto r=fresh(gate);r.w->put(start);r.w->tick(*r.o);
-        check(!wants(*r.w,*r.o)&&r.w->count(131)==0&&r.b->goals.empty(),"chưa săn: cổng chưa mở, không làm gì");
+        auto r=fresh(gate);r.w->put(ready);r.w->tick(*r.o);
+        check(!wants(*r.w,*r.o)&&r.b->goals.empty(),"chưa săn: cổng chưa mở, không mua");
         r.o->set_signals({false,0,145,false});
         check(wants(*r.w,*r.o),"bắt đầu nhiệm vụ săn 145: cổng mở, Outfitter giữ lượt trước khi đánh");
-        r.w->tick(*r.o,1100);
-        check(r.w->count(131)==1&&starts(r.w->sent.back().body,"17:1:11:3154:"),"cổng: mặc áo cấp 3 trong túi trước");
-        auto worn=start;worn[0]=row(1,3152);worn[1]=row(11,3154,1);r.w->put(worn);
         for(int i=0;i<4&&r.b->goals.empty();++i)r.w->tick(*r.o,1100);
         check(r.b->goals.size()==1&&r.b->goals[0].offer.item==3214,"cổng: mua thắt lưng cho ô trống");
-        r.b->next=c::TickResult::done;auto full=worn;full.push_back(row(3,3214,2));r.w->put(full);
+        r.b->next=c::TickResult::done;auto full=ready;full.push_back(row(3,3214,2));r.w->put(full);
         const auto text=log([&]{for(int i=0;i<4;++i)r.w->tick(*r.o,1100);});
         check(text.find("main-outfit=READY task=145 result=ready")!=std::string::npos,"cổng đóng: ghi nhật ký đã sẵn sàng");
         check(!wants(*r.w,*r.o),"đủ tiêu chí: trả lượt cho hoạt động");
