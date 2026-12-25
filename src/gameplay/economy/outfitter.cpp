@@ -54,8 +54,7 @@ class GearOutfitter final : public Outfitter {
     std::optional<std::uint64_t> verified_;
     BagGuard guard_;
     std::set<std::int64_t> skip_;    // món đã thử mà server không xác nhận: không thử lại trong phiên
-    // Mặc, tháo, bán không được server xác nhận mà món vẫn y nguyên thì thử lại: gói bị bỏ không mất gì (#277).
-    static constexpr int max_tries=3;
+    // Mặc, tháo, bán không được server xác nhận mà món vẫn y nguyên thì thử lại: gói bị bỏ không mất gì (#277), tối đa outfit_try_max.
     std::map<std::int64_t,int> tries_;
     std::set<int> skip_buy_,skip_npc_;
     int misses_=0;                   // số lần tới nơi mà chưa thấy NPC
@@ -938,7 +937,7 @@ class GearOutfitter final : public Outfitter {
         if(!proof){
             if(now<p.request.deadline_monotonic_ms)return TickResult::working;
             (void)close(io.finish,c::RequestPhase::indeterminate,"server postcondition timed out; no replay");
-            if(p.db&&(p.kind==Kind::enhance||!find(rows,p.db)||++tries_[p.db]>=max_tries))skip_.insert(p.db);
+            if(p.db&&(p.kind==Kind::enhance||!find(rows,p.db)||++tries_[p.db]>=key("outfit_try_max")))skip_.insert(p.db);
             if((p.kind==Kind::open||p.kind==Kind::select)&&job_)skip_npc_.insert(job_->npc);
             if(p.kind==Kind::enhance){enhance_off_="enhance not confirmed by server";block(enhance_off_);}
             else block("server did not confirm "+std::string(p.kind==Kind::equip?"equip":p.kind==Kind::unequip?"unequip":

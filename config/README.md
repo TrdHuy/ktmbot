@@ -284,7 +284,7 @@ Tiêu chí xong (đã bỏ cờ, chạy ở mọi lần build): `module_gameplay
 
 ## Số lần thử mặc, tháo, bán (KiemTheMobile#277, `x-version` 10)
 
-Chỉ thêm khóa nên file ghi đè cũ không cần chuyển. Outfitter chưa đọc khóa này cho tới PR cài đặt.
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển.
 
 | Khóa | Nhóm | Kiểu | Mặc định | Ý nghĩa |
 |---|---|---|---|---|
@@ -294,7 +294,7 @@ Server bỏ gói mặc, bán tới quá sớm ("Thao tác quá nhanh!") mà khô
 `3`: một lần bị bỏ vì đường truyền chậm thì lần sau thường được; món server không cho mặc thật sự mất tối đa ba lần
 `reply_ms` rồi thôi. Khoảng cách 1000/700/500 ms giữa các gói túi đồ là luật của server nên ở trong code (mục "Ranh giới").
 
-Tiêu chí xong (cờ `KTMBOT_TRY_MAX_CRITERIA`, PR cài đặt bỏ cờ): `module_gameplay_economy_try_criteria`.
+Tiêu chí xong: `module_gameplay_economy_try_criteria`, chạy ở mọi lần build.
 
 ## Ranh giới: cái gì là hành vi
 
