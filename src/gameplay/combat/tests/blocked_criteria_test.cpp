@@ -67,7 +67,7 @@ struct Sim {
     struct Shot{I target,struck;int skill;Spot from;std::uint64_t at;};
     struct Dead{I id;Spot spot;std::uint64_t at;};std::vector<Dead> dead;
     std::vector<Shot> shots;std::size_t seen=0;I bullet=9000;
-    double leash=600;Spot home{2796,3097};bool returning=false,follows=true;std::uint64_t beat=0;
+    double leash=600;Spot home{2796,3097};bool returning=false,follows=true,lie=false;std::uint64_t beat=0;
     explicit Sim(const std::string& extra="",std::vector<int> learned={1,swing,bolt}){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}},
@@ -112,6 +112,7 @@ struct Sim {
     I struck(int skill,I target){
         const Spot from=m.at(),aim=where(target);
         if(skill!=bolt)return target;
+        if(lie&&gap(from,where(elite))<=60)return elite;
         const double length=gap(from,aim);I first=0;double best=1e9;
         for(auto& [id,e]:w.receiver.world.population.monsters){
             if(!e||e->number(9)<=0)continue;
@@ -204,6 +205,23 @@ void far_home(){   // Chỗ ở của Tinh Anh nằm về phía bot dời tới:
     CHECK(f.m.goals.size()==legs,"hết quái ở chỗ mới: chờ hồi sinh, chưa quay lại vùng vừa rời");
     CHECK(f.count("main-hunt=RELOCATE")==2,"không chạy qua lại");
 }
+void in_front(){   // QA 25/12/2026 23:31:16: quái mục tiêu đứng cạnh Tinh Anh, cùng phía, thì đánh trúng được dù nó không đi.
+    const Spot front{2782,3077},back{2752,3035};   // cách bot 34 cùng phía Tinh Anh; cách 17 ở phía ngược lại
+    {   Sim f(",\"hunt_blocked_limit\":1");f.mob(901,back,615);
+        CHECK(f.until([&]{return f.shots.size()==1;},20)&&f.shots[0].target==901&&f.shots[0].struck==elite,"gần hơn nhưng ngược phía: vẫn bị chắn");
+        f.move(901,{2562,2749});f.mob(900,front,615);   // con đó đi xa, một con khác tới đứng cạnh Tinh Anh
+        CHECK(f.until([&]{return f.hits()>=5;},20)&&f.longest_blocked()==1,"đánh ngay con đứng trước con chắn");
+        CHECK(f.shots[1].target==900&&f.m.goals.empty()&&f.logged("main-hunt=FRONT actor=900 blocked-by=2130787940"),"không dời");
+        CHECK(f.until([&]{return !f.m.goals.empty();},60)&&!f.get(900),"hạ xong, lại bị chắn thì mới dời");
+    }
+    {   Sim f;f.mob(901,back,615);
+        CHECK(f.until([&]{return !f.get(901);},60),"quái nhiệm vụ sát bot ở phía ngược lại: vẫn hạ được, không kẹt");
+    }
+    {   // Đứng trước theo tọa độ bot thấy mà server vẫn báo trúng con chắn: không chọn mãi con đó.
+        Sim f;f.mob(900,front,615);f.lie=true;
+        CHECK(f.until([&]{return !f.m.goals.empty();},30)&&f.shots.size()==3,"vẫn dời sau ba đòn");
+    }
+}
 void once(){   // #267: bị chắn một, hai lần thì chỉ đổi mục tiêu và đánh tiếp ngay tại chỗ.
     for(const std::size_t blocked:{1u,2u}){
         Sim f;f.follows=false;
@@ -294,6 +312,6 @@ void configured(){   // hunt_blocked_limit chỉnh được, đọc ở mỗi qu
 }
 }
 int main(){try{
-    ticket_case();far_home();once();cornered();relentless();free_again();killable();configured();
+    ticket_case();far_home();in_front();once();cornered();relentless();free_again();killable();configured();
     std::cout<<"combat-blocked=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-blocked=FAIL "<<e.what()<<"\n";return 1;}}
