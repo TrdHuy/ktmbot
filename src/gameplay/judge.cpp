@@ -270,4 +270,23 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "build.join_faction") return j.joined();
     return Judge::unknown("unknown-operation");
 }
+
+IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::session::World& world) {
+    const std::string_view op = intent.request.capability_id;
+    if (world.character.role.number(12) <= 0) return Judge::unknown("role-not-loaded");
+    // Túi đồ nói đúng món đó đang ở đâu. Tới muộn: Outfitter xem lại túi trước khi gửi nên không gửi lại món đã xong; gói gửi
+    // trùng thì server không còn món ở chỗ cũ để làm lần hai. Cường hóa hết giờ thì tắt tới phiên sau.
+    if (op == "economy.equip" || op == "economy.unequip" || op == "economy.sell" || op == "economy.enhance") return judge(intent, world);
+    // Gửi lại tốn nguyên liệu lần nữa: chỉ đóng khi đã thấy sản phẩm.
+    if (op == "economy.craft") {
+        auto verdict = judge(intent, world);
+        return verdict.phase == Phase::confirmed ? verdict : Judge::unknown("late-result-may-spend-materials;" + verdict.evidence);
+    }
+    // Hội thoại, cửa hàng mở muộn: bước sau chỉ nhận trả lời mới của đúng NPC nó vừa bấm, và mở lại trước khi bán.
+    if (op == "economy.npc-open" || op == "economy.shop-select") return Judge::no("timed-out-no-asset=1");
+    // Builder không cộng nữa ở cấp này, lên cấp thì hỏi lại điểm còn (50001) rồi mới cộng.
+    if (op == "build.potential") return Judge::no("timed-out-asks-server-before-next=1");
+    // Còn lại: con tự đóng (đi, qua cổng, quân doanh, tổ đội) hoặc chưa đủ căn cứ khi phiên còn sống (đòn đánh, build.skills...).
+    return Judge::unknown("session-alive");
+}
 } // namespace ktmbot::gameplay

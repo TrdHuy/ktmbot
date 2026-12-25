@@ -35,6 +35,14 @@ Giữa một lượt của Outfitter (nhịp trước Outfitter trả `working`)
 `working` và không tick hoạt động, để bot không bỏ tiệm đi tới NPC nhiệm vụ rồi quay lại (KiemTheMobile#243). Sống sót,
 nhặt đồ, tổ đội đứng trước nên vẫn chen được. Test: `tests/outfit_turn_test.cpp`.
 
+Hết giờ chờ trong phiên (KiemTheMobile#277): module con đóng ý định là `indeterminate` sau hạn chờ thì cuối nhịp bộ não đối chiếu bằng
+`judge_live` (`judge.cpp`) với trạng thái server của chính phiên đó. Phiên còn sống thì server vẫn có thể xử lý gói muộn, nên
+chỉ đóng: mặc, tháo, bán, cường hóa (theo túi đồ); chế đồ khi đã thấy sản phẩm; mở NPC, chọn mục (`timed-out-no-asset=1`);
+`build.potential` (`timed-out-asks-server-before-next=1`). Thêm loại nào phải xét kết quả tới muộn. Đóng `confirmed` hoặc `rejected`
+và ghi `intent-reconciled=CLOSED ... was=timeout`, để ý định đó không chặn mọi việc sau; không chứng minh được thì vẫn treo.
+Con tự đóng lại bằng bằng chứng của nó trong cùng nhịp (Mover) thì bộ não không đụng tới.
+Không áp dụng cho ý định đóng trước hạn (gửi hỏng, mất kết nối) hoặc khi server im lặng từ lúc gửi. Bộ não không gửi lại gói nào; module con tự quyết định.
+
 Contract B4 (kinh tế, bỏ file luật ghim SHA):
 
 - `resources_dir` chỉ còn đọc `policy.txt` (khóa giới hạn); bỏ nạp và kiểm `.sha256` của `quest-shop`, `food-shop`,
