@@ -233,7 +233,13 @@ Tiêu chí xong (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặt bỏ cờ):
 
 Chỉ thêm khóa và giá trị enum `repute` của `gear_steps`, nên file ghi đè cũ không cần chuyển; `behavior.migrate.json`
 chỉ lên `x-version` 8. Hành vi đầy đủ ở `src/gameplay/economy/AGENTS.md` mục "Đồ danh vọng". PR contract đặt
-`repute_gear` tắt (giữ hành vi đang chạy).
+`repute_gear` tắt (giữ hành vi đang chạy); PR mặc định riêng đặt giá trị dưới đây (owner duyệt):
+
+| Khóa | Mặc định | Lý do |
+|---|---|---|
+| `repute_gear` | `true` | Bot làm nhiệm vụ Nghĩa Quân có danh vọng nhưng không đổi đồ; bước 5 của thứ tự owner chốt. Chỉ tiêu tiền dư (giữ `buy_gear_reserve`, không tiêu khi thiếu thức ăn, bình) |
+| `repute_gear_kinds` | `101` | Nghĩa Quân trước (owner chốt): cửa hàng phái ở Quan Quân Nhu có ở các thôn, thành; thêm mã khác trên dashboard khi cần |
+| `gear_steps` | `weapon` `bag` `empty_slot` `upgrade` `repute` `enhance` | Đồ danh vọng sau đồ thường, trước cường hóa (đã có từ contract) |
 
 | Khóa | Nhóm | Kiểu | Ý nghĩa |
 |---|---|---|---|
