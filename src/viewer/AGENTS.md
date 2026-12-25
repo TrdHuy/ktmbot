@@ -23,7 +23,19 @@ không phình theo thời gian online, đọc khóa như client ktmcli:
 - Đồ theo id món: 130 (thêm, trường 2 của add_goods_data), 131 (trường 3 của SCModGoods) và 428 (trường 1
   của GoodsData) mỗi loại giữ bản mới nhất. Món rời túi (174 `role:id`, hoặc 131 vứt/hủy/bán, ModType 0, 4, 5)
   xóa mọi khung của món đó; nếu món có 130 trong ảnh chụp thì bỏ luôn khung rời túi, nếu không thì giữ nó.
-- 237 (cả túi) xóa mọi khung đồ trước nó (130, 131, 174, 428, 237 cũ).
+- 163 (`kết quả:role:món:cấp cường hóa:khóa`): theo id món (trường thứ ba), giữ bản mới nhất, rời ảnh chụp cùng món.
+- 237 (cả túi) xóa mọi khung đồ trước nó (130, 131, 163, 174, 428, 237 cũ).
+
+### Nhiệm vụ (#242)
+
+Gói nhiệm vụ cộng dồn: mỗi gói chỉ nói về một nhiệm vụ, nên gộp theo db id của nhiệm vụ, không theo command.
+
+- 125 (nhận; `TaskData`: trường 1 db id, trường 2 id nhiệm vụ): giữ một bản. db id âm là nhận thất bại, không giữ.
+- 139 (`db:nhiệm vụ:giá trị 1:giá trị 2:theo dõi`): giữ bản mới nhất theo db id. Vị trí của 125 không đổi.
+- Đã trả (139 giá trị 1 = -2): giữ 125 và 139 của nhiệm vụ đó, vì client tính lịch sử đã trả và nhiệm vụ kế tiếp từ
+  cặp này. Nhiệm vụ lặp lại (cùng id nhiệm vụ) chỉ giữ cặp của lần trả mới nhất.
+- Hủy (139 giá trị 1 = -1, hoặc 156): nhiệm vụ nhận trong phiên thì mọi khung của nó rời ảnh chụp; nhiệm vụ có từ
+  104 thì giữ khung hủy.
 
 ## Contract cung cấp
 
@@ -31,7 +43,8 @@ không phình theo thời gian online, đọc khóa như client ktmcli:
 
 ## Contract dùng
 
-Không dùng module nào khác. Chỉ dùng thư viện chuẩn và socket POSIX.
+Không dùng module nào khác. Chỉ dùng thư viện chuẩn và socket POSIX. Riêng test `viewer_quest_forge_criteria` dùng
+ktmcore để đọc nhiệm vụ và cường hóa bằng đúng luật của client.
 
 ## Build và test
 
@@ -40,6 +53,9 @@ Không dùng module nào khác. Chỉ dùng thư viện chuẩn và socket POSIX
   - khung trước 104 không lọt ra;
   - người xem vào sau khi bot đã đổi map nhiều lần và ảnh chụp đã bị cắt vẫn nhận đủ khung trạng thái
     (bản mới nhất, trước khung vào map), không nhận bản cũ đã bị thay (#237, test `viewer_state_criteria`);
+  - phát lại ảnh chụp cho đúng nhiệm vụ đang làm, tiến độ, lịch sử đã trả và cấp cường hóa như phát lại cả phiên, và
+    số khung không tăng theo số lần cập nhật (#242, #237, test `viewer_quest_forge_criteria`, cờ
+    `KTMBOT_VIEWER_QUEST_FORGE_CRITERIA`);
   - không lọt chuỗi bí mật (tên đăng nhập, mật khẩu, token đưa vào test);
   - ảnh chụp giữ đúng giới hạn byte;
   - người xem chậm bị ngắt mà bot không chậm;
