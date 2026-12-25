@@ -184,6 +184,22 @@ enum class GearStep { weapon, bag, empty_slot, upgrade, enhance };
 enum class GearOccasion { login, level_up, faction_join, weak, town };
 [[nodiscard]] std::optional<GearOccasion> gear_occasion_by_name(std::string_view name);
 
+// Cổng sẵn sàng (khóa ready_gate, ready_gate_checks; owner chốt: nâng sức mạnh tối đa theo cấp hiện tại trước khi đi
+// đánh). Khi ready_gate bật, Outfitter mở "lượt sẵn sàng" lúc OutfitSignals::hunt_task đổi sang một nhiệm vụ săn khác 0
+// chưa thấy (bắt đầu săn, giết quái) và lúc cấp tăng. Trong lượt:
+//   - points trong ready_gate_checks và OutfitSignals::points_pending: Outfitter giữ lượt (wants_turn true, không gửi
+//     gì) để Builder cộng xong điểm rồi hoạt động mới chạy tiếp;
+//   - các bước weapon, bag, empty_slot, upgrade có trong ready_gate_checks chạy như lượt mua (NPC trong
+//     buy_gear_max_hops chặng, luật tiền), theo thứ tự gear_steps; bước không có trong ready_gate_checks không chạy
+//     trong lượt này (trừ khi lượt mua của một dịp cũng đang mở);
+//   - lượt đóng khi các bước đó không còn việc. Outfitter ghi một dòng nhật ký
+//     main-outfit=READY task=<hunt_task> result=ready                    (đã đủ mọi tiêu chí), hoặc
+//     main-outfit=READY task=<hunt_task> result=limited reason=<lý do>   (đã tối đa trong khả năng), lý do là
+//     money item=<ItemID> price=<giá> (món tốt hơn có bán nhưng chưa đủ tiền sau buy_gear_reserve) hoặc
+//     no_shop slots=<tên vị trí,...> (vị trí còn trống hoặc vũ khí sai loại mà không có cửa hàng trong tầm bán món mặc
+//     được).
+// Trong lượt sẵn sàng Outfitter đứng trước hoạt động như mọi lượt khác của nó (bộ não), nên bot không đánh khi chưa xong.
+
 // Bot yếu so với quái: deaths là thời điểm (ms) các lần nhân vật chết (RoleData 16 từ > 0 về <= 0) kể từ khi lượt mua
 // gần nhất của dịp weak đóng. Đúng khi
 //   deaths_needed > 0 và số phần tử của deaths trong (now - window_ms, now] không dưới deaths_needed

@@ -36,6 +36,7 @@ struct MockBuyer final : g::Buyer {
     c::CapabilityStatus status()const override{return {};}
 };
 struct MockBuilder final : g::Builder {
+    bool points_pending(const c::GameIo&)const override{return false;}
     std::vector<g::FactionGoal> goals;bool accept=true;int joined=0;std::string reason;
     bool join_faction(const g::FactionGoal& f)override{goals.push_back(f);return accept;}
     int faction()const override{return joined;}

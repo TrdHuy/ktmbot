@@ -384,6 +384,22 @@ int main(){try{
         f.w.tick(*f.h,10);
         check(f.cast()==0&&f.h->status().reason=="bounded hunt action budget exhausted","hết hunt_max_actions thì chặn");
     }
+    {   // hunt_max_actions = 1 tính cho từng con quái: quái chết (HP 0) thì con kế vẫn đánh được, không chặn cả nhiệm vụ.
+        // Ca thật 25/12: ktt3f74187 nhiệm vụ 139 (20 Cường Tặc) dừng ở 14/20 sau 1024 đòn, ktte76029c nhiệm vụ 180 sau 31 con.
+        Fight f({1,194},true,R"("hunt_max_actions":1)");
+        check(f.cast()==194,"đòn đầu vào quái 101");
+        f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(19)}}});
+        f.w.message(*f.h,45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{I(4)}},{4,{I(272)}},{5,{I(0)}}});
+        f.w.tick(*f.h,10);
+        f.w.receiver.world.population.monsters.erase(101);
+        f.w.receiver.world.population.monsters[102]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{I(102)}},{6,{I(360)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
+        check(f.cast()==194,"quái 101 chết: đòn đầu vào quái 102 vẫn gửi (trần tính lại từ đầu)");
+        f.w.message(*f.h,45009,"g2_c_use_skill_result",{{1,{I(19)}}});
+        f.w.message(*f.h,45014,"skill_result",{{1,{I(17)}},{2,{I(102)}},{3,{I(4)}},{4,{I(48)}},{5,{I(272)}}});
+        f.w.tick(*f.h,10);
+        check(f.cast()==0&&f.h->status().reason=="bounded hunt action budget exhausted","quái 102 chưa chết mà hết trần: chặn");
+    }
     {   // hunt_target_radius: quái cách 60, bán kính 50 thì không chọn làm mục tiêu (không đánh); bán kính 100 thì đánh.
         Fight near({1,194},true,R"("hunt_target_radius":100)");check(near.cast()==194,"quái trong hunt_target_radius: đánh");
         Fight far({1,194},true,R"("hunt_target_radius":100)");

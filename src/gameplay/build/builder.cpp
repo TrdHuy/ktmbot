@@ -785,6 +785,8 @@ public:
         return potential_ || skill_ ? TickResult::working : TickResult::idle;
     }
 
+    // Contract trang-bi-theo-cap: PR cài đặt tính theo điểm server báo; tới lúc đó false (cổng sẵn sàng không chờ).
+    [[nodiscard]] bool points_pending(const GameIo&) const override { return false; }
     void observe(const s::Frame& frame, const ktmcore::session::WorldEvent& ev, const GameIo& io) override {
         if (!io.view.server_state) return;
         const auto cmd = frame.command;
