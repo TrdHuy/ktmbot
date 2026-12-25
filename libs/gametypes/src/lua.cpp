@@ -136,7 +136,7 @@ Expr resolve(const Expr& expr, const Bindings& bind) {
 
 class Analyzer {
     const Script& s_;
-    std::string_view item_;                // tham số vật phẩm của OnSelection (chỉ khi mở bằng vật phẩm)
+    std::string_view item_;                // tham số vật phẩm của OnSelection/OnUse (chỉ khi mở bằng vật phẩm)
 
     // Player.RemoveItem(player, item:GetID()): đối số thứ hai là đúng vật phẩm đang dùng.
     [[nodiscard]] bool removes_used_item(std::size_t open, const Bindings& bind) const {
@@ -261,6 +261,21 @@ std::vector<Action> analyze(std::string_view source, std::string_view opener) {
             if (s.depth[i] == top && s.is(i, "Player") && s.is(i + 1, ".") && s.is(i + 2, "SetLastEquipMasterNPC") && s.is(i + 3, "(")) {
                 Action a;
                 a.kind = NpcServiceKind::enhance;
+                out.push_back(std::move(a));
+                break;
+            }
+    }
+    // Contract dùng vật phẩm tại chỗ: :OnUse gọi thẳng Player.RemoveItem(player, item:GetID()) ở mức ngoài cùng (kể cả
+    // qua self:F(item)) là consume không hội thoại, selections rỗng (Item/Common/TrangSach.lua). Lời gọi trong điều kiện
+    // thì bỏ, không đoán.
+    if (by_item && open->second.params.size() >= 2) {
+        const auto& f = open->second;
+        const Analyzer direct(s, f.params[1]);
+        for (const auto& found : direct.found(f.begin, f.end, s.depth[f.begin]))
+            if (found.kind == NpcServiceKind::consume && found.certain) {
+                Action a;
+                a.kind = NpcServiceKind::consume;
+                a.min_level = found.guards.min_level;
                 out.push_back(std::move(a));
                 break;
             }

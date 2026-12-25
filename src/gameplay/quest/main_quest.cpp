@@ -194,7 +194,8 @@ class MainQuest final : public Activity {
         return false;
     }
     // Cách dùng vật phẩm item ở map (B4, thay file luật dùng vật phẩm duyệt tay): dịch vụ consume có đúng một lựa chọn gọi RemoveItem,
-    // map cho dùng vật phẩm và không cấm món đó (MapSetting).
+    // hoặc không lựa chọn nào (contract dùng vật phẩm tại chỗ: :OnUse xóa thẳng, choice 0), map cho dùng vật phẩm và không
+    // cấm món đó (MapSetting).
     std::optional<ItemUseRule> use_rule(int map,int item,std::string& why)const{
         const auto* m=data_->map(map);
         if(!m||!m->allow_use_item||std::find(m->banned_items.begin(),m->banned_items.end(),item)!=m->banned_items.end()){
@@ -202,11 +203,12 @@ class MainQuest final : public Activity {
         }
         for(const auto& s:data_->services(contracts::NpcServiceKind::consume)){
             if(s.item!=item)continue;
-            if(s.selections.size()!=1||s.selections[0]<=0){
+            if(s.selections.size()>1||(s.selections.size()==1&&s.selections[0]<=0)){
                 why="item "+std::to_string(item)+" dialog needs "+std::to_string(s.selections.size())+" selections";return {};
             }
             const auto* def=data_->item(item);
-            ItemUseRule rule{map,item,std::max(s.min_level,def?def->req_level:0),-std::int64_t(s.selections[0]),data_->source_sha(),""};
+            const std::int64_t choice=s.selections.empty()?0:-std::int64_t(s.selections[0]);
+            ItemUseRule rule{map,item,std::max(s.min_level,def?def->req_level:0),choice,data_->source_sha(),""};
             if(!rule.valid()){why="consume service for item "+std::to_string(item)+" malformed";return {};}
             return rule;
         }
@@ -482,48 +484,67 @@ public:
         }
         const int code=active?(use||quest::ready(t,*active)?t.destination_npc:t.target_npc):t.source_npc;
         if(!data_->map(map)||!Walk::usable(*data_->map(map))){block("current map lacks verified collision metadata");return TickResult::idle;}
-        auto target=landmark(map,code,here);
-        if(!target){
-            // NPC ở map khác: Mover tìm cổng đủ cấp và đi từng chặng.
-            // Cùng mã NPC có thể đặt ở nhiều map (DestMapCode âm: server nhận NPC đúng mã ở bất kỳ đâu).
-            // Thử chỗ ít chặng cổng nhất trước, như người chơi đi tới NPC gần nhất.
-            for(const auto& spot:nearest_first(spots(code),map,int(role.number(5))))
-                if(ports_.mover.go({spot.map,spot.at,0,"task="+std::to_string(t.id)+" npc="+std::to_string(code)})){
-                    moving_=true;probe_point_.reset();probe_after_=0;return drive_mover(io);
+        // Contract dùng vật phẩm tại chỗ: nhiệm vụ có TargetPos thì dùng ở điểm đó trên target_map (như client); không có
+        // thì dùng ở chỗ đặt NPC trả, theo cùng luật tìm NPC bên dưới.
+        const auto* def=use?data_->quest(t.id):nullptr;
+        const auto use_pos=def?def->target_pos:std::nullopt;
+        std::optional<geo::Position> target;
+        std::int64_t actor=-1;
+        if(use_pos){
+            if(t.target_map<=0){block("use position needs a map");return TickResult::idle;}
+            const geo::Position at{float(use_pos->x),float(use_pos->y)};
+            if(map!=t.target_map||(here-at).length()>arrival_tolerance()){
+                if(!ports_.mover.go({t.target_map,*use_pos,0,"task="+std::to_string(t.id)+" use="+std::to_string(use_pos->x)+","+
+                                     std::to_string(use_pos->y)})){
+                    block("use position not reachable through verified level-eligible gates");return TickResult::idle;
                 }
-            block("target NPC not reachable through verified level-eligible gates");return TickResult::idle;
-        }
-        std::int64_t actor=-1;float best=std::numeric_limits<float>::max();
-        for(const auto& [id,npc]:world.population.residents)
-            if(npc&&npc->number(2)==code){
-                geo::Position p{float(npc->number(5)),float(npc->number(6))};
-                auto d=(here-p).length();if(d<best&&(*target-p).length()<=arrival_tolerance()){best=d;actor=id;}
+                moving_=true;return drive_mover(io);
             }
-        if(probe_task_!=t.id||probe_map_!=map||probe_npc_!=code){
-            probe_task_=t.id;probe_map_=map;probe_npc_=code;probe_next_=0;probe_after_=0;probe_point_.reset();
-        }
-        if(actor>=0||use){
-            if(actor>=0&&probe_point_&&(here-*probe_point_).length()<=arrival_tolerance()&&
-               (here-*target).length()<=npc_probe_radius()+arrival_tolerance())target=here;
-            probe_point_.reset();probe_after_=0;
-        }else if(npc_probes()){
-            if(probe_point_)target=probe_point_;
-            if((here-*target).length()<=arrival_tolerance()){
-                if(!probe_after_)probe_after_=now+reply_ms();
-                if(now>=probe_after_){
-                    auto mark=landmark(map,code,here);
-                    const Walk walk{data_->map(map)};
-                    auto next=npc_probe(walk,*mark,here,npc_probe_radius(),arrival_tolerance(),probe_next_,npc_probes());
-                    if(next){probe_point_=next;target=next;probe_after_=0;
-                        std::cout<<"main-npc-probe=QUEUED task="<<t.id<<" npc="<<code<<" attempt="<<probe_next_<<"\n"<<std::flush;}
-                }
-            }
-        }
-        if((here-*target).length()>arrival_tolerance()){
-            if(!ports_.mover.go({map,{int(target->x),int(target->y)},0,"task="+std::to_string(t.id)+" npc="+std::to_string(code)})){
+            target=at;
+        }else{
+            target=landmark(map,code,here);
+            if(!target){
+                // NPC ở map khác: Mover tìm cổng đủ cấp và đi từng chặng.
+                // Cùng mã NPC có thể đặt ở nhiều map (DestMapCode âm: server nhận NPC đúng mã ở bất kỳ đâu).
+                // Thử chỗ ít chặng cổng nhất trước, như người chơi đi tới NPC gần nhất.
+                for(const auto& spot:nearest_first(spots(code),map,int(role.number(5))))
+                    if(ports_.mover.go({spot.map,spot.at,0,"task="+std::to_string(t.id)+" npc="+std::to_string(code)})){
+                        moving_=true;probe_point_.reset();probe_after_=0;return drive_mover(io);
+                    }
                 block("target NPC not reachable through verified level-eligible gates");return TickResult::idle;
             }
-            moving_=true;return drive_mover(io);
+            float best=std::numeric_limits<float>::max();
+            for(const auto& [id,npc]:world.population.residents)
+                if(npc&&npc->number(2)==code){
+                    geo::Position p{float(npc->number(5)),float(npc->number(6))};
+                    auto d=(here-p).length();if(d<best&&(*target-p).length()<=arrival_tolerance()){best=d;actor=id;}
+                }
+            if(probe_task_!=t.id||probe_map_!=map||probe_npc_!=code){
+                probe_task_=t.id;probe_map_=map;probe_npc_=code;probe_next_=0;probe_after_=0;probe_point_.reset();
+            }
+            if(actor>=0||use){
+                if(actor>=0&&probe_point_&&(here-*probe_point_).length()<=arrival_tolerance()&&
+                   (here-*target).length()<=npc_probe_radius()+arrival_tolerance())target=here;
+                probe_point_.reset();probe_after_=0;
+            }else if(npc_probes()){
+                if(probe_point_)target=probe_point_;
+                if((here-*target).length()<=arrival_tolerance()){
+                    if(!probe_after_)probe_after_=now+reply_ms();
+                    if(now>=probe_after_){
+                        auto mark=landmark(map,code,here);
+                        const Walk walk{data_->map(map)};
+                        auto next=npc_probe(walk,*mark,here,npc_probe_radius(),arrival_tolerance(),probe_next_,npc_probes());
+                        if(next){probe_point_=next;target=next;probe_after_=0;
+                            std::cout<<"main-npc-probe=QUEUED task="<<t.id<<" npc="<<code<<" attempt="<<probe_next_<<"\n"<<std::flush;}
+                    }
+                }
+            }
+            if((here-*target).length()>arrival_tolerance()){
+                if(!ports_.mover.go({map,{int(target->x),int(target->y)},0,"task="+std::to_string(t.id)+" npc="+std::to_string(code)})){
+                    block("target NPC not reachable through verified level-eligible gates");return TickResult::idle;
+                }
+                moving_=true;return drive_mover(io);
+            }
         }
         if(!bag_settled(now)||!click_lock_over(now)){block("waiting for post-login bag rewrite before click");return TickResult::idle;}
         Pending p;
@@ -538,6 +559,8 @@ public:
             if(!rule){block(why);return TickResult::idle;}
             p.use=plan_use(t,*active,*rule,world,observed_.serial());
             if(!p.use){block("item use preconditions not verified");return TickResult::idle;}
+            // Dùng thẳng (choice 0): server không mở hộp thoại vật phẩm, chờ ngay tiến độ và túi.
+            p.use->selected=rule->choice==0;
             const ktmcore::session::Outgoing out{io.schema,view.session.role_id,true};
             packet=out.use({p.use->item_db});
             if(!packet){block("core refused item use packet");return TickResult::idle;}

@@ -143,6 +143,12 @@ struct QuestDef {
     // monster_drop vẫn dùng target_item/drop_percent ở trên; target_items khi đó chứa đúng món đó.
     std::vector<ItemCount> target_items;
     std::optional<Point> target_pos;       // TargetPos "x|y"; "-1|-1" hoặc "0|0" = không có
+    // use_item (TaskType 4, contract dùng vật phẩm tại chỗ): dùng target_count lần vật phẩm target_items[0] (PropsName).
+    // Chỗ dùng như client (KTGlobal_Quest.cs:913-1140): target_pos ở target_map nếu có, không thì chỗ đặt finish_npc
+    // (client hiện "Sử dụng [vật phẩm] tại <map> (x, y)" với x, y là ô lưới của NPC trả, ví dụ nhiệm vụ 236 hiện (319, 257)
+    // là Đường Phi 493 ở (6399, 5149) map 63). Server tăng tiến độ khi script của vật phẩm gọi Player.RemoveItem
+    // (KTLuaLib_Player.cs:589-604 -> ProcessTask.cs:1225-1342); tính ô gần TargetPos nhưng không dùng kết quả (:1283-1287),
+    // không kiểm map.
     std::string question;                  // QuestionTable nguyên văn (câu hỏi|đáp án, '#' đánh dấu đáp án đúng)
     // Thưởng khi trả: dùng để kiểm túi đủ chỗ trước khi trả và xác nhận server đã trả đúng.
     struct Reward {
@@ -221,6 +227,9 @@ enum class NpcServiceKind : int {
     enhance = 3,
     // B4. Vật phẩm có script: nhánh hội thoại của :OnSelection gọi Player.RemoveItem(player, item:GetID()), tức là
     // nhánh thật sự dùng vật phẩm (ví dụ Item/Common/PhaoHoa.lua lựa chọn 1). Chỉ có dịch vụ mở bằng vật phẩm.
+    // Contract dùng vật phẩm tại chỗ: :OnUse gọi thẳng Player.RemoveItem(player, item:GetID()) ở mức ngoài cùng (không
+    // nằm trong if, vòng lặp) thì cũng là consume, selections rỗng: gửi gói dùng vật phẩm là xong, server không mở hội
+    // thoại (ví dụ Item/Common/TrangSach.lua, ScriptID 200075, vật phẩm 1702 của nhiệm vụ 236).
     consume = 4,
     // Đi đường an toàn. Nhánh hội thoại gọi player:ChangeScene(map, x, y) (LuaSystem/Entities/Object/Lua_Player.cs:384),
     // ví dụ Xa Phu NPC/Common/XaPhu.lua (ScriptID 13): OnOpen thêm 101 Thành Thị, 102 Tân Thủ Thôn, 103 Môn Phái;
