@@ -95,7 +95,9 @@ class GearOutfitter final : public Outfitter {
     // đang đứng). any false: không mua, không cường hóa.
     struct Reach { bool any=false; std::map<int,int> hops; };
     // Giá và ItemID của món bước weapon, empty_slot, upgrade đang chờ đủ tiền, theo loại tiền (luật tiền: spare_money).
-    using Waiting=std::map<std::string,std::pair<std::int64_t,int>>;
+    // step, reserve: bước đang chờ và khoản giữ của chính bước đó (ghi vào main-outfit=READY reason=money).
+    struct Wait{std::int64_t price=0;int item=0;GearStep step=GearStep::weapon;std::int64_t reserve=0;};
+    using Waiting=std::map<std::string,Wait>;
 
     void block(std::string why){
         if(why!=last_block_){std::cout<<"main-outfit=BLOCKED reason="<<why<<"\n"<<std::flush;last_block_=why;}
@@ -240,9 +242,13 @@ class GearOutfitter final : public Outfitter {
     std::int64_t money_of(const ktmcore::session::World& w,const std::string& currency)const{
         return currency=="bound_silver"?balance(w,0):currency=="silver"?balance(w,1):0;
     }
+    // Khoản giữ của một bước (contract "Luật tiền"): vũ khí đúng loại và ô trống là đồ cơ bản, giữ riêng.
+    std::int64_t reserve_of(GearStep step)const{
+        return key(step==GearStep::weapon||step==GearStep::empty_slot?"buy_gear_basic_reserve":"buy_gear_reserve");
+    }
     std::int64_t spare(const ktmcore::session::World& w,const std::string& currency,const Waiting& waiting)const{
         const auto it=waiting.find(currency);
-        return spare_money(money_of(w,currency),key("buy_gear_reserve"),it==waiting.end()?0:it->second.first,signals_.supplies_short);
+        return spare_money(money_of(w,currency),reserve_of(GearStep::enhance),it==waiting.end()?0:it->second.price,signals_.supplies_short);
     }
 
     // ----- Lập kế hoạch -----
@@ -298,7 +304,9 @@ class GearOutfitter final : public Outfitter {
         if(shop.slots.empty())return std::nullopt;
         shop.map_hops=where.hops;shop.need=need;
         shop.money={{"bound_silver",balance(w,0)},{"silver",balance(w,1)}};
-        shop.allow_silver=trade_silver();shop.max_spend=key("buy_max_spend");shop.reserve=key("buy_gear_reserve");
+        shop.allow_silver=trade_silver();shop.max_spend=key("buy_max_spend");
+        const auto step=need==GearShopping::Need::empty_slot?GearStep::empty_slot:GearStep::upgrade;
+        shop.reserve=reserve_of(step);
         const auto owned=gear(rows);
         // gear_to_buy duyệt mọi ItemDef nên chỉ tính lại khi đầu vào đổi. Tiền đổi sau mỗi lần nhặt đồ, nên trước hết tính
         // như không giới hạn tiền (khóa không có số dư) rồi kiểm món đó có đủ tiền; chỉ khi không đủ mới tính lại theo số dư.
@@ -334,7 +342,7 @@ class GearOutfitter final : public Outfitter {
             const auto it=shop.money.find(o.currency);
             const auto price=shop_cost(o.price,o.discount,1);
             if(it==shop.money.end()||price+shop.reserve>it->second){
-                waiting.try_emplace(o.currency,price,o.item);
+                waiting.try_emplace(o.currency,Wait{price,o.item,step,shop.reserve});
                 std::ostringstream m;m<<k.str()<<'|';for(const auto& [cur,v]:shop.money)m<<cur<<':'<<v<<',';
                 if(m.str()!=memo.money){memo.money=m.str();memo.paid=pick(shop);}
                 chosen=memo.paid;
@@ -391,7 +399,7 @@ class GearOutfitter final : public Outfitter {
         j.repute_have=shop.repute[chosen->offer.repute];
         return j;
     }
-    // Bước weapon: mặc vũ khí hợp trong túi; thiếu thì mua (buy_weapon, có dịp, đủ tiền sau buy_gear_reserve); không
+    // Bước weapon: mặc vũ khí hợp trong túi; thiếu thì mua (buy_weapon, có dịp, đủ tiền sau buy_gear_basic_reserve); không
     // mua được mà kỹ năng cho tay không thì tháo vũ khí sai loại.
     std::optional<Job> step_weapon(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who,
                                    const std::set<int>& cats,const std::vector<Gear>& owned,
@@ -409,13 +417,14 @@ class GearOutfitter final : public Outfitter {
             auto offer=weapon_to_buy(who,cats,where.hops);
             if(offer&&!skip_buy_.contains(offer->item)){
                 const auto price=shop_cost(offer->price,offer->discount,1);
-                if(price+key("buy_gear_reserve")<=money_of(w,offer->currency)){
+                const auto reserve=reserve_of(GearStep::weapon);
+                if(price+reserve<=money_of(w,offer->currency)){
                     Job j;j.kind=Job::Kind::buy;j.item=offer->item;j.slot=3;
                     j.goal={*offer,int(std::min<std::int64_t>(counts(rows)[offer->item]+1,INT_MAX)),0,trade_silver(),
                             "outfit weapon category for route "+std::to_string(who.route)};
                     return j;
                 }
-                waiting.try_emplace(offer->currency,price,offer->item);
+                waiting.try_emplace(offer->currency,Wait{price,offer->item,GearStep::weapon,reserve});
             }
         }
         // Kỹ năng cho tay không (WeaponLimit 11) mà đang cầm vũ khí sai loại, không có và không mua được món hợp: tháo.
@@ -633,8 +642,8 @@ class GearOutfitter final : public Outfitter {
         gate_=false;
         std::ostringstream out;out<<"main-outfit=READY task="<<gate_task_;
         if(!waiting.empty()){
-            const auto& [price,item]=waiting.begin()->second;
-            out<<" result=limited reason=money item="<<item<<" price="<<price;
+            const auto& wait=waiting.begin()->second;
+            out<<" result=limited reason=money item="<<wait.item<<" price="<<wait.price<<" step="<<gear_step_name(wait.step)<<" reserve="<<wait.reserve;
         }else{
             std::map<int,int> anywhere;
             for(const auto& sv:data_->services(c::NpcServiceKind::shop))anywhere.emplace(sv.map,0);

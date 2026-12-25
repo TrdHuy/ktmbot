@@ -35,9 +35,6 @@ if(BUILD_TESTING)
   target_compile_definitions(ktmbot-gameplay-economy-gear-criteria-test PRIVATE
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
-  if(KTMBOT_BASIC_RESERVE_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-economy-gear-criteria-test PRIVATE KTMBOT_BASIC_RESERVE_CRITERIA)
-  endif()
   add_test(NAME module_gameplay_economy_gear_criteria COMMAND ktmbot-gameplay-economy-gear-criteria-test)
   # Config server thật: chạy với -DKTMBOT_SERVER_CONFIG=<resources/Config>; không đặt thì bỏ qua (mã 77).
   add_executable(ktmbot-gameplay-economy-gear-real-config-test tests/gear_real_config_test.cpp)

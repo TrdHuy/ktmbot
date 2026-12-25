@@ -259,9 +259,8 @@ Tiêu chí xong (cờ `KTMBOT_REPUTE_CRITERIA`, PR cài đặt bỏ cờ):
 
 ## Khoản giữ cho đồ cơ bản (KiemTheMobile#264, `x-version` 9)
 
-Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 9. Outfitter chưa đọc khóa
-này cho tới PR cài đặt, nên riêng PR contract không đổi hành vi. File ghi đè đang đặt `buy_gear_reserve` vẫn giữ giá trị,
-nhưng từ PR cài đặt giá trị đó chỉ còn áp cho `upgrade`, `repute`, `enhance`.
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 9. File ghi đè
+đang đặt `buy_gear_reserve` vẫn giữ giá trị, nhưng giá trị đó chỉ còn áp cho `upgrade`, `repute`, `enhance`.
 
 | Khóa | Nhóm | Kiểu | Mặc định | Ý nghĩa |
 |---|---|---|---|---|
@@ -280,7 +279,7 @@ Với mặc định hiện nay, không khoản nào ở trên cần bạc thư�
 `food_money = bound_then_silver`: đủ hai lần mua `food_batch` 5 phần thức ăn và `potion_stock` 5 bình loại 1 bạc
 (2 × 10 = 20), không đủ cho loại thuốc, thức ăn đắt hơn (20 bạc trở lên mỗi phần, có từ cấp 2). Bot có 500 bạc thường mua đủ 10 món còn 490.
 
-Tiêu chí xong (cờ `KTMBOT_BASIC_RESERVE_CRITERIA`, PR cài đặt bỏ cờ): `module_gameplay_economy_gear_criteria`, ca 9 trong
+Tiêu chí xong (đã bỏ cờ, chạy ở mọi lần build): `module_gameplay_economy_gear_criteria`, ca 9 trong
 `src/gameplay/economy/tests/gear_criteria_test.cpp`.
 
 ## Ranh giới: cái gì là hành vi
