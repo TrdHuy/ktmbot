@@ -163,6 +163,9 @@ Hành vi:
 
 1. Đòn đóng `no-effect=hit-other-target` thì đếm thêm một, log `main-hunt=BLOCKED actor=<con chắn> monster= x= y= distance=
    skill= casts=<đếm>/<hunt_blocked_limit> task=`. Vẫn đổi mục tiêu và đánh tiếp ngay (#267). Đòn trúng mục tiêu thì đếm lại từ 0.
+   Có quái nhiệm vụ đứng **trước** con chắn thì đánh nó, không dời, log `main-hunt=FRONT actor= blocked-by= task=`. Đứng trước là
+   hình chiếu của con chắn lên đường đạn xa hơn mục tiêu. Gần bot hơn nhưng ở phía ngược lại thì vẫn bị chắn. Chọn kiểu này mà
+   vẫn trượt thì bỏ con đó và đếm tiếp.
 2. Đủ `hunt_blocked_limit` đòn liên tiếp:
    - con chắn là quái nhiệm vụ đánh được thì đánh luôn nó, log `main-hunt=FOCUS`;
    - không thì đi hết một chặng tới chỗ nằm ngoài vùng đuổi quanh con chắn (600 cộng khoảng cách lúc nó chắn). Chọn chỗ
