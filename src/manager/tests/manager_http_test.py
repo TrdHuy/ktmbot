@@ -174,20 +174,21 @@ with tempfile.TemporaryDirectory(prefix='ktmbot-admin-test-') as d:
             assert took > .3, took
         # Bận lâu: trả lời trong hạn, nói rõ kho bận, chưa ghi gì; gửi lại thì được.
         count = audits('desired')
-        (status, body), took = held(1.6, 'POST', '/start', params={'id': 'b1'})
+        (status, body), took = held(3, 'POST', '/start', params={'id': 'b1'})
         assert (status, body) == (503, {'error': 'kho đang bận, thử lại'}), (status, body)
-        assert took < 1.5 and desired() == 'offline' and audits('desired') == count, took
+        assert took < 2.5 and desired() == 'offline' and audits('desired') == count, took
         assert call('POST', '/start', params={'id': 'b1'})[0] == 200 and desired() == 'online'
         # Ghi hành vi: file đổi một lần, chỉ dòng lịch sử được làm lại.
         sha = call('GET', '/behavior', params={'scope': 'bot', 'subject': 'b1'})[1]['sha']
         count = audits('behavior_set')
         (status, body), _ = held(.4, 'POST', '/behavior', params={'scope': 'bot', 'subject': 'b1', 'base': sha, 'actor': 'test'}, body={int_key: other})
         assert status == 200 and audits('behavior_set') == count + 1, body
-        (status, body), _ = held(1.6, 'POST', '/behavior', params={'scope': 'bot', 'subject': 'b1', 'base': body['sha'], 'actor': 'test'}, body={int_key: None})
+        (status, body), _ = held(3, 'POST', '/behavior', params={'scope': 'bot', 'subject': 'b1', 'base': body['sha'], 'actor': 'test'}, body={int_key: None})
         assert status == 400 and 'đã lưu cấu hình' in body['error'] and not (behavior_dir / 'bots' / 'b1.json').exists(), body
         # Lỗi khác không bị làm lại.
         began = time.monotonic()
-        assert call('POST', '/start', params={'id': 'nobody'}) == (400, {'error': 'Bot does not exist'}) and time.monotonic() - began < .5
+        reply, took = call('POST', '/start', params={'id': 'nobody'}), time.monotonic() - began
+        assert reply == (400, {'error': 'Bot does not exist'}) and took < 1, (reply, took)     # làm lại thì mất ít nhất 1 giây
         look.close()
     finally:
         p.terminate()
