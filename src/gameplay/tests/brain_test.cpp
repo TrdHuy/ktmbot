@@ -45,10 +45,12 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     return r.config;
 }
 struct Counts { unsigned ticks=0,observed=0,configs=0,interrupted=0; bool wants=false;
-                 std::shared_ptr<const c::BehaviorConfig> config; g::ClickClock* clicks=nullptr; int send=0; };
+                 std::shared_ptr<const c::BehaviorConfig> config; g::ClickClock* clicks=nullptr; int send=0;
+                 unsigned signals=0; g::OutfitSignals last{true,1,9,true}; };
 struct MockOutfitter final : g::Outfitter {
     Counts& n;explicit MockOutfitter(Counts& c):n(c){}
     bool wants_turn(const c::GameIo&)const override{return n.wants;}
+    void set_signals(const g::OutfitSignals& s)override{++n.signals;n.last=s;}
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg)override{++n.configs;n.config=std::move(cfg);}
     c::TickResult tick(c::GameIo& io)override{
         ++n.ticks;
@@ -121,6 +123,9 @@ int main(int argc,char** argv){try{
               "set_behavior_config chuyển đúng bản cho Outfitter và Crafter");
         check(r.tick()!=c::TickResult::failed,"có config thì không failed");
         check(r.outfit.ticks==0,"Outfitter không xin lượt thì không được tick");
+        // Contract trang-bi-theo-cap: mỗi nhịp bộ não chuyển Survival::supplies_short, Hunter::fight_ms cho Outfitter (GameData
+        // rỗng: không có thức ăn, bình nào để thiếu; Hunter chưa đánh).
+        check(r.outfit.signals>=1&&!r.outfit.last.supplies_short&&r.outfit.last.fight_ms==0&&r.outfit.last.hunt_task==0&&!r.outfit.last.points_pending,"Outfitter nhận tín hiệu trước wants_turn");
         r.outfit.wants=true;
         check(r.tick()==c::TickResult::working&&r.outfit.ticks==1,"Outfitter xin lượt khi hoạt động rảnh thì được tick");
         const auto next=behavior(R"({"food_min": 3})");

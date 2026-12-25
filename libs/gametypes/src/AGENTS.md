@@ -77,6 +77,10 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
   (`ReqPropType`, `ReqPropValue`), `BuffID` (-1 thành 0), `DeductOnUse`, `ScriptID` (-1 thành 0), `IsArtifact`,
   `MedicineProp` (`MagicName`, `Value`, `Time * 1000 / 18`), `GreenProp` rồi `HiddenProp` (`MagicName`, `MagicLevel`).
   ItemID trùng giữa các file là lỗi nạp như server (`ToDictionary`, `ItemManager.cs:780`). `items()` theo ItemID tăng.
+  Contract trang-bi-theo-cap: thêm `ListBasicProp` thành `ItemDef::basic` theo `Index` tăng (`BasicPropType`,
+  `BasicPropPA{1,2,3}Min`/`Max`, thiếu thuộc tính thì -1), để module economy tính chỉ số cơ bản thật của từng món
+  (Min + độ lệch server ghi trong `GoodsData.Props`, `ItemManager.cs:1146-1197`). Tiêu chí xong: `gamedata_gear`
+  (`src/tests/gear_load_test.cpp`, đã bỏ cờ `KTMBOT_GEAR_CRITERIA`).
 - Cửa hàng (`offers(item)`): `Config/KT_Shop/ShopTab.xml` (`ShopID`, `MoneyType` 0/1/2/3 thành
   `bound_silver`/`silver`/`coin`/`bound_coin`, `Discount`, danh sách `<ShopItem>`) nối `ShopItem.xml` (`ID`, `ItemID`,
   `Bind`, `GoodsIndex`/`GoodsPrice` đổi vật phẩm, `LimitType`, `LimitValue`), nối dịch vụ `shop` (B3) có
@@ -299,3 +303,29 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
   `gamedata_army`) với config thu nhỏ: chỉ nhiệm vụ đúng loại, đúng thứ tự, `quest(id)` của từng ID có `kind` đó;
   kind không có nhiệm vụ thì rỗng; server thêm nhiệm vụ Nghĩa Quân thì nạp lại thấy ngay. `real_config_probe` in số
   nhiệm vụ mỗi loại; với config server hiện tại mong đợi 151 nhiệm vụ loại 2, mọi `accept_npc = finish_npc = 3573`.
+
+## Contract trang-bi-theo-cap: tín hiệu cho Outfitter (`ports.hpp`)
+
+- `OutfitSignals{supplies_short, fight_ms}` và `Outfitter::set_signals`: bộ não điền mỗi nhịp trước `wants_turn`,
+  `tick` của Outfitter, để economy biết điều của module khác mà không include module anh em.
+- `Survival::supplies_short(io)`: thức ăn hoặc bình dùng được dưới ngưỡng mua lại của config, kể cả khi chưa tới lúc
+  đi mua; Outfitter không tiêu tiền dư cho đồ danh vọng, cường hóa khi true.
+- `Hunter::fight_ms(now)`: đã đánh mục tiêu hiện tại bao lâu từ đòn đầu server nhận; 0 khi không đánh. Dịp `weak` của
+  `buy_gear_occasions` dùng với `weak_kill_ms`.
+- PR contract chỉ có khai báo và bản giữ chỗ trong cài đặt (`fight_ms` 0, `supplies_short` true, `set_signals` bỏ qua);
+  PR cài đặt điền. Tiêu chí ở `src/gameplay/economy/AGENTS.md` mục "Thứ tự bước, dịp mua, luật tiền".
+- Cổng sẵn sàng (`ready_gate`): `OutfitSignals::hunt_task`, `OutfitSignals::points_pending` và
+  `Builder::points_pending(io)` (còn điểm tiềm năng, kỹ năng Builder sẽ tự cộng, hoặc đang chờ xác nhận). Bản giữ chỗ
+  của PR contract trả false.
+
+## Contract do-danh-vong: món cần danh vọng, cửa hàng của phái
+
+- `ShopOffer::repute`, `repute_level` (ShopItem `ReputeDBID`, `ReputeLevel`, -1 khi không cần), `faction` (phái mà dịch
+  vụ shop đòi, 0 = mọi phái), `other_limits` (`OfficialLevel`, `Honor`, `TongFund` khác -1 hoặc ShopTab có
+  `TimeSaleStart`/`TimeSaleEnd`). `restricted = other_limits || repute != -1 || faction != 0`, giữ nghĩa cũ cho chỗ chưa
+  xét danh vọng, phái.
+- Dịch vụ shop từ Lua: lời gọi `Player.OpenShop(npc, player, N)` nằm trong nhánh `player:GetFactionID() == F` (chuỗi
+  if/elseif, như `NPC/Common/QuanQuanNhu.lua`) là một dịch vụ với `NpcService::faction` F và `ShopOffer::faction` F; mỗi
+  lời gọi một dịch vụ, cùng đường lựa chọn. Nhánh không gọi OpenShop thì không có dịch vụ. Lời gọi trong điều kiện khác
+  vẫn bỏ như trước (không đoán).
+- Test tiêu chí: `gamedata_repute` (`src/tests/repute_load_test.cpp`, đã bỏ cờ `KTMBOT_REPUTE_CRITERIA`).

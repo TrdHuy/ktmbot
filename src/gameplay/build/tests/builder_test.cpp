@@ -190,10 +190,13 @@ static void rejected(){
 
 // Đã vào phái: hỏi 50001, một gói 516 đúng split_potential của nhánh, rồi 45001 theo plan_skill_points.
 static void points(){
+    // Contract trang-bi-theo-cap (cổng sẵn sàng): points_pending.
+    auto pending=[](Bot& x){return x.w.with([&](c::GameIo& io){return x.b->points_pending(io);});};
     Bot bot(data());
     bot.w.bind(1,10,10,{},10,7);   // role_id 17: 17 % 2 = 1 -> nhánh thứ hai (Bổng Cái, ngoại công)
     bot.w.tick(*bot.b);
     check(bot.w.sent==std::vector<int>{50001},"chưa biết điểm còn lại thì hỏi server");
+    check(pending(bot),"points_pending: chưa biết điểm tiềm năng còn lại thì coi là còn");
     ktmcore::session::WorldEvent ev;
     ev.profile.row=s::Object{{1,{s::Object{{1,{I(10)}}}}}};
     bot.w.with([&](c::GameIo& io){bot.b->observe({50001,{}},ev,io);return 0;});
@@ -208,6 +211,10 @@ static void points(){
     bot.w.with([&](c::GameIo& io){bot.b->observe({516,{}},ack,io);return 0;});
     bot.w.tick(*bot.b);
     check(bot.w.outcomes.back()==c::RequestPhase::confirmed,"516 xác nhận bằng 1:role và điểm còn lại giảm đúng");
+    check(!pending(bot),"points_pending: hết điểm tiềm năng, không có điểm kỹ năng thì false");
+    Bot off(data(),false,0,R"("potential_auto":false,"skill_auto":false)");
+    off.w.bind(1,10,10,{},10,7);off.w.tick(*off.b);
+    check(!pending(off),"points_pending: potential_auto, skill_auto tắt thì false");
 
     // Nhánh nội công chỉ định: Ngoại công và Nội công chia đều.
     Bot inner(data());

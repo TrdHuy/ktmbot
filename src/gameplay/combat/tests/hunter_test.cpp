@@ -78,6 +78,17 @@ static void cast_receipts(){
         hit(f);ack(f);f.w.tick(*f.h,10);
         check(phases(f.w,c::RequestPhase::confirmed)==1&&!f.h->status().busy,"trúng trước ACK: xác nhận");
     }
+    {   // Contract trang-bi-theo-cap: fight_ms tính từ đòn đầu server nhận vào mục tiêu, về 0 khi bỏ mục tiêu.
+        Fight f({1,194},true);
+        check(f.h->fight_ms(f.w.now)==0,"chưa có đòn được nhận: 0");
+        check(f.cast()==194,"gửi đòn");
+        check(f.h->fight_ms(f.w.now+1000)==0,"đòn chưa được nhận: 0");
+        ack(f);hit(f);f.w.tick(*f.h,10);
+        const auto start=f.w.now;
+        check(f.h->fight_ms(start+5000)==5000,"đánh cùng mục tiêu: tăng theo thời gian");
+        f.h->stop();
+        check(f.h->fight_ms(start+5000)==0,"stop: về 0");
+    }
     {   // ACK trùng: bằng chứng mâu thuẫn, dừng, indeterminate, không gửi lại.
         Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
         ack(f);ack(f);hit(f);

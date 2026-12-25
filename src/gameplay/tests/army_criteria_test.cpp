@@ -49,6 +49,7 @@ struct Counts { unsigned ticks=0,observed=0,configs=0,interrupted=0; bool wants=
 struct MockOutfitter final : g::Outfitter {
     Counts& n;explicit MockOutfitter(Counts& c):n(c){}
     bool wants_turn(const c::GameIo&)const override{return n.wants;}
+    void set_signals(const g::OutfitSignals&)override{}
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg)override{++n.configs;n.config=std::move(cfg);}
     c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{++n.observed;}
