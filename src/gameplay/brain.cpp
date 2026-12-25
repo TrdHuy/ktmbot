@@ -270,7 +270,13 @@ public:
             if(r!=TickResult::idle)return TickResult::working;
         }
         // Contract trang-bi-theo-cap: Outfitter biết thiếu thức ăn, bình (luật tiền) và thời gian đánh một con (dịp weak).
-        outfitter_->set_signals({survival_->supplies_short(io),hunter_->fight_ms(io.now_ms)});
+        // Cổng sẵn sàng: nhiệm vụ săn, giết quái của hoạt động đang chạy (như focus của Sống sót) và điểm Builder chưa cộng.
+        {
+            const auto* r=running();const auto f=(r?r:main_quest_.get())->focus();
+            const bool hunt=f&&(f->target==contracts::QuestTarget::kill_monster||f->target==contracts::QuestTarget::monster_drop);
+            outfitter_->set_signals({survival_->supplies_short(io),hunter_->fight_ms(io.now_ms),hunt?f->task:0,
+                                     builder_->points_pending(io)});
+        }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
         if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&goods_.ready(io.now_ms,GoodsGap::modify_ms)&&
                                        outfitter_->wants_turn(io))){

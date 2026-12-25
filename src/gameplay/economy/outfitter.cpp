@@ -81,11 +81,14 @@ class GearOutfitter final : public Outfitter {
     mutable bool window_=false,weak_window_=false,hp_known_=false,dead_=false;
     mutable std::vector<std::uint64_t> deaths_;
     mutable std::uint64_t weak_after_=0;
+    // Cổng sẵn sàng (ready_gate): lượt đang mở, nhiệm vụ săn đã thấy gần nhất.
+    mutable bool gate_=false;
+    mutable int gate_task_=0,last_hunt_=0;
     // Nơi được mua, cường hóa ở lần lập kế hoạch này: lượt mua đang mở (buy_gear_max_hops chặng) hoặc dịp town (map
     // đang đứng). any false: không mua, không cường hóa.
     struct Reach { bool any=false; std::map<int,int> hops; };
-    // Giá món của bước weapon, empty_slot, upgrade đang chờ đủ tiền, theo loại tiền (luật tiền: spare_money).
-    using Waiting=std::map<std::string,std::int64_t>;
+    // Giá và ItemID của món bước weapon, empty_slot, upgrade đang chờ đủ tiền, theo loại tiền (luật tiền: spare_money).
+    using Waiting=std::map<std::string,std::pair<std::int64_t,int>>;
 
     void block(std::string why){
         if(why!=last_block_){std::cout<<"main-outfit=BLOCKED reason="<<why<<"\n"<<std::flush;last_block_=why;}
@@ -180,6 +183,13 @@ class GearOutfitter final : public Outfitter {
         window_=true;weak_window_=why=="weak";cached_valid_=false;
         std::cout<<"main-outfit=OCCASION kind="<<why<<"\n"<<std::flush;
     }
+    bool gate_has(std::string_view check)const{
+        const auto& v=config_->list("ready_gate_checks");return std::find(v.begin(),v.end(),check)!=v.end();
+    }
+    void open_gate(int task)const{
+        if(!gate_)std::cout<<"main-outfit=READY-CHECK task="<<task<<"\n"<<std::flush;
+        gate_=true;gate_task_=task;cached_valid_=false;
+    }
     void close_window(std::uint64_t now)const{
         if(!window_)return;
         window_=false;
@@ -193,7 +203,10 @@ class GearOutfitter final : public Outfitter {
         const auto& w=*io.view.server_state;const auto now=io.now_ms;
         if(!seen_||!c::same_authority(*seen_,io.view.session)){seen_=io.view.session;open_window("login");}
         const auto level=w.character.role.number(5),faction=w.character.role.number(4);
-        if(seen_level_>=0&&level>seen_level_)open_window("level_up");
+        const bool ready=config_->flag("ready_gate");
+        if(seen_level_>=0&&level>seen_level_){open_window("level_up");if(ready)open_gate(signals_.hunt_task);}
+        // Cổng sẵn sàng: hoạt động bắt đầu một nhiệm vụ săn, giết quái chưa thấy.
+        if(signals_.hunt_task!=0&&signals_.hunt_task!=last_hunt_){if(ready)open_gate(signals_.hunt_task);last_hunt_=signals_.hunt_task;}
         if(seen_faction_==0&&faction>0)open_window("faction_join");
         seen_level_=level;seen_faction_=faction;
         if(const auto h=hp(w)){
@@ -207,9 +220,10 @@ class GearOutfitter final : public Outfitter {
         if(bot_weak(deaths_,now,fight,{int(key("weak_deaths")),ms("weak_deaths_window_ms"),ms("weak_kill_ms")}))
             open_window("weak");
     }
-    Reach reach(const ktmcore::session::World& w,const Wearer& who)const{
+    // with_gate: tính cả lượt sẵn sàng (cho bước có trong ready_gate_checks).
+    Reach reach(const ktmcore::session::World& w,const Wearer& who,bool with_gate)const{
         Reach r;const int map=int(w.character.role.number(12));
-        if(window_){r.any=true;r.hops=map_hops(map,who.level,int(key("buy_gear_max_hops")));return r;}
+        if(window_||(with_gate&&gate_)){r.any=true;r.hops=map_hops(map,who.level,int(key("buy_gear_max_hops")));return r;}
         const auto* info=data_->map(map);
         if(occasion("town")&&info&&listed("buy_gear_town_map_types",info->type)){r.any=true;r.hops={{map,0}};}
         return r;
@@ -220,7 +234,7 @@ class GearOutfitter final : public Outfitter {
     }
     std::int64_t spare(const ktmcore::session::World& w,const std::string& currency,const Waiting& waiting)const{
         const auto it=waiting.find(currency);
-        return spare_money(money_of(w,currency),key("buy_gear_reserve"),it==waiting.end()?0:it->second,signals_.supplies_short);
+        return spare_money(money_of(w,currency),key("buy_gear_reserve"),it==waiting.end()?0:it->second.first,signals_.supplies_short);
     }
 
     // ----- Lập kế hoạch -----
@@ -312,7 +326,7 @@ class GearOutfitter final : public Outfitter {
             const auto it=shop.money.find(o.currency);
             const auto price=shop_cost(o.price,o.discount,1);
             if(it==shop.money.end()||price+shop.reserve>it->second){
-                waiting.try_emplace(o.currency,price);
+                waiting.try_emplace(o.currency,price,o.item);
                 std::ostringstream m;m<<k.str()<<'|';for(const auto& [cur,v]:shop.money)m<<cur<<':'<<v<<',';
                 if(m.str()!=memo.money){memo.money=m.str();memo.paid=pick(shop);}
                 chosen=memo.paid;
@@ -348,7 +362,7 @@ class GearOutfitter final : public Outfitter {
                             "outfit weapon category for route "+std::to_string(who.route)};
                     return j;
                 }
-                waiting.try_emplace(offer->currency,price);
+                waiting.try_emplace(offer->currency,price,offer->item);
             }
         }
         // Kỹ năng cho tay không (WeaponLimit 11) mà đang cầm vũ khí sai loại, không có và không mua được món hợp: tháo.
@@ -505,7 +519,10 @@ class GearOutfitter final : public Outfitter {
         const auto* r=route(factions,who.faction,who.route);
         const auto cats=r?route_weapon_categories(*data_,*r):std::set<int>{};
         const auto owned=gear(rows);
-        const auto where=reach(w,who);
+        // Lượt mua của dịp, dịp town (occ) cho mọi bước; lượt sẵn sàng chỉ cho bước có trong ready_gate_checks.
+        const auto occ=reach(w,who,false),gated=reach(w,who,true);
+        auto where_for=[&](GearStep st)->const Reach&{return gate_&&gate_has(gear_step_name(st))?gated:occ;};
+        const auto& where=occ;
         const bool equip=config_->flag("equip");
         std::vector<std::pair<std::int64_t,int>> picks;
         if(equip){
@@ -519,7 +536,7 @@ class GearOutfitter final : public Outfitter {
             if(auto it=done.find(step);it!=done.end())return it->second;
             std::optional<Job> j;
             switch(step){
-            case GearStep::weapon: if(equip)j=step_weapon(w,rows,who,cats,owned,picks,where,waiting);break;
+            case GearStep::weapon: if(equip)j=step_weapon(w,rows,who,cats,owned,picks,where_for(step),waiting);break;
             case GearStep::bag:
                 for(const auto& p:picks)if(p.second!=3){
                     Job e;e.kind=Job::Kind::equip;e.db=p.first;e.slot=p.second;
@@ -527,8 +544,8 @@ class GearOutfitter final : public Outfitter {
                     j=e;break;
                 }
                 break;
-            case GearStep::empty_slot: if(equip)j=plan_gear(w,rows,who,cats,where,GearShopping::Need::empty_slot,waiting);break;
-            case GearStep::upgrade: if(equip)j=plan_gear(w,rows,who,cats,where,GearShopping::Need::upgrade,waiting);break;
+            case GearStep::empty_slot: if(equip)j=plan_gear(w,rows,who,cats,where_for(step),GearShopping::Need::empty_slot,waiting);break;
+            case GearStep::upgrade: if(equip)j=plan_gear(w,rows,who,cats,where_for(step),GearShopping::Need::upgrade,waiting);break;
             case GearStep::enhance: break;   // xử lý riêng bên dưới
             }
             return done[step]=j;
@@ -546,8 +563,43 @@ class GearOutfitter final : public Outfitter {
             if(j)return j;
         }
         close_window(io.now_ms);
+        if(gate_)close_gate(w,who,cats,owned,waiting);
         if(config_->flag("sell"))if(auto j=plan_sell(w,rows,who))return j;
         return std::nullopt;
+    }
+    // Đóng lượt sẵn sàng và ghi kết quả vào nhật ký (contract: main-outfit=READY ...). money: món tốt hơn có bán trong
+    // tầm nhưng chưa đủ tiền; no_shop: vị trí còn trống (vũ khí: sai loại) mà món mặc được chỉ bán ở cửa hàng ngoài
+    // buy_gear_max_hops chặng. Vị trí không cửa hàng nào bán món mặc được thì bot không làm gì thêm được: không ghi.
+    void close_gate(const ktmcore::session::World& w,const Wearer& who,const std::set<int>& cats,
+                    const std::vector<Gear>& owned,const Waiting& waiting)const{
+        gate_=false;
+        std::ostringstream out;out<<"main-outfit=READY task="<<gate_task_;
+        if(!waiting.empty()){
+            const auto& [price,item]=waiting.begin()->second;
+            out<<" result=limited reason=money item="<<item<<" price="<<price;
+        }else{
+            std::map<int,int> anywhere;
+            for(const auto& sv:data_->services(c::NpcServiceKind::shop))anywhere.emplace(sv.map,0);
+            std::vector<std::string> slots;
+            const bool equip=config_->flag("equip");
+            bool fitted=cats.empty();
+            for(const auto& g:owned)if(g.slot==3)if(const auto* d=data_->item(g.item);d&&weapon_fits(d,cats))fitted=true;
+            if(equip&&gate_has("weapon")&&config_->flag("buy_weapon")&&!fitted&&weapon_to_buy(who,cats,anywhere))slots.emplace_back("weapon");
+            if(equip&&gate_has("empty_slot")&&config_->flag("buy_gear")){
+                GearShopping all;all.map_hops=anywhere;all.need=GearShopping::Need::empty_slot;all.allow_silver=trade_silver();
+                all.max_spend=std::numeric_limits<std::int64_t>::max()/4;
+                all.money={{"bound_silver",all.max_spend},{"silver",all.max_spend}};
+                for(const auto& name:config_->list("gear_slot_priority")){
+                    const int slot=slot_by_name(name);
+                    if(slot<0||slot==3)continue;
+                    all.slots={slot};
+                    if(gear_to_buy(*data_,who,cats,owned,all))slots.push_back(name);
+                }
+            }
+            if(slots.empty())out<<" result=ready";
+            else{out<<" result=limited reason=no_shop slots=";for(std::size_t i=0;i<slots.size();++i)out<<(i?",":"")<<slots[i];}
+        }
+        std::cout<<out.str()<<"\n"<<std::flush;
     }
     std::optional<Job> cached_plan(const GameIo& io)const{
         if(!cached_valid_||io.now_ms<cached_at_||io.now_ms-cached_at_>=ms("decision_ms")){
@@ -821,6 +873,7 @@ public:
         if(failed_||!config_)return false;
         notice(io);
         if(pending_||moving_||buying_||job_)return true;
+        if(gate_&&gate_has("points")&&signals_.points_pending)return true;
         return cached_plan(io).has_value();
     }
     TickResult tick(GameIo& io)override{
@@ -828,6 +881,10 @@ public:
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         rebind(io);
         notice(io);
+        // Cổng sẵn sàng: còn điểm Builder sẽ cộng thì giữ lượt, chưa làm gì (Builder đứng trước Outfitter mỗi nhịp).
+        if(!pending_&&!buying_&&!moving_&&!job_&&gate_&&gate_has("points")&&signals_.points_pending){
+            block("ready gate: chờ cộng hết điểm tiềm năng, kỹ năng");return TickResult::working;
+        }
         if(pending_)return tick_pending(io);
         if(buying_)return drive_buyer(io);
         if(moving_)return drive_mover(io);
