@@ -182,6 +182,8 @@ void ticket_case(){   // Ca thật: sau 3 đòn bị chắn thì rời xa Tinh A
     CHECK(f.longest_blocked()<=5,"không quá 5 đòn trúng con khác liên tiếp");
     CHECK(f.hits()>=20,"90 giây sau vẫn đánh trúng đều, được "+std::to_string(f.hits()));
     CHECK(f.count("main-hunt=RELOCATE")<=2,"không chạy qua lại");
+    CHECK(!f.logged("main-hunt=FOCUS actor=2130787940"),"Tinh Anh cùng mã quái nhiệm vụ: không bao giờ nhắm nó");
+    for(auto& x:f.shots)CHECK(x.target!=elite,"không nhắm Tinh Anh");
 }
 void far_home(){   // Chỗ ở của Tinh Anh nằm về phía bot dời tới: quãng đầu chưa thoát, quãng sau tính theo server thì thoát hẳn.
     Sim f;f.home={3300,3300};
@@ -215,7 +217,7 @@ void in_front(){   // QA 25/12/2026 23:31:16: quái mục tiêu đứng cạnh T
         CHECK(f.until([&]{return !f.m.goals.empty();},60)&&!f.get(900),"hạ xong, lại bị chắn thì mới dời");
     }
     {   Sim f;f.mob(901,back,615);
-        CHECK(f.until([&]{return !f.get(901);},60),"quái nhiệm vụ sát bot ở phía ngược lại: vẫn hạ được, không kẹt");
+        CHECK(f.until([&]{return !f.m.goals.empty();},20)&&f.shots.size()==3,"Tinh Anh và quái ngược phía thay nhau hứng đòn: đủ ba đòn thì dời");
     }
     {   // Đứng trước theo tọa độ bot thấy mà server vẫn báo trúng con chắn: không chọn mãi con đó.
         Sim f;f.mob(900,front,615);f.lie=true;
@@ -303,6 +305,23 @@ void killable(){   // Con chắn chính là quái nhiệm vụ thường: đánh
     CHECK(r.until([&]{return r.shots.size()==n+2;},15),"bị chắn rồi đánh tiếp");
     CHECK(r.shots[n].struck==elite&&r.shots[n+1].target==elite&&r.m.goals.empty()&&r.logged("main-hunt=FOCUS"),"đánh luôn con chắn");
 }
+void alternating(){   // Thử trên QA 175, 26/12/2026 00:58:45: hai quái nhiệm vụ 010 (cách 60) và 011 (cách 42) lệch nhau 74 độ, nhắm con
+    // nào cũng trúng con kia. Bot từng FOCUS lặp vòng 7 đòn vì mỗi lần FOCUS lại đếm từ đầu.
+    constexpr I m010=2130775010,m011=2130775011;
+    Sim f;auto& all=f.w.receiver.world.population.monsters;all.erase(elite);
+    f.mob(m010,{2822,3049},615);f.mob(m011,{2773,3089},615);f.mob(2130773390,{3480,3250},615);f.mob(2130773391,{3560,3190},615);
+    CHECK(f.until([&]{return !f.m.goals.empty();},20)&&f.shots.size()==3,"hai con thay nhau hứng đòn: đủ ba đòn thì dời");
+    CHECK(f.shots[0].target==m011&&f.shots[0].struck==m010,"đòn đầu trúng con kia");
+    CHECK(f.shots[1].target==m010&&f.shots[1].struck==m011,"nhắm ngay con vừa hứng đòn");
+    CHECK(f.shots[2].target==m011&&f.shots[2].struck==m010&&f.logged("casts=3/3"),"FOCUS không xóa bộ đếm");
+    CHECK(f.until([&]{return f.hits()>=10;},60)&&f.longest_blocked()<=5,"tới chỗ mới thì đánh trúng");
+    // Chỉ một con hứng đòn: nhắm nó ngay từ đòn thứ hai, không chờ đủ ba.
+    Sim g;auto& some=g.w.receiver.world.population.monsters;some.erase(elite);
+    CHECK(g.until([&]{return g.hits()==1;},10),"đang đánh một con ở xa");
+    g.mob(m010,{2822,3049},615);const auto n=g.shots.size();
+    CHECK(g.until([&]{return g.shots.size()==n+2;},15),"hai đòn kế");
+    CHECK(g.shots[n].struck==m010&&g.quest(g.shots[n+1])&&g.shots[n+1].target==m010&&g.m.goals.empty(),"trúng ngay con vừa chắn");
+}
 void configured(){   // hunt_blocked_limit chỉnh được, đọc ở mỗi quyết định.
     for(const std::size_t n:{1u,5u}){
         Sim f(",\"hunt_blocked_limit\":"+std::to_string(n));
@@ -312,6 +331,6 @@ void configured(){   // hunt_blocked_limit chỉnh được, đọc ở mỗi qu
 }
 }
 int main(){try{
-    ticket_case();far_home();in_front();once();cornered();relentless();free_again();killable();configured();
+    ticket_case();far_home();in_front();once();cornered();relentless();free_again();killable();alternating();configured();
     std::cout<<"combat-blocked=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-blocked=FAIL "<<e.what()<<"\n";return 1;}}

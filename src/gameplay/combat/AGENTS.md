@@ -167,15 +167,18 @@ Bot không cần bảng này lúc chạy: chiêu nào đã bị chắn thì bi�
 Hành vi:
 
 1. Đòn đóng `no-effect=hit-other-target` thì đếm thêm một, log `main-hunt=BLOCKED actor=<con chắn> monster= x= y= distance=
-   skill= casts=<đếm>/<hunt_blocked_limit> task=`. Vẫn đổi mục tiêu và đánh tiếp ngay (#267). Đòn trúng mục tiêu thì đếm lại từ 0.
-   Có quái nhiệm vụ đứng **trước** con chắn thì đánh nó, không dời, log `main-hunt=FRONT actor= blocked-by= task=`. Đứng trước là
-   hình chiếu của con chắn lên đường đạn xa hơn mục tiêu. Gần bot hơn nhưng ở phía ngược lại thì vẫn bị chắn. Chọn kiểu này mà
-   vẫn trượt thì bỏ con đó và đếm tiếp.
-2. Đủ `hunt_blocked_limit` đòn liên tiếp:
-   - con chắn là quái nhiệm vụ đánh được thì đánh luôn nó, log `main-hunt=FOCUS`;
-   - không thì đi hết một chặng tới chỗ nằm ngoài vùng đuổi quanh con chắn (600 cộng khoảng cách lúc nó chắn). Chọn chỗ
-     cạnh quái nhiệm vụ cũng nằm ngoài vùng đó trước để tới nơi là đánh được, rồi tâm bãi quái; mỗi nhóm gần bot trước. Log
-     `main-hunt=RELOCATE from=<con chắn> casts= x= y= to-x= to-y= away=<cách con chắn> task=`.
+   skill= casts=<đếm>/<hunt_blocked_limit> task=`. Vẫn đổi mục tiêu và đánh tiếp ngay (#267). Chỉ đòn trúng mục tiêu mới đếm lại từ 0;
+   đổi mục tiêu hay `FOCUS` thì không.
+   Con vừa hứng đòn là quái nhiệm vụ thường thì nhắm chính nó ngay ở đòn sau, log `main-hunt=FOCUS actor= casts= task=`. Quái
+   nhiệm vụ thường là đúng mã quái và loại 0; loại do server gửi cho từng con ở trường 17 của `MonsterData` (`Monster.cs:174`,
+   `MonsterAIType`: 1 Tinh Anh, 2 Thủ Lĩnh), nên Tinh Anh cùng mã quái không bao giờ bị nhắm.
+   Con chắn không phải quái nhiệm vụ thường mà có quái nhiệm vụ đứng **trước** nó thì đánh nó, không dời, log
+   `main-hunt=FRONT actor= blocked-by= task=`. Đứng trước là hình chiếu của con chắn lên đường đạn xa hơn mục tiêu.
+   Gần bot hơn nhưng ở phía ngược lại thì vẫn bị chắn. Chọn kiểu này mà vẫn trượt thì bỏ con đó và đếm tiếp.
+2. Đủ `hunt_blocked_limit` đòn liên tiếp, kể cả khi nhiều con thay nhau hứng đòn (với quái nhiệm vụ thường, đòn đầu tiên luôn
+   được nhắm lại một lần dù khóa đặt là 1): đi hết một chặng tới chỗ nằm ngoài vùng đuổi quanh con chắn (600 cộng khoảng cách
+   lúc nó chắn). Chọn chỗ cạnh quái nhiệm vụ cũng nằm ngoài vùng đó trước để tới nơi là đánh được, rồi tâm bãi quái; mỗi
+   nhóm gần bot trước. Log `main-hunt=RELOCATE from=<con chắn> casts= x= y= to-x= to-y= away=<cách con chắn> task=`.
 3. Bot không biết chỗ ở của con chắn, nên lần dời đầu có thể vẫn trong vùng đuổi. Dời xong mà đòn đầu vẫn bị chính nó chắn, hoặc
    sau này lại bị nó chắn đủ số đòn, thì dời xa thêm 600 nữa: chỗ ở của nó ở đâu thì chỗ này cũng ngoài vùng đuổi.
 4. Không chạy qua lại: không đứng và không chọn quái trong vùng đuổi quanh các chỗ đã rời khi còn quái chỗ khác, kể cả khi đã
