@@ -161,7 +161,7 @@ int main(int argc,char** argv){try{
             r.outfit.send=command;
             check(r.tick()==c::TickResult::working&&r.outfit.ticks==1,"Outfitter được lượt và gửi gói");
             check(!r.outfit.clicks->ready(r.now+418),"gói "+std::to_string(command)+" giữ nhịp click: 418 ms sau chưa được dùng vật phẩm");
-            check(r.outfit.clicks->ready(r.now+500),"đủ item_click_ms sau gói "+std::to_string(command)+" thì click được");
+            check(!r.outfit.clicks->ready(r.now+500)&&r.outfit.clicks->ready(r.now+600),"đủ item_click_ms cộng 100 ms sau gói "+std::to_string(command)+" thì click được");
         }
         {   Rig r;r.brain->set_behavior_config(behavior());
             r.outfit.wants=true;r.outfit.send=131;(void)r.tick();
@@ -176,8 +176,10 @@ int main(int argc,char** argv){try{
             check(r.tick()==c::TickResult::working&&r.outfit.ticks==1,"gửi gói túi đồ "+std::to_string(command));
             (void)r.tick();   // 600 ms sau
             check(r.outfit.ticks==1,"chưa đủ 1000 ms sau gói "+std::to_string(command)+" thì Outfitter chưa được lượt mặc đồ");
-            (void)r.tick();   // 1200 ms sau
-            check(r.outfit.ticks==2,"đủ 1000 ms thì Outfitter được lượt");
+            (void)r.tick();   // 1200 ms sau; gói có thể rời máy muộn nhất ở 600 ms (đầu nhịp kế tiếp)
+            check(r.outfit.ticks==1,"mới chắc 600 ms từ lúc gửi thật thì vẫn chờ");
+            (void)r.tick();(void)r.tick();   // 2400 ms sau
+            check(r.outfit.ticks==2,"đủ 1000 ms và phần dư thì Outfitter được lượt");
         }
     }
     std::cout<<"gameplay-brain=PASS checks="<<checks<<"\n";return 0;
