@@ -2,7 +2,7 @@
 // phẩm tại chỗ"). Chạy với -DKTMBOT_SERVER_CONFIG=<resources/Config>; không có tham số thì bỏ qua (mã 77).
 // Ca chạy thật (KiemTheMobile#238): bot dừng ở chính tuyến 236 "Tâm Pháp Mật Tịch 3/9" (SystemTasks.xml:140) vì không có
 // dịch vụ consume cho Trang Sách 1702. Không có danh sách nhiệm vụ viết tay: độ phủ lấy từ main_line().
-// Chỉ build khi bật -DKTMBOT_USE_ITEM_CRITERIA=ON.
+// Chạy ở mọi lần build (PR cài đặt đã bỏ cờ KTMBOT_USE_ITEM_CRITERIA).
 #include "../contract/gamedata.hpp"
 #include <iostream>
 #include <string>

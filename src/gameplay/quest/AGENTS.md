@@ -101,7 +101,7 @@ trong `:OnUse`, không qua hội thoại, nên không có dịch vụ consume B4
 - `target_count` > 1: mỗi lần dùng là một ý định riêng, lặp tới khi server báo đủ. Đủ tiến độ thì về `finish_npc` trả
   như mọi nhiệm vụ (nhiệm vụ 236 trả ở chính Đường Phi, nhận tiếp 237).
 - Không thêm khóa hành vi: dùng `arrival_tolerance`, `decision_ms`, `reply_ms` và nhịp click chung.
-- Tiêu chí xong (cờ `KTMBOT_USE_ITEM_CRITERIA` khai báo ở `libs/gametypes/CMakeLists.txt`; PR cài đặt bỏ điều kiện):
+- Tiêu chí xong (đã cài đặt, đã bỏ cờ `KTMBOT_USE_ITEM_CRITERIA`, chạy ở mọi lần build):
   - `tests/use_item_criteria_test.cpp` (CTest `module_gameplay_quest_use_item`), GameData giả chép đúng số của nhiệm vụ 236
     và dịch vụ consume rỗng của 1702: bot ở xa trên map 63 thì Mover đi tới (6399, 5149) của 493; ở map khác thì Mover đi
     sang map 63; tới nơi thì gửi đúng một 160, không chờ hội thoại; server báo tiến độ 1 và túi mất dòng thì xác nhận, không

@@ -1,7 +1,7 @@
 // Tiêu chí xong của contract dùng vật phẩm tại chỗ (libs/gametypes/src/AGENTS.md, mục "Dùng vật phẩm tại chỗ"):
 // :OnUse gọi thẳng Player.RemoveItem(player, item:GetID()) ở mức ngoài cùng là dịch vụ consume với selections rỗng.
 // Ca chạy thật (KiemTheMobile#238): nhiệm vụ 236 dùng Trang Sách 1702, script Item/Common/TrangSach.lua (ScriptID 200075)
-// chép nguyên văn từ config QA (ktmbot-qa/bundle/resources/LuaScripts). Chỉ build khi bật -DKTMBOT_USE_ITEM_CRITERIA=ON.
+// chép nguyên văn từ config QA (ktmbot-qa/bundle/resources/LuaScripts). Chạy ở mọi lần build (PR cài đặt đã bỏ cờ).
 #include "../lua.hpp"
 #include <iostream>
 #include <string>
