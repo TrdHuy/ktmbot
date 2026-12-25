@@ -69,19 +69,17 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-team-map-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_team_map COMMAND ktmbot-gamedata-team-map-test)
 endif()
-# Tiêu chí xong của contract trang-bi-theo-cap (ItemDef::basic từ ListBasicProp). Cùng cờ bật tiêu chí của economy
-# (module_gameplay_economy_gear_criteria, module_gameplay_economy_gear_real_config); mỗi PR cài đặt bỏ điều kiện cho test
-# của mình.
-option(KTMBOT_GEAR_CRITERIA "Build và chạy test tiêu chí xong của contract trang-bi-theo-cap" OFF)
-if(BUILD_TESTING AND KTMBOT_GEAR_CRITERIA)
+# Tiêu chí xong của contract trang-bi-theo-cap (ItemDef::basic từ ListBasicProp): PR cài đặt đã bỏ cờ
+# KTMBOT_GEAR_CRITERIA cho gamedata_gear, module_gameplay_economy_gear_criteria, module_gameplay_economy_gear_real_config;
+# chạy ở mọi lần build.
+if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-gear-test src/tests/gear_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-gear-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_gear COMMAND ktmbot-gamedata-gear-test)
 endif()
-# Tiêu chí xong của contract do-danh-vong: bộ đọc (gamedata_repute) và economy (module_gameplay_economy_repute_criteria,
-# module_gameplay_economy_repute_real_config). Cài đặt chưa có nên tắt mặc định; PR cài đặt bỏ cờ.
-option(KTMBOT_REPUTE_CRITERIA "Build và chạy test tiêu chí xong của contract do-danh-vong" OFF)
-if(BUILD_TESTING AND KTMBOT_REPUTE_CRITERIA)
+# Tiêu chí xong của contract do-danh-vong: bộ đọc (gamedata_repute); economy ở src/gameplay/economy/CMakeLists.txt.
+# Đã cài đặt (feat/do-danh-vong), đã bỏ cờ KTMBOT_REPUTE_CRITERIA.
+if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-repute-test src/tests/repute_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-repute-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_repute COMMAND ktmbot-gamedata-repute-test)

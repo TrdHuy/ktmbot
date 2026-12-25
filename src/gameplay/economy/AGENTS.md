@@ -196,7 +196,7 @@ sai loại (khi kỹ năng cho tay không); chọn ngũ hành của món mua đ�
   thì 0). `Survival::supplies_short`, `Hunter::fight_ms`, `Builder::points_pending` là contract mới của
   `libs/gametypes` (ghi ở `ports.hpp`).
 
-Tiêu chí xong của PR cài đặt (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặt bỏ cờ):
+Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_CRITERIA`, chạy ở mọi lần build):
 
 - `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`), dữ liệu chép từ config server thật (mã, cấp,
   yêu cầu, chỉ số, cửa hàng ghi nguồn trong test):
@@ -282,7 +282,7 @@ Contract:
   loại; có mã thì chỉ các loại đó, ngang điểm thì loại đứng trước), enum `repute` của `gear_steps`. Schema lên
   `x-version` 8, chỉ thêm khóa và giá trị enum.
 
-Tiêu chí xong của PR cài đặt (cờ `KTMBOT_REPUTE_CRITERIA`, PR cài đặt bỏ cờ):
+Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE_CRITERIA`, chạy ở mọi lần build):
 
 - `libs/gametypes` `gamedata_repute` (`src/tests/repute_load_test.cpp`): script Quân Nhu rút gọn ra hai dịch vụ shop
   (37 phái 1, 46 phái 7, lựa chọn 1), nhánh phái 0 không có dịch vụ, cửa hàng thường `faction` 0; món 1294 có
@@ -319,7 +319,8 @@ Tiêu chí xong của PR cài đặt (cờ `KTMBOT_REPUTE_CRITERIA`, PR cài đ�
 
 - Target `ktmbot_gameplay_economy` (contract là public, phần cài đặt private).
 - `ctest -R module_gameplay_economy` chạy test trong `tests/` của module: `module_gameplay_economy_impl` (Buyer),
-  `_outfitter`, `_crafter`, `_b4_criteria`; thêm `b4_quest_purchase` cho phần mua theo ShopTab.
+  `_outfitter`, `_crafter`, `_b4_criteria`, `_gear_criteria`, `_gear_real_config` (config thật, cần
+  `-DKTMBOT_SERVER_CONFIG`); thêm `b4_quest_purchase` cho phần mua theo ShopTab.
 
 ## Điều cấm
 
