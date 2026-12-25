@@ -183,6 +183,7 @@ Hành vi:
    sau này lại bị nó chắn đủ số đòn, thì dời xa thêm 600 nữa: chỗ ở của nó ở đâu thì chỗ này cũng ngoài vùng đuổi.
 4. Không chạy qua lại: không đứng và không chọn quái trong vùng đuổi quanh các chỗ đã rời khi còn quái chỗ khác, kể cả khi đã
    đi xa và không còn thấy con chắn. Hết quái chỗ khác thì chờ hồi sinh `reply_ms` rồi mới quay lại.
+   Riêng quái nhiệm vụ thường vừa hứng đòn thì vẫn nhắm theo mục 1 khi nó còn ở gần bot, không đuổi theo nó về chỗ đã rời.
 5. Hết chỗ dời, hoặc đã dời đủ xa mà vẫn bị chắn ngay, thì không dời nữa và không đứng yên: log `main-hunt=CORNERED`, dùng chiêu
    chưa bị chắn (tiến tới tầm của chiêu đó nếu cần) cho tới khi con chắn đi ra ngoài vùng đuổi hoặc không còn thấy. Mọi chiêu
    đều bị chắn, hoặc không tiến tới tầm được, thì đánh tiếp như thường và thử lại sau `reply_ms`.
