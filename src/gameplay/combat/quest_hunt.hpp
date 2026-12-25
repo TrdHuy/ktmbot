@@ -8,8 +8,12 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace ktmbot::gameplay::combat {
 namespace geo=ktmcore::gameplay;
@@ -144,6 +148,42 @@ inline std::uint64_t basic_attack_action_gap_ms(){
 // ACK carries no request/target ID; only the single pending cast on the
 // same socket/generation may consume it. Missing/conflicting evidence is
 // indeterminate, not a server denial. HP can regenerate between snapshots.
+// #271: kết quả "mình đánh trúng" không thuộc đòn đang chờ: độc, đạn bay sau của các đòn trước. Giữ theo từng quái trong ba
+// lần gửi của server (500 ms một lần) để đòn sau không nhận nhầm. Trúng độc lấy từ 45021 của server (thêm, xóa trạng thái).
+class EarlierDamage {
+    static constexpr std::uint64_t keep_ms=1500;
+    static constexpr std::int64_t poison_state=21;   // KE_STATE.emSTATE_POISON
+    struct Row{std::int64_t kind,amount;std::uint64_t at;};
+    std::map<std::int64_t,std::vector<Row>> rows_;
+    std::set<std::int64_t> poisoned_;
+public:
+    void add(const ktmcore::protocol::Hit& h,std::uint64_t now){
+        std::erase_if(rows_,[&](auto& e){
+            std::erase_if(e.second,[&](const Row& r){return now>=r.at+keep_ms;});return e.second.empty();});
+        rows_[h.target].push_back({h.kind,h.amount,now});
+    }
+    void state(const ktmcore::session::WorldEvent& event){
+        using Cue=ktmcore::session::CombatUpdate::Actor;
+        if(!event.combat.steering||event.combat.steering->actor!=Cue::monster)return;
+        const auto& row=event.combat.steering->fields;
+        if(wire::number(row,2)!=poison_state)return;
+        if(wire::number(row,4)==1)poisoned_.insert(wire::number(row,1));else poisoned_.erase(wire::number(row,1));
+    }
+    // Quái còn chịu gì đó của đòn trước: vừa có dòng không thuộc đòn đang chờ, hoặc server báo đang trúng độc.
+    bool any(std::int64_t target,std::uint64_t now)const{
+        const auto it=rows_.find(target);
+        return poisoned_.contains(target)||(it!=rows_.end()&&
+            std::any_of(it->second.begin(),it->second.end(),[&](const Row& r){return now<r.at+keep_ms;}));
+    }
+    // Máu mất mỗi nhịp độc của quái đang trúng độc: số nhỏ nhất vừa thấy (dòng lớn hơn có thể gồm cả đạn của đòn trước).
+    std::optional<std::int64_t> poison(std::int64_t target,std::uint64_t now)const{
+        const auto it=rows_.find(target);
+        if(it==rows_.end()||!poisoned_.contains(target))return {};
+        std::optional<std::int64_t> least;
+        for(const auto& r:it->second)if(r.kind==4&&now<r.at+keep_ms&&(!least||r.amount<*least))least=r.amount;
+        return least;
+    }
+};
 class HuntReceipt {
     std::int64_t target_=0;
     std::uint64_t deadline_=0;
@@ -157,7 +197,15 @@ class HuntReceipt {
     // chỉ gửi 45013/45018 (nổ) và 45022 (trúng) khi đạn chạm mục tiêu; đạn bay hết đường không chạm ai thì im lặng
     // (KTBulletManager_Logic.cs:62-66, KTBulletManager_FromTo.cs:83, 184-189).
     std::map<std::int64_t,std::uint64_t> bullets_;
-    bool exploded_=false,bullet_open_=false,other_hit_=false;
+    // Mọi đạn của đòn và mọi vụ nổ đã thấy. 45013 thường tới trước 45012 của cùng viên đạn nên giữ cả vụ nổ chưa biết của ai.
+    struct Burst{std::int64_t bullet,target;std::uint64_t at;};   // at: lúc server trừ máu (nhận 45013 + Delay)
+    std::set<std::int64_t> own_;
+    std::vector<Burst> bursts_;
+    std::vector<std::pair<ktmcore::protocol::Hit,std::uint64_t>> early_;   // kết quả tới trước ACK
+    std::optional<ktmcore::protocol::Hit> ignored_;                        // dòng gần nhất không thuộc đòn này
+    bool bullet_open_=false,other_hit_=false;
+    // #267: lúc muộn nhất server còn giữ đạn đuổi mục tiêu hoặc đạn đứng yên của đòn; 0 khi không biết hạn của đạn đó.
+    std::uint64_t open_until_=0,other_at_=0;bool open_unknown_=false;
     std::optional<ktmcore::protocol::Hit> rejected_;   // kết quả đòn làm hỏng biên nhận (#247): để log loại, sát thương, máu
     void invalidate(const char* why,const ktmcore::protocol::Hit* hit=nullptr){
         invalid_=true;reason_=why;if(hit)rejected_=*hit;
@@ -171,11 +219,13 @@ class HuntReceipt {
     static std::int64_t field(const ktmcore::serialization::Object& row,int tag){return wire::number(row,tag);}
     // Gói sau hạn chỉ làm hỏng biên nhận khi nó nói về chính đòn này (ACK, động tác của mình, trúng của mình vào mục
     // tiêu); gói khác (nhịp tim, quái đi) đến sau hạn không phải bằng chứng gì.
-    bool about_cast(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority)const{
+    bool about_cast(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
+                    std::uint64_t now,const EarlierDamage* earlier)const{
         if(command==45009)return true;
         if(command==45010&&event.combat.skill&&wire::number(*event.combat.skill,1)==authority.role_id)return true;
         for(const auto& value:event.combat.hits)
-            if(value.hit.source==authority.role_id&&value.hit.target==target_&&!empty_poison_tick(value.hit))return true;
+            if(value.hit.source==authority.role_id&&value.hit.target==target_&&!empty_poison_tick(value.hit)&&
+               ours(value.hit,now,earlier,!ack_))return true;
         return false;
     }
 public:
@@ -192,26 +242,41 @@ public:
     void begin(const CastCommand& cast){
         authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
         ack_.reset();hit_.reset();rejected_.reset();ack_at_.reset();fell_at_.reset();bullets_.clear();
-        invalid_=own_action_=missed_dead_=exploded_=bullet_open_=other_hit_=false;reason_="awaiting cast receipt";
+        open_until_=other_at_=0;open_unknown_=false;own_.clear();bursts_.clear();early_.clear();ignored_.reset();
+        invalid_=own_action_=missed_dead_=bullet_open_=other_hit_=false;reason_="awaiting cast receipt";
     }
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
-                 std::uint64_t now){
+                 std::uint64_t now,EarlierDamage* earlier=nullptr){
         if(!contracts::same_authority(authority_,authority)||target_<=0||invalid_)return;
         // A late receipt cannot become a fresh cast verdict. Check the host's
         // arrival time independently of the later confirmation tick.
-        if(now>=deadline_){if(about_cast(command,event,authority))invalidate("cast receipt deadline elapsed");return;}
+        if(now>=deadline_){if(about_cast(command,event,authority,now,earlier))invalidate("cast receipt deadline elapsed");return;}
         if(command==45012||command==45017){
             for(const auto& row:event.combat.visuals){
                 if(field(row,12)!=authority.role_id||field(row,1)<=0)continue;
+                own_.insert(field(row,1));
                 // Đạn đuổi mục tiêu (TargetID) hoặc không có đường bay: không biết lúc đạn hết, chỉ chờ tới hạn.
                 const double dx=double(field(row,5)-field(row,3)),dy=double(field(row,6)-field(row,4));
                 const auto speed=field(row,8);const auto length=std::sqrt(dx*dx+dy*dy);
-                if(field(row,7)>0||speed<=0||length<=0){bullet_open_=true;continue;}
+                if(field(row,7)>0||speed<=0||length<=0){
+                    bullet_open_=true;
+                    // Server vẫn có hạn cho đạn đó: đuổi mục tiêu tối đa 5 s (KTBulletManager_ChaseTarget.cs:77); đứng yên
+                    // thì LifeTime (giây) của gói cộng 0,1 s, tối đa 20 s (KTBulletManager_Static.cs:112, 137).
+                    const auto* life=wire::get<double>(row,9);
+                    if(field(row,7)>0)open_until_=std::max(open_until_,now+5000);
+                    else if(speed<=0&&life&&*life>0)
+                        open_until_=std::max(open_until_,now+std::uint64_t(std::min(20000.0,std::ceil(*life*1000.0)+100.0)));
+                    else open_unknown_=true;
+                    continue;
+                }
                 bullets_[field(row,1)]=now+std::uint64_t(std::ceil(length*1000.0/double(speed)));
             }
         }
         if(command==45013||command==45018)
-            for(const auto& row:event.combat.visuals)if(bullets_.contains(field(row,1)))exploded_=true;
+            for(const auto& row:event.combat.visuals){
+                const auto* delay=wire::get<double>(row,5);
+                bursts_.push_back({field(row,1),field(row,6),now+(delay&&*delay>0?std::uint64_t(std::ceil(*delay*1000.0)):0)});
+            }
         if(command==45009){
             if(ack_){invalidate("duplicate cast ACK");return;}
             if(!event.combat.cast){invalidate("undecodable cast ACK");return;}
@@ -229,40 +294,80 @@ public:
             own_action_=true;
         for(const auto& value:event.combat.hits){
             const auto& h=value.hit;
-            if(value.monster&&h.source==authority.role_id&&h.target!=target_)other_hit_=true;
-            if(!value.monster||h.source!=authority.role_id||h.target!=target_)continue;
-            if(empty_poison_tick(h))continue;   // độc từ đòn trước: không nói gì về đòn đang chờ
-            // Damage and HP are server-authored, not a subtraction from
-            // potentially stale client HP. A miss can coincide with regen.
-            const bool damaged=(h.kind==4||h.kind==5)&&h.amount>0&&h.hp>=0;
-            const bool resisted=h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp>0;
-            // A miss on zero HP: the swing landed after somebody else's kill (or after
-            // an earlier hit of the same multi-hit skill already killed it).
-            if(h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp==0){
-                if(missed_dead_){invalidate("multiple matching hit outcomes",&h);return;}
-                if(hit_){
-                    // Đòn trước của cùng kỹ năng đã giết: phần đánh tiếp rơi vào xác. Còn sống thì mâu thuẫn.
-                    if(hit_->hp>0){invalidate("miss on dead target after a live hit",&h);return;}
-                    continue;
-                }
-                missed_dead_=true;continue;
-            }
-            if(!damaged&&!resisted){invalidate("invalid hit outcome",&h);return;}
-            // Né trên xác (hp 0) cùng đòn sát thương đưa quái về 0: đòn trúng là đòn kết liễu, phần né rơi vào xác.
-            // Server có thể ghi phần né trước trong cùng một khung 45022 (ca nghiệm thu chung, QA 24/12/2026).
-            if(missed_dead_&&!(damaged&&h.hp==0)){invalidate("multiple matching hit outcomes",&h);return;}
-            // B4: kỹ năng đánh nhiều lần lên cùng mục tiêu: cộng sát thương, giữ HP server báo sau cùng. Chỉ khi mục
-            // tiêu còn sống ở lần trước và HP không tăng; trùng lặp sau khi đã về 0 vẫn là bằng chứng mâu thuẫn.
-            if(hit_&&(hit_->hp<=0||h.hp>hit_->hp)){invalidate("multiple matching hit outcomes",&h);return;}
-            if(hit_){
-                auto merged=h;merged.amount=hit_->amount+h.amount;
-                if(!damaged)merged.kind=hit_->kind;
-                hit_=merged;continue;
-            }
-            hit_=h;
+            if(!value.monster||h.source!=authority.role_id)continue;
+            if(!ack_&&!valid(h)&&h.target==target_&&!empty_poison_tick(h)){invalidate("invalid hit outcome",&h);return;}
+            if(!ack_){early_.push_back({h,now});continue;}   // chưa biết server có nhận đòn không: xét lúc có ACK
+            take(h,now,earlier,false);
+            if(invalid_)return;
         }
-        if(ack_&&*ack_!=19&&(hit_||missed_dead_||own_action_))invalidate("denial contradicts server action/hit");
+        if(ack_&&!early_.empty()){
+            for(const auto& [h,at]:std::exchange(early_,{})){take(h,at,earlier,true);if(invalid_)return;}
+        }
+        if(ack_&&*ack_!=19&&own_action_)invalidate("denial contradicts server action",ignored_?&*ignored_:nullptr);
     }
+private:
+    static bool valid(const ktmcore::protocol::Hit& h){
+        return ((h.kind==4||h.kind==5)&&h.amount>0&&h.hp>=0)||(h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp>=0);
+    }
+    // #271: 45022 không có mã kỹ năng hay mã đòn, và server gom kết quả gửi mỗi 500 ms (KPlayer_Events.cs:73-88, 1422),
+    // nên một dòng "mình đánh trúng quái X" có thể là độc hoặc đạn của đòn TRƯỚC. Dòng đó chỉ là kết quả của đòn đang chờ khi:
+    //  - server đã nhận đòn (đòn bị từ chối không gây gì: UseSkill_CheckCondition trả lỗi trước UseSkill_DoAction);
+    //  - đòn có đạn (45012): đạn của đòn đã nổ vào đúng con đó (45013 TargetID) và đã qua Delay, lúc server mới trừ máu
+    //    (KTBulletManager_Logic.cs:94-100). Chưa đạn nào nổ thì chỉ nhận khi con đó không còn dính gì từ đòn trước;
+    //  - còn lại (cận chiến, nổ lan, đạn đứng yên không ghi TargetID): con đó đang trúng độc thì sát thương Normal phải hơn
+    //    hai nhịp độc đã thấy (hai nhịp có thể dồn vào một lần gửi; server cộng dồn theo loại nên đòn trúng luôn cộng thêm).
+    //    Né, hóa giải, chí mạng không bao giờ do độc.
+    bool ours(const ktmcore::protocol::Hit& h,std::uint64_t now,const EarlierDamage* earlier,bool early)const{
+        if(early)return !earlier||!earlier->any(h.target,now);
+        bool burst=false;
+        for(const auto& b:bursts_)if(own_.contains(b.bullet)){
+            burst=true;if(b.target==h.target&&now>=b.at)return true;
+        }
+        if(!own_.empty()&&!burst)return !earlier||!earlier->any(h.target,now);
+        if(h.kind!=4||!earlier)return true;
+        const auto tick=earlier->poison(h.target,now);
+        return !tick||h.amount>2**tick;
+    }
+    void take(const ktmcore::protocol::Hit& h,std::uint64_t now,EarlierDamage* earlier,bool early){
+        if(*ack_!=19||empty_poison_tick(h)||!ours(h,now,earlier,early)){
+            if(earlier)earlier->add(h,now);
+            if(h.target==target_)ignored_=h;
+            return;
+        }
+        if(h.target!=target_){if(!other_hit_)other_at_=now;other_hit_=true;return;}
+        accept(h);
+    }
+    void accept(const ktmcore::protocol::Hit& h){
+        // Damage and HP are server-authored, not a subtraction from
+        // potentially stale client HP. A miss can coincide with regen.
+        const bool damaged=(h.kind==4||h.kind==5)&&h.amount>0&&h.hp>=0;
+        const bool resisted=h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp>0;
+        // A miss on zero HP: the swing landed after somebody else's kill (or after
+        // an earlier hit of the same multi-hit skill already killed it).
+        if(h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp==0){
+            if(missed_dead_){invalidate("multiple matching hit outcomes",&h);return;}
+            if(hit_){
+                // Đòn trước của cùng kỹ năng đã giết: phần đánh tiếp rơi vào xác. Còn sống thì mâu thuẫn.
+                if(hit_->hp>0){invalidate("miss on dead target after a live hit",&h);return;}
+                return;
+            }
+            missed_dead_=true;return;
+        }
+        if(!damaged&&!resisted){invalidate("invalid hit outcome",&h);return;}
+        // Né trên xác (hp 0) cùng đòn sát thương đưa quái về 0: đòn trúng là đòn kết liễu, phần né rơi vào xác.
+        // Server có thể ghi phần né trước trong cùng một khung 45022 (ca nghiệm thu chung, QA 24/12/2026).
+        if(missed_dead_&&!(damaged&&h.hp==0)){invalidate("multiple matching hit outcomes",&h);return;}
+        // B4: kỹ năng đánh nhiều lần lên cùng mục tiêu: cộng sát thương, giữ HP server báo sau cùng. Chỉ khi mục
+        // tiêu còn sống ở lần trước và HP không tăng; trùng lặp sau khi đã về 0 vẫn là bằng chứng mâu thuẫn.
+        if(hit_&&(hit_->hp<=0||h.hp>hit_->hp)){invalidate("multiple matching hit outcomes",&h);return;}
+        if(hit_){
+            auto merged=h;merged.amount=hit_->amount+h.amount;
+            if(!damaged)merged.kind=hit_->kind;
+            hit_=merged;return;
+        }
+        hit_=h;
+    }
+public:
     bool confirmed(std::uint64_t now)const{return now<deadline_&&ack_&&*ack_==19&&hit_.has_value()&&!invalid_;}
     bool ambiguous()const{return invalid_;}
     std::optional<std::int64_t> denial(std::uint64_t now)const{
@@ -277,31 +382,47 @@ public:
     void target_fell(const contracts::SessionIdentity& authority,std::uint64_t now){
         if(contracts::same_authority(authority_,authority)&&target_>0&&now<deadline_&&!fell_at_)fell_at_=now;
     }
+    // Độc hoặc đạn của đòn trước (của chính mình) đã giết mục tiêu trong lúc đòn này chờ: server báo máu 0.
+    bool killed_earlier()const{return ignored_&&ignored_->amount>0&&ignored_->hp==0;}
     bool target_lost(std::uint64_t now)const{
-        return now<deadline_&&!invalid_&&ack_&&*ack_==19&&!hit_&&(missed_dead_||
+        return now<deadline_&&!invalid_&&ack_&&*ack_==19&&!hit_&&(missed_dead_||killed_earlier()||
             (fell_at_&&now-std::max(*ack_at_,*fell_at_)>=death_settle_ms));
     }
     // #239: server nhận đòn (ACK 19, biên nhận không mâu thuẫn) nhưng không có kết quả nào vào mục tiêu. Trả lý do khi
     // bằng chứng server đủ để nói đòn không có hiệu lực, nullptr khi chưa đủ:
     //  - "bullet-missed": mọi đạn của đòn đã bay hết đường server báo (45012: từ, tới, vận tốc), thêm death_settle_ms
     //    như target_lost, mà không đạn nào nổ (45013/45018) và không có trúng: đạn không chạm ai, server im lặng;
-    //  - tới hạn (reply_ms) mà vẫn không có trúng: "hit-other-target" (đòn trúng quái khác trên đường bay),
-    //    "exploded-no-hit", "bullet-missed" hoặc "no-hit". Kết nối vẫn chạy và TCP giữ thứ tự, nên đây không phải mất gói.
+    //  - "hit-other-target" (#267): đòn đã trúng quái khác và mọi đạn server báo đã hết đường bay hoặc hết hạn. Đạn xuyên,
+    //    đạn của đợt sau chỉ trúng được mục tiêu khi còn bay, nên chờ thêm một cửa sổ động tác (0,9 s, dài hơn nhịp giữa hai
+    //    đợt đạn dài nhất của SkillData, BulletRoundTime 9/18 s; đợt mới có 45012 mới và kéo dài hạn này) là đủ. Đòn
+    //    không có đạn thì chờ death_settle_ms sau kết quả cuối;
+    //  - "exploded-no-hit": đạn đã nổ vào mục tiêu (45013) mà death_settle_ms sau lúc trừ máu vẫn không có kết quả;
+    //  - "earlier-damage-only" (#271): đòn không có đạn, chỉ thấy độc của đòn trước, sau death_settle_ms;
+    //  - tới hạn (reply_ms) mà vẫn không có trúng: một trong các lý do trên hoặc "no-hit". Kết nối vẫn chạy và
+    //    TCP giữ thứ tự, nên đây không phải mất gói.
     // Không có ACK, ACK khác 19 hay bằng chứng mâu thuẫn thì không phải ca này (vẫn indeterminate/rejected như cũ).
     const char* no_effect(std::uint64_t now)const{
         if(invalid_||!ack_||*ack_!=19||hit_||missed_dead_)return nullptr;
-        if(now>=deadline_)return other_hit_?"hit-other-target":exploded_?"exploded-no-hit":
-                                 !bullets_.empty()||bullet_open_?"bullet-missed":"no-hit";
-        if(bullets_.empty()||bullet_open_||exploded_||other_hit_)return nullptr;
-        std::uint64_t end=*ack_at_;
+        bool burst=false,struck=false;
+        auto end=std::max({*ack_at_,open_until_,other_at_});
         for(const auto& [id,at]:bullets_)end=std::max(end,at);
-        return now>=end&&now-end>=death_settle_ms?"bullet-missed":nullptr;
+        for(const auto& b:bursts_)if(own_.contains(b.bullet)){
+            burst=true;end=std::max(end,b.at);if(b.target==target_)struck=true;
+        }
+        const char* why=struck?"exploded-no-hit":other_hit_?"hit-other-target":burst?"exploded-no-hit":
+                        !own_.empty()?"bullet-missed":ignored_?"earlier-damage-only":"no-hit";
+        if(now>=deadline_)return why;
+        // Còn đạn không biết hạn, đạn đuổi/đứng yên chưa chạm ai, hoặc cận chiến chưa có dòng nào: chờ tới hạn.
+        if(open_unknown_||(bullet_open_&&!burst&&!other_hit_)||(own_.empty()&&!other_hit_&&!ignored_))return nullptr;
+        const auto settle=other_hit_&&!own_.empty()&&!struck?basic_attack_action_gap_ms():death_settle_ms;
+        return now>=end&&now-end>=settle?why:nullptr;
     }
     bool fallen()const{return fell_at_.has_value();}
     bool own_action()const{return own_action_;}
     std::size_t bullets()const{return bullets_.size();}
     const char* reason()const{return reason_;}
     const auto& ack()const{return ack_;}
+    const std::optional<std::uint64_t>& ack_at()const{return ack_at_;}
     const std::optional<ktmcore::protocol::Hit>& hit()const{return hit_;}
     // Kết quả bị từ chối và kết quả đã nhận trước đó, dạng "hit-kind=4 damage=0 hp=1164" (#247). Rỗng khi biên nhận hỏng
     // không phải vì một kết quả đòn (ACK trùng, ACK lạ...).
