@@ -167,4 +167,12 @@ if(BUILD_TESTING)
     add_test(NAME reconcile_criteria COMMAND ktmbot-reconcile-criteria-test)
     set_tests_properties(reconcile_criteria PROPERTIES TIMEOUT 90)
   endif()
+  # KiemTheMobile#250: mất kết nối giữa lúc đi rồi bật lại (worker, Store SQLite và Mover thật, kết nối giả).
+  add_executable(ktmbot-resume-after-disconnect-test tests/resume_after_disconnect_test.cpp)
+  target_link_libraries(ktmbot-resume-after-disconnect-test PRIVATE ktmbot_worker ktmbot_persistence ktmbot_gameplay_movement)
+  target_compile_definitions(ktmbot-resume-after-disconnect-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME resume_after_disconnect COMMAND ktmbot-resume-after-disconnect-test)
+  set_tests_properties(resume_after_disconnect PROPERTIES TIMEOUT 120)
 endif()

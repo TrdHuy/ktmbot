@@ -259,7 +259,10 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(self.bot()['state'], 'lost')
         found = self.alerts()
         self.assertIn((None, 'Worker đã tắt, 1 bot đang cần chạy'), found)
-        self.assertIn(('a', 'Có 1 thao tác chưa rõ kết quả'), found)
+        text = lambda: next(t for b, t in self.alerts() if b == 'a' and 'thao tác chưa rõ' in t)
+        self.assertRegex(text(), r'^Có 1 thao tác chưa rõ kết quả: đi bộ \(1\) từ [\d:]+ [\d/]+\. Bước đi dở sẽ được đối chiếu')
+        add_intent(self.db, 'a', '2', 'economy.sell', 'db=5', 'indeterminate')
+        self.assertRegex(text(), r'^Có 2 thao tác chưa rõ kết quả: bán \(2\) từ [\d:]+ [\d/]+\. Giữ bot tắt')
 
     def test_states(self):
         add_bot(self.db, 'off', desired='offline', status='offline', lease=-1)
@@ -732,10 +735,29 @@ class Live(unittest.TestCase):
         settle('confirmed')
         until(lambda: self.bot()['state'] == 'paused', 5)
         until(lambda: not self.state()['leaving'])
+        # Thao tác khác bước đi còn dở: từ chối, nêu thao tác nào và từ lúc nào.
+        def operation(name):
+            with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
+                db.execute("UPDATE intents SET operation=?,at_ms=? WHERE bot_id='bot1'", (name, 1798198285515))
+            db.close()
         settle('indeterminate')
-        code, body = self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})
-        self.assertEqual((code, 'kéo theo các bot khác' in body['error']), (409, True))
+        for name, label in (('economy.buy', 'mua (i1)'), ('main.quest.turnin', 'trả nhiệm vụ (i1)'), ('b1.combat.cast', 'ra đòn (i1)'),
+                            ('b1.move.portal', 'qua cổng (i1)'), ('movement.travel', 'đi Xa Phu (i1)')):
+            operation(name)
+            code, body = self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})
+            self.assertEqual(code, 409)
+            self.assertIn(f"{label} từ {time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(1798198285))}", body['error'])
+            self.assertIn('kiểm tra túi, tiền, nhiệm vụ', body['error'])
         self.assertEqual(self.bot()['desired'], 'paused')
+        # KiemTheMobile#250: bước đi dở không chặn; worker đối chiếu khi bot vào lại. Bot mất kết nối thì Dừng không phải chờ.
+        operation('b1.move')
+        self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})[0], 200)
+        until(lambda: self.bot()['status'] == 'disconnected', 30)
+        began = time.monotonic()
+        self.assertTrue(leave()[1]['waiting'])
+        until(lambda: self.bot()['state'] == 'paused', 10)
+        until(lambda: not self.state()['leaving'])
+        self.assertLess(time.monotonic() - began, 10)
         settle('confirmed')
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})[0], 200)
         until(lambda: self.bot()['owned'])
@@ -786,7 +808,7 @@ class Live(unittest.TestCase):
 
         # After a crash in the middle of an action, starting must not walk into the same failure.
         with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
-            db.execute("INSERT INTO intents VALUES('bot2','i2','b1.move','task=100','indeterminate','',1)")
+            db.execute("INSERT INTO intents VALUES('bot2','i2','economy.buy','task=100','indeterminate','',1)")
         db.close()
         os.kill(self.pids('worker')[0], signal.SIGKILL)
         until(lambda: not self.pids('worker'))
