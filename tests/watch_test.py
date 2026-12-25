@@ -406,6 +406,20 @@ class WatchTest(unittest.TestCase):
         log.poll()
         self.assertIsNone(log.viewer_port)
 
+    def test_viewer_port_found_before_long_tail(self):
+        # Dashboard khởi động lại khi worker đã chạy lâu: dòng viewer-port nằm trước phần đuôi được đọc.
+        filler = ''.join(f'worker-heartbeat=OK active=1 online=1 pending-auth=0 n={i}\n' for i in range(120000))
+        path = self.folder / 'long.log'
+        path.write_text('viewer-port=43000\nworker-summary=PASS\nworker-ready=PASS\nviewer-port=43267\n' + filler)
+        self.assertGreater(path.stat().st_size, collector.FIRST_READ)
+        log = collector.Log(path)
+        log.poll()
+        self.assertEqual(log.viewer_port, 43267, 'lấy cổng của worker đang chạy')
+        path.write_text('viewer-port=43000\nworker-summary=PASS\nworker-ready=PASS\n' + filler)
+        log = collector.Log(path)
+        log.poll()
+        self.assertIsNone(log.viewer_port, 'cổng của lượt worker trước không dùng lại')
+
     # --- proxy content ---
     def content_server(self):
         seen, payload = [], bytes(range(256)) * 1000 + b'\x00end'

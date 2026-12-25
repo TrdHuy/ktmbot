@@ -104,6 +104,7 @@ class Log:
                     skip = self.offset > 0
                 else:
                     skip = False
+                start = self.offset if skip else None
                 stream.seek(self.offset)
                 data = stream.read(FIRST_READ)
                 self.offset += len(data)
@@ -115,6 +116,9 @@ class Log:
         self.partial = chunks.pop()[-LINE_LIMIT:]
         for raw in chunks[1 if skip else 0:]:
             self.line(raw[:LINE_LIMIT].decode('utf-8', 'replace').rstrip('\r'))
+        if skip and self.viewer_port is None:
+            # Worker chạy lâu: dòng viewer-port nằm trước phần đuôi vừa đọc (vd. dashboard khởi động lại).
+            self.viewer_port = earlier_viewer_port(self.path, start)
         self.live = True
 
     def line(self, text):
@@ -153,6 +157,30 @@ class Log:
     def tail(self, after=0, limit=300, wanted=None):
         rows = [r for r in self.lines if r[0] > after and (wanted is None or wanted(r[2], r[3]))]
         return [{'n': n, 'at': at, 'text': text, 'bot': owner} for n, at, text, owner in rows[-limit:]]
+
+
+def earlier_viewer_port(path, end, chunk=1 << 20):
+    """Cổng hub của worker đang chạy, tìm ngược từ `end`; gặp dòng kết thúc lượt worker trước thì không có."""
+    try:
+        with path.open('rb') as stream:
+            tail = b''
+            while end > 0:
+                begin = max(0, end - chunk)
+                stream.seek(begin)
+                block = stream.read(end - begin) + tail
+                lines = block.split(b'\n')
+                tail = lines.pop(0) if begin > 0 else b''
+                for raw in reversed(lines):
+                    text = raw[:LINE_LIMIT].decode('utf-8', 'replace')
+                    if text.startswith('worker-summary='):
+                        return None
+                    match = VIEWER.search(text)
+                    if match and 0 < int(match[1]) < 65536:
+                        return int(match[1])
+                end = begin
+    except OSError:
+        pass
+    return None
 
 
 def facts(*texts):
