@@ -17,6 +17,7 @@
 #include "../../libs/gametypes/src/contract/activity.hpp"
 #include <algorithm>
 #include <iostream>
+#include <utility>
 
 namespace ktmbot::gameplay {
 namespace brain_detail {
@@ -68,8 +69,14 @@ public:
     // đều ghi mốc đó, và gói đến sớm hơn DialogClickDelay/ItemClickDelay (500 ms, KTGlobal.cs:300, 305) bị bỏ im lặng.
     // Ca 175 ngày 24/12/2026: nhận nhiệm vụ 137 (50006) rồi ăn 128 (160) sau 418 ms, server bỏ gói ăn, ý định
     // b4.food.use hết hạn và bot bị khóa. Vì vậy mọi gói đã gửi trong ba loại này đều ghi nhịp chung.
-    void sent(int command,std::uint64_t now){if(command==50006||command==50031||command==160)note(now);}
+    void sent(int command,std::uint64_t now){if(command==50006||command==50031||command==160){just_sent_=true;hold(now);}}
+    // Đầu mỗi nhịp: gói gửi ở nhịp trước chắc chắn đã rời máy trước lúc này (xem GoodsGap::tick).
+    void tick(std::uint64_t now){if(std::exchange(just_sent_,false))hold(now);}
     void session_bound(){rewritten_=false;rewritten_at_=0;}
+private:
+    bool just_sent_=false;
+    static constexpr std::uint64_t link_slack_ms=100;   // như dialog_gap_ms 600 của Mover cho cùng mốc 500 ms
+    void hold(std::uint64_t now){if(config_)not_before_=std::max(not_before_,now+gap()+link_slack_ms);note(now);}
 };
 
 // Server chặn thao tác túi đồ dồn dập bằng một mốc chung (KPlayer.LastPickUpDropItemTicks): nhặt đồ (150) cần cách
@@ -77,13 +84,18 @@ public:
 // bán cho NPC (129) 500 ms (KT_TCPHandler_Shop.cs:322-329); cả ba đều ghi mốc đó, gói đến sớm bị bỏ.
 // Ca 175 ngày 24/12/2026 (ktta9a584c): nhặt đồ rồi 784 ms sau mặc đồ, server bỏ gói 131, ý định economy.equip hết
 // hạn, bot bị khóa. Đây là luật dây của server (như khóa 500 ms sau gói 237), không phải hành vi chỉnh được.
+// Server đo lúc nó xử lý, bot chỉ biết giờ đầu nhịp (KiemTheMobile#277): gói trước rời máy muộn vì nhịp đó còn ghi kho (mặc
+// cách 0,966 giây), hoặc tới server chậm hơn gói sau (nhặt rồi mặc cách 1,007 giây vẫn bị bỏ). Nên mốc lấy từ đầu nhịp KẾ TIẾP
+// và cộng slack_ms. Server trả lời lệnh nhặt đó sau 117 ms; 300 ms chừa hơn hai lần như vậy.
 class GoodsGap {
-    std::uint64_t at_=0;bool seen_=false;
+    std::uint64_t at_=0;bool seen_=false,just_sent_=false;
 public:
-    static constexpr std::uint64_t pickup_ms=700,modify_ms=1000;
-    void sent(int command,std::uint64_t now){if(command==129||command==131||command==150){at_=now;seen_=true;}}
-    [[nodiscard]] bool ready(std::uint64_t now,std::uint64_t gap)const{return !seen_||now>=at_+gap;}
-    void session_bound(){seen_=false;at_=0;}
+    static constexpr std::uint64_t pickup_ms=700,modify_ms=1000,slack_ms=300;
+    void sent(int command,std::uint64_t now){if(command==129||command==131||command==150){at_=now;seen_=just_sent_=true;}}
+    // Đầu mỗi nhịp: gói gửi ở nhịp trước chắc chắn đã rời máy trước lúc này.
+    void tick(std::uint64_t now){if(std::exchange(just_sent_,false))at_=now;}
+    [[nodiscard]] bool ready(std::uint64_t now,std::uint64_t gap)const{return !seen_||now>=at_+gap+slack_ms;}
+    void session_bound(){seen_=just_sent_=false;at_=0;}
 };
 
 class FailedBrain final : public contracts::Brain {
@@ -105,6 +117,9 @@ public:
 class GameBrain final : public contracts::Brain {
     SharedClicks clicks_;
     GoodsGap goods_;
+    std::optional<contracts::OpenIntent> open_;   // ý định đang mở (nhật ký mỗi lúc nhận một), kèm trạng thái trước khi gửi
+    std::uint64_t opened_=0;                      // lúc mở ý định đó
+    bool timed_out_=false;                        // con vừa đóng nó vì hết giờ chờ, trong nhịp này
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
     std::unique_ptr<Hunter> hunter_;
@@ -206,15 +221,48 @@ public:
         // Không gửi khi đang qua cổng/NPC, chờ server xác nhận đổi map, hoặc đang hồi phục.
         return (!mover_->status().busy||mover_->walking())&&!survival_->status().busy;
     }
+    // Một con hết giờ chờ và đóng ý định là chưa rõ (AGENTS.md, "Hết giờ chờ trong phiên"): cuối nhịp, nếu con chưa tự đóng lại
+    // bằng bằng chứng của nó (Mover), đối chiếu với trạng thái server đang có của chính phiên này (judge_live). Server
+    // im từ lúc gửi thì trạng thái đó là cũ, không phải bằng chứng. Chứng minh được thì đóng hẳn để không chặn việc sau.
+    void reconcile_timeout(const GameIo& outer){
+        if(!std::exchange(timed_out_,false)||!open_)return;
+        const auto open=*std::exchange(open_,std::nullopt);
+        const auto& view=outer.view;const auto& request=open.request;
+        if(!contracts::same_authority(request.session,view.session)||!view.fresh_for(view.session)||view.observed_at_monotonic_ms<=opened_)return;
+        const auto verdict=judge_live(open,*view.server_state);
+        const bool confirmed=verdict.phase==contracts::RequestPhase::confirmed;
+        if(!confirmed&&verdict.phase!=contracts::RequestPhase::rejected)return;
+        if(!outer.finish({request,verdict.phase,true,true},view.session,"server state after timeout;"+verdict.evidence,false))return;
+        std::cout<<"intent-reconciled=CLOSED id="<<request.intent_id<<" kind="<<request.capability_id
+                 <<" was=timeout result="<<(confirmed?"confirmed":"rejected")<<" "<<verdict.evidence<<" replay=0\n"<<std::flush;
+    }
     // Mọi con gửi qua đây để nhịp click chung thấy cả hội thoại NPC (xem SharedClicks::sent).
     TickResult tick(GameIo& outer)override{
+        clicks_.tick(outer.now_ms);goods_.tick(outer.now_ms);
         const contracts::Send send=[&](int command,std::span<const std::uint8_t> body){
             const bool ok=outer.send&&outer.send(command,body);
             if(ok){clicks_.sent(command,outer.now_ms);goods_.sent(command,outer.now_ms);}
             return ok;
         };
-        GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,outer.start,outer.finish,send,outer.trace};
-        return decide(io);
+        contracts::StartIntent start;contracts::FinishIntent finish;   // để trống như của worker: các con hỏi !io.start
+        if(outer.start)start=[&](const contracts::ProtocolRequest& request,const std::string& before){
+            if(!outer.start(request,before))return false;
+            open_.emplace();open_->request=request;open_->before_state=before;opened_=outer.now_ms;timed_out_=false;
+            return true;
+        };
+        if(outer.finish)finish=[&](const contracts::ProtocolOutcome& outcome,const contracts::SessionIdentity& current,
+                                   const std::string& receipt,bool reconciled){
+            if(!outer.finish(outcome,current,receipt,reconciled))return false;
+            if(open_&&open_->request.intent_id==outcome.request.intent_id){
+                timed_out_=outcome.phase==contracts::RequestPhase::indeterminate&&outer.now_ms>=outcome.request.deadline_monotonic_ms;
+                if(!timed_out_)open_.reset();
+            }
+            return true;
+        };
+        GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,start,finish,send,outer.trace};
+        const auto result=decide(io);
+        reconcile_timeout(outer);
+        return result;
     }
     TickResult decide(GameIo& io){
         if(failed_)return TickResult::failed;
@@ -281,7 +329,7 @@ public:
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
         // Đang giữa lượt (nhịp trước của Outfitter) mà còn việc, chỉ chờ khoảng túi đồ của server, thì giữ lượt: hoạt động
-        // không được bắt đầu một bước đi dài rồi quay lại đúng tiệm cũ (KiemTheMobile#243). Giữ không quá modify_ms mỗi
+        // không được bắt đầu một bước đi dài rồi quay lại đúng tiệm cũ (KiemTheMobile#243). Giữ không quá modify_ms + slack_ms mỗi
         // gói túi đồ; sống sót, nhặt đồ, tổ đội đã được hỏi ở trên nên vẫn chen được.
         const bool goods_ready=goods_.ready(io.now_ms,GoodsGap::modify_ms);
         if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&(goods_ready||outfit_turn_)&&outfitter_->wants_turn(io))){
