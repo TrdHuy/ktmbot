@@ -252,7 +252,8 @@ struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint6
 [[nodiscard]] std::map<int, int> repute_levels(const ktmcore::session::World& world);
 // Bot mua được món này ở phái faction với danh vọng repute: không other_limits, không đổi vật phẩm (barter_item == 0),
 // o.faction == 0 hoặc bằng faction, và o.repute == -1 hoặc repute[o.repute] >= o.repute_level (không có mục DBID thì
-// chưa đủ: server lỗi khi không có mục, ShopManager.cs:342-349).
+// chưa đủ: server lỗi khi không có mục, ShopManager.cs:342-349). Món restricted mà không do danh vọng hay phái
+// (repute == -1, faction == 0) thì coi như other_limits: không mua.
 [[nodiscard]] bool offer_open(const ktmbot::contracts::ShopOffer& o, int faction, const std::map<int, int>& repute);
 // Khóa repute_gear_kinds (chuỗi DBID, ví dụ "101") đổi sang DBID theo thứ tự; chuỗi không phải số nguyên dương, trùng
 // thì bỏ qua.
