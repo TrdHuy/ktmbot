@@ -98,7 +98,7 @@ struct Session {
     bool gap = false;
     std::uint64_t gap_deadline = 0;
     std::string gap_reason;
-    detail::Snapshot snapshot;  // 104, khung vào map gần nhất (123 hoặc 162) và các khung sau, đã gộp
+    detail::Snapshot snapshot;  // 104, khung trạng thái của cả phiên, khung vào map gần nhất (123 hoặc 162) và các khung sau, đã gộp
     std::set<std::uint64_t> viewers;
 };
 
@@ -338,6 +338,7 @@ class Feed final : public BotFeed {
 public:
     Feed(std::shared_ptr<State> state, std::string bot) : state_(std::move(state)), bot_(std::move(bot)) {
         session_.snapshot.set_limits(state_->options.max_snapshot_bytes, detail::kMaxSnapshotFrames);
+        session_.snapshot.set_state_commands({state_->options.state_commands.begin(), state_->options.state_commands.end()});
         if (state_->closed) { session_.registered = false; return; }
         auto& slot = state_->bots[bot_];
         if (slot && slot != &session_) {

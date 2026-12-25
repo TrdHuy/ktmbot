@@ -39,7 +39,7 @@ Không dùng module nào khác. Chỉ dùng thư viện chuẩn và socket POSIX
 - Test cài đặt phải có:
   - khung trước 104 không lọt ra;
   - người xem vào sau khi bot đã đổi map nhiều lần và ảnh chụp đã bị cắt vẫn nhận đủ khung trạng thái
-    (bản mới nhất, trước khung vào map), không nhận bản cũ đã bị thay (#237, cờ `KTMBOT_VIEWER_STATE_CRITERIA`);
+    (bản mới nhất, trước khung vào map), không nhận bản cũ đã bị thay (#237, test `viewer_state_criteria`);
   - không lọt chuỗi bí mật (tên đăng nhập, mật khẩu, token đưa vào test);
   - ảnh chụp giữ đúng giới hạn byte;
   - người xem chậm bị ngắt mà bot không chậm;
