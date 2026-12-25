@@ -23,5 +23,7 @@ int main() {
     for (int c : {20, 23, 100, 101, 102, 103, 104, 105, 123, 162}) if (state(c)) return 4;
     for (int c : {130, 131, 174, 237, 428, 138, 170, 141, 45000, 50001, 50003, 50056, 50069, 50133})
         if (!state(c)) return 5;
+    // #242: nhận, tiến độ/trả, hủy nhiệm vụ. #237: cấp cường hóa của món.
+    for (int c : {125, 139, 156, 163}) if (!state(c)) return 6;
     return 0;
 }

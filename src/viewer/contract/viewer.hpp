@@ -10,6 +10,8 @@
 //      cùng một thứ (một món đồ, tiền, cấp, bảng kỹ năng, bảng chỉ số...) chỉ giữ bản mới nhất;
 //      không bị xóa khi bot vào map khác, nên người xem mở được bảng Trang bị, Kỹ năng, Nhân vật
 //      đúng như server dù bot đã online lâu và không phải đăng nhập lại;
+//      nhiệm vụ (#242) giữ theo TỪNG nhiệm vụ, không theo command: phát lại 104 rồi phần 2 phải cho đúng
+//      danh sách đang làm, tiến độ và lịch sử đã trả như người xem từ đầu phiên;
 //   3. khung vào map gần nhất (123 hoặc 162) và các khung khác đến sau nó, đã gộp.
 // Khung trạng thái chỉ nằm ở phần 2, không lặp lại ở phần 3. Người xem đang nối nhận mọi khung live
 // đúng thứ tự đến như trước.
@@ -35,9 +37,12 @@ struct FeedOptions {
     //   130 thêm đồ, 131 đổi đồ (mặc, tháo, số lượng, vứt), 174 đồ rời túi, 237 cả túi đồ, 428 thuộc tính một món;
     //   138 bạc và bạc khóa, 170 đồng và đồng khóa; 141 cấp và kinh nghiệm;
     //   45000 bảng kỹ năng và điểm kỹ năng còn dư; 50001 chỉ số nhân vật và tiềm năng;
-    //   50003 phái và nhánh; 50056 tinh lực, hoạt lực; 50069 danh vọng; 50133 uy danh và vinh dự.
+    //   50003 phái và nhánh; 50056 tinh lực, hoạt lực; 50069 danh vọng; 50133 uy danh và vinh dự;
+    //   125 nhận nhiệm vụ, 139 tiến độ (giá trị -2 là đã trả, -1 là hủy), 156 hủy nhiệm vụ (#242);
+    //   163 cấp cường hóa và khóa của một món (#237). 428 không thay được 163: client không đọc cấp
+    //   cường hóa từ 428.
     // Không bao giờ chứa gói đăng nhập, chọn role (20, 100–105) hay nhịp tim (23).
-    std::vector<int> state_commands{130, 131, 138, 141, 170, 174, 237, 428,
+    std::vector<int> state_commands{125, 130, 131, 138, 139, 141, 156, 163, 170, 174, 237, 428,
                                     45000, 50001, 50003, 50056, 50069, 50133};
     // Giới hạn ảnh chụp cho người xem vào giữa chừng. Vượt giới hạn thì bỏ khung cũ nhất của phần 3
     // trước; phần 2 chỉ bị cắt khi phần 3 đã hết. 104 và khung vào map không bao giờ bị bỏ.
