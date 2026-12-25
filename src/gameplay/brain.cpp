@@ -211,14 +211,14 @@ public:
         return (!mover_->status().busy||mover_->walking())&&!survival_->status().busy;
     }
     // Một con hết giờ chờ và đóng ý định là chưa rõ (AGENTS.md, "Hết giờ chờ trong phiên"): cuối nhịp, nếu con chưa tự đóng lại
-    // bằng bằng chứng của nó (Mover), đối chiếu với trạng thái server đang có của chính phiên này như khi bật lại bot. Server
+    // bằng bằng chứng của nó (Mover), đối chiếu với trạng thái server đang có của chính phiên này (judge_live). Server
     // im từ lúc gửi thì trạng thái đó là cũ, không phải bằng chứng. Chứng minh được thì đóng hẳn để không chặn việc sau.
     void reconcile_timeout(const GameIo& outer){
         if(!std::exchange(timed_out_,false)||!open_)return;
         const auto open=*std::exchange(open_,std::nullopt);
         const auto& view=outer.view;const auto& request=open.request;
         if(!contracts::same_authority(request.session,view.session)||!view.fresh_for(view.session)||view.observed_at_monotonic_ms<=opened_)return;
-        const auto verdict=judge(open,*view.server_state);
+        const auto verdict=judge_live(open,*view.server_state);
         const bool confirmed=verdict.phase==contracts::RequestPhase::confirmed;
         if(!confirmed&&verdict.phase!=contracts::RequestPhase::rejected)return;
         if(!outer.finish({request,verdict.phase,true,true},view.session,"server state after timeout;"+verdict.evidence,false))return;

@@ -212,6 +212,21 @@ static void points(){
     bot.w.tick(*bot.b);
     check(bot.w.outcomes.back()==c::RequestPhase::confirmed,"516 xác nhận bằng 1:role và điểm còn lại giảm đúng");
     check(!pending(bot),"points_pending: hết điểm tiềm năng, không có điểm kỹ năng thì false");
+    // 516 hết giờ chờ (KiemTheMobile#277): cấp này không gửi nữa, kể cả khi trả lời tới muộn; lên cấp thì hỏi lại 50001 trước.
+    Bot late(data());
+    late.w.bind(1,10,10,{},10,7);late.w.tick(*late.b);
+    ev.profile.row=s::Object{{1,{s::Object{{1,{I(10)}}}}}};
+    late.w.with([&](c::GameIo& io){late.b->observe({50001,{}},ev,io);return 0;});
+    late.w.tick(*late.b);
+    check(late.w.sent.back()==516,"gửi 516");
+    late.w.tick(*late.b,60000);
+    check(late.w.outcomes.back()==c::RequestPhase::indeterminate,"hết giờ thì đóng chưa rõ");
+    const auto count=late.w.sent.size();
+    late.w.with([&](c::GameIo& io){late.b->observe({516,{}},ack,io);return 0;});
+    late.w.tick(*late.b);late.w.tick(*late.b);
+    check(late.w.sent.size()==count,"cùng cấp: không gửi lại");
+    late.w.receiver.world.character.role.set(5,11);late.w.tick(*late.b);
+    check(late.w.sent.size()==count+1&&late.w.sent.back()==50001,"lên cấp: hỏi lại điểm còn trước khi cộng");
     Bot off(data(),false,0,R"("potential_auto":false,"skill_auto":false)");
     off.w.bind(1,10,10,{},10,7);off.w.tick(*off.b);
     check(!pending(off),"points_pending: potential_auto, skill_auto tắt thì false");
