@@ -379,9 +379,65 @@ static void no_effect_239(){
         check(next==194&&at!=std::string::npos&&log.find("actor=102",at)!=std::string::npos,"chọn con khác\n"+log);
     }
 }
+// #247, ca thật 25/12/2026 15:47 (bots.sqlite.trace/ktt9f917c63.fault.log): mỗi đòn 8 trúng để lại độc nhỏ, sau đó cứ
+// 500 ms server gửi một 45022 dài 17 byte: loại 4 (Normal), sát thương 0, máu 1164 không đổi. Nhịp thứ ba tới 22 ms sau
+// khi gửi đòn kế, trước ACK; bot coi là "invalid hit outcome" và bị cách ly.
+static void result(Fight& f,I kind,I amount,I hp){
+    f.w.message(*f.h,45014,"skill_result",{{1,{I(17)}},{2,{I(101)}},{3,{kind}},{4,{amount}},{5,{hp}}});
+}
+static void poison_tick_247(){
+    {   // Nhịp độc trước ACK, giữa ACK và đòn trúng: đòn vẫn được xác nhận bằng chính kết quả của nó.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        result(f,4,0,320);
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&f.w.finished.empty(),"nhịp độc trước ACK: chờ tiếp, không cách ly");
+        ack(f);result(f,4,0,320);
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&f.w.finished.empty(),"nhịp độc không xác nhận thay đòn đang chờ");
+        hit(f);result(f,4,0,272);f.w.tick(*f.h,10);
+        check(phases(f.w,c::RequestPhase::confirmed)==1&&phases(f.w,c::RequestPhase::indeterminate)==0,"đòn trúng được xác nhận");
+        check(f.cast()==194,"đánh tiếp");
+    }
+    {   // Server từ chối đòn mới trong lúc quái còn dính độc: vẫn là từ chối, không phải mâu thuẫn.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");
+        result(f,4,0,320);ack(f,7);
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&phases(f.w,c::RequestPhase::rejected)==1,"nhịp độc cùng ACK từ chối: rejected");
+    }
+    {   // Đòn hụt, chỉ có nhịp độc tới quá hạn: đóng no-hit như #239, không cách ly.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");ack(f);
+        f.w.now+=4000;result(f,4,0,320);
+        check(f.w.tick(*f.h,10)!=c::TickResult::failed&&phases(f.w,c::RequestPhase::rejected)==1,"nhịp độc sau hạn không làm hỏng biên nhận");
+    }
+    {   // Cùng khung: đòn chí mạng kết liễu và nhịp độc 0, máu đọc lúc gửi là 0.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");ack(f);
+        result(f,5,320,0);result(f,4,0,0);f.w.tick(*f.h,10);
+        check(phases(f.w,c::RequestPhase::confirmed)==1,"nhịp độc 0 lên quái vừa chết: đòn kết liễu vẫn xác nhận");
+    }
+    // Kết quả server không bao giờ gửi vẫn bị phát hiện, log và nhật ký ghi đủ loại đòn, sát thương, máu.
+    struct Bad{I kind,amount,hp;const char* log;};
+    for(const auto& b:{Bad{5,0,300,"hit-kind=5 damage=0 hp=300"},
+                       Bad{4,-3,300,"hit-kind=4 damage=-3 hp=300"},Bad{1,7,300,"hit-kind=1 damage=7 hp=300"}}){
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");ack(f);
+        std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+        result(f,b.kind,b.amount,b.hp);
+        const auto r=f.w.tick(*f.h,10);
+        std::cout.rdbuf(old);
+        check(r==c::TickResult::failed&&phases(f.w,c::RequestPhase::indeterminate)==1,std::string("vẫn là mâu thuẫn: ")+b.log);
+        check(out.str().find(std::string("main-hunt=AMBIGUOUS task=200 actor=101 ack=19 skill=194 ")+b.log+
+              " hp-before=320 reason=invalid hit outcome")!=std::string::npos,"log đủ loại đòn, sát thương, máu\n"+out.str());
+    }
+    {   // Trúng lần hai vào quái đã chết: mâu thuẫn, log cả kết quả đã nhận trước đó.
+        Fight f({1,194},true);check(f.cast()==194,"gửi đòn");ack(f);
+        std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+        result(f,4,320,0);result(f,4,5,10);
+        const auto r=f.w.tick(*f.h,10);
+        std::cout.rdbuf(old);
+        check(r==c::TickResult::failed&&out.str().find("hit-kind=4 damage=5 hp=10 accepted-hit-kind=4 accepted-damage=320 accepted-hp=0")
+              !=std::string::npos,"trúng sau khi chết: vẫn mâu thuẫn, đủ hai kết quả\n"+out.str());
+    }
+}
 int main(){try{
     bullet_missed_239();
     no_effect_239();
+    poison_tick_247();
     chase();
     out_of_range();
     locked();
