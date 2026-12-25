@@ -172,6 +172,7 @@ Hành vi:
    Con vừa hứng đòn là quái nhiệm vụ thường thì nhắm chính nó ngay ở đòn sau, log `main-hunt=FOCUS actor= casts= task=`. Quái
    nhiệm vụ thường là đúng mã quái và loại 0; loại do server gửi cho từng con ở trường 17 của `MonsterData` (`Monster.cs:174`,
    `MonsterAIType`: 1 Tinh Anh, 2 Thủ Lĩnh), nên Tinh Anh cùng mã quái không bao giờ bị nhắm.
+   Chiêu vừa dời bot tới sát mục tiêu thì nhắm tiếp mục tiêu, không nhắm con hứng đòn ở chỗ cũ.
    Con chắn không phải quái nhiệm vụ thường mà có quái nhiệm vụ đứng **trước** nó thì đánh nó, không dời, log
    `main-hunt=FRONT actor= blocked-by= task=`. Đứng trước là hình chiếu của con chắn lên đường đạn xa hơn mục tiêu.
    Gần bot hơn nhưng ở phía ngược lại thì vẫn bị chắn. Chọn kiểu này mà vẫn trượt thì bỏ con đó và đếm tiếp.
