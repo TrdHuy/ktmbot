@@ -5,7 +5,9 @@
 #include <ktmcore/gameplay/combat_state.hpp>
 #include "wire.hpp"
 #include <ktmcore/session/world.hpp>
+#include <cmath>
 #include <limits>
+#include <map>
 #include <tuple>
 
 namespace ktmbot::gameplay::combat {
@@ -150,7 +152,21 @@ class HuntReceipt {
     const char* reason_="awaiting cast receipt";
     std::optional<ktmcore::protocol::Hit> hit_;
     std::optional<std::uint64_t> ack_at_,fell_at_;
+    // #239: đạn của chính đòn này (45012/45017, CasterID = role): mã đạn -> lúc server cho đạn bay hết đường. Server
+    // chỉ gửi 45013/45018 (nổ) và 45022 (trúng) khi đạn chạm mục tiêu; đạn bay hết đường không chạm ai thì im lặng
+    // (KTBulletManager_Logic.cs:62-66, KTBulletManager_FromTo.cs:83, 184-189).
+    std::map<std::int64_t,std::uint64_t> bullets_;
+    bool exploded_=false,bullet_open_=false,other_hit_=false;
     void invalidate(const char* why){invalid_=true;reason_=why;}
+    static std::int64_t field(const ktmcore::serialization::Object& row,int tag){return wire::number(row,tag);}
+    // Gói sau hạn chỉ làm hỏng biên nhận khi nó nói về chính đòn này (ACK, động tác của mình, trúng của mình vào mục
+    // tiêu); gói khác (nhịp tim, quái đi) đến sau hạn không phải bằng chứng gì.
+    bool about_cast(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority)const{
+        if(command==45009)return true;
+        if(command==45010&&event.combat.skill&&wire::number(*event.combat.skill,1)==authority.role_id)return true;
+        for(const auto& value:event.combat.hits)if(value.hit.source==authority.role_id&&value.hit.target==target_)return true;
+        return false;
+    }
 public:
     static bool precondition_denial(std::int64_t code){
         // 8 and 9 are enum values without a reviewed pre-action return path.
@@ -164,15 +180,27 @@ public:
     }
     void begin(const CastCommand& cast){
         authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
-        ack_.reset();hit_.reset();ack_at_.reset();fell_at_.reset();
-        invalid_=own_action_=missed_dead_=false;reason_="awaiting cast receipt";
+        ack_.reset();hit_.reset();ack_at_.reset();fell_at_.reset();bullets_.clear();
+        invalid_=own_action_=missed_dead_=exploded_=bullet_open_=other_hit_=false;reason_="awaiting cast receipt";
     }
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
                  std::uint64_t now){
         if(!contracts::same_authority(authority_,authority)||target_<=0||invalid_)return;
         // A late receipt cannot become a fresh cast verdict. Check the host's
         // arrival time independently of the later confirmation tick.
-        if(now>=deadline_){invalidate("cast receipt deadline elapsed");return;}
+        if(now>=deadline_){if(about_cast(command,event,authority))invalidate("cast receipt deadline elapsed");return;}
+        if(command==45012||command==45017){
+            for(const auto& row:event.combat.visuals){
+                if(field(row,12)!=authority.role_id||field(row,1)<=0)continue;
+                // Đạn đuổi mục tiêu (TargetID) hoặc không có đường bay: không biết lúc đạn hết, chỉ chờ tới hạn.
+                const double dx=double(field(row,5)-field(row,3)),dy=double(field(row,6)-field(row,4));
+                const auto speed=field(row,8);const auto length=std::sqrt(dx*dx+dy*dy);
+                if(field(row,7)>0||speed<=0||length<=0){bullet_open_=true;continue;}
+                bullets_[field(row,1)]=now+std::uint64_t(std::ceil(length*1000.0/double(speed)));
+            }
+        }
+        if(command==45013||command==45018)
+            for(const auto& row:event.combat.visuals)if(bullets_.contains(field(row,1)))exploded_=true;
         if(command==45009){
             if(ack_){invalidate("duplicate cast ACK");return;}
             if(!event.combat.cast){invalidate("undecodable cast ACK");return;}
@@ -190,6 +218,7 @@ public:
             own_action_=true;
         for(const auto& value:event.combat.hits){
             const auto& h=value.hit;
+            if(value.monster&&h.source==authority.role_id&&h.target!=target_)other_hit_=true;
             if(!value.monster||h.source!=authority.role_id||h.target!=target_)continue;
             // Damage and HP are server-authored, not a subtraction from
             // potentially stale client HP. A miss can coincide with regen.
@@ -240,6 +269,25 @@ public:
         return now<deadline_&&!invalid_&&ack_&&*ack_==19&&!hit_&&(missed_dead_||
             (fell_at_&&now-std::max(*ack_at_,*fell_at_)>=death_settle_ms));
     }
+    // #239: server nhận đòn (ACK 19, biên nhận không mâu thuẫn) nhưng không có kết quả nào vào mục tiêu. Trả lý do khi
+    // bằng chứng server đủ để nói đòn không có hiệu lực, nullptr khi chưa đủ:
+    //  - "bullet-missed": mọi đạn của đòn đã bay hết đường server báo (45012: từ, tới, vận tốc), thêm death_settle_ms
+    //    như target_lost, mà không đạn nào nổ (45013/45018) và không có trúng: đạn không chạm ai, server im lặng;
+    //  - tới hạn (reply_ms) mà vẫn không có trúng: "hit-other-target" (đòn trúng quái khác trên đường bay),
+    //    "exploded-no-hit", "bullet-missed" hoặc "no-hit". Kết nối vẫn chạy và TCP giữ thứ tự, nên đây không phải mất gói.
+    // Không có ACK, ACK khác 19 hay bằng chứng mâu thuẫn thì không phải ca này (vẫn indeterminate/rejected như cũ).
+    const char* no_effect(std::uint64_t now)const{
+        if(invalid_||!ack_||*ack_!=19||hit_||missed_dead_)return nullptr;
+        if(now>=deadline_)return other_hit_?"hit-other-target":exploded_?"exploded-no-hit":
+                                 !bullets_.empty()||bullet_open_?"bullet-missed":"no-hit";
+        if(bullets_.empty()||bullet_open_||exploded_||other_hit_)return nullptr;
+        std::uint64_t end=*ack_at_;
+        for(const auto& [id,at]:bullets_)end=std::max(end,at);
+        return now>=end&&now-end>=death_settle_ms?"bullet-missed":nullptr;
+    }
+    bool fallen()const{return fell_at_.has_value();}
+    bool own_action()const{return own_action_;}
+    std::size_t bullets()const{return bullets_.size();}
     const char* reason()const{return reason_;}
     const auto& ack()const{return ack_;}
     const std::optional<ktmcore::protocol::Hit>& hit()const{return hit_;}

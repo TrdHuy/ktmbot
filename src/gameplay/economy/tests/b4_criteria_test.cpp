@@ -125,9 +125,8 @@ int main() try {
     check(e::equip_value(d, 30, 5) == 10, "DetailType > 11 trả value");
     check(e::equip_value(d, 9999, 0) == 0, "không có vật phẩm");
 
-    // route_weapon_categories.
-    check(e::route_weapon_categories(d, d.faction_list[0].routes[0]) == std::set<int>{16}, "nhánh chùy cần Category 16");
-    check(e::route_weapon_categories(d, d.faction_list[0].routes[1]).empty(), "weapon_limit 11 và bị động không tính");
+    // route_weapon_categories: contract trang-bi-theo-cap đổi nghĩa (tính cả WeaponLimit 11), tiêu chí ở
+    // tests/gear_criteria_test.cpp.
 
     // better_equipment.
     const std::vector<e::Gear> owned{{1, 11, 0, 3}, {2, 10, 0, -1}, {3, 12, 0, -1}, {4, 21, 0, -1}, {5, 22, 0, -1}, {6, 20, 0, -1}};

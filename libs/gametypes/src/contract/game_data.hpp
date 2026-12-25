@@ -89,9 +89,20 @@ struct ShopOffer {
     // ShopItem.GoodsIndex != -1: đổi vật phẩm, không trừ tiền: mất barter_count * n vật phẩm barter_item.
     int barter_item = 0, barter_count = 0;
     int limit_kind = -1, limit = -1;      // ShopItem.LimitType (0 ngày, 1 tuần, 2 trọn đời), LimitValue
-    // Cần điều kiện bot không mô hình hóa: ReputeDBID, OfficialLevel, Honor hoặc TongFund khác -1, hoặc ShopTab có
-    // TimeSaleStart/TimeSaleEnd. Buyer không chọn món restricted.
+    // Cần điều kiện: ReputeDBID, OfficialLevel, Honor hoặc TongFund khác -1, ShopTab có TimeSaleStart/TimeSaleEnd, hoặc
+    // (contract do-danh-vong) dịch vụ shop chỉ mở cho một phái. Nghĩa là restricted = other_limits || repute != -1 ||
+    // faction != 0. Chỗ không xét danh vọng, phái thì bỏ món restricted như cũ; Buyer và Outfitter xét bằng offer_open
+    // (economy/contract/economy.hpp).
     bool restricted = false;
+    // Contract do-danh-vong. Thêm cuối struct để khởi tạo aggregate cũ vẫn đúng.
+    // ShopItem.ReputeDBID, ReputeLevel (-1 khi không cần danh vọng). Server (ShopManager.cs:342-349) tìm mục
+    // RoleData.Repute có DBID == repute; Level < repute_level thì báo "Danh vọng không đủ". DBID = phe * 100 + loại
+    // (KT_Repute/repute.xml, ví dụ 101 Nghĩa Quân).
+    int repute = -1, repute_level = -1;
+    // Phái nhánh script mở cửa hàng đòi (NpcService::faction của dịch vụ shop); 0 = mọi phái.
+    int faction = 0;
+    // Điều kiện bot chưa mô hình hóa: OfficialLevel, Honor, TongFund khác -1, hoặc ShopTab có TimeSaleStart/TimeSaleEnd.
+    bool other_limits = false;
 };
 
 // Mục tiêu của một nhiệm vụ, giữ nguyên TaskType của server (GameServer/Logic/Enumeration.cs).
@@ -238,6 +249,10 @@ struct NpcService {
     // join_faction: phái script cho vào. NPC Chưởng Môn lấy Global_NameMapItemPhaiID[map].FactionID trong
     // ScriptGlobal.lua; map không có trong bảng thì không phải dịch vụ. 0 = người chơi chọn phái trong hội thoại,
     // khi đó lựa chọn cuối cùng là faction_selection_base + mã phái (Túi Tân Thủ: AddSelection(100 + key, ...)).
+    // shop (contract do-danh-vong): phái mà nhánh script đòi, 0 = không kiểm. Lời gọi Player.OpenShop nằm trong chuỗi
+    // if/elseif "player:GetFactionID() == N" (NPC Quân Nhu, NPC/Common/QuanQuanNhu.lua: mỗi phái một ShopTab 37–48)
+    // thì mỗi lời gọi là một dịch vụ với faction N; nhánh không có OpenShop (GetFactionID() == 0 báo "hãy vào môn
+    // phái") thì không có dịch vụ. Điều kiện khác (cấp, số lần...) vẫn bỏ như trước.
     int faction = 0;
     int faction_selection_base = 0;
     int shop = 0;                          // shop: mã cửa hàng trong Player.OpenShop
@@ -278,6 +293,16 @@ struct ItemEffect {
 // đánh số vị trí theo thứ tự này, ItemManager.ItemValueCalculation).
 struct ItemMagic { std::string name; int level = 0; };
 
+// Chỉ số cơ bản của mẫu trang bị: <ListBasicProp BasicPropType BasicPropPA{1,2,3}Min/Max>, theo Index tăng dần (contract
+// trang-bi-theo-cap). Server tạo món thì với mỗi PA có Min > 0 lấy ngẫu nhiên trong [Min, Max] và ghi độ lệch so với Min
+// vào GoodsData.Props; PA có Min <= 0 ghi -1 (ItemManager.GenerateProbs, ItemManager.cs:1146-1197). Thiếu thuộc tính
+// thì -1 như server.
+struct ItemBasicProp {
+    std::string name;                      // BasicPropType ("weapondamagemin_v", "damage_series_resist"...)
+    std::array<int, 3> min{-1, -1, -1};    // BasicPropPA1Min, PA2Min, PA3Min
+    std::array<int, 3> max{-1, -1, -1};    // BasicPropPA1Max, PA2Max, PA3Max
+};
+
 // Một mẫu vật phẩm, đọc đúng danh mục server nạp (KiemThe/Core/Item/ItemManager.cs:36-90 và ItemSetup 674-760):
 // Config/KT_Item/BasicItem/*.xml, Crafting/*.xml, SetItem/greenequip.xml, Other/{medicine,scriptitem,stuffitem,
 // taskquest}.xml. Không đọc TotalItem (server Linux không nạp).
@@ -302,6 +327,8 @@ struct ItemDef {
     bool artifact = false;                 // IsArtifact
     std::vector<ItemEffect> effects;       // MedicineProp
     std::vector<ItemMagic> magic;          // GreenProp rồi HiddenProp
+    // Contract trang-bi-theo-cap. Thêm cuối struct để khởi tạo kiểu aggregate đang có vẫn đúng.
+    std::vector<ItemBasicProp> basic;      // ListBasicProp theo Index; rỗng khi mẫu không có
 };
 
 // Bảng tính giá trị trang bị và cường hóa: Config/KT_Item/ItemValueCaculation.xml và MagicAttribLevel.xml.

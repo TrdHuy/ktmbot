@@ -65,6 +65,7 @@ template<class Base> struct Mock : Base {
 struct MockOutfitter final : Mock<g::Outfitter> {
     using Mock::Mock;
     bool wants_turn(const c::GameIo&)const override{return n.wants;}
+    void set_signals(const g::OutfitSignals&)override{}
     c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::working;}
 };
 struct MockCrafter final : Mock<g::Crafter> {

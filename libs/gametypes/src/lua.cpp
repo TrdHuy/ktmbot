@@ -34,13 +34,16 @@ struct Function {
     std::size_t begin = 0, end = 0;        // thân hàm: [begin, end), end là token 'end'
 };
 
-struct Guards { int min_level = 0; int free_slots = 0; };
+// faction, faction_depth (contract do-danh-vong): nhánh if/elseif đang mở có điều kiện "player:GetFactionID() == N" (N > 0)
+// và độ sâu token trong nhánh đó; 0 khi không có.
+struct Guards { int min_level = 0; int free_slots = 0; int faction = 0; int faction_depth = -1; };
 
 struct Found {
     NpcServiceKind kind = NpcServiceKind::join_faction;
     bool certain = false;                  // luôn chạy khi tới nhánh (không nằm trong khối con)
     Expr arg;                              // join: phái; shop: mã cửa hàng (đã thay tham số bằng đối số)
     Guards guards;
+    int faction = 0;                       // shop nằm ngay trong nhánh "GetFactionID() == N" (không lồng thêm khối)
 };
 
 class Script {
@@ -152,6 +155,17 @@ class Analyzer {
                  std::vector<const Function*>& stack, std::vector<Found>& out) const {
         for (std::size_t i = b; i < e; ++i) {
             const bool here = certain && s_.depth[i] == top;
+            // Nhánh "if/elseif player:GetFactionID() == N then": nhớ N tới hết nhánh (elseif, else, end cùng độ sâu).
+            if (g.faction != 0 && s_.depth[i] == g.faction_depth && (s_.is(i, "elseif") || s_.is(i, "else") || s_.is(i, "end"))) {
+                g.faction = 0;
+                g.faction_depth = -1;
+            }
+            if (i >= 2 && (s_.is(i - 2, "if") || s_.is(i - 2, "elseif")) && s_.name(i - 1) && s_.is(i, ":") && s_.is(i + 1, "GetFactionID") &&
+                s_.is(i + 2, "(") && s_.is(i + 3, ")") && s_.is(i + 4, "==") && s_.is(i + 6, "then"))
+                if (const auto n = s_.number(i + 5); n && *n > 0) {
+                    g.faction = *n;
+                    g.faction_depth = s_.depth[i];
+                }
             // player:GetLevel() < N
             if (s_.is(i, ":") && s_.is(i + 1, "GetLevel") && s_.is(i + 2, "(") && s_.is(i + 3, ")") && s_.is(i + 4, "<"))
                 if (const auto n = s_.number(i + 5)) g.min_level = std::max(g.min_level, *n);
@@ -164,7 +178,9 @@ class Analyzer {
                 }
             if (player_call && s_.is(i + 2, "OpenShop")) {
                 const auto a = s_.args(i + 3);
-                out.push_back({NpcServiceKind::shop, here && a && a->size() == 3, a && a->size() == 3 ? resolve((*a)[2], bind) : Expr{}, g});
+                Found f{NpcServiceKind::shop, here && a && a->size() == 3, a && a->size() == 3 ? resolve((*a)[2], bind) : Expr{}, g};
+                if (g.faction != 0 && s_.depth[i] == g.faction_depth) f.faction = g.faction;
+                out.push_back(std::move(f));
                 continue;
             }
             if (player_call && s_.is(i + 2, "RepairAllItem")) {
@@ -319,6 +335,32 @@ std::vector<Action> analyze(std::string_view source, std::string_view opener) {
             a.kind = NpcServiceKind::consume;
             a.selections = path;
             out.push_back(std::move(a));
+        }
+        // Contract do-danh-vong: mọi lời gọi OpenShop của nhánh đều nằm ngay trong nhánh "GetFactionID() == N" khác nhau
+        // (NPC Quân Nhu): mỗi lời gọi một dịch vụ shop với phái N.
+        if (base == 0) {
+            std::vector<const Found*> shops;
+            std::set<int> factions;
+            bool by_faction = true;
+            for (const auto& f : found)
+                if (f.kind == NpcServiceKind::shop) {
+                    shops.push_back(&f);
+                    by_faction = by_faction && f.faction > 0 && factions.insert(f.faction).second && f.arg.size() == 1 &&
+                                 integer(f.arg[0]).has_value();
+                }
+            if (shops.size() > 1 || (shops.size() == 1 && !shops[0]->certain)) {
+                if (by_faction && !shops.empty())
+                    for (const auto* f : shops) {
+                        Action a;
+                        a.kind = NpcServiceKind::shop;
+                        a.selections = path;
+                        a.min_level = f->guards.min_level;
+                        a.free_slots = f->guards.free_slots;
+                        a.faction = f->faction;
+                        a.shop = *integer(f->arg[0]);
+                        out.push_back(std::move(a));
+                    }
+            }
         }
         for (const auto kind : {NpcServiceKind::join_faction, NpcServiceKind::shop, NpcServiceKind::repair}) {
             const Found* only = nullptr;
