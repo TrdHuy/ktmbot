@@ -69,11 +69,10 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-team-map-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_team_map COMMAND ktmbot-gamedata-team-map-test)
 endif()
-# Tiêu chí xong của contract trang-bi-theo-cap (ItemDef::basic từ ListBasicProp). Cùng cờ bật tiêu chí của economy
-# (module_gameplay_economy_gear_criteria, module_gameplay_economy_gear_real_config); mỗi PR cài đặt bỏ điều kiện cho test
-# của mình.
-option(KTMBOT_GEAR_CRITERIA "Build và chạy test tiêu chí xong của contract trang-bi-theo-cap" OFF)
-if(BUILD_TESTING AND KTMBOT_GEAR_CRITERIA)
+# Tiêu chí xong của contract trang-bi-theo-cap (ItemDef::basic từ ListBasicProp): PR cài đặt đã bỏ cờ
+# KTMBOT_GEAR_CRITERIA cho gamedata_gear, module_gameplay_economy_gear_criteria, module_gameplay_economy_gear_real_config;
+# chạy ở mọi lần build.
+if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-gear-test src/tests/gear_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-gear-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_gear COMMAND ktmbot-gamedata-gear-test)

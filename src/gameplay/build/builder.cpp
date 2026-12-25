@@ -785,8 +785,29 @@ public:
         return potential_ || skill_ ? TickResult::working : TickResult::idle;
     }
 
-    // Contract trang-bi-theo-cap: PR cài đặt tính theo điểm server báo; tới lúc đó false (cổng sẵn sàng không chờ).
-    [[nodiscard]] bool points_pending(const GameIo&) const override { return false; }
+    // Contract trang-bi-theo-cap (cổng sẵn sàng): cùng điều kiện tick_potential, tick_skills sẽ cộng, hoặc đang chờ xác nhận.
+    [[nodiscard]] bool points_pending(const GameIo& io) const override {
+        if (potential_ || skill_) return true;
+        if (!config_ || faction_ == 0 || !io.view.fresh_for(io.view.session)) return false;
+        const auto& world = *io.view.server_state;
+        const auto* r = route(&world);
+        if (!r) return false;
+        const int level = int(world.character.role.number(5));
+        if (config_->flag("potential_auto") && potential_blocked_ != level) {
+            if (!remaining_ || remaining_level_ != level) return true;   // chưa hỏi 50001 ở cấp này
+            if (*remaining_ > 0 && *remaining_ <= INT32_MAX) {
+                const auto split = potential_split(*r, int(*remaining_));
+                if (std::int64_t(split[0]) + split[1] + split[2] + split[3] > 0) return true;
+            }
+        }
+        if (config_->flag("skill_auto") && skill_blocked_ != level) {
+            bool present = false;
+            const auto current = skill_levels(world, &present);
+            const auto points = world.character.role.number(49);
+            if (present && points > 0 && points <= INT32_MAX && !skill_plan(*r, int(points), current).empty()) return true;
+        }
+        return false;
+    }
     void observe(const s::Frame& frame, const ktmcore::session::WorldEvent& ev, const GameIo& io) override {
         if (!io.view.server_state) return;
         const auto cmd = frame.command;

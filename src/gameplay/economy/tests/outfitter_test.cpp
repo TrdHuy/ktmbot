@@ -37,7 +37,9 @@ static std::shared_ptr<Data> data(){
 // Chỉ bật đúng các việc của ca test; extra là các khóa đổi thêm.
 static std::string only(bool equip,bool sell,bool enhance,const std::string& extra=""){
     auto b=[](bool v){return v?"true":"false";};
-    return std::string(R"("equip":)")+b(equip)+R"(,"sell":)"+b(sell)+R"(,"enhance":)"+b(enhance)+(extra.empty()?"":","+extra);
+    // buy_gear_reserve 0: ca test không xét luật tiền của contract trang-bi-theo-cap (tiền giữ lại cho thức ăn, bình).
+    return std::string(R"("buy_gear_reserve":0,"equip":)")+b(equip)+R"(,"sell":)"+b(sell)+R"(,"enhance":)"+b(enhance)+
+           (extra.empty()?"":","+extra);
 }
 static bool wants(World& w,g::Outfitter& o){return w.with([&](c::GameIo& io){return o.wants_turn(io);});}
 // Túi khi bán: mũ 22 đang mặc (giá trị 200), mũ 23 kém hơn (10), mũ 24 không bao giờ mặc được, hai chồng thức ăn.
@@ -91,8 +93,8 @@ int main(){try{
         check(!o->status().busy,"mua xong thì nhả lượt");
     }
     {   // trade_money bound_then_silver: cho Buyer trả bạc thường khi hết bạc khóa.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound_then_silver")");
-        w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound_then_silver","buy_gear_reserve":0)");
+        w.bind(6,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].allow_silver,"bound_then_silver: cho dùng bạc thường");
     }
@@ -219,7 +221,9 @@ int main(){try{
     }
     {   // Đang đi qua cổng tới NPC dã luyện thì mất kết nối (đổi map phải đăng nhập lại): Mover còn chặng dở và chỉ đối
         // chiếu khi được tick ở phiên mới. Outfitter giữ lượt đi để tick Mover, không bỏ rơi nó (bot đứng yên mãi).
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,true));
+        // Contract trang-bi-theo-cap: NPC dã luyện phải trong buy_gear_max_hops chặng (cổng 38 -> 6).
+        auto d=data();d->gate_list.push_back({38,1,{50,50},10,6,{60,60}});
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),only(false,false,true,R"("buy_gear_max_hops":1)"));
         w.bind(38,100,100,12,11,1);w.now+=12000;
         w.put({goods(2,10,1,3),goods(50,184),goods(51,184),goods(52,184),goods(53,184),goods(54,184)});
         m.busy=true;w.tick(*o);

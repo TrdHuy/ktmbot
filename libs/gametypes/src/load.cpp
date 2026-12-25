@@ -824,8 +824,19 @@ void load_items(Source& source, Data& data) {
             d.script = std::max(number_or(e, "ScriptID", -1), 0);
             d.artifact = boolean_or(e, "IsArtifact", false);
             std::vector<contracts::ItemMagic> green, hidden;
+            std::vector<std::pair<int, contracts::ItemBasicProp>> basic;   // (Index, thuộc tính): server OrderBy(Index)
             for (const auto& c : e.children) {
                 if (c.name == "ListReqProp") d.requirements.push_back({number_or(c, "ReqPropType", 0), number_or(c, "ReqPropValue", 0)});
+                else if (c.name == "ListBasicProp") {
+                    contracts::ItemBasicProp p;
+                    p.name = text(c, "BasicPropType");
+                    for (int k = 0; k < 3; ++k) {
+                        const std::string pa = "BasicPropPA" + std::to_string(k + 1);
+                        p.min[std::size_t(k)] = number_or(c, (pa + "Min").c_str(), -1);
+                        p.max[std::size_t(k)] = number_or(c, (pa + "Max").c_str(), -1);
+                    }
+                    basic.emplace_back(number_or(c, "Index", 0), std::move(p));
+                }
                 else if (c.name == "MedicineProp")
                     d.effects.push_back({text(c, "MagicName"), number_or(c, "Value", 0), number64_or(c, "Time", 0) * 1000 / 18});
                 else if (c.name == "GreenProp") green.push_back({text(c, "MagicName"), number_or(c, "MagicLevel", 0)});
@@ -833,6 +844,8 @@ void load_items(Source& source, Data& data) {
             }
             d.magic = std::move(green);
             d.magic.insert(d.magic.end(), hidden.begin(), hidden.end());
+            std::stable_sort(basic.begin(), basic.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (auto& [index, p] : basic) d.basic.push_back(std::move(p));
             const int id = d.id;
             if (!data.item_defs.emplace(id, std::move(d)).second) fail("trùng ItemID " + std::to_string(id) + " (" + file + ")");
         });

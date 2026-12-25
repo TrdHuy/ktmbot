@@ -80,7 +80,7 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
   Contract trang-bi-theo-cap: thêm `ListBasicProp` thành `ItemDef::basic` theo `Index` tăng (`BasicPropType`,
   `BasicPropPA{1,2,3}Min`/`Max`, thiếu thuộc tính thì -1), để module economy tính chỉ số cơ bản thật của từng món
   (Min + độ lệch server ghi trong `GoodsData.Props`, `ItemManager.cs:1146-1197`). Tiêu chí xong: `gamedata_gear`
-  (`src/tests/gear_load_test.cpp`, cờ `KTMBOT_GEAR_CRITERIA`).
+  (`src/tests/gear_load_test.cpp`, đã bỏ cờ `KTMBOT_GEAR_CRITERIA`).
 - Cửa hàng (`offers(item)`): `Config/KT_Shop/ShopTab.xml` (`ShopID`, `MoneyType` 0/1/2/3 thành
   `bound_silver`/`silver`/`coin`/`bound_coin`, `Discount`, danh sách `<ShopItem>`) nối `ShopItem.xml` (`ID`, `ItemID`,
   `Bind`, `GoodsIndex`/`GoodsPrice` đổi vật phẩm, `LimitType`, `LimitValue`), nối dịch vụ `shop` (B3) có
