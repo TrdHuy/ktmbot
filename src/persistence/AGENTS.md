@@ -20,6 +20,10 @@ values_json, applied_ms, checked_ms, file_ok, problems_json)`; `put` là upsert 
 `worker` khớp. Không ghi audit, không đọc schema. Tiêu chí xong: `tests/running_criteria_test.cpp`
 (`module_persistence_running_criteria`) đạt, bỏ điều kiện `KTMBOT_RUNNING_CONFIG_CRITERIA` cho test này.
 
+Contract giữ lease khi worker bị đứng (KiemTheMobile#261): `renew` là một câu `UPDATE` với điều kiện `worker`, `epoch` khớp và
+lease chưa trả (`expires <> 0`), không đòi còn hạn; `holds` và hai hàm ý định vẫn đòi còn hạn. Tiêu chí xong: phần Store của
+`tests/lease_stall_criteria_test.cpp` ở gốc.
+
 ## Contract dùng
 
 SQLite; `src/contract/` (store, protocol, behavior, activity).

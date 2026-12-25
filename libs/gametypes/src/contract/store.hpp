@@ -50,10 +50,17 @@ public:
     virtual void desired(const std::string& id, const std::string& value) = 0;
     virtual bool update_role(const std::string& id, std::int64_t role) = 0;
     virtual void mark_status(const std::string& id, const std::string& status) = 0;
-    // Lease: chỉ worker giữ lease mới được gửi gói cho bot đó
+    // Lease: chỉ worker giữ lease mới được gửi gói cho bot đó. Quyền gắn với đúng cặp (worker, epoch): acquire của worker
+    // khác chỉ được khi lease đã quá hạn hoặc đã trả và luôn tăng epoch, nên cặp cũ mất quyền vĩnh viễn.
     virtual Lease acquire(const std::string& id, const std::string& worker, std::int64_t ttl_ms,
                           std::int64_t max_world_online) = 0;
+    // Gia hạn thêm ttl_ms từ lúc gọi (KiemTheMobile#261). true khi lease của bot vẫn là đúng worker và epoch này và chưa bị
+    // trả (release), KỂ CẢ khi đã quá hạn: chưa ai nhận thì quyền chưa đổi chủ. false khi worker khác đã nhận, epoch đã
+    // đổi hoặc lease đã trả; khi đó không cách nào lấy lại bằng lease cũ. Kiểm và ghi là một thao tác nguyên tử với acquire
+    // của tiến trình khác: đúng một bên thắng.
     virtual bool renew(const std::string& id, const Lease& lease, std::int64_t ttl_ms) = 0;
+    // true chỉ khi renew trả true được VÀ còn hạn. Quá hạn thì false tới khi renew thành công; start_gameplay_intent,
+    // finish_gameplay_intent cũng đòi còn hạn.
     [[nodiscard]] virtual bool holds(const std::string& id, const Lease& lease) = 0;
     virtual void release(const std::string& id, const Lease& lease) = 0;
     // Cấu hình theo phạm vi world/group/bot/profile, có lịch sử và rollback

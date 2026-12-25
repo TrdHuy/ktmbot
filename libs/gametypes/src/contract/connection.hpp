@@ -23,6 +23,17 @@
 
 namespace ktmbot::contracts {
 
+// Ai hoặc cái gì kết thúc phiên. Mỗi giá trị là một tên ổn định trong log `bot-session=` (xem session_end_cause_name).
+enum class SessionEndCause : std::uint8_t {
+    operator_stop,   // người vận hành tắt bot trên dashboard (desired khác online) hoặc worker thoát
+    network,         // mất kết nối mạng: lỗi socket, không nối được, hết hạn chờ ACK nhịp tim, quá hạn một bước đăng nhập
+    server_closed,   // server đóng kết nối hoặc đá bot ra; server_code là mã server gửi trước khi đóng (0 = không có)
+    login_rejected,  // SDK hoặc GameServer từ chối đăng nhập, vào thế giới hay role (sai tài khoản, role không khớp...)
+    bot_fault,       // lỗi trong bot: ngoại lệ khi xử lý gói, gói bắt buộc không gửi được, hàng đợi đầy
+    lease_lost       // worker không còn quyền giữ bot: worker khác đã nhận (epoch đổi) hoặc lease đã bị trả; không ai tắt
+                     // bot. Quá hạn mà chưa ai nhận thì chưa phải lease_lost: worker gia hạn và giữ phiên (#261)
+};
+
 struct ConnectionConfig {
     std::string bot_id, world_id;
     std::string user, password;            // chỉ giữ trong bộ nhớ, không bao giờ ghi log
@@ -36,6 +47,9 @@ struct ConnectionConfig {
     std::uint64_t lease_epoch = 0;
     // Worker còn giữ lease không. false thì không gửi gói nào, và lỗi lúc dừng ghi "interrupted by stop".
     std::function<bool()> owns_lease;
+    // Gọi khi owns_lease trả false và phiên phải kết thúc: operator_stop (người vận hành đã tắt bot) hoặc lease_lost
+    // (worker khác đã nhận bot). Không đặt thì session dùng operator_stop như trước.
+    std::function<SessionEndCause()> stop_cause;
     // Gọi khi server tải role (gói 104): ghi role vào store. false thì không vào thế giới.
     std::function<bool(std::int64_t role)> assign_role;
     // Bot có chạy gameplay không: quyết định gửi 124 ban đầu và các dòng log gameplay-*.
@@ -46,15 +60,6 @@ struct ConnectionConfig {
     BotTracer* tracer = nullptr;            // mượn; sống lâu hơn kết nối
 };
 
-// Ai hoặc cái gì kết thúc phiên. Mỗi giá trị là một tên ổn định trong log `bot-session=` (xem session_end_cause_name).
-enum class SessionEndCause : std::uint8_t {
-    operator_stop,   // người vận hành tắt bot trên dashboard (desired khác online), worker mất lease hoặc worker thoát
-    network,         // mất kết nối mạng: lỗi socket, không nối được, hết hạn chờ ACK nhịp tim, quá hạn một bước đăng nhập
-    server_closed,   // server đóng kết nối hoặc đá bot ra; server_code là mã server gửi trước khi đóng (0 = không có)
-    login_rejected,  // SDK hoặc GameServer từ chối đăng nhập, vào thế giới hay role (sai tài khoản, role không khớp...)
-    bot_fault        // lỗi trong bot: ngoại lệ khi xử lý gói, gói bắt buộc không gửi được, hàng đợi đầy
-};
-
 [[nodiscard]] constexpr const char* session_end_cause_name(SessionEndCause cause) noexcept {
     switch (cause) {
     case SessionEndCause::operator_stop: return "operator_stop";
@@ -62,6 +67,7 @@ enum class SessionEndCause : std::uint8_t {
     case SessionEndCause::server_closed: return "server_closed";
     case SessionEndCause::login_rejected: return "login_rejected";
     case SessionEndCause::bot_fault: return "bot_fault";
+    case SessionEndCause::lease_lost: return "lease_lost";
     }
     return "bot_fault";
 }

@@ -160,6 +160,7 @@ static bool in_game_types() {
            std::string(session_end_cause_name(C::server_closed)) == "server_closed" &&
            std::string(session_end_cause_name(C::login_rejected)) == "login_rejected" &&
            std::string(session_end_cause_name(C::bot_fault)) == "bot_fault" &&
+           std::string(session_end_cause_name(C::lease_lost)) == "lease_lost" &&
            end.cause == C::bot_fault && end.reason.empty() && end.server_code == 0 &&
            entry.destination_map == 38 && entry.cause == "portal" && RegionEntry{}.cause.empty();
 }
