@@ -22,6 +22,18 @@ học, rồi `build_branch_auto`. Chưa nhận config thì `tick` trả `failed`
 
 Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ GameData; kỹ năng mỗi đòn theo `attack_skills` (`skills.cpp`), thêm đòn thường đúng loại vũ khí đã học (SkillData 1..6) trước đòn thường GameData; server từ chối kỹ năng (mã 3, 4, 5, 6, 13–18) thì bỏ qua kỹ năng đó một lúc (1 s hồi chiêu, 5 s thiếu nội lực/sinh lực/thể lực, 60 s lỗi khác) và thử kỹ năng kế; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT skill=<id> task=...`, `main-hunt=SKIP skill=<id> ack=<mã>`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
 
+Đòn được server nhận mà không có kết quả vào mục tiêu (#239): server trả ACK 19 nhưng đạn bay hụt (quái đã đi chỗ
+khác), trúng quái khác trên đường bay, hay quái bị người khác kết liễu rồi xóa khỏi tầm nhìn. Server không gửi gì khi
+đạn không chạm ai (`KTBulletManager_Logic.cs:62-66`), client thật không chờ kết quả (nhận ACK là đánh tiếp). Hunter
+đóng ý định `rejected` bằng bằng chứng server, không cách ly bot: đạn của chính đòn (45012, CasterID là role) bay hết
+đường server báo cộng `death_settle_ms` mà không nổ (45013/45018) thì `no-effect=bullet-missed`; tới `reply_ms` mà vẫn
+không trúng thì `hit-other-target`, `exploded-no-hit`, `bullet-missed` hoặc `no-hit`; quái chết/bị xóa thì
+`target-dead=1;target=dead|gone`. Log `main-hunt=NO-EFFECT skill=<id> actor=<id> reason=<lý do> target=alive|dead|gone`.
+Sau đó: quái chết/biến mất thì chọn con khác; quái còn sống mà máu không giảm (không ai đánh trúng) thì đổi mục tiêu như
+client đánh hụt; quái vẫn mất máu (người khác đang đánh) thì đánh tiếp. Chỉ khi không có ACK hoặc bằng chứng mâu thuẫn
+mới đóng `indeterminate` và dừng (không gửi lại). Client không tránh quái người khác đang đánh
+(`KTAutoFightManager_Target.cs:58-170`), nên Hunter cũng không.
+
 Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter giữ mục tiêu nhưng không đánh, không đi, không
 bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)
 đóng `rejected` bằng snapshot (`role-dead=1`). Survival hồi sinh, rồi Hunter săn tiếp (đi lại qua Mover nếu cần).

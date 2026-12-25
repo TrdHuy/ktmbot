@@ -255,6 +255,49 @@ class BasicHunter final : public Hunter {
         block("role dead; survival owns revival");
         return TickResult::idle;
     }
+    // Mục tiêu theo snapshot server mới nhất: "gone" (đã xóa khỏi tầm nhìn), "dead" (máu 0) hoặc "alive".
+    static std::string target_state(const contracts::CoreStateView& view,std::int64_t actor){
+        const auto& monsters=view.server_state->population.monsters;
+        const auto mob=monsters.find(actor);
+        if(mob==monsters.end()||!mob->second)return "gone";
+        return mob->second->number(9)<=0?"dead":"alive";
+    }
+    // #239: server nhận đòn nhưng không có kết quả vào mục tiêu (đạn bay hụt vì quái đã đi chỗ khác, trúng quái khác
+    // trên đường bay...). Server không gửi gì khi đạn không chạm ai (KTBulletManager_Logic.cs:62-66), client thật cũng
+    // không chờ kết quả: nhận ACK là đánh tiếp (KTTCPSkilManager.cs:219, KTAutoFightManager_Logic.cs:470-527). Đóng
+    // rejected (không có hiệu lực) bằng bằng chứng server, không cách ly bot, không đăng nhập lại.
+    TickResult close_no_effect(GameIo& io,const char* why){
+        auto& p=*pending_;const auto& view=io.view;const auto now=io.now_ms;
+        const auto& role=view.server_state->character.role;
+        const auto state=target_state(view,p.actor);
+        std::int64_t hp=-1;
+        if(state!="gone")hp=view.server_state->population.monsters.at(p.actor)->number(9);
+        const auto evidence="server hunt-rejected task="+task()+";map="+std::to_string(role.number(12))+
+            ";actor="+std::to_string(p.actor)+";ack=19;no-effect="+why+";own-action="+(p.hit.own_action()?"1":"0")+
+            ";bullets="+std::to_string(p.hit.bullets())+";target="+state+";hp-before="+
+            std::to_string(p.attack.target_hp_before)+";hp="+std::to_string(hp)+";skill="+std::to_string(p.skill);
+        if(!io.finish({p.request,contracts::RequestPhase::rejected,true,true},view.session,evidence,false)){
+            fail("no-effect cast journal refused");return TickResult::failed;
+        }
+        std::cout<<"main-step=REJECTED task="<<task()<<" kind=hunt-cast ack=19 no-effect="<<why<<" generation="
+                 <<view.session.connection_generation<<"\n"<<std::flush;
+        std::cout<<"main-hunt=NO-EFFECT skill="<<p.skill<<" actor="<<p.actor<<" reason="<<why<<" target="<<state
+                 <<" hp="<<hp<<" task="<<task()<<"\n"<<std::flush;
+        trace(io,"cast","target=",p.actor," no-effect=",why," target-state=",state," hp=",hp);
+        // Server đã nhận đòn: kỹ năng vào hồi chiêu và cổng tốc đánh như đòn trúng.
+        cooldowns_[p.skill].sent(now,basic_attack_action_gap_ms());cast_at_[p.skill]=now;
+        action_until_=std::max(action_until_,now+basic_attack_action_gap_ms());
+        if(state!="alive"){
+            // Quái đã chết hoặc biến mất (bot khác kết liễu): chọn con khác.
+            target_.confirmed_dead(p.attack.target,view.session);end_fight();
+        }else if(hp>=p.attack.target_hp_before){
+            // Không ai làm quái mất máu trong lúc chờ: như client đánh hụt mà máu quái không đổi thì đổi mục tiêu
+            // (KTAutoFightManager_Logic.cs:513-519). Quái vẫn mất máu (người khác đang đánh) thì đánh tiếp con này.
+            target_.denied(geo::ActorId(p.actor));end_fight();
+        }
+        pending_.reset();next_=now+decision_ms();last_block_.clear();
+        return TickResult::working;
+    }
     TickResult tick_pending(GameIo& io){
         auto& p=*pending_;const auto& view=io.view;const auto now=io.now_ms;
         if(!contracts::same_authority(p.request.session,view.session)){
@@ -264,6 +307,9 @@ class BasicHunter final : public Hunter {
         const auto& role=view.server_state->character.role;const int map=int(role.number(12));
         if(map==p.map&&role_dead(view)&&!p.hit.hit()&&!p.hit.ambiguous()&&!p.hit.denial(now))return close_dead(io,"no-hit-observed");
         if(now>=p.request.deadline_monotonic_ms){
+            // #239: server đã nhận đòn (ACK 19) mà tới hạn không có kết quả vào mục tiêu: đòn không có hiệu lực, không
+            // phải mất gói. Chỉ không có ACK hay bằng chứng mâu thuẫn mới là chưa rõ kết quả.
+            if(map==p.map)if(const auto* why=p.hit.no_effect(now))return close_no_effect(io,why);
             (void)unresolved(io.finish,"hunt cast deadline elapsed; no replay");
             fail("hunt cast deadline elapsed; no replay");return TickResult::failed;
         }
@@ -321,7 +367,7 @@ class BasicHunter final : public Hunter {
         }
         if(p.hit.target_lost(now)){
             const auto evidence="server hunt-rejected task="+task()+";map="+std::to_string(map)+
-                ";actor="+std::to_string(p.actor)+";ack=19;target-dead=1";
+                ";actor="+std::to_string(p.actor)+";ack=19;target-dead=1;target="+target_state(view,p.actor);
             if(!io.finish({p.request,contracts::RequestPhase::rejected,true,true},view.session,evidence,false)){
                 fail("lost target journal refused");return TickResult::failed;
             }
@@ -332,6 +378,7 @@ class BasicHunter final : public Hunter {
             target_.confirmed_dead(p.attack.target,view.session);end_fight();
             pending_.reset();next_=now+decision_ms();last_block_.clear();return TickResult::working;
         }
+        if(const auto* why=p.hit.no_effect(now))return close_no_effect(io,why);
         if(!p.hit.confirmed(now))return TickResult::working;
         const auto& h=*p.hit.hit();
         const auto evidence="server hunt-cast task="+task()+";map="+std::to_string(map)+";xp="+std::to_string(role.number(9))+
@@ -554,12 +601,14 @@ public:
         if(!pending_||!contracts::same_authority(pending_->request.session,io.view.session))return;
         const int cmd=frame.command;
         pending_->hit.observe(cmd,ev,io.view.session,io.now_ms);
-        if(cmd==183&&io.view.server_state){
+        if(io.view.server_state){
+            // Quái chết (183, máu 0) hoặc server xóa quái khỏi tầm nhìn (#239: bot khác kết liễu, gói xóa đối tượng).
             const auto& monsters=io.view.server_state->population.monsters;
             const auto mob=monsters.find(pending_->actor);
-            if(mob!=monsters.end()&&mob->second&&mob->second->number(9)==0){
+            const bool gone=mob==monsters.end()||!mob->second;
+            if(!pending_->hit.fallen()&&(gone||(cmd==183&&mob->second->number(9)==0))){
                 pending_->hit.target_fell(io.view.session,io.now_ms);
-                trace(io,"cast","target=",pending_->actor," died");
+                trace(io,"cast","target=",pending_->actor,gone?" gone":" died");
             }
         }
         if(cmd==45009||!ev.combat.hits.empty())trace(io,"cast","target=",pending_->actor," cmd=",cmd,
