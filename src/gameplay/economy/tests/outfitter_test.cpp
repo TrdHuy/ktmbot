@@ -79,9 +79,10 @@ int main(){try{
         w.tick(*o,4000);
         check(w.count(131)==2,"đủ 5000 ms thì mặc mũ");
     }
-    {   // Không có vũ khí đúng loại: mua qua Buyer món rẻ nhất mặc được (bỏ chùy cần cấp 20 dù rẻ hơn).
+    {   // Không có vũ khí đúng loại: mua qua Buyer món rẻ nhất mặc được (bỏ chùy cần cấp 20 dù rẻ hơn). Contract
+        // trang-bi-theo-cap: lượt mua (dịp login) chỉ tới NPC trong buy_gear_max_hops chặng, nên đứng ở map 6 có NPC bán.
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}));
-        w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
+        w.bind(6,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].offer.item==10&&b.goals[0].count==1&&w.sent.empty(),"giao Buyer mua chùy mặc được");
         check(!b.goals[0].allow_silver,"trade_money bound: chỉ bạc khóa");
@@ -90,7 +91,7 @@ int main(){try{
     }
     {   // trade_money bound_then_silver: cho Buyer trả bạc thường khi hết bạc khóa.
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),R"("trade_money":"bound_then_silver")");
-        w.bind(38,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
+        w.bind(6,100,100,12,11,1);w.now+=12000;w.put({goods(1,11,1,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].allow_silver,"bound_then_silver: cho dùng bạc thường");
     }
@@ -217,7 +218,9 @@ int main(){try{
     }
     {   // Đang đi qua cổng tới NPC dã luyện thì mất kết nối (đổi map phải đăng nhập lại): Mover còn chặng dở và chỉ đối
         // chiếu khi được tick ở phiên mới. Outfitter giữ lượt đi để tick Mover, không bỏ rơi nó (bot đứng yên mãi).
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,true));
+        // Contract trang-bi-theo-cap: NPC dã luyện phải trong buy_gear_max_hops chặng (cổng 38 -> 6).
+        auto d=data();d->gate_list.push_back({38,1,{50,50},10,6,{60,60}});
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),only(false,false,true,R"("buy_gear_max_hops":1)"));
         w.bind(38,100,100,12,11,1);w.now+=12000;
         w.put({goods(2,10,1,3),goods(50,184),goods(51,184),goods(52,184),goods(53,184),goods(54,184)});
         m.busy=true;w.tick(*o);

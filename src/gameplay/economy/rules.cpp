@@ -281,7 +281,11 @@ std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& w
         const auto s = score_of(table, *d, g);
         if (auto it = have.find(slot); it == have.end() || s > it->second) have[slot] = s;
     }
-    const std::set<int> wanted(shopping.slots.begin(), shopping.slots.end());
+    std::set<int> wanted(shopping.slots.begin(), shopping.slots.end());
+    // Bước empty_slot chỉ vị trí trống, upgrade chỉ vị trí đã có món (contract trang-bi-theo-cap, thứ tự bước).
+    if (shopping.need != GearShopping::Need::any)
+        std::erase_if(wanted, [&](int slot) { return have.contains(slot) == (shopping.need == GearShopping::Need::empty_slot); });
+    if (wanted.empty()) return std::nullopt;
     std::map<int, std::vector<std::pair<const c::ItemDef*, GearScore>>> candidates;   // vị trí -> ứng viên
     for (const auto& d : data.items()) {
         const int slot = equip_slot(d);
@@ -291,6 +295,7 @@ std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& w
         candidates[slot].push_back({data.item(d.id), s});
     }
     for (int slot : shopping.slots) {
+        if (!wanted.contains(slot)) continue;
         std::optional<GearPurchase> best;
         std::tuple<int, std::int64_t, int, int, int, int, int> best_key{};
         for (const auto& [def, score] : candidates[slot]) {
@@ -418,5 +423,46 @@ std::optional<c::ShopOffer> cheapest_offer(const c::GameData& data, int item, bo
         if (!best || key(o) < key(*best)) best = o;
     }
     return best;
+}
+// ----- Thứ tự bước, dịp mua, luật tiền (contract trang-bi-theo-cap) -----
+
+namespace {
+constexpr std::pair<GearStep, std::string_view> kSteps[] = {
+    {GearStep::weapon, "weapon"}, {GearStep::bag, "bag"}, {GearStep::empty_slot, "empty_slot"},
+    {GearStep::upgrade, "upgrade"}, {GearStep::enhance, "enhance"}};
+constexpr std::pair<GearOccasion, std::string_view> kOccasions[] = {
+    {GearOccasion::login, "login"}, {GearOccasion::level_up, "level_up"}, {GearOccasion::faction_join, "faction_join"},
+    {GearOccasion::weak, "weak"}, {GearOccasion::town, "town"}};
+} // namespace
+
+std::optional<GearStep> gear_step_by_name(std::string_view name) {
+    for (const auto& [step, text] : kSteps) if (text == name) return step;
+    return std::nullopt;
+}
+std::string_view gear_step_name(GearStep step) {
+    for (const auto& [s, text] : kSteps) if (s == step) return text;
+    return {};
+}
+std::vector<GearStep> gear_steps(const std::vector<std::string>& order) {
+    std::vector<GearStep> out;
+    auto add = [&](GearStep s) { if (std::find(out.begin(), out.end(), s) == out.end()) out.push_back(s); };
+    for (const auto& name : order) if (auto s = gear_step_by_name(name)) add(*s);
+    for (const auto& [step, text] : kSteps) add(step);
+    return out;
+}
+std::optional<GearOccasion> gear_occasion_by_name(std::string_view name) {
+    for (const auto& [o, text] : kOccasions) if (text == name) return o;
+    return std::nullopt;
+}
+bool bot_weak(const std::vector<std::uint64_t>& deaths, std::uint64_t now_ms, std::uint64_t fight_ms, const WeakRule& rule) {
+    if (rule.kill_ms > 0 && fight_ms >= rule.kill_ms) return true;
+    if (rule.deaths_needed <= 0) return false;
+    int n = 0;
+    for (auto t : deaths) if (t <= now_ms && now_ms - t < rule.window_ms) ++n;
+    return n >= rule.deaths_needed;
+}
+std::int64_t spare_money(std::int64_t balance, std::int64_t reserve, std::int64_t waiting, bool supplies_short) {
+    if (supplies_short) return 0;
+    return std::max<std::int64_t>(0, balance - reserve - waiting);
 }
 } // namespace ktmbot::gameplay::economy

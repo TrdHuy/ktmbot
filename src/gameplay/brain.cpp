@@ -269,6 +269,8 @@ public:
             if(r==TickResult::failed)return failed(*follower_);
             if(r!=TickResult::idle)return TickResult::working;
         }
+        // Contract trang-bi-theo-cap: Outfitter biết thiếu thức ăn, bình (luật tiền) và thời gian đánh một con (dịp weak).
+        outfitter_->set_signals({survival_->supplies_short(io),hunter_->fight_ms(io.now_ms)});
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
         if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&goods_.ready(io.now_ms,GoodsGap::modify_ms)&&
                                        outfitter_->wants_turn(io))){
