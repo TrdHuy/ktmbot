@@ -40,6 +40,8 @@ int main(){try{
         w.shop(*b,201,0,{{821,128}});w.tick(*b);
         w.tick(*b);
         check(w.count(128)==1&&w.sent.back().body=="17:821:5:201:-1","mua tối đa Stack món mỗi gói, đúng ShopItem");
+        check(w.recorded("economy.buy",{"item=128","before-count=0","before-balance=1000","quantity=5","cost=10","money-type=0"}),
+              "ghi đủ khóa để đối chiếu lần mua sau khi mất kết nối");
         w.put({goods(31,128,5)});w.w().character.role.set(41,990);
         ktmcore::session::WorldEvent ev;ev.shop_purchase=ktmcore::session::WorldEvent::ShopPurchase{0,990,821};
         w.observe(*b,128,ev);

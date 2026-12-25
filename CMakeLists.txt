@@ -30,8 +30,6 @@ target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
-# Tiêu chí xong của contract thao tác treo (KiemTheMobile#250): bốn test chờ PR cài đặt, mặc định tắt.
-option(KTMBOT_RECONCILE_CRITERIA "Build test tiêu chí của contract thao tác treo" OFF)
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
 add_subdirectory(src/viewer)
@@ -163,20 +161,19 @@ if(BUILD_TESTING)
   add_ktmbot_gameplay_test(s4_brain tests/gameplay/s4_brain.cpp)
   target_link_libraries(ktmbot-s4_brain-test PRIVATE ktmbot_gameplay)
   target_compile_definitions(ktmbot-s4_brain-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+  # Tiêu chí xong của contract thao tác treo cho worker (KiemTheMobile#250).
+  add_executable(ktmbot-reconcile-criteria-test tests/reconcile_criteria_test.cpp)
+  target_link_libraries(ktmbot-reconcile-criteria-test PRIVATE ktmbot_worker ktmbot_persistence)
+  add_test(NAME reconcile_criteria COMMAND ktmbot-reconcile-criteria-test)
+  set_tests_properties(reconcile_criteria PROPERTIES TIMEOUT 90)
   # KiemTheMobile#250: mất kết nối giữa lúc đi rồi bật lại (worker, Store SQLite và Mover thật, kết nối giả).
   add_executable(ktmbot-resume-after-disconnect-test tests/resume_after_disconnect_test.cpp)
-  target_link_libraries(ktmbot-resume-after-disconnect-test PRIVATE ktmbot_worker ktmbot_persistence ktmbot_gameplay_movement)
+  target_link_libraries(ktmbot-resume-after-disconnect-test PRIVATE ktmbot_worker ktmbot_persistence ktmbot_gameplay)
   target_compile_definitions(ktmbot-resume-after-disconnect-test PRIVATE
     KTMBOT_BEHAVIOR_SCHEMA="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME resume_after_disconnect COMMAND ktmbot-resume-after-disconnect-test)
   set_tests_properties(resume_after_disconnect PROPERTIES TIMEOUT 120)
-  if(KTMBOT_RECONCILE_CRITERIA)
-    add_executable(ktmbot-reconcile-criteria-test tests/reconcile_criteria_test.cpp)
-    target_link_libraries(ktmbot-reconcile-criteria-test PRIVATE ktmbot_worker ktmbot_persistence)
-    add_test(NAME reconcile_criteria COMMAND ktmbot-reconcile-criteria-test)
-    set_tests_properties(reconcile_criteria PROPERTIES TIMEOUT 90)
-  endif()
   # Tiêu chí của contract giữ lease khi worker bị đứng (KiemTheMobile#261).
   add_executable(ktmbot-lease-stall-criteria-test tests/lease_stall_criteria_test.cpp)
   target_link_libraries(ktmbot-lease-stall-criteria-test PRIVATE ktmbot_worker ktmbot_persistence)

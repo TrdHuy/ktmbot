@@ -175,7 +175,7 @@ Vậy client tin vị trí tự tính, và chỉ có 161 là sự thật từ se
    tiêu và nêu lý do.
 7. **Mất kết nối giữa chặng.** Ý định thành `indeterminate`, phiên kết thúc, bot không tự đăng nhập lại (contract
    "luôn ở trong game" bên dưới). Lần bật lại sau, worker đối chiếu ý định đó với map và vị trí server gửi
-   rồi đóng, không gửi lại (`src/worker/AGENTS.md`, mục "Bật lại sau khi mất kết nối giữa lúc đi").
+   rồi đóng, không gửi lại (`src/worker/AGENTS.md`, mục "Bật lại sau khi mất kết nối").
 
 Tiêu chí xong: `tests/client_move_criteria_test.cpp` (Mover, ca log thật `nt-cfg`) và
 `src/persistence/tests/client_prediction_criteria_test.cpp` (Store). Hai test chạy ở mọi lần build.

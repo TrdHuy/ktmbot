@@ -4,6 +4,7 @@
 // Outfitter (B4) khi có việc và hoạt động không bận, rồi hoạt động đứng đầu danh sách đang bật và sẵn sàng (chọn
 // lại sau mỗi activity_check_ms của config hành vi).
 #include "brain_impl.hpp"
+#include "judge.hpp"
 #include "activities/contract/activities.hpp"
 #include "build/contract/build.hpp"
 #include "combat/contract/combat.hpp"
@@ -328,6 +329,11 @@ public:
     [[nodiscard]] bool role_loaded(const GameIo&)override{
         clicks_.session_bound();goods_.session_bound();
         return !failed_;
+    }
+    // Contract thao tác treo (AGENTS.md): hàm thuần, kể cả khi bộ não đã hỏng.
+    [[nodiscard]] contracts::IntentVerdict judge_intent(const contracts::OpenIntent& intent,const GameIo& io)const override{
+        if(!io.view.server_state)return {contracts::RequestPhase::indeterminate,"reason=no-server-state"};
+        return judge(intent,*io.view.server_state);
     }
     // Như MainQuest::region_entry của đường cũ: hồi sinh về thành trước, rồi cổng của Mover.
     [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{

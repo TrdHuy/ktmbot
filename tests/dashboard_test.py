@@ -260,9 +260,12 @@ class SourceTest(unittest.TestCase):
         found = self.alerts()
         self.assertIn((None, 'Worker đã tắt, 1 bot đang cần chạy'), found)
         text = lambda: next(t for b, t in self.alerts() if b == 'a' and 'thao tác chưa rõ' in t)
-        self.assertRegex(text(), r'^Có 1 thao tác chưa rõ kết quả: đi bộ \(1\) từ [\d:]+ [\d/]+\. Bước đi dở sẽ được đối chiếu')
-        add_intent(self.db, 'a', '2', 'economy.sell', 'db=5', 'indeterminate')
-        self.assertRegex(text(), r'^Có 2 thao tác chưa rõ kết quả: bán \(2\) từ [\d:]+ [\d/]+\. Giữ bot tắt')
+        self.assertRegex(text(), r'^Có 1 thao tác chưa rõ kết quả: đi bộ \(1\) từ [\d:]+ [\d/]+\. Bấm Chạy để bot vào game')
+
+    def test_quarantined_bot_names_its_action(self):
+        add_bot(self.db, 'a', 11, status='quarantined')
+        add_intent(self.db, 'a', '1', 'economy.craft', 'recipe=1', 'indeterminate')
+        self.assertTrue(any(b == 'a' and 'chế đồ (1)' in t and 'gỡ ở trang của bot' in t for b, t in self.alerts()))
 
     def test_states(self):
         add_bot(self.db, 'off', desired='offline', status='offline', lease=-1)
@@ -598,7 +601,7 @@ class Live(unittest.TestCase):
     def test_security(self):
         self.assertIn("default-src 'none'", (self.request('GET', '/'), self.last.headers['Content-Security-Policy'])[1])
         self.assertEqual(self.request('GET', '/api/state')[0], 200)
-        for path in ('/api/bot-action', '/api/bot-trace', '/api/bot-behavior', '/api/cluster-action'):
+        for path in ('/api/bot-action', '/api/intent-release', '/api/bot-trace', '/api/bot-behavior', '/api/cluster-action'):
             self.assertEqual(self.request('POST', path, {'cluster': 'qa', 'action': 'start'})[0], 403, path)
         self.assertEqual(self.request('GET', '/api/session', headers={'Host': 'evil.example'})[0], 421)
         self.login()
@@ -735,29 +738,38 @@ class Live(unittest.TestCase):
         settle('confirmed')
         until(lambda: self.bot()['state'] == 'paused', 5)
         until(lambda: not self.state()['leaving'])
-        # Thao tác khác bước đi còn dở: từ chối, nêu thao tác nào và từ lúc nào.
-        def operation(name):
-            with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
-                db.execute("UPDATE intents SET operation=?,at_ms=? WHERE bot_id='bot1'", (name, 1798198285515))
-            db.close()
+        # KiemTheMobile#250: thao tác treo không chặn Chạy (worker đối chiếu khi bot vào game). Bot mất kết nối thì Dừng
+        # không phải chờ. Gỡ chính thức: phải dừng bot, có tên và ghi chú, lưu ai gỡ, lúc nào, lý do cách ly còn nguyên.
+        with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
+            db.execute("UPDATE intents SET operation='economy.craft',before_state='recipe=1',at_ms=1798198285515 WHERE bot_id='bot1'")
+            db.execute("INSERT INTO audit(at_ms,action,bot_id,detail) VALUES(5,'quarantined','bot1',?)",
+                       (json.dumps({'reason': 'thiếu nguyên liệu', 'worker': 'w', 'intents': ['i1']}, ensure_ascii=False),))
+        db.close()
         settle('indeterminate')
-        for name, label in (('economy.buy', 'mua (i1)'), ('main.quest.turnin', 'trả nhiệm vụ (i1)'), ('b1.combat.cast', 'ra đòn (i1)'),
-                            ('b1.move.portal', 'qua cổng (i1)'), ('movement.travel', 'đi Xa Phu (i1)')):
-            operation(name)
-            code, body = self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})
-            self.assertEqual(code, 409)
-            self.assertIn(f"{label} từ {time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(1798198285))}", body['error'])
-            self.assertIn('kiểm tra túi, tiền, nhiệm vụ', body['error'])
-        self.assertEqual(self.bot()['desired'], 'paused')
-        # KiemTheMobile#250: bước đi dở không chặn; worker đối chiếu khi bot vào lại. Bot mất kết nối thì Dừng không phải chờ.
-        operation('b1.move')
+        release = lambda **change: self.request('POST', '/api/intent-release', {
+            'cluster': 'qa', 'id': 'bot1', 'intent': 'i1', 'actor': 'Huy', 'note': 'đã xem túi', **change})
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})[0], 200)
+        self.assertEqual(release(), (409, {'error': 'Hãy bấm Dừng và chờ bot thoát hẳn rồi mới gỡ'}))
         until(lambda: self.bot()['status'] == 'disconnected', 30)
         began = time.monotonic()
         self.assertTrue(leave()[1]['waiting'])
         until(lambda: self.bot()['state'] == 'paused', 10)
         until(lambda: not self.state()['leaving'])
         self.assertLess(time.monotonic() - began, 10)
+        code, held = self.request('GET', '/api/intents?cluster=qa&id=bot1')
+        self.assertEqual((code, held['stopped'], [(i['intent'], i['operation'], i['at_ms'], i['before']) for i in held['intents']]),
+                         (200, True, [('i1', 'economy.craft', 1798198285515, 'recipe=1')]))
+        for change in ({'actor': ' '}, {'note': ''}, {'note': 'x' * 501}, {'actor': 'a' * 80}, {'intent': 'khác'}, {'id': 'nobody'}, {'note': 5}):
+            self.assertEqual(release(**change)[0], 409, change)
+        self.assertEqual(len(self.request('GET', '/api/intents?cluster=qa&id=bot1')[1]['intents']), 1)
+        self.assertEqual(release()[0], 200)
+        after = self.request('GET', '/api/intents?cluster=qa&id=bot1')[1]
+        self.assertEqual(after['intents'], [])
+        self.assertEqual([r['action'] for r in after['rows']], ['intent_released', 'quarantined'])
+        self.assertEqual((after['rows'][0]['detail']['actor'], after['rows'][0]['detail']['note']), ('Huy@127.0.0.1', 'đã xem túi'))
+        self.assertAlmostEqual(after['rows'][0]['at_ms'] / 1000, time.time(), delta=30)
+        self.assertEqual(after['rows'][1]['detail']['reason'], 'thiếu nguyên liệu')
+        self.assertEqual(release()[0], 409)
         settle('confirmed')
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})[0], 200)
         until(lambda: self.bot()['owned'])
@@ -806,18 +818,16 @@ class Live(unittest.TestCase):
         until(lambda: self.bot('bot2')['owned'])
         self.assertEqual((self.state()['resuming'], self.bot('bot1')['desired']), ([], 'paused'))
 
-        # After a crash in the middle of an action, starting must not walk into the same failure.
+        # Worker chết giữa một thao tác: Bật cụm vẫn bật (KiemTheMobile#250), thao tác treo còn nguyên cho tới khi đối chiếu hoặc gỡ.
         with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
             db.execute("INSERT INTO intents VALUES('bot2','i2','economy.buy','task=100','indeterminate','',1)")
         db.close()
         os.kill(self.pids('worker')[0], signal.SIGKILL)
         until(lambda: not self.pids('worker'))
-        result = self.cluster('start')
-        self.assertFalse(result['ok'])
-        self.assertIn('bot2', result['text'])
-        self.assertEqual(self.pids('worker'), [])
-        self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot2', 'action': 'stop'})[0], 200)
         self.assertTrue(self.cluster('start')['ok'])
+        self.assertEqual(len(self.pids('worker')), 1)
+        self.assertEqual([i['intent'] for i in self.request('GET', '/api/intents?cluster=qa&id=bot2')[1]['intents']], ['i2'])
+        self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot2', 'action': 'stop'})[0], 200)
         self.assertTrue(self.cluster('stop')['ok'])
         output = ''.join(str(self.request('GET', p)[1]) for p in ('/', '/app.js', '/api/state', '/api/names', '/api/bot?cluster=qa&id=bot2', '/api/log?cluster=qa&role=worker', '/api/log?cluster=qa&role=manager'))
         self.output.flush()

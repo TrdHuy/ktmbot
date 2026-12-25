@@ -57,6 +57,16 @@ class Store final : public contracts::Store {
         void commit(){s.exec("COMMIT");commit_=true;}
         ~Tx(){if(!commit_)try{s.exec("ROLLBACK");}catch(...){}}
     };
+    static std::string json(const std::string& text){
+        static constexpr char hex[]="0123456789abcdef";
+        std::string out="\"";
+        for(unsigned char c:text){
+            if(c=='"'||c=='\\'){out+='\\';out+=char(c);}
+            else if(c<32){out+="\\u00";out+=hex[c>>4];out+=hex[c&15];}
+            else out+=char(c);
+        }
+        return out+'"';
+    }
     static AuditRow audit_of(const Statement& q){return AuditRow{q.number(0),q.number(1),q.value(2),q.value(3),q.value(4)};}
     static bool policy_value(const std::string& key,const std::string& value){
         const std::map<std::string,std::pair<int,int>> numeric{
@@ -289,6 +299,49 @@ public:
         Statement s(db_,"SELECT intent_id,status FROM intents WHERE bot_id=? AND status IN ('pending','indeterminate')");s.text(1,bot);
         std::vector<std::pair<std::string,std::string>> out;
         while(s.step()==SQLITE_ROW)out.emplace_back(s.value(0),s.value(1));return out;
+    }
+    // Contract thao tác treo (KiemTheMobile#250).
+    std::vector<contracts::OpenIntent> open_intents(const std::string& bot) override{
+        Statement s(db_,"SELECT i.intent_id,i.operation,i.before_state,i.status,i.server_result,i.at_ms,"
+                        "a.world,a.role_id,a.lease_epoch,a.connection_generation FROM intents i "
+                        "LEFT JOIN gameplay_intent_authority a ON a.bot_id=i.bot_id AND a.intent_id=i.intent_id "
+                        "WHERE i.bot_id=? AND i.status IN ('pending','indeterminate') ORDER BY i.at_ms,i.rowid");
+        s.text(1,bot);
+        std::vector<contracts::OpenIntent> out;
+        int rc;
+        while((rc=s.step())==SQLITE_ROW){
+            contracts::OpenIntent o;
+            o.request={{bot,s.value(6),s.number(7),static_cast<std::uint64_t>(s.number(8)),static_cast<std::uint64_t>(s.number(9))},
+                       s.value(1),s.value(0),1,true};
+            o.before_state=s.value(2);o.receipt=s.value(4);o.at_ms=s.number(5);
+            o.phase=s.value(3)=="pending"?contracts::RequestPhase::pending:contracts::RequestPhase::indeterminate;
+            out.push_back(std::move(o));
+        }
+        require(rc==SQLITE_DONE,"open intents read failed");
+        return out;
+    }
+    contracts::ReleaseOutcome release_intent(const contracts::IntentRelease& r) override{
+        using Outcome=contracts::ReleaseOutcome;
+        auto text_ok=[](const std::string& v,std::size_t limit){
+            return !v.empty()&&v.size()<=limit&&std::none_of(v.begin(),v.end(),[](unsigned char c){return c<32||c==127;});
+        };
+        if(!text_ok(r.actor,64)||!text_ok(r.note,500))return Outcome::invalid;
+        Tx tx(*this);
+        Statement held(db_,"SELECT operation,status,at_ms,before_state,server_result FROM intents WHERE bot_id=? AND intent_id=? AND status IN ('pending','indeterminate')");
+        held.text(1,r.bot);held.text(2,r.intent_id);
+        if(held.step()!=SQLITE_ROW)return Outcome::not_found;
+        Statement busy(db_,"SELECT 1 FROM bots b LEFT JOIN leases l ON l.bot_id=b.id WHERE b.id=? AND (b.desired='online' OR l.expires>?)");
+        busy.text(1,r.bot);busy.integer(2,current_ms());
+        if(busy.step()==SQLITE_ROW)return Outcome::running;
+        const auto detail="{\"actor\":"+json(r.actor)+",\"note\":"+json(r.note)+",\"intent\":"+json(r.intent_id)+
+            ",\"operation\":"+json(held.value(0))+",\"status\":"+json(held.value(1))+",\"at_ms\":"+std::to_string(held.number(2))+
+            ",\"before\":"+json(held.value(3))+",\"receipt\":"+json(held.value(4))+"}";
+        Statement update(db_,"UPDATE intents SET status='released' WHERE bot_id=? AND intent_id=? AND status IN ('pending','indeterminate')");
+        update.text(1,r.bot);update.text(2,r.intent_id);
+        require(update.step()==SQLITE_DONE&&sqlite3_changes(db_)==1,"Intent release failed");
+        (void)audit("intent_released",r.bot,detail);
+        tx.commit();
+        return Outcome::released;
     }
     // Check the lease, persisted role/world and desired state inside the same
     // SQLite write transaction as journal insertion. The worker must check

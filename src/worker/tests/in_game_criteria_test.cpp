@@ -58,6 +58,7 @@ struct FakeStore : c::Store {
     bool start_gameplay_intent(const c::ProtocolRequest&, const c::Lease&, const std::string&) override { return true; }
     bool finish_gameplay_intent(const c::ProtocolOutcome&, const c::SessionIdentity&, const c::Lease&,
                                 const std::string&, bool) override { return true; }
+    std::vector<ktmbot::contracts::OpenIntent> open_intents(const std::string&) override { return {}; }
     std::vector<std::pair<std::string, std::string>> unresolved_intents(const std::string&) override { return {}; }
     std::int64_t audit_count() override { return 0; }
     void put_running_behavior(const c::RunningBehavior&) override {}

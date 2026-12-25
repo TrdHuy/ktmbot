@@ -1,6 +1,5 @@
 // Tiêu chí xong của contract thao tác treo cho worker (KiemTheMobile#250; src/worker/AGENTS.md, "Contract thao tác treo").
-// Worker và Store SQLite thật; kết nối và bộ não là giả, phán quyết của bộ não do test đặt. Chỉ build khi bật
-// -DKTMBOT_RECONCILE_CRITERIA=ON; PR cài đặt bỏ cờ.
+// Worker và Store SQLite thật; kết nối và bộ não là giả, phán quyết của bộ não do test đặt. Chạy ở mọi lần build.
 #include "../src/persistence/contract/persistence.hpp"
 #include "../src/worker/contract/worker.hpp"
 #include <ktmcore/serialization/framing.hpp>

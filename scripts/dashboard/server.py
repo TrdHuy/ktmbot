@@ -4,6 +4,7 @@ import behavior
 import argparse
 import hmac
 import http.client
+import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -98,6 +99,11 @@ class App:
                                                self.suggest, [row['text'] for row in detail['log']],
                                                detail['bot'].get('status'))
             return detail
+        if path == '/api/intents':
+            bot = query.get('id', '')
+            if not BOT_ID.fullmatch(bot):
+                raise Refused('Mã bot không hợp lệ')
+            return self.cluster(query.get('cluster')).intents(bot)
         if path == '/api/trace':
             trace = self.source(query)[0].trace(query.get('id'), query.get('file'))
             if trace is None:
@@ -149,7 +155,16 @@ class App:
             raise Refused('Chưa có trace để tải')
         return path.name, data
 
-    def post(self, path, body):
+    def post(self, path, body, address=''):
+        if path == '/api/intent-release':
+            # Không có tài khoản dashboard: người gỡ là tên tự nhập kèm địa chỉ máy.
+            values = [body.get(k) for k in ('id', 'intent', 'actor', 'note')]
+            if not all(isinstance(v, str) for v in values) or not BOT_ID.fullmatch(values[0]):
+                raise Refused('Lệnh không hợp lệ')
+            bot, intent, name, note = values[0], values[1], ' '.join(values[2].split()), ' '.join(values[3].split())
+            if not name or not note:
+                raise Refused('Hãy nhập tên và ghi chú đã kiểm gì')
+            return self.cluster(body.get('cluster')).release(bot, intent, f'{name}@{address}', note)
         if path == '/api/bot-trace':
             if not isinstance(body.get('id'), str) or not isinstance(body.get('on'), bool):
                 raise Refused('Lệnh không hợp lệ')
@@ -199,6 +214,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def audit(self, text):
         print(time.strftime('%F %T'), self.client_address[0], text, flush=True)
+
+    def address(self):
+        """IP trình duyệt; qua proxy trên chính máy này (tailscale serve) thì lấy X-Forwarded-For."""
+        peer = self.client_address[0]
+        try:
+            if ipaddress.ip_address(peer).is_loopback and (via := self.headers.get('X-Forwarded-For')):
+                return str(ipaddress.ip_address(via.split(',')[-1].strip()))
+        except ValueError:
+            pass
+        return peer
 
     def reply(self, code, body, kind='application/json', headers=()):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
@@ -388,10 +413,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {'error': 'Nội dung không hợp lệ'})
         if not hmac.compare_digest(self.headers.get('X-Form-Token', '').encode(), self.app.form.encode()):
             return self.reply(403, {'error': 'Phiên không hợp lệ, hãy tải lại trang'})
-        target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'bot', 'scope', 'action', 'on', 'patch', 'audit')
+        target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'bot', 'scope', 'action', 'on', 'patch', 'audit', 'intent', 'actor', 'note')
                           if k in body).encode('unicode_escape').decode()
         try:
-            result = self.app.post(url.path, body)
+            result = self.app.post(url.path, body, self.address())
         except Refused as error:
             self.audit(f'{url.path} {target} refused: {error}')
             raise

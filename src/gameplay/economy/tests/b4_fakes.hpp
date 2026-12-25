@@ -73,6 +73,7 @@ struct World {
     s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<Frame> sent;
+    std::vector<std::string> started;   // before_state của từng ý định, dạng "<loại>;<before_state>;"
     std::uint64_t now=1000;
     World(){
         receiver.context.active=true;
@@ -92,7 +93,7 @@ struct World {
     template<class F> auto with(F&& f){
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
-        const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
+        const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string& before){started.push_back(r.capability_id+";"+before+";");return true;};
         const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
         const c::Send send=[&](int command,std::span<const std::uint8_t> body){sent.push_back({command,std::string(body.begin(),body.end())});return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
@@ -114,6 +115,15 @@ struct World {
         s::List list;for(auto [offer,item]:rows)list.push_back(s::Value{s::Object{{1,n(offer)},{2,n(item)}}});
         receiver.world.shop.open({{2,n(shop_id)},{3,s::Value{list}},{4,n(money)},{5,n(discount)}});
         observe(cap,50032);
+    }
+    // Ý định gần nhất của loại này có đủ các mảnh khóa=giá trị (bảng khóa trong economy/AGENTS.md).
+    bool recorded(const std::string& operation,std::initializer_list<const char*> parts)const{
+        for(auto it=started.rbegin();it!=started.rend();++it){
+            if(!it->starts_with(operation+";"))continue;
+            for(auto part:parts)if(it->find(";"+std::string(part)+";")==std::string::npos)return false;
+            return true;
+        }
+        return false;
     }
     int count(int command)const{int k=0;for(auto& f:sent)if(f.command==command)++k;return k;}
 };
