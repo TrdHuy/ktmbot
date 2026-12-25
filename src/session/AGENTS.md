@@ -10,6 +10,12 @@ Một kết nối game của một bot: đăng nhập SDK, chọn role, vào th�
 
 `make_connection_pool(max_auth)` trả `contracts::ConnectionPool`; `open(config)` trả `contracts::GameConnection` (`libs/gametypes/src/contract/connection.hpp`). Worker gắn `ConnectionHooks` để được báo nhận role, vào game, đổi map và phiên kết thúc (`on_ended` kèm `SessionEnd`).
 
+## Vị trí khi xông, khinh công
+
+`WorldProjection` ghi ngay điểm đến của 45016 và 45020 cho đúng đối tượng trong gói (chính role, người khác, quái), vì ktmcore
+không ghi vị trí cho 45016 (KiemTheMobile#279). Server dời nhân vật xông ngay lúc gửi gói (`KTSkillManager_Logic_Blink.cs`), nên bot
+không nội suy trong thời gian hiệu ứng như client. Gói 112 lấy vị trí từ đây.
+
 ## Contract dùng
 
 ktmcore; `src/contract/` (connection, common, protocol, state).

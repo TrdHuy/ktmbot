@@ -173,6 +173,10 @@ Vậy client tin vị trí tự tính, và chỉ có 161 là sự thật từ se
    ý định bằng `Evidence::server`: `confirmed` nếu 161 trong sai số tới nơi, còn lại `rejected`, receipt có `161`.
    `stuck_recovery` bật thì sau `stuck_retry_ms` đi lại từ vị trí 161, tối đa `stuck_max_repaths` lần. Tắt thì bỏ mục
    tiêu và nêu lý do.
+   **Xông tới, khinh công** (45016, 45020 của chính role, KiemTheMobile#279) giữa đường: cũng dừng, không C413, đóng ý định
+   bằng `Evidence::server` với receipt có số gói. Không phải kẹt nên giữ mục tiêu và lập lại đường từ điểm đến, không tính
+   vào `stuck_max_repaths`; lệnh dừng hoặc đích mới đang chờ vẫn có hiệu lực. Chưa hết thời gian bay trong gói thì chưa
+   gửi C107, như client không nhận lệnh đi lúc đang bay (`GScene_InputCtrl.cs:83, 126`).
 7. **Mất kết nối giữa chặng.** Ý định thành `indeterminate`, phiên kết thúc, bot không tự đăng nhập lại (contract
    "luôn ở trong game" bên dưới). Lần bật lại sau, worker đối chiếu ý định đó với map và vị trí server gửi
    rồi đóng, không gửi lại (`src/worker/AGENTS.md`, mục "Bật lại sau khi mất kết nối").

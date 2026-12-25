@@ -159,6 +159,12 @@ if(BUILD_TESTING)
   add_ktmbot_gameplay_test(s4_brain tests/gameplay/s4_brain.cpp)
   target_link_libraries(ktmbot-s4_brain-test PRIVATE ktmbot_gameplay)
   target_compile_definitions(ktmbot-s4_brain-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+  # KiemTheMobile#279: xông tới (45016), khinh công (45020) qua WorldProjection, xung 112, Hunter và Mover thật.
+  add_ktmbot_gameplay_test(displaced tests/gameplay/displaced_test.cpp)
+  target_link_libraries(ktmbot-displaced-test PRIVATE ktmbot_gameplay)
+  target_compile_definitions(ktmbot-displaced-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.default.json")
   # Tiêu chí xong của contract thao tác treo cho worker (KiemTheMobile#250).
   add_executable(ktmbot-reconcile-criteria-test tests/reconcile_criteria_test.cpp)
   target_link_libraries(ktmbot-reconcile-criteria-test PRIVATE ktmbot_worker ktmbot_persistence)
