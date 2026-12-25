@@ -240,7 +240,7 @@ Lỗi khác `StoreBusy` (kho hỏng, sai schema, đọc lỗi) vẫn dừng work
 các chỗ hiện đang dừng.
 
 Tiêu chí xong: `tests/store_busy_criteria_test.cpp` ở gốc (CTest `store_busy_criteria`, Store SQLite thật, một kết nối khác
-giữ khóa ghi ở từng chỗ), cờ `KTMBOT_STORE_BUSY_CRITERIA`; PR cài đặt bỏ cờ.
+giữ khóa ghi ở từng chỗ), chạy ở mọi lần build.
 
 ## Contract thao tác treo (KiemTheMobile#250)
 

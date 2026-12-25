@@ -158,18 +158,26 @@ class EarlierDamage {
     struct Row{std::int64_t kind,amount;std::uint64_t at;};
     std::map<std::int64_t,std::vector<Row>> rows_;
     std::set<std::int64_t> poisoned_;
+    std::map<std::int64_t,std::uint64_t> cured_;   // vừa hết độc: nhịp cuối còn nằm trong lần gửi kế tiếp của server
 public:
     void add(const ktmcore::protocol::Hit& h,std::uint64_t now){
         std::erase_if(rows_,[&](auto& e){
             std::erase_if(e.second,[&](const Row& r){return now>=r.at+keep_ms;});return e.second.empty();});
         rows_[h.target].push_back({h.kind,h.amount,now});
     }
-    void state(const ktmcore::session::WorldEvent& event){
+    void state(const ktmcore::session::WorldEvent& event,std::uint64_t now){
         using Cue=ktmcore::session::CombatUpdate::Actor;
         if(!event.combat.steering||event.combat.steering->actor!=Cue::monster)return;
         const auto& row=event.combat.steering->fields;
         if(wire::number(row,2)!=poison_state)return;
-        if(wire::number(row,4)==1)poisoned_.insert(wire::number(row,1));else poisoned_.erase(wire::number(row,1));
+        std::erase_if(cured_,[&](const auto& e){return now>=e.second+keep_ms;});
+        const auto id=wire::number(row,1);
+        if(wire::number(row,4)==1)poisoned_.insert(id);else if(poisoned_.erase(id))cured_[id]=now;
+    }
+    // Lần gửi này có thể có nhịp độc của quái: đang trúng độc, hoặc vừa hết.
+    bool ticking(std::int64_t target,std::uint64_t now)const{
+        const auto it=cured_.find(target);
+        return poisoned_.contains(target)||(it!=cured_.end()&&now<it->second+keep_ms);
     }
     // Quái còn chịu gì đó của đòn trước: vừa có dòng không thuộc đòn đang chờ, hoặc server báo đang trúng độc.
     bool any(std::int64_t target,std::uint64_t now)const{
@@ -338,7 +346,21 @@ private:
             return;
         }
         if(h.target!=target_){if(!other_hit_){other_at_=now;other_=h.target;}other_hit_=true;return;}
+        if(poison_beside(h,now,earlier))return;
         accept(h);
+    }
+    // #271: 45022 không ghi nguồn sát thương, nên một dòng Normal riêng lẻ không cho biết là đòn hay độc. Nhưng mỗi lần
+    // trúng server chỉ báo đúng một kết quả: né, hóa giải, Normal hoặc chí mạng (AlgorithmProperty.cs AttackEnemy, 734-760,
+    // 1336-1508, 1896-1910). Đòn chỉ có một đạn nổ vào quái mà server báo cả Normal lẫn kết quả khác thì Normal là nhịp độc,
+    // kết quả kia mới là của đòn. Nhiều đạn cùng nổ vào quái thì Normal có thể là của đạn khác: cộng dồn như cũ.
+    bool poison_beside(const ktmcore::protocol::Hit& h,std::uint64_t now,EarlierDamage* earlier){
+        if(!valid(h)||!earlier||!earlier->ticking(target_,now))return false;
+        std::set<std::int64_t> struck;
+        for(const auto& b:bursts_)if(own_.contains(b.bullet)&&b.target==target_)struck.insert(b.bullet);
+        if(struck.size()!=1)return false;
+        if(h.kind==4&&(missed_dead_||(hit_&&hit_->kind!=4))){earlier->add(h,now);ignored_=h;return true;}
+        if(h.kind!=4&&hit_&&hit_->kind==4){earlier->add(*hit_,now);ignored_=std::exchange(hit_,{});}
+        return false;
     }
     void accept(const ktmcore::protocol::Hit& h){
         // Damage and HP are server-authored, not a subtraction from

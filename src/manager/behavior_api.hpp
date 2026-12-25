@@ -2,11 +2,24 @@
 // API /behavior* của manager (phần cài đặt): đọc, ghi file config hành vi qua BehaviorFiles, audit behavior_set qua
 // Store. Bảng lệnh ở config/README.md, mục "API manager".
 #include "contract/manager.hpp"
+#include <chrono>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
+
+namespace ktmbot::manager {
+// Kho bận (KiemTheMobile#275): làm lại tới 1 giây rồi ném StoreBusy. Chỉ bọc việc mà StoreBusy nghĩa là chưa ghi gì.
+template<class F> auto patient(F&& work) -> decltype(work()) {
+    for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);;) {
+        try { return work(); }
+        catch (const contracts::StoreBusy&) { if (std::chrono::steady_clock::now() >= until) throw; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+}
+} // namespace ktmbot::manager
 
 namespace ktmbot::manager::behavior {
 

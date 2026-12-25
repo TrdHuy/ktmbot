@@ -83,6 +83,19 @@ int main(){try{
         check(std::count(w.sent.begin(),w.sent.end(),413)==0,"đổi đích không gửi C413");
     }
     {
+        // 2b. Đổi đích đúng lúc kho bận (#275): chặng cũ đóng đúng một lần, chưa gửi C107; nhịp sau đi tiếp tới đích mới.
+        World w=world();auto m=mover();
+        check(m->go(goal),"giao đích");w.tick(*m,0);w.tick(*m,600);
+        check(m->go({51,{8900,2596},0,"task=184 monster=2042 actor=2130775447"}),"nhận đích mới");
+        w.store_busy=true;bool threw=false;
+        try{w.tick(*m,10);}catch(const c::StoreBusy&){threw=true;}
+        check(threw&&w.sent==std::vector<int>{107}&&w.outcomes.size()==1,"kho bận: đóng chặng cũ, chưa gửi chặng mới");
+        w.store_busy=false;
+        for(int i=0;i<8;++i)check(w.tick(*m,300)!=c::TickResult::failed,"không hỏng sau khi hết bận");
+        check(m->arrived()&&x(w)==8900&&w.outcomes.size()==2&&w.started==2&&predicted(w.outcomes.back(),c::RequestPhase::confirmed)&&
+              w.outcomes[0].request.intent_id!=w.outcomes[1].request.intent_id,"mỗi ý định đóng một lần, tới đích mới");
+    }
+    {
         // 3. Server kéo về (161) giữa đường: dừng như client, đóng theo 161 (server), đi lại từ vị trí server.
         World w=world();auto m=mover();
         check(m->go(goal),"giao đích");w.tick(*m,0);w.tick(*m,600);
