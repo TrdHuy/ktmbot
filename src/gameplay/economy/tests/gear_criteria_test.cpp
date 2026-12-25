@@ -4,6 +4,7 @@
 // trên chính config thật: tests/gear_real_config_test.cpp.
 #include "../contract/economy.hpp"
 #include "b4_fakes.hpp"
+#include <sstream>
 using namespace fake;
 namespace e=ktmbot::gameplay::economy;
 
@@ -367,6 +368,56 @@ int main(){try{
         auto r2=fresh(forge+R"(,"buy_gear_reserve":900)");r2.w->bind(6,400,400,27,7,1,0,60,1000,100);r2.w->npc(902,6790,400,400);r2.w->put(stones(full));
         r2.w->tick(*r2.o);
         check(r2.w->count(50004)==0,"tiền công cường hóa làm số dư dưới tiền giữ lại: không cường hóa");
+    }
+    {   // Ca 8 cổng sẵn sàng: không có dịp mua nào, chỉ cổng. Bot cấp 27 mặc áo cấp 1, túi có áo cấp 3, ô thắt lưng trống.
+        auto log=[](auto&& f){std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());f();std::cout.rdbuf(old);return out.str();};
+        const std::string gate=R"("buy_gear_occasions":[],"ready_gate":true)";
+        const std::vector<s::Object> start{row(1,3152,1),row(11,3154),row(2,3306,4),row(19,3728,3),row(4,3377,5),row(5,3143,6),
+                                           row(6,3856,7),row(7,3399,0)};
+        auto r=fresh(gate);r.w->put(start);r.w->tick(*r.o);
+        check(!wants(*r.w,*r.o)&&r.w->count(131)==0&&r.b->goals.empty(),"chưa săn: cổng chưa mở, không làm gì");
+        r.o->set_signals({false,0,145,false});
+        check(wants(*r.w,*r.o),"bắt đầu nhiệm vụ săn 145: cổng mở, Outfitter giữ lượt trước khi đánh");
+        r.w->tick(*r.o,1100);
+        check(r.w->count(131)==1&&starts(r.w->sent.back().body,"17:1:11:3154:"),"cổng: mặc áo cấp 3 trong túi trước");
+        auto worn=start;worn[0]=row(1,3152);worn[1]=row(11,3154,1);r.w->put(worn);
+        for(int i=0;i<4&&r.b->goals.empty();++i)r.w->tick(*r.o,1100);
+        check(r.b->goals.size()==1&&r.b->goals[0].offer.item==3214,"cổng: mua thắt lưng cho ô trống");
+        r.b->next=c::TickResult::done;auto full=worn;full.push_back(row(3,3214,2));r.w->put(full);
+        const auto text=log([&]{for(int i=0;i<4;++i)r.w->tick(*r.o,1100);});
+        check(text.find("main-outfit=READY task=145 result=ready")!=std::string::npos,"cổng đóng: ghi nhật ký đã sẵn sàng");
+        check(!wants(*r.w,*r.o),"đủ tiêu chí: trả lượt cho hoạt động");
+        r.o->set_signals({false,0,145,false});
+        check(!wants(*r.w,*r.o),"cùng nhiệm vụ săn: không mở lại cổng");
+        const auto again=log([&]{r.o->set_signals({false,0,146,false});r.w->tick(*r.o,1100);r.w->tick(*r.o,1100);});
+        check(again.find("main-outfit=READY task=146 result=ready")!=std::string::npos,"nhiệm vụ săn khác: mở lại, đã đủ thì đóng ngay");
+        r.w->w().character.role.set(5,28);r.w->observe(*r.o,157);
+        check(wants(*r.w,*r.o),"lên cấp: mở lại cổng");
+        // Thiếu tiền: ghi lý do money; cửa hàng ngoài tầm: no_shop.
+        auto m=fresh(gate+R"(,"buy_gear_reserve":100)");m.w->put(ready);m.o->set_signals({false,0,145,false});
+        const auto poor=log([&]{for(int i=0;i<3;++i)m.w->tick(*m.o,1100);});
+        check(m.b->goals.empty()&&poor.find("main-outfit=READY task=145 result=limited reason=money item=3214 price=1")!=std::string::npos,
+              "thiếu tiền: đã tối đa trong khả năng, lý do money");
+        auto f=fresh(gate+R"(,"buy_gear_max_hops":0)",38);f.w->put(ready);f.o->set_signals({false,0,145,false});
+        const auto far=log([&]{for(int i=0;i<3;++i)f.w->tick(*f.o,1100);});
+        check(f.b->goals.empty()&&far.find("main-outfit=READY task=145 result=limited reason=no_shop slots=belt")!=std::string::npos,
+              "không có cửa hàng trong tầm: lý do no_shop");
+        // Chờ cộng điểm: giữ lượt, không gửi gì; hết điểm thì làm tiếp.
+        auto p=fresh(gate);p.w->put(ready);p.o->set_signals({false,0,145,true});
+        p.w->tick(*p.o,1100);p.w->tick(*p.o,1100);
+        check(wants(*p.w,*p.o)&&p.b->goals.empty()&&p.w->sent.empty(),"còn điểm chưa cộng: giữ lượt, chưa mua");
+        p.o->set_signals({false,0,145,false});p.w->tick(*p.o,1100);
+        check(p.b->goals.size()==1,"cộng xong điểm: mua thắt lưng");
+        auto np=fresh(gate+R"(,"ready_gate_checks":["weapon","bag","empty_slot","upgrade"])");np.w->put(ready);
+        np.o->set_signals({false,0,145,true});np.w->tick(*np.o,1100);
+        check(np.b->goals.size()==1,"bỏ points: không chờ điểm");
+        auto ne=fresh(gate+R"(,"ready_gate_checks":["points","weapon","bag","upgrade"])");ne.w->put(ready);
+        ne.o->set_signals({false,0,145,false});
+        const auto skip=log([&]{for(int i=0;i<3;++i)ne.w->tick(*ne.o,1100);});
+        check(ne.b->goals.empty()&&skip.find("result=ready")!=std::string::npos,"bỏ empty_slot: không mua ô trống trong cổng");
+        auto off=fresh(R"("buy_gear_occasions":[],"ready_gate":false)");off.w->put(ready);off.o->set_signals({false,0,145,false});
+        off.w->tick(*off.o,1100);
+        check(!wants(*off.w,*off.o)&&off.b->goals.empty(),"ready_gate tắt: không mở cổng");
     }
     std::cout<<"economy-gear-criteria=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& ex){std::cerr<<"economy-gear-criteria=FAIL "<<ex.what()<<"\n";return 1;}}

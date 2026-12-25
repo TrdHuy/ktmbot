@@ -54,6 +54,8 @@
   "weak_deaths": 0,
   "weak_deaths_window_ms": 600000,
   "weak_kill_ms": 0,
+  "ready_gate": false,
+  "ready_gate_checks": ["points", "weapon", "bag", "empty_slot", "upgrade"],
   "enhance": false,
   "enhance_max": 4,
   "enhance_min_prob": 100,

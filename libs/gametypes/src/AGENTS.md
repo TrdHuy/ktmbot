@@ -314,3 +314,6 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
   `buy_gear_occasions` dùng với `weak_kill_ms`.
 - PR contract chỉ có khai báo và bản giữ chỗ trong cài đặt (`fight_ms` 0, `supplies_short` true, `set_signals` bỏ qua);
   PR cài đặt điền. Tiêu chí ở `src/gameplay/economy/AGENTS.md` mục "Thứ tự bước, dịp mua, luật tiền".
+- Cổng sẵn sàng (`ready_gate`): `OutfitSignals::hunt_task`, `OutfitSignals::points_pending` và
+  `Builder::points_pending(io)` (còn điểm tiềm năng, kỹ năng Builder sẽ tự cộng, hoặc đang chờ xác nhận). Bản giữ chỗ
+  của PR contract trả false.

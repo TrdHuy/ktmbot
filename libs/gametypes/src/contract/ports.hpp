@@ -139,6 +139,10 @@ public:
     // thoại theo NpcService, rồi trả done khi server báo phái mới (50003 hoặc RoleData của phiên mới).
     virtual bool join_faction(const FactionGoal& goal) = 0;
     [[nodiscard]] virtual int faction() const = 0;   // phái server báo; 0 = chưa vào phái
+    // Contract trang-bi-theo-cap (cổng sẵn sàng): true khi Builder còn điểm tiềm năng hoặc điểm kỹ năng sẽ tự cộng
+    // (potential_auto, skill_auto bật, server báo còn điểm, cách cộng của config chia được và chưa bị chặn ở cấp này),
+    // hoặc đang chờ server xác nhận lần cộng. Chưa biết số điểm tiềm năng còn lại (chưa hỏi 50001 ở cấp này) thì true.
+    [[nodiscard]] virtual bool points_pending(const GameIo& io) const = 0;
 };
 
 // B4. Chế đồ bằng kỹ năng sống tới khi túi có đủ vật phẩm (nhiệm vụ chế đồ TaskType 10: server chỉ đếm PropsName
@@ -156,10 +160,15 @@ public:
 // B4. Lo đồ đạc giữa các hoạt động: bán đồ thừa, mặc trang bị tốt hơn hợp phái/nhánh/giới/cấp, mua Huyền Tinh và
 // cường hóa. Không phải hoạt động và không chen sống sót. Bộ não chỉ cho chạy khi hoạt động hiện tại không bận.
 // Contract trang-bi-theo-cap: điều Outfitter cần biết từ module khác. Bộ não điền ở mỗi nhịp, trước wants_turn và
-// tick của Outfitter, từ Survival::supplies_short và Hunter::fight_ms.
+// tick của Outfitter, từ Survival::supplies_short, Hunter::fight_ms, focus của hoạt động đang chạy và
+// Builder::points_pending.
 struct OutfitSignals {
     bool supplies_short = false;   // thiếu thức ăn hoặc bình: không tiêu tiền cho đồ danh vọng, cường hóa
     std::uint64_t fight_ms = 0;    // đã đánh mục tiêu hiện tại bao lâu: dịp "yếu" khi không dưới weak_kill_ms
+    // Cổng sẵn sàng (ready_gate): nhiệm vụ săn quái hoạt động đang làm (ActivityFocus::task khi target là
+    // kill_monster hoặc monster_drop; 0 khi không săn) và Builder::points_pending.
+    int hunt_task = 0;
+    bool points_pending = false;
 };
 class Outfitter : public Capability {
 public:

@@ -337,6 +337,19 @@
       "x-label": "Bot yếu: đánh một con quá lâu",
       "description": "Đánh một con quái lâu ít nhất chừng này (tính từ đòn đầu được server nhận) thì là bot yếu (dịp weak). 0 là không xét."
     },
+    "ready_gate": {
+      "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
+      "x-label": "Nâng sức mạnh trước khi đánh",
+      "description": "Trước khi bắt đầu một nhiệm vụ săn, giết quái và mỗi lần lên cấp, bot làm xong các tiêu chí ready_gate_checks (cộng điểm, vũ khí đúng, mặc đồ tốt hơn trong túi, mua cho ô trống, mua bậc cao nhất mặc được trong tầm tiền ở cửa hàng cách tối đa buy_gear_max_hops chặng) rồi mới đánh. Không làm thêm được (hết tiền, không có cửa hàng trong tầm) thì ghi lý do vào nhật ký và đi đánh."
+    },
+    "ready_gate_checks": {
+      "type": "array", "x-group": "trang_bi", "x-kind": "behavior",
+      "x-label": "Tiêu chí nâng sức mạnh trước khi đánh",
+      "description": "points: điểm tiềm năng và kỹ năng đã cộng hết (theo potential_auto, skill_auto). weapon, bag, empty_slot, upgrade: như các bước cùng tên của gear_steps, vẫn cần công tắc của bước và luật tiền.",
+      "items": {"type": "string", "enum": ["points", "weapon", "bag", "empty_slot", "upgrade"]},
+      "x-enum-labels": {"points": "Đã cộng hết điểm", "weapon": "Vũ khí đúng cho kỹ năng chính", "bag": "Không còn đồ tốt hơn trong túi", "empty_slot": "Không còn ô trống", "upgrade": "Đồ ở bậc cao nhất mua được"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 5
+    },
     "enhance": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Tự cường hóa",
