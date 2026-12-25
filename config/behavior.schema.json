@@ -292,7 +292,7 @@
     "buy_gear": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Mua trang bị theo cấp",
-      "description": "Mua ở cửa hàng gần món mặc được cho vị trí đang trống (bước empty_slot), hoặc món cấp cao hơn món đang có (bước upgrade), theo thứ tự gear_slot_priority, trong tầm tiền (buy_max_spend, buy_gear_reserve, trade_money), vào dịp buy_gear_occasions. Mỗi lần một món, mặc xong mới mua món tiếp."
+      "description": "Mua ở cửa hàng gần món mặc được cho vị trí đang trống (bước empty_slot), hoặc món cấp cao hơn món đang có (bước upgrade), theo thứ tự gear_slot_priority, trong tầm tiền (buy_max_spend, buy_gear_basic_reserve, trade_money), vào dịp buy_gear_occasions. Mỗi lần một món, mặc xong mới mua món tiếp."
     },
     "gear_slot_priority": {
       "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
@@ -399,12 +399,12 @@
     "buy_gear_reserve": {
       "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 0, "maximum": 100000000, "x-unit": "bạc",
       "x-label": "Tiền giữ lại khi nâng cấp, cường hóa, đổi đồ danh vọng",
-      "description": "Các bước upgrade, repute, enhance chỉ trả tiền khi số dư loại tiền trả (bạc khóa hoặc bạc thường, tính riêng từng loại) còn ít nhất mức này sau khi trả. Cường hóa và đồ danh vọng còn để dành trước giá món vũ khí, trang bị đang chờ đủ tiền. Mua vũ khí đúng loại và lấp ô trống dùng buy_gear_basic_reserve."
+      "description": "Các bước repute, enhance chỉ trả tiền khi số dư loại tiền trả (bạc khóa hoặc bạc thường, tính riêng từng loại) còn ít nhất mức này sau khi trả. Cường hóa và đồ danh vọng còn để dành trước giá món vũ khí, trang bị đang chờ đủ tiền. Mua vũ khí đúng loại, lấp ô trống và nâng cấp dùng buy_gear_basic_reserve."
     },
     "buy_gear_basic_reserve": {
       "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 0, "maximum": 100000000, "x-unit": "bạc",
       "x-label": "Tiền giữ lại khi mua vũ khí đúng loại, lấp ô trống",
-      "description": "Các bước weapon (vũ khí đúng cho kỹ năng chính) và empty_slot (vị trí đang trống) chỉ mua khi số dư loại tiền trả (bạc khóa hoặc bạc thường, tính riêng từng loại) còn ít nhất mức này sau khi mua. Để thấp hơn buy_gear_reserve thì bot ít tiền vẫn mua được đồ cơ bản."
+      "description": "Các bước weapon (vũ khí đúng cho kỹ năng chính), empty_slot (vị trí đang trống) và upgrade (món cấp cao hơn) chỉ mua khi số dư loại tiền trả (bạc khóa hoặc bạc thường, tính riêng từng loại) còn ít nhất mức này sau khi mua. Để thấp hơn buy_gear_reserve thì bot ít tiền vẫn mua được đồ ở cửa hàng thường."
     },
     "buy_max_spend": {
       "type": "integer", "x-group": "mua_ban", "x-kind": "behavior", "minimum": 1, "maximum": 100000000, "x-unit": "bạc",

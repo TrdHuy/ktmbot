@@ -242,9 +242,10 @@ class GearOutfitter final : public Outfitter {
     std::int64_t money_of(const ktmcore::session::World& w,const std::string& currency)const{
         return currency=="bound_silver"?balance(w,0):currency=="silver"?balance(w,1):0;
     }
-    // Khoản giữ của một bước (contract "Luật tiền"): vũ khí đúng loại và ô trống là đồ cơ bản, giữ riêng.
+    // Khoản giữ của một bước (contract "Luật tiền"): các bước mua ở cửa hàng thường giữ ít, cường hóa và đồ danh vọng
+    // giữ nhiều.
     std::int64_t reserve_of(GearStep step)const{
-        return key(step==GearStep::weapon||step==GearStep::empty_slot?"buy_gear_basic_reserve":"buy_gear_reserve");
+        return key(step==GearStep::enhance||step==GearStep::repute?"buy_gear_reserve":"buy_gear_basic_reserve");
     }
     std::int64_t spare(const ktmcore::session::World& w,const std::string& currency,const Waiting& waiting)const{
         const auto it=waiting.find(currency);

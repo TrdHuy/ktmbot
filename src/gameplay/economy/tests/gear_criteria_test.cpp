@@ -418,7 +418,7 @@ int main(){try{
         off.w->tick(*off.o,1100);
         check(!wants(*off.w,*off.o)&&off.b->goals.empty(),"ready_gate tắt: không mở cổng");
     }
-    {   // Ca 9 khoản giữ theo bước (KiemTheMobile#264). Bot có 100 bạc thường, giữ 1000 cho nâng cấp, 20 cho đồ cơ bản.
+    {   // Ca 9 khoản giữ theo bước (KiemTheMobile#264). Bot có 100 bạc thường, giữ 20 cho đồ cửa hàng thường, 1000 cho cường hóa.
         auto log=[](auto&& f){std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());f();std::cout.rdbuf(old);return out.str();};
         const std::string low=R"("buy_gear_reserve":1000,"buy_gear_basic_reserve":20)";
         auto sword=ready;sword[2]=row(19,3737,3);sword.push_back(row(3,3214,2));      // Đồng Kiếm sai loại, có thắt lưng
@@ -428,11 +428,11 @@ int main(){try{
         check(b.b->goals.size()==1&&b.b->goals[0].offer.item==3214,"ít bạc: vẫn lấp ô thắt lưng trống");
         auto worn=ready;worn.push_back(row(3,3212,2));                                // thắt lưng cấp 1, có bán cấp 3
         auto c=fresh(low);c.w->put(worn);c.w->tick(*c.o);
-        check(c.b->goals.empty(),"nâng cấp vẫn giữ buy_gear_reserve");
-        auto c2=fresh(R"("buy_gear_reserve":20,"buy_gear_basic_reserve":1000)");c2.w->put(worn);c2.w->tick(*c2.o);
-        check(c2.b->goals.size()==1&&c2.b->goals[0].offer.item==3214,"nâng cấp không dùng khoản giữ của đồ cơ bản");
-        // Biên: giá 1, bạc 100: giữ 99 thì mua, giữ 100 thì không, cho cả hai bước.
-        for(int keep:{99,100})for(const auto& have:{sword,ready}){
+        check(c.b->goals.size()==1&&c.b->goals[0].offer.item==3214,"ít bạc: vẫn nâng cấp thắt lưng");
+        auto c2=fresh(R"("buy_gear_reserve":0,"buy_gear_basic_reserve":1000)");c2.w->put(worn);c2.w->tick(*c2.o);
+        check(c2.b->goals.empty(),"nâng cấp giữ buy_gear_basic_reserve");
+        // Biên: giá 1, bạc 100: giữ 99 thì mua, giữ 100 thì không, cho cả ba bước.
+        for(int keep:{99,100})for(const auto& have:{sword,ready,worn}){
             auto r=fresh(R"("buy_gear_reserve":0,"buy_gear_basic_reserve":)"+std::to_string(keep));r.w->put(have);r.w->tick(*r.o);
             check(r.b->goals.empty()==(keep==100),"biên khoản giữ đồ cơ bản "+std::to_string(keep));
         }
@@ -442,8 +442,8 @@ int main(){try{
             auto r=fresh(gate+extra);r.w->put(have);r.o->set_signals({false,0,145,false});
             return log([&]{for(int i=0;i<3;++i)r.w->tick(*r.o,1100);});
         };
-        check(ready_log(low,worn).find("reason=money item=3214 price=1 step=upgrade reserve=1000")!=std::string::npos,"chờ tiền nâng cấp");
         const std::string high=R"("buy_gear_reserve":0,"buy_gear_basic_reserve":100)";
+        check(ready_log(high,worn).find("reason=money item=3214 price=1 step=upgrade reserve=100")!=std::string::npos,"chờ tiền nâng cấp");
         check(ready_log(high,ready).find("reason=money item=3214 price=1 step=empty_slot reserve=100")!=std::string::npos,"chờ tiền ô trống");
         auto bare=sword;std::erase_if(bare,[](const s::Object& r){return std::any_of(r.begin(),r.end(),[](const auto& f){return f.first==1&&std::get<I>(f.second.data)==19;});});
         check(ready_log(high,bare).find("price=1 step=weapon reserve=100")!=std::string::npos,"chờ tiền vũ khí");
