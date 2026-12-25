@@ -34,6 +34,13 @@ client đánh hụt; quái vẫn mất máu (người khác đang đánh) thì �
 mới đóng `indeterminate` và dừng (không gửi lại). Client không tránh quái người khác đang đánh
 (`KTAutoFightManager_Target.cs:58-170`), nên Hunter cũng không.
 
+Nhịp độc 0 sát thương (#247): đòn có sát thương độc để lại độc trên quái. Mỗi 500 ms server gửi thêm kết quả loại 4
+(Normal) với máu vừa mất (`GameObject_Events.cs:276-302`); `CalcDamage` chia nguyên cho 4 nên độc 1–3 điểm thành 0. Đòn
+đánh thật chỉ báo loại 4, 5 khi máu đã giảm, nên loại 4 với 0 sát thương không phải kết quả của đòn đang chờ:
+`HuntReceipt` bỏ qua, không xác nhận và không coi là mâu thuẫn. Kết quả khác không hợp lệ (loại 5 với 0 sát
+thương, số âm, né mà có sát thương...) vẫn đóng `indeterminate`; dòng `main-hunt=AMBIGUOUS` và nhật ký ghi
+`hit-kind=`, `damage=`, `hp=` của kết quả bị từ chối, thêm `accepted-*` khi trước đó đã nhận một kết quả.
+
 Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter giữ mục tiêu nhưng không đánh, không đi, không
 bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)
 đóng `rejected` bằng snapshot (`role-dead=1`). Survival hồi sinh, rồi Hunter săn tiếp (đi lại qua Mover nếu cần).

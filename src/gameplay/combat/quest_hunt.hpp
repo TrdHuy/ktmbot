@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <string>
 #include <tuple>
 
 namespace ktmbot::gameplay::combat {
@@ -157,14 +158,24 @@ class HuntReceipt {
     // (KTBulletManager_Logic.cs:62-66, KTBulletManager_FromTo.cs:83, 184-189).
     std::map<std::int64_t,std::uint64_t> bullets_;
     bool exploded_=false,bullet_open_=false,other_hit_=false;
-    void invalidate(const char* why){invalid_=true;reason_=why;}
+    std::optional<ktmcore::protocol::Hit> rejected_;   // kết quả đòn làm hỏng biên nhận (#247): để log loại, sát thương, máu
+    void invalidate(const char* why,const ktmcore::protocol::Hit* hit=nullptr){
+        invalid_=true;reason_=why;if(hit)rejected_=*hit;
+    }
+    // #247: nhịp độc 0 sát thương, không phải kết quả của một đòn. Đòn đánh chỉ báo Normal/Crit khi máu mục tiêu đã giảm
+    // (AlgorithmProperty.cs:1896-1910), nên luôn > 0. Độc thì mỗi 500 ms báo Normal với máu vừa mất, kể cả 0
+    // (GameObject_Events.cs:276-302), vì CalcDamage chia nguyên sát thương cho 4: độc 1–3 điểm còn 0. Client chỉ cập nhật
+    // máu theo gói (GScene_Network.cs:316, ProcessSkillResult). Máu trong gói đọc lúc gửi cuối khung (KPlayer_Events.cs:1370),
+    // nên có thể là 0 khi quái bị kết liễu cùng khung. Loại 5 (Crit) với 0 sát thương server không gửi; loại 0 thì ktmcore đã bỏ.
+    static bool empty_poison_tick(const ktmcore::protocol::Hit& h){return h.kind==4&&h.amount==0&&h.hp>=0;}
     static std::int64_t field(const ktmcore::serialization::Object& row,int tag){return wire::number(row,tag);}
     // Gói sau hạn chỉ làm hỏng biên nhận khi nó nói về chính đòn này (ACK, động tác của mình, trúng của mình vào mục
     // tiêu); gói khác (nhịp tim, quái đi) đến sau hạn không phải bằng chứng gì.
     bool about_cast(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority)const{
         if(command==45009)return true;
         if(command==45010&&event.combat.skill&&wire::number(*event.combat.skill,1)==authority.role_id)return true;
-        for(const auto& value:event.combat.hits)if(value.hit.source==authority.role_id&&value.hit.target==target_)return true;
+        for(const auto& value:event.combat.hits)
+            if(value.hit.source==authority.role_id&&value.hit.target==target_&&!empty_poison_tick(value.hit))return true;
         return false;
     }
 public:
@@ -180,7 +191,7 @@ public:
     }
     void begin(const CastCommand& cast){
         authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
-        ack_.reset();hit_.reset();ack_at_.reset();fell_at_.reset();bullets_.clear();
+        ack_.reset();hit_.reset();rejected_.reset();ack_at_.reset();fell_at_.reset();bullets_.clear();
         invalid_=own_action_=missed_dead_=exploded_=bullet_open_=other_hit_=false;reason_="awaiting cast receipt";
     }
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
@@ -220,6 +231,7 @@ public:
             const auto& h=value.hit;
             if(value.monster&&h.source==authority.role_id&&h.target!=target_)other_hit_=true;
             if(!value.monster||h.source!=authority.role_id||h.target!=target_)continue;
+            if(empty_poison_tick(h))continue;   // độc từ đòn trước: không nói gì về đòn đang chờ
             // Damage and HP are server-authored, not a subtraction from
             // potentially stale client HP. A miss can coincide with regen.
             const bool damaged=(h.kind==4||h.kind==5)&&h.amount>0&&h.hp>=0;
@@ -227,21 +239,21 @@ public:
             // A miss on zero HP: the swing landed after somebody else's kill (or after
             // an earlier hit of the same multi-hit skill already killed it).
             if(h.kind>=1&&h.kind<=3&&h.amount==0&&h.hp==0){
-                if(missed_dead_){invalidate("multiple matching hit outcomes");return;}
+                if(missed_dead_){invalidate("multiple matching hit outcomes",&h);return;}
                 if(hit_){
                     // Đòn trước của cùng kỹ năng đã giết: phần đánh tiếp rơi vào xác. Còn sống thì mâu thuẫn.
-                    if(hit_->hp>0){invalidate("miss on dead target after a live hit");return;}
+                    if(hit_->hp>0){invalidate("miss on dead target after a live hit",&h);return;}
                     continue;
                 }
                 missed_dead_=true;continue;
             }
-            if(!damaged&&!resisted){invalidate("invalid hit outcome");return;}
+            if(!damaged&&!resisted){invalidate("invalid hit outcome",&h);return;}
             // Né trên xác (hp 0) cùng đòn sát thương đưa quái về 0: đòn trúng là đòn kết liễu, phần né rơi vào xác.
             // Server có thể ghi phần né trước trong cùng một khung 45022 (ca nghiệm thu chung, QA 24/12/2026).
-            if(missed_dead_&&!(damaged&&h.hp==0)){invalidate("multiple matching hit outcomes");return;}
+            if(missed_dead_&&!(damaged&&h.hp==0)){invalidate("multiple matching hit outcomes",&h);return;}
             // B4: kỹ năng đánh nhiều lần lên cùng mục tiêu: cộng sát thương, giữ HP server báo sau cùng. Chỉ khi mục
             // tiêu còn sống ở lần trước và HP không tăng; trùng lặp sau khi đã về 0 vẫn là bằng chứng mâu thuẫn.
-            if(hit_&&(hit_->hp<=0||h.hp>hit_->hp)){invalidate("multiple matching hit outcomes");return;}
+            if(hit_&&(hit_->hp<=0||h.hp>hit_->hp)){invalidate("multiple matching hit outcomes",&h);return;}
             if(hit_){
                 auto merged=h;merged.amount=hit_->amount+h.amount;
                 if(!damaged)merged.kind=hit_->kind;
@@ -291,5 +303,15 @@ public:
     const char* reason()const{return reason_;}
     const auto& ack()const{return ack_;}
     const std::optional<ktmcore::protocol::Hit>& hit()const{return hit_;}
+    // Kết quả bị từ chối và kết quả đã nhận trước đó, dạng "hit-kind=4 damage=0 hp=1164" (#247). Rỗng khi biên nhận hỏng
+    // không phải vì một kết quả đòn (ACK trùng, ACK lạ...).
+    std::string rejected_text(char between)const{
+        auto text=[&](const char* prefix,const ktmcore::protocol::Hit& h){
+            return between+std::string(prefix)+"hit-kind="+std::to_string(h.kind)+between+prefix+"damage="+
+                std::to_string(h.amount)+between+prefix+"hp="+std::to_string(h.hp);
+        };
+        if(!rejected_)return {};
+        return text("",*rejected_)+(hit_?text("accepted-",*hit_):std::string());
+    }
 };
 }

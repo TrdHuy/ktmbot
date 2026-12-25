@@ -316,8 +316,10 @@ class BasicHunter final : public Hunter {
         if(map!=p.map){(void)unresolved(io.finish);fail("hunt cast authority changed; no replay");return TickResult::failed;}
         if(p.hit.ambiguous()){
             std::cout<<"main-hunt=AMBIGUOUS task="<<task()<<" actor="<<p.actor
-                     <<" ack="<<p.hit.ack().value_or(-1)<<" reason="<<p.hit.reason()<<"\n"<<std::flush;
-            (void)unresolved(io.finish,std::string("hunt ambiguous ack=")+std::to_string(p.hit.ack().value_or(-1))+";"+p.hit.reason()+";no replay");
+                     <<" ack="<<p.hit.ack().value_or(-1)<<" skill="<<p.skill<<p.hit.rejected_text(' ')
+                     <<" hp-before="<<p.attack.target_hp_before<<" reason="<<p.hit.reason()<<"\n"<<std::flush;
+            (void)unresolved(io.finish,std::string("hunt ambiguous ack=")+std::to_string(p.hit.ack().value_or(-1))+";"+p.hit.reason()+
+                ";skill="+std::to_string(p.skill)+p.hit.rejected_text(';')+";no replay");
             fail("conflicting or unreviewed cast evidence; no replay");return TickResult::failed;
         }
         if(auto denied=p.hit.denial(now)){
