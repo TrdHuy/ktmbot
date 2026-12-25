@@ -243,6 +243,10 @@ public:
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         const int cmd=frame.command;
+        // Túi đồ theo server ở mọi gói, không chỉ lúc Buyer đang tick: buy() kiểm trần chi tiêu bằng số món đang có.
+        // Chỉ cập nhật trong tick thì sau đăng nhập (túi rỗng trong Buyer) hoặc sau khi ăn bớt, buy() tính thiếu món
+        // nhiều hơn thực tế và từ chối "spending limit" mãi tới khi hết sạch thức ăn.
+        if(io.view.server_state&&io.view.fresh_for(io.view.session))bag_=counts(bag(*io.view.server_state));
         guard_.observe(cmd,ev,io.now_ms);
         dialogs_.observe(cmd,ev,io);
         if(pending_&&contracts::same_authority(pending_->request.session,io.view.session)&&io.view.server_state){
