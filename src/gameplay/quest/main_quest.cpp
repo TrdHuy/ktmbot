@@ -561,6 +561,7 @@ public:
                 if(!ports_.mover.go({map,{int(target->x),int(target->y)},0,"task="+std::to_string(t.id)+" npc="+std::to_string(code)})){
                     block("target NPC not reachable through verified level-eligible gates");return TickResult::idle;
                 }
+                stale_menu_=observed_.serial();   // hội thoại mở trước khi rời đi (ví dụ đi bán đồ rồi quay lại) không còn dùng được
                 moving_=true;return drive_mover(io);
             }
         }

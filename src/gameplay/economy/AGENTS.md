@@ -64,7 +64,9 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
     xác nhận khi server báo món ở đúng vị trí. Vũ khí đúng Category đi trước mọi việc khác: thiếu vũ khí thì kỹ
     năng phái bị server từ chối (xem AGENTS combat). Không có vũ khí hợp trong túi và `buy_weapon` bật thì mua qua
     Buyer món `can_wear` rẻ nhất có Category hợp, nếu có trong `offers`.
-  - Bán (`sell`): khi túi còn ít hơn `sell_free_slots` ô trống và có đồ thừa. Đồ thừa là `surplus_equipment` lọc
+  - Bán (`sell`): khi túi còn ít hơn `sell_free_slots` ô trống và có đồ thừa. Nhiệm vụ đã đủ tiến độ mà túi thiếu ô nhận
+    thưởng (KiemTheMobile#284: server đòi mỗi món thưởng một ô) thì cũng bán, và đứng ở map không bán được thì đi như
+    `travel_to_shop` dù `sell_where` là gì; không có đồ thừa hay tắt `sell` thì chính tuyến báo `free=<n> need=<n>`. Đồ thừa là `surplus_equipment` lọc
     theo `sell_kinds` (`unwearable`: không bao giờ mặc được theo phái, nhánh, ngũ hành, giới tính; `worse`: không hơn
     món đang mặc cùng vị trí; rỗng là không bán) và `sell_forged` (tắt thì giữ món có cấp cường hóa > 0). Server chỉ
     kiểm loại map, không kiểm NPC hay khoảng cách (`KT_TCPHandler_Shop.cs:298-318`). `sell_where`:
