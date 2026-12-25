@@ -13,6 +13,7 @@ from pathlib import Path
 import secrets
 import selectors
 import socket
+import ssl
 import struct
 import threading
 import time
@@ -28,7 +29,9 @@ TICKET_SECONDS = 60
 PAGE_TICKET_FACTOR = 10
 MAX_TICKETS = 256
 MAX_RECORD = 8 << 20          # bản ghi hub lớn hơn mức này là lỗi giao thức
-MAX_BACKLOG = 2 << 20         # trình duyệt chậm hơn mức này thì đóng
+# Trình duyệt chậm hơn mức này thì đóng. Người vừa mở trang nhận ngay ảnh chụp tới 4 MiB (max_snapshot_bytes,
+# viewer.hpp), nên phải chứa đủ ảnh chụp cộng 2 MiB khung live (#240).
+MAX_BACKLOG = 6 << 20
 MAX_CLIENT_FRAME = 1 << 16    # trình duyệt không có lý do gì gửi nhiều hơn ping/close
 CLOSE_WAIT = 2.0
 MIME = {'.wasm': 'application/wasm', '.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json',
@@ -102,6 +105,22 @@ def read_frames(buffer):
     return out, buffer
 
 
+# Socket không chặn báo "chưa đọc/ghi được lúc này". TLS dùng ngoại lệ riêng, không phải BlockingIOError (#240).
+NOT_READY = (BlockingIOError, InterruptedError, ssl.SSLWantReadError, ssl.SSLWantWriteError)
+
+
+def receive(sock):
+    """Mọi dữ liệu đang có. b'' là bên kia đã đóng, None là chưa có gì (TLS mới nhận một phần bản ghi)."""
+    try:
+        data = sock.recv(65536)
+        # Dữ liệu TLS đã giải mã nằm sẵn trong bộ nhớ không làm selector báo lại.
+        while data and isinstance(sock, ssl.SSLSocket) and sock.pending():
+            data += sock.recv(sock.pending())
+        return data
+    except NOT_READY:
+        return None
+
+
 def bridge(browser, hub, bot):
     """Chuyển bản ghi hub sang WebSocket cho tới khi một bên đóng. Dữ liệu trình duyệt gửi lên bị bỏ."""
     hub.sendall(f'WATCH {bot}\n'.encode())
@@ -158,11 +177,13 @@ def bridge(browser, hub, bot):
                 if events & selectors.EVENT_WRITE and out:
                     try:
                         sent = browser.send(out)
-                    except (BlockingIOError, InterruptedError):
+                    except NOT_READY:
                         sent = 0
                     del out[:sent]
                 if events & selectors.EVENT_READ:
-                    data = browser.recv(65536)
+                    data = receive(browser)
+                    if data is None:
+                        continue
                     if not data:
                         return
                     try:
