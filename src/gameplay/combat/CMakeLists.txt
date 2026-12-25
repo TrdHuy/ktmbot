@@ -40,3 +40,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_blocked_criteria COMMAND ktmbot-gameplay-combat-blocked-criteria-test)
 endif()
+# Chiêu xông bị con khác hứng đòn (KiemTheMobile#276).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-combat-dash-blocked-test tests/dash_blocked_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-dash-blocked-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-dash-blocked-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_dash_blocked COMMAND ktmbot-gameplay-combat-dash-blocked-test)
+endif()

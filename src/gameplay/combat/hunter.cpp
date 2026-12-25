@@ -33,6 +33,7 @@ class BasicHunter final : public Hunter {
         int map=0,skill=0;
         std::int64_t actor=-1;
         bool direct=false;   // quái đứng trong ô bị chặn (#249)
+        geo::Position from;  // chỗ bot đứng lúc ra đòn
         CastCommand attack;
         HuntReceipt hit;
     };
@@ -80,6 +81,7 @@ class BasicHunter final : public Hunter {
         unsigned casts=0;                        // số đòn liên tiếp trúng con khác
         std::set<int> skills;                    // chiêu đã bị chắn
         geo::ActorId fresh=0;                    // con hứng đòn từ sau lần dời gần nhất: đánh được dù ở gần chỗ đã rời
+        geo::ActorId landed=0;                   // chiêu vừa dời bot tới sát con này rồi mới trúng con khác ở chỗ cũ
         geo::ActorId focused=0;                  // quái nhiệm vụ vừa hứng đòn, đang được nhắm
         geo::ActorId front=0;                    // quái nhiệm vụ đứng trước con chắn đang được chọn
         std::set<geo::ActorId> passed;           // đã chọn vì đứng trước mà vẫn bị chắn: không chọn kiểu đó nữa
@@ -155,7 +157,12 @@ class BasicHunter final : public Hunter {
         const auto& role=view.server_state->character.role;const auto at=seen_at(view,id);
         std::cout<<"main-hunt=BLOCKED actor="<<id;
         const float distance=at?(geo::Position{float(role.number(13)),float(role.number(14))}-*at).length():0;
-        guard_.reach=distance;
+        guard_.reach=at?std::min(distance,(p.from-*at).length()):0;   // chiêu xông dời bot ra xa, không phải con chắn với xa
+        // Chiêu xông: server dời nhân vật (45016, 45020) nhưng đạn bay từ chỗ cũ, nên con hứng đòn nằm lại đó còn mục tiêu ở ngay
+        // cạnh bot (KTSkillManager_Logic_Blink.cs:165-250, KTSkillManager_Logic_Action.cs:1016-1035). Nhận ra bằng vị trí server báo.
+        const geo::Position here{float(role.number(13)),float(role.number(14))};
+        const auto aimed=seen_at(view,geo::ActorId(p.actor));
+        guard_.landed=here!=p.from&&aimed&&at&&(here-*aimed).length()<distance?geo::ActorId(p.actor):0;
         if(at)std::cout<<" monster="<<view.server_state->population.monsters.at(id)->number(11)<<" x="<<int(at->x)<<" y="<<int(at->y)
             <<" distance="<<int(distance);
         std::cout<<" skill="<<p.skill<<" casts="<<guard_.casts<<"/"<<config_->integer("hunt_blocked_limit")
@@ -712,12 +719,17 @@ public:
         }
         // Con vừa hứng đòn là quái nhiệm vụ (loại 0, xem observed_targets) thì nhắm chính nó. Nhiều con thay nhau hứng đòn thì
         // bộ đếm vẫn tăng, đủ hunt_blocked_limit thì dời; đòn đầu luôn được nhắm lại một lần.
-        const bool prey=!chasing&&guard_.id&&guard_.casts>0&&std::any_of(seen->monsters.begin(),seen->monsters.end(),
-            [&](const auto& m){return m.id==guard_.id;});
-        const bool aim=prey&&(guard_.cornered||guard_.casts==1||guard_.casts<std::uint64_t(config_->integer("hunt_blocked_limit")));
+        // Vừa xông tới sát mục tiêu thì đánh tiếp chính mục tiêu: con hứng đòn đã nằm lại chỗ cũ.
+        const auto quest=[&](geo::ActorId x){return x&&std::any_of(seen->monsters.begin(),seen->monsters.end(),
+            [&](const auto& m){return m.id==x;});};
+        const auto next=quest(guard_.landed)?guard_.landed:guard_.id;
+        const bool prey=!chasing&&guard_.casts>0&&quest(next);
+        // Con chắn không phải quái nhiệm vụ thường (Tinh Anh) thì luật dời chỗ đi trước.
+        const bool aim=prey&&(quest(guard_.id)?guard_.cornered||guard_.casts==1||
+            guard_.casts<std::uint64_t(config_->integer("hunt_blocked_limit")):!must_leave());
         if(aim){
-            if(guard_.focused!=guard_.id)std::cout<<"main-hunt=FOCUS actor="<<guard_.id<<" casts="<<guard_.casts<<" task="<<task()<<"\n"<<std::flush;
-            guard_.focused=guard_.id;target_.focus(guard_.id);
+            if(guard_.focused!=next)std::cout<<"main-hunt=FOCUS actor="<<next<<" casts="<<guard_.casts<<" task="<<task()<<"\n"<<std::flush;
+            guard_.focused=next;target_.focus(next);
         }
         const auto front=chasing||prey?0:in_front(view,seen->monsters,here);
         if(front){
@@ -789,7 +801,7 @@ public:
             block(refused.empty()?"waiting for observed skill or action cooldown":refused);return TickResult::working;
         }
         if(pick){
-            Pending p;p.map=map;p.skill=pick->id;p.actor=id;p.direct=!grid->walkable(mob->point);p.request=plan->command->request;p.attack=std::move(*plan->command);p.hit.begin(p.attack);
+            Pending p;p.map=map;p.skill=pick->id;p.actor=id;p.direct=!grid->walkable(mob->point);p.from=here;p.request=plan->command->request;p.attack=std::move(*plan->command);p.hit.begin(p.attack);
             auto before="task="+task()+";map="+std::to_string(map)+";monster="+std::to_string(goal_->monster)+
                 ";actor="+std::to_string(id)+";hp="+std::to_string(p.attack.target_hp_before)+";skill="+std::to_string(pick->id);
             if(!io.start(p.request,before)){fail("hunt journal admission rejected");return TickResult::failed;}
