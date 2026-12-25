@@ -138,7 +138,7 @@ struct Rig {
         k.army=[this](std::shared_ptr<const c::GameData>,g::quest::Ports)->std::unique_ptr<g::Activity>{return std::make_unique<Walker>(w);};
         k.party=[this](std::shared_ptr<const c::GameData>,g::social::Ports)->std::unique_ptr<g::Capability>{return std::make_unique<Party>(party);};
         brain=g::brain_detail::make_brain({},data,k);
-        brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_order":["army","main_quest"],"food_buy":false,"buy_gear_reserve":0,"trade_money":"bound_then_silver","sell":false)"+
+        brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_order":["army","main_quest"],"food_buy":false,"buy_gear_reserve":0,"buy_gear_basic_reserve":0,"trade_money":"bound_then_silver","sell":false)"+
                                             (extra.empty()?"":","+extra)+"}"));
     }
     void enter(int x=100,int y=100){
