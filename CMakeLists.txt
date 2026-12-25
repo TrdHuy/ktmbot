@@ -172,6 +172,13 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME resume_after_disconnect COMMAND ktmbot-resume-after-disconnect-test)
   set_tests_properties(resume_after_disconnect PROPERTIES TIMEOUT 120)
+  # Lớp bọc bộ não trong file lắp ráp gốc phải chuyển tiếp mọi hàm của Brain (KiemTheMobile#250). Test nạp thẳng worker_app.cpp.
+  add_executable(ktmbot-scoped-brain-test tests/scoped_brain_test.cpp)
+  target_compile_features(ktmbot-scoped-brain-test PRIVATE cxx_std_20)
+  target_link_libraries(ktmbot-scoped-brain-test PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB
+    SQLite::SQLite3 Threads::Threads ktmbot_viewer ktmbot_lib_gametypes ktmbot_worker ktmbot_session ktmbot_persistence
+    ktmbot_observability ktmbot_gameplay)
+  add_test(NAME scoped_brain COMMAND ktmbot-scoped-brain-test)
   # Tiêu chí của contract giữ lease khi worker bị đứng (KiemTheMobile#261).
   add_executable(ktmbot-lease-stall-criteria-test tests/lease_stall_criteria_test.cpp)
   target_link_libraries(ktmbot-lease-stall-criteria-test PRIVATE ktmbot_worker ktmbot_persistence)
