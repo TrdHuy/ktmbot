@@ -85,10 +85,9 @@ if(BUILD_TESTING)
   add_test(NAME gamedata_repute COMMAND ktmbot-gamedata-repute-test)
 endif()
 # Tiêu chí xong của contract dùng vật phẩm tại chỗ (consume dùng thẳng từ :OnUse, AGENTS.md mục "Dùng vật phẩm tại chỗ").
-# Cùng cờ bật tiêu chí của quest (module_gameplay_quest_use_item, module_gameplay_quest_use_item_real_config); PR cài đặt
-# bỏ điều kiện.
-option(KTMBOT_USE_ITEM_CRITERIA "Build và chạy test tiêu chí xong của contract dùng vật phẩm tại chỗ" OFF)
-if(BUILD_TESTING AND KTMBOT_USE_ITEM_CRITERIA)
+# PR cài đặt đã bỏ cờ KTMBOT_USE_ITEM_CRITERIA cho gamedata_use_item, gamedata_use_item_real_config,
+# module_gameplay_quest_use_item, module_gameplay_quest_use_item_real_config; chạy ở mọi lần build.
+if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-use-item-test src/tests/use_item_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-use-item-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_use_item COMMAND ktmbot-gamedata-use-item-test)

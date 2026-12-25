@@ -27,9 +27,9 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_gather COMMAND ktmbot-gameplay-quest-gather-test)
 endif()
-# Tiêu chí xong của contract dùng vật phẩm tại chỗ (TaskType 4, AGENTS.md). Cờ khai báo ở libs/gametypes/CMakeLists.txt;
-# PR cài đặt bỏ điều kiện.
-if(BUILD_TESTING AND KTMBOT_USE_ITEM_CRITERIA)
+# Tiêu chí xong của contract dùng vật phẩm tại chỗ (TaskType 4, AGENTS.md): chạy ở mọi lần build (PR cài đặt đã bỏ cờ
+# KTMBOT_USE_ITEM_CRITERIA).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-quest-use-item-test tests/use_item_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-quest-use-item-test PRIVATE ktmbot_gameplay_quest)
   target_compile_definitions(ktmbot-gameplay-quest-use-item-test PRIVATE

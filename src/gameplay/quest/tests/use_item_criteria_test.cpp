@@ -3,7 +3,7 @@
 // (SystemTasks.xml:140: TargetMapCode 63, PropsName 1702, TargetNum 1, TargetPos -1|-1, nhận và trả ở Đường Phi 493 đặt ở
 // (6399, 5149) map 63; Trang Sách 1702 dùng TrangSach.lua, :OnUse xóa thẳng, không hội thoại -> consume selections rỗng).
 // Mã nhiệm vụ, NPC, vật phẩm chỉ là dữ liệu test đọc qua QuestDef và services(), không phải danh sách duyệt tay.
-// Chỉ build khi bật -DKTMBOT_USE_ITEM_CRITERIA=ON; PR cài đặt bỏ cờ.
+// Chạy ở mọi lần build (PR cài đặt đã bỏ cờ KTMBOT_USE_ITEM_CRITERIA).
 #include "../contract/quest.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"

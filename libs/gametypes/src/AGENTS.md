@@ -346,7 +346,7 @@ không mở hội thoại: `:OnUse` gọi thẳng `Player.RemoveItem(player, ite
   `item` là vật phẩm, `npc = map = 0`, `selections` rỗng, `min_level` từ `player:GetLevel() < N` như B4.
 - Điều kiện khác trong `:OnUse` (ví dụ `player:GetFactionID() == 0` của `TrangSach.lua`) không mô hình hóa; quest chỉ xác
   nhận bằng tiến độ server gửi.
-- Tiêu chí xong (cờ `KTMBOT_USE_ITEM_CRITERIA`, mặc định OFF; PR cài đặt bỏ điều kiện):
+- Tiêu chí xong (đã cài đặt, đã bỏ cờ `KTMBOT_USE_ITEM_CRITERIA`, chạy ở mọi lần build):
   - `src/tests/use_item_load_test.cpp` (CTest `gamedata_use_item`): `TrangSach.lua` chép nguyên văn từ config QA ra một
     `consume` rỗng; `RemoveItem` trong `if` của `:OnUse`, xóa vật phẩm khác, hoặc chỉ có trong hàm không ai gọi thì không;
     `PhaoHoa` kiểu B4 (lựa chọn 1) vẫn ra `{1}`.

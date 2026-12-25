@@ -1,7 +1,7 @@
 // Tiêu chí xong của contract dùng vật phẩm tại chỗ trên config server thật (AGENTS.md mục "Dùng vật phẩm tại chỗ"):
 // GameData nạp từ thư mục resources/Config (tham số hoặc KTMBOT_SERVER_CONFIG), không có thì thoát 77 (CTest ghi bỏ qua).
 // Ca chạy thật KiemTheMobile#238: bot cấp 34 có phái đứng cạnh Đường Phi (493, map 63), đang làm 236 tiến độ 0, túi có một
-// Trang Sách 1702. Chỉ build khi bật -DKTMBOT_USE_ITEM_CRITERIA=ON; PR cài đặt bỏ cờ.
+// Trang Sách 1702. Chạy ở mọi lần build (PR cài đặt đã bỏ cờ KTMBOT_USE_ITEM_CRITERIA).
 #include "../contract/quest.hpp"
 #include "../../../../libs/gametypes/src/contract/gamedata.hpp"
 #include "behavior_fixture.hpp"

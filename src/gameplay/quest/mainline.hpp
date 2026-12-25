@@ -65,11 +65,11 @@ inline std::optional<int> required_item(const Task& t){
 inline std::int64_t count_item(const std::map<int,std::int64_t>& items,int id){
     const auto it=items.find(id);return it==items.end()?0:it->second;
 }
-inline bool unrestricted_item_position(const Task& t,int map){
-    // Only unrestricted use, or use on an explicitly matching map. Unknown
-    // special map aliases / coordinate targets require a separate capability.
-    return (t.target_map==-1||t.target_map==0||t.target_map==map)&&
-        (t.target_position=="-1|-1"||t.target_position=="0|0");
+inline bool item_position_allowed(const Task& t,int map){
+    // Không có TargetPos: dùng ở map bất kỳ hoặc đúng map chỉ định (chỗ dùng là NPC trả). Có TargetPos (contract dùng vật
+    // phẩm tại chỗ): phải đúng target_map; khoảng cách tới điểm do quest kiểm trước khi dùng.
+    if(t.target_position=="-1|-1"||t.target_position=="0|0")return t.target_map==-1||t.target_map==0||t.target_map==map;
+    return t.target_map>0&&t.target_map==map;
 }
 enum class TalkAction { wait, open, offer, accept, turnin, complete, answer, blocked };
 struct TalkDecision {TalkAction action=TalkAction::blocked;std::int64_t choice=0;std::string reason;};

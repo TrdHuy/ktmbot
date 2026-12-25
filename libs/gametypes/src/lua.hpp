@@ -26,7 +26,8 @@ struct Action {
 };
 
 // opener là hàm mở hội thoại: "OnOpen" cho NPC, "OnUse" cho vật phẩm. Script hỏng cấu trúc thì rỗng. enhance chỉ có
-// với "OnOpen" (selections rỗng), consume chỉ có với "OnUse".
+// với "OnOpen" (selections rỗng), consume chỉ có với "OnUse" (selections rỗng khi :OnUse xóa thẳng vật phẩm, không
+// hội thoại; contract dùng vật phẩm tại chỗ).
 [[nodiscard]] std::vector<Action> analyze(std::string_view source, std::string_view opener);
 
 // Bảng Global_NameMapItemPhaiID trong bảng hằng của ScriptGlobal.lua (tables()): mã map -> FactionID. Bảng không có,
