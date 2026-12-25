@@ -180,7 +180,7 @@ int main(){try{
         check(w.count(131)==1&&starts(w.sent.back().body,"17:1:2:3727:"),"Chưởng Cái mặc Triền Thủ thay kiếm");
     }
     {   // Ca 1: không có Triền Thủ: bound_then_silver thì mua ở ShopID 1; bound thì tháo kiếm.
-        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),R"("trade_money":"bound_then_silver")");
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),R"("trade_money":"bound_then_silver","buy_gear_reserve":0)");
         w.bind(6,100,100,12,7,1,0,60,1000,100);w.now+=12000;w.put({row(1,3737,3)});
         w.tick(*o);
         check(b.goals.size()==1&&b.goals[0].offer.item==3727&&b.goals[0].offer.shop==1&&b.goals[0].allow_silver,"mua Thô Bố Triền Thủ");
