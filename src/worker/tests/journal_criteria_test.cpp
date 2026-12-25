@@ -71,6 +71,7 @@ struct FakeStore : c::Store {
     }
     bool finish_gameplay_intent(const c::ProtocolOutcome&, const c::SessionIdentity&, const c::Lease&,
                                 const std::string&, bool) override { return true; }
+    std::vector<ktmbot::contracts::OpenIntent> open_intents(const std::string&) override { return {}; }
     std::vector<std::pair<std::string, std::string>> unresolved_intents(const std::string&) override { return {}; }
     std::int64_t audit_count() override { return 0; }
     // Contract bản config đang chạy: ghi lại để ca behavior_running_reported kiểm.

@@ -1,5 +1,5 @@
 // Tiêu chí xong của contract thao tác treo cho bộ não (KiemTheMobile#250; AGENTS.md, "Contract thao tác treo"): bảng phán
-// quyết của Brain::judge_intent. Chỉ build khi bật -DKTMBOT_RECONCILE_CRITERIA=ON; PR cài đặt bỏ cờ.
+// quyết của Brain::judge_intent. Chạy ở mọi lần build.
 #include "../contract/gameplay.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <iostream>

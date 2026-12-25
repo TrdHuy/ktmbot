@@ -13,8 +13,9 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-manager-running-criteria-test PRIVATE ktmbot_manager ktmbot_lib_gametypes)
   add_test(NAME module_manager_running_criteria COMMAND ktmbot-manager-running-criteria-test)
 endif()
-# Tiêu chí xong của contract thao tác treo (KiemTheMobile#250). Cờ khai báo ở CMakeLists.txt gốc; PR cài đặt bỏ điều kiện.
-if(BUILD_TESTING AND KTMBOT_RECONCILE_CRITERIA)
+# Tiêu chí xong của contract thao tác treo (KiemTheMobile#250). PR cài đặt đã bỏ cờ
+# KTMBOT_RECONCILE_CRITERIA, chạy ở mọi lần build.
+if(BUILD_TESTING)
   add_executable(ktmbot-manager-release-criteria-test tests/release_criteria_test.cpp)
   target_link_libraries(ktmbot-manager-release-criteria-test PRIVATE ktmbot_manager ktmbot_lib_gametypes)
   add_test(NAME module_manager_release_criteria COMMAND ktmbot-manager-release-criteria-test)

@@ -25,6 +25,7 @@ int main(){try{
         check(cr->craft({3787,1,"nhiệm vụ 150"}),"có công thức và đủ nguyên liệu thì nhận");
         w.tick(*cr);
         check(w.count(50058)==1&&w.sent.back().body=="1291","gửi 50058 đúng mã công thức");
+        check(w.recorded("economy.craft",{"item=3787","have=0","materials=2385*1"}),"ghi số nguyên liệu trước khi chế");
         w.put({goods(10,3787)});
         w.observe(*cr,50059,{},"6:1:5");
         check(w.tick(*cr)==c::TickResult::working,"50059 về: xác nhận rồi chờ một nhịp");

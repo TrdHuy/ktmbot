@@ -23,8 +23,18 @@ const STEPS = {'b1.move': 'Di chuyển', 'b1.move.portal': 'Qua cổng', 'b1.com
   'main.quest.open': 'Nói chuyện NPC', 'main.quest.offer': 'Xem nhiệm vụ', 'main.quest.accept': 'Nhận nhiệm vụ',
   'main.quest.turnin': 'Trả nhiệm vụ', 'main.quest.complete': 'Xong nhiệm vụ', 'main.quest.answer': 'Trả lời câu hỏi',
   'main.quest.use-item': 'Dùng vật phẩm', 'main.quest.shop-open': 'Mở cửa hàng', 'main.quest.shop-select': 'Chọn cửa hàng',
-  'main.quest.buy-item': 'Mua đồ', 'main.supply.buy-food': 'Mua thức ăn', 'b4.food.use': 'Ăn'};
-const OUTCOMES = {pending: ['đang chờ', 'muted'], confirmed: ['thành công', 'ok'], rejected: ['bị từ chối', 'warn'], indeterminate: ['chưa rõ kết quả', 'bad']};
+  'main.quest.buy-item': 'Mua đồ', 'main.supply.buy-food': 'Mua thức ăn', 'b4.food.use': 'Ăn',
+  'movement.travel': 'Đi Xa Phu', 'loot.gather': 'Hái vật', 'economy.buy': 'Mua đồ', 'economy.sell': 'Bán đồ', 'economy.equip': 'Mặc đồ',
+  'economy.unequip': 'Tháo đồ', 'economy.enhance': 'Cường hóa', 'economy.craft': 'Chế đồ', 'army.turnin': 'Trả nhiệm vụ Nghĩa Quân',
+  'army.cancel': 'Hủy nhiệm vụ Nghĩa Quân', 'build.join_faction': 'Vào phái'};
+// Người vận hành phải xem gì trong game trước khi gỡ một thao tác treo.
+const CHECKS = {'economy.buy': 'Xem túi đã có món cần mua chưa và bạc đã trừ chưa', 'economy.sell': 'Xem món còn trong túi không và bạc đã cộng chưa',
+  'economy.enhance': 'Xem cấp cường hóa của món đồ, số Huyền Tinh và bạc', 'economy.craft': 'Xem túi đã có đồ chế chưa và nguyên liệu còn không',
+  'economy.equip': 'Xem món đồ đang mặc hay trong túi', 'economy.unequip': 'Xem món đồ đang mặc hay trong túi',
+  'main.quest.complete': 'Xem bảng nhiệm vụ và phần thưởng', 'main.quest.answer': 'Xem bảng nhiệm vụ và phần thưởng', 'army.turnin': 'Xem nhiệm vụ Nghĩa Quân và phần thưởng',
+  'b4.food.use': 'Xem số thức ăn còn trong túi', 'b1.potion.use': 'Xem số bình còn trong túi', 'main.quest.use-item': 'Xem vật phẩm nhiệm vụ còn trong túi không',
+  'movement.travel': 'Xem nhân vật đang ở map nào và bạc đã trừ chưa', 'build.join_faction': 'Xem nhân vật đang ở phái nào'};
+const OUTCOMES = {pending: ['đang chờ', 'muted'], confirmed: ['thành công', 'ok'], rejected: ['bị từ chối', 'warn'], indeterminate: ['chưa rõ kết quả', 'bad'], released: ['người vận hành đã gỡ', 'muted'], superseded: ['đổi hướng', 'muted']};
 const RESULTS = {running: ['Đang chạy', 'ok'], passed: ['Đạt', 'ok'], failed: ['Không đạt', 'bad'], stopped: ['Đã dừng', 'muted'], unknown: ['Chưa rõ', 'warn']};
 const UNKNOWN = 'chưa rõ';
 let form = null, names = {tasks: {}, maps: {}}, state = null, detail = null, received = 0, busy = false;
@@ -64,7 +74,7 @@ function ask(title, text, yes) {
   });
 }
 async function botAction(cluster, bot, action, now = false) {
-  if (now && !await ask(`Dừng ngay ${bot.id}?`, 'Bot đang làm dở một bước. Dừng ngay có thể để lại thao tác chưa rõ kết quả, khi đó bot sẽ không chạy lại được.', 'Dừng ngay')) return;
+  if (now && !await ask(`Dừng ngay ${bot.id}?`, 'Bot đang làm dở một bước. Dừng ngay có thể để lại thao tác chưa rõ kết quả. Lần chạy sau bot sẽ đối chiếu với server; không kết luận được thì bot bị cách ly tới khi có người gỡ.', 'Dừng ngay')) return;
   if (action === 'stop' && !now && !await ask(`Dừng ${bot.id}?`, 'Bot sẽ làm xong bước hiện tại rồi thoát game.', 'Dừng bot')) return;
   try {
     const r = await api('/api/bot-action', {cluster, id: bot.id, action, now});
@@ -442,6 +452,40 @@ function logBox(lines) {
   requestAnimationFrame(() => { box.scrollTop = follow ? box.scrollHeight : top; });
   return box;
 }
+// Thao tác treo và gỡ cách ly (README). Ô nhập giữ nguyên qua các lần tải lại trang chi tiết.
+function stuckPanel(now, data) {
+  if (!data || !data.intents.length && !data.rows.length) return null;
+  now.release ||= {name: el('input', {placeholder: 'Tên của bạn', ariaLabel: 'Tên người gỡ', maxLength: 30, value: localStorage.getItem('operator') || ''}), notes: new Map()};
+  const {name, notes} = now.release;
+  const row = i => {
+    if (!notes.has(i.intent)) notes.set(i.intent, el('input', {placeholder: 'Đã kiểm gì, kết quả ra sao', ariaLabel: 'Ghi chú đã kiểm gì', maxLength: 160}));
+    const note = notes.get(i.intent), kept = data.rows.find(r => r.action === 'quarantined' && r.detail.intents?.includes(i.intent));
+    return el('li', {}, el('b', {textContent: STEPS[i.operation] || i.operation}), ` · từ ${clock(i.at_ms)} · mã ${i.intent}`,
+      kept ? el('p', {class: 'muted', textContent: `Lý do cách ly: ${kept.detail.reason}`}) : null,
+      el('p', {textContent: `Cần làm: ${data.stopped ? '' : 'bấm Dừng và chờ bot thoát game. '}${CHECKS[i.operation] || 'Xem nhân vật trong game'}, rồi ghi lại và bấm Xác nhận gỡ.`}),
+      el('details', {data: {key: 'stuck-' + i.intent}, open: !!now.release.open?.has(i.intent), on: {toggle: e => {
+        (now.release.open ||= new Set())[e.target.open ? 'add' : 'delete'](i.intent); }}}, el('summary', {}, 'Chi tiết'),
+        el('pre', {textContent: `Trước khi làm: ${i.before}\nKhi phiên kết thúc: ${i.receipt || '(chưa có phản hồi)'}`})),
+      el('div', {class: 'bar'}, note, el('button', {class: 'danger', textContent: 'Xác nhận gỡ', disabled: !data.stopped,
+        title: data.stopped ? '' : 'Dừng bot trước', on: {click: () => releaseIntent(now, i, name, note)}})));
+  };
+  const history = data.rows.map(r => { const d = r.detail;
+    return el('li', {}, `${clock(r.at_ms)} · `, r.action === 'quarantined' ? `Bị cách ly: ${d.reason}` :
+      `${d.actor} gỡ ${STEPS[d.operation] || d.operation} (${d.intent}): ${d.note}`); });
+  return el('section', {class: 'stuck'}, el('h3', {textContent: 'Thao tác treo'}),
+    data.intents.length ? [el('p', {class: 'muted', textContent: 'Bot tự đối chiếu với server mỗi lần vào game. Chỉ gỡ khi server không cho biết kết quả và bạn đã xem nhân vật.'}),
+      el('div', {class: 'bar'}, name), el('ul', {class: 'alerts'}, data.intents.map(row))] : el('p', {class: 'ok', textContent: 'Không còn thao tác treo.'}),
+    history.length ? el('details', {open: !!now.release.history, on: {toggle: e => { now.release.history = e.target.open; }}},
+      el('summary', {}, `Lịch sử cách ly và gỡ (${history.length})`), el('ul', {class: 'history'}, history)) : null);
+}
+async function releaseIntent(now, intent, name, note) {
+  if (!name.value.trim() || !note.value.trim()) { toast('Hãy nhập tên và ghi chú đã kiểm gì'); return; }
+  if (!await ask('Xác nhận gỡ thao tác treo?', `${STEPS[intent.operation] || intent.operation} (${intent.intent}). Bot bỏ thao tác cũ và lần chạy sau tính tiếp theo trạng thái trong game, nên có thể làm việc tương tự nếu vẫn thiếu. Tên và ghi chú của bạn được lưu vào nhật ký.`, 'Xác nhận gỡ')) return;
+  localStorage.setItem('operator', name.value.trim());
+  try { await api('/api/intent-release', {cluster: now.cluster, id: now.id, intent: intent.intent, actor: name.value, note: note.value}); toast('Đã gỡ. Bấm Chạy để bot vào game'); }
+  catch (e) { toast(message(e)); }
+  refresh(true);
+}
 async function refreshDetail() {
   const now = detail; if (!now || now.loading) return;
   const selected = getSelection();  // do not wipe text being copied
@@ -472,6 +516,7 @@ async function refreshDetail() {
     } else {
       const d = await api('/api/bot' + query({id: now.id})), b = d.bot, c = b.counts;
       const cluster = now.cluster && state.clusters.find(x => x.id === now.cluster);
+      const stuck = cluster?.manager ? await api('/api/intents' + query({id: now.id})).catch(() => null) : null;
       const item = (name, value) => el('div', {}, name, el('b', {}, value));
       const opened = new Set([...$('detail-body').querySelectorAll('details[open]')].map(x => x.dataset.key));
       const fold = (key, title, ...x) => el('details', {data: {key}, open: opened.has(key)}, el('summary', {}, title), ...x);
@@ -481,6 +526,7 @@ async function refreshDetail() {
           item('Map', named(names.maps, b.map)), item('Nhiệm vụ', named(names.tasks, b.task)), item('Nhiệm vụ đã xong', String(c.tasks)),
           item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần ra khỏi game gần nhất', b.ended ? `${b.ended.cause} · mã ${b.ended.code} · ${b.ended.reason}` : '—')),
         el('p', {class: 'muted', textContent: `Tài khoản ${b.account} · nhóm ${b.group} · DB cập nhật ${ago(b.updated_at)}`}),
+        stuckPanel(now, stuck),
         journalPanel(now),
         traceBar(now, b, d.trace_files),
         behaviorPanel(now, d.behavior),

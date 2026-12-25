@@ -119,6 +119,7 @@ int main(){try{
         check(w.count(50006)==1,"chọn lựa chọn mở cửa hàng");
         w.shop(*o,202,0,{});w.tick(*o);w.tick(*o);
         check(w.count(129)==1&&w.sent.back().body=="17:6","bán mũ kém hơn mũ đang mặc");
+        check(w.recorded("economy.sell",{"db=6","before-balance=1000","money-type=0","gain=10"}),"ghi ví và số tiền sẽ nhận");
         w.put({goods(5,22,1,0),goods(9,24),goods(7,128,5),goods(8,128,5)});w.w().character.role.set(41,1010);
         w.tick(*o);w.tick(*o);
         check(w.count(129)==1&&!o->status().busy,"server xác nhận (món mất, bạc khóa tăng price/2) rồi thôi; sell_kinds worse giữ mũ 24");
@@ -200,6 +201,8 @@ int main(){try{
         check(w.count(50004)==1&&w.count(50047)==0,"mở NPC dã luyện trước");
         w.menu(*o,902,{});w.tick(*o);w.tick(*o);
         check(w.count(50047)==1,"gửi 50047 sau khi NPC mở hội thoại");
+        check(w.recorded("economy.enhance",{"db=2","forge=0","money-type=0","before-balance=1000","stones=4","stone-dbs=50|51|52|53"}),
+              "ghi ví và từng viên đá dùng: "+w.started.back());
         w.observe(*o,50047,{},"1");w.tick(*o);
         check(!o->status().busy,"server trả 1: xong một lần");
     }

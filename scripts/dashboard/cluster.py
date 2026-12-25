@@ -10,7 +10,7 @@ import threading
 import time
 import urllib.parse
 
-from collector import Source, blocking, describe, process_table, unresolved
+from collector import Source, process_table, unresolved
 
 BOT_ACTIONS = ('start', 'pause', 'resume', 'drain', 'stop')
 ADMIN_TOKEN = 'KTM_ADMIN_TOKEN'
@@ -47,9 +47,8 @@ def read_env(path):
 
 
 class Cluster:
-    """The worker refuses every new action of a bot that has an unsettled one and quarantines that bot at its
-    first action. So a bot is only taken out between two actions, and a bot left with an unsettled action
-    that login cannot settle is not put back."""
+    """A bot is only taken out between two actions, so none is left unsettled. When one is, the worker settles it from
+    server state at the next login, or keeps that bot quarantined until the operator releases the action here."""
     START_WAIT, STOP_WAIT, STEP_WAIT, QUIET = 10, 30, 180, 2
 
     def __init__(self, spec, base, idle_seconds):
@@ -111,10 +110,6 @@ class Cluster:
         finally:
             db.close()
 
-    def blocking(self):
-        """Như unsettled, bỏ các bước đi mà worker tự đối chiếu khi bot vào lại."""
-        return {bot: held for bot, actions in self.unsettled().items() if (held := blocking(actions))}
-
     def abandoned(self, bot_id, actions):
         """Bot đã ra ngoài game hoặc bị cách ly và phiên cũ đã bỏ các thao tác này: chờ thêm cũng không có kết quả."""
         db = self.source.open()
@@ -174,10 +169,6 @@ class Cluster:
         if action in ('start', 'resume'):
             if bot_id in self.leaving and self.leaving[bot_id]['error'] is None:
                 raise Refused('Bot đang được dừng, hãy chờ xong')
-            stuck = self.blocking().get(bot_id)
-            if stuck and desired != 'online':
-                raise Refused(f'Bot còn thao tác chưa rõ kết quả: {describe(stuck)}. Bật lại thì bot bị cách ly ngay. '
-                              'Hãy giữ bot tắt và báo người phụ trách kiểm tra túi, tiền, nhiệm vụ của nhân vật')
             self.leaving.pop(bot_id, None)
         elif desired == 'online' and not now and self.running('worker'):
             with self.leave_lock:
@@ -213,10 +204,6 @@ class Cluster:
                     break
                 time.sleep(.04)
             self.call('POST', '/' + action, id=bot_id)
-            time.sleep(1)
-            stuck = self.blocking().get(bot_id)
-            if stuck:
-                raise Refused(f'Đã dừng nhưng bot còn thao tác chưa rõ kết quả: {describe(stuck)}')
         except (Refused, OSError, sqlite3.Error) as problem:
             error = str(problem)
         finally:
@@ -227,6 +214,20 @@ class Cluster:
                     del self.leaving[bot_id]
             self.source.cached = None
         return error
+
+    def intents(self, bot_id):
+        """Thao tác treo và lịch sử cách ly, gỡ của bot (README "Thao tác treo và gỡ cách ly")."""
+        self.own_manager()
+        return {**self.call('GET', '/intents', id=bot_id), 'rows': self.call('GET', '/intents/history', id=bot_id)['rows']}
+
+    def release(self, bot_id, intent, actor, note):
+        self.own_manager()
+        code, body = self.call('POST', '/intents/release', keep=(404, 409, 422), id=bot_id, intent=intent, actor=actor, note=note)
+        if code >= 400:
+            raise Refused({404: 'Thao tác này không còn treo, hãy tải lại', 409: 'Hãy bấm Dừng và chờ bot thoát hẳn rồi mới gỡ'}.get(
+                code, 'Hãy nhập tên và ghi chú đã kiểm gì'))
+        self.source.cached = None
+        return body
 
     def trace(self, bot_id, on):
         self.own_manager()
@@ -353,20 +354,15 @@ class Cluster:
                         raise Refused('Manager chưa sẵn sàng sau 10 giây') from None
                     time.sleep(.1)
         if not self.running('worker'):
-            # Started bots that still hold such an action would be quarantined at once.
-            blocking = self.blocking()
-            stuck = sorted(b for b, wanted in self.desired().items() if wanted == 'online' and b in blocking)
-            if stuck:
-                raise Refused('Manager đã bật, worker chưa bật. Hãy bấm Dừng các bot còn thao tác chưa rõ kết quả rồi bật lại: ' + ', '.join(stuck)[:300])
             child = self.spawn('worker', [self.world], self.worker_env)
             started.append('worker')
             time.sleep(1.5)
             if child.poll() is not None:
                 raise Refused(f'Worker thoát ngay với mã {child.returncode}, xem log worker')
-        waiting, blocking = self.resumable(), self.blocking()
+        waiting = self.resumable()
         known = self.desired()
         for bot in waiting:
-            if known.get(bot) == 'paused' and bot not in blocking:
+            if known.get(bot) == 'paused':
                 self.call('POST', '/resume', id=bot)
         self.resume_file.unlink(missing_ok=True)
         return 'Đã bật ' + ' và '.join(started) if started else 'Cụm đã chạy sẵn'

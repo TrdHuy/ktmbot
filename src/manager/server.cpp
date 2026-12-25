@@ -86,6 +86,48 @@ std::optional<Result> behavior_key(contracts::BehaviorFiles* behavior,const std:
     if(!behavior||!behavior->schema().find(key))return std::nullopt;
     return Result{422,behavior::problems_json({{"settings",key,"khóa hành vi sửa qua /behavior"}})};
 }
+// Contract thao tác treo (AGENTS.md, "API thao tác treo").
+Result intents(contracts::Store& store,const std::string& method,const std::string& path,const std::map<std::string,std::string>& q){
+    if(method!=(path=="/intents/release"?"POST":"GET"))return Result{404,"{\"error\":\"unknown endpoint\"}"};
+    const auto id=val(q,"id");
+    const auto bot=store.bot(id);
+    if(!bot)return Result{404,"{\"error\":\"bot not found\"}"};
+    std::string out="{\"id\":"+escape(id);
+    if(path=="/intents"){
+        out+=std::string(",\"stopped\":")+(bot->desired=="online"?"false":"true")+",\"intents\":[";
+        bool first=true;
+        for(const auto& o:store.open_intents(id)){
+            if(!first)out+=',';first=false;
+            out+="{\"intent\":"+escape(o.request.intent_id)+",\"operation\":"+escape(o.request.capability_id)+",\"status\":"+
+                (o.phase==contracts::RequestPhase::pending?"\"pending\"":"\"indeterminate\"")+",\"at_ms\":"+std::to_string(o.at_ms)+
+                ",\"before\":"+escape(o.before_state)+",\"receipt\":"+escape(o.receipt)+"}";
+        }
+        return Result{200,out+"]}"};
+    }
+    if(path=="/intents/history"){
+        const auto text=val(q,"limit","50");
+        std::size_t limit=0;
+        const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),limit);
+        if(error!=std::errc{}||end!=text.data()+text.size()||limit<1||limit>200)
+            return Result{422,"{\"error\":\"limit phải từ 1 đến 200\"}"};
+        auto rows=store.audits("quarantined",id,limit);
+        for(auto& row:store.audits("intent_released",id,limit))rows.push_back(std::move(row));
+        std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id>b.id;});
+        if(rows.size()>limit)rows.resize(limit);
+        out+=",\"rows\":[";
+        for(std::size_t i=0;i<rows.size();++i)
+            out+=(i?",":"")+std::string("{\"at_ms\":")+std::to_string(rows[i].at_ms)+",\"action\":"+escape(rows[i].action)+",\"detail\":"+rows[i].detail+"}";
+        return Result{200,out+"]}"};
+    }
+    const auto intent=val(q,"intent");
+    switch(store.release_intent({id,intent,val(q,"actor"),val(q,"note")})){
+    case contracts::ReleaseOutcome::released:return Result{200,"{\"released\":"+escape(intent)+"}"};
+    case contracts::ReleaseOutcome::running:return Result{409,"{\"error\":\"bot chưa dừng\"}"};
+    case contracts::ReleaseOutcome::invalid:return Result{422,"{\"error\":\"thiếu hoặc sai người gỡ, ghi chú\"}"};
+    case contracts::ReleaseOutcome::not_found:break;
+    }
+    return Result{404,"{\"error\":\"không có thao tác treo này\"}"};
+}
 Result route(contracts::Store& store,contracts::BehaviorFiles* behavior,const std::string& method,const std::string& path,
              const std::map<std::string,std::string>& q,const std::string& body){
     if(behavior)if(auto r=behavior::route(store,*behavior,method,path,q,body))return *r;
@@ -110,6 +152,7 @@ Result route(contracts::Store& store,contracts::BehaviorFiles* behavior,const st
         auto desired=path=="/start"||path=="/resume"?"online":path=="/pause"?"paused":path=="/drain"?"draining":"offline";
         store.desired(id,desired);return Result{200,"{\"id\":"+escape(id)+",\"desired\":"+escape(desired)+"}"};
     }
+    if(path=="/intents"||path=="/intents/history"||path=="/intents/release")return intents(store,method,path,q);
     if(method=="POST" && path=="/config"){
         if(auto r=behavior_key(behavior,val(q,"key")))return *r;
         store.config_set(val(q,"scope"),val(q,"subject"),val(q,"key"),val(q,"value"),val(q,"actor","operator"),val(q,"dry_run")=="1");

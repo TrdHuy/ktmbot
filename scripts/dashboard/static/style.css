@@ -45,3 +45,4 @@ a.button{display:inline-block;border:1px solid var(--line);border-radius:7px;pad
 .journal>div{display:flex;gap:10px;align-items:baseline;padding:1px 0;overflow-wrap:anywhere}.journal .j-at{flex:0 0 auto;color:var(--muted);font-variant-numeric:tabular-nums}
 .journal .j-kind{flex:0 0 84px;color:var(--muted)}.journal .j-event{flex:0 0 auto;font-weight:600}.journal .j-text{min-width:0}
 .journal .j-session{font-weight:700}.journal .j-error,.journal .j-error .j-kind{color:var(--bad)}.journal-panel .filters button{padding:4px 10px;min-height:32px}
+.stuck .history{list-style:none;padding:0;margin:6px 0;font-size:.9em;overflow-wrap:anywhere}.stuck input{flex:1;min-width:0;max-width:420px}.stuck p{margin:4px 0}

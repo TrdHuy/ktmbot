@@ -54,5 +54,4 @@ Cài `open_intents` (nối `intents` với `gameplay_intent_authority`, dòng kh
 đọc được. "Bot đã dừng" nghĩa là `desired` khác `online` và không có lease còn hạn; kiểm trong cùng giao dịch với lệnh
 đổi status, để worker không nhận bot giữa chừng.
 
-Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_persistence_release_criteria`), bỏ cờ
-`KTMBOT_RECONCILE_CRITERIA`.
+Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_persistence_release_criteria`), chạy ở mọi lần build.
