@@ -397,8 +397,9 @@ public:
     std::optional<TickResult> wait_in_town(GameIo& io){
         if(homing_){
             if(running())mover_->cancel();   // có việc trở lại
-            if(mover_->tick(io)==TickResult::failed)return failed(*mover_);
-            homing_=mover_->status().busy;
+            const auto r=mover_->tick(io);
+            if(r==TickResult::failed)return failed(*mover_);
+            homing_=r==TickResult::working||mover_->status().busy;   // giữa hai chặng Mover không bận mà vẫn còn đi tiếp
             return TickResult::working;
         }
         if(running()){parked_=false;return {};}

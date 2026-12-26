@@ -67,7 +67,7 @@ struct Sim {
             {"g2_c_create_bullet","int int int int int int int int float bool float int",{}},
             {"g2_c_bullet_explode","int int int int float int",{}}});
         check(bool(schema),"schema thử");w.schema=*schema;m.w=&w;
-        h=g::combat::make_hunter(field(areas),{m});h->set_behavior_config(fixture::behavior("{}"));
+        h=g::combat::make_hunter(field(areas),{m});h->set_behavior_config(fixture::behavior("{\"hunt_max_kill_ms\":3600000}"));   // quái ở đây 100.000 máu, không chết
         w.bind(87,int(at.x),int(at.y),{},52);
         I id=100;for(auto p:areas)for(int i=0;i<8;++i)all[++id]={{p.x+280*std::cos(i*0.785),p.y+280*std::sin(i*0.785)},2132};
         for(auto& [code,p]:pirates)all[code]={p,code};

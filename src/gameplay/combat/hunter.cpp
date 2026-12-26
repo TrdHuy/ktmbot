@@ -324,9 +324,8 @@ class BasicHunter final : public Hunter {
         goal_.reset();target_.reset();end_fight();wait_until_=0;seeking_=false;search_.reset();
         if(moving_&&mover_.walking())mover_.cancel();
     }
-    std::string power_log(const char* what,const std::string& task,int monster)const{
-        return std::string("main-power=")+what+" task="+(task.empty()?"0":task)+" monster="+std::to_string(monster);
-    }
+    // Số nhiệm vụ ở cuối HuntGoal::why ("254", "army 7000"), cùng số với các dòng main-power của hoạt động.
+    static std::string quest_id(const std::string& why){const auto id=why.substr(why.find_last_of(' ')+1);return id.empty()?"0":id;}
     // Mục tiêu quá sức: ghi lại, thôi săn. hunt cùng mục tiêu trả false tới khi mạnh lên, đổi mốc hoặc đánh thử.
     void give_up(const HuntGoal& goal,int map,TooStrong why,std::int64_t hp_left){
         why.map=map;why.monster=goal.monster;
@@ -334,7 +333,7 @@ class BasicHunter final : public Hunter {
         const auto& t=*too_strong_;
         static constexpr const char* names[]={"forecast","slow","healing","limit","defeat"};
         const auto missing=std::max<std::int64_t>(0,std::int64_t(std::ceil(double(t.hp)*1000/double(t.limit_ms)-t.rate)));
-        std::cout<<power_log("REFUSE",goal.why,t.monster)<<" map="<<t.map<<" why="<<names[int(t.why)]<<" hp="<<t.hp<<" rate="<<std::llround(t.rate)
+        std::cout<<"main-power=REFUSE task="<<quest_id(goal.why)<<" monster="<<t.monster<<" map="<<t.map<<" why="<<names[int(t.why)]<<" hp="<<t.hp<<" rate="<<std::llround(t.rate)
                  <<" need-ms="<<t.need_ms<<" limit-ms="<<t.limit_ms<<" fought-ms="<<t.fought_ms<<" hp-left="<<hp_left<<" short-dps="<<missing
                  <<" name="<<monster_name(t.map,t.monster)<<"\n"<<std::flush;
         say_too_strong();drop_goal();
@@ -347,7 +346,7 @@ class BasicHunter final : public Hunter {
     // Một con riêng lẻ nhiều máu hơn quái thường cùng mã (Tinh Anh): chỉ bỏ con đó, chọn con khác.
     bool elite(std::int64_t hp,int map)const{const auto usual=config_hp(map,goal_->monster);return usual>0&&hp>usual;}
     TickResult skip_one(const GameIo& io,std::int64_t actor,std::int64_t hp,std::uint64_t need){
-        std::cout<<power_log("SKIP",goal_->why,goal_->monster)<<" actor="<<actor<<" hp="<<hp<<" need-ms="<<need<<" limit-ms="<<clock_.rule().limit_ms
+        std::cout<<"main-power=SKIP task="<<quest_id(goal_->why)<<" actor="<<actor<<" monster="<<goal_->monster<<" hp="<<hp<<" need-ms="<<need<<" limit-ms="<<clock_.rule().limit_ms
                  <<" name="<<monster_name(int(world_->character.role.number(12)),goal_->monster)<<"\n"<<std::flush;
         clock_.skip(actor);target_.denied(geo::ActorId(actor));end_fight();next_=io.now_ms;
         if(moving_&&mover_.walking())mover_.cancel();

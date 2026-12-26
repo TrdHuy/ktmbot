@@ -4,6 +4,7 @@
 #include "../brain_impl.hpp"
 #include "../quest/contract/quest.hpp"
 #include "../town.hpp"
+#include <ktmcore/serialization/layouts.hpp>
 #include <ktmcore/session/batch.hpp>
 #include <filesystem>
 #include <fstream>
@@ -23,7 +24,7 @@ struct Data final : c::GameData {
     std::string sha=std::string(64,'d');std::map<int,c::MapInfo> maps;std::vector<c::Gate> all_gates{{59,1,{1000,1000},100,6,{1000,1000}}};
     c::AttackSkill attack{1,200,0};
     Data(){for(int id:{6,59}){
-        c::MapInfo m;m.id=id;m.width=m.height=4000;m.cols=m.rows=200;m.walkable.assign(200*200,1);m.type=id==6?"village":"fight";m.allow_attack=id==59;
+        c::MapInfo m;m.id=id;m.width=m.height=4000;m.cols=m.rows=256;m.walkable.assign(256*256,1);m.type=id==6?"village":"fight";m.allow_attack=id==59;
         maps[id]=m;}}
     const std::string& source_sha()const override{return sha;}
     const c::MapInfo* map(int id)const override{auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
@@ -113,8 +114,10 @@ struct Rig {
         children.pirate=[this](std::shared_ptr<const c::GameData>,g::quest::Ports)
             ->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(pirate,"pirate");};
         brain=g::brain_detail::make_brain({},std::make_shared<Data>(),children);
+        schema=*s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}},{"sprite_stop_move","int int int long int int",{}}});
+        s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};   // chưa có danh sách kỹ năng thì Hunter chưa biết bot mạnh cỡ nào
         receiver.world.bind({{1,{I(17)}},{4,{I(3)}},{5,{I(25)}},{12,{I(6)}},{13,{I(1000)}},{14,{I(1000)}},{16,{I(100)}},
-            {17,{I(100)}},{18,{I(100)}},{20,{I(100)}},{25,{I(60)}},{51,{I(1)}}});
+            {17,{I(100)}},{18,{I(100)}},{20,{I(100)}},{25,{I(60)}},{50,{I(10)}},{51,{I(1)}},{28,{std::move(skills)}}});
         // Tắt chính tuyến: việc chỉ còn hai hoạt động giả. Tắt thức ăn, bình để không thiếu gì.
         brain->set_behavior_config(behavior(R"({"activity_main_quest":false,"activity_army":true,"activity_pirate":true,"activity_order":["army","pirate"],
             "food_buy":false,"potion":false,"activity_check_ms":1000})"));
@@ -157,9 +160,10 @@ int main(int argc,char** argv){try{
         for(int i=0;i<5;++i)(void)r.tick();
         check(r.sent==0&&log.count("reason=too-strong")==0,"còn đang nâng: chưa đi đâu");
         r.outfit.maxed=true;for(int i=0;i<3;++i)(void)r.tick();
-        check(r.sent>0&&r.brain->activity().empty(),"nâng hết cỡ, hết việc: đi về chỗ NPC gần nhất");
+        check(r.sent>0&&r.brain->activity().empty(),"nâng hết cỡ, hết việc: đi về chỗ NPC gần nhất, đã gửi "+std::to_string(r.sent)+"\n"+log.text.str());
         check(r.brain->status().reason=="lý do của army","lý do là của hoạt động đang phải dừng");
-        r.at(6,1500,1000);for(int i=0;i<10;++i)(void)r.tick();
+        for(int i=0;i<15;++i)(void)r.tick();
+        check(r.receiver.world.character.role.number(13)==1500,"tới cạnh NPC");
         const auto moved=r.sent;for(int i=0;i<30;++i)(void)r.tick();
         check(r.sent==moved,"tới nơi thì đứng yên, không gửi gì thêm");
         check(log.count("activity=none reason=too-strong task=254 monster=418 map=59\n")==1,"ghi log một lần");

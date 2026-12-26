@@ -33,7 +33,6 @@ WAITING = [
     (r'gather refused: (.*)', r'Không thu thập được: \1'),
     (r'purchase refused: (.*)', r'Không mua được đồ: \1'),
     (r'activity switched off', 'Nhiệm vụ chính đang bị tắt trong config'),
-    (r'bounded hunt action budget exhausted', 'Đã hết số lượt đánh cho phép mà chưa xong nhiệm vụ'),
     (r'hunt requires current-map monster/skill metadata|current map lacks verified collision metadata',
      'Thiếu dữ liệu map, quái hoặc kỹ năng ở map hiện tại'),
     (r'question_answer_not_unambiguous_in_config', 'Không biết chắc đáp án câu hỏi nhiệm vụ'),
