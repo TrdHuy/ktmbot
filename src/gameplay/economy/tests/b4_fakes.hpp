@@ -41,6 +41,7 @@ struct Data final : c::GameData {
     std::map<int,c::QuestDef> quest_list;   // chính tuyến theo thứ tự id
     const c::QuestDef* quest(int id)const override{auto it=quest_list.find(id);return it==quest_list.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{std::vector<int> o;for(auto& [id,q]:quest_list)o.push_back(id);return o;}
+    std::vector<int> quests_of_kind(int kind)const override{std::vector<int> o;for(auto& [id,q]:quest_list)if(q.kind==kind)o.push_back(id);return o;}
     std::vector<c::FactionDef> factions()const override{return faction_list;}
     const c::SkillDef* skill(int id)const override{auto it=skill_list.find(id);return it==skill_list.end()?nullptr:&it->second;}
     std::vector<c::NpcService> services(c::NpcServiceKind kind)const override{
