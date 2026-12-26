@@ -63,12 +63,23 @@ struct FakeStore : c::Store {
     void config_rollback(std::int64_t) override {}
     std::map<std::string, c::ConfigValue> effective(const c::BotRecord&) override { return config; }
     bool start_gameplay_intent(const c::ProtocolRequest&, const c::Lease& l, const std::string&) override {
+        if (one_at_a_time && (records[0].desired != "online" || !open.empty())) return false;
+        if (one_at_a_time) open = "pending";
         ++intents; intent_epoch = l.epoch; return true;
     }
-    bool finish_gameplay_intent(const c::ProtocolOutcome&, const c::SessionIdentity&, const c::Lease&,
-                                const std::string&, bool) override { return true; }
+    bool finish_gameplay_intent(const c::ProtocolOutcome& o, const c::SessionIdentity&, const c::Lease&,
+                                const std::string&, bool) override {
+        open = o.phase == c::RequestPhase::indeterminate ? "indeterminate" : "";
+        return true;
+    }
     std::vector<ktmbot::contracts::OpenIntent> open_intents(const std::string&) override { return {}; }
-    std::vector<std::pair<std::string, std::string>> unresolved_intents(const std::string&) override { return {}; }
+    // Như Store thật: mỗi bot một ý định chưa rõ kết quả, và chỉ khi bot còn được đặt online.
+    bool one_at_a_time = false;
+    std::string open;                      // trạng thái ý định đang mở; rỗng là không có
+    std::vector<std::pair<std::string, std::string>> unresolved_intents(const std::string&) override {
+        if (!one_at_a_time || open.empty()) return {};
+        return {{"i", open}};
+    }
     std::int64_t audit_count() override { return 0; }
     // Contract bản config đang chạy: ghi lại để ca behavior_running_reported kiểm.
     std::optional<c::RunningBehavior> running;
@@ -215,6 +226,7 @@ struct FakeBrain : c::Brain {
         ++ticks;
         tick_trace = io.trace;
         g_log.push_back("tick");
+        if (finish_after) return chain(io);
         if (send_once && io.budget.worker_owns_lease) {
             send_once = false;
             c::ProtocolRequest req{io.budget.session, "test", "i1", io.now_ms + 1000, true};
@@ -225,10 +237,29 @@ struct FakeBrain : c::Brain {
         if (std::size_t(ticks) <= script.size()) return script[std::size_t(ticks) - 1];
         return c::TickResult::working;
     }
+    // Bộ não thật lúc đang chơi: thao tác nối nhau không có khoảng nghỉ. finish_after nhịp thì server xác nhận, và
+    // ngay trong nhịp đó mở thao tác kế. Nhật ký từ chối là lỗi (bị cách ly); interrupted đóng việc dở là indeterminate.
+    int finish_after = 0, age = 0, started = 0;
+    std::optional<c::ProtocolRequest> doing;
+    c::TickResult chain(c::GameIo& io) {
+        if (doing) {
+            if (++age < finish_after) return c::TickResult::working;
+            (void)io.finish({*doing, c::RequestPhase::confirmed, true, true}, io.budget.session, "server", false);
+            doing.reset();
+        }
+        c::ProtocolRequest next{io.budget.session, "b1.move", "i" + std::to_string(started + 1), io.now_ms + 60000, true};
+        if (!io.start(next, "before")) return c::TickResult::failed;
+        doing = next; age = 0; ++started;
+        return c::TickResult::working;
+    }
     void observe(const ktmcore::serialization::Frame& f, const ktmcore::session::WorldEvent&, const c::GameIo&) override {
         g_log.push_back("observe:" + std::to_string(f.command));
     }
-    void interrupted(const c::FinishIntent&) override { ++interrupts; g_log.push_back("interrupted"); }
+    void interrupted(const c::FinishIntent& finish) override {
+        ++interrupts; g_log.push_back("interrupted");
+        if (doing) (void)finish({*doing, c::RequestPhase::indeterminate}, doing->session, "session ended", false);
+        doing.reset();
+    }
     c::CapabilityStatus status() const override { return {}; }
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg) override {
         ++configs; config = std::move(cfg); g_log.push_back("behavior-config");
@@ -309,6 +340,7 @@ struct Rig {
     std::vector<std::unique_ptr<FakeBrain>> brains;
     FakeBrain* brain = nullptr;
     std::vector<c::TickResult> script;
+    int finish_after = 0;
     int factory_calls = 0;
     c::BehaviorFiles* behavior = nullptr;   // nullptr = không có config hành vi (test không chơi gameplay)
     Rig() {
@@ -323,6 +355,7 @@ struct Rig {
                 brains.push_back(std::make_unique<FakeBrain>());
                 brain = brains.back().get();
                 brain->script = script;
+                brain->finish_after = finish_after;
                 return std::unique_ptr<c::Brain>(std::make_unique<BrainProxy>(brain));
             },
             traces, "wk-test", &tap, behavior};
@@ -470,6 +503,84 @@ void desired_offline() {
     CHECK(has("disc:bot dừng"));
     CHECK(rig.conn() && rig.conn()->closes == 1);
     CHECK(rig.store.statuses.back() == "offline");
+}
+
+bool quarantined(const Rig& rig) {
+    return std::find(rig.store.statuses.begin(), rig.store.statuses.end(), "quarantined") != rig.store.statuses.end();
+}
+
+// Dừng khi xong việc (KiemTheMobile#280): bot mở thao tác mới ngay khi thao tác cũ xong. Lệnh tới ở mọi thời điểm của
+// một thao tác, kể cả đúng lúc nó vừa xong, đều không để lại thao tác treo và không làm bộ não hỏng.
+void draining_finishes_the_action_in_hand() {
+    for (int at = 1; at <= 11; ++at) {
+        Rig rig;
+        rig.store.one_at_a_time = true;
+        rig.finish_after = 5;
+        rig.pool.each = [&] { if (rig.brain && rig.brain->ticks >= at) rig.store.records[0].desired = "draining"; };
+        int waits = 0;
+        rig.pool.stop_when = [&] { return rig.store.released == 1 && ++waits > 5; };
+        CHECK(rig.run() == 0);
+        CHECK(!rig.pool.timed_out);
+        CHECK(rig.store.open.empty());                            // không thao tác nào treo
+        CHECK(rig.store.released == 1 && rig.store.statuses.back() == "offline");
+        CHECK(rig.brain && rig.brain->started == (at - 1) / 5 + 1);   // xong việc đang làm, không mở việc mới
+        CHECK(!quarantined(rig));
+        CHECK(rig.conn() && rig.conn()->closes == 1);
+        CHECK(rig.pool.opened.size() == 1 && rig.store.acquired == 1);  // không tự vào lại
+    }
+}
+
+// Bot kẹt ở một thao tác không bao giờ xong: "draining" chờ, phiên vẫn chạy; "Dừng ngay" (offline) thì ra liền.
+void stop_now_takes_out_a_stuck_bot() {
+    Rig rig;
+    rig.store.one_at_a_time = true;
+    rig.finish_after = 1 << 30;
+    int waits = 0, polls = 0;
+    rig.pool.each = [&] {
+        if (!rig.brain || rig.brain->ticks < 2) return;
+        if (++waits == 1) { rig.store.records[0].desired = "draining"; polls = rig.conn()->polls; }
+        if (waits == 300) {
+            CHECK(rig.store.released == 0 && rig.conn()->closes == 0);   // còn chờ
+            CHECK(rig.conn()->polls > polls + 200);                      // vẫn đọc gói, giữ nhịp tim
+            rig.store.records[0].desired = "offline";
+        }
+    };
+    rig.pool.stop_when = [&] { return rig.store.released == 1; };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out && waits >= 300);
+    CHECK(rig.store.open == "indeterminate" && rig.brain && rig.brain->started == 1);
+}
+
+// Đang chờ dừng mà người vận hành bấm Chạy: chơi tiếp trên cùng phiên.
+void draining_can_be_cancelled() {
+    Rig rig;
+    rig.store.one_at_a_time = true;
+    rig.finish_after = 400;
+    int waits = 0;
+    rig.pool.each = [&] {
+        if (!rig.brain || rig.brain->ticks < 2) return;
+        if (++waits == 1) rig.store.records[0].desired = "draining";
+        if (waits == 250) rig.store.records[0].desired = "online";
+    };
+    rig.pool.stop_when = [&] { return rig.brain && rig.brain->started >= 2; };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out && waits >= 250);
+    CHECK(rig.pool.opened.size() == 1 && rig.store.acquired == 1);
+}
+
+// Bot đã ra ngoài game: không còn gì để chờ, dừng ngay dù thao tác cũ còn treo.
+void draining_does_not_wait_for_a_dead_session() {
+    Rig rig;
+    rig.store.one_at_a_time = true;
+    rig.finish_after = 1 << 30;
+    rig.pool.each = [&] {
+        if (!rig.conn() || !rig.brain || rig.brain->ticks < 2) return;
+        if (!rig.conn()->finished) rig.conn()->drop_next_poll = true;
+        else rig.store.records[0].desired = "draining";
+    };
+    rig.pool.stop_when = [&] { return rig.store.released == 1; };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out && rig.store.open == "indeterminate");
 }
 
 // Vòng đời phiên: role_loaded; đổi map trong phiên (on_map_change ghi lý do theo region_entry, on_region_entered hỏi
@@ -775,6 +886,10 @@ int main() {
     network_drop_waits_for_operator();
     config_change();
     desired_offline();
+    draining_finishes_the_action_in_hand();
+    stop_now_takes_out_a_stuck_bot();
+    draining_can_be_cancelled();
+    draining_does_not_wait_for_a_dead_session();
     session_lifecycle();
     behavior_invalid_blocks_lease();
     behavior_reload();

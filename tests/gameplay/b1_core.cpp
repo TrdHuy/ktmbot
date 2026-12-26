@@ -283,10 +283,10 @@ int main() {
     ktmcore::gameplay::Learned ability{1,1,0,100000000000,500,true};
     const auto gap=combat::basic_attack_action_gap_ms();CHECK(gap>=900);
     CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,100));
-    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,599));
-    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,600));cooldown.sent(600,gap);
+    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,600));
+    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,601));cooldown.sent(601,gap);
     CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,800));ability.start+=500;
     CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,801));
-    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,600+gap-1));
-    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,600+gap));
+    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,601+gap-1));
+    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,601+gap));
 }

@@ -25,8 +25,20 @@ Port bên nhận khung `FrameTap`/`FrameSink` (§8 quy tắc 8): worker đưa m�
 
 Dòng log worker in (dashboard và script QA đọc): `worker-ready=PASS worker=<id> core-api=<n> max_sessions=<n> io_threads=1`,
 `worker-heartbeat=OK active= online= pending-auth=`, `activity=<id|none> bot=<id>`, `bot-session=...` (mục "Nhật ký vòng đời phiên"),
-`bot-stopped=<id>`, `worker-fenced=<id>`, `brain-failed=<id> reason=`, `worker-bot=<id> ...`, `worker-summary=PASS|FAIL`,
+`bot-draining=<id>`, `bot-stopped=<id>`, `worker-fenced=<id>`, `brain-failed=<id> reason=`, `worker-bot=<id> ...`, `worker-summary=PASS|FAIL`,
 `behavior-config=APPLIED bot=<id> sha=<sha>`, `behavior-config=INVALID bot=<id> origin=<nguồn> key=<khóa> reason=<lý do>`.
+
+## Dừng khi xong việc (KiemTheMobile#280)
+
+- `desired=offline` hoặc `paused`: worker đóng phiên ngay ở lần `admit` kế tiếp, thao tác đang chờ thành `indeterminate`.
+- `desired=draining`: worker chờ tới khi kho không còn thao tác chưa rõ kết quả và mọi kết quả đã vào kho, rồi mới đóng
+  phiên. Trong lúc chờ bot vẫn đọc gói và nhịp tim vẫn chạy, nhưng không ý định mới nào được mở: Store từ chối vì bot
+  không còn `online`, và `start` ném `StoreBusy` để bộ não hiểu là "chưa làm lúc này", không phải lỗi. Bot bị cách ly
+  hoặc đã ra ngoài game thì đóng ngay.
+- Chỉ worker biết chắc lúc nào giữa hai thao tác, nên bên ngoài không đoán khoảng nghỉ: dashboard gửi `/drain`, chờ
+  lease được trả, rồi mới ghi trạng thái cuối (`/pause`, `/stop`).
+- Worker không tự bỏ chờ. Bot kẹt thì người vận hành bấm **Dừng ngay** (`/stop`).
+- Log `bot-draining=<id>` khi phải chờ, `bot-stopped=<id>` khi đã đóng phiên.
 
 ## Config hành vi (contract config-hanh-vi)
 

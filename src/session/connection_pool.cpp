@@ -61,6 +61,7 @@ class Connection final : public contracts::GameConnection {
     std::unique_ptr<SessionMonitor> monitor_;
     std::vector<ser::Frame> buffered_;
     proto::Dispatcher dispatcher_{512,4*1024*1024};
+    std::size_t unqueued_=0;                      // gói của lượt đọc này chưa vào dispatcher_
     proto::RequestTracker request_tracker_;
     bool creation_indeterminate_=false;
     std::optional<ser::Frame> pending_;
@@ -73,6 +74,8 @@ class Connection final : public contracts::GameConnection {
     mutable contracts::ConnectionMetrics metrics_;
     std::uint64_t next_state_trace_=0;std::string last_state_trace_;
     std::uint64_t region_enter_at_=0;
+    std::uint64_t polled_at_=0,stalled_ms_=0;     // lần poll trước; khoảng cách tới lần poll này
+    bool deadline_forgiven_=false;                // đã bù hạn chờ của bước này cho lúc worker đứng
     // Do Pool::wait() ghi lại, poll() xử lý.
     short revents_=0;
     std::vector<proto::AuthResult> auth_results_;
@@ -116,7 +119,7 @@ class Connection final : public contracts::GameConnection {
         last_state_trace_=text.str();trace("state",last_state_trace_);
     }
     void phase(Phase p,const char* label){
-        trace("phase",label," generation=",auth_generation_);phase_=p;metrics_.state=label;deadline_=monotonic_ms()+cfg_.connect_timeout_ms;}
+        trace("phase",label," generation=",auth_generation_);phase_=p;metrics_.state=label;deadline_=monotonic_ms()+cfg_.connect_timeout_ms;deadline_forgiven_=false;}
     void emit(const ser::Frame& f){
         if(!peer_ || !send_frame(f))throw std::runtime_error("bounded outbound queue exceeded");
         // Legacy protocol has no request IDs; a single in-flight command and
@@ -144,6 +147,9 @@ class Connection final : public contracts::GameConnection {
         const bool online=phase_==Phase::online||phase_==Phase::region_play||phase_==Phase::region_sync;
         C cause=online?C::bot_fault:C::login_rejected;
         std::int64_t code=0;
+        // Hàng đợi của bot đầy là lỗi trong bot, kể cả lúc đăng nhập; kèm thời gian worker đứng (#278).
+        if(what.find("inbound queue limit exceeded")!=std::string::npos)
+            return {C::bot_fault,what+" stalled-ms="+std::to_string(stalled_ms_),0};
         if(what.rfind("tcp server EOF",0)==0||what.rfind("tcp peer closed",0)==0)cause=C::server_closed;
         else if(what.rfind("tcp ",0)==0||what.rfind("SDK HTTP error",0)==0)cause=C::network;
         else if(what.find("rejected packet")!=std::string::npos||what.find("rejected a command")!=std::string::npos){
@@ -161,7 +167,7 @@ class Connection final : public contracts::GameConnection {
     void accumulate(){
         if(monitor_){previous_hb_sent_+=monitor_->heartbeats_sent();previous_hb_ack_+=monitor_->heartbeats_received();previous_frames_+=monitor_->frames_observed();}
         region_enter_at_=0;revents_=0;
-        monitor_.reset();projection_.reset();receiver_.reset();release_peer();login_.reset();pending_.reset();buffered_.clear();dispatcher_.clear();
+        monitor_.reset();projection_.reset();receiver_.reset();release_peer();login_.reset();pending_.reset();buffered_.clear();discard_inbound();
         request_tracker_=proto::RequestTracker{};
     }
     void deliver(const ser::Frame& frame,const k::WorldEvent& event){
@@ -306,8 +312,11 @@ class Connection final : public contracts::GameConnection {
         default:capture(f);break;
         }
     }
+    static constexpr std::size_t max_login_frames=512;
     void capture(const ser::Frame& f){
-        if(buffered_.size()>=512)throw std::runtime_error("bounded incoming queue full");
+        if(buffered_.size()>=max_login_frames)
+            throw std::runtime_error("login inbound queue limit exceeded (no silent drop): waiting="+std::to_string(buffered_.size())+
+                " limit-frames="+std::to_string(max_login_frames));
         buffered_.push_back(f);
     }
     // Đăng nhập đúng một lần: chỉ từ pha offline ban đầu, không bao giờ từ ended.
@@ -331,14 +340,47 @@ class Connection final : public contracts::GameConnection {
         world_revision_=login_->revision();
         open_peer(Phase::token,"token-exchange");
     }
+    // Đọc một lượt, xử lý hết rồi mới đọc lượt kế: worker đứng lâu thì gói dồn được xử lý lần lượt, không làm đầy
+    // hàng đợi (KiemTheMobile#278). Tối đa max_reads lượt mỗi poll, phần còn lại nằm trong socket tới poll kế.
     void on_network(short revents){
         if(!peer_)return;
-        auto* current=peer_.get();
+        auto* const current=peer_.get();
+        const auto alive=[&]{return !ended_&&peer_.get()==current;};
+        const auto handled=dispatcher_.delivered();
         try{
-            current->ready_events(revents,[&](const ser::Frame& f){dispatcher_.push(f);});
-            dispatcher_.drain([&](const ser::Frame& f){handle_frame(f);});
+            for(int reads=0;reads<proto::AsyncPeer::max_reads&&alive()&&phase_!=Phase::waiting_game;++reads,revents=POLLIN){
+                const auto frames=current->read_once(revents);
+                if(!frames)break;
+                unqueued_=frames->size();
+                for(const auto& f:*frames){
+                    if(dispatcher_.full(f)){drain();if(!alive())break;}
+                    dispatcher_.push(f);--unqueued_;
+                }
+                if(alive())drain();
+            }
         }catch(const std::exception& e){fail(e.what());return;}
+        if(!alive())return;
+        report_backlog(dispatcher_.delivered()-handled);
         if(phase_==Phase::waiting_game)release_peer();
+    }
+    void drain(){dispatcher_.drain([&](const ser::Frame& f){handle_frame(f);});}
+    // Phiên kết thúc khi còn gói đã đọc mà chưa xử lý: không bỏ gói mà không ghi log.
+    void discard_inbound(){
+        if(const auto left=dispatcher_.size()+std::exchange(unqueued_,0))
+            std::cout<<"inbound-dropped="<<cfg_.bot_id<<" frames="<<left<<" reason=session-ended stalled-ms="<<stalled_ms_<<"\n"<<std::flush;
+        dispatcher_.clear();
+    }
+    // Lượt dồn quá một hàng đợi (trước #278 thì bot rớt): ghi lại để đối chiếu.
+    void report_backlog(std::uint64_t frames){
+        if(frames<=dispatcher_.max_frames())return;
+        std::cout<<"inbound-backlog="<<cfg_.bot_id<<" frames="<<frames<<" stalled-ms="<<stalled_ms_
+                 <<" queue-limit="<<dispatcher_.max_frames()<<"\n"<<std::flush;
+    }
+    // Hạn chờ một bước rơi vào lúc worker không chạy: bot chưa có dịp đọc câu trả lời, nên cho lại đúng phần còn dư lúc worker
+    // bắt đầu đứng, một lần cho mỗi bước.
+    void forgive_stall(std::uint64_t before,std::uint64_t now){
+        if(!deadline_||deadline_forgiven_||before>=deadline_||now<=deadline_)return;
+        deadline_=now+(deadline_-before);deadline_forgiven_=true;
     }
     void tick(){
         if(requested_stop_||ended_)return;
@@ -417,6 +459,10 @@ public:
     }
     void poll(std::uint64_t,const OnFrame& on_frame) override {
         if(requested_stop_||ended_){revents_=0;auth_results_.clear();return;}
+        const auto entered=monotonic_ms();
+        const auto before=std::exchange(polled_at_,entered);
+        stalled_ms_=before?entered-before:0;
+        if(before)forgive_stall(before,entered);
         on_frame_=&on_frame;
         struct Release{const OnFrame*& slot;~Release(){slot=nullptr;}} release{on_frame_};
         // Gói từ server chỉ được xử lý khi worker còn giữ lease (như trước: store.holds).

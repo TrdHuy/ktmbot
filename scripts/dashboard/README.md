@@ -45,7 +45,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 
 ## Điều khiển
 
-- **Tạm dừng, Rút, Dừng**: dashboard chờ bot làm xong bước hiện tại rồi mới gửi lệnh. Ngắt giữa chừng sẽ để lại thao tác chưa rõ kết quả. Bot đã mất kết nối hoặc bị cách ly thì không còn bước nào để chờ, lệnh được gửi ngay.
+- **Tạm dừng, Rút, Dừng**: worker cho bot làm xong bước hiện tại, không mở bước mới, rồi mới cho bot ra khỏi game. Ngắt giữa chừng sẽ để lại thao tác chưa rõ kết quả. Bot đã mất kết nối hoặc bị cách ly thì không còn bước nào để chờ, bot dừng ngay. Quá 180 giây chưa xong thì dashboard báo; bot vẫn sẽ dừng khi xong bước đó.
 - **Dừng ngay**: hiện ra trong lúc chờ, dùng khi bot bị kẹt. Có rủi ro nêu trên.
 - **Tắt cụm**: cho từng bot dừng như trên, rồi tắt worker và manager. Lần bật sau, các bot đó tự chạy tiếp. Dashboard không bao giờ tắt cưỡng bức tiến trình.
 - **Chạy, Chạy tiếp, Bật cụm** không bị chặn vì thao tác treo: xem mục "Thao tác treo và gỡ cách ly".

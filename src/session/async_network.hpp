@@ -2,6 +2,7 @@
 #include <ktmcore/serialization/framing.hpp>
 #include <ktmcore/serialization/bytes.hpp>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -55,9 +56,28 @@ public:
         if(bytes.empty()||bytes.size()>max_queue_-std::min(queued_bytes_,max_queue_))return false;
         queued_bytes_+=bytes.size();outbound_.push_back(std::move(bytes));return true;
     }
+    // Số byte đã tới máy mà chưa đọc.
+    [[nodiscard]] std::size_t readable_bytes()const{
+        int n=0;
+        return fd_>=0&&::ioctl(fd_,FIONREAD,&n)==0&&n>0?std::size_t(n):0;
+    }
+    static constexpr int max_reads=16;            // số lượt đọc tối đa cho một lần socket sẵn sàng
+    // Đọc nhiều lượt rồi giao từng gói; receive không được hủy peer.
     template<class Callback> void ready_events(short events,Callback&& receive){
-        if(closed_)return;
-        if(events&(POLLERR|POLLHUP|POLLNVAL)) {close();throw std::runtime_error("tcp peer closed");}
+        for(int iter=0;iter<max_reads;++iter,events=POLLIN){
+            const auto frames=read_once(events);
+            if(!frames)break;
+            for(const auto& frame:*frames)receive(frame);
+        }
+    }
+    // Gửi hàng đợi ra nếu POLLOUT, rồi đọc đúng một lượt (tối đa 32 KB). nullopt: hết dữ liệu để đọc. Trả gói thay
+    // vì gọi lại, để bên gọi xử lý từng lượt và được hủy peer giữa hai lượt.
+    [[nodiscard]] std::optional<std::vector<ser::Frame>> read_once(short events){
+        if(closed_)return {};
+        if(events&(POLLERR|POLLHUP|POLLNVAL)) {
+            const auto unread=readable_bytes();close();
+            throw std::runtime_error("tcp peer closed"+(unread?" unread-bytes="+std::to_string(unread):std::string{}));
+        }
         if(connecting_ && (events&POLLOUT)){
             int err=0;socklen_t len=sizeof err;
             if(getsockopt(fd_,SOL_SOCKET,SO_ERROR,&err,&len)!=0||err!=0){close();throw std::runtime_error("tcp connect failed");}
@@ -75,18 +95,15 @@ public:
                 if(offset_==packet.size()){outbound_.pop_front();offset_=0;}
             }
         }
-        if(connected_ && (events&POLLIN)){
-            std::uint8_t buf[32768];
-            for(int iter=0;iter<16;++iter){
-                ssize_t n=::recv(fd_,buf,sizeof buf,MSG_DONTWAIT);
-                if(n==0){close();throw std::runtime_error("tcp server EOF");}
-                if(n<0){if(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR)break;
-                    close();throw std::runtime_error("tcp receive failed");}
-                auto frames=reader_.feed(std::span<const std::uint8_t>(buf,static_cast<std::size_t>(n)));
-                if(reader_.failed()){close();throw std::runtime_error("corrupt server frame");}
-                for(const auto& frame:frames)receive(frame);
-            }
-        }
+        if(!connected_||!(events&POLLIN))return {};
+        std::uint8_t buf[32768];
+        const ssize_t n=::recv(fd_,buf,sizeof buf,MSG_DONTWAIT);
+        if(n==0){close();throw std::runtime_error("tcp server EOF");}
+        if(n<0){if(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR)return {};
+            close();throw std::runtime_error("tcp receive failed");}
+        auto frames=reader_.feed(std::span<const std::uint8_t>(buf,static_cast<std::size_t>(n)));
+        if(reader_.failed()){close();throw std::runtime_error("corrupt server frame dropped-frames="+std::to_string(frames.size()));}
+        return frames;
     }
 };
 } // namespace ktmbot::protocol

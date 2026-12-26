@@ -527,6 +527,7 @@ class Live(unittest.TestCase):
             'clusters': [{'id': 'qa', 'name': 'QA', 'world': 'qa', 'manager': MANAGER, 'worker': WORKER, 'database': 'state/bots.sqlite',
                           'manager_port': self.port, 'manager_log': 'state/manager.log', 'worker_log': 'state/worker.log', 'env_file': 'secret.env',
                           'worker_env': {'KTM_BOT_SDK_PORT': closed, 'KTM_BOT_GS_PORT': closed}}]}))
+        self.sdk_port = closed
         self.output = open(self.folder / 'dashboard.out', 'w')
         self.addCleanup(self.output.close)
         self.boot()
@@ -597,6 +598,15 @@ class Live(unittest.TestCase):
             reply = connection.getresponse()
             self.assertEqual((reply.status, reply.read() and True), (201, True))
             connection.close()
+
+    def silent_sdk(self):
+        """SDK nhận kết nối mà không trả lời: bot đứng ở bước đăng nhập tới khi hết hạn."""
+        server = socket.socket()
+        self.addCleanup(server.close)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(('127.0.0.1', self.sdk_port))
+        server.listen(16)
+        return server
 
     def test_security(self):
         self.assertIn("default-src 'none'", (self.request('GET', '/'), self.last.headers['Content-Security-Policy'])[1])
@@ -729,7 +739,9 @@ class Live(unittest.TestCase):
         self.assertTrue(problems and problems[0]['origin'] == 'bot:bot1' and problems[0]['key'] == 'food_min', problems)
         (self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').unlink()
 
-        # A bot is taken out only between two actions, unless told otherwise.
+        # A bot is taken out only between two actions, unless told otherwise. Một SDK nhận kết nối mà không trả lời giữ bot
+        # ở bước đăng nhập, nên thao tác treo là việc worker còn phải chờ (bot đã mất kết nối thì không chờ).
+        silent = self.silent_sdk()
         def leave(**more):
             return self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'pause', **more})
         def settle(status):
@@ -744,10 +756,11 @@ class Live(unittest.TestCase):
         self.assertTrue(leave()[1]['waiting'])
         self.assertEqual(leave()[0], 409)
         time.sleep(2.5)
-        self.assertEqual(self.bot()['desired'], 'online')
+        self.assertEqual((self.bot()['desired'], self.bot()['state'], self.bot()['owned']), ('draining', 'stopping', True))
         settle('confirmed')
         until(lambda: self.bot()['state'] == 'paused', 5)
         until(lambda: not self.state()['leaving'])
+        silent.close()
         # KiemTheMobile#250: thao tác treo không chặn Chạy (worker đối chiếu khi bot vào game). Bot mất kết nối thì Dừng
         # không phải chờ. Gỡ chính thức: phải dừng bot, có tên và ghi chú, lưu ai gỡ, lúc nào, lý do cách ly còn nguyên.
         with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
@@ -781,12 +794,15 @@ class Live(unittest.TestCase):
         self.assertEqual(after['rows'][1]['detail']['reason'], 'thiếu nguyên liệu')
         self.assertEqual(release()[0], 409)
         settle('confirmed')
+        silent = self.silent_sdk()
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})[0], 200)
         until(lambda: self.bot()['owned'])
         settle('pending')
-        leave()
+        self.assertTrue(leave()[1]['waiting'])
+        self.assertTrue(self.bot()['owned'])
         self.assertEqual(leave(now=True)[1], {'id': 'bot1', 'desired': 'paused'})
         until(lambda: self.bot()['state'] == 'paused', 5)
+        silent.close()
         settle('confirmed')
 
         # A killed worker must not leave its bots looking online.

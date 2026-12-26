@@ -70,7 +70,7 @@ curl -H "Authorization: Bearer $KTM_ADMIN_TOKEN" -X POST \
  'http://127.0.0.1:38779/config?scope=world&subject=qa&key=hard_deny&value=pvp%2Ctrading'
 ```
 
-API dùng URL-encoded query trên loopback, **không nhận secret trong query**. Lệnh rollback `POST /rollback?revision=<n>`; `/health`, `/metrics`, `/bot?id=...` dùng cùng xác thực. `desired=draining` chỉ được dùng tại safe-boundary của worker; vì A chưa gửi gameplay commands, nó có thể đóng session ở tick gần nhất. Khi thêm combat/quest ở B, cập nhật quy trình drain để tôn trọng cam kết/nghiệm thu thêm.
+API dùng URL-encoded query trên loopback, **không nhận secret trong query**. Lệnh rollback `POST /rollback?revision=<n>`; `/health`, `/metrics`, `/bot?id=...` dùng cùng xác thực. `desired=draining`: worker cho bot làm xong thao tác đang chờ kết quả, không mở thao tác mới, rồi đóng session và trả lease (`src/worker/AGENTS.md`, mục "Dừng khi xong việc").
 
 ## 6. Kết quả và đảm bảo tính đúng đắn
 

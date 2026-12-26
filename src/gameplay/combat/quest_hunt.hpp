@@ -145,6 +145,11 @@ inline std::optional<SkillScene> observed_targets(const BasicAttackRule& rule,co
 inline std::uint64_t basic_attack_action_gap_ms(){
     return std::uint64_t(geo::SkillTiming::window(0))+100u;
 }
+// Cổng tốc đánh của server cho đúng tốc độ nó đang báo (KTSkillManager.UseSkill_CheckCondition, KTGlobal.
+// AttackSpeedToFrameDuration), tính từ lúc nhận ACK. Thêm 1 ms vì hai đồng hồ đều cắt phần lẻ.
+inline std::uint64_t attack_gap_ms(std::int64_t speed){
+    return std::uint64_t(geo::SkillTiming::window(int(std::clamp<std::int64_t>(speed,0,100))))+101u;
+}
 // Reviewed GameServer 5f6d937 KTSkillManager.UseSkill_CheckCondition:
 // non-success precondition results occur before the skill cost and action.
 // ACK carries no request/target ID; only the single pending cast on the
@@ -215,7 +220,8 @@ class HuntReceipt {
     std::optional<ktmcore::protocol::Hit> ignored_;                        // dòng gần nhất không thuộc đòn này
     bool bullet_open_=false,other_hit_=false;
     // #267: lúc muộn nhất server còn giữ đạn đuổi mục tiêu hoặc đạn đứng yên của đòn; 0 khi không biết hạn của đạn đó.
-    std::uint64_t open_until_=0,other_at_=0;bool open_unknown_=false;
+    std::uint64_t open_until_=0,other_at_=0,flight_=0;bool open_unknown_=false;
+    std::optional<std::uint64_t> spawn_at_,line_at_,first_line_;bool repeats_=false;   // #286: xem repeats, results_until
     std::int64_t other_=0;   // con khác hứng đòn đầu tiên (#276)
     std::optional<ktmcore::protocol::Hit> rejected_;   // kết quả đòn làm hỏng biên nhận (#247): để log loại, sát thương, máu
     void invalidate(const char* why,const ktmcore::protocol::Hit* hit=nullptr){
@@ -253,8 +259,9 @@ public:
     void begin(const CastCommand& cast){
         authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
         ack_.reset();hit_.reset();rejected_.reset();ack_at_.reset();fell_at_.reset();bullets_.clear();
-        open_until_=other_at_=0;open_unknown_=false;other_=0;own_.clear();bursts_.clear();early_.clear();ignored_.reset();
-        invalid_=own_action_=missed_dead_=bullet_open_=other_hit_=false;reason_="awaiting cast receipt";
+        open_until_=other_at_=flight_=0;open_unknown_=false;other_=0;own_.clear();bursts_.clear();early_.clear();ignored_.reset();
+        spawn_at_.reset();line_at_.reset();first_line_.reset();
+        invalid_=repeats_=own_action_=missed_dead_=bullet_open_=other_hit_=false;reason_="awaiting cast receipt";
     }
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
                  std::uint64_t now,EarlierDamage* earlier=nullptr){
@@ -266,6 +273,8 @@ public:
             for(const auto& row:event.combat.visuals){
                 if(field(row,12)!=authority.role_id||field(row,1)<=0)continue;
                 own_.insert(field(row,1));
+                if(now-spawn_at_.value_or(now)>same_round_ms)repeats_=true;
+                if(!spawn_at_)spawn_at_=now;
                 // Đạn đuổi mục tiêu (TargetID) hoặc không có đường bay: không biết lúc đạn hết, chỉ chờ tới hạn.
                 const double dx=double(field(row,5)-field(row,3)),dy=double(field(row,6)-field(row,4));
                 const auto speed=field(row,8);const auto length=std::sqrt(dx*dx+dy*dy);
@@ -280,7 +289,8 @@ public:
                     else open_unknown_=true;
                     continue;
                 }
-                bullets_[field(row,1)]=now+std::uint64_t(std::ceil(length*1000.0/double(speed)));
+                const auto flight=std::uint64_t(std::ceil(length*1000.0/double(speed)));
+                bullets_[field(row,1)]=now+flight;flight_=std::max(flight_,flight);
             }
         }
         if(command==45013||command==45018)
@@ -347,6 +357,9 @@ private:
         }
         if(h.target!=target_){if(!other_hit_){other_at_=now;other_=h.target;}other_hit_=true;return;}
         if(poison_beside(h,now,earlier))return;
+        if(own_.empty()&&now-first_line_.value_or(now)>same_round_ms)repeats_=true;
+        if(!first_line_)first_line_=now;
+        line_at_=now;
         accept(h);
     }
     // #271: 45022 không ghi nguồn sát thương, nên một dòng Normal riêng lẻ không cho biết là đòn hay độc. Nhưng mỗi lần
@@ -442,6 +455,32 @@ public:
         const auto settle=other_hit_&&!own_.empty()&&!struck?basic_attack_action_gap_ms():death_settle_ms;
         return now>=end&&now-end>=settle?why:nullptr;
     }
+    // #286: lúc mọi kết quả của đòn đã nhận này chắc chắn đã tới, để đòn sau không nhận nhầm (#267, #271, #276). Kết quả gom
+    // gửi mỗi 500 ms (KPlayer_Events.cs:1422), cộng 100 ms cho nhịp server. single: đã biết chiêu chỉ ra một đợt; không
+    // biết hoặc nhiều đợt thì server còn có thể ra thêm đợt đạn sau ACK (BulletRoundTime, tối đa 9/18 s) rồi đạn đó còn bay.
+    // Đạn chưa biết hạn thì không có mốc: trả vô hạn.
+    static constexpr std::uint64_t round_ms=500,flush_ms=600,same_round_ms=100;
+    std::uint64_t results_until(std::uint64_t now,bool single)const{
+        const auto from=ack_at_.value_or(now);
+        std::uint64_t end=single?from:from+round_ms+flight_;
+        std::set<std::int64_t> struck;
+        for(const auto& b:bursts_)if(own_.contains(b.bullet)){end=std::max(end,b.at);struck.insert(b.bullet);}
+        for(const auto id:own_){
+            if(single&&struck.contains(id))continue;   // đạn của chiêu một đợt không xuyên: nổ là hết
+            if(const auto at=bullets_.find(id);at!=bullets_.end())end=std::max(end,at->second);
+            else if(struck.contains(id))continue;      // đạn đuổi hoặc đứng yên đã nổ
+            else if(open_unknown_)return std::numeric_limits<std::uint64_t>::max();
+            else end=std::max(end,open_until_);
+        }
+        return line_at_&&*line_at_>=end?*line_at_:end+flush_ms;   // có dòng kết quả sau mốc đó: lần gửi ấy đã gồm hết
+    }
+    // Server cho thấy đòn này ra nhiều đợt: đạn hoặc kết quả vào mục tiêu tới thành nhiều lần, hay một đạn nổ vào nhiều con.
+    bool repeats()const{
+        std::map<std::int64_t,std::int64_t> first;
+        for(const auto& b:bursts_)if(own_.contains(b.bullet)&&first.emplace(b.bullet,b.target).first->second!=b.target)return true;
+        return repeats_;
+    }
+    bool bulletless()const{return own_.empty();}
     // Con quái khác đã hứng đòn này (0: không có).
     std::int64_t other()const{return other_;}
     bool fallen()const{return fell_at_.has_value();}
