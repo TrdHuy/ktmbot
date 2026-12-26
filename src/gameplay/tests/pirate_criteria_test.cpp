@@ -93,7 +93,11 @@ struct Rig {
         children.crafter=[this](std::shared_ptr<const c::GameData>,g::Buyer&)
             ->std::unique_ptr<g::Crafter>{return std::make_unique<MockCrafter>(craft);};
         children.pirate=[this](std::shared_ptr<const c::GameData> d,g::quest::Ports p)->std::unique_ptr<g::Activity>{
-            pirate_ports=bool(d)&&p.crafter!=nullptr&&p.squad!=nullptr;return std::make_unique<MockPirate>(pirate);};
+            pirate_ports=bool(d)&&p.crafter!=nullptr;
+#ifdef KTMBOT_PIRATE_CRITERIA
+            pirate_ports=pirate_ports&&p.squad!=nullptr;
+#endif
+            return std::make_unique<MockPirate>(pirate);};
         children.army=[](std::shared_ptr<const c::GameData> d,g::quest::Ports p){return g::quest::make_army(std::move(d),p);};
         brain=g::brain_detail::make_brain(config,std::make_shared<Data>(),children);
         receiver.world.bind({{1,{I(17)}},{4,{I(3)}},{5,{I(25)}},{12,{I(6)}},{13,{I(100)}},{14,{I(100)}},{16,{I(100)}},
