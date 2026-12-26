@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 12,
+  "x-version": 13,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -17,6 +17,7 @@
     {"id": "trang_bi", "label": "Trang bị và cường hóa"},
     {"id": "mua_ban", "label": "Mua bán và chế đồ"},
     {"id": "duong_di", "label": "Đường đi"},
+    {"id": "thu_cuoi", "label": "Thú cưỡi"},
     {"id": "san_quai", "label": "Săn quái"},
     {"id": "nhat_do", "label": "Nhặt đồ"},
     {"id": "thu_thap", "label": "Thu thập (hái vật)"},
@@ -381,9 +382,9 @@
       "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
       "x-label": "Thứ tự ưu tiên vị trí khi mua",
       "description": "Vị trí đứng trước được mua trước, trừ khi mua gom ở cửa hàng đang đứng (xem buy_gear). Vị trí không có trong danh sách thì không mua. Vũ khí còn cần buy_weapon bật.",
-      "items": {"type": "string", "enum": ["weapon", "body", "head", "belt", "foot", "cuff", "amulet", "necklace", "ring", "pendant"]},
-      "x-enum-labels": {"weapon": "Vũ khí", "body": "Áo", "head": "Nón", "belt": "Thắt lưng", "foot": "Giày", "cuff": "Hộ uyển", "amulet": "Hộ thân phù", "necklace": "Dây chuyền", "ring": "Nhẫn", "pendant": "Ngọc bội"},
-      "uniqueItems": true, "minItems": 0, "maxItems": 10
+      "items": {"type": "string", "enum": ["weapon", "body", "head", "belt", "foot", "cuff", "amulet", "necklace", "ring", "pendant", "horse"]},
+      "x-enum-labels": {"weapon": "Vũ khí", "body": "Áo", "head": "Nón", "belt": "Thắt lưng", "foot": "Giày", "cuff": "Hộ uyển", "amulet": "Hộ thân phù", "necklace": "Dây chuyền", "ring": "Nhẫn", "pendant": "Ngọc bội", "horse": "Thú cưỡi (Mã bài)"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 11
     },
     "buy_gear_max_hops": {
       "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 0, "maximum": 20, "x-unit": "chặng",
@@ -555,6 +556,31 @@
       "x-label": "Giá tối đa một chặng NPC",
       "description": "0 là chỉ dùng NPC dịch chuyển miễn phí."
     },
+    "mount_use": {
+      "type": "boolean", "x-group": "thu_cuoi", "x-kind": "behavior",
+      "x-label": "Cưỡi thú khi đi xa",
+      "description": "Bật thì bot lên ngựa cho quãng đi đủ dài và xuống ngựa trước khi dùng chiêu không dùng được lúc cưỡi. Cần có Mã bài đang mặc (mua: vị trí horse của gear_slot_priority). Tắt thì bot không lên ngựa nữa; đang cưỡi thì vẫn xuống khi cần."
+    },
+    "mount_min_gain_ms": {
+      "type": "integer", "x-group": "thu_cuoi", "x-kind": "behavior", "minimum": 500, "maximum": 120000, "x-unit": "ms",
+      "x-label": "Lên ngựa khi tiết kiệm ít nhất",
+      "description": "Bot tính thời gian đi hết quãng đường còn lại (cả các map sau) lúc đi bộ và lúc cưỡi. Cưỡi nhanh hơn ít nhất chừng này thì mới lên ngựa. Với ngựa nhanh hơn 1,25 lần, 3000 ms ứng với quãng đi bộ 15 giây."
+    },
+    "mount_calm_ms": {
+      "type": "integer", "x-group": "thu_cuoi", "x-kind": "behavior", "minimum": 0, "maximum": 60000, "x-unit": "ms",
+      "x-label": "Không lên ngựa khi vừa bị đánh trong",
+      "description": "Chỉ áp cho bot có chiêu chính không dùng được lúc cưỡi: vừa mất máu trong khoảng này thì chưa lên ngựa, để không bị kẹt 15 giây trên ngựa giữa trận. 0 là không xét."
+    },
+    "mount_exchange": {
+      "type": "boolean", "x-group": "thu_cuoi", "x-kind": "behavior",
+      "x-label": "Đổi bạc khóa lấy bạc thường để mua ngựa",
+      "description": "Ô ngựa trống mà thiếu bạc thường thì bot đổi vừa đủ ở Chủ Thương Hội: mỗi 10.000 bạc khóa ra 10.000 bạc thường, tốn 1 uy danh. Không dùng đồng. Cần trade_money là bound_then_silver."
+    },
+    "mount_exchange_prestige_keep": {
+      "type": "integer", "x-group": "thu_cuoi", "x-kind": "behavior", "minimum": 0, "maximum": 10000, "x-unit": "điểm",
+      "x-label": "Uy danh giữ lại khi đổi bạc",
+      "description": "Chỉ đổi bạc khi uy danh còn lại không dưới mức này. 20 là mức server đòi để nhận nhiệm vụ Hải Tặc. 0 là được tiêu hết."
+    },
     "stuck_recovery": {
       "type": "boolean", "x-group": "duong_di", "x-kind": "behavior",
       "x-label": "Tự gỡ kẹt khi đi",
@@ -680,6 +706,11 @@
       "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1, "maximum": 1000, "x-unit": "đơn vị map",
       "x-label": "Sai số coi là đã tới",
       "description": "Khoảng cách tới đích dưới mức này là đã tới. Số nguyên vì hành trình gỡ kẹt đòi số nguyên."
+    },
+    "mount_reply_ms": {
+      "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1000, "maximum": 15000, "x-unit": "ms",
+      "x-label": "Chờ server xác nhận lên, xuống ngựa",
+      "description": "Hết khoảng này mà server không đổi trạng thái cưỡi thì coi như bị từ chối (server từ chối chỉ bằng dòng thông báo): bot làm tiếp việc đang làm và chờ hết 15 giây mới thử lại."
     },
     "potion_reply_ms": {
       "type": "integer", "x-group": "ky_thuat", "x-kind": "technical", "minimum": 1000, "maximum": 60000, "x-unit": "ms",

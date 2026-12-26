@@ -8,7 +8,8 @@
     #include <vector>
 
     namespace ktmbot::gameplay::combat {
-    struct Ports { Mover& mover; };
+    // rider (contract thú cưỡi): Hunter xuống ngựa qua đây trước chiêu horse_limit. nullptr: không bao giờ xuống ngựa.
+    struct Ports { Mover& mover; Rider* rider = nullptr; };
     [[nodiscard]] std::unique_ptr<Hunter> make_hunter(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                       Ports ports);
 

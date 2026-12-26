@@ -7,7 +7,8 @@
 
     namespace ktmbot::gameplay::survival {
     // Sống sót cần đi (về thành, tới Tửu Lầu) và mua (thức ăn), nhận qua tham số.
-    struct Ports { Mover& mover; Buyer& buyer; ClickClock& clicks; };
+    // rider (contract thú cưỡi): xuống ngựa trước khi ngồi hồi, như client. nullptr: ngồi như trước.
+    struct Ports { Mover& mover; Buyer& buyer; ClickClock& clicks; Rider* rider = nullptr; };
     [[nodiscard]] std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                           Ports ports);
 
