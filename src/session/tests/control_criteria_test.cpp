@@ -95,6 +95,19 @@ int main(){
     s.reply(162,s.transfer(5,-1));
     expect(s.until([&]{return s.connection->transfer_waiting();},2000),"162 thứ hai");
     expect(s.until([&]{(void)s.connection->settle_control(now_ms(),1000);return s.count(123)==2;},3000),"session trả lời 162 thay người");
+    // Giao dịch (172) và gian hàng (175) người để mở: hủy đúng mã, đúng dạng 4 trường. Đã tự đóng thì không hủy thừa.
+    const auto body_of=[&](int cmd){for(auto it=s.sent.rbegin();it!=s.sent.rend();++it)if(it->command==cmd)return std::string(it->body.begin(),it->body.end());return std::string{};};
+    s.reply(172,text("77:9:5:3"));s.reply(175,text("0:5:1"));s.reply(150,text("moc"));
+    const auto settled=[&]{return s.until([&]{return s.connection->settle_control(now_ms(),1000);},3000);};
+    (void)s.until([]{return false;},100);
+    expect(settled()&&s.count(172)==1&&body_of(172)=="5:9:4:77","hủy giao dịch đang mở");
+    expect(s.count(175)==1&&body_of(175)=="5:3:0:","đóng gian hàng đang mở");
+    expect(settled()&&s.count(172)==1&&s.count(175)==1,"hủy một lần");
+    s.reply(172,text("78:5:9:3"));s.reply(172,text("78:9:5:4"));s.reply(175,text("0:5:1"));s.reply(175,text("0:5:3"));
+    (void)s.until([]{return false;},100);
+    expect(settled()&&s.count(172)==1&&s.count(175)==1,"bên kia hủy, server đã đóng gian hàng: không gửi thừa");
+    s.reply(172,text("79:9:5:3"));
+    expect(s.until([&]{return s.count(172)==2;},2000)&&body_of(172)=="5:9:4:79","người kia nhận lời sau khi đã trả bot: hủy ngay");
     expect(!s.connection->ended(),"phiên vẫn sống");
     if(failures)return 1;
     std::cout<<"session-control-criteria=PASS\n";

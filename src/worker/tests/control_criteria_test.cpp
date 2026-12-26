@@ -314,17 +314,23 @@ void refuses_when_bot_cannot_rest() {
 // Một người một lúc; mất kết nối thì giữ chỗ, đúng key thì nối lại, quá hạn thì trả cho bot.
 void one_driver_and_reconnect() {
     Rig r({.grace = 300});
-    int phase = 0, pulses = 0;
+    int phase = 0, pulses = 0, quiet = 0, settles = 0;
     r.pool.step = [&] {
         if (phase == 0 && r.take()) { r.ask(Kind::take, "B"); phase = 1; }
         else if (phase == 1 && std::any_of(r.tap.notices.begin(), r.tap.notices.end(), [](const auto& n) { return n.key == "B" && n.code == Code::taken; })) {
             r.ask(Kind::lost, "A"); phase = 2;
         } else if (phase == 2 && r.is(State::human) && !r.last()->linked && r.conn().pulses > 0) { r.ask(Kind::take, "A"); phase = 3; }
-        else if (phase == 3 && r.is(State::human) && r.last()->linked) { pulses = r.conn().pulses; r.ask(Kind::packet, "A", 107); phase = 4; }
-        else if (phase == 4 && !r.conn().relayed.empty()) { CHECK(r.conn().pulses == pulses); r.ask(Kind::lost, "A"); phase = 5; }
-        return phase == 5 && r.is(State::bot, Code::link_lost);
+        else if (phase == 3 && r.is(State::human) && r.last()->linked) {
+            // Client còn tải map: worker vẫn gửi vị trí thay tới gói đầu tiên của người.
+            if (!pulses) pulses = r.conn().pulses;
+            if (r.conn().pulses > pulses + 5) { r.ask(Kind::packet, "A", 107); phase = 4; }
+        }
+        else if (phase == 4 && !r.conn().relayed.empty()) { pulses = r.conn().pulses; quiet = 0; phase = 5; }
+        else if (phase == 5 && ++quiet > 10) { CHECK(r.conn().pulses == pulses); settles = r.conn().settles; r.ask(Kind::lost, "A"); phase = 6; }
+        return phase == 6 && r.is(State::bot, Code::link_lost);
     };
     r.run();
+    CHECK(r.saw(State::returning, Code::link_lost) && r.conn().settles > settles);     // worker tự dọn, không cần client
     CHECK(r.logged("bot-control=link-lost bot=b1") && r.logged("bot-control=link-back bot=b1"));
 }
 
@@ -339,6 +345,8 @@ void idle_driver_is_released() {
     r.run();
     CHECK(std::chrono::steady_clock::now() - begin >= std::chrono::milliseconds(400));
     CHECK(!r.conn().relayed.empty());
+    CHECK(r.saw(State::returning, Code::idle) && r.conn().settles >= 3);                // worker tự dọn, không cần client
+    CHECK(r.brain.calls.size() >= 2 && std::count(r.brain.calls.begin(), r.brain.calls.end(), "returned") == 1);
 }
 
 // Người vận hành cho dừng, và server đóng phiên, giữa lúc người điều khiển.

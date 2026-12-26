@@ -169,6 +169,63 @@ void lost_link_is_reported_once() {
     CHECK(std::count_if(r.requests.begin(), r.requests.end(), [](const auto& q) { return q.kind == Kind::lost; }) == 1);
 }
 
+// Loại 4 đúng chỗ giữa loại 0 và 1, kể cả khi client không đọc gì suốt một lượt; nối lại thì human nằm sau LIVE.
+void notices_keep_stream_order() {
+    Rig r;
+    Client driver(r.hub->port());
+    r.clients = {&driver};
+    driver.put(kInputHello); driver.take("key-A");
+    CHECK(r.until([&] { return r.asked(Kind::take, "key-A"); }));
+    r.clients.clear();                         // client đang tải map: không đọc
+    const auto server = [&](const char* s) { r.feed->frame(Direction::server_to_bot, 600, text(s)); };
+    const auto own = [&](const char* s) { r.feed->frame(Direction::bot_to_server, 107, text(s)); };
+    r.state(c::ControlState::yielding, "key-A");
+    server("S1"); own("B1"); r.state(c::ControlState::human, "key-A"); server("S2"); own("H1"); r.idle();
+    r.state(c::ControlState::returning, "key-A", c::ControlCode::idle); own("B2"); server("S3");
+    r.state(c::ControlState::bot, "", c::ControlCode::idle); own("B3"); r.idle();
+    r.clients = {&driver};
+    CHECK(r.until([&] { return driver.last(kRecordBot).ends_with("B3"); }));
+    std::string order;
+    for (const auto& [type, content] : driver.records) {
+        if (type == kRecordControl) for (const char* s : {"yielding", "human", "returning"}) if (content.find("\"state\":\"" + std::string(s) + "\"") != std::string::npos) order += std::string(s) + " ";
+        if (type == kRecordControl && content.find("\"code\":\"idle\"") != std::string::npos && content.find("\"state\":\"bot\"") != std::string::npos) order += "bot ";
+        if ((type == kRecordServer || type == kRecordBot) && content.size() == 8) order += content.substr(6) + " ";
+    }
+    CHECK(order == "yielding S1 B1 human S2 returning B2 S3 bot B3 ");
+}
+
+void reconnect_takes_before_loading() {
+    Rig r;
+    Client old(r.hub->port());
+    r.clients = {&old};
+    old.put(kInputHello); old.take("key-A");
+    CHECK(r.until([&] { return r.asked(Kind::take, "key-A"); }));
+    r.state(c::ControlState::human, "key-A");
+    CHECK(r.until([&] { return old.told({"\"mine\":true"}); }));
+    r.requests.clear();
+    Client again(r.hub->port());               // mạng rớt mà hub chưa biết kết nối cũ đã chết
+    r.clients = {&old, &again};
+    again.put(kInputHello); again.take("key-A");
+    CHECK(r.until([&] { return r.asked(Kind::take, "key-A"); }));
+    r.state(c::ControlState::human, "key-A");
+    CHECK(r.until([&] { return again.told({"\"mine\":true"}); }));
+    std::size_t live = 0, human = 0;
+    for (std::size_t i = 0; i < again.records.size(); ++i) {
+        if (again.records[i].first == kRecordLive) live = i;
+        if (!human && again.records[i].first == kRecordControl && again.records[i].second.find("\"mine\":true") != std::string::npos) human = i;
+    }
+    CHECK(live > 0 && human > live);
+    r.requests.clear();
+    old.packet(107); again.packet(45009);
+    CHECK(r.until([&] { return r.asked(Kind::packet, "key-A"); }));
+    r.idle();
+    CHECK(r.requests.size() == 1 && r.requests[0].packet.size() == 3 && r.requests[0].packet[0] == (45009 & 0xff));
+    CHECK(old.last(kRecordControl).find("\"mine\":false") != std::string::npos || old.told({"not_controller"}));
+    ::shutdown(old.fd, SHUT_RDWR);
+    r.idle();
+    CHECK(!r.asked(Kind::lost, "key-A"));
+}
+
 void bad_input() {
     {   // Sai khóa chung, hoặc hub không có khóa: từ chối, không tới worker, kênh xem vẫn mở.
         for (const auto& hub_key : {kKey, std::string{}}) {
@@ -238,6 +295,8 @@ void snapshot_keeps_own_state() {
 int main() {
     controller_and_viewers();
     lost_link_is_reported_once();
+    notices_keep_stream_order();
+    reconnect_takes_before_loading();
     bad_input();
     flood_is_dropped();
     snapshot_keeps_own_state();

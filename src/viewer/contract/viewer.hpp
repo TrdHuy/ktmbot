@@ -124,8 +124,13 @@ inline constexpr std::uint8_t kRecordServer = 0, kRecordBot = 1, kRecordLive = 2
 //   - Vượt kControlPacketsPerSecond, kControlPacketBurst: bỏ gói, báo too_fast tối đa một lần mỗi giây.
 //   - Loại lạ, độ dài quá mức, TAKE trước HELLO hoặc TAKE sai dạng: kết thúc kết nối đó, lý do "lệnh không hợp lệ".
 //   - Kết nối giữ key đóng vì bất kỳ lý do gì (kể cả "chậm"): một ControlRequest lost.
-//   - Từ thông báo state human tới thông báo state bot, người điều khiển đang nối không nhận bản ghi loại 1: client đã tự vẽ
-//     chuyển động và chiêu của mình. Người xem khác vẫn nhận đủ, và ảnh chụp vẫn giữ các khung đó.
+//   - Mỗi người xem một hàng đợi duy nhất, theo đúng thứ tự worker gọi frame() và control_notice(). Loại 4 không bao giờ vượt
+//     lên trước hay tụt lại sau loại 0, 1, 2: thấy human thì mọi khung và gói bot trước lúc giao quyền đã nằm phía trước.
+//   - Từ thông báo state human tới thông báo rời human (returning, hoặc bot), người điều khiển đang nối không nhận bản ghi
+//     loại 1: client đã tự vẽ chuyển động và chiêu của mình. Người xem khác vẫn nhận đủ, và ảnh chụp vẫn giữ các khung đó.
+//   - WATCH, HELLO, TAKE gửi liền nhau được: ảnh chụp và loại 2 vào hàng đợi ngay lúc nhận WATCH, nên mọi loại 4 nằm sau loại 2.
+//   - Hai kết nối cùng key (mạng rớt mà hub chưa biết): kết nối TAKE sau giữ quyền. Kết nối cũ thành người chỉ xem, lúc nó đóng
+//     không sinh lost.
 inline constexpr std::uint8_t kRecordControl = 4;
 inline constexpr std::uint8_t kInputHello = 16, kInputTake = 17, kInputPacket = 18, kInputReturn = 19;
 inline constexpr std::size_t kMaxTakeRecord = 512;

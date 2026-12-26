@@ -59,6 +59,16 @@ Người bấm Điều khiển giữ nguyên kết nối đang xem nên đã có
 
 Khung của người khác trong 45015, 151, 152, 50046 vẫn ở phần 3 như hôm nay.
 
+### Thứ tự trên luồng
+
+Mỗi người xem có đúng một hàng đợi trong hub, và dashboard chuyển từng bản ghi theo thứ tự nhận. Loại 4 nằm trong cùng hàng đợi với
+loại 0, 1, 2, theo thứ tự worker gọi `frame()` và `control_notice()`:
+
+- Lúc giao: mọi khung server và gói cuối của bot (413 dừng lại, gói của thao tác vừa xong) nằm **trước** bản ghi `human`.
+- Lúc trả: loại 1 chỉ đến lại **sau** bản ghi rời `human` (`returning`, hoặc `bot` khi phiên hết). Gói 413 worker gửi để dừng nhân vật nằm sau
+  `returning`, nên client đang vẽ nhân vật chạy sẽ thấy nó dừng.
+- Người xem đọc chậm vẫn nhận đúng thứ tự đó. Đầy hàng đợi thì bị ngắt với lý do "chậm", không bao giờ bị bỏ lẻ hay đảo bản ghi.
+
 ### Giao thức cho client
 
 Phần này đủ để làm phía ktmcli mà không đọc code của ktmbot. Kết nối là WebSocket `/watch/<bot>`, subprotocol `ktm-watch` như chế độ xem.
@@ -72,6 +82,9 @@ Mỗi bản ghi: `[u8 loại][u32 LE độ dài nội dung][nội dung]`. Client
 | 17 | TAKE | vé điều khiển (ASCII) | Người chơi bấm **Điều khiển**, hoặc nối lại |
 | 18 | PACKET | `[u16 LE command][body]`, tối đa 16384 byte | Mỗi gói game khi đang điều khiển. Body như trước khi client đóng gói: không độ dài, checksum, ticks, XOR |
 | 19 | RETURN | rỗng | Người chơi bấm **Trả lại cho bot**, hoặc hủy lúc đang chờ |
+
+**Xử lý theo thứ tự luồng.** Loại 4 nằm đúng chỗ giữa các loại khác (mục "Thứ tự trên luồng"). Client đang bận tải map thì để nguyên hàng đợi
+và xử lý lần lượt sau đó, không đọc trước loại 4. Khi xử lý tới `human` là đã thấy hết những gì bot làm trước đó.
 
 **Client nhận thêm** loại 4 CONTROL, JSON UTF-8 tối đa 1024 byte. Bỏ qua trường lạ. Hai dạng:
 
@@ -123,9 +136,9 @@ Mỗi bản ghi: `[u8 loại][u32 LE độ dài nội dung][nội dung]`. Client
 2. Có `ticket` thì gửi TAKE với đúng chuỗi đó và quên nó đi. Vé dùng một lần, sống 60 giây.
 3. Chờ `state = human` với `mine = true` rồi mới cho người chơi thao tác. Trước đó mọi nút, phím và gói tự động vẫn bị chặn như chế độ xem.
 
-**Lúc được điều khiển**
+**Lúc được điều khiển** (khi xử lý tới bản ghi `human` có `mine = true`)
 
-1. Không nạp lại nhân vật, map hay giao diện: trạng thái đang có là đúng.
+1. Trên kết nối đang xem sẵn: không nạp lại nhân vật, map hay giao diện, trạng thái đang có là đúng. Kết nối mới thì xem "Mất kết nối".
 2. Đặt nhân vật về `x`, `y` nếu đang lệch quá 100 và `map` trùng map hiện tại. Server chỉ chấp nhận điểm xuất phát lệch dưới 200.
 3. Gửi 831 để đồng bộ giờ, rồi 50020 nếu nhân vật đang có đội. Không gửi các gói lúc đăng nhập (688, 675, 50015, 50071).
 4. Từ đây chơi như client thường, gửi gói qua PACKET. Client phải tự gửi 112 mỗi 800 ms như lúc chơi thường. 613 được gửi và server trả lời.
@@ -139,15 +152,37 @@ Mỗi bản ghi: `[u8 loại][u32 LE độ dài nội dung][nội dung]`. Client
 - Nhận lệnh chuyển máy chủ (14000): bỏ qua, không mở kết nối khác. Nút thoát game và đổi nhân vật ẩn đi.
 - Các gói tự động mà chế độ xem đang chặn (nhận lời mời đội, danh sách gia tộc, 211...) được mở lại, vì lúc này client là người chơi.
 
-**Lúc trả lại** (`state` khác `human` hoặc `mine` là false)
+**Hết lượt**
 
-1. Trước khi gửi RETURN: nếu đang đi thì gửi 413. Đóng mọi cửa sổ, giao dịch và gian hàng đang mở.
-2. Chặn mọi gói ngay khi gửi RETURN, không chờ trả lời.
-3. Quay về chế độ xem trên cùng kết nối. Loại 1 lại đến như trước. Không nạp lại gì.
+Người chơi bấm trả thì client gửi RETURN và chặn mọi gói của mình ngay, không chờ trả lời. Hết lượt vì lý do khác thì client không gửi gì.
+Cả hai trường hợp xử lý như nhau khi tới bản ghi rời `human` (hoặc `mine = false`):
 
-**Mất kết nối**: trong `link_grace_ms`, gọi `window.watchControl.request()` lần nữa (trang tự kèm khóa lượt cũ), mở lại kết nối xem, HELLO rồi
-TAKE. Nhận `human`, `mine = true` là đang tiếp tục lượt cũ. Quá hạn thì TAKE là một yêu cầu mới. Vé xem của trang cũng cần lấy mới:
-`window.watchControl.request()` trả kèm `watchTicket`.
+| `code` | Ai kết thúc | Bản ghi nhận được | Phiên game |
+|---|---|---|---|
+| `released` | Người chơi bấm trả | `returning`, rồi `bot` | Còn |
+| `idle` | Worker, sau `idle_ms` | `returning`, rồi `bot` | Còn |
+| `link_lost` | Worker, sau `link_grace_ms` | Kết nối đã mất nên không nhận; người xem khác nhận `returning`, rồi `bot` | Còn |
+| `stopped` | Người vận hành dừng bot, worker thoát hoặc mất quyền | Chỉ `bot`, rồi loại 3 "bot dừng" | Đóng luôn, không có trường hợp `stopped` mà phiên còn |
+| `session_ended` | Server hoặc mạng | Chỉ `bot` | Đã đóng |
+
+1. **Client không phải dọn gì trên server.** Khi phiên còn, worker tự gửi 413 cho nhân vật đứng lại, hủy giao dịch và gian hàng đang mở, trả lời
+   162 đang chờ (`GameConnection::settle_control`), xong mới để bot chơi. Client không gửi 413, 172, 175 vì hết lượt.
+2. Bỏ gói đang chờ gửi, chặn mọi gói mới, đóng các cửa sổ giao dịch, gian hàng, cửa hàng, hội thoại trên màn hình.
+3. Quay về chế độ xem trên cùng kết nối, không nạp lại gì. Loại 1 lại đến, gồm cả 413 của bước 1.
+4. Hiện `text`.
+
+**Mất kết nối, nối lại**
+
+1. Gọi `window.watchControl.request()` lần nữa: trang tự kèm khóa lượt cũ, trả `ticket` và `watchTicket` mới.
+2. Mở kết nối xem mới bằng `watchTicket`, rồi gửi HELLO và TAKE **liền nhau, ngay khi kết nối mở**. Không chờ ảnh chụp, không chờ tải map. Worker
+   nhận TAKE đúng khóa là coi như đã nối lại, nên `link_grace_ms` (30 giây) và hạn vé (60 giây) chỉ tính tới lúc này. Tải map lâu bao nhiêu
+   cũng không mất lượt vì hạn giữ chỗ.
+3. Kết nối mới gửi lại ảnh chụp từ đầu, nên client nạp như một người xem mới: 104, trạng thái, map, rồi LIVE (loại 2). Bản ghi loại 4 `human`,
+   `mine = true` luôn nằm **sau** LIVE. Xử lý lần lượt tới bản ghi đó mới cho người chơi thao tác. Map giống map cũ thì client được dùng lại dữ liệu
+   map đã tải.
+4. Suốt lúc mất kết nối và lúc đang tải, lượt cũ vẫn là `human`: bộ não không gửi gói nào, worker giữ nhân vật đứng yên và gửi vị trí thay cho tới
+   gói đầu tiên của client. `idle_ms` vẫn chạy: tải quá 5 phút thì trả cho bot với `idle`.
+5. Quá `link_grace_ms` mới TAKE thì là một yêu cầu mới, theo luật "Xin quyền".
 
 ## Contract cung cấp
 

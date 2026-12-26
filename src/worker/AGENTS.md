@@ -84,11 +84,13 @@ thể dài hơn 15 giây nên `yield_control(true)` phải dừng hai việc nà
   cũng không đổi `Store`, nên kho bận không làm chậm người chơi.
 - Trước mỗi gói gửi, worker kiểm lease như với gói của bot (mục "Giữ lease khi worker bị đứng").
 - `relay` trả mã khác `none`: báo `ControlNotice{packet = true}`, tối đa một lần mỗi giây cho mỗi mã. Không ngắt người chơi.
-- Vị trí 112: client gửi mỗi 800 ms nên worker không gọi `tick_scene`. Khi `linked = false` thì worker gọi `tick_scene` như lúc bot
-  rảnh, để server không coi nhân vật là treo.
+- Vị trí 112: client gửi mỗi 800 ms nên worker không gọi `tick_scene`. Khi `linked = false`, và từ lúc giao hoặc nối lại tới gói đầu tiên của
+  người (client có thể còn đang tải map), worker gọi `tick_scene` như lúc bot rảnh, để server không coi nhân vật là treo.
 - Gói 162 (server tự chuyển map): client của người trả lời bằng 123. Quá 5 giây chưa ai trả lời, hoặc `linked = false`, thì worker gọi
   `settle_control` một lần để session trả lời thay; trạng thái vẫn là `human`.
-- `lost`: `linked = false`, gọi `settle_control` để nhân vật đứng lại (giao dịch, gian hàng đang mở bị hủy), giữ chỗ `control_link_grace_ms`. Nối lại đúng key thì tiếp tục.
+- `lost`: `linked = false`, gọi `settle_control` để nhân vật đứng lại (giao dịch, gian hàng đang mở bị hủy), giữ chỗ `control_link_grace_ms`. Nối lại đúng key thì tiếp tục
+  ngay lúc nhận TAKE, không chờ client tải xong. Khung của người khác và của bot vẫn đúng thứ tự: worker báo `control_notice` sau mọi `frame()` của
+  những gì xảy ra trước đó.
 - Hạn không thao tác tính từ gói cuối đã gửi thành công mà `control_packet_is_automatic` là false. `control_idle_ms` chạy cả khi mất
   kết nối; hạn nào tới trước thì theo hạn đó.
 
