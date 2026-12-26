@@ -49,4 +49,11 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_movement_mount COMMAND ktmbot-gameplay-movement-mount-test)
+  # Tốc chạy đổi giữa một chặng.
+  add_executable(ktmbot-gameplay-movement-mount-speed-test tests/mount_speed_test.cpp)
+  target_link_libraries(ktmbot-gameplay-movement-mount-speed-test PRIVATE ktmbot_gameplay_movement)
+  target_compile_definitions(ktmbot-gameplay-movement-mount-speed-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_movement_mount_speed COMMAND ktmbot-gameplay-movement-mount-speed-test)
 endif()

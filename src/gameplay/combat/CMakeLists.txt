@@ -67,3 +67,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_mount COMMAND ktmbot-gameplay-combat-mount-test)
 endif()
+# Bãi trống thì tìm quái đi lạc (KiemTheMobile#297).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-combat-search-test tests/search_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-search-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-search-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_search COMMAND ktmbot-gameplay-combat-search-test)
+endif()

@@ -222,6 +222,88 @@ class SourceTest(unittest.TestCase):
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertEqual(page.count('mountText(b'), 2)
 
+    def test_full_bag_says_slots_and_whether_selling(self):
+        # KiemTheMobile#284: dòng log thật của kttcd55374 (QA 175), rồi các dòng Outfitter báo có bán được không.
+        add_bot(self.db, 'kttcd55374', 7)
+        real = ('main-quest=BLOCKED reason=reward capacity/shape not verified active=1 rewards=1 bag=1 free=0 need=1 '
+                'slots=100 award=186,1 other= at=2026-12-26T10:13:13.321+0700 bot=kttcd55374')
+        at = lambda second, text: f'{text} at=2026-12-26T10:14:{second:02}.000+0700 bot=kttcd55374'
+        space = lambda action: f'main-outfit=BAG-FULL free=0 need=1 action={action}'
+        full = 'Túi thiếu ô để nhận thưởng nhiệm vụ (còn 0 ô, cần 1)'
+        reason = lambda: (self.bot('kttcd55374')['blocked'] or {}).get('reason')
+        self.write_log(real)
+        self.assertEqual(reason(), full)
+        since = self.bot('kttcd55374')['blocked']['since']
+        self.write_log(at(1, space('selling')), mode='a')
+        self.assertEqual(reason(), full + ': đang đi bán đồ thừa')
+        # Đi tới tiệm và bán (task=0) chưa phải là làm tiếp nhiệm vụ.
+        self.write_log(at(2, 'main-step=QUEUED task=0 kind=move outfit npc=3574'), at(3, 'main-step=CONFIRMED task=0 kind=portal generation=1'),
+                       at(4, 'main-outfit=QUEUED kind=sell'), at(5, 'main-outfit=SOLD db=9 gain=5'), mode='a')
+        self.assertEqual(reason(), full + ': đang đi bán đồ thừa')
+        self.write_log(at(6, 'main-step=QUEUED task=299 kind=complete npc=344'), at(7, 'main-task=COMPLETE task=299 count=1 level=47'), mode='a')
+        self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        # Không có gì để bán: Outfitter báo trước, bot vẫn đi tới NPC trả rồi mới báo thiếu ô.
+        for action, text in (('no-junk', 'không có đồ thừa để bán'), ('no-shop', 'không tới được nơi bán đồ'), ('off', 'bot đang tắt bán đồ')):
+            self.write_log(at(10, space(action)), at(11, 'main-step=QUEUED task=300 kind=move npc=344'), mode='a')
+            self.assertEqual(reason(), f'{full}: {text}')
+            self.write_log(at(12, real.split(' at=')[0]), mode='a')
+            self.assertEqual(reason(), f'{full}: {text}')
+            self.write_log(at(13, 'main-task=COMPLETE task=300 count=1 level=47'), mode='a')
+            self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        # Xong nhiệm vụ thì câu bán đồ cũ không còn dính sang lần sau; không kiểm được vì lý do khác thì không báo thiếu ô.
+        self.write_log(at(20, real.split(' at=')[0]), mode='a')
+        self.assertEqual(reason(), full)
+        self.assertGreater(self.bot('kttcd55374')['blocked']['since'], since)
+        self.write_log(at(21, real.split(' at=')[0].replace('free=0', 'free=5')), mode='a')
+        self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        # Ô "Chính tuyến:" của mục Hành vi đọc cùng luật.
+        self.assertEqual(behavior.waiting([space('no-junk'), 'main-step=QUEUED task=299 kind=move', real]), full + ': không có đồ thừa để bán')
+        self.assertIsNone(behavior.waiting([real, 'main-task=COMPLETE task=299']))
+
+    def test_full_bag_stays_through_death_and_recovery(self):
+        # #284: chết, hồi phục, đi lại, đánh quái không làm túi bớt đầy; worker không ghi lại dòng thiếu ô giống cũ.
+        add_bot(self.db, 'a', 7)
+        at = lambda second, text: f'{text} at=2026-12-26T10:14:{second:02}.000+0700 bot=a'
+        blocked = 'main-quest=BLOCKED reason=reward capacity/shape not verified active=1 free=0 need=1 slots=100'
+        full = 'Túi thiếu ô để nhận thưởng nhiệm vụ (còn 0 ô, cần 1)'
+        reason = lambda: (self.bot('a')['blocked'] or {}).get('reason')
+        self.write_log()
+        for action, text in (('selling', 'đang đi bán đồ thừa'), ('no-junk', 'không có đồ thừa để bán')):
+            self.write_log(at(1, f'main-outfit=BAG-FULL free=0 need=1 action={action}'), at(2, blocked), mode='a')
+            since = self.bot('a')['blocked']['since']
+            for line in ('main-quest=BLOCKED reason=role dead; survival owns revival', 'main-recovery=DEAD task=299',
+                         'main-recovery=CONFIRMED task=299 kind=revive', 'main-step=CONFIRMED task=299 kind=recovery generation=1',
+                         'main-step=QUEUED task=299 kind=move npc=344', 'main-step=CONFIRMED task=0 kind=portal generation=1',
+                         'main-step=QUEUED task=299 kind=open npc=344', 'main-hunt=HIT skill=21 task=299',
+                         'main-quest=BLOCKED reason=waiting for post-login bag rewrite before click'):
+                self.write_log(at(3, line), mode='a')
+                self.assertEqual((reason(), self.bot('a')['blocked']['since']), (f'{full}: {text}', since), line)
+            # Qua được chỗ trả thưởng, hoặc Outfitter báo túi đã đủ ô: hết.
+            self.write_log(at(4, 'main-step=QUEUED task=299 kind=complete npc=344' if action == 'selling' else 'main-outfit=BAG-OK'), mode='a')
+            self.assertIsNone(self.bot('a')['blocked'])
+        self.write_log(at(5, 'main-quest=BLOCKED reason=next task conditions not met'), at(6, 'main-outfit=BAG-OK'), mode='a')
+        self.assertIn('Chờ đủ điều kiện', reason())   # BAG-OK không xóa lý do khác
+
+    def test_searching_bot_says_what_where_and_since_when(self):
+        # KiemTheMobile#297: đi tìm quái đi lạc; mốc bắt đầu là lúc bãi trống, chặng sau chỉ đổi chỗ đang tới.
+        add_bot(self.db, 'a', 7)
+        at = lambda second, text: f'{text} at=2026-12-25T16:04:{second:02}.000+0700 bot=a'
+        leg = lambda x, seconds: (f'main-hunt=SEARCH monster=419 map=59 x={x} y=1820 hero-x=7233 hero-y=2522 look=field away=640 '
+                                  f'seconds={seconds} task=255 name=Vô Sân Tử')
+        self.write_log(at(1, 'main-quest=BLOCKED reason=waiting for visible quest monsters'))
+        self.assertEqual((self.bot('a')['searching'], self.bot('a')['blocked']['reason']), (None, 'Đang chờ quái xuất hiện'))
+        self.write_log(at(40, 'main-step=QUEUED task=255 kind=move monster=419 actor=-1'), at(40, leg(6299, 30)),
+                       at(44, 'main-step=CONFIRMED task=255 kind=move generation=1'),
+                       at(45, 'main-step=QUEUED task=255 kind=move monster=419 actor=-1'), at(45, leg(5900, 35)), mode='a')
+        self.assertEqual(self.bot('a')['searching'], {'text': 'Vô Sân Tử (419), đang tới 5900,1820 ở map 59', 'since': 1798189450000})
+        self.assertIsNone(self.bot('a')['blocked'])
+        self.write_log(at(47, 'main-hunt=FOUND actor=9 monster=419 map=59 x=1 y=2 hero-x=3 hero-y=4 distance=5 seconds=37 task=255'), mode='a')
+        self.assertIsNone(self.bot('a')['searching'])
+        self.write_log(at(50, leg(5900, 1)), at(51, 'main-step=QUEUED task=255 kind=open npc=417'), mode='a')
+        self.assertIsNone(self.bot('a')['searching'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('searchText(b'), 2)
+
     def test_offline_map_is_the_last_known_and_login_updates_it(self):
         add_bot(self.db, 'a', 7, desired='offline', status='offline', lease=None)
         # Biên nhận cũ của server không được đè map mới hơn trong log.

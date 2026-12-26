@@ -78,8 +78,10 @@ class GridMover final : public Mover {
         std::vector<geo::Position> path;   // gốc ... đích của chặng
         geo::Position target{};
         std::uint64_t sent_at=0,duration=0;
+        std::uint64_t rated_at=0;          // path, length, velocity tính từ lúc này: lúc gửi, hoặc lần tốc chạy đổi gần nhất
         double velocity=0,length=0;
         std::int64_t speed=0;
+        bool slow=false;                   // lúc gửi đã cạn thể lực: đi bộ, vận tốc chia 2
     };
     std::shared_ptr<const contracts::GameData> data_;
     Grids grids_;
@@ -223,7 +225,24 @@ class GridMover final : public Mover {
         if(!std::isfinite(ms)||ms>double(UINT32_MAX))return {};
         return std::uint64_t(ms);
     }
-    // Vị trí trên đường sau ms mili giây, như client nội suy từng đoạn (GSprite_Moving.cs:41-69, 111-145).
+    // Tốc chạy đổi giữa đường (server gỡ ngựa hết hạn, bùa): server và client đi phần còn lại với tốc mới mà không cần C107 mới
+    // (KTStoryBoardLogic.cs:129, Motion::integrate), nên tính lại phần còn lại từ vị trí dự tính lúc này.
+    void rerate(const GameIo& io){
+        auto& w=*walk_;const auto now=io.now_ms;const auto speed=io.view.server_state->character.role.number(50);
+        if(speed==w.speed||speed<=0||now<w.rated_at||now-w.sent_at>=w.duration)return;
+        geo::Motion motion;motion.walking=w.slow;
+        const double velocity=motion.velocity(int(speed)),gone=w.velocity*double(now-w.rated_at)/1000;
+        const double left=std::max(0.0,w.length-gone);
+        const auto wait=walk_ms(left,velocity);
+        if(!wait)return;
+        const auto at=along(w,now-w.rated_at).first;
+        std::size_t next=1;
+        for(double sum=0;next+1<w.path.size();++next){sum+=(w.path[next]-w.path[next-1]).length();if(sum>gone)break;}
+        w.path.erase(w.path.begin(),w.path.begin()+std::ptrdiff_t(next));w.path.insert(w.path.begin(),at);
+        std::cout<<"main-move-speed "<<head()<<" speed="<<w.speed<<">"<<speed<<" left="<<int(left)<<" wait-ms="<<*wait<<"\n"<<std::flush;
+        w.speed=speed;w.velocity=velocity;w.length=left;w.rated_at=now;w.duration=now-w.sent_at+*wait;
+    }
+    // Vị trí trên đường sau ms mili giây kể từ rated_at, như client nội suy từng đoạn (GSprite_Moving.cs:41-69, 111-145).
     static std::pair<geo::Position,int> along(const Walk& w,std::uint64_t ms){
         double left=w.velocity*double(ms)/1000.0;int heading=-1;
         for(std::size_t i=1;i<w.path.size();++i){
@@ -293,13 +312,14 @@ class GridMover final : public Mover {
             if(by!=161){reason_.clear();return TickResult::working;}
             return walk_again(io,"server kéo về vị trí "+std::to_string(role.number(13))+","+std::to_string(role.number(14))+" (161)");
         }
-        const auto elapsed=now>w.sent_at?now-w.sent_at:0;
+        rerate(io);
+        const auto elapsed=now>w.sent_at?now-w.sent_at:0,rated=now>w.rated_at?now-w.rated_at:0;
         const bool done=elapsed>=w.duration;
         if(!done&&!stop_&&!retarget_&&ports_.rider&&now>=ride_check_at_&&io.budget.can_dispatch(view)){
             // Vừa hết khóa 15 giây mà quãng còn lại vẫn đáng cưỡi: dừng như client (C413), nhịp sau lên ngựa rồi đi tiếp.
             ride_check_at_=now+ride_check_ms;
-            if(ports_.rider->worth_mounting(io,std::max(0.0,w.length-w.velocity*double(elapsed)/1000)+rest_)){
-                auto [pos,heading]=along(w,elapsed);place(io,pos,heading);
+            if(ports_.rider->worth_mounting(io,std::max(0.0,w.length-w.velocity*double(rated)/1000)+rest_)){
+                auto [pos,heading]=along(w,rated);place(io,pos,heading);
                 auto stop=ktmcore::session::Outgoing{io.schema,view.session.role_id,true}.stop(
                     role.number(13),role.number(14),role.number(15),server_ms());
                 if(!stop){fail("core stop schema unavailable");return TickResult::failed;}
@@ -314,7 +334,7 @@ class GridMover final : public Mover {
         }
         if(!done&&(stop_||retarget_)){
             if(!io.budget.can_dispatch(view))return TickResult::working;
-            auto [pos,heading]=along(w,elapsed);
+            auto [pos,heading]=along(w,rated);
             place(io,pos,heading);
             if(stop_){
                 // Dừng tay như client: C413 tại vị trí đang tin (KTLeaderMovingManager.cs:384-419, TCPGame.cs:495-516).
@@ -337,7 +357,7 @@ class GridMover final : public Mover {
             walk_.reset();goal_=*retarget_;retarget_.reset();arrived_=false;reason_.clear();
             return plan_leg(io);
         }
-        if(!done){auto [pos,heading]=along(w,elapsed);place(io,pos,heading);return TickResult::working;}
+        if(!done){auto [pos,heading]=along(w,rated);place(io,pos,heading);return TickResult::working;}
         // Hết thời gian đi dự tính, không có 161: tới nơi theo cách client tin vị trí.
         place(io,w.path.back(),along(w,w.duration).second);
         if(!predicted(io,contracts::RequestPhase::confirmed,"arrival",elapsed)){fail("walk arrival journal rejected");return TickResult::failed;}
@@ -714,8 +734,8 @@ class GridMover final : public Mover {
         if(!wait||*wait>move_wait_ms()){reason_="route duration exceeds move_wait_ms or speed unknown";goal_.reset();return TickResult::idle;}
         std::cout<<"main-move-budget "<<head()<<" distance="<<plan.command->route_distance
                  <<" speed="<<role.number(50)<<" wait-ms="<<*wait<<"\n"<<std::flush;
-        Walk w;w.request=plan.command->request;w.map=map;w.target=target;w.sent_at=now;w.duration=*wait;
-        w.velocity=velocity;w.speed=role.number(50);w.length=plan.command->route_distance;
+        Walk w;w.request=plan.command->request;w.map=map;w.target=target;w.sent_at=w.rated_at=now;w.duration=*wait;
+        w.velocity=velocity;w.speed=role.number(50);w.slow=geo::Motion::should_walk(int(role.number(20)),int(role.number(21)));w.length=plan.command->route_distance;
         rest_=std::max(0.0,whole-w.length);
         w.path=plan.command->path;
         if(w.path.empty()||(w.path.front()-here).length()>0)w.path.insert(w.path.begin(),here);

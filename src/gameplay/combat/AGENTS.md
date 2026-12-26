@@ -85,6 +85,22 @@ Không thấy quái nhiệm vụ (#252): bot đứng trong một vùng xuất hi
 hồi sinh rồi mới sang vùng khác. Ở xa mọi vùng thì đi ngay tới vùng gần nhất. Thấy quái thì hạn chờ tính lại từ đầu. Chặng
 đi tới vùng dừng giữa đường thì chờ `reply_ms` rồi thử lại, không đi lại mỗi nhịp.
 
+Tìm quái đi lạc (#297, `search.hpp`): ca thật bot chỉ đi qua lại giữa hai điểm sinh gần nhau nhất suốt 36 phút.
+- Server gửi quái trong hình vuông 40 ô mỗi phía quanh ô của nhân vật, tức 800 đơn vị mỗi trục (`KTGlobal.cs:106-111`,
+  `Global.cs:5713-5719`), cập nhật mỗi 200 ms. Ở trong tầm nhìn liền 1 giây mà không có gói quái thì coi là đã nhìn rõ.
+- Ghé lần lượt từng điểm sinh, gần trước, mỗi điểm chờ `reply_ms`. Điểm đã nằm trong tầm nhìn tổng cộng hai lần `reply_ms`
+  thì không cần tới tận nơi.
+- Hết điểm sinh thì tìm rộng: chia phần map đi bộ tới được (lưới va chạm của GameData) thành ô 200 đơn vị, đi tới ô chưa nhìn thuộc vòng
+  gần bãi nhất (mỗi vòng rộng một tầm nhìn), cùng vòng thì gần bot trước. Mover từ chối chỗ nào thì bỏ chỗ đó trong lượt này. Xem
+  hết map thì bắt đầu lượt mới. Không bao giờ giao Mover đích ở map khác.
+- Trong lúc tìm, điểm sinh nào không được nhìn `reply_ms` × (số vòng + 1) thì quay lại nhìn, không đứng chờ; giữa hai lần
+  quay lại thì tìm ít nhất bằng thời gian lần trước đã tốn. Contract `SpawnArea` chưa có thời gian hồi (`Timeslot`), nên dùng `reply_ms`.
+- Trên mọi chặng đi khi chưa thấy quái, mỗi 0,2 giây nhìn quanh; thấy quái nhiệm vụ thì dừng và đánh.
+- Các chặng này không tính vào `hunt_max_actions`.
+- Log mỗi chặng tìm rộng `main-hunt=SEARCH monster= map= x= y= hero-x= hero-y= look=field|spawn away=<cách điểm sinh> seconds=<từ lúc
+  bãi trống> task= name=` (dashboard hiện dòng này); lúc bắt đầu đánh hoặc đi tới quái thì `main-hunt=FOUND actor= ... seconds=`.
+Test: `tests/search_test.cpp` (`module_gameplay_combat_search`).
+
 Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter giữ mục tiêu nhưng không đánh, không đi, không
 bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)
 đóng `rejected` bằng snapshot (`role-dead=1`). Survival hồi sinh, rồi Hunter săn tiếp (đi lại qua Mover nếu cần).

@@ -48,4 +48,8 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-mount-brain-test tests/mount_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-mount-brain-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_mount_brain COMMAND ktmbot-gameplay-mount-brain-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+  # Ngựa được tặng, hết hạn lúc đang cưỡi (#304, #305): Outfitter thật.
+  add_executable(ktmbot-gameplay-mount-gift-test tests/mount_gift_test.cpp)
+  target_link_libraries(ktmbot-gameplay-mount-gift-test PRIVATE ktmbot_gameplay)
+  add_test(NAME module_gameplay_mount_gift COMMAND ktmbot-gameplay-mount-gift-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
 endif()

@@ -204,6 +204,8 @@ lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên m�
 - Đang đi bộ: mỗi 500 ms hỏi lại với quãng còn lại. Đáng (vừa hết khóa 15 giây) thì dừng bằng C413 như client, đóng ý định đi
   `superseded;by=mount`, lên ngựa, đi tiếp tới đích cũ. Lần sau hỏi lại sau ít nhất 5 giây.
 - Thời gian một chặng vẫn tính từ thẻ 50 lúc gửi C107, nên tự theo tốc cưỡi.
+- Thẻ 50 đổi giữa chặng (server gỡ ngựa hết hạn, bùa): tính lại phần còn lại với tốc mới từ vị trí dự tính lúc đó, không gửi C107 mới,
+  như server và client (`KTStoryBoardLogic.cs:129`, `Motion::integrate`). Nhật ký `main-move-speed`. Test: `tests/mount_speed_test.cpp`.
 - `cancel` hoặc `go` đích khác khi đang chờ thì bỏ chờ; ý định `mount.toggle` là của Rider.
 
 Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_movement_mount`).
