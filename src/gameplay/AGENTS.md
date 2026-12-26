@@ -212,8 +212,19 @@ mọi con. Đặc biệt không được giữ:
 Phải giữ: bảng hồi sinh 50010 server đã mở mà chưa đóng (server chỉ gửi một lần, Survival không hồi sinh nếu chưa thấy), và mốc đếm hạn
 mức `revive_per_hour`.
 
+Luật khi dựng lại:
+
+- Bảng nhiệm vụ trong World (tag 26, 61 của role) là của lúc đăng nhập và không được cập nhật. Bộ não phải tự nhớ các gói nhiệm vụ đã nhận
+  trong phiên rồi phát lại cho con mới, cùng túi hiện tại (237).
+- `make_survival(..., previous)` mang sang bảng hồi sinh và các lần hồi sinh đã tính; không con nào khác được nhận số liệu cũ.
+- Mã ý định phải duy nhất trong cả phiên. Con mới đếm lại từ 1, nên bộ não thêm đuôi `-c<số lần nhận lại>`.
+
 Người để nhân vật cưỡi ngựa: contract thú cưỡi (KiemTheMobile#287) đọc trạng thái ngựa từ World nên tự xử lý. PR cài đặt của #294 vì vậy
 merge sau PR cài đặt của #287. Chế độ PK giữ nguyên như người để lại.
+
+Bot ngồi hồi và hồi sinh về thành ở mọi chế độ PK, kể cả khi chưa từng có người điều khiển. Trước đây chế độ PK khác hòa bình thì Survival
+không làm cả hai, nên bot chết sẽ nằm mãi. Server cho làm: ngồi (`KT_TCPHandler_Action.cs`) và nút "Về thành" (`KT_TCPHandler_Revive.cs`, lựa
+chọn 1) không xét chế độ PK. Server chỉ từ chối hồi sinh tại chỗ (lựa chọn 2, 3) ở chế độ sự kiện `Custom`, và bot không dùng hai lựa chọn đó.
 
 Tiêu chí xong: `gameplay_control_criteria` và phần còn phải thêm ở `src/worker/AGENTS.md`, mục "Tiêu chí xong".
 
