@@ -41,7 +41,8 @@
 
     // Sức của bot ở một lúc, theo số server báo.
     struct Condition {
-        std::int64_t level = 0, hp_max = 0;
+        std::int64_t level = 0;
+        std::int64_t hp_max = 0;         // máu tối đa lúc không cưỡi, vì bot xuống ngựa để đánh; 0 là chưa biết (AGENTS.md)
         std::map<std::int64_t, std::pair<std::int64_t, std::int64_t>> gear;   // ô mặc, kể cả ô ngựa -> (mã món, cấp cường hóa)
         double dps = 0;                  // sát thương mỗi giây lên quái, tối đa 5 phút giao tranh gần nhất; 0 là chưa đo được
         // Thứ còn thiếu mà bot tự lo được ngay. Thiếu bình là túi không có bình: máu, nội lực tự đầy khi hồi sinh không tính là đã bù.
@@ -60,7 +61,7 @@
     };
     // Xét theo thứ tự:
     //  1. Cấp, máu tối đa hoặc đồ đã khác lần thua, strongest > 0 và now.dps x now.hp_max >= strongest x (1 + stronger_percent/100)
-    //     thì again.
+    //     thì again. Lên ngựa không phải là mạnh lên: chưa biết hp_max thì chưa again theo cách này.
     //  2. Chưa refill_used và lúc thua thiếu ít nhất một thứ: mọi thứ thiếu lúc đó nay đã đủ thì again, chưa thì refill.
     //  3. Còn lại là grow. Chờ lâu không bao giờ là lý do để đánh lại.
     [[nodiscard]] Rematch rematch(const Defeat& defeat, const Condition& now, int stronger_percent);
