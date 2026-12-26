@@ -269,9 +269,11 @@ std::string_view slot_name(int slot) {
     return slot >= 0 && slot < int(std::size(names)) ? names[slot] : std::string_view{};
 }
 
-std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& who, const std::set<int>& weapon_categories,
-                                        const std::vector<Gear>& owned, const GearShopping& shopping) {
-    if (shopping.slots.empty()) return std::nullopt;
+// Món nên mua cho từng vị trí theo shopping.slots; first_only thì dừng ở vị trí đầu tiên có món (gear_to_buy).
+static std::vector<GearPurchase> pick_gear(const c::GameData& data, const Wearer& who, const std::set<int>& weapon_categories,
+                                           const std::vector<Gear>& owned, const GearShopping& shopping, bool first_only) {
+    std::vector<GearPurchase> out;
+    if (shopping.slots.empty()) return out;
     const auto table = data.equip_values();
     auto have = worn_scores(data, table, weapon_categories, owned);
     for (const auto& g : owned) {
@@ -288,7 +290,7 @@ std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& w
     const bool repute = shopping.need == GearShopping::Need::repute;
     if (shopping.need == GearShopping::Need::empty_slot || shopping.need == GearShopping::Need::upgrade)
         std::erase_if(wanted, [&](int slot) { return have.contains(slot) == (shopping.need == GearShopping::Need::empty_slot); });
-    if (wanted.empty()) return std::nullopt;
+    if (wanted.empty()) return out;
     std::map<int, std::vector<std::pair<const c::ItemDef*, GearScore>>> candidates;   // vị trí -> ứng viên
     for (const auto& d : data.items()) {
         const int slot = equip_slot(d);
@@ -328,9 +330,21 @@ std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& w
                 }
             }
         }
-        if (best) return best;
+        if (best) out.push_back(*best);
+        if (best && first_only) break;
     }
-    return std::nullopt;
+    return out;
+}
+
+std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& who, const std::set<int>& weapon_categories,
+                                        const std::vector<Gear>& owned, const GearShopping& shopping) {
+    const auto list = pick_gear(data, who, weapon_categories, owned, shopping, true);
+    return list.empty() ? std::nullopt : std::optional(list.front());
+}
+
+std::vector<GearPurchase> gear_wishlist(const c::GameData& data, const Wearer& who, const std::set<int>& weapon_categories,
+                                        const std::vector<Gear>& owned, const GearShopping& shopping) {
+    return pick_gear(data, who, weapon_categories, owned, shopping, false);
 }
 
 // ----- Đồ danh vọng (contract do-danh-vong) -----

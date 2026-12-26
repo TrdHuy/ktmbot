@@ -75,8 +75,9 @@ if(BUILD_TESTING AND KTMBOT_MOUNT_CRITERIA)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_economy_mount COMMAND ktmbot-gameplay-economy-mount-test)
 endif()
-# Tiêu chí của contract mua gom ở cửa hàng đang đứng (KiemTheMobile#243). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_SHOP_TRIP_CRITERIA)
+# Tiêu chí của contract mua gom ở cửa hàng đang đứng (KiemTheMobile#243): chạy ở mọi lần build
+# (PR cài đặt đã bỏ cờ KTMBOT_SHOP_TRIP_CRITERIA).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-economy-shop-trip-criteria-test tests/shop_trip_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-economy-shop-trip-criteria-test PRIVATE ktmbot_gameplay_economy)
   target_compile_definitions(ktmbot-gameplay-economy-shop-trip-criteria-test PRIVATE
