@@ -30,6 +30,7 @@ struct Data final : c::GameData {
     std::vector<c::NpcSpot> npcs(int npc)const override{std::vector<c::NpcSpot> o;for(auto& n:npc_spots)if(n.npc==npc)o.push_back(n);return o;}
     const std::vector<c::Gate>& gates()const override{return gate_list;}
     std::vector<c::MonsterSpawn> spawns(int m)const override{std::vector<c::MonsterSpawn> o;for(auto& x:monsters)if(x.monster==m)o.push_back(x);return o;}
+    std::vector<c::MonsterSpawn> map_spawns(int map)const override{std::vector<c::MonsterSpawn> o;for(auto& x:monsters)if(x.map==map)o.push_back(x);return o;}
     const c::AttackSkill* basic_attack()const override{return attack?&*attack:nullptr;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
     const c::QuestDef* quest(int id)const override{auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}

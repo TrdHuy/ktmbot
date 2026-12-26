@@ -5,6 +5,7 @@
 // Contract nội lực: bỏ kỹ năng thiếu tài nguyên (cast_shortage) trước khi gửi; bị từ chối kỹ năng thì không vào lại game.
 // Đi lại qua Mover; thuốc và thức ăn thuộc Survival nên không nằm ở đây.
 #include "contract/combat.hpp"
+#include "danger.hpp"
 #include "quest_hunt.hpp"
 #include "search.hpp"
 #include "terrain.hpp"
@@ -117,6 +118,16 @@ class BasicHunter final : public Hunter {
     // Server gán cứng 600 cho mọi quái và bỏ qua SeekRange trong Monsters.xml (MonsterManager.cs:251), nên không đọc được từ
     // GameData. Luật của server, không phải ngưỡng hành vi của bot.
     static constexpr float monster_leash=600;
+    // #308: tránh quái tự đánh (danger.hpp, AGENTS mục "Tránh quái tự đánh").
+    struct Seen { int map=0;Threat threat;std::uint64_t until=0; };
+    std::map<int,std::vector<Threat>> threats_;   // theo map, từ GameData
+    std::vector<Seen> met_;                       // con đã áp sát bot, còn nhớ chỗ gặp
+    std::uint64_t reckless_until_=0;              // không đi tới được bãi an toàn nào: tới lúc này săn như thường
+    std::string avoided_;                         // dòng main-hunt=AVOID đã ghi
+    // Nhớ chỗ gặp chừng này: đủ để đánh yên ở bãi khác, và mỗi bãi chỉ bị bỏ một lần trong khoảng này nên không chạy qua chạy lại.
+    static constexpr std::uint64_t avoid_ms=300000;
+    // Bãi và quái được đánh: clear là mức cách xa phải giữ, range là tầm xa nhất của các chiêu.
+    struct Field { HuntResource res;std::vector<Threat> threats;float clear=0,range=0; };
     // Quái đánh được từ xa nhất bao nhiêu: cấp 50 trở lên có chiêu tầm 520, dưới đó chỉ đòn 80 (KTMonsterAI_ScriptDefault.cs:44-75,
     // 183-235). Server viết cứng, không có trong GameData.
     static constexpr float monster_reach(int level){return level>=50?520:80;}
@@ -313,6 +324,63 @@ class BasicHunter final : public Hunter {
             if(!h.spawns.empty()){slot=std::move(h);return &*slot;}
         }
         return nullptr;
+    }
+    // Bỏ các bãi gần quái tự đánh; nullopt khi không có gì phải tránh. extra: con vừa áp sát, để xem trước còn bãi nào.
+    std::optional<Field> safe_field(const HuntResource& res,int map,const GameIo& io,const Threat* extra=nullptr){
+        if(goal_->special||io.now_ms<reckless_until_)return {};   // mục tiêu chính là loại đó thì không tránh
+        auto [known,fresh]=threats_.try_emplace(map);
+        if(fresh)known->second=threats_of(*data_,map);
+        Field f{res,known->second};
+        std::erase_if(met_,[&](const Seen& s){return io.now_ms>=s.until;});
+        for(const auto& s:met_)if(s.map==map)f.threats.push_back(s.threat);
+        if(extra)f.threats.push_back(*extra);
+        const auto learned=learned_rows(*io.view.server_state);
+        if(f.threats.empty()||!learned)return {};
+        for(const auto& c:candidates(cast_context(*io.view.server_state,*learned,io.view.session.role_id),*learned))
+            f.range=std::max(f.range,float(c.range));
+        const auto at=[](const contracts::SpawnArea& a){return geo::Position{float(a.at.x),float(a.at.y)};};
+        auto open=res.areas;   // chỉ so các bãi đi tới được
+        std::erase_if(open,[&](const auto& a){return std::find(res.spawns.begin(),res.spawns.end(),at(a))==res.spawns.end();});
+        f.clear=safe_distance(f.threats,open,f.range);
+        std::erase_if(f.res.areas,[&](const auto& a){return clearance(f.threats,a)<f.clear;});
+        std::erase_if(f.res.spawns,[&](auto p){
+            return std::none_of(f.res.areas.begin(),f.res.areas.end(),[&](const auto& a){return at(a)==p;});});
+        return f;
+    }
+    // Chỉ giữ quái trong bãi được chọn, quái ở chỗ an toàn hẳn, và quái đang trong tầm chiêu khi cả nó và bot đều ngoài tầm tự đánh.
+    void keep_safe(const Field& f,std::vector<geo::Monster>& monsters,geo::Position here)const{
+        const float seek=std::min(monster_seek,f.clear);const bool stay=clearance(f.threats,here)>=seek;
+        std::erase_if(monsters,[&](const auto& m){
+            const float d=clearance(f.threats,m.point);
+            return d<monster_seek+f.range&&!in_spawn_area(f.res,m.point)&&!(stay&&d>=seek&&(m.point-here).length()<=f.range);});
+    }
+    static geo::Position nearest(const std::vector<geo::Position>& all,geo::Position here){
+        return *std::min_element(all.begin(),all.end(),[&](auto a,auto b){return (here-a).length()<(here-b).length();});
+    }
+    void log_avoid(const Field& f,const HuntResource& all,int map,geo::Position here){
+        const auto skip=nearest(all.spawns,here),to=nearest(f.res.spawns,here);
+        if(skip==to)return;
+        const auto* t=closest(f.threats,skip);std::ostringstream out;
+        out<<"main-hunt=AVOID monster="<<t->monster<<" actor="<<t->actor<<" map="<<map<<" distance="<<int((skip-t->at).length())
+           <<" skip-x="<<int(skip.x)<<" skip-y="<<int(skip.y)<<" to-x="<<int(to.x)<<" to-y="<<int(to.y)
+           <<" away="<<int(clearance(f.threats,to))<<" task="<<task()<<"\n";
+        if(out.str()!=avoided_)std::cout<<(avoided_=out.str())<<std::flush;
+    }
+    // Đang ở bãi mà một con tự đánh vào tới tầm tìm người: nhớ chỗ đó và bỏ bãi, miễn là còn bãi ngoài tầm của nó. Tinh Anh, Thủ
+    // Lĩnh (loại 1, 2) sinh ra ngay trong bãi khi giết quái thường (EliteMonsterManager.cs) nên vẫn theo luật chắn đòn #276.
+    bool threatened(const HuntResource& res,int map,geo::Position here,const GameIo& io){
+        if(goal_->special||io.now_ms<reckless_until_)return false;
+        for(const auto& [id,mob]:io.view.server_state->population.monsters){
+            if(!mob||mob->number(17)<3||mob->number(17)>7||mob->number(9)<=0)continue;
+            const Threat t{{float(mob->number(6)),float(mob->number(7))},0,int(mob->number(11)),id};
+            if((here-t.at).length()>monster_seek||std::any_of(met_.begin(),met_.end(),[&](const Seen& s){
+                return s.map==map&&(s.threat.at-t.at).length()<=monster_seek;}))continue;
+            const auto left=safe_field(res,map,io,&t);
+            if(!left||std::any_of(left->res.spawns.begin(),left->res.spawns.end(),[&](auto p){return (p-t.at).length()<=monster_seek;}))continue;
+            met_.push_back({map,t,io.now_ms+avoid_ms});
+            return true;
+        }
+        return false;
     }
     // #252: bot đang ở trong một vùng xuất hiện của quái. Server đặt quái trong hình vuông tâm vùng, nửa cạnh Radius
     // (KTGlobal_Conversion.cs:297-316), nên xét từng trục; cộng sai số tới nơi vì bot tới gần tâm trong mức đó là đã tới.
@@ -528,6 +596,7 @@ class BasicHunter final : public Hunter {
         auto seen=res?observed_targets(res->rule,view):std::nullopt;
         if(!seen)return false;
         drop_unreachable(seen->monsters,map,io.now_ms);
+        if(const auto safe=safe_field(*res,map,io))keep_safe(*safe,seen->monsters,here);
         const auto radius=float(config_->integer("hunt_target_radius"));
         if(std::any_of(seen->monsters.begin(),seen->monsters.end(),[&](const auto& m){
             return (m.point-here).length()<=radius&&!left_behind(m.point);}))return true;
@@ -535,7 +604,7 @@ class BasicHunter final : public Hunter {
         return glancing_&&search_.fresh(*glancing_);
     }
     // Không thấy quái nào: ghé điểm sinh chưa xem, hết thì tìm rộng dần quanh bãi (#297). Chỉ đi trong map này.
-    TickResult seek(GameIo& io,const HuntResource& res,const Terrain& grid,int map,geo::Position here){
+    TickResult seek(GameIo& io,const HuntResource& res,const Terrain& grid,int map,geo::Position here,const Field* safe){
         const auto now=io.now_ms;std::string refusal;bool refused=false;
         const auto depart=[&](const FieldSearch::Look& look)->std::optional<TickResult>{
             const bool wide=search_.wide();
@@ -568,10 +637,18 @@ class BasicHunter final : public Hunter {
             for(const auto& look:spots)if(const auto r=depart(look))return *r;
             if(refused)break;
             for(int i=0;i<3;++i){   // mỗi nhịp thử vài chỗ, không tìm đường cho cả map một lúc
-                const auto look=search_.next(*data_->map(map),grid,here,now,reply_ms(),avoid);
+                auto look=search_.next(*data_->map(map),grid,here,now,reply_ms(),avoid);
+                while(look&&safe&&clearance(safe->threats,look->at)<std::min(monster_seek,safe->clear)){   // #308
+                    search_.went(*look,false);look=search_.next(*data_->map(map),grid,here,now,reply_ms(),avoid);
+                }
                 if(!look)break;
                 if(const auto r=depart(*look))return *r;
             }
+        }
+        if(refused&&safe&&!search_.wide()&&!in_spawn_area(res,here)){   // #308: không tới được bãi an toàn nào thì săn như thường, không đứng yên
+            reckless_until_=now+avoid_ms;search_.reset();
+            std::cout<<"main-hunt=AVOID-OFF map="<<map<<" reason="<<(refusal.empty()?"no-route":refusal)<<" for-ms="<<avoid_ms<<" task="<<task()<<"\n"<<std::flush;
+            return TickResult::working;
         }
         spawn_retry_=now+reply_ms();
         if(refused)block("no reachable hunt approach"+(refusal.empty()?std::string():": "+refusal));   // không chặn im lặng
@@ -801,7 +878,7 @@ public:
         if(goal_&&goal_->monster==goal.monster&&goal_->map==goal.map&&goal_->why==goal.why){goal_=goal;return true;}
         if(pending_)return false;
         goal_=goal;attempts_=rejections_=0;wait_until_=0;seeking_=false;search_.reset();kills_=0;target_.reset();end_fight();last_block_.clear();resync_actor_=0;
-        unreachable_.clear();spawn_retry_=0;direct_logged_=-1;
+        unreachable_.clear();spawn_retry_=0;direct_logged_=-1;reckless_until_=0;avoided_.clear();
         return true;
     }
     void stop()override{
@@ -829,6 +906,7 @@ public:
         if(view.fresh_for(view.session)&&!contracts::same_authority(bound_,view.session)){
             bound_=view.session;wait_until_=0;seeking_=false;search_.reset();cooldowns_.clear();cast_at_.clear();target_.reset();end_fight();resync_actor_=0;
             unreachable_.clear();spawn_retry_=0;direct_logged_=-1;guard_={};results_until_=strike_at_=0;tail_.reset();single_.clear();
+            met_.clear();reckless_until_=0;avoided_.clear();
         }
         if(pending_)return tick_pending(io);
         // Đang đi tới quái: mỗi nhịp quyết định xem lại quái như client đuổi mục tiêu (KTLeaderMovingManager.cs:50-107):
@@ -866,7 +944,10 @@ public:
             std::vector<std::pair<int,geo::Position>> maps;
             for(const auto& s:data_->spawns(goal_->monster)){
                 if(s.map==map||(goal_->map>0&&s.map!=goal_->map))continue;
-                if(const auto* r=resource(s.map,goal_->monster);r&&int(role.number(5))>=r->rule.min_level)maps.emplace_back(s.map,r->spawns.front());
+                if(const auto* r=resource(s.map,goal_->monster);r&&int(role.number(5))>=r->rule.min_level){
+                    const auto safe=safe_field(*r,s.map,io);
+                    maps.emplace_back(s.map,(safe?safe->res:*r).spawns.front());
+                }
             }
             for(const auto& [to,at]:maps)if(go(to,at,"monster="+std::to_string(goal_->monster)+" return-hunt=1 from="+std::to_string(map)+" to="+std::to_string(to))){
                 moving_=true;return drive_mover(io);
@@ -882,6 +963,12 @@ public:
         auto grid=terrain(map);
         if(!grid){block("hunt requires current-map monster/skill metadata");return TickResult::working;}
         const auto skipped=drop_unreachable(seen->monsters,map,now);
+        if(threatened(*res,map,here,io)){
+            if(chasing){mover_.cancel();(void)drive_mover(io);chase_to_.reset();}
+            target_.reset();end_fight();search_.reset();seeking_=false;wait_until_=0;next_=now;return TickResult::working;
+        }
+        const auto safe=safe_field(*res,map,io);
+        if(safe){log_avoid(*safe,*res,map,here);keep_safe(*safe,seen->monsters,here);res=&safe->res;}
         review_guard(view,map,here);
         if(!chasing&&std::exchange(guard_.leaving,false))guard_.clear_until=now+reply_ms();
         if(!guard_.left.empty()&&!guard_.cornered){
@@ -1094,7 +1181,7 @@ public:
             }
             if(now<spawn_retry_)return TickResult::working;   // vừa thử hết các chỗ, lý do đã báo
             if(!search_.wide())search_.waited(here,arrival_tolerance());
-            return seek(io,*res,*grid,map,here);
+            return seek(io,*res,*grid,map,here,safe?&*safe:nullptr);
         }
         if(chasing&&early)return drive_mover(io);
         if(chasing){
