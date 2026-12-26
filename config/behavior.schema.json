@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 11,
+  "x-version": 12,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -35,7 +35,9 @@
      "op": ">", "value": 0, "when": {"key": "potential_mode", "equals": "manual"},
      "message": "Chia tay điểm tiềm năng cần ít nhất một tỉ lệ lớn hơn 0"},
     {"left": "follow_distance", "op": ">", "right": "arrival_tolerance", "factor": 2,
-     "message": "follow_distance phải lớn hơn hai lần arrival_tolerance, nếu không bot đổi đích liên tục quanh đội trưởng"}
+     "message": "follow_distance phải lớn hơn hai lần arrival_tolerance, nếu không bot đổi đích liên tục quanh đội trưởng"},
+    {"left": "pirate_party_every_ms", "op": ">", "right": "pirate_party_wait_ms", "factor": 2,
+     "message": "pirate_party_every_ms phải lớn hơn hai lần pirate_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"}
   ],
   "properties": {
     "activity_order": {
@@ -131,6 +133,36 @@
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 600000, "maximum": 604800000, "x-unit": "ms",
       "x-label": "Chờ mạnh lên tối đa",
       "description": "Thua rồi mà quá khoảng này vẫn chưa đủ mạnh để đánh lại thì coi là hết hướng: bot dừng hẳn Hải Tặc, báo số liệu từng lần thua, chờ người vận hành đổi config hoặc bật lại bot. Các hoạt động khác vẫn chạy."
+    },
+    "pirate_party": {
+      "type": "boolean", "x-group": "hai_tac", "x-kind": "behavior",
+      "x-label": "Tự tổ đội đi săn Hải Tặc",
+      "description": "Bật thì khi không đủ sức hạ hải tặc một mình (đã thua, hoặc ước lượng theo pirate_fight_goal_ms), bot tới NPC Hải Tặc vào giờ hẹn để lập đội với người đứng đó, nhận chung nhiệm vụ rồi cùng đánh. Chỉ dùng thao tác đội của game, không có danh sách tên. Tắt thì bot chỉ đánh một mình."
+    },
+    "pirate_fight_goal_ms": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Muốn hạ hải tặc trong bao lâu",
+      "description": "Số người cần = máu hải tặc / (sát thương mỗi giây của bot × khoảng này), làm tròn lên. Ra 1 thì đánh một mình, 2 tới 6 thì tìm đội, trên 6 thì đi mạnh lên trước."
+    },
+    "pirate_party_every_ms": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 600000, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Bao lâu hẹn nhau một lần",
+      "description": "Giờ hẹn là các mốc chia hết cho khoảng này trên đồng hồ của máy chạy bot, nên mọi bot cùng máy tới cùng lúc mà không cần báo nhau. Ngoài giờ hẹn bot làm hoạt động khác."
+    },
+    "pirate_party_wait_ms": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Chờ đủ người bao lâu",
+      "description": "Từ mốc hẹn, bot gom người trong khoảng này. Hết giờ mà chưa đủ người thì giải tán, về làm việc khác tới mốc hẹn sau."
+    },
+    "pirate_party_outing_ms": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 600000, "maximum": 14400000, "x-unit": "ms",
+      "x-label": "Một chuyến đi săn tối đa",
+      "description": "Từ lúc đội đủ người. Quá khoảng này thì không nhận nhiệm vụ mới, đánh nốt trận đang dở, trả rồi rời đội."
+    },
+    "pirate_rally_ms": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 30000, "maximum": 1800000, "x-unit": "ms",
+      "x-label": "Chờ nhau trước khi đánh",
+      "description": "Tới gần hải tặc thì đứng ngoài tầm đuổi của nó chờ đồng đội. Hết khoảng này thì đánh nếu số người có mặt vẫn đủ, không đủ thì giải tán."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",

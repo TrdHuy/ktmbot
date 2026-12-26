@@ -356,3 +356,9 @@ không mở hội thoại: `:OnUse` gọi thẳng `Player.RemoveItem(player, ite
     `services(consume)` có đúng một dịch vụ cho 1702 với `selections` rỗng; Đường Phi 493 đặt ở (6399, 5149) map 63, ô đi
     được. Độ phủ: mọi nhiệm vụ `use_item` trong `main_line()` (hiện 112 và 236, danh sách chỉ để đối chiếu) có dịch vụ
     `consume` cho vật phẩm của nó và có chỗ dùng (target_pos hoặc NPC trả) đi được.
+
+## Máu quái (contract đội Hải Tặc)
+
+`MonsterSpawn::max_hp` là `MaxHP` của quái trong `KT_Monster/Monsters.xml`, cho mọi loại quái; thiếu hoặc hỏng thì 0 (chưa biết), không
+làm hỏng việc nạp. Hải Tặc dùng để ước lượng số người cần. Tiêu chí xong (cờ `KTMBOT_PIRATE_CRITERIA`):
+`src/tests/monster_hp_load_test.cpp` (CTest `gamedata_monster_hp`).

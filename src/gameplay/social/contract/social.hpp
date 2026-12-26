@@ -44,6 +44,11 @@
     [[nodiscard]] std::unique_ptr<Follower> make_follower(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                           FollowPorts ports);
 
+    // ----- Đội tự lập (contract đội Hải Tặc) -----
+    // Đọc party_mode, social_retry_ms, reply_ms từ config hành vi. Quyền đội tra GameData::map(id)->team. Luật chọn đội trưởng, mời,
+    // nhận lời, rời: AGENTS.md mục "Đội tự lập".
+    [[nodiscard]] std::unique_ptr<Squad> make_squad(std::shared_ptr<const ktmbot::contracts::GameData> data);
+
     // ----- Gia tộc và bang hội (contract B6) -----
     // Đọc family_mode, family_name, guild_mode, guild_name, social_retry_ms, reply_ms từ config hành vi ở mỗi nhịp.
     // Hai khóa *_mode = off thì tick trả idle, không gửi gì. Không bao giờ gửi tạo (50082, 50100), giải tán (50086,

@@ -10,5 +10,6 @@ static_assert(std::is_same_v<decltype(&quest::make_army),
 static_assert(std::is_same_v<decltype(&quest::army_supported), bool(*)(ktmbot::contracts::QuestTarget)>);
 // Contract Hải Tặc: cùng Ports với chính tuyến và Nghĩa Quân.
 static_assert(std::is_same_v<decltype(&quest::make_pirate), decltype(&quest::make_army)>);
+static_assert(std::is_same_v<decltype(quest::Ports::squad), Squad*>);
 static_assert(std::is_same_v<decltype(&quest::pirate_supported), bool(*)(ktmbot::contracts::QuestTarget)>);
 int main(){ return 0; }

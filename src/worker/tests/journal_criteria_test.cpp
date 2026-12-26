@@ -376,7 +376,7 @@ struct BehaviorDir {
     explicit BehaviorDir(const std::string& name)
         : dir(fs::temp_directory_path() / ("ktmbot-worker-" + name + "-" + std::to_string(::getpid()))) {
         fs::remove_all(dir);
-        put("behavior.schema.json", R"({"x-version": 11, "type": "object", "additionalProperties": false,
+        put("behavior.schema.json", R"({"x-version": 12, "type": "object", "additionalProperties": false,
   "x-groups": [{"id": "a", "label": "A"}],
   "properties": {"n": {"type": "integer", "x-group": "a", "x-kind": "behavior", "x-label": "Số", "description": "Số.",
                        "minimum": 0, "maximum": 50},
@@ -415,7 +415,7 @@ double seconds_since(Clock::time_point t) { return std::chrono::duration<double>
 // Config sai: không xin lease, không dựng bộ não, bot config_invalid, log INVALID một lần cho tới khi file đổi;
 // sửa file thì bot được nhận và bộ não có config trước nhịp đầu.
 
-const std::string kSchema = R"({"x-version": 11, "type": "object", "additionalProperties": false,
+const std::string kSchema = R"({"x-version": 12, "type": "object", "additionalProperties": false,
   "x-groups": [{"id": "a", "label": "A"}, {"id": "ky_thuat", "label": "Nâng cao"}],
   "properties": {"n": {"type": "integer", "x-group": "a", "x-kind": "behavior", "x-label": "Số", "description": "Số.",
                        "minimum": 0, "maximum": 50},

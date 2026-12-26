@@ -120,6 +120,9 @@ Contract Hải Tặc (AGENTS của quest mục "Hải Tặc (contract Hải Tặ
   `Children::army`). `pirate_` có trong `all()` và mọi chỗ bộ não đang xét `army_`: `activity_by_id`, `set_active`, tick hoạt
   động còn bận, và tắt khi đi theo đội trưởng. PR cài đặt đổi các chỗ đó thành danh sách hoạt động để thêm Thương Hội không
   phải sửa lại từng chỗ.
+- Contract đội Hải Tặc: dựng `squad_ = social::make_squad(data)`, thay được qua `brain_detail::Children::squad`; có trong `all()`, truyền
+  vào `quest::Ports::squad` của Hải Tặc. Hải Tặc tick nó, bộ não không tick. Khi đang ở đội do `squad_` lập thì không đi theo đội
+  trưởng dù `follow_leader` bật: mỗi bot tự đánh.
 - Thứ tự mặc định giữ `activity_order`: chính tuyến, Nghĩa Quân, rồi Hải Tặc. Hải Tặc WEAK hoặc STOP thì không sẵn sàng, nên các
   hoạt động khác chạy tiếp và bot vẫn ở trong game.
 - `judge_intent`: `pirate.talk`, `pirate.accept` như `army.talk`, `army.accept`; `pirate.turnin`, `pirate.cancel` như `army.turnin`,

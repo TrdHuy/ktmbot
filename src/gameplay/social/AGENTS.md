@@ -10,7 +10,7 @@ mộ và rời bang hội theo config hành vi.
 ## Contract cung cấp
 
 `make_party(data, ports)` trả `Capability` của tổ đội; `make_follower(data, {mover, entry})` trả `Follower`;
-`make_clan(data)` trả `Capability` của gia tộc và bang hội (`contract/social.hpp`).
+`make_clan(data)` trả `Capability` của gia tộc và bang hội; `make_squad(data)` trả `Squad` (`contract/social.hpp`).
 
 Config hành vi (contract `config/README.md`): Capability override `set_behavior_config` và đọc ở mỗi nhịp
 `party_mode` (`off`, `lead`, `join`) và `party_partner` (tên nhân vật đồng đội, tối đa 5). `off` thì `tick` trả
@@ -144,6 +144,32 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
 - Bang: tộc trưởng nhận đúng lời chiêu mộ của `guild_name`, bỏ bang khác; không phải tộc trưởng thì không trả lời;
   rời bang bằng 50121, không bao giờ gửi 50112; bang chủ không rời.
 - Cả hai `*_mode = off` và `party_mode = off`, `follow_leader = false` (mặc định): không gửi gói nào.
+
+## Đội tự lập (contract đội Hải Tặc)
+
+`make_squad(data)` trả `Squad` (`ports.hpp`): gom đội quanh một chỗ hẹn, hiện chỉ Hải Tặc dùng. Khác `make_party`: không cần
+`party_partner`, và được rời đội do nó lập. `party_mode` khác `off` thì `gather` trả false: đội do người vận hành quản.
+
+**Phối hợp qua game, không qua worker.** Mỗi bot chỉ thấy điều người chơi thấy: người đứng gần (`World::character.peers`: cấp thẻ 7, map
+12, đội 22, đội trưởng 23), lời mời 50016, bảng đội 50018/50023. Cách này chạy được khi bot ở khác worker, có người chơi thật lẫn vào, và
+không cần kênh dữ liệu mới giữa các phiên. Không chat.
+
+"Hợp" là cùng map với chỗ hẹn, cấp trong `min_level..max_level`, đang không ở đội nào (thẻ 22 < 0).
+
+- **Ai làm đội trưởng:** chưa có đội, có lời mời của người đang thấy và hợp cấp thì nhận (50018). Không có lời mời: role ID của mình nhỏ
+  nhất trong những người hợp đang thấy (và thấy ít nhất một người) thì lập đội ngay (50017). Không nhỏ nhất thì chờ
+  `social_retry_ms`; vẫn không ai mời thì tự lập, vì người có ID nhỏ hơn có thể chỉ là người qua đường.
+- **Hai đội trưởng chờ nhau:** đội trưởng chưa có thành viên nào mà thấy một đội trưởng khác hợp cấp (thẻ 23 bằng ID của người đó) có ID
+  **nhỏ hơn** thì rời đội (50025) rồi chờ mời. ID nhỏ hơn không bao giờ nhường, nên hai bên không nhường qua nhường lại.
+- **Mời:** đội trưởng mời (50016) từng người hợp đang thấy, mỗi lúc một ý định, mỗi người cách nhau ≥ `social_retry_ms`, tới khi đủ 6.
+  Người không trả lời thì bỏ qua.
+- Tới `until_ms` thì thôi mời và thôi nhận lời. `complete` như chú thích trong `ports.hpp`.
+- `leave()`: gửi 50025 khi không còn ý định chờ, xác nhận khi bảng đội trống. Đội có từ trước khi `gather` thì không bao giờ rời, và
+  không gom (`status().reason` "đang ở đội khác").
+- Quyền đội của map, nhật ký ý định (`b6.party`), đóng `rejected` khi hết `reply_ms`, mất kết nối: như "Tổ đội thật".
+- Log: `squad=CREATE|INVITE|ACCEPT|YIELD|LEAVE role= target= team=`.
+
+Tiêu chí xong (cờ `KTMBOT_PIRATE_CRITERIA`): `tests/squad_criteria_test.cpp` (CTest `module_gameplay_social_squad_criteria`).
 
 ## Contract dùng
 

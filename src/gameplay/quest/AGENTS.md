@@ -228,8 +228,8 @@ map, quái dưới đây chỉ để đối chiếu, bot tra `quests_of_kind(int
 
 Hành vi:
 
-- `ready(io)`: như Nghĩa Quân, thêm uy danh ≥ 20 khi chưa có nhiệm vụ Hải Tặc, **không ở trong đội** (bản đầu chỉ chơi một
-  mình: đồng đội nhận kèm mà không tự trả được thì cả đội kẹt), và không ở trạng thái WEAK hay STOP bên dưới.
+- `ready(io)`: như Nghĩa Quân, thêm uy danh ≥ 20 khi chưa có nhiệm vụ Hải Tặc, **không ở trong đội nào ngoài đội do
+  `Ports::squad` lập** (đội của người vận hành: đồng đội nhận kèm mà không tự trả thì cả đội kẹt), và không ở trạng thái WEAK hay STOP bên dưới.
 - Bấm NPC mà hết `reply_ms` không có hội thoại thì bấm lại một lần; vẫn không có thì tạm thôi.
 - Nhận (1) khi N > 0 và (`pirate_max_per_day` là 0 hoặc `6 - N` < `pirate_max_per_day`). N không đọc được thì không nhận, tạm thôi.
 - Săn: `Hunter::hunt({target_map, target_id, target_count, 0, 0, "pirate <T>", true})`. `special = true` vì nhiệm vụ chỉ đích danh
@@ -262,7 +262,7 @@ nhiệm vụ khác.
   đa 5 phút giao tranh gần nhất (hai đòn cách nhau quá 10 giây thì không tính khoảng giữa); `hp-max` là RoleData 17. Hai số nhân
   nhau vì thắng hay thua là so thời gian hạ hải tặc với thời gian sống sót.
 - Thua thì ghi lại `strength`, cấp, máu tối đa, đồ đang mặc, rồi vào **WEAK**: giữ nhiệm vụ, `ready` sai, để hoạt động khác lên cấp
-  và Outfitter mua, cường hóa đồ. Contract nối tiếp thêm hướng tìm đội.
+  và Outfitter mua, cường hóa đồ. Có `pirate_party` thì tìm đội trước (mục "Đi săn theo đội").
 - Chỉ đánh lại khi đủ **cả hai**: có ít nhất một thứ đã đổi so với lần thua (cấp, máu tối đa, món đang mặc hoặc cấp cường hóa), và
   `strength` ≥ lần thua có `strength` lớn nhất × (1 + `pirate_stronger_percent` / 100). Điều kiện đầu chặn trường hợp chỉ là số đo
   dao động. Chờ lâu không đủ để đánh lại. Lúc đánh lại ghi `pirate=RETRY` nêu đã đổi gì.
@@ -284,8 +284,72 @@ Log (mỗi dòng một sự kiện, khóa cố định để thống kê):
 - `pirate=STOP reason=no-option task= monster= losses=<n>`, kèm một dòng `pirate=LOSS-HISTORY` cho mỗi lần thua (cùng số liệu `LOSE`).
 
 Khóa hành vi: `activity_pirate` (bộ não), `pirate_max_per_day`, `pirate_unfit`, `pirate_cancel_max`, `pirate_recheck_ms`,
-`pirate_wait_max_ms`, `pirate_fight_max_ms`, `pirate_stronger_percent`, `pirate_weak_max_ms`, cùng các khóa chung như Nghĩa Quân. Cấp, uy danh
+`pirate_wait_max_ms`, `pirate_fight_max_ms`, `pirate_stronger_percent`, `pirate_weak_max_ms`, `pirate_party`, `pirate_fight_goal_ms`,
+`pirate_party_every_ms`, `pirate_party_wait_ms`, `pirate_party_outing_ms`, `pirate_rally_ms`, cùng các khóa chung như Nghĩa Quân. Cấp, uy danh
 20, 6 lượt, mã lựa chọn và chữ "Tổng số lượt còn lại" là luật server, thành hằng có trích dẫn.
+
+#### Đi săn theo đội (contract đội Hải Tặc)
+
+Chỉ khi `pirate_party` bật và có `Ports::squad`. Quest gọi và tick `Squad` như Gatherer, không tự gửi gói đội.
+
+Server xử lý đội (`c0f5a92`):
+
+- Bất kỳ ai trong đội cũng bấm nhận được. Server xét từng thành viên: chưa giữ nhiệm vụ Hải Tặc, cấp ≥ 50 và trong khoảng của
+  nhiệm vụ, uy danh ≥ 20, còn lượt, đã vào phái, cùng map với người bấm. Một người hỏng thì không ai nhận; đạt thì cả đội nhận **cùng
+  nhiệm vụ** (`P:211-262, 575-602`). Không có luật chênh cấp ngoài khoảng cấp của nhiệm vụ.
+- Hủy và trả chỉ tính cho người bấm; mỗi người mất lượt của mình và nhận **đủ** thưởng nhiệm vụ, không chia (`P:544-563, 662-800`).
+- Hải tặc chết: người đánh đòn cuối và mọi đồng đội cùng map, cách xác ≤ 2000, còn sống đều được tính (`MonsterDeadHelper.cs:698-788`).
+  Chết trước lúc đó thì không được. EXP quái: người dứt điểm phần đầy đủ, người khác 60%.
+- Tối đa 6 người (`KTTeamManager.cs:17`). Đội giữ nguyên khi đổi map và khi chết; chỉ tan khi rời, thoát game, hoặc vào map cấm
+  đội (`KPlayer_Events.cs:611-680, 855-858`; `KTLogic.cs:889-893`). 7 thành có NPC và 7 map hải tặc cấp 50 đều cho phép đội.
+- Trở ngại của #101 (đội tan khi qua cổng vì worker đăng nhập lại) không còn theo code: đổi map giữ nguyên kết nối (architecture §2.2).
+
+Một mình hay theo đội:
+
+- `need_damage = ceil(max_hp / (dps × pirate_fight_goal_ms / 1000))`. `max_hp` là `MonsterSpawn::max_hp` của hải tặc: nhiệm vụ đang giữ,
+  hoặc lớn nhất trong các nhiệm vụ hợp cấp khi chưa nhận. `dps` như phần "Khi thua", cần ít nhất 60 giây giao tranh. Thiếu
+  một trong hai số thì chưa kết luận: `need_damage = 1`.
+- `need_after_loss`: 1 khi chưa thua nhiệm vụ nào cùng khoảng cấp. Đã thua thì là số `n` nhỏ nhất, lớn hơn số người của lần thua gần
+  nhất, mà `dps × n × (n × hp-max)` đủ mức `pirate_stronger_percent` so với `strength` lớn nhất đã thua. Nếu bản thân đã mạnh hơn
+  đủ mức với đúng số người cũ thì giữ số người cũ.
+- `need = max(need_damage, need_after_loss)`: 1 thì đánh một mình; 2–6 thì tìm đội; trên 6 thì WEAK, làm việc khác để mạnh lên.
+- Thua một mình thì tìm đội ngay ở giờ hẹn kế tiếp. Trong lúc chưa tới giờ hẹn hoặc không đủ người, hoạt động khác vẫn chạy nên
+  bot vẫn lên cấp và nâng đồ. Mạnh lên đủ để `need` về 1 thì lại đánh một mình.
+
+Gặp nhau, không cần bot nào biết bot nào:
+
+1. **Giờ hẹn:** mốc `now_ms - now_ms % pirate_party_every_ms`. Cần đội thì `ready` chỉ đúng trong `pirate_party_wait_ms` đầu của mốc, hoặc
+   khi đã trong đội. Các bot cùng máy có chung đồng hồ (`steady_clock`) nên cùng mốc, kể cả khác worker.
+2. **Chỗ hẹn:** NPC nhận nhiệm vụ ở map có mã nhỏ nhất trong các chỗ đặt mà cấp vào được và cho lập, mời, vào đội. Ai cũng tính ra
+   cùng chỗ.
+3. Tới nơi thì đọc số lượt còn lại trước; hết lượt thì tạm thôi, không vào đội. Còn lượt thì `squad.gather` với khoảng cấp của
+   nhiệm vụ và `need`.
+4. **Đủ người** (`view().complete`): còn giữ nhiệm vụ Hải Tặc cũ thì hủy (mất 1 lượt, tính vào `pirate_cancel_max`), vì server không cho
+   đội nhận khi có người đang giữ. Không được phép hủy thì không tìm đội từ đầu. Chỉ hủy khi đội đã đủ, để không mất lượt vô ích.
+5. Đội trưởng chờ `reply_ms` rồi bấm nhận; hỏng thì thử lại mỗi `social_retry_ms`. Thành viên không bấm, chờ gói 125.
+6. Hết `pirate_party_wait_ms` chưa đủ người: `squad.leave()`, chờ mốc sau. Đủ người mà hết thêm một `pirate_party_wait_ms` chưa nhận được
+   nhiệm vụ cũng vậy (có người không đủ điều kiện).
+
+Cùng đánh:
+
+- Mỗi bot tự đi tới map (Mover) và tự đánh (Hunter), không cần đi theo nhau. Tới gần thì dừng ở ngoài tầm đuổi 600 của hải tặc.
+- Bắt đầu khi mọi thành viên đang online đã có mặt (cùng map, còn sống, cách chỗ xuất hiện ≤ 1500 theo 50023). Hết
+  `pirate_rally_ms` thì đánh nếu số người có mặt ≥ `need`, không thì giải tán, giữ nhiệm vụ.
+- **Một người chết mà đội còn người đánh:** chưa phải thua, log `pirate=DOWN`; hồi sinh rồi quay lại, vẫn là trận đó. Hải tặc chết lúc
+  nó chưa về kịp thì nó không được tính: log `pirate=MISSED`, nhiệm vụ còn giữ, xử lý như bước 4 ở lần gom đội sau.
+- **Rớt mạng hoặc rời đội:** server bỏ người đó khỏi đội. Còn ≥ `need` người thì đánh tiếp, thiếu thì đánh nốt trận đang dở rồi giải tán.
+- **Tụt lại hoặc bận việc khác:** không chờ quá `pirate_rally_ms`; bot đang bận thì không tới giờ hẹn, không ai chờ nó.
+- **Đội thua** khi trận đã bắt đầu, hải tặc còn sống mà không thành viên nào còn sống trong 2000 quanh nó suốt 10 giây (hai lần
+  50023): `why=wipe`; hoặc quá `pirate_fight_max_ms`. Mỗi bot tự ghi `strength = dps × n × tổng hp-max của đội`.
+- Đội thua một lần thì giải tán. Lần sau `need_after_loss` tăng, tức là phải thêm người, hoặc cả nhóm phải mạnh hơn. `pirate=RETRY` ghi
+  cả `size:<cũ>><mới>`. Đã 6 người mà chưa mạnh hơn thì WEAK, rồi STOP như phần "Khi thua".
+
+Giải tán (`squad.leave()`, mỗi bot tự rời) khi: hết `pirate_party_outing_ms` và không còn trận hay nhiệm vụ chờ trả; hết lượt hoặc đạt
+`pirate_max_per_day`; đội thua; còn ít hơn `need`; `set_active(false)` hay config tắt. Trả xong mà còn giờ, còn lượt thì cả đội ở lại chỗ
+hẹn nhận nhiệm vụ tiếp.
+
+Log thêm: `pirate=SEEK need= need-damage= need-loss= dps= max-hp= until=`, `pirate=SQUAD size= leader= levels=`,
+`pirate=RALLY present= size=`, `pirate=DOWN`, `pirate=MISSED`, `pirate=DISBAND reason=`. `WIN`, `LOSE` có thêm `size=`.
 
 Tiêu chí xong (cờ `KTMBOT_PIRATE_CRITERIA`; PR cài đặt bỏ điều kiện): `tests/pirate_criteria_test.cpp` (CTest
 `module_gameplay_quest_pirate_criteria`).
