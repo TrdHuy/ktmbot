@@ -117,6 +117,17 @@ nên dashboard khởi động lại không phải khởi động lại worker. W
 - Trường đọc được: `state`, `ticket`, `watchTicket`, `error` (câu tiếng Việt từ API). `key` nhớ trong biến của trang, không lưu vào máy: tải lại
   trang là mất chỗ, phải chờ hết hạn giữ chỗ.
 
+**Client dòng lệnh.** `scripts/control_client.py` nói đúng giao thức trên qua dashboard, để thử khi chưa có client đồ họa:
+
+```sh
+python3 scripts/control_client.py http://127.0.0.1:9196 <cụm> <bot>
+python3 scripts/control_client.py http://127.0.0.1:9196 <cụm> <bot> --run "take; near; talk; return"
+```
+
+Có `take`, `return`, `near`, `move`, `attack`, `talk`, `say`, `buy`, `raw`, `drop` (giả mất mạng); gõ `help` để xem hết. Đi theo đường thẳng, không
+tránh vật cản. Thoát kiểu nào cũng trả nhân vật; bị kill thì worker tự trả sau `link_grace_ms`. Chạy lại chương trình là một lượt mới vì khóa
+chỉ nằm trong bộ nhớ. `--insecure` dùng cho dashboard https có chứng chỉ tự ký.
+
 **Hiện trên dashboard.** Đọc các dòng `bot-control=` trong log worker (`collector.py`), như các dòng `bot-session=`. Mỗi bot trong
 `/api/state` và `/api/bot` có thêm hai trường, `null` khi không có:
 

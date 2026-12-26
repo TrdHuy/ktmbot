@@ -57,6 +57,7 @@ class FakeHub:
         self.socket.listen(4)
         self.port = self.socket.getsockname()[1]
         self.received, self.closed, self.gone = b'', threading.Event(), threading.Event()
+        self.on_take = b''   # phát một lần khi nhận TAKE (loại 17)
         threading.Thread(target=self.run, daemon=True).start()
 
     def run(self):
@@ -86,6 +87,9 @@ class FakeHub:
             if not data:
                 break
             self.received += data
+            if self.on_take and b'\x11' in self.received:
+                conn.sendall(self.on_take)
+                self.on_take = b''
         conn.close()
 
     def stop(self):
@@ -295,7 +299,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(client.status, 403)
         client.close()
 
-    def test_forwards_exact_records_and_ignores_client_data(self):
+    def test_forwards_exact_records_and_viewer_reaches_no_hub_byte(self):
         records = [record(0, bytes(range(256)) * 300), record(1, b'\x05\0\0\0\x6b\0'), record(2, b''), record(0, b'live'), record(3, 'chậm'.encode())]
         records.pop()   # giữ kết nối mở để thử dữ liệu lên
         hub = self.serve_hub(records)
@@ -306,15 +310,14 @@ class WatchTest(unittest.TestCase):
         for item in records:
             self.assertEqual(client.message(), (2, item))
         until(lambda: hub.received == b'WATCH bot1\n')
-        client.send(2, b'goi-gia-len-server')
-        client.send(1, b'text')
-        client.send(0, b'cont')
+        client.send(2, record(18, b'\x6b\0goi-game'))    # chưa có quyền điều khiển
         client.send(9, b'hi')
         self.assertEqual(client.message(), (10, b'hi'))
+        client.send(2, b'goi-gia-len-server')
+        opcode, payload = client.message()
+        self.assertEqual((opcode, struct.unpack('>H', payload[:2])[0]), (8, 1002), 'dữ liệu lạ thì đóng')
         time.sleep(.3)
         self.assertEqual(hub.received, b'WATCH bot1\n', 'không byte nào của trình duyệt tới hub')
-        client.send(8, struct.pack('>H', 1000))
-        self.assertEqual(client.message()[0], 8)
         client.close()
 
     def test_end_record_closes_websocket(self):

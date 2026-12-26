@@ -234,6 +234,16 @@ int main(int argc,char** argv){try{
         r.take_off(50);r.remove(50);r.arrive();
         check(r.closed.front()=="mount.toggle-"&&!r.riding()&&r.count(50046)==1,"đóng ý định, đi bộ tới nơi");r.quiet("hết hạn lúc chờ");
     }
+    {   // Người giành quyền (#294) đúng lúc bot đang chờ lên ngựa: server trả lời là nhường xong ngay, không đợi hết giờ chờ. Người
+        // xuống ngựa rồi trả lại: bộ não dựng lại thấy đúng là đang đi bộ, qua 15 giây khóa của server thì lại cưỡi được.
+        Rig r({Rig::row(50,gift,slot,month)});r.mute=true;r.go(6000);r.run(200);check(r.count(50046)==1&&!r.open.empty(),"đang chờ lên ngựa");
+        r.brain->yield_control(true);r.run(200);r.last=r.now;r.rate(true);r.text(50046,"17:1");r.mute=false;r.run(200);
+        check(r.open.empty()&&r.closed.back()=="mount.toggle+","nhường xong ngay khi server cho lên ngựa");
+        r.run(5000);check(r.count(107)==0&&r.count(50046)==1,"đã nhường thì không đi, không lên xuống ngựa");
+        r.run(11000);r.rate(false);r.last=r.now;r.text(50046,"17:0");r.run(16000);
+        r.brain->yield_control(false);r.with([&](c::GameIo& io){r.brain->control_returned(io);});
+        r.go(6000);r.arrive();check(r.riding()&&r.count(50046)==2&&r.denied==1,"nhận lại: lên ngựa đúng một lần");r.quiet("người điều khiển");
+    }
     std::cout.rdbuf(old);
     std::cout<<"gameplay-mount-gift=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-mount-gift=FAIL "<<e.what()<<"\n";return 1;}}

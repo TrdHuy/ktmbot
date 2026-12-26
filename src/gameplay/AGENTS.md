@@ -233,7 +233,7 @@ Bot ngồi hồi và hồi sinh về thành ở mọi chế độ PK, kể cả 
 không làm cả hai, nên bot chết sẽ nằm mãi. Server cho làm: ngồi (`KT_TCPHandler_Action.cs`) và nút "Về thành" (`KT_TCPHandler_Revive.cs`, lựa
 chọn 1) không xét chế độ PK. Server chỉ từ chối hồi sinh tại chỗ (lựa chọn 2, 3) ở chế độ sự kiện `Custom`, và bot không dùng hai lựa chọn đó.
 
-Tiêu chí xong: `gameplay_control_criteria` và phần còn phải thêm ở `src/worker/AGENTS.md`, mục "Tiêu chí xong".
+Tiêu chí xong: `gameplay_control_criteria`.
 
 ## Contract thao tác treo (KiemTheMobile#250)
 

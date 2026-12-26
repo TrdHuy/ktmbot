@@ -438,6 +438,13 @@ public:
             for(int buff:recovery_buffs(*data_))recovery_buffs_.insert(buff);
         }
     }
+    // Thay bản cũ trong cùng phiên (contract make_survival, previous).
+    void inherit(const Reflexes& old){
+        bound_=old.bound_;revive_offer_=old.revive_offer_;recovery_.keep_limits(old.recovery_);
+        bag_bound_at_=old.bag_bound_at_;bag_rewritten_at_=old.bag_rewritten_at_;bag_rewritten_=old.bag_rewritten_;
+        sequence_=old.sequence_;   // mã ý định không trùng trong một phiên
+    }
+    void end_rest(const GameIo& io)override{recovery_.end_sit(io.finish);}
     void set_behavior_config(std::shared_ptr<const BehaviorConfig> config)override{config_=std::move(config);}
     [[nodiscard]] bool needs_control()const override{return control_||potion_.active()||food_||buying_||recovery_.active();}
     void set_focus(const std::optional<ActivityFocus>& focus)override{
@@ -502,8 +509,9 @@ public:
 };
 } // namespace
 
-// previous: contract KiemTheMobile#294, PR cài đặt mới dùng.
-std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports,const Survival*){
-    return std::make_unique<Reflexes>(std::move(data),ports.mover,ports.buyer,ports.clicks,ports.rider);
+std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports,const Survival* previous){
+    auto out=std::make_unique<Reflexes>(std::move(data),ports.mover,ports.buyer,ports.clicks,ports.rider);
+    if(const auto* old=dynamic_cast<const Reflexes*>(previous))out->inherit(*old);
+    return out;
 }
 } // namespace ktmbot::gameplay::survival

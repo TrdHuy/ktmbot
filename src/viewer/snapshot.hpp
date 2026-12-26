@@ -41,6 +41,8 @@ public:
         max_frames_ = max_frames;
     }
     void set_state_commands(std::set<int> commands) { state_commands_ = std::move(commands); }
+    // Trạng thái của chính nhân vật thêm cho người điều khiển (#294, FeedOptions::control_state_commands).
+    void set_own_commands(std::set<int> commands) { own_commands_ = std::move(commands); }
     void clear();
     void begin(Record role);
     void enter_map(Record entry);
@@ -71,6 +73,7 @@ private:
     void trim();
     // Khung trạng thái nhân vật (#237).
     void add_state(int command, std::span<const std::uint8_t> body, Record record);
+    bool add_own(int command, std::span<const std::uint8_t> body, Record& record);
     bool add_task(int command, std::span<const std::uint8_t> body, Record& record);
     void drop_state(Iterator it);
     bool drop_state_key(const Key& key);
@@ -79,7 +82,8 @@ private:
     Record role_, entry_;
     std::list<Entry> tail_;
     std::map<Key, Iterator> latest_;
-    std::set<int> state_commands_;
+    std::set<int> state_commands_, own_commands_;
+    std::int64_t own_ = 0;  // role của phiên, trường 1 của 104
     std::list<Entry> state_;
     std::map<Key, Iterator> state_latest_;
     std::map<std::int64_t, std::int64_t> done_tasks_;  // id nhiệm vụ -> db id của lần trả mới nhất trong phiên (#242)

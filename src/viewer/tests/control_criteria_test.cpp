@@ -1,6 +1,8 @@
 // Tiêu chí xong của contract người điều khiển bot (KiemTheMobile#294) cho kênh xem: AGENTS.md, mục cùng tên.
-// Socket thật vào hub trên loopback; test đóng vai worker. PR cài đặt bỏ cờ KTMBOT_CONTROL_CRITERIA.
+// Socket thật vào hub trên loopback; test đóng vai worker.
 #include "../contract/viewer.hpp"
+#include <ktmcore/session/world.hpp>
+#include <ktmcore/state/abilities.hpp>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -9,12 +11,14 @@
 #include <chrono>
 #include <cstdio>
 #include <functional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 using namespace ktmbot::viewer;
 namespace c = ktmbot::contracts;
+namespace s = ktmcore::serialization;
 using Bytes = std::vector<std::uint8_t>;
 using Kind = c::ControlRequest::Kind;
 
@@ -153,6 +157,26 @@ void controller_and_viewers() {
         for (const auto& [type, content] : one_client->records) CHECK(content.find("key-A") == std::string::npos && content.find(kKey) == std::string::npos);
 }
 
+// Trả lời HELLO chỉ có trạng thái. Lý do của lượt trước mà lọt vào thì client TAKE ngay sau HELLO tưởng mình bị từ chối.
+void hello_answer_has_no_old_reason() {
+    using S = c::ControlState;
+    for (const auto& [state, code] : {std::pair{S::bot, c::ControlCode::released}, {S::bot, c::ControlCode::link_lost}, {S::bot, c::ControlCode::idle},
+                                      {S::bot, c::ControlCode::busy}, {S::returning, c::ControlCode::idle}}) {
+        Rig r;
+        Client before(r.hub->port());
+        r.clients = {&before};
+        before.put(kInputHello);
+        CHECK(r.until([&] { return before.count(kRecordControl) == 1; }));
+        r.state(state, state == S::bot ? "" : "key-A", code);
+        CHECK(r.until([&] { return before.count(kRecordControl) == 2; }));
+        Client next(r.hub->port());
+        r.clients = {&before, &next};
+        next.put(kInputHello); next.take("key-B");
+        CHECK(r.until([&] { return next.count(kRecordControl) == 1 && r.asked(Kind::take, "key-B"); }));
+        CHECK(next.told({state == S::bot ? "\"state\":\"bot\"" : "\"state\":\"returning\"", "\"mine\":false", "\"code\":\"\"", "\"text\":\"\""}));
+    }
+}
+
 void lost_link_is_reported_once() {
     Rig r;
     {
@@ -189,8 +213,10 @@ void notices_keep_stream_order() {
     for (const auto& [type, content] : driver.records) {
         if (type == kRecordControl) for (const char* s : {"yielding", "human", "returning"}) if (content.find("\"state\":\"" + std::string(s) + "\"") != std::string::npos) order += std::string(s) + " ";
         if (type == kRecordControl && content.find("\"code\":\"idle\"") != std::string::npos && content.find("\"state\":\"bot\"") != std::string::npos) order += "bot ";
-        if ((type == kRecordServer || type == kRecordBot) && content.size() == 8) order += content.substr(6) + " ";
+        if ((type == kRecordServer || type == kRecordBot) && content.size() == 8 && content[6] != 8)   // trừ 104
+            order += content.substr(6) + " ";
     }
+    if (order != "yielding S1 B1 human S2 returning B2 S3 bot B3 ") std::fprintf(stderr, "thứ tự: %s\n", order.c_str());
     CHECK(order == "yielding S1 B1 human S2 returning B2 S3 bot B3 ");
 }
 
@@ -269,8 +295,7 @@ void flood_is_dropped() {
     CHECK(!driver.eof);
 }
 
-// Người xem vào sau khi bot đổi map vẫn biết hồi chiêu, buff, PK, ngựa của nhân vật, bản mới nhất. Phần gộp theo kỹ năng của
-// 45011, 45015, 45024 cần body thật nên PR cài đặt thêm ca dùng ktmcore như viewer_quest_forge_criteria.
+// Người xem vào sau khi bot đổi map vẫn biết hồi chiêu, buff, PK, ngựa của nhân vật, bản mới nhất.
 void snapshot_keeps_own_state() {
     Rig r;
     r.feed->frame(Direction::server_to_bot, 151, text("7:1:0"));
@@ -290,16 +315,102 @@ void snapshot_keeps_own_state() {
     }
     CHECK(pk > 0 && horse > 0 && pk < map && horse < map);
 }
+
+// Phát lại ảnh chụp và phát lại cả phiên bằng đúng luật client (ktmcore World) phải cho cùng hồi chiêu, hiệu ứng, PK, ngựa.
+using I = std::int64_t;
+const s::Schema& layouts() {
+    static const s::Schema all = [] {
+        s::Schema x;
+        ktmcore::session::install_world_layouts(x);
+        x.insert_or_assign("g2_c_skill_cooldown", s::Layout{{"int", "long", "int"}, {}});
+        x.insert_or_assign("g2_c_sprite_buff", s::Layout{{"int", "int", "int", "long", "long", "int", "int", "text"}, {}});
+        return x;
+    }();
+    return all;
+}
+std::string dump(const s::Value& v) {
+    std::string out;
+    if (const auto* n = std::get_if<I>(&v.data)) out = std::to_string(*n);
+    else if (const auto* list = std::get_if<s::List>(&v.data)) for (const auto& one : *list) out += "[" + dump(one) + "]";
+    else if (const auto* row = std::get_if<s::Object>(&v.data)) for (const auto& [k, one] : *row) out += std::to_string(k) + "=" + dump(one) + ";";
+    return out;
+}
+std::string replay(const std::vector<s::Frame>& frames) {
+    ktmcore::session::World world;
+    s::List skills;
+    for (I id = 1; id <= 4; ++id) skills.push_back(s::Value{s::Object{{2, {id}}, {3, {I(1)}}, {4, {id == 4 ? I(500) : I(0)}}, {5, {id == 4 ? I(900) : I(0)}}}});
+    // Vào game đã có sẵn hồi chiêu của kỹ năng 4 và hiệu ứng 14.
+    s::List buffs{s::Value{s::Object{{1, {I(14)}}, {2, {I(1)}}, {3, {I(9)}}, {4, {I(1)}}, {5, {I(0)}}, {6, s::Value{}}}}};
+    world.bind({{1, {I(7)}}, {5, {I(5)}}, {10, {I(0)}}, {11, {I(0)}}, {12, {I(38)}}, {28, {skills}}, {36, {buffs}}, {51, {I(0)}}, {54, {I(0)}}});
+    for (const auto& f : frames) (void)world.receive(f, layouts(), true, 0);
+    for (auto& [tag, skills_now] : world.character.role.fields) if (tag == 28)   // chưa hồi chiêu thì thời lượng không có nghĩa
+        for (auto& one : std::get<s::List>(skills_now.data)) {
+            auto& row = std::get<s::Object>(one.data);
+            const auto idle = std::any_of(row.begin(), row.end(), [](const auto& f) { return f.first == 4 && f.second == s::Value{I(0)}; });
+            if (idle) for (auto& [k, v] : row) if (k == 5) v = s::Value{I(0)};
+        }
+    std::string out;
+    for (int tag : {10, 11, 28, 51, 54}) for (const auto& [k, v] : world.character.role.fields) if (k == tag) out += std::to_string(tag) + ":" + dump(v) + "\n";
+    // Thứ tự hiệu ứng trong danh sách không có nghĩa.
+    std::vector<std::string> on;
+    for (const auto& b : ktmcore::state::effects(world.character.role, 36)) on.push_back(std::to_string(b.id) + "/" + std::to_string(b.start) + " ");
+    std::sort(on.begin(), on.end());
+    for (const auto& b : on) out += b;
+    return out;
+}
+void snapshot_replays_to_the_same_state() {
+    std::mt19937 random(294);
+    const auto pick = [&](int n) { return I(random() % unsigned(n)); };
+    for (int round = 0; round < 40; ++round) {
+        Rig r;
+        std::vector<s::Frame> all;
+        const auto put = [&](int command, const char* layout, s::Object row, const std::string& plain_text = {}) {
+            s::Frame f{command, text(plain_text)};
+            if (layout) f.body = *s::encode_message(layouts(), layout, row);
+            r.feed->frame(Direction::server_to_bot, command, f.body);
+            all.push_back(std::move(f));
+        };
+        for (int i = 0; i < 60; ++i) {
+            const I now = 1000 + i, id = 1 + pick(4);
+            switch (pick(8)) {
+            case 0: case 1: put(45011, "g2_c_skill_cooldown", {{1, {id}}, {2, {now}}, {3, {I(3000)}}}); break;
+            case 2: put(45024, nullptr, {}, id < 3 ? std::to_string(id) + ":4" : "4"); break;
+            case 3: case 4: put(45015, "g2_c_sprite_buff", {{1, {I(7)}}, {2, {10 + id}}, {3, {I(1)}}, {4, {now}}, {5, {I(60)}}, {6, {I(1)}}, {7, {pick(2)}}, {8, {std::string{}}}}); break;
+            case 5: put(151, nullptr, {}, "7:" + std::to_string(pick(5)) + ":1"); break;
+            case 6: put(50046, nullptr, {}, "7:" + std::to_string(pick(2))); break;
+            default: put(152, nullptr, {}, "7:" + std::to_string(pick(9))); r.feed->frame(Direction::server_to_bot, 123, text("map")); break;
+            }
+        }
+        // Hiệu ứng, PK của người khác không lẫn vào trạng thái nhân vật và mất theo map như trước.
+        r.feed->frame(Direction::server_to_bot, 151, text("9:4:1"));
+        r.feed->frame(Direction::server_to_bot, 123, text("map-cuoi"));
+        Client late(r.hub->port());
+        r.clients = {&late};
+        CHECK(r.until([&] { return late.count(kRecordLive) == 1; }));
+        std::vector<s::Frame> kept;
+        for (const auto& [type, content] : late.records) {
+            if (type != kRecordServer) continue;
+            const int command = std::uint8_t(content[4]) | (std::uint8_t(content[5]) << 8);
+            CHECK(!content.ends_with("9:4:1"));
+            if (command != 104 && command != 123) kept.push_back({command, text(content.substr(6))});
+        }
+        CHECK(kept.size() <= 4 + 1 + 4 + 3);
+        CHECK(replay(kept) == replay(all));
+        if (replay(kept) != replay(all)) { std::fprintf(stderr, "vòng %d\n--- ảnh chụp\n%s\n--- cả phiên\n%s\n", round, replay(kept).c_str(), replay(all).c_str()); return; }
+    }
+}
 } // namespace
 
 int main() {
     controller_and_viewers();
+    hello_answer_has_no_old_reason();
     lost_link_is_reported_once();
     notices_keep_stream_order();
     reconnect_takes_before_loading();
     bad_input();
     flood_is_dropped();
     snapshot_keeps_own_state();
+    snapshot_replays_to_the_same_state();
     if (failures) return 1;
     std::puts("viewer-control-criteria=PASS");
     return 0;

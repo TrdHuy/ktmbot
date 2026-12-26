@@ -195,6 +195,20 @@ struct Bot {
     bool activity_known = false;
     std::string activity;
     std::uint64_t next_config = 0;
+    // Người điều khiển bot (AGENTS.md, mục cùng tên). key là khóa lượt: không bao giờ vào log.
+    struct Control {
+        contracts::ControlState state = contracts::ControlState::bot;
+        std::string key, by;
+        contracts::ControlCode ending = contracts::ControlCode::none;   // returning: vì sao trả
+        bool linked = false;                          // kết nối của người điều khiển còn sống
+        bool driven = false;                          // từ lúc giao hoặc nối lại đã có gói đầu tiên của người
+        bool settled = false;                         // mất kết nối: đã dọn xong những gì họ để dở
+        std::uint64_t asked_at = 0, since = 0;        // lúc xin, lúc được giao
+        std::uint64_t lost_at = 0, input_at = 0, transfer_at = 0;
+        std::uint64_t packets = 0, dropped = 0;
+        std::map<contracts::ControlCode, std::uint64_t> told;   // lần báo bỏ gói gần nhất theo mã
+    } control;
+    std::map<std::string, std::string> open_ops;      // ý định phiên này đã mở mà chưa có kết quả rõ -> loại, cho dòng log từ chối
     contracts::StartIntent start;
     contracts::FinishIntent finish;
     contracts::Send send;
@@ -232,12 +246,16 @@ private:
             if (now - last_lease_ >= 800) { last_lease_ = now; renew(); }
             tidy();
             for (auto& [id, bot] : active_) refresh_config(*bot, now);
-            p_.connections.wait(30);
+            // Có người đang lái: gói của họ tới qua FrameTap, không đánh thức được wait nên chờ ngắn hơn.
+            const bool driven = std::any_of(active_.begin(), active_.end(), [](const auto& row) {
+                return row.second->control.state == contracts::ControlState::human && row.second->control.linked; });
+            p_.connections.wait(driven ? 10 : 30);
             for (auto& [id, bot] : active_) poll(*bot);
             for (auto& [id, bot] : active_) (void)flush(*bot);
             drain();
             for (auto& [id, bot] : active_) tick(*bot);
             if (p_.frames) p_.frames->poll();
+            for (auto& [id, bot] : active_) control(*bot);
             std::uint64_t online = 0;
             for (const auto& [id, bot] : active_)
                 if (bot->connection->phase() == contracts::ConnectionPhase::online) ++online;
@@ -554,6 +572,7 @@ private:
                                                 " y=" + std::to_string(at.y) + " level=" + std::to_string(at.level) +
                                                 " generation=" + std::to_string(identity.connection_generation));
             set_status(*self, "online");
+            control_notice(*self);
         };
         // Server đã gửi 123: kết nối luôn làm theo (cùng socket). Worker chỉ hỏi bộ não lần đổi map này có phải do
         // nó (cổng, Xa Phu, hồi sinh) để ghi lý do; không khớp thì lý do là server.
@@ -588,6 +607,9 @@ private:
         // Không do người vận hành thì bot ra ngoài game (disconnected) và chờ người vận hành tắt rồi bật lại.
         hooks.on_ended = [this, self](const contracts::SessionIdentity& old, const contracts::SessionEnd& end) {
             const auto cause = std::string(contracts::session_end_cause_name(end.cause));
+            const bool stopping = end.cause == contracts::SessionEndCause::operator_stop ||
+                                  end.cause == contracts::SessionEndCause::lease_lost;
+            end_control(*self, stopping ? contracts::ControlCode::stopped : contracts::ControlCode::session_ended);
             if (self->online) {
                 const auto at = where(*self);
                 session_line(*self, "logout", "bot=" + self->record.id + " role=" + std::to_string(old.role_id) +
@@ -611,8 +633,6 @@ private:
             } catch (const std::exception& e) {
                 journal_error(*self, "session-end", e.what());
             }
-            const bool stopping = end.cause == contracts::SessionEndCause::operator_stop ||
-                                  end.cause == contracts::SessionEndCause::lease_lost;
             if (self->sink) self->sink->disconnected(stopping ? "bot dừng" : "bot mất kết nối");
             if (!stopping && right(*self) != Right::lost) {
                 set_status(*self, "disconnected");
@@ -647,6 +667,8 @@ private:
     void bind_io(Bot& bot) {
         Bot* self = &bot;
         bot.start = [this, self](const contracts::ProtocolRequest& request, const std::string& before) {
+            // Người sắp hoặc đang điều khiển: chưa làm lúc này, không phải lỗi của bộ não.
+            if (self->control.state != contracts::ControlState::bot) throw contracts::StoreBusy("đang nhường người điều khiển");
             bool ok = false;
             try {
                 // Kết quả còn giữ phải vào kho trước mọi ý định mới.
@@ -668,6 +690,7 @@ private:
                 self->tracer->add("intent", "start=" + request.intent_id + " op=" + request.capability_id + " held=stopping");
                 throw contracts::StoreBusy("bot đang chờ dừng");
             }
+            if (ok) self->open_ops[request.intent_id] = request.capability_id;
             const auto now = monotonic_ms();
             std::ostringstream text;
             text << "start=" << request.intent_id << " op=" << request.capability_id << " admitted=" << ok
@@ -695,6 +718,7 @@ private:
                 throw;
             }
             if (later) { self->unsaved.push_back(std::move(kept)); ok = true; }
+            if (ok && outcome.phase != contracts::RequestPhase::indeterminate) self->open_ops.erase(outcome.request.intent_id);
             const std::string saved = later ? "later" : ok ? "1" : "0";
             static constexpr const char* phases[] = {"not-sent", "pending", "confirmed", "rejected", "timed-out", "indeterminate",
                                                      "superseded"};
@@ -717,6 +741,8 @@ private:
         };
         bot.send = [this, self](int command, std::span<const std::uint8_t> body) {
             if (self->stopped || !self->connection || !self->policy_allows || right(*self) != Right::mine) return false;
+            if (self->control.state == contracts::ControlState::human || self->control.state == contracts::ControlState::returning)
+                return false;
             const bool sent = self->connection->transmit(
                 ktmcore::serialization::Frame{command, ktmcore::serialization::Bytes(body.begin(), body.end())});
             std::ostringstream text;
@@ -799,6 +825,7 @@ private:
     void stop(Bot& bot, const char* reason) {
         if (bot.stopped) return;
         bot.stopped = true;
+        end_control(bot, contracts::ControlCode::stopped);
         clear_running(bot);
         try {
             bot.brain->interrupted(bot.finish);
@@ -1050,7 +1077,233 @@ private:
         bot.quarantine_due.clear();
     }
 
+    // ----- Người điều khiển bot (AGENTS.md, mục cùng tên) -----
+    using ControlState = contracts::ControlState;
+    using ControlCode = contracts::ControlCode;
+    static constexpr std::uint64_t transfer_wait_ms = 5000;   // client không trả lời 162 trong chừng này thì session trả lời thay
+    static constexpr std::uint64_t drop_notice_ms = 1000;
+
+    // Khóa hạn của tính năng; schema không có (dashboard hoặc cấu hình bản cũ) thì tính năng tắt, không có giá trị dự phòng.
+    static bool control_enabled(const Bot& bot) {
+        if (!bot.live) return false;
+        const auto& schema = bot.live->schema();
+        return schema.find("control_yield_ms") && schema.find("control_link_grace_ms") && schema.find("control_idle_ms") &&
+               schema.find("reply_ms");
+    }
+    static std::uint64_t limit(const Bot& bot, const char* key) { return std::uint64_t(bot.live->integer(key)); }
+
+    // Báo trạng thái: key rỗng là mọi người xem, có key là riêng người đó (yêu cầu bị từ chối).
+    static void control_notice(Bot& bot, ControlCode code = ControlCode::none, const std::string& key = {}) {
+        if (!bot.sink) return;
+        const auto at = where(bot);
+        contracts::ControlNotice n;
+        n.key = key;
+        n.state = bot.control.state;
+        n.code = code;
+        n.holder = bot.control.key;
+        n.by = bot.control.by;
+        n.linked = bot.control.linked;
+        n.map = at.map;
+        n.x = at.x;
+        n.y = at.y;
+        if (control_enabled(bot)) {
+            n.yield_ms = bot.live->integer("control_yield_ms");
+            n.link_grace_ms = bot.live->integer("control_link_grace_ms");
+            n.idle_ms = bot.live->integer("control_idle_ms");
+        }
+        bot.sink->control_notice(n);
+    }
+    static void control_line(const Bot& bot, const char* what, const std::string& by, const std::string& rest = {}) {
+        say(std::cout, bot.journal, std::string("bot-control=") + what + " bot=" + bot.record.id + " by=" + by + rest);
+    }
+    static std::string code_field(ControlCode code) { return " code=" + std::string(contracts::control_code_name(code)); }
+    static std::string waiting(const Bot& bot) {
+        std::string out;
+        for (const auto& [id, op] : bot.open_ops) out += (out.empty() ? "" : ",") + op;
+        return out.empty() ? "none" : out;
+    }
+    void refuse(Bot& bot, const std::string& key, const std::string& by, ControlCode code) {
+        control_line(bot, "refused", by, code_field(code) + " waiting=none");
+        control_notice(bot, code, key);
+    }
+    // Đang xin mà không giao được: bot chơi tiếp như chưa có gì. Một thông báo chung, vì mọi người đã thấy yielding.
+    void stop_yielding(Bot& bot, ControlCode code, bool refused) {
+        const auto by = bot.control.by;
+        const auto held = waiting(bot);
+        bot.control = {};
+        if (!bot.brain_failed) bot.brain->yield_control(false);
+        if (refused) control_line(bot, "refused", by, code_field(code) + " waiting=" + held);
+        else control_line(bot, "bot", by, code_field(code) + " held-ms=0 packets=0 dropped=0 map=" + std::to_string(where(bot).map));
+        control_notice(bot, code);
+    }
+    // Hết lượt: state bot, và dòng log tổng kết.
+    void finish_control(Bot& bot, ControlCode code) {
+        const auto old = std::exchange(bot.control, {});
+        control_line(bot, "bot", old.by, code_field(code) + " held-ms=" + std::to_string(old.since ? monotonic_ms() - old.since : 0) +
+                                             " packets=" + std::to_string(old.packets) + " dropped=" + std::to_string(old.dropped) +
+                                             " map=" + std::to_string(where(bot).map));
+        control_notice(bot, code);
+    }
+    // Phiên hết hoặc bot được cho dừng: bỏ returning, không gửi thêm gói nào, không gọi control_returned (bộ não này đã xong).
+    void end_control(Bot& bot, ControlCode code) {
+        if (bot.control.state != ControlState::bot) finish_control(bot, code);
+    }
+    void start_returning(Bot& bot, ControlCode code) {
+        bot.control.state = ControlState::returning;
+        bot.control.ending = code;
+        control_line(bot, "returning", bot.control.by, code_field(code));
+        control_notice(bot, code);
+    }
+
+    // Còn thao tác chưa rõ kết quả trong kho không; nullopt: kho bận, chưa biết.
+    std::optional<bool> unresolved(Bot& bot) {
+        try {
+            return !p_.store.unresolved_intents(bot.record.id).empty();
+        } catch (const contracts::StoreBusy& e) {
+            busy("control", e);
+            return {};
+        }
+    }
+    void take_control(Bot& bot, const contracts::ControlRequest& request) {
+        auto& c = bot.control;
+        if (c.state != ControlState::bot && c.key != request.key) return refuse(bot, request.key, request.by, ControlCode::taken);
+        if (c.state != ControlState::bot) {   // nối lại
+            const bool back = c.state == ControlState::human && !c.linked;
+            c.linked = true;
+            c.by = request.by;
+            if (c.state == ControlState::human) c.driven = c.settled = false;
+            if (back) control_line(bot, "link-back", c.by);
+            return control_notice(bot, c.state == ControlState::returning ? c.ending : ControlCode::none);
+        }
+        bool wanted = !bot.draining;
+        try { wanted = wanted && !no_longer_wanted(bot); } catch (const contracts::StoreBusy& e) { busy("control", e); }
+        if (!wanted) return refuse(bot, request.key, request.by, ControlCode::stopping);
+        if (!bot.online || bot.connection->phase() == contracts::ConnectionPhase::ended)
+            return refuse(bot, request.key, request.by, ControlCode::not_in_game);
+        if (!control_enabled(bot)) return refuse(bot, request.key, request.by, ControlCode::disabled);
+        if (bot.brain_failed && unresolved(bot).value_or(false)) return refuse(bot, request.key, request.by, ControlCode::quarantined);
+        c = {};
+        c.state = ControlState::yielding;
+        c.key = request.key;
+        c.by = request.by;
+        c.linked = true;
+        c.asked_at = monotonic_ms();
+        if (!bot.brain_failed) bot.brain->yield_control(true);
+        control_line(bot, "yielding", c.by);
+        control_notice(bot);
+    }
+    void relay(Bot& bot, const contracts::ControlRequest& request, std::uint64_t now) {
+        auto& c = bot.control;
+        // Gói tới trước lúc được giao hoặc sau lúc trả: bỏ, client đã biết qua thông báo trạng thái.
+        if (c.state != ControlState::human || request.key != c.key) return;
+        const int command = request.packet.size() >= 2 ? request.packet[0] | request.packet[1] << 8 : -1;
+        const auto own = right(bot);
+        if (own == Right::lost) return;   // vòng sau poll() đóng phiên
+        const auto code = own != Right::mine || !bot.policy_allows ? ControlCode::busy : bot.connection->relay(request.packet);
+        if (code == ControlCode::none) {
+            c.driven = true;
+            if (contracts::control_packet_rule(command) != contracts::PacketRule::session_owned) ++c.packets;
+            if (!contracts::control_packet_is_automatic(command)) c.input_at = now;
+            return;
+        }
+        ++c.dropped;
+        const auto [at, first] = c.told.try_emplace(code, now);
+        if (!first && now - at->second < drop_notice_ms) return;
+        at->second = now;
+        contracts::ControlNotice n;
+        n.key = c.key;
+        n.packet = true;
+        n.command = command;
+        n.code = code;
+        if (bot.sink) bot.sink->control_notice(n);
+    }
+    // Mỗi vòng, sau khi FrameTap đọc xong yêu cầu của người xem.
+    void control(Bot& bot) {
+        if (bot.stopped || !bot.sink) return;
+        try {
+            auto& c = bot.control;
+            for (const auto& request : bot.sink->take_control_requests()) {
+                const auto now = monotonic_ms();
+                using Kind = contracts::ControlRequest::Kind;
+                if (request.kind == Kind::take) { take_control(bot, request); continue; }
+                if (c.state == ControlState::bot || request.key != c.key) continue;
+                switch (request.kind) {
+                case Kind::packet: relay(bot, request, now); break;
+                case Kind::give_back:
+                    if (c.state == ControlState::yielding) stop_yielding(bot, ControlCode::released, false);
+                    else if (c.state == ControlState::human) start_returning(bot, ControlCode::released);
+                    break;
+                case Kind::lost:
+                    if (c.state == ControlState::yielding) { stop_yielding(bot, ControlCode::link_lost, false); break; }
+                    if (c.state != ControlState::human || !c.linked) break;
+                    c.linked = c.settled = false;
+                    c.lost_at = now;
+                    control_line(bot, "link-lost", c.by);
+                    control_notice(bot);
+                    break;
+                default: break;
+                }
+            }
+            if (c.state == ControlState::bot || bot.connection->phase() == contracts::ConnectionPhase::ended) return;
+            if (right(bot) != Right::mine) return;
+            if (c.state == ControlState::yielding) yield(bot);
+            else if (c.state == ControlState::human) hold(bot);
+            if (c.state == ControlState::returning) give_back(bot);
+        } catch (const std::exception& e) {
+            journal_error(bot, "control", e.what());
+            bot.connection->end({contracts::SessionEndCause::bot_fault, e.what(), 0});
+        }
+    }
+    void yield(Bot& bot) {
+        auto& c = bot.control;
+        const auto now = monotonic_ms();
+        if (bot.draining) return stop_yielding(bot, ControlCode::stopping, true);
+        if (!control_enabled(bot)) return stop_yielding(bot, ControlCode::disabled, true);
+        const auto open = unresolved(bot);
+        if (bot.brain_failed && open.value_or(false)) return stop_yielding(bot, ControlCode::quarantined, true);
+        // Bot nghỉ: mọi kết quả đã vào kho, không còn thao tác dở, và đứng yên trong game.
+        if (open && !*open && bot.unsaved.empty() && bot.connection->phase() == contracts::ConnectionPhase::online &&
+            !bot.connection->transfer_waiting()) {
+            c.state = ControlState::human;
+            c.since = c.input_at = now;
+            control_line(bot, "human", c.by, " waited-ms=" + std::to_string(now - c.asked_at));
+            return control_notice(bot);
+        }
+        if (now - c.asked_at >= limit(bot, "control_yield_ms")) stop_yielding(bot, ControlCode::busy, true);
+    }
+    void hold(Bot& bot) {
+        auto& c = bot.control;
+        auto& game = *bot.connection;
+        const auto now = monotonic_ms();
+        const bool grace_over = !c.linked && now - c.lost_at >= limit(bot, "control_link_grace_ms");
+        if (grace_over) return start_returning(bot, ControlCode::link_lost);
+        if (now - c.input_at >= limit(bot, "control_idle_ms")) return start_returning(bot, ControlCode::idle);
+        const bool transfer = game.transfer_waiting();
+        if (!transfer) c.transfer_at = 0;
+        else if (!c.transfer_at) c.transfer_at = now;
+        if (!c.linked && (!c.settled || transfer)) c.settled = game.settle_control(now, limit(bot, "reply_ms"));
+        else if (transfer && now - c.transfer_at >= transfer_wait_ms) (void)game.settle_control(now, limit(bot, "reply_ms"));
+        // Client gửi vị trí mỗi 800 ms; lúc nó vắng mặt hoặc còn đang tải map thì worker gửi thay, để server không coi là treo.
+        if ((!c.linked || !c.driven) && !transfer && game.phase() == contracts::ConnectionPhase::online && !game.tick_scene(now, wall_ms()))
+            game.end({contracts::SessionEndCause::bot_fault, "không gửi được xung vị trí", 0});
+    }
+    void give_back(Bot& bot) {
+        auto& game = *bot.connection;
+        if (!game.settle_control(monotonic_ms(), limit(bot, "reply_ms")) || game.phase() != contracts::ConnectionPhase::online) return;
+        const auto code = bot.control.ending;
+        // Đổi trạng thái trước: từ đây bộ não lại được mở ý định và gửi gói.
+        finish_control(bot, code);
+        if (bot.brain_failed) return;
+        try {
+            bot.brain->yield_control(false);
+            with_io(bot, [&](contracts::GameIo& io) { bot.brain->control_returned(io); });
+        } catch (const std::exception& e) {
+            quarantine(bot, std::string("không lập lại được kế hoạch sau khi người điều khiển trả: ") + e.what());
+        }
+    }
+
     void tick(Bot& bot) {
+        if (bot.control.state == ControlState::human || bot.control.state == ControlState::returning) return;
         if (bot.stopped || bot.brain_failed || bot.connection->phase() != contracts::ConnectionPhase::online) return;
         const auto own = right(bot);
         if (own == Right::lost) { bot.connection->end(lost()); return; }

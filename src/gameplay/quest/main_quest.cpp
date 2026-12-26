@@ -424,6 +424,7 @@ public:
         auto goal=main_goal(tasks_,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
         if(!goal.task){block(goal.reason);return TickResult::idle;}
         const auto& t=*goal.task;
+        const auto told=focus();   // điều bộ não vừa báo cho Sống sót ở nhịp này
         current_task_=t.id;
         if(!supported_main_target(t.target_type)){block("target type "+std::to_string(t.target_type)+" not yet dispatched");return TickResult::idle;}
         const auto* active=observed_.active(t.id);
@@ -437,6 +438,9 @@ public:
         const bool hunt=active&&(t.target_type==1||t.target_type==2)&&!quest::ready(t,*active);
         if(!hunt&&hunting_){ports_.hunter.stop();hunting_=false;}
         if(hunt){
+            // Nhịp đầu của bộ não (vào game, người trả nhân vật): Sống sót chưa biết đang săn nên chưa xét mua thức ăn, mà bãi ở map khác
+            // thì Hunter đi luôn một chặng dài. Nghỉ tới nhịp quyết định kế tiếp, lúc đó Sống sót được hỏi trước.
+            if((!told||told->task!=t.id)&&!spawns_on(*data_,map,t.target_npc))return TickResult::idle;
             const auto item=t.target_type==2?required_item(t):std::nullopt;
             HuntGoal h{t.target_map>0?t.target_map:0,t.target_npc,t.target_type==1?t.target_num:0,item.value_or(0),
                        t.target_type==2?t.target_num:0,std::to_string(t.id)};

@@ -2,10 +2,12 @@
 
 #include <zlib.h>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <limits>
 #include <map>
+#include <set>
 #include <string_view>
 
 namespace ktmbot::viewer::detail {
@@ -133,6 +135,7 @@ constexpr int kAddGoods = 130, kModGoods = 131, kMoveGoods = 174, kGoodsInfo = 4
 constexpr int kForge = 163;  // "kết quả:role:món:cấp cường hóa:khóa"
 bool goods_leave(std::int64_t mod_type) { return mod_type == 0 || mod_type == 4 || mod_type == 5; }
 
+constexpr int kCooldown = 45011, kCooldownReset = 45024, kBuff = 45015;
 // Nhiệm vụ: khóa là (loại, db id). Giá trị 1 của 139 mang nghĩa trả hoặc hủy.
 constexpr int kNewTask = 125, kModTask = 139, kAbandonTask = 156;
 constexpr std::int64_t kTaskCancelled = -1, kTaskDone = -2;
@@ -207,12 +210,15 @@ void Snapshot::clear() {
     state_.clear();
     state_latest_.clear();
     done_tasks_.clear();
+    own_ = 0;
     bytes_ = 0;
 }
 
 void Snapshot::begin(Record role) {
     clear();
     bytes_ = role->size();
+    constexpr std::size_t header = 11;  // [u8 loại][u32 độ dài] rồi [u32 độ dài][u16 command]
+    if (role->size() > header) own_ = proto_int(std::span(*role).subspan(header), 1).value_or(0);
     role_ = std::move(role);
 }
 
@@ -366,9 +372,51 @@ void Snapshot::add_state(int command, std::span<const std::uint8_t> body, Record
     push_state(std::move(record), std::nullopt);
 }
 
+// Hồi chiêu, hiệu ứng, chế độ và trị PK, ngựa của chính nhân vật (#294): server không gửi lại khi vào map khác. false: khung của
+// người khác hoặc không đọc được, xử lý như khung thường.
+bool Snapshot::add_own(int command, std::span<const std::uint8_t> body, Record& record) {
+    auto keyed = [&](Key key) {
+        drop_state_key(key);
+        push_state(std::move(record), key);
+        return true;
+    };
+    const std::string_view text(reinterpret_cast<const char*>(body.data()), body.size());
+    if (command == kCooldownReset) {  // các mã kỹ năng được giữ lại, cách nhau bởi ':'
+        std::set<std::int64_t> keep;
+        for (std::size_t at = 0; at <= text.size();) {
+            const auto end = std::min(text.find(':', at), text.size());
+            std::int64_t id = 0;
+            const auto read = std::from_chars(text.data() + at, text.data() + end, id);
+            if (read.ec == std::errc{} && read.ptr == text.data() + end) keep.insert(id);
+            at = end + 1;
+        }
+        for (auto it = state_latest_.lower_bound({kCooldown, std::numeric_limits<std::int64_t>::min()});
+             it != state_latest_.end() && it->first.first == kCooldown;) {
+            const auto entry = it++;
+            if (!keep.contains(entry->first.second)) drop_state(entry->second);
+        }
+        return keyed({kCooldownReset, 0});  // giữ khung này: nó còn xóa hồi chiêu có sẵn trong 104
+    }
+    if (command == kCooldown || command == kBuff) {
+        const auto fields = proto_fields(body);
+        if (!fields) return false;
+        auto field = [&](int f) { auto it = fields->find(f); return it == fields->end() ? std::int64_t{0} : it->second; };
+        if (command == kCooldown) return keyed({kCooldown, field(1)});
+        // G2C_SpriteBuff: 1 = role, 2 = kỹ năng, 7 = 1 thêm, 0 xóa. Bản xóa cũng giữ, vì hiệu ứng có thể có sẵn trong 104.
+        if (own_ == 0 || field(1) != own_) return false;
+        return keyed({kBuff, field(2)});
+    }
+    // 151 "role:chế độ:phe", 152 "role:trị", 50046 "role:trạng thái".
+    std::int64_t id = 0;
+    const auto read = std::from_chars(text.data(), text.data() + text.size(), id);
+    if (read.ec != std::errc{} || read.ptr == text.data() + text.size() || *read.ptr != ':' || own_ == 0 || id != own_) return false;
+    return keyed({command, 0});
+}
+
 void Snapshot::add(Direction direction, int command, std::span<const std::uint8_t> body, Record record) {
     if (direction == Direction::server_to_bot && state_commands_.contains(command))
         return add_state(command, body, std::move(record));
+    if (direction == Direction::server_to_bot && own_commands_.contains(command) && add_own(command, body, record)) return;
     if (direction == Direction::server_to_bot && command == 127) {
         if (auto id = text_id(body)) {
             for (int kind : {kLife, kMotion, kSpeed}) drop_key({kind, *id});
