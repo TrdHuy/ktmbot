@@ -152,6 +152,13 @@ Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md
 
 Còn khác đường cũ: `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
 
+## Contract thú cưỡi (KiemTheMobile#287)
+
+Bộ não dựng `mount::make_rider` trước Mover, đưa Rider cho Mover, Hunter, Survival; Rider hỏi ngược `Hunter::needs_foot` và trạng thái
+khống chế (`SharedClicks::can_act`). Rider đang chờ server thì nhịp đó chỉ tick Rider rồi trả `working`: nhật ký mỗi lúc một ý định, chờ
+tối đa `mount_reply_ms`. Hết hạn thì `judge_live` so `want` với thẻ 54: bằng nhau là `confirmed`, khác là `rejected`, nên
+`mount.toggle` không bao giờ treo. Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.
@@ -213,6 +220,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `army.turnin`, `army.cancel`, `pirate.turnin`, `pirate.cancel` | Danh sách nhiệm vụ đang làm; server không báo nhiệm vụ ngày đã xong | Server từ chối vì nhiệm vụ không còn | `task` không còn đang làm | `task` còn đang làm | `task` là 0 |
 | `build.join_faction` | Phái | Server từ chối vào hai lần | Phái bằng `faction` | Phái = 0 | Phái khác |
 | `build.potential`, `build.skills` | Builder hỏi lại điểm còn trước mỗi lần cộng | Server chỉ cho cộng số điểm còn | | Luôn luôn | |
+| `mount.toggle` | Đang cưỡi hay không (thẻ 54), mốc 15 giây về 0 | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
 | `b6.party`, `b6.clan` | Tổ đội, gia tộc hỏi lại trong phiên | Không | | Luôn luôn | |
 
 Khóa `before_state` phải ghi thêm để kết luận được (`src/gameplay/economy/AGENTS.md`): `economy.buy` thêm `money-type`;

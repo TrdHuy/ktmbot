@@ -214,6 +214,20 @@ Hành vi:
 
 Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_blocked_criteria`), chạy ở mọi lần build.
 
+## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
+
+`Ports::rider` rỗng thì đánh như trước. Server từ chối chiêu `HorseLimit` khi đang cưỡi (`KTSkillManager.cs:371`).
+
+- `needs_foot(io)`: chiêu đứng đầu lúc đứng dưới đất có `horse_limit`.
+- Trạng thái cưỡi hỏi `rider->footing`, không tự đọc RoleData.
+- `Footing::mounted` (xuống được ngay): chọn chiêu như đứng dưới đất. Quái đã trong tầm và chiêu được chọn có `horse_limit` thì
+  `dismount`, xuống xong đánh ngay. Chiêu dùng được trên ngựa thì không xuống, như tự đánh của client
+  (`KTAutoFightManager_Logic.cs:349`).
+- Còn khóa 15 giây: chỉ chọn trong chiêu dùng được trên ngựa, kể cả đòn thường. Không đứng chờ.
+- `dismount` không gửi được: không gửi chiêu server chắc chắn từ chối, thử lại nhịp sau.
+
+Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_combat_mount`).
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

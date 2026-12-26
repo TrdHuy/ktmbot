@@ -93,6 +93,7 @@ struct Gear {
 //   basic: basic_total(item, rolled) (chỉ số cơ bản thật của món).
 // Đồ trắng có ItemValue 1 nên value bằng 0 ở mọi bậc (floor(1 / 100 * level_rate)), vì vậy không thể dùng một mình
 // equip_value: bot cấp 27 sẽ không bao giờ thay đồ cấp 1 bằng đồ cấp 2–3. Vật phẩm không có trả {0, 0, 0}.
+// Mã bài (DetailType 12, contract thú cưỡi) chỉ để đi nhanh: `level` là ItemDef::ride_speed thay cho bậc của mẫu.
 struct GearScore {
     int level = 0; std::int64_t value = 0; std::int64_t basic = 0;
     friend auto operator<=>(const GearScore&, const GearScore&) = default;
@@ -135,8 +136,8 @@ struct GearScore {
 // ----- Mua trang bị theo cấp (contract trang-bi-theo-cap) -----
 
 // Tên vị trí dùng trong khóa config gear_slot_priority <-> KE_EQUIP_POSITION: head 0, body 1, belt 2, weapon 3, foot 4,
-// cuff 5, amulet 6, ring 7, necklace 8, pendant 9 (Entities/Enumeration.cs:474-566). Tên lạ trả -1; vị trí ngoài
-// 0..9 trả chuỗi rỗng (cửa hàng không bán đồ các vị trí đó).
+// cuff 5, amulet 6, ring 7, necklace 8, pendant 9, horse 10 (Entities/Enumeration.cs:474-566). Tên lạ trả -1; vị trí ngoài
+// 0..10 trả chuỗi rỗng (cửa hàng không bán đồ các vị trí đó).
 [[nodiscard]] int slot_by_name(std::string_view name);
 [[nodiscard]] std::string_view slot_name(int slot);
 

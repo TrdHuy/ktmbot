@@ -260,6 +260,19 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
 - `behavior_hardcode` PASS cho economy; không có hằng hành vi mới trong code (ngưỡng, thứ tự vị trí, số chặng, tiền giữ
   lại đều đọc từ config).
 
+## Mã bài (contract thú cưỡi, KiemTheMobile#287)
+
+Mã bài (DetailType 12, vị trí 10, tên `horse`) đi chung đường với trang bị: mặc, bán thừa, mua theo cấp. Chỉ khác điểm so.
+
+- `gear_score` của Mã bài lấy `ItemDef::ride_speed` thay cho bậc của mẫu: tự mặc con nhanh nhất đủ cấp có trong túi; không bán con đang mặc, con
+  nhanh hơn (kể cả chưa đủ cấp) hay khi vị trí 10 đang trống; con chậm hơn hẳn thì là đồ thừa.
+- Mua khi `gear_slot_priority` có `horse`. Mặc định đứng cuối: ô ngựa trống được mua ở bước `empty_slot`, sau mọi vị trí khác. Tiệm Ngựa
+  bán bằng **bạc thường** nên cần `gear_silver`. Không bao giờ mua bằng đồng như mọi trang bị khác.
+- Giá config hiện tại: cấp 1 và 30 là 2.400 bạc (+30 %), cấp 60 là 36.000 bạc (+50 %). Con 480.000 bạc không có tiệm nào bán. Đây là số
+  tra lúc viết tài liệu; code đọc GameData.
+
+Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_economy_mount`).
+
 ## Đồ danh vọng (contract do-danh-vong, Nghĩa Quân trước)
 
 Owner chốt bước 5 của thứ tự tăng sức mạnh: đổi đồ danh vọng khi đủ mức, đứng sau mua đồ ở cửa hàng thường và trước
