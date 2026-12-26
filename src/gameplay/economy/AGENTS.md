@@ -31,6 +31,7 @@ dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp` (`cfg()`, `configure
 |---|---|
 | `decision_ms`, `reply_ms`, `arrival_tolerance` | nhịp quyết định, chờ server, khoảng cách coi là đã tới NPC (cả ba) |
 | `buy_max_spend` | Buyer: trần chi tiêu mỗi lần mua |
+| `outfit_try_max` | Outfitter: số lần gửi mặc, tháo, bán cho một món trong phiên khi server không xác nhận mà món vẫn y nguyên; hết lượt thì bỏ món đó tới phiên sau. Mua, chế, cường hóa không tự gửi lại |
 | `equip`, `equip_gap_ms`, `buy_weapon` | Outfitter: mặc đồ tốt hơn, khoảng cách hai lần mặc, mua vũ khí khi thiếu (tháo vũ khí sai loại khi không mua được và kỹ năng cho tay không) |
 | `buy_gear`, `gear_slot_priority`, `buy_gear_max_hops`, `buy_gear_reserve`, `buy_gear_basic_reserve` | Outfitter: mua trang bị theo cấp (mục "Trang bị theo cấp") |
 | `gear_steps`, `buy_gear_occasions`, `buy_gear_town_map_types`, `weak_deaths`, `weak_deaths_window_ms`, `weak_kill_ms` | Outfitter: thứ tự bước, dịp được đi mua, bot yếu (mục "Thứ tự bước, dịp mua, luật tiền") |

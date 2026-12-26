@@ -30,7 +30,8 @@ namespace ktmbot::contracts {
 // gear_slot_priority, buy_gear_max_hops, buy_gear_reserve; contract trang-bi-theo-cap). 8: đồ danh vọng (repute_gear,
 // repute_gear_kinds, bước repute của gear_steps; contract do-danh-vong). 9: khoản giữ riêng cho vũ khí
 // đúng loại và ô trống (buy_gear_basic_reserve; KiemTheMobile#264). 10: số đòn bị quái khác chắn thì dời chỗ
-// (hunt_blocked_limit; KiemTheMobile#276).
+// (hunt_blocked_limit; KiemTheMobile#276),
+// số lần thử mặc, tháo, bán một món (outfit_try_max; KiemTheMobile#277).
 inline constexpr int kBehaviorSchemaVersion = 10;
 
 enum class BehaviorType : std::uint8_t {

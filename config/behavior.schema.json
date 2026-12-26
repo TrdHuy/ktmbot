@@ -276,6 +276,11 @@
       "x-label": "Khoảng cách giữa hai lần mặc",
       "description": "Không nhỏ hơn 1000 vì server từ chối nhanh hơn (KT_TCPHandler_NPCAndItem.cs:817)."
     },
+    "outfit_try_max": {
+      "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 1, "maximum": 20, "x-unit": "lần",
+      "x-label": "Số lần thử mặc, tháo, bán một món",
+      "description": "Server không xác nhận mà món vẫn y nguyên thì bot gửi lại, tối đa số lần này cho mỗi món trong một phiên, rồi bỏ món đó tới lần vào game sau. 1 là không thử lại. Mỗi lần thử hỏng mất reply_ms chờ. Không áp cho mua, chế đồ, cường hóa: các việc đó không tự gửi lại."
+    },
     "gear_steps": {
       "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
       "x-label": "Thứ tự các bước lo trang bị",

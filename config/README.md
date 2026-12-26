@@ -48,8 +48,8 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 120 khóa trong 17 nhóm, `x-version` 10 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
-và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa).
+Hiện có 121 khóa trong 17 nhóm, `x-version` 10 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
 
@@ -299,6 +299,20 @@ Khoảng cách dời không phải khóa: quái đuổi trong 600 quanh chỗ �
 `SeekRange` trong `Monsters.xml`; `Monster_AI.cs:164-174`), thuộc loại "Luật server" trong bảng dưới.
 
 Tiêu chí xong: `module_gameplay_combat_blocked_criteria` (`src/gameplay/combat/tests/blocked_criteria_test.cpp`).
+
+## Số lần thử mặc, tháo, bán (KiemTheMobile#277, `x-version` 10)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển. Outfitter chưa đọc khóa này cho tới PR cài đặt.
+
+| Khóa | Nhóm | Kiểu | Mặc định | Ý nghĩa |
+|---|---|---|---|---|
+| `outfit_try_max` | trang_bi | integer 1–20 lần | `3` | Số lần gửi mặc, tháo, bán cho một món trong một phiên khi server không xác nhận mà món vẫn y nguyên |
+
+Server bỏ gói mặc, bán tới quá sớm ("Thao tác quá nhanh!") mà không báo mã lỗi, nên bot chỉ biết qua việc hết giờ chờ.
+`3`: một lần bị bỏ vì đường truyền chậm thì lần sau thường được; món server không cho mặc thật sự mất tối đa ba lần
+`reply_ms` rồi thôi. Khoảng cách 1000/700/500 ms giữa các gói túi đồ là luật của server nên ở trong code (mục "Ranh giới").
+
+Tiêu chí xong (cờ `KTMBOT_TRY_MAX_CRITERIA`, PR cài đặt bỏ cờ): `module_gameplay_economy_try_criteria`.
 
 ## Ranh giới: cái gì là hành vi
 

@@ -44,6 +44,7 @@
   "supply_buy_choice": "cheapest",
   "equip": true,
   "equip_gap_ms": 1000,
+  "outfit_try_max": 3,
   "gear_steps": ["weapon", "bag", "empty_slot", "upgrade", "repute", "enhance"],
   "buy_weapon": true,
   "buy_gear": true,
