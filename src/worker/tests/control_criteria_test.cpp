@@ -1,5 +1,5 @@
 // Tiêu chí xong của contract người điều khiển bot (KiemTheMobile#294) cho worker: src/worker/AGENTS.md, mục cùng tên.
-// Kết nối, bộ não, kho và người xem là giả theo contract; vòng run() là thật. PR cài đặt bỏ cờ KTMBOT_CONTROL_CRITERIA.
+// Kết nối, bộ não, kho và người xem là giả theo contract; vòng run() là thật.
 #include "../contract/worker.hpp"
 #include <algorithm>
 #include <chrono>
@@ -70,7 +70,8 @@ struct Connection : c::GameConnection {
     s::Schema catalog;
     std::optional<c::SessionEnd> finished;
     std::vector<int> relayed;                  // command người điều khiển đã gửi được
-    int settles = 0, settle_after = 3, pulses = 0;
+    int settles = 0, settle_after = 3, pulses = 0, answers = 0;
+    bool transfer = false;                     // server đã gửi 162 mà chưa ai trả lời
     bool drop = false, feed = false;           // feed: mỗi poll một gói server
     explicit Connection(c::ConnectionConfig cfg) : config(std::move(cfg)) {
         rx.world.bind({{1, {s::Value{std::int64_t(7)}}}, {12, {s::Value{std::int64_t(38)}}}, {13, {s::Value{std::int64_t(4254)}}},
@@ -103,7 +104,11 @@ struct Connection : c::GameConnection {
         relayed.push_back(command);
         return Code::none;
     }
-    bool settle_control(std::uint64_t, std::uint64_t) override { return ++settles >= settle_after; }
+    bool transfer_waiting() const override { return transfer; }
+    bool settle_control(std::uint64_t, std::uint64_t) override {
+        if (std::exchange(transfer, false)) { ++answers; return false; }
+        return ++settles >= settle_after;
+    }
     void end(c::SessionEnd e) override {
         if (finished) return;
         if (hooks.on_ended) hooks.on_ended(identity(), e);
@@ -136,7 +141,7 @@ struct Pool : c::ConnectionPool {
 };
 
 // Bộ não giả: mở một thao tác rồi giữ tới khi hold = false. calls ghi thứ tự các lần worker gọi.
-struct BrainState { bool hold = true, wants = true, busy_seen = false; int ticks = 0, observed = 0, starts = 0; std::vector<std::string> calls; };
+struct BrainState { bool hold = true, wants = true, busy_seen = false, fail = false; int ticks = 0, observed = 0, starts = 0; std::vector<std::string> calls; };
 struct Brain : c::Brain {
     BrainState& b;
     std::optional<c::ProtocolRequest> pending;
@@ -144,6 +149,7 @@ struct Brain : c::Brain {
     c::TickResult tick(c::GameIo& io) override {
         ++b.ticks;
         if (b.calls.empty() || b.calls.back() != "tick") b.calls.push_back("tick");
+        if (b.fail) return c::TickResult::failed;
         if (pending) {
             if (b.hold) return c::TickResult::working;
             CHECK(io.finish({*pending, c::RequestPhase::confirmed, true, true}, io.view.session, "server ok", false));
@@ -210,17 +216,20 @@ struct Rig {
     std::unique_ptr<c::BehaviorFiles> files;
     std::ostringstream out;
     int at = 0;                                // bước của kịch bản
-    explicit Rig(Limits l = {}) {
+    explicit Rig(Limits l = {}, bool enabled = true) {
         char name[] = "/tmp/ktmbot-control-XXXXXX";
         if (!mkdtemp(name)) std::abort();
         dir = name;
         std::string properties;
-        for (const char* key : {"control_yield_ms", "control_link_grace_ms", "control_idle_ms", "reply_ms"})
+        const std::vector<const char*> keys = enabled ? std::vector<const char*>{"control_yield_ms", "control_link_grace_ms", "control_idle_ms", "reply_ms"}
+                                                      : std::vector<const char*>{"reply_ms"};
+        for (const char* key : keys)
             properties += std::string(properties.empty() ? "" : ",") + "\"" + key + R"(": {"type": "integer", "x-group": "a",
               "x-kind": "behavior", "x-label": "L", "description": "D", "minimum": 1, "maximum": 3600000})";
         std::ofstream(dir / "behavior.schema.json") << R"({"x-version": )" << c::kBehaviorSchemaVersion
             << R"(, "type": "object", "additionalProperties": false, "x-groups": [{"id": "a", "label": "A"}], "properties": {)" << properties << "}}";
-        std::ofstream(dir / "behavior.default.json") << "{\"control_yield_ms\": " << l.yield << ", \"control_link_grace_ms\": " << l.grace
+        if (!enabled) std::ofstream(dir / "behavior.default.json") << "{\"reply_ms\": 1000}";
+        else std::ofstream(dir / "behavior.default.json") << "{\"control_yield_ms\": " << l.yield << ", \"control_link_grace_ms\": " << l.grace
             << ", \"control_idle_ms\": " << l.idle << ", \"reply_ms\": 1000}";
         std::vector<c::BehaviorProblem> problems;
         files = c::open_behavior_files(dir.string(), problems);
@@ -266,6 +275,9 @@ void hand_over_and_back() {
     int ticks = 0, seen = 0, phase = 0;
     r.pool.step = [&] {
         if (r.at < 2 && r.is(State::human)) CHECK(false);      // chưa xong thao tác mà đã giao
+        // Thao tác xong rồi mà còn gói 162 chờ trả lời: vẫn chưa giao, và bộ não không mở được việc mới.
+        if (r.at == 1) r.conn().transfer = !r.brain.busy_seen;
+        if (r.at == 2 && r.conn().transfer) { CHECK(!r.is(State::human)); r.conn().transfer = !r.brain.busy_seen; }
         if (phase == 0 && r.take()) {
             CHECK(!r.store.open);
             CHECK(r.last()->holder == "A" && r.last()->linked && r.last()->by == "10.0.0.5");
@@ -319,7 +331,11 @@ void one_driver_and_reconnect() {
         if (phase == 0 && r.take()) { r.ask(Kind::take, "B"); phase = 1; }
         else if (phase == 1 && std::any_of(r.tap.notices.begin(), r.tap.notices.end(), [](const auto& n) { return n.key == "B" && n.code == Code::taken; })) {
             r.ask(Kind::lost, "A"); phase = 2;
-        } else if (phase == 2 && r.is(State::human) && !r.last()->linked && r.conn().pulses > 0) { r.ask(Kind::take, "A"); phase = 3; }
+        } else if (phase == 2 && r.is(State::human) && !r.last()->linked && r.conn().pulses > 0) {
+            // Server chuyển map lúc không có client: session trả lời thay ngay.
+            if (!r.conn().answers) { r.conn().transfer = true; return false; }
+            r.ask(Kind::take, "A"); phase = 3;
+        }
         else if (phase == 3 && r.is(State::human) && r.last()->linked) {
             // Client còn tải map: worker vẫn gửi vị trí thay tới gói đầu tiên của người.
             if (!pulses) pulses = r.conn().pulses;
@@ -364,6 +380,80 @@ void operator_and_server_win() {
         CHECK(std::count(r.brain.calls.begin(), r.brain.calls.end(), "returned") == 0);
     }
 }
+
+// Client đang nối mà không trả lời gói 162: quá 5 giây thì session trả lời thay, lượt điều khiển vẫn tiếp tục.
+void unanswered_transfer() {
+    Rig r({.idle = 60000});
+    std::chrono::steady_clock::time_point asked;
+    r.pool.step = [&] {
+        if (r.at < 3) { if (r.take()) { r.conn().transfer = true; asked = std::chrono::steady_clock::now(); r.at = 3; } return false; }
+        return r.conn().answers == 1;
+    };
+    r.run();
+    CHECK(std::chrono::steady_clock::now() - asked >= std::chrono::milliseconds(5000));
+    CHECK(r.saw(State::bot, Code::stopped) && !r.saw(State::returning, Code::none));   // chỉ hết lượt vì test dừng worker
+}
+
+// Từ chối: đúng mã, chỉ báo người xin, bot không bị đụng tới.
+void refusals() {
+    const auto private_code = [](const Rig& r, Code code) {
+        return std::any_of(r.tap.notices.begin(), r.tap.notices.end(), [&](const auto& n) { return n.key == "A" && !n.packet && n.code == code && n.state == State::bot && n.holder.empty(); });
+    };
+    {   // Bot bị cách ly còn thao tác treo.
+        Rig r;
+        r.pool.step = [&] {
+            if (r.at == 0 && r.brain.starts == 1) { r.brain.fail = true; r.at = 1; }
+            else if (r.at == 1 && std::count(r.store.statuses.begin(), r.store.statuses.end(), "quarantined")) { r.ask(Kind::take, "A"); r.at = 2; }
+            return r.at == 2 && private_code(r, Code::quarantined);
+        };
+        r.run();
+        CHECK(!r.saw(State::yielding, Code::none));
+    }
+    {   // Cách ly mà không còn thao tác treo: nhận ngay, trả lại thì vẫn cách ly và đứng yên.
+        Rig r;
+        int ticks = 0;
+        r.brain.wants = false; r.brain.fail = true;
+        r.pool.step = [&] {
+            if (r.at == 0 && std::count(r.store.statuses.begin(), r.store.statuses.end(), "quarantined")) { ticks = r.brain.ticks; r.ask(Kind::take, "A"); r.at = 1; }
+            else if (r.at == 1 && r.is(State::human)) { r.ask(Kind::give_back, "A"); r.at = 2; }
+            return r.at == 2 && r.is(State::bot, Code::released);
+        };
+        r.run();
+        CHECK(r.brain.ticks == ticks && std::count(r.brain.calls.begin(), r.brain.calls.end(), "returned") == 0);
+    }
+    {   // Schema không có khóa của tính năng.
+        Rig r({}, false);
+        r.pool.step = [&] {
+            if (r.at == 0 && r.brain.starts == 1) { r.ask(Kind::take, "A"); r.at = 1; }
+            return private_code(r, Code::disabled);
+        };
+        r.run();
+    }
+    {   // Người vận hành xin dừng lúc đang chờ bot nghỉ, và xin điều khiển lúc bot đang chờ dừng.
+        Rig r;
+        r.pool.step = [&] {
+            if (r.at == 0 && r.brain.starts == 1) { r.ask(Kind::take, "A"); r.at = 1; }
+            else if (r.at == 1 && r.is(State::yielding)) { r.store.desired("b1", "draining"); r.at = 2; }
+            else if (r.at == 2 && r.is(State::bot, Code::stopping)) { r.tap.notices.clear(); r.ask(Kind::take, "A"); r.at = 3; }
+            else if (r.at == 3 && private_code(r, Code::stopping)) { r.brain.hold = false; r.at = 4; }
+            return r.at == 4 && r.logged("bot-stopped=b1");
+        };
+        r.run();
+        CHECK(!r.saw(State::human, Code::none));
+    }
+    {   // Đổi ý lúc đang chờ: bot chơi tiếp, không tính là một lượt.
+        Rig r;
+        int ticks = 0;
+        r.pool.step = [&] {
+            if (r.at == 0 && r.brain.starts == 1) { r.ask(Kind::take, "A"); r.at = 1; }
+            else if (r.at == 1 && r.is(State::yielding)) { r.ask(Kind::give_back, "A"); r.at = 2; }
+            else if (r.at == 2 && r.is(State::bot, Code::released)) { ticks = r.brain.ticks; r.brain.hold = false; r.at = 3; }
+            return r.at == 3 && r.brain.starts >= 2 && r.brain.ticks > ticks;
+        };
+        r.run();
+        CHECK(std::count(r.brain.calls.begin(), r.brain.calls.end(), "returned") == 0 && r.conn().settles == 0);
+    }
+}
 } // namespace
 
 int main() {
@@ -375,6 +465,8 @@ int main() {
     one_driver_and_reconnect();
     idle_driver_is_released();
     operator_and_server_win();
+    unanswered_transfer();
+    refusals();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "worker-control-criteria=PASS\n";
     return 0;

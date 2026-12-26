@@ -1,6 +1,6 @@
 // Tiêu chí xong của contract người điều khiển bot (KiemTheMobile#294) cho bộ não thật (make_brain, Mover thật): đang đi tới NPC thì
 // nhường ngay bằng một gói 413, không mở việc mới; nhận lại thì đi tiếp từ chỗ người chơi để nhân vật. src/gameplay/AGENTS.md, mục
-// cùng tên. PR cài đặt bỏ cờ KTMBOT_CONTROL_CRITERIA.
+// cùng tên.
 #include "../../src/gameplay/contract/gameplay.hpp"
 #include "../../src/session/gameplay_catalog.hpp"
 #include "fake_game_data.hpp"

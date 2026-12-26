@@ -150,6 +150,16 @@ public:
         rebound();
         if(pending_)fail("connection lost with pending recovery",finish);
     }
+    // Bản mới trong cùng phiên: hạn mức hồi sinh đã dùng vẫn tính.
+    void keep_limits(const RecoverySession& old){revive_attempts_=old.revive_attempts_;revive_times_=old.revive_times_;}
+    // Nhường nhân vật cho người (KiemTheMobile#294): bỏ lượt ngồi đang chờ, đóng như lúc hết giờ nhưng không tính là một lần ngồi hụt.
+    void end_sit(const QaFinishIntent& finish){
+        if(failed_||!pending_||!std::holds_alternative<Sit>(*pending_)||!finish)return;
+        const auto request=std::get<Sit>(*pending_).request;
+        if(!finish({request,contracts::RequestPhase::indeterminate,false,false},request.session,"recovery cut short; no replay",false))return;
+        std::cout<<"main-recovery=CUT kind=sit\n"<<std::flush;
+        pending_.reset();before_context_.clear();rebound();
+    }
     // Operator behavior: revival on/off and a rolling one-hour budget (negative: policy budget only).
     void limit_revives(bool enabled,int per_hour){revive_enabled_=enabled;revive_per_hour_=per_hour;}
     Tick tick(const RecoveryPolicy& policy,const contracts::CoreStateView& view,

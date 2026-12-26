@@ -51,8 +51,8 @@ Người bấm Điều khiển giữ nguyên kết nối đang xem nên đã có
 | Vị trí, hướng | Có: 107, 413, 112 của bot. Lúc nhường bot dừng bằng 413 nên hai bên cùng một chỗ | Thông báo loại 4 kèm `map`, `x`, `y` để client đối chiếu |
 | Đang vào map dở (123, 106, 124) | Có: 123 mở phần 3. Worker không giao quyền lúc này | Không cần |
 | Hội thoại, cửa hàng, bảng hồi sinh đang mở | Có: chúng luôn đến sau lần vào map, nằm ở phần 3 | Không cần |
-| Hồi chiêu | Thiếu nếu dùng chiêu trước khi đổi map | 45011 giữ bản mới nhất theo kỹ năng; 45024 xóa mọi 45011 trừ các mã nó liệt kê |
-| Hiệu ứng (buff) của nhân vật | Thiếu nếu nhận trước khi đổi map | 45015 của chính role: PacketType 1 giữ bản mới nhất theo kỹ năng, PacketType 0 xóa bản của kỹ năng đó |
+| Hồi chiêu | Thiếu nếu dùng chiêu trước khi đổi map | 45011 giữ bản mới nhất theo kỹ năng; 45024 xóa mọi 45011 trừ các mã nó liệt kê, và giữ bản 45024 mới nhất vì nó còn xóa hồi chiêu có sẵn trong 104 |
+| Hiệu ứng (buff) của nhân vật | Thiếu nếu nhận trước khi đổi map | 45015 của chính role: giữ bản mới nhất theo kỹ năng, PacketType 1 (thêm) hay 0 (xóa) thay nhau; bản xóa cũng giữ vì hiệu ứng có thể có sẵn trong 104 |
 | Chế độ PK, trị PK, đang cưỡi ngựa | Thiếu nếu đổi trước khi đổi map | 151, 152, 50046 của chính role: giữ bản mới nhất theo lệnh |
 | Tổ đội | Thiếu nếu đội đổi trước khi đổi map | Client hỏi lại bằng 50020 ngay khi được điều khiển; server trả đủ đội |
 | Giờ máy chủ (hồi chiêu và buff tính theo giờ này) | Người xem không đồng bộ | Client gửi 831 ngay khi được điều khiển |

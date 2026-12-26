@@ -78,12 +78,10 @@ int main() {
     for (const char* name : {"tick", "observe", "interrupted", "status", "set_behavior_config", "activity", "scene_pulse_allowed",
                              "role_loaded", "region_entry", "region_entered", "judge_intent", "socket_closed"})
         if (calls[name] != 1) { ++failures; std::cerr << "FAIL: " << name << " tới bộ não " << calls[name] << " lần\n"; }
-#ifdef KTMBOT_CONTROL_CRITERIA   // PR cài đặt #294 bỏ cờ
     brain.yield_control(true);
     brain.control_returned(io);
     for (const char* name : {"yield_control", "control_returned"})
         if (calls[name] != 1) { ++failures; std::cerr << "FAIL: " << name << " tới bộ não " << calls[name] << " lần\n"; }
-#endif
     CHECK(!ktmbot::current_bot.id);   // ra khỏi lời gọi thì bỏ mã bot
     if (failures) return 1;
     std::cout << "scoped_brain=PASS calls=" << calls.size() << "\n";

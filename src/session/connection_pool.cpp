@@ -7,6 +7,7 @@
 #include "socket_close.hpp"
 #include "async_network.hpp"
 #include "async_sdk.hpp"
+#include "control_relay.hpp"
 #include "dispatcher.hpp"
 #include "gameplay_catalog.hpp"
 #include "session_monitor.hpp"
@@ -59,6 +60,7 @@ class Connection final : public contracts::GameConnection {
     std::unique_ptr<k::Receiver> receiver_;
     std::unique_ptr<WorldProjection> projection_;
     std::unique_ptr<SessionMonitor> monitor_;
+    ControlRelay control_;                        // gói của người điều khiển bot và những gì họ để dở
     std::vector<ser::Frame> buffered_;
     proto::Dispatcher dispatcher_{512,4*1024*1024};
     std::size_t unqueued_=0;                      // gói của lượt đọc này chưa vào dispatcher_
@@ -107,6 +109,7 @@ class Connection final : public contracts::GameConnection {
         const bool sent=peer_->send(f);
         trace("send","cmd=",f.command," bytes=",f.body.size()," queued=",peer_->queued_bytes()," ok=",sent);
         // Như kênh xem của đường cũ: báo khi gói đã vào hàng đợi gửi; body là bản rõ, XOR chỉ có khi mã hóa khung.
+        if(sent&&catalog_&&(f.command==123||f.command==413))control_.sent(f,*catalog_,monotonic_ms());
         if(sent&&hooks_.on_sent)hooks_.on_sent(f.command,std::span<const std::uint8_t>(f.body.data(),f.body.size()));
         return sent;
     }
@@ -168,7 +171,7 @@ class Connection final : public contracts::GameConnection {
         if(monitor_){previous_hb_sent_+=monitor_->heartbeats_sent();previous_hb_ack_+=monitor_->heartbeats_received();previous_frames_+=monitor_->frames_observed();}
         region_enter_at_=0;revents_=0;
         monitor_.reset();projection_.reset();receiver_.reset();release_peer();login_.reset();pending_.reset();buffered_.clear();discard_inbound();
-        request_tracker_=proto::RequestTracker{};
+        request_tracker_=proto::RequestTracker{};control_={};
     }
     void deliver(const ser::Frame& frame,const k::WorldEvent& event){
         if(on_frame_&&*on_frame_)(*on_frame_)(frame,event);
@@ -262,7 +265,8 @@ class Connection final : public contracts::GameConnection {
                 if(catalog_){
                     receiver_->inflate=proto::inflate_bounded;
                     projection_=std::make_unique<WorldProjection>(std::move(*row),*receiver_,catalog_,full_identity(),monotonic_ms());
-                    projection_->set_observer([this](const auto& frame,const auto& event,std::uint64_t){deliver(frame,event);});
+                    projection_->set_observer([this](const auto& frame,const auto& event,std::uint64_t){
+                        control_.received(frame,event,role_);deliver(frame,event);});
                     // Gameplay gắn và đối chiếu với lần tải role mới; lỗi ném ra giữ nguyên lý do.
                     if(hooks_.on_role_loaded&&!hooks_.on_role_loaded(full_identity()))
                         throw std::runtime_error("role load rejected by worker");
@@ -435,6 +439,7 @@ class Connection final : public contracts::GameConnection {
                 if(heartbeats_sent()>heartbeats_ack()+2 && metrics_.last_ack_ms>0 && now-metrics_.last_ack_ms>60000){
                     end({contracts::SessionEndCause::network,"server không trả nhịp tim quá 60 s",0});return;
                 }
+                if(lease_ok())control_.sweep(role_,[&](const ser::Frame& f){return send_frame(f);});
             }
         }else if(phase_!=Phase::waiting_game && phase_!=Phase::offline && phase_!=Phase::ended &&
                  deadline_!=0&&now>deadline_){end({contracts::SessionEndCause::network,std::string("quá hạn bước ")+metrics_.state,0});}
@@ -501,6 +506,17 @@ public:
         return monitor_&&monitor_->tick_scene(std::int64_t(now_ms),std::int64_t(wall),[&](int cmd,std::span<const std::uint8_t> body){
             return peer_&&send_frame({cmd,ser::Bytes{body.begin(),body.end()}});
         });
+    }
+    [[nodiscard]] contracts::ControlCode relay(std::span<const std::uint8_t> packet) override {
+        return control_.relay(packet,phase_==Phase::online&&peer_&&!projection_->snapshot().map_resync_required,role_,
+            receiver_?&receiver_->world:nullptr,catalog_?monitor_.get():nullptr,schema(),[&](const ser::Frame& f){return send_frame(f);});
+    }
+    [[nodiscard]] bool transfer_waiting() const override {return control_.transfer_waiting();}
+    [[nodiscard]] bool settle_control(std::uint64_t now_ms,std::uint64_t reply_ms) override {
+        if(ended_)return true;
+        return control_.settle(now_ms,reply_ms,dotnet_ticks()/10000,
+            phase_==Phase::online&&peer_&&!projection_->snapshot().map_resync_required,role_,
+            receiver_?&receiver_->world:nullptr,schema(),[&](const ser::Frame& f){return send_frame(f);});
     }
     // Kết thúc phiên đúng một lần: báo on_ended, hủy socket, pha ended. Không hẹn đăng nhập lại.
     void end(contracts::SessionEnd end) override {

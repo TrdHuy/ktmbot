@@ -37,9 +37,6 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 # Gốc (worker_app.cpp) nạp GameData (libs/gametypes) rồi đưa vào worker.
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
-# Tiêu chí xong của contract người điều khiển bot (KiemTheMobile#294, src/worker/AGENTS.md). Chưa cài đặt nên mặc định tắt; PR cài đặt
-# bỏ cờ này để các test chạy ở mọi lần build.
-option(KTMBOT_CONTROL_CRITERIA "Build test tiêu chí của contract người điều khiển bot" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
@@ -64,9 +61,7 @@ if(BUILD_TESTING)
   # Tiêu chí xong của contract nhật ký từng bot: Source đọc nhật ký, API, giao diện, worker thật ghi nhật ký.
   add_test(NAME dashboard_journal_criteria COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_journal_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
   add_test(NAME dashboard_watch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_test.py")
-  if(KTMBOT_CONTROL_CRITERIA)
-    add_test(NAME dashboard_control_criteria COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_control_test.py")
-  endif()
+  add_test(NAME dashboard_control_criteria COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_control_test.py")
   # Dashboard nghe https:// (tls_cert/tls_key): trang xem live dùng wss, cổng http vẫn dùng ws.
   add_test(NAME dashboard_https COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_https_test.py")
   # Đọc log worker theo định dạng hiện tại (main-hunt=HIT skill=, main-route=PLAN, behavior-config=...), mẫu log thật.
@@ -166,11 +161,9 @@ if(BUILD_TESTING)
   add_ktmbot_gameplay_test(s4_brain tests/gameplay/s4_brain.cpp)
   target_link_libraries(ktmbot-s4_brain-test PRIVATE ktmbot_gameplay)
   target_compile_definitions(ktmbot-s4_brain-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
-  if(KTMBOT_CONTROL_CRITERIA)
-    add_ktmbot_gameplay_test(gameplay_control_criteria tests/gameplay/control_criteria.cpp)
-    target_link_libraries(ktmbot-gameplay_control_criteria-test PRIVATE ktmbot_gameplay)
-    target_compile_definitions(ktmbot-gameplay_control_criteria-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
-  endif()
+  add_ktmbot_gameplay_test(gameplay_control_criteria tests/gameplay/control_criteria.cpp)
+  target_link_libraries(ktmbot-gameplay_control_criteria-test PRIVATE ktmbot_gameplay)
+  target_compile_definitions(ktmbot-gameplay_control_criteria-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
   # KiemTheMobile#279: xông tới (45016), khinh công (45020) qua WorldProjection, xung 112, Hunter và Mover thật.
   add_ktmbot_gameplay_test(displaced tests/gameplay/displaced_test.cpp)
   target_link_libraries(ktmbot-displaced-test PRIVATE ktmbot_gameplay)
@@ -196,9 +189,6 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-scoped-brain-test PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB
     SQLite::SQLite3 Threads::Threads ktmbot_viewer ktmbot_lib_gametypes ktmbot_worker ktmbot_session ktmbot_persistence
     ktmbot_observability ktmbot_gameplay)
-  if(KTMBOT_CONTROL_CRITERIA)
-    target_compile_definitions(ktmbot-scoped-brain-test PRIVATE KTMBOT_CONTROL_CRITERIA)
-  endif()
   add_test(NAME scoped_brain COMMAND ktmbot-scoped-brain-test)
   # Tiêu chí của contract giữ lease khi worker bị đứng (KiemTheMobile#261).
   add_executable(ktmbot-lease-stall-criteria-test tests/lease_stall_criteria_test.cpp)

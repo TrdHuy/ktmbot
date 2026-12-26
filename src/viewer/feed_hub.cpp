@@ -1,6 +1,7 @@
 // Cài đặt kênh xem (#228) theo contract/viewer.hpp.
 // Chạy trên một luồng: worker gọi frame(), disconnected() và poll() trong cùng vòng lặp.
 // frame() chỉ dựng bản ghi trong bộ nhớ và nối vào hàng đợi; mọi thao tác socket nằm ở poll().
+// Người điều khiển bot (#294): đọc bản ghi loại 16..19 của người xem, đưa yêu cầu cho worker, báo loại 4 theo thứ tự luồng.
 #include "contract/viewer.hpp"
 #include "snapshot.hpp"
 #include "testing.hpp"
@@ -21,6 +22,8 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <string_view>
+#include <utility>
 
 namespace ktmbot::viewer {
 namespace {
@@ -39,6 +42,47 @@ const std::string kStopReason = "bot dừng";  // lý do duy nhất kết thúc 
 // Lệnh đăng nhập và chọn role. Thấy chúng giữa phiên nghĩa là worker đã vào lại mà chưa báo
 // disconnected(): coi như phiên cũ kết thúc và bỏ khung đó, để gói đăng nhập không bao giờ lọt ra.
 bool login_command(int command) { return command == 20 || (command >= 100 && command <= 103); }
+
+namespace c = contracts;
+constexpr std::uint64_t kDropNoticeMs = 1000;  // báo gói bị bỏ tối đa một lần mỗi giây cho mỗi lý do
+
+// Từ chối yêu cầu: chỉ người xin cần biết lý do.
+bool refusal(c::ControlCode code) {
+    return code >= c::ControlCode::taken && code <= c::ControlCode::disabled;
+}
+bool plain(std::string_view text, std::string_view extra, std::size_t limit) {
+    return !text.empty() && text.size() <= limit && std::all_of(text.begin(), text.end(), [&](char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || extra.find(ch) != std::string_view::npos;
+    });
+}
+// So khóa không lộ độ dài phần đúng qua thời gian.
+bool same_secret(std::string_view a, std::string_view b) {
+    unsigned diff = a.size() == b.size() ? 0u : 1u;
+    for (std::size_t i = 0; i < a.size(); ++i) diff |= unsigned(std::uint8_t(a[i]) ^ std::uint8_t(b.empty() ? 0 : b[i % b.size()]));
+    return diff == 0 && !b.empty();
+}
+// by chỉ gồm ký tự của một địa chỉ IP (kiểm lúc nhận TAKE), tên và câu báo là hằng trong contract: không cần thoát ký tự JSON.
+std::string state_json(const c::ControlNotice& n, bool mine, bool quiet) {
+    const auto code = quiet ? c::ControlCode::none : n.code;
+    const auto number = [](std::int64_t v) { return std::to_string(v); };
+    const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
+    std::string out = "{\"event\":\"state\",\"state\":\"";
+    out.append(c::control_state_name(n.state));
+    out += "\",\"mine\":" + flag(mine) + ",\"linked\":" + flag(n.linked) + ",\"by\":\"" + (plain(n.by, ".:%-", 64) ? n.by : "") + "\",\"code\":\"";
+    out.append(c::control_code_name(code));
+    out += "\",\"text\":\"";
+    out.append(c::control_code_text(code));
+    out += "\",\"map\":" + number(n.map) + ",\"x\":" + number(n.x) + ",\"y\":" + number(n.y) + ",\"yield_ms\":" + number(n.yield_ms) +
+           ",\"link_grace_ms\":" + number(n.link_grace_ms) + ",\"idle_ms\":" + number(n.idle_ms) + "}";
+    return out;
+}
+std::string dropped_json(int command, c::ControlCode code) {
+    std::string out = "{\"event\":\"dropped\",\"command\":" + std::to_string(command) + ",\"code\":\"";
+    out.append(c::control_code_name(code));
+    out += "\",\"text\":\"";
+    out.append(c::control_code_text(code));
+    return out + "\"}";
+}
 
 std::function<std::uint64_t()>& clock_override() {
     static std::function<std::uint64_t()> clock;
@@ -89,6 +133,14 @@ struct Viewer {
     bool closing = false, shut = false;
     bool awaiting = false;      // vào lúc bot đang chờ phiên mới: nhận ảnh chụp khi có 104
     std::uint64_t deadline = 0;
+    // Người điều khiển bot (#294).
+    Bytes input;                // bản ghi loại 16..19 đang nhận dở
+    bool hello = false;         // hiểu loại 4
+    std::string key;            // lượt điều khiển kết nối này xin hoặc đang giữ; không gửi đi, không ghi log
+    bool driving = false;       // đang điều khiển: client tự vẽ gói của mình nên không nhận loại 1
+    double tokens = double(c::kControlPacketBurst);
+    std::uint64_t filled = 0;
+    std::map<c::ControlCode, std::uint64_t> told;  // lần báo bỏ gói gần nhất theo lý do
 };
 
 // Trạng thái phiên của một BotFeed.
@@ -100,6 +152,8 @@ struct Session {
     std::string gap_reason;
     detail::Snapshot snapshot;  // 104, khung trạng thái của cả phiên, khung vào map gần nhất (123 hoặc 162) và các khung sau, đã gộp
     std::set<std::uint64_t> viewers;
+    c::ControlNotice control;                  // thông báo chung mới nhất của worker
+    std::vector<c::ControlRequest> requests;   // chờ worker lấy
 };
 
 struct State {
@@ -119,10 +173,20 @@ struct State {
         listen_fd = -1;
         for (auto& [id, v] : viewers) {
             if (v.fd >= 0) ::close(v.fd);
-            if (v.session) v.session->viewers.erase(id);
+            detach(id, v);
         }
         viewers.clear();
         closed = true;
+    }
+
+    // Người xem rời phiên. Đang giữ hoặc đang xin quyền thì worker phải biết.
+    void detach(std::uint64_t id, Viewer& v) {
+        if (!v.session) return;
+        if (!v.key.empty()) v.session->requests.push_back({c::ControlRequest::Kind::lost, v.key, {}, {}});
+        v.key.clear();
+        v.driving = false;
+        v.session->viewers.erase(id);
+        v.session = nullptr;
     }
 
     void end_viewer(std::uint64_t id, const std::string& reason) {
@@ -135,8 +199,7 @@ struct State {
         v.queue.push_back({text_record(kRecordEnd, reason), false});
         v.closing = true;
         v.deadline = now_ms() + kCloseGraceMs;
-        if (v.session) v.session->viewers.erase(id);
-        v.session = nullptr;
+        detach(id, v);
     }
 
     void end_session(Session& s, const std::string& reason) {
@@ -171,26 +234,125 @@ struct State {
             v.queue.push_back({role, false});
             v.queue.push_back({text_record(kRecordLive, {}), false});
             v.awaiting = false;
+            if (v.hello) tell_state(id, v, s.control);
         }
+    }
+
+    void push(std::uint64_t id, Viewer& v, const Record& r) {
+        if (v.live_bytes + r->size() > options.max_viewer_backlog_bytes) return end_viewer(id, "chậm");
+        v.queue.push_back({r, true});
+        v.live_bytes += r->size();
     }
 
     void publish(Session& s, const Record& r) {
         const auto ids = s.viewers;
         for (auto id : ids) {
             auto& v = viewers.at(id);
-            if (v.awaiting) continue;
-            if (v.live_bytes + r->size() > options.max_viewer_backlog_bytes) {
-                end_viewer(id, "chậm");
-                continue;
-            }
-            v.queue.push_back({r, true});
-            v.live_bytes += r->size();
+            if (v.awaiting || (v.driving && r->front() == kRecordBot)) continue;
+            push(id, v, r);
         }
+    }
+
+    // ----- Người điều khiển bot (#294) -----
+    void tell_state(std::uint64_t id, Viewer& v, const c::ControlNotice& n, bool quiet = false) {
+        if (!v.hello || v.awaiting || v.closing) return;
+        push(id, v, text_record(kRecordControl, state_json(n, !v.key.empty() && v.key == n.holder, quiet)));
+    }
+    void tell_dropped(std::uint64_t id, Viewer& v, int command, c::ControlCode code) {
+        if (!v.hello || v.awaiting || v.closing) return;
+        const auto now = now_ms();
+        const auto [at, first] = v.told.try_emplace(code, now);
+        if (!first && now - at->second < kDropNoticeMs) return;
+        at->second = now;
+        push(id, v, text_record(kRecordControl, dropped_json(command, code)));
+    }
+    void notice(Session& s, const c::ControlNotice& n) {
+        const auto ids = s.viewers;
+        if (!n.key.empty()) {   // chỉ kết nối giữ key đó
+            for (auto id : ids) {
+                auto& v = viewers.at(id);
+                if (v.key != n.key) continue;
+                if (n.packet) { tell_dropped(id, v, n.command, n.code); continue; }
+                tell_state(id, v, n);
+                if (!v.closing && v.key != n.holder) v.key.clear();   // bị từ chối: lại là người chỉ xem
+            }
+            return;
+        }
+        s.control = n;
+        if (refusal(n.code)) s.control.code = c::ControlCode::none;   // người vào sau không cần biết lý do từ chối người trước
+        for (auto id : ids) {
+            auto& v = viewers.at(id);
+            // Yêu cầu hỏng giữa chừng (hết giờ chờ): lý do chỉ cho người đã xin.
+            tell_state(id, v, n, refusal(n.code) && v.key.empty());
+            if (v.closing) continue;
+            v.driving = n.state == c::ControlState::human && !v.key.empty() && v.key == n.holder;
+            if (n.state == c::ControlState::bot) v.key.clear();
+        }
+    }
+    void take(std::uint64_t id, Viewer& v, std::string_view content) {
+        const auto first = content.find('\n'), second = first == std::string_view::npos ? first : content.find('\n', first + 1);
+        if (!v.hello || second == std::string_view::npos) return end_viewer(id, "lệnh không hợp lệ");
+        const std::string key(content.substr(first + 1, second - first - 1)), by(content.substr(second + 1));
+        if (!plain(key, "_-", 128) || !plain(by, ".:%-", 64)) return end_viewer(id, "lệnh không hợp lệ");
+        auto& s = *v.session;
+        if (!same_secret(content.substr(0, first), options.control_key)) {
+            auto refused = s.control;
+            refused.code = c::ControlCode::disabled;
+            return tell_state(id, v, refused);
+        }
+        // Cùng key ở kết nối khác (mạng rớt mà hub chưa biết): kết nối cũ thành người chỉ xem.
+        for (auto other : s.viewers) {
+            auto& old = viewers.at(other);
+            if (other == id || old.key != key) continue;
+            old.key.clear();
+            old.driving = false;
+        }
+        if (!v.key.empty() && v.key != key) s.requests.push_back({c::ControlRequest::Kind::lost, v.key, {}, {}});
+        v.key = key;
+        s.requests.push_back({c::ControlRequest::Kind::take, key, by, {}});
+    }
+    void packet(std::uint64_t id, Viewer& v, std::span<const std::uint8_t> content) {
+        auto& s = *v.session;
+        const int command = content.size() >= 2 ? content[0] | (content[1] << 8) : -1;
+        if (v.key.empty() || v.key != s.control.holder) return tell_dropped(id, v, command, c::ControlCode::not_controller);
+        const auto now = now_ms();
+        v.tokens = std::min(double(c::kControlPacketBurst), v.tokens + double(now - (v.filled ? v.filled : now)) * double(c::kControlPacketsPerSecond) / 1000);
+        v.filled = now;
+        if (v.tokens < 1) return tell_dropped(id, v, command, c::ControlCode::too_fast);
+        v.tokens -= 1;
+        s.requests.push_back({c::ControlRequest::Kind::packet, v.key, {}, {content.begin(), content.end()}});
+    }
+    // Bản ghi người xem gửi sau dòng WATCH: [u8 loại][u32 LE độ dài][nội dung].
+    void input(std::uint64_t id, Viewer& v, const char* data, std::size_t size) {
+        v.input.insert(v.input.end(), data, data + size);
+        std::size_t at = 0;
+        while (v.session && !v.closing && v.input.size() - at >= 5) {
+            const auto* head = v.input.data() + at;
+            const std::size_t length = head[1] | (std::size_t(head[2]) << 8) | (std::size_t(head[3]) << 16) | (std::size_t(head[4]) << 24);
+            const std::size_t limit = head[0] == kInputTake ? kMaxTakeRecord : head[0] == kInputPacket ? c::kMaxControlPacket : 0;
+            if (head[0] < kInputHello || head[0] > kInputReturn || length > limit) return end_viewer(id, "lệnh không hợp lệ");
+            if (v.input.size() - at < 5 + length) break;
+            const std::span<const std::uint8_t> content(head + 5, length);
+            switch (head[0]) {
+            case kInputHello:
+                v.hello = true;
+                tell_state(id, v, v.session->control);
+                break;
+            case kInputTake: take(id, v, {reinterpret_cast<const char*>(content.data()), content.size()}); break;
+            case kInputPacket: packet(id, v, content); break;
+            case kInputReturn:
+                if (!v.key.empty()) v.session->requests.push_back({c::ControlRequest::Kind::give_back, v.key, {}, {}});
+                break;
+            }
+            at += 5 + length;
+        }
+        if (v.closing) v.input.clear();
+        else v.input.erase(v.input.begin(), v.input.begin() + std::ptrdiff_t(at));
     }
 
     void close_viewer(std::map<std::uint64_t, Viewer>::iterator it) {
         if (it->second.fd >= 0) ::close(it->second.fd);
-        if (it->second.session) it->second.session->viewers.erase(it->first);
+        detach(it->first, it->second);
         viewers.erase(it);
     }
 
@@ -233,13 +395,15 @@ struct State {
                 close_viewer(it);
                 return;
             }
-            if (v.closing || v.session) continue; // sau WATCH thì bỏ qua dữ liệu thừa
+            if (v.closing) continue;
+            if (v.session) { input(it->first, v, buf, static_cast<std::size_t>(n)); continue; }
             v.line.append(buf, static_cast<std::size_t>(n));
             const auto newline = v.line.find('\n');
             if (newline != std::string::npos) {
                 auto line = v.line.substr(0, newline);
-                v.line.clear();
+                const auto rest = std::exchange(v.line, {}).substr(newline + 1);
                 watch(it->first, v, std::move(line));
+                if (v.session && !rest.empty()) input(it->first, v, rest.data(), rest.size());
             } else if (v.line.size() > kMaxLine) {
                 v.line.clear();
                 end_viewer(it->first, "lệnh không hợp lệ");
@@ -339,6 +503,7 @@ public:
     Feed(std::shared_ptr<State> state, std::string bot) : state_(std::move(state)), bot_(std::move(bot)) {
         session_.snapshot.set_limits(state_->options.max_snapshot_bytes, detail::kMaxSnapshotFrames);
         session_.snapshot.set_state_commands({state_->options.state_commands.begin(), state_->options.state_commands.end()});
+        session_.snapshot.set_own_commands({state_->options.control_state_commands.begin(), state_->options.control_state_commands.end()});
         if (state_->closed) { session_.registered = false; return; }
         auto& slot = state_->bots[bot_];
         if (slot && slot != &session_) {
@@ -395,6 +560,14 @@ public:
             if (state_->closed || !session_.registered) return;
             if (reason == kStopReason) state_->end_session(session_, reason);
             else state_->pause_session(session_, reason.empty() ? "bot mất kết nối" : reason);
+        } catch (...) {
+        }
+    }
+
+    std::vector<c::ControlRequest> take_control_requests() override { return std::exchange(session_.requests, {}); }
+    void control_notice(const c::ControlNotice& notice) override {
+        try {
+            if (!state_->closed && session_.registered) state_->notice(session_, notice);
         } catch (...) {
         }
     }

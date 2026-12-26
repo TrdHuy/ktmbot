@@ -134,7 +134,7 @@ gói của bot, vì chúng đi qua `on_sent`.
 
 ### Tiêu chí xong
 
-`-DKTMBOT_CONTROL_CRITERIA=ON` build và chạy các test dưới đây; PR cài đặt bỏ cờ:
+Các test dưới đây chạy ở mọi lần build:
 
 - `module_worker_control_criteria` (`tests/control_criteria_test.cpp`): máy trạng thái, từ chối, mất kết nối, hết hạn, dừng bot;
 - `session_control_criteria`: `relay`, `settle_control` trên kết nối thật với server giả;
