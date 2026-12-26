@@ -576,5 +576,6 @@ async function open() {
 $('detail-close').onclick = () => $('detail').close();
 $('detail').addEventListener('close', () => { detail = null; });
 document.addEventListener('visibilitychange', () => refresh(true));
+api('/api/client-releases').then(x => { $('client-link').hidden = !x.configured; }).catch(() => {});
 setInterval(refresh, 2000); setInterval(() => { if (form) age(); }, 1000);
 open();

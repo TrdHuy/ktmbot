@@ -46,6 +46,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `content_origin` | URL dịch vụ content (không có CORS). Có thì dashboard chuyển `GET /content/<đường dẫn>` tới đó và trang xem đặt `window.ktmOrigin` |
 | `web_globals` | Biến `window` thêm cho trang xem, nếu bản web cần (không bắt buộc) |
 | `web_isolation` | `true` thì thêm COOP/COEP cho `/game/`. Bản export đơn luồng không cần, mặc định tắt |
+| `client_releases` | Kho bản client nội bộ cho trang `/client`, xem mục "Trang tải bản client" (không bắt buộc) |
 | `clusters` | Mỗi cụm gồm một manager, một worker và một file dữ liệu |
 | `worker_env` | Biến môi trường cho worker. Không đặt mật khẩu ở đây |
 
@@ -145,6 +146,45 @@ Giao diện:
 - Bot khởi động lại, hoặc có dòng `bot-session=logout`, `bot-stopped=`: xóa nhãn.
 
 Ghi đầu ra chuẩn cho mỗi lần cấp vé, TAKE và kết thúc: bot, IP, kết quả.
+
+## Trang tải bản client (KiemTheMobile#312)
+
+Trang `/client` (nút **Bản client** trên trang chính) cho tester tải APK nội bộ về cài. Trang chỉ để xem và tải: đăng, ngừng dùng và ghim đều bằng lệnh trên máy chạy dashboard. Ai mở được trang này cũng mở được trang điều khiển bot.
+
+Cấu hình khóa `client_releases`, rồi khởi động lại dashboard. Không có khóa này thì nút ẩn và trang báo "Chưa cấu hình".
+
+| Khóa con | Ý nghĩa |
+|---|---|
+| `dir` | Thư mục kho, tính từ thư mục config. Lệnh đăng tự tạo |
+| `package` | Tên gói bắt buộc của APK |
+| `signer_sha256` | SHA-256 của chứng chỉ ký, 64 ký tự hex. APK phải ký bằng đúng chứng chỉ này |
+| `build_tools` | Thư mục build-tools của Android SDK, có `aapt` và `apksigner` (cần Java) |
+| `keep` | Số bản gần nhất được giữ, mặc định 20 |
+
+Đăng một bản:
+
+```sh
+python3 scripts/dashboard/client_release.py --config /đường/dẫn/config.json publish \
+  --apk Wayfarer-Android.apk --commit <SHA 40 ký tự> --server "test 175" \
+  --notes-file can-thu.txt --ticket 312 313
+```
+
+Ghi chú ngắn thì dùng `--notes "..."`. Trang thấy bản mới ngay, không cần khởi động lại. Lệnh từ chối, in lý do và trả mã khác 0 khi APK sai tên gói, sai chữ ký, `versionCode` không cao hơn mọi bản từng đăng (kể cả bản đã dọn), hoặc thiếu commit, ghi chú, server.
+
+Các lệnh khác, `<mã>` là `versionCode`:
+
+```sh
+client_release.py --config … list
+client_release.py --config … withdraw <mã> --reason "Văng khi vào map"
+client_release.py --config … restore <mã>
+client_release.py --config … pin <mã>
+client_release.py --config … unpin <mã>
+```
+
+- Bản ngừng dùng vẫn hiện trên trang kèm lý do, nhưng tải thì nhận 410. Bản mới nhất còn dùng được luôn ở trên cùng.
+- Mỗi lần đăng xong, lệnh dọn các bản nằm ngoài `keep` bản gần nhất, trừ bản đã ghim. Thư mục có file lạ thì bỏ qua và báo.
+- Mỗi bản là thư mục `<mã>/` gồm `client.apk` và `release.json`. `highest.json` nhớ mã cao nhất, đừng xóa.
+- API: `GET /api/client-releases` trả danh sách và mã QR theo địa chỉ đang mở. `GET` hoặc `HEAD /client/apk/<mã>` tải APK, có `ETag` (SHA-256) và `Range` một khoảng để trình duyệt tải tiếp.
 
 ## Trace từng bot
 
@@ -288,4 +328,4 @@ mô tả bản đã cài theo contract này.
 python3 tests/dashboard_test.py <đường dẫn ktmbot-manager> <đường dẫn ktmbot-worker>
 ```
 
-CTest chạy cùng bộ test này với tên `dashboard`.
+CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản client có test riêng, không cần Android SDK: `python3 tests/client_release_test.py` (CTest: `client_release`).
