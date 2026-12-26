@@ -139,6 +139,7 @@ TickResult DailyQuest::drive_hunter(GameIo& io){
     const auto r=ports_.hunter.tick(io);
     if(r==TickResult::failed)return port_result(r,ports_.hunter.status(),"hunt");
     if(releasing_)release_hunter();
+    else if(ports_.hunter.too_strong())next_=io.now_ms;   // quá sức (#298): lớp con xét ngay
     return TickResult::working;
 }
 void DailyQuest::release_hunter(){

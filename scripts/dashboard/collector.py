@@ -14,7 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from behavior import RAW, RAW_AFTER, follow, mount_need, searching
+from behavior import RAW, RAW_AFTER, follow, mount_need, searching, too_strong
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -74,6 +74,11 @@ OPERATIONS = {'b1.move': 'đi bộ', 'b1.move.portal': 'qua cổng', 'movement.t
               'main.quest.use-item': 'dùng vật phẩm', 'main.quest.turnin': 'trả nhiệm vụ', 'main.quest.complete': 'hoàn thành nhiệm vụ',
               'economy.buy': 'mua', 'main.quest.buy-item': 'mua', 'main.supply.buy-food': 'mua thức ăn', 'economy.sell': 'bán',
               'economy.equip': 'mặc đồ', 'economy.enhance': 'cường hóa', 'economy.craft': 'chế đồ', 'b1.revive.town': 'hồi sinh về thành'}
+
+
+# Ăn, uống không phải là chơi: bot đứng im vẫn ăn đều (KiemTheMobile#298).
+SELF_CARE = ('b4.food.use', 'b1.potion.use')
+ACTIVITY = re.compile(r'activity=(\S+)(?: (?:reason=(\S+)|bot=(\S+)))?')
 
 
 def unresolved(db):
@@ -140,6 +145,7 @@ class Log:
         self.blocked = {}   # bot -> lý do chính tuyến đứng yên và từ lúc nào (#249)
         self.control, self.control_last = {}, {}   # bot -> lượt điều khiển đang có; lượt gần nhất đã kết thúc hoặc bị từ chối
         self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
+        self.power, self.activity = {}, {}   # bot -> quái quá sức theo nhiệm vụ; bot -> việc đang làm, có đang hết việc vì quá sức không (#298)
         self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
         self.heartbeat = None
@@ -206,6 +212,8 @@ class Log:
             self.blocked.pop(match[1], None)
             self.searching.pop(match[1], None)
             self.selling.pop(match[1], None)
+            self.power.pop(match[1], None)
+            self.activity.pop(match[1], None)
         if owner:
             if text.startswith('main-mount='):
                 self.mount[owner] = mount_need(text)
@@ -222,6 +230,18 @@ class Log:
                 self.searching[owner] = {'text': search[0], 'since': int(at * 1000) - search[1] * 1000}
             elif about:
                 self.searching.pop(owner, None)
+            power = too_strong({k: v for k, v in self.power.get(owner, {}).items()}, text)
+            if power is not None:
+                for task, now in power.items():
+                    was = self.power.get(owner, {}).get(task)
+                    now['since'] = was['since'] if was and was['shelved'] == now['shelved'] and was['shown'] else int(at * 1000)
+                self.power[owner] = power
+        match = ACTIVITY.match(text)
+        if match and (owner or match[3]):
+            who, (chosen, why, _) = owner or match[3], match.groups()
+            # Worker ghi "activity=none" ngay sau dòng có lý do của bộ não: vẫn là một lần hết việc.
+            stuck = chosen == 'none' and (why == 'too-strong' or self.activity.get(who, ('', False))[1])
+            self.activity[who] = (chosen, stuck)
         match = SESSION_END.match(text)
         if match:
             self.ended[match[1]] = {'cause': match[2], 'code': int(match[3]), 'reason': match[4]}
@@ -344,7 +364,7 @@ def xml_values(path, tag, attribute):
 class Source:
     """One manager/worker pair sharing a BotStore."""
 
-    def __init__(self, database, manager_log, worker_log, secrets=(), idle_seconds=180, trace_folder=None,
+    def __init__(self, database, manager_log, worker_log, secrets=(), idle_seconds=300, trace_folder=None,
                  journal_folder=None):
         self.database = os.path.realpath(database)
         self.trace_folder = Path(trace_folder or self.database + '.trace')
@@ -408,12 +428,17 @@ class Source:
             rows = db.execute(
                 'SELECT b.*,l.worker AS owner,COALESCE(l.expires,0) AS expires FROM bots b '
                 'LEFT JOIN leases l ON l.bot_id=b.id ORDER BY b.id').fetchall()
-            totals, newest = {}, {}
+            totals, newest, played = {}, {}, {}
             for r in db.execute('SELECT bot_id,operation,status,COUNT(*) AS n,MAX(rowid) AS last FROM intents GROUP BY 1,2,3'):
                 totals.setdefault(r['bot_id'], {}).setdefault(r['operation'], {})[r['status']] = r['n']
                 newest[r['bot_id']] = max(newest.get(r['bot_id'], 0), r['last'])
+                if r['operation'] not in SELF_CARE:
+                    played[r['bot_id']] = max(played.get(r['bot_id'], 0), r['last'])
             intents = {bot: db.execute('SELECT * FROM intents WHERE rowid=?', (row,)).fetchone()
                        for bot, row in newest.items()}
+            # Thao tác chơi gần nhất; chưa từng chơi mà chỉ ăn, uống thì tính từ lần ăn, uống đầu tiên.
+            played = {bot: db.execute('SELECT at_ms FROM intents WHERE rowid=?', (played[bot],)).fetchone()[0] if bot in played else
+                      db.execute('SELECT MIN(at_ms) FROM intents WHERE bot_id=?', (bot,)).fetchone()[0] for bot in newest}
             traced = self.traced(db, rows)
             left = unresolved(db)
             settled = {}
@@ -438,7 +463,7 @@ class Source:
                 'role': row['role_id'] or None, 'profile': row['profile'], 'desired': row['desired'],
                 'status': row['status'], 'updated_at': row['updated_at'], 'owned': row['expires'] > now,
                 'level': max(levels) if levels else None, 'xp': known.get('xp'),
-                'map': worker.maps.get(bot) or known.get('map'), 'task': None, 'action': None,
+                'map': worker.maps.get(bot) or known.get('map'), 'task': None, 'action': None, 'played_at': played.get(bot),
                 # Normal while a worker owns the bot (a step waits for its server reply), unresolved once nobody does.
                 'stuck': left.get(bot, []) if row['expires'] <= now or row['status'] == 'quarantined' else [],
                 'ended': worker.ended.get(bot), 'trace': traced.get(bot, False),
@@ -457,6 +482,12 @@ class Source:
             item['control'] = worker.control.get(bot) if item['owned'] else None
             item['control_last'] = worker.control_last.get(bot)
             item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
+            power = [v for v in worker.power.get(bot, {}).values() if v['shown']] if item['state'] == 'online' else []
+            chosen, stuck = worker.activity.get(bot, ('', False))
+            # Quái quá sức: các câu cho người đọc, từ lúc nào; waiting là không còn việc nào khác, đang đứng ở thành chờ người quyết.
+            item['power'] = {'text': ' '.join(v['text'] for v in power), 'since': min(v['since'] for v in power),
+                             'waiting': stuck} if power else None
+            item['training'] = item['state'] == 'online' and chosen == 'train'
             item['searching'] = worker.searching.get(bot) if item['state'] == 'online' else None
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)
@@ -729,8 +760,13 @@ class Source:
                 add('error', f'Mất kết nối ({text}). Tắt rồi bật bot để vào lại game', bot['id'])
             elif bot['state'] == 'lost' and out['worker']:
                 add('warn', 'Chưa được worker nào nhận', bot['id'])
-            elif bot['state'] == 'online' and bot['action'] and now - bot['action']['at'] > self.idle_seconds * 1000:
-                add('warn', f"Không có hành động mới trong {int((now - bot['action']['at']) / 60000)} phút", bot['id'])
+            elif bot['state'] == 'online' and bot['power'] and bot['power']['waiting']:
+                add('warn', f"Không còn việc nào vừa sức, đang đứng chờ ở thành. {bot['power']['text']}", bot['id'])
+            elif bot['state'] == 'online' and bot['played_at'] and now - bot['played_at'] > self.idle_seconds * 1000:
+                text = f"Không có thao tác chơi nào trong {int((now - bot['played_at']) / 60000)} phút (không tính ăn, uống)"
+                if bot['blocked']:
+                    text += f". {bot['blocked']['reason']}, từ {datetime.fromtimestamp(bot['blocked']['since'] / 1000):%H:%M:%S %d/%m}"
+                add('warn', text, bot['id'])
             if bot['stuck']:
                 add('warn', f"Có {len(bot['stuck'])} thao tác chưa rõ kết quả: {describe(bot['stuck'])}. " + (
                     'Trạng thái server không đủ để kết luận: bấm Dừng, kiểm nhân vật rồi gỡ ở trang của bot' if bot['state'] == 'quarantined' else
@@ -777,7 +813,7 @@ class Runs:
     """View-only test runs: <folder>/<run>/{bots.sqlite,worker.log,manager.log}, optional <run>.exit."""
     NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}')
 
-    def __init__(self, folders, idle_seconds=180, limit=40):
+    def __init__(self, folders, idle_seconds=300, limit=40):
         self.folders = [Path(f) for f in folders]
         self.idle_seconds, self.limit = idle_seconds, limit
         self.sources = {}

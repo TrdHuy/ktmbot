@@ -242,16 +242,32 @@ with tempfile.TemporaryDirectory(prefix='ktmbot-admin-test-') as d:
     audits = con.execute("SELECT bot_id FROM audit WHERE action='behavior_set' AND detail LIKE '%\"actor\":\"migrate\"%'").fetchall()
     assert sorted(a[0] for a in audits) == ['bot:b1', 'world:qa'], audits
     con.close()
-    # overrides_drop (KiemTheMobile#298): khóa đã bỏ khỏi schema được xóa khỏi file ghi đè, khóa khác giữ nguyên. PR cài đặt bỏ điều kiện.
-    if os.environ.get('KTMBOT_KILL_TIME_CRITERIA') == '1':
-        drop = table['overrides_drop']
-        assert drop and not any(k in schema_file['properties'] for k in drop), drop
-        (mig_dir / 'groups').mkdir(exist_ok=True)
-        (mig_dir / 'bots' / 'b1.json').write_text(json.dumps({drop[0]: 20000, rename[old_bool]: False}))
-        (mig_dir / 'groups' / 'helpers.json').write_text(json.dumps({drop[1]: 60000}))
-        r = subprocess.run([str(manager), 'behavior-migrate', str(db2), str(mig_dir)], capture_output=True, text=True, timeout=10)
-        assert r.returncode == 0 and 'behavior-migrate=PASS' in r.stdout and f'dropped={drop[0]}' in r.stdout, r.stdout + r.stderr
-        assert json.loads((mig_dir / 'bots' / 'b1.json').read_text()) == {rename[old_bool]: False}
-        assert not (mig_dir / 'groups' / 'helpers.json').exists(), 'file chỉ có khóa đã bỏ thì xóa'
+    # overrides_drop (KiemTheMobile#298): khóa đã bỏ khỏi schema được xóa khỏi file ghi đè, khóa khác giữ nguyên.
+    drop = table['overrides_drop']
+    assert drop and not any(k in schema_file['properties'] for k in drop), drop
+    (mig_dir / 'groups').mkdir(exist_ok=True)
+    b1, helpers, qa, gone = (mig_dir / 'bots' / 'b1.json', mig_dir / 'groups' / 'helpers.json',
+                             mig_dir / 'worlds' / 'qa.json', mig_dir / 'bots' / 'da-xoa.json')
+    b1.write_text(json.dumps({drop[0]: 20000, rename[old_bool]: False}))
+    helpers.write_text(json.dumps({drop[1]: 60000}))
+    qa.write_text(json.dumps({drop[1]: 60000, int_key: other}))
+    gone.write_text(json.dumps({drop[0]: 20000}))   # bot không còn trong store
+    migrate = lambda: subprocess.run([str(manager), 'behavior-migrate', str(db2), str(mig_dir)],
+                                     capture_output=True, text=True, timeout=10)
+    # Khóa lạ khác vẫn báo lỗi, và báo trước khi ghi file nào.
+    odd = mig_dir / 'groups' / 'la.json'
+    odd.write_text('{"khoa_la": 1}')
+    before = [f.read_text() for f in (b1, helpers, qa, gone)]
+    r = migrate()
+    assert r.returncode == 1 and 'khoa_la' in r.stdout, r.stdout + r.stderr
+    assert [f.read_text() for f in (b1, helpers, qa, gone)] == before
+    odd.unlink()
+    r = migrate()
+    assert r.returncode == 0 and 'behavior-migrate=PASS files=4' in r.stdout, r.stdout + r.stderr
+    assert f'dropped={drop[0]} scope=bot subject=b1' in r.stdout and f'dropped={drop[1]} scope=group subject=helpers' in r.stdout, r.stdout
+    assert json.loads(b1.read_text()) == {rename[old_bool]: False} and json.loads(qa.read_text()) == {int_key: other}
+    assert not helpers.exists() and not gone.exists(), 'file chỉ có khóa đã bỏ thì xóa'
+    r = migrate()
+    assert r.returncode == 0 and 'files=0' in r.stdout and 'dropped=' not in r.stdout, 'chạy lại không đổi gì: ' + r.stdout
 print('manager-http-test=PASS auth=401 config-precedence=PASS bot-lifecycle=PASS audit=PASS '
       'behavior=200/409/422 history=PASS rollback=PASS migrate=PASS')

@@ -1,5 +1,5 @@
-// Tiêu chí xong của contract "Quái quá sức thì nâng sức mạnh rồi mới đánh" (KiemTheMobile#298, AGENTS.md). Bật bằng
-// KTMBOT_KILL_TIME_CRITERIA; PR cài đặt bỏ cờ. Phần đầu là luật thuần trong contract/quest.hpp, phần sau là chính tuyến với Hunter giả.
+// Tiêu chí xong của contract "Quái quá sức thì nâng sức mạnh rồi mới đánh" (KiemTheMobile#298, AGENTS.md).
+// Phần đầu là luật thuần trong contract/quest.hpp, phần sau là chính tuyến với Hunter giả.
 // Số liệu như nhiệm vụ 254 thật: hạ quái 418, 111.150 máu.
 #include "../contract/quest.hpp"
 #include "behavior_fixture.hpp"

@@ -5,6 +5,7 @@
 #include "contract/quest.hpp"
 #include "item_objective.hpp"
 #include "npc_approach.hpp"
+#include "too_strong.hpp"
 #include <ktmcore/gameplay/graph.hpp>
 #include <ktmcore/session/play_actions.hpp>
 #include <algorithm>
@@ -91,6 +92,7 @@ class MainQuest final : public Activity {
     // Contract hái vật: nhiệm vụ thu thập (TaskType 7) đang giao Gatherer; gather_stopped_: đã stop(), chờ lần bấm dở đóng.
     bool gathering_=false,gather_stopped_=false;
     int gathering_task_=0;
+    PowerWall wall_;   // con quái quá sức đang phải dừng (KiemTheMobile#298)
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
     // Bước hết giờ liên tiếp, và số thứ tự hội thoại cuối trước đó: hội thoại cũ có thể server đã đóng, phải mở lại.
@@ -256,7 +258,14 @@ class MainQuest final : public Activity {
     TickResult drive_hunter(GameIo& io){
         const auto r=ports_.hunter.tick(io);
         if(r==TickResult::failed)return port_result(r,ports_.hunter.status(),"hunt");
+        if(!wall_.stopped()&&ports_.hunter.too_strong())return give_way(current_task_);
         return TickResult::working;
+    }
+    // Con quái quá sức: thôi săn, báo bộ não nâng sức mạnh.
+    TickResult give_way(int task){
+        wall_.refuse(task,*data_,*ports_.hunter.too_strong());
+        ports_.hunter.stop();hunting_=ports_.hunter.status().busy;
+        return TickResult::idle;
     }
     TickResult drive_buyer(GameIo& io){
         const auto r=ports_.buyer.tick(io);
@@ -378,9 +387,13 @@ public:
         tasks_=Catalog(data_->source_sha());
         for(int id:data_->main_line())if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q));
     }
-    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
+        config_=std::move(config);if(config_)wall_.configure(*config_);
+    }
     [[nodiscard]] const std::string& id()const override{return id_;}
-    [[nodiscard]] bool ready(const GameIo&)const override{return !failed_&&!done_;}
+    [[nodiscard]] bool ready(const GameIo&)const override{return !failed_&&!done_&&!wall_.stopped();}
+    void set_power(const PowerState& power)override{(void)wall_.set_power(power);}
+    [[nodiscard]] std::optional<TooStrong> power_need()const override{return wall_.need();}
     void set_active(bool active)override{active_=active;}
     [[nodiscard]] std::optional<ActivityFocus> focus()const override{
         if(failed_||done_||!current_task_)return {};
@@ -438,13 +451,20 @@ public:
         const bool hunt=active&&(t.target_type==1||t.target_type==2)&&!quest::ready(t,*active);
         if(!hunt&&hunting_){ports_.hunter.stop();hunting_=false;}
         if(hunt){
+            if(wall_.stopped()){hunting_=false;return TickResult::idle;}
+            if(hunting_&&ports_.hunter.too_strong())return give_way(t.id);
             // Nhịp đầu của bộ não (vào game, người trả nhân vật): Sống sót chưa biết đang săn nên chưa xét mua thức ăn, mà bãi ở map khác
             // thì Hunter đi luôn một chặng dài. Nghỉ tới nhịp quyết định kế tiếp, lúc đó Sống sót được hỏi trước.
             if((!told||told->task!=t.id)&&!spawns_on(*data_,map,t.target_npc))return TickResult::idle;
             const auto item=t.target_type==2?required_item(t):std::nullopt;
             HuntGoal h{t.target_map>0?t.target_map:0,t.target_npc,t.target_type==1?t.target_num:0,item.value_or(0),
                        t.target_type==2?t.target_num:0,std::to_string(t.id)};
-            if(!ports_.hunter.hunt(h)){block("hunt capability not enabled for this map/monster");return TickResult::idle;}
+            h.trial=wall_.trial(t.id);
+            if(!ports_.hunter.hunt(h)){
+                if(ports_.hunter.too_strong())return give_way(t.id);
+                const auto why=ports_.hunter.status().reason;
+                block("hunt capability not enabled for this map/monster"+(why.empty()?"":": "+why));return TickResult::idle;
+            }
             hunting_=true;
             return drive_hunter(io);
         }
@@ -652,6 +672,10 @@ public:
             bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         }
         observed_.observe(frame.command,ev,*io.view.server_state,io.view.session,io.now_ms);
+        if(const int id=wall_.task()){
+            const auto* t=tasks_.find(id);const auto* a=observed_.active(id);
+            wall_.follow(a?id:0,t&&a&&quest::ready(*t,*a));
+        }
         if(const auto& menu=observed_.menu();menu&&menu->serial!=traced_menu_){
             traced_menu_=menu->serial;
             trace(io,"dialog","open id=",menu->dialog.conversation_id," actor=",menu->dialog.actor_id," choices=",menu->dialog.choices.size());
@@ -667,7 +691,7 @@ public:
             (buying_&&ports_.buyer.status().busy)||(hunting_&&ports_.hunter.status().busy)||
             (crafting_&&ports_.crafter&&ports_.crafter->status().busy)||
             (gathering_&&ports_.gatherer&&ports_.gatherer->status().busy);
-        return {busy,last_reason_};
+        return {busy,wall_.stopped()?wall_.reason():last_reason_};
     }
 };
 } // namespace

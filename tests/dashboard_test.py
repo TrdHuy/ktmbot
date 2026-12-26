@@ -425,9 +425,69 @@ class SourceTest(unittest.TestCase):
     def test_idle_alert(self):
         add_bot(self.db, 'a', 11)
         add_intent(self.db, 'a', '1', 'b1.move', 'task=100', 'confirmed', 'server move task=100;map=6', age=50000)
-        self.assertFalse([x for x in self.alerts() if 'Không có hành động' in x[1]])
+        self.assertFalse([x for x in self.alerts() if 'Không có thao tác chơi' in x[1]])
         add_intent(self.db, 'a', '2', 'b1.move', 'task=100', 'confirmed', 'server move task=100;map=6', age=130000)
-        self.assertIn(('a', 'Không có hành động mới trong 2 phút'), self.alerts())
+        self.assertIn(('a', 'Không có thao tác chơi nào trong 2 phút (không tính ăn, uống)'), self.alerts())
+
+    def test_eating_does_not_hide_a_standing_bot(self):
+        # KiemTheMobile#298: ktt6216719 đứng im hơn một giờ mà không có cảnh báo, vì nó vẫn ăn.
+        for n, bot in enumerate('abc'):
+            add_bot(self.db, bot, 11 + n)
+        add_intent(self.db, 'a', '1', 'b1.combat.cast', 'task=254', 'confirmed', 'server hunt-cast task=254;map=59', age=400000)
+        add_intent(self.db, 'b', '1', 'b4.food.use', '', 'confirmed', age=400000)
+        for bot in 'ab':
+            add_intent(self.db, bot, '2', 'b4.food.use', '', 'confirmed', age=20000)
+            add_intent(self.db, bot, '3', 'b1.potion.use', '', 'confirmed', age=5000)
+        add_intent(self.db, 'c', '1', 'b4.food.use', '', 'confirmed', age=20000)
+        self.write_log('main-quest=BLOCKED reason=waiting for visible quest monsters at=2026-12-26T12:35:32.000+0700 bot=a')
+        since = time.strftime('%H:%M:%S %d/%m', time.localtime(1798263332))
+        text = 'Không có thao tác chơi nào trong 6 phút (không tính ăn, uống)'
+        self.assertEqual([x for x in self.alerts() if 'thao tác chơi' in x[1]], [
+            ('a', f'{text}. Đang chờ quái xuất hiện, từ {since}'), ('b', text)])
+        self.assertEqual(self.bot('a')['action']['operation'], 'b1.potion.use')   # cột Hành động vẫn hiện việc mới nhất
+
+    def test_too_strong_monster_says_what_is_missing(self):
+        # KiemTheMobile#298: câu giống status().reason của hoạt động (src/gameplay/quest/AGENTS.md, mục "Quái quá sức").
+        add_bot(self.db, 'a', 11)
+        add_intent(self.db, 'a', '1', 'b1.move', '', 'confirmed', age=400000)
+        at = lambda second, text: f'{text} at=2026-12-26T16:04:{second:02}.000+0700 bot=a'
+        power = lambda: self.bot('a')['power']
+        refuse = 'main-power=REFUSE task=254 monster=418 map=59 why=slow hp=111150 rate=300 need-ms=370500 limit-ms=120000 fought-ms=20000 hp-left=105150 short-dps=627 name=Vô Ưu Tử'
+        self.write_log(at(1, refuse))
+        self.assertIsNone(power())   # chưa hoạt động nào dừng vì con này
+        self.write_log(at(1, 'main-power=UPGRADE task=254 monster=418 count=1 lacking=0 name=Vô Ưu Tử'), mode='a')
+        self.assertEqual(power(), {'text': 'Vô Ưu Tử (418) cần 6 phút 11 giây để hạ, tối đa 2 phút. Đang nâng sức mạnh.',
+                                   'since': 1798275841000, 'waiting': False})
+        shelve = ('main-power=SHELVE task=254 monster=418 hp=111150 need-ms=370500 limit-ms=120000 short-dps=627 '
+                  'changed=level:32>33,weapon:3154+0>3154+2,ring:0+0>77+0,skill21:3>4 name=Vô Ưu Tử')
+        text = ('Để lại Vô Ưu Tử (418): cần 6 phút 11 giây để hạ, tối đa 2 phút, còn thiếu 627 sát thương mỗi giây. '
+                'Đã nâng: cấp 32 lên 33, vũ khí +2, đổi nhẫn, 1 chiêu lên cấp. Làm việc khác, mạnh lên thì quay lại.')
+        self.write_log(at(9, shelve), at(10, 'activity=pirate bot=a'), at(11, 'main-step=CONFIRMED task=0 kind=move generation=1'), mode='a')
+        self.assertEqual(power(), {'text': text, 'since': 1798275849000, 'waiting': False})
+        self.assertIn('Không có thao tác chơi', str(self.alerts()))
+        # Hết việc: đứng ở thành là chủ ý, không báo treo. Worker ghi thêm dòng activity=none của nó ngay sau.
+        self.write_log(at(20, 'activity=none reason=too-strong task=254 monster=418 map=59'), at(20, 'activity=none bot=a'), mode='a')
+        self.assertTrue(power()['waiting'])
+        self.assertEqual([x for x in self.alerts() if x[0] == 'a'], [('a', 'Không còn việc nào vừa sức, đang đứng chờ ở thành. ' + text)])
+        self.write_log(at(30, 'activity=train bot=a'), mode='a')
+        self.assertEqual((power()['waiting'], self.bot('a')['training']), (False, True))
+        # Nhiệm vụ khác xong không xóa câu của nhiệm vụ này; được đánh lại hoặc xong thì xóa.
+        self.write_log(at(31, 'main-power=CLEAR task=9 monster=1 reason=killed name='), mode='a')
+        self.assertEqual(power()['text'], text)
+        for line in ('main-power=RETRY task=254 monster=418 by=stronger changed=level:33>34 name=Vô Ưu Tử',
+                     'main-power=CLEAR task=254 monster=418 reason=killed name=Vô Ưu Tử'):
+            self.write_log(at(1, shelve))
+            self.assertIsNotNone(power())
+            self.write_log(at(40, line), mode='a')
+            self.assertIsNone(power(), line)
+        # Quái hồi nhanh thì không có thời gian; chưa nâng được gì thì nói rõ; dòng hỏng không làm hỏng trang.
+        self.write_log(at(1, 'main-power=SHELVE task=254 monster=418 hp=1000 need-ms=0 limit-ms=120000 short-dps=9 changed=none name='),
+                       at(2, 'main-power=SHELVE task=254 need-ms=x limit-ms=y'))
+        self.assertEqual(power()['text'], 'Để lại Quái (418): máu không giảm vì nó hồi nhanh, còn thiếu 9 sát thương mỗi giây. '
+                                          'Chưa nâng được gì. Làm việc khác, mạnh lên thì quay lại.')
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('...powerText(b'), 2)
+        self.assertIn("row.unit === 'ms'", page)   # ô nhập mili giây hiện số dễ đọc
 
     def test_missing_db_and_writer_lock(self):
         empty = Source(self.folder / 'none.sqlite', 'x', 'y').snapshot(0)

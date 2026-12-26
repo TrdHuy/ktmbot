@@ -92,7 +92,3 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_economy_shop_trip_criteria COMMAND ktmbot-gameplay-economy-shop-trip-criteria-test)
 endif()
-# Phần của contract tối đa bao lâu một con quái (KiemTheMobile#298) nằm trong gear_criteria_test.cpp; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_KILL_TIME_CRITERIA)
-  target_compile_definitions(ktmbot-gameplay-economy-gear-criteria-test PRIVATE KTMBOT_KILL_TIME_CRITERIA)
-endif()

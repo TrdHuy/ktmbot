@@ -1,7 +1,7 @@
 {
   "listen": ["127.0.0.1:8727"],
   "extra_hosts": [],
-  "idle_seconds": 180,
+  "idle_seconds": 300,
   "run_folders": ["runs"],
   "tasks_file": "knowledge/SystemTasks.xml",
   "maps_file": "resources/MapConfig.xml",

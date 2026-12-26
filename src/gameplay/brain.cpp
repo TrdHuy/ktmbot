@@ -5,6 +5,7 @@
 // lại sau mỗi activity_check_ms của config hành vi).
 #include "brain_impl.hpp"
 #include "judge.hpp"
+#include "town.hpp"
 #include "activities/contract/activities.hpp"
 #include "build/contract/build.hpp"
 #include "combat/contract/combat.hpp"
@@ -195,6 +196,11 @@ class GameBrain final : public contracts::Brain {
     std::string reason_;
     bool failed_=false;
     bool outfit_turn_=false;   // lượt vừa rồi là của Outfitter và chưa hoạt động nào chen vào
+    // Quái quá sức (KiemTheMobile#298; AGENTS.md, mục cùng tên).
+    std::vector<int> needs_;                      // TooStrong::count từng hoạt động đang phải dừng, 0 là không
+    int power_need_=0;                            // số lớn nhất từng thấy, không giảm
+    bool maxed_=false;                            // đã nâng hết cỡ, tính lại mỗi nhịp khi có hoạt động đang dừng
+    bool parked_=false,homing_=false;             // hết việc: đã tính chuyện về thành; đang đi
     std::vector<Capability*> all()const{
         return {rider_.get(),mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
                 crafter_.get(),gatherer_.get(),squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get()};
@@ -359,6 +365,56 @@ public:
         return nullptr;
     }
     Activity* running()const{return activity_by_id(activity_);}
+    // Hoạt động đang bật, đứng đầu danh sách, phải dừng vì quái quá sức.
+    [[nodiscard]] Activity* stuck()const{
+        for(const auto& id:ranked_)if(auto* a=activity_by_id(id);a&&a->power_need())return a;
+        return nullptr;
+    }
+    // Gom con quái quá sức của mọi hoạt động; đổi thì chọn lại việc ngay ở nhịp này. true: đang có hoạt động phải dừng.
+    bool gather_needs(){
+        std::vector<int> now;
+        for(const auto* a:every_activity()){
+            const auto need=a->power_need();now.push_back(need?need->count:0);
+            power_need_=std::max(power_need_,now.back());
+        }
+        if(now!=needs_){needs_=std::move(now);next_activity_=0;}
+        return std::ranges::any_of(needs_,[](int n){return n>0;});
+    }
+    // Tình trạng sức mạnh cho mọi hoạt động, trước khi hỏi ready. maxed chỉ để xét lại con đang dừng nên chỉ tính khi có.
+    void share_power(const GameIo& io,bool wanted){
+        const bool pending=builder_->points_pending(io),short_now=survival_->supplies_short(io);
+        PowerState power;
+        power.mark=hunter_->power_mark(io);power.lacking=short_now||pending;power.rate=hunter_->usual_rate();
+        power.maxed=maxed_=wanted&&!pending&&!(short_now&&survival_->can_restock(io))&&outfitter_->maxed(io);
+        std::vector<const Activity*> ready;   // train (contracts::fallback_activity) thêm vào đây khi đã cài
+        for(const auto& id:ranked_)if(const auto* a=activity_by_id(id);a&&a->ready(io))ready.push_back(a);
+        for(auto* a:every_activity()){
+            power.can_measure=std::ranges::any_of(ready,[&](const auto* other){return other!=a;});
+            a->set_power(power);
+        }
+    }
+    // Không việc nào làm được và quái còn lại đều quá sức: về thành một lần rồi đứng đó. nullopt: không phải trường hợp này.
+    std::optional<TickResult> wait_in_town(GameIo& io){
+        if(homing_){
+            if(running())mover_->cancel();   // có việc trở lại
+            if(mover_->tick(io)==TickResult::failed)return failed(*mover_);
+            homing_=mover_->status().busy;
+            return TickResult::working;
+        }
+        if(running()){parked_=false;return {};}
+        const auto* a=stuck();
+        if(!a||!maxed_||!io.view.fresh_for(io.view.session))return {};
+        const auto& role=io.view.server_state->character.role;
+        if(role.number(16)<=0||busy_except(nullptr))return {};
+        if(parked_)return TickResult::idle;
+        parked_=true;
+        const auto need=*a->power_need();const auto focus=a->focus();
+        std::cout<<"activity=none reason=too-strong task="<<(focus?focus->task:0)<<" monster="<<need.monster<<" map="<<need.map<<"\n"<<std::flush;
+        const contracts::Point here{int(role.number(13)),int(role.number(14))};
+        for(const auto& goal:town_spots(*data_,*config_,int(role.number(12)),here,int(role.number(5))))
+            if(mover_->go(goal)){homing_=true;return TickResult::working;}
+        return TickResult::idle;
+    }
     // Bản mới chuyển cho mọi con và nhịp click; danh sách hoạt động dựng lại và chọn lại ở nhịp kế tiếp.
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
         if(!config)return;
@@ -441,7 +497,7 @@ public:
         if(!squad_->view(io).in_team&&follower_->following(io)){
             if(!follow_logged_){
                 std::cout<<"activity=follow_leader\n"<<std::flush;
-                follow_logged_=true;activity_="follow_leader";
+                follow_logged_=true;activity_="follow_leader";homing_=parked_=false;
             }
             Capability* turn=nullptr;
             for(auto* a:every_activity()){a->set_active(false);if(!turn&&a->status().busy)turn=a;}
@@ -459,6 +515,7 @@ public:
             if(r==TickResult::failed)return failed(*follower_);
             if(r!=TickResult::idle)return TickResult::working;
         }
+        const bool too_strong=gather_needs();
         // Contract trang-bi-theo-cap: Outfitter biết thiếu thức ăn, bình (luật tiền) và thời gian đánh một con (dịp weak).
         // Cổng sẵn sàng: nhiệm vụ săn, giết quái của hoạt động đang chạy (như focus của Sống sót) và điểm Builder chưa cộng.
         {
@@ -467,8 +524,9 @@ public:
             // Có hẹn với đội thì cũng giữ tiền như lúc thiếu thức ăn: không đi đổi bạc, mua đồ danh vọng hay cường hóa. Mặc, bán,
             // mua đồ cho sức mạnh vẫn làm.
             outfitter_->set_signals({survival_->supplies_short(io)||appointment(io),hunter_->fight_ms(io.now_ms),hunt?f->task:0,
-                                     builder_->points_pending(io)});
+                                     builder_->points_pending(io),power_need_,too_strong});
         }
+        share_power(io,too_strong);
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
         // Đang giữa lượt (nhịp trước của Outfitter) mà còn việc, chỉ chờ khoảng túi đồ của server, thì giữ lượt: hoạt động
         // không được bắt đầu một bước đi dài rồi quay lại đúng tiệm cũ (KiemTheMobile#243). Giữ không quá modify_ms + slack_ms mỗi
@@ -493,6 +551,7 @@ public:
             }
             for(auto* a:every_activity())a->set_active(activity_==a->id());
         }
+        if(homing_)return *wait_in_town(io);
         // Hoạt động không được chọn mà còn bận (hành động đang chờ server) thì làm cho xong.
         for(auto* a:every_activity()){
             if(a==running()||!a->status().busy)continue;
@@ -500,6 +559,7 @@ public:
             if(r==TickResult::failed)return failed(*a);
             return TickResult::working;
         }
+        if(const auto r=wait_in_town(io))return *r;
         Activity* a=running();
         // Chưa có hoạt động nào được chọn: chính tuyến vẫn tick ở trạng thái tắt (báo lý do, như trước B5).
         if(!a)a=main_quest_.get();
@@ -540,6 +600,7 @@ public:
         ++turns_;
         open_.reset();opened_=0;timed_out_=false;
         activity_.clear();activity_known_=false;follow_logged_=false;reason_.clear();outfit_turn_=false;
+        needs_.clear();power_need_=0;maxed_=parked_=homing_=false;
         if(config_)set_behavior_config(config_);
         // Người có thể vừa bấm vật phẩm hay NPC: server đo khoảng cách chung cho cả hai bên.
         clicks_.sent(160,outer.now_ms);goods_.sent(131,outer.now_ms);
@@ -582,7 +643,8 @@ public:
     }
     [[nodiscard]] CapabilityStatus status()const override{
         if(failed_)return {false,reason_};
-        const auto* r=running();
+        const Activity* r=running();
+        if(!r)r=stuck();
         return {busy_except(nullptr),(r?r:main_quest_.get())->status().reason};
     }
 };

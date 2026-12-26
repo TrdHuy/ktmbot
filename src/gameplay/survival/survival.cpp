@@ -69,7 +69,7 @@ class Reflexes final : public Survival {
     // không phải là chết: role mới cấp 1 vào game báo máu 0 rồi vài trăm ms sau đủ máu, server bỏ qua lệnh hồi sinh
     // (KT_TCPHandler_Revive.cs:88, IsDead() sai) và ý định hồi sinh hết hạn (ca 175 ngày 24/12/2026, ktt45d0a2b).
     std::optional<contracts::SessionIdentity> revive_offer_;
-    std::string reason_,last_block_,supply_note_;
+    std::string reason_,last_block_;mutable std::string supply_note_;
 
     std::int64_t key(std::string_view k)const{return config_->integer(k);}
     std::uint64_t ms(std::string_view k)const{return std::uint64_t(config_->integer(k));}
@@ -214,7 +214,7 @@ class Reflexes final : public Survival {
     // strongest chọn món hồi mỗi nhịp nhiều nhất (bằng nhau thì rẻ hơn). Tiền theo food_money (cả thức ăn và bình,
     // như khóa food_silver cũ).
     std::optional<PurchaseGoal> restock(const ktmcore::session::World& world,const std::vector<const Consumable*>& wanted,
-                                        int batch,const char* what){
+                                        int batch,const char* what,bool quiet)const{
         const auto& role=world.character.role;
         const bool silver=config_->choice("food_money")=="bound_then_silver";
         const bool strongest=config_->choice("supply_buy_choice")=="strongest";
@@ -229,22 +229,22 @@ class Reflexes final : public Survival {
         }
         if(!pick){
             const std::string why=std::string("no affordable shop offer for ")+what;
-            if(why!=supply_note_){supply_note_=why;std::cout<<"main-supply=SKIP reason="<<why<<"\n"<<std::flush;}
+            if(!quiet&&why!=supply_note_){supply_note_=why;std::cout<<"main-supply=SKIP reason="<<why<<"\n"<<std::flush;}
             return {};
         }
-        supply_note_.clear();
+        if(!quiet)supply_note_.clear();
         return PurchaseGoal{*pick,int(in_bag(world,pick->item)+batch),int(std::min<std::int64_t>(unit*batch,INT32_MAX)),
                             silver,"supply task="+task()};
     }
     // supply_need của đường cũ: thức ăn dùng được ít hơn food_min thì mua cho túi có food_batch phần; mỗi loại bình
-    // đang bật ngưỡng dùng được ít hơn potion_min thì mua cho đủ potion_stock bình.
-    std::optional<PurchaseGoal> supply_need(const ktmcore::session::World& world){
+    // đang bật ngưỡng dùng được ít hơn potion_min thì mua cho đủ potion_stock bình. quiet: chỉ hỏi, không ghi log.
+    std::optional<PurchaseGoal> supply_need(const ktmcore::session::World& world,bool quiet=false)const{
         const auto& role=world.character.role;const int map=int(role.number(12)),level=int(role.number(5));
         if(config_->flag("food_buy")){
             auto foods=usable(map,level,true);
             std::int64_t held=0;for(const auto* c:foods)held+=in_bag(world,c->item);
             if(!foods.empty()&&held<key("food_min")&&held<key("food_batch"))
-                if(auto goal=restock(world,foods,int(key("food_batch")-held),"food"))return goal;
+                if(auto goal=restock(world,foods,int(key("food_batch")-held),"food",quiet))return goal;
         }
         // Contract nội lực: từng loại bình đang bật ngưỡng (máu: potion_hp_percent, nội lực: potion_mp_percent) tính riêng
         // số bình, cùng potion_min và potion_stock.
@@ -253,7 +253,7 @@ class Reflexes final : public Survival {
             auto potions=usable(map,level,false,resource);
             std::int64_t held=0;for(const auto* c:potions)held+=in_bag(world,c->item);
             if(!potions.empty()&&held<key("potion_min")&&held<key("potion_stock"))
-                return restock(world,potions,int(key("potion_stock")-held),what);
+                return restock(world,potions,int(key("potion_stock")-held),what,quiet);
             return {};
         };
         if(auto goal=potion(0,key("potion_hp_percent")>0,"potion"))return goal;
@@ -485,6 +485,12 @@ public:
             return !v.empty()&&n<key("potion_min")&&n<key("potion_stock");
         };
         return potion(0,key("potion_hp_percent")>0)||potion(1,key("potion_mp_percent")>0);
+    }
+    // KiemTheMobile#298: cùng luật với lúc mua thật (đủ tiền cho cả lần mua, supply_only_when_hunting, chờ sau khi Buyer từ chối). Nói mua
+    // được mà thật ra không đi mua thì bộ não chờ mãi, không bao giờ coi là đã nâng hết cỡ.
+    [[nodiscard]] bool can_restock(const GameIo& io)const override{
+        return supplies_short(io)&&io.now_ms>=supply_retry_at_&&(hunting()||!config_->flag("supply_only_when_hunting"))&&
+               supply_need(*io.view.server_state,true).has_value();
     }
     TickResult tick(GameIo& io)override{
         const auto r=decide(io);
