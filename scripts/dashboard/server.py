@@ -198,6 +198,11 @@ class App:
             if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
                 raise Refused('Mã bot không hợp lệ')
             return self.watch.issue(body.get('cluster'), bot)
+        if path == '/api/control-ticket':
+            bot = body.get('bot')
+            if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
+                raise Refused('Mã bot không hợp lệ')
+            return self.watch.issue_control(body.get('cluster'), bot, body.get('key'))
         if path == '/api/cluster-action':
             self.cluster(body.get('cluster')).change(body.get('action'))
             return {'accepted': True}
@@ -276,12 +281,21 @@ class Handler(BaseHTTPRequestHandler):
                 len(offered) != 2 or offered[0] != watch.SUBPROTOCOL or not BOT_ID.fullmatch(bot):
             return self.reply(403, {'error': 'Vé xem không hợp lệ'})
         try:
-            hub = self.app.watch.connect(offered[1], bot)
+            found = self.app.watch.connect(offered[1], bot)
         except OSError:
             return self.reply(502, {'error': 'Không nối được kênh xem của worker'})
-        if hub is None:
+        if found is None:
             self.audit(f'/watch {bot} refused: vé sai hoặc hết hạn')
             return self.reply(403, {'error': 'Vé xem không hợp lệ hoặc đã hết hạn'})
+        hub, cluster = found
+        by = self.address()
+
+        def take(ticket):
+            # Trang lạ, hoặc chương trình không khai Origin, chỉ được xem.
+            answer = self.app.watch.take(ticket, cluster, bot, by) if origin is not None else None
+            self.audit(f"/watch {bot} take by={by} {'ok' if answer else 'refused'}")
+            return answer
+
         with hub:
             self.send_response(101, 'Switching Protocols')
             for name, value in (('Upgrade', 'websocket'), ('Connection', 'Upgrade'), ('Sec-WebSocket-Accept', watch.accept_key(key)),
@@ -292,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self.audit(f'/watch {bot} open')
             self.connection.settimeout(None)
-            watch.bridge(self.connection, hub, bot)
+            watch.bridge(self.connection, hub, bot, take)
             self.audit(f'/watch {bot} closed')
 
     def watch_page(self, bot):
@@ -308,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
         scheme_page = 'https' if scheme == 'wss' else 'http'
         extra = {'ktmOrigin': f"{scheme_page}://{self.headers['Host']}/content/"} if self.app.content_origin else {}
         values = {**self.app.watch.globals, **extra, 'watchRoute': f"{scheme}://{self.headers['Host']}/watch/{bot}", 'watchTicket': ticket}
-        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});</script>'
+        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});{self.app.watch.page_script(cluster, bot)}</script>'
         html = index.read_text(errors='replace').replace('<script', f'<script nonce="{nonce}"', )
         head = html.find('<head>')
         html = html[:head + 6] + '<base href="/game/">' + script + html[head + 6:] if head >= 0 else script + html
@@ -403,7 +417,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(413, {'error': 'Nội dung không hợp lệ'})
         raw = self.rfile.read(int(length))
         origin = self.headers.get('Origin')
-        if (origin is not None and urlsplit(origin).netloc != self.headers['Host']) or \
+        # Vé điều khiển bot: trình duyệt luôn gửi Origin với POST, nên thiếu Origin cũng bị chặn.
+        if (origin is None and url.path == '/api/control-ticket') or \
+                (origin is not None and urlsplit(origin).netloc != self.headers['Host']) or \
                 self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
             return self.reply(403, {'error': 'Yêu cầu từ trang khác bị chặn'})
         try:

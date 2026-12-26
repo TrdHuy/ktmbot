@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import re
 import struct
 import time
 import unittest
@@ -16,8 +17,14 @@ MOVE = struct.pack('<H', 107) + b'x'
 
 
 class ControlTest(unittest.TestCase):
-    setUp, start, serve_hub, get, post, ticket = (getattr(base.WatchTest, name) for name in
-                                                  ('setUp', 'start', 'serve_hub', 'get', 'post', 'ticket'))
+    setUp, start, get, post, ticket = (getattr(base.WatchTest, name) for name in ('setUp', 'start', 'get', 'post', 'ticket'))
+
+    def serve_hub(self, records):
+        """Hub mới; bắt dashboard đọc lại log vì file mới cùng độ dài, chỉ khác số cổng."""
+        hub = base.WatchTest.serve_hub(self, records)
+        source = self.app.clusters['qa'].source
+        source.cached = source.logs['worker'].inode = None
+        return hub
 
     def control(self, body, origin='same'):
         """(mã HTTP, JSON) của POST /api/control-ticket."""
@@ -129,6 +136,26 @@ class ControlTest(unittest.TestCase):
                 self.assertEqual((got, struct.unpack('>H', payload[:2])[0]), (8, 1002))
                 self.assertEqual(hub.received, b'WATCH bot1\n')
 
+    def test_one_message_split_into_frames_closes(self):
+        hub = self.serve_hub([])
+        client = self.ws()
+        data = base.record(PACKET, MOVE)
+        client.socket.sendall(bytes([0x02, 0x80 | len(data)]) + b'\0\0\0\0' + data)   # FIN = 0
+        got, payload = client.message()
+        self.assertEqual((got, struct.unpack('>H', payload[:2])[0]), (8, 1002))
+        self.assertEqual(hub.received, b'WATCH bot1\n')
+
+    def test_texts_match_the_contract(self):
+        header = (base.ROOT / 'libs/gametypes/src/contract/control.hpp').read_text()
+        rows = dict(re.findall(r'ControlText\{ControlCode::\w+, "(\w+)", "([^"]+)"\}', header))
+        self.assertGreater(len(rows), 10)
+        self.assertEqual(base.watch.CONTROL_TEXTS, rows)
+
+    def test_worker_gets_the_same_key_after_dashboard_restart(self):
+        cluster = self.app.clusters['qa']
+        self.assertEqual(cluster.worker_env['KTM_BOT_CONTROL_KEY'], self.secret())
+        self.assertIn(self.secret(), cluster.source.secrets, 'khóa bị che trong log hiện trên dashboard')
+
     # --- trang và trạng thái ---
     def test_page_offers_control(self):
         self.serve_hub([])
@@ -154,6 +181,18 @@ class ControlTest(unittest.TestCase):
         self.assertIsNone(now['control'])
         self.assertEqual((now['control_last']['code'], now['control_last']['text']),
                          ('idle', 'Đã trả lại cho bot vì lâu không có thao tác.'))
+        # Mất kết nối, người thứ hai bị từ chối, bot dừng.
+        lines += ['bot-control=human bot=bot1 by=10.0.0.5 waited-ms=0', 'bot-control=link-lost bot=bot1 by=10.0.0.5']
+        now = bot()['control']
+        self.assertEqual((now['state'], now['linked']), ('human', False))
+        lines += ['bot-control=link-back bot=bot1 by=10.0.0.5', 'bot-control=refused bot=bot1 by=10.0.0.9 code=taken waiting=none']
+        now = bot()
+        self.assertEqual((now['control']['by'], now['control']['linked'], now['control_last']['code']), ('10.0.0.5', True, 'taken'))
+        lines.append('bot-stopped=bot1')
+        self.assertIsNone(bot()['control'])
+        lines += ['bot-control=yielding bot=bot1 by=10.0.0.5', 'bot-control=refused bot=bot1 by=10.0.0.5 code=busy waiting=b1.move']
+        now = bot()
+        self.assertEqual((now['control'], now['control_last']['code']), (None, 'busy'))
 
 
 if __name__ == '__main__':

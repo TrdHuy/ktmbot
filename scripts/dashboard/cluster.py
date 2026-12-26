@@ -1,4 +1,6 @@
 """Start and stop one configured manager/worker pair, and forward bot commands to its manager."""
+import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -14,6 +16,7 @@ from collector import Source, process_table
 
 BOT_ACTIONS = ('start', 'pause', 'resume', 'drain', 'stop')
 ADMIN_TOKEN = 'KTM_ADMIN_TOKEN'
+CONTROL_KEY = 'KTM_BOT_CONTROL_KEY'
 
 
 class Refused(Exception):
@@ -68,7 +71,8 @@ class Cluster:
         if len(self.token) < 16:
             raise ValueError(f'{self.id}: thiếu {ADMIN_TOKEN} (ít nhất 16 ký tự)')
         self.worker_env = {**{k: str(v) for k, v in spec.get('worker_env', {}).items()}, **secret}
-        hidden = [self.token] + [v for k, v in secret.items() if any(x in k for x in ('PASS', 'TOKEN', 'SECRET', 'KEY'))]
+        self.worker_env[CONTROL_KEY] = self.control_key()
+        hidden = [self.token, self.control_key()] + [v for k, v in secret.items() if any(x in k for x in ('PASS', 'TOKEN', 'SECRET', 'KEY'))]
         self.source = Source(self.database, self.log_path['manager'], self.log_path['worker'], hidden, idle_seconds,
                              place(folder).resolve() if (folder := self.worker_env.get('KTM_BOT_TRACE_DIR')) else None,
                              place(folder).resolve() if (folder := self.worker_env.get('KTM_BOT_JOURNAL_DIR')) else None)
@@ -77,6 +81,10 @@ class Cluster:
         self.operation = None
         self.leaving, self.leave_lock = {}, threading.Lock()
         self.resume_file = Path(self.database + '.resume.json')
+
+    def control_key(self):
+        """Khóa chung với hub của worker cho yêu cầu điều khiển bot. Tính lại được từ token: dashboard khởi động lại vẫn dùng đúng khóa."""
+        return hmac.new(self.token.encode(), f'ktm-control:{self.id}'.encode(), hashlib.sha256).hexdigest()
 
     def running(self, role):
         self.reap()

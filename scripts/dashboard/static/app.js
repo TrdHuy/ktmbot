@@ -74,6 +74,8 @@ function ask(title, text, yes) {
   });
 }
 async function botAction(cluster, bot, action, now = false) {
+  if (bot.control && ['pause', 'drain', 'stop'].includes(action) &&
+    !await ask(`Có người đang điều khiển ${bot.id}`, 'Có người đang điều khiển bot này. Dừng sẽ ngắt người đó.', ACTIONS[action])) return;
   if (now && !await ask(`Dừng ngay ${bot.id}?`, 'Bot đang làm dở một bước. Dừng ngay có thể để lại thao tác chưa rõ kết quả. Lần chạy sau bot sẽ đối chiếu với server; không kết luận được thì bot bị cách ly tới khi có người gỡ.', 'Dừng ngay')) return;
   if (action === 'stop' && !now && !await ask(`Dừng ${bot.id}?`, 'Bot sẽ làm xong bước hiện tại rồi thoát game.', 'Dừng bot')) return;
   try {
@@ -238,6 +240,14 @@ function watchButton(cluster, bot) {
 const staleText = bot => bot.stale ? el('span', {class: 'muted', textContent: `Tắt đột ngột, trạng thái cũ: ${label(STATES, bot.stale)[0]}`}) : null;
 // Bot vẫn trong game nhưng chính tuyến đứng yên: ghi lý do và từ lúc nào, để không nhìn nhầm là đang chơi bình thường.
 const blockedText = bot => bot.blocked ? el('span', {class: 'muted warn', textContent: `Đang bị chặn từ ${ago(bot.blocked.since)}: ${bot.blocked.reason}`}) : null;
+// Người điều khiển bot từ trang xem (#294).
+const controlText = bot => {
+  const c = bot.control;
+  if (!c) return null;
+  const what = c.state === 'yielding' ? 'Đang nhường' : c.state === 'returning' ? 'Đang trả lại cho bot' : c.linked ? 'Người đang điều khiển' : 'Người điều khiển mất kết nối';
+  return el('span', {class: 'control warn', textContent: `${what}: ${c.by || 'không rõ IP'}${c.since ? `, từ ${ago(c.since)}` : ''}`});
+};
+const controlLast = bot => bot.control_last ? `${bot.control_last.text || bot.control_last.code}${bot.control_last.at ? ` (${ago(bot.control_last.at)})` : ''}` : 'Chưa có';
 const stateText = bot => { const [text, tone] = label(STATES, bot.state); return el('span', {class: 'state ' + tone, textContent: text}); };
 function actionText(bot) {
   if (!bot.action) return el('span', {class: 'muted', textContent: 'Chưa có'});
@@ -259,7 +269,7 @@ function botRows(list, source, alive) {
   return list.map(bot => el('tr', {},
     cell('Bot', el('button', {class: 'link', textContent: bot.id, on: {click: () => openDetail({...source, id: bot.id})}}),
       el('span', {class: 'muted', textContent: bot.role ? `role ${bot.role}` : 'chưa có role'})),
-    cell('Trạng thái', stateText(bot), staleText(bot), blockedText(bot), source.cluster ? order(source.cluster, bot) : null,
+    cell('Trạng thái', stateText(bot), controlText(bot), staleText(bot), blockedText(bot), source.cluster ? order(source.cluster, bot) : null,
       DESIRED[bot.desired] && source.cluster ? el('span', {class: 'muted', textContent: `Đặt: ${DESIRED[bot.desired]}${bot.trace ? ' · Đang trace' : ''}`}) : null),
     cell('Cấp', String(bot.level ?? UNKNOWN)), cell('Map', named(names.maps, bot.map)),
     cell('Nhiệm vụ', named(names.tasks, bot.task)), cell('Việc gần nhất', actionText(bot)),
@@ -522,9 +532,9 @@ async function refreshDetail() {
       const fold = (key, title, ...x) => el('details', {data: {key}, open: opened.has(key)}, el('summary', {}, title), ...x);
       body = [now.run ? el('button', {textContent: '← Về lượt ' + now.run, on: {click: () => openRun(now.run)}}) : buttons(now.cluster, b, !!cluster?.manager),
         now.run ? null : watchButton(now.cluster, b),
-        el('div', {class: 'facts'}, item('Trạng thái', [stateText(b), staleText(b), blockedText(b)]), item('Cấp · EXP', `${b.level ?? UNKNOWN} · ${b.xp ?? UNKNOWN}`),
+        el('div', {class: 'facts'}, item('Trạng thái', [stateText(b), controlText(b), staleText(b), blockedText(b)]), item('Cấp · EXP', `${b.level ?? UNKNOWN} · ${b.xp ?? UNKNOWN}`),
           item('Map', named(names.maps, b.map)), item('Nhiệm vụ', named(names.tasks, b.task)), item('Nhiệm vụ đã xong', String(c.tasks)),
-          item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần ra khỏi game gần nhất', b.ended ? `${b.ended.cause} · mã ${b.ended.code} · ${b.ended.reason}` : '—')),
+          item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lượt điều khiển gần nhất', controlLast(b)), item('Lần ra khỏi game gần nhất', b.ended ? `${b.ended.cause} · mã ${b.ended.code} · ${b.ended.reason}` : '—')),
         el('p', {class: 'muted', textContent: `Tài khoản ${b.account} · nhóm ${b.group} · DB cập nhật ${ago(b.updated_at)}`}),
         stuckPanel(now, stuck),
         journalPanel(now),
