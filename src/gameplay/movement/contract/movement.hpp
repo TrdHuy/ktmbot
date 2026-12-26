@@ -12,6 +12,10 @@
     // Khóa config hành vi (set_behavior_config): move_wait_ms, max_waypoints, origin_tolerance, arrival_tolerance,
     // stuck_*, route_* (AGENTS.md, mục "Đi đường an toàn").
     [[nodiscard]] std::unique_ptr<Mover> make_mover(std::shared_ptr<const ktmbot::contracts::GameData> data);
+    // Contract thú cưỡi: rider khác nullptr thì Mover hỏi Rider trước và trong mỗi chặng đi bộ (AGENTS.md, "Thú cưỡi").
+    // nullptr: như make_mover(data).
+    struct Ports { Rider* rider = nullptr; };
+    [[nodiscard]] std::unique_ptr<Mover> make_mover(std::shared_ptr<const ktmbot::contracts::GameData> data, Ports ports);
 
     // ----- Đi đường an toàn: quy tắc thuần (tiêu chí xong: tests/travel_criteria_test.cpp) -----
     // Đồ thị map gồm cổng (GameData::gates) và dịch chuyển bằng NPC (GameData::services(travel), item == 0). Mọi map,

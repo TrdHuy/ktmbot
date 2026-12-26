@@ -24,7 +24,7 @@ static unsigned checks=0;
 static void check(bool ok,const std::string& why){++checks;if(!ok)throw std::runtime_error(why);}
 static s::Value n(I v){return s::Value{v};}
 static std::string join(const Log& log){std::string o;for(const auto& x:log)o+=(o.empty()?"":" | ")+x;return o;}
-constexpr int food=128,bottle=100;
+constexpr int food=128,bottle=100,mana=101;
 constexpr I food_buff=100020,food_ms=1800000;
 
 struct Data final : c::GameData {
@@ -34,6 +34,7 @@ struct Data final : c::GameData {
         auto medicine=[&](int id,int buff,std::vector<c::ItemEffect> effects){
             c::ItemDef d;d.id=id;d.genre=17;d.buff=buff;d.effects=std::move(effects);d.consumed=true;d.stack=50;list[id]=d;};
         medicine(food,int(food_buff),{{"lifegrow_v",15,food_ms}});medicine(bottle,100021,{{"lifepotion_v",100,5000}});
+        medicine(mana,100022,{{"manapotion_v",100,5000}});
     }
     const std::string& source_sha()const override{return sha;}
     const c::MapInfo* map(int id)const override{auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
@@ -253,6 +254,18 @@ int main(int argc,char** argv){try{
         r.quiet("bình");
         Rig held({{bottle,3}},R"("food_eat":false)");held.receiver.world.character.role.set(16,20);held.state(6,true,1.0);held.run(800);
         check(held.uses.empty(),"choáng: chưa uống");held.state(6,false);held.run(1000);check(held.uses.size()==1,"hết choáng: uống");
+    }
+    {   // Bình nội lực (#283): bỏ im lặng thì uống lại; đang bị khống chế thì chưa uống; bỏ mãi vẫn không dừng.
+        const std::string only=R"("food_eat":false,"potion_mp_percent":50)";
+        Rig r({{mana,3}},only);r.receiver.world.character.role.set(18,20);r.controlled=true;r.until_use(1);
+        r.controlled=false;r.until_use(2);r.run(200);
+        check(r.closed==Log{"rejected","confirmed"}&&r.bag[mana]==2,"bình nội lực: bỏ lần đầu, uống lại được: "+join(r.closed));
+        r.quiet("bình nội lực");
+        Rig held({{mana,3}},only);held.receiver.world.character.role.set(18,20);held.state(6,true,1.0);held.run(800);
+        check(held.uses.empty(),"choáng: chưa uống nội lực");held.state(6,false);held.run(1000);check(held.uses.size()==1,"hết choáng: uống nội lực");
+        Rig deaf({{mana,3}},only);deaf.receiver.world.character.role.set(18,20);deaf.mute=true;deaf.run(60000);
+        check(deaf.uses.size()>=2&&deaf.bag[mana]==3&&std::count(deaf.closed.begin(),deaf.closed.end(),"confirmed")==0,"server bỏ mãi: "+std::to_string(deaf.uses.size()));
+        const auto before=deaf.hunt->ticks;deaf.run(5000);check(deaf.hunt->ticks>before,"vẫn đánh");
     }
     std::cout.rdbuf(old);
     std::cout<<"gameplay-item-timeout=PASS checks="<<checks<<"\n";return 0;

@@ -34,7 +34,11 @@ static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorF
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 13);
+static_assert(kBehaviorSchemaVersion == 14);
+// Contract thú cưỡi (KiemTheMobile#287): Rider là interface; món không phải ngựa có ride_speed 0; Mover, Hunter giả cũ vẫn dựng được.
+static_assert(std::is_abstract_v<ktmbot::gameplay::Rider> && std::is_base_of_v<Capability, ktmbot::gameplay::Rider>);
+static_assert(ItemDef{}.ride_speed == 0);
+static_assert(std::is_same_v<decltype(&ktmbot::gameplay::Hunter::needs_foot), bool (ktmbot::gameplay::Hunter::*)(const GameIo&) const>);
 // Contract B5: loại nhiệm vụ theo TaskClasses của server, danh sách nhiệm vụ theo loại, Nghĩa Quân chơi được.
 static_assert(int(ktmbot::contracts::QuestKind::main) == 0 && int(ktmbot::contracts::QuestKind::army) == 2 &&
               int(ktmbot::contracts::QuestKind::pirate) == 4);

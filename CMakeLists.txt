@@ -153,6 +153,7 @@ add_subdirectory(src/gameplay/economy)
 add_subdirectory(src/gameplay/build)
 add_subdirectory(src/gameplay/social)
 # Bộ não gameplay (make_brain) và các module con chưa có CMakeLists riêng trước bước 4.
+add_subdirectory(src/gameplay/mount)
 add_subdirectory(src/gameplay/movement)
 add_subdirectory(src/gameplay/combat)
 add_subdirectory(src/gameplay/loot)

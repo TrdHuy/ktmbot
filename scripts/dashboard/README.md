@@ -6,7 +6,7 @@ Dashboard đọc file SQLite (chỉ đọc), log và `/proc`. Mọi lệnh cho b
 
 Cột Map (và `map` trong `/api/state`) là map mới nhất trong log worker: `async-bot-online`, `bot-session=login-ok`, `map-change` và `logout`. Sau khi khởi động lại, dashboard chỉ đọc 4 MiB cuối log; bot nào không có dòng map trong đó thì được tìm ngược một lần ở phần trước. Log không có thì lấy map trong biên nhận server.
 
-Bot đang chơi mà chính tuyến đứng yên thì cột Trạng thái (và `blocked` trong `/api/state`) ghi "Đang bị chặn", lý do và từ lúc nào. Lý do lấy từ dòng `main-quest=BLOCKED` và `main-hunt=UNREACHABLE` của bot đó trong log worker; dòng `main-step` kế tiếp thì xóa. Chỉ hiện các lý do có trong bảng `WAITING` của `behavior.py`.
+Bot đang chơi mà chính tuyến đứng yên thì cột Trạng thái (và `blocked` trong `/api/state`) ghi "Đang bị chặn", lý do và từ lúc nào. Lý do lấy từ dòng `main-quest=BLOCKED` và `main-hunt=UNREACHABLE` của bot đó trong log worker; dòng `main-step` kế tiếp thì xóa. Chỉ hiện các lý do có trong bảng `WAITING` của `behavior.py` và ca thiếu ô nhận thưởng (số ô còn, cần; kèm đang đi bán hay vì sao không bán được, từ dòng `main-outfit=BAG-FULL`).
 
 Bãi quái trống mà bot đang đi tìm quái đi lạc thì cột Trạng thái (và `searching` trong `/api/state`) ghi tên và mã quái, chỗ đang tới, map và đã tìm từ lúc nào, lấy từ dòng `main-hunt=SEARCH`. Bot thấy quái hoặc làm việc khác thì xóa.
 
