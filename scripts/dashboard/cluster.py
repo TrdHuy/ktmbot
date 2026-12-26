@@ -10,7 +10,7 @@ import threading
 import time
 import urllib.parse
 
-from collector import Source, process_table, unresolved
+from collector import Source, process_table
 
 BOT_ACTIONS = ('start', 'pause', 'resume', 'drain', 'stop')
 ADMIN_TOKEN = 'KTM_ADMIN_TOKEN'
@@ -49,7 +49,8 @@ def read_env(path):
 class Cluster:
     """A bot is only taken out between two actions, so none is left unsettled. When one is, the worker settles it from
     server state at the next login, or keeps that bot quarantined until the operator releases the action here."""
-    START_WAIT, STOP_WAIT, STEP_WAIT, QUIET = 10, 30, 180, 2
+    START_WAIT, STOP_WAIT, STEP_WAIT = 10, 30, 180
+    LEASE_GRACE = 60  # giây; lease quá hạn lâu hơn là của worker đã chết, không phải worker đang bị đứng
 
     def __init__(self, spec, base, idle_seconds):
         place = lambda value: str((base / os.path.expanduser(value)).resolve())
@@ -102,22 +103,14 @@ class Cluster:
         except (OSError, ValueError, TypeError):
             return []
 
-    def unsettled(self):
-        """{bot: actions} whose result is not known yet."""
+    def held(self, bot_id):
+        """Worker chưa trả lease của bot (trả thì expires=0): bot còn trong tay worker, kể cả khi worker đang bị đứng."""
         db = self.source.open()
         try:
-            return unresolved(db)
+            return db.execute('SELECT 1 FROM leases WHERE bot_id=? AND expires>?',
+                              (bot_id, int((time.time() - self.LEASE_GRACE) * 1000))).fetchone() is not None
         finally:
             db.close()
-
-    def abandoned(self, bot_id, actions):
-        """Bot đã ra ngoài game hoặc bị cách ly và phiên cũ đã bỏ các thao tác này: chờ thêm cũng không có kết quả."""
-        db = self.source.open()
-        try:
-            row = db.execute('SELECT status FROM bots WHERE id=?', (bot_id,)).fetchone()
-        finally:
-            db.close()
-        return row is not None and row[0] in ('disconnected', 'quarantined') and all(a['status'] == 'indeterminate' for a in actions)
 
     def desired(self):
         db = self.source.open()
@@ -172,40 +165,36 @@ class Cluster:
             if bot_id in self.leaving and self.leaving[bot_id]['error'] is None:
                 raise Refused('Bot đang được dừng, hãy chờ xong')
             self.leaving.pop(bot_id, None)
-        elif desired == 'online' and not now and self.running('worker'):
+        elif not now and self.running('worker') and (desired == 'online' or desired == 'draining' and self.held(bot_id)):
             with self.leave_lock:
                 if self.leaving.get(bot_id, {'error': ''})['error'] is None:
                     raise Refused('Bot đang chờ làm xong bước hiện tại')
-                self.leaving[bot_id] = {'action': action, 'since': time.time(), 'error': None}
-            threading.Thread(target=self.leave, args=(bot_id, action), daemon=True).start()
+                self.call('POST', '/drain', id=bot_id)
+                self.leaving[bot_id] = mine = {'action': action, 'since': time.time(), 'error': None}
+            self.source.cached = None
+            threading.Thread(target=self.leave, args=(bot_id, action, mine), daemon=True).start()
             return {'id': bot_id, 'waiting': True}
-        else:
+        with self.leave_lock:  # sau lệnh này không còn lệnh chờ nào của bot được gửi nữa
             self.leaving.pop(bot_id, None)
-        result = self.call('POST', '/' + action, id=bot_id)
+            result = self.call('POST', '/' + action, id=bot_id)
         self.source.cached = None
         return result
 
-    def leave(self, bot_id, action):
-        """Send the command right after an action settles: the bot waits before the next one."""
-        mine, error = self.leaving[bot_id], None
+    def leave(self, bot_id, action, mine):
+        """Worker đã nhận /drain và tự cho bot ra khi xong việc đang làm; chờ nó trả bot rồi ghi trạng thái cuối."""
+        error = None
         try:
             deadline = time.monotonic() + self.STEP_WAIT
-            busy, quiet = False, time.monotonic()
-            while True:
+            while self.held(bot_id) and self.running('worker'):
                 if self.leaving.get(bot_id) is not mine:
-                    return None  # replaced by "now"
-                if actions := self.unsettled().get(bot_id):
-                    if self.abandoned(bot_id, actions):
-                        break
-                    busy = True
-                elif busy or time.monotonic() - quiet > self.QUIET:
-                    break
+                    return  # replaced by "now"
                 if time.monotonic() > deadline:
-                    raise Refused(f'Bot chưa xong bước hiện tại sau {self.STEP_WAIT} giây, chưa gửi lệnh')
-                if not self.running('worker'):
-                    break
+                    raise Refused(f'Bot chưa xong bước hiện tại sau {self.STEP_WAIT} giây; bot sẽ dừng khi xong, '
+                                  'hoặc bấm Dừng rồi Dừng ngay')
                 time.sleep(.04)
-            self.call('POST', '/' + action, id=bot_id)
+            with self.leave_lock:
+                if action != 'drain' and self.leaving.get(bot_id) is mine:
+                    self.call('POST', '/' + action, id=bot_id)
         except (Refused, OSError, sqlite3.Error) as problem:
             error = str(problem)
         finally:
@@ -215,7 +204,6 @@ class Cluster:
                 else:
                     del self.leaving[bot_id]
             self.source.cached = None
-        return error
 
     def intents(self, bot_id):
         """Thao tác treo và lịch sử cách ly, gỡ của bot (README "Thao tác treo và gỡ cách ly")."""
@@ -364,7 +352,7 @@ class Cluster:
         waiting = self.resumable()
         known = self.desired()
         for bot in waiting:
-            if known.get(bot) == 'paused':
+            if known.get(bot) in ('paused', 'draining'):  # draining: xong việc sau khi hết giờ chờ tắt cụm
                 self.call('POST', '/resume', id=bot)
         self.resume_file.unlink(missing_ok=True)
         return 'Đã bật ' + ' và '.join(started) if started else 'Cụm đã chạy sẵn'
@@ -383,11 +371,12 @@ class Cluster:
                     try:
                         self.bot(bot, 'pause')
                     except Refused:
-                        pass  # already leaving
+                        pass  # already leaving, or the manager refused: checked below
                 while any(self.leaving.get(b, {'error': ''})['error'] is None for b in online):
                     time.sleep(.1)
-                failed = [b for b in online if b in self.leaving]
-                if any(self.desired().get(b) == 'online' for b in failed):
+                wanted = self.desired()
+                failed = [b for b in online if wanted.get(b) == 'online' or self.held(b)]
+                if failed and self.running('worker'):
                     raise Refused('Chưa tắt cụm vì có bot chưa dừng được: ' + ', '.join(failed)[:300])
         stopped = []
         for role in ('worker', 'manager'):
