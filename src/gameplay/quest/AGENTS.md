@@ -420,7 +420,8 @@ So kinh nghiệm mỗi giây, không theo khoảng cấp: quái trong config ser
 - Thời gian một con là máu chia cho sát thương mỗi giây, cộng thời gian sang con kế tiếp. Phần cộng này do bot tự đo. Thiếu nó thì quái cấp 5 luôn thắng:
   bot cấp 52 được 20 kinh nghiệm trên 134 máu, còn quái cấp 45 là 276 trên 4.210. Nhật ký thật của ktt521c663 mất chừng 3,5 giây giữa hai con.
 - Quái có tên riêng (`MonsterType` 0 nhưng 73.375 tới 247.475 máu) tự xếp cuối vì hạ lâu.
-- Chưa giết được hai con liền nhau thì chưa có số đo: xếp theo phần trăm kinh nghiệm bị trừ, rồi kinh nghiệm trên mỗi điểm máu.
+- Chưa giết được hai con liền nhau thì chưa có số đo: bỏ quái nhiều máu hơn một quái thường cấp cao hơn, rồi xếp theo phần trăm
+  kinh nghiệm bị trừ, rồi kinh nghiệm trên mỗi điểm máu.
 
 `tests/training_ground_real_config_test.cpp` in bãi được chọn cho cấp 10 tới 130 trên config server thật.
 

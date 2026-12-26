@@ -81,7 +81,8 @@
     // biết máu (max_hp > 0), không trên cấp bot, kill_exp > 1, ở map cho đánh (MapInfo::allow_attack), vào được ở cấp này, đi bằng cổng
     // từ map from tới được, không thuộc avoid_maps (map đã thua). Xếp hạng:
     //  - Đã đo đủ Pace: kinh nghiệm mỗi giây = kill_exp / (max_hp / dps + between_s), cao nhất thắng.
-    //  - Chưa đo đủ: quái bị server trừ ít phần trăm kinh nghiệm nhất, rồi kill_exp / max_hp cao nhất. Chỉ dùng kill_exp / max_hp thì
+    //  - Chưa đo đủ: bỏ quái nhiều máu hơn một quái thường cấp cao hơn (quái có tên riêng, ví dụ cấp 60 mà 213.200 máu), rồi lấy con bị
+    //    server trừ ít phần trăm kinh nghiệm nhất, rồi kill_exp / max_hp cao nhất. Chỉ dùng kill_exp / max_hp thì
     //    bot cấp 52 sẽ chọn quái cấp 5 (134 máu), vì chưa tính được thời gian đi từ con này sang con kia.
     // Bằng nhau thì ít chặng cổng nhất, rồi mã map, mã quái nhỏ nhất. nullopt: không có.
     [[nodiscard]] std::optional<TrainingGround> training_ground(const ktmbot::contracts::GameData& data, int from, int level,

@@ -24,6 +24,7 @@ int main(int argc,char** argv){
             if(!g){row<<"KHÔNG CÓ BÃI";++bad;}
             else for(const auto& s:data->spawns(g->monster))if(s.map==g->map){
                 row<<"map "<<g->map<<", "<<s.name<<" ("<<g->monster<<") cấp "<<g->level<<", "<<s.max_hp<<" máu";
+                if(s.max_hp>50000){row<<" SAI: quái có tên riêng, hạ quá lâu";++bad;}
                 if(level>=51&&level<=54&&g->level!=45){row<<" SAI: phải là bãi cấp 45";++bad;}
             }
             if(row.str()!=last){flush(level-1);last=row.str();from=level;}

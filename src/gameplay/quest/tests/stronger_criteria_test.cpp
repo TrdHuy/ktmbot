@@ -126,7 +126,10 @@ int main(){try{
         check(pick(52,{250,0},{})==2087&&pick(52,{0,3.5},{})==2087,"thiếu một số đo thì xếp theo cách đơn giản");
         check(pick(52,{5,3.5},{})==5,"đánh quá yếu: 842 giây một con cấp 45 thì quái cấp 5 lên cấp nhanh hơn");
         check(pick(100,known,{})==0,"cấp 100: quái dưới 90 server chỉ cho 1, loại hết");
-        d->monsters.push_back({70,2132,52,"Quái 52",true,area,5770});check(pick(52,known,{})==2132,"có quái đúng cấp, đủ kinh nghiệm: chọn nó");
+        const auto plain=d->monsters;
+        d->monsters={{70,2135,55,"Quái 55",true,area,5770},{71,555,60,"Quái có tên",true,area,213200},{72,2156,65,"Quái 65",true,area,8015}};
+        check(pick(62,unknown,{})==2135&&pick(62,known,{})==2135,"cấp 62: quái có tên cấp 60 không bị trừ kinh nghiệm nhưng 213.200 máu, chọn quái 55");
+        d->monsters=plain;d->monsters.push_back({70,2132,52,"Quái 52",true,area,5770});check(pick(52,known,{})==2132,"có quái đúng cấp, đủ kinh nghiệm: chọn nó");
         d->maps[70].allow_attack=false;check(pick(52,known,{})==2087,"map không cho đánh thì bỏ");
         d->monsters={{71,2087,45,"Không rõ máu",true,area,0}};check(pick(52,unknown,{})==0,"không biết máu thì không chọn");
     }
