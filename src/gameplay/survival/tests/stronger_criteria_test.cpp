@@ -74,13 +74,19 @@ int main(){try{
     check(!Bot(60,full).drinks(50),"30% nội lực nhưng chiêu chỉ tốn 50: không uống");
     check(!Bot(0,full).drinks(0),"chiêu chính không tốn nội lực: không uống");
     check(!Bot(0,full,R"("potion_mp_for_skill":false)").drinks(150),"tắt khóa thì không uống");
+    {   // Hai bot phái này đang đặt riêng potion_mp_percent 76 (152 trên 200) cho chiêu 69 tốn 150. potion_mp_for_skill thay được: mọi mức
+        // nội lực không đủ một chiêu đều uống; ở 150, 151 chiêu vẫn dùng được nên không cần uống.
+        for(I mana:{0,50,100,149})
+            check(Bot(mana,full).drinks(150)&&Bot(mana,full,R"("potion_mp_for_skill":false,"potion_mp_percent":76)").drinks(150),"uống ở "+std::to_string(mana));
+        for(I mana:{150,151,200})check(!Bot(mana,full).drinks(150),"không uống ở "+std::to_string(mana));
+    }
     {   // Đi săn không có bình nội lực: mua bình rẻ nhất, đủ potion_stock mặc định 50.
         Bot b(200,{row(9001,130,5),row(9002,100,50)});b.sv->set_mana_need(150);
         check(b.w.with([&](c::GameIo& io){return b.sv->supplies_short(io);}),"thiếu bình nội lực là thiếu đồ dùng");
-        check(!b.w.with([&](c::GameIo& io){return b.sv->lacks(io);}).mana,"còn đủ nội lực: chưa thiếu");
-        b.w.receiver.world.character.role.set(18,I(20));
-        check(b.w.with([&](c::GameIo& io){return b.sv->lacks(io);})==g::Lacks{false,true,false},"hết nội lực, hết bình: báo thiếu nội lực");
-        b.w.receiver.world.character.role.set(18,I(200));
+        const auto lacks=[](Bot& x){return x.w.with([&](c::GameIo& io){return x.sv->lacks(io);});};
+        check(lacks(b)==g::Lacks{false,true,false},"nội lực đầy (vừa hồi sinh) mà hết bình: vẫn thiếu bình nội lực");
+        Bot has_bottle(20,full);has_bottle.sv->set_mana_need(150);check(!lacks(has_bottle).mana,"nội lực thấp mà còn bình: không thiếu");
+        Bot no_need(20,{row(9001,130,5),row(9002,100,50)});no_need.sv->set_mana_need(0);check(!lacks(no_need).mana,"chiêu không tốn nội lực: không cần bình");
         b.w.tick(*b.sv);check(b.buyer.goals.size()==1&&b.buyer.goals[0].offer.item==111&&b.buyer.goals[0].count==50,"mua 50 bình 111");
         Bot none(200,{row(9001,130,5),row(9002,100,50)});none.sv->set_mana_need(0);none.w.tick(*none.sv);
         check(none.buyer.goals.empty(),"chiêu không tốn nội lực thì không mua");

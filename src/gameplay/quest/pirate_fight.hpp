@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -18,28 +19,34 @@ namespace ktmbot::gameplay::quest {
 // Sát thương mỗi giây của bot lên quái, trên tối đa 5 phút giao tranh gần nhất. Hai đòn cách nhau quá 10 giây thì khoảng
 // giữa không phải giao tranh. n đòn chỉ có n - 1 khoảng, nên thời gian tính thêm một khoảng trung bình cho mỗi đòn đầu.
 class Power {
-    struct Blow {std::uint64_t gap=0;std::int64_t damage=0;};
+    struct Blow {std::uint64_t gap=0;std::int64_t damage=0;bool next=false;};   // next: đòn đầu vào con kế tiếp
     std::deque<Blow> blows_;
-    std::uint64_t last_=0,gaps_ms_=0,gaps_=0;
+    std::uint64_t last_=0,gaps_ms_=0,gaps_=0,between_ms_=0,between_=0;
+    std::set<std::int64_t> seen_;                     // các con đã đánh trong đợt giao tranh này
     std::int64_t damage_=0;
     static constexpr std::uint64_t window_ms=300000,pause_ms=10000;
 public:
-    void hit(std::uint64_t now,std::int64_t damage){
+    void hit(std::uint64_t now,std::int64_t damage,std::int64_t target=0){
         if(damage<=0)return;
+        if(now>last_+pause_ms)seen_.clear();
+        const bool fresh=target&&seen_.insert(target).second&&seen_.size()>1;
         damage_+=damage;
         if(!blows_.empty()&&now==last_){blows_.back().damage+=damage;return;}   // nhiều đòn trong một gói
         const auto gap=!blows_.empty()&&now>last_&&now-last_<=pause_ms?now-last_:0;
-        last_=now;blows_.push_back({gap,damage});
+        last_=now;blows_.push_back({gap,damage,fresh&&gap>0});
         if(gap){gaps_ms_+=gap;++gaps_;}
+        if(blows_.back().next){between_ms_+=gap;++between_;}
         while(gaps_ms_>window_ms){
             const auto& old=blows_.front();
             damage_-=old.damage;gaps_ms_-=old.gap;if(old.gap)--gaps_;
+            if(old.next){between_ms_-=old.gap;--between_;}
             blows_.pop_front();
         }
     }
     // Thời gian giao tranh đã đo; 0 khi chưa đủ hai đòn liền nhau.
     [[nodiscard]] std::uint64_t measured_ms()const{return gaps_?gaps_ms_*blows_.size()/gaps_:0;}
     [[nodiscard]] double dps()const{const auto ms=measured_ms();return ms?double(damage_)*1000/double(ms):0;}
+    [[nodiscard]] Pace pace()const{return {dps(),between_?double(between_ms_)/1000/double(between_):0};}
 };
 
 // Những thứ làm bot mạnh lên, để biết lần đánh lại khác lần thua ở đâu.

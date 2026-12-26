@@ -126,7 +126,7 @@ public:
         const auto me=io.view.session.role_id;const auto& monsters=io.view.server_state->population.monsters;
         for(const auto& row:ev.combat.hits){
             const auto& h=row.hit;
-            if(h.source==me&&h.target!=me&&row.monster)power_.hit(io.now_ms,h.amount);
+            if(h.source==me&&h.target!=me&&row.monster)power_.hit(io.now_ms,h.amount,h.target);
             if(!record_||(h.source!=me&&h.target!=me))continue;
             const auto other=monsters.find(h.source==me?h.target:h.source);
             if(other!=monsters.end()&&other->second&&other->second->number(11)==record_->monster)contact_=io.now_ms;
@@ -178,7 +178,7 @@ public:
         if(!r.weak_since)r.weak_since=now;
         if(r.pick||r.ground_level!=c.level){
             r.pick=false;r.ground_level=c.level;
-            r.ground=training_ground(*data_,int(role.number(12)),int(c.level),int(config_->integer("train_level_below")),r.avoid);
+            r.ground=training_ground(*data_,int(role.number(12)),int(c.level),power_.pace(),r.avoid);
         }
         if(!r.ground||now-r.weak_since>=weak_max()){
             r.stopped_at=now;r.ground.reset();r.noted.clear();r.noted_at=0;

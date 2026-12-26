@@ -192,6 +192,11 @@ int main(){try{
         check(wants(w,*o),"travel_to_shop: muốn đi bán");
         w.tick(*o);
         check(m.goals.size()==1&&m.goals[0].map==6&&m.goals[0].at.x==300&&w.sent.empty(),"đi tới NPC cửa hàng ở map 6");
+        // KiemTheMobile#308: bắt đầu nghỉ thì bỏ việc ở map khác, hết nghỉ mới đi.
+        o->set_signals({false,0,0,false,0,true});
+        for(int i=0;i<4;++i)w.tick(*o,1100);
+        check(m.goals.size()==1&&!wants(w,*o),"đang nghỉ: không đi map khác nữa");
+        o->set_signals({});w.tick(*o,1100);check(m.goals.size()==2,"hết nghỉ: đi bán tiếp");
     }
     {   // KiemTheMobile#284: nhiệm vụ đã xong, thưởng 7 món, còn 6 ô trống (trên sell_free_slots 5). Bán bớt cho đủ rồi thôi.
         auto award=[](I need){auto d=data();c::QuestDef q;q.id=286;q.target_count=2;for(I i=0;i<need;++i)q.reward.items.push_back({186,1});d->quest_list[286]=q;

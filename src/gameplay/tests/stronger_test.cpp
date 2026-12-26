@@ -31,7 +31,7 @@ struct Data final : c::GameData {
         for(int id:{town,wild,target}){auto& m=maps[id];m.id=id;m.type=id==town?"village":"fight";m.allow_attack=id!=town;m.width=9600;m.height=3200;
             m.cell=20;m.cols=512;m.rows=256;m.walkable.assign(512*256,1);}
         gate_list={{town,1,to_wild,60,wild,{500,500}},{town,2,to_target,60,target,{500,500}},{wild,3,{100,100},60,town,{1000,1000}},{target,4,{100,100},60,town,{1000,1000}}};
-        monsters={{target,2132,52,"Quái đích",true,{{{6000,1000},100,5}}},{wild,2120,50,"Quái luyện",true,{{{3000,1000},100,5}}}};
+        monsters={{target,2132,52,"Quái đích",true,{{{6000,1000},100,5}},5770},{wild,2120,50,"Quái luyện",true,{{{3000,1000},100,5}},5000}};
         c::QuestDef q;q.id=361;q.min_level=1;q.accept_npc=q.finish_npc=3583;q.accept_map=q.finish_map=town;
         q.target=c::QuestTarget::kill_monster;q.target_map=target;q.target_id=2132;q.target_count=10;quests[361]=q;
         c::ItemDef d;d.id=horse;d.genre=1;d.detail=12;d.ride_speed=30;list[horse]=d;
@@ -191,10 +191,9 @@ static bool has(const std::string& all,const std::string& part){return all.find(
 
 static void scenarios(std::string& at){
     {   at="chết ở quái nhiệm vụ: không quay lại ngay, đi luyện cấp";
-        Rig r;r.run(1000);check(r.army.lacks==g::Lacks{},"đủ nội lực: không thiếu gì");
-        r.role().set(18,I(20));r.run(200);
-        check(r.army.lacks==g::Lacks{false,true,false},"nối Hunter::mana_need -> Sống sót -> hoạt động: hết nội lực, hết bình");
-        r.role().set(18,I(200));r.lose();
+        Rig r;r.run(1000);
+        check(r.army.lacks==g::Lacks{false,true,false},"nối Hunter::mana_need -> Sống sót -> hoạt động: chiêu chính tốn nội lực mà túi hết bình");
+        r.lose();
         r.run(60000);
         check(r.signals.lost_fights==1,"báo Outfitter một lần thua");
         check(r.toward(to_wild),"đi về bãi luyện, không về map nhiệm vụ");
@@ -232,12 +231,13 @@ static void scenarios(std::string& at){
     {   at="hết revive_per_hour: vẫn về thành, nghỉ rồi mới đi tiếp";
         Rig r(R"("revive_per_hour":1)");r.army.ready=true;r.lose();r.run(3000);
         check(r.brain->activity().empty()&&!r.army.active&&r.army.ticks==0&&r.moves.empty(),"nghỉ: không hoạt động nào chạy, kể cả hoạt động sẵn sàng");
+        check(r.signals.resting,"Outfitter được báo đang nghỉ để không rời map");
         check(has(r.log(),"main-recovery=REST until-ms="),"ghi lúc bắt đầu nghỉ");
         r.role().set(12,I(target));check(r.die(),"chết thêm trong giờ: vẫn hồi sinh, không nằm im");r.run(3000);
         const auto log=r.log();check(!has(log,"REST")&&!has(log,"hourly revival limit reached"),"đang nghỉ sẵn: không ghi lại");
         at="trả nhân vật lúc đang nghỉ: vẫn nghỉ";
         r.hand_back();r.run(3000);check(r.brain->activity().empty()&&r.army.ticks==0,"hạn mức hồi sinh còn sau khi trả nhân vật");
-        r.now+=3600000;r.run(10000);check(r.brain->activity()=="main_quest"&&r.toward(to_target),"hết một giờ: làm việc lại");
+        r.now+=3600000;r.run(10000);check(r.brain->activity()=="main_quest"&&r.toward(to_target),"hết một giờ: làm việc lại");check(!r.signals.resting,"Outfitter được báo hết nghỉ");
     }
     {   at="người điều khiển trả nhân vật lúc đang luyện: quên lần thua (contract #294: không con nào giữ số liệu cũ)";
         Rig r;r.lose();r.run(3000);check(r.toward(to_wild),"đang đi luyện");

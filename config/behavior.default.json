@@ -2,7 +2,6 @@
   "activity_order": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb"],
   "activity_main_quest": true,
   "quest_max_completed": 0,
-  "train_level_below": 5,
   "activity_army": false,
   "army_max_per_day": 0,
   "army_unfit": "cancel",

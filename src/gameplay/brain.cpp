@@ -476,7 +476,7 @@ public:
             // Có hẹn với đội thì cũng giữ tiền như lúc thiếu thức ăn: không đi đổi bạc, mua đồ danh vọng hay cường hóa. Mặc, bán,
             // mua đồ cho sức mạnh vẫn làm.
             outfitter_->set_signals({survival_->supplies_short(io)||appointment(io),hunter_->fight_ms(io.now_ms),hunt?f->task:0,
-                                     builder_->points_pending(io),main_quest_->lost_fights()});
+                                     builder_->points_pending(io),main_quest_->lost_fights(),resting});
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
         // Đang giữa lượt (nhịp trước của Outfitter) mà còn việc, chỉ chờ khoảng túi đồ của server, thì giữ lượt: hoạt động

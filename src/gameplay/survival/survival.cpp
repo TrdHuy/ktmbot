@@ -509,7 +509,7 @@ public:
                 if(std::ranges::any_of(consumables_,[&](const auto& c){return c.food&&c.buff==buff.id;}))return true;
             return false;
         };
-        return {potion_wanted(0)&&out(false,0),role.number(18)<mana_need_&&out(false,1),config_->flag("food_eat")&&!fed()&&out(true,-1)};
+        return {potion_wanted(0)&&out(false,0),potion_wanted(1)&&out(false,1),config_->flag("food_eat")&&!fed()&&out(true,-1)};
     }
     [[nodiscard]] bool resting(const GameIo& io)const override{return recovery_.rest_ms(io.now_ms)>0;}
     TickResult tick(GameIo& io)override{
