@@ -212,10 +212,17 @@ mọi con. Đặc biệt không được giữ:
 Phải giữ: bảng hồi sinh 50010 server đã mở mà chưa đóng (server chỉ gửi một lần, Survival không hồi sinh nếu chưa thấy), và mốc đếm hạn
 mức `revive_per_hour`.
 
-Người để nhân vật cưỡi ngựa: contract thú cưỡi (KiemTheMobile#287) đọc trạng thái ngựa từ World nên tự xử lý. PR cài đặt của #294 vì vậy
-merge sau PR cài đặt của #287. Chế độ PK giữ nguyên như người để lại.
+Cách làm trong `brain.cpp`: dựng lại mọi con, rồi
 
-Tiêu chí xong: `gameplay_control_criteria` và phần còn phải thêm ở `src/worker/AGENTS.md`, mục "Tiêu chí xong".
+- phát lại túi hiện tại (237) và các gói nhiệm vụ đã nhận trong phiên. World giữ bảng nhiệm vụ của lúc đăng nhập (tag 26, 61 của role) và không
+  cập nhật, nên con mới chỉ đọc World sẽ thấy nhiệm vụ cũ;
+- `make_survival(..., previous)` chép bảng hồi sinh và hạn mức `revive_per_hour`;
+- mã ý định thêm đuôi `-c<số lần nhận lại>`: con mới đếm lại từ 1 trong khi Store đòi mã duy nhất trong phiên.
+
+Người để nhân vật cưỡi ngựa: contract thú cưỡi (KiemTheMobile#287) đọc trạng thái ngựa từ World nên tự xử lý. PR cài đặt của #294 vì vậy
+merge sau PR cài đặt của #287. Chế độ PK giữ nguyên như người để lại; server không xét chế độ PK khi ngồi hay hồi sinh, nên Survival cũng không.
+
+Tiêu chí xong: `gameplay_control_criteria`.
 
 ## Contract thao tác treo (KiemTheMobile#250)
 

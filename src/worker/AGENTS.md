@@ -141,12 +141,14 @@ Các test dưới đây chạy ở mọi lần build:
 - `viewer_control_criteria`: giao thức hub, client cũ, không vẽ hai lần;
 - `gameplay_control_criteria` (`tests/gameplay/control_criteria.cpp`): bộ não thật dừng khi nhường, lập lại kế hoạch từ chỗ mới;
 - `dashboard_control_criteria` (`tests/watch_control_test.py`): vé, `Origin`, chỉ xem thì không gửi được;
+- `control_end_to_end` (`tests/control_end_to_end_test.py`): client dòng lệnh, dashboard, worker thật, server game giả đọc từng byte. Người chỉ
+  xem không làm gói nào tới server; người có quyền đi, đánh, nói chuyện, mua, đổi map rồi trả trên cùng một phiên;
 - `scoped_brain` kiểm thêm `yield_control`, `control_returned` được lớp bọc chuyển tiếp.
 
-`tests/watch_test.py` có ca gửi dữ liệu rác từ trình duyệt và chờ kết nối vẫn mở; PR cài đặt đổi ca đó theo luật mới (đóng với mã 1002).
+`gameplay_control_criteria` có thêm: người đổi nhiệm vụ, túi, tiền rồi trả thì quyết định đầu tiên giống một bộ não mới; chết trong lúc người
+điều khiển rồi trả thì bot hồi sinh. `tests/watch_test.py`: dữ liệu rác từ trình duyệt đóng kết nối với mã 1002.
 
-Còn phải thêm ở PR cài đặt, vì cần bộ não đã cài: người làm đổi nhiệm vụ, túi, tiền rồi trả thì bộ não thật ra quyết định đầu tiên giống
-một bộ não mới; chết trong lúc người điều khiển rồi trả thì bot hồi sinh.
+Thử tay không cần client đồ họa: `scripts/control_client.py` (`scripts/dashboard/README.md`, mục "Client dòng lệnh").
 
 Ca chơi thật trên server QA (người nghiệm thu làm): điều khiển lúc bot đang đi, đang đánh, đang ở cửa hàng; đi, đánh, nói chuyện NPC, mua đồ,
 qua cổng, chết và hồi sinh; đóng tab 40 giây; trả lại ở map khác. Người xem thứ hai thấy đúng suốt. Kiểm log server không có lần đăng nhập

@@ -62,6 +62,9 @@ if(BUILD_TESTING)
   add_test(NAME dashboard_journal_criteria COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_journal_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
   add_test(NAME dashboard_watch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_test.py")
   add_test(NAME dashboard_control_criteria COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_control_test.py")
+  # Điều khiển bot qua đúng đường thật: client dòng lệnh, dashboard, worker thật, server game giả đọc từng byte.
+  add_test(NAME control_end_to_end COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/control_end_to_end_test.py" "$<TARGET_FILE:ktmbot-worker>")
+  set_tests_properties(control_end_to_end PROPERTIES TIMEOUT 180)
   # Dashboard nghe https:// (tls_cert/tls_key): trang xem live dùng wss, cổng http vẫn dùng ws.
   add_test(NAME dashboard_https COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_https_test.py")
   # Đọc log worker theo định dạng hiện tại (main-hunt=HIT skill=, main-route=PLAN, behavior-config=...), mẫu log thật.
