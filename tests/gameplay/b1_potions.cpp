@@ -117,7 +117,10 @@ struct Driver {
         receiver.world.character.role.fields.emplace_back(36,s::Value{s::List{s::Value{s::Object{
             {1,{buff}},{2,{I(1)}},{3,{I(5000)}},{4,{I(1)}}}}}});
     }
-    void expire(){tick(deadline);expect_indeterminate();}
+    // KiemTheMobile#283: tới hạn thì đối chiếu với túi của server, không dừng. used: túi có cho thấy bình đã mất một không.
+    void expire(bool used,std::uint64_t late=0,std::uint64_t observed=0){tick(deadline+late,observed);
+        expect_reconciled(used?c::RequestPhase::confirmed:c::RequestPhase::rejected);
+        check(row().receipt.find("why=no server reply before deadline")!=std::string::npos&&packets.size()==1,"receipt names the timeout");}
     void expect_reconciled(c::RequestPhase phase){
         check(!session.failed()&&!session.active(),"reconciled potion leaves session usable");
         check(row().status==(phase==c::RequestPhase::confirmed?"confirmed":"rejected"),"journal closed from server bag");
@@ -169,24 +172,24 @@ int main(int argc,char** argv){
     run("last_instance_removed",[]{Driver d;check(d.receiver.world.goods.storage.replace(0,{bag_row(5001,100,1)}),"single instance");
         d.start();d.bag(110,0);d.health();d.tick(112);d.confirmed();});
     for(bool bag:{false,true})run(bag?"bag_only":"vitals_only",[&]{Driver d;d.start();if(bag)d.bag();else d.health();
-        d.tick(112);check(d.row().status=="pending","one independent receipt cannot confirm");d.expire();});
+        d.tick(112);check(d.row().status=="pending","one independent receipt cannot confirm");d.expire(bag);});
     run("snapshots_are_not_receipts",[]{Driver d;d.start();
         check(d.receiver.world.goods.storage.replace(0,{bag_row(5001,100,2)}),"mutated snapshot fixture");
-        d.receiver.world.character.role.set(16,140);d.tick(112);check(d.row().status=="pending","snapshot delta alone not proof");d.expire();});
-    run("wrong_vital_does_not_confirm",[]{Driver d;d.start();d.bag();d.health(111,40,75);d.tick(112);d.expire();});
-    run("no_vital_increase_does_not_confirm",[]{Driver d;d.start();d.bag();d.health(111,40,25);d.tick(112);d.expire();});
-    run("foreign_role_health",[]{Driver d;d.start();d.bag();d.health(111,140,25,18);d.tick(112);d.expire();});
+        d.receiver.world.character.role.set(16,140);d.tick(112);check(d.row().status=="pending","snapshot delta alone not proof");d.expire(true);});
+    run("wrong_vital_does_not_confirm",[]{Driver d;d.start();d.bag();d.health(111,40,75);d.tick(112);d.expire(true);});
+    run("no_vital_increase_does_not_confirm",[]{Driver d;d.start();d.bag();d.health(111,40,25);d.tick(112);d.expire(true);});
+    run("foreign_role_health",[]{Driver d;d.start();d.bag();d.health(111,140,25,18);d.tick(112);d.expire(true);});
     const std::vector<std::function<void(c::SessionIdentity&)>> mutations{
         [](auto& v){v.bot_id="other";},[](auto& v){v.world_id="other";},[](auto& v){++v.role_id;},
         [](auto& v){++v.lease_epoch;},[](auto& v){++v.connection_generation;}};
     for(unsigned n=0;n<mutations.size();++n)run("foreign_authority_"+std::to_string(n),[&]{
         Driver d;d.start();auto other=d.id;mutations[n](other);d.bag(110,2,5001,0,3,&other);d.health(111,140,25,17,200,100,&other);
-        d.tick(112);check(d.row().status=="pending","foreign authority cannot supply receipts");d.expire();});
+        d.tick(112);check(d.row().status=="pending","foreign authority cannot supply receipts");d.expire(true);});
     for(bool bag:{false,true})for(std::uint64_t late:{0,1})run(std::string(late?"after_":"exact_")+(bag?"bag_deadline":"health_deadline"),[&]{
         Driver d;d.start();if(bag){d.health(d.deadline-1);d.bag(d.deadline+late);}else{d.bag(d.deadline-1);d.health(d.deadline+late);}
-        d.tick(d.deadline+late);d.expect_indeterminate();});
+        d.expire(true,late);});
     for(std::uint64_t late:{0,1})run(late?"late_host_poll":"exact_host_poll",[&]{Driver d;d.start();d.bag();d.health();
-        d.tick(d.deadline+late,111);d.expect_indeterminate();});
+        d.expire(true,late,111);});
     run("stale_arrival",[]{Driver d;d.start();d.bag(99);d.health();d.tick(112);d.expect_indeterminate();});
     run("stale_view_cannot_confirm",[]{Driver d;d.start();d.bag();d.health();d.tick(112,100);
         check(d.row().status=="pending","view older than receipt not fresh proof");d.tick(113);d.confirmed();});
@@ -197,7 +200,7 @@ int main(int argc,char** argv){
         if(bad==0)d.bag(110,1);if(bad==1)d.bag(110,2,5001,1);if(bad==2)d.bag(110,2,5001,0,8);
         if(bad==3)d.bag(110,2,5001);if(bad==3)d.bag(111,1,5001);
         d.health(112);d.tick(113);d.expect_indeterminate();});
-    run("foreign_instance_does_not_confirm",[]{Driver d;d.start();d.bag(110,1,5002);d.health();d.tick(112);d.expire();});
+    run("foreign_instance_does_not_confirm",[]{Driver d;d.start();d.bag(110,1,5002);d.health();d.tick(112);d.expire(false);});
     for(int bad=0;bad<4;++bad)run("context_change_"+std::to_string(bad),[&]{Driver d;d.start();
         if(bad==0)d.receiver.world.character.role.set(12,6);if(bad==1)d.receiver.world.character.role.set(5,7);
         d.bag();if(bad==2)d.health(111,140,25,17,201,100);else if(bad==3)d.health(111,0);else d.health();
@@ -231,12 +234,12 @@ int main(int argc,char** argv){
     auto fed=[](Driver& d){d.policy.food_growth[100020]={{0,15},{30,30}};d.set_buffs(100020);};
     run("food_buff_allows_hp_potion",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,70);d.tick(112);d.confirmed();
         check(d.row().receipt.find("proof=consumption-and-tick-above-food;food-margin=15")!=std::string::npos,"food-aware proof recorded");});
-    run("food_tick_alone_is_not_proof",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,55);d.tick(112);d.expire();});
+    run("food_tick_alone_is_not_proof",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,55);d.tick(112);d.expire(true);});
     run("food_near_full_hp_ends_at_maximum",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,190);d.health(112,200);d.tick(113);d.confirmed();});
     run("food_full_hp_without_a_big_tick",[&]{Driver d;fed(d);d.policy.thresholds[0]=99;d.receiver.world.character.role.set(16,I(192));d.start();
         d.bag();d.health(111,200);d.tick(112);d.confirmed();
         check(d.row().receipt.find("proof=consumption-and-full-under-food;food-margin=15")!=std::string::npos,"full-HP proof recorded");});
-    run("food_full_hp_still_needs_the_bag",[&]{Driver d;fed(d);d.start();d.health(111,200);d.tick(112);d.expire();});
+    run("food_full_hp_still_needs_the_bag",[&]{Driver d;fed(d);d.start();d.health(111,200);d.tick(112);d.expire(false);});
     run("food_ticks_then_potion_tick",[&]{Driver d;fed(d);d.start();d.bag();d.health(111,55);d.health(112,70);d.health(113,140);d.tick(114);d.confirmed();});
     run("food_buff_expiring_during_potion",[&]{Driver d;fed(d);d.start();auto off=s::encode_message(*d.schema,"g2_c_sprite_buff",{
         {1,{I(17)}},{2,{I(100020)}},{4,{I(1000)}},{5,{I(1800000)}},{6,{I(1)}},{7,{I(0)}}});check(bool(off),"buff end packet");
@@ -261,7 +264,15 @@ int main(int argc,char** argv){
     run("missing_owned_potion",[]{Driver d;check(d.receiver.world.goods.storage.replace(0,{bag_row(5002,111,2)}),"no HP item");
         d.tick(100);check(d.packets.empty()&&!d.session.failed(),"catalog item is not fabricated inventory");});
     run("policy_and_budget_denied",[]{Driver d;d.allowed=false;d.tick(100);check(d.packets.empty(),"worker policy gates admission");});
-    run("pending_deadline_even_without_dispatch_budget",[]{Driver d;d.start();d.allowed=false;d.expire();});
+    run("pending_deadline_even_without_dispatch_budget",[]{Driver d;d.start();d.allowed=false;d.expire(false);});
+    run("silent_server_then_use_again",[]{Driver d;d.start();d.expire(false);d.tick(d.deadline+1);
+        check(d.packets.size()==2&&d.rows().back().status=="pending","dropped potion is used again under a new intent");
+        d.tick(d.requests.back().deadline_monotonic_ms);const auto second=d.requests.back().deadline_monotonic_ms;
+        d.tick(second+2999);check(d.packets.size()==2,"second miss waits one more reply window");
+        d.tick(second+3000);check(d.packets.size()==3&&!d.session.failed(),"then tries again");});
+    run("unreadable_bag_at_deadline_does_not_stop",[]{Driver d;d.start();
+        check(d.receiver.world.goods.storage.replace(0,{bag_row(5001,100,1)}),"two potions gone");
+        d.tick(d.deadline);check(!d.session.failed()&&!d.session.active()&&d.row().status=="indeterminate","left for the brain to reconcile (judge_live)");});
     run("source_duration_and_lifetime_budget",[]{Driver d;d.policy.max_uses=1;d.start();d.bag();d.health(111,60);d.tick(112);d.confirmed();
         check(d.session.next_allowed_at()==5612,"full source duration plus source click gap after receipt");
         d.tick(5611);d.tick(5612);check(d.packets.size()==1&&d.rows().size()==1,"duration gate and explicit lifetime budget prevent another use");});

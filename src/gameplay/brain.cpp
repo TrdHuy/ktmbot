@@ -15,8 +15,11 @@
 #include "social/contract/social.hpp"
 #include "survival/contract/survival.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
+#include <ktmcore/gameplay/combat_state.hpp>
+#include <ktmcore/gameplay/motion.hpp>
 #include <algorithm>
 #include <iostream>
+#include <utility>
 
 namespace ktmbot::gameplay {
 namespace brain_detail {
@@ -43,16 +46,47 @@ namespace {
 // Nhịp click vật phẩm dùng chung của quest và survival (MainQuest::item_click_ready/note_item_click của đường cũ):
 // khoảng cách = khóa item_click_ms của config hành vi, và chờ 500 ms sau khi server ghi lại cả túi (237; đồng bộ gói
 // tin, ở lại code theo config/README.md mục "Ranh giới"). Chưa có config thì không click.
+// Trạng thái khống chế của chính nhân vật (45021), như client giữ: luật "có thao tác được không" là của ktmcore
+// (Conditions::action_allowed), khớp IsCanDoLogic của server (GameObject_FightProperties.cs:242-254: thọ thương, choáng, đóng
+// băng, tê liệt, hỗn loạn, kéo, đẩy lui, phù không). Lúc đó server bỏ im lặng lệnh dùng vật phẩm (ItemManager.cs:2827, dòng
+// thông báo đã bị comment) và mặc đồ (KT_TCPHandler_Equip.cs:532); đòn đánh thì trả ack 12 cho Hunter.
+class OwnControl {
+    ktmcore::gameplay::Conditions states_;
+    ktmcore::gameplay::Motion motion_;
+    std::uint64_t at_=0;
+public:
+    void tick(std::uint64_t now){
+        if(at_&&now>at_)states_.advance(double(now-at_)/1000);
+        at_=now;
+    }
+    void observe(int command,const ktmcore::session::WorldEvent& event,std::uint64_t now){
+        using Cue=ktmcore::session::CombatUpdate;
+        if(command!=45021||!event.combat.steering||event.combat.steering->actor!=Cue::Actor::local)return;
+        int state=-1,op=0;double seconds=0;   // op: 0 xóa, 1 thêm (bỏ trống là 0)
+        for(const auto& [tag,value]:event.combat.steering->fields){
+            const auto* n=std::get_if<std::int64_t>(&value.data);
+            if(tag==2&&n)state=int(*n);
+            else if(tag==4&&n)op=int(*n);
+            else if(tag==3){if(const auto* f=std::get_if<double>(&value.data))seconds=*f;else if(n)seconds=double(*n);}
+        }
+        tick(now);
+        (void)states_.change(state,op,seconds,{},{},motion_);
+    }
+    [[nodiscard]] bool can_act()const{return states_.action_allowed();}
+};
+
 class SharedClicks final : public ClickClock {
     std::shared_ptr<const contracts::BehaviorConfig> config_;
     std::uint64_t at_=0,not_before_=0,rewritten_at_=0;
     bool rewritten_=false;
+    OwnControl control_;
     static constexpr std::uint64_t bag_rewrite_click_lock_ms=500;
     [[nodiscard]] std::uint64_t gap()const{return std::uint64_t(config_->integer("item_click_ms"));}
 public:
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config){config_=std::move(config);}
     [[nodiscard]] bool ready(std::uint64_t now)const override{
         if(!config_)return false;
+        if(!control_.can_act())return false;   // đang bị khống chế: server bỏ gói mà không báo (KiemTheMobile#283)
         if(rewritten_&&(now<rewritten_at_||now-rewritten_at_<bag_rewrite_click_lock_ms))return false;
         return now&&now>=at_&&now>=not_before_&&now<=UINT64_MAX-gap();
     }
@@ -68,8 +102,16 @@ public:
     // đều ghi mốc đó, và gói đến sớm hơn DialogClickDelay/ItemClickDelay (500 ms, KTGlobal.cs:300, 305) bị bỏ im lặng.
     // Ca 175 ngày 24/12/2026: nhận nhiệm vụ 137 (50006) rồi ăn 128 (160) sau 418 ms, server bỏ gói ăn, ý định
     // b4.food.use hết hạn và bot bị khóa. Vì vậy mọi gói đã gửi trong ba loại này đều ghi nhịp chung.
-    void sent(int command,std::uint64_t now){if(command==50006||command==50031||command==160)note(now);}
-    void session_bound(){rewritten_=false;rewritten_at_=0;}
+    void sent(int command,std::uint64_t now){if(command==50006||command==50031||command==160){just_sent_=true;hold(now);}}
+    // Đầu mỗi nhịp: gói gửi ở nhịp trước chắc chắn đã rời máy trước lúc này (xem GoodsGap::tick).
+    void tick(std::uint64_t now){control_.tick(now);if(std::exchange(just_sent_,false))hold(now);}
+    void session_bound(){rewritten_=false;rewritten_at_=0;control_={};}
+    void observe(int command,const ktmcore::session::WorldEvent& event,std::uint64_t now){control_.observe(command,event,now);}
+    [[nodiscard]] bool can_act()const{return control_.can_act();}
+private:
+    bool just_sent_=false;
+    static constexpr std::uint64_t link_slack_ms=100;   // như dialog_gap_ms 600 của Mover cho cùng mốc 500 ms
+    void hold(std::uint64_t now){if(config_)not_before_=std::max(not_before_,now+gap()+link_slack_ms);note(now);}
 };
 
 // Server chặn thao tác túi đồ dồn dập bằng một mốc chung (KPlayer.LastPickUpDropItemTicks): nhặt đồ (150) cần cách
@@ -77,13 +119,18 @@ public:
 // bán cho NPC (129) 500 ms (KT_TCPHandler_Shop.cs:322-329); cả ba đều ghi mốc đó, gói đến sớm bị bỏ.
 // Ca 175 ngày 24/12/2026 (ktta9a584c): nhặt đồ rồi 784 ms sau mặc đồ, server bỏ gói 131, ý định economy.equip hết
 // hạn, bot bị khóa. Đây là luật dây của server (như khóa 500 ms sau gói 237), không phải hành vi chỉnh được.
+// Server đo lúc nó xử lý, bot chỉ biết giờ đầu nhịp (KiemTheMobile#277): gói trước rời máy muộn vì nhịp đó còn ghi kho (mặc
+// cách 0,966 giây), hoặc tới server chậm hơn gói sau (nhặt rồi mặc cách 1,007 giây vẫn bị bỏ). Nên mốc lấy từ đầu nhịp KẾ TIẾP
+// và cộng slack_ms. Server trả lời lệnh nhặt đó sau 117 ms; 300 ms chừa hơn hai lần như vậy.
 class GoodsGap {
-    std::uint64_t at_=0;bool seen_=false;
+    std::uint64_t at_=0;bool seen_=false,just_sent_=false;
 public:
-    static constexpr std::uint64_t pickup_ms=700,modify_ms=1000;
-    void sent(int command,std::uint64_t now){if(command==129||command==131||command==150){at_=now;seen_=true;}}
-    [[nodiscard]] bool ready(std::uint64_t now,std::uint64_t gap)const{return !seen_||now>=at_+gap;}
-    void session_bound(){seen_=false;at_=0;}
+    static constexpr std::uint64_t pickup_ms=700,modify_ms=1000,slack_ms=300;
+    void sent(int command,std::uint64_t now){if(command==129||command==131||command==150){at_=now;seen_=just_sent_=true;}}
+    // Đầu mỗi nhịp: gói gửi ở nhịp trước chắc chắn đã rời máy trước lúc này.
+    void tick(std::uint64_t now){if(std::exchange(just_sent_,false))at_=now;}
+    [[nodiscard]] bool ready(std::uint64_t now,std::uint64_t gap)const{return !seen_||now>=at_+gap+slack_ms;}
+    void session_bound(){seen_=just_sent_=false;at_=0;}
 };
 
 class FailedBrain final : public contracts::Brain {
@@ -105,6 +152,9 @@ public:
 class GameBrain final : public contracts::Brain {
     SharedClicks clicks_;
     GoodsGap goods_;
+    std::optional<contracts::OpenIntent> open_;   // ý định đang mở (nhật ký mỗi lúc nhận một), kèm trạng thái trước khi gửi
+    std::uint64_t opened_=0;                      // lúc mở ý định đó
+    bool timed_out_=false;                        // con vừa đóng nó vì hết giờ chờ, trong nhịp này
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
     std::unique_ptr<Hunter> hunter_;
@@ -206,15 +256,54 @@ public:
         // Không gửi khi đang qua cổng/NPC, chờ server xác nhận đổi map, hoặc đang hồi phục.
         return (!mover_->status().busy||mover_->walking())&&!survival_->status().busy;
     }
+    // Một con hết giờ chờ và đóng ý định là chưa rõ (AGENTS.md, "Hết giờ chờ trong phiên"): cuối nhịp, nếu con chưa tự đóng lại
+    // bằng bằng chứng của nó (Mover), đối chiếu với trạng thái server đang có của chính phiên này (judge_live). Server
+    // im từ lúc gửi thì trạng thái đó là cũ, không phải bằng chứng: trả false, nhịp sau hỏi lại; tới lúc đó nhật ký không nhận
+    // ý định nào khác nên các con chưa ra quyết định. Chứng minh được thì đóng hẳn để không chặn việc sau.
+    bool reconcile_timeout(const GameIo& outer){
+        if(!timed_out_||!open_)return true;
+        const auto& view=outer.view;
+        if(contracts::same_authority(open_->request.session,view.session)&&
+           (!view.fresh_for(view.session)||view.observed_at_monotonic_ms<=opened_))return false;
+        const auto open=*std::exchange(open_,std::nullopt);timed_out_=false;
+        const auto& request=open.request;
+        if(!contracts::same_authority(request.session,view.session))return true;
+        const auto verdict=judge_live(open,*view.server_state);
+        const bool confirmed=verdict.phase==contracts::RequestPhase::confirmed;
+        if(!confirmed&&verdict.phase!=contracts::RequestPhase::rejected)return true;
+        if(!outer.finish({request,verdict.phase,true,true},view.session,"server state after timeout;"+verdict.evidence,false))return true;
+        std::cout<<"intent-reconciled=CLOSED id="<<request.intent_id<<" kind="<<request.capability_id
+                 <<" was=timeout result="<<(confirmed?"confirmed":"rejected")<<" "<<verdict.evidence<<" replay=0\n"<<std::flush;
+        return true;
+    }
     // Mọi con gửi qua đây để nhịp click chung thấy cả hội thoại NPC (xem SharedClicks::sent).
     TickResult tick(GameIo& outer)override{
+        clicks_.tick(outer.now_ms);goods_.tick(outer.now_ms);
+        if(!failed_&&!reconcile_timeout(outer))return TickResult::working;
         const contracts::Send send=[&](int command,std::span<const std::uint8_t> body){
             const bool ok=outer.send&&outer.send(command,body);
             if(ok){clicks_.sent(command,outer.now_ms);goods_.sent(command,outer.now_ms);}
             return ok;
         };
-        GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,outer.start,outer.finish,send,outer.trace};
-        return decide(io);
+        contracts::StartIntent start;contracts::FinishIntent finish;   // để trống như của worker: các con hỏi !io.start
+        if(outer.start)start=[&](const contracts::ProtocolRequest& request,const std::string& before){
+            if(!outer.start(request,before))return false;
+            open_.emplace();open_->request=request;open_->before_state=before;opened_=outer.now_ms;timed_out_=false;
+            return true;
+        };
+        if(outer.finish)finish=[&](const contracts::ProtocolOutcome& outcome,const contracts::SessionIdentity& current,
+                                   const std::string& receipt,bool reconciled){
+            if(!outer.finish(outcome,current,receipt,reconciled))return false;
+            if(open_&&open_->request.intent_id==outcome.request.intent_id){
+                timed_out_=outcome.phase==contracts::RequestPhase::indeterminate&&outer.now_ms>=outcome.request.deadline_monotonic_ms;
+                if(!timed_out_)open_.reset();
+            }
+            return true;
+        };
+        GameIo io{outer.view,outer.budget,outer.receiver,outer.schema,outer.now_ms,start,finish,send,outer.trace};
+        const auto result=decide(io);
+        (void)reconcile_timeout(outer);
+        return result;
     }
     TickResult decide(GameIo& io){
         if(failed_)return TickResult::failed;
@@ -281,9 +370,9 @@ public:
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
         // Đang giữa lượt (nhịp trước của Outfitter) mà còn việc, chỉ chờ khoảng túi đồ của server, thì giữ lượt: hoạt động
-        // không được bắt đầu một bước đi dài rồi quay lại đúng tiệm cũ (KiemTheMobile#243). Giữ không quá modify_ms mỗi
+        // không được bắt đầu một bước đi dài rồi quay lại đúng tiệm cũ (KiemTheMobile#243). Giữ không quá modify_ms + slack_ms mỗi
         // gói túi đồ; sống sót, nhặt đồ, tổ đội đã được hỏi ở trên nên vẫn chen được.
-        const bool goods_ready=goods_.ready(io.now_ms,GoodsGap::modify_ms);
+        const bool goods_ready=goods_.ready(io.now_ms,GoodsGap::modify_ms)&&clicks_.can_act();
         if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&(goods_ready||outfit_turn_)&&outfitter_->wants_turn(io))){
             if(!outfitter_->status().busy&&!goods_ready)return TickResult::working;
             const auto r=outfitter_->tick(io);
@@ -320,6 +409,7 @@ public:
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& event,const GameIo& io)override{
         if(frame.command==237&&event.goods.reload)clicks_.bag_rewritten(io.now_ms);
+        clicks_.observe(frame.command,event,io.now_ms);
         for(auto* c:all())c->observe(frame,event,io);
     }
     void interrupted(const contracts::FinishIntent& finish)override{

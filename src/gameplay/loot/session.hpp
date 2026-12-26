@@ -62,6 +62,17 @@ public:
             }
             // Both receive time and host polling time are fences. No late
             // complete-looking receipt can outrun its configured deadline.
+            // KiemTheMobile#283: phiên còn sống mà tới hạn chưa đủ biên nhận thì đóng chưa rõ, bộ não đối chiếu theo túi (judge_live).
+            // Bỏ qua món rơi đó, không nhặt lại; tới muộn thì chỉ có thêm món trong túi. Mâu thuẫn trước hạn vẫn dừng như cũ.
+            if(!pending_->ambiguous()&&pending_->expired(now)){
+                if(!finish)return {true,{}};
+                if(!finish({pending_->request(),contracts::RequestPhase::indeterminate,false,false},view.session,
+                           "pickup verification deadline elapsed; no replay",false)){
+                    fail("pickup journal update rejected",finish);return {true,{}};
+                }
+                std::cout<<"main-loot=TIMEOUT auto="<<pending_->auto_id()<<"\n"<<std::flush;
+                skip(pending_->auto_id());pending_.reset();reason_.clear();return {true,{}};
+            }
             const bool complete=pending_->verify(view,now);
             if(pending_->ambiguous()){fail(pending_->reason(),finish);return {true,{}};}
             if(!complete||!budget.can_dispatch(view)||!finish)return {true,{}};

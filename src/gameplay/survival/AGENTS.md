@@ -23,13 +23,18 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 | `potion_max_uses`, `potion_reply_ms`, `item_click_ms` | trần số lần uống mỗi phiên, chờ xác nhận, khoảng click của luật bình |
 | `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành, trần mỗi giờ và mỗi phiên |
 | `sit_hp_percent`, `sit_timeout_ms`, `sit_entry_settle_ms`, `sit_map_types` | ngồi hồi ở map có `MapType` thuộc `sit_map_types` |
-| `supply_retry_ms` | Buyer từ chối thì chờ chừng này mới thử mua lại |
+| `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại |
 | `supply_only_when_hunting` | bật: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ; tắt: thiếu là mua |
 | `supply_use_choice` | `strongest`/`weakest`: dùng món có `per_tick` lớn nhất/nhỏ nhất trong túi (bình và thức ăn) |
 | `supply_buy_choice` | `cheapest`/`strongest`: mua món rẻ nhất/hồi nhiều nhất trong `offers` (bằng nhau thì rẻ hơn) |
 | `decision_ms`, `reply_ms` | nhịp quyết định, chờ server |
 
 Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) theo các khóa trên. Kiểm hồi phục so cả nhiệm vụ, tiến độ trong focus. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
+
+Hết hạn chờ trong phiên (KiemTheMobile#283), không dừng bot: ăn, uống thì đếm món trong túi; mất một là đã dùng, còn nguyên là server
+từ chối, dùng lại. Hồi sinh, ngồi thì để bộ não đối chiếu theo máu, nhịp sau tính lại (hồi sinh trong `revive_max`, `revive_per_hour`).
+Lần đầu thử lại ngay ở nhịp kế; vẫn không được thì mỗi lần nghỉ thêm một hạn chờ, trong lúc nghỉ bot đánh tiếp. Biên nhận
+mâu thuẫn trước hạn, gửi hỏng, đổi phiên vẫn dừng.
 
 ## Hồi sinh, thuốc, thức ăn từ dữ liệu server (contract B4)
 

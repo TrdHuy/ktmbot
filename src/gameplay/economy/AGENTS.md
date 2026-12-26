@@ -55,6 +55,8 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
   và số dư ví đúng loại tiền. Luồng: đi tới `(map, npc)` qua Mover, mở hội thoại, chọn `selections` theo thứ tự,
   chờ 50032 đúng `shop`, gửi 128 `roleID:offer:num:shop:0`, xác nhận `0:count:id` và túi tăng. Log
   `main-supply=BOUGHT item= offer= shop= npc= spent=`; không có món thì `BLOCKED reason=no shop offer for item <id>`.
+  Server im lặng tới hết hạn (KiemTheMobile#283): đóng để bộ não đối chiếu, đếm lại túi rồi mở lại hội thoại một lần; im lặng hai bước
+  liên tiếp thì bỏ mục tiêu, trả `idle` kèm lý do, bên gọi quyết định. Log `main-supply=TIMEOUT`.
 - Outfitter (`make_outfitter`): `wants_turn` true khi một trong ba việc có việc làm và config bật việc đó (`equip`,
   `sell`, `enhance`).
   - Mặc (`equip`): `better_equipment` với `Wearer` từ trạng thái nhân vật và `route_weapon_categories` của nhánh
@@ -62,7 +64,9 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
     xác nhận khi server báo món ở đúng vị trí. Vũ khí đúng Category đi trước mọi việc khác: thiếu vũ khí thì kỹ
     năng phái bị server từ chối (xem AGENTS combat). Không có vũ khí hợp trong túi và `buy_weapon` bật thì mua qua
     Buyer món `can_wear` rẻ nhất có Category hợp, nếu có trong `offers`.
-  - Bán (`sell`): khi túi còn ít hơn `sell_free_slots` ô trống và có đồ thừa. Đồ thừa là `surplus_equipment` lọc
+  - Bán (`sell`): khi túi còn ít hơn `sell_free_slots` ô trống và có đồ thừa. Nhiệm vụ đã đủ tiến độ mà túi thiếu ô nhận
+    thưởng (KiemTheMobile#284: server đòi mỗi món thưởng một ô) thì cũng bán, và đứng ở map không bán được thì đi như
+    `travel_to_shop` dù `sell_where` là gì; không có đồ thừa hay tắt `sell` thì chính tuyến báo `free=<n> need=<n>`. Đồ thừa là `surplus_equipment` lọc
     theo `sell_kinds` (`unwearable`: không bao giờ mặc được theo phái, nhánh, ngũ hành, giới tính; `worse`: không hơn
     món đang mặc cùng vị trí; rỗng là không bán) và `sell_forged` (tắt thì giữ món có cấp cường hóa > 0). Server chỉ
     kiểm loại map, không kiểm NPC hay khoảng cách (`KT_TCPHandler_Shop.cs:298-318`). `sell_where`:
@@ -95,8 +99,11 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
   - Huyền Tinh chỉ dùng ô có `GCount` 1 (server bỏ cả chồng khi cường hóa, `ItemEnhance.cs:514-518`); thiếu thì mua
     đủ một loại, rẻ nhất.
   - Server không xác nhận trong `reply_ms` (hoặc trả -1 với 50047, "-1" với 50059): đóng ý định là `indeterminate`
-    (hoặc `rejected`), không gửi lại món/NPC đó trong phiên; cường hóa tắt tới phiên sau. Outfitter không làm hỏng
-    bộ não vì việc phụ; Crafter trả `failed` (nhiệm vụ chế không làm tiếp được).
+    (hoặc `rejected`; bộ não đối chiếu lại ý định hết giờ, `src/gameplay/AGENTS.md`). Mặc, tháo, bán mà món vẫn y nguyên
+    thì thử lại, tối đa ba lần mỗi món trong phiên (KiemTheMobile#277). Còn lại không gửi lại món/NPC đó trong phiên; cường
+    hóa tắt tới phiên sau. Outfitter không làm hỏng
+    bộ não vì việc phụ; Crafter bị server từ chối thì trả `failed` (nhiệm vụ chế không làm tiếp được), server im lặng hoặc Buyer bỏ
+    lần mua (KiemTheMobile#283) thì lập lại kế hoạch từ túi, từ lần thứ hai mỗi lần nghỉ thêm một `reply_ms`.
   - Cường hóa: NPC dã luyện ở map hiện tại trước, không có thì NPC có `(map, npc)` nhỏ nhất, map loại
     `enhance_map_types`.
 - Tiêu chí xong của PR cài đặt (đã đạt):

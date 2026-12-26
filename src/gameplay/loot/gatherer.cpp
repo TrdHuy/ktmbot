@@ -68,7 +68,9 @@ class PlantGatherer final : public Gatherer {
     bool bag_accepts(const ktmcore::session::World& w,int item)const{
         const auto rows=w.goods.storage.rows(0);
         const auto slots=w.character.role.number(25);
-        if(slots>0&&std::int64_t(rows.size())<slots)return true;
+        // Ô trống như server đếm (KTGlobal.IsHaveSpace): đồ đang mặc không chiếm ô túi (KiemTheMobile#284).
+        const auto used=std::count_if(rows.begin(),rows.end(),[](const auto& row){return field(row,7)==0&&field(row,9)>0&&field(row,3)<0;});
+        if(slots>0&&used<slots)return true;
         const auto* def=data_->item(item);
         if(!def)return false;
         const auto stack=std::max(def->stack,1);
@@ -139,7 +141,8 @@ class PlantGatherer final : public Gatherer {
             click_.reset();return fail("phiên đổi khi đang thu thập");
         }
         const int item=k.item;
-        if(k.stopped&&item>0&&count_in_bag(item)>k.before){
+        const bool expired=now>=k.request.deadline_monotonic_ms;
+        if((k.stopped||expired)&&item>0&&count_in_bag(item)>k.before){
             const auto receipt="server gather "+fields(k)+";config="+data_->source_sha();
             if(!io.finish({k.request,c::RequestPhase::confirmed,true,true},io.view.session,receipt,false)){
                 click_.reset();return fail("journal receipt rejected");
@@ -157,10 +160,9 @@ class PlantGatherer final : public Gatherer {
             if(now-k.sent_at>reply)return rejected(io,"server không chạy thanh thu thập");
             return TickResult::working;
         }
-        if(now>=k.request.deadline_monotonic_ms){
-            (void)close(io.finish,c::RequestPhase::indeterminate,false,"gather timed out; no replay;"+fields(k));
-            click_.reset();return fail("thu thập quá hạn, không bấm lại");
-        }
+        // Mất gói báo dừng: túi không tăng nên tính là một lần hỏng (trần gather_fail_limit). Bấm lại thì server chạy thanh mới
+        // từ đầu; lần cũ tới muộn chỉ có thêm món trong túi, Gatherer đếm lại túi trước mỗi lần bấm.
+        if(expired)return rejected(io,"thanh thu thập quá hạn mà túi không tăng");
         return TickResult::working;
     }
     TickResult send_click(GameIo& io,const ktmcore::state::Entity& plant,const c::GrowPointDef* def){

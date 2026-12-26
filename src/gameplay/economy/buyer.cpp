@@ -45,6 +45,8 @@ class ShopBuyer final : public Buyer {
     std::uint64_t sequence_=0,next_=0;
     contracts::SessionIdentity bound_;
     bool moving_=false,failed_=false;
+    unsigned misses_=0;                           // số bước liên tiếp cửa hàng không trả lời
+    static constexpr unsigned max_misses=2;       // thử lại một lần cho gói bị bỏ lẻ; im lặng nữa thì trả việc cho bên gọi
     std::string reason_,last_block_;
 
     std::string task()const{
@@ -99,7 +101,7 @@ class ShopBuyer final : public Buyer {
     }
     void finish_goal(GameIo& io){
         io.receiver.world.shop.close();verified_.reset();next_selection_.reset();
-        goal_.reset();offer_.reset();spent_=0;last_block_.clear();
+        goal_.reset();offer_.reset();spent_=0;misses_=0;last_block_.clear();
     }
     TickResult drive_mover(GameIo& io){
         const auto r=mover_.tick(io);
@@ -108,6 +110,19 @@ class ShopBuyer final : public Buyer {
         moving_=false;
         if(!mover_.arrived()&&!mover_.status().reason.empty())block(mover_.status().reason);
         return TickResult::working;
+    }
+    // Hết hạn chờ mà phiên còn sống (KiemTheMobile#283): đóng chưa rõ, bộ não đối chiếu (judge_live: mở cửa hàng không có tài sản;
+    // mua thì theo túi và tiền). Nhịp sau đếm lại túi rồi mới mở lại cửa hàng, nên hàng tới muộn được tính; muộn hơn nữa thì dư
+    // nhiều nhất một lượt mua, trong trần buy_max_spend. Hai lần liên tiếp thì bỏ mục tiêu, trả idle cho bên gọi quyết định.
+    TickResult expire(GameIo& io){
+        const auto p=*pending_;
+        if(!unresolved(io.finish,"server postcondition timed out; no replay")){fail("journal update rejected");return TickResult::failed;}
+        if(p.buy&&purchase_detail::bag_count(*io.view.server_state,offer_->item)>=p.buy->before_count+p.buy->count)spent_+=p.buy->cost;
+        pending_.reset();dialogs_.reset();verified_.reset();next_selection_.reset();
+        next_=io.now_ms+ms("decision_ms");
+        std::cout<<"main-supply=TIMEOUT kind="<<label(p.kind)<<" npc="<<offer_->npc<<"\n"<<std::flush;
+        if(++misses_<max_misses)return TickResult::working;
+        finish_goal(io);block("shop did not answer");return TickResult::idle;
     }
     TickResult tick_pending(GameIo& io){
         auto& p=*pending_;const auto& view=io.view;const auto now=io.now_ms;
@@ -137,8 +152,8 @@ class ShopBuyer final : public Buyer {
             break;
         }
         if(!proof){
-            if(now>=p.request.deadline_monotonic_ms){(void)unresolved(io.finish);fail("server postcondition timed out; no replay");return TickResult::failed;}
-            return TickResult::working;
+            if(now<p.request.deadline_monotonic_ms)return TickResult::working;
+            return expire(io);
         }
         auto evidence=std::string("server ")+label(p.kind)+" task="+task()+";map="+std::to_string(role.number(12))+
             ";npc="+std::to_string(offer_->npc)+";shop="+std::to_string(offer_->shop)+";config="+data_->source_sha();
@@ -154,7 +169,7 @@ class ShopBuyer final : public Buyer {
                      <<" npc="<<p.buy->offer.npc<<" count="<<p.buy->count<<" spent="<<p.buy->cost<<" currency="<<p.buy->offer.currency
                      <<" task="<<task()<<"\n"<<std::flush;
         }
-        pending_.reset();next_=now+ms("decision_ms");last_block_.clear();
+        pending_.reset();misses_=0;next_=now+ms("decision_ms");last_block_.clear();
         if(bought&&purchase_detail::bag_count(world,offer_->item)>=goal_->count){finish_goal(io);return TickResult::done;}
         return TickResult::working;
     }
@@ -178,7 +193,7 @@ public:
             block("spending limit for item "+std::to_string(goal.offer.item));return false;
         }
         if(offer_&&(offer_->npc!=offer->npc||offer_->shop!=offer->shop)){verified_.reset();next_selection_.reset();}
-        goal_=goal;offer_=*offer;spent_=0;last_block_.clear();
+        goal_=goal;offer_=*offer;spent_=0;misses_=0;last_block_.clear();
         return true;
     }
     [[nodiscard]] int count_in_bag(int item)const override{

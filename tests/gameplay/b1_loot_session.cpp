@@ -97,7 +97,7 @@ int main(){
         if(which==1){f.add();f.text(150,"17:501");}
         if(which==2){f.add();f.text(148,"301:17");}
         f.tick(1200);check(!f.confirmed(),"each mandatory receipt is independent");
-        f.tick(4000);check(f.loot.failed()&&f.indeterminate()==1,"missing receipt expires without replay");f.tick(7000);check(f.sent.size()==1,"timeout never replays");
+        f.tick(4000);check(!f.loot.failed()&&!f.loot.active()&&f.indeterminate()==1&&!f.confirmed(),"missing receipt expires, session goes on (KiemTheMobile#283)");f.tick(7000);check(f.sent.size()==1,"the same drop is never picked again");
     }
     {
         Fixture f;f.pack();f.tick();f.add();f.text(148,"301:17");f.text(150,"17:501");f.text(148,"301:-1");f.tick(1200);
@@ -138,7 +138,7 @@ int main(){
     for(bool incoming:{false,true}){
         Fixture f;f.pack();f.tick();
         if(incoming){f.complete(false,4000);}else{f.add();f.text(148,"301:17");f.text(150,"17:501");f.tick(4000);}
-        check(f.loot.failed()&&!f.confirmed(),"receipt or host verification exactly at deadline is too late");
+        check(!f.loot.failed()&&!f.confirmed()&&f.indeterminate()==1,"receipt or host verification exactly at deadline is too late");
     }
     for(int which=0;which<5;++which){
         Fixture f(true);f.pack();f.tick();

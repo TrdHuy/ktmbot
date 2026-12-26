@@ -93,6 +93,8 @@ class MainQuest final : public Activity {
     int gathering_task_=0;
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
+    // Bước hết giờ liên tiếp, và số thứ tự hội thoại cuối trước đó: hội thoại cũ có thể server đã đóng, phải mở lại.
+    unsigned misses_=0;std::uint64_t stale_menu_=0;
     bool failed_=false,done_=false;
     std::string last_reason_;
     int probe_task_=0,probe_map_=0,probe_npc_=0;
@@ -140,7 +142,7 @@ class MainQuest final : public Activity {
         if(!io.view.server_state||observed_.valid_for(io.view.session))return;
         auto& world=io.receiver.world;
         for(const auto& s:data_->services(contracts::NpcServiceKind::consume))world.items.insert(s.item);
-        observed_.bind(world,io.view.session);
+        observed_.bind(world,io.view.session);stale_menu_=0;
         bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         ensure_known();
     }
@@ -262,6 +264,17 @@ class MainQuest final : public Activity {
         if(r==TickResult::done||r==TickResult::idle){buying_=false;next_=io.now_ms+decision_ms();}
         return TickResult::working;
     }
+    // Hết hạn chờ mà phiên còn sống (KiemTheMobile#283): đóng chưa rõ, bộ não đối chiếu (judge_live: danh sách nhiệm vụ, túi đồ),
+    // rồi làm lại từ mở hội thoại theo danh sách nhiệm vụ server đang báo. Lần đầu làm lại ở nhịp quyết định kế tiếp, vẫn im lặng
+    // thì mỗi lần nghỉ thêm một reply_ms. Tới muộn: danh sách nhiệm vụ đổi nên không nhận hay trả hai lần.
+    TickResult expire(GameIo& io){
+        const auto kind=pending_->kind;const auto task=pending_->task;
+        if(!unresolved(io.finish,"server postcondition timed out; no replay")){fail("journal update rejected");return TickResult::failed;}
+        std::cout<<"main-step=TIMEOUT task="<<task<<" kind="<<label(kind)<<"\n"<<std::flush;
+        pending_.reset();stale_menu_=observed_.serial();
+        next_=io.now_ms+decision_ms()+misses_++*reply_ms();
+        block(std::string("server did not answer ")+label(kind));return TickResult::working;
+    }
     TickResult tick_pending(GameIo& io){
         auto& p=*pending_;const auto& view=io.view;const auto now=io.now_ms;
         const auto& world=*view.server_state;const auto& role=world.character.role;
@@ -319,15 +332,20 @@ class MainQuest final : public Activity {
                  observed_.gained()-p.gain,p.silver,p.bound);
             turned=proof;break;
         }
+        const bool expired=now>=p.request.deadline_monotonic_ms;
+        // Server đã báo xong nhiệm vụ nhưng thưởng không khớp QuestDef tới hết hạn: vẫn là đã trả, biên nhận ghi rõ.
+        const bool mismatch=!proof&&expired&&(p.kind==Kind::complete||p.kind==Kind::answer)&&observed_.completed(p.task)&&!active;
+        if(mismatch)proof=turned=true;
         if(!proof){
-            if(now>=p.request.deadline_monotonic_ms){(void)unresolved(io.finish);fail("server postcondition timed out; no replay");return TickResult::failed;}
-            return TickResult::working;
+            if(!expired)return TickResult::working;
+            return expire(io);
         }
         if(p.kind==Kind::use_item&&!note_item_click(now)){
             (void)unresolved(io.finish,"item-click confirmation clock unavailable");fail("item-click confirmation clock unavailable");return TickResult::failed;
         }
         std::string evidence=std::string("server ")+label(p.kind)+" task="+std::to_string(p.task)+
             ";map="+std::to_string(map)+";xp="+std::to_string(role.number(9))+";level="+std::to_string(role.number(5));
+        if(mismatch)evidence+=";rewards=not-as-configured";
         if(p.use)evidence+=";item="+std::to_string(p.use->item)+";db="+std::to_string(p.use->item_db)+
             ";consumed=1;progress="+std::to_string(active->progress);
         if(!io.finish({p.request,contracts::RequestPhase::confirmed,true,true},view.session,evidence,false)){
@@ -335,7 +353,7 @@ class MainQuest final : public Activity {
         }
         std::cout<<"main-step=CONFIRMED task="<<p.task<<" kind="<<label(p.kind)<<" generation="
                  <<view.session.connection_generation<<"\n"<<std::flush;
-        const auto task_id=p.task;pending_.reset();next_=now+decision_ms();last_reason_.clear();
+        const auto task_id=p.task;pending_.reset();misses_=0;next_=now+decision_ms();last_reason_.clear();
         if(turned){
             ++completed_;
             std::cout<<"main-task=COMPLETE task="<<task_id<<" count="<<completed_<<" level="<<role.number(5)
@@ -543,6 +561,7 @@ public:
                 if(!ports_.mover.go({map,{int(target->x),int(target->y)},0,"task="+std::to_string(t.id)+" npc="+std::to_string(code)})){
                     block("target NPC not reachable through verified level-eligible gates");return TickResult::idle;
                 }
+                stale_menu_=observed_.serial();   // hội thoại mở trước khi rời đi (ví dụ đi bán đồ rồi quay lại) không còn dùng được
                 moving_=true;return drive_mover(io);
             }
         }
@@ -572,7 +591,8 @@ public:
                 unsigned n=0;for(const auto& [id,npc]:world.population.residents)if(npc&&n++<24)why+=std::to_string(npc->number(2))+"@"+std::to_string(npc->number(5))+","+std::to_string(npc->number(6))+";";
                 block(std::move(why));return TickResult::idle;
             }
-            const auto& menu=observed_.menu();
+            const auto& last=observed_.menu();
+            const auto menu=last&&last->serial>stale_menu_?last:std::nullopt;
             auto decision=talk_decision(t,active,menu?&*menu:nullptr,view.session,actor,code);
             switch(decision.action){
             case TalkAction::open:p.kind=Kind::open;break;
@@ -587,7 +607,7 @@ public:
                 if(!active||!reward_capacity(t,world)||!item_totals(world)||t.bound_coins!=0){
                     block("reward capacity/shape not verified active="+std::to_string(active!=nullptr)+
                           " rewards="+std::to_string(fixed_items(t).has_value())+" bag="+std::to_string(item_totals(world).has_value())+
-                          " rows="+std::to_string(world.goods.storage.rows(0).size())+" slots="+std::to_string(world.character.role.number(25))+
+                          " free="+std::to_string(free_slots(world))+" need="+std::to_string(reward_slots(t))+" slots="+std::to_string(world.character.role.number(25))+
                           " award="+t.reward_items+" other="+t.other_rewards);return TickResult::idle;
                 }
                 p.items=*item_totals(world);p.gain=observed_.gained();p.silver=role.number(7);p.bound=role.number(41);
@@ -624,7 +644,7 @@ public:
         if(!io.view.server_state)return;
         if(!observed_.valid_for(io.view.session)){
             if(data_)for(const auto& s:data_->services(contracts::NpcServiceKind::consume))io.receiver.world.items.insert(s.item);
-            observed_.bind(io.receiver.world,io.view.session);
+            observed_.bind(io.receiver.world,io.view.session);stale_menu_=0;
             bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         }
         observed_.observe(frame.command,ev,*io.view.server_state,io.view.session,io.now_ms);

@@ -193,6 +193,22 @@ static void disconnect(){
     check(bot.b->status().reason.find("phiên kết thúc")!=std::string::npos,"lý do: phiên kết thúc giữa lúc vào phái");
 }
 
+// KiemTheMobile#283: server im lặng tới hết giờ (mở hộp thoại, hoặc sau khi trả lời) thì đóng rejected và làm lại từ bấm NPC, không dừng.
+static void silent(){
+    Bot bot(data());
+    bot.stand(15,300,300);bot.resident(900,3537,300,300);
+    check(bot.b->join_faction({7,0,"test"}),"nhận việc");
+    bot.w.tick(*bot.b);check(bot.w.sent==std::vector<int>{50004},"bấm NPC");
+    check(bot.w.tick(*bot.b,60000)==c::TickResult::working&&bot.w.outcomes.back()==c::RequestPhase::rejected&&!bot.b->status().busy,"không mở hộp thoại: đóng, không dừng");
+    bot.w.tick(*bot.b);check(bot.w.sent==std::vector<int>{50004,50004},"bấm lại");
+    bot.npc_dialog(4,900,{-1,-2});bot.w.tick(*bot.b);check(bot.w.sent.back()==50006,"trả lời hộp thoại");
+    check(bot.w.tick(*bot.b,60000)==c::TickResult::working,"không có 50003, không hộp thoại: không dừng");
+    const auto count=bot.w.sent.size();
+    bot.w.tick(*bot.b);check(bot.w.sent.size()==count,"lần im lặng thứ hai: nghỉ thêm một reply_ms");
+    bot.faction_changed(17,7);
+    check(bot.w.tick(*bot.b,60000)==c::TickResult::done&&bot.w.sent.size()==count,"50003 tới muộn: xong, không vào phái lần hai");
+}
+
 // Hộp thoại trả về mà không có 50003: failed với nội dung hộp thoại, và giữ failed để quest không chờ mãi.
 static void rejected(){
     Bot bot(data());
@@ -230,6 +246,21 @@ static void points(){
     bot.w.tick(*bot.b);
     check(bot.w.outcomes.back()==c::RequestPhase::confirmed,"516 xác nhận bằng 1:role và điểm còn lại giảm đúng");
     check(!pending(bot),"points_pending: hết điểm tiềm năng, không có điểm kỹ năng thì false");
+    // 516 hết giờ chờ (KiemTheMobile#277): cấp này không gửi nữa, kể cả khi trả lời tới muộn; lên cấp thì hỏi lại 50001 trước.
+    Bot late(data());
+    late.w.bind(1,10,10,{},10,7);late.w.tick(*late.b);
+    ev.profile.row=s::Object{{1,{s::Object{{1,{I(10)}}}}}};
+    late.w.with([&](c::GameIo& io){late.b->observe({50001,{}},ev,io);return 0;});
+    late.w.tick(*late.b);
+    check(late.w.sent.back()==516,"gửi 516");
+    late.w.tick(*late.b,60000);
+    check(late.w.outcomes.back()==c::RequestPhase::indeterminate,"hết giờ thì đóng chưa rõ");
+    const auto count=late.w.sent.size();
+    late.w.with([&](c::GameIo& io){late.b->observe({516,{}},ack,io);return 0;});
+    late.w.tick(*late.b);late.w.tick(*late.b);
+    check(late.w.sent.size()==count,"cùng cấp: không gửi lại");
+    late.w.receiver.world.character.role.set(5,11);late.w.tick(*late.b);
+    check(late.w.sent.size()==count+1&&late.w.sent.back()==50001,"lên cấp: hỏi lại điểm còn trước khi cộng");
     Bot off(data(),false,0,R"("potential_auto":false,"skill_auto":false)");
     off.w.bind(1,10,10,{},10,7);off.w.tick(*off.b);
     check(!pending(off),"points_pending: potential_auto, skill_auto tắt thì false");
@@ -384,7 +415,7 @@ static void skill_orders(){
 }
 
 int main(){try{
-    npc_path();busy_then_closed();female();item_path();disconnect();rejected();points();
+    npc_path();busy_then_closed();female();item_path();disconnect();silent();rejected();points();
     unconfigured();chosen();join_via();potential_modes();skill_orders();one_intent_at_a_time();
     std::cout<<"gameplay-build=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-build=FAIL "<<e.what()<<"\n";return 1;}}
