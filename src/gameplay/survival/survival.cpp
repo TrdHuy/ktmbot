@@ -328,7 +328,8 @@ class Reflexes final : public Survival {
         return TickResult::working;
     }
     TickResult decide(GameIo& io){
-        if(failed_||recovery_.failed()||potion_.failed())return TickResult::failed;
+        if(recovery_.failed()&&!failed_)fail("recovery failed: "+recovery_.reason());   // hỏng ngoài nhịp (gói server, chuyển vùng)
+        if(failed_||potion_.failed())return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         recovery_.limit_revives(config_->flag("revive"),int(key("revive_per_hour")));
         const auto& view=io.view;const auto now=io.now_ms;
@@ -382,7 +383,7 @@ class Reflexes final : public Survival {
             if(recovery_.active()||dead||sit){
                 auto r=recovery_.tick(policy,view,io.budget,io.schema,server_ms(),now,ms("reply_ms"),sequence_,
                                       io.start,io.finish,io.send);
-                if(recovery_.failed()){fail("recovery failed");return TickResult::failed;}
+                if(recovery_.failed()){fail("recovery failed: "+recovery_.reason());return TickResult::failed;}
                 if(r.handled)return TickResult::working;
             }else recovery_.rebound();
         }
@@ -455,7 +456,6 @@ public:
     [[nodiscard]] bool needs_control()const override{return control_||potion_.active()||food_||buying_||recovery_.active();}
     void set_focus(const std::optional<ActivityFocus>& focus)override{
         focus_=focus;
-        // Đổi nhiệm vụ giữa lúc hồi phục dở sẽ bị kiểm hồi phục bắt (context trước/sau khác nhau).
         recovery_.set_focus(focus?focus->task:0,focus?focus->progress:0,focus?focus->db_id:0);
     }
     [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{
