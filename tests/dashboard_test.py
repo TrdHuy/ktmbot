@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Dashboard tests: log/DB edge cases, HTTP security, and real manager/worker control."""
+from datetime import datetime
 import http.client
 import json
 import os
@@ -203,6 +204,22 @@ class SourceTest(unittest.TestCase):
         self.assertIsNone(self.bot('a')['blocked'])
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertEqual(page.count('blockedText(b'), 2)   # hàng trong bảng và ô Trạng thái ở trang chi tiết
+
+    def test_paused_activity_says_why_the_bot_waits(self):
+        # KiemTheMobile#316, #327: dòng thật của ktt521c663 (QA 175) đêm 27/12/2026, trang không ghi lý do chờ.
+        add_bot(self.db, 'a', 7)
+        at = lambda minute, text: f'{text} at=2026-12-27T04:{minute:02}:56.000+0700 bot=a'
+        why = 'nhiệm vụ 7378 không làm được: nhiệm vụ chế đồ, army_craft tắt; đã hủy 5/5 lần hôm nay (army_cancel_max)'
+        pause = f'army=PAUSE reason={why} until=1193707976'
+        self.write_log(at(20, 'main-step=QUEUED task=0 kind=move army npc=3573'), at(32, pause), at(32, 'activity=none'),
+                       at(33, 'main-quest=BLOCKED reason=next task conditions not met'),
+                       at(34, 'main-quest=BLOCKED reason=waiting for observed skill or action cooldown'),
+                       at(42, 'activity=army'), at(42, pause))
+        since = int(datetime.strptime('2026-12-27T04:32:56+0700', '%Y-%m-%dT%H:%M:%S%z').timestamp() * 1000)
+        self.assertEqual(self.bot('a')['blocked'], {'reason': 'Tạm thôi Nghĩa Quân: ' + why, 'since': since})
+        # Bot làm việc khác thì không còn đứng chờ.
+        self.write_log(at(50, 'main-step=QUEUED task=310 kind=move'), mode='a')
+        self.assertIsNone(self.bot('a')['blocked'])
 
     def test_missing_item_service_has_a_sentence(self):
         # #238
