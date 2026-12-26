@@ -315,6 +315,29 @@ int main(){try{
         check(!r.ready()&&!r.pirate->status().reason.empty(),"đã dừng hẳn: chờ người vận hành, có lý do");
         r.pirate->set_behavior_config(cfg());check(r.ready(),"config mới: xét lại");
     }
+#ifdef KTMBOT_ON_FOOT_CRITERIA
+    {   // So máu lúc không cưỡi: lên ngựa cộng máu tối đa không phải là mạnh lên.
+        auto r=fight("");auto out=r.log([&]{r.die();});check(has(out,"hp-max=100"),"thua lúc không cưỡi\n"+out);
+        const auto state=[&](const std::string& on){r.feed(50046,s::Bytes(on.begin(),on.end()));};
+        const auto vitals=[&](I hp_max){r.set(17,hp_max);ktmcore::session::WorldEvent ev;ev.close_revival=true;r.feed_event(166,ev);};
+        r.now+=5000;state("17:1");vitals(700);check(!r.ready(),"lên ngựa thêm 600 máu: chưa mạnh hơn");
+        r.now+=20000;state("17:0");check(!r.ready(),"vừa xuống, máu tối đa còn là số lúc cưỡi: chưa");
+        vitals(125);check(r.ready(),"xuống ngựa, máu tăng 25%: đánh lại");
+    }
+    {   // Máu đồng đội đang cưỡi không tính vào sức của đội.
+        const auto lost=[&](bool riding,int hp_max){
+            Rig r(data(),R"("pirate_party":true)",88,250,250);r.hit(17,500,600,507200);r.now+=1000;r.hit(17,500,600,506600);
+            r.receiver.world.character.peers[18]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(18)}},{54,{riding}}});
+            r.squad.team(4,true,88,100);r.squad.seen.members[1].hp_max=hp_max;r.task_new(77,6000);
+            for(int i=0;i<4;++i)(void)r.tick();
+            const auto out=r.log([&]{r.die();auto dead=r.squad.seen;for(auto& m:dead.members)m.hp=0;r.squad.seen=dead;
+                for(int i=0;i<20;++i){(void)r.tick();r.feed_event(50023,{});}});
+            const auto at=out.find(" strength=",out.find("pirate=LOSE"));check(has(out,"pirate=LOSE")&&at!=std::string::npos,"đội thua\n"+out);
+            return out.substr(at,out.find(' ',at+1)-at);
+        };
+        check(lost(true,700)==lost(false,100)&&lost(false,700)!=lost(false,100),"chỉ ghi máu đồng đội lúc không cưỡi");
+    }
+#endif
     {   // Quá thời gian một trận: thua, dừng Hunter.
         auto r=fight(R"("pirate_fight_max_ms":60000)");
         r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();

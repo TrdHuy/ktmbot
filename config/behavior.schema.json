@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 14,
+  "x-version": 15,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -128,13 +128,13 @@
     },
     "pirate_stronger_percent": {
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 5, "maximum": 500, "x-unit": "%",
-      "x-label": "Mạnh hơn bao nhiêu mới đánh lại",
+      "x-label": "Mạnh hơn bao nhiêu mới đánh lại (Hải Tặc và chính tuyến)",
       "description": "Thua một lần là bot không đánh lại y như cũ. Bot chỉ đánh lại khi cấp, máu tối đa hoặc đồ đã đổi và sức mạnh đo được (sát thương mỗi giây nhân máu tối đa) cao hơn lần thua ít nhất chừng này phần trăm."
     },
     "pirate_weak_max_ms": {
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 600000, "maximum": 604800000, "x-unit": "ms",
-      "x-label": "Chờ mạnh lên tối đa",
-      "description": "Thua rồi mà quá khoảng này vẫn chưa đủ mạnh để đánh lại thì coi là hết hướng: bot dừng hẳn Hải Tặc, báo số liệu từng lần thua, chờ người vận hành đổi config hoặc bật lại bot. Các hoạt động khác vẫn chạy."
+      "x-label": "Chờ mạnh lên tối đa (Hải Tặc và chính tuyến)",
+      "description": "Thua rồi mà quá khoảng này vẫn chưa đủ mạnh để đánh lại thì coi là hết hướng: bot dừng hẳn Hải Tặc, báo số liệu từng lần thua, chờ người vận hành đổi config hoặc bật lại bot. Các hoạt động khác vẫn chạy. Với chính tuyến, bot dừng nhiệm vụ đó đúng bằng khoảng này rồi luyện tiếp, hoặc sớm hơn khi đã đủ mạnh."
     },
     "pirate_party": {
       "type": "boolean", "x-group": "hai_tac", "x-kind": "behavior",
@@ -275,17 +275,22 @@
     "potion_mp_percent": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 99, "x-unit": "%",
       "x-label": "Uống bình nội lực khi nội lực dưới",
-      "description": "Phần trăm nội lực tối đa. 0 là không uống và không mua bình nội lực. Hết nội lực thì Hunter chỉ đánh thường (server từ chối kỹ năng thiếu nội lực)."
+      "description": "Phần trăm nội lực tối đa, xét thêm bên cạnh potion_mp_for_skill. 0 là không có ngưỡng phần trăm."
+    },
+    "potion_mp_for_skill": {
+      "type": "boolean", "x-group": "binh", "x-kind": "behavior",
+      "x-label": "Uống bình nội lực khi thiếu cho chiêu chính",
+      "description": "Đang săn mà nội lực không đủ dùng chiêu chính một lần thì uống bình nội lực, và tự mua lại như bình máu. Mức cần tính theo chiêu và cấp chiêu lúc đó nên không phải đặt phần trăm. Tắt thì chỉ còn ngưỡng potion_mp_percent."
     },
     "potion_min": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "bình",
       "x-label": "Mua bình khi còn ít hơn",
-      "description": "Số bình dùng được trong túi (tính riêng bình máu và bình nội lực, mỗi loại khi ngưỡng của nó khác 0) dưới mức này thì mua lại cho đủ potion_stock. 1 là chỉ mua khi hết."
+      "description": "Số bình dùng được trong túi (tính riêng bình máu và bình nội lực, mỗi loại khi đang được bật) dưới mức này thì mua lại cho đủ potion_stock. 1 là chỉ mua khi hết."
     },
     "potion_stock": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "bình",
       "x-label": "Số bình mua lại khi hết",
-      "description": "Hết bình dùng được (từng loại: máu, nội lực) thì mua lại cho đủ số này. 0 là không mua bình."
+      "description": "Hết bình dùng được (từng loại: máu, nội lực) thì mua lại cho đủ số này; không đủ tiền thì mua được bao nhiêu lấy bấy nhiêu. 0 là không mua bình."
     },
     "potion_max_uses": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 1, "maximum": 100000, "x-unit": "lần",
@@ -300,12 +305,12 @@
     "revive_per_hour": {
       "type": "integer", "x-group": "song_sot", "x-kind": "behavior", "minimum": 0, "maximum": 60, "x-unit": "lần/giờ",
       "x-label": "Số lần hồi sinh tối đa mỗi giờ",
-      "description": "Trong một giờ bất kỳ không hồi sinh quá số lần này."
+      "description": "Trong một giờ bất kỳ đã hồi sinh đủ số lần này thì bot vẫn hồi sinh về thành nhưng nghỉ ở đó, không đi đánh, tới khi số lần trong một giờ gần nhất xuống dưới mức này."
     },
     "revive_max": {
       "type": "integer", "x-group": "song_sot", "x-kind": "behavior", "minimum": 1, "maximum": 16, "x-unit": "lần",
-      "x-label": "Số lần hồi sinh tối đa mỗi phiên",
-      "description": "Trần an toàn số lần hồi sinh trong một phiên đăng nhập."
+      "x-label": "Số lần gửi lệnh hồi sinh cho một lần chết",
+      "description": "Server bỏ qua lệnh hồi sinh thì gửi lại tối đa số lần này rồi nghỉ một giờ mới thử tiếp. Sống lại thì đếm lại từ đầu."
     },
     "sit_hp_percent": {
       "type": "integer", "x-group": "song_sot", "x-kind": "behavior", "minimum": 1, "maximum": 99, "x-unit": "%",

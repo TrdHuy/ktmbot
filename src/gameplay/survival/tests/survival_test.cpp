@@ -234,7 +234,7 @@ int main(){try{
             return b;
         };
         auto none=buy("");check(none->buyer.goals.empty(),"còn 2 bình, potion_min 1: không mua");
-        auto some=buy(R"("potion_min":3)");
+        auto some=buy(R"("potion_min":3,"potion_stock":5)");
         check(some->buyer.goals.size()==1&&some->buyer.goals[0].offer.item==100&&some->buyer.goals[0].count==5,
               "còn 2 bình, potion_min 3: mua cho đủ potion_stock 5");
     }
@@ -357,7 +357,7 @@ int main(){try{
         Bot both(38,20,mana);fed(both,{bag_row(9002,100,3),bag_row(9011,111,3)});
         drink(both,9002,90,20);drink(both,9011,90,60);                                 // máu trước, rồi nội lực, không chờ hết 5 giây
         // Vừa hồi sinh ở thôn 6, nhiệm vụ săn còn đó, hết bình nội lực: mua lại 111.
-        Bot shop(6,100,mana);shop.d->shop.push_back({6,6782,201,203,681,111,10,"bound_silver"});
+        Bot shop(6,100,mana+R"(,"potion_stock":5)");shop.d->shop.push_back({6,6782,201,203,681,111,10,"bound_silver"});
         fed(shop,{bag_row(9001,128,5),bag_row(9002,100,5)});
         shop.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});shop.w.tick(*shop.sv);
         check(shop.buyer.goals.size()==1&&shop.buyer.goals[0].offer.item==111&&shop.buyer.goals[0].count==5,"ở thôn, hết bình nội lực: mua lại");

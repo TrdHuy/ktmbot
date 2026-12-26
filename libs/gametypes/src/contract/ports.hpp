@@ -60,6 +60,10 @@ public:
     // Contract thú cưỡi: true khi chiêu mạnh nhất Hunter dùng được lúc đứng dưới đất là chiêu không dùng được lúc cưỡi
     // (SkillDef::horse_limit), tính theo kỹ năng, phái, vũ khí server báo lúc này. Thân mặc định cho Hunter giả của test.
     [[nodiscard]] virtual bool needs_foot(const GameIo& io) const { (void)io; return false; }
+    // KiemTheMobile#308: nội lực một lần dùng chiêu chính, tính theo kỹ năng, phái, vũ khí, cấp chiêu server báo lúc này. Chiêu
+    // chính là chiêu đầu tiên trong thứ tự Hunter đang dùng (hunt_skill_order), không xét nội lực hiện có, có cost_type 1 và chi phí
+    // không quá nội lực tối đa (thẻ 19). 0 khi không có chiêu nào như vậy. Bộ não đưa cho Survival::set_mana_need.
+    [[nodiscard]] virtual int mana_need(const GameIo& io) const { (void)io; return 0; }
 };
 
 // Contract thú cưỡi (KiemTheMobile#287, src/gameplay/mount/AGENTS.md). Chủ duy nhất của trạng thái cưỡi: chỉ Rider gửi 50046.
@@ -110,6 +114,15 @@ public:
     virtual void note(std::uint64_t now_ms) = 0;
 };
 
+// KiemTheMobile#308: đồ dùng bot đang thiếu, Sống sót báo, bộ não đưa cho hoạt động để biết lúc thua thiếu gì.
+struct Lacks {
+    bool hp_potion = false;    // potion và potion_hp_percent bật mà túi không còn bình máu dùng được
+    bool mana = false;         // đang cần bình nội lực (chiêu chính tốn nội lực và potion_mp_for_skill bật, hoặc potion_mp_percent bật) mà túi
+                               // không còn bình dùng được. Không xét nội lực hiện có: hồi sinh làm nó tự đầy mà bot vẫn thiếu bình
+    bool food = false;         // food_eat bật mà không còn buff thức ăn và túi không còn thức ăn dùng được
+    bool operator==(const Lacks&) const = default;
+};
+
 // Sống sót: hồi sinh, ngồi hồi, ăn thức ăn, uống bình, mua lại thức ăn. Luôn được ưu tiên trước hoạt động.
 class Survival : public Capability {
 public:
@@ -129,6 +142,13 @@ public:
     // KiemTheMobile#294, sắp nhường nhân vật cho người: đang ngồi hồi thì đóng ý định ngồi là chưa rõ qua io.finish, không chờ hết
     // sit_timeout_ms. Không gửi gói. Không ngồi thì không làm gì. Thân mặc định để Sống sót giả trong test cũ còn build.
     virtual void end_rest(const GameIo& io) { (void)io; }
+    // KiemTheMobile#308: nội lực chiêu chính cần (Hunter::mana_need), bộ não đưa ở mỗi nhịp trước supplies_short và tick. > 0 và
+    // potion_mp_for_skill bật thì bình nội lực được uống khi nội lực dưới mức này lúc đang săn, và được mua như bình máu.
+    virtual void set_mana_need(int mana) { (void)mana; }
+    [[nodiscard]] virtual Lacks lacks(const GameIo& io) const { (void)io; return {}; }
+    // KiemTheMobile#308: true khi trong một giờ gần nhất đã hồi sinh từ revive_per_hour lần trở lên. Bot đã sống lại ở thành; bộ não
+    // không cho hoạt động nào chạy tới khi hàm này false. Thân mặc định cho Sống sót giả của test.
+    [[nodiscard]] virtual bool resting(const GameIo& io) const { (void)io; return false; }
 };
 
 // Nhặt đồ rơi quanh bot khi an toàn.
@@ -217,6 +237,11 @@ struct OutfitSignals {
     // kill_monster hoặc monster_drop; 0 khi không săn) và Builder::points_pending.
     int hunt_task = 0;
     bool points_pending = false;
+    // KiemTheMobile#308: Activity::lost_fights của chính tuyến. Tăng lên thì mở ngay một lượt mua của dịp "yếu" (khi
+    // buy_gear_occasions có weak), không chờ đủ weak_deaths.
+    int lost_fights = 0;
+    // KiemTheMobile#308: Survival::resting. true: không rời map đang đứng, không đóng lượt mua đang mở.
+    bool resting = false;
 };
 class Outfitter : public Capability {
 public:
@@ -232,6 +257,13 @@ public:
     [[nodiscard]] virtual bool ready(const GameIo& io) const = 0;   // đủ điều kiện tham gia lúc này
     virtual void set_active(bool active) = 0;                       // tắt thì làm xong việc dở, không bắt đầu việc mới
     [[nodiscard]] virtual std::optional<ActivityFocus> focus() const = 0;  // nullopt nếu không làm gì
+    // KiemTheMobile#308: ready sai vì đang yếu hơn mục tiêu đã thua, nhưng có thể săn quái vừa sức để lên cấp. Bộ não chỉ chọn
+    // hoạt động này khi không hoạt động nào khác ready. Thân mặc định cho hoạt động không có việc luyện cấp.
+    [[nodiscard]] virtual bool can_train(const GameIo& io) const { (void)io; return false; }
+    // KiemTheMobile#308: Survival::lacks, bộ não đưa ở mỗi nhịp cho mọi hoạt động, kể cả khi hoạt động không được tick.
+    virtual void set_lacks(const Lacks& lacks) { (void)lacks; }
+    // KiemTheMobile#308: số trận thua đã tính từ đầu phiên, chỉ tăng.
+    [[nodiscard]] virtual int lost_fights() const { return 0; }
 };
 
 } // namespace ktmbot::gameplay

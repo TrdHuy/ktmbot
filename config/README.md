@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 145 khóa trong 20 nhóm, `x-version` 14 (mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 146 khóa trong 20 nhóm, `x-version` 15 (mục "Thua thì mạnh lên" thêm 1 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -229,6 +229,52 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 Không thành khóa: giới hạn cỡ gói, số gói mỗi giây và danh sách lệnh bị chặn (`libs/gametypes/src/contract/control.hpp`), vì đó là
 bảo vệ phiên game, không phải hành vi.
 
+## Thua thì mạnh lên rồi mới đánh lại (KiemTheMobile#308, `x-version` 15)
+
+Chỉ thêm khóa và đổi mặc định nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 15. Hành vi ở
+`src/gameplay/quest/AGENTS.md`, mục "Thua thì mạnh lên rồi mới đánh lại", và mục cùng số ticket ở `survival`, `combat`, `economy`.
+
+| Khóa | Nhóm | Mặc định | Lý do |
+|---|---|---|---|
+| `potion_mp_for_skill` | binh | `true` | Bot cấp 52 có 200 nội lực, chiêu 69 tốn 150 còn chiêu 159 tốn 50: một mức phần trăm không đúng cho cả hai. So thẳng với chi phí chiêu thì đúng cho mọi chiêu, mọi cấp |
+
+Chọn bãi luyện cấp không có khóa: bot so kinh nghiệm mỗi giây từ GameData và số tự đo (`src/gameplay/quest/AGENTS.md`).
+
+Mặc định đổi:
+
+| Khóa | Cũ | Mới | Lý do |
+|---|---|---|---|
+| `potion_stock` | `5` | `50` | Một bình chỉ có tác dụng 5 giây (`Time="90"`, 18 nhịp một giây). 5 bình hết trong nửa phút đánh. Bình nhỏ giá 1 bạc, xếp 999 một ô |
+| `potion_max_uses` | `100` | `10000` | 100 lần cả phiên cạn sau hơn 8 phút uống liên tục, sau đó bot không uống nữa |
+| `enhance_targets` | `weapon_only` | `weapon_then_others` | Bot chết vì máu và kháng, không chỉ vì thiếu sát thương. Vũ khí vẫn được xét trước |
+| `enhance_max` | `4` | `6` | Vũ khí +4 rồi thì Huyền Tinh cấp 5, 6 do chính tuyến thưởng nằm không trong túi |
+
+`potion_mp_percent` giữ `0`: vẫn là ngưỡng thêm cho người muốn uống sớm hơn. `pirate_stronger_percent` và `pirate_weak_max_ms` nay dùng cho
+cả chính tuyến, vì là cùng một luật; giữ tên để file ghi đè cũ còn dùng được. `revive_per_hour`, `revive_max` giữ giá trị, đổi nghĩa như
+mô tả trong schema.
+
+Chi phí cường hóa một món, tỉ lệ 100 %, tính từ `ItemEnhance.cs` và `List_Enhance_Value`. Thất bại không tụt cấp. Tiền công là 10 %, Huyền
+Tinh phải đủ 90 % còn lại. Đồ cấp 50 ở mẫu bậc 5, 6 được server cho tới +8.
+
+| Lên cấp | Vũ khí: bạc | Vũ khí: giá trị Huyền Tinh | Món khác: bạc | Món khác: giá trị Huyền Tinh |
+|---|---|---|---|---|
+| +1 | 160 | 1.440 | 40 | 360 |
+| +2 | 400 | 3.600 | 100 | 900 |
+| +3 | 1.200 | 10.800 | 300 | 2.700 |
+| +4 | 4.800 | 43.200 | 1.200 | 10.800 |
+| +5 | 6.400 | 57.600 | 1.600 | 14.400 |
+| +6 | 10.000 | 90.000 | 2.500 | 22.500 |
+| +7 | 20.000 | 180.000 | 5.000 | 45.000 |
+| +8 | 84.000 | 756.000 | 21.000 | 189.000 |
+
+Một viên Huyền Tinh cấp 1 đến 8 có giá trị 100, 360, 1.296, 4.665, 16.796, 60.466, 217.678, 783.641. Cửa hàng chỉ bán Huyền Tinh bằng đồng hoặc
+đồng khóa nên bot không mua; nguồn là quái rơi và thưởng chính tuyến. Vì vậy giới hạn thật là Huyền Tinh. +6 là mức cuối còn vừa: vũ khí
+từ +4 lên +6 tốn 16.400 bạc và chừng 3 viên cấp 6, trong khi bot cấp 50 có 18.000 đến 68.000 bạc khóa. Từ +7 chi phí gấp đôi rồi gấp tám.
+`buy_gear_reserve` giữ `1000`, đủ mua lại 50 bình mỗi loại (1 bạc một bình) và thức ăn nhiều lần.
+
+Tiêu chí xong: `module_gameplay_quest_stronger`, `module_gameplay_survival_stronger`, `module_gameplay_combat_stronger`,
+`module_gameplay_economy_gear_criteria` (phần mới bật bằng `-DKTMBOT_STRONGER_CRITERIA=ON` tới khi PR cài đặt bỏ cờ).
+
 ## Hái vật (contract hái vật, `x-version` 5)
 
 Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 5 cùng schema (3 là của nhat-ky-bot, 4 của B5, merge trước). Hành vi
@@ -256,7 +302,7 @@ nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt
 | `buy_gear_reserve` | `1000` | Khoản giữ cho cường hóa, đồ danh vọng. Lý do cũ (Xa Phu, sửa chữa) không đúng với server, xem mục "Khoản giữ cho đồ cơ bản" |
 | `trade_money` (đổi) | `bound_then_silver` | Cửa hàng trang bị cấp 1–5 và nguyên liệu chế chỉ bán bằng bạc thường; `bound` làm bot không mua được Triền Thủ, thắt lưng |
 | `enhance` (đổi) | `true` | Huyền Tinh nhặt được đang nằm trong túi; bot chỉ cường hóa khi đủ Huyền Tinh cho `enhance_min_prob` 100 % (không mua được Huyền Tinh bằng bạc: chỉ có ở cửa hàng đồng), tiền công 10 % chi phí; là bước cuối, chỉ tiêu tiền dư |
-| `enhance_targets` (đổi) | `weapon_only` | Owner chốt cường hóa chỉ vũ khí: Huyền Tinh ít, vũ khí tăng sát thương trực tiếp; tiền công vũ khí tới +4 là 6560 bạc |
+| `enhance_targets` (đổi; `x-version` 15 đổi tiếp, mục "Thua thì mạnh lên") | `weapon_only` | Owner chốt cường hóa chỉ vũ khí: Huyền Tinh ít, vũ khí tăng sát thương trực tiếp; tiền công vũ khí tới +4 là 6560 bạc |
 | `gear_steps` | `weapon` `bag` `empty_slot` `upgrade` `enhance` | Thứ tự owner chốt (đồ danh vọng thêm ở contract do-danh-vong) |
 | `buy_gear_occasions` | `login` `level_up` `faction_join` `weak` `town` | Bốn dịp owner chốt, thêm `login` để bot vừa vào game với vũ khí sai loại hoặc ô trống vẫn mua được ngay |
 | `buy_gear_town_map_types` | `village` `city` | Thôn, thành của `MapConfig.xml` (cùng giá trị `enhance_map_types`); phái không tính vì ít NPC bán trang bị |
@@ -439,6 +485,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potion_hp_percent` | binh | `behavior.hpp:18` `potion_hp` (0 = theo policy) và `survival.cpp:51` | 50 |
 | `potion_min` | binh | `survival.cpp:243` chỉ mua khi `held==0` | 1 |
 | `potion_mp_percent` `potion_stock` `potion_max_uses` | binh | `survival.cpp:51-52` | 0, 5, 100 |
+| `potion_mp_for_skill` | binh | chưa có: bot hết nội lực thì đánh thường (KiemTheMobile#308) | true |
 | `revive` `revive_per_hour` | song_sot | `behavior.hpp:19-20` | true, 6 |
 | `revive_max` `sit_hp_percent` `sit_timeout_ms` | song_sot | `survival.cpp:49-50` | 16, 40, 180000 |
 | `sit_map_types` | song_sot | `survival.cpp:60` `safe_map` viết cứng | village, city, faction |

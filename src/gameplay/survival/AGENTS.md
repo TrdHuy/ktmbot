@@ -20,9 +20,10 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 | `food_buy`, `food_min`, `food_batch`, `food_money` | thức ăn dùng được ít hơn `food_min` thì mua cho túi có `food_batch` phần; tiền theo `food_money` (cả khi mua bình) |
 | `food_eat` | ăn khi không còn buff thức ăn (chỉ khi đang săn, như đường cũ) |
 | `potion`, `potion_hp_percent`, `potion_mp_percent` | uống bình khi dưới ngưỡng; ngưỡng 0 là không uống bình loại đó |
-| `potion_min`, `potion_stock` | mỗi loại bình đang bật ngưỡng (máu khi `potion_hp_percent` > 0, nội lực khi `potion_mp_percent` > 0): ít hơn `potion_min` thì mua cho đủ `potion_stock`; `potion_stock` 0 là không mua |
+| `potion_mp_for_skill` | uống bình nội lực khi không đủ dùng chiêu chính (mục KiemTheMobile#308) |
+| `potion_min`, `potion_stock` | mỗi loại bình đang bật (máu khi `potion_hp_percent` > 0; nội lực khi `potion_mp_percent` > 0, hoặc `potion_mp_for_skill` bật và chiêu chính tốn nội lực): ít hơn `potion_min` thì mua cho đủ `potion_stock`; `potion_stock` 0 là không mua |
 | `potion_max_uses`, `potion_reply_ms`, `item_click_ms` | trần số lần uống mỗi phiên, chờ xác nhận, khoảng click của luật bình |
-| `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành, trần mỗi giờ và mỗi phiên |
+| `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành, nghỉ khi đủ số lần mỗi giờ, số lệnh gửi cho một lần chết |
 | `sit_hp_percent`, `sit_timeout_ms`, `sit_entry_settle_ms`, `sit_map_types` | ngồi hồi ở map có `MapType` thuộc `sit_map_types` |
 | `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại |
 | `supply_only_when_hunting` | bật: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ; tắt: thiếu là mua |
@@ -62,6 +63,7 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
   Thần Đơn (tiểu)), ngưỡng `potion_mp_percent` trên nội lực tối đa (thẻ 19). Ca chạy thật (PR #81): tắt "Tự ăn" với
   `potion_mp_percent = 0` thì không có gì hồi nội lực khi săn, nội lực còn 23/203 và Hunter bị từ chối `ack=3`. Mua lại:
   `supply_need` xét riêng từng loại bình đang bật ngưỡng, cùng `potion_min`, `potion_stock` (hiện chỉ xét bình máu).
+  KiemTheMobile#308 thêm `potion_mp_for_skill` (bật sẵn), nên câu sau chỉ còn đúng cho ngưỡng phần trăm.
   Mặc định `potion_mp_percent` giữ 0 (owner chốt ở #86: thức ăn hợp cấp lo hồi nội lực; ca nghiệm thu hết nội lực vì
   cố ý tắt "Tự ăn"); chỉ uống và mua bình nội lực khi người vận hành đặt `potion_mp_percent` > 0. Hunter tự đánh
   thường khi thiếu nội lực (AGENTS combat), Survival không cần biết Hunter.
@@ -77,6 +79,28 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
   - Test cài đặt: chết ở map `fight` không có khóa `hunt-recovery` thì gửi lựa chọn 1 và báo `region_entry` tới map
     6; thiếu buff thức ăn thì mua 128 qua Buyer rồi dùng; map có `BanItems` chứa thuốc thì không uống.
   - `grep -rn "hunt-recovery\|combat-potions\|hunt-food\|food-shop" src/gameplay/survival` rỗng.
+
+## Nội lực cho chiêu chính, nghỉ khi chết nhiều (contract KiemTheMobile#308)
+
+Bộ não gọi `set_mana_need(Hunter::mana_need(io))` ở mỗi nhịp.
+
+- **Uống**: `potion` và `potion_mp_for_skill` bật, đang săn, `mana_need > 0`, nội lực hiện tại nhỏ hơn `mana_need`. Không uống khi buff của bình
+  nội lực còn: một bình hồi đều trong 5 giây, uống chồng chỉ phí. Nhịp chờ hết tác dụng hiện có trong `PotionSession` giữ nguyên.
+- **Bình nội lực không chặn bình máu**: máu dưới `potion_hp_percent` thì bình máu trước. Bình nội lực đang có tác dụng không làm bình máu phải chờ.
+- **Đang no vẫn uống bình nội lực**: buff thức ăn còn hay hết không ảnh hưởng điều kiện uống ở trên. Bot luôn ăn khi săn, nên bỏ bình nội lực lúc đang
+  no nghĩa là không bao giờ uống (đã thấy trên server test: đặt `potion_mp_percent` 30 mà bot vẫn không uống). Luật này đúng cho cả
+  `potion_mp_percent`. Cách xác nhận đã uống do phần cài đặt chọn, miễn không cần buff thức ăn phải hết.
+- **Mua**: bình nội lực vào `supply_need` và `supplies_short` như bình máu, cùng `potion_min`, `potion_stock`. Chọn món theo `supply_buy_choice`; `cheapest` là
+  đủ, vì bình nhỏ nhất (1 bạc) đã hồi 100 mỗi nửa giây.
+- **Báo thiếu**: `lacks(io)` như chú thích của `Lacks` trong `ports.hpp`; tính lại từ World mỗi lần gọi, không gửi gói.
+- **Không đủ tiền cho cả lượt** (bình và thức ăn): mua số món đủ tiền, ít nhất một, thay vì bỏ lượt mua.
+- **`cheapest` mà bằng giá thì lấy món hồi nhiều hơn**. Năm loại thức ăn đều giá 1 bạc, hiện bot cấp 52 vẫn mua loại cấp 1 (hồi 15) dù được dùng loại cấp 50
+  (hồi 45).
+- **`revive_per_hour`**: đủ số lần trong một giờ thì vẫn hồi sinh về thành ngay, `resting(io)` trả true tới khi số lần trong một giờ gần nhất xuống dưới mức.
+  Log `main-recovery=REST until-ms=<số ms còn phải nghỉ>` một lần khi bắt đầu nghỉ. Không còn dòng `hourly revival limit reached` với bot nằm chết.
+- **`revive_max`**: đếm số lệnh gửi cho một lần chết, sống lại thì về 0. Hết thì một giờ sau thử tiếp.
+
+Tiêu chí xong: `tests/stronger_criteria_test.cpp` (`module_gameplay_survival_stronger`).
 
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 
