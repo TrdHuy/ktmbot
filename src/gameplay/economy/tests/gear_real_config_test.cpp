@@ -31,6 +31,15 @@ int main(int argc, char** argv) {
             for (const auto& o : data->offers(item.id))
                 if (o.currency == "silver") { ++horses; std::cout << "ngựa " << item.id << " +" << item.ride_speed << "% giá " << o.price << " bạc, map " << o.map << "\n"; }
     check(horses > 0, "có tiệm bán Mã bài bằng bạc");
+    // Đổi bạc khóa lấy bạc thường: có Chủ Thương Hội ở thành có tiệm Ngựa; ngựa rẻ nhất vừa một phần 10.000.
+    std::set<int> bank;
+    for (int id : data->quests_of_kind(int(c::QuestKind::firm)))
+        if (const auto* q = data->quest(id)) for (const auto& n : data->npcs(q->accept_npc)) bank.insert(n.map);
+    e::GearShopping ride; ride.allow_silver = true; ride.max_spend = 50000;
+    for (int m : bank) ride.map_hops[m] = 0;
+    const auto cheap = e::cheapest_mount(*data, {50, 7, 1, 4, 0}, {}, ride);
+    check(cheap && cheap->offer.currency == "silver" && cheap->offer.price == 2400, "ngựa rẻ nhất 2.400 bạc bán ở thành có Chủ Thương Hội");
+    std::cout << "Chủ Thương Hội ở map"; for (int m : bank) std::cout << " " << m; std::cout << "\n";
 
     // Ca 1: Cái Bang (7) nhánh Chưởng Cái (1). Mọi nhánh của mọi phái đều có loại vũ khí từ WeaponLimit.
     const c::FactionRoute* palm = nullptr;

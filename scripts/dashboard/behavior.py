@@ -107,6 +107,23 @@ def standstill(line):
     return True, next((text for part, text in WAITING if part in reason), None)
 
 
+def mount_need(line):
+    """Bot còn thiếu gì để mua ngựa, từ dòng main-mount của worker; None khi không thiếu."""
+    v = dict(part.split('=', 1) for part in line.split() if '=' in part)
+    if v.get('main-mount') != 'NEED':
+        return None
+    why = {'prestige': 'cần {prestige-need} uy danh để đổi bạc khóa, đang có {prestige}',
+           'bound_silver': 'cần {bound-need} bạc khóa để đổi, đang có {bound}',
+           'far': 'tiệm Ngựa hoặc Chủ Thương Hội ngoài tầm đi mua',
+           'refused': 'Chủ Thương Hội không đổi bạc trong phiên này',
+           'off': 'config không cho đổi bạc khóa hoặc dùng bạc thường'}.get(v.get('reason'), '')
+    try:
+        lack = 'đủ tiền' if v['short'] == '0' else 'thiếu {short} bạc thường (giá {price}, đang có {have})'
+        return (f'Chưa có ngựa: {lack}; {why}').format_map(v)
+    except KeyError:
+        return None
+
+
 def row(key, spec, current, files, suggest):
     """Một dòng form: mô tả khóa từ schema, giá trị hiệu lực, nguồn và lớp nào đang ghi đè."""
     t = key_type(spec)

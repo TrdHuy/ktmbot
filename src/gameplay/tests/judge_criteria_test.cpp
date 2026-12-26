@@ -29,7 +29,7 @@ struct Data final : c::GameData {
 struct Good { I db, item, count, slot = -1, forge = 0; };
 // Trạng thái server gửi ở 104 khi bot vào lại. Mặc định: map 6, bạc 500, bạc khóa 1000, còn sống, phái 0.
 struct Server {
-    I map = 6, silver = 500, bound = 1000, hp = 100, faction = 0;
+    I map = 6, silver = 500, bound = 1000, hp = 100, faction = 0, prestige = 0;
     std::vector<Good> bag;
     std::vector<std::pair<I, I>> active;   // {db, task} đang làm
     std::vector<I> done;                   // nhiệm vụ đã xong
@@ -45,7 +45,7 @@ static s::Object role(const Server& v) {
     for (const auto& [db, task] : v.active) tasks.push_back({s::Object{{1, {db}}, {2, {task}}, {3, {I(0)}}}});
     for (I task : v.done) finished.push_back({s::Object{{1, {I(0)}}, {2, {task}}}});
     return {{1, {I(7)}}, {4, {v.faction}}, {5, {I(20)}}, {7, {v.silver}}, {12, {v.map}}, {13, {I(100)}}, {14, {I(200)}}, {16, {v.hp}},
-            {17, {I(100)}}, {25, {I(60)}}, {41, {v.bound}}, {26, {tasks}}, {27, {goods}}, {61, {finished}}};
+            {17, {I(100)}}, {25, {I(60)}}, {41, {v.bound}}, {47, {v.prestige}}, {26, {tasks}}, {27, {goods}}, {61, {finished}}};
 }
 
 struct Case { const char* why; const char* operation; const char* before; Server server; P want; };
@@ -95,6 +95,11 @@ int main() {
         {"chưa bán", "economy.sell", "db=11;item=128;before-balance=1000;money-type=0;gain=5", {.bag = {food}}, P::rejected},
         {"đã bán", "economy.sell", "db=12;item=9;before-balance=990;money-type=0;gain=10", {.bag = {food}}, P::confirmed},
         {"mất đồ chưa có tiền", "economy.sell", "db=12;item=9;before-balance=1000;money-type=0;gain=10", {.bag = {food}}, P::indeterminate},
+        // Đổi bạc khóa ở Chủ Thương Hội (KiemTheMobile#287)
+        {"đã đổi bạc", "economy.exchange", "amount=10000;before-silver=500;before-bound=11000;before-prestige=21", {.silver = 10500, .bound = 1000, .prestige = 20}, P::confirmed},
+        {"chưa đổi bạc", "economy.exchange", "amount=10000;before-silver=500;before-bound=1000;before-prestige=21", {.prestige = 21}, P::rejected},
+        {"đổi: mất bạc khóa mà chưa có bạc", "economy.exchange", "amount=10000;before-silver=500;before-bound=11000;before-prestige=21", {.prestige = 20}, P::indeterminate},
+        {"đổi: thiếu khóa", "economy.exchange", "amount=10000;before-silver=500", {}, P::indeterminate},
         {"đã mặc", "economy.equip", "db=20;item=5;slot=3", {.bag = {{20, 5, 1, 3}}}, P::confirmed},
         {"chưa mặc", "economy.equip", "db=20;item=5;slot=3", {.bag = {{20, 5, 1}}}, P::rejected},
         {"mặc: mất đồ", "economy.equip", "db=20;item=5;slot=3", {}, P::indeterminate},

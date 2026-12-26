@@ -137,6 +137,15 @@ struct Judge {
         if (now == *had + *quantity && *money == *balance - *cost) return yes(why);
         return now == *had && *money == *balance ? no(why) : unknown("goods-and-money-disagree;" + why);
     }
+    IntentVerdict exchanged() const {
+        const auto amount = before.number("amount"), silver = before.number("before-silver"), bound = before.number("before-bound"),
+                   prestige = before.number("before-prestige");
+        if (!amount || !silver || !bound || !prestige) return missing();
+        const auto why = kv("silver-before", *silver) + ";" + kv("silver-now", role(7)) + ";" + kv("bound-before", *bound) + ";" +
+                         kv("bound-now", role(41)) + ";" + kv("prestige-before", *prestige) + ";" + kv("prestige-now", role(47));
+        if (role(7) >= *silver + *amount) return yes(why);
+        return role(41) >= *bound && role(47) >= *prestige ? no(why) : unknown("paid-without-silver;" + why);
+    }
     IntentVerdict sold() const {
         const auto db = before.number("db"), balance = before.number("before-balance"), gain = before.number("gain"), money = wallet();
         if (!db) return missing();
@@ -262,6 +271,7 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "main.quest.use-item") return j.used_item();
     if (op == "economy.buy") return j.bought();
     if (op == "economy.sell") return j.sold();
+    if (op == "economy.exchange") return j.exchanged();
     if (op == "economy.equip" || op == "economy.unequip") return j.worn(op == "economy.equip");
     if (op == "economy.enhance") return j.enhanced();
     if (op == "economy.craft") return j.crafted();
@@ -291,6 +301,8 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
     if (op == "main.quest.use-item") return settle("quest-progress-stops-reuse");
     // Mua: Buyer đếm lại túi trước mỗi lần mua. Tới muộn: dư nhiều nhất một lượt mua, trong trần buy_max_spend.
     if (op == "economy.buy") return settle("one-more-batch");
+    // Đổi bạc: Outfitter không đổi nữa trong phiên và chỉ đổi khi bạc thường còn thiếu. Tới muộn: có thêm bạc thường, không mất gì.
+    if (op == "economy.exchange") return settle("silver-reread");
     // Chế: Crafter lập lại kế hoạch từ túi trước mỗi lần chế. Tới muộn: dư nhiều nhất một lượt chế.
     if (op == "economy.craft") return settle("one-more-batch");
     // Nhặt: Looter bỏ qua món rơi đó; tới muộn thì chỉ có thêm món trong túi.

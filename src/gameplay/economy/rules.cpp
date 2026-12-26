@@ -272,6 +272,38 @@ std::string_view slot_name(int slot) {
     return slot >= 0 && slot < int(std::size(names)) ? names[slot] : std::string_view{};
 }
 
+std::optional<GearPurchase> cheapest_mount(const c::GameData& data, const Wearer& who, const std::vector<Gear>& owned,
+                                           const GearShopping& shopping) {
+    const int slot = slot_by_name("horse");
+    for (const auto& g : owned)
+        if (const auto* d = data.item(g.item); d && equip_slot(*d) == slot && (g.slot >= 0 || can_wear(*d, who))) return std::nullopt;
+    const auto table = data.equip_values();
+    std::optional<GearPurchase> best;
+    std::tuple<std::int64_t, GearScore, int, int, int, int, int> best_key{};
+    for (const auto& d : data.items()) {
+        if (equip_slot(d) != slot || !can_wear(d, who)) continue;
+        const auto score = score_of(table, d, Gear{0, d.id, 0, -1});
+        for (const auto& o : data.offers(d.id)) {
+            const auto hops = shopping.map_hops.find(o.map);
+            const auto price = unit_price(o);
+            if (o.item != d.id || !currency_allowed(o.currency, shopping.allow_silver) || o.repute != -1 ||
+                !offer_open(o, who.faction, {}) || hops == shopping.map_hops.end() || price > shopping.max_spend) continue;
+            // Ngựa nhanh hơn trước nên đảo dấu điểm (chỉ level, là ride_speed, khác nhau giữa các con ngựa cùng giá).
+            const auto key = std::make_tuple(price, GearScore{-score.level, -score.value, -score.basic}, hops->second, o.map, o.npc,
+                                             o.shop, o.offer);
+            if (!best || key < best_key) { best = GearPurchase{o, slot, score}; best_key = key; }
+        }
+    }
+    return best;
+}
+
+int exchange_units(std::int64_t short_silver, std::int64_t spare_bound, std::int64_t prestige, std::int64_t prestige_keep) {
+    if (short_silver <= 0) return 0;
+    const auto units = (short_silver + kExchangeUnit - 1) / kExchangeUnit;
+    if (units > kExchangeMaxUnits || units * kExchangeUnit > spare_bound || prestige - units < prestige_keep) return 0;
+    return int(units);
+}
+
 std::optional<GearPurchase> gear_to_buy(const c::GameData& data, const Wearer& who, const std::set<int>& weapon_categories,
                                         const std::vector<Gear>& owned, const GearShopping& shopping) {
     if (shopping.slots.empty()) return std::nullopt;

@@ -14,7 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from behavior import standstill
+from behavior import mount_need, standstill
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -112,6 +112,7 @@ class Log:
 
     def reset_facts(self):
         self.online, self.ended, self.named = {}, {}, False
+        self.mount = {}     # bot -> còn thiếu gì để mua ngựa (KiemTheMobile#287)
         self.blocked = {}   # bot -> lý do chính tuyến đứng yên và từ lúc nào (#249)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
         self.heartbeat = None
@@ -177,6 +178,8 @@ class Log:
             self.ended.pop(match[1], None)
             self.blocked.pop(match[1], None)
         if owner:
+            if text.startswith('main-mount='):
+                self.mount[owner] = mount_need(text)
             about, reason = standstill(text)
             if about and reason is None:
                 self.blocked.pop(owner, None)
@@ -391,6 +394,7 @@ class Source:
             item['state'] = self.state(item)
             item['stale'] = self.stale(item)
             item['blocked'] = worker.blocked.get(bot) if item['state'] == 'online' else None
+            item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)
         return result
