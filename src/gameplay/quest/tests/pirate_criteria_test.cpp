@@ -1,0 +1,320 @@
+// Tiêu chí xong của contract Hải Tặc (AGENTS.md mục "Hải Tặc (contract Hải Tặc)"). Tắt mặc định sau cờ
+// KTMBOT_PIRATE_CRITERIA; PR cài đặt bỏ điều kiện. Khung thử như army_criteria_test. Mã nhiệm vụ, NPC, quái, map ở đây chỉ là
+// dữ liệu test (lấy hình từ SystemTasks.xml thật), không phải danh sách duyệt tay.
+#include "../contract/quest.hpp"
+#include "behavior_fixture.hpp"
+#include <ktmcore/serialization/layouts.hpp>
+#include <ktmcore/session/batch.hpp>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace c=ktmbot::contracts;
+namespace s=ktmcore::serialization;
+namespace g=ktmbot::gameplay;
+using I=std::int64_t;
+static unsigned checks=0;
+static void check(bool ok,const std::string& why){++checks;if(!ok)throw std::runtime_error(why);}
+
+struct Data final : c::GameData {
+    std::string sha=std::string(64,'d');
+    std::map<int,c::MapInfo> maps;std::vector<c::NpcSpot> npc_spots;std::vector<c::Gate> gate_list;
+    std::vector<c::MonsterSpawn> monsters;c::AttackSkill attack{1,200,0};
+    std::map<int,c::QuestDef> quests;std::vector<int> chain;
+    c::MapInfo& add_map(int id,int level=0){
+        auto& m=maps[id];m.id=id;m.level=level;m.allow_attack=true;m.width=m.height=640;m.cols=m.rows=32;
+        m.walkable.assign(32*32,1);m.type="city";return m;
+    }
+    const std::string& source_sha()const override{return sha;}
+    const c::MapInfo* map(int id)const override{auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
+    std::vector<c::NpcSpot> npcs(int npc)const override{std::vector<c::NpcSpot> o;for(auto& n:npc_spots)if(n.npc==npc)o.push_back(n);return o;}
+    const std::vector<c::Gate>& gates()const override{return gate_list;}
+    std::vector<c::MonsterSpawn> spawns(int m)const override{std::vector<c::MonsterSpawn> o;for(auto& x:monsters)if(x.monster==m)o.push_back(x);return o;}
+    const c::AttackSkill* basic_attack()const override{return &attack;}
+    std::vector<c::ShopOffer> offers(int)const override{return {};}
+    const c::QuestDef* quest(int id)const override{auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
+    std::vector<int> main_line()const override{return chain;}
+    std::vector<int> quests_of_kind(int kind)const override{
+        std::vector<int> o;for(const auto& [id,q]:quests)if(q.kind==kind)o.push_back(id);return o;
+    }
+};
+// Như SystemTasks.xml thật: 6000 hạ 1 hải tặc 3003 (MonsterType 4, không phải quái thường) ở map 88; NPC 2994 ở map 8.
+static std::shared_ptr<Data> data(){
+    auto d=std::make_shared<Data>();
+    d->add_map(8);d->add_map(88,55);
+    d->npc_spots={{8,2994,{200,200}}};
+    d->gate_list={{8,1,{300,100},60,88,{100,100}},{88,2,{20,20},60,8,{300,150}}};
+    d->monsters={{88,3003,55,"Giả Thiện Nhân",false,{{{300,300},1,1}}}};
+    c::QuestDef kill;kill.id=6000;kill.kind=int(c::QuestKind::pirate);kill.min_level=50;kill.max_level=59;
+    kill.accept_npc=kill.finish_npc=2994;kill.accept_map=kill.finish_map=-2;kill.target=c::QuestTarget::kill_monster;
+    kill.target_map=88;kill.target_id=3003;kill.target_count=1;kill.reward.exp=100000;
+    c::QuestDef odd=kill;odd.id=6500;odd.target=c::QuestTarget::answer;   // loại mục tiêu chưa hỗ trợ
+    d->quests={{6000,kill},{6500,odd}};
+    return d;
+}
+static s::Schema schema(){
+    auto out=s::build_schema({{"gift","int int int",{}},
+        {"g2_c_lua_npcdialog","int int text %text *gift bool %text",{}},
+        {"c2_g_lua_npcdialog","int int int gift %text",{}}});
+    if(!out)throw std::runtime_error("schema");
+    return *out;
+}
+struct MockMover final : g::Mover {
+    std::vector<g::MoveGoal> goals;
+    bool go(const g::MoveGoal& goal)override{goals.push_back(goal);return true;}
+    void cancel()override{}
+    bool arrived()const override{return false;}
+    std::optional<c::RegionEntry> region_entry()const override{return {};}
+    bool region_entered(const c::GameIo&)override{return false;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
+struct MockHunter final : g::Hunter {
+    std::vector<g::HuntGoal> goals;unsigned stops=0;bool accept=true;
+    bool hunt(const g::HuntGoal& h)override{if(accept)goals.push_back(h);return accept;}
+    void stop()override{++stops;}
+    std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {false,accept?"":"không có bãi quái"};}
+};
+struct MockBuyer final : g::Buyer {
+    bool buy(const g::PurchaseGoal&)override{return false;}
+    int count_in_bag(int)const override{return 0;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
+struct MockBuilder final : g::Builder {
+    bool points_pending(const c::GameIo&)const override{return false;}
+    bool join_faction(const g::FactionGoal&)override{return false;}
+    int faction()const override{return 3;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
+struct MockCrafter final : g::Crafter {
+    std::vector<g::CraftGoal> goals;
+    bool craft(const g::CraftGoal& goal)override{goals.push_back(goal);return true;}
+    int count_in_bag(int)const override{return 0;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
+struct MockClicks final : g::ClickClock {
+    bool ready(std::uint64_t)const override{return true;}
+    void note(std::uint64_t)override{}
+};
+static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
+    return fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10,"npc_probe_attempts":0,)"
+        R"("pirate_recheck_ms":60000,"pirate_wait_max_ms":120000)"+(extra.empty()?"":","+extra)+"}");
+}
+// Chữ hội thoại đúng mẫu server (PirateTaskManager.cs:1006-1019): số lượt CÒN LẠI.
+static std::string text(int left){
+    return "Tổng số lượt còn lại "+std::to_string(left)+" nhiệm vụ<br><br>Uy danh hiện tại : 21<br><br>Nhiệm Vụ :Truy Nã Hải Tặc";
+}
+static s::List active(I db,I task,I progress){return s::List{s::Value{s::Object{{1,{db}},{2,{task}},{3,{progress}}}}};}
+
+struct Rig {
+    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockCrafter crafter;
+    ktmcore::session::Receiver receiver;s::Schema sch=schema();
+    c::SessionIdentity id{"bot","qa",17,2,3};
+    std::vector<int> sent;std::vector<s::Bytes> bodies;std::vector<std::string> intents;
+    std::uint64_t now=1000;
+    std::unique_ptr<g::Activity> pirate;
+    // Bot cấp level, phái faction, đứng ở (map, x, y), nhiệm vụ đang làm trong RoleData 26.
+    Rig(std::shared_ptr<Data> d,const std::string& extra="",int map=8,int x=205,int y=200,s::List tasks={},I level=50,
+        I faction=3,bool configured=true,I prestige=20){
+        receiver.context.active=true;
+        s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
+        receiver.world.bind({{1,{I(17)}},{4,{faction}},{5,{level}},{12,{I(map)}},{13,{I(x)}},{14,{I(y)}},
+            {16,{I(100)}},{17,{I(100)}},{18,{I(100)}},{20,{I(100)}},{25,{I(60)}},{47,{prestige}},{50,{I(10)}},{51,{I(1)}},
+            {26,{std::move(tasks)}},{28,{std::move(skills)}}});
+        receiver.world.population.residents[900]=std::make_shared<ktmcore::state::Entity>(
+            s::Object{{1,{I(900)}},{2,{I(2994)}},{5,{I(200)}},{6,{I(200)}}});
+        pirate=g::quest::make_pirate(std::move(d),{mover,hunter,buyer,builder,clicks,&crafter});
+        if(configured)pirate->set_behavior_config(cfg(extra));
+        pirate->set_active(true);
+        feed_event(104,{});   // phiên mới: hoạt động gắn với role server báo
+    }
+    template<class F> auto with(F&& f){
+        const c::CoreStateView view{id,&receiver.world,now,false};
+        const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
+        const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string&){intents.push_back(r.capability_id);return true;};
+        const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
+        const c::Send send=[&](int command,std::span<const std::uint8_t> body){sent.push_back(command);bodies.emplace_back(body.begin(),body.end());return true;};
+        c::GameIo io{view,budget,receiver,sch,now,start,finish,send};
+        return f(io);
+    }
+    c::TickResult tick(){now+=600;return with([&](c::GameIo& io){return pirate->tick(io);});}
+    bool ready(){return with([&](c::GameIo& io){return pirate->ready(io);});}
+    // Tick tới khi gửi thêm một gói (tối đa n nhịp).
+    bool tick_until_sent(std::size_t before,int n=12){for(int i=0;i<n&&sent.size()==before;++i)(void)tick();return sent.size()>before;}
+    void feed_event(int command,const ktmcore::session::WorldEvent& ev){with([&](c::GameIo& io){pirate->observe({command,{}},ev,io);return 0;});}
+    void feed(int command,const s::Bytes& body){
+        auto ev=receiver.world.receive({command,body},sch,true,I(now));
+        with([&](c::GameIo& io){pirate->observe({command,body},ev,io);return 0;});
+    }
+    void dialog(I conversation,std::vector<I> choices,const std::string& words){
+        s::Object options;for(auto ch:choices)options.push_back({int(ch),{std::string("lựa chọn")}});
+        auto body=s::encode_message(sch,"g2_c_lua_npcdialog",{{1,{conversation}},{2,{I(900)}},{3,{words}},{4,{options}}});
+        check(body.has_value(),"mã hóa 50005");feed(50005,*body);
+    }
+    void task_new(I db,I task){ktmcore::session::WorldEvent ev;ev.task=s::Object{{1,{db}},{2,{task}},{3,{I(0)}}};feed_event(125,ev);}
+    void task_progress(I db,I task,I progress){
+        ktmcore::session::WorldEvent ev;ev.task=std::vector<std::int32_t>{std::int32_t(db),std::int32_t(task),std::int32_t(progress),0,0};
+        feed_event(139,ev);
+    }
+    I last_choice(){
+        auto row=s::decode_message(sch,"c2_g_lua_npcdialog",bodies.back());
+        check(row.has_value(),"giải mã trả lời hội thoại");
+        for(auto& [k,v]:*row)if(k==3)if(auto n=std::get_if<I>(&v.data))return *n;
+        return 0;
+    }
+    bool replied(I choice){
+        for(std::size_t i=0;i<sent.size();++i)if(sent[i]==50006){
+            auto row=s::decode_message(sch,"c2_g_lua_npcdialog",bodies[i]);
+            if(row)for(auto& [k,v]:*row)if(k==3)if(auto n=std::get_if<I>(&v.data);n&&*n==choice)return true;
+        }
+        return false;
+    }
+    // Một đòn server báo (45014): nguồn, đích, sát thương, máu còn lại của đích.
+    void hit(I source,I target,I amount,I hp){
+        ktmcore::session::WorldEvent ev;
+        ev.combat.hits.push_back({{source,target,4,amount,hp},target==17,false,target!=17,300,300});
+        feed_event(45014,ev);
+    }
+    void boss(I hp){
+        receiver.world.population.monsters[500]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{I(500)}},{6,{I(300)}},{7,{I(300)}},{9,{hp}},{11,{I(3003)}},{12,{I(2)}}});
+    }
+    void set(int tag,I value){receiver.world.character.role.set(tag,value);}
+    // Đánh hai đòn rồi chết giữa trận. Lúc chết Sống sót giữ nhịp nên hoạt động không được tick.
+    void die(){
+        boss(507800);(void)tick();
+        hit(17,500,600,507200);(void)tick();
+        hit(17,500,400,506800);hit(500,17,100,0);set(16,0);feed_event(106,{});
+        now+=5000;set(16,100);(void)tick();
+    }
+    std::string log(auto&& f){
+        std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+        try{f();}catch(...){std::cout.rdbuf(old);throw;}
+        std::cout.rdbuf(old);return out.str();
+    }
+};
+
+static bool has(const std::string& all,const std::string& part){return all.find(part)!=std::string::npos;}
+
+int main(){try{
+    check(g::quest::pirate_supported(c::QuestTarget::kill_monster)&&!g::quest::pirate_supported(c::QuestTarget::monster_drop)&&
+          !g::quest::pirate_supported(c::QuestTarget::crafting),"chỉ giết quái có handler");
+    {   // Chưa có config: dừng hẳn với lý do; id là pirate.
+        Rig r(data(),"",8,205,200,{},50,3,false);
+        check(r.pirate->id()=="pirate","id pirate");
+        check(r.tick()==c::TickResult::failed&&!r.pirate->status().reason.empty(),"chưa có config hành vi thì failed");
+    }
+    {   // Điều kiện nhận của server.
+        check(Rig(data()).ready(),"cấp 50, có phái, uy danh 20: sẵn sàng");
+        check(!Rig(data(),"",8,205,200,{},49).ready(),"cấp dưới MinLevel: chưa sẵn sàng");
+        check(!Rig(data(),"",8,205,200,{},50,0).ready(),"chưa vào phái: chưa sẵn sàng");
+        check(!Rig(data(),"",8,205,200,{},50,3,true,19).ready(),"uy danh 19: chưa sẵn sàng, không về NPC vô ích");
+        check(Rig(data(),"",88,250,250,active(77,6000,0),50,3,true,0).ready(),"đang giữ nhiệm vụ: làm tiếp, không xét uy danh");
+        auto none=data();none->quests.clear();
+        check(!Rig(none).ready(),"GameData không có nhiệm vụ Hải Tặc: chưa sẵn sàng");
+    }
+    {   // Nhận, săn, trả. Có 2525 (trừ 300 đồng) trong hội thoại thì không bao giờ chọn.
+        Rig r(data());
+        check(r.tick_until_sent(0)&&r.sent.back()==50004&&r.intents.back()=="pirate.talk","bấm NPC (50004)");
+        r.dialog(11,{1,5,4},text(6));
+        check(r.tick_until_sent(1)&&r.sent.back()==50006&&r.last_choice()==1&&r.intents.back()=="pirate.accept","nhận bằng 1");
+        r.task_new(77,6000);
+        for(int i=0;i<6&&r.hunter.goals.empty();++i)(void)r.tick();
+        check(r.hunter.goals.size()==1&&r.hunter.goals[0].map==88&&r.hunter.goals[0].monster==3003&&r.hunter.goals[0].kills==1&&
+              r.hunter.goals[0].special&&r.hunter.goals[0].why=="pirate 6000","giao Hunter đúng hải tặc, special");
+        r.task_progress(77,6000,1);
+        const auto before=r.sent.size();
+        check(r.tick_until_sent(before)&&r.sent.back()==50004&&r.hunter.stops>=1,"đủ tiến độ: dừng Hunter, về NPC");
+        r.dialog(12,{2,5,4},text(6));
+        check(r.tick_until_sent(before+1)&&r.last_choice()==2&&r.intents.back()=="pirate.turnin","trả bằng 2");
+        r.task_progress(77,6000,-2);
+        const auto after=r.sent.size();
+        check(r.tick_until_sent(after)&&r.sent.back()==50004,"trả xong thì nhận tiếp");
+        check(!r.replied(2525)&&!r.replied(5),"không chọn hoàn thành nhanh, không tự đổi thưởng");
+    }
+    {   // N là số lượt còn lại: đã dùng 6 - 4 = 2 lượt, đạt pirate_max_per_day.
+        Rig r(data(),R"("pirate_max_per_day":2)");
+        check(r.tick_until_sent(0),"bấm NPC");r.dialog(11,{1,5,4},text(4));
+        for(int i=0;i<6;++i)(void)r.tick();
+        check(!r.replied(1)&&!r.ready(),"đã dùng đủ lượt: không nhận, tạm thôi");
+        r.now+=60000;check(r.ready(),"hết pirate_recheck_ms thì xét lại");
+    }
+    {   // Hết lượt: bảng thông tin không có 1.
+        Rig r(data());check(r.tick_until_sent(0),"bấm NPC");r.dialog(11,{5,4},text(0));
+        for(int i=0;i<6;++i)(void)r.tick();
+        check(r.sent.size()==1&&!r.ready(),"không có lựa chọn 1: tạm thôi");
+    }
+    {   // Nhiệm vụ không làm được: hủy bằng 3, không bao giờ 2525.
+        Rig r(data(),"",8,205,200,active(78,6500,0));
+        check(r.tick_until_sent(0)&&r.sent.back()==50004,"về NPC");r.dialog(11,{2525,3,5,4},text(6));
+        check(r.tick_until_sent(1)&&r.last_choice()==3&&r.intents.back()=="pirate.cancel"&&!r.replied(2525),"hủy bằng 3");
+    }
+    for(const char* off:{R"("pirate_unfit":"skip")",R"("pirate_cancel_max":0)"}){
+        Rig r(data(),off,8,205,200,active(78,6500,0));
+        for(int i=0;i<4;++i)(void)r.tick();
+        if(!r.sent.empty())r.dialog(11,{2525,3,5,4},text(6));
+        for(int i=0;i<6;++i)(void)r.tick();
+        check(!r.replied(3)&&!r.replied(2525)&&!r.ready(),std::string("không hủy, tạm thôi: ")+off);
+    }
+    const auto fight=[](const std::string& extra){return Rig(data(),extra,88,250,250,active(77,6000,0));};
+    {   // Thua một lần là đổi hướng: không đánh lại y như cũ. Chỉ đánh lại khi có thứ đã đổi VÀ mạnh hơn đủ 20%.
+        auto r=fight(R"("pirate_stronger_percent":20,"pirate_weak_max_ms":600000)");
+        check(r.ready(),"chưa thua: đánh");
+        auto out=r.log([&]{r.die();});
+        for(const char* part:{"pirate=LOSE","task=6000","monster=3003","why=death","attempt=1","level=50","hp-max=100","gear=","strength=",
+                              "dealt=1000","taken=100","taken-max=100","taken-other=0","boss-hp-left=506800","pirate=WEAK"})
+            check(has(out,part),std::string("log thua thiếu ")+part+"\n"+out);
+        check(!r.ready(),"thua một lần: không đánh lại y như cũ");
+        r.now+=300000;check(!r.ready(),"chờ lâu không phải là mạnh hơn");
+        r.set(5,51);check(!r.ready(),"lên cấp mà sức mạnh đo được chưa tăng đủ 20%: chưa đánh");
+        r.set(17,115);check(!r.ready(),"mới hơn 15%: chưa đánh");
+        r.set(17,125);check(r.ready(),"hơn 25%: đánh lại");
+        out=r.log([&]{(void)r.tick();});
+        check(has(out,"pirate=RETRY")&&has(out,"level:50>51")&&has(out,"hp-max:100>125"),"ghi lần này khác lần trước ở đâu\n"+out);
+        out=r.log([&]{r.die();});
+        check(has(out,"attempt=2")&&!r.ready(),"thua lần nữa: lại phải mạnh hơn lần này\n"+out);
+        check(!r.replied(3),"thua không phải lý do để hủy");
+        out=r.log([&]{r.now+=600000;r.feed_event(106,{});});   // WEAK thì bộ não không tick, chỉ còn observe
+        check(has(out,"pirate=STOP reason=no-option")&&has(out,"losses=2")&&has(out,"pirate=LOSS-HISTORY"),"hết hướng: dừng, kèm số liệu\n"+out);
+        r.set(17,1000);
+        check(!r.ready()&&!r.pirate->status().reason.empty(),"đã dừng hẳn: chờ người vận hành, có lý do");
+        r.pirate->set_behavior_config(cfg());check(r.ready(),"config mới: xét lại");
+    }
+    {   // Quá thời gian một trận: thua, dừng Hunter.
+        auto r=fight(R"("pirate_fight_max_ms":60000)");
+        r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();
+        const auto stops=r.hunter.stops;
+        const auto out=r.log([&]{r.now+=60000;(void)r.tick();});
+        check(has(out,"why=timeout")&&r.hunter.stops>stops&&!r.ready(),"quá pirate_fight_max_ms: thua\n"+out);
+    }
+    {   // Người khác đánh đòn cuối: không tính thua.
+        auto r=fight("");
+        const auto out=r.log([&]{
+            r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();
+            r.hit(99,500,600,0);r.receiver.world.population.monsters.erase(500);
+            for(int i=0;i<8;++i)(void)r.tick();
+        });
+        check(has(out,"pirate=STOLEN")&&!has(out,"pirate=LOSE")&&r.ready(),"mất công, không thua, chờ con sau\n"+out);
+        const auto wait=r.log([&]{for(int i=0;i<220;++i)(void)r.tick();});
+        check(has(wait,"pirate=PAUSE reason=no-target")&&!has(wait,"pirate=LOSE")&&!r.ready(),"chờ quá lâu: tạm thôi\n"+wait);
+    }
+    std::cout<<"gameplay-quest-pirate=PASS checks="<<checks<<"\n";return 0;
+}catch(const std::exception& e){std::cerr<<"gameplay-quest-pirate=FAIL "<<e.what()<<"\n";return 1;}}

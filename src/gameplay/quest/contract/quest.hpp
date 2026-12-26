@@ -22,4 +22,11 @@
     // Loại mục tiêu Nghĩa Quân có handler (kill_monster, monster_drop qua Hunter; crafting qua Crafter khi army_craft).
     // Loại khác là nhiệm vụ không làm được, xử lý theo army_unfit.
     [[nodiscard]] bool army_supported(ktmbot::contracts::QuestTarget target);
+    // Contract Hải Tặc: hoạt động truy nã Hải Tặc (id "pirate"), nhiệm vụ TaskClass 4 (QuestKind::pirate). Nhiệm vụ, NPC,
+    // map, quái tra GameData lúc chạy như Nghĩa Quân; nhận, trả, hủy bằng hội thoại của NPC nhận nhiệm vụ
+    // (PirateTaskManager.GetNpcDataQuest). Săn qua Hunter với HuntGoal::special. Khóa activity_pirate, pirate_*. Hành vi đầy
+    // đủ, luật khi thua: AGENTS.md mục "Hải Tặc (contract Hải Tặc)".
+    [[nodiscard]] std::unique_ptr<Activity> make_pirate(std::shared_ptr<const ktmbot::contracts::GameData> data, Ports ports);
+    // Loại mục tiêu Hải Tặc có handler: chỉ kill_monster. Loại khác xử lý theo pirate_unfit.
+    [[nodiscard]] bool pirate_supported(ktmbot::contracts::QuestTarget target);
     } // namespace ktmbot::gameplay::quest

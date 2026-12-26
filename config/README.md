@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 121 khóa trong 17 nhóm, `x-version` 10 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 130 khóa trong 18 nhóm, `x-version` 11 (mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -152,6 +152,26 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 
 Không thành khóa: lựa chọn "Hoàn Thành Nhanh (300 đồng)" (lựa chọn 31). Bot không bao giờ chọn vì trừ đồng (tiền nạp),
 xem "Điểm cần chốt" của PR contract.
+
+## Hải Tặc (contract Hải Tặc, `x-version` 11)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 11. Hành vi đầy đủ ở
+`src/gameplay/quest/AGENTS.md` mục "Hải Tặc (contract Hải Tặc)".
+
+| Khóa | Nhóm | Mặc định | Lý do |
+|---|---|---|---|
+| `activity_pirate` | hoat_dong | `false` | Hoạt động mới: người vận hành bật từng bot |
+| `pirate_max_per_day` | hai_tac | `0` | Làm tới khi hết 6 lượt server cho; không tốn tiền |
+| `pirate_unfit` | hai_tac | `cancel` | Giữ nhiệm vụ không tới được thì bot kẹt ở nó mãi; hủy chỉ mất 1 lượt |
+| `pirate_cancel_max` | hai_tac | `2` | Mỗi lần hủy mất 1 trong 6 lượt: chừa ít nhất 4 lượt để đánh |
+| `pirate_recheck_ms` | hai_tac | `3600000` | Như `army_recheck_ms`: bot không biết múi giờ máy chủ |
+| `pirate_wait_max_ms` | hai_tac | `900000` | Bằng ba lần thời gian hồi sinh 300 giây của hải tặc |
+| `pirate_fight_max_ms` | hai_tac | `3600000` | Ước lượng từ log: bot cấp 47 gây khoảng 280 máu mỗi giây, 507.800 máu mất 30–50 phút |
+| `pirate_stronger_percent` | hai_tac | `20` | Đủ lớn để không nhầm với dao động khi đo: cùng một bot đo hai lần ra 272 và 293 máu mỗi giây, lệch 8% |
+| `pirate_weak_max_ms` | hai_tac | `86400000` | Một ngày làm hoạt động khác mà không mạnh thêm 20% thì báo người vận hành |
+
+Không thành khóa: lựa chọn "Hoàn Thành nhanh (300 đồng)" (2525), bot không bao giờ chọn; cấp 50, uy danh 20 và 6 lượt là luật
+server.
 
 ## Hái vật (contract hái vật, `x-version` 5)
 
@@ -350,6 +370,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | route_order |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
 | `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel, 5, false, 3600000 |
+| `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | false, 0, cancel, 2, 3600000, 900000, 3600000, 20, 86400000 |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
 | `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:12-16` | true, 2, 5, bound, true |
 | `potion` | binh | `behavior.hpp:17` | true |

@@ -97,3 +97,6 @@ if(BUILD_TESTING)
   add_test(NAME gamedata_use_item_real_config COMMAND ktmbot-gamedata-use-item-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(gamedata_use_item_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+# Cờ chung cho tiêu chí xong của contract Hải Tặc: module_gameplay_quest_pirate_criteria,
+# module_gameplay_combat_pirate_criteria, module_gameplay_pirate_criteria. Mỗi PR cài đặt bỏ điều kiện cho test của mình.
+option(KTMBOT_PIRATE_CRITERIA "Build và chạy test tiêu chí xong của contract Hải Tặc" OFF)

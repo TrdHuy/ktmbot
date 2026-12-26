@@ -22,6 +22,12 @@ học, rồi `build_branch_auto`. Chưa nhận config thì `tick` trả `failed`
 
 Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ GameData; kỹ năng mỗi đòn theo `attack_skills` (`skills.cpp`), thêm đòn thường đúng loại vũ khí đã học (SkillData 1..6) trước đòn thường GameData; server từ chối kỹ năng (mã 3, 4, 5, 6, 13–18) thì bỏ qua kỹ năng đó một lúc (1 s hồi chiêu, 5 s thiếu nội lực/sinh lực/thể lực, 60 s lỗi khác) và thử kỹ năng kế; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT skill=<id> task=...`, `main-hunt=SKIP skill=<id> ack=<mã>`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
 
+Mục tiêu đặc biệt (contract Hải Tặc, `HuntGoal::special`): Hunter bỏ qua quái không thường (`MonsterSpawn::ordinary` sai), nên
+không săn được hải tặc (`MonsterType` 4). Khi `special = true`: nhận spawn của đúng `monster` dù không thường; không áp
+`hunt_max_actions`, vì hải tặc cấp 55 có 507.800 máu còn trần mặc định là 1024 lần (người gọi tự giới hạn bằng thời gian); `fight_ms`
+trả 0, để Outfitter không coi trận dài là dịp `weak` rồi bỏ trận đi mua đồ. `special = false` giữ nguyên hành vi. Tiêu chí xong (cờ
+`KTMBOT_PIRATE_CRITERIA`): `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_combat_pirate_criteria`).
+
 Đòn được server nhận mà không có kết quả vào mục tiêu (#239): server trả ACK 19 nhưng đạn bay hụt (quái đã đi chỗ
 khác), trúng quái khác trên đường bay, hay quái bị người khác kết liễu rồi xóa khỏi tầm nhìn. Server không gửi gì khi
 đạn không chạm ai (`KTBulletManager_Logic.cs:62-66`), client thật không chờ kết quả (nhận ACK là đánh tiếp). Hunter

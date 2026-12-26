@@ -44,13 +44,17 @@ public:
 };
 
 // Đánh quái tới khi đủ số lượng hoặc đủ vật phẩm rơi.
-struct HuntGoal { int map = 0; int monster = 0; int kills = 0; int drop_item = 0; int drop_count = 0; std::string why; };
+// Contract Hải Tặc: special = true khi nhiệm vụ chỉ đích danh một quái không phải quái thường (MonsterSpawn::ordinary sai, ví
+// dụ hải tặc MonsterType 4). Khi đó Hunter nhận quái ấy, không áp trần hunt_max_actions (người gọi tự giới hạn bằng thời gian
+// rồi gọi stop) và fight_ms trả 0 (đánh lâu là bình thường, không phải dấu hiệu bot yếu). false: đúng như trước.
+struct HuntGoal { int map = 0; int monster = 0; int kills = 0; int drop_item = 0; int drop_count = 0; std::string why;
+                  bool special = false; };
 class Hunter : public Capability {
 public:
     virtual bool hunt(const HuntGoal& goal) = 0;
     virtual void stop() = 0;
     // Contract trang-bi-theo-cap: đã đánh mục tiêu hiện tại bao lâu (now_ms trừ lúc server nhận đòn đầu tiên vào mục
-    // tiêu đó). 0 khi không có mục tiêu, mục tiêu vừa chết, bị đổi hoặc bỏ, hay chưa có đòn nào được nhận. Outfitter
+    // tiêu đó). 0 khi không có mục tiêu, mục tiêu vừa chết, bị đổi hoặc bỏ, hay chưa có đòn nào được nhận, và khi HuntGoal::special. Outfitter
     // dùng để biết bot đánh một con quá lâu (khóa weak_kill_ms).
     [[nodiscard]] virtual std::uint64_t fight_ms(std::uint64_t now_ms) const = 0;
 };

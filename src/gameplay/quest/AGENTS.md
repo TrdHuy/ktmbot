@@ -202,6 +202,94 @@ tạm thôi tới `army_recheck_ms`; hội thoại không có lựa chọn 1 th�
 hủy (lựa chọn 3) rồi nhận nhiệm vụ mới; C đạt `army_cancel_max` hoặc `army_unfit = skip` thì không hủy; `army_craft`
 bật thì giao Crafter; chính tuyến không làm nhiệm vụ Nghĩa Quân đang dở.
 
+### Hải Tặc (contract Hải Tặc)
+
+`make_pirate(data, ports)` trả `Activity` id `pirate`: nhiệm vụ truy nã Hải Tặc hằng ngày. Cùng khung với Nghĩa Quân (tra nhiệm
+vụ theo loại, về NPC, đọc hội thoại, nhận, săn, trả, hủy, tạm thôi); mục này chỉ ghi chỗ khác. PR cài đặt tách khung đó của
+`army.cpp` thành file nội bộ của module (không phải contract) cho cả hai dùng, không chép lại; `army_criteria_test` giữ
+nguyên và phải đạt.
+
+Server (commit `c0f5a92`, `PirateTaskManager.cs` viết tắt `P`, config `ktmbot-qa/bundle/resources`). Mọi con số nhiệm vụ, NPC,
+map, quái dưới đây chỉ để đối chiếu, bot tra `quests_of_kind(int(QuestKind::pirate))` lúc chạy:
+
+- 128 nhiệm vụ `TaskClass="4"` (6000–6127), đều hạ 1 quái có tên; `SourceNPC = DestNPC = 2994`, đặt ở 7 thành. Server chặn
+  bấm NPC theo `ResID` trước Lua (`Network/KT_TCPHandler_NPCAndItem.cs:113-123`).
+- Nhận được khi cấp ≥ 50, uy danh (RoleData 47, cập nhật bằng gói 50133) ≥ 20, đã vào phái, còn lượt, cấp trong
+  `MinLevel..MaxLevel` (`P:271-347`). Server chọn ngẫu nhiên trong các nhiệm vụ hợp cấp (`P:1243-1278`).
+- Lựa chọn (`P:538-629, 968-1061`): 1 nhận, 2 trả, 3 hủy, 4 thông tin, 5 đổi thưởng, **2525 hoàn thành nhanh, trừ 300 đồng
+  (`P:808-951`)**. Bot chỉ dùng 1, 2, 3 và **không bao giờ chọn 2525**; code không có hằng cho nó. Đổi thưởng (5) chưa làm.
+- 6 lượt mỗi ngày; trả và hủy đều mất 1 lượt (`P:556-562, 788-790`). Hội thoại ghi "Tổng số lượt còn lại N nhiệm vụ" (`P:1006`):
+  N là số **còn lại**, số đã dùng là `6 - N`. Không có số lần hủy.
+- Lần bấm đầu có thể không mở hội thoại vì server chưa chọn sẵn nhiệm vụ (`P:999-1002`).
+- Hải tặc là `MonsterType` 4, nên `MonsterSpawn::ordinary` sai. Mỗi con chỉ có một, dùng chung mọi người chơi, chết 300 giây sau
+  mới có lại. Người đánh đòn cuối được tính, cùng đồng đội còn sống, cùng map, cách xác ≤ 2000 (`MonsterDeadHelper.cs:698-807`).
+- Trả cần 1 ô túi trống (`P:723-731`).
+- Đang trong đội mà bấm nhận thì server xét và giao cho cả đội (`P:575-602`).
+
+Hành vi:
+
+- `ready(io)`: như Nghĩa Quân, thêm uy danh ≥ 20 khi chưa có nhiệm vụ Hải Tặc, **không ở trong đội** (bản đầu chỉ chơi một
+  mình: đồng đội nhận kèm mà không tự trả được thì cả đội kẹt), và không ở trạng thái WEAK hay STOP bên dưới.
+- Bấm NPC mà hết `reply_ms` không có hội thoại thì bấm lại một lần; vẫn không có thì tạm thôi.
+- Nhận (1) khi N > 0 và (`pirate_max_per_day` là 0 hoặc `6 - N` < `pirate_max_per_day`). N không đọc được thì không nhận, tạm thôi.
+- Săn: `Hunter::hunt({target_map, target_id, target_count, 0, 0, "pirate <T>", true})`. `special = true` vì nhiệm vụ chỉ đích danh
+  quái không thường; Pirate tự giới hạn thời gian.
+- Không làm được (`pirate_supported` sai, Hunter từ chối, không có đường): `pirate_unfit = cancel` và số lần đã hủy <
+  `pirate_cancel_max` thì hủy (3), chờ 139 tiến độ -1; không thì giữ và tạm thôi. Bot tự đếm số lần hủy, về 0 khi N đọc được lớn hơn
+  lần đọc trước. **Thua hải tặc không phải lý do để hủy.**
+- Đủ tiến độ thì dừng Hunter, về NPC chọn 2, xác nhận như Nghĩa Quân.
+- Ở map đích mà không thấy hải tặc còn sống liên tục quá `pirate_wait_max_ms`: tạm thôi `reason=no-target`, không tính thua.
+- Tạm thôi: như Nghĩa Quân, theo `pirate_recheck_ms`.
+- `set_active(false)`, `focus()`, vết, `io.start`/`io.finish`: như Nghĩa Quân. Ý định: `pirate.talk`, `pirate.accept`,
+  `pirate.turnin`, `pirate.cancel`.
+
+Khi thua: **thua một lần là phải đổi hướng, không bao giờ đánh lại y như cũ.** Nhớ theo từng nhiệm vụ, xóa khi trả xong hoặc có
+nhiệm vụ khác.
+
+- **Trận** bắt đầu ở đòn đầu của bot trúng hải tặc của nhiệm vụ (actor có mã `target_id`), hết khi nó chết hoặc bot thua. Đi đường
+  và chờ hồi sinh không tính vào trận.
+
+| Chuyện xảy ra | Tính là thua | Vì sao |
+|---|---|---|
+| Bot chết giữa trận | Có, `why=death` | Bot không chịu nổi; quay lại y như cũ thì chết tiếp |
+| Trận dài quá `pirate_fight_max_ms` | Có, `why=timeout`; bot gọi `Hunter::stop` | Bot không hạ nổi; đánh thêm cũng vậy |
+| Người khác đánh đòn cuối | Không, log `pirate=STOLEN` | Không nói gì về sức của bot; chờ con sau, vẫn bị `pirate_wait_max_ms` chặn |
+| Bot chết ngoài trận (trên đường, quái khác) | Không | Chưa đánh hải tặc; Sống sót xử lý như thường |
+| Mất kết nối, người vận hành tắt | Không | Không phải kết quả trận |
+
+- Phải nhận ra cái chết trong `observe`, vì lúc chết Sống sót giữ nhịp và hoạt động không được tick.
+- **Sức mạnh đo được** `strength = dps × hp-max`: `dps` là sát thương bot gây lên quái chia cho thời gian giao tranh, lấy trên tối
+  đa 5 phút giao tranh gần nhất (hai đòn cách nhau quá 10 giây thì không tính khoảng giữa); `hp-max` là RoleData 17. Hai số nhân
+  nhau vì thắng hay thua là so thời gian hạ hải tặc với thời gian sống sót.
+- Thua thì ghi lại `strength`, cấp, máu tối đa, đồ đang mặc, rồi vào **WEAK**: giữ nhiệm vụ, `ready` sai, để hoạt động khác lên cấp
+  và Outfitter mua, cường hóa đồ. Contract nối tiếp thêm hướng tìm đội.
+- Chỉ đánh lại khi đủ **cả hai**: có ít nhất một thứ đã đổi so với lần thua (cấp, máu tối đa, món đang mặc hoặc cấp cường hóa), và
+  `strength` ≥ lần thua có `strength` lớn nhất × (1 + `pirate_stronger_percent` / 100). Điều kiện đầu chặn trường hợp chỉ là số đo
+  dao động. Chờ lâu không đủ để đánh lại. Lúc đánh lại ghi `pirate=RETRY` nêu đã đổi gì.
+- **Hết hướng**: ở WEAK liên tục quá `pirate_weak_max_ms` mà chưa đủ mạnh thì vào **STOP**: `ready` sai tới khi có config mới hoặc bật
+  lại bot, `status().reason` ghi rõ để dashboard hiện, và log lại số liệu từng lần thua. Xét việc này trong `observe`, vì hoạt động không sẵn sàng thì
+  bộ não không tick. Không cần trần số lần thua: mỗi lần
+  đánh lại đòi mạnh hơn hẳn, nên không thể lặp vô hạn.
+- Config mới xóa tạm thôi, WEAK, STOP và các lần thua đã nhớ. Bộ nhớ này chỉ có trong phiên: bot không tự đăng nhập lại, nên chỉ
+  mất khi người vận hành bật lại bot.
+
+Log (mỗi dòng một sự kiện, khóa cố định để thống kê):
+
+- `pirate=ACCEPT task= db= left=<N>`, `pirate=TURNIN task=`, `pirate=PASS task= left= exp=`, `pirate=CANCEL task= reason=`,
+  `pirate=PAUSE reason= until=`, `pirate=BLOCKED reason=`, `pirate=STOLEN task= monster=`.
+- `pirate=WIN` và `pirate=LOSE` có cùng số liệu của trận: `task= monster= level= hp-max= gear=<mã món>+<cấp cường hóa>,...
+  strength= seconds= dealt= dps= taken= taken-max= taken-other= boss-hp-start= boss-hp-left=`; `LOSE` thêm `why= attempt=<n>`. `dealt` là tổng sát thương bot gây lên hải tặc, `taken` là hải tặc gây lên bot, `taken-max` là đòn nặng
+  nhất, `taken-other` là quái khác gây lên bot; lấy từ kết quả đòn server gửi (45014).
+- `pirate=WEAK task= strength= need=`, `pirate=RETRY task= attempt= changed=<tên>:<cũ>><mới>,... strength=<cũ>><mới>`.
+- `pirate=STOP reason=no-option task= monster= losses=<n>`, kèm một dòng `pirate=LOSS-HISTORY` cho mỗi lần thua (cùng số liệu `LOSE`).
+
+Khóa hành vi: `activity_pirate` (bộ não), `pirate_max_per_day`, `pirate_unfit`, `pirate_cancel_max`, `pirate_recheck_ms`,
+`pirate_wait_max_ms`, `pirate_fight_max_ms`, `pirate_stronger_percent`, `pirate_weak_max_ms`, cùng các khóa chung như Nghĩa Quân. Cấp, uy danh
+20, 6 lượt, mã lựa chọn và chữ "Tổng số lượt còn lại" là luật server, thành hằng có trích dẫn.
+
+Tiêu chí xong (cờ `KTMBOT_PIRATE_CRITERIA`; PR cài đặt bỏ điều kiện): `tests/pirate_criteria_test.cpp` (CTest
+`module_gameplay_quest_pirate_criteria`).
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
