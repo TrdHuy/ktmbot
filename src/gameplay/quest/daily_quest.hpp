@@ -30,7 +30,7 @@ public:
     [[nodiscard]] CapabilityStatus status()const override;
 
 protected:
-    enum class Want {accept,turnin,cancel};
+    enum class Want {accept,turnin,cancel,look};   // look: chỉ mở hội thoại để đọc chữ
     enum class Kind {talk,accept,turnin,cancel};
     // Lựa chọn hội thoại cho việc đang muốn làm; refuse khác rỗng là không chọn gì và tạm thôi với lý do đó.
     struct Choice {std::int64_t option=0;std::string refuse;};
@@ -48,6 +48,7 @@ protected:
     virtual std::optional<TickResult> own_work(GameIo&){return {};}
     [[nodiscard]] virtual bool own_busy()const{return false;}
     virtual void switched_off(GameIo&){}
+    virtual void paused(std::uint64_t){}                                     // vừa tạm thôi
     // Hết reply_ms mà server không làm. Mặc định: bấm NPC, trả thì mở lại hội thoại; nhận, hủy thì tạm thôi.
     virtual TickResult unconfirmed(GameIo& io,Kind kind);
     virtual void dropped(){}                                                // phiên kết thúc

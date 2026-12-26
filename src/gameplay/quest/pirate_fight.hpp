@@ -3,6 +3,7 @@
 // "Hải Tặc", phần "Khi thua". Không phải contract.
 #include "../../../libs/gametypes/src/contract/game_io.hpp"
 #include "observed.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -84,9 +85,27 @@ struct Fight {
 };
 
 struct Loss {
-    int task=0,monster=0,min_level=0,max_level=0;
+    int task=0,monster=0,min_level=0,max_level=0,size=1;
     Shape shape;
     double strength=0;
+    std::int64_t team_hp=0;   // tổng máu tối đa của những người cùng đánh
     std::string line;   // số liệu đã ghi ở pirate=LOSE, để ghi lại khi hết hướng
+};
+
+// Đội đi săn đang gom hoặc đang đi, của riêng bot này. Bảng đội là của server (Squad::view).
+struct Outing {
+    bool gathering=false,formed=false,engaged=false,down=false,dead=false,missed=false,witnessed=false;
+    int need=0,size=0,present=-1;
+    unsigned spots=0;              // số chỗ chờ đã đi thử
+    std::int64_t quest_db=0;       // nhiệm vụ cả đội nhận chung
+    std::uint64_t until=0,formed_at=0,accept_by=0,next_accept=0,travel_since=0,rally_since=0,engaged_at=0,wipe_since=0,alone_since=0;
+    std::map<std::int64_t,std::int64_t> hp_max;   // máu tối đa thấy gần nhất của từng người
+};
+// Số người cần. damage: để hạ xong trong pirate_fight_goal_ms. loss: để khác hẳn lần thua.
+struct Need {
+    int damage=1,loss=1;
+    std::int64_t max_hp=0;
+    double dps=0;
+    [[nodiscard]] int size()const{return std::max(damage,loss);}
 };
 } // namespace ktmbot::gameplay::quest

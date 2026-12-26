@@ -362,8 +362,11 @@ Cài đặt: Hunter đứng yên ngoài map đích và nêu lý do suốt 10 gi�
 cạnh bot 10 giây mà không thấy lúc nó chết thì cũng là `STOLEN`, ghi `evidence=gone`. Thua khi chưa đo được `dps` (chưa đủ hai đòn) thì
 lấy số đo đầu tiên có được sau đó làm mức đã thua.
 
-Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_quest_pirate_criteria`), chạy ở mọi lần build. Các ca đi săn theo
-đội còn sau cờ `KTMBOT_PIRATE_CRITERIA` tới PR cài đặt đội.
+Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_quest_pirate_criteria`).
+
+Cài đặt đi săn theo đội: đang giữ nhiệm vụ đã bắt đầu đánh một mình thì đánh cho xong, không đổi sang tìm đội giữa chừng vì số đo dao
+động. Bị tắt khi còn trong đội thì `status().busy` tới lúc rời đội xong. Bot không thấy trận kết thúc (chết, hồi sinh ở map khác, đồng đội
+cũng không còn ở map đó 10 giây) thì là `MISSED`; đồng đội rời đội ngay sau đó thì tính là đội đã thua, vì không được đánh lại y như cũ.
 
 ## Contract dùng
 

@@ -1,5 +1,5 @@
-// Tiêu chí xong của contract Hải Tặc cho Hunter (HuntGoal::special, AGENTS.md mục "Mục tiêu đặc biệt"). Tắt mặc định sau cờ
-// KTMBOT_PIRATE_CRITERIA; PR cài đặt bỏ điều kiện. Quái 2204 ở đây là quái KHÔNG thường (MonsterSpawn::ordinary sai).
+// Tiêu chí xong của contract Hải Tặc cho Hunter (HuntGoal::special, AGENTS.md mục "Mục tiêu đặc biệt").
+// Quái 2204 ở đây là quái KHÔNG thường (MonsterSpawn::ordinary sai).
 #include "../contract/combat.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
