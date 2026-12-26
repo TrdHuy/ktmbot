@@ -442,7 +442,8 @@ class Pirate final : public DailyQuest {
     TickResult hunt(GameIo& io,const contracts::QuestDef& q,const Active& a){
         const auto now=io.now_ms;const auto& world=*io.view.server_state;
         std::string unfit;
-        if(!pirate_supported(q.target))unfit="loại mục tiêu "+std::to_string(int(q.target))+" chưa hỗ trợ";
+        if(!in_level_band(q,io))unfit="cấp ngoài khoảng "+std::to_string(q.min_level)+"-"+std::to_string(q.max_level)+" của nhiệm vụ";
+        else if(!pirate_supported(q.target))unfit="loại mục tiêu "+std::to_string(int(q.target))+" chưa hỗ trợ";
         else if(lost_task_==q.id)unfit=lost_way_;
         else if(!ports_.hunter.hunt({q.target_map,q.target_id,q.target_count,0,0,"pirate "+std::to_string(q.id),true}))
             unfit="không săn được hải tặc "+std::to_string(q.target_id)+": "+ports_.hunter.status().reason;

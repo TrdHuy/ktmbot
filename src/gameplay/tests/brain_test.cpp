@@ -28,8 +28,11 @@ struct Data final : c::GameData {
     std::vector<c::MonsterSpawn> spawns(int)const override{return {};}
     const c::AttackSkill* basic_attack()const override{return &attack;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
-    const c::QuestDef* quest(int)const override{return nullptr;}
-    std::vector<int> main_line()const override{return {};}
+    // Chính tuyến: 1 (cấp 1) rồi 2 (cấp 60).
+    std::map<int,c::QuestDef> quests;
+    Data(){for(int id:{1,2}){auto& q=quests[id];q.id=id;q.min_level=id==1?1:60;q.prev=id-1;q.next=id==1?2:0;q.target=c::QuestTarget::talk;}}
+    const c::QuestDef* quest(int id)const override{const auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
+    std::vector<int> main_line()const override{return {1,2};}
 };
 
 // Config hành vi thật: schema và mặc định của repo, cộng lớp bot tùy chọn.
@@ -71,13 +74,25 @@ struct MockCrafter final : g::Crafter {
     void interrupted(const c::FinishIntent&)override{++n.interrupted;}
     c::CapabilityStatus status()const override{return {false,"crafter giả"};}
 };
+struct IdleArmy final : g::Activity {
+    std::string id_="army";
+    const std::string& id()const override{return id_;}
+    bool ready(const c::GameIo&)const override{return true;}
+    void set_active(bool)override{}
+    std::optional<g::ActivityFocus> focus()const override{return {};}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {false,"nghĩa quân giả"};}
+};
 struct Rig {
     Counts outfit,craft;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::uint64_t now=1000;
     std::unique_ptr<c::Brain> brain;
-    Rig(){
+    // idle_army: Nghĩa Quân giả luôn sẵn sàng; first_done: đã xong nhiệm vụ 1.
+    explicit Rig(bool idle_army=false,bool first_done=false){
         // Module con chỉ nhận GameData và cổng; mọi khóa hành vi tới qua set_behavior_config.
         g::BrainConfig config;
         g::brain_detail::Children children;
@@ -86,11 +101,14 @@ struct Rig {
         children.crafter=[this](std::shared_ptr<const c::GameData> d,g::Buyer&)
             ->std::unique_ptr<g::Crafter>{check(bool(d),"Crafter nhận GameData");return std::make_unique<MockCrafter>(craft);};
         // B5: Nghĩa Quân thật (quest::make_army); tắt theo mặc định activity_army = false.
-        children.army=[](std::shared_ptr<const c::GameData> d,g::quest::Ports p){return g::quest::make_army(std::move(d),p);};
+        children.army=[idle_army](std::shared_ptr<const c::GameData> d,g::quest::Ports p)->std::unique_ptr<g::Activity>{
+            if(idle_army)return std::make_unique<IdleArmy>();
+            return g::quest::make_army(std::move(d),p);};
         auto data=std::make_shared<Data>();
         brain=g::brain_detail::make_brain(config,data,children);
         receiver.world.bind({{1,{I(17)}},{5,{I(5)}},{12,{I(6)}},{13,{I(100)}},{14,{I(100)}},{16,{I(100)}},{17,{I(100)}},
-            {18,{I(100)}},{20,{I(100)}},{25,{I(60)}},{51,{I(1)}}});
+            {18,{I(100)}},{20,{I(100)}},{25,{I(60)}},{51,{I(1)}},
+            {61,{first_done?s::List{s::Value{s::Object{{1,{I(0)}},{2,{I(1)}}}}}:s::List{}}}});
     }
     template<class F> auto with(F&& f){
         const c::CoreStateView view{id,&receiver.world,now,false};
@@ -150,6 +168,20 @@ int main(int argc,char** argv){try{
         r.brain->set_behavior_config(behavior(R"({"activity_check_ms": 60000})"));
         (void)r.tick();
         check(r.brain->activity()==first,"config bật lại thì chọn lại ngay ở nhịp kế tiếp");
+    }
+    for(const bool army:{true,false}){   // Ca 175 ngày 26/12/2026: chính tuyến chưa đủ cấp thì nhường Nghĩa Quân, lên cấp thì quay lại.
+        Rig r(true,true);
+        r.brain->set_behavior_config(behavior(std::string(R"({"activity_army": )")+(army?"true":"false")+"}"));
+        for(int i=0;i<4;++i)(void)r.tick();
+        for(int i=0;i<20;++i){
+            (void)r.tick();
+            check(r.brain->activity()==(army?"army":""),"chính tuyến chưa có việc thì không giữ chỗ: "+r.brain->activity());
+        }
+        if(!army)check(r.brain->status().reason=="next task conditions not met","không còn việc khác: vẫn hiện lý do: "+r.brain->status().reason);
+        r.receiver.world.character.role.set(5,I(60));
+        bool back=false;
+        for(int i=0;i<4&&!back;++i){(void)r.tick();back=r.brain->activity()=="main_quest";}
+        check(back,"lên cấp 60: chính tuyến có việc lại");
     }
     {   // Ca 175 ngày 24/12/2026 (ktt1995a11, ktt933feb1): trả lời hội thoại nhận nhiệm vụ 137 (50006) rồi 418 ms sau
         // ăn 128 (160); server dùng chung một mốc click (LastClickDialog) nên bỏ gói ăn, ý định ăn hết hạn, bot bị khóa.

@@ -131,8 +131,16 @@ TickResult DailyQuest::drive_mover(GameIo& io){
     if(r==TickResult::failed)return port_result(r,ports_.mover.status(),"movement");
     if(ports_.mover.status().busy)return TickResult::working;
     moving_=false;
-    if(ports_.mover.arrived())next_=io.now_ms;
-    else if(!ports_.mover.status().reason.empty())block(ports_.mover.status().reason);
+    const auto why=ports_.mover.status().reason;
+    if(ports_.mover.arrived()){next_=io.now_ms;give_ups_=0;}
+    else if(!why.empty()){
+        block(why);
+        // Mover đã tự thử hết cách. Bỏ cuộc liền mấy lần thì tạm thôi, không đứng giao lại mãi cùng một đường. Chết giữa đường không tính.
+        const auto* world=io.view.server_state;
+        if(world&&world->character.role.number(16)>0&&++give_ups_>unsigned(config_->integer("stuck_max_repaths"))){
+            give_ups_=0;pause(io.now_ms,why);return TickResult::idle;
+        }
+    }
     return TickResult::working;
 }
 TickResult DailyQuest::drive_hunter(GameIo& io){
