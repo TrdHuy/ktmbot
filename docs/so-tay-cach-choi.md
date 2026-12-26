@@ -2,6 +2,9 @@
 
 Ghi cách người chơi thật làm từng hoạt động trong game. Đọc sổ này trước khi viết luật cho bot hoặc test gameplay.
 
+> **Đã khóa, chỉ sửa khi owner cho phép.** Không ai được đổi file này, kể cả câu chữ, khi owner chưa đồng ý rõ ràng trước, giống `docs/architecture.md`.
+> Muốn đổi thì gửi owner bằng chứng và câu chữ đề xuất. Được đồng ý mới sửa, trong PR riêng, dẫn link lời đồng ý.
+
 - Mỗi mục có: tình huống và cách chơi; NPC, map, vật phẩm, điều kiện kèm ID; nguồn; trạng thái; ngày và commit source.
 - Nguồn mâu thuẫn thì tin theo thứ tự: server chạy thật, source/config, owner, web. Riêng "nên chơi kiểu nào" theo ý owner.
 - Mục chỉ có trên web không được làm luật cho bot.
