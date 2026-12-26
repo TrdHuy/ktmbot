@@ -71,6 +71,8 @@ if(BUILD_TESTING)
   set_tests_properties(control_end_to_end PROPERTIES TIMEOUT 180)
   # Dashboard nghe https:// (tls_cert/tls_key): trang xem live dùng wss, cổng http vẫn dùng ws.
   add_test(NAME dashboard_https COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_https_test.py")
+  # Trang tải bản client (KiemTheMobile#312): lệnh đăng/ngừng dùng/ghim với SDK giả, API tải APK, mã QR.
+  add_test(NAME client_release COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/client_release_test.py")
   # Đọc log worker theo định dạng hiện tại (main-hunt=HIT skill=, main-route=PLAN, behavior-config=...), mẫu log thật.
   add_test(NAME worker_log COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_log_test.py")
   # Contract config hành vi (config/README.md): schema đúng tập con đã chốt, không có giá trị mặc định.

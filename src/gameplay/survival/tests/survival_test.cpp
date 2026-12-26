@@ -47,6 +47,7 @@ static std::shared_ptr<Data> data(){
     d->add_map(300).type="battle";   // chiến trường: server tự xử lý hồi sinh
     d->villages={{6,{7800,3400}}};
     d->item_list[100]=medicine(100,100021,{{"lifepotion_v",100,5000}});
+    d->item_list[111]=medicine(111,100022,{{"manapotion_v",100,5000}});
     d->item_list[128]=medicine(128,100020,{{"lifegrow_v",15,1800000},{"managrow_v",15,1800000}});
     // Món thứ hai cùng loại để thử lựa chọn supply_use_choice, supply_buy_choice (chỉ có trong túi, cửa hàng khi ca test thêm).
     d->item_list[101]=medicine(101,100022,{{"lifepotion_v",40,5000}});
@@ -333,6 +334,33 @@ int main(){try{
             const auto after=std::count(b.w.sent.begin(),b.w.sent.end(),160);
             check(eaten?after==before:after>before,eaten?"đã có buff: không ăn thêm":"chưa ăn: survival tính lại và ăn lại");
         }
+    }
+    {   // KiemTheMobile#308 (175, 26/12/2026): đang có buff thức ăn, nội lực 20/100. Trước đây không bao giờ uống bình nội lực.
+        const std::string mana=R"("potion_mp_percent":30)";
+        auto fed=[](Bot& b,std::vector<s::Object> bag){
+            for(auto& [tag,value]:b.w.receiver.world.character.role.fields)if(tag==36)
+                value=s::Value{s::List{s::Value{s::Object{{1,{I(100020)}},{2,{I(1)}},{3,{I(1800000)}},{4,{I(1)}}}}}};
+            b.w.receiver.world.character.role.set(18,I(20));
+            b.w.receiver.world.goods.storage.replace(0,std::move(bag));b.w.now+=12000;
+        };
+        auto uses=[](Bot& b){return std::count(b.w.sent.begin(),b.w.sent.end(),160);};
+        auto drink=[&](Bot& b,int db,I hp,I mp){   // uống một bình, server trả túi và máu, nội lực
+            const auto before=uses(b);
+            for(int i=0;i<4&&uses(b)==before;++i)b.w.tick(*b.sv);
+            check(uses(b)==before+1,"gửi 160 cho bình db="+std::to_string(db));
+            b.feed(131,s::encode_direct(std::array<std::int32_t,8>{0,3,db,-1,0,2,0,0}));
+            b.message(166,"sprite_life_change_data",{{1,{I(17)}},{2,{hp}},{3,{mp}},{4,{I(0)}},{5,{I(100)}},{6,{I(100)}},{7,{I(100)}}});
+            check(b.w.tick(*b.sv,100)!=c::TickResult::failed&&!b.w.finished.empty()&&b.w.finished.back().first==c::RequestPhase::confirmed&&
+                  b.w.finished.back().second.find("db="+std::to_string(db)+";")!=std::string::npos,"xác nhận bằng số liệu server db="+std::to_string(db));
+        };
+        Bot only(38,20,mana);fed(only,{bag_row(9011,111,3)});drink(only,9011,20,60);   // máu cũng thấp nhưng túi chỉ có bình nội lực
+        Bot both(38,20,mana);fed(both,{bag_row(9002,100,3),bag_row(9011,111,3)});
+        drink(both,9002,90,20);drink(both,9011,90,60);                                 // máu trước, rồi nội lực, không chờ hết 5 giây
+        // Vừa hồi sinh ở thôn 6, nhiệm vụ săn còn đó, hết bình nội lực: mua lại 111.
+        Bot shop(6,100,mana+R"(,"potion_stock":5)");shop.d->shop.push_back({6,6782,201,203,681,111,10,"bound_silver"});
+        fed(shop,{bag_row(9001,128,5),bag_row(9002,100,5)});
+        shop.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});shop.w.tick(*shop.sv);
+        check(shop.buyer.goals.size()==1&&shop.buyer.goals[0].offer.item==111&&shop.buyer.goals[0].count==5,"ở thôn, hết bình nội lực: mua lại");
     }
     {   // Contract trang-bi-theo-cap: supplies_short theo ngưỡng mua lại, kể cả khi không săn quái và chưa đủ tiền.
         const std::string food=R"("food_buy":true,"food_min":2,"food_batch":5,"supply_only_when_hunting":true,"potion":false)";

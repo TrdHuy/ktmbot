@@ -255,6 +255,35 @@ int main(int argc,char** argv){
         check(d.packets.empty()&&d.rows().empty(),"active potion buff never stacks");});
     run("food_margin_at_or_above_potion_tick_blocks",[]{Driver d;d.policy.food_growth[100020]={{0,100}};d.set_buffs(100020);d.tick(100);
         check(d.packets.empty()&&d.rows().empty(),"potion tick must exceed food tick to be provable");});
+    // KiemTheMobile#308: đang no vẫn uống bình nội lực, chứng minh bằng một nhịp hồi vượt mức thức ăn; đòn đánh tiêu nội lực trong lúc chờ.
+    auto thirsty=[&](Driver& d){fed(d);d.policy.mana_growth[100020]={{0,15},{30,30}};d.receiver.world.character.role.set(16,200);};
+    run("food_buff_allows_mana_potion",[&]{Driver d(true);thirsty(d);d.start();
+        check(d.row().before.find("item=111;")!=std::string::npos,"mana potion under food");
+        d.bag(110,1,5002);d.health(111,200,60);d.tick(112);d.confirmed();
+        check(d.row().receipt.find("resource=1;")!=std::string::npos&&
+              d.row().receipt.find("proof=consumption-and-tick-above-food;food-margin=15")!=std::string::npos,"mana proof recorded");});
+    run("food_tick_alone_is_not_mana_proof",[&]{Driver d(true);thirsty(d);d.start();d.bag(110,1,5002);d.health(111,200,40);d.tick(112);
+        check(d.row().status=="pending","food tick alone");d.expire(true);});
+    run("mana_rise_still_needs_the_bag",[&]{Driver d(true);thirsty(d);d.start();d.health(111,200,60);d.tick(112);d.expire(false);});
+    for(bool food:{true,false})run(food?"mana_spent_while_fed":"mana_spent_without_food",[&]{Driver d(true);thirsty(d);
+        if(!food)std::erase_if(d.receiver.world.character.role.fields,[](const auto& f){return f.first==36;}),
+            d.receiver.world.character.role.fields.emplace_back(36,s::Value{s::List{}});
+        d.start();d.bag(110,1,5002);d.health(111,200,0);d.tick(112);check(d.row().status=="pending","hit spent mana");
+        d.health(113,200,20);d.tick(114);d.confirmed();});   // 20 còn thấp hơn 25 lúc uống nhưng nhịp hồi vượt 15
+    run("mana_spent_faster_than_restored_closes_by_bag",[&]{Driver d(true);thirsty(d);d.policy.reply_ms=15000;d.tick(100);
+        d.bag(110,1,5002);d.health(4000,200,10);d.tick(4001);check(d.row().status=="pending","potion buff still running");
+        d.health(5100,200,5);d.tick(5101);d.expect_reconciled(c::RequestPhase::confirmed);});
+    run("mana_silent_server_then_use_again",[&]{Driver d(true);thirsty(d);d.start();d.expire(false);d.tick(d.deadline+1);
+        check(d.packets.size()==2&&d.rows().back().before.find("item=111;")!=std::string::npos,"dropped mana potion used again");});
+    run("health_then_mana_without_waiting",[&]{Driver d(true);thirsty(d);d.receiver.world.character.role.set(16,40);d.start();
+        d.bag();d.health(111,110,30);d.tick(112);check(d.rows().back().status=="confirmed","HP first");
+        d.tick(1100);check(d.packets.size()==2&&d.rows().back().before.find("item=111;")!=std::string::npos,"mana while HP buff runs");
+        d.bag(1110,1,5002);d.health(1111,115,80);d.tick(1112);check(d.rows().back().status=="confirmed","mana confirmed");
+        d.tick(5611);check(d.packets.size()==2,"HP buff gap kept");d.tick(5612);
+        check(d.packets.size()==3&&d.rows().back().before.find("item=100;")!=std::string::npos,"HP again while mana buff runs");});
+    run("potion_buff_blocks_only_its_resource",[&]{Driver d(true);thirsty(d);d.policy.food_growth[100021]={{0,100}};d.policy.mana_growth[100021]={{0,0}};
+        d.receiver.world.character.role.set(16,40);d.set_buffs(100021);d.start();
+        check(d.row().before.find("item=111;")!=std::string::npos,"HP buff leaves mana potion usable");});
     run("missing_typed_vitals",[]{Driver d;std::erase_if(d.receiver.world.character.role.fields,[](const auto& p){return p.first==17;});
         d.tick(100);check(d.packets.empty()&&d.rows().empty(),"missing max HP is not guessed");});
     run("malformed_buff_snapshot",[]{Driver d;std::erase_if(d.receiver.world.character.role.fields,[](const auto& p){return p.first==36;});
