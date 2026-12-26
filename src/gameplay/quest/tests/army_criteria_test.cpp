@@ -290,6 +290,19 @@ int main(){try{
         for(int i=0;i<4&&r.hunter.goals.empty();++i)(void)r.tick();
         check(r.hunter.goals.size()>=1&&!r.replied(3),"cấp 29: vẫn săn");
     }
+    {   // Hủy xong server mở hội thoại báo tin không có lựa chọn, tới trước 139: không phải menu, bấm lại NPC rồi nhận (#316).
+        Rig r(data(),"",8,205,200,active(79,7000,3),55);
+        check(r.tick_until_sent(0),"bấm NPC");
+        r.dialog(11,{31,3,4},text(3,0));
+        check(r.tick_until_sent(1)&&r.last_choice()==3,"hủy");
+        r.dialog(12,{},"Hủy nhiệm vụ thành công");
+        r.task_progress(79,7000,-1);
+        const auto n=r.sent.size();
+        check(r.tick_until_sent(n)&&r.sent.back()==50004&&r.ready(),"hội thoại báo tin: bấm lại NPC, không tạm thôi");
+        r.dialog(13,{1,4},text(3,1));
+        const auto m=r.sent.size();
+        check(r.tick_until_sent(m)&&r.last_choice()==1,"menu mới: nhận nhiệm vụ");
+    }
     {   // Đã hủy 5/5 hôm nay với army_cancel_max 5: không hủy nữa, tạm thôi.
         Rig r(data(),"",8,205,200,active(78,7378,0));
         check(r.tick_until_sent(0),"bấm NPC");
