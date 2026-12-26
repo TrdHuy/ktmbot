@@ -100,7 +100,7 @@
     "pirate_unfit": {
       "type": "string", "x-group": "hai_tac", "x-kind": "behavior", "enum": ["cancel", "skip"], "x-enum-labels": {"cancel": "Hủy để server giao nhiệm vụ khác (mất 1 lượt)", "skip": "Giữ nhiệm vụ, tạm thôi Hải Tặc"},
       "x-label": "Gặp nhiệm vụ không làm được",
-      "description": "Nhiệm vụ không làm được là loại mục tiêu chưa hỗ trợ, không có đường tới map hoặc map quá nguy hiểm so với cấp. cancel thì hủy ở NPC, mất một lượt. skip thì giữ nhiệm vụ và xét lại sau pirate_recheck_ms. Thua hải tặc không thuộc trường hợp này: xem pirate_lose_max."
+      "description": "Nhiệm vụ không làm được là loại mục tiêu chưa hỗ trợ, không có đường tới map hoặc map quá nguy hiểm so với cấp. cancel thì hủy ở NPC, mất một lượt. skip thì giữ nhiệm vụ và xét lại sau pirate_recheck_ms. Thua hải tặc không thuộc trường hợp này: xem pirate_stronger_percent."
     },
     "pirate_cancel_max": {
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 0, "maximum": 6, "x-unit": "lần",
@@ -122,15 +122,15 @@
       "x-label": "Một trận đánh tối đa",
       "description": "Từ đòn đầu của bot trúng hải tặc, quá khoảng này mà nó chưa chết thì tính là một lần thua và bot dừng đánh. Hải tặc hồi máu mỗi 5 giây nên bot quá yếu sẽ đánh mãi không xong (MonsterDeadHelper.cs:204-226)."
     },
-    "pirate_lose_max": {
-      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 1, "maximum": 20, "x-unit": "lần",
-      "x-label": "Thua mấy lần thì đi nâng sức mạnh",
-      "description": "Thua là chết giữa trận hoặc quá pirate_fight_max_ms. Thua cùng một nhiệm vụ từng này lần thì bot giữ nhiệm vụ, thôi Hải Tặc để hoạt động khác lên cấp, mua và cường hóa đồ; chỉ đánh lại khi đã mạnh hơn lúc thua (cấp, máu tối đa hoặc đồ đang mặc). Mỗi lần thua ghi log cấp, đồ, sát thương gây ra và nhận vào."
+    "pirate_stronger_percent": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 5, "maximum": 500, "x-unit": "%",
+      "x-label": "Mạnh hơn bao nhiêu mới đánh lại",
+      "description": "Thua một lần là bot không đánh lại y như cũ. Bot chỉ đánh lại khi cấp, máu tối đa hoặc đồ đã đổi và sức mạnh đo được (sát thương mỗi giây nhân máu tối đa) cao hơn lần thua ít nhất chừng này phần trăm."
     },
-    "pirate_round_max": {
-      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 1, "maximum": 20, "x-unit": "đợt",
-      "x-label": "Thua mấy đợt thì dừng hẳn",
-      "description": "Một đợt là pirate_lose_max lần thua. Đã mạnh lên và đánh lại mà vẫn thua đủ từng này đợt với cùng một nhiệm vụ thì bot dừng hẳn Hải Tặc, báo lý do kèm số liệu, chờ người vận hành đổi config hoặc bật lại bot."
+    "pirate_weak_max_ms": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 600000, "maximum": 604800000, "x-unit": "ms",
+      "x-label": "Chờ mạnh lên tối đa",
+      "description": "Thua rồi mà quá khoảng này vẫn chưa đủ mạnh để đánh lại thì coi là hết hướng: bot dừng hẳn Hải Tặc, báo số liệu từng lần thua, chờ người vận hành đổi config hoặc bật lại bot. Các hoạt động khác vẫn chạy."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",

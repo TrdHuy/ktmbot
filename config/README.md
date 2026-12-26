@@ -167,8 +167,8 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 | `pirate_recheck_ms` | hai_tac | `3600000` | Như `army_recheck_ms`: bot không biết múi giờ máy chủ |
 | `pirate_wait_max_ms` | hai_tac | `900000` | Bằng ba lần thời gian hồi sinh 300 giây của hải tặc |
 | `pirate_fight_max_ms` | hai_tac | `3600000` | Ước lượng từ log: bot cấp 47 gây khoảng 280 máu mỗi giây, 507.800 máu mất 30–50 phút |
-| `pirate_lose_max` | hai_tac | `3` | Bằng `weak_deaths`, nên Outfitter cũng coi bot là yếu khi ba lần chết gần nhau |
-| `pirate_round_max` | hai_tac | `3` | Ba lần mạnh lên rồi vẫn thua thì báo người vận hành |
+| `pirate_stronger_percent` | hai_tac | `20` | Đủ lớn để không nhầm với dao động khi đo: cùng một bot đo hai lần ra 272 và 293 máu mỗi giây, lệch 8% |
+| `pirate_weak_max_ms` | hai_tac | `86400000` | Một ngày làm hoạt động khác mà không mạnh thêm 20% thì báo người vận hành |
 
 Không thành khóa: lựa chọn "Hoàn Thành nhanh (300 đồng)" (2525), bot không bao giờ chọn; cấp 50, uy danh 20 và 6 lượt là luật
 server.
@@ -370,7 +370,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | route_order |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
 | `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel, 5, false, 3600000 |
-| `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | false, 0, cancel, 2, 3600000, 900000, 3600000, 3, 3 |
+| `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | false, 0, cancel, 2, 3600000, 900000, 3600000, 20, 86400000 |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
 | `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:12-16` | true, 2, 5, bound, true |
 | `potion` | binh | `behavior.hpp:17` | true |

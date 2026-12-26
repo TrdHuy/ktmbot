@@ -275,38 +275,38 @@ int main(){try{
         check(!r.replied(3)&&!r.replied(2525)&&!r.ready(),std::string("không hủy, tạm thôi: ")+off);
     }
     const auto fight=[](const std::string& extra){return Rig(data(),extra,88,250,250,active(77,6000,0));};
-    {   // Thua vì chết: ghi số liệu của trận, đánh lại; đủ pirate_lose_max thì nghỉ tới khi mạnh hơn; đủ pirate_round_max thì dừng.
-        auto r=fight(R"("pirate_lose_max":2,"pirate_round_max":2)");
+    {   // Thua một lần là đổi hướng: không đánh lại y như cũ. Chỉ đánh lại khi có thứ đã đổi VÀ mạnh hơn đủ 20%.
+        auto r=fight(R"("pirate_stronger_percent":20,"pirate_weak_max_ms":600000)");
+        check(r.ready(),"chưa thua: đánh");
         auto out=r.log([&]{r.die();});
-        for(const char* part:{"pirate=LOSE","task=6000","monster=3003","why=death","losses=1/2","round=1/2","level=50","hp-max=100",
-                              "gear=","dealt=1000","taken=100","taken-max=100","taken-other=0","boss-hp-left=506800"})
+        for(const char* part:{"pirate=LOSE","task=6000","monster=3003","why=death","attempt=1","level=50","hp-max=100","gear=","strength=",
+                              "dealt=1000","taken=100","taken-max=100","taken-other=0","boss-hp-left=506800","pirate=WEAK"})
             check(has(out,part),std::string("log thua thiếu ")+part+"\n"+out);
-        check(r.ready(),"thua chưa đủ lần: đánh lại");
+        check(!r.ready(),"thua một lần: không đánh lại y như cũ");
+        r.now+=300000;check(!r.ready(),"chờ lâu không phải là mạnh hơn");
+        r.set(5,51);check(!r.ready(),"lên cấp mà sức mạnh đo được chưa tăng đủ 20%: chưa đánh");
+        r.set(17,115);check(!r.ready(),"mới hơn 15%: chưa đánh");
+        r.set(17,125);check(r.ready(),"hơn 25%: đánh lại");
+        out=r.log([&]{(void)r.tick();});
+        check(has(out,"pirate=RETRY")&&has(out,"level:50>51")&&has(out,"hp-max:100>125"),"ghi lần này khác lần trước ở đâu\n"+out);
         out=r.log([&]{r.die();});
-        check(has(out,"losses=2/2")&&has(out,"pirate=WEAK"),"đủ một đợt: WEAK\n"+out);
-        r.now+=86400000;
-        check(!r.ready(),"chưa mạnh hơn thì không đánh lại, dù chờ lâu");
+        check(has(out,"attempt=2")&&!r.ready(),"thua lần nữa: lại phải mạnh hơn lần này\n"+out);
         check(!r.replied(3),"thua không phải lý do để hủy");
-        r.set(5,51);check(r.ready(),"lên cấp: đánh lại");
-        out=r.log([&]{r.die();r.die();});
-        check(has(out,"round=2/2")&&has(out,"pirate=STOP reason=too-strong"),"đủ đợt: STOP\n"+out);
-        r.set(5,52);r.now+=86400000;
-        check(!r.ready()&&!r.pirate->status().reason.empty(),"đã dừng hẳn: mạnh hơn cũng không tự đánh lại, có lý do");
+        out=r.log([&]{r.now+=600000;r.feed_event(106,{});});   // WEAK thì bộ não không tick, chỉ còn observe
+        check(has(out,"pirate=STOP reason=no-option")&&has(out,"losses=2")&&has(out,"pirate=LOSS-HISTORY"),"hết hướng: dừng, kèm số liệu\n"+out);
+        r.set(17,1000);
+        check(!r.ready()&&!r.pirate->status().reason.empty(),"đã dừng hẳn: chờ người vận hành, có lý do");
         r.pirate->set_behavior_config(cfg());check(r.ready(),"config mới: xét lại");
     }
-    {   // Máu tối đa cao hơn cũng là mạnh hơn.
-        auto r=fight(R"("pirate_lose_max":1)");(void)r.log([&]{r.die();});
-        check(!r.ready(),"WEAK");r.set(17,150);check(r.ready(),"máu tối đa tăng: đánh lại");
-    }
     {   // Quá thời gian một trận: thua, dừng Hunter.
-        auto r=fight(R"("pirate_fight_max_ms":60000,"pirate_lose_max":1)");
+        auto r=fight(R"("pirate_fight_max_ms":60000)");
         r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();
         const auto stops=r.hunter.stops;
         const auto out=r.log([&]{r.now+=60000;(void)r.tick();});
         check(has(out,"why=timeout")&&r.hunter.stops>stops&&!r.ready(),"quá pirate_fight_max_ms: thua\n"+out);
     }
     {   // Người khác đánh đòn cuối: không tính thua.
-        auto r=fight(R"("pirate_lose_max":1)");
+        auto r=fight("");
         const auto out=r.log([&]{
             r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();
             r.hit(99,500,600,0);r.receiver.world.population.monsters.erase(500);

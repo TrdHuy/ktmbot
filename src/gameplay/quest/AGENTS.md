@@ -243,33 +243,48 @@ Hành vi:
 - `set_active(false)`, `focus()`, vết, `io.start`/`io.finish`: như Nghĩa Quân. Ý định: `pirate.talk`, `pirate.accept`,
   `pirate.turnin`, `pirate.cancel`.
 
-Khi thua (đếm theo từng nhiệm vụ, về 0 khi trả xong hoặc có nhiệm vụ khác):
+Khi thua: **thua một lần là phải đổi hướng, không bao giờ đánh lại y như cũ.** Nhớ theo từng nhiệm vụ, xóa khi trả xong hoặc có
+nhiệm vụ khác.
 
 - **Trận** bắt đầu ở đòn đầu của bot trúng hải tặc của nhiệm vụ (actor có mã `target_id`), hết khi nó chết hoặc bot thua. Đi đường
   và chờ hồi sinh không tính vào trận.
-- **Thua** khi bot chết giữa trận (`why=death`), hoặc trận dài quá `pirate_fight_max_ms` (`why=timeout`, bot gọi `Hunter::stop`).
-  Phải nhận ra cái chết trong `observe`, vì lúc chết Sống sót giữ nhịp và hoạt động không được tick.
-- Người khác đánh đòn cuối (hải tặc chết, `reply_ms` sau tiến độ vẫn chưa đủ): log `pirate=STOLEN`, không tính thua, chờ con sau.
-- Thua chưa tới `pirate_lose_max`: hồi sinh rồi đánh lại.
-- Đủ `pirate_lose_max` lần: hết một **đợt**, vào **WEAK**: giữ nhiệm vụ, `ready` sai để hoạt động khác lên cấp và Outfitter
-  mua, cường hóa đồ. Chỉ `ready` lại khi đã **mạnh hơn** lúc vào WEAK: cấp cao hơn, máu tối đa (RoleData 17) cao hơn, hoặc món
-  đang mặc hay cấp cường hóa của nó đã đổi. Hết giờ không đủ để đánh lại.
-- Đủ `pirate_round_max` đợt với cùng nhiệm vụ: vào **STOP**, `ready` sai tới khi có config mới hoặc bật lại bot.
-  `status().reason` ghi rõ để dashboard hiện. Bộ đếm chỉ nằm trong bộ nhớ: bật lại bot là đếm lại từ đầu.
-- Config mới xóa tạm thôi, WEAK, STOP và mọi bộ đếm.
+
+| Chuyện xảy ra | Tính là thua | Vì sao |
+|---|---|---|
+| Bot chết giữa trận | Có, `why=death` | Bot không chịu nổi; quay lại y như cũ thì chết tiếp |
+| Trận dài quá `pirate_fight_max_ms` | Có, `why=timeout`; bot gọi `Hunter::stop` | Bot không hạ nổi; đánh thêm cũng vậy |
+| Người khác đánh đòn cuối | Không, log `pirate=STOLEN` | Không nói gì về sức của bot; chờ con sau, vẫn bị `pirate_wait_max_ms` chặn |
+| Bot chết ngoài trận (trên đường, quái khác) | Không | Chưa đánh hải tặc; Sống sót xử lý như thường |
+| Mất kết nối, người vận hành tắt | Không | Không phải kết quả trận |
+
+- Phải nhận ra cái chết trong `observe`, vì lúc chết Sống sót giữ nhịp và hoạt động không được tick.
+- **Sức mạnh đo được** `strength = dps × hp-max`: `dps` là sát thương bot gây lên quái chia cho thời gian giao tranh, lấy trên tối
+  đa 5 phút giao tranh gần nhất (hai đòn cách nhau quá 10 giây thì không tính khoảng giữa); `hp-max` là RoleData 17. Hai số nhân
+  nhau vì thắng hay thua là so thời gian hạ hải tặc với thời gian sống sót.
+- Thua thì ghi lại `strength`, cấp, máu tối đa, đồ đang mặc, rồi vào **WEAK**: giữ nhiệm vụ, `ready` sai, để hoạt động khác lên cấp
+  và Outfitter mua, cường hóa đồ. Contract nối tiếp thêm hướng tìm đội.
+- Chỉ đánh lại khi đủ **cả hai**: có ít nhất một thứ đã đổi so với lần thua (cấp, máu tối đa, món đang mặc hoặc cấp cường hóa), và
+  `strength` ≥ lần thua có `strength` lớn nhất × (1 + `pirate_stronger_percent` / 100). Điều kiện đầu chặn trường hợp chỉ là số đo
+  dao động. Chờ lâu không đủ để đánh lại. Lúc đánh lại ghi `pirate=RETRY` nêu đã đổi gì.
+- **Hết hướng**: ở WEAK liên tục quá `pirate_weak_max_ms` mà chưa đủ mạnh thì vào **STOP**: `ready` sai tới khi có config mới hoặc bật
+  lại bot, `status().reason` ghi rõ để dashboard hiện, và log lại số liệu từng lần thua. Xét việc này trong `observe`, vì hoạt động không sẵn sàng thì
+  bộ não không tick. Không cần trần số lần thua: mỗi lần
+  đánh lại đòi mạnh hơn hẳn, nên không thể lặp vô hạn.
+- Config mới xóa tạm thôi, WEAK, STOP và các lần thua đã nhớ. Bộ nhớ này chỉ có trong phiên: bot không tự đăng nhập lại, nên chỉ
+  mất khi người vận hành bật lại bot.
 
 Log (mỗi dòng một sự kiện, khóa cố định để thống kê):
 
 - `pirate=ACCEPT task= db= left=<N>`, `pirate=TURNIN task=`, `pirate=PASS task= left= exp=`, `pirate=CANCEL task= reason=`,
   `pirate=PAUSE reason= until=`, `pirate=BLOCKED reason=`, `pirate=STOLEN task= monster=`.
 - `pirate=WIN` và `pirate=LOSE` có cùng số liệu của trận: `task= monster= level= hp-max= gear=<mã món>+<cấp cường hóa>,...
-  seconds= dealt= dps= taken= taken-max= taken-other= boss-hp-start= boss-hp-left=`; `LOSE` thêm `why= losses=<n>/<max>
-  round=<n>/<max>`. `dealt` là tổng sát thương bot gây lên hải tặc, `taken` là hải tặc gây lên bot, `taken-max` là đòn nặng
+  strength= seconds= dealt= dps= taken= taken-max= taken-other= boss-hp-start= boss-hp-left=`; `LOSE` thêm `why= attempt=<n>`. `dealt` là tổng sát thương bot gây lên hải tặc, `taken` là hải tặc gây lên bot, `taken-max` là đòn nặng
   nhất, `taken-other` là quái khác gây lên bot; lấy từ kết quả đòn server gửi (45014).
-- `pirate=WEAK task= round= level= hp-max=` và `pirate=STOP reason=too-strong task= monster= level= hp-max=`.
+- `pirate=WEAK task= strength= need=`, `pirate=RETRY task= attempt= changed=<tên>:<cũ>><mới>,... strength=<cũ>><mới>`.
+- `pirate=STOP reason=no-option task= monster= losses=<n>`, kèm một dòng `pirate=LOSS-HISTORY` cho mỗi lần thua (cùng số liệu `LOSE`).
 
 Khóa hành vi: `activity_pirate` (bộ não), `pirate_max_per_day`, `pirate_unfit`, `pirate_cancel_max`, `pirate_recheck_ms`,
-`pirate_wait_max_ms`, `pirate_fight_max_ms`, `pirate_lose_max`, `pirate_round_max`, cùng các khóa chung như Nghĩa Quân. Cấp, uy danh
+`pirate_wait_max_ms`, `pirate_fight_max_ms`, `pirate_stronger_percent`, `pirate_weak_max_ms`, cùng các khóa chung như Nghĩa Quân. Cấp, uy danh
 20, 6 lượt, mã lựa chọn và chữ "Tổng số lượt còn lại" là luật server, thành hằng có trích dẫn.
 
 Tiêu chí xong (cờ `KTMBOT_PIRATE_CRITERIA`; PR cài đặt bỏ điều kiện): `tests/pirate_criteria_test.cpp` (CTest
