@@ -14,7 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from behavior import follow, searching
+from behavior import follow, mount_need, searching
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -112,6 +112,7 @@ class Log:
 
     def reset_facts(self):
         self.online, self.ended, self.named = {}, {}, False
+        self.mount = {}     # bot -> còn thiếu gì để mua ngựa (KiemTheMobile#287)
         self.blocked = {}   # bot -> lý do chính tuyến đứng yên và từ lúc nào (#249)
         self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
         self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
@@ -181,6 +182,8 @@ class Log:
             self.searching.pop(match[1], None)
             self.selling.pop(match[1], None)
         if owner:
+            if text.startswith('main-mount='):
+                self.mount[owner] = mount_need(text)
             old = self.blocked.get(owner, {}).get('reason')
             reason, self.selling[owner] = follow((old, self.selling.get(owner)), text)
             if reason is None:
@@ -401,6 +404,7 @@ class Source:
             item['state'] = self.state(item)
             item['stale'] = self.stale(item)
             item['blocked'] = worker.blocked.get(bot) if item['state'] == 'online' else None
+            item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
             item['searching'] = worker.searching.get(bot) if item['state'] == 'online' else None
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)

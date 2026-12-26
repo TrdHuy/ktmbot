@@ -158,7 +158,7 @@ Còn khác đường cũ: `interrupted` không mang `now_ms` nên Mover dùng nh
 Bộ não dựng `mount::make_rider` trước Mover, đưa Rider cho Mover, Hunter, Survival; Rider hỏi ngược `Hunter::needs_foot` và trạng thái
 khống chế (`SharedClicks::can_act`). Rider đang chờ server thì nhịp đó chỉ tick Rider rồi trả `working`: nhật ký mỗi lúc một ý định, chờ
 tối đa `mount_reply_ms`. Hết hạn thì `judge_live` so `want` với thẻ 54: bằng nhau là `confirmed`, khác là `rejected`, nên
-`mount.toggle` không bao giờ treo. Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
+`mount.toggle` không bao giờ treo. Trong giờ hẹn Hải Tặc mà bot tới được, hoặc khi ở đội tự lập, bộ não báo `supplies_short` cho Outfitter: không đi đổi bạc mua ngựa, mua đồ danh vọng, cường hóa. Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
 
 ## Contract dùng
 

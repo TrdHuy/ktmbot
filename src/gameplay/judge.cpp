@@ -1,4 +1,5 @@
 #include "judge.hpp"
+#include "mount/contract/mount.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -136,6 +137,15 @@ struct Judge {
         if (now == *had + *quantity && *money == *balance - *cost) return yes(why);
         return now == *had && *money == *balance ? no(why) : unknown("goods-and-money-disagree;" + why);
     }
+    IntentVerdict exchanged() const {
+        const auto amount = before.number("amount"), silver = before.number("before-silver"), bound = before.number("before-bound"),
+                   prestige = before.number("before-prestige");
+        if (!amount || !silver || !bound || !prestige) return missing();
+        const auto why = kv("silver-before", *silver) + ";" + kv("silver-now", role(7)) + ";" + kv("bound-before", *bound) + ";" +
+                         kv("bound-now", role(41)) + ";" + kv("prestige-before", *prestige) + ";" + kv("prestige-now", role(47));
+        if (role(7) >= *silver + *amount) return yes(why);
+        return role(41) >= *bound && role(47) >= *prestige ? no(why) : unknown("paid-without-silver;" + why);
+    }
     IntentVerdict sold() const {
         const auto db = before.number("db"), balance = before.number("before-balance"), gain = before.number("gain"), money = wallet();
         if (!db) return missing();
@@ -245,7 +255,7 @@ constexpr std::array ended_with_session{
     std::string_view{"main.quest.shop-open"}, std::string_view{"main.quest.shop-select"}, std::string_view{"army.talk"},
     std::string_view{"army.accept"}, std::string_view{"pirate.talk"}, std::string_view{"pirate.accept"},
     std::string_view{"build.potential"}, std::string_view{"build.skills"},
-    std::string_view{"b6.party"}, std::string_view{"b6.clan"}};
+    std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"}};
 } // namespace
 
 IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session::World& world) {
@@ -262,6 +272,7 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "main.quest.use-item") return j.used_item();
     if (op == "economy.buy") return j.bought();
     if (op == "economy.sell") return j.sold();
+    if (op == "economy.exchange") return j.exchanged();
     if (op == "economy.equip" || op == "economy.unequip") return j.worn(op == "economy.equip");
     if (op == "economy.enhance") return j.enhanced();
     if (op == "economy.craft") return j.crafted();
@@ -291,6 +302,8 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
     if (op == "main.quest.use-item") return settle("quest-progress-stops-reuse");
     // Mua: Buyer đếm lại túi trước mỗi lần mua. Tới muộn: dư nhiều nhất một lượt mua, trong trần buy_max_spend.
     if (op == "economy.buy") return settle("one-more-batch");
+    // Đổi bạc: Outfitter không đổi nữa trong phiên và chỉ đổi khi bạc thường còn thiếu. Tới muộn: có thêm bạc thường, không mất gì.
+    if (op == "economy.exchange") return settle("silver-reread");
     // Chế: Crafter lập lại kế hoạch từ túi trước mỗi lần chế. Tới muộn: dư nhiều nhất một lượt chế.
     if (op == "economy.craft") return settle("one-more-batch");
     // Nhặt: Looter bỏ qua món rơi đó; tới muộn thì chỉ có thêm món trong túi.
@@ -304,6 +317,13 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
     for (std::string_view free : {"economy.npc-open", "economy.shop-open", "economy.shop-select", "main.quest.open", "main.quest.offer",
                                   "main.quest.turnin", "b1.recover.sit"})
         if (op == free) return Judge::no("timed-out-no-asset=1");
+    // Lên, xuống ngựa: thẻ 54 nói đang cưỡi hay không. Tới muộn thì thẻ 54 đổi theo, Rider đọc lại trước mỗi lần gửi.
+    if (op == "mount.toggle") {
+        const auto want = Before(intent.before_state).number("want");
+        const bool riding = mount::riding(world);
+        const auto why = "riding=" + std::to_string(riding);
+        return want && (*want != 0) == riding ? Judge::yes(why) : Judge::no(why);
+    }
     // Builder không cộng nữa ở cấp này; lên cấp thì hỏi lại điểm còn (50001), hoặc tính từ cấp kỹ năng server vừa gửi (45000).
     if (op == "build.potential" || op == "build.skills") return Judge::no("timed-out-asks-server-before-next=1");
     // Còn lại: con tự đóng trong cùng nhịp (đi, qua cổng, Xa Phu, đòn đánh, hái, quân doanh, vào phái, tổ đội, gia tộc).

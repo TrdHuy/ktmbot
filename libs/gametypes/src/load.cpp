@@ -840,6 +840,9 @@ void load_items(Source& source, Data& data) {
                     }
                     basic.emplace_back(number_or(c, "Index", 0), std::move(p));
                 }
+                else if (c.name == "RiderProp") {
+                    if (text(c, "RidePropType") == "fastwalkrun_p") d.ride_speed = std::max(number_or(c, "RidePropPA1Min", 0), 0);
+                }
                 else if (c.name == "MedicineProp")
                     d.effects.push_back({text(c, "MagicName"), number_or(c, "Value", 0), number64_or(c, "Time", 0) * 1000 / 18});
                 else if (c.name == "GreenProp") green.push_back({text(c, "MagicName"), number_or(c, "MagicLevel", 0)});

@@ -58,8 +58,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_pirate_criteria COMMAND ktmbot-gameplay-combat-pirate-criteria-test)
 endif()
-# Tiêu chí xong của contract thú cưỡi (KiemTheMobile#287); PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_MOUNT_CRITERIA)
+# Tiêu chí xong của contract thú cưỡi (KiemTheMobile#287).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-mount-test tests/mount_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-mount-test PRIVATE ktmbot_gameplay_combat)
   target_compile_definitions(ktmbot-gameplay-combat-mount-test PRIVATE

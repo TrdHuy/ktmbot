@@ -78,8 +78,10 @@ class GridMover final : public Mover {
         std::vector<geo::Position> path;   // gốc ... đích của chặng
         geo::Position target{};
         std::uint64_t sent_at=0,duration=0;
+        std::uint64_t rated_at=0;          // path, length, velocity tính từ lúc này: lúc gửi, hoặc lần tốc chạy đổi gần nhất
         double velocity=0,length=0;
         std::int64_t speed=0;
+        bool slow=false;                   // lúc gửi đã cạn thể lực: đi bộ, vận tốc chia 2
     };
     std::shared_ptr<const contracts::GameData> data_;
     Grids grids_;
@@ -104,6 +106,13 @@ class GridMover final : public Mover {
     // Map bot đã chết khi đi xuyên qua (không phải map đích) -> cấp lúc chết. Chặng sau tránh đi xuyên qua map đó khi
     // cấp chưa vượt cấp lúc chết, nếu còn đường khác (dữ liệu quan sát từ server, không phải danh sách tay).
     std::map<int,int> deaths_;
+    // Thú cưỡi (AGENTS.md mục "Thú cưỡi"). beyond_: quãng ước lượng của các map sau chặng đang đi; mounting_: đang chờ Rider.
+    Ports ports_;
+    double beyond_=0;
+    double rest_=0;       // phần sau điểm cuối của C107 đang đi: đoạn bị cắt theo move_wait_ms + beyond_
+    bool mounting_=false;
+    std::uint64_t ride_check_at_=0;
+    static constexpr std::uint64_t ride_check_ms=500,ride_retry_ms=5000;
     std::string last_route_;
     std::uint64_t generation_=0;
     // Cạnh NPC vừa hỏng (main-travel=REJECTED): bỏ tới khi đổi cấp hoặc hết phiên.
@@ -216,7 +225,24 @@ class GridMover final : public Mover {
         if(!std::isfinite(ms)||ms>double(UINT32_MAX))return {};
         return std::uint64_t(ms);
     }
-    // Vị trí trên đường sau ms mili giây, như client nội suy từng đoạn (GSprite_Moving.cs:41-69, 111-145).
+    // Tốc chạy đổi giữa đường (server gỡ ngựa hết hạn, bùa): server và client đi phần còn lại với tốc mới mà không cần C107 mới
+    // (KTStoryBoardLogic.cs:129, Motion::integrate), nên tính lại phần còn lại từ vị trí dự tính lúc này.
+    void rerate(const GameIo& io){
+        auto& w=*walk_;const auto now=io.now_ms;const auto speed=io.view.server_state->character.role.number(50);
+        if(speed==w.speed||speed<=0||now<w.rated_at||now-w.sent_at>=w.duration)return;
+        geo::Motion motion;motion.walking=w.slow;
+        const double velocity=motion.velocity(int(speed)),gone=w.velocity*double(now-w.rated_at)/1000;
+        const double left=std::max(0.0,w.length-gone);
+        const auto wait=walk_ms(left,velocity);
+        if(!wait)return;
+        const auto at=along(w,now-w.rated_at).first;
+        std::size_t next=1;
+        for(double sum=0;next+1<w.path.size();++next){sum+=(w.path[next]-w.path[next-1]).length();if(sum>gone)break;}
+        w.path.erase(w.path.begin(),w.path.begin()+std::ptrdiff_t(next));w.path.insert(w.path.begin(),at);
+        std::cout<<"main-move-speed "<<head()<<" speed="<<w.speed<<">"<<speed<<" left="<<int(left)<<" wait-ms="<<*wait<<"\n"<<std::flush;
+        w.speed=speed;w.velocity=velocity;w.length=left;w.rated_at=now;w.duration=now-w.sent_at+*wait;
+    }
+    // Vị trí trên đường sau ms mili giây kể từ rated_at, như client nội suy từng đoạn (GSprite_Moving.cs:41-69, 111-145).
     static std::pair<geo::Position,int> along(const Walk& w,std::uint64_t ms){
         double left=w.velocity*double(ms)/1000.0;int heading=-1;
         for(std::size_t i=1;i<w.path.size();++i){
@@ -286,11 +312,29 @@ class GridMover final : public Mover {
             if(by!=161){reason_.clear();return TickResult::working;}
             return walk_again(io,"server kéo về vị trí "+std::to_string(role.number(13))+","+std::to_string(role.number(14))+" (161)");
         }
-        const auto elapsed=now>w.sent_at?now-w.sent_at:0;
+        rerate(io);
+        const auto elapsed=now>w.sent_at?now-w.sent_at:0,rated=now>w.rated_at?now-w.rated_at:0;
         const bool done=elapsed>=w.duration;
+        if(!done&&!stop_&&!retarget_&&ports_.rider&&now>=ride_check_at_&&io.budget.can_dispatch(view)){
+            // Vừa hết khóa 15 giây mà quãng còn lại vẫn đáng cưỡi: dừng như client (C413), nhịp sau lên ngựa rồi đi tiếp.
+            ride_check_at_=now+ride_check_ms;
+            if(ports_.rider->worth_mounting(io,std::max(0.0,w.length-w.velocity*double(rated)/1000)+rest_)){
+                auto [pos,heading]=along(w,rated);place(io,pos,heading);
+                auto stop=ktmcore::session::Outgoing{io.schema,view.session.role_id,true}.stop(
+                    role.number(13),role.number(14),role.number(15),server_ms());
+                if(!stop){fail("core stop schema unavailable");return TickResult::failed;}
+                if(!predicted(io,contracts::RequestPhase::superseded,"superseded;by=mount",elapsed)){
+                    fail("walk mount journal rejected");return TickResult::failed;
+                }
+                if(!io.send(stop->command,stop->body)){fail("stop send failed; no replay");return TickResult::failed;}
+                std::cout<<"main-step=SUPERSEDED "<<head()<<" kind=move by=mount"<<spot(io)<<"\n"<<std::flush;
+                walk_.reset();mounting_=true;ride_check_at_=now+ride_retry_ms;
+                return TickResult::working;
+            }
+        }
         if(!done&&(stop_||retarget_)){
             if(!io.budget.can_dispatch(view))return TickResult::working;
-            auto [pos,heading]=along(w,elapsed);
+            auto [pos,heading]=along(w,rated);
             place(io,pos,heading);
             if(stop_){
                 // Dừng tay như client: C413 tại vị trí đang tin (KTLeaderMovingManager.cs:384-419, TCPGame.cs:495-516).
@@ -313,7 +357,7 @@ class GridMover final : public Mover {
             walk_.reset();goal_=*retarget_;retarget_.reset();arrived_=false;reason_.clear();
             return plan_leg(io);
         }
-        if(!done){auto [pos,heading]=along(w,elapsed);place(io,pos,heading);return TickResult::working;}
+        if(!done){auto [pos,heading]=along(w,rated);place(io,pos,heading);return TickResult::working;}
         // Hết thời gian đi dự tính, không có 161: tới nơi theo cách client tin vị trí.
         place(io,w.path.back(),along(w,w.duration).second);
         if(!predicted(io,contracts::RequestPhase::confirmed,"arrival",elapsed)){fail("walk arrival journal rejected");return TickResult::failed;}
@@ -664,6 +708,12 @@ class GridMover final : public Mover {
         auto plan=plan_move(view,io.budget,terrain(grids_.at(map),search_limit()),target,limits(),
                             io.schema,now,now+move_wait_ms(),intent(io,"move"));
         if(!plan.command){reason_=plan.result.reason;goal_.reset();return TickResult::idle;}
+        const double whole=plan.command->route_distance+beyond_;
+        if(ports_.rider){
+            mounting_=ports_.rider->footing(io)==Footing::changing||
+                (ports_.rider->worth_mounting(io,whole)&&ports_.rider->mount(io));
+            if(mounting_){reason_="đang lên ngựa";return TickResult::working;}
+        }
         const double velocity=walk_velocity(role);
         auto wait=walk_ms(plan.command->route_distance,velocity);
         if(!wait||*wait>move_wait_ms()){
@@ -684,8 +734,9 @@ class GridMover final : public Mover {
         if(!wait||*wait>move_wait_ms()){reason_="route duration exceeds move_wait_ms or speed unknown";goal_.reset();return TickResult::idle;}
         std::cout<<"main-move-budget "<<head()<<" distance="<<plan.command->route_distance
                  <<" speed="<<role.number(50)<<" wait-ms="<<*wait<<"\n"<<std::flush;
-        Walk w;w.request=plan.command->request;w.map=map;w.target=target;w.sent_at=now;w.duration=*wait;
-        w.velocity=velocity;w.speed=role.number(50);w.length=plan.command->route_distance;
+        Walk w;w.request=plan.command->request;w.map=map;w.target=target;w.sent_at=w.rated_at=now;w.duration=*wait;
+        w.velocity=velocity;w.speed=role.number(50);w.slow=geo::Motion::should_walk(int(role.number(20)),int(role.number(21)));w.length=plan.command->route_distance;
+        rest_=std::max(0.0,whole-w.length);
         w.path=plan.command->path;
         if(w.path.empty()||(w.path.front()-here).length()>0)w.path.insert(w.path.begin(),here);
         auto before=purpose()+";map="+std::to_string(map)+";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14))+
@@ -702,6 +753,14 @@ class GridMover final : public Mover {
         std::cout<<"main-step=QUEUED "<<label("move")<<"\n"<<std::flush;
         return TickResult::working;
     }
+    // Quãng đường thẳng từ cửa ra của chặng đầu tới đích, qua các map sau (đường thật chỉ dài hơn).
+    static double beyond(const RoutePlan& route,geo::Position goal){
+        double sum=0;
+        auto at=[](contracts::Point p){return geo::Position{float(p.x),float(p.y)};};
+        for(std::size_t i=0;i<route.legs.size();++i)
+            sum+=((i+1<route.legs.size()?at(route.legs[i+1].at):goal)-at(route.legs[i].arrive)).length();
+        return sum;
+    }
     TickResult plan_leg(GameIo& io){
         const auto& view=io.view;const auto now=io.now_ms;
         const auto& role=view.server_state->character.role;
@@ -712,6 +771,7 @@ class GridMover final : public Mover {
         if(!grids_.contains(map)){reason_="current map lacks verified collision metadata";goal_.reset();return TickResult::idle;}
         geo::Position target=goal;
         const MapGate* travel=nullptr;
+        beyond_=0;mounting_=false;
         if(map!=goal_->map){
             const auto route=route_for(map,here,int(role.number(5)),view.session.connection_generation,goal_->map);
             if(route.legs.empty()){
@@ -719,6 +779,7 @@ class GridMover final : public Mover {
             }
             note_plan(route,int(role.number(5)));
             const auto& leg=route.legs.front();
+            beyond_=beyond(route,goal);
             if(leg.kind==LegKind::npc_travel)return npc_leg(io,leg);
             for(const auto& g:gates())if(g.from==map&&g.gate.id==leg.gate&&g.gate.destination==leg.to_map){travel=&g;break;}
             if(!travel){reason_="planned gate missing from verified gate list";goal_.reset();return TickResult::idle;}
@@ -743,7 +804,7 @@ class GridMover final : public Mover {
         return TickResult::working;
     }
 public:
-    GridMover(std::shared_ptr<const contracts::GameData> data):data_(data),grids_(data){
+    GridMover(std::shared_ptr<const contracts::GameData> data,Ports ports):data_(data),grids_(data),ports_(ports){
         if(!data){reason_="main quest requires loaded game data";failed_=true;}
     }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
@@ -752,6 +813,7 @@ public:
         const bool same=goal_&&goal_->map==goal.map&&goal_->at.x==goal.at.x&&goal_->at.y==goal.at.y&&goal_->tolerance==goal.tolerance;
         if(same&&!failed_){goal_->why=goal.why;retarget_.reset();return true;}
         if(failed_)return false;
+        mounting_=false;   // đang chờ lên ngựa cho đích cũ: Rider tự đóng ý định của nó
         // Đang đi bộ trong cùng map: đổi đích ở nhịp kế, như client đuổi mục tiêu (contract ports.hpp).
         if(walking()&&!pending_&&!travel_){
             if(goal.map!=walk_->map||!grids_.contains(goal.map))return false;
@@ -765,6 +827,7 @@ public:
     }
     void cancel()override{
         if(walking()){stop_=true;retarget_.reset();return;}   // C413 ở nhịp kế, như client dừng
+        mounting_=false;
         if(!status().busy){goal_.reset();arrived_=false;retry_at_=0;}
     }
     [[nodiscard]] bool walking()const override{return walk_&&!failed_;}
@@ -899,12 +962,15 @@ public:
         if(goal_){goal_.reset();reason_="phiên kết thúc giữa đường";}
     }
     [[nodiscard]] CapabilityStatus status()const override{
-        return {bool(pending_)||bool(travel_)||bool(walk_)||(goal_&&std::max(retry_at_,landing_at_)>last_now_),reason_};
+        return {bool(pending_)||bool(travel_)||bool(walk_)||(goal_&&mounting_)||(goal_&&std::max(retry_at_,landing_at_)>last_now_),reason_};
     }
 };
 } // namespace
 
 std::unique_ptr<Mover> make_mover(std::shared_ptr<const ktmbot::contracts::GameData> data){
-    return std::make_unique<GridMover>(std::move(data));
+    return make_mover(std::move(data),Ports{});
+}
+std::unique_ptr<Mover> make_mover(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
+    return std::make_unique<GridMover>(std::move(data),ports);
 }
 } // namespace ktmbot::gameplay::movement

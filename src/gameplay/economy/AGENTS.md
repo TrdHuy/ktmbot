@@ -309,6 +309,14 @@ Thương Hội, đúng lựa chọn người chơi bấm, mọi cấp đều m�
 
 Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_economy_mount`).
 
+Cài đặt:
+
+- Mặc Mã bài trong túi không cần dịp mua: ngựa được tặng giữa phiên được mặc ngay khi Mover rảnh.
+- Món có hạn tự rời người mà không do gói của bot là món hết hạn (server tháo rồi mới xóa, `ItemManager.DestroyGoods`): không mặc lại
+  trong phiên, mặc món tốt nhì. Nhật ký `main-outfit=EXPIRED item= db= slot=`.
+- Mua gom: ngựa chưa đủ tiền không trừ vào ngân sách của món khác (`tests/mount_budget_test.cpp`).
+- Ngựa được tặng và hết hạn với bộ não thật: `src/gameplay/tests/mount_gift_test.cpp` (`module_gameplay_mount_gift`).
+
 ## Đồ danh vọng (contract do-danh-vong, Nghĩa Quân trước)
 
 Owner chốt bước 5 của thứ tự tăng sức mạnh: đổi đồ danh vọng khi đủ mức, đứng sau mua đồ ở cửa hàng thường và trước
