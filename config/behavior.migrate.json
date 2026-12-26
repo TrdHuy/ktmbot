@@ -1,5 +1,5 @@
 {
-  "x-version": 9,
+  "x-version": 10,
   "description": "Bảng cho lệnh một lần ktmbot-manager behavior-migrate (config/README.md, mục Chuyển đổi). settings_rename: khóa cũ của bảng settings đổi tên; khóa cũ trùng tên khóa schema giữ tên. files: cách đọc policy.txt và file ngưỡng trong <knowledge_dir> (các từ cách nhau bởi khoảng trắng, bỏ skip từ đầu, word là từ phải đứng trước, fields theo thứ tự, thiếu các trường từ vị trí optional_from trở đi thì bỏ qua, set là khóa đặt thêm khi có file).",
   "settings_rename": {
     "potion_hp": "potion_hp_percent",

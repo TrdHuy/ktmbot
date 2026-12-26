@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 9,
+  "x-version": 10,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -507,6 +507,11 @@
       "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 1, "maximum": 100000, "x-unit": "lần",
       "x-label": "Số thao tác săn tối đa mỗi mục tiêu",
       "description": "Trần số lần ra đòn của một mục tiêu săn; hết thì báo chặn (thay số 1024 viết cứng trong hunter)."
+    },
+    "hunt_blocked_limit": {
+      "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 1, "maximum": 64, "x-unit": "đòn",
+      "x-label": "Số đòn bị quái khác chắn thì dời chỗ",
+      "description": "Bấy nhiêu đòn liên tiếp đều trúng con quái khác (thường là Tinh Anh bám sát) dù bot đã đổi mục tiêu thì bot dời sang chỗ khác. Ít hơn số này thì chỉ đổi mục tiêu và đánh tiếp."
     },
     "loot": {
       "type": "boolean", "x-group": "nhat_do", "x-kind": "behavior",
