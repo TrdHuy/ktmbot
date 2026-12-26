@@ -1,5 +1,5 @@
 # Module gameplay/quest: hoạt động chính tuyến theo GameData; đi, săn, mua qua cổng Mover/Hunter/Buyer.
-add_library(ktmbot_gameplay_quest STATIC main_quest.cpp army.cpp)
+add_library(ktmbot_gameplay_quest STATIC main_quest.cpp daily_quest.cpp army.cpp pirate.cpp)
 target_compile_features(ktmbot_gameplay_quest PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_quest PUBLIC ktmcore::ktmcore OpenSSL::Crypto)
 if(BUILD_TESTING)
@@ -46,12 +46,16 @@ if(BUILD_TESTING)
            COMMAND ktmbot-gameplay-quest-use-item-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_quest_use_item_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
-# Tiêu chí xong của contract Hải Tặc (AGENTS.md). Cờ khai báo ở libs/gametypes/CMakeLists.txt; PR cài đặt bỏ điều kiện.
-if(BUILD_TESTING AND KTMBOT_PIRATE_CRITERIA)
+# Tiêu chí xong của contract Hải Tặc (AGENTS.md), chạy ở mọi lần build. Các ca đi săn theo đội còn sau cờ KTMBOT_PIRATE_CRITERIA
+# tới PR cài đặt đội.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-quest-pirate-test tests/pirate_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-quest-pirate-test PRIVATE ktmbot_gameplay_quest)
   target_compile_definitions(ktmbot-gameplay-quest-pirate-test PRIVATE
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  if(KTMBOT_PIRATE_CRITERIA)
+    target_compile_definitions(ktmbot-gameplay-quest-pirate-test PRIVATE KTMBOT_PIRATE_CRITERIA)
+  endif()
   add_test(NAME module_gameplay_quest_pirate_criteria COMMAND ktmbot-gameplay-quest-pirate-test)
 endif()
