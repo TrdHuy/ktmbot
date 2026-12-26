@@ -232,6 +232,21 @@ struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint6
 // Nghĩa là bot để dành cho món của bước 1–4 trước rồi mới cường hóa.
 [[nodiscard]] std::int64_t spare_money(std::int64_t balance, std::int64_t reserve, std::int64_t waiting,
                                        bool supplies_short);
+// ----- Bạc thường cho Mã bài (contract thú cưỡi, KiemTheMobile#287) -----
+// Tiệm Ngựa chỉ nhận bạc thường mà bot lên cấp gần như chỉ kiếm bạc khóa. Chủ Thương Hội đổi bạc khóa ra bạc thường 1:1
+// (FirmTaskManager.cs:548-598): mỗi phần 10.000 bạc tốn 1 uy danh, một lần 1 đến 5 phần, trần 120.000 mỗi tuần. Đây là luật server.
+inline constexpr std::int64_t kExchangeUnit = 10000;
+inline constexpr int kExchangeMaxUnits = 5;
+// Con Mã bài rẻ nhất để lấp ô ngựa trống, KHÔNG xét số dư: cùng luật ứng viên, món bán, trần max_spend, map_hops với gear_to_buy ở vị trí
+// 10, need = empty_slot; chỉ khác là lấy đơn giá sau giảm thấp nhất, bằng giá thì ngựa nhanh hơn, rồi ít chặng hơn. Đang mặc
+// hoặc trong túi đã có con mặc được thì nullopt.
+[[nodiscard]] std::optional<GearPurchase> cheapest_mount(const ktmbot::contracts::GameData& data, const Wearer& who,
+                                                         const std::vector<Gear>& owned, const GearShopping& shopping);
+// Số phần nên đổi: ít nhất đủ bù short_silver (giá + khoản giữ - bạc thường đang có). 0 khi không thiếu, cần quá kExchangeMaxUnits phần,
+// spare_bound (bạc khóa dư theo spare_money) không đủ, hoặc sau khi đổi uy danh còn dưới prestige_keep.
+[[nodiscard]] int exchange_units(std::int64_t short_silver, std::int64_t spare_bound, std::int64_t prestige,
+                                 std::int64_t prestige_keep);
+
 // Món nên mua (một món mỗi lần): đi theo shopping.slots, vị trí đầu tiên có món mua được thì trả món đó.
 //  - Hiện có ở vị trí = max(gear_score món đang mặc, món trong túi can_wear cùng vị trí); vũ khí chỉ tính món
 //    weapon_fits. Không có món nào thì vị trí trống. need = empty_slot bỏ vị trí không trống; need = upgrade bỏ vị

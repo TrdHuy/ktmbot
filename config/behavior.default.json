@@ -97,6 +97,8 @@
   "mount_use": true,
   "mount_min_gain_ms": 3000,
   "mount_calm_ms": 3000,
+  "mount_exchange": true,
+  "mount_exchange_prestige_keep": 20,
   "stuck_recovery": true,
   "stuck_max_repaths": 2,
   "stuck_retry_ms": 250,

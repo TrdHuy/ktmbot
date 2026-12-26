@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 140 khóa trong 19 nhóm, `x-version` 13 (mục "Thú cưỡi" thêm 4 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 142 khóa trong 19 nhóm, `x-version` 13 (mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -198,12 +198,17 @@ mua, mặc, bán Mã bài ở `src/gameplay/economy/AGENTS.md`, mục "Mã bài"
 | `mount_use` | thu_cuoi | boolean | `true` | Cưỡi thú khi đi xa |
 | `mount_min_gain_ms` | thu_cuoi | integer 500–120000 ms | `3000` | Cưỡi phải nhanh hơn đi bộ ít nhất chừng này |
 | `mount_calm_ms` | thu_cuoi | integer 0–60000 ms | `3000` | Bot cần đánh dưới đất vừa mất máu thì chưa lên ngựa |
+| `mount_exchange` | thu_cuoi | boolean | `true` | Thiếu bạc thường mua ngựa thì đổi bạc khóa ở Chủ Thương Hội |
+| `mount_exchange_prestige_keep` | thu_cuoi | integer 0–10000 điểm | `20` | Uy danh còn lại sau khi đổi không dưới mức này |
 | `mount_reply_ms` | ky_thuat | integer 1000–15000 ms | `3000` | Chờ server xác nhận lên, xuống ngựa |
 | `gear_slot_priority` (đổi) | trang_bi | thêm giá trị `horse` | `horse` đứng cuối | Mua Mã bài sau khi mọi vị trí khác đã có đồ |
 
 Vì sao `mount_min_gain_ms` là 3000: ngựa rẻ nhất cho 30 %, đo theo công thức server là nhanh hơn 1,25 lần (tốc 12 lên 15).
 Lên ngựa tốn một lượt hỏi đáp server và khóa trạng thái 15 giây, nên quãng dưới 15 giây đi bộ không đáng. Trong nhật ký tám
 bot (3.263 chặng, 13,5 giờ đi), chặng từ 15 giây chiếm 86 % thời gian đi, từ 20 giây chiếm 80 %.
+
+Vì sao `mount_exchange_prestige_keep` là 20: nhiệm vụ Hải Tặc đòi 20 uy danh, còn chính tuyến 342 (cấp 50) cho 21. Bot đổi được đúng một
+phần 10.000 bạc rồi mua ngựa 2.400 bạc mà vẫn làm được Hải Tặc. Tỉ lệ đổi, mỗi phần 10.000 và trần 120.000 một tuần là luật server.
 
 Giãn cách 15 giây giữa hai lần đổi trạng thái là luật của server (`KTGlobal.cs:273`) nên ở trong code (mục "Ranh giới").
 

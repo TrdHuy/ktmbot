@@ -51,5 +51,68 @@ int main(){try{
         w.bind(6,100,100,30,1,1,0,60,0,3000);w.now+=12000;w.put({goods(9,1)});w.tick(*o);
         check(b.goals.empty()&&w.count(131)==1&&w.sent.back().body.starts_with("17:1:9:1:10:"),"mặc con có sẵn trong túi");
     }
+    // ----- Bạc thường để mua ngựa (AGENTS.md "Bạc thường để mua ngựa") -----
+    check(e::exchange_units(939,30000,21,20)==1&&e::exchange_units(10001,30000,22,20)==2,"đổi ít phần nhất đủ bù");
+    check(e::exchange_units(0,30000,99,0)==0&&e::exchange_units(-5,30000,99,0)==0,"không thiếu thì không đổi");
+    check(e::exchange_units(939,30000,20,20)==0&&e::exchange_units(939,30000,0,0)==0&&e::exchange_units(939,30000,1,0)==1,"giữ uy danh");
+    check(e::exchange_units(939,9999,99,0)==0&&e::exchange_units(939,10000,99,0)==1,"đủ bạc khóa dư");
+    check(e::exchange_units(50000,99999,99,0)==5&&e::exchange_units(50001,99999,99,0)==0,"một lần tối đa 5 phần");
+    shop.need=e::GearShopping::Need::empty_slot;shop.money.clear();
+    buy=e::cheapest_mount(*d,high,{},shop);check(buy&&buy->offer.item==1&&buy->slot==10,"con rẻ nhất, không phải con nhanh nhất, không xét số dư");
+    check(!e::cheapest_mount(*d,high,{{11,1}},shop)&&!e::cheapest_mount(*d,high,{{11,1,0,10}},shop),"đã có con mặc được");
+    check(bool(e::cheapest_mount(*d,low,{{13,3}},shop)),"con chưa đủ cấp không tính là có");
+    shop.map_hops={{6,0}};check(!e::cheapest_mount(*d,high,{},shop),"tiệm ngoài tầm");
+    // Chủ Thương Hội (NPC 800 của test, từ nhiệm vụ Thương Hội) ở thành 24; bot đứng cạnh.
+    const auto city=[&]{
+        auto x=data();c::QuestDef q;q.id=9001;q.kind=int(c::QuestKind::firm);q.accept_npc=800;x->quest_list[9001]=q;
+        x->spots.push_back({24,800,{100,100}});x->spots.push_back({24,700,{100,100}});return x;
+    }();
+    struct Run {
+        Mover m;Buyer b;World w;std::unique_ptr<g::Outfitter> o;
+        Run(std::shared_ptr<Data> x,I prestige,I bound,I silver,const std::string& extra="",int map=24):o(configured(e::make_outfitter(x,{m,b}),extra)){
+            w.bind(map,100,100,50,1,1,0,60,bound,silver);w.w().character.role.set(47,prestige);w.now+=12000;w.put({});w.npc(55,800,100,100);
+        }
+        void money(I bound,I silver,I prestige){auto& r=w.w().character.role;r.set(41,bound);r.set(7,silver);r.set(47,prestige);}
+        // Tới lúc gói chọn số tiền đã gửi.
+        void to_exchange(){
+            w.tick(*o);
+            for(auto [menu,choice]:std::vector<std::pair<std::vector<I>,I>>{{{1,2,2525,5,4},5},{{100,200,300,400,500,4},100}}){
+                w.menu(*o,55,menu);
+                const auto want=w.w().dialog_reply(w.schema,{5,55,{}},choice,-1);check(bool(want),"gói trả lời mẫu");
+                w.tick(*o);w.tick(*o);
+                check(w.sent.back().body==std::string(want->body.begin(),want->body.end()),"chọn đúng "+std::to_string(choice));
+            }
+        }
+    };
+    {   // Đủ uy danh và bạc khóa: mở NPC, chọn 5, chọn 100, rồi mua ngựa bằng bạc vừa đổi.
+        Run r(city,21,46904,1481);r.to_exchange();
+        check(r.w.recorded("economy.exchange",{"amount=10000","before-silver=1481","before-bound=46904","before-prestige=21"}),"ghi ý định đổi bạc");
+        check(r.b.goals.empty()&&r.m.goals.empty(),"chưa có bạc thì chưa mua");
+        r.money(36904,11481,20);r.w.tick(*r.o);r.w.tick(*r.o);r.w.tick(*r.o);
+        check(r.b.goals.size()==1&&r.b.goals[0].offer.item==1,"đổi xong thì mua ngựa");
+    }
+    const auto idle=[&](Run& r,const std::string& why){
+        for(int i=0;i<5;++i)r.w.tick(*r.o);
+        check(r.w.started.empty()&&r.m.goals.empty()&&r.b.goals.empty(),why);
+        check(!r.w.with([&](c::GameIo& io){return r.o->wants_turn(io);}),why+": không giữ lượt");
+    };
+    {Run r(city,20,46904,1481);idle(r,"uy danh 20: giữ cho Hải Tặc");}
+    {Run r(city,0,46904,1481);idle(r,"chưa có uy danh");}
+    {Run r(city,0,46904,1481,"",6);idle(r,"thiếu uy danh: không đi về thành");}
+    {Run r(city,99,10999,1481);idle(r,"bạc khóa phải còn buy_gear_reserve");}
+    {Run r(city,99,46904,1481,R"("mount_exchange":false)");idle(r,"tắt mount_exchange");}
+    {Run r(city,99,46904,1481,R"("trade_money":"bound")");idle(r,"chỉ dùng bạc khóa");}
+    {Run r(data(),99,46904,1481);idle(r,"không có Chủ Thương Hội");}
+    {Run r(city,99,46904,2420);r.w.tick(*r.o);check(r.b.goals.size()==1&&r.w.started.empty(),"đủ bạc thường: mua luôn, không đổi");}
+    {   // Server từ chối bằng một hội thoại khác: thôi trong phiên, không gửi lại.
+        Run r(city,21,46904,1481);r.to_exchange();const auto sent=r.w.sent.size();
+        r.w.menu(*r.o,55,{});for(int i=0;i<12;++i)r.w.tick(*r.o);
+        check(r.w.sent.size()==sent&&r.b.goals.empty(),"từ chối: không đổi lại");
+    }
+    {   // Server im lặng: hết giờ thì thôi, vẫn trả lượt.
+        Run r(city,21,46904,1481);r.to_exchange();const auto sent=r.w.sent.size();
+        for(int i=0;i<12;++i)r.w.tick(*r.o);
+        check(r.w.sent.size()==sent&&!r.w.with([&](c::GameIo& io){return r.o->wants_turn(io);}),"im lặng: không đổi lại, trả lượt");
+    }
     std::cout<<"economy-mount=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"economy-mount=FAIL "<<e.what()<<"\n";return 1;}}
