@@ -223,6 +223,36 @@ static void turn_in_with_worn_gear(int carried,bool pays){
     if(!pays)check(d.log().find("free="+std::to_string(100-carried)+" need=1")!=std::string::npos,"lý do ghi số ô trống và số ô cần");
 }
 
+// KiemTheMobile#284 phần bán: thưởng 7 món, còn 6 ô trống (trên sell_free_slots 5). Bot bán một món thừa rồi trả nhiệm vụ.
+static void sells_to_fit_reward(){
+    logs.str("");
+    auto data=game();data->maps[town].type="village";
+    data->quests[quest_id].reward.items.assign(7,{186,1});
+    c::ItemDef hat;hat.id=500;hat.genre=1;hat.detail=9;hat.price=20;hat.value=10;hat.level=1;
+    hat.requirements.push_back({8,1});data->item_list[500]=hat;   // chỉ giới tính 1: không bao giờ mặc được
+    Driver d(data,config(),R"({"equip":false,"enhance":false,"buy_gear":false,"food_eat":false,"food_buy":false})");
+    d.bind(town,150,100,s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(2)}}}}},{});
+    auto& role=d.receiver.world.character.role;role.set(25,I(100));role.set(41,I(0));
+    auto bag=[&](int count,bool junk){
+        std::vector<s::Object> rows;
+        for(int i=0;i<count+10;++i)rows.push_back({{1,{I(9001+i)}},{2,{I(501)}},{3,{I(i<count?-1:i-count)}},{4,{I(0)}},{7,{I(0)}},
+            {9,{I(1)}},{10,{I(1)}},{11,{I(0)}}});
+        if(junk)rows.push_back({{1,{I(8000)}},{2,{I(500)}},{3,{I(-1)}},{4,{I(0)}},{6,{std::string("1900-01-01 12:00:00")}},{7,{I(0)}},{9,{I(1)}},{10,{I(1)}},{11,{I(99)}}});
+        check(d.receiver.world.goods.storage.replace(0,std::move(rows)),"túi thử");
+    };
+    auto count=[&](int cmd){return std::count_if(d.sent.begin(),d.sent.end(),[&](const s::Frame& f){return f.command==cmd;});};
+    bag(93,true);d.now+=12000;
+    for(int i=0;i<8&&count(129)==0;++i)check(d.tick()!=c::TickResult::failed,"không dừng");
+    check(count(129)==1,"thiếu một ô: bán món thừa");
+    bag(93,false);role.set(41,I(10));
+    auto opens=[&]{return std::count_if(d.started.begin(),d.started.end(),[](const auto& r){return r.capability_id=="main.quest.open";});};
+    for(int i=0;i<8&&opens()==0;++i)d.tick();
+    check(opens()==1,"bán xong thì mở hội thoại trả nhiệm vụ");
+    d.dialog(3,{{quest_id,{std::string("Trả")}}},{{quest_id,{std::string("END|STEP1")}}});d.tick();d.tick();
+    d.dialog(4,{{quest_id,{std::string("Nhận thưởng")}}},{});for(int i=0;i<4;++i)d.tick();
+    check(d.started.back().capability_id=="main.quest.complete"&&count(129)==1,"đủ ô: trả nhiệm vụ");
+}
+
 // Qua cổng cùng socket: Mover giữ ý định cổng, bộ não báo region_entry cho worker, xác nhận ngay trong phiên.
 static void portal_region(){
     logs.str("");
@@ -509,7 +539,7 @@ static void death_mid_move(bool journey){
     check(d.log().find("main-route=PLAN maps=6>51>52>35 legs=gate,gate,gate avoid=50 task=117")!=std::string::npos,"tránh map vừa chết khi còn đường khác");
 }
 
-int main(){try{accept_hunt_and_turn_in();turn_in_with_worn_gear(92,true);turn_in_with_worn_gear(99,true);turn_in_with_worn_gear(100,false);portal_region();
+int main(){try{accept_hunt_and_turn_in();turn_in_with_worn_gear(92,true);turn_in_with_worn_gear(99,true);turn_in_with_worn_gear(100,false);sells_to_fit_reward();portal_region();
     for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout})portal_lost_reply(loss);
     cast_pending_owns_slot();pending_pickup_blocks_hunt();silent_quest_steps();
     movement_pending_owns_slot();food_pending_owns_slot();recovery_pending_owns_slot();blocked_reasons();death_mid_move(false);death_mid_move(true);
