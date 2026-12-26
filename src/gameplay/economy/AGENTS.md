@@ -384,6 +384,9 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE
 này làm đủ `gear_steps` như mọi lượt, đóng khi hết việc. Giá trị thấy lần đầu chỉ ghi nhớ, không mở lượt. Luật tiền giữ nguyên: thiếu bình,
 thức ăn (`supplies_short`) thì không cường hóa; cường hóa giữ `buy_gear_reserve`; không dùng đồng, đồng khóa.
 
+`OutfitSignals::resting` (đang nghỉ vì hồi sinh quá nhiều): chỉ mua, bán, cường hóa, đổi bạc ở map đang đứng; mặc và tháo đồ như thường. Việc đang dở ở map khác thì
+bỏ khi không còn chờ server. Lượt mua, lượt sẵn sàng đang mở không đóng trong lúc nghỉ, để hết nghỉ thì làm tiếp với đủ tầm đi.
+
 Mặc định mới `enhance_targets = weapon_then_others`, `enhance_max = 6`; bảng chi phí ở `config/README.md`.
 
 Tiêu chí xong: phần `KTMBOT_STRONGER_CRITERIA` trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).

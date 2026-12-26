@@ -44,8 +44,8 @@ static std::shared_ptr<Data> data(){
     int gate=1;for(int id:{83,84,85,86,87}){
         d->gate_list.push_back({6,gate++,{300,100},60,id,{100,100}});d->gate_list.push_back({id,gate++,{20,20},60,6,{300,150}});}
     const std::vector<c::SpawnArea> area{{{300,300},100,5}};
-    d->monsters={{87,2132,52,"Quái đích",true,area},{87,2130,51,"Quái cạnh đích",true,area},{86,2120,50,"Quái 50",true,area},
-                 {85,2110,47,"Quái 47",true,area},{84,2140,56,"Quái 56",true,area},{83,3000,50,"Boss",false,area},{82,2150,52,"Quái lạc",true,area}};
+    d->monsters={{87,2132,52,"Quái đích",true,area,5770},{87,2130,51,"Quái cạnh đích",true,area,5770},{86,2120,50,"Quái 50",true,area,5000},
+                 {85,2110,47,"Quái 47",true,area,4210},{84,2140,56,"Quái 56",true,area,5770},{83,3000,50,"Boss",false,area,5000},{82,2150,52,"Quái lạc",true,area,100}};
     c::QuestDef x;x.id=361;x.min_level=1;x.accept_npc=x.finish_npc=3583;x.accept_map=x.finish_map=6;
     x.target=c::QuestTarget::kill_monster;x.target_map=87;x.target_id=2132;x.target_count=10;
     d->npc_spots={{6,3583,{150,100}}};d->quests[361]=x;d->chain={361};return d;
@@ -108,13 +108,27 @@ int main(){try{
         auto strong=two;strong.level=53;strong.dps=400;
         check(q::rematch({two,600000,false},strong,20)==q::Rematch::again,"đã mạnh hơn đủ mức thì không cần chờ bù");
     }
-    {   // Chọn chỗ luyện cấp từ GameData.
-        const auto d=data();const auto pick=[&](int level,int below,std::set<int> avoid){return q::training_ground(*d,6,level,below,avoid);};
-        auto a=pick(52,5,{87});check(a&&a->map==86&&a->monster==2120&&a->level==50,"quái thường cao nhất không quá cấp bot, tránh map đã thua");
-        a=pick(52,5,{86,87});check(a&&a->monster==2110,"thua cả map 86 thì xuống quái thấp hơn");
-        check(!pick(52,4,{86,87}),"quái 47 thấp hơn quá 4 cấp: không có chỗ");
-        check(!pick(52,5,{85,86,87}),"không chọn boss, quái quá cấp, map không có đường");
-        d->maps[86].allow_attack=false;check(pick(52,5,{87})->monster==2110,"map không cho đánh thì bỏ");
+    {   // Kinh nghiệm server trả (MonsterDeadHelper.cs): bảng theo cấp quái, trừ theo chênh lệch cấp.
+        check(q::kill_exp(8,8)==50&&q::kill_exp(9,9)==100&&q::kill_exp(45,45)==300&&q::kill_exp(49,49)==400&&q::kill_exp(55,55)==400,"bảng: khóa đầu tiên lớn hơn cấp quái");
+        check(q::kill_exp(50,45)==300&&q::kill_exp(52,45)==276&&q::kill_exp(65,45)==120&&q::kill_exp(66,45)==120,"trên quái quá 5 cấp bị trừ dần, quá 20 cấp còn 2/5");
+        check(q::kill_exp(50,55)==400&&q::kill_exp(49,55)==320&&q::kill_exp(41,55)==1,"dưới quái quá 5 cấp bị trừ, quá 13 cấp còn 1");
+        check(q::kill_exp(100,85)==1&&q::kill_exp(100,90)==850&&q::kill_exp(130,115)==950,"từ cấp 100: quái dưới 90 chỉ được 1, từ 90 thì đủ");
+    }
+    {   // Chọn bãi luyện cấp từ GameData, theo kinh nghiệm mỗi giây.
+        auto d=data();const q::Pace unknown,known{250,3.5};
+        const auto pick=[&](int level,const q::Pace& pace,std::set<int> avoid){const auto g=q::training_ground(*d,6,level,pace,avoid);return g?g->monster:0;};
+        const auto a=q::training_ground(*d,6,52,unknown,{87});check(a&&a->map==86&&a->monster==2120&&a->level==50,"tránh map đã thua, trả đủ map, quái, cấp");
+        check(pick(52,known,{86,87})==2110&&pick(52,known,{85,86,87})==0,"thua cả map 86 thì sang 85; không chọn boss, quái quá cấp, map không có đường");
+        const std::vector<c::SpawnArea> area{{{300,300},100,5}};
+        for(int id:{70,71,72}){d->add_map(id);d->gate_list.push_back({6,900+id,{300,100},60,id,{100,100}});}
+        d->monsters={{70,5,5,"Quái nhỏ",true,area,134},{71,2087,45,"Quái 45",true,area,4210},{72,456,45,"Quái có tên",true,area,151970}};
+        check(pick(52,unknown,{})==2087&&pick(52,known,{})==2087,"cấp 52: bãi 45, không phải quái cấp 5 hay quái 151.970 máu");
+        check(pick(52,{250,0},{})==2087&&pick(52,{0,3.5},{})==2087,"thiếu một số đo thì xếp theo cách đơn giản");
+        check(pick(52,{5,3.5},{})==5,"đánh quá yếu: 842 giây một con cấp 45 thì quái cấp 5 lên cấp nhanh hơn");
+        check(pick(100,known,{})==0,"cấp 100: quái dưới 90 server chỉ cho 1, loại hết");
+        d->monsters.push_back({70,2132,52,"Quái 52",true,area,5770});check(pick(52,known,{})==2132,"có quái đúng cấp, đủ kinh nghiệm: chọn nó");
+        d->maps[70].allow_attack=false;check(pick(52,known,{})==2087,"map không cho đánh thì bỏ");
+        d->monsters={{71,2087,45,"Không rõ máu",true,area,0}};check(pick(52,unknown,{})==0,"không biết máu thì không chọn");
     }
     {   // Chết một lần khi đánh mục tiêu: không giao lại mục tiêu; không việc nào khác thì luyện cấp.
         Rig r(data());r.w.tick(*r.quest);check(r.hunts(2132)==1&&r.ready()&&r.quest->lost_fights()==0,"chưa thua: săn mục tiêu");
@@ -141,6 +155,20 @@ int main(){try{
         r.set(12,87);r.builder.points=true;(void)log([&]{r.die(true);});r.builder.points=false;
         (void)log([&]{for(int i=0;i<3;++i)r.w.tick(*r.quest);});
         check(r.quest->lost_fights()==2&&!r.ready(),"lần hai cùng kiểu: không lặp lại");
+    }
+    {   // Nhật ký thật ktt521c663 ngày 26/12/2026, 19:30–19:36: thua ở 361 lúc vừa uống hết bình nội lực, mua 50 bình rồi vẫn chết thêm bốn
+        // lần cùng một kiểu. Luật mới: có bình thì đánh lại đúng một lần, thua nữa thì đi luyện, bình đầy túi cũng không quay lại.
+        Rig r(data());r.w.tick(*r.quest);r.quest->set_lacks({false,true,false});(void)log([&]{r.die(true);});
+        (void)log([&]{for(int i=0;i<5;++i)r.w.tick(*r.quest);});check(r.hunts(2132)==1,"chưa có bình: chưa quay lại, dù nội lực đã đầy");
+        r.quest->set_lacks({});(void)log([&]{for(int i=0;i<3;++i)r.w.tick(*r.quest);});check(r.hunts(2132)==2,"mua bình xong: đánh lại");
+        r.set(12,87);(void)log([&]{r.die(true);for(int i=0;i<600;++i)r.w.tick(*r.quest,1000);});
+        check(r.hunts(2132)==2&&r.quest->lost_fights()==2&&!r.ready()&&r.trains(),"chết lần hai: mười phút sau vẫn không quay lại, đi luyện cấp");
+    }
+    {   // Chết khi đang luyện: why=train, tránh map đó.
+        Rig r(data());r.w.tick(*r.quest);(void)log([&]{r.die(true);for(int i=0;i<3;++i)r.w.tick(*r.quest);});check(r.hunts(2120)==1,"đang luyện ở map 86");
+        r.set(12,86);const auto lost=log([&]{r.die(false);});
+        check(has(lost,"map=86 why=train attempt=2")&&r.quest->lost_fights()==2,"chết ở bãi luyện: "+lost);
+        (void)log([&]{for(int i=0;i<3;++i)r.w.tick(*r.quest);});check(r.hunts(2110)==1&&r.hunts(2132)==1,"sang bãi khác, không về mục tiêu");
     }
     {   // Chết trên đường: lần đầu bỏ qua, lần hai của cùng nhiệm vụ là thua.
         Rig r(data(),"",85);r.w.tick(*r.quest);const auto first=log([&]{r.die(false);});

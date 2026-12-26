@@ -351,6 +351,15 @@ int main(){try{
         auto off=fresh(R"("buy_gear_occasions":[],)"+weak_only,38);
         off.w->put(ready);off.o->set_signals({});off.w->tick(*off.o);off.o->set_signals({false,0,0,false,1});off.w->tick(*off.o,1100);
         check(off.b->goals.empty(),"tắt dịp weak thì không đi mua");
+        // Đang nghỉ vì hồi sinh quá nhiều: không rời map đang đứng; hết nghỉ thì lượt mua còn đó và đi tiếp.
+        auto rest=fresh(R"("buy_gear_occasions":["weak"],)"+weak_only,38);
+        rest.w->put(ready);rest.o->set_signals({});rest.w->tick(*rest.o);rest.o->set_signals({false,0,0,false,1,true});
+        for(int i=0;i<3;++i)rest.w->tick(*rest.o,1100);
+        check(rest.b->goals.empty(),"nghỉ ở map 38: không đi về map 6 mua");
+        rest.o->set_signals({false,0,0,false,1,false});rest.w->tick(*rest.o,1100);check(rest.b->goals.size()==1,"hết nghỉ: mua tiếp trong lượt đang mở");
+        auto town=fresh(R"("buy_gear_occasions":["weak"],)"+weak_only,6);
+        town.w->put(ready);town.o->set_signals({});town.w->tick(*town.o);town.o->set_signals({false,0,0,false,1,true});town.w->tick(*town.o,1100);
+        check(town.b->goals.size()==1,"nghỉ ở map có cửa hàng: vẫn mua tại đó");
 #endif
         // Lượt mua đóng khi hết việc: lên cấp lúc đủ đồ, sau đó mất thắt lưng (không dịp mới) thì không mua.
         auto z=fresh(R"("buy_gear_occasions":["level_up"])");

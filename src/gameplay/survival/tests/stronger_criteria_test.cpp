@@ -19,7 +19,7 @@ struct MockBuyer final : g::Buyer {
     c::CapabilityStatus status()const override{return {};}
 };
 static s::Schema schema(){
-    auto out=s::build_schema({{"c2_g_client_revive","int",{}},{"cs_spr_use_goods","int *int",{}},{"g2_c_show_revive_frame","%text bool",{}},
+    auto out=s::build_schema({{"c2_g_client_revive","int",{}},{"cs_spr_use_goods","int *int",{}},{"g2_c_show_revive_frame","text bool",{}},
         {"monster_realive_data","int int int int int int int int",{}},{"scmap_change","int int int int int int int uint",{}},
         {"sprite_life_change_data","int int int int int int int",{}}});
     check(bool(out),"schema thử");return *out;
@@ -49,7 +49,7 @@ struct Bot {
         sv->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"potion_reply_ms":3000)"+(extra.empty()?"":","+extra)+"}"));
         w.bind(38,500,500,{},52,11);auto& role=w.receiver.world.character.role;
         role.set(18,mana);role.set(19,I(200));role.set(10,I(0));role.set(15,I(0));role.set(9,I(0));role.set(7,I(0));role.set(41,silver);role.set(21,I(100));
-        role.fields.emplace_back(36,s::Value{s::List{s::Value{s::Object{{1,{I(100020)}},{2,{I(1)}},{3,{I(0)}},{4,{I(1800000)}}}}}});
+        role.fields.emplace_back(36,s::Value{s::List{s::Value{s::Object{{1,{I(100020)}},{2,{I(1)}},{3,{I(1800000)}},{4,{I(1)}}}}}});
         check(w.receiver.world.goods.storage.replace(0,std::move(bag)),"túi thử");
         sv->set_focus(g::ActivityFocus{361,c::QuestTarget::kill_monster,0,false,33});
     }
@@ -60,7 +60,10 @@ struct Bot {
     }
     bool resting(){return w.with([&](c::GameIo& io){return sv->resting(io);});}
     void message(int command,std::string_view name,s::Object values){
-        auto body=s::encode_message(w.schema,name,values);check(bool(body),"gói server thử");s::Frame frame{command,std::move(*body)};
+        auto body=s::encode_message(w.schema,name,values);check(bool(body),"gói server thử");feed(command,{body->begin(),body->end()});
+    }
+    void feed(int command,const std::string& body){
+        s::Frame frame{command,{body.begin(),body.end()}};
         auto ev=w.receiver.world.receive(frame,w.schema,true,I(w.now));w.with([&](c::GameIo& io){sv->observe(frame,ev,io);return 0;});
     }
 };
@@ -71,13 +74,19 @@ int main(){try{
     check(!Bot(60,full).drinks(50),"30% nội lực nhưng chiêu chỉ tốn 50: không uống");
     check(!Bot(0,full).drinks(0),"chiêu chính không tốn nội lực: không uống");
     check(!Bot(0,full,R"("potion_mp_for_skill":false)").drinks(150),"tắt khóa thì không uống");
+    {   // Hai bot phái này đang đặt riêng potion_mp_percent 76 (152 trên 200) cho chiêu 69 tốn 150. potion_mp_for_skill thay được: mọi mức
+        // nội lực không đủ một chiêu đều uống; ở 150, 151 chiêu vẫn dùng được nên không cần uống.
+        for(I mana:{0,50,100,149})
+            check(Bot(mana,full).drinks(150)&&Bot(mana,full,R"("potion_mp_for_skill":false,"potion_mp_percent":76)").drinks(150),"uống ở "+std::to_string(mana));
+        for(I mana:{150,151,200})check(!Bot(mana,full).drinks(150),"không uống ở "+std::to_string(mana));
+    }
     {   // Đi săn không có bình nội lực: mua bình rẻ nhất, đủ potion_stock mặc định 50.
         Bot b(200,{row(9001,130,5),row(9002,100,50)});b.sv->set_mana_need(150);
         check(b.w.with([&](c::GameIo& io){return b.sv->supplies_short(io);}),"thiếu bình nội lực là thiếu đồ dùng");
-        check(!b.w.with([&](c::GameIo& io){return b.sv->lacks(io);}).mana,"còn đủ nội lực: chưa thiếu");
-        b.w.receiver.world.character.role.set(18,I(20));
-        check(b.w.with([&](c::GameIo& io){return b.sv->lacks(io);})==g::Lacks{false,true,false},"hết nội lực, hết bình: báo thiếu nội lực");
-        b.w.receiver.world.character.role.set(18,I(200));
+        const auto lacks=[](Bot& x){return x.w.with([&](c::GameIo& io){return x.sv->lacks(io);});};
+        check(lacks(b)==g::Lacks{false,true,false},"nội lực đầy (vừa hồi sinh) mà hết bình: vẫn thiếu bình nội lực");
+        Bot has_bottle(20,full);has_bottle.sv->set_mana_need(150);check(!lacks(has_bottle).mana,"nội lực thấp mà còn bình: không thiếu");
+        Bot no_need(20,{row(9001,130,5),row(9002,100,50)});no_need.sv->set_mana_need(0);check(!lacks(no_need).mana,"chiêu không tốn nội lực: không cần bình");
         b.w.tick(*b.sv);check(b.buyer.goals.size()==1&&b.buyer.goals[0].offer.item==111&&b.buyer.goals[0].count==50,"mua 50 bình 111");
         Bot none(200,{row(9001,130,5),row(9002,100,50)});none.sv->set_mana_need(0);none.w.tick(*none.sv);
         check(none.buyer.goals.empty(),"chiêu không tốn nội lực thì không mua");
@@ -94,7 +103,8 @@ int main(){try{
             b.w.receiver.world.character.role.set(12,I(38));b.w.receiver.world.character.role.set(16,I(0));b.w.sent.clear();
             b.message(50010,"g2_c_show_revive_frame",{{1,{std::string("Trọng thương")}},{2,{false}}});b.w.tick(*b.sv);
             const bool sent=std::count(b.w.sent.begin(),b.w.sent.end(),50011)==1;
-            b.message(119,"monster_realive_data",{{1,{I(17)}},{2,{I(7800)}},{3,{I(3400)}},{4,{I(0)}},{5,{I(100)}},{6,{I(200)}},{7,{I(100)}},{8,{I(100)}}});
+            b.message(119,"monster_realive_data",{{1,{I(17)}},{2,{I(7800)}},{3,{I(3400)}},{4,{I(0)}},{5,{I(100)}},{6,{I(100)}},{7,{I(200)}},{8,{I(100)}}});
+            b.feed(162,"17:6:7800:3400:0:0");b.w.tick(*b.sv);   // server báo đổi map, bot trả lời 123
             b.message(123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(6)}},{4,{I(7800)}},{5,{I(3400)}},{6,{I(0)}},{7,{I(-1)}}});
             (void)b.w.with([&](c::GameIo& io){return b.sv->region_entered(io);});return sent;
         };

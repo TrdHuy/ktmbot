@@ -166,11 +166,11 @@ Luật ở `quest/AGENTS.md` mục cùng tên. Phần của bộ não, mỗi nh�
 
 - `survival->set_mana_need(hunter->mana_need(io))` trước mọi lời gọi `supplies_short`, `tick` của Sống sót. Module không gọi nhau.
 - `set_lacks(survival->lacks(io))` cho mọi hoạt động, sau dòng trên, kể cả hoạt động không được chọn.
-- `OutfitSignals::lost_fights` lấy từ `lost_fights()` của chính tuyến.
+- `OutfitSignals::lost_fights` lấy từ `lost_fights()` của chính tuyến, `OutfitSignals::resting` lấy từ `survival->resting(io)`.
 - Chọn hoạt động: như cũ theo `ready`. Không hoạt động nào `ready` thì chọn hoạt động đầu tiên theo thứ tự có `can_train(io)`; hoạt động đó được
   `set_active(true)`. Có hoạt động khác `ready` trở lại thì nhường, theo luật đổi hoạt động hiện có.
 - `survival->resting(io)`: không chọn, không tick hoạt động và gọi `set_active(false)`; Rider, Builder, Sống sót, Looter, Outfitter vẫn chạy. Outfitter lúc này
-  không rời thành: chỉ làm việc ở cùng map.
+  không rời map đang đứng (mục cùng số ticket ở `economy`). Sống sót vẫn được đi mua bình và thức ăn, vì đó là thứ cần có để đánh lại.
 
 Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/stronger_test.cpp`: nối đủ các điểm trên với hoạt động giả.
 

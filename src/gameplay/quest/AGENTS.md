@@ -385,7 +385,9 @@ tuyến (`kill_monster`, `monster_drop`). Luật nằm ở `rematch`, `training_
 | Mất kết nối, người vận hành tắt | Không | Không phải kết quả trận |
 
 - Phải nhận cái chết trong `observe`: lúc chết Sống sót giữ nhịp, hoạt động không được tick. Một lần chết chỉ tính một lần.
+- Chết khi đang luyện cấp là thua, `why=train` (mục "Sau khi thua").
 - Chết vì vừa hết bình cũng là thua, nhưng `Condition` ghi thứ đang thiếu (`set_lacks` từ Sống sót, `Builder::points_pending`) nên bù đủ là được đánh lại ngay một lần.
+  Hồi sinh làm nội lực đầy lại không phải là bù: lúc thua túi hết bình thì phải có bình mới được đánh lại.
 - Chưa đo được `dps` lúc thua thì lấy số đo đầu tiên có sau đó làm `strongest`, như Hải Tặc.
 
 ### Sau khi thua
@@ -396,18 +398,31 @@ khi `rematch` khác `again`. `ready()` sai, `can_train()` đúng. Thứ tự là
 1. **Bình và thức ăn**: Sống sót mua lại, ăn, uống. Còn thiếu là `refill`.
 2. **Điểm chưa cộng**: Builder. Còn điểm là `refill`.
 3. **Trang bị**, rồi 4. **cường hóa**: Outfitter, lượt mua dịp "yếu", chỉ tiêu tiền dư.
-5. **Lên cấp**: `training_ground` với `below = train_level_below`, giao Hunter một `HuntGoal` quái đó. `focus()` vẫn là nhiệm vụ đang dở, để Sống sót
-   vẫn mua và ăn. Chọn lại khi lên cấp. Tiến độ nhiệm vụ do quái luyện cấp mang lại (nếu có) vẫn được ghi.
+5. **Lên cấp**: `training_ground` với nhịp săn đo được (`Pace`), giao Hunter một `HuntGoal` quái đó. `focus()` vẫn là nhiệm vụ đang dở, để Sống sót
+   vẫn mua và ăn. Chọn lại khi lên cấp, không đổi bãi giữa chừng vì số đo dao động. Tiến độ nhiệm vụ do quái luyện cấp mang lại (nếu có) vẫn được ghi.
 
 Bước 1 tới 4 do Sống sót, Builder, Outfitter tự làm vì được tick trước hoạt động, không cần quest điều khiển. `rematch` xét lại ở mỗi nhịp được tick
 và ở `ready()`; `again` thì ghi `main-fight=RETRY`, đặt `refill_used` nếu là nhờ bù đủ, rồi săn mục tiêu như thường.
 
-Chết khi đang luyện cấp cũng là một lần thua: map đó vào `avoid_maps`, `training_ground` tự chọn chỗ thấp hơn hoặc ở map khác. Map của
+Chết khi đang luyện cấp cũng là một lần thua (`why=train`), nhưng không đổi mức sức mạnh phải vượt để đánh lại mục tiêu: map đó vào `avoid_maps`, `training_ground` tự chọn chỗ thấp hơn hoặc ở map khác. Map của
 mục tiêu nhiệm vụ luôn nằm trong `avoid_maps`.
 
 Đổi bất kỳ món đang mặc nào, kể cả Mã bài, là "có thứ đã đổi". Ví dụ Phiên Vũ, ngựa tặng mọi nhân vật, cộng 600 máu và 1 cấp mọi kỹ năng khi đeo: máu
 tối đa server báo tăng ngay, nên `strength` tăng ngay cả khi `dps` chưa kịp đo lại. Vẫn phải qua mức `pirate_stronger_percent`, để đổi một món
 không đáng kể không thành lý do đánh lại.
+
+### Chọn bãi luyện cấp
+
+So kinh nghiệm mỗi giây, không theo khoảng cấp: quái trong config server cách nhau 10 cấp, nên khoảng 5 cấp làm bot cấp 51–54 không có bãi nào.
+
+- Kinh nghiệm một con là số server thật sự trả sau khi trừ theo chênh lệch cấp (`kill_exp`). Bot từ cấp 100 giết quái dưới cấp 90 chỉ được 1, nên các
+  bãi đó bị loại.
+- Thời gian một con là máu chia cho sát thương mỗi giây, cộng thời gian sang con kế tiếp. Phần cộng này do bot tự đo. Thiếu nó thì quái cấp 5 luôn thắng:
+  bot cấp 52 được 20 kinh nghiệm trên 134 máu, còn quái cấp 45 là 276 trên 4.210. Nhật ký thật của ktt521c663 mất chừng 3,5 giây giữa hai con.
+- Quái có tên riêng (`MonsterType` 0 nhưng 73.375 tới 247.475 máu) tự xếp cuối vì hạ lâu.
+- Chưa giết được hai con liền nhau thì chưa có số đo: xếp theo phần trăm kinh nghiệm bị trừ, rồi kinh nghiệm trên mỗi điểm máu.
+
+`tests/training_ground_real_config_test.cpp` in bãi được chọn cho cấp 10 tới 130 trên config server thật.
 
 ### Hết hướng
 
@@ -423,7 +438,7 @@ Nhiệm vụ trả xong thì xóa lần thua của nó. Bộ nhớ chỉ có tro
 Tên quái lấy từ GameData. Dòng WEAK chỉ ghi khi nội dung đổi, thưa nhất 60 giây một dòng.
 
 ```
-main-fight=LOSE task=361 monster=2132 map=87 why=death attempt=1 level=52 dps=310 hp-max=2100 strength=651000 missing=mana name=<tên>
+main-fight=LOSE task=361 monster=2132 map=87 why=death|route|login|train attempt=1 level=52 dps=310 hp-max=2100 strength=651000 missing=mana name=<tên>
 main-fight=WEAK task=361 monster=2132 step=refill|grow missing=<hp-potion,mana,food,points|none> strength=<nay> need=<cần> train-map= train-monster=
 main-fight=RETRY task=361 monster=2132 by=refill|stronger changed=<như pirate=RETRY>
 main-fight=STOP task=361 monster=2132 losses=2 tried=<refill,gear,enhance,level> strength=<nay> need=<cần> for-ms=86400000 name=<tên>

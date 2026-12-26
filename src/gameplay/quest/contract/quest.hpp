@@ -44,7 +44,7 @@
         std::int64_t level = 0, hp_max = 0;
         std::map<std::int64_t, std::pair<std::int64_t, std::int64_t>> gear;   // ô mặc, kể cả ô ngựa -> (mã món, cấp cường hóa)
         double dps = 0;                  // sát thương mỗi giây lên quái, tối đa 5 phút giao tranh gần nhất; 0 là chưa đo được
-        // Thứ còn thiếu mà bot tự lo được ngay.
+        // Thứ còn thiếu mà bot tự lo được ngay. Thiếu bình là túi không có bình: máu, nội lực tự đầy khi hồi sinh không tính là đã bù.
         Lacks lacks;                     // Activity::set_lacks ở nhịp gần nhất
         bool points_left = false;        // còn điểm tiềm năng hoặc kỹ năng chưa cộng (Builder::points_pending)
     };
@@ -65,11 +65,25 @@
     //  3. Còn lại là grow. Chờ lâu không bao giờ là lý do để đánh lại.
     [[nodiscard]] Rematch rematch(const Defeat& defeat, const Condition& now, int stronger_percent);
 
+    // Kinh nghiệm server trả nhân vật cấp self khi tự giết một quái thường cấp monster (MonsterDeadHelper.cs): bảng theo cấp quái
+    // (DefaultExpPerLevel; server không đọc cột Exp của Monsters.xml), rồi trừ theo chênh lệch cấp (_CalcPlayerExpByLevel). Không
+    // tính buff kinh nghiệm và tổ đội vì nhân đều cho mọi quái. 1 là mức server trả khi coi như không cho.
+    [[nodiscard]] std::int64_t kill_exp(int self, int monster);
+
+    // Nhịp săn bot tự đo từ các đòn của mình, cùng cửa sổ với Condition::dps.
+    struct Pace {
+        double dps = 0;                  // sát thương mỗi giây; 0 là chưa đo được
+        double between_s = 0;            // giây trung bình từ đòn cuối vào một con tới đòn đầu vào con kế tiếp; 0 là chưa đo được
+    };
     // Quái để luyện cấp.
     struct TrainingGround { int map = 0, monster = 0, level = 0; };
-    // Chọn trong GameData, không có danh sách viết tay: quái thường (MonsterSpawn::ordinary) có vùng xuất hiện, cấp từ
-    // level - below tới level, ở map cho đánh (MapInfo::allow_attack), vào được ở cấp này, đi bằng cổng từ map from tới được, không thuộc
-    // avoid_maps (map đã thua). Ưu tiên cấp quái cao nhất, rồi ít chặng cổng nhất, rồi mã map, mã quái nhỏ nhất. nullopt: không có.
+    // Chọn trong GameData, không có danh sách viết tay và không có khoảng cấp: quái thường (MonsterSpawn::ordinary) có vùng xuất hiện,
+    // biết máu (max_hp > 0), không trên cấp bot, kill_exp > 1, ở map cho đánh (MapInfo::allow_attack), vào được ở cấp này, đi bằng cổng
+    // từ map from tới được, không thuộc avoid_maps (map đã thua). Xếp hạng:
+    //  - Đã đo đủ Pace: kinh nghiệm mỗi giây = kill_exp / (max_hp / dps + between_s), cao nhất thắng.
+    //  - Chưa đo đủ: quái bị server trừ ít phần trăm kinh nghiệm nhất, rồi kill_exp / max_hp cao nhất. Chỉ dùng kill_exp / max_hp thì
+    //    bot cấp 52 sẽ chọn quái cấp 5 (134 máu), vì chưa tính được thời gian đi từ con này sang con kia.
+    // Bằng nhau thì ít chặng cổng nhất, rồi mã map, mã quái nhỏ nhất. nullopt: không có.
     [[nodiscard]] std::optional<TrainingGround> training_ground(const ktmbot::contracts::GameData& data, int from, int level,
-                                                                int below, const std::set<int>& avoid_maps);
+                                                                const Pace& pace, const std::set<int>& avoid_maps);
     } // namespace ktmbot::gameplay::quest

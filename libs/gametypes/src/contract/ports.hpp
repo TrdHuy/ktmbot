@@ -117,7 +117,8 @@ public:
 // KiemTheMobile#308: đồ dùng bot đang thiếu, Sống sót báo, bộ não đưa cho hoạt động để biết lúc thua thiếu gì.
 struct Lacks {
     bool hp_potion = false;    // potion và potion_hp_percent bật mà túi không còn bình máu dùng được
-    bool mana = false;         // nội lực dưới mức chiêu chính cần (set_mana_need) mà túi không còn bình nội lực dùng được
+    bool mana = false;         // đang cần bình nội lực (chiêu chính tốn nội lực và potion_mp_for_skill bật, hoặc potion_mp_percent bật) mà túi
+                               // không còn bình dùng được. Không xét nội lực hiện có: hồi sinh làm nó tự đầy mà bot vẫn thiếu bình
     bool food = false;         // food_eat bật mà không còn buff thức ăn và túi không còn thức ăn dùng được
     bool operator==(const Lacks&) const = default;
 };
@@ -239,6 +240,8 @@ struct OutfitSignals {
     // KiemTheMobile#308: Activity::lost_fights của chính tuyến. Tăng lên thì mở ngay một lượt mua của dịp "yếu" (khi
     // buy_gear_occasions có weak), không chờ đủ weak_deaths.
     int lost_fights = 0;
+    // KiemTheMobile#308: Survival::resting. true: không rời map đang đứng, không đóng lượt mua đang mở.
+    bool resting = false;
 };
 class Outfitter : public Capability {
 public:

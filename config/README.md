@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 147 khóa trong 20 nhóm, `x-version` 15 (mục "Thua thì mạnh lên" thêm 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 146 khóa trong 20 nhóm, `x-version` 15 (mục "Thua thì mạnh lên" thêm 1 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -237,7 +237,8 @@ Chỉ thêm khóa và đổi mặc định nên file ghi đè cũ không cần c
 | Khóa | Nhóm | Mặc định | Lý do |
 |---|---|---|---|
 | `potion_mp_for_skill` | binh | `true` | Bot cấp 52 có 200 nội lực, chiêu 69 tốn 150 còn chiêu 159 tốn 50: một mức phần trăm không đúng cho cả hai. So thẳng với chi phí chiêu thì đúng cho mọi chiêu, mọi cấp |
-| `train_level_below` | hoat_dong | `5` | Server trả đủ kinh nghiệm khi lệch không quá 5 cấp (`MonsterDeadHelper.cs`, `_CalcPlayerExpByLevel`) |
+
+Chọn bãi luyện cấp không có khóa: bot so kinh nghiệm mỗi giây từ GameData và số tự đo (`src/gameplay/quest/AGENTS.md`).
 
 Mặc định đổi:
 
@@ -485,7 +486,6 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potion_min` | binh | `survival.cpp:243` chỉ mua khi `held==0` | 1 |
 | `potion_mp_percent` `potion_stock` `potion_max_uses` | binh | `survival.cpp:51-52` | 0, 5, 100 |
 | `potion_mp_for_skill` | binh | chưa có: bot hết nội lực thì đánh thường (KiemTheMobile#308) | true |
-| `train_level_below` | hoat_dong | chưa có: chính tuyến không lên cấp khi yếu (KiemTheMobile#308) | 5 |
 | `revive` `revive_per_hour` | song_sot | `behavior.hpp:19-20` | true, 6 |
 | `revive_max` `sit_hp_percent` `sit_timeout_ms` | song_sot | `survival.cpp:49-50` | 16, 40, 180000 |
 | `sit_map_types` | song_sot | `survival.cpp:60` `safe_map` viết cứng | village, city, faction |
