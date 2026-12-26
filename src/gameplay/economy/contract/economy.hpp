@@ -124,6 +124,7 @@ struct GearScore {
 // không bị bán khi tốt hơn hoặc bằng món đang mặc cùng vị trí (kể cả món cấp cao chưa đủ cấp mặc) hoặc khi vị trí đó
 // đang trống. Không bao giờ bán:
 //  - món đang mặc;
+//  - Mã bài (DetailType 12), kể cả chậm hơn con đang mặc: con đang mặc có thể có hạn dùng và biến mất;
 //  - món nằm trong keep (vật phẩm nhiệm vụ, nguyên liệu, vũ khí nhánh người gọi cần giữ);
 //  - đồ tặng phái và đồ thưởng: món khóa (Gear::bound) có thuộc tính xanh/ẩn (ItemDef::magic khác rỗng). Server tạo đồ
 //    tặng khi vào phái ở trạng thái khóa (ItemManager.AddFactionItem, ItemManager.cs:3001-3100, IsBinding 1), ví dụ

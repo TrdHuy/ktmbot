@@ -30,8 +30,8 @@ int main(){try{
     check(e::better_equipment(*d,low,{},{{11,1},{12,5},{13,3}})==Pairs{{11,10}},"cấp 30: Táo Hồng Mã nhanh hơn con bậc cao mà chậm");
     check(e::better_equipment(*d,high,{},{{11,1,0,10},{13,3}})==Pairs{{13,10}},"cấp 70: đổi sang con nhanh nhất");
     check(e::better_equipment(*d,low,{},{{11,1,0,10},{12,5}}).empty(),"không đổi sang con chậm hơn");
-    // Không bán con đang mặc, con nhanh hơn chưa đủ cấp, hay khi chưa mặc con nào; con chậm hơn thì bán.
-    check(e::surplus_equipment(*d,low,{{11,1,0,10},{12,5},{13,3}},{})==std::vector<I>{12},"chỉ bán con chậm hơn con đang mặc");
+    // Không bao giờ bán Mã bài, kể cả con chậm hơn con đang mặc: con đang mặc có thể có hạn dùng rồi mất.
+    check(e::surplus_equipment(*d,low,{{11,1,0,10},{12,5},{13,3}},{}).empty(),"không bán con nào khi đang mặc ngựa");
     check(e::surplus_equipment(*d,low,{{11,1}},{}).empty(),"chưa mặc con nào: không bán");
     // Mua: chỉ bạc, đủ cấp, trong trần tiền.
     e::GearShopping shop;shop.slots={10};shop.map_hops={{24,1}};shop.allow_silver=true;shop.max_spend=50000;

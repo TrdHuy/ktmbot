@@ -278,8 +278,9 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
 
 Mã bài (DetailType 12, vị trí 10, tên `horse`) đi chung đường với trang bị: mặc, bán thừa, mua theo cấp. Chỉ khác điểm so.
 
-- `gear_score` của Mã bài lấy `ItemDef::ride_speed` thay cho bậc của mẫu: tự mặc con nhanh nhất đủ cấp có trong túi; không bán con đang mặc, con
-  nhanh hơn (kể cả chưa đủ cấp) hay khi vị trí 10 đang trống; con chậm hơn hẳn thì là đồ thừa.
+- `gear_score` của Mã bài lấy `ItemDef::ride_speed` thay cho bậc của mẫu: tự mặc con nhanh nhất đủ cấp có trong túi.
+- Mã bài không bao giờ là đồ thừa, kể cả con chậm hơn con đang mặc: ngựa tặng lúc mới vào game có hạn 30 ngày (KiemTheMobile#304), hết hạn
+  server tự gỡ và xóa, lúc đó bot mặc con nhanh nhất còn lại, ví dụ ngựa chính tuyến tặng (KiemTheMobile#305).
 - Mua khi `gear_slot_priority` có `horse`. Mặc định đứng cuối: ô ngựa trống được mua ở bước `empty_slot`, sau mọi vị trí khác. Tiệm Ngựa
   bán bằng **bạc thường** nên cần `trade_money` là `bound_then_silver`. Không bao giờ mua bằng đồng như mọi trang bị khác.
 - Giá config hiện tại: cấp 1 và 30 là 2.400 bạc (+30 %), cấp 60 là 36.000 bạc (+50 %). Con 480.000 bạc không có tiệm nào bán. Đây là số
