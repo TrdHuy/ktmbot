@@ -47,10 +47,10 @@ c::Point nearest(const std::vector<c::Point>& spots, c::Point p) {
 }
 
 std::vector<Edge> edges(const c::GameData& data, const std::vector<MapGate>& gates, const RouteRules& rules,
-                        const std::set<TravelBan>& banned) {
+                        const std::set<TravelBan>& banned, const std::set<GateBan>& closed) {
     std::vector<Edge> out;
     for (const auto& g : gates) {
-        if (g.min_level > rules.level) continue;
+        if (g.min_level > rules.level || closed.contains({g.from, g.gate.id, g.gate.destination})) continue;
         Edge e;
         e.kind = LegKind::gate;
         e.from = g.from;
@@ -100,13 +100,14 @@ bool dangerous(const c::GameData& data, int map, int level, int margin) {
 }
 
 RoutePlan plan_route_on(const c::GameData& data, const std::vector<MapGate>& gates, int from_map, c::Point here,
-                        std::span<const int> goals, const RouteRules& rules, const std::set<TravelBan>& banned) {
+                        std::span<const int> goals, const RouteRules& rules, const std::set<TravelBan>& banned,
+                        const std::set<GateBan>& closed) {
     RoutePlan plan;
     const auto goal = [&](int map) { return std::find(goals.begin(), goals.end(), map) != goals.end(); };
     if (from_map <= 0 || goals.empty()) return plan;
     if (goal(from_map)) { plan.maps = {from_map}; return plan; }
 
-    const auto all = edges(data, gates, rules, banned);
+    const auto all = edges(data, gates, rules, banned, closed);
     std::map<int, bool> risky;
     const auto unsafe = [&](int map) {
         if (map == from_map || goal(map)) return false;
