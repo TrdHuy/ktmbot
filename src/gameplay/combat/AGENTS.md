@@ -300,6 +300,11 @@ Hành vi:
 5. Hết chỗ dời, hoặc đã dời đủ xa mà vẫn bị chắn ngay, thì không dời nữa và không đứng yên: log `main-hunt=CORNERED`, dùng chiêu
    chưa bị chắn (tiến tới tầm của chiêu đó nếu cần) cho tới khi con chắn đi ra ngoài vùng đuổi hoặc không còn thấy. Mọi chiêu
    đều bị chắn, hoặc không tiến tới tầm được, thì đánh tiếp như thường và thử lại sau `reply_ms`.
+6. Đang bị dồn thì chiêu bị chắn chỉ tạm nghỉ `reply_ms`, rồi sau ít nhất một đòn chiêu khác thì thử lại một đòn vào đúng mục tiêu đang đánh (KiemTheMobile#308: con
+   chắn đã đi khỏi đường đạn mà bot vẫn đánh thường 2.615 đòn). Trúng thì dùng tiếp, log `main-hunt=RESUME skill= actor= amount=
+   task=`. Bot đo máu mỗi giây lên đúng mục tiêu của từng chiêu qua `hunt_blocked_limit` đòn gần nhất; chiêu bị chắn, hoặc đã đo đủ
+   đòn, mà không hơn chiêu đứng sau nó thì nghỉ tiếp, log `main-hunt=HOLD skill= per-second= other= retry-ms= task=`. Con chắn là
+   quái nhiệm vụ thường thì đánh chính nó bằng chiêu đó một đòn đã rồi mới đổi chiêu.
 
 Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_blocked_criteria`), chạy ở mọi lần build.
 

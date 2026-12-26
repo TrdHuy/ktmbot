@@ -34,6 +34,19 @@ Server im lặng tới hết hạn ở một bước chính tuyến thì không 
 ở nhịp kế; vẫn im lặng thì mỗi lần nghỉ thêm một `reply_ms`. Server đã báo xong nhiệm vụ mà thưởng không khớp `QuestDef` tới hết hạn
 thì tính là đã trả, biên nhận ghi `rewards=not-as-configured`.
 
+### Nhường chỗ khi chưa có việc (KiemTheMobile#316)
+
+`ready(io)` của chính tuyến sai khi:
+
+- không có nhiệm vụ nào đang làm và nhiệm vụ kế chưa nhận được (`main_goal`: cấp, phái, giới tính). Tính lại từ trạng thái server mỗi lần hỏi, nên
+  lên cấp là đúng lại ngay;
+- có nhiệm vụ nhưng đứng chờ quá `reply_ms` mà không làm được gì (không có đường tới NPC, Hunter hay Buyer từ chối, không thấy NPC...): tạm thôi, log
+  `main-quest=PAUSE`. Lần đầu nghỉ hai `reply_ms`, mỗi lần sau gấp đôi, tối đa 16 lần. Đổi nhiệm vụ hoặc lên cấp thì xét lại ngay; xác nhận được một
+  bước thì đếm lại từ đầu.
+
+Phiên chưa gửi danh sách nhiệm vụ, đang làm dở một thao tác, hoặc chỉ chờ một khoảng có hạn (túi sau đăng nhập, nhịp bấm), thì vẫn `ready`. Không hoạt động nào được chọn thì `status` nêu lý do thật
+(ví dụ `next task conditions not met`), không phải "activity switched off". Test: `tests/idle_test.cpp`.
+
 ### Nhiệm vụ vào phái (TaskType 9, contract B3)
 
 `supported(QuestTarget::join_faction)` trả true. Handler chung, không riêng nhiệm vụ 136:
@@ -179,12 +192,15 @@ Hành vi:
     không làm được.
   - Không làm được: `army_supported(target)` sai, Hunter hoặc Crafter từ chối (lý do của con), `army_craft` tắt với
     nhiệm vụ chế đồ, hoặc không có NPC/đường tới được.
+- Cấp nhân vật ra ngoài `min_level`-`max_level` của nhiệm vụ đang làm (lên cấp giữa chừng) cũng là không làm được, vì server không tính tiến độ
+  (`IsTaskValid`, `ProcessTask.cs:87-97`). Hải Tặc cũng vậy.
 - Không làm được: `army_unfit = cancel` và C < `army_cancel_max` (C đã đọc được) thì về NPC, chọn 3 nếu server đưa ra,
   chờ 139 tiến độ -1 của đúng `db_id` rồi nhận nhiệm vụ mới. Ngược lại (`skip`, hết lượt hủy hoặc C chưa rõ) thì tạm thôi,
   giữ nhiệm vụ.
 - Đủ tiến độ (139): dừng Hunter, về NPC, chọn 2. Xác nhận khi nhiệm vụ biến khỏi danh sách (139 tiến độ -2 hoặc 156 đúng
   `db_id`); log `army=PASS task=<T> today=<N+1> exp=<exp server báo từ lúc chọn 2>`. Hết `reply_ms` mà nhiệm vụ còn thì
   ý định đóng `rejected`, bot mở lại hội thoại (server từ chối khi túi đầy hoặc thiếu vật phẩm, `:661-697`).
+- Mover bỏ cuộc trên đường tới NPC quá `stuck_max_repaths` lần liền nhau (chết giữa đường không tính) thì cũng tạm thôi.
 - Tạm thôi: `ready` sai trong `army_recheck_ms` kể từ lúc quyết định, log `army=PAUSE reason=<lý do> until=<ms>`; bộ não
   chọn hoạt động khác. Hết thời gian thì về NPC xét lại. Config mới (`set_behavior_config`) xóa trạng thái tạm thôi để
   người vận hành đổi khóa là bot xét lại ngay.

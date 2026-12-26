@@ -97,8 +97,11 @@ public:
         // của configure_scene gấp đôi khoảng cách (estimate = 2) nên khi được mở lại, A* duyệt lại cùng ô nhiều lần:
         // ca nghiệm thu chung map 55 cần hơn 1000000 lượt dù vùng đi được chỉ 75402 ô, bot đứng yên ở điểm vào map.
         route.configure_scene();route.limit=search_limit;route.diagonal=false;route.reopen=false;
+        std::vector<Point> cells;   // mọi ô của đường trước khi rút gọn, từ đích về gốc
+        route.debug_path=true;route.visit=[&](const ktmcore::gameplay::RouteVisit& v){if(v.kind==32)cells.push_back(v.cell);};
         const auto nodes=route.find(cell(from),cell(to));
         if(nodes.size()<2)return std::nullopt;
+        std::reverse(cells.begin(),cells.end());
         // Route::find proves center-to-center segments, while the real endpoints
         // can be anywhere inside their cells. When that offset makes the first or
         // last segment clip an obstacle, travel through the endpoint's own center.
@@ -108,8 +111,21 @@ public:
         for(std::size_t i=1;i+1<nodes.size();++i)points.push_back(center(nodes[i]));
         if(!clear(points.back(),to))points.push_back(center(nodes.back()));
         points.push_back(to);
-        for(std::size_t i=1;i<points.size();++i)if(!clear(points[i-1],points[i]))return std::nullopt;
-        return points;
+        // Đoạn rút gọn sượt góc vật cản: simplify kiểm barrier theo chiều từ đích về, clear kiểm theo chiều đi và lấy mẫu dày hơn, nên hai
+        // bên có thể lệch nhau. Đoạn đó đi lại theo đúng các ô của đường, chỉ bỏ ô khi clear cho đi thẳng. Trước đây cả đường bị bỏ: từ mọi
+        // chỗ phía đông map 28 không có đường tới cổng sang map 6.
+        std::vector<Position> path{points.front()};
+        for(std::size_t i=1;i<points.size();++i){
+            if(!clear(points[i-1],points[i])){
+                const auto a=std::find(cells.begin(),cells.end(),cell(points[i-1])),b=std::find(a,cells.end(),cell(points[i]));
+                if(b==cells.end())return std::nullopt;
+                for(auto it=a;it!=b;++it)
+                    if(it!=a&&!clear(path.back(),it+1==b?points[i]:center(*(it+1))))path.push_back(center(*it));
+                if(!clear(path.back(),points[i]))return std::nullopt;
+            }
+            path.push_back(points[i]);
+        }
+        return path;
     }
     // Đường dài vượt ngân sách search_limit trên lưới mịn (ca chạy thật map 38: 100000 nút không đủ từ giữa bãi về
     // cổng): tìm trước trên lưới thô coarse x coarse ô (ô thô đi được khi ô mịn ở tâm đi được), rồi nối các đoạn

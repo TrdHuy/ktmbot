@@ -33,6 +33,8 @@ inline constexpr std::size_t kMaxSnapshotFrames = 20000;
 // Số nguyên ở field protobuf `field` (wire varint). Body nén zlib (header 0x78, như Proto.unwrap)
 // thì chỉ giải phần đầu đủ để đọc field. Không đọc được thì trả nullopt.
 std::optional<std::int64_t> proto_int(std::span<const std::uint8_t> body, int field);
+// 123 mà server từ chối đổi map (SCMapChange: vào map thì ErrorCode, trường 7, là -1; mã 0 không có trong gói). Không đọc được: coi như vào map.
+bool map_refused(std::span<const std::uint8_t> body);
 
 class Snapshot {
 public:

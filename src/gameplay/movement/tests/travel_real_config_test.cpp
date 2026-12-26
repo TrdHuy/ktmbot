@@ -5,9 +5,11 @@
 // được giao (6, 38, cấp 12).
 #include "../contract/movement.hpp"
 #include "../../../../libs/gametypes/src/contract/gamedata.hpp"
+#include "../grid.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,48 @@ static void print(const c::GameData& data, const char* title, const mv::RoutePla
     std::cout << " unsafe:";
     for (int m : plan.unsafe_maps) std::cout << " " << m;
     std::cout << " (cấp " << level << ")\n";
+}
+
+// KiemTheMobile#316: bot đứng ở map 28 (12719,3554), cổng sang map 6 đi bộ tới được mà không tìm ra đường. Thử điểm đó và mọi cặp
+// (cửa vào, cổng) trên cùng map có lối đi (đi bốn hướng theo ô). Trả số cặp hỏng.
+static int unfound_paths(const c::GameData& data) {
+    using Position = ktmcore::gameplay::Position;
+    std::map<int, std::vector<Position>> starts, ends;
+    for (const auto& g : data.gates()) {
+        ends[g.from_map].push_back({float(g.at.x), float(g.at.y)});
+        starts[g.to_map].push_back({float(g.arrive.x), float(g.arrive.y)});
+    }
+    starts[28].push_back({12719, 3554});
+    int pairs = 0, bad = 0;
+    for (const auto& [id, exits] : ends) {
+        const auto* m = data.map(id);
+        if (!m || m->walkable.empty()) continue;
+        const mv::Grid grid(m->width, m->height, m->walkable);
+        for (const auto& from : starts[id]) {
+            if (!grid.walkable(from)) continue;
+            std::vector<char> seen(m->walkable.size());
+            std::vector<std::pair<int, int>> open{{int(from.x) / 20, int(from.y) / 20}};
+            const auto mark = [&](int x, int y) {
+                if (x < 0 || y < 0 || !grid.walkable({float(x * 20 + 10), float(y * 20 + 10)})) return false;
+                auto& s = seen[std::size_t(x) * m->rows + y];
+                return s ? false : (s = 1, true);
+            };
+            (void)mark(open[0].first, open[0].second);
+            while (!open.empty()) {
+                const auto [x, y] = open.back(); open.pop_back();
+                for (const auto& [i, j] : {std::pair{x + 1, y}, {x - 1, y}, {x, y + 1}, {x, y - 1}}) if (mark(i, j)) open.push_back({i, j});
+            }
+            for (const auto& to : exits) {
+                if (!grid.walkable(to) || !seen[std::size_t(int(to.x) / 20) * m->rows + int(to.y) / 20]) continue;
+                ++pairs;
+                if (grid.journey(from, to, 100000).path) continue;
+                ++bad;
+                std::cerr << "FAIL: map " << id << " có lối mà không tìm ra: " << from.x << "," << from.y << " -> " << to.x << "," << to.y << "\n";
+            }
+        }
+    }
+    std::cout << "đường trong map: " << pairs << " cặp, hỏng " << bad << "\n";
+    return bad;
 }
 
 int main(int argc, char** argv) {
@@ -61,6 +105,7 @@ int main(int argc, char** argv) {
             ++failures;
         }
     if (!safe.maps.empty() && safe.maps.back() != goal) { std::cerr << "FAIL: không kết thúc ở map " << goal << "\n"; ++failures; }
+    failures += unfound_paths(*data);
     if (failures == 0) std::cout << "movement_travel_real_config=PASS\n";
     return failures == 0 ? 0 : 1;
 }

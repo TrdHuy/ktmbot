@@ -57,3 +57,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_movement_mount_speed COMMAND ktmbot-gameplay-movement-mount-speed-test)
 endif()
+# Kẹt đường (KiemTheMobile#316, #317): có lối mà không tìm ra, cổng không tới được, vị trí lệch với server.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-movement-stuck-test tests/stuck_test.cpp)
+  target_link_libraries(ktmbot-gameplay-movement-stuck-test PRIVATE ktmbot_gameplay_movement)
+  target_compile_definitions(ktmbot-gameplay-movement-stuck-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_movement_stuck COMMAND ktmbot-gameplay-movement-stuck-test)
+endif()

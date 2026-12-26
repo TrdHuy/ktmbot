@@ -538,7 +538,9 @@ public:
                     return;
                 }
                 auto record = frame_record(kRecordServer, command, body);
-                if (command == 123 || command == 162) s.snapshot.enter_map(record);
+                // Cổng từ chối: bot vẫn ở map cũ, ảnh chụp giữ nguyên; người đang xem vẫn nhận gói này.
+                if (command == 123 && detail::map_refused(body)) {}
+                else if (command == 123 || command == 162) s.snapshot.enter_map(record);
                 else s.snapshot.add(direction, command, body, record);
                 state_->publish(s, record);
                 return;

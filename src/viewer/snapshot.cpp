@@ -202,6 +202,13 @@ std::optional<std::int64_t> proto_int(std::span<const std::uint8_t> body, int fi
     return std::nullopt;
 }
 
+bool map_refused(std::span<const std::uint8_t> body) {
+    const auto fields = proto_fields(body);
+    if (!fields || !fields->contains(1)) return false;
+    const auto code = fields->find(7);
+    return code == fields->end() || code->second != -1;
+}
+
 void Snapshot::clear() {
     role_.reset();
     entry_.reset();

@@ -154,7 +154,7 @@ static void travel_tests(){
 }
 // Server trả ErrorCode 5 (ngoài tầm cổng, KT_TCPHandler_Map.cs:94-112) kèm đúng mã lần thử: vị trí phía server chưa
 // tới bán kính dù vị trí dự tính đã ở tâm cổng (ca 175 B5: map 55 cổng 2, vừa tới tâm sau 35 s đi bộ). Đóng rejected
-// bằng phản hồi đó, thử lại sau stuck_retry_ms tối đa stuck_max_repaths lần, hết lượt thì bỏ mục tiêu, không failed.
+// bằng phản hồi đó, thử lại; hết stuck_max_repaths lần thì bước đồng bộ rồi mới đóng cổng (stuck_test.cpp), không failed.
 static void portal_out_of_range(){
     auto reject=[](World& w,g::Capability& m,I attempt){
         message(w,m,123,"scmap_change",{{1,{I(17)}},{2,{I(8)}},{3,{I(38)}},{4,{I(0)}},{5,{I(0)}},{6,{I(0)}},{7,{I(5)}},{8,{attempt}}});
@@ -172,8 +172,8 @@ static void portal_out_of_range(){
         check(w.tick(*m,300)==c::TickResult::working&&w.sent.size()==2&&w.sent[1]==123&&w.started==2,
               "sau stuck_retry_ms: gửi lại 123 với ý định mới");
         reject(w,*m,2);
-        check(w.tick(*m)==c::TickResult::idle&&w.rejected==2&&!m->status().busy&&!m->arrived()&&
-              m->status().reason.find("ngoài tầm cổng 8")!=std::string::npos,"hết stuck_max_repaths: bỏ mục tiêu, không failed");
+        check(w.tick(*m)==c::TickResult::working&&w.rejected==2&&m->status().busy&&w.sent.size()==2&&
+              m->status().reason.find("ngoài tầm cổng 8")!=std::string::npos,"hết lượt gõ lại: chưa bỏ mục tiêu, còn bước đồng bộ");
     }
     {
         // Mã lần thử không khớp: không phải phản hồi của lần gửi này, giữ luật cũ (failed, không gửi lại).
