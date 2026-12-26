@@ -529,10 +529,11 @@ class BasicHunter final : public Hunter {
         if(map==p.map&&role_dead(view)&&!p.hit.hit()&&!p.hit.ambiguous()&&!p.hit.denial(now))return close_dead(io,"no-hit-observed");
         if(now>=p.request.deadline_monotonic_ms){
             // #239: server đã nhận đòn (ACK 19) mà tới hạn không có kết quả vào mục tiêu: đòn không có hiệu lực, không
-            // phải mất gói. Chỉ không có ACK hay bằng chứng mâu thuẫn mới là chưa rõ kết quả.
+            // phải mất gói. Không có ACK hay bằng chứng mâu thuẫn mới là chưa rõ kết quả.
             if(map==p.map)if(const auto* why=p.hit.no_effect(now))return close_no_effect(io,why);
-            (void)unresolved(io.finish,"hunt cast deadline elapsed; no replay");
-            fail("hunt cast deadline elapsed; no replay");return TickResult::failed;
+            // KiemTheMobile#283: phiên còn sống mà server im lặng thì xử lý như bằng chứng mâu thuẫn (đóng, không gửi lại đòn đó, trần
+            // hunt_reject_limit). Một đòn đánh không có tài sản để mất.
+            return close_conflict(io);
         }
         if(map!=p.map){(void)unresolved(io.finish);fail("hunt cast authority changed; no replay");return TickResult::failed;}
         if(p.hit.ambiguous()){

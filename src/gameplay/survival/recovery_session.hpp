@@ -39,6 +39,7 @@ class RecoverySession {
     std::optional<Entry> entry_;
     std::string before_context_,last_reason_;
     std::uint32_t revive_attempts_=0;
+    unsigned misses_=0;std::uint64_t retry_at_=0;   // số lần ngồi liên tiếp không xong; lúc được ngồi lại
     bool failed_=false;
     static std::string digest(std::string_view text){
         unsigned char value[SHA256_DIGEST_LENGTH];
@@ -101,7 +102,21 @@ class RecoverySession {
         std::cout<<"main-recovery=CONFIRMED kind="<<(revive?"town-revive":"sit")
                  <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation
                  <<" map="<<view.server_state->character.role.number(12)<<"\n"<<std::flush;
-        pending_.reset();before_context_.clear();last_reason_.clear();return true;
+        pending_.reset();before_context_.clear();last_reason_.clear();misses_=0;retry_at_=0;return true;
+    }
+    // Hết hạn chờ mà phiên còn sống (KiemTheMobile#283): đóng chưa rõ, bộ não đối chiếu theo máu server báo (judge_live), nhịp sau
+    // tính lại từ máu đó: đã sống thì thôi, chưa thì hồi sinh lại (trong hạn mức hồi sinh). Ngồi không động tới tài sản;
+    // server bỏ lệnh ngồi khi bị khống chế (KT_TCPHandler_Action.cs:67), nên ngồi lại, mỗi lần nghỉ thêm một reply_ms.
+    void expire(const QaFinishIntent& finish,std::uint64_t now,std::uint64_t reply_ms){
+        const bool revive=std::holds_alternative<Revive>(*pending_);
+        const bool closed=std::visit([&](const auto& action){
+            return finish({action.request,contracts::RequestPhase::indeterminate,false,false},action.request.session,
+                "recovery postcondition timed out; no replay",false);
+        },*pending_);
+        if(!closed){fail("recovery journal receipt rejected",finish);return;}
+        std::cout<<"main-recovery=TIMEOUT kind="<<(revive?"town-revive":"sit")<<"\n"<<std::flush;
+        pending_.reset();before_context_.clear();rebound();
+        if(!revive)retry_at_=now+misses_++*reply_ms;
     }
 public:
     struct Tick {bool handled=false;};
@@ -123,7 +138,7 @@ public:
     bool region_entered(const contracts::CoreStateView& view,const QaFinishIntent& finish,std::uint64_t now){
         if(!region_entry())return false;
         auto& revive=std::get<Revive>(*pending_);
-        if(now>=revive.request.deadline_monotonic_ms){fail("recovery region entry deadline elapsed",finish);return false;}
+        if(now>=revive.request.deadline_monotonic_ms)return false;   // tới muộn: nhịp sau đóng theo máu server báo (expire)
         if(!revive.region_entered(view)||!revive.confirmed(view))return false;
         return complete(view,finish);
     }
@@ -147,7 +162,7 @@ public:
             if(changed){fail("recovery authority changed",finish);return {true};}
             if(!budget.can_dispatch(view)||!start||!finish)return {true};
             const bool expired=std::visit([&](const auto& action){return now>=action.request.deadline_monotonic_ms;},*pending_);
-            if(expired){fail("recovery postcondition timed out",finish);return {true};}
+            if(expired){expire(finish,now,reply_ms);return {true};}
             std::string invalid;bool proof=false;
             std::visit([&](auto& action){
                 if(action.ambiguous())invalid=action.reason();
@@ -200,7 +215,7 @@ public:
             if(!plan.command){block(plan.result.reason);return {true};}action=std::move(*plan.command);
         }else{
             const auto rule=policy.sits.find(snap->map);
-            if(rule==policy.sits.end()||snap->hp*100>=snap->max_hp*rule->second.start_hp_percent)return {};
+            if(rule==policy.sits.end()||now<retry_at_||snap->hp*100>=snap->max_hp*rule->second.start_hp_percent)return {};
             if(policy.sit_entry_settle_ms&&now-entry_->started<policy.sit_entry_settle_ms){
                 // The server's periodic nearby-player cache update can lag
                 // entry. This bounded configured delay is only a heuristic:

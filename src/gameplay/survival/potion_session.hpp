@@ -15,6 +15,7 @@ class PotionSession {
     std::optional<PotionUse> pending_;
     std::uint32_t uses_=0;
     std::uint64_t next_=0;
+    unsigned misses_=0;   // số lần uống liên tiếp server không làm
     bool failed_=false;
     std::string reason_;
     void fail(std::string reason,const QaFinishIntent& finish){
@@ -27,24 +28,31 @@ class PotionSession {
 public:
     struct Tick {bool handled=false,admitted=false,confirmed=false;};
 private:
-    // Đóng ý định theo túi đồ server sau khi trạng thái đổi giữa chừng: bình mất một thì confirmed, hết hạn chờ mà
-    // vẫn còn nguyên thì rejected (server đã không dùng). Chưa rõ tới hạn thì mới indeterminate như trước.
-    Tick reconcile(const contracts::CoreStateView& view,std::uint64_t now,const QaFinishIntent& finish){
+    // Đóng ý định theo túi đồ server sau khi trạng thái đổi giữa chừng hoặc server im lặng tới hết hạn (KiemTheMobile#283): bình
+    // mất một thì confirmed, tới hạn mà vẫn còn nguyên thì rejected (server đã không dùng) và uống lại. Tới hạn mà chưa rõ thì
+    // đóng chưa rõ, bộ não đối chiếu (judge_live). Không dừng bot: làm muộn hơn cả hạn chờ thì tốn thêm nhiều nhất một bình.
+    Tick reconcile(const contracts::CoreStateView& view,std::uint64_t now,std::uint64_t reply_ms,const QaFinishIntent& finish){
+        const std::string why=pending_->resyncing()?pending_->resync_reason():"no server reply before deadline";
         if(!finish||!view.fresh_for(pending_->request.session))return {true};
         const auto verdict=pending_->consumed(*view.server_state);
         const bool expired=now>=pending_->request.deadline_monotonic_ms;
-        if(!verdict||(!*verdict&&!expired)){
-            if(expired)fail(pending_->resync_reason()+"; server bag unresolved at deadline",finish);
-            return {true};
+        if(!expired&&(!verdict||!*verdict))return {true};
+        // Lần đầu uống lại ngay khi tới lượt; vẫn không được thì mỗi lần nghỉ thêm một hạn chờ.
+        if(!verdict||!*verdict)next_=now+misses_++*reply_ms;else misses_=0;
+        if(!verdict){
+            if(!finish({pending_->request,contracts::RequestPhase::indeterminate,false,false},view.session,
+                why+"; server bag unresolved at deadline; no replay",false)){fail("potion journal receipt rejected",finish);return {true};}
+            std::cout<<"combat-potion=UNRESOLVED role="<<view.session.role_id<<" reason="<<why<<"\n"<<std::flush;
+            pending_.reset();reason_.clear();return {true};
         }
         const auto phase=*verdict?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected;
-        const auto receipt=std::string(*verdict?"server;":"")+"potion-reconciled=bag;why="+pending_->resync_reason()+";"+
+        const auto receipt=std::string(*verdict?"server;":"")+"potion-reconciled=bag;why="+why+";"+
             pending_->before_fields()+";count-after="+std::to_string(*verdict?pending_->before.count-1:pending_->before.count)+
             ";consumed="+(*verdict?"1":"0");
         if(!finish({pending_->request,phase,true,true},view.session,receipt,false)){
             fail("potion journal receipt rejected",finish);return {true};}
         std::cout<<"combat-potion=RECONCILED role="<<view.session.role_id<<" consumed="<<*verdict
-                 <<" reason="<<pending_->resync_reason()<<"\n"<<std::flush;
+                 <<" reason="<<why<<"\n"<<std::flush;
         if(*verdict)next_=now+pending_->rule.duration_ms+pending_->rule.item_click_ms;
         pending_.reset();reason_.clear();
         return {true,false,*verdict};
@@ -68,8 +76,7 @@ public:
         if(pending_){
             if(!contracts::same_authority(pending_->request.session,view.session)){
                 fail("potion authority changed",finish);return {true};}
-            if(pending_->resyncing())return reconcile(view,now,finish);
-            if(now>=pending_->request.deadline_monotonic_ms){fail("potion deadline elapsed",finish);return {true};}
+            if(pending_->resyncing()||now>=pending_->request.deadline_monotonic_ms)return reconcile(view,now,policy.reply_ms,finish);
             if(pending_->ambiguous()){fail(pending_->reason(),finish);return {true};}
             if(!budget.can_dispatch(view)||!finish)return {true};
             if(pending_->confirmed(view,now)){
@@ -81,7 +88,7 @@ public:
                 // Hidden live potion buffs have no45015. A complete source duration
                 // after an observed receipt safely spaces uses without pretending
                 // to remove a buff present in an authoritative role snapshot.
-                next_=now+gap;pending_.reset();reason_.clear();
+                next_=now+gap;misses_=0;pending_.reset();reason_.clear();
                 std::cout<<"combat-potion=CONFIRMED role="<<view.session.role_id<<"\n"<<std::flush;
                 return {true,false,true};
             }

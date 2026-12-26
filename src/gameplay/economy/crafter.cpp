@@ -31,6 +31,7 @@ class SkillCrafter final : public Crafter {
     std::uint64_t sequence_=0,next_=0;
     c::SessionIdentity bound_;
     bool buying_=false,failed_=false;
+    unsigned misses_=0;                           // số bước liên tiếp server im lặng
     std::string reason_,last_block_;
 
     void block(std::string why){
@@ -40,6 +41,12 @@ class SkillCrafter final : public Crafter {
     void fail(const std::string& why){failed_=true;reason_=why;std::cout<<"main-craft=FAIL reason="<<why<<"\n"<<std::flush;}
     TickResult give_up(const std::string& why){
         block(why);goal_.reset();return TickResult::failed;
+    }
+    // Server im lặng (KiemTheMobile#283): giữ mục tiêu, nhịp sau lập lại kế hoạch từ túi server báo. Lần đầu làm lại ngay, vẫn im lặng thì
+    // mỗi lần nghỉ thêm một reply_ms.
+    TickResult try_later(const GameIo& io,const std::string& why){
+        block(why);next_=io.now_ms+ms("decision_ms")+misses_++*ms("reply_ms");
+        return TickResult::working;
     }
     bool close(const c::FinishIntent& finish,c::RequestPhase phase,const std::string& why){
         if(!pending_||!finish)return false;
@@ -69,7 +76,7 @@ class SkillCrafter final : public Crafter {
         if(r==TickResult::failed){fail("purchase: "+buyer_.status().reason);return TickResult::failed;}
         if(r==TickResult::working||buyer_.status().busy)return TickResult::working;
         buying_=false;
-        if(r!=TickResult::done)return give_up("material purchase not completed: "+buyer_.status().reason);
+        if(r!=TickResult::done)return try_later(io,"material purchase not completed: "+buyer_.status().reason);
         return TickResult::working;
     }
     TickResult tick_pending(GameIo& io){
@@ -80,8 +87,12 @@ class SkillCrafter final : public Crafter {
         }
         if(!p.accepted){
             if(now<p.request.deadline_monotonic_ms)return TickResult::working;
-            (void)close(io.finish,c::RequestPhase::indeterminate,"craft result timed out; no replay");pending_.reset();
-            return give_up("server did not finish recipe "+std::to_string(p.recipe));
+            // Bộ não đối chiếu theo sản phẩm trong túi (judge_live). Chế xong mà mất 50059 thì túi đã đủ, không chế lại; muộn
+            // hơn cả hạn chờ thì dư nhiều nhất một lượt chế.
+            const auto recipe=p.recipe;
+            if(!close(io.finish,c::RequestPhase::indeterminate,"craft result timed out; no replay")){fail("journal update rejected");return TickResult::failed;}
+            pending_.reset();
+            return try_later(io,"server did not finish recipe "+std::to_string(recipe));
         }
         if(!*p.accepted){
             (void)close(io.finish,c::RequestPhase::rejected,"server craft rejected recipe="+std::to_string(p.recipe));
@@ -94,7 +105,7 @@ class SkillCrafter final : public Crafter {
             fail("journal receipt rejected");return TickResult::failed;
         }
         std::cout<<"main-craft=CRAFTED recipe="<<p.recipe<<" item="<<(goal_?goal_->item:0)<<"\n"<<std::flush;
-        pending_.reset();
+        pending_.reset();misses_=0;
         // Vật phẩm tạo ra tới sau 50059 (130): chờ một nhịp quyết định rồi mới lập lại kế hoạch.
         next_=now+ms("decision_ms");
         return TickResult::working;
@@ -114,7 +125,7 @@ public:
         for(const auto& m:plan.missing)if(!cheapest_offer(*data_,m.item,trade_silver())){
             block("material "+std::to_string(m.item)+" neither craftable nor sold");return false;
         }
-        goal_=goal;last_block_.clear();reason_.clear();
+        goal_=goal;misses_=0;last_block_.clear();reason_.clear();
         return true;
     }
     [[nodiscard]] int count_in_bag(int item)const override{
