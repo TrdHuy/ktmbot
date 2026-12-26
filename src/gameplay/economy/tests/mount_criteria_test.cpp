@@ -2,6 +2,7 @@
 // trang bị, không bao giờ bằng đồng, không bán con đang cần. Giá, cấp chép từ horse.xml và ShopTab 22 của config thật.
 #include "../contract/economy.hpp"
 #include "b4_fakes.hpp"
+#include <sstream>
 using namespace fake;
 namespace e=ktmbot::gameplay::economy;
 
@@ -103,6 +104,10 @@ int main(){try{
     {Run r(city,99,46904,1481,R"("mount_exchange":false)");idle(r,"tắt mount_exchange");}
     {Run r(city,99,46904,1481,R"("trade_money":"bound")");idle(r,"chỉ dùng bạc khóa");}
     {Run r(data(),99,46904,1481);idle(r,"không có Chủ Thương Hội");}
+    {   // Chủ Thương Hội chỉ có ở thôn 6, từ thành 24 không có cổng sang.
+        const auto x=std::make_shared<Data>(*city);x->spots={{6,800,{100,100}}};
+        Run r(x,99,46904,1481);idle(r,"Chủ Thương Hội ngoài tầm: không đi");
+    }
     {Run r(city,99,46904,2420);r.w.tick(*r.o);check(r.b.goals.size()==1&&r.w.started.empty(),"đủ bạc thường: mua luôn, không đổi");}
     {   // Server từ chối bằng một hội thoại khác: thôi trong phiên, không gửi lại.
         Run r(city,21,46904,1481);r.to_exchange();const auto sent=r.w.sent.size();
@@ -113,6 +118,29 @@ int main(){try{
         Run r(city,21,46904,1481);r.to_exchange();const auto sent=r.w.sent.size();
         for(int i=0;i<12;++i)r.w.tick(*r.o);
         check(r.w.sent.size()==sent&&!r.w.with([&](c::GameIo& io){return r.o->wants_turn(io);}),"im lặng: không đổi lại, trả lượt");
+    }
+    const auto log=[](auto&& f){std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());f();std::cout.rdbuf(old);return out.str();};
+    {   // Nói rõ còn thiếu gì, một dòng tới khi con số đổi; cổng sẵn sàng không vì ngựa mà báo limited.
+        Run r(city,0,46904,1481);r.o->set_signals({false,0,145,false});
+        const auto text=log([&]{for(int i=0;i<5;++i)r.w.tick(*r.o);});
+        const std::string need="main-mount=NEED item=1 price=2400 have=1481 short=939 prestige=0 prestige-need=21 bound=46904 bound-need=11000 reason=prestige";
+        check(text.find(need)!=std::string::npos&&text.find("main-mount=",text.find(need)+1)==std::string::npos,"một dòng NEED: "+text);
+        check(text.find("main-outfit=READY task=145 result=ready")!=std::string::npos,"cổng sẵn sàng không xét ngựa: "+text);
+        r.w.put({goods(9,1,1,10)});
+        check(log([&]{for(int i=0;i<3;++i)r.w.tick(*r.o);}).find("main-mount=READY")!=std::string::npos,"có ngựa rồi: READY");
+    }
+    {Run r(city,99,9000,1481);check(log([&]{r.w.tick(*r.o);}).find("reason=bound_silver")!=std::string::npos,"thiếu bạc khóa");}
+    {Run r(data(),99,46904,1481);check(log([&]{r.w.tick(*r.o);}).find("reason=far")!=std::string::npos,"không có Chủ Thương Hội trong tầm");}
+    {   // Chưa đủ tiền mua ngựa thì cường hóa bằng bạc thường vẫn làm (chỉ giữ buy_gear_reserve).
+        const auto x=std::make_shared<Data>(*city);
+        x->item_list[20]=equip(20,3,1,1,1);x->table.type_rate={{3,100}};x->table.enhance_value={{1,400}};
+        c::ItemDef stone;stone.id=184;stone.genre=18;stone.detail=1;stone.particular=1;stone.value=360;stone.price=1;x->item_list[184]=stone;
+        c::NpcService forge;forge.kind=c::NpcServiceKind::enhance;forge.npc=790;forge.map=24;x->service_list.push_back(forge);
+        x->spots.push_back({24,790,{100,100}});
+        Run r(x,0,0,1481,R"("enhance_targets":"weapon_then_others")");r.w.npc(56,790,100,100);
+        std::vector<s::Object> bag{goods(1,20,1,1)};for(I db=50;db<54;++db)bag.push_back(goods(db,184));
+        r.w.put(bag);r.w.tick(*r.o);
+        check(r.w.recorded("economy.npc-open",{"npc=790"}),"thiếu tiền mua ngựa không hoãn cường hóa");
     }
     std::cout<<"economy-mount=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"economy-mount=FAIL "<<e.what()<<"\n";return 1;}}
