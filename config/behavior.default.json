@@ -86,6 +86,7 @@
   "hunt_skill_order": "strongest",
   "hunt_target_radius": 6000,
   "hunt_max_actions": 1024,
+  "hunt_blocked_limit": 3,
   "loot": true,
   "loot_radius": 1200,
   "loot_gap_ms": 500,

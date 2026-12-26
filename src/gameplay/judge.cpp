@@ -270,4 +270,42 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "build.join_faction") return j.joined();
     return Judge::unknown("unknown-operation");
 }
+
+IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::session::World& world) {
+    const std::string_view op = intent.request.capability_id;
+    if (world.character.role.number(12) <= 0) return Judge::unknown("role-not-loaded");
+    // Hết giờ mà không đủ bằng chứng server đã làm thì đóng rejected kèm outcome=unknown (không bao giờ ghi là đã làm),
+    // vì ý định treo chặn mọi việc sau. Mỗi loại nêu cái giá khi kết quả tới muộn hơn cả hạn chờ.
+    auto settle = [&](std::string_view late) {
+        auto verdict = judge(intent, world);
+        if (verdict.phase != Phase::indeterminate) return verdict;
+        return Judge::no("outcome=unknown;late=" + std::string(late) + ";" + verdict.evidence);
+    };
+    // Túi đồ nói đúng món đó đang ở đâu. Tới muộn: Outfitter xem lại túi trước khi gửi nên không gửi lại món đã xong; gói gửi
+    // trùng thì server không còn món ở chỗ cũ để làm lần hai. Cường hóa hết giờ thì tắt tới phiên sau.
+    if (op == "economy.equip" || op == "economy.unequip" || op == "economy.sell" || op == "economy.enhance") return settle("bag-reread");
+    // Ăn, uống bình (KiemTheMobile#283): đúng món đó còn bao nhiêu. Tới muộn: tốn thêm nhiều nhất một món.
+    if (op == "b4.food.use" || op == "b1.potion.use") return settle("one-more-item");
+    // Vật phẩm nhiệm vụ: tới muộn thì tiến độ nhiệm vụ (139) tăng và quest không dùng nữa.
+    if (op == "main.quest.use-item") return settle("quest-progress-stops-reuse");
+    // Mua: Buyer đếm lại túi trước mỗi lần mua. Tới muộn: dư nhiều nhất một lượt mua, trong trần buy_max_spend.
+    if (op == "economy.buy") return settle("one-more-batch");
+    // Chế: Crafter lập lại kế hoạch từ túi trước mỗi lần chế. Tới muộn: dư nhiều nhất một lượt chế.
+    if (op == "economy.craft") return settle("one-more-batch");
+    // Nhặt: Looter bỏ qua món rơi đó; tới muộn thì chỉ có thêm món trong túi.
+    if (op == "b1.loot.take") return settle("item-in-bag");
+    // Nhận, trả nhiệm vụ: danh sách nhiệm vụ của server. Tới muộn thì danh sách đổi, quest đọc lại trước mỗi bước; server không
+    // nhận hay trả hai lần.
+    if (op == "main.quest.accept" || op == "main.quest.complete" || op == "main.quest.answer") return settle("quest-list-reread");
+    // Hồi sinh: máu server báo. Tới muộn: server bỏ lệnh hồi sinh khi đã sống (KT_TCPHandler_Revive.cs:88).
+    if (op == "b1.revive.town") return settle("revive-ignored-when-alive");
+    // Hội thoại, cửa hàng mở muộn, ngồi: không động tới tài sản. Bước sau chỉ nhận trả lời mới của đúng NPC nó vừa bấm.
+    for (std::string_view free : {"economy.npc-open", "economy.shop-open", "economy.shop-select", "main.quest.open", "main.quest.offer",
+                                  "main.quest.turnin", "b1.recover.sit"})
+        if (op == free) return Judge::no("timed-out-no-asset=1");
+    // Builder không cộng nữa ở cấp này; lên cấp thì hỏi lại điểm còn (50001), hoặc tính từ cấp kỹ năng server vừa gửi (45000).
+    if (op == "build.potential" || op == "build.skills") return Judge::no("timed-out-asks-server-before-next=1");
+    // Còn lại: con tự đóng trong cùng nhịp (đi, qua cổng, Xa Phu, đòn đánh, hái, quân doanh, vào phái, tổ đội, gia tộc).
+    return Judge::unknown("session-alive");
+}
 } // namespace ktmbot::gameplay

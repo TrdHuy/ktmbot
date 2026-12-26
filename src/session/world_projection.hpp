@@ -106,6 +106,7 @@ public:
                         return;
                     }
                     if(monotonic_ms>observed_at_)observed_at_=monotonic_ms;
+                    displace(*event);
                     count(decoded,*event,before_level,before_hp);
                     // The pinned GameServer's 124 handler emits the owning
                     // role's move-speed sync after OnEnterMap. Core does not
@@ -170,6 +171,21 @@ private:
     std::uint64_t quest_events_=0,inventory_events_=0,team_events_=0,map_events_=0;
     bool map_resync_required_=false,region_transfer_=false,region_played_=false;
     std::int64_t entering_region_=0;
+    // Xông tới (45016) và khinh công (45020): server báo điểm đến, ktmcore chỉ ghi vị trí cho 45020 (KiemTheMobile#279). Ghi ngay
+    // điểm đến và hướng cho đúng đối tượng của gói, để tầm đánh, gốc đường đi và gói 112 dùng vị trí server.
+    void displace(const ktmcore::session::WorldEvent& ev){
+        if(!ev.posture||!ev.posture->flight||map_resync_required_)return;
+        const auto& to=*ev.posture;
+        if(to.monster){
+            const auto mob=world_->population.monsters.find(to.id);
+            if(mob==world_->population.monsters.end()||!mob->second)return;
+            mob->second->set(6,to.x);mob->second->set(7,to.y);
+            if(to.direction>=0&&to.direction<=7)mob->second->set(8,to.direction);
+        }else if(auto actor=world_->character.actor(to.id);actor&&!actor->fields.empty()){
+            actor->set(13,to.x);actor->set(14,to.y);
+            if(to.direction>=0&&to.direction<=7)actor->set(15,to.direction);
+        }
+    }
     void bind(ktmcore::serialization::Object initial){
         world_->bind(std::move(initial));
         if(world_->character.role.number(1)<=0||world_->character.role.number(5)<=0)

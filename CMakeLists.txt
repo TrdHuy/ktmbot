@@ -159,6 +159,12 @@ if(BUILD_TESTING)
   add_ktmbot_gameplay_test(s4_brain tests/gameplay/s4_brain.cpp)
   target_link_libraries(ktmbot-s4_brain-test PRIVATE ktmbot_gameplay)
   target_compile_definitions(ktmbot-s4_brain-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+  # KiemTheMobile#279: xông tới (45016), khinh công (45020) qua WorldProjection, xung 112, Hunter và Mover thật.
+  add_ktmbot_gameplay_test(displaced tests/gameplay/displaced_test.cpp)
+  target_link_libraries(ktmbot-displaced-test PRIVATE ktmbot_gameplay)
+  target_compile_definitions(ktmbot-displaced-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/config/behavior.default.json")
   # Tiêu chí xong của contract thao tác treo cho worker (KiemTheMobile#250).
   add_executable(ktmbot-reconcile-criteria-test tests/reconcile_criteria_test.cpp)
   target_link_libraries(ktmbot-reconcile-criteria-test PRIVATE ktmbot_worker ktmbot_persistence)
@@ -184,12 +190,18 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-lease-stall-criteria-test PRIVATE ktmbot_worker ktmbot_persistence)
   add_test(NAME lease_stall_criteria COMMAND ktmbot-lease-stall-criteria-test)
   set_tests_properties(lease_stall_criteria PROPERTIES TIMEOUT 120)
-  # Tiêu chí của contract kho bận (KiemTheMobile#275): PR cài đặt bỏ cờ.
-  option(KTMBOT_STORE_BUSY_CRITERIA "Chạy tiêu chí contract kho bận" OFF)
-  if(KTMBOT_STORE_BUSY_CRITERIA)
-    add_executable(ktmbot-store-busy-criteria-test tests/store_busy_criteria_test.cpp)
-    target_link_libraries(ktmbot-store-busy-criteria-test PRIVATE ktmbot_worker ktmbot_persistence SQLite::SQLite3)
-    add_test(NAME store_busy_criteria COMMAND ktmbot-store-busy-criteria-test)
-    set_tests_properties(store_busy_criteria PROPERTIES TIMEOUT 300)
-  endif()
+  # Tiêu chí của contract kho bận (KiemTheMobile#275), chạy ở mọi lần build.
+  add_executable(ktmbot-store-busy-criteria-test tests/store_busy_criteria_test.cpp)
+  target_link_libraries(ktmbot-store-busy-criteria-test PRIVATE ktmbot_worker ktmbot_persistence SQLite::SQLite3 Threads::Threads)
+  add_test(NAME store_busy_criteria COMMAND ktmbot-store-busy-criteria-test)
+  set_tests_properties(store_busy_criteria PROPERTIES TIMEOUT 300)
+  # Kho bận qua đúng lắp ráp thật của run_worker. Test nạp thẳng worker_app.cpp.
+  add_executable(ktmbot-worker-app-busy-test tests/worker_app_busy_test.cpp)
+  target_compile_features(ktmbot-worker-app-busy-test PRIVATE cxx_std_20)
+  target_compile_definitions(ktmbot-worker-app-busy-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+  target_link_libraries(ktmbot-worker-app-busy-test PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB
+    SQLite::SQLite3 Threads::Threads ktmbot_viewer ktmbot_lib_gametypes ktmbot_worker ktmbot_session ktmbot_persistence
+    ktmbot_observability ktmbot_gameplay)
+  add_test(NAME worker_app_busy COMMAND ktmbot-worker-app-busy-test)
+  set_tests_properties(worker_app_busy PROPERTIES TIMEOUT 120)
 endif()

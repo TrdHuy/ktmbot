@@ -118,6 +118,7 @@ class FactionBuilder final : public Builder {
         std::size_t next = 0;
         std::int64_t actor = -1;
         std::uint64_t answered = 0, last_send = 0, deadline = 0, retry = 0;
+        unsigned misses = 0;                 // số lần liên tiếp server im lặng
         std::optional<c::ProtocolRequest> request;
     };
     struct Pending {
@@ -324,6 +325,21 @@ class FactionBuilder final : public Builder {
         reason_ = "vào phái thất bại: " + why;
         return TickResult::failed;
     }
+    // Hết giờ mà phiên còn sống (KiemTheMobile#283): server vẫn báo chưa có phái nên đóng rejected bằng chính trạng thái đó, rồi
+    // làm lại từ bấm NPC. Lần đầu làm lại ở nhịp quyết định kế tiếp, vẫn im lặng thì mỗi lần nghỉ thêm một reply_ms. Kết quả tới
+    // muộn: 50003 đặt phái, tick_join xong ngay; server không cho vào phái lần hai.
+    TickResult retry_join(GameIo& io, const std::string& why) {
+        auto& j = *join_;
+        if (!io.finish || !io.finish({*j.request, c::RequestPhase::rejected, true, true}, io.view.session,
+                                     "server state after reply_ms: faction=0;" + why, false))
+            return fail_join(&io, nullptr, "nhật ký từ chối đóng ý định vào phái", c::RequestPhase::not_sent, false);
+        j.request.reset();
+        j.stage = Stage::route;
+        j.retry = io.now_ms + decision_ms() + j.misses++ * reply_ms();
+        std::cout << "build-faction=TIMEOUT reason=" << why << "\n" << std::flush;
+        say(j.label + ": " + why + ", làm lại");
+        return TickResult::working;
+    }
     bool pick_service(Join& j, const ktmcore::session::World& world) {
         const auto services = data_->services(c::NpcServiceKind::join_faction);
         auto fits = [&](const c::NpcService& svc) {
@@ -489,12 +505,12 @@ class FactionBuilder final : public Builder {
                 }
                 before += ";npc=" + std::to_string(j.service.npc) + ";actor=" + std::to_string(j.actor);
             }
-            j.request = c::ProtocolRequest{io.view.session, "build.join_faction", intent(io, "join-faction"),
-                                           now + reply_ms() * (j.choices.size() + 2), true};
-            if (!io.start(*j.request, before)) {
-                j.request.reset();
+            const c::ProtocolRequest request{io.view.session, "build.join_faction", intent(io, "join-faction"),
+                                             now + reply_ms() * (j.choices.size() + 2), true};
+            // Kho bận thì start ném (#275): chỉ ghi nhận ý định đang chờ sau khi nhật ký đã nhận.
+            if (!io.start(request, before))
                 return fail_join(&io, nullptr, "nhật ký từ chối ý định vào phái", c::RequestPhase::not_sent, false);
-            }
+            j.request = request;
             bool ok = false;
             if (packet) {
                 ok = io.send(packet->command, packet->body);
@@ -520,8 +536,7 @@ class FactionBuilder final : public Builder {
                                     : (!menu_->identity.item && menu_->identity.npc == j.actor));
             if (!fresh) {
                 if (now >= j.deadline)
-                    return fail_join(&io, &io.finish, "server không mở hộp thoại trong " + std::to_string(reply_ms()) + " ms",
-                                     c::RequestPhase::indeterminate, false);
+                    return retry_join(io, "server không mở hộp thoại trong " + std::to_string(reply_ms()) + " ms");
                 return TickResult::working;
             }
             // Server bỏ qua click hội thoại cách nhau dưới DialogClickDelay; decision_ms >= 500 giữ nhịp đó.
@@ -552,8 +567,7 @@ class FactionBuilder final : public Builder {
             if (menu_ && menu_->serial > j.answered)
                 return fail_join(&io, &io.finish, "server trả hộp thoại, không đổi phái: " + menu_->text,
                                  c::RequestPhase::rejected, true);
-            return fail_join(&io, &io.finish, "không có 50003 trong " + std::to_string(reply_ms()) + " ms",
-                             c::RequestPhase::indeterminate, false);
+            return retry_join(io, "không có 50003 trong " + std::to_string(reply_ms()) + " ms");
         }
         return TickResult::idle;
     }

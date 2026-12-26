@@ -85,7 +85,7 @@ void schema_rules() {
     };
     rejects(swap(kSchema, R"("minimum": 0, "maximum": 50)", R"("minimum": 0, "maximum": 50, "default": 2)"),
             "có từ khóa default");
-    rejects(swap(kSchema, R"("x-version": 10)", R"("x-version": 999)"), "x-version khác code");
+    rejects(swap(kSchema, R"("x-version": 10)", R"("x-version": 1099)"), "x-version khác code");
     rejects(swap(kSchema, R"("x-label": "Bật", )", ""), "thiếu x-label");
     rejects(swap(kSchema, R"("description": "Công tắc.")", R"("x-note": "")"), "thiếu description");
     rejects(swap(kSchema, R"("x-group": "a", "x-kind": "behavior", "x-label": "Bật")",

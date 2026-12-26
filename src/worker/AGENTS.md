@@ -233,6 +233,8 @@ bị cách ly vì `StoreBusy`; việc dở làm lại ở nhịp sau. Luật t�
 - **Bộ não đóng thao tác**: worker giữ kết quả, trả true, lưu lại ở nhịp sau. Còn kết quả chưa lưu thì không gọi `tick` của
   bộ não. Worker thoát trước khi lưu được thì ý định còn treo và theo mục "Contract thao tác treo".
 - **Cấu hình, báo cáo định kỳ, cách ly**: giữ giá trị đang dùng, làm lại lượt sau.
+- **Worker thoát**: đóng mọi phiên trước, rồi làm lại việc trả lease và ghi `offline` tối đa 2 giây. Vẫn bận thì thoát và ghi
+  `worker-exit=INCOMPLETE bot=<id> reason=kho bận`; lease tự hết hạn, kết quả chưa lưu theo mục "Contract thao tác treo".
 - **Nhật ký**: mỗi đợt bận ghi đúng một dòng `store-busy=WAIT where=<việc> reason=<lý do>` lúc bắt đầu và một dòng
   `store-busy=OK waited-ms=<ms>` khi kho dùng lại được, cho cả worker, không theo từng bot.
 
@@ -240,7 +242,7 @@ Lỗi khác `StoreBusy` (kho hỏng, sai schema, đọc lỗi) vẫn dừng work
 các chỗ hiện đang dừng.
 
 Tiêu chí xong: `tests/store_busy_criteria_test.cpp` ở gốc (CTest `store_busy_criteria`, Store SQLite thật, một kết nối khác
-giữ khóa ghi ở từng chỗ), cờ `KTMBOT_STORE_BUSY_CRITERIA`; PR cài đặt bỏ cờ.
+giữ khóa ghi ở từng chỗ), chạy ở mọi lần build.
 
 ## Contract thao tác treo (KiemTheMobile#250)
 

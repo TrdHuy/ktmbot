@@ -73,7 +73,11 @@ struct FakeStore : c::Store {
     // Contract bản config đang chạy: ghi lại để ca behavior_running_reported kiểm.
     std::optional<c::RunningBehavior> running;
     std::vector<std::pair<std::string, std::string>> running_clears;
-    void put_running_behavior(const c::RunningBehavior& r) override { g_log.push_back("running-put"); running = r; }
+    int running_busy = 0;                  // số lần ghi bản đang chạy gặp kho bận (KiemTheMobile#275)
+    void put_running_behavior(const c::RunningBehavior& r) override {
+        if (running_busy > 0) { --running_busy; throw c::StoreBusy("database is locked"); }
+        g_log.push_back("running-put"); running = r;
+    }
     std::optional<c::RunningBehavior> running_behavior(const std::string&) override { return running; }
     void clear_running_behavior(const std::string& bot, const std::string& worker) override {
         running_clears.emplace_back(bot, worker);
@@ -683,6 +687,20 @@ void behavior_running_reported() {
     CHECK(!rig.store.running);                                                         // dừng thì xóa
 }
 
+// Kho bận lúc ghi bản đang chạy (KiemTheMobile#275): bot vẫn chạy, dòng đó được ghi ở nhịp sau, không báo lỗi.
+void behavior_running_written_after_busy() {
+    BehaviorDir files("running-busy");
+    Rig rig;
+    rig.behavior = files.files.get();
+    rig.store.running_busy = 2;
+    std::optional<c::RunningBehavior> seen;
+    Capture out;
+    rig.pool.stop_when = [&] { seen = rig.store.running; return seen && rig.brain && rig.brain->ticks > 1; };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out && seen && seen->bot == "b1");
+    CHECK(out.count("behavior-running=FAIL") == 0 && rig.store.acquired == 1);
+}
+
 // hard_deny của world thắng file bot: đang chặn thì bot không làm chính tuyến dù file bot bật, gỡ thì làm lại;
 // đặt lại lúc đang chạy thì dừng ngay, không vào lại game.
 void world_hard_deny_stops_main_quest() {
@@ -761,6 +779,7 @@ int main() {
     behavior_invalid_blocks_lease();
     behavior_reload();
     behavior_running_reported();
+    behavior_running_written_after_busy();
     world_hard_deny_stops_main_quest();
     missing_password();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }

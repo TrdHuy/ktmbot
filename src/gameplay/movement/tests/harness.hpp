@@ -51,6 +51,7 @@ struct World {
     std::vector<std::string> receipts;
     std::vector<bool> reconciled;
     unsigned started=0,confirmed=0,rejected=0,indeterminate=0;
+    bool store_busy=false;                        // kho bận: start ném StoreBusy (KiemTheMobile#275)
     bool start_ok=true;                           // nhật ký nhận ý định hay không
     std::vector<std::string> befores;             // before_state của từng ý định đã nhận
     std::uint64_t now=1000;
@@ -64,6 +65,7 @@ struct World {
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[&](const c::ProtocolRequest&,const std::string& before){
+            if(store_busy)throw c::StoreBusy("database is locked");
             if(!start_ok)return false;++started;befores.push_back(before);return true;};
         const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string& text,bool again){
             outcomes.push_back(o);receipts.push_back(text);reconciled.push_back(again);

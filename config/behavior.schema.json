@@ -513,6 +513,11 @@
       "x-label": "Số thao tác săn tối đa mỗi mục tiêu",
       "description": "Trần số lần ra đòn của một mục tiêu săn; hết thì báo chặn (thay số 1024 viết cứng trong hunter)."
     },
+    "hunt_blocked_limit": {
+      "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 1, "maximum": 64, "x-unit": "đòn",
+      "x-label": "Số đòn bị quái khác chắn thì dời chỗ",
+      "description": "Bấy nhiêu đòn liên tiếp đều trúng con quái khác (thường là Tinh Anh bám sát) dù bot đã đổi mục tiêu thì bot dời sang chỗ khác. Ít hơn số này thì chỉ đổi mục tiêu và đánh tiếp."
+    },
     "loot": {
       "type": "boolean", "x-group": "nhat_do", "x-kind": "behavior",
       "x-label": "Tự nhặt đồ rơi",

@@ -139,22 +139,25 @@ public:
     const std::string& reason()const{return reason_;}
     bool receipts_complete()const{return buff_seen_&&bag_seen_;}
     bool resyncing()const{return resync_&&!invalid_;}
+    // Chỉ theo số món trong túi (hết giờ chờ, đổi map): đã mất một (true), còn nguyên (false), hay chưa rõ.
+    std::optional<bool> spent(const ktmcore::session::World& world)const{
+        if(world.character.role.number(1)!=session.role_id)return {};
+        int found=0;std::int64_t count=0;
+        for(const auto& row:world.goods.storage.rows(0))if(food_detail::number(row,1)==before.db){
+            auto after=food_detail::item(row);if(!after||!food_detail::same_instance(before,*after))return {};
+            ++found;count=after->count;
+        }
+        if(found>1||(count!=before.count&&count!=before.count-1))return {};
+        return count==before.count-1;
+    }
     // Sau khi server tải lại túi: món mất một và có buff của món thì đã ăn (true); món còn nguyên và không có buff
     // đó thì chưa ăn (false); lệch nhau thì chưa rõ.
     std::optional<bool> consumed(const ktmcore::session::World& world)const{
         const auto& role=world.character.role;
         if(role.number(1)!=session.role_id||role.number(12)!=map)return {};
         bool buff=false;for(const auto& b:ktmcore::state::effects(role,36))buff|=b.id==rule.buff;
-        int found=0;std::int64_t count=0;
-        for(const auto& row:world.goods.storage.rows(0))if(food_detail::number(row,1)==before.db){
-            auto after=food_detail::item(row);if(!after||!food_detail::same_instance(before,*after))return {};
-            ++found;count=after->count;
-        }
-        if(found>1)return {};
-        if(found==0)count=0;
-        if(count==before.count-1&&buff)return true;
-        if(count==before.count&&!buff)return false;
-        return {};
+        const auto used=spent(world);
+        return used==buff?used:std::nullopt;
     }
     bool confirmed(const contracts::CoreStateView& view)const {
         if(invalid_||!receipts_complete()||!view.fresh_for(session))return false;

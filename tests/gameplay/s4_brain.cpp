@@ -202,6 +202,57 @@ static void accept_hunt_and_turn_in(){
     check(d.tracer.kinds["dialog"]>=4&&d.tracer.kinds["hit"]>=2&&d.tracer.kinds["cast"]>=2&&d.tracer.kinds["hunt"]>=2,"vết dialog/hit/cast/hunt ghi qua GameIo::trace");
 }
 
+// KiemTheMobile#284 qua bộ não thật: đủ tiến độ, túi carried món cộng 10 món đang mặc trên 100 ô, thưởng 186,1.
+static void turn_in_with_worn_gear(int carried,bool pays){
+    logs.str("");
+    auto data=game();data->quests[quest_id].reward.items={{186,1}};
+    Driver d(data,config(),R"({"sell":false,"equip":false})");
+    d.bind(town,150,100,s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(2)}}}}},{});
+    d.receiver.world.character.role.set(25,I(100));
+    std::vector<s::Object> rows;
+    for(int i=0;i<carried+10;++i)rows.push_back({{1,{I(9001+i)}},{2,{I(500)}},{3,{I(i<carried?-1:i-carried)}},{4,{I(0)}},{7,{I(0)}},
+        {9,{I(1)}},{10,{I(1)}},{11,{I(0)}}});
+    check(d.receiver.world.goods.storage.replace(0,std::move(rows)),"túi thử");
+    d.now+=12000;
+    d.tick();check(d.sent.size()==1,"mở hội thoại trả nhiệm vụ");
+    d.dialog(3,{{quest_id,{std::string("Trả")}}},{{quest_id,{std::string("END|STEP1")}}});d.tick();d.tick();
+    d.dialog(4,{{quest_id,{std::string("Nhận thưởng")}}},{});
+    for(int i=0;i<4;++i)check(d.tick()!=c::TickResult::failed,"không dừng");
+    const bool sent=d.log().find("kind=complete npc=3583")!=std::string::npos;
+    check(sent==pays,"túi "+std::to_string(carried)+" món, mặc 10: "+(pays?"trả được":"chưa trả"));
+    if(!pays)check(d.log().find("free="+std::to_string(100-carried)+" need=1")!=std::string::npos,"lý do ghi số ô trống và số ô cần");
+}
+
+// KiemTheMobile#284 phần bán: thưởng 7 món, còn 6 ô trống (trên sell_free_slots 5). Bot bán một món thừa rồi trả nhiệm vụ.
+static void sells_to_fit_reward(){
+    logs.str("");
+    auto data=game();data->maps[town].type="village";
+    data->quests[quest_id].reward.items.assign(7,{186,1});
+    c::ItemDef hat;hat.id=500;hat.genre=1;hat.detail=9;hat.price=20;hat.value=10;hat.level=1;
+    hat.requirements.push_back({8,1});data->item_list[500]=hat;   // chỉ giới tính 1: không bao giờ mặc được
+    Driver d(data,config(),R"({"equip":false,"enhance":false,"buy_gear":false,"food_eat":false,"food_buy":false})");
+    d.bind(town,150,100,s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(2)}}}}},{});
+    auto& role=d.receiver.world.character.role;role.set(25,I(100));role.set(41,I(0));
+    auto bag=[&](int count,bool junk){
+        std::vector<s::Object> rows;
+        for(int i=0;i<count+10;++i)rows.push_back({{1,{I(9001+i)}},{2,{I(501)}},{3,{I(i<count?-1:i-count)}},{4,{I(0)}},{7,{I(0)}},
+            {9,{I(1)}},{10,{I(1)}},{11,{I(0)}}});
+        if(junk)rows.push_back({{1,{I(8000)}},{2,{I(500)}},{3,{I(-1)}},{4,{I(0)}},{6,{std::string("1900-01-01 12:00:00")}},{7,{I(0)}},{9,{I(1)}},{10,{I(1)}},{11,{I(99)}}});
+        check(d.receiver.world.goods.storage.replace(0,std::move(rows)),"túi thử");
+    };
+    auto count=[&](int cmd){return std::count_if(d.sent.begin(),d.sent.end(),[&](const s::Frame& f){return f.command==cmd;});};
+    bag(93,true);d.now+=12000;
+    for(int i=0;i<8&&count(129)==0;++i)check(d.tick()!=c::TickResult::failed,"không dừng");
+    check(count(129)==1,"thiếu một ô: bán món thừa");
+    bag(93,false);role.set(41,I(10));
+    auto opens=[&]{return std::count_if(d.started.begin(),d.started.end(),[](const auto& r){return r.capability_id=="main.quest.open";});};
+    for(int i=0;i<8&&opens()==0;++i)d.tick();
+    check(opens()==1,"bán xong thì mở hội thoại trả nhiệm vụ");
+    d.dialog(3,{{quest_id,{std::string("Trả")}}},{{quest_id,{std::string("END|STEP1")}}});d.tick();d.tick();
+    d.dialog(4,{{quest_id,{std::string("Nhận thưởng")}}},{});for(int i=0;i<4;++i)d.tick();
+    check(d.started.back().capability_id=="main.quest.complete"&&count(129)==1,"đủ ô: trả nhiệm vụ");
+}
+
 // Qua cổng cùng socket: Mover giữ ý định cổng, bộ não báo region_entry cho worker, xác nhận ngay trong phiên.
 static void portal_region(){
     logs.str("");
@@ -306,6 +357,33 @@ static void pending_pickup_blocks_hunt(){
     d.mob(101,160,100,10);
     for(int i=0;i<4;++i)check(d.tick()!=c::TickResult::failed,"đang chờ biên nhận nhặt: không dừng");
     check(count(150)==1&&count(45009)==0,"đang chờ nhặt: không gửi lại 150, không đánh quái trong tầm");
+    // KiemTheMobile#283: không có biên nhận tới hết hạn thì đóng, bỏ qua món đó, đánh tiếp.
+    check(d.tick(60000)!=c::TickResult::failed&&d.indeterminate==1&&d.rejected==1,"nhặt hết hạn: đóng rejected, không dừng");
+    for(int i=0;i<6&&count(45009)==0;++i)check(d.tick()!=c::TickResult::failed,"vẫn chạy");
+    check(count(150)==1&&count(45009)==1,"đánh tiếp, không nhặt lại món đó");
+}
+
+// KiemTheMobile#283: server im lặng ở từng bước nhận nhiệm vụ. Hết hạn thì đóng ý định, mở lại hội thoại, không dừng bot.
+static void silent_quest_steps(){
+    logs.str("");
+    Driver d(game());
+    auto count=[&](int cmd){return std::count_if(d.sent.begin(),d.sent.end(),[&](const s::Frame& f){return f.command==cmd;});};
+    auto offer=[&](I id){d.dialog(id,{{quest_id,{std::string("Nhận")}}},{{quest_id,{std::string("ACCPECT|STEP1")}}});};
+    d.tick();check(d.sent.size()==1,"mở hội thoại");
+    check(d.tick(60000)!=c::TickResult::failed&&d.rejected==1,"không trả lời: đóng, không dừng");
+    d.tick();check(d.sent.size()==2&&count(50006)==0,"mở lại");
+    offer(1);d.tick();d.tick();check(count(50006)==1,"chọn nhiệm vụ");
+    check(d.tick(60000)!=c::TickResult::failed&&d.rejected==2,"lần chọn bị bỏ: đóng, không dừng");
+    const auto sent=d.sent.size();
+    d.tick();d.tick();check(d.sent.size()==sent+1&&count(50006)==1,"mở lại từ đầu, không trả lời hội thoại cũ");
+    offer(2);d.tick();d.tick();check(count(50006)==2,"chọn lại");
+    d.dialog(3,{{quest_id,{std::string("Đồng ý")}}},{{quest_id,{std::string("ACCPECT|STEP2")}}});d.tick();d.tick();
+    check(d.started.back().capability_id=="main.quest.accept","gửi đồng ý nhận");
+    check(d.tick(60000)!=c::TickResult::failed&&d.rejected==3,"nhận bị bỏ: đóng, không dừng");
+    d.message(125,"task_data",{{1,{I(33)}},{2,{I(quest_id)}},{3,{I(0)}}});   // server làm muộn
+    const auto after=d.started.size();
+    for(int i=0;i<8;++i)check(d.tick()!=c::TickResult::failed,"vẫn chạy");
+    check(count(50006)==3&&std::none_of(d.started.begin()+long(after),d.started.end(),[](const auto& r){return r.capability_id.starts_with("main.quest.");}),"nhận tới muộn: đã có trong danh sách nhiệm vụ, không nhận lần hai");
 }
 
 // Di chuyển, hồi phục, thức ăn đang chờ server thì việc khác đợi (b1_potion_parent movement/recovery/food_pending_owns_slot).
@@ -461,9 +539,9 @@ static void death_mid_move(bool journey){
     check(d.log().find("main-route=PLAN maps=6>51>52>35 legs=gate,gate,gate avoid=50 task=117")!=std::string::npos,"tránh map vừa chết khi còn đường khác");
 }
 
-int main(){try{accept_hunt_and_turn_in();portal_region();
+int main(){try{accept_hunt_and_turn_in();turn_in_with_worn_gear(92,true);turn_in_with_worn_gear(99,true);turn_in_with_worn_gear(100,false);sells_to_fit_reward();portal_region();
     for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout})portal_lost_reply(loss);
-    cast_pending_owns_slot();pending_pickup_blocks_hunt();
+    cast_pending_owns_slot();pending_pickup_blocks_hunt();silent_quest_steps();
     movement_pending_owns_slot();food_pending_owns_slot();recovery_pending_owns_slot();blocked_reasons();death_mid_move(false);death_mid_move(true);
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}

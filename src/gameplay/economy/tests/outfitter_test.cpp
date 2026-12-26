@@ -193,6 +193,32 @@ int main(){try{
         w.tick(*o);
         check(m.goals.size()==1&&m.goals[0].map==6&&m.goals[0].at.x==300&&w.sent.empty(),"đi tới NPC cửa hàng ở map 6");
     }
+    {   // KiemTheMobile#284: nhiệm vụ đã xong, thưởng 7 món, còn 6 ô trống (trên sell_free_slots 5). Bán bớt cho đủ rồi thôi.
+        auto award=[](I need){auto d=data();c::QuestDef q;q.id=286;q.target_count=2;for(I i=0;i<need;++i)q.reward.items.push_back({186,1});d->quest_list[286]=q;
+            d->gate_list.push_back({38,1,{50,50},10,6,{60,60}});return d;};
+        auto at=[](World& w,int map,I progress){w.bind(map,100,100,12,11,1,0,10,1000);w.now+=12000;w.put(sell_rows());
+            w.w().character.role.fields.emplace_back(26,s::Value{s::List{s::Value{s::Object{{1,n(33)},{2,n(286)},{3,n(progress)}}}}});};
+        const auto here=only(false,true,false,R"("sell_where":"here")");
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(award(7),{m,b}),here);at(w,6,2);
+        w.tick(*o);check(w.count(129)==1&&w.sent.back().body=="17:6","thiếu ô nhận thưởng: bán đồ thừa tại chỗ");
+        w.put({goods(5,22,1,0),goods(9,24),goods(7,128,5),goods(8,128,5)});w.w().character.role.set(41,1010);
+        World enough;auto same=configured(e::make_outfitter(award(6),{m,b}),here);at(enough,6,2);
+        check(!wants(enough,*same),"đúng bằng số ô trống: không bán");
+        World early;auto wait=configured(e::make_outfitter(award(7),{m,b}),here);at(early,6,1);
+        check(!wants(early,*wait),"chưa đủ tiến độ: chưa bán");
+        ktmcore::session::WorldEvent ev;ev.task=std::vector<std::int32_t>{33,286,2,0,0};early.observe(*wait,139,ev);early.now+=600;
+        check(wants(early,*wait),"server báo đủ tiến độ: bán");
+        ev.task=std::vector<std::int32_t>{33,286,-2,0,0};early.observe(*wait,139,ev);early.now+=600;
+        check(!wants(early,*wait),"đã trả: thôi");
+        // Ca thật: NPC trả nhiệm vụ ở hang (map 71), không bán được tại chỗ.
+        Mover walk;World cave;auto go=configured(e::make_outfitter(award(7),{walk,b}),here);at(cave,38,2);
+        cave.tick(*go);check(walk.goals.size()==1&&walk.goals[0].map==6&&cave.count(129)==0,"map không bán được: đi tới map bán được gần nhất");
+        World off;auto no=configured(e::make_outfitter(award(7),{m,b}),only(false,false,false));at(off,38,2);
+        check(!wants(off,*no),"tắt bán: không bán");
+        World junkless;auto none=configured(e::make_outfitter(award(9),{m,b}),here);at(junkless,38,2);
+        junkless.put({goods(5,22,1,0),goods(7,128,5),goods(8,128,5)});
+        check(!wants(junkless,*none),"không có đồ thừa: không đi");
+    }
     {   // Cường hóa: đủ Huyền Tinh cho 100%, mở NPC dã luyện rồi gửi 50047.
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,true));
         w.bind(6,400,400,12,11,1);w.now+=12000;w.npc(902,6790,400,400);

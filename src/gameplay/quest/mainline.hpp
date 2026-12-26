@@ -140,14 +140,23 @@ inline std::int64_t unequipped_count(const ktmcore::session::World& world,int id
     }
     return count;
 }
+// Ô trống như server đếm (KTGlobal.IsHaveSpace: Site 0, GCount > 0, Using < 0): đồ đang mặc không chiếm ô túi (#284).
+inline std::int64_t free_slots(const ktmcore::session::World& world){
+    std::int64_t used=0;
+    for(const auto& row:world.goods.storage.rows(0))
+        if(wire::number(row,7)==0&&wire::number(row,9)>0&&wire::number(row,3)<0)++used;
+    return world.character.role.number(25)-used;
+}
+// Số ô server đòi khi trả nhiệm vụ: mỗi món thưởng một ô, không tính cộng dồn vào chồng có sẵn
+// (MainTaskManager.CompleteTask, CountAward; ProcessTask.AddQuestAward).
+inline std::int64_t reward_slots(const Task& task){
+    return task.reward_items.empty()?0:1+std::count(task.reward_items.begin(),task.reward_items.end(),'#');
+}
 inline bool reward_capacity(const Task& task,const ktmcore::session::World& world){
     auto items=fixed_items(task);
     if(!items||!item_totals(world))return false;
     if(items->empty())return true;
-    // Conservatively reserve one slot per listed award (never assume stacking).
-    const auto slots=world.character.role.number(25);
-    const auto needed=1+std::count(task.reward_items.begin(),task.reward_items.end(),'#');
-    return slots>0&&world.goods.storage.rows(0).size()+std::size_t(needed)<=std::uint64_t(slots);
+    return world.character.role.number(25)>0&&free_slots(world)>=reward_slots(task);
 }
 inline bool rewards_observed(const Task& task,const std::map<int,std::int64_t>& before,
                              const ktmcore::session::World& world,std::int64_t gained,

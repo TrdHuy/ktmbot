@@ -48,8 +48,8 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 120 khóa trong 17 nhóm, `x-version` 10 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
-và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
+Hiện có 121 khóa trong 17 nhóm, `x-version` 10 (bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
 
@@ -282,6 +282,24 @@ Với mặc định hiện nay, không khoản nào ở trên cần bạc thư�
 Tiêu chí xong (đã bỏ cờ, chạy ở mọi lần build): `module_gameplay_economy_gear_criteria`, ca 9 trong
 `src/gameplay/economy/tests/gear_criteria_test.cpp`.
 
+## Quái chắn đòn (KiemTheMobile#276, `x-version` 10)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 10. Hành vi đầy đủ ở
+`src/gameplay/combat/AGENTS.md`, mục "Quái chắn đòn".
+
+| Khóa | Nhóm | Kiểu | Mặc định | Ý nghĩa |
+|---|---|---|---|---|
+| `hunt_blocked_limit` | san_quai | integer 1–64 đòn | `3` | Bấy nhiêu đòn liên tiếp đều trúng con khác thì bot dời chỗ |
+
+Vì sao là 3: một đòn trúng con khác thường do quái chạy ngang, đổi mục tiêu là đủ (#267). Ba đòn vào các mục tiêu khác
+nhau mà vẫn trúng con khác thì con đó đứng sát bot và hứng mọi hướng. Mỗi đòn khoảng 2 giây nên bot mất khoảng 6 giây, còn
+dưới trần 5 đòn của tiêu chí nghiệm thu. Đặt 1 thì bot dời chỗ cả khi quái chỉ chạy ngang qua.
+
+Khoảng cách dời không phải khóa: quái đuổi trong 600 quanh chỗ ở, do server gán cứng (`MonsterManager.cs:251`, bỏ qua
+`SeekRange` trong `Monsters.xml`; `Monster_AI.cs:164-174`), thuộc loại "Luật server" trong bảng dưới.
+
+Tiêu chí xong: `module_gameplay_combat_blocked_criteria` (`src/gameplay/combat/tests/blocked_criteria_test.cpp`).
+
 ## Số lần thử mặc, tháo, bán (KiemTheMobile#277, `x-version` 10)
 
 Chỉ thêm khóa nên file ghi đè cũ không cần chuyển. Outfitter chưa đọc khóa này cho tới PR cài đặt.
@@ -361,6 +379,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `hunt_reject_limit` | san_quai | file `hunt-policy.txt` (`hunter.cpp:295`, thiếu là 0) | 8 |
 | `hunt_target_radius` | san_quai | `hunter.cpp:355` viết cứng | 6000 |
 | `hunt_max_actions` | san_quai | `hunter.cpp:349` viết cứng | 1024 |
+| `hunt_blocked_limit` | san_quai | chưa có: bot đứng yên đánh trượt mãi (KiemTheMobile#276) | 3 |
 | `hunt_skill_order` | san_quai | `attack_skills` (contract combat): RequireLevel lớn trước | strongest |
 | `loot` | nhat_do | chưa có công tắc (luôn nhặt khi có GameData) | bật |
 | `loot_radius` `loot_gap_ms` `loot_max_requests` | nhat_do | `looter.cpp:21-22` | 1200, 500, 1024 |
@@ -412,6 +431,7 @@ Không đưa vào schema:
 ## API manager
 
 Bearer token như các API khác. Lỗi kiểm trả 422 với `{"problems":[{"origin","key","reason"}]}`, lý do tiếng Việt.
+Kho bận quá 1 giây thì trả 503 (`src/manager/AGENTS.md`, mục "Kho bận").
 
 | Lệnh | Việc |
 |---|---|

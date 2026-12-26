@@ -54,6 +54,9 @@ class GearOutfitter final : public Outfitter {
     std::optional<std::uint64_t> verified_;
     BagGuard guard_;
     std::set<std::int64_t> skip_;    // món đã thử mà server không xác nhận: không thử lại trong phiên
+    // Mặc, tháo, bán không được server xác nhận mà món vẫn y nguyên thì thử lại: gói bị bỏ không mất gì (#277).
+    static constexpr int max_tries=3;
+    std::map<std::int64_t,int> tries_;
     std::set<int> skip_buy_,skip_npc_;
     int misses_=0;                   // số lần tới nơi mà chưa thấy NPC
     std::uint64_t sequence_=0,next_=0,last_equip_=0,last_sell_=0;
@@ -91,6 +94,9 @@ class GearOutfitter final : public Outfitter {
     // Cổng sẵn sàng (ready_gate): lượt đang mở, nhiệm vụ săn đã thấy gần nhất.
     mutable bool gate_=false;
     mutable int gate_task_=0,last_hunt_=0;
+    // Nhiệm vụ đang làm theo server (RoleData 26 lúc vào game, rồi 125, 139, 156): để chừa đủ ô túi cho thưởng (#284).
+    struct Quest{std::int64_t db=0,progress=0;};
+    mutable std::map<int,Quest> quests_;
     // Nơi được mua, cường hóa ở lần lập kế hoạch này: lượt mua đang mở (buy_gear_max_hops chặng) hoặc dịp town (map
     // đang đứng). any false: không mua, không cường hóa.
     struct Reach { bool any=false; std::map<int,int> hops; };
@@ -208,10 +214,35 @@ class GearOutfitter final : public Outfitter {
     }
     // Đọc dịp từ trạng thái server: phiên mới (login), cấp tăng (level_up), phái từ 0 sang khác 0 (faction_join), chết
     // và thời gian đánh một con (weak). Gọi ở wants_turn, tick, observe.
+    void load_quests(const ktmcore::session::World& w)const{
+        quests_.clear();
+        for(const auto& [tag,value]:w.character.role.fields)if(tag==26)
+            if(const auto* rows=std::get_if<purchase_detail::List>(&value.data))for(const auto& v:*rows)
+                if(const auto* row=std::get_if<Object>(&v.data))quests_[int(number(*row,2))]={number(*row,1),number(*row,3)};
+    }
+    void track_quests(int cmd,const ktmcore::session::WorldEvent& ev){
+        if(!ev.task)return;
+        if(const auto* row=std::get_if<Object>(&*ev.task)){
+            const int id=int(number(*row,2));const auto db=number(*row,1);
+            if(cmd==125&&id>0)quests_[id]={db,number(*row,3)};
+            if(cmd==156)if(auto it=quests_.find(id);it!=quests_.end()&&it->second.db==db)quests_.erase(it);
+        }else if(const auto* v=std::get_if<std::vector<std::int32_t>>(&*ev.task);v&&cmd==139&&v->size()==5){
+            auto it=quests_.find((*v)[1]);
+            if(it==quests_.end()||it->second.db!=(*v)[0])return;
+            if((*v)[2]<0)quests_.erase(it);else it->second.progress=(*v)[2];   // -2 đã trả, -1 đã hủy
+        }
+    }
+    // Số ô túi server đòi để trả nhiệm vụ đã đủ tiến độ: mỗi món thưởng một ô (MainTaskManager.CountAward). 0: không cần.
+    std::int64_t reward_slots()const{
+        std::int64_t need=0;
+        for(const auto& [id,state]:quests_)if(const auto* q=data_->quest(id);q&&state.progress>=q->target_count)
+            need=std::max(need,std::int64_t(q->reward.items.size()));
+        return need;
+    }
     void notice(const GameIo& io)const{
         if(!config_||!io.view.fresh_for(io.view.session))return;
         const auto& w=*io.view.server_state;const auto now=io.now_ms;
-        if(!seen_||!c::same_authority(*seen_,io.view.session)){seen_=io.view.session;open_window("login");}
+        if(!seen_||!c::same_authority(*seen_,io.view.session)){seen_=io.view.session;load_quests(w);open_window("login");}
         const auto level=w.character.role.number(5),faction=w.character.role.number(4);
         const bool ready=config_->flag("ready_gate");
         if(seen_level_>=0&&level>seen_level_){open_window("level_up");if(ready)open_gate(signals_.hunt_task);}
@@ -440,16 +471,20 @@ class GearOutfitter final : public Outfitter {
     // map, không kiểm NPC hay khoảng cách: KT_TCPHandler_Shop.cs:298-318); npc_same_map tới NPC cửa hàng gần nhất cùng
     // map rồi bán; travel_to_shop như npc_same_map, và khi map đang đứng không bán được thì đi tới NPC cửa hàng ở map
     // loại sell_map_types ít chặng cổng nhất. here và npc_same_map chỉ bán khi đang ở map loại sell_map_types.
+    // Nhiệm vụ đã xong mà thiếu ô nhận thưởng (#284): bán dù còn trên sell_free_slots ô, và đứng ở map không bán được thì đi
+    // như travel_to_shop, vì không bán thì không trả được nhiệm vụ. Vẫn chỉ bán đồ thừa theo sell_kinds, sell_forged.
     std::optional<Job> plan_sell(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who)const{
         const int map=int(w.character.role.number(12));
         const auto* info=data_->map(map);
         const auto& where=config_->choice("sell_where");
         const bool here_ok=info&&listed("sell_map_types",info->type);
-        if(!here_ok&&where!="travel_to_shop")return std::nullopt;
-        if(purchase_detail::free_slots(w)>=key("sell_free_slots"))return std::nullopt;
+        const auto free=purchase_detail::free_slots(w);
+        const bool blocked=free<reward_slots(),travel=where=="travel_to_shop"||blocked;
+        if(!here_ok&&!travel)return std::nullopt;
+        if(free>=key("sell_free_slots")&&!blocked)return std::nullopt;
         const auto dbs=surplus(rows,who);
         if(dbs.empty())return std::nullopt;
-        if(where=="here"){Job j;j.kind=Job::Kind::sell;j.map=map;j.dbs=dbs;return j;}
+        if(where=="here"&&here_ok){Job j;j.kind=Job::Kind::sell;j.map=map;j.dbs=dbs;return j;}
         std::optional<Job> best;float distance=std::numeric_limits<float>::max();
         if(here_ok)for(const auto& s:data_->services(c::NpcServiceKind::shop)){
             if(s.map!=map||s.npc<=0||skip_npc_.contains(s.npc))continue;
@@ -459,7 +494,7 @@ class GearOutfitter final : public Outfitter {
                 distance=d;Job j;j.kind=Job::Kind::sell;j.map=map;j.npc=s.npc;j.shop=s.shop;j.selections=s.selections;j.dbs=dbs;best=j;
             }
         }
-        if(best||where!="travel_to_shop")return best;
+        if(best||!travel)return best;
         // Map được bán ít chặng cổng nhất (qua cổng tới map không phải phụ bản và đủ cấp); Mover tự kiểm đường thật.
         ktmcore::gameplay::MapGraph graph;
         for(const auto& g:data_->gates()){
@@ -935,7 +970,7 @@ class GearOutfitter final : public Outfitter {
         if(!proof){
             if(now<p.request.deadline_monotonic_ms)return TickResult::working;
             (void)close(io.finish,c::RequestPhase::indeterminate,"server postcondition timed out; no replay");
-            if(p.db)skip_.insert(p.db);
+            if(p.db&&(p.kind==Kind::enhance||!find(rows,p.db)||++tries_[p.db]>=max_tries))skip_.insert(p.db);
             if((p.kind==Kind::open||p.kind==Kind::select)&&job_)skip_npc_.insert(job_->npc);
             if(p.kind==Kind::enhance){enhance_off_="enhance not confirmed by server";block(enhance_off_);}
             else block("server did not confirm "+std::string(p.kind==Kind::equip?"equip":p.kind==Kind::unequip?"unequip":
@@ -946,6 +981,7 @@ class GearOutfitter final : public Outfitter {
             fail("journal receipt rejected");return TickResult::failed;
         }
         const bool terminal=p.kind==Kind::equip||p.kind==Kind::unequip||p.kind==Kind::enhance;
+        tries_.erase(p.db);
         pending_.reset();last_block_.clear();next_=now+ms("decision_ms");
         if(terminal)settle();
         return TickResult::working;
@@ -1001,6 +1037,7 @@ public:
         guard_.observe(cmd,ev,io.now_ms);
         dialogs_.observe(cmd,ev,io);
         if(config_)notice(io);
+        track_quests(cmd,ev);
         if(cmd==237||cmd==130||cmd==131||cmd==174)cached_valid_=false;
         if(!pending_||!c::same_authority(pending_->request.session,io.view.session))return;
         if(cmd==50032&&io.view.server_state&&!io.view.server_state->shop.tab().empty())pending_->tab=true;
