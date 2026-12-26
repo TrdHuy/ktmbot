@@ -60,6 +60,26 @@ public:
     // tiêu đó). 0 khi không có mục tiêu, mục tiêu vừa chết, bị đổi hoặc bỏ, hay chưa có đòn nào được nhận, và khi HuntGoal::special. Outfitter
     // dùng để biết bot đánh một con quá lâu (khóa weak_kill_ms).
     [[nodiscard]] virtual std::uint64_t fight_ms(std::uint64_t now_ms) const = 0;
+    // Contract thú cưỡi: true khi chiêu mạnh nhất Hunter dùng được lúc đứng dưới đất là chiêu không dùng được lúc cưỡi
+    // (SkillDef::horse_limit), tính theo kỹ năng, phái, vũ khí server báo lúc này. Thân mặc định cho Hunter giả của test.
+    [[nodiscard]] virtual bool needs_foot(const GameIo& io) const { (void)io; return false; }
+};
+
+// Contract thú cưỡi (KiemTheMobile#287, src/gameplay/mount/AGENTS.md). Chủ duy nhất của trạng thái cưỡi: chỉ Rider gửi 50046.
+// ground: đang đứng dưới đất. mounted: đang cưỡi, server cho xuống ngay. locked: đang cưỡi, chưa đủ 15 giây từ lần đổi trước
+// (hoặc vừa bị từ chối). changing: đã gửi lệnh, đang chờ server.
+enum class Footing : int { ground = 0, mounted = 1, locked = 2, changing = 3 };
+class Rider : public Capability {
+public:
+    [[nodiscard]] virtual Footing footing(const GameIo& io) const = 0;
+    // Có nên lên ngựa cho quãng đường còn lại không (px, theo đường đi; cả các map sau). Không gửi gì. false khi đang cưỡi, đang
+    // chờ server, chưa đủ 15 giây, không mặc Mã bài, mount_use tắt, hoặc không đáng (AGENTS.md "Luật lên").
+    [[nodiscard]] virtual bool worth_mounting(const GameIo& io, double distance) const = 0;
+    // Gửi lệnh lên (mount) hoặc xuống (dismount) ngựa. true: đã gửi, footing là changing; người gọi không gửi gì tới khi footing
+    // khác changing. false: không gửi (đã ở trạng thái muốn, đang khóa, nhật ký không nhận); người gọi làm tiếp như đang có.
+    // Chỉ gọi khi không có ý định nào đang mở.
+    virtual bool mount(GameIo& io) = 0;
+    virtual bool dismount(GameIo& io) = 0;
 };
 
 // Mua ở NPC bán hàng; số tiền tối đa luôn có giới hạn.

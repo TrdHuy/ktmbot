@@ -14,7 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from behavior import searching, standstill
+from behavior import follow, searching
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -114,6 +114,7 @@ class Log:
         self.online, self.ended, self.named = {}, {}, False
         self.blocked = {}   # bot -> lý do chính tuyến đứng yên và từ lúc nào (#249)
         self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
+        self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
         self.heartbeat = None
         self.viewer_port = None
@@ -178,11 +179,13 @@ class Log:
             self.ended.pop(match[1], None)
             self.blocked.pop(match[1], None)
             self.searching.pop(match[1], None)
+            self.selling.pop(match[1], None)
         if owner:
-            about, reason = standstill(text)
-            if about and reason is None:
+            old = self.blocked.get(owner, {}).get('reason')
+            reason, self.selling[owner] = follow((old, self.selling.get(owner)), text)
+            if reason is None:
                 self.blocked.pop(owner, None)
-            elif about and self.blocked.get(owner, {}).get('reason') != reason:
+            elif reason != old:
                 self.blocked[owner] = {'reason': reason, 'since': int(at * 1000)}
             about, search = searching(text)
             if search:

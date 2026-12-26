@@ -153,6 +153,13 @@ Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md
 
 Còn khác đường cũ: `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
 
+## Contract thú cưỡi (KiemTheMobile#287)
+
+Bộ não dựng `mount::make_rider` trước Mover, đưa Rider cho Mover, Hunter, Survival; Rider hỏi ngược `Hunter::needs_foot` và trạng thái
+khống chế (`SharedClicks::can_act`). Rider đang chờ server thì nhịp đó chỉ tick Rider rồi trả `working`: nhật ký mỗi lúc một ý định, chờ
+tối đa `mount_reply_ms`. Hết hạn thì `judge_live` so `want` với thẻ 54: bằng nhau là `confirmed`, khác là `rejected`, nên
+`mount.toggle` không bao giờ treo. Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.
@@ -208,12 +215,14 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `economy.sell` | Túi và bạc (`KT_TCPHandler_Shop.cs:394, 399`) | Server từ chối vì `db` không còn | Hết dòng `db` và ví `money-type` không dưới `before-balance + gain` | Còn dòng `db` | Hết dòng `db` mà tiền chưa đủ, hoặc thiếu khóa |
 | `economy.equip`, `economy.unequip` | Túi | Không | Dòng `db` ở đúng chỗ muốn (mặc ở `slot` / nằm trong túi) | Dòng `db` còn, ở chỗ khác | Hết dòng `db` |
 | `economy.enhance` | Cấp cường hóa, túi, bạc (`ItemEnhance.cs:491, 519, 531, 548`) | Mất đá và tiền | `Forge_level` của `db` lớn hơn `forge` | `forge` không đổi và: còn đủ mọi `stone-dbs`, ví đúng `before-balance` (server chưa làm); hoặc hết mọi `stone-dbs`, ví giảm (server làm rồi, thất bại) | Khác, hoặc thiếu khóa |
+| `economy.exchange` | Bạc, uy danh (`FirmTaskManager.cs:576-589`) | Đổi thêm một lượt | Bạc thường tăng ít nhất `amount` so với `before-silver` | Bạc thường chưa tăng đủ, bạc khóa và uy danh không giảm | Khác, hoặc thiếu khóa |
 | `economy.craft` | Túi (`ItemCraftingManager.cs:234, 247, 306`): nguyên liệu mất ngay, đồ tạo sau | Mất nguyên liệu | Số món `item` lớn hơn `have` | Số món không đổi và mọi `materials` còn đúng số trước khi chế | Nguyên liệu đã mất mà chưa có đồ, hoặc thiếu khóa |
 | `main.quest.accept` | Danh sách nhiệm vụ đang làm và đã xong | Server từ chối nhận hai lần | `task` đang làm hoặc đã xong | Không có | |
 | `main.quest.complete`, `main.quest.answer` | Như trên (`MainTaskManager.cs:659`) | Server từ chối trả hai lần | Hết nhiệm vụ `db` và `task` đã xong | Còn nhiệm vụ `db` đang làm | Hết `db` mà `task` chưa có trong danh sách đã xong |
 | `army.turnin`, `army.cancel`, `pirate.turnin`, `pirate.cancel` | Danh sách nhiệm vụ đang làm; server không báo nhiệm vụ ngày đã xong | Server từ chối vì nhiệm vụ không còn | `task` không còn đang làm | `task` còn đang làm | `task` là 0 |
 | `build.join_faction` | Phái | Server từ chối vào hai lần | Phái bằng `faction` | Phái = 0 | Phái khác |
 | `build.potential`, `build.skills` | Builder hỏi lại điểm còn trước mỗi lần cộng | Server chỉ cho cộng số điểm còn | | Luôn luôn | |
+| `mount.toggle` | Đang cưỡi hay không (thẻ 54), mốc 15 giây về 0 | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
 | `b6.party`, `b6.clan` | Tổ đội, gia tộc hỏi lại trong phiên | Không | | Luôn luôn | |
 
 Khóa `before_state` phải ghi thêm để kết luận được (`src/gameplay/economy/AGENTS.md`): `economy.buy` thêm `money-type`;

@@ -73,6 +73,12 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
     6; thiếu buff thức ăn thì mua 128 qua Buyer rồi dùng; map có `BanItems` chứa thuốc thì không uống.
   - `grep -rn "hunt-recovery\|combat-potions\|hunt-food\|food-shop" src/gameplay/survival` rỗng.
 
+## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
+
+Client không cho ngồi khi đang cưỡi (`PlayZone_UI_Control.cs:222`). Cần ngồi mà đang cưỡi thì `Ports::rider->dismount` trước, xuống xong
+mới ngồi; còn khóa 15 giây thì nhịp đó chưa ngồi và nhường lượt cho việc khác. Ăn, uống, hồi sinh không xét trạng thái cưỡi.
+Tiêu chí xong nằm ở test bộ não `module_gameplay_mount_brain`.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`,
