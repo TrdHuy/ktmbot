@@ -15,7 +15,9 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 Nghĩa Quân và Hải Tặc dùng chung khung nội bộ `daily_quest.hpp` (`DailyQuest`): tra nhiệm vụ theo loại, về NPC, mở hội thoại, nhận,
 trả, hủy, chờ server xác nhận, giao Hunter, tạm thôi. Lớp con chỉ giữ luật riêng: đọc chữ hội thoại, chọn mục, làm mục tiêu. Số đo sức
 mạnh và các lần thua của Hải Tặc ở `pirate_fight.hpp`. Lựa chọn hội thoại chỉ gửi khi đã hơn 600 ms từ lựa chọn trước hoặc lần báo
-EXP gần nhất, vì server bỏ im lặng lựa chọn tới trong 500 ms.
+EXP gần nhất, vì server bỏ im lặng lựa chọn tới trong 500 ms Mốc tính từ lúc thấy server làm xong lựa chọn trước (chưa thấy thì từ
+lúc gửi). Hết `reply_ms` mà trạng thái server chưa đổi sau lệnh nhận hoặc hủy thì mở lại hội thoại một lần; trượt hai lần liền mới tạm
+thôi (KiemTheMobile#316).
 
 Config hành vi (contract `config/README.md`): quest override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
