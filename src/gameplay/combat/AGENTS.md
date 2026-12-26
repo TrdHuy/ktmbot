@@ -90,6 +90,23 @@ Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter
 bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)
 đóng `rejected` bằng snapshot (`role-dead=1`). Survival hồi sinh, rồi Hunter săn tiếp (đi lại qua Mover nếu cần).
 
+## Nhịp đánh như tự đánh của client (KiemTheMobile#286)
+
+Client lặp mỗi 0,2 giây (`KTAutoFightManager_Define.cs:58`), chờ server trả lời đòn trước nhưng không chờ kết quả trúng
+(`KTTCPSkilManager.cs`, `ReceiveUseSkillResult`), và ra đòn kế khi hết động tác. Bot ra đòn kế ở lúc sớm nhất trong các mốc sau
+đều đã qua, không chờ `decision_ms`:
+
+- Cổng tốc đánh `attack_gap_ms(tốc)` tính từ ACK, theo tốc độ server đang báo (45025, thẻ 48 ngoại công, 55 nội công) và loại
+  của chiêu sắp dùng (`KTSkillManager.UseSkill_CheckCondition`). Bị từ chối thì vẫn chờ cửa sổ bảo thủ 0,9 giây như trước.
+- Hồi chiêu tính từ lúc mốc hồi mới tới (gần như cùng lúc với ACK), không phải lúc đòn được xác nhận.
+- Kết quả của đòn trước đã tới hết (`HuntReceipt::results_until`), để đòn sau không nhận nhầm (#267, #271, #276). Lần đầu dùng một
+  chiêu thì chờ 1,1 giây sau ACK để xem server có ra thêm đợt đạn hay đợt kết quả. Thấy thêm đợt thì chiêu đó luôn chờ như vậy.
+  Không thấy thì từ đòn sau chỉ chờ kết quả của đòn. Nhớ theo chiêu và cấp, học lại ở mỗi phiên.
+
+Giữa hai con quái: quái chết thì hết động tác là chọn con khác, trong tầm thì đánh, ngoài tầm thì đi. Khi đang đuổi thì xem đã vào
+tầm chưa mỗi 0,2 giây (`KTLeaderMovingManager.cs:55`); bãi trống thì cũng xem quái mới mỗi 0,2 giây. Đổi đích khi đang đuổi, đổi
+map, dời chỗ và tìm vùng quái vẫn theo `decision_ms`.
+
 ## Đánh bằng kỹ năng phái đã học (contract B4)
 
 Ca chạy thật: bot cấp 12 Minh Giáo săn quái 2204 ở map 38 chỉ đánh thường 15 sát thương mỗi đòn với quái hơn 300
@@ -218,7 +235,7 @@ Không include module gameplay anh em; cần gì thì nhận giao diện qua tha
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
 
 Đuổi quái như client thật (`src/gameplay/movement/AGENTS.md`, "Đi như client thật"): khi đang đi bộ tới một quái
-(`Mover::walking()`), mỗi `decision_ms` Hunter xem lại quái như client `DoFollowTarget` (Client
+(`Mover::walking()`), mỗi 0,2 giây Hunter xem quái đã vào tầm chưa, mỗi `decision_ms` xem có phải đổi đích không, như client `DoFollowTarget` (Client
 `KiemVu/Logic/KTLeaderMovingManager.cs:50-107`). Quái đã vào tầm kỹ năng thì `Mover::cancel` (C413 tại vị trí đang tin),
 nhịp sau đánh. Quái chạy làm điểm tới lệch quá `arrival_tolerance` thì `Mover::go` với điểm mới: Mover đổi đích giữa
 đường, không đăng nhập lại, và lượt đổi đích không tính vào `hunt_max_actions`. Vết `chase` ghi điểm cũ và điểm mới.
