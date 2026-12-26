@@ -167,7 +167,8 @@ Server (khảo sát `ktmbot-gs/GameServer/KiemThe` commit `c0f5a92`, config `ktm
   `Experienceaward`, `BacKhoa`, danh vọng `Point2` (`ProcessTask.cs:410-441`), thêm thưởng mốc khi chuỗi liên tiếp đạt
   10-20-30-40-50 (`ProcessTask.cs:445-473`).
 - Hủy (`:780-799`, `CancelTask` `:427-473`): xóa nhiệm vụ (139 tiến độ -1), giao nhiệm vụ khác ngay. Không thu phí; đếm
-  số lần hủy tới 5, lần thứ sáu trở đi đặt chuỗi liên tiếp về 0.
+  số lần hủy tới 5, lần thứ sáu trở đi đặt chuỗi liên tiếp về 0. Lựa chọn 3 luôn có khi nhiệm vụ chưa xong (`:308-311`), không xét số lần đã hủy,
+  nên hủy được không giới hạn; con số trong chữ dừng ở 5/5.
 - Số đã làm, số lần hủy hôm nay chỉ có trong chữ của hội thoại: "Tổng nhiệm vụ đã hoàn thành : N/50" và "Số lần hủy còn
   lại :C/5" (`:290`; C thật ra là số lần đã hủy). Đặt lại khi sang ngày theo giờ máy chủ (`KTLogic.cs:1133-1152`, gọi mỗi
   nhịp ở `ClientManager.cs:4327`; đăng nhập sau một ngày ở `KTLogic.cs:800-830`).
@@ -194,9 +195,14 @@ Hành vi:
     nhiệm vụ chế đồ, hoặc không có NPC/đường tới được.
 - Cấp nhân vật ra ngoài `min_level`-`max_level` của nhiệm vụ đang làm (lên cấp giữa chừng) cũng là không làm được, vì server không tính tiến độ
   (`IsTaskValid`, `ProcessTask.cs:87-97`). Hải Tặc cũng vậy.
-- Không làm được: `army_unfit = cancel` và C < `army_cancel_max` (C đã đọc được) thì về NPC, chọn 3 nếu server đưa ra,
-  chờ 139 tiến độ -1 của đúng `db_id` rồi nhận nhiệm vụ mới. Ngược lại (`skip`, hết lượt hủy hoặc C chưa rõ) thì tạm thôi,
-  giữ nhiệm vụ.
+- Không làm được thì theo `army_unfit` (contract KiemTheMobile#327):
+  - `cancel_any`: về NPC, chọn 3 nếu server đưa ra, chờ 139 tiến độ -1 của đúng `db_id` rồi nhận nhiệm vụ mới. Không xét C, kể cả khi C chưa rõ
+    hay đã 5/5. Hủy liền `army_cancel_row_max` lần mà chưa trả xong nhiệm vụ nào thì tạm thôi, giữ nhiệm vụ; hết `army_recheck_ms` thì đếm lại từ
+    0. Trả xong một nhiệm vụ cũng về 0. Số đếm này là của bot, chỉ có trong phiên; config mới cũng đưa về 0.
+  - `cancel`: như trên nhưng chỉ khi C đã đọc được và C < `army_cancel_max`. Hết lượt hoặc C chưa rõ thì tạm thôi, giữ nhiệm vụ.
+  - `skip`: tạm thôi, giữ nhiệm vụ.
+- Vì sao `cancel_any` là mặc định: chuỗi chỉ tăng khi trả xong nhiệm vụ, và sang ngày thì về 0 (`KTLogic.cs:1161-1166`). Giữ nhiệm vụ không làm được
+  là chuỗi đứng yên tới lúc mất, nên không có trường hợp nào đáng dừng hủy để giữ chuỗi.
 - Đủ tiến độ (139): dừng Hunter, về NPC, chọn 2. Xác nhận khi nhiệm vụ biến khỏi danh sách (139 tiến độ -2 hoặc 156 đúng
   `db_id`); log `army=PASS task=<T> today=<N+1> exp=<exp server báo từ lúc chọn 2>`. Hết `reply_ms` mà nhiệm vụ còn thì
   ý định đóng `rejected`, bot mở lại hội thoại (server từ chối khi túi đầy hoặc thiếu vật phẩm, `:661-697`).
@@ -206,11 +212,12 @@ Hành vi:
   người vận hành đổi khóa là bot xét lại ngay.
 - `focus()`: nhiệm vụ đang làm (`task`, `target`, `progress`, `ready`, `db_id`) cho sống sót; nullopt khi không có.
 - `set_active(false)`: làm xong hành động đang chờ server, không nhận nhiệm vụ mới, dừng Hunter.
-- Log `army=ACCEPT task=<T> db=<db>`, `army=TURNIN task=<T>`, `army=CANCEL task=<T> reason=<lý do>`,
+- Log `army=ACCEPT task=<T> db=<db>`, `army=TURNIN task=<T>`, `army=CANCEL task=<T> cancels=<C sau khi hủy, tối đa 5> row=<số lần hủy liền nhau>
+  lost-streak=<chuỗi vừa mất, 0 là không mất> reason=<lý do>` (chuỗi đọc từ chữ "liên tục hoàn thành N nhiệm vụ" của hội thoại, chưa đọc được thì `?`),
   `army=PAUSE ...`, `army=BLOCKED reason=<lý do>`; vết `dialog` như chính tuyến. Mọi gói có `ProtocolRequest`
   (`army.talk`, `army.accept`, `army.turnin`, `army.cancel`) qua `io.start`/`io.finish`, mất kết nối thì
   indeterminate, không gửi lại.
-- Khóa hành vi: `activity_army` (bộ não), `army_max_per_day`, `army_unfit`, `army_cancel_max`, `army_craft`,
+- Khóa hành vi: `activity_army` (bộ não), `army_max_per_day`, `army_unfit`, `army_cancel_max`, `army_cancel_row_max`, `army_craft`,
   `army_recheck_ms`, cùng `decision_ms`, `reply_ms`, `arrival_tolerance`, `npc_probe_*` như chính tuyến. Không có giá trị
   mặc định trong code.
 
@@ -222,8 +229,23 @@ Tiêu chí xong (cờ `KTMBOT_B5_CRITERIA`; PR cài đặt bỏ điều kiện c
 `army_supported`; chưa có config thì `failed`; `ready` theo cấp, phái; nhận (50004 rồi 50006 lựa chọn 1), giao Hunter
 đúng quái/map/số, focus; đủ tiến độ thì về trả lựa chọn 2, không bao giờ 31; `army_max_per_day` đạt thì không nhận và
 tạm thôi tới `army_recheck_ms`; hội thoại không có lựa chọn 1 thì tạm thôi; nhiệm vụ chế đồ khi `army_craft` tắt thì
-hủy (lựa chọn 3) rồi nhận nhiệm vụ mới; C đạt `army_cancel_max` hoặc `army_unfit = skip` thì không hủy; `army_craft`
-bật thì giao Crafter; chính tuyến không làm nhiệm vụ Nghĩa Quân đang dở.
+hủy (lựa chọn 3) rồi nhận nhiệm vụ mới; `army_unfit = cancel` mà C đạt `army_cancel_max`, hoặc `army_unfit = skip` thì không hủy; `army_craft`
+bật thì giao Crafter; chính tuyến không làm nhiệm vụ Nghĩa Quân đang dở. Phần `cancel_any` là các ca trong cùng file, bật bằng
+`KTMBOT_ARMY_CANCEL_CRITERIA` (CTest `module_gameplay_quest_army_cancel`): đã 5/5 vẫn hủy; C chưa rõ vẫn hủy; hủy liền đủ `army_cancel_row_max` thì
+tạm thôi rồi thử tiếp; trả xong thì đếm lại; không bao giờ chọn 31. PR cài đặt bỏ cờ.
+
+#### Nhiệm vụ chế đồ: vì sao Crafter chưa làm được
+
+Khảo sát 27/12/2026 (`gameserver` `3746dad`, config `ktmbot-qa/bundle/resources`). Số liệu chỉ để đối chiếu, bot tra GameData lúc chạy.
+
+- Món phải nộp (265–268 Ma Đao Thạch, 275–278 Hộ Giáp Phiến, 285–288 Ngũ Hành Thạch, cấp 1–4) **không có công thức nào ra thẳng**. Công thức ra cái
+  **rương** (301–304, 311–314, 321–324); dùng rương, chọn 1 thì được 10 món (`Item/Common/OpenChess.lua`). Crafter chưa biết bước mở rương, nên báo
+  `no recipe for item 265 at current life skill level`. Câu này gây hiểu nhầm: không phải do cấp kỹ năng thấp.
+- Kỹ năng Vũ khí (6), Phòng cụ (7), Trang sức (9) và gia công Khoáng (1), Da (5); ai cũng có sẵn cấp 1 (`KPlayer_Data.cs:1058-1071`). Rương cấp
+  1, 2, 3, 4 cần kỹ năng cấp 1, 10, 20, 30.
+- Nguyên liệu thô mua ở tiệm Khoáng thạch, Da bằng **bạc thường**, 50–1.400 bạc mỗi rương. Không rơi từ quái.
+- Một rương tốn 5, 15, 40, 140 tinh lực và 5, 15, 50, 140 hoạt lực. Server không cho tinh lực, hoạt lực khi lên cấp, cũng không hồi theo thời gian.
+  Nguồn không tốn đồng bot đang có chỉ là thưởng mốc Nghĩa Quân: 20 mỗi loại mỗi mốc. Vì vậy vẫn cần hủy, kể cả khi Crafter đã biết mở rương.
 
 ### Hải Tặc (contract Hải Tặc)
 

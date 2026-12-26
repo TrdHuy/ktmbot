@@ -290,8 +290,8 @@ int main(){try{
         for(int i=0;i<4&&r.hunter.goals.empty();++i)(void)r.tick();
         check(r.hunter.goals.size()>=1&&!r.replied(3),"cấp 29: vẫn săn");
     }
-    {   // Đã hủy 5/5 hôm nay với army_cancel_max 5: không hủy nữa, tạm thôi.
-        Rig r(data(),"",8,205,200,active(78,7378,0));
+    {   // army_unfit = cancel, đã hủy 5/5 hôm nay với army_cancel_max 5: không hủy nữa, tạm thôi.
+        Rig r(data(),R"("army_unfit":"cancel")",8,205,200,active(78,7378,0));
         check(r.tick_until_sent(0),"bấm NPC");
         r.dialog(11,{31,3,4},text(3,5));
         for(int i=0;i<6;++i)(void)r.tick();
@@ -302,6 +302,65 @@ int main(){try{
         for(int i=0;i<6;++i)(void)r.tick();
         check(!r.replied(3)&&r.crafter.goals.empty()&&!r.ready(),"skip: giữ nhiệm vụ, tạm thôi");
     }
+#ifdef KTMBOT_ARMY_CANCEL_CRITERIA
+    // Contract KiemTheMobile#327: army_unfit = cancel_any là mặc định, không giới hạn số lần hủy trong ngày.
+    // Hủy nhiệm vụ chế đồ đang giữ, words là chữ của NPC. Trả false khi bot không chọn 3.
+    const auto cancel_craft=[](Rig& r,I db,const std::string& words){
+        auto n=r.sent.size();
+        if(!r.tick_until_sent(n)||r.sent.back()!=50004)return false;
+        r.dialog(100+db,{31,3,4},words);n=r.sent.size();
+        if(!r.tick_until_sent(n)||r.sent.back()!=50006||r.last_choice()!=3||r.intents.back()!="army.cancel")return false;
+        r.task_progress(db,7378,-1);return true;
+    };
+    // Về NPC nhận nhiệm vụ mà server giao.
+    const auto accept=[](Rig& r,I db,I task){
+        auto n=r.sent.size();
+        check(r.tick_until_sent(n)&&r.sent.back()==50004,"về NPC nhận nhiệm vụ mới");
+        r.dialog(100+db,{1,4},text(3,5));n=r.sent.size();
+        check(r.tick_until_sent(n)&&r.last_choice()==1,"chọn Tiếp nhận");
+        r.task_new(db,task);
+    };
+    {   // Đã hủy 5/5: vẫn hủy, rồi nhận và săn nhiệm vụ mới.
+        Rig r(data(),"",8,205,200,active(78,7378,0));
+        check(cancel_craft(r,78,text(3,5)),"đã hủy 5/5: vẫn hủy bằng lựa chọn 3");
+        accept(r,79,7000);
+        for(int i=0;i<6&&r.hunter.goals.empty();++i)(void)r.tick();
+        check(r.hunter.goals.size()==1&&!r.replied(31),"nhận nhiệm vụ săn và làm tiếp, không dùng đồng");
+    }
+    {   // army_cancel_max không có tác dụng với cancel_any; chữ không có số lần hủy cũng vẫn hủy.
+        Rig r(data(),R"("army_cancel_max":0)",8,205,200,active(78,7378,0));
+        check(cancel_craft(r,78,"Nhiệm Vụ :Thu Thập 2 Ma Đao Thạch Cấp 1"),"không đọc được số lần hủy: vẫn hủy");
+    }
+    {   // Hủy liền army_cancel_row_max lần: giữ nhiệm vụ, tạm thôi; hết army_recheck_ms thì thử tiếp.
+        Rig r(data(),R"("army_cancel_row_max":2)",8,205,200,active(78,7378,0));
+        check(cancel_craft(r,78,text(3,5)),"hủy lần 1");accept(r,79,7378);
+        check(cancel_craft(r,79,text(3,5)),"hủy lần 2");accept(r,80,7378);
+        const auto n=r.sent.size();
+        check(!cancel_craft(r,80,text(3,5)),"đã hủy liền 2 lần: không hủy lần 3");
+        check(!r.ready()&&r.sent.size()<=n+1&&!r.army->status().reason.empty(),"tạm thôi, có lý do");
+        r.now+=60000;
+        check(r.ready()&&cancel_craft(r,80,text(3,5)),"hết army_recheck_ms: đếm lại từ đầu, hủy tiếp");
+    }
+    {   // Trả xong một nhiệm vụ thì đếm lại từ đầu.
+        Rig r(data(),R"("army_cancel_row_max":1)",8,205,200,active(78,7378,0));
+        check(cancel_craft(r,78,text(3,5)),"hủy lần 1");accept(r,79,7000);
+        r.task_progress(79,7000,24);
+        auto n=r.sent.size();
+        check(r.tick_until_sent(n)&&r.sent.back()==50004,"đủ tiến độ: về NPC");
+        r.dialog(300,{2,31,4},text(3,5));n=r.sent.size();
+        check(r.tick_until_sent(n)&&r.last_choice()==2,"trả nhiệm vụ");
+        r.task_progress(79,7000,-2);accept(r,80,7378);
+        check(cancel_craft(r,80,text(4,5)),"vừa trả xong: lại được hủy");
+        check(!r.replied(31),"không bao giờ chọn Hoàn Thành Nhanh (31)");
+    }
+    {   // Server không đưa lựa chọn hủy: giữ nhiệm vụ, tạm thôi.
+        Rig r(data(),"",8,205,200,active(78,7378,0));
+        check(r.tick_until_sent(0),"bấm NPC");
+        r.dialog(11,{31,4},text(3,5));
+        for(int i=0;i<6;++i)(void)r.tick();
+        check(!r.replied(3)&&!r.replied(31)&&!r.ready(),"không có lựa chọn 3: tạm thôi, không chọn 31");
+    }
+#endif
     {   // army_craft bật: giao Crafter đúng vật phẩm, số lượng.
         Rig r(data(),R"("army_craft":true)",8,205,200,active(78,7378,0));
         for(int i=0;i<4&&r.crafter.goals.empty();++i)(void)r.tick();

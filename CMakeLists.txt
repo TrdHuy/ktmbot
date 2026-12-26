@@ -44,6 +44,8 @@ option(KTMBOT_KILL_TIME_CRITERIA "Build test tiêu chí của contract tối đa
 # Tiêu chí xong của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318, src/gameplay/quest/AGENTS.md). Phần của combat nằm trong test của
 # KTMBOT_KILL_TIME_CRITERIA nên cần cả hai cờ khi cờ kia chưa bỏ.
 option(KTMBOT_BOSS_PARTY_CRITERIA "Build test tiêu chí của contract tự tổ đội hạ trùm chính tuyến" OFF)
+# Tiêu chí xong của contract hủy nhiệm vụ Nghĩa Quân không làm được (KiemTheMobile#327, src/gameplay/quest/AGENTS.md).
+option(KTMBOT_ARMY_CANCEL_CRITERIA "Build test tiêu chí của contract hủy nhiệm vụ Nghĩa Quân không làm được" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
