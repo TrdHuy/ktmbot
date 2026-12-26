@@ -177,7 +177,8 @@ enum class GearStep { weapon, bag, empty_slot, upgrade, enhance, repute };
 [[nodiscard]] std::optional<GearStep> gear_step_by_name(std::string_view name);
 [[nodiscard]] std::string_view gear_step_name(GearStep step);
 // Thứ tự bước Outfitter xét: các tên trong order theo thứ tự (tên lạ, tên trùng bỏ qua), rồi các bước chưa có theo thứ
-// tự danh mục (như activity_order). Outfitter làm bước đầu tiên có việc; mỗi lần một việc.
+// tự danh mục (như activity_order). Outfitter làm bước đầu tiên có việc; mỗi lần một việc. Ngoại lệ duy nhất là mua gom
+// ở cửa hàng đang đứng (KiemTheMobile#243, xem gear_wishlist).
 [[nodiscard]] std::vector<GearStep> gear_steps(const std::vector<std::string>& order);
 
 // Dịp được đi mua (khóa buy_gear_occasions). Ngoài dịp, Outfitter vẫn mặc đồ trong túi (bước bag, mặc vũ khí có sẵn),
@@ -248,6 +249,21 @@ struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint6
 //    thì sau gear_score xét vị trí của o.repute trong repute_kinds (sớm hơn trước), rồi như trên.
 // nullopt khi không vị trí nào có món mua được.
 [[nodiscard]] std::optional<GearPurchase> gear_to_buy(const ktmbot::contracts::GameData& data, const Wearer& who,
+                                                      const std::set<int>& weapon_categories,
+                                                      const std::vector<Gear>& owned, const GearShopping& shopping);
+// Món nên mua cho từng vị trí: với mỗi vị trí của shopping.slots, theo thứ tự đó, món gear_to_buy trả khi slots chỉ có
+// vị trí ấy; vị trí không có món mua được thì bỏ qua. Phần tử đầu luôn là kết quả của gear_to_buy(shopping).
+//
+// Outfitter dùng để mua gom ở cửa hàng đang đứng (KiemTheMobile#243). Khi việc kế tiếp là bước empty_slot hoặc upgrade
+// mua món ở NPC mà bot không đứng cạnh, xét các món muốn mua (coi như đủ tiền) của hai bước này theo gear_steps rồi
+// gear_slot_priority, và mua món đầu tiên bán ở NPC đang đứng (cùng map, cách NPC không quá arrival_tolerance) thỏa:
+//   - ngân sách của loại tiền trả = số dư - buy_gear_basic_reserve - giá mọi ô trống chưa mua - giá vũ khí đúng loại
+//     đang mua được; ngân sách âm thì không gom bằng loại tiền đó;
+//   - chỗ túi = số ô trống, bớt một ô khi còn ô trống trang bị chưa mua (món ô trống cần một ô để nhận rồi mới mặc);
+//   - món nâng cấp đi qua theo thứ tự, vừa ngân sách và chỗ túi thì trừ giá và một ô (đồ cũ nằm lại túi) dù bán ở đâu;
+//     không vừa thì bỏ qua. Món nâng cấp vừa và bán ở NPC đang đứng thì mua. Món ô trống bán ở đây thì mua.
+// Không có món nào thỏa thì giữ việc kế tiếp như thứ tự cũ. Nhờ vậy gom không làm mất món mà thứ tự ưu tiên sẽ mua.
+[[nodiscard]] std::vector<GearPurchase> gear_wishlist(const ktmbot::contracts::GameData& data, const Wearer& who,
                                                       const std::set<int>& weapon_categories,
                                                       const std::vector<Gear>& owned, const GearShopping& shopping);
 

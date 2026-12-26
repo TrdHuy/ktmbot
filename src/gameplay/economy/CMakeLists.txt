@@ -66,3 +66,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_economy_try_criteria COMMAND ktmbot-gameplay-economy-try-criteria-test)
 endif()
+# Tiêu chí của contract mua gom ở cửa hàng đang đứng (KiemTheMobile#243). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_SHOP_TRIP_CRITERIA)
+  add_executable(ktmbot-gameplay-economy-shop-trip-criteria-test tests/shop_trip_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-shop-trip-criteria-test PRIVATE ktmbot_gameplay_economy)
+  target_compile_definitions(ktmbot-gameplay-economy-shop-trip-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_economy_shop_trip_criteria COMMAND ktmbot-gameplay-economy-shop-trip-criteria-test)
+endif()
