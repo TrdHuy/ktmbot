@@ -85,6 +85,7 @@ protected:
     std::set<int> accept_npcs_;
     Observed observed_;
     bool active_=true,failed_=false,moving_=false,hunting_=false;
+    unsigned give_ups_=0;   // số lần liền nhau Mover bỏ cuộc trên đường tới NPC
     int told_=0;   // db_id của việc săn đã có một nhịp để Sống sót biết
     std::uint64_t next_=0,pause_until_=0;
     std::string last_reason_;
