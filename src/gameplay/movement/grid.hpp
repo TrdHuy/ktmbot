@@ -54,6 +54,26 @@ public:
             throw std::runtime_error("collision file read failed");
         return std::make_shared<const Grid>(width,height,std::move(bytes));
     }
+    // Vùng quái tự đánh (KiemTheMobile#308).
+    struct Zone { Position at;float radius=0; };
+    // Lưới này với các vùng bị coi như vật cản.
+    Grid without(const std::vector<Zone>& zones)const{
+        Grid g=*this;
+        for(const auto& z:zones){
+            const auto low=cell({std::max(0.f,z.at.x-z.radius),std::max(0.f,z.at.y-z.radius)}),high=cell(z.at+Position{z.radius,z.radius});
+            for(int x=low.x;x<=std::min(high.x,side_-1);++x)for(int y=low.y;y<=std::min(high.y,side_-1);++y)
+                if((center({x,y})-z.at).length()<z.radius)g.cells_[std::size_t(x)*side_+y]=0;
+        }
+        return g;
+    }
+    static bool enters(const std::vector<Position>& path,const Zone& z){
+        for(std::size_t i=1;i<path.size();++i){
+            const auto a=path[i-1],d=path[i]-a,to=z.at-a;const float square=d.x*d.x+d.y*d.y;
+            const float t=square>0?std::clamp((to.x*d.x+to.y*d.y)/square,0.f,1.f):0;
+            if((a+d*t-z.at).length()<z.radius)return true;
+        }
+        return false;
+    }
     bool walkable(Position p)const{
         if(!inside(p))return false;
         auto a=cell(p);return cells_[std::size_t(a.x)*side_+a.y]==1;
@@ -77,8 +97,11 @@ public:
         // của configure_scene gấp đôi khoảng cách (estimate = 2) nên khi được mở lại, A* duyệt lại cùng ô nhiều lần:
         // ca nghiệm thu chung map 55 cần hơn 1000000 lượt dù vùng đi được chỉ 75402 ô, bot đứng yên ở điểm vào map.
         route.configure_scene();route.limit=search_limit;route.diagonal=false;route.reopen=false;
+        std::vector<Point> cells;   // mọi ô của đường trước khi rút gọn, từ đích về gốc
+        route.debug_path=true;route.visit=[&](const ktmcore::gameplay::RouteVisit& v){if(v.kind==32)cells.push_back(v.cell);};
         const auto nodes=route.find(cell(from),cell(to));
         if(nodes.size()<2)return std::nullopt;
+        std::reverse(cells.begin(),cells.end());
         // Route::find proves center-to-center segments, while the real endpoints
         // can be anywhere inside their cells. When that offset makes the first or
         // last segment clip an obstacle, travel through the endpoint's own center.
@@ -88,8 +111,21 @@ public:
         for(std::size_t i=1;i+1<nodes.size();++i)points.push_back(center(nodes[i]));
         if(!clear(points.back(),to))points.push_back(center(nodes.back()));
         points.push_back(to);
-        for(std::size_t i=1;i<points.size();++i)if(!clear(points[i-1],points[i]))return std::nullopt;
-        return points;
+        // Đoạn rút gọn sượt góc vật cản: simplify kiểm barrier theo chiều từ đích về, clear kiểm theo chiều đi và lấy mẫu dày hơn, nên hai
+        // bên có thể lệch nhau. Đoạn đó đi lại theo đúng các ô của đường, chỉ bỏ ô khi clear cho đi thẳng. Trước đây cả đường bị bỏ: từ mọi
+        // chỗ phía đông map 28 không có đường tới cổng sang map 6.
+        std::vector<Position> path{points.front()};
+        for(std::size_t i=1;i<points.size();++i){
+            if(!clear(points[i-1],points[i])){
+                const auto a=std::find(cells.begin(),cells.end(),cell(points[i-1])),b=std::find(a,cells.end(),cell(points[i]));
+                if(b==cells.end())return std::nullopt;
+                for(auto it=a;it!=b;++it)
+                    if(it!=a&&!clear(path.back(),it+1==b?points[i]:center(*(it+1))))path.push_back(center(*it));
+                if(!clear(path.back(),points[i]))return std::nullopt;
+            }
+            path.push_back(points[i]);
+        }
+        return path;
     }
     // Đường dài vượt ngân sách search_limit trên lưới mịn (ca chạy thật map 38: 100000 nút không đủ từ giữa bãi về
     // cổng): tìm trước trên lưới thô coarse x coarse ô (ô thô đi được khi ô mịn ở tâm đi được), rồi nối các đoạn
@@ -142,6 +178,19 @@ public:
         return result;
     }
 };
+// Đường tránh các vùng quái tự đánh, khi đường thường đi qua chúng và đường vòng không quá detour_most lần. Vùng chứa chỗ đứng hoặc đích thì
+// không tránh: đã ở trong đó, hoặc phải tới đó.
+inline constexpr double detour_most=2;
+inline ktmcore::gameplay::Journey safer_journey(const Grid& grid,std::vector<Grid::Zone> zones,ktmcore::gameplay::Position from,
+                                               ktmcore::gameplay::Position to,int search_limit,std::size_t max_waypoints){
+    auto plain=grid.journey(from,to,search_limit);
+    if(!plain.path)return plain;
+    std::erase_if(zones,[&](const auto& z){return (from-z.at).length()<=z.radius||(to-z.at).length()<=z.radius;});
+    if(std::none_of(zones.begin(),zones.end(),[&](const auto& z){return Grid::enters(*plain.path,z);}))return plain;
+    const auto length=[](const auto& path){double sum=0;for(std::size_t i=1;i<path.size();++i)sum+=(path[i]-path[i-1]).length();return sum;};
+    auto around=grid.without(zones).journey(from,to,search_limit);
+    return around.path&&around.path->size()<=max_waypoints&&length(*around.path)<=detour_most*length(*plain.path)?around:plain;
+}
 inline Terrain terrain(std::shared_ptr<const Grid> grid,int search_limit){
     if(!grid||search_limit<=0)throw std::invalid_argument("invalid route adapter");
     Terrain t;

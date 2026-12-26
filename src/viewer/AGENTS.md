@@ -6,7 +6,7 @@ Trạng thái: mới (#228). Module riêng, có contract trước khi cài đặ
 
 Kênh xem live cho client Godot ở chế độ khán giả. Gốc `src/` nối port `worker::FrameTap` vào `FeedHub` (worker không biết viewer, viewer không biết worker), nên mọi khung đi qua kết nối của bot tới `BotFeed`. `FeedHub` làm ba việc:
 
-- giữ ảnh chụp: 104 của phiên, khung trạng thái nhân vật của cả phiên (#237) và các khung từ lần vào map gần nhất;
+- giữ ảnh chụp: 104 của phiên, khung trạng thái nhân vật của cả phiên (#237) và các khung từ lần vào map gần nhất (123 bị cổng từ chối, `ErrorCode` khác -1, không phải vào map: ảnh chụp giữ nguyên, người đang xem vẫn nhận gói);
 - lọc bỏ mọi khung trước 104 của phiên;
 - phát cho người xem qua socket loopback.
 

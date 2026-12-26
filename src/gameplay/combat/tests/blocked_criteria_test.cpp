@@ -67,7 +67,7 @@ struct Sim {
     struct Shot{I target,struck;int skill;Spot from;std::uint64_t at;};
     struct Dead{I id;Spot spot;std::uint64_t at;};std::vector<Dead> dead;
     std::vector<Shot> shots;std::size_t seen=0;I bullet=9000;
-    double leash=600;Spot home{2796,3097};bool returning=false,follows=true,lie=false;std::uint64_t beat=0;
+    double leash=600;Spot home{2796,3097};bool returning=false,follows=true,lie=false;I power=56;std::uint64_t beat=0;
     explicit Sim(const std::string& extra="",std::vector<int> learned={1,swing,bolt}){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}},
@@ -140,7 +140,7 @@ struct Sim {
             w.message(*h,45012,"g2_c_create_bullet",{{1,{id}},{2,{I(117)}},{3,{I(from.x)}},{4,{I(from.y)}},{5,{I(from.x)}},
                 {6,{I(from.y)+100}},{7,{I(-1)}},{8,{I(600)}},{9,{100.0}},{10,{true}},{11,{0.0}},{12,{I(17)}}});
             w.message(*h,45013,"g2_c_bullet_explode",{{1,{id}},{2,{I(117)}},{3,{I(from.x)}},{4,{I(from.y)}},{5,{0.0}},{6,{victim}}});
-            auto* e=get(victim);const I damage=std::min<I>(skill==bolt?56:15,e->number(9)),hp=e->number(9)-damage;
+            auto* e=get(victim);const I damage=std::min<I>(skill==bolt?power:15,e->number(9)),hp=e->number(9)-damage;
             w.now+=300;e->set(9,hp);
             w.message(*h,45014,"skill_result",{{1,{I(17)}},{2,{victim}},{3,{I(4)}},{4,{damage}},{5,{hp}}});
         }
@@ -257,6 +257,52 @@ void cornered(){   // Không có chỗ nào đi được: không đứng yên, �
         CHECK(idle<=5000,"không đứng yên quá 5 giây, được "+std::to_string(idle));
     }
 }
+// KiemTheMobile#308: ktt391b118 đánh trùm 2130778883 (227.970 máu) map 72, 26/12/2026 20:12:35. Chiêu 175 bị chắn ba đòn, không có chỗ
+// dời, rồi con chắn không còn ở trên đường đạn; bot vẫn dùng chiêu 3 thêm 2.615 đòn tới 20:54:12, không thử lại 175 lần nào.
+struct Boss : Sim {
+    std::size_t start=0;
+    explicit Boss(const std::string& extra=""):Sim(extra){
+        m.open=follows=false;w.receiver.world.population.monsters.erase(m375);
+        mob(m371,{2700,2960},227970);   // trong tầm đòn thường
+        for(I id:{m372,m378})get(id)->set(9,I(227970));
+        auto& f=*this;
+        CHECK(until([&]{return logged("main-hunt=CORNERED");},20)&&shots.size()<=4,"ba đòn 175 bị chắn, hết chỗ dời");
+        CHECK(until([&]{return shots.size()>=6;},15),"vẫn ra đòn");
+        for(std::size_t i=3;i<6;++i)CHECK(shots[i].skill==swing&&quest(shots[i]),"đánh thường trúng mục tiêu");
+        start=shots.size();
+    }
+    std::size_t used(int skill,std::size_t from,bool hit)const{
+        return std::size_t(std::count_if(shots.begin()+std::ptrdiff_t(from),shots.end(),[&](auto& x){return x.skill==skill&&quest(x)==hit;}));}
+    void run(double seconds){(void)until([]{return false;},seconds);}
+};
+void main_skill_back(){
+    {   Boss f;f.move(elite,{2900,3150});f.run(60);   // con chắn đứng yên, vẫn thấy, nhưng không còn trên đường đạn
+        CHECK(f.used(bolt,f.start,true)>=30&&f.used(bolt,f.start,true)>=3*f.used(swing,f.start,true),"dùng lại chiêu chính: "+
+              std::to_string(f.used(bolt,f.start,true))+" đòn chính, "+std::to_string(f.used(swing,f.start,true))+" đòn thường");
+        CHECK(f.logged("main-hunt=RESUME skill=175"),"log dùng lại");
+        // Con chắn quay lại sát bot: vài đòn trượt là về đòn thường.
+        f.move(elite,{2796,3097});const auto back=f.shots.size();f.run(12);
+        CHECK(f.used(bolt,back,false)>=1&&f.used(bolt,back,false)<=3&&f.shots.back().skill==swing&&f.quest(f.shots.back()),"bị chắn lại thì đổi ngay");
+    }
+    {   Boss f;f.run(120);   // con chắn đứng yên sát bot suốt trận: thử thưa, không đánh mãi vào nó, không đứng im, không đổi mục tiêu
+        const auto lost=f.used(bolt,f.start,false);
+        CHECK(lost>=4&&lost<=9,"thử lại mỗi 15 giây, được "+std::to_string(lost));
+        CHECK(f.longest_blocked()<=3&&f.used(swing,f.start,true)>=60,"vẫn đánh thường đều, được "+std::to_string(f.used(swing,f.start,true)));
+        for(auto k=f.start;k<f.shots.size();++k){
+            CHECK(f.shots[k].at-f.shots[k-1].at<=5000,"không đứng im");
+            CHECK(f.shots[k].target==f.shots[3].target,"giữ mục tiêu");
+        }
+    }
+    {   Boss f;f.w.receiver.world.population.monsters.erase(elite);   // con khác cùng loại nhiệm vụ đứng chắn: đánh nó bằng chiêu chính
+        f.mob(elite,{2796,3097},227970,1);f.mob(700,{2790,3060},9000);f.run(60);
+        CHECK(f.used(bolt,f.start,true)>=30&&f.used(bolt,f.start,false)<=3,"đánh con chắn bằng chiêu chính, trúng "+
+              std::to_string(f.used(bolt,f.start,true)));
+    }
+    {   Boss f;f.power=5;f.move(elite,{2900,3150});f.run(120);   // đo thấy chiêu chính yếu hơn đòn thường: không dùng dù trúng
+        CHECK(f.used(swing,f.start,true)>=2*f.used(bolt,f.start,true)&&f.logged("main-hunt=HOLD skill=175"),"theo số đo: "+
+              std::to_string(f.used(bolt,f.start,true))+" đòn chính, "+std::to_string(f.used(swing,f.start,true))+" đòn thường");
+    }
+}
 void relentless(){   // Con chắn đuổi khắp map: số lần dời có hạn, sau đó đánh trúng bằng chiêu không bị chắn.
     Sim f;f.leash=1e9;
     for(I i=0;i<6;++i){f.mob(501+i,{4060+20.0*double(i),4300},615);f.mob(601+i,{4740+20.0*double(i),3540},615);}
@@ -349,6 +395,6 @@ void configured(){   // hunt_blocked_limit chỉnh được, đọc ở mỗi qu
 }
 }
 int main(){try{
-    ticket_case();far_home();in_front();once();cornered();relentless();free_again();killable();alternating();near_left();configured();
+    ticket_case();far_home();in_front();once();cornered();main_skill_back();relentless();free_again();killable();alternating();near_left();configured();
     std::cout<<"combat-blocked=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-blocked=FAIL "<<e.what()<<"\n";return 1;}}

@@ -247,6 +247,39 @@ void test_snapshot_limit() {
     if (snap.size() == 2) CHECK(snap[0].command() == 104 && snap[1].command() == 123);
 }
 
+// Ca 175 ngày 26/12/2026: đăng nhập ở map 89, qua map 90, rồi cổng của map 90 từ chối liên tục. Người vào xem sau phải thấy map 90.
+void test_refused_portal_keeps_map() {
+    const auto map_change = [](int map, int error) {   // SCMapChange; ErrorCode 0 thì protobuf-net không ghi trường 7
+        Bytes b{8, 42, 24, std::uint8_t(map)};
+        if (error) {
+            b.push_back(56);
+            for (auto v = std::uint64_t(std::int64_t(error)); ; v >>= 7) {
+                b.push_back(std::uint8_t(v < 128 ? v : (v & 127) | 128));
+                if (v < 128) break;
+            }
+        }
+        return b;
+    };
+    auto hub = make_feed_hub(FeedOptions{});
+    auto feed = hub->open("bot-a");
+    feed->frame(Direction::server_to_bot, 104, filled(100, 1));
+    feed->frame(Direction::server_to_bot, 123, map_change(90, -1));
+    feed->frame(Direction::server_to_bot, 700, text("npc"));
+    const auto kept = snapshot_of(*hub, "bot-a");
+    CHECK(kept.size() == 3);
+    Client watching(hub->port(), "WATCH bot-a\n");
+    CHECK(run(*hub, [&] { return watching.live(); }, {&watching}));
+    const auto before = watching.records.size();
+    for (const int error : {5, 5, 5, 0, 1, 2, 3, 4}) feed->frame(Direction::server_to_bot, 123, map_change(27, error));
+    auto snap = snapshot_of(*hub, "bot-a");
+    CHECK(snap.size() == 3);
+    if (snap.size() == 3) CHECK(snap[1].command() == 123 && snap[1].body() == map_change(90, -1) && snap[2].command() == 700);
+    CHECK(run(*hub, [&] { return watching.records.size() >= before + 8; }, {&watching}));   // người đang xem vẫn nhận đủ
+    feed->frame(Direction::server_to_bot, 123, map_change(27, -1));
+    snap = snapshot_of(*hub, "bot-a");
+    CHECK(snap.size() == 2 && snap.back().body() == map_change(27, -1));                      // qua cổng thật thì sang map mới
+}
+
 void test_slow_viewer() {
     FeedOptions o;
     o.max_viewer_backlog_bytes = 64 * 1024;
@@ -551,6 +584,7 @@ int main() {
     test_pre_104_and_secrets();
     test_allowlist();
     test_snapshot_limit();
+    test_refused_portal_keeps_map();
     test_slow_viewer();
     test_offline_and_other_bot();
     test_reconnect_gap();

@@ -194,6 +194,13 @@ vẫn trong `search_limit` và qua `clear()`. Ca chạy thật nhiệm vụ 139 
 lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên mọi lần đi đều báo `no collision-valid route` và bot
 đứng yên; lưới thô tìm được đường 8 điểm.
 
+## Đi vòng quái tự đánh (KiemTheMobile#308)
+
+Đường trong map đi qua vùng quái tự tìm người (mọi quái `ordinary` sai trong `GameData::map_spawns`, bán kính 600 cộng độ lệch lúc sinh) thì
+`safer_journey` (grid.hpp) tìm lại đường với các vùng đó coi như vật cản. Dùng đường vòng khi nó dài không quá hai lần đường thường và không
+quá `max_waypoints`; không có thì đi đường thường. Vùng chứa chỗ đứng hoặc đích thì không tránh, nên vẫn tới được hải tặc hay NPC ở gần nó.
+Test: `detour` trong `tests/mover_test.cpp`.
+
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 
 `make_mover(data, Ports{rider})`; `rider` rỗng thì đi như trước. Mover chỉ hỏi và nhờ, Rider quyết định và gửi 50046.
@@ -209,6 +216,33 @@ lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên m�
 - `cancel` hoặc `go` đích khác khi đang chờ thì bỏ chờ; ý định `mount.toggle` là của Rider.
 
 Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_movement_mount`).
+
+## Đoạn đường sượt góc vật cản (KiemTheMobile#316)
+
+Đoạn rút gọn của `Route::simplify` có thể sượt góc vật cản theo cách kiểm của `clear()` (hai bên kiểm theo hai chiều ngược nhau). `fine` khi đó
+đi lại đoạn ấy theo đúng các ô của đường, không bỏ cả đường. Ca thật: từ nhiều chỗ phía đông map 28 không tìm ra đường tới cổng sang map 6. Trên
+config server thật, 3933 cặp (cửa vào hoặc NPC, cổng) nối với nhau thì trước có 18 cặp không tìm ra đường (15 ở map 28), nay đủ cả.
+
+## Cổng đóng tạm (KiemTheMobile#316)
+
+Đang đứng ở ô đi được mà không đi bộ tới được đầu chặng kế thì bỏ riêng chặng đó và lập đường khác, không bỏ mục tiêu: NPC thì như
+`main-travel=REJECTED`, cổng thì `main-gate=CLOSED from= gate= to= reason=`. `plan_route_on` nhận tập cổng đóng nên chọn Xa Phu hoặc cổng khác.
+Còn đi tới đúng map đích đó thì cổng vẫn đóng; thôi đi thì mở lại sau `move_wait_ms`. Hết đường thì bỏ mục tiêu, lý do nêu cổng, và `go` tới map đó
+trả false tới khi cổng mở lại.
+
+## Lệch vị trí ở cổng (KiemTheMobile#317)
+
+Vị trí bot tin có thể khác server mà không có 161 nào: server bỏ im lặng C107 lúc nhân vật bị khống chế, và gỡ đường đang đi khi nhân vật bị
+khống chế giữa đường (`GameObject_FightProperties.cs:537-541`, chỉ báo 413 cho người khác).
+
+- **45021 của chính nhân vật** với trạng thái chặn đi (`Conditions::move_allowed` của ktmcore): dừng dự tính ở chỗ lúc đó, đóng chặng rejected
+  (`server-45021-correction`), giữ mục tiêu, chờ hết trạng thái rồi đi lại. Lúc chờ vẫn nhận mục tiêu mới. Kéo và đẩy lui thì lấy điểm trong gói.
+- **Server trả "ngoài tầm cổng"**: thử lại sau `stuck_retry_ms`, mỗi lần chờ gấp đôi. Cứ sau `stuck_max_repaths` lần thử lại thì đi một **bước đồng
+  bộ** ngắn ra khỏi tâm cổng: gốc C107 lệch hơn 200 thì server trả 161 với chỗ thật (`SpeedCheatDetector.Validate`), log `main-position=SYNCED`, rồi đi lại
+  từ đó. Hết `stuck_max_repaths` bước đồng bộ thì đóng cổng tạm (mục trên). Số lần giữ qua `go()`, nên cha giao lại cùng đích không đếm lại từ đầu.
+- `stuck_recovery` tắt thì bỏ mục tiêu ngay như trước.
+
+Test: `tests/stuck_test.cpp` (`module_gameplay_movement_stuck`).
 
 ## Contract dùng
 
