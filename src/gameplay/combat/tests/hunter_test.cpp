@@ -792,7 +792,8 @@ static void rock_249_case(){
 struct Zones {
     MockMover m;World w;std::unique_ptr<g::Hunter> h;
     Zones(I x,I y){
-        auto d=data();d->monsters[0].areas={{{300,300},100,5},{{540,540},60,5}};
+        auto d=data();d->monsters.resize(1);   // bỏ boss: ca này không xét tránh quái tự đánh (#308)
+        d->monsters[0].areas={{{300,300},100,5},{{540,540},60,5}};
         h=hunter(d,m);w.bind(35,int(x),int(y));m.walk=true;
         check(h->hunt({35,2201,5,0,0,"171"}),"nhận mục tiêu");
     }

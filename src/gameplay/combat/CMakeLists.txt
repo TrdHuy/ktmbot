@@ -76,3 +76,18 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_search COMMAND ktmbot-gameplay-combat-search-test)
 endif()
+# Chọn bãi tránh quái tự đánh (KiemTheMobile#308).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-combat-avoid-test tests/avoid_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-avoid-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-avoid-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_avoid COMMAND ktmbot-gameplay-combat-avoid-test)
+  # Config server thật: chạy với -DKTMBOT_SERVER_CONFIG=<resources/Config>; không đặt thì bỏ qua (mã 77).
+  add_executable(ktmbot-gameplay-combat-avoid-real-config-test tests/avoid_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-avoid-real-config-test PRIVATE ktmbot_gameplay_combat ktmbot_lib_gametypes)
+  add_test(NAME module_gameplay_combat_avoid_real_config
+           COMMAND ktmbot-gameplay-combat-avoid-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_combat_avoid_real_config PROPERTIES SKIP_RETURN_CODE 77)
+endif()
