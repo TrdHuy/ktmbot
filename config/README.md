@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 139 khóa trong 19 nhóm, `x-version` 13 (mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 145 khóa trong 20 nhóm, `x-version` 14 (mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -188,9 +188,36 @@ Chỉ thêm khóa. Hành vi ở `src/gameplay/quest/AGENTS.md` mục "Đi săn t
 
 Không thành khóa: tối đa 6 người (`KTTeamManager.MaxTeamSize`), khoảng 2000 quanh xác và tầm đuổi 600 là luật server.
 
-## Người điều khiển bot (KiemTheMobile#294, `x-version` 13)
+## Thú cưỡi (contract thú cưỡi, `x-version` 13)
 
-Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 13. Hành vi ở
+Chỉ thêm khóa và một giá trị enum nên file ghi đè cũ không cần chuyển. Hành vi đầy đủ ở `src/gameplay/mount/AGENTS.md`;
+mua, mặc, bán Mã bài ở `src/gameplay/economy/AGENTS.md`, mục "Mã bài".
+
+| Khóa | Nhóm | Kiểu | Mặc định | Ý nghĩa |
+|---|---|---|---|---|
+| `mount_use` | thu_cuoi | boolean | `true` | Cưỡi thú khi đi xa |
+| `mount_min_gain_ms` | thu_cuoi | integer 500–120000 ms | `3000` | Cưỡi phải nhanh hơn đi bộ ít nhất chừng này |
+| `mount_calm_ms` | thu_cuoi | integer 0–60000 ms | `3000` | Bot cần đánh dưới đất vừa mất máu thì chưa lên ngựa |
+| `mount_exchange` | thu_cuoi | boolean | `true` | Thiếu bạc thường mua ngựa thì đổi bạc khóa ở Chủ Thương Hội |
+| `mount_exchange_prestige_keep` | thu_cuoi | integer 0–10000 điểm | `20` | Uy danh còn lại sau khi đổi không dưới mức này |
+| `mount_reply_ms` | ky_thuat | integer 1000–15000 ms | `3000` | Chờ server xác nhận lên, xuống ngựa |
+| `gear_slot_priority` (đổi) | trang_bi | thêm giá trị `horse` | `horse` đứng cuối | Mua Mã bài sau khi mọi vị trí khác đã có đồ |
+
+Vì sao `mount_min_gain_ms` là 3000: ngựa rẻ nhất cho 30 %, đo theo công thức server là nhanh hơn 1,25 lần (tốc 12 lên 15).
+Lên ngựa tốn một lượt hỏi đáp server và khóa trạng thái 15 giây, nên quãng dưới 15 giây đi bộ không đáng. Trong nhật ký tám
+bot (3.263 chặng, 13,5 giờ đi), chặng từ 15 giây chiếm 86 % thời gian đi, từ 20 giây chiếm 80 %.
+
+Vì sao `mount_exchange_prestige_keep` là 20: nhiệm vụ Hải Tặc đòi 20 uy danh, còn chính tuyến 342 (cấp 50) cho 21. Bot đổi được đúng một
+phần 10.000 bạc rồi mua ngựa 2.400 bạc mà vẫn làm được Hải Tặc. Tỉ lệ đổi, mỗi phần 10.000 và trần 120.000 một tuần là luật server.
+
+Giãn cách 15 giây giữa hai lần đổi trạng thái là luật của server (`KTGlobal.cs:273`) nên ở trong code (mục "Ranh giới").
+
+Tiêu chí xong: `module_gameplay_mount_criteria`, `module_gameplay_movement_mount`, `module_gameplay_combat_mount`,
+`module_gameplay_economy_mount`, `module_gameplay_mount_brain`.
+
+## Người điều khiển bot (KiemTheMobile#294, `x-version` 14)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 14. Hành vi ở
 `src/worker/AGENTS.md`, mục "Người điều khiển bot". Đọc bởi worker, có hiệu lực ngay cả khi đang có người điều khiển.
 
 | Khóa | Nhóm | Mặc định | Lý do |
@@ -241,7 +268,7 @@ nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt
 | Khóa | Nhóm | Kiểu | Ý nghĩa |
 |---|---|---|---|
 | `buy_gear` | trang_bi | boolean | Mua món mặc được cho vị trí trống hoặc món cấp cao hơn món đang có, ở cửa hàng gần, trong tầm tiền |
-| `gear_slot_priority` | trang_bi | danh sách có thứ tự 0–10 vị trí (`weapon` `body` `head` `belt` `foot` `cuff` `amulet` `necklace` `ring` `pendant`) | Thứ tự ưu tiên vị trí khi mua; vị trí không có trong danh sách thì không mua; `weapon` còn cần `buy_weapon` |
+| `gear_slot_priority` | trang_bi | danh sách có thứ tự 0–11 vị trí (`weapon` `body` `head` `belt` `foot` `cuff` `amulet` `necklace` `ring` `pendant` `horse`) | Thứ tự ưu tiên vị trí khi mua; vị trí không có trong danh sách thì không mua; `weapon` còn cần `buy_weapon` |
 | `buy_gear_max_hops` | trang_bi | integer 0–20 chặng | Cửa hàng cách map đang đứng tối đa số chặng cổng này |
 | `buy_gear_reserve` | mua_ban | integer 0–100000000 bạc | Số dư loại tiền trả còn lại sau khi đổi đồ danh vọng, trả tiền cường hóa không dưới mức này. Vũ khí đúng loại, ô trống và nâng cấp dùng `buy_gear_basic_reserve` |
 | `gear_steps` | trang_bi | danh sách có thứ tự 0–5 bước (`weapon` `bag` `empty_slot` `upgrade` `enhance`) | Thứ tự các bước lo trang bị; bước thiếu xếp sau theo thứ tự này |
@@ -268,6 +295,12 @@ thường.
 
 Không thành khóa: so đồ theo cấp món trước (owner chốt trong yêu cầu), không bán đồ tặng phái và đồ nhiệm vụ, mỗi lần
 mua một món (mặc xong mới mua món tiếp), chỉ mua khi túi còn ít nhất một ô trống (server từ chối khi túi đầy).
+
+Mua gom ở cửa hàng đang đứng (KiemTheMobile#243, owner duyệt 26/12/2026): món kế tiếp theo thứ tự bán ở NPC khác thì
+bot mua trước các món cho ô trống và món nâng cấp có ở NPC đang đứng, để không phải quay lại. Chỉ gom khi bạc và ô túi
+đủ để thứ tự ưu tiên không mất món nào; thiếu thì mua đúng `gear_steps`, `gear_slot_priority` như cũ. Không thêm khóa,
+chỉ đổi mô tả của `gear_steps`, `buy_gear`, `gear_slot_priority` nên `x-version` giữ nguyên. Luật đầy đủ ở
+`src/gameplay/economy/AGENTS.md` mục "Mua gom ở cửa hàng đang đứng".
 
 Tiêu chí xong (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặt bỏ cờ):
 

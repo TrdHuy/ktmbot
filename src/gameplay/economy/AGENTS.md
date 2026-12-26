@@ -15,7 +15,7 @@ Cài đặt (B4):
 - `buyer.cpp` (`ShopBuyer`): mua món có trong `GameData::offers()`, đi tới NPC qua Mover, mở hội thoại, chọn lần
   lượt `ShopOffer::selections`, chờ 50032 đúng ShopTab (`live_offer`), gửi 128 bằng `quest_purchase.hpp`
   (`plan_purchase`, `purchased`); log `main-supply=BOUGHT`. Không đọc file luật nào.
-- `outfitter.cpp` (`GearOutfitter`): mặc, mua vũ khí, bán, cường hóa; log `main-outfit=EQUIPPED|SOLD|ENHANCED|BUY`.
+- `outfitter.cpp` (`GearOutfitter`): mặc, mua vũ khí, bán, cường hóa; log `main-outfit=EQUIPPED|SOLD|ENHANCED|BUY|BAG-FULL|BAG-OK`.
 - `crafter.cpp` (`SkillCrafter`): chế đồ; log `main-craft=QUEUED|CRAFTED|BUY|DONE`.
 - `rules.cpp`: quy tắc thuần của contract.
 - `session.hpp`: phần dùng chung (đọc túi, nhân vật, kỹ năng sống từ World; theo dõi hội thoại; chờ server ghi lại túi
@@ -67,7 +67,8 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
     Buyer món `can_wear` rẻ nhất có Category hợp, nếu có trong `offers`.
   - Bán (`sell`): khi túi còn ít hơn `sell_free_slots` ô trống và có đồ thừa. Nhiệm vụ đã đủ tiến độ mà túi thiếu ô nhận
     thưởng (KiemTheMobile#284: server đòi mỗi món thưởng một ô) thì cũng bán, và đứng ở map không bán được thì đi như
-    `travel_to_shop` dù `sell_where` là gì; không có đồ thừa hay tắt `sell` thì chính tuyến báo `free=<n> need=<n>`. Đồ thừa là `surplus_equipment` lọc
+    `travel_to_shop` dù `sell_where` là gì; không có đồ thừa hay tắt `sell` thì chính tuyến báo `free=<n> need=<n>`. Outfitter ghi
+    `main-outfit=BAG-FULL free=<n> need=<n> action=selling|no-junk|no-shop|off` mỗi khi trạng thái đổi, và `main-outfit=BAG-OK` khi hết thiếu; dashboard đọc hai dòng này. Đồ thừa là `surplus_equipment` lọc
     theo `sell_kinds` (`unwearable`: không bao giờ mặc được theo phái, nhánh, ngũ hành, giới tính; `worse`: không hơn
     món đang mặc cùng vị trí; rỗng là không bán) và `sell_forged` (tắt thì giữ món có cấp cường hóa > 0). Server chỉ
     kiểm loại map, không kiểm NPC hay khoảng cách (`KT_TCPHandler_Shop.cs:298-318`). `sell_where`:
@@ -179,6 +180,16 @@ sai loại (khi kỹ năng cho tay không); chọn ngũ hành của món mua đ�
   không có trong danh sách xếp sau theo danh mục). Mỗi lần thao tác Outfitter làm bước đầu tiên có việc, rồi tới bán.
   Từng bước còn cần công tắc: `weapon` cần `equip` (mua cần thêm `buy_weapon`), `bag` cần `equip`, `empty_slot` và
   `upgrade` cần `equip` và `buy_gear` (`GearShopping::need` tương ứng), `enhance` cần `enhance`.
+- Mua gom ở cửa hàng đang đứng (KiemTheMobile#243, owner duyệt 26/12/2026). Lỗi gốc: lấp xong ô trống mới nâng cấp nên
+  bot đi Phòng Cụ, Trang Sức rồi quay lại cả hai. Khi việc kế tiếp của `empty_slot` hoặc `upgrade` là mua ở NPC khác,
+  Outfitter mua trước món cho ô trống hoặc món nâng cấp bán ở NPC đang đứng cạnh (cùng map, trong `arrival_tolerance`):
+  - bạc còn lại sau khi mua phải đủ `buy_gear_basic_reserve`, mọi ô trống chưa mua, vũ khí đúng loại đang mua được và các
+    món nâng cấp đứng trước món đó theo thứ tự (tính riêng từng loại tiền);
+  - túi phải còn một ô cho món ô trống chưa mua, sau khi trừ một ô cho mỗi món nâng cấp (đồ cũ nằm lại túi);
+  - không đủ bạc hoặc chỗ thì giữ nguyên `gear_steps`, `gear_slot_priority`; món nâng cấp quá ngân sách thì bỏ qua, xét món
+    sau;
+  - món xét là món `gear_wishlist` chọn (tốt nhất trong tầm), không mua tạm món kém hơn chỉ vì tiện đường; vẫn theo dịp
+    mua, `ready_gate_checks`, `buy_max_spend` và món đã bỏ trong phiên (`skip_buy_`).
 - Dịp mua (`buy_gear_occasions`, `GearOccasion`): mua (bước `weapon` phần mua, `empty_slot`, `upgrade`, Huyền Tinh) và
   cường hóa chỉ khi có dịp. `login`, `level_up`, `faction_join`, `weak` mở một lượt mua: NPC trong `buy_gear_max_hops`
   chặng; lượt đóng khi kế hoạch của các bước mua, cường hóa trống, hoặc khi mất kết nối. `town`
@@ -249,6 +260,9 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
      khỏi `ready_gate_checks` thì không chờ; bỏ `empty_slot` thì không mua ô trống trong lượt. `ready_gate` tắt thì
      không mở lượt.
   Cùng test: `rolled_basic` đọc đúng chuỗi Props mẫu (base64 protobuf, có số -1), `basic_total`, `slot_by_name`.
+- `tests/shop_trip_criteria_test.cpp` (`module_gameplay_economy_shop_trip_criteria`, chạy ở mọi lần build), chơi hết lượt mua với Buyer giả làm bot đứng ở NPC vừa mua: ca thật của #243 (6778 thắt lưng 3212, giày
+  3305 rồi 6779 dây chuyền 3788, hộ thân phù 3142, mỗi NPC một lần); thiếu bạc, túi gần đầy và món nâng cấp đắt thì giữ thứ
+  tự cũ; `gear_wishlist` trả từng vị trí theo thứ tự.
 - `tests/gear_real_config_test.cpp` (`module_gameplay_economy_gear_real_config`): các ca 1, 2, 4 trên config thật
   (`KTMBOT_SERVER_CONFIG`, không có thì thoát 77).
 - `libs/gametypes`: `gamedata_gear`.
@@ -259,6 +273,49 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
   (còn điểm tiềm năng, kỹ năng khi `potential_auto`, `skill_auto` bật thì true; tắt hoặc hết điểm thì false).
 - `behavior_hardcode` PASS cho economy; không có hằng hành vi mới trong code (ngưỡng, thứ tự vị trí, số chặng, tiền giữ
   lại đều đọc từ config).
+
+## Mã bài (contract thú cưỡi, KiemTheMobile#287)
+
+Mã bài (DetailType 12, vị trí 10, tên `horse`) đi chung đường với trang bị: mặc, bán thừa, mua theo cấp. Chỉ khác điểm so.
+
+- `gear_score` của Mã bài lấy `ItemDef::ride_speed` thay cho bậc của mẫu: tự mặc con nhanh nhất đủ cấp có trong túi.
+- Mã bài không bao giờ là đồ thừa, kể cả con chậm hơn con đang mặc: ngựa tặng lúc mới vào game có hạn 30 ngày (KiemTheMobile#304), hết hạn
+  server tự gỡ và xóa, lúc đó bot mặc con nhanh nhất còn lại, ví dụ ngựa chính tuyến tặng (KiemTheMobile#305).
+- Mua khi `gear_slot_priority` có `horse`. Mặc định đứng cuối: ô ngựa trống được mua ở bước `empty_slot`, sau mọi vị trí khác. Tiệm Ngựa
+  bán bằng **bạc thường** nên cần `trade_money` là `bound_then_silver`. Không bao giờ mua bằng đồng như mọi trang bị khác.
+- Giá config hiện tại: cấp 1 và 30 là 2.400 bạc (+30 %), cấp 60 là 36.000 bạc (+50 %). Con 480.000 bạc không có tiệm nào bán. Đây là số
+  tra lúc viết tài liệu; code đọc GameData.
+
+### Bạc thường để mua ngựa
+
+Khảo sát ngày 26/12/2026: tám bot cấp 39–48 có 1.469–1.481 bạc thường, 16.819–46.904 bạc khóa, 0 uy danh. Quái không rơi bạc thường
+(mọi `DropProfile` có `Money="0"`), đồ trắng bán ra 0 bạc, chính tuyến chỉ cho 1.500 bạc thường cả chặng. Vì vậy bot đổi bạc khóa ở Chủ
+Thương Hội, đúng lựa chọn người chơi bấm, mọi cấp đều mở được (`KT_TCPHandler_NPCAndItem.cs:122-133`).
+
+- **Khi nào**: `mount_exchange` bật, `trade_money` là `bound_then_silver`, ô ngựa trống, còn ô túi, đang có dịp mua, các bước `weapon`, `bag`,
+  `empty_slot`, `upgrade` không còn việc, và `exchange_units` lớn hơn 0 cho `cheapest_mount`. Làm trước `repute` và `enhance`. Cả tiệm Ngựa và Chủ
+  Thương Hội phải trong tầm của bước `empty_slot`; thiếu một điều kiện thì bot không đi đâu cả.
+- **Tiền**: chỉ tiêu bạc khóa dư theo `spare_money` (giữ `buy_gear_reserve`, trừ món đang chờ, 0 khi thiếu thức ăn). Ngựa giữ
+  `buy_gear_basic_reserve` bạc thường như mọi ô trống. Uy danh sau khi đổi không dưới `mount_exchange_prestige_keep`.
+- **NPC**: `accept_npc` của nhiệm vụ Thương Hội (`quests_of_kind(QuestKind::firm)`), chỗ đứng từ `npcs()`. Không viết mã NPC trong code.
+- **Hội thoại**: chọn 5 (đổi bạc) rồi 100 × số phần. Khóa dương vì là hội thoại C#. Không bao giờ chọn 1, 2, 3 (nhiệm vụ) hay 2525 (tốn đồng).
+- **Ý định** `economy.exchange`, `before_state` gồm `amount`, `before-silver`, `before-bound`, `before-prestige`. Xong khi bạc thường (thẻ 7) tăng đủ
+  `amount`. Server mở hội thoại khác thay vì đổi là từ chối. Từ chối, hết giờ hoặc không có đường thì phiên này không đổi nữa.
+- **Không cản việc khác**: Mã bài chưa đủ tiền không vào danh sách "món đang chờ đủ tiền", nên không làm hoãn cường hóa, đồ danh vọng,
+  cũng không làm `main-outfit=READY` báo `limited`.
+- **Nhật ký**, chỉ ghi khi đổi: `main-mount=NEED item= price= have= short= prestige= prestige-need= bound= bound-need= reason=`, với `reason` là `off`
+  (config không cho đổi), `far` (tiệm hay Chủ Thương Hội ngoài tầm), `prestige`, `bound_silver`, `refused`; `main-mount=EXCHANGED amount=`;
+  `main-mount=READY` khi ô ngựa hết trống. Dashboard hiện dòng `NEED` mới nhất cạnh trạng thái bot.
+
+Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_economy_mount`).
+
+Cài đặt:
+
+- Mặc Mã bài trong túi không cần dịp mua: ngựa được tặng giữa phiên được mặc ngay khi Mover rảnh.
+- Món có hạn tự rời người mà không do gói của bot là món hết hạn (server tháo rồi mới xóa, `ItemManager.DestroyGoods`): không mặc lại
+  trong phiên, mặc món tốt nhì. Nhật ký `main-outfit=EXPIRED item= db= slot=`.
+- Mua gom: ngựa chưa đủ tiền không trừ vào ngân sách của món khác (`tests/mount_budget_test.cpp`).
+- Ngựa được tặng và hết hạn với bộ não thật: `src/gameplay/tests/mount_gift_test.cpp` (`module_gameplay_mount_gift`).
 
 ## Đồ danh vọng (contract do-danh-vong, Nghĩa Quân trước)
 

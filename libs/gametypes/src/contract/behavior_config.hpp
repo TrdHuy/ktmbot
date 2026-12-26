@@ -31,8 +31,10 @@ namespace ktmbot::contracts {
 // repute_gear_kinds, bước repute của gear_steps; contract do-danh-vong). 9: khoản giữ riêng cho vũ khí
 // đúng loại và ô trống (buy_gear_basic_reserve; KiemTheMobile#264). 10: số đòn bị quái khác chắn thì dời chỗ
 // (hunt_blocked_limit; KiemTheMobile#276),
-// số lần thử mặc, tháo, bán một món (outfit_try_max; KiemTheMobile#277).
-inline constexpr int kBehaviorSchemaVersion = 13;
+// số lần thử mặc, tháo, bán một món (outfit_try_max; KiemTheMobile#277). 11, 12: Hải Tặc, đội Hải Tặc (pirate_*).
+// 13: thú cưỡi (mount_*, vị trí horse của gear_slot_priority; KiemTheMobile#287).
+// 14: người điều khiển bot (control_*; KiemTheMobile#294).
+inline constexpr int kBehaviorSchemaVersion = 14;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false

@@ -113,9 +113,9 @@ int main(){try{
     check(e::gear_score(*d,{1,3214,0,-1})>e::gear_score(*d,{2,3212,0,-1,{4,-1,-1}}),"cấp món trước chỉ số");
     check(e::gear_score(*d,{1,3214,0,-1,{4,-1,-1}})>e::gear_score(*d,{2,3214,0,-1,{0,-1,-1}}),"cùng mẫu: chỉ số thật cao hơn");
     check(e::equip_value(*d,3214,0)==0&&e::equip_value(*d,3212,0)==0,"đồ trắng tài phú 0 ở mọi cấp (lý do đổi điểm so đồ)");
-    check(e::slot_by_name("belt")==2&&e::slot_by_name("weapon")==3&&e::slot_by_name("pendant")==9&&e::slot_by_name("horse")==-1,
+    check(e::slot_by_name("belt")==2&&e::slot_by_name("weapon")==3&&e::slot_by_name("pendant")==9&&e::slot_by_name("mask")==-1,
           "tên vị trí");
-    check(e::slot_name(8)=="necklace"&&e::slot_name(10).empty(),"vị trí ra tên");
+    check(e::slot_name(8)=="necklace"&&e::slot_name(11).empty(),"vị trí ra tên");
 
     // Ca 1: Cái Bang Chưởng Cái chọn Triền Thủ.
     const auto palm=e::route_weapon_categories(*d,d->faction_list[0].routes[0]);

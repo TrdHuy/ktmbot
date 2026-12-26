@@ -115,20 +115,27 @@ struct SkillScene {
     std::vector<LearnedRow> learned;
     std::vector<geo::Monster> monsters;
 };
-inline std::optional<SkillScene> observed_targets(const BasicAttackRule& rule,const contracts::CoreStateView& view){
-    if(!rule.valid()||!view.fresh_for(view.session))return {};
-    const auto& world=*view.server_state;const auto& role=world.character.role;
-    if(role.number(12)!=rule.map||role.number(5)<rule.min_level||role.number(16)<=0)return {};
-    const auto* rows=wire::get<wire::List>(role.fields,28);
+// Kỹ năng đã học (thẻ 28). nullopt khi chưa có danh sách hoặc danh sách trùng mã.
+inline std::optional<std::vector<LearnedRow>> learned_rows(const ktmcore::session::World& world){
+    const auto* rows=wire::get<wire::List>(world.character.role.fields,28);
     if(!rows)return {};
-    SkillScene out;
+    std::vector<LearnedRow> out;
     for(const auto& entry:*rows)if(auto* row=std::get_if<wire::Object>(&entry.data)){
         const auto id=wire::number(*row,2),level=wire::number(*row,3),bonus=wire::number(*row,6,0),
             start=wire::number(*row,4,0),duration=wire::number(*row,5,0);
         if(id<=0||id>INT32_MAX||level<=0||level>100||bonus<0||bonus>100||start<0||duration<0||duration>120000)continue;
-        if(std::any_of(out.learned.begin(),out.learned.end(),[&](const auto& l){return l.id==id;}))return {};
-        out.learned.push_back({int(id),int(level),int(bonus),start,duration});
+        if(std::any_of(out.begin(),out.end(),[&](const auto& l){return l.id==id;}))return {};
+        out.push_back({int(id),int(level),int(bonus),start,duration});
     }
+    return out;
+}
+inline std::optional<SkillScene> observed_targets(const BasicAttackRule& rule,const contracts::CoreStateView& view){
+    if(!rule.valid()||!view.fresh_for(view.session))return {};
+    const auto& world=*view.server_state;const auto& role=world.character.role;
+    if(role.number(12)!=rule.map||role.number(5)<rule.min_level||role.number(16)<=0)return {};
+    auto learned=learned_rows(world);
+    if(!learned)return {};
+    SkillScene out;out.learned=std::move(*learned);
     for(const auto& [id,mob]:world.population.monsters){
         if(!mob||id<=0||mob->number(1)!=id||mob->number(11)!=rule.monster||mob->number(17)!=0||mob->number(9)<=0)continue;
         geo::Position point{float(mob->number(6)),float(mob->number(7))};

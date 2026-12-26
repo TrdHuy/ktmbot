@@ -93,6 +93,7 @@ struct Gear {
 //   basic: basic_total(item, rolled) (chỉ số cơ bản thật của món).
 // Đồ trắng có ItemValue 1 nên value bằng 0 ở mọi bậc (floor(1 / 100 * level_rate)), vì vậy không thể dùng một mình
 // equip_value: bot cấp 27 sẽ không bao giờ thay đồ cấp 1 bằng đồ cấp 2–3. Vật phẩm không có trả {0, 0, 0}.
+// Mã bài (DetailType 12, contract thú cưỡi) chỉ để đi nhanh: `level` là ItemDef::ride_speed thay cho bậc của mẫu.
 struct GearScore {
     int level = 0; std::int64_t value = 0; std::int64_t basic = 0;
     friend auto operator<=>(const GearScore&, const GearScore&) = default;
@@ -123,6 +124,7 @@ struct GearScore {
 // không bị bán khi tốt hơn hoặc bằng món đang mặc cùng vị trí (kể cả món cấp cao chưa đủ cấp mặc) hoặc khi vị trí đó
 // đang trống. Không bao giờ bán:
 //  - món đang mặc;
+//  - Mã bài (DetailType 12), kể cả chậm hơn con đang mặc: con đang mặc có thể có hạn dùng và biến mất;
 //  - món nằm trong keep (vật phẩm nhiệm vụ, nguyên liệu, vũ khí nhánh người gọi cần giữ);
 //  - đồ tặng phái và đồ thưởng: món khóa (Gear::bound) có thuộc tính xanh/ẩn (ItemDef::magic khác rỗng). Server tạo đồ
 //    tặng khi vào phái ở trạng thái khóa (ItemManager.AddFactionItem, ItemManager.cs:3001-3100, IsBinding 1), ví dụ
@@ -135,8 +137,8 @@ struct GearScore {
 // ----- Mua trang bị theo cấp (contract trang-bi-theo-cap) -----
 
 // Tên vị trí dùng trong khóa config gear_slot_priority <-> KE_EQUIP_POSITION: head 0, body 1, belt 2, weapon 3, foot 4,
-// cuff 5, amulet 6, ring 7, necklace 8, pendant 9 (Entities/Enumeration.cs:474-566). Tên lạ trả -1; vị trí ngoài
-// 0..9 trả chuỗi rỗng (cửa hàng không bán đồ các vị trí đó).
+// cuff 5, amulet 6, ring 7, necklace 8, pendant 9, horse 10 (Entities/Enumeration.cs:474-566). Tên lạ trả -1; vị trí ngoài
+// 0..10 trả chuỗi rỗng (cửa hàng không bán đồ các vị trí đó).
 [[nodiscard]] int slot_by_name(std::string_view name);
 [[nodiscard]] std::string_view slot_name(int slot);
 
@@ -177,7 +179,8 @@ enum class GearStep { weapon, bag, empty_slot, upgrade, enhance, repute };
 [[nodiscard]] std::optional<GearStep> gear_step_by_name(std::string_view name);
 [[nodiscard]] std::string_view gear_step_name(GearStep step);
 // Thứ tự bước Outfitter xét: các tên trong order theo thứ tự (tên lạ, tên trùng bỏ qua), rồi các bước chưa có theo thứ
-// tự danh mục (như activity_order). Outfitter làm bước đầu tiên có việc; mỗi lần một việc.
+// tự danh mục (như activity_order). Outfitter làm bước đầu tiên có việc; mỗi lần một việc. Ngoại lệ duy nhất là mua gom
+// ở cửa hàng đang đứng (KiemTheMobile#243, xem gear_wishlist).
 [[nodiscard]] std::vector<GearStep> gear_steps(const std::vector<std::string>& order);
 
 // Dịp được đi mua (khóa buy_gear_occasions). Ngoài dịp, Outfitter vẫn mặc đồ trong túi (bước bag, mặc vũ khí có sẵn),
@@ -231,6 +234,21 @@ struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint6
 // Nghĩa là bot để dành cho món của bước 1–4 trước rồi mới cường hóa.
 [[nodiscard]] std::int64_t spare_money(std::int64_t balance, std::int64_t reserve, std::int64_t waiting,
                                        bool supplies_short);
+// ----- Bạc thường cho Mã bài (contract thú cưỡi, KiemTheMobile#287) -----
+// Tiệm Ngựa chỉ nhận bạc thường mà bot lên cấp gần như chỉ kiếm bạc khóa. Chủ Thương Hội đổi bạc khóa ra bạc thường 1:1
+// (FirmTaskManager.cs:548-598): mỗi phần 10.000 bạc tốn 1 uy danh, một lần 1 đến 5 phần, trần 120.000 mỗi tuần. Đây là luật server.
+inline constexpr std::int64_t kExchangeUnit = 10000;
+inline constexpr int kExchangeMaxUnits = 5;
+// Con Mã bài rẻ nhất để lấp ô ngựa trống, KHÔNG xét số dư: cùng luật ứng viên, món bán, trần max_spend, map_hops với gear_to_buy ở vị trí
+// 10, need = empty_slot; chỉ khác là lấy đơn giá sau giảm thấp nhất, bằng giá thì ngựa nhanh hơn, rồi ít chặng hơn. Đang mặc
+// hoặc trong túi đã có con mặc được thì nullopt.
+[[nodiscard]] std::optional<GearPurchase> cheapest_mount(const ktmbot::contracts::GameData& data, const Wearer& who,
+                                                         const std::vector<Gear>& owned, const GearShopping& shopping);
+// Số phần nên đổi: ít nhất đủ bù short_silver (giá + khoản giữ - bạc thường đang có). 0 khi không thiếu, cần quá kExchangeMaxUnits phần,
+// spare_bound (bạc khóa dư theo spare_money) không đủ, hoặc sau khi đổi uy danh còn dưới prestige_keep.
+[[nodiscard]] int exchange_units(std::int64_t short_silver, std::int64_t spare_bound, std::int64_t prestige,
+                                 std::int64_t prestige_keep);
+
 // Món nên mua (một món mỗi lần): đi theo shopping.slots, vị trí đầu tiên có món mua được thì trả món đó.
 //  - Hiện có ở vị trí = max(gear_score món đang mặc, món trong túi can_wear cùng vị trí); vũ khí chỉ tính món
 //    weapon_fits. Không có món nào thì vị trí trống. need = empty_slot bỏ vị trí không trống; need = upgrade bỏ vị
@@ -248,6 +266,21 @@ struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint6
 //    thì sau gear_score xét vị trí của o.repute trong repute_kinds (sớm hơn trước), rồi như trên.
 // nullopt khi không vị trí nào có món mua được.
 [[nodiscard]] std::optional<GearPurchase> gear_to_buy(const ktmbot::contracts::GameData& data, const Wearer& who,
+                                                      const std::set<int>& weapon_categories,
+                                                      const std::vector<Gear>& owned, const GearShopping& shopping);
+// Món nên mua cho từng vị trí: với mỗi vị trí của shopping.slots, theo thứ tự đó, món gear_to_buy trả khi slots chỉ có
+// vị trí ấy; vị trí không có món mua được thì bỏ qua. Phần tử đầu luôn là kết quả của gear_to_buy(shopping).
+//
+// Outfitter dùng để mua gom ở cửa hàng đang đứng (KiemTheMobile#243). Khi việc kế tiếp là bước empty_slot hoặc upgrade
+// mua món ở NPC mà bot không đứng cạnh, xét các món muốn mua (coi như đủ tiền) của hai bước này theo gear_steps rồi
+// gear_slot_priority, và mua món đầu tiên bán ở NPC đang đứng (cùng map, cách NPC không quá arrival_tolerance) thỏa:
+//   - ngân sách của loại tiền trả = số dư - buy_gear_basic_reserve - giá mọi ô trống chưa mua - giá vũ khí đúng loại
+//     đang mua được; ngân sách âm thì không gom bằng loại tiền đó;
+//   - chỗ túi = số ô trống, bớt một ô khi còn ô trống trang bị chưa mua (món ô trống cần một ô để nhận rồi mới mặc);
+//   - món nâng cấp đi qua theo thứ tự, vừa ngân sách và chỗ túi thì trừ giá và một ô (đồ cũ nằm lại túi) dù bán ở đâu;
+//     không vừa thì bỏ qua. Món nâng cấp vừa và bán ở NPC đang đứng thì mua. Món ô trống bán ở đây thì mua.
+// Không có món nào thỏa thì giữ việc kế tiếp như thứ tự cũ. Nhờ vậy gom không làm mất món mà thứ tự ưu tiên sẽ mua.
+[[nodiscard]] std::vector<GearPurchase> gear_wishlist(const ktmbot::contracts::GameData& data, const Wearer& who,
                                                       const std::set<int>& weapon_categories,
                                                       const std::vector<Gear>& owned, const GearShopping& shopping);
 

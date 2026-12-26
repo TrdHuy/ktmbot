@@ -339,6 +339,9 @@ struct ItemDef {
     std::vector<ItemMagic> magic;          // GreenProp rồi HiddenProp
     // Contract trang-bi-theo-cap. Thêm cuối struct để khởi tạo kiểu aggregate đang có vẫn đúng.
     std::vector<ItemBasicProp> basic;      // ListBasicProp theo Index; rỗng khi mẫu không có
+    // Contract thú cưỡi (KiemTheMobile#287). Mã bài (DetailType 12): RidePropPA1Min của <RiderProp> có RidePropType
+    // "fastwalkrun_p", phần trăm tốc chạy cộng thêm khi đang cưỡi. 0 khi không có.
+    int ride_speed = 0;
 };
 
 // Bảng tính giá trị trang bị và cường hóa: Config/KT_Item/ItemValueCaculation.xml và MagicAttribLevel.xml.

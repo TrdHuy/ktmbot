@@ -11,7 +11,8 @@ static_assert(std::is_same_v<decltype(&mv::plan_route),
                              mv::RoutePlan (*)(const c::GameData&, int, c::Point, std::span<const int>, const mv::RouteRules&)>);
 // RouteRules không có giá trị mặc định thành viên: người dựng điền đủ (Mover từ config hành vi).
 static_assert(std::is_aggregate_v<mv::RouteRules>);
-static_assert(std::is_same_v<decltype(&mv::make_mover), std::unique_ptr<Mover> (*)(std::shared_ptr<const c::GameData>)>);
+static_assert(std::is_same_v<decltype(mv::make_mover(std::shared_ptr<const c::GameData>{})), std::unique_ptr<Mover>>);
+static_assert(std::is_same_v<decltype(mv::make_mover(std::shared_ptr<const c::GameData>{}, mv::Ports{})), std::unique_ptr<Mover>>);
 int main(){
     const mv::RouteLeg leg;
     return leg.kind == mv::LegKind::gate ? 0 : 1;

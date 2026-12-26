@@ -10,6 +10,7 @@
 #include "combat/contract/combat.hpp"
 #include "economy/contract/economy.hpp"
 #include "loot/contract/loot.hpp"
+#include "mount/contract/mount.hpp"
 #include "movement/contract/movement.hpp"
 #include "quest/contract/quest.hpp"
 #include "social/contract/social.hpp"
@@ -158,6 +159,7 @@ class GameBrain final : public contracts::Brain {
     std::optional<contracts::OpenIntent> open_;   // ý định đang mở (nhật ký mỗi lúc nhận một), kèm trạng thái trước khi gửi
     std::uint64_t opened_=0;                      // lúc mở ý định đó
     bool timed_out_=false;                        // con vừa đóng nó vì hết giờ chờ, trong nhịp này
+    std::unique_ptr<Rider> rider_;
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
     std::unique_ptr<Hunter> hunter_;
@@ -194,7 +196,7 @@ class GameBrain final : public contracts::Brain {
     bool failed_=false;
     bool outfit_turn_=false;   // lượt vừa rồi là của Outfitter và chưa hoạt động nào chen vào
     std::vector<Capability*> all()const{
-        return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
+        return {rider_.get(),mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
                 crafter_.get(),gatherer_.get(),squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get()};
     }
     // Mọi hoạt động bộ não chọn được. Thêm hoạt động mới thì thêm vào đây và all().
@@ -214,12 +216,15 @@ private:
     // Dựng mọi con. previous: Sống sót đang chạy mà bản mới thay (người điều khiển vừa trả nhân vật).
     void build(const Survival* previous){
         const auto& data=data_;const auto& children=children_;
-        mover_=movement::make_mover(data);
+        // Rider hỏi Hunter và trạng thái khống chế lúc cần, nên dựng trước Mover và Hunter.
+        rider_=mount::make_rider(data,{[this](const GameIo& io){return hunter_->needs_foot(io);},
+                                       [this]{return clicks_.can_act();}});
+        mover_=movement::make_mover(data,{rider_.get()});
         buyer_=economy::make_buyer(data,{*mover_});
-        hunter_=combat::make_hunter(data,{*mover_});
+        hunter_=combat::make_hunter(data,{*mover_,rider_.get()});
         // pick để trống: Builder dùng nguồn ngẫu nhiên của hệ thống.
         builder_=build::make_builder(data,{*mover_,&clicks_,{}});
-        survival_=survival::make_survival(data,{*mover_,*buyer_,clicks_},previous);
+        survival_=survival::make_survival(data,{*mover_,*buyer_,clicks_,rider_.get()},previous);
         looter_=loot::make_looter({*mover_,data});
         outfitter_=children.outfitter(data,*mover_,*buyer_,&clicks_);
         crafter_=children.crafter(data,*buyer_);
@@ -311,7 +316,7 @@ private:
             cutting_=true;survival_->end_rest(io);cutting_=false;
             return TickResult::working;
         }
-        const std::array<Capability*,10> owners{builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
+        const std::array<Capability*,11> owners{rider_.get(),builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
             outfitter_.get(),main_quest_.get(),army_.get(),pirate_.get()};
         for(auto* child:owners){
             if(!open_||timed_out_)break;
@@ -332,6 +337,13 @@ public:
         const auto plan=movement::plan_route(*data_,from,here,goals,rules);
         if(plan.legs.empty())return {};
         return plan.legs.back().arrive;
+    }
+    // Đang trong giờ hẹn Hải Tặc mà bot tới được, hoặc đang ở đội tự lập: đồng đội chờ có hạn.
+    [[nodiscard]] bool appointment(const GameIo& io)const{
+        if(squad_->view(io).in_team)return true;
+        if(!config_->flag("pirate_party")||std::ranges::find(ranked_,pirate_->id())==ranked_.end())return false;
+        return io.now_ms%std::uint64_t(config_->integer("pirate_party_every_ms"))<std::uint64_t(config_->integer("pirate_party_wait_ms"))&&
+               pirate_->ready(io);
     }
     // Một con tổ đội/gia tộc: chỉ khi nó bận hoặc không con nào khác bận. idle thì nhịp đi tiếp.
     std::optional<TickResult> social_turn(Capability& child,GameIo& io){
@@ -394,6 +406,9 @@ public:
         if(failed_)return TickResult::failed;
         // Không có giá trị dự phòng: chưa có config hành vi thì chưa ra quyết định nào.
         if(!config_)return TickResult::idle;
+        // Đang chờ server đổi trạng thái cưỡi (tối đa mount_reply_ms): nhật ký chỉ giữ một ý định, mọi con khác đợi. Nhịp đóng
+        // ý định cũng dừng ở đây để reconcile_timeout đối chiếu xong trước.
+        if(rider_->status().busy){(void)rider_->tick(io);return TickResult::working;}
         // Builder tick đầu nhịp (vào phái, cộng điểm khi rảnh). Đang rảnh thì nhường sống sót và nhặt đồ đang dở,
         // để hai bên không cùng điều khiển Mover.
         if(builder_->status().busy||(!survival_->status().busy&&!looter_->status().busy)){
@@ -449,7 +464,9 @@ public:
         {
             const auto* r=running();const auto f=(r?r:main_quest_.get())->focus();
             const bool hunt=f&&(f->target==contracts::QuestTarget::kill_monster||f->target==contracts::QuestTarget::monster_drop);
-            outfitter_->set_signals({survival_->supplies_short(io),hunter_->fight_ms(io.now_ms),hunt?f->task:0,
+            // Có hẹn với đội thì cũng giữ tiền như lúc thiếu thức ăn: không đi đổi bạc, mua đồ danh vọng hay cường hóa. Mặc, bán,
+            // mua đồ cho sức mạnh vẫn làm.
+            outfitter_->set_signals({survival_->supplies_short(io)||appointment(io),hunter_->fight_ms(io.now_ms),hunt?f->task:0,
                                      builder_->points_pending(io)});
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
@@ -517,7 +534,7 @@ public:
         const auto* previous=survival_.get();
         const auto retire=[&](auto& child){old.push_back(std::move(child));};
         retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(squad_);retire(gatherer_);
-        retire(crafter_);retire(outfitter_);retire(looter_);retire(survival_);retire(builder_);retire(hunter_);retire(buyer_);retire(mover_);
+        retire(crafter_);retire(outfitter_);retire(looter_);retire(survival_);retire(builder_);retire(hunter_);retire(buyer_);retire(mover_);retire(rider_);
         build(previous);
         for(auto& child:old)child.reset();
         ++turns_;
