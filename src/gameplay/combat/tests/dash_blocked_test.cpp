@@ -155,13 +155,16 @@ void herd_case(){   // Ca thật. Bản 0470fa7 bắn 752, 756, 757, 758, 755, c
         CHECK(f.shots[1].skill==blow&&f.shots[1].target==m752&&f.good(f.shots[1])&&f.shots[1].at-f.shots[0].at<=3000,
               "đánh tiếp ngay con vừa xông tới bằng chiêu tầm gần, không chờ 199 hồi");
         (void)f.until([]{return false;},57);
-        CHECK(f.longest()==1&&f.hits()>=25,"đánh trúng đều");
-        CHECK(f.m.goals.empty()&&!f.count("main-hunt=RELOCATE"),"không bỏ bãi");
+        CHECK(f.longest()==1&&f.hits()>=52,"đánh trúng đều");
+        // Con kế ngoài tầm 80 mà 199 còn hồi thì bước tới dùng 194 (#308; trước đó đứng chờ, trúng 50 đòn), vẫn trong bầy.
+        CHECK(std::all_of(f.m.goals.begin(),f.m.goals.end(),[](auto& x){return gap({double(x.at.x),double(x.at.y)},{6300,4000})<600;})&&
+              !f.count("main-hunt=RELOCATE"),"không bỏ bãi");
     }
 }
 void newcomer(){   // Quái nhiệm vụ chen vào chỗ bắn giữa trận: nhắm con hứng đòn thì xông qua lại rồi bỏ bãi. Bản 0470fa7 trúng 22 đòn.
     Sim f({6300,3600});f.mob(m752,{6110,3810});
     CHECK(f.until([&]{return f.shots.size()>=1;},10)&&f.good(f.shots[0]),"cú đầu trúng");
+    f.cooldown(0);   // 199 đã hồi: còn hồi thì bot bước tới dùng 194 (#308), không bắn từ chỗ này
     f.m.put({6300,3600});f.mob(m757,{6305,3610});(void)f.until([]{return false;},63);
     CHECK(f.shots[1].target==m752&&f.shots[1].struck==m757&&f.good(f.shots[2])&&f.shots[2].target==m752,"đánh tiếp 752");
     CHECK(f.longest()==1&&f.hits()>=22&&!f.count("main-hunt=RELOCATE"),"không kém bản đang chạy");

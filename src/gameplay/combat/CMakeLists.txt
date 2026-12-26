@@ -76,3 +76,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_search COMMAND ktmbot-gameplay-combat-search-test)
 endif()
+# Vào tầm chiêu chính, xuống ngựa trước khi áp sát, chen đòn khi chiêu chính hồi (KiemTheMobile#308).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-combat-main-skill-test tests/main_skill_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-main-skill-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-main-skill-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_main_skill COMMAND ktmbot-gameplay-combat-main-skill-test)
+endif()
