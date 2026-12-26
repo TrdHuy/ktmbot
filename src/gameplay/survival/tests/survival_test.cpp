@@ -113,6 +113,31 @@ int main(){try{
         check(entry&&entry->destination_map==6,"chờ vào vùng ở thôn 6 (điểm hồi sinh tra từ GameData)");
         check(b.sv->status().reason.find("reviewed")==std::string::npos,"không còn lý do 'chưa duyệt'");
     }
+    {   // Ca 175 ngày 26/12/2026 (kttcd55374): đang chờ về thành thì quái chết muộn, server gửi 141 (kinh nghiệm), 131 (túi) và
+        // 139 (tiến độ). Bot cũ so cả túi, kinh nghiệm, tiến độ rồi hỏng hẳn. Ca sau: lên cấp trong lúc chờ.
+        for(const std::string progress:{"17:12:50:0","17:13:0:0"}){
+            Bot b(38,0);
+            auto focus=[&](int n){b.sv->set_focus(g::ActivityFocus{361,c::QuestTarget::kill_monster,n,false,9});};
+            b.w.receiver.world.goods.storage.replace(0,{bag_row(5,128,30)});focus(3);b.revive_frame();b.w.tick(*b.sv);
+            b.message(119,"monster_realive_data",{{1,{I(17)}},{2,{I(7800)}},{3,{I(3400)}},{4,{I(0)}},{5,{I(12)}},
+                                                  {6,{I(20)}},{7,{I(20)}},{8,{I(20)}}});
+            b.text(162,"17:6:7800:3400:0:0");b.w.tick(*b.sv);
+            b.message(123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(6)}},{4,{I(7800)}},{5,{I(3400)}},{6,{I(0)}},{7,{I(-1)}}});
+            b.text(141,progress);
+            b.w.receiver.world.goods.storage.replace(0,{bag_row(5,128,29)});focus(4);
+            check(b.w.with([&](c::GameIo& io){return b.sv->region_entered(io);}),"sống lại đúng thôn 6 thì xác nhận hồi sinh dù kinh nghiệm, túi, tiến độ đổi");
+            const auto& done=b.w.finished.back();
+            check(done.first==c::RequestPhase::confirmed&&done.second.find(";changed=")!=std::string::npos&&
+                  done.second.find(progress=="17:12:50:0"?"xp:0>50":"level:12>13")!=std::string::npos&&
+                  done.second.find("progress:3>4")!=std::string::npos&&done.second.find("bag-sha:")!=std::string::npos,"nhật ký ghi thứ đã đổi: "+done.second);
+            check(b.w.tick(*b.sv)!=c::TickResult::failed,"bộ não chơi tiếp");
+        }
+    }
+    {   // Đổi phiên giữa lúc chờ hồi sinh vẫn là lỗi thật, có lý do rõ.
+        Bot b(38,0);b.revive_frame();b.w.tick(*b.sv);++b.w.id.connection_generation;
+        check(b.w.tick(*b.sv)==c::TickResult::failed&&b.sv->status().reason=="recovery failed: recovery authority changed","đổi phiên thì dừng");
+        check(b.w.finished.back().first==c::RequestPhase::indeterminate,"ý định hồi sinh cũ không được xác nhận");
+    }
     {   // Ca 175 ngày 24/12/2026 (ktt45d0a2b): role mới cấp 1 vừa vào thôn 6, RoleData báo máu 0, chưa có bảng hồi sinh;
         // vài trăm ms sau server báo đủ máu (166). Bot cũ gửi hồi sinh ngay, server bỏ qua (không chết), ý định hết hạn.
         Bot b(6,0);
