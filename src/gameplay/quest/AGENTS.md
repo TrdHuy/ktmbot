@@ -460,7 +460,7 @@ thì xóa. PR cài đặt sửa `scripts/dashboard/behavior.py` và thêm ca và
 Ngoài phạm vi: Nghĩa Quân vẫn theo luật cũ của nó; ghép Huyền Tinh; tìm tổ đội cho chính tuyến.
 
 Tiêu chí xong: `tests/stronger_criteria_test.cpp` (`module_gameplay_quest_stronger`), và `pirate_criteria_test.cpp`: các ca cũ không sửa vẫn đạt, thêm ca
-so máu lúc không cưỡi (`KTMBOT_ON_FOOT_CRITERIA`, PR cài đặt bỏ cờ).
+so máu lúc không cưỡi.
 
 ## Contract dùng
 

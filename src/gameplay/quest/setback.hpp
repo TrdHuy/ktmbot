@@ -26,6 +26,7 @@ class Setback {
     const Builder& builder_;
     std::shared_ptr<const contracts::BehaviorConfig> config_;
     Power power_;
+    OnFoot on_foot_;
     Lacks lacks_;
     std::optional<Record> record_;
     int lost_=0;
@@ -37,7 +38,7 @@ class Setback {
     [[nodiscard]] int percent()const{return int(config_->integer("pirate_stronger_percent"));}
     [[nodiscard]] std::uint64_t weak_max()const{return std::uint64_t(config_->integer("pirate_weak_max_ms"));}
     [[nodiscard]] Condition condition(const GameIo& io)const{
-        auto c=quest::condition(Shape::of(*io.view.server_state),power_.dps());
+        auto c=quest::condition(on_foot_.shape(*io.view.server_state),power_.dps());
         c.lacks=lacks_;c.points_left=builder_.points_pending(io);
         return c;
     }
@@ -122,7 +123,8 @@ public:
         if(map>0)r.home={map};
         r.avoid=r.home;record_=std::move(r);contact_.reset();reason_.clear();
     }
-    void blows(const ktmcore::session::WorldEvent& ev,const GameIo& io){
+    void blows(int command,const ktmcore::session::WorldEvent& ev,const GameIo& io){
+        on_foot_.observe(command,ev,*io.view.server_state,io.now_ms);
         const auto me=io.view.session.role_id;const auto& monsters=io.view.server_state->population.monsters;
         for(const auto& row:ev.combat.hits){
             const auto& h=row.hit;
@@ -131,7 +133,9 @@ public:
             const auto other=monsters.find(h.source==me?h.target:h.source);
             if(other!=monsters.end()&&other->second&&other->second->number(11)==record_->monster)contact_=io.now_ms;
         }
-        // Thua khi chưa đo được sức: lấy số đo đầu tiên có được làm mức đã thua.
+        // Thua khi chưa đo được sức, chưa biết máu lúc không cưỡi: lấy số đầu tiên có được làm mức đã thua.
+        if(record_&&record_->losses&&!record_->defeat.at.hp_max)
+            record_->defeat.at.hp_max=on_foot_.shape(*io.view.server_state).hp_max;
         if(record_&&record_->losses&&record_->defeat.strongest<=0)
             record_->defeat.strongest=power_.dps()*double(record_->defeat.at.hp_max);
     }

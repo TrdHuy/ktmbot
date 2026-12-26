@@ -415,7 +415,7 @@ class MainQuest final : public Activity {
         }
         const auto* t=hunted();
         if(t)setback_.track(t->id,t->target_npc,t->target_map);
-        setback_.blows(ev,io);
+        setback_.blows(command,ev,io);
         if(setback_.watch(command,io,t&&active_)){
             ports_.hunter.stop();asked_.reset();releasing_=hunting_;
         }else if(!active_&&weak()&&io.now_ms>=next_review_){

@@ -83,6 +83,39 @@ struct Shape {
     }
 };
 
+// Server đang báo nhân vật cưỡi: thẻ 54, kiểu bool (như mount::riding; module này không include được mount).
+inline bool riding(const ktmcore::state::Entity& who){const auto* on=wire::get<bool>(who.fields,54);return on&&*on;}
+
+// Sức lúc không cưỡi (AGENTS.md mục "So máu lúc không cưỡi"): thú cưỡi cộng máu chỉ khi đang cưỡi, mà bot xuống ngựa để đánh.
+class OnFoot {
+    Shape last_,before_;          // hai số thấy gần nhất lúc không cưỡi
+    std::uint64_t since_=0;
+    bool mounted_=false;          // đang cưỡi, hoặc vừa xuống mà server chưa báo máu tối đa mới (166 tới sau 50046)
+    static bool alike(const Shape& a,const Shape& b){return a.level==b.level&&a.gear==b.gear;}
+public:
+    // Gọi ở mỗi gói server.
+    void observe(int command,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& world,std::uint64_t now){
+        if(command==104)*this={};
+        if(riding(world.character.role)){
+            // Lên ngựa thì ngược lại: server cộng máu trước rồi mới báo cưỡi. Số vừa đổi ngay trước đó không đáng tin.
+            if(!mounted_&&now-since_<1000)last_=before_;
+            mounted_=true;return;
+        }
+        if(command!=166&&command!=104)return;
+        if(mounted_&&!ev.close_revival)return;   // 166 của người khác
+        mounted_=false;
+        auto seen=Shape::of(world);
+        if(alike(seen,last_)&&seen.hp_max==last_.hp_max)return;
+        before_=std::exchange(last_,std::move(seen));since_=now;
+    }
+    // Cấp và đồ hiện tại; hp_max là máu tối đa lúc không cưỡi, 0 khi chưa biết với cấp và đồ này.
+    [[nodiscard]] Shape shape(const ktmcore::session::World& world)const{
+        auto s=Shape::of(world);
+        if(mounted_||riding(world.character.role))s.hp_max=alike(s,last_)?last_.hp_max:0;
+        return s;
+    }
+};
+
 // Sức cho rematch. size: số người cùng đánh, dps và máu đều nhân lên.
 inline Condition condition(const Shape& s,double dps,int size=1){
     Condition c;c.level=s.level;c.hp_max=s.hp_max*size;c.gear=s.gear;c.dps=dps*size;return c;
