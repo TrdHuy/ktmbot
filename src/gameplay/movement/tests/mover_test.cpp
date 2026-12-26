@@ -1,6 +1,7 @@
 // make_mover: nhận mục tiêu, kiểm tới được qua cổng đủ cấp, đã ở đích thì xong ngay; đi chặng NPC dịch chuyển
 // (đi đường an toàn): 50004, 50006 theo selections cách nhau >= 500 ms, trả lời 162 bằng 123, chờ đổi map như cổng.
 #include "../contract/movement.hpp"
+#include "../grid.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
@@ -234,7 +235,28 @@ static void admission_guards(){
         check(at!=std::string::npos&&std::stoul(before.substr(at+8))<=1000,"chặng đầu không quá move_wait_ms: "+before);
     }
 }
+// KiemTheMobile#308: đi vòng vùng quái tự đánh khi vòng không quá hai lần đường thẳng.
+static void detour(){
+    using g::movement::Grid;using Position=ktmcore::gameplay::Position;
+    const auto length=[](const auto& path){double sum=0;for(std::size_t i=1;i<path.size();++i)sum+=(path[i]-path[i-1]).length();return sum;};
+    const auto near=[](const auto& path,Position p){return Grid::enters(path,{p,740});};
+    std::vector<std::uint8_t> cells(512*512,1);
+    const Grid open(8200,7400,cells);
+    // Cổng vào map 87, hải tặc 3002 và bãi (6034, 5313): đường thẳng cách hải tặc 336.
+    const Position gate{1727,4661},camp{6034,5313},pirate{3526,5715};const std::vector<Grid::Zone> zones{{pirate,741}};
+    const auto plain=g::movement::safer_journey(open,{},gate,camp,100000,64),safe=g::movement::safer_journey(open,zones,gate,camp,100000,64);
+    check(plain.path&&plain.path->size()==2&&safe.path&&!near(*safe.path,pirate)&&length(*safe.path)<1.2*length(*plain.path),"đi vòng");
+    const auto there=g::movement::safer_journey(open,zones,gate,pirate,100000,64);
+    check(there.path&&there.path->size()==2,"đích nằm trong vùng thì đi thẳng tới");
+    const auto away=g::movement::safer_journey(open,zones,{3500,5700},camp,100000,64);
+    check(away.path&&away.path->size()==2,"đang ở trong vùng thì đi thẳng ra");
+    // Hành lang hẹp, chỉ có một đường: vẫn đi qua, không đứng yên.
+    for(int x=0;x<512;++x)for(int y=0;y<512;++y)if(y<240||y>280)cells[std::size_t(x)*512+std::size_t(y)]=0;
+    const auto only=g::movement::safer_journey(Grid(8200,7400,cells),{{{3526,5200},741}},{1727,5200},{6034,5200},100000,64);
+    check(only.path&&only.path->size()==2,"không có đường vòng thì đi đường cũ");
+}
 int main(){try{
+    detour();
     walk_disconnect();
     admission_guards();
     {

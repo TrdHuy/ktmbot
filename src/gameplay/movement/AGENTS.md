@@ -194,6 +194,13 @@ vẫn trong `search_limit` và qua `clear()`. Ca chạy thật nhiệm vụ 139 
 lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên mọi lần đi đều báo `no collision-valid route` và bot
 đứng yên; lưới thô tìm được đường 8 điểm.
 
+## Đi vòng quái tự đánh (KiemTheMobile#308)
+
+Đường trong map đi qua vùng quái tự tìm người (mọi quái `ordinary` sai trong `GameData::map_spawns`, bán kính 600 cộng độ lệch lúc sinh) thì
+`safer_journey` (grid.hpp) tìm lại đường với các vùng đó coi như vật cản. Dùng đường vòng khi nó dài không quá hai lần đường thường và không
+quá `max_waypoints`; không có thì đi đường thường. Vùng chứa chỗ đứng hoặc đích thì không tránh, nên vẫn tới được hải tặc hay NPC ở gần nó.
+Test: `detour` trong `tests/mover_test.cpp`.
+
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 
 `make_mover(data, Ports{rider})`; `rider` rỗng thì đi như trước. Mover chỉ hỏi và nhờ, Rider quyết định và gửi 50046.
