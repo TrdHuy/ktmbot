@@ -82,6 +82,8 @@ class GearOutfitter final : public Outfitter {
     // gear_to_buy duyệt mọi ItemDef: chỉ tính lại khi đầu vào đổi (nhân vật, túi, tiền, map, config), mỗi bước một bản.
     struct GearMemo { std::string key,money; std::optional<GearPurchase> free,paid; };
     mutable std::map<GearShopping::Need,GearMemo> gear_memo_;
+    struct WishMemo { std::string key; std::vector<GearPurchase> list; };
+    mutable std::map<GearShopping::Need,WishMemo> wish_memo_;   // gear_wishlist khi coi như đủ tiền (mua gom, #243)
     mutable GearMemo repute_memo_;   // bước repute (contract do-danh-vong)
     // Contract trang-bi-theo-cap: tín hiệu từ bộ não, dịp mua (lượt mua đang mở), các lần chết đếm cho dịp weak.
     OutfitSignals signals_{};
@@ -321,33 +323,101 @@ class GearOutfitter final : public Outfitter {
         }
         return out;
     }
-    // Bước empty_slot, upgrade (buy_gear): một món mỗi lần, theo gear_slot_priority, trong tầm tiền, ở NPC trong where.
-    // Món đứng đầu khi coi như đủ tiền mà chưa đủ tiền thì ghi giá vào waiting.
-    std::optional<Job> plan_gear(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who,
-                                 const std::set<int>& cats,const Reach& where,GearShopping::Need need,Waiting& waiting)const{
-        if(!config_->flag("buy_gear")||!where.any||purchase_detail::free_slots(w)<1)return std::nullopt;
-        GearShopping shop;
+    // Điều kiện mua của bước empty_slot, upgrade (buy_gear); slots rỗng thì bước không mua gì.
+    GearShopping gear_shopping(const ktmcore::session::World& w,const Reach& where,GearShopping::Need need)const{
+        GearShopping shop;shop.need=need;
+        if(!config_->flag("buy_gear")||!where.any||purchase_detail::free_slots(w)<1)return shop;
         for(const auto& name:config_->list("gear_slot_priority")){
             const int slot=slot_by_name(name);
             if(slot<0||(slot==3&&!config_->flag("buy_weapon")))continue;
             shop.slots.push_back(slot);
         }
-        if(shop.slots.empty())return std::nullopt;
-        shop.map_hops=where.hops;shop.need=need;
+        shop.map_hops=where.hops;
         shop.money={{"bound_silver",balance(w,0)},{"silver",balance(w,1)}};
         shop.allow_silver=trade_silver();shop.max_spend=key("buy_max_spend");
-        const auto step=need==GearShopping::Need::empty_slot?GearStep::empty_slot:GearStep::upgrade;
-        shop.reserve=reserve_of(step);
-        const auto owned=gear(rows);
-        // gear_to_buy duyệt mọi ItemDef nên chỉ tính lại khi đầu vào đổi. Tiền đổi sau mỗi lần nhặt đồ, nên trước hết tính
-        // như không giới hạn tiền (khóa không có số dư) rồi kiểm món đó có đủ tiền; chỉ khi không đủ mới tính lại theo số dư.
+        shop.reserve=reserve_of(need==GearShopping::Need::empty_slot?GearStep::empty_slot:GearStep::upgrade);
+        return shop;
+    }
+    static GearShopping rich(GearShopping shop){
+        for(auto& [cur,v]:shop.money)v=std::numeric_limits<std::int64_t>::max()/4;
+        return shop;
+    }
+    // Mọi đầu vào của gear_to_buy trừ số dư.
+    std::string gear_key(const GearShopping& shop,const Wearer& who,const std::vector<Gear>& owned)const{
         std::ostringstream k;
-        k<<int(need)<<'|'<<who.level<<','<<who.faction<<','<<who.route<<','<<who.sex<<'|'<<config_->sha()<<'|'<<shop.allow_silver<<','
+        k<<int(shop.need)<<'|'<<who.level<<','<<who.faction<<','<<who.route<<','<<who.sex<<'|'<<config_->sha()<<'|'<<shop.allow_silver<<','
          <<shop.max_spend<<','<<shop.reserve<<'|';
         for(int x:shop.slots)k<<x<<',';
         k<<'|';for(const auto& [m,h]:shop.map_hops)k<<m<<':'<<h<<',';
         k<<'|';for(const auto& g:owned){k<<g.db<<':'<<g.item<<':'<<g.forge<<':'<<g.slot<<':'<<g.bound;for(int x:g.rolled)k<<'.'<<x;k<<',';}
         k<<'|';for(int x:skip_buy_)k<<x<<',';
+        return k.str();
+    }
+    Job gear_job(const GearPurchase& chosen,const std::vector<BagRow>& rows,bool allow_silver)const{
+        Job j;j.kind=Job::Kind::buy;j.item=chosen.offer.item;j.slot=chosen.slot;
+        j.goal={chosen.offer,int(std::min<std::int64_t>(counts(rows)[j.item]+1,INT_MAX)),0,allow_silver,
+                "outfit gear slot "+std::string(slot_name(j.slot))};
+        return j;
+    }
+    // Đang đứng cạnh NPC của món bán này (cùng khoảng cách Buyer cần để mua).
+    bool standing_at(const ktmcore::session::World& w,const c::ShopOffer& o)const{
+        if(int(w.character.role.number(12))!=o.map)return false;
+        const auto at=spot(*data_,o.npc,o.map,here(w));
+        return at&&(here(w)-*at).length()<=arrival();
+    }
+    // Mua gom ở cửa hàng đang đứng (contract gear_wishlist, KiemTheMobile#243): next là món bước empty_slot hoặc upgrade
+    // định mua ở NPC khác. Đi lần lượt các món thứ tự cũ sẽ mua, trừ dần tiền và ô túi, lấy món đầu tiên bán ở đây.
+    std::optional<Job> buy_here(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who,
+                                const std::set<int>& cats,const Reach& where_empty,const Reach& where_upgrade,
+                                const std::optional<Job>& weapon,const Job& next)const{
+        if(standing_at(w,next.goal.offer))return std::nullopt;
+        const auto& spots=data_->services(c::NpcServiceKind::shop);
+        if(std::none_of(spots.begin(),spots.end(),[&](const auto& s){c::ShopOffer o;o.map=s.map;o.npc=s.npc;return s.npc>0&&standing_at(w,o);}))
+            return std::nullopt;
+        const auto owned=gear(rows);
+        auto wishes=[&](const Reach& where,GearShopping::Need need)->const std::vector<GearPurchase>&{
+            const auto shop=gear_shopping(w,where,need);
+            auto& memo=wish_memo_[need];
+            if(auto k=gear_key(shop,who,owned);k!=memo.key){
+                memo.key=std::move(k);memo.list=gear_wishlist(*data_,who,cats,owned,rich(shop));
+                std::erase_if(memo.list,[&](const auto& p){return skip_buy_.contains(p.offer.item);});
+            }
+            return memo.list;
+        };
+        const auto& empties=wishes(where_empty,GearShopping::Need::empty_slot);
+        const auto& upgrades=wishes(where_upgrade,GearShopping::Need::upgrade);
+        auto cost=[](const c::ShopOffer& o){return shop_cost(o.price,o.discount,1);};
+        std::map<std::string,std::int64_t> budget;
+        for(const char* cur:{"bound_silver","silver"})budget[cur]=money_of(w,cur)-reserve_of(GearStep::empty_slot);
+        for(const auto& p:empties)budget[p.offer.currency]-=cost(p.offer);
+        if(weapon&&weapon->kind==Job::Kind::buy)budget[weapon->goal.offer.currency]-=cost(weapon->goal.offer);
+        auto room=purchase_detail::free_slots(w)-(empties.empty()?0:1);
+        for(auto step:gear_steps(config_->list("gear_steps"))){
+            if(step==GearStep::empty_slot){
+                for(const auto& p:empties)
+                    if(budget[p.offer.currency]>=0&&standing_at(w,p.offer))return gear_job(p,rows,trade_silver());
+            }else if(step==GearStep::upgrade){
+                for(const auto& p:upgrades){
+                    auto& left=budget[p.offer.currency];
+                    if(room<1||cost(p.offer)>left)continue;
+                    if(standing_at(w,p.offer))return gear_job(p,rows,trade_silver());
+                    left-=cost(p.offer);--room;
+                }
+            }
+        }
+        return std::nullopt;
+    }
+    // Bước empty_slot, upgrade (buy_gear): một món mỗi lần, theo gear_slot_priority, trong tầm tiền, ở NPC trong where.
+    // Món đứng đầu khi coi như đủ tiền mà chưa đủ tiền thì ghi giá vào waiting.
+    std::optional<Job> plan_gear(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who,
+                                 const std::set<int>& cats,const Reach& where,GearShopping::Need need,Waiting& waiting)const{
+        const auto shop=gear_shopping(w,where,need);
+        if(shop.slots.empty())return std::nullopt;
+        const auto step=need==GearShopping::Need::empty_slot?GearStep::empty_slot:GearStep::upgrade;
+        const auto owned=gear(rows);
+        // gear_to_buy duyệt mọi ItemDef nên chỉ tính lại khi đầu vào đổi. Tiền đổi sau mỗi lần nhặt đồ, nên trước hết tính
+        // như không giới hạn tiền (khóa không có số dư) rồi kiểm món đó có đủ tiền; chỉ khi không đủ mới tính lại theo số dư.
+        const auto k=gear_key(shop,who,owned);
         auto pick=[&](const GearShopping& base){
             std::optional<GearPurchase> out;
             // Món bị bỏ trong phiên (lần mua hỏng) thì bỏ vị trí đó, thử vị trí kế tiếp.
@@ -361,11 +431,9 @@ class GearOutfitter final : public Outfitter {
             return out;
         };
         auto& memo=gear_memo_[need];
-        if(k.str()!=memo.key){
-            memo.key=k.str();
-            auto rich=shop;
-            for(auto& [cur,v]:rich.money)v=std::numeric_limits<std::int64_t>::max()/4;
-            memo.free=pick(rich);memo.money.clear();
+        if(k!=memo.key){
+            memo.key=k;
+            memo.free=pick(rich(shop));memo.money.clear();
         }
         auto chosen=memo.free;
         if(chosen){
@@ -374,16 +442,13 @@ class GearOutfitter final : public Outfitter {
             const auto price=shop_cost(o.price,o.discount,1);
             if(it==shop.money.end()||price+shop.reserve>it->second){
                 waiting.try_emplace(o.currency,Wait{price,o.item,step,shop.reserve});
-                std::ostringstream m;m<<k.str()<<'|';for(const auto& [cur,v]:shop.money)m<<cur<<':'<<v<<',';
+                std::ostringstream m;m<<k<<'|';for(const auto& [cur,v]:shop.money)m<<cur<<':'<<v<<',';
                 if(m.str()!=memo.money){memo.money=m.str();memo.paid=pick(shop);}
                 chosen=memo.paid;
             }
         }
         if(!chosen)return std::nullopt;
-        Job j;j.kind=Job::Kind::buy;j.item=chosen->offer.item;j.slot=chosen->slot;
-        j.goal={chosen->offer,int(std::min<std::int64_t>(counts(rows)[j.item]+1,INT_MAX)),0,shop.allow_silver,
-                "outfit gear slot "+std::string(slot_name(j.slot))};
-        return j;
+        return gear_job(*chosen,rows,shop.allow_silver);
     }
     // Bước repute (contract do-danh-vong): món cần danh vọng đã đủ mức, tốt nhất mặc được, theo gear_slot_priority, ở NPC
     // trong where, trả bằng tiền dư (spare_money: giữ buy_gear_reserve, trừ món bước 1–4 đang chờ, 0 khi thiếu thức ăn).
@@ -662,6 +727,9 @@ class GearOutfitter final : public Outfitter {
                 for(auto buy:{GearStep::weapon,GearStep::empty_slot,GearStep::upgrade})(void)run(buy);
                 if(equip)j=plan_repute(w,rows,who,cats,where_for(step),waiting);
             }else j=run(step);
+            if(j&&j->kind==Job::Kind::buy&&(step==GearStep::empty_slot||step==GearStep::upgrade))
+                if(auto here=buy_here(w,rows,who,cats,where_for(GearStep::empty_slot),where_for(GearStep::upgrade),run(GearStep::weapon),*j))
+                    return here;
             if(j)return j;
         }
         close_window(io.now_ms);

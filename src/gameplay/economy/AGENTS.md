@@ -259,8 +259,7 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
      khỏi `ready_gate_checks` thì không chờ; bỏ `empty_slot` thì không mua ô trống trong lượt. `ready_gate` tắt thì
      không mở lượt.
   Cùng test: `rolled_basic` đọc đúng chuỗi Props mẫu (base64 protobuf, có số -1), `basic_total`, `slot_by_name`.
-- `tests/shop_trip_criteria_test.cpp` (`module_gameplay_economy_shop_trip_criteria`, cờ `KTMBOT_SHOP_TRIP_CRITERIA`, PR cài
-  đặt bỏ cờ), chơi hết lượt mua với Buyer giả làm bot đứng ở NPC vừa mua: ca thật của #243 (6778 thắt lưng 3212, giày
+- `tests/shop_trip_criteria_test.cpp` (`module_gameplay_economy_shop_trip_criteria`, chạy ở mọi lần build), chơi hết lượt mua với Buyer giả làm bot đứng ở NPC vừa mua: ca thật của #243 (6778 thắt lưng 3212, giày
   3305 rồi 6779 dây chuyền 3788, hộ thân phù 3142, mỗi NPC một lần); thiếu bạc, túi gần đầy và món nâng cấp đắt thì giữ thứ
   tự cũ; `gear_wishlist` trả từng vị trí theo thứ tự.
 - `tests/gear_real_config_test.cpp` (`module_gameplay_economy_gear_real_config`): các ca 1, 2, 4 trên config thật
