@@ -434,6 +434,7 @@ class GearOutfitter final : public Outfitter {
         if(!trade_silver()||(missing>0&&!config_->flag("mount_exchange")))reason="off";
         else if(missing>0&&!exchange_off_.empty())reason="refused";
         else if(missing>0&&prestige-parts<keep)reason="prestige";
+        else if(missing>0&&signals_.supplies_short)return std::nullopt;   // đang giữ tiền: chưa kết luận là thiếu bạc khóa
         else if(missing>0&&units<=0)reason="bound_silver";
         else if(mount_far_||(missing>0&&!npc))reason="far";
         if(!reason.empty()){

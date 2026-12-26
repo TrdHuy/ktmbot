@@ -92,6 +92,7 @@ int main(){try{
         r.money(36904,11481,20);r.w.tick(*r.o);r.w.tick(*r.o);r.w.tick(*r.o);
         check(r.b.goals.size()==1&&r.b.goals[0].offer.item==1,"đổi xong thì mua ngựa");
     }
+    const auto log=[](auto&& f){std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());f();std::cout.rdbuf(old);return out.str();};
     const auto idle=[&](Run& r,const std::string& why){
         for(int i=0;i<5;++i)r.w.tick(*r.o);
         check(r.w.started.empty()&&r.m.goals.empty()&&r.b.goals.empty(),why);
@@ -108,6 +109,12 @@ int main(){try{
         const auto x=std::make_shared<Data>(*city);x->spots={{6,800,{100,100}}};
         Run r(x,99,46904,1481);idle(r,"Chủ Thương Hội ngoài tầm: không đi");
     }
+    {   // Bộ não bảo giữ tiền (thiếu thức ăn, tới giờ hẹn Hải Tặc): không đi đổi; hết thì đổi.
+        Run r(city,21,46904,1481);r.o->set_signals({true,0,0,false});
+        check(log([&]{idle(r,"đang giữ tiền: không đi đổi bạc");}).find("main-mount=")==std::string::npos,"không báo nhầm là thiếu bạc khóa");
+        r.o->set_signals({});r.w.w().character.role.set(5,51);r.w.tick(*r.o);r.w.tick(*r.o);
+        check(r.w.recorded("economy.npc-open",{"npc=800"}),"hết giữ tiền, có dịp mua: đi đổi");
+    }
     {Run r(city,99,46904,2420);r.w.tick(*r.o);check(r.b.goals.size()==1&&r.w.started.empty(),"đủ bạc thường: mua luôn, không đổi");}
     {   // Server từ chối bằng một hội thoại khác: thôi trong phiên, không gửi lại.
         Run r(city,21,46904,1481);r.to_exchange();const auto sent=r.w.sent.size();
@@ -119,7 +126,6 @@ int main(){try{
         for(int i=0;i<12;++i)r.w.tick(*r.o);
         check(r.w.sent.size()==sent&&!r.w.with([&](c::GameIo& io){return r.o->wants_turn(io);}),"im lặng: không đổi lại, trả lượt");
     }
-    const auto log=[](auto&& f){std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());f();std::cout.rdbuf(old);return out.str();};
     {   // Nói rõ còn thiếu gì, một dòng tới khi con số đổi; cổng sẵn sàng không vì ngựa mà báo limited.
         Run r(city,0,46904,1481);r.o->set_signals({false,0,145,false});
         const auto text=log([&]{for(int i=0;i<5;++i)r.w.tick(*r.o);});

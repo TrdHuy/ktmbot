@@ -25,8 +25,7 @@ Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ 
 Mục tiêu đặc biệt (contract Hải Tặc, `HuntGoal::special`): Hunter bỏ qua quái không thường (`MonsterSpawn::ordinary` sai), nên
 không săn được hải tặc (`MonsterType` 4). Khi `special = true`: nhận spawn của đúng `monster` dù không thường; không áp
 `hunt_max_actions`, vì hải tặc cấp 55 có 507.800 máu còn trần mặc định là 1024 lần (người gọi tự giới hạn bằng thời gian); `fight_ms`
-trả 0, để Outfitter không coi trận dài là dịp `weak` rồi bỏ trận đi mua đồ. `special = false` giữ nguyên hành vi. Tiêu chí xong (cờ
-`KTMBOT_PIRATE_CRITERIA`): `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_combat_pirate_criteria`).
+trả 0, để Outfitter không coi trận dài là dịp `weak` rồi bỏ trận đi mua đồ. `special = false` giữ nguyên hành vi. Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_combat_pirate_criteria`).
 
 Đòn được server nhận mà không có kết quả vào mục tiêu (#239): server trả ACK 19 nhưng đạn bay hụt (quái đã đi chỗ
 khác), trúng quái khác trên đường bay, hay quái bị người khác kết liễu rồi xóa khỏi tầm nhìn. Server không gửi gì khi

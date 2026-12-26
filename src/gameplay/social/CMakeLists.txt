@@ -1,5 +1,5 @@
 # Module gameplay/social: tổ đội.
-add_library(ktmbot_gameplay_social STATIC party_capability.cpp follower.cpp clan.cpp)
+add_library(ktmbot_gameplay_social STATIC party_capability.cpp follower.cpp clan.cpp squad.cpp)
 target_compile_features(ktmbot_gameplay_social PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_social PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_social PUBLIC ktmcore::ktmcore)
@@ -42,8 +42,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_social_b6_criteria COMMAND ktmbot-gameplay-social-b6-test)
 endif()
-# Tiêu chí xong của contract đội Hải Tặc (AGENTS.md mục "Đội tự lập"). PR cài đặt bỏ điều kiện.
-if(BUILD_TESTING AND KTMBOT_PIRATE_CRITERIA)
+# Tiêu chí xong của contract đội Hải Tặc (AGENTS.md mục "Đội tự lập").
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-social-squad-test tests/squad_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-social-squad-test PRIVATE ktmbot_gameplay_social)
   target_compile_definitions(ktmbot-gameplay-social-squad-test PRIVATE

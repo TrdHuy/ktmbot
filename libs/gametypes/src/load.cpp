@@ -282,13 +282,14 @@ int cells(int extent) {
     return static_cast<int>(std::bit_ceil(static_cast<unsigned>((extent - 1) / cell_size + 1)));
 }
 
-struct MonsterDef { std::string name; int level = 0; bool ordinary = false; };
+struct MonsterDef { std::string name; int level = 0; bool ordinary = false; std::int64_t max_hp = 0; };
 
 std::map<int, MonsterDef> load_monsters(const Element& root) {
     std::map<int, MonsterDef> out;
     each(root, "Monster", [&](const Element& e) {
         const int id = number(e, "ID");
-        out[id] = {text(e, "Name"), number(e, "Level"), number(e, "MonsterType") == 0};
+        out[id] = {text(e, "Name"), number(e, "Level"), number(e, "MonsterType") == 0,
+                   std::max<std::int64_t>(0, as_int64(text(e, "MaxHP")).value_or(0))};   // thiếu, hỏng: 0 là chưa biết
     });
     return out;
 }
@@ -504,6 +505,7 @@ void load_map(Source& source, int id, int level, const std::string& code, const 
             spawn.level = def->second.level;
             spawn.name = def->second.name;
             spawn.ordinary = def->second.ordinary;
+            spawn.max_hp = def->second.max_hp;
         }
         spawn.areas.push_back({{number(e, "X"), number(e, "Y")}, number(e, "Radius"), count});
     });

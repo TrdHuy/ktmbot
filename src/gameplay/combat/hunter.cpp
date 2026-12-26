@@ -44,7 +44,7 @@ class BasicHunter final : public Hunter {
     // Config hành vi (config/README.md): đọc ở mỗi quyết định, không chép ra biến có giá trị mặc định.
     std::shared_ptr<const contracts::BehaviorConfig> config_;
     std::optional<HuntGoal> goal_;
-    std::map<std::pair<int,int>,std::optional<HuntResource>> resources_;
+    std::map<std::tuple<int,int,bool>,std::optional<HuntResource>> resources_;
     std::map<int,std::shared_ptr<const Terrain>> terrain_;
     // Thời gian hồi theo từng kỹ năng, cổng hành động chung (tốc đánh), kỹ năng bị server từ chối tạm bỏ qua.
     std::map<int,HuntCooldown> cooldowns_;
@@ -281,14 +281,15 @@ class BasicHunter final : public Hunter {
     }
     // QuestResources::hunts_from cho một quái: map cho đánh, quái thường, điểm xuất hiện đi được.
     const HuntResource* resource(int map,int monster){
-        auto key=std::pair{map,monster};
+        const bool special=goal_&&goal_->special&&goal_->monster==monster;   // nhiệm vụ chỉ đích danh quái không thường
+        auto key=std::tuple{map,monster,special};
         if(auto it=resources_.find(key);it!=resources_.end())return it->second?&*it->second:nullptr;
         auto& slot=resources_[key];
         const auto* attack=data_?data_->basic_attack():nullptr;
         const auto* info=data_?data_->map(map):nullptr;
         if(!attack||!info||!Terrain::usable(*info)||!info->allow_attack)return nullptr;
         for(const auto& s:data_->spawns(monster)){
-            if(s.map!=map||!s.ordinary||s.monster!=monster)continue;
+            if(s.map!=map||(!s.ordinary&&!special)||s.monster!=monster)continue;
             HuntResource h{{s.map,attack->id,monster,attack->range,attack->min_level},{},s.areas};
             if(!h.rule.valid())continue;
             auto grid=terrain(map);
@@ -713,7 +714,7 @@ public:
     }
     // Contract trang-bi-theo-cap: từ đòn đầu server nhận vào mục tiêu hiện tại; 0 khi không đánh mục tiêu nào.
     [[nodiscard]] std::uint64_t fight_ms(std::uint64_t now_ms)const override{
-        return fight_start_&&now_ms>fight_start_?now_ms-fight_start_:0;
+        return fight_start_&&now_ms>fight_start_&&!(goal_&&goal_->special)?now_ms-fight_start_:0;
     }
     // Contract thú cưỡi: chiêu đứng đầu lúc đứng dưới đất có HorseLimit không.
     [[nodiscard]] bool needs_foot(const GameIo& io)const override{
@@ -773,7 +774,7 @@ public:
             return TickResult::working;
         }
         if(moving_==false&&!mover_.status().busy)mover_.cancel();
-        if(attempts_>=std::uint64_t(config_->integer("hunt_max_actions"))){block("bounded hunt action budget exhausted");return TickResult::working;}
+        if(!goal_->special&&attempts_>=std::uint64_t(config_->integer("hunt_max_actions"))){block("bounded hunt action budget exhausted");return TickResult::working;}
         auto seen=observed_targets(res->rule,view);
         if(!seen){block("alive role or learned skill list not observed");return TickResult::working;}
         auto grid=terrain(map);

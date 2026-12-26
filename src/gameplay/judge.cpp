@@ -253,7 +253,8 @@ constexpr std::array ended_with_session{
     std::string_view{"economy.npc-open"}, std::string_view{"economy.shop-open"}, std::string_view{"economy.shop-select"},
     std::string_view{"main.quest.open"}, std::string_view{"main.quest.offer"}, std::string_view{"main.quest.turnin"},
     std::string_view{"main.quest.shop-open"}, std::string_view{"main.quest.shop-select"}, std::string_view{"army.talk"},
-    std::string_view{"army.accept"}, std::string_view{"build.potential"}, std::string_view{"build.skills"},
+    std::string_view{"army.accept"}, std::string_view{"pirate.talk"}, std::string_view{"pirate.accept"},
+    std::string_view{"build.potential"}, std::string_view{"build.skills"},
     std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"}};
 } // namespace
 
@@ -277,7 +278,7 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "economy.craft") return j.crafted();
     if (op == "main.quest.accept") return j.accepted();
     if (op == "main.quest.complete" || op == "main.quest.answer") return j.turned_in();
-    if (op == "army.turnin" || op == "army.cancel") return j.army_left();
+    if (op == "army.turnin" || op == "army.cancel" || op == "pirate.turnin" || op == "pirate.cancel") return j.army_left();
     if (op == "build.join_faction") return j.joined();
     return Judge::unknown("unknown-operation");
 }

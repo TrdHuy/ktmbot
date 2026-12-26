@@ -1,5 +1,5 @@
 // Tiêu chí xong của contract đội Hải Tặc cho module social (AGENTS.md mục "Đội tự lập"). Khung thử như b6_criteria_test: World
-// của ktmcore nhận đúng gói server. Bot là role 17, cấp 52. Tắt mặc định sau cờ KTMBOT_PIRATE_CRITERIA.
+// của ktmcore nhận đúng gói server. Bot là role 17, cấp 52.
 #include "../contract/social.hpp"
 #include "behavior_fixture.hpp"
 #include <ktmcore/session/batch.hpp>
@@ -118,11 +118,11 @@ struct Rig {
         receiver.world.character.peers[other]=std::make_shared<ktmcore::state::Entity>(
             s::Object{{1,{other}},{2,{name}},{12,{map}},{13,{x}},{14,{y}}});
     }
-    // Người chơi đang thấy: cấp thẻ 7, đội thẻ 22, đội trưởng thẻ 23 (RoleDataMini.cs).
+    // Người chơi đang thấy: cấp thẻ 5, đội thẻ 34, đội trưởng thẻ 35 (thẻ RoleData: ktmcore đổi từ RoleDataMini, remote.cpp).
     void stand(I other,I level,I team=-1,I leader=-1){
         receiver.world.character.peers[other]=std::make_shared<ktmcore::state::Entity>(
-            s::Object{{1,{other}},{2,{std::string("P")+std::to_string(other)}},{7,{level}},{12,{I(6)}},{13,{I(200)}},{14,{I(100)}},
-                      {22,{team}},{23,{leader}}});
+            s::Object{{1,{other}},{2,{std::string("P")+std::to_string(other)}},{5,{level}},{12,{I(6)}},{13,{I(200)}},{14,{I(100)}},
+                      {34,{team}},{35,{leader}}});
     }
     [[nodiscard]] std::size_t count(int command)const{
         return std::size_t(std::count_if(sent.begin(),sent.end(),[&](const s::Frame& f){return f.command==command;}));
@@ -204,6 +204,28 @@ int main(){try{
         auto squad=so::make_squad(std::make_shared<Data>());
         squad->set_behavior_config(cfg(R"({"party_mode":"join","party_partner":["B"]})"));
         check(!squad->gather(goal())&&!squad->status().reason.empty(),"party_mode khác off: từ chối, có lý do");
+    }
+    {   // Thôi gom khi server chưa trả lời gói lập đội: trả lời muộn vẫn là đội của mình, phải rời.
+        Bot b;b.r.stand(18,55);b.run(1);check(b.r.count(50017)==1,"đã xin lập");
+        b.squad->leave();b.run(8);check(!b.squad->status().busy,"hết reply_ms: không kẹt bận");
+        b.lead();check(b.squad->status().busy,"đội tới muộn: còn phải rời");b.run(2);
+        check(b.r.count(50025)==1&&b.r.unsaved==0,"rời đội tới muộn, nhật ký đóng đúng");
+        b.r.deliver({b.squad.get()},text(50025,""));b.run(2);
+    }
+    {   // Người được mời không trả lời: mời lại sau social_retry_ms, không dày hơn, không kẹt nhật ký.
+        Bot b;b.r.stand(18,55);b.run(1);b.lead();b.run(16);check(b.r.count(50016)==1,"chưa tới social_retry_ms: chưa mời lại");
+        b.run(6);check(b.r.count(50016)==2&&b.r.unsaved==0,"mời lại sau social_retry_ms");
+    }
+    {   // Map cấm rời đội: không gửi, không giữ nhịp của việc khác mãi.
+        auto d=std::make_shared<Data>();d->maps[6].team.leave=false;
+        Bot b;b.squad=so::make_squad(d);b.squad->set_behavior_config(cfg(R"({"reply_ms":3000})"));check(b.squad->gather(goal()),"nhận việc");
+        b.r.stand(18,55);b.run(1);b.lead();b.run(1);b.squad->leave();b.run(8);
+        check(b.r.count(50025)==0&&!b.squad->status().busy,"map cấm rời: thôi bận");
+    }
+    {   // Mất kết nối giữa lúc ở đội: quên đội, đội cũ mà server còn giữ thì để yên.
+        Bot b;b.r.stand(18,55);b.run(1);b.lead();b.run(1);
+        b.squad->interrupted([](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;});
+        check(!b.squad->status().busy&&!b.view().in_team,"phiên mới không nhận vơ đội cũ");
     }
     std::cout<<"gameplay-social-squad=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-social-squad=FAIL "<<e.what()<<"\n";return 1;}}
