@@ -2,6 +2,8 @@
 
 Read `docs/architecture.md` and root EPIC [KiemTheMobile#25](https://github.com/TrdHuy/KiemTheMobile/issues/25) before modifying code. Use `TrdHuy/ktmcore` C++20 as the protocol/session/game-state library, not Godot/Unity or a C# bot runtime. Do not create server-side NPCs in place of real KPlayer bot accounts; start every bot at level 1. Keep folder/category dependencies one-way: orchestration parent may call child module, child must never depend back on its parent; folder parent may contain files. Do not hardcode policy, activity frequencies or resource budgets. Preserve evidence: build source+artifact SHA, QA commands, full expected/actual, clean teardown, and direct permalink on issue #25. Do not tick A1/A2/A3 until their entire checklist is met. Never log credentials or tokens; use QA isolated credentials. Prefer real ChatGPT workspace integration tests with GitHub Actions as an equally valid test environment where resources require it. 
 
+Trước khi viết luật cho bot hoặc test gameplay phải đọc `docs/so-tay-cach-choi.md`.
+
 ## Làm việc bằng subagent
 
 Owner cho phép chủ động dùng subagent, tự chọn model và effort, không cần hỏi từng lần.
