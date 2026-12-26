@@ -129,6 +129,12 @@ class ControlTest(unittest.TestCase):
         other.send(2, base.record(TAKE, ticket.encode()))
         time.sleep(.2)
 
+    def nothing_forwarded(self, hub):
+        """Hub giả chỉ nhận dòng WATCH của dashboard."""
+        base.until(lambda: b'\n' in hub.received)   # trang đóng trước khi luồng của hub giả kịp đọc
+        time.sleep(.2)                              # gói lọt qua thì kịp tới
+        self.assertEqual(hub.received, b'WATCH bot1\n')
+
     def test_malformed_message_closes(self):
         for opcode, data in ((1, b'chu'), (2, b'xx'), (2, base.record(PACKET, MOVE) + b'thua'), (2, base.record(1, b'x')),
                              (2, base.record(PACKET, b'x' * 16385))):
@@ -138,8 +144,7 @@ class ControlTest(unittest.TestCase):
                 client.send(opcode, data)
                 got, payload = client.message()
                 self.assertEqual((got, struct.unpack('>H', payload[:2])[0]), (8, 1002))
-                base.until(lambda: b'\n' in hub.received)   # trang đóng trước khi luồng của hub giả kịp đọc
-                self.assertEqual(hub.received, b'WATCH bot1\n')
+                self.nothing_forwarded(hub)
 
     def test_one_message_split_into_frames_closes(self):
         hub = self.serve_hub([])
@@ -148,7 +153,7 @@ class ControlTest(unittest.TestCase):
         client.socket.sendall(bytes([0x02, 0x80 | len(data)]) + b'\0\0\0\0' + data)   # FIN = 0
         got, payload = client.message()
         self.assertEqual((got, struct.unpack('>H', payload[:2])[0]), (8, 1002))
-        self.assertEqual(hub.received, b'WATCH bot1\n')
+        self.nothing_forwarded(hub)
 
     def test_texts_match_the_contract(self):
         header = (base.ROOT / 'libs/gametypes/src/contract/control.hpp').read_text()
