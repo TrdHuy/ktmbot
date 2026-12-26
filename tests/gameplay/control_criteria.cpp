@@ -81,11 +81,13 @@ struct Driver {
         c::GameIo io{view,budget,receiver,*schema,now,start,finish,send,nullptr};
         f(io);
     }
-    // Nhịp đầu: server ghi lại cả túi (237) một lần sau khi vào game.
+    // Sau nhịp đầu: server ghi lại cả túi (237) một lần, như khi vào game thật (Survival mở cửa sổ chờ 237 ở nhịp đầu của phiên, nên
+    // 237 tới trước nhịp đó không được tính). Bộ não mới vì vậy đã qua phần chỉ có lúc đăng nhập, như bộ não nhận lại.
     bool entered=false;
     void tick(){
+        now+=600;with_io([&](c::GameIo& io){check(brain->tick(io)!=c::TickResult::failed,"bộ não không dừng");});
         if(!std::exchange(entered,true)){ktmcore::session::WorldEvent ev;ev.goods.reload=true;event(237,ev);}
-        now+=600;with_io([&](c::GameIo& io){check(brain->tick(io)!=c::TickResult::failed,"bộ não không dừng");});}
+    }
     // Gói đi (107): điểm đầu và điểm cuối, không lấy mốc giờ.
     std::string target(const s::Frame& f)const{
         const auto row=s::decode_message(*schema,"sprite_move_data",f.body);std::string out;
@@ -182,6 +184,16 @@ static void quests_changed_by_the_player(){
         same_as_fresh(d,fresh,"nhiệm vụ người đã hủy");
     }
 }
+static void searching_when_asked(){
+    // Bãi trống, bot đã đi tìm quái đi lạc (#297): nhận lại thì tìm từ đầu, không nhớ chỗ đã xem hay mốc chờ của lượt trước.
+    const std::string only_hunt="\"food_eat\":false,\"food_buy\":false";
+    Driver d(only_hunt),fresh(only_hunt);d.role(26,active(quest_id,900,0));
+    for(int i=0;i<30;++i)d.tick();
+    check(d.count(107)>=3,"bot đang đi tìm quanh bãi");
+    d.hand_over();place(d,300,400);d.give_back();
+    fresh.role(26,active(quest_id,900,0));place(fresh,300,400);
+    same_as_fresh(d,fresh,"đang tìm quái đi lạc");
+}
 static void bag_and_money_changed_by_the_player(){
     const auto hunting=[](Driver& d){d.role(26,active(quest_id,900,0));};
     {   // Bot có đủ thức ăn, người ăn hết: đi mua. Người tiêu hết tiền: không đi mua.
@@ -244,7 +256,7 @@ static void changed_mind(){
 int main(){
     std::ostringstream logs;auto* old=std::cout.rdbuf(logs.rdbuf());
     std::string failed;
-    try{run();quests_changed_by_the_player();bag_and_money_changed_by_the_player();death_during_control();sitting_is_cut_short();changed_mind();}catch(const std::exception& e){failed=e.what();}
+    try{run();quests_changed_by_the_player();searching_when_asked();bag_and_money_changed_by_the_player();death_during_control();sitting_is_cut_short();changed_mind();}catch(const std::exception& e){failed=e.what();}
     std::cout.rdbuf(old);
     if(!failed.empty()){std::cerr<<"FAIL "<<failed<<"\n--- log ---\n"<<logs.str();return 1;}
     std::cout<<"gameplay-control-criteria=PASS\n";
