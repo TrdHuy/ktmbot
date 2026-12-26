@@ -101,7 +101,7 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
     đủ một loại, rẻ nhất.
   - Server không xác nhận trong `reply_ms` (hoặc trả -1 với 50047, "-1" với 50059): đóng ý định là `indeterminate`
     (hoặc `rejected`; bộ não đối chiếu lại ý định hết giờ, `src/gameplay/AGENTS.md`). Mặc, tháo, bán mà món vẫn y nguyên
-    thì thử lại, tối đa ba lần mỗi món trong phiên (KiemTheMobile#277). Còn lại không gửi lại món/NPC đó trong phiên; cường
+    thì thử lại, tối đa `outfit_try_max` lần mỗi món trong phiên (KiemTheMobile#277). Còn lại không gửi lại món/NPC đó trong phiên; cường
     hóa tắt tới phiên sau. Outfitter không làm hỏng
     bộ não vì việc phụ; Crafter bị server từ chối thì trả `failed` (nhiệm vụ chế không làm tiếp được), server im lặng hoặc Buyer bỏ
     lần mua (KiemTheMobile#283) thì lập lại kế hoạch từ túi, từ lần thứ hai mỗi lần nghỉ thêm một `reply_ms`.

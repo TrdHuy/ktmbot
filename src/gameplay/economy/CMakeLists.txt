@@ -57,15 +57,12 @@ if(BUILD_TESTING)
            COMMAND ktmbot-gameplay-economy-repute-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_economy_repute_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
-# Tiêu chí của contract số lần thử mặc, tháo, bán (KiemTheMobile#277): PR cài đặt bỏ cờ.
+# Tiêu chí của contract số lần thử mặc, tháo, bán (KiemTheMobile#277).
 if(BUILD_TESTING)
-  option(KTMBOT_TRY_MAX_CRITERIA "Chạy tiêu chí contract outfit_try_max" OFF)
-  if(KTMBOT_TRY_MAX_CRITERIA)
-    add_executable(ktmbot-gameplay-economy-try-criteria-test tests/try_criteria_test.cpp)
-    target_link_libraries(ktmbot-gameplay-economy-try-criteria-test PRIVATE ktmbot_gameplay_economy)
-    target_compile_definitions(ktmbot-gameplay-economy-try-criteria-test PRIVATE
-      KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
-      KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
-    add_test(NAME module_gameplay_economy_try_criteria COMMAND ktmbot-gameplay-economy-try-criteria-test)
-  endif()
+  add_executable(ktmbot-gameplay-economy-try-criteria-test tests/try_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-try-criteria-test PRIVATE ktmbot_gameplay_economy)
+  target_compile_definitions(ktmbot-gameplay-economy-try-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_economy_try_criteria COMMAND ktmbot-gameplay-economy-try-criteria-test)
 endif()
