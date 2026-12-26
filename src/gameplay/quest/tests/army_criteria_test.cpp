@@ -213,7 +213,9 @@ int main(){try{
         check(!Rig(data(),"",8,205,200,{},25,0).ready(),"chưa vào phái: chưa sẵn sàng (luật server)");
         auto none=data();none->quests.erase(7000);none->quests.erase(7378);
         check(!Rig(none).ready(),"GameData không có nhiệm vụ Nghĩa Quân: chưa sẵn sàng");
-        Rig off(data());off.army->set_active(false);(void)off.tick();(void)off.tick();
+        Rig off(data());off.army->set_active(false);
+        check(off.with([&](c::GameIo& io){return off.army->ready(io);}),"bộ não tắt để làm việc khác thì vẫn sẵn sàng, để được chọn lại");
+        (void)off.tick();(void)off.tick();
         check(off.sent.empty()&&off.mover.goals.empty(),"tắt hoạt động thì không bắt đầu việc mới");
     }
     {   // NPC ở map khác: Mover đi tới chỗ đặt NPC (tra npcs(SourceNPC)).

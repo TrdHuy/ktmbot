@@ -203,6 +203,26 @@ class SourceTest(unittest.TestCase):
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertEqual(page.count('blockedText(b'), 2)   # hàng trong bảng và ô Trạng thái ở trang chi tiết
 
+    def test_searching_bot_says_what_where_and_since_when(self):
+        # KiemTheMobile#297: đi tìm quái đi lạc; mốc bắt đầu là lúc bãi trống, chặng sau chỉ đổi chỗ đang tới.
+        add_bot(self.db, 'a', 7)
+        at = lambda second, text: f'{text} at=2026-12-25T16:04:{second:02}.000+0700 bot=a'
+        leg = lambda x, seconds: (f'main-hunt=SEARCH monster=419 map=59 x={x} y=1820 hero-x=7233 hero-y=2522 look=field away=640 '
+                                  f'seconds={seconds} task=255 name=Vô Sân Tử')
+        self.write_log(at(1, 'main-quest=BLOCKED reason=waiting for visible quest monsters'))
+        self.assertEqual((self.bot('a')['searching'], self.bot('a')['blocked']['reason']), (None, 'Đang chờ quái xuất hiện'))
+        self.write_log(at(40, 'main-step=QUEUED task=255 kind=move monster=419 actor=-1'), at(40, leg(6299, 30)),
+                       at(44, 'main-step=CONFIRMED task=255 kind=move generation=1'),
+                       at(45, 'main-step=QUEUED task=255 kind=move monster=419 actor=-1'), at(45, leg(5900, 35)), mode='a')
+        self.assertEqual(self.bot('a')['searching'], {'text': 'Vô Sân Tử (419), đang tới 5900,1820 ở map 59', 'since': 1798189450000})
+        self.assertIsNone(self.bot('a')['blocked'])
+        self.write_log(at(47, 'main-hunt=FOUND actor=9 monster=419 map=59 x=1 y=2 hero-x=3 hero-y=4 distance=5 seconds=37 task=255'), mode='a')
+        self.assertIsNone(self.bot('a')['searching'])
+        self.write_log(at(50, leg(5900, 1)), at(51, 'main-step=QUEUED task=255 kind=open npc=417'), mode='a')
+        self.assertIsNone(self.bot('a')['searching'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('searchText(b'), 2)
+
     def test_offline_map_is_the_last_known_and_login_updates_it(self):
         add_bot(self.db, 'a', 7, desired='offline', status='offline', lease=None)
         # Biên nhận cũ của server không được đè map mới hơn trong log.

@@ -1,7 +1,7 @@
 // Tiêu chí xong của contract Hải Tặc cho bộ não (AGENTS.md mục "Contract Hải Tặc"): dựng Hải Tặc qua
 // brain_detail::Children::pirate, chọn giữa chính tuyến và Hải Tặc theo activity_order, activity_<id> và ready(), bật tắt
-// bằng set_active, chuyển config, gói server, mất kết nối. Tắt mặc định sau cờ KTMBOT_PIRATE_CRITERIA; PR cài đặt bộ não bỏ
-// điều kiện. Hải Tặc, Outfitter, Crafter là bản giả. Đối số 1: thư mục config/ của repo.
+// bằng set_active, chuyển config, gói server, mất kết nối.
+// Hải Tặc, Outfitter, Crafter là bản giả. Đối số 1: thư mục config/ của repo.
 #include "../brain_impl.hpp"
 #include "../quest/contract/quest.hpp"
 #include <ktmcore/session/batch.hpp>
@@ -79,21 +79,45 @@ struct MockPirate final : g::Activity {
     void interrupted(const c::FinishIntent&)override{++n.interrupted;}
     c::CapabilityStatus status()const override{return {n.busy,"hải tặc giả"};}
 };
+struct MockSquad final : g::Squad {
+    PirateCounts& n;bool& in_team;MockSquad(PirateCounts& c,bool& t):n(c),in_team(t){}
+    bool gather(const g::SquadGoal&)override{return true;}
+    g::SquadView view(const c::GameIo&)const override{g::SquadView v;v.in_team=in_team;return v;}
+    void leave()override{}
+    void set_behavior_config(std::shared_ptr<const c::BehaviorConfig>)override{++n.configs;}
+    c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{++n.observed;}
+    void interrupted(const c::FinishIntent&)override{++n.interrupted;}
+    c::CapabilityStatus status()const override{return {};}
+};
+// Đi theo đội trưởng: luôn muốn đi theo.
+struct MockFollower final : g::social::Follower {
+    bool following(const c::GameIo&)const override{return true;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
 struct Rig {
-    Counts outfit,craft;PirateCounts pirate;bool pirate_ports=false;
+    Counts outfit,craft;PirateCounts pirate,squad_calls;bool pirate_ports=false,in_team=false;g::Squad* squad=nullptr;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::uint64_t now=1000;
     std::unique_ptr<c::Brain> brain;
-    Rig(){
+    explicit Rig(bool follow=false){
         g::BrainConfig config;
         g::brain_detail::Children children;
         children.outfitter=[this](std::shared_ptr<const c::GameData>,g::Mover&,g::Buyer&,g::ClickClock*)
             ->std::unique_ptr<g::Outfitter>{return std::make_unique<MockOutfitter>(outfit);};
         children.crafter=[this](std::shared_ptr<const c::GameData>,g::Buyer&)
             ->std::unique_ptr<g::Crafter>{return std::make_unique<MockCrafter>(craft);};
+        children.squad=[this](std::shared_ptr<const c::GameData>)->std::unique_ptr<g::Squad>{
+            auto made=std::make_unique<MockSquad>(squad_calls,in_team);squad=made.get();return made;};
+        if(follow)children.follower=[](std::shared_ptr<const c::GameData>,g::social::FollowPorts)
+            ->std::unique_ptr<g::social::Follower>{return std::make_unique<MockFollower>();};
         children.pirate=[this](std::shared_ptr<const c::GameData> d,g::quest::Ports p)->std::unique_ptr<g::Activity>{
-            pirate_ports=bool(d)&&p.crafter!=nullptr&&p.squad!=nullptr;return std::make_unique<MockPirate>(pirate);};
+            pirate_ports=bool(d)&&p.crafter!=nullptr&&p.squad==squad;
+            return std::make_unique<MockPirate>(pirate);};
         children.army=[](std::shared_ptr<const c::GameData> d,g::quest::Ports p){return g::quest::make_army(std::move(d),p);};
         brain=g::brain_detail::make_brain(config,std::make_shared<Data>(),children);
         receiver.world.bind({{1,{I(17)}},{4,{I(3)}},{5,{I(25)}},{12,{I(6)}},{13,{I(100)}},{14,{I(100)}},{16,{I(100)}},
@@ -147,6 +171,15 @@ int main(int argc,char** argv){try{
     {   // activity_pirate tắt: không chọn, không bật Hải Tặc.
         Rig r;r.brain->set_behavior_config(behavior());(void)r.tick();
         check(r.brain->activity()=="main_quest"&&!r.pirate.active&&r.pirate.ticks==0,"tắt thì không chạy Hải Tặc");
+    }
+    {   // Đội tự lập: nhận config, gói, mất kết nối như mọi con, bộ não không tick. Đang ở đội đó thì không đi theo đội trưởng.
+        Rig r(true);r.brain->set_behavior_config(behavior(R"({"activity_pirate": true, "activity_order": ["pirate", "main_quest"]})"));
+        (void)r.tick();check(r.brain->activity()=="follow_leader"&&!r.pirate.active,"đội của người vận hành: đi theo đội trưởng");
+        r.in_team=true;(void)r.tick();check(r.brain->activity()=="pirate"&&r.pirate.active,"đội tự lập: Hải Tặc tự đi, không đi theo");
+        r.with([&](c::GameIo& io){r.brain->observe({139,{}},{},io);return 0;});
+        r.brain->interrupted([](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;});
+        check(r.squad_calls.configs==1&&r.squad_calls.observed==1&&r.squad_calls.interrupted==1&&r.squad_calls.ticks==0,
+              "Squad nhận config, gói, mất kết nối; bộ não không tick");
     }
     {   // Thứ tự mặc định khi bật cả ba; đối chiếu thao tác treo như Nghĩa Quân.
         check(g::brain_detail::ranked_activities(*behavior(R"({"activity_army": true, "activity_pirate": true})"))==

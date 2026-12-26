@@ -18,6 +18,7 @@
 #include <ktmcore/gameplay/combat_state.hpp>
 #include <ktmcore/gameplay/motion.hpp>
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <utility>
 
@@ -164,8 +165,10 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Outfitter> outfitter_;
     std::unique_ptr<Crafter> crafter_;
     std::unique_ptr<Gatherer> gatherer_;   // contract hái vật: quest giao việc và tick, bộ não không tick
+    std::unique_ptr<Squad> squad_;         // đội tự lập: Hải Tặc giao việc và tick, bộ não không tick
     std::unique_ptr<Activity> main_quest_;
     std::unique_ptr<Activity> army_;
+    std::unique_ptr<Activity> pirate_;
     std::unique_ptr<Capability> party_;
     std::unique_ptr<social::Follower> follower_;
     std::unique_ptr<Capability> clan_;
@@ -181,8 +184,10 @@ class GameBrain final : public contracts::Brain {
     bool outfit_turn_=false;   // lượt vừa rồi là của Outfitter và chưa hoạt động nào chen vào
     std::vector<Capability*> all()const{
         return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),gatherer_.get(),main_quest_.get(),army_.get(),party_.get(),follower_.get(),clan_.get()};
+                crafter_.get(),gatherer_.get(),squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get()};
     }
+    // Mọi hoạt động bộ não chọn được. Thêm hoạt động mới thì thêm vào đây và all().
+    std::array<Activity*,3> every_activity()const{return {main_quest_.get(),army_.get(),pirate_.get()};}
     bool busy_except(const Capability* skip)const{
         for(const auto* c:all())if(c!=skip&&c->status().busy)return true;
         return false;
@@ -207,6 +212,11 @@ public:
         main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),gatherer_.get()});
         if(children.army)army_=children.army(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
         if(!army_)throw std::runtime_error("army activity unavailable");
+        squad_=children.squad?children.squad(data):social::make_squad(data);
+        if(!squad_)throw std::runtime_error("squad unavailable");
+        const quest::Ports pirate{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),nullptr,squad_.get()};
+        pirate_=children.pirate?children.pirate(data,pirate):quest::make_pirate(data,pirate);
+        if(!pirate_)throw std::runtime_error("pirate activity unavailable");
         data_=data;
         party_=children.party?children.party(data,{""}):social::make_party(data,{""});
         social::FollowPorts follow{*mover_,[this](int from,contracts::Point here,int to,int level){
@@ -234,10 +244,9 @@ public:
         if(r!=TickResult::idle)return TickResult::working;
         return {};
     }
-    // Hoạt động có id đó (chính tuyến hoặc Nghĩa Quân), nullptr nếu không có.
+    // Hoạt động có id đó, nullptr nếu không có.
     Activity* activity_by_id(const std::string& id)const{
-        if(id==main_quest_->id())return main_quest_.get();
-        if(id==army_->id())return army_.get();
+        for(auto* a:every_activity())if(a->id()==id)return a;
         return nullptr;
     }
     Activity* running()const{return activity_by_id(activity_);}
@@ -336,19 +345,18 @@ public:
         }
         for(auto* child:{party_.get(),clan_.get()})
             if(auto r=social_turn(*child,io))return *r;
-        // Theo đội trưởng: hoạt động chỉ làm xong việc dở, không Outfitter, không chọn hoạt động. Follower còn bận
+        // Theo đội trưởng, trừ khi đang ở đội tự lập (Hải Tặc tự lo việc đi): hoạt động chỉ làm xong việc dở, không Outfitter, không chọn hoạt động. Follower còn bận
         // (vừa thôi theo, đang dừng Mover) thì tick cho nó dừng hẳn.
-        if(follower_->following(io)){
+        if(!squad_->view(io).in_team&&follower_->following(io)){
             if(!follow_logged_){
                 std::cout<<"activity=follow_leader\n"<<std::flush;
                 follow_logged_=true;activity_="follow_leader";
             }
-            main_quest_->set_active(false);
-            army_->set_active(false);
-            Capability& turn=main_quest_->status().busy?static_cast<Capability&>(*main_quest_):
-                             army_->status().busy?static_cast<Capability&>(*army_):*follower_;
-            const auto r=turn.tick(io);
-            if(r==TickResult::failed)return failed(turn);
+            Capability* turn=nullptr;
+            for(auto* a:every_activity()){a->set_active(false);if(!turn&&a->status().busy)turn=a;}
+            if(!turn)turn=follower_.get();
+            const auto r=turn->tick(io);
+            if(r==TickResult::failed)return failed(*turn);
             return TickResult::working;
         }
         if(follow_logged_){
@@ -390,11 +398,10 @@ public:
                 std::cout<<"activity="<<(chosen.empty()?"none":chosen)<<"\n"<<std::flush;
                 activity_=chosen;activity_known_=true;
             }
-            main_quest_->set_active(activity_==main_quest_->id());
-            army_->set_active(activity_==army_->id());
+            for(auto* a:every_activity())a->set_active(activity_==a->id());
         }
         // Hoạt động không được chọn mà còn bận (hành động đang chờ server) thì làm cho xong.
-        for(Activity* a:{main_quest_.get(),army_.get()}){
+        for(auto* a:every_activity()){
             if(a==running()||!a->status().busy)continue;
             const auto r=a->tick(io);
             if(r==TickResult::failed)return failed(*a);

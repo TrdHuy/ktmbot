@@ -1,5 +1,5 @@
 // Tiêu chí xong của contract đội Hải Tặc: MonsterSpawn::max_hp đọc MaxHP từ KT_Monster/Monsters.xml, kể cả quái không thường.
-// Khung config thu nhỏ như army_load_test. Tắt mặc định sau cờ KTMBOT_PIRATE_CRITERIA.
+// Khung config thu nhỏ như army_load_test.
 #include "../contract/gamedata.hpp"
 #include <cstdlib>
 #include <filesystem>
@@ -33,6 +33,8 @@ static std::string monsters_on_map(int code) {
     return R"(<?xml version="1.0" encoding="utf-8"?><Map><Monsters>
   <Monster ID="11" Code=")" + std::to_string(code) + R"(" X="30" Y="50" Radius="15" Num="20" />
   <Monster ID="12" Code=")" + std::to_string(code) + R"(" X="50" Y="30" Radius="15" Num="5" />
+  <Monster ID="13" Code="9001" X="50" Y="30" Radius="15" Num="1" />
+  <Monster ID="14" Code="9002" X="50" Y="30" Radius="15" Num="1" />
 </Monsters></Map>)";
 }
 
@@ -40,6 +42,7 @@ static std::string monster_catalog(int code, const char* name) {
     return R"(<?xml version="1.0" encoding="utf-8"?><Config><Monsters>
   <Monster ID=")" + std::to_string(code) + R"(" Name=")" + name + R"(" MonsterType="4" MaxHP="507800" Level="5" />
   <Monster ID="9001" Name="Boss" MonsterType="1" Level="9" />
+  <Monster ID="9002" Name="Hỏng" MonsterType="1" MaxHP="nhiều" Level="9" />
 </Monsters></Config>)";
 }
 
@@ -99,6 +102,10 @@ int main() {
     if (data) {
         const auto spawns = data->spawns(2010);
         check(!spawns.empty() && spawns[0].max_hp == 507800 && !spawns[0].ordinary, "MaxHP của quái không thường");
+        for (int code : {9001, 9002}) {
+            const auto unknown = data->spawns(code);
+            check(!unknown.empty() && unknown[0].max_hp == 0, "MaxHP thiếu hoặc hỏng: 0, vẫn nạp được");
+        }
     }
     fs::remove_all(root);
     if (failures == 0) std::cout << "gamedata-monster-hp=PASS\n";
