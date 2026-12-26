@@ -114,6 +114,18 @@ Contract B5 (Nghĩa Quân, AGENTS của quest mục "Nghĩa Quân (contract B5)"
   và được tick; Nghĩa Quân không sẵn sàng thì chọn `main_quest`; đang bận thì giữ; nhận config, gói server và
   `interrupted` như mọi con.
 
+Contract Hải Tặc (AGENTS của quest mục "Hải Tặc (contract Hải Tặc)"):
+
+- Dựng thêm `pirate_ = quest::make_pirate(...)` với cùng cổng như `army_`, qua `brain_detail::Children::pirate` (cùng kiểu với
+  `Children::army`). `pirate_` có trong `all()` và mọi chỗ bộ não đang xét `army_`: `activity_by_id`, `set_active`, tick hoạt
+  động còn bận, và tắt khi đi theo đội trưởng. PR cài đặt đổi các chỗ đó thành danh sách hoạt động để thêm Thương Hội không
+  phải sửa lại từng chỗ.
+- Thứ tự mặc định giữ `activity_order`: chính tuyến, Nghĩa Quân, rồi Hải Tặc. Hải Tặc WEAK hoặc STOP thì không sẵn sàng, nên các
+  hoạt động khác chạy tiếp và bot vẫn ở trong game.
+- `judge_intent`: `pirate.talk`, `pirate.accept` như `army.talk`, `army.accept`; `pirate.turnin`, `pirate.cancel` như `army.turnin`,
+  `army.cancel` (bảng "Contract thao tác treo").
+- Tiêu chí xong (cờ `KTMBOT_PIRATE_CRITERIA`): `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_pirate_criteria`).
+
 Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md`):
 
 - Dựng thêm qua `brain_detail::Children` (để test thay bằng bản giả): `party` (`social::make_party(data, {""})`, chế
@@ -184,7 +196,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `b1.move.portal`, `movement.travel` | Map đặt trước khi gửi 123 (`ClientManager.cs:2067-2068, 2100`) | Không; Xa Phu có giá thì mất tiền | Map bằng `destination` / `to-map` | Map khác đích và `price` là 0 (cổng: luôn miễn phí) | Xa Phu có `price` khác 0 và map khác đích |
 | `b1.combat.cast`, `b1.recover.sit` | Không báo đòn cũ | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
 | `b1.revive.town` | Máu | Không | Máu > 0 | Máu = 0, bộ não hồi sinh lại | |
-| `*.npc-open`, `*.shop-open`, `*.shop-select`, `main.quest.open`, `main.quest.offer`, `main.quest.turnin`, `army.talk`, `army.accept` | Hội thoại đóng cùng phiên; Nghĩa Quân đọc lại danh sách nhiệm vụ | Không | | Luôn luôn | |
+| `*.npc-open`, `*.shop-open`, `*.shop-select`, `main.quest.open`, `main.quest.offer`, `main.quest.turnin`, `army.talk`, `army.accept`, `pirate.talk`, `pirate.accept` | Hội thoại đóng cùng phiên; Nghĩa Quân, Hải Tặc đọc lại danh sách nhiệm vụ | Không | | Luôn luôn | |
 | `b1.loot.take`, `loot.gather` | Túi | Không | Số món tăng so với `item-count-before` / `have` | Số món không tăng | |
 | `b4.food.use`, `b1.potion.use` | Túi (`KT_TCPHandler_NPCAndItem.cs:619-752`) | Mất thêm một món | Dòng túi `db` còn `count-before - 1` (hết dòng khi `count-before` là 1) | Dòng `db` còn đúng `count-before` | Khác |
 | `main.quest.use-item` | Túi | Mất thêm một món | Số món bằng `before-count - 1` | Bằng `before-count` | Khác |
@@ -195,7 +207,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `economy.craft` | Túi (`ItemCraftingManager.cs:234, 247, 306`): nguyên liệu mất ngay, đồ tạo sau | Mất nguyên liệu | Số món `item` lớn hơn `have` | Số món không đổi và mọi `materials` còn đúng số trước khi chế | Nguyên liệu đã mất mà chưa có đồ, hoặc thiếu khóa |
 | `main.quest.accept` | Danh sách nhiệm vụ đang làm và đã xong | Server từ chối nhận hai lần | `task` đang làm hoặc đã xong | Không có | |
 | `main.quest.complete`, `main.quest.answer` | Như trên (`MainTaskManager.cs:659`) | Server từ chối trả hai lần | Hết nhiệm vụ `db` và `task` đã xong | Còn nhiệm vụ `db` đang làm | Hết `db` mà `task` chưa có trong danh sách đã xong |
-| `army.turnin`, `army.cancel` | Danh sách nhiệm vụ đang làm; server không báo nhiệm vụ ngày đã xong | Server từ chối vì nhiệm vụ không còn | `task` không còn đang làm | `task` còn đang làm | `task` là 0 |
+| `army.turnin`, `army.cancel`, `pirate.turnin`, `pirate.cancel` | Danh sách nhiệm vụ đang làm; server không báo nhiệm vụ ngày đã xong | Server từ chối vì nhiệm vụ không còn | `task` không còn đang làm | `task` còn đang làm | `task` là 0 |
 | `build.join_faction` | Phái | Server từ chối vào hai lần | Phái bằng `faction` | Phái = 0 | Phái khác |
 | `build.potential`, `build.skills` | Builder hỏi lại điểm còn trước mỗi lần cộng | Server chỉ cho cộng số điểm còn | | Luôn luôn | |
 | `b6.party`, `b6.clan` | Tổ đội, gia tộc hỏi lại trong phiên | Không | | Luôn luôn | |

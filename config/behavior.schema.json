@@ -3,12 +3,13 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 10,
+  "x-version": 11,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
     {"id": "hoat_dong", "label": "Hoạt động"},
     {"id": "nghia_quan", "label": "Nghĩa Quân"},
+    {"id": "hai_tac", "label": "Hải Tặc"},
     {"id": "phat_trien", "label": "Phát triển nhân vật: phái, nhánh, điểm"},
     {"id": "thuc_an", "label": "Thức ăn"},
     {"id": "binh", "label": "Bình thuốc"},
@@ -85,6 +86,51 @@
       "type": "integer", "x-group": "nghia_quan", "x-kind": "behavior", "minimum": 60000, "maximum": 86400000, "x-unit": "ms",
       "x-label": "Chờ trước khi quay lại NPC Nghĩa Quân",
       "description": "Khi server không giao nhiệm vụ (hết lượt hôm nay, chưa đủ cấp hoặc chưa vào phái), khi đạt army_max_per_day, hoặc khi giữ nhiệm vụ không làm được (skip), bot thôi Nghĩa Quân trong khoảng này rồi mới về NPC xét lại. Server đặt lại lượt khi sang ngày theo giờ máy chủ (KTLogic.cs:1133-1152, gọi mỗi nhịp ở ClientManager.cs:4327); bot không biết múi giờ máy chủ nên xét lại theo khoảng này."
+    },
+    "activity_pirate": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Làm nhiệm vụ Hải Tặc",
+      "description": "Bật hoạt động truy nã Hải Tặc: nhận nhiệm vụ ở NPC của các nhiệm vụ TaskClass 4 trong SystemTasks.xml, hạ hải tặc được giao rồi về trả. Server chỉ cho nhận từ cấp 50, uy danh 20 và khi đã vào phái (PirateTaskManager.cs:271-347). Tắt thì bot làm xong hành động đang chờ server rồi thôi."
+    },
+    "pirate_max_per_day": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 0, "maximum": 6, "x-unit": "lượt",
+      "x-label": "Số lượt Hải Tặc mỗi ngày",
+      "description": "Bot thôi nhận khi số lượt đã dùng hôm nay đạt số này. Server cho 6 lượt mỗi ngày, trả xong và hủy đều mất một lượt (PirateTaskManager.cs:293, 556-562, 788-790); NPC ghi số lượt còn lại. 0 là làm tới khi hết lượt."
+    },
+    "pirate_unfit": {
+      "type": "string", "x-group": "hai_tac", "x-kind": "behavior", "enum": ["cancel", "skip"], "x-enum-labels": {"cancel": "Hủy để server giao nhiệm vụ khác (mất 1 lượt)", "skip": "Giữ nhiệm vụ, tạm thôi Hải Tặc"},
+      "x-label": "Gặp nhiệm vụ không làm được",
+      "description": "Nhiệm vụ không làm được là loại mục tiêu chưa hỗ trợ, không có đường tới map hoặc map quá nguy hiểm so với cấp. cancel thì hủy ở NPC, mất một lượt. skip thì giữ nhiệm vụ và xét lại sau pirate_recheck_ms. Thua hải tặc không thuộc trường hợp này: xem pirate_lose_max."
+    },
+    "pirate_cancel_max": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 0, "maximum": 6, "x-unit": "lần",
+      "x-label": "Số lần hủy mỗi ngày",
+      "description": "Trần số lần hủy nhiệm vụ không làm được trong một ngày, vì mỗi lần hủy mất một lượt. Bot tự đếm (server không báo số lần hủy) và đếm lại khi số lượt còn lại tăng, tức là đã sang ngày. Hết số này thì xử lý như skip. 0 là không bao giờ hủy."
+    },
+    "pirate_recheck_ms": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 60000, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Chờ trước khi quay lại NPC Hải Tặc",
+      "description": "Khi hết lượt, server không giao nhiệm vụ, giữ nhiệm vụ không làm được hoặc chờ mãi không thấy hải tặc, bot thôi Hải Tặc trong khoảng này rồi mới xét lại. Bot không biết múi giờ máy chủ nên xét lại theo khoảng này."
+    },
+    "pirate_wait_max_ms": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 60000, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Chờ hải tặc xuất hiện tối đa",
+      "description": "Tới chỗ hải tặc mà không thấy con nào còn sống liên tục quá khoảng này thì bot tạm thôi, không tính là thua. Mỗi hải tặc chỉ có một con, dùng chung với mọi người chơi, chết 300 giây sau mới có lại (Timeslot trong Monsters.xml của map)."
+    },
+    "pirate_fight_max_ms": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 60000, "maximum": 14400000, "x-unit": "ms",
+      "x-label": "Một trận đánh tối đa",
+      "description": "Từ đòn đầu của bot trúng hải tặc, quá khoảng này mà nó chưa chết thì tính là một lần thua và bot dừng đánh. Hải tặc hồi máu mỗi 5 giây nên bot quá yếu sẽ đánh mãi không xong (MonsterDeadHelper.cs:204-226)."
+    },
+    "pirate_lose_max": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 1, "maximum": 20, "x-unit": "lần",
+      "x-label": "Thua mấy lần thì đi nâng sức mạnh",
+      "description": "Thua là chết giữa trận hoặc quá pirate_fight_max_ms. Thua cùng một nhiệm vụ từng này lần thì bot giữ nhiệm vụ, thôi Hải Tặc để hoạt động khác lên cấp, mua và cường hóa đồ; chỉ đánh lại khi đã mạnh hơn lúc thua (cấp, máu tối đa hoặc đồ đang mặc). Mỗi lần thua ghi log cấp, đồ, sát thương gây ra và nhận vào."
+    },
+    "pirate_round_max": {
+      "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 1, "maximum": 20, "x-unit": "đợt",
+      "x-label": "Thua mấy đợt thì dừng hẳn",
+      "description": "Một đợt là pirate_lose_max lần thua. Đã mạnh lên và đánh lại mà vẫn thua đủ từng này đợt với cùng một nhiệm vụ thì bot dừng hẳn Hải Tặc, báo lý do kèm số liệu, chờ người vận hành đổi config hoặc bật lại bot."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",

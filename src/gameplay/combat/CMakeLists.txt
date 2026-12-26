@@ -49,3 +49,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_dash_blocked COMMAND ktmbot-gameplay-combat-dash-blocked-test)
 endif()
+# Tiêu chí xong của contract Hải Tặc (HuntGoal::special). Cờ khai báo ở libs/gametypes/CMakeLists.txt; PR cài đặt bỏ điều kiện.
+if(BUILD_TESTING AND KTMBOT_PIRATE_CRITERIA)
+  add_executable(ktmbot-gameplay-combat-pirate-criteria-test tests/pirate_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-pirate-criteria-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-pirate-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_pirate_criteria COMMAND ktmbot-gameplay-combat-pirate-criteria-test)
+endif()
