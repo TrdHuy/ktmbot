@@ -50,6 +50,8 @@ OPERATIONS = {'b1.move': 'đi bộ', 'b1.move.portal': 'qua cổng', 'movement.t
               'main.quest.use-item': 'dùng vật phẩm', 'main.quest.turnin': 'trả nhiệm vụ', 'main.quest.complete': 'hoàn thành nhiệm vụ',
               'economy.buy': 'mua', 'main.quest.buy-item': 'mua', 'main.supply.buy-food': 'mua thức ăn', 'economy.sell': 'bán',
               'economy.equip': 'mặc đồ', 'economy.enhance': 'cường hóa', 'economy.craft': 'chế đồ', 'b1.revive.town': 'hồi sinh về thành'}
+# Ăn, uống không phải là chơi: bot đứng im vẫn ăn đều (KiemTheMobile#298).
+SELF_CARE = ('b4.food.use', 'b1.potion.use')
 
 
 def unresolved(db):
@@ -355,12 +357,17 @@ class Source:
             rows = db.execute(
                 'SELECT b.*,l.worker AS owner,COALESCE(l.expires,0) AS expires FROM bots b '
                 'LEFT JOIN leases l ON l.bot_id=b.id ORDER BY b.id').fetchall()
-            totals, newest = {}, {}
+            totals, newest, played = {}, {}, {}
             for r in db.execute('SELECT bot_id,operation,status,COUNT(*) AS n,MAX(rowid) AS last FROM intents GROUP BY 1,2,3'):
                 totals.setdefault(r['bot_id'], {}).setdefault(r['operation'], {})[r['status']] = r['n']
                 newest[r['bot_id']] = max(newest.get(r['bot_id'], 0), r['last'])
+                if r['operation'] not in SELF_CARE:
+                    played[r['bot_id']] = max(played.get(r['bot_id'], 0), r['last'])
             intents = {bot: db.execute('SELECT * FROM intents WHERE rowid=?', (row,)).fetchone()
                        for bot, row in newest.items()}
+            # Thao tác chơi gần nhất; chưa từng chơi mà chỉ ăn, uống thì tính từ lần ăn, uống đầu tiên.
+            played = {bot: db.execute('SELECT at_ms FROM intents WHERE rowid=?', (played[bot],)).fetchone()[0] if bot in played else
+                      db.execute('SELECT MIN(at_ms) FROM intents WHERE bot_id=?', (bot,)).fetchone()[0] for bot in newest}
             traced = self.traced(db, rows)
             left = unresolved(db)
             settled = {}
@@ -385,7 +392,7 @@ class Source:
                 'role': row['role_id'] or None, 'profile': row['profile'], 'desired': row['desired'],
                 'status': row['status'], 'updated_at': row['updated_at'], 'owned': row['expires'] > now,
                 'level': max(levels) if levels else None, 'xp': known.get('xp'),
-                'map': worker.maps.get(bot) or known.get('map'), 'task': None, 'action': None,
+                'map': worker.maps.get(bot) or known.get('map'), 'task': None, 'action': None, 'played_at': played.get(bot),
                 # Normal while a worker owns the bot (a step waits for its server reply), unresolved once nobody does.
                 'stuck': left.get(bot, []) if row['expires'] <= now or row['status'] == 'quarantined' else [],
                 'ended': worker.ended.get(bot), 'trace': traced.get(bot, False),
@@ -670,8 +677,11 @@ class Source:
                 add('error', f'Mất kết nối ({text}). Tắt rồi bật bot để vào lại game', bot['id'])
             elif bot['state'] == 'lost' and out['worker']:
                 add('warn', 'Chưa được worker nào nhận', bot['id'])
-            elif bot['state'] == 'online' and bot['action'] and now - bot['action']['at'] > self.idle_seconds * 1000:
-                add('warn', f"Không có hành động mới trong {int((now - bot['action']['at']) / 60000)} phút", bot['id'])
+            elif bot['state'] == 'online' and bot['played_at'] and now - bot['played_at'] > self.idle_seconds * 1000:
+                text = f"Không có thao tác chơi nào trong {int((now - bot['played_at']) / 60000)} phút (không tính ăn, uống)"
+                if bot['blocked']:
+                    text += f". {bot['blocked']['reason']}, từ {datetime.fromtimestamp(bot['blocked']['since'] / 1000):%H:%M:%S %d/%m}"
+                add('warn', text, bot['id'])
             if bot['stuck']:
                 add('warn', f"Có {len(bot['stuck'])} thao tác chưa rõ kết quả: {describe(bot['stuck'])}. " + (
                     'Trạng thái server không đủ để kết luận: bấm Dừng, kiểm nhân vật rồi gỡ ở trang của bot' if bot['state'] == 'quarantined' else

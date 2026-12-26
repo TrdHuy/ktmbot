@@ -34,6 +34,14 @@ Server im lặng tới hết hạn ở một bước chính tuyến thì không 
 ở nhịp kế; vẫn im lặng thì mỗi lần nghỉ thêm một `reply_ms`. Server đã báo xong nhiệm vụ mà thưởng không khớp `QuestDef` tới hết hạn
 thì tính là đã trả, biên nhận ghi `rewards=not-as-configured`.
 
+### Hunter đánh không lại (KiemTheMobile#298)
+
+`Hunter::hunt` trả `false` thì chính tuyến nghỉ: `ready()` sai để bộ não chọn hoạt động khác đang bật, log
+`main-quest=REST task= progress= retry-ms= reason=`. Nghỉ `20 × reply_ms`, nghỉ lại ở cùng nhiệm vụ và tiến độ thì lâu gấp đôi, tối đa
+8 lần mức đầu. Lên cấp hoặc đổi config thì thử lại ngay. Không có hoạt động nào khác thì thôi nghỉ sau `reply_ms` và săn tiếp (Hunter đi tìm
+con khác), không đứng im. Nghĩa Quân coi là nhiệm vụ không làm được (`army_unfit`) và giữ kết luận đó tới khi hủy xong hoặc hết lần
+tạm thôi.
+
 ### Nhiệm vụ vào phái (TaskType 9, contract B3)
 
 `supported(QuestTarget::join_faction)` trả true. Handler chung, không riêng nhiệm vụ 136:

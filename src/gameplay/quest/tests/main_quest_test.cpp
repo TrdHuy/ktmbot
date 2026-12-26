@@ -17,14 +17,14 @@ static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra="")
 }
 
 struct MockHunter final : g::Hunter {
-    std::vector<g::HuntGoal> goals;unsigned stops=0;
-    bool hunt(const g::HuntGoal& h)override{goals.push_back(h);return true;}
+    std::vector<g::HuntGoal> goals;unsigned stops=0;bool accept=true;
+    bool hunt(const g::HuntGoal& h)override{goals.push_back(h);return accept;}
     void stop()override{++stops;}
     std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {};}
+    c::CapabilityStatus status()const override{return {false,accept?"":"đánh không lại quái 2201"};}
 };
 struct MockBuyer final : g::Buyer {
     std::vector<g::PurchaseGoal> goals;
@@ -210,6 +210,23 @@ int main(){try{
     {   // Tắt hoạt động: không bắt đầu việc mới.
         Rig r(data(c::QuestTarget::kill_monster));r.w.bind(35,400,400,active(0));r.quest->set_active(false);r.w.tick(*r.quest);
         check(r.hunter.goals.empty()&&r.quest->status().reason=="activity switched off","tắt thì không săn");
+    }
+    {   // KiemTheMobile#298: Hunter đánh không lại thì nghỉ chính tuyến để bộ não chọn việc khác, hết hạn hoặc lên cấp thì thử lại.
+        Rig r(data(c::QuestTarget::kill_monster));r.w.bind(35,400,400,active(0));
+        const auto ready=[&]{return r.w.with([&](c::GameIo& io){return r.quest->ready(io);});};
+        r.hunter.accept=false;r.w.tick(*r.quest);
+        check(r.hunter.goals.size()==1&&!ready()&&r.quest->status().reason=="đánh không lại quái 2201","nghỉ, nói rõ lý do");
+        for(int i=0;i<5;++i)r.w.tick(*r.quest);
+        check(r.hunter.goals.size()==1,"đang nghỉ thì không quay lại đánh");
+        r.w.receiver.world.character.role.set(5,I(6));check(ready(),"lên cấp: thử lại ngay");
+        r.w.receiver.world.character.role.set(5,I(5));check(!ready(),"chưa lên cấp: còn nghỉ");
+        r.w.now+=20*3000;check(ready(),"hết hạn thì thử lại");
+        r.quest->set_active(true);r.w.tick(*r.quest);check(r.hunter.goals.size()==2&&!ready(),"vẫn không lại");
+        r.w.now+=20*3000;check(!ready(),"lần sau nghỉ lâu gấp đôi");
+        // Không có hoạt động nào khác: bộ não vẫn gọi chính tuyến ở trạng thái tắt. Chờ một reply_ms rồi săn tiếp, không đứng im.
+        r.quest->set_active(false);const auto from=r.w.now;
+        for(int i=0;i<40&&!ready();++i)r.w.tick(*r.quest);
+        check(ready()&&r.w.now-from<=3000+2*600,"không có việc khác: đứng chờ nhiều nhất một reply_ms");
     }
     {   // Chưa nhận config hành vi và thiếu GameData: dừng hẳn.
         Rig r(data(c::QuestTarget::kill_monster),"",true,false);r.w.bind(35,1,1);
