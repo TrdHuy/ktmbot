@@ -25,7 +25,7 @@ Port bên nhận khung `FrameTap`/`FrameSink` (§8 quy tắc 8): worker đưa m�
 
 Dòng log worker in (dashboard và script QA đọc): `worker-ready=PASS worker=<id> core-api=<n> max_sessions=<n> io_threads=1`,
 `worker-heartbeat=OK active= online= pending-auth=`, `activity=<id|none> bot=<id>`, `bot-session=...` (mục "Nhật ký vòng đời phiên"),
-`bot-draining=<id>`, `bot-stopped=<id>`, `worker-fenced=<id>`, `brain-failed=<id> reason=`, `worker-bot=<id> ...`, `worker-summary=PASS|FAIL`,
+`bot-draining=<id>`, `bot-stopped=<id>`, `bot-control=<trạng thái> bot=<id>` (mục "Người điều khiển bot"), `worker-fenced=<id>`, `brain-failed=<id> reason=`, `worker-bot=<id> ...`, `worker-summary=PASS|FAIL`,
 `behavior-config=APPLIED bot=<id> sha=<sha>`, `behavior-config=INVALID bot=<id> origin=<nguồn> key=<khóa> reason=<lý do>`.
 
 ## Dừng khi xong việc (KiemTheMobile#280)
@@ -39,6 +39,116 @@ Dòng log worker in (dashboard và script QA đọc): `worker-ready=PASS worker=
   lease được trả, rồi mới ghi trạng thái cuối (`/pause`, `/stop`).
 - Worker không tự bỏ chờ. Bot kẹt thì người vận hành bấm **Dừng ngay** (`/stop`).
 - Log `bot-draining=<id>` khi phải chờ, `bot-stopped=<id>` khi đã đóng phiên.
+
+## Người điều khiển bot (KiemTheMobile#294)
+
+Người xem trên web lái nhân vật trên chính phiên của bot, rồi trả lại. Không đăng nhập lại, không đổi `desired`. Kiểu và mã:
+`libs/gametypes/src/contract/control.hpp`. Đường đi của một gói:
+
+`trình duyệt → dashboard (đổi vé) → hub viewer (loopback) → FrameSink::take_control_requests → worker → GameConnection::relay → GameServer`
+
+Chiều về không đổi: mọi khung server vẫn qua session, bộ não (`observe`) và kênh xem.
+
+### Máy trạng thái
+
+Chỉ worker đổi trạng thái, vì chỉ worker biết lúc nào giữa hai thao tác. Mỗi bot một trạng thái; bot khác không bị ảnh hưởng.
+
+| Trạng thái | Worker làm gì | Ra khỏi trạng thái |
+|---|---|---|
+| `bot` | Như hôm nay | Nhận `take`: đủ điều kiện nhận thì sang `yielding`, không thì báo mã từ chối |
+| `yielding` | Gọi `brain->yield_control(true)`. `StartIntent` ném `StoreBusy("đang nhường người điều khiển")`, vẫn tick và vẫn đóng thao tác dở. Đây là cách chờ của `desired=draining` (#280), nhưng `desired` không đổi | Bot nghỉ và không có gói 162 đang chờ: `human`. Quá `control_yield_ms`, `give_back` hoặc `lost`: gọi `yield_control(false)`, về `bot` |
+| `human` | Không gọi `tick` của bộ não, vẫn gọi `observe`, `region_entered` và `set_behavior_config`. Mỗi `packet` đúng key đi qua `relay`. Session tự gửi 23, 106, 124 | `give_back`, hết `control_link_grace_ms`, hết `control_idle_ms`: `returning` |
+| `returning` | Bỏ mọi gói của người. Gọi `settle_control` mỗi vòng. Trả true thì `yield_control(false)`, `control_returned(io)` rồi tick lại | `bot` |
+
+"Bot nghỉ" là `at_rest` của #280 cộng với pha `online`: mọi kết quả đã vào kho và `Store::unresolved_intents` rỗng.
+
+Điều kiện nhận `take`, xét theo thứ tự:
+
+| Tình huống | Kết quả |
+|---|---|
+| Đã có người giữ, key khác | `taken` (cả lúc người đó đang mất kết nối) |
+| Đã có người giữ, đúng key | Nối lại: giữ nguyên trạng thái, `linked = true` |
+| `desired` khác `online` | `stopping` |
+| Phiên không `online` | `not_in_game`. Đang đổi map thì vẫn nhận, chờ trong `yielding` |
+| `returning` | `busy` |
+| Còn thao tác treo từ trước (bot bị cách ly và `unresolved_intents` không rỗng) | `quarantined`. Người chơi sẽ làm đổi túi, tiền, nhiệm vụ, nên sau đó không đối chiếu được thao tác treo nữa |
+| Bot bị cách ly mà không còn thao tác treo | Nhận ngay. Trả lại thì bot vẫn cách ly và đứng yên như trước |
+
+**Hết giờ chờ mà còn thao tác dở thì từ chối, không cắt ngang.** Mã `busy`, bot chơi tiếp. Lý do: cắt ngang để lại thao tác chưa rõ
+kết quả, người chơi lại làm đổi đúng những số liệu dùng để đối chiếu, nên bot sẽ bị cách ly sau khi nhận lại. Đi bộ và ngồi hồi có
+thể dài hơn 15 giây nên `yield_control(true)` phải dừng hai việc này. Các thao tác khác đều có hạn chờ server `reply_ms` (15 giây).
+
+### Trong lúc người điều khiển
+
+- Không ghi ý định nào vào `Store` cho thao tác của người: họ là người quyết định, bot không phải đối chiếu. `take_control_requests`
+  cũng không đổi `Store`, nên kho bận không làm chậm người chơi.
+- Trước mỗi gói gửi, worker kiểm lease như với gói của bot (mục "Giữ lease khi worker bị đứng").
+- `relay` trả mã khác `none`: báo `ControlNotice{packet = true}`, tối đa một lần mỗi giây cho mỗi mã. Không ngắt người chơi.
+- Vị trí 112: client gửi mỗi 800 ms nên worker không gọi `tick_scene`. Khi `linked = false` thì worker gọi `tick_scene` như lúc bot
+  rảnh, để server không coi nhân vật là treo.
+- Gói 162 (server tự chuyển map): client của người trả lời bằng 123. Quá 5 giây chưa ai trả lời, hoặc `linked = false`, thì worker gọi
+  `settle_control` một lần để session trả lời thay; trạng thái vẫn là `human`.
+- `lost`: `linked = false`, gọi `settle_control` để nhân vật đứng lại (giao dịch, gian hàng đang mở bị hủy), giữ chỗ `control_link_grace_ms`. Nối lại đúng key thì tiếp tục.
+- Hạn không thao tác tính từ gói cuối đã gửi thành công mà `control_packet_is_automatic` là false. `control_idle_ms` chạy cả khi mất
+  kết nối; hạn nào tới trước thì theo hạn đó.
+
+### Lúc trả lại
+
+| Nhân vật đang | Xử lý |
+|---|---|
+| Đi dở | `settle_control` gửi 413 tại vị trí cuối của người. Server thấy lệch thì kéo về bằng 161, World theo server |
+| Mở hội thoại, cửa hàng, túi | Không gửi gì: server không giữ khóa nào. Bộ não bỏ hội thoại cũ và tự bấm NPC lại khi cần |
+| Giao dịch, bày hàng | `settle_control` hủy cả hai rồi mới trả |
+| Đã chết | Trả ngay. Bộ não đã thấy 50010 qua `observe` nên hồi sinh như thường |
+| Đang chuyển map | Chờ session vào xong map mới (`online`) rồi mới trả; quá hạn thì phiên kết thúc như hôm nay |
+| Đã đổi nhiệm vụ, đồ, tiền, đội, ngựa, chế độ PK | Bộ não đọc lại từ World, không so với số liệu cũ. Không trả các thứ đó về như trước |
+
+### Khi có việc khác xen vào
+
+| Việc | Kết quả |
+|---|---|
+| Người vận hành `draining`, `paused`, `offline`, hoặc worker thoát | Kết thúc lượt với `stopped`, bỏ `returning`, rồi dừng bot theo luật hiện có. Không còn thao tác của bot nên `draining` đóng phiên ngay |
+| `draining` trong lúc `yielding` | Từ chối người xin với `stopping`, bot tiếp tục chờ dừng |
+| Mất lease | `stopped`. Không gửi thêm gói nào |
+| Kho bận, chưa biết còn lease không | Bỏ gói, báo `busy`; giữ trạng thái |
+| Server đóng phiên, mất mạng | `session_ended`, rồi `on_ended` như hôm nay. Bot ở `disconnected`, chờ người vận hành bật lại |
+| Bộ não ném lỗi trong `observe` lúc `human` | Cách ly như thường; người vẫn điều khiển tiếp |
+
+### Nhật ký và trạng thái
+
+Mỗi lần đổi trạng thái một dòng stdout và một dòng nhật ký loại `session` (`kJournalPrefixes`). Không ghi key, vé hay thân gói:
+
+| Lúc | Dòng |
+|---|---|
+| Nhận yêu cầu | `bot-control=yielding bot=<id> by=<ip>` |
+| Từ chối | `bot-control=refused bot=<id> by=<ip> code=<mã> waiting=<capability đang dở\|none>` |
+| Giao cho người | `bot-control=human bot=<id> by=<ip> waited-ms=<ms>` |
+| Mất kết nối, nối lại | `bot-control=link-lost bot=<id> by=<ip>`, `bot-control=link-back bot=<id> by=<ip>` |
+| Bắt đầu trả | `bot-control=returning bot=<id> by=<ip> code=<mã>` |
+| Bot chơi lại, hoặc lượt kết thúc vì phiên hết | `bot-control=bot bot=<id> by=<ip> code=<mã> held-ms=<ms> packets=<gói đã gửi> dropped=<gói bị bỏ> map=<map>` |
+
+`status` trong `Store` vẫn là `online`. Dashboard đọc các dòng này (`scripts/dashboard/README.md`). Trace gói tin ghi gói của người như
+gói của bot, vì chúng đi qua `on_sent`.
+
+### Tiêu chí xong
+
+`-DKTMBOT_CONTROL_CRITERIA=ON` build và chạy các test dưới đây; PR cài đặt bỏ cờ:
+
+- `module_worker_control_criteria` (`tests/control_criteria_test.cpp`): máy trạng thái, từ chối, mất kết nối, hết hạn, dừng bot;
+- `session_control_criteria`: `relay`, `settle_control` trên kết nối thật với server giả;
+- `viewer_control_criteria`: giao thức hub, client cũ, không vẽ hai lần;
+- `gameplay_control_criteria` (`tests/gameplay/control_criteria.cpp`): bộ não thật dừng khi nhường, lập lại kế hoạch từ chỗ mới;
+- `dashboard_control_criteria` (`tests/watch_control_test.py`): vé, `Origin`, chỉ xem thì không gửi được;
+- `scoped_brain` kiểm thêm `yield_control`, `control_returned` được lớp bọc chuyển tiếp.
+
+`tests/watch_test.py` có ca gửi dữ liệu rác từ trình duyệt và chờ kết nối vẫn mở; PR cài đặt đổi ca đó theo luật mới (đóng với mã 1002).
+
+Còn phải thêm ở PR cài đặt, vì cần bộ não đã cài: người làm đổi nhiệm vụ, túi, tiền rồi trả thì bộ não thật ra quyết định đầu tiên giống
+một bộ não mới; chết trong lúc người điều khiển rồi trả thì bot hồi sinh.
+
+Ca chơi thật trên server QA (người nghiệm thu làm): điều khiển lúc bot đang đi, đang đánh, đang ở cửa hàng; đi, đánh, nói chuyện NPC, mua đồ,
+qua cổng, chết và hồi sinh; đóng tab 40 giây; trả lại ở map khác. Người xem thứ hai thấy đúng suốt. Kiểm log server không có lần đăng nhập
+mới và không có `Disconnect!`.
 
 ## Config hành vi (contract config-hanh-vi)
 

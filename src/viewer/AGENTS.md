@@ -37,13 +37,126 @@ Gói nhiệm vụ cộng dồn: mỗi gói chỉ nói về một nhiệm vụ, n
 - Hủy (139 giá trị 1 = -1, hoặc 156): nhiệm vụ nhận trong phiên thì mọi khung của nó rời ảnh chụp; nhiệm vụ có từ
   104 thì giữ khung hủy.
 
+## Người điều khiển bot (KiemTheMobile#294)
+
+Dùng lại kết nối xem, không mở cổng hay hub mới. Hub chỉ chuyển yêu cầu: worker quyết định ai được điều khiển, session quyết định gói nào được
+gửi. Luật bản ghi ở cuối `contract/viewer.hpp`, máy trạng thái ở `src/worker/AGENTS.md`.
+
+### Trạng thái thêm cho người điều khiển
+
+Người bấm Điều khiển giữ nguyên kết nối đang xem nên đã có mọi thứ từ lúc mở trang. Ảnh chụp chỉ thiếu phần xảy ra trước lần vào map gần nhất:
+
+| Thứ cần có | Hôm nay | Cách bổ sung |
+|---|---|---|
+| Vị trí, hướng | Có: 107, 413, 112 của bot. Lúc nhường bot dừng bằng 413 nên hai bên cùng một chỗ | Thông báo loại 4 kèm `map`, `x`, `y` để client đối chiếu |
+| Đang vào map dở (123, 106, 124) | Có: 123 mở phần 3. Worker không giao quyền lúc này | Không cần |
+| Hội thoại, cửa hàng, bảng hồi sinh đang mở | Có: chúng luôn đến sau lần vào map, nằm ở phần 3 | Không cần |
+| Hồi chiêu | Thiếu nếu dùng chiêu trước khi đổi map | 45011 giữ bản mới nhất theo kỹ năng; 45024 xóa mọi 45011 trừ các mã nó liệt kê |
+| Hiệu ứng (buff) của nhân vật | Thiếu nếu nhận trước khi đổi map | 45015 của chính role: PacketType 1 giữ bản mới nhất theo kỹ năng, PacketType 0 xóa bản của kỹ năng đó |
+| Chế độ PK, trị PK, đang cưỡi ngựa | Thiếu nếu đổi trước khi đổi map | 151, 152, 50046 của chính role: giữ bản mới nhất theo lệnh |
+| Tổ đội | Thiếu nếu đội đổi trước khi đổi map | Client hỏi lại bằng 50020 ngay khi được điều khiển; server trả đủ đội |
+| Giờ máy chủ (hồi chiêu và buff tính theo giờ này) | Người xem không đồng bộ | Client gửi 831 ngay khi được điều khiển |
+
+Khung của người khác trong 45015, 151, 152, 50046 vẫn ở phần 3 như hôm nay.
+
+### Giao thức cho client
+
+Phần này đủ để làm phía ktmcli mà không đọc code của ktmbot. Kết nối là WebSocket `/watch/<bot>`, subprotocol `ktm-watch` như chế độ xem.
+Mỗi bản ghi: `[u8 loại][u32 LE độ dài nội dung][nội dung]`. Client gửi mỗi bản ghi trong đúng một message nhị phân, tối đa 65536 byte.
+
+**Client gửi**
+
+| Loại | Tên | Nội dung | Khi nào |
+|---|---|---|---|
+| 16 | HELLO | rỗng | Ngay sau khi mở kết nối. Không gửi thì không bao giờ nhận loại 4 |
+| 17 | TAKE | vé điều khiển (ASCII) | Người chơi bấm **Điều khiển**, hoặc nối lại |
+| 18 | PACKET | `[u16 LE command][body]`, tối đa 16384 byte | Mỗi gói game khi đang điều khiển. Body như trước khi client đóng gói: không độ dài, checksum, ticks, XOR |
+| 19 | RETURN | rỗng | Người chơi bấm **Trả lại cho bot**, hoặc hủy lúc đang chờ |
+
+**Client nhận thêm** loại 4 CONTROL, JSON UTF-8 tối đa 1024 byte. Bỏ qua trường lạ. Hai dạng:
+
+```json
+{"event":"state","state":"human","mine":true,"linked":true,"by":"100.64.0.5","code":"","text":"",
+ "map":38,"x":4254,"y":4307,"yield_ms":15000,"link_grace_ms":30000,"idle_ms":300000}
+{"event":"dropped","command":1141,"code":"forbidden","text":"Không dùng được lệnh này khi đang điều khiển bot."}
+```
+
+- `state`: `bot`, `yielding`, `human`, `returning`. `mine`: người đang giữ hoặc đang xin là chính kết nối này.
+- `text` là câu tiếng Việt hiện nguyên văn cho người chơi; rỗng thì không hiện. `code` để client rẽ nhánh. Gặp `code` lạ thì chỉ hiện `text`.
+- Yêu cầu bị từ chối: chỉ người xin nhận, `mine` là false, `state` là trạng thái thật lúc đó, `code` là lý do.
+
+| `code` | Khi nào | `text` |
+|---|---|---|
+| `taken` | Từ chối | Người khác đang điều khiển nhân vật này. |
+| `busy` | Từ chối | Bot chưa làm xong việc đang dở. Hãy bấm Điều khiển lại sau ít giây. |
+| `stopping` | Từ chối | Bot đang được cho dừng. |
+| `not_in_game` | Từ chối | Nhân vật chưa vào game. |
+| `quarantined` | Từ chối | Bot còn thao tác chưa rõ kết quả. Hãy gỡ trên dashboard trước. |
+| `invalid_ticket` | Từ chối | Yêu cầu điều khiển đã hết hạn. Hãy bấm Điều khiển lại. |
+| `disabled` | Từ chối | Bot này chưa bật tính năng điều khiển. |
+| `released` | Hết lượt | Đã trả nhân vật lại cho bot. |
+| `idle` | Hết lượt | Đã trả lại cho bot vì lâu không có thao tác. |
+| `link_lost` | Hết lượt | Đã trả lại cho bot vì mất kết nối quá lâu. |
+| `stopped` | Hết lượt | Bot đã được cho dừng nên lượt điều khiển kết thúc. |
+| `session_ended` | Hết lượt | Nhân vật đã mất kết nối với game. |
+| `forbidden` | Bỏ một gói | Không dùng được lệnh này khi đang điều khiển bot. |
+| `malformed` | Bỏ một gói | Lệnh vừa rồi không hợp lệ nên không được gửi. |
+| `changing_map` | Bỏ một gói | Đang chuyển bản đồ, hãy đợi một chút. |
+| `too_fast` | Bỏ một gói | Thao tác quá nhanh, một số lệnh không được gửi. |
+| `not_controller` | Bỏ một gói | Bạn đang chỉ xem. Hãy bấm Điều khiển trước. |
+
+**Nút và chữ**
+
+| Tình huống | Hiện |
+|---|---|
+| Chưa nhận loại 4 nào trong 3 giây sau HELLO | Không hiện nút: dashboard hoặc worker bản cũ, hoặc trang không có `window.watchControl` |
+| `state = bot` | Nút **Điều khiển** |
+| `yielding`, `mine` | "Đang chờ bot dừng tay…", nút **Hủy** (gửi RETURN) |
+| `human`, `mine` | "Bạn đang điều khiển", nút **Trả lại cho bot** |
+| `yielding` hoặc `human`, không `mine` | "Người khác đang điều khiển", không có nút |
+| `returning` | "Đang trả lại cho bot…" |
+
+**Xin quyền**
+
+1. Trang host đặt `window.watchControl`. Client gọi `window.watchControl.request()`, rồi đọc `window.watchControl.state` mỗi khung hình:
+   `"idle"`, `"pending"`, `"ready"` (có `ticket`), `"error"` (có `error`, câu tiếng Việt để hiện).
+2. Có `ticket` thì gửi TAKE với đúng chuỗi đó và quên nó đi. Vé dùng một lần, sống 60 giây.
+3. Chờ `state = human` với `mine = true` rồi mới cho người chơi thao tác. Trước đó mọi nút, phím và gói tự động vẫn bị chặn như chế độ xem.
+
+**Lúc được điều khiển**
+
+1. Không nạp lại nhân vật, map hay giao diện: trạng thái đang có là đúng.
+2. Đặt nhân vật về `x`, `y` nếu đang lệch quá 100 và `map` trùng map hiện tại. Server chỉ chấp nhận điểm xuất phát lệch dưới 200.
+3. Gửi 831 để đồng bộ giờ, rồi 50020 nếu nhân vật đang có đội. Không gửi các gói lúc đăng nhập (688, 675, 50015, 50071).
+4. Từ đây chơi như client thường, gửi gói qua PACKET. Client phải tự gửi 112 mỗi 800 ms như lúc chơi thường. 613 được gửi và server trả lời.
+
+**Khác với chơi thường**
+
+- Không gửi 23, 106, 124, 105. Có gửi thì bị bỏ im lặng.
+- Đổi map: gửi 123 như thường, kể cả để trả lời 162. Nhận 123 thành công thì tải map theo đường của chế độ xem, không chờ gói 106. Trong lúc đó
+  gói khác nhận `changing_map`.
+- Không nhận lại loại 1 cho gói của chính mình, nên client vẽ chuyển động và chiêu của mình như chơi thường, không cần lọc.
+- Nhận lệnh chuyển máy chủ (14000): bỏ qua, không mở kết nối khác. Nút thoát game và đổi nhân vật ẩn đi.
+- Các gói tự động mà chế độ xem đang chặn (nhận lời mời đội, danh sách gia tộc, 211...) được mở lại, vì lúc này client là người chơi.
+
+**Lúc trả lại** (`state` khác `human` hoặc `mine` là false)
+
+1. Trước khi gửi RETURN: nếu đang đi thì gửi 413. Đóng mọi cửa sổ, giao dịch và gian hàng đang mở.
+2. Chặn mọi gói ngay khi gửi RETURN, không chờ trả lời.
+3. Quay về chế độ xem trên cùng kết nối. Loại 1 lại đến như trước. Không nạp lại gì.
+
+**Mất kết nối**: trong `link_grace_ms`, gọi `window.watchControl.request()` lần nữa (trang tự kèm khóa lượt cũ), mở lại kết nối xem, HELLO rồi
+TAKE. Nhận `human`, `mine = true` là đang tiếp tục lượt cũ. Quá hạn thì TAKE là một yêu cầu mới. Vé xem của trang cũng cần lấy mới:
+`window.watchControl.request()` trả kèm `watchTicket`.
+
 ## Contract cung cấp
 
-`contract/viewer.hpp`: `FeedOptions`, `BotFeed`, `FeedHub`, `make_feed_hub`, giao thức bản ghi loopback.
+`contract/viewer.hpp`: `FeedOptions`, `BotFeed`, `FeedHub`, `make_feed_hub`, giao thức bản ghi loopback và đường điều khiển.
 
 ## Contract dùng
 
-Không dùng module nào khác. Chỉ dùng thư viện chuẩn và socket POSIX. Riêng test `viewer_quest_forge_criteria` dùng
+Không dùng module nào khác. Chỉ dùng thư viện chuẩn, socket POSIX và header `libs/gametypes/src/contract/control.hpp` (cũng chỉ dùng thư viện
+chuẩn, không phải link thêm). Riêng test `viewer_quest_forge_criteria` dùng
 ktmcore để đọc nhiệm vụ và cường hóa bằng đúng luật của client.
 
 ## Build và test
@@ -59,11 +172,14 @@ ktmcore để đọc nhiệm vụ và cường hóa bằng đúng luật của c
   - ảnh chụp giữ đúng giới hạn byte;
   - người xem chậm bị ngắt mà bot không chậm;
   - `WATCH` bot khác hoặc bot không online thì nhận bản ghi kết thúc;
+  - đường điều khiển (`viewer_control_criteria`, #294): client không HELLO không bao giờ nhận loại 4; chỉ xem thì gói không tới worker; sai
+    `control_key` thì `disabled`; người điều khiển không nhận loại 1 trong lúc giữ quyền, người xem khác thì có;
   - `disconnected("bot dừng")` kết thúc người xem ngay; lý do khác giữ người xem, phiên mới (104) phát live tiếp, quá 120 giây thì kết thúc.
 
 ## Điều cấm
 
-- Không gửi gì lên server game.
+- Không gửi gì lên server game. Gói của người điều khiển chỉ được đưa cho worker qua `take_control_requests`.
+- Không tự quyết định ai được điều khiển, không ghi key, vé hay `control_key` ra log.
 - Không nghe ngoài loopback.
 - Không ghi khung hay ảnh chụp ra đĩa.
 - Không chặn vòng lặp của worker.

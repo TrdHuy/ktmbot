@@ -32,7 +32,7 @@ namespace ktmbot::contracts {
 // đúng loại và ô trống (buy_gear_basic_reserve; KiemTheMobile#264). 10: số đòn bị quái khác chắn thì dời chỗ
 // (hunt_blocked_limit; KiemTheMobile#276),
 // số lần thử mặc, tháo, bán một món (outfit_try_max; KiemTheMobile#277).
-inline constexpr int kBehaviorSchemaVersion = 12;
+inline constexpr int kBehaviorSchemaVersion = 13;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false

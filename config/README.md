@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 136 khóa trong 18 nhóm, `x-version` 12 (mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 139 khóa trong 19 nhóm, `x-version` 13 (mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -187,6 +187,20 @@ Chỉ thêm khóa. Hành vi ở `src/gameplay/quest/AGENTS.md` mục "Đi săn t
 | `pirate_rally_ms` | `300000` | Bằng thời gian hồi sinh của hải tặc |
 
 Không thành khóa: tối đa 6 người (`KTTeamManager.MaxTeamSize`), khoảng 2000 quanh xác và tầm đuổi 600 là luật server.
+
+## Người điều khiển bot (KiemTheMobile#294, `x-version` 13)
+
+Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 13. Hành vi ở
+`src/worker/AGENTS.md`, mục "Người điều khiển bot". Đọc bởi worker, có hiệu lực ngay cả khi đang có người điều khiển.
+
+| Khóa | Nhóm | Mặc định | Lý do |
+|---|---|---|---|
+| `control_yield_ms` | dieu_khien | `15000` | Owner chốt: bot nhường trong khoảng 15 giây; bằng `reply_ms`, hạn chờ server của hầu hết thao tác |
+| `control_link_grace_ms` | dieu_khien | `30000` | Owner chốt: mất kết nối quá 30 giây thì trả lại cho bot |
+| `control_idle_ms` | dieu_khien | `300000` | Owner chốt: không thao tác 5 phút thì trả lại cho bot |
+
+Không thành khóa: giới hạn cỡ gói, số gói mỗi giây và danh sách lệnh bị chặn (`libs/gametypes/src/contract/control.hpp`), vì đó là
+bảo vệ phiên game, không phải hành vi.
 
 ## Hái vật (contract hái vật, `x-version` 5)
 

@@ -37,7 +37,8 @@ struct GameIo {
     const CoreStateView& view;
     const WorkerBudget& budget;
     // Mover là module duy nhất ghi vào đây: vị trí của role (thẻ 13, 14, 15 của World) theo đường đang đi dự tính, như
-    // client đặt Coordinate mỗi khung hình (Client GSprite_Moving.cs:56-69, 115-118). Module khác chỉ đọc.
+    // client đặt Coordinate mỗi khung hình (Client GSprite_Moving.cs:56-69, 115-118). Module khác chỉ đọc. Trong lúc người
+    // điều khiển (KiemTheMobile#294) bộ não không tick, session ghi các thẻ này theo gói của người (GameConnection::relay).
     ktmcore::session::Receiver& receiver;
     const ktmcore::serialization::Schema& schema;
     std::uint64_t now_ms = 0;
@@ -71,7 +72,7 @@ class Capability {
 public:
     virtual ~Capability() = default;
     virtual TickResult tick(GameIo& io) = 0;
-    // Mỗi gói server gửi về, sau khi ktmcore đã cập nhật World.
+    // Mỗi gói server gửi về, sau khi ktmcore đã cập nhật World. Vẫn gọi đủ trong lúc người điều khiển, khi tick dừng.
     virtual void observe(const ktmcore::serialization::Frame& frame,
                          const ktmcore::session::WorldEvent& event, const GameIo& io) = 0;
     // Phiên kết thúc (người vận hành tắt bot hoặc mất kết nối thật): ý định đang chờ phải được đóng là indeterminate,
@@ -126,6 +127,16 @@ public:
         (void)intent; (void)io;
         return {RequestPhase::indeterminate, "reason=judge-not-implemented"};
     }
+    // ----- Người điều khiển bot (KiemTheMobile#294; src/gameplay/AGENTS.md, mục cùng tên) -----
+    // true: worker sắp giao nhân vật cho người. Từ nhịp kế tiếp bộ não chỉ làm xong thao tác đang chờ server, không mở việc
+    // mới; đang đi bộ thì dừng như người thả tay (413, đóng b1.move là superseded); đang ngồi hồi thì đóng ý định ngồi như
+    // lúc hết giờ. Vẫn được tick. false: thôi nhường, chơi tiếp như chưa có gì. Gọi lặp cùng giá trị thì không làm gì thêm.
+    virtual void yield_control(bool yielding) { (void)yielding; }
+    // Người vừa trả nhân vật, gọi trước tick kế tiếp; không còn ý định nào của bot đang mở. Bộ não bỏ mọi kế hoạch, mục
+    // tiêu, đường đi, hội thoại, cửa hàng và số liệu đọc trước đó, rồi quyết định lại từ io.view như một bộ não mới vừa vào
+    // game ở đúng chỗ này. Chỉ giữ điều server chỉ báo một lần và observe đã thấy: bảng hồi sinh (50010) còn mở, và các hạn
+    // mức đếm theo thời gian (ví dụ revive_per_hour). Giữ cả config hành vi. Không gửi gói trong hàm này.
+    virtual void control_returned(const GameIo& io) { (void)io; }
     // Phiên kết thúc (người vận hành tắt bot, mất lease, mất kết nối thật). Ý định đang chờ của phiên old đóng là
     // indeterminate qua finish. Không có phiên mới cho Brain này.
     virtual void socket_closed(const SessionIdentity& old, std::uint64_t now_ms, const FinishIntent& finish) = 0;

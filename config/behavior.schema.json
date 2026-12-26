@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 12,
+  "x-version": 13,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -24,6 +24,7 @@
     {"id": "nhip", "label": "Nhịp thao tác"},
     {"id": "to_doi", "label": "Tổ đội và đi theo đội trưởng"},
     {"id": "gia_toc_bang", "label": "Gia tộc và bang hội"},
+    {"id": "dieu_khien", "label": "Người điều khiển bot"},
     {"id": "ky_thuat", "label": "Nâng cao: thời gian chờ và ngân sách tính toán"}
   ],
   "x-checks": [
@@ -769,6 +770,21 @@
       "description": "Bang được nhận lời chiêu mộ khi guild_mode = accept. Rỗng là chưa chọn.",
       "items": {"type": "string", "pattern": "^[^\\s,:]{1,64}$"},
       "uniqueItems": true, "minItems": 0, "maxItems": 1
+    },
+    "control_yield_ms": {
+      "type": "integer", "x-group": "dieu_khien", "x-kind": "behavior", "minimum": 1000, "maximum": 60000, "x-unit": "ms",
+      "x-label": "Chờ bot nhường tối đa",
+      "description": "Khi có người bấm Điều khiển, bot làm xong thao tác đang dở rồi nhường. Quá thời gian này mà chưa xong thì bot chơi tiếp và người bấm được báo thử lại."
+    },
+    "control_link_grace_ms": {
+      "type": "integer", "x-group": "dieu_khien", "x-kind": "behavior", "minimum": 5000, "maximum": 300000, "x-unit": "ms",
+      "x-label": "Giữ chỗ khi mất kết nối",
+      "description": "Người đang điều khiển bị mất kết nối thì nhân vật đứng chờ người đó nối lại trong thời gian này, sau đó tự trả lại cho bot."
+    },
+    "control_idle_ms": {
+      "type": "integer", "x-group": "dieu_khien", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Tự trả lại khi không thao tác",
+      "description": "Người đang điều khiển không thao tác gì trong thời gian này thì nhân vật tự trả lại cho bot. Gói client tự gửi (nhịp tim, vị trí, đồng bộ giờ) không tính là thao tác."
     }
   }
 }

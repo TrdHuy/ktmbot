@@ -53,6 +53,7 @@ struct JournalPrefix {
 };
 inline constexpr std::array kJournalPrefixes{
     JournalPrefix{"async-bot-", JournalKind::session},       // dòng phiên của session: async-bot-online, ...
+    JournalPrefix{"bot-control=", JournalKind::session},     // người điều khiển bot (KiemTheMobile#294)
     JournalPrefix{"behavior-config=", JournalKind::config},
     JournalPrefix{"brain-failed=", JournalKind::error},
     JournalPrefix{"worker-fenced=", JournalKind::error},

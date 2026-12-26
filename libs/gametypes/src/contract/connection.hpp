@@ -7,6 +7,7 @@
 // lại, vì bất kỳ lý do gì (qua cổng, Xa Phu, kẹt đường, đòn bị từ chối, xác nhận vị trí, hồi sinh, đổi trạng thái).
 // Phiên kết thúc thì kết nối ở pha ended mãi; chỉ worker mở kết nối mới, khi người vận hành tắt rồi bật lại bot.
 #include "common.hpp"
+#include "control.hpp"
 #include "state.hpp"
 #include "trace.hpp"
 #include <cstddef>
@@ -130,6 +131,34 @@ public:
     [[nodiscard]] virtual std::size_t queued_bytes() const = 0;
     // Xung vị trí/tầm nhìn bình thường của client.
     virtual bool tick_scene(std::uint64_t now_ms, std::uint64_t wall_ms) = 0;
+    // ----- Người điều khiển bot (KiemTheMobile#294; src/session/AGENTS.md, mục cùng tên) -----
+    // Thân mặc định là "chưa có tính năng"; session thật cài cả ba hàm.
+    // Gửi một gói của người điều khiển, packet = [u16 command LE][body]. none: đã gửi, hoặc bỏ im lặng vì session_owned.
+    // Mã khác: không gửi gì. Gói sai không bao giờ làm phiên kết thúc.
+    //   malformed    ngắn hơn 2 byte, dài hơn kMaxControlPacket; hoặc 107, 112, 123, 413 giải mã không được hay có role
+    //                khác role của phiên (server đóng kết nối với gói như vậy);
+    //   forbidden    control_packet_rule là forbidden; hoặc 123 có TeleportID < 0 khi server không có gói 162 đang chờ trả
+    //                lời (server đóng kết nối: KT_TCPHandler_Map.cs, nhánh teleportID < 0);
+    //   changing_map pha không phải online, hoặc còn gói 162 chưa trả lời và gói này không phải 123. Gói client tự gửi
+    //                (control_packet_is_automatic) lúc đó thì bỏ im lặng, trả none.
+    // Gửi 107 (điểm đầu), 112, 413 xong thì ghi vị trí trong gói vào World (thẻ 13, 14; 413 thêm 15), vì server không gửi
+    // lại chuyển động của chính nhân vật. 161, 45016, 45020 của server vẫn ghi đè như thường.
+    [[nodiscard]] virtual ControlCode relay(std::span<const std::uint8_t> packet) {
+        (void)packet;
+        return ControlCode::disabled;
+    }
+    // Server đã gửi 162 mà chưa ai trả lời bằng 123.
+    [[nodiscard]] virtual bool transfer_waiting() const { return false; }
+    // Dọn những gì người điều khiển để dở trên server, gọi lặp mỗi vòng tới khi trả true. true khi pha online và:
+    //   - không còn 162 chờ: session tự trả lời 123 với TeleportID -1 như client;
+    //   - nhân vật đứng: gói đi cuối của người (107) chưa có 413 thì gửi 413 tại vị trí trong World;
+    //   - không còn giao dịch (172, Cancel) hay gian hàng (175, Cancel) người đã mở trong lượt này. Còn gian hàng thì
+    //     server bỏ im lặng mọi 107 của bot (KT_TCPHandler_Moving.cs, StallDataItem != null).
+    // Không gửi lại cùng một gói dọn trong reply_ms. Phiên ended thì trả true.
+    [[nodiscard]] virtual bool settle_control(std::uint64_t now_ms, std::uint64_t reply_ms) {
+        (void)now_ms; (void)reply_ms;
+        return true;
+    }
     // Kết thúc phiên (worker gọi khi lỗi trong bot hoặc mất quyền; session tự gọi khi mất mạng, server đóng,
     // đăng nhập bị từ chối): gọi on_ended đúng một lần, hủy socket, pha thành ended, ended() trả end.
     // Không bao giờ hẹn đăng nhập lại. Gọi lần nữa khi đã ended thì không làm gì.

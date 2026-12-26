@@ -134,5 +134,8 @@
   "family_mode": "off",
   "family_name": [],
   "guild_mode": "off",
-  "guild_name": []
+  "guild_name": [],
+  "control_yield_ms": 15000,
+  "control_link_grace_ms": 30000,
+  "control_idle_ms": 300000
 }

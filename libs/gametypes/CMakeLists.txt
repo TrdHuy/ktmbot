@@ -7,7 +7,7 @@ target_include_directories(ktmbot_lib_gametypes PUBLIC "${CMAKE_CURRENT_SOURCE_D
 target_link_libraries(ktmbot_lib_gametypes PUBLIC ktmcore::ktmcore PRIVATE OpenSSL::Crypto)
 target_compile_features(ktmbot_lib_gametypes PUBLIC cxx_std_20)
 if(BUILD_TESTING)
-  foreach(name contract services_contract gamedata_contract)
+  foreach(name contract services_contract gamedata_contract control)
     add_executable(ktmbot-lib-gametypes-${name}-test src/tests/${name}_test.cpp)
     target_link_libraries(ktmbot-lib-gametypes-${name}-test PRIVATE ktmbot_lib_gametypes)
     add_test(NAME lib_gametypes_${name} COMMAND ktmbot-lib-gametypes-${name}-test)
