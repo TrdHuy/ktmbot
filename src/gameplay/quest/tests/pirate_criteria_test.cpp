@@ -315,7 +315,6 @@ int main(){try{
         check(!r.ready()&&!r.pirate->status().reason.empty(),"đã dừng hẳn: chờ người vận hành, có lý do");
         r.pirate->set_behavior_config(cfg());check(r.ready(),"config mới: xét lại");
     }
-#ifdef KTMBOT_ON_FOOT_CRITERIA
     {   // So máu lúc không cưỡi: lên ngựa cộng máu tối đa không phải là mạnh lên.
         auto r=fight("");auto out=r.log([&]{r.die();});check(has(out,"hp-max=100"),"thua lúc không cưỡi\n"+out);
         const auto state=[&](const std::string& on){r.feed(50046,s::Bytes(on.begin(),on.end()));};
@@ -337,7 +336,6 @@ int main(){try{
         };
         check(lost(true,700)==lost(false,100)&&lost(false,700)!=lost(false,100),"chỉ ghi máu đồng đội lúc không cưỡi");
     }
-#endif
     {   // Quá thời gian một trận: thua, dừng Hunter.
         auto r=fight(R"("pirate_fight_max_ms":60000)");
         r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();

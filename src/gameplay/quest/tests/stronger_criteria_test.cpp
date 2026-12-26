@@ -1,6 +1,7 @@
-// Tiêu chí xong của contract "Thua thì mạnh lên rồi mới đánh lại" (KiemTheMobile#308, AGENTS.md). Chỉ build khi bật
-// -DKTMBOT_STRONGER_CRITERIA=ON; PR cài đặt bỏ cờ. Mã quái, map, nhiệm vụ là dữ liệu test (hình theo ca thật 361/2132).
+// Tiêu chí xong của contract "Thua thì mạnh lên rồi mới đánh lại" (KiemTheMobile#308, AGENTS.md).
+// Mã quái, map, nhiệm vụ là dữ liệu test (hình theo ca thật 361/2132).
 #include "../contract/quest.hpp"
+#include "../pirate_fight.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
 #include <sstream>
@@ -9,14 +10,14 @@ namespace g=ktmbot::gameplay;
 namespace q=ktmbot::gameplay::quest;
 
 struct MockHunter final : g::Hunter {
-    std::vector<g::HuntGoal> goals;unsigned stops=0;
+    std::vector<g::HuntGoal> goals;unsigned stops=0;bool busy=false;std::string reason;
     bool hunt(const g::HuntGoal& h)override{goals.push_back(h);return true;}
     void stop()override{++stops;}
     std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {};}
+    c::CapabilityStatus status()const override{return {busy,reason};}
 };
 struct MockBuyer final : g::Buyer {
     bool buy(const g::PurchaseGoal&)override{return true;}
@@ -223,6 +224,52 @@ int main(){try{
         for(const char* part:{"main-fight=STOP","monster=2132","losses=1","tried=","need=","name=Quái đích"})check(has(stop,part),std::string("log dừng có ")+part+": "+stop);
         check(!r.ready()&&!r.trains()&&has(r.quest->status().reason,"2132"),"dừng nhiệm vụ này, nêu thua con nào");
         r.w.now+=600001;(void)log([&]{r.w.tick(*r.quest);});check(r.hunts(2132)==1,"chờ hết hạn cũng không phải lý do đánh lại");
+    }
+    {   // Chết khi đang luyện: cũng là thua, bỏ map đó, xuống bãi thấp hơn; không ghi đè sức lúc thua mục tiêu.
+        Rig r(data());r.w.tick(*r.quest);(void)log([&]{r.die(true);for(int i=0;i<3;++i)r.w.tick(*r.quest);});
+        check(r.hunts(2120)==1,"đang luyện ở map 86");
+        r.set(12,86);const auto lost=log([&]{r.die(false);});
+        check(has(lost,"main-fight=LOSE")&&has(lost,"map=86 why=train attempt=2")&&r.quest->lost_fights()==2,"chết ở bãi luyện: "+lost);
+        (void)log([&]{for(int i=0;i<3;++i)r.w.tick(*r.quest);});
+        check(r.hunts(2110)==1&&r.hunts(2120)==1&&r.hunts(2132)==1,"sang bãi quái thấp hơn");
+        r.set(5,53);r.set(17,200);const auto back=log([&]{r.w.tick(*r.quest);});
+        check(has(back,"by=stronger")&&has(back,"level:52>53")&&r.hunts(2132)==2,"mạnh hơn lần thua mục tiêu thì đánh lại: "+back);
+    }
+    {   // Nhịp săn đo từ đòn của bot: 3,5 giây giữa hai con như nhật ký thật; đòn trúng nhiều con một lúc, nghỉ quá 10 giây không tính.
+        q::Power p;std::uint64_t t=1000;
+        for(int i=0;i<4;++i)p.hit(t+=1000,250,1);
+        check(p.pace().between_s==0&&p.pace().dps==250,"mới đánh một con: chưa đo được");
+        p.hit(t+=3500,250,2);p.hit(t,250,3);p.hit(t+=1000,250,3);p.hit(t+=1000,250,1);check(p.pace().between_s==3.5,"một lần sang con mới");
+        p.hit(t+=60000,250,4);check(p.pace().between_s==3.5,"nghỉ một phút rồi đánh con khác: không tính");
+        for(int i=0;i<400;++i)p.hit(t+=1000,250,4);check(p.pace().between_s==0,"số đo cũ hơn 5 phút giao tranh thì bỏ");
+    }
+    {   // Không tới được bãi luyện: Hunter đứng ngoài map đó và nêu lý do thì chọn bãi khác.
+        Rig r(data());r.w.tick(*r.quest);r.hunter.reason="hunt map not reachable";
+        (void)log([&]{r.die(true);for(int i=0;i<25;++i)r.w.tick(*r.quest);});
+        check(r.hunts(2110)>=1&&r.hunter.goals.back().monster==2110,"bỏ bãi 86, sang bãi 85");
+    }
+    {   // Hunter còn đòn chưa đóng lúc bot chết: chờ đóng rồi bỏ mục tiêu, không đi về map nhiệm vụ giữa chừng.
+        Rig r(data());r.w.tick(*r.quest);r.hunter.busy=true;(void)log([&]{r.die(true);for(int i=0;i<3;++i)r.w.tick(*r.quest);});
+        check(r.hunts(2120)==0,"đòn dở chưa đóng: chưa giao việc khác");const auto before=r.hunter.stops;
+        r.hunter.busy=false;(void)log([&]{r.w.tick(*r.quest,100);});
+        check(r.hunter.stops==before+1&&r.hunts(2132)==1&&r.hunts(2120)==1,"đóng xong là bỏ mục tiêu, đi luyện cấp");
+    }
+    {   // Hoạt động khác đang chạy thì chết không tính cho nhiệm vụ này; đang yếu mà không được tick vẫn thấy mình mạnh lên.
+        Rig r(data());r.w.tick(*r.quest);r.quest->set_active(false);(void)log([&]{r.die(true);});
+        check(r.quest->lost_fights()==0&&r.ready(),"chết lúc hoạt động khác chạy: không tính");
+        r.set(12,87);r.quest->set_active(true);r.w.tick(*r.quest);(void)log([&]{r.die(true);});r.quest->set_active(false);
+        check(!r.ready(),"thua: nhường");r.set(5,53);r.set(17,200);check(r.ready(),"ready() tự xét lại sức");
+        const auto seen=log([&]{r.w.now+=1000;r.w.observe(*r.quest,166,{});});check(has(seen,"main-fight=RETRY"),"ghi đánh lại dù không được tick: "+seen);
+    }
+    {   // Lên cấp trong lúc STOP vẫn dừng; config mới thì xét lại bãi luyện. Không có dps lúc thua thì lấy số đo đầu tiên sau đó.
+        auto d=data();const auto wild=d->monsters;d->monsters={wild[0]};Rig r(d);r.w.tick(*r.quest);
+        const auto lose=log([&]{r.hit(500,17,100,0);r.set(16,0);r.w.observe(*r.quest,166,{});r.set(16,100);r.set(12,6);r.w.observe(*r.quest,106,{});});
+        check(has(lose,"why=death")&&has(lose,"dps=0"),"chưa kịp đánh đòn nào: "+lose);
+        (void)log([&]{r.w.tick(*r.quest);});check(!r.trains()&&has(r.quest->status().reason,"chưa đo được"),"không có bãi: dừng");
+        d->monsters=wild;r.quest->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"npc_probe_attempts":0})"));
+        check(r.trains()&&!r.ready(),"config mới: hết STOP, vẫn chưa được đánh lại");
+        (void)log([&]{r.w.tick(*r.quest);r.blows(100);});check(r.hunts(2120)==1&&!r.ready(),"luyện cấp, số đo đầu tiên là mức đã thua");
+        r.set(5,53);r.set(17,200);check(r.ready(),"mạnh gấp đôi mức đó: được đánh lại");
     }
     std::cout<<"quest-stronger=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"quest-stronger=FAIL "<<e.what()<<"\n";return 1;}}

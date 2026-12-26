@@ -1,5 +1,5 @@
-// Tiêu chí xong của contract KiemTheMobile#308 cho Sống sót (AGENTS.md mục "Nội lực cho chiêu chính, nghỉ khi chết nhiều"). Chỉ build
-// khi bật -DKTMBOT_STRONGER_CRITERIA=ON; PR cài đặt bỏ cờ. Giá và mức hồi như medicine.xml thật.
+// Tiêu chí xong của contract KiemTheMobile#308 cho Sống sót (AGENTS.md mục "Nội lực cho chiêu chính, nghỉ khi chết nhiều").
+// Giá và mức hồi như medicine.xml thật.
 #include "../contract/survival.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"

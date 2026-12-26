@@ -389,7 +389,7 @@ bỏ khi không còn chờ server. Lượt mua, lượt sẵn sàng đang mở k
 
 Mặc định mới `enhance_targets = weapon_then_others`, `enhance_max = 6`; bảng chi phí ở `config/README.md`.
 
-Tiêu chí xong: phần `KTMBOT_STRONGER_CRITERIA` trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
+Tiêu chí xong: ca `lost_fights` trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
 
 ## Contract dùng
 

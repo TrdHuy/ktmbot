@@ -1,5 +1,5 @@
 # Module gameplay/quest: hoạt động chính tuyến theo GameData; đi, săn, mua qua cổng Mover/Hunter/Buyer.
-add_library(ktmbot_gameplay_quest STATIC main_quest.cpp daily_quest.cpp army.cpp pirate.cpp)
+add_library(ktmbot_gameplay_quest STATIC main_quest.cpp daily_quest.cpp army.cpp pirate.cpp rematch.cpp)
 target_compile_features(ktmbot_gameplay_quest PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_quest PUBLIC ktmcore::ktmcore OpenSSL::Crypto)
 if(BUILD_TESTING)
@@ -55,8 +55,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_pirate_criteria COMMAND ktmbot-gameplay-quest-pirate-test)
 endif()
-# Tiêu chí xong của contract thua thì mạnh lên (KiemTheMobile#308). Bật bằng KTMBOT_STRONGER_CRITERIA; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_STRONGER_CRITERIA)
+# Tiêu chí xong của contract thua thì mạnh lên (KiemTheMobile#308).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-quest-stronger-test tests/stronger_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-quest-stronger-test PRIVATE ktmbot_gameplay_quest)
   target_compile_definitions(ktmbot-gameplay-quest-stronger-test PRIVATE

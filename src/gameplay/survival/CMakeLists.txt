@@ -22,8 +22,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_survival_mana_criteria COMMAND ktmbot-gameplay-survival-mana-criteria-test)
 endif()
-# Tiêu chí xong của contract thua thì mạnh lên (KiemTheMobile#308). Bật bằng KTMBOT_STRONGER_CRITERIA; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_STRONGER_CRITERIA)
+# Tiêu chí xong của contract thua thì mạnh lên (KiemTheMobile#308).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-survival-stronger-test tests/stronger_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-survival-stronger-test PRIVATE ktmbot_gameplay_survival)
   target_compile_definitions(ktmbot-gameplay-survival-stronger-test PRIVATE

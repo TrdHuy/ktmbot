@@ -34,6 +34,12 @@ SELLING = {'selling': 'đang đi bán đồ thừa', 'no-junk': 'không có đ�
 # Ăn khi đang đứng yên không phải là làm nhiệm vụ tiếp (ca #249: bot bị chặn vẫn ăn mỗi 30 phút).
 # Bãi trống, bot đi tìm quái đi lạc (KiemTheMobile#297): mỗi chặng một dòng, seconds là số giây từ lúc bãi trống.
 SEARCH = re.compile(r'main-hunt=SEARCH monster=(\d+) map=(\d+) x=(\d+) y=(\d+) .*?seconds=(\d+) task=.*? name=(.*)$')
+# Thua quái nhiệm vụ rồi mạnh lên (KiemTheMobile#308, src/gameplay/quest/AGENTS.md): đánh lại, trả xong nhiệm vụ, hoặc bộ não dựng
+# lại sau khi người trả nhân vật thì hết.
+FIGHT = re.compile(r'main-fight=(LOSE|WEAK|STOP) task=(\d+) monster=(\d+) (.*?)(?: name=(.*))?$')
+FIGHT_OVER = ('main-fight=RETRY', 'main-task=COMPLETE', 'brain-replanned=control-returned')
+LACKS = {'hp-potion': 'bình máu', 'mana': 'nội lực', 'food': 'thức ăn', 'points': 'điểm chưa cộng'}
+TRIED = dict(refill='đã bù đồ thiếu', gear='đã đổi trang bị', enhance='đã cường hóa', level='đã lên cấp', none='chưa mạnh lên được')
 # Việc khác của Hunter và chính tuyến là hết tìm; chặng đi bộ (main-step kind=move) là đang đi tìm.
 SEARCH_OVER = re.compile(r'main-(?:hunt=(?!SEARCH)|quest=|task=|recovery=|step(?!=.* kind=(?:move|food) ))')
 PROGRESS = re.compile(r'main-(?:step(?!=.* kind=food )|hunt|task|recovery)=')
@@ -169,6 +175,35 @@ def searching(line):
         return bool(SEARCH_OVER.search(line + ' ')), None
     monster, map_id, x, y, seconds, name = match.groups()
     return True, (f'{name or "quái"} ({monster}), đang tới {x},{y} ở map {map_id}', int(seconds))
+
+
+def number(text):
+    return f'{int(text):,}'.replace(',', '.')
+
+
+def fight(old, line):
+    """Bot thua quái nhiệm vụ và đang mạnh lên hay đã dừng nhiệm vụ đó, sau khi đọc thêm một dòng log; None là không có (#308)."""
+    if line.startswith(FIGHT_OVER):
+        return None
+    match = FIGHT.match(line)
+    if not match:
+        return old
+    state, task, monster, rest, name = match.groups()
+    v = dict(part.split('=', 1) for part in rest.split() if '=' in part)
+    name = name or (old or {}).get('name') or 'quái'   # dòng WEAK không ghi tên
+    who = f'{name} ({monster})'
+    power = f'sức mạnh {number(v["strength"])}, cần {number(v["need"])}' if v.keys() >= {'strength', 'need'} else ''
+    if state == 'LOSE':
+        text = f'thua {who} ở nhiệm vụ {task}, lần {v.get("attempt", "?")}'
+    elif state == 'WEAK':
+        lack = [LACKS.get(x, x) for x in v.get('missing', 'none').split(',') if x != 'none']
+        text = f'thua {who} ở nhiệm vụ {task}; ' + (f'đang bù {", ".join(lack)}; ' if v.get('step') == 'refill' else '') + power
+        if v.get('train-map'):
+            text += f'; luyện cấp với quái {v.get("train-monster")} ở map {v["train-map"]}'
+    else:
+        done = ', '.join(TRIED.get(x, x) for x in v.get('tried', 'none').split(','))
+        text = f'nhiệm vụ {task}: thua {who} {v.get("losses", "?")} lần, {done}; {power}'
+    return {'name': name, 'text': text, 'stopped': state == 'STOP'}
 
 
 def row(key, spec, current, files, suggest):

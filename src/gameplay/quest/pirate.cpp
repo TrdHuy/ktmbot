@@ -43,23 +43,26 @@ class Pirate final : public DailyQuest {
     int lost_task_=0;           // nhiệm vụ Hunter không tìm được đường tới
     std::string lost_way_;
     Outing outing_;
+    OnFoot on_foot_;
     bool retry_due_=false;      // đã thua, lần đánh tới phải ghi khác lần trước ở đâu
     std::int64_t solo_db_=0;    // nhiệm vụ đang đánh một mình: không đổi ý giữa chừng khi số đo dao động
     std::uint64_t skip_slot_=kNever,look_slot_=kNever,next_review_=0;   // mốc hẹn đã thôi; mốc đã đọc số lượt
     mutable std::map<int,std::int64_t> hp_of_;   // máu hải tặc theo nhiệm vụ (GameData không đổi trong phiên)
 
     // ----- Sức mạnh và các lần thua -----
-    [[nodiscard]] double strength(const Shape& s)const{return power_.dps()*double(s.hp_max);}
     [[nodiscard]] double strongest_loss()const{
         double best=0;for(const auto& l:losses_)best=std::max(best,l.strength);return best;
     }
     [[nodiscard]] double needed_strength()const{
         return strongest_loss()*(1+double(config_->integer("pirate_stronger_percent"))/100);
     }
-    // Đánh lại được: có thứ đã đổi so với lần thua gần nhất, và mạnh hơn hẳn lần thua mạnh nhất.
+    // Đánh lại được: có thứ đã đổi so với lần thua last, và mạnh hơn hẳn lần thua mạnh nhất (rematch, luật chung với chính tuyến).
+    [[nodiscard]] bool stronger(const Loss& last,double strongest,const Shape& now,int size)const{
+        return rematch({condition(last.shape,0,size),strongest,true},condition(now,power_.dps(),size),
+                       int(config_->integer("pirate_stronger_percent")))==Rematch::again;
+    }
     [[nodiscard]] bool stronger(const ktmcore::session::World& world)const{
-        const auto now=Shape::of(world);
-        return !losses_.empty()&&!losses_.back().shape.changes(now).empty()&&strength(now)>=needed_strength()&&power_.dps()>0;
+        return !losses_.empty()&&stronger(losses_.back(),strongest_loss(),on_foot_.shape(world),1);
     }
     [[nodiscard]] static std::string fight_line(const Fight& f,const Shape& s,double dps,std::uint64_t now,int size,double strength){
         std::ostringstream out;
@@ -72,13 +75,13 @@ class Pirate final : public DailyQuest {
     }
     void win(const ktmcore::session::World& world,std::uint64_t now){
         if(!fight_)return;
-        const auto s=Shape::of(world);const int size=std::max(1,outing_.size);
+        const auto s=on_foot_.shape(world);const int size=std::max(1,outing_.size);
         std::cout<<"pirate=WIN "<<fight_line(*fight_,s,power_.dps(),now,size,power_.dps()*size*double(team_hp(s)))<<"\n"<<std::flush;
         fight_.reset();
     }
     void lose(const contracts::QuestDef& q,const ktmcore::session::World& world,std::uint64_t now,const char* why){
         Loss l;l.task=q.id;l.monster=q.target_id;l.min_level=q.min_level;l.max_level=q.max_level;
-        l.shape=Shape::of(world);l.size=std::max(1,outing_.size);l.team_hp=team_hp(l.shape);l.strength=power_.dps()*l.size*double(l.team_hp);
+        l.shape=on_foot_.shape(world);l.size=std::max(1,outing_.size);l.team_hp=team_hp(l.shape);l.strength=power_.dps()*l.size*double(l.team_hp);
         if(!fight_){fight_=Fight{};fight_->task=q.id;fight_->monster=q.target_id;fight_->start=outing_.engaged_at;fight_->hp_left=boss_.hp;}
         l.line=fight_line(*fight_,l.shape,power_.dps(),now,l.size,l.strength)+" why="+why+" attempt="+std::to_string(losses_.size()+1);
         fight_.reset();solo_db_=0;retry_due_=true;
@@ -102,7 +105,7 @@ class Pirate final : public DailyQuest {
         return sum+own.hp_max*(others-seen);   // chưa thấy máu của ai thì coi như bằng mình
     }
     void retry(const contracts::QuestDef& q,const ktmcore::session::World& world){
-        const auto now=Shape::of(world);const auto& last=losses_.back();const int size=std::max(1,outing_.size);
+        const auto now=on_foot_.shape(world);const auto& last=losses_.back();const int size=std::max(1,outing_.size);
         auto changed=last.shape.changes(now);
         if(size!=last.size)changed+=(changed.empty()?"":",")+std::string("size:")+std::to_string(last.size)+">"+std::to_string(size);
         std::cout<<"pirate=RETRY task="<<q.id<<" attempt="<<losses_.size()+1<<" changed="<<changed
@@ -150,7 +153,7 @@ class Pirate final : public DailyQuest {
     }
     [[nodiscard]] Need need(const ktmcore::session::World& world)const{
         Need n;
-        const auto shape=Shape::of(world);const auto range=band(shape.level);
+        const auto shape=on_foot_.shape(world);const auto range=band(shape.level);
         const auto* a=current();
         for(int id:ids_)if(const auto* q=quest_of(id);q&&pirate_supported(q->target)&&(a?a->task_id==id:
                 q->min_level==range.first&&q->max_level==range.second))n.max_hp=std::max(n.max_hp,hp_of(*q));
@@ -162,7 +165,7 @@ class Pirate final : public DailyQuest {
         if(!last)return n;
         const double enough=top*(1+double(config_->integer("pirate_stronger_percent"))/100);
         const auto strength=[&](int size){return n.dps*size*size*double(shape.hp_max);};
-        if(n.dps>0&&strength(last->size)>=enough&&!last->shape.changes(shape).empty()){n.loss=last->size;return n;}
+        if(stronger(*last,top,shape,last->size)){n.loss=last->size;return n;}
         for(n.loss=last->size+1;n.loss<=kMaxSquad&&strength(n.loss)<enough;)++n.loss;
         return n;
     }
@@ -338,7 +341,10 @@ class Pirate final : public DailyQuest {
         const auto& role=world.character.role;
         const bool here=role.number(12)==q.target_map;
         const auto me=role.number(1);
-        for(const auto& m:squad.members)if(m.role!=me&&m.hp_max>0)outing_.hp_max[m.role]=m.hp_max;
+        for(const auto& m:squad.members)if(m.role!=me&&m.hp_max>0){
+            const auto peer=world.character.peers.find(m.role);   // đang cưỡi thì máu tối đa có cả phần của ngựa
+            if(peer==world.character.peers.end()||!peer->second||!riding(*peer->second))outing_.hp_max[m.role]=m.hp_max;
+        }
         if(role.number(16)<=0){
             if(!outing_.dead){
                 std::cout<<"pirate=DOWN task="<<q.id<<" level="<<role.number(5)<<" size="<<squad.members.size()
@@ -615,8 +621,11 @@ public:
         if(!config_||!io.view.server_state)return;
         const auto& world=*io.view.server_state;const auto now=io.now_ms;
         const auto* q=target();
+        on_foot_.observe(frame.command,ev,world,now);
         blows(q,ev,world,io.view.session.role_id,now);
-        // Thua khi chưa đo được sức (chưa đủ hai đòn): lấy số đo đầu tiên có được làm mức đã thua.
+        // Thua khi chưa đo được sức (chưa đủ hai đòn) hoặc chưa biết máu lúc không cưỡi: lấy số đầu tiên có được làm mức đã thua.
+        if(!losses_.empty())if(auto& l=losses_.back();!l.shape.hp_max&&(l.shape.hp_max=on_foot_.shape(world).hp_max))
+            l.team_hp=l.shape.hp_max*l.size;
         if(!losses_.empty()&&losses_.back().strength<=0)
             losses_.back().strength=power_.dps()*losses_.back().size*double(losses_.back().team_hp);
         const auto squad=ports_.squad?ports_.squad->view(io):SquadView{};

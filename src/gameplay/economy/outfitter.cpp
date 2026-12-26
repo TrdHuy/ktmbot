@@ -102,6 +102,7 @@ class GearOutfitter final : public Outfitter {
     mutable GearMemo repute_memo_;   // bước repute (contract do-danh-vong)
     // Contract trang-bi-theo-cap: tín hiệu từ bộ não, dịp mua (lượt mua đang mở), các lần chết đếm cho dịp weak.
     OutfitSignals signals_{};
+    bool signals_seen_=false;mutable bool lost_fight_=false;   // đã nhận tín hiệu lần nào; vừa thua, chờ mở lượt mua
     mutable std::optional<c::SessionIdentity> seen_;
     mutable std::int64_t seen_level_=-1,seen_faction_=-1;
     mutable bool window_=false,weak_window_=false,hp_known_=false,dead_=false;
@@ -295,11 +296,12 @@ class GearOutfitter final : public Outfitter {
         if(weak_after_>0&&(fight>now||now-fight<weak_after_))fight=0;
         if(bot_weak(deaths_,now,fight,{int(key("weak_deaths")),ms("weak_deaths_window_ms"),ms("weak_kill_ms")}))
             open_window("weak");
+        if(!dead_&&std::exchange(lost_fight_,false))open_window("weak");   // sống lại đã: ở chỗ chết không có gì để mua thì lượt đóng ngay
     }
     // with_gate: tính cả lượt sẵn sàng (cho bước có trong ready_gate_checks).
     Reach reach(const ktmcore::session::World& w,const Wearer& who,bool with_gate)const{
         Reach r;const int map=int(w.character.role.number(12));
-        if(window_||(with_gate&&gate_)){r.any=true;r.hops=map_hops(map,who.level,int(key("buy_gear_max_hops")));return r;}
+        if(window_||(with_gate&&gate_)){r.any=true;r.hops=map_hops(map,who.level,signals_.resting?0:int(key("buy_gear_max_hops")));return r;}
         const auto* info=data_->map(map);
         if(occasion("town")&&info&&listed("buy_gear_town_map_types",info->type)){r.any=true;r.hops={{map,0}};}
         return r;
@@ -654,7 +656,7 @@ class GearOutfitter final : public Outfitter {
         const bool here_ok=info&&listed("sell_map_types",info->type);
         const auto free=purchase_detail::free_slots(w);
         const auto need=reward_slots();
-        const bool blocked=free<need,travel=where=="travel_to_shop"||blocked;
+        const bool blocked=free<need,travel=(where=="travel_to_shop"||blocked)&&!signals_.resting;
         // Thiếu ô nhận thưởng: ghi bot đang đi bán hay vì sao không bán được, mỗi khi đổi (dashboard đọc dòng này).
         auto space=[&](const char* action){
             std::string note;
@@ -866,8 +868,8 @@ class GearOutfitter final : public Outfitter {
             if(j)return j;
         }
         if(auto x=exchange())return x;
-        close_window(io.now_ms);
-        if(gate_)close_gate(w,who,cats,owned,waiting);
+        if(!signals_.resting)close_window(io.now_ms);   // đang nghỉ thì mới xét map đang đứng: hết nghỉ làm tiếp
+        if(gate_&&!signals_.resting)close_gate(w,who,cats,owned,waiting);
         if(auto j=plan_sell(w,rows,who))return j;
         return std::nullopt;
     }
@@ -913,6 +915,11 @@ class GearOutfitter final : public Outfitter {
     }
 
     // ----- Thực hiện -----
+    // Việc đang làm nằm ở map khác map đang đứng.
+    bool leaves_map(const GameIo& io)const{
+        const int map=job_->kind==Job::Kind::buy?job_->goal.offer.map:job_->map;
+        return map>0&&io.view.fresh_for(io.view.session)&&map!=int(io.view.server_state->character.role.number(12));
+    }
     TickResult drive_mover(GameIo& io){
         const auto r=mover_.tick(io);
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
@@ -1223,8 +1230,10 @@ public:
     }
     // Contract trang-bi-theo-cap: thiếu thức ăn, bình (luật tiền) và thời gian đánh một con (dịp weak), bộ não điền.
     void set_signals(const OutfitSignals& signals)override{
-        if(signals.supplies_short!=signals_.supplies_short)cached_valid_=false;
-        signals_=signals;
+        if(signals.supplies_short!=signals_.supplies_short||signals.resting!=signals_.resting)cached_valid_=false;
+        // KiemTheMobile#308: thua thêm một trận thì mở lượt mua ở notice(); lần đầu chỉ ghi nhớ.
+        if(signals_seen_&&signals.lost_fights>signals_.lost_fights)lost_fight_=true;
+        signals_seen_=true;signals_=signals;
     }
     [[nodiscard]] bool wants_turn(const GameIo& io)const override{
         if(failed_||!config_)return false;
@@ -1243,6 +1252,10 @@ public:
             block("ready gate: chờ cộng hết điểm tiềm năng, kỹ năng");return TickResult::working;
         }
         if(pending_)return tick_pending(io);
+        if(signals_.resting&&job_&&leaves_map(io)){
+            if(moving_||buying_)mover_.cancel();
+            if(!(moving_&&mover_.status().busy)&&!(buying_&&buyer_.status().busy)){moving_=buying_=false;forget();}
+        }
         if(buying_)return drive_buyer(io);
         if(moving_)return drive_mover(io);
         if(!io.view.fresh_for(io.view.session))return job_?TickResult::working:TickResult::idle;
