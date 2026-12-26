@@ -342,7 +342,6 @@ int main(){try{
         auto h=fresh(R"("buy_gear_occasions":["weak"],"weak_deaths":0,"weak_kill_ms":60000)",38);
         h.w->put(ready);h.o->set_signals({false,59999});h.w->tick(*h.o);check(h.b->goals.empty(),"weak: đánh chưa tới weak_kill_ms");
         h.o->set_signals({false,60000});h.w->tick(*h.o,1100);check(h.b->goals.size()==1,"weak: đánh một con quá lâu thì đi mua");
-#ifdef KTMBOT_STRONGER_CRITERIA
         // KiemTheMobile#308: chính tuyến vừa thua một trận thì mở lượt mua ngay, không chờ đủ weak_deaths lần chết.
         const std::string weak_only=R"("weak_deaths":3,"weak_kill_ms":0)";
         auto lost=fresh(R"("buy_gear_occasions":["weak"],)"+weak_only,38);
@@ -351,7 +350,6 @@ int main(){try{
         auto off=fresh(R"("buy_gear_occasions":[],)"+weak_only,38);
         off.w->put(ready);off.o->set_signals({});off.w->tick(*off.o);off.o->set_signals({false,0,0,false,1});off.w->tick(*off.o,1100);
         check(off.b->goals.empty(),"tắt dịp weak thì không đi mua");
-#endif
         // Lượt mua đóng khi hết việc: lên cấp lúc đủ đồ, sau đó mất thắt lưng (không dịp mới) thì không mua.
         auto z=fresh(R"("buy_gear_occasions":["level_up"])");
         auto full=ready;full.push_back(row(3,3214,2));z.w->put(full);z.w->tick(*z.o);

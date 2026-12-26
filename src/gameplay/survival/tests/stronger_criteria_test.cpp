@@ -1,5 +1,5 @@
-// Tiêu chí xong của contract KiemTheMobile#308 cho Sống sót (AGENTS.md mục "Nội lực cho chiêu chính, nghỉ khi chết nhiều"). Chỉ build
-// khi bật -DKTMBOT_STRONGER_CRITERIA=ON; PR cài đặt bỏ cờ. Giá và mức hồi như medicine.xml thật.
+// Tiêu chí xong của contract KiemTheMobile#308 cho Sống sót (AGENTS.md mục "Nội lực cho chiêu chính, nghỉ khi chết nhiều").
+// Giá và mức hồi như medicine.xml thật.
 #include "../contract/survival.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
@@ -19,7 +19,7 @@ struct MockBuyer final : g::Buyer {
     c::CapabilityStatus status()const override{return {};}
 };
 static s::Schema schema(){
-    auto out=s::build_schema({{"c2_g_client_revive","int",{}},{"cs_spr_use_goods","int *int",{}},{"g2_c_show_revive_frame","%text bool",{}},
+    auto out=s::build_schema({{"c2_g_client_revive","int",{}},{"cs_spr_use_goods","int *int",{}},{"g2_c_show_revive_frame","text bool",{}},
         {"monster_realive_data","int int int int int int int int",{}},{"scmap_change","int int int int int int int uint",{}},
         {"sprite_life_change_data","int int int int int int int",{}}});
     check(bool(out),"schema thử");return *out;
@@ -49,7 +49,7 @@ struct Bot {
         sv->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"potion_reply_ms":3000)"+(extra.empty()?"":","+extra)+"}"));
         w.bind(38,500,500,{},52,11);auto& role=w.receiver.world.character.role;
         role.set(18,mana);role.set(19,I(200));role.set(10,I(0));role.set(15,I(0));role.set(9,I(0));role.set(7,I(0));role.set(41,silver);role.set(21,I(100));
-        role.fields.emplace_back(36,s::Value{s::List{s::Value{s::Object{{1,{I(100020)}},{2,{I(1)}},{3,{I(0)}},{4,{I(1800000)}}}}}});
+        role.fields.emplace_back(36,s::Value{s::List{s::Value{s::Object{{1,{I(100020)}},{2,{I(1)}},{3,{I(1800000)}},{4,{I(1)}}}}}});
         check(w.receiver.world.goods.storage.replace(0,std::move(bag)),"túi thử");
         sv->set_focus(g::ActivityFocus{361,c::QuestTarget::kill_monster,0,false,33});
     }
@@ -60,7 +60,10 @@ struct Bot {
     }
     bool resting(){return w.with([&](c::GameIo& io){return sv->resting(io);});}
     void message(int command,std::string_view name,s::Object values){
-        auto body=s::encode_message(w.schema,name,values);check(bool(body),"gói server thử");s::Frame frame{command,std::move(*body)};
+        auto body=s::encode_message(w.schema,name,values);check(bool(body),"gói server thử");feed(command,{body->begin(),body->end()});
+    }
+    void feed(int command,const std::string& body){
+        s::Frame frame{command,{body.begin(),body.end()}};
         auto ev=w.receiver.world.receive(frame,w.schema,true,I(w.now));w.with([&](c::GameIo& io){sv->observe(frame,ev,io);return 0;});
     }
 };
@@ -94,7 +97,8 @@ int main(){try{
             b.w.receiver.world.character.role.set(12,I(38));b.w.receiver.world.character.role.set(16,I(0));b.w.sent.clear();
             b.message(50010,"g2_c_show_revive_frame",{{1,{std::string("Trọng thương")}},{2,{false}}});b.w.tick(*b.sv);
             const bool sent=std::count(b.w.sent.begin(),b.w.sent.end(),50011)==1;
-            b.message(119,"monster_realive_data",{{1,{I(17)}},{2,{I(7800)}},{3,{I(3400)}},{4,{I(0)}},{5,{I(100)}},{6,{I(200)}},{7,{I(100)}},{8,{I(100)}}});
+            b.message(119,"monster_realive_data",{{1,{I(17)}},{2,{I(7800)}},{3,{I(3400)}},{4,{I(0)}},{5,{I(100)}},{6,{I(100)}},{7,{I(200)}},{8,{I(100)}}});
+            b.feed(162,"17:6:7800:3400:0:0");b.w.tick(*b.sv);   // server báo đổi map, bot trả lời 123
             b.message(123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(6)}},{4,{I(7800)}},{5,{I(3400)}},{6,{I(0)}},{7,{I(-1)}}});
             (void)b.w.with([&](c::GameIo& io){return b.sv->region_entered(io);});return sent;
         };

@@ -806,6 +806,20 @@ public:
         const auto all=candidates(ctx,*learned);
         return !all.empty()&&horse_limited(all.front().id);
     }
+    // Contract KiemTheMobile#308: chi phí chiêu chính, không xét nội lực đang có (chi phí lấy như cast_shortage).
+    [[nodiscard]] int mana_need(const GameIo& io)const override{
+        if(!data_||!config_||!io.view.server_state)return 0;
+        const auto learned=learned_rows(*io.view.server_state);
+        if(!learned)return 0;
+        const auto ctx=cast_context(*io.view.server_state,*learned,io.view.session.role_id);
+        const auto most=io.view.server_state->character.role.number(19);
+        for(const auto& c:candidates(ctx,*learned)){
+            const auto* def=data_->skill(c.id);const int level=c.learned.level+c.learned.bonus;
+            if(!def||def->cost_type!=1||c.learned.level<=0||level<1||level>int(def->cost.size()))continue;
+            if(const int cost=def->cost[std::size_t(level-1)];cost>0&&cost<=most)return cost;
+        }
+        return 0;
+    }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}

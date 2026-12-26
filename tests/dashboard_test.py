@@ -304,6 +304,38 @@ class SourceTest(unittest.TestCase):
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertEqual(page.count('searchText(b'), 2)
 
+    def test_beaten_bot_says_who_beat_it_and_what_it_does_about_it(self):
+        # KiemTheMobile#308: thua quái nhiệm vụ thì ghi đang mạnh lên hay đã dừng, từ lúc nào; đánh lại thì xóa.
+        add_bot(self.db, 'a', 7)
+        at = lambda second, text: f'{text} at=2026-12-25T16:04:{second:02}.000+0700 bot=a'
+        lose = ('main-fight=LOSE task=361 monster=2132 map=87 why=death attempt=1 level=52 dps=310 hp-max=2100 strength=651000 '
+                'missing=mana name=Cường Đạo Ba Lăng')
+        shown = lambda: self.bot('a')['fight']
+        self.write_log(at(1, 'main-fight=DOWN task=361 monster=2132 map=20 level=52 name=Cường Đạo Ba Lăng'))
+        self.assertIsNone(shown())   # chết trên đường một lần: chưa phải thua
+        self.write_log(at(2, lose), mode='a')
+        self.assertEqual(shown(), {'name': 'Cường Đạo Ba Lăng', 'stopped': False, 'since': 1798189442000,
+                                   'text': 'thua Cường Đạo Ba Lăng (2132) ở nhiệm vụ 361, lần 1'})
+        weak = lambda step, missing: (f'main-fight=WEAK task=361 monster=2132 step={step} missing={missing} strength=651000 need=781200 '
+                                      'train-map=86 train-monster=2120')
+        self.write_log(at(3, weak('refill', 'mana,points')), at(4, 'main-step=QUEUED task=361 kind=hunt-cast monster=2120 actor=9'), mode='a')
+        self.assertEqual((shown()['text'], shown()['since']), (
+            'thua Cường Đạo Ba Lăng (2132) ở nhiệm vụ 361; đang bù nội lực, điểm chưa cộng; sức mạnh 651.000, cần 781.200; '
+            'luyện cấp với quái 2120 ở map 86', 1798189442000))   # đánh quái luyện cấp không xóa
+        self.write_log(at(5, weak('grow', 'none')), mode='a')
+        self.assertNotIn('đang bù', shown()['text'])
+        self.write_log(at(9, 'main-fight=STOP task=361 monster=2132 losses=2 tried=refill,level strength=700000 need=781200 '
+                             'for-ms=86400000 name=Cường Đạo Ba Lăng'), mode='a')
+        self.assertEqual(shown(), {'name': 'Cường Đạo Ba Lăng', 'stopped': True, 'since': 1798189449000,
+                                   'text': 'nhiệm vụ 361: thua Cường Đạo Ba Lăng (2132) 2 lần, đã bù đồ thiếu, đã lên cấp; '
+                                           'sức mạnh 700.000, cần 781.200'})
+        for over in ('main-fight=RETRY task=361 monster=2132 by=stronger changed=level:52>53', 'main-task=COMPLETE task=361 count=1',
+                     'brain-replanned=control-returned turn=1 quests=3', 'bot-session=login-start bot=a world=w account=a cause=operator_start'):
+            self.write_log(at(10, lose), at(11, over), mode='a')
+            self.assertIsNone(shown(), over)
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('fightText(b'), 2)
+
     def test_offline_map_is_the_last_known_and_login_updates_it(self):
         add_bot(self.db, 'a', 7, desired='offline', status='offline', lease=None)
         # Biên nhận cũ của server không được đè map mới hơn trong log.

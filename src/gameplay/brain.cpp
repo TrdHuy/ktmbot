@@ -409,6 +409,13 @@ public:
         // Đang chờ server đổi trạng thái cưỡi (tối đa mount_reply_ms): nhật ký chỉ giữ một ý định, mọi con khác đợi. Nhịp đóng
         // ý định cũng dừng ở đây để reconcile_timeout đối chiếu xong trước.
         if(rider_->status().busy){(void)rider_->tick(io);return TickResult::working;}
+        // Thua thì mạnh lên rồi mới đánh lại (KiemTheMobile#308, AGENTS.md mục cùng tên): nối Hunter, Sống sót, hoạt động ở mỗi nhịp.
+        survival_->set_mana_need(hunter_->mana_need(io));
+        {
+            const auto lacks=survival_->lacks(io);
+            for(auto* a:every_activity())a->set_lacks(lacks);
+        }
+        const bool resting=survival_->resting(io);
         // Builder tick đầu nhịp (vào phái, cộng điểm khi rảnh). Đang rảnh thì nhường sống sót và nhặt đồ đang dở,
         // để hai bên không cùng điều khiển Mover.
         if(builder_->status().busy||(!survival_->status().busy&&!looter_->status().busy)){
@@ -438,7 +445,9 @@ public:
             if(auto r=social_turn(*child,io))return *r;
         // Theo đội trưởng, trừ khi đang ở đội tự lập (Hải Tặc tự lo việc đi): hoạt động chỉ làm xong việc dở, không Outfitter, không chọn hoạt động. Follower còn bận
         // (vừa thôi theo, đang dừng Mover) thì tick cho nó dừng hẳn.
-        if(!squad_->view(io).in_team&&follower_->following(io)){
+        // Hồi sinh quá nhiều trong một giờ thì nghỉ: không theo; đang theo dở thì thôi ngay khi Mover dừng.
+        if(resting&&follower_->status().busy&&!mover_->status().busy)follower_->interrupted({});
+        if(!squad_->view(io).in_team&&(!resting||follower_->status().busy)&&follower_->following(io)){
             if(!follow_logged_){
                 std::cout<<"activity=follow_leader\n"<<std::flush;
                 follow_logged_=true;activity_="follow_leader";
@@ -467,7 +476,7 @@ public:
             // Có hẹn với đội thì cũng giữ tiền như lúc thiếu thức ăn: không đi đổi bạc, mua đồ danh vọng hay cường hóa. Mặc, bán,
             // mua đồ cho sức mạnh vẫn làm.
             outfitter_->set_signals({survival_->supplies_short(io)||appointment(io),hunter_->fight_ms(io.now_ms),hunt?f->task:0,
-                                     builder_->points_pending(io)});
+                                     builder_->points_pending(io),main_quest_->lost_fights()});
         }
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
         // Đang giữa lượt (nhịp trước của Outfitter) mà còn việc, chỉ chờ khoảng túi đồ của server, thì giữ lượt: hoạt động
@@ -482,11 +491,23 @@ public:
             if(outfit_turn_)return TickResult::working;
         }
         outfit_turn_=false;
+        if(resting){   // ở thành tới khi số lần hồi sinh trong một giờ gần nhất xuống dưới mức: chỉ làm xong việc dở
+            if(!activity_.empty()||!activity_known_)std::cout<<"activity=none\n"<<std::flush;
+            activity_.clear();activity_known_=true;next_activity_=0;
+            Activity* unfinished=nullptr;
+            for(auto* a:every_activity()){a->set_active(false);if(!unfinished&&a->status().busy)unfinished=a;}
+            if(!unfinished)return TickResult::idle;
+            return unfinished->tick(io)==TickResult::failed?failed(*unfinished):TickResult::working;
+        }
         if(io.now_ms>=next_activity_){
             next_activity_=io.now_ms+std::uint64_t(config_->integer("activity_check_ms"));
             const auto* current=running();
-            const auto chosen=activities::choose_activity(ranked_,activity_,!current||!current->status().busy,
+            const bool safe=!current||!current->status().busy;
+            auto chosen=activities::choose_activity(ranked_,activity_,safe,
                 [&](const std::string& id){const auto* a=activity_by_id(id);return a&&a->ready(io);});
+            if(chosen.empty())   // không việc nào làm được: hoạt động đang yếu hơn mục tiêu thì đi luyện cấp
+                chosen=activities::choose_activity(ranked_,activity_,safe,
+                    [&](const std::string& id){const auto* a=activity_by_id(id);return a&&a->can_train(io);});
             if(chosen!=activity_||!activity_known_){
                 std::cout<<"activity="<<(chosen.empty()?"none":chosen)<<"\n"<<std::flush;
                 activity_=chosen;activity_known_=true;

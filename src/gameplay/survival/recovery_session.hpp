@@ -26,7 +26,11 @@ template<class T> const T* get(const ktmcore::serialization::Object& object,int 
 // One ordinary recovery intent at a time. MainQuest invokes this only when
 // its own action slot is empty; AsyncBot remains the socket/region owner.
 class RecoverySession {
-    bool revive_enabled_=true;int revive_per_hour_=-1;std::deque<std::uint64_t> revive_times_;
+    bool revive_enabled_=true;int revive_per_hour_=-1;
+    std::deque<std::uint64_t> revive_times_;   // lệnh đầu tiên của mỗi lần chết trong một giờ gần nhất
+    std::uint64_t revive_tried_at_=0;          // lệnh hồi sinh gần nhất
+    bool rest_told_=false;
+    static constexpr std::uint64_t hour_ms=3600000;
     using Revive=TownRevive;
     using Sit=SitRecovery;
     using Action=std::variant<Revive,Sit>;
@@ -38,7 +42,7 @@ class RecoverySession {
     std::optional<Action> pending_;
     std::optional<Entry> entry_;
     std::string before_context_,last_reason_;
-    std::uint32_t revive_attempts_=0;
+    std::uint32_t revive_attempts_=0;          // số lệnh đã gửi cho lần chết này
     unsigned misses_=0;std::uint64_t retry_at_=0;   // số lần ngồi liên tiếp không xong; lúc được ngồi lại
     bool failed_=false;
     static std::string digest(std::string_view text){
@@ -102,7 +106,9 @@ class RecoverySession {
         std::cout<<"main-recovery=CONFIRMED kind="<<(revive?"town-revive":"sit")
                  <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation
                  <<" map="<<view.server_state->character.role.number(12)<<"\n"<<std::flush;
-        pending_.reset();before_context_.clear();last_reason_.clear();misses_=0;retry_at_=0;return true;
+        pending_.reset();before_context_.clear();last_reason_.clear();misses_=0;retry_at_=0;
+        if(revive)revive_attempts_=0;
+        return true;
     }
     // Hết hạn chờ mà phiên còn sống (KiemTheMobile#283): đóng chưa rõ, bộ não đối chiếu theo máu server báo (judge_live), nhịp sau
     // tính lại từ máu đó: đã sống thì thôi, chưa thì hồi sinh lại (trong hạn mức hồi sinh). Ngồi không động tới tài sản;
@@ -151,7 +157,10 @@ public:
         if(pending_)fail("connection lost with pending recovery",finish);
     }
     // Bản mới trong cùng phiên: hạn mức hồi sinh đã dùng vẫn tính.
-    void keep_limits(const RecoverySession& old){revive_attempts_=old.revive_attempts_;revive_times_=old.revive_times_;}
+    void keep_limits(const RecoverySession& old){
+        revive_attempts_=old.revive_attempts_;revive_times_=old.revive_times_;revive_tried_at_=old.revive_tried_at_;
+        revive_per_hour_=old.revive_per_hour_;rest_told_=old.rest_told_;
+    }
     // Nhường nhân vật cho người (KiemTheMobile#294): bỏ lượt ngồi đang chờ, đóng như lúc hết giờ nhưng không tính là một lần ngồi hụt.
     void end_sit(const QaFinishIntent& finish){
         if(failed_||!pending_||!std::holds_alternative<Sit>(*pending_)||!finish)return;
@@ -162,6 +171,20 @@ public:
     }
     // Operator behavior: revival on/off and a rolling one-hour budget (negative: policy budget only).
     void limit_revives(bool enabled,int per_hour){revive_enabled_=enabled;revive_per_hour_=per_hour;}
+    // Còn phải nghỉ bao lâu vì đã hồi sinh đủ số lần trong một giờ gần nhất (KiemTheMobile#308); 0 là không nghỉ.
+    [[nodiscard]] std::uint64_t rest_ms(std::uint64_t now)const{
+        const auto limit=std::size_t(std::max(revive_per_hour_,1));
+        if(revive_per_hour_<0||revive_times_.size()<limit)return 0;
+        const auto until=revive_times_[revive_times_.size()-limit]+hour_ms;
+        return now<until?until-now:0;
+    }
+    // Nhân vật đang sống: lần chết sau đếm lại từ đầu, và báo một lần khi bắt đầu nghỉ.
+    void alive(std::uint64_t now){
+        revive_attempts_=0;
+        const auto rest=rest_ms(now);
+        if(rest&&!rest_told_)std::cout<<"main-recovery=REST until-ms="<<rest<<"\n"<<std::flush;
+        rest_told_=rest>0;
+    }
     Tick tick(const RecoveryPolicy& policy,const contracts::CoreStateView& view,
               const contracts::WorkerBudget& budget,const ktmcore::serialization::Schema& schema,
               std::int64_t server_tick,std::uint64_t now,std::uint64_t reply_ms,std::uint64_t& sequence,
@@ -217,9 +240,11 @@ public:
             auto rule=policy.towns.find(snap->map);
             if(rule==policy.towns.end()){block("no revive point for map "+std::to_string(snap->map));return {true};}
             if(!revive_enabled_){block("revival disabled by bot behavior");return {true};}
-            if(revive_attempts_>=policy.max_revives){block("configured revival budget exhausted");return {true};}
-            while(!revive_times_.empty()&&now-revive_times_.front()>=3600000)revive_times_.pop_front();
-            if(revive_per_hour_>=0&&revive_times_.size()>=std::size_t(revive_per_hour_)){block("hourly revival limit reached");return {true};}
+            if(revive_attempts_>=policy.max_revives){   // server bỏ qua mọi lệnh: một giờ sau thử tiếp
+                if(now-revive_tried_at_<hour_ms){block("configured revival budget exhausted");return {true};}
+                revive_attempts_=0;
+            }
+            while(!revive_times_.empty()&&now-revive_times_.front()>=hour_ms)revive_times_.pop_front();
             if(!reply_ms||now>UINT64_MAX-reply_ms){block("invalid revival deadline");return {true};}
             auto plan=plan_town_revive(rule->second,view,budget,schema,now,now+reply_ms,next_intent("town-revive"));
             if(!plan.command){block(plan.result.reason);return {true};}action=std::move(*plan.command);
@@ -250,7 +275,7 @@ public:
         },*action);
         if(!admitted){fail("recovery journal admission rejected",finish);return {true};}
         pending_=std::move(action);before_context_=std::move(*before);
-        if(revive){++revive_attempts_;revive_times_.push_back(now);}
+        if(revive){if(!revive_attempts_++)revive_times_.push_back(now);revive_tried_at_=now;}
         const bool sent=std::visit([&](auto& prepared){return prepared.admit(view,budget,now)&&send(prepared.packet.command,prepared.packet.body);},*pending_);
         if(!sent){fail("recovery send failed",finish);return {true};}
         std::cout<<"main-recovery=QUEUED kind="<<(revive?"town-revive":"sit")

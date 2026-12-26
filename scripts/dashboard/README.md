@@ -10,6 +10,8 @@ Bot đang chơi mà chính tuyến đứng yên thì cột Trạng thái (và `b
 
 Bãi quái trống mà bot đang đi tìm quái đi lạc thì cột Trạng thái (và `searching` trong `/api/state`) ghi tên và mã quái, chỗ đang tới, map và đã tìm từ lúc nào, lấy từ dòng `main-hunt=SEARCH`. Bot thấy quái hoặc làm việc khác thì xóa.
 
+Bot thua quái nhiệm vụ thì cột Trạng thái (và `fight` trong `/api/state`) ghi "Đang mạnh lên" (thua con nào, đang bù gì, sức mạnh hiện có và cần, đang luyện cấp ở đâu) hoặc "Đã dừng" khi hết hướng, và từ lúc nào. Lấy từ các dòng `main-fight=LOSE`, `WEAK`, `STOP`; `main-fight=RETRY`, trả xong nhiệm vụ hoặc người vừa trả nhân vật thì xóa.
+
 Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và `mount` trong `/api/state`) ghi còn thiếu bao nhiêu và đang chờ gì. Lấy từ dòng `main-mount=NEED` mới nhất trong log worker; `main-mount=READY` thì xóa.
 
 ## Cài đặt

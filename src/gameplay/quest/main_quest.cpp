@@ -5,6 +5,7 @@
 #include "contract/quest.hpp"
 #include "item_objective.hpp"
 #include "npc_approach.hpp"
+#include "setback.hpp"
 #include <ktmcore/gameplay/graph.hpp>
 #include <ktmcore/session/play_actions.hpp>
 #include <algorithm>
@@ -91,6 +92,12 @@ class MainQuest final : public Activity {
     // Contract hái vật: nhiệm vụ thu thập (TaskType 7) đang giao Gatherer; gather_stopped_: đã stop(), chờ lần bấm dở đóng.
     bool gathering_=false,gather_stopped_=false;
     int gathering_task_=0;
+    // Thua thì mạnh lên rồi mới đánh lại (KiemTheMobile#308).
+    static constexpr std::uint64_t astray_ms=10000;   // Hunter đứng yên ngoài bãi luyện lâu thế này là không có đường tới
+    Setback setback_;
+    std::optional<HuntGoal> asked_;                   // mục tiêu Hunter đang giữ
+    bool releasing_=false;                            // vừa thua, chờ Hunter đóng đòn dở rồi bỏ mục tiêu
+    std::uint64_t next_review_=0,astray_since_=0;
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
     // Bước hết giờ liên tiếp, và số thứ tự hội thoại cuối trước đó: hội thoại cũ có thể server đã đóng, phải mở lại.
@@ -236,6 +243,32 @@ class MainQuest final : public Activity {
         }
         return TickResult::working;
     }
+    // Nhiệm vụ săn đang dở; nullptr khi đang làm loại khác hoặc đã đủ để trả.
+    const Task* hunted()const{
+        const auto* t=tasks_.find(current_task_);const auto* a=observed_.active(current_task_);
+        return t&&a&&(t->target_type==1||t->target_type==2)&&!quest::ready(*t,*a)?t:nullptr;
+    }
+    // Đã thua nhiệm vụ săn đang dở và chưa được đánh lại.
+    bool weak()const{const auto* t=hunted();return t&&setback_.barred(t->id);}
+    void stop_hunting(){ports_.hunter.stop();hunting_=releasing_=false;asked_.reset();}
+    // Hỏi Hunter khi mục tiêu đổi, hoặc khi Hunter đang nêu lý do chưa đánh được.
+    bool ask(const HuntGoal& h){
+        if(hunting_&&asked_&&asked_->map==h.map&&asked_->monster==h.monster&&asked_->why==h.why&&ports_.hunter.status().reason.empty())return true;
+        if(!ports_.hunter.hunt(h))return false;
+        asked_=h;hunting_=true;return true;
+    }
+    // Luyện cấp ở chỗ Setback đã chọn, vẫn dưới tên nhiệm vụ đang dở. Không tới được chỗ đó thì chọn chỗ khác.
+    TickResult train(GameIo& io,const Task& t,int map){
+        const auto ground=setback_.ground();
+        if(!ground){if(hunting_)stop_hunting();return TickResult::idle;}   // hết hướng
+        if(!ask({ground->map,ground->monster,0,0,0,std::to_string(t.id)})){setback_.leave_ground();return TickResult::idle;}
+        const auto r=drive_hunter(io);
+        const auto hunter=ports_.hunter.status();
+        if(hunter.busy||hunter.reason.empty()||map==ground->map)astray_since_=0;
+        else if(!astray_since_)astray_since_=io.now_ms;
+        else if(io.now_ms-astray_since_>=astray_ms){astray_since_=0;setback_.leave_ground();}
+        return r;
+    }
     std::string intent(const GameIo& io,const char* op){
         return std::string("main-")+std::to_string(io.view.session.lease_epoch)+"-"+
             std::to_string(io.view.session.connection_generation)+"-"+std::to_string(++sequence_)+"-"+op;
@@ -372,16 +405,40 @@ class MainQuest final : public Activity {
         }
         return TickResult::working;
     }
+    // Ở mỗi gói server: đo sức và nhận ra lần thua (lúc chết không được tick), rồi xét lại thay cho tick khi hoạt động khác đang chạy.
+    void watch_fight(int command,const ktmcore::session::WorldEvent& ev,const GameIo& io){
+        if(command==50010&&!current_task_&&setback_.fresh()){   // vào game đã chết: chưa có nhịp nào chọn nhiệm vụ
+            ensure_known();
+            const auto& role=io.view.server_state->character.role;
+            const auto goal=main_goal(tasks_,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
+            if(goal.task)current_task_=goal.task->id;
+        }
+        const auto* t=hunted();
+        if(t)setback_.track(t->id,t->target_npc,t->target_map);
+        setback_.blows(ev,io);
+        if(setback_.watch(command,io,t&&active_)){
+            ports_.hunter.stop();asked_.reset();releasing_=hunting_;
+        }else if(!active_&&weak()&&io.now_ms>=next_review_){
+            next_review_=io.now_ms+decision_ms();setback_.review(io);
+        }
+    }
 public:
-    MainQuest(std::shared_ptr<const contracts::GameData> data,Ports ports):ports_(ports),data_(std::move(data)){
+    MainQuest(std::shared_ptr<const contracts::GameData> data,Ports ports):ports_(ports),data_(std::move(data)),setback_(data_,ports.builder){
         if(!data_){fail("main quest requires loaded game data");return;}
         tasks_=Catalog(data_->source_sha());
         for(int id:data_->main_line())if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q));
     }
-    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
+        config_=std::move(config);setback_.set_behavior_config(config_);
+    }
     [[nodiscard]] const std::string& id()const override{return id_;}
-    [[nodiscard]] bool ready(const GameIo&)const override{return !failed_&&!done_;}
-    void set_active(bool active)override{active_=active;}
+    [[nodiscard]] bool ready(const GameIo& io)const override{
+        return !failed_&&!done_&&(!weak()||(io.view.server_state&&setback_.may_retry(io)));
+    }
+    [[nodiscard]] bool can_train(const GameIo&)const override{return !failed_&&!done_&&weak()&&!setback_.stopped();}
+    void set_lacks(const Lacks& lacks)override{setback_.set_lacks(lacks);}
+    [[nodiscard]] int lost_fights()const override{return setback_.lost();}
+    void set_active(bool active)override{active_=active;if(!active)asked_.reset();}   // Hunter dùng chung với hoạt động khác
     [[nodiscard]] std::optional<ActivityFocus> focus()const override{
         if(failed_||done_||!current_task_)return {};
         const auto* t=tasks_.find(current_task_);const auto* a=observed_.active(current_task_);
@@ -406,6 +463,7 @@ public:
             gathering_=false;gather_stopped_=false;
         }
         if(hunting_&&ports_.hunter.status().busy)return drive_hunter(io);
+        if(releasing_)stop_hunting();
         if(!io.budget.can_dispatch(view)||!observed_.valid_for(view.session)||!io.start||!io.finish){
             block("authority/policy unavailable");return TickResult::idle;
         }
@@ -417,7 +475,7 @@ public:
         next_=now+decision_ms();
         if(role.number(16)<=0){block("role dead; survival owns revival");return TickResult::idle;}
         if(!active_){
-            if(hunting_){ports_.hunter.stop();hunting_=false;}
+            if(hunting_)stop_hunting();
             block("activity switched off");return TickResult::idle;
         }
         ensure_known();
@@ -436,16 +494,18 @@ public:
             block("hunt capability not enabled for this map/monster");return TickResult::idle;
         }
         const bool hunt=active&&(t.target_type==1||t.target_type==2)&&!quest::ready(t,*active);
-        if(!hunt&&hunting_){ports_.hunter.stop();hunting_=false;}
+        if(!hunt&&hunting_)stop_hunting();
         if(hunt){
             // Nhịp đầu của bộ não (vào game, người trả nhân vật): Sống sót chưa biết đang săn nên chưa xét mua thức ăn, mà bãi ở map khác
             // thì Hunter đi luôn một chặng dài. Nghỉ tới nhịp quyết định kế tiếp, lúc đó Sống sót được hỏi trước.
             if((!told||told->task!=t.id)&&!spawns_on(*data_,map,t.target_npc))return TickResult::idle;
+            setback_.track(t.id,t.target_npc,t.target_map);
+            if(setback_.barred(t.id))setback_.review(io);
+            if(setback_.barred(t.id))return train(io,t,map);
             const auto item=t.target_type==2?required_item(t):std::nullopt;
             HuntGoal h{t.target_map>0?t.target_map:0,t.target_npc,t.target_type==1?t.target_num:0,item.value_or(0),
                        t.target_type==2?t.target_num:0,std::to_string(t.id)};
-            if(!ports_.hunter.hunt(h)){block("hunt capability not enabled for this map/monster");return TickResult::idle;}
-            hunting_=true;
+            if(!ask(h)){block("hunt capability not enabled for this map/monster");return TickResult::idle;}
             return drive_hunter(io);
         }
         const bool use=active&&t.target_type==4&&!quest::ready(t,*active);
@@ -657,6 +717,7 @@ public:
             trace(io,"dialog","open id=",menu->dialog.conversation_id," actor=",menu->dialog.actor_id," choices=",menu->dialog.choices.size());
         }
         if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;bag_rewritten_at_=io.now_ms;}
+        if(config_)watch_fight(frame.command,ev,io);
     }
     void interrupted(const contracts::FinishIntent& finish)override{
         joining_task_=0;
@@ -667,7 +728,7 @@ public:
             (buying_&&ports_.buyer.status().busy)||(hunting_&&ports_.hunter.status().busy)||
             (crafting_&&ports_.crafter&&ports_.crafter->status().busy)||
             (gathering_&&ports_.gatherer&&ports_.gatherer->status().busy);
-        return {busy,last_reason_};
+        return {busy,weak()?setback_.reason():last_reason_};
     }
 };
 } // namespace

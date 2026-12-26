@@ -386,7 +386,7 @@ thức ăn (`supplies_short`) thì không cường hóa; cường hóa giữ `bu
 
 Mặc định mới `enhance_targets = weapon_then_others`, `enhance_max = 6`; bảng chi phí ở `config/README.md`.
 
-Tiêu chí xong: phần `KTMBOT_STRONGER_CRITERIA` trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
+Tiêu chí xong: ca `lost_fights` trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
 
 ## Contract dùng
 

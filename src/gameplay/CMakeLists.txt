@@ -48,6 +48,10 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-mount-brain-test tests/mount_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-mount-brain-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_mount_brain COMMAND ktmbot-gameplay-mount-brain-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+  # Tiêu chí xong của contract thua thì mạnh lên cho bộ não (KiemTheMobile#308, AGENTS.md).
+  add_executable(ktmbot-gameplay-stronger-test tests/stronger_test.cpp)
+  target_link_libraries(ktmbot-gameplay-stronger-test PRIVATE ktmbot_gameplay)
+  add_test(NAME module_gameplay_stronger COMMAND ktmbot-gameplay-stronger-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
   # Ngựa được tặng, hết hạn lúc đang cưỡi (#304, #305): Outfitter thật.
   add_executable(ktmbot-gameplay-mount-gift-test tests/mount_gift_test.cpp)
   target_link_libraries(ktmbot-gameplay-mount-gift-test PRIVATE ktmbot_gameplay)

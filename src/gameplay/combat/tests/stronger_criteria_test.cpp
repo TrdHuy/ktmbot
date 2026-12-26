@@ -1,5 +1,5 @@
-// Tiêu chí xong của contract KiemTheMobile#308 cho Hunter (AGENTS.md mục "Nội lực chiêu chính cần"). Chỉ build khi bật
-// -DKTMBOT_STRONGER_CRITERIA=ON; PR cài đặt bỏ cờ. Chi phí như ca thật: chiêu 69 tốn 150, chiêu 159 tốn 50, nội lực tối đa 200.
+// Tiêu chí xong của contract KiemTheMobile#308 cho Hunter (AGENTS.md mục "Nội lực chiêu chính cần").
+// Chi phí như ca thật: chiêu 69 tốn 150, chiêu 159 tốn 50, nội lực tối đa 200.
 #include "../contract/combat.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"

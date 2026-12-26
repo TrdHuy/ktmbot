@@ -272,7 +272,7 @@ từ +4 lên +6 tốn 16.400 bạc và chừng 3 viên cấp 6, trong khi bot c�
 `buy_gear_reserve` giữ `1000`, đủ mua lại 50 bình mỗi loại (1 bạc một bình) và thức ăn nhiều lần.
 
 Tiêu chí xong: `module_gameplay_quest_stronger`, `module_gameplay_survival_stronger`, `module_gameplay_combat_stronger`,
-`module_gameplay_economy_gear_criteria` (phần mới bật bằng `-DKTMBOT_STRONGER_CRITERIA=ON` tới khi PR cài đặt bỏ cờ).
+`module_gameplay_economy_gear_criteria`.
 
 ## Hái vật (contract hái vật, `x-version` 5)
 

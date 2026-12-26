@@ -49,17 +49,19 @@ class Pirate final : public DailyQuest {
     mutable std::map<int,std::int64_t> hp_of_;   // máu hải tặc theo nhiệm vụ (GameData không đổi trong phiên)
 
     // ----- Sức mạnh và các lần thua -----
-    [[nodiscard]] double strength(const Shape& s)const{return power_.dps()*double(s.hp_max);}
     [[nodiscard]] double strongest_loss()const{
         double best=0;for(const auto& l:losses_)best=std::max(best,l.strength);return best;
     }
     [[nodiscard]] double needed_strength()const{
         return strongest_loss()*(1+double(config_->integer("pirate_stronger_percent"))/100);
     }
-    // Đánh lại được: có thứ đã đổi so với lần thua gần nhất, và mạnh hơn hẳn lần thua mạnh nhất.
+    // Đánh lại được: có thứ đã đổi so với lần thua last, và mạnh hơn hẳn lần thua mạnh nhất (rematch, luật chung với chính tuyến).
+    [[nodiscard]] bool stronger(const Loss& last,double strongest,const Shape& now,int size)const{
+        return rematch({condition(last.shape,0,size),strongest,true},condition(now,power_.dps(),size),
+                       int(config_->integer("pirate_stronger_percent")))==Rematch::again;
+    }
     [[nodiscard]] bool stronger(const ktmcore::session::World& world)const{
-        const auto now=Shape::of(world);
-        return !losses_.empty()&&!losses_.back().shape.changes(now).empty()&&strength(now)>=needed_strength()&&power_.dps()>0;
+        return !losses_.empty()&&stronger(losses_.back(),strongest_loss(),Shape::of(world),1);
     }
     [[nodiscard]] static std::string fight_line(const Fight& f,const Shape& s,double dps,std::uint64_t now,int size,double strength){
         std::ostringstream out;
@@ -162,7 +164,7 @@ class Pirate final : public DailyQuest {
         if(!last)return n;
         const double enough=top*(1+double(config_->integer("pirate_stronger_percent"))/100);
         const auto strength=[&](int size){return n.dps*size*size*double(shape.hp_max);};
-        if(n.dps>0&&strength(last->size)>=enough&&!last->shape.changes(shape).empty()){n.loss=last->size;return n;}
+        if(stronger(*last,top,shape,last->size)){n.loss=last->size;return n;}
         for(n.loss=last->size+1;n.loss<=kMaxSquad&&strength(n.loss)<enough;)++n.loss;
         return n;
     }

@@ -102,6 +102,7 @@ class GearOutfitter final : public Outfitter {
     mutable GearMemo repute_memo_;   // bước repute (contract do-danh-vong)
     // Contract trang-bi-theo-cap: tín hiệu từ bộ não, dịp mua (lượt mua đang mở), các lần chết đếm cho dịp weak.
     OutfitSignals signals_{};
+    bool signals_seen_=false;mutable bool lost_fight_=false;   // đã nhận tín hiệu lần nào; vừa thua, chờ mở lượt mua
     mutable std::optional<c::SessionIdentity> seen_;
     mutable std::int64_t seen_level_=-1,seen_faction_=-1;
     mutable bool window_=false,weak_window_=false,hp_known_=false,dead_=false;
@@ -295,6 +296,7 @@ class GearOutfitter final : public Outfitter {
         if(weak_after_>0&&(fight>now||now-fight<weak_after_))fight=0;
         if(bot_weak(deaths_,now,fight,{int(key("weak_deaths")),ms("weak_deaths_window_ms"),ms("weak_kill_ms")}))
             open_window("weak");
+        if(!dead_&&std::exchange(lost_fight_,false))open_window("weak");   // sống lại đã: ở chỗ chết không có gì để mua thì lượt đóng ngay
     }
     // with_gate: tính cả lượt sẵn sàng (cho bước có trong ready_gate_checks).
     Reach reach(const ktmcore::session::World& w,const Wearer& who,bool with_gate)const{
@@ -1224,7 +1226,9 @@ public:
     // Contract trang-bi-theo-cap: thiếu thức ăn, bình (luật tiền) và thời gian đánh một con (dịp weak), bộ não điền.
     void set_signals(const OutfitSignals& signals)override{
         if(signals.supplies_short!=signals_.supplies_short)cached_valid_=false;
-        signals_=signals;
+        // KiemTheMobile#308: thua thêm một trận thì mở lượt mua ở notice(); lần đầu chỉ ghi nhớ.
+        if(signals_seen_&&signals.lost_fights>signals_.lost_fights)lost_fight_=true;
+        signals_seen_=true;signals_=signals;
     }
     [[nodiscard]] bool wants_turn(const GameIo& io)const override{
         if(failed_||!config_)return false;

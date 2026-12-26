@@ -1,7 +1,8 @@
 #pragma once
 // Phần đo và nhớ trận đánh của Hải Tặc, không gửi gói: sức mạnh đo được, số liệu một trận, các lần thua. Luật ở AGENTS.md mục
-// "Hải Tặc", phần "Khi thua". Không phải contract.
+// "Hải Tặc", phần "Khi thua". Power, Shape dùng chung với chính tuyến (setback.hpp). Không phải contract.
 #include "../../../libs/gametypes/src/contract/game_io.hpp"
+#include "contract/quest.hpp"
 #include "observed.hpp"
 #include <algorithm>
 #include <cmath>
@@ -74,6 +75,12 @@ struct Shape {
         return out;
     }
 };
+
+// Sức cho rematch. size: số người cùng đánh, dps và máu đều nhân lên.
+inline Condition condition(const Shape& s,double dps,int size=1){
+    Condition c;c.level=s.level;c.hp_max=s.hp_max*size;c.gear=s.gear;c.dps=dps*size;return c;
+}
+inline Shape shape(const Condition& c){return {c.level,c.hp_max,c.gear};}
 
 // Một trận: từ đòn đầu của bot trúng hải tặc của nhiệm vụ.
 struct Fight {

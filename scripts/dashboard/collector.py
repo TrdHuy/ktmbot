@@ -14,7 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from behavior import follow, mount_need, searching
+from behavior import fight, follow, mount_need, searching
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -139,6 +139,7 @@ class Log:
         self.mount = {}     # bot -> còn thiếu gì để mua ngựa (KiemTheMobile#287)
         self.blocked = {}   # bot -> lý do chính tuyến đứng yên và từ lúc nào (#249)
         self.control, self.control_last = {}, {}   # bot -> lượt điều khiển đang có; lượt gần nhất đã kết thúc hoặc bị từ chối
+        self.fight = {}   # bot -> đã thua quái nào, đang mạnh lên hay đã dừng nhiệm vụ, từ lúc nào (#308)
         self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
         self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
@@ -205,6 +206,7 @@ class Log:
             self.ended.pop(match[1], None)
             self.blocked.pop(match[1], None)
             self.searching.pop(match[1], None)
+            self.fight.pop(match[1], None)
             self.selling.pop(match[1], None)
         if owner:
             if text.startswith('main-mount='):
@@ -215,6 +217,13 @@ class Log:
                 self.blocked.pop(owner, None)
             elif reason != old:
                 self.blocked[owner] = {'reason': reason, 'since': int(at * 1000)}
+            old = self.fight.get(owner)
+            now = fight(old, text)
+            if now is None:
+                self.fight.pop(owner, None)
+            elif now is not old:
+                same = old and old['stopped'] == now['stopped']   # vẫn là một lượt mạnh lên: giữ mốc bắt đầu
+                self.fight[owner] = {**now, 'since': old['since'] if same else int(at * 1000)}
             about, search = searching(text)
             if search:
                 self.searching[owner] = {'text': search[0], 'since': int(at * 1000) - search[1] * 1000}
@@ -453,6 +462,7 @@ class Source:
             item['control_last'] = worker.control_last.get(bot)
             item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
             item['searching'] = worker.searching.get(bot) if item['state'] == 'online' else None
+            item['fight'] = worker.fight.get(bot) if item['state'] == 'online' else None
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)
         return result
