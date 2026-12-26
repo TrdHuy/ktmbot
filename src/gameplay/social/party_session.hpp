@@ -1,6 +1,6 @@
 #pragma once
 #include "core_adapter.hpp"
-#include "../../contract/game_io.hpp"
+#include "../../../libs/gametypes/src/contract/game_io.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>

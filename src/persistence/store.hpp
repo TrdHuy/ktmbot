@@ -1,10 +1,8 @@
 #pragma once
 #include <sqlite3.h>
 #include "contract/persistence.hpp"
-#include "../contract/activity.hpp"
-#include "../contract/behavior.hpp"
-#include "../contract/protocol.hpp"
-#include "../contract/store.hpp"
+#include "../../libs/gametypes/src/contract/protocol.hpp"
+#include "../../libs/gametypes/src/contract/store.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -28,18 +26,32 @@ inline void require(bool v, const std::string& reason){if(!v)throw std::runtime_
 using Bot=contracts::BotRecord;
 using Value=contracts::ConfigValue;
 using Lease=contracts::Lease;
+using AuditRow=contracts::AuditRow;
+// Báo lỗi SQLite theo contract store.hpp (#275): bận thì StoreBusy, còn lại runtime_error; luôn kèm lý do của SQLite.
+[[noreturn]] inline void fail(int rc,const std::string& what){
+    const int primary=rc&0xff;
+    if(primary==SQLITE_BUSY||primary==SQLITE_LOCKED)throw contracts::StoreBusy(what);
+    throw std::runtime_error(what);
+}
 class Statement {
     sqlite3_stmt* stmt_=nullptr;
 public:
     Statement(sqlite3* db,const char* sql){
-        if(sqlite3_prepare_v2(db,sql,-1,&stmt_,nullptr)!=SQLITE_OK)
-           throw std::runtime_error(std::string("sqlite prepare: ")+sqlite3_errmsg(db));
+        if(const int rc=sqlite3_prepare_v2(db,sql,-1,&stmt_,nullptr);rc!=SQLITE_OK)
+           fail(rc,std::string("sqlite prepare: ")+sqlite3_errmsg(db));
     }
     Statement(const Statement&)=delete;Statement& operator=(const Statement&)=delete;
     ~Statement(){sqlite3_finalize(stmt_);}
     void text(int col,const std::string& value){require(sqlite3_bind_text(stmt_,col,value.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"sqlite text bind");}
     void integer(int col,std::int64_t n){require(sqlite3_bind_int64(stmt_,col,n)==SQLITE_OK,"sqlite integer bind");}
-    int step(){return sqlite3_step(stmt_);}
+    // SQLITE_ROW, SQLITE_DONE hoặc SQLITE_CONSTRAINT (nơi gọi nêu lý do); lỗi khác thì ném, để không nơi nào hiểu lỗi đọc là
+    // "không có dòng nào".
+    int step(){
+        const int rc=sqlite3_step(stmt_);
+        if(rc==SQLITE_ROW||rc==SQLITE_DONE)return rc;
+        if((rc&0xff)==SQLITE_CONSTRAINT)return SQLITE_CONSTRAINT;
+        fail(rc,std::string("sqlite step: ")+sqlite3_errmsg(sqlite3_db_handle(stmt_)));
+    }
     std::string value(int col)const {const unsigned char* t=sqlite3_column_text(stmt_,col);return t?reinterpret_cast<const char*>(t):"";}
     std::int64_t number(int col)const{return sqlite3_column_int64(stmt_,col);}
 };
@@ -51,24 +63,31 @@ class Store final : public contracts::Store {
         return true;
     }
     void exec(const char* sql){char* err=nullptr;int rc=sqlite3_exec(db_,sql,nullptr,nullptr,&err);
-        if(rc!=SQLITE_OK){std::string why=err?err:"sqlite exec";sqlite3_free(err);throw std::runtime_error(why);}}
+        if(rc!=SQLITE_OK){std::string why=err?err:"sqlite exec";sqlite3_free(err);fail(rc,why);}}
     struct Tx {
         Store& s;bool commit_=false;
-        explicit Tx(Store& target):s(target){s.exec("BEGIN IMMEDIATE");}
+        // BEGIN lỗi giữa chừng có thể đã mở giao dịch: đóng lại, nếu không mọi lần ghi sau đều hỏng.
+        explicit Tx(Store& target):s(target){try{s.exec("BEGIN IMMEDIATE");}catch(...){undo();throw;}}
         void commit(){s.exec("COMMIT");commit_=true;}
-        ~Tx(){if(!commit_)try{s.exec("ROLLBACK");}catch(...){}}
+        ~Tx(){if(!commit_)undo();}
+        void undo(){if(!sqlite3_get_autocommit(s.db_))try{s.exec("ROLLBACK");}catch(...){}}
     };
-    void audit(std::string_view kind,const std::string& bot,const std::string& detail){
-        Statement q(db_,"INSERT INTO audit(at_ms,action,bot_id,detail) VALUES(?,?,?,?)");
-        q.integer(1,current_ms());q.text(2,std::string(kind));q.text(3,bot);q.text(4,detail);
-        require(q.step()==SQLITE_DONE,"audit failed");
+    static std::string json(const std::string& text){
+        static constexpr char hex[]="0123456789abcdef";
+        std::string out="\"";
+        for(unsigned char c:text){
+            if(c=='"'||c=='\\'){out+='\\';out+=char(c);}
+            else if(c<32){out+="\\u00";out+=hex[c>>4];out+=hex[c&15];}
+            else out+=char(c);
+        }
+        return out+'"';
     }
+    static AuditRow audit_of(const Statement& q){return AuditRow{q.number(0),q.number(1),q.value(2),q.value(3),q.value(4)};}
     static bool policy_value(const std::string& key,const std::string& value){
         const std::map<std::string,std::pair<int,int>> numeric{
             {"max_sessions",{1,100000}},{"decision_per_minute",{1,50000}},
             {"memory_events",{0,1000000}},{"llm_tokens_per_day",{0,10000000}},
-            {"max_auth_inflight",{1,10000}},{"reconnect_budget",{0,1000}},
-            {"retry_backoff_ms",{100,600000}},{"max_queued_bytes",{4096,16777216}},
+            {"max_auth_inflight",{1,10000}},{"max_queued_bytes",{4096,16777216}},
             {"heartbeat_grace_ms",{1000,120000}},{"max_online",{0,100000}},
             {"play_seconds",{0,86400}}};
         if(auto it=numeric.find(key);it!=numeric.end()){
@@ -76,15 +95,14 @@ class Store final : public contracts::Store {
             catch(...){return false;}
         }
         if(key=="pvp"||key=="trading"||key=="boss_contest")return value=="disabled"||value=="limited"||value=="full";
-        if(key=="activity_order"){std::vector<std::string> order;return contracts::parse_activity_order(value,order);}
-        if(key=="main_quest"||key=="trace")return value=="enabled"||value=="disabled";
+        if(key=="trace")return value=="enabled"||value=="disabled";
         if(key=="party")return value=="disabled"||value=="lead"||value=="join";
         if(key=="party_partner")return token(value);
         if(key=="profile")return token(value);
         if(key=="hard_deny")return value.size()<8192; // only enforced from world scope
         if(key=="chat_mode")return value=="rules"||value=="hybrid";
         if(key=="schedule")return value.size()<=256;
-        if(contracts::Behavior::known(key))return contracts::Behavior::valid(key,value);
+        // Khóa hành vi gameplay không lưu ở đây: file JSON qua manager (config/README.md).
         return false;
     }
 public:
@@ -104,6 +122,8 @@ public:
         // Authority metadata for gameplay intents is additive: old A-stage journal rows
         // remain unresolved and block dispatch until explicitly reconciled.
         exec("CREATE TABLE IF NOT EXISTS gameplay_intent_authority (bot_id TEXT NOT NULL,intent_id TEXT NOT NULL,world TEXT NOT NULL,role_id INTEGER NOT NULL,lease_epoch INTEGER NOT NULL,connection_generation INTEGER NOT NULL,PRIMARY KEY(bot_id,intent_id),FOREIGN KEY(bot_id,intent_id) REFERENCES intents(bot_id,intent_id))");
+        // Contract bản config đang chạy (config/README.md, "Bản đang chạy"): mỗi bot một dòng, worker ghi đè.
+        exec("CREATE TABLE IF NOT EXISTS behavior_running (bot_id TEXT PRIMARY KEY,worker TEXT NOT NULL,sha TEXT NOT NULL,values_json TEXT NOT NULL,applied_ms INTEGER NOT NULL,checked_ms INTEGER NOT NULL,file_ok INTEGER NOT NULL,problems_json TEXT NOT NULL)");
         exec("CREATE INDEX IF NOT EXISTS idx_bot_world_status ON bots(world,desired)");
         exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_role_unique ON bots(role_id) WHERE role_id>0");
         sqlite3_busy_timeout(db_,75);
@@ -170,8 +190,9 @@ public:
         audit("acquire",id,worker+":"+std::to_string(lease.epoch));tx.commit();return lease;
     }
     bool renew(const std::string& id,const Lease& lease,std::int64_t ttl_ms) override{
-        Statement s(db_,"UPDATE leases SET expires=? WHERE bot_id=? AND worker=? AND epoch=? AND expires>=?");
-        auto now=current_ms();s.integer(1,now+ttl_ms);s.text(2,id);s.text(3,lease.worker);s.integer(4,lease.epoch);s.integer(5,now);
+        Statement s(db_,"UPDATE leases SET expires=? WHERE bot_id=? AND worker=? AND epoch=? AND expires<>0");
+        // Quá hạn mà chưa ai nhận thì vẫn gia hạn được (#261); worker khác nhận thì worker/epoch đã đổi, đã trả thì expires=0.
+        s.integer(1,current_ms()+ttl_ms);s.text(2,id);s.text(3,lease.worker);s.integer(4,lease.epoch);
         require(s.step()==SQLITE_DONE,"Lease renew failed");return sqlite3_changes(db_)==1;
     }
     bool holds(const std::string& id,const Lease& lease) override{
@@ -187,7 +208,6 @@ public:
     void config_set(const std::string& scope,const std::string& subject,const std::string& key,
                     const std::string& value,const std::string& actor="operator",bool dry_run=false) override{
         require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile") && token(subject)&&token(actor),"Invalid config scope/subject/actor");
-        if(contracts::Behavior::known(key))require(contracts::Behavior::valid(key,value),contracts::Behavior::hint(key));
         require(policy_value(key,value),"Invalid configuration key/value: "+key);
         if(key=="hard_deny")require(scope=="world","hard_deny only editable at world scope");
         if(dry_run)return;
@@ -203,10 +223,10 @@ public:
         update.text(1,scope);update.text(2,subject);update.text(3,key);update.text(4,value);update.integer(5,rev);
         require(update.step()==SQLITE_DONE,"Config update failed");tx.commit();
     }
-    // Remove one override so the value falls back to group/world/default; audited like a change.
+    // Bỏ một dòng ghi đè để giá trị về lớp dưới; ghi lịch sử như một lần sửa. Nhận mọi khóa đã lưu, kể cả khóa hành vi
+    // cũ, để behavior-migrate dọn bảng (manager chặn khóa của schema ở /config-reset).
     void config_unset(const std::string& scope,const std::string& subject,const std::string& key,const std::string& actor="operator") override{
-        require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile")&&token(subject)&&token(actor),"Invalid config scope/subject/actor");
-        require(contracts::Behavior::known(key)||key=="trace"||key=="main_quest"||key=="activity_order","Only behavior, activity and trace settings can be reset");
+        require((scope=="world"||scope=="group"||scope=="bot"||scope=="profile")&&token(subject)&&token(actor)&&token(key),"Invalid config scope/subject/key/actor");
         Tx tx(*this);
         Statement old(db_,"SELECT value FROM settings WHERE scope=? AND subject=? AND key=?");old.text(1,scope);old.text(2,subject);old.text(3,key);
         if(old.step()!=SQLITE_ROW){tx.commit();return;}
@@ -264,7 +284,7 @@ public:
             std::string token;
             for(const char c:it->second.value+','){
                 if(c==',' || c==';'){
-                    if(token=="pvp"||token=="trading"||token=="boss_contest"||token=="main_quest"||token=="party")
+                    if(token=="pvp"||token=="trading"||token=="boss_contest"||token=="party")
                         out[token]={"disabled","world:"+b.world+"/hard_deny"};
                     token.clear();
                 }else if(c!=' ')token.push_back(c);
@@ -294,6 +314,49 @@ public:
         Statement s(db_,"SELECT intent_id,status FROM intents WHERE bot_id=? AND status IN ('pending','indeterminate')");s.text(1,bot);
         std::vector<std::pair<std::string,std::string>> out;
         while(s.step()==SQLITE_ROW)out.emplace_back(s.value(0),s.value(1));return out;
+    }
+    // Contract thao tác treo (KiemTheMobile#250).
+    std::vector<contracts::OpenIntent> open_intents(const std::string& bot) override{
+        Statement s(db_,"SELECT i.intent_id,i.operation,i.before_state,i.status,i.server_result,i.at_ms,"
+                        "a.world,a.role_id,a.lease_epoch,a.connection_generation FROM intents i "
+                        "LEFT JOIN gameplay_intent_authority a ON a.bot_id=i.bot_id AND a.intent_id=i.intent_id "
+                        "WHERE i.bot_id=? AND i.status IN ('pending','indeterminate') ORDER BY i.at_ms,i.rowid");
+        s.text(1,bot);
+        std::vector<contracts::OpenIntent> out;
+        int rc;
+        while((rc=s.step())==SQLITE_ROW){
+            contracts::OpenIntent o;
+            o.request={{bot,s.value(6),s.number(7),static_cast<std::uint64_t>(s.number(8)),static_cast<std::uint64_t>(s.number(9))},
+                       s.value(1),s.value(0),1,true};
+            o.before_state=s.value(2);o.receipt=s.value(4);o.at_ms=s.number(5);
+            o.phase=s.value(3)=="pending"?contracts::RequestPhase::pending:contracts::RequestPhase::indeterminate;
+            out.push_back(std::move(o));
+        }
+        require(rc==SQLITE_DONE,"open intents read failed");
+        return out;
+    }
+    contracts::ReleaseOutcome release_intent(const contracts::IntentRelease& r) override{
+        using Outcome=contracts::ReleaseOutcome;
+        auto text_ok=[](const std::string& v,std::size_t limit){
+            return !v.empty()&&v.size()<=limit&&std::none_of(v.begin(),v.end(),[](unsigned char c){return c<32||c==127;});
+        };
+        if(!text_ok(r.actor,64)||!text_ok(r.note,500))return Outcome::invalid;
+        Tx tx(*this);
+        Statement held(db_,"SELECT operation,status,at_ms,before_state,server_result FROM intents WHERE bot_id=? AND intent_id=? AND status IN ('pending','indeterminate')");
+        held.text(1,r.bot);held.text(2,r.intent_id);
+        if(held.step()!=SQLITE_ROW)return Outcome::not_found;
+        Statement busy(db_,"SELECT 1 FROM bots b LEFT JOIN leases l ON l.bot_id=b.id WHERE b.id=? AND (b.desired='online' OR l.expires>?)");
+        busy.text(1,r.bot);busy.integer(2,current_ms());
+        if(busy.step()==SQLITE_ROW)return Outcome::running;
+        const auto detail="{\"actor\":"+json(r.actor)+",\"note\":"+json(r.note)+",\"intent\":"+json(r.intent_id)+
+            ",\"operation\":"+json(held.value(0))+",\"status\":"+json(held.value(1))+",\"at_ms\":"+std::to_string(held.number(2))+
+            ",\"before\":"+json(held.value(3))+",\"receipt\":"+json(held.value(4))+"}";
+        Statement update(db_,"UPDATE intents SET status='released' WHERE bot_id=? AND intent_id=? AND status IN ('pending','indeterminate')");
+        update.text(1,r.bot);update.text(2,r.intent_id);
+        require(update.step()==SQLITE_DONE&&sqlite3_changes(db_)==1,"Intent release failed");
+        (void)audit("intent_released",r.bot,detail);
+        tx.commit();
+        return Outcome::released;
     }
     // Check the lease, persisted role/world and desired state inside the same
     // SQLite write transaction as journal insertion. The worker must check
@@ -351,7 +414,11 @@ public:
              current.connection_generation>request.session.connection_generation);
         if(!same&&(!reconciled||!newer))return false;
         std::string phase;
-        if(outcome.phase==contracts::RequestPhase::indeterminate){
+        if(outcome.evidence==contracts::Evidence::client_prediction){
+            // Chặng đi đóng theo cách client tin vị trí (protocol.hpp): chỉ b1.move, cùng phiên, confirmed/superseded.
+            if(!outcome.predicted_for(current)||reconciled||receipt.empty())return false;
+            phase=outcome.phase==contracts::RequestPhase::confirmed?"confirmed":"superseded";
+        }else if(outcome.phase==contracts::RequestPhase::indeterminate){
             if(!same||reconciled)return false;
             phase="indeterminate";
         }else{
@@ -377,6 +444,54 @@ public:
         require(update.step()==SQLITE_DONE,"Gameplay intent resolution failed");
         if(sqlite3_changes(db_)!=1)return false;
         tx.commit();return true;
+    }
+    std::int64_t audit(const std::string& action,const std::string& subject,const std::string& detail) override{
+        require(!action.empty()&&action.size()<=64&&!subject.empty()&&subject.size()<=160,"Invalid audit action/subject");
+        Statement q(db_,"INSERT INTO audit(at_ms,action,bot_id,detail) VALUES(?,?,?,?)");
+        q.integer(1,current_ms());q.text(2,action);q.text(3,subject);q.text(4,detail);
+        require(q.step()==SQLITE_DONE,"audit failed");
+        return sqlite3_last_insert_rowid(db_);
+    }
+    std::vector<AuditRow> audits(const std::string& action,const std::string& subject,std::size_t limit) override{
+        Statement q(db_,"SELECT id,at_ms,action,bot_id,detail FROM audit WHERE action=? AND (?='' OR bot_id=?) ORDER BY id DESC LIMIT ?");
+        q.text(1,action);q.text(2,subject);q.text(3,subject);q.integer(4,static_cast<std::int64_t>(std::min<std::size_t>(limit,INT64_MAX)));
+        std::vector<AuditRow> out;
+        while(q.step()==SQLITE_ROW)out.push_back(audit_of(q));
+        return out;
+    }
+    std::optional<AuditRow> audit_row(std::int64_t id) override{
+        Statement q(db_,"SELECT id,at_ms,action,bot_id,detail FROM audit WHERE id=?");q.integer(1,id);
+        if(q.step()!=SQLITE_ROW)return {};
+        return audit_of(q);
+    }
+    std::vector<contracts::SettingRow> settings() override{
+        Statement q(db_,"SELECT scope,subject,key,value FROM settings ORDER BY scope,subject,key");
+        std::vector<contracts::SettingRow> out;
+        while(q.step()==SQLITE_ROW)out.push_back({q.value(0),q.value(1),q.value(2),q.value(3)});
+        return out;
+    }
+    // Contract bản config đang chạy: trạng thái, không ghi audit.
+    void put_running_behavior(const contracts::RunningBehavior& r) override{
+        require(!r.bot.empty()&&r.bot.size()<=160,"Invalid running behavior bot");
+        Statement q(db_,"INSERT INTO behavior_running(bot_id,worker,sha,values_json,applied_ms,checked_ms,file_ok,problems_json) "
+                        "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(bot_id) DO UPDATE SET worker=excluded.worker,sha=excluded.sha,"
+                        "values_json=excluded.values_json,applied_ms=excluded.applied_ms,checked_ms=excluded.checked_ms,"
+                        "file_ok=excluded.file_ok,problems_json=excluded.problems_json");
+        q.text(1,r.bot);q.text(2,r.worker);q.text(3,r.sha);q.text(4,r.values);q.integer(5,r.applied_ms);
+        q.integer(6,r.checked_ms);q.integer(7,r.file_ok?1:0);q.text(8,r.problems);
+        require(q.step()==SQLITE_DONE,"running behavior write failed");
+    }
+    std::optional<contracts::RunningBehavior> running_behavior(const std::string& bot) override{
+        Statement q(db_,"SELECT bot_id,worker,sha,values_json,applied_ms,checked_ms,file_ok,problems_json FROM behavior_running WHERE bot_id=?");
+        q.text(1,bot);
+        const int rc=q.step();
+        if(rc==SQLITE_DONE)return {};
+        require(rc==SQLITE_ROW,"running behavior read failed");
+        return contracts::RunningBehavior{q.value(0),q.value(1),q.value(2),q.value(3),q.number(4),q.number(5),q.number(6)!=0,q.value(7)};
+    }
+    void clear_running_behavior(const std::string& bot,const std::string& worker) override{
+        Statement q(db_,"DELETE FROM behavior_running WHERE bot_id=? AND worker=?");q.text(1,bot);q.text(2,worker);
+        require(q.step()==SQLITE_DONE,"running behavior clear failed");
     }
     std::int64_t audit_count() override{Statement s(db_,"SELECT COUNT(*) FROM audit");require(s.step()==SQLITE_ROW,"Audit read failed");return s.number(0);}
 };

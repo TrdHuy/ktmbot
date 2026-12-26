@@ -13,7 +13,7 @@ const el = (tag, props = {}, ...children) => {
   node.append(...children.flat().filter(x => x !== null && x !== undefined && x !== false));
   return node;
 };
-const STATES = {online: ['Đang chơi', 'ok'], starting: ['Đang vào game', 'warn'], recovering: ['Đang vào lại game', 'warn'],
+const STATES = {online: ['Đang chơi', 'ok'], starting: ['Đang vào game', 'warn'], disconnected: ['Mất kết nối, chờ bật lại', 'bad'],
   stopping: ['Đang dừng', 'warn'], lost: ['Mất worker', 'bad'], quarantined: ['Bị cách ly', 'bad'],
   paused: ['Tạm dừng', 'muted'], draining: ['Đã rút', 'muted'], offline: ['Đã dừng', 'muted']};
 const DESIRED = {online: 'Chạy', paused: 'Tạm dừng', draining: 'Rút', offline: 'Dừng'};
@@ -23,8 +23,18 @@ const STEPS = {'b1.move': 'Di chuyển', 'b1.move.portal': 'Qua cổng', 'b1.com
   'main.quest.open': 'Nói chuyện NPC', 'main.quest.offer': 'Xem nhiệm vụ', 'main.quest.accept': 'Nhận nhiệm vụ',
   'main.quest.turnin': 'Trả nhiệm vụ', 'main.quest.complete': 'Xong nhiệm vụ', 'main.quest.answer': 'Trả lời câu hỏi',
   'main.quest.use-item': 'Dùng vật phẩm', 'main.quest.shop-open': 'Mở cửa hàng', 'main.quest.shop-select': 'Chọn cửa hàng',
-  'main.quest.buy-item': 'Mua đồ', 'main.supply.buy-food': 'Mua thức ăn', 'b4.food.use': 'Ăn'};
-const OUTCOMES = {pending: ['đang chờ', 'muted'], confirmed: ['thành công', 'ok'], rejected: ['bị từ chối', 'warn'], indeterminate: ['chưa rõ kết quả', 'bad']};
+  'main.quest.buy-item': 'Mua đồ', 'main.supply.buy-food': 'Mua thức ăn', 'b4.food.use': 'Ăn',
+  'movement.travel': 'Đi Xa Phu', 'loot.gather': 'Hái vật', 'economy.buy': 'Mua đồ', 'economy.sell': 'Bán đồ', 'economy.equip': 'Mặc đồ',
+  'economy.unequip': 'Tháo đồ', 'economy.enhance': 'Cường hóa', 'economy.craft': 'Chế đồ', 'army.turnin': 'Trả nhiệm vụ Nghĩa Quân',
+  'army.cancel': 'Hủy nhiệm vụ Nghĩa Quân', 'build.join_faction': 'Vào phái'};
+// Người vận hành phải xem gì trong game trước khi gỡ một thao tác treo.
+const CHECKS = {'economy.buy': 'Xem túi đã có món cần mua chưa và bạc đã trừ chưa', 'economy.sell': 'Xem món còn trong túi không và bạc đã cộng chưa',
+  'economy.enhance': 'Xem cấp cường hóa của món đồ, số Huyền Tinh và bạc', 'economy.craft': 'Xem túi đã có đồ chế chưa và nguyên liệu còn không',
+  'economy.equip': 'Xem món đồ đang mặc hay trong túi', 'economy.unequip': 'Xem món đồ đang mặc hay trong túi',
+  'main.quest.complete': 'Xem bảng nhiệm vụ và phần thưởng', 'main.quest.answer': 'Xem bảng nhiệm vụ và phần thưởng', 'army.turnin': 'Xem nhiệm vụ Nghĩa Quân và phần thưởng',
+  'b4.food.use': 'Xem số thức ăn còn trong túi', 'b1.potion.use': 'Xem số bình còn trong túi', 'main.quest.use-item': 'Xem vật phẩm nhiệm vụ còn trong túi không',
+  'movement.travel': 'Xem nhân vật đang ở map nào và bạc đã trừ chưa', 'build.join_faction': 'Xem nhân vật đang ở phái nào'};
+const OUTCOMES = {pending: ['đang chờ', 'muted'], confirmed: ['thành công', 'ok'], rejected: ['bị từ chối', 'warn'], indeterminate: ['chưa rõ kết quả', 'bad'], released: ['người vận hành đã gỡ', 'muted'], superseded: ['đổi hướng', 'muted']};
 const RESULTS = {running: ['Đang chạy', 'ok'], passed: ['Đạt', 'ok'], failed: ['Không đạt', 'bad'], stopped: ['Đã dừng', 'muted'], unknown: ['Chưa rõ', 'warn']};
 const UNKNOWN = 'chưa rõ';
 let form = null, names = {tasks: {}, maps: {}}, state = null, detail = null, received = 0, busy = false;
@@ -37,7 +47,7 @@ async function api(path, body, again) {
   const data = await reply.json();
   // The token changes when the dashboard restarts: fetch the new one and send once more.
   if (reply.status === 403 && body !== undefined && !again) { form = (await api('/api/session')).form; return api(path, body, true); }
-  if (!reply.ok) throw new Error(data.error);
+  if (!reply.ok) throw Object.assign(new Error(data.error), {status: reply.status, problems: data.problems || []});
   return data;
 }
 const message = e => e.name === 'TimeoutError' || e instanceof TypeError ? 'Không kết nối được dashboard' : e.message;
@@ -64,7 +74,9 @@ function ask(title, text, yes) {
   });
 }
 async function botAction(cluster, bot, action, now = false) {
-  if (now && !await ask(`Dừng ngay ${bot.id}?`, 'Bot đang làm dở một bước. Dừng ngay có thể để lại thao tác chưa rõ kết quả, khi đó bot sẽ không chạy lại được.', 'Dừng ngay')) return;
+  if (bot.control && ['pause', 'drain', 'stop'].includes(action) &&
+    !await ask(`Có người đang điều khiển ${bot.id}`, 'Có người đang điều khiển bot này. Dừng sẽ ngắt người đó.', ACTIONS[action])) return;
+  if (now && !await ask(`Dừng ngay ${bot.id}?`, 'Bot đang làm dở một bước. Dừng ngay có thể để lại thao tác chưa rõ kết quả. Lần chạy sau bot sẽ đối chiếu với server; không kết luận được thì bot bị cách ly tới khi có người gỡ.', 'Dừng ngay')) return;
   if (action === 'stop' && !now && !await ask(`Dừng ${bot.id}?`, 'Bot sẽ làm xong bước hiện tại rồi thoát game.', 'Dừng bot')) return;
   try {
     const r = await api('/api/bot-action', {cluster, id: bot.id, action, now});
@@ -79,58 +91,127 @@ async function botTrace(cluster, bot, on) {
   refresh(true);
 }
 // Behavior keeps one panel per open bot, so a refresh never wipes what the operator is typing.
-const ORIGIN = o => o === 'default' ? 'mặc định' : o.startsWith('bot:') ? 'riêng bot này' :
+// Form sinh từ schema (data.groups, data.advanced do dashboard dựng từ GET /behavior/schema): không có khóa nào viết ở đây.
+const ORIGIN = o => !o ? 'chưa rõ' : o === 'default' ? 'mặc định' : o.startsWith('bot:') ? 'riêng bot này' :
   o.startsWith('group:') ? `theo nhóm ${o.slice(6)}` : o.startsWith('world:') ? `theo world ${o.slice(6)}` : o;
+const SCOPE_TEXT = {bot: 'Riêng bot này', group: 'Nhóm', world: 'World'};
+const showValue = (row, v) => v === null || v === undefined ? 'chưa rõ' : row.type === 'boolean' ? (v ? 'bật' : 'tắt') :
+  row.type === 'choice' ? (row.options.find(o => o[0] === v)?.[1] ?? v) :
+  row.type === 'list' ? (v.length ? v.map(x => row.options.find(o => o[0] === x)?.[1] ?? x).join(', ') : '(trống)') :
+  `${v}${row.unit ? ' ' + row.unit : ''}`;
+// Ô nhập theo kiểu của khóa; trả {node, read()} với read() là giá trị JSON hoặc undefined khi chưa hợp lệ.
+function behaviorInput(row, editable) {
+  const v = row.value;
+  if (row.type === 'boolean') {
+    const node = el('input', {type: 'checkbox', checked: v === true, disabled: !editable, ariaLabel: row.label});
+    return {node, read: () => node.checked, event: 'change'};
+  }
+  if (row.type === 'integer' || row.type === 'number') {
+    const node = el('input', {type: 'number', min: row.min, max: row.max, step: row.type === 'integer' ? 1 : 'any', value: v ?? '',
+      disabled: !editable, ariaLabel: row.label});
+    return {node: el('span', {class: 'bar'}, node, row.unit ? el('span', {class: 'muted', textContent: row.unit}) : null),
+      read: () => node.value.trim() === '' || !Number.isFinite(Number(node.value)) ? undefined : Number(node.value), event: 'input'};
+  }
+  if (row.type === 'choice') {
+    const node = el('select', {disabled: !editable, ariaLabel: row.label},
+      row.options.map(([value, textContent]) => el('option', {value, textContent, selected: value === v})));
+    return {node, read: () => node.value, event: 'change'};
+  }
+  // Danh sách: có enum hoặc gợi ý thì từng mục là một ô chọn; x-ordered thêm nút lên/xuống.
+  const picks = row.options.length ? row.options : [...new Set([...(row.suggest || []), ...(v || [])])].map(x => [x, x]);
+  if (picks.length) {
+    let order = [...(v || []), ...picks.map(p => p[0]).filter(x => !(v || []).includes(x))];
+    const chosen = new Set(v || []);
+    const list = el(row.ordered ? 'ol' : 'ul', {class: row.ordered ? 'activities' : 'chips'});
+    const paint = () => list.replaceChildren(...order.map((id, i) => el('li', {},
+      el('label', {}, el('input', {type: 'checkbox', checked: chosen.has(id), disabled: !editable, ariaLabel: picks.find(p => p[0] === id)?.[1] ?? id,
+        on: {change: e => { chosen[e.target.checked ? 'add' : 'delete'](id); list.dispatchEvent(new Event('change')); }}}),
+        el('span', {textContent: picks.find(p => p[0] === id)?.[1] ?? id})),
+      row.ordered && editable ? el('span', {class: 'bar'},
+        el('button', {textContent: '↑', ariaLabel: 'Đưa lên trước', disabled: i === 0, on: {click: () => { [order[i - 1], order[i]] = [order[i], order[i - 1]]; paint(); list.dispatchEvent(new Event('change')); }}}),
+        el('button', {textContent: '↓', ariaLabel: 'Đưa xuống sau', disabled: i === order.length - 1, on: {click: () => { [order[i + 1], order[i]] = [order[i], order[i + 1]]; paint(); list.dispatchEvent(new Event('change')); }}})) : null)));
+    paint();
+    const extra = row.options.length ? null : el('input', {type: 'text', placeholder: 'thêm giá trị khác, cách nhau bởi dấu phẩy', disabled: !editable, ariaLabel: row.label});
+    return {node: el('div', {}, list, extra), event: 'change',
+      read: () => [...order.filter(x => chosen.has(x)), ...(extra ? extra.value.split(',').map(x => x.trim()).filter(x => x && !chosen.has(x)) : [])],
+      listen: fn => { list.addEventListener('change', fn); extra?.addEventListener('input', fn); }};
+  }
+  const node = el('input', {type: 'text', value: (v || []).join(', '), disabled: !editable, ariaLabel: row.label, placeholder: 'các giá trị cách nhau bởi dấu phẩy'});
+  return {node, read: () => node.value.split(',').map(x => x.trim()).filter(Boolean), event: 'input'};
+}
 function behaviorPanel(now, data) {
   const box = now.behaviorBox ||= el('div', {class: 'behavior'});
-  if (!data || box.contains(document.activeElement) || now.behaviorSaving) return box;
+  if (box.contains(document.activeElement) || now.behaviorSaving) return box;
+  if (!data) {
+    box.replaceChildren(el('h3', {textContent: 'Cấu hình hành vi'}),
+      el('p', {class: 'muted', textContent: now.cluster ? 'Manager đang tắt: bật cụm để xem và sửa hành vi.' : 'Lượt chạy chỉ xem, không có manager để đọc config hành vi.'}));
+    return box;
+  }
   const editable = Boolean(now.cluster);
-  const save = async (key, value) => {
+  const scope = now.behaviorScope ||= 'bot';
+  const file = data.files[scope];
+  const errors = now.behaviorErrors ||= {};
+  const send = async (path, body, done) => {
     now.behaviorSaving = true;
-    try { await api('/api/bot-behavior', {cluster: now.cluster, id: now.id, key, value});
-      toast(value === null ? 'Đã đưa về mặc định; bot áp dụng ở bước kế tiếp' : 'Đã lưu; bot áp dụng ở bước kế tiếp'); }
-    catch (e) { toast(message(e)); }
+    try { await api(path, {cluster: now.cluster, bot: now.id, scope, ...body}); for (const k of Object.keys(errors)) delete errors[k]; toast(done); }
+    catch (e) {
+      for (const k of Object.keys(errors)) delete errors[k];
+      if (e.status === 422) for (const p of e.problems) errors[p.key || ''] = p.reason;
+      toast(e.status === 409 ? 'Có người vừa sửa, tải lại' : message(e));
+    }
     finally { now.behaviorSaving = false; document.activeElement?.blur(); refresh(true); }
   };
+  const save = (key, value) => send('/api/bot-behavior', {patch: {[key]: value}, base: file.sha},
+    value === null ? 'Đã bỏ giá trị riêng; bot áp dụng ở quyết định kế tiếp' : 'Đã lưu; bot áp dụng ở quyết định kế tiếp');
+  // Contract bản config đang chạy: ô có lỗi trong file (problems của manager) cũng báo đỏ cạnh ô.
+  const fileErrors = Object.fromEntries(data.problems.filter(p => p.key).map(p => [p.key, p.reason]));
   const line = row => {
-    const input = row.kind === 'switch'
-      ? el('input', {type: 'checkbox', checked: row.value === 'enabled', disabled: !editable, ariaLabel: row.label})
-      : row.kind === 'choice'
-        ? el('select', {disabled: !editable, ariaLabel: row.label}, row.options.map(([value, textContent]) => el('option', {value, textContent, selected: value === row.value})))
-        : el('input', {type: 'number', min: row.min, max: row.max, step: 1, value: row.value, placeholder: row.note || '', disabled: !editable, ariaLabel: row.label});
-    const value = () => row.kind === 'switch' ? (input.checked ? 'enabled' : 'disabled') : input.value.trim();
-    const store = el('button', {textContent: 'Lưu', disabled: true, on: {click: () => value() === '' ? save(row.key, null) : save(row.key, value())}});
-    input.addEventListener(row.kind === 'number' ? 'input' : 'change', () => { store.disabled = value() === row.value; });
-    return el('tr', {}, el('td', {data: {l: 'Hành vi'}}, row.label, row.note ? el('div', {class: 'muted', textContent: row.note}) : null),
-      el('td', {data: {l: 'Giá trị'}}, input),
-      el('td', {data: {l: 'Nguồn'}, class: row.own ? 'ok' : 'muted', textContent: ORIGIN(row.origin)}),
-      el('td', {}, editable ? el('div', {class: 'bar'}, store, row.own ? el('button', {textContent: 'Về mặc định', on: {click: () => save(row.key, null)}}) : null) : null));
+    const input = behaviorInput(row, editable);
+    const wrong = errors[row.key] || fileErrors[row.key];
+    const own = row.set_in.includes(scope);
+    const store = el('button', {textContent: 'Lưu', disabled: true, on: {click: () => { const v = input.read(); if (v !== undefined) save(row.key, v); }}});
+    const changed = () => { const v = input.read(); store.disabled = v === undefined || JSON.stringify(v) === JSON.stringify(row.value); };
+    (input.listen || (fn => input.node.addEventListener(input.event, fn, true)))(changed);
+    return el('tr', {class: wrong ? 'invalid' : null},
+      el('td', {data: {l: 'Hành vi'}, title: row.description}, el('span', {textContent: row.label}), el('div', {class: 'muted small', textContent: row.key}),
+        wrong ? el('div', {class: 'bad', role: 'alert', textContent: wrong}) : null),
+      el('td', {data: {l: 'Giá trị'}}, input.node),
+      el('td', {data: {l: 'Nguồn'}, class: row.origin.startsWith(scope + ':') ? 'ok' : 'muted', textContent: ORIGIN(row.origin)}),
+      el('td', {}, editable ? el('div', {class: 'bar'}, store, own ? el('button', {textContent: 'Về mặc định', title: 'Bỏ giá trị đặt ở lớp này, dùng giá trị của lớp dưới', on: {click: () => save(row.key, null)}}) : null) : null));
   };
-  // Groups stay folded; the summary line says what is set without opening them.
   const opened = now.behaviorOpen ||= new Set();
   const group = (key, title, brief, ...x) => el('details', {class: 'group', open: opened.has(key), on: {toggle: e => { opened[e.target.open ? 'add' : 'delete'](key); }}},
     el('summary', {}, el('b', {}, title), el('span', {class: 'muted', textContent: brief})), ...x);
-  const short = row => row.kind === 'switch' ? `${row.label}: ${row.value === 'enabled' ? 'bật' : 'tắt'}` :
-    row.kind === 'choice' ? row.options.find(o => o[0] === row.value)?.[1] : `${row.label}: ${row.value || 'theo bản chạy'}`;
-  const acts = data.activities.rows, on = acts.filter(a => a.on);
-  const swap = (i, j) => { const ids = acts.map(a => a.id); [ids[i], ids[j]] = [ids[j], ids[i]]; save('activity_order', ids.join(',')); };
-  const activities = el('ol', {class: 'activities'}, acts.map((a, i) => el('li', {},
-    el('label', {}, el('input', {type: 'checkbox', checked: a.on, disabled: !editable || !a.playable, ariaLabel: a.label,
-      on: {change: e => save(a.id, e.target.checked ? 'enabled' : 'disabled')}}),
-      el('span', {}, a.label, a.playable ? null : el('span', {class: 'muted', textContent: ' chưa hỗ trợ'}), a.note ? el('span', {class: 'warn note', textContent: a.note}) : null)),
-    editable ? el('span', {class: 'bar'},
-      el('button', {textContent: '↑', ariaLabel: `Đưa ${a.label} lên trước`, disabled: i === 0, on: {click: () => swap(i, i - 1)}}),
-      el('button', {textContent: '↓', ariaLabel: `Đưa ${a.label} xuống sau`, disabled: i === acts.length - 1, on: {click: () => swap(i, i + 1)}})) : null)));
-  const history = data.history.map(h => `${clock(h.at_ms)}  ${h.scope}:${h.subject}  ${h.key}: ${h.old_value ?? '(mặc định)'} → ${h.new_value ?? '(mặc định)'}  (${h.actor})`);
-  box.replaceChildren(...[el('h3', {textContent: 'Cấu hình bot'}),
-    editable ? null : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
-    group('activity', 'Hoạt động', on.length ? on.map(a => a.label).join(' → ') : 'chưa bật hoạt động nào',
-      el('p', {class: 'muted', textContent: 'Khi nhiều hoạt động cùng làm được, bot làm mục xếp trên. Bot xong thao tác đang dở rồi mới đổi.'}), activities,
-      editable && data.activities.origin.startsWith('bot:') ? el('button', {textContent: 'Về thứ tự mặc định', on: {click: () => save('activity_order', null)}}) : null),
-    ...data.groups.map(([key, title]) => { const mine = data.rows.filter(r => r.group === key);
-      return group(key, title, mine.slice(0, 3).map(short).join(' · '), el('table', {}, el('tbody', {}, mine.map(line)))); }),
+  const table = rows => el('table', {}, el('tbody', {}, rows.map(line)));
+  const brief = rows => { const mine = rows.filter(r => r.origin !== 'default'); return mine.length ? mine.slice(0, 3).map(r => `${r.label}: ${showValue(r, r.value)}`).join(' · ') : 'theo mặc định'; };
+  const problems = [...data.problems, ...Object.values(data.files).flatMap(f => f.problems)];
+  const other = errors[''] ? el('p', {class: 'bad', role: 'alert', textContent: errors['']}) : null;
+  const history = data.history.map(h => { const d = h.detail || {};
+    return el('li', {}, el('span', {textContent: `${clock(h.at_ms)}  ${h.subject}  ${JSON.stringify(d.patch ?? {})}  (${d.actor ?? '?'}) ${String(d.before_sha || '—').slice(0, 8)} → ${String(d.after_sha || '—').slice(0, 8)}`}),
+      editable && d.scope === scope ? el('button', {textContent: 'Khôi phục', title: 'Ghi lại nội dung file trước lần sửa này', on: {click: () => send('/api/bot-behavior-rollback', {audit: h.id}, 'Đã khôi phục')}}) : null); });
+  box.classList.toggle('broken', problems.length > 0);
+  // File đúng mà bot chưa nhận bản mới quá 5 s (so checked_ms và lúc trang thấy lệch lần đầu): dòng vàng.
+  const run = data.running;
+  const lag = run && !problems.length && !run.matches ? `${run.sha}|${data.sha}` : '';
+  if (lag !== now.lagKey) { now.lagKey = lag; now.lagSince = Date.now(); }
+  const stale = lag && Date.now() - now.lagSince > 5000 && Date.now() - run.checked_ms > 5000;
+  box.replaceChildren(...[el('h3', {textContent: 'Cấu hình hành vi'}),
+    editable ? el('div', {class: 'bar'}, el('span', {textContent: 'Sửa cho:'}), ...Object.keys(SCOPE_TEXT).map(s => el('button', {
+      class: s === scope ? 'primary' : null, ariaPressed: String(s === scope),
+      textContent: s === 'bot' ? SCOPE_TEXT.bot : `${SCOPE_TEXT[s]} ${data.files[s].subject}`,
+      on: {click: () => { now.behaviorScope = s; behaviorPanel(now, data); }}}))) : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
+    el('p', {class: 'muted', textContent: 'Giá trị mặc định nằm trong behavior.default.json, chỉ đổi qua PR có owner duyệt. Bot áp dụng thay đổi ở quyết định kế tiếp, không phải vào lại game.'}),
+    problems.length ? el('div', {class: run ? 'bad alert-box' : 'bad', role: 'alert'},
+      el('b', {textContent: data.warning || 'Config hành vi sai, bot không chạy được với file này:'}),
+      data.warning && !run ? el('p', {textContent: 'Config hành vi sai, bot không chạy được với file này:'}) : null,
+      el('ul', {}, problems.map(p => el('li', {textContent: `${p.origin} ${p.key ? p.key + ': ' : ''}${p.reason}`})))) : null,
+    stale ? el('p', {class: 'warn', role: 'status', textContent: `Bot chưa nhận bản mới (đang chạy sha ${String(run.sha).slice(0, 8)})`}) : null,
+    data.note ? el('p', {class: 'warn', textContent: 'Chính tuyến: ' + data.note}) : null, other,
+    ...data.groups.map(g => group(g.id, g.label, brief(g.rows), table(g.rows))),
+    data.advanced.length ? group('advanced', data.advanced_label || 'Nâng cao', brief(data.advanced),
+      el('p', {class: 'muted', textContent: 'Thời gian chờ server và ngân sách tính toán. Chỉ đổi khi biết rõ ảnh hưởng.'}), table(data.advanced)) : null,
     history.length ? el('details', {open: now.historyOpen, on: {toggle: e => { now.historyOpen = e.target.open; }}},
-      el('summary', {}, `Lịch sử thay đổi (${history.length})`), el('pre', {textContent: history.join('\n')})) : null].filter(Boolean));
+      el('summary', {}, `Lịch sử thay đổi (${history.length})`), el('ul', {class: 'history'}, history)) : null].filter(Boolean));
   return box;
 }
 async function clusterAction(cluster, action) {
@@ -155,6 +236,21 @@ function watchButton(cluster, bot) {
   if (!cluster || !bot.watch) return el('span', {class: 'watch off', title: cluster && bot.state === 'online' ? 'Worker chưa mở kênh xem' : 'Bot chưa online'}, el('button', {disabled: true, textContent: label}));
   return el('a', {class: 'watch button', href: `/watch-page/${encodeURIComponent(bot.id)}?cluster=${encodeURIComponent(cluster)}`, target: '_blank', rel: 'noopener', textContent: label});
 }
+// Không worker nào giữ bot mà DB còn ghi trạng thái đang chạy: worker đã chết hoặc bị tắt ngang, ghi chú để khỏi hiểu nhầm.
+const staleText = bot => bot.stale ? el('span', {class: 'muted', textContent: `Tắt đột ngột, trạng thái cũ: ${label(STATES, bot.stale)[0]}`}) : null;
+// Bot vẫn trong game nhưng chính tuyến đứng yên: ghi lý do và từ lúc nào, để không nhìn nhầm là đang chơi bình thường.
+const mountText = bot => bot.mount ? el('span', {class: 'muted', textContent: bot.mount}) : null;
+const blockedText = bot => bot.blocked ? el('span', {class: 'muted warn', textContent: `Đang bị chặn từ ${ago(bot.blocked.since)}: ${bot.blocked.reason}`}) : null;
+// Người điều khiển bot từ trang xem (#294).
+const controlText = bot => {
+  const c = bot.control;
+  if (!c) return null;
+  const what = c.state === 'yielding' ? 'Đang nhường' : c.state === 'returning' ? 'Đang trả lại cho bot' : c.linked ? 'Người đang điều khiển' : 'Người điều khiển mất kết nối';
+  return el('span', {class: 'muted warn', textContent: `${what}: ${c.by || 'không rõ IP'}${c.since ? `, từ ${ago(c.since)}` : ''}`});
+};
+const controlLast = bot => bot.control_last ? `${bot.control_last.text || bot.control_last.code}${bot.control_last.at ? ` (${ago(bot.control_last.at)})` : ''}` : 'Chưa có';
+// Bãi trống, bot đang đi tìm quái đi lạc (#297).
+const searchText = bot => bot.searching ? el('span', {class: 'muted', textContent: `Đang tìm quái từ ${ago(bot.searching.since)}: ${bot.searching.text}`}) : null;
 const stateText = bot => { const [text, tone] = label(STATES, bot.state); return el('span', {class: 'state ' + tone, textContent: text}); };
 function actionText(bot) {
   if (!bot.action) return el('span', {class: 'muted', textContent: 'Chưa có'});
@@ -176,7 +272,7 @@ function botRows(list, source, alive) {
   return list.map(bot => el('tr', {},
     cell('Bot', el('button', {class: 'link', textContent: bot.id, on: {click: () => openDetail({...source, id: bot.id})}}),
       el('span', {class: 'muted', textContent: bot.role ? `role ${bot.role}` : 'chưa có role'})),
-    cell('Trạng thái', stateText(bot), source.cluster ? order(source.cluster, bot) : null,
+    cell('Trạng thái', stateText(bot), controlText(bot), staleText(bot), blockedText(bot), searchText(bot), mountText(bot), source.cluster ? order(source.cluster, bot) : null,
       DESIRED[bot.desired] && source.cluster ? el('span', {class: 'muted', textContent: `Đặt: ${DESIRED[bot.desired]}${bot.trace ? ' · Đang trace' : ''}`}) : null),
     cell('Cấp', String(bot.level ?? UNKNOWN)), cell('Map', named(names.maps, bot.map)),
     cell('Nhiệm vụ', named(names.tasks, bot.task)), cell('Việc gần nhất', actionText(bot)),
@@ -250,6 +346,90 @@ const openTrace = (source, file) => show(`Trace · ${source.id}`, {kind: 'trace'
 const GROUPS = {'': 'Mọi loại dòng', 'intent|log|fault|trace': 'Thao tác và log', 'hunt|cast|hit|state': 'Đánh quái và trạng thái', 'send|recv|phase': 'Gói tin và kết nối'};
 const size = n => n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toLocaleString('vi-VN', {maximumFractionDigits: 1})} MB`;
 // Built once so typing in the filter survives refreshes; only the lines and labels are updated.
+// Nhật ký từng bot (contract nhat-ky-bot, README "Nhật ký từng bot"): luôn có, lọc theo loại, giờ, chữ; tải đúng bộ lọc.
+const JOURNAL_KINDS = [['session', 'Phiên'], ['decision', 'Quyết định'], ['intent', 'Ý định'], ['result', 'Kết quả'], ['error', 'Lỗi'], ['config', 'Config']];
+const JOURNAL_RANGES = [['hour', '1 giờ'], ['today', 'Hôm nay'], ['week', '7 ngày'], ['all', 'Tất cả'], ['custom', 'Từ–Tới']];
+const journalTime = ms => { const d = new Date(ms); return d.toLocaleTimeString('vi-VN', {hour12: false}) + '.' + String(d.getMilliseconds()).padStart(3, '0'); };
+function journalFilter(j) {
+  const out = {kinds: JOURNAL_KINDS.map(k => k[0]).filter(k => j.kinds.has(k)).join(',')};
+  const q = j.search.value.trim(); if (q) out.q = q;
+  const now = Date.now(), range = j.range.value;
+  if (range === 'hour') out.since = now - 3600e3;
+  else if (range === 'today') { const d = new Date(); d.setHours(0, 0, 0, 0); out.since = d.getTime(); }
+  else if (range === 'week') out.since = now - 7 * 86400e3;
+  else if (range === 'custom') {
+    if (j.from.value) out.since = new Date(j.from.value).getTime();
+    if (j.to.value) out.until = new Date(j.to.value).getTime() + 59999;
+  }
+  return out;
+}
+function journalPanel(now) {
+  const j = now.journal ||= (() => {
+    const j = {kinds: new Set(JOURNAL_KINDS.map(k => k[0])), lines: [], cut: false, at: 0, loading: false, version: 0};
+    const reload = () => { j.version++; j.lines = []; j.at = 0; j.extended = false; loadJournal(now); };
+    j.usage = el('p', {class: 'muted'});
+    j.chips = JOURNAL_KINDS.map(([kind, text]) => el('button', {textContent: text, ariaPressed: 'true', data: {kind},
+      on: {click: e => { j.kinds.has(kind) ? j.kinds.delete(kind) : j.kinds.add(kind); e.currentTarget.ariaPressed = String(j.kinds.has(kind)); reload(); }}}));
+    j.range = el('select', {ariaLabel: 'Khoảng thời gian', on: {change: () => { j.from.hidden = j.to.hidden = j.range.value !== 'custom'; reload(); }}},
+      JOURNAL_RANGES.map(([value, textContent]) => el('option', {value, textContent})));
+    j.range.value = 'today';
+    j.from = el('input', {type: 'datetime-local', ariaLabel: 'Từ', hidden: true, on: {change: reload}});
+    j.to = el('input', {type: 'datetime-local', ariaLabel: 'Tới', hidden: true, on: {change: reload}});
+    let typing = 0;
+    j.search = el('input', {type: 'search', placeholder: 'Tìm trong nhật ký', ariaLabel: 'Tìm trong nhật ký', on: {input: () => { clearTimeout(typing); typing = setTimeout(reload, 300); }}});
+    j.save = el('a', {class: 'button', textContent: 'Tải về', download: ''});
+    j.more = el('button', {textContent: 'Xem cũ hơn', hidden: true, on: {click: () => loadJournal(now, true)}});
+    j.box = el('div', {class: 'journal', tabIndex: 0, role: 'log', ariaLabel: 'Nhật ký của bot'});
+    j.root = el('div', {class: 'journal-panel'}, el('h3', {textContent: 'Nhật ký'}), j.usage,
+      el('div', {class: 'bar filters'}, j.chips, j.range, j.from, j.to, j.search, j.save), j.more, j.box);
+    return j;
+  })();
+  paintJournalUsage(j);
+  return j.root;
+}
+function paintJournalUsage(j) {
+  const u = j.usage_data;
+  j.usage.textContent = [u?.keep_days != null && u?.max_mb != null ? `Giữ ${u.keep_days} ngày, tối đa ${u.max_mb} MB` : 'Giữ theo config của bot',
+    u ? `đang dùng ${size(u.bytes)}` : '', u?.oldest ? `từ ${clock(u.oldest)}` : ''].filter(Boolean).join(' · ');
+}
+function paintJournal(j) {
+  const follow = j.box.scrollHeight - j.box.scrollTop - j.box.clientHeight < 40, top = j.box.scrollTop;
+  const kindName = Object.fromEntries(JOURNAL_KINDS);
+  j.box.replaceChildren(...(j.lines.length ? j.lines.map(l => el('div', {class: 'j-' + l.kind},
+    el('span', {class: 'j-at', textContent: l.at ? journalTime(l.at) : '–'}), el('span', {class: 'j-kind', textContent: kindName[l.kind] || l.kind}),
+    el('span', {class: 'j-event', textContent: l.event}), el('span', {class: 'j-text', textContent: l.text})))
+    : [el('p', {class: 'muted', textContent: 'Không có dòng nào khớp bộ lọc.'})]));
+  j.more.hidden = !j.cut;
+  j.box.scrollTop = follow ? j.box.scrollHeight : top;
+}
+async function loadJournal(now, older) {
+  const j = now.journal; if (!j || j.loading) return;
+  const stayDown = j.box.scrollHeight - j.box.scrollTop - j.box.clientHeight < 40;
+  if (!older && j.at && (Date.now() - j.at < 3000 || !stayDown)) return;   // chỉ tự tải khi đang xem cuối danh sách
+  const version = j.version, filter = journalFilter(j), base = now.cluster ? {cluster: now.cluster} : {run: now.run};
+  if (!filter.kinds) { j.lines = []; j.cut = false; j.at = Date.now(); j.save.hidden = true; paintJournal(j); return; }
+  j.loading = true;
+  try {
+    const ask = {...base, id: now.id, ...filter, limit: 1000};
+    if (older && j.lines.length) ask.until = Math.min(ask.until ?? Infinity, j.lines[0].at - 1);
+    const data = await api('/api/journal?' + new URLSearchParams(ask));
+    if (detail !== now || version !== j.version) return;
+    if (older) { j.lines = [...data.lines, ...j.lines]; j.cut = data.cut; j.extended = true; }
+    else if (j.extended) {
+      // Đã xem thêm phần cũ: giữ phần đó, chỉ nối các dòng mới hơn dòng cuối đang có.
+      const last = j.lines.at(-1)?.at ?? -Infinity;
+      j.lines = [...j.lines, ...data.lines.filter(l => l.at > last)];
+    } else { j.lines = data.lines; j.cut = data.cut; }
+    j.usage_data = data.usage;
+    j.at = Date.now();
+    j.save.href = '/api/journal-file?' + new URLSearchParams({...base, id: now.id, ...filter});
+    j.save.hidden = !j.lines.length;
+    paintJournalUsage(j);
+    paintJournal(j);
+  } catch (e) {
+    j.box.replaceChildren(el('p', {class: 'bad', textContent: message(e)}));
+  } finally { j.loading = false; }
+}
 function traceBar(now, bot, files) {
   const open = file => el('button', {textContent: file === 'live' ? 'Xem trace' : 'Xem trace lúc lỗi', on: {click: () => openTrace(now, file)}});
   return el('div', {}, el('h3', {textContent: 'Trace'}), el('div', {class: 'bar'},
@@ -285,6 +465,40 @@ function logBox(lines) {
   requestAnimationFrame(() => { box.scrollTop = follow ? box.scrollHeight : top; });
   return box;
 }
+// Thao tác treo và gỡ cách ly (README). Ô nhập giữ nguyên qua các lần tải lại trang chi tiết.
+function stuckPanel(now, data) {
+  if (!data || !data.intents.length && !data.rows.length) return null;
+  now.release ||= {name: el('input', {placeholder: 'Tên của bạn', ariaLabel: 'Tên người gỡ', maxLength: 30, value: localStorage.getItem('operator') || ''}), notes: new Map()};
+  const {name, notes} = now.release;
+  const row = i => {
+    if (!notes.has(i.intent)) notes.set(i.intent, el('input', {placeholder: 'Đã kiểm gì, kết quả ra sao', ariaLabel: 'Ghi chú đã kiểm gì', maxLength: 160}));
+    const note = notes.get(i.intent), kept = data.rows.find(r => r.action === 'quarantined' && r.detail.intents?.includes(i.intent));
+    return el('li', {}, el('b', {textContent: STEPS[i.operation] || i.operation}), ` · từ ${clock(i.at_ms)} · mã ${i.intent}`,
+      kept ? el('p', {class: 'muted', textContent: `Lý do cách ly: ${kept.detail.reason}`}) : null,
+      el('p', {textContent: `Cần làm: ${data.stopped ? '' : 'bấm Dừng và chờ bot thoát game. '}${CHECKS[i.operation] || 'Xem nhân vật trong game'}, rồi ghi lại và bấm Xác nhận gỡ.`}),
+      el('details', {data: {key: 'stuck-' + i.intent}, open: !!now.release.open?.has(i.intent), on: {toggle: e => {
+        (now.release.open ||= new Set())[e.target.open ? 'add' : 'delete'](i.intent); }}}, el('summary', {}, 'Chi tiết'),
+        el('pre', {textContent: `Trước khi làm: ${i.before}\nKhi phiên kết thúc: ${i.receipt || '(chưa có phản hồi)'}`})),
+      el('div', {class: 'bar'}, note, el('button', {class: 'danger', textContent: 'Xác nhận gỡ', disabled: !data.stopped,
+        title: data.stopped ? '' : 'Dừng bot trước', on: {click: () => releaseIntent(now, i, name, note)}})));
+  };
+  const history = data.rows.map(r => { const d = r.detail;
+    return el('li', {}, `${clock(r.at_ms)} · `, r.action === 'quarantined' ? `Bị cách ly: ${d.reason}` :
+      `${d.actor} gỡ ${STEPS[d.operation] || d.operation} (${d.intent}): ${d.note}`); });
+  return el('section', {class: 'stuck'}, el('h3', {textContent: 'Thao tác treo'}),
+    data.intents.length ? [el('p', {class: 'muted', textContent: 'Bot tự đối chiếu với server mỗi lần vào game. Chỉ gỡ khi server không cho biết kết quả và bạn đã xem nhân vật.'}),
+      el('div', {class: 'bar'}, name), el('ul', {class: 'alerts'}, data.intents.map(row))] : el('p', {class: 'ok', textContent: 'Không còn thao tác treo.'}),
+    history.length ? el('details', {open: !!now.release.history, on: {toggle: e => { now.release.history = e.target.open; }}},
+      el('summary', {}, `Lịch sử cách ly và gỡ (${history.length})`), el('ul', {class: 'history'}, history)) : null);
+}
+async function releaseIntent(now, intent, name, note) {
+  if (!name.value.trim() || !note.value.trim()) { toast('Hãy nhập tên và ghi chú đã kiểm gì'); return; }
+  if (!await ask('Xác nhận gỡ thao tác treo?', `${STEPS[intent.operation] || intent.operation} (${intent.intent}). Bot bỏ thao tác cũ và lần chạy sau tính tiếp theo trạng thái trong game, nên có thể làm việc tương tự nếu vẫn thiếu. Tên và ghi chú của bạn được lưu vào nhật ký.`, 'Xác nhận gỡ')) return;
+  localStorage.setItem('operator', name.value.trim());
+  try { await api('/api/intent-release', {cluster: now.cluster, id: now.id, intent: intent.intent, actor: name.value, note: note.value}); toast('Đã gỡ. Bấm Chạy để bot vào game'); }
+  catch (e) { toast(message(e)); }
+  refresh(true);
+}
 async function refreshDetail() {
   const now = detail; if (!now || now.loading) return;
   const selected = getSelection();  // do not wipe text being copied
@@ -315,15 +529,18 @@ async function refreshDetail() {
     } else {
       const d = await api('/api/bot' + query({id: now.id})), b = d.bot, c = b.counts;
       const cluster = now.cluster && state.clusters.find(x => x.id === now.cluster);
+      const stuck = cluster?.manager ? await api('/api/intents' + query({id: now.id})).catch(() => null) : null;
       const item = (name, value) => el('div', {}, name, el('b', {}, value));
       const opened = new Set([...$('detail-body').querySelectorAll('details[open]')].map(x => x.dataset.key));
       const fold = (key, title, ...x) => el('details', {data: {key}, open: opened.has(key)}, el('summary', {}, title), ...x);
       body = [now.run ? el('button', {textContent: '← Về lượt ' + now.run, on: {click: () => openRun(now.run)}}) : buttons(now.cluster, b, !!cluster?.manager),
         now.run ? null : watchButton(now.cluster, b),
-        el('div', {class: 'facts'}, item('Trạng thái', stateText(b)), item('Cấp · EXP', `${b.level ?? UNKNOWN} · ${b.xp ?? UNKNOWN}`),
+        el('div', {class: 'facts'}, item('Trạng thái', [stateText(b), controlText(b), staleText(b), blockedText(b), searchText(b), mountText(b)]), item('Cấp · EXP', `${b.level ?? UNKNOWN} · ${b.xp ?? UNKNOWN}`),
           item('Map', named(names.maps, b.map)), item('Nhiệm vụ', named(names.tasks, b.task)), item('Nhiệm vụ đã xong', String(c.tasks)),
-          item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lần kết nối lại do lỗi', String(b.retries))),
+          item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lượt điều khiển gần nhất', controlLast(b)), item('Lần ra khỏi game gần nhất', b.ended ? `${b.ended.cause} · mã ${b.ended.code} · ${b.ended.reason}` : '—')),
         el('p', {class: 'muted', textContent: `Tài khoản ${b.account} · nhóm ${b.group} · DB cập nhật ${ago(b.updated_at)}`}),
+        stuckPanel(now, stuck),
+        journalPanel(now),
         traceBar(now, b, d.trace_files),
         behaviorPanel(now, d.behavior),
         el('h3', {textContent: 'Các bước gần nhất'}), d.steps.length ? el('table', {}, el('tbody', {}, d.steps.slice(0, 30).map(s => { const [text, tone] = label(OUTCOMES, s.status);
@@ -334,6 +551,7 @@ async function refreshDetail() {
         el('h3', {textContent: 'Log'}), d.log_complete ? null : el('p', {class: 'muted', textContent: 'Bản worker này không ghi tên bot ở mọi dòng, nên chỉ lọc được các dòng có tên hoặc role của bot này.'}), logBox(d.log)].flat();
     }
     if (detail === now) keepFocus($('detail-body'), () => $('detail-body').replaceChildren(...body.filter(Boolean)));
+    if (detail === now && now.journal) loadJournal(now);
   } catch (e) { if (detail === now) $('detail-body').replaceChildren(el('p', {class: 'bad', textContent: message(e)})); }
   finally { now.loading = false; }
 }
@@ -356,5 +574,6 @@ async function open() {
 $('detail-close').onclick = () => $('detail').close();
 $('detail').addEventListener('close', () => { detail = null; });
 document.addEventListener('visibilitychange', () => refresh(true));
+api('/api/client-releases').then(x => { $('client-link').hidden = !x.configured; }).catch(() => {});
 setInterval(refresh, 2000); setInterval(() => { if (form) age(); }, 1000);
 open();

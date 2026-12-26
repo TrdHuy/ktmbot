@@ -1,4 +1,4 @@
-#include "../protocol/dispatcher.hpp"
+#include "../dispatcher.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <vector>

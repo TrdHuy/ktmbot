@@ -1,0 +1,36 @@
+#pragma once
+// Game activities the operator can switch on and rank per bot. Survival (food,
+// potion, revive) is a reflex of the bot, never an activity, so it has no rank.
+#include <algorithm>
+#include <array>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ktmbot::contracts {
+struct Activity {
+    std::string_view id;
+    bool implemented;            // the worker can play it; others only hold a rank
+};
+// Default rank, highest first. The dashboard keeps the same list (a test compares them).
+// Contract B5: army (Nghĩa Quân) chơi được qua quest::make_army; bật bằng khóa activity_army của config hành vi.
+// Contract Hải Tặc: pirate chơi được qua quest::make_pirate; bật bằng khóa activity_pirate.
+inline constexpr std::array activities{
+    Activity{"main_quest",true},Activity{"army",true},Activity{"pirate",true},Activity{"firm",false},
+    Activity{"bai_hu_tang",false},Activity{"military_camp",false},Activity{"xoyo",false},Activity{"song_jin",false},
+    Activity{"you_long",false},Activity{"mi_jing",false},Activity{"emperor_tomb",false}};
+
+// "a,b,c": known activities, each at most once.
+inline bool parse_activity_order(const std::string& value,std::vector<std::string>& out){
+    out.clear();std::string id;
+    for(const char c:value+','){
+        if(c!=','){id.push_back(c);continue;}
+        if(std::none_of(activities.begin(),activities.end(),[&](const auto& a){return a.id==id;})||
+           std::find(out.begin(),out.end(),id)!=out.end()){out.clear();return false;}
+        out.push_back(std::move(id));id.clear();
+    }
+    return true;
+}
+// Thứ tự và bật/tắt hoạt động đọc từ config hành vi (activity_order, activity_<id>; config/README.md), không từ bảng
+// settings. parse_activity_order còn cho persistence kiểm dòng settings cũ tới khi behavior-migrate dọn bảng.
+} // namespace ktmbot::contracts

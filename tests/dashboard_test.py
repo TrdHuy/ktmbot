@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import re
 import time
 import unittest
 
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts/dashboard'))
 sys.dont_write_bytecode = True
 from cluster import read_env
-from collector import Log, Runs, Source, process_table
+from collector import FIRST_READ, Log, Runs, Source, earlier_maps, process_table
 import behavior
 
 MANAGER, WORKER = (str(Path(p).resolve()) for p in sys.argv[1:3])
@@ -33,6 +34,7 @@ def free_port():
 
 
 def until(check, seconds=12, step=.05):
+    # Máy CI chạy nhiều test song song: tiến trình thật có thể khởi động chậm vài giây.
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         value = check()
@@ -109,7 +111,7 @@ class LogTest(unittest.TestCase):
         first, second = log.tail()
         self.assertEqual((first['text'], first['bot'], first['at']), ('async-bot-online=PASS bot=a role=7 level=9 map=6', 'a', 1797766445.5))
         self.assertEqual((second['text'], second['bot']), ('main-quest=BLOCKED reason=x', None))
-        self.assertEqual(log.online['a']['map'], 6)
+        self.assertEqual(log.maps['a'], 6)
 
     def test_secrets_bad_bytes_and_long_lines(self):
         self.path.write_bytes(b'password=hunter2secret\n\xff\xfe\n' + b'x' * 9000 + b'\n')
@@ -118,11 +120,15 @@ class LogTest(unittest.TestCase):
         self.assertEqual(self.texts(log)[0], 'password=***')
         self.assertLessEqual(max(map(len, self.texts(log))), 2000)
 
-    def test_retry_caused_by_stopping_is_not_counted(self):
-        self.path.write_text('async-bot-retry=a attempt=1\nasync-bot-retry=a attempt=2\nbot-stopped=a\nasync-bot-retry=b attempt=1\nbot-stopped=a\n')
+    def test_last_session_end_per_bot(self):
+        # Nhật ký vòng đời phiên: lần ra khỏi game gần nhất (ai/cái gì gây ra); vào lại game thì xóa.
+        self.path.write_text('bot-session=login-start bot=a world=w account=x cause=operator_start\n'
+                             'bot-session=logout bot=a role=7 cause=network code=0 map=6 x=1 y=2 online-ms=9 reason="tcp server EOF"\n'
+                             'bot-session=login-failed bot=b cause=login_rejected code=5 reason="SDK login rejected"\n'
+                             'bot-session=login-start bot=b world=w account=y cause=operator_start\n')
         log = Log(self.path)
         log.poll()
-        self.assertEqual(log.retries, {'a': 1, 'b': 1})
+        self.assertEqual(log.ended, {'a': {'cause': 'network', 'code': 0, 'reason': 'tcp server EOF'}})
 
     def test_restart_clears_old_failure(self):
         self.path.write_text('worker-summary=FAIL reason=x\n')
@@ -155,6 +161,218 @@ class SourceTest(unittest.TestCase):
         bot = self.bot()
         self.assertEqual([bot[k] for k in ('role', 'level', 'map', 'task', 'xp', 'action')], [None] * 6)
 
+    def write_log(self, *lines, mode='w'):
+        with (self.folder / 'worker.log').open(mode) as f:
+            f.write(''.join(line + '\n' for line in lines))
+
+    @staticmethod
+    def online_line(bot, place):
+        return f'async-bot-online=PASS bot={bot} role=7 level=1 map={place} at=2026-12-25T12:05:59.757+0700'
+
+    @staticmethod
+    def change_line(bot, old, new):
+        return (f'bot-session=map-change bot={bot} role=7 from={old} to={new} x=1 y=2 cause=portal generation=1 '
+                'at=2026-12-25T12:09:02.012+0700')
+
+    def test_map_follows_map_changes_of_each_bot(self):
+        add_bot(self.db, 'a', 7)
+        add_bot(self.db, 'ab', 8)
+        self.write_log(self.online_line('a', 6), self.online_line('ab', 6), self.change_line('a', 6, 1))
+        self.assertEqual((self.bot('a')['map'], self.bot('ab')['map']), (1, 6))
+        # Bot đang online đổi map tiếp, dòng của bot khác xen giữa.
+        self.write_log(self.change_line('ab', 6, 38), self.change_line('a', 1, 30), mode='a')
+        self.assertEqual((self.bot('a')['map'], self.bot('ab')['map']), (30, 38))
+
+    def test_blocked_bot_says_why_and_since_when(self):
+        # #249: bot vẫn "Đang chơi" nhưng chính tuyến đứng yên; dòng thử lại định kỳ giữ nguyên mốc bắt đầu.
+        add_bot(self.db, 'a', 7)
+        add_bot(self.db, 'ab', 8)
+        at = lambda second, text, bot='a': f'{text} at=2026-12-25T16:04:{second:02}.000+0700 bot={bot}'
+        lost = 'main-hunt=UNREACHABLE actor=101 monster=2026 map=38 x=1 y=2 hero-x=3 hero-y=4 distance=5 task=141 reason=no-approach'
+        self.write_log(at(10, 'main-step=QUEUED task=141 kind=hunt-cast'), at(20, lost),
+                       at(21, 'main-quest=BLOCKED reason=no reachable hunt approach'), at(36, lost),
+                       at(37, 'main-step=QUEUED task=141 kind=food item=128 db=1'), at(37, 'main-step=CONFIRMED task=141 kind=food generation=1'),
+                       at(37, 'main-step=QUEUED task=141 kind=move', 'ab'))
+        self.assertEqual((self.bot('a')['state'], self.bot('ab')['blocked']), ('online', None))
+        self.assertEqual(self.bot('a')['blocked'], {'reason': 'Không có đường tới quái nhiệm vụ, bot thử lại định kỳ', 'since': 1798189460000})
+        self.write_log(at(50, 'main-step=QUEUED task=141 kind=move'), mode='a')
+        self.assertIsNone(self.bot('a')['blocked'])
+        # Lý do thoáng qua của mỗi đòn (chờ hồi chiêu) không báo là bị chặn.
+        now = time.strftime('%Y-%m-%dT%H:%M:%S.000%z')
+        self.write_log(f'main-quest=BLOCKED reason=waiting for observed skill or action cooldown at={now} bot=a', mode='a')
+        self.assertIsNone(self.bot('a')['blocked'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('blockedText(b'), 2)   # hàng trong bảng và ô Trạng thái ở trang chi tiết
+
+    def test_missing_item_service_has_a_sentence(self):
+        # #238
+        line = 'main-quest=BLOCKED reason=no consume service for item 1702'
+        self.assertEqual(behavior.waiting([line]), 'Bot chưa biết dùng vật phẩm nhiệm vụ 1702')
+
+    def test_unknown_reason_shows_verbatim_only_after_a_while(self):
+        add_bot(self.db, 'a', 7)
+        now = time.time()
+        stamp = lambda ago: time.strftime('%Y-%m-%dT%H:%M:%S.000', time.localtime(now - ago)) + time.strftime('%z')
+        at = lambda ago, reason: f'main-quest=BLOCKED reason={reason} at={stamp(ago)} bot=a'
+        self.write_log(at(5, 'waiting for observed skill or action cooldown'))
+        self.assertIsNone(self.bot('a')['blocked'])
+        # Đổi qua lại giữa hai lý do nguyên văn, không có bước nào: tính từ lần đầu.
+        self.write_log(f'main-step=QUEUED task=1 kind=move at={stamp(400)} bot=a', at(300, 'shop NPC missing'),
+                       at(5, 'core rejected dialog reply'), mode='a')
+        self.assertEqual(self.bot('a')['blocked']['reason'], behavior.RAW + 'core rejected dialog reply')
+        self.assertLess(self.bot('a')['blocked']['since'], (now - 290) * 1000)
+        self.write_log(f'main-step=QUEUED task=1 kind=move at={stamp(1)} bot=a', mode='a')
+        self.assertIsNone(self.bot('a')['blocked'])
+
+    def test_short_wait_does_not_hide_a_known_block(self):
+        # Quái không tới được, bot chờ ăn: hunter không in lại lý do nên phải giữ câu đang hiện.
+        food = 'main-quest=BLOCKED reason=waiting for shared source item-click gap before food'
+        for reason in ('no reachable hunt approach',
+                       'no reachable hunt approach: target NPC not reachable through verified level-eligible gates'):
+            lines = [f'main-quest=BLOCKED reason={reason}', food]
+            self.assertEqual(behavior.waiting(lines), 'Không có đường tới quái nhiệm vụ, bot thử lại định kỳ')
+
+    def test_bot_without_a_horse_says_what_it_lacks(self):
+        # KiemTheMobile#287: dòng main-mount=NEED mới nhất của bot, tới khi READY.
+        add_bot(self.db, 'a', 7)
+        at = lambda text: f'{text} at=2026-12-26T16:04:10.000+0700 bot=a'
+        need = 'main-mount=NEED item=3459 price=2400 have=1481 short=939 prestige=0 prestige-need=21 bound=46904 bound-need=11000 reason='
+        self.write_log(self.online_line('a', 6), at(need + 'prestige'))
+        self.assertEqual(self.bot('a')['mount'], 'Chưa có ngựa: thiếu 939 bạc thường (giá 2400, đang có 1481); '
+                                                 'cần 21 uy danh để đổi bạc khóa, đang có 0')
+        self.write_log(at(need + 'bound_silver'), mode='a')
+        self.assertIn('cần 11000 bạc khóa để đổi, đang có 46904', self.bot('a')['mount'])
+        self.write_log(at('main-mount=NEED item=3459 price=2400 have=3000 short=0 reason=far'), mode='a')
+        self.assertEqual(self.bot('a')['mount'], 'Chưa có ngựa: đủ tiền; tiệm Ngựa hoặc Chủ Thương Hội ngoài tầm đi mua')
+        self.write_log(at('main-mount=NEED hỏng'), mode='a')
+        self.assertIsNone(self.bot('a')['mount'])
+        self.write_log(at(need + 'prestige'), at('main-mount=READY'), mode='a')
+        self.assertIsNone(self.bot('a')['mount'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('mountText(b'), 2)
+
+    def test_full_bag_says_slots_and_whether_selling(self):
+        # KiemTheMobile#284: dòng log thật của kttcd55374 (QA 175), rồi các dòng Outfitter báo có bán được không.
+        add_bot(self.db, 'kttcd55374', 7)
+        real = ('main-quest=BLOCKED reason=reward capacity/shape not verified active=1 rewards=1 bag=1 free=0 need=1 '
+                'slots=100 award=186,1 other= at=2026-12-26T10:13:13.321+0700 bot=kttcd55374')
+        at = lambda second, text: f'{text} at=2026-12-26T10:14:{second:02}.000+0700 bot=kttcd55374'
+        space = lambda action: f'main-outfit=BAG-FULL free=0 need=1 action={action}'
+        full = 'Túi thiếu ô để nhận thưởng nhiệm vụ (còn 0 ô, cần 1)'
+        reason = lambda: (self.bot('kttcd55374')['blocked'] or {}).get('reason')
+        self.write_log(real)
+        self.assertEqual(reason(), full)
+        since = self.bot('kttcd55374')['blocked']['since']
+        self.write_log(at(1, space('selling')), mode='a')
+        self.assertEqual(reason(), full + ': đang đi bán đồ thừa')
+        # Đi tới tiệm và bán (task=0) chưa phải là làm tiếp nhiệm vụ.
+        self.write_log(at(2, 'main-step=QUEUED task=0 kind=move outfit npc=3574'), at(3, 'main-step=CONFIRMED task=0 kind=portal generation=1'),
+                       at(4, 'main-outfit=QUEUED kind=sell'), at(5, 'main-outfit=SOLD db=9 gain=5'), mode='a')
+        self.assertEqual(reason(), full + ': đang đi bán đồ thừa')
+        self.write_log(at(6, 'main-step=QUEUED task=299 kind=complete npc=344'), at(7, 'main-task=COMPLETE task=299 count=1 level=47'), mode='a')
+        self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        # Không có gì để bán: Outfitter báo trước, bot vẫn đi tới NPC trả rồi mới báo thiếu ô.
+        for action, text in (('no-junk', 'không có đồ thừa để bán'), ('no-shop', 'không tới được nơi bán đồ'), ('off', 'bot đang tắt bán đồ')):
+            self.write_log(at(10, space(action)), at(11, 'main-step=QUEUED task=300 kind=move npc=344'), mode='a')
+            self.assertEqual(reason(), f'{full}: {text}')
+            self.write_log(at(12, real.split(' at=')[0]), mode='a')
+            self.assertEqual(reason(), f'{full}: {text}')
+            self.write_log(at(13, 'main-task=COMPLETE task=300 count=1 level=47'), mode='a')
+            self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        # Xong nhiệm vụ thì câu bán đồ cũ không còn dính sang lần sau; không kiểm được vì lý do khác thì không báo thiếu ô.
+        self.write_log(at(20, real.split(' at=')[0]), mode='a')
+        self.assertEqual(reason(), full)
+        self.assertGreater(self.bot('kttcd55374')['blocked']['since'], since)
+        self.write_log(at(21, real.split(' at=')[0].replace('free=0', 'free=5')), mode='a')
+        self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        # Ô "Chính tuyến:" của mục Hành vi đọc cùng luật.
+        self.assertEqual(behavior.waiting([space('no-junk'), 'main-step=QUEUED task=299 kind=move', real]), full + ': không có đồ thừa để bán')
+        self.assertIsNone(behavior.waiting([real, 'main-task=COMPLETE task=299']))
+
+    def test_full_bag_stays_through_death_and_recovery(self):
+        # #284: chết, hồi phục, đi lại, đánh quái không làm túi bớt đầy; worker không ghi lại dòng thiếu ô giống cũ.
+        add_bot(self.db, 'a', 7)
+        at = lambda second, text: f'{text} at=2026-12-26T10:14:{second:02}.000+0700 bot=a'
+        blocked = 'main-quest=BLOCKED reason=reward capacity/shape not verified active=1 free=0 need=1 slots=100'
+        full = 'Túi thiếu ô để nhận thưởng nhiệm vụ (còn 0 ô, cần 1)'
+        reason = lambda: (self.bot('a')['blocked'] or {}).get('reason')
+        self.write_log()
+        for action, text in (('selling', 'đang đi bán đồ thừa'), ('no-junk', 'không có đồ thừa để bán')):
+            self.write_log(at(1, f'main-outfit=BAG-FULL free=0 need=1 action={action}'), at(2, blocked), mode='a')
+            since = self.bot('a')['blocked']['since']
+            for line in ('main-quest=BLOCKED reason=role dead; survival owns revival', 'main-recovery=DEAD task=299',
+                         'main-recovery=CONFIRMED task=299 kind=revive', 'main-step=CONFIRMED task=299 kind=recovery generation=1',
+                         'main-step=QUEUED task=299 kind=move npc=344', 'main-step=CONFIRMED task=0 kind=portal generation=1',
+                         'main-step=QUEUED task=299 kind=open npc=344', 'main-hunt=HIT skill=21 task=299',
+                         'main-quest=BLOCKED reason=waiting for post-login bag rewrite before click'):
+                self.write_log(at(3, line), mode='a')
+                self.assertEqual((reason(), self.bot('a')['blocked']['since']), (f'{full}: {text}', since), line)
+            # Qua được chỗ trả thưởng, hoặc Outfitter báo túi đã đủ ô: hết.
+            self.write_log(at(4, 'main-step=QUEUED task=299 kind=complete npc=344' if action == 'selling' else 'main-outfit=BAG-OK'), mode='a')
+            self.assertIsNone(self.bot('a')['blocked'])
+        self.write_log(at(5, 'main-quest=BLOCKED reason=next task conditions not met'), at(6, 'main-outfit=BAG-OK'), mode='a')
+        self.assertIn('Chờ đủ điều kiện', reason())   # BAG-OK không xóa lý do khác
+
+    def test_searching_bot_says_what_where_and_since_when(self):
+        # KiemTheMobile#297: đi tìm quái đi lạc; mốc bắt đầu là lúc bãi trống, chặng sau chỉ đổi chỗ đang tới.
+        add_bot(self.db, 'a', 7)
+        at = lambda second, text: f'{text} at=2026-12-25T16:04:{second:02}.000+0700 bot=a'
+        leg = lambda x, seconds: (f'main-hunt=SEARCH monster=419 map=59 x={x} y=1820 hero-x=7233 hero-y=2522 look=field away=640 '
+                                  f'seconds={seconds} task=255 name=Vô Sân Tử')
+        self.write_log(at(1, 'main-quest=BLOCKED reason=waiting for visible quest monsters'))
+        self.assertEqual((self.bot('a')['searching'], self.bot('a')['blocked']['reason']), (None, 'Đang chờ quái xuất hiện'))
+        self.write_log(at(40, 'main-step=QUEUED task=255 kind=move monster=419 actor=-1'), at(40, leg(6299, 30)),
+                       at(44, 'main-step=CONFIRMED task=255 kind=move generation=1'),
+                       at(45, 'main-step=QUEUED task=255 kind=move monster=419 actor=-1'), at(45, leg(5900, 35)), mode='a')
+        self.assertEqual(self.bot('a')['searching'], {'text': 'Vô Sân Tử (419), đang tới 5900,1820 ở map 59', 'since': 1798189450000})
+        self.assertIsNone(self.bot('a')['blocked'])
+        self.write_log(at(47, 'main-hunt=FOUND actor=9 monster=419 map=59 x=1 y=2 hero-x=3 hero-y=4 distance=5 seconds=37 task=255'), mode='a')
+        self.assertIsNone(self.bot('a')['searching'])
+        self.write_log(at(50, leg(5900, 1)), at(51, 'main-step=QUEUED task=255 kind=open npc=417'), mode='a')
+        self.assertIsNone(self.bot('a')['searching'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('searchText(b'), 2)
+
+    def test_offline_map_is_the_last_known_and_login_updates_it(self):
+        add_bot(self.db, 'a', 7, desired='offline', status='offline', lease=None)
+        # Biên nhận cũ của server không được đè map mới hơn trong log.
+        add_intent(self.db, 'a', 'i', 'b1.loot.take', '', 'confirmed', 'server ok;map=6')
+        self.write_log(self.online_line('a', 6), self.change_line('a', 6, 1),
+                       'bot-session=logout bot=a role=7 cause=operator_stop code=0 map=30 x=1 y=2 online-ms=9 reason="map=99"')
+        self.assertEqual(self.bot()['map'], 30)
+        self.write_log('bot-session=login-start bot=a world=w account=a cause=operator_start',
+                       'bot-session=login-failed bot=a cause=network code=0 reason="x"', mode='a')
+        self.assertEqual(self.bot()['map'], 30)
+        self.write_log('bot-session=login-ok bot=a role=7 map=38 x=1 y=2 level=1 generation=1', mode='a')
+        self.assertEqual(self.bot()['map'], 38)
+
+    def test_restarted_dashboard_finds_maps_before_the_tail(self):
+        for name in ('a', 'b', 'c', 'd'):
+            add_bot(self.db, name)
+        noise = 'main-step=' + 'x' * 1000
+        self.write_log(self.online_line('a', 6), self.change_line('a', 6, 30), self.online_line('b', 6),
+                       self.online_line('c', 6), *[noise] * (FIRST_READ // len(noise) + 10), self.change_line('b', 6, 1))
+        self.assertEqual([self.bot(n)['map'] for n in 'abcd'], [30, 1, 6, None])
+        self.write_log(self.change_line('a', 30, 38), mode='a')
+        self.assertEqual(self.bot('a')['map'], 38)
+
+    def test_line_cut_by_the_tail_and_by_search_blocks_is_not_lost(self):
+        path = self.folder / 'worker.log'
+        line = self.change_line('a', 6, 30)
+        after = 'y' * 99 + '\n'
+        rest = after * (FIRST_READ // len(after) + 1)
+        rest = rest[-(FIRST_READ - 20):]           # phần đuôi bắt đầu giữa dòng map-change
+        self.write_log(self.online_line('a', 6), line)
+        with path.open('a') as f:
+            f.write(rest)
+        log = Log(path)
+        log.poll()
+        self.assertNotIn('a', log.maps)
+        log.recall_maps(['a'])
+        self.assertEqual(log.maps['a'], 30)
+        for chunk in (64, 150, 200, 1 << 12):
+            self.assertEqual(earlier_maps(path, path.stat().st_size, ['a'], chunk), {'a': 30}, chunk)
+
     def test_two_bots_do_not_mix(self):
         add_bot(self.db, 'a', 11)
         add_bot(self.db, 'b', 12)
@@ -171,7 +389,13 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(self.bot()['state'], 'lost')
         found = self.alerts()
         self.assertIn((None, 'Worker đã tắt, 1 bot đang cần chạy'), found)
-        self.assertIn(('a', 'Có 1 thao tác chưa rõ kết quả'), found)
+        text = lambda: next(t for b, t in self.alerts() if b == 'a' and 'thao tác chưa rõ' in t)
+        self.assertRegex(text(), r'^Có 1 thao tác chưa rõ kết quả: đi bộ \(1\) từ [\d:]+ [\d/]+\. Bấm Chạy để bot vào game')
+
+    def test_quarantined_bot_names_its_action(self):
+        add_bot(self.db, 'a', 11, status='quarantined')
+        add_intent(self.db, 'a', '1', 'economy.craft', 'recipe=1', 'indeterminate')
+        self.assertTrue(any(b == 'a' and 'chế đồ (1)' in t and 'gỡ ở trang của bot' in t for b, t in self.alerts()))
 
     def test_states(self):
         add_bot(self.db, 'off', desired='offline', status='offline', lease=-1)
@@ -180,6 +404,23 @@ class SourceTest(unittest.TestCase):
         add_bot(self.db, 'paused', desired='paused', status='offline', lease=None)
         self.assertEqual({b['id']: b['state'] for b in self.source.snapshot(0)['bots']},
                          {'off': 'offline', 'stopping': 'stopping', 'bad': 'quarantined', 'paused': 'paused'})
+
+    def test_dead_worker_left_running_status(self):
+        # Ca thật 25/12 (qa175): ktd1dd31b5 đặt Dừng, không worker nào giữ, DB vẫn ghi online/starting từ 20/12.
+        # (Trạng thái recovering đã bỏ ở contract luôn ở trong game #107.)
+        add_bot(self.db, 'ktd1dd31b5', desired='offline', status='online', lease=-1)
+        add_bot(self.db, 'ktddcb5701', desired='offline', status='starting', lease=-1)
+        add_bot(self.db, 'lost', status='online', lease=-1)
+        add_bot(self.db, 'clean', desired='offline', status='offline', lease=-1)
+        add_bot(self.db, 'playing', status='online')
+        add_bot(self.db, 'bad', desired='offline', status='quarantined', lease=-1)
+        got = {b['id']: (b['state'], b['stale']) for b in self.source.snapshot(0)['bots']}
+        self.assertEqual(got, {'ktd1dd31b5': ('offline', 'online'),
+                               'ktddcb5701': ('offline', 'starting'), 'lost': ('lost', 'online'),
+                               'clean': ('offline', None), 'playing': ('online', None), 'bad': ('offline', None)})
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text()
+        self.assertIn('Tắt đột ngột, trạng thái cũ', page)
+        self.assertEqual(page.count('staleText(b'), 2)   # hàng trong bảng và ô Trạng thái ở trang chi tiết
 
     def test_idle_alert(self):
         add_bot(self.db, 'a', 11)
@@ -194,7 +435,7 @@ class SourceTest(unittest.TestCase):
         self.assertFalse((self.folder / 'none.sqlite').exists())
         add_bot(self.db, 'a')
         self.db.execute('BEGIN IMMEDIATE')
-        self.db.execute("UPDATE bots SET status='recovering'")
+        self.db.execute("UPDATE bots SET status='disconnected'")
         self.assertEqual(self.bot()['status'], 'online')
         self.db.rollback()
 
@@ -209,9 +450,9 @@ class SourceTest(unittest.TestCase):
     def test_detail_filters_log_to_the_named_bot(self):
         add_bot(self.db, 'a', 11)
         add_bot(self.db, 'ab', 111)
-        (self.folder / 'worker.log').write_text('async-bot-retry=a attempt=1\nasync-bot-retry=ab attempt=1\nmain-loot=CONFIRMED role=111 x\nmain-loot=CONFIRMED role=11 x\n')
+        (self.folder / 'worker.log').write_text('bot-session=login-start bot=a world=w\nbot-session=login-start bot=ab world=w\nmain-loot=CONFIRMED role=111 x\nmain-loot=CONFIRMED role=11 x\n')
         detail = self.source.detail('a')
-        self.assertEqual([l['text'] for l in detail['log']], ['async-bot-retry=a attempt=1', 'main-loot=CONFIRMED role=11 x'])
+        self.assertEqual([l['text'] for l in detail['log']], ['bot-session=login-start bot=a world=w', 'main-loot=CONFIRMED role=11 x'])
         self.assertFalse(detail['log_complete'])
         self.assertIsNone(self.source.detail('zzz'))
 
@@ -262,48 +503,121 @@ class SourceTest(unittest.TestCase):
         self.assertNotIn(('ktmbot-worker', self.source.database), process_table())
 
 
-class BehaviorSpecTest(unittest.TestCase):
-    def test_dashboard_spec_matches_the_worker_defaults(self):
-        import re
-        source = (Path(__file__).resolve().parents[1]/'src/contract/behavior.hpp').read_text()
-        defaults = dict(re.findall(r'(?:bool|int) (\w+)=(\w+);', source))
-        spec = {row['key']: row['default'] for row in behavior.SPEC}
-        switch = {'true': 'enabled', 'false': 'disabled'}
-        for key in ('food_buy', 'food_eat', 'potion', 'revive'):
-            self.assertEqual(spec[key], switch[defaults[key]], key)
-        for key in ('food_min', 'food_batch', 'revive_per_hour'):
-            self.assertEqual(spec[key], defaults[key], key)
-        self.assertEqual((spec['food_money'], defaults['food_silver']), ('bound', 'false'))
-        self.assertEqual((spec['potion_hp'], defaults['potion_hp']), ('', '0'))
-        for row in behavior.SPEC:
-            if row['kind'] == 'number':
-                self.assertIn(f'{{"{row["key"]}",{{{row["min"]},{row["max"]}}}}}', source.replace(' ', ''), row['key'])
+def behavior_state(schema, files=None, problems=()):
+    """Trạng thái manager giả cho behavior.form: mọi khóa theo default."""
+    defaults = json.loads((ROOT / 'config/behavior.default.json').read_text(encoding='utf-8'))
+    blank = {'subject': 'x', 'sha': 's', 'json': {}}
+    return {'schema': {'json': schema, 'sha': 'sha'},
+            'effective': {'values': {k: {'value': defaults.get(k), 'origin': 'default'} for k in schema['properties']},
+                          'sha': 'e', 'problems': list(problems)},
+            'files': {scope: {**blank, **(files or {}).get(scope, {})} for scope in ('bot', 'group', 'world')},
+            'history': []}
 
-    def test_activities_match_the_worker_and_keep_the_saved_order(self):
-        import re
-        source = (Path(__file__).resolve().parents[1]/'src/contract/activity.hpp').read_text()
-        worker = [(i, playable == 'true') for i, playable in re.findall(r'Activity\{"(\w+)",(true|false)\}', source)]
-        self.assertEqual(worker, [(i, playable) for i, _, playable in behavior.ACTIVITIES])
-        effective = {'activity_order': {'value': 'pirate,main_quest', 'origin': 'bot:a'},
-                     'main_quest': {'value': 'enabled', 'origin': 'bot:a'}}
+
+class BehaviorFormTest(unittest.TestCase):
+    """Form hành vi sinh từ schema (scripts/dashboard/README.md): thêm khóa vào schema là hiện, không sửa Python/JS."""
+
+    def setUp(self):
+        self.schema = json.loads((ROOT / 'config/behavior.schema.json').read_text(encoding='utf-8'))
+
+    def keys(self, view):
+        return [r['key'] for g in view['groups'] for r in g['rows']] + [r['key'] for r in view['advanced']]
+
+    def test_every_schema_key_once_grouped_in_order(self):
+        view = behavior.form(behavior_state(self.schema), {'map_types': ['city', 'village']})
+        props = self.schema['properties']
+        self.assertEqual(sorted(self.keys(view)), sorted(props))
+        self.assertEqual(len(self.keys(view)), len(set(self.keys(view))))
+        order = [g['id'] for g in self.schema['x-groups']]
+        self.assertEqual([g['id'] for g in view['groups']], [g for g in order if any(
+            props[k]['x-group'] == g and props[k]['x-kind'] == 'behavior' for k in props)])
+        self.assertEqual({r['key'] for r in view['advanced']}, {k for k, v in props.items() if v['x-kind'] == 'technical'})
+        self.assertTrue(view['advanced_label'])
+        for r in [r for g in view['groups'] for r in g['rows']] + view['advanced']:
+            spec = props[r['key']]
+            self.assertEqual((r['label'], r['description']), (spec['x-label'], spec['description']))
+            labels = spec.get('x-enum-labels', {})
+            self.assertEqual([o[1] for o in r['options']], [labels.get(v, v) for v in spec.get('enum') or spec.get('items', {}).get('enum', [])])
+            if spec.get('x-suggest') == 'map_types':
+                self.assertEqual(r['suggest'], ['city', 'village'])
+            if spec['type'] in ('integer', 'number'):
+                self.assertEqual((r['min'], r['max']), (spec['minimum'], spec['maximum']))
+
+    def test_new_schema_key_shows_without_code_change(self):
+        schema = json.loads(json.dumps(self.schema))
+        schema['x-groups'].insert(0, {'id': 'nhom_moi', 'label': 'Nhóm thử'})
+        schema['properties']['khoa_moi'] = {'type': 'integer', 'x-group': 'nhom_moi', 'x-kind': 'behavior', 'minimum': 1,
+                                            'maximum': 9, 'x-label': 'Khóa thử', 'description': 'Chỉ để test'}
+        view = behavior.form(behavior_state(schema, {'bot': {'json': {'khoa_moi': 3}}}))
+        self.assertEqual(view['groups'][0]['id'], 'nhom_moi')
+        row = view['groups'][0]['rows'][0]
+        self.assertEqual((row['key'], row['label'], row['min'], row['max'], row['set_in']), ('khoa_moi', 'Khóa thử', 1, 9, ['bot']))
+        self.assertEqual(behavior.patch_problems(schema, {'khoa_moi': 10})[0][0], 'khoa_moi')
+        self.assertEqual(behavior.patch_problems(schema, {'khoa_moi': None}), [])
+
+    def test_no_key_or_value_written_in_dashboard_code(self):
+        # Phần đọc, sửa config hành vi (collector đếm thao tác trong log, không phải khóa hành vi).
+        code = '\n'.join((ROOT / 'scripts/dashboard' / name).read_text(encoding='utf-8')
+                         for name in ('behavior.py', 'server.py', 'cluster.py', 'static/app.js'))
+        found = [k for k in self.schema['properties'] if re.search(r"""['"`]%s['"`]""" % re.escape(k), code)]
+        self.assertEqual(found, [], 'dashboard còn viết tên khóa hành vi trong code')
+
+    def test_validation_matches_the_contract_rules(self):
+        sys.path.insert(0, str(ROOT / 'tests'))
+        import behavior_schema_test as contract
+        samples = [True, False, 0, 1, -1, 2.5, 10**9, 'x', 'village', [], ['village'], ['village', 'village'], None, {}]
+        for key, spec in self.schema['properties'].items():
+            extra = (spec.get('enum') or spec.get('items', {}).get('enum') or [])[:2]
+            for value in samples + extra + [extra] + [spec.get('minimum'), spec.get('maximum')]:
+                self.assertEqual(behavior.value_problem(spec, value), contract.value_problem(spec, value), (key, value))
+        self.assertEqual(behavior.validate_layer(self.schema, {'la': 1}, False), contract.validate_layer(self.schema, {'la': 1}, False))
+        self.assertTrue(behavior.patch_problems(self.schema, {}))
+        self.assertTrue(behavior.patch_problems(self.schema, {'la': None}))
+
+    def test_problems_and_waiting(self):
+        view = behavior.form(behavior_state(self.schema, problems=[{'origin': 'bot:a', 'key': 'k', 'reason': 'sai'}]))
+        self.assertEqual(view['problems'][0]['reason'], 'sai')
+        self.assertIsNone(behavior.form(None))
         stuck = ['main-step=QUEUED task=1', 'main-quest=BLOCKED reason=next task conditions not met at=2026-12-21T22:00:00.000+0700 bot=a']
-        view = behavior.activities(effective, stuck)
-        self.assertEqual([r['id'] for r in view['rows']][:3], ['pirate', 'main_quest', 'army'])
-        self.assertEqual((view['rows'][1]['on'], view['rows'][0]['on']), (True, False))
-        self.assertIn('Chờ đủ điều kiện', view['rows'][1]['note'])
+        self.assertIn('Chờ đủ điều kiện', behavior.waiting(stuck))
         self.assertIsNone(behavior.waiting(stuck + ['main-step=QUEUED task=2']))
-        self.assertFalse(behavior.activities({})['rows'][0]['on'])
-        self.assertIsNone(behavior.problem('activity_order', 'pirate,main_quest'))
-        for bad in ('', 'pirate,pirate', 'revive', None):
-            self.assertIn('không hợp lệ', behavior.problem('activity_order', bad))
-        self.assertIsNotNone(behavior.problem('pirate', 'enabled'))  # not playable yet
-        self.assertEqual({r['group'] for r in behavior.SPEC}, {g for g, _ in behavior.GROUPS})
+        # #249: dòng thử lại định kỳ không phải là tiến triển.
+        hunt = ['main-quest=BLOCKED reason=no reachable hunt approach: route not found', 'main-hunt=UNREACHABLE actor=9 monster=2026']
+        self.assertIn('Không có đường tới quái', behavior.waiting(hunt))
+        self.assertIsNone(behavior.waiting(hunt + ['main-hunt=HIT skill=21']))
 
-    def test_problem_messages(self):
-        self.assertIsNone(behavior.problem('food_min', '0'))
-        self.assertIn('từ 0 đến 50', behavior.problem('food_min', '-1'))
-        self.assertIn('từ 1 đến 99', behavior.problem('potion_hp', '０'))
-        self.assertIsNone(behavior.problem('revive', 'disabled'))
+    def test_invalid_file_shows_running_values(self):
+        # Ca 3b của PR #81: file bot sai, manager không hợp nhất được (values rỗng) nhưng worker báo bản đang chạy.
+        props = self.schema['properties']
+        defaults = json.loads((ROOT / 'config/behavior.default.json').read_text(encoding='utf-8'))
+        values = {k: {'value': defaults[k], 'origin': 'default'} for k in props}
+        values['potion_hp_percent'] = {'value': 90, 'origin': 'bot:a'}
+        problem = {'origin': 'bot:a', 'key': 'potion_hp_percent', 'reason': 'potion_hp_percent phải từ 0 đến 99'}
+        sha = 'c016d17f' + '0' * 56
+        state = behavior_state(self.schema, problems=[problem])
+        state['effective'].update(values={}, sha='', running={
+            'sha': sha, 'values': values, 'worker': 'wk1', 'applied_ms': 1766567375971, 'checked_ms': 1766567339398,
+            'file_ok': False, 'problems': [problem], 'matches': False})
+        view = behavior.form(state)
+        rows = {r['key']: r for g in view['groups'] for r in g['rows']}
+        rows.update({r['key']: r for r in view['advanced']})
+        self.assertEqual((rows['potion_hp_percent']['value'], rows['potion_hp_percent']['origin']), (90, 'bot:a'))
+        self.assertEqual([k for k in props if rows[k]['value'] is None], [], 'không còn ô "chưa rõ"')
+        self.assertEqual((view['running']['sha'], view['running']['file_ok']), (sha, False))
+        self.assertIn('File config đang sai', view['warning'])
+        self.assertIn('c016d17f', view['warning'])
+        self.assertEqual(view['problems'][0]['reason'], problem['reason'])
+        # Không có bản đang chạy (bot chưa chạy được): giữ "chưa rõ", không bịa giá trị.
+        none = behavior_state(self.schema, problems=[problem])
+        none['effective'].update(values={}, sha='', running=None)
+        empty = behavior.form(none)
+        self.assertIsNone(empty['running'])
+        self.assertTrue(all(r['value'] is None for g in empty['groups'] for r in g['rows']))
+        # File đúng, bot đang chạy đúng bản: không cảnh báo.
+        same = behavior_state(self.schema)
+        same['effective']['running'] = {'sha': 'e', 'values': values, 'worker': 'wk1', 'applied_ms': 1, 'checked_ms': 1,
+                                        'file_ok': True, 'problems': [], 'matches': True}
+        self.assertFalse(behavior.form(same)['warning'])
 
 
 class RunsTest(unittest.TestCase):
@@ -332,12 +646,18 @@ class Live(unittest.TestCase):
         self.folder = Path(folder.name)
         self.port, self.web_port = free_port(), free_port()
         self.write('secret.env', f'KTM_ADMIN_TOKEN={TOKEN}\nKTM_BOT_PASSWORD={BOT_PASSWORD}\n')
+        # Bước cài đặt: worker đọc config hành vi ở <botstore>.behavior (config/README.md), thiếu thì không chạy.
+        behavior_dir = self.folder / 'state' / 'bots.sqlite.behavior'
+        behavior_dir.mkdir(parents=True)
+        for name in ('behavior.schema.json', 'behavior.default.json'):
+            (behavior_dir / name).write_bytes((ROOT / 'config' / name).read_bytes())
         closed = free_port()
         self.write('config.json', json.dumps({
             'listen': [f'127.0.0.1:{self.web_port}'], 'run_folders': ['runs'],
             'clusters': [{'id': 'qa', 'name': 'QA', 'world': 'qa', 'manager': MANAGER, 'worker': WORKER, 'database': 'state/bots.sqlite',
                           'manager_port': self.port, 'manager_log': 'state/manager.log', 'worker_log': 'state/worker.log', 'env_file': 'secret.env',
                           'worker_env': {'KTM_BOT_SDK_PORT': closed, 'KTM_BOT_GS_PORT': closed}}]}))
+        self.sdk_port = closed
         self.output = open(self.folder / 'dashboard.out', 'w')
         self.addCleanup(self.output.close)
         self.boot()
@@ -409,10 +729,19 @@ class Live(unittest.TestCase):
             self.assertEqual((reply.status, reply.read() and True), (201, True))
             connection.close()
 
+    def silent_sdk(self):
+        """SDK nhận kết nối mà không trả lời: bot đứng ở bước đăng nhập tới khi hết hạn."""
+        server = socket.socket()
+        self.addCleanup(server.close)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(('127.0.0.1', self.sdk_port))
+        server.listen(16)
+        return server
+
     def test_security(self):
         self.assertIn("default-src 'none'", (self.request('GET', '/'), self.last.headers['Content-Security-Policy'])[1])
         self.assertEqual(self.request('GET', '/api/state')[0], 200)
-        for path in ('/api/bot-action', '/api/bot-trace', '/api/bot-behavior', '/api/cluster-action'):
+        for path in ('/api/bot-action', '/api/intent-release', '/api/bot-trace', '/api/bot-behavior', '/api/cluster-action'):
             self.assertEqual(self.request('POST', path, {'cluster': 'qa', 'action': 'start'})[0], 403, path)
         self.assertEqual(self.request('GET', '/api/session', headers={'Host': 'evil.example'})[0], 421)
         self.login()
@@ -421,7 +750,7 @@ class Live(unittest.TestCase):
         self.assertEqual(self.request('POST', '/api/cluster-action', start, {'Origin': 'http://evil.example'})[0], 403)
         self.assertEqual(self.request('POST', '/api/cluster-action', start, {'Content-Type': 'text/plain'})[0], 403)
         self.assertEqual(self.request('GET', '/api/state', headers={'Host': 'evil.example'})[0], 421)
-        self.assertEqual(self.request('POST', '/api/cluster-action', raw='x' * 5000)[0], 413)
+        self.assertEqual(self.request('POST', '/api/cluster-action', raw='x' * 70000)[0], 413)
         self.assertEqual(self.request('POST', '/api/cluster-action', raw='[]')[0], 400)
         for path in ('/../server.py', '/static/app.js', '/config.json', '/%2e%2e/secret.env'):
             self.assertEqual(self.request('GET', path)[0], 404, path)
@@ -443,11 +772,21 @@ class Live(unittest.TestCase):
         self.register('bot1', 'bot2')
         for action, desired, state in (('start', 'online', None), ('pause', 'paused', 'paused'), ('resume', 'online', None), ('drain', 'draining', 'draining'), ('start', 'online', None), ('stop', 'offline', 'offline')):
             self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': action})[0], 200)
-            until(lambda: self.bot()['state'] == state if state else self.bot()['owned'], 8)
-            until(lambda: not self.state()['leaving'])
+            until(lambda: self.bot()['state'] == state if state else self.bot()['owned'], 30)
+            until(lambda: not self.state()['leaving'], 30)
             self.assertEqual(self.bot()['desired'], desired)
             self.assertEqual(self.bot('bot2')['desired'], 'offline')
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'nobody', 'action': 'stop'})[0], 409)
+        # Kho bận lâu: nói rõ kho bận, chưa đổi gì, bấm lại thì được.
+        lock = sqlite3.connect(self.folder / 'state/bots.sqlite', isolation_level=None, timeout=10)
+        lock.execute('BEGIN IMMEDIATE')
+        try:
+            self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot2', 'action': 'pause'}), (409, {'error': 'Kho đang bận, thử lại'}))
+        finally:
+            lock.execute('ROLLBACK')
+            lock.close()
+        self.assertEqual(self.bot('bot2')['desired'], 'offline')
+        self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot2', 'action': 'stop'})[0], 200)
         for body in ({'cluster': 'qa', 'id': 'nobody', 'on': True}, {'cluster': 'qa', 'id': 'bot1', 'on': 'yes'}):
             self.assertEqual(self.request('POST', '/api/bot-trace', body)[0], 409)
         self.assertEqual(self.request('GET', '/api/trace-file?cluster=qa&id=bot1&file=live')[0], 409)
@@ -456,7 +795,7 @@ class Live(unittest.TestCase):
             self.assertTrue(self.bot()['trace'])
             self.assertFalse(self.bot('bot2')['trace'])
             self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'start'})
-            until(lambda: self.request('GET', '/api/trace?cluster=qa&id=bot1&file=live')[1]['lines'], 8)
+            until(lambda: self.request('GET', '/api/trace?cluster=qa&id=bot1&file=live')[1]['lines'], 30)
             code, text = self.request('GET', '/api/trace-file?cluster=qa&id=bot1&file=live')
             self.assertEqual((code, 'trace enabled' in text), (200, True))
             self.assertIn('bot1.trace.log', self.last.headers['Content-Disposition'])
@@ -464,49 +803,75 @@ class Live(unittest.TestCase):
             self.request('POST', '/api/bot-trace', {'cluster': 'qa', 'id': 'bot1', 'on': False})
             self.assertFalse(self.bot()['trace'])
             self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'stop'})
-            until(lambda: self.bot()['state'] == 'offline')
-            until(lambda: not self.state()['leaving'])
+            until(lambda: self.bot()['state'] == 'offline', 30)
+            until(lambda: not self.state()['leaving'], 30)
         else:
             self.assertIn('trace', body['error'])
         detail = self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]
         self.assertTrue(detail['audit'])
         self.assertIsInstance(detail['config'], dict)
 
-        # Behavior: saved per bot through the manager, shown with its origin, reset back to default.
-        rows = lambda: {r['key']: r for r in self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['rows']}
-        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), ('2', 'default'))
-        def behave(key, value, bot='bot1'):
-            return self.request('POST', '/api/bot-behavior', {'cluster': 'qa', 'id': bot, 'key': key, 'value': value})
-        self.assertEqual(behave('food_min', '7')[0], 200)
-        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), ('7', 'bot:bot1'))
-        self.assertEqual(behave('food_money', 'bound_then_silver')[0], 200)
-        self.assertEqual(rows()['food_money']['value'], 'bound_then_silver')
-        other = {r['key']: r for r in self.request('GET', '/api/bot?cluster=qa&id=bot2')[1]['behavior']['rows']}
-        self.assertEqual(other['food_min']['origin'], 'default')
-        for key, value, text in (('food_min', '51', 'từ 0 đến 50'), ('food_batch', 'x', 'từ 1 đến 50'),
-                                 ('revive', 'yes', 'bật hoặc tắt'), ('food_money', 'gold', 'Lựa chọn'),
-                                 ('max_sessions', '5', 'Không có mục hành vi')):
-            code, body = behave(key, value)
-            self.assertEqual(code, 409, key)
-            self.assertIn(text, body['error'])
-        self.assertEqual(behave('food_min', '3', bot='nobody')[0], 409)
-        self.assertEqual(behave('food_min', None)[0], 200)
-        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), ('2', 'default'))
-        history = self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['history']
-        self.assertEqual([(h['key'], h['old_value'], h['new_value'], h['actor']) for h in history[:2]],
-                         [('food_min', '7', None, 'dashboard'), ('food_money', None, 'bound_then_silver', 'dashboard')])
+        # Hành vi: form từ schema qua manager, sửa riêng bot, về mặc định, 409, 422, theo world, lịch sử và khôi phục.
+        defaults = json.loads((ROOT / 'config/behavior.default.json').read_text(encoding='utf-8'))
+        view = lambda bot='bot1': self.request('GET', f'/api/bot?cluster=qa&id={bot}')[1]['behavior']
+        rows = lambda bot='bot1': {r['key']: r for g in view(bot)['groups'] for r in g['rows']} | {r['key']: r for r in view(bot)['advanced']}
+        def behave(patch, base=None, scope='bot', bot='bot1'):
+            base = view(bot)['files'][scope]['sha'] if base is None else base
+            return self.request('POST', '/api/bot-behavior', {'cluster': 'qa', 'bot': bot, 'scope': scope, 'patch': patch, 'base': base})
+        self.assertEqual(len(rows()), len(json.loads((ROOT / 'config/behavior.schema.json').read_text(encoding='utf-8'))['properties']))
+        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), (defaults['food_min'], 'default'))
+        stale = view()['files']['bot']['sha']
+        code, body = behave({'food_min': 4})
+        self.assertEqual((code, body.get('json')), (200, {'food_min': 4}), body)
+        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin'], rows()['food_min']['set_in']), (4, 'bot:bot1', ['bot']))
+        self.assertTrue((self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').exists())
+        self.assertEqual(rows('bot2')['food_min']['origin'], 'default')
+        # 409: file đã đổi từ lúc tải.
+        code, body = behave({'food_min': 3}, base=stale)
+        self.assertEqual((code, body['error']), (409, 'Có người vừa sửa, tải lại'))
+        # 422 do dashboard kiểm trước (cùng luật schema), lý do tiếng Việt theo đúng khóa.
+        for patch, key, text in (({'food_min': 51}, 'food_min', 'từ 0 đến 50'), ({'food_buy': 'enabled'}, 'food_buy', 'true hoặc false'),
+                                 ({'max_sessions': 5}, 'max_sessions', 'không có trong schema'), ({'food_money': 'gold'}, 'food_money', 'chỉ nhận')):
+            code, body = behave(patch)
+            self.assertEqual(code, 422, patch)
+            self.assertEqual(body['problems'][0]['key'], key)
+            self.assertIn(text, body['problems'][0]['reason'])
+        # 422 do manager (ràng buộc x-checks trên bản hợp nhất: food_batch không nhỏ hơn food_min).
+        code, body = behave({'food_batch': 1})
+        self.assertEqual(code, 422, body)
+        self.assertTrue(body['error'].startswith('Manager từ chối'), body)
+        self.assertEqual(rows()['food_batch']['origin'], 'default')
+        self.assertEqual(behave({'food_min': 3}, bot='nobody', base='')[0], 409)
+        # Danh sách có thứ tự.
+        order = list(reversed(defaults['activity_order']))
+        self.assertEqual(behave({'activity_order': order})[0], 200)
+        self.assertEqual(rows()['activity_order']['value'], order)
+        # Theo world: bot2 cũng nhận, nguồn là world.
+        self.assertEqual(behave({'potion': not defaults['potion']}, scope='world')[0], 200)
+        self.assertEqual((rows('bot2')['potion']['value'], rows('bot2')['potion']['origin']), (not defaults['potion'], 'world:qa'))
+        self.assertEqual(behave({'potion': None}, scope='world')[0], 200)
+        # Về mặc định: patch null.
+        self.assertEqual(behave({'food_min': None, 'activity_order': None})[0], 200)
+        self.assertEqual((rows()['food_min']['value'], rows()['food_min']['origin']), (defaults['food_min'], 'default'))
+        self.assertFalse((self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').exists())
+        # Lịch sử từ manager, khôi phục bản trước lần về mặc định.
+        history = view()['history']
+        mine = [h for h in history if h['subject'] == 'bot:bot1']
+        self.assertEqual([h['detail']['patch'] for h in mine][:2], [{'food_min': None, 'activity_order': None}, {'activity_order': order}])
+        self.assertTrue(all(h['detail']['actor'] == 'dashboard' for h in history))
+        code, body = self.request('POST', '/api/bot-behavior-rollback', {'cluster': 'qa', 'bot': 'bot1', 'scope': 'bot', 'audit': mine[0]['id']})
+        self.assertEqual(code, 200, body)
+        self.assertEqual((rows()['food_min']['value'], rows()['activity_order']['value']), (4, order))
+        self.assertEqual(behave({'food_min': None, 'activity_order': None})[0], 200)
+        # File sửa tay sai: mục Hành vi báo lỗi theo nguồn và khóa.
+        (self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').write_text('{"food_min": "x"}')
+        problems = view()['problems']
+        self.assertTrue(problems and problems[0]['origin'] == 'bot:bot1' and problems[0]['key'] == 'food_min', problems)
+        (self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').unlink()
 
-        # Activities: saved order and switch, reset back to default.
-        acts = lambda: self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['behavior']['activities']['rows']
-        self.assertEqual(behave('activity_order', 'pirate,main_quest')[0], 200)
-        self.assertEqual([a['id'] for a in acts()][:2], ['pirate', 'main_quest'])
-        self.assertEqual(behave('main_quest', 'enabled')[0], 200)
-        self.assertTrue(acts()[1]['on'])
-        self.assertEqual(behave('activity_order', None)[0], 200)
-        self.assertEqual([a['id'] for a in acts()][0], 'main_quest')
-        self.assertEqual(behave('main_quest', None)[0], 200)
-
-        # A bot is taken out only between two actions, unless told otherwise.
+        # A bot is taken out only between two actions, unless told otherwise. Một SDK nhận kết nối mà không trả lời giữ bot
+        # ở bước đăng nhập, nên thao tác treo là việc worker còn phải chờ (bot đã mất kết nối thì không chờ).
+        silent = self.silent_sdk()
         def leave(**more):
             return self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'pause', **more})
         def settle(status):
@@ -521,21 +886,53 @@ class Live(unittest.TestCase):
         self.assertTrue(leave()[1]['waiting'])
         self.assertEqual(leave()[0], 409)
         time.sleep(2.5)
-        self.assertEqual(self.bot()['desired'], 'online')
+        self.assertEqual((self.bot()['desired'], self.bot()['state'], self.bot()['owned']), ('draining', 'stopping', True))
         settle('confirmed')
         until(lambda: self.bot()['state'] == 'paused', 5)
         until(lambda: not self.state()['leaving'])
+        silent.close()
+        # KiemTheMobile#250: thao tác treo không chặn Chạy (worker đối chiếu khi bot vào game). Bot mất kết nối thì Dừng
+        # không phải chờ. Gỡ chính thức: phải dừng bot, có tên và ghi chú, lưu ai gỡ, lúc nào, lý do cách ly còn nguyên.
+        with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
+            db.execute("UPDATE intents SET operation='economy.craft',before_state='recipe=1',at_ms=1798198285515 WHERE bot_id='bot1'")
+            db.execute("INSERT INTO audit(at_ms,action,bot_id,detail) VALUES(5,'quarantined','bot1',?)",
+                       (json.dumps({'reason': 'thiếu nguyên liệu', 'worker': 'w', 'intents': ['i1']}, ensure_ascii=False),))
+        db.close()
         settle('indeterminate')
-        code, body = self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})
-        self.assertEqual((code, 'kéo theo các bot khác' in body['error']), (409, True))
-        self.assertEqual(self.bot()['desired'], 'paused')
+        release = lambda **change: self.request('POST', '/api/intent-release', {
+            'cluster': 'qa', 'id': 'bot1', 'intent': 'i1', 'actor': 'Huy', 'note': 'đã xem túi', **change})
+        self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})[0], 200)
+        self.assertEqual(release(), (409, {'error': 'Hãy bấm Dừng và chờ bot thoát hẳn rồi mới gỡ'}))
+        until(lambda: self.bot()['status'] == 'disconnected', 30)
+        began = time.monotonic()
+        self.assertTrue(leave()[1]['waiting'])
+        until(lambda: self.bot()['state'] == 'paused', 10)
+        until(lambda: not self.state()['leaving'])
+        self.assertLess(time.monotonic() - began, 10)
+        code, held = self.request('GET', '/api/intents?cluster=qa&id=bot1')
+        self.assertEqual((code, held['stopped'], [(i['intent'], i['operation'], i['at_ms'], i['before']) for i in held['intents']]),
+                         (200, True, [('i1', 'economy.craft', 1798198285515, 'recipe=1')]))
+        for change in ({'actor': ' '}, {'note': ''}, {'note': 'x' * 501}, {'actor': 'a' * 80}, {'intent': 'khác'}, {'id': 'nobody'}, {'note': 5}):
+            self.assertEqual(release(**change)[0], 409, change)
+        self.assertEqual(len(self.request('GET', '/api/intents?cluster=qa&id=bot1')[1]['intents']), 1)
+        self.assertEqual(release()[0], 200)
+        after = self.request('GET', '/api/intents?cluster=qa&id=bot1')[1]
+        self.assertEqual(after['intents'], [])
+        self.assertEqual([r['action'] for r in after['rows']], ['intent_released', 'quarantined'])
+        self.assertEqual((after['rows'][0]['detail']['actor'], after['rows'][0]['detail']['note']), ('Huy@127.0.0.1', 'đã xem túi'))
+        self.assertAlmostEqual(after['rows'][0]['at_ms'] / 1000, time.time(), delta=30)
+        self.assertEqual(after['rows'][1]['detail']['reason'], 'thiếu nguyên liệu')
+        self.assertEqual(release()[0], 409)
         settle('confirmed')
+        silent = self.silent_sdk()
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot1', 'action': 'resume'})[0], 200)
         until(lambda: self.bot()['owned'])
         settle('pending')
-        leave()
+        self.assertTrue(leave()[1]['waiting'])
+        self.assertTrue(self.bot()['owned'])
         self.assertEqual(leave(now=True)[1], {'id': 'bot1', 'desired': 'paused'})
         until(lambda: self.bot()['state'] == 'paused', 5)
+        silent.close()
         settle('confirmed')
 
         # A killed worker must not leave its bots looking online.
@@ -577,18 +974,16 @@ class Live(unittest.TestCase):
         until(lambda: self.bot('bot2')['owned'])
         self.assertEqual((self.state()['resuming'], self.bot('bot1')['desired']), ([], 'paused'))
 
-        # After a crash in the middle of an action, starting must not walk into the same failure.
+        # Worker chết giữa một thao tác: Bật cụm vẫn bật (KiemTheMobile#250), thao tác treo còn nguyên cho tới khi đối chiếu hoặc gỡ.
         with sqlite3.connect(self.folder / 'state/bots.sqlite', timeout=5) as db:
-            db.execute("INSERT INTO intents VALUES('bot2','i2','b1.move','task=100','indeterminate','',1)")
+            db.execute("INSERT INTO intents VALUES('bot2','i2','economy.buy','task=100','indeterminate','',1)")
         db.close()
         os.kill(self.pids('worker')[0], signal.SIGKILL)
         until(lambda: not self.pids('worker'))
-        result = self.cluster('start')
-        self.assertFalse(result['ok'])
-        self.assertIn('bot2', result['text'])
-        self.assertEqual(self.pids('worker'), [])
-        self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot2', 'action': 'stop'})[0], 200)
         self.assertTrue(self.cluster('start')['ok'])
+        self.assertEqual(len(self.pids('worker')), 1)
+        self.assertEqual([i['intent'] for i in self.request('GET', '/api/intents?cluster=qa&id=bot2')[1]['intents']], ['i2'])
+        self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot2', 'action': 'stop'})[0], 200)
         self.assertTrue(self.cluster('stop')['ok'])
         output = ''.join(str(self.request('GET', p)[1]) for p in ('/', '/app.js', '/api/state', '/api/names', '/api/bot?cluster=qa&id=bot2', '/api/log?cluster=qa&role=worker', '/api/log?cluster=qa&role=manager'))
         self.output.flush()
@@ -609,6 +1004,10 @@ class Live(unittest.TestCase):
         self.assertEqual(codes.count(200), 1, codes)
         self.assertEqual((len(self.pids('manager')), len(self.pids('worker'))), (1, 1))
         self.assertTrue(self.cluster('stop')['ok'])
+        # Manager khác (DB khác, đã cài config hành vi) giữ cổng của cụm.
+        (self.folder / 'other.sqlite.behavior').mkdir()
+        for name in ('behavior.schema.json', 'behavior.default.json'):
+            (self.folder / 'other.sqlite.behavior' / name).write_bytes((ROOT / 'config' / name).read_bytes())
         other = subprocess.Popen([MANAGER, str(self.folder / 'other.sqlite'), str(self.port)], env=dict(os.environ, KTM_ADMIN_TOKEN='z' * 20), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             time.sleep(.3)

@@ -2,25 +2,32 @@
 """Web dashboard for ktmbot processes. Standard library only; see README.md."""
 import behavior
 import argparse
+import client_release
 import hmac
 import http.client
+import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
+import ssl
 import sqlite3
 import threading
 import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from cluster import Cluster, Refused
+from cluster import Cluster, Refused, Rejected
+import qr
 import watch
-from collector import BOT_ID, Runs, TRACE_DOWNLOAD, xml_names
+from collector import BOT_ID, JOURNAL_KINDS, Runs, TRACE_DOWNLOAD, xml_names, xml_values
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-          '/style.css': ('style.css', 'text/css')}
+          '/style.css': ('style.css', 'text/css'),
+          '/client': ('client.html', 'text/html'), '/client.js': ('client.js', 'text/javascript')}
+DOWNLOAD_STALL = 120    # giây chờ mỗi khối 64 KiB khi tải APK; máy tester chậm hoặc chập chờn vẫn tải tiếp được
 
 
 class App:
@@ -32,7 +39,17 @@ class App:
         # No login: whoever reaches a listen address controls the bots. The token only
         # stops other web pages in the same browser from sending commands.
         self.form = secrets.token_urlsafe(32)
-        self.listen = [(h, int(p)) for h, p in (x.rsplit(':', 1) for x in spec.get('listen', ['127.0.0.1:8727']))]
+        # "https://host:port" nghe bằng TLS (tls_cert/tls_key): trang xem live cần secure context ngoài localhost.
+        entries = [(x.startswith('https://'), x.removeprefix('https://').removeprefix('http://'))
+                   for x in spec.get('listen', ['127.0.0.1:8727'])]
+        self.tls_listen = {(h, int(p)) for secure, x in entries if secure for h, p in [x.rsplit(':', 1)]}
+        self.listen = [(h, int(p)) for _, x in entries for h, p in [x.rsplit(':', 1)]]
+        self.tls = None
+        if self.tls_listen:
+            if not spec.get('tls_cert') or not spec.get('tls_key'):
+                raise ValueError('listen https:// cần tls_cert và tls_key')
+            self.tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            self.tls.load_cert_chain(place(spec['tls_cert']), place(spec['tls_key']))
         self.hosts = {f'{h}:{p}' for h, p in self.listen} | {f'localhost:{p}' for h, p in self.listen if h == '127.0.0.1'}
         self.hosts |= set(spec.get('extra_hosts', []))
         idle = int(spec.get('idle_seconds', 180))
@@ -48,9 +65,12 @@ class App:
             raise ValueError('content_origin phải là URL http hoặc https')
         self.watch = watch.Watch(self, place(folder) if folder else None, spec.get('web_globals', {}),
                                  spec.get('web_isolation') is True)
+        self.releases = client_release.from_config(path)
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
         names = lambda key, tag, attribute: xml_names(place(spec[key]) if spec.get(key) else None, tag, attribute)
         self.names = {'tasks': names('tasks_file', 'Task', 'Title'), 'maps': names('maps_file', 'Map', 'Name')}
+        # Gợi ý cho khóa có x-suggest (schema hành vi): giá trị đọc từ config server, không có danh sách viết tay.
+        self.suggest = {'map_types': xml_values(place(spec['maps_file']) if spec.get('maps_file') else None, 'Map', 'MapType')}
 
     def cluster(self, name):
         if name not in self.clusters:
@@ -79,15 +99,29 @@ class App:
             detail = source.detail(query.get('id', ''))
             if detail is None:
                 raise Refused('Không có bot này')
+            detail.pop('config_history', None)
             detail['config'] = cluster.effective(detail['bot']['id']) if cluster else None
-            detail['behavior'] = behavior.view(detail['config'], detail.pop('config_history', []),
-                                                [row['text'] for row in detail['log']])
+            detail['behavior'] = behavior.form(cluster.behavior_state(detail['bot']['id']) if cluster else None,
+                                               self.suggest, [row['text'] for row in detail['log']],
+                                               detail['bot'].get('status'))
+            if detail['behavior'] and detail['bot'].get('blocked'):
+                detail['behavior']['note'] = detail['bot']['blocked']['reason']
             return detail
+        if path == '/api/intents':
+            bot = query.get('id', '')
+            if not BOT_ID.fullmatch(bot):
+                raise Refused('Mã bot không hợp lệ')
+            return self.cluster(query.get('cluster')).intents(bot)
         if path == '/api/trace':
             trace = self.source(query)[0].trace(query.get('id'), query.get('file'))
             if trace is None:
                 raise Refused('Không có trace này')
             return trace
+        if path == '/api/journal':
+            journal = self.source(query)[0].journal(query.get('id'), **self.journal_filter(query, True))
+            if journal is None:
+                raise Refused('Không có bot này')
+            return journal
         if path == '/api/log':
             role = query.get('role')
             if role not in ('manager', 'worker'):
@@ -95,6 +129,31 @@ class App:
             after = query.get('after', '0')
             return {'lines': self.source(query)[0].log_tail(role, int(after) if after.isdecimal() else 0)}
         return None
+
+    @staticmethod
+    def journal_filter(query, with_limit):
+        """Bộ lọc nhật ký từ query (README "Nhật ký từng bot"); sai thì báo lỗi, không đoán."""
+        out = {'q': query.get('q', '')[:200]}
+        kinds = query.get('kinds')
+        if kinds:
+            out['kinds'] = set(kinds.split(','))
+            if not out['kinds'] <= set(JOURNAL_KINDS):
+                raise Refused('Tham số nhật ký không hợp lệ')
+        for key in ('since', 'until') + (('limit',) if with_limit else ()):
+            value = query.get(key, '')
+            if value and not value.isdecimal():
+                raise Refused('Tham số nhật ký không hợp lệ')
+            if value:
+                out[key] = int(value)
+        return out
+
+    def journal_download(self, query):
+        found = self.source(query)[0].journal_file(query.get('id'), **self.journal_filter(query, False))
+        if found is None:
+            raise Refused('Không có bot này')
+        if not found[1]:
+            raise Refused('Chưa có nhật ký để tải')
+        return found
 
     def download(self, query):
         source = self.source(query)[0]
@@ -104,7 +163,16 @@ class App:
             raise Refused('Chưa có trace để tải')
         return path.name, data
 
-    def post(self, path, body):
+    def post(self, path, body, address=''):
+        if path == '/api/intent-release':
+            # Không có tài khoản dashboard: người gỡ là tên tự nhập kèm địa chỉ máy.
+            values = [body.get(k) for k in ('id', 'intent', 'actor', 'note')]
+            if not all(isinstance(v, str) for v in values) or not BOT_ID.fullmatch(values[0]):
+                raise Refused('Lệnh không hợp lệ')
+            bot, intent, name, note = values[0], values[1], ' '.join(values[2].split()), ' '.join(values[3].split())
+            if not name or not note:
+                raise Refused('Hãy nhập tên và ghi chú đã kiểm gì')
+            return self.cluster(body.get('cluster')).release(bot, intent, f'{name}@{address}', note)
         if path == '/api/bot-trace':
             if not isinstance(body.get('id'), str) or not isinstance(body.get('on'), bool):
                 raise Refused('Lệnh không hợp lệ')
@@ -114,20 +182,35 @@ class App:
             if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
                 raise Refused('Mã bot không hợp lệ')
             return self.cluster(body.get('cluster')).bot(bot, body.get('action'), body.get('now') is True)
-        if path == '/api/bot-behavior':
-            bot, key, value = body.get('id'), body.get('key'), body.get('value')
+        if path in ('/api/bot-behavior', '/api/bot-behavior-rollback'):
+            bot, scope = body.get('bot', body.get('id')), body.get('scope', 'bot')
             if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
                 raise Refused('Mã bot không hợp lệ')
-            if value is not None and behavior.problem(key, value):
-                raise Refused(behavior.problem(key, value))
-            if key not in behavior.EDITABLE:
-                raise Refused('Không có mục hành vi này')
-            return self.cluster(body.get('cluster')).behavior(bot, key, value)
+            if scope not in behavior.SCOPES:
+                raise Refused('Chỉ sửa được riêng bot, nhóm hoặc world của bot')
+            cluster = self.cluster(body.get('cluster'))
+            if path == '/api/bot-behavior-rollback':
+                if not isinstance(body.get('audit'), int):
+                    raise Refused('Thiếu dòng lịch sử')
+                return cluster.behavior_rollback(bot, scope, body['audit'])
+            # Kiểm trước bằng cùng luật với manager, rồi chuyển nguyên patch (manager kiểm lại cả bản hợp nhất).
+            problems = behavior.patch_problems(cluster.schema()['json'], body.get('patch'))
+            if problems:
+                raise Rejected(422, problems[0][1], [{'key': k, 'reason': r, 'origin': scope} for k, r in problems])
+            base = body.get('base', '')
+            if not isinstance(base, str) or len(base) > 64:
+                raise Refused('base không hợp lệ')
+            return cluster.behavior_write(bot, scope, body['patch'], base)
         if path == '/api/watch-ticket':
             bot = body.get('bot', body.get('id'))
             if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
                 raise Refused('Mã bot không hợp lệ')
             return self.watch.issue(body.get('cluster'), bot)
+        if path == '/api/control-ticket':
+            bot = body.get('bot')
+            if not isinstance(bot, str) or not BOT_ID.fullmatch(bot):
+                raise Refused('Mã bot không hợp lệ')
+            return self.watch.issue_control(body.get('cluster'), bot, body.get('key'))
         if path == '/api/cluster-action':
             self.cluster(body.get('cluster')).change(body.get('action'))
             return {'accepted': True}
@@ -145,6 +228,16 @@ class Handler(BaseHTTPRequestHandler):
     def audit(self, text):
         print(time.strftime('%F %T'), self.client_address[0], text, flush=True)
 
+    def address(self):
+        """IP trình duyệt; qua proxy trên chính máy này (tailscale serve) thì lấy X-Forwarded-For."""
+        peer = self.client_address[0]
+        try:
+            if ipaddress.ip_address(peer).is_loopback and (via := self.headers.get('X-Forwarded-For')):
+                return str(ipaddress.ip_address(via.split(',')[-1].strip()))
+        except ValueError:
+            pass
+        return peer
+
     def reply(self, code, body, kind='application/json', headers=()):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
         self.send_response(code)
@@ -159,7 +252,8 @@ class Handler(BaseHTTPRequestHandler):
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != 'HEAD':
+            self.wfile.write(data)
 
     def do_GET(self):
         self.handle_request(self.read)
@@ -167,12 +261,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.handle_request(self.write)
 
+    def do_HEAD(self):
+        if not self.path.startswith('/client/apk/'):
+            return self.send_error(501)
+        self.handle_request(self.read)
+
     def handle_request(self, action):
         try:
             # An exact Host list stops DNS rebinding from reaching this private address.
             if self.headers.get('Host') not in self.app.hosts:
                 return self.reply(421, {'error': 'Địa chỉ không được phép'})
             action(urlsplit(self.path))
+        except Rejected as error:
+            self.reply(error.status, {'error': str(error), 'problems': error.problems})
         except Refused as error:
             self.reply(409, {'error': str(error)})
         except sqlite3.Error:
@@ -194,12 +295,21 @@ class Handler(BaseHTTPRequestHandler):
                 len(offered) != 2 or offered[0] != watch.SUBPROTOCOL or not BOT_ID.fullmatch(bot):
             return self.reply(403, {'error': 'Vé xem không hợp lệ'})
         try:
-            hub = self.app.watch.connect(offered[1], bot)
+            found = self.app.watch.connect(offered[1], bot)
         except OSError:
             return self.reply(502, {'error': 'Không nối được kênh xem của worker'})
-        if hub is None:
+        if found is None:
             self.audit(f'/watch {bot} refused: vé sai hoặc hết hạn')
             return self.reply(403, {'error': 'Vé xem không hợp lệ hoặc đã hết hạn'})
+        hub, cluster = found
+        by = self.address()
+
+        def take(ticket):
+            # Trang lạ, hoặc chương trình không khai Origin, chỉ được xem.
+            answer = self.app.watch.take(ticket, cluster, bot, by) if origin is not None else None
+            self.audit(f"/watch {bot} take by={by} {'ok' if answer else 'refused'}")
+            return answer
+
         with hub:
             self.send_response(101, 'Switching Protocols')
             for name, value in (('Upgrade', 'websocket'), ('Connection', 'Upgrade'), ('Sec-WebSocket-Accept', watch.accept_key(key)),
@@ -210,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self.audit(f'/watch {bot} open')
             self.connection.settimeout(None)
-            watch.bridge(self.connection, hub, bot)
+            watch.bridge(self.connection, hub, bot, take)
             self.audit(f'/watch {bot} closed')
 
     def watch_page(self, bot):
@@ -220,12 +330,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {'error': 'Chưa cấu hình web_client_dir hoặc chưa có bản web'})
         cluster = urlsplit(self.path).query and parse_qs(urlsplit(self.path).query).get('cluster', [''])[0]
         ticket = self.app.watch.issue(cluster, bot, page=True)['ticket']
-        scheme = 'wss' if self.headers.get('X-Forwarded-Proto') == 'https' else 'ws'
+        secure = getattr(self.server, 'secure', False) or self.headers.get('X-Forwarded-Proto') == 'https'
+        scheme = 'wss' if secure else 'ws'
         nonce = secrets.token_urlsafe(16)
         scheme_page = 'https' if scheme == 'wss' else 'http'
         extra = {'ktmOrigin': f"{scheme_page}://{self.headers['Host']}/content/"} if self.app.content_origin else {}
         values = {**self.app.watch.globals, **extra, 'watchRoute': f"{scheme}://{self.headers['Host']}/watch/{bot}", 'watchTicket': ticket}
-        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});</script>'
+        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});{self.app.watch.page_script(cluster, bot)}</script>'
         html = index.read_text(errors='replace').replace('<script', f'<script nonce="{nonce}"', )
         head = html.find('<head>')
         html = html[:head + 6] + '<base href="/game/">' + script + html[head + 6:] if head >= 0 else script + html
@@ -289,6 +400,71 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             connection.close()
 
+    def client_releases(self):
+        """Danh sách bản client, kèm mã QR của trang /client theo đúng địa chỉ đang mở."""
+        store = self.app.releases
+        secure = getattr(self.server, 'secure', False) or self.headers.get('X-Forwarded-Proto') == 'https'
+        page = f"{'https' if secure else 'http'}://{self.headers['Host']}/client"
+        try:
+            grid = qr.matrix(page)
+            code = {'size': len(grid), 'path': qr.svg_path(grid)}
+        except ValueError:
+            code = None
+        self.reply(200, {'configured': store is not None, 'releases': store.list() if store else [], 'page': page, 'qr': code})
+
+    def client_apk(self, name):
+        """GET/HEAD /client/apk/<mã bản>: truyền theo khối, có ETag và Range một khoảng để điện thoại tải tiếp."""
+        store = self.app.releases
+        row = store.get(name) if store else None
+        if row is None:
+            return self.reply(404, {'error': 'Không có bản này'})
+        if row['withdrawn']:
+            return self.reply(410, {'error': f"Bản này đã ngừng dùng: {row['withdrawn']}"})
+        try:
+            stream = (store.dir / name / client_release.APK).open('rb')
+        except OSError:
+            return self.reply(404, {'error': 'Không có bản này'})
+        with stream:
+            size, tag = os.fstat(stream.fileno()).st_size, f'"{row["sha256"]}"'
+            if size != row['size']:
+                raise Refused('File của bản này bị hỏng, hãy báo người đăng bản')
+            first, last, status = 0, size - 1, 200
+            asked = re.fullmatch(r'bytes=([0-9]{0,18})-([0-9]{0,18})', self.headers.get('Range', '').strip())
+            if asked and any(asked.groups()) and self.headers.get('If-Range', tag) == tag:
+                start, end = asked.groups()
+                first = int(start) if start else max(size - int(end), 0)
+                last = min(int(end), size - 1) if start and end else size - 1
+                status = 206 if first <= last else 416
+                if start and end and int(end) < int(start):    # khoảng viết sai thì bỏ qua, gửi cả file
+                    first, last, status = 0, size - 1, 200
+            if tag in self.headers.get('If-None-Match', ''):
+                status = 304
+            # Chrome chỉ tải tiếp khi phản hồi là HTTP/1.1; vẫn đóng kết nối sau mỗi lượt như các trang khác.
+            self.protocol_version = 'HTTP/1.1'
+            self.send_response(status)
+            for key, value in (('ETag', tag), ('Accept-Ranges', 'bytes'), ('Cache-Control', 'no-cache'),
+                               ('X-Content-Type-Options', 'nosniff'), ('Connection', 'close')):
+                self.send_header(key, value)
+            if status in (206, 416):
+                self.send_header('Content-Range', f'bytes {first}-{last}/{size}' if status == 206 else f'bytes */{size}')
+            left = last - first + 1 if status in (200, 206) else 0
+            if status != 304:
+                self.send_header('Content-Length', str(left))
+            if left:
+                self.send_header('Content-Type', 'application/vnd.android.package-archive')
+                self.send_header('Content-Disposition', f'attachment; filename="Wayfarer-{row["version"]}.apk"')
+            self.end_headers()
+            if self.command == 'HEAD':
+                return
+            self.connection.settimeout(DOWNLOAD_STALL)
+            stream.seek(first)
+            try:
+                while left and (chunk := stream.read(min(left, 1 << 16))):
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except OSError:    # tester hủy tải hoặc mất mạng: đã gửi header nên không trả lỗi JSON được nữa
+                pass
+
     def read(self, url):
         if url.path.startswith('/content/'):
             return self.content_proxy(url)
@@ -298,12 +474,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.watch_page(url.path[12:])
         if url.path.startswith('/game/'):
             return self.game_file(unquote(url.path[6:]))
+        if url.path.startswith('/client/apk/'):
+            return self.client_apk(url.path[12:])
+        if url.path == '/api/client-releases':
+            return self.client_releases()
         if url.path in STATIC:
             name, kind = STATIC[url.path]
             return self.reply(200, (Path(__file__).parent / 'static' / name).read_bytes(), kind)
         if url.path == '/api/session':
             return self.reply(200, {'form': self.app.form})
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == '/api/journal-file':
+            name, data = self.app.journal_download(query)
+            return self.reply(200, data, 'text/plain', headers=[('Content-Disposition', f'attachment; filename="{name}"')])
         if url.path == '/api/trace-file':
             name, data = self.app.download(query)
             return self.reply(200, data, 'text/plain', headers=[('Content-Disposition', f'attachment; filename="{name}"')])
@@ -312,12 +495,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def write(self, url):
         length = self.headers.get('Content-Length', '')
-        if not length.isdecimal() or int(length) > 4096:
+        if not length.isdecimal() or int(length) > 65536:
             self.close_connection = True
             return self.reply(413, {'error': 'Nội dung không hợp lệ'})
         raw = self.rfile.read(int(length))
         origin = self.headers.get('Origin')
-        if (origin is not None and urlsplit(origin).netloc != self.headers['Host']) or \
+        # Vé điều khiển bot: trình duyệt luôn gửi Origin với POST, nên thiếu Origin cũng bị chặn.
+        if (origin is None and url.path == '/api/control-ticket') or \
+                (origin is not None and urlsplit(origin).netloc != self.headers['Host']) or \
                 self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
             return self.reply(403, {'error': 'Yêu cầu từ trang khác bị chặn'})
         try:
@@ -327,9 +512,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {'error': 'Nội dung không hợp lệ'})
         if not hmac.compare_digest(self.headers.get('X-Form-Token', '').encode(), self.app.form.encode()):
             return self.reply(403, {'error': 'Phiên không hợp lệ, hãy tải lại trang'})
-        target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'action', 'on')).encode('unicode_escape').decode()
+        target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'bot', 'scope', 'action', 'on', 'patch', 'audit', 'intent', 'actor', 'note')
+                          if k in body).encode('unicode_escape').decode()
         try:
-            result = self.app.post(url.path, body)
+            result = self.app.post(url.path, body, self.address())
         except Refused as error:
             self.audit(f'{url.path} {target} refused: {error}')
             raise
@@ -339,17 +525,27 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, result)
 
 
-def serve(config):
-    app = App(config)
+def start(app):
+    """Mở mọi địa chỉ listen (https:// thì bọc TLS) và chạy nền; trả về danh sách server."""
     handler = type('BoundHandler', (Handler,), {'app': app})
     ThreadingHTTPServer.daemon_threads = True
     servers = [ThreadingHTTPServer(address, handler) for address in app.listen]
+    for server in servers:
+        server.secure = server.server_address[:2] in app.tls_listen
+        if server.secure:
+            # Bắt tay TLS ở luồng xử lý yêu cầu, không chặn vòng accept.
+            server.socket = app.tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    return servers
+
+
+def serve(config):
+    app = App(config)
     stop = threading.Event()
     for name in (signal.SIGTERM, signal.SIGINT):
         signal.signal(name, lambda *_: stop.set())
-    for server in servers:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-    print('dashboard-ready', ' '.join(f'http://{h}:{p}/' for h, p in app.listen), flush=True)
+    servers = start(app)
+    print('dashboard-ready', ' '.join(f"{'https' if (h, p) in app.tls_listen else 'http'}://{h}:{p}/" for h, p in app.listen), flush=True)
     stop.wait()
     for server in servers:
         server.shutdown()

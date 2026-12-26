@@ -8,11 +8,87 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 
 ## Contract cung cấp
 
-`make_survival(policy, data, ports)` trả `Survival`.
+`make_survival(data, ports, previous)` trả `Survival`. `previous` là bản đang dùng trước khi người điều khiển trả nhân vật (KiemTheMobile#294):
+chép bảng hồi sinh server đã mở và hạn mức hồi sinh, không chép gì khác. `end_rest(io)` đứng dậy sớm khi đang ngồi hồi.
+
+Config hành vi (contract `config/README.md`): Survival override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
+bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
+mặc định trong code. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`. Khóa:
+
+| Khóa | Dùng ở |
+|---|---|
+| `food_buy`, `food_min`, `food_batch`, `food_money` | thức ăn dùng được ít hơn `food_min` thì mua cho túi có `food_batch` phần; tiền theo `food_money` (cả khi mua bình) |
+| `food_eat` | ăn khi không còn buff thức ăn (chỉ khi đang săn, như đường cũ) |
+| `potion`, `potion_hp_percent`, `potion_mp_percent` | uống bình khi dưới ngưỡng; ngưỡng 0 là không uống bình loại đó |
+| `potion_min`, `potion_stock` | mỗi loại bình đang bật ngưỡng (máu khi `potion_hp_percent` > 0, nội lực khi `potion_mp_percent` > 0): ít hơn `potion_min` thì mua cho đủ `potion_stock`; `potion_stock` 0 là không mua |
+| `potion_max_uses`, `potion_reply_ms`, `item_click_ms` | trần số lần uống mỗi phiên, chờ xác nhận, khoảng click của luật bình |
+| `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành, trần mỗi giờ và mỗi phiên |
+| `sit_hp_percent`, `sit_timeout_ms`, `sit_entry_settle_ms`, `sit_map_types` | ngồi hồi ở map có `MapType` thuộc `sit_map_types` |
+| `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại |
+| `supply_only_when_hunting` | bật: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ; tắt: thiếu là mua |
+| `supply_use_choice` | `strongest`/`weakest`: dùng món có `per_tick` lớn nhất/nhỏ nhất trong túi (bình và thức ăn) |
+| `supply_buy_choice` | `cheapest`/`strongest`: mua món rẻ nhất/hồi nhiều nhất trong `offers` (bằng nhau thì rẻ hơn) |
+| `decision_ms`, `reply_ms` | nhịp quyết định, chờ server |
+
+Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) theo các khóa trên. Hồi sinh, ngồi hồi được xác nhận bằng máu, map, tư thế server
+báo. Cấp, kinh nghiệm, bạc, túi, tiến độ đổi trong lúc chờ thì chỉ ghi `changed=` vào log và nhật ký, không phải lỗi. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
+
+Hết hạn chờ trong phiên (KiemTheMobile#283), không dừng bot: ăn, uống thì đếm món trong túi; mất một là đã dùng, còn nguyên là server
+từ chối, dùng lại. Hồi sinh, ngồi thì để bộ não đối chiếu theo máu, nhịp sau tính lại (hồi sinh trong `revive_max`, `revive_per_hour`).
+Lần đầu thử lại ngay ở nhịp kế; vẫn không được thì mỗi lần nghỉ thêm một hạn chờ, trong lúc nghỉ bot đánh tiếp. Biên nhận
+mâu thuẫn trước hạn, gửi hỏng, đổi phiên vẫn dừng.
+
+## Hồi sinh, thuốc, thức ăn từ dữ liệu server (contract B4)
+
+Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng quy tắc thuần ở `contract/survival.hpp`.
+
+- Chết là khi server đã mở bảng hồi sinh (S50010) cho phiên đó và chưa đóng (máu dương 166, hồi sinh 120, đổi map
+  123), như client chỉ hiện nút "Về thành" khi nhận gói này. Máu 0 mà chưa có bảng thì chờ, không gửi (ca 175 ngày
+  24/12/2026: role mới cấp 1 vừa vào game báo máu 0, server bỏ qua lệnh hồi sinh vì role không chết).
+- Hồi sinh: chết ở map nào thì gửi lựa chọn 1 (về thành) khi `revive_destinations(data, map)` khác rỗng, chờ vào
+  một trong các map đích (báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản, sự kiện) và báo
+  `reason=revive handled by server for map type <type>`, không `failed`. Không dùng lựa chọn 2 (hồi tại chỗ cần
+  buff hồi sinh). Ca chạy thật: bot cấp 12 chết ở map 38 (`MapType="fight"`) từng dừng với `main-recovery=BLOCKED
+  reason=dead role outside reviewed town revival maps`; sau B4 về map 6 (NewbieVillages).
+- Ngồi hồi: như cũ; `MapInfo::sit_heal_hp` chỉ để ghi log, không chặn. Ngưỡng ở khóa `sit_hp_percent`,
+  `sit_timeout_ms`, `sit_entry_settle_ms`; loại map ở `sit_map_types` (không còn hàm `safe_map` viết cứng).
+- Bình: `consumables(data)` có `food == false`, `min_level <= cấp`, `usable_here(data, map, item)`; uống khi máu
+  (nội lực) dưới `potion_hp_percent` (`potion_mp_percent`) và chưa có buff của loại bình đó; mua lại qua Buyer
+  (`PurchaseGoal{item, ...}` lấy currency từ `offers`). Giới hạn `potion_max_uses`, `potion_reply_ms`.
+- Thức ăn: `consumables(data)` có `food == true`, `min_level <= cấp`, `usable_here`; ăn khi chưa có buff thức ăn nào
+  trong `recovery_buffs(data)`; chọn món trong túi theo `supply_use_choice`, không có thì mua theo `supply_buy_choice`
+  cho túi có `food_batch` phần. Ca chạy thật: `food item/map/level permission not reviewed` không còn; ở map 38
+  thức ăn 128 dùng được vì MapSetting map 38 không cấm.
+- Bình nội lực (contract nội lực): như bình máu, với `Consumable::resource == 1` (`manapotion_v`, ví dụ 111 Ngưng
+  Thần Đơn (tiểu)), ngưỡng `potion_mp_percent` trên nội lực tối đa (thẻ 19). Ca chạy thật (PR #81): tắt "Tự ăn" với
+  `potion_mp_percent = 0` thì không có gì hồi nội lực khi săn, nội lực còn 23/203 và Hunter bị từ chối `ack=3`. Mua lại:
+  `supply_need` xét riêng từng loại bình đang bật ngưỡng, cùng `potion_min`, `potion_stock` (hiện chỉ xét bình máu).
+  Mặc định `potion_mp_percent` giữ 0 (owner chốt ở #86: thức ăn hợp cấp lo hồi nội lực; ca nghiệm thu hết nội lực vì
+  cố ý tắt "Tự ăn"); chỉ uống và mua bình nội lực khi người vận hành đặt `potion_mp_percent` > 0. Hunter tự đánh
+  thường khi thiếu nội lực (AGENTS combat), Survival không cần biết Hunter.
+  Đang có buff thức ăn vẫn uống (KiemTheMobile#308). Thiếu cả hai thì máu trước, rồi nội lực; buff bình máu và bình nội lực là hai
+  buff riêng, server cộng dồn mỗi 500 ms, nên loại này không chờ loại kia. Xác nhận: túi mất đúng một bình và một nhịp 166 hồi
+  nhiều hơn mức của các buff đang có (`lifegrow_v`, `managrow_v`), hoặc đã đầy. Nội lực luôn so từng nhịp vì đòn đánh còn tiêu;
+  hết thời gian buff bình mà không nhịp nào vượt thì đóng theo túi, không chờ tới `potion_reply_ms`.
+  - Tiêu chí xong của PR cài đặt: `tests/mana_criteria_test.cpp` (`module_gameplay_survival_mana_criteria`) đạt, bỏ
+    điều kiện `KTMBOT_MANA_CRITERIA` cho test này; `survival_test.cpp` vẫn đạt.
+- Click vật phẩm theo `Ports::clicks` (khoảng cách `item_click_ms`, `minimum` 500 trong schema vì `KTGlobal.cs:305`).
+- Tiêu chí xong của PR cài đặt:
+  - `tests/b4_criteria_test.cpp` (`module_gameplay_survival_b4_criteria`) đạt, bỏ điều kiện `KTMBOT_B4_CRITERIA`.
+  - Test cài đặt: chết ở map `fight` không có khóa `hunt-recovery` thì gửi lựa chọn 1 và báo `region_entry` tới map
+    6; thiếu buff thức ăn thì mua 128 qua Buyer rồi dùng; map có `BanItems` chứa thuốc thì không uống.
+  - `grep -rn "hunt-recovery\|combat-potions\|hunt-food\|food-shop" src/gameplay/survival` rỗng.
+
+## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
+
+Client không cho ngồi khi đang cưỡi (`PlayZone_UI_Control.cs:222`). Cần ngồi mà đang cưỡi thì `Ports::rider->dismount` trước, xuống xong
+mới ngồi; còn khóa 15 giây thì nhịp đó chưa ngồi và nhường lượt cho việc khác. Ăn, uống, hồi sinh không xét trạng thái cưỡi.
+Tiêu chí xong nằm ở test bộ não `module_gameplay_mount_brain`.
 
 ## Contract dùng
 
-`src/gameplay/contract/ports.hpp`, `src/contract/game_io.hpp`, `src/contract/game_data.hpp`.
+`libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`,
+`libs/gametypes/src/contract/behavior_config.hpp`.
 
 ## Code chuyển về đây
 
@@ -26,10 +102,19 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_survival` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_survival` chạy test trong `tests/` của module.
+- `ctest -R module_gameplay_survival` chạy test trong `tests/` của module (gồm `module_gameplay_survival_impl` thử factory với cổng giả).
 
 ## Điều cấm
 
 Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Hồi sinh về thành: server đổi map (162 → 123 → 106/124) trên cùng socket. `RecoverySession` xác nhận hồi sinh bằng máu
+và map của role sau 123 rồi trả quyền điều khiển (`working`), không trả `reload` (trước: `complete(...) && revive`
+xin worker đăng nhập lại). Client đóng khung hồi sinh khi nhận 123 (`PlayZone_Network.cs:599-602`) và chơi tiếp.
+`RegionEntry::cause` là `"revive"`. Mất kết nối khi đang chờ hồi sinh: đóng indeterminate (`interrupted`), không chờ
+phiên mới. Tiêu chí: test bảo vệ `tests/in_game_guard_test.py` (không còn `TickResult::reload`) và `survival_test.cpp`
+cập nhật ca hồi sinh: xác nhận cùng thế hệ kết nối.

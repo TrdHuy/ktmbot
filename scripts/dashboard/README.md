@@ -4,6 +4,14 @@ Trang web để xem và điều khiển các bot đang chạy: manager, worker, 
 
 Dashboard đọc file SQLite (chỉ đọc), log và `/proc`. Mọi lệnh cho bot đi qua API của `ktmbot-manager`. Tắt hay khởi động lại dashboard không ảnh hưởng tới bot.
 
+Cột Map (và `map` trong `/api/state`) là map mới nhất trong log worker: `async-bot-online`, `bot-session=login-ok`, `map-change` và `logout`. Sau khi khởi động lại, dashboard chỉ đọc 4 MiB cuối log; bot nào không có dòng map trong đó thì được tìm ngược một lần ở phần trước. Log không có thì lấy map trong biên nhận server.
+
+Bot đang chơi mà chính tuyến đứng yên thì cột Trạng thái (và `blocked` trong `/api/state`) ghi "Đang bị chặn", lý do và từ lúc nào. Lý do lấy từ dòng `main-quest=BLOCKED` và `main-hunt=UNREACHABLE` của bot đó trong log worker; dòng `main-step` kế tiếp thì xóa. Lý do có trong bảng `WAITING` của `behavior.py` thì hiện câu tiếng Việt ngay, và giữ tới khi bot làm được bước khác. Lý do chưa có câu dịch thì hiện nguyên văn, nhưng chỉ khi kéo dài quá 60 giây (`RAW_AFTER`). Riêng ca thiếu ô nhận thưởng (số ô còn, cần; kèm đang đi bán hay vì sao không bán được, từ dòng `main-outfit=BAG-FULL`).
+
+Bãi quái trống mà bot đang đi tìm quái đi lạc thì cột Trạng thái (và `searching` trong `/api/state`) ghi tên và mã quái, chỗ đang tới, map và đã tìm từ lúc nào, lấy từ dòng `main-hunt=SEARCH`. Bot thấy quái hoặc làm việc khác thì xóa.
+
+Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và `mount` trong `/api/state`) ghi còn thiếu bao nhiêu và đang chờ gì. Lấy từ dòng `main-mount=NEED` mới nhất trong log worker; `main-mount=READY` thì xóa.
+
 ## Cài đặt
 
 1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.
@@ -20,11 +28,14 @@ Dashboard đọc file SQLite (chỉ đọc), log và `/proc`. Mọi lệnh cho b
 
 Trang dùng HTTP và **không có đăng nhập**: ai vào được địa chỉ trong `listen` đều xem và điều khiển được bot. Chỉ mở ở `127.0.0.1` hoặc mạng riêng đã mã hóa như Tailscale, không mở ra Internet.
 
+Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt chỉ cho chạy qua HTTPS. Trên LAN, dùng `https://host:cổng` trong `listen` với chứng chỉ (tự ký thì mỗi máy xác nhận một lần); sau proxy HTTPS (vd. `tailscale serve`) thì proxy phải gửi `X-Forwarded-Proto: https`.
+
 ## Cấu hình
 
 | Khóa | Ý nghĩa |
 |---|---|
-| `listen` | Các địa chỉ `host:cổng` để mở trang |
+| `listen` | Các địa chỉ `host:cổng` để mở trang; viết `https://host:cổng` để mở bằng HTTPS (cần `tls_cert`, `tls_key`) |
+| `tls_cert`, `tls_key` | Đường dẫn chứng chỉ và khóa (PEM, tính từ thư mục config) cho các địa chỉ `https://` |
 | `extra_hosts` | Tên miền khác dùng để vào trang, nếu có |
 | `idle_seconds` | Cảnh báo khi bot đang chơi mà không có hành động mới lâu hơn số giây này |
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
@@ -33,21 +44,145 @@ Trang dùng HTTP và **không có đăng nhập**: ai vào được địa chỉ
 | `content_origin` | URL dịch vụ content (không có CORS). Có thì dashboard chuyển `GET /content/<đường dẫn>` tới đó và trang xem đặt `window.ktmOrigin` |
 | `web_globals` | Biến `window` thêm cho trang xem, nếu bản web cần (không bắt buộc) |
 | `web_isolation` | `true` thì thêm COOP/COEP cho `/game/`. Bản export đơn luồng không cần, mặc định tắt |
+| `client_releases` | Kho bản client nội bộ cho trang `/client`, xem mục "Trang tải bản client" (không bắt buộc) |
 | `clusters` | Mỗi cụm gồm một manager, một worker và một file dữ liệu |
 | `worker_env` | Biến môi trường cho worker. Không đặt mật khẩu ở đây |
 
 ## Điều khiển
 
-- **Tạm dừng, Rút, Dừng**: dashboard chờ bot làm xong bước hiện tại rồi mới gửi lệnh. Ngắt giữa chừng sẽ để lại thao tác chưa rõ kết quả, và bot đó không làm thêm được gì nữa.
+- **Tạm dừng, Rút, Dừng**: worker cho bot làm xong bước hiện tại, không mở bước mới, rồi mới cho bot ra khỏi game. Ngắt giữa chừng sẽ để lại thao tác chưa rõ kết quả. Bot đã mất kết nối hoặc bị cách ly thì không còn bước nào để chờ, bot dừng ngay. Quá 180 giây chưa xong thì dashboard báo; bot vẫn sẽ dừng khi xong bước đó.
 - **Dừng ngay**: hiện ra trong lúc chờ, dùng khi bot bị kẹt. Có rủi ro nêu trên.
 - **Tắt cụm**: cho từng bot dừng như trên, rồi tắt worker và manager. Lần bật sau, các bot đó tự chạy tiếp. Dashboard không bao giờ tắt cưỡng bức tiến trình.
-- **Bật cụm**: không bật worker nếu có bot đang đặt "Chạy" mà còn thao tác chưa rõ kết quả, vì worker sẽ tắt ngay và kéo theo các bot khác. Hãy dừng bot được nêu tên rồi bật lại.
+- **Chạy, Chạy tiếp, Bật cụm** không bị chặn vì thao tác treo: xem mục "Thao tác treo và gỡ cách ly".
+
+## Thao tác treo và gỡ cách ly (KiemTheMobile#250)
+
+- **Chạy** không còn bị chặn vì thao tác treo. Bot vào game, worker đối chiếu với trạng thái server gửi. Đối chiếu được thì
+  bot chơi tiếp. Không được thì bot đứng yên trong game, trạng thái "Bị cách ly".
+- Trang chi tiết bot có mục **Thao tác treo** khi còn ít nhất một thao tác: tên thao tác, mã, từ lúc nào, trạng thái trước
+  khi làm, vì sao chưa kết luận được, và việc cần làm theo loại (kiểm túi, bạc hay nhiệm vụ nào).
+- Nút **Xác nhận gỡ** ở từng thao tác, chỉ bấm được khi bot đã dừng. Người vận hành phải nhập tên và ghi chú đã kiểm gì.
+  Dashboard gửi `actor` là `<tên>@<IP của trình duyệt>`, vì dashboard không có tài khoản.
+- Mục **Lịch sử cách ly và gỡ**: các dòng `quarantined` và `intent_released`, có giờ, lý do, ai gỡ và ghi chú.
+- API: `GET /api/intents?cluster=&id=` trả `{"stopped","intents","rows"}` gộp hai request `GET` của manager;
+  `POST /api/intent-release` với `{"cluster","id","intent","actor","note"}`, có form token như mọi lệnh khác.
 
 ## Xem trong game (#228)
 
 Chi tiết bot online có nút **Xem trong game**, mở tab mới `/watch-page/<bot>?cluster=<cụm>`. Trang này lấy vé xem mới (ngẫu nhiên, sống 60 giây, dùng một lần, gắn đúng một bot, chỉ cấp khi bot online), đặt `window.watchRoute` và `window.watchTicket` rồi nạp bản web ở `/game/`. Trình duyệt nối `GET /watch/<bot>` với subprotocol `["ktm-watch", <vé>]`; vé sai, hết hạn hoặc sai bot thì nhận 403.
 
-Dashboard tìm hub của worker qua dòng `viewer-port=<cổng>` trong log worker, nối vào `127.0.0.1:<cổng>` (worker và dashboard phải chạy cùng máy), gửi `WATCH <bot>` rồi chuyển mỗi bản ghi `[u8 loại][u32 LE độ dài][nội dung]` thành một message WebSocket binary. Dữ liệu trình duyệt gửi lên bị bỏ, chỉ xử lý ping và close. Trình duyệt chậm (hàng đợi quá 2 MiB) thì bị đóng; hub đóng thì WebSocket đóng theo. Mã nguồn: `watch.py`.
+Dashboard tìm hub của worker qua dòng `viewer-port=<cổng>` trong log worker, nối vào `127.0.0.1:<cổng>` (worker và dashboard phải chạy cùng máy), gửi `WATCH <bot>` rồi chuyển mỗi bản ghi `[u8 loại][u32 LE độ dài][nội dung]` thành một message WebSocket binary. Khi chỉ xem, dữ liệu trình duyệt gửi lên không tới worker (mục dưới nói về lúc điều khiển). Trình duyệt chậm (hàng đợi quá 6 MiB: ảnh chụp 4 MiB cộng 2 MiB live) thì bị đóng; hub đóng thì WebSocket đóng theo. Mã nguồn: `watch.py`.
+
+## Điều khiển bot từ trang xem (KiemTheMobile#294)
+
+Trang xem mặc định chỉ xem. Người xem bấm **Điều khiển** trong game thì chơi trên chính phiên của bot; bấm **Trả lại cho bot** thì bot chơi
+tiếp. Bot không đăng nhập lại. Luật lúc nào được nhận, lúc nào tự trả: `src/worker/AGENTS.md`. Giao thức với client:
+`src/viewer/AGENTS.md`, mục "Giao thức cho client". Phần dưới đây là việc của dashboard.
+
+**Ai được điều khiển.** Dashboard không có tài khoản: ai mở được dashboard đều bấm được, như mọi lệnh khác ở đây (dừng bot, đổi config). Vé điều
+khiển không phải lớp phân quyền theo người. Nó bảo đảm ba điều: chỉ xem thì không gửi được gì, trang web lạ không điều khiển được bot qua
+trình duyệt của người vận hành, và mỗi lúc chỉ một người lái.
+
+**Vé.** `POST /api/control-ticket` với `{"cluster","bot","key"}`; `key` chỉ có khi nối lại. Trả
+`{"ticket","key","watch_ticket","expires_in":60}`.
+
+- Vé điều khiển nằm trong kho riêng, tách khỏi vé xem: vé xem gửi trong TAKE, hay vé điều khiển dùng để mở `/watch/`, đều bị từ chối và bị hủy.
+- Vé ngẫu nhiên (`secrets.token_urlsafe(32)`), dùng một lần, sống 60 giây, gắn đúng một cụm, một bot và một `key`.
+- `key` là khóa của lượt điều khiển, dashboard sinh cùng cách. Có `key` trong request thì phải đúng dạng 43 ký tự `[A-Za-z0-9_-]`. Worker so
+  khóa để biết người nối lại có phải người đang giữ không. Không ghi vé hay khóa ra log.
+- Chỉ cấp khi bot online và worker mở kênh xem, như vé xem.
+
+**Chống trang lạ.** Ngoài các luật chung của mọi `POST` (`Host` trong danh sách, `Content-Type`, form token):
+
+- `/api/control-ticket` bắt buộc có `Origin` và trùng `Host`. Các lệnh khác cho phép thiếu `Origin`, lệnh này thì không.
+- `/watch/<bot>` vẫn cho phép thiếu `Origin` để xem. TAKE trên kết nối mở mà không có `Origin`, hoặc khác `Host`, nhận `invalid_ticket`.
+- Trang xem giữ `frame-ancestors 'none'`, nên trang lạ không nhúng được để lừa bấm nút.
+
+**Cầu WebSocket** (`watch.py`, `bridge`). Trước đây mọi dữ liệu trình duyệt gửi lên bị bỏ. Nay:
+
+- Mỗi message nhị phân phải là đúng một bản ghi loại 16–19. Message chữ, message bị cắt nhiều khung, độ dài không khớp, loại khác, hoặc PACKET
+  dài hơn 16384 byte: đóng với mã 1002.
+- HELLO, PACKET, RETURN chuyển nguyên cho hub. PACKET trước khi có TAKE thành công của chính kết nối này thì bỏ, không chuyển.
+- TAKE: đổi vé lấy `key`, rồi gửi hub `<KTM_BOT_CONTROL_KEY>\n<key>\n<by>`; `by` là `address()`. Vé sai thì dashboard tự trả bản ghi loại 4 với
+  `event = state`, `state = bot`, `mine = false`, `code = invalid_ticket`; kênh xem vẫn mở. Không bao giờ chuyển nội dung TAKE của trình duyệt cho hub.
+- Hàng đợi tới hub quá 1 MiB thì đóng kết nối: worker đang không đọc.
+
+**Khóa với worker.** Hub nghe ở loopback và không có đăng nhập, nên tiến trình khác trên cùng máy cũng nối được. Dashboard đặt
+`KTM_BOT_CONTROL_KEY` cho worker lúc bật, bằng HMAC-SHA256 (dạng hex) của chuỗi `ktm-control:<mã cụm>` với khóa `KTM_ADMIN_TOKEN`. Tính lại được
+nên dashboard khởi động lại không phải khởi động lại worker. Worker cũ, hoặc worker bật tay thiếu biến này, trả `disabled`.
+
+**Trang host.** `/watch-page/<bot>` đặt thêm `window.watchControl` bằng script có nonce:
+
+- `request()`: đọc `/api/session` lấy form token, gọi `/api/control-ticket` kèm `key` đang nhớ, đặt `state` thành `"pending"` rồi `"ready"` hoặc
+  `"error"`. Đang `"pending"` thì gọi lại không có tác dụng.
+- Trường đọc được: `state`, `ticket`, `watchTicket`, `error` (câu tiếng Việt từ API). `key` nhớ trong biến của trang, không lưu vào máy: tải lại
+  trang là mất chỗ, phải chờ hết hạn giữ chỗ.
+
+**Client dòng lệnh.** `scripts/control_client.py` nói đúng giao thức trên qua dashboard, để thử khi chưa có client đồ họa:
+
+```sh
+python3 scripts/control_client.py http://127.0.0.1:9196 <cụm> <bot>
+python3 scripts/control_client.py http://127.0.0.1:9196 <cụm> <bot> --run "take; near; talk; return"
+```
+
+Có `take`, `return`, `near`, `move`, `attack`, `talk`, `say`, `buy`, `raw`, `drop` (giả mất mạng); gõ `help` để xem hết. Đi theo đường thẳng, không
+tránh vật cản. Thoát kiểu nào cũng trả nhân vật; bị kill thì worker tự trả sau `link_grace_ms`. Chạy lại chương trình là một lượt mới vì khóa
+chỉ nằm trong bộ nhớ. `--insecure` dùng cho dashboard https có chứng chỉ tự ký.
+
+**Hiện trên dashboard.** Đọc các dòng `bot-control=` trong log worker (`collector.py`), như các dòng `bot-session=`. Mỗi bot trong
+`/api/state` và `/api/bot` có thêm hai trường, `null` khi không có:
+
+- `control`: `{"state","by","since","linked"}`, `state` là `yielding`, `human` hoặc `returning`;
+- `control_last`: `{"code","text","at"}` của lượt gần nhất đã kết thúc hoặc bị từ chối, `text` là câu trong `kControlTexts`.
+
+Giao diện:
+
+- Danh sách bot và trang chi tiết: nhãn "Người đang điều khiển" kèm IP và từ lúc nào; đang chờ bot nhường thì "Đang nhường"; mất kết nối thì
+  "Người điều khiển mất kết nối".
+- Trang chi tiết: lượt gần nhất kết thúc lúc nào, vì sao (câu trong `kControlTexts`).
+- **Tạm dừng**, **Rút**, **Dừng** lúc có người điều khiển: hỏi lại "Có người đang điều khiển bot này. Dừng sẽ ngắt người đó." rồi mới gửi.
+- Bot khởi động lại, hoặc có dòng `bot-session=logout`, `bot-stopped=`: xóa nhãn.
+
+Ghi đầu ra chuẩn cho mỗi lần cấp vé, TAKE và kết thúc: bot, IP, kết quả.
+
+## Trang tải bản client (KiemTheMobile#312)
+
+Trang `/client` (nút **Bản client** trên trang chính) cho tester tải APK nội bộ về cài. Trang chỉ để xem và tải: đăng, ngừng dùng và ghim đều bằng lệnh trên máy chạy dashboard. Ai mở được trang này cũng mở được trang điều khiển bot.
+
+Cấu hình khóa `client_releases`, rồi khởi động lại dashboard. Không có khóa này thì nút ẩn và trang báo "Chưa cấu hình".
+
+| Khóa con | Ý nghĩa |
+|---|---|
+| `dir` | Thư mục kho, tính từ thư mục config. Lệnh đăng tự tạo |
+| `package` | Tên gói bắt buộc của APK |
+| `signer_sha256` | SHA-256 của chứng chỉ ký, 64 ký tự hex. APK phải ký bằng đúng chứng chỉ này |
+| `build_tools` | Thư mục build-tools của Android SDK, có `aapt` và `apksigner` (cần Java) |
+| `keep` | Số bản gần nhất được giữ, mặc định 20 |
+
+Đăng một bản:
+
+```sh
+python3 scripts/dashboard/client_release.py --config /đường/dẫn/config.json publish \
+  --apk Wayfarer-Android.apk --commit <SHA 40 ký tự> --server "test 175" \
+  --notes-file can-thu.txt --ticket 312 313
+```
+
+Ghi chú ngắn thì dùng `--notes "..."`. Trang thấy bản mới ngay, không cần khởi động lại. Lệnh từ chối, in lý do và trả mã khác 0 khi APK sai tên gói, sai chữ ký, `versionCode` không cao hơn mọi bản từng đăng (kể cả bản đã dọn), hoặc thiếu commit, ghi chú, server.
+
+Các lệnh khác, `<mã>` là `versionCode`:
+
+```sh
+client_release.py --config … list
+client_release.py --config … withdraw <mã> --reason "Văng khi vào map"
+client_release.py --config … restore <mã>
+client_release.py --config … pin <mã>
+client_release.py --config … unpin <mã>
+```
+
+- Bản ngừng dùng vẫn hiện trên trang kèm lý do, nhưng tải thì nhận 410. Bản mới nhất còn dùng được luôn ở trên cùng.
+- Mỗi lần đăng xong, lệnh dọn các bản nằm ngoài `keep` bản gần nhất, trừ bản đã ghim. Thư mục có file lạ thì bỏ qua và báo.
+- Mỗi bản là thư mục `<mã>/` gồm `client.apk` và `release.json`. `highest.json` nhớ mã cao nhất, đừng xóa.
+- API: `GET /api/client-releases` trả danh sách và mã QR theo địa chỉ đang mở. `GET` hoặc `HEAD /client/apk/<mã>` tải APK, có `ETag` (SHA-256) và `Range` một khoảng để trình duyệt tải tiếp.
 
 ## Trace từng bot
 
@@ -58,23 +193,126 @@ Trang chi tiết bot có công tắc **Bật trace**, có hiệu lực sau vài 
 
 Có thể lọc theo loại dòng hoặc chữ, và tải cả file về. Trang đọc file trong `<database>.trace`, hoặc thư mục đặt ở `KTM_BOT_TRACE_DIR` trong `worker_env`. Bản worker cũ chưa có trace sẽ từ chối công tắc.
 
+## Nhật ký từng bot (contract `contract/nhat-ky-bot`)
+
+Trace dùng để soi kỹ một lúc (có gói tin, phải bật). Nhật ký thì luôn có, để anh xem lại bot đã làm gì. Định dạng dòng
+nằm trong `libs/gametypes/src/contract/journal.hpp`. Cách xếp file nằm trong `src/observability/AGENTS.md`, mục "Nhật
+ký".
+
+Thư mục:
+
+- Mặc định là `<database>.journal/<bot_id>/`, hoặc thư mục `KTM_BOT_JOURNAL_DIR` trong `worker_env` (đọc giống trace).
+- Lượt chạy chỉ xem đọc `<run>/bots.sqlite.journal/`.
+
+Đọc (`collector.py`, lớp `Source`):
+
+- `journal(bot_id, kinds=None, q='', since=None, until=None, limit=1000)` trả
+  `{"lines":[{"at":<ms>,"kind":"…","event":"…","text":"…"}],"cut":bool,"usage":{"files":n,"bytes":n,"oldest":<ms|null>,"keep_days":<n|null>,"max_mb":<n|null>}}`.
+  - `lines` là các dòng mới nhất khớp bộ lọc, cũ trước mới sau, tối đa `limit` (trần 5000).
+  - `kinds` là tập con của tên trong `journal_kind_name`.
+  - `q` lọc chữ, không phân biệt hoa thường, trên `event` và `text`.
+  - `since`, `until` là ms epoch, đã tính cả hai đầu.
+  - `cut` là `true` khi còn dòng khớp cũ hơn mà chưa trả.
+  - Dòng không đọc được định dạng thì trả với `kind` là `decision`, `event` là `log`, `at` lấy từ dòng trước.
+  - `keep_days`, `max_mb` lấy từ dòng `config journal-limits` mới nhất trong nhật ký, tức bản worker đang áp. Chưa
+    có dòng đó thì là `null`. Dashboard không viết tên khóa hành vi trong code (`tests/dashboard_test.py`).
+- `journal_file(bot_id, kinds=None, q='', since=None, until=None)` trả `(tên file, bytes)` với các dòng khớp, cũ trước.
+  - Tên file là `<bot_id>-journal-<YYYYMMDD-HHMM từ>-<YYYYMMDD-HHMM tới>.log`.
+  - Trần dung lượng là `TRACE_DOWNLOAD`.
+- Bot không thuộc store, id sai mẫu hoặc tên chứa `/`, `..` thì trả `None`. Đường dẫn file không bao giờ lấy thẳng
+  từ request.
+- Mọi bytes trả ra (xem và tải) đều thay các bí mật của cluster (`secrets`, giống trace) bằng `***`. Đây là bước che thứ
+  hai, sau bước che của worker.
+
+API (`server.py`):
+
+- `GET /api/journal?cluster=|run=&id=&kinds=session,error&q=&since=&until=&limit=` trả kết quả `journal()`. Tham số sai
+  thì báo lỗi "Tham số nhật ký không hợp lệ".
+- `GET /api/journal-file?...` (cùng tham số, không có `limit`) tải về bằng `Content-Disposition: attachment`, dạng
+  `text/plain; charset=utf-8`. Không có dòng nào thì báo "Chưa có nhật ký để tải".
+
+Giao diện, ở trang chi tiết bot:
+
+- Mục **Nhật ký** nằm ngay dưới tình trạng bot, trên mục Trace.
+- Dòng đầu: "Giữ <keep_days> ngày, tối đa <max_mb> MB · đang dùng <dung lượng> · từ <ngày cũ nhất>", lấy từ `usage`.
+- Bộ lọc:
+  - nút bật tắt theo loại: Phiên, Quyết định, Ý định, Kết quả, Lỗi, Config (mặc định bật hết);
+  - khoảng thời gian: 1 giờ, Hôm nay, 7 ngày, Tất cả, hoặc Từ–Tới (`datetime-local`);
+  - ô tìm chữ;
+  - nút **Tải về** tải đúng bộ lọc đang chọn.
+- Danh sách mới nhất ở dưới, mỗi dòng `HH:MM:SS.mmm  <nhãn loại>  <sự kiện>  <nội dung>`. Dòng `error` tô đỏ, dòng
+  `session` đậm.
+- Đang xem cuối danh sách thì tự tải thêm dòng mới mỗi 3 s. Có `cut` thì có nút "Xem cũ hơn" (gọi lại với `until` là
+  dòng cũ nhất đang có).
+- Lượt chạy chỉ xem có cùng mục, chỉ đọc.
+
+Tiêu chí xong của PR cài đặt:
+
+- `tests/dashboard_journal_test.py` (CTest `dashboard_journal_criteria`, chạy ở mọi lần build) đạt. Test kiểm:
+  - lọc theo loại, chữ, thời gian và `limit`/`cut`;
+  - đọc qua nhiều file và nhiều ngày;
+  - che bí mật cả khi xem lẫn khi tải;
+  - từ chối id lạ hoặc đường dẫn lạ;
+  - đủ route API và mục giao diện.
+- Ảnh chụp mục Nhật ký trong PR cài đặt.
+- PR cài đặt `feat/nhat-ky-bot` đã bỏ cờ `KTMBOT_JOURNAL_CRITERIA`.
+
 ## Hành vi từng bot
 
-Trang chi tiết bot có mục **Hành vi**. Mỗi dòng cho biết giá trị đang áp dụng và nguồn của nó: mặc định, theo world hoặc nhóm, hay riêng bot này. Bấm **Lưu** để đặt riêng cho bot, **Về mặc định** để bỏ giá trị riêng. Worker đọc lại cấu hình mỗi giây, nên bot áp dụng ngay ở quyết định kế tiếp mà không phải vào lại game.
+Trang chi tiết bot có mục **Cấu hình hành vi**, sinh từ schema lấy qua manager (`GET /behavior/schema`): mỗi khóa của
+`config/behavior.schema.json` là một dòng, nhóm theo `x-groups`, khóa kỹ thuật nằm trong mục gập **Nâng cao**. Thêm khóa
+vào schema là khóa hiện trên form, không sửa Python hay JS. Mỗi dòng cho biết giá trị đang áp dụng và nguồn: mặc định,
+theo world, theo nhóm hay riêng bot này; rê chuột lên tên để đọc mô tả.
 
-| Mục | Khóa | Mặc định |
-|---|---|---|
-| Tự mua thức ăn ở Tửu Lầu (Đại Lão Bạch) | `food_buy` | bật |
-| Mua khi còn ít hơn (phần) | `food_min` | 2 |
-| Số phần mỗi lần mua | `food_batch` | 5 |
-| Trả bằng | `food_money` | `bound` (chỉ bạc khóa); `bound_then_silver` thì hết bạc khóa mới dùng bạc thường |
-| Tự ăn khi hết buff thức ăn | `food_eat` | bật |
-| Tự uống bình máu | `potion` | bật |
-| Uống khi HP dưới (%) | `potion_hp` | để trống: theo cấu hình đã duyệt |
-| Tự hồi sinh về thành | `revive` | bật |
-| Số lần hồi sinh tối đa mỗi giờ | `revive_per_hour` | 6 |
+- **Sửa cho**: riêng bot này, nhóm hoặc world của bot. **Lưu** gửi merge patch `{khóa: giá trị}` tới manager, **Về mặc
+  định** gửi `{khóa: null}` (bỏ giá trị đặt ở lớp đó). Worker đọc lại file mỗi giây và áp ở quyết định kế tiếp, không
+  phải vào lại game.
+- Dashboard kiểm trước bằng cùng luật với manager (`behavior.py`, chép từ `tests/behavior_schema_test.py`), manager kiểm
+  lại cả bản hợp nhất (`x-checks`). Sai thì hiện lý do tiếng Việt cạnh đúng ô (422). Có người vừa sửa file thì báo "Có
+  người vừa sửa, tải lại" (409).
+- File ghi đè sai (sửa tay trên máy) thì mục tô đỏ, liệt kê nguồn, khóa và lý do.
+- **Lịch sử thay đổi**: lấy từ `GET /behavior/history`, mỗi dòng có người sửa, patch, SHA trước và sau; **Khôi phục**
+  ghi lại nội dung file trước lần sửa đó.
+- `behavior.default.json` chỉ xem, đổi qua PR có owner duyệt. Khóa có `x-suggest: "map_types"` gợi ý các `MapType` đọc
+  từ `maps_file`.
+- Lượt chạy chỉ xem không có manager nên không hiện mục này.
 
-Bot chỉ đi mua khi đang có nhiệm vụ săn quái và knowledge có `food-shop.txt`. Nếu không mua được, bot vẫn săn tiếp và ghi lý do vào log (`main-supply=SKIP`). Dashboard và manager đều kiểm tra giá trị, báo lỗi bằng tiếng Việt. Mọi thay đổi được ghi vào lịch sử ở cuối mục, kèm người sửa (`dashboard` hoặc `operator`). Lượt chạy chỉ xem thì không sửa được.
+## Hành vi từng bot (config JSON, contract `contract/config-hanh-vi`)
+
+Contract cho bản dashboard sau khi chuyển (chi tiết và tiêu chí xong ở `config/README.md`). Mục "Hành vi từng bot" ở trên
+mô tả bản đã cài theo contract này.
+
+- Không có danh sách khóa, nhãn, khoảng hay giá trị mặc định trong Python hoặc JS. Dashboard lấy schema qua manager
+  (`GET /behavior/schema`) và sinh form:
+  - nhóm theo `x-groups` đúng thứ tự; khóa `x-kind: technical` nằm trong mục gập "Nâng cao";
+  - `boolean` là công tắc; `integer`/`number` là ô số có `minimum`, `maximum`, `x-unit`; `string` có `enum` là ô chọn
+    với nhãn `x-enum-labels`; `array` có `x-ordered` là danh sách kéo thả hoặc nút lên/xuống, không có thì là ô chọn
+    nhiều; `x-suggest: "map_types"` gợi ý `MapType` đọc từ `maps_file`;
+  - mỗi dòng hiện `x-label`, `description` khi rê chuột, giá trị hiệu lực và nguồn (mặc định, world, nhóm, riêng bot).
+- Đọc: `GET /api/bot` trả thêm `behavior = {"schema_sha", "values": {khóa: {value, origin}}, "file": {...},
+  "file_sha", "problems": [...]}` (từ `GET /behavior/effective` và `GET /behavior?scope=bot`).
+- Ghi: `POST /api/bot-behavior` với `{"cluster", "bot", "patch": {khóa: giá trị hoặc null}, "base": file_sha}`.
+  Dashboard kiểm trước bằng cùng luật (`validate_layer` trong `tests/behavior_schema_test.py`, chép vào
+  `scripts/dashboard`), rồi chuyển nguyên patch tới `POST /behavior?scope=bot&subject=<bot>&base=<sha>&actor=dashboard`.
+  "Về mặc định" là patch `{khóa: null}`. 409 thì báo "Có người vừa sửa, tải lại" và tải lại; 422 thì hiện lý do tiếng
+  Việt cạnh đúng ô.
+- Sửa theo world hoặc nhóm: cùng form, `scope=world|group`. `behavior.default.json` chỉ xem, có ghi chú "đổi qua PR".
+- Bot có `config_problems` (worker báo file sai) thì mục Hành vi tô đỏ, liệt kê `origin`, `key`, `reason`.
+- Bản đang chạy (contract `contract/noi-luc-va-ban-dang-chay`, chi tiết ở `config/README.md` mục "Bản đang chạy"):
+  `GET /api/bot` trả thêm `behavior.running` (trường `running` của `GET /behavior/effective`, có thể `null`).
+  `behavior.form(state)` trả thêm `running` (nguyên văn hoặc `None`) và `warning` (chuỗi, rỗng khi không có gì để báo):
+  - file sai và có `running`: mỗi dòng lấy `value`, `origin` từ `running.values` thay vì để "chưa rõ"; `warning` là
+    "File config đang sai, bot vẫn chạy bản áp lúc <giờ applied_ms> (sha <8 ký tự đầu>). Sửa các ô báo đỏ rồi bấm Lưu.";
+    khung cảnh báo đỏ ở đầu mục Hành vi, ô vẫn sửa được;
+  - file sai và `running` là `null`: giữ "chưa rõ"; trạng thái bot `config_invalid` thì thêm dòng "Bot chưa chạy được
+    vì file config sai";
+  - file đúng mà `running.matches` là `false` quá 5 s (JS so `checked_ms`): dòng vàng "Bot chưa nhận bản mới (đang
+    chạy sha <8 ký tự>)";
+  - tiêu chí xong: ca `test_invalid_file_shows_running_values` của `tests/dashboard_test.py` (chạy khi CMake bật
+    `KTMBOT_RUNNING_CONFIG_CRITERIA`; PR cài đặt bỏ điều kiện) và ảnh chụp form ở ca file sai.
+- Lịch sử: `GET /behavior/history`, mỗi dòng có người sửa, patch, SHA trước/sau, nút "Khôi phục" gọi
+  `/behavior/rollback`.
+- Lượt chạy chỉ xem: hiện giá trị, không sửa (như hiện nay).
 
 ## Giới hạn
 
@@ -88,4 +326,4 @@ Bot chỉ đi mua khi đang có nhiệm vụ săn quái và knowledge có `food-
 python3 tests/dashboard_test.py <đường dẫn ktmbot-manager> <đường dẫn ktmbot-worker>
 ```
 
-CTest chạy cùng bộ test này với tên `dashboard`.
+CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản client có test riêng, không cần Android SDK: `python3 tests/client_release_test.py` (CTest: `client_release`).

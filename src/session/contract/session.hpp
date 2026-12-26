@@ -1,6 +1,6 @@
 #pragma once
 
-    #include "../../contract/connection.hpp"
+    #include "../../../libs/gametypes/src/contract/connection.hpp"
     #include <cstddef>
 #include <memory>
 

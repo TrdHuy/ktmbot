@@ -1,7 +1,7 @@
 #pragma once
 
-#include "inventory/observed.hpp"
-#include "../../contract/capability.hpp"
+#include "observed.hpp"
+#include "../../../libs/gametypes/src/contract/capability.hpp"
 #include <cstdint>
 #include <limits>
 #include <map>

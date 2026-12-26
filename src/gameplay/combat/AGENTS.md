@@ -8,11 +8,291 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 
 ## Contract cung cấp
 
-`make_hunter(policy, data, ports)` trả `Hunter`.
+`make_hunter(data, ports)` trả `Hunter`.
+
+Config hành vi (contract `config/README.md`): Hunter override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
+bản mới nhất; kiểu, khoảng và giá trị ở `config/behavior.schema.json`, `config/behavior.default.json`, không có giá trị
+mặc định trong code. Khóa: `hunt_reject_limit` (số lần server từ chối tạm thời được chịu), `hunt_target_radius` (bán
+kính chọn quái quanh bot), `hunt_max_actions` (trần số lần ra đòn hoặc đi tới quái của một mục tiêu; quái chết thì đếm lại từ 0, nên trần
+chặn một con quái đánh mãi không chết chứ không chặn cả nhiệm vụ nhiều con), `hunt_skill_order`
+(`strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
+đòn thường đúng loại vũ khí rồi đòn thường GameData), `hunt_blocked_limit` (mục "Quái chắn đòn"), `decision_ms`, `reply_ms`, `arrival_tolerance`. Đoán nhánh khi
+server chưa báo (server không lưu nhánh) theo đúng luật Builder: `build_branch` khác 0, rồi nhánh có kỹ năng riêng đã
+học, rồi `build_branch_auto`. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`.
+
+Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ GameData; kỹ năng mỗi đòn theo `attack_skills` (`skills.cpp`), thêm đòn thường đúng loại vũ khí đã học (SkillData 1..6) trước đòn thường GameData; server từ chối kỹ năng (mã 3, 4, 5, 6, 13–18) thì bỏ qua kỹ năng đó một lúc (1 s hồi chiêu, 5 s thiếu nội lực/sinh lực/thể lực, 60 s lỗi khác) và thử kỹ năng kế; quái ở map khác thì nhờ Mover đi tới; log `main-hunt=HIT skill=<id> task=...`, `main-hunt=SKIP skill=<id> ack=<mã>`; vết `hit`, `cast`, `hunt` qua `GameIo::trace`. `HuntGoal.why` là mã nhiệm vụ.
+
+Mục tiêu đặc biệt (contract Hải Tặc, `HuntGoal::special`): Hunter bỏ qua quái không thường (`MonsterSpawn::ordinary` sai), nên
+không săn được hải tặc (`MonsterType` 4). Khi `special = true`: nhận spawn của đúng `monster` dù không thường; không áp
+`hunt_max_actions`, vì hải tặc cấp 55 có 507.800 máu còn trần mặc định là 1024 lần (người gọi tự giới hạn bằng thời gian); `fight_ms`
+trả 0, để Outfitter không coi trận dài là dịp `weak` rồi bỏ trận đi mua đồ. `special = false` giữ nguyên hành vi. Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_combat_pirate_criteria`).
+
+Đòn được server nhận mà không có kết quả vào mục tiêu (#239): server trả ACK 19 nhưng đạn bay hụt (quái đã đi chỗ
+khác), trúng quái khác trên đường bay, hay quái bị người khác kết liễu rồi xóa khỏi tầm nhìn. Server không gửi gì khi
+đạn không chạm ai (`KTBulletManager_Logic.cs:62-66`), client thật không chờ kết quả (nhận ACK là đánh tiếp). Hunter
+đóng ý định `rejected` bằng bằng chứng server, không cách ly bot: đạn của chính đòn (45012, CasterID là role) bay hết
+đường server báo cộng `death_settle_ms` mà không nổ (45013/45018) thì `no-effect=bullet-missed`; đòn đã trúng quái khác
+và mọi đạn đã hết đường bay thì `hit-other-target` sau thêm một cửa sổ động tác 0,9 s (#267: đạn xuyên hoặc đợt đạn sau
+vẫn kịp trúng mục tiêu; đòn không có đạn thì chờ `death_settle_ms`); tới `reply_ms` mà vẫn không trúng thì `hit-other-target`, `exploded-no-hit`, `bullet-missed` hoặc `no-hit`; quái chết/bị xóa thì
+`target-dead=1;target=dead|gone`. Log `main-hunt=NO-EFFECT skill=<id> actor=<id> reason=<lý do> target=alive|dead|gone`.
+Hồi chiêu và cổng tốc đánh tính từ lúc server nhận đòn (ACK).
+Sau đó: quái chết/biến mất thì chọn con khác; quái còn sống mà máu không giảm (không ai đánh trúng) thì đổi mục tiêu như
+client đánh hụt; quái vẫn mất máu (người khác đang đánh) thì đánh tiếp. Không có ACK tới hết hạn
+(KiemTheMobile#283) thì xử lý như bằng chứng mâu thuẫn (mục #271 dưới): đóng, không gửi lại đòn đó, quá `hunt_reject_limit` mới dừng. Client không tránh quái người khác đang đánh
+(`KTAutoFightManager_Target.cs:58-170`), nên Hunter cũng không.
+
+Nhịp độc 0 sát thương (#247): đòn có sát thương độc để lại độc trên quái. Mỗi 500 ms server gửi thêm kết quả loại 4
+(Normal) với máu vừa mất (`GameObject_Events.cs:276-302`); `CalcDamage` chia nguyên cho 4 nên độc 1–3 điểm thành 0. Đòn
+đánh thật chỉ báo loại 4, 5 khi máu đã giảm, nên loại 4 với 0 sát thương không phải kết quả của đòn đang chờ:
+`HuntReceipt` bỏ qua, không xác nhận và không coi là mâu thuẫn. Kết quả khác không hợp lệ (loại 5 với 0 sát
+thương, số âm, né mà có sát thương...) vẫn là mâu thuẫn; dòng `main-hunt=AMBIGUOUS` và nhật ký ghi
+`hit-kind=`, `damage=`, `hp=` của kết quả bị từ chối, thêm `accepted-*` khi trước đó đã nhận một kết quả.
+
+Kết quả nào là của đòn đang chờ (#271): 45022 không có mã kỹ năng hay mã đòn, và server gom gửi mỗi 500 ms, nên độc và
+đạn bay sau của đòn trước nhìn giống hệt đòn mới trúng. `HuntReceipt` chỉ nhận một dòng khi:
+- server đã nhận đòn (ACK 19). Đòn bị từ chối không gây gì (`UseSkill_CheckCondition` chạy trước `UseSkill_DoAction`), nên
+  kết quả tới cùng lúc là của đòn trước, không phải mâu thuẫn;
+- đòn có đạn: đạn của đòn đã nổ vào đúng quái đó (45013, `TargetID`) và đã qua `Delay`; 45013 có thể tới trước 45012;
+- không có đạn, hoặc vụ nổ không ghi mục tiêu: quái đang trúng độc (45021, trạng thái 21) thì sát thương loại 4 phải hơn hai
+  nhịp độc vừa thấy. Né, hóa giải, chí mạng luôn là của đòn.
+Nhịp độc đi cùng kết quả của đòn: 45022 chỉ có người đánh, mục tiêu, loại, sát thương, máu còn (`SkillResult.cs`), và server
+cộng dồn theo loại (`KPlayer_Events.cs:1382-1428`), nên không trường nào ghi đó là độc. Nhưng mỗi lần trúng chỉ báo đúng một
+kết quả (`AlgorithmProperty.cs`, `AttackEnemy`). Vì vậy khi quái trúng độc (hoặc vừa hết) và đúng một đạn của đòn nổ vào nó, có
+cả loại 4 lẫn né, hóa giải hay chí mạng thì loại 4 là độc, kết quả kia là của đòn; không xét độ lớn sát thương. Không tách
+được, giữ như cũ: chỉ có một dòng loại 4 (đòn trúng, độc, hoặc cả hai cộng lại), và nhiều đạn cùng nổ vào quái.
+Dòng không thuộc đòn được giữ 1,5 s theo từng quái (`EarlierDamage`). Chỉ thấy độc thì đóng `no-effect=earlier-damage-only`;
+đạn đã nổ mà không có kết quả thì `exploded-no-hit`, đều sau `death_settle_ms`. Độc giết quái thì log
+`main-hunt=KILLED-BY-EARLIER-CAST` và tính vào số quái đã hạ, đòn đang chờ không được ghi là trúng.
+
+Bằng chứng mâu thuẫn ở một đòn (ACK trùng, từ chối mà vẫn báo ra chiêu, kết quả sai định dạng): log `main-hunt=AMBIGUOUS` kèm
+loại kết quả và sát thương, đóng `indeterminate`, rồi đối chiếu bằng snapshot quái và đóng `rejected` với `outcome=unknown`
+(`main-hunt=RECONCILED`). Không bao giờ ghi `confirmed`, không gửi lại đòn đó; bot đánh đòn khác. Quá `hunt_reject_limit` lần
+liên tiếp thì dừng.
+
+Quái không tới được (#249): server cho quái dừng trong ô bị chặn (đường hai điểm, chỉ kiểm ô đích của chặng), còn client
+(`SkillManager_UseSkill.cs:558-600`) và server chỉ xét khoảng cách khi ra đòn.
+- `Terrain::strikes(from, to)` thay `clear` khi xét đánh được: quái ở ô đi được thì như `clear`; quái ở ô bị chặn thì
+  đường thẳng được đi vào chính khối cản chứa quái, không được xuyên khối cản khác. Đòn đầu vào con như vậy log
+  `main-hunt=DIRECT`. Ngoài tầm thì thử điểm về phía bot rồi 8 điểm quanh quái, cách quái 0,45 tầm.
+- Không chỗ nào đánh được (không có đường, hoặc đòn vào quái ở ô bị chặn không có kết quả) thì bỏ con đó trong
+  `reply_ms`, log `main-hunt=UNREACHABLE actor= monster= map= x= y= hero-x= hero-y= distance= blocked-cell= retry-ms=
+  task= reason=`. Nhịp sau chọn con khác. Hết hạn, hoặc quái đổi chỗ quá `arrival_tolerance`, thì xét lại con đó.
+- Mọi quái đang thấy đều bị bỏ thì sang vùng quái khác ngay, không chờ quái hiện ra. Không vùng nào tới được thì báo
+  `main-quest=BLOCKED reason=no reachable hunt approach` (kèm lý do của Mover) và thử lại mỗi `reply_ms`.
+
+Không thấy quái nhiệm vụ (#252): bot đứng trong một vùng xuất hiện (`SpawnArea`: mỗi trục cách tâm không quá `radius` +
+`arrival_tolerance`, vì server đặt quái trong hình vuông đó, `KTGlobal_Conversion.cs:297-316`) thì chờ `reply_ms` cho quái
+hồi sinh rồi mới sang vùng khác. Ở xa mọi vùng thì đi ngay tới vùng gần nhất. Thấy quái thì hạn chờ tính lại từ đầu. Chặng
+đi tới vùng dừng giữa đường thì chờ `reply_ms` rồi thử lại, không đi lại mỗi nhịp.
+
+Tìm quái đi lạc (#297, `search.hpp`): ca thật bot chỉ đi qua lại giữa hai điểm sinh gần nhau nhất suốt 36 phút.
+- Server gửi quái trong hình vuông 40 ô mỗi phía quanh ô của nhân vật, tức 800 đơn vị mỗi trục (`KTGlobal.cs:106-111`,
+  `Global.cs:5713-5719`), cập nhật mỗi 200 ms. Ở trong tầm nhìn liền 1 giây mà không có gói quái thì coi là đã nhìn rõ.
+- Ghé lần lượt từng điểm sinh, gần trước, mỗi điểm chờ `reply_ms`. Điểm đã nằm trong tầm nhìn tổng cộng hai lần `reply_ms`
+  thì không cần tới tận nơi.
+- Hết điểm sinh thì tìm rộng: chia phần map đi bộ tới được (lưới va chạm của GameData) thành ô 200 đơn vị, đi tới ô chưa nhìn thuộc vòng
+  gần bãi nhất (mỗi vòng rộng một tầm nhìn), cùng vòng thì gần bot trước. Mover từ chối chỗ nào thì bỏ chỗ đó trong lượt này. Xem
+  hết map thì bắt đầu lượt mới. Không bao giờ giao Mover đích ở map khác.
+- Trong lúc tìm, điểm sinh nào không được nhìn `reply_ms` × (số vòng + 1) thì quay lại nhìn, không đứng chờ; giữa hai lần
+  quay lại thì tìm ít nhất bằng thời gian lần trước đã tốn. Contract `SpawnArea` chưa có thời gian hồi (`Timeslot`), nên dùng `reply_ms`.
+- Trên mọi chặng đi khi chưa thấy quái, mỗi 0,2 giây nhìn quanh; thấy quái nhiệm vụ thì dừng và đánh.
+- Các chặng này không tính vào `hunt_max_actions`.
+- Log mỗi chặng tìm rộng `main-hunt=SEARCH monster= map= x= y= hero-x= hero-y= look=field|spawn away=<cách điểm sinh> seconds=<từ lúc
+  bãi trống> task= name=` (dashboard hiện dòng này); lúc bắt đầu đánh hoặc đi tới quái thì `main-hunt=FOUND actor= ... seconds=`.
+Test: `tests/search_test.cpp` (`module_gameplay_combat_search`).
+
+Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter giữ mục tiêu nhưng không đánh, không đi, không
+bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)
+đóng `rejected` bằng snapshot (`role-dead=1`). Survival hồi sinh, rồi Hunter săn tiếp (đi lại qua Mover nếu cần).
+
+## Nhịp đánh như tự đánh của client (KiemTheMobile#286)
+
+Client lặp mỗi 0,2 giây (`KTAutoFightManager_Define.cs:58`), chờ server trả lời đòn trước nhưng không chờ kết quả trúng
+(`KTTCPSkilManager.cs`, `ReceiveUseSkillResult`), và ra đòn kế khi hết động tác. Bot ra đòn kế ở lúc sớm nhất trong các mốc sau
+đều đã qua, không chờ `decision_ms`:
+
+- Cổng tốc đánh `attack_gap_ms(tốc)` tính từ ACK, theo tốc độ server đang báo (45025, thẻ 48 ngoại công, 55 nội công) và loại
+  của chiêu sắp dùng (`KTSkillManager.UseSkill_CheckCondition`). Bị từ chối thì vẫn chờ cửa sổ bảo thủ 0,9 giây như trước.
+- Hồi chiêu tính từ lúc mốc hồi mới tới (gần như cùng lúc với ACK), không phải lúc đòn được xác nhận.
+- Kết quả của đòn trước đã tới hết (`HuntReceipt::results_until`), để đòn sau không nhận nhầm (#267, #271, #276). Lần đầu dùng một
+  chiêu thì chờ 1,1 giây sau ACK để xem server có ra thêm đợt đạn hay đợt kết quả. Thấy thêm đợt thì chiêu đó luôn chờ như vậy.
+  Không thấy thì từ đòn sau chỉ chờ kết quả của đòn. Nhớ theo chiêu và cấp, học lại ở mỗi phiên.
+
+Giữa hai con quái: quái chết thì hết động tác là chọn con khác, trong tầm thì đánh, ngoài tầm thì đi. Khi đang đuổi thì xem đã vào
+tầm chưa mỗi 0,2 giây (`KTLeaderMovingManager.cs:55`); bãi trống thì cũng xem quái mới mỗi 0,2 giây. Đổi đích khi đang đuổi, đổi
+map, dời chỗ và tìm vùng quái vẫn theo `decision_ms`.
+
+## Chọn chiêu rồi mới chọn chỗ đứng (KiemTheMobile#308)
+
+Ca thật QA 175, 26/12/2026: Đường Môn cấp 52, chiêu chính 69 tầm 96 đánh 600–800, đòn thường 8 tầm 520 đánh 136. Bot đứng cách 500 đánh
+thường 11 giây trên ngựa rồi mới xuống ngựa và chết.
+
+- Client chọn chiêu đầu tiên đã hồi và đủ nội lực (`KTAutoFightManager_Logic.cs:280`), không xét khoảng cách, rồi tiến tới tầm của
+  chính chiêu đó trừ 20 (`SkillManager_UseSkill.cs:559-575`). Hunter làm y vậy: chiêu mạnh hơn dùng được mà quái ngoài tầm thì tiến tới,
+  không đứng xa đánh chiêu yếu hơn. Mọi tầm, hồi chiêu, nội lực lấy từ GameData và server.
+- Chiêu chính đang hồi thì dùng ngay chiêu kế trong tầm. Khác client: chiêu mạnh hơn đang trong tầm mà còn hồi thì chỉ bước tới gần cho
+  một chiêu phái tầm ngắn hơn khi kịp đánh trước lúc nó hồi xong, và không bao giờ bước tới gần cho đòn thường. Nhờ vậy phái đánh xa
+  không lao vào quái.
+- Không tới được tầm chiêu mạnh hơn thì đánh con đó bằng chiêu đang trong tầm trong `reply_ms`, rồi thử lại.
+
+Test: `tests/main_skill_test.cpp` (`module_gameplay_combat_main_skill`).
+
+## Đánh bằng kỹ năng phái đã học (contract B4)
+
+Ca chạy thật: bot cấp 12 Minh Giáo săn quái 2204 ở map 38 chỉ đánh thường 15 sát thương mỗi đòn với quái hơn 300
+máu. Nguyên nhân: Hunter chỉ dùng `basic_attack()`, và kỹ năng nhánh chùy (194) đòi cầm chùy (`WeaponLimit=16`,
+`KTSkillManager.cs:283-360`).
+
+- Nguồn dữ liệu: `GameData::factions()` (kỹ năng của nhánh theo `FactionRoute::skills`, vì `SkillData.xml` ghi
+  `FactionID=0` cho kỹ năng phái) và `GameData::skill()` (B3, thêm `type`, `target_enemy`, `range`, `aura`,
+  `weapon_limit`, `horse_limit` ở B4). Cấp đã học lấy từ danh sách kỹ năng server gửi (45000, như Builder B3); phái,
+  nhánh từ trạng thái nhân vật; Category vũ khí đang mặc tra `GameData::item()`.
+- Mỗi đòn: `attack_skills(data, ctx)`; dùng kỹ năng đầu tiên không đang hồi chiêu (quái ngoài `range` thì tiến tới, mục trên); server từ
+  chối (hồi chiêu, thiếu nội lực) thì thử kỹ năng kế, cuối cùng là đòn thường. Log `main-hunt=HIT skill=<id>`.
+- Vũ khí đúng loại do Outfitter (economy) mặc; Hunter không tự mặc đồ.
+- Tiêu chí xong của PR cài đặt:
+  - `tests/b4_criteria_test.cpp` (`module_gameplay_combat_b4_criteria`) đạt, bỏ điều kiện `KTMBOT_B4_CRITERIA`.
+  - Test cài đặt: Minh Giáo nhánh 1 đã học 194, cầm chùy thì gói đánh dùng 194; không cầm vũ khí thì dùng kỹ năng
+    `weapon_limit` 11 hoặc đòn thường; kỹ năng bị từ chối thì đòn sau dùng kỹ năng kế.
+  - Chạy thật (agent điều phối): cùng nhân vật ở map 38 có `main-hunt=HIT skill=` khác đòn thường và sát thương mỗi
+    đòn lớn hơn 15.
+
+## Kiểm nội lực trước khi ra đòn (contract nội lực)
+
+Ca chạy thật (PR #81, nghiệm thu config hành vi, bot `ktb01d764f1`): tắt "Tự ăn" với `potion_mp_percent = 0`, nội lực
+còn 23/203 mà Hunter vẫn ra đòn 194; server trả `ack=3` (`UseSkillResult.Not_Enough_Mana`, kiểm ở
+`KTSkillManager.cs:383-402`, trừ ở `UseSkill_DoSkillCost` `KTSkillManager.cs:456-493`), `main-hunt=SKIP skill=194 ack=3`
+8 lần và bot vào lại game sau mỗi lần (nhánh từ chối kỹ năng trả `TickResult::reload`).
+
+- Nguồn dữ liệu: `SkillDef::cost_type`, `SkillDef::cost` (contract nội lực của `libs/gametypes`, đọc từ
+  `SkillData.xml` và `SkillPropertiesLua.xml`). Sinh lực, nội lực, thể lực là thẻ 16, 18, 20 của nhân vật.
+- `cast_shortage(data, skill, level, bonus, vitals)` (`contract/combat.hpp`, cài ở `skills.cpp`): trả mã server sẽ trả
+  (17, 3, 18) khi thiếu, `nullopt` khi đủ hay không có bảng chi phí. Không có ngưỡng của bot.
+- Mỗi đòn, trước `plan_cast`: bỏ mọi ứng viên có `cast_shortage(...)` khác `nullopt` với cấp và bonus đã học (45000).
+  Không gửi gói, không đặt `skip_until_`, không tính vào `hunt_reject_limit`. Đòn thường (1..6, `cost` rỗng) không bị
+  bỏ nên khi thiếu nội lực cho mọi kỹ năng thì Hunter đánh thường; nội lực hồi đủ (thức ăn, bình của Survival, hồi tự
+  nhiên) thì đòn kế tiếp dùng lại kỹ năng theo `hunt_skill_order`. Không còn ứng viên nào (GameData không có đòn
+  thường) thì chặn với lý do `not enough hp/mp/stamina for any attack skill`.
+- Log một lần mỗi khi kỹ năng đứng đầu chuyển từ đủ sang thiếu (không lặp mỗi nhịp):
+  `main-hunt=LOW skill=<id> need=<chi phí> have=<giá trị> resource=<hp|mp|stamina> task=<mã>`; vết `cast` có cùng
+  trường.
+- Server vẫn từ chối vì thiếu tài nguyên (3, 17, 18: nội lực bot thấy cũ hơn server) hay lỗi riêng khác của kỹ năng
+  (`HuntReceipt::skill_denial`): bỏ qua kỹ năng như hiện nay, đóng ý định `rejected`, trả `working`, **không trả
+  `TickResult::reload`** (không vào lại game). Nạp lại trạng thái không làm nội lực hồi, nên không phải cách xử lý.
+- Không thêm khóa config hành vi: lọc theo chi phí là luật server (gửi thì chắc chắn bị từ chối); đánh thường là đường
+  duy nhất server luôn nhận khi thiếu. Uống bình nội lực thuộc Survival (`potion_mp_percent`, xem AGENTS survival).
+- Tiêu chí xong của PR cài đặt:
+  - `tests/mana_criteria_test.cpp` (`module_gameplay_combat_mana_criteria`) đạt, bỏ điều kiện `KTMBOT_MANA_CRITERIA`
+    cho test này.
+  - `hunter_test.cpp` vẫn đạt (ca "server từ chối kỹ năng (3)" giữ nguyên ý: đòn sau dùng kỹ năng kế).
+  - Chạy thật (agent điều phối, server QA): `food_eat = false`, `potion_mp_percent = 0`, bot săn tới khi nội lực dưới chi
+    phí 194 thì có `main-hunt=LOW skill=194 ... resource=mp` rồi `main-hunt=HIT skill=6`, không có `ack=3` lặp lại và không
+    có `disconnect`/vào lại game do săn quái trong 5 phút.
+
+## Quái chắn đòn (contract KiemTheMobile#276)
+
+Ca thật QA 175, 25/12/2026: Tinh Anh đứng cách bot 59, bot đổi mục tiêu vòng tròn và đánh trượt 47 đòn trong 95 giây.
+
+Căn cứ (GameServer `KiemThe/`, client Unity `FSPlay/KiemVu/`):
+
+- Đạn bay thẳng (`Form` 0) trúng con gặp **sớm nhất** trên đường bay, trong bán kính `ExplodeRadius × (1 +
+  ExplodeRadiusAddTimes)` (`KTSkillManager_Logic_Action.cs:212-219`). Con nào ở trong bán kính đó quanh **chỗ bắn** thì
+  trúng ngay ở thời điểm 0, không xét hướng (`KTBulletManager_Core.cs:232-247`, xếp theo thời gian ở `:273`). Đạn không xuyên thì
+  dừng ở con đầu tiên (`KTBulletManager_Logic.cs:111-118`). Chiêu 175 dùng đạn 117: 30 × 2 = 60, không xuyên.
+- Quái cận chiến đuổi tới đúng `CastRange - 20` = 60 (`KTMonsterAI_ScriptDefault.cs:49`, `:271`), nên con bám sát luôn nằm
+  trong 60 và chắn mọi hướng. Không hướng bắn nào tránh được khi đứng yên.
+- Quái đuổi trong 600 quanh **chỗ ở** của nó; ra tới mép thì bỏ đuổi và về chỗ ở (`Monster_AI.cs:164-174`). Server gán cứng
+  600 (`MonsterManager.cs:251`) và bỏ qua `SeekRange="400"` trong `Monsters.xml`, nên bot không đọc được số này từ GameData. Nó
+  chạy nhanh bằng bot (tốc độ 12), nên chỉ thoát được bằng cách ra khỏi vùng đuổi.
+- Tự đánh của client chọn con gần nhất trong tầm chiêu (`KTAutoFightManager_Target.cs:128-166`), nên thường đánh luôn con chắn;
+  client không có luật dời chỗ. Tinh Anh máu gấp 40 lần quái thường (`EliteMonsterManager.cs:143-147`), bot cấp 12 đánh
+  khoảng 15 phút mới chết và chỉ được tính một con cho nhiệm vụ, nên bot làm như người chơi: bước ra chỗ khác.
+
+| Loại chiêu | Bị chắn không |
+|---|---|
+| Đạn bay thẳng tầm xa không xuyên (175, 21, 24, 59…) | Có |
+| Chiêu tay ngắn gọi đạn bay (194 gọi 195, 38, 43, 50, 143…) | Có, cùng luật đạn bay |
+| Đòn thường 1–6, chiêu đặt tại chỗ mục tiêu (`Form` 1, đạn đứng yên) | Không: nổ ngay tại mục tiêu (`KTSkillManager_Logic_Action.cs:386-402`) |
+| Đạn xuyên 100 % | Trúng con chắn trước rồi bay tiếp tới mục tiêu |
+
+Bot không cần bảng này lúc chạy: chiêu nào đã bị chắn thì biết từ kết quả server báo.
+
+Hành vi:
+
+1. Đòn đóng `no-effect=hit-other-target` thì đếm thêm một, log `main-hunt=BLOCKED actor=<con chắn> monster= x= y= distance=
+   skill= casts=<đếm>/<hunt_blocked_limit> task=`. Vẫn đổi mục tiêu và đánh tiếp ngay (#267). Chỉ đòn trúng mục tiêu mới đếm lại từ 0;
+   đổi mục tiêu hay `FOCUS` thì không.
+   Con vừa hứng đòn là quái nhiệm vụ thường thì nhắm chính nó ngay ở đòn sau, log `main-hunt=FOCUS actor= casts= task=`. Quái
+   nhiệm vụ thường là đúng mã quái và loại 0; loại do server gửi cho từng con ở trường 17 của `MonsterData` (`Monster.cs:174`,
+   `MonsterAIType`: 1 Tinh Anh, 2 Thủ Lĩnh), nên Tinh Anh cùng mã quái không bao giờ bị nhắm.
+   Chiêu vừa dời bot tới sát mục tiêu thì nhắm tiếp mục tiêu, không nhắm con hứng đòn ở chỗ cũ.
+   Con chắn không phải quái nhiệm vụ thường mà có quái nhiệm vụ đứng **trước** nó thì đánh nó, không dời, log
+   `main-hunt=FRONT actor= blocked-by= task=`. Đứng trước là hình chiếu của con chắn lên đường đạn xa hơn mục tiêu.
+   Gần bot hơn nhưng ở phía ngược lại thì vẫn bị chắn. Chọn kiểu này mà vẫn trượt thì bỏ con đó và đếm tiếp.
+2. Đủ `hunt_blocked_limit` đòn liên tiếp, kể cả khi nhiều con thay nhau hứng đòn (với quái nhiệm vụ thường, đòn đầu tiên luôn
+   được nhắm lại một lần dù khóa đặt là 1): đi hết một chặng tới chỗ nằm ngoài vùng đuổi quanh con chắn (600 cộng khoảng cách
+   lúc nó chắn). Chọn chỗ cạnh quái nhiệm vụ cũng nằm ngoài vùng đó trước để tới nơi là đánh được, rồi tâm bãi quái; mỗi
+   nhóm gần bot trước. Log `main-hunt=RELOCATE from=<con chắn> casts= x= y= to-x= to-y= away=<cách con chắn> task=`.
+3. Bot không biết chỗ ở của con chắn, nên lần dời đầu có thể vẫn trong vùng đuổi. Dời xong mà đòn đầu vẫn bị chính nó chắn, hoặc
+   sau này lại bị nó chắn đủ số đòn, thì dời xa thêm 600 nữa: chỗ ở của nó ở đâu thì chỗ này cũng ngoài vùng đuổi.
+4. Không chạy qua lại: không đứng và không chọn quái trong vùng đuổi quanh các chỗ đã rời khi còn quái chỗ khác, kể cả khi đã
+   đi xa và không còn thấy con chắn. Hết quái chỗ khác thì chờ hồi sinh `reply_ms` rồi mới quay lại.
+   Riêng quái nhiệm vụ thường vừa hứng đòn thì vẫn nhắm theo mục 1 khi nó còn ở gần bot, không đuổi theo nó về chỗ đã rời.
+5. Hết chỗ dời, hoặc đã dời đủ xa mà vẫn bị chắn ngay, thì không dời nữa và không đứng yên: log `main-hunt=CORNERED`, dùng chiêu
+   chưa bị chắn (tiến tới tầm của chiêu đó nếu cần) cho tới khi con chắn đi ra ngoài vùng đuổi hoặc không còn thấy. Mọi chiêu
+   đều bị chắn, hoặc không tiến tới tầm được, thì đánh tiếp như thường và thử lại sau `reply_ms`.
+6. Đang bị dồn thì chiêu bị chắn chỉ tạm nghỉ `reply_ms`, rồi sau ít nhất một đòn chiêu khác thì thử lại một đòn vào đúng mục tiêu đang đánh (KiemTheMobile#308: con
+   chắn đã đi khỏi đường đạn mà bot vẫn đánh thường 2.615 đòn). Trúng thì dùng tiếp, log `main-hunt=RESUME skill= actor= amount=
+   task=`. Bot đo máu mỗi giây lên đúng mục tiêu của từng chiêu qua `hunt_blocked_limit` đòn gần nhất; chiêu bị chắn, hoặc đã đo đủ
+   đòn, mà không hơn chiêu đứng sau nó thì nghỉ tiếp, log `main-hunt=HOLD skill= per-second= other= retry-ms= task=`. Con chắn là
+   quái nhiệm vụ thường thì đánh chính nó bằng chiêu đó một đòn đã rồi mới đổi chiêu.
+
+Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_blocked_criteria`), chạy ở mọi lần build.
+
+## Tránh quái tự đánh (KiemTheMobile#308)
+
+Ca thật QA 175, 26/12/2026: nhiệm vụ 361 ở map 87. Bãi gần cổng nhất cách hải tặc 3002 (cấp 55, 507.800 máu) 959 đơn vị, bot đứng xa 458
+nên lọt vào tầm của nó; hai bot chết 32 lần. Quái nhiệm vụ 2132 chỉ đánh trả.
+
+- Quái thường (loại 0) chỉ đuổi khi bị đánh. Loại 1–7 (tinh anh, thủ lĩnh, boss, hải tặc, chữ đỏ, đặc biệt) tự tìm người trong 600
+  (`Monster_AI.cs:221-231`); server gán cứng 600 (`MonsterManager.cs:251`). Vị trí và loại lấy từ `GameData::map_spawns` (`ordinary` sai).
+  Trong `Monsters.xml` chỉ có loại 3, 4, 5. Boss xuất hiện theo giờ cũng bị tính, vì GameData không có `BirthType`.
+- Bãi an toàn khi cả bãi (hình vuông nửa cạnh `radius`) cách mọi con đó ít nhất 600 cộng tầm xa nhất của các chiêu. Chọn bãi an toàn gần
+  bot nhất. Không bãi nào an toàn thì chọn bãi xa chúng nhất, không đứng yên. Công thức ở `danger.hpp`.
+- Chỉ đánh quái trong bãi được chọn, quái ở chỗ an toàn hẳn, và quái đang trong tầm chiêu khi cả nó và bot đều ngoài tầm tự đánh. Tìm
+  quái đi lạc (#297) cũng không ghé ô trong tầm tự đánh.
+- Đang ở bãi mà một con loại 3–7 vào trong 600: nhớ chỗ gặp trong 5 phút và sang bãi khác theo luật trên, nếu còn bãi ngoài tầm nó. Mỗi
+  bãi chỉ bị bỏ một lần trong 5 phút, nên không chạy qua chạy lại. Hết bãi thì đánh tiếp.
+- Tinh Anh, Thủ Lĩnh (loại 1, 2) sinh ra ngay trong bãi khi giết quái thường (`EliteMonsterManager.cs`), không có trong config: vẫn theo mục
+  "Quái chắn đòn", tức là chỉ dời khi nó chắn đủ `hunt_blocked_limit` đòn.
+- `HuntGoal::special` (mục tiêu chính là loại đó) thì không tránh gì.
+- Không có đường tới bãi an toàn nào: log `main-hunt=AVOID-OFF map= reason= for-ms= task=` rồi săn như thường trong 5 phút.
+- Log `main-hunt=AVOID monster=<mã quái tự đánh> actor=<0: theo config, khác 0: đang thấy> map= distance=<cách bãi bỏ> skip-x= skip-y=
+  to-x= to-y= away=<bãi chọn cách con gần nhất> task=`, một dòng cho mỗi lần đổi.
+
+Đường đi vòng do Mover lo (`src/gameplay/movement/AGENTS.md`, "Đi vòng quái tự đánh").
+Test: `tests/avoid_test.cpp` (`module_gameplay_combat_avoid`); `tests/avoid_real_config_test.cpp` in các nhiệm vụ chính tuyến phải đổi bãi trên
+config server thật.
+
+## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
+
+`Ports::rider` rỗng thì đánh như trước. Server từ chối chiêu `HorseLimit` khi đang cưỡi (`KTSkillManager.cs:371`).
+
+- `needs_foot(io)`: chiêu đứng đầu lúc đứng dưới đất có `horse_limit`.
+- Trạng thái cưỡi hỏi `rider->footing`, không tự đọc RoleData.
+- Chiêu đứng đầu có `horse_limit` (kể cả đang thiếu nội lực): xuống ngay khi vào tầm đánh của quái hoặc tầm chiêu, tùy cái nào xa hơn, để không phải xuống giữa
+  trận (#308). Tầm đánh của quái theo cấp như server: từ cấp 50 là 520, dưới đó là 80 (`KTMonsterAI_ScriptDefault.cs:44-75, 183-235`).
+- `Footing::mounted` (xuống được ngay): chọn chiêu như đứng dưới đất. Quái đã trong tầm và chiêu được chọn có `horse_limit` thì
+  `dismount`, xuống xong đánh ngay. Chiêu dùng được trên ngựa thì không xuống, như tự đánh của client
+  (`KTAutoFightManager_Logic.cs:349`).
+- Còn khóa 15 giây: chỉ chọn trong chiêu dùng được trên ngựa, kể cả đòn thường. Không đứng chờ.
+- `dismount` không gửi được: không gửi chiêu server chắc chắn từ chối, thử lại nhịp sau.
+
+Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_combat_mount`).
 
 ## Contract dùng
 
-`src/gameplay/contract/ports.hpp`, `src/contract/game_io.hpp`, `src/contract/game_data.hpp`.
+`libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.
 
 ## Code chuyển về đây
 
@@ -21,10 +301,28 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 ## Build và test riêng
 
 - Target `ktmbot_gameplay_combat` (contract là public, phần cài đặt private).
-- `ctest -R module_gameplay_combat` chạy test trong `tests/` của module.
+- `ctest -R module_gameplay_combat` chạy test trong `tests/` của module (gồm `module_gameplay_combat_impl` thử factory với cổng giả).
+- `module_gameplay_combat_mana_criteria` (tiêu chí xong contract nội lực) chạy ở mọi lần build.
 
 ## Điều cấm
 
 Không include module gameplay anh em; cần gì thì nhận giao diện qua tham số.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+Đuổi quái như client thật (`src/gameplay/movement/AGENTS.md`, "Đi như client thật"): khi đang đi bộ tới một quái
+(`Mover::walking()`), mỗi 0,2 giây Hunter xem quái đã vào tầm chưa, mỗi `decision_ms` xem có phải đổi đích không, như client `DoFollowTarget` (Client
+`KiemVu/Logic/KTLeaderMovingManager.cs:50-107`). Quái đã vào tầm kỹ năng thì `Mover::cancel` (C413 tại vị trí đang tin),
+nhịp sau đánh. Quái chạy làm điểm tới lệch quá `arrival_tolerance` thì `Mover::go` với điểm mới: Mover đổi đích giữa
+đường, không đăng nhập lại, và lượt đổi đích không tính vào `hunt_max_actions`. Vết `chase` ghi điểm cũ và điểm mới.
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+Hunter không trả `reload` ở bất kỳ nhánh nào (`TickResult` không còn giá trị đó):
+
+| Nhánh | Trước | Sau | Client |
+|---|---|---|---|
+| ack 0 (`None`) hoặc 7 (`No_Target_Found`) sau đòn | `TickResult::reload` | Bỏ mục tiêu này, nhịp sau chọn mục tiêu khác (hoặc đánh lại khi quái còn thấy); tính vào `hunt_reject_limit`, quá giới hạn thì như cũ `failed` (bộ não dừng, bot vẫn đứng trong game) | `KTTCPSkilManager.cs:160-225`: chỉ báo lỗi, `ChangeAutoFightTarget` khi 2, 7, 9 |
+| Sau ack 2 không có chặng đồng bộ nào đi được | `TickResult::reload` để lấy vị trí từ server | Bỏ mục tiêu đó, chọn mục tiêu khác ở nhịp sau, log `main-hunt=RETARGET actor= reason=no-resync-leg` | như trên |
+
+Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_gameplay_combat_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): ack 7 và ack 0 không dừng săn, Hunter đánh tiếp.

@@ -1,6 +1,6 @@
 #pragma once
 
-    #include "../../contract/store.hpp"
+    #include "../../../libs/gametypes/src/contract/store.hpp"
     #include <memory>
     #include <string>
 

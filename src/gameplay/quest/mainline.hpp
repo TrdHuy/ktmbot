@@ -54,7 +54,8 @@ inline MainGoal main_goal(const Catalog& catalog,const Observed& observed,int le
         return {nullptr,false,"next task conditions not met"};
     return {selected,false,{}};
 }
-inline bool supported_main_target(int type){return type==0||type==1||type==2||type==3||type==4||type==5||type==8;}
+// B3: 9 (vào phái) qua Builder; B4: 10 (chế đồ) qua Crafter.
+inline bool supported_main_target(int type){return type==0||type==1||type==2||type==3||type==4||type==5||type==7||type==8||type==9||type==10;}
 inline std::optional<int> required_item(const Task& t){
     int id=0;const auto& v=t.props;
     const auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),id);
@@ -64,11 +65,11 @@ inline std::optional<int> required_item(const Task& t){
 inline std::int64_t count_item(const std::map<int,std::int64_t>& items,int id){
     const auto it=items.find(id);return it==items.end()?0:it->second;
 }
-inline bool unrestricted_item_position(const Task& t,int map){
-    // Only unrestricted use, or use on an explicitly matching map. Unknown
-    // special map aliases / coordinate targets require a separate capability.
-    return (t.target_map==-1||t.target_map==0||t.target_map==map)&&
-        (t.target_position=="-1|-1"||t.target_position=="0|0");
+inline bool item_position_allowed(const Task& t,int map){
+    // Không có TargetPos: dùng ở map bất kỳ hoặc đúng map chỉ định (chỗ dùng là NPC trả). Có TargetPos (contract dùng vật
+    // phẩm tại chỗ): phải đúng target_map; khoảng cách tới điểm do quest kiểm trước khi dùng.
+    if(t.target_position=="-1|-1"||t.target_position=="0|0")return t.target_map==-1||t.target_map==0||t.target_map==map;
+    return t.target_map>0&&t.target_map==map;
 }
 enum class TalkAction { wait, open, offer, accept, turnin, complete, answer, blocked };
 struct TalkDecision {TalkAction action=TalkAction::blocked;std::int64_t choice=0;std::string reason;};
@@ -139,14 +140,23 @@ inline std::int64_t unequipped_count(const ktmcore::session::World& world,int id
     }
     return count;
 }
+// Ô trống như server đếm (KTGlobal.IsHaveSpace: Site 0, GCount > 0, Using < 0): đồ đang mặc không chiếm ô túi (#284).
+inline std::int64_t free_slots(const ktmcore::session::World& world){
+    std::int64_t used=0;
+    for(const auto& row:world.goods.storage.rows(0))
+        if(wire::number(row,7)==0&&wire::number(row,9)>0&&wire::number(row,3)<0)++used;
+    return world.character.role.number(25)-used;
+}
+// Số ô server đòi khi trả nhiệm vụ: mỗi món thưởng một ô, không tính cộng dồn vào chồng có sẵn
+// (MainTaskManager.CompleteTask, CountAward; ProcessTask.AddQuestAward).
+inline std::int64_t reward_slots(const Task& task){
+    return task.reward_items.empty()?0:1+std::count(task.reward_items.begin(),task.reward_items.end(),'#');
+}
 inline bool reward_capacity(const Task& task,const ktmcore::session::World& world){
     auto items=fixed_items(task);
     if(!items||!item_totals(world))return false;
     if(items->empty())return true;
-    // Conservatively reserve one slot per listed award (never assume stacking).
-    const auto slots=world.character.role.number(25);
-    const auto needed=1+std::count(task.reward_items.begin(),task.reward_items.end(),'#');
-    return slots>0&&world.goods.storage.rows(0).size()+std::size_t(needed)<=std::uint64_t(slots);
+    return world.character.role.number(25)>0&&free_slots(world)>=reward_slots(task);
 }
 inline bool rewards_observed(const Task& task,const std::map<int,std::int64_t>& before,
                              const ktmcore::session::World& world,std::int64_t gained,
@@ -155,7 +165,8 @@ inline bool rewards_observed(const Task& task,const std::map<int,std::int64_t>& 
     if(!items||!after||gained!=task.experience||task.bound_coins!=0)return false;
     // Transfer quests remove the quest items at turn-in; compare the net
     // delta, including a reward of the same template, without double counting.
-    if(task.target_type==5||task.target_type==2){
+    // Nhiệm vụ thu thập (7) cũng bị lấy TargetNum món khi trả (ProcessTask.cs:1626-1640).
+    if(task.target_type==5||task.target_type==2||task.target_type==7){
         auto id=required_item(task);if(!id||count_item(before,*id)<task.target_num)return false;
         (*items)[*id]-=task.target_num;
     }

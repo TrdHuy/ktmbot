@@ -1,4 +1,6 @@
 """Start and stop one configured manager/worker pair, and forward bot commands to its manager."""
+import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -14,10 +16,19 @@ from collector import Source, process_table
 
 BOT_ACTIONS = ('start', 'pause', 'resume', 'drain', 'stop')
 ADMIN_TOKEN = 'KTM_ADMIN_TOKEN'
+CONTROL_KEY = 'KTM_BOT_CONTROL_KEY'
 
 
 class Refused(Exception):
     """A request that was not carried out; the text is shown to the operator."""
+
+
+class Rejected(Refused):
+    """Manager hoặc dashboard từ chối giá trị config hành vi: mã HTTP (409, 422) và lỗi theo từng khóa."""
+
+    def __init__(self, status, text, problems=()):
+        super().__init__(text)
+        self.status, self.problems = status, list(problems)
 
 
 def read_env(path):
@@ -39,10 +50,10 @@ def read_env(path):
 
 
 class Cluster:
-    """The worker refuses every new action of a bot that has an unsettled one, and that refusal
-    ends the whole worker. So a bot is only taken out between two actions, and a bot left with an
-    unsettled action is not put back next to healthy ones."""
-    START_WAIT, STOP_WAIT, STEP_WAIT, QUIET = 10, 30, 180, 2
+    """A bot is only taken out between two actions, so none is left unsettled. When one is, the worker settles it from
+    server state at the next login, or keeps that bot quarantined until the operator releases the action here."""
+    START_WAIT, STOP_WAIT, STEP_WAIT = 10, 30, 180
+    LEASE_GRACE = 60  # giây; lease quá hạn lâu hơn là của worker đã chết, không phải worker đang bị đứng
 
     def __init__(self, spec, base, idle_seconds):
         place = lambda value: str((base / os.path.expanduser(value)).resolve())
@@ -60,14 +71,20 @@ class Cluster:
         if len(self.token) < 16:
             raise ValueError(f'{self.id}: thiếu {ADMIN_TOKEN} (ít nhất 16 ký tự)')
         self.worker_env = {**{k: str(v) for k, v in spec.get('worker_env', {}).items()}, **secret}
-        hidden = [self.token] + [v for k, v in secret.items() if any(x in k for x in ('PASS', 'TOKEN', 'SECRET', 'KEY'))]
+        self.worker_env[CONTROL_KEY] = self.control_key()
+        hidden = [self.token, self.control_key()] + [v for k, v in secret.items() if any(x in k for x in ('PASS', 'TOKEN', 'SECRET', 'KEY'))]
         self.source = Source(self.database, self.log_path['manager'], self.log_path['worker'], hidden, idle_seconds,
-                             place(folder).resolve() if (folder := self.worker_env.get('KTM_BOT_TRACE_DIR')) else None)
+                             place(folder).resolve() if (folder := self.worker_env.get('KTM_BOT_TRACE_DIR')) else None,
+                             place(folder).resolve() if (folder := self.worker_env.get('KTM_BOT_JOURNAL_DIR')) else None)
         self.lock = threading.Lock()
         self.children = {}
         self.operation = None
         self.leaving, self.leave_lock = {}, threading.Lock()
         self.resume_file = Path(self.database + '.resume.json')
+
+    def control_key(self):
+        """Khóa chung với hub của worker cho yêu cầu điều khiển bot. Tính lại được từ token: dashboard khởi động lại vẫn dùng đúng khóa."""
+        return hmac.new(self.token.encode(), f'ktm-control:{self.id}'.encode(), hashlib.sha256).hexdigest()
 
     def running(self, role):
         self.reap()
@@ -94,11 +111,12 @@ class Cluster:
         except (OSError, ValueError, TypeError):
             return []
 
-    def unsettled(self):
-        """Bots holding an action whose result is not known yet."""
+    def held(self, bot_id):
+        """Worker chưa trả lease của bot (trả thì expires=0): bot còn trong tay worker, kể cả khi worker đang bị đứng."""
         db = self.source.open()
         try:
-            return {r[0] for r in db.execute("SELECT DISTINCT bot_id FROM intents WHERE status IN ('pending','indeterminate')")}
+            return db.execute('SELECT 1 FROM leases WHERE bot_id=? AND expires>?',
+                              (bot_id, int((time.time() - self.LEASE_GRACE) * 1000))).fetchone() is not None
         finally:
             db.close()
 
@@ -109,11 +127,17 @@ class Cluster:
         finally:
             db.close()
 
-    def call(self, method, path, **params):
+    def call(self, method, path, body=None, keep=(), **params):
+        """Gọi manager. body là JSON gửi kèm (merge patch). Có keep thì trả (mã, nội dung), mã lỗi trong keep không báo lỗi."""
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
         try:
             query = '?' + urllib.parse.urlencode(params) if params else ''
-            connection.request(method, path + query, headers={'Authorization': 'Bearer ' + self.token})
+            headers = {'Authorization': 'Bearer ' + self.token}
+            data = None
+            if body is not None:
+                data = json.dumps(body, ensure_ascii=False).encode()
+                headers['Content-Type'] = 'application/json'
+            connection.request(method, path + query, body=data, headers=headers)
             reply = connection.getresponse()
             body = json.loads(reply.read(4 * 1024 * 1024))
         except TimeoutError as error:
@@ -125,6 +149,10 @@ class Cluster:
             connection.close()
         if reply.status == 401:
             raise Refused('Manager từ chối token; có thể cổng này thuộc manager khác')
+        if reply.status == 503:
+            raise Refused('Kho đang bận, thử lại')
+        if keep and (reply.status in keep or reply.status < 400):
+            return reply.status, body
         if reply.status >= 400:
             raise Refused('Manager từ chối: ' + str(body.get('error', reply.status))[:200])
         return body
@@ -144,44 +172,37 @@ class Cluster:
         if action in ('start', 'resume'):
             if bot_id in self.leaving and self.leaving[bot_id]['error'] is None:
                 raise Refused('Bot đang được dừng, hãy chờ xong')
-            if bot_id in self.unsettled() and desired != 'online':
-                raise Refused('Bot còn thao tác chưa rõ kết quả. Chạy lại sẽ làm worker tắt và kéo theo các bot khác')
             self.leaving.pop(bot_id, None)
-        elif desired == 'online' and not now and self.running('worker'):
+        elif not now and self.running('worker') and (desired == 'online' or desired == 'draining' and self.held(bot_id)):
             with self.leave_lock:
                 if self.leaving.get(bot_id, {'error': ''})['error'] is None:
                     raise Refused('Bot đang chờ làm xong bước hiện tại')
-                self.leaving[bot_id] = {'action': action, 'since': time.time(), 'error': None}
-            threading.Thread(target=self.leave, args=(bot_id, action), daemon=True).start()
+                self.call('POST', '/drain', id=bot_id)
+                self.leaving[bot_id] = mine = {'action': action, 'since': time.time(), 'error': None}
+            self.source.cached = None
+            threading.Thread(target=self.leave, args=(bot_id, action, mine), daemon=True).start()
             return {'id': bot_id, 'waiting': True}
-        else:
+        with self.leave_lock:  # sau lệnh này không còn lệnh chờ nào của bot được gửi nữa
             self.leaving.pop(bot_id, None)
-        result = self.call('POST', '/' + action, id=bot_id)
+            result = self.call('POST', '/' + action, id=bot_id)
         self.source.cached = None
         return result
 
-    def leave(self, bot_id, action):
-        """Send the command right after an action settles: the bot waits before the next one."""
-        mine, error = self.leaving[bot_id], None
+    def leave(self, bot_id, action, mine):
+        """Worker đã nhận /drain và tự cho bot ra khi xong việc đang làm; chờ nó trả bot rồi ghi trạng thái cuối."""
+        error = None
         try:
             deadline = time.monotonic() + self.STEP_WAIT
-            busy, quiet = False, time.monotonic()
-            while True:
+            while self.held(bot_id) and self.running('worker'):
                 if self.leaving.get(bot_id) is not mine:
-                    return None  # replaced by "now"
-                if bot_id in self.unsettled():
-                    busy = True
-                elif busy or time.monotonic() - quiet > self.QUIET:
-                    break
+                    return  # replaced by "now"
                 if time.monotonic() > deadline:
-                    raise Refused(f'Bot chưa xong bước hiện tại sau {self.STEP_WAIT} giây, chưa gửi lệnh')
-                if not self.running('worker'):
-                    break
+                    raise Refused(f'Bot chưa xong bước hiện tại sau {self.STEP_WAIT} giây; bot sẽ dừng khi xong, '
+                                  'hoặc bấm Dừng rồi Dừng ngay')
                 time.sleep(.04)
-            self.call('POST', '/' + action, id=bot_id)
-            time.sleep(1)
-            if bot_id in self.unsettled():
-                raise Refused('Đã dừng nhưng bot còn thao tác chưa rõ kết quả')
+            with self.leave_lock:
+                if action != 'drain' and self.leaving.get(bot_id) is mine:
+                    self.call('POST', '/' + action, id=bot_id)
         except (Refused, OSError, sqlite3.Error) as problem:
             error = str(problem)
         finally:
@@ -191,7 +212,20 @@ class Cluster:
                 else:
                     del self.leaving[bot_id]
             self.source.cached = None
-        return error
+
+    def intents(self, bot_id):
+        """Thao tác treo và lịch sử cách ly, gỡ của bot (README "Thao tác treo và gỡ cách ly")."""
+        self.own_manager()
+        return {**self.call('GET', '/intents', id=bot_id), 'rows': self.call('GET', '/intents/history', id=bot_id)['rows']}
+
+    def release(self, bot_id, intent, actor, note):
+        self.own_manager()
+        code, body = self.call('POST', '/intents/release', keep=(404, 409, 422), id=bot_id, intent=intent, actor=actor, note=note)
+        if code >= 400:
+            raise Refused({404: 'Thao tác này không còn treo, hãy tải lại', 409: 'Hãy bấm Dừng và chờ bot thoát hẳn rồi mới gỡ'}.get(
+                code, 'Hãy nhập tên và ghi chú đã kiểm gì'))
+        self.source.cached = None
+        return body
 
     def trace(self, bot_id, on):
         self.own_manager()
@@ -201,17 +235,64 @@ class Cluster:
         self.source.cached = None
         return {'id': bot_id, 'trace': on}
 
-    def behavior(self, bot_id, key, value):
-        """Save one behavior value for this bot (None = back to group/world/default)."""
+    def schema(self):
+        """Schema hành vi qua manager (GET /behavior/schema); giữ bản theo sha, đổi file thì manager trả bản mới."""
+        reply = self.call('GET', '/behavior/schema')
+        if getattr(self, 'cached_schema', None) is None or self.cached_schema['sha'] != reply['sha']:
+            self.cached_schema = reply
+        return self.cached_schema
+
+    def subjects(self, bot_id):
+        """{scope: tên} của các lớp ghi đè một bot dùng (bot, nhóm, world của chính bot)."""
+        bot = self.call('GET', '/bot', id=bot_id)
+        return {'bot': bot['id'], 'group': bot['group'], 'world': bot['world']}
+
+    def behavior_state(self, bot_id):
+        """Mọi thứ form hành vi cần: schema, giá trị hiệu lực, file ghi đè từng lớp và lịch sử. None khi manager tắt."""
+        try:
+            self.own_manager()
+            subjects = self.subjects(bot_id)
+            files = {scope: {'subject': name, **self.call('GET', '/behavior', scope=scope, subject=name)}
+                     for scope, name in subjects.items()}
+            history = []
+            for scope, name in subjects.items():
+                history += self.call('GET', '/behavior/history', scope=scope, subject=name, limit=20)['rows']
+            history.sort(key=lambda row: row['id'], reverse=True)
+            return {'schema': self.schema(), 'effective': self.call('GET', '/behavior/effective', id=bot_id),
+                    'files': files, 'history': history[:30]}
+        except Refused:
+            return None
+
+    def behavior_write(self, bot_id, scope, patch, base):
+        """Ghi một merge patch vào file ghi đè của bot, nhóm hoặc world của bot đó (actor dashboard)."""
         self.own_manager()
         if bot_id not in self.desired():
             raise Refused('Không có bot này')
-        if value is None:
-            self.call('POST', '/config-reset', scope='bot', subject=bot_id, key=key, actor='dashboard')
-        else:
-            self.call('POST', '/config', scope='bot', subject=bot_id, key=key, value=value, actor='dashboard')
+        subject = self.subjects(bot_id)[scope]
+        status, body = self.call('POST', '/behavior', body=patch, keep=(409, 422), scope=scope, subject=subject,
+                                 base=base, actor='dashboard')
+        self.raise_rejected(status, body)
         self.source.cached = None
-        return {'id': bot_id, 'key': key, 'value': value}
+        return {'id': bot_id, 'scope': scope, 'subject': subject, **body}
+
+    def behavior_rollback(self, bot_id, scope, audit):
+        self.own_manager()
+        if bot_id not in self.desired():
+            raise Refused('Không có bot này')
+        subject = self.subjects(bot_id)[scope]
+        status, body = self.call('POST', '/behavior/rollback', keep=(404, 409, 422), scope=scope, subject=subject,
+                                 audit=audit, actor='dashboard')
+        self.raise_rejected(status, body)
+        return {'id': bot_id, 'scope': scope, 'subject': subject, **body}
+
+    @staticmethod
+    def raise_rejected(status, body):
+        problems = [{'key': p.get('key', ''), 'reason': p.get('reason', ''), 'origin': p.get('origin', '')}
+                    for p in (body.get('problems') or [])[:50]] if isinstance(body, dict) else []
+        if status == 409:
+            raise Rejected(409, 'Có người vừa sửa, tải lại', problems)
+        if status in (404, 422):
+            raise Rejected(422, 'Manager từ chối: ' + (problems[0]['reason'] if problems else str(status)), problems)
 
     def effective(self, bot_id):
         try:
@@ -271,19 +352,15 @@ class Cluster:
                         raise Refused('Manager chưa sẵn sàng sau 10 giây') from None
                     time.sleep(.1)
         if not self.running('worker'):
-            # Started bots that still hold an unsettled action would end this worker at once.
-            stuck = sorted(b for b, wanted in self.desired().items() if wanted == 'online' and b in self.unsettled())
-            if stuck:
-                raise Refused('Manager đã bật, worker chưa bật. Hãy bấm Dừng các bot còn thao tác chưa rõ kết quả rồi bật lại: ' + ', '.join(stuck)[:300])
             child = self.spawn('worker', [self.world], self.worker_env)
             started.append('worker')
             time.sleep(1.5)
             if child.poll() is not None:
                 raise Refused(f'Worker thoát ngay với mã {child.returncode}, xem log worker')
-        waiting, unsettled = self.resumable(), self.unsettled()
+        waiting = self.resumable()
         known = self.desired()
         for bot in waiting:
-            if known.get(bot) == 'paused' and bot not in unsettled:
+            if known.get(bot) in ('paused', 'draining'):  # draining: xong việc sau khi hết giờ chờ tắt cụm
                 self.call('POST', '/resume', id=bot)
         self.resume_file.unlink(missing_ok=True)
         return 'Đã bật ' + ' và '.join(started) if started else 'Cụm đã chạy sẵn'
@@ -302,11 +379,12 @@ class Cluster:
                     try:
                         self.bot(bot, 'pause')
                     except Refused:
-                        pass  # already leaving
+                        pass  # already leaving, or the manager refused: checked below
                 while any(self.leaving.get(b, {'error': ''})['error'] is None for b in online):
                     time.sleep(.1)
-                failed = [b for b in online if b in self.leaving]
-                if any(self.desired().get(b) == 'online' for b in failed):
+                wanted = self.desired()
+                failed = [b for b in online if wanted.get(b) == 'online' or self.held(b)]
+                if failed and self.running('worker'):
                     raise Refused('Chưa tắt cụm vì có bot chưa dừng được: ' + ', '.join(failed)[:300])
         stopped = []
         for role in ('worker', 'manager'):

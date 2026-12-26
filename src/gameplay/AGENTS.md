@@ -10,6 +10,156 @@ Bộ não của một bot. Dựng các module con, nối chúng qua `contract/po
 
 `make_brain(config, data)` trả `contracts::Brain`; `contract/ports.hpp` là giao diện chung giữa các con.
 
+Cài đặt ở `brain.cpp` (target `ktmbot_gameplay`): dựng Mover, Buyer, Hunter, Builder, Survival, Looter rồi `main_quest`, nối bằng `ports.hpp`. Mỗi nhịp: Survival trước (trừ khi con khác đang chờ server), rồi Looter, rồi hoạt động được `activities::choose_activity` chọn lại sau mỗi `activity_check_ms` (log `activity=<id|none>`). `observe`/`interrupted` chuyển cho mọi con. `scene_pulse_allowed()` sai khi Mover hoặc Survival đang bận.
+
+Bộ não không đọc file nào: `make_*` của module con chỉ nhận GameData và cổng, mọi khóa hành vi tới qua `set_behavior_config` (mục "Contract config hành vi" bên dưới). Nhiệm vụ tra `GameData::quest()` lúc chạy. Lỗi dựng con thì `make_brain` trả bộ não luôn `failed` với lý do rõ.
+
+Vòng đời phiên: `role_loaded` đặt lại khóa click sau khi server ghi lại túi; `region_entry`/`region_entered` gom Survival (hồi sinh về thành) trước, rồi Mover (cổng), như `MainQuest::region_entry` cũ; `socket_closed` chuyển `interrupted` cho mọi con.
+
+Builder (contract B3): dựng bằng `build::make_builder(data, {*mover, &clicks, {}})`, tức là đưa cả
+`ClickClock` chung (vào phái bằng vật phẩm là một lần click) và để `pick` trống (nguồn ngẫu nhiên hệ thống).
+Builder vẫn được tick đầu mỗi nhịp để cộng điểm khi rảnh; khi `builder->status().busy` (giữa hội thoại vào phái hoặc
+chờ server xác nhận) thì `busy_except` tính cả builder như các con khác, để sống sót và nhặt đồ không chen hội thoại.
+Builder đang rảnh mà sống sót hoặc nhặt đồ đang dở thì bỏ tick builder ở nhịp đó, để hai bên không cùng điều khiển
+`Mover`. Chỉ bộ não tick builder (quest không tick); builder trả `failed` thì bộ não dừng với lý do của builder.
+
+Bộ não giữ một `ClickClock` chung (khoảng cách = khóa `item_click_ms` của config hành vi, cộng 500 ms sau gói 237 ghi lại túi; chưa có config thì không click) và đưa vào `Ports` của quest và survival. Mỗi nhịp đưa `main_quest->focus()` vào `Survival::set_focus`.
+Server dùng một mốc click chung (`KPlayer.LastClickDialog`) cho trả lời hội thoại NPC (50006), hội thoại vật phẩm
+(50031) và dùng vật phẩm (160), bỏ im lặng gói đến sớm hơn 500 ms; nên `tick` gói `io.send` của mọi con để gói nào
+trong ba loại này gửi được cũng ghi nhịp chung (ca 175 ngày 24/12/2026: ăn 418 ms sau khi nhận nhiệm vụ, server bỏ gói
+ăn, ý định `b4.food.use` hết hạn).
+Thao tác túi đồ có mốc chung khác (`KPlayer.LastPickUpDropItemTicks`): nhặt (150) cần 700 ms, sửa túi/mặc đồ (131)
+1000 ms, bán NPC (129) 500 ms, gói đến sớm bị bỏ. Bộ não giữ một đồng hồ chung cho cả ba (`GoodsGap`), chỉ cho Looter lượt mới sau
+700 ms, Outfitter (mặc, tháo, bán) lượt mới sau 1000 ms (ca 175 ngày 24/12/2026: nhặt rồi 784 ms sau mặc đồ,
+`economy.equip` hết hạn). Server đo lúc nó xử lý, còn bot chỉ biết giờ đầu nhịp, nên mốc lấy từ đầu nhịp kế tiếp sau khi gửi
+và cộng 300 ms cho dao động đường truyền; nhịp click chung cũng lấy mốc như vậy và cộng 100 ms (KiemTheMobile#277).
+Giữa một lượt của Outfitter (nhịp trước Outfitter trả `working`) mà `wants_turn` còn đúng, trong khoảng đó bộ não trả
+`working` và không tick hoạt động, để bot không bỏ tiệm đi tới NPC nhiệm vụ rồi quay lại (KiemTheMobile#243). Sống sót,
+nhặt đồ, tổ đội đứng trước nên vẫn chen được. Test: `tests/outfit_turn_test.cpp`.
+
+Hết giờ chờ trong phiên (KiemTheMobile#277): module con đóng ý định là `indeterminate` sau hạn chờ thì cuối nhịp bộ não đối chiếu bằng
+`judge_live` (`judge.cpp`) với trạng thái server của chính phiên đó. Phiên còn sống thì server vẫn có thể xử lý gói muộn, nên
+chỉ đóng loại mà kết quả tới muộn không gây hại: mặc, tháo, bán, cường hóa (theo túi đồ); mở NPC, chọn mục, ngồi
+(`timed-out-no-asset=1`); `build.potential`, `build.skills` (`timed-out-asks-server-before-next=1`); ăn, uống, dùng vật phẩm nhiệm vụ,
+mua, chế, nhặt, nhận và trả nhiệm vụ, hồi sinh (KiemTheMobile#283): đọc lại trạng thái server, làm rồi thì `confirmed`, chưa thì `rejected`, không rõ
+thì `rejected` với `outcome=unknown`. Module con tính lại từ trạng thái đó rồi mới thử lại; muộn hơn cả hạn chờ thì tốn thêm nhiều nhất
+một món, một lượt mua. Thêm loại nào phải xét kết quả tới muộn. Đóng `confirmed` hoặc `rejected`
+và ghi `intent-reconciled=CLOSED ... was=timeout`, để ý định đó không chặn mọi việc sau; không chứng minh được thì vẫn treo.
+Con tự đóng lại bằng bằng chứng của nó trong cùng nhịp (Mover) thì bộ não không đụng tới.
+Không áp dụng cho ý định đóng trước hạn (gửi hỏng, mất kết nối). Server im lặng hẳn từ lúc gửi (không gói nào) thì giữ ý định, nhịp
+sau hỏi lại, module con chưa quyết định gì tới lúc đó. Bộ não không gửi lại gói nào; module con tự quyết định.
+
+Dùng vật phẩm (160) và trạng thái của chính nhân vật (KiemTheMobile#283): server bỏ im lặng lệnh này khi nhân vật chết hoặc bị khống chế
+(`ItemManager.UseItem`, `IsCanDoLogic`) và khi cách lần bấm trước dưới 500 ms. `ClickClock` chung (`SharedClicks`) trả
+`ready() == false` trong cả hai trường hợp; trạng thái đọc từ 45021 bằng `Conditions` của ktmcore, cùng nguồn với Hunter. Khống chế
+có thể tới sau khi đã gửi, nên phần đối chiếu lúc hết giờ ở trên vẫn là chính. Test: `tests/item_timeout_test.cpp`.
+
+Contract B4 (kinh tế, bỏ file luật ghim SHA):
+
+- `resources_dir` chỉ còn đọc `policy.txt` (khóa giới hạn); bỏ nạp và kiểm `.sha256` của `quest-shop`, `food-shop`,
+  `item-use`, `combat-potions`, `hunt-food`, `hunt-recovery`, `ground-loot`. File cũ còn trong thư mục thì bỏ qua.
+- `ClickClock` chung: khoảng cách là khóa `item_click_ms` (mặc định 500, `KTGlobal.ItemClickDelay`), không còn lấy
+  từ `combat-potions`.
+- Dựng thêm `economy::make_outfitter(data, {*mover, *buyer, &clicks})` và
+  `economy::make_crafter(data, {*buyer})`; đưa `crafter` vào `quest::Ports`, `data` vào `loot::Ports`.
+- Outfitter chạy sau Survival và Looter, trước hoạt động, chỉ khi `wants_turn` và hoạt động hiện tại không bận; khi
+  `outfitter->status().busy` thì `busy_except` tính cả Outfitter.
+- Cài đặt: `brain_impl.hpp` (không phải contract) tách `brain_detail::make_brain(config, data, children)` để
+  `tests/brain_test.cpp` thay Outfitter, Crafter bằng bản giả; `make_brain` truyền `economy::make_outfitter`,
+  `economy::make_crafter`. Trong lúc PR economy B4 chưa vào, `economy/b4_pending.cpp` là bản tạm (Outfitter không xin
+  lượt, Crafter từ chối "chưa có Crafter"); ghép PR economy thì xóa file đó.
+- Tiêu chí xong: test brain với `resources_dir` chỉ có `policy.txt` vẫn dựng đủ con, không `failed`;
+  `grep -rn "config_sha\|\.sha256" src/gameplay` chỉ còn ở test cũ đã ghi rõ.
+
+Contract hái vật (nhiệm vụ thu thập TaskType 7):
+
+- Dựng `loot::make_gatherer({*mover, data})`, đưa vào `quest::Ports::gatherer`, thêm vào `all()` để nhận config hành vi,
+  `observe`, `interrupted` như mọi con. Bộ não không tick Gatherer (quest tick, như Hunter); khi
+  `gatherer->status().busy` (đang chờ thanh thu thập) thì `busy_except` tính cả Gatherer, để sống sót, nhặt đồ,
+  Outfitter không chen giữa lúc server đang chạy thanh (đi hay đánh đều làm server hủy).
+- Tiêu chí xong: `brain.cpp` dựng Gatherer, đưa vào `quest::Ports` và `all()`; `ctest -R module_gameplay_brain` vẫn
+  đạt; `python3 tests/behavior_hardcode_test.py . src/gameplay` PASS.
+
+Contract config hành vi (`config/README.md`):
+
+- Bộ não override `set_behavior_config` và chuyển bản mới cho mọi con (Mover, Buyer, Hunter, Builder, Survival, Looter,
+  Outfitter, Crafter, hoạt động). Danh sách hoạt động lấy từ `activity_order` và `activity_main_quest`; nhịp chọn
+  hoạt động từ `activity_check_ms`; khoảng click từ `item_click_ms`. (Đã cài.)
+- `brain_detail::ranked_activities(config)`: `activity_order` rồi các hoạt động còn lại của `contracts::activities`;
+  giữ hoạt động `implemented` có công tắc `activity_<id>` trong schema bằng `true`. Config mới thì chọn lại hoạt động
+  ở nhịp kế tiếp. Chưa có config hành vi thì `tick` trả `idle` (không giá trị dự phòng).
+- Bước 8 đã bỏ `set_behavior`/`set_activities` và `BrainConfig::policy`: hành vi và hoạt động chỉ tới qua config.
+- Đã bỏ `expand()` và khóa `resources_dir`: `policy.txt`, `hunt-policy.txt`, `npc-probe.txt`, `movement-recovery.txt`
+  thành khóa của schema (bảng "Kiểm kê"). Khóa của từng module con ghi trong AGENTS của con chỉ còn là tham chiếu tới
+  schema, không ghi giá trị mặc định.
+- Tiêu chí xong: `python3 tests/behavior_hardcode_test.py . src/gameplay` và từng module con PASS.
+
+Contract B5 (Nghĩa Quân, AGENTS của quest mục "Nghĩa Quân (contract B5)"):
+
+- Dựng thêm `army_ = quest::make_army(data, {*mover, *hunter, *buyer, *builder, clicks, crafter})` qua
+  `brain_detail::Children::army` (kiểu `std::function<std::unique_ptr<Activity>(std::shared_ptr<const GameData>,
+  quest::Ports)>`; `make_brain` truyền `quest::make_army`, test truyền bản giả). `army_` có trong `all()`: nhận
+  `set_behavior_config`, `observe`, `interrupted`, tính vào `busy_except`.
+- Chọn hoạt động: `choose_activity(ranked_, activity_, !<hoạt động hiện tại>.status().busy, ready)` với `ready(id)` hỏi
+  đúng hoạt động có id đó (`main_quest` hoặc `army`). Sau khi chọn, `set_active(true)` cho hoạt động được chọn và
+  `set_active(false)` cho hoạt động còn lại; tick hoạt động được chọn, và tick cả hoạt động không được chọn khi nó còn
+  bận (làm xong hành động đang chờ server). Không có hoạt động nào được chọn thì không tick hoạt động nào mới.
+- `Survival::set_focus` nhận `focus()` của hoạt động đang chạy; `status().reason` là lý do của hoạt động đang chạy
+  (không có thì của chính tuyến).
+- Thứ tự mặc định giữ `activity_order` của `behavior.default.json`: chính tuyến đứng trước Nghĩa Quân, nên khi cả hai bật
+  thì Nghĩa Quân chạy lúc chính tuyến không sẵn sàng (hết nhiệm vụ hợp cấp, đạt `quest_max_completed`). Người vận hành
+  muốn ưu tiên Nghĩa Quân thì đưa `army` lên đầu `activity_order`.
+- Tiêu chí xong (cờ `KTMBOT_B5_CRITERIA`): `tests/army_criteria_test.cpp` (CTest `module_gameplay_army_criteria`) với
+  Nghĩa Quân giả: `activity_army` bật và `army` đứng đầu thì `activity() == "army"`, Nghĩa Quân được `set_active(true)`
+  và được tick; Nghĩa Quân không sẵn sàng thì chọn `main_quest`; đang bận thì giữ; nhận config, gói server và
+  `interrupted` như mọi con.
+
+Contract Hải Tặc (AGENTS của quest mục "Hải Tặc (contract Hải Tặc)"):
+
+- Dựng thêm `pirate_ = quest::make_pirate(...)` với cùng cổng như `army_`, qua `brain_detail::Children::pirate` (cùng kiểu với
+  `Children::army`). `pirate_` có trong `all()` và mọi chỗ bộ não đang xét `army_`: `activity_by_id`, `set_active`, tick hoạt
+  động còn bận, và tắt khi đi theo đội trưởng. PR cài đặt đổi các chỗ đó thành danh sách hoạt động để thêm Thương Hội không
+  phải sửa lại từng chỗ.
+- Contract đội Hải Tặc: dựng `squad_ = social::make_squad(data)`, thay được qua `brain_detail::Children::squad`; có trong `all()`, truyền
+  vào `quest::Ports::squad` của Hải Tặc. Hải Tặc tick nó, bộ não không tick. Khi đang ở đội do `squad_` lập thì không đi theo đội
+  trưởng dù `follow_leader` bật: mỗi bot tự đánh.
+- Thứ tự mặc định giữ `activity_order`: chính tuyến, Nghĩa Quân, rồi Hải Tặc. Hải Tặc WEAK hoặc STOP thì không sẵn sàng, nên các
+  hoạt động khác chạy tiếp và bot vẫn ở trong game.
+- `judge_intent`: `pirate.talk`, `pirate.accept` như `army.talk`, `army.accept`; `pirate.turnin`, `pirate.cancel` như `army.turnin`,
+  `army.cancel` (bảng "Contract thao tác treo").
+- Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_pirate_criteria`), chạy ở mọi lần build. Danh sách hoạt động của
+  bộ não ở `GameBrain::every_activity()`.
+
+Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md`):
+
+- Dựng thêm qua `brain_detail::Children` (để test thay bằng bản giả): `party` (`social::make_party(data, {""})`, chế
+  độ thật), `follower` (`social::make_follower(data, {*mover, entry})`), `clan` (`social::make_clan(data)`). Ba con vào
+  `all()`: nhận config, `observe`, `interrupted`, tính trong `busy_except`.
+- `entry` là adapter trong `brain.cpp`: `movement::plan_route(*data, from_map, here, {to_map}, rules)` với
+  `RouteRules{level, route_danger_margin, route_travel, route_travel_max_price, {}}` đọc từ config hành vi hiện tại;
+  trả `arrive` của chặng cuối, không có chặng thì `nullopt`. Không có GameData hoặc chưa có config thì `nullopt`.
+- Thứ tự mỗi nhịp: Builder, Survival, Looter như cũ; rồi `party`, `clan` (chỉ khi con đó bận hoặc không con nào khác
+  bận; trả `idle` thì đi tiếp); rồi theo đội trưởng: `follower->following(io)` thì `main_quest->set_active(false)` và
+  `army->set_active(false)`, hoạt động (chính tuyến hoặc Nghĩa Quân) đang bận thì chỉ tick hoạt động cho xong việc dở, không thì tick Follower; không tick Outfitter và không
+  chọn hoạt động trong lúc theo. `activity()` trả `follow_leader`, log `activity=follow_leader` khi bắt đầu theo; thôi
+  theo thì chọn lại hoạt động ngay ở nhịp đó (log `activity=<id|none>`). Không theo mà Follower còn bận (vừa thôi
+  theo, Mover đang dừng) thì tick Follower trước Outfitter để nó `cancel` và dừng hẳn.
+- Follower `failed` thì bộ não `failed` với lý do của Follower; `party`, `clan` `failed` cũng vậy.
+- Tiêu chí xong (đạt, chạy ở mọi lần build): `module_gameplay_b6_criteria` (`tests/b6_criteria_test.cpp`): dựng đủ ba
+  con với đúng cổng (`rules_dir` rỗng, `entry` có), chuyển config; `following = false` thì chính tuyến chạy như cũ;
+  `following = true` thì Follower được tick, Outfitter không, `activity()` là `follow_leader`; thôi theo thì quay về
+  chính tuyến; `party`, `clan` được tick khi rảnh; `observe`, `interrupted` tới cả ba; `entry` trả điểm đến của cổng
+  sang map đích, `nullopt` khi map đích cấp cao hơn bot.
+
+Còn khác đường cũ: `interrupted` không mang `now_ms` nên Mover dùng nhịp gần nhất.
+
+## Contract thú cưỡi (KiemTheMobile#287)
+
+Bộ não dựng `mount::make_rider` trước Mover, đưa Rider cho Mover, Hunter, Survival; Rider hỏi ngược `Hunter::needs_foot` và trạng thái
+khống chế (`SharedClicks::can_act`). Rider đang chờ server thì nhịp đó chỉ tick Rider rồi trả `working`: nhật ký mỗi lúc một ý định, chờ
+tối đa `mount_reply_ms`. Hết hạn thì `judge_live` so `want` với thẻ 54: bằng nhau là `confirmed`, khác là `rejected`, nên
+`mount.toggle` không bao giờ treo. Trong giờ hẹn Hải Tặc mà bot tới được, hoặc khi ở đội tự lập, bộ não báo `supplies_short` cho Outfitter: không đi đổi bạc mua ngựa, mua đồ danh vọng, cường hóa. Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.
@@ -29,3 +179,98 @@ Bộ não của một bot. Dựng các module con, nối chúng qua `contract/po
 Không gửi gói trực tiếp; chỉ con gửi qua `GameIo::send`. Không include phần cài đặt của con.
 
 Đổi bất kỳ file nào trong `contract/` phải qua PR chỉ chứa contract và được owner duyệt (architecture §9).
+
+## Contract luôn ở trong game (`contract/luon-trong-game`)
+
+- Bộ não sống đúng một phiên. Không có `TickResult::reload`: bộ não không chuyển kết quả đó từ con nào (các dòng
+  `if(r==TickResult::reload)return r;` đã xóa).
+- `region_entry()` gom Survival ("revive") trước rồi Mover ("portal"/"travel"), chỉ để worker ghi `cause` vào log;
+  `region_entered(io)` chuyển cho con đang chờ, trả true nếu con đó xác nhận. Không con nào chờ thì trả false và báo
+  mọi con có việc gắn với map cũ (Mover bỏ chặng, Hunter bỏ mục tiêu ở nhịp sau vì map đổi) để lập lại kế hoạch.
+- `socket_closed` chuyển `interrupted` cho mọi con; không con nào giữ trạng thái chờ phiên mới.
+- Tiêu chí: test bảo vệ `tests/in_game_guard_test.py` và các tiêu chí của movement, combat; `brain_test.cpp` cập nhật
+  ca đổi map: false khi không chờ, không bao giờ xin đăng nhập lại.
+
+## Người điều khiển bot (KiemTheMobile#294)
+
+Worker giao nhân vật cho người rồi nhận lại (`src/worker/AGENTS.md`, mục cùng tên). Bộ não có hai hàm, luật ở `game_io.hpp`:
+
+`yield_control(true)`:
+
+- Không gọi con nào để mở việc mới. Con đang bận vẫn được tick cho tới khi đóng xong thao tác của nó.
+- Mover đang đi bộ: `cancel()`, gửi 413 ở nhịp kế và đóng `b1.move` là `superseded`. Không chờ đi hết đường, vì một chặng có thể dài
+  hơn 15 giây.
+- Survival đang ngồi hồi: đóng `b1.recover.sit` như lúc hết giờ rồi đối chiếu. Hồi máu có thể mất tới `sit_timeout_ms` (180 giây).
+- Đòn đánh, mua bán, hội thoại, qua cổng, Xa Phu, hồi sinh, hái vật: chờ server trả lời hoặc hết hạn như thường, không cắt.
+- `yield_control(false)` khi chưa giao: chọn lại việc ở nhịp sau, không coi là lỗi, không tính vào số lần thử.
+
+Trong lúc người điều khiển: không có `tick`; `observe` và `region_entered` vẫn được gọi. Con không được đóng, mở ý định hay coi gói của người
+là kết quả của mình.
+
+`control_returned(io)`: kết quả phải giống một bộ não mới tạo, đã nhận config, đang đứng ở trạng thái trong `io.view`. Cách chắc nhất là dựng lại
+mọi con. Đặc biệt không được giữ:
+
+- mục tiêu, đường đi, con quái đang đánh, chuyến mua sắm, bước hội thoại, cửa hàng đang mở;
+- số đếm trước của túi, tiền, nhiệm vụ: người có thể đã trả nhiệm vụ, bán đồ, tiêu tiền. Chênh lệch đó không phải phần thưởng hay mất mát
+  của thao tác nào của bot;
+- điểm tiềm năng, kỹ năng còn dư đọc trước đó: hỏi lại server;
+- đội đang có do người lập hoặc rời: đọc lại từ World rồi áp dụng khóa `party_*` như lúc mới vào game.
+
+Phải giữ: bảng hồi sinh 50010 server đã mở mà chưa đóng (server chỉ gửi một lần, Survival không hồi sinh nếu chưa thấy), và mốc đếm hạn
+mức `revive_per_hour`.
+
+Luật khi dựng lại:
+
+- Bảng nhiệm vụ trong World (tag 26, 61 của role) là của lúc đăng nhập và không được cập nhật. Bộ não phải tự nhớ các gói nhiệm vụ đã nhận
+  trong phiên rồi phát lại cho con mới, cùng túi hiện tại (237).
+- `make_survival(..., previous)` mang sang bảng hồi sinh và các lần hồi sinh đã tính; không con nào khác được nhận số liệu cũ.
+- Mã ý định phải duy nhất trong cả phiên. Con mới đếm lại từ 1, nên bộ não thêm đuôi `-c<số lần nhận lại>`.
+
+Người để nhân vật cưỡi ngựa: contract thú cưỡi (KiemTheMobile#287) đọc trạng thái ngựa từ World nên tự xử lý. PR cài đặt của #294 vì vậy
+merge sau PR cài đặt của #287. Chế độ PK giữ nguyên như người để lại.
+
+Bot ngồi hồi và hồi sinh về thành ở mọi chế độ PK, kể cả khi chưa từng có người điều khiển. Trước đây chế độ PK khác hòa bình thì Survival
+không làm cả hai, nên bot chết sẽ nằm mãi. Server cho làm: ngồi (`KT_TCPHandler_Action.cs`) và nút "Về thành" (`KT_TCPHandler_Revive.cs`, lựa
+chọn 1) không xét chế độ PK. Server chỉ từ chối hồi sinh tại chỗ (lựa chọn 2, 3) ở chế độ sự kiện `Custom`, và bot không dùng hai lựa chọn đó.
+
+Tiêu chí xong: `gameplay_control_criteria`.
+
+## Contract thao tác treo (KiemTheMobile#250)
+
+`Brain::judge_intent(intent, io)` phán quyết một ý định của phiên trước theo trạng thái server gửi ở gói 104 khi bot vào
+lại (dựng ở `KTLogic.cs:41`: map và tọa độ :58-61, máu :63-64, bạc :52-53, nhiệm vụ :72, túi :75, nhiệm vụ đã xong
+:116). Hàm thuần: không gửi gói, không ghi nhật ký. Không bao giờ gửi lại thao tác cũ.
+
+`before` là giá trị đọc từ `before_state`: tách theo `;`, khóa là phần trước dấu `=` đầu tiên của mỗi mảnh. Thiếu khóa
+cần dùng, giá trị không phải số, hoặc loại không có trong bảng thì `indeterminate`. "Không rõ" trong bảng là
+`indeterminate`. Số món tính theo tổng `GCount` của túi, không tính đồ đang mặc.
+
+| Loại (`operation`) | Server cho biết gì khi vào lại | Gửi lặp có hại không | `confirmed` | `rejected` | Không rõ |
+|---|---|---|---|---|---|
+| `b1.move` | Map, tọa độ. Đường đi bị bỏ lúc thoát (`KTLogic.cs:880`) | Không | | Luôn luôn (hết hiệu lực cùng phiên) | Chưa có map |
+| `b1.move.portal`, `movement.travel` | Map đặt trước khi gửi 123 (`ClientManager.cs:2067-2068, 2100`) | Không; Xa Phu có giá thì mất tiền | Map bằng `destination` / `to-map` | Map khác đích và `price` là 0 (cổng: luôn miễn phí) | Xa Phu có `price` khác 0 và map khác đích |
+| `b1.combat.cast`, `b1.recover.sit` | Không báo đòn cũ | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
+| `b1.revive.town` | Máu | Không | Máu > 0 | Máu = 0, bộ não hồi sinh lại | |
+| `*.npc-open`, `*.shop-open`, `*.shop-select`, `main.quest.open`, `main.quest.offer`, `main.quest.turnin`, `army.talk`, `army.accept`, `pirate.talk`, `pirate.accept` | Hội thoại đóng cùng phiên; Nghĩa Quân, Hải Tặc đọc lại danh sách nhiệm vụ | Không | | Luôn luôn | |
+| `b1.loot.take`, `loot.gather` | Túi | Không | Số món tăng so với `item-count-before` / `have` | Số món không tăng | |
+| `b4.food.use`, `b1.potion.use` | Túi (`KT_TCPHandler_NPCAndItem.cs:619-752`) | Mất thêm một món | Dòng túi `db` còn `count-before - 1` (hết dòng khi `count-before` là 1) | Dòng `db` còn đúng `count-before` | Khác |
+| `main.quest.use-item` | Túi | Mất thêm một món | Số món bằng `before-count - 1` | Bằng `before-count` | Khác |
+| `economy.buy` | Túi và bạc (`ShopManager.cs:506, 541`) | Mất tiền | Số món tăng đúng `quantity` và ví `money-type` giảm đúng `cost` | Cả hai không đổi | Chỉ một bên đổi, hoặc thiếu `money-type` |
+| `economy.sell` | Túi và bạc (`KT_TCPHandler_Shop.cs:394, 399`) | Server từ chối vì `db` không còn | Hết dòng `db` và ví `money-type` không dưới `before-balance + gain` | Còn dòng `db` | Hết dòng `db` mà tiền chưa đủ, hoặc thiếu khóa |
+| `economy.equip`, `economy.unequip` | Túi | Không | Dòng `db` ở đúng chỗ muốn (mặc ở `slot` / nằm trong túi) | Dòng `db` còn, ở chỗ khác | Hết dòng `db` |
+| `economy.enhance` | Cấp cường hóa, túi, bạc (`ItemEnhance.cs:491, 519, 531, 548`) | Mất đá và tiền | `Forge_level` của `db` lớn hơn `forge` | `forge` không đổi và: còn đủ mọi `stone-dbs`, ví đúng `before-balance` (server chưa làm); hoặc hết mọi `stone-dbs`, ví giảm (server làm rồi, thất bại) | Khác, hoặc thiếu khóa |
+| `economy.exchange` | Bạc, uy danh (`FirmTaskManager.cs:576-589`) | Đổi thêm một lượt | Bạc thường tăng ít nhất `amount` so với `before-silver` | Bạc thường chưa tăng đủ, bạc khóa và uy danh không giảm | Khác, hoặc thiếu khóa |
+| `economy.craft` | Túi (`ItemCraftingManager.cs:234, 247, 306`): nguyên liệu mất ngay, đồ tạo sau | Mất nguyên liệu | Số món `item` lớn hơn `have` | Số món không đổi và mọi `materials` còn đúng số trước khi chế | Nguyên liệu đã mất mà chưa có đồ, hoặc thiếu khóa |
+| `main.quest.accept` | Danh sách nhiệm vụ đang làm và đã xong | Server từ chối nhận hai lần | `task` đang làm hoặc đã xong | Không có | |
+| `main.quest.complete`, `main.quest.answer` | Như trên (`MainTaskManager.cs:659`) | Server từ chối trả hai lần | Hết nhiệm vụ `db` và `task` đã xong | Còn nhiệm vụ `db` đang làm | Hết `db` mà `task` chưa có trong danh sách đã xong |
+| `army.turnin`, `army.cancel`, `pirate.turnin`, `pirate.cancel` | Danh sách nhiệm vụ đang làm; server không báo nhiệm vụ ngày đã xong | Server từ chối vì nhiệm vụ không còn | `task` không còn đang làm | `task` còn đang làm | `task` là 0 |
+| `build.join_faction` | Phái | Server từ chối vào hai lần | Phái bằng `faction` | Phái = 0 | Phái khác |
+| `build.potential`, `build.skills` | Builder hỏi lại điểm còn trước mỗi lần cộng | Server chỉ cho cộng số điểm còn | | Luôn luôn | |
+| `mount.toggle` | Đang cưỡi hay không (thẻ 54), mốc 15 giây về 0 | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
+| `b6.party`, `b6.clan` | Tổ đội, gia tộc hỏi lại trong phiên | Không | | Luôn luôn | |
+
+Khóa `before_state` phải ghi thêm để kết luận được (`src/gameplay/economy/AGENTS.md`): `economy.buy` thêm `money-type`;
+`economy.sell` thêm `money-type`, `gain`; `economy.enhance` thêm `before-balance`, `stone-dbs`; `economy.craft` thêm
+`materials`. Ý định ghi trước bản này thiếu khóa thì giữ nguyên và cần người vận hành gỡ.
+
+Tiêu chí xong: `tests/judge_criteria_test.cpp` (`module_gameplay_judge_criteria`), chạy ở mọi lần build.

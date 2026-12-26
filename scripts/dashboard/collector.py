@@ -14,21 +14,80 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
+from behavior import RAW, RAW_AFTER, follow, mount_need, searching
+
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
 FIRST_READ = 4 * 1024 * 1024
 LINE_LIMIT = 2000
 BOT_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 ONLINE = re.compile(r'async-bot-online=PASS bot=(\S+) role=(\d+) level=(\d+) map=(\d+)')
-RETRY = re.compile(r'async-bot-retry=(\S+) attempt=(\d+)')
+# Nhật ký vòng đời phiên (src/worker/AGENTS.md): lần ra khỏi game gần nhất của bot, kèm ai/cái gì gây ra.
+SESSION_END = re.compile(r'bot-session=(?:logout|login-failed) bot=(\S+).*? cause=(\S+) code=(-?\d+).*? reason="(.*)"')
+SESSION_START = re.compile(r'bot-session=login-start bot=(\S+)')
+# Người điều khiển bot (#294; src/worker/AGENTS.md, bảng dòng log của mục cùng tên). Mọi dòng khác của bot-control là kết thúc lượt.
+CONTROL = re.compile(r'bot-control=([a-z-]+) bot=(\S+) by=(\S*)(?:.*? code=([a-z_]+))?')
+CONTROL_OPEN = {'yielding': ('yielding', True), 'human': ('human', True), 'link-lost': ('human', False), 'link-back': ('human', True),
+                'returning': ('returning', None)}
+# Câu cho người chơi và người vận hành, chép từ kControlTexts (contract/control.hpp); tests/watch_control_test.py giữ cho khớp.
+CONTROL_TEXTS = {
+    'taken': 'Người khác đang điều khiển nhân vật này.',
+    'busy': 'Bot chưa làm xong việc đang dở. Hãy bấm Điều khiển lại sau ít giây.',
+    'stopping': 'Bot đang được cho dừng.',
+    'not_in_game': 'Nhân vật chưa vào game.',
+    'quarantined': 'Bot còn thao tác chưa rõ kết quả. Hãy gỡ trên dashboard trước.',
+    'invalid_ticket': 'Yêu cầu điều khiển đã hết hạn. Hãy bấm Điều khiển lại.',
+    'disabled': 'Bot này chưa bật tính năng điều khiển.',
+    'released': 'Đã trả nhân vật lại cho bot.',
+    'idle': 'Đã trả lại cho bot vì lâu không có thao tác.',
+    'link_lost': 'Đã trả lại cho bot vì mất kết nối quá lâu.',
+    'stopped': 'Bot đã được cho dừng nên lượt điều khiển kết thúc.',
+    'session_ended': 'Nhân vật đã mất kết nối với game.',
+    'forbidden': 'Không dùng được lệnh này khi đang điều khiển bot.',
+    'malformed': 'Lệnh vừa rồi không hợp lệ nên không được gửi.',
+    'changing_map': 'Đang chuyển bản đồ, hãy đợi một chút.',
+    'too_fast': 'Thao tác quá nhanh, một số lệnh không được gửi.',
+    'not_controller': 'Bạn đang chỉ xem. Hãy bấm Điều khiển trước.'}
+CONTROL_OVER = re.compile(r'bot-(?:session=(?:logout|login-start) bot=|stopped=)(\S+)')
+# Dòng cho biết bot đang ở map nào: lúc vào game, mỗi lần đổi map (to=) và lúc ra khỏi game. Dòng sau cùng thắng.
+MAP_LINE = r'(?:async-bot-online=PASS|bot-session=(?:login-ok|map-change|logout)) bot=(\S+)[^"\n]*? (?:map|to)=([1-9]\d*)'
+PLACE, PLACES = re.compile(MAP_LINE), re.compile(('^' + MAP_LINE).encode(), re.M)
+RUNNING = ('starting', 'online')   # statuses only a worker holding the lease may write (#107 bỏ recovering)
 HEARTBEAT = re.compile(r'worker-heartbeat=OK active=(\d+) online=(\d+) pending-auth=(\d+)')
 VIEWER = re.compile(r'(?:^|\s)viewer-port=(\d{1,5})(?:\s|$)')
-FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=|async-bot-quarantined=)')
+FAILURE = re.compile(r'^(?:[a-z0-9-]+=FAIL\b|manager-error=|worker-fenced=)')
 # Newer workers end each line with its time and bot; older ones print neither.
 STAMP = re.compile(r' at=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4})(?: bot=([A-Za-z0-9_-]{1,64}))?$')
 TRACE_TAIL, TRACE_DOWNLOAD = 512 * 1024, 64 * 1024 * 1024
 TRACE_FILES = {'live': 'trace', 'fault': 'fault'}
+# Nhật ký từng bot (contract nhat-ky-bot, README "Nhật ký từng bot"): <bot>/<YYYY-MM-DD>.<n>.log, mỗi dòng
+# "<giờ> <loại> <sự kiện> <nội dung>". Tên loại theo journal_kind_name (libs/gametypes/src/contract/journal.hpp).
+JOURNAL_KINDS = ('session', 'decision', 'intent', 'result', 'error', 'config')
+JOURNAL_ID = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}')
+JOURNAL_FILE = re.compile(r'(\d{4}-\d{2}-\d{2})\.(\d{1,9})\.log')
+JOURNAL_LINE = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4}) (\S+) (\S+) ?(.*)')
+JOURNAL_LIMIT = 5000
 FIELD = re.compile(r'(?:^|[ ;])(task|map|level|xp|kind|monster|item)=(-?\d+)(?=;|$)')
+
+OPERATIONS = {'b1.move': 'đi bộ', 'b1.move.portal': 'qua cổng', 'movement.travel': 'đi Xa Phu', 'b1.combat.cast': 'ra đòn',
+              'b1.loot.take': 'nhặt đồ', 'loot.gather': 'hái vật', 'b4.food.use': 'ăn', 'b1.potion.use': 'uống bình',
+              'main.quest.use-item': 'dùng vật phẩm', 'main.quest.turnin': 'trả nhiệm vụ', 'main.quest.complete': 'hoàn thành nhiệm vụ',
+              'economy.buy': 'mua', 'main.quest.buy-item': 'mua', 'main.supply.buy-food': 'mua thức ăn', 'economy.sell': 'bán',
+              'economy.equip': 'mặc đồ', 'economy.enhance': 'cường hóa', 'economy.craft': 'chế đồ', 'b1.revive.town': 'hồi sinh về thành'}
+
+
+def unresolved(db):
+    """{bot: [{'id','operation','status','at'}]} thao tác chưa rõ kết quả, cũ trước."""
+    found = {}
+    for bot, intent, operation, status, at in db.execute(
+            "SELECT bot_id,intent_id,operation,status,at_ms FROM intents WHERE status IN ('pending','indeterminate') ORDER BY at_ms"):
+        found.setdefault(bot, []).append({'id': intent, 'operation': operation, 'status': status, 'at': at})
+    return found
+
+
+def describe(actions):
+    return '; '.join(f"{OPERATIONS.get(a['operation'], a['operation'])} ({a['id']}) từ "
+                     f"{time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(a['at'] / 1000))}" for a in actions[:3])
 
 
 def process_table():
@@ -76,7 +135,13 @@ class Log:
         self.reset_facts()
 
     def reset_facts(self):
-        self.online, self.retries, self.named = {}, {}, False
+        self.online, self.ended, self.named = {}, {}, False
+        self.mount = {}     # bot -> còn thiếu gì để mua ngựa (KiemTheMobile#287)
+        self.blocked = {}   # bot -> lý do chính tuyến đứng yên và từ lúc nào (#249)
+        self.control, self.control_last = {}, {}   # bot -> lượt điều khiển đang có; lượt gần nhất đã kết thúc hoặc bị từ chối
+        self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
+        self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
+        self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
         self.heartbeat = None
         self.viewer_port = None
         self.failures = deque(maxlen=20)
@@ -94,6 +159,7 @@ class Log:
                     skip = self.offset > 0
                 else:
                     skip = False
+                start = self.offset if skip else None
                 stream.seek(self.offset)
                 data = stream.read(FIRST_READ)
                 self.offset += len(data)
@@ -103,8 +169,13 @@ class Log:
             return
         chunks = (self.partial + data).split(b'\n')
         self.partial = chunks.pop()[-LINE_LIMIT:]
+        if skip:
+            self.unread = start + len(chunks[0]) + 1 if chunks else self.offset   # gồm cả dòng bị cắt đôi, đã bỏ
         for raw in chunks[1 if skip else 0:]:
             self.line(raw[:LINE_LIMIT].decode('utf-8', 'replace').rstrip('\r'))
+        if skip and self.viewer_port is None:
+            # Worker chạy lâu: dòng viewer-port nằm trước phần đuôi vừa đọc (vd. dashboard khởi động lại).
+            self.viewer_port = earlier_viewer_port(self.path, start)
         self.live = True
 
     def line(self, text):
@@ -122,29 +193,123 @@ class Log:
         match = VIEWER.search(text)
         if match and 0 < int(match[1]) < 65536:
             self.viewer_port = int(match[1])
+        match = PLACE.match(text)
+        if match:
+            self.maps[match[1]] = int(match[2])
         match = ONLINE.match(text)
         if match:
-            bot, role, level, place = match.groups()
-            self.online[bot] = {'role': int(role), 'level': int(level), 'map': int(place)}
-        match = RETRY.match(text)
+            bot, role, level, _ = match.groups()
+            self.online[bot] = {'role': int(role), 'level': int(level)}
+        match = SESSION_START.match(text)
         if match:
-            self.retries[match[1]] = self.retries.get(match[1], 0) + 1
-        elif self.lines and text.startswith('bot-stopped='):
-            # Stopping a bot while it enters the game logs a retry too; that is not a fault.
-            match = RETRY.match(self.lines[-1][2])
-            if match and match[1] == text[12:]:
-                self.retries[match[1]] -= 1
+            self.ended.pop(match[1], None)
+            self.blocked.pop(match[1], None)
+            self.searching.pop(match[1], None)
+            self.selling.pop(match[1], None)
+        if owner:
+            if text.startswith('main-mount='):
+                self.mount[owner] = mount_need(text)
+            old = self.blocked.get(owner, {}).get('reason')
+            reason, self.selling[owner] = follow((old, self.selling.get(owner)), text)
+            if reason is None:
+                self.blocked.pop(owner, None)
+            elif reason != old:
+                # Đổi qua lại giữa các lý do nguyên văn vẫn là một lần đứng yên: giữ mốc đầu.
+                same = old and old.startswith(RAW) and reason.startswith(RAW)
+                self.blocked[owner] = {'reason': reason, 'since': self.blocked[owner]['since'] if same else int(at * 1000)}
+            about, search = searching(text)
+            if search:
+                self.searching[owner] = {'text': search[0], 'since': int(at * 1000) - search[1] * 1000}
+            elif about:
+                self.searching.pop(owner, None)
+        match = SESSION_END.match(text)
+        if match:
+            self.ended[match[1]] = {'cause': match[2], 'code': int(match[3]), 'reason': match[4]}
+        match = CONTROL.match(text)
+        if match:
+            self.controlled(match, int(at * 1000) if at else None)
+        match = CONTROL_OVER.match(text)
+        if match:
+            self.control.pop(match[1], None)
         if text.startswith(('manager-ready=', 'worker-ready=')):
             self.failures.clear()
+            self.control.clear()
         if FAILURE.match(text):
             self.failures.append(text)
         self.sequence += 1
         # An unstamped line gets a time only when it was seen arriving.
         self.lines.append((self.sequence, at, text, owner))
 
+    def controlled(self, match, at):
+        what, bot, by, code = match.groups()
+        if what in CONTROL_OPEN:
+            state, linked = CONTROL_OPEN[what]
+            now = self.control.get(bot)
+            if not now or now['by'] != by or what in ('yielding', 'human'):
+                now = {'since': at}
+            self.control[bot] = {'state': state, 'by': by, 'since': now['since'], 'linked': now.get('linked', True) if linked is None else linked}
+            return
+        self.control_last[bot] = {'code': code or '', 'text': CONTROL_TEXTS.get(code, ''), 'at': at}
+        if code != 'taken':   # người thứ hai bị từ chối không đụng tới người đang giữ
+            self.control.pop(bot, None)
+
+    def recall_maps(self, bots):
+        """Map cuối của những bot mà phần đuôi đã đọc không nhắc tới. Chỉ quét một lần sau khi mở file."""
+        missing = set(bots) - self.maps.keys()
+        if self.unread and missing:
+            self.maps.update(earlier_maps(self.path, self.unread, missing))
+            self.unread = 0
+
     def tail(self, after=0, limit=300, wanted=None):
         rows = [r for r in self.lines if r[0] > after and (wanted is None or wanted(r[2], r[3]))]
         return [{'n': n, 'at': at, 'text': text, 'bot': owner} for n, at, text, owner in rows[-limit:]]
+
+
+def earlier_viewer_port(path, end, chunk=1 << 20):
+    """Cổng hub của worker đang chạy, tìm ngược từ `end`; gặp dòng kết thúc lượt worker trước thì không có."""
+    try:
+        with path.open('rb') as stream:
+            tail = b''
+            while end > 0:
+                begin = max(0, end - chunk)
+                stream.seek(begin)
+                block = stream.read(end - begin) + tail
+                lines = block.split(b'\n')
+                tail = lines.pop(0) if begin > 0 else b''
+                for raw in reversed(lines):
+                    text = raw[:LINE_LIMIT].decode('utf-8', 'replace')
+                    if text.startswith('worker-summary='):
+                        return None
+                    match = VIEWER.search(text)
+                    if match and 0 < int(match[1]) < 65536:
+                        return int(match[1])
+                end = begin
+    except OSError:
+        pass
+    return None
+
+
+def earlier_maps(path, end, bots, chunk=1 << 20):
+    """{bot: map} mới nhất trước `end`, đọc ngược từng khối và dừng khi đã đủ các bot cần tìm."""
+    found, wanted = {}, {b.encode(): b for b in bots}
+    try:
+        with path.open('rb') as stream:
+            tail = b''
+            while end > 0 and wanted:
+                begin = max(0, end - chunk)
+                stream.seek(begin)
+                block = stream.read(end - begin) + tail
+                first = block.find(b'\n') + 1 if begin > 0 else 0   # dòng đầu khối có thể bị cắt, để khối sau
+                tail = block[:first] if first else block[:LINE_LIMIT] if begin > 0 else b''
+                if first or begin == 0:
+                    for bot, place in reversed(PLACES.findall(block, first)):
+                        name = wanted.pop(bot, None)
+                        if name is not None:
+                            found[name] = int(place)
+                end = begin
+    except OSError:
+        pass
+    return found
 
 
 def facts(*texts):
@@ -166,12 +331,24 @@ def xml_names(path, tag, attribute):
         return {}
 
 
+def xml_values(path, tag, attribute):
+    """Các giá trị khác nhau của một thuộc tính (ví dụ MapType của MapConfig.xml), sắp theo chữ."""
+    if not path:
+        return []
+    try:
+        return sorted({t.get(attribute) for t in ET.parse(path).iter(tag) if t.get(attribute)})
+    except (OSError, ET.ParseError):
+        return []
+
+
 class Source:
     """One manager/worker pair sharing a BotStore."""
 
-    def __init__(self, database, manager_log, worker_log, secrets=(), idle_seconds=180, trace_folder=None):
+    def __init__(self, database, manager_log, worker_log, secrets=(), idle_seconds=180, trace_folder=None,
+                 journal_folder=None):
         self.database = os.path.realpath(database)
         self.trace_folder = Path(trace_folder or self.database + '.trace')
+        self.journal_folder = Path(journal_folder or self.database + '.journal')
         self.secrets = [s for s in secrets if s]
         self.logs = {'manager': Log(manager_log, secrets), 'worker': Log(worker_log, secrets)}
         self.idle_seconds = idle_seconds
@@ -238,6 +415,7 @@ class Source:
             intents = {bot: db.execute('SELECT * FROM intents WHERE rowid=?', (row,)).fetchone()
                        for bot, row in newest.items()}
             traced = self.traced(db, rows)
+            left = unresolved(db)
             settled = {}
             for bot, row in newest.items():
                 # The newest receipts; a pending action has none yet.
@@ -248,6 +426,7 @@ class Source:
             db.close()
         result = []
         worker = self.logs['worker']
+        worker.recall_maps(row['id'] for row in rows)
         for row in rows:
             bot, last = row['id'], intents.get(row['id'])
             log = worker.online.get(bot, {})
@@ -259,11 +438,10 @@ class Source:
                 'role': row['role_id'] or None, 'profile': row['profile'], 'desired': row['desired'],
                 'status': row['status'], 'updated_at': row['updated_at'], 'owned': row['expires'] > now,
                 'level': max(levels) if levels else None, 'xp': known.get('xp'),
-                'map': log.get('map') or known.get('map'), 'task': None, 'action': None,
-                # Normal while a worker owns the bot (each move waits for a fresh login), unresolved once nobody does.
-                'unsettled': 0 if row['expires'] > now else sum(
-                    s.get('indeterminate', 0) + s.get('pending', 0) for s in totals.get(bot, {}).values()),
-                'retries': worker.retries.get(bot, 0), 'trace': traced.get(bot, False),
+                'map': worker.maps.get(bot) or known.get('map'), 'task': None, 'action': None,
+                # Normal while a worker owns the bot (a step waits for its server reply), unresolved once nobody does.
+                'stuck': left.get(bot, []) if row['expires'] <= now or row['status'] == 'quarantined' else [],
+                'ended': worker.ended.get(bot), 'trace': traced.get(bot, False),
                 'counts': {'tasks': count('main.quest.complete') + count('main.quest.answer'), 'hits': count('b1.combat.cast'),
                            'loot': count('b1.loot.take'), 'potions': count('b1.potion.use'),
                            'revives': count('b1.revive.town'), 'rests': count('b1.recover.sit')}}
@@ -271,6 +449,15 @@ class Source:
                 item['task'] = facts(last['before_state']).get('task') or known.get('task')
                 item['action'] = {'operation': last['operation'], 'status': last['status'], 'at': last['at_ms']}
             item['state'] = self.state(item)
+            item['stale'] = self.stale(item)
+            blocked = worker.blocked.get(bot) if item['state'] == 'online' else None
+            if blocked and blocked['reason'].startswith(RAW) and time.time() * 1000 - blocked['since'] < RAW_AFTER * 1000:
+                blocked = None
+            item['blocked'] = blocked
+            item['control'] = worker.control.get(bot) if item['owned'] else None
+            item['control_last'] = worker.control_last.get(bot)
+            item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
+            item['searching'] = worker.searching.get(bot) if item['state'] == 'online' else None
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)
         return result
@@ -345,6 +532,157 @@ class Source:
                 out[kind] = None
         return out
 
+    def journal_dir(self, bot_id):
+        """Thư mục nhật ký của một bot trong store này; tên không bao giờ lấy thẳng từ request."""
+        if not isinstance(bot_id, str) or not JOURNAL_ID.fullmatch(bot_id) or \
+                all(b['id'] != bot_id for b in self.snapshot()['bots']):
+            return None
+        return self.journal_folder / bot_id
+
+    @staticmethod
+    def journal_files(folder):
+        """[(ngày, số, đường dẫn)] cũ trước; chỉ file đúng mẫu tên."""
+        try:
+            names = [(m.group(1), int(m.group(2)), entry) for entry in folder.iterdir()
+                     if (m := JOURNAL_FILE.fullmatch(entry.name)) and entry.is_file() and not entry.is_symlink()]
+        except OSError:
+            return []
+        return sorted(names, key=lambda x: (x[0], x[1]))
+
+    def journal_lines(self, path):
+        """Mọi dòng của một file, cũ trước, đã che bí mật. Dòng hỏng giữ nguyên, giờ lấy từ dòng trước.
+        Giữ kết quả của vài file gần nhất theo (mtime, kích thước): trang bot hỏi lại mỗi 3 s."""
+        try:
+            info = path.stat()
+        except OSError:
+            return []
+        key = (str(path), info.st_mtime_ns, info.st_size)
+        cache = self.__dict__.setdefault('journal_cache', {})
+        if key in cache:
+            return cache[key]
+        lines = self.journal_parse(path)
+        if len(cache) >= 4:
+            cache.pop(next(iter(cache)))
+        cache[key] = lines
+        return lines
+
+    def journal_parse(self, path):
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return []
+        for secret in self.secrets:
+            data = data.replace(secret.encode(), b'***')
+        out, at = [], None
+        for raw in data.decode('utf-8', 'replace').splitlines():
+            m = JOURNAL_LINE.fullmatch(raw)
+            if m and m.group(2) in JOURNAL_KINDS:
+                try:
+                    at = int(datetime.strptime(m.group(1), '%Y-%m-%dT%H:%M:%S.%f%z').timestamp() * 1000)
+                    out.append({'at': at, 'kind': m.group(2), 'event': m.group(3), 'text': m.group(4)})
+                    continue
+                except ValueError:
+                    pass
+            if raw:
+                out.append({'at': at, 'kind': 'decision', 'event': 'log', 'text': raw})
+        return out
+
+    @staticmethod
+    def journal_match(line, kinds, q, since, until):
+        if kinds is not None and line['kind'] not in kinds:
+            return False
+        if q and q not in (line['event'] + ' ' + line['text']).lower():
+            return False
+        at = line['at']
+        return (since is None or (at is not None and at >= since)) and (until is None or (at is not None and at <= until))
+
+    @staticmethod
+    def journal_day_ms(day, end=False):
+        start = datetime.strptime(day, '%Y-%m-%d').timestamp() * 1000
+        return int(start + (86400000 - 1 if end else 0))
+
+    def journal_select(self, folder, kinds, q, since, until, limit):
+        """Dòng khớp mới nhất, cũ trước; đọc từ file mới nhất lùi về, bỏ file ngoài khoảng ngày."""
+        q = (q or '').lower()
+        picked, cut = [], False
+        for day, _, path in reversed(self.journal_files(folder)):
+            # Dòng hỏng đầu file mượn giờ của file trước, nên chỉ bỏ file khi cả ngày nằm ngoài khoảng (lệch một ngày).
+            if since is not None and self.journal_day_ms(day, True) + 86400000 < since:
+                break
+            if until is not None and self.journal_day_ms(day) - 86400000 > until:
+                continue
+            for line in reversed(self.journal_lines(path)):
+                if not self.journal_match(line, kinds, q, since, until):
+                    continue
+                if limit is not None and len(picked) >= limit:
+                    cut = True
+                    break
+                picked.append(line)
+            if cut:
+                break
+        picked.reverse()
+        return picked, cut
+
+    def journal(self, bot_id, kinds=None, q='', since=None, until=None, limit=1000):
+        folder = self.journal_dir(bot_id)
+        if folder is None:
+            return None
+        limit = max(1, min(int(limit or 1000), JOURNAL_LIMIT))
+        lines, cut = self.journal_select(folder, set(kinds) if kinds is not None else None, q, since, until, limit)
+        files = self.journal_files(folder)
+        size = 0
+        for _, _, path in files:
+            try:
+                size += path.stat().st_size
+            except OSError:
+                pass
+        oldest = None
+        for _, _, path in files[:1]:
+            try:
+                with path.open('rb') as stream:
+                    head = stream.read(8192).decode('utf-8', 'replace')
+            except OSError:
+                head = ''
+            m = JOURNAL_LINE.match(head)
+            if m:
+                try:
+                    oldest = int(datetime.strptime(m.group(1), '%Y-%m-%dT%H:%M:%S.%f%z').timestamp() * 1000)
+                except ValueError:
+                    pass
+        usage = {'files': len(files), 'bytes': size, 'oldest': oldest, 'keep_days': None, 'max_mb': None}
+        usage.update(self.journal_limits(files))
+        return {'lines': lines, 'cut': cut, 'usage': usage}
+
+    def journal_limits(self, files):
+        """Giới hạn worker đang áp: dòng config journal-limits mới nhất (không đọc tên khóa config)."""
+        for _, _, path in reversed(files):
+            for line in reversed(self.journal_lines(path)):
+                if line['kind'] != 'config' or line['event'] != 'journal-limits':
+                    continue
+                values = dict(part.split('=', 1) for part in line['text'].split() if '=' in part)
+                if values.get('keep_days', '').isdecimal() and values.get('max_mb', '').isdecimal():
+                    return {'keep_days': int(values['keep_days']), 'max_mb': int(values['max_mb'])}
+        return {}
+
+    def journal_file(self, bot_id, kinds=None, q='', since=None, until=None):
+        """(tên file, bytes) của các dòng khớp, cũ trước; giữ phần mới nhất trong TRACE_DOWNLOAD."""
+        folder = self.journal_dir(bot_id)
+        if folder is None:
+            return None
+        lines, _ = self.journal_select(folder, set(kinds) if kinds is not None else None, q, since, until, None)
+        stamp = lambda ms: datetime.fromtimestamp(ms / 1000).strftime('%Y%m%d-%H%M') if ms is not None else 'unknown'
+        text = []
+        for l in lines:
+            at = datetime.fromtimestamp(l['at'] // 1000).astimezone() if l['at'] is not None else None
+            head = (at.strftime('%Y-%m-%dT%H:%M:%S.') + f"{l['at'] % 1000:03d}" + at.strftime('%z')) if at else '-'
+            text.append(f"{head} {l['kind']} {l['event']} {l['text']}\n")
+        data = ''.join(text).encode()
+        if len(data) > TRACE_DOWNLOAD:
+            data = data[-TRACE_DOWNLOAD:]
+            data = data[data.find(b'\n') + 1:]
+        name = f"{bot_id}-journal-{stamp(lines[0]['at'] if lines else None)}-{stamp(lines[-1]['at'] if lines else None)}.log"
+        return name, data
+
     @staticmethod
     def state(bot):
         """What is true now. A dead worker leaves its last status in the DB, so the lease decides."""
@@ -353,6 +691,12 @@ class Source:
         if bot['owned']:
             return bot['status'] if bot['desired'] == 'online' else 'stopping'
         return 'lost' if bot['desired'] == 'online' else bot['desired']
+
+    @staticmethod
+    def stale(bot):
+        """The running status a worker left behind when it died or was killed: no lease holds the bot any more,
+        yet the DB still says it plays. Shown beside the real state so nobody reads it as running."""
+        return bot['status'] if not bot['owned'] and bot['status'] in RUNNING else None
 
     def alerts(self, out):
         for bot in out['bots']:  # just started: give a live worker time to pick it up
@@ -377,16 +721,20 @@ class Source:
         now = time.time() * 1000
         for bot in out['bots']:
             if bot['state'] == 'quarantined':
-                add('error', 'Bị cách ly vì kết nối lại quá số lần cho phép', bot['id'])
+                add('error', 'Bộ não ngừng chơi, bot đứng yên trong game', bot['id'])
+            elif bot['state'] == 'disconnected':
+                # Bot không tự vào lại game (contract luôn ở trong game): người vận hành tắt rồi bật.
+                why = bot['ended']
+                text = f"{why['cause']} mã {why['code']}: {why['reason']}" if why else 'không rõ lý do'
+                add('error', f'Mất kết nối ({text}). Tắt rồi bật bot để vào lại game', bot['id'])
             elif bot['state'] == 'lost' and out['worker']:
                 add('warn', 'Chưa được worker nào nhận', bot['id'])
-            elif bot['state'] == 'recovering' and now - bot['updated_at'] > 15000:
-                # Short ones are normal: the bot re-enters on purpose to confirm each move.
-                add('warn', 'Đang kết nối lại', bot['id'])
             elif bot['state'] == 'online' and bot['action'] and now - bot['action']['at'] > self.idle_seconds * 1000:
                 add('warn', f"Không có hành động mới trong {int((now - bot['action']['at']) / 60000)} phút", bot['id'])
-            if bot['unsettled']:
-                add('warn', f"Có {bot['unsettled']} thao tác chưa rõ kết quả", bot['id'])
+            if bot['stuck']:
+                add('warn', f"Có {len(bot['stuck'])} thao tác chưa rõ kết quả: {describe(bot['stuck'])}. " + (
+                    'Trạng thái server không đủ để kết luận: bấm Dừng, kiểm nhân vật rồi gỡ ở trang của bot' if bot['state'] == 'quarantined' else
+                    'Bấm Chạy để bot vào game và tự đối chiếu với server'), bot['id'])
 
     def detail(self, bot_id, limit=60):
         bot = next((b for b in self.snapshot()['bots'] if b['id'] == bot_id), None)
