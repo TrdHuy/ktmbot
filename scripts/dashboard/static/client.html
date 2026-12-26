@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tải bản client</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/client.js" defer></script>
+</head>
+<body class="client">
+<header><h1>Tải bản client</h1></header>
+<main>
+  <div id="latest" role="status"><section>Đang tải danh sách…</section></div>
+  <section id="help" hidden>
+    <h2>Cách cài trên Android</h2>
+    <ol>
+      <li>Bấm <b>Tải APK</b>. Nếu trình duyệt cảnh báo loại file, chọn giữ lại hoặc vẫn tải.</li>
+      <li>Mở file vừa tải. Máy hỏi thì cho phép <b>cài từ nguồn này</b>, rồi bấm Cài đặt. Bản mới cài đè lên bản cũ, không cần gỡ.</li>
+      <li>Vào trang bằng địa chỉ mạng nội bộ mà trình duyệt cảnh báo chứng chỉ thì chọn Nâng cao, rồi Tiếp tục. Chỉ cần làm một lần.</li>
+    </ol>
+  </section>
+  <section id="share" hidden>
+    <h2>Mở trang này trên điện thoại</h2>
+    <div id="qr"></div>
+    <p id="address" class="muted"></p>
+  </section>
+  <section id="older" hidden><h2>Các bản khác</h2><div id="list"></div></section>
+</main>
+</body>
+</html>
