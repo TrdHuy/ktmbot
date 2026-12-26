@@ -23,12 +23,18 @@ WAITING = [
 BLOCKED = re.compile(r'main-quest=BLOCKED reason=(.*?)(?: at=\S+)?(?: bot=\S+)?$')
 # Hunter bỏ một con quái không tới được (#249); còn quái khác thì ngay sau đó có dòng main-step.
 UNREACHABLE = 'main-hunt=UNREACHABLE'
+# Thiếu ô túi nhận thưởng (#284): chính tuyến báo số ô; Outfitter báo đang đi bán hay vì sao không bán được.
+REWARD_SPACE = re.compile(r'(?:main-quest=BLOCKED reason=reward capacity/shape not verified|main-outfit=BAG-FULL) '
+                          r'(?:.*? )?free=(-?\d+) need=(\d+)(?: .*?action=([a-z-]+))?')
+SELLING = {'selling': 'đang đi bán đồ thừa', 'no-junk': 'không có đồ thừa để bán',
+           'no-shop': 'không tới được nơi bán đồ', 'off': 'bot đang tắt bán đồ'}
 # Ăn khi đang đứng yên không phải là làm nhiệm vụ tiếp (ca #249: bot bị chặn vẫn ăn mỗi 30 phút).
 # Bãi trống, bot đi tìm quái đi lạc (KiemTheMobile#297): mỗi chặng một dòng, seconds là số giây từ lúc bãi trống.
 SEARCH = re.compile(r'main-hunt=SEARCH monster=(\d+) map=(\d+) x=(\d+) y=(\d+) .*?seconds=(\d+) task=.*? name=(.*)$')
 # Việc khác của Hunter và chính tuyến là hết tìm; chặng đi bộ (main-step kind=move) là đang đi tìm.
 SEARCH_OVER = re.compile(r'main-(?:hunt=(?!SEARCH)|quest=|task=|recovery=|step(?!=.* kind=(?:move|food) ))')
-PROGRESS = re.compile(r'main-(?:step(?!=.* kind=food )|hunt|task|recovery)=')
+# Bước của task=0 (đi bán, mua đồ) cũng không phải là làm nhiệm vụ tiếp.
+PROGRESS = re.compile(r'main-(?:step(?!=.* kind=food )(?!=\S+ task=0 )|hunt|task|recovery)=')
 SCOPES = ('bot', 'group', 'world')
 
 
@@ -91,16 +97,37 @@ def patch_problems(schema, patch):
 
 
 def waiting(lines):
-    """Why the main quest is standing still, from this bot's newest log lines."""
-    for line in reversed(lines):
-        known, text = standstill(line)
-        if known:
-            return text
-    return None
+    """Why the main quest is standing still, from this bot's log lines, oldest first."""
+    state = (None, None)
+    for line in lines:
+        state = follow(state, line)
+    return state[0]
+
+
+def follow(state, line):
+    """(lý do đang hiện, câu Outfitter báo gần nhất về thiếu ô) sau khi đọc thêm một dòng log của bot."""
+    reason, selling = state
+    if 'main-task=COMPLETE' in line:
+        selling = None
+    about, text = standstill(line)
+    if not about:
+        return reason, selling
+    if 'main-outfit=BAG-FULL' in line:
+        selling = text
+    elif text and selling and selling.startswith(text):
+        text = selling   # cùng số ô: giữ phần đang bán hay không bán được
+    return text, selling
 
 
 def standstill(line):
     """(dòng này có nói về chính tuyến không, lý do đứng yên hoặc None khi đang làm hay lý do không cần báo)."""
+    space = REWARD_SPACE.search(line)
+    if space:
+        free, need, action = space.groups()
+        if int(free) >= int(need):   # không kiểm được phần thưởng vì lý do khác
+            return True, None
+        text = f'Túi thiếu ô để nhận thưởng nhiệm vụ (còn {free} ô, cần {need})'
+        return True, f'{text}: {SELLING[action]}' if action in SELLING else text
     if UNREACHABLE in line:
         reason = 'no reachable hunt approach'
     else:

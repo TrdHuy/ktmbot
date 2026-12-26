@@ -203,6 +203,44 @@ class SourceTest(unittest.TestCase):
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertEqual(page.count('blockedText(b'), 2)   # hàng trong bảng và ô Trạng thái ở trang chi tiết
 
+    def test_full_bag_says_slots_and_whether_selling(self):
+        # KiemTheMobile#284: dòng log thật của kttcd55374 (QA 175), rồi các dòng Outfitter báo có bán được không.
+        add_bot(self.db, 'kttcd55374', 7)
+        real = ('main-quest=BLOCKED reason=reward capacity/shape not verified active=1 rewards=1 bag=1 free=0 need=1 '
+                'slots=100 award=186,1 other= at=2026-12-26T10:13:13.321+0700 bot=kttcd55374')
+        at = lambda second, text: f'{text} at=2026-12-26T10:14:{second:02}.000+0700 bot=kttcd55374'
+        space = lambda action: f'main-outfit=BAG-FULL free=0 need=1 action={action}'
+        full = 'Túi thiếu ô để nhận thưởng nhiệm vụ (còn 0 ô, cần 1)'
+        reason = lambda: (self.bot('kttcd55374')['blocked'] or {}).get('reason')
+        self.write_log(real)
+        self.assertEqual(reason(), full)
+        since = self.bot('kttcd55374')['blocked']['since']
+        self.write_log(at(1, space('selling')), mode='a')
+        self.assertEqual(reason(), full + ': đang đi bán đồ thừa')
+        # Đi tới tiệm và bán (task=0) chưa phải là làm tiếp nhiệm vụ.
+        self.write_log(at(2, 'main-step=QUEUED task=0 kind=move outfit npc=3574'), at(3, 'main-step=CONFIRMED task=0 kind=portal generation=1'),
+                       at(4, 'main-outfit=QUEUED kind=sell'), at(5, 'main-outfit=SOLD db=9 gain=5'), mode='a')
+        self.assertEqual(reason(), full + ': đang đi bán đồ thừa')
+        self.write_log(at(6, 'main-step=QUEUED task=299 kind=complete npc=344'), at(7, 'main-task=COMPLETE task=299 count=1 level=47'), mode='a')
+        self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        # Không có gì để bán: Outfitter báo trước, bot vẫn đi tới NPC trả rồi mới báo thiếu ô.
+        for action, text in (('no-junk', 'không có đồ thừa để bán'), ('no-shop', 'không tới được nơi bán đồ'), ('off', 'bot đang tắt bán đồ')):
+            self.write_log(at(10, space(action)), at(11, 'main-step=QUEUED task=300 kind=move npc=344'), mode='a')
+            self.assertIsNone(self.bot('kttcd55374')['blocked'])
+            self.write_log(at(12, real.split(' at=')[0]), mode='a')
+            self.assertEqual(reason(), f'{full}: {text}')
+            self.write_log(at(13, 'main-task=COMPLETE task=300 count=1 level=47'), mode='a')
+            self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        # Xong nhiệm vụ thì câu bán đồ cũ không còn dính sang lần sau; không kiểm được vì lý do khác thì không báo thiếu ô.
+        self.write_log(at(20, real.split(' at=')[0]), mode='a')
+        self.assertEqual(reason(), full)
+        self.assertGreater(self.bot('kttcd55374')['blocked']['since'], since)
+        self.write_log(at(21, real.split(' at=')[0].replace('free=0', 'free=5')), mode='a')
+        self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        # Ô "Chính tuyến:" của mục Hành vi đọc cùng luật.
+        self.assertEqual(behavior.waiting([space('no-junk'), 'main-step=QUEUED task=299 kind=move', real]), full + ': không có đồ thừa để bán')
+        self.assertIsNone(behavior.waiting([real, 'main-task=COMPLETE task=299']))
+
     def test_searching_bot_says_what_where_and_since_when(self):
         # KiemTheMobile#297: đi tìm quái đi lạc; mốc bắt đầu là lúc bãi trống, chặng sau chỉ đổi chỗ đang tới.
         add_bot(self.db, 'a', 7)

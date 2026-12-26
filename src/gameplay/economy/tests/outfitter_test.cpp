@@ -200,7 +200,10 @@ int main(){try{
             w.w().character.role.fields.emplace_back(26,s::Value{s::List{s::Value{s::Object{{1,n(33)},{2,n(286)},{3,n(progress)}}}}});};
         const auto here=only(false,true,false,R"("sell_where":"here")");
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(award(7),{m,b}),here);at(w,6,2);
-        w.tick(*o);check(w.count(129)==1&&w.sent.back().body=="17:6","thiếu ô nhận thưởng: bán đồ thừa tại chỗ");
+        std::ostringstream said;auto* old=std::cout.rdbuf(said.rdbuf());
+        w.tick(*o);std::cout.rdbuf(old);
+        check(w.count(129)==1&&w.sent.back().body=="17:6","thiếu ô nhận thưởng: bán đồ thừa tại chỗ");
+        check(said.str().find("main-outfit=BAG-FULL free=6 need=7 action=selling\n")!=std::string::npos,"báo đang đi bán: "+said.str());
         w.put({goods(5,22,1,0),goods(9,24),goods(7,128,5),goods(8,128,5)});w.w().character.role.set(41,1010);
         World enough;auto same=configured(e::make_outfitter(award(6),{m,b}),here);at(enough,6,2);
         check(!wants(enough,*same),"đúng bằng số ô trống: không bán");
@@ -213,11 +216,25 @@ int main(){try{
         // Ca thật: NPC trả nhiệm vụ ở hang (map 71), không bán được tại chỗ.
         Mover walk;World cave;auto go=configured(e::make_outfitter(award(7),{walk,b}),here);at(cave,38,2);
         cave.tick(*go);check(walk.goals.size()==1&&walk.goals[0].map==6&&cave.count(129)==0,"map không bán được: đi tới map bán được gần nhất");
+        auto told=[&](World& world,auto& out,const std::string& line){
+            std::ostringstream heard;auto* before=std::cout.rdbuf(heard.rdbuf());
+            const bool turn=wants(world,out);world.now+=2000;const bool again=wants(world,out);std::cout.rdbuf(before);
+            const auto text=heard.str();const auto first=text.find(line);
+            check(!turn&&!again&&first!=std::string::npos&&text.find(line,first+1)==std::string::npos,"báo một lần "+line+": "+text);
+        };
         World off;auto no=configured(e::make_outfitter(award(7),{m,b}),only(false,false,false));at(off,38,2);
-        check(!wants(off,*no),"tắt bán: không bán");
+        told(off,*no,"main-outfit=BAG-FULL free=6 need=7 action=off\n");
         World junkless;auto none=configured(e::make_outfitter(award(9),{m,b}),here);at(junkless,38,2);
         junkless.put({goods(5,22,1,0),goods(7,128,5),goods(8,128,5)});
-        check(!wants(junkless,*none),"không có đồ thừa: không đi");
+        told(junkless,*none,"action=no-junk\n");
+    }
+    {   // Thiếu ô mà không tới được tiệm nào (không có cổng từ hang): báo, không đi.
+        auto d=data();c::QuestDef q;q.id=286;q.target_count=2;for(I i=0;i<7;++i)q.reward.items.push_back({186,1});d->quest_list[286]=q;
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),only(false,true,false));
+        w.bind(38,100,100,12,11,1,0,10,1000);w.now+=12000;w.put(sell_rows());
+        w.w().character.role.fields.emplace_back(26,s::Value{s::List{s::Value{s::Object{{1,n(33)},{2,n(286)},{3,n(2)}}}}});
+        std::ostringstream said;auto* old=std::cout.rdbuf(said.rdbuf());const bool turn=wants(w,*o);std::cout.rdbuf(old);
+        check(!turn&&said.str().find("action=no-shop\n")!=std::string::npos,"không có nơi bán: "+said.str());
     }
     {   // Cường hóa: đủ Huyền Tinh cho 100%, mở NPC dã luyện rồi gửi 50047.
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,true));

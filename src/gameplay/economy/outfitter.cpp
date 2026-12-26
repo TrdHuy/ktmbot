@@ -98,6 +98,7 @@ class GearOutfitter final : public Outfitter {
     // Nhiệm vụ đang làm theo server (RoleData 26 lúc vào game, rồi 125, 139, 156): để chừa đủ ô túi cho thưởng (#284).
     struct Quest{std::int64_t db=0,progress=0;};
     mutable std::map<int,Quest> quests_;
+    mutable std::string space_note_;   // trạng thái thiếu ô đã ghi log
     // Nơi được mua, cường hóa ở lần lập kế hoạch này: lượt mua đang mở (buy_gear_max_hops chặng) hoặc dịp town (map
     // đang đứng). any false: không mua, không cường hóa.
     struct Reach { bool any=false; std::map<int,int> hops; };
@@ -243,7 +244,7 @@ class GearOutfitter final : public Outfitter {
     void notice(const GameIo& io)const{
         if(!config_||!io.view.fresh_for(io.view.session))return;
         const auto& w=*io.view.server_state;const auto now=io.now_ms;
-        if(!seen_||!c::same_authority(*seen_,io.view.session)){seen_=io.view.session;load_quests(w);open_window("login");}
+        if(!seen_||!c::same_authority(*seen_,io.view.session)){seen_=io.view.session;load_quests(w);space_note_.clear();open_window("login");}
         const auto level=w.character.role.number(5),faction=w.character.role.number(4);
         const bool ready=config_->flag("ready_gate");
         if(seen_level_>=0&&level>seen_level_){open_window("level_up");if(ready)open_gate(signals_.hunt_task);}
@@ -543,12 +544,22 @@ class GearOutfitter final : public Outfitter {
         const auto& where=config_->choice("sell_where");
         const bool here_ok=info&&listed("sell_map_types",info->type);
         const auto free=purchase_detail::free_slots(w);
-        const bool blocked=free<reward_slots(),travel=where=="travel_to_shop"||blocked;
+        const auto need=reward_slots();
+        const bool blocked=free<need,travel=where=="travel_to_shop"||blocked;
+        // Thiếu ô nhận thưởng: ghi bot đang đi bán hay vì sao không bán được, mỗi khi đổi (dashboard đọc dòng này).
+        auto space=[&](const char* action){
+            std::string note;
+            if(blocked)note="free="+std::to_string(free)+" need="+std::to_string(need)+" action="+action;
+            if(!note.empty()&&note!=space_note_)std::cout<<"main-outfit=BAG-FULL "<<note<<"\n"<<std::flush;
+            space_note_=std::move(note);
+        };
+        if(!blocked)space("");
+        if(!config_->flag("sell")){space("off");return std::nullopt;}
         if(!here_ok&&!travel)return std::nullopt;
         if(free>=key("sell_free_slots")&&!blocked)return std::nullopt;
         const auto dbs=surplus(rows,who);
-        if(dbs.empty())return std::nullopt;
-        if(where=="here"&&here_ok){Job j;j.kind=Job::Kind::sell;j.map=map;j.dbs=dbs;return j;}
+        if(dbs.empty()){space("no-junk");return std::nullopt;}
+        if(where=="here"&&here_ok){space("selling");Job j;j.kind=Job::Kind::sell;j.map=map;j.dbs=dbs;return j;}
         std::optional<Job> best;float distance=std::numeric_limits<float>::max();
         if(here_ok)for(const auto& s:data_->services(c::NpcServiceKind::shop)){
             if(s.map!=map||s.npc<=0||skip_npc_.contains(s.npc))continue;
@@ -558,7 +569,7 @@ class GearOutfitter final : public Outfitter {
                 distance=d;Job j;j.kind=Job::Kind::sell;j.map=map;j.npc=s.npc;j.shop=s.shop;j.selections=s.selections;j.dbs=dbs;best=j;
             }
         }
-        if(best||!travel)return best;
+        if(best||!travel){if(best)space("selling");return best;}
         // Map được bán ít chặng cổng nhất (qua cổng tới map không phải phụ bản và đủ cấp); Mover tự kiểm đường thật.
         ktmcore::gameplay::MapGraph graph;
         for(const auto& g:data_->gates()){
@@ -576,6 +587,7 @@ class GearOutfitter final : public Outfitter {
             hops=path.size()-1;
             Job j;j.kind=Job::Kind::sell;j.map=s.map;j.npc=s.npc;j.shop=s.shop;j.selections=s.selections;j.dbs=dbs;best=j;
         }
+        space(best?"selling":"no-shop");
         return best;
     }
     // Đủ Huyền Tinh trong túi cho cost: ít viên nhất để floor(tổng / cost * 100) trong [min_prob, 120].
@@ -734,7 +746,7 @@ class GearOutfitter final : public Outfitter {
         }
         close_window(io.now_ms);
         if(gate_)close_gate(w,who,cats,owned,waiting);
-        if(config_->flag("sell"))if(auto j=plan_sell(w,rows,who))return j;
+        if(auto j=plan_sell(w,rows,who))return j;
         return std::nullopt;
     }
     // Đóng lượt sẵn sàng và ghi kết quả vào nhật ký (contract: main-outfit=READY ...). money: món tốt hơn có bán trong
