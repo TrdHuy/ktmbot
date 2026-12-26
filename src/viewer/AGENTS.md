@@ -78,7 +78,7 @@ Mỗi bản ghi: `[u8 loại][u32 LE độ dài nội dung][nội dung]`. Client
 
 | Loại | Tên | Nội dung | Khi nào |
 |---|---|---|---|
-| 16 | HELLO | rỗng | Ngay sau khi mở kết nối. Không gửi thì không bao giờ nhận loại 4 |
+| 16 | HELLO | rỗng | Ngay sau khi mở kết nối. Không gửi thì không bao giờ nhận loại 4. Hub trả ngay trạng thái lúc đó, `code` và `text` rỗng |
 | 17 | TAKE | vé điều khiển (ASCII) | Người chơi bấm **Điều khiển**, hoặc nối lại |
 | 18 | PACKET | `[u16 LE command][body]`, tối đa 16384 byte | Mỗi gói game khi đang điều khiển. Body như trước khi client đóng gói: không độ dài, checksum, ticks, XOR |
 | 19 | RETURN | rỗng | Người chơi bấm **Trả lại cho bot**, hoặc hủy lúc đang chờ |
@@ -97,6 +97,8 @@ và xử lý lần lượt sau đó, không đọc trước loại 4. Khi xử l
 - `state`: `bot`, `yielding`, `human`, `returning`. `mine`: người đang giữ hoặc đang xin là chính kết nối này.
 - `text` là câu tiếng Việt hiện nguyên văn cho người chơi; rỗng thì không hiện. `code` để client rẽ nhánh. Gặp `code` lạ thì chỉ hiện `text`.
 - Yêu cầu bị từ chối: chỉ người xin nhận, `mine` là false, `state` là trạng thái thật lúc đó, `code` là lý do.
+- Chờ kết quả TAKE: `mine` là true và `state = human` là được giao; chỉ `code` thuộc nhóm "Từ chối" với `mine` là false mới là bị từ chối.
+  Bản ghi khác (trả lời HELLO, hết lượt của người trước) thì chờ tiếp.
 
 | `code` | Khi nào | `text` |
 |---|---|---|
@@ -151,6 +153,19 @@ và xử lý lần lượt sau đó, không đọc trước loại 4. Khi xử l
 - Không nhận lại loại 1 cho gói của chính mình, nên client vẽ chuyển động và chiêu của mình như chơi thường, không cần lọc.
 - Nhận lệnh chuyển máy chủ (14000): bỏ qua, không mở kết nối khác. Nút thoát game và đổi nhân vật ẩn đi.
 - Các gói tự động mà chế độ xem đang chặn (nhận lời mời đội, danh sách gia tộc, 211...) được mở lại, vì lúc này client là người chơi.
+
+**Gói làm server cắt phiên.** Server đóng kết nối khi handler trả `RESULT_FAILED`. Nhân vật rời game và bot không tự vào lại, nên client phải tự
+chặn trước khi gửi:
+
+| Gói | Server cắt khi | Client phải làm |
+|---|---|---|
+| 45009 dùng chiêu | Chiêu không có trong bảng kỹ năng, hoặc **chưa học (cấp 0)** (`KT_TCPHandler_Skill.cs`, `ResponseUseSkill`). Bảng kỹ năng của 104 và 45000 có cả chiêu chưa học | Chỉ cho dùng chiêu có `SkillLevel` > 0 |
+| 50006 trả lời hội thoại | NPC không còn ở map của nhân vật, trừ hội thoại có NPC là -1 (`KT_TCPHandler_NPCAndItem.cs`, `ResponseNPCDialog`) | Đóng hội thoại ngay khi gửi 123 và khi NPC đó biến mất (409) |
+| 123 đổi map | `TeleportID` âm mà server không đòi đổi map (session chặn sẵn, trả `forbidden`); hoặc qua cổng mà map, tọa độ đích khác config cổng (`KT_TCPHandler_Map.cs`) | Lấy đích đúng từ config cổng; trả lời mỗi gói 162 một lần |
+| 128 mua | Không đủ 5 trường, hoặc số vượt kiểu int (`KT_TCPHandler_Shop.cs`) | Số lượng 1 đến 9999 |
+| 107, 112, 413, 128, 831 | Mã nhân vật khác nhân vật của phiên | Lấy mã từ 104 |
+
+Từ lúc gửi 123 tới lúc nhận 123, không gửi gói nào khác: server có thể đã ở map mới.
 
 **Hết lượt**
 
