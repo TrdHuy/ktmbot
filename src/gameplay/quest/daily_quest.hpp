@@ -65,6 +65,11 @@ protected:
     [[nodiscard]] const contracts::QuestDef* quest_of(int id)const;
     // Nhiệm vụ loại này đang làm theo gói server (125/139 hoặc RoleData 26). Server chỉ cho giữ một.
     [[nodiscard]] const Active* current()const;
+    // Cấp nhân vật còn trong khoảng của nhiệm vụ; ngoài khoảng thì server không tính tiến độ (IsTaskValid, ProcessTask.cs:87-97).
+    [[nodiscard]] static bool in_level_band(const contracts::QuestDef& q,const GameIo& io){
+        const auto level=io.view.server_state->character.role.number(5);
+        return level>=q.min_level&&(q.max_level<=0||level<=q.max_level);
+    }
     [[nodiscard]] static bool complete(const contracts::QuestDef& q,const Active& a){return q.target_count>0&&a.progress>=q.target_count;}
     [[nodiscard]] std::vector<contracts::NpcSpot> spots(int npc)const;      // chỗ đặt NPC đi được
     TickResult drive_mover(GameIo& io);
