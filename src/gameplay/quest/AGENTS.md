@@ -430,6 +430,122 @@ Mỗi dòng ghi một lần khi chuyển trạng thái. Dashboard giữ dòng `S
 
 Tiêu chí xong: `tests/too_strong_criteria_test.cpp` (`module_gameplay_quest_too_strong`). PR cài đặt thêm ca Nghĩa Quân vào `army_criteria_test.cpp`: để lại thì theo `army_unfit`.
 
+## Tự tổ đội hạ trùm chính tuyến (contract KiemTheMobile#318)
+
+Chỉ khi `boss_party` bật, có `Ports::squad` và `Ports::escort`. Nối sau bước `shelve` ở mục trên: đã nâng hết cỡ, đã đánh thử thật mà một mình vẫn quá 2 phút.
+Luật thuần ở `contract/boss_party.hpp`. Gom đội, vào đội, rời đội dùng lại `Squad` của Hải Tặc.
+
+**Ý chính:** ai kẹt trùm thì tới chỗ hẹn, lập đội với người đang đứng đó. Đội trưởng dẫn cả đội đi hạ trùm của mình, rồi nhường đội trưởng cho người kế. Đồng đội chỉ
+cần đi theo đội trưởng và đánh con trùm đội trưởng đang đánh, nên không bot nào phải báo cho bot nào mình kẹt con gì. Không chat, không danh sách tên.
+
+Server xử lý (`gameserver-306` `56475a6`):
+
+- Trùm chết: người đánh đòn cuối và mọi đồng đội cùng map, còn sống, cách xác không quá 2000 đều được gọi tính nhiệm vụ, cả loại giết quái lẫn loại nhặt đồ rơi
+  (`MonsterDeadHelper.cs:698-788`, `ProcessTask.cs:48-53`). Ai không giữ nhiệm vụ đó thì không được gì, kể cả người chưa tới. Đồ rơi thì mỗi người thử vận may riêng.
+- Đội tối đa 6 (`KTTeamManager.cs:17`). Chỉ đội trưởng đổi được đội trưởng, gói 50022, và map phải cho phép (`KT_TCPHandler_Team.cs:735-825`).
+- Trùm chính tuyến không tự đánh người đứng gần (`MonsterType` 0), sống lại sau 20 giây. Đứng cạnh chờ nhau được. Đây là số trong config lúc khảo sát, bot không dựa vào
+  để bỏ qua bước nào.
+
+### Khi nào cần đội, cần mấy người
+
+- Số người là `people_needed`. Chưa đánh chung lần nào trong chuyến thì coi ai cũng mạnh như mình: chỉ là đoán, tối đa 6. Đã đánh chung một trận thì tính theo tốc độ
+  thật của cả đội.
+- Chưa đủ người thì đội trưởng nhường lượt (`may_lead`). Hết hai vòng không ai có trùm để đánh thì tan đội. Mỗi bot về làm việc khác, chờ giờ hẹn sau.
+- Tính ra hơn 6 người là cả đội chưa đủ sức. Trùm vẫn để lại như #298: bot làm việc khác, train, lên cấp.
+
+### Gặp nhau
+
+1. **Giờ hẹn:** `boss_meeting`, cùng nhịp với Hải Tặc nhưng lệch nửa nhịp. Mặc định Hải Tặc hẹn đầu mỗi giờ, đội trùm hẹn giữa giờ, mỗi lần chờ tối đa 10 phút.
+2. **Chỗ hẹn:** cùng chỗ với đội Hải Tặc, tính từ GameData bằng cùng một hàm. Không tính ra được chỗ nào thì không gọi đội.
+3. **Ai tới:** bot đang kẹt trùm (`Retry::shelve`, đã đo thật) tới từ đầu giờ hẹn. Bot không kẹt trùm nào thì tới giúp, bắt đầu gom từ nửa sau (`Meeting::helpers`), để
+   người kẹt có chỗ trước. Bot chết, đang bận chờ server, hoặc đang ở đội khác thì không tới.
+4. **Gom:** `squad.gather` với `need = 2`, mọi cấp, `why = "main"`, tới `Meeting::until`. Một mình thì về.
+
+`meeting(io)` đúng từ lúc giờ hẹn mở mà bot cần đi, và suốt lúc ở trong đội. Lúc đó `ready()` cũng đúng.
+
+### Ai giúp ai
+
+- Bot đã qua nhiệm vụ vẫn đi giúp, vì server không cấm. Bot chưa tới nhiệm vụ đó cũng đi giúp được, nhưng không được tính trước.
+- Bot kẹt trùm mà đi cùng đội thì vừa giúp vừa chờ tới lượt mình: không tính vào mức giúp.
+- Bot không kẹt trùm nào thì chỉ giúp tối đa `boss_party_help_ms` trong 24 giờ gần nhất (`may_help`). Trong mức đó, giúp đội đứng trước việc của mình. Hết mức thì đánh
+  nốt trận đang dở rồi rời đội. Bộ nhớ chỉ có trong phiên.
+
+### Một chuyến đi
+
+1. **Đội trưởng** hỏi `may_lead` cho trùm mình đang kẹt.
+   - Không dẫn thì `squad.promote(next_leader)`. Không nhường được sau `social_retry_ms`, thử hai lần, hoặc map cấm, thì rời đội; server tự đưa người khác lên.
+   - Dẫn thì đi tới trùm như chính tuyến vẫn đi. Trả nhiệm vụ, nhận nhiệm vụ kế cũng đi như thường, cả đội theo sau. Nhiệm vụ kế lại là trùm quá sức thì đi luôn con đó;
+     không thì nhường đội trưởng.
+   - Nhiệm vụ kế là trùm chưa đánh thử lần nào thì trong chuyến này không cần đánh thử một mình trước: tính trước thấy quá mốc là đủ.
+2. **Thành viên** gọi `Ports::escort` mỗi nhịp. Không tự làm chính tuyến của mình, trừ trả nhiệm vụ vừa xong khi NPC ở cùng map và đội trưởng còn cách không quá 1500.
+3. **Chờ nhau:** đội trưởng đứng cạnh trùm chờ mọi người đang online cùng map, còn sống, cách trùm không quá `kTeamReach`. Quá `pirate_rally_ms` thì đánh nếu số người
+   có mặt vẫn đủ theo `may_lead`, không thì nhường lượt.
+4. **Đánh:** đội trưởng ra đòn trước, `HuntGoal::party` là số người có mặt, `trial = true`. Thành viên thấy trùm mất máu thì đánh cùng con đó (`leader_target`), cả đội
+   chỉ đánh một con. Đang đánh thì không ai rời trùm quá `kTeamReach`, trừ lúc chết.
+5. **Đánh mấy lần:** đánh lại tới khi nhiệm vụ của đội trưởng đủ. Người khác đang giữ cùng nhiệm vụ được tính luôn trong mỗi lần. Ai còn thiếu thì chờ lượt mình.
+
+### Khi có chuyện
+
+- **Một người chết:** những người còn lại đánh tiếp. Người chết hồi sinh theo luật của Sống sót rồi quay lại. Trùm chết lúc người đó vắng thì người đó không được tính, ghi
+  `MISSED`; đội trưởng bị vậy thì đánh con sau.
+- **Cả đội chết**, tức không ai còn sống trong 2000 quanh trùm suốt 10 giây: tính là thua, như Hải Tặc.
+- **Người ngoài đang đánh trùm** (trùm đã mất máu khi đội chưa ra đòn): không chen vào, chờ con sau. Đội đang đánh mà người ngoài lấy mất, nhiệm vụ không tăng: `STOLEN`,
+  không phải thua, đánh con sau. Chờ và mất tổng cộng quá `pirate_rally_ms` thì nhường lượt.
+- **Có người rời đội, rớt mạng:** hỏi lại `may_lead` với số người mới. Đang giữa trận thì đánh nốt theo mốc 2 phút.
+
+### Mốc 2 phút cho cả đội
+
+- Cùng luật của #298, nhưng tốc độ là máu trùm mất do cả đội đánh: tối đa 2 phút, lố 10 %, thấy không kịp thì dừng sớm nhất sau khoảng 20 giây.
+- Trận theo đội không tính vào sức riêng của bot (`combat/AGENTS.md`).
+- **Thua một lần thì đổi hướng:** ghi `TeamLoss`. Chỉ đánh lại con đó khi đông người hơn, tổng cấp cao hơn, hoặc chính mình mạnh lên. Trong lúc chờ, đội đi trùm của
+  người khác.
+- Con đã để lại khi đánh một mình (`GivenUp`) giữ nguyên, trừ khi nhiệm vụ xong.
+
+### Tan đội
+
+Mỗi bot tự rời (`squad.leave()`) khi một trong các điều sau đúng, và luôn đánh nốt trận đang dở:
+
+- hết `pirate_party_outing_ms`;
+- `party_round` là `over`;
+- đội còn một mình;
+- hết mức giúp (chỉ bot đi giúp);
+- `boss_party` hay `activity_main_quest` bị tắt.
+
+Rời xong thì `meeting` sai, bot chọn lại việc theo `activity_order` như trước.
+
+**Với Hải Tặc:** hai giờ hẹn không chồng nhau, vì schema đã buộc `pirate_party_every_ms` lớn hơn hai lần `pirate_party_wait_ms`. Đang trong chuyến nào thì đi hết chuyến đó,
+bỏ qua giờ hẹn kia. Hai hoạt động có hai `Squad` riêng, nên không ai rời nhầm đội của bên kia.
+
+**Tiền:** không tiêu đồng. Trong chuyến, `power_need()` trống nên không mở lượt đi mua đồ; bình và thức ăn vẫn mua theo Sống sót trước khi tới chỗ hẹn.
+
+### Dashboard và log
+
+`status().reason`, hiện ở cột Trạng thái:
+
+- Chờ giờ hẹn: câu "Để lại ..." của #298, thêm "Cần 4 người, hẹn lập đội sau 12 phút."
+- Đang gom: "Tìm đội hạ Vô Ưu Tử (418): có 2 người, cần 4. Gom thêm 6 phút."
+- Đội trưởng đi: "Dẫn đội 4 người đi hạ Vô Ưu Tử (418)." Chờ nhau: thêm "Đã tới 3/4 người."
+- Thành viên: "Đi cùng đội của ktt391b118 (6 người)." Bot đi giúp thêm: "Đã giúp 35 phút hôm nay, tối đa 2 giờ."
+- Thua: "Đội 4 người cần 2 phút 40 giây để hạ Vô Ưu Tử (418), tối đa 2 phút. Chờ đội đông hoặc mạnh hơn."
+
+```
+main-party=SEEK task=254 monster=418 need=4 until= name=Vô Ưu Tử
+main-party=SQUAD size= leader= levels= role=stuck|help
+main-party=LEAD task= monster= need= size= round=first|second name=
+main-party=RALLY present= size=
+main-party=START task= monster= party= name=
+main-party=WIN task= monster= party= took-ms= rate= name=
+main-party=LOSE task= monster= party= why=slow|healing|limit|wipe rate= need-ms= name=
+main-party=STOLEN|MISSED|DOWN task= monster=
+main-party=PASS to= reason=no-boss|need-more|lost-same|rally
+main-party=DISBAND reason=outing|over|alone|help-limit|config
+```
+
+`name=` luôn ở cuối dòng.
+
+Tiêu chí xong: `tests/boss_party_criteria_test.cpp` (`module_gameplay_quest_boss_party`), bật bằng `KTMBOT_BOSS_PARTY_CRITERIA`. PR cài đặt bỏ cờ và viết thêm ca cho `STOLEN`,
+`MISSED`, `DOWN`, có người rời đội, hết giờ chuyến đi.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

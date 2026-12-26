@@ -36,7 +36,8 @@ namespace ktmbot::contracts {
 // 14: người điều khiển bot (control_*; KiemTheMobile#294).
 // 15: tối đa bao lâu một con quái (hunt_max_kill_ms, hunt_probe_ms, hunt_kill_slack_percent; bỏ hunt_max_actions, weak_kill_ms;
 // KiemTheMobile#298).
-inline constexpr int kBehaviorSchemaVersion = 15;
+// 16: tự tổ đội hạ trùm chính tuyến (boss_party, boss_party_help_ms; KiemTheMobile#318).
+inline constexpr int kBehaviorSchemaVersion = 16;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false

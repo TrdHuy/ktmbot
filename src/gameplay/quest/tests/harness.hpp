@@ -37,6 +37,8 @@ struct Data final : c::GameData {
         std::vector<c::NpcService> o;for(auto& x:service_list)if(x.kind==kind)o.push_back(x);return o;}
     const c::ItemDef* item(int id)const override{auto it=item_list.find(id);return it==item_list.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{return chain;}
+    std::vector<int> quests_of_kind(int kind)const override{
+        std::vector<int> o;for(const auto& [id,q]:quests)if(q.kind==kind)o.push_back(id);return o;}
 };
 struct World {
     ktmcore::session::Receiver receiver;

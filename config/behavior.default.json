@@ -134,6 +134,8 @@
   "journal_max_mb": 64,
   "party_mode": "off",
   "party_partner": [],
+  "boss_party": false,
+  "boss_party_help_ms": 7200000,
   "follow_leader": false,
   "follow_distance": 300,
   "follow_cross_map": true,

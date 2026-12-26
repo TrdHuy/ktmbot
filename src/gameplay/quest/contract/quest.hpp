@@ -2,6 +2,7 @@
 
     #include "../../../../libs/gametypes/src/contract/ports.hpp"
     #include <cstdint>
+    #include <functional>
     #include <memory>
     #include <string>
     #include <vector>
@@ -13,7 +14,10 @@
     // nhiệm vụ đó dừng với lý do "chưa có Gatherer".
     struct Ports { Mover& mover; Hunter& hunter; Buyer& buyer; Builder& builder; ClickClock& clicks;
                    Crafter* crafter = nullptr; Gatherer* gatherer = nullptr;
-                   Squad* squad = nullptr; };   // squad: Hải Tặc gom đội; nullptr thì chỉ chơi một mình
+                   Squad* squad = nullptr;   // Hải Tặc và chính tuyến gom đội, mỗi hoạt động một Squad riêng; nullptr thì chỉ chơi một mình
+                   // KiemTheMobile#318: đi theo đội trưởng một nhịp, sang map khác cũng theo; bộ não nối với social::Follower::escort. idle: đã ở
+                   // gần. Rỗng thì chính tuyến không gọi đội và không đi giúp.
+                   std::function<contracts::TickResult(GameIo&)> escort; };
     [[nodiscard]] std::unique_ptr<Activity> make_main_quest(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                             Ports ports);
     // TaskType nào đã có handler. Test độ phủ dùng hàm này với toàn bộ chính tuyến trong GameData.
