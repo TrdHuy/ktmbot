@@ -93,7 +93,7 @@ Bộ não gọi `set_mana_need(Hunter::mana_need(io))` ở mỗi nhịp.
 - **`cheapest` mà bằng giá thì lấy món hồi nhiều hơn**. Năm loại thức ăn đều giá 1 bạc, hiện bot cấp 52 vẫn mua loại cấp 1 (hồi 15) dù được dùng loại cấp 50
   (hồi 45).
 - **`revive_per_hour`**: đủ số lần trong một giờ thì vẫn hồi sinh về thành ngay, `resting(io)` trả true tới khi số lần trong một giờ gần nhất xuống dưới mức.
-  Log `main-recovery=REST until-ms=<ms>` một lần khi bắt đầu nghỉ. Không còn dòng `hourly revival limit reached` với bot nằm chết.
+  Log `main-recovery=REST until-ms=<số ms còn phải nghỉ>` một lần khi bắt đầu nghỉ. Không còn dòng `hourly revival limit reached` với bot nằm chết.
 - **`revive_max`**: đếm số lệnh gửi cho một lần chết, sống lại thì về 0. Hết thì một giờ sau thử tiếp.
 
 Tiêu chí xong: `tests/stronger_criteria_test.cpp` (`module_gameplay_survival_stronger`).
