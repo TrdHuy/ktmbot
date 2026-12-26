@@ -68,6 +68,8 @@ public:
         denied_.insert(id);
         if(hunt_.assigned==id)hunt_.assigned=-1;
     }
+    // #276: đánh đúng con này ở lần chọn sau, kể cả khi vừa bị bỏ.
+    void focus(geo::ActorId id){denied_.erase(id);hunt_.assigned=id;}
     // Selection alone must not remember a candidate whose action was rejected.
     void admitted(geo::ActorId id){hunt_.assigned=id>0?id:-1;}
     void confirmed_dead(geo::ActorId id,const contracts::SessionIdentity& authority){
@@ -214,6 +216,7 @@ class HuntReceipt {
     bool bullet_open_=false,other_hit_=false;
     // #267: lúc muộn nhất server còn giữ đạn đuổi mục tiêu hoặc đạn đứng yên của đòn; 0 khi không biết hạn của đạn đó.
     std::uint64_t open_until_=0,other_at_=0;bool open_unknown_=false;
+    std::int64_t other_=0;   // con khác hứng đòn đầu tiên (#276)
     std::optional<ktmcore::protocol::Hit> rejected_;   // kết quả đòn làm hỏng biên nhận (#247): để log loại, sát thương, máu
     void invalidate(const char* why,const ktmcore::protocol::Hit* hit=nullptr){
         invalid_=true;reason_=why;if(hit)rejected_=*hit;
@@ -250,7 +253,7 @@ public:
     void begin(const CastCommand& cast){
         authority_=cast.request.session;target_=cast.target;deadline_=cast.request.deadline_monotonic_ms;
         ack_.reset();hit_.reset();rejected_.reset();ack_at_.reset();fell_at_.reset();bullets_.clear();
-        open_until_=other_at_=0;open_unknown_=false;own_.clear();bursts_.clear();early_.clear();ignored_.reset();
+        open_until_=other_at_=0;open_unknown_=false;other_=0;own_.clear();bursts_.clear();early_.clear();ignored_.reset();
         invalid_=own_action_=missed_dead_=bullet_open_=other_hit_=false;reason_="awaiting cast receipt";
     }
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority,
@@ -342,7 +345,7 @@ private:
             if(h.target==target_)ignored_=h;
             return;
         }
-        if(h.target!=target_){if(!other_hit_)other_at_=now;other_hit_=true;return;}
+        if(h.target!=target_){if(!other_hit_){other_at_=now;other_=h.target;}other_hit_=true;return;}
         if(poison_beside(h,now,earlier))return;
         accept(h);
     }
@@ -439,6 +442,8 @@ public:
         const auto settle=other_hit_&&!own_.empty()&&!struck?basic_attack_action_gap_ms():death_settle_ms;
         return now>=end&&now-end>=settle?why:nullptr;
     }
+    // Con quái khác đã hứng đòn này (0: không có).
+    std::int64_t other()const{return other_;}
     bool fallen()const{return fell_at_.has_value();}
     bool own_action()const{return own_action_;}
     std::size_t bullets()const{return bullets_.size();}
