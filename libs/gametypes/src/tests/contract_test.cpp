@@ -34,7 +34,7 @@ static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorF
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 15);
+static_assert(kBehaviorSchemaVersion == 16);
 // Contract thú cưỡi (KiemTheMobile#287): Rider là interface; món không phải ngựa có ride_speed 0; Mover, Hunter giả cũ vẫn dựng được.
 static_assert(std::is_abstract_v<ktmbot::gameplay::Rider> && std::is_base_of_v<Capability, ktmbot::gameplay::Rider>);
 static_assert(ItemDef{}.ride_speed == 0);
@@ -56,6 +56,10 @@ static_assert(!ktmbot::gameplay::HuntGoal{}.special);
 static_assert(std::is_abstract_v<ktmbot::gameplay::Squad>);
 static_assert(!ktmbot::gameplay::SquadView{}.in_team && !ktmbot::gameplay::SquadView{}.complete);
 static_assert(std::is_same_v<decltype(ktmbot::contracts::MonsterSpawn::max_hp), std::int64_t>);
+// Contract đội hạ trùm chính tuyến (KiemTheMobile#318): mặc định là đánh một mình; Hunter, Squad, Activity giả cũ vẫn dựng được.
+static_assert(ktmbot::gameplay::HuntGoal{}.party == 1 && ktmbot::gameplay::TooStrong{}.party == 1);
+static_assert(std::is_same_v<decltype(&ktmbot::gameplay::Squad::promote), bool (ktmbot::gameplay::Squad::*)(std::int64_t)>);
+static_assert(std::is_same_v<decltype(&ktmbot::gameplay::Activity::meeting), bool (ktmbot::gameplay::Activity::*)(const GameIo&) const>);
 // Contract nhat-ky-bot: sổ nhật ký là interface; tên loại cố định cho file và dashboard.
 static_assert(std::is_abstract_v<BotJournal> && std::is_abstract_v<JournalBook>);
 static_assert(journal_kind_name(JournalKind::session) == "session" && journal_kind_name(JournalKind::decision) == "decision" &&

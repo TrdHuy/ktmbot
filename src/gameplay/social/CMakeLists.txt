@@ -51,3 +51,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_social_squad_criteria COMMAND ktmbot-gameplay-social-squad-test)
 endif()
+# Phần của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318) nằm trong squad_criteria_test.cpp và b6_criteria_test.cpp; PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_BOSS_PARTY_CRITERIA)
+  target_compile_definitions(ktmbot-gameplay-social-squad-test PRIVATE KTMBOT_BOSS_PARTY_CRITERIA)
+  target_compile_definitions(ktmbot-gameplay-social-b6-test PRIVATE KTMBOT_BOSS_PARTY_CRITERIA)
+endif()

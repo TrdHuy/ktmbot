@@ -75,6 +75,7 @@ struct TooStrong {
     int count = 0;                    // lần thứ mấy trong phiên Hunter từ chối quái, chỉ tăng
     double usual = 0;                 // tốc độ đo được trên quái khác lúc đó (PowerState::rate); 0 là chưa có. So với rate để biết con này
                                       // khó đánh hơn quái thường bao nhiêu
+    int party = 1;                    // HuntGoal::party của trận đó. Lớn hơn 1: rate là của cả đội, không nói gì về sức riêng của bot
 };
 // Tình trạng sức mạnh, bộ não tính ở mỗi nhịp rồi đưa cho mọi hoạt động.
 struct PowerState {
@@ -92,8 +93,10 @@ struct PowerState {
 // rồi gọi stop) và fight_ms trả 0. false: đúng như trước.
 // KiemTheMobile#298: trial = true là đánh thử: bỏ qua phần tính trước (kể cả đã từ chối con này), quên thời gian đã đánh cũ, vẫn dừng
 // theo luật lúc đang đánh.
+// KiemTheMobile#318: party là số người cùng đội đang đánh con này, kể cả mình; 1 là một mình. Lớn hơn 1 thì vẫn theo luật lúc đang đánh, với tốc
+// độ là của cả đội. Trận đó không vào mẫu của usual_rate, và bị dừng thì không làm Hunter từ chối con đó khi bot đánh một mình.
 struct HuntGoal { int map = 0; int monster = 0; int kills = 0; int drop_item = 0; int drop_count = 0; std::string why;
-                  bool special = false; bool trial = false; };
+                  bool special = false; bool trial = false; int party = 1; };
 class Hunter : public Capability {
 public:
     // false: không săn được mục tiêu này lúc này, lý do ở status().reason. Do quái quá sức (KiemTheMobile#298) thì too_strong() có
@@ -107,6 +110,9 @@ public:
     [[nodiscard]] virtual PowerMark power_mark(const GameIo& io) const { (void)io; return {}; }
     // KiemTheMobile#298: tốc độ hạ quái đo được ở tình trạng sức mạnh hiện tại (loss_rate); 0 khi chưa đủ mẫu.
     [[nodiscard]] virtual double usual_rate() const { return 0; }
+    // KiemTheMobile#318: tốc độ mất máu của quái ở trận theo đội gần nhất (HuntGoal::party > 1), thắng hay bị dừng; 0 khi chưa có trận nào đủ
+    // hunt_probe_ms. Quái chết sớm hơn thì tính trên cả trận.
+    [[nodiscard]] virtual double team_rate() const { return 0; }
     // Contract trang-bi-theo-cap: đã đánh mục tiêu hiện tại bao lâu (now_ms trừ lúc server nhận đòn đầu tiên vào mục
     // tiêu đó). 0 khi không có mục tiêu, mục tiêu vừa chết, bị đổi hoặc bỏ, hay chưa có đòn nào được nhận, và khi HuntGoal::special. Từ
     // KiemTheMobile#298 không còn là dấu hiệu bot yếu (đã bỏ khóa weak_kill_ms).
@@ -230,6 +236,10 @@ public:
     [[nodiscard]] virtual SquadView view(const GameIo& io) const = 0;
     // Thôi gom, và rời đội (50025) nếu đội đó do gather lập hoặc vào. Không bao giờ rời đội có từ trước.
     virtual void leave() = 0;
+    // KiemTheMobile#318: nhường đội trưởng cho role (gói 50022, nhịp tick sau mới gửi). Xong khi bảng đội của server đổi đội trưởng. false và
+    // không gửi gì khi: không ở đội do gather lập, mình không phải đội trưởng, role không có trong đội, đang chờ server, hoặc map không cho đổi
+    // đội trưởng (MapInfo::team.change_leader). Thân mặc định cho Squad giả của test.
+    virtual bool promote(std::int64_t role) { (void)role; return false; }
 };
 
 // Phát triển nhân vật: vào phái, cộng điểm tiềm năng và điểm kỹ năng theo nhánh. Phái, nhánh, trọng số và dịch vụ
@@ -304,6 +314,9 @@ public:
     // KiemTheMobile#298: con quái hoạt động này đang phải dừng vì quá sức; nullopt khi không có. Có giá trị suốt lúc đang nâng sức mạnh và lúc
     // đã để con đó lại, tới khi được đánh lại hoặc nhiệm vụ xong. Thân mặc định cho hoạt động không săn quái.
     [[nodiscard]] virtual std::optional<TooStrong> power_need() const { return {}; }
+    // KiemTheMobile#318: hoạt động có hẹn với đội ở nhịp này: đang trong đội nó lập, hoặc đang giờ hẹn mà nó cần đi. Bộ não cho nó chạy trước mọi
+    // hoạt động khác, bất kể activity_order, vì đồng đội chỉ chờ có hạn. true thì ready cũng true. Thân mặc định: không bao giờ có hẹn.
+    [[nodiscard]] virtual bool meeting(const GameIo& io) const { (void)io; return false; }
 };
 
 } // namespace ktmbot::gameplay

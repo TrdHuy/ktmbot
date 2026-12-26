@@ -41,6 +41,9 @@ target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 # Tiêu chí xong của contract tối đa bao lâu một con quái (KiemTheMobile#298, src/gameplay/combat/AGENTS.md). Chưa cài đặt nên mặc định
 # tắt; PR cài đặt bỏ cờ này để các test chạy ở mọi lần build.
 option(KTMBOT_KILL_TIME_CRITERIA "Build test tiêu chí của contract tối đa bao lâu một con quái" OFF)
+# Tiêu chí xong của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318, src/gameplay/quest/AGENTS.md). Phần của combat nằm trong test của
+# KTMBOT_KILL_TIME_CRITERIA nên cần cả hai cờ khi cờ kia chưa bỏ.
+option(KTMBOT_BOSS_PARTY_CRITERIA "Build test tiêu chí của contract tự tổ đội hạ trùm chính tuyến" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")

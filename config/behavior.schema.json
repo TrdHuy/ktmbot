@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 15,
+  "x-version": 16,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -151,22 +151,22 @@
     "pirate_party_every_ms": {
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 600000, "maximum": 86400000, "x-unit": "ms",
       "x-label": "Bao lâu hẹn nhau một lần",
-      "description": "Giờ hẹn là các mốc chia hết cho khoảng này trên đồng hồ của máy chạy bot, nên mọi bot cùng máy tới cùng lúc mà không cần báo nhau. Ngoài giờ hẹn bot làm hoạt động khác."
+      "description": "Giờ hẹn là các mốc chia hết cho khoảng này trên đồng hồ của máy chạy bot, nên mọi bot cùng máy tới cùng lúc mà không cần báo nhau. Ngoài giờ hẹn bot làm hoạt động khác. Đội hạ trùm chính tuyến (boss_party) dùng chung khóa này nhưng hẹn lệch nửa nhịp, để hai loại đội không lẫn nhau."
     },
     "pirate_party_wait_ms": {
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
       "x-label": "Chờ đủ người bao lâu",
-      "description": "Từ mốc hẹn, bot gom người trong khoảng này. Hết giờ mà chưa đủ người thì giải tán, về làm việc khác tới mốc hẹn sau."
+      "description": "Từ mốc hẹn, bot gom người trong khoảng này. Hết giờ mà chưa đủ người thì giải tán, về làm việc khác tới mốc hẹn sau. Đội hạ trùm chính tuyến (boss_party) dùng chung khóa này."
     },
     "pirate_party_outing_ms": {
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 600000, "maximum": 14400000, "x-unit": "ms",
       "x-label": "Một chuyến đi săn tối đa",
-      "description": "Từ lúc đội đủ người. Quá khoảng này thì không nhận nhiệm vụ mới, đánh nốt trận đang dở, trả rồi rời đội."
+      "description": "Từ lúc đội đủ người. Quá khoảng này thì không nhận nhiệm vụ mới, đánh nốt trận đang dở, trả rồi rời đội. Đội hạ trùm chính tuyến (boss_party) dùng chung khóa này."
     },
     "pirate_rally_ms": {
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 30000, "maximum": 1800000, "x-unit": "ms",
       "x-label": "Chờ nhau trước khi đánh",
-      "description": "Tới gần hải tặc thì đứng ngoài tầm đuổi của nó chờ đồng đội. Hết khoảng này thì đánh nếu số người có mặt vẫn đủ, không đủ thì giải tán."
+      "description": "Tới gần hải tặc thì đứng ngoài tầm đuổi của nó chờ đồng đội. Hết khoảng này thì đánh nếu số người có mặt vẫn đủ, không đủ thì giải tán. Đội hạ trùm chính tuyến (boss_party) dùng chung khóa này."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",
@@ -762,6 +762,16 @@
       "description": "Tên nhân vật cần mời (lead) hoặc nhận lời mời từ (join), tối đa 5 vì đội tối đa 6 người (KTTeamManager.MaxTeamSize). Rỗng là chưa chọn; party_mode khác off mà rỗng thì tổ đội không làm gì và báo lý do.",
       "items": {"type": "string", "pattern": "^[^\\s,]{1,64}$"},
       "uniqueItems": true, "minItems": 0, "maxItems": 5
+    },
+    "boss_party": {
+      "type": "boolean", "x-group": "to_doi", "x-kind": "behavior",
+      "x-label": "Tự tổ đội hạ trùm chính tuyến",
+      "description": "Bật thì bot gặp trùm nhiệm vụ chính tuyến mà một mình không hạ kịp trong hunt_max_kill_ms, dù đã nâng hết cỡ, sẽ tới chỗ hẹn vào giờ hẹn để lập đội rồi cùng đánh. Bot không kẹt trùm nào thì tới giúp trong mức boss_party_help_ms. Chỉ dùng thao tác đội của game, không có danh sách tên, không tốn đồng. Giờ hẹn theo pirate_party_every_ms và pirate_party_wait_ms, lệch nửa nhịp so với Hải Tặc. Tắt thì bot không gọi đội và không đi giúp."
+    },
+    "boss_party_help_ms": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 0, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Đi giúp đội tối đa trong 24 giờ",
+      "description": "7200000 là 2 giờ. Tính cả lúc chờ ở chỗ hẹn, đi đường và đánh, chỉ trong lúc bot không kẹt trùm nào của mình. Hết mức thì bot rời đội sau trận đang đánh và về làm việc của mình. 0 là chỉ gọi đội cho mình, không đi giúp."
     },
     "follow_leader": {
       "type": "boolean", "x-group": "to_doi", "x-kind": "behavior",
