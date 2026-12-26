@@ -46,3 +46,7 @@ a.button{display:inline-block;border:1px solid var(--line);border-radius:7px;pad
 .journal .j-kind{flex:0 0 84px;color:var(--muted)}.journal .j-event{flex:0 0 auto;font-weight:600}.journal .j-text{min-width:0}
 .journal .j-session{font-weight:700}.journal .j-error,.journal .j-error .j-kind{color:var(--bad)}.journal-panel .filters button{padding:4px 10px;min-height:32px}
 .stuck .history{list-style:none;padding:0;margin:6px 0;font-size:.9em;overflow-wrap:anywhere}.stuck input{flex:1;min-width:0;max-width:420px}.stuck p{margin:4px 0}
+.client main{max-width:640px}.client h2{overflow-wrap:anywhere}#latest h2{font-size:26px}.client .notes{white-space:pre-line;overflow-wrap:anywhere}.client ol{padding-left:22px;margin:8px 0 0}.client li{margin-bottom:6px}
+.client a.download{display:block;text-align:center;font-size:18px;font-weight:600;padding:12px;margin:16px 0;background:var(--accent);border-color:var(--accent);color:var(--card)}.client a.download:hover{background:var(--accent);filter:brightness(1.1)}
+.client details p{overflow-wrap:anywhere}.client summary{cursor:pointer;padding:11px 0}.client .group{margin-top:10px}#qr svg{display:block;width:200px;max-width:100%;margin:12px auto 8px}#address{text-align:center;overflow-wrap:anywhere}
+header h1,#client-link{white-space:nowrap;flex:none}

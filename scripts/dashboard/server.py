@@ -2,6 +2,7 @@
 """Web dashboard for ktmbot processes. Standard library only; see README.md."""
 import behavior
 import argparse
+import client_release
 import hmac
 import http.client
 import ipaddress
@@ -9,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import ssl
@@ -18,11 +20,14 @@ import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from cluster import Cluster, Refused, Rejected
+import qr
 import watch
 from collector import BOT_ID, JOURNAL_KINDS, Runs, TRACE_DOWNLOAD, xml_names, xml_values
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-          '/style.css': ('style.css', 'text/css')}
+          '/style.css': ('style.css', 'text/css'),
+          '/client': ('client.html', 'text/html'), '/client.js': ('client.js', 'text/javascript')}
+DOWNLOAD_STALL = 120    # giây chờ mỗi khối 64 KiB khi tải APK; máy tester chậm hoặc chập chờn vẫn tải tiếp được
 
 
 class App:
@@ -60,6 +65,7 @@ class App:
             raise ValueError('content_origin phải là URL http hoặc https')
         self.watch = watch.Watch(self, place(folder) if folder else None, spec.get('web_globals', {}),
                                  spec.get('web_isolation') is True)
+        self.releases = client_release.from_config(path)
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
         names = lambda key, tag, attribute: xml_names(place(spec[key]) if spec.get(key) else None, tag, attribute)
         self.names = {'tasks': names('tasks_file', 'Task', 'Title'), 'maps': names('maps_file', 'Map', 'Name')}
@@ -244,13 +250,19 @@ class Handler(BaseHTTPRequestHandler):
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != 'HEAD':
+            self.wfile.write(data)
 
     def do_GET(self):
         self.handle_request(self.read)
 
     def do_POST(self):
         self.handle_request(self.write)
+
+    def do_HEAD(self):
+        if not self.path.startswith('/client/apk/'):
+            return self.send_error(501)
+        self.handle_request(self.read)
 
     def handle_request(self, action):
         try:
@@ -386,6 +398,71 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             connection.close()
 
+    def client_releases(self):
+        """Danh sách bản client, kèm mã QR của trang /client theo đúng địa chỉ đang mở."""
+        store = self.app.releases
+        secure = getattr(self.server, 'secure', False) or self.headers.get('X-Forwarded-Proto') == 'https'
+        page = f"{'https' if secure else 'http'}://{self.headers['Host']}/client"
+        try:
+            grid = qr.matrix(page)
+            code = {'size': len(grid), 'path': qr.svg_path(grid)}
+        except ValueError:
+            code = None
+        self.reply(200, {'configured': store is not None, 'releases': store.list() if store else [], 'page': page, 'qr': code})
+
+    def client_apk(self, name):
+        """GET/HEAD /client/apk/<mã bản>: truyền theo khối, có ETag và Range một khoảng để điện thoại tải tiếp."""
+        store = self.app.releases
+        row = store.get(name) if store else None
+        if row is None:
+            return self.reply(404, {'error': 'Không có bản này'})
+        if row['withdrawn']:
+            return self.reply(410, {'error': f"Bản này đã ngừng dùng: {row['withdrawn']}"})
+        try:
+            stream = (store.dir / name / client_release.APK).open('rb')
+        except OSError:
+            return self.reply(404, {'error': 'Không có bản này'})
+        with stream:
+            size, tag = os.fstat(stream.fileno()).st_size, f'"{row["sha256"]}"'
+            if size != row['size']:
+                raise Refused('File của bản này bị hỏng, hãy báo người đăng bản')
+            first, last, status = 0, size - 1, 200
+            asked = re.fullmatch(r'bytes=([0-9]{0,18})-([0-9]{0,18})', self.headers.get('Range', '').strip())
+            if asked and any(asked.groups()) and self.headers.get('If-Range', tag) == tag:
+                start, end = asked.groups()
+                first = int(start) if start else max(size - int(end), 0)
+                last = min(int(end), size - 1) if start and end else size - 1
+                status = 206 if first <= last else 416
+                if start and end and int(end) < int(start):    # khoảng viết sai thì bỏ qua, gửi cả file
+                    first, last, status = 0, size - 1, 200
+            if tag in self.headers.get('If-None-Match', ''):
+                status = 304
+            # Chrome chỉ tải tiếp khi phản hồi là HTTP/1.1; vẫn đóng kết nối sau mỗi lượt như các trang khác.
+            self.protocol_version = 'HTTP/1.1'
+            self.send_response(status)
+            for key, value in (('ETag', tag), ('Accept-Ranges', 'bytes'), ('Cache-Control', 'no-cache'),
+                               ('X-Content-Type-Options', 'nosniff'), ('Connection', 'close')):
+                self.send_header(key, value)
+            if status in (206, 416):
+                self.send_header('Content-Range', f'bytes {first}-{last}/{size}' if status == 206 else f'bytes */{size}')
+            left = last - first + 1 if status in (200, 206) else 0
+            if status != 304:
+                self.send_header('Content-Length', str(left))
+            if left:
+                self.send_header('Content-Type', 'application/vnd.android.package-archive')
+                self.send_header('Content-Disposition', f'attachment; filename="Wayfarer-{row["version"]}.apk"')
+            self.end_headers()
+            if self.command == 'HEAD':
+                return
+            self.connection.settimeout(DOWNLOAD_STALL)
+            stream.seek(first)
+            try:
+                while left and (chunk := stream.read(min(left, 1 << 16))):
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except OSError:    # tester hủy tải hoặc mất mạng: đã gửi header nên không trả lỗi JSON được nữa
+                pass
+
     def read(self, url):
         if url.path.startswith('/content/'):
             return self.content_proxy(url)
@@ -395,6 +472,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.watch_page(url.path[12:])
         if url.path.startswith('/game/'):
             return self.game_file(unquote(url.path[6:]))
+        if url.path.startswith('/client/apk/'):
+            return self.client_apk(url.path[12:])
+        if url.path == '/api/client-releases':
+            return self.client_releases()
         if url.path in STATIC:
             name, kind = STATIC[url.path]
             return self.reply(200, (Path(__file__).parent / 'static' / name).read_bytes(), kind)
