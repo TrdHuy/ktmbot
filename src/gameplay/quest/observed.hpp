@@ -1,5 +1,6 @@
 #pragma once
 #include "engine.hpp"
+#include "../../../libs/gametypes/src/contract/game_data.hpp"
 #include <ktmcore/session/world.hpp>
 #include <map>
 #include <limits>
@@ -17,6 +18,11 @@ template<class T> const T* get(const Object& object,int key){
 inline std::int64_t number(const Object& o,int key,std::int64_t fallback=0){
     if(auto n=get<std::int64_t>(o,key))return *n;return fallback;
 }
+}
+// Map này có chỗ quái đó xuất hiện: không thì việc săn mở đầu bằng một chặng đi sang map khác.
+inline bool spawns_on(const contracts::GameData& data,int map,int monster){
+    const auto all=data.spawns(monster);
+    return std::any_of(all.begin(),all.end(),[&](const auto& s){return s.map==map;});
 }
 struct ObservedMenu {
     npc::Dialog dialog;

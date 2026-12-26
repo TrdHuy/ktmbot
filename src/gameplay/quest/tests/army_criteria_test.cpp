@@ -223,6 +223,14 @@ int main(){try{
         check(!r.mover.goals.empty()&&r.mover.goals.back().map==8&&r.mover.goals.back().at.x==200,"đi tới NPC Nghĩa Quân ở map 8");
         check(r.sent.empty(),"đang đi thì không gửi gói");
     }
+    {   // Đang săn dở lúc vào game hoặc lúc nhận lại nhân vật: báo focus trước, nhịp quyết định sau mới giao Hunter (Sống sót kịp mua thức ăn).
+        Rig r(data(),"",8,205,200,active(77,7000,3));
+        (void)r.tick();
+        const auto f=r.army->focus();
+        check(r.hunter.goals.empty()&&f&&f->task==7000&&!f->ready,"nhịp đầu: chỉ báo đang săn, chưa đi");
+        (void)r.tick();
+        check(r.hunter.goals.size()==1&&r.hunter.goals[0].monster==2222,"nhịp sau: giao Hunter");
+    }
     {   // Nhận, săn, trả, rồi nhận tiếp.
         Rig r(data());
         check(r.tick_until_sent(0)&&r.sent.back()==50004&&r.intents.back()=="army.talk","đứng cạnh NPC: bấm NPC (50004)");

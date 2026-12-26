@@ -32,7 +32,7 @@ class GroundLooter final : public Looter {
     static constexpr std::uint64_t bag_rewrite_guard_ms=7000,bag_rewrite_overdue_ms=12000;
     std::uint64_t bag_bound_at_=0;
     bool bag_rewritten_=false;
-    contracts::SessionIdentity bound_;
+    contracts::SessionIdentity bound_,rewritten_in_;   // rewritten_in_: phiên của gói 237 cuối, có thể tới trước nhịp đầu (bộ não phát lại)
     bool moving_=false,pending_drop_=false,failed_=false;
     std::int64_t approach_drop_=0;   // đồ rơi Mover đang đi tới
     std::string reason_,last_block_;
@@ -100,7 +100,7 @@ public:
         if(!data_)return TickResult::idle;   // không có dữ liệu server: không biết món nào là trang bị, số chồng: nghỉ
         const auto& view=io.view;const auto now=io.now_ms;
         if(view.fresh_for(view.session)&&!contracts::same_authority(bound_,view.session)){
-            bound_=view.session;bag_bound_at_=now?now:1;bag_rewritten_=false;
+            bound_=view.session;bag_bound_at_=now?now:1;bag_rewritten_=contracts::same_authority(rewritten_in_,view.session);
             // Core chỉ giữ gói rơi của vật phẩm có trong danh mục (Population::receive 147): nạp mọi ItemDef.
             for(const auto& item:data_->items())io.receiver.world.items.insert(item.id);
         }
@@ -138,7 +138,7 @@ public:
         return action.handled?TickResult::working:TickResult::idle;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
-        if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;}
+        if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;rewritten_in_=io.view.session;}
         if(io.view.server_state)session_.observe(frame.command,ev,*io.view.server_state,io.view.session,io.now_ms,frame.body);
     }
     void interrupted(const contracts::FinishIntent& finish)override{bound_={};session_.interrupted(finish);}

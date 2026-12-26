@@ -6,6 +6,7 @@
 #include "fake_game_data.hpp"
 #include <algorithm>
 #include <fstream>
+#include <functional>
 #include <set>
 #include <iostream>
 #include <sstream>
@@ -16,7 +17,7 @@ namespace c=ktmbot::contracts;
 namespace g=ktmbot::gameplay;
 namespace s=ktmcore::serialization;
 using I=std::int64_t;
-constexpr int quest_id=117,next_quest=118,npc=3583,other_npc=3584,town=35,food_item=128;
+constexpr int quest_id=117,next_quest=118,npc=3583,other_npc=3584,town=35,food_item=128,far_quest=119,field=36;
 static void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
 static std::string slurp(const std::string& p){std::ifstream in(p,std::ios::binary);std::ostringstream t;t<<in.rdbuf();return t.str();}
 
@@ -30,6 +31,10 @@ static std::shared_ptr<ktmbot::tests::FakeGameData> game(){
     // Nhiệm vụ kế tiếp nhận ở NPC khác: nhìn đích của gói đi là biết bot đang làm nhiệm vụ nào.
     q.id=next_quest;q.prev=quest_id;q.next=0;q.accept_npc=q.finish_npc=other_npc;d->quests[next_quest]=q;
     d->npc_spots.push_back({town,other_npc,{500,600}});d->chain={quest_id,next_quest};
+    // Chỉ có khi role đang làm sẵn: săn ở map khác, qua cổng (100,600).
+    q.id=far_quest;q.prev=0;q.target_map=field;q.target_id=2202;d->quests[far_quest]=q;
+    d->add_map(field);d->monsters.push_back({field,2202,5,"Quái xa",true,{{{300,300},100,5}}});
+    d->gate_list.push_back({town,1,{100,600},50,field,{100,100}});
     // Thôn: ngồi hồi được, chết thì hồi sinh về đúng thôn này; có NPC bán thức ăn bằng bạc khóa.
     d->maps[town].type="village";d->villages={{town,{100,300}}};
     c::ItemDef food;food.id=food_item;food.genre=17;food.buff=100020;food.consumed=true;food.stack=50;
@@ -106,6 +111,12 @@ struct Driver {
     void bag(int db,int count){
         receiver.world.goods.storage.replace(0,{s::Object{{1,{I(db)}},{2,{I(food_item)}},{3,{I(-1)}},{4,{I(0)}},{7,{I(0)}},{9,{I(count)}},{10,{I(1)}},{11,{I(0)}}}});
     }
+    void drop(I id){   // đồ của mình rơi ngay chỗ đứng
+        const auto& role=receiver.world.character.role;
+        const auto raw=s::encode_message(*schema,"new_goods_pack_data",{{1,{I(17)}},{2,{id}},{3,{role.number(13)}},{4,{role.number(14)}},
+            {5,{I(food_item)}},{6,{I(12345)}},{7,{I(-1)}},{9,{I(1)}},{10,{I(0)}},{11,{I(0)}}});
+        check(bool(raw),"gói rơi đồ 147");(void)receiver.world.receive({147,*raw},*schema,true,I(now));
+    }
     void role(int tag,s::Value v){
         for(auto& [key,value]:receiver.world.character.role.fields)if(key==tag){value=std::move(v);return;}
         receiver.world.character.role.fields.emplace_back(tag,std::move(v));
@@ -146,9 +157,9 @@ static void run(){
 }
 
 // Bộ não vừa nhận lại phải làm đúng như một bộ não mới vào game ở cùng trạng thái: cùng ý định, cùng gói, cùng chỗ đi tới.
-static void same_as_fresh(Driver& back,Driver& fresh,const char* why){
+static void same_as_fresh(Driver& back,Driver& fresh,const char* why,const std::function<void(Driver&,int)>& meanwhile={}){
     fresh.now=back.now;back.trace.clear();fresh.trace.clear();
-    for(int i=0;i<25;++i){back.tick();fresh.tick();}
+    for(int i=0;i<25;++i)for(auto* d:{&back,&fresh}){if(meanwhile)meanwhile(*d,i);d->tick();}
     check(!fresh.trace.empty(),"bộ não mới có việc để làm");
     if(back.trace==fresh.trace)return;
     std::string text=why;
@@ -194,6 +205,11 @@ static void searching_when_asked(){
     fresh.role(26,active(quest_id,900,0));place(fresh,300,400);
     same_as_fresh(d,fresh,"đang tìm quái đi lạc");
 }
+// Bước đi đầu tiên là tới tiệm thức ăn (600,100).
+static bool shop_first(const Driver& d){
+    const auto move=std::find_if(d.trace.begin(),d.trace.end(),[](const auto& x){return x.starts_with("107 ");});
+    return move!=d.trace.end()&&move->ends_with(",600,100,");
+}
 static void bag_and_money_changed_by_the_player(){
     const auto hunting=[](Driver& d){d.role(26,active(quest_id,900,0));};
     {   // Bot có đủ thức ăn, người ăn hết: đi mua. Người tiêu hết tiền: không đi mua.
@@ -203,8 +219,7 @@ static void bag_and_money_changed_by_the_player(){
             d.receiver.world.goods.storage.replace(0,{});d.role(41,{money});place(d,300,400);d.give_back();
             hunting(fresh);fresh.role(41,{money});place(fresh,300,400);
             same_as_fresh(d,fresh,"túi và tiền sau khi người dùng");
-            const auto shop=std::any_of(d.trace.begin(),d.trace.end(),[](const auto& x){return x.starts_with("107 ")&&x.find(",600,")!=x.npos;});
-            check(shop==(money>0),"chỉ đi mua khi còn tiền");
+            check(shop_first(d)==(money>0)&&shop_first(fresh)==(money>0),"còn tiền thì đi mua ngay, không đi săn trước; hết tiền thì không đi mua");
         }
     }
     {   // Bot đang đi mua, người mua xong rồi: đi săn, không mua nữa.
@@ -214,6 +229,30 @@ static void bag_and_money_changed_by_the_player(){
         hunting(fresh);fresh.bag(9001,5);place(fresh,300,400);
         same_as_fresh(d,fresh,"người đã mua thức ăn");
     }
+}
+static void hungry_far_from_the_hunt(){
+    // Bãi săn ở map khác, túi hết thức ăn, tiệm ở ngay map này (175 ngày 26/12/2026: trả lại ở map có tiệm thì bot về bãi săn hết một
+    // chặng rồi mới quay lại mua). Cả bộ não nhận lại lẫn bộ não mới vào game đều phải đi mua trước.
+    const auto far=[](Driver& d){d.role(26,active(far_quest,900,0));place(d,300,400);};
+    Driver d,fresh;far(d);for(int i=0;i<6;++i)d.tick();
+    d.hand_over();place(d,300,400);d.give_back();
+    far(fresh);
+    same_as_fresh(d,fresh,"bãi săn ở map khác");
+    check(shop_first(fresh),"mới vào game: đi mua trước khi sang map săn");
+    check(shop_first(d),"nhận lại: đi mua trước khi sang map săn");
+}
+static void bag_already_rewritten(){
+    // Server chỉ ghi lại túi (237) một lần, lúc vào game. Nhận lại rồi 8 giây sau có đồ rơi: nhặt ngay, không ngồi chờ gói đó lần nữa.
+    const auto idle=[](Driver& d){
+        d.role(61,{s::List{s::Value{s::Object{{1,{I(1)}},{2,{I(quest_id)}}}},s::Value{s::Object{{1,{I(1)}},{2,{I(next_quest)}}}}}});
+        d.receiver.world.goods.storage.replace(0,{});place(d,300,400);
+    };
+    Driver d,fresh;idle(d);for(int i=0;i<3;++i)d.tick();
+    d.hand_over();d.give_back();idle(fresh);
+    same_as_fresh(d,fresh,"đồ rơi sau khi nhận lại",[](Driver& one,int i){
+        if(i==14)one.drop(301);
+        if(i==17)check(one.count(150)==1,"nhặt ngay, không chờ server ghi lại túi lần nữa");
+    });
 }
 static void death_during_control(){
     // Người để nhân vật chết, bảng hồi sinh (50010) mở lúc đang chơi tay và chế độ PK khác hòa bình: nhận lại thì về thành.
@@ -256,7 +295,7 @@ static void changed_mind(){
 int main(){
     std::ostringstream logs;auto* old=std::cout.rdbuf(logs.rdbuf());
     std::string failed;
-    try{run();quests_changed_by_the_player();searching_when_asked();bag_and_money_changed_by_the_player();death_during_control();sitting_is_cut_short();changed_mind();}catch(const std::exception& e){failed=e.what();}
+    try{run();quests_changed_by_the_player();searching_when_asked();bag_and_money_changed_by_the_player();hungry_far_from_the_hunt();bag_already_rewritten();death_during_control();sitting_is_cut_short();changed_mind();}catch(const std::exception& e){failed=e.what();}
     std::cout.rdbuf(old);
     if(!failed.empty()){std::cerr<<"FAIL "<<failed<<"\n--- log ---\n"<<logs.str();return 1;}
     std::cout<<"gameplay-control-criteria=PASS\n";
