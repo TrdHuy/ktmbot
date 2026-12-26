@@ -315,9 +315,28 @@ class SourceTest(unittest.TestCase):
     def test_idle_alert(self):
         add_bot(self.db, 'a', 11)
         add_intent(self.db, 'a', '1', 'b1.move', 'task=100', 'confirmed', 'server move task=100;map=6', age=50000)
-        self.assertFalse([x for x in self.alerts() if 'Không có hành động' in x[1]])
+        self.assertFalse([x for x in self.alerts() if 'Không có thao tác chơi' in x[1]])
         add_intent(self.db, 'a', '2', 'b1.move', 'task=100', 'confirmed', 'server move task=100;map=6', age=130000)
-        self.assertIn(('a', 'Không có hành động mới trong 2 phút'), self.alerts())
+        self.assertIn(('a', 'Không có thao tác chơi nào trong 2 phút (không tính ăn, uống)'), self.alerts())
+
+    def test_eating_does_not_hide_a_standing_bot(self):
+        # KiemTheMobile#298: ktt6216719 đứng im hơn một giờ mà không có cảnh báo, vì nó vẫn ăn.
+        add_bot(self.db, 'a', 11)
+        add_bot(self.db, 'b', 12)
+        add_bot(self.db, 'c', 13)
+        add_intent(self.db, 'a', '1', 'b1.combat.cast', 'task=254', 'confirmed', 'server hunt-cast task=254;map=59', age=400000)
+        add_intent(self.db, 'b', '1', 'b4.food.use', '', 'confirmed', age=400000)
+        for bot in 'ab':
+            add_intent(self.db, bot, '2', 'b4.food.use', '', 'confirmed', age=20000)
+            add_intent(self.db, bot, '3', 'b1.potion.use', '', 'confirmed', age=5000)
+        add_intent(self.db, 'c', '1', 'b4.food.use', '', 'confirmed', age=20000)
+        self.write_log('main-quest=BLOCKED reason=no progress on quest monster 418: its health stopped falling '
+                       'at=2026-12-26T12:35:32.000+0700 bot=a')
+        since = time.strftime('%H:%M:%S %d/%m', time.localtime(1798263332))
+        text = 'Không có thao tác chơi nào trong 6 phút (không tính ăn, uống)'
+        self.assertEqual([x for x in self.alerts() if 'thao tác chơi' in x[1]], [
+            ('a', f'{text}. Đánh mãi mà máu quái nhiệm vụ không xuống thêm, bot làm việc khác rồi thử lại, từ {since}'), ('b', text)])
+        self.assertEqual(self.bot('a')['action']['operation'], 'b1.potion.use')   # cột Hành động vẫn hiện việc mới nhất
 
     def test_missing_db_and_writer_lock(self):
         empty = Source(self.folder / 'none.sqlite', 'x', 'y').snapshot(0)

@@ -161,7 +161,7 @@ void long_empty(){
     CHECK(f.still<=16000,"không đứng một chỗ quá lâu: "+std::to_string(f.still)+" ms");
     CHECK(f.longest<=240000,"điểm sinh nào cũng được nhìn lại, lâu nhất "+std::to_string(f.longest)+" ms");
     report<<" still-ms="<<f.still<<" unseen-ms="<<f.longest;
-    CHECK(f.count("bounded hunt action budget exhausted")==0,"đi tìm không tính vào hunt_max_actions");
+    CHECK(f.count("main-hunt=GIVE-UP")==0,"đi tìm không tính vào hunt_max_actions");
 }
 void no_way(){   // Không đi được đâu: báo lý do một lần, không bận rộn tìm đường mỗi nhịp; có đường lại thì đi tiếp.
     Sim f;f.m.open=false;(void)f.until([]{return false;},120);

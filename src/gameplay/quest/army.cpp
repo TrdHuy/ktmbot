@@ -20,6 +20,9 @@ class Army final : public DailyQuest {
     bool crafting_=false;
     int crafting_task_=0;
     std::optional<int> done_today_,cancels_today_;
+    // Nhiệm vụ Hunter đã từ chối ({db_id, lý do}, KiemTheMobile#298): giữ kết luận tới khi hủy xong hoặc hết lần tạm thôi, không hỏi
+    // lại giữa đường về NPC rồi quay ra đánh tiếp.
+    std::optional<std::pair<std::int64_t,std::string>> refused_;
 
     TickResult drive_crafter(GameIo& io){
         const auto r=ports_.crafter->tick(io);
@@ -34,11 +37,13 @@ class Army final : public DailyQuest {
         case QuestTarget::kill_monster:case QuestTarget::monster_drop: {
             const bool drop=q.target==QuestTarget::monster_drop;
             if(drop&&q.target_item<=0)return "nhiệm vụ "+std::to_string(q.id)+" rơi đồ thiếu vật phẩm mục tiêu";
+            if(refused_&&refused_->first==a.db_id)return refused_->second;
             HuntGoal h{q.target_map>0?q.target_map:0,q.target_id,drop?0:q.target_count,drop?q.target_item:0,
                        drop?q.target_count:0,why};
             if(!ports_.hunter.hunt(h)){
                 const auto reason=ports_.hunter.status().reason;
-                return "không săn được quái "+std::to_string(q.target_id)+(reason.empty()?"":": "+reason);
+                refused_={a.db_id,"không săn được quái "+std::to_string(q.target_id)+(reason.empty()?"":": "+reason)};
+                return refused_->second;
             }
             hunting_=true;result=drive_hunter(io);return {};
         }
@@ -54,7 +59,7 @@ class Army final : public DailyQuest {
                          <<" count="<<q.target_count<<"\n"<<std::flush;
                 result=drive_crafter(io);return {};
             }
-            (void)a;block("chờ server báo tiến độ chế đồ nhiệm vụ "+std::to_string(q.id));result=TickResult::idle;return {};
+            block("chờ server báo tiến độ chế đồ nhiệm vụ "+std::to_string(q.id));result=TickResult::idle;return {};
         }
         default:
             return "loại mục tiêu "+std::to_string(int(q.target))+" chưa hỗ trợ";
@@ -110,7 +115,8 @@ protected:
         return {};
     }
     [[nodiscard]] bool own_busy()const override{return crafting_&&ports_.crafter&&ports_.crafter->status().busy;}
-    void dropped()override{crafting_=false;crafting_task_=0;}
+    void dropped()override{crafting_=false;crafting_task_=0;refused_.reset();}
+    void paused(std::uint64_t)override{refused_.reset();}
     TickResult decide(GameIo& io)override{
         const auto now=io.now_ms;
         const auto* a=current();

@@ -67,3 +67,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_search COMMAND ktmbot-gameplay-combat-search-test)
 endif()
+# Máu quái không xuống thêm thì đổi hướng, không đứng im (KiemTheMobile#298).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-combat-progress-test tests/progress_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-progress-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-progress-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_progress COMMAND ktmbot-gameplay-combat-progress-test)
+endif()

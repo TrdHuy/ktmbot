@@ -13,8 +13,8 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 Config hành vi (contract `config/README.md`): Hunter override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng và giá trị ở `config/behavior.schema.json`, `config/behavior.default.json`, không có giá trị
 mặc định trong code. Khóa: `hunt_reject_limit` (số lần server từ chối tạm thời được chịu), `hunt_target_radius` (bán
-kính chọn quái quanh bot), `hunt_max_actions` (trần số lần ra đòn hoặc đi tới quái của một mục tiêu; quái chết thì đếm lại từ 0, nên trần
-chặn một con quái đánh mãi không chết chứ không chặn cả nhiệm vụ nhiều con), `hunt_skill_order`
+kính chọn quái quanh bot), `hunt_max_actions` (trần số lần ra đòn hoặc đi tới một con quái mà máu nó không xuống tới mức thấp mới; mục
+"Đánh không lại"), `hunt_skill_order`
 (`strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
 đòn thường đúng loại vũ khí rồi đòn thường GameData), `hunt_blocked_limit` (mục "Quái chắn đòn"), `decision_ms`, `reply_ms`, `arrival_tolerance`. Đoán nhánh khi
 server chưa báo (server không lưu nhánh) theo đúng luật Builder: `build_branch` khác 0, rồi nhánh có kỹ năng riêng đã
@@ -100,6 +100,23 @@ Tìm quái đi lạc (#297, `search.hpp`): ca thật bot chỉ đi qua lại gi�
 - Log mỗi chặng tìm rộng `main-hunt=SEARCH monster= map= x= y= hero-x= hero-y= look=field|spawn away=<cách điểm sinh> seconds=<từ lúc
   bãi trống> task= name=` (dashboard hiện dòng này); lúc bắt đầu đánh hoặc đi tới quái thì `main-hunt=FOUND actor= ... seconds=`.
 Test: `tests/search_test.cpp` (`module_gameplay_combat_search`).
+
+## Đánh không lại (KiemTheMobile#298, `progress.hpp`)
+
+Ca thật: quái 418 (111.150 máu) cần hơn 1024 đòn, bot hết `hunt_max_actions` rồi đứng im hơn một giờ dù máu quái đang xuống.
+- Tiến triển là máu quái xuống tới mức thấp chưa từng có, ai đánh cũng tính. Còn tiến triển thì đánh tới cùng, không giới hạn số đòn.
+- Đánh ba lần `reply_ms` mà không có mức thấp mới thì bỏ con đó. Trận chưa đủ `weak_kill_ms` thì chờ thêm nhiều nhất một `reply_ms`,
+  để Outfitter thấy dịp `weak` qua `fight_ms`. Con đã đánh lâu thì chờ tới một phần năm thời gian đã đánh, vì trúng, trượt và nhịp hồi 5
+  giây làm máu dao động: máu xuống chậm không bị bỏ nhầm.
+- Chỉ tính thời gian đứng đánh. Lúc ăn, uống, ngồi, đi lại, làm việc khác thì không tính; nghỉ quá 5 giây thì phần quái hồi lúc đó cũng
+  không tính. Trường hợp cứ nghỉ là quái hồi đầy thì `hunt_max_actions` là trần: đếm từ mức máu thấp nhất thật.
+- Bỏ con nào thì `20 × reply_ms` sau mới xét lại, log `main-hunt=GIVE-UP actor= ... hp= low= fought-ms= stalled-ms= strikes= retry-ms= task=
+  reason=no-progress|no-progress-strikes`. Nhịp sau chọn con khác, hoặc ghé điểm sinh khác ngay (#297).
+- Đã ghé hết điểm sinh mà chỉ còn con đã bỏ thì `hunt()` trả `false` một lần, lý do ở `status()`. Hoạt động đổi việc: chính tuyến nghỉ,
+  Nghĩa Quân xử lý theo `army_unfit` (AGENTS của quest). Không có việc khác thì săn tiếp: đi tìm quái lạc tới khi hết hạn chờ.
+- Sang map khác thì bỏ mọi số đo và hạn chờ: về thành sắm đồ rồi quay lại là đánh lại từ đầu.
+- `HuntGoal::special` không áp luật này.
+Test: `tests/progress_test.cpp` (`module_gameplay_combat_progress`).
 
 Role chết (thẻ 16 `<= 0`) khi đang săn hoặc đang tới map săn: Hunter giữ mục tiêu nhưng không đánh, không đi, không
 bận, lý do `role dead; survival owns revival`; đòn đang chờ chưa có trúng (hoặc server trả `Caster_Is_Dead`, mã 10)

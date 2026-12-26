@@ -295,6 +295,12 @@ int main(){try{
         r.dialog(11,{31,3,4},text(0,0));
         check(r.tick_until_sent(1)&&r.last_choice()==3,"hủy nhiệm vụ không săn được");
     }
+    {   // KiemTheMobile#298: Hunter chỉ từ chối một lần (đánh không lại): giữ kết luận trên đường về NPC, không quay ra đánh tiếp.
+        Rig r(data(),"",8,205,200,active(77,7000,0));r.hunter.accept=false;
+        check(r.tick_until_sent(0)&&r.sent.back()==50004,"Hunter từ chối: về NPC");
+        r.hunter.accept=true;r.dialog(11,{31,3,4},text(0,0));
+        check(r.tick_until_sent(1)&&r.last_choice()==3&&r.hunter.goals.empty(),"vẫn hủy nhiệm vụ đánh không lại");
+    }
     {   // Chính tuyến không làm nhiệm vụ Nghĩa Quân đang dở.
         MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockCrafter crafter;
         Rig r(data(),"",35,400,400,active(77,7000,0));

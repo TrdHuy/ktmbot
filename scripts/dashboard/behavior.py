@@ -18,6 +18,7 @@ WAITING = [
     ('not enabled for this map/monster', 'Bot chưa được cấu hình để đánh quái của nhiệm vụ này'),
     ('not reachable', 'Chưa có đường đi đã duyệt tới nơi làm nhiệm vụ'),
     ('waiting for visible quest monsters', 'Đang chờ quái xuất hiện'),
+    ('no progress on quest monster', 'Đánh mãi mà máu quái nhiệm vụ không xuống thêm, bot làm việc khác rồi thử lại'),
     ('no reachable hunt approach', 'Không có đường tới quái nhiệm vụ, bot thử lại định kỳ'),
 ]
 BLOCKED = re.compile(r'main-quest=BLOCKED reason=(.*?)(?: at=\S+)?(?: bot=\S+)?$')

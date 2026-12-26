@@ -93,6 +93,22 @@ class MainQuest final : public Activity {
     int gathering_task_=0;
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
+    // Hunter từ chối (đánh không lại quái nhiệm vụ, KiemTheMobile#298): nghỉ chính tuyến để bộ não chọn hoạt động khác, thử lại khi hết
+    // hạn hoặc lên cấp. Nghỉ lại ở cùng một tiến độ thì lâu gấp đôi. Không có hoạt động nào khác thì thôi nghỉ sau reply_ms.
+    struct Rest {std::uint64_t until=0,alone=0;std::int64_t level=0;std::string why;} rest_;
+    std::pair<int,int> rest_at_{};unsigned rests_=0;   // {nhiệm vụ, tiến độ} của lần nghỉ gần nhất, số lần nghỉ liền ở đó
+    bool resting(const GameIo& io)const{
+        return io.now_ms<rest_.until&&io.view.server_state&&io.view.server_state->character.role.number(5)<=rest_.level;
+    }
+    TickResult rest(const GameIo& io,int task,int progress,const std::string& why){
+        const std::pair at{task,progress};
+        rests_=at==rest_at_?rests_+1:0;rest_at_=at;
+        const auto length=20*reply_ms()<<std::min(rests_,3u);
+        rest_={io.now_ms+length,0,io.view.server_state->character.role.number(5),why};
+        if(hunting_){ports_.hunter.stop();hunting_=false;}
+        std::cout<<"main-quest=REST task="<<task<<" progress="<<progress<<" retry-ms="<<length<<" reason="<<why<<"\n"<<std::flush;
+        block(why);return TickResult::idle;
+    }
     // Bước hết giờ liên tiếp, và số thứ tự hội thoại cuối trước đó: hội thoại cũ có thể server đã đóng, phải mở lại.
     unsigned misses_=0;std::uint64_t stale_menu_=0;
     bool failed_=false,done_=false;
@@ -378,9 +394,9 @@ public:
         tasks_=Catalog(data_->source_sha());
         for(int id:data_->main_line())if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q));
     }
-    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);rest_={};}
     [[nodiscard]] const std::string& id()const override{return id_;}
-    [[nodiscard]] bool ready(const GameIo&)const override{return !failed_&&!done_;}
+    [[nodiscard]] bool ready(const GameIo& io)const override{return !failed_&&!done_&&!resting(io);}
     void set_active(bool active)override{active_=active;}
     [[nodiscard]] std::optional<ActivityFocus> focus()const override{
         if(failed_||done_||!current_task_)return {};
@@ -418,8 +434,15 @@ public:
         if(role.number(16)<=0){block("role dead; survival owns revival");return TickResult::idle;}
         if(!active_){
             if(hunting_){ports_.hunter.stop();hunting_=false;}
+            if(resting(io)){   // bộ não chỉ gọi chính tuyến đang tắt khi không có hoạt động nào khác để làm
+                if(!rest_.alone)rest_.alone=now;
+                if(now-rest_.alone<reply_ms()){block(rest_.why);return TickResult::idle;}
+                rest_={};
+            }
             block("activity switched off");return TickResult::idle;
         }
+        if(resting(io))return TickResult::idle;
+        rest_={};
         ensure_known();
         auto goal=main_goal(tasks_,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
         if(!goal.task){block(goal.reason);return TickResult::idle;}
@@ -440,7 +463,10 @@ public:
             const auto item=t.target_type==2?required_item(t):std::nullopt;
             HuntGoal h{t.target_map>0?t.target_map:0,t.target_npc,t.target_type==1?t.target_num:0,item.value_or(0),
                        t.target_type==2?t.target_num:0,std::to_string(t.id)};
-            if(!ports_.hunter.hunt(h)){block("hunt capability not enabled for this map/monster");return TickResult::idle;}
+            if(!ports_.hunter.hunt(h)){
+                const auto why=ports_.hunter.status().reason;
+                return rest(io,t.id,active->progress,why.empty()?"hunt capability not enabled for this map/monster":why);
+            }
             hunting_=true;
             return drive_hunter(io);
         }
