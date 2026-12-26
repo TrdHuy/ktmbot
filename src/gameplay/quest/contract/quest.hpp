@@ -1,7 +1,12 @@
 #pragma once
 
     #include "../../../../libs/gametypes/src/contract/ports.hpp"
+    #include <cstdint>
+    #include <map>
     #include <memory>
+    #include <optional>
+    #include <set>
+    #include <utility>
 
     namespace ktmbot::gameplay::quest {
     // B4: crafter cho nhiệm vụ chế đồ (TaskType 10); nullptr thì supported(crafting) vẫn true nhưng nhiệm vụ đó dừng
@@ -30,4 +35,41 @@
     [[nodiscard]] std::unique_ptr<Activity> make_pirate(std::shared_ptr<const ktmbot::contracts::GameData> data, Ports ports);
     // Loại mục tiêu Hải Tặc có handler: chỉ kill_monster. Loại khác xử lý theo pirate_unfit.
     [[nodiscard]] bool pirate_supported(ktmbot::contracts::QuestTarget target);
+
+    // ----- KiemTheMobile#308: thua một lần thì phải mạnh hơn mới đánh lại (AGENTS.md mục "Thua thì mạnh lên rồi mới đánh lại") -----
+    // Một luật cho cả chính tuyến và Hải Tặc. Tiêu chí xong: tests/stronger_criteria_test.cpp.
+
+    // Sức của bot ở một lúc, theo số server báo.
+    struct Condition {
+        std::int64_t level = 0, hp_max = 0;
+        std::map<std::int64_t, std::pair<std::int64_t, std::int64_t>> gear;   // ô mặc, kể cả ô ngựa -> (mã món, cấp cường hóa)
+        double dps = 0;                  // sát thương mỗi giây lên quái, tối đa 5 phút giao tranh gần nhất; 0 là chưa đo được
+        // Thứ còn thiếu mà bot tự lo được ngay.
+        Lacks lacks;                     // Activity::set_lacks ở nhịp gần nhất
+        bool points_left = false;        // còn điểm tiềm năng hoặc kỹ năng chưa cộng (Builder::points_pending)
+    };
+    struct Defeat {
+        Condition at;                    // lúc thua gần nhất
+        double strongest = 0;            // dps x hp_max lớn nhất trong các lần thua mục tiêu này; 0 là chưa đo được
+        bool refill_used = false;        // đã đánh lại một lần nhờ bù đủ thứ thiếu; Hải Tặc luôn đặt true
+    };
+    enum class Rematch {
+        again,                           // được đánh lại
+        refill,                          // còn thiếu thứ bù được ngay: uống, mua, cộng điểm
+        grow                             // phải mạnh lên: trang bị, cường hóa, cấp
+    };
+    // Xét theo thứ tự:
+    //  1. Cấp, máu tối đa hoặc đồ đã khác lần thua, strongest > 0 và now.dps x now.hp_max >= strongest x (1 + stronger_percent/100)
+    //     thì again.
+    //  2. Chưa refill_used và lúc thua thiếu ít nhất một thứ: mọi thứ thiếu lúc đó nay đã đủ thì again, chưa thì refill.
+    //  3. Còn lại là grow. Chờ lâu không bao giờ là lý do để đánh lại.
+    [[nodiscard]] Rematch rematch(const Defeat& defeat, const Condition& now, int stronger_percent);
+
+    // Quái để luyện cấp.
+    struct TrainingGround { int map = 0, monster = 0, level = 0; };
+    // Chọn trong GameData, không có danh sách viết tay: quái thường (MonsterSpawn::ordinary) có vùng xuất hiện, cấp từ
+    // level - below tới level, ở map cho đánh (MapInfo::allow_attack), vào được ở cấp này, đi bằng cổng từ map from tới được, không thuộc
+    // avoid_maps (map đã thua). Ưu tiên cấp quái cao nhất, rồi ít chặng cổng nhất, rồi mã map, mã quái nhỏ nhất. nullopt: không có.
+    [[nodiscard]] std::optional<TrainingGround> training_ground(const ktmbot::contracts::GameData& data, int from, int level,
+                                                                int below, const std::set<int>& avoid_maps);
     } // namespace ktmbot::gameplay::quest

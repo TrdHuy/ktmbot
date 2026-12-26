@@ -368,6 +368,75 @@ Cài đặt đi săn theo đội: đang giữ nhiệm vụ đã bắt đầu đ�
 động. Bị tắt khi còn trong đội thì `status().busy` tới lúc rời đội xong. Bot không thấy trận kết thúc (chết, hồi sinh ở map khác, đồng đội
 cũng không còn ở map đó 10 giây) thì là `MISSED`; đồng đội rời đội ngay sau đó thì tính là đội đã thua, vì không được đánh lại y như cũ.
 
+## Thua thì mạnh lên rồi mới đánh lại (contract KiemTheMobile#308)
+
+Ca thật: bot cấp 52 hết nội lực, quay lại quái 2132 sau mỗi lần chết chừng 78 giây, tới khi hết lượt hồi sinh. Áp dụng cho nhiệm vụ săn của chính
+tuyến (`kill_monster`, `monster_drop`). Luật nằm ở `rematch`, `training_ground` trong `contract/quest.hpp`. Hải Tặc cũng phải gọi `rematch` (với
+`refill_used = true`, `dps` và `hp_max` đã nhân theo đội) thay cho phép so riêng của nó, hành vi Hải Tặc không đổi. Đo `dps` dùng chung `Power`.
+
+### Thế nào là thua
+
+| Chuyện xảy ra | Tính thua | Vì sao |
+|---|---|---|
+| Chết ở map mục tiêu, trong 10 giây trước đó bot đã đánh hoặc bị đánh bởi quái mục tiêu | Có | Bot không chịu nổi mục tiêu |
+| Chết ở chỗ khác (đi đường, quái khác) lần đầu của nhiệm vụ này | Không, log `main-fight=DOWN` | Có thể do xui |
+| Chết như vậy lần thứ hai của cùng nhiệm vụ | Có, `why=route` | Đi lại đúng đường cũ thì chết tiếp |
+| Vào game thấy nhân vật đang chết (server mở bảng hồi sinh), nhiệm vụ săn đang dở và map đang đứng là map mục tiêu | Có, `why=login` | Bot vừa bật lại không nhớ lần thua, nhưng xác nằm ngay chỗ đánh |
+| Mất kết nối, người vận hành tắt | Không | Không phải kết quả trận |
+
+- Phải nhận cái chết trong `observe`: lúc chết Sống sót giữ nhịp, hoạt động không được tick. Một lần chết chỉ tính một lần.
+- Chết vì vừa hết bình cũng là thua, nhưng `Condition` ghi thứ đang thiếu (`set_lacks` từ Sống sót, `Builder::points_pending`) nên bù đủ là được đánh lại ngay một lần.
+- Chưa đo được `dps` lúc thua thì lấy số đo đầu tiên có sau đó làm `strongest`, như Hải Tặc.
+
+### Sau khi thua
+
+Ngay ở nhịp thua: gọi `Hunter::stop`, `lost_fights()` tăng một (Outfitter mở lượt mua, xem AGENTS economy), không giao lại mục tiêu cho Hunter
+khi `rematch` khác `again`. `ready()` sai, `can_train()` đúng. Thứ tự làm mạnh lên:
+
+1. **Bình và thức ăn**: Sống sót mua lại, ăn, uống. Còn thiếu là `refill`.
+2. **Điểm chưa cộng**: Builder. Còn điểm là `refill`.
+3. **Trang bị**, rồi 4. **cường hóa**: Outfitter, lượt mua dịp "yếu", chỉ tiêu tiền dư.
+5. **Lên cấp**: `training_ground` với `below = train_level_below`, giao Hunter một `HuntGoal` quái đó. `focus()` vẫn là nhiệm vụ đang dở, để Sống sót
+   vẫn mua và ăn. Chọn lại khi lên cấp. Tiến độ nhiệm vụ do quái luyện cấp mang lại (nếu có) vẫn được ghi.
+
+Bước 1 tới 4 do Sống sót, Builder, Outfitter tự làm vì được tick trước hoạt động, không cần quest điều khiển. `rematch` xét lại ở mỗi nhịp được tick
+và ở `ready()`; `again` thì ghi `main-fight=RETRY`, đặt `refill_used` nếu là nhờ bù đủ, rồi săn mục tiêu như thường.
+
+Chết khi đang luyện cấp cũng là một lần thua: map đó vào `avoid_maps`, `training_ground` tự chọn chỗ thấp hơn hoặc ở map khác. Map của
+mục tiêu nhiệm vụ luôn nằm trong `avoid_maps`.
+
+Đổi bất kỳ món đang mặc nào, kể cả Mã bài, là "có thứ đã đổi". Ví dụ Phiên Vũ, ngựa tặng mọi nhân vật, cộng 600 máu và 1 cấp mọi kỹ năng khi đeo: máu
+tối đa server báo tăng ngay, nên `strength` tăng ngay cả khi `dps` chưa kịp đo lại. Vẫn phải qua mức `pirate_stronger_percent`, để đổi một món
+không đáng kể không thành lý do đánh lại.
+
+### Hết hướng
+
+Vào STOP khi `rematch` khác `again` và không có `training_ground` nào, hoặc đã yếu liên tục quá `pirate_weak_max_ms`. Khi đó `ready()` và `can_train()`
+đều sai, hoạt động khác vẫn chạy, bot không thoát game. STOP hết khi `rematch` thành `again`, khi có config mới, hoặc sau
+`pirate_weak_max_ms` (khi đó xóa `avoid_maps` trừ map mục tiêu và luyện tiếp; vẫn chưa được đánh lại mục tiêu).
+
+Nhiệm vụ trả xong thì xóa lần thua của nó. Bộ nhớ chỉ có trong phiên; bật lại bot thì mất, trường hợp xác còn nằm ở map mục tiêu đã có
+`why=login`.
+
+### Log cho dashboard
+
+Tên quái lấy từ GameData. Dòng WEAK chỉ ghi khi nội dung đổi, thưa nhất 60 giây một dòng.
+
+```
+main-fight=LOSE task=361 monster=2132 map=87 why=death attempt=1 level=52 dps=310 hp-max=2100 strength=651000 missing=mana name=<tên>
+main-fight=WEAK task=361 monster=2132 step=refill|grow missing=<hp-potion,mana,food,points|none> strength=<nay> need=<cần> train-map= train-monster=
+main-fight=RETRY task=361 monster=2132 by=refill|stronger changed=<như pirate=RETRY>
+main-fight=STOP task=361 monster=2132 losses=2 tried=<refill,gear,enhance,level> strength=<nay> need=<cần> for-ms=86400000 name=<tên>
+```
+
+`tried` là các thứ đã thật sự đổi từ lần thua đầu. Đang WEAK, STOP thì `status().reason` là câu tiếng Việt cho người đọc, ví dụ "Thua <tên>
+(2132): đã mua bình, lên 1 cấp; sức mạnh 700.000, cần 781.200", và dashboard hiện nó ở cột Trạng thái như dòng `main-quest=BLOCKED` hiện nay; `RETRY`
+thì xóa. PR cài đặt sửa `scripts/dashboard/behavior.py` và thêm ca vào test đọc log.
+
+Ngoài phạm vi: Nghĩa Quân vẫn theo luật cũ của nó; ghép Huyền Tinh; tìm tổ đội cho chính tuyến.
+
+Tiêu chí xong: `tests/stronger_criteria_test.cpp` (`module_gameplay_quest_stronger`), và `pirate_criteria_test.cpp` không sửa vẫn đạt.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

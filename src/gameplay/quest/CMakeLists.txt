@@ -55,3 +55,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_pirate_criteria COMMAND ktmbot-gameplay-quest-pirate-test)
 endif()
+# Tiêu chí xong của contract thua thì mạnh lên (KiemTheMobile#308). Bật bằng KTMBOT_STRONGER_CRITERIA; PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_STRONGER_CRITERIA)
+  add_executable(ktmbot-gameplay-quest-stronger-test tests/stronger_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-quest-stronger-test PRIVATE ktmbot_gameplay_quest)
+  target_compile_definitions(ktmbot-gameplay-quest-stronger-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_quest_stronger COMMAND ktmbot-gameplay-quest-stronger-test)
+endif()

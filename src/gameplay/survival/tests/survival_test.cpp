@@ -233,7 +233,7 @@ int main(){try{
             return b;
         };
         auto none=buy("");check(none->buyer.goals.empty(),"còn 2 bình, potion_min 1: không mua");
-        auto some=buy(R"("potion_min":3)");
+        auto some=buy(R"("potion_min":3,"potion_stock":5)");
         check(some->buyer.goals.size()==1&&some->buyer.goals[0].offer.item==100&&some->buyer.goals[0].count==5,
               "còn 2 bình, potion_min 3: mua cho đủ potion_stock 5");
     }

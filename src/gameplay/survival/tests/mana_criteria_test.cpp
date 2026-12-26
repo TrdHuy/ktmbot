@@ -94,7 +94,7 @@ int main() try {
         b->w.tick(*b->sv);
         return b;
     };
-    auto on = buy(R"("potion_mp_percent":30)");
+    auto on = buy(R"("potion_mp_percent":30,"potion_stock":5)");
     check(on->buyer.goals.size() == 1 && on->buyer.goals[0].offer.item == 111 && on->buyer.goals[0].count == 5,
           "thiếu bình nội lực: mua 111 cho đủ potion_stock 5");
     auto off = buy(R"("potion_mp_percent":0)");

@@ -160,6 +160,20 @@ khống chế (`SharedClicks::can_act`). Rider đang chờ server thì nhịp đ
 tối đa `mount_reply_ms`. Hết hạn thì `judge_live` so `want` với thẻ 54: bằng nhau là `confirmed`, khác là `rejected`, nên
 `mount.toggle` không bao giờ treo. Trong giờ hẹn Hải Tặc mà bot tới được, hoặc khi ở đội tự lập, bộ não báo `supplies_short` cho Outfitter: không đi đổi bạc mua ngựa, mua đồ danh vọng, cường hóa. Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
 
+## Thua thì mạnh lên rồi mới đánh lại (contract KiemTheMobile#308)
+
+Luật ở `quest/AGENTS.md` mục cùng tên. Phần của bộ não, mỗi nhịp:
+
+- `survival->set_mana_need(hunter->mana_need(io))` trước mọi lời gọi `supplies_short`, `tick` của Sống sót. Module không gọi nhau.
+- `set_lacks(survival->lacks(io))` cho mọi hoạt động, sau dòng trên, kể cả hoạt động không được chọn.
+- `OutfitSignals::lost_fights` lấy từ `lost_fights()` của chính tuyến.
+- Chọn hoạt động: như cũ theo `ready`. Không hoạt động nào `ready` thì chọn hoạt động đầu tiên theo thứ tự có `can_train(io)`; hoạt động đó được
+  `set_active(true)`. Có hoạt động khác `ready` trở lại thì nhường, theo luật đổi hoạt động hiện có.
+- `survival->resting(io)`: không chọn, không tick hoạt động và gọi `set_active(false)`; Rider, Builder, Sống sót, Looter, Outfitter vẫn chạy. Outfitter lúc này
+  không rời thành: chỉ làm việc ở cùng map.
+
+Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/stronger_test.cpp`: nối đủ các điểm trên với hoạt động giả.
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.

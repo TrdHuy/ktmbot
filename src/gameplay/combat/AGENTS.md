@@ -174,6 +174,14 @@ còn 23/203 mà Hunter vẫn ra đòn 194; server trả `ack=3` (`UseSkillResult
     phí 194 thì có `main-hunt=LOW skill=194 ... resource=mp` rồi `main-hunt=HIT skill=6`, không có `ack=3` lặp lại và không
     có `disconnect`/vào lại game do săn quái trong 5 phút.
 
+## Nội lực chiêu chính cần (contract KiemTheMobile#308)
+
+`Hunter::mana_need(io)` trả nội lực cho một lần dùng chiêu chính: đi theo đúng thứ tự chiêu Hunter đang dùng, bỏ bước lọc `cast_shortage`, lấy chiêu đầu
+tiên có `cost_type` 1, chi phí > 0 và không quá nội lực tối đa. Chi phí lấy như `cast_shortage` (cấp đã học cộng bonus). Chưa có role hay chiêu nào hợp thì 0.
+Hunter vẫn đánh chiêu rẻ hơn trong lúc chờ nội lực hồi, không đứng chờ.
+
+Tiêu chí xong: `tests/stronger_criteria_test.cpp` (`module_gameplay_combat_stronger`).
+
 ## Quái chắn đòn (contract KiemTheMobile#276)
 
 Ca thật QA 175, 25/12/2026: Tinh Anh đứng cách bot 59, bot đổi mục tiêu vòng tròn và đánh trượt 47 đòn trong 95 giây.

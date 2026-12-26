@@ -378,6 +378,16 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE
   Quân Nhu, Nghĩa Quân 1 thì không.
 - `behavior_hardcode` PASS; không có mã danh vọng, cửa hàng, phái viết trong code.
 
+## Thua trận thì đi mạnh lên ngay (contract KiemTheMobile#308)
+
+`OutfitSignals::lost_fights` tăng so với nhịp trước thì mở một lượt mua dịp `weak` ngay (khi `buy_gear_occasions` có `weak`), không chờ `weak_deaths` lần. Lượt
+này làm đủ `gear_steps` như mọi lượt, đóng khi hết việc. Giá trị thấy lần đầu chỉ ghi nhớ, không mở lượt. Luật tiền giữ nguyên: thiếu bình,
+thức ăn (`supplies_short`) thì không cường hóa; cường hóa giữ `buy_gear_reserve`; không dùng đồng, đồng khóa.
+
+Mặc định mới `enhance_targets = weapon_then_others`, `enhance_max = 6`; bảng chi phí ở `config/README.md`.
+
+Tiêu chí xong: phần `KTMBOT_STRONGER_CRITERIA` trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`,
