@@ -46,16 +46,12 @@ if(BUILD_TESTING)
            COMMAND ktmbot-gameplay-quest-use-item-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_quest_use_item_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
-# Tiêu chí xong của contract Hải Tặc (AGENTS.md), chạy ở mọi lần build. Các ca đi săn theo đội còn sau cờ KTMBOT_PIRATE_CRITERIA
-# tới PR cài đặt đội.
+# Tiêu chí xong của contract Hải Tặc (AGENTS.md).
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-quest-pirate-test tests/pirate_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-quest-pirate-test PRIVATE ktmbot_gameplay_quest)
   target_compile_definitions(ktmbot-gameplay-quest-pirate-test PRIVATE
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
-  if(KTMBOT_PIRATE_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-quest-pirate-test PRIVATE KTMBOT_PIRATE_CRITERIA)
-  endif()
   add_test(NAME module_gameplay_quest_pirate_criteria COMMAND ktmbot-gameplay-quest-pirate-test)
 endif()

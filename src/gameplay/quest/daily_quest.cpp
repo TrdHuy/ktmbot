@@ -63,6 +63,7 @@ void DailyQuest::pause(std::uint64_t now,const std::string& why){
     if(hunting_)release_hunter();
     last_reason_="tạm thôi "+title_+": "+why;
     std::cout<<id_<<"=PAUSE reason="<<why<<" until="<<pause_until_<<"\n"<<std::flush;
+    paused(now);
 }
 const char* DailyQuest::label(Kind k){
     switch(k){case Kind::talk:return "talk";case Kind::accept:return "accept";case Kind::turnin:return "turnin";
@@ -256,6 +257,7 @@ TickResult DailyQuest::visit(GameIo& io,const std::vector<int>& codes,Want want,
     trace(io,"dialog",id_," id=",menu->dialog.conversation_id," actor=",actor," choices=",menu->dialog.choices.size());
     const auto picked=choose(want,*menu,a,unfit);
     if(!picked.refuse.empty()){pause(now,picked.refuse);return TickResult::idle;}
+    if(want==Want::look)return TickResult::working;
     const auto kind=want==Want::accept?Kind::accept:want==Want::turnin?Kind::turnin:Kind::cancel;
     auto packet=world.dialog_reply(io.schema,{menu->dialog.conversation_id,actor,{}},picked.option,-1);
     if(!packet){block("core rejected dialog reply");return TickResult::idle;}

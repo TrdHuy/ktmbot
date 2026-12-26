@@ -37,13 +37,9 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-judge-criteria-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_judge_criteria COMMAND ktmbot-gameplay-judge-criteria-test)
 endif()
-# Tiêu chí xong của contract Hải Tặc cho bộ não. Chạy ở mọi lần build; cổng đội còn sau cờ
-# KTMBOT_PIRATE_CRITERIA tới PR cài đặt đội.
+# Tiêu chí xong của contract Hải Tặc cho bộ não.
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-pirate-test tests/pirate_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-pirate-test PRIVATE ktmbot_gameplay)
-  if(KTMBOT_PIRATE_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-pirate-test PRIVATE KTMBOT_PIRATE_CRITERIA)
-  endif()
   add_test(NAME module_gameplay_pirate_criteria COMMAND ktmbot-gameplay-pirate-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
 endif()

@@ -165,6 +165,7 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Outfitter> outfitter_;
     std::unique_ptr<Crafter> crafter_;
     std::unique_ptr<Gatherer> gatherer_;   // contract hái vật: quest giao việc và tick, bộ não không tick
+    std::unique_ptr<Squad> squad_;         // đội tự lập: Hải Tặc giao việc và tick, bộ não không tick
     std::unique_ptr<Activity> main_quest_;
     std::unique_ptr<Activity> army_;
     std::unique_ptr<Activity> pirate_;
@@ -183,7 +184,7 @@ class GameBrain final : public contracts::Brain {
     bool outfit_turn_=false;   // lượt vừa rồi là của Outfitter và chưa hoạt động nào chen vào
     std::vector<Capability*> all()const{
         return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),gatherer_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get()};
+                crafter_.get(),gatherer_.get(),squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get()};
     }
     // Mọi hoạt động bộ não chọn được. Thêm hoạt động mới thì thêm vào đây và all().
     std::array<Activity*,3> every_activity()const{return {main_quest_.get(),army_.get(),pirate_.get()};}
@@ -211,7 +212,9 @@ public:
         main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),gatherer_.get()});
         if(children.army)army_=children.army(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
         if(!army_)throw std::runtime_error("army activity unavailable");
-        const quest::Ports pirate{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()};
+        squad_=children.squad?children.squad(data):social::make_squad(data);
+        if(!squad_)throw std::runtime_error("squad unavailable");
+        const quest::Ports pirate{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),nullptr,squad_.get()};
         pirate_=children.pirate?children.pirate(data,pirate):quest::make_pirate(data,pirate);
         if(!pirate_)throw std::runtime_error("pirate activity unavailable");
         data_=data;
@@ -342,9 +345,9 @@ public:
         }
         for(auto* child:{party_.get(),clan_.get()})
             if(auto r=social_turn(*child,io))return *r;
-        // Theo đội trưởng: hoạt động chỉ làm xong việc dở, không Outfitter, không chọn hoạt động. Follower còn bận
+        // Theo đội trưởng, trừ khi đang ở đội tự lập (Hải Tặc tự lo việc đi): hoạt động chỉ làm xong việc dở, không Outfitter, không chọn hoạt động. Follower còn bận
         // (vừa thôi theo, đang dừng Mover) thì tick cho nó dừng hẳn.
-        if(follower_->following(io)){
+        if(!squad_->view(io).in_team&&follower_->following(io)){
             if(!follow_logged_){
                 std::cout<<"activity=follow_leader\n"<<std::flush;
                 follow_logged_=true;activity_="follow_leader";
