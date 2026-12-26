@@ -126,6 +126,9 @@ public:
     // từng loại bình đang bật), kể cả khi chưa tới lúc đi mua (supply_only_when_hunting) hay chưa đủ tiền. Outfitter
     // không tiêu tiền cho đồ danh vọng và cường hóa khi true.
     [[nodiscard]] virtual bool supplies_short(const GameIo& io) const = 0;
+    // KiemTheMobile#294, sắp nhường nhân vật cho người: đang ngồi hồi thì đóng ý định ngồi là chưa rõ qua io.finish, không chờ hết
+    // sit_timeout_ms. Không gửi gói. Không ngồi thì không làm gì. Thân mặc định để Sống sót giả trong test cũ còn build.
+    virtual void end_rest(const GameIo& io) { (void)io; }
 };
 
 // Nhặt đồ rơi quanh bot khi an toàn.

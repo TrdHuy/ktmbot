@@ -16,6 +16,26 @@ Một kết nối game của một bot: đăng nhập SDK, chọn role, vào th�
 không ghi vị trí cho 45016 (KiemTheMobile#279). Server dời nhân vật xông ngay lúc gửi gói (`KTSkillManager_Logic_Blink.cs`), nên bot
 không nội suy trong thời gian hiệu ứng như client. Gói 112 lấy vị trí từ đây.
 
+## Người điều khiển bot (KiemTheMobile#294)
+
+`GameConnection::relay`, `transfer_waiting`, `settle_control` (`connection.hpp`). Session không biết ai đang giữ quyền: worker chỉ gọi khi đúng
+người. Session chịu trách nhiệm để gói của người không làm hỏng phiên:
+
+- Đóng gói như gói của bot (ticks, checksum, XOR), nên gói của người và nhịp tim dùng chung một dòng ticks tăng dần.
+- Lọc theo `control_packet_rule`. Nhịp tim 23, 106 và 124 sau khi đổi map vẫn do session gửi, kể cả lúc người điều khiển.
+- Nhớ gói 162 cuối chưa được trả lời; 123 đã gửi, hoặc 123 server trả về, thì xóa.
+- Nhớ giao dịch và gian hàng của người để `settle_control` hủy được. Thân là chữ, thiếu trường thì server đóng kết nối
+  (GameServer c0f5a92, `KT_TCPHandler_Trade.cs:50-58`, `KT_TCPHandler_Stall.cs:49-55`):
+  - 172 server gửi `<mã giao dịch>:<role a>:<role b>:<loại>`; loại 3 (Agree) là mở, 4 (Cancel) và 11 (Done) là hết. Hủy bằng
+    `<role>:<role kia>:4:<mã giao dịch>`. Server không báo lại cho người vừa hủy.
+  - 175 server gửi `<trạng thái>:<role>:<loại>`; trạng thái 0 với loại 1 (Request) là đã mở, loại 3 (Cancel) là đã đóng. Hủy bằng `<role>:3:0:`.
+  - Lời mời giao dịch chưa ai nhận thì không hủy được trên server (hết hạn sau 50 giây). Người kia nhận lời sau khi đã trả bot thì session hủy ngay.
+- Ghi vị trí của người vào World, để gói 112 thay thế và bộ não lúc nhận lại đều đúng chỗ.
+
+Không kiểm nội dung của các lệnh khác. Như với client thật, lệnh có nội dung sai có thể làm server đóng kết nối; bot khi đó ở `disconnected`.
+Bản đồ liên máy chủ: 1141 bị chặn. Người đi qua cổng tới bản đồ loại đó thì server gửi lệnh chuyển máy chủ; session không theo, và client
+không được mở kết nối khác.
+
 ## Worker đứng rồi chạy lại (KiemTheMobile#278)
 
 - Mỗi lần poll đọc từng lượt 32 KB và xử lý hết lượt đó trước khi đọc tiếp, nên gói dồn trong lúc đứng không làm đầy

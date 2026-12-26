@@ -2,6 +2,7 @@
 
     #include "../../../libs/gametypes/src/contract/behavior_config.hpp"
     #include "../../../libs/gametypes/src/contract/connection.hpp"
+    #include "../../../libs/gametypes/src/contract/control.hpp"
     #include "../../../libs/gametypes/src/contract/game_data.hpp"
     #include "../../../libs/gametypes/src/contract/game_io.hpp"
     #include "../../../libs/gametypes/src/contract/store.hpp"
@@ -38,6 +39,12 @@
         //                         (status disconnected) tới khi người vận hành tắt rồi bật lại.
         // Worker không bao giờ tự đăng nhập lại; phiên sau (nếu có) chỉ tới sau lần bật lại trên dashboard.
         virtual void disconnected(const std::string& reason) = 0;
+        // ----- Người điều khiển bot (KiemTheMobile#294; AGENTS.md, mục cùng tên) -----
+        // Yêu cầu và gói của người xem tới từ lần gọi trước, đúng thứ tự đến. Worker gọi mỗi vòng, sau poll() của FrameTap.
+        // Thân mặc định: bên nhận khung không có đường điều khiển.
+        [[nodiscard]] virtual std::vector<contracts::ControlRequest> take_control_requests() { return {}; }
+        // Báo trạng thái hoặc kết quả cho người xem. Đi cùng hàng đợi với frame(), nên người xem thấy đúng thứ tự.
+        virtual void control_notice(const contracts::ControlNotice& notice) { (void)notice; }
     };
     class FrameTap {
     public:

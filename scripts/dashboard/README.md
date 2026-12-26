@@ -68,7 +68,68 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 
 Chi tiết bot online có nút **Xem trong game**, mở tab mới `/watch-page/<bot>?cluster=<cụm>`. Trang này lấy vé xem mới (ngẫu nhiên, sống 60 giây, dùng một lần, gắn đúng một bot, chỉ cấp khi bot online), đặt `window.watchRoute` và `window.watchTicket` rồi nạp bản web ở `/game/`. Trình duyệt nối `GET /watch/<bot>` với subprotocol `["ktm-watch", <vé>]`; vé sai, hết hạn hoặc sai bot thì nhận 403.
 
-Dashboard tìm hub của worker qua dòng `viewer-port=<cổng>` trong log worker, nối vào `127.0.0.1:<cổng>` (worker và dashboard phải chạy cùng máy), gửi `WATCH <bot>` rồi chuyển mỗi bản ghi `[u8 loại][u32 LE độ dài][nội dung]` thành một message WebSocket binary. Dữ liệu trình duyệt gửi lên bị bỏ, chỉ xử lý ping và close. Trình duyệt chậm (hàng đợi quá 6 MiB: ảnh chụp 4 MiB cộng 2 MiB live) thì bị đóng; hub đóng thì WebSocket đóng theo. Mã nguồn: `watch.py`.
+Dashboard tìm hub của worker qua dòng `viewer-port=<cổng>` trong log worker, nối vào `127.0.0.1:<cổng>` (worker và dashboard phải chạy cùng máy), gửi `WATCH <bot>` rồi chuyển mỗi bản ghi `[u8 loại][u32 LE độ dài][nội dung]` thành một message WebSocket binary. Khi chỉ xem, dữ liệu trình duyệt gửi lên không tới worker (mục dưới nói về lúc điều khiển). Trình duyệt chậm (hàng đợi quá 6 MiB: ảnh chụp 4 MiB cộng 2 MiB live) thì bị đóng; hub đóng thì WebSocket đóng theo. Mã nguồn: `watch.py`.
+
+## Điều khiển bot từ trang xem (KiemTheMobile#294)
+
+Trang xem mặc định chỉ xem. Người xem bấm **Điều khiển** trong game thì chơi trên chính phiên của bot; bấm **Trả lại cho bot** thì bot chơi
+tiếp. Bot không đăng nhập lại. Luật lúc nào được nhận, lúc nào tự trả: `src/worker/AGENTS.md`. Giao thức với client:
+`src/viewer/AGENTS.md`, mục "Giao thức cho client". Phần dưới đây là việc của dashboard.
+
+**Ai được điều khiển.** Dashboard không có tài khoản: ai mở được dashboard đều bấm được, như mọi lệnh khác ở đây (dừng bot, đổi config). Vé điều
+khiển không phải lớp phân quyền theo người. Nó bảo đảm ba điều: chỉ xem thì không gửi được gì, trang web lạ không điều khiển được bot qua
+trình duyệt của người vận hành, và mỗi lúc chỉ một người lái.
+
+**Vé.** `POST /api/control-ticket` với `{"cluster","bot","key"}`; `key` chỉ có khi nối lại. Trả
+`{"ticket","key","watch_ticket","expires_in":60}`.
+
+- Vé điều khiển nằm trong kho riêng, tách khỏi vé xem: vé xem gửi trong TAKE, hay vé điều khiển dùng để mở `/watch/`, đều bị từ chối và bị hủy.
+- Vé ngẫu nhiên (`secrets.token_urlsafe(32)`), dùng một lần, sống 60 giây, gắn đúng một cụm, một bot và một `key`.
+- `key` là khóa của lượt điều khiển, dashboard sinh cùng cách. Có `key` trong request thì phải đúng dạng 43 ký tự `[A-Za-z0-9_-]`. Worker so
+  khóa để biết người nối lại có phải người đang giữ không. Không ghi vé hay khóa ra log.
+- Chỉ cấp khi bot online và worker mở kênh xem, như vé xem.
+
+**Chống trang lạ.** Ngoài các luật chung của mọi `POST` (`Host` trong danh sách, `Content-Type`, form token):
+
+- `/api/control-ticket` bắt buộc có `Origin` và trùng `Host`. Các lệnh khác cho phép thiếu `Origin`, lệnh này thì không.
+- `/watch/<bot>` vẫn cho phép thiếu `Origin` để xem. TAKE trên kết nối mở mà không có `Origin`, hoặc khác `Host`, nhận `invalid_ticket`.
+- Trang xem giữ `frame-ancestors 'none'`, nên trang lạ không nhúng được để lừa bấm nút.
+
+**Cầu WebSocket** (`watch.py`, `bridge`). Trước đây mọi dữ liệu trình duyệt gửi lên bị bỏ. Nay:
+
+- Mỗi message nhị phân phải là đúng một bản ghi loại 16–19. Message chữ, message bị cắt nhiều khung, độ dài không khớp, loại khác, hoặc PACKET
+  dài hơn 16384 byte: đóng với mã 1002.
+- HELLO, PACKET, RETURN chuyển nguyên cho hub. PACKET trước khi có TAKE thành công của chính kết nối này thì bỏ, không chuyển.
+- TAKE: đổi vé lấy `key`, rồi gửi hub `<KTM_BOT_CONTROL_KEY>\n<key>\n<by>`; `by` là `address()`. Vé sai thì dashboard tự trả bản ghi loại 4 với
+  `event = state`, `state = bot`, `mine = false`, `code = invalid_ticket`; kênh xem vẫn mở. Không bao giờ chuyển nội dung TAKE của trình duyệt cho hub.
+- Hàng đợi tới hub quá 1 MiB thì đóng kết nối: worker đang không đọc.
+
+**Khóa với worker.** Hub nghe ở loopback và không có đăng nhập, nên tiến trình khác trên cùng máy cũng nối được. Dashboard đặt
+`KTM_BOT_CONTROL_KEY` cho worker lúc bật, bằng HMAC-SHA256 (dạng hex) của chuỗi `ktm-control:<mã cụm>` với khóa `KTM_ADMIN_TOKEN`. Tính lại được
+nên dashboard khởi động lại không phải khởi động lại worker. Worker cũ, hoặc worker bật tay thiếu biến này, trả `disabled`.
+
+**Trang host.** `/watch-page/<bot>` đặt thêm `window.watchControl` bằng script có nonce:
+
+- `request()`: đọc `/api/session` lấy form token, gọi `/api/control-ticket` kèm `key` đang nhớ, đặt `state` thành `"pending"` rồi `"ready"` hoặc
+  `"error"`. Đang `"pending"` thì gọi lại không có tác dụng.
+- Trường đọc được: `state`, `ticket`, `watchTicket`, `error` (câu tiếng Việt từ API). `key` nhớ trong biến của trang, không lưu vào máy: tải lại
+  trang là mất chỗ, phải chờ hết hạn giữ chỗ.
+
+**Hiện trên dashboard.** Đọc các dòng `bot-control=` trong log worker (`collector.py`), như các dòng `bot-session=`. Mỗi bot trong
+`/api/state` và `/api/bot` có thêm hai trường, `null` khi không có:
+
+- `control`: `{"state","by","since","linked"}`, `state` là `yielding`, `human` hoặc `returning`;
+- `control_last`: `{"code","text","at"}` của lượt gần nhất đã kết thúc hoặc bị từ chối, `text` là câu trong `kControlTexts`.
+
+Giao diện:
+
+- Danh sách bot và trang chi tiết: nhãn "Người đang điều khiển" kèm IP và từ lúc nào; đang chờ bot nhường thì "Đang nhường"; mất kết nối thì
+  "Người điều khiển mất kết nối".
+- Trang chi tiết: lượt gần nhất kết thúc lúc nào, vì sao (câu trong `kControlTexts`).
+- **Tạm dừng**, **Rút**, **Dừng** lúc có người điều khiển: hỏi lại "Có người đang điều khiển bot này. Dừng sẽ ngắt người đó." rồi mới gửi.
+- Bot khởi động lại, hoặc có dòng `bot-session=logout`, `bot-stopped=`: xóa nhãn.
+
+Ghi đầu ra chuẩn cho mỗi lần cấp vé, TAKE và kết thúc: bot, IP, kết quả.
 
 ## Trace từng bot
 

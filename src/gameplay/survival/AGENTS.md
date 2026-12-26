@@ -8,7 +8,8 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 
 ## Contract cung cấp
 
-`make_survival(data, ports)` trả `Survival`.
+`make_survival(data, ports, previous)` trả `Survival`. `previous` là bản đang dùng trước khi người điều khiển trả nhân vật (KiemTheMobile#294):
+chép bảng hồi sinh server đã mở và hạn mức hồi sinh, không chép gì khác. `end_rest(io)` đứng dậy sớm khi đang ngồi hồi.
 
 Config hành vi (contract `config/README.md`): Survival override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
