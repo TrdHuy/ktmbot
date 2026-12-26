@@ -637,6 +637,16 @@ class Live(unittest.TestCase):
             self.assertEqual(self.bot()['desired'], desired)
             self.assertEqual(self.bot('bot2')['desired'], 'offline')
         self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'nobody', 'action': 'stop'})[0], 409)
+        # Kho bận lâu: nói rõ kho bận, chưa đổi gì, bấm lại thì được.
+        lock = sqlite3.connect(self.folder / 'state/bots.sqlite', isolation_level=None, timeout=10)
+        lock.execute('BEGIN IMMEDIATE')
+        try:
+            self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot2', 'action': 'pause'}), (409, {'error': 'Kho đang bận, thử lại'}))
+        finally:
+            lock.execute('ROLLBACK')
+            lock.close()
+        self.assertEqual(self.bot('bot2')['desired'], 'offline')
+        self.assertEqual(self.request('POST', '/api/bot-action', {'cluster': 'qa', 'id': 'bot2', 'action': 'stop'})[0], 200)
         for body in ({'cluster': 'qa', 'id': 'nobody', 'on': True}, {'cluster': 'qa', 'id': 'bot1', 'on': 'yes'}):
             self.assertEqual(self.request('POST', '/api/bot-trace', body)[0], 409)
         self.assertEqual(self.request('GET', '/api/trace-file?cluster=qa&id=bot1&file=live')[0], 409)

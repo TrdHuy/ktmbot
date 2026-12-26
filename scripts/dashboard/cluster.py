@@ -148,6 +148,8 @@ class Cluster:
             connection.close()
         if reply.status == 401:
             raise Refused('Manager từ chối token; có thể cổng này thuộc manager khác')
+        if reply.status == 503:
+            raise Refused('Kho đang bận, thử lại')
         if keep and (reply.status in keep or reply.status < 400):
             return reply.status, body
         if reply.status >= 400:

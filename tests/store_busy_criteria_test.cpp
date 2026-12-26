@@ -2,6 +2,7 @@
 // bộ não giả. "Bận" là một kết nối SQLite khác giữ khóa ghi suốt lời gọi, nên Store thật chờ hết busy_timeout rồi báo lỗi.
 #include "../src/persistence/contract/persistence.hpp"
 #include "../src/worker/contract/worker.hpp"
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -443,22 +444,34 @@ void refused_after_busy() {
     CHECK(!rig.pool.timed_out && rig.logged("reason=kho từ chối kết quả thao tác") >= 1);     // b2 có thể cùng nhịp
 }
 
-// Worker thoát lúc kho bận: không treo, ghi rõ bot nào còn nợ; lease tự hết hạn rồi worker khác nhận được.
+// Worker thoát lúc kho bận: bận ngắn thì vẫn ghi xong offline và trả lease; bận mãi thì thoát trong hạn, lease tự hết hạn.
 void exit_busy() {
-    scene = "[thoát lúc bận]";
-    Rig rig;
-    rig.pool.step = [&] {
-        if (rig.played("b1", "b2") < 3) return false;
-        rig.store->other.exec("BEGIN IMMEDIATE");
-        return true;
-    };
-    const auto begin = std::chrono::steady_clock::now();
-    CHECK(rig.run() == 0);
-    CHECK(std::chrono::steady_clock::now() - begin < std::chrono::seconds(6));
-    rig.store->other.exec("ROLLBACK");
-    CHECK(rig.logged("worker-exit=INCOMPLETE") == 2 && rig.logged("cause=operator_stop") == 2);
-    std::this_thread::sleep_for(std::chrono::milliseconds(kTtl));
-    CHECK(rig.store->real->acquire("b1", "wk-next", kTtl, 100).granted);
+    for (const int hold_ms : {500, 60000}) {
+        scene = "[thoát lúc bận " + std::to_string(hold_ms) + " ms]";
+        Rig rig;
+        std::thread holder;
+        std::atomic<bool> done{false};
+        rig.pool.step = [&] {
+            if (rig.played("b1", "b2") < 3) return false;
+            rig.store->other.exec("BEGIN IMMEDIATE");
+            holder = std::thread([&] {
+                for (int ms = 0; ms < hold_ms && !done; ms += 10) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                rig.store->other.exec("ROLLBACK");
+            });
+            return true;
+        };
+        const auto begin = std::chrono::steady_clock::now();
+        CHECK(rig.run() == 0);
+        const auto took = std::chrono::steady_clock::now() - begin;
+        done = true;
+        holder.join();
+        const bool brief = hold_ms == 500;
+        CHECK(took < std::chrono::seconds(6) && rig.logged("worker-exit=INCOMPLETE") == (brief ? 0u : 2u));
+        CHECK((rig.store->real->bot("b1")->status == "offline") == brief);
+        if (!brief) std::this_thread::sleep_for(std::chrono::milliseconds(kTtl));
+        CHECK(rig.store->real->acquire("b1", "wk-next", kTtl, 100).granted);
+        for (const auto& [id, state] : rig.store->real->unresolved_intents("b1")) CHECK(!brief || state == "indeterminate");
+    }
 }
 
 // Luật báo lỗi của Store: bận thì StoreBusy và chưa ghi gì; đọc lỗi thì ném lỗi khác, không trả kết quả thiếu.

@@ -74,5 +74,5 @@ Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_manager_release_crit
   coi là sửa trên bản cũ: trả 400 với lý do nói rõ file đã lưu.
 - Dashboard gặp 503 thì hiện nguyên văn "Kho đang bận, thử lại", không ghép "Manager từ chối:".
 
-Tiêu chí xong: `tests/busy_criteria_test.cpp` (`module_manager_busy_criteria`), cờ `KTMBOT_MANAGER_BUSY_CRITERIA`; PR cài đặt
-bỏ cờ và thêm ca 503 vào `tests/dashboard_test.py` ở gốc.
+Tiêu chí xong: `tests/busy_criteria_test.cpp` (`module_manager_busy_criteria`), chạy ở mọi lần build, và
+ca 503 trong `tests/dashboard_test.py` ở gốc.
