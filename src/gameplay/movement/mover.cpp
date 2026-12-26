@@ -113,6 +113,7 @@ class GridMover final : public Mover {
     bool mounting_=false;
     std::uint64_t ride_check_at_=0;
     static constexpr std::uint64_t ride_check_ms=500,ride_retry_ms=5000;
+    std::map<int,std::vector<Grid::Zone>> zones_;   // vùng quái tự đánh theo map, từ GameData
     std::string last_route_;
     std::uint64_t generation_=0;
     // Cạnh NPC vừa hỏng (main-travel=REJECTED): bỏ tới khi đổi cấp hoặc hết phiên.
@@ -701,11 +702,23 @@ class GridMover final : public Mover {
         std::cout<<"main-move=DEAD "<<task<<" "<<where.substr(1)<<" reason="<<reason_<<"\n"<<std::flush;
         return TickResult::idle;
     }
+    // Lưới map với đường tránh quái tự đánh (AGENTS mục "Đi vòng quái tự đánh").
+    Terrain ground(int map){
+        const auto grid=grids_.at(map);auto t=terrain(grid,search_limit());
+        auto [zones,fresh]=zones_.try_emplace(map);
+        // Vùng quái không phải loại thường: tầm tự tìm người 600 (Monster_AI.cs:221-231, MonsterManager.cs:251 gán cứng) cộng độ lệch
+        // khi sinh trong hình vuông nửa cạnh radius.
+        if(fresh)for(const auto& s:data_->map_spawns(map))if(!s.ordinary)for(const auto& a:s.areas)
+            zones->second.push_back({{float(a.at.x),float(a.at.y)},600+float(a.radius)*1.41421356f});
+        if(!zones->second.empty())t.navigation.journey=[grid,&z=zones->second,limit=search_limit(),most=limits().max_waypoints](auto from,auto to,auto){
+            return safer_journey(*grid,z,from,to,limit,most);};
+        return t;
+    }
     // Đi trên lưới map hiện tại tới target (chép nhánh Kind::move của đường cũ).
     TickResult start_move(GameIo& io,int map,geo::Position here,geo::Position target){
         const auto& view=io.view;const auto now=io.now_ms;
         const auto& role=view.server_state->character.role;
-        auto plan=plan_move(view,io.budget,terrain(grids_.at(map),search_limit()),target,limits(),
+        auto plan=plan_move(view,io.budget,ground(map),target,limits(),
                             io.schema,now,now+move_wait_ms(),intent(io,"move"));
         if(!plan.command){reason_=plan.result.reason;goal_.reset();return TickResult::idle;}
         const double whole=plan.command->route_distance+beyond_;
@@ -720,7 +733,7 @@ class GridMover final : public Mover {
             // Đường dài hơn một chặng được phép: đi tới điểm xa nhất còn kịp trên chính đường đó, nhịp sau đi tiếp.
             const auto leg=route_leg(plan.command->path,velocity*double(move_wait_ms())/1000.0);
             if(leg&&(*leg-here).length()>limits().arrival_tolerance){
-                auto part=plan_move(view,io.budget,terrain(grids_.at(map),search_limit()),*leg,limits(),
+                auto part=plan_move(view,io.budget,ground(map),*leg,limits(),
                                     io.schema,now,now+move_wait_ms(),intent(io,"move"));
                 if(part.command){
                     if(const auto w=walk_ms(part.command->route_distance,velocity);w&&*w<=move_wait_ms()){

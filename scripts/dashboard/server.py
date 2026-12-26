@@ -104,6 +104,8 @@ class App:
             detail['behavior'] = behavior.form(cluster.behavior_state(detail['bot']['id']) if cluster else None,
                                                self.suggest, [row['text'] for row in detail['log']],
                                                detail['bot'].get('status'))
+            if detail['behavior'] and detail['bot'].get('blocked'):
+                detail['behavior']['note'] = detail['bot']['blocked']['reason']
             return detail
         if path == '/api/intents':
             bot = query.get('id', '')

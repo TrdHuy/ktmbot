@@ -249,6 +249,31 @@ Hành vi:
 
 Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_blocked_criteria`), chạy ở mọi lần build.
 
+## Tránh quái tự đánh (KiemTheMobile#308)
+
+Ca thật QA 175, 26/12/2026: nhiệm vụ 361 ở map 87. Bãi gần cổng nhất cách hải tặc 3002 (cấp 55, 507.800 máu) 959 đơn vị, bot đứng xa 458
+nên lọt vào tầm của nó; hai bot chết 32 lần. Quái nhiệm vụ 2132 chỉ đánh trả.
+
+- Quái thường (loại 0) chỉ đuổi khi bị đánh. Loại 1–7 (tinh anh, thủ lĩnh, boss, hải tặc, chữ đỏ, đặc biệt) tự tìm người trong 600
+  (`Monster_AI.cs:221-231`); server gán cứng 600 (`MonsterManager.cs:251`). Vị trí và loại lấy từ `GameData::map_spawns` (`ordinary` sai).
+  Trong `Monsters.xml` chỉ có loại 3, 4, 5. Boss xuất hiện theo giờ cũng bị tính, vì GameData không có `BirthType`.
+- Bãi an toàn khi cả bãi (hình vuông nửa cạnh `radius`) cách mọi con đó ít nhất 600 cộng tầm xa nhất của các chiêu. Chọn bãi an toàn gần
+  bot nhất. Không bãi nào an toàn thì chọn bãi xa chúng nhất, không đứng yên. Công thức ở `danger.hpp`.
+- Chỉ đánh quái trong bãi được chọn, quái ở chỗ an toàn hẳn, và quái đang trong tầm chiêu khi cả nó và bot đều ngoài tầm tự đánh. Tìm
+  quái đi lạc (#297) cũng không ghé ô trong tầm tự đánh.
+- Đang ở bãi mà một con loại 3–7 vào trong 600: nhớ chỗ gặp trong 5 phút và sang bãi khác theo luật trên, nếu còn bãi ngoài tầm nó. Mỗi
+  bãi chỉ bị bỏ một lần trong 5 phút, nên không chạy qua chạy lại. Hết bãi thì đánh tiếp.
+- Tinh Anh, Thủ Lĩnh (loại 1, 2) sinh ra ngay trong bãi khi giết quái thường (`EliteMonsterManager.cs`), không có trong config: vẫn theo mục
+  "Quái chắn đòn", tức là chỉ dời khi nó chắn đủ `hunt_blocked_limit` đòn.
+- `HuntGoal::special` (mục tiêu chính là loại đó) thì không tránh gì.
+- Không có đường tới bãi an toàn nào: log `main-hunt=AVOID-OFF map= reason= for-ms= task=` rồi săn như thường trong 5 phút.
+- Log `main-hunt=AVOID monster=<mã quái tự đánh> actor=<0: theo config, khác 0: đang thấy> map= distance=<cách bãi bỏ> skip-x= skip-y=
+  to-x= to-y= away=<bãi chọn cách con gần nhất> task=`, một dòng cho mỗi lần đổi.
+
+Đường đi vòng do Mover lo (`src/gameplay/movement/AGENTS.md`, "Đi vòng quái tự đánh").
+Test: `tests/avoid_test.cpp` (`module_gameplay_combat_avoid`); `tests/avoid_real_config_test.cpp` in các nhiệm vụ chính tuyến phải đổi bãi trên
+config server thật.
+
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 
 `Ports::rider` rỗng thì đánh như trước. Server từ chối chiêu `HorseLimit` khi đang cưỡi (`KTSkillManager.cs:371`).

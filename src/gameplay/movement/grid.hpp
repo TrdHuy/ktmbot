@@ -54,6 +54,26 @@ public:
             throw std::runtime_error("collision file read failed");
         return std::make_shared<const Grid>(width,height,std::move(bytes));
     }
+    // Vùng quái tự đánh (KiemTheMobile#308).
+    struct Zone { Position at;float radius=0; };
+    // Lưới này với các vùng bị coi như vật cản.
+    Grid without(const std::vector<Zone>& zones)const{
+        Grid g=*this;
+        for(const auto& z:zones){
+            const auto low=cell({std::max(0.f,z.at.x-z.radius),std::max(0.f,z.at.y-z.radius)}),high=cell(z.at+Position{z.radius,z.radius});
+            for(int x=low.x;x<=std::min(high.x,side_-1);++x)for(int y=low.y;y<=std::min(high.y,side_-1);++y)
+                if((center({x,y})-z.at).length()<z.radius)g.cells_[std::size_t(x)*side_+y]=0;
+        }
+        return g;
+    }
+    static bool enters(const std::vector<Position>& path,const Zone& z){
+        for(std::size_t i=1;i<path.size();++i){
+            const auto a=path[i-1],d=path[i]-a,to=z.at-a;const float square=d.x*d.x+d.y*d.y;
+            const float t=square>0?std::clamp((to.x*d.x+to.y*d.y)/square,0.f,1.f):0;
+            if((a+d*t-z.at).length()<z.radius)return true;
+        }
+        return false;
+    }
     bool walkable(Position p)const{
         if(!inside(p))return false;
         auto a=cell(p);return cells_[std::size_t(a.x)*side_+a.y]==1;
@@ -142,6 +162,19 @@ public:
         return result;
     }
 };
+// Đường tránh các vùng quái tự đánh, khi đường thường đi qua chúng và đường vòng không quá detour_most lần. Vùng chứa chỗ đứng hoặc đích thì
+// không tránh: đã ở trong đó, hoặc phải tới đó.
+inline constexpr double detour_most=2;
+inline ktmcore::gameplay::Journey safer_journey(const Grid& grid,std::vector<Grid::Zone> zones,ktmcore::gameplay::Position from,
+                                               ktmcore::gameplay::Position to,int search_limit,std::size_t max_waypoints){
+    auto plain=grid.journey(from,to,search_limit);
+    if(!plain.path)return plain;
+    std::erase_if(zones,[&](const auto& z){return (from-z.at).length()<=z.radius||(to-z.at).length()<=z.radius;});
+    if(std::none_of(zones.begin(),zones.end(),[&](const auto& z){return Grid::enters(*plain.path,z);}))return plain;
+    const auto length=[](const auto& path){double sum=0;for(std::size_t i=1;i<path.size();++i)sum+=(path[i]-path[i-1]).length();return sum;};
+    auto around=grid.without(zones).journey(from,to,search_limit);
+    return around.path&&around.path->size()<=max_waypoints&&length(*around.path)<=detour_most*length(*plain.path)?around:plain;
+}
 inline Terrain terrain(std::shared_ptr<const Grid> grid,int search_limit){
     if(!grid||search_limit<=0)throw std::invalid_argument("invalid route adapter");
     Terrain t;
