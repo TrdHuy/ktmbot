@@ -127,7 +127,8 @@ Contract Hải Tặc (AGENTS của quest mục "Hải Tặc (contract Hải Tặ
   hoạt động khác chạy tiếp và bot vẫn ở trong game.
 - `judge_intent`: `pirate.talk`, `pirate.accept` như `army.talk`, `army.accept`; `pirate.turnin`, `pirate.cancel` như `army.turnin`,
   `army.cancel` (bảng "Contract thao tác treo").
-- Tiêu chí xong (cờ `KTMBOT_PIRATE_CRITERIA`): `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_pirate_criteria`).
+- Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_pirate_criteria`), chạy ở mọi lần build. Danh sách hoạt động của
+  bộ não ở `GameBrain::every_activity()`.
 
 Contract B6 (đi theo đội trưởng, gia tộc, bang hội; `social/AGENTS.md`):
 

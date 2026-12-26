@@ -10,6 +10,12 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 
 `make_main_quest(data, ports)` trả `Activity` có id `main_quest`; `supported(target)` cho test độ phủ. Nhiệm vụ thu thập giao `Ports::gatherer` (contract hái vật).
 `make_army(data, ports)` trả `Activity` id `army` (Nghĩa Quân), `army_supported(target)` (contract B5, mục dưới).
+`make_pirate(data, ports)` trả `Activity` id `pirate` (Hải Tặc), `pirate_supported(target)` (contract Hải Tặc, mục dưới).
+
+Nghĩa Quân và Hải Tặc dùng chung khung nội bộ `daily_quest.hpp` (`DailyQuest`): tra nhiệm vụ theo loại, về NPC, mở hội thoại, nhận,
+trả, hủy, chờ server xác nhận, giao Hunter, tạm thôi. Lớp con chỉ giữ luật riêng: đọc chữ hội thoại, chọn mục, làm mục tiêu. Số đo sức
+mạnh và các lần thua của Hải Tặc ở `pirate_fight.hpp`. Lựa chọn hội thoại chỉ gửi khi đã hơn 600 ms từ lựa chọn trước hoặc lần báo
+EXP gần nhất, vì server bỏ im lặng lựa chọn tới trong 500 ms.
 
 Config hành vi (contract `config/README.md`): quest override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
@@ -155,10 +161,11 @@ Server (khảo sát `ktmbot-gs/GameServer/KiemThe` commit `c0f5a92`, config `ktm
 
 Hành vi:
 
-- `ready(io)`: có config hành vi, đang bật (`set_active`), `quests_of_kind` không rỗng, cấp role (RoleData 5) nằm trong
+- `ready(io)`: có config hành vi, `quests_of_kind` không rỗng, cấp role (RoleData 5) nằm trong
   khoảng `min(min_level)..max(max_level)` của các nhiệm vụ đó (0 là không giới hạn trên), role đã có phái (RoleData 4
   khác 0, luật server `:185`, `:849`), và không trong thời gian tạm thôi (dưới). Đang có nhiệm vụ Nghĩa Quân dở (125/139
-  của nhiệm vụ có `kind == army`) thì vẫn `ready` để làm tiếp, trừ khi đang tạm thôi vì skip.
+  của nhiệm vụ có `kind == army`) thì vẫn `ready` để làm tiếp, trừ khi đang tạm thôi vì skip. Không xét `set_active`: bộ não tắt hoạt
+  động khi chọn việc khác rồi hỏi lại `ready`, xét thì hoạt động không bao giờ được chọn lại.
 - Đi tới NPC: NPC là `accept_npc` (nhận) hoặc `finish_npc` (trả, hủy) của nhiệm vụ; vị trí `npcs(code)`, chọn chỗ ít chặng
   cổng nhất mà cấp vào được như chính tuyến; giao `Mover`, rồi bấm NPC (50004) khi thấy actor đúng mã.
 - Đọc hội thoại 50005 của đúng actor: N, C từ chữ như trên. Không đọc được thì N, C là "chưa rõ".
@@ -351,8 +358,15 @@ hẹn nhận nhiệm vụ tiếp.
 Log thêm: `pirate=SEEK need= need-damage= need-loss= dps= max-hp= until=`, `pirate=SQUAD size= leader= levels=`,
 `pirate=RALLY present= size=`, `pirate=DOWN`, `pirate=MISSED`, `pirate=DISBAND reason=`. `WIN`, `LOSE` có thêm `size=`.
 
-Tiêu chí xong (cờ `KTMBOT_PIRATE_CRITERIA`; PR cài đặt bỏ điều kiện): `tests/pirate_criteria_test.cpp` (CTest
-`module_gameplay_quest_pirate_criteria`).
+Cài đặt: Hunter đứng yên ngoài map đích và nêu lý do suốt 10 giây thì coi như không có đường (`pirate_unfit`). Hải tặc biến mất ngay
+cạnh bot 10 giây mà không thấy lúc nó chết thì cũng là `STOLEN`, ghi `evidence=gone`. Thua khi chưa đo được `dps` (chưa đủ hai đòn) thì
+lấy số đo đầu tiên có được sau đó làm mức đã thua.
+
+Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_quest_pirate_criteria`).
+
+Cài đặt đi săn theo đội: đang giữ nhiệm vụ đã bắt đầu đánh một mình thì đánh cho xong, không đổi sang tìm đội giữa chừng vì số đo dao
+động. Bị tắt khi còn trong đội thì `status().busy` tới lúc rời đội xong. Bot không thấy trận kết thúc (chết, hồi sinh ở map khác, đồng đội
+cũng không còn ở map đó 10 giây) thì là `MISSED`; đồng đội rời đội ngay sau đó thì tính là đội đã thua, vì không được đánh lại y như cũ.
 
 ## Contract dùng
 

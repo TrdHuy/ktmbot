@@ -282,6 +282,12 @@ thường.
 Không thành khóa: so đồ theo cấp món trước (owner chốt trong yêu cầu), không bán đồ tặng phái và đồ nhiệm vụ, mỗi lần
 mua một món (mặc xong mới mua món tiếp), chỉ mua khi túi còn ít nhất một ô trống (server từ chối khi túi đầy).
 
+Mua gom ở cửa hàng đang đứng (KiemTheMobile#243, owner duyệt 26/12/2026): món kế tiếp theo thứ tự bán ở NPC khác thì
+bot mua trước các món cho ô trống và món nâng cấp có ở NPC đang đứng, để không phải quay lại. Chỉ gom khi bạc và ô túi
+đủ để thứ tự ưu tiên không mất món nào; thiếu thì mua đúng `gear_steps`, `gear_slot_priority` như cũ. Không thêm khóa,
+chỉ đổi mô tả của `gear_steps`, `buy_gear`, `gear_slot_priority` nên `x-version` giữ nguyên. Luật đầy đủ ở
+`src/gameplay/economy/AGENTS.md` mục "Mua gom ở cửa hàng đang đứng".
+
 Tiêu chí xong (cờ `KTMBOT_GEAR_CRITERIA`, PR cài đặt bỏ cờ):
 
 | Module | Test | Tiêu chí |

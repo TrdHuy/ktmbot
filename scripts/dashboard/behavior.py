@@ -24,6 +24,10 @@ BLOCKED = re.compile(r'main-quest=BLOCKED reason=(.*?)(?: at=\S+)?(?: bot=\S+)?$
 # Hunter bỏ một con quái không tới được (#249); còn quái khác thì ngay sau đó có dòng main-step.
 UNREACHABLE = 'main-hunt=UNREACHABLE'
 # Ăn khi đang đứng yên không phải là làm nhiệm vụ tiếp (ca #249: bot bị chặn vẫn ăn mỗi 30 phút).
+# Bãi trống, bot đi tìm quái đi lạc (KiemTheMobile#297): mỗi chặng một dòng, seconds là số giây từ lúc bãi trống.
+SEARCH = re.compile(r'main-hunt=SEARCH monster=(\d+) map=(\d+) x=(\d+) y=(\d+) .*?seconds=(\d+) task=.*? name=(.*)$')
+# Việc khác của Hunter và chính tuyến là hết tìm; chặng đi bộ (main-step kind=move) là đang đi tìm.
+SEARCH_OVER = re.compile(r'main-(?:hunt=(?!SEARCH)|quest=|task=|recovery=|step(?!=.* kind=(?:move|food) ))')
 PROGRESS = re.compile(r'main-(?:step(?!=.* kind=food )|hunt|task|recovery)=')
 SCOPES = ('bot', 'group', 'world')
 
@@ -105,6 +109,15 @@ def standstill(line):
             return bool(PROGRESS.search(line)), None
         reason = blocked[1]
     return True, next((text for part, text in WAITING if part in reason), None)
+
+
+def searching(line):
+    """(dòng này có nói về việc tìm quái không, chữ báo và số giây đã tìm, hoặc None khi đã thôi tìm)."""
+    match = SEARCH.search(line)
+    if not match:
+        return bool(SEARCH_OVER.search(line + ' ')), None
+    monster, map_id, x, y, seconds, name = match.groups()
+    return True, (f'{name or "quái"} ({monster}), đang tới {x},{y} ở map {map_id}', int(seconds))
 
 
 def row(key, spec, current, files, suggest):
