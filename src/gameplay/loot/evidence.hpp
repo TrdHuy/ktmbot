@@ -64,6 +64,8 @@ public:
     bool ambiguous()const{return invalid_||phase_==contracts::RequestPhase::indeterminate;}
     const std::string& reason()const{return reason_;}
     bool receipts_complete()const{return ack_&&removed_&&added_.has_value();}
+    std::int64_t auto_id()const{return command_->auto_id;}
+    bool expired(std::uint64_t now)const{return command_&&now>=request().deadline_monotonic_ms;}
     void interrupted(){if(command_&&phase_==contracts::RequestPhase::pending)invalid("pickup interrupted; no replay");}
     void observe(int command,const ktmcore::session::WorldEvent& event,
                  const ktmcore::session::World& world,const contracts::SessionIdentity& source,
@@ -71,7 +73,7 @@ public:
         using loot_detail::number;
         if(!current(source)||invalid_||phase_!=contracts::RequestPhase::pending)return;
         if(now<started_)return;
-        if(now>=request().deadline_monotonic_ms){invalid("pickup receipt after deadline");return;}
+        if(now>=request().deadline_monotonic_ms)return;   // quá hạn: phiên nhặt đóng ở nhịp kế tiếp (session.hpp)
         if(!context(world)){invalid("pickup map or role changed");return;}
         const auto& pack=command_->pack;
         const std::string text(payload.begin(),payload.end());

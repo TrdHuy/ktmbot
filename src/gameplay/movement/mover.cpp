@@ -7,6 +7,7 @@
 #include "map_route.hpp"
 #include "route.hpp"
 #include <ktmcore/session/play_actions.hpp>
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <chrono>
@@ -92,7 +93,8 @@ class GridMover final : public Mover {
     std::optional<Walk> walk_;
     std::optional<MoveGoal> retarget_;                       // go() lúc đang đi bộ: đổi đích ở nhịp kế (như client đuổi)
     bool stop_=false;                                        // cancel() lúc đang đi bộ: C413 ở nhịp kế (như client dừng)
-    std::optional<ktmcore::state::Relocation> corrected_;    // 161 của chính role trong lúc đi (server kéo về)
+    std::optional<int> corrected_;                           // gói dời chính role lúc đang đi: 161, 45016, 45020
+    std::uint64_t landing_at_=0;                             // đang xông/bay (45016, 45020): chưa gửi đường mới, như client
     std::uint32_t repaths_=0;                                // số lần đi lại sau khi bị kéo về, trong một mục tiêu
     std::uint64_t retry_at_=0;
     std::uint64_t sequence_=0,last_now_=0;
@@ -262,16 +264,26 @@ class GridMover final : public Mover {
         if(!contracts::same_authority(s,view.session)){fail("walk authority changed; no replay");return TickResult::failed;}
         if(int(role.number(12))!=w.map){fail("map changed during walk; no replay");return TickResult::failed;}
         if(corrected_){
-            // Server kéo về (161): dừng như client (GScene_Network.cs:871-916), không C413; đóng bằng bằng chứng server.
+            // Server kéo về (161, GScene_Network.cs:871-916) hoặc dời role bằng xông, khinh công (45016, 45020,
+            // KTTCPSkilManager.cs:758-917): dừng như client, không C413; đóng bằng bằng chứng server.
+            const int by=*corrected_;const bool stopping=stop_;
             corrected_.reset();stop_=false;
-            const auto receipt=std::string("server-161-")+(at?"arrival":"correction")+spot(io)+" purpose="+purpose();
+            const auto receipt="server-"+std::to_string(by)+"-"+(at?"arrival":"correction")+spot(io)+" purpose="+purpose();
             if(!io.finish({w.request,at?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected,true,true},
                           view.session,receipt,false)){fail("walk correction journal rejected");return TickResult::failed;}
             std::cout<<"main-step=CORRECTED "<<head()<<" kind=move"<<spot(io).substr(0)<<" generation="
                      <<view.session.connection_generation<<"\n"<<std::flush;
             walk_.reset();
+            if(by!=161&&(stopping||retarget_)){
+                // Lệnh dừng hoặc đích mới đang chờ vẫn có hiệu lực; server đã bỏ đường cũ nên không cần C413.
+                if(stopping)goal_.reset();else goal_=*retarget_;
+                retarget_.reset();arrived_=false;reason_.clear();
+                return stopping?TickResult::idle:TickResult::working;
+            }
             if(at){leg_done(io);return arrived_?TickResult::done:TickResult::idle;}
             retarget_.reset();
+            // Không phải kẹt: giữ mục tiêu, lập lại đường từ chỗ mới khi đáp xuống, không tính vào stuck_max_repaths.
+            if(by!=161){reason_.clear();return TickResult::working;}
             return walk_again(io,"server kéo về vị trí "+std::to_string(role.number(13))+","+std::to_string(role.number(14))+" (161)");
         }
         const auto elapsed=now>w.sent_at?now-w.sent_at:0;
@@ -772,6 +784,7 @@ public:
         if(!goal_)return TickResult::idle;
         if(retry_at_&&io.now_ms<retry_at_)return TickResult::working;
         retry_at_=0;
+        if(io.now_ms<landing_at_)return TickResult::working;
         if(!io.budget.can_dispatch(io.view)||!io.start||!io.finish){reason_="authority/policy unavailable";return TickResult::idle;}
         return plan_leg(io);
     }
@@ -779,7 +792,13 @@ public:
         const int cmd=frame.command;
         // Server kéo về giữa đường (161 của chính role, ForceChangePosNotifySelfOnly): ktmcore đã ghi vị trí vào role.
         if(cmd==161&&ev.relocation&&walk_&&ev.relocation->id==io.view.session.role_id&&
-           contracts::same_authority(walk_->request.session,io.view.session))corrected_=*ev.relocation;
+           contracts::same_authority(walk_->request.session,io.view.session))corrected_=cmd;
+        // Xông, khinh công của chính role: phiên đã ghi điểm đến vào role (WorldProjection::displace), đường đang đi hết đúng.
+        if(ev.posture&&ev.posture->flight&&!ev.posture->monster&&ev.posture->id==io.view.session.role_id&&io.view.server_state&&config_){
+            const double ms=std::clamp(ev.posture->duration*1000.0,0.0,double(move_wait_ms()));
+            landing_at_=io.now_ms+std::uint64_t(ms);
+            if(walk_&&contracts::same_authority(walk_->request.session,io.view.session))corrected_=cmd;
+        }
         if(cmd==50033)menu_.reset();
         if(cmd==50005&&ev.dialog_row){
             Menu m;m.serial=++serial_;m.session=io.view.session;
@@ -880,7 +899,7 @@ public:
         if(goal_){goal_.reset();reason_="phiên kết thúc giữa đường";}
     }
     [[nodiscard]] CapabilityStatus status()const override{
-        return {bool(pending_)||bool(travel_)||bool(walk_)||(goal_&&retry_at_>last_now_),reason_};
+        return {bool(pending_)||bool(travel_)||bool(walk_)||(goal_&&std::max(retry_at_,landing_at_)>last_now_),reason_};
     }
 };
 } // namespace

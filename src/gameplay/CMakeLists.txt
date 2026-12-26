@@ -25,6 +25,10 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-outfit-turn-test tests/outfit_turn_test.cpp)
   target_link_libraries(ktmbot-gameplay-outfit-turn-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_outfit_turn COMMAND ktmbot-gameplay-outfit-turn-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+  # KiemTheMobile#283: server bỏ im lặng lệnh ăn, uống (Sống sót thật, server giả bỏ gói khi bị khống chế hoặc bấm quá dày).
+  add_executable(ktmbot-gameplay-item-timeout-test tests/item_timeout_test.cpp)
+  target_link_libraries(ktmbot-gameplay-item-timeout-test PRIVATE ktmbot_gameplay)
+  add_test(NAME module_gameplay_item_timeout COMMAND ktmbot-gameplay-item-timeout-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
 endif()
 # Tiêu chí xong của contract thao tác treo (KiemTheMobile#250). PR cài đặt đã bỏ cờ
 # KTMBOT_RECONCILE_CRITERIA, chạy ở mọi lần build.

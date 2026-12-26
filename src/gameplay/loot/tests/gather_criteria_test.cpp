@@ -168,6 +168,15 @@ int main(){try{
         ok.tick(3100);ok.tick();
         check(ok.tick_until_click(2),"gather_fail_limit 3: hỏng một lần vẫn bấm lại");
     }
+    {   // KiemTheMobile#283: thanh đã chạy mà mất gói báo dừng (Type 2). Túi không tăng: rejected, bấm lại; túi đã tăng: confirmed.
+        Rig r(55,140,100);r.plant(7,1552,100,100);
+        check(r.gatherer->gather({55,1552,2504,2,"nhiệm vụ 199"})&&r.tick_until_click(1),"bấm");
+        r.bar(1);check(r.tick(600000)!=c::TickResult::failed,"quá hạn: không dừng");
+        check(r.outcomes.size()==1&&r.outcomes[0].phase==c::RequestPhase::rejected,"túi không tăng: rejected");
+        check(r.tick_until_click(2),"bấm lại");
+        r.bar(1);r.bag({{2504,1}});r.tick(600000);
+        check(r.outcomes.size()==2&&r.outcomes[1].phase==c::RequestPhase::confirmed&&r.gatherer->count_in_bag(2504)==1,"túi tăng: confirmed");
+    }
     {   // Không thấy điểm nào: đi lần lượt tới chỗ đặt trong config (gần trước), ghé hết thì chờ mọc lại rồi vòng mới.
         Rig r;check(r.gatherer->gather({55,1552,2504,5,"nhiệm vụ 199"}),"nhận việc");
         for(int i=0;i<4&&r.mover.goals.size()<1;++i)r.tick();
@@ -193,6 +202,18 @@ int main(){try{
         check(r.clicks()==0&&r.gatherer->status().reason.find("túi đầy")!=std::string::npos,"túi đầy: không bấm, báo rõ");
         r.bag({{2504,1}});
         check(r.tick_until_click(1),"chồng 2504 chưa đầy: bấm");
+    }
+    {   // KiemTheMobile#284: đồ đang mặc không chiếm ô túi. 92 món trong túi, 10 món mặc, túi 100 ô: vẫn hái. 100 món trong túi: túi đầy.
+        for(int carried:{92,99,100}){
+            Rig r(55,140,100);r.w.receiver.world.character.role.set(25,I(100));r.plant(7,1552,100,100);
+            std::vector<s::Object> rows;
+            for(int i=0;i<carried+10;++i)rows.push_back(s::Object{{1,{I(7001+i)}},{2,{I(999)}},{3,{I(i<carried?-1:i-carried)}},{4,{I(0)}},
+                {7,{I(0)}},{9,{I(1)}},{10,{I(1)}},{11,{I(0)}}});
+            check(r.w.receiver.world.goods.storage.replace(0,rows),"ghi túi");
+            check(r.gatherer->gather({55,1552,2504,5,"x"}),"nhận việc");
+            for(int i=0;i<4&&r.clicks()==0;++i)r.tick();
+            check(r.clicks()==(carried<100?1u:0u),"túi "+std::to_string(carried)+" món, mặc 10");
+        }
     }
     {   // Bot ở map khác: đi sang map của điểm qua Mover.
         Rig r(6,100,100);check(r.gatherer->gather({55,1552,2504,5,"x"}),"nhận việc");

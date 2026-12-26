@@ -62,3 +62,17 @@ Bot không có trong kho thì 404 cho cả ba. Manager chỉ gọi `Store::open_
 `Store::audits`; không tự đóng ý định bằng đường khác.
 
 Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_manager_release_criteria`), chạy ở mọi lần build.
+
+## Kho bận (KiemTheMobile#275)
+
+`Store` ném `StoreBusy` khi tiến trình khác đang giữ khóa (`store.hpp`). Áp dụng cho mọi request:
+
+- Manager tự làm lại, chỉ khi lệnh chưa ghi gì, tối đa 1 giây.
+- Vẫn bận thì trả `503 {"error":"kho đang bận, thử lại"}`: lệnh chưa ghi gì, gửi lại nguyên lệnh được. Mã 503 chỉ dùng cho
+  trường hợp này.
+- `POST /behavior` và `/behavior/rollback` đã đổi file mà dòng lịch sử vẫn chưa ghi được thì không trả 503, vì gửi lại sẽ bị
+  coi là sửa trên bản cũ: trả 400 với lý do nói rõ file đã lưu.
+- Dashboard gặp 503 thì hiện nguyên văn "Kho đang bận, thử lại", không ghép "Manager từ chối:".
+
+Tiêu chí xong: `tests/busy_criteria_test.cpp` (`module_manager_busy_criteria`), cờ `KTMBOT_MANAGER_BUSY_CRITERIA`; PR cài đặt
+bỏ cờ và thêm ca 503 vào `tests/dashboard_test.py` ở gốc.
