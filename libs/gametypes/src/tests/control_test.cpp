@@ -12,6 +12,14 @@ static_assert(control_packet_rule(20) == PacketRule::forbidden && control_packet
 static_assert(control_packet_rule(98) == PacketRule::forbidden && control_packet_rule(104) == PacketRule::forbidden);
 static_assert(control_packet_rule(1141) == PacketRule::forbidden && control_packet_rule(0xffff) == PacketRule::forbidden);
 static_assert(control_packet_rule(-1) == PacketRule::forbidden && control_packet_rule(0x10000) == PacketRule::forbidden);
+// Server không có chỗ xử lý nên đóng kết nối: báo chuyển máy chủ, đổi tên, lệnh giữa các máy chủ, nút mua gói đồng.
+static_assert(control_packet_rule(14000) == PacketRule::forbidden && control_packet_rule(14001) == PacketRule::forbidden);
+static_assert(control_packet_rule(10000) == PacketRule::forbidden && control_packet_rule(30767) == PacketRule::forbidden);
+static_assert(control_packet_rule(50200) == PacketRule::forbidden);
+// Sát hai đầu dải vẫn gửi; lệnh của người chơi có số lớn (32123, 40000 và từ 45001) cũng vậy.
+static_assert(control_packet_rule(9999) == PacketRule::relay && control_packet_rule(30768) == PacketRule::relay);
+static_assert(control_packet_rule(32123) == PacketRule::relay && control_packet_rule(40000) == PacketRule::relay);
+static_assert(control_packet_rule(45001) == PacketRule::relay && control_packet_rule(50154) == PacketRule::relay);
 // Session tự gửi: bỏ im lặng.
 static_assert(control_packet_rule(23) == PacketRule::session_owned && control_packet_rule(106) == PacketRule::session_owned);
 static_assert(control_packet_rule(105) == PacketRule::session_owned && control_packet_rule(124) == PacketRule::session_owned);
