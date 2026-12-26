@@ -150,9 +150,10 @@ inline std::optional<Snapshot> snapshot(const ktmcore::session::World& world){
     constexpr int tags[]={1,5,10,12,13,14,15,16,17};std::int64_t values[9]{};
     for(unsigned i=0;i<9;++i){auto n=read(tags[i]);if(!n)return {};values[i]=*n;}
     Snapshot result{values[0],values[1],values[2],values[3],values[4],values[5],values[6],values[7],values[8]};
-    // Initial supported scope: ordinary source-qualified maps and Peace PKMode=0.
+    // Chế độ PK nào cũng hồi phục được: người điều khiển có thể để lại chế độ khác hòa bình (KiemTheMobile#294), server không xét PK khi
+    // ngồi hay hồi sinh (KT_TCPHandler_Action.cs, KT_TCPHandler_Revive.cs).
     // RoleData has no CopyMapID: source policy must exclude copy/event/KuaFu maps.
-    if(result.role<=0||result.level<=0||result.pk_mode!=0||result.map<=0||result.max_hp<=0||result.hp>result.max_hp)return {};
+    if(result.role<=0||result.level<=0||result.map<=0||result.max_hp<=0||result.hp>result.max_hp)return {};
     return result;
 }
 inline bool same_position(const Snapshot& a,const Snapshot& b){
