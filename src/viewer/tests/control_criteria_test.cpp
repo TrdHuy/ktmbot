@@ -157,6 +157,26 @@ void controller_and_viewers() {
         for (const auto& [type, content] : one_client->records) CHECK(content.find("key-A") == std::string::npos && content.find(kKey) == std::string::npos);
 }
 
+// Trả lời HELLO chỉ có trạng thái. Lý do của lượt trước mà lọt vào thì client TAKE ngay sau HELLO tưởng mình bị từ chối.
+void hello_answer_has_no_old_reason() {
+    using S = c::ControlState;
+    for (const auto& [state, code] : {std::pair{S::bot, c::ControlCode::released}, {S::bot, c::ControlCode::link_lost}, {S::bot, c::ControlCode::idle},
+                                      {S::bot, c::ControlCode::busy}, {S::returning, c::ControlCode::idle}}) {
+        Rig r;
+        Client before(r.hub->port());
+        r.clients = {&before};
+        before.put(kInputHello);
+        CHECK(r.until([&] { return before.count(kRecordControl) == 1; }));
+        r.state(state, state == S::bot ? "" : "key-A", code);
+        CHECK(r.until([&] { return before.count(kRecordControl) == 2; }));
+        Client next(r.hub->port());
+        r.clients = {&before, &next};
+        next.put(kInputHello); next.take("key-B");
+        CHECK(r.until([&] { return next.count(kRecordControl) == 1 && r.asked(Kind::take, "key-B"); }));
+        CHECK(next.told({state == S::bot ? "\"state\":\"bot\"" : "\"state\":\"returning\"", "\"mine\":false", "\"code\":\"\"", "\"text\":\"\""}));
+    }
+}
+
 void lost_link_is_reported_once() {
     Rig r;
     {
@@ -383,6 +403,7 @@ void snapshot_replays_to_the_same_state() {
 
 int main() {
     controller_and_viewers();
+    hello_answer_has_no_old_reason();
     lost_link_is_reported_once();
     notices_keep_stream_order();
     reconnect_takes_before_loading();

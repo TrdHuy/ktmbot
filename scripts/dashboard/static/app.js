@@ -245,7 +245,7 @@ const controlText = bot => {
   const c = bot.control;
   if (!c) return null;
   const what = c.state === 'yielding' ? 'Đang nhường' : c.state === 'returning' ? 'Đang trả lại cho bot' : c.linked ? 'Người đang điều khiển' : 'Người điều khiển mất kết nối';
-  return el('span', {class: 'control warn', textContent: `${what}: ${c.by || 'không rõ IP'}${c.since ? `, từ ${ago(c.since)}` : ''}`});
+  return el('span', {class: 'muted warn', textContent: `${what}: ${c.by || 'không rõ IP'}${c.since ? `, từ ${ago(c.since)}` : ''}`});
 };
 const controlLast = bot => bot.control_last ? `${bot.control_last.text || bot.control_last.code}${bot.control_last.at ? ` (${ago(bot.control_last.at)})` : ''}` : 'Chưa có';
 // Bãi trống, bot đang đi tìm quái đi lạc (#297).

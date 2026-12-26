@@ -23,6 +23,7 @@ sys.path.insert(0, str(base.ROOT / 'scripts'))
 import control_client as cc
 
 ROLE, NPC, MOB, MAP = 5, 900, 800, 38
+SKILLS = {188: 0, 60: 1, 77: 1}                  # chưa học, đã học mà không phải chiêu đánh, chiêu đánh
 MARK = 61234                                    # lệnh không ai dùng
 MINE = b'goi-cua-nguoi-xem'                     # nằm trong mọi gói người chỉ xem gửi: thấy ở server là lọt
 QUIET = {20, 100, 101, 104, 105, 106, 124, 23, 112, 613, 831, 28}   # bắt tay, nhịp tim, vị trí: session tự gửi
@@ -80,13 +81,18 @@ class Game:
             self.send(command, {20: '7001:acc:ticket:1', 100: '42:extra', 101: f'1:{ROLE}$0$2$Pt001$12$5$1_2_3_4_5', 105: f'{ROLE}:1:2', 106: str(ROLE)}[command])
         elif command == 104:
             self.send(104, zlib.compress(cc.encode([(1, ROLE), (2, 'Pt001'), (5, 12), (12, MAP), (13, 4000), (14, 4000), (16, 100), (17, 100),
-                                                    (28, cc.encode([(1, 1), (2, 77), (3, 1)])), (50, 60)])))
+                                                    *((28, cc.encode([(1, at), (2, skill), (3, level)])) for at, (skill, level) in enumerate(SKILLS.items(), 1)), (50, 60)])))
         elif command == 124:
             self.send(45019, cc.encode([(1, ROLE), (2, 60)]))
             self.send(408, cc.encode([(1, NPC), (2, 10), (3, 'Chủ tiệm'), (5, 4050), (6, 4000)]))
             self.send(122, cc.encode([(1, MOB), (2, 'Heo rừng'), (6, 4100), (7, 4000), (9, 50), (10, 50)]))
         elif command == 45009:
-            self.send(45014, cc.encode([(1, ROLE), (2, MOB), (4, 20), (5, 30)]))
+            skill = cc.integer(cc.decode(body), 1)
+            if not SKILLS.get(skill):
+                return self.peer.shutdown(socket.SHUT_RDWR)      # KT_TCPHandler_Skill.cs: chiêu chưa học thì RESULT_FAILED, đóng kết nối
+            if skill == 77:
+                self.send(45014, cc.encode([(1, ROLE), (2, MOB), (4, 20), (5, 30)]))
+            self.send(45009, cc.encode([(1, 19 if skill == 77 else 5), (2, 4000), (3, 4000)]))
         elif command == 50004:
             self.send(50005, cc.encode([(1, 3), (2, NPC), (3, 'Mua gì?'), (4, cc.encode([(1, 7), (2, 'Cửa hàng')])), (6, 1)]))
         elif command == 50006:
@@ -226,6 +232,39 @@ class EndToEnd(unittest.TestCase):
         for secret in (client.key, self.app.clusters['qa'].control_key()):
             self.assertNotIn(secret, text)
             self.assertNotIn(secret, '\n'.join(self.said))
+
+    def test_unlearned_skill_and_gone_npc_are_not_sent(self):
+        """Server cắt phiên khi nhận chiêu chưa học hoặc trả lời một NPC không còn trên map: client không gửi."""
+        client = self.client()
+        client.run('take')
+        self.assertEqual(client.world.skills, {60: 1, 77: 1})
+        with self.assertRaisesRegex(cc.Problem, 'Chưa học chiêu 188'):
+            client.run('attack 800 188')
+        client.run('attack')
+        client.run('attack')
+        used = [cc.integer(cc.decode(body), 1) for command, body in self.game.got if command == 45009]
+        self.assertEqual(used[:2], [60, 77], 'chiêu không làm quái mất máu thì thử chiêu khác')
+        self.assertEqual(used[2], 77, 'lần sau dùng ngay chiêu đã đánh trúng')
+        # Server mới cho học 188 (45000): lúc đó mới dùng được.
+        self.game.send(45000, cc.encode([(2, cc.encode([(1, 1), (2, 188), (3, 1)]))]))
+        client.until(lambda: client.world.skills == {188: 1}, 5, 'chưa nhận bảng kỹ năng mới')
+        client.run('talk')
+        self.game.send(409, f'{NPC}:{MAP}')
+        client.until(lambda: client.world.dialog is None, 5, 'hội thoại phải đóng')
+        with self.assertRaises(cc.Problem):
+            client.run('say 7')
+        self.assertNotIn(50006, self.game.commands())
+        self.assertNotIn('bot-session=logout', self.log())
+
+    def test_next_viewer_takes_right_after_the_last_turn(self):
+        """TAKE ngay sau HELLO khi lượt trước vừa hết: được giao, không nhầm lý do của lượt trước là lời từ chối."""
+        self.client().close()
+        for _ in range(3):
+            client = self.client()
+            client.run('take')
+            self.assertTrue(client.driving())
+            client.close()
+        base.until(lambda: self.log().count('code=released held-ms=') == 3)
 
     def test_drop_keeps_the_turn_and_exit_returns(self):
         client = self.client()

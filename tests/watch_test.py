@@ -57,6 +57,7 @@ class FakeHub:
         self.socket.listen(4)
         self.port = self.socket.getsockname()[1]
         self.received, self.closed, self.gone = b'', threading.Event(), threading.Event()
+        self.on_take = b''   # phát một lần khi nhận TAKE (loại 17)
         threading.Thread(target=self.run, daemon=True).start()
 
     def run(self):
@@ -86,6 +87,9 @@ class FakeHub:
             if not data:
                 break
             self.received += data
+            if self.on_take and b'\x11' in self.received:
+                conn.sendall(self.on_take)
+                self.on_take = b''
         conn.close()
 
     def stop(self):

@@ -279,7 +279,7 @@ struct State {
             return;
         }
         s.control = n;
-        if (refusal(n.code)) s.control.code = c::ControlCode::none;   // người vào sau không cần biết lý do từ chối người trước
+        s.control.code = c::ControlCode::none;   // lý do là của lúc này; người HELLO sau đọc nhầm thành câu trả lời cho mình
         for (auto id : ids) {
             auto& v = viewers.at(id);
             // Yêu cầu hỏng giữa chừng (hết giờ chờ): lý do chỉ cho người đã xin.

@@ -7,10 +7,14 @@ import http.client
 import json
 import re
 import struct
+import sys
 import time
 import unittest
 
 import watch_test as base
+
+sys.path.insert(0, str(base.ROOT / 'scripts'))
+import control_client
 
 HELLO, TAKE, PACKET, RETURN = 16, 17, 18, 19
 MOVE = struct.pack('<H', 107) + b'x'
@@ -134,6 +138,7 @@ class ControlTest(unittest.TestCase):
                 client.send(opcode, data)
                 got, payload = client.message()
                 self.assertEqual((got, struct.unpack('>H', payload[:2])[0]), (8, 1002))
+                base.until(lambda: b'\n' in hub.received)   # trang đóng trước khi luồng của hub giả kịp đọc
                 self.assertEqual(hub.received, b'WATCH bot1\n')
 
     def test_one_message_split_into_frames_closes(self):
@@ -155,6 +160,27 @@ class ControlTest(unittest.TestCase):
         cluster = self.app.clusters['qa']
         self.assertEqual(cluster.worker_env['KTM_BOT_CONTROL_KEY'], self.secret())
         self.assertIn(self.secret(), cluster.source.secrets, 'khóa bị che trong log hiện trên dashboard')
+
+    # --- client dòng lệnh ---
+    def test_client_waits_past_notices_that_are_not_its_answer(self):
+        """Worker, hub bản cũ trả lời HELLO kèm lý do của lượt trước; lượt người trước vừa hết cũng không phải lời từ chối."""
+        def note(state, mine, code, text=''):
+            return base.record(4, json.dumps({'event': 'state', 'state': state, 'mine': mine, 'code': code, 'text': text}).encode())
+
+        for last, granted in ((note('human', True, ''), True), (note('human', False, 'taken', 'Người khác'), False),
+                              (note('yielding', True, '') + note('bot', False, 'released'), False)):
+            with self.subTest(last):
+                hub = self.serve_hub([])
+                hub.on_take = note('bot', False, 'link_lost') + note('returning', False, 'released') + note('bot', False, 'idle') + last
+                client = control_client.Client(f'http://127.0.0.1:{self.port}', 'qa', 'bot1', say=lambda text: None)
+                self.addCleanup(client.close)
+                if granted:
+                    client.run('take')
+                else:
+                    with self.assertRaises(control_client.Problem):
+                        client.run('take')
+                self.assertEqual(client.driving(), granted)
+                client.control['mine'] = False           # hub giả không trả lời RETURN
 
     # --- trang và trạng thái ---
     def test_page_offers_control(self):

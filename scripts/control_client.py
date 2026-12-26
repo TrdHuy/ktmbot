@@ -27,6 +27,7 @@ import zlib
 from urllib.parse import quote, urlsplit
 
 HELLO, TAKE, PACKET, RETURN = 16, 17, 18, 19
+REFUSALS = {'taken', 'busy', 'stopping', 'not_in_game', 'quarantined', 'invalid_ticket', 'disabled'}   # nhóm "Từ chối" của giao thức
 SERVER, BOT, LIVE, END, CONTROL = 0, 1, 2, 3, 4
 HELP = """  take                     xin điều khiển, chờ bot nhường
   return                   trả lại cho bot, chờ bot nhận
@@ -34,7 +35,7 @@ HELP = """  take                     xin điều khiển, chờ bot nhường
   near                     NPC và quái quanh đây, gần trước
   move <x> <y>             đi thẳng tới điểm (không tự tránh vật cản), chờ tới nơi
   stop                     đứng lại
-  attack [mã quái] [chiêu] đánh một đòn; bỏ trống là con gần nhất, chiêu đầu tiên đã học
+  attack [mã quái] [chiêu] đánh một đòn; bỏ trống là con gần nhất, chiêu đã học nào làm nó mất máu
   talk [mã NPC]            nói chuyện; bỏ trống là NPC gần nhất
   say <số>                 chọn một câu trong hội thoại đang mở
   buy <mã món> [số]        mua món trong cửa hàng đang mở
@@ -119,9 +120,16 @@ class World:
     def __init__(self, say):
         self.say = say
         self.role = {'id': 0, 'map': 0, 'x': 0, 'y': 0, 'direction': 0, 'hp': 0, 'speed': 0}
-        self.skills, self.npcs, self.monsters = [], {}, {}
+        self.skills, self.npcs, self.monsters = {}, {}, {}   # skills: {mã: cấp}, chỉ chiêu đã học
+        self.casts, self.verdict = [], None                  # chiêu bot đã dùng, mới nhất trước; mã trả lời 45009 cuối
+        self.leaving = 0                                     # đã gửi 123 lúc nào mà chưa có trả lời
         self.dialog = self.shop = self.transfer = None
         self.travelled = 0          # số lần đổi map xong
+
+    def learned(self, rows):
+        """Bảng kỹ năng của server có cả chiêu chưa học (cấp 0). Gửi chiêu đó thì server cắt phiên, nên không giữ lại."""
+        table = [decode(x) for x in rows]
+        self.skills = {integer(x, 2): integer(x, 3) for x in table if integer(x, 2) > 0 and integer(x, 3) > 0}
 
     def health(self, who, hp):
         if who == self.role['id']:
@@ -140,10 +148,14 @@ class World:
             row = decode(body)
             for name, tag in (('id', 1), ('map', 12), ('x', 13), ('y', 14), ('direction', 15), ('hp', 16), ('speed', 50)):
                 r[name] = integer(row, tag)
-            self.skills = [integer(decode(x), 2) for x in row.get(28, [])]
+            self.learned(row.get(28, []))
+        elif command == 45000:
+            self.learned(decode(body).get(2, []))
+        elif command == 45009:
+            self.verdict = integer(decode(body), 1)
         elif command == 123:
             row = decode(body)
-            self.transfer = None
+            self.transfer, self.leaving = None, 0
             if integer(row, 1) == r['id'] and integer(row, 3) > 0:
                 r['map'], r['x'], r['y'], r['direction'] = (integer(row, tag) for tag in (3, 4, 5, 6))
                 self.npcs, self.monsters, self.dialog, self.shop = {}, {}, None, None
@@ -166,7 +178,11 @@ class World:
         elif command in (409, 127):      # NPC, quái rời tầm nhìn
             parts = body.decode('ascii', 'replace').split(':')
             if parts[0].lstrip('-').isdecimal():
-                (self.npcs if command == 409 else self.monsters).pop(int(parts[0]), None)
+                gone = int(parts[0])
+                (self.npcs if command == 409 else self.monsters).pop(gone, None)
+                if command == 409 and self.dialog and self.dialog['npc'] == gone:
+                    self.dialog = None          # trả lời NPC không còn trên map thì server cắt phiên
+                    self.say('hội thoại đã đóng: NPC biến mất')
         elif command == 183:                  # chết: chỉ có mã
             self.health(int(body), 0)
         elif command in (120, 166):           # hồi sinh, máu đổi
@@ -209,6 +225,9 @@ class World:
             r['x'], r['y'], r['direction'] = integer(row, 2), integer(row, 3), integer(row, 6)
         elif command == 112:
             r['x'], r['y'] = integer(row, 3), integer(row, 4)
+        elif command == 45009:
+            skill = integer(row, 1)
+            self.casts = [skill] + [x for x in self.casts if x != skill]
 
 
 class Link:
@@ -295,7 +314,7 @@ class Client:
         self.world, self.control = World(say), {'state': 'bot', 'mine': False}
         self.notes, self.changed = queue.Queue(), threading.Condition()
         self.walk = None                      # (lúc bắt đầu, từ, tới, số giây)
-        self.closing = False
+        self.closing, self.misses = False, {}   # misses: số lần mỗi chiêu không làm quái mất máu
         threading.Thread(target=self.pulse, daemon=True).start()
 
     # --- dashboard ---
@@ -374,6 +393,8 @@ class Client:
     def packet(self, command, body=b''):
         if not self.driving() or self.link is None:
             raise Problem('Bạn đang chỉ xem, hãy gõ take trước')
+        if self.world.leaving and time.monotonic() - self.world.leaving < 5:
+            raise Problem('Đang chuyển bản đồ')
         self.link.record(PACKET, struct.pack('<H', command) + (body.encode() if isinstance(body, str) else body))
 
     def where(self):
@@ -399,6 +420,8 @@ class Client:
                     if self.world.transfer:
                         (place, x, y), self.world.transfer, self.walk = self.world.transfer, None, None
                         self.packet(123, encode([(1, r['id']), (2, -1), (3, place), (4, x), (5, y)]))
+                        self.world.dialog = self.world.shop = None
+                        self.world.leaving = time.monotonic()
                         continue
                     x, y = self.where()
                     self.packet(112, encode([(1, r['id']), (2, r['map']), (3, x), (4, y)]))
@@ -424,7 +447,7 @@ class Client:
         while not self.notes.empty():
             self.notes.get()
         self.link.record(TAKE, grant['ticket'].encode())
-        asked, end = time.monotonic(), time.monotonic() + 60
+        asked, end, mine = time.monotonic(), time.monotonic() + 60, False
         while True:
             try:
                 note = self.notes.get(timeout=max(.01, end - time.monotonic()))
@@ -432,8 +455,10 @@ class Client:
                 raise Problem('Không ai trả lời yêu cầu điều khiển; dashboard hoặc worker có thể là bản cũ') from None
             if note.get('mine') and note['state'] == 'human':
                 break
-            if note.get('code') and not note.get('mine'):
-                raise Problem(note.get('text') or note['code'])
+            # Trả lời HELLO, lượt của người trước vừa hết: chưa phải trả lời cho mình.
+            if not note.get('mine') and (note.get('code') in REFUSALS or (mine and note['state'] == 'bot')):
+                raise Problem(note.get('text') or 'Yêu cầu đã bị hủy, hãy take lại')
+            mine = mine or bool(note.get('mine'))
         self.say(f"nhận quyền sau {time.monotonic() - asked:.1f} giây")
         self.packet(831, f"{self.world.role['id']}:{int(time.time() * 1000) * 10000 + 621355968000000000}")
 
@@ -448,7 +473,7 @@ class Client:
         x, y = self.where()
         r = self.world.role
         self.say(f"{'BẠN ĐANG LÁI' if self.driving() else 'chỉ xem'}; trạng thái {self.control.get('state')}; nhân vật {r['id']} map {r['map']} ({x}, {y}) "
-                 f"máu {r['hp']}; chiêu {self.world.skills}")
+                 f"máu {r['hp']}; chiêu đã học (mã: cấp) {self.world.skills}")
 
     def near(self, rows):
         x, y = self.where()
@@ -487,15 +512,30 @@ class Client:
         target = int(target) if target else found[0][1] if found else None
         if target not in self.world.monsters:
             raise Problem('Không thấy quái nào quanh đây')
-        skill = int(skill) if skill else self.world.skills[0] if self.world.skills else 1
+        known = self.world.skills
+        if skill and int(skill) not in known:
+            raise Problem(f'Chưa học chiêu {skill}; đã học: {", ".join(map(str, known)) or "chưa có chiêu nào"}')
+        # Server không báo chiêu nào là chiêu đánh: thử chiêu bot vẫn dùng trước, rồi các chiêu đã học khác, tới khi quái mất máu.
+        order = [int(skill)] if skill else sorted((x for x in dict.fromkeys([*self.world.casts, *known]) if x in known),
+                                                       key=lambda x: self.misses.get(x, 0))
+        if not order:
+            raise Problem('Chưa học chiêu nào')
         if self.walk:
             self.do_stop()
-        (x, y), mob = self.where(), self.world.monsters[target]
-        self.packet(45009, encode([(1, skill), (2, self.heading(mob['x'], mob['y'])), (3, target), (4, x), (5, y)]))
-        before = mob['hp']
-        time.sleep(1.5)
-        now = self.world.monsters.get(target)
-        self.say(f"đánh {mob['name']} bằng chiêu {skill}: máu {before} -> {now['hp'] if now else 'đã chết hoặc biến mất'}")
+        for one in order[:4]:
+            mob = self.world.monsters.get(target)
+            if mob is None:
+                break
+            (x, y), before, self.world.verdict = self.where(), mob['hp'], None
+            self.packet(45009, encode([(1, one), (2, self.heading(mob['x'], mob['y'])), (3, target), (4, x), (5, y)]))
+            time.sleep(1.5)
+            now, verdict = self.world.monsters.get(target), self.world.verdict
+            self.say(f"đánh {mob['name']} bằng chiêu {one}: máu {before} -> {now['hp'] if now else 'đã chết hoặc biến mất'}"
+                     + (f' (server trả mã {verdict})' if verdict and verdict < 19 else ''))   # UseSkillResult: 19 là được
+            if now is None or now['hp'] < before:
+                self.misses[one] = -1
+                break
+            self.misses[one] = self.misses.get(one, 0) + 1
 
     def do_talk(self, npc=None):
         found = self.near(self.world.npcs)
@@ -518,6 +558,8 @@ class Client:
         shop = self.world.shop
         if not shop or int(offer) not in shop['items']:
             raise Problem('Không có món này trong cửa hàng đang mở')
+        if not 0 < int(count) < 10000:
+            raise Problem('Số lượng từ 1 tới 9999')
         self.packet(128, f"{self.world.role['id']}:{int(offer)}:{int(count)}:{shop['id']}:-1")
 
     def do_raw(self, command, kind, *body):
