@@ -51,6 +51,9 @@ struct HuntGoal { int map = 0; int monster = 0; int kills = 0; int drop_item = 0
                   bool special = false; };
 class Hunter : public Capability {
 public:
+    // false: không săn được mục tiêu này lúc này, lý do ở status().reason. Gồm cả trường hợp đang săn mà mọi con tới được đều
+    // đánh không lại (máu không xuống thêm, KiemTheMobile#298): Hunter từ chối một lần để hoạt động đổi việc; gọi lại hunt sau đó
+    // thì săn tiếp. Hoạt động nhận false phải đổi hướng: nghỉ để bộ não chọn việc khác, hoặc bỏ nhiệm vụ.
     virtual bool hunt(const HuntGoal& goal) = 0;
     virtual void stop() = 0;
     // Contract trang-bi-theo-cap: đã đánh mục tiêu hiện tại bao lâu (now_ms trừ lúc server nhận đòn đầu tiên vào mục

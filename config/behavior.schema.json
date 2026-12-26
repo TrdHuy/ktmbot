@@ -588,8 +588,8 @@
     },
     "hunt_max_actions": {
       "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 1, "maximum": 100000, "x-unit": "lần",
-      "x-label": "Số thao tác săn tối đa mỗi mục tiêu",
-      "description": "Trần số lần ra đòn của một mục tiêu săn; hết thì báo chặn (thay số 1024 viết cứng trong hunter)."
+      "x-label": "Số đòn không tiến triển tối đa mỗi con quái",
+      "description": "Trần số lần ra đòn hoặc đi tới một con quái mà máu nó không xuống tới mức thấp mới; máu xuống mức thấp mới thì đếm lại từ 0. Hết trần thì bot bỏ con đó một lúc, sang con khác hoặc làm việc khác. Đánh liên tục mà máu không xuống thêm thì bot bỏ sớm hơn, sau khoảng ba tới bốn lần reply_ms."
     },
     "hunt_blocked_limit": {
       "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 1, "maximum": 64, "x-unit": "đòn",
