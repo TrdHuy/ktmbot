@@ -14,7 +14,7 @@ class PotionSession {
     PotionPlanner planner_;
     std::optional<PotionUse> pending_;
     std::uint32_t uses_=0;
-    std::uint64_t next_=0;
+    std::array<std::uint64_t,2> next_{};   // máu, nội lực: hai buff khác nhau chạy song song trên server, không chờ nhau
     unsigned misses_=0;   // số lần uống liên tiếp server không làm
     bool failed_=false;
     std::string reason_;
@@ -38,7 +38,7 @@ private:
         const bool expired=now>=pending_->request.deadline_monotonic_ms;
         if(!expired&&(!verdict||!*verdict))return {true};
         // Lần đầu uống lại ngay khi tới lượt; vẫn không được thì mỗi lần nghỉ thêm một hạn chờ.
-        if(!verdict||!*verdict)next_=now+misses_++*reply_ms;else misses_=0;
+        if(!verdict||!*verdict){const auto rest=now+misses_++*reply_ms;for(auto& next:next_)next=std::max(next,rest);}else misses_=0;
         if(!verdict){
             if(!finish({pending_->request,contracts::RequestPhase::indeterminate,false,false},view.session,
                 why+"; server bag unresolved at deadline; no replay",false)){fail("potion journal receipt rejected",finish);return {true};}
@@ -53,7 +53,7 @@ private:
             fail("potion journal receipt rejected",finish);return {true};}
         std::cout<<"combat-potion=RECONCILED role="<<view.session.role_id<<" consumed="<<*verdict
                  <<" reason="<<why<<"\n"<<std::flush;
-        if(*verdict)next_=now+pending_->rule.duration_ms+pending_->rule.item_click_ms;
+        if(*verdict)next_[pending_->rule.resource]=now+pending_->rule.duration_ms+pending_->rule.item_click_ms;
         pending_.reset();reason_.clear();
         return {true,false,*verdict};
     }
@@ -61,7 +61,7 @@ public:
     bool active()const{return pending_.has_value();}
     bool failed()const{return failed_;}
     std::uint32_t uses()const{return uses_;}
-    std::uint64_t next_allowed_at()const{return next_;}
+    std::uint64_t next_allowed_at(int resource=0)const{return next_[resource];}
     const std::string& reason()const{return reason_;}
     void observe(int command,const ktmcore::session::WorldEvent& event,const ktmcore::session::World& world,
                  const contracts::SessionIdentity& identity,std::uint64_t now,std::span<const std::uint8_t> payload){
@@ -88,18 +88,19 @@ public:
                 // Hidden live potion buffs have no45015. A complete source duration
                 // after an observed receipt safely spaces uses without pretending
                 // to remove a buff present in an authoritative role snapshot.
-                next_=now+gap;misses_=0;pending_.reset();reason_.clear();
+                next_[pending_->rule.resource]=now+gap;misses_=0;pending_.reset();reason_.clear();
                 std::cout<<"combat-potion=CONFIRMED role="<<view.session.role_id<<"\n"<<std::flush;
                 return {true,false,true};
             }
             if(pending_->ambiguous())fail(pending_->reason(),finish);
             return {true};
         }
-        if(now<next_)return {};
+        const std::array<bool,2> due{now>=next_[0],now>=next_[1]};
+        if(!due[0]&&!due[1])return {};
         if(!start||!finish||!send||!policy.valid()){reason_="potion callbacks or policy unavailable";return {true};}
         if(sequence==UINT64_MAX){reason_="potion intent sequence exhausted";return {true};}
         auto id="potion-"+std::to_string(view.session.lease_epoch)+"-"+std::to_string(view.session.connection_generation)+"-"+std::to_string(sequence+1);
-        auto decision=planner_.plan(policy,view,budget,schema,now,std::move(id));
+        auto decision=planner_.plan(policy,view,budget,schema,now,std::move(id),due);
         reason_=decision.reason;
         if(!decision.use)return {decision.blocked};
         if(uses_>=policy.max_uses){reason_="configured potion budget exhausted";return {true};}
