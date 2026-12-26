@@ -122,6 +122,21 @@ Giữa hai con quái: quái chết thì hết động tác là chọn con khác,
 tầm chưa mỗi 0,2 giây (`KTLeaderMovingManager.cs:55`); bãi trống thì cũng xem quái mới mỗi 0,2 giây. Đổi đích khi đang đuổi, đổi
 map, dời chỗ và tìm vùng quái vẫn theo `decision_ms`.
 
+## Chọn chiêu rồi mới chọn chỗ đứng (KiemTheMobile#308)
+
+Ca thật QA 175, 26/12/2026: Đường Môn cấp 52, chiêu chính 69 tầm 96 đánh 600–800, đòn thường 8 tầm 520 đánh 136. Bot đứng cách 500 đánh
+thường 11 giây trên ngựa rồi mới xuống ngựa và chết.
+
+- Client chọn chiêu đầu tiên đã hồi và đủ nội lực (`KTAutoFightManager_Logic.cs:280`), không xét khoảng cách, rồi tiến tới tầm của
+  chính chiêu đó trừ 20 (`SkillManager_UseSkill.cs:559-575`). Hunter làm y vậy: chiêu mạnh hơn dùng được mà quái ngoài tầm thì tiến tới,
+  không đứng xa đánh chiêu yếu hơn. Mọi tầm, hồi chiêu, nội lực lấy từ GameData và server.
+- Chiêu chính đang hồi thì dùng ngay chiêu kế trong tầm. Khác client: chiêu mạnh hơn đang trong tầm mà còn hồi thì chỉ bước tới gần cho
+  một chiêu phái tầm ngắn hơn khi kịp đánh trước lúc nó hồi xong, và không bao giờ bước tới gần cho đòn thường. Nhờ vậy phái đánh xa
+  không lao vào quái.
+- Không tới được tầm chiêu mạnh hơn thì đánh con đó bằng chiêu đang trong tầm trong `reply_ms`, rồi thử lại.
+
+Test: `tests/main_skill_test.cpp` (`module_gameplay_combat_main_skill`).
+
 ## Đánh bằng kỹ năng phái đã học (contract B4)
 
 Ca chạy thật: bot cấp 12 Minh Giáo săn quái 2204 ở map 38 chỉ đánh thường 15 sát thương mỗi đòn với quái hơn 300
@@ -132,7 +147,7 @@ máu. Nguyên nhân: Hunter chỉ dùng `basic_attack()`, và kỹ năng nhánh 
   `FactionID=0` cho kỹ năng phái) và `GameData::skill()` (B3, thêm `type`, `target_enemy`, `range`, `aura`,
   `weapon_limit`, `horse_limit` ở B4). Cấp đã học lấy từ danh sách kỹ năng server gửi (45000, như Builder B3); phái,
   nhánh từ trạng thái nhân vật; Category vũ khí đang mặc tra `GameData::item()`.
-- Mỗi đòn: `attack_skills(data, ctx)`; dùng kỹ năng đầu tiên không đang hồi chiêu và quái trong `range`; server từ
+- Mỗi đòn: `attack_skills(data, ctx)`; dùng kỹ năng đầu tiên không đang hồi chiêu (quái ngoài `range` thì tiến tới, mục trên); server từ
   chối (hồi chiêu, thiếu nội lực) thì thử kỹ năng kế, cuối cùng là đòn thường. Log `main-hunt=HIT skill=<id>`.
 - Vũ khí đúng loại do Outfitter (economy) mặc; Hunter không tự mặc đồ.
 - Tiêu chí xong của PR cài đặt:
@@ -260,6 +275,8 @@ config server thật.
 
 - `needs_foot(io)`: chiêu đứng đầu lúc đứng dưới đất có `horse_limit`.
 - Trạng thái cưỡi hỏi `rider->footing`, không tự đọc RoleData.
+- Chiêu đứng đầu có `horse_limit` (kể cả đang thiếu nội lực): xuống ngay khi vào tầm đánh của quái hoặc tầm chiêu, tùy cái nào xa hơn, để không phải xuống giữa
+  trận (#308). Tầm đánh của quái theo cấp như server: từ cấp 50 là 520, dưới đó là 80 (`KTMonsterAI_ScriptDefault.cs:44-75, 183-235`).
 - `Footing::mounted` (xuống được ngay): chọn chiêu như đứng dưới đất. Quái đã trong tầm và chiêu được chọn có `horse_limit` thì
   `dismount`, xuống xong đánh ngay. Chiêu dùng được trên ngựa thì không xuống, như tự đánh của client
   (`KTAutoFightManager_Logic.cs:349`).
