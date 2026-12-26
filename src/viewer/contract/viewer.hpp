@@ -111,6 +111,7 @@ inline constexpr std::uint8_t kRecordServer = 0, kRecordBot = 1, kRecordLive = 2
 // ----- Điều khiển bot trên cùng kết nối xem (KiemTheMobile#294) -----
 // Chiều ngược lại, sau dòng WATCH: bản ghi cùng dạng [u8 loại][u32 LE độ dài][nội dung].
 //   loại 16 HELLO : rỗng. Người xem hiểu loại 4 và muốn nhận nó. Hub trả ngay một bản ghi loại 4 với trạng thái hiện tại.
+//                   Bản ghi đó không mang code, text: lý do của lượt trước hay của yêu cầu người khác không phải câu trả lời cho người mới vào.
 //   loại 17 TAKE  : từ dashboard: "<control_key>\n<key>\n<by>", tối đa kMaxTakeRecord byte. Từ trình duyệt: vé điều khiển
 //                   (dashboard đổi vé thành dòng trên, không chuyển thẳng). Phải sau HELLO.
 //   loại 18 PACKET: [u16 command LE][body], tối đa contracts::kMaxControlPacket byte.
