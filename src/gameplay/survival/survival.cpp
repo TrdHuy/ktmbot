@@ -159,9 +159,15 @@ class Reflexes final : public Survival {
                 std::uint64_t(best->duration_ms),ms("item_click_ms"),data_->source_sha()};
             p.permissions.emplace(map,best->item);
         }
-        // Thức ăn đang có hiệu ứng: bình máu chỉ chứng minh được khi một nhịp hồi vượt mức thức ăn (PotionUse).
-        for(const auto& c:consumables_)if(c.food&&c.resource==0&&p.excluded_buffs.contains(c.buff))
-            p.food_growth[c.buff].emplace_back(c.min_level,c.per_tick);
+        // Đang có buff hồi phục: bình chỉ chứng minh được khi một nhịp hồi vượt mức các buff đó (PotionUse).
+        for(const auto& c:consumables_)if(const auto* item=def(c.item);item&&p.excluded_buffs.contains(c.buff)){
+            int life=0,mana=0;
+            for(const auto& e:item->effects){
+                if(e.magic=="lifegrow_v"||e.magic=="lifepotion_v")life+=e.value;
+                if(e.magic=="managrow_v"||e.magic=="manapotion_v")mana+=e.value;
+            }
+            p.food_growth[c.buff].emplace_back(c.min_level,life);p.mana_growth[c.buff].emplace_back(c.min_level,mana);
+        }
         if(!p.valid())return {};
         return p;
     }
