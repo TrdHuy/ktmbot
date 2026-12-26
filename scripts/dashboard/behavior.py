@@ -10,16 +10,39 @@ import math
 import re
 import time
 
-# Lý do worker báo khi chính tuyến đứng yên, lấy từ log; không phải khóa hành vi.
+# Lý do worker báo khi chính tuyến đứng yên, lấy từ log; không phải khóa hành vi. Mỗi dòng: regex, câu báo
+# (\1, \2 là số hay chữ lấy từ lý do). Dòng khớp đầu tiên thắng.
 WAITING = [
-    ('next task conditions not met', 'Chờ đủ điều kiện cho nhiệm vụ kế tiếp (cấp, phái hoặc giới tính)'),
-    ('no unique main quest frontier', 'Không còn nhiệm vụ chính tuyến phù hợp để nhận'),
-    ('not yet dispatched', 'Bot chưa biết làm loại nhiệm vụ này'),
-    ('not enabled for this map/monster', 'Bot chưa được cấu hình để đánh quái của nhiệm vụ này'),
-    ('not reachable', 'Chưa có đường đi đã duyệt tới nơi làm nhiệm vụ'),
-    ('waiting for visible quest monsters', 'Đang chờ quái xuất hiện'),
-    ('no reachable hunt approach', 'Không có đường tới quái nhiệm vụ, bot thử lại định kỳ'),
+    (r'next task conditions not met', 'Chờ đủ điều kiện cho nhiệm vụ kế tiếp (cấp, phái hoặc giới tính)'),
+    (r'no unique main quest frontier', 'Không còn nhiệm vụ chính tuyến phù hợp để nhận'),
+    (r'not yet dispatched|unsupported_server_target_type', 'Bot chưa biết làm loại nhiệm vụ này'),
+    (r'not enabled for this map/monster', 'Bot chưa được cấu hình để đánh quái của nhiệm vụ này'),
+    # Đứng trước 'not reachable': lý do đi kèm của Mover có thể chứa chữ đó.
+    (r'no reachable hunt approach', 'Không có đường tới quái nhiệm vụ, bot thử lại định kỳ'),
+    (r'not reachable', 'Chưa có đường đi đã duyệt tới nơi làm nhiệm vụ'),
+    (r'waiting for visible quest monsters', 'Đang chờ quái xuất hiện'),
+    (r'no consume service for item (\d+)', r'Bot chưa biết dùng vật phẩm nhiệm vụ \1'),
+    (r'consume service for item (\d+) malformed', r'Cấu hình dùng vật phẩm \1 bị sai'),
+    (r'item (\d+) not usable on map (\d+)', r'Không dùng được vật phẩm \1 ở map \2'),
+    (r'item (\d+) dialog needs', r'Bot không trả lời được hội thoại khi dùng vật phẩm \1'),
+    (r'item use preconditions not verified|core refused item use packet', 'Chưa đủ điều kiện dùng vật phẩm nhiệm vụ'),
+    (r'needs exactly one target item', 'Bot chưa làm được nhiệm vụ cần nhiều loại vật phẩm'),
+    (r'use position needs a map', 'Nhiệm vụ không ghi map để dùng vật phẩm'),
+    (r'transfer items absent', 'Thiếu vật phẩm để trả nhiệm vụ'),
+    (r'craft refused: (.*)', r'Không chế được đồ nhiệm vụ: \1'),
+    (r'gather refused: (.*)', r'Không thu thập được: \1'),
+    (r'purchase refused: (.*)', r'Không mua được đồ: \1'),
+    (r'activity switched off', 'Nhiệm vụ chính đang bị tắt trong config'),
+    (r'bounded hunt action budget exhausted', 'Đã hết số lượt đánh cho phép mà chưa xong nhiệm vụ'),
+    (r'hunt requires current-map monster/skill metadata|current map lacks verified collision metadata',
+     'Thiếu dữ liệu map, quái hoặc kỹ năng ở map hiện tại'),
+    (r'question_answer_not_unambiguous_in_config', 'Không biết chắc đáp án câu hỏi nhiệm vụ'),
+    (r'unknown_npc_template|invalid_\w+_target_template', 'Dữ liệu nhiệm vụ thiếu NPC hoặc quái đích'),
 ]
+# Lý do chưa có câu dịch: hiện nguyên văn sau tiền tố này, và chỉ khi kéo dài quá RAW_AFTER giây không có bước
+# nào tiến thêm. Nhờ vậy các lần chờ ngắn (hồi chiêu, chờ server) không làm dashboard nhấp nháy.
+RAW = 'Lý do chưa có câu dịch: '
+RAW_AFTER = 60
 BLOCKED = re.compile(r'main-quest=BLOCKED reason=(.*?)(?: at=\S+)?(?: bot=\S+)?$')
 # Hunter bỏ một con quái không tới được (#249); còn quái khác thì ngay sau đó có dòng main-step.
 UNREACHABLE = 'main-hunt=UNREACHABLE'
@@ -106,6 +129,11 @@ def waiting(lines):
     return state[0]
 
 
+def translated(reason):
+    """Lý do để hiện ngay; lý do nguyên văn thì None vì chưa biết đã kéo dài bao lâu."""
+    return None if reason and reason.startswith(RAW) else reason
+
+
 def follow(state, line):
     """(lý do đang hiện, câu Outfitter báo gần nhất về thiếu ô) sau khi đọc thêm một dòng log của bot."""
     reason, selling = state
@@ -117,6 +145,8 @@ def follow(state, line):
     about, text = standstill(line)
     if not about:
         return reason, selling
+    if text and text.startswith(RAW) and reason and not reason.startswith(RAW):
+        return reason, selling   # lần chờ ngắn (vd. trước khi ăn) không xóa lý do bị chặn đang hiện
     if 'main-outfit=BAG-FULL' in line:
         selling = text
     elif short and text is None and not REWARD_SPACE.search(line):
@@ -142,7 +172,8 @@ def standstill(line):
         if not blocked:
             return bool(PROGRESS.search(line)), None
         reason = blocked[1]
-    return True, next((text for part, text in WAITING if part in reason), None)
+    found = next(((m, text) for part, text in WAITING if (m := re.search(part, reason))), None)
+    return True, found[0].expand(found[1]) if found else RAW + reason[:200]
 
 
 def mount_need(line):
@@ -230,4 +261,4 @@ def form(state, suggest=None, lines=(), status=None):
             'problems': problems, 'running': running, 'warning': running_warning(problems, running, status),
             'files': {scope: {'subject': f['subject'], 'sha': f['sha'], 'json': f.get('json', {}),
                               'problems': f.get('problems') or []} for scope, f in files.items()},
-            'history': state['history'], 'note': waiting(lines)}
+            'history': state['history'], 'note': translated(waiting(lines))}
