@@ -303,6 +303,35 @@ int main(){try{
         const auto m=r.sent.size();
         check(r.tick_until_sent(m)&&r.last_choice()==1,"menu mới: nhận nhiệm vụ");
     }
+    {   // Server bỏ qua lệnh hủy (bấm quá nhanh): nhiệm vụ vẫn còn thì mở lại hội thoại và hủy lại; trượt hai lần liền mới tạm thôi (#316).
+        Rig r(data(),"",8,205,200,active(79,7000,3),55);
+        check(r.tick_until_sent(0)&&r.sent.back()==50004,"bấm NPC");
+        for(int lan=1;lan<=2;++lan){
+            r.dialog(10+lan,{31,3,4},text(3,0));
+            auto n=r.sent.size();
+            check(r.tick_until_sent(n)&&r.last_choice()==3,"hủy");
+            n=r.sent.size();
+            const bool again=r.tick_until_sent(n,8);   // quá reply_ms 3000, server không đổi gì
+            if(lan==1)check(again&&r.sent.back()==50004&&r.ready(),"trượt một lần: mở lại hội thoại");
+            else check(!again&&!r.ready(),"trượt hai lần liền: tạm thôi");
+        }
+    }
+    {   // Mốc 600 ms tính từ lúc server xác nhận lần bấm trước, không phải từ lúc gửi (#316).
+        Rig r(data(),"",8,205,200,{},55);
+        check(r.tick_until_sent(0),"bấm NPC");
+        r.dialog(11,{1,4},text(3,0));
+        check(r.tick_until_sent(1)&&r.last_choice()==1,"nhận");
+        r.now+=550;r.task_new(79,7378);   // server xác nhận muộn; nhiệm vụ chế đồ nên hủy ngay
+        auto step=[&](std::uint64_t ms){r.now+=ms;return r.with([&](c::GameIo& io){return r.army->tick(io);});};
+        const auto n=r.sent.size();
+        (void)step(1);const auto seen=r.now;
+        for(int i=0;i<5&&r.sent.size()==n;++i)(void)step(10);
+        check(r.sent.size()>n&&r.sent.back()==50004,"bấm lại NPC");
+        r.dialog(12,{31,3,4},text(3,0));
+        const auto m=r.sent.size();
+        while(r.sent.size()==m&&r.now<seen+3000)(void)step(10);
+        check(r.sent.size()>m&&r.last_choice()==3&&r.now>=seen+600,"hủy sau ít nhất 600 ms từ lúc thấy đã nhận");
+    }
     {   // Đã hủy 5/5 hôm nay với army_cancel_max 5: không hủy nữa, tạm thôi.
         Rig r(data(),"",8,205,200,active(78,7378,0));
         check(r.tick_until_sent(0),"bấm NPC");

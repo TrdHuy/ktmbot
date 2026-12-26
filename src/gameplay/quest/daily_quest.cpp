@@ -85,7 +85,7 @@ const Active* DailyQuest::current()const{
 void DailyQuest::bind(const GameIo& io){
     if(!io.view.server_state||observed_.valid_for(io.view.session))return;
     observed_.bind(io.receiver.world,io.view.session);
-    answered_serial_=asked_serial_=0;
+    answered_serial_=asked_serial_=0;unanswered_=0;
 }
 // Không xét active_: bộ não tắt hoạt động khi chọn việc khác rồi hỏi lại ready để biết lúc nào quay về được.
 bool DailyQuest::available(const GameIo& io)const{
@@ -157,7 +157,11 @@ TickResult DailyQuest::unconfirmed(GameIo& io,Kind kind){
     if(kind==Kind::talk||kind==Kind::turnin){
         next_=io.now_ms+decision_ms();
         block(kind==Kind::talk?"NPC không mở hội thoại":"server chưa nhận trả nhiệm vụ, mở lại hội thoại");
-    }else pause(io.now_ms,std::string("server không xác nhận ")+label(kind));
+    }else if(++unanswered_<2){
+        // Trạng thái server cho thấy lệnh chưa được làm (thường do bấm quá nhanh, server bỏ qua): bấm lại NPC một lần (KiemTheMobile#316).
+        next_=io.now_ms+decision_ms();
+        block(std::string("server chưa nhận ")+label(kind)+", mở lại hội thoại");
+    }else{unanswered_=0;pause(io.now_ms,std::string("server không xác nhận ")+label(kind));}
     return TickResult::idle;
 }
 TickResult DailyQuest::tick_pending(GameIo& io){
@@ -192,6 +196,8 @@ TickResult DailyQuest::tick_pending(GameIo& io){
         fail("journal receipt rejected");return TickResult::failed;
     }
     if(p.kind==Kind::talk)asked_serial_=menu->serial;
+    // Server tính 500 ms từ lúc nó nhận lần bấm trước. Lúc gửi thì chưa biết khi nào tới nơi; lúc thấy kết quả thì chắc chắn đã nhận.
+    else{last_click_ms_=now;unanswered_=0;}
     const auto kind=p.kind;const auto task=p.task;const auto gain=observed_.gained()-p.gain;const auto why=p.why;
     pending_.reset();next_=now;last_reason_.clear();
     confirmed(kind,task,gain,why);
