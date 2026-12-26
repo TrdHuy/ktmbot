@@ -198,10 +198,39 @@ class SourceTest(unittest.TestCase):
         self.write_log(at(50, 'main-step=QUEUED task=141 kind=move'), mode='a')
         self.assertIsNone(self.bot('a')['blocked'])
         # Lý do thoáng qua của mỗi đòn (chờ hồi chiêu) không báo là bị chặn.
-        self.write_log(at(51, 'main-quest=BLOCKED reason=waiting for observed skill or action cooldown'), mode='a')
+        now = time.strftime('%Y-%m-%dT%H:%M:%S.000%z')
+        self.write_log(f'main-quest=BLOCKED reason=waiting for observed skill or action cooldown at={now} bot=a', mode='a')
         self.assertIsNone(self.bot('a')['blocked'])
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertEqual(page.count('blockedText(b'), 2)   # hàng trong bảng và ô Trạng thái ở trang chi tiết
+
+    def test_missing_item_service_has_a_sentence(self):
+        # #238
+        line = 'main-quest=BLOCKED reason=no consume service for item 1702'
+        self.assertEqual(behavior.waiting([line]), 'Bot chưa biết dùng vật phẩm nhiệm vụ 1702')
+
+    def test_unknown_reason_shows_verbatim_only_after_a_while(self):
+        add_bot(self.db, 'a', 7)
+        now = time.time()
+        stamp = lambda ago: time.strftime('%Y-%m-%dT%H:%M:%S.000', time.localtime(now - ago)) + time.strftime('%z')
+        at = lambda ago, reason: f'main-quest=BLOCKED reason={reason} at={stamp(ago)} bot=a'
+        self.write_log(at(5, 'waiting for observed skill or action cooldown'))
+        self.assertIsNone(self.bot('a')['blocked'])
+        # Đổi qua lại giữa hai lý do nguyên văn, không có bước nào: tính từ lần đầu.
+        self.write_log(f'main-step=QUEUED task=1 kind=move at={stamp(400)} bot=a', at(300, 'shop NPC missing'),
+                       at(5, 'core rejected dialog reply'), mode='a')
+        self.assertEqual(self.bot('a')['blocked']['reason'], behavior.RAW + 'core rejected dialog reply')
+        self.assertLess(self.bot('a')['blocked']['since'], (now - 290) * 1000)
+        self.write_log(f'main-step=QUEUED task=1 kind=move at={stamp(1)} bot=a', mode='a')
+        self.assertIsNone(self.bot('a')['blocked'])
+
+    def test_short_wait_does_not_hide_a_known_block(self):
+        # Quái không tới được, bot chờ ăn: hunter không in lại lý do nên phải giữ câu đang hiện.
+        food = 'main-quest=BLOCKED reason=waiting for shared source item-click gap before food'
+        for reason in ('no reachable hunt approach',
+                       'no reachable hunt approach: target NPC not reachable through verified level-eligible gates'):
+            lines = [f'main-quest=BLOCKED reason={reason}', food]
+            self.assertEqual(behavior.waiting(lines), 'Không có đường tới quái nhiệm vụ, bot thử lại định kỳ')
 
     def test_bot_without_a_horse_says_what_it_lacks(self):
         # KiemTheMobile#287: dòng main-mount=NEED mới nhất của bot, tới khi READY.

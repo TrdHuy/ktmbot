@@ -14,7 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from behavior import follow, mount_need, searching
+from behavior import RAW, RAW_AFTER, follow, mount_need, searching
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -214,7 +214,9 @@ class Log:
             if reason is None:
                 self.blocked.pop(owner, None)
             elif reason != old:
-                self.blocked[owner] = {'reason': reason, 'since': int(at * 1000)}
+                # Đổi qua lại giữa các lý do nguyên văn vẫn là một lần đứng yên: giữ mốc đầu.
+                same = old and old.startswith(RAW) and reason.startswith(RAW)
+                self.blocked[owner] = {'reason': reason, 'since': self.blocked[owner]['since'] if same else int(at * 1000)}
             about, search = searching(text)
             if search:
                 self.searching[owner] = {'text': search[0], 'since': int(at * 1000) - search[1] * 1000}
@@ -448,7 +450,10 @@ class Source:
                 item['action'] = {'operation': last['operation'], 'status': last['status'], 'at': last['at_ms']}
             item['state'] = self.state(item)
             item['stale'] = self.stale(item)
-            item['blocked'] = worker.blocked.get(bot) if item['state'] == 'online' else None
+            blocked = worker.blocked.get(bot) if item['state'] == 'online' else None
+            if blocked and blocked['reason'].startswith(RAW) and time.time() * 1000 - blocked['since'] < RAW_AFTER * 1000:
+                blocked = None
+            item['blocked'] = blocked
             item['control'] = worker.control.get(bot) if item['owned'] else None
             item['control_last'] = worker.control_last.get(bot)
             item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
