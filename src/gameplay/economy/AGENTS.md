@@ -179,6 +179,16 @@ sai loại (khi kỹ năng cho tay không); chọn ngũ hành của món mua đ�
   không có trong danh sách xếp sau theo danh mục). Mỗi lần thao tác Outfitter làm bước đầu tiên có việc, rồi tới bán.
   Từng bước còn cần công tắc: `weapon` cần `equip` (mua cần thêm `buy_weapon`), `bag` cần `equip`, `empty_slot` và
   `upgrade` cần `equip` và `buy_gear` (`GearShopping::need` tương ứng), `enhance` cần `enhance`.
+- Mua gom ở cửa hàng đang đứng (KiemTheMobile#243, owner duyệt 26/12/2026). Lỗi gốc: lấp xong ô trống mới nâng cấp nên
+  bot đi Phòng Cụ, Trang Sức rồi quay lại cả hai. Khi việc kế tiếp của `empty_slot` hoặc `upgrade` là mua ở NPC khác,
+  Outfitter mua trước món cho ô trống hoặc món nâng cấp bán ở NPC đang đứng cạnh (cùng map, trong `arrival_tolerance`):
+  - bạc còn lại sau khi mua phải đủ `buy_gear_basic_reserve`, mọi ô trống chưa mua, vũ khí đúng loại đang mua được và các
+    món nâng cấp đứng trước món đó theo thứ tự (tính riêng từng loại tiền);
+  - túi phải còn một ô cho món ô trống chưa mua, sau khi trừ một ô cho mỗi món nâng cấp (đồ cũ nằm lại túi);
+  - không đủ bạc hoặc chỗ thì giữ nguyên `gear_steps`, `gear_slot_priority`; món nâng cấp quá ngân sách thì bỏ qua, xét món
+    sau;
+  - món xét là món `gear_wishlist` chọn (tốt nhất trong tầm), không mua tạm món kém hơn chỉ vì tiện đường; vẫn theo dịp
+    mua, `ready_gate_checks`, `buy_max_spend` và món đã bỏ trong phiên (`skip_buy_`).
 - Dịp mua (`buy_gear_occasions`, `GearOccasion`): mua (bước `weapon` phần mua, `empty_slot`, `upgrade`, Huyền Tinh) và
   cường hóa chỉ khi có dịp. `login`, `level_up`, `faction_join`, `weak` mở một lượt mua: NPC trong `buy_gear_max_hops`
   chặng; lượt đóng khi kế hoạch của các bước mua, cường hóa trống, hoặc khi mất kết nối. `town`
@@ -249,6 +259,10 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
      khỏi `ready_gate_checks` thì không chờ; bỏ `empty_slot` thì không mua ô trống trong lượt. `ready_gate` tắt thì
      không mở lượt.
   Cùng test: `rolled_basic` đọc đúng chuỗi Props mẫu (base64 protobuf, có số -1), `basic_total`, `slot_by_name`.
+- `tests/shop_trip_criteria_test.cpp` (`module_gameplay_economy_shop_trip_criteria`, cờ `KTMBOT_SHOP_TRIP_CRITERIA`, PR cài
+  đặt bỏ cờ), chơi hết lượt mua với Buyer giả làm bot đứng ở NPC vừa mua: ca thật của #243 (6778 thắt lưng 3212, giày
+  3305 rồi 6779 dây chuyền 3788, hộ thân phù 3142, mỗi NPC một lần); thiếu bạc, túi gần đầy và món nâng cấp đắt thì giữ thứ
+  tự cũ; `gear_wishlist` trả từng vị trí theo thứ tự.
 - `tests/gear_real_config_test.cpp` (`module_gameplay_economy_gear_real_config`): các ca 1, 2, 4 trên config thật
   (`KTMBOT_SERVER_CONFIG`, không có thì thoát 77).
 - `libs/gametypes`: `gamedata_gear`.

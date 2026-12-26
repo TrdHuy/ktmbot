@@ -362,7 +362,7 @@
     "gear_steps": {
       "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
       "x-label": "Thứ tự các bước lo trang bị",
-      "description": "Bước đứng trước được làm trước, mỗi lần một việc. weapon: vũ khí đúng cho kỹ năng chính (mặc, mua khi thiếu, tháo vũ khí sai loại). bag: mặc món trong túi tốt hơn món đang mặc. empty_slot: mua món cho vị trí trống. upgrade: mua món bậc cao hơn ở cửa hàng thường. repute: đổi đồ danh vọng khi đủ mức. enhance: cường hóa. Bước không có trong danh sách xếp sau theo thứ tự này. Từng bước còn cần công tắc của nó (equip, buy_weapon, buy_gear, repute_gear, enhance); đồ danh vọng và cường hóa chỉ tiêu tiền dư (buy_gear_reserve).",
+      "description": "Bước đứng trước được làm trước, mỗi lần một việc. Riêng khi đang đứng ở một cửa hàng thì mua gom ở đó (xem buy_gear). weapon: vũ khí đúng cho kỹ năng chính (mặc, mua khi thiếu, tháo vũ khí sai loại). bag: mặc món trong túi tốt hơn món đang mặc. empty_slot: mua món cho vị trí trống. upgrade: mua món bậc cao hơn ở cửa hàng thường. repute: đổi đồ danh vọng khi đủ mức. enhance: cường hóa. Bước không có trong danh sách xếp sau theo thứ tự này. Từng bước còn cần công tắc của nó (equip, buy_weapon, buy_gear, repute_gear, enhance); đồ danh vọng và cường hóa chỉ tiêu tiền dư (buy_gear_reserve).",
       "items": {"type": "string", "enum": ["weapon", "bag", "empty_slot", "upgrade", "repute", "enhance"]},
       "x-enum-labels": {"weapon": "Vũ khí đúng cho kỹ năng chính", "bag": "Mặc đồ tốt hơn có trong túi", "empty_slot": "Mua đồ cho ô trống", "upgrade": "Mua đồ bậc cao hơn", "repute": "Đổi đồ danh vọng", "enhance": "Cường hóa"},
       "uniqueItems": true, "minItems": 0, "maxItems": 6
@@ -375,12 +375,12 @@
     "buy_gear": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Mua trang bị theo cấp",
-      "description": "Mua ở cửa hàng gần món mặc được cho vị trí đang trống (bước empty_slot), hoặc món cấp cao hơn món đang có (bước upgrade), theo thứ tự gear_slot_priority, trong tầm tiền (buy_max_spend, buy_gear_basic_reserve, trade_money), vào dịp buy_gear_occasions. Mỗi lần một món, mặc xong mới mua món tiếp."
+      "description": "Mua ở cửa hàng gần món mặc được cho vị trí đang trống (bước empty_slot), hoặc món cấp cao hơn món đang có (bước upgrade), theo thứ tự gear_slot_priority, trong tầm tiền (buy_max_spend, buy_gear_basic_reserve, trade_money), vào dịp buy_gear_occasions. Mỗi lần một món, mặc xong mới mua món tiếp. Đang đứng ở một cửa hàng mà món kế tiếp bán ở nơi khác thì mua luôn món cho ô trống và món bậc cao hơn có ở cửa hàng này, chỉ khi bạc còn lại vẫn đủ cho mọi ô trống chưa mua, cho các món đứng trước theo thứ tự và khoản giữ, và túi còn chỗ. Không đủ thì mua đúng thứ tự ưu tiên."
     },
     "gear_slot_priority": {
       "type": "array", "x-group": "trang_bi", "x-kind": "behavior", "x-ordered": true,
       "x-label": "Thứ tự ưu tiên vị trí khi mua",
-      "description": "Vị trí đứng trước được mua trước. Vị trí không có trong danh sách thì không mua. Vũ khí còn cần buy_weapon bật.",
+      "description": "Vị trí đứng trước được mua trước, trừ khi mua gom ở cửa hàng đang đứng (xem buy_gear). Vị trí không có trong danh sách thì không mua. Vũ khí còn cần buy_weapon bật.",
       "items": {"type": "string", "enum": ["weapon", "body", "head", "belt", "foot", "cuff", "amulet", "necklace", "ring", "pendant"]},
       "x-enum-labels": {"weapon": "Vũ khí", "body": "Áo", "head": "Nón", "belt": "Thắt lưng", "foot": "Giày", "cuff": "Hộ uyển", "amulet": "Hộ thân phù", "necklace": "Dây chuyền", "ring": "Nhẫn", "pendant": "Ngọc bội"},
       "uniqueItems": true, "minItems": 0, "maxItems": 10
