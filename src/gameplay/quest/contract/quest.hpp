@@ -28,7 +28,7 @@
     // set_behavior_config. Hành vi đầy đủ: AGENTS.md mục "Nghĩa Quân (contract B5)".
     [[nodiscard]] std::unique_ptr<Activity> make_army(std::shared_ptr<const ktmbot::contracts::GameData> data, Ports ports);
     // Loại mục tiêu Nghĩa Quân có handler (kill_monster, monster_drop qua Hunter; crafting qua Crafter khi army_craft).
-    // Loại khác là nhiệm vụ không làm được, xử lý theo army_unfit.
+    // Loại khác là nhiệm vụ không làm được, xử lý theo army_unfit (cancel_any, cancel, skip; AGENTS.md).
     [[nodiscard]] bool army_supported(ktmbot::contracts::QuestTarget target);
     // Contract Hải Tặc: hoạt động truy nã Hải Tặc (id "pirate"), nhiệm vụ TaskClass 4 (QuestKind::pirate). Nhiệm vụ, NPC,
     // map, quái tra GameData lúc chạy như Nghĩa Quân; nhận, trả, hủy bằng hội thoại của NPC nhận nhiệm vụ
