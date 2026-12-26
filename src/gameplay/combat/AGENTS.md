@@ -13,8 +13,7 @@ Chọn quái, đánh bằng kỹ năng có thời gian hồi, đếm số quái 
 Config hành vi (contract `config/README.md`): Hunter override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng và giá trị ở `config/behavior.schema.json`, `config/behavior.default.json`, không có giá trị
 mặc định trong code. Khóa: `hunt_reject_limit` (số lần server từ chối tạm thời được chịu), `hunt_target_radius` (bán
-kính chọn quái quanh bot), `hunt_max_actions` (trần số lần ra đòn hoặc đi tới quái của một mục tiêu; quái chết thì đếm lại từ 0, nên trần
-chặn một con quái đánh mãi không chết chứ không chặn cả nhiệm vụ nhiều con), `hunt_skill_order`
+kính chọn quái quanh bot), `hunt_max_kill_ms`, `hunt_probe_ms`, `hunt_kill_slack_percent` (mục "Tối đa bao lâu một con"), `hunt_skill_order`
 (`strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
 đòn thường đúng loại vũ khí rồi đòn thường GameData), `hunt_blocked_limit` (mục "Quái chắn đòn"), `decision_ms`, `reply_ms`, `arrival_tolerance`. Đoán nhánh khi
 server chưa báo (server không lưu nhánh) theo đúng luật Builder: `build_branch` khác 0, rồi nhánh có kỹ năng riêng đã
@@ -24,8 +23,7 @@ Cài đặt `hunter.cpp` (`BasicHunter`): quái, vùng xuất hiện lấy từ 
 
 Mục tiêu đặc biệt (contract Hải Tặc, `HuntGoal::special`): Hunter bỏ qua quái không thường (`MonsterSpawn::ordinary` sai), nên
 không săn được hải tặc (`MonsterType` 4). Khi `special = true`: nhận spawn của đúng `monster` dù không thường; không áp
-`hunt_max_actions`, vì hải tặc cấp 55 có 507.800 máu còn trần mặc định là 1024 lần (người gọi tự giới hạn bằng thời gian); `fight_ms`
-trả 0, để Outfitter không coi trận dài là dịp `weak` rồi bỏ trận đi mua đồ. `special = false` giữ nguyên hành vi. Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_combat_pirate_criteria`).
+`hunt_max_kill_ms`, vì Hải Tặc có đồng hồ riêng `pirate_fight_max_ms` (người gọi tự giới hạn bằng thời gian); `fight_ms` trả 0. `special = false` giữ nguyên hành vi. Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_combat_pirate_criteria`).
 
 Đòn được server nhận mà không có kết quả vào mục tiêu (#239): server trả ACK 19 nhưng đạn bay hụt (quái đã đi chỗ
 khác), trúng quái khác trên đường bay, hay quái bị người khác kết liễu rồi xóa khỏi tầm nhìn. Server không gửi gì khi
@@ -96,7 +94,7 @@ Tìm quái đi lạc (#297, `search.hpp`): ca thật bot chỉ đi qua lại gi�
 - Trong lúc tìm, điểm sinh nào không được nhìn `reply_ms` × (số vòng + 1) thì quay lại nhìn, không đứng chờ; giữa hai lần
   quay lại thì tìm ít nhất bằng thời gian lần trước đã tốn. Contract `SpawnArea` chưa có thời gian hồi (`Timeslot`), nên dùng `reply_ms`.
 - Trên mọi chặng đi khi chưa thấy quái, mỗi 0,2 giây nhìn quanh; thấy quái nhiệm vụ thì dừng và đánh.
-- Các chặng này không tính vào `hunt_max_actions`.
+- Các chặng này không tính vào thời gian đánh một con.
 - Log mỗi chặng tìm rộng `main-hunt=SEARCH monster= map= x= y= hero-x= hero-y= look=field|spawn away=<cách điểm sinh> seconds=<từ lúc
   bãi trống> task= name=` (dashboard hiện dòng này); lúc bắt đầu đánh hoặc đi tới quái thì `main-hunt=FOUND actor= ... seconds=`.
 Test: `tests/search_test.cpp` (`module_gameplay_combat_search`).
@@ -156,6 +154,67 @@ máu. Nguyên nhân: Hunter chỉ dùng `basic_attack()`, và kỹ năng nhánh 
     `weapon_limit` 11 hoặc đòn thường; kỹ năng bị từ chối thì đòn sau dùng kỹ năng kế.
   - Chạy thật (agent điều phối): cùng nhân vật ở map 38 có `main-hunt=HIT skill=` khác đòn thường và sát thương mỗi
     đòn lớn hơn 15.
+
+## Tối đa bao lâu một con (contract KiemTheMobile#298)
+
+Owner chốt 26/12/2026: mỗi con quái tối đa 2 phút, tất cả quái kể cả trùm nhiệm vụ, và mốc này chỉnh được trên dashboard. Bot phải tính được bao
+lâu thì quái chết. Lâu quá thì không đánh, đi nâng sức mạnh rồi tính lại; nâng hết cỡ mà vẫn quá thì để con đó lại và làm việc khác.
+
+| Việc | Ai làm |
+|---|---|
+| Đo tốc độ, tính thời gian hạ, quyết định đánh hay thôi | Hunter (mục này) |
+| Nhớ con nào đã để lại, khi nào đánh lại, báo lý do | Hoạt động (`quest/AGENTS.md`, "Quái quá sức") |
+| Mua đồ, mặc, cường hóa | Outfitter (`economy/AGENTS.md`) |
+| Cộng điểm; mua bình, thức ăn | Builder; Sống sót |
+| Nối các tín hiệu, chọn việc khác, về thành khi hết việc | Bộ não (`src/gameplay/AGENTS.md`) |
+
+Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max_ms`, chờ owner quyết.
+
+**Đo thế nào.** Tốc độ là máu quái mất mỗi giây theo máu server báo, nên đã trừ phần nó hồi và gồm cả sát thương của người đánh cùng.
+
+- Đồng hồ của một con chạy từ kết quả đòn đầu tiên. Khoảng giữa hai đòn dài hơn 10 giây (bot chết, đi mua, đuổi quái) không tính. Đánh lại đúng con đó
+  thì cộng dồn tiếp, nên nghỉ giữa chừng không làm mới được 2 phút. Tốc độ thì đo lại từ sau khoảng nghỉ.
+- Con hạ xong được ghi vào danh sách mẫu nếu có ít nhất 5 đòn trúng và dài hơn 3 giây. `loss_rate` lấy 10 con gần nhất, cần ít nhất 3 con.
+- `power_mark` đổi (lên cấp, đổi đồ, cường hóa, học chiêu) hoặc `hunt_skill_order` đổi thì xóa danh sách mẫu, đồng hồ và các lần từ chối.
+
+**Trước khi đánh.** `kill_need_ms(máu, loss_rate)` rồi `may_start`.
+
+- Chưa thấy quái thì dùng `MonsterSpawn::max_hp`, và tính ngay trong `hunt()`, để không đi cả quãng đường tới con không đánh nổi. Thấy rồi thì dùng máu
+  thật của con đó.
+- Chưa có số đo, hoặc config không ghi máu, thì cứ đánh. Phần "Đang đánh" sẽ dừng sau khoảng 20 giây nếu không ổn.
+- Một con riêng lẻ nhiều máu hơn `max_hp` (Tinh Anh cùng mã quái) mà quá mốc thì chỉ bỏ con đó, chọn con khác; không tính là mục tiêu quá sức.
+
+**Đang đánh.** Hunter thêm một `KillPoint` mỗi lần máu quái đổi và ít nhất mỗi giây khi đang đánh, rồi gọi `watch_kill`.
+
+- `go`: đánh tiếp. `slow`, `healing`, `limit`: thôi đánh ngay sau khi đòn đang chờ được đóng.
+- **Trần cứng**: hết `hunt_max_kill_ms` mà tính ra còn lố không quá `hunt_kill_slack_percent` thì đánh nốt, vì bỏ con quái gần chết là mất trắng hai phút và
+  nó hồi đầy. Vẫn chưa chết ở mốc cộng phần lố (2 phút 12 giây với mặc định) thì dừng, kể cả khi máu gần cạn.
+- Không đổi ý qua lại: kết quả xấu phải giữ liên tục `hunt_probe_ms` mới dừng; đã dừng thì nhớ, không xét lại bằng số đo mới của con khác khi
+  `power_mark` chưa đổi.
+
+**Khi từ chối.** `too_strong()` có đủ số liệu, gồm `usual` là `loss_rate` lúc đó (`usual_rate()`), `count` tăng một, `tick` trả `idle`, `status().reason` có lý do. `hunt` cùng mục tiêu trả `false` tới khi
+`power_mark` đổi, có config mới làm đổi một trong ba khóa trên, hoặc `HuntGoal::trial`. Đổi khóa lúc đang đánh thì dùng mốc mới ở nhịp kế tiếp.
+
+**Đúng tới đâu.** Chạy lại 13.775 trận trong nhật ký QA 175 ngày 25 và 26/12/2026:
+
+| Cách tính | Sai số giữa | Phán đúng trên hay dưới 2 phút |
+|---|---|---|
+| Trước trận | 17 % | 99 % |
+| Lại sau 10 giây đánh | 13 % | 97 % |
+
+Với trùm, tính trước có lúc sai hai lần (đoán 1.195 giây, thật 481), nên không để lại con nào chỉ vì đoán. Chạy cả bộ luật với ba giá trị mặc định trên
+14.434 trận thật dưới 2 phút: bỏ nhầm 94 trận (0,7 %), trong đó 54 do tính trước và 40 do dừng giữa trận.
+
+**Log** (`name=` luôn ở cuối vì tên có dấu cách):
+
+```
+main-power=REFUSE task=254 monster=418 map=59 why=forecast|slow|healing|limit hp=111150 rate=300 need-ms=370500 limit-ms=120000 fought-ms=20000 hp-left=105150 short-dps=627 name=Vô Ưu Tử
+main-power=SKIP task=254 actor=<id> monster=418 hp= need-ms= limit-ms= name=
+```
+
+`need-ms=0` là không bao giờ hạ được. `REFUSE` ghi một lần cho mỗi `count`, `SKIP` một lần cho mỗi con.
+
+Tiêu chí xong: `tests/kill_time_criteria_test.cpp` (`module_gameplay_combat_kill_time`).
 
 ## Kiểm nội lực trước khi ra đòn (contract nội lực)
 
@@ -314,7 +373,7 @@ Không include module gameplay anh em; cần gì thì nhận giao diện qua tha
 (`Mover::walking()`), mỗi 0,2 giây Hunter xem quái đã vào tầm chưa, mỗi `decision_ms` xem có phải đổi đích không, như client `DoFollowTarget` (Client
 `KiemVu/Logic/KTLeaderMovingManager.cs:50-107`). Quái đã vào tầm kỹ năng thì `Mover::cancel` (C413 tại vị trí đang tin),
 nhịp sau đánh. Quái chạy làm điểm tới lệch quá `arrival_tolerance` thì `Mover::go` với điểm mới: Mover đổi đích giữa
-đường, không đăng nhập lại, và lượt đổi đích không tính vào `hunt_max_actions`. Vết `chase` ghi điểm cũ và điểm mới.
+đường, không đăng nhập lại, và quãng đuổi không tính vào thời gian đánh một con. Vết `chase` ghi điểm cũ và điểm mới.
 
 ## Contract luôn ở trong game (`contract/luon-trong-game`)
 

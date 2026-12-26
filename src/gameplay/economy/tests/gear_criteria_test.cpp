@@ -273,8 +273,8 @@ int main(){try{
     check(!e::bot_weak({100000},120000,0,weak),"chết một lần chưa đủ weak_deaths 2");
     check(e::bot_weak({100000,150000},155000,0,weak),"chết hai lần trong weak_deaths_window_ms: yếu");
     check(!e::bot_weak({10000,150000},155000,0,weak),"lần chết ngoài khoảng đếm không tính");
-    check(e::bot_weak({},155000,90000,weak)&&!e::bot_weak({},155000,89999,weak),"đánh một con từ weak_kill_ms trở lên: yếu");
-    check(!e::bot_weak({1,2,3},10,1000000,{0,60000,0}),"weak_deaths 0 và weak_kill_ms 0: không bao giờ yếu");
+    check(e::bot_weak({},155000,90000,weak)&&!e::bot_weak({},155000,89999,weak),"đánh một con từ kill_ms trở lên: yếu");
+    check(!e::bot_weak({1,2,3},10,1000000,{0,60000,0}),"weak_deaths 0 và kill_ms 0: không bao giờ yếu");
     check(e::spare_money(1000,300,200,false)==500&&e::spare_money(1000,300,800,false)==0&&e::spare_money(1000,300,0,true)==0,
           "tiền dư cho cường hóa: trừ tiền giữ lại và giá món đang chờ; thiếu thức ăn thì 0");
     {   // GearShopping::need: empty_slot chỉ vị trí trống, upgrade chỉ vị trí đã có món.
@@ -331,17 +331,33 @@ int main(){try{
         check(v.b->goals.size()==1,"town: đang ở thôn thì mua");
         auto x=fresh(R"("buy_gear_occasions":["town"],"buy_gear_town_map_types":["village"])",38);x.w->put(ready);x.w->tick(*x.o);
         check(x.b->goals.empty(),"town: đang ở map fight thì không đi về thôn để mua");
-        // weak: chết weak_deaths lần trong khoảng đếm, hoặc đánh một con quá weak_kill_ms.
-        auto k=fresh(R"("buy_gear_occasions":["weak"],"weak_deaths":2,"weak_deaths_window_ms":600000,"weak_kill_ms":0)",38);
+        // weak: chết weak_deaths lần trong khoảng đếm, hoặc gặp quái hạ quá lâu (KiemTheMobile#298).
+        auto k=fresh(R"("buy_gear_occasions":["weak"],"weak_deaths":2,"weak_deaths_window_ms":600000)",38);
         k.w->put(ready);k.w->tick(*k.o);check(k.b->goals.empty(),"weak: chưa chết thì không mua");
         auto& role=k.w->w().character.role;
         role.set(16,0);k.w->observe(*k.o,166);role.set(16,100);k.w->observe(*k.o,166);k.w->tick(*k.o,1100);
         check(k.b->goals.empty(),"weak: chết một lần chưa đủ");
         role.set(16,0);k.w->observe(*k.o,166);role.set(16,100);k.w->observe(*k.o,166);k.w->tick(*k.o,1100);
         check(k.b->goals.size()==1,"weak: chết hai lần thì được đi một chặng về map 6 mua");
-        auto h=fresh(R"("buy_gear_occasions":["weak"],"weak_deaths":0,"weak_kill_ms":60000)",38);
-        h.w->put(ready);h.o->set_signals({false,59999});h.w->tick(*h.o);check(h.b->goals.empty(),"weak: đánh chưa tới weak_kill_ms");
-        h.o->set_signals({false,60000});h.w->tick(*h.o,1100);check(h.b->goals.size()==1,"weak: đánh một con quá lâu thì đi mua");
+        auto h=fresh(R"("buy_gear_occasions":["weak"],"weak_deaths":0)",38);
+        h.w->put(ready);h.o->set_signals({false,3600000});h.w->tick(*h.o);check(h.b->goals.empty(),"weak: đánh lâu tự nó không mở lượt mua");
+#ifdef KTMBOT_KILL_TIME_CRITERIA
+        // KiemTheMobile#298: Hunter từ chối con quái quá sức thì đi mua ngay; mỗi lần từ chối mở một lượt.
+        const auto maxed=[](auto& r){return r.w->with([&](c::GameIo& io){return r.o->maxed(io);});};
+        g::OutfitSignals need;need.power_need=1;
+        h.o->set_signals(need);h.w->tick(*h.o,1100);
+        check(h.b->goals.size()==1&&!maxed(h),"power_need tăng: đi mua ngay, chưa hết cỡ khi còn món mua được");
+        auto off=fresh(R"("buy_gear_occasions":["login"],"weak_deaths":0,"buy_gear":false,"equip":false,"enhance":false,"repute_gear":false)",38);
+        off.w->put(ready);off.o->set_signals(need);off.w->tick(*off.o,1100);off.w->tick(*off.o,1100);
+        check(off.b->goals.empty()&&maxed(off),"mọi việc nâng đồ đều tắt: đã hết cỡ, hoạt động được đi tiếp");
+        auto poor=fresh(R"("buy_gear_occasions":["weak"],"weak_deaths":0)",38);need.power_wanted=true;
+        poor.w->bind(38,100,100,27,7,1,0,60,0,0);poor.w->put(ready);poor.o->set_signals(need);
+        for(int i=0;i<3;++i)poor.w->tick(*poor.o,1100);
+        check(poor.b->goals.empty()&&maxed(poor),"không có tiền: đã hết cỡ");
+        poor.w->bind(38,100,100,27,7,1,0,60,1000,100);poor.w->put(ready);
+        for(int i=0;i<3;++i)poor.w->tick(*poor.o,1100);
+        check(poor.b->goals.size()==1&&!maxed(poor),"đang để lại một con mà kiếm đủ tiền: đi mua luôn");
+#endif
         // Lượt mua đóng khi hết việc: lên cấp lúc đủ đồ, sau đó mất thắt lưng (không dịp mới) thì không mua.
         auto z=fresh(R"("buy_gear_occasions":["level_up"])");
         auto full=ready;full.push_back(row(3,3214,2));z.w->put(full);z.w->tick(*z.o);

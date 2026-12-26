@@ -85,6 +85,11 @@ Client không cho ngồi khi đang cưỡi (`PlayZone_UI_Control.cs:222`). Cần
 mới ngồi; còn khóa 15 giây thì nhịp đó chưa ngồi và nhường lượt cho việc khác. Ăn, uống, hồi sinh không xét trạng thái cưỡi.
 Tiêu chí xong nằm ở test bộ não `module_gameplay_mount_brain`.
 
+## Còn mua thêm được không (contract KiemTheMobile#298)
+
+`can_restock(io)`: đang `supplies_short`, và lúc này có chỗ bán tới được cùng đủ tiền cho ít nhất một món theo `food_money`, `supply_buy_choice`. Buyer vừa từ chối thì sai tới khi hết
+`supply_retry_ms`. Bộ não dùng để biết bot đã nâng hết cỡ hay còn chờ mua bình. PR cài đặt thêm ca vào `tests/survival_test.cpp`: thiếu và đủ tiền thì đúng, hết tiền thì sai.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`,

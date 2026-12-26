@@ -310,8 +310,8 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
   `tick` của Outfitter, để economy biết điều của module khác mà không include module anh em.
 - `Survival::supplies_short(io)`: thức ăn hoặc bình dùng được dưới ngưỡng mua lại của config, kể cả khi chưa tới lúc
   đi mua; Outfitter không tiêu tiền dư cho đồ danh vọng, cường hóa khi true.
-- `Hunter::fight_ms(now)`: đã đánh mục tiêu hiện tại bao lâu từ đòn đầu server nhận; 0 khi không đánh. Dịp `weak` của
-  `buy_gear_occasions` dùng với `weak_kill_ms`.
+- `Hunter::fight_ms(now)`: đã đánh mục tiêu hiện tại bao lâu từ đòn đầu server nhận; 0 khi không đánh. Từ
+  KiemTheMobile#298 không còn mở dịp `weak`; quái đánh quá lâu báo bằng `TooStrong` và `OutfitSignals::power_need`.
 - PR contract chỉ có khai báo và bản giữ chỗ trong cài đặt (`fight_ms` 0, `supplies_short` true, `set_signals` bỏ qua);
   PR cài đặt điền. Tiêu chí ở `src/gameplay/economy/AGENTS.md` mục "Thứ tự bước, dịp mua, luật tiền".
 - Cổng sẵn sàng (`ready_gate`): `OutfitSignals::hunt_task`, `OutfitSignals::points_pending` và
