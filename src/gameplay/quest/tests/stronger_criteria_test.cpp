@@ -66,6 +66,13 @@ struct Rig {
     bool ready(){return w.with([&](c::GameIo& io){return quest->ready(io);});}
     bool trains(){return w.with([&](c::GameIo& io){return quest->can_train(io);});}
     void set(int tag,I v){w.receiver.world.character.role.set(tag,v);}
+    // Như server: gói 50046 đổi trạng thái cưỡi, rồi gói 166 của mình mới báo máu tối đa mới.
+    void ride(bool on){
+        const std::string text=on?"17:1":"17:0";const s::Frame frame{50046,s::Bytes(text.begin(),text.end())};
+        const auto ev=w.receiver.world.receive(frame,w.schema,true,I(w.now));
+        w.with([&](c::GameIo& io){quest->observe(frame,ev,io);return 0;});
+    }
+    void vitals(I hp_max){set(17,hp_max);ktmcore::session::WorldEvent ev;ev.close_revival=true;w.observe(*quest,166,ev);}
     void hit(I from,I to,I amount,I hp){
         ktmcore::session::WorldEvent ev;ev.combat.hits.push_back({{from,to,4,amount,hp},to==17,false,to!=17,300,300});w.observe(*quest,45014,ev);}
     void blows(I damage){for(int i=0;i<4;++i){hit(17,500,damage,9000);w.tick(*quest,1000);}}
@@ -93,7 +100,8 @@ int main(){try{
         now.dps=360;check(q::rematch(lost,now,20)==q::Rematch::again,"lên cấp và mạnh hơn đúng 20%: được");
         now=at;now.gear[3]={3727,5};now.dps=360;check(q::rematch(lost,now,20)==q::Rematch::again,"cường hóa và mạnh hơn 20%: được");
         now=at;now.gear[10]={3493,0};check(q::rematch(lost,now,20)==q::Rematch::grow,"đeo ngựa mà không mạnh lên: chưa");
-        now.hp_max=2600;check(q::rematch(lost,now,20)==q::Rematch::again,"đeo ngựa cộng 600 máu: mạnh hơn 30%, được đánh lại");
+        now.hp_max=2600;check(q::rematch(lost,now,20)==q::Rematch::again,"máu lúc không cưỡi tăng 30%: được đánh lại");
+        now.hp_max=0;now.dps=9000;check(q::rematch(lost,now,20)==q::Rematch::grow,"chưa biết máu lúc không cưỡi: chưa kết luận là mạnh hơn");
         check(q::rematch({at,0,false},now,20)==q::Rematch::grow,"chưa biết sức lúc thua: chưa kết luận là mạnh hơn");
         // Bù thứ thiếu: được đánh lại một lần, không cần mạnh hơn.
         std::vector<q::Condition> lacking(4,at);
@@ -147,6 +155,30 @@ int main(){try{
         r.set(5,53);r.w.tick(*r.quest);check(r.hunts(2132)==1&&!r.ready(),"lên cấp mà chưa đo được mạnh hơn: vẫn chưa");
         r.set(17,200);const auto again=log([&]{r.blows(200);for(int i=0;i<4;++i)r.w.tick(*r.quest);});
         check(has(again,"main-fight=RETRY")&&has(again,"by=stronger")&&has(again,"level:52>53")&&r.ready()&&r.hunts(2132)==2,"mạnh hơn: đánh lại, nói rõ đổi gì");
+    }
+    {   // Ca 175 ngày 26/12/2026 (kttcd55374): thua với 1144 máu, lên ngựa thành 1744 rồi quay lại và thua ngay. Lên ngựa không phải mạnh lên.
+        Rig r(data());r.set(17,1144);r.w.tick(*r.quest);const auto lose=log([&]{r.die(true);});check(has(lose,"hp-max=1144"),"thua lúc không cưỡi: "+lose);
+        const auto still=[&](const char* why){const auto out=log([&]{for(int i=0;i<4;++i)r.w.tick(*r.quest);});
+            check(!has(out,"main-fight=RETRY")&&!r.ready()&&r.hunts(2132)==1,why+(": "+out));};
+        r.w.now+=5000;r.ride(true);r.vitals(1744);still("lên ngựa thêm 600 máu: chưa mạnh hơn");
+        r.set(5,53);still("lên cấp lúc đang cưỡi: chưa biết máu lúc không cưỡi thì chưa kết luận");
+        r.w.now+=20000;r.ride(false);still("vừa xuống ngựa, máu tối đa còn là số lúc cưỡi: chưa");
+        r.vitals(1200);still("xuống ngựa, lên cấp mà chỉ thêm 56 máu: chưa đủ 20%");
+        r.vitals(1400);r.w.now+=5000;r.ride(true);r.vitals(2000);
+        const auto back=log([&]{for(int i=0;i<4;++i)r.w.tick(*r.quest);});
+        check(has(back,"by=stronger")&&has(back,"hp-max:1144>1400")&&r.hunts(2132)==2,"mạnh lên thật thì đang cưỡi cũng nhận ra, so bằng máu lúc không cưỡi: "+back);
+    }
+    {   // Máu lúc cưỡi tới ngay trước gói lên ngựa (server cộng máu trước, báo cưỡi sau): không nhận nhầm là máu lúc không cưỡi.
+        Rig r(data());r.set(17,1144);r.w.tick(*r.quest);(void)log([&]{r.die(true);});
+        r.w.now+=5000;(void)log([&]{r.vitals(1744);});r.w.now+=20;r.ride(true);
+        const auto out=log([&]{for(int i=0;i<4;++i)r.w.tick(*r.quest);});check(!has(out,"main-fight=RETRY")&&r.hunts(2132)==1,"chưa mạnh hơn: "+out);
+    }
+    {   // Chết lúc đang cưỡi: ghi máu lúc không cưỡi. Vào game đã cưỡi thì chưa biết, lấy số đầu tiên thấy lúc không cưỡi làm mức đã thua.
+        Rig r(data());r.set(17,1144);r.w.tick(*r.quest);r.blows(100);r.vitals(1144);r.w.now+=2000;r.ride(true);r.vitals(1744);r.hit(500,17,100,0);
+        const auto lose=log([&]{r.set(16,0);r.w.observe(*r.quest,166,{});});check(has(lose,"why=death")&&has(lose,"hp-max=1144"),"không ghi máu lúc cưỡi: "+lose);
+        Rig o(data());o.ride(true);o.vitals(1744);o.w.tick(*o.quest);const auto lost=log([&]{o.die(true);});check(has(lost,"hp-max=0"),"chưa biết: "+lost);
+        (void)log([&]{o.w.now+=20000;o.ride(false);o.vitals(1144);for(int i=0;i<3;++i)o.w.tick(*o.quest);});check(!o.ready(),"biết máu lúc không cưỡi: đó là mức đã thua");
+        o.set(5,53);(void)log([&]{o.vitals(1500);});check(o.ready(),"mạnh hơn mức đó: được đánh lại");
     }
     {   // Ca thật: hết nội lực, còn điểm chưa cộng lúc thua. Bù đủ thì được đánh lại một lần; thua tiếp thì phải mạnh lên.
         Rig r(data());r.builder.points=true;r.quest->set_lacks({false,true,false});r.w.tick(*r.quest);

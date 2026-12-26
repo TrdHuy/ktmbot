@@ -407,9 +407,17 @@ và ở `ready()`; `again` thì ghi `main-fight=RETRY`, đặt `refill_used` n�
 Chết khi đang luyện cấp cũng là một lần thua (`why=train`), nhưng không đổi mức sức mạnh phải vượt để đánh lại mục tiêu: map đó vào `avoid_maps`, `training_ground` tự chọn chỗ thấp hơn hoặc ở map khác. Map của
 mục tiêu nhiệm vụ luôn nằm trong `avoid_maps`.
 
-Đổi bất kỳ món đang mặc nào, kể cả Mã bài, là "có thứ đã đổi". Ví dụ Phiên Vũ, ngựa tặng mọi nhân vật, cộng 600 máu và 1 cấp mọi kỹ năng khi đeo: máu
-tối đa server báo tăng ngay, nên `strength` tăng ngay cả khi `dps` chưa kịp đo lại. Vẫn phải qua mức `pirate_stronger_percent`, để đổi một món
-không đáng kể không thành lý do đánh lại.
+Đổi bất kỳ món đang mặc nào, kể cả Mã bài, là "có thứ đã đổi". Vẫn phải qua mức `pirate_stronger_percent`, để đổi một món không đáng kể không
+thành lý do đánh lại.
+
+**So máu lúc không cưỡi.** Phiên Vũ (34701) cộng 600 máu chỉ khi đang cưỡi (`KPlayerEquipBody.AttackAllEquipBody`), còn bot xuống ngựa để đánh. Lên
+ngựa vì vậy không phải là mạnh lên. Ca 175 ngày 26/12/2026: thua với 1.144 máu, lên ngựa thành 1.744, bot quay lại và thua ngay.
+
+- `hp_max` luôn là máu tối đa lúc không cưỡi (RoleData 54 sai), cho cả chính tuyến và Hải Tặc, lúc thua và lúc xét lại.
+- Đang cưỡi thì dùng số thấy gần nhất lúc không cưỡi, nếu cấp và đồ đang mặc vẫn như lúc đó. Chưa thấy, hoặc cấp hay đồ đã đổi, thì `hp_max` là 0:
+  chưa kết luận là mạnh hơn, chờ tới khi xuống ngựa.
+- Vừa xuống ngựa, server báo máu tối đa mới (166) sau gói đổi trạng thái cưỡi (50046). Từ lúc xuống tới gói 166 đầu tiên của mình vẫn tính như đang cưỡi.
+- Máu đồng đội (50023) cũng chỉ ghi khi không thấy người đó đang cưỡi.
 
 ### Chọn bãi luyện cấp
 
@@ -451,7 +459,8 @@ thì xóa. PR cài đặt sửa `scripts/dashboard/behavior.py` và thêm ca và
 
 Ngoài phạm vi: Nghĩa Quân vẫn theo luật cũ của nó; ghép Huyền Tinh; tìm tổ đội cho chính tuyến.
 
-Tiêu chí xong: `tests/stronger_criteria_test.cpp` (`module_gameplay_quest_stronger`), và `pirate_criteria_test.cpp` không sửa vẫn đạt.
+Tiêu chí xong: `tests/stronger_criteria_test.cpp` (`module_gameplay_quest_stronger`), và `pirate_criteria_test.cpp`: các ca cũ không sửa vẫn đạt, thêm ca
+so máu lúc không cưỡi (`KTMBOT_ON_FOOT_CRITERIA`, PR cài đặt bỏ cờ).
 
 ## Contract dùng
 
