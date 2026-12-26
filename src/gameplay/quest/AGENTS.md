@@ -192,6 +192,8 @@ Hành vi:
     không làm được.
   - Không làm được: `army_supported(target)` sai, Hunter hoặc Crafter từ chối (lý do của con), `army_craft` tắt với
     nhiệm vụ chế đồ, hoặc không có NPC/đường tới được.
+- Cấp nhân vật ra ngoài `min_level`-`max_level` của nhiệm vụ đang làm (lên cấp giữa chừng) cũng là không làm được, vì server không tính tiến độ
+  (`IsTaskValid`, `ProcessTask.cs:87-97`). Hải Tặc cũng vậy.
 - Không làm được: `army_unfit = cancel` và C < `army_cancel_max` (C đã đọc được) thì về NPC, chọn 3 nếu server đưa ra,
   chờ 139 tiến độ -1 của đúng `db_id` rồi nhận nhiệm vụ mới. Ngược lại (`skip`, hết lượt hủy hoặc C chưa rõ) thì tạm thôi,
   giữ nhiệm vụ.

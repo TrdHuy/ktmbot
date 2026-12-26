@@ -121,7 +121,9 @@ protected:
             return visit(io,{q->finish_npc},Want::turnin,a,{});
         }
         TickResult result=TickResult::working;
-        std::string unfit=army_supported(q->target)?work(io,*q,*a,result):
+        // Server không tính tiến độ khi cấp ra ngoài khoảng của nhiệm vụ (IsTaskValid, ProcessTask.cs:87-97): vd. nhận lúc cấp 29 rồi lên cấp.
+        std::string unfit=!in_level_band(*q,io)?"cấp ngoài khoảng "+std::to_string(q->min_level)+"-"+std::to_string(q->max_level)+" của nhiệm vụ":
+            army_supported(q->target)?work(io,*q,*a,result):
             "loại mục tiêu "+std::to_string(int(q->target))+" chưa hỗ trợ";
         if(unfit.empty())return result;
         if(hunting_)release_hunter();

@@ -279,6 +279,17 @@ int main(){try{
         const auto n=r.sent.size();
         check(r.tick_until_sent(n)&&r.sent.back()==50004,"hủy xong thì về NPC nhận nhiệm vụ khác");
     }
+    {   // Nhận nhiệm vụ cấp 20-29 rồi lên cấp 55: server không tính quái nữa, không săn mà hủy để nhận nhiệm vụ đúng cấp (#308).
+        Rig r(data(),"",8,205,200,active(79,7000,3),55);
+        check(r.tick_until_sent(0)&&r.sent.back()==50004&&r.hunter.goals.empty(),"lệch cấp: không săn, về NPC");
+        r.dialog(11,{31,3,4},text(3,0));
+        check(r.tick_until_sent(1)&&r.last_choice()==3&&r.intents.back()=="army.cancel","lệch cấp: hủy bằng lựa chọn 3");
+    }
+    {   // Cấp 29, đúng mép trên của khoảng: vẫn săn.
+        Rig r(data(),"",8,205,200,active(79,7000,3),29);
+        for(int i=0;i<4&&r.hunter.goals.empty();++i)(void)r.tick();
+        check(r.hunter.goals.size()>=1&&!r.replied(3),"cấp 29: vẫn săn");
+    }
     {   // Đã hủy 5/5 hôm nay với army_cancel_max 5: không hủy nữa, tạm thôi.
         Rig r(data(),"",8,205,200,active(78,7378,0));
         check(r.tick_until_sent(0),"bấm NPC");
