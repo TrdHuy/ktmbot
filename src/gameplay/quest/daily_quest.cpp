@@ -85,7 +85,7 @@ const Active* DailyQuest::current()const{
 void DailyQuest::bind(const GameIo& io){
     if(!io.view.server_state||observed_.valid_for(io.view.session))return;
     observed_.bind(io.receiver.world,io.view.session);
-    answered_serial_=0;
+    answered_serial_=asked_serial_=0;
 }
 // Không xét active_: bộ não tắt hoạt động khi chọn việc khác rồi hỏi lại ready để biết lúc nào quay về được.
 bool DailyQuest::available(const GameIo& io)const{
@@ -191,6 +191,7 @@ TickResult DailyQuest::tick_pending(GameIo& io){
     if(!io.finish({p.request,contracts::RequestPhase::confirmed,true,true},io.view.session,evidence,false)){
         fail("journal receipt rejected");return TickResult::failed;
     }
+    if(p.kind==Kind::talk)asked_serial_=menu->serial;
     const auto kind=p.kind;const auto task=p.task;const auto gain=observed_.gained()-p.gain;const auto why=p.why;
     pending_.reset();next_=now;last_reason_.clear();
     confirmed(kind,task,gain,why);
@@ -251,7 +252,9 @@ TickResult DailyQuest::visit(GameIo& io,const std::vector<int>& codes,Want want,
         }
     if(actor<0){block("chờ thấy NPC "+std::to_string(code)+" trên map "+std::to_string(map));return TickResult::idle;}
     const auto& menu=observed_.menu();
-    const bool fresh=menu&&menu->serial>answered_serial_&&menu->dialog.actor_id==actor&&
+    // Chỉ tin hội thoại mở ra vì chính bot vừa bấm NPC. Hủy hay trả xong server cũng mở một hội thoại báo tin không có lựa chọn ("Hủy nhiệm vụ
+    // thành công"); coi nó là menu thì bot tưởng NPC hết nhiệm vụ rồi tạm thôi cả giờ (KiemTheMobile#316).
+    const bool fresh=menu&&menu->serial==asked_serial_&&menu->serial>answered_serial_&&menu->dialog.actor_id==actor&&
         menu->dialog.template_id==code&&contracts::same_authority(menu->dialog.session,io.view.session);
     const auto before="npc="+std::to_string(code)+";actor="+std::to_string(actor)+";map="+std::to_string(map)+
         ";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14));
