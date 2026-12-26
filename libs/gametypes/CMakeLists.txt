@@ -100,3 +100,8 @@ endif()
 # Cờ chung cho tiêu chí xong của contract Hải Tặc: module_gameplay_quest_pirate_criteria,
 # module_gameplay_combat_pirate_criteria, module_gameplay_pirate_criteria. Mỗi PR cài đặt bỏ điều kiện cho test của mình.
 option(KTMBOT_PIRATE_CRITERIA "Build và chạy test tiêu chí xong của contract Hải Tặc" OFF)
+if(BUILD_TESTING AND KTMBOT_PIRATE_CRITERIA)
+  add_executable(ktmbot-gamedata-monster-hp-test src/tests/monster_hp_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-monster-hp-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_monster_hp COMMAND ktmbot-gamedata-monster-hp-test)
+endif()

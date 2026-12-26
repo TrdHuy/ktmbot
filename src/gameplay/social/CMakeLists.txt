@@ -42,3 +42,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_social_b6_criteria COMMAND ktmbot-gameplay-social-b6-test)
 endif()
+# Tiêu chí xong của contract đội Hải Tặc (AGENTS.md mục "Đội tự lập"). PR cài đặt bỏ điều kiện.
+if(BUILD_TESTING AND KTMBOT_PIRATE_CRITERIA)
+  add_executable(ktmbot-gameplay-social-squad-test tests/squad_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-social-squad-test PRIVATE ktmbot_gameplay_social)
+  target_compile_definitions(ktmbot-gameplay-social-squad-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_social_squad_criteria COMMAND ktmbot-gameplay-social-squad-test)
+endif()

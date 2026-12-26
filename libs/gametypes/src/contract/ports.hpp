@@ -132,6 +132,26 @@ public:
     [[nodiscard]] virtual int count_in_bag(int item) const = 0;
 };
 
+// Contract đội Hải Tặc. Tự lập đội với người chơi đang đứng cùng chỗ hẹn, chỉ bằng gói đội của game (tạo, mời, nhận lời, rời) như
+// người chơi thật. Không biết ai là bot, không có danh sách tên, không nói chuyện với bot khác qua worker.
+// map, at: chỗ hẹn. min_level, max_level: khoảng cấp nhận vào đội. need: số người ít nhất kể cả mình. until_ms: hết giờ gom người
+// (cùng đồng hồ với GameIo::now_ms).
+struct SquadGoal { int map = 0; contracts::Point at; int min_level = 0; int max_level = 0; int need = 2;
+                   std::uint64_t until_ms = 0; std::string why; };
+// Một thành viên theo server báo (50018, 50023 mỗi 5 giây). Khác map thì at, hp là -1.
+struct SquadMember { std::int64_t role = 0; int level = 0; int map = 0; contracts::Point at; std::int64_t hp = 0, hp_max = 0; };
+// members gồm cả mình. complete: đội do gather lập đã đủ need, và đã đủ 6 người hoặc đã tới until_ms.
+struct SquadView { bool in_team = false; bool leader = false; bool complete = false; std::vector<SquadMember> members; };
+class Squad : public Capability {
+public:
+    // Nhận việc gom đội; gọi lại với cùng why thì cập nhật need, until_ms. false (lý do ở status().reason) khi party_mode khác off
+    // (người vận hành đang tự quản đội) hoặc goal thiếu map, khoảng cấp. Người gọi tự đi tới at rồi tick Squad.
+    virtual bool gather(const SquadGoal& goal) = 0;
+    [[nodiscard]] virtual SquadView view(const GameIo& io) const = 0;
+    // Thôi gom, và rời đội (50025) nếu đội đó do gather lập hoặc vào. Không bao giờ rời đội có từ trước.
+    virtual void leave() = 0;
+};
+
 // Phát triển nhân vật: vào phái, cộng điểm tiềm năng và điểm kỹ năng theo nhánh. Phái, nhánh, trọng số và dịch vụ
 // vào phái tra GameData lúc chạy (factions(), services()), không có bảng phái viết tay.
 // faction = 0: Builder chọn ngẫu nhiên đều trong các phái hợp giới tính bot (FactionDef::sex_limit -1 hoặc bằng

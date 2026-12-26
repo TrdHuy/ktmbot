@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 130 khóa trong 18 nhóm, `x-version` 11 (mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 136 khóa trong 18 nhóm, `x-version` 12 (mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -172,6 +172,21 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 
 Không thành khóa: lựa chọn "Hoàn Thành nhanh (300 đồng)" (2525), bot không bao giờ chọn; cấp 50, uy danh 20 và 6 lượt là luật
 server.
+
+## Đội Hải Tặc (contract đội Hải Tặc, `x-version` 12)
+
+Chỉ thêm khóa. Hành vi ở `src/gameplay/quest/AGENTS.md` mục "Đi săn theo đội" và `src/gameplay/social/AGENTS.md` mục "Đội tự lập".
+
+| Khóa | Mặc định | Lý do |
+|---|---|---|
+| `pirate_party` | `false` | Hoạt động mới, người vận hành bật |
+| `pirate_fight_goal_ms` | `600000` | Với 507.800 máu và bot gây 280 máu mỗi giây thì ra 4 người; bot 110 máu mỗi giây ra 8, nên đi mạnh lên trước |
+| `pirate_party_every_ms` | `3600000` | Mỗi giờ một lần, bot không bỏ việc khác quá lâu |
+| `pirate_party_wait_ms` | `600000` | Đủ để về thành; nếu không đủ người thì mất tối đa 10 phút mỗi giờ |
+| `pirate_party_outing_ms` | `3600000` | Khoảng ba tới bốn lượt với trận 10 phút cộng đi lại |
+| `pirate_rally_ms` | `300000` | Bằng thời gian hồi sinh của hải tặc |
+
+Không thành khóa: tối đa 6 người (`KTTeamManager.MaxTeamSize`), khoảng 2000 quanh xác và tầm đuổi 600 là luật server.
 
 ## Hái vật (contract hái vật, `x-version` 5)
 
@@ -370,7 +385,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | route_order |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
 | `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel, 5, false, 3600000 |
-| `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | false, 0, cancel, 2, 3600000, 900000, 3600000, 20, 86400000 |
+| `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | false, 0, cancel, 2, 3600000, 900000, 3600000, 20, 86400000; đội: false, 600000, 3600000, 600000, 3600000, 300000 |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
 | `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:12-16` | true, 2, 5, bound, true |
 | `potion` | binh | `behavior.hpp:17` | true |

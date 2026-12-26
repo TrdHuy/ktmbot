@@ -63,6 +63,7 @@ struct MonsterSpawn {
     std::string name;                     // tên trong config, chỉ để ghi log và bằng chứng
     bool ordinary = false;                // quái thường (MonsterType 0), không phải boss hay quái đặc biệt
     std::vector<SpawnArea> areas;
+    std::int64_t max_hp = 0;              // MaxHP trong KT_Monster/Monsters.xml; 0 là chưa biết (contract đội Hải Tặc)
 };
 
 // Đòn đánh thường không cần vũ khí, chọn theo thuộc tính trong SkillData (không theo ID cố định).

@@ -47,7 +47,7 @@ static std::shared_ptr<Data> data(){
     d->add_map(8);d->add_map(88,55);
     d->npc_spots={{8,2994,{200,200}}};
     d->gate_list={{8,1,{300,100},60,88,{100,100}},{88,2,{20,20},60,8,{300,150}}};
-    d->monsters={{88,3003,55,"Giả Thiện Nhân",false,{{{300,300},1,1}}}};
+    d->monsters={{88,3003,55,"Giả Thiện Nhân",false,{{{300,300},1,1}},507800}};
     c::QuestDef kill;kill.id=6000;kill.kind=int(c::QuestKind::pirate);kill.min_level=50;kill.max_level=59;
     kill.accept_npc=kill.finish_npc=2994;kill.accept_map=kill.finish_map=-2;kill.target=c::QuestTarget::kill_monster;
     kill.target_map=88;kill.target_id=3003;kill.target_count=1;kill.reward.exp=100000;
@@ -110,6 +110,22 @@ struct MockCrafter final : g::Crafter {
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {};}
 };
+// Đội giả: test đặt view.
+struct MockSquad final : g::Squad {
+    std::vector<g::SquadGoal> goals;unsigned leaves=0;g::SquadView seen;
+    bool gather(const g::SquadGoal& x)override{goals.push_back(x);return true;}
+    g::SquadView view(const c::GameIo&)const override{return seen;}
+    void leave()override{++leaves;seen={};}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+    // Đội n người, bot là 17; mọi người ở map, cách chỗ hải tặc dist, máu hp.
+    void team(int n,bool leader,int map,int dist,int hp=100){
+        seen.in_team=seen.complete=true;seen.leader=leader;seen.members.clear();
+        for(int i=0;i<n;++i)seen.members.push_back({17+i,52,map,{300+dist,300},hp,100});
+    }
+};
 struct MockClicks final : g::ClickClock {
     bool ready(std::uint64_t)const override{return true;}
     void note(std::uint64_t)override{}
@@ -125,7 +141,7 @@ static std::string text(int left){
 static s::List active(I db,I task,I progress){return s::List{s::Value{s::Object{{1,{db}},{2,{task}},{3,{progress}}}}};}
 
 struct Rig {
-    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockCrafter crafter;
+    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockCrafter crafter;MockSquad squad;
     ktmcore::session::Receiver receiver;s::Schema sch=schema();
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<int> sent;std::vector<s::Bytes> bodies;std::vector<std::string> intents;
@@ -141,7 +157,7 @@ struct Rig {
             {26,{std::move(tasks)}},{28,{std::move(skills)}}});
         receiver.world.population.residents[900]=std::make_shared<ktmcore::state::Entity>(
             s::Object{{1,{I(900)}},{2,{I(2994)}},{5,{I(200)}},{6,{I(200)}}});
-        pirate=g::quest::make_pirate(std::move(d),{mover,hunter,buyer,builder,clicks,&crafter});
+        pirate=g::quest::make_pirate(std::move(d),{mover,hunter,buyer,builder,clicks,&crafter,nullptr,&squad});
         if(configured)pirate->set_behavior_config(cfg(extra));
         pirate->set_active(true);
         feed_event(104,{});   // phiên mới: hoạt động gắn với role server báo
@@ -315,6 +331,61 @@ int main(){try{
         check(has(out,"pirate=STOLEN")&&!has(out,"pirate=LOSE")&&r.ready(),"mất công, không thua, chờ con sau\n"+out);
         const auto wait=r.log([&]{for(int i=0;i<220;++i)(void)r.tick();});
         check(has(wait,"pirate=PAUSE reason=no-target")&&!has(wait,"pirate=LOSE")&&!r.ready(),"chờ quá lâu: tạm thôi\n"+wait);
+    }
+    // ----- Đi săn theo đội (contract đội Hải Tặc) -----
+    const std::string on=R"("pirate_party":true)";
+    const auto train=[](Rig& r,I amount){for(int i=0;i<120;++i){r.now+=500;r.hit(17,501,amount,9000);}};   // 60 giây giao tranh
+    {   // Chưa đo được sức: không kết luận là yếu, đánh một mình.
+        Rig r(data(),on,88,250,250,active(77,6000,0));for(int i=0;i<4;++i)(void)r.tick();
+        check(r.squad.goals.empty()&&!r.hunter.goals.empty(),"chưa biết sức: thử một mình");
+    }
+    {   // 250 máu/giây: 507800/(250*600) = 3,4 nên cần 4 người. Hẹn ở NPC, trong mốc giờ.
+        Rig r(data(),on);train(r,125);
+        check(r.ready(),"trong giờ hẹn: sẵn sàng");
+        check(r.tick_until_sent(0),"đọc số lượt trước");r.dialog(11,{1,5,4},text(6));
+        for(int i=0;i<4;++i)(void)r.tick();
+        check(!r.squad.goals.empty()&&r.squad.goals.back().need==4&&r.squad.goals.back().map==8&&r.squad.goals.back().min_level==50&&
+              r.squad.goals.back().max_level==59&&r.squad.goals.back().until_ms==600000,"gom 4 người ở chỗ hẹn tới hết giờ");
+        check(!r.replied(1)&&r.hunter.goals.empty(),"chưa đủ người: chưa nhận, chưa đánh");
+        const auto out=r.log([&]{r.now=600000;for(int i=0;i<4;++i)(void)r.tick();});
+        check(has(out,"pirate=DISBAND")&&r.squad.leaves>=1&&!r.ready(),"hết giờ không đủ người: giải tán, làm việc khác\n"+out);
+        r.now=3600000;check(r.ready(),"mốc hẹn sau: thử lại");
+    }
+    {   // 100 máu/giây: cần 9 người, quá 6: không kéo đội, đi mạnh lên.
+        Rig r(data(),on);const auto out=r.log([&]{train(r,50);for(int i=0;i<4;++i)(void)r.tick();});
+        check(r.squad.goals.empty()&&!r.ready(),"cần quá 6 người: chưa săn\n"+out);
+    }
+    {   // pirate_party tắt: không bao giờ gom đội.
+        Rig r(data());train(r,125);for(int i=0;i<4;++i)(void)r.tick();
+        check(r.squad.goals.empty(),"pirate_party tắt");
+    }
+    {   // Thua một mình thì tìm đội; chỉ hủy nhiệm vụ cũ khi đội đã đủ người. Thành viên không bấm nhận.
+        Rig r(data(),on,8,205,200,active(77,6000,0));(void)r.log([&]{r.die();});
+        check(r.ready(),"thua một mình: tìm đội ngay trong giờ hẹn");
+        const auto n=r.sent.size();
+        if(r.tick_until_sent(n))r.dialog(11,{2525,3,5,4},text(6));
+        for(int i=0;i<4;++i)(void)r.tick();
+        check(!r.squad.goals.empty()&&r.squad.goals.back().need>=2&&!r.replied(3),"gom đội, chưa hủy");
+        r.squad.team(4,false,8,0);
+        for(int i=0;i<12&&!r.replied(3);++i){const auto k=r.sent.size();if(r.tick_until_sent(k)&&r.sent.back()==50004)r.dialog(20+i,{2525,3,5,4},text(6));}
+        check(r.replied(3)&&!r.replied(2525),"đội đủ: hủy nhiệm vụ cũ để cả đội nhận chung");
+        r.task_progress(77,6000,-1);
+        for(int i=0;i<12;++i)(void)r.tick();
+        check(!r.replied(1),"thành viên không bấm nhận");
+        r.task_new(90,6000);for(int i=0;i<4;++i)(void)r.tick();
+        check(r.pirate->focus()&&r.pirate->focus()->db_id==90,"nhận cùng đội qua gói 125");
+    }
+    {   // Chờ nhau rồi mới đánh; một người chết chưa phải thua; cả đội chết là thua, lần sau phải khác.
+        Rig r(data(),on+R"(,"pirate_rally_ms":300000)",88,250,250);train(r,125);
+        r.squad.team(4,true,88,900);r.squad.seen.members[3].map=8;r.task_new(77,6000);
+        for(int i=0;i<4;++i)(void)r.tick();
+        check(r.hunter.goals.empty(),"còn người chưa tới: chưa đánh");
+        r.squad.team(4,true,88,900);for(int i=0;i<4;++i)(void)r.tick();
+        check(!r.hunter.goals.empty()&&r.hunter.goals.back().special,"đủ người: đánh");
+        auto out=r.log([&]{r.squad.team(4,true,88,100);r.die();});
+        check(has(out,"pirate=DOWN")&&!has(out,"pirate=LOSE"),"một người chết, đội còn đánh: chưa thua\n"+out);
+        out=r.log([&]{r.squad.team(4,true,88,100,0);for(int i=0;i<20;++i){(void)r.tick();r.feed_event(50023,{});}});
+        check(has(out,"pirate=LOSE")&&has(out,"why=wipe")&&has(out,"size=4")&&r.squad.leaves>=1,"cả đội chết: thua, giải tán\n"+out);
     }
     std::cout<<"gameplay-quest-pirate=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-pirate=FAIL "<<e.what()<<"\n";return 1;}}
