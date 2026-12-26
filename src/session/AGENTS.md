@@ -16,6 +16,15 @@ Một kết nối game của một bot: đăng nhập SDK, chọn role, vào th�
 không ghi vị trí cho 45016 (KiemTheMobile#279). Server dời nhân vật xông ngay lúc gửi gói (`KTSkillManager_Logic_Blink.cs`), nên bot
 không nội suy trong thời gian hiệu ứng như client. Gói 112 lấy vị trí từ đây.
 
+## Worker đứng rồi chạy lại (KiemTheMobile#278)
+
+- Mỗi lần poll đọc từng lượt 32 KB và xử lý hết lượt đó trước khi đọc tiếp, nên gói dồn trong lúc đứng không làm đầy
+  `Dispatcher` (512 gói). Dồn quá một hàng đợi thì in `inbound-backlog=<bot> frames=<n> stalled-ms=<ms> queue-limit=<n>`.
+- Không bỏ gói im lặng: phiên kết thúc khi còn gói đã đọc mà chưa xử lý thì in `inbound-dropped=<bot> frames=<n>
+  reason=session-ended stalled-ms=<ms>`; socket đóng còn dữ liệu chưa đọc thì lý do có `unread-bytes=<n>`.
+- Vượt giới hạn thật (gói phải giữ lại lúc đăng nhập): `bot_fault`, lý do có `waiting=`, `limit-frames=`, `stalled-ms=`.
+- Hạn của một bước (`connect_timeout_ms`: đăng nhập, đổi map) rơi vào lúc worker đứng thì cho lại phần còn dư, một lần mỗi bước.
+
 ## Contract dùng
 
 ktmcore; `src/contract/` (connection, common, protocol, state).
@@ -46,7 +55,7 @@ trong `src/` không include).
 - Target `ktmbot_session` (STATIC `connection_pool.cpp`, khai báo trong `CMakeLists.txt` của module).
 - `ctest -R 'module_session|session_|world_projection|dispatcher|async_network'` chạy test trong `tests/`
   của module; `session_connection` kiểm vòng đời kết nối không cần server, `session_connection_role_frame` kiểm gói 104
-  lúc bắt tay tới `on_frame` (để kênh xem bắt đầu phiên), `session_socket_close` kiểm
+  lúc bắt tay tới `on_frame` (để kênh xem bắt đầu phiên), `session_connection_stall` kiểm mục "Worker đứng rồi chạy lại", `session_socket_close` kiểm
   đóng socket ra FIN chứ không phải RST.
 
 ## Điều cấm

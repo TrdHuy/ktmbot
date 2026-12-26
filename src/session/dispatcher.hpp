@@ -1,5 +1,6 @@
 #pragma once
 #include <ktmcore/serialization/framing.hpp>
+#include <algorithm>
 #include <deque>
 #include <cstddef>
 #include <stdexcept>
@@ -10,6 +11,8 @@
 namespace ktmbot::protocol {
 // All inbound packets are retained until delivered to an observer. Explicit
 // failure on overload is preferable to silently dropping a gameplay event.
+// Bên đọc hỏi full() và gọi drain() trước khi push tiếp, nên gói dồn lúc worker đứng không làm đầy hàng đợi
+// (KiemTheMobile#278). push vẫn từ chối khi vượt giới hạn, kèm số gói đang chờ và giới hạn.
 class Dispatcher {
     std::deque<ktmcore::serialization::Frame> frames_;
     std::size_t bytes_=0;
@@ -18,9 +21,15 @@ class Dispatcher {
 public:
     explicit Dispatcher(std::size_t max_frames=512,std::size_t max_bytes=4*1024*1024)
         :max_frames_(max_frames),max_bytes_(max_bytes){}
+    // Thêm gói này thì vượt giới hạn số gói hoặc số byte.
+    [[nodiscard]] bool full(const ktmcore::serialization::Frame& next)const{
+        return frames_.size()>=max_frames_||next.body.size()>max_bytes_-std::min(bytes_,max_bytes_);
+    }
     void push(const ktmcore::serialization::Frame& frame){
-        if(frames_.size()>=max_frames_||frame.body.size()>max_bytes_-std::min(bytes_,max_bytes_))
-            throw std::runtime_error("inbound queue limit exceeded (no silent drop)");
+        if(full(frame))
+            throw std::runtime_error("inbound queue limit exceeded (no silent drop): waiting="+std::to_string(frames_.size())+
+                " bytes="+std::to_string(bytes_)+" next-bytes="+std::to_string(frame.body.size())+
+                " limit-frames="+std::to_string(max_frames_)+" limit-bytes="+std::to_string(max_bytes_));
         bytes_+=frame.body.size();frames_.push_back(frame);++received_;
     }
     template<class Observer> void drain(Observer&& observe){
@@ -31,6 +40,7 @@ public:
     }
     void clear(){frames_.clear();bytes_=0;}
     [[nodiscard]] std::size_t size()const{return frames_.size();}
+    [[nodiscard]] std::size_t max_frames()const{return max_frames_;}
     [[nodiscard]] std::uint64_t received()const{return received_;}
     [[nodiscard]] std::uint64_t delivered()const{return delivered_;}
 };
