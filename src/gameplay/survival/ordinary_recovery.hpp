@@ -219,6 +219,7 @@ inline bool TownRevive::admit(const contracts::CoreStateView& view,const contrac
        current->map!=rule.from_map){guard_.fail("revival baseline changed before admission");return false;}
     return guard_.admit(request,view,budget,now);
 }
+// Lên cấp trong lúc chờ (quái chết muộn cho kinh nghiệm) là bình thường: không so cấp với lúc chết.
 inline void TownRevive::observe(int command,const ktmcore::session::WorldEvent& event,const ktmcore::session::World& world,
                                 const contracts::SessionIdentity& authority,std::uint64_t now,
                                 std::span<const std::uint8_t> payload){
@@ -233,7 +234,7 @@ inline void TownRevive::observe(int command,const ktmcore::session::WorldEvent& 
             if(!pick||d.map==rule.from_map)pick=i;
         }
         if(revived_||revival.monster||!event.close_revival||!own||own->role!=request.session.role_id||
-           own->map!=rule.from_map||own->hp<=0||own->level!=before_.level||!pick||
+           own->map!=rule.from_map||own->hp<=0||!pick||
            own->x!=revival.x||own->y!=revival.y){guard_.fail("conflicting own revival receipt");return;}
         revived_=true;revived_hp_=own->hp;after_=*own;chosen_=pick;
     }
@@ -256,7 +257,7 @@ inline void TownRevive::observe(int command,const ktmcore::session::WorldEvent& 
         const auto* at=dest();
         if(!revived_||!at||forced_fields_||forced_request_taken_||!own||
            own->role!=request.session.role_id||own->map!=rule.from_map||own->x!=at->x||own->y!=at->y||
-           own->hp<=0||own->level!=before_.level||!world.transition.waiting()||!event.forced){
+           own->hp<=0||!world.transition.waiting()||!event.forced){
             guard_.fail("unexpected or duplicate own revival forced-map notice");return;}
         // Đích thật là điểm cùng tọa độ hồi sinh, đúng map server báo, khác map đang đứng.
         std::optional<std::size_t> pick;
@@ -291,7 +292,7 @@ inline void TownRevive::observe(int command,const ktmcore::session::WorldEvent& 
         if(reply.transfer){
             auto own=recovery_detail::snapshot(world);const auto* at=dest();
             if(!revived_||!at||!forced_fields_||!forced_request_taken_||transferred_||same_map()||!own||own->role!=request.session.role_id||
-               own->map!=at->map||own->x!=at->x||own->y!=at->y||own->hp<=0||own->level!=before_.level){
+               own->map!=at->map||own->x!=at->x||own->y!=at->y||own->hp<=0){
                 guard_.fail("conflicting revival map transfer");return;}
             transferred_=true;after_=*own;
         }
@@ -304,7 +305,7 @@ inline std::optional<ktmcore::serialization::Frame> TownRevive::take_forced_map_
     if(!guard_.accepts(request,view.session,now)||!budget.can_dispatch(view)||!recovery_detail::current(guard_,request,view))return {};
     auto own=recovery_detail::snapshot(*view.server_state);const auto* at=dest();
     if(!own||!revived_||!at||own->map!=rule.from_map||own->x!=at->x||own->y!=at->y||own->hp<=0||
-       own->level!=before_.level||!view.server_state->transition.waiting()){
+       !view.server_state->transition.waiting()){
         guard_.fail("revival forced-map state changed before response");return {};}
     auto body=ktmcore::serialization::encode_message(schema,"scmap_change",*forced_fields_);
     if(!body){guard_.fail("missing core forced-map response schema");return {};}
@@ -319,7 +320,7 @@ inline std::optional<int> TownRevive::region_entry()const {
 inline bool TownRevive::region_entered(const contracts::CoreStateView& view){
     if(!region_entry()||!recovery_detail::current(guard_,request,view))return false;
     auto own=recovery_detail::snapshot(*view.server_state);const auto* at=dest();
-    if(!own||!at||own->map!=at->map||own->x!=at->x||own->y!=at->y||own->hp<=0||own->level!=before_.level){
+    if(!own||!at||own->map!=at->map||own->x!=at->x||own->y!=at->y||own->hp<=0){
         guard_.fail("revival region entry diverged from server revive point");return false;}
     entered_=true;return confirmed(view);
 }
@@ -328,7 +329,7 @@ inline bool TownRevive::confirmed(const contracts::CoreStateView& view){
     if(!guard_.admitted||guard_.invalid||!revived_||!at||!recovery_detail::current(guard_,request,view)||
        (!same_map()&&(!forced_fields_||!forced_request_taken_||!transferred_||!entered_)))return false;
     auto own=recovery_detail::snapshot(*view.server_state);
-    if(!own||own->map!=at->map||own->x!=at->x||own->y!=at->y||own->hp<=0||own->level!=before_.level)return false;
+    if(!own||own->map!=at->map||own->x!=at->x||own->y!=at->y||own->hp<=0)return false;
     after_=*own;guard_.complete=true;return true;
 }
 inline std::string TownRevive::before_fields()const {
