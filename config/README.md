@@ -417,6 +417,7 @@ Không đưa vào schema:
 ## API manager
 
 Bearer token như các API khác. Lỗi kiểm trả 422 với `{"problems":[{"origin","key","reason"}]}`, lý do tiếng Việt.
+Kho bận quá 1 giây thì trả 503 (`src/manager/AGENTS.md`, mục "Kho bận").
 
 | Lệnh | Việc |
 |---|---|
