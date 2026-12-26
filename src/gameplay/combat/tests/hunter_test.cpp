@@ -43,7 +43,8 @@ struct Fight {
                                      {"skill_result","int int int int int",{}},{"g2_c_use_skill","int int int int int bool",{}},
                                      {"g2_c_create_bullet","int int int int int int int int float bool float int",{}},
                                      {"g2_c_bullet_explode","int int int int float int",{}},
-                                     {"g2_c_sprite_series_state","int int float int int int",{}}});
+                                     {"g2_c_sprite_series_state","int int float int int int",{}},
+                                     {"g2_c_attack_speed_changed","int int int",{}}});
         check(bool(schema),"schema thử");w.schema=*schema;ktmcore::session::install_world_layouts(w.schema);
         h=hunter(minh(),m,extra);
         w.bind(38,300,300,{},12,11);
@@ -852,7 +853,114 @@ static void zones_252(){
         check(took<=1000&&z.to(300,300),"rời vùng: đi ngay, được "+std::to_string(took)+" ms");
     }
 }
+// KiemTheMobile#286: 8 bot trên QA 175 đều ra đòn cách nhau đúng 2 giây dù chiêu đã hồi. Đồng hồ giả, nhịp worker 10 ms.
+struct Rhythm : Fight {
+    std::uint64_t cast_at=0,ack_at=0;I hp=100000;std::size_t seen=0;
+    Rhythm(I attack,I cast,bool physical=true,I cooldown=0,const std::string& extra="{}"):Fight({1,194},true){
+        auto d=minh();d->skill_list[194].physical=physical;
+        h=g::combat::make_hunter(d,{m});h->set_behavior_config(fixture::behavior(extra));   // decision_ms mặc định 750
+        check(h->hunt({38,2204,15,0,0,"286"}),"nhận nhiệm vụ");
+        w.receiver.world.population.monsters[101]->set(9,hp);
+        speed(attack,cast);
+        if(cooldown)recharge(100,cooldown);
+    }
+    void speed(I attack,I cast){w.message(*h,45025,"g2_c_attack_speed_changed",{{1,{I(17)}},{2,{attack}},{3,{cast}}});}
+    // Server báo mốc hồi chiêu của 194 (danh sách kỹ năng của nhân vật, thẻ 4 và 5).
+    void recharge(I start,I duration){
+        auto& role=w.receiver.world.character.role;
+        std::erase_if(role.fields,[](const auto& f){return f.first==28;});
+        role.fields.emplace_back(28,s::Value{s::List{s::Value{s::Object{{2,{I(194)}},{3,{I(1)}},{4,{start}},{5,{duration}}}}}});
+    }
+    void spawn(I id,I x){w.receiver.world.population.monsters[id]=std::make_shared<ktmcore::state::Entity>(s::Object{
+        {1,{id}},{6,{x}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});}
+    void run(std::uint64_t ms){
+        for(const auto end=w.now+ms;w.now<end;){
+            const auto step=std::min<std::uint64_t>(10,end-w.now);
+            check(w.tick(*h,step)!=c::TickResult::failed,"không dừng bot");
+        }
+    }
+    std::uint64_t next(){   // chờ đòn kế, trả lúc gửi
+        for(const auto end=w.now+6000;casts(w)==seen;){check(w.now<end,"không ra đòn");(void)w.tick(*h,10);}
+        seen=casts(w);return cast_at=w.now;
+    }
+    void accept(){run(40);::ack(*this);ack_at=w.now;}
+    void strike(I amount=10){hp-=amount;result(*this,4,amount,hp);}
+};
+static void rhythm_286(){
+    std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+    struct Restore{std::streambuf* b;~Restore(){std::cout.rdbuf(b);}} restore{old};
+    auto near=[&](std::uint64_t took,std::uint64_t least,std::uint64_t most,const std::string& what){
+        check(took>=least&&took<=most,what+": "+std::to_string(took)+" ms, cần "+std::to_string(least)+"-"+std::to_string(most)+"\n"+out.str());
+    };
+    struct Speed{I attack,cast;bool physical;std::uint64_t gap;};   // gap: cổng server, (0,8 - 0,6 x tốc/100) s + 0,1 s
+    for(const auto& v:{Speed{0,0,true,900},{50,0,true,600},{0,50,true,900},{0,50,false,600},{100,0,true,300}}){
+        Rhythm f(v.attack,v.cast,v.physical);
+        for(int i=0;i<6;++i){
+            f.next();
+            if(i)near(f.w.now-f.ack_at,v.gap,std::max<std::uint64_t>(v.gap,420)+(i==1?700:30),"tốc "+std::to_string(v.attack)+"/"+std::to_string(v.cast)+" đòn "+std::to_string(i));
+            f.accept();f.run(420);f.strike();
+        }
+        check(phases(f.w,c::RequestPhase::confirmed)==5&&phases(f.w,c::RequestPhase::rejected)==0,"mọi đòn được xác nhận bằng kết quả của nó");
+    }
+    {   // Tốc đánh đổi giữa hai đòn: server xét theo tốc lúc nhận đòn sau.
+        Rhythm f(100,0);
+        for(int i=0;i<3;++i){f.next();f.accept();f.run(420);f.strike();}
+        f.speed(0,0);f.next();near(f.w.now-f.ack_at,900,930,"tốc giảm về 0");
+    }
+    for(const I cooldown:{1200,2500}){   // Hồi chiêu dài hơn cổng tốc đánh: mốc mới tới cùng ACK, tính từ lúc đó.
+        Rhythm f(50,0,true,cooldown);
+        for(int i=0;i<4;++i){
+            f.next();
+            if(i)near(f.w.now-f.ack_at,std::uint64_t(cooldown)+1,std::uint64_t(cooldown)+30,"hồi chiêu "+std::to_string(cooldown));
+            f.run(40);f.recharge(1000+i*5000,cooldown);ack(f);f.ack_at=f.w.now;f.run(420);f.strike();
+        }
+    }
+    {   // Giữa hai con quái: con cũ chết thì đòn đầu vào con mới trong tầm ra ngay khi server cho phép.
+        Rhythm f(0,0);
+        for(int i=0;i<2;++i){f.next();f.accept();f.run(420);f.strike();}
+        f.next();f.accept();f.spawn(102,330);f.run(420);f.strike(f.hp);f.w.receiver.world.population.monsters.erase(101);
+        f.next();near(f.w.now-f.ack_at,900,930,"con mới trong tầm");
+        check(out.str().rfind("actor=102")>out.str().rfind("kills="),"đòn đầu vào con 102");
+    }
+    {   // Con mới ngoài tầm: đi ngay khi hết động tác đánh; vào tầm (tầm chiêu - 20) thì dừng và đánh theo vòng 0,2 giây của client.
+        Rhythm f(0,0);
+        for(int i=0;i<2;++i){f.next();f.accept();f.run(420);f.strike();}
+        f.next();f.accept();f.spawn(102,500);f.run(420);f.strike(f.hp);f.w.receiver.world.population.monsters.erase(101);
+        const auto goals=f.m.goals.size();f.m.walk=true;
+        while(f.m.goals.size()==goals&&f.w.now<f.ack_at+4000)(void)f.w.tick(*f.h,10);
+        near(f.w.now-f.ack_at,900,930,"đi tới con mới");
+        f.run(500);check(casts(f.w)==f.seen,"đang đi: chưa đánh");
+        f.w.receiver.world.character.role.set(13,I(445));const auto reached=f.w.now;
+        const auto cancels=f.m.cancels;
+        while(f.m.cancels==cancels&&f.w.now<reached+3000)(void)f.w.tick(*f.h,10);
+        f.m.walk=false;f.next();near(f.w.now-reached,10,240,"vào tầm rồi đánh");
+    }
+    {   // Bãi trống, quái vừa hồi sinh: thấy trong một vòng 0,2 giây.
+        Rhythm f(0,0);f.w.receiver.world.population.monsters.clear();f.run(1500);
+        f.spawn(103,330);const auto shown=f.w.now;f.next();near(f.w.now-shown,10,220,"quái vừa hiện ra");
+    }
+    {   // Chiêu nhiều đợt đạn: đợt sau của đòn trước không được thành kết quả của đòn sau.
+        Rhythm f(100,0);
+        for(int i=0;i<4;++i){
+            f.next();
+            if(i)check(f.w.now>=f.ack_at+1100,"đòn "+std::to_string(i)+" ra sau "+std::to_string(f.w.now-f.ack_at)+" ms, đợt sau chưa xong");
+            f.run(40);bullet(f,9000+i*2,65);ack(f);f.ack_at=f.w.now;
+            f.run(100);burst(f,9000+i*2,101,0);f.strike();f.run(400);
+            bullet(f,9001+i*2,65);f.run(100);burst(f,9001+i*2,101,0);
+        }
+        check(phases(f.w,c::RequestPhase::confirmed)>=3&&phases(f.w,c::RequestPhase::indeterminate)==0,"không mâu thuẫn");
+    }
+    {   // Đòn không có đạn, kết quả tới thành hai lần: cũng là nhiều đợt.
+        Rhythm f(100,0);
+        for(int i=0;i<4;++i){
+            f.next();
+            if(i)check(f.w.now>=f.ack_at+900,"đòn "+std::to_string(i)+" ra sau "+std::to_string(f.w.now-f.ack_at)+" ms");
+            f.accept();f.run(100);f.strike();f.run(500);f.strike();
+        }
+    }
+}
 int main(){try{
+    rhythm_286();
     zones_252();
     bullet_missed_239();hit_other_267();earlier_damage_271();
     no_effect_239();

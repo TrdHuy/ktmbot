@@ -22,20 +22,30 @@ int main(){
     CHECK(basic.ready(1,0,0,2800));
     HuntCooldown positive;
     CHECK(!positive.ready(1,100000000000,500,100));
-    CHECK(!positive.ready(1,100000000000,500,599));
-    CHECK(positive.ready(1,100000000000,500,600));
-    positive.sent(600,gap);
-    CHECK(!positive.ready(1,100000000000,500,1500)); // positive stamp must update
+    CHECK(!positive.ready(1,100000000000,500,600)); // SkillCooldown.IsOver: strictly later than the duration
+    CHECK(positive.ready(1,100000000000,500,601));
+    positive.sent(601,gap);
+    CHECK(!positive.ready(1,100000000000,500,1501)); // positive stamp must update
     CHECK(!positive.ready(1,100000000500,500,1501));
-    CHECK(!positive.ready(1,100000000500,500,2000));
-    CHECK(positive.ready(1,100000000500,500,2001));
+    CHECK(!positive.ready(1,100000000500,500,2001));
+    CHECK(positive.ready(1,100000000500,500,2002));
     HuntCooldown late;
     CHECK(late.ready(1,0,0,100));
     late.sent(100,gap);
     CHECK(!late.ready(1,100000000001,1500,110));
     CHECK(!late.ready(1,100000000001,1500,1000));
-    CHECK(!late.ready(1,100000000001,1500,1609));
-    CHECK(late.ready(1,100000000001,1500,1610));
+    CHECK(!late.ready(1,100000000001,1500,1610));
+    CHECK(late.ready(1,100000000001,1500,1611));
+    // KiemTheMobile#286: the stamp of this very cast arrives before its hit is confirmed. It is counted from its
+    // own arrival, and confirming the cast must not wait for one more stamp.
+    HuntCooldown early;
+    CHECK(!early.ready(1,100000000000,500,100000));CHECK(early.ready(1,100000000000,500,100600));
+    early.launched();CHECK(!early.updated());
+    CHECK(!early.ready(1,100000001000,500,101000));CHECK(early.updated());
+    early.sent(101000,300);
+    CHECK(!early.waiting()&&early.ready_at()==101501);
+    CHECK(!early.ready(1,100000001000,500,101500));
+    CHECK(early.ready(1,100000001000,500,101501));
     HuntCooldown denial;
     CHECK(denial.ready(1,0,0,100));
     denial.defer(100,gap);denial.reset();
