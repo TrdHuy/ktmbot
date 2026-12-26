@@ -15,7 +15,7 @@ Cài đặt (B4):
 - `buyer.cpp` (`ShopBuyer`): mua món có trong `GameData::offers()`, đi tới NPC qua Mover, mở hội thoại, chọn lần
   lượt `ShopOffer::selections`, chờ 50032 đúng ShopTab (`live_offer`), gửi 128 bằng `quest_purchase.hpp`
   (`plan_purchase`, `purchased`); log `main-supply=BOUGHT`. Không đọc file luật nào.
-- `outfitter.cpp` (`GearOutfitter`): mặc, mua vũ khí, bán, cường hóa; log `main-outfit=EQUIPPED|SOLD|ENHANCED|BUY`.
+- `outfitter.cpp` (`GearOutfitter`): mặc, mua vũ khí, bán, cường hóa; log `main-outfit=EQUIPPED|SOLD|ENHANCED|BUY|BAG-FULL|BAG-OK`.
 - `crafter.cpp` (`SkillCrafter`): chế đồ; log `main-craft=QUEUED|CRAFTED|BUY|DONE`.
 - `rules.cpp`: quy tắc thuần của contract.
 - `session.hpp`: phần dùng chung (đọc túi, nhân vật, kỹ năng sống từ World; theo dõi hội thoại; chờ server ghi lại túi
@@ -67,7 +67,8 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
     Buyer món `can_wear` rẻ nhất có Category hợp, nếu có trong `offers`.
   - Bán (`sell`): khi túi còn ít hơn `sell_free_slots` ô trống và có đồ thừa. Nhiệm vụ đã đủ tiến độ mà túi thiếu ô nhận
     thưởng (KiemTheMobile#284: server đòi mỗi món thưởng một ô) thì cũng bán, và đứng ở map không bán được thì đi như
-    `travel_to_shop` dù `sell_where` là gì; không có đồ thừa hay tắt `sell` thì chính tuyến báo `free=<n> need=<n>`. Đồ thừa là `surplus_equipment` lọc
+    `travel_to_shop` dù `sell_where` là gì; không có đồ thừa hay tắt `sell` thì chính tuyến báo `free=<n> need=<n>`. Outfitter ghi
+    `main-outfit=BAG-FULL free=<n> need=<n> action=selling|no-junk|no-shop|off` mỗi khi trạng thái đổi, và `main-outfit=BAG-OK` khi hết thiếu; dashboard đọc hai dòng này. Đồ thừa là `surplus_equipment` lọc
     theo `sell_kinds` (`unwearable`: không bao giờ mặc được theo phái, nhánh, ngũ hành, giới tính; `worse`: không hơn
     món đang mặc cùng vị trí; rỗng là không bán) và `sell_forged` (tắt thì giữ món có cấp cường hóa > 0). Server chỉ
     kiểm loại map, không kiểm NPC hay khoảng cách (`KT_TCPHandler_Shop.cs:298-318`). `sell_where`:
