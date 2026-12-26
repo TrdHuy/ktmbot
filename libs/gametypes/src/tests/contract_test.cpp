@@ -34,7 +34,7 @@ static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorF
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 14);
+static_assert(kBehaviorSchemaVersion == 15);
 // Contract thú cưỡi (KiemTheMobile#287): Rider là interface; món không phải ngựa có ride_speed 0; Mover, Hunter giả cũ vẫn dựng được.
 static_assert(std::is_abstract_v<ktmbot::gameplay::Rider> && std::is_base_of_v<Capability, ktmbot::gameplay::Rider>);
 static_assert(ItemDef{}.ride_speed == 0);
@@ -47,6 +47,10 @@ static_assert(std::is_same_v<decltype(&ktmbot::contracts::GameData::quests_of_ki
 static_assert(ktmbot::contracts::activities[1].id == "army" && ktmbot::contracts::activities[1].implemented);
 // Contract Hải Tặc: hoạt động chơi được; mục tiêu săn được chỉ đích danh quái không phải quái thường, mặc định không.
 static_assert(ktmbot::contracts::activities[2].id == "pirate" && ktmbot::contracts::activities[2].implemented);
+// KiemTheMobile#298: train là việc cuối cùng, không xếp hạng được.
+static_assert(ktmbot::contracts::fallback_activity.id == "train" &&
+              std::none_of(ktmbot::contracts::activities.begin(), ktmbot::contracts::activities.end(),
+                           [](const auto& a) { return a.id == ktmbot::contracts::fallback_activity.id; }));
 static_assert(!ktmbot::gameplay::HuntGoal{}.special);
 // Contract đội Hải Tặc: Squad là interface; đội mặc định chưa có, chưa đủ; máu quái 0 là chưa biết.
 static_assert(std::is_abstract_v<ktmbot::gameplay::Squad>);

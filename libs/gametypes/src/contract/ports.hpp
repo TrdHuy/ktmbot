@@ -4,7 +4,11 @@
 #include "game_data.hpp"
 #include "game_io.hpp"
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace ktmbot::gameplay {
 
@@ -43,22 +47,69 @@ public:
     [[nodiscard]] virtual bool region_entered(const GameIo& io) = 0;
 };
 
+// ----- Tối đa bao lâu một con quái (KiemTheMobile#298, luật ở src/gameplay/combat/AGENTS.md mục "Tối đa bao lâu một con") -----
+// Những thứ làm bot đánh nhanh lên hay chậm đi. Khác nhau một trường là "có thứ đã đổi": số đo cũ không còn đúng, phải đo lại, và
+// con quái đã để lại được xét lại. Không có máu tối đa, vì lên ngựa cũng làm nó đổi. #308 dùng chung kiểu này.
+struct PowerMark {
+    int level = 0;
+    std::map<int, std::pair<int, int>> gear;   // ô mặc, trừ ô ngựa -> (mã món, cấp cường hóa)
+    std::map<int, int> skills;                 // chiêu -> cấp đã học cộng phần đồ cộng thêm
+    bool operator==(const PowerMark&) const = default;
+};
+// Vì sao bot không đánh tiếp một con quái.
+enum class PowerWhy : int {
+    forecast = 0,   // chưa đánh, tính trước đã thấy quá lâu
+    slow = 1,       // đang đánh, máu có xuống nhưng tính ra quá lâu
+    healing = 2,    // đang đánh, máu không xuống (quái hồi nhanh hơn bot đánh)
+    limit = 3,      // đã đánh hết thời gian cho phép
+    defeat = 4      // bot chết; để dành cho #308, #298 không dùng
+};
+struct TooStrong {
+    int map = 0, monster = 0;
+    PowerWhy why = PowerWhy::forecast;
+    std::int64_t hp = 0;              // máu lúc bắt đầu đánh; chưa thấy quái thì máu trong config
+    double rate = 0;                  // máu quái mất mỗi giây đo được, đã trừ phần nó hồi; <= 0 là không xuống
+    std::uint64_t need_ms = 0;        // thời gian hạ dự kiến cả con; 0 là không bao giờ hạ được
+    std::uint64_t limit_ms = 0;       // hunt_max_kill_ms lúc đó
+    std::uint64_t fought_ms = 0;      // đã đánh bao lâu; 0 khi forecast
+    int count = 0;                    // lần thứ mấy trong phiên Hunter từ chối quái, chỉ tăng
+    double usual = 0;                 // tốc độ đo được trên quái khác lúc đó (PowerState::rate); 0 là chưa có. So với rate để biết con này
+                                      // khó đánh hơn quái thường bao nhiêu
+};
+// Tình trạng sức mạnh, bộ não tính ở mỗi nhịp rồi đưa cho mọi hoạt động.
+struct PowerState {
+    PowerMark mark;          // Hunter::power_mark
+    bool lacking = false;    // còn thiếu bình, thức ăn hoặc còn điểm chưa cộng (Survival::supplies_short, Builder::points_pending)
+    bool maxed = false;      // đã nâng hết cỡ: Outfitter::maxed, không points_pending, và không thiếu bình, thức ăn hoặc thiếu mà không
+                             // mua được (Survival::can_restock sai)
+    double rate = 0;         // Hunter::usual_rate: máu quái mất mỗi giây đo được từ khi có mark này; 0 là chưa đo lại
+    bool can_measure = false;   // còn hoạt động khác, kể cả train, đang sẵn sàng: cứ làm việc đó, nó sẽ đo lại tốc độ
+};
+
 // Đánh quái tới khi đủ số lượng hoặc đủ vật phẩm rơi.
 // Contract Hải Tặc: special = true khi nhiệm vụ chỉ đích danh một quái không phải quái thường (MonsterSpawn::ordinary sai, ví
-// dụ hải tặc MonsterType 4). Khi đó Hunter nhận quái ấy, không áp trần hunt_max_actions (người gọi tự giới hạn bằng thời gian
-// rồi gọi stop) và fight_ms trả 0 (đánh lâu là bình thường, không phải dấu hiệu bot yếu). false: đúng như trước.
+// dụ hải tặc MonsterType 4). Khi đó Hunter nhận quái ấy, không áp hunt_max_kill_ms (người gọi tự giới hạn bằng thời gian
+// rồi gọi stop) và fight_ms trả 0. false: đúng như trước.
+// KiemTheMobile#298: trial = true là đánh thử: bỏ qua phần tính trước (kể cả đã từ chối con này), quên thời gian đã đánh cũ, vẫn dừng
+// theo luật lúc đang đánh.
 struct HuntGoal { int map = 0; int monster = 0; int kills = 0; int drop_item = 0; int drop_count = 0; std::string why;
-                  bool special = false; };
+                  bool special = false; bool trial = false; };
 class Hunter : public Capability {
 public:
-    // false: không săn được mục tiêu này lúc này, lý do ở status().reason. Gồm cả trường hợp đang săn mà mọi con tới được đều
-    // đánh không lại (máu không xuống thêm, KiemTheMobile#298): Hunter từ chối một lần để hoạt động đổi việc; gọi lại hunt sau đó
-    // thì săn tiếp. Hoạt động nhận false phải đổi hướng: nghỉ để bộ não chọn việc khác, hoặc bỏ nhiệm vụ.
+    // false: không săn được mục tiêu này lúc này, lý do ở status().reason. Do quái quá sức (KiemTheMobile#298) thì too_strong() có
+    // giá trị, và gọi lại cùng mục tiêu vẫn false tới khi power_mark đổi, config mới, hoặc goal.trial. Hoạt động nhận false phải đổi hướng.
     virtual bool hunt(const HuntGoal& goal) = 0;
     virtual void stop() = 0;
+    // KiemTheMobile#298: có giá trị từ lúc Hunter kết luận quái của mục tiêu quá sức tới khi hunt nhận được một mục tiêu. Đang săn mà kết
+    // luận thì Hunter thôi đánh, tick trả idle, và hunt kế tiếp với cùng mục tiêu trả false. Thân mặc định cho Hunter giả của test.
+    [[nodiscard]] virtual std::optional<TooStrong> too_strong() const { return {}; }
+    // KiemTheMobile#298: tính từ trạng thái server báo lúc này, không gửi gói.
+    [[nodiscard]] virtual PowerMark power_mark(const GameIo& io) const { (void)io; return {}; }
+    // KiemTheMobile#298: tốc độ hạ quái đo được ở tình trạng sức mạnh hiện tại (loss_rate); 0 khi chưa đủ mẫu.
+    [[nodiscard]] virtual double usual_rate() const { return 0; }
     // Contract trang-bi-theo-cap: đã đánh mục tiêu hiện tại bao lâu (now_ms trừ lúc server nhận đòn đầu tiên vào mục
-    // tiêu đó). 0 khi không có mục tiêu, mục tiêu vừa chết, bị đổi hoặc bỏ, hay chưa có đòn nào được nhận, và khi HuntGoal::special. Outfitter
-    // dùng để biết bot đánh một con quá lâu (khóa weak_kill_ms).
+    // tiêu đó). 0 khi không có mục tiêu, mục tiêu vừa chết, bị đổi hoặc bỏ, hay chưa có đòn nào được nhận, và khi HuntGoal::special. Từ
+    // KiemTheMobile#298 không còn là dấu hiệu bot yếu (đã bỏ khóa weak_kill_ms).
     [[nodiscard]] virtual std::uint64_t fight_ms(std::uint64_t now_ms) const = 0;
     // Contract thú cưỡi: true khi chiêu mạnh nhất Hunter dùng được lúc đứng dưới đất là chiêu không dùng được lúc cưỡi
     // (SkillDef::horse_limit), tính theo kỹ năng, phái, vũ khí server báo lúc này. Thân mặc định cho Hunter giả của test.
@@ -129,6 +180,9 @@ public:
     // từng loại bình đang bật), kể cả khi chưa tới lúc đi mua (supply_only_when_hunting) hay chưa đủ tiền. Outfitter
     // không tiêu tiền cho đồ danh vọng và cường hóa khi true.
     [[nodiscard]] virtual bool supplies_short(const GameIo& io) const = 0;
+    // KiemTheMobile#298: đang supplies_short và lúc này mua được (đủ tiền ít nhất một món, có chỗ bán tới được). Thiếu mà không mua
+    // được thì không chặn việc "đã nâng hết cỡ". Thân mặc định cho Sống sót giả của test.
+    [[nodiscard]] virtual bool can_restock(const GameIo& io) const { (void)io; return false; }
     // KiemTheMobile#294, sắp nhường nhân vật cho người: đang ngồi hồi thì đóng ý định ngồi là chưa rõ qua io.finish, không chờ hết
     // sit_timeout_ms. Không gửi gói. Không ngồi thì không làm gì. Thân mặc định để Sống sót giả trong test cũ còn build.
     virtual void end_rest(const GameIo& io) { (void)io; }
@@ -215,17 +269,27 @@ public:
 // Builder::points_pending.
 struct OutfitSignals {
     bool supplies_short = false;   // thiếu thức ăn hoặc bình: không tiêu tiền cho đồ danh vọng, cường hóa
-    std::uint64_t fight_ms = 0;    // đã đánh mục tiêu hiện tại bao lâu: dịp "yếu" khi không dưới weak_kill_ms
+    std::uint64_t fight_ms = 0;    // đã đánh mục tiêu hiện tại bao lâu; không còn mở dịp "yếu" (KiemTheMobile#298)
     // Cổng sẵn sàng (ready_gate): nhiệm vụ săn quái hoạt động đang làm (ActivityFocus::task khi target là
     // kill_monster hoặc monster_drop; 0 khi không săn) và Builder::points_pending.
     int hunt_task = 0;
     bool points_pending = false;
+    // KiemTheMobile#298: TooStrong::count lớn nhất trong Activity::power_need của mọi hoạt động; 0 là chưa có. Tăng lên thì mở ngay một
+    // lượt mua của dịp "yếu" (khi buy_gear_occasions có weak), không chờ đủ weak_deaths.
+    int power_need = 0;
+    // Đang có hoạt động dừng vì quái quá sức. Khi đó Outfitter còn việc nâng đồ làm được (maxed sai, ví dụ vừa kiếm đủ tiền) cũng mở lượt.
+    bool power_wanted = false;
 };
 class Outfitter : public Capability {
 public:
     // true khi có việc nên làm ở nhịp này theo config hành vi (túi gần đầy, có đồ tốt hơn chưa mặc, có thể cường hóa...).
     [[nodiscard]] virtual bool wants_turn(const GameIo& io) const = 0;
     virtual void set_signals(const OutfitSignals& signals) = 0;
+    // KiemTheMobile#298: đồ đạc đã nâng hết cỡ: không lượt mua hay lượt sẵn sàng nào đang mở, và với tiền dư lúc này không bước nào của
+    // gear_steps còn việc làm được (mặc đồ trong túi, mua, đổi danh vọng, cường hóa) theo đúng luật tiền, tầm đi và công tắc của config.
+    // Bán đồ, đổi bạc và mua ngựa không tính. Việc vừa thử mà không xong (không tới được NPC, server từ chối) thì coi như hết, tới khi lên
+    // cấp, túi có món mới, hoặc đủ tiền cho món trước đó chưa đủ; nếu không bot đi mua mãi. Thân mặc định cho Outfitter giả của test.
+    [[nodiscard]] virtual bool maxed(const GameIo& io) const { (void)io; return true; }
 };
 
 // Một hoạt động game (chính tuyến, Bạch Hổ Đường, Quân Doanh...). Sống sót không phải hoạt động.
@@ -235,6 +299,11 @@ public:
     [[nodiscard]] virtual bool ready(const GameIo& io) const = 0;   // đủ điều kiện tham gia lúc này
     virtual void set_active(bool active) = 0;                       // tắt thì làm xong việc dở, không bắt đầu việc mới
     [[nodiscard]] virtual std::optional<ActivityFocus> focus() const = 0;  // nullopt nếu không làm gì
+    // KiemTheMobile#298: bộ não đưa ở mỗi nhịp cho mọi hoạt động, trước ready, kể cả hoạt động không được tick.
+    virtual void set_power(const PowerState& power) { (void)power; }
+    // KiemTheMobile#298: con quái hoạt động này đang phải dừng vì quá sức; nullopt khi không có. Có giá trị suốt lúc đang nâng sức mạnh và lúc
+    // đã để con đó lại, tới khi được đánh lại hoặc nhiệm vụ xong. Thân mặc định cho hoạt động không săn quái.
+    [[nodiscard]] virtual std::optional<TooStrong> power_need() const { return {}; }
 };
 
 } // namespace ktmbot::gameplay

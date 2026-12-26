@@ -217,7 +217,8 @@ enum class GearOccasion { login, level_up, faction_join, weak, town };
 // gần nhất của dịp weak đóng. Đúng khi
 //   deaths_needed > 0 và số phần tử của deaths trong (now - window_ms, now] không dưới deaths_needed
 //   (khóa weak_deaths, weak_deaths_window_ms), hoặc
-//   kill_ms > 0 và fight_ms >= kill_ms (khóa weak_kill_ms, fight_ms từ Hunter::fight_ms qua OutfitSignals).
+//   kill_ms > 0 và fight_ms >= kill_ms. KiemTheMobile#298 đã bỏ khóa weak_kill_ms: Outfitter luôn đưa kill_ms = 0, quái đánh quá lâu
+//   nay báo qua OutfitSignals::power_need.
 struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint64_t kill_ms = 0; };
 [[nodiscard]] bool bot_weak(const std::vector<std::uint64_t>& deaths, std::uint64_t now_ms, std::uint64_t fight_ms,
                             const WeakRule& rule);

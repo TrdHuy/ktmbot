@@ -368,6 +368,68 @@ Cài đặt đi săn theo đội: đang giữ nhiệm vụ đã bắt đầu đ�
 động. Bị tắt khi còn trong đội thì `status().busy` tới lúc rời đội xong. Bot không thấy trận kết thúc (chết, hồi sinh ở map khác, đồng đội
 cũng không còn ở map đó 10 giây) thì là `MISSED`; đồng đội rời đội ngay sau đó thì tính là đội đã thua, vì không được đánh lại y như cũ.
 
+## Quái quá sức thì nâng sức mạnh rồi mới đánh (contract KiemTheMobile#298)
+
+Áp dụng cho nhiệm vụ săn của chính tuyến và Nghĩa Quân. Luật nằm ở `retry` trong `contract/quest.hpp`; phần tính thời gian ở `combat/AGENTS.md`, mục "Tối đa bao lâu
+một con". Bốn bước của owner:
+
+1. **Đủ sức**: Hunter nhận việc, đánh bình thường.
+2. **Quá mốc**: `hunt` trả `false` hoặc `too_strong()` có giá trị khi đang săn. Ngay nhịp đó gọi `Hunter::stop`, lập `GivenUp`, `power_need()` có giá trị, `ready()` sai.
+   Bộ não cho Outfitter, Builder, Sống sót nâng sức mạnh (`Retry::upgrade`). `focus()` vẫn là nhiệm vụ đang dở, để Sống sót mua bình và thức ăn.
+3. **Đã nâng hết cỡ** (`PowerState::maxed`): mới chỉ đoán thì đánh thử một lần khoảng 20 giây (`fight`), vì với trùm phép đoán có lúc sai hai lần. Đã đo thật mà vẫn quá
+   thì `shelve`: để con đó lại. Bot làm hoạt động khác, hết thì train, rồi quay lại khi đã đủ mạnh.
+4. **Máu quái không giảm** (`why=healing`): như bước 2, không có đường riêng.
+
+"Hết cỡ" là đủ cả bốn, với tiền và đồ đang có:
+
+| Thứ | Hết cỡ khi | Ai báo |
+|---|---|---|
+| Đồ | không còn món tốt hơn trong túi, và không còn món tốt hơn mua hay đổi được bằng tiền dư trong tầm đi mua | `Outfitter::maxed` |
+| Cường hóa | không còn món nào của `enhance_targets` dưới `enhance_max` mà đủ Huyền Tinh và tiền dư | `Outfitter::maxed` |
+| Điểm | không còn điểm tiềm năng, điểm kỹ năng chưa cộng | `Builder::points_pending` |
+| Bình, thức ăn | đủ, hoặc thiếu mà lúc này không mua được | `Survival::supplies_short`, `can_restock` |
+
+**Lên cấp cũng là nâng sức mạnh** (owner bổ sung 26/12/2026), nhưng không làm ngay tại chỗ được nên không tính vào "hết cỡ": nó đến từ hoạt động khác và train. Không giới hạn
+chênh lệch cấp: bot cấp 50 vẫn quay lại làm nhiệm vụ cấp 35. Chỉ `MinLevel`, `MaxLevel` của chính nhiệm vụ là luật server.
+
+Khi nào đánh lại con đã để lại:
+
+- `PowerMark` đã đổi (lên cấp, đổi món, cường hóa, học chiêu) và thời gian dự kiến với tốc độ đo lại đã xuống tới mốc. Con đó đã đo rồi thì phép tính được sửa theo nó
+  (`expected_rate`). Tốc độ đo lại lấy từ quái đánh trong hoạt động khác hoặc train; không có việc nào như vậy thì đánh thử chính con đó.
+- Mỗi tình trạng sức mạnh chỉ thử một lần, nên đổi đồ qua lại không thành vòng lặp.
+- Lúc bị từ chối đang thiếu bình, thức ăn hoặc điểm, nay đã đủ: một lần.
+- Người vận hành đổi một trong ba khóa của luật này: quên hết `GivenUp`, xét lại từ đầu.
+- Chờ lâu không phải là lý do.
+
+`ready()` sai khi `retry` là `upgrade` hoặc `shelve`. Vì hoạt động không được tick lúc đó, việc xét lại nằm trong `ready()` và `set_power`. Nhiệm vụ xong hoặc đổi nhiệm vụ thì
+xóa `GivenUp`. Bộ nhớ chỉ có trong phiên; bật lại bot thì bot đánh thử lại một lần rồi mới để lại.
+
+Nghĩa Quân: tới `shelve` thì xử lý như nhiệm vụ không làm được (`army_unfit`, `army_cancel_max`). Hải Tặc: không đổi.
+
+Chính tuyến là chuỗi nối tiếp, nên để lại một trùm là dừng cả chính tuyến ở đó cho tới khi bot đủ mạnh. `status().reason` ghi câu cho người đọc, dashboard hiện ở cột Trạng thái; có đủ tên
+quái, thời gian dự kiến, mốc, đã nâng gì, còn thiếu bao nhiêu:
+
+- Đang nâng: "Vô Ưu Tử (418) cần 6 phút 11 giây để hạ, tối đa 2 phút. Đang nâng sức mạnh."
+- Để lại: "Để lại Vô Ưu Tử (418): cần 6 phút 11 giây để hạ, tối đa 2 phút, còn thiếu 627 sát thương mỗi giây. Đã nâng: cấp 32 lên 33, vũ khí +2. Làm việc khác, mạnh lên
+  thì quay lại."
+- Quái hồi nhanh: "... máu không giảm vì nó hồi nhanh ..." thay cho thời gian.
+
+Thời gian làm tròn lên giây. "Đã nâng" so tình trạng nay với lần bị từ chối đầu tiên; chưa đổi gì thì ghi "chưa nâng được gì".
+
+```
+main-power=UPGRADE task=254 monster=418 count=1 lacking=0|1 name=
+main-power=RETRY task=254 monster=418 by=stronger|refilled|probe|config changed=level:32>33,weapon:3154+0>3154+2 name=
+main-power=SHELVE task=254 monster=418 hp=111150 need-ms=370500 limit-ms=120000 short-dps=627 changed=<như trên|none> name=Vô Ưu Tử
+main-power=CLEAR task=254 monster=418 reason=killed|quest-changed|config name=
+```
+
+Mỗi dòng ghi một lần khi chuyển trạng thái. Dashboard giữ dòng `SHELVE` gần nhất của bot tới khi có `RETRY` hoặc `CLEAR` (`scripts/dashboard/behavior.py`, PR cài đặt thêm ca vào
+`tests/dashboard_test.py`).
+
+#308 dùng chung đường này: bot chết là một `GivenUp` với `why = defeat`, `measured = true`; `PowerMark`, `retry`, `Outfitter::maxed` và lượt mua mở bằng `power_need` không cần bản thứ hai.
+
+Tiêu chí xong: `tests/too_strong_criteria_test.cpp` (`module_gameplay_quest_too_strong`). PR cài đặt thêm ca Nghĩa Quân vào `army_criteria_test.cpp`: để lại thì theo `army_unfit`.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

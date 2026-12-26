@@ -288,6 +288,7 @@ mô tả bản đã cài theo contract này.
   - `boolean` là công tắc; `integer`/`number` là ô số có `minimum`, `maximum`, `x-unit`; `string` có `enum` là ô chọn
     với nhãn `x-enum-labels`; `array` có `x-ordered` là danh sách kéo thả hoặc nút lên/xuống, không có thì là ô chọn
     nhiều; `x-suggest: "map_types"` gợi ý `MapType` đọc từ `maps_file`;
+  - khóa có `x-unit` là `ms` thì cạnh ô nhập hiện luôn số dễ đọc, đổi theo khi gõ: `120000` là "2 phút", `10000` là "10 giây", `500` là "0,5 giây" (KiemTheMobile#298);
   - mỗi dòng hiện `x-label`, `description` khi rê chuột, giá trị hiệu lực và nguồn (mặc định, world, nhóm, riêng bot).
 - Đọc: `GET /api/bot` trả thêm `behavior = {"schema_sha", "values": {khóa: {value, origin}}, "file": {...},
   "file_sha", "problems": [...]}` (từ `GET /behavior/effective` và `GET /behavior?scope=bot`).
@@ -327,3 +328,11 @@ python3 tests/dashboard_test.py <đường dẫn ktmbot-manager> <đường dẫ
 ```
 
 CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản client có test riêng, không cần Android SDK: `python3 tests/client_release_test.py` (CTest: `client_release`).
+
+## Quái quá sức (contract KiemTheMobile#298)
+
+- Bot để lại một con quái thì cột Trạng thái hiện nguyên câu trong `status().reason` của hoạt động: tên quái, thời gian dự kiến, mốc, còn thiếu bao nhiêu sát thương, đã nâng gì.
+- Chi tiết lấy từ dòng `main-power=SHELVE` gần nhất, giữ tới khi có `RETRY` hoặc `CLEAR` của cùng nhiệm vụ. Định dạng ở `src/gameplay/quest/AGENTS.md`, mục "Quái quá sức".
+- `activity=train` hiện là "Đang train" (hoạt động train có contract riêng).
+- `activity=none reason=too-strong` là bot không còn việc nào khác, kể cả train, và đang đứng ở thành: tô vàng, vì cần người vận hành quyết. Không báo là bot treo.
+- Tiêu chí xong: PR cài đặt thêm ca đọc các dòng trên vào `tests/dashboard_test.py`.

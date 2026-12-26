@@ -160,6 +160,37 @@ khống chế (`SharedClicks::can_act`). Rider đang chờ server thì nhịp đ
 tối đa `mount_reply_ms`. Hết hạn thì `judge_live` so `want` với thẻ 54: bằng nhau là `confirmed`, khác là `rejected`, nên
 `mount.toggle` không bao giờ treo. Trong giờ hẹn Hải Tặc mà bot tới được, hoặc khi ở đội tự lập, bộ não báo `supplies_short` cho Outfitter: không đi đổi bạc mua ngựa, mua đồ danh vọng, cường hóa. Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
 
+## Quái quá sức (contract KiemTheMobile#298)
+
+Luật ở `combat/AGENTS.md` ("Tối đa bao lâu một con") và `quest/AGENTS.md` ("Quái quá sức"). Phần của bộ não, mỗi nhịp:
+
+- Tính `PowerState`: `mark` từ `hunter->power_mark(io)`; `lacking` là `survival->supplies_short(io)` hoặc `builder->points_pending(io)`; `maxed` là `outfitter->maxed(io)`, không
+  `points_pending`, và không (`supplies_short` cùng `can_restock`); `rate` là `hunter->usual_rate()`;
+  `can_measure` là còn hoạt động khác, kể cả train, đang `ready`. Gọi `set_power` cho mọi hoạt động trước khi hỏi `ready`.
+- `OutfitSignals::power_need` là `TooStrong::count` lớn nhất trong `power_need()` của các hoạt động, không giảm trong phiên. `power_wanted` là có hoạt động nào đang `power_need()`.
+- Chọn hoạt động như cũ theo `ready`. Outfitter đang có lượt thì vẫn đứng trước hoạt động, nên bot nâng xong mới làm việc khác.
+- Thứ tự khi có con quái bị để lại: hoạt động khác theo `activity_order`, hết thì train, không có train thì mới về thành.
+- Không việc nào làm được mà có hoạt động đang `power_need()`, và Outfitter, Sống sót đều hết việc: giao Mover đi một lần tới chỗ đứng NPC gần nhất ở map có `MapType` thuộc
+  `sit_map_types`, rồi đứng đó. Bot vẫn ở trong game. Log một lần `activity=none reason=too-strong task= monster= map=`, và `status().reason` là lý do của hoạt động đó.
+  Có hoạt động sẵn sàng trở lại thì làm ngay.
+
+### Chỗ dành cho hoạt động train
+
+Owner chốt 26/12/2026: làm hết hoạt động thì bot đi train để lấy kinh nghiệm và bạc khóa. PR này chỉ giữ chỗ. Cách train (lửa trại, chọn bãi, đi một mình hay theo đội) và khóa
+bật/tắt nằm ở contract riêng, sau khi phân tích xong lửa trại trong code server. Train là một `Activity` bình thường, `id()` là `contracts::fallback_activity.id`, và:
+
+- **Khi nào chọn**: mỗi `activity_check_ms`, khi không hoạt động nào của `activity_order` đang bật mà `ready`, còn train thì `ready`. Áp dụng cả khi không có con quái nào bị để
+  lại. Luôn đứng cuối; không có trong `activity_order`.
+- **Khi nào nhường**: có hoạt động khác `ready` thì bộ não gọi `set_active(false)`. Train đánh nốt con đang đánh, đóng ý định đang chờ rồi báo `status().busy` sai. Chậm nhất là hết
+  trần cứng của một con. Outfitter và Sống sót chen vào như với mọi hoạt động.
+- **Quan hệ với luật 2 phút**: train đánh qua cùng `Hunter`, nên quái train cũng theo mốc này và các trận đó cho số đo để biết lúc nào quay lại trùm. Gặp con quá sức thì train tự
+  chọn con khác; `power_need()` của train luôn trống.
+- Log `activity=train`, `status().reason` nói đang train để làm gì, ví dụ "Train lấy kinh nghiệm, chờ đủ sức đánh Vô Ưu Tử (418)".
+- Khi `fallback_activity.implemented` còn sai thì bộ não bỏ qua bước này.
+
+Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/too_strong_test.cpp` với hoạt động giả: nối đủ các điểm trên; không có việc khác thì về thành một lần rồi đứng yên. Ca chọn và
+nhường train do PR train viết.
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.

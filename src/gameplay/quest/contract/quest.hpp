@@ -1,7 +1,10 @@
 #pragma once
 
     #include "../../../../libs/gametypes/src/contract/ports.hpp"
+    #include <cstdint>
     #include <memory>
+    #include <string>
+    #include <vector>
 
     namespace ktmbot::gameplay::quest {
     // B4: crafter cho nhiệm vụ chế đồ (TaskType 10); nullptr thì supported(crafting) vẫn true nhưng nhiệm vụ đó dừng
@@ -30,4 +33,36 @@
     [[nodiscard]] std::unique_ptr<Activity> make_pirate(std::shared_ptr<const ktmbot::contracts::GameData> data, Ports ports);
     // Loại mục tiêu Hải Tặc có handler: chỉ kill_monster. Loại khác xử lý theo pirate_unfit.
     [[nodiscard]] bool pirate_supported(ktmbot::contracts::QuestTarget target);
+
+    // ----- Quái quá sức thì nâng sức mạnh rồi mới đánh (KiemTheMobile#298, AGENTS.md mục cùng tên) -----
+    // Một luật cho chính tuyến và Nghĩa Quân; #308 dùng lại cho trường hợp bot chết. Tiêu chí xong: tests/too_strong_criteria_test.cpp.
+
+    // Con quái một nhiệm vụ đang phải dừng. Hoạt động nhớ theo nhiệm vụ, chỉ trong phiên.
+    struct GivenUp {
+        TooStrong fight;                 // lần Hunter từ chối gần nhất
+        std::vector<PowerMark> tried;    // mọi tình trạng sức mạnh đã bị từ chối, kể cả lần gần nhất
+        bool lacking = false;            // lúc bị từ chối đang thiếu bình, thức ăn hoặc điểm chưa cộng
+        bool refilled = false;           // đã đánh lại một lần nhờ bù đủ
+        bool measured = false;           // đã từng đo trên chính con đó (có lần why khác forecast)
+    };
+    enum class Retry {
+        upgrade,                         // còn thứ nâng được ngay: đang nâng, chưa đánh
+        fight,                           // đánh lại, giao cho Hunter với HuntGoal::trial
+        shelve                           // để con đó lại: làm hoạt động khác, hết thì train; mạnh lên rồi mới xét lại
+    };
+    // Tốc độ dự kiến với đúng con đó khi tốc độ chung nay là rate. Con đó đã đo được thì sửa theo nó: fight.rate > 0 thì nhân tỉ lệ
+    // fight.rate / fight.usual; fight.rate <= 0 (quái hồi nhanh) thì trừ đúng phần chênh fight.usual - fight.rate. Chưa có
+    // fight.usual, hoặc why = forecast, thì lấy thẳng rate.
+    [[nodiscard]] double expected_rate(const TooStrong& fight, double rate);
+    // Xét theo thứ tự:
+    //  1. !now.maxed: upgrade.
+    //  2. !measured: fight. Không bao giờ để lại một con chỉ vì đoán.
+    //  3. lacking, chưa refilled, và nay !now.lacking: fight.
+    //  4. now.mark đã có trong tried: shelve. Chờ lâu không phải là lý do để đánh lại.
+    //  5. now.rate <= 0 (mạnh lên mà chưa đo lại): shelve khi now.can_measure, vì việc khác sẽ đo; không thì fight để đo trên chính con đó.
+    //  6. fight.hp / expected_rate <= fight.limit_ms: fight. Còn lại shelve.
+    // Không xét chênh lệch cấp giữa bot và nhiệm vụ hay quái: cấp vượt xa bao nhiêu cũng quay lại đánh.
+    [[nodiscard]] Retry retry(const GivenUp& given_up, const PowerState& now);
+    // Sát thương mỗi giây còn thiếu để hạ trong limit_ms: hp / limit - rate, làm tròn lên, không âm.
+    [[nodiscard]] std::int64_t short_dps(const TooStrong& fight);
     } // namespace ktmbot::gameplay::quest

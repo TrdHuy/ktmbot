@@ -38,6 +38,10 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
+# Tiêu chí xong của contract tối đa bao lâu một con quái (KiemTheMobile#298, src/gameplay/combat/AGENTS.md). Chưa cài đặt nên mặc định
+# tắt; PR cài đặt bỏ cờ này để các test chạy ở mọi lần build.
+option(KTMBOT_KILL_TIME_CRITERIA "Build test tiêu chí của contract tối đa bao lâu một con quái" OFF)
+
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")

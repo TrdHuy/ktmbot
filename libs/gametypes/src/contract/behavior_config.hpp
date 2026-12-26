@@ -34,7 +34,9 @@ namespace ktmbot::contracts {
 // số lần thử mặc, tháo, bán một món (outfit_try_max; KiemTheMobile#277). 11, 12: Hải Tặc, đội Hải Tặc (pirate_*).
 // 13: thú cưỡi (mount_*, vị trí horse của gear_slot_priority; KiemTheMobile#287).
 // 14: người điều khiển bot (control_*; KiemTheMobile#294).
-inline constexpr int kBehaviorSchemaVersion = 14;
+// 15: tối đa bao lâu một con quái (hunt_max_kill_ms, hunt_probe_ms, hunt_kill_slack_percent; bỏ hunt_max_actions, weak_kill_ms;
+// KiemTheMobile#298).
+inline constexpr int kBehaviorSchemaVersion = 15;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false
@@ -178,6 +180,9 @@ public:
     [[nodiscard]] virtual std::string stamp(const BotRecord& bot) const = 0;
     // Nội dung file ghi đè ("{}\n" nếu chưa có).
     [[nodiscard]] virtual std::string read(BehaviorScope scope, const std::string& subject) const = 0;
+    // Tên world, nhóm hoặc bot đang có file ghi đè ở scope đó, theo thứ tự chữ cái (KiemTheMobile#298, behavior-migrate dùng để bỏ
+    // khóa đã xóa). File tên không hợp lệ thì bỏ qua. Thân mặc định để BehaviorFiles giả trong test cũ còn build.
+    [[nodiscard]] virtual std::vector<std::string> overrides(BehaviorScope scope) const { (void)scope; return {}; }
     // Nội dung behavior.default.json đúng như đã đọc lúc mở (manager trả ở GET /behavior/default, chỉ đọc). Thân mặc
     // định ném std::logic_error để BehaviorFiles giả trong test cũ còn build; bản cài của libs/gametypes override.
     [[nodiscard]] virtual std::string defaults() const { throw std::logic_error("BehaviorFiles::defaults chưa cài"); }

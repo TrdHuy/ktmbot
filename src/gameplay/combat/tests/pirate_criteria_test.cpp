@@ -77,11 +77,11 @@ int main(){try{
     {   Fight f({1,194},true,"",false);
         check(f.cast()==0,"special = false: vẫn không đánh quái không thường");
     }
-    {   Fight f({1,194},true,R"("hunt_max_actions":1)",true);
+    {   Fight f({1,194},true,"",true);
         check(f.accepted&&f.cast()==194,"special = true: đánh quái được chỉ đích danh");
         land(f);
         check(f.h->fight_ms(f.w.now+600000)==0,"special: đánh lâu không báo cho Outfitter là bot yếu");
-        check(f.cast()==194,"special: không áp trần hunt_max_actions");
+        check(f.cast()==194,"special: đánh tiếp");
     }
     std::cout<<"combat-pirate=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-pirate=FAIL "<<e.what()<<"\n";return 1;}}
