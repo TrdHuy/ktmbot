@@ -9,8 +9,11 @@
     // Sống sót cần đi (về thành, tới Tửu Lầu) và mua (thức ăn), nhận qua tham số.
     // rider (contract thú cưỡi): xuống ngựa trước khi ngồi hồi, như client. nullptr: ngồi như trước.
     struct Ports { Mover& mover; Buyer& buyer; ClickClock& clicks; Rider* rider = nullptr; };
+    // previous: bản đang chạy trong cùng phiên mà bản mới thay (KiemTheMobile#294, người điều khiển bot vừa trả nhân vật). Chỉ lấy
+    // sang điều server báo một lần và hạn mức đã dùng: bảng hồi sinh còn mở, các lần hồi sinh đã tính, túi đã được server ghi
+    // lại sau đăng nhập. Mọi kế hoạch và số liệu khác bỏ. Không giữ con trỏ. nullptr: phiên mới.
     [[nodiscard]] std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,
-                                                          Ports ports);
+                                                          Ports ports, const Survival* previous = nullptr);
 
     // ----- B4: quy tắc thuần thay các file luật hunt-recovery, combat-potions, hunt-food, food-shop -----
     // (tiêu chí xong: tests/b4_criteria_test.cpp; chi tiết ở AGENTS.md)

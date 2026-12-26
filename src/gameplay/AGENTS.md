@@ -191,6 +191,50 @@ Không gửi gói trực tiếp; chỉ con gửi qua `GameIo::send`. Không incl
 - Tiêu chí: test bảo vệ `tests/in_game_guard_test.py` và các tiêu chí của movement, combat; `brain_test.cpp` cập nhật
   ca đổi map: false khi không chờ, không bao giờ xin đăng nhập lại.
 
+## Người điều khiển bot (KiemTheMobile#294)
+
+Worker giao nhân vật cho người rồi nhận lại (`src/worker/AGENTS.md`, mục cùng tên). Bộ não có hai hàm, luật ở `game_io.hpp`:
+
+`yield_control(true)`:
+
+- Không gọi con nào để mở việc mới. Con đang bận vẫn được tick cho tới khi đóng xong thao tác của nó.
+- Mover đang đi bộ: `cancel()`, gửi 413 ở nhịp kế và đóng `b1.move` là `superseded`. Không chờ đi hết đường, vì một chặng có thể dài
+  hơn 15 giây.
+- Survival đang ngồi hồi: đóng `b1.recover.sit` như lúc hết giờ rồi đối chiếu. Hồi máu có thể mất tới `sit_timeout_ms` (180 giây).
+- Đòn đánh, mua bán, hội thoại, qua cổng, Xa Phu, hồi sinh, hái vật: chờ server trả lời hoặc hết hạn như thường, không cắt.
+- `yield_control(false)` khi chưa giao: chọn lại việc ở nhịp sau, không coi là lỗi, không tính vào số lần thử.
+
+Trong lúc người điều khiển: không có `tick`; `observe` và `region_entered` vẫn được gọi. Con không được đóng, mở ý định hay coi gói của người
+là kết quả của mình.
+
+`control_returned(io)`: kết quả phải giống một bộ não mới tạo, đã nhận config, đang đứng ở trạng thái trong `io.view`. Cách chắc nhất là dựng lại
+mọi con. Đặc biệt không được giữ:
+
+- mục tiêu, đường đi, con quái đang đánh, chuyến mua sắm, bước hội thoại, cửa hàng đang mở;
+- số đếm trước của túi, tiền, nhiệm vụ: người có thể đã trả nhiệm vụ, bán đồ, tiêu tiền. Chênh lệch đó không phải phần thưởng hay mất mát
+  của thao tác nào của bot;
+- điểm tiềm năng, kỹ năng còn dư đọc trước đó: hỏi lại server;
+- đội đang có do người lập hoặc rời: đọc lại từ World rồi áp dụng khóa `party_*` như lúc mới vào game.
+
+Phải giữ: bảng hồi sinh 50010 server đã mở mà chưa đóng (server chỉ gửi một lần, Survival không hồi sinh nếu chưa thấy), và mốc đếm hạn
+mức `revive_per_hour`.
+
+Luật khi dựng lại:
+
+- Bảng nhiệm vụ trong World (tag 26, 61 của role) là của lúc đăng nhập và không được cập nhật. Bộ não phải tự nhớ các gói nhiệm vụ đã nhận
+  trong phiên rồi phát lại cho con mới, cùng túi hiện tại (237).
+- `make_survival(..., previous)` mang sang bảng hồi sinh và các lần hồi sinh đã tính; không con nào khác được nhận số liệu cũ.
+- Mã ý định phải duy nhất trong cả phiên. Con mới đếm lại từ 1, nên bộ não thêm đuôi `-c<số lần nhận lại>`.
+
+Người để nhân vật cưỡi ngựa: contract thú cưỡi (KiemTheMobile#287) đọc trạng thái ngựa từ World nên tự xử lý. PR cài đặt của #294 vì vậy
+merge sau PR cài đặt của #287. Chế độ PK giữ nguyên như người để lại.
+
+Bot ngồi hồi và hồi sinh về thành ở mọi chế độ PK, kể cả khi chưa từng có người điều khiển. Trước đây chế độ PK khác hòa bình thì Survival
+không làm cả hai, nên bot chết sẽ nằm mãi. Server cho làm: ngồi (`KT_TCPHandler_Action.cs`) và nút "Về thành" (`KT_TCPHandler_Revive.cs`, lựa
+chọn 1) không xét chế độ PK. Server chỉ từ chối hồi sinh tại chỗ (lựa chọn 2, 3) ở chế độ sự kiện `Custom`, và bot không dùng hai lựa chọn đó.
+
+Tiêu chí xong: `gameplay_control_criteria` và phần còn phải thêm ở `src/worker/AGENTS.md`, mục "Tiêu chí xong".
+
 ## Contract thao tác treo (KiemTheMobile#250)
 
 `Brain::judge_intent(intent, io)` phán quyết một ý định của phiên trước theo trạng thái server gửi ở gói 104 khi bot vào

@@ -502,7 +502,8 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
+// previous: contract KiemTheMobile#294, PR cài đặt mới dùng.
+std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports,const Survival*){
     return std::make_unique<Reflexes>(std::move(data),ports.mover,ports.buyer,ports.clicks,ports.rider);
 }
 } // namespace ktmbot::gameplay::survival
