@@ -97,6 +97,11 @@ class MainQuest final : public Activity {
     unsigned misses_=0;std::uint64_t stale_menu_=0;
     bool failed_=false,done_=false;
     std::string last_reason_;
+    // Đứng chờ quá reply_ms mà không làm được gì (AGENTS.md "Nhường chỗ khi chưa có việc"): tạm thôi, ready trả false.
+    std::uint64_t idle_since_=0,pause_until_=0;
+    unsigned pauses_=0;int paused_task_=0;std::int64_t paused_level_=0;
+    std::string pause_reason_;
+    bool settling_=false;                // nhịp này chỉ chờ một khoảng có hạn (túi, nhịp bấm, quyền gửi): không phải đứng im
     int probe_task_=0,probe_map_=0,probe_npc_=0;
     std::size_t probe_next_=0;
     std::uint64_t probe_after_=0;
@@ -183,6 +188,35 @@ class MainQuest final : public Activity {
             auto d=(p-here).length();if(d<distance){best=p;distance=d;}
         }
         return best;
+    }
+    MainGoal goal_for(const ktmcore::state::Entity& role)const{
+        return main_goal(tasks_,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
+    }
+    // Đang tạm thôi nhiệm vụ này; đổi nhiệm vụ hoặc lên cấp thì hết ngay.
+    bool paused(std::uint64_t now,int task,std::int64_t level)const{
+        return now<pause_until_&&task==paused_task_&&level==paused_level_;
+    }
+    // Vì sao chưa có việc, để dashboard hiện khi không hoạt động nào chạy.
+    std::string waiting_reason(const GameIo& io)const{
+        if(!config_->flag("activity_main_quest"))return "activity switched off";
+        const auto& role=io.view.server_state->character.role;
+        const auto goal=goal_for(role);
+        if(!goal.task)return goal.reason;
+        return paused(io.now_ms,goal.task->id,role.number(5))?pause_reason_:"activity switched off";
+    }
+    void note_idle(const GameIo& io){
+        const auto* world=io.view.server_state;
+        if(!active_||failed_||done_||status().busy||settling_||last_reason_.empty()||!world||world->character.role.number(16)<=0){idle_since_=0;return;}
+        if(!idle_since_){idle_since_=io.now_ms;return;}
+        if(io.now_ms-idle_since_<reply_ms())return;
+        const auto& role=world->character.role;
+        const auto goal=goal_for(role);
+        idle_since_=0;
+        if(!goal.task)return;   // ready đã trả false
+        if(paused_task_!=goal.task->id||paused_level_!=role.number(5))pauses_=0;
+        paused_task_=goal.task->id;paused_level_=role.number(5);pause_reason_=last_reason_;
+        pauses_=std::min(pauses_+1,4u);pause_until_=io.now_ms+(reply_ms()<<pauses_);
+        std::cout<<"main-quest=PAUSE task="<<paused_task_<<" reason="<<pause_reason_<<" until="<<pause_until_<<"\n"<<std::flush;
     }
     // Đường cũ chỉ nhận nhiệm vụ đánh quái khi có quái thường trên map cho đánh (map hiện tại hoặc map đích).
     bool can_hunt(int map,const Task& t)const{
@@ -353,7 +387,7 @@ class MainQuest final : public Activity {
         }
         std::cout<<"main-step=CONFIRMED task="<<p.task<<" kind="<<label(p.kind)<<" generation="
                  <<view.session.connection_generation<<"\n"<<std::flush;
-        const auto task_id=p.task;pending_.reset();misses_=0;next_=now+decision_ms();last_reason_.clear();
+        const auto task_id=p.task;pending_.reset();misses_=pauses_=0;next_=now+decision_ms();last_reason_.clear();
         if(turned){
             ++completed_;
             std::cout<<"main-task=COMPLETE task="<<task_id<<" count="<<completed_<<" level="<<role.number(5)
@@ -380,7 +414,15 @@ public:
     }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
     [[nodiscard]] const std::string& id()const override{return id_;}
-    [[nodiscard]] bool ready(const GameIo&)const override{return !failed_&&!done_;}
+    // Có nhiệm vụ làm được ngay (đang làm dở, hoặc nhiệm vụ kế đủ cấp, phái, giới tính) và không đang tạm thôi. Tính lại từ trạng thái
+    // server mỗi lần hỏi, nên lên cấp là quay lại. Chưa có danh sách nhiệm vụ của phiên thì coi như có việc.
+    [[nodiscard]] bool ready(const GameIo& io)const override{
+        if(failed_||done_)return false;
+        if(!config_||!io.view.server_state||!observed_.valid_for(io.view.session)||status().busy)return true;
+        const auto& role=io.view.server_state->character.role;
+        const auto goal=goal_for(role);
+        return goal.task&&!paused(io.now_ms,goal.task->id,role.number(5));
+    }
     void set_active(bool active)override{active_=active;}
     [[nodiscard]] std::optional<ActivityFocus> focus()const override{
         if(failed_||done_||!current_task_)return {};
@@ -389,6 +431,12 @@ public:
         return ActivityFocus{t->id,contracts::QuestTarget(t->target_type),a->progress,quest::ready(*t,*a),int(a->db_id)};
     }
     TickResult tick(GameIo& io)override{
+        settling_=false;
+        const auto r=step(io);
+        note_idle(io);
+        return r;
+    }
+    TickResult step(GameIo& io){
         if(failed_)return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         if(done_)return TickResult::done;
@@ -407,7 +455,7 @@ public:
         }
         if(hunting_&&ports_.hunter.status().busy)return drive_hunter(io);
         if(!io.budget.can_dispatch(view)||!observed_.valid_for(view.session)||!io.start||!io.finish){
-            block("authority/policy unavailable");return TickResult::idle;
+            settling_=true;block("authority/policy unavailable");return TickResult::idle;
         }
         const auto& world=*view.server_state;const auto& role=world.character.role;
         const int map=int(role.number(12));
@@ -418,10 +466,10 @@ public:
         if(role.number(16)<=0){block("role dead; survival owns revival");return TickResult::idle;}
         if(!active_){
             if(hunting_){ports_.hunter.stop();hunting_=false;}
-            block("activity switched off");return TickResult::idle;
+            block(waiting_reason(io));return TickResult::idle;
         }
         ensure_known();
-        auto goal=main_goal(tasks_,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
+        const auto goal=goal_for(role);
         if(!goal.task){block(goal.reason);return TickResult::idle;}
         const auto& t=*goal.task;
         const auto told=focus();   // điều bộ não vừa báo cho Sống sót ở nhịp này
@@ -569,13 +617,13 @@ public:
                 moving_=true;return drive_mover(io);
             }
         }
-        if(!bag_settled(now)||!click_lock_over(now)){block("waiting for post-login bag rewrite before click");return TickResult::idle;}
+        if(!bag_settled(now)||!click_lock_over(now)){settling_=true;block("waiting for post-login bag rewrite before click");return TickResult::idle;}
         Pending p;
         p.task=t.id;p.map=map;p.npc=code;p.actor=actor;p.serial=observed_.serial();
         p.progress=active?active->progress:0;p.db=active?active->db_id:0;
         std::optional<ktmcore::serialization::Frame> packet;
         if(use){
-            if(!item_click_ready(now)){block("waiting for shared source item-click gap before quest item");return TickResult::idle;}
+            if(!item_click_ready(now)){settling_=true;block("waiting for shared source item-click gap before quest item");return TickResult::idle;}
             auto item=required_item(t);
             if(!item){block("item use task needs exactly one target item");return TickResult::idle;}
             std::string why;auto rule=use_rule(map,*item,why);
@@ -652,6 +700,7 @@ public:
             bag_bound_at_=0;bag_rewritten_=false;bag_rewritten_at_=0;joining_task_=0;
         }
         observed_.observe(frame.command,ev,*io.view.server_state,io.view.session,io.now_ms);
+        ensure_known();
         if(const auto& menu=observed_.menu();menu&&menu->serial!=traced_menu_){
             traced_menu_=menu->serial;
             trace(io,"dialog","open id=",menu->dialog.conversation_id," actor=",menu->dialog.actor_id," choices=",menu->dialog.choices.size());

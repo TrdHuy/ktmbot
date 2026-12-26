@@ -6,6 +6,7 @@
 #include "journey_policy.hpp"
 #include "map_route.hpp"
 #include "route.hpp"
+#include <ktmcore/gameplay/combat_state.hpp>
 #include <ktmcore/session/play_actions.hpp>
 #include <algorithm>
 #include <bit>
@@ -82,6 +83,7 @@ class GridMover final : public Mover {
         double velocity=0,length=0;
         std::int64_t speed=0;
         bool slow=false;                   // lúc gửi đã cạn thể lực: đi bộ, vận tốc chia 2
+        bool probe=false;                  // bước ngắn để server báo vị trí thật (AGENTS.md "Lệch vị trí ở cổng")
     };
     std::shared_ptr<const contracts::GameData> data_;
     Grids grids_;
@@ -95,7 +97,7 @@ class GridMover final : public Mover {
     std::optional<Walk> walk_;
     std::optional<MoveGoal> retarget_;                       // go() lúc đang đi bộ: đổi đích ở nhịp kế (như client đuổi)
     bool stop_=false;                                        // cancel() lúc đang đi bộ: C413 ở nhịp kế (như client dừng)
-    std::optional<int> corrected_;                           // gói dời chính role lúc đang đi: 161, 45016, 45020
+    std::optional<int> corrected_;                           // gói dời hoặc chặn chính role lúc đang đi: 161, 45016, 45020, 45021
     std::uint64_t landing_at_=0;                             // đang xông/bay (45016, 45020): chưa gửi đường mới, như client
     std::uint32_t repaths_=0;                                // số lần đi lại sau khi bị kéo về, trong một mục tiêu
     std::uint64_t retry_at_=0;
@@ -118,6 +120,17 @@ class GridMover final : public Mover {
     std::uint64_t generation_=0;
     // Cạnh NPC vừa hỏng (main-travel=REJECTED): bỏ tới khi đổi cấp hoặc hết phiên.
     std::set<TravelBan> banned_;
+    // Cổng đóng tạm -> hết hạn. Còn đi tới đúng map đích đó thì gia hạn (tick), nên một lần đi không quay lại cổng hỏng.
+    struct Closed { int goal=0;std::uint64_t until=0; };
+    std::map<GateBan,Closed> closed_;
+    std::string closed_why_;
+    // Cổng đang từ chối "ngoài tầm": số lần, số bước đồng bộ đã làm. Giữ qua go() để cha giao lại cùng đích không đếm lại từ đầu.
+    struct Refusal { GateBan gate;std::uint32_t times=0,probes=0; };
+    std::optional<Refusal> refusal_;
+    bool probe_=false;                   // nhịp lập đường kế: đi bước đồng bộ trước
+    // Trạng thái server đang chặn chính nhân vật đi (45021) -> hết hạn; stopped_at_: lúc nó cắt chặng đang đi.
+    std::map<int,std::uint64_t> held_;
+    std::uint64_t stopped_at_=0;
     int banned_level_=0;
     std::uint64_t banned_generation_=0;
     // Server không mở hội thoại khi NPC xa hơn 5400 (KT_TCPHandler_NPCAndItem.cs:88-99); bot đứng gần như build/economy.
@@ -255,7 +268,7 @@ class GridMover final : public Mover {
         return {w.path.back(),heading};
     }
     // Ghi vị trí dự tính vào role như client đặt Coordinate (contract GameIo::receiver).
-    static void place(GameIo& io,geo::Position at,int heading){
+    static void place(const GameIo& io,geo::Position at,int heading){
         auto& role=io.receiver.world.character.role;
         role.set(13,std::int64_t(at.x));role.set(14,std::int64_t(at.y));
         if(heading>=0&&heading<=7)role.set(15,heading);
@@ -286,6 +299,9 @@ class GridMover final : public Mover {
         auto& w=*walk_;const auto& view=io.view;const auto now=io.now_ms;
         const auto& s=w.request.session;
         const auto& role=view.server_state->character.role;
+        // Bị khống chế giữa đường: server dừng nhân vật tại chỗ lúc đó, nên vị trí dự tính cũng dừng ở đó.
+        if(corrected_==45021&&stopped_at_){const auto [pos,heading]=along(w,stopped_at_>w.rated_at?stopped_at_-w.rated_at:0);place(io,pos,heading);}
+        stopped_at_=0;
         const geo::Position here{float(role.number(13)),float(role.number(14))};
         const bool at=int(role.number(12))==w.map&&(here-w.target).length()<=limits().arrival_tolerance;
         if(!contracts::same_authority(s,view.session)){fail("walk authority changed; no replay");return TickResult::failed;}
@@ -293,7 +309,7 @@ class GridMover final : public Mover {
         if(corrected_){
             // Server kéo về (161, GScene_Network.cs:871-916) hoặc dời role bằng xông, khinh công (45016, 45020,
             // KTTCPSkilManager.cs:758-917): dừng như client, không C413; đóng bằng bằng chứng server.
-            const int by=*corrected_;const bool stopping=stop_;
+            const int by=*corrected_;const bool stopping=stop_,probe=w.probe;
             corrected_.reset();stop_=false;
             const auto receipt="server-"+std::to_string(by)+"-"+(at?"arrival":"correction")+spot(io)+" purpose="+purpose();
             if(!io.finish({w.request,at?contracts::RequestPhase::confirmed:contracts::RequestPhase::rejected,true,true},
@@ -311,6 +327,10 @@ class GridMover final : public Mover {
             retarget_.reset();
             // Không phải kẹt: giữ mục tiêu, lập lại đường từ chỗ mới khi đáp xuống, không tính vào stuck_max_repaths.
             if(by!=161){reason_.clear();return TickResult::working;}
+            if(probe){
+                std::cout<<"main-position=SYNCED "<<head()<<spot(io)<<"\n"<<std::flush;
+                reason_.clear();return TickResult::working;   // đã biết chỗ thật: lập lại đường từ đó, không tính là kẹt
+            }
             return walk_again(io,"server kéo về vị trí "+std::to_string(role.number(13))+","+std::to_string(role.number(14))+" (161)");
         }
         rerate(io);
@@ -436,8 +456,10 @@ class GridMover final : public Mover {
         std::cout<<"main-portal=REJECTED "<<head()<<" reason=no-map-change from="<<p.map<<" gate="<<p.gate->gate.id
                  <<" to="<<p.gate->gate.destination<<" attempt="<<p.attempt<<spot(io)<<"\n"<<std::flush;
         pending_.reset();
-        return walk_again(io,"cổng "+std::to_string(p.gate->gate.id)+" không đổi map (map "+std::to_string(p.map)+" -> "+
+        const auto r=walk_again(io,"cổng "+std::to_string(p.gate->gate.id)+" không đổi map (map "+std::to_string(p.map)+" -> "+
                           std::to_string(p.gate->gate.destination)+")");
+        if(r==TickResult::idle&&recovery())close_gate(io,gate_key(p.map,p.gate->gate),0,"no-map-change");
+        return r;
     }
     TickResult portal_out_of_range(GameIo& io){
         const auto p=*pending_;const auto& view=io.view;
@@ -450,8 +472,49 @@ class GridMover final : public Mover {
         std::cout<<"main-portal=REJECTED "<<head()<<" reason=out-of-range from="<<p.map<<" gate="<<p.gate->gate.id
                  <<" to="<<p.gate->gate.destination<<" attempt="<<p.attempt<<spot(io)<<"\n"<<std::flush;
         pending_.reset();
-        return walk_again(io,"server báo đứng ngoài tầm cổng "+std::to_string(p.gate->gate.id)+" (map "+
-                          std::to_string(p.map)+" -> "+std::to_string(p.gate->gate.destination)+")");
+        const auto why="server báo đứng ngoài tầm cổng "+std::to_string(p.gate->gate.id)+" (map "+
+                          std::to_string(p.map)+" -> "+std::to_string(p.gate->gate.destination)+")";
+        const auto r=recovery();
+        if(!r||!goal_)return walk_again(io,why);
+        // AGENTS.md "Lệch vị trí ở cổng": thử lại vài lần, rồi bước đồng bộ, hết lượt thì đóng cổng và đi đường khác.
+        const auto key=gate_key(p.map,p.gate->gate);
+        if(!refusal_||refusal_->gate!=key)refusal_=Refusal{key};
+        auto& f=*refusal_;
+        retry_at_=io.now_ms+(r->retry_delay_ms<<std::min(f.times,6u));reason_=why;
+        if(++f.times%(r->max_repaths+1)==0){
+            if(f.probes>=r->max_repaths){retry_at_=0;close_gate(io,key,goal_->map,"out-of-range");return TickResult::working;}
+            ++f.probes;probe_=true;
+        }
+        return TickResult::working;
+    }
+    static GateBan gate_key(int map,const decltype(MapGate::gate)& gate){return {map,int(gate.id),int(gate.destination)};}
+    // Đóng tạm một cổng; đường kế tiếp lập không có nó (Xa Phu, cổng khác). Hết hạn sau move_wait_ms kể từ lần cuối còn đi tới goal.
+    void close_gate(const GameIo& io,const GateBan& key,int goal,const std::string& why){
+        closed_[key]={goal,io.now_ms+move_wait_ms()};refusal_.reset();probe_=false;
+        const auto [from,gate,to]=key;
+        closed_why_="cổng "+std::to_string(gate)+" (map "+std::to_string(from)+" -> "+std::to_string(to)+") đóng tạm: "+why;
+        std::cout<<"main-gate=CLOSED "<<head()<<" from="<<from<<" gate="<<gate<<" to="<<to<<" reason="<<why<<"\n"<<std::flush;
+    }
+    // Đi bộ tới đầu chặng (cổng hoặc NPC). Đang đứng ở ô đi được mà lưới không có đường tới đó thì bỏ riêng chặng này và lập đường
+    // khác, không bỏ mục tiêu.
+    TickResult walk_leg(GameIo& io,const RouteLeg& leg,int map,geo::Position here,geo::Position target){
+        const auto goal=goal_;
+        const auto r=start_move(io,map,here,target);
+        if(r!=TickResult::idle||goal_||!grids_.at(map)->walkable(here)||io.view.server_state->character.role.number(50)<=0)return r;
+        goal_=goal;const auto why="no-walk-route ("+reason_+")";
+        if(leg.kind==LegKind::npc_travel)return skip_edge(leg,why);
+        close_gate(io,{leg.from_map,leg.gate,leg.to_map},goal->map,why);
+        reason_.clear();return TickResult::working;
+    }
+    // Bước ngắn ra khỏi chỗ đang tin là tâm cổng. Server so gốc của C107 với vị trí thật và trả 161 nếu lệch xa
+    // (SpeedCheatDetector.Validate); không trả 161 nghĩa là hai bên khớp.
+    std::optional<geo::Position> aside(int map,geo::Position here){
+        const auto grid=grids_.at(map);const float near=limits().arrival_tolerance;
+        for(const float far:{near*3,near*2,near*1.5f})for(const auto& [x,y]:{std::pair{1.f,0.f},{0.f,1.f},{-1.f,0.f},{0.f,-1.f}}){
+            const auto p=here+geo::Position{x,y}*far;
+            if(grid->clear(here,p))return p;
+        }
+        return {};
     }
     std::set<int> avoided(int level)const{
         std::set<int> out;
@@ -463,7 +526,9 @@ class GridMover final : public Mover {
         if(level!=banned_level_||generation!=banned_generation_){banned_.clear();banned_level_=level;banned_generation_=generation;}
         const auto rules=this->rules(level);
         const std::vector<int> goals{goal};
-        return plan_route_on(*data_,gates(),map,{int(here.x),int(here.y)},goals,rules,banned_);
+        std::set<GateBan> closed;
+        for(const auto& [key,c]:closed_)if(last_now_<c.until)closed.insert(key);
+        return plan_route_on(*data_,gates(),map,{int(here.x),int(here.y)},goals,rules,banned_,closed);
     }
     // main-route=PLAN maps=6>1>38 legs=npc,gate; còn phải qua map nguy hiểm thì UNSAFE và vẫn đi (owner chưa chốt từ chối).
     // Map vừa chết đang tránh (route_for) in thêm " avoid=50,..." để thấy đường vòng.
@@ -524,7 +589,7 @@ class GridMover final : public Mover {
             waiting_npc_.reset();
             const auto target=approach(map,spot);
             if(!target)return skip_edge(leg,"npc-unreachable");
-            return start_move(io,map,here,*target);
+            return walk_leg(io,leg,map,here,*target);
         }
         std::int64_t actor=-1;float best=npc_reach;
         for(const auto& [id,npc]:world.population.residents)if(npc&&npc->number(2)==leg.npc){
@@ -784,11 +849,14 @@ class GridMover final : public Mover {
         if(!grids_.contains(map)){reason_="current map lacks verified collision metadata";goal_.reset();return TickResult::idle;}
         geo::Position target=goal;
         const MapGate* travel=nullptr;
+        std::optional<RouteLeg> first;
         beyond_=0;mounting_=false;
         if(map!=goal_->map){
             const auto route=route_for(map,here,int(role.number(5)),view.session.connection_generation,goal_->map);
             if(route.legs.empty()){
-                reason_="target not reachable through verified level-eligible gates or travel NPCs";goal_.reset();return TickResult::idle;
+                reason_="target not reachable through verified level-eligible gates or travel NPCs";
+                if(!closed_why_.empty())reason_+="; "+closed_why_;
+                goal_.reset();return TickResult::idle;
             }
             note_plan(route,int(role.number(5)));
             const auto& leg=route.legs.front();
@@ -796,10 +864,19 @@ class GridMover final : public Mover {
             if(leg.kind==LegKind::npc_travel)return npc_leg(io,leg);
             for(const auto& g:gates())if(g.from==map&&g.gate.id==leg.gate&&g.gate.destination==leg.to_map){travel=&g;break;}
             if(!travel){reason_="planned gate missing from verified gate list";goal_.reset();return TickResult::idle;}
-            target=travel->approach;
+            target=travel->approach;first=leg;
         }
         waiting_npc_.reset();
-        if((here-target).length()>limits().arrival_tolerance)return start_move(io,map,here,target);
+        if((here-target).length()>limits().arrival_tolerance)
+            return first?walk_leg(io,*first,map,here,target):start_move(io,map,here,target);
+        if(travel&&probe_){
+            const auto step=aside(map,here);
+            if(!step){close_gate(io,gate_key(map,travel->gate),goal_->map,"out-of-range");return TickResult::working;}
+            beyond_=0;
+            const auto r=start_move(io,map,here,*step);
+            if(walk_){walk_->probe=true;probe_=false;}
+            return r;
+        }
         if(!travel){arrived_=true;goal_.reset();return TickResult::done;}
         Pending p;p.map=map;p.target=target;
         const auto attempt=std::uint32_t(sequence_%UINT32_MAX)+1;
@@ -832,10 +909,10 @@ public:
             if(goal.map!=walk_->map||!grids_.contains(goal.map))return false;
             retarget_=goal;stop_=false;return true;
         }
-        if(status().busy)return false;
+        if(status().busy&&!only_held())return false;
         if(goal.map<=0||!grids_.contains(goal.map))return false;
         if(map_>0&&goal.map!=map_&&level_>0&&route_for(map_,{},level_,generation_,goal.map).legs.empty())return false;
-        goal_=goal;arrived_=false;reason_.clear();repaths_=0;retry_at_=0;
+        goal_=goal;arrived_=false;reason_.clear();repaths_=0;retry_at_=0;probe_=false;
         return true;
     }
     void cancel()override{
@@ -843,12 +920,21 @@ public:
         mounting_=false;
         if(!status().busy){goal_.reset();arrived_=false;retry_at_=0;}
     }
+    // Chỉ chờ hết bị khống chế, không có gói nào đang chờ server: vẫn nhận mục tiêu mới.
+    bool only_held()const{
+        return !held_.empty()&&!pending_&&!travel_&&!walk_&&!mounting_&&std::max(retry_at_,landing_at_)<=last_now_;
+    }
     [[nodiscard]] bool walking()const override{return walk_&&!failed_;}
     [[nodiscard]] bool arrived()const override{return arrived_;}
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
         if(!config_){fail(no_config);return TickResult::failed;}
         last_now_=io.now_ms;
+        std::erase_if(closed_,[&](auto& c){
+            if(goal_&&goal_->map==c.second.goal)c.second.until=io.now_ms+move_wait_ms();
+            return io.now_ms>=c.second.until;});
+        if(closed_.empty())closed_why_.clear();
+        std::erase_if(held_,[&](const auto& h){return io.now_ms>=h.second;});
         if(io.view.fresh_for(io.view.session)){
             map_=int(io.view.server_state->character.role.number(12));level_=int(io.view.server_state->character.role.number(5));
             generation_=io.view.session.connection_generation;
@@ -861,6 +947,7 @@ public:
         if(retry_at_&&io.now_ms<retry_at_)return TickResult::working;
         retry_at_=0;
         if(io.now_ms<landing_at_)return TickResult::working;
+        if(!held_.empty()){reason_="đang bị khống chế, chưa đi được";return TickResult::working;}
         if(!io.budget.can_dispatch(io.view)||!io.start||!io.finish){reason_="authority/policy unavailable";return TickResult::idle;}
         return plan_leg(io);
     }
@@ -875,6 +962,8 @@ public:
             landing_at_=io.now_ms+std::uint64_t(ms);
             if(walk_&&contracts::same_authority(walk_->request.session,io.view.session))corrected_=cmd;
         }
+        if(cmd==45021&&ev.combat.steering&&ev.combat.steering->actor==ktmcore::session::CombatUpdate::Actor::local&&config_)
+            controlled(ev.combat.steering->fields,io);
         if(cmd==50033)menu_.reset();
         if(cmd==50005&&ev.dialog_row){
             Menu m;m.serial=++serial_;m.session=io.view.session;
@@ -924,6 +1013,31 @@ public:
             pending_->portal_invalid=!pending_->portal_reply;
         }
     }
+    // Trạng thái khống chế của chính nhân vật (45021). Loại nào chặn đi là luật của ktmcore (Conditions::move_allowed), khớp IsCanMove của
+    // server. Server gỡ đường đang đi và chỉ báo 413 cho người khác (GameObject_FightProperties.cs:537-541), nên đây là tin duy nhất
+    // chính nhân vật nhận được là mình đã dừng; C107 gửi lúc đó cũng bị bỏ im lặng.
+    void controlled(const ktmcore::serialization::Object& fields,const GameIo& io){
+        int state=-1,op=0;double seconds=0;std::int64_t x=0,y=0;
+        for(const auto& [tag,value]:fields){
+            const auto* n=std::get_if<std::int64_t>(&value.data);
+            if(tag==2&&n)state=int(*n);
+            else if(tag==4&&n)op=int(*n);
+            else if(tag==5&&n)x=*n;
+            else if(tag==6&&n)y=*n;
+            else if(tag==3){if(const auto* f=std::get_if<double>(&value.data))seconds=*f;else if(n)seconds=double(*n);}
+        }
+        if(op==0){held_.erase(state);return;}
+        geo::Conditions one;geo::Motion motion;
+        (void)one.change(state,op,seconds,{},{},motion);
+        if(one.move_allowed())return;
+        held_[state]=io.now_ms+std::uint64_t(std::clamp(seconds*1000.0,0.0,double(move_wait_ms())));
+        // Kéo, đẩy lui: server dời nhân vật tới điểm trong gói, như client (KTTCPSkilManager: SpriteBlinkToPosition).
+        const bool dragged=(state==geo::Conditions::pull||state==geo::Conditions::shove)&&x>0&&y>0;
+        if(walk_&&!corrected_&&contracts::same_authority(walk_->request.session,io.view.session)){
+            corrected_=45021;stopped_at_=dragged?0:std::max<std::uint64_t>(io.now_ms,1);
+        }
+        if(dragged)place(io,{float(x),float(y)},-1);
+    }
     // Đổi map trong phiên (contract luôn ở trong game): kết nối làm 106/124 trên cùng socket; Mover chỉ báo lần đổi map
     // này có phải chặng nó đang chờ, rồi xác nhận chặng ở nhịp kế bằng map và tọa độ server đặt qua 123.
     [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{
@@ -938,7 +1052,7 @@ public:
         const bool fresh=entry&&io.view.fresh_for(entry->session)&&
             int(io.view.server_state->character.role.number(12))==entry->destination_map;
         if(fresh&&travel_){travel_->entered=true;return true;}
-        if(fresh&&pending_){pending_->portal_entered=true;return true;}
+        if(fresh&&pending_){pending_->portal_entered=true;refusal_.reset();return true;}
         moved_by_server(io);
         return false;
     }
@@ -975,7 +1089,7 @@ public:
         if(goal_){goal_.reset();reason_="phiên kết thúc giữa đường";}
     }
     [[nodiscard]] CapabilityStatus status()const override{
-        return {bool(pending_)||bool(travel_)||bool(walk_)||(goal_&&mounting_)||(goal_&&std::max(retry_at_,landing_at_)>last_now_),reason_};
+        return {bool(pending_)||bool(travel_)||bool(walk_)||(goal_&&mounting_)||(goal_&&(std::max(retry_at_,landing_at_)>last_now_||!held_.empty())),reason_};
     }
 };
 } // namespace
