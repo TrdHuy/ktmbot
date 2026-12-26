@@ -551,6 +551,7 @@ class GearOutfitter final : public Outfitter {
             std::string note;
             if(blocked)note="free="+std::to_string(free)+" need="+std::to_string(need)+" action="+action;
             if(!note.empty()&&note!=space_note_)std::cout<<"main-outfit=BAG-FULL "<<note<<"\n"<<std::flush;
+            if(note.empty()&&!space_note_.empty())std::cout<<"main-outfit=BAG-OK\n"<<std::flush;
             space_note_=std::move(note);
         };
         if(!blocked)space("");

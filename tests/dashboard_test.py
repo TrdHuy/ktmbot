@@ -226,7 +226,7 @@ class SourceTest(unittest.TestCase):
         # Không có gì để bán: Outfitter báo trước, bot vẫn đi tới NPC trả rồi mới báo thiếu ô.
         for action, text in (('no-junk', 'không có đồ thừa để bán'), ('no-shop', 'không tới được nơi bán đồ'), ('off', 'bot đang tắt bán đồ')):
             self.write_log(at(10, space(action)), at(11, 'main-step=QUEUED task=300 kind=move npc=344'), mode='a')
-            self.assertIsNone(self.bot('kttcd55374')['blocked'])
+            self.assertEqual(reason(), f'{full}: {text}')
             self.write_log(at(12, real.split(' at=')[0]), mode='a')
             self.assertEqual(reason(), f'{full}: {text}')
             self.write_log(at(13, 'main-task=COMPLETE task=300 count=1 level=47'), mode='a')
@@ -240,6 +240,30 @@ class SourceTest(unittest.TestCase):
         # Ô "Chính tuyến:" của mục Hành vi đọc cùng luật.
         self.assertEqual(behavior.waiting([space('no-junk'), 'main-step=QUEUED task=299 kind=move', real]), full + ': không có đồ thừa để bán')
         self.assertIsNone(behavior.waiting([real, 'main-task=COMPLETE task=299']))
+
+    def test_full_bag_stays_through_death_and_recovery(self):
+        # #284: chết, hồi phục, đi lại, đánh quái không làm túi bớt đầy; worker không ghi lại dòng thiếu ô giống cũ.
+        add_bot(self.db, 'a', 7)
+        at = lambda second, text: f'{text} at=2026-12-26T10:14:{second:02}.000+0700 bot=a'
+        blocked = 'main-quest=BLOCKED reason=reward capacity/shape not verified active=1 free=0 need=1 slots=100'
+        full = 'Túi thiếu ô để nhận thưởng nhiệm vụ (còn 0 ô, cần 1)'
+        reason = lambda: (self.bot('a')['blocked'] or {}).get('reason')
+        self.write_log()
+        for action, text in (('selling', 'đang đi bán đồ thừa'), ('no-junk', 'không có đồ thừa để bán')):
+            self.write_log(at(1, f'main-outfit=BAG-FULL free=0 need=1 action={action}'), at(2, blocked), mode='a')
+            since = self.bot('a')['blocked']['since']
+            for line in ('main-quest=BLOCKED reason=role dead; survival owns revival', 'main-recovery=DEAD task=299',
+                         'main-recovery=CONFIRMED task=299 kind=revive', 'main-step=CONFIRMED task=299 kind=recovery generation=1',
+                         'main-step=QUEUED task=299 kind=move npc=344', 'main-step=CONFIRMED task=0 kind=portal generation=1',
+                         'main-step=QUEUED task=299 kind=open npc=344', 'main-hunt=HIT skill=21 task=299',
+                         'main-quest=BLOCKED reason=waiting for post-login bag rewrite before click'):
+                self.write_log(at(3, line), mode='a')
+                self.assertEqual((reason(), self.bot('a')['blocked']['since']), (f'{full}: {text}', since), line)
+            # Qua được chỗ trả thưởng, hoặc Outfitter báo túi đã đủ ô: hết.
+            self.write_log(at(4, 'main-step=QUEUED task=299 kind=complete npc=344' if action == 'selling' else 'main-outfit=BAG-OK'), mode='a')
+            self.assertIsNone(self.bot('a')['blocked'])
+        self.write_log(at(5, 'main-quest=BLOCKED reason=next task conditions not met'), at(6, 'main-outfit=BAG-OK'), mode='a')
+        self.assertIn('Chờ đủ điều kiện', reason())   # BAG-OK không xóa lý do khác
 
     def test_searching_bot_says_what_where_and_since_when(self):
         # KiemTheMobile#297: đi tìm quái đi lạc; mốc bắt đầu là lúc bãi trống, chặng sau chỉ đổi chỗ đang tới.

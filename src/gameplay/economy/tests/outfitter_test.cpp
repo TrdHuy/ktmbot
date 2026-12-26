@@ -236,6 +236,17 @@ int main(){try{
         std::ostringstream said;auto* old=std::cout.rdbuf(said.rdbuf());const bool turn=wants(w,*o);std::cout.rdbuf(old);
         check(!turn&&said.str().find("action=no-shop\n")!=std::string::npos,"không có nơi bán: "+said.str());
     }
+    {   // Hết thiếu ô thì báo BAG-OK đúng một lần (#284).
+        auto d=data();c::QuestDef q;q.id=286;q.target_count=2;for(I i=0;i<7;++i)q.reward.items.push_back({186,1});d->quest_list[286]=q;
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),only(false,true,false));
+        w.bind(38,100,100,12,11,1,0,10,1000);w.now+=12000;w.put(sell_rows());
+        w.w().character.role.fields.emplace_back(26,s::Value{s::List{s::Value{s::Object{{1,n(33)},{2,n(286)},{3,n(2)}}}}});
+        std::ostringstream said;auto* old=std::cout.rdbuf(said.rdbuf());
+        (void)wants(w,*o);w.w().character.role.set(25,20);w.now+=2000;(void)wants(w,*o);w.now+=2000;(void)wants(w,*o);
+        std::cout.rdbuf(old);
+        const auto text=said.str();const auto ok=text.find("main-outfit=BAG-OK\n");
+        check(ok!=std::string::npos&&text.find("main-outfit=BAG-OK",ok+1)==std::string::npos,"báo hết thiếu ô: "+text);
+    }
     {   // Cường hóa: đủ Huyền Tinh cho 100%, mở NPC dã luyện rồi gửi 50047.
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,false,true));
         w.bind(6,400,400,12,11,1);w.now+=12000;w.npc(902,6790,400,400);
