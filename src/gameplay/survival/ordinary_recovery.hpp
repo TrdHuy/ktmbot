@@ -151,7 +151,7 @@ inline std::optional<Snapshot> snapshot(const ktmcore::session::World& world){
     for(unsigned i=0;i<9;++i){auto n=read(tags[i]);if(!n)return {};values[i]=*n;}
     Snapshot result{values[0],values[1],values[2],values[3],values[4],values[5],values[6],values[7],values[8]};
     // Chế độ PK nào cũng hồi phục được: người điều khiển có thể để lại chế độ khác hòa bình (KiemTheMobile#294), server không xét PK khi
-    // ngồi hay hồi sinh (KT_TCPHandler_Action.cs, KT_TCPHandler_Revive.cs).
+    // ngồi (KT_TCPHandler_Action.cs) hay bấm "Về thành" (KT_TCPHandler_Revive.cs, lựa chọn 1; bot không dùng lựa chọn khác).
     // RoleData has no CopyMapID: source policy must exclude copy/event/KuaFu maps.
     if(result.role<=0||result.level<=0||result.map<=0||result.max_hp<=0||result.hp>result.max_hp)return {};
     return result;
