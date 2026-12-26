@@ -33,7 +33,6 @@ WAITING = [
     (r'gather refused: (.*)', r'Không thu thập được: \1'),
     (r'purchase refused: (.*)', r'Không mua được đồ: \1'),
     (r'activity switched off', 'Nhiệm vụ chính đang bị tắt trong config'),
-    (r'bounded hunt action budget exhausted', 'Đã hết số lượt đánh cho phép mà chưa xong nhiệm vụ'),
     (r'hunt requires current-map monster/skill metadata|current map lacks verified collision metadata',
      'Thiếu dữ liệu map, quái hoặc kỹ năng ở map hiện tại'),
     (r'question_answer_not_unambiguous_in_config', 'Không biết chắc đáp án câu hỏi nhiệm vụ'),
@@ -60,6 +59,10 @@ SEARCH = re.compile(r'main-hunt=SEARCH monster=(\d+) map=(\d+) x=(\d+) y=(\d+) .
 # Việc khác của Hunter và chính tuyến là hết tìm; chặng đi bộ (main-step kind=move) là đang đi tìm.
 SEARCH_OVER = re.compile(r'main-(?:hunt=(?!SEARCH)|quest=|task=|recovery=|step(?!=.* kind=(?:move|food) ))')
 PROGRESS = re.compile(r'main-(?:step(?!=.* kind=food )|hunt|task|recovery)=')
+# Quái quá sức (KiemTheMobile#298, định dạng ở src/gameplay/quest/AGENTS.md). REFUSE của Hunter có số đo, các dòng sau của hoạt động.
+POWER = re.compile(r'main-power=(REFUSE|UPGRADE|SHELVE|RETRY|CLEAR) (.*)$')
+GEAR = {'head': 'nón', 'body': 'áo', 'belt': 'thắt lưng', 'weapon': 'vũ khí', 'foot': 'giày', 'cuff': 'hộ uyển', 'amulet': 'hộ thân phù',
+        'ring': 'nhẫn', 'necklace': 'dây chuyền', 'pendant': 'ngọc bội'}
 SCOPES = ('bot', 'group', 'world')
 
 
@@ -200,6 +203,56 @@ def searching(line):
         return bool(SEARCH_OVER.search(line + ' ')), None
     monster, map_id, x, y, seconds, name = match.groups()
     return True, (f'{name or "quái"} ({monster}), đang tới {x},{y} ở map {map_id}', int(seconds))
+
+
+def how_long(ms):
+    """Thời gian cho người đọc, làm tròn lên giây: 370500 là "6 phút 11 giây"."""
+    minutes, seconds = divmod((int(ms) + 999) // 1000, 60)
+    return ' '.join([f'{minutes} phút'] * bool(minutes) + [f'{seconds} giây'] * bool(seconds or not minutes))
+
+
+def raised(changed):
+    """Đã nâng gì, từ trường changed của dòng main-power=SHELVE."""
+    out, skills = [], 0
+    for key, old, new in re.findall(r'([a-z]+)\d*:([\d+-]+)>([\d+-]+)', changed):
+        (was, _, _), (item, _, forge) = old.partition('+'), new.partition('+')
+        if key == 'level':
+            out.append(f'cấp {old} lên {new}')
+        elif key == 'skill':
+            skills += int(new) > int(old)
+        else:
+            name = GEAR.get(key, 'đồ khác')
+            out.append(f'{name} +{forge}' if item == was else f'{"tháo" if item == "0" else "đổi"} {name}')
+    if skills:
+        out.append(f'{skills} chiêu lên cấp')
+    return f'Đã nâng: {", ".join(out)}.' if out else 'Chưa nâng được gì.'
+
+
+def too_strong(known, line):
+    """{nhiệm vụ: {text, shelved, ...}} những con quái quá sức của một bot sau khi đọc thêm một dòng log; None khi dòng không nói tới."""
+    match = POWER.search(line)
+    if not match:
+        return None
+    what, rest = match.groups()
+    rest, _, name = rest.partition(' name=')
+    v = dict(part.split('=', 1) for part in rest.split() if '=' in part)
+    task = v.get('task', '0')
+    out = {k: x for k, x in known.items() if k != task}
+    if what in ('RETRY', 'CLEAR'):
+        return out
+    old = known.get(task, {})
+    need, limit = v.get('need-ms', old.get('need')), v.get('limit-ms', old.get('limit'))
+    if not all(x is None or x.isdigit() for x in (need, limit)):
+        return known
+    who = f'{name.strip() or "Quái"} ({v.get("monster", "?")})'
+    why = 'quá sức' if need is None or limit is None else 'máu không giảm vì nó hồi nhanh' if need == '0' else \
+        f'cần {how_long(need)} để hạ, tối đa {how_long(limit)}'
+    text = f'{who} {why}. Đang nâng sức mạnh.' if what != 'SHELVE' else \
+        (f'Để lại {who}: {why}, còn thiếu {v.get("short-dps", "?")} sát thương mỗi giây. {raised(v.get("changed", ""))} '
+         'Làm việc khác, mạnh lên thì quay lại.')
+    # REFUSE chỉ có số đo; hoạt động nào không dừng vì con đó (Hải Tặc) thì không có dòng UPGRADE theo sau.
+    out[task] = {'text': text, 'shown': what != 'REFUSE', 'shelved': what == 'SHELVE', 'need': need, 'limit': limit}
+    return out
 
 
 def row(key, spec, current, files, suggest):

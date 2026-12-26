@@ -403,5 +403,20 @@ int main(){try{
         pot.w.receiver.world.goods.storage.replace(0,{bag_row(9002,100,3)});
         check(!short_now(pot),"có bình máu từ potion_min: không thiếu");
     }
+    {   // KiemTheMobile#298: can_restock: thiếu mà lúc này mua được không.
+        const std::string food=R"("food_buy":true,"food_min":2,"food_batch":5,"supply_only_when_hunting":false,"potion":false)";
+        auto can=[&](Bot& x){return x.w.with([&](c::GameIo& io){return x.sv->can_restock(io);});};
+        auto money=[&](Bot& x,I bound,I silver){auto& role=x.w.receiver.world.character.role;role.set(41,bound);role.set(7,silver);};
+        Bot b(6,100,food);money(b,100000,0);
+        check(can(b),"thiếu thức ăn, đủ tiền, có chỗ bán: mua được");
+        money(b,0,0);
+        check(!can(b),"hết tiền: không mua được");
+        money(b,100000,0);b.w.receiver.world.goods.storage.replace(0,{bag_row(9001,128,5)});
+        check(!can(b),"không thiếu thì không cần mua");
+        Bot h(6,100,R"("food_buy":true,"food_min":2,"food_batch":5,"supply_only_when_hunting":true,"potion":false)");money(h,100000,0);
+        check(!can(h),"chỉ mua khi săn mà đang không săn: lúc này không mua");
+        h.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});
+        check(can(h),"đang săn: mua được");
+    }
     std::cout<<"gameplay-survival=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-survival=FAIL "<<e.what()<<"\n";return 1;}}

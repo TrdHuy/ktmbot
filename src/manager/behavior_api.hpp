@@ -36,10 +36,11 @@ using Query = std::map<std::string, std::string>;
 [[nodiscard]] bool parse_scope(const std::string& text, contracts::BehaviorScope& scope);
 [[nodiscard]] std::string scope_name(contracts::BehaviorScope scope);
 
-// Ghi một file ghi đè và dòng audit behavior_set. Dùng chung cho API, rollback và behavior-migrate.
+// Ghi một file ghi đè và dòng audit behavior_set. Dùng chung cho API, rollback và behavior-migrate. orphan: file của bot không
+// còn trong store vẫn ghi được (chỉ behavior-migrate dùng, để dọn khóa đã bỏ).
 struct Written { int status = 500; contracts::BehaviorWrite result; };
 [[nodiscard]] Written write_audited(contracts::Store& store, contracts::BehaviorFiles& files, contracts::BehaviorScope scope,
                                     const std::string& subject, const std::string& patch, const std::string& base,
-                                    const std::string& actor, bool dry_run);
+                                    const std::string& actor, bool dry_run, bool orphan = false);
 
 } // namespace ktmbot::manager::behavior

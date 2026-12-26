@@ -1,5 +1,5 @@
-// Tiêu chí xong của contract "Tối đa bao lâu một con" (KiemTheMobile#298, AGENTS.md). Bật bằng KTMBOT_KILL_TIME_CRITERIA; PR cài đặt
-// bỏ cờ. Phần đầu là luật thuần trong contract/combat.hpp, phần sau là Hunter đánh với server giả có quái hồi máu.
+// Tiêu chí xong của contract "Tối đa bao lâu một con" (KiemTheMobile#298, AGENTS.md).
+// Phần đầu là luật thuần trong contract/combat.hpp, phần sau là Hunter đánh với server giả có quái hồi máu.
 #include "../contract/combat.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"

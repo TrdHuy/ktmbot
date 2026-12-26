@@ -341,7 +341,6 @@ int main(){try{
         check(k.b->goals.size()==1,"weak: chết hai lần thì được đi một chặng về map 6 mua");
         auto h=fresh(R"("buy_gear_occasions":["weak"],"weak_deaths":0)",38);
         h.w->put(ready);h.o->set_signals({false,3600000});h.w->tick(*h.o);check(h.b->goals.empty(),"weak: đánh lâu tự nó không mở lượt mua");
-#ifdef KTMBOT_KILL_TIME_CRITERIA
         // KiemTheMobile#298: Hunter từ chối con quái quá sức thì đi mua ngay; mỗi lần từ chối mở một lượt.
         const auto maxed=[](auto& r){return r.w->with([&](c::GameIo& io){return r.o->maxed(io);});};
         g::OutfitSignals need;need.power_need=1;
@@ -357,7 +356,6 @@ int main(){try{
         poor.w->bind(38,100,100,27,7,1,0,60,1000,100);poor.w->put(ready);
         for(int i=0;i<3;++i)poor.w->tick(*poor.o,1100);
         check(poor.b->goals.size()==1&&!maxed(poor),"đang để lại một con mà kiếm đủ tiền: đi mua luôn");
-#endif
         // Lượt mua đóng khi hết việc: lên cấp lúc đủ đồ, sau đó mất thắt lưng (không dịp mới) thì không mua.
         auto z=fresh(R"("buy_gear_occasions":["level_up"])");
         auto full=ready;full.push_back(row(3,3214,2));z.w->put(full);z.w->tick(*z.o);

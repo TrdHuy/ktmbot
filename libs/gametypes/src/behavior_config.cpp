@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
 #include <map>
@@ -537,6 +538,22 @@ public:
         std::string error;
         auto text = read_file(path(scope, subject), error);
         return text && error.empty() ? *text : "{}\n";
+    }
+
+    std::vector<std::string> overrides(BehaviorScope scope) const override {
+        std::vector<std::string> out;
+        const auto dir = dir_ + "/" + scope_dir(scope);
+        DIR* d = ::opendir(dir.c_str());
+        if (!d) return out;   // chưa ai ghi đè ở scope này
+        while (const auto* e = ::readdir(d)) {
+            const std::string name = e->d_name;
+            if (!name.ends_with(".json")) continue;
+            const auto subject = name.substr(0, name.size() - 5);
+            if (safe_name(subject)) out.push_back(subject);
+        }
+        ::closedir(d);
+        std::sort(out.begin(), out.end());
+        return out;
     }
 
     BehaviorWrite write(BehaviorScope scope, const std::string& subject, std::string_view patch,

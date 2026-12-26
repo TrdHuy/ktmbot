@@ -82,7 +82,9 @@ struct MockMover final : g::Mover {
 };
 struct MockHunter final : g::Hunter {
     std::vector<g::HuntGoal> goals;unsigned stops=0;bool accept=true;
-    bool hunt(const g::HuntGoal& h)override{if(accept)goals.push_back(h);return accept;}
+    std::optional<g::TooStrong> strong;   // quá sức (KiemTheMobile#298); đánh thử thì nhận lại
+    bool hunt(const g::HuntGoal& h)override{if(h.trial)strong.reset();if(accept&&!strong)goals.push_back(h);return accept&&!strong;}
+    std::optional<g::TooStrong> too_strong()const override{return strong;}
     void stop()override{++stops;}
     std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
@@ -290,6 +292,19 @@ int main(){try{
         for(int i=0;i<4&&r.hunter.goals.empty();++i)(void)r.tick();
         check(r.hunter.goals.size()>=1&&!r.replied(3),"cấp 29: vẫn săn");
     }
+    {   // Hủy xong server mở hội thoại báo tin không có lựa chọn, tới trước 139: không phải menu, bấm lại NPC rồi nhận (#316).
+        Rig r(data(),"",8,205,200,active(79,7000,3),55);
+        check(r.tick_until_sent(0),"bấm NPC");
+        r.dialog(11,{31,3,4},text(3,0));
+        check(r.tick_until_sent(1)&&r.last_choice()==3,"hủy");
+        r.dialog(12,{},"Hủy nhiệm vụ thành công");
+        r.task_progress(79,7000,-1);
+        const auto n=r.sent.size();
+        check(r.tick_until_sent(n)&&r.sent.back()==50004&&r.ready(),"hội thoại báo tin: bấm lại NPC, không tạm thôi");
+        r.dialog(13,{1,4},text(3,1));
+        const auto m=r.sent.size();
+        check(r.tick_until_sent(m)&&r.last_choice()==1,"menu mới: nhận nhiệm vụ");
+    }
     {   // Đã hủy 5/5 hôm nay với army_cancel_max 5: không hủy nữa, tạm thôi.
         Rig r(data(),"",8,205,200,active(78,7378,0));
         check(r.tick_until_sent(0),"bấm NPC");
@@ -313,6 +328,38 @@ int main(){try{
         check(r.tick_until_sent(0)&&r.sent.back()==50004,"Hunter từ chối: về NPC");
         r.dialog(11,{31,3,4},text(0,0));
         check(r.tick_until_sent(1)&&r.last_choice()==3,"hủy nhiệm vụ không săn được");
+    }
+    // Quái quá sức (KiemTheMobile#298): nâng sức mạnh trước; nâng hết cỡ vẫn quá thì như nhiệm vụ không làm được (army_unfit).
+    const auto strong=[](Rig& r,int count){g::TooStrong t;t.map=47;t.monster=2222;t.why=g::PowerWhy::slow;t.hp=100000;t.rate=300;t.need_ms=333334;
+        t.limit_ms=120000;t.fought_ms=20000;t.count=count;t.usual=300;r.hunter.strong=t;};
+    const auto power=[](int level,bool maxed,double rate=0){g::PowerState p;p.mark.level=level;p.maxed=maxed;p.rate=rate;p.can_measure=true;return p;};
+    {
+        Rig r(data(),"",8,205,200,active(77,7000,0));r.army->set_power(power(25,false));
+        for(int i=0;i<6&&r.hunter.goals.empty();++i)(void)r.tick();
+        check(r.hunter.goals.size()==1&&!r.army->power_need(),"đang săn, chưa có gì quá sức");
+        strong(r,1);for(int i=0;i<4;++i)(void)r.tick();
+        const auto need=r.army->power_need();
+        check(need&&need->monster==2222&&need->count==1&&!r.ready(),"Hunter dừng vì quá sức: báo bộ não, nhường lượt để nâng sức mạnh");
+        check(r.sent.empty()&&r.army->status().reason.find("Đang nâng sức mạnh")!=std::string::npos,"chưa hủy nhiệm vụ, lý do nói rõ");
+        r.army->set_power(power(25,true));
+        check(r.ready()&&r.army->power_need()&&r.army->status().reason.starts_with("Để lại"),"nâng hết cỡ vẫn quá: để lại");
+        check(r.tick_until_sent(0)&&r.sent.back()==50004,"về NPC như nhiệm vụ không làm được");
+        r.dialog(11,{31,3,4},text(3,0));
+        check(r.tick_until_sent(1)&&r.last_choice()==3&&r.intents.back()=="army.cancel","hủy theo army_unfit");
+        r.task_progress(77,7000,-1);
+        check(!r.army->power_need(),"nhiệm vụ không còn: thôi báo quá sức");
+    }
+    {   // army_unfit = skip: giữ nhiệm vụ; mạnh lên và tính ra vừa sức thì đánh lại ngay, không chờ army_recheck_ms.
+        Rig r(data(),R"("army_unfit":"skip")",8,205,200,active(77,7000,0));r.army->set_power(power(25,false));
+        for(int i=0;i<6&&r.hunter.goals.empty();++i)(void)r.tick();
+        strong(r,1);for(int i=0;i<4;++i)(void)r.tick();
+        r.army->set_power(power(25,true));for(int i=0;i<4;++i)(void)r.tick();
+        check(!r.ready()&&r.sent.empty()&&r.army->power_need(),"skip: giữ nhiệm vụ, tạm thôi");
+        r.army->set_power(power(26,true));check(!r.ready(),"lên cấp, chưa đo lại: chờ việc khác đo");
+        r.army->set_power(power(26,true,1000));
+        check(r.ready()&&!r.army->power_need(),"đo lại thấy vừa sức: sẵn sàng ngay");
+        for(int i=0;i<4&&r.hunter.goals.size()<2;++i)(void)r.tick();
+        check(r.hunter.goals.size()==2&&r.hunter.goals[1].trial,"giao Hunter đánh thử");
     }
     {   // Chính tuyến không làm nhiệm vụ Nghĩa Quân đang dở.
         MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockCrafter crafter;

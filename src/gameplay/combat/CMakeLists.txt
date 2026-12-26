@@ -1,5 +1,5 @@
 # Module gameplay/combat: đánh quái bằng kỹ năng phái đã học (attack_skills) rồi đòn thường, đi lại qua Mover.
-add_library(ktmbot_gameplay_combat STATIC hunter.cpp skills.cpp)
+add_library(ktmbot_gameplay_combat STATIC hunter.cpp kill_time.cpp skills.cpp)
 target_compile_features(ktmbot_gameplay_combat PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_combat PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
@@ -100,12 +100,19 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_main_skill COMMAND ktmbot-gameplay-combat-main-skill-test)
 endif()
-# Tiêu chí xong của contract tối đa bao lâu một con quái (KiemTheMobile#298). Bật bằng KTMBOT_KILL_TIME_CRITERIA; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_KILL_TIME_CRITERIA)
+# Tiêu chí xong của contract tối đa bao lâu một con quái (KiemTheMobile#298).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-kill-time-test tests/kill_time_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-kill-time-test PRIVATE ktmbot_gameplay_combat)
   target_compile_definitions(ktmbot-gameplay-combat-kill-time-test PRIVATE
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_kill_time COMMAND ktmbot-gameplay-combat-kill-time-test)
+  # Cùng luật với quái hồi máu theo nhịp server, sát thương thất thường, nghỉ giữa trận, Tinh Anh.
+  add_executable(ktmbot-gameplay-combat-kill-time-sim-test tests/kill_time_sim_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-kill-time-sim-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-kill-time-sim-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_kill_time_sim COMMAND ktmbot-gameplay-combat-kill-time-sim-test)
 endif()
