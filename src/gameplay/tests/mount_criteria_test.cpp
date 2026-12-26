@@ -33,19 +33,25 @@ struct Data final : c::GameData {
         auto skill=[&](int id,int need,bool limited){c::SkillDef k;k.id=id;k.type=1;k.damage=k.target_enemy=true;k.require_level=need;k.range=200;
             k.max_level=20;k.horse_limit=limited;skills[id]=k;};
         skill(1,0,false);skill(21,20,true);
+        m.team={true,true,true,true,true,true,true};
+        c::QuestDef q;q.id=6000;q.kind=int(c::QuestKind::pirate);q.min_level=50;q.max_level=59;q.accept_npc=q.finish_npc=2994;
+        q.accept_map=q.finish_map=-2;q.target=c::QuestTarget::kill_monster;q.target_map=56;q.target_id=3003;q.target_count=1;quests[6000]=q;
         c::FactionRoute r;r.id=1;r.skills={21};c::FactionDef f;f.id=11;f.routes={r};all={f};
     }
     const std::string& source_sha()const override{return sha;}
     const c::MapInfo* map(int id)const override{auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
-    std::vector<c::NpcSpot> npcs(int)const override{return {};}
+    std::map<int,c::QuestDef> quests;
+    std::vector<c::NpcSpot> npcs(int id)const override{if(id==2994)return {{56,2994,{1000,1000}}};return {};}
+    std::vector<int> quests_of_kind(int kind)const override{std::vector<int> o;for(const auto& [id,q]:quests)if(q.kind==kind)o.push_back(id);return o;}
     const std::vector<c::Gate>& gates()const override{return none;}
     std::vector<c::MonsterSpawn> spawns(int id)const override{
+        if(id==3003)return {{56,3003,55,"Hải tặc",false,{{{6000,1000},1,1}},507800}};
         if(id!=2204)return {};
         return {{56,2204,12,"Quái",true,{{{6000,1000},100,5}}}};
     }
     const c::AttackSkill* basic_attack()const override{return &basic;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
-    const c::QuestDef* quest(int)const override{return nullptr;}
+    const c::QuestDef* quest(int id)const override{auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{return {};}
     std::vector<c::FactionDef> factions()const override{return all;}
     const c::SkillDef* skill(int id)const override{auto it=skills.find(id);return it==skills.end()?nullptr:&it->second;}
@@ -68,7 +74,8 @@ template<class Base> struct Quiet : Base {
     void interrupted(const c::FinishIntent&)override{}
 };
 struct QuietOutfit final : Quiet<g::Outfitter> {
-    void set_signals(const g::OutfitSignals&)override{}
+    g::OutfitSignals* seen;explicit QuietOutfit(g::OutfitSignals* s):seen(s){}
+    void set_signals(const g::OutfitSignals& s)override{*seen=s;}
     bool wants_turn(const c::GameIo&)const override{return false;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
     c::CapabilityStatus status()const override{return {false,""};}
@@ -79,6 +86,20 @@ struct QuietCrafter final : Quiet<g::Crafter> {
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
     c::CapabilityStatus status()const override{return {false,""};}
 };
+// Đội giả: test đặt view. n người ở map, cách chỗ hải tặc 1000; người cuối ở map last.
+struct FakeSquad final : Quiet<g::Squad> {
+    g::SquadView seen;
+    bool gather(const g::SquadGoal&)override{return true;}
+    g::SquadView view(const c::GameIo&)const override{return seen;}
+    void leave()override{seen={};}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    c::CapabilityStatus status()const override{return {};}
+    void team(int n,int last){
+        seen.in_team=seen.complete=true;seen.members.clear();
+        for(int i=0;i<n;++i)seen.members.push_back({17+i,52,i+1<n?56:last,{5000,1000},100,100});
+    }
+};
+static const std::string kPirate=R"("activity_pirate":true,"activity_order":["pirate","main_quest"])";
 // Hoạt động giả: đi tới một điểm, hoặc săn quái 2204, qua Mover và Hunter thật của bộ não.
 struct Job final : Quiet<g::Activity> {
     std::string id_="army";g::quest::Ports ports;std::optional<g::MoveGoal> go;bool hunt=false,arrived=false,busy=false;
@@ -100,23 +121,25 @@ struct Job final : Quiet<g::Activity> {
 };
 struct Rig {
     std::uint64_t now=1000,last=0;bool mute=false;
-    Job* job=nullptr;std::string open;unsigned refused=0;Log closed;std::vector<int> wire;std::vector<std::uint64_t> at,denied;
+    Job* job=nullptr;FakeSquad* squad=nullptr;g::OutfitSignals signals;std::string open;unsigned refused=0;Log closed;std::vector<int> wire;std::vector<std::uint64_t> at,denied;
     std::shared_ptr<Data> data=std::make_shared<Data>();
     ktmcore::session::Receiver receiver;s::Schema schema;c::SessionIdentity id{"bot","qa",17,2,3};
     std::unique_ptr<c::Brain> brain;std::vector<std::pair<int,s::Bytes>> out;
-    explicit Rig(bool riding=false,bool owns=true,I hp=100,const std::string& extra=""){
+    // activities: khóa chọn hoạt động; mặc định là hoạt động giả ở chỗ Nghĩa Quân.
+    explicit Rig(bool riding=false,bool owns=true,I hp=100,
+                 const std::string& activities=R"("activity_army":true,"activity_order":["army","main_quest"])"){
         schema=*s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}},
             {"sprite_stop_move","int int int long int int",{}},{"c2_g_use_skill","int int int int int",{}},{"c2_g_sprite_change_action","int int int int long",{}},
             {"g2_c_sprite_series_state","int int float int int int",{}}});
         ktmcore::session::install_world_layouts(schema);
         receiver.context.active=true;
         g::brain_detail::Children k;
-        k.outfitter=[](std::shared_ptr<const c::GameData>,g::Mover&,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Outfitter>{return std::make_unique<QuietOutfit>();};
+        k.outfitter=[this](std::shared_ptr<const c::GameData>,g::Mover&,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Outfitter>{return std::make_unique<QuietOutfit>(&signals);};
         k.crafter=[](std::shared_ptr<const c::GameData>,g::Buyer&)->std::unique_ptr<g::Crafter>{return std::make_unique<QuietCrafter>();};
         k.army=[this](std::shared_ptr<const c::GameData>,g::quest::Ports p)->std::unique_ptr<g::Activity>{auto a=std::make_unique<Job>(p);job=a.get();return a;};
+        k.squad=[this](std::shared_ptr<const c::GameData>)->std::unique_ptr<g::Squad>{auto made=std::make_unique<FakeSquad>();squad=made.get();return made;};
         brain=g::brain_detail::make_brain({},data,k);
-        brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_order":["army","main_quest"],"food_buy":false,"food_eat":false,"potion":false,"loot":false,"potential_auto":false,"skill_auto":false)"+
-                                            (extra.empty()?"":","+extra)+"}"));
+        brain->set_behavior_config(behavior("{"+activities+R"(,"food_buy":false,"food_eat":false,"potion":false,"loot":false,"potential_auto":false,"skill_auto":false})"));
         s::List learned;for(int x:{1,21})learned.push_back(s::Value{s::Object{{2,n(x)},{3,n(5)}}});
         receiver.world.bind({{1,n(17)},{3,n(0)},{4,n(11)},{5,n(35)},{12,n(56)},{13,n(1000)},{14,n(1000)},{16,n(hp)},{17,n(100)},{18,n(100)},{19,n(100)},
             {20,n(100)},{21,n(100)},{25,n(60)},{28,s::Value{learned}},{41,n(0)},{7,n(0)},{45,n(1)},{48,n(0)},{50,n(riding?15:12)},{51,n(1)},{54,s::Value{riding}},{55,n(0)},
@@ -151,6 +174,19 @@ struct Rig {
     void stun(double seconds){
         auto body=s::encode_message(schema,"g2_c_sprite_series_state",{{1,n(17)},{2,n(6)},{3,s::Value{seconds}},{4,n(1)}});
         check(bool(body),"gói khống chế");feed(45021,std::move(*body));
+    }
+    // Bot cấp 52 đủ điều kiện Hải Tặc.
+    void pirate(I prestige=21){
+        role().set(5,52);role().set(47,prestige);
+        with([&](c::GameIo& io){brain->observe({104,{}},{},io);});
+    }
+    void quest(){   // server giao nhiệm vụ hải tặc (125)
+        ktmcore::session::WorldEvent ev;ev.task=s::Object{{1,n(90)},{2,n(6000)},{3,n(0)}};
+        with([&](c::GameIo& io){brain->observe({125,{}},ev,io);});
+    }
+    void boss(){
+        receiver.world.population.monsters[101]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,n(101)},{6,n(6000)},{7,n(1000)},{9,n(507800)},{11,n(3003)},{12,n(2)}});
     }
     ktmcore::state::Entity& role(){return receiver.world.character.role;}
     bool riding(){return g::mount::riding(receiver.world);}
@@ -241,6 +277,47 @@ int main(int argc,char** argv){try{
         r.role().set(16,100);r.feed(116,{});
         for(int i=0;i<600&&!r.count(107);++i)r.run(50);
         check(r.count(107)>=1&&r.count(50046)==0&&r.riding(),"sống lại đang cưỡi: đi luôn");
+    }
+    // ----- Gặp Hải Tặc: hoạt động Hải Tặc thật, đội giả -----
+    {   // Một mình: cưỡi tới bãi hải tặc, xuống ngựa rồi mới ra chiêu HorseLimit.
+        Rig r(false,true,100,kPirate);r.pirate();r.quest();
+        for(int i=0;i<1200&&!r.count(107);++i)r.run(50);
+        check(r.brain->activity()=="pirate"&&r.riding(),"đi săn hải tặc: cưỡi ngựa");
+        r.boss();for(int i=0;i<1200&&!r.count(45009);++i)r.run(50);
+        check(r.count(45009)==1&&!r.riding()&&r.count(50046)==2&&r.denied.empty(),"tới nơi xuống ngựa rồi đánh: "+join(r.closed));
+        check(r.role().number(13)>5500,"cưỡi tới tận chỗ hải tặc");check(r.refused==0,"săn hải tặc: không ý định nào bị từ chối");
+    }
+    {   // Theo đội: cưỡi tới điểm tập kết, đứng chờ người cuối 60 giây không lên xuống, đủ người thì xuống đánh.
+        Rig r(false,true,100,kPirate+R"(,"pirate_party":true)");r.pirate();r.squad->team(4,8);r.run(2000);
+        check(r.count(50046)==0&&r.count(107)==0,"đang ở chỗ hẹn: đứng yên");
+        r.quest();for(int i=0;i<1200&&!(r.count(107)&&r.role().number(13)>=4900);++i)r.run(50);
+        check(r.riding()&&r.count(50046)==1,"cưỡi tới điểm tập kết");
+        r.run(3000);const auto moves=r.count(107);r.run(60000);
+        check(r.count(50046)==1&&r.count(107)==moves&&r.count(45009)==0&&r.denied.empty()&&r.riding(),"chờ đồng đội: không lên xuống ngựa, không đi lại");
+        r.squad->team(4,56);r.boss();for(int i=0;i<1200&&!r.count(45009);++i)r.run(50);
+        check(r.count(45009)==1&&!r.riding()&&r.count(50046)==2,"đủ người: xuống ngựa rồi đánh: "+join(r.closed));check(r.refused==0,"tập kết: không ý định nào bị từ chối");
+    }
+    {   // Giờ hẹn (10 phút đầu mỗi giờ) và lúc ở trong đội: Outfitter giữ tiền, không đi đổi bạc. Ngoài giờ thì như thường.
+        const auto held=[](const std::string& extra,std::uint64_t now,I prestige,bool team){
+            Rig r(false,true,100,kPirate+extra);r.now=now;r.pirate(prestige);if(team)r.squad->team(4,8);r.run(200);return r.signals.supplies_short;
+        };
+        const std::string party=R"(,"pirate_party":true)";
+        check(held(party,3600000,21,false),"tới giờ hẹn: giữ tiền");
+        check(!held(party,3600000+700000,21,false),"hết giờ hẹn: thôi giữ");
+        check(held(party,3600000+700000,21,true),"đang ở đội tự lập: giữ tiền");
+        check(!held(party,3600000,0,false),"không đủ uy danh nên không tới hẹn: không giữ");
+        check(!held("",3600000,21,false),"không đi theo đội: không có giờ hẹn");
+        Rig off(false,true,100,R"("pirate_party":true)");off.now=3600000;off.pirate();off.run(200);check(!off.signals.supplies_short,"Hải Tặc tắt: không có giờ hẹn");
+    }
+    {   // Uy danh: mặc định đổi bạc xong vẫn nhận được Hải Tặc.
+        const auto keep=behavior("{}")->integer("mount_exchange_prestige_keep");
+        const auto ready=[](I prestige){Rig r(false,true,100,kPirate);r.pirate(prestige);r.run(100);return r.brain->activity()=="pirate";};
+        check(ready(20)&&!ready(19),"Hải Tặc cần đúng 20 uy danh");
+        for(I have=0;have<60;++have){
+            const int units=g::economy::exchange_units(939,1000000,have,keep);
+            check(!units||ready(have-units),"đổi bạc từ "+std::to_string(have)+" uy danh vẫn làm được Hải Tặc");
+        }
+        check(g::economy::exchange_units(939,1000000,21,keep)==1,"21 uy danh của nhiệm vụ 342 đủ đổi một phần");
     }
     {   // Phán quyết ý định của phiên trước: hết hiệu lực, không chặn bot vào lại.
         Rig r;c::OpenIntent old_one;old_one.request.capability_id="mount.toggle";old_one.before_state="want=1;riding=0";

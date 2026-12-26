@@ -44,6 +44,8 @@ public:
         feed_->frame(to_viewer(direction), command, body);
     }
     void disconnected(const std::string& reason) override { feed_->disconnected(reason); }
+    std::vector<contracts::ControlRequest> take_control_requests() override { return feed_->take_control_requests(); }
+    void control_notice(const contracts::ControlNotice& notice) override { feed_->control_notice(notice); }
 
 private:
     std::unique_ptr<viewer::BotFeed> feed_;
@@ -69,7 +71,10 @@ std::unique_ptr<HubTap> make_viewer_tap() {
     const char* toggle = std::getenv("KTM_BOT_VIEWER");
     if (toggle && std::string(toggle) == "0") return nullptr;
     try {
-        auto tap = std::make_unique<HubTap>(viewer::make_feed_hub(viewer::FeedOptions{}));
+        viewer::FeedOptions options;
+        // Khóa chung với dashboard để nhận yêu cầu điều khiển bot; không đặt thì tính năng tắt. Không ghi log.
+        if (const char* key = std::getenv("KTM_BOT_CONTROL_KEY")) options.control_key = key;
+        auto tap = std::make_unique<HubTap>(viewer::make_feed_hub(options));
         std::cout << "viewer-port=" << tap->port() << "\n" << std::flush;
         return tap;
     } catch (const std::exception& e) {
@@ -227,6 +232,8 @@ public:
         auto s = scope();
         return inner_->judge_intent(intent, io);
     }
+    void yield_control(bool yielding) override { auto s = scope(); inner_->yield_control(yielding); }
+    void control_returned(const contracts::GameIo& io) override { auto s = scope(); inner_->control_returned(io); }
     void socket_closed(const contracts::SessionIdentity& old, std::uint64_t now_ms,
                        const contracts::FinishIntent& finish) override {
         auto s = scope();

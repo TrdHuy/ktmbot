@@ -43,6 +43,7 @@ class Reflexes final : public Survival {
     struct PendingFood {contracts::ProtocolRequest request;FoodUse food;};
     [[maybe_unused]] Mover& mover_;   // đi lại của sống sót hiện chỉ qua Buyer (Buyer tự dùng Mover)
     Buyer& buyer_;
+    Rider* rider_;            // nullptr: không có thú cưỡi
     ClickClock& clicks_;      // nhịp click vật phẩm dùng chung với chính tuyến (bộ não giữ)
     std::shared_ptr<const contracts::GameData> data_;
     std::vector<Consumable> consumables_;
@@ -158,9 +159,15 @@ class Reflexes final : public Survival {
                 std::uint64_t(best->duration_ms),ms("item_click_ms"),data_->source_sha()};
             p.permissions.emplace(map,best->item);
         }
-        // Thức ăn đang có hiệu ứng: bình máu chỉ chứng minh được khi một nhịp hồi vượt mức thức ăn (PotionUse).
-        for(const auto& c:consumables_)if(c.food&&c.resource==0&&p.excluded_buffs.contains(c.buff))
-            p.food_growth[c.buff].emplace_back(c.min_level,c.per_tick);
+        // Đang có buff hồi phục: bình chỉ chứng minh được khi một nhịp hồi vượt mức các buff đó (PotionUse).
+        for(const auto& c:consumables_)if(const auto* item=def(c.item);item&&p.excluded_buffs.contains(c.buff)){
+            int life=0,mana=0;
+            for(const auto& e:item->effects){
+                if(e.magic=="lifegrow_v"||e.magic=="lifepotion_v")life+=e.value;
+                if(e.magic=="managrow_v"||e.magic=="manapotion_v")mana+=e.value;
+            }
+            p.food_growth[c.buff].emplace_back(c.min_level,life);p.mana_growth[c.buff].emplace_back(c.min_level,mana);
+        }
         if(!p.valid())return {};
         return p;
     }
@@ -321,7 +328,8 @@ class Reflexes final : public Survival {
         return TickResult::working;
     }
     TickResult decide(GameIo& io){
-        if(failed_||recovery_.failed()||potion_.failed())return TickResult::failed;
+        if(recovery_.failed()&&!failed_)fail("recovery failed: "+recovery_.reason());   // hỏng ngoài nhịp (gói server, chuyển vùng)
+        if(failed_||potion_.failed())return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         recovery_.limit_revives(config_->flag("revive"),int(key("revive_per_hour")));
         const auto& view=io.view;const auto now=io.now_ms;
@@ -366,11 +374,16 @@ class Reflexes final : public Survival {
             // Chỉ gọi hồi phục khi có việc: đang dở, đã chết, hoặc máu dưới ngưỡng ở map được ngồi.
             const auto policy=recovery_policy(map,dead);
             const auto hp=role.number(16),max_hp=role.number(17);
-            const bool sit=policy.sits.contains(map)&&max_hp>0&&hp*100<max_hp*key("sit_hp_percent");
+            bool sit=policy.sits.contains(map)&&max_hp>0&&hp*100<max_hp*key("sit_hp_percent");
+            // Client không cho ngồi khi đang cưỡi (PlayZone_UI_Control.cs:222): xuống trước. Còn khóa 15 giây thì chưa ngồi.
+            if(sit&&!dead&&!recovery_.active()&&rider_&&rider_->footing(io)!=Footing::ground){
+                if(rider_->dismount(io)||rider_->footing(io)==Footing::changing)return TickResult::working;
+                sit=false;
+            }
             if(recovery_.active()||dead||sit){
                 auto r=recovery_.tick(policy,view,io.budget,io.schema,server_ms(),now,ms("reply_ms"),sequence_,
                                       io.start,io.finish,io.send);
-                if(recovery_.failed()){fail("recovery failed");return TickResult::failed;}
+                if(recovery_.failed()){fail("recovery failed: "+recovery_.reason());return TickResult::failed;}
                 if(r.handled)return TickResult::working;
             }else recovery_.rebound();
         }
@@ -425,18 +438,24 @@ class Reflexes final : public Survival {
         return TickResult::idle;
     }
 public:
-    Reflexes(std::shared_ptr<const contracts::GameData> data,Mover& mover,Buyer& buyer,ClickClock& clicks)
-        :mover_(mover),buyer_(buyer),clicks_(clicks),data_(std::move(data)){
+    Reflexes(std::shared_ptr<const contracts::GameData> data,Mover& mover,Buyer& buyer,ClickClock& clicks,Rider* rider)
+        :mover_(mover),buyer_(buyer),rider_(rider),clicks_(clicks),data_(std::move(data)){
         if(data_){
             consumables_=consumables(*data_);
             for(int buff:recovery_buffs(*data_))recovery_buffs_.insert(buff);
         }
     }
+    // Thay bản cũ trong cùng phiên (contract make_survival, previous).
+    void inherit(const Reflexes& old){
+        bound_=old.bound_;revive_offer_=old.revive_offer_;recovery_.keep_limits(old.recovery_);
+        bag_bound_at_=old.bag_bound_at_;bag_rewritten_at_=old.bag_rewritten_at_;bag_rewritten_=old.bag_rewritten_;
+        sequence_=old.sequence_;   // mã ý định không trùng trong một phiên
+    }
+    void end_rest(const GameIo& io)override{recovery_.end_sit(io.finish);}
     void set_behavior_config(std::shared_ptr<const BehaviorConfig> config)override{config_=std::move(config);}
     [[nodiscard]] bool needs_control()const override{return control_||potion_.active()||food_||buying_||recovery_.active();}
     void set_focus(const std::optional<ActivityFocus>& focus)override{
         focus_=focus;
-        // Đổi nhiệm vụ giữa lúc hồi phục dở sẽ bị kiểm hồi phục bắt (context trước/sau khác nhau).
         recovery_.set_focus(focus?focus->task:0,focus?focus->progress:0,focus?focus->db_id:0);
     }
     [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{
@@ -496,7 +515,9 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
-    return std::make_unique<Reflexes>(std::move(data),ports.mover,ports.buyer,ports.clicks);
+std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports,const Survival* previous){
+    auto out=std::make_unique<Reflexes>(std::move(data),ports.mover,ports.buyer,ports.clicks,ports.rider);
+    if(const auto* old=dynamic_cast<const Reflexes*>(previous))out->inherit(*old);
+    return out;
 }
 } // namespace ktmbot::gameplay::survival

@@ -7,7 +7,7 @@ target_include_directories(ktmbot_lib_gametypes PUBLIC "${CMAKE_CURRENT_SOURCE_D
 target_link_libraries(ktmbot_lib_gametypes PUBLIC ktmcore::ktmcore PRIVATE OpenSSL::Crypto)
 target_compile_features(ktmbot_lib_gametypes PUBLIC cxx_std_20)
 if(BUILD_TESTING)
-  foreach(name contract services_contract gamedata_contract)
+  foreach(name contract services_contract gamedata_contract control)
     add_executable(ktmbot-lib-gametypes-${name}-test src/tests/${name}_test.cpp)
     target_link_libraries(ktmbot-lib-gametypes-${name}-test PRIVATE ktmbot_lib_gametypes)
     add_test(NAME lib_gametypes_${name} COMMAND ktmbot-lib-gametypes-${name}-test)
@@ -103,6 +103,3 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-monster-hp-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_monster_hp COMMAND ktmbot-gamedata-monster-hp-test)
 endif()
-# Cờ chung cho tiêu chí xong của contract thú cưỡi (KiemTheMobile#287): module_gameplay_mount_criteria,
-# module_gameplay_{movement,combat,economy}_mount, module_gameplay_mount_brain. PR cài đặt bỏ cờ.
-option(KTMBOT_MOUNT_CRITERIA "Build và chạy test tiêu chí xong của contract thú cưỡi" OFF)

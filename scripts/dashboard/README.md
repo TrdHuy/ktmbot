@@ -10,6 +10,8 @@ Bot đang chơi mà chính tuyến đứng yên thì cột Trạng thái (và `b
 
 Bãi quái trống mà bot đang đi tìm quái đi lạc thì cột Trạng thái (và `searching` trong `/api/state`) ghi tên và mã quái, chỗ đang tới, map và đã tìm từ lúc nào, lấy từ dòng `main-hunt=SEARCH`. Bot thấy quái hoặc làm việc khác thì xóa.
 
+Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và `mount` trong `/api/state`) ghi còn thiếu bao nhiêu và đang chờ gì. Lấy từ dòng `main-mount=NEED` mới nhất trong log worker; `main-mount=READY` thì xóa.
+
 ## Cài đặt
 
 1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.
@@ -42,6 +44,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `content_origin` | URL dịch vụ content (không có CORS). Có thì dashboard chuyển `GET /content/<đường dẫn>` tới đó và trang xem đặt `window.ktmOrigin` |
 | `web_globals` | Biến `window` thêm cho trang xem, nếu bản web cần (không bắt buộc) |
 | `web_isolation` | `true` thì thêm COOP/COEP cho `/game/`. Bản export đơn luồng không cần, mặc định tắt |
+| `client_releases` | Kho bản client nội bộ cho trang `/client`, xem mục "Trang tải bản client" (không bắt buộc) |
 | `clusters` | Mỗi cụm gồm một manager, một worker và một file dữ liệu |
 | `worker_env` | Biến môi trường cho worker. Không đặt mật khẩu ở đây |
 
@@ -68,7 +71,118 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 
 Chi tiết bot online có nút **Xem trong game**, mở tab mới `/watch-page/<bot>?cluster=<cụm>`. Trang này lấy vé xem mới (ngẫu nhiên, sống 60 giây, dùng một lần, gắn đúng một bot, chỉ cấp khi bot online), đặt `window.watchRoute` và `window.watchTicket` rồi nạp bản web ở `/game/`. Trình duyệt nối `GET /watch/<bot>` với subprotocol `["ktm-watch", <vé>]`; vé sai, hết hạn hoặc sai bot thì nhận 403.
 
-Dashboard tìm hub của worker qua dòng `viewer-port=<cổng>` trong log worker, nối vào `127.0.0.1:<cổng>` (worker và dashboard phải chạy cùng máy), gửi `WATCH <bot>` rồi chuyển mỗi bản ghi `[u8 loại][u32 LE độ dài][nội dung]` thành một message WebSocket binary. Dữ liệu trình duyệt gửi lên bị bỏ, chỉ xử lý ping và close. Trình duyệt chậm (hàng đợi quá 6 MiB: ảnh chụp 4 MiB cộng 2 MiB live) thì bị đóng; hub đóng thì WebSocket đóng theo. Mã nguồn: `watch.py`.
+Dashboard tìm hub của worker qua dòng `viewer-port=<cổng>` trong log worker, nối vào `127.0.0.1:<cổng>` (worker và dashboard phải chạy cùng máy), gửi `WATCH <bot>` rồi chuyển mỗi bản ghi `[u8 loại][u32 LE độ dài][nội dung]` thành một message WebSocket binary. Khi chỉ xem, dữ liệu trình duyệt gửi lên không tới worker (mục dưới nói về lúc điều khiển). Trình duyệt chậm (hàng đợi quá 6 MiB: ảnh chụp 4 MiB cộng 2 MiB live) thì bị đóng; hub đóng thì WebSocket đóng theo. Mã nguồn: `watch.py`.
+
+## Điều khiển bot từ trang xem (KiemTheMobile#294)
+
+Trang xem mặc định chỉ xem. Người xem bấm **Điều khiển** trong game thì chơi trên chính phiên của bot; bấm **Trả lại cho bot** thì bot chơi
+tiếp. Bot không đăng nhập lại. Luật lúc nào được nhận, lúc nào tự trả: `src/worker/AGENTS.md`. Giao thức với client:
+`src/viewer/AGENTS.md`, mục "Giao thức cho client". Phần dưới đây là việc của dashboard.
+
+**Ai được điều khiển.** Dashboard không có tài khoản: ai mở được dashboard đều bấm được, như mọi lệnh khác ở đây (dừng bot, đổi config). Vé điều
+khiển không phải lớp phân quyền theo người. Nó bảo đảm ba điều: chỉ xem thì không gửi được gì, trang web lạ không điều khiển được bot qua
+trình duyệt của người vận hành, và mỗi lúc chỉ một người lái.
+
+**Vé.** `POST /api/control-ticket` với `{"cluster","bot","key"}`; `key` chỉ có khi nối lại. Trả
+`{"ticket","key","watch_ticket","expires_in":60}`.
+
+- Vé điều khiển nằm trong kho riêng, tách khỏi vé xem: vé xem gửi trong TAKE, hay vé điều khiển dùng để mở `/watch/`, đều bị từ chối và bị hủy.
+- Vé ngẫu nhiên (`secrets.token_urlsafe(32)`), dùng một lần, sống 60 giây, gắn đúng một cụm, một bot và một `key`.
+- `key` là khóa của lượt điều khiển, dashboard sinh cùng cách. Có `key` trong request thì phải đúng dạng 43 ký tự `[A-Za-z0-9_-]`. Worker so
+  khóa để biết người nối lại có phải người đang giữ không. Không ghi vé hay khóa ra log.
+- Chỉ cấp khi bot online và worker mở kênh xem, như vé xem.
+
+**Chống trang lạ.** Ngoài các luật chung của mọi `POST` (`Host` trong danh sách, `Content-Type`, form token):
+
+- `/api/control-ticket` bắt buộc có `Origin` và trùng `Host`. Các lệnh khác cho phép thiếu `Origin`, lệnh này thì không.
+- `/watch/<bot>` vẫn cho phép thiếu `Origin` để xem. TAKE trên kết nối mở mà không có `Origin`, hoặc khác `Host`, nhận `invalid_ticket`.
+- Trang xem giữ `frame-ancestors 'none'`, nên trang lạ không nhúng được để lừa bấm nút.
+
+**Cầu WebSocket** (`watch.py`, `bridge`). Trước đây mọi dữ liệu trình duyệt gửi lên bị bỏ. Nay:
+
+- Mỗi message nhị phân phải là đúng một bản ghi loại 16–19. Message chữ, message bị cắt nhiều khung, độ dài không khớp, loại khác, hoặc PACKET
+  dài hơn 16384 byte: đóng với mã 1002.
+- HELLO, PACKET, RETURN chuyển nguyên cho hub. PACKET trước khi có TAKE thành công của chính kết nối này thì bỏ, không chuyển.
+- TAKE: đổi vé lấy `key`, rồi gửi hub `<KTM_BOT_CONTROL_KEY>\n<key>\n<by>`; `by` là `address()`. Vé sai thì dashboard tự trả bản ghi loại 4 với
+  `event = state`, `state = bot`, `mine = false`, `code = invalid_ticket`; kênh xem vẫn mở. Không bao giờ chuyển nội dung TAKE của trình duyệt cho hub.
+- Hàng đợi tới hub quá 1 MiB thì đóng kết nối: worker đang không đọc.
+
+**Khóa với worker.** Hub nghe ở loopback và không có đăng nhập, nên tiến trình khác trên cùng máy cũng nối được. Dashboard đặt
+`KTM_BOT_CONTROL_KEY` cho worker lúc bật, bằng HMAC-SHA256 (dạng hex) của chuỗi `ktm-control:<mã cụm>` với khóa `KTM_ADMIN_TOKEN`. Tính lại được
+nên dashboard khởi động lại không phải khởi động lại worker. Worker cũ, hoặc worker bật tay thiếu biến này, trả `disabled`.
+
+**Trang host.** `/watch-page/<bot>` đặt thêm `window.watchControl` bằng script có nonce:
+
+- `request()`: đọc `/api/session` lấy form token, gọi `/api/control-ticket` kèm `key` đang nhớ, đặt `state` thành `"pending"` rồi `"ready"` hoặc
+  `"error"`. Đang `"pending"` thì gọi lại không có tác dụng.
+- Trường đọc được: `state`, `ticket`, `watchTicket`, `error` (câu tiếng Việt từ API). `key` nhớ trong biến của trang, không lưu vào máy: tải lại
+  trang là mất chỗ, phải chờ hết hạn giữ chỗ.
+
+**Client dòng lệnh.** `scripts/control_client.py` nói đúng giao thức trên qua dashboard, để thử khi chưa có client đồ họa:
+
+```sh
+python3 scripts/control_client.py http://127.0.0.1:9196 <cụm> <bot>
+python3 scripts/control_client.py http://127.0.0.1:9196 <cụm> <bot> --run "take; near; talk; return"
+```
+
+Có `take`, `return`, `near`, `move`, `attack`, `talk`, `say`, `buy`, `raw`, `drop` (giả mất mạng); gõ `help` để xem hết. Đi theo đường thẳng, không
+tránh vật cản. Thoát kiểu nào cũng trả nhân vật; bị kill thì worker tự trả sau `link_grace_ms`. Chạy lại chương trình là một lượt mới vì khóa
+chỉ nằm trong bộ nhớ. `--insecure` dùng cho dashboard https có chứng chỉ tự ký.
+
+**Hiện trên dashboard.** Đọc các dòng `bot-control=` trong log worker (`collector.py`), như các dòng `bot-session=`. Mỗi bot trong
+`/api/state` và `/api/bot` có thêm hai trường, `null` khi không có:
+
+- `control`: `{"state","by","since","linked"}`, `state` là `yielding`, `human` hoặc `returning`;
+- `control_last`: `{"code","text","at"}` của lượt gần nhất đã kết thúc hoặc bị từ chối, `text` là câu trong `kControlTexts`.
+
+Giao diện:
+
+- Danh sách bot và trang chi tiết: nhãn "Người đang điều khiển" kèm IP và từ lúc nào; đang chờ bot nhường thì "Đang nhường"; mất kết nối thì
+  "Người điều khiển mất kết nối".
+- Trang chi tiết: lượt gần nhất kết thúc lúc nào, vì sao (câu trong `kControlTexts`).
+- **Tạm dừng**, **Rút**, **Dừng** lúc có người điều khiển: hỏi lại "Có người đang điều khiển bot này. Dừng sẽ ngắt người đó." rồi mới gửi.
+- Bot khởi động lại, hoặc có dòng `bot-session=logout`, `bot-stopped=`: xóa nhãn.
+
+Ghi đầu ra chuẩn cho mỗi lần cấp vé, TAKE và kết thúc: bot, IP, kết quả.
+
+## Trang tải bản client (KiemTheMobile#312)
+
+Trang `/client` (nút **Bản client** trên trang chính) cho tester tải APK nội bộ về cài. Trang chỉ để xem và tải: đăng, ngừng dùng và ghim đều bằng lệnh trên máy chạy dashboard. Ai mở được trang này cũng mở được trang điều khiển bot.
+
+Cấu hình khóa `client_releases`, rồi khởi động lại dashboard. Không có khóa này thì nút ẩn và trang báo "Chưa cấu hình".
+
+| Khóa con | Ý nghĩa |
+|---|---|
+| `dir` | Thư mục kho, tính từ thư mục config. Lệnh đăng tự tạo |
+| `package` | Tên gói bắt buộc của APK |
+| `signer_sha256` | SHA-256 của chứng chỉ ký, 64 ký tự hex. APK phải ký bằng đúng chứng chỉ này |
+| `build_tools` | Thư mục build-tools của Android SDK, có `aapt` và `apksigner` (cần Java) |
+| `keep` | Số bản gần nhất được giữ, mặc định 20 |
+
+Đăng một bản:
+
+```sh
+python3 scripts/dashboard/client_release.py --config /đường/dẫn/config.json publish \
+  --apk Wayfarer-Android.apk --commit <SHA 40 ký tự> --server "test 175" \
+  --notes-file can-thu.txt --ticket 312 313
+```
+
+Ghi chú ngắn thì dùng `--notes "..."`. Trang thấy bản mới ngay, không cần khởi động lại. Lệnh từ chối, in lý do và trả mã khác 0 khi APK sai tên gói, sai chữ ký, `versionCode` không cao hơn mọi bản từng đăng (kể cả bản đã dọn), hoặc thiếu commit, ghi chú, server.
+
+Các lệnh khác, `<mã>` là `versionCode`:
+
+```sh
+client_release.py --config … list
+client_release.py --config … withdraw <mã> --reason "Văng khi vào map"
+client_release.py --config … restore <mã>
+client_release.py --config … pin <mã>
+client_release.py --config … unpin <mã>
+```
+
+- Bản ngừng dùng vẫn hiện trên trang kèm lý do, nhưng tải thì nhận 410. Bản mới nhất còn dùng được luôn ở trên cùng.
+- Mỗi lần đăng xong, lệnh dọn các bản nằm ngoài `keep` bản gần nhất, trừ bản đã ghim. Thư mục có file lạ thì bỏ qua và báo.
+- Mỗi bản là thư mục `<mã>/` gồm `client.apk` và `release.json`. `highest.json` nhớ mã cao nhất, đừng xóa.
+- API: `GET /api/client-releases` trả danh sách và mã QR theo địa chỉ đang mở. `GET` hoặc `HEAD /client/apk/<mã>` tải APK, có `ETag` (SHA-256) và `Range` một khoảng để trình duyệt tải tiếp.
 
 ## Trace từng bot
 
@@ -212,4 +326,4 @@ mô tả bản đã cài theo contract này.
 python3 tests/dashboard_test.py <đường dẫn ktmbot-manager> <đường dẫn ktmbot-worker>
 ```
 
-CTest chạy cùng bộ test này với tên `dashboard`.
+CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản client có test riêng, không cần Android SDK: `python3 tests/client_release_test.py` (CTest: `client_release`).

@@ -37,6 +37,7 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 # Gốc (worker_app.cpp) nạp GameData (libs/gametypes) rồi đưa vào worker.
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
+
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")
@@ -60,8 +61,14 @@ if(BUILD_TESTING)
   # Tiêu chí xong của contract nhật ký từng bot: Source đọc nhật ký, API, giao diện, worker thật ghi nhật ký.
   add_test(NAME dashboard_journal_criteria COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_journal_test.py" "$<TARGET_FILE:ktmbot-manager>" "$<TARGET_FILE:ktmbot-worker>")
   add_test(NAME dashboard_watch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_test.py")
+  add_test(NAME dashboard_control_criteria COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_control_test.py")
+  # Điều khiển bot qua đúng đường thật: client dòng lệnh, dashboard, worker thật, server game giả đọc từng byte.
+  add_test(NAME control_end_to_end COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/control_end_to_end_test.py" "$<TARGET_FILE:ktmbot-worker>")
+  set_tests_properties(control_end_to_end PROPERTIES TIMEOUT 180)
   # Dashboard nghe https:// (tls_cert/tls_key): trang xem live dùng wss, cổng http vẫn dùng ws.
   add_test(NAME dashboard_https COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_https_test.py")
+  # Trang tải bản client (KiemTheMobile#312): lệnh đăng/ngừng dùng/ghim với SDK giả, API tải APK, mã QR.
+  add_test(NAME client_release COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/client_release_test.py")
   # Đọc log worker theo định dạng hiện tại (main-hunt=HIT skill=, main-route=PLAN, behavior-config=...), mẫu log thật.
   add_test(NAME worker_log COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_log_test.py")
   # Contract config hành vi (config/README.md): schema đúng tập con đã chốt, không có giá trị mặc định.
@@ -160,6 +167,9 @@ if(BUILD_TESTING)
   add_ktmbot_gameplay_test(s4_brain tests/gameplay/s4_brain.cpp)
   target_link_libraries(ktmbot-s4_brain-test PRIVATE ktmbot_gameplay)
   target_compile_definitions(ktmbot-s4_brain-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+  add_ktmbot_gameplay_test(gameplay_control_criteria tests/gameplay/control_criteria.cpp)
+  target_link_libraries(ktmbot-gameplay_control_criteria-test PRIVATE ktmbot_gameplay)
+  target_compile_definitions(ktmbot-gameplay_control_criteria-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
   # KiemTheMobile#279: xông tới (45016), khinh công (45020) qua WorldProjection, xung 112, Hunter và Mover thật.
   add_ktmbot_gameplay_test(displaced tests/gameplay/displaced_test.cpp)
   target_link_libraries(ktmbot-displaced-test PRIVATE ktmbot_gameplay)

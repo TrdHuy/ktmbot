@@ -14,7 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from behavior import follow, searching
+from behavior import follow, mount_need, searching
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -25,6 +25,30 @@ ONLINE = re.compile(r'async-bot-online=PASS bot=(\S+) role=(\d+) level=(\d+) map
 # Nhật ký vòng đời phiên (src/worker/AGENTS.md): lần ra khỏi game gần nhất của bot, kèm ai/cái gì gây ra.
 SESSION_END = re.compile(r'bot-session=(?:logout|login-failed) bot=(\S+).*? cause=(\S+) code=(-?\d+).*? reason="(.*)"')
 SESSION_START = re.compile(r'bot-session=login-start bot=(\S+)')
+# Người điều khiển bot (#294; src/worker/AGENTS.md, bảng dòng log của mục cùng tên). Mọi dòng khác của bot-control là kết thúc lượt.
+CONTROL = re.compile(r'bot-control=([a-z-]+) bot=(\S+) by=(\S*)(?:.*? code=([a-z_]+))?')
+CONTROL_OPEN = {'yielding': ('yielding', True), 'human': ('human', True), 'link-lost': ('human', False), 'link-back': ('human', True),
+                'returning': ('returning', None)}
+# Câu cho người chơi và người vận hành, chép từ kControlTexts (contract/control.hpp); tests/watch_control_test.py giữ cho khớp.
+CONTROL_TEXTS = {
+    'taken': 'Người khác đang điều khiển nhân vật này.',
+    'busy': 'Bot chưa làm xong việc đang dở. Hãy bấm Điều khiển lại sau ít giây.',
+    'stopping': 'Bot đang được cho dừng.',
+    'not_in_game': 'Nhân vật chưa vào game.',
+    'quarantined': 'Bot còn thao tác chưa rõ kết quả. Hãy gỡ trên dashboard trước.',
+    'invalid_ticket': 'Yêu cầu điều khiển đã hết hạn. Hãy bấm Điều khiển lại.',
+    'disabled': 'Bot này chưa bật tính năng điều khiển.',
+    'released': 'Đã trả nhân vật lại cho bot.',
+    'idle': 'Đã trả lại cho bot vì lâu không có thao tác.',
+    'link_lost': 'Đã trả lại cho bot vì mất kết nối quá lâu.',
+    'stopped': 'Bot đã được cho dừng nên lượt điều khiển kết thúc.',
+    'session_ended': 'Nhân vật đã mất kết nối với game.',
+    'forbidden': 'Không dùng được lệnh này khi đang điều khiển bot.',
+    'malformed': 'Lệnh vừa rồi không hợp lệ nên không được gửi.',
+    'changing_map': 'Đang chuyển bản đồ, hãy đợi một chút.',
+    'too_fast': 'Thao tác quá nhanh, một số lệnh không được gửi.',
+    'not_controller': 'Bạn đang chỉ xem. Hãy bấm Điều khiển trước.'}
+CONTROL_OVER = re.compile(r'bot-(?:session=(?:logout|login-start) bot=|stopped=)(\S+)')
 # Dòng cho biết bot đang ở map nào: lúc vào game, mỗi lần đổi map (to=) và lúc ra khỏi game. Dòng sau cùng thắng.
 MAP_LINE = r'(?:async-bot-online=PASS|bot-session=(?:login-ok|map-change|logout)) bot=(\S+)[^"\n]*? (?:map|to)=([1-9]\d*)'
 PLACE, PLACES = re.compile(MAP_LINE), re.compile(('^' + MAP_LINE).encode(), re.M)
@@ -112,7 +136,9 @@ class Log:
 
     def reset_facts(self):
         self.online, self.ended, self.named = {}, {}, False
+        self.mount = {}     # bot -> còn thiếu gì để mua ngựa (KiemTheMobile#287)
         self.blocked = {}   # bot -> lý do chính tuyến đứng yên và từ lúc nào (#249)
+        self.control, self.control_last = {}, {}   # bot -> lượt điều khiển đang có; lượt gần nhất đã kết thúc hoặc bị từ chối
         self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
         self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
@@ -181,6 +207,8 @@ class Log:
             self.searching.pop(match[1], None)
             self.selling.pop(match[1], None)
         if owner:
+            if text.startswith('main-mount='):
+                self.mount[owner] = mount_need(text)
             old = self.blocked.get(owner, {}).get('reason')
             reason, self.selling[owner] = follow((old, self.selling.get(owner)), text)
             if reason is None:
@@ -195,13 +223,33 @@ class Log:
         match = SESSION_END.match(text)
         if match:
             self.ended[match[1]] = {'cause': match[2], 'code': int(match[3]), 'reason': match[4]}
+        match = CONTROL.match(text)
+        if match:
+            self.controlled(match, int(at * 1000) if at else None)
+        match = CONTROL_OVER.match(text)
+        if match:
+            self.control.pop(match[1], None)
         if text.startswith(('manager-ready=', 'worker-ready=')):
             self.failures.clear()
+            self.control.clear()
         if FAILURE.match(text):
             self.failures.append(text)
         self.sequence += 1
         # An unstamped line gets a time only when it was seen arriving.
         self.lines.append((self.sequence, at, text, owner))
+
+    def controlled(self, match, at):
+        what, bot, by, code = match.groups()
+        if what in CONTROL_OPEN:
+            state, linked = CONTROL_OPEN[what]
+            now = self.control.get(bot)
+            if not now or now['by'] != by or what in ('yielding', 'human'):
+                now = {'since': at}
+            self.control[bot] = {'state': state, 'by': by, 'since': now['since'], 'linked': now.get('linked', True) if linked is None else linked}
+            return
+        self.control_last[bot] = {'code': code or '', 'text': CONTROL_TEXTS.get(code, ''), 'at': at}
+        if code != 'taken':   # người thứ hai bị từ chối không đụng tới người đang giữ
+            self.control.pop(bot, None)
 
     def recall_maps(self, bots):
         """Map cuối của những bot mà phần đuôi đã đọc không nhắc tới. Chỉ quét một lần sau khi mở file."""
@@ -401,6 +449,9 @@ class Source:
             item['state'] = self.state(item)
             item['stale'] = self.stale(item)
             item['blocked'] = worker.blocked.get(bot) if item['state'] == 'online' else None
+            item['control'] = worker.control.get(bot) if item['owned'] else None
+            item['control_last'] = worker.control_last.get(bot)
+            item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
             item['searching'] = worker.searching.get(bot) if item['state'] == 'online' else None
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)

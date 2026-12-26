@@ -51,6 +51,9 @@ public:
             ==ktmcore::session::ReportResult::ok;
     }
 
+    // Người điều khiển bot vừa gửi gói đi: gói 112 thay thế và snapshot dùng vị trí này tới khi có gói server kế tiếp.
+    void place(std::int64_t x,std::int64_t y){report_.x=x;report_.y=y;}
+
     void observe(const ktmcore::serialization::Frame& frame,
                  std::int64_t frame_ms, std::int64_t wall_ms) {
         if (frame.command==32767)

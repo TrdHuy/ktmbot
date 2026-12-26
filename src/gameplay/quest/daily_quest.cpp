@@ -293,6 +293,11 @@ TickResult DailyQuest::tick(GameIo& io){
         block("activity switched off");return TickResult::idle;
     }
     if(now<pause_until_)return TickResult::idle;
+    // Như chính tuyến: việc săn chưa kịp báo cho Sống sót thì nghỉ một nhịp quyết định, để nó xét mua thức ăn trước khi sang map săn.
+    if(const auto f=focus();f&&!f->ready&&f->db_id!=told_&&(f->target==contracts::QuestTarget::kill_monster||f->target==contracts::QuestTarget::monster_drop)){
+        told_=f->db_id;
+        if(!spawns_on(*data_,int(view.server_state->character.role.number(12)),quest_of(f->task)->target_id))return TickResult::idle;
+    }
     return decide(io);
 }
 void DailyQuest::observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io){

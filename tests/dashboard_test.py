@@ -203,6 +203,25 @@ class SourceTest(unittest.TestCase):
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertEqual(page.count('blockedText(b'), 2)   # hàng trong bảng và ô Trạng thái ở trang chi tiết
 
+    def test_bot_without_a_horse_says_what_it_lacks(self):
+        # KiemTheMobile#287: dòng main-mount=NEED mới nhất của bot, tới khi READY.
+        add_bot(self.db, 'a', 7)
+        at = lambda text: f'{text} at=2026-12-26T16:04:10.000+0700 bot=a'
+        need = 'main-mount=NEED item=3459 price=2400 have=1481 short=939 prestige=0 prestige-need=21 bound=46904 bound-need=11000 reason='
+        self.write_log(self.online_line('a', 6), at(need + 'prestige'))
+        self.assertEqual(self.bot('a')['mount'], 'Chưa có ngựa: thiếu 939 bạc thường (giá 2400, đang có 1481); '
+                                                 'cần 21 uy danh để đổi bạc khóa, đang có 0')
+        self.write_log(at(need + 'bound_silver'), mode='a')
+        self.assertIn('cần 11000 bạc khóa để đổi, đang có 46904', self.bot('a')['mount'])
+        self.write_log(at('main-mount=NEED item=3459 price=2400 have=3000 short=0 reason=far'), mode='a')
+        self.assertEqual(self.bot('a')['mount'], 'Chưa có ngựa: đủ tiền; tiệm Ngựa hoặc Chủ Thương Hội ngoài tầm đi mua')
+        self.write_log(at('main-mount=NEED hỏng'), mode='a')
+        self.assertIsNone(self.bot('a')['mount'])
+        self.write_log(at(need + 'prestige'), at('main-mount=READY'), mode='a')
+        self.assertIsNone(self.bot('a')['mount'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('mountText(b'), 2)
+
     def test_full_bag_says_slots_and_whether_selling(self):
         # KiemTheMobile#284: dòng log thật của kttcd55374 (QA 175), rồi các dòng Outfitter báo có bán được không.
         add_bot(self.db, 'kttcd55374', 7)

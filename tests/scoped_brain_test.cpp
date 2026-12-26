@@ -37,6 +37,8 @@ struct Inner final : c::Brain {
         seen("socket_closed");
         CHECK(old.bot_id == "bot1" && now == 9);
     }
+    void yield_control(bool on) override { seen("yield_control"); CHECK(on); }
+    void control_returned(const c::GameIo& io) override { seen("control_returned"); CHECK(io.now_ms == 7); }
 };
 }  // namespace
 
@@ -75,6 +77,10 @@ int main() {
 
     for (const char* name : {"tick", "observe", "interrupted", "status", "set_behavior_config", "activity", "scene_pulse_allowed",
                              "role_loaded", "region_entry", "region_entered", "judge_intent", "socket_closed"})
+        if (calls[name] != 1) { ++failures; std::cerr << "FAIL: " << name << " tới bộ não " << calls[name] << " lần\n"; }
+    brain.yield_control(true);
+    brain.control_returned(io);
+    for (const char* name : {"yield_control", "control_returned"})
         if (calls[name] != 1) { ++failures; std::cerr << "FAIL: " << name << " tới bộ não " << calls[name] << " lần\n"; }
     CHECK(!ktmbot::current_bot.id);   // ra khỏi lời gọi thì bỏ mã bot
     if (failures) return 1;

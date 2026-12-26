@@ -8,7 +8,8 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 
 ## Contract cung cấp
 
-`make_survival(data, ports)` trả `Survival`.
+`make_survival(data, ports, previous)` trả `Survival`. `previous` là bản đang dùng trước khi người điều khiển trả nhân vật (KiemTheMobile#294):
+chép bảng hồi sinh server đã mở và hạn mức hồi sinh, không chép gì khác. `end_rest(io)` đứng dậy sớm khi đang ngồi hồi.
 
 Config hành vi (contract `config/README.md`): Survival override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
@@ -29,7 +30,8 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 | `supply_buy_choice` | `cheapest`/`strongest`: mua món rẻ nhất/hồi nhiều nhất trong `offers` (bằng nhau thì rẻ hơn) |
 | `decision_ms`, `reply_ms` | nhịp quyết định, chờ server |
 
-Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) theo các khóa trên. Kiểm hồi phục so cả nhiệm vụ, tiến độ trong focus. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
+Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) theo các khóa trên. Hồi sinh, ngồi hồi được xác nhận bằng máu, map, tư thế server
+báo. Cấp, kinh nghiệm, bạc, túi, tiến độ đổi trong lúc chờ thì chỉ ghi `changed=` vào log và nhật ký, không phải lỗi. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
 
 Hết hạn chờ trong phiên (KiemTheMobile#283), không dừng bot: ăn, uống thì đếm món trong túi; mất một là đã dùng, còn nguyên là server
 từ chối, dùng lại. Hồi sinh, ngồi thì để bộ não đối chiếu theo máu, nhịp sau tính lại (hồi sinh trong `revive_max`, `revive_per_hour`).
@@ -51,7 +53,7 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
 - Ngồi hồi: như cũ; `MapInfo::sit_heal_hp` chỉ để ghi log, không chặn. Ngưỡng ở khóa `sit_hp_percent`,
   `sit_timeout_ms`, `sit_entry_settle_ms`; loại map ở `sit_map_types` (không còn hàm `safe_map` viết cứng).
 - Bình: `consumables(data)` có `food == false`, `min_level <= cấp`, `usable_here(data, map, item)`; uống khi máu
-  (nội lực) dưới `potion_hp_percent` (`potion_mp_percent`) và chưa có buff đó; mua lại qua Buyer
+  (nội lực) dưới `potion_hp_percent` (`potion_mp_percent`) và chưa có buff của loại bình đó; mua lại qua Buyer
   (`PurchaseGoal{item, ...}` lấy currency từ `offers`). Giới hạn `potion_max_uses`, `potion_reply_ms`.
 - Thức ăn: `consumables(data)` có `food == true`, `min_level <= cấp`, `usable_here`; ăn khi chưa có buff thức ăn nào
   trong `recovery_buffs(data)`; chọn món trong túi theo `supply_use_choice`, không có thì mua theo `supply_buy_choice`
@@ -64,6 +66,10 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
   Mặc định `potion_mp_percent` giữ 0 (owner chốt ở #86: thức ăn hợp cấp lo hồi nội lực; ca nghiệm thu hết nội lực vì
   cố ý tắt "Tự ăn"); chỉ uống và mua bình nội lực khi người vận hành đặt `potion_mp_percent` > 0. Hunter tự đánh
   thường khi thiếu nội lực (AGENTS combat), Survival không cần biết Hunter.
+  Đang có buff thức ăn vẫn uống (KiemTheMobile#308). Thiếu cả hai thì máu trước, rồi nội lực; buff bình máu và bình nội lực là hai
+  buff riêng, server cộng dồn mỗi 500 ms, nên loại này không chờ loại kia. Xác nhận: túi mất đúng một bình và một nhịp 166 hồi
+  nhiều hơn mức của các buff đang có (`lifegrow_v`, `managrow_v`), hoặc đã đầy. Nội lực luôn so từng nhịp vì đòn đánh còn tiêu;
+  hết thời gian buff bình mà không nhịp nào vượt thì đóng theo túi, không chờ tới `potion_reply_ms`.
   - Tiêu chí xong của PR cài đặt: `tests/mana_criteria_test.cpp` (`module_gameplay_survival_mana_criteria`) đạt, bỏ
     điều kiện `KTMBOT_MANA_CRITERIA` cho test này; `survival_test.cpp` vẫn đạt.
 - Click vật phẩm theo `Ports::clicks` (khoảng cách `item_click_ms`, `minimum` 500 trong schema vì `KTGlobal.cs:305`).

@@ -48,7 +48,7 @@ class RecoverySession {
         for(auto byte:value)out<<std::setw(2)<<unsigned(byte);
         return out.str();
     }
-    // Việc hoạt động đang làm (ActivityFocus): hồi phục không được làm đổi nhiệm vụ hay tiến độ.
+    // Việc hoạt động đang làm (ActivityFocus), ghi vào nhật ký trước và sau khi hồi phục.
     std::string focus_="task=0;progress=0;db=0";
     std::optional<std::string> context(const contracts::CoreStateView& view)const{
         if(!view.fresh_for(view.session))return {};
@@ -75,6 +75,15 @@ class RecoverySession {
         return "level="+std::to_string(values[0])+";xp="+std::to_string(values[1])+";silver="+
             std::to_string(values[2])+";bound="+std::to_string(values[3])+";"+focus_+";bag-sha="+digest(bag);
     }
+    // "xp:10>25,bag-sha:<cũ>><mới>": thứ khác nhau giữa hai ảnh chụp cùng khóa; rỗng khi y như cũ.
+    static std::string changes(const std::string& before,const std::string& after){
+        std::istringstream a(before),b(after);std::string old,now,out;
+        while(std::getline(a,old,';')&&std::getline(b,now,';')){
+            const auto at=old.find('=');
+            if(old!=now)out+=(out.empty()?"":",")+old.substr(0,at)+":"+old.substr(at+1)+">"+now.substr(at+1);
+        }
+        return out;
+    }
     void block(std::string why){
         if(last_reason_!=why){last_reason_=std::move(why);std::cout<<"main-recovery=BLOCKED reason="<<last_reason_<<"\n"<<std::flush;}
     }
@@ -87,21 +96,24 @@ class RecoverySession {
                     action.request.session,why+"; no replay",false);
             },*pending_);
         }
-        failed_=true;std::cout<<"main-recovery=FAIL reason="<<why<<"\n"<<std::flush;
+        failed_=true;last_reason_=why;std::cout<<"main-recovery=FAIL reason="<<why<<"\n"<<std::flush;
     }
     bool complete(const contracts::CoreStateView& view,const QaFinishIntent& finish){
         if(!pending_)return false;
-        auto after=context(view);
-        if(!after||*after!=before_context_){fail("recovery changed quest, bag or balances",finish);return false;}
+        // Hành động đã tự xác nhận bằng máu, map, tư thế server báo. Cấp, kinh nghiệm, bạc, túi, tiến độ vẫn đổi hợp lệ trong lúc chờ
+        // (quái chết muộn, bình vừa uống, lệnh đang bay của module khác): chỉ ghi lại, không làm hỏng hồi phục.
+        const auto after=context(view);
+        const auto changed=after?changes(before_context_,*after):std::string("unreadable");
         bool ok=std::visit([&](auto& action){
             return finish&&finish({action.request,contracts::RequestPhase::confirmed,true,true},view.session,
-                "server "+*after+action.receipt_fields(),false);
+                "server "+after.value_or("context=unreadable")+action.receipt_fields()+(changed.empty()?"":";changed="+changed),false);
         },*pending_);
         if(!ok){fail("recovery journal receipt rejected",finish);return false;}
         const bool revive=std::holds_alternative<Revive>(*pending_);
         std::cout<<"main-recovery=CONFIRMED kind="<<(revive?"town-revive":"sit")
                  <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation
-                 <<" map="<<view.server_state->character.role.number(12)<<"\n"<<std::flush;
+                 <<" map="<<view.server_state->character.role.number(12)
+                 <<(changed.empty()?"":" changed=")<<changed<<"\n"<<std::flush;
         pending_.reset();before_context_.clear();last_reason_.clear();misses_=0;retry_at_=0;return true;
     }
     // Hết hạn chờ mà phiên còn sống (KiemTheMobile#283): đóng chưa rõ, bộ não đối chiếu theo máu server báo (judge_live), nhịp sau
@@ -122,6 +134,7 @@ public:
     struct Tick {bool handled=false;};
     bool active()const{return pending_.has_value();}
     bool failed()const{return failed_;}
+    const std::string& reason()const{return last_reason_;}
     // MainQuest calls this on every fresh role bind, even if the authority
     // fields repeat. The first valid online tick starts the delay, after the
     // owning socket has queued normal C124. Never erase an admitted action.
@@ -149,6 +162,16 @@ public:
     void interrupted(const QaFinishIntent& finish){
         rebound();
         if(pending_)fail("connection lost with pending recovery",finish);
+    }
+    // Bản mới trong cùng phiên: hạn mức hồi sinh đã dùng vẫn tính.
+    void keep_limits(const RecoverySession& old){revive_attempts_=old.revive_attempts_;revive_times_=old.revive_times_;}
+    // Nhường nhân vật cho người (KiemTheMobile#294): bỏ lượt ngồi đang chờ, đóng như lúc hết giờ nhưng không tính là một lần ngồi hụt.
+    void end_sit(const QaFinishIntent& finish){
+        if(failed_||!pending_||!std::holds_alternative<Sit>(*pending_)||!finish)return;
+        const auto request=std::get<Sit>(*pending_).request;
+        if(!finish({request,contracts::RequestPhase::indeterminate,false,false},request.session,"recovery cut short; no replay",false))return;
+        std::cout<<"main-recovery=CUT kind=sit\n"<<std::flush;
+        pending_.reset();before_context_.clear();rebound();
     }
     // Operator behavior: revival on/off and a rolling one-hour budget (negative: policy budget only).
     void limit_revives(bool enabled,int per_hour){revive_enabled_=enabled;revive_per_hour_=per_hour;}

@@ -8,6 +8,7 @@
 #include "quest_hunt.hpp"
 #include "search.hpp"
 #include "terrain.hpp"
+#include <ktmcore/gameplay/motion.hpp>
 #include <algorithm>
 #include <iostream>
 #include <charconv>
@@ -27,7 +28,7 @@ template<class... A> void trace(const GameIo& io,std::string_view kind,const A&.
 namespace geo=ktmcore::gameplay;
 
 // spawns: tâm vùng đi được (đích đi tới); areas: mọi vùng xuất hiện của quái ở map đó (để biết bot có đang ở trong bãi).
-struct HuntResource {BasicAttackRule rule;std::vector<geo::Position> spawns;std::vector<contracts::SpawnArea> areas;};
+struct HuntResource {BasicAttackRule rule;std::vector<geo::Position> spawns;std::vector<contracts::SpawnArea> areas;int level=0;};
 
 class BasicHunter final : public Hunter {
     struct Pending {
@@ -40,6 +41,7 @@ class BasicHunter final : public Hunter {
         HuntReceipt hit;
     };
     Mover& mover_;
+    Rider* rider_;   // nullptr: không có thú cưỡi
     std::shared_ptr<const contracts::GameData> data_;
     // Config hành vi (config/README.md): đọc ở mỗi quyết định, không chép ra biến có giá trị mặc định.
     std::shared_ptr<const contracts::BehaviorConfig> config_;
@@ -115,6 +117,11 @@ class BasicHunter final : public Hunter {
     // Server gán cứng 600 cho mọi quái và bỏ qua SeekRange trong Monsters.xml (MonsterManager.cs:251), nên không đọc được từ
     // GameData. Luật của server, không phải ngưỡng hành vi của bot.
     static constexpr float monster_leash=600;
+    // Quái đánh được từ xa nhất bao nhiêu: cấp 50 trở lên có chiêu tầm 520, dưới đó chỉ đòn 80 (KTMonsterAI_ScriptDefault.cs:44-75,
+    // 183-235). Server viết cứng, không có trong GameData.
+    static constexpr float monster_reach(int level){return level>=50?520:80;}
+    // Không tới được tầm chiêu mạnh hơn của con này: tới hết hạn thì đánh bằng chiêu đang trong tầm.
+    geo::ActorId stay_actor_=0;std::uint64_t stay_until_=0;
     std::string reason_,last_block_;
     contracts::SessionIdentity bound_;
 
@@ -296,7 +303,7 @@ class BasicHunter final : public Hunter {
         if(!attack||!info||!Terrain::usable(*info)||!info->allow_attack)return nullptr;
         for(const auto& s:data_->spawns(monster)){
             if(s.map!=map||(!s.ordinary&&!special)||s.monster!=monster)continue;
-            HuntResource h{{s.map,attack->id,monster,attack->range,attack->min_level},{},s.areas};
+            HuntResource h{{s.map,attack->id,monster,attack->range,attack->min_level},{},s.areas,s.level};
             if(!h.rule.valid())continue;
             auto grid=terrain(map);
             for(const auto& a:s.areas){
@@ -316,7 +323,7 @@ class BasicHunter final : public Hunter {
         });
     }
     // Một kỹ năng ứng viên cho đòn kế tiếp.
-    struct Candidate { int id=0,range=0,type=5,weapon=0,max_level=1,require=0; LearnedRow learned; };
+    struct Candidate { int id=0,range=0,type=5,weapon=0,max_level=1,require=0; bool plain=false; LearnedRow learned; };   // plain: đòn thường
     // Trạng thái server báo đủ để biết kỹ năng nào dùng được (contract CastContext).
     CastContext cast_context(const ktmcore::session::World& world,const std::vector<LearnedRow>& learned,std::int64_t role_id)const{
         CastContext ctx;const auto& role=world.character.role;
@@ -346,6 +353,7 @@ class BasicHunter final : public Hunter {
         }
         return ctx;
     }
+    bool horse_limited(int skill)const{const auto* def=data_->skill(skill);return def&&def->horse_limit;}
     // attack_skills + đòn thường theo loại vũ khí (kỹ năng đã học không thuộc nhánh nào, WeaponLimit đúng Category
     // vũ khí: SkillData 1..6) trước đòn thường GameData, vì cầm vũ khí thì đòn tay không bị từ chối (14).
     // Thứ tự theo khóa hunt_skill_order: strongest là attack_skills; route_order xếp kỹ năng nhánh theo thứ tự trong
@@ -368,14 +376,15 @@ class BasicHunter final : public Hunter {
             auto end=basic&&!ids.empty()&&ids.back()==basic->id?ids.end()-1:ids.end();
             std::stable_sort(ids.begin(),end,[&](int a,int b){return rank(a)<rank(b);});
         }
+        std::vector<int> extra;
         if(ctx.weapon_category>0&&ctx.weapon_category!=11){
             std::set<int> routed;
             for(const auto& f:data_->factions())for(const auto& r:f.routes)routed.insert(r.skills.begin(),r.skills.end());
-            std::vector<int> extra;
             for(const auto& l:learned){
                 const auto* def=data_->skill(l.id);
                 if(!def||routed.contains(l.id)||(basic&&basic->id==l.id)||!def->damage||!def->target_enemy||
-                   def->type==3||def->type==-1||def->aura||def->weapon_limit!=ctx.weapon_category)continue;
+                   def->type==3||def->type==-1||def->aura||def->weapon_limit!=ctx.weapon_category||
+                   (def->horse_limit&&ctx.riding))continue;
                 if(std::find(ids.begin(),ids.end(),l.id)==ids.end())extra.push_back(l.id);
             }
             auto at=basic&&!ids.empty()&&ids.back()==basic->id?ids.end()-1:ids.end();
@@ -386,6 +395,7 @@ class BasicHunter final : public Hunter {
             auto row=std::find_if(learned.begin(),learned.end(),[&](const auto& l){return l.id==id;});
             if(row==learned.end())continue;   // server chưa báo đã học (45000): không dùng
             Candidate c;c.id=id;c.learned=*row;
+            c.plain=(basic&&basic->id==id)||std::find(extra.begin(),extra.end(),id)!=extra.end();
             if(const auto* def=data_->skill(id)){
                 c.range=def->range;c.type=def->type>0?def->type:5;c.weapon=def->weapon_limit;
                 c.max_level=std::max(def->max_level,1);c.require=def->require_level;
@@ -455,10 +465,19 @@ class BasicHunter final : public Hunter {
     }
     bool skill_ready(const ktmcore::state::Entity& role,const Candidate& c,std::uint64_t now){
         if(now<action_until_||now<results_until_||(attacked_at_&&now<attacked_at_+strike_gap(role,c.id)))return false;
+        return rested(c,now);
+    }
+    // Chỉ xét hồi chiêu của chính kỹ năng, như SkillManager.IsSkillCooldown của client; chưa xét cổng tốc đánh chung.
+    bool rested(const Candidate& c,std::uint64_t now){
         auto& cd=cooldowns_[c.id];
         if(auto at=cast_at_.find(c.id);at!=cast_at_.end()&&cd.waiting()&&
            now-at->second>std::max<std::uint64_t>(std::uint64_t(c.learned.cooldown),reply_ms()))cd.give_up_update();
         return cd.ready(c.id,c.learned.start,c.learned.cooldown,now);
+    }
+    static std::uint64_t walk_ms(const ktmcore::state::Entity& role,float distance){
+        geo::Motion motion;motion.walking=geo::Motion::should_walk(int(role.number(20)),int(role.number(21)));
+        const auto speed=motion.velocity(int(role.number(50)));
+        return speed>0?std::uint64_t(distance*1000/speed):std::numeric_limits<std::uint32_t>::max();
     }
     static constexpr std::int64_t caster_is_dead=10;   // KTSkillManager.UseSkillResult.Caster_Is_Dead
     static constexpr std::int64_t target_not_in_range=2;   // KTSkillManager.UseSkillResult.Target_Not_In_Range
@@ -773,7 +792,7 @@ class BasicHunter final : public Hunter {
         return goal_&&goal_->kills>0&&goal_->drop_count==0&&kills_>=goal_->kills?TickResult::done:TickResult::working;
     }
 public:
-    BasicHunter(std::shared_ptr<const contracts::GameData> data,Mover& mover):mover_(mover),data_(std::move(data)){
+    BasicHunter(std::shared_ptr<const contracts::GameData> data,Ports ports):mover_(ports.mover),rider_(ports.rider),data_(std::move(data)){
         if(!data_)fail("main quest requires loaded game data");
     }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
@@ -793,6 +812,15 @@ public:
     // Contract trang-bi-theo-cap: từ đòn đầu server nhận vào mục tiêu hiện tại; 0 khi không đánh mục tiêu nào.
     [[nodiscard]] std::uint64_t fight_ms(std::uint64_t now_ms)const override{
         return fight_start_&&now_ms>fight_start_&&!(goal_&&goal_->special)?now_ms-fight_start_:0;
+    }
+    // Contract thú cưỡi: chiêu đứng đầu lúc đứng dưới đất có HorseLimit không.
+    [[nodiscard]] bool needs_foot(const GameIo& io)const override{
+        if(!data_||!config_||!io.view.server_state)return false;
+        const auto learned=learned_rows(*io.view.server_state);
+        if(!learned)return false;
+        const auto ctx=cast_context(*io.view.server_state,*learned,io.view.session.role_id);
+        const auto all=candidates(ctx,*learned);
+        return !all.empty()&&horse_limited(all.front().id);
     }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
@@ -893,11 +921,17 @@ public:
         const auto id=target_.select(scene,view.session,task_id(),map,goal_->monster,
                                    float(config_->integer("hunt_target_radius")));
         const auto* mob=scene.monster(id);
-        const auto ctx=cast_context(world,seen->learned,view.session.role_id);
-        std::vector<Candidate> usable;bool short_any=false;int lead_short=0;
+        auto ctx=cast_context(world,seen->learned,view.session.role_id);
+        // Đang cưỡi mà xuống được ngay: chọn chiêu như đứng dưới đất, tới lúc ra đòn mới xuống. Còn khóa 15 giây thì chỉ dùng chiêu
+        // đánh được trên ngựa (AGENTS.md, "Thú cưỡi").
+        const auto footing=rider_?rider_->footing(io):Footing::ground;
+        const bool mounted=footing==Footing::mounted;
+        ctx.riding=footing!=Footing::ground&&!mounted;
+        std::vector<Candidate> usable;bool short_any=false;int lead_short=0,main_skill=0;   // main_skill: chiêu đứng đầu, kể cả khi đang thiếu nội lực
         const Vitals vitals{role.number(16),role.number(18),role.number(20)};
         for(const auto& c:candidates(ctx,seen->learned)){
             if(auto it=skip_until_.find(c.id);it!=skip_until_.end()&&now<it->second)continue;
+            if(!main_skill)main_skill=c.id;
             // Contract nội lực: bỏ kỹ năng server chắc chắn từ chối vì thiếu sinh lực/nội lực/thể lực (không gửi gói).
             if(const auto code=cast_shortage(*data_,c.id,c.learned.level,c.learned.bonus,vitals)){
                 if(!short_any&&usable.empty()){lead_short=c.id;if(c.id!=low_skill_)log_low(io,c,*code,vitals);}
@@ -922,13 +956,22 @@ public:
         trace(io,"hunt","task=",task_id()," progress=",kills_," visible=",seen->monsters.size()," target=",id,
               " distance=",mob?(here-mob->point).length():-1.f," skill=",lead.id," range=",lead.range);
         std::vector<geo::Position> destinations;
-        // Kỹ năng đầu tiên trong tầm, hết hồi chiêu và được core cho dùng (vũ khí, tầm, mục tiêu) thì đánh.
+        // Như tự đánh của client: chọn kỹ năng đầu tiên hết hồi chiêu và đủ nội lực (KTAutoFightManager_Logic.cs:280), rồi mới tiến
+        // tới tầm của chính kỹ năng đó (SkillManager_UseSkill.cs:559-575). Không đứng xa đánh bằng chiêu yếu hơn (#308).
         std::optional<CastPlan> plan;const Candidate* pick=nullptr;std::string refused;bool in_range=false;
         auto wake=std::numeric_limits<std::uint64_t>::max();   // lúc sớm nhất một kỹ năng trong tầm dùng được
         const bool resync=mob&&id==resync_actor_;
-        if(mob&&!resync&&grid->strikes(here,mob->point))for(const auto& c:usable){
+        const Candidate* want=nullptr;   // kỹ năng phải tiến tới gần mới dùng được
+        const float away=mob?(here-mob->point).length():0;
+        const bool open=mob&&!resync&&grid->strikes(here,mob->point);
+        const bool stay=mob&&id==stay_actor_&&now<stay_until_;
+        if(mob&&!resync)for(const auto& c:usable){
             // Đang đuổi thì như client: tới tầm − 20 mới dừng; đứng yên thì đánh khi quái trong tầm.
-            if((here-mob->point).length()>float(chasing?c.range-client_chase_margin:c.range))continue;
+            if(!open||away>float(chasing?c.range-client_chase_margin:c.range)){
+                // Chiêu mạnh hơn đang trong tầm mà còn hồi thì chưa bỏ chỗ đứng: xét ở dưới.
+                if(!in_range&&!stay&&rested(c,now)){want=&c;break;}
+                continue;
+            }
             in_range=true;
             if(!skill_ready(role,c,now)){wake=std::min(wake,ready_at(role,c));continue;}
             geo::Spells book;
@@ -945,16 +988,35 @@ public:
             if(cast.command){plan=std::move(cast);pick=&c;break;}
             if(refused.empty())refused=cast.result.reason;
         }
-        if(chasing&&mob&&in_range){
+        // Chiêu mạnh hơn trong tầm còn hồi: tới gần dùng chiêu phái tầm ngắn hơn nếu kịp đánh trước khi nó hồi xong. Đòn thường thì
+        // không đáng, để phái đánh xa không lao vào quái. Đang bị con khác chắn (#276) thì luật chắn đòn lo việc đổi chỗ.
+        if(open&&!stay&&!guard_.casts&&!want&&in_range&&wake<std::numeric_limits<std::uint64_t>::max())for(const auto& c:usable){
+            if(&c==pick)break;
+            if(c.plain||away<=float(c.range)||!rested(c,now)||
+               std::max(ready_at(role,c),now+walk_ms(role,away-float(c.range)))>=wake)continue;
+            want=&c;pick=nullptr;plan.reset();break;
+        }
+        // Chiêu đứng đầu phải đi bộ: xuống trước khi vào tầm đánh của quái, không đợi tới lúc ra đòn. Client xuống ngay khi chọn
+        // chiêu (KTAutoFightManager_Logic.cs:349). Đang thiếu nội lực cũng xuống: chờ hồi đủ thì lại phải xuống giữa trận.
+        const bool step_down=mob&&mounted&&horse_limited(main_skill)&&away<=std::max(float(lead.range),monster_reach(res->level));
+        if(step_down&&!chasing&&rider_->dismount(io)){next_=now;return TickResult::working;}
+        if(chasing&&mob&&((in_range&&!want)||step_down)){
             // Vào tầm giữa đường: dừng như client (C413 tại vị trí đang tin), nhịp sau đánh.
             mover_.cancel();next_=now;const auto r=drive_mover(io);chase_to_.reset();return r;
         }
         if(chasing&&!mob)return drive_mover(io);
         if(mob){seeking_=false;wait_until_=0;}   // thấy quái: bãi trống lần sau thì chờ lại từ đầu
-        if(mob&&!pick&&in_range){
+        if(mob&&!pick&&in_range&&!want){
             if(alternate&&!refused.empty())guard_.plain_until=now+reply_ms();
             if(wake>now&&wake<std::numeric_limits<std::uint64_t>::max())strike_at_=wake;
             block(refused.empty()?"waiting for observed skill or action cooldown":refused);return TickResult::working;
+        }
+        if(pick&&mounted&&horse_limited(pick->id)&&rider_->dismount(io)){
+            next_=now;return TickResult::working;   // xuống xong thì đánh ngay ở nhịp kế
+        }
+        if(pick&&mounted&&horse_limited(pick->id)){
+            // Không gửi được lệnh xuống (đang bị khống chế...): không gửi chiêu server chắc chắn từ chối.
+            block("riding; dismount not possible now");return TickResult::working;
         }
         if(pick){
             Pending p;p.map=map;p.skill=pick->id;p.level=pick->learned.level+pick->learned.bonus;p.actor=id;p.direct=!grid->walkable(mob->point);p.from=here;p.request=plan->command->request;p.attack=std::move(*plan->command);p.hit.begin(p.attack);
@@ -980,7 +1042,7 @@ public:
             // Không con nào tiến tới tầm của chiêu chưa bị chắn được: đánh bằng mọi chiêu một lúc rồi thử lại, không đứng yên.
             unreachable_.clear();guard_.plain_until=now+reply_ms();next_=now;return TickResult::working;
         }
-        const auto range=lead.range;
+        const auto range=want?want->range:lead.range;
         if(resync&&!chasing){
             // Sau ack 2: một chặng C107 (gốc là vị trí bot đang tin) tới điểm trong tầm, đi hết chặng, không dừng giữa
             // đường. Điểm trong tầm quá gần thì đi tới chính chỗ quái hoặc phía bên kia quái.
@@ -1058,6 +1120,10 @@ public:
                 target_.admitted(id);++attempts_;wait_until_=0;last_block_.clear();return r;
             }
         }
+        // Không tới được tầm chiêu mạnh hơn nhưng chiêu khác đang trong tầm thì đánh bằng chiêu đó.
+        if(want&&open&&std::any_of(usable.begin(),usable.end(),[&](const auto& c){return away<=float(c.range);})){
+            stay_actor_=id;stay_until_=now+reply_ms();next_=now;return TickResult::working;
+        }
         // Không chỗ nào đánh được con này: bỏ có thời hạn, nhịp sau chọn con khác hoặc vùng quái khác (#249).
         exclude(io,id,refusal.empty()?"no-approach":refusal);
         return TickResult::working;
@@ -1111,6 +1177,6 @@ public:
 } // namespace
 
 std::unique_ptr<Hunter> make_hunter(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
-    return std::make_unique<BasicHunter>(std::move(data),ports.mover);
+    return std::make_unique<BasicHunter>(std::move(data),ports);
 }
 } // namespace ktmbot::gameplay::combat

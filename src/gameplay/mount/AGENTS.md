@@ -1,6 +1,6 @@
 # Module `src/gameplay/mount`
 
-Trạng thái: contract xong, chưa cài đặt.
+Trạng thái: đã chuyển.
 
 ## Làm gì
 
@@ -66,7 +66,8 @@ Người gọi truyền **toàn bộ** quãng còn lại, kể cả các map sau
 
 ## Build và test riêng
 
-Target `ktmbot_gameplay_mount`; `ctest -R mount`. Tiêu chí xong nằm sau cờ `KTMBOT_MOUNT_CRITERIA` tới khi có PR cài đặt.
+Target `ktmbot_gameplay_mount`; `ctest -R mount`. Tiêu chí xong chạy ở mọi lần build. `gear_real_config` với config
+server thật kiểm có tiệm bán Mã bài bằng bạc.
 
 ## Điều cấm
 
