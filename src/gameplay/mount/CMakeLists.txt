@@ -1,7 +1,9 @@
 # Module gameplay/mount: lên, xuống ngựa để đi nhanh hơn (KiemTheMobile#287).
-# Target ktmbot_gameplay_mount do PR cài đặt thêm.
-# Tiêu chí xong của contract thú cưỡi (AGENTS.md); PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_MOUNT_CRITERIA)
+add_library(ktmbot_gameplay_mount STATIC rider.cpp)
+target_compile_features(ktmbot_gameplay_mount PUBLIC cxx_std_20)
+target_link_libraries(ktmbot_gameplay_mount PUBLIC ktmcore::ktmcore)
+# Tiêu chí xong của contract thú cưỡi (AGENTS.md).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-mount-criteria-test tests/mount_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-mount-criteria-test PRIVATE ktmbot_gameplay_mount)
   # Fixture config hành vi (tests/behavior_fixture.hpp): schema và mặc định của đúng bản repo.

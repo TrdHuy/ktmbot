@@ -24,6 +24,14 @@ int main(int argc, char** argv) {
     const auto data = ktmbot::gamedata::load_game_data(root, error);
     if (!data) { std::cerr << "FAIL: " << error << "\n"; return 1; }
 
+    // Thú cưỡi (KiemTheMobile#287): config thật có Mã bài bán bằng bạc và nhanh hơn đi bộ.
+    int horses = 0;
+    for (const auto& item : data->items())
+        if (item.genre == 1 && item.detail == 12 && item.ride_speed > 0)
+            for (const auto& o : data->offers(item.id))
+                if (o.currency == "silver") { ++horses; std::cout << "ngựa " << item.id << " +" << item.ride_speed << "% giá " << o.price << " bạc, map " << o.map << "\n"; }
+    check(horses > 0, "có tiệm bán Mã bài bằng bạc");
+
     // Ca 1: Cái Bang (7) nhánh Chưởng Cái (1). Mọi nhánh của mọi phái đều có loại vũ khí từ WeaponLimit.
     const c::FactionRoute* palm = nullptr;
     for (const auto& f : data->factions())

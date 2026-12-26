@@ -2,7 +2,7 @@
 add_library(ktmbot_gameplay STATIC brain.cpp judge.cpp)
 target_compile_features(ktmbot_gameplay PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay PUBLIC ktmbot_gameplay_quest ktmbot_gameplay_combat ktmbot_gameplay_survival
-  ktmbot_gameplay_loot ktmbot_gameplay_social ktmbot_gameplay_economy ktmbot_gameplay_build ktmbot_gameplay_movement ktmbot_gameplay_activities
+  ktmbot_gameplay_loot ktmbot_gameplay_social ktmbot_gameplay_economy ktmbot_gameplay_build ktmbot_gameplay_movement ktmbot_gameplay_mount ktmbot_gameplay_activities
   ktmbot_lib_gametypes ktmcore::ktmcore OpenSSL::Crypto)
 if(BUILD_TESTING)
   # Bộ não với Outfitter, Crafter giả; config hành vi dựng từ config/ của repo (schema + mặc định).
@@ -43,8 +43,8 @@ if(BUILD_TESTING AND KTMBOT_PIRATE_CRITERIA)
   target_link_libraries(ktmbot-gameplay-pirate-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_pirate_criteria COMMAND ktmbot-gameplay-pirate-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
 endif()
-# Tiêu chí xong của contract thú cưỡi cho bộ não (KiemTheMobile#287): Rider, Mover, Hunter, Sống sót thật với server giả; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_MOUNT_CRITERIA)
+# Tiêu chí xong của contract thú cưỡi cho bộ não (KiemTheMobile#287): Rider, Mover, Hunter, Sống sót thật với server giả.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-mount-brain-test tests/mount_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-mount-brain-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_mount_brain COMMAND ktmbot-gameplay-mount-brain-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")

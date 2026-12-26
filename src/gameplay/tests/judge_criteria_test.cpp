@@ -63,6 +63,7 @@ int main() {
         {"mở tiệm", "economy.shop-open", "npc=1", {}, P::rejected},
         {"cộng tiềm năng", "build.potential", "remaining=5", {}, P::rejected},
         {"tổ đội", "b6.party", "team=-1;target=0", {}, P::rejected},
+        {"lên ngựa", "mount.toggle", "want=1;riding=0", {}, P::rejected},
         // Đổi map
         {"cổng: đã sang", "b1.move.portal", "a=1 to=38;map=1;portal=2;destination=38", {.map = 38}, P::confirmed},
         {"cổng: chưa sang", "b1.move.portal", "a=1 to=38;map=1;portal=2;destination=38", {.map = 1}, P::rejected},

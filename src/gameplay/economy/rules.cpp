@@ -51,9 +51,12 @@ bool currency_allowed(const std::string& currency, bool allow_silver) {
     return currency == "bound_silver" || (allow_silver && currency == "silver");
 }
 constexpr int kWeapon = 3;   // KE_EQUIP_POSITION.emEQUIPPOS_WEAPON
+constexpr int kHorseDetail = 12;   // KE_ITEM_EQUIP_DETAILTYPE.equip_horse
 std::int64_t unit_price(const c::ShopOffer& o) { return std::int64_t(o.price) - std::int64_t(o.price) * o.discount / 100; }
 // gear_score với bảng đã lấy sẵn.
 GearScore score_of(const c::EquipValueTable& t, const c::ItemDef& def, const Gear& g) {
+    // Mã bài: so theo tốc cưỡi (contract thú cưỡi), không theo bậc của mẫu.
+    if (is_equip(def) && def.detail == kHorseDetail) return {def.ride_speed, value_of(t, def, g.forge), basic_total(def, g.rolled)};
     return {def.level, value_of(t, def, g.forge), basic_total(def, g.rolled)};
 }
 // Vị trí -> điểm cao nhất của món đang mặc (vũ khí chỉ khi weapon_fits).
@@ -258,14 +261,14 @@ std::vector<std::int64_t> surplus_equipment(const c::GameData& data, const Weare
 }
 
 int slot_by_name(std::string_view name) {
-    for (int slot = 0; slot < 10; ++slot) if (slot_name(slot) == name) return slot;
+    for (int slot = 0; slot <= 10; ++slot) if (slot_name(slot) == name) return slot;
     return -1;
 }
 
 std::string_view slot_name(int slot) {
     // KE_EQUIP_POSITION (Entities/Enumeration.cs:474-566), chỉ các vị trí cửa hàng có bán.
     static constexpr std::string_view names[] = {"head", "body", "belt", "weapon", "foot", "cuff", "amulet", "ring",
-                                                 "necklace", "pendant"};
+                                                 "necklace", "pendant", "horse"};
     return slot >= 0 && slot < int(std::size(names)) ? names[slot] : std::string_view{};
 }
 

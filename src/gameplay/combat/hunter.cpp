@@ -39,6 +39,7 @@ class BasicHunter final : public Hunter {
         HuntReceipt hit;
     };
     Mover& mover_;
+    Rider* rider_;   // nullptr: không có thú cưỡi
     std::shared_ptr<const contracts::GameData> data_;
     // Config hành vi (config/README.md): đọc ở mỗi quyết định, không chép ra biến có giá trị mặc định.
     std::shared_ptr<const contracts::BehaviorConfig> config_;
@@ -338,6 +339,7 @@ class BasicHunter final : public Hunter {
         }
         return ctx;
     }
+    bool horse_limited(int skill)const{const auto* def=data_->skill(skill);return def&&def->horse_limit;}
     // attack_skills + đòn thường theo loại vũ khí (kỹ năng đã học không thuộc nhánh nào, WeaponLimit đúng Category
     // vũ khí: SkillData 1..6) trước đòn thường GameData, vì cầm vũ khí thì đòn tay không bị từ chối (14).
     // Thứ tự theo khóa hunt_skill_order: strongest là attack_skills; route_order xếp kỹ năng nhánh theo thứ tự trong
@@ -367,7 +369,8 @@ class BasicHunter final : public Hunter {
             for(const auto& l:learned){
                 const auto* def=data_->skill(l.id);
                 if(!def||routed.contains(l.id)||(basic&&basic->id==l.id)||!def->damage||!def->target_enemy||
-                   def->type==3||def->type==-1||def->aura||def->weapon_limit!=ctx.weapon_category)continue;
+                   def->type==3||def->type==-1||def->aura||def->weapon_limit!=ctx.weapon_category||
+                   (def->horse_limit&&ctx.riding))continue;
                 if(std::find(ids.begin(),ids.end(),l.id)==ids.end())extra.push_back(l.id);
             }
             auto at=basic&&!ids.empty()&&ids.back()==basic->id?ids.end()-1:ids.end();
@@ -691,7 +694,7 @@ class BasicHunter final : public Hunter {
         return goal_&&goal_->kills>0&&goal_->drop_count==0&&kills_>=goal_->kills?TickResult::done:TickResult::working;
     }
 public:
-    BasicHunter(std::shared_ptr<const contracts::GameData> data,Mover& mover):mover_(mover),data_(std::move(data)){
+    BasicHunter(std::shared_ptr<const contracts::GameData> data,Ports ports):mover_(ports.mover),rider_(ports.rider),data_(std::move(data)){
         if(!data_)fail("main quest requires loaded game data");
     }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{config_=std::move(config);}
@@ -711,6 +714,15 @@ public:
     // Contract trang-bi-theo-cap: từ đòn đầu server nhận vào mục tiêu hiện tại; 0 khi không đánh mục tiêu nào.
     [[nodiscard]] std::uint64_t fight_ms(std::uint64_t now_ms)const override{
         return fight_start_&&now_ms>fight_start_?now_ms-fight_start_:0;
+    }
+    // Contract thú cưỡi: chiêu đứng đầu lúc đứng dưới đất có HorseLimit không.
+    [[nodiscard]] bool needs_foot(const GameIo& io)const override{
+        if(!data_||!config_||!io.view.server_state)return false;
+        const auto learned=learned_rows(*io.view.server_state);
+        if(!learned)return false;
+        const auto ctx=cast_context(*io.view.server_state,*learned,io.view.session.role_id);
+        const auto all=candidates(ctx,*learned);
+        return !all.empty()&&horse_limited(all.front().id);
     }
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
@@ -806,7 +818,12 @@ public:
         const auto id=target_.select(scene,view.session,task_id(),map,goal_->monster,
                                    float(config_->integer("hunt_target_radius")));
         const auto* mob=scene.monster(id);
-        const auto ctx=cast_context(world,seen->learned,view.session.role_id);
+        auto ctx=cast_context(world,seen->learned,view.session.role_id);
+        // Đang cưỡi mà xuống được ngay: chọn chiêu như đứng dưới đất, tới lúc ra đòn mới xuống. Còn khóa 15 giây thì chỉ dùng chiêu
+        // đánh được trên ngựa (AGENTS.md, "Thú cưỡi").
+        const auto footing=rider_?rider_->footing(io):Footing::ground;
+        const bool mounted=footing==Footing::mounted;
+        ctx.riding=footing!=Footing::ground&&!mounted;
         std::vector<Candidate> usable;bool short_any=false;int lead_short=0;
         const Vitals vitals{role.number(16),role.number(18),role.number(20)};
         for(const auto& c:candidates(ctx,seen->learned)){
@@ -868,6 +885,13 @@ public:
             if(alternate&&!refused.empty())guard_.plain_until=now+reply_ms();
             if(wake>now&&wake<std::numeric_limits<std::uint64_t>::max())strike_at_=wake;
             block(refused.empty()?"waiting for observed skill or action cooldown":refused);return TickResult::working;
+        }
+        if(pick&&mounted&&horse_limited(pick->id)&&rider_->dismount(io)){
+            next_=now;return TickResult::working;   // xuống xong thì đánh ngay ở nhịp kế
+        }
+        if(pick&&mounted&&horse_limited(pick->id)){
+            // Không gửi được lệnh xuống (đang bị khống chế...): không gửi chiêu server chắc chắn từ chối.
+            block("riding; dismount not possible now");return TickResult::working;
         }
         if(pick){
             Pending p;p.map=map;p.skill=pick->id;p.level=pick->learned.level+pick->learned.bonus;p.actor=id;p.direct=!grid->walkable(mob->point);p.from=here;p.request=plan->command->request;p.attack=std::move(*plan->command);p.hit.begin(p.attack);
@@ -1028,6 +1052,6 @@ public:
 } // namespace
 
 std::unique_ptr<Hunter> make_hunter(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
-    return std::make_unique<BasicHunter>(std::move(data),ports.mover);
+    return std::make_unique<BasicHunter>(std::move(data),ports);
 }
 } // namespace ktmbot::gameplay::combat

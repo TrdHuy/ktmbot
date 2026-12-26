@@ -43,6 +43,7 @@ class Reflexes final : public Survival {
     struct PendingFood {contracts::ProtocolRequest request;FoodUse food;};
     [[maybe_unused]] Mover& mover_;   // đi lại của sống sót hiện chỉ qua Buyer (Buyer tự dùng Mover)
     Buyer& buyer_;
+    Rider* rider_;            // nullptr: không có thú cưỡi
     ClickClock& clicks_;      // nhịp click vật phẩm dùng chung với chính tuyến (bộ não giữ)
     std::shared_ptr<const contracts::GameData> data_;
     std::vector<Consumable> consumables_;
@@ -366,7 +367,12 @@ class Reflexes final : public Survival {
             // Chỉ gọi hồi phục khi có việc: đang dở, đã chết, hoặc máu dưới ngưỡng ở map được ngồi.
             const auto policy=recovery_policy(map,dead);
             const auto hp=role.number(16),max_hp=role.number(17);
-            const bool sit=policy.sits.contains(map)&&max_hp>0&&hp*100<max_hp*key("sit_hp_percent");
+            bool sit=policy.sits.contains(map)&&max_hp>0&&hp*100<max_hp*key("sit_hp_percent");
+            // Client không cho ngồi khi đang cưỡi (PlayZone_UI_Control.cs:222): xuống trước. Còn khóa 15 giây thì chưa ngồi.
+            if(sit&&!dead&&!recovery_.active()&&rider_&&rider_->footing(io)!=Footing::ground){
+                if(rider_->dismount(io)||rider_->footing(io)==Footing::changing)return TickResult::working;
+                sit=false;
+            }
             if(recovery_.active()||dead||sit){
                 auto r=recovery_.tick(policy,view,io.budget,io.schema,server_ms(),now,ms("reply_ms"),sequence_,
                                       io.start,io.finish,io.send);
@@ -425,8 +431,8 @@ class Reflexes final : public Survival {
         return TickResult::idle;
     }
 public:
-    Reflexes(std::shared_ptr<const contracts::GameData> data,Mover& mover,Buyer& buyer,ClickClock& clicks)
-        :mover_(mover),buyer_(buyer),clicks_(clicks),data_(std::move(data)){
+    Reflexes(std::shared_ptr<const contracts::GameData> data,Mover& mover,Buyer& buyer,ClickClock& clicks,Rider* rider)
+        :mover_(mover),buyer_(buyer),rider_(rider),clicks_(clicks),data_(std::move(data)){
         if(data_){
             consumables_=consumables(*data_);
             for(int buff:recovery_buffs(*data_))recovery_buffs_.insert(buff);
@@ -497,6 +503,6 @@ public:
 } // namespace
 
 std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
-    return std::make_unique<Reflexes>(std::move(data),ports.mover,ports.buyer,ports.clicks);
+    return std::make_unique<Reflexes>(std::move(data),ports.mover,ports.buyer,ports.clicks,ports.rider);
 }
 } // namespace ktmbot::gameplay::survival

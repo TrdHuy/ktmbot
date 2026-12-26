@@ -105,6 +105,3 @@ if(BUILD_TESTING AND KTMBOT_PIRATE_CRITERIA)
   target_link_libraries(ktmbot-gamedata-monster-hp-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_monster_hp COMMAND ktmbot-gamedata-monster-hp-test)
 endif()
-# Cờ chung cho tiêu chí xong của contract thú cưỡi (KiemTheMobile#287): module_gameplay_mount_criteria,
-# module_gameplay_{movement,combat,economy}_mount, module_gameplay_mount_brain. PR cài đặt bỏ cờ.
-option(KTMBOT_MOUNT_CRITERIA "Build và chạy test tiêu chí xong của contract thú cưỡi" OFF)

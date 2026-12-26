@@ -10,6 +10,7 @@
 #include "combat/contract/combat.hpp"
 #include "economy/contract/economy.hpp"
 #include "loot/contract/loot.hpp"
+#include "mount/contract/mount.hpp"
 #include "movement/contract/movement.hpp"
 #include "quest/contract/quest.hpp"
 #include "social/contract/social.hpp"
@@ -155,6 +156,7 @@ class GameBrain final : public contracts::Brain {
     std::optional<contracts::OpenIntent> open_;   // ý định đang mở (nhật ký mỗi lúc nhận một), kèm trạng thái trước khi gửi
     std::uint64_t opened_=0;                      // lúc mở ý định đó
     bool timed_out_=false;                        // con vừa đóng nó vì hết giờ chờ, trong nhịp này
+    std::unique_ptr<Rider> rider_;
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
     std::unique_ptr<Hunter> hunter_;
@@ -180,7 +182,7 @@ class GameBrain final : public contracts::Brain {
     bool failed_=false;
     bool outfit_turn_=false;   // lượt vừa rồi là của Outfitter và chưa hoạt động nào chen vào
     std::vector<Capability*> all()const{
-        return {mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
+        return {rider_.get(),mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
                 crafter_.get(),gatherer_.get(),main_quest_.get(),army_.get(),party_.get(),follower_.get(),clan_.get()};
     }
     bool busy_except(const Capability* skip)const{
@@ -193,12 +195,15 @@ class GameBrain final : public contracts::Brain {
 public:
     // Module con chỉ nhận GameData và cổng; mọi khóa hành vi tới qua set_behavior_config trước nhịp đầu.
     GameBrain(const BrainConfig&,std::shared_ptr<const contracts::GameData> data,const Children& children){
-        mover_=movement::make_mover(data);
+        // Rider hỏi Hunter và trạng thái khống chế lúc cần, nên dựng trước Mover và Hunter.
+        rider_=mount::make_rider(data,{[this](const GameIo& io){return hunter_->needs_foot(io);},
+                                       [this]{return clicks_.can_act();}});
+        mover_=movement::make_mover(data,{rider_.get()});
         buyer_=economy::make_buyer(data,{*mover_});
-        hunter_=combat::make_hunter(data,{*mover_});
+        hunter_=combat::make_hunter(data,{*mover_,rider_.get()});
         // pick để trống: Builder dùng nguồn ngẫu nhiên của hệ thống.
         builder_=build::make_builder(data,{*mover_,&clicks_,{}});
-        survival_=survival::make_survival(data,{*mover_,*buyer_,clicks_});
+        survival_=survival::make_survival(data,{*mover_,*buyer_,clicks_,rider_.get()});
         looter_=loot::make_looter({*mover_,data});
         outfitter_=children.outfitter(data,*mover_,*buyer_,&clicks_);
         crafter_=children.crafter(data,*buyer_);
@@ -309,6 +314,9 @@ public:
         if(failed_)return TickResult::failed;
         // Không có giá trị dự phòng: chưa có config hành vi thì chưa ra quyết định nào.
         if(!config_)return TickResult::idle;
+        // Đang chờ server đổi trạng thái cưỡi (tối đa mount_reply_ms): nhật ký chỉ giữ một ý định, mọi con khác đợi. Nhịp đóng
+        // ý định cũng dừng ở đây để reconcile_timeout đối chiếu xong trước.
+        if(rider_->status().busy){(void)rider_->tick(io);return TickResult::working;}
         // Builder tick đầu nhịp (vào phái, cộng điểm khi rảnh). Đang rảnh thì nhường sống sót và nhặt đồ đang dở,
         // để hai bên không cùng điều khiển Mover.
         if(builder_->status().busy||(!survival_->status().busy&&!looter_->status().busy)){

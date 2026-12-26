@@ -36,6 +36,10 @@ static std::string belt(int max) {
   <ItemData ItemID="3800" Name="Lan Hoa Bội" Kind="x" Category="1" Genre="1" Stack="1" DetailType="11" ParticularType="1" Level="1" BindType="2" Series="-1" ReqLevel="0" Price="1" ItemValue="1" ScriptID="-1" DeductOnUse="false" BuffID="-1">
     <ListBasicProp BasicPropType="adddefense_v" BasicPropPA1Min="3" BasicPropPA1Max="5" Index="1" />
   </ItemData>
+  <ItemData ItemID="3459" Name="Táo Hồng Mã" Kind="x" Category="1" Genre="1" Stack="1" DetailType="12" ParticularType="1" Level="1" BindType="2" Series="-1" ReqLevel="0" Price="2400" ItemValue="1" ScriptID="-1" DeductOnUse="false" BuffID="-1">
+    <RiderProp RidePropType="lifemax_p" RidePropPA1Min="10" RidePropPA1Max="10" />
+    <RiderProp RidePropType="fastwalkrun_p" RidePropPA1Min="30" RidePropPA1Max="30" />
+  </ItemData>
 </ArrayOfItemData>
 )";
 }
@@ -85,6 +89,9 @@ int main() {
     check(pendant && pendant->basic.size() == 1 && pendant->basic[0].min[0] == 3 && pendant->basic[0].min[1] == -1 &&
           pendant->basic[0].max[2] == -1, "thiếu thuộc tính PA2, PA3 thì -1");
     check(data->item(3214) && data->item(3214)->requirements.size() == 2, "ListReqProp vẫn đọc như cũ");
+
+    // Thú cưỡi (KiemTheMobile#287): tốc của Mã bài là fastwalkrun_p trong RiderProp; món khác bằng 0.
+    check(data->item(3459) && data->item(3459)->ride_speed == 30 && belt && belt->ride_speed == 0, "ride_speed đọc từ RiderProp");
 
     // Server đổi config: Max của thắt lưng thành 20 thì nạp lại thấy ngay.
     build(root, 20);
