@@ -176,6 +176,7 @@ struct Bot {
     std::uint64_t renewed_at = 0;                     // lần cuối nhận hoặc gia hạn được lease
     std::int64_t lease_until = 0;                     // giờ hệ thống (ms): trước lúc này chưa worker khác nào nhận được bot
     bool fenced = false;                              // worker khác đã nhận bot hoặc lease đã trả: mất quyền vĩnh viễn
+    bool draining = false;                            // người vận hành xin dừng khi xong việc (desired=draining)
     bool stopped = false;                             // worker đã dừng bot (người vận hành tắt, mất lease, thoát)
     bool brain_failed = false;
     bool intents_settled = false;                     // đã đối chiếu ý định treo của phiên trước (#250)
@@ -234,6 +235,7 @@ private:
             p_.connections.wait(30);
             for (auto& [id, bot] : active_) poll(*bot);
             for (auto& [id, bot] : active_) (void)flush(*bot);
+            drain();
             for (auto& [id, bot] : active_) tick(*bot);
             if (p_.frames) p_.frames->poll();
             std::uint64_t online = 0;
@@ -374,25 +376,57 @@ private:
         });
     }
 
+    // Trạng thái mong muốn của người vận hành: bot ra khỏi game khi xong việc đang làm.
+    static constexpr const char* desired_draining = "draining";
     static contracts::SessionEnd lost() {
         return {contracts::SessionEndCause::lease_lost, "worker khác đã nhận bot", 0};
+    }
+
+    // ----- Dừng khi xong việc đang làm (AGENTS.md, "Dừng khi xong việc") -----
+    // Không còn thao tác nào chờ kết quả. Bot đã ra ngoài game hoặc bị cách ly thì phiên này không đóng thêm được thao tác
+    // nào nữa: chỉ còn chờ kết quả chưa vào kho. Kho bận thì chưa biết: nhịp sau hỏi lại.
+    bool at_rest(Bot& bot) {
+        if (!bot.unsaved.empty()) return false;
+        if (bot.brain_failed || bot.connection->phase() == contracts::ConnectionPhase::ended) return true;
+        try {
+            return p_.store.unresolved_intents(bot.record.id).empty();
+        } catch (const contracts::StoreBusy& e) {
+            busy("drain", e);
+            return false;
+        }
+    }
+    // Hỏi ở mỗi nhịp, sau khi đọc gói và trước khi bộ não quyết định: thao tác vừa xong thì bot ra ngay ở nhịp đó.
+    void drain() {
+        for (auto it = active_.begin(); it != active_.end();)
+            it = it->second->draining && at_rest(*it->second) ? leave(it) : std::next(it);
+    }
+    using Active = std::map<std::string, std::unique_ptr<Bot>>;
+    Active::iterator leave(Active::iterator it) {
+        auto& bot = *it->second;
+        totals_[it->first] = {bot.connection->metrics().hb_sent, bot.connection->metrics().hb_ack};
+        if (right(bot) == Right::lost) bot.connection->end(lost());
+        stop(bot, "bot dừng");
+        say(std::cout, bot.journal, "bot-stopped=" + it->first);
+        retire(std::move(it->second));
+        return active_.erase(it);
     }
 
     void admit(std::uint64_t now) {
         std::vector<contracts::BotRecord> bots;
         try { bots = p_.store.bots(world_); } catch (const contracts::StoreBusy& e) { busy("bots", e); return; }
-        std::set<std::string> wanted;
-        for (const auto& b : bots) if (b.desired == "online") wanted.insert(b.id);
-        for (auto it = active_.begin(); it != active_.end();) {
-            if (wanted.contains(it->first)) { ++it; continue; }
-            auto& bot = *it->second;
-            totals_[it->first] = {bot.connection->metrics().hb_sent, bot.connection->metrics().hb_ack};
-            if (right(bot) == Right::lost) bot.connection->end(lost());
-            stop(bot, "bot dừng");
-            say(std::cout, bot.journal, "bot-stopped=" + it->first);
-            retire(std::move(it->second));
-            it = active_.erase(it);
+        std::set<std::string> wanted, draining;
+        for (const auto& b : bots) {
+            if (b.desired == "online") wanted.insert(b.id);
+            else if (b.desired == desired_draining) draining.insert(b.id);
         }
+        for (auto it = active_.begin(); it != active_.end();) {
+            auto& bot = *it->second;
+            const bool waits = draining.contains(it->first);
+            if (waits && !bot.draining && !at_rest(bot)) say(std::cout, bot.journal, "bot-draining=" + it->first);
+            bot.draining = waits;
+            it = wanted.contains(it->first) || waits ? std::next(it) : leave(it);
+        }
+        drain();
         tidy();
         for (auto it = rejected_.begin(); it != rejected_.end();)
             it = wanted.contains(it->first) ? std::next(it) : rejected_.erase(it);
@@ -479,7 +513,7 @@ private:
         cfg.owns_lease = [this, self] {
             try {
                 const auto record = p_.store.bot(self->record.id);
-                if (!record || record->desired != "online") return false;
+                if (!record || (record->desired != "online" && record->desired != desired_draining)) return false;
             } catch (const contracts::StoreBusy& e) { busy("bots", e); }
             return right(*self) != Right::lost;
         };
@@ -604,6 +638,11 @@ private:
         return own == Right::mine;
     }
 
+    bool no_longer_wanted(const Bot& bot) {
+        const auto record = p_.store.bot(bot.record.id);
+        return record && record->desired != "online";
+    }
+
     // Nhật ký ý định (ghi trước khi gửi, kèm lease) và đường gửi gói của bộ não.
     void bind_io(Bot& bot) {
         Bot* self = &bot;
@@ -622,6 +661,12 @@ private:
             } catch (const std::exception& e) {
                 journal_error(*self, "store", e.what());
                 throw;
+            }
+            // Người vận hành vừa xin dừng: Store không nhận ý định mới. Đó không phải lỗi của bộ não, chỉ là chưa làm lúc này;
+            // hỏi thẳng kho vì lệnh có thể tới giữa hai lần admit (KiemTheMobile#280).
+            if (!ok && no_longer_wanted(*self)) {
+                self->tracer->add("intent", "start=" + request.intent_id + " op=" + request.capability_id + " held=stopping");
+                throw contracts::StoreBusy("bot đang chờ dừng");
             }
             const auto now = monotonic_ms();
             std::ostringstream text;
@@ -1106,7 +1151,7 @@ private:
     WorkerPorts& p_;
     std::string world_;
     Settings s_;
-    std::map<std::string, std::unique_ptr<Bot>> active_;
+    Active active_;
     std::map<std::string, std::unique_ptr<Bot>> closing_;   // đã dừng, còn nợ ghi kho
     std::uint64_t pass_ = 0, busy_pass_ = 0;         // nhịp hiện tại; nhịp gần nhất gặp kho bận
     std::uint64_t busy_since_ = 0;                   // lúc bắt đầu đợt bận; 0 là không bận
