@@ -45,21 +45,22 @@ KillOutlook watch_kill(const std::vector<KillPoint>& points,const KillRule& rule
 
 void KillClock::configure(const KillRule& rule,const std::string& skill_order){
     if(order_!=skill_order){forget_all();order_=skill_order;}
-    if(rule.limit_ms!=rule_.limit_ms||rule.probe_ms!=rule_.probe_ms||rule.slack_percent!=rule_.slack_percent){refused_.clear();skipped_.clear();}
+    if(rule.limit_ms!=rule_.limit_ms||rule.probe_ms!=rule_.probe_ms||rule.slack_percent!=rule_.slack_percent){refused_.clear();skipped_.clear();proofs_.clear();}
     rule_=rule;
 }
 void KillClock::power(PowerMark now){
     if(mark_&&*mark_!=now)forget_all();
     mark_=std::move(now);
 }
-void KillClock::forget_all(){samples_.clear();refused_.clear();new_session();}
-void KillClock::new_session(){fights_.clear();skipped_.clear();current_=0;}
+void KillClock::forget_all(){samples_.clear();refused_.clear();proofs_.clear();new_session();}
+void KillClock::new_session(){dry_={};fights_.clear();skipped_.clear();current_=0;}
 void KillClock::trial(int map,int monster){
-    refused_.erase({map,monster});
+    refused_.erase({map,monster});dry_={};
     std::erase_if(fights_,[&](const auto& f){return f.second.monster==monster;});
     if(!fights_.contains(current_))current_=0;
 }
 void KillClock::hit(std::int64_t actor,int map,int monster,std::int64_t before,std::int64_t after,std::uint64_t now,bool own){
+    if(own||after<=0)dry_={};
     if(!fights_.contains(actor)){
         if(!own)return;   // chưa đánh trúng lần nào: không có gì để đo
         // Chỉ nhớ một số con gần nhất: con bỏ dở từ lâu thì quái đã hồi đầy.
@@ -76,11 +77,20 @@ void KillClock::hit(std::int64_t actor,int map,int monster,std::int64_t before,s
     auto& f=fights_[actor];
     f.hit_at=now;f.last=after;f.hits+=own;current_=actor;changed_=true;
     if(after>0)return;
+    if(f.fought<=rule_.limit_ms){auto& p=proofs_[f.monster];p.hp=std::max(p.hp,f.hp);p.failed=0;}
     if(f.hits>=sample_hits&&f.fought>sample_ms){
         samples_.push_back({f.lost+f.from,f.fought});
         if(samples_.size()>kKillSamplesMax)samples_.erase(samples_.begin());
     }
     fights_.erase(actor);current_=0;
+}
+void KillClock::miss(std::int64_t actor,int map,int monster,std::int64_t hp,std::uint64_t now){
+    if(dry_.map!=map||dry_.monster!=monster)dry_={map,monster,0,0};
+    if(dry_.at)dry_.ms+=std::min(now-dry_.at,rest_ms);
+    dry_.at=now;
+    if(hp<=0)return;
+    if(const auto it=fights_.find(actor);it!=fights_.end()&&now-it->second.hit_at<=rest_ms)it->second.wasted+=now-it->second.hit_at;
+    hit(actor,map,monster,hp,hp,now,false);
 }
 void KillClock::see(std::int64_t hp,std::uint64_t now){
     const auto it=fights_.find(current_);
@@ -109,7 +119,7 @@ const TooStrong* KillClock::refused(int map,int monster)const{
 }
 TooStrong KillClock::refuse(int map,TooStrong why){
     why.limit_ms=rule_.limit_ms;why.usual=rate().value_or(0);why.count=++count_;
-    current_=0;refused_[{map,why.monster}]=why;
+    dry_={};current_=0;proofs_.erase(why.monster);refused_[{map,why.monster}]=why;
     return why;
 }
 } // namespace ktmbot::gameplay::combat

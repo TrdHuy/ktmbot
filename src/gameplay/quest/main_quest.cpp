@@ -511,7 +511,7 @@ public:
             if(!ports_.hunter.hunt(h)){
                 if(ports_.hunter.too_strong())return give_way(t.id);
                 const auto why=ports_.hunter.status().reason;
-                block("hunt capability not enabled for this map/monster"+(why.empty()?"":": "+why));return TickResult::idle;
+                block(why.empty()?"hunt capability not enabled for this map/monster":why);return TickResult::idle;
             }
             hunting_=true;
             return drive_hunter(io);

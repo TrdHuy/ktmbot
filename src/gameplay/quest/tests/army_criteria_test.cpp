@@ -417,6 +417,15 @@ int main(){try{
         r.dialog(11,{31,3,4},text(0,0));
         check(r.tick_until_sent(1)&&r.last_choice()==3,"hủy nhiệm vụ không săn được");
     }
+    {   // Đang săn thì mọi bãi bị chắn đòn (KiemTheMobile#276): lần đầu tạm thôi, giữ nhiệm vụ; thử lại vẫn không thêm con nào mới hủy.
+        Rig r(data(),R"("army_recheck_ms":60000)",8,205,200,active(77,7000,0));
+        for(int i=0;i<6&&r.hunter.goals.empty();++i)(void)r.tick();
+        check(r.hunter.goals.size()==1,"đang săn");
+        r.hunter.accept=false;for(int i=0;i<6;++i)(void)r.tick();
+        check(r.sent.empty()&&!r.ready()&&!r.army->power_need(),"bị chắn lần đầu: tạm thôi, không về NPC hủy");
+        r.now+=60000;check(r.ready(),"hết hạn thì thử lại");
+        check(r.tick_until_sent(0)&&r.sent.back()==50004,"vẫn bị chắn: theo army_unfit");
+    }
     // Quái quá sức (KiemTheMobile#298): nâng sức mạnh trước; nâng hết cỡ vẫn quá thì như nhiệm vụ không làm được (army_unfit).
     const auto strong=[](Rig& r,int count){g::TooStrong t;t.map=47;t.monster=2222;t.why=g::PowerWhy::slow;t.hp=100000;t.rate=300;t.need_ms=333334;
         t.limit_ms=120000;t.fought_ms=20000;t.count=count;t.usual=300;r.hunter.strong=t;};
