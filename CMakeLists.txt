@@ -47,6 +47,8 @@ option(KTMBOT_ARMY_CANCEL_CRITERIA "Build test tiêu chí của contract hủy n
 # KiemTheMobile#331. Hai cờ riêng để làm hai PR cài đặt.
 option(KTMBOT_TRAIN_CRITERIA "Build test tiêu chí của contract farm quái" OFF)
 option(KTMBOT_CRAFT_CRITERIA "Build test tiêu chí của contract luyện nghề, chế đồ Nghĩa Quân" OFF)
+# Tiêu chí xong của contract thua một lần thì đổi hướng (KiemTheMobile#308, src/gameplay/quest/AGENTS.md mục "Bot chết là thua một lần").
+option(KTMBOT_DEFEAT_CRITERIA "Build test tiêu chí của contract thua một lần thì đổi hướng" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")

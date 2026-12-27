@@ -120,8 +120,45 @@ void main_quest(){
     r.config(R"(,"hunt_max_kill_ms":600000)");r.hunter.refuse.reset();r.beat(up,2);
     check(r.ready()&&!r.quest->power_need(),"config mới: quên con đã để lại, săn lại");
 }
+#ifdef KTMBOT_DEFEAT_CRITERIA
+// Bot chết là thua một lần (KiemTheMobile#308): đi đúng đường của quái quá sức.
+void defeat(){
+    // Luật thuần: chết tính là đã đo. Tốc độ hạ vẫn đủ, chỉ là bot chịu không nổi.
+    q::GivenUp x;x.fight={55,418,W::defeat,30000,300,100000,120000,20000,1,300};x.tried={mark(52)};x.measured=true;
+    check(q::retry(x,{mark(52),false,false,300,true})==R::upgrade,"chết xong: nâng hết cỡ đã");
+    check(q::retry(x,at(mark(52),300,true))==R::shelve&&q::retry(x,at(mark(52),300))==R::shelve,"không đổi được gì: để lại, kể cả khi hết việc khác");
+    check(q::retry(x,at(mark(53),300,true))==R::fight&&q::retry(x,at(mark(52,100,1),300,true))==R::fight,"lên cấp hoặc cường hóa: quay lại");
+    check(q::retry(x,at(mark(90),300,true))==R::fight,"vượt cấp bao nhiêu cũng quay lại");
+
+    // Chính tuyến. Lúc chết: túi hết bình. Sống sót hồi sinh, mua bình xong rồi hoạt động mới được tick.
+    Rig r;const auto die=[&](int count){
+        r.hunter.refuse=g::TooStrong{55,418,W::defeat,30000,300,100000,120000,20000,count,300};
+        r.w.receiver.world.character.role.set(16,I(0));r.w.observe(*r.quest,166,{});r.w.receiver.world.character.role.set(16,I(100));};
+    const auto full=at(mark(52),300,true);g::PowerState empty=full;empty.lacking=true;
+    r.beat(empty,3);check(r.hunter.goals.size()==1,"đang săn, vừa hết bình");
+    die(1);const auto need=r.quest->power_need();
+    check(need&&need->why==W::defeat&&need->count==1&&!r.ready(),"báo bộ não ngay trong observe, chưa cần được tick");
+    check(r.quest->focus()&&r.quest->focus()->task==254,"vẫn báo nhiệm vụ đang dở, để Sống sót mua bình");
+    r.quest->set_power({mark(52),false,false,300,true});
+    const auto say=r.quest->status().reason;check(say.find("Vô Ưu Tử")!=std::string::npos&&say.find("hạ bot")!=std::string::npos,"câu cho người đọc: "+say);
+    r.beat(full,2);check(r.hunter.goals.size()==2&&r.hunter.goals.back().trial,"lúc chết thiếu bình, nay đã đủ: đánh lại");
+    r.quest->set_power(empty);die(2);r.beat(full,2000);
+    check(r.hunter.goals.size()==2&&!r.ready()&&r.quest->power_need()->count==2,"chết nữa, dù lại hết bình: để lại, chờ bao lâu cũng vậy");
+    const auto left=r.quest->status().reason;
+    check(left.find("Để lại")!=std::string::npos&&left.find("hạ bot")!=std::string::npos&&left.find("để hạ, tối đa")==std::string::npos,"nói là bot chết, không nói là đánh lâu: "+left);
+    r.beat(at(mark(53),300,true),2);check(r.hunter.goals.size()==3,"lên một cấp: đánh lại một lần");
+    die(3);r.beat(at(mark(53),300,true),2000);check(r.hunter.goals.size()==3&&!r.ready(),"vẫn chết: lại phải mạnh hơn nữa");
+
+    // Chết mà không thiếu gì: không có lượt đánh lại nào.
+    Rig z;z.beat(full,3);z.hunter.refuse=g::TooStrong{55,418,W::defeat,30000,300,100000,120000,20000,1,300};z.w.observe(*z.quest,166,{});
+    z.beat(full,2000);check(z.hunter.goals.size()==1&&!z.ready(),"thua một lần là đổi hướng");
+}
+#endif
 }
 int main(){try{
     pure();main_quest();
+#ifdef KTMBOT_DEFEAT_CRITERIA
+    defeat();
+#endif
     std::cout<<"gameplay-quest-too-strong=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-too-strong=FAIL "<<e.what()<<"\n";return 1;}}
