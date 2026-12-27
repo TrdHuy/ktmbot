@@ -173,7 +173,7 @@ Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max
 **Đo thế nào.** Tốc độ là máu quái mất mỗi giây theo máu server báo, nên đã trừ phần nó hồi và gồm cả sát thương của người đánh cùng.
 
 - Đồng hồ của một con chạy từ kết quả đòn đầu tiên. Khoảng giữa hai đòn dài hơn 10 giây (bot chết, đi mua, đuổi quái) không tính. Đánh lại đúng con đó
-  thì cộng dồn tiếp, nên nghỉ giữa chừng không làm mới được 2 phút. Tốc độ thì đo lại từ sau khoảng nghỉ.
+  thì cộng dồn tiếp (đòn trượt vào nó cũng là đang đánh nó, #276), nên nghỉ giữa chừng không làm mới được 2 phút. Tốc độ thì đo lại từ sau khoảng nghỉ.
 - Con hạ xong được ghi vào danh sách mẫu nếu có ít nhất 5 đòn trúng và dài hơn 3 giây. `loss_rate` lấy 10 con gần nhất, cần ít nhất 3 con.
 - `power_mark` đổi (lên cấp, đổi đồ, cường hóa, học chiêu) hoặc `hunt_skill_order` đổi thì xóa danh sách mẫu, đồng hồ và các lần từ chối.
 
@@ -312,12 +312,25 @@ Hành vi:
    Riêng quái nhiệm vụ thường vừa hứng đòn thì vẫn nhắm theo mục 1 khi nó còn ở gần bot, không đuổi theo nó về chỗ đã rời.
 5. Hết chỗ dời, hoặc đã dời đủ xa mà vẫn bị chắn ngay, thì không dời nữa và không đứng yên: log `main-hunt=CORNERED`, dùng chiêu
    chưa bị chắn (tiến tới tầm của chiêu đó nếu cần) cho tới khi con chắn đi ra ngoài vùng đuổi hoặc không còn thấy. Mọi chiêu
-   đều bị chắn, hoặc không tiến tới tầm được, thì đánh tiếp như thường và thử lại sau `reply_ms`.
+   đều bị chắn, hoặc không tiến tới tầm được, thì theo mục 7.
 6. Đang bị dồn thì chiêu bị chắn chỉ tạm nghỉ `reply_ms`, rồi sau ít nhất một đòn chiêu khác thì thử lại một đòn vào đúng mục tiêu đang đánh (KiemTheMobile#308: con
    chắn đã đi khỏi đường đạn mà bot vẫn đánh thường 2.615 đòn). Trúng thì dùng tiếp, log `main-hunt=RESUME skill= actor= amount=
    task=`. Bot đo máu mỗi giây lên đúng mục tiêu của từng chiêu qua `hunt_blocked_limit` đòn gần nhất; chiêu bị chắn, hoặc đã đo đủ
-   đòn, mà không hơn chiêu đứng sau nó thì nghỉ tiếp, log `main-hunt=HOLD skill= per-second= other= retry-ms= task=`. Con chắn là
+   đòn, mà không hơn chiêu đứng sau nó thì nghỉ tiếp (mỗi chiêu nhớ riêng hạn nghỉ của mình; chiêu trúng nhưng bị né hết chỉ nghỉ khi còn chiêu khác dùng được), log `main-hunt=HOLD skill= per-second= other= retry-ms= task=`. Con chắn là
    quái nhiệm vụ thường thì đánh chính nó bằng chiêu đó một đòn đã rồi mới đổi chiêu.
+7. Không trượt mãi (QA 175, 27/12/2026: trượt liền 434 và 1147 đòn). Đang bị dồn mà thêm `hunt_blocked_limit` đòn liền không trúng thì
+   bước ra một chỗ trống bất kỳ, xa như lần dời thứ hai ở mục 3, để con chắn bỏ đuổi về chỗ của nó, rồi quay lại như mục 4. Chỉ một lần, tới khi
+   có đòn trúng. Hunter cộng thời gian ra đòn mà không trúng con nào, kể cả khi đổi mục tiêu (mỗi khoảng giữa hai đòn tính tối đa 10
+   giây). Mốc là 2 x `hunt_probe_ms` khi đã bước ra mà vẫn bị dồn, và `hunt_max_kill_ms` khi còn đang dời.
+8. Hết mốc đó thì đây là trở ngại **tạm thời**, không phải quái quá sức: không đi qua `too_strong`, không ghi `main-power=`. Trận quá 2 phút mà do
+   đòn trượt (đang trượt liền `hunt_probe_ms`, hoặc bỏ thời gian trượt ra thì vừa sức) cũng xử lý như vậy. Đòn trúng mà máu quái không
+   giảm đủ nhanh thì vẫn theo mục "Tối đa bao lâu một con".
+   - Nhớ chỗ bị chắn trong 2 phút, mỗi lần bỏ chỗ tiếp theo mà chưa trúng đòn nào thì gấp đôi, tối đa 8 phút, áp cho mọi chỗ đang nhớ (vùng đuổi quanh con chắn, riêng cho mã quái đang săn), quên thời gian đã đánh các con ở đó. Log `main-hunt=STUCK
+     monster= blocked-by= map= x= y= casts= dry-ms= retry-ms= task=`. Bãi và quái trong vùng đó bị bỏ qua: bot sang bãi khác của cùng mục tiêu,
+     kể cả ở map khác khi `HuntGoal::map` cho phép. Chưa ra hẳn khỏi vùng đó thì chưa ra đòn.
+   - Không bãi nào khác tới được: bước ra khỏi vùng đó, thôi ra đòn, `hunt` trả `false` tới khi có chỗ hết hạn, `too_strong()` rỗng, `status().reason` ghi
+     quái nào chắn, ở đâu. Log `main-hunt=REST monster= map= task= reason=`. Hoạt động tự tạm thôi rồi giao lại (`quest/AGENTS.md`).
+   - `HuntGoal::special` không áp mục này.
 
 Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_blocked_criteria`), chạy ở mọi lần build.
 

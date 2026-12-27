@@ -20,6 +20,12 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-too-strong-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_too_strong COMMAND ktmbot-gameplay-too-strong-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
 endif()
+# Bị quái khác chắn đòn thì nhường lượt rồi tự thử lại (KiemTheMobile#276).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-blocked-quest-test tests/blocked_quest_test.cpp)
+  target_link_libraries(ktmbot-gameplay-blocked-quest-test PRIVATE ktmbot_gameplay)
+  add_test(NAME module_gameplay_blocked_quest COMMAND ktmbot-gameplay-blocked-quest-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+endif()
 # Tiêu chí xong của contract B6 cho bộ não (AGENTS.md mục "Contract B6").
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-b6-test tests/b6_criteria_test.cpp)
