@@ -21,6 +21,14 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-build-b3-criteria-test tests/b3_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-build-b3-criteria-test PRIVATE ktmbot_gameplay_build)
   add_test(NAME module_gameplay_build_b3_criteria COMMAND ktmbot-gameplay-build-b3-criteria-test)
+  # attack_first với config server thật (KiemTheMobile#336): không có KTMBOT_SERVER_CONFIG thì bỏ qua (mã 77).
+  add_executable(ktmbot-gameplay-build-attack-first-test tests/attack_first_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-build-attack-first-test PRIVATE ktmbot_gameplay_build ktmbot_lib_gametypes)
+  target_compile_definitions(ktmbot-gameplay-build-attack-first-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_build_attack_first_real_config COMMAND ktmbot-gameplay-build-attack-first-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_build_attack_first_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 # Tiêu chí xong của contract bảng kỹ năng (KiemTheMobile#340). Bật bằng KTMBOT_SKILL_PANEL_CRITERIA; PR cài đặt bỏ cờ.
 if(BUILD_TESTING AND KTMBOT_SKILL_PANEL_CRITERIA)

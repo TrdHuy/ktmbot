@@ -129,11 +129,23 @@ endif()
 if(BUILD_TESTING AND KTMBOT_BOSS_PARTY_CRITERIA)
   target_compile_definitions(ktmbot-gameplay-combat-kill-time-test PRIVATE KTMBOT_BOSS_PARTY_CRITERIA)
 endif()
-# Tiêu chí xong của contract dùng hết chiêu đã học (KiemTheMobile#336). Bật bằng KTMBOT_SKILL_USE_CRITERIA; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_SKILL_USE_CRITERIA)
+# Tiêu chí xong của contract dùng hết chiêu đã học (KiemTheMobile#336), và chạy cả Hunter với server giả.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-skill-use-criteria-test tests/skill_use_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-skill-use-criteria-test PRIVATE ktmbot_gameplay_combat)
   add_test(NAME module_gameplay_combat_skill_use_criteria COMMAND ktmbot-gameplay-combat-skill-use-criteria-test)
+  add_executable(ktmbot-gameplay-combat-skill-use-sim-test tests/skill_use_sim_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-skill-use-sim-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-skill-use-sim-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_skill_use_sim COMMAND ktmbot-gameplay-combat-skill-use-sim-test)
+  # Config server thật: chạy với -DKTMBOT_SERVER_CONFIG=<resources/Config>; không đặt thì bỏ qua (mã 77).
+  add_executable(ktmbot-gameplay-combat-skill-use-real-config-test tests/skill_use_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-skill-use-real-config-test PRIVATE ktmbot_gameplay_combat ktmbot_lib_gametypes)
+  add_test(NAME module_gameplay_combat_skill_use_real_config
+           COMMAND ktmbot-gameplay-combat-skill-use-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_combat_skill_use_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 # Tiêu chí xong của contract thua một lần thì đổi hướng (KiemTheMobile#308). Bật bằng KTMBOT_DEFEAT_CRITERIA; PR cài đặt bỏ cờ.
 if(BUILD_TESTING AND KTMBOT_DEFEAT_CRITERIA)

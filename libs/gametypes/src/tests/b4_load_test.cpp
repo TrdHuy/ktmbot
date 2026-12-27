@@ -168,6 +168,7 @@ static const char* kSkills = R"(<?xml version="1.0" encoding="utf-8"?><Config>
   <Skill ID="1" Type="5" FactionID="0" SubID="0" WeaponLimit="11" TargetType="enemy" IsBasicWeaponSkill="true" IsMelee="true" IsPhysical="true" IsDamageSkill="true" IsArua="false" IsSkillNoTarget="false" IsUseRage="false" StartSkillID="0" BulletSkillID="0" FinishSkillID="0" VanishSkillID="0" MaxSkillLevel="1" SkillCostType="1" BulletCount="1" IgnoreDistance="false" AttackRadius="140" RequireLevel="0" HorseLimit="false" Properties="normalattack" />
   <Skill ID="194" Name="Khai Thiên Thức" Type="1" FactionID="0" SubID="0" WeaponLimit="16" TargetType="enemy" IsBasicWeaponSkill="false" IsMelee="true" IsPhysical="true" IsDamageSkill="true" IsArua="false" AttackRadius="80" RequireLevel="10" MaxSkillLevel="20" HorseLimit="false" Properties="normalattack" />
   <Skill ID="196" Name="Minh Giáo Chùy Pháp" Type="3" FactionID="0" SubID="0" WeaponLimit="0" TargetType="" IsBasicWeaponSkill="false" IsMelee="false" IsPhysical="false" IsDamageSkill="false" IsArua="false" AttackRadius="0" RequireLevel="20" MaxSkillLevel="10" HorseLimit="false" Properties="normalattack" />
+  <Skill ID="61" Type="4" FactionID="0" SubID="0" WeaponLimit="0" TargetType="self" IsMelee="false" IsPhysical="false" IsDamageSkill="false" IsArua="true" AttackRadius="0" RequireLevel="40" MaxSkillLevel="20" HorseLimit="false" Properties="normalattack" />
 </Config>)";
 
 static const char* kSkillProps = R"(<?xml version="1.0" encoding="utf-8"?><Config>
@@ -470,6 +471,9 @@ int main() {
           !hit->horse_limit && hit->damage, "SkillDef thêm Type, TargetType, AttackRadius, WeaponLimit");
     const auto* passive = data->skill(196);
     check(passive && passive->type == 3 && !passive->target_enemy, "kỹ năng bị động");
+    const auto* ring = data->skill(61);
+    check(ring && ring->target_self && ring->aura && !ring->target_enemy && !ring->damage && !hit->target_self && !passive->target_self,
+          "SkillDef::target_self theo TargetType");
 
     // Server đổi giá, bỏ món khỏi ShopTab: nạp lại thấy ngay, SHA đổi.
     build(resources, 7);

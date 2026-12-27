@@ -181,11 +181,19 @@ Pháp (24) cấp 2 cộng 153% ngoại công, Phục Ma Đao Pháp (21) cấp 20
 khác thanh server báo (`RoleData` trường 30) thì gửi một gói 45002, mười số cách nhau bằng `|`. Server không trả lời và chỉ lưu khi
 nhân vật thoát, nên mỗi phiên gửi tối đa một lần cho mỗi nội dung và không chờ xác nhận. Người đang điều khiển bot thì không gửi.
 
+**Server làm gì** (đọc source, để hiểu cách cài đặt):
+- 45003 không có gói trả lời. Gửi trong cổng tốc đánh, lúc chết hay bị khống chế thì server bỏ im lặng. Nên Hunter chờ hết cổng rồi mới gửi.
+- Buff báo bằng 45015, World giữ ở thẻ 36. Chiêu có `StateEffectID` 0 (122, 828) không bao giờ được báo, nên luôn thành `rejected`.
+- Chết xóa buff thường, không xóa vòng sáng. Cộng điểm kỹ năng, đổi phái hoặc thoát game thì mất vòng sáng.
+- Nhật ký chỉ giữ một ý định, nên ý định của buff mở nhiều nhất một cửa sổ động tác (0,9 giây, là lúc server chưa cho ra đòn kế). Chưa thấy
+  buff thì đóng, đánh tiếp và vẫn chờ buff tới `reply_ms` mới ghi `rejected`.
+- Số đo sát thương bỏ đòn kết liễu, vì nó chỉ lấy phần máu còn lại. Độc và đạn tới muộn tính cho chiêu gây ra (`skill_meter.hpp`).
+
 **Điểm kỹ năng** đổi mặc định `build_skill_order` thành `attack_first`: từ cấp 50 mỗi điểm mới vào chiêu tấn công cao hơn trước, thay vì vào
 kỹ năng cấp 40 cho tới khi đầy ở cấp 59. Điểm đã cộng giữ nguyên. Bot không tự tẩy điểm.
 
-Tiêu chí xong: `tests/skill_use_criteria_test.cpp` (`module_gameplay_combat_skill_use_criteria`, bật bằng `KTMBOT_SKILL_USE_CRITERIA`; PR
-cài đặt bỏ cờ), và chạy thật: log có `main-hunt=BUFF ... result=on` cho vòng sáng của `ktt3f74187`, máu quái mất mỗi giây sau khi bật
+Tiêu chí xong: `tests/skill_use_criteria_test.cpp` (`module_gameplay_combat_skill_use_criteria`, chạy ở mọi
+lần build), cả Hunter với server giả trong `tests/skill_use_sim_test.cpp`, và chạy thật: log có `main-hunt=BUFF ... result=on` cho vòng sáng của `ktt3f74187`, máu quái mất mỗi giây sau khi bật
 không thấp hơn trước, thanh kỹ năng còn nguyên khi vào lại bằng client.
 
 ## Bảng kỹ năng (contract KiemTheMobile#340)

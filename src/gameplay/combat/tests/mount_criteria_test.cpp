@@ -35,7 +35,7 @@ struct Fight {
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}}});check(bool(schema),"schema");
         w.schema=*schema;ktmcore::session::install_world_layouts(w.schema);
         h=g::combat::make_hunter(data(strongest_limited),{m,&rider});
-        h->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000})"));
+        h->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"skill_bar_auto":false})"));
         w.bind(38,300,300,{},30,11);auto& role=w.receiver.world.character.role;
         s::List rows;for(int id:{1,21,22})rows.push_back(s::Value{s::Object{{2,{I(id)}},{3,{I(5)}}}});
         std::erase_if(role.fields,[](const auto& f){return f.first==28;});role.fields.emplace_back(28,s::Value{std::move(rows)});
