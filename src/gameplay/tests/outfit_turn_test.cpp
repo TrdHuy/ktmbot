@@ -180,7 +180,7 @@ struct Rig {
         buyer=std::make_unique<FakeBuyer>(w);
         g::brain_detail::Children k;
         k.outfitter=[this](std::shared_ptr<const c::GameData> d,g::Mover& m,g::Buyer&,g::ClickClock* q){return g::economy::make_outfitter(std::move(d),{m,*buyer,q});};
-        k.crafter=[](std::shared_ptr<const c::GameData>,g::Buyer&)->std::unique_ptr<g::Crafter>{return std::make_unique<FakeCrafter>();};
+        k.crafter=[](std::shared_ptr<const c::GameData>,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Crafter>{return std::make_unique<FakeCrafter>();};
         k.army=[this,probe](std::shared_ptr<const c::GameData>,g::quest::Ports)->std::unique_ptr<g::Activity>{if(probe=="nhặt")return std::make_unique<Picker>(w);if(!probe.empty())return std::make_unique<Prober>(w,probe);return std::make_unique<Walker>(w);};
         k.party=[this](std::shared_ptr<const c::GameData>,g::social::Ports)->std::unique_ptr<g::Capability>{return std::make_unique<Party>(party);};
         brain=g::brain_detail::make_brain({},data,k);
@@ -343,7 +343,7 @@ int main(int argc,char** argv){try{
     }
     // Phiên còn sống: bộ não chỉ đóng loại đã xét kết quả tới muộn. Đi bộ và các loại khác để con hoặc phiên sau quyết định.
     for(const auto& [op,closes]:std::vector<std::pair<std::string,bool>>{
-            {"economy.npc-open",true},{"economy.shop-open",true},{"economy.shop-select",true},{"economy.buy",true},{"economy.craft",true},
+            {"economy.npc-open",true},{"economy.shop-open",true},{"economy.shop-select",true},{"economy.buy",true},{"economy.craft",true},{"economy.drink",true},{"economy.open",true},
             {"b4.food.use",true},{"b1.potion.use",true},{"b1.loot.take",true},{"b1.recover.sit",true},{"b1.revive.town",true},
             {"main.quest.open",true},{"main.quest.offer",true},{"main.quest.accept",true},{"main.quest.turnin",true},
             {"main.quest.complete",true},{"main.quest.answer",true},{"main.quest.use-item",true},{"build.potential",true},{"build.skills",true},
