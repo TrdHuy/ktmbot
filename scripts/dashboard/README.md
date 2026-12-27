@@ -340,6 +340,7 @@ CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản clie
 
 - Bot để lại một con quái thì cột Trạng thái hiện nguyên câu trong `status().reason` của hoạt động: tên quái, thời gian dự kiến, mốc, còn thiếu bao nhiêu sát thương, đã nâng gì.
 - Chi tiết lấy từ dòng `main-power=SHELVE` gần nhất, giữ tới khi có `RETRY` hoặc `CLEAR` của cùng nhiệm vụ. Định dạng ở `src/gameplay/quest/AGENTS.md`, mục "Quái quá sức".
+- `why=defeat` là bot đã chết khi đánh con đó (KiemTheMobile#308): hiện "đã hạ bot" thay cho thời gian. `main-recovery=REST` hiện là đang nghỉ ở thành và còn bao lâu.
 - `activity=train` hiện là "Đang train" (hoạt động train có contract riêng).
 - `activity=none reason=too-strong` là bot không còn việc nào khác, kể cả train, và đang đứng ở thành: tô vàng, vì cần người vận hành quyết. Không báo là bot treo.
 - Tiêu chí xong: PR cài đặt thêm ca đọc các dòng trên vào `tests/dashboard_test.py`.

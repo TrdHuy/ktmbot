@@ -383,6 +383,8 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE
   tiêu tiền dư, thiếu bình hoặc thức ăn thì chưa cường hóa, không dùng đồng.
 - `power_wanted` đúng mà `maxed` sai thì cũng mở lượt: bot làm việc khác, kiếm đủ tiền cho món tốt hơn thì đi mua luôn, không đợi lên cấp.
 - `maxed(io)` như chú thích trong `ports.hpp`. Dùng đúng phần lập kế hoạch của lượt mua, không viết phép tính thứ hai. Vừa thấy `power_need` tăng thì sai cho tới khi lượt đó đóng.
+- Bot chết khi đang săn cũng tăng `power_need` (KiemTheMobile#308), nên lượt mua mở ngay từ lần chết đầu, không chờ đủ `weak_deaths`. Mặc định nay cường hóa vũ khí trước
+  rồi các món khác, tới +6; bảng chi phí ở `config/README.md`, mục "Thua một lần thì đổi hướng".
 - Khóa `weak_kill_ms` đã bỏ, vì nó làm bot bỏ trận đi mua đồ ở giây 60 trong khi luật mới cho đánh tới 2 phút. Outfitter đưa `kill_ms = 0`; PR cài đặt bỏ nốt tham số này.
 
 Tiêu chí xong: phần "quái quá sức" trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).

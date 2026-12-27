@@ -300,6 +300,35 @@ Không thêm khóa nào khác. Các khóa có sẵn được dùng lại:
 Số bình mỗi ngày, tỉ lệ rơi, điểm mỗi bình, số bình uống mỗi ngày là luật server: bot đọc `EliteEnergyDrop.xml`, `scriptitem.xml` và script của
 vật phẩm lúc chạy, không có khóa. File ghi đè cũ không phải sửa.
 
+## Thua một lần thì đổi hướng (KiemTheMobile#308, vẫn `x-version` 18)
+
+Không thêm, bớt hay đổi kiểu khóa nên `x-version` giữ nguyên và file ghi đè cũ không cần chuyển. Luật ở `src/gameplay/quest/AGENTS.md`, mục "Quái quá sức",
+`src/gameplay/combat/AGENTS.md`, mục "Bot chết là thua", và `src/gameplay/survival/AGENTS.md`, mục "Nội lực cho chiêu chính".
+
+Mặc định đổi, số liệu từ nhật ký 8 bot trên QA 175, 26/12 18:55 tới 27/12 16:35:
+
+| Khóa | Cũ | Mới | Lý do |
+|---|---|---|---|
+| `potion_stock` | `5` | `50` | Lúc đánh liên tục bot uống 100 bình trong 18 đến 30 phút, tức 5 bình chỉ đủ một đến một phút rưỡi. Bình nhỏ giá 1 bạc khóa, xếp 999 một ô |
+| `potion_max_uses` | `100` | `100000` | 7 lượt đăng nhập của ba bot dừng ở đúng 100 lần rồi không uống nữa. Một bot hết lượt lúc 02:10: trước đó 0 lần thiếu nội lực, sau đó 16.863 lần và 38 % số đòn là đòn yếu. Đây là trần an toàn, không phải khẩu phần |
+| `enhance_targets` | `weapon_only` | `weapon_then_others` | Bot chết vì thiếu máu, thiếu kháng chứ không chỉ thiếu sát thương |
+| `enhance_max` | `4` | `6` | Vũ khí của cả 8 bot đều đã lên +4, không còn gì để nâng, trong khi còn 45.104 đến 63.690 bạc khóa |
+
+`potion_mp_percent` giữ `0`, nay nghĩa là "không uống sớm hơn mức tự tính". `revive_per_hour`, `revive_max` giữ số, đổi nghĩa như mô tả trong schema.
+
+Chi phí cường hóa một món, tỉ lệ 100 %, tính từ `ItemEnhance.cs` và `List_Enhance_Value`. Thất bại không tụt cấp:
+
+| Lên cấp | Vũ khí: bạc | Vũ khí: giá trị Huyền Tinh | Món khác: bạc | Món khác: giá trị Huyền Tinh |
+|---|---|---|---|---|
+| +1 đến +4 | 6.560 | 59.040 | 1.640 | 14.760 |
+| +5 | 6.400 | 57.600 | 1.600 | 14.400 |
+| +6 | 10.000 | 90.000 | 2.500 | 22.500 |
+| +7 | 20.000 | 180.000 | 5.000 | 45.000 |
+| +8 | 84.000 | 756.000 | 21.000 | 189.000 |
+
+Một viên Huyền Tinh cấp 5 có giá trị 16.796, cấp 6 là 60.466. Huyền Tinh chỉ bán bằng đồng hoặc đồng khóa nên bot không mua, chỉ dùng đồ nhặt và đồ thưởng. Vì vậy
+Huyền Tinh mới là giới hạn thật. Dừng ở +6 vì từ +7 chi phí gấp đôi rồi gấp tám.
+
 ## Hái vật (contract hái vật, `x-version` 5)
 
 Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 5 cùng schema (3 là của nhat-ky-bot, 4 của B5, merge trước). Hành vi
@@ -327,7 +356,7 @@ nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt
 | `buy_gear_reserve` | `1000` | Khoản giữ cho cường hóa, đồ danh vọng. Lý do cũ (Xa Phu, sửa chữa) không đúng với server, xem mục "Khoản giữ cho đồ cơ bản" |
 | `trade_money` (đổi) | `bound_then_silver` | Cửa hàng trang bị cấp 1–5 và nguyên liệu chế chỉ bán bằng bạc thường; `bound` làm bot không mua được Triền Thủ, thắt lưng |
 | `enhance` (đổi) | `true` | Huyền Tinh nhặt được đang nằm trong túi; bot chỉ cường hóa khi đủ Huyền Tinh cho `enhance_min_prob` 100 % (không mua được Huyền Tinh bằng bạc: chỉ có ở cửa hàng đồng), tiền công 10 % chi phí; là bước cuối, chỉ tiêu tiền dư |
-| `enhance_targets` (đổi) | `weapon_only` | Owner chốt cường hóa chỉ vũ khí: Huyền Tinh ít, vũ khí tăng sát thương trực tiếp; tiền công vũ khí tới +4 là 6560 bạc |
+| `enhance_targets` (đổi; nay đổi tiếp ở mục "Thua một lần thì đổi hướng") | `weapon_only` | Owner chốt cường hóa chỉ vũ khí: Huyền Tinh ít, vũ khí tăng sát thương trực tiếp; tiền công vũ khí tới +4 là 6560 bạc |
 | `gear_steps` | `weapon` `bag` `empty_slot` `upgrade` `enhance` | Thứ tự owner chốt (đồ danh vọng thêm ở contract do-danh-vong) |
 | `buy_gear_occasions` | `login` `level_up` `faction_join` `weak` `town` | Bốn dịp owner chốt, thêm `login` để bot vừa vào game với vũ khí sai loại hoặc ô trống vẫn mua được ngay |
 | `buy_gear_town_map_types` | `village` `city` | Thôn, thành của `MapConfig.xml` (cùng giá trị `enhance_map_types`); phái không tính vì ít NPC bán trang bị |
@@ -428,7 +457,7 @@ Khoản giữ bảo vệ việc gì, xét từng loại tiền theo server:
 
 Với mặc định hiện nay, không khoản nào ở trên cần bạc thường giữ lại. `20` chỉ còn ý nghĩa khi người vận hành đặt
 `food_money = bound_then_silver`: đủ hai lần mua `food_batch` 5 phần thức ăn và `potion_stock` 5 bình loại 1 bạc
-(2 × 10 = 20), không đủ cho loại thuốc, thức ăn đắt hơn (20 bạc trở lên mỗi phần, có từ cấp 2). Bot có 500 bạc thường mua đủ 10 món còn 490.
+(2 × 10 = 20; nay `potion_stock` là 50, thiếu tiền thì mua số bình đủ tiền), không đủ cho loại thuốc, thức ăn đắt hơn (20 bạc trở lên mỗi phần, có từ cấp 2). Bot có 500 bạc thường mua đủ 10 món còn 490.
 
 Tiêu chí xong (đã bỏ cờ, chạy ở mọi lần build): `module_gameplay_economy_gear_criteria`, ca 9 trong
 `src/gameplay/economy/tests/gear_criteria_test.cpp`.
@@ -509,7 +538,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potion` | binh | `behavior.hpp:17` | true |
 | `potion_hp_percent` | binh | `behavior.hpp:18` `potion_hp` (0 = theo policy) và `survival.cpp:51` | 50 |
 | `potion_min` | binh | `survival.cpp:243` chỉ mua khi `held==0` | 1 |
-| `potion_mp_percent` `potion_stock` `potion_max_uses` | binh | `survival.cpp:51-52` | 0, 5, 100 |
+| `potion_mp_percent` `potion_stock` `potion_max_uses` | binh | `survival.cpp:51-52` | 0, 50, 100000 (trước #308: 0, 5, 100) |
 | `revive` `revive_per_hour` | song_sot | `behavior.hpp:19-20` | true, 6 |
 | `revive_max` `sit_hp_percent` `sit_timeout_ms` | song_sot | `survival.cpp:49-50` | 16, 40, 180000 |
 | `sit_map_types` | song_sot | `survival.cpp:60` `safe_map` viết cứng | village, city, faction |

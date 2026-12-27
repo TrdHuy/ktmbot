@@ -174,6 +174,12 @@ Luật ở `combat/AGENTS.md` ("Tối đa bao lâu một con") và `quest/AGENTS
   `sit_map_types`, rồi đứng đó. Bot vẫn ở trong game. Log một lần `activity=none reason=too-strong task= monster= map=`, và `status().reason` là lý do của hoạt động đó.
   Có hoạt động sẵn sàng trở lại thì làm ngay.
 
+Phần thêm của KiemTheMobile#308 (luật ở `quest/AGENTS.md`, "Bot chết là thua một lần"):
+
+- `survival->set_mana_need(hunter->mana_need(io))` mỗi nhịp, trước mọi lời gọi `supplies_short` và `tick` của Sống sót.
+- `observe` của Hunter chạy trước `observe` của các hoạt động (thứ tự trong `all()` hiện nay), để hoạt động thấy `too_strong()` ngay trong gói báo bot chết.
+- Hết lượt hồi sinh trong giờ: Sống sót giữ nhịp để nghỉ (`survival/AGENTS.md`), bộ não không cần luật riêng.
+
 ### Chỗ dành cho hoạt động train
 
 Owner chốt 26/12/2026: làm hết hoạt động thì bot đi train để lấy kinh nghiệm và bạc khóa. Cách train và khóa `activity_train` ở `activities/AGENTS.md`, mục "Farm quái"

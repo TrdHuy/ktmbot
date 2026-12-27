@@ -419,7 +419,7 @@ cũng không còn ở map đó 10 giây) thì là `MISSED`; đồng đội rời
 một con". Bốn bước của owner:
 
 1. **Đủ sức**: Hunter nhận việc, đánh bình thường.
-2. **Quá mốc**: `hunt` trả `false` hoặc `too_strong()` có giá trị khi đang săn. Ngay nhịp đó gọi `Hunter::stop`, lập `GivenUp`, `power_need()` có giá trị, `ready()` sai.
+2. **Quá mốc, hoặc bot chết khi đang đánh** (`why=defeat`, KiemTheMobile#308): `hunt` trả `false` hoặc `too_strong()` có giá trị khi đang săn. Ngay nhịp đó gọi `Hunter::stop`, lập `GivenUp`, `power_need()` có giá trị, `ready()` sai.
    Bộ não cho Outfitter, Builder, Sống sót nâng sức mạnh (`Retry::upgrade`). `focus()` vẫn là nhiệm vụ đang dở, để Sống sót mua bình và thức ăn.
 3. **Đã nâng hết cỡ** (`PowerState::maxed`): mới chỉ đoán thì đánh thử một lần khoảng 20 giây (`fight`), vì với trùm phép đoán có lúc sai hai lần. Đã đo thật mà vẫn quá
    thì `shelve`: để con đó lại. Bot làm hoạt động khác, hết thì train, rồi quay lại khi đã đủ mạnh.
@@ -471,7 +471,33 @@ main-power=CLEAR task=254 monster=418 reason=killed|quest-changed|config name=
 Mỗi dòng ghi một lần khi chuyển trạng thái. Dashboard giữ dòng `SHELVE` gần nhất của bot tới khi có `RETRY` hoặc `CLEAR` (`scripts/dashboard/behavior.py`, PR cài đặt thêm ca vào
 `tests/dashboard_test.py`).
 
-#308 dùng chung đường này: bot chết là một `GivenUp` với `why = defeat`, `measured = true`; `PowerMark`, `retry`, `Outfitter::maxed` và lượt mua mở bằng `power_need` không cần bản thứ hai.
+### Bot chết là thua một lần (contract KiemTheMobile#308)
+
+Thế nào là thua ở `combat/AGENTS.md`, mục "Bot chết là thua". Sau đó đi đúng các bước trên, không có cơ chế thứ hai:
+
+1. **Lập `GivenUp` ngay trong `observe`**, khi `too_strong()` có `why = defeat`. Đừng chờ tới lượt tick: Sống sót hồi sinh và mua bình xong mới nhường, lúc đó `lacking` đã sai
+   và bot quên mất mình chết vì thiếu bình. `lacking` là của `PowerState` nhận gần nhất trước khi chết.
+2. **Nâng hết cỡ** (`upgrade`): bình, thức ăn, điểm, đồ, cường hóa. Không đánh trong lúc này.
+3. **Lúc chết đang thiếu bình, thức ăn hoặc điểm, nay đã đủ**: đánh lại, đúng một lần cho cả nhiệm vụ.
+4. **Không phải vậy, hoặc đã dùng lượt đó**: `shelve`. Bot làm hoạt động khác, hết thì farm. Chỉ quay lại khi `PowerMark` đã đổi: lên cấp, đổi món, cường hóa hoặc học chiêu. Mỗi
+   tình trạng sức mạnh đánh một lần, nên chết nữa thì lại phải mạnh hơn nữa. Không giới hạn chênh lệch cấp.
+
+Bot tắt rồi bật lại thì quên, đánh thử một lần rồi mới để lại, như luật trên. Nghĩa Quân cũng theo mục này: tới `shelve` thì xử lý theo `army_unfit`.
+
+Câu cho người đọc khi `why = defeat`:
+
+- Đang nâng: "Thiết Diều Tử (2132) đã hạ bot. Đang nâng sức mạnh."
+- Để lại: "Để lại Thiết Diều Tử (2132): đã hạ bot. Đã nâng: cấp 52 lên 53. Cần lên cấp, đồ hoặc cường hóa tốt hơn rồi mới quay lại." Đang thiếu bình, thức ăn mà không mua được thì
+  thêm "Đang thiếu bình hoặc thức ăn, chưa mua được." Tính ra còn quá 2 phút thì thêm phần còn thiếu bao nhiêu sát thương như trên.
+
+Dòng `UPGRADE` và `SHELVE` thêm `why=` trước `name=`. Dashboard dùng nó để soạn cùng câu này; dòng cũ không có `why` thì đọc như trước.
+
+Tiêu chí xong: phần `KTMBOT_DEFEAT_CRITERIA` trong `tests/too_strong_criteria_test.cpp`. PR cài đặt thêm ca bot chết vào `army_criteria_test.cpp`, `src/gameplay/tests/too_strong_test.cpp` (chết,
+hồi sinh, mua bình, đánh lại một lần, chết nữa thì sang việc khác) và `tests/dashboard_test.py`.
+
+Hai ca cũ chốt hành vi trái với luật mới, PR cài đặt sửa cùng lúc: `src/gameplay/combat/tests/hunter_test.cpp`, ca "hồi sinh xong thì săn tiếp" (nay phải đánh thử hoặc mạnh lên mới
+được nhận lại); `tests/gameplay/control_criteria.cpp`, `death_during_control` (nay hết lượt trong giờ vẫn hồi sinh, rồi nghỉ).
+
 
 Tiêu chí xong: `tests/too_strong_criteria_test.cpp` (`module_gameplay_quest_too_strong`). PR cài đặt thêm ca Nghĩa Quân vào `army_criteria_test.cpp`: để lại thì theo `army_unfit`.
 

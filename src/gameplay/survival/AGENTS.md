@@ -20,9 +20,9 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 | `food_buy`, `food_min`, `food_batch`, `food_money` | thức ăn dùng được ít hơn `food_min` thì mua cho túi có `food_batch` phần; tiền theo `food_money` (cả khi mua bình) |
 | `food_eat` | ăn khi không còn buff thức ăn (chỉ khi đang săn, như đường cũ) |
 | `potion`, `potion_hp_percent`, `potion_mp_percent` | uống bình khi dưới ngưỡng; ngưỡng 0 là không uống bình loại đó |
-| `potion_min`, `potion_stock` | mỗi loại bình đang bật ngưỡng (máu khi `potion_hp_percent` > 0, nội lực khi `potion_mp_percent` > 0): ít hơn `potion_min` thì mua cho đủ `potion_stock`; `potion_stock` 0 là không mua |
+| `potion_min`, `potion_stock` | mỗi loại bình đang bật (máu khi `potion_hp_percent` > 0; nội lực khi `potion_mp_percent` > 0 hoặc chiêu chính tốn nội lực, mục "Nội lực cho chiêu chính"): ít hơn `potion_min` thì mua cho đủ `potion_stock`; `potion_stock` 0 là không mua |
 | `potion_max_uses`, `potion_reply_ms`, `item_click_ms` | trần số lần uống mỗi phiên, chờ xác nhận, khoảng click của luật bình |
-| `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành, trần mỗi giờ và mỗi phiên |
+| `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành; nghỉ ở thành khi đủ số lần mỗi giờ; số lệnh gửi cho một lần chết |
 | `sit_hp_percent`, `sit_timeout_ms`, `sit_entry_settle_ms`, `sit_map_types` | ngồi hồi ở map có `MapType` thuộc `sit_map_types` |
 | `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại |
 | `supply_only_when_hunting` | bật: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ; tắt: thiếu là mua |
@@ -63,6 +63,7 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
   Thần Đơn (tiểu)), ngưỡng `potion_mp_percent` trên nội lực tối đa (thẻ 19). Ca chạy thật (PR #81): tắt "Tự ăn" với
   `potion_mp_percent = 0` thì không có gì hồi nội lực khi săn, nội lực còn 23/203 và Hunter bị từ chối `ack=3`. Mua lại:
   `supply_need` xét riêng từng loại bình đang bật ngưỡng, cùng `potion_min`, `potion_stock` (hiện chỉ xét bình máu).
+  KiemTheMobile#308 thêm mức tự tính theo chiêu chính (mục dưới), nên phần sau chỉ còn đúng cho ngưỡng phần trăm.
   Mặc định `potion_mp_percent` giữ 0 (owner chốt ở #86: thức ăn hợp cấp lo hồi nội lực; ca nghiệm thu hết nội lực vì
   cố ý tắt "Tự ăn"); chỉ uống và mua bình nội lực khi người vận hành đặt `potion_mp_percent` > 0. Hunter tự đánh
   thường khi thiếu nội lực (AGENTS combat), Survival không cần biết Hunter.
@@ -89,6 +90,22 @@ Tiêu chí xong nằm ở test bộ não `module_gameplay_mount_brain`.
 
 `can_restock(io)`: đang `supplies_short`, và lúc này có chỗ bán tới được cùng đủ tiền cho ít nhất một món theo `food_money`, `supply_buy_choice`. Buyer vừa từ chối thì sai tới khi hết
 `supply_retry_ms`. Bộ não dùng để biết bot đã nâng hết cỡ hay còn chờ mua bình. PR cài đặt thêm ca vào `tests/survival_test.cpp`: thiếu và đủ tiền thì đúng, hết tiền thì sai.
+
+## Nội lực cho chiêu chính, nghỉ khi chết nhiều (contract KiemTheMobile#308)
+
+- **Uống**: `potion` bật, đang săn, nội lực dưới mức bộ não đưa qua `set_mana_need` thì uống bình nội lực. Áp dụng cả khi còn ở thành, nên hồi sinh xong bot không ra bãi với nội lực
+  cạn. Không dùng phần trăm: cùng 200 nội lực, chiêu 69 tốn 150 còn chiêu 159 tốn 50. `potion_mp_percent` là ngưỡng thêm. Mức 0 (chiêu chính không tốn nội lực) thì không
+  uống, không mua. Thứ tự máu trước nội lực và luật uống khi đang no giữ như trên.
+- **Mua lại**: khi mức trên lớn hơn 0, bình nội lực vào `supplies_short`, `can_restock` và lượt mua như bình máu.
+- **Không đủ tiền cho cả lượt** (bình, thức ăn): mua số món đủ tiền, ít nhất một, thay vì bỏ lượt.
+- **Cùng giá thì lấy món hồi nhiều hơn**, khi `supply_buy_choice` là `cheapest`. Năm loại thức ăn đều giá 1 bạc: nhật ký 27/12 có 48 lần mua, cả 48 là loại cấp 1 (hồi 15), kể cả bot cấp
+  52 dùng được loại cấp 50 (hồi 45).
+- **`revive_per_hour`**: đủ số lần trong một giờ gần nhất thì vẫn hồi sinh về thành ngay, rồi nghỉ tới khi số lần xuống dưới mức. Nghỉ là Sống sót giữ mọi nhịp (kể cả giữa hai
+  `decision_ms`), nên không hoạt động nào chạy; ngồi hồi, mua bình và thức ăn vẫn làm. `status().busy` sai, để người điều khiển vẫn nhận được nhân vật. Log một lần
+  `main-recovery=REST until-ms=<còn bao lâu>`, và `status().reason` nói nghỉ vì chết mấy lần.
+- **`revive_max`**: đếm số lệnh gửi cho một lần chết, sống lại thì về 0. Hết thì một giờ sau thử tiếp. Trước đây đếm cả phiên, nên bot chạy nhiều ngày rồi sẽ nằm chết hẳn.
+
+Tiêu chí xong: `tests/defeat_criteria_test.cpp` (`module_gameplay_survival_defeat`), bật bằng `KTMBOT_DEFEAT_CRITERIA`; PR cài đặt bỏ cờ.
 
 ## Contract dùng
 
