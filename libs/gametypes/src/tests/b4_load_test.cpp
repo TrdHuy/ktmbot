@@ -58,6 +58,20 @@ static std::string medicine(int food_price) {
 // Như Other/scriptitem.xml: Huyền Tinh cấp 1 (genre 18, detail 1, particular 1), Pháo hoa có script.
 static const char* kScriptItems = R"(  <ItemData ItemID="183" Name="Huyền Tinh Cấp 1" Category="0" Genre="18" Stack="100" DetailType="1" ParticularType="1" Level="1" BindType="0" Series="-1" ReqLevel="0" Price="100" ItemValue="100" ScriptID="-1" DeductOnUse="false" BuffID="-1" />
   <ItemData ItemID="296" Name="Pháo hoa" Category="0" Genre="18" Stack="100" DetailType="2" ParticularType="3" Level="1" BindType="0" Series="-1" ReqLevel="5" Price="1" ItemValue="0" ScriptID="200030" DeductOnUse="false" BuffID="-1" />
+  <ItemData ItemID="511" Name="Đá bậc 2" Category="0" Genre="18" Stack="10" DetailType="7" ParticularType="4" Level="2" BindType="0" Series="-1" ReqLevel="0" Price="1" ItemValue="0" ScriptID="-1" DeductOnUse="false" BuffID="-1" />
+  <ItemData ItemID="510" Name="Đá bậc 2, bản sau" Category="0" Genre="18" Stack="10" DetailType="7" ParticularType="4" Level="2" BindType="0" Series="-1" ReqLevel="0" Price="1" ItemValue="0" ScriptID="-1" DeductOnUse="false" BuffID="-1" />
+  <ItemData ItemID="512" Name="Rương đá" Category="0" Genre="18" Stack="1" DetailType="8" ParticularType="1" Level="1" BindType="0" Series="-1" ReqLevel="0" Price="1" ItemValue="0" ScriptID="200029" DeductOnUse="false" BuffID="-1">
+    <ListExtPram Pram="18" Index="1" />
+    <ListExtPram Pram="7" Index="2" />
+    <ListExtPram Pram="4" Index="3" />
+    <ListExtPram Pram="2" Index="4" />
+    <ListExtPram Pram="0" Index="5" />
+    <ListExtPram Pram="10" Index="6" />
+  </ItemData>
+  <ItemData ItemID="513" Name="Bình hoạt lực" Category="0" Genre="18" Stack="20" DetailType="9" ParticularType="1" Level="1" BindType="0" Series="-1" ReqLevel="0" Price="1" ItemValue="0" ScriptID="200098" DeductOnUse="false" BuffID="-1">
+    <ListExtPram Pram="0" Index="1" />
+    <ListExtPram Pram="50" Index="2" />
+  </ItemData>
 )";
 
 // Như Other/stuffitem.xml: nguyên liệu chế.
@@ -166,6 +180,8 @@ static const char* kScriptIndex = R"(<?xml version="1.0" encoding="utf-8"?>
 	<Script ID="41" Dir="NPC/AllCity/LuyenKhiDaiSu.lua" />
 	<Script ID="42" Dir="NPC/AllCity/KyTranCac.lua" />
 	<Script ID="200030" Dir="Item/Common/PhaoHoa.lua" />
+	<Script ID="200029" Dir="Item/Common/OpenChess.lua" />
+	<Script ID="200098" Dir="Item/Common/BinhTinhHoatLuc.lua" />
 </ScriptIndex>)";
 
 // Như NPC/Common/DaiLaoBach.lua: hai lựa chọn mở hai ShopTab.
@@ -246,6 +262,46 @@ function OpenChess:OnSelection(scene, item, player, selectionID, otherParams)
 end
 )";
 
+// Như Item/Common/OpenChess.lua và BinhTinhHoatLuc.lua (KiemTheMobile#331), bỏ phần không đọc.
+static const char* kChest = R"(local OpenChess = Scripts[200029]
+function OpenChess:OnUse(scene, item, player, otherParams)
+    local dialog = GUI.CreateItemDialog()
+    dialog:AddSelection(1, "Ta đồng ý")
+    dialog:Show(item, player)
+end
+function OpenChess:OnSelection(scene, item, player, selectionID, otherParams)
+    if (selectionID == 1) then
+        local Genre = item:GetExtParam(1);
+        local DetailType = item:GetExtParam(2);
+        local ParticularType = item:GetExtParam(3);
+        local Level = item:GetExtParam(4);
+        local Series = item:GetExtParam(5);
+        local Number = item:GetExtParam(6);
+        local ItemFind = Player.FindItemID(Genre, DetailType, ParticularType, Level)
+        if ItemFind ~= -1 then
+            if Player.AddItemLua(player, ItemFind, Number,Series,1) then
+                Player.RemoveItem(player, item:GetID())
+            end
+        end
+    end
+end
+)";
+static const char* kBottle = R"(local Binh = Scripts[200098]
+function Binh:OnUse(scene, item, player, otherParams)
+	local gatherPoint = item:GetExtParam(1)
+	local makePoint = item:GetExtParam(2)
+	if not Player.RemoveItem(player, item:GetID()) then
+		return
+	end
+	if gatherPoint > 0 then
+		Player.AddCurGatherPoint(player, gatherPoint)
+	end
+	if makePoint > 0 then
+		Player.AddMakePoint(player, makePoint)
+	end
+end
+)";
+
 static void build(const fs::path& resources, int food_price) {
     const fs::path root = resources / "Config";
     put(root / "Config/KT_Map/MapConfig.xml", R"(<?xml version="1.0" encoding="utf-8"?>
@@ -301,6 +357,8 @@ static void build(const fs::path& resources, int food_price) {
     put(lua / "NPC/AllCity/LuyenKhiDaiSu.lua", kLuyenKhi);
     put(lua / "NPC/AllCity/KyTranCac.lua", kKyTranCac);
     put(lua / "Item/Common/PhaoHoa.lua", kPhaoHoa);
+    put(lua / "Item/Common/OpenChess.lua", kChest);
+    put(lua / "Item/Common/BinhTinhHoatLuc.lua", kBottle);
 }
 
 static const ShopOffer* find(const std::vector<ShopOffer>& all, int shop, int offer) {
@@ -335,7 +393,7 @@ int main() {
     check(firework && firework->script == 200030 && firework->req_level == 5, "vật phẩm script");
     check(data->item(20770) == nullptr, "vật phẩm chỉ có trong TotalItem thì server Linux không nạp");
     const auto all = data->items();
-    check(all.size() == 9 && std::is_sorted(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.id < b.id; }),
+    check(all.size() == 13 && std::is_sorted(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.id < b.id; }),
           "items() đủ và theo ItemID tăng dần");
 
     // MapType và MapSetting.
@@ -371,7 +429,14 @@ int main() {
     const auto masters = data->services(NpcServiceKind::enhance);
     check(masters.size() == 1 && masters[0].npc == 201 && masters[0].map == 6 && masters[0].selections.empty(),
           "Dã Luyện Đại Sư: SetLastEquipMasterNPC trong OnOpen");
-    const auto uses = data->services(NpcServiceKind::consume);
+    auto uses = data->services(NpcServiceKind::consume);
+    const auto* chest = data->item(512);
+    const auto* bottle = data->item(513);
+    check(chest && chest->opens.item == 511 && chest->opens.count == 10, "rương: FindItemID lấy món đầu tiên theo thứ tự file, không theo mã");
+    check(std::count_if(uses.begin(), uses.end(), [](const auto& u) { return u.item == 512 && u.selections == std::vector<int>{1}; }) == 1, "mở rương bằng lựa chọn 1");
+    check(bottle && bottle->energy.gather == 0 && bottle->energy.make == 50 && bottle->energy.per_day == 0, "bình: điểm từ ListExtPram");
+    check(data->item(296)->energy.make == 0 && data->item(296)->opens.item == 0, "script khác: không phải bình, không phải rương");
+    std::erase_if(uses, [](const auto& u) { return u.item == 512 || u.item == 513; });
     check(uses.size() == 1 && uses[0].item == 296 && uses[0].script == 200030 && uses[0].selections == std::vector<int>{1} &&
           uses[0].npc == 0, "vật phẩm script: nhánh có Player.RemoveItem");
     check(data->services(NpcServiceKind::repair).size() == 1, "dịch vụ B3 vẫn còn");

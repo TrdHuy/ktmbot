@@ -5,6 +5,7 @@
   "run_folders": ["runs"],
   "tasks_file": "knowledge/SystemTasks.xml",
   "maps_file": "resources/MapConfig.xml",
+  "skills_file": "resources/LifeSkill.xml",
   "web_client_dir": "web-client",
   "client_releases": {
     "dir": "client-releases",

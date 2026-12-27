@@ -236,7 +236,7 @@ private:
         survival_=survival::make_survival(data,{*mover_,*buyer_,clicks_,rider_.get()},previous);
         looter_=loot::make_looter({*mover_,data});
         outfitter_=children.outfitter(data,*mover_,*buyer_,&clicks_);
-        crafter_=children.crafter?children.crafter(data,*buyer_):economy::make_crafter(data,{*buyer_,&clicks_});
+        crafter_=children.crafter(data,*buyer_,&clicks_);
         if(!outfitter_||!crafter_)throw std::runtime_error("outfitter or crafter unavailable");
         gatherer_=loot::make_gatherer({*mover_,data});
         main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),gatherer_.get()});
@@ -693,6 +693,8 @@ std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,std::shar
     brain_detail::Children children;
     children.outfitter=[](std::shared_ptr<const contracts::GameData> d,Mover& m,Buyer& b,ClickClock* c){
         return economy::make_outfitter(std::move(d),{m,b,c});};
+    children.crafter=[](std::shared_ptr<const contracts::GameData> d,Buyer& b,ClickClock* c){
+        return economy::make_crafter(std::move(d),{b,c});};
     children.army=[](std::shared_ptr<const contracts::GameData> d,quest::Ports p){return quest::make_army(std::move(d),p);};
     return brain_detail::make_brain(config,std::move(data),children);
 }

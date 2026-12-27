@@ -1,5 +1,6 @@
 // Đọc config server thành contracts::GameData. Mọi thứ trong config đều được nạp, không lọc theo danh sách.
 #include "contract/gamedata.hpp"
+#include "item_use.hpp"
 #include "lua.hpp"
 #include "travel.hpp"
 #include "xml.hpp"
@@ -672,9 +673,36 @@ std::vector<std::pair<int, int>> item_scripts(const Data& data) {
     return out;
 }
 
+// Phần của danh mục vật phẩm chỉ dùng lúc nạp: thứ tự server nạp (ItemManager.TotalItem) và ListExtPram của từng món.
+struct ItemCatalog { std::vector<int> order; std::map<int, std::map<int, int>> ext; };
+
+// ItemDef::energy, ItemDef::opens từ script của vật phẩm (KiemTheMobile#331, item_use.hpp).
+void load_item_use(int id, std::string_view script, const ItemCatalog& catalog, Data& data) {
+    auto& item = data.item_defs.at(id);
+    static const std::map<int, int> none;
+    const auto found = catalog.ext.find(id);
+    const auto& ext = found == catalog.ext.end() ? none : found->second;
+    if (const auto e = lua::energy(script)) {
+        item.energy = {e->gather.of(item.level, ext), e->make.of(item.level, ext), e->per_day};
+        if (item.energy.gather + item.energy.make <= 0) item.energy = {};
+    }
+    const auto o = lua::opens(script);
+    if (!o) return;
+    const auto at = [&](int index) { const auto it = ext.find(index); return it == ext.end() ? -1 : it->second; };   // GetExtParam: thiếu là -1
+    const int genre = at(o->genre), detail = at(o->detail), particular = at(o->particular), level = at(o->level), count = at(o->count);
+    if (genre == -1 || count <= 0) return;
+    // Player.FindItemID: món đầu tiên khớp cả bốn số, theo thứ tự server nạp.
+    for (const int other : catalog.order) {
+        const auto& d = data.item_defs.at(other);
+        if (d.genre != genre || d.detail != detail || d.particular != particular || d.level != level) continue;
+        if (other != id) item.opens = {other, count};
+        return;
+    }
+}
+
 // Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md): vào phái,
 // cửa hàng, sửa đồ, dã luyện, dùng vật phẩm (lua.hpp) và dịch chuyển (travel.hpp). Mỗi file Lua đọc một lần.
-void load_services(Source& source, std::vector<NpcScript> npcs, Data& data) {
+void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalog& catalog, Data& data) {
     if (!source.exists(lua_root + "ScriptIndex.xml")) return;
     std::map<int, std::string> index;
     each(source.document(lua_root + "ScriptIndex.xml"), "Script", [&](const Element& e) {
@@ -736,8 +764,11 @@ void load_services(Source& source, std::vector<NpcScript> npcs, Data& data) {
     };
     for (const auto& n : npcs)
         for (const auto& a : actions(n.script, false)) add(a, n.script, n.npc, n.map, 0);
-    for (const auto& [item, script] : items)
+    for (const auto& [item, script] : items) {
         for (const auto& a : actions(script, true)) add(a, script, 0, 0, item);
+        if (const auto file = index.find(script); file != index.end())
+            if (const auto text = sources.find(file->second); text != sources.end()) load_item_use(item, text->second, catalog, data);
+    }
 
     // Dịch chuyển bằng NPC (contract đi đường an toàn): nhánh player:ChangeScene theo map đặt NPC (travel.hpp). Mỗi
     // (NPC, map) một bộ dịch vụ, mỗi đích một phần tử (lựa chọn đầu tiên theo thứ tự hội thoại). Đích phải là map đã
@@ -807,7 +838,8 @@ constexpr const char* item_files[] = {
 
 // Mỗi <ItemData> thành ItemDef (ItemDef.cs: ItemData). Thuộc tính thiếu lấy mặc định của XmlSerializer (số 0,
 // BuffID/ScriptID -1 rồi đổi thành 0); Stack thiếu giữ 1 của contract. ItemID trùng là lỗi (ToDictionary).
-void load_items(Source& source, Data& data) {
+ItemCatalog load_items(Source& source, Data& data) {
+    ItemCatalog catalog;
     for (const char* name : item_files) {
         const std::string file = std::string("Config/KT_Item/") + name;
         if (!source.exists(file)) continue;
@@ -844,6 +876,7 @@ void load_items(Source& source, Data& data) {
                     }
                     basic.emplace_back(number_or(c, "Index", 0), std::move(p));
                 }
+                else if (c.name == "ListExtPram") catalog.ext[d.id].emplace(number_or(c, "Index", 0), number_or(c, "Pram", 0));   // trùng Index: lấy cái đầu
                 else if (c.name == "RiderProp") {
                     if (text(c, "RidePropType") == "fastwalkrun_p") d.ride_speed = std::max(number_or(c, "RidePropPA1Min", 0), 0);
                 }
@@ -858,8 +891,10 @@ void load_items(Source& source, Data& data) {
             for (auto& [index, p] : basic) d.basic.push_back(std::move(p));
             const int id = d.id;
             if (!data.item_defs.emplace(id, std::move(d)).second) fail("trùng ItemID " + std::to_string(id) + " (" + file + ")");
+            catalog.order.push_back(id);
         });
     }
+    return catalog;
 }
 
 // MoneyType của ShopTab (Entities/Enumeration.cs: MoneyType).
@@ -1127,8 +1162,8 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     if (data->maps.empty()) fail("không nạp được map nào");
     load_skills(skills, properties, *data);
     load_factions(source, *data);
-    load_items(source, *data);
-    load_services(source, std::move(npc_scripts), *data);
+    const auto item_catalog = load_items(source, *data);
+    load_services(source, std::move(npc_scripts), item_catalog, *data);
     load_shops(source, *data);
     load_values(source, *data);
     load_crafting(source, *data);

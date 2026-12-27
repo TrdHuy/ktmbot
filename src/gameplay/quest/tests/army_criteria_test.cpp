@@ -112,12 +112,13 @@ struct MockBuilder final : g::Builder {
 };
 struct MockCrafter final : g::Crafter {
     std::vector<g::CraftGoal> goals;
-    bool craft(const g::CraftGoal& goal)override{goals.push_back(goal);return true;}
+    c::TickResult next=c::TickResult::working;bool busy=false;int ticks=0;std::string reason;
+    bool craft(const g::CraftGoal& goal)override{check(!busy,"không giao việc khi Crafter đang bận");goals.push_back(goal);return true;}
     int count_in_bag(int)const override{return 0;}
-    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    c::TickResult tick(c::GameIo&)override{++ticks;return next;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {};}
+    c::CapabilityStatus status()const override{c::CapabilityStatus st;st.busy=busy;st.reason=reason;return st;}
 };
 struct MockClicks final : g::ClickClock {
     bool ready(std::uint64_t)const override{return true;}
@@ -444,6 +445,22 @@ int main(){try{
         for(int i=0;i<4&&r.crafter.goals.empty();++i)(void)r.tick();
         check(r.crafter.goals.size()==1&&r.crafter.goals[0].item==265&&r.crafter.goals[0].count==2&&
               r.crafter.goals[0].why=="army 7378","Crafter nhận đúng vật phẩm 265 x2");
+    }
+    {   // Crafter bỏ dở (hết điểm, server từ chối): nhiệm vụ không làm được, hủy theo army_unfit kèm lý do; hoạt động không dừng (KiemTheMobile#331).
+        Rig r(data(),R"("army_craft":true)",8,205,200,active(78,7378,0));
+        for(int i=0;i<4&&r.crafter.goals.empty();++i)(void)r.tick();
+        r.crafter.next=c::TickResult::failed;r.crafter.reason="thiếu hoạt lực: cần 40, có 12";
+        for(int i=0;i<10&&r.sent.empty();++i)check(r.tick()!=c::TickResult::failed,"Crafter hỏng không làm hỏng hoạt động");
+        r.dialog(11,{31,3,4},text(0,0));
+        check(r.tick_until_sent(1)&&r.last_choice()==3&&r.crafter.goals.size()==1,"hủy, không giao lại Crafter");
+    }
+    {   // Crafter còn việc từ lúc rảnh (đang uống, đang chế sẵn): làm nốt rồi mới giao, không hủy nhiệm vụ.
+        Rig r(data(),R"("army_craft":true)",8,205,200,active(78,7378,0));r.crafter.busy=true;
+        for(int i=0;i<4;++i)(void)r.tick();
+        check(r.crafter.goals.empty()&&r.sent.empty()&&r.crafter.ticks>0,"chờ Crafter xong việc đang dở");
+        r.crafter.busy=false;r.crafter.next=c::TickResult::idle;
+        for(int i=0;i<6&&r.crafter.goals.empty();++i)(void)r.tick();
+        check(r.crafter.goals.size()==1&&r.sent.empty(),"xong thì giao nhiệm vụ chế");
     }
     {   // Hunter từ chối (không có bãi quái hợp lệ): nhiệm vụ không làm được, hủy theo army_unfit.
         Rig r(data(),"",8,205,200,active(77,7000,0));r.hunter.accept=false;

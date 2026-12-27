@@ -268,6 +268,24 @@ class SourceTest(unittest.TestCase):
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertEqual(page.count('mountText(b'), 2)
 
+    def test_craft_points_skills_and_what_it_waits_for(self):
+        # KiemTheMobile#331: dòng craft= mới nhất của bot; chưa có dòng nào thì null.
+        add_bot(self.db, 'a', 7)
+        at = lambda text: f'{text} at=2026-12-27T16:04:10.000+0700 bot=a'
+        self.write_log(self.online_line('a', 6))
+        self.assertIsNone(self.bot('a')['craft'])
+        self.write_log(at('craft=POINTS gather=120 make=85 skills=1:12,6:10'), mode='a')
+        self.assertEqual(self.bot('a')['craft'], {'gather': 120, 'make': 85, 'skills': [[1, 12], [6, 10]], 'wait': None})
+        for reason, text in (('points', 'Chờ điểm'), ('silver', 'Thiếu bạc thường'), ('slots', 'Túi đầy')):
+            self.write_log(at(f'craft=WAIT reason={reason} need=40 have=12'), mode='a')
+            self.assertEqual(self.bot('a')['craft']['wait'], text)
+        self.write_log(at('craft=POINTS gather=130 make=95 skills='), at('craft=WAIT reason=lạ'), at('craft=POINTS hỏng'), mode='a')
+        self.assertEqual(self.bot('a')['craft'], {'gather': 130, 'make': 95, 'skills': [], 'wait': 'Túi đầy'})
+        self.write_log(at('craft=PRACTICE skill=6 level=10 recipe=1296'), mode='a')
+        self.assertIsNone(self.bot('a')['craft']['wait'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('craftText(b'), 2)
+
     def test_full_bag_says_slots_and_whether_selling(self):
         # KiemTheMobile#284: dòng log thật của kttcd55374 (QA 175), rồi các dòng Outfitter báo có bán được không.
         add_bot(self.db, 'kttcd55374', 7)

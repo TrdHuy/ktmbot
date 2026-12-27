@@ -12,8 +12,7 @@
 namespace ktmbot::gameplay::brain_detail {
 struct Children {
     std::function<std::unique_ptr<Outfitter>(std::shared_ptr<const contracts::GameData>,Mover&,Buyer&,ClickClock*)> outfitter;
-    // Để trống thì dùng economy::make_crafter với nhịp click chung của bộ não.
-    std::function<std::unique_ptr<Crafter>(std::shared_ptr<const contracts::GameData>,Buyer&)> crafter;
+    std::function<std::unique_ptr<Crafter>(std::shared_ptr<const contracts::GameData>,Buyer&,ClickClock*)> crafter;
     // Contract B5: hoạt động Nghĩa Quân (make_brain truyền quest::make_army, test truyền bản giả).
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> army;
     // Contract Hải Tặc: hoạt động truy nã Hải Tặc (make_brain truyền quest::make_pirate; để trống thì dùng bản thật).
