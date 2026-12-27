@@ -120,6 +120,23 @@ int main(){
         f.text(148,"301:17");f.text(150,"17:501");f.tick(1200);
         check(f.loot.failed()&&!f.confirmed(),"duplicate/conflicting bag or identity receipt fails closed");
     }
+    // KiemTheMobile#359: trong lúc chờ nhặt, server cập nhật món khác (428), gửi lại túi (237) hoặc báo túi đầy (131, -3).
+    for(int when=0;when<3;++when){
+        Fixture f;check(f.receiver.world.goods.storage.replace(0,{bag_row(5001,502)}),"other item in bag");f.pack();f.tick();
+        const auto update=[&]{
+            auto raw=s::encode_message(*f.schema,"goods_data",{{1,{I(5001)}},{2,{I(502)}},{10,{I(1)}}});check(bool(raw),"actual428 source schema");
+            auto event=f.receiver.world.receive({428,*raw},*f.schema,true);check(event.goods.reload,"428 updates another bag item");
+            f.loot.observe(428,event,f.receiver.world,f.id,1100,*raw);
+        };
+        if(when==0)update();f.add();if(when==1)update();f.text(148,"301:17");f.text(150,"17:501");if(when==2)update();f.tick(1200);
+        check(!f.loot.failed()&&f.confirmed()==1,"update of another item does not break the pickup");
+    }
+    for(const bool full:{false,true}){
+        Fixture f;f.pack();f.tick();ktmcore::session::WorldEvent event;
+        if(full)event.goods.refusal=ktmcore::protocol::StorageRefusal::bag_full;else event.goods.reload=true;
+        f.loot.observe(full?131:237,event,f.receiver.world,f.id,1100,{});f.tick(1200);check(!f.loot.failed()&&f.loot.active(),"reload or refusal keeps waiting");
+        f.tick(4000);check(!f.loot.failed()&&!f.loot.active()&&f.indeterminate()==1&&f.sent.size()==1,"no receipt: closed at deadline, bot goes on");
+    }
     for(int which=0;which<5;++which){
         Fixture f;f.pack();f.tick();auto stale=f.id;
         if(which==0)stale.bot_id+="x";if(which==1)stale.world_id+="x";if(which==2)++stale.role_id;
