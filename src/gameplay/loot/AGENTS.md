@@ -27,6 +27,9 @@ Hết hạn chờ mà chưa đủ biên nhận (KiemTheMobile#283): đóng để
 (`main-loot=TIMEOUT`). Biên nhận mâu thuẫn trước hạn vẫn dừng.
 Tiêu chí xong: test cài đặt nhặt món không có trong luật cũ khi có `data`; `grep -rn "ground-loot" src/gameplay/loot` rỗng.
 
+`Looter::dropped(item)` (KiemTheMobile#331): đếm món rơi có chủ là bot, theo mã của từng món rơi, kể cả khi tắt `loot` hay túi đầy. Farm dùng để biết đã đủ
+bình trong ngày.
+
 ## Hái vật (contract hái vật)
 
 Nhiệm vụ thu thập (TaskType 7) cần hái điểm thu thập đặt sẵn trên map, ví dụ chính tuyến 199 "Địa Căn Thảo 2/2" (5

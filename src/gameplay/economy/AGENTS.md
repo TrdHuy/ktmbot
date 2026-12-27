@@ -387,6 +387,79 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE
 
 Tiêu chí xong: phần `KTMBOT_KILL_TIME_CRITERIA` trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
 
+## Luyện nghề, chế đồ Nghĩa Quân (contract KiemTheMobile#331)
+
+Crafter làm chủ tinh lực, hoạt lực. Cần `army_craft` và `craft_allow_cost` bật; tắt một trong hai thì `spare_work` luôn false.
+
+Tên gọi: **tinh lực** là GatherPoint (RoleData 22), dùng cho nghề gia công nguyên liệu. **Hoạt lực** là MakePoint (RoleData 23), dùng cho nghề chế tạo. Server
+gửi cả hai trong gói 50056 `"tinh:hoạt"`. Câu thông báo thiếu điểm của server ghi ngược tên, đừng dựa vào chữ.
+
+**Lúc rảnh** (`spare_work`, farm gọi), làm theo thứ tự, hết việc thì trả false:
+
+1. **Uống bình.** Món trong túi có `ItemDef::energy` khác 0 thì uống hết. Điểm không mất khi để lâu nên uống ngay cho đỡ chật túi.
+   - `per_day` khác 0: đủ số đó trong ngày thì để lại tới hôm sau. Bình mới (script 200098) không giới hạn; bình cũ (508, 509) 15 bình mỗi loại.
+   - Uống mà số bình không giảm: thôi mã đó tới ngày hôm sau.
+2. **Chế sẵn một lượt nộp** cho từng món Nghĩa Quân có thể đòi mà nghề làm được (`spare_craft` luật 1). Vì vậy bot giữ lại **món**, không giữ điểm.
+3. **Luyện nghề** (`spare_craft` luật 2): nghề thấp cấp nhất trước, nên ba nghề lên đều. Bài luyện là rương của chính món nộp.
+4. Mọi nghề đủ cấp thì chỉ còn chế bù món đã nộp.
+
+**Khi có nhiệm vụ** (`craft`): dùng món trong túi, rồi rương trong túi, rồi mới chế. Thiếu điểm mà túi có bình thì uống trước. Vẫn thiếu thì trả false:
+"thiếu hoạt lực: cần 40, có 12", "cần nghề Phòng cụ cấp 20, đang 14", "thiếu 750 bạc thường". Thay cho câu `no recipe for item` hiện nay.
+
+**Mở rương**: dùng rương (gói 160), chọn theo `selections` của dịch vụ `consume`, xong khi rương mất và túi có thêm món. Cần một ô trống. Server báo lỗi
+hoặc hết hạn thì đếm lại túi, thử lại một lần rồi thôi.
+
+**Túi**: luyện hết ba nghề ra khoảng 300 rương, mỗi rương một ô.
+
+- Chỉ luyện khi số ô trống lớn hơn `sell_free_slots`.
+- Rương thừa (`surplus_boxes`) là đồ thừa của Outfitter: bán như đồ thừa khác, theo `sell`, `sell_free_slots`, `sell_where`. Rương bán được 0 bạc, chỉ để
+  trống ô.
+- Nguyên liệu mua ở thôn, thành nên chế luôn ở đó: mua, chế, bán rương thừa, mua tiếp, không phải đi lại.
+
+**Tiền**: nguyên liệu chỉ bán bằng bạc thường, 10 bạc mỗi điểm tinh lực, cả quá trình khoảng 40.000 bạc. Bot gần như không kiếm ra bạc thường.
+
+- Không bao giờ dùng đồng, đồng khóa. Theo `trade_money`, `buy_max_spend`; lúc rảnh giữ lại `buy_gear_reserve`, làm nhiệm vụ giữ `buy_gear_basic_reserve`.
+- Thiếu bạc thường thì `silver_short` báo số thiếu, Outfitter đổi bạc khóa ở Chủ Thương Hội đúng luật "Bạc thường để mua ngựa" ở trên (`mount_exchange`,
+  10.000 bạc tốn 1 uy danh). Ngựa đi trước nguyên liệu. Cả quá trình cần đổi khoảng 4 lần 10.000.
+
+**Đọc từ server lúc chạy**: `ItemDef::energy`, `ItemDef::opens` lấy từ script Lua và `ListExtPram`. Bộ đọc hiểu ba dạng: số điểm là
+`item:GetExtParam(n)`; số điểm là bảng theo cấp vật phẩm (`{500, 1000, 1500, 5000}`) kèm trần mỗi ngày; và `Player.FindItemID` + `Player.AddItemLua` của rương.
+Dạng khác thì để 0 và bot không dùng món đó. Không viết mã vật phẩm trong code.
+
+### Số liệu tính thử (27/12/2026)
+
+Tính từ `LifeSkill.xml`, chưa chế thật trên server. Mỗi rương 3 giây.
+
+| Mốc, cả ba nghề | Tinh lực | Hoạt lực | Làm được món Nghĩa Quân |
+|---|---|---|---|
+| Cấp 1 (có sẵn) | 0 | 0 | cấp 1, 3 trong 12 loại |
+| Cấp 10 | 300 | 300 | cấp 1–2, 6 loại |
+| Cấp 20 | 1.245 | 1.245 | cấp 1–3, 9 loại |
+| Cấp 30 | 3.945 | 3.945 | đủ 12 loại |
+
+| Nguồn điểm | Ngày tới cấp 10 / 20 / 30 |
+|---|---|
+| 10 bình x 10 điểm mỗi ngày, không tính Nghĩa Quân | 6 / 25 / 79 |
+| Chỉ thưởng mốc Nghĩa Quân | 9 / 26 / 56 |
+| Cả hai | 4 / 13 / 32 |
+
+Thưởng mốc là **ước lạc quan**: bot làm hết 50 nhiệm vụ mỗi ngày, mọi nhiệm vụ săn quái đều xong, chuỗi chỉ đứt khi hủy quá 5 lần. Trung bình 1,6 mốc một
+ngày lúc đầu, 2,8 khi nghề cấp 10, 4,5 khi nghề cấp 20.
+
+### Log và trang theo dõi
+
+- `craft=POINTS gather= make= skills=<nghề>:<cấp>,...` khi vào game và mỗi khi đổi. `gather` là tinh lực, `make` là hoạt lực.
+- `craft=DRINK item= gather= make= today= limit=`
+- `craft=STOCK item= count=`, `craft=PRACTICE skill= level= recipe=`, `craft=OPEN item= got= count=`
+- `craft=WAIT reason=points|silver|slots|skill need= have=`, chỉ khi lý do đổi.
+
+### Tiêu chí xong
+
+`tests/craft_criteria_test.cpp` (CTest `module_gameplay_economy_craft_criteria`) và `libs/gametypes/src/tests/energy_real_config_test.cpp`
+(`gamedata_energy_real_config`, cần `KTMBOT_SERVER_CONFIG`), bật bằng `KTMBOT_CRAFT_CRITERIA`; PR cài đặt bỏ cờ. PR cài đặt viết thêm, với World của ktmcore: uống
+bình rồi điểm tăng; bình có trần thì dừng đúng số; mở rương ra món; thiếu ô thì không luyện; `craft` thiếu điểm thì trả false đúng câu; thiếu bạc thì
+Outfitter đổi rồi mua; không gói nào mua bằng đồng.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`,

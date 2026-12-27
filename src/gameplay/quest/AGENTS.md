@@ -244,8 +244,10 @@ Khảo sát 27/12/2026 (`gameserver` `3746dad`, config `ktmbot-qa/bundle/resourc
 - Kỹ năng Vũ khí (6), Phòng cụ (7), Trang sức (9) và gia công Khoáng (1), Da (5); ai cũng có sẵn cấp 1 (`KPlayer_Data.cs:1058-1071`). Rương cấp
   1, 2, 3, 4 cần kỹ năng cấp 1, 10, 20, 30.
 - Nguyên liệu thô mua ở tiệm Khoáng thạch, Da bằng **bạc thường**, 50–1.400 bạc mỗi rương. Không rơi từ quái.
-- Một rương tốn 5, 15, 40, 140 tinh lực và 5, 15, 50, 140 hoạt lực. Server không cho tinh lực, hoạt lực khi lên cấp, cũng không hồi theo thời gian.
-  Nguồn không tốn đồng bot đang có chỉ là thưởng mốc Nghĩa Quân: 20 mỗi loại mỗi mốc. Vì vậy vẫn cần hủy, kể cả khi Crafter đã biết mở rương.
+- Một rương tốn 5, 15, 50, 140 tinh lực và 5, 15, 40, 140 hoạt lực. Server không cho tinh lực, hoạt lực khi lên cấp, cũng không hồi theo thời gian.
+  Nguồn không tốn đồng bot đang có là thưởng mốc Nghĩa Quân, 20 mỗi loại mỗi mốc, và bình rơi từ Tinh Anh, Thủ Lĩnh (KiemTheMobile#330).
+- Cách Crafter mở rương, luyện nghề và chế sẵn món nộp: `economy/AGENTS.md`, mục "Luyện nghề, chế đồ Nghĩa Quân" (KiemTheMobile#331). Thiếu điểm, thiếu
+  cấp nghề hay thiếu bạc thì `craft` trả false kèm lý do, và nhiệm vụ đó theo `army_unfit` như mọi nhiệm vụ không làm được. Nghĩa Quân không chờ.
 
 ### Hải Tặc (contract Hải Tặc)
 

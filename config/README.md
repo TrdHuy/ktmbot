@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 149 khóa trong 20 nhóm, `x-version` 17 (mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 150 khóa trong 20 nhóm, `x-version` 18 (mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -278,6 +278,28 @@ Luật ở `src/gameplay/quest/AGENTS.md`, mục "Nghĩa Quân (contract B5)". C
 
 File ghi đè cũ không phải sửa. Bot đang ghi đè `army_unfit` là `cancel` hoặc `skip` thì giữ cách cũ.
 
+## Farm quái, luyện nghề (KiemTheMobile#331, `x-version` 18)
+
+Luật ở `src/gameplay/activities/AGENTS.md`, mục "Farm quái", và `src/gameplay/economy/AGENTS.md`, mục "Luyện nghề, chế đồ Nghĩa Quân".
+
+| Khóa | Nhóm | Kiểu | Mặc định | Lý do |
+|---|---|---|---|---|
+| `activity_train` | hoat_dong | boolean | `false` | Khóa mới. Tắt như mọi hoạt động mới, người vận hành bật từng bot |
+
+Không thêm khóa nào khác. Các khóa có sẵn được dùng lại:
+
+| Khóa | Vai trò thêm |
+|---|---|
+| `army_craft` | Bật thì lúc rảnh bot còn uống bình, luyện nghề và chế sẵn món nộp. Vẫn mặc định `false` |
+| `craft_allow_cost` | Tắt thì không luyện, không chế gì tốn điểm |
+| `hunt_max_kill_ms` | Mốc 2 phút, áp cho cả Tinh Anh, Thủ Lĩnh |
+| `trade_money`, `buy_max_spend`, `buy_gear_reserve` | Tiền mua nguyên liệu |
+| `mount_exchange`, `mount_exchange_prestige_keep` | Đổi bạc khóa ra bạc thường, nay cho cả nguyên liệu chế |
+| `sell_free_slots`, `sell_where` | Chừa ô túi, nơi bán rương thừa |
+
+Số bình mỗi ngày, tỉ lệ rơi, điểm mỗi bình, số bình uống mỗi ngày là luật server: bot đọc `EliteEnergyDrop.xml`, `scriptitem.xml` và script của
+vật phẩm lúc chạy, không có khóa. File ghi đè cũ không phải sửa.
+
 ## Hái vật (contract hái vật, `x-version` 5)
 
 Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 5 cùng schema (3 là của nhat-ky-bot, 4 của B5, merge trước). Hành vi
@@ -479,6 +501,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | route_order |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
 | `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel_any, 5, 10, false, 3600000 |
+| `activity_train` | hoat_dong | chưa có (mục "Farm quái, luyện nghề") | false |
 | `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | false, 0, cancel, 2, 3600000, 900000, 3600000, 20, 86400000; đội: false, 600000, 3600000, 600000, 3600000, 300000 |
 | `boss_party` `boss_party_help_ms` | to_doi | chưa có (mục "Đội hạ trùm chính tuyến") | false, 7200000 |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |

@@ -96,3 +96,12 @@ endif()
 if(BUILD_TESTING AND KTMBOT_KILL_TIME_CRITERIA)
   target_compile_definitions(ktmbot-gameplay-economy-gear-criteria-test PRIVATE KTMBOT_KILL_TIME_CRITERIA)
 endif()
+# Tiêu chí xong của contract luyện nghề, chế đồ Nghĩa Quân (KiemTheMobile#331, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_CRAFT_CRITERIA)
+  add_executable(ktmbot-gameplay-economy-craft-criteria-test tests/craft_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-craft-criteria-test PRIVATE ktmbot_gameplay_economy)
+  target_compile_definitions(ktmbot-gameplay-economy-craft-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_economy_craft_criteria COMMAND ktmbot-gameplay-economy-craft-criteria-test)
+endif()

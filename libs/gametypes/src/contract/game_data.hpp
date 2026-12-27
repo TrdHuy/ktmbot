@@ -316,6 +316,13 @@ struct ItemBasicProp {
 // Một mẫu vật phẩm, đọc đúng danh mục server nạp (KiemThe/Core/Item/ItemManager.cs:36-90 và ItemSetup 674-760):
 // Config/KT_Item/BasicItem/*.xml, Crafting/*.xml, SetItem/greenequip.xml, Other/{medicine,scriptitem,stuffitem,
 // taskquest}.xml. Không đọc TotalItem (server Linux không nạp).
+// Contract farm và chế đồ (KiemTheMobile#331), đọc từ script Lua của vật phẩm (ItemDef::script) và ListExtPram của chính vật phẩm.
+// Dùng một món được bao nhiêu điểm. gather: tinh lực (Player.AddCurGatherPoint), make: hoạt lực (Player.AddMakePoint). per_day: số món mỗi
+// ngày script cho dùng, đếm riêng từng mã vật phẩm; 0 là không giới hạn.
+struct ItemEnergy { int gather = 0; int make = 0; int per_day = 0; };
+// Mở một món (rương) được count món item. item = 0: không phải vật phẩm mở ra món khác, hoặc script không hiểu được.
+struct ItemOpens { int item = 0; int count = 0; };
+
 struct ItemDef {
     int id = 0;                            // ItemID
     std::string name;                      // chỉ để ghi log và bằng chứng
@@ -342,6 +349,16 @@ struct ItemDef {
     // Contract thú cưỡi (KiemTheMobile#287). Mã bài (DetailType 12): RidePropPA1Min của <RiderProp> có RidePropType
     // "fastwalkrun_p", phần trăm tốc chạy cộng thêm khi đang cưỡi. 0 khi không có.
     int ride_speed = 0;
+    ItemEnergy energy;                     // KiemTheMobile#331; toàn 0 khi dùng món này không được điểm
+    ItemOpens opens;                       // KiemTheMobile#331
+};
+
+// Luật rơi bình tinh lực, hoạt lực của Tinh Anh, Thủ Lĩnh: Config/KT_Drop/EliteEnergyDrop.xml (KiemTheMobile#330).
+struct EnergyDropTier { int min_level = 0; std::vector<int> items; };   // Level Min, ItemIDs; xếp theo min_level tăng dần
+struct EnergyDrop {
+    int elite_rate = 0, leader_rate = 0;   // EliteRate, LeaderRate, phần 10.000
+    int daily_limit = 0;                   // DailyLimit: tính cho người hạ quái, lúc bình rơi, kể cả không nhặt
+    std::vector<EnergyDropTier> tiers;     // rỗng: server không có file này
 };
 
 // Bảng tính giá trị trang bị và cường hóa: Config/KT_Item/ItemValueCaculation.xml và MagicAttribLevel.xml.
@@ -360,7 +377,7 @@ struct EquipValueTable {
 struct LifeSkillDef {
     int id = 0;                            // Belong (mã kỹ năng trong công thức)
     std::string name;
-    int gene = 0;                          // Gene: 1 gia công, tốn hoạt lực; 0 chế tạo, tốn tinh lực
+    int gene = 0;                          // Gene: 1 gia công, tốn tinh lực (GatherPoint); 0 chế tạo, tốn hoạt lực (MakePoint)
     int max_level = 0;
 };
 
@@ -370,7 +387,7 @@ struct RecipeDef {
     std::string name;
     int skill = 0;                         // Belong
     int skill_level = 0;                   // SkillLevel tối thiểu
-    int cost = 0;                          // Cost: hoạt lực (gene 1) hoặc tinh lực (gene 0)
+    int cost = 0;                          // Cost: tinh lực (gene 1) hoặc hoạt lực (gene 0)
     int exp = 0;                           // ExpGain
     std::int64_t make_ms = 0;              // MakeTime * 1000 / 18
     std::vector<ItemCount> materials;      // ListStuffRequest (ItemTemplateID, Number)
@@ -462,6 +479,9 @@ public:
     // rồi thứ tự trong file. Rỗng nếu không có. Bản mặc định rỗng để GameData đang có vẫn build; bộ đọc load_game_data
     // phải override (tiêu chí: test gamedata_gather).
     [[nodiscard]] virtual std::vector<GrowPointDef> grow_points(int /*code*/) const { return {}; }
+
+    // KiemTheMobile#331. Server chưa có file luật rơi thì trả bảng rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
+    [[nodiscard]] virtual EnergyDrop energy_drop() const { return {}; }
 };
 
 } // namespace ktmbot::contracts
