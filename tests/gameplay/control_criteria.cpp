@@ -258,17 +258,18 @@ static void bag_already_rewritten(){
 }
 static void death_during_control(){
     // Người để nhân vật chết, bảng hồi sinh (50010) mở lúc đang chơi tay và chế độ PK khác hòa bình: nhận lại thì về thành.
-    Driver d("\"revive_per_hour\":1");for(int i=0;i<3;++i)d.tick();
+    Driver d("\"revive_per_hour\":2");for(int i=0;i<3;++i)d.tick();
     d.hand_over();
     d.role(16,{I(0)});d.role(10,{I(1)});d.event(50010,{});
     d.give_back();
     for(int i=0;i<4&&!std::count(d.trace.begin(),d.trace.end(),"+b1.revive.town");++i)d.tick();
     check(std::count(d.trace.begin(),d.trace.end(),"+b1.revive.town")==1,"bảng hồi sinh còn mở: bot tự hồi sinh");
-    // Hồi sinh xong, chết lần nữa trong lúc người chơi: vẫn hồi sinh, rồi nghỉ ở thành vì đủ hạn mức một giờ (#308), kể cả khi bộ não được lập lại.
-    ktmcore::session::WorldEvent alive;alive.close_revival=true;d.role(16,{I(100)});
-    d.brain->yield_control(true);d.event(123,alive);
+    // Hồi sinh xong, chết lần nữa trong lúc người chơi: vẫn hồi sinh, rồi nghỉ ở thành vì đủ hai lần trong giờ (#308), kể cả khi bộ não được lập lại.
+    ktmcore::session::WorldEvent alive;alive.close_revival=true;
+    d.brain->yield_control(true);
     for(int i=0;i<20&&d.open;++i)d.tick();
     check(d.open==0,"hồi sinh đã đóng");
+    d.role(16,{I(100)});d.event(123,alive);   // người tự hồi sinh: bot chỉ thấy qua gói, không có nhịp nào
     d.role(16,{I(0)});d.event(50010,{});d.give_back();
     for(int i=0;i<4&&std::count(d.trace.begin(),d.trace.end(),"+b1.revive.town")<2;++i)d.tick();
     check(std::count(d.trace.begin(),d.trace.end(),"+b1.revive.town")==2,"không nằm chết: vẫn hồi sinh");
