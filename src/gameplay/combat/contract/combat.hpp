@@ -102,4 +102,15 @@
     // Thanh kỹ năng nên có. current: các ô server báo, -1 là trống; thiếu ô thì coi là trống. Lần lượt đặt các chiêu của wanted chưa có
     // trên thanh vào ô trống đầu tiên. Không dời, không xóa ô đã có chiêu. Hết ô thì bỏ phần còn lại.
     [[nodiscard]] std::vector<int> fill_skill_bar(const std::vector<int>& current, const std::vector<int>& wanted);
+
+    // ----- Bảng kỹ năng: người quản lý chỉ định chiêu (KiemTheMobile#340; tiêu chí xong: tests/skill_panel_criteria_test.cpp) -----
+
+    // Bỏ các chiêu trong off, rồi đưa các chiêu trong priority lên đầu theo đúng thứ tự của priority; phần còn lại giữ thứ tự. Mã không có
+    // trong skills thì bỏ qua. Dùng cho attack_skills sau khi đã xếp (không đưa đòn thường vào) và cho support_skills (priority rỗng).
+    [[nodiscard]] std::vector<int> choose_skills(const std::vector<int>& skills, const std::vector<int>& priority,
+                                                 const std::vector<int>& off);
+    // Đặt các ô người quản lý chỉ định lên thanh đang có. pins: ô 1..kSkillBarSlots -> kỹ năng. Ô chỉ định luôn đè chiêu đang ở đó; chiêu
+    // đó đang nằm ở ô không chỉ định khác thì ô kia thành trống. Chiêu chưa học (không có trong learned) thì bỏ qua ô đó. Ô khác giữ nguyên.
+    [[nodiscard]] std::vector<int> pin_skill_bar(const std::vector<int>& current, const std::map<int, int>& pins,
+                                                 const std::vector<int>& learned);
     } // namespace ktmbot::gameplay::combat

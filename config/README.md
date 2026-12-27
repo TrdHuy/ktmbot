@@ -46,9 +46,10 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
   `items.pattern`, `uniqueItems`, `minItems`, `maxItems`), `minimum`/`maximum` cho số, `description`, `x-label`,
   `x-group`, `x-kind` (`behavior` hoặc `technical`), tùy chọn `x-unit`, `x-enum-labels`, `x-ordered`, `x-suggest`.
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
+- `x-suggest: "skills"`: mã kỹ năng, dashboard hiện tên từ `SkillData.xml` (`combat_skills_file`).
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 152 khóa trong 20 nhóm, `x-version` 19 (mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 156 khóa trong 21 nhóm, `x-version` 20 (mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -277,6 +278,20 @@ Luật ở `src/gameplay/quest/AGENTS.md`, mục "Nghĩa Quân (contract B5)". C
 | `army_cancel_row_max` | nghia_quan | integer 1–100 lần | `10` | Khóa mới. Chặn hủy mãi khi mọi nhiệm vụ đều không làm được. Cấp 55 có 12 trong 33 nhiệm vụ là chế đồ, gặp liền 10 cái chỉ khoảng 4 phần 100.000 |
 
 File ghi đè cũ không phải sửa. Bot đang ghi đè `army_unfit` là `cancel` hoặc `skip` thì giữ cách cũ.
+
+## Bảng kỹ năng (KiemTheMobile#340, `x-version` 20)
+
+Luật ở `src/gameplay/combat/AGENTS.md`, mục cùng tên; giao diện ở `scripts/dashboard/README.md`, mục cùng tên. Cả bốn khóa mặc định là
+danh sách rỗng: bot tự chọn như mục "Dùng hết chiêu đã học".
+
+| Khóa | Kiểu | Mỗi mục |
+|---|---|---|
+| `skill_off` | danh sách | mã kỹ năng |
+| `skill_priority` | danh sách có thứ tự | mã kỹ năng |
+| `skill_points` | danh sách có thứ tự | `mã:cấp muốn đạt` |
+| `skill_bar` | danh sách | `ô:mã`, ô 1–10 |
+
+Mã lặp trong `skill_points` hoặc ô lặp trong `skill_bar`: mục đứng trước có hiệu lực. File ghi đè cũ không cần chuyển.
 
 ## Dùng hết chiêu đã học (KiemTheMobile#336, `x-version` 19)
 

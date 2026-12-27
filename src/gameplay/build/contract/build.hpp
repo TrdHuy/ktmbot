@@ -42,4 +42,14 @@ struct Ports { Mover& mover; ClickClock* clicks = nullptr; Pick pick; };
                                                                  const ktmbot::contracts::FactionRoute& route,
                                                                  int level, int points,
                                                                  const std::map<int, int>& current);
+
+// Bảng kỹ năng (KiemTheMobile#340; tiêu chí xong: tests/skill_points_criteria_test.cpp). wanted: (kỹ năng, cấp muốn đạt) theo thứ tự khóa
+// skill_points, mã lặp thì mục đầu có hiệu lực. Cộng cho wanted trước, mỗi chiêu tới min(cấp muốn đạt, trần ở cấp level). Điểm còn dư cộng
+// cho các chiêu của route không có trong wanted, đúng như plan_skill_points. Không bao giờ cộng quá cấp muốn đạt, kể cả khi còn dư điểm.
+// Chiêu không thuộc route hoặc không có trong current thì bỏ qua. route đã xếp theo build_skill_order.
+[[nodiscard]] std::vector<std::pair<int, int>> plan_wanted_points(const ktmbot::contracts::GameData& data,
+                                                                  const ktmbot::contracts::FactionRoute& route,
+                                                                  int level, int points,
+                                                                  const std::map<int, int>& current,
+                                                                  const std::vector<std::pair<int, int>>& wanted);
 } // namespace ktmbot::gameplay::build
