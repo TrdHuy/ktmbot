@@ -92,6 +92,8 @@ cập nhật bởi 50018/50020 và 50023). Tọa độ < 0 là chưa biết.
     như `no-route`.
 - Thôi theo (`follow_leader` tắt, rời đội, đội trưởng đổi, đội trưởng sang phụ bản...) mà Mover đang đi theo lệnh
   của Follower thì `mover.cancel()` một lần, log `follow=STOP reason=`.
+- Mover từ chối đích mới vì còn dở bước đi của chính Follower (đội trưởng sang map khác): cancel, tick tới khi Mover dừng hẳn, rồi
+  đi tiếp ngay. Không bao giờ bỏ mặc bước đi dở: ý định đi sẽ treo và chặn mọi việc sau của bot.
 - Không đánh quái, không nhặt đồ, không gửi gói nào ngoài qua Mover. Không bao giờ gửi 112, 107 trực tiếp.
 - Log: `follow=START leader= map=`, `follow=MOVE leader= map= x= y= dist=`, `follow=MAP from= to= leader=`,
   `follow=WAIT reason=`, `follow=STOP reason=`.
