@@ -129,6 +129,12 @@ endif()
 if(BUILD_TESTING AND KTMBOT_BOSS_PARTY_CRITERIA)
   target_compile_definitions(ktmbot-gameplay-combat-kill-time-test PRIVATE KTMBOT_BOSS_PARTY_CRITERIA)
 endif()
+# Tiêu chí xong của contract dùng hết chiêu đã học (KiemTheMobile#336). Bật bằng KTMBOT_SKILL_USE_CRITERIA; PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_SKILL_USE_CRITERIA)
+  add_executable(ktmbot-gameplay-combat-skill-use-criteria-test tests/skill_use_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-skill-use-criteria-test PRIVATE ktmbot_gameplay_combat)
+  add_test(NAME module_gameplay_combat_skill_use_criteria COMMAND ktmbot-gameplay-combat-skill-use-criteria-test)
+endif()
 # Tiêu chí xong của contract thua một lần thì đổi hướng (KiemTheMobile#308). Bật bằng KTMBOT_DEFEAT_CRITERIA; PR cài đặt bỏ cờ.
 if(BUILD_TESTING AND KTMBOT_DEFEAT_CRITERIA)
   add_executable(ktmbot-gameplay-combat-defeat-test tests/defeat_criteria_test.cpp)

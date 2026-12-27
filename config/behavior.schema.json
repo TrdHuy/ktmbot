@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 18,
+  "x-version": 19,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -610,10 +610,21 @@
       "description": "Server từ chối đòn đánh tạm thời quá số lần này thì dừng săn mục tiêu (thay file hunt-policy.txt)."
     },
     "hunt_skill_order": {
-      "type": "string", "x-group": "san_quai", "x-kind": "behavior", "enum": ["strongest", "route_order", "basic_only"],
-      "x-enum-labels": {"strongest": "Kỹ năng mạnh nhất trước", "route_order": "Theo thứ tự kỹ năng của nhánh", "basic_only": "Chỉ đòn đánh thường"},
+      "type": "string", "x-group": "san_quai", "x-kind": "behavior", "enum": ["measured", "strongest", "route_order", "basic_only"],
+      "x-enum-labels": {"measured": "Chiêu đo được đánh đau nhất trước", "strongest": "Chiêu yêu cầu cấp cao trước", "route_order": "Theo thứ tự kỹ năng của nhánh", "basic_only": "Chỉ đòn đánh thường"},
       "x-label": "Chọn kỹ năng đánh",
-      "description": "strongest: RequireLevel lớn trước, rồi cấp đã học lớn trước, rồi thứ tự nhánh (attack_skills hiện tại). Server từ chối hoặc đang hồi chiêu thì thử kỹ năng kế tiếp; cuối cùng luôn là đòn thường."
+      "description": "measured: đánh thử mỗi chiêu 10 đòn, rồi ưu tiên chiêu làm quái mất nhiều máu nhất mỗi đòn. strongest: RequireLevel lớn trước, rồi cấp đã học lớn trước, rồi thứ tự nhánh (attack_skills hiện tại). Server từ chối hoặc đang hồi chiêu thì thử kỹ năng kế tiếp; cuối cùng luôn là đòn thường."
+    },
+    "hunt_self_buffs": {
+      "type": "string", "x-group": "san_quai", "x-kind": "behavior", "enum": ["all", "aura_only", "off"],
+      "x-enum-labels": {"all": "Vòng sáng và chiêu bổ trợ", "aura_only": "Chỉ vòng sáng", "off": "Không dùng"},
+      "x-label": "Dùng chiêu tăng sức cho mình",
+      "description": "Trước khi đánh, bật vòng sáng và chiêu bổ trợ đã học, hết thì bật lại."
+    },
+    "skill_bar_auto": {
+      "type": "boolean", "x-group": "san_quai", "x-kind": "behavior",
+      "x-label": "Tự xếp thanh kỹ năng",
+      "description": "Đặt chiêu đã học vào các ô còn trống của thanh kỹ năng, để người điều khiển bot có sẵn chiêu. Không đổi ô đã có chiêu."
     },
     "hunt_target_radius": {
       "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 100, "maximum": 20000, "x-unit": "đơn vị map",
