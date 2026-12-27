@@ -23,6 +23,8 @@ static std::string slurp(const std::string& p){std::ifstream in(p,std::ios::bina
 
 static std::shared_ptr<ktmbot::tests::FakeGameData> game(){
     auto d=std::make_shared<ktmbot::tests::FakeGameData>();
+    c::SkillDef skill;skill.id=194;skill.type=1;skill.damage=skill.target_enemy=true;skill.require_level=1;skill.max_level=20;skill.range=80;d->skill_list[194]=skill;
+    c::FactionRoute route;route.id=1;route.skills={194};c::FactionDef faction;faction.id=4;faction.routes={route};d->faction_list={faction};
     d->add_map(town);d->npc_spots.push_back({town,npc,{150,100}});
     d->monsters.push_back({town,2201,5,"Quái thử",true,{{{300,300},100,5}}});
     c::QuestDef q;q.id=quest_id;q.min_level=1;q.max_level=20;q.accept_npc=npc;q.accept_map=town;q.finish_npc=npc;q.finish_map=town;
@@ -292,10 +294,24 @@ static void changed_mind(){
     check(d.count(107)==moves+1&&d.open==1,"thôi nhường: đi tiếp tới NPC");
 }
 
+// Thanh kỹ năng (KiemTheMobile#336): người đang điều khiển thì bot không gửi 45002; nhận lại thì chỉ xếp vào ô người để trống.
+static void skill_bar(){
+    Driver d("\"food_eat\":false,\"food_buy\":false,\"skill_auto\":false,\"potential_auto\":false");d.role(26,active(quest_id,900,0));d.role(4,{I(4)});
+    s::List skills;for(I id:{1,194})skills.push_back(s::Value{s::Object{{2,{id}},{3,{I(1)}}}});d.role(28,{std::move(skills)});
+    const auto bar=[&](const std::string& first){d.role(30,{first+"|-1|-1|-1|-1|-1|-1|-1|-1"});};
+    const auto last=[&]{const auto& b=d.sent.back();(void)b;for(auto it=d.sent.rbegin();it!=d.sent.rend();++it)if(it->command==45002)return std::string(it->body.begin(),it->body.end());return std::string{};};
+    bar("-1|-1");d.brain->yield_control(true);
+    for(int i=0;i<10;++i)d.tick();
+    check(d.count(45002)==0,"người đang điều khiển: không gửi thanh kỹ năng");
+    bar("6|-1");d.give_back();
+    for(int i=0;i<10;++i)d.tick();
+    check(d.count(45002)==1&&last()=="6|194|-1|-1|-1|-1|-1|-1|-1|-1","trả bot: giữ ô người đặt, gửi một lần");
+}
+
 int main(){
     std::ostringstream logs;auto* old=std::cout.rdbuf(logs.rdbuf());
     std::string failed;
-    try{run();quests_changed_by_the_player();searching_when_asked();bag_and_money_changed_by_the_player();hungry_far_from_the_hunt();bag_already_rewritten();death_during_control();sitting_is_cut_short();changed_mind();}catch(const std::exception& e){failed=e.what();}
+    try{run();quests_changed_by_the_player();searching_when_asked();bag_and_money_changed_by_the_player();hungry_far_from_the_hunt();bag_already_rewritten();death_during_control();sitting_is_cut_short();changed_mind();skill_bar();}catch(const std::exception& e){failed=e.what();}
     std::cout.rdbuf(old);
     if(!failed.empty()){std::cerr<<"FAIL "<<failed<<"\n--- log ---\n"<<logs.str();return 1;}
     std::cout<<"gameplay-control-criteria=PASS\n";
