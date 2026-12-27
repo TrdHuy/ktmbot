@@ -491,7 +491,7 @@ Câu cho người đọc khi `why = defeat`:
 - Để lại: "Để lại Thiết Diều Tử (2132): đã hạ bot. Đã nâng: cấp 52 lên 53. Cần lên cấp, đồ hoặc cường hóa tốt hơn rồi mới quay lại." Đang thiếu bình, thức ăn mà không mua được thì
   thêm "Đang thiếu bình hoặc thức ăn, chưa mua được." Tính ra còn quá 2 phút thì thêm phần còn thiếu bao nhiêu sát thương như trên.
 
-Dòng `UPGRADE` và `SHELVE` thêm `why=` trước `name=`. Dashboard dùng nó để soạn cùng câu này; dòng cũ không có `why` thì đọc như trước.
+Dòng `UPGRADE` và `SHELVE` thêm `why=` trước `name=`; `SHELVE` thêm cả `lacking=0|1` trước `why=` (1: lúc để lại đang thiếu bình, thức ăn hoặc điểm). Dashboard dùng nó để soạn cùng câu này; dòng cũ không có `why` thì đọc như trước.
 
 Tiêu chí xong: hàm `defeat` trong `tests/too_strong_criteria_test.cpp`. PR cài đặt thêm ca bot chết vào `army_criteria_test.cpp`, `src/gameplay/tests/too_strong_test.cpp` (chết,
 hồi sinh, mua bình, đánh lại một lần, chết nữa thì sang việc khác) và `tests/dashboard_test.py`.
