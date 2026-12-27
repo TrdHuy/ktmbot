@@ -73,6 +73,9 @@ int main(){
     expect(s.relay(413,s.body("sprite_stop_move",{{1,{I(5)}},{2,{I(4320)}},{3,{I(4311)}},{4,{I(1)}},{5,{I(12)}},{6,{I(3)}}}))==Code::none&&
            s.at(13)==4320&&s.at(14)==4311&&s.at(15)==3,"vị trí và hướng theo 413");
     expect(s.relay(61234,text("lệnh lạ"))==Code::none&&s.count(61234)==1,"lệnh không nằm trong danh sách chặn thì được gửi");
+    // Thanh kỹ năng (45002): server không trả lời, World nhớ thanh người vừa đặt để bot không xếp đè (KiemTheMobile#336).
+    const std::string bar="-1|194|-1|-1|-1|-1|-1|-1|-1|-1";
+    expect(s.relay(45002,text(bar))==Code::none&&s.count(45002)==1&&s.connection->receiver().world.character.role.text(30)==bar,"thanh kỹ năng người vừa đặt");
     // Session tự lo: bỏ im lặng. Bị chặn hoặc hỏng: không gửi, phiên vẫn sống.
     const auto quiet=s.sent.size();
     for(int own:{23,105,106,124})expect(s.relay(own,text("5"))==Code::none,"gói session tự gửi thì bỏ im lặng");
