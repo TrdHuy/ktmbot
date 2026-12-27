@@ -3,12 +3,17 @@
 // cast_shortage (contract nội lực): thiếu sinh lực, nội lực, thể lực theo SkillDef::cost (KTSkillManager.cs:383-402).
 #include "contract/combat.hpp"
 #include <algorithm>
+#include <numeric>
 #include <tuple>
 
 namespace ktmbot::gameplay::combat {
 
-std::vector<int> attack_skills(const contracts::GameData& data, const CastContext& context) {
-    struct Pick { int id, require, level; std::size_t order; };
+namespace {
+struct Pick { int id, require, level; bool aura; };
+
+// Chiêu của nhánh đã học, đúng vũ khí đang cầm, dùng được lúc đang cưỡi hay không, và thỏa want. Theo thứ tự route.skills.
+template <class Want>
+std::vector<Pick> usable_skills(const contracts::GameData& data, const CastContext& context, Want want) {
     std::vector<Pick> picks;
     const auto factions = data.factions();   // trả theo giá trị: giữ lại để con trỏ nhánh còn hợp lệ
     const contracts::FactionRoute* route = nullptr;
@@ -17,29 +22,72 @@ std::vector<int> attack_skills(const contracts::GameData& data, const CastContex
             if (faction.id == context.faction)
                 for (const auto& r : faction.routes)
                     if (r.id == context.route) route = &r;
-    if (route) {
-        for (std::size_t i = 0; i < route->skills.size(); ++i) {
-            const int id = route->skills[i];
-            const auto learned = context.learned.find(id);
-            if (learned == context.learned.end() || learned->second <= 0) continue;
-            const auto* skill = data.skill(id);
-            if (!skill || !skill->damage || !skill->target_enemy || skill->type == 3 || skill->type == -1 || skill->aura)
-                continue;
-            if (skill->weapon_limit == 11) {
-                if (context.weapon_category != -1 && context.weapon_category != 11) continue;
-            } else if (skill->weapon_limit != 0 && skill->weapon_limit != context.weapon_category) continue;
-            if (skill->horse_limit && context.riding) continue;
-            if (std::any_of(picks.begin(), picks.end(), [&](const Pick& p) { return p.id == id; })) continue;
-            picks.push_back({id, skill->require_level, learned->second, i});
-        }
+    if (!route) return picks;
+    for (const int id : route->skills) {
+        const auto learned = context.learned.find(id);
+        if (learned == context.learned.end() || learned->second <= 0) continue;
+        const auto* skill = data.skill(id);
+        if (!skill || skill->type == 3 || skill->type == -1 || !want(*skill)) continue;
+        if (skill->weapon_limit == 11) {
+            if (context.weapon_category != -1 && context.weapon_category != 11) continue;
+        } else if (skill->weapon_limit != 0 && skill->weapon_limit != context.weapon_category) continue;
+        if (skill->horse_limit && context.riding) continue;
+        if (std::any_of(picks.begin(), picks.end(), [&](const Pick& p) { return p.id == id; })) continue;
+        picks.push_back({id, skill->require_level, learned->second, skill->aura});
     }
-    std::stable_sort(picks.begin(), picks.end(), [](const Pick& a, const Pick& b) {
-        return std::tuple{-a.require, -a.level, a.order} < std::tuple{-b.require, -b.level, b.order};
-    });
+    return picks;
+}
+
+// Cấp yêu cầu lớn trước, rồi cấp đã học lớn trước; bằng nhau giữ thứ tự nhánh.
+bool stronger(const Pick& a, const Pick& b) { return std::tuple{a.require, a.level} > std::tuple{b.require, b.level}; }
+} // namespace
+
+std::vector<int> attack_skills(const contracts::GameData& data, const CastContext& context) {
+    auto picks = usable_skills(data, context, [](const contracts::SkillDef& s) { return s.damage && s.target_enemy && !s.aura; });
+    std::stable_sort(picks.begin(), picks.end(), stronger);
     std::vector<int> out;
     for (const auto& p : picks) out.push_back(p.id);
     if (const auto* basic = data.basic_attack()) out.push_back(basic->id);
     return out;
+}
+
+// Contract dùng hết chiêu đã học (KiemTheMobile#336).
+std::vector<int> support_skills(const contracts::GameData& data, const CastContext& context) {
+    const auto picks = usable_skills(data, context, [](const contracts::SkillDef& s) { return s.target_self && !s.damage; });
+    const Pick* aura = nullptr;
+    for (const auto& p : picks)
+        if (p.aura && (!aura || stronger(p, *aura))) aura = &p;
+    std::vector<int> out;
+    if (aura) out.push_back(aura->id);
+    for (const auto& p : picks)
+        if (!p.aura) out.push_back(p.id);
+    return out;
+}
+
+std::vector<int> order_by_damage(const std::vector<int>& skills, const std::map<int, std::vector<std::int64_t>>& hits) {
+    std::map<int, double> average;   // chỉ chiêu đã đủ số đòn
+    for (const auto& [id, damage] : hits)
+        if (damage.size() >= kSkillSamples)
+            average[id] = std::accumulate(damage.begin(), damage.end(), 0.0) / double(damage.size());
+    auto out = skills;
+    std::stable_sort(out.begin(), out.end(), [&](int a, int b) {
+        const auto x = average.find(a), y = average.find(b);
+        if (x == average.end() || y == average.end()) return x == average.end() && y != average.end();
+        return x->second > y->second;
+    });
+    return out;
+}
+
+std::vector<int> fill_skill_bar(const std::vector<int>& current, const std::vector<int>& wanted) {
+    auto bar = current;
+    bar.resize(kSkillBarSlots, -1);
+    for (const int id : wanted) {
+        if (std::find(bar.begin(), bar.end(), id) != bar.end()) continue;
+        const auto free = std::find(bar.begin(), bar.end(), -1);
+        if (free == bar.end()) break;
+        *free = id;
+    }
+    return bar;
 }
 
 // Contract nội lực: đúng phép so của server (KTSkillManager.cs:383-402), chi phí theo cấp hiệu lực = cấp + bonus.

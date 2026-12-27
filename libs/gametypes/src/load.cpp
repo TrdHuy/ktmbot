@@ -640,6 +640,7 @@ void load_skills(const Element& skills, const Element& properties, Data& data) {
         // B4: thuộc tính server kiểm khi đánh (KTSkillManager.cs:283-360).
         def.type = loose(e, "Type");
         def.target_enemy = text(e, "TargetType") == "enemy";
+        def.target_self = text(e, "TargetType") == "self";
         def.range = loose(e, "AttackRadius");
         def.melee = truthy(text(e, "IsMelee"));
         def.aura = truthy(text(e, "IsArua"));
