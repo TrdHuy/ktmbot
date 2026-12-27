@@ -192,6 +192,19 @@ Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max
 - Không đổi ý qua lại: kết quả xấu phải giữ liên tục `hunt_probe_ms` mới dừng; đã dừng thì nhớ, không xét lại bằng số đo mới của con khác khi
   `power_mark` chưa đổi.
 
+**Một con xui không phải là quái quá sức.** (QA 175, 27/12/2026: hạ 37 con 2129, con thứ 38 né liên tiếp trong 20 giây đầu, bot bỏ cả loại rồi đứng trong thành.)
+
+- Với sức hiện tại đã hạ được trong mốc một con cùng mã, nhiều máu không kém, thì `slow` và `healing` chưa làm bot dừng trước `hunt_max_kill_ms`.
+- Hết mốc (phần lố như "Trần cứng") thì chỉ bỏ riêng con đó 2 phút, log `main-power=SKIP`, đánh con khác. Hết hạn thì đo lại từ đầu, vì server dùng lại mã quái
+  khi hồi sinh.
+- Ba con liền nhau như vậy, giữa chừng không hạ được con nào, thì từ chối cả loại. Lần đánh thử sau đó lại dừng sớm.
+- Trùm, loại chưa hạ được con nào, hoặc chỉ mới hạ nốt một con còn ít máu: vẫn dừng sau khoảng 20 giây.
+- `power_mark` hoặc mốc đổi thì quên các bằng chứng này.
+
+**`power_mark` không đổi vì thứ tạm thời.** Server gửi phần cộng cấp chiêu là một số chung, gộp cả đồ, ngựa đang cưỡi và buff (`SkillData.BonusLevel`). Hunter lấy
+số nhỏ nhất đã thấy khi mặc đúng bộ đồ đang mặc làm phần của đồ, nên lên xuống ngựa hay có buff không làm bot tưởng mình mạnh lên (QA 175, 27/12/2026: lặp 119 lần
+với trùm 524, 525).
+
 **Khi từ chối.** `too_strong()` có đủ số liệu, gồm `usual` là `loss_rate` lúc đó (`usual_rate()`), `count` tăng một, `tick` trả `idle`, `status().reason` có lý do. `hunt` cùng mục tiêu trả `false` tới khi
 `power_mark` đổi, có config mới làm đổi một trong ba khóa trên, hoặc `HuntGoal::trial`. Đổi khóa lúc đang đánh thì dùng mốc mới ở nhịp kế tiếp.
 

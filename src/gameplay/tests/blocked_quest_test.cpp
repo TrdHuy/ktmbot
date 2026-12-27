@@ -141,7 +141,7 @@ struct Sim {
     Walker mover;NoBuyer buyer;NoBuilder builder;MockClicks clicks;World w;std::unique_ptr<g::Hunter> hunter;std::unique_ptr<g::Activity> quest;
     std::ostringstream out;std::streambuf* old;
     struct Shot{std::uint64_t at;bool hit;};std::vector<Shot> shots;std::size_t seen=0;I next=100,bullet=5000;int kills=0;
-    std::uint64_t other=0,total=0;bool active=true;
+    std::uint64_t other=0,total=0;bool active=true,power=false;
     Sim(){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},{"skill_result","int int int int int",{}},
             {"g2_c_create_bullet","int int int int int int int int float bool float int",{}},{"g2_c_bullet_explode","int int int int float int",{}}});
@@ -188,7 +188,10 @@ struct Sim {
     }
     void step(){   // như bộ não: đưa tình trạng sức mạnh, hỏi ready, tick hoạt động được chọn
         w.now+=50;total+=50;
-        const bool ready=w.with([&](c::GameIo& io){(void)hunter->power_mark(io);return quest->ready(io);});
+        const bool ready=w.with([&](c::GameIo& io){
+            const auto mark=hunter->power_mark(io);
+            if(power)quest->set_power({mark,false,true,hunter->usual_rate(),false});   // đã nâng hết cỡ, không còn việc nào khác để đo
+            return quest->ready(io);});
         if(!quest->status().busy)active=ready;
         quest->set_active(active);
         if(active)check(w.with([&](c::GameIo& io){return quest->tick(io);})!=c::TickResult::failed,"không dừng hẳn: "+quest->status().reason);
@@ -225,9 +228,24 @@ void never_leaves(){   // Con chắn không bao giờ đi: thử lại thưa, gi
     check(f.other*2>=f.total,"hoạt động khác được chạy hơn nửa thời gian"+f.state());
     check(!f.count("main-power=")&&!f.quest->power_need(),"không coi là quái quá sức"+f.state());
 }
+// KiemTheMobile#298, bot ktt6216719 trên QA 175, 27/12/2026: trùm 524 quá sức, bot về thành, lên ngựa thì mọi chiêu +1 cấp, `RETRY by=stronger`,
+// xuống ngựa đánh lại, lặp 119 lần.
+void mounting_is_not_stronger(){
+    Sim f;f.power=true;auto& all=f.w.receiver.world.population.monsters;all.clear();f.mob(7001,{2700,3100},142684,monster);
+    const auto skills=[&](I level,I bonus){
+        auto& fields=f.w.receiver.world.character.role.fields;std::erase_if(fields,[](const auto& x){return x.first==28;});
+        fields.emplace_back(28,s::Value{s::List{s::Value{s::Object{{2,{I(bolt)}},{3,{level}},{6,{bonus}}}}}});};
+    skills(10,1);f.run(60);
+    check(f.count("main-power=REFUSE")==1&&f.count("main-power=SHELVE")==1,"quá sức: để lại"+f.state());
+    const auto hits=f.shots.size();
+    for(int i=0;i<5;++i){skills(10,2);f.run(20);skills(10,1);f.run(20);}
+    check(f.count("main-power=RETRY")==0&&f.shots.size()==hits,"lên xuống ngựa: không đánh lại"+f.state());
+    skills(11,1);f.run(5);check(f.count("main-power=RETRY")==1&&f.count("by=stronger")==1,"học thêm chiêu thì đánh lại"+f.state());
+    f.run(60);check(f.count("main-power=REFUSE")==2&&f.shots.size()>hits,"vẫn quá sức: lại để lại"+f.state());
+}
 }
 int main(int argc,char** argv){try{
     if(argc<2){std::cerr<<"usage: blocked_quest_test <repo>/config\n";return 2;}
-    g_config=argv[1];comes_back();never_leaves();
+    g_config=argv[1];comes_back();never_leaves();mounting_is_not_stronger();
     std::cout<<"gameplay-blocked-quest=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-blocked-quest=FAIL "<<e.what()<<"\n";return 1;}}

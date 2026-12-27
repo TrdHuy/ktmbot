@@ -205,7 +205,7 @@ class BasicHunter final : public Hunter {
         const bool shut=goal_&&!goal_->special;const auto* in=shut?shut_at(map,goal_->monster,here):nullptr;
         const bool inside=in&&(here-in->at).length()+arrival_tolerance()<in->radius;
         const auto strong=std::erase_if(monsters,[&](const geo::Monster& m){
-            return clock_.skipped(m.id)||(shut&&(inside||shut_at(map,goal_->monster,m.point)));});   // #298, #276
+            return clock_.skipped(m.id,now)||(shut&&(inside||shut_at(map,goal_->monster,m.point)));});   // #298, #276
         return strong+std::erase_if(monsters,[&](const geo::Monster& m){
             const auto it=unreachable_.find(m.id);
             if(it==unreachable_.end())return false;
@@ -385,13 +385,31 @@ class BasicHunter final : public Hunter {
         return false;
     }
     // ----- Tối đa bao lâu một con quái (#298, AGENTS.md mục cùng tên) -----
+    // Phần đồ cộng thêm vào cấp chiêu. Server chỉ gửi một tổng chung cho mọi chiêu, gộp cả ngựa đang cưỡi và buff (SkillData.BonusLevel,
+    // KT_TCPHandler_Skill.cs:39). Ngựa và buff chỉ cộng, nên phần của đồ là số nhỏ nhất đã thấy khi mặc đúng bộ đồ đó.
+    class GearBonus {
+        std::map<std::vector<std::array<std::int64_t,4>>,int> least_;   // từng món: ô, mã dòng, mã món, cường hóa
+    public:
+        int of(std::span<const wire::Object> goods,const std::vector<LearnedRow>& learned){
+            if(learned.empty())return 0;
+            std::vector<std::array<std::int64_t,4>> worn;
+            for(const auto& row:goods)if(const auto slot=wire::number(row,3,-1);slot>=0&&slot!=horse_slot)
+                worn.push_back({slot,wire::number(row,1),wire::number(row,2),wire::number(row,4)});
+            std::sort(worn.begin(),worn.end());
+            const int now=std::min_element(learned.begin(),learned.end(),[](const auto& a,const auto& b){return a.bonus<b.bonus;})->bonus;
+            auto& least=least_.try_emplace(std::move(worn),now).first->second;
+            return least=std::min(least,now);
+        }
+    };
+    mutable GearBonus gear_bonus_;
     std::optional<PowerMark> mark_of(const ktmcore::session::World& world)const{
         const auto learned=learned_rows(world);
         if(!learned)return {};   // server chưa gửi danh sách kỹ năng: chưa biết
         PowerMark m;m.level=int(world.character.role.number(5));
         for(const auto& row:world.goods.storage.rows(0))
             if(const auto slot=wire::number(row,3,-1);slot>=0&&slot!=horse_slot)m.gear[int(slot)]={int(wire::number(row,2)),int(wire::number(row,4))};
-        for(const auto& l:*learned)m.skills[l.id]=l.level+l.bonus;
+        const int bonus=gear_bonus_.of(world.goods.storage.rows(0),*learned);
+        for(const auto& l:*learned)m.skills[l.id]=l.level+bonus;
         return m;
     }
     void sync_power(){
@@ -426,12 +444,12 @@ class BasicHunter final : public Hunter {
         reason_="quái "+std::to_string(t.monster)+" quá sức: "+(t.need_ms?"cần "+std::to_string((t.need_ms+999)/1000)+" giây":std::string("máu không giảm"))+
             ", tối đa "+std::to_string(t.limit_ms/1000)+" giây";
     }
-    // Một con riêng lẻ nhiều máu hơn quái thường cùng mã (Tinh Anh): chỉ bỏ con đó, chọn con khác.
+    // Một con riêng lẻ nhiều máu hơn quái thường cùng mã (Tinh Anh), hoặc một con xui của loại đã hạ được: chỉ bỏ con đó, chọn con khác.
     bool elite(std::int64_t hp,int map)const{const auto usual=config_hp(map,goal_->monster);return usual>0&&hp>usual;}
-    TickResult skip_one(const GameIo& io,std::int64_t actor,std::int64_t hp,std::uint64_t need){
+    TickResult skip_one(const GameIo& io,std::int64_t actor,std::int64_t hp,std::uint64_t need,std::uint64_t until=KillClock::forever){
         std::cout<<"main-power=SKIP task="<<quest_id(goal_->why)<<" actor="<<actor<<" monster="<<goal_->monster<<" hp="<<hp<<" need-ms="<<need<<" limit-ms="<<clock_.rule().limit_ms
                  <<" name="<<monster_name(int(world_->character.role.number(12)),goal_->monster)<<"\n"<<std::flush;
-        clock_.skip(actor);target_.denied(geo::ActorId(actor));end_fight();next_=io.now_ms;
+        clock_.skip(actor,until);target_.denied(geo::ActorId(actor));end_fight();next_=io.now_ms;
         if(moving_&&mover_.walking())mover_.cancel();
         return TickResult::working;
     }
@@ -453,6 +471,10 @@ class BasicHunter final : public Hunter {
         const auto& f=*clock_.fight(actor);
         if(only_missed(f,look))return leave_place(io);
         if(elite(f.hp,f.map))return skip_one(io,actor,f.hp,look.total_ms);
+        if(clock_.proven(f)){   // con xui: đánh tiếp tới mốc, hết mốc mới bỏ riêng nó
+            if(f.points.back().fought_ms<clock_.rule().limit_ms)return {};
+            if(!clock_.overrun(f.monster))return skip_one(io,actor,f.hp,look.total_ms,now_+shut_ms);
+        }
         TooStrong why;why.why=look.verdict==KillVerdict::slow?PowerWhy::slow:look.verdict==KillVerdict::healing?PowerWhy::healing:PowerWhy::limit;
         why.hp=f.hp;why.rate=look.rate;why.need_ms=look.total_ms;why.fought_ms=f.points.back().fought_ms;
         give_up(*goal_,f.map,why,f.points.back().hp);
