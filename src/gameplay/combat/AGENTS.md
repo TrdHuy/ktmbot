@@ -14,7 +14,7 @@ Config hành vi (contract `config/README.md`): Hunter override `set_behavior_con
 bản mới nhất; kiểu, khoảng và giá trị ở `config/behavior.schema.json`, `config/behavior.default.json`, không có giá trị
 mặc định trong code. Khóa: `hunt_reject_limit` (số lần server từ chối tạm thời được chịu), `hunt_target_radius` (bán
 kính chọn quái quanh bot), `hunt_max_kill_ms`, `hunt_probe_ms`, `hunt_kill_slack_percent` (mục "Tối đa bao lâu một con"), `hunt_skill_order`
-(`strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
+(`measured` xếp theo sát thương đo được, mục "Dùng hết chiêu đã học"; `strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
 đòn thường đúng loại vũ khí rồi đòn thường GameData), `hunt_blocked_limit` (mục "Quái chắn đòn"), `decision_ms`, `reply_ms`, `arrival_tolerance`. Đoán nhánh khi
 server chưa báo (server không lưu nhánh) theo đúng luật Builder: `build_branch` khác 0, rồi nhánh có kỹ năng riêng đã
 học, rồi `build_branch_auto`. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`.
@@ -154,6 +154,39 @@ máu. Nguyên nhân: Hunter chỉ dùng `basic_attack()`, và kỹ năng nhánh 
     `weapon_limit` 11 hoặc đòn thường; kỹ năng bị từ chối thì đòn sau dùng kỹ năng kế.
   - Chạy thật (agent điều phối): cùng nhân vật ở map 38 có `main-hunt=HIT skill=` khác đòn thường và sát thương mỗi
     đòn lớn hơn 15.
+
+## Dùng hết chiêu đã học (contract KiemTheMobile#336)
+
+Ca thật QA 175, 27/12/2026, 8 bot cấp 49–56: `ktt3f74187` có Tôi Độc Thuật (61) cấp 13, `ktt3132d03` và `ktt7cf37fb` có A La Hán Thần
+Công (25), mà không bot nào bật vòng sáng. Không bot nào có điểm ở chiêu tấn công cấp 50. Thanh kỹ năng của cả 8 bot trên server là mười ô -1.
+
+**Bật vòng sáng và chiêu bổ trợ** (`hunt_self_buffs`: `all` là cả danh sách `support_skills`, `aura_only` chỉ vòng sáng, `off` không dùng).
+- Lúc bật: có mục tiêu săn, chưa ra đòn đầu, hoặc giữa hai con quái, khi server không báo buff của chiêu đó trên nhân vật.
+- Vòng sáng gửi 45003 `<chiêu>_1` (`KT_TCPHandler_Skill.cs`, `ResponseSetAndActivateAura`). Chiêu bổ trợ gửi như một đòn đánh, không có mục
+  tiêu, sau khi qua `cast_shortage`, hồi chiêu và cổng tốc đánh như mọi đòn.
+- Xác nhận bằng buff server báo trong `reply_ms`. Không thấy thì đóng `rejected`, đánh tiếp, và chỉ thử lại chiêu đó sau khi `power_mark`
+  đổi, hồi sinh hoặc sang phiên mới. Không bao giờ vì thiếu buff mà đứng chờ.
+- Chết, đổi map hay hết giờ làm mất buff thì tự bật lại theo đúng điều kiện trên.
+- Đang đánh trùm mà buff hết thì bật lại ngay giữa trận, thay cho một nhịp đánh.
+- Log `main-hunt=BUFF skill=<id> level=<n> result=on|rejected`.
+
+**Chọn chiêu theo sát thương thật** (`hunt_skill_order = measured`). Xếp theo cấp yêu cầu là sai khi chiêu cấp 50 mới có 1–2 điểm: Phá Giới Đao
+Pháp (24) cấp 2 cộng 153% ngoại công, Phục Ma Đao Pháp (21) cấp 20 cộng 150% và có thêm phần sát thương vũ khí 105% so với 59%.
+- Hunter ghi máu mục tiêu mất ở mỗi đòn server nhận, đòn hụt ghi 0, giữ 10 đòn cuối của mỗi chiêu, rồi dùng `order_by_damage`.
+- Chiêu đang hồi thì dùng chiêu kế như trước. Vì vậy chiêu mạnh có hồi chiêu vẫn được dùng mỗi khi hồi xong.
+- Đổi cấp chiêu, vũ khí hoặc đồ thì xóa số đo của các chiêu bị ảnh hưởng và đo lại.
+- Đòn thường luôn đứng cuối. Log `main-hunt=ORDER skills=<id:trung bình,...>` mỗi khi thứ tự đổi.
+
+**Thanh kỹ năng** (`skill_bar_auto`). Muốn có: chiêu tấn công theo thứ tự đang dùng, rồi chiêu bổ trợ không phải vòng sáng. Khi `fill_skill_bar`
+khác thanh server báo (`RoleData` trường 30) thì gửi một gói 45002, mười số cách nhau bằng `|`. Server không trả lời và chỉ lưu khi
+nhân vật thoát, nên mỗi phiên gửi tối đa một lần cho mỗi nội dung và không chờ xác nhận. Người đang điều khiển bot thì không gửi.
+
+**Điểm kỹ năng** đổi mặc định `build_skill_order` thành `attack_first`: từ cấp 50 mỗi điểm mới vào chiêu tấn công cao hơn trước, thay vì vào
+kỹ năng cấp 40 cho tới khi đầy ở cấp 59. Điểm đã cộng giữ nguyên. Bot không tự tẩy điểm.
+
+Tiêu chí xong: `tests/skill_use_criteria_test.cpp` (`module_gameplay_combat_skill_use_criteria`, bật bằng `KTMBOT_SKILL_USE_CRITERIA`; PR
+cài đặt bỏ cờ), và chạy thật: log có `main-hunt=BUFF ... result=on` cho vòng sáng của `ktt3f74187`, máu quái mất mỗi giây sau khi bật
+không thấp hơn trước, thanh kỹ năng còn nguyên khi vào lại bằng client.
 
 ## Tối đa bao lâu một con (contract KiemTheMobile#298)
 

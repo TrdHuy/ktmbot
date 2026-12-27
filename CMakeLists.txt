@@ -40,6 +40,7 @@ target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
 # Tiêu chí xong của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318, src/gameplay/quest/AGENTS.md). Chưa cài đặt nên mặc định tắt;
 # PR cài đặt bỏ cờ này để các test chạy ở mọi lần build.
+option(KTMBOT_SKILL_USE_CRITERIA "Build test tiêu chí của contract dùng hết chiêu đã học" OFF)
 option(KTMBOT_BOSS_PARTY_CRITERIA "Build test tiêu chí của contract tự tổ đội hạ trùm chính tuyến" OFF)
 
 if(BUILD_TESTING)

@@ -216,6 +216,8 @@ struct SkillDef {
     // thường 1..6, Properties="normalattack"). Ví dụ 194 Khai Thiên Thức (mốc 1:2, 20:20, 21:20): cấp 1 là 2, cấp 10
     // là 10, cấp 20 trở lên là 20.
     std::vector<int> cost;
+    // Dùng hết chiêu đã học (contract combat). Thêm cuối struct.
+    bool target_self = false;              // TargetType == "self"
 };
 
 // Việc một script Lua của server làm khi người chơi chọn đúng nhánh hội thoại.
