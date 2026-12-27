@@ -318,7 +318,7 @@ def row(key, spec, current, files, suggest):
         out.update(min=spec['minimum'], max=spec['maximum'])
     if t == 'list':
         out.update(ordered=spec.get('x-ordered') is True, min_items=spec['minItems'], max_items=spec['maxItems'],
-                   pattern=spec['items'].get('pattern', ''),
+                   pattern=spec['items'].get('pattern', ''), suggested=spec.get('x-suggest', ''),
                    suggest=list(suggest.get(spec.get('x-suggest'), [])) if spec.get('x-suggest') else [])
     return out
 
