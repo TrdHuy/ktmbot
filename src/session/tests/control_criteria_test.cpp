@@ -76,7 +76,7 @@ int main(){
     // Session tự lo: bỏ im lặng. Bị chặn hoặc hỏng: không gửi, phiên vẫn sống.
     const auto quiet=s.sent.size();
     for(int own:{23,105,106,124})expect(s.relay(own,text("5"))==Code::none,"gói session tự gửi thì bỏ im lặng");
-    for(int bad:{20,22,100,102,104,1141,0xffff})expect(s.relay(bad,text("5"))==Code::forbidden,"đăng nhập, chọn role, thoát: chặn");
+    for(int bad:{20,22,100,102,104,1141,14000,50200,0xffff})expect(s.relay(bad,text("5"))==Code::forbidden,"đăng nhập, chọn role, thoát: chặn");
     expect(s.connection->relay(ser::Bytes{107})==Code::malformed&&s.connection->relay({})==Code::malformed,"gói cụt");
     expect(s.connection->relay(ser::Bytes(contracts::kMaxControlPacket+1,1))==Code::malformed,"gói quá dài");
     expect(s.relay(107,s.walk(6,1,1))==Code::malformed&&s.at(13)==4320,"role khác");

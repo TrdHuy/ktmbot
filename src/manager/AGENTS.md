@@ -22,7 +22,7 @@ ngưỡng ở `behavior.migrate.json`, không viết trong code) chuyển khóa 
 và, nếu có, `policy.txt`/file ngưỡng sang file (mục "Chuyển đổi").
 
 `behavior-migrate` còn xóa các khóa trong `overrides_drop` khỏi mọi file ghi đè (KiemTheMobile#298, luật ở `config/README.md`, mục "Tối đa bao lâu một con quái"). Tiêu chí xong: phần
-`KTMBOT_KILL_TIME_CRITERIA` trong `tests/manager_http_test.py`.
+`overrides_drop` trong `tests/manager_http_test.py`.
 
 ## Bản config đang chạy (contract noi-luc-va-ban-dang-chay)
 

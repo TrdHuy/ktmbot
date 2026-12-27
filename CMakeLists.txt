@@ -38,11 +38,8 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
-# Tiêu chí xong của contract tối đa bao lâu một con quái (KiemTheMobile#298, src/gameplay/combat/AGENTS.md). Chưa cài đặt nên mặc định
-# tắt; PR cài đặt bỏ cờ này để các test chạy ở mọi lần build.
-option(KTMBOT_KILL_TIME_CRITERIA "Build test tiêu chí của contract tối đa bao lâu một con quái" OFF)
-# Tiêu chí xong của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318, src/gameplay/quest/AGENTS.md). Phần của combat nằm trong test của
-# KTMBOT_KILL_TIME_CRITERIA nên cần cả hai cờ khi cờ kia chưa bỏ.
+# Tiêu chí xong của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318, src/gameplay/quest/AGENTS.md). Chưa cài đặt nên mặc định tắt;
+# PR cài đặt bỏ cờ này để các test chạy ở mọi lần build.
 option(KTMBOT_BOSS_PARTY_CRITERIA "Build test tiêu chí của contract tự tổ đội hạ trùm chính tuyến" OFF)
 # Tiêu chí xong của contract hủy nhiệm vụ Nghĩa Quân không làm được (KiemTheMobile#327, src/gameplay/quest/AGENTS.md).
 option(KTMBOT_ARMY_CANCEL_CRITERIA "Build test tiêu chí của contract hủy nhiệm vụ Nghĩa Quân không làm được" OFF)

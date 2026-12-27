@@ -85,7 +85,7 @@ const Active* DailyQuest::current()const{
 void DailyQuest::bind(const GameIo& io){
     if(!io.view.server_state||observed_.valid_for(io.view.session))return;
     observed_.bind(io.receiver.world,io.view.session);
-    answered_serial_=0;
+    answered_serial_=asked_serial_=0;unanswered_=0;
 }
 // Không xét active_: bộ não tắt hoạt động khi chọn việc khác rồi hỏi lại ready để biết lúc nào quay về được.
 bool DailyQuest::available(const GameIo& io)const{
@@ -147,6 +147,7 @@ TickResult DailyQuest::drive_hunter(GameIo& io){
     const auto r=ports_.hunter.tick(io);
     if(r==TickResult::failed)return port_result(r,ports_.hunter.status(),"hunt");
     if(releasing_)release_hunter();
+    else if(ports_.hunter.too_strong())next_=io.now_ms;   // quá sức (#298): lớp con xét ngay
     return TickResult::working;
 }
 void DailyQuest::release_hunter(){
@@ -157,7 +158,11 @@ TickResult DailyQuest::unconfirmed(GameIo& io,Kind kind){
     if(kind==Kind::talk||kind==Kind::turnin){
         next_=io.now_ms+decision_ms();
         block(kind==Kind::talk?"NPC không mở hội thoại":"server chưa nhận trả nhiệm vụ, mở lại hội thoại");
-    }else pause(io.now_ms,std::string("server không xác nhận ")+label(kind));
+    }else if(++unanswered_<2){
+        // Trạng thái server cho thấy lệnh chưa được làm (thường do bấm quá nhanh, server bỏ qua): bấm lại NPC một lần (KiemTheMobile#316).
+        next_=io.now_ms+decision_ms();
+        block(std::string("server chưa nhận ")+label(kind)+", mở lại hội thoại");
+    }else{unanswered_=0;pause(io.now_ms,std::string("server không xác nhận ")+label(kind));}
     return TickResult::idle;
 }
 TickResult DailyQuest::tick_pending(GameIo& io){
@@ -191,6 +196,9 @@ TickResult DailyQuest::tick_pending(GameIo& io){
     if(!io.finish({p.request,contracts::RequestPhase::confirmed,true,true},io.view.session,evidence,false)){
         fail("journal receipt rejected");return TickResult::failed;
     }
+    if(p.kind==Kind::talk)asked_serial_=menu->serial;
+    // Server tính 500 ms từ lúc nó nhận lần bấm trước. Lúc gửi thì chưa biết khi nào tới nơi; lúc thấy kết quả thì chắc chắn đã nhận.
+    else{last_click_ms_=now;unanswered_=0;}
     const auto kind=p.kind;const auto task=p.task;const auto gain=observed_.gained()-p.gain;const auto why=p.why;
     pending_.reset();next_=now;last_reason_.clear();
     confirmed(kind,task,gain,why);
@@ -251,7 +259,9 @@ TickResult DailyQuest::visit(GameIo& io,const std::vector<int>& codes,Want want,
         }
     if(actor<0){block("chờ thấy NPC "+std::to_string(code)+" trên map "+std::to_string(map));return TickResult::idle;}
     const auto& menu=observed_.menu();
-    const bool fresh=menu&&menu->serial>answered_serial_&&menu->dialog.actor_id==actor&&
+    // Chỉ tin hội thoại mở ra vì chính bot vừa bấm NPC. Hủy hay trả xong server cũng mở một hội thoại báo tin không có lựa chọn ("Hủy nhiệm vụ
+    // thành công"); coi nó là menu thì bot tưởng NPC hết nhiệm vụ rồi tạm thôi cả giờ (KiemTheMobile#316).
+    const bool fresh=menu&&menu->serial==asked_serial_&&menu->serial>answered_serial_&&menu->dialog.actor_id==actor&&
         menu->dialog.template_id==code&&contracts::same_authority(menu->dialog.session,io.view.session);
     const auto before="npc="+std::to_string(code)+";actor="+std::to_string(actor)+";map="+std::to_string(map)+
         ";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14));

@@ -175,13 +175,14 @@ std::string problems_json(const std::vector<c::BehaviorProblem>& problems) {
 }
 
 Written write_audited(c::Store& store, c::BehaviorFiles& files, c::BehaviorScope scope, const std::string& subject,
-                      const std::string& patch, const std::string& base, const std::string& actor, bool dry_run) {
+                      const std::string& patch, const std::string& base, const std::string& actor, bool dry_run,
+                      bool orphan) {
     Written out;
     const auto origin = scope_name(scope) + ":" + subject;
     std::optional<c::BotRecord> bot;
     if (scope == c::BehaviorScope::bot) {
         bot = store.bot(subject);
-        if (!bot) {
+        if (!bot && !orphan) {
             out.status = 404;
             out.result.problems.push_back({origin, "", "không có bot " + subject});
             return out;
