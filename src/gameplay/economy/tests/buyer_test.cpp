@@ -79,6 +79,23 @@ int main(){try{
         check(x.tick(*silent)==c::TickResult::idle&&x.count(50004)==2,"mục tiêu đã bỏ");
         check(silent->buy({want,2,0,false,"supply task=0"}),"bên gọi giao lại được");
     }
+    {   // 175, 27/12/2026 (ktt3132d03): túi đầy khi mua thuốc. Buyer giữ việc mãi nên Outfitter không được lượt bán đồ, bot đứng im.
+        auto at_tab=[&](Mover& m,World& w){auto b=configured(e::make_buyer(data(),{m}));w.bind(6,200,200);w.npc(900,6782,200,200);w.tick(*b);
+            check(b->buy({want,2,0,false,"supply task=0"}),"nhận việc mua");w.now+=12000;w.tick(*b,1000);
+            w.menu(*b,900,{-31});w.tick(*b);w.tick(*b);w.shop(*b,201,0,{{821,128}});return b;};
+        std::vector<s::Object> full;for(int i=0;i<60;++i)full.push_back(goods(1000+i,7000+i,1));
+        Mover m;World w;auto b=at_tab(m,w);w.put(full);
+        w.tick(*b);
+        check(w.tick(*b)==c::TickResult::working&&w.count(128)==0,"vừa thấy túi đầy: chờ, phòng khi túi chưa kịp cập nhật");
+        check(b->status().reason.find("insufficient bag slots")!=std::string::npos,"đúng lý do thiếu ô: "+b->status().reason);
+        check(w.tick(*b,16000)==c::TickResult::idle&&w.count(128)==0,"quá reply_ms: trả việc cho bên gọi, không failed");
+        check(!b->status().busy&&b->status().reason.find("insufficient bag slots")!=std::string::npos,"không bận, còn lý do");
+        check(w.tick(*b)==c::TickResult::idle,"mục tiêu đã bỏ");
+        w.put({});check(b->buy({want,2,0,false,"supply task=0"}),"dọn túi xong thì bên gọi giao lại được");
+        // Túi trống lại trước hạn thì mua tiếp như thường.
+        Mover n;World x;auto late=at_tab(n,x);x.put(full);x.tick(*late);x.tick(*late);x.put({});
+        x.tick(*late);x.tick(*late);check(x.count(128)==1,"túi có chỗ lại trước hạn: mua");
+    }
     {   // Lọc theo tiền và theo trường khác 0 của goal.
         Mover m;World w;auto b=configured(e::make_buyer(data(),{m}));w.bind(6,100,100);
         auto none=want;none.item=9999;check(!b->buy({none,1,0,false,"x"}),"không ai bán thì từ chối");

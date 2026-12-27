@@ -14,7 +14,7 @@ Config hành vi (contract `config/README.md`): Hunter override `set_behavior_con
 bản mới nhất; kiểu, khoảng và giá trị ở `config/behavior.schema.json`, `config/behavior.default.json`, không có giá trị
 mặc định trong code. Khóa: `hunt_reject_limit` (số lần server từ chối tạm thời được chịu), `hunt_target_radius` (bán
 kính chọn quái quanh bot), `hunt_max_kill_ms`, `hunt_probe_ms`, `hunt_kill_slack_percent` (mục "Tối đa bao lâu một con"), `hunt_skill_order`
-(`strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
+(`measured` xếp theo sát thương đo được, mục "Dùng hết chiêu đã học"; `strongest` là thứ tự `attack_skills`; `route_order` xếp kỹ năng nhánh theo thứ tự trong Faction.xml; `basic_only` chỉ
 đòn thường đúng loại vũ khí rồi đòn thường GameData), `hunt_blocked_limit` (mục "Quái chắn đòn"), `decision_ms`, `reply_ms`, `arrival_tolerance`. Đoán nhánh khi
 server chưa báo (server không lưu nhánh) theo đúng luật Builder: `build_branch` khác 0, rồi nhánh có kỹ năng riêng đã
 học, rồi `build_branch_auto`. Chưa nhận config thì `tick` trả `failed` với lý do rõ. Test dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp`.
@@ -155,6 +155,57 @@ máu. Nguyên nhân: Hunter chỉ dùng `basic_attack()`, và kỹ năng nhánh 
   - Chạy thật (agent điều phối): cùng nhân vật ở map 38 có `main-hunt=HIT skill=` khác đòn thường và sát thương mỗi
     đòn lớn hơn 15.
 
+## Dùng hết chiêu đã học (contract KiemTheMobile#336)
+
+Ca thật QA 175, 27/12/2026, 8 bot cấp 49–56: `ktt3f74187` có Tôi Độc Thuật (61) cấp 13, `ktt3132d03` và `ktt7cf37fb` có A La Hán Thần
+Công (25), mà không bot nào bật vòng sáng. Không bot nào có điểm ở chiêu tấn công cấp 50. Thanh kỹ năng của cả 8 bot trên server là mười ô -1.
+
+**Bật vòng sáng và chiêu bổ trợ** (`hunt_self_buffs`: `all` là cả danh sách `support_skills`, `aura_only` chỉ vòng sáng, `off` không dùng).
+- Lúc bật: có mục tiêu săn, chưa ra đòn đầu, hoặc giữa hai con quái, khi server không báo buff của chiêu đó trên nhân vật.
+- Vòng sáng gửi 45003 `<chiêu>_1` (`KT_TCPHandler_Skill.cs`, `ResponseSetAndActivateAura`). Chiêu bổ trợ gửi như một đòn đánh, không có mục
+  tiêu, sau khi qua `cast_shortage`, hồi chiêu và cổng tốc đánh như mọi đòn.
+- Xác nhận bằng buff server báo trong `reply_ms`. Không thấy thì đóng `rejected`, đánh tiếp, và chỉ thử lại chiêu đó sau khi `power_mark`
+  đổi, hồi sinh hoặc sang phiên mới. Không bao giờ vì thiếu buff mà đứng chờ.
+- Chết, đổi map hay hết giờ làm mất buff thì tự bật lại theo đúng điều kiện trên.
+- Đang đánh trùm mà buff hết thì bật lại ngay giữa trận, thay cho một nhịp đánh.
+- Log `main-hunt=BUFF skill=<id> level=<n> result=on|rejected`.
+
+**Chọn chiêu theo sát thương thật** (`hunt_skill_order = measured`). Xếp theo cấp yêu cầu là sai khi chiêu cấp 50 mới có 1–2 điểm: Phá Giới Đao
+Pháp (24) cấp 2 cộng 153% ngoại công, Phục Ma Đao Pháp (21) cấp 20 cộng 150% và có thêm phần sát thương vũ khí 105% so với 59%.
+- Hunter ghi máu mục tiêu mất ở mỗi đòn server nhận, đòn hụt ghi 0, giữ 10 đòn cuối của mỗi chiêu, rồi dùng `order_by_damage`.
+- Chiêu đang hồi thì dùng chiêu kế như trước. Vì vậy chiêu mạnh có hồi chiêu vẫn được dùng mỗi khi hồi xong.
+- Đổi cấp chiêu, vũ khí hoặc đồ thì xóa số đo của các chiêu bị ảnh hưởng và đo lại.
+- Đòn thường luôn đứng cuối. Log `main-hunt=ORDER skills=<id:trung bình,...>` mỗi khi thứ tự đổi.
+
+**Thanh kỹ năng** (`skill_bar_auto`). Muốn có: chiêu tấn công theo thứ tự đang dùng, rồi chiêu bổ trợ không phải vòng sáng. Khi `fill_skill_bar`
+khác thanh server báo (`RoleData` trường 30) thì gửi một gói 45002, mười số cách nhau bằng `|`. Server không trả lời và chỉ lưu khi
+nhân vật thoát, nên mỗi phiên gửi tối đa một lần cho mỗi nội dung và không chờ xác nhận. Người đang điều khiển bot thì không gửi.
+
+**Điểm kỹ năng** đổi mặc định `build_skill_order` thành `attack_first`: từ cấp 50 mỗi điểm mới vào chiêu tấn công cao hơn trước, thay vì vào
+kỹ năng cấp 40 cho tới khi đầy ở cấp 59. Điểm đã cộng giữ nguyên. Bot không tự tẩy điểm.
+
+Tiêu chí xong: `tests/skill_use_criteria_test.cpp` (`module_gameplay_combat_skill_use_criteria`, bật bằng `KTMBOT_SKILL_USE_CRITERIA`; PR
+cài đặt bỏ cờ), và chạy thật: log có `main-hunt=BUFF ... result=on` cho vòng sáng của `ktt3f74187`, máu quái mất mỗi giây sau khi bật
+không thấp hơn trước, thanh kỹ năng còn nguyên khi vào lại bằng client.
+
+## Bảng kỹ năng (contract KiemTheMobile#340)
+
+Người quản lý chỉ định chiêu cho từng bot trên dashboard. Khóa rỗng thì bot tự chọn như mục trên.
+
+- **Thứ tự ra chiêu:** xếp theo `hunt_skill_order`, rồi `choose_skills(…, skill_priority, skill_off)`, rồi mới thêm đòn thường. Tắt hết chiêu thì
+  còn đòn thường. `basic_only` thì bỏ qua `skill_priority`. Chiêu ưu tiên chưa đủ 10 đòn vẫn đứng đúng chỗ đã đặt; vẫn ghi số đo để hiện.
+- **Vòng sáng, chiêu bổ trợ:** áp `skill_off` trước khi chọn vòng sáng, nên tắt vòng sáng cao nhất thì dùng vòng sáng kế đã học. Tắt vòng sáng
+  đang bật thì gửi 45003 `<chiêu>_0`.
+- **Thanh kỹ năng:** `pin_skill_bar` trước, rồi `fill_skill_bar` nếu `skill_bar_auto` bật; chiêu trong `skill_off` không tự xếp lên thanh.
+- Đổi cài đặt lúc bot đang chạy thì đòn kế tiếp theo cài đặt mới, không vào lại game.
+- **Cho dashboard:** một dòng `skills=STATE faction=<f> route=<r> points=<dư> rows=<id>:<cấp>:<trần>:<trung bình>:<số đòn>:<trạng thái>,...` cho
+  mọi chiêu của nhánh, theo thứ tự ra chiêu rồi tới chiêu còn lại. Trần tính ở cấp hiện tại, chưa đủ cấp là 0. Trung bình là -1 khi chưa đo.
+  Trạng thái: `use` đang dùng để đánh, `on` buff đang bật, `off` bị tắt, `idle` còn lại. Ghi khi vào game và khi nội dung đổi, cách nhau ít nhất
+  10 giây.
+
+Tiêu chí xong: `tests/skill_panel_criteria_test.cpp` ở đây và `tests/skill_points_criteria_test.cpp` ở `build`, bật bằng
+`KTMBOT_SKILL_PANEL_CRITERIA`; PR cài đặt bỏ cờ.
+
 ## Tối đa bao lâu một con (contract KiemTheMobile#298)
 
 Owner chốt 26/12/2026: mỗi con quái tối đa 2 phút, tất cả quái kể cả trùm nhiệm vụ, và mốc này chỉnh được trên dashboard. Bot phải tính được bao
@@ -167,6 +218,8 @@ lâu thì quái chết. Lâu quá thì không đánh, đi nâng sức mạnh r�
 | Mua đồ, mặc, cường hóa | Outfitter (`economy/AGENTS.md`) |
 | Cộng điểm; mua bình, thức ăn | Builder; Sống sót |
 | Nối các tín hiệu, chọn việc khác, về thành khi hết việc | Bộ não (`src/gameplay/AGENTS.md`) |
+
+Bot chết trước khi hết 2 phút thì theo mục "Bot chết là thua" bên dưới.
 
 Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max_ms`, chờ owner quyết.
 
@@ -221,13 +274,29 @@ Với trùm, tính trước có lúc sai hai lần (đoán 1.195 giây, thật 4
 **Log** (`name=` luôn ở cuối vì tên có dấu cách):
 
 ```
-main-power=REFUSE task=254 monster=418 map=59 why=forecast|slow|healing|limit hp=111150 rate=300 need-ms=370500 limit-ms=120000 fought-ms=20000 hp-left=105150 short-dps=627 name=Vô Ưu Tử
+main-power=REFUSE task=254 monster=418 map=59 why=forecast|slow|healing|limit|defeat hp=111150 rate=300 need-ms=370500 limit-ms=120000 fought-ms=20000 hp-left=105150 short-dps=627 name=Vô Ưu Tử
 main-power=SKIP task=254 actor=<id> monster=418 hp= need-ms= limit-ms= name=
 ```
 
 `need-ms=0` là không bao giờ hạ được. `REFUSE` ghi một lần cho mỗi `count`, `SKIP` một lần cho mỗi con.
 
 Tiêu chí xong: `tests/kill_time_criteria_test.cpp` (`module_gameplay_combat_kill_time`).
+
+### Bot chết là thua (contract KiemTheMobile#308)
+
+Owner chốt: chỉ cần thua một lần là phải đổi hướng khác.
+
+- **Thế nào là thua**: máu bot đang dương về 0, lúc đó Hunter đang giữ một mục tiêu và bot đứng ở map của mục tiêu. Ai giết cũng vậy, vì quay lại chỗ đó thì vẫn gặp.
+- **Không tính**: chết trên đường, ở map khác; đã đủ số con, đang về trả nhiệm vụ; máu 0 ngay từ lúc vào game; Hải Tặc (`special`) và trận theo đội (`party` lớn hơn 1), vì
+  có luật thua riêng; farm (`area` từ 0 trở lên), vì đã có luật `weak_deaths` ở `activities/AGENTS.md`.
+- **Đã hạ được nhiều con cùng loại vẫn tính**. Luật "Một con xui" ở trên chỉ nói về đánh lâu, không nói về chết. (QA 175, 27/12/2026: một bot hạ 13 con rồi chết 7 lần
+  liền ở chính loại đó.)
+- **Khi thua**: đi đúng đường "Khi từ chối" với `why = defeat`: `too_strong()` có giá trị, `count` tăng một, `hunt` cùng mục tiêu trả `false` tới khi `power_mark` đổi hoặc
+  `HuntGoal::trial`. `hp`, `rate` là của con đang đánh; chưa đánh con nào thì `hp` là máu trong config. Đánh chưa đủ `hunt_probe_ms` thì `rate` lấy bằng `usual`, vì vài
+  giây không đủ để nói con đó khó đánh hơn.
+- **Lúc chết Sống sót giữ nhịp, Hunter không được tick**, nên phải nhận cái chết trong `observe`. Một lần chết chỉ tính một lần.
+
+Tiêu chí xong: `tests/defeat_criteria_test.cpp` (`module_gameplay_combat_defeat`), bật bằng `KTMBOT_DEFEAT_CRITERIA`; PR cài đặt bỏ cờ.
 
 ### Đánh theo đội (contract KiemTheMobile#318)
 

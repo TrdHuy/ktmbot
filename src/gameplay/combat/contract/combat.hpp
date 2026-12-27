@@ -81,4 +81,36 @@
     //  4. Các điểm cuối cùng đều xấu, liền nhau, trải ít nhất probe_ms: healing khi tốc độ ở điểm cuối <= 0, còn lại slow.
     //  5. Còn lại go. Vì vậy sớm nhất là 2 x probe_ms mới dừng, và một nhịp đánh trượt không làm bot bỏ con quái.
     [[nodiscard]] KillOutlook watch_kill(const std::vector<KillPoint>& points, const KillRule& rule);
+
+    // ----- Dùng hết chiêu đã học (AGENTS.md mục cùng tên; tiêu chí xong: tests/skill_use_criteria_test.cpp) -----
+
+    // Chiêu tự tăng sức cho mình, dùng được lúc này. Điều kiện học, nhánh, vũ khí, ngựa như attack_skills, và:
+    //  - target_self, không damage, type khác 3 và -1.
+    // Vòng sáng (aura) đứng đầu và chỉ một cái, vì server chỉ giữ một: require_level lớn nhất, bằng nhau thì cấp đã học lớn
+    // hơn, rồi thứ tự trong route.skills. Sau đó là các chiêu không phải vòng sáng theo thứ tự trong route.skills.
+    [[nodiscard]] std::vector<int> support_skills(const ktmbot::contracts::GameData& data, const CastContext& context);
+
+    // Số đòn đủ để tin số đo của một chiêu. Độ chính xác của thước đo, không phải hành vi, nên không thành khóa.
+    inline constexpr std::size_t kSkillSamples = 10;
+    // hunt_skill_order = measured. skills: chiêu phái theo thứ tự attack_skills, không có đòn thường. hits: máu mục tiêu mất ở từng
+    // đòn server đã nhận, đòn hụt ghi 0. Chiêu chưa đủ kSkillSamples đòn đứng trước, giữ thứ tự cũ, để được đo. Sau đó là các chiêu
+    // đã đo, trung bình lớn trước, bằng nhau giữ thứ tự cũ.
+    [[nodiscard]] std::vector<int> order_by_damage(const std::vector<int>& skills,
+                                                   const std::map<int, std::vector<std::int64_t>>& hits);
+
+    inline constexpr std::size_t kSkillBarSlots = 10;   // gói 45002 phải có đúng 10 ô (KT_TCPHandler_Skill.cs:314)
+    // Thanh kỹ năng nên có. current: các ô server báo, -1 là trống; thiếu ô thì coi là trống. Lần lượt đặt các chiêu của wanted chưa có
+    // trên thanh vào ô trống đầu tiên. Không dời, không xóa ô đã có chiêu. Hết ô thì bỏ phần còn lại.
+    [[nodiscard]] std::vector<int> fill_skill_bar(const std::vector<int>& current, const std::vector<int>& wanted);
+
+    // ----- Bảng kỹ năng: người quản lý chỉ định chiêu (KiemTheMobile#340; tiêu chí xong: tests/skill_panel_criteria_test.cpp) -----
+
+    // Bỏ các chiêu trong off, rồi đưa các chiêu trong priority lên đầu theo đúng thứ tự của priority; phần còn lại giữ thứ tự. Mã không có
+    // trong skills thì bỏ qua. Dùng cho attack_skills sau khi đã xếp (không đưa đòn thường vào) và cho support_skills (priority rỗng).
+    [[nodiscard]] std::vector<int> choose_skills(const std::vector<int>& skills, const std::vector<int>& priority,
+                                                 const std::vector<int>& off);
+    // Đặt các ô người quản lý chỉ định lên thanh đang có. pins: ô 1..kSkillBarSlots -> kỹ năng. Ô chỉ định luôn đè chiêu đang ở đó; chiêu
+    // đó đang nằm ở ô không chỉ định khác thì ô kia thành trống. Chiêu chưa học (không có trong learned) thì bỏ qua ô đó. Ô khác giữ nguyên.
+    [[nodiscard]] std::vector<int> pin_skill_bar(const std::vector<int>& current, const std::map<int, int>& pins,
+                                                 const std::vector<int>& learned);
     } // namespace ktmbot::gameplay::combat

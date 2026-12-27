@@ -43,6 +43,7 @@ class ShopBuyer final : public Buyer {
     }
     BagGuard guard_;
     std::uint64_t sequence_=0,next_=0;
+    std::uint64_t refused_at_=0;                  // lúc bắt đầu không đủ điều kiện mua (thiếu ô, thiếu tiền); 0: không vướng
     contracts::SessionIdentity bound_;
     bool moving_=false,failed_=false;
     unsigned misses_=0;                           // số bước liên tiếp cửa hàng không trả lời
@@ -101,7 +102,7 @@ class ShopBuyer final : public Buyer {
     }
     void finish_goal(GameIo& io){
         io.receiver.world.shop.close();verified_.reset();next_selection_.reset();
-        goal_.reset();offer_.reset();spent_=0;misses_=0;last_block_.clear();
+        goal_.reset();offer_.reset();spent_=0;misses_=0;refused_at_=0;last_block_.clear();
     }
     TickResult drive_mover(GameIo& io){
         const auto r=mover_.tick(io);
@@ -123,6 +124,17 @@ class ShopBuyer final : public Buyer {
         std::cout<<"main-supply=TIMEOUT kind="<<label(p.kind)<<" npc="<<offer_->npc<<"\n"<<std::flush;
         if(++misses_<max_misses)return TickResult::working;
         finish_goal(io);block("shop did not answer");return TickResult::idle;
+    }
+    // Không đủ điều kiện mua thì chờ reply_ms, phòng khi túi hoặc tiền chưa kịp cập nhật, rồi trả việc cho bên gọi. Giữ mục tiêu mãi thì
+    // bộ não coi là đang bận, Outfitter không được lượt bán đồ thừa và bot đứng im (175, 27/12/2026: túi đầy khi mua thuốc).
+    TickResult refuse(GameIo& io,const std::string& why){
+        block("shop purchase precondition: "+why);
+        if(!refused_at_)refused_at_=io.now_ms;
+        if(io.now_ms-refused_at_<ms("reply_ms"))return TickResult::working;
+        const auto item=offer_->item;
+        finish_goal(io);reason_="shop purchase precondition: "+why;
+        std::cout<<"main-supply=GIVE-UP item="<<item<<" reason="<<why<<"\n"<<std::flush;
+        return TickResult::idle;
     }
     TickResult tick_pending(GameIo& io){
         auto& p=*pending_;const auto& view=io.view;const auto now=io.now_ms;
@@ -193,7 +205,7 @@ public:
             block("spending limit for item "+std::to_string(goal.offer.item));return false;
         }
         if(offer_&&(offer_->npc!=offer->npc||offer_->shop!=offer->shop)){verified_.reset();next_selection_.reset();}
-        goal_=goal;offer_=*offer;spent_=0;misses_=0;last_block_.clear();
+        goal_=goal;offer_=*offer;spent_=0;misses_=0;refused_at_=0;last_block_.clear();
         return true;
     }
     [[nodiscard]] int count_in_bag(int item)const override{
@@ -234,7 +246,8 @@ public:
             p.kind=Kind::buy;
             p.request={view.session,"economy.buy",intent(io,sequence_,"buy-item"),now+ms("reply_ms"),true};
             p.buy=plan_purchase(*offer_,view,p.request,goal_->count,batch(),cap(),&why);
-            if(!p.buy){block("shop purchase precondition: "+why);return TickResult::working;}
+            if(!p.buy)return refuse(io,why);
+            refused_at_=0;
             packet=ktmcore::serialization::Frame{p.buy->packet.opcode,p.buy->packet.body};
         }else{
             const auto& sel=offer_->selections;

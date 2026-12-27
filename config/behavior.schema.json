@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 18,
+  "x-version": 20,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -11,6 +11,7 @@
     {"id": "nghia_quan", "label": "Nghĩa Quân"},
     {"id": "hai_tac", "label": "Hải Tặc"},
     {"id": "phat_trien", "label": "Phát triển nhân vật: phái, nhánh, điểm"},
+    {"id": "ky_nang", "label": "Chọn kỹ năng"},
     {"id": "thuc_an", "label": "Thức ăn"},
     {"id": "binh", "label": "Bình thuốc"},
     {"id": "song_sot", "label": "Hồi sinh và ngồi hồi"},
@@ -256,7 +257,7 @@
     "food_min": {
       "type": "integer", "x-group": "thuc_an", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "phần",
       "x-label": "Mua khi còn ít hơn",
-      "description": "Ngưỡng số phần thức ăn dùng được trong túi để đi mua thêm."
+      "description": "Ngưỡng số phần thức ăn tốt nhất (cấp hiện tại dùng được, có bán) trong túi để đi mua thêm. Món yếu hơn không được đếm."
     },
     "food_batch": {
       "type": "integer", "x-group": "thuc_an", "x-kind": "behavior", "minimum": 1, "maximum": 50, "x-unit": "phần",
@@ -297,7 +298,7 @@
     "potion_stock": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "bình",
       "x-label": "Số bình mua lại khi hết",
-      "description": "Hết bình dùng được (từng loại: máu, nội lực) thì mua lại cho đủ số này. 0 là không mua bình."
+      "description": "Hết bình dùng được (từng loại: máu, nội lực) thì mua lại cho đủ số này; không đủ tiền thì mua được bao nhiêu lấy bấy nhiêu. 0 là không mua bình."
     },
     "potion_max_uses": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 1, "maximum": 100000, "x-unit": "lần",
@@ -312,12 +313,12 @@
     "revive_per_hour": {
       "type": "integer", "x-group": "song_sot", "x-kind": "behavior", "minimum": 0, "maximum": 60, "x-unit": "lần/giờ",
       "x-label": "Số lần hồi sinh tối đa mỗi giờ",
-      "description": "Trong một giờ bất kỳ không hồi sinh quá số lần này."
+      "description": "Chết đủ số lần này trong một giờ thì bot vẫn hồi sinh về thành, rồi nghỉ ở đó tới khi số lần trong một giờ gần nhất xuống dưới mức này. 0 là nghỉ một giờ sau mỗi lần chết."
     },
     "revive_max": {
       "type": "integer", "x-group": "song_sot", "x-kind": "behavior", "minimum": 1, "maximum": 16, "x-unit": "lần",
-      "x-label": "Số lần hồi sinh tối đa mỗi phiên",
-      "description": "Trần an toàn số lần hồi sinh trong một phiên đăng nhập."
+      "x-label": "Số lần gửi lệnh hồi sinh cho một lần chết",
+      "description": "Server bỏ qua lệnh hồi sinh thì gửi lại tối đa số lần này, rồi một giờ sau thử tiếp. Sống lại thì đếm lại từ đầu."
     },
     "sit_hp_percent": {
       "type": "integer", "x-group": "song_sot", "x-kind": "behavior", "minimum": 1, "maximum": 99, "x-unit": "%",
@@ -349,14 +350,14 @@
     "supply_use_choice": {
       "type": "string", "x-group": "song_sot", "x-kind": "behavior", "enum": ["strongest", "weakest"],
       "x-enum-labels": {"strongest": "Món hồi nhiều nhất mỗi nhịp", "weakest": "Món hồi ít nhất mỗi nhịp (dành món tốt)"},
-      "x-label": "Dùng thức ăn, bình nào trước",
-      "description": "Chọn trong các món có trong túi, dùng được ở map và cấp hiện tại."
+      "x-label": "Dùng bình nào trước",
+      "description": "Chọn trong các bình có trong túi, dùng được ở map và cấp hiện tại. Thức ăn luôn ăn món tốt nhất."
     },
     "supply_buy_choice": {
       "type": "string", "x-group": "song_sot", "x-kind": "behavior", "enum": ["cheapest", "strongest"],
       "x-enum-labels": {"cheapest": "Món rẻ nhất có bán", "strongest": "Món hồi nhiều nhất có bán"},
-      "x-label": "Mua thức ăn, bình nào",
-      "description": "Chọn trong GameData::offers của các món dùng được."
+      "x-label": "Mua bình nào",
+      "description": "Chọn trong các bình dùng được có bán. Thức ăn không theo khóa này: luôn mua món tốt nhất cấp hiện tại dùng được."
     },
     "equip": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
@@ -610,10 +611,49 @@
       "description": "Server từ chối đòn đánh tạm thời quá số lần này thì dừng săn mục tiêu (thay file hunt-policy.txt)."
     },
     "hunt_skill_order": {
-      "type": "string", "x-group": "san_quai", "x-kind": "behavior", "enum": ["strongest", "route_order", "basic_only"],
-      "x-enum-labels": {"strongest": "Kỹ năng mạnh nhất trước", "route_order": "Theo thứ tự kỹ năng của nhánh", "basic_only": "Chỉ đòn đánh thường"},
+      "type": "string", "x-group": "san_quai", "x-kind": "behavior", "enum": ["measured", "strongest", "route_order", "basic_only"],
+      "x-enum-labels": {"measured": "Chiêu đo được đánh đau nhất trước", "strongest": "Chiêu yêu cầu cấp cao trước", "route_order": "Theo thứ tự kỹ năng của nhánh", "basic_only": "Chỉ đòn đánh thường"},
       "x-label": "Chọn kỹ năng đánh",
-      "description": "strongest: RequireLevel lớn trước, rồi cấp đã học lớn trước, rồi thứ tự nhánh (attack_skills hiện tại). Server từ chối hoặc đang hồi chiêu thì thử kỹ năng kế tiếp; cuối cùng luôn là đòn thường."
+      "description": "measured: đánh thử mỗi chiêu 10 đòn, rồi ưu tiên chiêu làm quái mất nhiều máu nhất mỗi đòn. strongest: RequireLevel lớn trước, rồi cấp đã học lớn trước, rồi thứ tự nhánh (attack_skills hiện tại). Server từ chối hoặc đang hồi chiêu thì thử kỹ năng kế tiếp; cuối cùng luôn là đòn thường."
+    },
+    "skill_off": {
+      "type": "array", "x-group": "ky_nang", "x-kind": "behavior",
+      "x-label": "Chiêu không dùng",
+      "description": "Mã kỹ năng bot không bao giờ dùng, kể cả vòng sáng và chiêu bổ trợ. Đòn đánh thường không tắt được. Chiêu không thuộc nhánh của bot thì bỏ qua.",
+      "items": {"type": "string", "pattern": "^[1-9][0-9]{0,4}$"}, "x-suggest": "skills",
+      "uniqueItems": true, "minItems": 0, "maxItems": 64
+    },
+    "skill_priority": {
+      "type": "array", "x-group": "ky_nang", "x-kind": "behavior", "x-ordered": true,
+      "x-label": "Chiêu tấn công ưu tiên",
+      "description": "Mã kỹ năng được dùng trước, theo thứ tự này. Chiêu không có trong danh sách xếp sau, theo cách chọn kỹ năng đánh. Chiêu đang hồi hoặc thiếu nội lực thì dùng chiêu kế.",
+      "items": {"type": "string", "pattern": "^[1-9][0-9]{0,4}$"}, "x-suggest": "skills",
+      "uniqueItems": true, "minItems": 0, "maxItems": 64
+    },
+    "skill_points": {
+      "type": "array", "x-group": "ky_nang", "x-kind": "behavior", "x-ordered": true,
+      "x-label": "Điểm muốn cộng cho từng chiêu",
+      "description": "Mỗi mục là mã kỹ năng và cấp muốn đạt, ví dụ 198:20. Mục đứng trước được cộng trước. Cấp 0 là không cộng. Điểm còn dư cộng cho các chiêu không có trong danh sách, theo thứ tự cộng điểm kỹ năng. Không lấy lại điểm đã cộng.",
+      "items": {"type": "string", "pattern": "^[1-9][0-9]{0,4}:[0-9]{1,2}$"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 64
+    },
+    "skill_bar": {
+      "type": "array", "x-group": "ky_nang", "x-kind": "behavior",
+      "x-label": "Ô trên thanh kỹ năng",
+      "description": "Mỗi mục là số ô (1 đến 10) và mã kỹ năng, ví dụ 1:199. Ô có trong danh sách luôn được đặt đúng chiêu này. Các ô khác theo cài đặt tự xếp thanh kỹ năng.",
+      "items": {"type": "string", "pattern": "^([1-9]|10):[1-9][0-9]{0,4}$"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 10
+    },
+    "hunt_self_buffs": {
+      "type": "string", "x-group": "san_quai", "x-kind": "behavior", "enum": ["all", "aura_only", "off"],
+      "x-enum-labels": {"all": "Vòng sáng và chiêu bổ trợ", "aura_only": "Chỉ vòng sáng", "off": "Không dùng"},
+      "x-label": "Dùng chiêu tăng sức cho mình",
+      "description": "Trước khi đánh, bật vòng sáng và chiêu bổ trợ đã học, hết thì bật lại."
+    },
+    "skill_bar_auto": {
+      "type": "boolean", "x-group": "san_quai", "x-kind": "behavior",
+      "x-label": "Tự xếp thanh kỹ năng",
+      "description": "Đặt chiêu đã học vào các ô còn trống của thanh kỹ năng, để người điều khiển bot có sẵn chiêu. Không đổi ô đã có chiêu."
     },
     "hunt_target_radius": {
       "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 100, "maximum": 20000, "x-unit": "đơn vị map",

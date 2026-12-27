@@ -46,9 +46,10 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
   `items.pattern`, `uniqueItems`, `minItems`, `maxItems`), `minimum`/`maximum` cho số, `description`, `x-label`,
   `x-group`, `x-kind` (`behavior` hoặc `technical`), tùy chọn `x-unit`, `x-enum-labels`, `x-ordered`, `x-suggest`.
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
+- `x-suggest: "skills"`: mã kỹ năng, dashboard hiện tên từ `SkillData.xml` (`combat_skills_file`).
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 150 khóa trong 20 nhóm, `x-version` 18 (mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 156 khóa trong 21 nhóm, `x-version` 20 (mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -278,6 +279,33 @@ Luật ở `src/gameplay/quest/AGENTS.md`, mục "Nghĩa Quân (contract B5)". C
 
 File ghi đè cũ không phải sửa. Bot đang ghi đè `army_unfit` là `cancel` hoặc `skip` thì giữ cách cũ.
 
+## Bảng kỹ năng (KiemTheMobile#340, `x-version` 20)
+
+Luật ở `src/gameplay/combat/AGENTS.md`, mục cùng tên; giao diện ở `scripts/dashboard/README.md`, mục cùng tên. Cả bốn khóa mặc định là
+danh sách rỗng: bot tự chọn như mục "Dùng hết chiêu đã học".
+
+| Khóa | Kiểu | Mỗi mục |
+|---|---|---|
+| `skill_off` | danh sách | mã kỹ năng |
+| `skill_priority` | danh sách có thứ tự | mã kỹ năng |
+| `skill_points` | danh sách có thứ tự | `mã:cấp muốn đạt` |
+| `skill_bar` | danh sách | `ô:mã`, ô 1–10 |
+
+Mã lặp trong `skill_points` hoặc ô lặp trong `skill_bar`: mục đứng trước có hiệu lực. File ghi đè cũ không cần chuyển.
+
+## Dùng hết chiêu đã học (KiemTheMobile#336, `x-version` 19)
+
+Luật ở `src/gameplay/combat/AGENTS.md`, mục cùng tên.
+
+| Khóa | Nhóm | Kiểu | Mặc định | Lý do |
+|---|---|---|---|---|
+| `hunt_self_buffs` | san_quai | enum | `all` | Khóa mới: vòng sáng và chiêu bổ trợ đã tốn điểm học thì phải dùng |
+| `skill_bar_auto` | san_quai | boolean | `true` | Khóa mới: người vào điều khiển bot có sẵn chiêu |
+| `hunt_skill_order` | san_quai | enum | `measured` (trước là `strongest`) | Thêm lựa chọn `measured`: chiêu cấp cao ít điểm chưa chắc đánh đau hơn |
+| `build_skill_order` | phat_trien | enum | `attack_first` (trước là `route_order`) | Điểm từ cấp 50 vào chiêu tấn công mới, không dồn vào kỹ năng cấp 40 |
+
+File ghi đè cũ không cần chuyển.
+
 ## Farm quái, luyện nghề (KiemTheMobile#331, `x-version` 18)
 
 Luật ở `src/gameplay/activities/AGENTS.md`, mục "Farm quái", và `src/gameplay/economy/AGENTS.md`, mục "Luyện nghề, chế đồ Nghĩa Quân".
@@ -299,6 +327,35 @@ Không thêm khóa nào khác. Các khóa có sẵn được dùng lại:
 
 Số bình mỗi ngày, tỉ lệ rơi, điểm mỗi bình, số bình uống mỗi ngày là luật server: bot đọc `EliteEnergyDrop.xml`, `scriptitem.xml` và script của
 vật phẩm lúc chạy, không có khóa. File ghi đè cũ không phải sửa.
+
+## Thua một lần thì đổi hướng (KiemTheMobile#308, vẫn `x-version` 18)
+
+Không thêm, bớt hay đổi kiểu khóa nên `x-version` giữ nguyên và file ghi đè cũ không cần chuyển. Luật ở `src/gameplay/quest/AGENTS.md`, mục "Quái quá sức",
+`src/gameplay/combat/AGENTS.md`, mục "Bot chết là thua", và `src/gameplay/survival/AGENTS.md`, mục "Thức ăn tốt nhất, nghỉ khi chết nhiều".
+
+Mặc định đổi, số liệu từ nhật ký 8 bot trên QA 175, 26/12 18:55 tới 27/12 16:35:
+
+| Khóa | Cũ | Mới | Lý do |
+|---|---|---|---|
+| `enhance_targets` | `weapon_only` | `weapon_then_others` | Bot chết vì thiếu máu, thiếu kháng chứ không chỉ thiếu sát thương |
+| `enhance_max` | `4` | `6` | Vũ khí của cả 8 bot đều đã lên +4, không còn gì để nâng, trong khi còn 45.104 đến 63.690 bạc khóa |
+
+`supply_buy_choice`, `supply_use_choice` giữ giá trị, nay chỉ áp dụng cho bình: thức ăn luôn mua và ăn món tốt nhất cấp hiện tại dùng được.
+
+`potion_mp_percent` giữ `0`: không uống bình nội lực, thức ăn đúng cấp là đủ (số đo ở `survival/AGENTS.md`). `revive_per_hour`, `revive_max` giữ số, đổi nghĩa như mô tả trong schema.
+
+Chi phí cường hóa một món, tỉ lệ 100 %, tính từ `ItemEnhance.cs` và `List_Enhance_Value`. Thất bại không tụt cấp:
+
+| Lên cấp | Vũ khí: bạc | Vũ khí: giá trị Huyền Tinh | Món khác: bạc | Món khác: giá trị Huyền Tinh |
+|---|---|---|---|---|
+| +1 đến +4 | 6.560 | 59.040 | 1.640 | 14.760 |
+| +5 | 6.400 | 57.600 | 1.600 | 14.400 |
+| +6 | 10.000 | 90.000 | 2.500 | 22.500 |
+| +7 | 20.000 | 180.000 | 5.000 | 45.000 |
+| +8 | 84.000 | 756.000 | 21.000 | 189.000 |
+
+Một viên Huyền Tinh cấp 5 có giá trị 16.796, cấp 6 là 60.466. Huyền Tinh chỉ bán bằng đồng hoặc đồng khóa nên bot không mua, chỉ dùng đồ nhặt và đồ thưởng. Vì vậy
+Huyền Tinh mới là giới hạn thật. Dừng ở +6 vì từ +7 chi phí gấp đôi rồi gấp tám.
 
 ## Hái vật (contract hái vật, `x-version` 5)
 
@@ -327,7 +384,7 @@ nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt
 | `buy_gear_reserve` | `1000` | Khoản giữ cho cường hóa, đồ danh vọng. Lý do cũ (Xa Phu, sửa chữa) không đúng với server, xem mục "Khoản giữ cho đồ cơ bản" |
 | `trade_money` (đổi) | `bound_then_silver` | Cửa hàng trang bị cấp 1–5 và nguyên liệu chế chỉ bán bằng bạc thường; `bound` làm bot không mua được Triền Thủ, thắt lưng |
 | `enhance` (đổi) | `true` | Huyền Tinh nhặt được đang nằm trong túi; bot chỉ cường hóa khi đủ Huyền Tinh cho `enhance_min_prob` 100 % (không mua được Huyền Tinh bằng bạc: chỉ có ở cửa hàng đồng), tiền công 10 % chi phí; là bước cuối, chỉ tiêu tiền dư |
-| `enhance_targets` (đổi) | `weapon_only` | Owner chốt cường hóa chỉ vũ khí: Huyền Tinh ít, vũ khí tăng sát thương trực tiếp; tiền công vũ khí tới +4 là 6560 bạc |
+| `enhance_targets` (đổi; nay đổi tiếp ở mục "Thua một lần thì đổi hướng") | `weapon_only` | Owner chốt cường hóa chỉ vũ khí: Huyền Tinh ít, vũ khí tăng sát thương trực tiếp; tiền công vũ khí tới +4 là 6560 bạc |
 | `gear_steps` | `weapon` `bag` `empty_slot` `upgrade` `enhance` | Thứ tự owner chốt (đồ danh vọng thêm ở contract do-danh-vong) |
 | `buy_gear_occasions` | `login` `level_up` `faction_join` `weak` `town` | Bốn dịp owner chốt, thêm `login` để bot vừa vào game với vũ khí sai loại hoặc ô trống vẫn mua được ngay |
 | `buy_gear_town_map_types` | `village` `city` | Thôn, thành của `MapConfig.xml` (cùng giá trị `enhance_map_types`); phái không tính vì ít NPC bán trang bị |
@@ -498,7 +555,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `build_join_via` | phat_trien | AGENTS build "Vào phái" bước 3: vật phẩm trong túi trước rồi NPC | item_then_npc |
 | `potential_auto` `skill_auto` | phat_trien | luôn cộng khi có điểm (`builder.cpp:569,619`) | true, true |
 | `potential_mode` `potential_single` `potential_manual_*` | phat_trien | luôn `split_potential` theo `FactionAttributes.xml` (`builder.cpp:41,569`) | weights; route_main; 25 × 4 (chỉ dùng khi manual) |
-| `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | route_order |
+| `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | attack_first |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
 | `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel_any, 5, 10, false, 3600000 |
 | `activity_train` | hoat_dong | chưa có (mục "Farm quái, luyện nghề") | false |
@@ -534,7 +591,9 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `hunt_target_radius` | san_quai | `hunter.cpp:355` viết cứng | 6000 |
 | `hunt_max_kill_ms` `hunt_probe_ms` `hunt_kill_slack_percent` | san_quai | chưa có (thay trần 1024 thao tác viết cứng, KiemTheMobile#298) | 120000, 10000, 10 |
 | `hunt_blocked_limit` | san_quai | chưa có: bot đứng yên đánh trượt mãi (KiemTheMobile#276) | 3 |
-| `hunt_skill_order` | san_quai | `attack_skills` (contract combat): RequireLevel lớn trước | strongest |
+| `hunt_skill_order` | san_quai | `attack_skills` (contract combat): RequireLevel lớn trước | measured |
+| `hunt_self_buffs` | san_quai | chưa có: vòng sáng và chiêu bổ trợ đã học mà không dùng | all |
+| `skill_bar_auto` | san_quai | chưa có: thanh kỹ năng trên server luôn trống | bật |
 | `loot` | nhat_do | chưa có công tắc (luôn nhặt khi có GameData) | bật |
 | `loot_radius` `loot_gap_ms` `loot_max_requests` | nhat_do | `looter.cpp:21-22` | 1200, 500, 1024 |
 | `gather_reach` `gather_fail_limit` | thu_thap | chưa có (contract hái vật, mục "Hái vật") | 45, 10 |

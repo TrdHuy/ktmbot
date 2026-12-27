@@ -22,3 +22,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_survival_mana_criteria COMMAND ktmbot-gameplay-survival-mana-criteria-test)
 endif()
+# Tiêu chí xong của contract thua một lần thì đổi hướng (KiemTheMobile#308). Bật bằng KTMBOT_DEFEAT_CRITERIA; PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_DEFEAT_CRITERIA)
+  add_executable(ktmbot-gameplay-survival-defeat-test tests/defeat_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-survival-defeat-test PRIVATE ktmbot_gameplay_survival)
+  target_compile_definitions(ktmbot-gameplay-survival-defeat-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_survival_defeat COMMAND ktmbot-gameplay-survival-defeat-test)
+endif()

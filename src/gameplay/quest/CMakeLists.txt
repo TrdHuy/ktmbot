@@ -64,6 +64,10 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_too_strong COMMAND ktmbot-gameplay-quest-too-strong-test)
 endif()
+# Phần của contract thua một lần thì đổi hướng (KiemTheMobile#308) nằm trong too_strong_criteria_test.cpp; PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_DEFEAT_CRITERIA)
+  target_compile_definitions(ktmbot-gameplay-quest-too-strong-test PRIVATE KTMBOT_DEFEAT_CRITERIA)
+endif()
 # Tiêu chí xong của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318).
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-quest-boss-party-test tests/boss_party_criteria_test.cpp)
