@@ -176,7 +176,6 @@ Luật ở `combat/AGENTS.md` ("Tối đa bao lâu một con") và `quest/AGENTS
 
 Phần thêm của KiemTheMobile#308 (luật ở `quest/AGENTS.md`, "Bot chết là thua một lần"):
 
-- `survival->set_mana_need(hunter->mana_need(io))` mỗi nhịp, trước mọi lời gọi `supplies_short` và `tick` của Sống sót.
 - `observe` của Hunter chạy trước `observe` của các hoạt động (thứ tự trong `all()` hiện nay), để hoạt động thấy `too_strong()` ngay trong gói báo bot chết.
 - Hết lượt hồi sinh trong giờ: Sống sót giữ nhịp để nghỉ (`survival/AGENTS.md`), bộ não không cần luật riêng.
 

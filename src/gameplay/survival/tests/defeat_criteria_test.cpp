@@ -1,4 +1,4 @@
-// Tiêu chí xong của contract KiemTheMobile#308 cho Sống sót (AGENTS.md mục "Nội lực cho chiêu chính, nghỉ khi chết nhiều"). Chỉ build khi bật
+// Tiêu chí xong của contract KiemTheMobile#308 cho Sống sót (AGENTS.md mục "Thức ăn tốt nhất, nghỉ khi chết nhiều"). Chỉ build khi bật
 // -DKTMBOT_DEFEAT_CRITERIA=ON; PR cài đặt bỏ cờ. Giá và mức hồi như medicine.xml thật.
 #include "../contract/survival.hpp"
 #include "behavior_fixture.hpp"
@@ -53,12 +53,6 @@ struct Bot {
         check(w.receiver.world.goods.storage.replace(0,std::move(bag)),"túi thử");
         sv->set_focus(g::ActivityFocus{361,c::QuestTarget::kill_monster,0,false,33});
     }
-    bool drinks(int need){
-        w.now+=12000;std::ostringstream log;auto* old=std::cout.rdbuf(log.rdbuf());
-        for(int i=0;i<4&&!std::count(w.sent.begin(),w.sent.end(),160);++i){sv->set_mana_need(need);w.tick(*sv);}
-        std::cout.rdbuf(old);return log.str().find("item=111 db=9011")!=std::string::npos;
-    }
-    bool lacks(){return w.with([&](c::GameIo& io){return sv->supplies_short(io);});}
     void message(int command,std::string_view name,s::Object values){
         auto body=s::encode_message(w.schema,name,values);check(bool(body),"gói server thử");feed(command,{body->begin(),body->end()});
     }
@@ -82,23 +76,6 @@ struct Bot {
     bool resting(){return w.tick(*sv)==c::TickResult::working&&w.tick(*sv,50)==c::TickResult::working&&!sv->status().busy;}
 };
 void supplies(){
-    const std::vector<s::Object> full{row(9001,130,5),row(9002,100,50),row(9011,111,50)},dry{row(9001,130,5),row(9002,100,50)};
-    // Thay được potion_mp_percent 76 đang đặt riêng cho hai bot (chiêu 69 tốn 150 trên 200).
-    for(I mana:{0,50,100,149})check(Bot(mana,full).drinks(150),"không đủ một lần chiêu chính: uống dù đang no, nội lực "+std::to_string(mana));
-    for(I mana:{150,151,200})check(!Bot(mana,full).drinks(150),"đủ một lần chiêu chính: không uống, nội lực "+std::to_string(mana));
-    check(!Bot(60,full).drinks(50),"30 % nội lực nhưng chiêu chỉ tốn 50: không uống");
-    check(!Bot(0,full).drinks(0),"chiêu chính không tốn nội lực: không uống");
-    check(Bot(60,full,R"("potion_mp_percent":76)").drinks(50),"đặt thêm phần trăm thì uống sớm hơn");
-    check(!Bot(0,full,R"("potion":false)").drinks(150),"tắt tự uống bình thì không uống");
-
-    Bot b(200,dry);b.sv->set_mana_need(150);check(b.lacks(),"hết bình nội lực là thiếu đồ dùng, dù nội lực đang đầy vì vừa hồi sinh");
-    b.w.tick(*b.sv);check(b.buyer.goals.size()==1&&b.buyer.goals[0].offer.item==111&&b.buyer.goals[0].count==50,"mua bình rẻ nhất cho đủ 50");
-    Bot none(200,dry);none.sv->set_mana_need(0);check(!none.lacks(),"chiêu không tốn nội lực: không cần bình");
-    none.w.tick(*none.sv);check(none.buyer.goals.empty(),"và không mua");
-    Bot poor(200,dry,"",7);poor.sv->set_mana_need(150);poor.w.tick(*poor.sv);
-    check(poor.buyer.goals.size()==1&&poor.buyer.goals[0].count==7,"còn 7 bạc: mua 7 bình thay vì bỏ lượt");
-    Bot broke(200,dry,"",0);broke.sv->set_mana_need(150);broke.w.tick(*broke.sv);check(broke.buyer.goals.empty(),"hết bạc: không mua");
-
     // Thức ăn: luôn món tốt nhất cấp hiện tại dùng được.
     const std::vector<s::Object> hungry{row(9002,100,50),row(9011,111,50)};
     Bot high(200,hungry);high.w.tick(*high.sv);check(high.buyer.goals.size()==1&&high.buyer.goals[0].offer.item==130,"cấp 52: mua loại hồi 45");
@@ -107,6 +84,8 @@ void supplies(){
         Bot b(200,std::move(bag),extra,silver);b.d->shop.back().price=price;b.w.tick(*b.sv);
         return b.buyer.goals.empty()?0:b.buyer.goals[0].offer.item;
     };
+    Bot poor(200,hungry,R"("food_batch":10)",7);poor.w.tick(*poor.sv);
+    check(poor.buyer.goals.size()==1&&poor.buyer.goals[0].count==7,"còn 7 bạc: mua 7 phần thay vì bỏ lượt");
     check(eats(hungry,1000,20)==130,"món tốt đắt hơn vẫn mua món tốt, không so giá");
     check(eats(hungry,1000,20,R"("supply_buy_choice":"cheapest")")==130,"supply_buy_choice chỉ cho bình");
     check(eats(hungry,10,20)==128,"không đủ tiền món tốt: mua món tốt nhất đủ tiền");

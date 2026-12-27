@@ -296,8 +296,6 @@ còn 23/203 mà Hunter vẫn ra đòn 194; server trả `ack=3` (`UseSkillResult
   `TickResult::reload`** (không vào lại game). Nạp lại trạng thái không làm nội lực hồi, nên không phải cách xử lý.
 - Không thêm khóa config hành vi: lọc theo chi phí là luật server (gửi thì chắc chắn bị từ chối); đánh thường là đường
   duy nhất server luôn nhận khi thiếu. Uống bình nội lực thuộc Survival (`potion_mp_percent`, xem AGENTS survival).
-- `mana_need(io)` (KiemTheMobile#308) cho Survival biết khi nào phải uống: chi phí tính như `cast_shortage`, bỏ bước lọc theo nội lực hiện có, nên hết nội lực
-  không làm chiêu chính tụt xuống chiêu rẻ. Trong lúc chờ nội lực hồi, Hunter vẫn đánh chiêu rẻ hơn, không đứng chờ.
 - Tiêu chí xong của PR cài đặt:
   - `tests/mana_criteria_test.cpp` (`module_gameplay_combat_mana_criteria`) đạt, bỏ điều kiện `KTMBOT_MANA_CRITERIA`
     cho test này.

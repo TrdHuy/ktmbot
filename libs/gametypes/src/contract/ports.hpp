@@ -118,9 +118,6 @@ public:
     [[nodiscard]] virtual std::optional<TooStrong> too_strong() const { return {}; }
     // KiemTheMobile#298: tính từ trạng thái server báo lúc này, không gửi gói.
     [[nodiscard]] virtual PowerMark power_mark(const GameIo& io) const { (void)io; return {}; }
-    // KiemTheMobile#308: nội lực cho một lần dùng chiêu chính: chiêu đầu tiên theo thứ tự Hunter đang dùng, không xét nội lực hiện có, có
-    // cost_type 1 và chi phí lớn hơn 0, không quá nội lực tối đa. 0: không có chiêu nào như vậy. Thân mặc định cho Hunter giả của test.
-    [[nodiscard]] virtual int mana_need(const GameIo& io) const { (void)io; return 0; }
     // KiemTheMobile#298: tốc độ hạ quái đo được ở tình trạng sức mạnh hiện tại (loss_rate); 0 khi chưa đủ mẫu.
     [[nodiscard]] virtual double usual_rate() const { return 0; }
     // KiemTheMobile#318: tốc độ mất máu của quái ở trận theo đội gần nhất (HuntGoal::party > 1), thắng hay bị dừng; 0 khi chưa có trận nào đủ
@@ -207,9 +204,6 @@ public:
     // KiemTheMobile#294, sắp nhường nhân vật cho người: đang ngồi hồi thì đóng ý định ngồi là chưa rõ qua io.finish, không chờ hết
     // sit_timeout_ms. Không gửi gói. Không ngồi thì không làm gì. Thân mặc định để Sống sót giả trong test cũ còn build.
     virtual void end_rest(const GameIo& io) { (void)io; }
-    // KiemTheMobile#308: Hunter::mana_need, bộ não đưa mỗi nhịp trước supplies_short và tick. Lớn hơn 0 thì bình nội lực được uống khi nội lực
-    // dưới mức này lúc đang săn, và được mua như bình máu. Thân mặc định cho Sống sót giả của test.
-    virtual void set_mana_need(int mana) { (void)mana; }
 };
 
 // Nhặt đồ rơi quanh bot khi an toàn.

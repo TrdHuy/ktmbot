@@ -303,20 +303,18 @@ vật phẩm lúc chạy, không có khóa. File ghi đè cũ không phải sử
 ## Thua một lần thì đổi hướng (KiemTheMobile#308, vẫn `x-version` 18)
 
 Không thêm, bớt hay đổi kiểu khóa nên `x-version` giữ nguyên và file ghi đè cũ không cần chuyển. Luật ở `src/gameplay/quest/AGENTS.md`, mục "Quái quá sức",
-`src/gameplay/combat/AGENTS.md`, mục "Bot chết là thua", và `src/gameplay/survival/AGENTS.md`, mục "Nội lực cho chiêu chính".
+`src/gameplay/combat/AGENTS.md`, mục "Bot chết là thua", và `src/gameplay/survival/AGENTS.md`, mục "Thức ăn tốt nhất, nghỉ khi chết nhiều".
 
 Mặc định đổi, số liệu từ nhật ký 8 bot trên QA 175, 26/12 18:55 tới 27/12 16:35:
 
 | Khóa | Cũ | Mới | Lý do |
 |---|---|---|---|
-| `potion_stock` | `5` | `50` | Lúc đánh liên tục bot uống 100 bình trong 18 đến 30 phút, tức 5 bình chỉ đủ một đến một phút rưỡi. Bình nhỏ giá 1 bạc khóa, xếp 999 một ô |
-| `potion_max_uses` | `100` | `100000` | 7 lượt đăng nhập của ba bot dừng ở đúng 100 lần rồi không uống nữa. Một bot hết lượt lúc 02:10: trước đó 0 lần thiếu nội lực, sau đó 16.863 lần và 38 % số đòn là đòn yếu. Đây là trần an toàn, không phải khẩu phần |
 | `enhance_targets` | `weapon_only` | `weapon_then_others` | Bot chết vì thiếu máu, thiếu kháng chứ không chỉ thiếu sát thương |
 | `enhance_max` | `4` | `6` | Vũ khí của cả 8 bot đều đã lên +4, không còn gì để nâng, trong khi còn 45.104 đến 63.690 bạc khóa |
 
 `supply_buy_choice`, `supply_use_choice` giữ giá trị, nay chỉ áp dụng cho bình: thức ăn luôn mua và ăn món tốt nhất cấp hiện tại dùng được.
 
-`potion_mp_percent` giữ `0`, nay nghĩa là "không uống sớm hơn mức tự tính". `revive_per_hour`, `revive_max` giữ số, đổi nghĩa như mô tả trong schema.
+`potion_mp_percent` giữ `0`: không uống bình nội lực, thức ăn đúng cấp là đủ (số đo ở `survival/AGENTS.md`). `revive_per_hour`, `revive_max` giữ số, đổi nghĩa như mô tả trong schema.
 
 Chi phí cường hóa một món, tỉ lệ 100 %, tính từ `ItemEnhance.cs` và `List_Enhance_Value`. Thất bại không tụt cấp:
 
@@ -459,7 +457,7 @@ Khoản giữ bảo vệ việc gì, xét từng loại tiền theo server:
 
 Với mặc định hiện nay, không khoản nào ở trên cần bạc thường giữ lại. `20` chỉ còn ý nghĩa khi người vận hành đặt
 `food_money = bound_then_silver`: đủ hai lần mua `food_batch` 5 phần thức ăn và `potion_stock` 5 bình loại 1 bạc
-(2 × 10 = 20; nay `potion_stock` là 50, thiếu tiền thì mua số bình đủ tiền), không đủ cho loại thuốc, thức ăn đắt hơn (20 bạc trở lên mỗi phần, có từ cấp 2). Bot có 500 bạc thường mua đủ 10 món còn 490.
+(2 × 10 = 20), không đủ cho loại thuốc, thức ăn đắt hơn (20 bạc trở lên mỗi phần, có từ cấp 2). Bot có 500 bạc thường mua đủ 10 món còn 490.
 
 Tiêu chí xong (đã bỏ cờ, chạy ở mọi lần build): `module_gameplay_economy_gear_criteria`, ca 9 trong
 `src/gameplay/economy/tests/gear_criteria_test.cpp`.
@@ -540,7 +538,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potion` | binh | `behavior.hpp:17` | true |
 | `potion_hp_percent` | binh | `behavior.hpp:18` `potion_hp` (0 = theo policy) và `survival.cpp:51` | 50 |
 | `potion_min` | binh | `survival.cpp:243` chỉ mua khi `held==0` | 1 |
-| `potion_mp_percent` `potion_stock` `potion_max_uses` | binh | `survival.cpp:51-52` | 0, 50, 100000 (trước #308: 0, 5, 100) |
+| `potion_mp_percent` `potion_stock` `potion_max_uses` | binh | `survival.cpp:51-52` | 0, 5, 100 |
 | `revive` `revive_per_hour` | song_sot | `behavior.hpp:19-20` | true, 6 |
 | `revive_max` `sit_hp_percent` `sit_timeout_ms` | song_sot | `survival.cpp:49-50` | 16, 40, 180000 |
 | `sit_map_types` | song_sot | `survival.cpp:60` `safe_map` viết cứng | village, city, faction |
