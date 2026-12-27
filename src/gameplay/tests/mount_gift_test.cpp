@@ -89,7 +89,7 @@ struct Rig {
         receiver.context.active=true;
         g::brain_detail::Children k;
         k.outfitter=[](std::shared_ptr<const c::GameData> d,g::Mover& m,g::Buyer& b,g::ClickClock* x){return g::economy::make_outfitter(std::move(d),{m,b,x});};
-        k.crafter=[](std::shared_ptr<const c::GameData> d,g::Buyer& b){return g::economy::make_crafter(std::move(d),{b});};
+        k.crafter=[](std::shared_ptr<const c::GameData> d,g::Buyer& b,g::ClickClock* c){return g::economy::make_crafter(std::move(d),{b,c});};
         k.army=[this](std::shared_ptr<const c::GameData>,g::quest::Ports p)->std::unique_ptr<g::Activity>{auto a=std::make_unique<Trip>(p);trip=a.get();return a;};
         brain=g::brain_detail::make_brain({},data,k);brain->set_behavior_config(behavior());
         receiver.world.bind({{1,n(17)},{3,n(0)},{4,n(0)},{5,n(5)},{12,n(56)},{13,n(1000)},{14,n(1000)},{16,n(100)},{17,n(100)},{18,n(100)},{19,n(100)},

@@ -15,6 +15,10 @@ namespace geo=ktmcore::gameplay;
 using purchase_detail::number;
 using purchase_detail::Object;
 
+// plan_craft như trước KiemTheMobile#331, không tính rương: dùng khi army_craft hoặc craft_allow_cost tắt (rules.cpp).
+[[nodiscard]] CraftPlan plan_without_boxes(const contracts::GameData& data,int item,int count,const std::map<int,int>& skill_levels,
+                                           const std::map<int,std::int64_t>& bag,bool allow_cost);
+
 // Một dòng GoodsData của túi (KiemThe GoodsData: 1 Id, 2 GoodsID, 3 Using, 4 Forge_level, 6 Endtime, 7 Site,
 // 9 GCount, 10 Binding, 11 BagIndex).
 struct BagRow {

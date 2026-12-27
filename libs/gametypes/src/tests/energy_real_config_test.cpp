@@ -1,5 +1,5 @@
 // Tiêu chí xong của contract luyện nghề, chế đồ (KiemTheMobile#331): điểm của bình, ruột của rương và luật rơi đọc từ config server thật. Chạy với
-// -DKTMBOT_SERVER_CONFIG=<resources/Config>; không có tham số thì bỏ qua (mã 77). Build khi bật KTMBOT_CRAFT_CRITERIA.
+// -DKTMBOT_SERVER_CONFIG=<resources/Config>; không có tham số thì bỏ qua (mã 77).
 #include "../contract/gamedata.hpp"
 #include <algorithm>
 #include <iostream>

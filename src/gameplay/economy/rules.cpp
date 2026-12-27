@@ -468,33 +468,79 @@ std::optional<EnhanceQuote> enhance_quote(const c::GameData& data, int item, int
     return q;
 }
 
-CraftPlan plan_craft(const c::GameData& data, int item, int count, const std::map<int, int>& skill_levels,
-                     const std::map<int, std::int64_t>& bag, bool allow_cost) {
-    const auto recipes = data.recipes();
-    auto level_of = [&](int skill) { auto it = skill_levels.find(skill); return it == skill_levels.end() ? 1 : it->second; };
-    auto pick = [&](int wanted, const std::set<int>& planning) -> const c::RecipeDef* {
+// ----- Chế đồ (KiemTheMobile#331) -----
+namespace {
+// Dữ liệu chế dùng chung cho một lần tính, để không chép lại công thức và vật phẩm ở mỗi kế hoạch.
+struct CraftBook {
+    const c::GameData& data;
+    std::vector<c::RecipeDef> recipes = data.recipes();
+    std::map<int, int> genes;                     // nghề -> gene
+    std::map<int, std::vector<int>> box_of;       // món -> rương mở ra nó, mã nhỏ trước
+    std::map<int, int> per_box;                   // rương -> số món
+    CraftBook(const c::GameData& d, bool boxes) : data(d) {
+        for (const auto& s : d.life_skills()) genes[s.id] = s.gene;
+        if (!boxes) return;
+        for (const auto& i : d.items()) if (i.opens.item > 0 && i.opens.count > 0) { box_of[i.opens.item].push_back(i.id); per_box[i.id] = i.opens.count; }
+        for (auto& [item, list] : box_of) std::sort(list.begin(), list.end());
+    }
+    static bool makes(const c::RecipeDef& r, int item) { return std::any_of(r.products.begin(), r.products.end(), [&](const auto& p) { return p.item == item; }); }
+};
+int level_in(const std::map<int, int>& skills, int skill) { const auto it = skills.find(skill); return it == skills.end() ? 1 : it->second; }
+
+CraftPlan make_plan(const CraftBook& book, int item, std::int64_t count, const std::map<int, int>& skills,
+                    const std::map<int, std::int64_t>& bag, bool allow_cost) {
+    // Công thức ra món wanted: đủ cấp thì tỉ lệ cao nhất; higher: chỉ xét công thức quá cấp, lấy cấp thấp nhất.
+    auto pick = [&](int wanted, const std::set<int>& planning, bool higher) -> const c::RecipeDef* {
         const c::RecipeDef* best = nullptr;
-        int best_rate = -1;
-        for (const auto& r : recipes) {
+        std::pair<int, int> best_key{};
+        for (const auto& r : book.recipes) {
             int rate = -1;
             for (const auto& p : r.products) if (p.item == wanted) rate = std::max(rate, p.rate);
-            if (rate < 0 || r.skill_level > level_of(r.skill) || (r.cost != 0 && !allow_cost)) continue;
+            if (rate < 0 || (r.skill_level > level_in(skills, r.skill)) != higher || (r.cost != 0 && !allow_cost)) continue;
             if (std::any_of(r.materials.begin(), r.materials.end(), [&](const c::ItemCount& m) { return m.item == wanted || planning.contains(m.item); }))
                 continue;
-            if (rate > best_rate || (rate == best_rate && best && r.id < best->id)) { best = &r; best_rate = rate; }
+            const std::pair key{higher ? r.skill_level : -rate, r.id};
+            if (!best || key < best_key) { best = &r; best_key = key; }
         }
         return best;
     };
+    auto boxes = [&](int wanted) -> std::vector<int> { const auto it = book.box_of.find(wanted); return it == book.box_of.end() ? std::vector<int>{} : it->second; };
     CraftPlan plan;
     auto stock = bag;
+    // Ghi nghề còn thiếu cấp để ra món wanted, thẳng hoặc qua rương. Đã ghi rồi thì giữ cái gặp đầu tiên.
+    auto note_skill = [&](int wanted, const std::set<int>& planning) {
+        if (plan.need_skill) return;
+        const auto* r = pick(wanted, planning, true);
+        if (!r) for (int box : boxes(wanted)) if ((r = pick(box, planning, true))) break;
+        if (r) { plan.need_skill = r->skill; plan.need_level = r->skill_level; }
+    };
     // Đưa túi tới need món wanted. false khi không có công thức (để người gọi xếp vào missing).
-    std::function<bool(int, std::int64_t, std::set<int>, int)> reach = [&](int wanted, std::int64_t need,
-                                                                         std::set<int> planning, int depth) {
+    std::function<bool(int, std::int64_t, std::set<int>, int)> reach = [&](int wanted, std::int64_t need, std::set<int> planning, int depth) {
         const std::int64_t have = stock[wanted];
         if (have >= need) return true;
-        const auto* r = depth < 4 ? pick(wanted, planning) : nullptr;
-        if (!r) return false;
+        const auto* r = depth < 4 ? pick(wanted, planning, false) : nullptr;
         planning.insert(wanted);
+        if (!r) {
+            auto list = depth < 4 ? boxes(wanted) : std::vector<int>{};
+            std::stable_sort(list.begin(), list.end(), [&](int a, int b) { return (stock[a] > 0) > (stock[b] > 0); });
+            for (int box : list) {
+                if (planning.contains(box)) continue;
+                const auto per = book.per_box.at(box);
+                auto opened = [&](std::int64_t n) {
+                    stock[box] -= n;
+                    stock[wanted] += n * per;
+                    plan.steps.push_back({0, int(std::min<std::int64_t>(n, INT_MAX)), box});
+                };
+                const std::int64_t n = (need - stock[wanted] + per - 1) / per;
+                const auto saved_plan = plan;
+                const auto saved_stock = stock;
+                if (reach(box, n, planning, depth + 1)) { opened(n); return true; }
+                plan = saved_plan;
+                stock = saved_stock;
+                if (stock[box] > 0) opened(stock[box]);   // không chế thêm được loại này: mở hết số đang có rồi xét loại khác
+            }
+            return false;
+        }
         const std::int64_t times = need - have;
         for (const auto& m : r->materials) {
             const std::int64_t total = times * m.count;
@@ -505,17 +551,121 @@ CraftPlan plan_craft(const c::GameData& data, int item, int count, const std::ma
                 if (it == plan.missing.end()) plan.missing.push_back({m.item, lack});
                 else it->count += lack;
                 stock[m.item] = total;   // coi như đã mua, để lập tiếp phần còn lại
+                if (!cheapest_offer(book.data, m.item, true)) note_skill(m.item, planning);
             }
         }
         for (const auto& m : r->materials) stock[m.item] -= times * m.count;
         stock[wanted] += times;
         plan.steps.push_back({r->id, int(std::min<std::int64_t>(times, INT_MAX))});
+        const auto gene = book.genes.find(r->skill);
+        (gene != book.genes.end() && gene->second == 1 ? plan.gather : plan.make) += int(std::min<std::int64_t>(times * r->cost, INT_MAX));
         return true;
     };
     const bool found = reach(item, count, {}, 0);
-    plan.feasible = found && plan.missing.empty();
+    if (!found) {
+        plan = {};
+        note_skill(item, {});
+        return plan;
+    }
+    plan.feasible = plan.missing.empty();
     if (!plan.feasible) plan.steps.clear();
     return plan;
+}
+bool in_reach(const CraftPlan& p) { return p.need_skill == 0 && (p.feasible || !p.missing.empty()); }
+} // namespace
+
+CraftPlan plan_craft(const c::GameData& data, int item, int count, const std::map<int, int>& skill_levels,
+                     const std::map<int, std::int64_t>& bag, bool allow_cost) {
+    return make_plan(CraftBook(data, true), item, count, skill_levels, bag, allow_cost);
+}
+namespace detail {
+CraftPlan plan_without_boxes(const c::GameData& data, int item, int count, const std::map<int, int>& skill_levels,
+                             const std::map<int, std::int64_t>& bag, bool allow_cost) {
+    return make_plan(CraftBook(data, false), item, count, skill_levels, bag, allow_cost);
+}
+} // namespace detail
+
+std::vector<c::ItemCount> army_crafts(const c::GameData& data, int level) {
+    std::map<int, int> need;
+    for (int id : data.quests_of_kind(int(c::QuestKind::army))) {
+        const auto* q = data.quest(id);
+        if (!q || q->target != c::QuestTarget::crafting || q->min_level > level || (q->max_level != 0 && level > q->max_level)) continue;
+        for (const auto& t : q->target_items) if (t.item > 0)
+            need[t.item] = std::max({need[t.item], int(t.count), q->target_items.size() == 1 ? int(q->target_count) : 0});
+    }
+    std::vector<c::ItemCount> out;
+    for (const auto& [item, count] : need) if (count > 0) out.push_back({item, count});
+    return out;
+}
+
+std::optional<CraftGoal> spare_craft(const c::GameData& data, const std::vector<c::ItemCount>& wanted, const CraftStock& stock) {
+    const CraftBook book(data, true);
+    auto held = [&](int item) { const auto it = stock.bag.find(item); return it == stock.bag.end() ? std::int64_t(0) : it->second; };
+    auto affordable = [&](const CraftPlan& p) { return p.gather <= stock.gather && p.make <= stock.make; };
+    // 1. Chế sẵn: món tốn ít điểm nhất trong các món làm được mà túi chưa đủ một lượt nộp.
+    std::optional<std::pair<std::int64_t, int>> cheapest;
+    std::optional<CraftGoal> goal;
+    for (const auto& w : wanted) {
+        if (held(w.item) >= w.count) continue;
+        const auto p = make_plan(book, w.item, int(w.count), stock.skills, stock.bag, true);
+        const std::pair key{std::int64_t(p.gather) + p.make, w.item};
+        if (!in_reach(p) || (cheapest && *cheapest <= key)) continue;
+        cheapest = key;
+        goal = affordable(p) ? std::optional(CraftGoal{w.item, int(w.count), "chế sẵn"}) : std::nullopt;
+    }
+    if (cheapest) return goal;
+    // 2. Luyện nghề thấp cấp nhất trong các nghề còn món chưa làm được. Nghề của món là nghề ra rương.
+    std::map<int, std::set<int>> short_boxes;   // nghề -> món còn thiếu cấp
+    std::map<int, std::set<int>> trade_boxes;   // nghề -> rương của mọi món wanted
+    for (const auto& w : wanted) {
+        const bool lacking = !in_reach(make_plan(book, w.item, int(w.count), stock.skills, {}, true));
+        const auto it = book.box_of.find(w.item);
+        if (it == book.box_of.end()) continue;
+        for (int box : it->second) for (const auto& r : book.recipes) if (CraftBook::makes(r, box)) {
+            trade_boxes[r.skill].insert(box);
+            if (lacking) short_boxes[r.skill].insert(w.item);
+        }
+    }
+    int trade = 0;
+    for (const auto& [skill, items] : short_boxes)
+        if (!trade || level_in(stock.skills, skill) < level_in(stock.skills, trade)) trade = skill;
+    if (!trade) return std::nullopt;
+    struct Drill { int box = 0; std::int64_t points = 0, exp = 0; int level = 0; };
+    std::optional<Drill> best;
+    for (int box : trade_boxes[trade]) {
+        const auto p = make_plan(book, box, 1, stock.skills, {}, true);
+        if (!in_reach(p)) continue;
+        for (const auto& r : book.recipes) {
+            if (r.skill != trade || r.exp <= 0 || r.skill_level > level_in(stock.skills, trade) || !CraftBook::makes(r, box)) continue;
+            const Drill d{box, std::int64_t(p.gather) + p.make, r.exp, r.skill_level};
+            if (!best || d.points * best->exp < best->points * d.exp || (d.points * best->exp == best->points * d.exp && d.level > best->level)) best = d;
+        }
+    }
+    if (!best) return std::nullopt;
+    const auto count = held(best->box) + 1;
+    if (!affordable(make_plan(book, best->box, count, stock.skills, stock.bag, true))) return std::nullopt;
+    return CraftGoal{best->box, int(std::min<std::int64_t>(count, INT_MAX)), "luyện nghề"};
+}
+
+std::vector<c::ItemCount> surplus_boxes(const c::GameData& data, const std::vector<c::ItemCount>& wanted, const std::map<int, std::int64_t>& bag) {
+    std::map<int, std::vector<int>> box_of;
+    for (const auto& [id, n] : bag) if (n > 0) if (const auto* i = data.item(id); i && i->opens.item > 0) box_of[i->opens.item].push_back(id);
+    std::map<int, int> out;
+    for (const auto& w : wanted) {
+        const auto it = box_of.find(w.item);
+        if (it == box_of.end()) continue;
+        const auto have = bag.find(w.item);
+        std::int64_t keep = have != bag.end() && have->second >= w.count ? 0 : 1;
+        for (int box : it->second) {
+            const auto n = bag.at(box);
+            const auto kept = std::min(keep, n);
+            keep -= kept;
+            if (n > kept) out[box] = int(std::min<std::int64_t>(n - kept, INT_MAX));
+        }
+    }
+    std::vector<c::ItemCount> list;
+    for (const auto& [box, n] : out) list.push_back({box, n});
+    return list;
 }
 
 std::optional<c::ShopOffer> cheapest_offer(const c::GameData& data, int item, bool allow_silver) {

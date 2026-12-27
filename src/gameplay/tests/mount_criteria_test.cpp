@@ -135,7 +135,7 @@ struct Rig {
         receiver.context.active=true;
         g::brain_detail::Children k;
         k.outfitter=[this](std::shared_ptr<const c::GameData>,g::Mover&,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Outfitter>{return std::make_unique<QuietOutfit>(&signals);};
-        k.crafter=[](std::shared_ptr<const c::GameData>,g::Buyer&)->std::unique_ptr<g::Crafter>{return std::make_unique<QuietCrafter>();};
+        k.crafter=[](std::shared_ptr<const c::GameData>,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Crafter>{return std::make_unique<QuietCrafter>();};
         k.army=[this](std::shared_ptr<const c::GameData>,g::quest::Ports p)->std::unique_ptr<g::Activity>{auto a=std::make_unique<Job>(p);job=a.get();return a;};
         k.squad=[this](std::shared_ptr<const c::GameData>)->std::unique_ptr<g::Squad>{auto made=std::make_unique<FakeSquad>();squad=made.get();return made;};
         brain=g::brain_detail::make_brain({},data,k);

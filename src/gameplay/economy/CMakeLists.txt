@@ -92,8 +92,14 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_economy_shop_trip_criteria COMMAND ktmbot-gameplay-economy-shop-trip-criteria-test)
 endif()
-# Tiêu chí xong của contract luyện nghề, chế đồ Nghĩa Quân (KiemTheMobile#331, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_CRAFT_CRITERIA)
+# Tiêu chí xong của contract luyện nghề, chế đồ Nghĩa Quân (KiemTheMobile#331, AGENTS.md mục cùng tên) và test luồng gói tin.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-economy-craft-flow-test tests/craft_flow_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-craft-flow-test PRIVATE ktmbot_gameplay_economy)
+  target_compile_definitions(ktmbot-gameplay-economy-craft-flow-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_economy_craft_flow COMMAND ktmbot-gameplay-economy-craft-flow-test)
   add_executable(ktmbot-gameplay-economy-craft-criteria-test tests/craft_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-economy-craft-criteria-test PRIVATE ktmbot_gameplay_economy)
   target_compile_definitions(ktmbot-gameplay-economy-craft-criteria-test PRIVATE

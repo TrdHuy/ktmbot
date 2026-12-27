@@ -300,7 +300,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `*.npc-open`, `*.shop-open`, `*.shop-select`, `main.quest.open`, `main.quest.offer`, `main.quest.turnin`, `army.talk`, `army.accept`, `pirate.talk`, `pirate.accept` | Hội thoại đóng cùng phiên; Nghĩa Quân, Hải Tặc đọc lại danh sách nhiệm vụ | Không | | Luôn luôn | |
 | `b1.loot.take`, `loot.gather` | Túi | Không | Số món tăng so với `item-count-before` / `have` | Số món không tăng | |
 | `b4.food.use`, `b1.potion.use` | Túi (`KT_TCPHandler_NPCAndItem.cs:619-752`) | Mất thêm một món | Dòng túi `db` còn `count-before - 1` (hết dòng khi `count-before` là 1) | Dòng `db` còn đúng `count-before` | Khác |
-| `main.quest.use-item` | Túi | Mất thêm một món | Số món bằng `before-count - 1` | Bằng `before-count` | Khác |
+| `main.quest.use-item`, `economy.drink`, `economy.open` | Túi | Mất thêm một món | Số món bằng `before-count - 1` | Bằng `before-count` | Khác |
 | `economy.buy` | Túi và bạc (`ShopManager.cs:506, 541`) | Mất tiền | Số món tăng đúng `quantity` và ví `money-type` giảm đúng `cost` | Cả hai không đổi | Chỉ một bên đổi, hoặc thiếu `money-type` |
 | `economy.sell` | Túi và bạc (`KT_TCPHandler_Shop.cs:394, 399`) | Server từ chối vì `db` không còn | Hết dòng `db` và ví `money-type` không dưới `before-balance + gain` | Còn dòng `db` | Hết dòng `db` mà tiền chưa đủ, hoặc thiếu khóa |
 | `economy.equip`, `economy.unequip` | Túi | Không | Dòng `db` ở đúng chỗ muốn (mặc ở `slot` / nằm trong túi) | Dòng `db` còn, ở chỗ khác | Hết dòng `db` |

@@ -233,7 +233,7 @@ private:
         survival_=survival::make_survival(data,{*mover_,*buyer_,clicks_,rider_.get()},previous);
         looter_=loot::make_looter({*mover_,data});
         outfitter_=children.outfitter(data,*mover_,*buyer_,&clicks_);
-        crafter_=children.crafter(data,*buyer_);
+        crafter_=children.crafter(data,*buyer_,&clicks_);
         if(!outfitter_||!crafter_)throw std::runtime_error("outfitter or crafter unavailable");
         gatherer_=loot::make_gatherer({*mover_,data});
         main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),gatherer_.get()});
@@ -525,7 +525,7 @@ public:
             // Có hẹn với đội thì cũng giữ tiền như lúc thiếu thức ăn: không đi đổi bạc, mua đồ danh vọng hay cường hóa. Mặc, bán,
             // mua đồ cho sức mạnh vẫn làm.
             outfitter_->set_signals({survival_->supplies_short(io)||appointment(io),hunter_->fight_ms(io.now_ms),hunt?f->task:0,
-                                     builder_->points_pending(io),power_need_,too_strong});
+                                     builder_->points_pending(io),power_need_,too_strong,crafter_->silver_short()});
         }
         share_power(io,too_strong);
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
@@ -665,8 +665,8 @@ std::unique_ptr<contracts::Brain> make_brain(const BrainConfig& config,std::shar
     brain_detail::Children children;
     children.outfitter=[](std::shared_ptr<const contracts::GameData> d,Mover& m,Buyer& b,ClickClock* c){
         return economy::make_outfitter(std::move(d),{m,b,c});};
-    children.crafter=[](std::shared_ptr<const contracts::GameData> d,Buyer& b){
-        return economy::make_crafter(std::move(d),{b});};
+    children.crafter=[](std::shared_ptr<const contracts::GameData> d,Buyer& b,ClickClock* c){
+        return economy::make_crafter(std::move(d),{b,c});};
     children.army=[](std::shared_ptr<const contracts::GameData> d,quest::Ports p){return quest::make_army(std::move(d),p);};
     return brain_detail::make_brain(config,std::move(data),children);
 }
