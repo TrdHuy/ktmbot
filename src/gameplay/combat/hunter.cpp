@@ -1316,7 +1316,9 @@ public:
         if(view.fresh_for(view.session)){
             world_=view.server_state;sync_power();
             const auto& mobs=world_->population.monsters;
-            if(const auto mob=mobs.find(clock_.current());mob!=mobs.end()&&mob->second)clock_.see(mob->second->number(9),now);
+            // Xác quái còn nằm lại với máu 0 trước khi đòn kết liễu của mình được chốt ở tick_pending: để đòn đó ghi số đo, không coi là người khác hạ.
+            if(const auto mob=mobs.find(clock_.current());mob!=mobs.end()&&mob->second)
+                if(const auto hp=mob->second->number(9);hp>0||!pending_||pending_->actor!=clock_.current())clock_.see(hp,now);
             watch_area(now);
         }
         if(pending_)return tick_pending(io);
