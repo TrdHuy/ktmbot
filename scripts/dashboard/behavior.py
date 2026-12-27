@@ -206,6 +206,26 @@ def mount_need(line):
         return None
 
 
+FARM = re.compile(r'train=(SPOT|STATE|IDLE)\b')
+
+
+def farming(was, text):
+    """Bot đang farm ở đâu (KiemTheMobile#331): {map, area, level, elite, bottles, limit}. None: chưa có bãi. was là kết quả của dòng trước."""
+    match = FARM.match(text)
+    if not match:
+        return was
+    row = dict(re.findall(r'(\w+)=(\S+)', text[match.end():]))
+    try:
+        if match[1] == 'SPOT':
+            return {'map': int(row['map']), 'area': int(row['area']), 'level': int(row['level']), 'elite': row['mode'] == 'elite',
+                    'bottles': was and was['bottles'], 'limit': was and was['limit']}
+        if match[1] == 'STATE' and was:
+            return {**was, 'bottles': int(row['bottles']), 'limit': int(row['limit'])}
+    except (KeyError, ValueError):   # dòng log bị cắt
+        return was
+    return None
+
+
 def searching(line):
     """(dòng này có nói về việc tìm quái không, chữ báo và số giây đã tìm, hoặc None khi đã thôi tìm)."""
     match = SEARCH.search(line)

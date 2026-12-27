@@ -15,6 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from behavior import RAW, RAW_AFTER, follow, mount_need, searching, too_strong
+from behavior import farming
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -146,6 +147,7 @@ class Log:
         self.control, self.control_last = {}, {}   # bot -> lượt điều khiển đang có; lượt gần nhất đã kết thúc hoặc bị từ chối
         self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
         self.power, self.activity = {}, {}   # bot -> quái quá sức theo nhiệm vụ; bot -> việc đang làm, có đang hết việc vì quá sức không (#298)
+        self.train = {}   # bot -> đang farm ở đâu, bình hôm nay (#331)
         self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
         self.heartbeat = None
@@ -213,6 +215,7 @@ class Log:
             self.searching.pop(match[1], None)
             self.selling.pop(match[1], None)
             self.power.pop(match[1], None)
+            self.train.pop(match[1], None)
             self.activity.pop(match[1], None)
         if owner:
             if text.startswith('main-mount='):
@@ -225,6 +228,8 @@ class Log:
                 # Đổi qua lại giữa các lý do nguyên văn vẫn là một lần đứng yên: giữ mốc đầu.
                 same = old and old.startswith(RAW) and reason.startswith(RAW)
                 self.blocked[owner] = {'reason': reason, 'since': self.blocked[owner]['since'] if same else int(at * 1000)}
+            if text.startswith('train='):
+                self.train[owner] = farming(self.train.get(owner), text)
             about, search = searching(text)
             if search:
                 self.searching[owner] = {'text': search[0], 'since': int(at * 1000) - search[1] * 1000}
@@ -488,6 +493,7 @@ class Source:
             item['power'] = {'text': ' '.join(v['text'] for v in power), 'since': min(v['since'] for v in power),
                              'waiting': stuck} if power else None
             item['training'] = item['state'] == 'online' and chosen == 'train'
+            item['train'] = worker.train.get(bot) if item['training'] else None
             item['searching'] = worker.searching.get(bot) if item['state'] == 'online' else None
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)
