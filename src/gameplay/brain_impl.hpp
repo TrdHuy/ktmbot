@@ -3,8 +3,10 @@
 // bằng bản giả (B4: hai con này do module economy cài, test brain không phụ thuộc cài đặt đó). Không phải contract:
 // chỉ brain.cpp và tests/ của gameplay dùng.
 #include "contract/gameplay.hpp"
+#include "activities/contract/train.hpp"
 #include "quest/contract/quest.hpp"
 #include "social/contract/social.hpp"
+#include "../../libs/gametypes/src/contract/activity.hpp"
 #include <functional>
 
 namespace ktmbot::gameplay::brain_detail {
@@ -15,6 +17,10 @@ struct Children {
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> army;
     // Contract Hải Tặc: hoạt động truy nã Hải Tặc (make_brain truyền quest::make_pirate; để trống thì dùng bản thật).
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> pirate;
+    // Farm quái (KiemTheMobile#331; để trống thì dùng activities::make_train). train_on: như contracts::fallback_activity.implemented, test đặt
+    // riêng để chạy được khi cờ của contract còn tắt.
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::TrainPorts)> train;
+    bool train_on=contracts::fallback_activity.implemented;
     // Contract đội Hải Tặc: đội tự lập (để trống thì dùng social::make_squad).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> squad;
     // Contract B6 (AGENTS.md mục "Contract B6"). Để trống thì dùng bản thật của module social.

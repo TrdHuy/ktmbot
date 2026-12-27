@@ -259,8 +259,16 @@ const craftText = bot => {
   return el('span', {class: 'muted', textContent: [points, skills && `${skills}.`, c.wait && `${c.wait}.`].filter(Boolean).join(' ')});
 };
 const blockedText = bot => bot.blocked ? el('span', {class: 'muted warn', textContent: `Đang bị chặn từ ${ago(bot.blocked.since)}: ${bot.blocked.reason}`}) : null;
+// Farm khi hết việc (#331). Bình chưa đếm (chưa có dòng train=STATE) thì không ghi số.
+const farmText = bot => {
+  if (!bot.training) return null;
+  const t = bot.train, map = t && (names.maps[t.map] || `map ${t.map}`).trim();
+  const text = !t ? 'Đang train' : !t.elite ? `Farm quái cấp ${t.level} lấy kinh nghiệm.`
+    : `Farm Tinh Anh: ${map}, quái cấp ${t.level}, bãi ${t.area}.${t.limit ? ` Bình hôm nay ${t.bottles}/${t.limit}.` : ''}`;
+  return el('span', {class: 'muted', textContent: text});
+};
 // Quái quá sức (#298): đang nâng sức mạnh hay đã để lại con nào; vàng khi không còn việc khác, cần người vận hành quyết.
-const powerText = bot => [bot.training ? el('span', {class: 'muted', textContent: 'Đang train'}) : null, bot.power ? el('span', {class: bot.power.waiting ? 'muted warn' : 'muted',
+const powerText = bot => [farmText(bot), bot.power ? el('span', {class: bot.power.waiting ? 'muted warn' : 'muted',
   textContent: `${bot.power.waiting ? 'Đứng chờ ở thành, không còn việc nào vừa sức. ' : ''}${bot.power.text} (từ ${ago(bot.power.since)})`}) : null];
 // Người điều khiển bot từ trang xem (#294).
 const controlText = bot => {

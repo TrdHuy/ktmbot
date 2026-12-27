@@ -116,6 +116,15 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_kill_time_sim COMMAND ktmbot-gameplay-combat-kill-time-sim-test)
 endif()
+# Farm trong một bãi: area, elite, tally (KiemTheMobile#331).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-combat-area-test tests/area_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-area-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-area-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_area COMMAND ktmbot-gameplay-combat-area-test)
+endif()
 # Phần của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318) nằm trong kill_time_criteria_test.cpp; PR cài đặt bỏ cờ.
 if(BUILD_TESTING AND KTMBOT_BOSS_PARTY_CRITERIA)
   target_compile_definitions(ktmbot-gameplay-combat-kill-time-test PRIVATE KTMBOT_BOSS_PARTY_CRITERIA)

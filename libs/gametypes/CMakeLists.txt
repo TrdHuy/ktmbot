@@ -103,6 +103,12 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-monster-hp-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_monster_hp COMMAND ktmbot-gamedata-monster-hp-test)
 endif()
+# Bình Tinh Anh, Thủ Lĩnh rơi (KiemTheMobile#330, #331).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gamedata-energy-drop-test src/tests/energy_drop_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-energy-drop-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_energy_drop COMMAND ktmbot-gamedata-energy-drop-test)
+endif()
 # Bình tinh lực, hoạt lực và rương (KiemTheMobile#331, AGENTS.md mục cùng tên). Ca config thật: không đặt KTMBOT_SERVER_CONFIG thì bỏ qua.
 if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-item-use-script-test src/tests/item_use_script_test.cpp)

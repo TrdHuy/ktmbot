@@ -174,6 +174,7 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Activity> main_quest_;
     std::unique_ptr<Activity> army_;
     std::unique_ptr<Activity> pirate_;
+    std::unique_ptr<Activity> train_;      // farm khi hết việc: luôn xếp sau mọi hoạt động của ranked_
     std::unique_ptr<Capability> party_;
     std::unique_ptr<social::Follower> follower_;
     std::unique_ptr<Capability> clan_;
@@ -203,12 +204,14 @@ class GameBrain final : public contracts::Brain {
     bool parked_=false,homing_=false;             // hết việc: đã tính chuyện về thành; đang đi
     std::vector<Capability*> all()const{
         return {rider_.get(),mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),gatherer_.get(),squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get()};
+                crafter_.get(),gatherer_.get(),squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get(),
+                train_.get()};   // sau Looter: đếm bình theo số Looter vừa cộng
     }
     // Mọi hoạt động bộ não chọn được. Thêm hoạt động mới thì thêm vào đây và all().
-    std::array<Activity*,3> every_activity()const{return {main_quest_.get(),army_.get(),pirate_.get()};}
+    std::array<Activity*,4> every_activity()const{return {main_quest_.get(),army_.get(),pirate_.get(),train_.get()};}
     bool busy_except(const Capability* skip)const{
-        for(const auto* c:all())if(c!=skip&&c->status().busy)return true;
+        // Train đang đánh nốt một con thì Sống sót, nhặt đồ vẫn chen được: việc chờ server của nó là của Hunter, Mover, Crafter, đã hỏi ở đây.
+        for(const auto* c:all())if(c!=skip&&c!=train_.get()&&c->status().busy)return true;
         return false;
     }
     TickResult failed(const Capability& child){
@@ -244,6 +247,9 @@ private:
         const quest::Ports pirate{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),nullptr,squad_.get()};
         pirate_=children.pirate?children.pirate(data,pirate):quest::make_pirate(data,pirate);
         if(!pirate_)throw std::runtime_error("pirate activity unavailable");
+        const activities::TrainPorts farm{*mover_,*hunter_,*looter_,crafter_.get()};
+        train_=children.train?children.train(data,farm):activities::make_train(data,farm);
+        if(!train_)throw std::runtime_error("train activity unavailable");
         party_=children.party?children.party(data,{""}):social::make_party(data,{""});
         social::FollowPorts follow{*mover_,[this](int from,contracts::Point here,int to,int level){
             return map_entry(from,here,to,level);}};
@@ -322,8 +328,8 @@ private:
             cutting_=true;survival_->end_rest(io);cutting_=false;
             return TickResult::working;
         }
-        const std::array<Capability*,11> owners{rider_.get(),builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
-            outfitter_.get(),main_quest_.get(),army_.get(),pirate_.get()};
+        const std::array<Capability*,12> owners{rider_.get(),builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
+            outfitter_.get(),main_quest_.get(),army_.get(),pirate_.get(),train_.get()};
         for(auto* child:owners){
             if(!open_||timed_out_)break;
             if(!child->status().busy)continue;
@@ -365,6 +371,10 @@ public:
         return nullptr;
     }
     Activity* running()const{return activity_by_id(activity_);}
+    // Hết việc thì farm: chỉ khi code đã bật và khóa activity_train bật.
+    [[nodiscard]] bool can_train(const GameIo& io)const{
+        return children_.train_on&&config_->flag("activity_train")&&train_->ready(io);
+    }
     // Hoạt động đang bật, đứng đầu danh sách, phải dừng vì quái quá sức.
     [[nodiscard]] Activity* stuck()const{
         for(const auto& id:ranked_)if(auto* a=activity_by_id(id);a&&a->power_need())return a;
@@ -386,12 +396,22 @@ public:
         PowerState power;
         power.mark=hunter_->power_mark(io);power.lacking=short_now||pending;power.rate=hunter_->usual_rate();
         power.maxed=maxed_=wanted&&!pending&&!(short_now&&survival_->can_restock(io))&&outfitter_->maxed(io);
-        std::vector<const Activity*> ready;   // train (contracts::fallback_activity) thêm vào đây khi đã cài
+        std::vector<const Activity*> ready;
         for(const auto& id:ranked_)if(const auto* a=activity_by_id(id);a&&a->ready(io))ready.push_back(a);
+        if(can_train(io))ready.push_back(train_.get());
         for(auto* a:every_activity()){
             power.can_measure=std::ranges::any_of(ready,[&](const auto* other){return other!=a;});
             a->set_power(power);
         }
+    }
+    // Tên quái trong config, bỏ thẻ màu; rỗng khi không có.
+    [[nodiscard]] std::string monster_name(int map,int monster)const{
+        if(data_)for(const auto& s:data_->spawns(monster))if(map<=0||s.map==map){
+            std::string out;bool tag=false;
+            for(char ch:s.name){if(ch=='<')tag=true;if(!tag&&ch!='\n'&&ch!='\r')out+=ch;if(ch=='>')tag=false;}
+            return out;
+        }
+        return {};
     }
     // Không việc nào làm được và quái còn lại đều quá sức: về thành một lần rồi đứng đó. nullopt: không phải trường hợp này.
     std::optional<TickResult> wait_in_town(GameIo& io){
@@ -544,8 +564,10 @@ public:
         if(io.now_ms>=next_activity_){
             next_activity_=io.now_ms+std::uint64_t(config_->integer("activity_check_ms"));
             const auto* current=running();
-            const auto chosen=activities::choose_activity(ranked_,activity_,!current||!current->status().busy,
+            // Rời train thì không chờ: set_active(false) để nó đánh nốt con đang đánh, việc mới bắt đầu khi nó xong (vòng "còn bận" ở dưới).
+            auto chosen=activities::choose_activity(ranked_,activity_,!current||current==train_.get()||!current->status().busy,
                 [&](const std::string& id){const auto* a=activity_by_id(id);return a&&a->ready(io);});
+            if(chosen.empty()&&can_train(io))chosen=train_->id();
             if(chosen!=activity_||!activity_known_){
                 std::cout<<"activity="<<(chosen.empty()?"none":chosen)<<"\n"<<std::flush;
                 activity_=chosen;activity_known_=true;
@@ -594,7 +616,7 @@ public:
         std::vector<std::unique_ptr<Capability>> old;   // giữ tới khi dựng xong: con cũ trỏ lẫn nhau
         const auto* previous=survival_.get();
         const auto retire=[&](auto& child){old.push_back(std::move(child));};
-        retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(squad_);retire(gatherer_);
+        retire(train_);retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(squad_);retire(gatherer_);
         retire(crafter_);retire(outfitter_);retire(looter_);retire(survival_);retire(builder_);retire(hunter_);retire(buyer_);retire(mover_);retire(rider_);
         build(previous);
         for(auto& child:old)child.reset();
@@ -646,7 +668,13 @@ public:
         if(failed_)return {false,reason_};
         const Activity* r=running();
         if(!r)r=stuck();
-        return {busy_except(nullptr),(r?r:main_quest_.get())->status().reason};
+        auto reason=(r?r:main_quest_.get())->status().reason;
+        if(r==train_.get())if(const auto* a=stuck()){   // nói cả vì sao đang farm
+            const auto need=*a->power_need();
+            const auto name=monster_name(need.map,need.monster),id=std::to_string(need.monster);
+            reason+=", chờ đủ sức đánh "+(name.empty()?"quái "+id:name+" ("+id+")");
+        }
+        return {busy_except(nullptr),std::move(reason)};
     }
 };
 } // namespace

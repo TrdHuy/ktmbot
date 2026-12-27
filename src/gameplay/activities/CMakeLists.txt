@@ -1,14 +1,20 @@
 # Module gameplay/activities: luật chọn hoạt động và điều kiện tham gia.
-add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp)
+add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp train.cpp)
 target_compile_features(ktmbot_gameplay_activities PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_activities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_activities PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
   add_ktmbot_gameplay_test(b5_eligibility tests/eligibility_test.cpp)
 endif()
-# Tiêu chí xong của contract farm quái (KiemTheMobile#331, AGENTS.md mục "Farm quái"). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_TRAIN_CRITERIA)
+# Tiêu chí xong của contract farm quái (KiemTheMobile#331, AGENTS.md mục "Farm quái"): hàm thuần, rồi hoạt động với cổng giả.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-train-criteria-test tests/train_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-train-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_train_criteria COMMAND ktmbot-gameplay-train-criteria-test)
+  add_executable(ktmbot-gameplay-train-test tests/train_test.cpp)
+  target_link_libraries(ktmbot-gameplay-train-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-train-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_train COMMAND ktmbot-gameplay-train-test)
 endif()

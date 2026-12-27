@@ -89,5 +89,24 @@ int main(){try{
         check(run(R"({"loot_radius":300})")==0,"đồ rơi ngoài loot_radius: không đi tới");
         check(run(R"({"loot_radius":1200})")==1,"đồ rơi trong loot_radius: đi tới");
     }
+    {   // Looter::dropped (#331): đếm món server ghi bot là chủ, mỗi món một lần, kể cả khi tắt nhặt.
+        MockMover m;World w;
+        auto schema=s::build_schema({{"new_goods_pack_data","int int int int int long int text int int int",{}}});
+        check(bool(schema),"schema thử");w.schema=*schema;w.bind(38,100,100);
+        auto l=g::loot::make_looter({m,data()});l->set_behavior_config(fixture::behavior(R"({"loot":false})"));
+        const auto drop=[&](I owner,I item,I auto_id){
+            const auto raw=s::encode_message(w.schema,"new_goods_pack_data",{{1,{owner}},{2,{auto_id}},{3,{I(110)}},{4,{I(100)}},
+                {5,{item}},{6,{I(12345)}},{7,{I(-1)}},{9,{I(1)}},{10,{I(0)}},{11,{I(0)}}});
+            check(bool(raw),"gói rơi đồ 147");
+            w.with([&](c::GameIo& io){l->observe({147,*raw},{},io);return 0;});
+        };
+        check(l->dropped(2950)==0,"chưa rơi gì");
+        drop(17,2950,301);drop(17,2950,301);
+        check(l->dropped(2950)==1,"gửi lại cùng một món rơi (vào lại tầm nhìn): đếm một lần");
+        drop(17,2950,302);drop(99,2950,303);drop(17,4444,304);
+        check(l->dropped(2950)==2,"món của người khác không tính");
+        check(l->dropped(4444)==1&&l->dropped(1)==0,"đếm riêng từng vật phẩm, kể cả món GameData không biết");
+        check(w.sent.empty(),"chỉ đếm, không nhặt");
+    }
     std::cout<<"gameplay-loot=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-loot=FAIL "<<e.what()<<"\n";return 1;}}

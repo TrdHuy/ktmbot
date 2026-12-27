@@ -197,7 +197,8 @@ class Connection final : public contracts::GameConnection {
             if(phase_==Phase::region_sync&&(f.command==45019||f.command==45025))
                 std::cout<<"b1-region-speed-observed cmd="<<f.command<<" generation="<<auth_generation_
                          <<" resync="<<projection_->snapshot().map_resync_required<<"\n"<<std::flush;
-            if(f.command==23)metrics_.last_ack_ms=monotonic_ms();
+            // Nhịp tim không đổi World nên không qua observer của projection; vẫn chuyển như mọi gói (SCClientHeart::Ticks là giờ máy chủ).
+            if(f.command==23){metrics_.last_ack_ms=monotonic_ms();deliver(f,k::WorldEvent{});}
             return;
         }
         switch(phase_){

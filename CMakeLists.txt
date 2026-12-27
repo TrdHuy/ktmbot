@@ -41,8 +41,6 @@ target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 # Tiêu chí xong của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318, src/gameplay/quest/AGENTS.md). Chưa cài đặt nên mặc định tắt;
 # PR cài đặt bỏ cờ này để các test chạy ở mọi lần build.
 option(KTMBOT_BOSS_PARTY_CRITERIA "Build test tiêu chí của contract tự tổ đội hạ trùm chính tuyến" OFF)
-# Tiêu chí xong của contract farm quái (src/gameplay/activities/AGENTS.md, KiemTheMobile#331).
-option(KTMBOT_TRAIN_CRITERIA "Build test tiêu chí của contract farm quái" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")

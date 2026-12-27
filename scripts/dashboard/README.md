@@ -12,7 +12,7 @@ Bãi quái trống mà bot đang đi tìm quái đi lạc thì cột Trạng th�
 
 Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và `mount` trong `/api/state`) ghi còn thiếu bao nhiêu và đang chờ gì. Lấy từ dòng `main-mount=NEED` mới nhất trong log worker; `main-mount=READY` thì xóa.
 
-**Farm và luyện nghề** (contract KiemTheMobile#331; phần `craft` đã làm, phần `train` chưa làm). Dưới trạng thái của mỗi bot, và `train`, `craft` trong `/api/state`, `null` khi chưa có dòng log:
+**Farm và luyện nghề** (contract KiemTheMobile#331). Dưới trạng thái của mỗi bot, và `train`, `craft` trong `/api/state`, `null` khi chưa có dòng log:
 
 - "Farm Tinh Anh: <tên map>, quái cấp 15, bãi 42. Bình hôm nay 3/10." Hoặc "Farm quái cấp 55 lấy kinh nghiệm." Lấy từ `train=SPOT`, `train=STATE` mới nhất;
   mất khi bot chuyển hoạt động.
