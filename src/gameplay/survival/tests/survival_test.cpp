@@ -267,18 +267,15 @@ int main(){try{
         check(some->buyer.goals.size()==1&&some->buyer.goals[0].offer.item==100&&some->buyer.goals[0].count==5,
               "còn 2 bình, potion_min 3: mua cho đủ potion_stock 5");
     }
-    {   // supply_buy_choice: hai món thức ăn có bán, 128 (hồi 15, giá 50) và 129 (hồi 30, giá 80). cheapest mua 128,
-        // strongest mua 129.
-        auto bought=[](const std::string& extra,int price=80){
+    {   // Hai món thức ăn có bán, 128 (hồi 15, giá 50) và 129 (hồi 30, giá 80).
+        auto bought=[](const std::string& extra){
             Bot b(38,100,extra);
-            c::ShopOffer better{6,6782,201,203,823,129,price,"bound_silver"};b.d->shop.push_back(better);
+            c::ShopOffer better{6,6782,201,203,823,129,80,"bound_silver"};b.d->shop.push_back(better);
             b.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});
             b.w.tick(*b.sv);
             return b.buyer.goals.empty()?0:b.buyer.goals[0].offer.item;
         };
-        check(bought("")==128,"supply_buy_choice = cheapest: món rẻ nhất");
-        check(bought("",50)==129,"cheapest, cùng giá: món hồi nhiều hơn");
-        check(bought(R"("supply_buy_choice":"strongest")")==129,"supply_buy_choice = strongest: món hồi nhiều nhất");
+        check(bought("")==129&&bought(R"("supply_buy_choice":"strongest")")==129,"thức ăn: luôn món hồi nhiều nhất, không theo supply_buy_choice (#308)");
     }
     {   // supply_only_when_hunting: không săn, túi không có thức ăn. Bật (mặc định) thì không mua; tắt thì mua.
         Bot on(38);on.w.tick(*on.sv);check(on.buyer.goals.empty(),"supply_only_when_hunting = true: không săn thì không mua");
@@ -364,6 +361,37 @@ int main(){try{
             const auto after=std::count(b.w.sent.begin(),b.w.sent.end(),160);
             check(eaten?after==before:after>before,eaten?"đã có buff: không ăn thêm":"chưa ăn: survival tính lại và ăn lại");
         }
+    }
+    {   // KiemTheMobile#308: bot tự ăn món yếu rồi mới có món tốt cùng buff: ăn đè ngay. Server chỉ báo thêm một buff 100020 mới.
+        const auto pills=[](Bot& b){return std::count(b.w.sent.begin(),b.w.sent.end(),160);};
+        const auto start=[](Bot& b){   // thêm món 130 rồi dựng lại, vì Sống sót đọc danh sách món lúc dựng
+            b.d->item_list[130]=medicine(130,100020,{{"lifegrow_v",45,1800000},{"managrow_v",45,1800000}});
+            b.sv=g::survival::make_survival(b.d,{b.mover,b.buyer,b.clicks});b.sv->set_behavior_config(cfg());
+            b.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});b.w.now+=12000;};
+        const auto buff=[](Bot& b,I at){
+            for(auto& [tag,value]:b.w.receiver.world.character.role.fields)if(tag==36)
+                value=s::Value{s::List{s::Value{s::Object{{1,{I(100020)}},{2,{at}},{3,{I(1800000)}},{4,{I(1)}}}}}};};
+        const auto bag=[](Bot& b,int weak,int good){
+            std::vector<s::Object> rows{bag_row(9001,128,weak)};if(good)rows.push_back(bag_row(9002,130,good));
+            check(b.w.receiver.world.goods.storage.replace(0,std::move(rows)),"túi thử");};
+        const auto reload=[](Bot& b){ktmcore::session::WorldEvent ev;ev.goods.reload=true;b.w.observe(*b.sv,237,ev);};
+        for(const bool accepted:{true,false}){
+            Bot b(38);start(b);bag(b,8,0);
+            for(int i=0;i<3&&!pills(b);++i)b.w.tick(*b.sv);
+            check(pills(b)==1,"đói: ăn món yếu đang có");bag(b,7,0);buff(b,1);reload(b);b.w.tick(*b.sv,100);
+            for(int i=0;i<10;++i)b.w.tick(*b.sv,1000);
+            check(pills(b)==1,"chưa có món tốt hơn: không ăn thêm");
+            bag(b,7,6);for(int i=0;i<30&&pills(b)==1;++i)b.w.tick(*b.sv,1000);
+            check(pills(b)==2,"có món tốt hơn: ăn đè, không chờ hết nửa giờ");
+            check(b.w.finished.size()==1,"còn chờ server: buff cũ đang có không phải là đã ăn");
+            if(accepted){bag(b,7,5);buff(b,2);reload(b);}
+            for(int i=0;i<30;++i)b.w.tick(*b.sv,1000);
+            check(b.w.finished.size()==2&&b.w.finished[1].first==(accepted?c::RequestPhase::confirmed:c::RequestPhase::rejected)&&pills(b)==2,
+                  accepted?"ăn đè được: thôi":"server không cho đè: chờ buff cũ hết, không gửi mãi");
+        }
+        Bot unknown(38);start(unknown);bag(unknown,7,6);buff(unknown,1);
+        for(int i=0;i<30;++i)unknown.w.tick(*unknown.sv,1000);
+        check(!pills(unknown),"không biết buff của món nào (vừa vào game): không ăn phí");
     }
     {   // KiemTheMobile#308 (175, 26/12/2026): đang có buff thức ăn, nội lực 20/100. Trước đây không bao giờ uống bình nội lực.
         const std::string mana=R"("potion_mp_percent":30)";

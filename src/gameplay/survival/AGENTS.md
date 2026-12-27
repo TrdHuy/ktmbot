@@ -107,7 +107,7 @@ Tiêu chí xong nằm ở test bộ não `module_gameplay_mount_brain`.
   `main-recovery=REST until-ms=<còn bao lâu>`, và `status().reason` nói nghỉ vì chết mấy lần.
 - **`revive_max`**: đếm số lệnh gửi cho một lần chết, sống lại thì về 0. Hết thì một giờ sau thử tiếp. Trước đây đếm cả phiên, nên bot chạy nhiều ngày rồi sẽ nằm chết hẳn.
 
-Tiêu chí xong: `tests/defeat_criteria_test.cpp` (`module_gameplay_survival_defeat`), bật bằng `KTMBOT_DEFEAT_CRITERIA`; PR cài đặt bỏ cờ.
+Tiêu chí xong: `tests/defeat_criteria_test.cpp` (`module_gameplay_survival_defeat`).
 PR cài đặt cũng sửa ca `supply_buy_choice` của thức ăn trong `tests/survival_test.cpp` (nay luôn mua món tốt nhất), và thêm ca đổi buff: đang có buff món yếu do bot
 vừa ăn, mua được món tốt thì ăn ngay; buff không rõ của món nào thì chờ hết.
 

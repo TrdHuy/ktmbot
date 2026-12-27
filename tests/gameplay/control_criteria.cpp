@@ -264,14 +264,20 @@ static void death_during_control(){
     d.give_back();
     for(int i=0;i<4&&!std::count(d.trace.begin(),d.trace.end(),"+b1.revive.town");++i)d.tick();
     check(std::count(d.trace.begin(),d.trace.end(),"+b1.revive.town")==1,"bảng hồi sinh còn mở: bot tự hồi sinh");
-    // Hồi sinh xong, chết lần nữa trong lúc người chơi: hạn mức một lần mỗi giờ đã dùng, kể cả khi bộ não được lập lại.
+    // Hồi sinh xong, chết lần nữa trong lúc người chơi: vẫn hồi sinh, rồi nghỉ ở thành vì đủ hạn mức một giờ (#308), kể cả khi bộ não được lập lại.
     ktmcore::session::WorldEvent alive;alive.close_revival=true;d.role(16,{I(100)});
     d.brain->yield_control(true);d.event(123,alive);
     for(int i=0;i<20&&d.open;++i)d.tick();
     check(d.open==0,"hồi sinh đã đóng");
     d.role(16,{I(0)});d.event(50010,{});d.give_back();
+    for(int i=0;i<4&&std::count(d.trace.begin(),d.trace.end(),"+b1.revive.town")<2;++i)d.tick();
+    check(std::count(d.trace.begin(),d.trace.end(),"+b1.revive.town")==2,"không nằm chết: vẫn hồi sinh");
+    d.role(16,{I(100)});d.event(123,alive);
     for(int i=0;i<10;++i)d.tick();
-    check(std::count(d.trace.begin(),d.trace.end(),"+b1.revive.town")==1,"hạn mức hồi sinh mỗi giờ vẫn tính");
+    const auto moves=d.count(107);for(int i=0;i<30;++i)d.tick();
+    check(d.open==0&&d.count(107)==moves,"hạn mức mỗi giờ vẫn tính: nghỉ");
+    d.now+=3600000;for(int i=0;i<10&&d.count(107)==moves;++i)d.tick();
+    check(d.count(107)>moves,"hết giờ nghỉ thì đi tiếp");
 }
 static void sitting_is_cut_short(){
     Driver d;d.role(16,{I(20)});

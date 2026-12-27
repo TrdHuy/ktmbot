@@ -101,6 +101,7 @@ inline std::optional<bool> food_buff(const FoodPolicy& policy,const ktmcore::sta
 class FoodUse {
     bool buff_seen_=false,bag_seen_=false,invalid_=false,resync_=false;
     std::int64_t buff_duration_=0;
+    bool replaces_=false;   // lúc ăn đang có buff này rồi (đổi món tốt hơn): thấy buff chưa phải là đã ăn
     std::string reason_;
     void invalid(std::string why){invalid_=true;reason_=std::move(why);}
 public:
@@ -110,8 +111,9 @@ public:
     int map=0;
     ktmcore::serialization::Frame packet;
     FoodUse(FoodRule r,ktmcore::protocol::Item item,contracts::SessionIdentity authority,int current_map,
-            ktmcore::serialization::Frame frame)
-        :rule(std::move(r)),before(item),session(std::move(authority)),map(current_map),packet(std::move(frame)){}
+            ktmcore::serialization::Frame frame,bool replaces=false)
+        :replaces_(replaces),rule(std::move(r)),before(item),session(std::move(authority)),map(current_map),packet(std::move(frame)){}
+    [[nodiscard]] bool replaces()const{return replaces_;}
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority){
         using food_detail::number;
         if(!contracts::same_authority(session,authority)||invalid_||resync_)return;
@@ -157,6 +159,7 @@ public:
         if(role.number(1)!=session.role_id||role.number(12)!=map)return {};
         bool buff=false;for(const auto& b:ktmcore::state::effects(role,36))buff|=b.id==rule.buff;
         const auto used=spent(world);
+        if(replaces_)return used;
         return used==buff?used:std::nullopt;
     }
     bool confirmed(const contracts::CoreStateView& view)const {
@@ -202,8 +205,9 @@ class FoodPlanner {
     contracts::SessionIdentity authority_;
 public:
     void reset(){supplies_={};authority_={};}
+    // replace: đang có buff của món yếu hơn, ăn đè luôn.
     FoodDecision plan(const FoodPolicy& policy,const contracts::CoreStateView& view,
-                      const contracts::WorkerBudget& budget,const ktmcore::serialization::Schema& schema,std::uint64_t now){
+                      const contracts::WorkerBudget& budget,const ktmcore::serialization::Schema& schema,std::uint64_t now,bool replace=false){
         namespace core=ktmcore::gameplay;
         auto blocked=[](std::string why){return FoodDecision{false,{},std::move(why)};};
         if(!policy.valid())return blocked("no food item, buff or map data");
@@ -215,7 +219,7 @@ public:
         if(!contracts::same_authority(authority_,view.session)){reset();authority_=view.session;}
         auto active=food_detail::food_buff(policy,role);
         if(!active)return blocked("food buff snapshot malformed");
-        if(*active)return {true,{},"authoritative food buff present"};
+        if(*active&&!replace)return {true,{},"authoritative food buff present"};
         core::Products products;std::vector<ktmcore::protocol::Item> goods;std::set<std::int64_t> ids;
         for(const auto& [id,rule]:policy.items)if(policy.permissions.contains({int(role.number(12)),id})&&role.number(5)>=rule.min_level){
             core::Consumable item;item.life_growth=rule.life_growth;item.mana_growth=rule.mana_growth;
@@ -240,7 +244,7 @@ public:
             const auto& rule=policy.items.at(int(item.id));
             auto packet=ktmcore::session::Outgoing{schema,view.session.role_id,true}.use({db});
             if(!packet)return blocked("missing core food item-use schema");
-            return {false,FoodUse{rule,item,view.session,int(role.number(12)),std::move(*packet)},"food use prepared"};
+            return {false,FoodUse{rule,item,view.session,int(role.number(12)),std::move(*packet),*active},"food use prepared"};
         }
         return blocked("core selected an unobserved food instance");
     }
