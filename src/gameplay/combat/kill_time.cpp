@@ -53,13 +53,14 @@ void KillClock::power(PowerMark now){
     mark_=std::move(now);
 }
 void KillClock::forget_all(){samples_.clear();refused_.clear();new_session();}
-void KillClock::new_session(){fights_.clear();skipped_.clear();current_=0;}
+void KillClock::new_session(){dry_={};fights_.clear();skipped_.clear();current_=0;}
 void KillClock::trial(int map,int monster){
-    refused_.erase({map,monster});
+    refused_.erase({map,monster});dry_={};
     std::erase_if(fights_,[&](const auto& f){return f.second.monster==monster;});
     if(!fights_.contains(current_))current_=0;
 }
 void KillClock::hit(std::int64_t actor,int map,int monster,std::int64_t before,std::int64_t after,std::uint64_t now,bool own){
+    if(own||after<=0)dry_={};
     if(!fights_.contains(actor)){
         if(!own)return;   // chưa đánh trúng lần nào: không có gì để đo
         // Chỉ nhớ một số con gần nhất: con bỏ dở từ lâu thì quái đã hồi đầy.
@@ -81,6 +82,12 @@ void KillClock::hit(std::int64_t actor,int map,int monster,std::int64_t before,s
         if(samples_.size()>kKillSamplesMax)samples_.erase(samples_.begin());
     }
     fights_.erase(actor);current_=0;
+}
+void KillClock::miss(std::int64_t actor,int map,int monster,std::int64_t hp,std::uint64_t now){
+    if(dry_.map!=map||dry_.monster!=monster)dry_={map,monster,0,0};
+    if(dry_.at)dry_.ms+=std::min(now-dry_.at,rest_ms);
+    dry_.at=now;
+    if(hp>0)hit(actor,map,monster,hp,hp,now,false);
 }
 void KillClock::see(std::int64_t hp,std::uint64_t now){
     const auto it=fights_.find(current_);
@@ -109,7 +116,7 @@ const TooStrong* KillClock::refused(int map,int monster)const{
 }
 TooStrong KillClock::refuse(int map,TooStrong why){
     why.limit_ms=rule_.limit_ms;why.usual=rate().value_or(0);why.count=++count_;
-    current_=0;refused_[{map,why.monster}]=why;
+    dry_={};current_=0;refused_[{map,why.monster}]=why;
     return why;
 }
 } // namespace ktmbot::gameplay::combat

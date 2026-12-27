@@ -111,12 +111,14 @@ class BasicHunter final : public Hunter {
         geo::ActorId id=0,foe=0;int map=0;       // con chắn đòn gần nhất; con đã phải tránh (0: không có)
         float reach=0;                           // khoảng cách tới bot lúc chắn: nó còn với tới từng này
         unsigned casts=0;                        // số đòn liên tiếp trúng con khác
-        std::map<int,std::uint64_t> skills;      // chiêu bị chắn (hoặc đo được là yếu hơn): tạm thôi dùng tới lúc này, rồi thử lại
+        // Chiêu bị chắn (hoặc đo được là yếu hơn): tạm thôi dùng tới until và tới khi đã ra ít nhất một đòn chiêu khác, rồi thử lại.
+        // Nhớ riêng từng chiêu: dùng chung thì chiêu chính bị chắn mãi sẽ khóa luôn chiêu còn đánh trúng (#276).
+        struct Hold {std::uint64_t until=0;bool others=false;};
+        std::map<int,Hold> skills;
         // Đang bị dồn thì đo từng chiêu: máu lấy của đúng mục tiêu và thời gian mỗi đòn chiếm, hunt_blocked_limit đòn gần nhất.
         struct Try {double damage=0,ms=1;bool missed=false;};
         std::map<int,std::vector<Try>> tries;
         int open=0;std::int64_t open_actor=0;    // đòn vừa đo chưa xét (0: không có): đợt đạn sau của nó còn cộng thêm máu
-        bool tried=false;                        // từ lần tạm thôi gần nhất đã ra đòn nào chưa: chưa thì chưa thử lại
         bool again=false;                        // con vừa hứng đòn là quái nhiệm vụ: nhắm chính nó bằng chiêu đó đã rồi mới đổi chiêu
         geo::ActorId fresh=0;                    // con hứng đòn từ sau lần dời gần nhất: đánh được dù ở gần chỗ đã rời
         geo::ActorId landed=0;                   // chiêu vừa dời bot tới sát con này rồi mới trúng con khác ở chỗ cũ
@@ -125,6 +127,7 @@ class BasicHunter final : public Hunter {
         std::set<geo::ActorId> passed;           // đã chọn vì đứng trước mà vẫn bị chắn: không chọn kiểu đó nữa
         std::vector<geo::Position> left;         // chỗ đã rời vì bị chắn
         bool leaving=false,cornered=false;       // đang đi tới chỗ mới; dời không thoát hoặc hết chỗ dời
+        bool aside=false;                        // bị dồn: từ đòn trúng gần nhất đã thử bước hẳn ra khỏi chỗ này một lần
         bool fled=false,far=false;               // đã dời mà chưa trúng đòn nào; lần dời gần nhất đã đủ xa để chắc chắn thoát
         std::uint64_t plain_until=0;             // chiêu chưa bị chắn không dùng được: đánh như thường tới lúc này
         std::uint64_t clear_until=0;             // đã dời: tới lúc này chưa quay lại chỗ cũ
@@ -207,7 +210,7 @@ class BasicHunter final : public Hunter {
         const auto id=geo::ActorId(p.hit.other());if(id<=0)return;
         if(guard_.map!=p.map)guard_={};
         guard_.id=guard_.fresh=id;guard_.map=p.map;++guard_.casts;
-        if(!guard_.cornered)guard_.skills[p.skill]=now+reply_ms();   // bị dồn rồi thì weigh quyết định
+        if(!guard_.cornered)guard_.skills[p.skill]={now+reply_ms(),false};   // bị dồn rồi thì weigh quyết định
         if(guard_.front&&geo::ActorId(p.attack.target)==guard_.front)guard_.passed.insert(guard_.front);
         const auto& role=view.server_state->character.role;const auto at=seen_at(view,id);
         std::cout<<"main-hunt=BLOCKED actor="<<id;
@@ -227,7 +230,7 @@ class BasicHunter final : public Hunter {
     // Bị dồn: ghi kết quả đo của đòn vừa đóng. Đòn kết liễu chỉ lấy phần máu còn lại nên không đo.
     void measure(const Pending& p,bool missed,bool killed){
         if(!guard_.cornered)return;
-        guard_.tried=true;
+        for(auto& [skill,hold]:guard_.skills)if(skill!=p.skill)hold.others=true;
         if(!missed&&guard_.skills.erase(p.skill))
             std::cout<<"main-hunt=RESUME skill="<<p.skill<<" actor="<<p.actor<<" amount="<<p.dealt<<" task="<<task()<<"\n"<<std::flush;
         if(killed)return;
@@ -242,24 +245,26 @@ class BasicHunter final : public Hunter {
         return ms>0?damage*1000/ms:0;
     }
     bool held(int skill,std::uint64_t now)const{const auto it=guard_.skills.find(skill);return it!=guard_.skills.end()&&
-        (now<it->second||(guard_.cornered&&!guard_.tried));}
+        (now<it->second.until||(guard_.cornered&&!it->second.others));}
     // Bị dồn: chiêu vừa dùng bị chắn, hoặc đã đo đủ số đòn, mà không hơn một chiêu đứng sau nó thì tạm thôi reply_ms rồi thử lại.
-    void weigh(const std::vector<Candidate>& usable,std::uint64_t now){
+    // Chiêu vẫn trúng mà bị né hết thì chỉ thôi khi có chiêu khác để đổi sang.
+    void weigh(const std::vector<Candidate>& usable,int weapon,std::uint64_t now){
         if(!guard_.cornered||!guard_.open||now<results_until_)return;
         const int skill=std::exchange(guard_.open,0);auto& tries=guard_.tries[skill];
         const auto limit=std::size_t(config_->integer("hunt_blocked_limit"));
         if(tries.size()>limit)tries.erase(tries.begin(),tries.end()-std::ptrdiff_t(limit));
         if(tries.back().missed?guard_.again:tries.size()<limit)return;
-        const auto mine=rate(skill);double best=0;bool after=false;
+        const auto mine=rate(skill);double best=0;bool after=false,free=false;
         for(const auto& c:usable){
-            if(after&&!held(c.id,now))best=std::max(best,rate(c.id));
+            if(after&&!held(c.id,now)&&fits(c,weapon)){free=true;best=std::max(best,rate(c.id));}
             after=after||c.id==skill;
         }
-        if(mine>best)return;
-        guard_.skills[skill]=now+reply_ms();guard_.tried=false;tries.clear();
+        if(mine>best||(!tries.back().missed&&!free))return;
+        guard_.skills[skill]={now+reply_ms(),false};tries.clear();
         std::cout<<"main-hunt=HOLD skill="<<skill<<" per-second="<<int(mine)<<" other="<<int(best)<<" retry-ms="<<reply_ms()
                  <<" task="<<task()<<"\n"<<std::flush;
     }
+    static bool fits(const Candidate& c,int weapon){return c.weapon==0||(c.weapon==11?weapon<=0||weapon==11:c.weapon==weapon);}
     // Vùng con chắn còn với tới bot, tính quanh một điểm.
     float reach()const{return monster_leash+guard_.reach;}
     // Con chắn không còn thấy: vẫn nhớ các chỗ đã rời, vì có thể chỉ do bot đã đi xa. Đã hết chỗ dời mà nó đi xa thì đánh lại
@@ -298,6 +303,17 @@ class BasicHunter final : public Hunter {
         nearest(out);nearest(fields);out.insert(out.end(),fields.begin(),fields.end());
         return out;
     }
+    // Bị dồn, không bãi nào khác để tới: một chỗ trống bất kỳ quanh con chắn, đủ xa để nó chắc chắn bỏ đuổi, gần bot trước.
+    std::vector<geo::Position> open_ground(const Terrain& grid,const Field* safe,geo::Position blocker,geo::Position here,float away)const{
+        std::vector<geo::Position> out;
+        constexpr int turns=16;
+        for(int i=0;i<turns;++i){
+            const float a=float(i)*2*3.14159265f/turns;const auto p=blocker+geo::Position{std::cos(a),std::sin(a)}*(away+1);
+            if(grid.walkable(p)&&(!safe||clearance(safe->threats,p)>=std::min(monster_seek,safe->clear)))out.push_back(p);
+        }
+        std::stable_sort(out.begin(),out.end(),[&](auto a,auto b){return (here-a).length()<(here-b).length();});
+        return out;
+    }
     // Quái nhiệm vụ đứng trước con chắn trên đường đạn, gần bot nhất. Đạn trúng con có hình chiếu lên đường bay gần chỗ bắn hơn,
     // con sát bot ở phía sau thì tính là 0 (KTBulletManager_Core.cs:180-250). Vì vậy gần bot hơn con chắn chưa đủ: phải cùng
     // phía với nó.
@@ -316,9 +332,14 @@ class BasicHunter final : public Hunter {
         return guard_.id&&!guard_.cornered&&(guard_.casts>=std::uint64_t(config_->integer("hunt_blocked_limit"))||
             (guard_.fled&&guard_.casts>0&&guard_.id==guard_.foe));
     }
+    // Bị dồn mà vẫn đủ hunt_blocked_limit đòn không trúng: chiêu nào cũng bị chắn. Bước hẳn ra xa một lần cho con chắn về chỗ của nó.
+    bool must_step_out()const{
+        return guard_.id&&guard_.cornered&&!guard_.aside&&guard_.casts>=std::uint64_t(config_->integer("hunt_blocked_limit"));
+    }
     // true: đã đi tới chỗ mới.
     bool leave_blocker(GameIo& io,const HuntResource& res,const Terrain& grid,const std::vector<geo::Monster>& monsters,
-                       int map,geo::Position here,int range){
+                       int map,geo::Position here,int range,const Field* safe){
+        const bool out=guard_.cornered;if(out)guard_.aside=true;
         const auto blocker=*seen_at(io.view,guard_.id);const auto casts=std::exchange(guard_.casts,0u);
         // Không biết chỗ ở của con chắn, chỉ biết nó cách chỗ đó dưới monster_leash. Lần đầu dời ra ngoài vùng đuổi tính từ chỗ
         // nó đang đứng: thường đủ, vì nó đã đuổi về phía bot. Vẫn bị chính nó chắn thì cộng thêm một monster_leash: chỗ ở của
@@ -329,7 +350,8 @@ class BasicHunter final : public Hunter {
         const bool stuck=guard_.fled&&again&&guard_.far;
         guard_.foe=guard_.id;guard_.fresh=0;guard_.left.push_back(here);
         bool far=again;
-        if(!stuck){
+        if(out){far=true;spots=open_ground(grid,safe,blocker,here,reach()+monster_leash);}
+        else if(!stuck){
             spots=refuges(res,grid,monsters,blocker,here,range,reach()+(far?monster_leash:0));
             if(spots.empty()&&far&&!guard_.fled){far=false;spots=refuges(res,grid,monsters,blocker,here,range,reach());}
         }
@@ -340,10 +362,11 @@ class BasicHunter final : public Hunter {
             if(!moving_&&r==TickResult::working)continue;   // không có đường: thử chỗ khác
             std::cout<<"main-hunt=RELOCATE from="<<guard_.id<<" casts="<<casts<<" x="<<int(here.x)<<" y="<<int(here.y)
                      <<" to-x="<<int(to.x)<<" to-y="<<int(to.y)<<" away="<<int((to-blocker).length())<<" task="<<task()<<"\n"<<std::flush;
-            guard_.leaving=guard_.fled=true;guard_.far=far;target_.reset();end_fight();++attempts_;wait_until_=0;last_block_.clear();
+            guard_.leaving=guard_.fled=true;guard_.cornered=false;guard_.far=far;target_.reset();end_fight();++attempts_;wait_until_=0;last_block_.clear();
             return true;
         }
-        guard_.cornered=true;guard_.tries.clear();guard_.open=0;guard_.tried=false;
+        if(out)return false;
+        guard_.cornered=true;guard_.tries.clear();guard_.open=0;for(auto& [skill,hold]:guard_.skills)hold.others=false;
         std::cout<<"main-hunt=CORNERED from="<<guard_.id<<" casts="<<casts<<" x="<<int(here.x)<<" y="<<int(here.y)
                  <<" task="<<task()<<"\n"<<std::flush;
         return false;
@@ -419,6 +442,19 @@ class BasicHunter final : public Hunter {
         TooStrong why;why.why=look.verdict==KillVerdict::slow?PowerWhy::slow:look.verdict==KillVerdict::healing?PowerWhy::healing:PowerWhy::limit;
         why.hp=f.hp;why.rate=look.rate;why.need_ms=look.total_ms;why.fought_ms=f.points.back().fought_ms;
         give_up(*goal_,f.map,why,f.points.back().hp);
+        return TickResult::idle;
+    }
+    // Đánh mãi không trúng con nào (#276): hết cách đổi chỗ thì sau hai lần hunt_probe_ms như con không mất máu, còn đang dời thì tối đa
+    // hunt_max_kill_ms. Đã trúng con khác thì không biết con này mất máu nhanh hay chậm: rate là tốc độ thường, để mạnh lên là thử lại.
+    std::optional<TickResult> review_misses(const GameIo& io){
+        if(!goal_||goal_->special)return {};
+        const auto& rule=clock_.rule();const auto dry=clock_.dry_ms(goal_->monster);
+        if(dry<(guard_.cornered&&guard_.aside?std::min(2*rule.probe_ms,rule.limit_ms):rule.limit_ms))return {};
+        const int map=int(io.view.server_state->character.role.number(12));
+        std::cout<<"main-hunt=STUCK blocked-by="<<guard_.id<<" casts="<<guard_.casts<<" dry-ms="<<dry<<" cornered="<<guard_.cornered
+                 <<" task="<<task()<<"\n"<<std::flush;
+        TooStrong why;why.why=PowerWhy::healing;why.hp=config_hp(map,goal_->monster);why.rate=clock_.rate().value_or(0);why.fought_ms=dry;
+        give_up(*goal_,map,why,why.hp);
         return TickResult::idle;
     }
     static constexpr int horse_slot=10;   // GoodsData.Using của ngựa: lên xuống ngựa không phải mạnh lên
@@ -848,7 +884,10 @@ class BasicHunter final : public Hunter {
         // Server đã nhận đòn: kỹ năng vào hồi chiêu và cổng tốc đánh tính từ lúc server nhận (ACK), không phải từ lúc bot
         // kết luận đòn không có hiệu lực (#267).
         struck(p,view,now,state=="alive");
-        if(state=="alive")measure(p,true,false);
+        if(state=="alive"){
+            measure(p,true,false);
+            if(goal_&&!goal_->special)clock_.miss(p.actor,p.map,goal_->monster,hp,now);
+        }
         if(state!="alive"){
             // Quái đã chết hoặc biến mất (bot khác kết liễu): chọn con khác.
             target_.confirmed_dead(p.attack.target,view.session);end_fight();
@@ -994,7 +1033,7 @@ class BasicHunter final : public Hunter {
                  <<view.session.connection_generation<<"\n"<<std::flush;
         struck(p,view,now,h.hp>0);
         p.dealt=std::max(p.dealt,std::int64_t(h.amount));measure(p,false,h.hp==0);
-        rejections_=0;guard_.casts=0;guard_.fled=false;guard_.front=guard_.focused=0;guard_.passed.clear();
+        rejections_=0;guard_.casts=0;guard_.fled=guard_.aside=false;guard_.front=guard_.focused=0;guard_.passed.clear();
         if(std::int64_t(p.attack.target)!=fight_target_){fight_target_=std::int64_t(p.attack.target);fight_start_=now;}
         if(goal_&&!goal_->special)clock_.hit(p.actor,map,goal_->monster,p.attack.target_hp_before,h.hp,now);
         // Quái chết là có tiến triển: attempts_ tính cho từng mục tiêu (một con quái), không cộng dồn cả nhiệm vụ.
@@ -1078,6 +1117,7 @@ public:
         }
         if(pending_)return tick_pending(io);
         if(const auto r=review_fight(io))return *r;
+        if(!moving_)if(const auto r=review_misses(io))return *r;
         // Đang đi tới quái: mỗi nhịp quyết định xem lại quái như client đuổi mục tiêu (KTLeaderMovingManager.cs:50-107):
         // vào tầm thì dừng để đánh, quái chạy thì đổi đích giữa đường. Đi map hoặc tới điểm xuất hiện thì đi tiếp.
         // Vào tầm hay chưa thì xem theo vòng 0,2 giây của client; đổi đích thì theo decision_ms.
@@ -1198,16 +1238,13 @@ public:
         low_skill_=lead_short;
         if(usable.empty()){block(short_any?"not enough hp/mp/stamina for any attack skill":
                                  "no attack skill usable now (learned, weapon, server refusals)");return TickResult::working;}
-        if(early&&!chasing&&!front&&!aim&&must_leave())return TickResult::working;
-        if(!chasing&&!front&&!aim&&must_leave()&&
-           leave_blocker(io,*res,*grid,seen->monsters,map,here,usable.front().range))return TickResult::working;
+        const bool leave=!chasing&&!front&&((!aim&&must_leave())||must_step_out());
+        if(early&&leave)return TickResult::working;
+        if(leave&&leave_blocker(io,*res,*grid,seen->monsters,map,here,usable.front().range,safe?&*safe:nullptr))return TickResult::working;
         // Dời không thoát hoặc hết chỗ dời: dùng chiêu chưa bị con đó chắn, mỗi reply_ms thử lại chiêu bị chắn một lần. Chiêu nào
         // cũng bị chắn thì đánh tiếp như thường.
-        weigh(usable,now);
-        const auto other=[&](const Candidate& c){
-            const bool bare=ctx.weapon_category<=0||ctx.weapon_category==11;
-            return !held(c.id,now)&&(c.weapon==0||(c.weapon==11?bare:c.weapon==ctx.weapon_category));
-        };
+        weigh(usable,ctx.weapon_category,now);
+        const auto other=[&](const Candidate& c){return !held(c.id,now)&&fits(c,ctx.weapon_category);};
         const bool alternate=guard_.cornered&&now>=guard_.plain_until&&std::any_of(usable.begin(),usable.end(),other)&&
             std::any_of(usable.begin(),usable.end(),[&](const auto& c){return held(c.id,now);});
         if(alternate)std::erase_if(usable,[&](const auto& c){return !other(c);});

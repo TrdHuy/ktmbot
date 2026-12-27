@@ -27,6 +27,10 @@ public:
     [[nodiscard]] std::optional<double> rate()const{return loss_rate(samples_);}
     // Kết quả một đòn. own = false: con quái chết vì độc hoặc đạn của đòn trước (#271).
     void hit(std::int64_t actor,int map,int monster,std::int64_t before,std::int64_t after,std::uint64_t now,bool own=true);
+    // Đòn không vào mục tiêu còn sống (KiemTheMobile#276): thời gian đó vẫn là đang đánh nó, hp là máu nó lúc này.
+    void miss(std::int64_t actor,int map,int monster,std::int64_t hp,std::uint64_t now);
+    // Đã ra đòn bao lâu mà không đòn nào trúng con nào của mục tiêu monster, dù đổi mục tiêu qua lại. Mỗi khoảng giữa hai đòn tính tối đa rest_ms.
+    [[nodiscard]] std::uint64_t dry_ms(int monster)const{return dry_.monster==monster?dry_.ms:0;}
     void see(std::int64_t hp,std::uint64_t now);      // máu server báo của con đang đánh
     void pause(){current_=0;}                         // thôi đánh con này; đánh lại thì cộng dồn tiếp
     [[nodiscard]] std::int64_t current()const{return current_;}
@@ -44,6 +48,7 @@ private:
     std::vector<KillSample> samples_;
     std::map<std::int64_t,Fight> fights_;std::set<std::int64_t> skipped_;
     std::map<std::pair<int,int>,TooStrong> refused_;
+    struct Dry {int map=0,monster=0;std::uint64_t ms=0,at=0;} dry_;
     std::int64_t current_=0;int count_=0;bool changed_=false;
 };
 } // namespace ktmbot::gameplay::combat
