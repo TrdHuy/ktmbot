@@ -32,14 +32,22 @@ public:
         return target_entry(io, *leader).has_value();
     }
 
-    TickResult tick(GameIo& io) override {
+    TickResult tick(GameIo& io) override { return step(io, false); }
+    TickResult escort(GameIo& io) override { return step(io, true); }
+    void observe(const ktmcore::serialization::Frame&, const ktmcore::session::WorldEvent&, const GameIo&) override {}
+    void interrupted(const contracts::FinishIntent&) override { owned_ = stopping_ = false; }
+    [[nodiscard]] CapabilityStatus status() const override { return {owned_ || stopping_, reason_}; }
+
+private:
+    // escort (KiemTheMobile#318): đội tự lập nên theo đội trưởng dù follow_leader, follow_cross_map đang tắt.
+    TickResult step(GameIo& io, bool escort) {
         if (!config_) { reason_ = "chưa nhận config hành vi (set_behavior_config)"; return TickResult::failed; }
-        auto leader = find_leader(io);
+        auto leader = find_leader(io, escort);
         if (io.now_ms < wait_until_) leader.reset();
         const bool same_map = leader && leader->map == my_map(io);
         std::optional<contracts::Point> entry;
-        if (leader && !same_map) entry = target_entry(io, *leader);
-        if (!leader || (same_map && !leader->located()) || (!same_map && !entry)) return stop(io, why_stop(io, leader));
+        if (leader && !same_map) entry = target_entry(io, *leader, escort);
+        if (!leader || (same_map && !leader->located()) || (!same_map && !entry)) return stop(io, why_stop(io, leader, escort));
         if (!started_ || started_leader_ != leader->id) {
             started_ = true;
             started_leader_ = leader->id;
@@ -65,19 +73,14 @@ public:
         if (!go(io, {leader->map, *entry, tolerance, why(*leader)}, *leader, std::nullopt)) return TickResult::idle;
         return drive(io);
     }
-    void observe(const ktmcore::serialization::Frame&, const ktmcore::session::WorldEvent&, const GameIo&) override {}
-    void interrupted(const contracts::FinishIntent&) override { owned_ = stopping_ = false; }
-    [[nodiscard]] CapabilityStatus status() const override { return {owned_ || stopping_, reason_}; }
-
-private:
     [[nodiscard]] static int my_map(const GameIo& io) { return int(io.view.server_state->character.role.number(12)); }
     [[nodiscard]] static contracts::Point my_position(const GameIo& io) {
         const auto& role = io.view.server_state->character.role;
         return {int(role.number(13)), int(role.number(14))};
     }
     // Đội trưởng mà bot phải theo ở nhịp này (chưa xét đường đi): AGENTS.md, comment của Follower::following.
-    [[nodiscard]] std::optional<Leader> find_leader(const GameIo& io) const {
-        if (!config_ || !config_->flag("follow_leader") || !io.view.server_state) return {};
+    [[nodiscard]] std::optional<Leader> find_leader(const GameIo& io, bool escort = false) const {
+        if (!config_ || (!escort && !config_->flag("follow_leader")) || !io.view.server_state) return {};
         const auto& world = *io.view.server_state;
         const auto& role = world.character.role;
         const auto me = io.view.session.role_id;
@@ -96,13 +99,13 @@ private:
         if (leader.map <= 0) return {};
         return leader;
     }
-    [[nodiscard]] std::optional<contracts::Point> target_entry(const GameIo& io, const Leader& leader) const {
-        if (!config_->flag("follow_cross_map") || !entry_ || io.now_ms < wait_until_) return {};
+    [[nodiscard]] std::optional<contracts::Point> target_entry(const GameIo& io, const Leader& leader, bool escort = false) const {
+        if ((!escort && !config_->flag("follow_cross_map")) || !entry_ || io.now_ms < wait_until_) return {};
         const auto& role = io.view.server_state->character.role;
         return entry_(my_map(io), my_position(io), leader.map, int(role.number(5)));
     }
-    [[nodiscard]] std::string why_stop(const GameIo& io, const std::optional<Leader>& leader) const {
-        if (!config_->flag("follow_leader")) return "off";
+    [[nodiscard]] std::string why_stop(const GameIo& io, const std::optional<Leader>& leader, bool escort) const {
+        if (!escort && !config_->flag("follow_leader")) return "off";
         if (io.now_ms < wait_until_) return "no-route";
         if (!leader) return "no-leader";
         return leader->map == my_map(io) ? "unknown-position" : "no-route";

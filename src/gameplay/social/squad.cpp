@@ -1,5 +1,5 @@
 // make_squad: đội tự lập (AGENTS.md mục "Đội tự lập"). Gom đội với người chơi đang đứng cùng chỗ hẹn, chỉ bằng gói đội của game:
-// lập (50017), mời (50016), nhận lời (50018), rời (50025). Không biết ai là bot. Chỉ rời đội do chính nó lập hoặc vào.
+// lập (50017), mời (50016), nhận lời (50018), nhường đội trưởng (50022), rời (50025). Không biết ai là bot. Chỉ rời đội do chính nó lập hoặc vào.
 #include "contract/social.hpp"
 #include "journal.hpp"
 #include <ktmcore/protocol/social.hpp>
@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ktmbot::gameplay::social {
@@ -29,9 +30,17 @@ public:
             return refuse("việc gom đội thiếu map hoặc khoảng cấp");
         if (!goal_ || goal_->why != goal.why || goal_->map != goal.map) { waiting_since_ = 0; yielded_.clear(); }
         goal_ = goal;
+        tag_ = goal.why;
         return true;
     }
-    void leave() override { goal_.reset(); invites_.clear(); waiting_since_ = 0; yielded_.clear(); }
+    void leave() override { goal_.reset(); promote_ = 0; invites_.clear(); waiting_since_ = 0; yielded_.clear(); }
+
+    // Không có GameIo ở đây: xét theo bảng đội của nhịp gần nhất, nhịp gửi xét lại.
+    bool promote(std::int64_t role) override {
+        if (!goal_ || pending_ || promote_ || !leading_ || !may_promote_ || role == me_ || !members_.contains(role)) return false;
+        promote_ = role;
+        return true;
+    }
 
     [[nodiscard]] SquadView view(const GameIo& io) const override {
         SquadView out;
@@ -58,6 +67,7 @@ public:
         const auto& team = world.team;
         const auto me = io.view.session.role_id;
         claim(team, me);
+        remember(io);
         if (pending_) {
             if (settled(team, me)) {
                 detail::close_intent(io.finish, *pending_, contracts::RequestPhase::confirmed,
@@ -79,6 +89,9 @@ public:
             if (!owned(team)) return idle("");
             return quit(io, *map, "LEAVE");
         }
+        if (const auto to = std::exchange(promote_, 0); to && leading_ && may_promote_ && members_.contains(to))
+            return send(io, 50022, ktmcore::protocol::team_request(ktmcore::protocol::TeamOp::promote, to, team_), "promote", to, team_,
+                        "PROMOTE");
         if (team.id() >= 0 && !owned(team)) return idle("đang ở đội khác");
         if (role.number(16) <= 0) return idle("");
         if (int(role.number(12)) != goal_->map) return idle("chưa tới chỗ hẹn");
@@ -89,6 +102,7 @@ public:
     void observe(const ktmcore::serialization::Frame& frame, const ktmcore::session::WorldEvent&, const GameIo& io) override {
         if (!io.view.server_state) return;
         claim(io.view.server_state->team, io.view.session.role_id);
+        remember(io);
         // Đọc thẳng gói "đội:người mời:tên": World::team.snapshot() chỉ trả thay đổi một lần, mà tổ đội (make_party) cũng đọc.
         if (frame.command != 50016 || !goal_) return;
         const std::string_view text(reinterpret_cast<const char*>(frame.body.data()), frame.body.size());
@@ -106,12 +120,14 @@ public:
         pending_.reset();
         leave();
         team_ = asked_team_ = -1;
+        leading_ = false;
+        members_.clear();
         asked_create_ = leave_refused_ = false;
         retry_.clear();
     }
     // Bận khi chờ server, hoặc còn phải rời đội. Server không cho rời ở map này thì không giữ nhịp của việc khác.
     [[nodiscard]] CapabilityStatus status() const override {
-        return {pending_.has_value() || (team_ >= 0 && !goal_ && !leave_refused_), reason_};
+        return {pending_.has_value() || promote_ || (team_ >= 0 && !goal_ && !leave_refused_), reason_};
     }
 
 private:
@@ -131,10 +147,20 @@ private:
         team_ = mine ? team.id() : -1;
         if (mine) { asked_create_ = false; asked_team_ = -1; }
     }
+    void remember(const GameIo& io) {
+        const auto& world = *io.view.server_state;
+        me_ = io.view.session.role_id;
+        leading_ = owned(world.team) && world.team.leader() == me_;
+        members_.clear();
+        if (owned(world.team)) for (const auto& p : world.team.members().rows) members_.insert(p.id);
+        const auto* map = data_ ? data_->map(int(world.character.role.number(12))) : nullptr;
+        may_promote_ = map && map->team.change_leader;
+    }
     [[nodiscard]] bool settled(const Team& team, std::int64_t me) const {
         if (pending_->kind == "create") return team.id() >= 0 && team.leader() == me;
         if (pending_->kind == "invite") return team.id() < 0 || team.members().contains(pending_->target);
         if (pending_->kind == "accept") return team.id() >= 0;
+        if (pending_->kind == "promote") return team.id() < 0 || team.leader() == pending_->target;
         return team.id() < 0;
     }
     void hold(const std::string& kind, std::int64_t target, std::uint64_t now) {
@@ -189,10 +215,15 @@ private:
                     return quit(io, map, "YIELD");
                 }
         if (!map.team.invite || team.members().size() >= kMaxSize) return idle("");
+        // Đội chỉ có 6 chỗ: cấp cao trước, cùng cấp thì ID nhỏ trước (peers xếp theo ID).
+        std::int64_t best = 0, level = 0;
         for (const auto& [id, p] : peers) {
             if (!fits(p.get()) || !alone(*p) || team.members().contains(id) || !due("invite", id, io.now_ms)) continue;
-            hold("invite", id, io.now_ms);
-            return send(io, 50016, ktmcore::protocol::team_request(ktmcore::protocol::TeamOp::invite, id, team.id()), "invite", id,
+            if (!best || p->number(5) > level || (p->number(5) == level && id < best)) { best = id; level = p->number(5); }
+        }
+        if (best) {
+            hold("invite", best, io.now_ms);
+            return send(io, 50016, ktmcore::protocol::team_request(ktmcore::protocol::TeamOp::invite, best, team.id()), "invite", best,
                         team.id(), "INVITE");
         }
         return idle("");
@@ -205,7 +236,7 @@ private:
     TickResult send(GameIo& io, int command, const std::string& body, const std::string& kind, std::int64_t target, std::int64_t team,
                     const char* tag) {
         auto intent = detail::send_intent(io, "b6.party", sequence_, std::uint64_t(config_->integer("reply_ms")), command, body, kind,
-                                          target, "team=" + std::to_string(team) + ";target=" + std::to_string(target));
+                                          target, "team=" + std::to_string(team) + ";target=" + std::to_string(target), tag_);
         if (!intent) { hold(kind, target, io.now_ms); return idle("không ghi được ý định tổ đội"); }
         std::cout << "squad=" << tag << " role=" << io.view.session.role_id << " target=" << target << " team=" << team << "\n"
                   << std::flush;
@@ -217,12 +248,16 @@ private:
     std::shared_ptr<const contracts::GameData> data_;
     std::shared_ptr<const contracts::BehaviorConfig> config_;
     std::optional<SquadGoal> goal_;
+    std::string tag_;                              // SquadGoal::why gần nhất: giữ cả khi rời đội, để hai Squad không trùng mã ý định
     std::optional<detail::Intent> pending_;
     std::vector<Invite> invites_;
     std::set<std::int64_t> yielded_;               // đội trưởng đã nhường
     std::map<std::string, std::uint64_t> retry_;
     std::int64_t team_ = -1, asked_team_ = -1;     // đội do mình lập hoặc vào; đội vừa nhận lời
     bool asked_create_ = false, leave_refused_ = false;
+    std::int64_t promote_ = 0, me_ = 0;            // người sắp được nhường đội trưởng; bảng đội của nhịp gần nhất cho promote()
+    std::set<std::int64_t> members_;
+    bool leading_ = false, may_promote_ = false;
     std::uint64_t waiting_since_ = 0, sequence_ = 0;
     std::string reason_;
 };

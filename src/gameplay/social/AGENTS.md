@@ -184,7 +184,7 @@ Tiêu chí xong: `tests/squad_criteria_test.cpp` (CTest `module_gameplay_social_
   `make_party`. Cái này đang có đội thì cái kia thấy là "đang ở đội khác".
 - **`Follower::escort`**: đi theo đội trưởng khi `follow_leader` tắt, sang map khác cũng theo khi `follow_cross_map` tắt. Mọi thứ khác như mục "Đi theo đội trưởng".
 
-Tiêu chí xong: phần `KTMBOT_BOSS_PARTY_CRITERIA` trong `tests/squad_criteria_test.cpp` và `tests/b6_criteria_test.cpp`.
+Tiêu chí xong: phần KiemTheMobile#318 trong `tests/squad_criteria_test.cpp` và `tests/b6_criteria_test.cpp`.
 
 ## Contract dùng
 

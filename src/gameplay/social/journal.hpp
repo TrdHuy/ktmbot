@@ -19,11 +19,14 @@ struct Intent {
 // gửi lại, trả nullopt.
 [[nodiscard]] inline std::optional<Intent> send_intent(GameIo& io, const std::string& capability, std::uint64_t& sequence,
                                                        std::uint64_t timeout_ms, int command, const std::string& body,
-                                                       std::string kind, std::int64_t target, const std::string& note) {
+                                                       std::string kind, std::int64_t target, const std::string& note,
+                                                       const std::string& tag = {}) {
     const auto& s = io.view.session;
     // Mã ý định chỉ nhận chữ, số, '_' và '-' (Store::token, src/persistence/store.hpp): đổi '.' của mã capability.
     std::string prefix = capability;
-    std::replace(prefix.begin(), prefix.end(), '.', '-');
+    if (!tag.empty()) prefix += "-" + tag.substr(0, 16);   // phân biệt hai bên cùng capability (hai Squad của một bot)
+    for (char& c : prefix)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) c = '-';
     contracts::ProtocolRequest request{s, capability,
         prefix + "-" + std::to_string(s.lease_epoch) + "-" + std::to_string(s.connection_generation) + "-" +
             std::to_string(++sequence),

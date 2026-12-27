@@ -370,7 +370,6 @@ static void follow_cases(){
         t.f->set_behavior_config(cfg("{}"));
         check(!t.r.following(*t.f),"tắt follow_leader: thôi theo");
     }
-#ifdef KTMBOT_BOSS_PARTY_CRITERIA
     {   // Đội tự lập (KiemTheMobile#318): escort theo đội trưởng dù follow_leader, follow_cross_map đang tắt.
         const auto escort=[](FollowRig& t){return t.r.with([&](c::GameIo& io){return t.f->escort(io);});};
         FollowRig t("{}");t.team(18,1000,100);escort(t);
@@ -379,8 +378,9 @@ static void follow_cases(){
         check(far.mover.goals.size()==1&&goal_is(far.mover.goals[0],35,15,15,300),"escort: sang map khác cũng theo");
         FollowRig near("{}");near.team(18,300,100);
         check(escort(near)==c::TickResult::idle&&near.mover.goals.empty(),"escort: đã ở gần thì đứng yên");
+        escort(t);t.r.tick(*t.f);
+        check(!t.f->status().busy,"thôi gọi escort: nhịp tick sau dừng Mover");
     }
-#endif
     {   // Follower không gửi gói nào trực tiếp.
         FollowRig t(on);t.team(18,1000,100);
         for(int i=0;i<5;++i)t.r.tick(*t.f);

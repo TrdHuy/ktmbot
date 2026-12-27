@@ -223,7 +223,6 @@ int main(){try{
         b.r.stand(18,55);b.run(1);b.lead();b.run(1);b.squad->leave();b.run(8);
         check(b.r.count(50025)==0&&!b.squad->status().busy,"map cấm rời: thôi bận");
     }
-#ifdef KTMBOT_BOSS_PARTY_CRITERIA
     {   // KiemTheMobile#318: đội chỉ có 6 chỗ nên mời người cấp cao trước.
         Bot b;b.r.stand(18,52);b.r.stand(19,58);b.run(1);b.lead();b.run(1);
         check(b.r.count(50016)==1&&b.r.body(50016).find("19")!=std::string::npos,"mời người cấp 58 trước người cấp 52");
@@ -244,7 +243,18 @@ int main(){try{
         a.r.stand(18,55);b.r.stand(18,55);a.run(1);b.run(1);
         check(a.r.intents.size()==1&&b.r.intents.size()==1&&a.r.intents[0]!=b.r.intents[0],"mã ý định có SquadGoal::why");
     }
-#endif
+    {   // Cùng cấp thì ID nhỏ trước. Server không đổi đội trưởng: đóng rejected, gọi lại được. Map cấm đổi thì không nhận.
+        Bot same;same.r.stand(19,55);same.r.stand(18,55);same.run(1);same.lead();same.run(1);
+        check(same.r.body(50016).find("18")!=std::string::npos,"cùng cấp: mời ID nhỏ trước");
+        Bot b;b.r.stand(18,55);b.run(1);b.lead();b.r.deliver({b.squad.get()},team_info(b.r.schema,5,17,{{17,"A"},{18,"P18"}}));b.run(1);
+        check(b.squad->promote(18)&&!b.squad->promote(18),"đang chờ: không nhận lần hai");b.run(8);
+        check(b.r.count(50022)==1&&b.view().leader&&!b.squad->status().busy&&b.r.unsaved==0,"quá reply_ms: thôi chờ, vẫn là đội trưởng");
+        check(b.squad->promote(18),"gọi lại được");b.run(1);check(b.r.count(50022)==2,"gửi lại");
+        auto d=std::make_shared<Data>();d->maps[6].team.change_leader=false;
+        Bot x;x.squad=so::make_squad(d);x.squad->set_behavior_config(cfg());check(x.squad->gather(goal()),"nhận việc");
+        x.r.stand(18,55);x.run(1);x.lead();x.r.deliver({x.squad.get()},team_info(x.r.schema,5,17,{{17,"A"},{18,"P18"}}));x.run(1);
+        check(!x.squad->promote(18),"map cấm đổi đội trưởng: không nhường");x.run(2);check(x.r.count(50022)==0,"không gửi gì");
+    }
     {   // Mất kết nối giữa lúc ở đội: quên đội, đội cũ mà server còn giữ thì để yên.
         Bot b;b.r.stand(18,55);b.run(1);b.lead();b.run(1);
         b.squad->interrupted([](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;});
