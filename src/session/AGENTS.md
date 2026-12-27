@@ -22,6 +22,8 @@ không nội suy trong thời gian hiệu ứng như client. Gói 112 lấy vị
 người. Session chịu trách nhiệm để gói của người không làm hỏng phiên:
 
 - Đóng gói như gói của bot (ticks, checksum, XOR), nên gói của người và nhịp tim dùng chung một dòng ticks tăng dần.
+- Gói 45002 (thanh kỹ năng) đã gửi, của bot lẫn của người, được ghi vào World thẻ 30, vì server không báo lại. Nhờ vậy bot nhận lại quyền
+  thì xếp tiếp trên thanh người vừa đặt (KiemTheMobile#336).
 - Lọc theo `control_packet_rule`. Nhịp tim 23, 106 và 124 sau khi đổi map vẫn do session gửi, kể cả lúc người điều khiển.
 - Nhớ gói 162 cuối chưa được trả lời; 123 đã gửi, hoặc 123 server trả về, thì xóa.
 - Nhớ giao dịch và gian hàng của người để `settle_control` hủy được. Thân là chữ, thiếu trường thì server đóng kết nối

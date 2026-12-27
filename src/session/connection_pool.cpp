@@ -110,6 +110,12 @@ class Connection final : public contracts::GameConnection {
         trace("send","cmd=",f.command," bytes=",f.body.size()," queued=",peer_->queued_bytes()," ok=",sent);
         // Như kênh xem của đường cũ: báo khi gói đã vào hàng đợi gửi; body là bản rõ, XOR chỉ có khi mã hóa khung.
         if(sent&&catalog_&&(f.command==123||f.command==413))control_.sent(f,*catalog_,monotonic_ms());
+        // Thanh kỹ năng: server không trả lời 45002, nên World nhớ nội dung vừa gửi, của bot lẫn của người điều khiển (KiemTheMobile#336).
+        if(sent&&f.command==45002&&receiver_){
+            auto& role=receiver_->world.character.role.fields;
+            std::erase_if(role,[](const auto& field){return field.first==30;});
+            role.emplace_back(30,ser::Value{std::string(f.body.begin(),f.body.end())});
+        }
         if(sent&&hooks_.on_sent)hooks_.on_sent(f.command,std::span<const std::uint8_t>(f.body.data(),f.body.size()));
         return sent;
     }

@@ -12,7 +12,7 @@ using namespace t;
 namespace g=ktmbot::gameplay;
 // Config hành vi của test: mặc định của repo, nhịp nhanh như các ca chạy nhanh, cộng ghi đè từng ca.
 static std::shared_ptr<const c::BehaviorConfig> cfg(const std::string& extra=""){
-    return fixture::behavior(R"({"decision_ms":500,"reply_ms":3000)"+(extra.empty()?"":","+extra)+"}");
+    return fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"skill_bar_auto":false)"+(extra.empty()?"":","+extra)+"}");   // thanh kỹ năng (45002) thử ở skill_use_sim_test
 }
 static std::unique_ptr<g::Hunter> hunter(std::shared_ptr<const c::GameData> d,g::Mover& m,const std::string& extra=""){
     auto h=g::combat::make_hunter(std::move(d),{m});h->set_behavior_config(cfg(extra));return h;

@@ -169,12 +169,12 @@ inline std::uint64_t attack_gap_ms(std::int64_t speed){
 // lần gửi của server (500 ms một lần) để đòn sau không nhận nhầm. Trúng độc lấy từ 45021 của server (thêm, xóa trạng thái).
 class EarlierDamage {
     static constexpr std::uint64_t keep_ms=1500;
-    static constexpr std::int64_t poison_state=21;   // KE_STATE.emSTATE_POISON
     struct Row{std::int64_t kind,amount;std::uint64_t at;};
     std::map<std::int64_t,std::vector<Row>> rows_;
     std::set<std::int64_t> poisoned_;
     std::map<std::int64_t,std::uint64_t> cured_;   // vừa hết độc: nhịp cuối còn nằm trong lần gửi kế tiếp của server
 public:
+    static constexpr std::int64_t poison_state=21;   // KE_STATE.emSTATE_POISON
     void add(const ktmcore::protocol::Hit& h,std::uint64_t now){
         std::erase_if(rows_,[&](auto& e){
             std::erase_if(e.second,[&](const Row& r){return now>=r.at+keep_ms;});return e.second.empty();});
