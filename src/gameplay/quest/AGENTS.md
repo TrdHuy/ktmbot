@@ -235,9 +235,10 @@ Tiêu chí xong (cờ `KTMBOT_B5_CRITERIA`; PR cài đặt bỏ điều kiện c
 đúng quái/map/số, focus; đủ tiến độ thì về trả lựa chọn 2, không bao giờ 31; `army_max_per_day` đạt thì không nhận và
 tạm thôi tới `army_recheck_ms`; hội thoại không có lựa chọn 1 thì tạm thôi; nhiệm vụ chế đồ khi `army_craft` tắt thì
 hủy (lựa chọn 3) rồi nhận nhiệm vụ mới; `army_unfit = cancel` mà C đạt `army_cancel_max`, hoặc `army_unfit = skip` thì không hủy; `army_craft`
-bật thì giao Crafter; chính tuyến không làm nhiệm vụ Nghĩa Quân đang dở. Phần `cancel_any` là các ca trong cùng file, bật bằng
-`KTMBOT_ARMY_CANCEL_CRITERIA` (CTest `module_gameplay_quest_army_cancel`): đã 5/5 vẫn hủy; C chưa rõ vẫn hủy; hủy liền đủ `army_cancel_row_max` thì
-tạm thôi rồi thử tiếp; trả xong thì đếm lại; không bao giờ chọn 31. PR cài đặt bỏ cờ.
+bật thì giao Crafter; chính tuyến không làm nhiệm vụ Nghĩa Quân đang dở. Phần `cancel_any` là các ca trong cùng file,
+chạy ở mọi lần build: đã 5/5 vẫn hủy; C chưa rõ vẫn hủy; hủy liền đủ `army_cancel_row_max` thì
+tạm thôi rồi thử tiếp; trả xong thì đếm lại; không bao giờ chọn 31; config mới và
+phiên mới đều đếm lại; nhật ký hủy ghi `row`, `lost-streak`.
 
 #### Nhiệm vụ chế đồ: vì sao Crafter chưa làm được
 
