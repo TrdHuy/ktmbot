@@ -44,7 +44,8 @@ thì tính là đã trả, biên nhận ghi `rewards=not-as-configured`.
   lên cấp là đúng lại ngay;
 - có nhiệm vụ nhưng đứng chờ quá `reply_ms` mà không làm được gì (không có đường tới NPC, Hunter hay Buyer từ chối, không thấy NPC...): tạm thôi, log
   `main-quest=PAUSE`. Lần đầu nghỉ hai `reply_ms`, mỗi lần sau gấp đôi, tối đa 16 lần. Đổi nhiệm vụ hoặc lên cấp thì xét lại ngay; xác nhận được một
-  bước thì đếm lại từ đầu.
+  bước thì đếm lại từ đầu. Bãi duy nhất bị quái khác chắn đòn (KiemTheMobile#276) cũng đi đường này: Hunter từ chối kèm lý do, hoạt động khác
+  được chạy, hết hạn nghỉ thì săn lại dù sức mạnh không đổi. Test: `src/gameplay/tests/blocked_quest_test.cpp`.
 
 Phiên chưa gửi danh sách nhiệm vụ, đang làm dở một thao tác, hoặc chỉ chờ một khoảng có hạn (túi sau đăng nhập, nhịp bấm), thì vẫn `ready`. Không hoạt động nào được chọn thì `status` nêu lý do thật
 (ví dụ `next task conditions not met`), không phải "activity switched off". Test: `tests/idle_test.cpp`.
@@ -193,6 +194,8 @@ Hành vi:
   - `crafting`: khi `army_craft` bật và có `Ports::crafter`: `craft({target_items[0].item, target_count, "army <T>"})`, xong
     chờ server báo tiến độ đủ (139) như chính tuyến rồi về trả (server đếm túi khi trả). Nhiều món trong `PropsName` thì
     không làm được.
+  - Hunter đã nhận săn mà sau đó từ chối, không phải vì quái quá sức (mọi bãi đang bị quái khác chắn đòn, KiemTheMobile#276): lần đầu tạm thôi, giữ
+    nhiệm vụ. Thử lại mà vẫn không thêm con nào thì mới là không làm được.
   - Không làm được: `army_supported(target)` sai, Hunter hoặc Crafter từ chối (lý do của con), `army_craft` tắt với
     nhiệm vụ chế đồ, hoặc không có NPC/đường tới được.
 - Cấp nhân vật ra ngoài `min_level`-`max_level` của nhiệm vụ đang làm (lên cấp giữa chừng) cũng là không làm được, vì server không tính tiến độ
