@@ -139,11 +139,11 @@ void respawn(){
     }
 }
 void long_empty(){
-    // Bãi trống mãi: tìm rộng dần, luôn quay lại nhìn các điểm sinh, không hết hunt_max_actions, không đứng yên quá 5 phút.
+    // Bãi trống mãi: tìm rộng dần, luôn quay lại nhìn các điểm sinh, không đứng yên quá 5 phút.
     auto d=cave();auto& grid=d->maps[59].walkable;
     // Tường dọc x 3000-3020 chia đôi map: phía tây không có đường tới, quái lạc sang đó thì chịu.
     for(int y=0;y<512;++y)grid[std::size_t(150)*512+std::size_t(y)]=0;
-    Sim f({6859,2669},"{\"hunt_max_actions\":5}",d);
+    Sim f({6859,2669},"{}",d);
     (void)f.until([]{return false;},1800);
     CHECK(!f.failed&&f.w.sent.empty(),"không dừng hẳn, không gửi đòn");
     double widest=0,before=0;
@@ -161,7 +161,6 @@ void long_empty(){
     CHECK(f.still<=16000,"không đứng một chỗ quá lâu: "+std::to_string(f.still)+" ms");
     CHECK(f.longest<=240000,"điểm sinh nào cũng được nhìn lại, lâu nhất "+std::to_string(f.longest)+" ms");
     report<<" still-ms="<<f.still<<" unseen-ms="<<f.longest;
-    CHECK(f.count("bounded hunt action budget exhausted")==0,"đi tìm không tính vào hunt_max_actions");
 }
 void no_way(){   // Không đi được đâu: báo lý do một lần, không bận rộn tìm đường mỗi nhịp; có đường lại thì đi tiếp.
     Sim f;f.m.open=false;(void)f.until([]{return false;},120);

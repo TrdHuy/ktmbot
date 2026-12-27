@@ -293,7 +293,7 @@ class GearOutfitter final : public Outfitter {
         // Trận bắt đầu trước lúc lượt mua của dịp weak đóng không mở lại dịp.
         std::uint64_t fight=signals_.fight_ms;
         if(weak_after_>0&&(fight>now||now-fight<weak_after_))fight=0;
-        if(bot_weak(deaths_,now,fight,{int(key("weak_deaths")),ms("weak_deaths_window_ms"),ms("weak_kill_ms")}))
+        if(bot_weak(deaths_,now,fight,{int(key("weak_deaths")),ms("weak_deaths_window_ms"),0}))
             open_window("weak");
     }
     // with_gate: tính cả lượt sẵn sàng (cho bước có trong ready_gate_checks).

@@ -242,5 +242,16 @@ with tempfile.TemporaryDirectory(prefix='ktmbot-admin-test-') as d:
     audits = con.execute("SELECT bot_id FROM audit WHERE action='behavior_set' AND detail LIKE '%\"actor\":\"migrate\"%'").fetchall()
     assert sorted(a[0] for a in audits) == ['bot:b1', 'world:qa'], audits
     con.close()
+    # overrides_drop (KiemTheMobile#298): khóa đã bỏ khỏi schema được xóa khỏi file ghi đè, khóa khác giữ nguyên. PR cài đặt bỏ điều kiện.
+    if os.environ.get('KTMBOT_KILL_TIME_CRITERIA') == '1':
+        drop = table['overrides_drop']
+        assert drop and not any(k in schema_file['properties'] for k in drop), drop
+        (mig_dir / 'groups').mkdir(exist_ok=True)
+        (mig_dir / 'bots' / 'b1.json').write_text(json.dumps({drop[0]: 20000, rename[old_bool]: False}))
+        (mig_dir / 'groups' / 'helpers.json').write_text(json.dumps({drop[1]: 60000}))
+        r = subprocess.run([str(manager), 'behavior-migrate', str(db2), str(mig_dir)], capture_output=True, text=True, timeout=10)
+        assert r.returncode == 0 and 'behavior-migrate=PASS' in r.stdout and f'dropped={drop[0]}' in r.stdout, r.stdout + r.stderr
+        assert json.loads((mig_dir / 'bots' / 'b1.json').read_text()) == {rename[old_bool]: False}
+        assert not (mig_dir / 'groups' / 'helpers.json').exists(), 'file chỉ có khóa đã bỏ thì xóa'
 print('manager-http-test=PASS auth=401 config-precedence=PASS bot-lifecycle=PASS audit=PASS '
       'behavior=200/409/422 history=PASS rollback=PASS migrate=PASS')

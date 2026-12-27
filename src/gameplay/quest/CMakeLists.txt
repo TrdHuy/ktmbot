@@ -55,6 +55,15 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_pirate_criteria COMMAND ktmbot-gameplay-quest-pirate-test)
 endif()
+# Tiêu chí xong của contract tối đa bao lâu một con quái (KiemTheMobile#298). Bật bằng KTMBOT_KILL_TIME_CRITERIA; PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_KILL_TIME_CRITERIA)
+  add_executable(ktmbot-gameplay-quest-too-strong-test tests/too_strong_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-quest-too-strong-test PRIVATE ktmbot_gameplay_quest)
+  target_compile_definitions(ktmbot-gameplay-quest-too-strong-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_quest_too_strong COMMAND ktmbot-gameplay-quest-too-strong-test)
+endif()
 # Nhường chỗ khi chưa có việc (KiemTheMobile#316).
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-quest-idle-test tests/idle_test.cpp)

@@ -21,6 +21,9 @@ chuyển, `/config` và `/config-reset` từ chối khóa có trong schema (`beh
 ngưỡng ở `behavior.migrate.json`, không viết trong code) chuyển khóa hành vi từ bảng `settings` (`Store::settings`)
 và, nếu có, `policy.txt`/file ngưỡng sang file (mục "Chuyển đổi").
 
+`behavior-migrate` còn xóa các khóa trong `overrides_drop` khỏi mọi file ghi đè (KiemTheMobile#298, luật ở `config/README.md`, mục "Tối đa bao lâu một con quái"). Tiêu chí xong: phần
+`KTMBOT_KILL_TIME_CRITERIA` trong `tests/manager_http_test.py`.
+
 ## Bản config đang chạy (contract noi-luc-va-ban-dang-chay)
 
 `GET /behavior/effective?id=<bot>` thêm trường `running` lấy từ `Store::running_behavior(bot)` (contract ở

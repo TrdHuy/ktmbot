@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 14,
+  "x-version": 15,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -39,7 +39,9 @@
     {"left": "follow_distance", "op": ">", "right": "arrival_tolerance", "factor": 2,
      "message": "follow_distance phải lớn hơn hai lần arrival_tolerance, nếu không bot đổi đích liên tục quanh đội trưởng"},
     {"left": "pirate_party_every_ms", "op": ">", "right": "pirate_party_wait_ms", "factor": 2,
-     "message": "pirate_party_every_ms phải lớn hơn hai lần pirate_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"}
+     "message": "pirate_party_every_ms phải lớn hơn hai lần pirate_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
+    {"left": "hunt_max_kill_ms", "op": ">=", "right": "hunt_probe_ms", "factor": 2,
+     "message": "hunt_max_kill_ms phải ít nhất bằng hai lần hunt_probe_ms, nếu không bot chưa đo xong đã hết giờ"}
   ],
   "properties": {
     "activity_order": {
@@ -395,7 +397,7 @@
     "buy_gear_occasions": {
       "type": "array", "x-group": "trang_bi", "x-kind": "behavior",
       "x-label": "Dịp được đi mua",
-      "description": "Chỉ mua vũ khí, trang bị và cường hóa vào các dịp này; ngoài dịp bot không bỏ hoạt động để đi tới NPC (vẫn mặc đồ có sẵn trong túi và bán đồ thừa). login: vừa vào game. level_up: vừa lên cấp. faction_join: vừa vào phái. weak: bot yếu so với quái (weak_deaths, weak_kill_ms). Bốn dịp này mở một lượt mua tới NPC cách tối đa buy_gear_max_hops chặng, đóng khi hết việc mua. town: đang đứng ở map loại buy_gear_town_map_types (ví dụ vừa về thành trả nhiệm vụ, mua thức ăn) thì mua ở NPC cùng map.",
+      "description": "Chỉ mua vũ khí, trang bị và cường hóa vào các dịp này; ngoài dịp bot không bỏ hoạt động để đi tới NPC (vẫn mặc đồ có sẵn trong túi và bán đồ thừa). login: vừa vào game. level_up: vừa lên cấp. faction_join: vừa vào phái. weak: bot yếu so với quái (chết nhiều theo weak_deaths, hoặc gặp con quái hạ lâu quá hunt_max_kill_ms). Bốn dịp này mở một lượt mua tới NPC cách tối đa buy_gear_max_hops chặng, đóng khi hết việc mua. town: đang đứng ở map loại buy_gear_town_map_types (ví dụ vừa về thành trả nhiệm vụ, mua thức ăn) thì mua ở NPC cùng map.",
       "items": {"type": "string", "enum": ["login", "level_up", "faction_join", "weak", "town"]},
       "x-enum-labels": {"login": "Vừa vào game", "level_up": "Vừa lên cấp", "faction_join": "Vừa vào phái", "weak": "Bot yếu so với quái", "town": "Đang ở thành, thôn"},
       "uniqueItems": true, "minItems": 0, "maxItems": 5
@@ -416,11 +418,6 @@
       "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 1000, "maximum": 86400000, "x-unit": "ms",
       "x-label": "Bot yếu: khoảng đếm số lần chết",
       "description": "Chỉ đếm các lần chết trong khoảng gần nhất này. Lượt mua của dịp weak đóng thì đếm lại từ đầu."
-    },
-    "weak_kill_ms": {
-      "type": "integer", "x-group": "trang_bi", "x-kind": "behavior", "minimum": 0, "maximum": 3600000, "x-unit": "ms",
-      "x-label": "Bot yếu: đánh một con quá lâu",
-      "description": "Đánh một con quái lâu ít nhất chừng này (tính từ đòn đầu được server nhận) thì là bot yếu (dịp weak). 0 là không xét."
     },
     "ready_gate": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",
@@ -613,10 +610,20 @@
       "x-label": "Bán kính tìm quái",
       "description": "Chỉ chọn quái của nhiệm vụ trong bán kính này quanh bot (thay số 6000 viết cứng trong hunter)."
     },
-    "hunt_max_actions": {
-      "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 1, "maximum": 100000, "x-unit": "lần",
-      "x-label": "Số thao tác săn tối đa mỗi mục tiêu",
-      "description": "Trần số lần ra đòn của một mục tiêu săn; hết thì báo chặn (thay số 1024 viết cứng trong hunter)."
+    "hunt_max_kill_ms": {
+      "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 10000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Thời gian tối đa để hạ một con quái",
+      "description": "Áp dụng cho mọi con quái, kể cả trùm nhiệm vụ. 120000 là 2 phút, 60000 là 1 phút. Tính trước hoặc đang đánh mà thấy lâu hơn mức này thì bot không đánh: đi nâng sức mạnh (đồ, cường hóa, điểm, bình) rồi tính lại; đã nâng hết cỡ mà vẫn lâu hơn thì để con đó lại, làm việc khác, mạnh lên rồi quay lại. Riêng Hải Tặc theo pirate_fight_max_ms."
+    },
+    "hunt_probe_ms": {
+      "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 5000, "maximum": 60000, "x-unit": "ms",
+      "x-label": "Đánh bao lâu thì tính lại thời gian hạ",
+      "description": "10000 là 10 giây. Đánh được chừng này thì bot tính lại từ máu quái giảm thật. Kết quả xấu phải giữ thêm đúng chừng này nữa bot mới dừng, nên bot dừng sớm nhất sau hai lần khoảng này. Ngắn quá thì dễ bỏ nhầm con đánh được."
+    },
+    "hunt_kill_slack_percent": {
+      "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "%",
+      "x-label": "Đang đánh thì được lố bao nhiêu",
+      "description": "Con đang đánh mà tính ra chỉ lố thời gian tối đa trong mức này thì đánh nốt, vì quái còn ít máu mà bỏ thì nó hồi đầy. 10 với mức 2 phút là dừng hẳn ở 2 phút 12 giây. 0 là không cho lố."
     },
     "hunt_blocked_limit": {
       "type": "integer", "x-group": "san_quai", "x-kind": "behavior", "minimum": 1, "maximum": 64, "x-unit": "đòn",

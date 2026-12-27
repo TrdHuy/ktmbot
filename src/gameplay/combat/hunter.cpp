@@ -661,7 +661,7 @@ class BasicHunter final : public Hunter {
                 if(moving_||r!=TickResult::working){
                     search_.went(look,true);
                     if(moving_&&wide&&look.spawn)glancing_=look.id;
-                    // Đi xem không phải là đánh hay đuổi một con quái: không tính vào hunt_max_actions.
+                    // Đi xem không phải là đánh hay đuổi một con quái: không tính vào attempts_.
                     target_.admitted(-1);wait_until_=0;seeking_=!wide;last_block_.clear();
                     if(wide){
                         reason_="searching for stray quest monster "+std::to_string(goal_->monster);
@@ -913,7 +913,7 @@ class BasicHunter final : public Hunter {
         p.dealt=std::max(p.dealt,std::int64_t(h.amount));measure(p,false,h.hp==0);
         rejections_=0;guard_.casts=0;guard_.fled=false;guard_.front=guard_.focused=0;guard_.passed.clear();
         if(std::int64_t(p.attack.target)!=fight_target_){fight_target_=std::int64_t(p.attack.target);fight_start_=now;}
-        // Quái chết là có tiến triển: trần hunt_max_actions tính cho từng mục tiêu (một con quái), không cộng dồn cả nhiệm vụ.
+        // Quái chết là có tiến triển: attempts_ tính cho từng mục tiêu (một con quái), không cộng dồn cả nhiệm vụ.
         // Cộng dồn thì nhiệm vụ cần nhiều con quái lâu chết (20 Cường Tặc, ~70 đòn mỗi con) hết trần giữa chừng, bot đứng yên.
         if(h.hp==0){target_.confirmed_dead(p.attack.target,view.session);++kills_;attempts_=0;end_fight();}
         std::cout<<"main-hunt=HIT skill="<<p.skill<<" task="<<task()<<" target="<<p.attack.target<<" amount="<<h.amount
@@ -1010,7 +1010,6 @@ public:
             return TickResult::working;
         }
         if(moving_==false&&!mover_.status().busy)mover_.cancel();
-        if(!goal_->special&&attempts_>=std::uint64_t(config_->integer("hunt_max_actions"))){block("bounded hunt action budget exhausted");return TickResult::working;}
         auto seen=observed_targets(res->rule,view);
         if(!seen){block("alive role or learned skill list not observed");return TickResult::working;}
         auto grid=terrain(map);

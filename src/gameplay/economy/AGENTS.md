@@ -34,7 +34,7 @@ dựng `BehaviorConfig` bằng `tests/behavior_fixture.hpp` (`cfg()`, `configure
 | `outfit_try_max` | Outfitter: số lần gửi mặc, tháo, bán cho một món trong phiên khi server không xác nhận mà món vẫn y nguyên; hết lượt thì bỏ món đó tới phiên sau. Mua, chế, cường hóa không tự gửi lại |
 | `equip`, `equip_gap_ms`, `buy_weapon` | Outfitter: mặc đồ tốt hơn, khoảng cách hai lần mặc, mua vũ khí khi thiếu (tháo vũ khí sai loại khi không mua được và kỹ năng cho tay không) |
 | `buy_gear`, `gear_slot_priority`, `buy_gear_max_hops`, `buy_gear_reserve`, `buy_gear_basic_reserve` | Outfitter: mua trang bị theo cấp (mục "Trang bị theo cấp") |
-| `gear_steps`, `buy_gear_occasions`, `buy_gear_town_map_types`, `weak_deaths`, `weak_deaths_window_ms`, `weak_kill_ms` | Outfitter: thứ tự bước, dịp được đi mua, bot yếu (mục "Thứ tự bước, dịp mua, luật tiền") |
+| `gear_steps`, `buy_gear_occasions`, `buy_gear_town_map_types`, `weak_deaths`, `weak_deaths_window_ms` | Outfitter: thứ tự bước, dịp được đi mua, bot yếu (mục "Thứ tự bước, dịp mua, luật tiền") |
 | `ready_gate`, `ready_gate_checks` | Outfitter: cổng sẵn sàng trước khi đánh (mục "Thứ tự bước, dịp mua, luật tiền") |
 | `repute_gear`, `repute_gear_kinds`, bước `repute` của `gear_steps` | Outfitter: đổi đồ danh vọng khi đủ mức (mục "Đồ danh vọng") |
 | `trade_money` | Outfitter, Crafter: `bound` chỉ bạc khóa; `bound_then_silver` cho bạc thường khi mua vũ khí, Huyền Tinh, nguyên liệu và trả tiền cường hóa. Buyer theo `PurchaseGoal::allow_silver` người gọi đặt (Outfitter, Crafter theo `trade_money`; Survival theo `food_money`) |
@@ -198,10 +198,9 @@ sai loại (khi kỹ năng cho tay không); chọn ngũ hành của món mua đ�
   việc cần dịp).
   - `login`: lần đầu Outfitter thấy nhân vật của một phiên kết nối (`SessionIdentity` mới).
   - `level_up`, `faction_join`: so RoleData 5, RoleData 4 với giá trị đã thấy trong phiên (lần thấy đầu không tính).
-  - `weak`: `bot_weak(deaths, now, signals.fight_ms, {weak_deaths, weak_deaths_window_ms, weak_kill_ms})`. Lần chết là
+  - `weak`: `bot_weak` với `weak_deaths`, `weak_deaths_window_ms`; hoặc `OutfitSignals::power_need` tăng (KiemTheMobile#298, mục dưới). Lần chết là
     RoleData 16 chuyển từ > 0 về <= 0 (Outfitter đọc ở `observe` và `tick`); danh sách xóa khi lượt mua của dịp `weak`
-    đóng. `fight_ms` từ `Hunter::fight_ms` qua `OutfitSignals`; sau khi lượt `weak` đóng, trận đang đánh không mở lại
-    dịp (chỉ trận bắt đầu sau lúc đóng).
+    đóng. Đánh lâu tự nó không còn mở lượt mua.
 - Luật tiền: mọi lần mua (vũ khí, trang bị, Huyền Tinh) và tiền công cường hóa: bạc khóa trước, hết thì bạc thường khi
   `trade_money = bound_then_silver`; số dư loại tiền trả sau khi trả không dưới khoản giữ của bước:
   `buy_gear_basic_reserve` cho `weapon`, `empty_slot`, `upgrade`; `buy_gear_reserve` cho `repute`, `enhance`
@@ -246,7 +245,7 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_GEAR_C
      `GearShopping::need` `empty_slot` bỏ vị trí đã có món, `upgrade` bỏ vị trí trống.
   6. Dịp mua: không có dịp thì không mua và `wants_turn` false; `login` mua ngay; `level_up` chỉ khi cấp tăng;
      `faction_join` khi phái từ 0 sang 7 (mua Triền Thủ); `town` ở map `village` mua, ở map `fight` không đi về thôn;
-     `weak` khi chết `weak_deaths` lần trong khoảng đếm hoặc `fight_ms` không dưới `weak_kill_ms`; lượt mua đóng khi hết
+     `weak` khi chết `weak_deaths` lần trong khoảng đếm hoặc `power_need` tăng; lượt mua đóng khi hết
      việc, sau đó không mua tới dịp mới. `bot_weak`, `gear_occasion_by_name` đúng ở biên.
   7. Luật tiền: `buy_gear_basic_reserve` chặn mua vũ khí (khi đó tháo kiếm), lấp ô trống và nâng cấp; `buy_gear_reserve`
      không chặn ba bước này nhưng chặn cường hóa, đồ danh vọng (ca `tests/gear_criteria_test.cpp`); còn ô trống mua được thì chưa cường hóa; hết việc
@@ -377,6 +376,16 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE
   đủ 12 dịch vụ phái -> ShopTab đúng script; 1294 đúng; 216–220 không bán; Cái Bang cấp 34 Nghĩa Quân 2 mua được bội ở
   Quân Nhu, Nghĩa Quân 1 thì không.
 - `behavior_hardcode` PASS; không có mã danh vọng, cửa hàng, phái viết trong code.
+
+## Quái quá sức thì đi nâng đồ ngay (contract KiemTheMobile#298)
+
+- `OutfitSignals::power_need` tăng thì mở ngay một lượt mua của dịp `weak` (khi `buy_gear_occasions` có `weak`), làm đủ `gear_steps`, đóng khi hết việc. Luật tiền giữ nguyên: chỉ
+  tiêu tiền dư, thiếu bình hoặc thức ăn thì chưa cường hóa, không dùng đồng.
+- `power_wanted` đúng mà `maxed` sai thì cũng mở lượt: bot làm việc khác, kiếm đủ tiền cho món tốt hơn thì đi mua luôn, không đợi lên cấp.
+- `maxed(io)` như chú thích trong `ports.hpp`. Dùng đúng phần lập kế hoạch của lượt mua, không viết phép tính thứ hai. Vừa thấy `power_need` tăng thì sai cho tới khi lượt đó đóng.
+- Khóa `weak_kill_ms` đã bỏ, vì nó làm bot bỏ trận đi mua đồ ở giây 60 trong khi luật mới cho đánh tới 2 phút. Outfitter đưa `kill_ms = 0`; PR cài đặt bỏ nốt tham số này.
+
+Tiêu chí xong: phần `KTMBOT_KILL_TIME_CRITERIA` trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
 
 ## Contract dùng
 

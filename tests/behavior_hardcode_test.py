@@ -40,7 +40,7 @@ SPECIFIC = {
         (r'held\s*==\s*0', 'survival: chỉ mua bình khi hết viết cứng (potion_min)'),
     ],
     'src/gameplay/combat': [
-        (r'attempts_\s*>=\s*\d', 'hunter: trần thao tác 1024 viết cứng (hunt_max_actions)'),
+        (r'attempts_\s*>=\s*\d', 'hunter: trần thao tác viết cứng (đã bỏ, dùng hunt_max_kill_ms)'),
         (r'monster\s*,\s*\d{3,}\s*\)', 'hunter: bán kính tìm quái 6000 viết cứng (hunt_target_radius)'),
     ],
     'src/gameplay/build': [

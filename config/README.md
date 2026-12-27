@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 145 khóa trong 20 nhóm, `x-version` 14 (mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 146 khóa trong 20 nhóm, `x-version` 15 (mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -229,6 +229,30 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 Không thành khóa: giới hạn cỡ gói, số gói mỗi giây và danh sách lệnh bị chặn (`libs/gametypes/src/contract/control.hpp`), vì đó là
 bảo vệ phiên game, không phải hành vi.
 
+## Tối đa bao lâu một con quái (KiemTheMobile#298, `x-version` 15)
+
+Luật ở `src/gameplay/combat/AGENTS.md` (tính thời gian) và `src/gameplay/quest/AGENTS.md` (nâng sức mạnh, để lại, đánh lại). Chỉnh được cho từng world, nhóm, bot; có hiệu
+lực ngay, cả khi đang đánh hoặc đang để lại một con.
+
+| Khóa | Nhóm | Kiểu | Mặc định | Lý do |
+|---|---|---|---|---|
+| `hunt_max_kill_ms` | san_quai | integer 10000–3600000 ms | `120000` | Owner chốt: tối đa 2 phút một con, mọi con quái |
+| `hunt_probe_ms` | san_quai | integer 5000–60000 ms | `10000` | Tính lại sau 10 giây đánh thì đúng 97 % |
+| `hunt_kill_slack_percent` | san_quai | integer 0–50 % | `10` | Con gần chết thì đánh nốt; bỏ là mất trắng hai phút |
+
+Luật chéo: `hunt_max_kill_ms` ít nhất bằng hai lần `hunt_probe_ms`.
+
+Bỏ hai khóa để không có hai luật cho một việc:
+
+- `hunt_max_actions` (trần 1024 thao tác một con): thay bằng `hunt_max_kill_ms`.
+- `weak_kill_ms` (đánh một con quá 60 giây thì bỏ đi mua đồ): trái với mốc 2 phút.
+
+Chuyển file ghi đè cũ: `behavior.migrate.json` có `overrides_drop`. Lệnh `behavior-migrate` xóa các khóa đó khỏi mọi file trong `worlds/`, `groups/`, `bots/` (liệt kê bằng
+`BehaviorFiles::overrides`), không đổi sang giá trị nào, vì số thao tác không quy ra thời gian được. Mỗi file đã sửa ghi một dòng audit và in `dropped=<khóa> scope= subject=`.
+File chỉ còn `{}` thì xóa. Khóa lạ khác vẫn báo lỗi và dừng trước khi ghi. Chạy lại lần hai không đổi gì.
+
+Thứ tự triển khai: file cũ còn hai khóa này là file sai với schema 15 và bot sẽ báo `config_invalid`. Vì vậy dừng worker và manager, thay bản, chạy `behavior-migrate`, rồi mới bật lại.
+
 ## Hái vật (contract hái vật, `x-version` 5)
 
 Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 5 cùng schema (3 là của nhat-ky-bot, 4 của B5, merge trước). Hành vi
@@ -261,7 +285,6 @@ nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt
 | `buy_gear_occasions` | `login` `level_up` `faction_join` `weak` `town` | Bốn dịp owner chốt, thêm `login` để bot vừa vào game với vũ khí sai loại hoặc ô trống vẫn mua được ngay |
 | `buy_gear_town_map_types` | `village` `city` | Thôn, thành của `MapConfig.xml` (cùng giá trị `enhance_map_types`); phái không tính vì ít NPC bán trang bị |
 | `weak_deaths` / `weak_deaths_window_ms` | `3` / `600000` | Chết 3 lần trong 10 phút: không phải chết lẻ do xui, mà quái mạnh hơn bot |
-| `weak_kill_ms` | `60000` | Quái thường của nhiệm vụ chết sau 10–30 giây với đồ đúng cấp; đánh một con quá 1 phút là đồ quá yếu |
 | `ready_gate` | `true` | Owner chốt: nâng sức mạnh tối đa trước khi đánh, nếu không thì đánh mãi |
 | `ready_gate_checks` | `points` `weapon` `bag` `empty_slot` `upgrade` | Đủ năm tiêu chí owner nêu |
 
@@ -276,7 +299,6 @@ nguyên hành vi đang chạy (`buy_gear` tắt); PR mặc định riêng đặt
 | `buy_gear_town_map_types` | trang_bi | danh sách `MapType` | Map tính là thành, thôn cho dịp `town` (chỉ NPC cùng map) |
 | `weak_deaths` | trang_bi | integer 0–100 lần | Chết từng này lần trong `weak_deaths_window_ms` là bot yếu (dịp `weak`); 0 không xét |
 | `weak_deaths_window_ms` | trang_bi | integer 1000–86400000 ms | Khoảng đếm số lần chết |
-| `weak_kill_ms` | trang_bi | integer 0–3600000 ms | Đánh một con lâu từng này là bot yếu (dịp `weak`); 0 không xét |
 | `ready_gate` | trang_bi | boolean | Cổng sẵn sàng: trước khi bắt đầu nhiệm vụ săn, giết quái và mỗi lần lên cấp, nâng sức mạnh tối đa trong khả năng rồi mới đánh; ghi `main-outfit=READY` vào nhật ký |
 | `ready_gate_checks` | trang_bi | danh sách 0–5 tiêu chí (`points` `weapon` `bag` `empty_slot` `upgrade`) | Tiêu chí của cổng sẵn sàng |
 
@@ -461,7 +483,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `stuck_recovery` `stuck_max_repaths` `stuck_retry_ms` | duong_di | file `movement-recovery.txt` (`mover.cpp:396`, `journey_policy.hpp`) | có file, 2, 250 |
 | `hunt_reject_limit` | san_quai | file `hunt-policy.txt` (`hunter.cpp:295`, thiếu là 0) | 8 |
 | `hunt_target_radius` | san_quai | `hunter.cpp:355` viết cứng | 6000 |
-| `hunt_max_actions` | san_quai | `hunter.cpp:349` viết cứng | 1024 |
+| `hunt_max_kill_ms` `hunt_probe_ms` `hunt_kill_slack_percent` | san_quai | chưa có (thay trần 1024 thao tác viết cứng, KiemTheMobile#298) | 120000, 10000, 10 |
 | `hunt_blocked_limit` | san_quai | chưa có: bot đứng yên đánh trượt mãi (KiemTheMobile#276) | 3 |
 | `hunt_skill_order` | san_quai | `attack_skills` (contract combat): RequireLevel lớn trước | strongest |
 | `loot` | nhat_do | chưa có công tắc (luôn nhặt khi có GameData) | bật |
@@ -643,7 +665,7 @@ của schema đọc kèm giá trị dự phòng, và các hằng viết cứng t
 | `src/worker`, `src/worker_app.cpp` | test `run()`: config sai thì bot `config_invalid`, không xin lease; đổi file thì `set_behavior_config` trong ≤ 2 s; file sai lúc chạy giữ bản cũ và log `INVALID`; không còn `KTM_BOT_MAIN_QUEST_DIR` |
 | `src/gameplay` (brain) | chuyển `set_behavior_config` cho mọi con; `activity_check_ms` từ config; không còn `expand()` |
 | `quest` | `quest_max_completed`, `npc_probe_*`, `decision_ms`, khóa kỹ thuật từ config; `behavior_hardcode` PASS |
-| `combat` | `hunt_reject_limit`, `hunt_target_radius`, `hunt_max_actions`, `hunt_skill_order` từ config; PASS |
+| `combat` | `hunt_reject_limit`, `hunt_target_radius`, `hunt_skill_order` từ config; PASS |
 | `movement` | `route_*`, `stuck_*` từ config; `RouteRules` không có mặc định; PASS |
 | `survival` | `food_*`, `potion_*`, `revive*`, `sit_*`, `supply_*`, `item_click_ms` từ config; không còn `safe_map`, `held==0`; PASS |
 | `economy` | `equip*`, `buy_weapon`, `enhance*`, `sell*` (cả `sell_where`, `sell_kinds`, `sell_forged`), `buy_max_spend`, `trade_money` (Buyer, Outfitter và Crafter cùng dùng; Crafter hiện chỉ bạc khóa), `craft_allow_cost` từ config; `buy_gear`, `gear_slot_priority`, `buy_gear_max_hops`, `buy_gear_reserve`, `gear_steps`, `buy_gear_occasions`, `buy_gear_town_map_types`, `weak_*`, `ready_gate*` từ config (mục "Trang bị theo cấp"); PASS |
