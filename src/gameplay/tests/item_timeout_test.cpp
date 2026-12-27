@@ -111,7 +111,7 @@ struct Rig {
         receiver.context.active=true;
         g::brain_detail::Children k;
         k.outfitter=[](std::shared_ptr<const c::GameData>,g::Mover&,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Outfitter>{return std::make_unique<QuietOutfit>();};
-        k.crafter=[](std::shared_ptr<const c::GameData>,g::Buyer&)->std::unique_ptr<g::Crafter>{return std::make_unique<QuietCrafter>();};
+        k.crafter=[](std::shared_ptr<const c::GameData>,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Crafter>{return std::make_unique<QuietCrafter>();};
         k.army=[this](std::shared_ptr<const c::GameData>,g::quest::Ports)->std::unique_ptr<g::Activity>{auto a=std::make_unique<Hunt>();hunt=a.get();return a;};
         brain=g::brain_detail::make_brain({},data,k);
         brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_order":["army","main_quest"],"food_buy":false,"loot":false,"reply_ms":3000,"potion_reply_ms":3000)"+

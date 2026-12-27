@@ -98,7 +98,7 @@ struct Rig {
         g::brain_detail::Children children;
         children.outfitter=[this](std::shared_ptr<const c::GameData> d,g::Mover&,g::Buyer&,g::ClickClock* k)
             ->std::unique_ptr<g::Outfitter>{check(d&&k,"Outfitter nhận GameData và nhịp click chung");outfit.clicks=k;return std::make_unique<MockOutfitter>(outfit);};
-        children.crafter=[this](std::shared_ptr<const c::GameData> d,g::Buyer&)
+        children.crafter=[this](std::shared_ptr<const c::GameData> d,g::Buyer&,g::ClickClock*)
             ->std::unique_ptr<g::Crafter>{check(bool(d),"Crafter nhận GameData");return std::make_unique<MockCrafter>(craft);};
         // B5: Nghĩa Quân thật (quest::make_army); tắt theo mặc định activity_army = false.
         children.army=[idle_army](std::shared_ptr<const c::GameData> d,g::quest::Ports p)->std::unique_ptr<g::Activity>{

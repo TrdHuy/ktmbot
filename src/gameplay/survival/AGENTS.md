@@ -27,7 +27,7 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 | `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại |
 | `supply_only_when_hunting` | bật: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ; tắt: thiếu là mua |
 | `supply_use_choice` | `strongest`/`weakest`: dùng món có `per_tick` lớn nhất/nhỏ nhất trong túi (bình và thức ăn) |
-| `supply_buy_choice` | `cheapest`/`strongest`: mua món rẻ nhất/hồi nhiều nhất trong `offers` (bằng nhau thì rẻ hơn) |
+| `supply_buy_choice` | `cheapest`/`strongest`: mua món rẻ nhất (cùng giá thì món hồi nhiều hơn)/hồi nhiều nhất (bằng nhau thì rẻ hơn) trong `offers` |
 | `decision_ms`, `reply_ms` | nhịp quyết định, chờ server |
 
 Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) theo các khóa trên. Hồi sinh, ngồi hồi được xác nhận bằng máu, map, tư thế server

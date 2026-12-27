@@ -14,7 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from behavior import RAW, RAW_AFTER, follow, mount_need, party, searching, too_strong
+from behavior import RAW, RAW_AFTER, craft_state, farming, follow, mount_need, party, searching, too_strong
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -142,11 +142,13 @@ class Log:
     def reset_facts(self):
         self.online, self.ended, self.named = {}, {}, False
         self.mount = {}     # bot -> còn thiếu gì để mua ngựa (KiemTheMobile#287)
+        self.craft = {}     # bot -> tinh lực, hoạt lực, cấp nghề, đang chờ gì (KiemTheMobile#331)
         self.blocked = {}   # bot -> lý do chính tuyến đứng yên và từ lúc nào (#249)
         self.control, self.control_last = {}, {}   # bot -> lượt điều khiển đang có; lượt gần nhất đã kết thúc hoặc bị từ chối
         self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
         self.power, self.activity = {}, {}   # bot -> quái quá sức theo nhiệm vụ; bot -> việc đang làm, có đang hết việc vì quá sức không (#298)
         self.party = {}   # bot -> chuyến đi hạ trùm cùng đội (#318)
+        self.train = {}   # bot -> đang farm ở đâu, bình hôm nay (#331)
         self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
         self.heartbeat = None
@@ -215,10 +217,14 @@ class Log:
             self.selling.pop(match[1], None)
             self.power.pop(match[1], None)
             self.party.pop(match[1], None)
+            self.train.pop(match[1], None)
+            self.craft.pop(match[1], None)
             self.activity.pop(match[1], None)
         if owner:
             if text.startswith('main-mount='):
                 self.mount[owner] = mount_need(text)
+            if text.startswith(('craft=', 'main-craft=QUEUED')):
+                self.craft[owner] = craft_state(self.craft.get(owner), text)
             old = self.blocked.get(owner, {}).get('reason')
             reason, self.selling[owner] = follow((old, self.selling.get(owner)), text)
             if reason is None:
@@ -227,6 +233,8 @@ class Log:
                 # Đổi qua lại giữa các lý do nguyên văn vẫn là một lần đứng yên: giữ mốc đầu.
                 same = old and old.startswith(RAW) and reason.startswith(RAW)
                 self.blocked[owner] = {'reason': reason, 'since': self.blocked[owner]['since'] if same else int(at * 1000)}
+            if text.startswith('train='):
+                self.train[owner] = farming(self.train.get(owner), text)
             about, search = searching(text)
             if search:
                 self.searching[owner] = {'text': search[0], 'since': int(at * 1000) - search[1] * 1000}
@@ -487,6 +495,7 @@ class Source:
             item['control'] = worker.control.get(bot) if item['owned'] else None
             item['control_last'] = worker.control_last.get(bot)
             item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
+            item['craft'] = worker.craft.get(bot) if item['state'] == 'online' else None
             power = [v for v in worker.power.get(bot, {}).values() if v['shown']] if item['state'] == 'online' else []
             chosen, stuck = worker.activity.get(bot, ('', False))
             # Quái quá sức: các câu cho người đọc, từ lúc nào; waiting là không còn việc nào khác, đang đứng ở thành chờ người quyết.
@@ -495,6 +504,7 @@ class Source:
             trip = worker.party.get(bot) if item['state'] == 'online' else None
             item['party'] = {'text': trip['text'], 'since': trip['since']} if trip else None
             item['training'] = item['state'] == 'online' and chosen == 'train'
+            item['train'] = worker.train.get(bot) if item['training'] else None
             item['searching'] = worker.searching.get(bot) if item['state'] == 'online' else None
             item['watch'] = item['state'] == 'online' and worker.viewer_port is not None   # nút Xem trong game
             result.append(item)

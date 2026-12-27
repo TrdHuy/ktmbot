@@ -269,7 +269,7 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "b1.loot.take") return j.gained("item-count-before");
     if (op == "loot.gather") return j.gained("have");
     if (op == "b4.food.use" || op == "b1.potion.use") return j.consumed_row();
-    if (op == "main.quest.use-item") return j.used_item();
+    if (op == "main.quest.use-item" || op == "economy.drink" || op == "economy.open") return j.used_item();
     if (op == "economy.buy") return j.bought();
     if (op == "economy.sell") return j.sold();
     if (op == "economy.exchange") return j.exchanged();
@@ -306,6 +306,8 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
     if (op == "economy.exchange") return settle("silver-reread");
     // Chế: Crafter lập lại kế hoạch từ túi trước mỗi lần chế. Tới muộn: dư nhiều nhất một lượt chế.
     if (op == "economy.craft") return settle("one-more-batch");
+    // Uống bình tinh lực, hoạt lực, mở rương: Crafter đếm lại túi trước mỗi lần dùng. Tới muộn: dùng thêm nhiều nhất một món.
+    if (op == "economy.drink" || op == "economy.open") return settle("one-more-item");
     // Nhặt: Looter bỏ qua món rơi đó; tới muộn thì chỉ có thêm món trong túi.
     if (op == "b1.loot.take") return settle("item-in-bag");
     // Nhận, trả nhiệm vụ: danh sách nhiệm vụ của server. Tới muộn thì danh sách đổi, quest đọc lại trước mỗi bước; server không

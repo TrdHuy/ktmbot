@@ -565,6 +565,8 @@ public:
             auto item=required_item(t);
             if(!item){block("crafting task needs exactly one target item");return TickResult::idle;}
             if(crafting_task_!=t.id){
+                // Còn món đang chế, đang mua hay đang uống bình từ lúc rảnh (KiemTheMobile#331): làm nốt đã.
+                if(ports_.crafter->status().busy){crafting_=true;return drive_crafter(io);}
                 if(!ports_.crafter->craft({*item,t.target_num,"nhiệm vụ "+std::to_string(t.id)})){
                     block("craft refused: "+ports_.crafter->status().reason);return TickResult::idle;
                 }

@@ -6,6 +6,7 @@
 #include "session.hpp"
 #include <algorithm>
 #include <iostream>
+#include <set>
 
 namespace ktmbot::gameplay::loot {
 namespace {
@@ -34,6 +35,8 @@ class GroundLooter final : public Looter {
     bool bag_rewritten_=false;
     contracts::SessionIdentity bound_,rewritten_in_;   // rewritten_in_: phiên của gói 237 cuối, có thể tới trước nhịp đầu (bộ não phát lại)
     bool moving_=false,pending_drop_=false,failed_=false;
+    std::set<std::int64_t> seen_drops_;   // mã các món đã rơi cho mình; server gửi lại gói 147 khi món vào lại tầm nhìn
+    std::map<int,int> dropped_;           // mã vật phẩm -> số món (Looter::dropped)
     std::int64_t approach_drop_=0;   // đồ rơi Mover đang đi tới
     std::string reason_,last_block_;
     bool bag_settled(std::uint64_t now)const{
@@ -93,6 +96,14 @@ public:
         for(const auto& [id,row]:world.population.packs.live)learn(row);
         for(const auto& row:world.population.packs.pending)learn(row);
     }
+    // new_goods_pack_data: 1 chủ, 2 mã món rơi, 5 vật phẩm.
+    void count_drop(const ktmcore::serialization::Frame& frame,const contracts::SessionIdentity& session){
+        const auto row=ktmcore::serialization::decode_fields(frame.body);if(!row)return;
+        const ktmcore::state::Entity pack(*row);const auto item=pack.number(5);
+        if(session.role_id<=0||pack.number(1)!=session.role_id||item<=0||item>INT32_MAX||!seen_drops_.insert(pack.number(2)).second)return;
+        ++dropped_[int(item)];
+    }
+    [[nodiscard]] int dropped(int item)const override{const auto it=dropped_.find(item);return it==dropped_.end()?0:it->second;}
     [[nodiscard]] bool has_pending_drop()const override{return pending_drop_||session_.active()||moving_;}
     TickResult tick(GameIo& io)override{
         if(failed_||session_.failed())return TickResult::failed;
@@ -138,6 +149,7 @@ public:
         return action.handled?TickResult::working:TickResult::idle;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
+        if(frame.command==147)count_drop(frame,io.view.session);
         if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;rewritten_in_=io.view.session;}
         if(io.view.server_state)session_.observe(frame.command,ev,*io.view.server_state,io.view.session,io.now_ms,frame.body);
     }

@@ -1,7 +1,7 @@
 # Thư viện libs/gametypes (architecture §8 quy tắc 9): độc lập hoàn toàn, không link thư viện nào khác trong libs/.
 # Chỉ src/contract/ là public; xml.*, lua_syntax.*, lua.*, travel.*, json.*, load.cpp, behavior_config.cpp là phần cài
 # đặt. Ngoài ktmcore chỉ dùng OpenSSL (SHA-256).
-add_library(ktmbot_lib_gametypes STATIC src/load.cpp src/lua_syntax.cpp src/lua.cpp src/travel.cpp src/xml.cpp
+add_library(ktmbot_lib_gametypes STATIC src/load.cpp src/lua_syntax.cpp src/lua.cpp src/item_use.cpp src/travel.cpp src/xml.cpp
             src/json.cpp src/behavior_config.cpp)
 target_include_directories(ktmbot_lib_gametypes PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/contract")
 target_link_libraries(ktmbot_lib_gametypes PUBLIC ktmcore::ktmcore PRIVATE OpenSSL::Crypto)
@@ -102,4 +102,20 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-monster-hp-test src/tests/monster_hp_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-monster-hp-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_monster_hp COMMAND ktmbot-gamedata-monster-hp-test)
+endif()
+# Bình Tinh Anh, Thủ Lĩnh rơi (KiemTheMobile#330, #331).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gamedata-energy-drop-test src/tests/energy_drop_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-energy-drop-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_energy_drop COMMAND ktmbot-gamedata-energy-drop-test)
+endif()
+# Bình tinh lực, hoạt lực và rương (KiemTheMobile#331, AGENTS.md mục cùng tên). Ca config thật: không đặt KTMBOT_SERVER_CONFIG thì bỏ qua.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gamedata-item-use-script-test src/tests/item_use_script_test.cpp)
+  target_link_libraries(ktmbot-gamedata-item-use-script-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_item_use_script COMMAND ktmbot-gamedata-item-use-script-test)
+  add_executable(ktmbot-gamedata-energy-real-config-test src/tests/energy_real_config_test.cpp)
+  target_link_libraries(ktmbot-gamedata-energy-real-config-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_energy_real_config COMMAND ktmbot-gamedata-energy-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(gamedata_energy_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()

@@ -109,7 +109,7 @@ struct Rig {
         g::brain_detail::Children children;
         children.outfitter=[this](std::shared_ptr<const c::GameData>,g::Mover&,g::Buyer&,g::ClickClock*)
             ->std::unique_ptr<g::Outfitter>{return std::make_unique<MockOutfitter>(outfit);};
-        children.crafter=[this](std::shared_ptr<const c::GameData>,g::Buyer&)
+        children.crafter=[this](std::shared_ptr<const c::GameData>,g::Buyer&,g::ClickClock*)
             ->std::unique_ptr<g::Crafter>{return std::make_unique<MockCrafter>(craft);};
         children.squad=[this](std::shared_ptr<const c::GameData>)->std::unique_ptr<g::Squad>{
             auto made=std::make_unique<MockSquad>(squad_calls,in_team);squad=made.get();return made;};

@@ -224,8 +224,18 @@ class GearOutfitter final : public Outfitter {
             const bool never=d&&!can_wear(*d,any_level);
             if(never?unwearable:worse)out.push_back(db);
         }
+        // Rương luyện nghề thừa (KiemTheMobile#331): không phải trang bị nên không theo sell_kinds.
+        if(crafting())for(const auto& extra:surplus_boxes(*data_,army_crafts(*data_,who.level),counts(rows))){
+            auto left=extra.count;
+            for(const auto& r:rows){
+                if(r.item!=extra.item||r.slot>=0||r.count>left||expires(r)||skip_.contains(r.db)||quest_items().contains(int(r.item)))continue;
+                out.push_back(r.db);left-=int(r.count);
+            }
+        }
         return out;
     }
+    // Đang luyện nghề, chế đồ Nghĩa Quân (cùng điều kiện với Crafter::spare_work).
+    bool crafting()const{return config_->flag("army_craft")&&config_->flag("craft_allow_cost");}
 
     // ----- Dịp mua (contract trang-bi-theo-cap) -----
     bool occasion(std::string_view name)const{
@@ -555,6 +565,17 @@ class GearOutfitter final : public Outfitter {
         j.amount=units*kExchangeUnit;j.selections={kExchangeMenu,kExchangeChoice*units};
         return j;
     }
+    // Thiếu bạc thường mua nguyên liệu chế (KiemTheMobile#331): cùng cách đổi với ngựa, làm sau ngựa.
+    std::optional<Job> plan_craft_exchange(const ktmcore::session::World& w,const Reach& where,const Waiting& waiting)const{
+        if(signals_.craft_silver<=0||!crafting()||!where.any||!trade_silver()||!config_->flag("mount_exchange")||!exchange_off_.empty())
+            return std::nullopt;
+        const int units=exchange_units(signals_.craft_silver,spare(w,"bound_silver",waiting),w.character.role.number(47),key("mount_exchange_prestige_keep"));
+        const auto npc=units>0?exchange_npc(w,where):std::nullopt;
+        if(!npc)return std::nullopt;
+        Job j;j.kind=Job::Kind::exchange;j.map=npc->map;j.npc=npc->npc;
+        j.amount=units*kExchangeUnit;j.selections={kExchangeMenu,kExchangeChoice*units};
+        return j;
+    }
     // Chủ Thương Hội gần nhất trong tầm: NPC giao nhiệm vụ Thương Hội.
     std::optional<c::NpcSpot> exchange_npc(const ktmcore::session::World& w,const Reach& where)const{
         std::set<int> codes;
@@ -851,13 +872,15 @@ class GearOutfitter final : public Outfitter {
             }
             return done[step]=j;
         };
-        // Đổi bạc mua ngựa: một lần, sau mọi bước mua cho sức mạnh, trước đồ danh vọng và cường hóa.
+        // Đổi bạc mua ngựa, rồi mua nguyên liệu chế: một lần, sau mọi bước mua cho sức mạnh, trước đồ danh vọng và cường hóa.
         bool exchanged=false;
         auto exchange=[&]()->std::optional<Job>{
             if(probing_||std::exchange(exchanged,true))return std::nullopt;
             for(auto buy:{GearStep::weapon,GearStep::empty_slot,GearStep::upgrade})
                 if(auto b=run(buy);b&&b->kind==Job::Kind::buy)return std::nullopt;
-            return plan_exchange(w,rows,who,where_for(GearStep::empty_slot),waiting);
+            const auto& reach=where_for(GearStep::empty_slot);
+            if(auto x=plan_exchange(w,rows,who,reach,waiting))return x;
+            return plan_craft_exchange(w,reach,waiting);
         };
         for(auto step:gear_steps(config_->list("gear_steps"))){
             std::optional<Job> j;
@@ -1195,7 +1218,7 @@ class GearOutfitter final : public Outfitter {
             proof=after>=p.before+p.gain;
             if(proof){
                 evidence="server exchange amount="+std::to_string(p.gain)+";silver="+std::to_string(after);
-                std::cout<<"main-mount=EXCHANGED amount="<<p.gain<<" silver="<<after<<" prestige="<<w.character.role.number(47)<<"\n"<<std::flush;
+                std::cout<<(job_&&job_->slot==kHorse?"main-mount":"main-outfit")<<"=EXCHANGED amount="<<p.gain<<" silver="<<after<<" prestige="<<w.character.role.number(47)<<"\n"<<std::flush;
             }else if(dialogs_.fresh(p.serial,p.actor,view.session)){
                 // Đổi được thì server đóng hội thoại; mở hội thoại khác là lời từ chối (FirmTaskManager.cs:565-596).
                 (void)close(io.finish,c::RequestPhase::rejected,"server refused exchange");
@@ -1248,7 +1271,7 @@ public:
     }
     // Thiếu thức ăn, bình (luật tiền), nhiệm vụ săn, quái quá sức (dịp weak): bộ não điền mỗi nhịp.
     void set_signals(const OutfitSignals& signals)override{
-        if(signals.supplies_short!=signals_.supplies_short)cached_valid_=probe_valid_=false;
+        if(signals.supplies_short!=signals_.supplies_short||signals.craft_silver!=signals_.craft_silver)cached_valid_=probe_valid_=false;
         signals_=signals;
     }
     [[nodiscard]] bool wants_turn(const GameIo& io)const override{

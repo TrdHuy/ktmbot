@@ -181,6 +181,16 @@ void main_quest(){
         r.squad.team(2,true,500);r.w.now=41*minute;r.beat(3);
         check(r.squad.passes==std::vector<I>{18}&&r.hunter.party_fights()==0,"2 người, cần 4: nhường đội trưởng, không đánh ở vòng đầu");
     }
+    {   // Để trùm lại rồi đi farm (KiemTheMobile#331): vào lại chưa đo được tốc độ, hoặc lên cấp mà vẫn thiếu, thì vẫn là kẹt trùm và vẫn có hẹn từ đầu giờ.
+        Rig r;r.stuck();const auto shelved=[&](const std::string& when){
+            r.beat(3);r.w.now=20*minute;r.beat();check(!r.meeting()&&!r.ready()&&r.quest->power_need(),when+": ngoài giờ vẫn để lại");
+            r.expect({"Để lại Vô Ưu Tử (418)","lập đội sau"},when);
+            r.w.now=31*minute;r.quest->set_power(r.full);check(r.meeting()&&r.ready(),when+": đúng giờ thì đi gom đội");
+        };
+        r.full.rate=0;shelved("chưa đo tốc độ");
+        Rig up;up.stuck();up.full.mark=mark(33);up.full.rate=320;up.beat(3);up.w.now=31*minute;up.quest->set_power(up.full);
+        check(up.hunter.goals.size()==1&&up.meeting(),"lên cấp mà vẫn quá sức: không đánh một mình lại, vẫn đi gom đội");
+    }
     {   // Đủ người: chờ nhau ở trùm rồi mới đánh; thua thì không đánh lại y như cũ.
         Rig r;r.stuck();r.w.now=41*minute;r.squad.team(4,true,300);r.squad.seen.members[3].at={5000,300};r.boss(111150);r.stand(320,300);r.beat(5);
         check(r.hunter.party_fights()==0&&r.squad.passes.empty()&&r.meeting(),"còn người chưa tới: chờ");

@@ -242,6 +242,18 @@ Tiêu chí xong: `tests/kill_time_criteria_test.cpp` (`module_gameplay_combat_ki
 
 Tiêu chí xong: phần "Đánh theo đội" trong `tests/kill_time_criteria_test.cpp`.
 
+### Farm Tinh Anh, Thủ Lĩnh (contract KiemTheMobile#331)
+
+Chỉ khi `HuntGoal::elite` bật; mọi mục tiêu khác vẫn không bao giờ nhắm Tinh Anh, Thủ Lĩnh.
+
+- Con cùng mã quái, trường 17 của `MonsterData` là 1 hoặc 2, đang trong bãi: đánh nó trước, xong mới đánh con thường.
+- Vẫn mốc `hunt_max_kill_ms`, tính theo máu thật của con đó. Quá mốc thì bỏ, cộng `HuntTally::held`, **không** coi là cả mã quái quá sức.
+- Trận Tinh Anh, Thủ Lĩnh có vào mẫu của `loss_rate` như con thường.
+- `HuntGoal::area`: chỉ chọn quái trong vòng `radius` của bãi cộng tầm đánh; hết quái thì đứng giữa bãi chờ hồi sinh, không đi bãi khác.
+- `tally().others`: số người chơi khác đứng trong bãi và có ra đòn trong 10 giây gần nhất.
+
+Tiêu chí xong: `tests/area_test.cpp` (CTest `module_gameplay_combat_area`), danh sách ở `activities/AGENTS.md`.
+
 ## Kiểm nội lực trước khi ra đòn (contract nội lực)
 
 Ca chạy thật (PR #81, nghiệm thu config hành vi, bot `ktb01d764f1`): tắt "Tự ăn" với `potion_mp_percent = 0`, nội lực

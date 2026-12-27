@@ -12,6 +12,13 @@ Bãi quái trống mà bot đang đi tìm quái đi lạc thì cột Trạng th�
 
 Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và `mount` trong `/api/state`) ghi còn thiếu bao nhiêu và đang chờ gì. Lấy từ dòng `main-mount=NEED` mới nhất trong log worker; `main-mount=READY` thì xóa.
 
+**Farm và luyện nghề** (contract KiemTheMobile#331). Dưới trạng thái của mỗi bot, và `train`, `craft` trong `/api/state`, `null` khi chưa có dòng log:
+
+- "Farm Tinh Anh: <tên map>, quái cấp 15, bãi 42. Bình hôm nay 3/10." Hoặc "Farm quái cấp 55 lấy kinh nghiệm." Lấy từ `train=SPOT`, `train=STATE` mới nhất;
+  mất khi bot chuyển hoạt động.
+- "Tinh lực 120, hoạt lực 85. Vũ khí 10, Phòng cụ 10, Trang sức 9, Khoáng 12, Da 10." Lấy từ `craft=POINTS`. Tên nghề lấy từ `LifeSkill.xml`.
+- "Chờ điểm", "Thiếu bạc thường", "Túi đầy" từ `craft=WAIT`.
+
 ## Cài đặt
 
 1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.
@@ -40,6 +47,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `idle_seconds` | Cảnh báo khi bot đang chơi mà không có thao tác chơi nào lâu hơn số giây này, mặc định 300. Ăn và uống bình không tính là chơi. Biết lý do bị chặn thì cảnh báo ghi luôn lý do và từ lúc nào |
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
 | `tasks_file`, `maps_file` | File `SystemTasks.xml` và `MapConfig.xml` để hiện tên nhiệm vụ, tên map (không bắt buộc) |
+| `skills_file` | File `LifeSkill.xml` để hiện tên nghề (không bắt buộc; thiếu thì hiện mã nghề) |
 | `web_client_dir` | Thư mục bản web của ktmcli (`scripts/export_web.py`). Có thì dashboard phục vụ ở `/game/` và bật nút **Xem trong game** (không bắt buộc) |
 | `content_origin` | URL dịch vụ content (không có CORS). Có thì dashboard chuyển `GET /content/<đường dẫn>` tới đó và trang xem đặt `window.ktmOrigin` |
 | `web_globals` | Biến `window` thêm cho trang xem, nếu bản web cần (không bắt buộc) |

@@ -119,6 +119,10 @@ int main() {
         {"chưa chế", "economy.craft", "recipe=1;item=128;have=2;want=3;materials=40*3", {.bag = {food, {41, 40, 3}}}, P::rejected},
         {"mất nguyên liệu chưa có đồ", "economy.craft", "recipe=1;item=128;have=2;want=3;materials=40*3", {.bag = {food, {41, 40, 1}}}, P::indeterminate},
         {"chế, ý định cũ thiếu materials", "economy.craft", "recipe=1;item=128;have=2;want=3", {.bag = {food}}, P::indeterminate},
+        {"đã uống bình", "economy.drink", "item=128;before-count=3;gather=0;make=5", {.bag = {food}}, P::confirmed},
+        {"chưa uống bình", "economy.drink", "item=128;before-count=2;gather=0;make=5", {.bag = {food}}, P::rejected},
+        {"đã mở rương", "economy.open", "item=301;before-count=1;got=265;got-before=0", {.bag = {{50, 265, 10}}}, P::confirmed},
+        {"chưa mở rương", "economy.open", "item=301;before-count=1;got=265;got-before=0", {.bag = {{50, 301, 1}}}, P::rejected},
         // Nhiệm vụ
         {"đã nhận", "main.quest.accept", "task=137;map=1;db=0", {.active = {{900, 137}}}, P::confirmed},
         {"chưa nhận", "main.quest.accept", "task=137;map=1;db=0", {.done = {136}}, P::rejected},

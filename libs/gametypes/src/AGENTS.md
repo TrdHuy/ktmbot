@@ -364,3 +364,17 @@ không mở hội thoại: `:OnUse` gọi thẳng `Player.RemoveItem(player, ite
 `MonsterSpawn::max_hp` là `MaxHP` của quái trong `KT_Monster/Monsters.xml`, cho mọi loại quái; thiếu hoặc hỏng thì 0 (chưa biết), không
 làm hỏng việc nạp. Hải Tặc dùng để ước lượng số người cần. Tiêu chí xong:
 `src/tests/monster_hp_load_test.cpp` (CTest `gamedata_monster_hp`).
+
+## Bình tinh lực, hoạt lực và rương (KiemTheMobile#331)
+
+`src/item_use.hpp` đọc script của vật phẩm, `load_item_use` (`load.cpp`) ghép với `ListExtPram` rồi đặt vào `ItemDef::energy`, `ItemDef::opens`. Hiểu ba dạng:
+
+- Bình, điểm trong `ListExtPram`: `:OnUse` gọi `Player.AddCurGatherPoint` (tinh lực), `Player.AddMakePoint` (hoạt lực) với `item:GetExtParam(n)`.
+- Bình, điểm theo cấp vật phẩm: số điểm là `<bảng>[item:GetItemLevel()]`, bảng là hằng ở đầu file. Trần mỗi ngày là số so với `Player.GetValueOfDailyRecore`.
+- Rương: `:OnSelection` gọi `Player.FindItemID(...)` rồi `Player.AddItemLua(...)` với bốn số và số lượng đều từ `item:GetExtParam(n)`.
+
+Bình và rương phải tự mất khi dùng (`Player.RemoveItem` của chính nó). Dạng khác thì để 0, không đoán: cộng trong vòng lặp hay điều kiện lạ, điểm là biểu thức,
+có đếm trong ngày mà không đọc được trần, hằng bị gán lại. Món trong rương là món **đầu tiên theo thứ tự server nạp file** khớp cả bốn số, như
+`ItemManager.TotalItem`; thiếu tham số thì là -1 như `GetExtParam`.
+
+Test: `gamedata_item_use_script` (các dạng script), `gamedata_b4` (nạp cả bộ config nhỏ), `gamedata_energy_real_config` (config thật).
