@@ -178,9 +178,9 @@ void mounted_clock(){   // Lên xuống ngựa giữa các lần đánh: không 
     Sim f;f.power=155;f.skills(20,1);
     for(I id=1;id<=3;++id){f.mob(id,{1060,1000},mob_hp,mob_heal);f.until([&]{return f.mobs[id].dead;},120);}
     f.until([]{return false;},2);const auto rate=f.h->usual_rate();CHECK(rate>0,"đủ mẫu thì có tốc độ chung");
-    f.skills(20,2);f.away(1);CHECK(f.h->usual_rate()==rate,"lên ngựa: số đo vẫn còn");
+    f.skills(20,2);f.step();CHECK(f.h->usual_rate()==rate,"lên ngựa: số đo vẫn còn");
     Sim x;x.skills(20,1);x.mob(1,{1060,1000},100000,3000);double fought=0;
-    while(!x.refused&&fought<600){x.until([&]{return x.refused>0;},12);fought+=12;if(!x.refused){x.skills(20,2);x.away(40);x.skills(20,1);}}
+    while(!x.refused&&fought<600){x.until([&]{return x.refused>0;},12);fought+=12;if(!x.refused){x.skills(20,2);x.step();x.away(40);x.skills(20,1);x.step();}}
     check(x.refused&&fought<=150,"vẫn cộng dồn các lần đánh cùng một con, đã đánh "+std::to_string(fought)+"\n"+x.state());
 }
 // Sát thương từng đòn của ktt3132d03 vào con thứ 38, 15:22:07 tới 15:22:27; đòn bị con khác chắn ghi là 0.
