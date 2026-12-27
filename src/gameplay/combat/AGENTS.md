@@ -240,7 +240,7 @@ Tiêu chí xong: `tests/kill_time_criteria_test.cpp` (`module_gameplay_combat_ki
 - `team_rate()` là tốc độ của trận theo đội gần nhất, hạ được hay bị dừng.
 - Dòng `main-power=REFUSE` thêm `party=` trước `name=`.
 
-Tiêu chí xong: phần `KTMBOT_BOSS_PARTY_CRITERIA` trong `tests/kill_time_criteria_test.cpp`.
+Tiêu chí xong: phần "Đánh theo đội" trong `tests/kill_time_criteria_test.cpp`.
 
 ## Kiểm nội lực trước khi ra đòn (contract nội lực)
 

@@ -3,6 +3,7 @@
 #include "../contract/combat.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
+#include <sstream>
 #include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
 #include <cmath>
@@ -92,6 +93,7 @@ struct Fight {
         return double(w.now-from)/1000;
     }
 };
+struct Said{std::ostringstream text;std::streambuf* old=std::cout.rdbuf(text.rdbuf());~Said(){std::cout.rdbuf(old);}};
 void hunter(){
     {   // Con vừa sức: đánh hết.
         Fight f;f.spawn(2204,1200);check(f.hunt(2204)&&f.run(100)<100&&f.hp==0&&!f.h->too_strong(),"con vừa sức thì hạ được");
@@ -139,7 +141,6 @@ void hunter(){
         check(f.h->hunt({38,2205,1,0,0,"pirate 6000",true}),"nhận hải tặc");(void)f.run(60);
         check(!f.h->too_strong()&&f.hits>20,"special: không áp hunt_max_kill_ms");
     }
-#ifdef KTMBOT_BOSS_PARTY_CRITERIA
     // Đánh theo đội (KiemTheMobile#318): cùng mốc, nhưng không lẫn vào sức riêng của bot.
     const auto party=[](Fight& f,int id,int size){return f.h->hunt({38,id,1,0,0,"254",false,true,size});};
     {
@@ -154,7 +155,26 @@ void hunter(){
         check(f.h->team_rate()>0,"trận bị dừng vẫn cho số đo của đội");
         check(f.hunt(2205)&&!f.h->too_strong(),"một mình chưa từng đánh con đó: vẫn được đo riêng");
     }
-#endif
+    {   // Đã biết sức riêng không hạ nổi: đánh một mình bị từ chối, theo đội vẫn được đánh, xong rồi sức riêng không đổi.
+        Fight f;f.hunt(2204,20);for(int i=0;i<4;++i){f.spawn(2204,480);(void)f.run(60);}
+        const auto usual=f.h->usual_rate();f.spawn(2205,100000);
+        check(usual>0&&!f.hunt(2205)&&f.h->too_strong()->party==1,"một mình: tính trước là quá sức");
+        const int count=f.h->too_strong()->count;Said said;
+        check(party(f,2205,4)&&!f.h->too_strong(),"theo đội: không tính trước");(void)f.run(100);
+        const auto why=f.h->too_strong();
+        check(why&&why->party==4&&why->count==count+1&&why->usual==usual&&f.h->usual_rate()==usual,"số lần từ chối chỉ tăng; sức riêng không đổi");
+        check(said.text.str().find(" party=4 name=")!=std::string::npos,"log có party= trước name=");
+        check(!f.hunt(2205)&&f.h->too_strong()->party==1,"một mình: vẫn quá sức như trước trận theo đội");
+        check(said.text.str().find("party=1")==std::string::npos,"đánh một mình: dòng log như cũ");
+    }
+    {   // Đồng đội ra đòn cuối: vẫn có số đo của cả đội. Người rời giữa trận: đo tiếp, không đo lại từ đầu.
+        Fight f;f.spawn(2205,100000);check(party(f,2205,4),"nhận");(void)f.run(12);
+        check(party(f,2205,3),"còn ba người: đánh tiếp");const auto rest=f.run(100);
+        check(f.h->too_strong()&&f.h->too_strong()->party==3&&rest<16,"không đo lại từ đầu, dừng sau "+std::to_string(rest)+" s");
+        Fight g;g.spawn(2204,2000);check(party(g,2204,2),"nhận");(void)g.run(5);
+        g.hp=0;auto& mob=*g.w.receiver.world.population.monsters.at(g.actor);mob.set(9,0);(void)g.w.tick(*g.h,50);
+        check(g.h->team_rate()>100&&g.h->usual_rate()==0,"đồng đội hạ: tính trên cả trận");
+    }
 }
 }
 int main(){try{

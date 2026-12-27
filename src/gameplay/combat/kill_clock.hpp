@@ -25,6 +25,8 @@ public:
     [[nodiscard]] const KillRule& rule()const{return rule_;}
     [[nodiscard]] const std::optional<PowerMark>& mark()const{return mark_;}
     [[nodiscard]] std::optional<double> rate()const{return loss_rate(samples_);}
+    // Tốc độ mất máu trên cả trận gần nhất đủ probe_ms, hoặc đã kết thúc bằng quái chết, do ai hạ cũng được (#318); 0 khi chưa có.
+    [[nodiscard]] double last_rate()const{return last_rate_;}
     // Kết quả một đòn. own = false: con quái chết vì độc hoặc đạn của đòn trước (#271).
     void hit(std::int64_t actor,int map,int monster,std::int64_t before,std::int64_t after,std::uint64_t now,bool own=true);
     // Đòn không vào mục tiêu còn sống (KiemTheMobile#276): thời gian đó vẫn là đang đánh nó, hp là máu nó lúc này.
@@ -46,9 +48,10 @@ public:
     [[nodiscard]] bool overrun(int monster){return ++proofs_[monster].failed>=kKillSamplesMin;}
     void trial(int map,int monster);                  // đánh thử: quên lần từ chối và thời gian đã đánh
     [[nodiscard]] const TooStrong* refused(int map,int monster)const;
-    TooStrong refuse(int map,TooStrong why);          // map: HuntGoal::map; điền limit_ms, usual, count
+    TooStrong refuse(int map,TooStrong why);          // map: HuntGoal::map; điền limit_ms; count, usual do người gọi điền
 private:
     void forget_all();
+    void note(const Fight& f,std::uint64_t fought,std::int64_t hp);
     void add(Fight& f,std::uint64_t fought,std::int64_t hp,std::uint64_t now);
     KillRule rule_;std::string order_;std::optional<PowerMark> mark_;
     std::vector<KillSample> samples_;
@@ -57,6 +60,6 @@ private:
     std::map<int,Proof> proofs_;
     std::map<std::pair<int,int>,TooStrong> refused_;
     struct Dry {int map=0,monster=0;std::uint64_t ms=0,at=0;} dry_;
-    std::int64_t current_=0;int count_=0;bool changed_=false;
+    std::int64_t current_=0;bool changed_=false;double last_rate_=0;
 };
 } // namespace ktmbot::gameplay::combat

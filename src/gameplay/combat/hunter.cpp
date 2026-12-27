@@ -73,12 +73,16 @@ class BasicHunter final : public Hunter {
     int kills_=0;
     // Tối đa bao lâu một con (#298): đo, tính trước, dừng khi quá sức. world_: trạng thái server của nhịp gần nhất, để hunt() biết bot vừa
     // mạnh lên (hunt không nhận GameIo).
-    KillClock clock_;
+    // Trận theo đội (#318) có đồng hồ riêng: không ghi gì vào số đo sức riêng của bot. refusals_: TooStrong::count, chung cho cả hai.
+    KillClock solo_,team_;int refusals_=0;
+    static bool with_party(const HuntGoal& goal){return goal.party>1;}
+    KillClock& clock(){return goal_&&with_party(*goal_)?team_:solo_;}
+    const KillClock& clock()const{return goal_&&with_party(*goal_)?team_:solo_;}
     std::optional<TooStrong> too_strong_;
     mutable const ktmcore::session::World* world_=nullptr;
     // Contract trang-bi-theo-cap (Hunter::fight_ms): mục tiêu đang đánh và lúc server nhận đòn đầu vào nó.
     std::int64_t fight_target_=0;std::uint64_t fight_start_=0;
-    void end_fight(){fight_target_=0;fight_start_=0;clock_.pause();}
+    void end_fight(){fight_target_=0;fight_start_=0;solo_.pause();team_.pause();}
     int low_skill_=0;   // kỹ năng đứng đầu đang thiếu tài nguyên đã log main-hunt=LOW (0: không có)
     bool moving_=false,failed_=false;
     std::optional<geo::Position> chase_to_;   // đích đang đi tới quái (để đổi đích giữa đường như client đuổi)
@@ -205,7 +209,7 @@ class BasicHunter final : public Hunter {
         const bool shut=goal_&&!goal_->special;const auto* in=shut?shut_at(map,goal_->monster,here):nullptr;
         const bool inside=in&&(here-in->at).length()+arrival_tolerance()<in->radius;
         const auto strong=std::erase_if(monsters,[&](const geo::Monster& m){
-            return clock_.skipped(m.id,now)||(shut&&(inside||shut_at(map,goal_->monster,m.point)));});   // #298, #276
+            return clock().skipped(m.id,now)||(shut&&(inside||shut_at(map,goal_->monster,m.point)));});   // #298, #276
         return strong+std::erase_if(monsters,[&](const geo::Monster& m){
             const auto it=unreachable_.find(m.id);
             if(it==unreachable_.end())return false;
@@ -414,7 +418,7 @@ class BasicHunter final : public Hunter {
     }
     void sync_power(){
         if(!world_)return;
-        if(auto m=mark_of(*world_))clock_.power(std::move(*m));
+        if(auto m=mark_of(*world_))solo_.power(std::move(*m));
     }
     std::int64_t config_hp(int map,int monster)const{
         for(const auto& s:data_->spawns(monster))if((map<=0||s.map==map)&&s.max_hp>0)return s.max_hp;
@@ -430,13 +434,15 @@ class BasicHunter final : public Hunter {
     // Mục tiêu quá sức: ghi lại, thôi săn. hunt cùng mục tiêu trả false tới khi mạnh lên, đổi mốc hoặc đánh thử.
     void give_up(const HuntGoal& goal,int map,TooStrong why,std::int64_t hp_left){
         why.map=map;why.monster=goal.monster;
-        too_strong_=clock_.refuse(goal.map,why);
+        why.party=std::max(1,goal.party);why.usual=usual_rate();why.count=++refusals_;
+        too_strong_=(with_party(goal)?team_:solo_).refuse(goal.map,why);
         const auto& t=*too_strong_;
         static constexpr const char* names[]={"forecast","slow","healing","limit","defeat"};
         const auto missing=std::max<std::int64_t>(0,std::int64_t(std::ceil(double(t.hp)*1000/double(t.limit_ms)-t.rate)));
         std::cout<<"main-power=REFUSE task="<<quest_id(goal.why)<<" monster="<<t.monster<<" map="<<t.map<<" why="<<names[int(t.why)]<<" hp="<<t.hp<<" rate="<<std::llround(t.rate)
-                 <<" need-ms="<<t.need_ms<<" limit-ms="<<t.limit_ms<<" fought-ms="<<t.fought_ms<<" hp-left="<<hp_left<<" short-dps="<<missing
-                 <<" name="<<monster_name(t.map,t.monster)<<"\n"<<std::flush;
+                 <<" need-ms="<<t.need_ms<<" limit-ms="<<t.limit_ms<<" fought-ms="<<t.fought_ms<<" hp-left="<<hp_left<<" short-dps="<<missing;
+        if(t.party>1)std::cout<<" party="<<t.party;
+        std::cout<<" name="<<monster_name(t.map,t.monster)<<"\n"<<std::flush;
         say_too_strong();drop_goal();
     }
     void say_too_strong(){
@@ -447,17 +453,17 @@ class BasicHunter final : public Hunter {
     // Một con riêng lẻ nhiều máu hơn quái thường cùng mã (Tinh Anh), hoặc một con xui của loại đã hạ được: chỉ bỏ con đó, chọn con khác.
     bool elite(std::int64_t hp,int map)const{const auto usual=config_hp(map,goal_->monster);return usual>0&&hp>usual;}
     TickResult skip_one(const GameIo& io,std::int64_t actor,std::int64_t hp,std::uint64_t need,std::uint64_t until=KillClock::forever){
-        std::cout<<"main-power=SKIP task="<<quest_id(goal_->why)<<" actor="<<actor<<" monster="<<goal_->monster<<" hp="<<hp<<" need-ms="<<need<<" limit-ms="<<clock_.rule().limit_ms
+        std::cout<<"main-power=SKIP task="<<quest_id(goal_->why)<<" actor="<<actor<<" monster="<<goal_->monster<<" hp="<<hp<<" need-ms="<<need<<" limit-ms="<<clock().rule().limit_ms
                  <<" name="<<monster_name(int(world_->character.role.number(12)),goal_->monster)<<"\n"<<std::flush;
-        clock_.skip(actor,until);target_.denied(geo::ActorId(actor));end_fight();next_=io.now_ms;
+        clock().skip(actor,until);target_.denied(geo::ActorId(actor));end_fight();next_=io.now_ms;
         if(moving_&&mover_.walking())mover_.cancel();
         return TickResult::working;
     }
     // Trước khi đánh: tính bằng máu thật của con vừa chọn. nullopt: được đánh.
     std::optional<TickResult> forecast(const GameIo& io,int map,const geo::Monster& mob){
-        if(goal_->special||goal_->trial||clock_.fight(mob.id))return {};
-        const auto rate=clock_.rate();const auto need=kill_need_ms(mob.hp,rate);
-        if(may_start(need,clock_.rule()))return {};
+        if(goal_->special||goal_->trial||with_party(*goal_)||clock().fight(mob.id))return {};
+        const auto rate=clock().rate();const auto need=kill_need_ms(mob.hp,rate);
+        if(may_start(need,clock().rule()))return {};
         if(elite(mob.hp,map))return skip_one(io,mob.id,mob.hp,*need);
         TooStrong why;why.hp=mob.hp;why.rate=*rate;why.need_ms=*need;
         give_up(*goal_,map,why,mob.hp);
@@ -465,15 +471,15 @@ class BasicHunter final : public Hunter {
     }
     // Đang đánh: xét lại từ máu quái giảm thật. nullopt: đánh tiếp.
     std::optional<TickResult> review_fight(GameIo& io){
-        if(!goal_||goal_->special||!clock_.current())return {};
-        const auto actor=clock_.current();const auto look=clock_.outlook();
+        if(!goal_||goal_->special||!clock().current())return {};
+        const auto actor=clock().current();const auto look=clock().outlook();
         if(look.verdict==KillVerdict::go)return {};
-        const auto& f=*clock_.fight(actor);
+        const auto& f=*clock().fight(actor);
         if(only_missed(f,look))return leave_place(io);
-        if(elite(f.hp,f.map))return skip_one(io,actor,f.hp,look.total_ms);
-        if(clock_.proven(f)){   // con xui: đánh tiếp tới mốc, hết mốc mới bỏ riêng nó
-            if(f.points.back().fought_ms<clock_.rule().limit_ms)return {};
-            if(!clock_.overrun(f.monster))return skip_one(io,actor,f.hp,look.total_ms,now_+shut_ms);
+        if(!with_party(*goal_)&&elite(f.hp,f.map))return skip_one(io,actor,f.hp,look.total_ms);
+        if(!with_party(*goal_)&&clock().proven(f)){   // con xui: đánh tiếp tới mốc, hết mốc mới bỏ riêng nó
+            if(f.points.back().fought_ms<clock().rule().limit_ms)return {};
+            if(!clock().overrun(f.monster))return skip_one(io,actor,f.hp,look.total_ms,now_+shut_ms);
         }
         TooStrong why;why.why=look.verdict==KillVerdict::slow?PowerWhy::slow:look.verdict==KillVerdict::healing?PowerWhy::healing:PowerWhy::limit;
         why.hp=f.hp;why.rate=look.rate;why.need_ms=look.total_ms;why.fought_ms=f.points.back().fought_ms;
@@ -522,11 +528,11 @@ class BasicHunter final : public Hunter {
         s.why="đánh mãi không trúng "+named(goal_->monster)+(foe?" vì bị "+named(int(io.view.server_state->population.monsters.at(guard_.id)->number(11)))+
             " chắn":"")+" ở map "+std::to_string(map)+" ("+std::to_string(int(s.at.x))+", "+std::to_string(int(s.at.y))+"), lát nữa thử lại";
         std::cout<<"main-hunt=STUCK monster="<<goal_->monster<<" blocked-by="<<guard_.id<<" map="<<map<<" x="<<int(s.at.x)<<" y="<<int(s.at.y)
-                 <<" casts="<<guard_.casts<<" dry-ms="<<clock_.dry_ms(goal_->monster)<<" retry-ms="<<pause<<" task="<<task()<<"\n"<<std::flush;
+                 <<" casts="<<guard_.casts<<" dry-ms="<<clock().dry_ms(goal_->monster)<<" retry-ms="<<pause<<" task="<<task()<<"\n"<<std::flush;
         std::erase_if(shut_,[&](const Shut& x){return now_>=x.until;});
         for(auto& x:shut_)if(x.monster==s.monster)x.until=std::max(x.until,s.until);
         shut_.push_back(std::move(s));
-        clock_.trial(goal_->map,goal_->monster);   // quay lại thì đo từ đầu: lúc bị chắn không nói lên sức của bot
+        clock().trial(goal_->map,goal_->monster);   // quay lại thì đo từ đầu: lúc bị chắn không nói lên sức của bot
         guard_={};target_.reset();end_fight();search_.reset();seeking_=false;wait_until_=0;last_block_.clear();next_=io.now_ms;
         const auto why=closed(*goal_);
         return why.empty()?TickResult::working:rest(io,why);
@@ -559,15 +565,15 @@ class BasicHunter final : public Hunter {
     // Không trúng con nào quá lâu: hết cách đổi chỗ thì sau hai lần hunt_probe_ms, còn đang dời thì hunt_max_kill_ms.
     std::optional<TickResult> review_misses(GameIo& io){
         if(!goal_||goal_->special||!io.view.fresh_for(io.view.session)||role_dead(io.view))return {};
-        const auto& rule=clock_.rule();const auto dry=clock_.dry_ms(goal_->monster);
+        const auto& rule=clock().rule();const auto dry=clock().dry_ms(goal_->monster);
         if(dry<(guard_.cornered&&guard_.aside?std::min(2*rule.probe_ms,rule.limit_ms):rule.limit_ms))return {};
         return leave_place(io);
     }
     // Quá mốc vì đòn trượt chứ không vì quái khỏe: đang trượt liền, hoặc bỏ thời gian trượt ra thì vừa sức.
     bool only_missed(const KillClock::Fight& f,const KillOutlook& look)const{
-        if(clock_.dry_ms(f.monster)>=clock_.rule().probe_ms)return true;
+        if(clock().dry_ms(f.monster)>=clock().rule().probe_ms)return true;
         return f.wasted&&look.total_ms&&f.fought>f.wasted&&
-            double(look.total_ms)*double(f.fought-f.wasted)/double(f.fought)<=double(clock_.rule().limit_ms);
+            double(look.total_ms)*double(f.fought-f.wasted)/double(f.fought)<=double(clock().rule().limit_ms);
     }
     static constexpr int horse_slot=10;   // GoodsData.Using của ngựa: lên xuống ngựa không phải mạnh lên
     bool unresolved(const contracts::FinishIntent& finish,std::string reason="mainline lost receipt; no replay"){
@@ -1004,7 +1010,7 @@ class BasicHunter final : public Hunter {
         struck(p,view,now,state=="alive");
         if(state=="alive"){
             measure(p,true,false);
-            if(goal_&&!goal_->special)clock_.miss(p.actor,p.map,goal_->monster,hp,now);
+            if(goal_&&!goal_->special)clock().miss(p.actor,p.map,goal_->monster,hp,now);
         }
         if(state!="alive"){
             // Quái đã chết hoặc biến mất (bot khác kết liễu): chọn con khác.
@@ -1129,7 +1135,7 @@ class BasicHunter final : public Hunter {
             // Độc hoặc đạn của đòn trước của mình giết quái: vẫn là quái mình hạ, nhưng không phải nhờ đòn đang chờ (#271).
             if(p.hit.killed_earlier()){
                 ++kills_;attempts_=0;
-                clock_.hit(p.actor,map,goal_?goal_->monster:0,0,0,now,false);
+                clock().hit(p.actor,map,goal_?goal_->monster:0,0,0,now,false);
                 std::cout<<"main-hunt=KILLED-BY-EARLIER-CAST task="<<task()<<" target="<<p.actor<<" kills="<<kills_<<"\n"<<std::flush;
             }
             target_.confirmed_dead(p.attack.target,view.session);end_fight();
@@ -1153,7 +1159,7 @@ class BasicHunter final : public Hunter {
         p.dealt=std::max(p.dealt,std::int64_t(h.amount));measure(p,false,h.hp==0);
         rejections_=0;strikes_={};guard_.casts=0;guard_.fled=guard_.aside=false;guard_.front=guard_.focused=0;guard_.passed.clear();
         if(std::int64_t(p.attack.target)!=fight_target_){fight_target_=std::int64_t(p.attack.target);fight_start_=now;}
-        if(goal_&&!goal_->special)clock_.hit(p.actor,map,goal_->monster,p.attack.target_hp_before,h.hp,now);
+        if(goal_&&!goal_->special)clock().hit(p.actor,map,goal_->monster,p.attack.target_hp_before,h.hp,now);
         // Quái chết là có tiến triển: attempts_ tính cho từng mục tiêu (một con quái), không cộng dồn cả nhiệm vụ.
         // Cộng dồn thì nhiệm vụ cần nhiều con quái lâu chết (20 Cường Tặc, ~70 đòn mỗi con) hết trần giữa chừng, bot đứng yên.
         if(h.hp==0){target_.confirmed_dead(p.attack.target,view.session);++kills_;attempts_=0;end_fight();}
@@ -1168,17 +1174,19 @@ public:
     }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
         config_=std::move(config);
-        if(config_)clock_.configure({std::uint64_t(config_->integer("hunt_max_kill_ms")),std::uint64_t(config_->integer("hunt_probe_ms")),
-                                     int(config_->integer("hunt_kill_slack_percent"))},config_->choice("hunt_skill_order"));
+        if(config_)for(auto* c:{&solo_,&team_})
+            c->configure({std::uint64_t(config_->integer("hunt_max_kill_ms")),std::uint64_t(config_->integer("hunt_probe_ms")),
+                          int(config_->integer("hunt_kill_slack_percent"))},config_->choice("hunt_skill_order"));
     }
     bool hunt(const HuntGoal& goal)override{
         if(failed_||goal.monster<=0)return false;
-        if(goal_&&goal_->monster==goal.monster&&goal_->map==goal.map&&goal_->why==goal.why){
+        if(goal_&&goal_->monster==goal.monster&&goal_->map==goal.map&&goal_->why==goal.why&&with_party(*goal_)==with_party(goal)){
             const bool trial=goal_->trial;goal_=goal;goal_->trial=trial||goal.trial;return true;
         }
         if(pending_)return false;
         sync_power();
-        if(goal.trial)clock_.trial(goal.map,goal.monster);
+        if(with_party(goal))team_.trial(goal.map,goal.monster);   // mỗi trận theo đội đo từ đầu
+        else if(goal.trial)solo_.trial(goal.map,goal.monster);
         else if(!goal.special&&!allowed(goal))return false;
         if(const auto why=closed(goal);!why.empty()){if(goal_)drop_goal();too_strong_.reset();reason_=why;return false;}
         too_strong_.reset();
@@ -1188,9 +1196,9 @@ public:
     }
     // Đã từ chối mục tiêu này và chưa có gì đổi, hoặc máu trong config cho thấy quá lâu: không nhận, không đi tới.
     bool allowed(const HuntGoal& goal){
-        if(const auto* old=clock_.refused(goal.map,goal.monster)){too_strong_=*old;say_too_strong();drop_goal();return false;}
-        const auto hp=config_hp(goal.map,goal.monster);const auto rate=clock_.rate();const auto need=kill_need_ms(hp,rate);
-        if(may_start(need,clock_.rule()))return true;
+        if(const auto* old=solo_.refused(goal.map,goal.monster)){too_strong_=*old;say_too_strong();drop_goal();return false;}
+        const auto hp=config_hp(goal.map,goal.monster);const auto rate=solo_.rate();const auto need=kill_need_ms(hp,rate);
+        if(may_start(need,solo_.rule()))return true;
         TooStrong why;why.hp=hp;why.rate=*rate;why.need_ms=*need;
         give_up(goal,goal.map,why,hp);
         return false;
@@ -1205,9 +1213,10 @@ public:
         if(io.view.server_state)world_=io.view.server_state;
         now_=io.now_ms;
         auto m=io.view.server_state?mark_of(*io.view.server_state):std::nullopt;
-        return m?std::move(*m):clock_.mark().value_or(PowerMark{});
+        return m?std::move(*m):solo_.mark().value_or(PowerMark{});
     }
-    [[nodiscard]] double usual_rate()const override{return clock_.rate().value_or(0);}
+    [[nodiscard]] double usual_rate()const override{return solo_.rate().value_or(0);}
+    [[nodiscard]] double team_rate()const override{return team_.last_rate();}
     // Contract trang-bi-theo-cap: từ đòn đầu server nhận vào mục tiêu hiện tại; 0 khi không đánh mục tiêu nào.
     [[nodiscard]] std::uint64_t fight_ms(std::uint64_t now_ms)const override{
         return fight_start_&&now_ms>fight_start_&&!(goal_&&goal_->special)?now_ms-fight_start_:0;
@@ -1228,12 +1237,12 @@ public:
         if(view.fresh_for(view.session)&&!contracts::same_authority(bound_,view.session)){
             bound_=view.session;wait_until_=0;seeking_=false;search_.reset();cooldowns_.clear();cast_at_.clear();target_.reset();end_fight();resync_actor_=0;
             unreachable_.clear();spawn_retry_=0;direct_logged_=-1;guard_={};results_until_=strike_at_=0;tail_.reset();single_.clear();
-            met_.clear();reckless_until_=0;avoided_.clear();clock_.new_session();
+            met_.clear();reckless_until_=0;avoided_.clear();solo_.new_session();team_.new_session();
         }
         if(view.fresh_for(view.session)){
             world_=view.server_state;sync_power();
             const auto& mobs=world_->population.monsters;
-            if(const auto mob=mobs.find(clock_.current());mob!=mobs.end()&&mob->second)clock_.see(mob->second->number(9),now);
+            if(const auto mob=mobs.find(clock().current());mob!=mobs.end()&&mob->second)clock().see(mob->second->number(9),now);
         }
         if(pending_)return tick_pending(io);
         if(const auto r=review_fight(io))return *r;
