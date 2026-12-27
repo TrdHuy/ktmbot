@@ -216,6 +216,19 @@ main-power=SKIP task=254 actor=<id> monster=418 hp= need-ms= limit-ms= name=
 
 Tiêu chí xong: `tests/kill_time_criteria_test.cpp` (`module_gameplay_combat_kill_time`).
 
+### Đánh theo đội (contract KiemTheMobile#318)
+
+`HuntGoal::party` lớn hơn 1 là đang đánh cùng đội. Quest đặt số này (`quest/AGENTS.md`, "Tự tổ đội hạ trùm chính tuyến").
+
+- Vẫn theo luật "Đang đánh", cùng mốc và cùng phần lố. Đo bằng máu trùm mất nên tự gồm sát thương của cả đội.
+- Đồng hồ riêng cho mỗi trận theo đội, không cộng dồn với lần đánh một mình.
+- Không ghi vào mẫu của `loss_rate`, `usual_rate`: không thì bot tưởng mình mạnh gấp mấy lần rồi quay lại đánh một mình.
+- Bị dừng thì `too_strong()` có `party` là số người của trận đó. Đánh một mình con đó sau này xét như chưa có trận theo đội.
+- `team_rate()` là tốc độ của trận theo đội gần nhất, hạ được hay bị dừng.
+- Dòng `main-power=REFUSE` thêm `party=` trước `name=`.
+
+Tiêu chí xong: phần `KTMBOT_BOSS_PARTY_CRITERIA` trong `tests/kill_time_criteria_test.cpp`.
+
 ## Kiểm nội lực trước khi ra đòn (contract nội lực)
 
 Ca chạy thật (PR #81, nghiệm thu config hành vi, bot `ktb01d764f1`): tắt "Tự ăn" với `potion_mp_percent = 0`, nội lực

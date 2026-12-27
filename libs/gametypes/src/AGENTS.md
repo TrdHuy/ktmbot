@@ -312,6 +312,8 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
   đi mua; Outfitter không tiêu tiền dư cho đồ danh vọng, cường hóa khi true.
 - `Hunter::fight_ms(now)`: đã đánh mục tiêu hiện tại bao lâu từ đòn đầu server nhận; 0 khi không đánh. Từ
   KiemTheMobile#298 không còn mở dịp `weak`; quái đánh quá lâu báo bằng `TooStrong` và `OutfitSignals::power_need`.
+- KiemTheMobile#318, đánh trùm theo đội: `HuntGoal::party`, `TooStrong::party`, `Hunter::team_rate`, `Squad::promote`, `Activity::meeting`. Đều có mặc định là "một mình", nên năng
+  lực và bản giả cũ không phải đổi. Luật ở `src/gameplay/quest/AGENTS.md`.
 - PR contract chỉ có khai báo và bản giữ chỗ trong cài đặt (`fight_ms` 0, `supplies_short` true, `set_signals` bỏ qua);
   PR cài đặt điền. Tiêu chí ở `src/gameplay/economy/AGENTS.md` mục "Thứ tự bước, dịp mua, luật tiền".
 - Cổng sẵn sàng (`ready_gate`): `OutfitSignals::hunt_task`, `OutfitSignals::points_pending` và

@@ -336,3 +336,11 @@ CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản clie
 - `activity=train` hiện là "Đang train" (hoạt động train có contract riêng).
 - `activity=none reason=too-strong` là bot không còn việc nào khác, kể cả train, và đang đứng ở thành: tô vàng, vì cần người vận hành quyết. Không báo là bot treo.
 - Tiêu chí xong: PR cài đặt thêm ca đọc các dòng trên vào `tests/dashboard_test.py`.
+
+## Đội hạ trùm chính tuyến (contract KiemTheMobile#318)
+
+- Cột Trạng thái hiện nguyên câu trong `status().reason`: đang tìm đội cho trùm nào, đã có mấy người, cần mấy, còn gom bao lâu; đang đi cùng đội của ai; đã giúp bao lâu.
+- Chi tiết lấy từ dòng `main-party=` gần nhất, định dạng ở `src/gameplay/quest/AGENTS.md`, mục "Tự tổ đội hạ trùm chính tuyến". Bỏ khi có `DISBAND`.
+- `main-party=LOSE` không tô đỏ: bot tự chờ đội mạnh hơn, không cần người vận hành.
+- Hai khóa `boss_party`, `boss_party_help_ms` tự hiện trên form nhờ schema.
+- Tiêu chí xong: PR cài đặt thêm ca đọc các dòng trên vào `tests/dashboard_test.py`.

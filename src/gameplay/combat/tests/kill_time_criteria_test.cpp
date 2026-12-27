@@ -139,6 +139,22 @@ void hunter(){
         check(f.h->hunt({38,2205,1,0,0,"pirate 6000",true}),"nhận hải tặc");(void)f.run(60);
         check(!f.h->too_strong()&&f.hits>20,"special: không áp hunt_max_kill_ms");
     }
+#ifdef KTMBOT_BOSS_PARTY_CRITERIA
+    // Đánh theo đội (KiemTheMobile#318): cùng mốc, nhưng không lẫn vào sức riêng của bot.
+    const auto party=[](Fight& f,int id,int size){return f.h->hunt({38,id,1,0,0,"254",false,true,size});};
+    {
+        Fight f;check(f.h->team_rate()==0,"chưa đánh theo đội trận nào");
+        for(int i=0;i<4;++i){f.spawn(2204,480);check(party(f,2204,3),"nhận trận theo đội");(void)f.run(60);check(f.hp==0,"hạ được");}
+        check(f.h->team_rate()>20&&f.h->usual_rate()==0,"có tốc độ của đội; sức riêng vẫn là chưa đo");
+    }
+    {
+        Fight f;f.spawn(2205,100000);check(party(f,2205,4),"nhận trùm theo đội");
+        const auto took=f.run(100);const auto why=f.h->too_strong();
+        check(why&&why->party==4&&why->why==W::slow&&took>=19&&took<=30,"cả đội vẫn quá lâu: dừng như đánh một mình, đã đánh "+std::to_string(took)+" s");
+        check(f.h->team_rate()>0,"trận bị dừng vẫn cho số đo của đội");
+        check(f.hunt(2205)&&!f.h->too_strong(),"một mình chưa từng đánh con đó: vẫn được đo riêng");
+    }
+#endif
 }
 }
 int main(){try{

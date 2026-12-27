@@ -40,6 +40,10 @@
         // Bộ não khi đó không chạy hoạt động (set_active(false), chỉ làm xong việc dở) và Outfitter; Survival, Looter
         // vẫn chạy trước. Thân hàm không đổi trạng thái.
         [[nodiscard]] virtual bool following(const GameIo& io) const = 0;
+        // KiemTheMobile#318: đi theo đội trưởng một nhịp dù follow_leader, follow_cross_map đang tắt, cho đội tự lập. Khoảng cách, đường đi,
+        // chờ thử lại như khi following. idle: đã ở gần, hoặc lúc này chưa tới được (lý do ở status().reason). Thôi gọi thì nhịp tick sau dừng Mover
+        // như khi thôi theo. Không đổi kết quả của following. Thân mặc định cho Follower giả của test.
+        virtual contracts::TickResult escort(GameIo& io) { (void)io; return contracts::TickResult::idle; }
     };
     [[nodiscard]] std::unique_ptr<Follower> make_follower(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                           FollowPorts ports);

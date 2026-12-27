@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 146 khóa trong 20 nhóm, `x-version` 15 (mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 148 khóa trong 20 nhóm, `x-version` 16 (mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -253,6 +253,20 @@ File chỉ còn `{}` thì xóa. Khóa lạ khác vẫn báo lỗi và dừng tr�
 
 Thứ tự triển khai: file cũ còn hai khóa này là file sai với schema 15 và bot sẽ báo `config_invalid`. Vì vậy dừng worker và manager, thay bản, chạy `behavior-migrate`, rồi mới bật lại.
 
+## Đội hạ trùm chính tuyến (KiemTheMobile#318, `x-version` 16)
+
+Luật ở `src/gameplay/quest/AGENTS.md`, mục "Tự tổ đội hạ trùm chính tuyến". Chỉnh được cho từng world, nhóm, bot, có hiệu lực ngay; đang trong trận thì đánh nốt.
+
+| Khóa | Nhóm | Kiểu | Mặc định | Lý do |
+|---|---|---|---|---|
+| `boss_party` | to_doi | boolean | `false` | Chưa thử thật. Bật cho một nhóm bot trước, đạt rồi mới đổi mặc định bằng PR riêng |
+| `boss_party_help_ms` | to_doi | integer 0–86400000 ms | `7200000` | Bot không kẹt trùm giúp tối đa 2 giờ trong 24 giờ; 0 là chỉ gọi đội cho mình |
+
+Dùng chung với đội Hải Tặc, không thêm khóa: `pirate_party_every_ms` (lệch nửa nhịp), `pirate_party_wait_ms`, `pirate_party_outing_ms`, `pirate_rally_ms`. Các khóa này có tác
+dụng với đội trùm cả khi `pirate_party` tắt. Mốc thời gian mỗi con vẫn là `hunt_max_kill_ms`.
+
+File ghi đè cũ không phải sửa.
+
 ## Hái vật (contract hái vật, `x-version` 5)
 
 Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrate.json` chỉ lên `x-version` 5 cùng schema (3 là của nhat-ky-bot, 4 của B5, merge trước). Hành vi
@@ -455,6 +469,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
 | `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel, 5, false, 3600000 |
 | `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | false, 0, cancel, 2, 3600000, 900000, 3600000, 20, 86400000; đội: false, 600000, 3600000, 600000, 3600000, 300000 |
+| `boss_party` `boss_party_help_ms` | to_doi | chưa có (mục "Đội hạ trùm chính tuyến") | false, 7200000 |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
 | `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:12-16` | true, 2, 5, bound, true |
 | `potion` | binh | `behavior.hpp:17` | true |
