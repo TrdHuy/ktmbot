@@ -545,6 +545,44 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(page.count('...powerText(b'), 2)
         self.assertIn("row.unit === 'ms'", page)   # ô nhập mili giây hiện số dễ đọc
 
+    def test_a_death_is_a_defeat(self):
+        # KiemTheMobile#308: why=defeat là bot đã chết khi đánh con đó, không nói thời gian; cùng câu với PowerWall::reason.
+        add_bot(self.db, 'a', 11)
+        at = lambda second, text: f'{text} at=2026-12-27T16:04:{second:02}.000+0700 bot=a'
+        text = lambda: self.bot('a')['power']['text']
+        self.write_log(at(1, 'main-power=REFUSE task=254 monster=2132 map=87 why=defeat hp=5770 rate=300 need-ms=19234 limit-ms=120000 fought-ms=9000 hp-left=3000 short-dps=0 name=Thiết Diều Tử'),
+                       at(1, 'main-power=UPGRADE task=254 monster=2132 count=1 lacking=1 why=defeat name=Thiết Diều Tử'))
+        self.assertEqual(text(), 'Thiết Diều Tử (2132) đã hạ bot. Đang nâng sức mạnh.')
+        shelve = 'main-power=SHELVE task=254 monster=2132 hp=5770 need-ms=19234 limit-ms=120000 short-dps={} changed=level:52>53 lacking={} why=defeat name=Thiết Diều Tử'
+        self.write_log(at(2, shelve.format(0, 0)), mode='a')
+        self.assertEqual(text(), 'Để lại Thiết Diều Tử (2132): đã hạ bot. Đã nâng: cấp 52 lên 53. Cần lên cấp, đồ hoặc cường hóa tốt hơn rồi mới quay lại.')
+        self.write_log(at(3, shelve.format(12, 1)), mode='a')
+        self.assertEqual(text(), 'Để lại Thiết Diều Tử (2132): đã hạ bot, còn thiếu 12 sát thương mỗi giây. Đã nâng: cấp 52 lên 53. '
+                                 'Cần lên cấp, đồ hoặc cường hóa tốt hơn rồi mới quay lại. Đang thiếu bình hoặc thức ăn, chưa mua được.')
+        # Dòng của bản mới với lý do khác vẫn đọc như trước.
+        self.write_log(at(4, 'main-power=UPGRADE task=254 monster=418 count=1 lacking=0 why=slow name=Vô Ưu Tử'), mode='a')
+        self.assertEqual(text(), 'Vô Ưu Tử (418) cần 20 giây để hạ, tối đa 2 phút. Đang nâng sức mạnh.')
+
+    def test_resting_after_too_many_deaths(self):
+        # KiemTheMobile#308: đủ revive_per_hour lần chết thì bot nghỉ ở thành; nói còn bao lâu, không báo là bot treo.
+        add_bot(self.db, 'a', 11)
+        add_intent(self.db, 'a', '1', 'b1.move', '', 'confirmed', age=400000)
+        now = time.time()
+        at = lambda ago, text: f'{text} at={datetime.fromtimestamp(now - ago).astimezone().isoformat(timespec="milliseconds")} bot=a'
+        stamp = lambda ago, text: re.sub(r'([+-]\d\d):(\d\d) bot=', r'\1\2 bot=', at(ago, text))
+        self.write_log(stamp(60, 'main-recovery=REST until-ms=600000'))
+        rest = self.bot('a')['rest']
+        self.assertAlmostEqual(rest['until'], (now + 540) * 1000, delta=1000)
+        warned = [x[1] for x in self.alerts() if x[0] == 'a']
+        self.assertEqual(len(warned), 1)
+        self.assertIn('đang nghỉ ở thành tới', warned[0])
+        self.write_log(stamp(1, 'main-step=QUEUED task=254 kind=hunt-cast monster=418 actor=1 skill=3'), mode='a')
+        self.assertIsNone(self.bot('a')['rest'])
+        self.write_log(stamp(700, 'main-recovery=REST until-ms=600000'))   # đã hết giờ nghỉ
+        self.assertIsNone(self.bot('a')['rest'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('restText(b'), 2)
+
     def test_party_trip_follows_the_last_line(self):
         # KiemTheMobile#318: dòng main-party= gần nhất thành câu ở cột Trạng thái; DISBAND thì bỏ.
         add_bot(self.db, 'a', 11)

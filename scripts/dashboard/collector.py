@@ -14,7 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from behavior import RAW, RAW_AFTER, craft_state, farming, follow, mount_need, party, searching, too_strong
+from behavior import RAW, RAW_AFTER, craft_state, farming, follow, mount_need, party, resting, searching, too_strong
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -148,6 +148,7 @@ class Log:
         self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
         self.power, self.activity = {}, {}   # bot -> quái quá sức theo nhiệm vụ; bot -> việc đang làm, có đang hết việc vì quá sức không (#298)
         self.party = {}   # bot -> chuyến đi hạ trùm cùng đội (#318)
+        self.rest = {}   # bot -> nghỉ ở thành vì chết nhiều, tới lúc nào (#308)
         self.train = {}   # bot -> đang farm ở đâu, bình hôm nay (#331)
         self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
@@ -217,6 +218,7 @@ class Log:
             self.selling.pop(match[1], None)
             self.power.pop(match[1], None)
             self.party.pop(match[1], None)
+            self.rest.pop(match[1], None)
             self.train.pop(match[1], None)
             self.craft.pop(match[1], None)
             self.activity.pop(match[1], None)
@@ -246,6 +248,11 @@ class Log:
                     was = self.power.get(owner, {}).get(task)
                     now['since'] = was['since'] if was and was['shelved'] == now['shelved'] and was['shown'] else int(at * 1000)
                 self.power[owner] = power
+            left = resting(text)
+            if left is not None:
+                self.rest[owner] = int(at * 1000) + left
+            elif 'kind=hunt-cast' in text:   # đánh lại rồi (vd. người vận hành nâng hạn mức): thôi nghỉ
+                self.rest.pop(owner, None)
             trip = party(self.party.get(owner, {}), text)
             if trip is not None:
                 self.party[owner] = {**trip, 'since': int(at * 1000)} if trip else {}
@@ -503,6 +510,8 @@ class Source:
                              'waiting': stuck} if power else None
             trip = worker.party.get(bot) if item['state'] == 'online' else None
             item['party'] = {'text': trip['text'], 'since': trip['since']} if trip else None
+            until = worker.rest.get(bot, 0) if item['state'] == 'online' else 0
+            item['rest'] = {'until': until} if until > time.time() * 1000 else None
             item['training'] = item['state'] == 'online' and chosen == 'train'
             item['train'] = worker.train.get(bot) if item['training'] else None
             item['searching'] = worker.searching.get(bot) if item['state'] == 'online' else None
@@ -779,6 +788,8 @@ class Source:
                 add('warn', 'Chưa được worker nào nhận', bot['id'])
             elif bot['state'] == 'online' and bot['power'] and bot['power']['waiting']:
                 add('warn', f"Không còn việc nào vừa sức, đang đứng chờ ở thành. {bot['power']['text']}", bot['id'])
+            elif bot['state'] == 'online' and bot['rest']:
+                add('warn', f"Chết nhiều lần trong một giờ, đang nghỉ ở thành tới {datetime.fromtimestamp(bot['rest']['until'] / 1000):%H:%M:%S %d/%m}", bot['id'])
             elif bot['state'] == 'online' and bot['played_at'] and now - bot['played_at'] > self.idle_seconds * 1000:
                 text = f"Không có thao tác chơi nào trong {int((now - bot['played_at']) / 60000)} phút (không tính ăn, uống)"
                 if bot['blocked']:
