@@ -73,6 +73,7 @@ private:
         std::string passing;int passes=0;std::uint64_t pass_at=0;
         std::uint64_t rally_since=0,waited=0,wait_at=0;
         int present=-1;std::pair<int,Round> led{0,Round::over};
+        std::set<int> ahead;                    // trùm mà đội trưởng nhường giữa trận dù đội đang hạ kịp: không phải thua
         std::set<std::int64_t> spent;           // các con đã đánh dở: thành viên không vào lại khi máu nó còn đang giảm
     };
 
