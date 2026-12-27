@@ -70,6 +70,7 @@ struct Rig {
     c::SessionIdentity id{"A","qa",17,2,3};
     std::vector<s::Frame> sent;
     std::vector<std::string> journal;   // "start", rồi phase khi đóng
+    std::vector<std::string> intents;   // mã ý định đã mở
     // Lần đóng mà nhật ký ý định thật không ghi được, theo đúng luật của Store::finish_gameplay_intent
     // (src/persistence/store.hpp): Evidence::server chỉ ghi indeterminate, hoặc confirmed/rejected kèm server_observed,
     // postcondition_verified và receipt không rỗng. Không ghi được thì ý định kẹt pending và bot bị khóa.
@@ -88,7 +89,7 @@ struct Rig {
     template<class F> auto with(F&& f){
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
-        const c::StartIntent start=[&](const c::ProtocolRequest&,const std::string&){journal.push_back("start");return true;};
+        const c::StartIntent start=[&](const c::ProtocolRequest& q,const std::string&){journal.push_back("start");intents.push_back(q.intent_id);return true;};
         const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string& receipt,bool){
             journal.push_back(phase(o.phase));
             const bool saved=o.phase==c::RequestPhase::indeterminate||
@@ -222,6 +223,28 @@ int main(){try{
         b.r.stand(18,55);b.run(1);b.lead();b.run(1);b.squad->leave();b.run(8);
         check(b.r.count(50025)==0&&!b.squad->status().busy,"map cấm rời: thôi bận");
     }
+#ifdef KTMBOT_BOSS_PARTY_CRITERIA
+    {   // KiemTheMobile#318: đội chỉ có 6 chỗ nên mời người cấp cao trước.
+        Bot b;b.r.stand(18,52);b.r.stand(19,58);b.run(1);b.lead();b.run(1);
+        check(b.r.count(50016)==1&&b.r.body(50016).find("19")!=std::string::npos,"mời người cấp 58 trước người cấp 52");
+    }
+    {   // Nhường đội trưởng.
+        Bot b;check(!b.squad->promote(18),"chưa có đội: không nhường");
+        b.r.stand(18,55);b.run(1);b.lead();b.r.deliver({b.squad.get()},team_info(b.r.schema,5,17,{{17,"A"},{18,"P18"}}));b.run(1);
+        check(!b.squad->promote(99)&&b.r.count(50022)==0,"người ngoài đội: không nhường");
+        check(b.squad->promote(18),"nhận việc nhường");b.run(1);
+        check(b.r.count(50022)==1&&b.r.body(50022)=="18","gửi 50022 với role ID");
+        b.r.deliver({b.squad.get()},text(50022,"18:P18"));b.run(1);
+        check(b.view().in_team&&!b.view().leader&&!b.squad->status().busy&&b.r.unsaved==0,"server đổi đội trưởng: xong, vẫn ở trong đội");
+        check(!b.squad->promote(18),"không còn là đội trưởng: không nhường được nữa");
+    }
+    {   // Hai Squad của một bot (Hải Tặc và chính tuyến): mã ý định không trùng.
+        Bot a,b;b.squad=so::make_squad(std::make_shared<Data>());b.squad->set_behavior_config(cfg());
+        auto main=goal();main.why="main";check(b.squad->gather(main),"nhận việc gom đội");
+        a.r.stand(18,55);b.r.stand(18,55);a.run(1);b.run(1);
+        check(a.r.intents.size()==1&&b.r.intents.size()==1&&a.r.intents[0]!=b.r.intents[0],"mã ý định có SquadGoal::why");
+    }
+#endif
     {   // Mất kết nối giữa lúc ở đội: quên đội, đội cũ mà server còn giữ thì để yên.
         Bot b;b.r.stand(18,55);b.run(1);b.lead();b.run(1);
         b.squad->interrupted([](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;});

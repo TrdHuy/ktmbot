@@ -175,6 +175,17 @@ bận. `Squad` tự đọc gói 50016, không gọi `Team::snapshot()` vì hàm 
 
 Tiêu chí xong: `tests/squad_criteria_test.cpp` (CTest `module_gameplay_social_squad_criteria`).
 
+### Thêm cho đội hạ trùm chính tuyến (contract KiemTheMobile#318)
+
+- **Mời người cấp cao trước**, cùng cấp thì role ID nhỏ trước. Áp dụng cho mọi đội do `Squad` lập, vì đội chỉ có 6 chỗ.
+- **`promote(role)`**: gửi 50022, thân là role ID. Xác nhận khi bảng đội đổi đội trưởng; quá `reply_ms` thì `rejected`, người gọi được gọi lại. Đổi xong thì
+  `view().leader` sai, `view().in_team` vẫn đúng. Log `squad=PROMOTE role= target= team=`.
+- **Hai `Squad` cùng lúc**: bộ não dựng một cái cho Hải Tặc, một cái cho chính tuyến. Mã ý định phải có `SquadGoal::why` để không trùng nhau, cũng không trùng với
+  `make_party`. Cái này đang có đội thì cái kia thấy là "đang ở đội khác".
+- **`Follower::escort`**: đi theo đội trưởng khi `follow_leader` tắt, sang map khác cũng theo khi `follow_cross_map` tắt. Mọi thứ khác như mục "Đi theo đội trưởng".
+
+Tiêu chí xong: phần `KTMBOT_BOSS_PARTY_CRITERIA` trong `tests/squad_criteria_test.cpp` và `tests/b6_criteria_test.cpp`.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp` (`Mover`), `libs/gametypes/src/contract/game_io.hpp`,

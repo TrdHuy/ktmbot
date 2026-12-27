@@ -191,6 +191,20 @@ bật/tắt nằm ở contract riêng, sau khi phân tích xong lửa trại tro
 Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/too_strong_test.cpp` với hoạt động giả: nối đủ các điểm trên; không có việc khác thì về thành một lần rồi đứng yên. Ca chọn và
 nhường train do PR train viết.
 
+## Đội hạ trùm chính tuyến (contract KiemTheMobile#318)
+
+Luật ở `quest/AGENTS.md`, mục cùng tên. Phần của bộ não:
+
+- Dựng `Squad` thứ hai cho chính tuyến, chuyển config, gói, mất kết nối cho nó như cái đầu. Nối `quest::Ports::escort` với `Follower::escort`.
+- **Có hẹn thì đi trước:** hoạt động nào `meeting(io)` thì được chọn trước `activity_order`, khi việc đang làm không bận. Hai hoạt động cùng có hẹn thì giữ cái đang chạy.
+  Sống sót, nhặt đồ vẫn chen được như thường.
+- `meeting` của hoạt động nào đúng thì `appointment(io)` cũng đúng: Outfitter giữ tiền và không mở lượt đi xa.
+- Đang ở đội do một trong hai `Squad` lập thì không chạy phần "theo đội trưởng" của `follow_leader`: hoạt động tự gọi `escort`.
+- `status().reason` của chính tuyến lên cột Trạng thái như câu "Để lại" của #298.
+
+Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/boss_party_test.cpp` với hoạt động, `Squad` và `Follower` giả: có hẹn thì chính tuyến chạy trước Nghĩa Quân dù
+`activity_order` để Nghĩa Quân đứng trước; việc đang bận thì chờ; hết hẹn thì trở lại thứ tự cũ; `escort` tới đúng `Follower`; hai `Squad` là hai đối tượng.
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.
