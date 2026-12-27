@@ -1,0 +1,39 @@
+#pragma once
+// Con quái một nhiệm vụ đang phải dừng vì quá sức (KiemTheMobile#298, AGENTS.md mục "Quái quá sức"). Không phải contract: chính tuyến và
+// Nghĩa Quân cùng dùng. Luật khi nào đánh lại là retry() trong contract/quest.hpp; lớp này nhớ trạng thái, ghi log và soạn câu cho người đọc.
+#include "contract/quest.hpp"
+#include <optional>
+#include <string>
+
+namespace ktmbot::gameplay::quest {
+class PowerWall {
+public:
+    // Đổi một trong ba khóa của luật 2 phút thì quên con đã để lại.
+    void configure(const contracts::BehaviorConfig& config);
+    // Bộ não đưa mỗi nhịp; xét lại con đang dừng. true: vừa được đánh lại.
+    bool set_power(const PowerState& power);
+    // Hunter vừa từ chối con quái của nhiệm vụ này.
+    void refuse(int task,const contracts::GameData& data,const TooStrong& fight);
+    // Nhiệm vụ task không còn là việc đang dở (task 0: không có việc nào), hoặc đã đủ mục tiêu.
+    void follow(int task,bool complete);
+    [[nodiscard]] int task()const{return state_==State::none?0:task_;}
+    [[nodiscard]] bool stopped()const{return state_==State::upgrade||state_==State::shelve;}
+    [[nodiscard]] bool upgrading()const{return state_==State::upgrade;}
+    [[nodiscard]] bool trial(int task)const{return state_==State::fight&&task==task_;}
+    [[nodiscard]] std::optional<TooStrong> need()const{return stopped()?std::optional(given_.fight):std::nullopt;}
+    [[nodiscard]] std::string reason()const;
+private:
+    enum class State {none,upgrade,shelve,fight};
+    void clear(const char* reason);
+    void log(const char* what,const std::string& fields)const;
+    [[nodiscard]] std::string changed()const;   // log: đã nâng gì từ lần bị từ chối đầu tiên
+    [[nodiscard]] std::string raised()const;    // như trên, cho người đọc
+    State state_=State::none;
+    int task_=0;
+    std::string name_;
+    GivenUp given_;
+    PowerMark first_;     // tình trạng sức mạnh ở lần bị từ chối đầu tiên
+    PowerState power_;
+    std::int64_t keys_[3]={-1,-1,-1};
+};
+} // namespace ktmbot::gameplay::quest

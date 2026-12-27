@@ -3,6 +3,7 @@
 // TaskDailyArmyManager.GetNpcDataQuest); săn giao Hunter, chế đồ giao Crafter. Không có code riêng cho từng nhiệm vụ, NPC
 // hay map.
 #include "daily_quest.hpp"
+#include "too_strong.hpp"
 #include <iostream>
 
 namespace ktmbot::gameplay::quest {
@@ -20,6 +21,7 @@ class Army final : public DailyQuest {
     bool crafting_=false;
     int crafting_task_=0;
     std::optional<int> done_today_,cancels_today_;
+    PowerWall wall_;   // con quái quá sức đang phải dừng (KiemTheMobile#298)
 
     TickResult drive_crafter(GameIo& io){
         const auto r=ports_.crafter->tick(io);
@@ -32,11 +34,17 @@ class Army final : public DailyQuest {
         const auto why="army "+std::to_string(q.id);
         switch(q.target){
         case QuestTarget::kill_monster:case QuestTarget::monster_drop: {
+            const auto give_way=[&]{wall_.refuse(q.id,*data_,*ports_.hunter.too_strong());release_hunter();result=TickResult::idle;return std::string();};
+            if(wall_.upgrading()){result=TickResult::idle;return {};}
+            if(wall_.stopped())return wall_.reason();   // đã nâng hết cỡ: như nhiệm vụ không làm được
+            if(hunting_&&ports_.hunter.too_strong())return give_way();
             const bool drop=q.target==QuestTarget::monster_drop;
             if(drop&&q.target_item<=0)return "nhiệm vụ "+std::to_string(q.id)+" rơi đồ thiếu vật phẩm mục tiêu";
             HuntGoal h{q.target_map>0?q.target_map:0,q.target_id,drop?0:q.target_count,drop?q.target_item:0,
                        drop?q.target_count:0,why};
+            h.trial=wall_.trial(q.id);
             if(!ports_.hunter.hunt(h)){
+                if(ports_.hunter.too_strong())return give_way();
                 const auto reason=ports_.hunter.status().reason;
                 return "không săn được quái "+std::to_string(q.target_id)+(reason.empty()?"":": "+reason);
             }
@@ -134,7 +142,25 @@ protected:
 public:
     Army(std::shared_ptr<const contracts::GameData> data,Ports ports)
         :DailyQuest("army","Nghĩa Quân",contracts::QuestKind::army,std::move(data),ports){}
-    [[nodiscard]] bool ready(const GameIo& io)const override{return available(io);}
+    // Đang nâng sức mạnh thì chưa sẵn sàng; đã để lại thì vẫn phải tới NPC để hủy (army_unfit), rồi tạm thôi như thường.
+    [[nodiscard]] bool ready(const GameIo& io)const override{return available(io)&&!wall_.upgrading();}
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
+        if(config)wall_.configure(*config);
+        DailyQuest::set_behavior_config(std::move(config));
+    }
+    void set_power(const PowerState& power)override{if(wall_.set_power(power))pause_until_=0;}
+    [[nodiscard]] std::optional<TooStrong> power_need()const override{return wall_.need();}
+    void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
+        DailyQuest::observe(frame,ev,io);
+        if(!wall_.task()||!io.view.server_state)return;
+        const auto* a=current();const auto* q=a?quest_of(a->task_id):nullptr;
+        wall_.follow(a?a->task_id:0,q&&a&&complete(*q,*a));
+    }
+    [[nodiscard]] CapabilityStatus status()const override{
+        auto out=DailyQuest::status();
+        if(wall_.stopped())out.reason=wall_.reason();
+        return out;
+    }
 };
 } // namespace
 

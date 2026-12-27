@@ -8,9 +8,6 @@ target_link_libraries(ktmbot_manager PRIVATE Threads::Threads OpenSSL::Crypto)
 if(BUILD_TESTING)
   add_test(NAME manager_http COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/manager_http_test.py"
            "$<TARGET_FILE:ktmbot-manager>" "${CMAKE_SOURCE_DIR}/config")
-  if(KTMBOT_KILL_TIME_CRITERIA)   # overrides_drop (KiemTheMobile#298); PR cài đặt bỏ cờ
-    set_tests_properties(manager_http PROPERTIES ENVIRONMENT "KTMBOT_KILL_TIME_CRITERIA=1")
-  endif()
   # Tiêu chí xong của contract bản config đang chạy (chạy ở mọi lần build).
   add_executable(ktmbot-manager-running-criteria-test tests/running_criteria_test.cpp)
   target_link_libraries(ktmbot-manager-running-criteria-test PRIVATE ktmbot_manager ktmbot_lib_gametypes)

@@ -6,7 +6,7 @@ Dashboard đọc file SQLite (chỉ đọc), log và `/proc`. Mọi lệnh cho b
 
 Cột Map (và `map` trong `/api/state`) là map mới nhất trong log worker: `async-bot-online`, `bot-session=login-ok`, `map-change` và `logout`. Sau khi khởi động lại, dashboard chỉ đọc 4 MiB cuối log; bot nào không có dòng map trong đó thì được tìm ngược một lần ở phần trước. Log không có thì lấy map trong biên nhận server.
 
-Bot đang chơi mà chính tuyến đứng yên thì cột Trạng thái (và `blocked` trong `/api/state`) ghi "Đang bị chặn", lý do và từ lúc nào. Lý do lấy từ dòng `main-quest=BLOCKED` và `main-hunt=UNREACHABLE` của bot đó trong log worker; dòng `main-step` kế tiếp thì xóa. Lý do có trong bảng `WAITING` của `behavior.py` thì hiện câu tiếng Việt ngay, và giữ tới khi bot làm được bước khác. Lý do chưa có câu dịch thì hiện nguyên văn, nhưng chỉ khi kéo dài quá 60 giây (`RAW_AFTER`). Riêng ca thiếu ô nhận thưởng (số ô còn, cần; kèm đang đi bán hay vì sao không bán được, từ dòng `main-outfit=BAG-FULL`).
+Bot đang chơi mà chính tuyến đứng yên thì cột Trạng thái (và `blocked` trong `/api/state`) ghi "Đang bị chặn", lý do và từ lúc nào. Lý do lấy từ dòng `main-quest=BLOCKED` và `main-hunt=UNREACHABLE` của bot đó trong log worker; dòng `main-step` kế tiếp thì xóa. Hoạt động ngày tự tạm thôi (dòng `army=PAUSE`) cũng ghi ở đây, ví dụ "Tạm thôi Nghĩa Quân: …", kể cả khi chính tuyến đã hết việc. Lý do có trong bảng `WAITING` của `behavior.py` thì hiện câu tiếng Việt ngay, và giữ tới khi bot làm được bước khác. Lý do chưa có câu dịch thì hiện nguyên văn, nhưng chỉ khi kéo dài quá 60 giây (`RAW_AFTER`). Riêng ca thiếu ô nhận thưởng (số ô còn, cần; kèm đang đi bán hay vì sao không bán được, từ dòng `main-outfit=BAG-FULL`).
 
 Bãi quái trống mà bot đang đi tìm quái đi lạc thì cột Trạng thái (và `searching` trong `/api/state`) ghi tên và mã quái, chỗ đang tới, map và đã tìm từ lúc nào, lấy từ dòng `main-hunt=SEARCH`. Bot thấy quái hoặc làm việc khác thì xóa.
 
@@ -44,7 +44,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `listen` | Các địa chỉ `host:cổng` để mở trang; viết `https://host:cổng` để mở bằng HTTPS (cần `tls_cert`, `tls_key`) |
 | `tls_cert`, `tls_key` | Đường dẫn chứng chỉ và khóa (PEM, tính từ thư mục config) cho các địa chỉ `https://` |
 | `extra_hosts` | Tên miền khác dùng để vào trang, nếu có |
-| `idle_seconds` | Cảnh báo khi bot đang chơi mà không có hành động mới lâu hơn số giây này |
+| `idle_seconds` | Cảnh báo khi bot đang chơi mà không có thao tác chơi nào lâu hơn số giây này, mặc định 300. Ăn và uống bình không tính là chơi. Biết lý do bị chặn thì cảnh báo ghi luôn lý do và từ lúc nào |
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
 | `tasks_file`, `maps_file` | File `SystemTasks.xml` và `MapConfig.xml` để hiện tên nhiệm vụ, tên map (không bắt buộc) |
 | `web_client_dir` | Thư mục bản web của ktmcli (`scripts/export_web.py`). Có thì dashboard phục vụ ở `/game/` và bật nút **Xem trong game** (không bắt buộc) |
