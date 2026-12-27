@@ -42,6 +42,8 @@ target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 # PR cài đặt bỏ cờ này để các test chạy ở mọi lần build.
 option(KTMBOT_SKILL_USE_CRITERIA "Build test tiêu chí của contract dùng hết chiêu đã học" OFF)
 option(KTMBOT_BOSS_PARTY_CRITERIA "Build test tiêu chí của contract tự tổ đội hạ trùm chính tuyến" OFF)
+# Tiêu chí xong của contract thua một lần thì đổi hướng (KiemTheMobile#308, src/gameplay/quest/AGENTS.md mục "Bot chết là thua một lần").
+option(KTMBOT_DEFEAT_CRITERIA "Build test tiêu chí của contract thua một lần thì đổi hướng" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")

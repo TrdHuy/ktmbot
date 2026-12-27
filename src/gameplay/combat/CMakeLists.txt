@@ -135,3 +135,12 @@ if(BUILD_TESTING AND KTMBOT_SKILL_USE_CRITERIA)
   target_link_libraries(ktmbot-gameplay-combat-skill-use-criteria-test PRIVATE ktmbot_gameplay_combat)
   add_test(NAME module_gameplay_combat_skill_use_criteria COMMAND ktmbot-gameplay-combat-skill-use-criteria-test)
 endif()
+# Tiêu chí xong của contract thua một lần thì đổi hướng (KiemTheMobile#308). Bật bằng KTMBOT_DEFEAT_CRITERIA; PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_DEFEAT_CRITERIA)
+  add_executable(ktmbot-gameplay-combat-defeat-test tests/defeat_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-defeat-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-defeat-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_defeat COMMAND ktmbot-gameplay-combat-defeat-test)
+endif()

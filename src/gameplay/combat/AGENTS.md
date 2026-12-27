@@ -201,6 +201,8 @@ lâu thì quái chết. Lâu quá thì không đánh, đi nâng sức mạnh r�
 | Cộng điểm; mua bình, thức ăn | Builder; Sống sót |
 | Nối các tín hiệu, chọn việc khác, về thành khi hết việc | Bộ não (`src/gameplay/AGENTS.md`) |
 
+Bot chết trước khi hết 2 phút thì theo mục "Bot chết là thua" bên dưới.
+
 Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max_ms`, chờ owner quyết.
 
 **Đo thế nào.** Tốc độ là máu quái mất mỗi giây theo máu server báo, nên đã trừ phần nó hồi và gồm cả sát thương của người đánh cùng.
@@ -254,13 +256,29 @@ Với trùm, tính trước có lúc sai hai lần (đoán 1.195 giây, thật 4
 **Log** (`name=` luôn ở cuối vì tên có dấu cách):
 
 ```
-main-power=REFUSE task=254 monster=418 map=59 why=forecast|slow|healing|limit hp=111150 rate=300 need-ms=370500 limit-ms=120000 fought-ms=20000 hp-left=105150 short-dps=627 name=Vô Ưu Tử
+main-power=REFUSE task=254 monster=418 map=59 why=forecast|slow|healing|limit|defeat hp=111150 rate=300 need-ms=370500 limit-ms=120000 fought-ms=20000 hp-left=105150 short-dps=627 name=Vô Ưu Tử
 main-power=SKIP task=254 actor=<id> monster=418 hp= need-ms= limit-ms= name=
 ```
 
 `need-ms=0` là không bao giờ hạ được. `REFUSE` ghi một lần cho mỗi `count`, `SKIP` một lần cho mỗi con.
 
 Tiêu chí xong: `tests/kill_time_criteria_test.cpp` (`module_gameplay_combat_kill_time`).
+
+### Bot chết là thua (contract KiemTheMobile#308)
+
+Owner chốt: chỉ cần thua một lần là phải đổi hướng khác.
+
+- **Thế nào là thua**: máu bot đang dương về 0, lúc đó Hunter đang giữ một mục tiêu và bot đứng ở map của mục tiêu. Ai giết cũng vậy, vì quay lại chỗ đó thì vẫn gặp.
+- **Không tính**: chết trên đường, ở map khác; đã đủ số con, đang về trả nhiệm vụ; máu 0 ngay từ lúc vào game; Hải Tặc (`special`) và trận theo đội (`party` lớn hơn 1), vì
+  có luật thua riêng; farm (`area` từ 0 trở lên), vì đã có luật `weak_deaths` ở `activities/AGENTS.md`.
+- **Đã hạ được nhiều con cùng loại vẫn tính**. Luật "Một con xui" ở trên chỉ nói về đánh lâu, không nói về chết. (QA 175, 27/12/2026: một bot hạ 13 con rồi chết 7 lần
+  liền ở chính loại đó.)
+- **Khi thua**: đi đúng đường "Khi từ chối" với `why = defeat`: `too_strong()` có giá trị, `count` tăng một, `hunt` cùng mục tiêu trả `false` tới khi `power_mark` đổi hoặc
+  `HuntGoal::trial`. `hp`, `rate` là của con đang đánh; chưa đánh con nào thì `hp` là máu trong config. Đánh chưa đủ `hunt_probe_ms` thì `rate` lấy bằng `usual`, vì vài
+  giây không đủ để nói con đó khó đánh hơn.
+- **Lúc chết Sống sót giữ nhịp, Hunter không được tick**, nên phải nhận cái chết trong `observe`. Một lần chết chỉ tính một lần.
+
+Tiêu chí xong: `tests/defeat_criteria_test.cpp` (`module_gameplay_combat_defeat`), bật bằng `KTMBOT_DEFEAT_CRITERIA`; PR cài đặt bỏ cờ.
 
 ### Đánh theo đội (contract KiemTheMobile#318)
 
