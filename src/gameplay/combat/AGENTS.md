@@ -188,6 +188,24 @@ Tiêu chí xong: `tests/skill_use_criteria_test.cpp` (`module_gameplay_combat_sk
 cài đặt bỏ cờ), và chạy thật: log có `main-hunt=BUFF ... result=on` cho vòng sáng của `ktt3f74187`, máu quái mất mỗi giây sau khi bật
 không thấp hơn trước, thanh kỹ năng còn nguyên khi vào lại bằng client.
 
+## Bảng kỹ năng (contract KiemTheMobile#340)
+
+Người quản lý chỉ định chiêu cho từng bot trên dashboard. Khóa rỗng thì bot tự chọn như mục trên.
+
+- **Thứ tự ra chiêu:** xếp theo `hunt_skill_order`, rồi `choose_skills(…, skill_priority, skill_off)`, rồi mới thêm đòn thường. Tắt hết chiêu thì
+  còn đòn thường. `basic_only` thì bỏ qua `skill_priority`. Chiêu ưu tiên chưa đủ 10 đòn vẫn đứng đúng chỗ đã đặt; vẫn ghi số đo để hiện.
+- **Vòng sáng, chiêu bổ trợ:** áp `skill_off` trước khi chọn vòng sáng, nên tắt vòng sáng cao nhất thì dùng vòng sáng kế đã học. Tắt vòng sáng
+  đang bật thì gửi 45003 `<chiêu>_0`.
+- **Thanh kỹ năng:** `pin_skill_bar` trước, rồi `fill_skill_bar` nếu `skill_bar_auto` bật; chiêu trong `skill_off` không tự xếp lên thanh.
+- Đổi cài đặt lúc bot đang chạy thì đòn kế tiếp theo cài đặt mới, không vào lại game.
+- **Cho dashboard:** một dòng `skills=STATE faction=<f> route=<r> points=<dư> rows=<id>:<cấp>:<trần>:<trung bình>:<số đòn>:<trạng thái>,...` cho
+  mọi chiêu của nhánh, theo thứ tự ra chiêu rồi tới chiêu còn lại. Trần tính ở cấp hiện tại, chưa đủ cấp là 0. Trung bình là -1 khi chưa đo.
+  Trạng thái: `use` đang dùng để đánh, `on` buff đang bật, `off` bị tắt, `idle` còn lại. Ghi khi vào game và khi nội dung đổi, cách nhau ít nhất
+  10 giây.
+
+Tiêu chí xong: `tests/skill_panel_criteria_test.cpp` ở đây và `tests/skill_points_criteria_test.cpp` ở `build`, bật bằng
+`KTMBOT_SKILL_PANEL_CRITERIA`; PR cài đặt bỏ cờ.
+
 ## Tối đa bao lâu một con (contract KiemTheMobile#298)
 
 Owner chốt 26/12/2026: mỗi con quái tối đa 2 phút, tất cả quái kể cả trùm nhiệm vụ, và mốc này chỉnh được trên dashboard. Bot phải tính được bao

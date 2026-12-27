@@ -47,6 +47,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `idle_seconds` | Cảnh báo khi bot đang chơi mà không có thao tác chơi nào lâu hơn số giây này, mặc định 300. Ăn và uống bình không tính là chơi. Biết lý do bị chặn thì cảnh báo ghi luôn lý do và từ lúc nào |
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
 | `tasks_file`, `maps_file` | File `SystemTasks.xml` và `MapConfig.xml` để hiện tên nhiệm vụ, tên map (không bắt buộc) |
+| `combat_skills_file` | File `SkillData.xml` để hiện tên chiêu trong bảng kỹ năng (không bắt buộc; thiếu thì hiện mã) |
 | `skills_file` | File `LifeSkill.xml` để hiện tên nghề (không bắt buộc; thiếu thì hiện mã nghề) |
 | `web_client_dir` | Thư mục bản web của ktmcli (`scripts/export_web.py`). Có thì dashboard phục vụ ở `/game/` và bật nút **Xem trong game** (không bắt buộc) |
 | `content_origin` | URL dịch vụ content (không có CORS). Có thì dashboard chuyển `GET /content/<đường dẫn>` tới đó và trang xem đặt `window.ktmOrigin` |
@@ -322,6 +323,19 @@ mô tả bản đã cài theo contract này.
 - Lịch sử: `GET /behavior/history`, mỗi dòng có người sửa, patch, SHA trước/sau, nút "Khôi phục" gọi
   `/behavior/rollback`.
 - Lượt chạy chỉ xem: hiện giá trị, không sửa (như hiện nay).
+
+## Bảng kỹ năng (contract KiemTheMobile#340)
+
+Mục "Kỹ năng" trong chi tiết bot, thay cho form tự sinh của nhóm `ky_nang`.
+
+- Dữ liệu: dòng `skills=STATE` của worker (`GET /api/bot` trả thêm `skills`), tên chiêu từ `combat_skills_file` (`SkillData.xml`). Thiếu file thì
+  hiện mã. Không có danh sách chiêu trong Python hay JS.
+- Mỗi chiêu một dòng: tên, cấp yêu cầu, cấp đã học / tối đa hiện tại, sát thương trung bình mỗi đòn, trạng thái, công tắc dùng, ô "Cộng tới
+  cấp". Chiêu tấn công có nút lên/xuống. Chiêu bị động chỉ có ô "Cộng tới cấp".
+- Thanh kỹ năng là mười ô, mỗi ô chọn "Tự xếp" hoặc một chiêu đã học.
+- Sửa xong bấm Lưu, gửi một lần qua `POST /api/bot-behavior` với bốn khóa `skill_*`. Lịch sử, hoàn tác và chống ghi đè lẫn nhau như các khóa khác.
+- "Để bot tự chọn" xóa cả bốn khóa của bot (`null`).
+- Bot chưa vào phái hoặc chưa online lần nào thì ghi rõ chưa có dữ liệu.
 
 ## Giới hạn
 
