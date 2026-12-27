@@ -152,9 +152,15 @@ if(BUILD_TESTING AND KTMBOT_DEFEAT_CRITERIA)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_defeat COMMAND ktmbot-gameplay-combat-defeat-test)
 endif()
-# Tiêu chí xong của contract bảng kỹ năng (KiemTheMobile#340). Bật bằng KTMBOT_SKILL_PANEL_CRITERIA; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_SKILL_PANEL_CRITERIA)
+# Tiêu chí xong của contract bảng kỹ năng (KiemTheMobile#340).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-skill-panel-criteria-test tests/skill_panel_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-skill-panel-criteria-test PRIVATE ktmbot_gameplay_combat)
   add_test(NAME module_gameplay_combat_skill_panel_criteria COMMAND ktmbot-gameplay-combat-skill-panel-criteria-test)
+  add_executable(ktmbot-gameplay-combat-skill-panel-sim-test tests/skill_panel_sim_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-skill-panel-sim-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-skill-panel-sim-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_skill_panel_sim COMMAND ktmbot-gameplay-combat-skill-panel-sim-test)
 endif()

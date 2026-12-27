@@ -88,6 +88,12 @@ class BasicHunter final : public Hunter {
     int owed_skill_=0;
     std::set<std::string> bars_sent_;   // nội dung 45002 đã gửi trong phiên này
     std::optional<std::pair<std::string,std::vector<int>>> bar_;   // thanh server báo lúc gửi lần cuối, và thanh đã gửi đè lên nó
+    // ----- Bảng kỹ năng (#340, AGENTS.md mục cùng tên) -----
+    std::set<int> auras_stopped_;   // vòng sáng bị tắt đã gửi lệnh hủy, chưa thấy server bỏ buff
+    // Dòng skills=STATE cho dashboard: phiên và nội dung đã ghi, lúc ghi, lúc xét lại.
+    struct Said {contracts::SessionIdentity session;std::string text;std::uint64_t at=0,look=0;};
+    std::optional<Said> said_;
+    static constexpr std::uint64_t state_gap_ms=10000,state_look_ms=1000;   // AGENTS.md: hai dòng cách nhau ít nhất 10 giây
     int kills_=0;
     // Tối đa bao lâu một con (#298): đo, tính trước, dừng khi quá sức. world_: trạng thái server của nhịp gần nhất, để hunt() biết bot vừa
     // mạnh lên (hunt không nhận GameIo).
@@ -808,20 +814,37 @@ class BasicHunter final : public Hunter {
         return ctx;
     }
     bool horse_limited(int skill)const{const auto* def=data_->skill(skill);return def&&def->horse_limit;}
+    // Khóa bảng kỹ năng (#340), đọc ở mỗi quyết định: danh sách mã, và danh sách "số:số" theo thứ tự đã ghi.
+    static int number_of(std::string_view text){int n=0;(void)std::from_chars(text.data(),text.data()+text.size(),n);return n;}
+    std::vector<int> skill_ids(std::string_view key)const{
+        std::vector<int> out;for(const auto& v:config_->list(key))out.push_back(number_of(v));return out;}
+    std::map<int,int> bar_pins()const{
+        std::map<int,int> out;
+        for(const std::string_view v:config_->list("skill_bar"))
+            if(const auto colon=v.find(':');colon!=v.npos)out.try_emplace(number_of(v.substr(0,colon)),number_of(v.substr(colon+1)));   // ô lặp: mục đầu
+        return out;
+    }
+    // support_skills của các chiêu không bị tắt. Bỏ chiêu bị tắt trước khi chọn, để tắt vòng sáng cao nhất thì còn vòng sáng kế.
+    std::vector<int> buff_skills(CastContext ctx)const{
+        for(const int id:skill_ids("skill_off"))ctx.learned.erase(id);
+        return support_skills(*data_,ctx);
+    }
     // Chiêu tấn công của phái, không có đòn thường. Thứ tự theo khóa hunt_skill_order: strongest là attack_skills; measured xếp theo sát
-    // thương đo được; route_order theo thứ tự trong Faction.xml.
+    // thương đo được; route_order theo thứ tự trong Faction.xml. Rồi tới chỉ định của người quản lý (choose_skills).
     std::vector<int> faction_skills(const CastContext& ctx)const{
         auto ids=attack_skills(*data_,ctx);
         if(data_->basic_attack()&&!ids.empty())ids.pop_back();
         const auto& order=config_->choice("hunt_skill_order");
-        if(order=="measured")return meter_.order(ids);
-        if(order!="route_order")return ids;
+        const auto chosen=[&](const std::vector<int>& in){
+            return choose_skills(in,order=="basic_only"?std::vector<int>{}:skill_ids("skill_priority"),skill_ids("skill_off"));};
+        if(order=="measured")return chosen(meter_.order(ids));
+        if(order!="route_order")return chosen(ids);
         const contracts::FactionRoute* route=nullptr;
         const auto factions=data_->factions();
         for(const auto& f:factions)if(f.id==ctx.faction)for(const auto& r:f.routes)if(r.id==ctx.route)route=&r;
         if(route)std::stable_sort(ids.begin(),ids.end(),[&](int a,int b){
             const auto rank=[&](int id){return std::find(route->skills.begin(),route->skills.end(),id);};return rank(a)<rank(b);});
-        return ids;
+        return chosen(ids);
     }
     // Trạng thái lúc đứng dưới đất: danh sách chiêu không đổi theo việc bot lên, xuống ngựa.
     CastContext on_foot(CastContext ctx)const{ctx.riding=false;return ctx;}
@@ -829,7 +852,8 @@ class BasicHunter final : public Hunter {
         if(!meter_.changed()||config_->choice("hunt_skill_order")!="measured")return;
         auto base=attack_skills(*data_,on_foot(ctx));
         if(data_->basic_attack()&&!base.empty())base.pop_back();
-        auto now=meter_.order(base);
+        auto now=faction_skills(on_foot(ctx));
+        if(now.empty()&&order_.empty())return;
         if(now==(order_.empty()?base:order_)){order_=std::move(now);return;}
         order_=std::move(now);
         std::cout<<"main-hunt=ORDER skills=";
@@ -876,7 +900,7 @@ class BasicHunter final : public Hunter {
         // Quái thường: chỉ trước đòn trúng đầu. Trùm: cả giữa trận.
         if(fight_target_==mob.id&&!goal_->special&&world.population.monsters.at(mob.id)->number(17)==0)return {};
         ctx.riding=riding;
-        for(const int id:support_skills(*data_,ctx)){
+        for(const int id:buff_skills(ctx)){
             const auto* def=data_->skill(id);
             if((mode=="aura_only"&&!def->aura)||refused_buffs_.contains(id)||awaited_.contains(id)||has_buff(world,id))continue;
             const auto row=std::find_if(learned.begin(),learned.end(),[&](const auto& l){return l.id==id;});
@@ -954,9 +978,56 @@ class BasicHunter final : public Hunter {
         else if(code!=19)if(const auto it=awaited_.find(owed_skill_);it!=awaited_.end()){refuse_buff(it->first,it->second.level);awaited_.erase(it);}
         return true;
     }
-    // Đặt chiêu đã học vào ô trống của thanh kỹ năng (45002). Server không trả lời, nên mỗi nội dung gửi tối đa một lần trong phiên.
+    // Vòng sáng người quản lý vừa tắt mà server còn bật: hủy bằng 45003 <chiêu>_0. Server làm ngay, không xét cổng tốc đánh
+    // (KT_TCPHandler_Skill.cs, ResponseSetAndActivateAura) và không trả lời, nên mỗi lần tắt chỉ gửi một gói.
+    void stop_auras(GameIo& io,const CastContext& ctx){
+        const auto& world=*io.view.server_state;
+        std::erase_if(auras_stopped_,[&](int id){return !has_buff(world,id);});
+        for(const int id:skill_ids("skill_off")){
+            const auto* def=data_->skill(id);
+            if(!def||!def->aura||!ctx.learned.contains(id)||!has_buff(world,id)||auras_stopped_.contains(id))continue;
+            const auto body=std::to_string(id)+"_0";
+            if(!io.send(45003,{reinterpret_cast<const std::uint8_t*>(body.data()),body.size()}))return;
+            auras_stopped_.insert(id);
+            std::cout<<"main-hunt=BUFF skill="<<id<<" level="<<ctx.learned.at(id)<<" result=off\n"<<std::flush;
+        }
+    }
+    // Dòng skills=STATE cho bảng kỹ năng trên dashboard: ghi khi vào game và khi nội dung đổi.
+    void report_skills(const GameIo& io){
+        if(!data_||!config_||!io.view.fresh_for(io.view.session))return;
+        const auto now=io.now_ms;
+        if(said_&&!contracts::same_authority(said_->session,io.view.session))said_.reset();
+        if(said_&&(now<said_->look||(said_->at&&now<said_->at+state_gap_ms)))return;
+        if(!said_)said_=Said{io.view.session,{},0,0};
+        said_->look=now+state_look_ms;
+        const auto& world=*io.view.server_state;const auto& role=world.character.role;
+        const auto learned=learned_rows(world);
+        if(!learned)return;   // server chưa gửi danh sách kỹ năng
+        const auto ctx=on_foot(cast_context(world,*learned,io.view.session.role_id));
+        const auto fight=config_->choice("hunt_skill_order")=="basic_only"?std::vector<int>{}:faction_skills(ctx);
+        auto rows=fight;
+        for(const auto& f:data_->factions())if(f.id==ctx.faction)for(const auto& r:f.routes)if(r.id==ctx.route)for(const int id:r.skills)
+            if(std::find(rows.begin(),rows.end(),id)==rows.end())rows.push_back(id);
+        const auto off=skill_ids("skill_off");
+        const auto in=[](const std::vector<int>& list,int id){return std::find(list.begin(),list.end(),id)!=list.end();};
+        std::ostringstream out;out<<"skills=STATE faction="<<ctx.faction<<" route="<<ctx.route<<" points="<<role.number(49)<<" rows=";
+        bool first=true;
+        for(const int id:rows){
+            const auto* def=data_->skill(id);if(!def)continue;
+            const auto level=ctx.learned.find(id);const auto hits=meter_.measured(id);
+            out<<(std::exchange(first,false)?"":",")<<id<<':'<<(level==ctx.learned.end()?0:level->second)
+               <<':'<<std::max(0,std::min(def->max_level,int(role.number(5))-def->require_level+1))
+               <<':'<<(hits?hits->first:-1)<<':'<<(hits?hits->second:0)
+               <<':'<<(in(off,id)?"off":in(fight,id)?"use":has_buff(world,id)?"on":"idle");
+        }
+        if(out.str()==said_->text)return;
+        said_->text=out.str();said_->at=now;
+        std::cout<<said_->text<<"\n"<<std::flush;
+    }
+    // Đặt chiêu đã học vào ô trống của thanh kỹ năng (45002), sau khi đặt các ô người quản lý chỉ định (skill_bar). Server không trả lời, nên mỗi nội dung gửi tối đa một lần trong phiên.
     void keep_skill_bar(GameIo& io,const CastContext& ctx){
-        if(!config_->flag("skill_bar_auto")||ctx.faction<=0)return;
+        const auto pins=bar_pins();const bool fill=config_->flag("skill_bar_auto");
+        if((!fill&&pins.empty())||ctx.faction<=0)return;
         const auto text=io.view.server_state->character.role.text(30);
         std::vector<int> bar;
         for(std::size_t at=0;!text.empty()&&at<=text.size();){
@@ -969,9 +1040,13 @@ class BasicHunter final : public Hunter {
         bar.resize(kSkillBarSlots,-1);
         if(bar_&&bar_->first==text)bar=bar_->second;   // server không báo lại: World còn thanh cũ thì thanh thật là thanh vừa gửi
         const auto foot=on_foot(ctx);
-        auto wanted=faction_skills(foot);
-        for(const int id:support_skills(*data_,foot))if(!data_->skill(id)->aura)wanted.push_back(id);
-        const auto full=fill_skill_bar(bar,wanted);
+        std::vector<int> learned;for(const auto& [id,level]:ctx.learned)if(level>0)learned.push_back(id);
+        auto full=pin_skill_bar(bar,pins,learned);
+        if(fill){
+            auto wanted=faction_skills(foot);
+            for(const int id:buff_skills(foot))if(!data_->skill(id)->aura)wanted.push_back(id);
+            full=fill_skill_bar(full,wanted);
+        }
         if(full==bar)return;
         std::string body;
         for(const int id:full)body+=(body.empty()?"":"|")+std::to_string(id);
@@ -1439,10 +1514,17 @@ public:
         if(!data_)fail("main quest requires loaded game data");
     }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
-        config_=std::move(config);
-        if(config_)for(auto* c:{&solo_,&team_})
+        const auto old=std::exchange(config_,std::move(config));
+        if(!config_)return;
+        if(old&&old->list("skill_bar")!=config_->list("skill_bar"))bars_sent_.clear();   // người quản lý đổi rồi đổi lại thì phải gửi lại đúng nội dung cũ
+        if(said_)said_->look=0;
+        // Tắt hay đổi thứ tự chiêu cũng đổi tốc độ hạ quái như hunt_skill_order: số đo và các lần từ chối cũ không còn đúng.
+        auto order=config_->choice("hunt_skill_order");
+        for(const auto& v:config_->list("skill_off"))order+=" -"+v;
+        for(const auto& v:config_->list("skill_priority"))order+=" +"+v;
+        for(auto* c:{&solo_,&team_})
             c->configure({std::uint64_t(config_->integer("hunt_max_kill_ms")),std::uint64_t(config_->integer("hunt_probe_ms")),
-                          int(config_->integer("hunt_kill_slack_percent"))},config_->choice("hunt_skill_order"));
+                          int(config_->integer("hunt_kill_slack_percent"))},order);
     }
     bool hunt(const HuntGoal& goal)override{
         if(failed_||goal.monster<=0)return false;
@@ -1507,10 +1589,10 @@ public:
             bound_=view.session;wait_until_=0;seeking_=false;search_.reset();cooldowns_.clear();cast_at_.clear();target_.reset();end_fight();resync_actor_=0;
             unreachable_.clear();spawn_retry_=0;direct_logged_=-1;guard_={};results_until_=strike_at_=0;tail_.reset();single_.clear();
             met_.clear();reckless_until_=0;avoided_.clear();solo_.new_session();team_.new_session();
-            awaited_.clear();refused_buffs_.clear();owed_until_=0;bars_sent_.clear();bar_.reset();
+            awaited_.clear();refused_buffs_.clear();owed_until_=0;bars_sent_.clear();bar_.reset();auras_stopped_.clear();
         }
         if(view.fresh_for(view.session)){
-            world_=view.server_state;sync_power();
+            world_=view.server_state;sync_power();report_skills(io);
             const auto& mobs=world_->population.monsters;
             // Xác quái còn nằm lại với máu 0 trước khi đòn kết liễu của mình được chốt ở tick_pending: để đòn đó ghi số đo, không coi là người khác hạ.
             if(const auto mob=mobs.find(clock().current());mob!=mobs.end()&&mob->second)
@@ -1640,7 +1722,7 @@ public:
         const auto footing=rider_?rider_->footing(io):Footing::ground;
         const bool mounted=footing==Footing::mounted;
         ctx.riding=footing!=Footing::ground&&!mounted;
-        log_order(ctx);
+        log_order(ctx);stop_auras(io,ctx);
         if(!early)keep_skill_bar(io,ctx);
         std::vector<Candidate> usable;bool short_any=false;int lead_short=0,main_skill=0;   // main_skill: chiêu đứng đầu, kể cả khi đang thiếu nội lực
         const Vitals vitals{role.number(16),role.number(18),role.number(20)};
@@ -1865,6 +1947,7 @@ public:
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         const auto& id=io.view.session;
+        report_skills(io);   // cả khi bot không săn hoặc người đang điều khiển
         for(const auto& value:ev.combat.hits){const auto& h=value.hit;
             if(h.source==id.role_id||h.target==id.role_id||(pending_&&h.target==pending_->actor))
                 trace(io,"hit","source=",h.source," target=",h.target," kind=",h.kind," amount=",h.amount," hp=",h.hp);

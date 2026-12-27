@@ -48,6 +48,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
 | `tasks_file`, `maps_file` | File `SystemTasks.xml` và `MapConfig.xml` để hiện tên nhiệm vụ, tên map (không bắt buộc) |
 | `combat_skills_file` | File `SkillData.xml` để hiện tên chiêu trong bảng kỹ năng (không bắt buộc; thiếu thì hiện mã) |
+| `factions_file` | File `Faction.xml` để hiện tên phái, nhánh trong bảng kỹ năng (không bắt buộc; thiếu thì hiện mã) |
 | `skills_file` | File `LifeSkill.xml` để hiện tên nghề (không bắt buộc; thiếu thì hiện mã nghề) |
 | `web_client_dir` | Thư mục bản web của ktmcli (`scripts/export_web.py`). Có thì dashboard phục vụ ở `/game/` và bật nút **Xem trong game** (không bắt buộc) |
 | `content_origin` | URL dịch vụ content (không có CORS). Có thì dashboard chuyển `GET /content/<đường dẫn>` tới đó và trang xem đặt `window.ktmOrigin` |
@@ -336,6 +337,9 @@ Mục "Kỹ năng" trong chi tiết bot, thay cho form tự sinh của nhóm `ky
 - Sửa xong bấm Lưu, gửi một lần qua `POST /api/bot-behavior` với bốn khóa `skill_*`. Lịch sử, hoàn tác và chống ghi đè lẫn nhau như các khóa khác.
 - "Để bot tự chọn" xóa cả bốn khóa của bot (`null`).
 - Bot chưa vào phái hoặc chưa online lần nào thì ghi rõ chưa có dữ liệu.
+- Code: `skills.py` đọc dòng log, `SkillData.xml` và giữ tên bốn khóa; `static/skills.js` vẽ bảng. Bot đã thoát thì hiện số liệu cuối, kèm giờ.
+- Khóa không sửa thì gửi lại đúng giá trị riêng đang có của bot (`null` nếu không có), để không đè cài đặt của nhóm hoặc world.
+- Form tự sinh của nhóm `ky_nang` chỉ còn khi sửa cho nhóm hoặc world.
 
 ## Giới hạn
 

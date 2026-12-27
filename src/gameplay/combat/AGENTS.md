@@ -211,8 +211,8 @@ Người quản lý chỉ định chiêu cho từng bot trên dashboard. Khóa r
   Trạng thái: `use` đang dùng để đánh, `on` buff đang bật, `off` bị tắt, `idle` còn lại. Ghi khi vào game và khi nội dung đổi, cách nhau ít nhất
   10 giây.
 
-Tiêu chí xong: `tests/skill_panel_criteria_test.cpp` ở đây và `tests/skill_points_criteria_test.cpp` ở `build`, bật bằng
-`KTMBOT_SKILL_PANEL_CRITERIA`; PR cài đặt bỏ cờ.
+Tiêu chí xong: `tests/skill_panel_criteria_test.cpp` ở đây và `tests/skill_points_criteria_test.cpp` ở `build`, chạy ở mọi
+lần build; cả Hunter với server giả trong `tests/skill_panel_sim_test.cpp`.
 
 ## Tối đa bao lâu một con (contract KiemTheMobile#298)
 

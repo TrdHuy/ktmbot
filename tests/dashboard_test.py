@@ -23,6 +23,7 @@ sys.dont_write_bytecode = True
 from cluster import read_env
 from collector import FIRST_READ, Log, Runs, Source, earlier_maps, process_table
 import behavior
+import skills
 
 MANAGER, WORKER = (str(Path(p).resolve()) for p in sys.argv[1:3])
 TOKEN, BOT_PASSWORD = secrets.token_hex(20), 'bot-' + secrets.token_hex(12)
@@ -502,6 +503,43 @@ class SourceTest(unittest.TestCase):
         self.assertIn('Farm Tinh Anh: ${map}, quái cấp ${t.level}, bãi ${t.area}.', page)
         self.assertIn('Farm quái cấp ${t.level} lấy kinh nghiệm.', page)
 
+    def test_skills_line(self):
+        # KiemTheMobile#340: bảng kỹ năng là dòng skills=STATE mới nhất của đúng bot, giữ cả khi bot đã thoát game.
+        add_bot(self.db, 'a', 11)
+        add_bot(self.db, 'b', 12)
+        at = lambda second, text, bot='a': f'{text} at=2026-12-26T16:04:{second:02}.000+0700 bot={bot}'
+        found = lambda bot='a': self.source.detail(bot)['skills']
+        self.write_log(at(1, 'activity=train'))
+        self.assertIsNone(found())
+        line = 'skills=STATE faction=8 route=1 points=3 rows=199:10:10:958:10:use,198:0:6:-1:0:off,768:14:16:-1:0:idle'
+        self.write_log(at(2, line), at(3, 'skills=STATE faction=0 route=0 points=0 rows=', 'b'), mode='a')
+        self.source.cached = None
+        self.assertEqual(found(), {'faction': 8, 'route': 1, 'points': 3, 'at': 1798275842000, 'rows': [
+            {'id': 199, 'level': 10, 'cap': 10, 'damage': 958, 'hits': 10, 'state': 'use'},
+            {'id': 198, 'level': 0, 'cap': 6, 'damage': None, 'hits': 0, 'state': 'off'},
+            {'id': 768, 'level': 14, 'cap': 16, 'damage': None, 'hits': 0, 'state': 'idle'}]})
+        self.assertEqual((found('b')['faction'], found('b')['rows']), (0, []))
+        # Dòng bị cắt không làm mất bảng đang có; vào lại game cũng vậy.
+        self.write_log(at(4, 'skills=STATE faction=8 route=1 points=3 rows=199:10:1'), at(5, 'bot-session=login-start bot=a'), mode='a')
+        self.source.cached = None
+        self.assertEqual(len(found()['rows']), 3)
+
+    def test_skills_line_before_the_tail(self):
+        # Dashboard khởi động lại, bot đã thoát từ lâu: dòng của nó nằm trước phần đuôi, có khi vắt qua hai khối đọc.
+        add_bot(self.db, 'a', 11)
+        add_bot(self.db, 'b', 12)
+        stamp = ' at=2026-12-26T16:04:02.000+0700 bot='
+        old, new = (f'skills=STATE faction=8 route=1 points={n} rows=199:10:10:958:10:use{stamp}a\n' for n in (1, 2))
+        other = f'skills=STATE faction=3 route=1 points=9 rows={stamp}b\n'
+        fill = 'x' * 99 + '\n'
+        for shift in range(0, 300, 30):
+            tail = other + fill * (FIRST_READ // 100 + 1)
+            middle = fill * ((1 << 20) // 100 - 3) + 'y' * shift + '\n'
+            (self.folder / 'worker.log').write_text(old + new + middle + tail)
+            self.source = Source(self.folder / 'bots.sqlite', self.folder / 'manager.log', self.folder / 'worker.log')
+            self.assertEqual(self.source.detail('a')['skills']['points'], 2, shift)
+            self.assertEqual(self.source.detail('b')['skills']['points'], 9, shift)
+
     def test_too_strong_monster_says_what_is_missing(self):
         # KiemTheMobile#298: câu giống status().reason của hoạt động (src/gameplay/quest/AGENTS.md, mục "Quái quá sức").
         add_bot(self.db, 'a', 11)
@@ -659,6 +697,15 @@ class SourceTest(unittest.TestCase):
         self.assertNotIn(('ktmbot-worker', self.source.database), process_table())
 
 
+SKILL_XML = """<SkillData>
+<Skill ID="199" Name="Khốn Hổ Vân Tiếu" Type="1" IsArua="false" TargetType="enemy" IsDamageSkill="true" RequireLevel="30" MaxSkillLevel="10"/>
+<Skill ID="196" Name="Minh Giáo Chùy Pháp" Type="3" IsArua="false" TargetType="" IsDamageSkill="false" RequireLevel="20" MaxSkillLevel="10"/>
+<Skill ID="61" Name="Tôi Độc Thuật" Type="4" IsArua="true" TargetType="self" IsDamageSkill="false" RequireLevel="40" MaxSkillLevel="20"/>
+<Skill ID="177" Name="Thanh Phong Phù" Type="2" IsArua="false" TargetType="self" IsDamageSkill="false" RequireLevel="40" MaxSkillLevel="20"/>
+<Skill ID="41" Name="Đoạn Hồn Thích" Type="1" IsArua="false" TargetType="enemy" IsDamageSkill="false" RequireLevel="30" MaxSkillLevel="10"/>
+</SkillData>"""
+
+
 def behavior_state(schema, files=None, problems=()):
     """Trạng thái manager giả cho behavior.form: mọi khóa theo default."""
     defaults = json.loads((ROOT / 'config/behavior.default.json').read_text(encoding='utf-8'))
@@ -711,10 +758,42 @@ class BehaviorFormTest(unittest.TestCase):
         self.assertEqual(behavior.patch_problems(schema, {'khoa_moi': 10})[0][0], 'khoa_moi')
         self.assertEqual(behavior.patch_problems(schema, {'khoa_moi': None}), [])
 
+    def test_skill_panel(self):
+        """Bảng kỹ năng (KiemTheMobile#340): tên, loại chiêu từ SkillData.xml; thiếu file thì hiện mã."""
+        with tempfile.TemporaryDirectory() as folder:
+            path, schools = Path(folder) / 'SkillData.xml', Path(folder) / 'Faction.xml'
+            path.write_text(SKILL_XML, encoding='utf-8')
+            schools.write_text('<F><Faction ID="8" Name="Minh Giáo"><Sub ID="1" Name="Chùy"><Skill ID="199"/></Sub></Faction></F>', encoding='utf-8')
+            catalog, factions = skills.catalog(path), skills.factions(schools)
+        self.assertEqual({i: s['kind'] for i, s in catalog.items()},
+                         {199: 'attack', 196: 'passive', 61: 'aura', 177: 'support', 41: 'other'})
+        found = {**skills.state('skills=STATE faction=8 route=1 points=3 rows=199:10:10:958:10:use,5:0:6:-1:0:idle'), 'at': 7}
+        form = behavior.form(behavior_state(self.schema))
+        form['values'][skills.KEYS['points']] = {'value': ['61:5'], 'origin': 'bot:a'}
+        form['values'][skills.KEYS['bar']] = {'value': ['1:177'], 'origin': 'bot:a'}
+        view = skills.panel(found, catalog, factions, form)
+        self.assertEqual((view['faction_name'], view['route_name'], view['points'], view['at']), ('Minh Giáo', 'Chùy', 3, 7))
+        self.assertEqual(view['rows'][0], {'id': 199, 'level': 10, 'cap': 10, 'damage': 958, 'hits': 10, 'state': 'use',
+                                           'name': 'Khốn Hổ Vân Tiếu', 'kind': 'attack', 'require': 30, 'max': 10})
+        self.assertEqual((view['rows'][1]['name'], view['rows'][1]['kind']), ('Chiêu 5', None))
+        self.assertEqual(view['names'], {'61': 'Tôi Độc Thuật', '177': 'Thanh Phong Phù'})
+        self.assertEqual(sorted(view['keys'].values()), sorted(
+            k for k, v in self.schema['properties'].items() if v['x-group'] == 'ky_nang'), 'đúng bốn khóa của nhóm')
+        # Không có file, bot chưa online, manager tắt hoặc schema cũ: vẫn trả đủ khung để trang ghi rõ.
+        self.assertEqual((skills.catalog(None), skills.catalog('/khong-co'), skills.factions(None)), ({}, {}, {}))
+        self.assertEqual(skills.panel(found, {}, {}, form)['rows'][0]['name'], 'Chiêu 199')
+        self.assertEqual((skills.panel(None, catalog, factions, form)['rows'], skills.panel(None, catalog, factions, form)['at']), ([], None))
+        self.assertIsNone(skills.panel(found, catalog, factions, None)['keys'])
+        old = json.loads(json.dumps(self.schema))
+        del old['properties'][skills.KEYS['bar']]
+        self.assertIsNone(skills.panel(found, catalog, factions, behavior.form(behavior_state(old)))['keys'])
+        for text in ('skills=STATE faction=8', 'skills=STATE faction=8 route=1 points=1 rows=1:2:3', 'activity=train'):
+            self.assertIsNone(skills.state(text))
+
     def test_no_key_or_value_written_in_dashboard_code(self):
         # Phần đọc, sửa config hành vi (collector đếm thao tác trong log, không phải khóa hành vi).
         code = '\n'.join((ROOT / 'scripts/dashboard' / name).read_text(encoding='utf-8')
-                         for name in ('behavior.py', 'server.py', 'cluster.py', 'static/app.js'))
+                         for name in ('behavior.py', 'server.py', 'cluster.py', 'static/app.js', 'static/skills.js'))
         found = [k for k in self.schema['properties'] if re.search(r"""['"`]%s['"`]""" % re.escape(k), code)]
         self.assertEqual(found, [], 'dashboard còn viết tên khóa hành vi trong code')
 
@@ -808,8 +887,9 @@ class Live(unittest.TestCase):
         for name in ('behavior.schema.json', 'behavior.default.json'):
             (behavior_dir / name).write_bytes((ROOT / 'config' / name).read_bytes())
         closed = free_port()
+        self.write('SkillData.xml', SKILL_XML)
         self.write('config.json', json.dumps({
-            'listen': [f'127.0.0.1:{self.web_port}'], 'run_folders': ['runs'],
+            'listen': [f'127.0.0.1:{self.web_port}'], 'run_folders': ['runs'], 'combat_skills_file': 'SkillData.xml',
             'clusters': [{'id': 'qa', 'name': 'QA', 'world': 'qa', 'manager': MANAGER, 'worker': WORKER, 'database': 'state/bots.sqlite',
                           'manager_port': self.port, 'manager_log': 'state/manager.log', 'worker_log': 'state/worker.log', 'env_file': 'secret.env',
                           'worker_env': {'KTM_BOT_SDK_PORT': closed, 'KTM_BOT_GS_PORT': closed}}]}))
@@ -1019,6 +1099,21 @@ class Live(unittest.TestCase):
         self.assertEqual(code, 200, body)
         self.assertEqual((rows()['food_min']['value'], rows()['activity_order']['value']), (4, order))
         self.assertEqual(behave({'food_min': None, 'activity_order': None})[0], 200)
+        # Bảng kỹ năng (KiemTheMobile#340): bốn khóa gửi một lần, 409 như khóa khác, null là để bot tự chọn.
+        table = lambda: self.request('GET', '/api/bot?cluster=qa&id=bot1')[1]['skills']
+        self.assertEqual((table()['rows'], table()['at']), ([], None))
+        self.assertEqual(self.request('GET', '/skills.js')[0], 200)
+        with (self.folder / 'state/worker.log').open('a') as log:
+            log.write('skills=STATE faction=8 route=1 points=0 rows=199:10:10:958:10:use at=2026-12-26T16:04:02.000+0700 bot=bot1\n')
+        self.assertEqual(until(lambda: table()['rows'])[0]['name'], 'Khốn Hổ Vân Tiếu')
+        keys, stale = table()['keys'], view()['files']['bot']['sha']
+        wanted = {keys['off']: ['196'], keys['priority']: ['199', '194'], keys['points']: ['198:20', '194:0'], keys['bar']: ['1:199', '10:194']}
+        self.assertEqual(behave(wanted)[0], 200)
+        self.assertEqual({k: rows()[k]['value'] for k in wanted}, wanted)
+        self.assertEqual(behave({keys['off']: []}, base=stale)[0], 409)
+        self.assertEqual(behave({keys['points']: ['198']})[0], 422)
+        self.assertEqual(behave({k: None for k in wanted})[0], 200)
+        self.assertEqual({rows()[k]['origin'] for k in wanted}, {'default'})
         # File sửa tay sai: mục Hành vi báo lỗi theo nguồn và khóa.
         (self.folder / 'state/bots.sqlite.behavior/bots/bot1.json').write_text('{"food_min": "x"}')
         problems = view()['problems']
