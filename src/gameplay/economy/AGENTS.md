@@ -385,7 +385,7 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE
 - `maxed(io)` như chú thích trong `ports.hpp`. Dùng đúng phần lập kế hoạch của lượt mua, không viết phép tính thứ hai. Vừa thấy `power_need` tăng thì sai cho tới khi lượt đó đóng.
 - Khóa `weak_kill_ms` đã bỏ, vì nó làm bot bỏ trận đi mua đồ ở giây 60 trong khi luật mới cho đánh tới 2 phút. Outfitter đưa `kill_ms = 0`; PR cài đặt bỏ nốt tham số này.
 
-Tiêu chí xong: phần `KTMBOT_KILL_TIME_CRITERIA` trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
+Tiêu chí xong: phần "quái quá sức" trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
 
 ## Contract dùng
 

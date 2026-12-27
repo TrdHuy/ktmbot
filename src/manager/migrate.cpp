@@ -1,6 +1,6 @@
 // Lệnh một lần behavior-migrate (config/README.md, mục "Chuyển đổi"): khóa hành vi trong bảng settings và, nếu có,
 // policy.txt/file ngưỡng của lượt chạy QA chuyển thành file ghi đè JSON. Tên khóa cũ, tên file và cách đọc lấy từ bảng
-// behavior.migrate.json; kiểu giá trị lấy từ schema. Không có tên khóa hay giá trị hành vi nào viết trong file này.
+// behavior.migrate.json; kiểu giá trị lấy từ schema. Khóa đã bỏ khỏi schema (overrides_drop) được xóa khỏi file ghi đè. Không có tên khóa hay giá trị hành vi nào viết trong file này.
 #include "behavior_api.hpp"
 #include "json.hpp"
 #include <algorithm>
@@ -18,6 +18,8 @@ struct Target {
     std::vector<std::pair<std::string, std::string>> values;   // khóa → JSON, theo thứ tự gặp
     std::vector<std::string> from_file;                        // khóa lấy từ file ngưỡng (lọc theo default)
     std::vector<c::SettingRow> rows;                           // dòng settings sẽ xóa
+    std::vector<std::string> dropped;                          // khóa đã bỏ khỏi schema, đang có trong file, sẽ xóa
+    [[nodiscard]] bool writes() const { return !values.empty() || !dropped.empty(); }
     void set(const std::string& key, std::string value) {
         for (auto& [k, v] : values) if (k == key) { v = std::move(value); return; }
         values.emplace_back(key, std::move(value));
@@ -111,7 +113,7 @@ int behavior_migrate(c::Store& store, c::BehaviorFiles& files, std::string_view 
     std::vector<Target> targets;
     auto target = [&](c::BehaviorScope scope, const std::string& subject) -> Target& {
         for (auto& t : targets) if (t.scope == scope && t.subject == subject) return t;
-        targets.push_back(Target{scope, subject, {}, {}, {}});
+        targets.push_back(Target{scope, subject, {}, {}, {}, {}});
         return targets.back();
     };
 
@@ -200,31 +202,72 @@ int behavior_migrate(c::Store& store, c::BehaviorFiles& files, std::string_view 
             return d && json::parse(kv.second, v, e) && json::equal(v, *d);
         });
     }
+
+    // 3. Khóa đã bỏ khỏi schema (overrides_drop, KiemTheMobile#298): xóa khỏi mọi file ghi đè, không đổi sang giá trị nào.
+    std::vector<std::string> drop;
+    if (const auto* d = spec.get("overrides_drop")) {
+        for (const auto& v : d->items) {
+            if (v.kind != json::Kind::string || schema.find(v.text)) fail("table", v.text, "overrides_drop chỉ nhận khóa không còn trong schema");
+            else drop.push_back(v.text);
+        }
+    }
+    for (const auto scope : {c::BehaviorScope::world, c::BehaviorScope::group, c::BehaviorScope::bot}) {
+        for (const auto& subject : files.overrides(scope)) {
+            const auto origin = behavior::scope_name(scope) + ":" + subject;
+            json::Value file;
+            if (!json::parse(files.read(scope, subject), file, error) || file.kind != json::Kind::object) {
+                fail(origin, "", "file ghi đè hỏng: " + error);
+                continue;
+            }
+            for (const auto& [key, v] : file.members) {
+                if (std::find(drop.begin(), drop.end(), key) != drop.end()) target(scope, subject).dropped.push_back(key);
+                else if (!schema.find(key)) fail(origin, key, "khóa không có trong schema");
+            }
+        }
+    }
     if (!errors.empty()) return report();
 
-    std::erase_if(targets, [](const Target& t) { return t.values.empty() && t.rows.empty(); });
+    std::erase_if(targets, [](const Target& t) { return !t.writes() && t.rows.empty(); });
     std::stable_sort(targets.begin(), targets.end(),
                      [](const Target& a, const Target& b) { return int(a.scope) < int(b.scope); });
     auto patch_of = [](const Target& t) {
         std::string patch = "{";
         for (const auto& [k, v] : t.values) patch += (patch.size() > 1 ? "," : "") + json::quote(k) + ":" + v;
+        for (const auto& k : t.dropped) patch += (patch.size() > 1 ? "," : "") + json::quote(k) + ":null";
         return patch + "}";
     };
 
-    // 3. Kiểm hết trước khi ghi.
+    // 4. Kiểm hết trước khi ghi. Lớp dưới của bot lấy bản sẽ ghi: file world, nhóm đang còn khóa đã bỏ thì chưa hợp lệ.
+    auto layer_of = [&](c::BehaviorScope scope, const std::string& subject, std::vector<c::BehaviorProblem>& problems) {
+        std::string patch = "{}";
+        for (const auto& t : targets) if (t.scope == scope && t.subject == subject) patch = patch_of(t);
+        const auto origin = behavior::scope_name(scope) + ":" + subject;
+        auto text = c::patch_behavior_layer(schema, files.read(scope, subject), patch, problems);
+        for (auto& p : problems) if (p.origin == "patch" || p.origin == "file") p.origin = origin;
+        return c::BehaviorLayer{origin, dir_of(scope) + "/" + subject + ".json", text.value_or("{}\n")};
+    };
     for (const auto& t : targets) {
-        if (t.values.empty()) continue;
-        auto w = behavior::write_audited(store, files, t.scope, t.subject, patch_of(t), "", "migrate", true);
-        for (const auto& p : w.result.problems) fail(p.origin, p.key, p.reason);
+        if (!t.writes()) continue;
+        std::vector<c::BehaviorProblem> problems;
+        std::vector<c::BehaviorLayer> layers{{"default", "", files.defaults()}};
+        if (t.scope == c::BehaviorScope::bot) {
+            const auto bot = store.bot(t.subject);
+            if (!bot && !t.values.empty()) problems.push_back({"bot:" + t.subject, "", "không có bot " + t.subject});
+            if (bot && !bot->world.empty()) layers.push_back(layer_of(c::BehaviorScope::world, bot->world, problems));
+            if (bot && !bot->group.empty()) layers.push_back(layer_of(c::BehaviorScope::group, bot->group, problems));
+        }
+        layers.push_back(layer_of(t.scope, t.subject, problems));
+        if (problems.empty()) problems = c::merge_behavior(schema, layers).problems;
+        for (const auto& p : problems) fail(p.origin, p.key, p.reason);
     }
     if (!errors.empty()) return report();
 
-    // 4. Ghi (mỗi file một dòng audit behavior_set), rồi xóa dòng settings đã chuyển.
+    // 5. Ghi (mỗi file một dòng audit behavior_set), rồi xóa dòng settings đã chuyển.
     std::size_t written = 0, removed = 0;
     for (const auto& t : targets) {
         const auto file = dir_of(t.scope) + "/" + t.subject + ".json";
-        if (!t.values.empty()) {
-            auto w = behavior::write_audited(store, files, t.scope, t.subject, patch_of(t), "", "migrate", false);
+        if (t.writes()) {
+            auto w = behavior::write_audited(store, files, t.scope, t.subject, patch_of(t), "", "migrate", false, t.values.empty());
             if (w.status != 200) {
                 for (const auto& p : w.result.problems) fail(p.origin, p.key, p.reason);
                 for (const auto& e : errors) log << "behavior-migrate=FAIL " << e << "\n";
@@ -233,6 +276,8 @@ int behavior_migrate(c::Store& store, c::BehaviorFiles& files, std::string_view 
                 return 1;
             }
             ++written;
+            for (const auto& k : t.dropped)
+                log << "behavior-migrate dropped=" << k << " scope=" << behavior::scope_name(t.scope) << " subject=" << t.subject << "\n";
             log << "behavior-migrate file=" << file << " keys=" << t.values.size() << " sha=" << w.result.after_sha
                 << "\n";
         }

@@ -37,7 +37,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `listen` | Các địa chỉ `host:cổng` để mở trang; viết `https://host:cổng` để mở bằng HTTPS (cần `tls_cert`, `tls_key`) |
 | `tls_cert`, `tls_key` | Đường dẫn chứng chỉ và khóa (PEM, tính từ thư mục config) cho các địa chỉ `https://` |
 | `extra_hosts` | Tên miền khác dùng để vào trang, nếu có |
-| `idle_seconds` | Cảnh báo khi bot đang chơi mà không có hành động mới lâu hơn số giây này |
+| `idle_seconds` | Cảnh báo khi bot đang chơi mà không có thao tác chơi nào lâu hơn số giây này, mặc định 300. Ăn và uống bình không tính là chơi. Biết lý do bị chặn thì cảnh báo ghi luôn lý do và từ lúc nào |
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
 | `tasks_file`, `maps_file` | File `SystemTasks.xml` và `MapConfig.xml` để hiện tên nhiệm vụ, tên map (không bắt buộc) |
 | `web_client_dir` | Thư mục bản web của ktmcli (`scripts/export_web.py`). Có thì dashboard phục vụ ở `/game/` và bật nút **Xem trong game** (không bắt buộc) |

@@ -261,10 +261,11 @@ void cornered(){   // Không có chỗ nào đi được: không đứng yên, �
 // dời, rồi con chắn không còn ở trên đường đạn; bot vẫn dùng chiêu 3 thêm 2.615 đòn tới 20:54:12, không thử lại 175 lần nào.
 struct Boss : Sim {
     std::size_t start=0;
-    explicit Boss(const std::string& extra=""):Sim(extra){
+    // Ca này xét chiêu nào được dùng lúc bị dồn, nên nới mốc 2 phút (#298) và để quái ít máu hơn ca thật cho đủ thời gian đánh.
+    explicit Boss():Sim(",\"hunt_max_kill_ms\":3600000"){
         m.open=follows=false;w.receiver.world.population.monsters.erase(m375);
-        mob(m371,{2700,2960},227970);   // trong tầm đòn thường
-        for(I id:{m372,m378})get(id)->set(9,I(227970));
+        mob(m371,{2700,2960},30000);   // trong tầm đòn thường
+        for(I id:{m372,m378})get(id)->set(9,I(30000));
         auto& f=*this;
         CHECK(until([&]{return logged("main-hunt=CORNERED");},20)&&shots.size()<=4,"ba đòn 175 bị chắn, hết chỗ dời");
         CHECK(until([&]{return shots.size()>=6;},15),"vẫn ra đòn");
@@ -294,7 +295,7 @@ void main_skill_back(){
         }
     }
     {   Boss f;f.w.receiver.world.population.monsters.erase(elite);   // con khác cùng loại nhiệm vụ đứng chắn: đánh nó bằng chiêu chính
-        f.mob(elite,{2796,3097},227970,1);f.mob(700,{2790,3060},9000);f.run(60);
+        f.mob(elite,{2796,3097},30000,1);f.mob(700,{2790,3060},9000);f.run(60);
         CHECK(f.used(bolt,f.start,true)>=30&&f.used(bolt,f.start,false)<=3,"đánh con chắn bằng chiêu chính, trúng "+
               std::to_string(f.used(bolt,f.start,true)));
     }

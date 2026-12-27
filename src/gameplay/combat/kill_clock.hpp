@@ -1,0 +1,49 @@
+#pragma once
+// Đồng hồ hạ quái của Hunter (KiemTheMobile#298): nhớ các con vừa hạ để đo tốc độ, thời gian đã đánh từng con, và mục tiêu đã từ chối.
+// Mọi thứ chỉ đúng với một tình trạng sức mạnh (PowerMark): đổi thì quên hết.
+#include "contract/combat.hpp"
+#include <set>
+#include <string>
+#include <tuple>
+
+namespace ktmbot::gameplay::combat {
+class KillClock {
+public:
+    // Độ chính xác của thước đo (AGENTS.md mục "Tối đa bao lâu một con"), không phải hành vi.
+    static constexpr std::uint64_t rest_ms=10000,sample_ms=3000,point_ms=1000;
+    static constexpr int sample_hits=5;
+    struct Fight {
+        int map=0,monster=0,hits=0;
+        std::int64_t hp=0;                            // máu lúc bắt đầu đánh
+        std::int64_t from=0,last=0,lost=0;            // máu đầu đoạn này, ở đòn trúng gần nhất; máu mất ở các đoạn trước
+        std::uint64_t fought=0,hit_at=0,point_at=0;   // đã đánh tới đòn trúng gần nhất; lúc của đòn đó; lúc ghi điểm cuối
+        std::vector<KillPoint> points;                // từ đòn đầu hoặc từ sau khoảng nghỉ gần nhất
+    };
+    void configure(const KillRule& rule,const std::string& skill_order);
+    void power(PowerMark now);
+    void new_session();                               // mã quái chỉ đúng trong một phiên
+    [[nodiscard]] const KillRule& rule()const{return rule_;}
+    [[nodiscard]] const std::optional<PowerMark>& mark()const{return mark_;}
+    [[nodiscard]] std::optional<double> rate()const{return loss_rate(samples_);}
+    // Kết quả một đòn. own = false: con quái chết vì độc hoặc đạn của đòn trước (#271).
+    void hit(std::int64_t actor,int map,int monster,std::int64_t before,std::int64_t after,std::uint64_t now,bool own=true);
+    void see(std::int64_t hp,std::uint64_t now);      // máu server báo của con đang đánh
+    void pause(){current_=0;}                         // thôi đánh con này; đánh lại thì cộng dồn tiếp
+    [[nodiscard]] std::int64_t current()const{return current_;}
+    [[nodiscard]] const Fight* fight(std::int64_t actor)const{const auto it=fights_.find(actor);return it==fights_.end()?nullptr:&it->second;}
+    [[nodiscard]] KillOutlook outlook();              // con đang đánh, khi có số đo mới
+    void skip(std::int64_t actor){skipped_.insert(actor);current_=0;}
+    [[nodiscard]] bool skipped(std::int64_t actor)const{return skipped_.contains(actor);}
+    void trial(int map,int monster);                  // đánh thử: quên lần từ chối và thời gian đã đánh
+    [[nodiscard]] const TooStrong* refused(int map,int monster)const;
+    TooStrong refuse(int map,TooStrong why);          // map: HuntGoal::map; điền limit_ms, usual, count
+private:
+    void forget_all();
+    void add(Fight& f,std::uint64_t fought,std::int64_t hp,std::uint64_t now);
+    KillRule rule_;std::string order_;std::optional<PowerMark> mark_;
+    std::vector<KillSample> samples_;
+    std::map<std::int64_t,Fight> fights_;std::set<std::int64_t> skipped_;
+    std::map<std::pair<int,int>,TooStrong> refused_;
+    std::int64_t current_=0;int count_=0;bool changed_=false;
+};
+} // namespace ktmbot::gameplay::combat

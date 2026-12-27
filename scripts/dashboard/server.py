@@ -52,7 +52,7 @@ class App:
             self.tls.load_cert_chain(place(spec['tls_cert']), place(spec['tls_key']))
         self.hosts = {f'{h}:{p}' for h, p in self.listen} | {f'localhost:{p}' for h, p in self.listen if h == '127.0.0.1'}
         self.hosts |= set(spec.get('extra_hosts', []))
-        idle = int(spec.get('idle_seconds', 180))
+        idle = int(spec.get('idle_seconds', 300))
         self.clusters = {}
         for row in spec.get('clusters', []):
             cluster = Cluster(row, base, idle)
