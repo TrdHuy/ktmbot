@@ -1,5 +1,10 @@
 """Source-derived food consumption from durable, authority-bound receipts.
 
+Định dạng hiện tại (gameplay/survival/survival.cpp): biên nhận `server food task=...`, trường `food-source=` là
+SHA của config server mà worker đã nạp (dòng log `gameplay=ON game_sha=`), không còn SHA của file luật thức ăn
+riêng (hunt-food.txt đã bỏ). Biên nhận đối chiếu túi sau khi server ghi lại túi (`server food reconciled=bag`)
+không có bằng chứng buff nên bị từ chối rõ ràng.
+
 This verifies the journal contract independently of the C++ implementation.
 It is not an independent packet decoder. Raw use/bag/buff packets remain in
 the QA trace for a separate audit; final GameDB counts are only comparisons.
@@ -15,7 +20,7 @@ _BEFORE = re.compile(
     r'task=(\d+);map=(\d+);item=(\d+);db=(\d+);count-before=(\d+);'
     r'buff=(\d+);buff-level=(\d+);food-source=([0-9a-f]{64})')
 _RECEIPT = re.compile(
-    r'server hunt-food task=(\d+);map=(\d+);xp=(\d+);level=(\d+);'
+    r'server food task=(\d+);map=(\d+);xp=(\d+);level=(\d+);'
     r'item=(\d+);db=(\d+);count-before=(\d+);count-after=(\d+);consumed=(\d+);'
     r'buff=(\d+);buff-level=(\d+);buff-duration=(\d+);own-buff=1;'
     r'food-source=([0-9a-f]{64});bot-hex=([0-9a-f]+);world-hex=([0-9a-f]+);'
@@ -41,11 +46,14 @@ def read_food_intents(sql):
 
 
 def validated_food_ledger(bundle, before, chain, receipts, contexts=(),
-                          allowed_items=(), map_ids=()):
+                          allowed_items=(), map_ids=(), game_sha=None):
+    """game_sha: SHA config server worker đã nạp (worker_log.game_sha); mọi food-source= phải bằng nó."""
     selected = [row for row in receipts if row[2] == OPERATION]
     if not allowed_items:
         require(not selected and not contexts, 'food receipts without explicit food policy')
         return None
+    require(isinstance(game_sha, str) and re.fullmatch('[0-9a-f]{64}', game_sha),
+            'food oracle needs the worker game_sha (gameplay=ON game_sha=)')
     rules = food_rules(bundle, allowed_items, map_ids)
     tasks = {int(x.get('ID')): x.attrib for x in ET.parse(Path(bundle)/
              'resources/Config/Config/KT_Task/SystemTasks.xml').iter('Task')}
@@ -69,6 +77,8 @@ def validated_food_ledger(bundle, before, chain, receipts, contexts=(),
         require(key not in seen, 'duplicate food journal receipt')
         seen.add(key)
         require(status == 'confirmed', 'unresolved or rejected food receipt')
+        require(not (receipt or '').startswith('server food reconciled=bag;'),
+                'bag-reconciled food receipt has no own-buff proof')
         require(key in authority, 'missing food intent authority')
         context = authority[key]
         m = _RECEIPT.fullmatch(receipt or '')
@@ -91,10 +101,11 @@ def validated_food_ledger(bundle, before, chain, receipts, contexts=(),
                 'food receipt authority moved backwards')
         last_authority = current_authority
         require(tuple(map(int, b.groups()[:7])) == (task, map_id, item, db, count0, buff, buff_level)
-                and b[8] == source == rules['source_sha'], 'food receipt differs from original intent/source')
+                and b[8] == source == game_sha, 'food receipt differs from original intent/source')
         t = tasks.get(task, {})
-        require(task in chain and t.get('TargetType') in ('1', '2') and
-                int(t.get('TargetMapCode', '-1')) in (-4, -1, 0, map_id),
+        # Survival ăn khi đang có nhiệm vụ săn và thiếu buff, kể cả trên đường tới map săn (ca dat-137 ăn ở map 6,
+        # map săn 38, TargetMapCode -6): chỉ ràng buộc nhiệm vụ săn; map do quyền dùng vật phẩm của từng map quyết định.
+        require(task in chain and t.get('TargetType') in ('1', '2'),
                 'food receipt is not for a source hunt objective')
         index = chain.index(task)
         require(index >= last_task, 'food receipt task order moved backwards')
@@ -118,4 +129,4 @@ def validated_food_ledger(bundle, before, chain, receipts, contexts=(),
     require(seen == set(authority), 'orphan food intent authority')
     return {'basis': 'source rule + confirmed journal; final DB is comparison only',
             'confirmed_uses': len(uses), 'consumed': dict(sorted(consumed.items())),
-            'uses': uses, 'source': rules}
+            'uses': uses, 'source': rules, 'game_sha': game_sha}

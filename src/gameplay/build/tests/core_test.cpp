@@ -1,5 +1,5 @@
-#include "../progression/core_snapshot.hpp"
-#include "../skills/core_plan.hpp"
+#include "../core_snapshot.hpp"
+#include "../core_plan.hpp"
 #include <ktmcore/serialization/message.hpp>
 #include <cstdlib>
 #include <iostream>

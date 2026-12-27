@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../contracts/worker.hpp"
-#include "../../contracts/capability.hpp"
+#include "../../../libs/gametypes/src/contract/budget.hpp"
+#include "../../../libs/gametypes/src/contract/capability.hpp"
 #include <ktmcore/gameplay/portals.hpp>
 #include <ktmcore/session/world.hpp>
 #include <ktmcore/serialization/message.hpp>

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../contract/capability.hpp"
-#include "../../contract/worker.hpp"
+#include "../../../libs/gametypes/src/contract/capability.hpp"
+#include "../../../libs/gametypes/src/contract/budget.hpp"
 
 #include <cstdint>
 #include <optional>

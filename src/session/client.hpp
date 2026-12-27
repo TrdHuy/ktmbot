@@ -1,5 +1,5 @@
 #pragma once
-#include "protocol/wire_helpers.hpp"
+#include "wire_helpers.hpp"
 #include <ktmcore/version.hpp>
 #include <ktmcore/network/connection.hpp>
 #include <ktmcore/serialization/framing.hpp>

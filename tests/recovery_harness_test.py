@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 import gamedb_oracle
 import integration_b_local as harness
 import recovery_oracle_test as recovery_fixture
+from recovery_oracle_test import GAME_SHA
 
 
 class RecoveryHarnessTest(unittest.TestCase):
@@ -94,7 +95,7 @@ class RecoveryHarnessTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'did not exercise a complete'):
             harness.check_recovery_receipts(
                 self.bundle, self.recovery.before, self.recovery.chain, [], [],
-                self.options, capture, self.evidence)
+                self.options, capture, self.evidence, GAME_SHA)
         failure = json.loads((self.evidence / 'recovery-oracle-fail.json').read_text())
         self.assertEqual(failure['result'], 'FAIL')
         self.assertEqual(failure['coverage'], 'NOT_EXERCISED')
@@ -107,7 +108,7 @@ class RecoveryHarnessTest(unittest.TestCase):
             {'kind': 'open', 'conn': 1}, {'kind': 'close', 'conn': 1}])
         proof = harness.check_recovery_receipts(
             self.bundle, self.recovery.before, self.recovery.chain, [], [],
-            dict(self.options, optional=True), capture, self.evidence)
+            dict(self.options, optional=True), capture, self.evidence, GAME_SHA)
         self.assertEqual((proof['completed_cycles'], proof['coverage']), (0, 'NOT_EXERCISED'))
         recorded = json.loads((self.evidence / 'recovery-journal-check.json').read_text())
         self.assertEqual(recorded['result'], 'NOT_EXERCISED')
@@ -121,13 +122,13 @@ class RecoveryHarnessTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             harness.check_recovery_receipts(
                 self.bundle, self.recovery.before, self.recovery.chain, rows, contexts,
-                dict(self.options, optional=True), self.recovery.capture(), self.evidence)
+                dict(self.options, optional=True), self.recovery.capture(), self.evidence, GAME_SHA)
 
     def test_valid_recovery_component_does_not_claim_persisted_or_full_pass(self):
         proof = harness.check_recovery_receipts(
             self.bundle, self.recovery.before, self.recovery.chain,
             self.recovery.receipts, self.recovery.contexts, self.options,
-            self.recovery.capture(), self.evidence)
+            self.recovery.capture(), self.evidence, GAME_SHA)
         self.assertEqual(proof['completed_cycles'], 1)
         recorded = json.loads((self.evidence / 'recovery-journal-check.json').read_text())
         self.assertEqual(recorded['result'], 'WIRE_JOURNAL_VALIDATED')
@@ -188,7 +189,7 @@ class RecoveryHarnessTest(unittest.TestCase):
         expected = gamedb_oracle.expected_mainline(
             self.bundle, before, self.recovery.chain, kill_counts=kills,
             wire_capture=self.recovery.capture(), receipts=self.recovery.receipts,
-            recovery_intents=self.recovery.contexts, recovery_options=self.options)
+            recovery_intents=self.recovery.contexts, recovery_options=self.options, game_sha=GAME_SHA)
         self.assertEqual(expected['recovery']['expected_costs'],
                          {'xp': 0, 'silver': 0, 'bound_silver': 0, 'items': {}})
         self.assertEqual((expected['level'], expected['xp'], expected['silver'],

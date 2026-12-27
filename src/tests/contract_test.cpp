@@ -1,10 +1,11 @@
 // Test contract của gốc src/: mọi header dùng chung biên dịch độc lập và giữ đúng các giá trị đã chốt.
 #include "../contract/app.hpp"
-#include "../contract/connection.hpp"
-#include "../contract/game_data.hpp"
-#include "../contract/game_io.hpp"
-#include "../contract/store.hpp"
-#include "../contract/trace.hpp"
+#include "../../libs/gametypes/src/contract/game_data.hpp"
+#include "../../libs/gametypes/src/contract/game_io.hpp"
+#include "../../libs/gametypes/src/contract/connection.hpp"
+#include "../../libs/gametypes/src/contract/store.hpp"
+#include "../../libs/gametypes/src/contract/trace.hpp"
+#include <optional>
 #include <type_traits>
 using namespace ktmbot::contracts;
 
@@ -22,10 +23,12 @@ struct IdleBrain final : Brain {
     void observe(const ktmcore::serialization::Frame&, const ktmcore::session::WorldEvent&, const GameIo&) override {}
     void interrupted(const FinishIntent&) override {}
     CapabilityStatus status() const override { return {}; }
-    void set_behavior(const Behavior&) override {}
-    void set_activities(const std::vector<std::string>&) override {}
     std::string activity() const override { return {}; }
     bool scene_pulse_allowed() const override { return true; }
+    bool role_loaded(const GameIo&) override { return true; }
+    std::optional<RegionEntry> region_entry() const override { return std::nullopt; }
+    bool region_entered(const GameIo&) override { return false; }
+    void socket_closed(const SessionIdentity&, std::uint64_t, const FinishIntent&) override {}
 };
 
 int main() {

@@ -1,6 +1,6 @@
-#include "../inventory/observed.hpp"
+#include "../observed.hpp"
 #include "../transactions.hpp"
-#include "../crafting/quotes.hpp"
+#include "../quotes.hpp"
 #include <cassert>
 #include <iostream>
 #include <limits>

@@ -140,16 +140,3 @@ def food_rules(bundle, allowed_items, map_ids):
     return {'allowed_items': allowed_items, 'maps': map_ids, 'buffs': buffs,
             'items': reviewed, 'permissions': permissions, 'sources': hashes,
             'source_sha': source_sha}
-
-
-def write_food_policy(directory, rules):
-    rows = [f'buff {buff}\n' for buff in rules['buffs']]
-    for row in rules['items']:
-        rows.append('item ' + ' '.join(str(row[k]) for k in (
-            'item', 'buff', 'buff_level', 'min_level', 'life_growth', 'mana_growth',
-            'duration_ms', 'source_sha')) + '\n')
-    rows.extend(f'map {row["map"]} {row["item"]}\n' for row in rules['permissions'])
-    data = ''.join(rows).encode()
-    directory = Path(directory)
-    (directory/'hunt-food.txt').write_bytes(data)
-    (directory/'hunt-food.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')

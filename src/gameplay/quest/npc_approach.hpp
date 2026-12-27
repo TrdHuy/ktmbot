@@ -1,13 +1,17 @@
 #pragma once
-#include "../movement/grid.hpp"
+#include <ktmcore/gameplay/motion.hpp>
+#include <cmath>
+#include <optional>
 #include <array>
 #include <cstddef>
 
 namespace ktmbot::gameplay::quest {
 // Probe only bounded, collision-valid points near the static landmark when
 // the server has not yet published an actor. Never synthesize the actor ID.
-inline std::optional<ktmcore::gameplay::Position> npc_probe(
-    const movement::Grid& grid,ktmcore::gameplay::Position landmark,
+// Grid là bất kỳ kiểu nào có walkable(Position) (lưới của movement hoặc lưới riêng của quest).
+template<class Grid>
+std::optional<ktmcore::gameplay::Position> npc_probe(
+    const Grid& grid,ktmcore::gameplay::Position landmark,
     ktmcore::gameplay::Position here,float radius,float arrival_tolerance,
     std::size_t& next,unsigned max_probes){
     using P=ktmcore::gameplay::Position;

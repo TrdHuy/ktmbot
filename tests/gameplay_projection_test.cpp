@@ -1,6 +1,6 @@
-#include "../src/session/state/world_projection.hpp"
-#include "../src/session/protocol/gameplay_catalog.hpp"
-#include "../src/session/protocol/wire_helpers.hpp"
+#include "../src/session/world_projection.hpp"
+#include "../src/session/gameplay_catalog.hpp"
+#include "../src/session/wire_helpers.hpp"
 #include <stdexcept>
 #include <iostream>
 

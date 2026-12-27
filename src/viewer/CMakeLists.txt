@@ -13,4 +13,16 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-viewer-hub-fixture PRIVATE ktmbot_viewer)
   add_test(NAME viewer_hub_loopback COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hub_loopback_test.py"
            "$<TARGET_FILE:ktmbot-viewer-hub-fixture>")
+  # Tiêu chí xong của contract #237: chạy ở mọi lần build (PR cài đặt đã bỏ cờ KTMBOT_VIEWER_STATE_CRITERIA).
+  add_executable(ktmbot-viewer-state-criteria-test tests/state_criteria_test.cpp)
+  target_link_libraries(ktmbot-viewer-state-criteria-test PRIVATE ktmbot_viewer)
+  add_test(NAME viewer_state_criteria COMMAND ktmbot-viewer-state-criteria-test)
+  # Tiêu chí xong của contract #242, #237: chạy ở mọi lần build (PR cài đặt đã bỏ cờ KTMBOT_VIEWER_QUEST_FORGE_CRITERIA).
+  add_executable(ktmbot-viewer-quest-forge-criteria-test tests/quest_forge_criteria_test.cpp)
+  target_link_libraries(ktmbot-viewer-quest-forge-criteria-test PRIVATE ktmbot_viewer ktmcore::ktmcore)
+  add_test(NAME viewer_quest_forge_criteria COMMAND ktmbot-viewer-quest-forge-criteria-test)
+  # Tiêu chí xong của contract người điều khiển bot (KiemTheMobile#294).
+  add_executable(ktmbot-viewer-control-criteria-test tests/control_criteria_test.cpp)
+  target_link_libraries(ktmbot-viewer-control-criteria-test PRIVATE ktmbot_viewer ktmcore::ktmcore)
+  add_test(NAME viewer_control_criteria COMMAND ktmbot-viewer-control-criteria-test)
 endif()

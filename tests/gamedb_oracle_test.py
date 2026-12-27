@@ -101,7 +101,7 @@ class OracleTest(unittest.TestCase):
         chain=[100,101,102,103]
         with self.assertRaises(RuntimeError):expected_mainline(self.bundle,self.before,chain)
         r=lambda i,actor,hp,amount,kind: ('bot',str(i),'b1.combat.cast','confirmed',
-            f'server hunt-cast task=103;map=35;xp=700;level=2;monster=2201;actor={actor};hp-before=20;hp-after={hp};damage={amount};hit-kind={kind}')
+            f'server hunt-cast task=103;map=35;xp=700;level=2;monster=2201;actor={actor};hp-before=20;hp-after={hp};damage={amount};hit-kind={kind};skill=1')
         rows=[r(1,101,0,20,4),r(2,102,5,15,4),r(3,102,0,5,4),r(4,103,0,20,4)]
         counts=hunt_kill_counts(self.bundle,chain,rows)
         self.assertEqual(counts,{103:3})
@@ -212,7 +212,7 @@ class SplashKillTest(unittest.TestCase):
     def receipt(self, actor, monster=2009, after=5):
         return ('b', f'i{actor}', 'b1.combat.cast', 'confirmed',
                 f'server hunt-cast task=119;map=35;xp=0;level=7;monster={monster};actor={actor};'
-                f'hp-before=9;hp-after={after};damage=4;hit-kind=4')
+                f'hp-before=9;hp-after={after};damage=4;hit-kind=4;skill=1')
 
     def test_neighbour_killed_by_splash_counts_for_the_cast_task(self):
         from gamedb_oracle import splash_kill_counts

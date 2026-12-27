@@ -1,8 +1,8 @@
 #pragma once
 // Ordinary recovery only. The owning worker journals, admits and sends once;
 // ktmcore owns packets/projections, and the server owns revival and regeneration.
-#include "../../contracts/worker.hpp"
-#include "../../contracts/capability.hpp"
+#include "../../../libs/gametypes/src/contract/budget.hpp"
+#include "../../../libs/gametypes/src/contract/capability.hpp"
 #include <ktmcore/session/outgoing.hpp>
 #include <ktmcore/session/world.hpp>
 #include <cstdint>

@@ -1,5 +1,5 @@
 #include "../src/persistence/store.hpp"
-#include "../src/contracts/capability.hpp"
+#include "../libs/gametypes/src/contract/capability.hpp"
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>

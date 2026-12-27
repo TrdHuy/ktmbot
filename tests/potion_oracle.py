@@ -81,7 +81,7 @@ def _fields(text, names, prefix=''):
     return result
 
 
-def _journal(before, chain, receipts, contexts, rules, tasks, food_growth=None):
+def _journal(before, chain, receipts, contexts, rules, tasks, food_growth=None, game_sha=None):
     require(chain and len(set(chain)) == len(chain) and all(type(x) is int for x in chain),
             'invalid potion quest chain')
     require(type(before.get('role')) is int and before['role'] > 0 and before.get('level') == 1
@@ -123,7 +123,7 @@ def _journal(before, chain, receipts, contexts, rules, tasks, food_growth=None):
         require(last_authority is None or authority[3:] >= last_authority[3:], 'potion authority moved backwards')
         last_authority = authority
         rule = items.get(result['item'])
-        require(rule and result['potion-source'] == rules['source_sha'] and
+        require(rule and result['potion-source'] == game_sha and
                 (result['map'], result['item']) in permissions and result['resource'] == rule['resource']
                 and result['buff'] == rule['buff'] and result['duration'] == rule['duration_ms']
                 and result['source-per-tick'] == rule['per_tick'] and result['level'] >= max(1, rule['min_level'])
@@ -453,7 +453,7 @@ def _wire(before, actions, rules, recovery_items, capture, food_growth=None):
     return proofs, {'records':last_seq,'connections':len(opened),'closed':True}
 
 
-def validated_potion_ledger(bundle, before, chain, receipts, contexts=(), potion_options=None, wire_capture=None):
+def validated_potion_ledger(bundle, before, chain, receipts, contexts=(), potion_options=None, wire_capture=None, game_sha=None):
     selected=[r for r in receipts if isinstance(r,(list,tuple)) and len(r)==5 and r[2]==OPERATION]
     if potion_options is None:
         require(not selected and not contexts,'potion receipts without explicit policy')
@@ -472,7 +472,10 @@ def validated_potion_ledger(bundle, before, chain, receipts, contexts=(), potion
         hp_percent=options['hp_percent'],mp_percent=options['mp_percent'],max_uses=options['max_uses'],reply_ms=options['reply_ms'])
     config=Path(bundle)/'resources/Config/Config'
     tasks={int(t.get('ID')):t.attrib for t in ET.parse(config/'KT_Task/SystemTasks.xml').iter('Task')}
-    actions=_journal(before,chain,receipts,contexts,rules,tasks,food_growth)
+    # potion-source= là SHA config server worker đã nạp (dòng gameplay=ON game_sha= của log worker).
+    require(isinstance(game_sha,str) and re.fullmatch(r'[0-9a-f]{64}',game_sha),
+            'potion oracle needs the worker game_sha (gameplay=ON game_sha=)')
+    actions=_journal(before,chain,receipts,contexts,rules,tasks,food_growth,game_sha)
     recovery_items={int(item.get('ItemID')) for item in ET.parse(config/'KT_Item/Other/medicine.xml').iter('ItemData')
                     if item.get('Genre')=='17' and any(p.get('MagicName') in
                         ('lifepotion_v','manapotion_v','lifegrow_v','managrow_v') and int(p.get('Value','0'))>0

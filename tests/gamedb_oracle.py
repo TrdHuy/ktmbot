@@ -169,9 +169,9 @@ def hunt_kill_counts(bundle, chain, receipts):
                     'unrelated combat rejection receipt')
             continue
         require(status=='confirmed','unresolved combat journal receipt')
-        match=re.fullmatch(r'server hunt-cast task=(\d+);map=(\d+);xp=(\d+);level=(\d+);monster=(\d+);actor=(\d+);hp-before=(\d+);hp-after=(\d+);damage=(\d+);hit-kind=(\d+)',receipt or '')
+        match=re.fullmatch(r'server hunt-cast task=(\d+);map=(\d+);xp=(\d+);level=(\d+);monster=(\d+);actor=(\d+);hp-before=(\d+);hp-after=(\d+);damage=(\d+);hit-kind=(\d+);skill=(\d+)',receipt or '')
         require(match is not None,'invalid combat hit receipt')
-        task,map_id,_,_,monster,actor,hp0,hp1,damage,kind=map(int,match.groups())
+        task,map_id,_,_,monster,actor,hp0,hp1,damage,kind,_skill=map(int,match.groups())
         t=tasks.get(task,{})
         require(task in chain and t.get('TargetType') in ('1','2') and int(t.get('TargetNPC','0'))==monster and
                 map_id>0 and actor>0 and hp0>0,'unrelated combat receipt')
@@ -240,7 +240,7 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
                       food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None,
                       loot_intents=(), loot_selections=(), loot_options=None,
                       potion_intents=(), potion_options=None, movement_intents=(), movement_options=None,
-                      movement_cancel=None, worker_log=None, food_shop=False):
+                      movement_cancel=None, worker_log=None, food_shop=False, game_sha=None):
     """Calculate expected persisted rewards independently of the C++ planner.
 
     Scope: deterministic mainline talk/quiz, reviewed item use, transfer and
@@ -255,13 +255,14 @@ def expected_mainline(bundle, before, chain, kill_counts=None, money_events=None
     prefix=seeded_prefix(tasks,before,chain)
     level,xp,silver,bound=before['level'],before['xp'],before['silver'],before['bound_silver']
     items=bag_counts(before)
-    food = validated_food_ledger(bundle, before, chain, receipts, food_intents, food_items, food_maps)
+    food = validated_food_ledger(bundle, before, chain, receipts, food_intents, food_items, food_maps, game_sha)
     supply = validated_supply_ledger(bundle, chain, receipts, food_items, food_shop)
-    recovery = validated_recovery_ledger(bundle, before, chain, receipts, recovery_intents, recovery_options, wire_capture)
+    recovery = validated_recovery_ledger(bundle, before, chain, receipts, recovery_intents, recovery_options, wire_capture,
+                                         game_sha)
     loot = validated_loot_ledger(bundle, before, chain, receipts, loot_intents,
-                                 loot_selections, wire_capture, loot_options)
+                                 loot_selections, wire_capture, loot_options, game_sha)
     potion = validated_potion_ledger(bundle, before, chain, receipts, potion_intents,
-                                    potion_options, wire_capture)
+                                    potion_options, wire_capture, game_sha)
     movement = validated_movement_ledger(bundle, before, chain, receipts, movement_intents,
         wire_capture=wire_capture, movement_options=movement_options,
         movement_cancel=movement_cancel, worker_log=worker_log)
@@ -424,11 +425,11 @@ def verify_mainline(oracle, before, chain, evidence, timeout=25, kill_counts=Non
                     food_intents=(), food_items=(), food_maps=(), recovery_intents=(), recovery_options=None,
                     loot_intents=(), loot_selections=(), loot_options=None,
                     potion_intents=(), potion_options=None, movement_intents=(), movement_options=None,
-                    movement_cancel=None, worker_log=None, food_shop=False):
+                    movement_cancel=None, worker_log=None, food_shop=False, game_sha=None):
     expected=expected_mainline(oracle.bundle,before,chain,kill_counts,money_events,wire_capture,receipts,
                                food_intents,food_items,food_maps,recovery_intents,recovery_options,
                                loot_intents,loot_selections,loot_options,potion_intents,potion_options,
-                               movement_intents,movement_options,movement_cancel,worker_log,food_shop)
+                               movement_intents,movement_options,movement_cancel,worker_log,food_shop,game_sha)
     path=Path(evidence)/'gamedb-oracle.json'
     deadline=time.monotonic()+timeout; error='no sample'; actual=None; previous=None
     while time.monotonic()<deadline:

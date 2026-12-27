@@ -1,6 +1,7 @@
 #include "../../src/gameplay/quest/item_objective.hpp"
 #include "../../src/gameplay/quest/npc_approach.hpp"
-#include "../../src/session/protocol/gameplay_catalog.hpp"
+#include "../../src/gameplay/movement/grid.hpp"
+#include "../../src/session/gameplay_catalog.hpp"
 #include <stdexcept>
 #include <iostream>
 using namespace ktmbot::gameplay::quest;
@@ -53,6 +54,27 @@ int main(){try{
     };
     w.character.role=ktmcore::state::Entity({{1,n(7)},{5,n(3)},{12,n(6)},{16,n(100)},{25,n(60)},{7,n(0)},{41,n(0)}});
     check(w.goods.storage.replace(0,{item(91,40),item(92,40)}),"bag fixture");
+    {   // KiemTheMobile#284, ktt521c663 nhiệm vụ 286: 92 món trong túi, 10 món đang mặc, túi 100 ô, thưởng 186,1. Server đếm món không
+        // mặc (KTGlobal.IsHaveSpace), nên còn 8 ô. Mỗi món thưởng một ô, đúng bằng số ô trống thì vẫn nhận.
+        auto bag=[&](int carried,int worn){
+            std::vector<ser::Object> rows;
+            for(int i=0;i<carried;++i)rows.push_back(item(1000+i,40));
+            for(int i=0;i<worn;++i)rows.push_back(item(2000+i,41,i));   // vị trí mặc bắt đầu từ 0
+            check(w.goods.storage.replace(0,std::move(rows)),"bag fixture");
+        };
+        Task award;award.id=286;award.reward_items="186,1";
+        w.character.role.set(25,std::int64_t(100));
+        bag(92,10);check(reward_capacity(award,w)&&free_slots(w)==8,"worn equipment takes no bag slot");
+        bag(99,10);check(reward_capacity(award,w),"one award, exactly one free slot");
+        bag(100,10);check(!reward_capacity(award,w),"full bag");
+        award.reward_items="186,1#187,5#188,1";
+        bag(97,10);check(reward_capacity(award,w),"three awards, exactly three free slots");
+        bag(98,10);check(!reward_capacity(award,w),"three awards, two free slots; stack counts do not matter");
+        award.reward_items="40,1";
+        bag(100,10);check(!reward_capacity(award,w),"server never counts stacking into an existing row");
+        award.reward_items.clear();check(reward_capacity(award,w),"no item award needs no slot");
+        w.character.role.set(25,std::int64_t(60));check(w.goods.storage.replace(0,{item(91,40),item(92,40)}),"bag fixture");
+    }
     Task use;use.id=50;use.target_type=4;use.props="40";use.target_num=1;use.target_map=-1;use.target_position="-1|-1";
     ItemUseRule rule{6,40,0,-1,std::string(64,'a'),"Use"};
     Active pending{50,0,33};o.bind(w,id);w.items.insert(40);

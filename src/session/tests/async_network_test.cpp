@@ -1,4 +1,4 @@
-#include "../protocol/async_network.hpp"
+#include "../async_network.hpp"
 #include <thread>
 #include <chrono>
 #include <stdexcept>

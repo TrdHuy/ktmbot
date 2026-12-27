@@ -1,0 +1,326 @@
+// Tiêu chí xong của PR cài đặt bộ đọc (contract đi đường an toàn, architecture §9): quái theo map (map_spawns) và
+// dịch chuyển bằng NPC (NpcServiceKind::travel) đọc từ config và LuaScripts của server. Chạy ở mọi lần build
+// (PR cài đặt đã bỏ cờ KTMBOT_TRAVEL_CRITERIA). Bộ config thu nhỏ dùng đúng tên file, thuộc tính và mẫu Lua của
+// server thật (NPC/Common/XaPhu.lua chép nguyên phần OnOpen/OnSelection, bảng Global_* như ScriptGlobal.lua); mã map,
+// NPC, quái chỉ là dữ liệu test, không phải danh sách duyệt tay.
+// Ca đổi config: server đổi tọa độ trong ScriptGlobal.lua thì nạp lại thấy ngay, không sửa code.
+#include "../contract/gamedata.hpp"
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+using namespace ktmbot;
+using contracts::NpcService;
+using contracts::NpcServiceKind;
+
+static int failures = 0;
+static void check(bool ok, const char* what) { if (!ok) { ++failures; std::cerr << "FAIL: " << what << "\n"; } }
+static void put(const fs::path& p, const std::string& text) { fs::create_directories(p.parent_path()); std::ofstream(p, std::ios::binary) << text; }
+
+static const char* kMapConfig = R"(<?xml version="1.0" encoding="utf-8"?>
+<Config><Maps>
+  <Map ID="6" MapCode="town" Name="Thạch Cổ Trấn" Width="80" Height="80" MapLevel="0" MapType="village" />
+  <Map ID="1" MapCode="town2" Name="Vân Trung Trấn" Width="80" Height="80" MapLevel="0" MapType="village" />
+  <Map ID="5" MapCode="town3" Name="Giang Tân Thôn" Width="80" Height="80" MapLevel="0" MapType="village" />
+  <Map ID="1616" MapCode="capital" Name="Hoàng Thành" Width="80" Height="80" MapLevel="0" MapType="city" />
+  <Map ID="38" MapCode="wild" Name="Trấn Đông Mộ Viên" Width="80" Height="80" MapLevel="0" MapType="fight" />
+  <Map ID="101" MapCode="deep" Name="Dã ngoại cấp cao" Width="80" Height="80" MapLevel="0" MapType="fight" />
+</Maps></Config>)";
+
+// Danh mục quái: 2204 quái thường cấp 15, 3000 quái thường cấp 60, 9001 boss cấp 90.
+static const char* kMonsterCatalog = R"(<?xml version="1.0" encoding="utf-8"?><Config><Monsters>
+  <Monster ID="2204" Name="Quái bãi 15" MonsterType="0" Level="15" />
+  <Monster ID="3000" Name="Quái bãi 60" MonsterType="0" Level="60" />
+  <Monster ID="9001" Name="Boss" MonsterType="1" Level="90" />
+</Monsters></Config>)";
+
+static const char* kSkills = R"(<?xml version="1.0" encoding="utf-8"?><Config>
+  <Skill ID="1" Type="5" FactionID="0" SubID="0" WeaponLimit="11" TargetType="enemy" IsBasicWeaponSkill="true" IsMelee="true" IsPhysical="true" IsDamageSkill="true" IsArua="false" IsSkillNoTarget="false" IsUseRage="false" StartSkillID="0" BulletSkillID="0" FinishSkillID="0" VanishSkillID="0" MaxSkillLevel="1" SkillCostType="1" BulletCount="1" IgnoreDistance="false" AttackRadius="140" RequireLevel="0" Properties="normalattack" />
+</Config>)";
+
+static const char* kSkillProps = R"(<?xml version="1.0" encoding="utf-8"?><Config>
+  <Skill Name="normalattack"><Symbol Name="physicsenhance_p"><SkillLevelValue Level="1" Value="0" /></Symbol></Skill>
+</Config>)";
+
+static const char* kScriptIndex = R"(<?xml version="1.0" encoding="utf-8"?>
+<ScriptIndex xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+	<Script ID="13" Dir="NPC/Common/XaPhu.lua" />
+	<Script ID="900" Dir="NPC/Test/XaPhuThuPhi.lua" />
+	<Script ID="901" Dir="NPC/Test/VeMonPhai.lua" />
+</ScriptIndex>)";
+
+// Như ScriptGlobal.lua:274-339, 670-695 (rút gọn). 23 và 224 không có trong MapConfig thu nhỏ nên phải bị bỏ.
+static std::string script_global(int village1_x) {
+    return R"(Global_NameMapItemPhaiID={
+	[224] = { ID = 224, Name = "Minh Giáo ", PosX = 4901, PosY = 2699 ,FactionID =11 },
+}
+Global_NameMapPhaiID={
+	[224] = { ID = 224, Name = "Minh Giáo ", PosX = 4901, PosY = 2699 },
+}
+Global_NameMapThanhID ={
+	[23] = { ID = 23, Name = "Biện Kinh Phủ", PosX = 4041, PosY = 2443 },
+}
+Global_NameMapThonID={
+	[5] ={ ID =5, Name = "Giang Tân Thôn" , PosX =6141, PosY = 2227 },
+	[6] = { ID = 6, Name = "Thạch Cổ Trấn ", PosX =5880, PosY = 861 },
+	[1] = { ID = 1, Name = "Vân Trung Trấn", PosX =)" + std::to_string(village1_x) + R"(, PosY = 675 },
+}
+)";
+}
+
+// Chép từ NPC/Common/XaPhu.lua của server (bỏ chú thích đầu file).
+static const char* kXaPhu = R"LUA(local PhuXa = Scripts[000013]
+function PhuXa:OnOpen(scene, npc, player,otherParams)
+	local dialog = GUI.CreateNPCDialog()
+	if scene:GetID()==1616 then
+		dialog:AddText("Về Tân Thủ Thôn ")
+		dialog:AddSelection(100012,"Về Thôn Ngay")
+		dialog:AddSelection(100,"Không cần")
+		dialog:Show(npc, player)
+	else
+		dialog:AddText("Ngươi muốn đi đâu ?")
+		dialog:AddSelection(101,"Thành Thị")
+		dialog:AddSelection(102,"Tân Thủ Thôn")
+		dialog:AddSelection(103,"Môn Phái")
+		dialog:AddSelection(10011, "Dịch chuyển đến Hoàng Thành liên Server")
+		dialog:AddSelection(100,"Không cần")
+		dialog:Show(npc, player)
+	end
+end
+function PhuXa:OnSelection(scene, npc, player, selectionID, otherParams)
+	if   selectionID == 100 then
+		GUI.CloseDialog(player)
+	elseif selectionID == 101 then
+		local dialog = GUI.CreateNPCDialog()
+		dialog:AddText("Ngươi muốn đi đâu ?")
+		for key ,value in pairs (Global_NameMapThanhID) do
+			if key ~= scene:GetID() then
+				dialog:AddSelection(key,value.Name)
+			end
+		end
+		dialog:Show(npc,player)
+	elseif selectionID == 102 then
+		local dialog = GUI.CreateNPCDialog()
+		dialog:AddText("Ngươi muốn đi đâu ?")
+		for key ,value in pairs (Global_NameMapThonID) do
+			if value.ID ~= scene:GetID() then
+				dialog:AddSelection(key,value.Name)
+			end
+		end
+		dialog:Show(npc, player)
+	elseif selectionID == 103 then
+		local dialog = GUI.CreateNPCDialog()
+		dialog:AddText("Ngươi muốn đi đâu ?")
+  		  for key ,value in pairs (Global_NameMapPhaiID) do
+			if key ~= scene:GetID() then
+				dialog:AddSelection(key,value.Name)
+			end
+		end
+		dialog:Show(npc, player)
+	end
+	if Global_NameMapThanhID[selectionID] ~= nil then
+		player:ChangeScene(Global_NameMapThanhID[selectionID].ID,Global_NameMapThanhID[selectionID].PosX,Global_NameMapThanhID[selectionID].PosY)
+		GUI.CloseDialog(player)
+	elseif Global_NameMapThonID[selectionID] ~= nil then
+		player:ChangeScene(Global_NameMapThonID[selectionID].ID,Global_NameMapThonID[selectionID].PosX,Global_NameMapThonID[selectionID].PosY)
+		GUI.CloseDialog(player)
+	elseif Global_NameMapPhaiID[selectionID] ~= nil then
+		player:ChangeScene(Global_NameMapPhaiID[selectionID].ID,Global_NameMapPhaiID[selectionID].PosX,Global_NameMapPhaiID[selectionID].PosY)
+		GUI.CloseDialog(player)
+	end
+	if selectionID == 10011 then
+		player:ChangeScene(1616, 7545, 4454)
+		GUI.CloseDialog(player)
+		return
+	end
+	if selectionID == 100012 then
+		player:ChangeScene(5, 6141, 2227)
+		GUI.CloseDialog(player)
+		return
+	end
+end
+)LUA";
+
+// Mẫu giả (server hiện không có Xa Phu thu phí) để kiểm luật giá: lựa chọn 1 trừ 500 bạc (MoneyType 1) rồi đổi map;
+// lựa chọn 2 có CheckMoney (điều kiện không mô hình hóa) nên phải bỏ.
+static const char* kPaid = R"LUA(local XaPhuThuPhi = Scripts[900]
+function XaPhuThuPhi:OnOpen(scene, npc, player, otherParams)
+	local dialog = GUI.CreateNPCDialog()
+	dialog:AddSelection(1, "Đi Trấn Đông Mộ Viên (500 bạc)")
+	dialog:AddSelection(2, "Đi dã ngoại cấp cao")
+	dialog:Show(npc, player)
+end
+function XaPhuThuPhi:OnSelection(scene, npc, player, selectionID, otherParams)
+	if selectionID == 1 then
+		Player.MinusMoney(player, 1, 500)
+		player:ChangeScene(38, 970, 1023)
+		GUI.CloseDialog(player)
+		return
+	end
+	if selectionID == 2 then
+		if Player.CheckMoney(player, 1) < 1000 then
+			GUI.CloseDialog(player)
+			return
+		end
+		player:ChangeScene(101, 40, 40)
+		GUI.CloseDialog(player)
+	end
+end
+)LUA";
+
+// Như nhánh "Rời khỏi đây" của NPC/Common/TruyenTongMonPhai.lua: đích tùy phái của người chơi, không đọc chắc chắn.
+static const char* kFactionReturn = R"LUA(local VeMonPhai = Scripts[901]
+function VeMonPhai:OnOpen(scene, npc, player, otherParams)
+	local dialog = GUI.CreateNPCDialog()
+	dialog:AddSelection(1,"Rời khỏi đây")
+	dialog:Show(npc, player)
+end
+function VeMonPhai:OnSelection(scene, npc, player, selectionID,otherParams)
+	if selectionID == 1 then
+		for key ,value in pairs (Global_NameMapItemPhaiID) do
+			if value.FactionID == player:GetFactionID() then
+				player:ChangeScene(value.ID,value.PosX,value.PosY)
+			end
+		end
+	end
+end
+)LUA";
+
+static std::string spawn_list(const std::string& body) {
+    return R"(<?xml version="1.0" encoding="utf-8"?><Map><Monsters>)" + body + "</Monsters></Map>";
+}
+
+static void build(const fs::path& resources, int village1_x) {
+    const fs::path root = resources / "Config";
+    put(root / "Config/KT_Map/MapConfig.xml", kMapConfig);
+    // Như nhiệm vụ 137 của ca chạy thật: săn 2204 ở map 38, nhận và trả ở NPC map 6.
+    put(root / "Config/KT_Task/SystemTasks.xml", R"(<?xml version="1.0" encoding="utf-8"?><Config><Tasks>
+  <Task ID="137" TaskClass="0" PrevTask="-1" NextTask="0" MinLevel="10" SourceNPC="3698" SourceMapCode="6" DestNPC="3698" DestMapCode="6" TargetType="1" TargetNPC="2204" TargetMapCode="38" PropsName="" FallPercent="0" TargetNum="10" />
+</Tasks></Config>)");
+    put(root / "Config/KT_Monster/Monsters.xml", kMonsterCatalog);
+    put(root / "Config/KT_Skill/SkillData.xml", kSkills);
+    put(root / "Config/KT_Skill/SkillPropertiesLua.xml", kSkillProps);
+    for (const char* code : {"town", "town2", "town3", "capital", "wild", "deep"}) {
+        const fs::path m = root / "MapConfig" / code;
+        put(m / "Obs.xml", R"(<Obs OriginGridSizeXNum="4" OriginGridSizeYNum="4" MapWidth="80" MapHeight="80" />)");
+        put(m / "Obs.txt", std::string(16, '\1'));
+        put(m / "MapSetting.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><Base IsCopyScene="false" /></Map>)");
+        put(m / "teleports.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><Teleports /></Map>)");
+        put(m / "Monsters.xml", spawn_list(""));
+        put(m / "npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs /></Map>)");
+    }
+    // Map 6, 1, 1616 có Xa Phu (3698, script 13); map 1 có thêm NPC thu phí (4100) và NPC về môn phái (4000).
+    put(root / "MapConfig/town/npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs>
+	<NPC Code="3698" Name="Xa Phu" X="40" Y="20" ScriptID="13" />
+	<NPC Code="3698" Name="Xa Phu" X="60" Y="60" ScriptID="13" />
+</NPCs></Map>)");
+    put(root / "MapConfig/town2/npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs>
+	<NPC Code="3698" Name="Xa Phu" X="40" Y="40" ScriptID="13" />
+	<NPC Code="4100" Name="Xa Phu thu phí" X="20" Y="20" ScriptID="900" />
+	<NPC Code="4000" Name="Truyền Tống Môn Phái" X="60" Y="20" ScriptID="901" />
+</NPCs></Map>)");
+    put(root / "MapConfig/capital/npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs>
+	<NPC Code="3698" Name="Xa Phu" X="40" Y="40" ScriptID="13" />
+</NPCs></Map>)");
+    put(root / "MapConfig/wild/Monsters.xml", spawn_list(R"(
+  <Monster ID="1" Code="2204" X="30" Y="30" Radius="10" Num="20" />
+  <Monster ID="2" Code="2204" X="50" Y="50" Radius="10" Num="20" />)"));
+    put(root / "MapConfig/deep/Monsters.xml", spawn_list(R"(
+  <Monster ID="1" Code="9001" X="30" Y="30" Radius="10" Num="1" />
+  <Monster ID="2" Code="3000" X="50" Y="50" Radius="10" Num="20" />)"));
+
+    const fs::path lua = resources / "LuaScripts";
+    put(lua / "ScriptIndex.xml", kScriptIndex);
+    put(lua / "ScriptGlobal.lua", script_global(village1_x));
+    put(lua / "NPC/Common/XaPhu.lua", kXaPhu);
+    put(lua / "NPC/Test/XaPhuThuPhi.lua", kPaid);
+    put(lua / "NPC/Test/VeMonPhai.lua", kFactionReturn);
+}
+
+static std::vector<NpcService> at(const std::vector<NpcService>& all, int npc, int map) {
+    std::vector<NpcService> out;
+    for (const auto& s : all) if (s.npc == npc && s.map == map) out.push_back(s);
+    return out;
+}
+static const NpcService* to(const std::vector<NpcService>& list, int map) {
+    const auto it = std::find_if(list.begin(), list.end(), [&](const NpcService& s) { return s.to_map == map; });
+    return it == list.end() ? nullptr : &*it;
+}
+
+int main() {
+    const fs::path resources = fs::temp_directory_path() / ("ktmbot-travel-" + std::to_string(std::rand()) + std::to_string(::getpid())) / "resources";
+    build(resources, 8242);
+    std::string error;
+    auto data = gamedata::load_game_data(resources / "Config", error);
+    check(data != nullptr, "nạp config thu nhỏ có Xa Phu và quái theo map");
+    if (!data) { std::cerr << error << "\n"; fs::remove_all(resources.parent_path()); return 1; }
+
+    // Quái theo map: cùng nội dung spawns(monster), theo mã quái tăng dần; boss vẫn có nhưng ordinary = false.
+    const auto deep = data->map_spawns(101);
+    check(deep.size() == 2 && deep[0].monster == 3000 && deep[0].ordinary && deep[0].level == 60 &&
+          deep[1].monster == 9001 && !deep[1].ordinary && deep[1].level == 90, "map_spawns(101): quái thường và boss");
+    const auto wild = data->map_spawns(38);
+    const auto by_monster = data->spawns(2204);
+    check(wild.size() == 1 && wild[0].map == 38 && wild[0].monster == 2204 && wild[0].level == 15 &&
+          wild[0].areas.size() == 2 && by_monster.size() == 1 && by_monster[0].areas.size() == wild[0].areas.size(),
+          "map_spawns(38) giống spawns(2204) ở map 38");
+    check(data->map_spawns(6).empty() && data->map_spawns(1).empty(), "thôn không có quái");
+    check(data->map_spawns(999).empty(), "map không có trong config: rỗng");
+
+    const auto travel = data->services(NpcServiceKind::travel);
+    for (const auto& s : travel)
+        check(s.kind == NpcServiceKind::travel && s.item == 0 && s.to_map != s.map && data->map(s.to_map) != nullptr,
+              "travel: đúng loại, mở bằng NPC, đích có trong MapConfig, khác map đặt NPC");
+
+    // Xa Phu ở map 6: Tân Thủ Thôn (102) tới 1 và 5, không có 6 (bị lọc value.ID ~= scene); 10011 tới 1616.
+    // Thành Thị 23 và Môn Phái 224 không có trong MapConfig nên bỏ. Hai vị trí cùng NPC, cùng map: một bộ dịch vụ.
+    const auto six = at(travel, 3698, 6);
+    const auto* one = to(six, 1);
+    check(one && one->script == 13 && one->selections == std::vector<int>{102, 1} && one->arrive.x == 8242 &&
+          one->arrive.y == 675 && one->price == 0 && one->currency.empty(), "map 6 -> 1: lựa chọn 102 rồi 1, miễn phí");
+    const auto* five = to(six, 5);
+    check(five && five->selections == std::vector<int>{102, 5} && five->arrive.x == 6141 && five->arrive.y == 2227,
+          "map 6 -> 5");
+    const auto* capital = to(six, 1616);
+    check(capital && capital->selections == std::vector<int>{10011} && capital->arrive.x == 7545 && capital->arrive.y == 4454,
+          "map 6 -> 1616: ChangeScene hằng số, một lựa chọn");
+    check(six.size() == 3 && !to(six, 6) && !to(six, 23) && !to(six, 224), "map 6: đúng ba đích, không trùng");
+
+    // Xa Phu ở map 1616: nhánh scene:GetID()==1616 chỉ có 100012 về map 5.
+    const auto hc = at(travel, 3698, 1616);
+    check(hc.size() == 1 && hc[0].to_map == 5 && hc[0].selections == std::vector<int>{100012} && hc[0].arrive.x == 6141,
+          "map 1616: chỉ lựa chọn 100012");
+
+    // Xa Phu ở map 1: có 6 và 5, không có 1.
+    const auto vt = at(travel, 3698, 1);
+    check(to(vt, 6) && to(vt, 6)->selections == std::vector<int>{102, 6} && to(vt, 6)->arrive.x == 5880 && !to(vt, 1),
+          "map 1 -> 6");
+
+    // Giá: MinusMoney trước ChangeScene; nhánh có CheckMoney bị bỏ.
+    const auto paid = at(travel, 4100, 1);
+    check(paid.size() == 1 && paid[0].to_map == 38 && paid[0].selections == std::vector<int>{1} && paid[0].price == 500 &&
+          paid[0].currency == "silver" && paid[0].arrive.x == 970, "NPC thu phí: price 500 silver");
+    // Đích tùy phái người chơi: không đoán.
+    check(at(travel, 4000, 1).empty(), "nhánh theo GetFactionID không phải dịch vụ travel");
+
+    // Đổi config: server sửa tọa độ trong ScriptGlobal.lua thì nạp lại thấy ngay.
+    put(resources / "LuaScripts/ScriptGlobal.lua", script_global(8000));
+    auto updated = gamedata::load_game_data(resources / "Config", error);
+    const auto* moved = updated ? to(at(updated->services(NpcServiceKind::travel), 3698, 6), 1) : nullptr;
+    check(moved && moved->arrive.x == 8000 && updated->source_sha() != data->source_sha(), "đổi ScriptGlobal.lua: nạp lại thấy tọa độ mới");
+
+    // Thiếu LuaScripts: không có travel, map_spawns vẫn có.
+    fs::remove_all(resources / "LuaScripts");
+    auto bare = gamedata::load_game_data(resources / "Config", error);
+    check(bare && bare->services(NpcServiceKind::travel).empty() && bare->map_spawns(101).size() == 2,
+          "thiếu LuaScripts: travel rỗng, map_spawns vẫn đọc");
+
+    fs::remove_all(resources.parent_path());
+    if (failures == 0) std::cout << "gamedata_travel=PASS\n";
+    return failures == 0 ? 0 : 1;
+}

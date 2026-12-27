@@ -1,5 +1,11 @@
 """Independent B1 ground-pickup proof from closed raw capture and original intents.
 
+Định dạng hiện tại (gameplay/loot/evidence.hpp, combat/hunter.cpp): biên nhận nhặt `server loot ...`, trường
+`loot-source=` là SHA config server worker đã nạp (`gameplay=ON game_sha=`); ý định đánh ghi
+`task;map;monster;actor;hp;skill` và biên nhận đánh có `;skill=`. Nhặt đồ là hoạt động riêng của bộ não (không gắn
+nhiệm vụ: `task=0`), nên ràng buộc theo map săn đã chọn thay cho nhiệm vụ. Giới hạn nhặt lấy từ config hành vi
+(`loot_reply_ms`, `loot_gap_ms`, `loot_max_requests`), không còn file luật ground-loot ghim SHA.
+
 The final GameDB snapshot is deliberately not an input. Only source-qualified,
 owned, one-item normal drops become expected additions. Other mainline rewards
 and consumption are validated by the caller's independent source ledger.
@@ -124,15 +130,17 @@ def _addition(data):
     return row
 
 
-def _journal(before, chain, receipts, contexts, rules, tasks, options):
+def _journal(before, chain, receipts, contexts, rules, tasks, options, game_sha):
     require(receipts and len({r[0] for r in receipts}) == 1
             and len({(r[0], r[1]) for r in receipts}) == len(receipts), 'duplicate/foreign loot journal')
     require(isinstance(options, dict) and type(options.get('reply_ms')) is int
             and 1000 <= options['reply_ms'] <= 60000 and type(options.get('request_gap_ms')) is int
-            and 700 <= options['request_gap_ms'] <= 60000 and type(options.get('max_requests')) is int
+            and 500 <= options['request_gap_ms'] <= 60000 and type(options.get('max_requests')) is int
             and 1 <= options['max_requests'] <= 1024, 'missing/invalid explicit loot limits')
     source = rules.get('source_sha')
     require(isinstance(source, str) and re.fullmatch('[0-9a-f]{64}', source), 'invalid source loot rules')
+    require(isinstance(game_sha, str) and re.fullmatch('[0-9a-f]{64}', game_sha),
+            'loot oracle needs the worker game_sha (gameplay=ON game_sha=)')
     items = {r['item']: r for r in rules['items']}
     require(len(items) == len(rules['items']) and items and all(type(k) is int and k > 0
             and type(v['equipment']) is bool and type(v['max_stack']) is int and v['max_stack'] > 0
@@ -169,21 +177,22 @@ def _journal(before, chain, receipts, contexts, rules, tasks, options):
             hit = _CAST.fullmatch(receipt or '') if status == 'confirmed' else None
             reject = _REJECT.fullmatch(receipt or '') if status == 'rejected' else None
             require(hit or reject, 'unresolved/invalid original kill receipt')
-            original = _fields(context.get('before_state'), ('task', 'map', 'monster', 'actor', 'progress', 'hp'))
+            original = _fields(context.get('before_state'), ('task', 'map', 'monster', 'actor', 'hp', 'skill'))
             v = list(map(int, (hit or reject).groups()))
             action.update(task=v[0], map=v[1], actor=v[5] if hit else v[2],
                           monster=v[4] if hit else original['monster'], ack=19 if hit else v[3],
                           hit=(v[5], v[9], v[8], v[7]) if hit else None)
             require((original['task'], original['map'], original['monster'], original['actor']) ==
                     (action['task'], action['map'], action['monster'], action['actor'])
-                    and original['hp'] > 0 and (not hit or original['hp'] == v[6]), 'kill receipt changed original intent')
+                    and original['hp'] > 0 and (not hit or (original['hp'] == v[6] and original['skill'] == v[10])),
+                    'kill receipt changed original intent')
         else:
             require(status == 'confirmed', 'unresolved/rejected ground pickup')
             original = _fields(context.get('before_state'), HOST + BEFORE)
-            f = _fields(receipt, ('confirmed-ms',) + BEFORE + AFTER + AUTHORITY, 'server ground-loot ')
+            f = _fields(receipt, ('confirmed-ms',) + BEFORE + AFTER + AUTHORITY, 'server loot ')
             require(all(f[k] == original[k] for k in BEFORE), 'pickup receipt changed original pack/baseline')
             require(tuple(f[k] for k in AUTHORITY) == authority, 'stale/foreign ground pickup authority')
-            require(f['loot-source'] == source and f['item'] in items and f['count'] == 1
+            require(f['loot-source'] == game_sha and f['item'] in items and f['count'] == 1
                     and f['drop-owner'] == before['role'] and f['drop-forge'] == 0 and f['auto'] > 0
                     and f['drop-x'] >= 0 and f['drop-y'] >= 0 and f['drop-created'] > 0 and f['drop-stars'] >= 0,
                     'pickup contradicts source-owned single normal pack')
@@ -201,12 +210,16 @@ def _journal(before, chain, receipts, contexts, rules, tasks, options):
                     'actual host confirmation outside original pickup deadline')
             previous_start = original['started-ms']
             action.update(task=original['task'], map=f['map'], fields=f, original=original)
-        task = tasks.get(action['task'], {})
-        require(action['task'] in chain and task.get('TargetType') in ('1', '2')
-                and int(task.get('TargetMapCode', '-1')) in (-4, -1, 0, action['map']),
-                'loot/kill action is not a source mainline hunt')
         if operation == CAST:
+            task = tasks.get(action['task'], {})
+            require(action['task'] in chain and task.get('TargetType') in ('1', '2')
+                    and int(task.get('TargetMapCode', '-1')) in (-4, -1, 0, action['map']),
+                    'loot/kill action is not a source mainline hunt')
             require(int(task.get('TargetNPC', '-1')) == action['monster'], 'kill template differs from source hunt')
+        else:
+            # Looter không gắn nhiệm vụ (task=0 hoặc nhiệm vụ đang mở); chỉ nhặt ở map săn đã chọn.
+            require(original['task'] == 0 or original['task'] in chain, 'pickup names a task outside the chain')
+            require(any(m == action['map'] for m, _, _ in permissions), 'pickup outside the selected hunt maps')
         actions.append(action)
     require(used == set(authorities) and len(worlds) == 1, 'orphan authority or multiple loot worlds')
     count = sum(a['operation'] == OPERATION for a in actions)
@@ -215,9 +228,9 @@ def _journal(before, chain, receipts, contexts, rules, tasks, options):
     return actions, items, permissions
 
 
-def _validate(before, chain, receipts, contexts, rules, tasks, capture, options):
+def _validate(before, chain, receipts, contexts, rules, tasks, capture, options, game_sha):
     """Pure validation entry for synthetic source-rule unit fixtures."""
-    actions, items, permissions = _journal(before, chain, receipts, contexts, rules, tasks, options)
+    actions, items, permissions = _journal(before, chain, receipts, contexts, rules, tasks, options, game_sha)
     require(isinstance(capture, str) and capture and capture.endswith('\n'), 'missing/truncated closed loot trace')
     position = before.get('position', '').split(':')
     require(len(position) == 4 and all(re.fullmatch('[0-9]+', x) for x in position), 'missing initial persisted map')
@@ -458,7 +471,7 @@ def _validate(before, chain, receipts, contexts, rules, tasks, capture, options)
             'confirmed_pickups':len(proofs), 'additions':dict(sorted(additions.items())), 'pickups':proofs,
             'instances':[{'db':row['db'],'item':row['item'],'count_after':row['count'],
                           'binding':row['binding'],'slot':row['slot']} for _,row in sorted(protected.items())],
-            'source':rules, 'wire_sha256':hashlib.sha256(capture.encode()).hexdigest(),
+            'source':rules, 'game_sha':game_sha, 'wire_sha256':hashlib.sha256(capture.encode()).hexdigest(),
             'trace':{'records':last_seq,'connections':len(opened),'closed':True},
             'limitations':['Collector validates original framing/checksum; this saved payload ledger does not re-read the stripped frame bytes.',
                            'Natural-origin proof is restricted to a unique serial ordinary-cast interval; delayed or ambiguous announcements fail closed.',
@@ -466,7 +479,7 @@ def _validate(before, chain, receipts, contexts, rules, tasks, capture, options)
 
 
 def validated_loot_ledger(bundle, before, chain, receipts, contexts=(), selections=(),
-                          wire_capture=None, loot_options=None):
+                          wire_capture=None, loot_options=None, game_sha=None):
     selected=[r for r in receipts if r[2] == OPERATION]
     if not selections:
         require(not selected and not any(r.get('operation') == OPERATION for r in contexts), 'loot receipts without explicit policy')
@@ -475,4 +488,4 @@ def validated_loot_ledger(bundle, before, chain, receipts, contexts=(), selectio
     rules=loot_rules(bundle,selections)
     tasks={int(t.get('ID')):t.attrib for t in ET.parse(Path(bundle)/
             'resources/Config/Config/KT_Task/SystemTasks.xml').iter('Task')}
-    return _validate(before,chain,receipts,contexts,rules,tasks,wire_capture,loot_options)
+    return _validate(before,chain,receipts,contexts,rules,tasks,wire_capture,loot_options,game_sha)

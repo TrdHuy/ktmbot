@@ -1,11 +1,19 @@
 {
   "listen": ["127.0.0.1:8727"],
   "extra_hosts": [],
-  "idle_seconds": 180,
+  "idle_seconds": 300,
   "run_folders": ["runs"],
   "tasks_file": "knowledge/SystemTasks.xml",
   "maps_file": "resources/MapConfig.xml",
+  "skills_file": "resources/LifeSkill.xml",
   "web_client_dir": "web-client",
+  "client_releases": {
+    "dir": "client-releases",
+    "package": "synclab.wayfarer",
+    "signer_sha256": "8d1c1e8f11ccae7e8b4f2035f5687e2dd360346e20806a9f7d09a6abc6a8794d",
+    "build_tools": "~/android-sdk/build-tools/36.1.0",
+    "keep": 20
+  },
   "clusters": [
     {
       "id": "qa",

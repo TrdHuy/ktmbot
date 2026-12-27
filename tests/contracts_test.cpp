@@ -1,5 +1,5 @@
-#include "contracts/capability.hpp"
-#include "contracts/worker.hpp"
+#include "../libs/gametypes/src/contract/capability.hpp"
+#include "../libs/gametypes/src/contract/budget.hpp"
 #include <stdexcept>
 #include <string>
 #include <iostream>

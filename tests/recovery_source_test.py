@@ -105,12 +105,6 @@ class RecoverySourceTest(unittest.TestCase):
                          [(11, 11, 40, 60), (22, 11, 40, 60)])
         self.assertEqual([(r['map'], r['start_hp_percent'], r['target_hp_percent']) for r in rules['sitting']],
                          [(11, 100, 100)])
-        recovery.write_recovery_policy(self.root, rules)
-        data = (self.root / 'hunt-recovery.txt').read_bytes()
-        self.assertTrue(data.startswith(b'limit 2 180000\ntown 11 11 40 60 49 '))
-        self.assertIn(b'sit 11 100 100 ', data)
-        self.assertNotIn(b'sit 22 ', data)
-        self.assertEqual((self.root / 'hunt-recovery.sha256').read_text().strip(), hashlib.sha256(data).hexdigest())
         self.assertNotIn('fake-never-export', json.dumps(rules))
         self.assertEqual(rules['excluded_maps'], [100, 101, 102, 103, 104, 105, 201, 202, 203, 901, 902, 910, 911, 912])
 
@@ -125,25 +119,15 @@ class RecoverySourceTest(unittest.TestCase):
             with self.subTest(maps=maps), self.assertRaises(RuntimeError):
                 self.rules(maps=maps)
 
-    def test_optional_settle_preserves_legacy_bytes_and_source_identity(self):
+    def test_optional_settle_preserves_source_identity(self):
+        # sit_entry_settle_ms là khóa config hành vi; luật nguồn không đổi theo nó (file hunt-recovery.txt đã bỏ).
         legacy = self.rules()
-        recovery.write_recovery_policy(self.root, legacy)
-        original = (self.root / 'hunt-recovery.txt').read_bytes()
-        zero = self.rules(sit_entry_settle_ms=0)
-        self.assertEqual(zero, legacy)
-        recovery.write_recovery_policy(self.root, zero)
-        self.assertEqual((self.root / 'hunt-recovery.txt').read_bytes(), original)
+        self.assertEqual(self.rules(sit_entry_settle_ms=0), legacy)
         for delay in (1, 1000, 10000):
             with self.subTest(delay=delay):
                 rules = self.rules(sit_entry_settle_ms=delay)
                 self.assertEqual(rules['source_sha'], legacy['source_sha'])
                 self.assertEqual(rules['sources'], legacy['sources'])
-                recovery.write_recovery_policy(self.root, rules)
-                data = (self.root / 'hunt-recovery.txt').read_bytes()
-                self.assertEqual(data, original.replace(b'limit 2 180000\n',
-                    f'limit 2 180000\nsettle {delay}\n'.encode(), 1))
-                self.assertEqual((self.root / 'hunt-recovery.sha256').read_text().strip(),
-                                 hashlib.sha256(data).hexdigest())
 
     def test_unreviewed_source_and_unknown_or_kuafu_line_fail_closed(self):
         source = self.source / 'GameServer/KiemThe/Network/KT_TCPHandler_Revive.cs'

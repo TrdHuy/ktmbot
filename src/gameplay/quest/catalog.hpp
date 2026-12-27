@@ -119,6 +119,9 @@ class Catalog {
         return true;
     }
 public:
+    // Dựng catalog từ dữ liệu game (contracts::GameData) thay cho SystemTasks.xml: thêm từng nhiệm vụ đã kiểm.
+    explicit Catalog(std::string source_sha={}):source_sha_(std::move(source_sha)){}
+    bool add(Task task){return task.id>0&&task.max_level>=task.min_level&&tasks_.emplace(task.id,std::move(task)).second;}
     [[nodiscard]] const std::string& source_sha() const noexcept{return source_sha_;}
     [[nodiscard]] std::size_t size()const noexcept{return tasks_.size();}
     [[nodiscard]] const std::map<int,Task>& all()const noexcept{return tasks_;}

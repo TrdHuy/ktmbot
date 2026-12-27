@@ -2,8 +2,8 @@
 // Ordinary, source-reviewed single-resource potions. Core selects an observed
 // instance and encodes cmd160; the host journals before sending. Cmd166 has no
 // causal item ID: this proves consumption plus observed recovery, not exact heal.
-#include "../../contracts/worker.hpp"
-#include "../../contracts/protocol.hpp"
+#include "../../../libs/gametypes/src/contract/budget.hpp"
+#include "../../../libs/gametypes/src/contract/protocol.hpp"
 #include <ktmcore/gameplay/consumables.hpp>
 #include <ktmcore/gameplay/combat_state.hpp>
 #include <ktmcore/session/outgoing.hpp>

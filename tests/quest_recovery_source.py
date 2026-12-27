@@ -225,22 +225,3 @@ def recovery_rules(bundle, server_source, map_ids, *, hp_percent, max_revives, s
             'source_sha': source_sha,
             'scope': 'Pinned ordinary server/maps; runtime must observe Peace PK0 and enforce level/authority. '
                      'No observed CopyMapID, no generic event-map support, no live recovery claim.'}
-
-
-def write_recovery_policy(directory, rules):
-    rows = [f'limit {rules["max_revives"]} {rules["sit_timeout_ms"]}\n']
-    settle = _policy_int(rules.get('sit_entry_settle_ms', 0), 'sit entry settle', 0, 10000)
-    if settle:
-        # A configured scheduling heuristic, not a claim that the nearby-player
-        # cache is ready. Real own posture and HP receipts remain mandatory.
-        rows.append(f'settle {settle}\n')
-    for row in rules['towns']:
-        rows.append('town ' + ' '.join(str(row[k]) for k in
-                    ('from_map', 'to_map', 'x', 'y', 'max_level', 'source_sha')) + '\n')
-    for row in rules['sitting']:
-        rows.append('sit ' + ' '.join(str(row[k]) for k in
-                    ('map', 'start_hp_percent', 'target_hp_percent', 'source_sha')) + '\n')
-    data = ''.join(rows).encode()
-    directory = Path(directory)
-    (directory / 'hunt-recovery.txt').write_bytes(data)
-    (directory / 'hunt-recovery.sha256').write_text(hashlib.sha256(data).hexdigest() + '\n')

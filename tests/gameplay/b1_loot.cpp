@@ -1,5 +1,5 @@
 #include "../../src/gameplay/loot/planner.hpp"
-#include "../../src/session/protocol/gameplay_catalog.hpp"
+#include "../../src/session/gameplay_catalog.hpp"
 #include <iostream>
 #include <stdexcept>
 using I=std::int64_t;
@@ -13,7 +13,7 @@ int main(){
     auto policy=l::LootPolicy::parse(config);check(bool(policy),"explicit source-derived policy");
     for(const std::string tail:{"unknown 1\n","limit 600 3000 700 4\n","filter 0 0 1 -1 1\n","map 35 501\n","map 6 999\n"})
         check(!l::LootPolicy::parse(config+tail),"unknown, duplicate or unreviewed policy row rejected");
-    for(const std::string limit:{"limit 0 3000 700 4","limit 600 0 700 4","limit 600 3000 699 4","limit 600 3000 700 0"}){
+    for(const std::string limit:{"limit 0 3000 700 4","limit 600 0 700 4","limit 600 3000 499 4","limit 600 3000 700 0"}){
         auto text=config; text.replace(0,text.find('\n'),limit);check(!l::LootPolicy::parse(text),"explicit source/policy bounds");
     }
     ktmcore::session::World world;

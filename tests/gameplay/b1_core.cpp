@@ -45,6 +45,18 @@ int main() {
     CHECK(!movement::route_wait_ms(4000,10,20000));
     CHECK(!movement::route_wait_ms(4000,0,120000));
     CHECK(!movement::route_wait_ms(-1,10,120000));
+    // Đường dài hơn một lần đi: cắt chặng trên chính đường đã kiểm, chặng vừa thời gian cho phép.
+    {
+        const double reach=movement::route_reach(10,60000);
+        CHECK(reach>0&&movement::route_wait_ms(reach,10,60000).has_value());
+        const std::vector<ktmcore::gameplay::Position> path{{0,0},{1000,0},{1000,5000}};
+        const auto leg=movement::route_leg(path,reach);
+        CHECK(!movement::route_wait_ms(6000,10,60000));   // cả đường không vừa một lần đi
+        CHECK(leg&&leg->x==1000&&leg->y>0&&leg->y<5000);
+        CHECK(movement::route_wait_ms(1000+leg->y,10,60000).has_value());
+        CHECK(!movement::route_leg(path,0)&&!movement::route_leg({{0,0}},reach));
+        CHECK(!movement::route_leg(path,1e9));   // cả đường đã vừa thì không cắt
+    }
     CHECK(move.command && move.command->packet.command == 107 &&
            move.command->source_map == 1 && !move.result.succeeded_for(authority));
     terrain.segment_clear = [](ktmcore::gameplay::Position,ktmcore::gameplay::Position) { return false; };
@@ -108,6 +120,20 @@ int main() {
     CHECK(movement::next_map_gate(gates,1,5,goals,{10,10})->gate.id==3);
     CHECK(!movement::next_map_gate(gates,4,5,goals,{10,10}));
     CHECK(!movement::next_map_gate(gates,9,5,goals,{10,10}));
+    // Tránh map đi xuyên qua khi còn đường khác; không còn thì đi đường ít chặng nhất và đánh dấu unsafe.
+    // Map đích không bao giờ bị tránh.
+    {
+        const auto shortest=movement::choose_map_route(gates,1,5,goals,{10,10});
+        CHECK(shortest.gate->gate.id==3&&!shortest.unsafe&&shortest.path==(std::vector<ktmcore::gameplay::MapId>{1,4}));
+        const auto around=movement::choose_map_route(gates,1,1,goals,{10,10},{3});
+        CHECK(around.gate->gate.id==4&&!around.unsafe&&around.path==(std::vector<ktmcore::gameplay::MapId>{1,2,4}));
+        const auto forced=movement::choose_map_route(gates,1,1,goals,{10,10},{2});
+        CHECK(forced.gate->gate.id==4&&forced.unsafe);
+        const auto goal=movement::choose_map_route(gates,1,5,goals,{10,10},{4});
+        CHECK(goal.gate->gate.id==3&&!goal.unsafe);
+        const auto detour=movement::choose_map_route(gates,1,5,goals,{10,10},{2});
+        CHECK(detour.gate->gate.id==3&&!detour.unsafe);
+    }
 
     // The server-derived drop is represented in ktmcore's scene before
     // the independent B1 loot planner can propose a side-effect.
@@ -174,7 +200,7 @@ int main() {
     session::WorldEvent denied;denied.combat.cast=serialization::Object{{1,{std::int64_t{2}}}};
     receipt.observe(45009,denied,newer,120);CHECK(!receipt.denial(120));
     receipt.observe(45009,denied,authority,120);CHECK(receipt.denial(120)==2&&!receipt.confirmed(120));
-    receipt.observe(45014,damage,authority,120);CHECK(receipt.ambiguous()&&!receipt.denial(120));
+    receipt.observe(45014,damage,authority,120);CHECK(!receipt.ambiguous()&&receipt.denial(120)==2&&!receipt.confirmed(120)); // #271: đòn bị từ chối không gây gì, kết quả đó của đòn trước
     receipt.begin(*actual.command);receipt.observe(45009,denied,authority,120);
     receipt.observe(45009,denied,authority,120);CHECK(receipt.ambiguous()&&!receipt.denial(120));
     receipt.begin(*actual.command);denied.combat.cast=serialization::Object{};
@@ -242,16 +268,25 @@ int main() {
     receipt.begin(slow);receipt.observe(45009,ack,authority,200);receipt.observe(45022,miss,authority,600);
     CHECK(!receipt.ambiguous()&&!receipt.confirmed(600)&&receipt.target_lost(600)&&!receipt.target_lost(20000));
     receipt.observe(45022,miss,authority,700);CHECK(receipt.ambiguous()&&!receipt.target_lost(700));
+    // Ca QA 24/12/2026 (nt-chung): một khung 45022 có phần né trên xác trước, rồi đòn 10 sát thương đưa quái về 0.
+    auto kill=damage;kill.combat.hits[0].hit={17,102,1,0,0};
+    kill.combat.hits.push_back({{17,102,4,10,0},false,false,true,60,60});
+    receipt.begin(slow);receipt.observe(45009,ack,authority,200);receipt.observe(45022,kill,authority,600);
+    CHECK(!receipt.ambiguous()&&receipt.confirmed(600)&&receipt.hit()->hp==0&&receipt.hit()->amount==10);
+    // Né trên xác rồi đòn trúng mà quái còn sống vẫn là mâu thuẫn.
+    auto live=kill;live.combat.hits[1].hit={17,102,4,10,50};
+    receipt.begin(slow);receipt.observe(45009,ack,authority,200);receipt.observe(45022,live,authority,600);
+    CHECK(receipt.ambiguous()&&!receipt.confirmed(600));
     receipt.begin(slow);receipt.observe(45022,miss,authority,100);CHECK(!receipt.target_lost(100)); // no ACK yet
-    receipt.observe(45009,denied,authority,200);CHECK(receipt.ambiguous()&&!receipt.target_lost(300));
+    receipt.observe(45009,denied,authority,200);CHECK(receipt.denial(300)==2&&!receipt.ambiguous()&&!receipt.target_lost(300));
     combat::HuntCooldown cooldown;
     ktmcore::gameplay::Learned ability{1,1,0,100000000000,500,true};
     const auto gap=combat::basic_attack_action_gap_ms();CHECK(gap>=900);
     CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,100));
-    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,599));
-    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,600));cooldown.sent(600,gap);
+    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,600));
+    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,601));cooldown.sent(601,gap);
     CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,800));ability.start+=500;
     CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,801));
-    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,600+gap-1));
-    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,600+gap));
+    CHECK(!cooldown.ready(ability.id,ability.start,ability.cooldown,601+gap-1));
+    CHECK(cooldown.ready(ability.id,ability.start,ability.cooldown,601+gap));
 }

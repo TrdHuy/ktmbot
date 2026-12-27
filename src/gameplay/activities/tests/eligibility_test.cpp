@@ -1,7 +1,7 @@
 #include "../eligibility.hpp"
 #include "../profiles.hpp"
-#include "../pvp/eligibility.hpp"
-#include "../../../contract/activity.hpp"
+#include "../pvp_eligibility.hpp"
+#include "../../../../libs/gametypes/src/contract/activity.hpp"
 #include "../contract/activities.hpp"
 #include <cstdlib>
 #include <iostream>
@@ -246,10 +246,6 @@ int main() {
     EXPECT(c::parse_activity_order("pirate,main_quest", order) && order.size() == 2);
     EXPECT(!c::parse_activity_order("pirate,pirate", order) && !c::parse_activity_order("revive", order) &&
            !c::parse_activity_order("", order) && !c::parse_activity_order("pirate,", order));
-    const auto ranked = c::activity_order({{"activity_order", "pirate,main_quest"}});
-    EXPECT(ranked.size() == c::activities.size() && ranked[0] == "pirate" && ranked[1] == "main_quest" && ranked[2] == "army");
-    EXPECT(c::enabled_activities({}).empty());
-    EXPECT(c::enabled_activities({{"main_quest", "disabled"}}).empty());
-    EXPECT((c::enabled_activities({{"main_quest", "enabled"}, {"pirate", "enabled"}}) == Ids{"main_quest"}));
+    // Thứ tự và công tắc hoạt động đọc từ config hành vi: tests/brain_test.cpp (ranked_activities).
     std::cout << "b5-eligibility=PASS checks=" << checks << " (pure deterministic preflight; no live GameServer E2E)\n";
 }

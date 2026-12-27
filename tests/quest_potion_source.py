@@ -7,7 +7,6 @@ The latter has no causal item ID and does not prove an exact healing amount.
 """
 from pathlib import Path
 import hashlib
-import json
 import re
 import xml.etree.ElementTree as ET
 
@@ -178,19 +177,3 @@ def potion_rules(bundle, server_source, allowed_items, map_ids, *, hp_percent,
             'source_sha': source_sha, 'natural_task_rewards': acquisition,
             'proof_scope': 'exact-instance consumption plus fresh own selected-vital increase; no causal item ID',
             'source_review_pin': 'c0f5a92badd433269465bfd04811f2927a934676'}
-
-
-def write_potion_policy(directory, rules):
-    rows = [f'config {rules["ids"][0]} {rules["thresholds"][0]} '
-            f'{rules["ids"][1]} {rules["thresholds"][1]} {rules["max_uses"]} {rules["reply_ms"]}\n']
-    rows.extend(f'buff {buff}\n' for buff in rules['excluded_buffs'])
-    for rule in rules['items']:
-        rows.append('item '+' '.join(str(rule[k]) for k in (
-            'item', 'resource', 'buff', 'min_level', 'per_tick', 'duration_ms',
-            'item_click_ms', 'source_sha'))+'\n')
-    rows.extend(f'map {row["map"]} {row["item"]}\n' for row in rules['permissions'])
-    directory = Path(directory)
-    data = ''.join(rows).encode()
-    (directory/'combat-potions.txt').write_bytes(data)
-    (directory/'combat-potions.sha256').write_text(hashlib.sha256(data).hexdigest()+'\n')
-    (directory/'combat-potions-source.json').write_text(json.dumps(rules, ensure_ascii=False, indent=2)+'\n')

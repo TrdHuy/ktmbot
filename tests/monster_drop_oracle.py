@@ -147,9 +147,9 @@ def validated_wire_ledger(config,tasks,kills,before,deterministic_silver,determi
     for bot,intent,operation,status,receipt in receipts:
         if operation!='b1.combat.cast':continue
         if status=='confirmed':
-            m=re.fullmatch(r'server hunt-cast task=(\d+);map=(\d+);xp=(\d+);level=(\d+);monster=(\d+);actor=(\d+);hp-before=(\d+);hp-after=(\d+);damage=(\d+);hit-kind=(\d+)',receipt)
+            m=re.fullmatch(r'server hunt-cast task=(\d+);map=(\d+);xp=(\d+);level=(\d+);monster=(\d+);actor=(\d+);hp-before=(\d+);hp-after=(\d+);damage=(\d+);hit-kind=(\d+);skill=(\d+)',receipt)
             require(m is not None,'invalid wire-correlated cast receipt')
-            task,_,_,_,monster,actor,_,hp,_,_=map(int,m.groups())
+            task,_,_,_,monster,actor,_,hp,_,_,_=map(int,m.groups())
             cast_rows.append((intent,actor,monster if hp==0 else None))
         else:
             m=re.fullmatch(r'server hunt-rejected task=(\d+);map=(\d+);actor=(\d+);ack=(?:(?!19)\d+|19;target-dead=1)',receipt)

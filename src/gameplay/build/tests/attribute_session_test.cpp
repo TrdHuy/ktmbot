@@ -18,9 +18,10 @@ int main(){
             for(int i=2;i<=5;++i)require(w::ap::detail::number(*row,i)==1,"bounded weighted allocation");}
         else require(false,"unexpected command");return true;};
     auto start=[&](const c::ProtocolRequest& r,const std::string&){++reservations;return r.has_side_effect&&r.session.role_id==123;};
+    // Contract luôn ở trong game: mọi xác nhận ở cùng phiên (thế hệ 1), không bao giờ là đối chiếu của phiên mới.
     auto finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity& id,const std::string&,bool reconciled){
         if(o.phase==c::RequestPhase::indeterminate){++ambiguous;return !reconciled;}
-        require(reconciled&&id.connection_generation==2&&o.request.session.connection_generation==1,"no forged authority");
+        require(!reconciled&&id.connection_generation==1&&o.request.session.connection_generation==1,"same-session authority");
         require(o.phase==c::RequestPhase::confirmed&&o.postcondition_verified,"verified outcome");++resolved;return true;};
     auto tick=[&](std::uint64_t now){view.observed_at_monotonic_ms=now;return session.tick(policy,view,gate,schema,now,100,start,finish,send);};
     auto report=[&](std::int64_t remain,std::int64_t stats,std::uint64_t now){
@@ -32,10 +33,10 @@ int main(){
     report(10,50,101);require(!tick(102)&&allocations==1&&reservations==1,"send exactly once after report");
     k::session::WorldEvent ack;ack.profile.allocated=true;session.observe(516,ack,view.session,103);
     require(!tick(104)&&resolved==0,"ACK alone insufficient");
-    report(6,51,105);require(tick(106)&&ambiguous==1&&resolved==0,"require fresh persistence proof");
-    session.bind();++view.session.connection_generation;gate.session=view.session;
-    require(!tick(110)&&queries==2&&allocations==1,"read-only query after reload, no replay");
-    report(6,51,111);require(!tick(112)&&session.done()&&resolved==1,"fresh attributes confirm old intent");
-    require(!tick(200)&&allocations==1&&resolved==1,"terminal state stable");
+    report(6,51,105);require(!tick(106)&&resolved==0&&ambiguous==0,"live report: verify by a second profile query");
+    require(!tick(107)&&queries==2&&allocations==1,"second read-only 50001 on the same session, no replay");
+    require(!tick(108)&&!session.done(),"stale report before the query is not proof");
+    report(6,51,109);require(!tick(110)&&session.done()&&resolved==1&&ambiguous==0,"fresh profile confirms in session");
+    require(!tick(200)&&allocations==1&&resolved==1&&queries==2,"terminal state stable");
     std::cout<<"b3-attribute-session=PASS (synthetic unit)\n";
 }
