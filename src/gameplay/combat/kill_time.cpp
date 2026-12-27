@@ -55,7 +55,7 @@ void KillClock::power(PowerMark now){
 void KillClock::forget_all(){samples_.clear();refused_.clear();proofs_.clear();new_session();}
 void KillClock::new_session(){dry_={};fights_.clear();skipped_.clear();current_=0;}
 void KillClock::trial(int map,int monster){
-    refused_.erase({map,monster});dry_={};
+    refused_.erase({map,monster});dry_={};last_rate_=0;
     std::erase_if(fights_,[&](const auto& f){return f.second.monster==monster;});
     if(!fights_.contains(current_))current_=0;
 }

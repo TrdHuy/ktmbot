@@ -338,7 +338,8 @@ def party(known, line):
     elif what == 'WIN':
         text = f'{team} đã hạ {who}' + (f' trong {how_long(number("took-ms"))}.' if number('took-ms') is not None else '.')
     elif what == 'LOSE':
-        why = (f'đã chết hết khi đánh {who}' if v.get('why') == 'wipe' else f'đánh không lại phần máu hồi của {who}'
+        why = (f'đã chết hết khi đánh {who}' if v.get('why') == 'wipe' else
+               f'chưa hạ được {who}' if v.get('why') == 'leader' and not number('need-ms') else f'đánh không lại phần máu hồi của {who}'
                if v.get('why') == 'healing' or not number('need-ms') else f'cần {how_long(number("need-ms"))} để hạ {who}, quá lâu')
         text = f'{team} {why}. Chờ đội đông hoặc mạnh hơn.'
     elif what == 'PASS':

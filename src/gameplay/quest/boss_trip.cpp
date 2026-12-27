@@ -11,8 +11,9 @@ namespace {
 using contracts::Point;
 constexpr float kShare=2000;                // MonsterDeadHelper.cs:739: xa hơn thì không được tính
 constexpr float kBeside=400;                // đã đứng cạnh trùm
+constexpr float kJoin=600;                  // đội trưởng đứng cách trùm chừng này thì trận đó là của đội
 constexpr float kInSight=1000;              // đứng gần thế này mà không thấy trùm là nó không còn ở đó
-constexpr std::uint64_t kSettledMs=10000;   // loại dao động của gói tin (như Hải Tặc): không thấy trùm, cả đội chết
+constexpr std::uint64_t kSettledMs=10000;   // loại dao động của gói tin (như Hải Tặc): không thấy trùm, cả đội chết, trùm thôi mất máu
 
 float apart(Point a,Point b){return std::hypot(float(a.x-b.x),float(a.y-b.y));}
 Point place(const ktmcore::state::Entity& role){return {int(role.number(13)),int(role.number(14))};}
@@ -90,6 +91,46 @@ std::optional<BossTrip::Mob> BossTrip::see(const World& world,int monster,std::i
     }
     return best;
 }
+void BossTrip::turn(std::int64_t leader){
+    if(leader<=0||leader==trip_.leader)return;
+    if(trip_.leader>0)++trip_.handovers;
+    trip_.leader=leader;trip_.boss.reset();trip_.led={0,Round::over};
+    trip_.passing.clear();trip_.passes=0;trip_.pass_at=trip_.rally_since=trip_.waited=trip_.wait_at=0;trip_.present=-1;
+}
+void BossTrip::watch(const World& world,std::uint64_t now){
+    const auto& all=world.population.monsters;const auto& hunts=hunts_on(int(world.character.role.number(12)));
+    std::erase_if(watched_,[&](const auto& x){const auto it=all.find(x.first);return it==all.end()||!it->second||it->second->number(9)<=0;});
+    for(const auto& [id,mob]:all){
+        if(!mob||std::none_of(hunts.begin(),hunts.end(),[&](const auto* q){return q->target_id==mob->number(11);}))continue;
+        const Mob x{id,mob->number(9),mob->number(10),{}};
+        if(x.hp<=0){trip_.spent.erase(id);continue;}
+        auto& w=watched_.try_emplace(id,Watch{x.hp,now,0}).first->second;
+        if(x.hp<w.hp)w.fell_at=now;
+        w.hp=x.hp;
+        if(quiet(x,now))trip_.spent.erase(id);   // yên rồi: đội trưởng sau đánh lại nó thì vào được
+    }
+}
+bool BossTrip::losing(std::int64_t actor,std::uint64_t now)const{
+    const auto it=watched_.find(actor);
+    return it!=watched_.end()&&it->second.fell_at&&now-it->second.fell_at<kSettledMs;
+}
+bool BossTrip::quiet(const Mob& mob,std::uint64_t now)const{
+    if(losing(mob.actor,now))return false;
+    if(mob.max>0&&mob.hp>=mob.max)return true;
+    const auto it=watched_.find(mob.actor);
+    return it!=watched_.end()&&now-it->second.since>=kSettledMs;
+}
+std::optional<BossTrip::Mob> BossTrip::pick(const World& world,int monster,std::uint64_t now)const{
+    std::optional<Mob> best;const auto here=place(world.character.role);
+    for(const auto& [id,w]:watched_)
+        if(const auto x=see(world,monster,id);x&&quiet(*x,now)&&(!best||apart(x->at,here)<apart(best->at,here)))best=x;
+    return best?best:see(world,monster);
+}
+double BossTrip::pace_of(const Fight& f,std::uint64_t now)const{
+    if(const auto rate=ports_.hunter.team_rate();rate!=0)return rate;
+    const auto spent=(f.dead_at?f.dead_at:now)-f.started;   // Hunter chưa đo được, thường vì mình chết sớm
+    return spent>=kSettledMs?double(f.boss.fight.hp-(f.dead_at?0:f.hp))*1000/double(spent):0;
+}
 BossTrip::Leader BossTrip::leader_of(const GameIo& io,const SquadView& squad)const{
     const auto& world=*io.view.server_state;Leader out;
     if(squad.leader)out.id=io.view.session.role_id;
@@ -154,7 +195,7 @@ void BossTrip::disband(const char* why,std::uint64_t now){
     if(trip_.formed&&trip_.helper)helps_.push_back({trip_.formed_at,now});
     std::erase_if(helps_,[&](const HelpSpan& s){return s.end+24*3600*1000ull<now;});
     ports_.squad->leave();leaving_=true;
-    fight_.reset();release();trip_={};skip_slot_=slot(now);reason_.clear();
+    fight_.reset();release();trip_={};watched_.clear();skip_slot_=slot(now);reason_.clear();
 }
 // Vì sao phải rời đội; nullptr: chưa phải.
 const char* BossTrip::over(const GameIo& io,const SquadView& squad,bool on)const{
@@ -202,18 +243,15 @@ std::optional<TickResult> BossTrip::step(GameIo& io,const MyQuest& quest,bool on
         if(!on||!enabled()||(!squad.in_team&&!may_start(io)))return {};
         start(io);
     }
+    if(trip_.formed)watch(*io.view.server_state,io.now_ms);
     if(fight_&&trip_.formed&&squad.in_team)return fight_on(io,squad,quest);   // luôn đánh nốt trận đang dở
     if(const auto* why=over(io,squad,on)){disband(why,io.now_ms);return TickResult::idle;}
     if(trip_.gathering&&squad.in_team&&squad.complete)form(io,squad);
     release();
     if(*host_.hunting)return TickResult::working;
     if(!trip_.formed)return gather(io,squad);
-    if(const auto id=leader_of(io,squad).id;id>0&&id!=trip_.leader){   // đổi đội trưởng: lượt mới
-        if(trip_.leader>0)++trip_.handovers;
-        trip_.leader=id;trip_.boss.reset();trip_.led={0,Round::over};
-        trip_.passing.clear();trip_.passes=0;trip_.pass_at=trip_.rally_since=trip_.waited=trip_.wait_at=0;trip_.present=-1;
-        if(const auto* why=over(io,squad,on)){disband(why,io.now_ms);return TickResult::idle;}
-    }
+    turn(leader_of(io,squad).id);
+    if(const auto* why=over(io,squad,on)){disband(why,io.now_ms);return TickResult::idle;}
     return squad.leader?lead(io,squad,quest):follow(io,squad,quest);
 }
 
@@ -253,6 +291,8 @@ std::optional<TickResult> BossTrip::lead(GameIo& io,const SquadView& squad,const
         }
     }
     if(!trip_.boss)return pass(io,squad,"no-boss");
+    // Trùm có thể đã bị đánh dở: tính theo máu lúc này của con sẽ đánh.
+    if(const auto mob=pick(*io.view.server_state,trip_.boss->fight.monster,io.now_ms))trip_.boss->fight.hp=mob->hp;
     const auto& boss=*trip_.boss;
     TeamNow team{size,0,trip_.pace};for(const auto& m:squad.members)team.levels+=m.level;
     BossCase x{boss.fight.hp,boss.fight.limit_ms,own_rate(boss.fight),power_.mark,{}};
@@ -274,7 +314,7 @@ TickResult BossTrip::rally(GameIo& io,const SquadView& squad,const MyQuest& ques
     const auto now=io.now_ms;const auto& world=*io.view.server_state;const auto& role=world.character.role;
     const auto boss=*trip_.boss;const int size=int(squad.members.size()),map=int(role.number(12));
     reason_="Dẫn đội "+std::to_string(size)+" người đi hạ "+who(boss)+".";
-    const auto mob=see(world,boss.fight.monster);
+    const auto mob=pick(world,boss.fight.monster,now);
     // Chỗ trùm: con đang thấy, không thì bãi gần nhất, ưu tiên map đang đứng.
     int target=0;Point at;
     for(const auto& s:data_->spawns(boss.fight.monster)){
@@ -302,10 +342,10 @@ TickResult BossTrip::rally(GameIo& io,const SquadView& squad,const MyQuest& ques
         if(const auto it=losses_.find(boss.fight.monster);it!=losses_.end())x.lost=it->second;
         if(!may_lead(x,{present,levels,trip_.pace},round))return pass(io,squad,"rally");
     }
-    // Trùm chưa sống lại, hoặc người ngoài đang đánh: chờ con sau.
-    if(!mob||mob->hp<(mob->max>0?mob->max:boss.fight.hp)){
+    // Trùm chưa sống lại, người ngoài đang đánh, hoặc máu chưa đầy mà chưa nhìn đủ lâu để biết có ai đánh không.
+    if(!mob||!quiet(*mob,now)){
         if(held_up(now))return pass(io,squad,"rally");
-        reason_+=mob?" Người khác đang đánh nó, chờ con sau.":" Chờ nó sống lại.";
+        reason_+=!mob?" Chờ nó sống lại.":losing(mob->actor,now)?" Người khác đang đánh nó, chờ con sau.":" Xem có ai đang đánh nó không.";
         return TickResult::idle;
     }
     Fight f;f.boss=boss;f.map=map;f.party=std::max(2,present);f.levels=levels;f.lead=f.mine=true;f.progress=quest.progress;
@@ -320,12 +360,14 @@ bool BossTrip::held_up(std::uint64_t now){
 
 // ----- Đánh -----
 TickResult BossTrip::engage(GameIo& io,Fight f){
-    f.goal.trial=true;f.goal.party=f.party;
+    f.goal.trial=true;f.goal.party=f.party;f.goal.actor=f.actor;f.hp=f.boss.fight.hp;
     if(!ports_.hunter.hunt(f.goal)){
         if(f.lead&&held_up(io.now_ms))trip_.passing="rally";
         return wait("Chưa đánh được "+who(f.boss)+": "+ports_.hunter.status().reason);
     }
-    f.started=io.now_ms;trip_.handovers=0;trip_.wait_at=0;*host_.hunting=true;
+    f.started=io.now_ms;f.leader=trip_.leader;trip_.wait_at=0;
+    trip_.handovers=0;   // trận nào cũng do đội trưởng mở: thành viên chỉ vào khi đội trưởng đứng cạnh con đang mất máu
+    *host_.hunting=true;
     std::cout<<"main-party=START task="<<f.boss.task<<" monster="<<f.boss.fight.monster<<" party="<<f.party<<" name="<<f.boss.name<<"\n"<<std::flush;
     reason_="Đội "+std::to_string(f.party)+" người đang đánh "+who(f.boss)+".";
     fight_=std::move(f);
@@ -335,12 +377,15 @@ TickResult BossTrip::fight_on(GameIo& io,const SquadView& squad,const MyQuest& q
     auto& f=*fight_;const auto now=io.now_ms;
     if(const auto strong=ports_.hunter.too_strong();strong&&strong->party>1&&*host_.hunting){
         const char* why=strong->why==PowerWhy::healing?"healing":strong->why==PowerWhy::limit?"limit":"slow";
-        const auto measured=ports_.hunter.team_rate();
+        const auto measured=pace_of(f,now);
         lose(why,measured>0?measured:strong->rate,strong->need_ms,now);
         return TickResult::idle;
     }
-    if(f.lead!=squad.leader||(!f.lead&&leader_of(io,squad).id!=trip_.leader)){   // đổi đội trưởng giữa trận: trận của lượt cũ hết
-        trip_.spent=f.actor;fight_.reset();release();return TickResult::working;
+    if(f.lead!=squad.leader||(!f.lead&&leader_of(io,squad).id!=f.leader)){   // đổi đội trưởng giữa trận: trận của lượt cũ hết
+        // Đội trưởng cũ còn trong đội mà thôi khi trùm còn sống là đội đã thua. Mình cũng nhớ, để tới lượt mình không đánh lại y như cũ.
+        const bool stays=std::any_of(squad.members.begin(),squad.members.end(),[&](const auto& m){return m.role==f.leader;});
+        if(stays&&!f.dead_at&&see(*io.view.server_state,f.boss.fight.monster,f.actor)){lose("leader",pace_of(f,now),0,now);return TickResult::working;}
+        trip_.spent.insert(f.actor);fight_.reset();release();return TickResult::working;
     }
     const int map=int(io.view.server_state->character.role.number(12));
     if(f.down){
@@ -360,37 +405,41 @@ void BossTrip::lose(const char* why,double rate,std::uint64_t need_ms,std::uint6
     if(!need_ms&&rate>0)need_ms=std::uint64_t(std::ceil(double(b.hp)*1000/rate));
     std::cout<<"main-party=LOSE task="<<f.boss.task<<" monster="<<b.monster<<" party="<<f.party<<" why="<<why<<" rate="<<std::llround(rate)
              <<" need-ms="<<need_ms<<" name="<<f.boss.name<<"\n"<<std::flush;
-    if(f.hit||rate!=0)trip_.pace=TeamPace{f.party,rate};
+    const bool told=std::string_view(why)=="leader"&&rate<=0;   // trận quá ngắn, chưa đo được gì
+    if(!told&&(f.hit||rate!=0))trip_.pace=TeamPace{f.party,rate};
     losses_[b.monster]={f.party,f.levels,power_.mark};
     const auto team="Đội "+std::to_string(f.party)+" người ";
     lost_words_[b.monster]=reason_=(std::string_view(why)=="wipe"?team+"đã chết hết khi đánh "+who(f.boss):
+        told?team+"chưa hạ được "+who(f.boss):
         rate<=0?team+"đánh không lại phần máu hồi của "+who(f.boss):
         team+"cần "+how_long(need_ms)+" để hạ "+who(f.boss)+", tối đa "+how_long(b.limit_ms))+". Chờ đội đông hoặc mạnh hơn.";
-    trip_.spent=f.actor;trip_.rally_since=0;(void)now;
+    trip_.spent.insert(f.actor);trip_.rally_since=0;(void)now;
     release();
 }
 void BossTrip::win(std::uint64_t now){
-    const auto f=*std::exchange(fight_,std::nullopt);const auto rate=ports_.hunter.team_rate();
+    const auto f=*std::exchange(fight_,std::nullopt);const auto rate=pace_of(f,now);
     std::cout<<"main-party=WIN task="<<f.boss.task<<" monster="<<f.boss.fight.monster<<" party="<<f.party<<" took-ms="<<now-f.started
              <<" rate="<<std::llround(rate)<<" name="<<f.boss.name<<"\n"<<std::flush;
     // Quái thường một mình cũng hạ được thì không nói gì về sức của đội.
     if(f.hit&&rate>0&&need(f.boss,{})>1)trip_.pace=TeamPace{f.party,rate};
     losses_.erase(f.boss.fight.monster);lost_words_.erase(f.boss.fight.monster);
     if(f.mine)trip_.won=true;
-    trip_.waited=trip_.rally_since=0;trip_.spent=0;
+    trip_.waited=trip_.rally_since=0;trip_.spent.erase(f.actor);
     release();
 }
 // STOLEN, MISSED: không phải thua, đánh con sau.
 void BossTrip::miss(const char* what,std::uint64_t now){
     const auto f=*std::exchange(fight_,std::nullopt);
     std::cout<<"main-party="<<what<<" task="<<f.boss.task<<" monster="<<f.boss.fight.monster<<"\n"<<std::flush;
-    trip_.waited+=now-f.started;trip_.rally_since=0;trip_.spent=0;
+    trip_.waited+=now-f.started;trip_.rally_since=0;
+    if(!f.dead_at)trip_.spent.insert(f.actor);
     release();
 }
 void BossTrip::observe(const ktmcore::session::WorldEvent& ev,const GameIo& io,const MyQuest& quest){
     if(!io.view.server_state)return;
     const auto& world=*io.view.server_state;const auto now=now_=io.now_ms;
     if(leaving_&&world.team.id()<0&&!ports_.squad->status().busy)leaving_=false;
+    if(trip_.formed){turn(world.team.leader());watch(world,now);}   // đội trưởng có thể đổi mấy lần giữa hai nhịp
     if(!fight_)return;
     auto& f=*fight_;const auto& role=world.character.role;const auto me=io.view.session.role_id;
     const bool alive=role.number(16)>0,here=role.number(12)==f.map;
@@ -399,23 +448,21 @@ void BossTrip::observe(const ktmcore::session::WorldEvent& ev,const GameIo& io,c
         std::cout<<"main-party=DOWN task="<<f.boss.task<<" monster="<<f.boss.fight.monster<<"\n"<<std::flush;
     }else if(alive)f.dead=false;
     if(f.mine&&quest.task==f.boss.task&&(quest.progress>f.progress||quest.complete)){win(now);return;}
-    // Trùm: theo con mình đang đánh trúng.
+    // Trùm: chỉ đúng con của trận này.
     const auto close=[&](float reach){return here&&apart(place(role),f.at)<=reach;};
     const auto died=[&]{if(!f.dead_at){f.dead_at=now;f.counted=alive&&!f.down&&close(kShare);}};
     for(const auto& row:ev.combat.hits){
-        const auto it=world.population.monsters.find(row.hit.target);
-        const bool boss=it!=world.population.monsters.end()&&it->second&&it->second->number(11)==f.boss.fight.monster;
-        if(row.hit.source==me&&boss){f.hit=true;if(!f.dead_at)f.actor=row.hit.target;}
-        if(row.hit.target==f.actor&&row.hit.hp<=0)died();
+        if(row.hit.target!=f.actor)continue;
+        if(row.hit.source==me)f.hit=true;
+        if(row.hit.hp<=0)died();
     }
     const auto seen=here?see(world,f.boss.fight.monster,f.actor):std::nullopt;
     if(const auto it=world.population.monsters.find(f.actor);here&&it!=world.population.monsters.end()&&it->second&&it->second->number(9)<=0)died();
-    if(seen){f.at=seen->at;f.gone_at=0;}
+    if(seen){f.at=seen->at;f.hp=seen->hp;f.gone_at=0;}
     if(!f.dead_at){
         if(f.down&&alive&&close(kTeamReach)){   // đã quay lại
-            const auto now_there=seen?seen:see(world,f.boss.fight.monster);
             if(seen&&seen->hp<(seen->max>0?seen->max:f.boss.fight.hp))f.down=false;
-            else if(now_there){miss("MISSED",now);return;}   // con cũ đã chết lúc mình vắng, hoặc đã hồi đầy
+            else if(seen){miss("MISSED",now);return;}   // đã hồi đầy, hoặc là con mới sống lại với mã cũ
         }
         if(!seen&&close(kInSight)){
             if(!f.gone_at){f.gone_at=now;f.counted=alive&&!f.down;}
@@ -437,11 +484,11 @@ void BossTrip::observe(const ktmcore::session::WorldEvent& ev,const GameIo& io,c
         if(m.map==f.map&&(m.hp<0||(m.hp>0&&apart(m.at,f.at)<=kShare)))stands=true;
     if(stands)f.wipe_since=0;
     else if(!f.wipe_since){f.wipe_since=now;f.witnessed=seen.has_value();}
-    else if(f.witnessed&&now-f.wipe_since>=kSettledMs){lose("wipe",f.hit?ports_.hunter.team_rate():0,0,now);return;}
+    else if(f.witnessed&&now-f.wipe_since>=kSettledMs){lose("wipe",f.hit?pace_of(f,now):0,0,now);return;}
     // Không quay lại được, hoặc không ai kết luận được: thôi trận này.
     const auto limit=f.boss.fight.limit_ms;
     if(f.down&&now-f.down_at>=2*limit)miss("MISSED",now);
-    else if(!f.down&&now-f.started>=3*limit)lose("limit",f.hit?ports_.hunter.team_rate():0,0,now);
+    else if(!f.down&&now-f.started>=3*limit)lose("limit",f.hit?pace_of(f,now):0,0,now);
 }
 
 // ----- Thành viên -----
@@ -462,18 +509,20 @@ std::optional<TickResult> BossTrip::follow(GameIo& io,const SquadView& squad,con
             const int code=mob?int(mob->number(11)):0;
             if(!code||std::none_of(hunts.begin(),hunts.end(),[&](const auto* q){return q->target_id==code;}))continue;
             const Mob x{id,mob->number(9),mob->number(10),{int(mob->number(6)),int(mob->number(7))}};
-            if(id==trip_.spent){if(x.hp<x.max)continue;trip_.spent=0;}
+            // Chỉ vào trận của đội trưởng: máu đang giảm và đội trưởng đứng cạnh. Đang dở trận đó thì khỏi cần đội trưởng, có thể anh ta vừa chết.
+            const bool same=fight_&&fight_->actor==id;
+            if(!losing(id,now)||trip_.spent.contains(id)||(!same&&apart(x.at,*leader.at)>kJoin))continue;
             seen.push_back({code,x.at,x.hp,x.max});
             if(x.hp>0&&x.hp<x.max&&(!mobs.contains(code)||apart(x.at,*leader.at)<apart(mobs[code].at,*leader.at)))mobs[code]=x;
         }
         if(const auto code=leader_target(seen,*leader.at)){
             if(ports_.mover.status().busy)return TickResult::working;   // thôi gọi escort để Follower dừng Mover
             const auto& mob=mobs.at(*code);const auto fighters=near(squad,map,mob.at);
-            if(fight_&&fight_->boss.fight.monster==*code){fight_->down=false;fight_->actor=mob.actor;fight_->at=mob.at;return fight_on(io,squad,quest);}
+            if(fight_&&fight_->actor==mob.actor){fight_->down=false;fight_->at=mob.at;return fight_on(io,squad,quest);}
             if(fight_)miss("MISSED",now);   // đội đã sang con khác
             Fight f;f.map=map;f.party=std::max(2,int(fighters.size()));f.actor=mob.actor;f.at=mob.at;
             for(const auto* m:fighters)f.levels+=m->level;
-            f.boss.fight.map=map;f.boss.fight.monster=*code;f.boss.fight.hp=mob.max;f.boss.fight.limit_ms=ms("hunt_max_kill_ms");
+            f.boss.fight.map=map;f.boss.fight.monster=*code;f.boss.fight.hp=mob.hp;f.boss.fight.limit_ms=ms("hunt_max_kill_ms");
             f.boss.fight.rate=power_.rate;f.boss.name=plain_name(*data_,f.boss.fight);
             f.mine=quest.hunt.monster==*code;f.progress=quest.progress;
             const auto held=std::find_if(hunts.begin(),hunts.end(),[&](const auto* q){return q->target_id==*code;});
@@ -493,6 +542,6 @@ std::optional<TickResult> BossTrip::follow(GameIo& io,const SquadView& squad,con
 }
 void BossTrip::interrupted(){
     if(trip_.formed&&trip_.helper)helps_.push_back({trip_.formed_at,now_});
-    trip_={};fight_.reset();leaving_=false;reason_.clear();
+    trip_={};watched_.clear();fight_.reset();leaving_=false;reason_.clear();
 }
 } // namespace ktmbot::gameplay::quest

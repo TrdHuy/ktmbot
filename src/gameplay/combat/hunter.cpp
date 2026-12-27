@@ -708,6 +708,10 @@ class BasicHunter final : public Hunter {
             return std::none_of(f.res.areas.begin(),f.res.areas.end(),[&](const auto& a){return at(a)==p;});});
         return f;
     }
+    // Đội hạ trùm đánh đúng một con (#318): con khác cùng mã đứng gần hơn cũng bỏ qua.
+    void keep_actor(std::vector<geo::Monster>& monsters)const{
+        if(goal_->actor)std::erase_if(monsters,[&](const auto& m){return m.id!=goal_->actor;});
+    }
     // Chỉ giữ quái trong bãi được chọn, quái ở chỗ an toàn hẳn, và quái đang trong tầm chiêu khi cả nó và bot đều ngoài tầm tự đánh.
     void keep_safe(const Field& f,std::vector<geo::Monster>& monsters,geo::Position here)const{
         const float seek=std::min(monster_seek,f.clear);const bool stay=clearance(f.threats,here)>=seek;
@@ -959,6 +963,7 @@ class BasicHunter final : public Hunter {
         auto seen=res?observed_targets(res->rule,view,goal_->elite):std::nullopt;
         if(!seen)return false;
         keep_area(*res,*seen,io);
+        keep_actor(seen->monsters);
         drop_unreachable(seen->monsters,map,here,io.now_ms);
         if(const auto safe=safe_field(*res,map,io))keep_safe(*safe,seen->monsters,here);
         const auto radius=float(config_->integer("hunt_target_radius"));
@@ -1262,7 +1267,7 @@ public:
     bool hunt(const HuntGoal& goal)override{
         if(failed_||goal.monster<=0)return false;
         if(goal_&&goal_->monster==goal.monster&&goal_->map==goal.map&&goal_->why==goal.why&&goal_->area==goal.area&&goal_->elite==goal.elite&&
-           with_party(*goal_)==with_party(goal)){
+           goal_->actor==goal.actor&&with_party(*goal_)==with_party(goal)){
             const bool trial=goal_->trial;goal_=goal;goal_->trial=trial||goal.trial;return true;
         }
         if(pending_)return false;
@@ -1396,6 +1401,7 @@ public:
         auto seen=observed_targets(res->rule,view,goal_->elite);
         if(!seen){block("alive role or learned skill list not observed");return TickResult::working;}
         keep_area(*res,*seen,io);
+        keep_actor(seen->monsters);
         auto grid=terrain(map);
         if(!grid){block("hunt requires current-map monster/skill metadata");return TickResult::working;}
         const auto skipped=drop_unreachable(seen->monsters,map,here,now);

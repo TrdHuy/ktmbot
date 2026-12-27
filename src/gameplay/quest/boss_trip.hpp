@@ -53,12 +53,15 @@ private:
         Boss boss;int map=0,party=2,levels=0,progress=0;
         HuntGoal goal;
         bool lead=false,mine=false;             // mine: mình đang giữ nhiệm vụ của con này
-        std::int64_t actor=0;contracts::Point at;
+        std::int64_t actor=0,leader=0;contracts::Point at;   // leader: đội trưởng lúc vào trận
+        std::int64_t hp=0;                      // máu lần cuối thấy; lúc bắt đầu là boss.fight.hp
         std::uint64_t started=0,dead_at=0,gone_at=0,wipe_since=0,down_at=0;
         bool dead=false,down=false;             // đang chết; đã chết trong trận và chưa quay lại trùm
         bool counted=false,witnessed=false,hit=false;   // lúc trùm chết mình có được tính; thấy cả đội chết; mình đã đánh trúng
     };
     struct Mob {std::int64_t actor=0,hp=0,max=0;contracts::Point at;};
+    // Máu một con theo thời gian. Trùm bị đánh dở không hồi máu, nên máu chưa đầy không có nghĩa là đang có người đánh.
+    struct Watch {std::int64_t hp=0;std::uint64_t since=0,fell_at=0;};   // since: thấy liên tục từ lúc nào; fell_at 0: chưa thấy giảm
     struct Leader {std::int64_t id=0;int map=0;std::optional<contracts::Point> at;std::string name;};
     struct Trip {
         bool gathering=false,formed=false,helper=false,won=false;
@@ -70,7 +73,7 @@ private:
         std::string passing;int passes=0;std::uint64_t pass_at=0;
         std::uint64_t rally_since=0,waited=0,wait_at=0;
         int present=-1;std::pair<int,Round> led{0,Round::over};
-        std::int64_t spent=0;                   // con vừa thôi đánh: thành viên không quay lại nó khi nó chưa đầy máu
+        std::set<std::int64_t> spent;           // các con đã đánh dở: thành viên không vào lại khi máu nó còn đang giảm
     };
 
     [[nodiscard]] std::uint64_t ms(const char* key)const{return std::uint64_t(config_->integer(key));}
@@ -79,6 +82,12 @@ private:
     [[nodiscard]] std::uint64_t slot(std::uint64_t now)const;
     [[nodiscard]] bool may_help_now(std::uint64_t now)const;
     [[nodiscard]] std::optional<Mob> see(const World& world,int monster,std::int64_t actor=0)const;
+    void turn(std::int64_t leader);             // đổi đội trưởng: đếm một lượt
+    void watch(const World& world,std::uint64_t now);
+    [[nodiscard]] bool losing(std::int64_t actor,std::uint64_t now)const;   // đang có người đánh
+    [[nodiscard]] bool quiet(const Mob& mob,std::uint64_t now)const;        // chắc là không ai đánh
+    [[nodiscard]] std::optional<Mob> pick(const World& world,int monster,std::uint64_t now)const;   // con đội trưởng nhắm
+    [[nodiscard]] double pace_of(const Fight& f,std::uint64_t now)const;    // tốc độ mất máu của trận; 0: chưa đo được
     [[nodiscard]] Leader leader_of(const GameIo& io,const SquadView& squad)const;
     [[nodiscard]] double own_rate(const TooStrong& fight)const;
     [[nodiscard]] int need(const Boss& boss,const std::optional<TeamPace>& pace)const;
@@ -115,6 +124,7 @@ private:
     std::vector<int> pirate_npcs_;
     std::map<int,std::vector<const contracts::QuestDef*>> hunts_;   // nhiệm vụ săn chính tuyến theo map
     Trip trip_;
+    std::map<std::int64_t,Watch> watched_;
     std::optional<Fight> fight_;
     bool leaving_=false;
     std::uint64_t skip_slot_=never;
