@@ -48,7 +48,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - **Cấm từ khóa `default`** ở mọi chỗ. Từ khóa ngoài tập trên làm schema bị từ chối.
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 148 khóa trong 20 nhóm, `x-version` 16 (mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 149 khóa trong 20 nhóm, `x-version` 17 (mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -145,8 +145,8 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 |---|---|---|---|
 | `activity_army` | hoat_dong | `false` | Hoạt động mới: giữ nguyên hành vi đang chạy (chỉ chính tuyến) tới khi người vận hành bật từng bot |
 | `army_max_per_day` | nghia_quan | `0` | Làm tới khi server hết lượt (50/ngày, `TaskDailyArmyManager.cs:190`); không tốn tiền |
-| `army_unfit` | nghia_quan | `cancel` | Hủy không mất phí và server giao nhiệm vụ khác ngay (`:780-799`); `skip` làm bot đứng ở nhiệm vụ đó cả ngày |
-| `army_cancel_max` | nghia_quan | `5` | Server không mất chuỗi liên tiếp trong 5 lần hủy đầu mỗi ngày (`:788-796`); hết thì như `skip` |
+| `army_unfit` | nghia_quan | `cancel_any` (bản 4 tới 16 là `cancel`) | Hủy không mất phí và server giao nhiệm vụ khác ngay (`:780-799`); lý do đổi ở mục "Hủy nhiệm vụ Nghĩa Quân không làm được" |
+| `army_cancel_max` | nghia_quan | `5` | Chỉ dùng với `army_unfit` = `cancel`. Server không mất chuỗi liên tiếp trong 5 lần hủy đầu mỗi ngày (`:788-796`); hết thì như `skip` |
 | `army_craft` | nghia_quan | `false` | Chế đồ tốn tinh lực, hoạt lực và có thể phải mua nguyên liệu; Crafter mới qua B4, chưa chạy thật với nhiệm vụ lặp |
 | `army_recheck_ms` | nghia_quan | `3600000` | Server đặt lại lượt theo giờ máy chủ, bot không biết múi giờ: xét lại mỗi giờ, tối đa khoảng 24 lần về NPC mỗi ngày |
 
@@ -266,6 +266,17 @@ Dùng chung với đội Hải Tặc, không thêm khóa: `pirate_party_every_ms
 dụng với đội trùm cả khi `pirate_party` tắt. Mốc thời gian mỗi con vẫn là `hunt_max_kill_ms`.
 
 File ghi đè cũ không phải sửa.
+
+## Hủy nhiệm vụ Nghĩa Quân không làm được (KiemTheMobile#327, `x-version` 17)
+
+Luật ở `src/gameplay/quest/AGENTS.md`, mục "Nghĩa Quân (contract B5)". Chỉnh được cho từng world, nhóm, bot, có hiệu lực ngay.
+
+| Khóa | Nhóm | Kiểu | Mặc định | Lý do |
+|---|---|---|---|---|
+| `army_unfit` | nghia_quan | `cancel_any`, `cancel`, `skip` | `cancel_any` (trước là `cancel`) | Giữ nhiệm vụ không làm được thì chuỗi cũng không tăng và sang ngày về 0, nên dừng hủy để giữ chuỗi không được gì |
+| `army_cancel_row_max` | nghia_quan | integer 1–100 lần | `10` | Khóa mới. Chặn hủy mãi khi mọi nhiệm vụ đều không làm được. Cấp 55 có 12 trong 33 nhiệm vụ là chế đồ, gặp liền 10 cái chỉ khoảng 4 phần 100.000 |
+
+File ghi đè cũ không phải sửa. Bot đang ghi đè `army_unfit` là `cancel` hoặc `skip` thì giữ cách cũ.
 
 ## Hái vật (contract hái vật, `x-version` 5)
 
@@ -467,7 +478,7 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potential_mode` `potential_single` `potential_manual_*` | phat_trien | luôn `split_potential` theo `FactionAttributes.xml` (`builder.cpp:41,569`) | weights; route_main; 25 × 4 (chỉ dùng khi manual) |
 | `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | route_order |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
-| `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel, 5, false, 3600000 |
+| `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel_any, 5, 10, false, 3600000 |
 | `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | false, 0, cancel, 2, 3600000, 900000, 3600000, 20, 86400000; đội: false, 600000, 3600000, 600000, 3600000, 300000 |
 | `boss_party` `boss_party_help_ms` | to_doi | chưa có (mục "Đội hạ trùm chính tuyến") | false, 7200000 |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |

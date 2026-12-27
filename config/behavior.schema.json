@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 16,
+  "x-version": 17,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -73,15 +73,20 @@
       "description": "Bot thôi nhận nhiệm vụ Nghĩa Quân mới khi số nhiệm vụ đã hoàn thành hôm nay (server ghi trong hội thoại của NPC) đạt số này. 0 là làm tới khi server hết lượt (50 nhiệm vụ mỗi ngày, TaskDailyArmyManager.cs:190)."
     },
     "army_unfit": {
-      "type": "string", "x-group": "nghia_quan", "x-kind": "behavior", "enum": ["cancel", "skip"],
-      "x-enum-labels": {"cancel": "Hủy để server giao nhiệm vụ khác", "skip": "Giữ nhiệm vụ, tạm thôi Nghĩa Quân"},
+      "type": "string", "x-group": "nghia_quan", "x-kind": "behavior", "enum": ["cancel_any", "cancel", "skip"],
+      "x-enum-labels": {"cancel_any": "Hủy tới khi gặp nhiệm vụ làm được, chấp nhận mất chuỗi", "cancel": "Hủy, nhưng dừng trước khi mất chuỗi", "skip": "Giữ nhiệm vụ, tạm thôi Nghĩa Quân"},
       "x-label": "Gặp nhiệm vụ không làm được",
-      "description": "Server giao ngẫu nhiên một nhiệm vụ hợp cấp (TaskDailyArmyManager.cs:1011-1076). Nhiệm vụ bot không làm được (loại mục tiêu chưa hỗ trợ, không tới được bãi quái, chế đồ khi army_craft tắt hoặc Crafter từ chối): cancel thì chọn Hủy ở NPC, server giao nhiệm vụ khác ngay (TaskDailyArmyManager.cs:780-799); skip thì giữ nhiệm vụ, bot thôi Nghĩa Quân trong army_recheck_ms rồi xét lại."
+      "description": "Server giao ngẫu nhiên một nhiệm vụ hợp cấp (TaskDailyArmyManager.cs:1011-1076). Nhiệm vụ bot không làm được (loại mục tiêu chưa hỗ trợ, không tới được bãi quái, chế đồ khi army_craft tắt hoặc Crafter từ chối): cancel_any thì chọn Hủy ở NPC, server giao nhiệm vụ khác ngay (TaskDailyArmyManager.cs:780-799), không giới hạn số lần trong ngày; từ lần thứ sáu mỗi lần hủy đưa chuỗi liên tiếp về 0. cancel thì chỉ hủy tới army_cancel_max lần, hết thì như skip. skip thì giữ nhiệm vụ, bot thôi Nghĩa Quân trong army_recheck_ms rồi xét lại."
     },
     "army_cancel_max": {
       "type": "integer", "x-group": "nghia_quan", "x-kind": "behavior", "minimum": 0, "maximum": 5, "x-unit": "lần",
       "x-label": "Số lần hủy mỗi ngày",
-      "description": "Số lần hủy nhiệm vụ Nghĩa Quân trong ngày (server ghi trong hội thoại của NPC). Hết số này thì xử lý như skip. Server không thu phí khi hủy, nhưng từ lần hủy thứ sáu trong ngày thì mất chuỗi liên tiếp và phần thưởng mốc 10-20-30-40-50 (TaskDailyArmyManager.cs:788-796, ProcessTask.cs:445-473). 0 là không bao giờ hủy."
+      "description": "Chỉ dùng khi army_unfit là cancel. Số lần hủy nhiệm vụ Nghĩa Quân trong ngày (server ghi trong hội thoại của NPC). Hết số này thì xử lý như skip. Server không thu phí khi hủy, nhưng từ lần hủy thứ sáu trong ngày thì mất chuỗi liên tiếp và phần thưởng mốc 10-20-30-40-50 (TaskDailyArmyManager.cs:788-796, ProcessTask.cs:445-473). 0 là không bao giờ hủy."
+    },
+    "army_cancel_row_max": {
+      "type": "integer", "x-group": "nghia_quan", "x-kind": "behavior", "minimum": 1, "maximum": 100, "x-unit": "lần",
+      "x-label": "Hủy liền nhau tối đa",
+      "description": "Chỉ dùng khi army_unfit là cancel_any. Hủy liền số lần này mà chưa làm xong nhiệm vụ nào thì bot giữ nhiệm vụ đang có, thôi Nghĩa Quân trong army_recheck_ms rồi thử tiếp. Đây là chốt chặn khi mọi nhiệm vụ server giao đều không làm được, để bot không bấm hủy mãi. Làm xong một nhiệm vụ thì đếm lại từ đầu."
     },
     "army_craft": {
       "type": "boolean", "x-group": "nghia_quan", "x-kind": "behavior",

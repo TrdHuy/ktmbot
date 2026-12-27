@@ -82,3 +82,13 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_idle COMMAND ktmbot-gameplay-quest-idle-test)
 endif()
+# Tiêu chí xong của contract hủy nhiệm vụ Nghĩa Quân không làm được (KiemTheMobile#327): các ca thêm trong army_criteria_test.cpp. Bật bằng
+# KTMBOT_ARMY_CANCEL_CRITERIA; PR cài đặt bỏ cờ và gộp vào module_gameplay_quest_army_criteria.
+if(BUILD_TESTING AND KTMBOT_ARMY_CANCEL_CRITERIA)
+  add_executable(ktmbot-gameplay-quest-army-cancel-test tests/army_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-quest-army-cancel-test PRIVATE ktmbot_gameplay_quest)
+  target_compile_definitions(ktmbot-gameplay-quest-army-cancel-test PRIVATE KTMBOT_ARMY_CANCEL_CRITERIA
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_quest_army_cancel COMMAND ktmbot-gameplay-quest-army-cancel-test)
+endif()

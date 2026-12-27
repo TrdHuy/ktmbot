@@ -37,7 +37,7 @@ namespace ktmbot::contracts {
 // 15: tối đa bao lâu một con quái (hunt_max_kill_ms, hunt_probe_ms, hunt_kill_slack_percent; bỏ hunt_max_actions, weak_kill_ms;
 // KiemTheMobile#298).
 // 16: tự tổ đội hạ trùm chính tuyến (boss_party, boss_party_help_ms; KiemTheMobile#318).
-inline constexpr int kBehaviorSchemaVersion = 16;
+inline constexpr int kBehaviorSchemaVersion = 17;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false
