@@ -17,6 +17,9 @@ struct Children {
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> pirate;
     // Contract đội Hải Tặc: đội tự lập (để trống thì dùng social::make_squad).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> squad;
+    // Đội hạ trùm chính tuyến (KiemTheMobile#318): Squad riêng của chính tuyến, và chính tuyến (để trống thì dùng bản thật).
+    std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> main_squad;
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> main_quest;
     // Contract B6 (AGENTS.md mục "Contract B6"). Để trống thì dùng bản thật của module social.
     std::function<std::unique_ptr<Capability>(std::shared_ptr<const contracts::GameData>,social::Ports)> party;
     std::function<std::unique_ptr<social::Follower>(std::shared_ptr<const contracts::GameData>,social::FollowPorts)> follower;
