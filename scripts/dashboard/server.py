@@ -21,11 +21,12 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from cluster import Cluster, Refused, Rejected
 import qr
+import skills
 import watch
 from collector import BOT_ID, JOURNAL_KINDS, Runs, TRACE_DOWNLOAD, xml_names, xml_values
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-          '/style.css': ('style.css', 'text/css'),
+          '/style.css': ('style.css', 'text/css'), '/skills.js': ('skills.js', 'text/javascript'),
           '/client': ('client.html', 'text/html'), '/client.js': ('client.js', 'text/javascript')}
 DOWNLOAD_STALL = 120    # giây chờ mỗi khối 64 KiB khi tải APK; máy tester chậm hoặc chập chờn vẫn tải tiếp được
 
@@ -70,6 +71,9 @@ class App:
         names = lambda key, tag, attribute: xml_names(place(spec[key]) if spec.get(key) else None, tag, attribute)
         self.names = {'tasks': names('tasks_file', 'Task', 'Title'), 'maps': names('maps_file', 'Map', 'Name'),
                       'skills': names('skills_file', 'TotalSkill', 'Name')}
+        # Bảng kỹ năng (KiemTheMobile#340): tên, loại chiêu và tên phái, nhánh.
+        self.skills = skills.catalog(place(spec['combat_skills_file']) if spec.get('combat_skills_file') else None)
+        self.schools = skills.factions(place(spec['factions_file']) if spec.get('factions_file') else None)
         # Gợi ý cho khóa có x-suggest (schema hành vi): giá trị đọc từ config server, không có danh sách viết tay.
         self.suggest = {'map_types': xml_values(place(spec['maps_file']) if spec.get('maps_file') else None, 'Map', 'MapType')}
 
@@ -107,6 +111,7 @@ class App:
                                                detail['bot'].get('status'))
             if detail['behavior'] and detail['bot'].get('blocked'):
                 detail['behavior']['note'] = detail['bot']['blocked']['reason']
+            detail['skills'] = skills.panel(detail['skills'], self.skills, self.schools, detail['behavior'])
             return detail
         if path == '/api/intents':
             bot = query.get('id', '')

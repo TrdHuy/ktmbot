@@ -412,6 +412,13 @@ static void skill_orders(){
     check(skill_points(R"("build_skill_order":"route_order")",1,{10,11},6)==s::Object{{10,{I(5)}},{11,{I(1)}}},"route_order: 10 rồi 11");
     check(skill_points(R"("build_skill_order":"attack_first")",1,{10,11},6)==s::Object{{11,{I(6)}}},"attack_first: kỹ năng sát thương 11 trước");
     check(!skill_points(R"("skill_auto":false)",7,{128,126},12),"skill_auto tắt: không gửi 45001");
+    // skill_points (KiemTheMobile#340): chỉ định trước, không vượt cấp đã đặt, dư thì theo build_skill_order.
+    check(skill_points(R"("build_skill_order":"attack_first","skill_points":["10:3"])",1,{10,11},6)==s::Object{{10,{I(3)}},{11,{I(3)}}},
+          "skill_points: 10 tới cấp 3 trước rồi mới tới 11");
+    check(skill_points(R"("build_skill_order":"route_order","skill_points":["11:2","10:1"])",1,{10,11},6)==s::Object{{11,{I(2)}},{10,{I(1)}}},
+          "skill_points: đúng thứ tự khóa, còn dư điểm cũng không cộng quá cấp đã đặt");
+    check(!skill_points(R"("skill_points":["10:0","11:0"])",1,{10,11},6),"mọi chiêu đặt cấp 0: để dành điểm, không gửi 45001");
+    check(!skill_points(R"("skill_auto":false,"skill_points":["10:3"])",1,{10,11},6),"skill_auto tắt thì skill_points cũng không cộng");
 }
 
 int main(){try{

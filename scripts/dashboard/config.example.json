@@ -6,6 +6,8 @@
   "tasks_file": "knowledge/SystemTasks.xml",
   "maps_file": "resources/MapConfig.xml",
   "skills_file": "resources/LifeSkill.xml",
+  "combat_skills_file": "resources/SkillData.xml",
+  "factions_file": "resources/Faction.xml",
   "web_client_dir": "web-client",
   "client_releases": {
     "dir": "client-releases",

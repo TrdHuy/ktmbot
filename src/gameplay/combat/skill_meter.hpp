@@ -64,6 +64,13 @@ public:
         std::int64_t sum=0;for(const auto& h:it->second)sum+=h.damage;
         return sum/std::int64_t(it->second.size());
     }
+    // Trung bình và số đòn đang có, kể cả khi chưa đủ kSkillSamples đòn (bảng kỹ năng, #340); nullopt khi chưa đo đòn nào.
+    [[nodiscard]] std::optional<std::pair<std::int64_t,std::size_t>> measured(int skill)const{
+        const auto it=hits_.find(skill);
+        if(it==hits_.end()||it->second.empty())return {};
+        std::int64_t sum=0;for(const auto& h:it->second)sum+=h.damage;
+        return std::pair{sum/std::int64_t(it->second.size()),it->second.size()};
+    }
     // Số đo hoặc danh sách chiêu đã đổi từ lần hỏi trước.
     bool changed(){return std::exchange(changed_,false);}
 };
