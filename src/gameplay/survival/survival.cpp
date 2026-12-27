@@ -210,7 +210,7 @@ class Reflexes final : public Survival {
         }
         return best;
     }
-    // Món cần mua trong danh sách: có bán, đủ tiền cho batch món. supply_buy_choice: cheapest chọn đơn giá thấp nhất;
+    // Món cần mua trong danh sách: có bán, đủ tiền cho batch món. supply_buy_choice: cheapest chọn đơn giá thấp nhất (bằng nhau thì món hồi nhiều hơn);
     // strongest chọn món hồi mỗi nhịp nhiều nhất (bằng nhau thì rẻ hơn). Tiền theo food_money (cả thức ăn và bình,
     // như khóa food_silver cũ).
     std::optional<PurchaseGoal> restock(const ktmcore::session::World& world,const std::vector<const Consumable*>& wanted,
@@ -224,7 +224,7 @@ class Reflexes final : public Survival {
             const std::int64_t u=o->price-std::int64_t(o->price)*o->discount/100;
             const auto balance=role.number(o->currency=="bound_silver"?41:7);
             if(balance<u*batch)continue;
-            const bool better=strongest?(c->per_tick>power||(c->per_tick==power&&u<unit)):u<unit;
+            const bool better=strongest?(c->per_tick>power||(c->per_tick==power&&u<unit)):(u<unit||(u==unit&&c->per_tick>power));
             if(!pick||better){pick=o;unit=u;power=c->per_tick;}
         }
         if(!pick){

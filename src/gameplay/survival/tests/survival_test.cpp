@@ -265,14 +265,15 @@ int main(){try{
     }
     {   // supply_buy_choice: hai món thức ăn có bán, 128 (hồi 15, giá 50) và 129 (hồi 30, giá 80). cheapest mua 128,
         // strongest mua 129.
-        auto bought=[](const std::string& extra){
+        auto bought=[](const std::string& extra,int price=80){
             Bot b(38,100,extra);
-            c::ShopOffer better{6,6782,201,203,823,129,80,"bound_silver"};b.d->shop.push_back(better);
+            c::ShopOffer better{6,6782,201,203,823,129,price,"bound_silver"};b.d->shop.push_back(better);
             b.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});
             b.w.tick(*b.sv);
             return b.buyer.goals.empty()?0:b.buyer.goals[0].offer.item;
         };
         check(bought("")==128,"supply_buy_choice = cheapest: món rẻ nhất");
+        check(bought("",50)==129,"cheapest, cùng giá: món hồi nhiều hơn");
         check(bought(R"("supply_buy_choice":"strongest")")==129,"supply_buy_choice = strongest: món hồi nhiều nhất");
     }
     {   // supply_only_when_hunting: không săn, túi không có thức ăn. Bật (mặc định) thì không mua; tắt thì mua.
