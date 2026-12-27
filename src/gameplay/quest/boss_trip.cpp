@@ -384,7 +384,13 @@ TickResult BossTrip::fight_on(GameIo& io,const SquadView& squad,const MyQuest& q
     if(f.lead!=squad.leader||(!f.lead&&leader_of(io,squad).id!=f.leader)){   // đổi đội trưởng giữa trận: trận của lượt cũ hết
         // Đội trưởng cũ còn trong đội mà thôi khi trùm còn sống là đội đã thua. Mình cũng nhớ, để tới lượt mình không đánh lại y như cũ.
         const bool stays=std::any_of(squad.members.begin(),squad.members.end(),[&](const auto& m){return m.role==f.leader;});
-        if(stays&&!f.dead_at&&see(*io.view.server_state,f.boss.fight.monster,f.actor)){lose("leader",pace_of(f,now),0,now);return TickResult::working;}
+        if(stays&&!f.dead_at&&see(*io.view.server_state,f.boss.fight.monster,f.actor)){
+            // Trừ khi số đo cho thấy đội hạ kịp: đội trưởng đi vì đã đủ nhiệm vụ (con cùng tên đứng cạnh chết vì đòn lan), không phải vì thua.
+            // Các lượt ngắn sau đó, chưa đo được gì, cũng không nói ngược lại số đo này.
+            const auto rate=pace_of(f,now);auto& ahead=trip_.ahead;const int monster=f.boss.fight.monster;
+            if(rate>0&&double(f.boss.fight.hp)*1000/rate<=double(f.boss.fight.limit_ms))ahead.insert(monster);
+            else if(rate>0||!ahead.contains(monster)){lose("leader",rate,0,now);return TickResult::working;}
+        }
         trip_.spent.insert(f.actor);fight_.reset();release();return TickResult::working;
     }
     const int map=int(io.view.server_state->character.role.number(12));

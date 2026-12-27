@@ -577,7 +577,7 @@ Server xử lý (`gameserver-306` `56475a6`):
 - **Thua một lần thì đổi hướng:** ghi `TeamLoss`. Chỉ đánh lại con đó khi đông người hơn, tổng cấp cao hơn, hoặc chính mình mạnh lên. Trong lúc chờ, đội đi trùm của
   người khác.
 - **Đội trưởng nhường giữa trận khi trùm còn sống** là đội đã thua: thành viên cũng ghi `TeamLoss` (`why=leader`). Vì sao: không ghi thì tới lượt mình lại dẫn đội
-  đánh y như cũ.
+  đánh y như cũ. Trừ khi số đo của trận cho thấy đội hạ kịp trong 2 phút: đội trưởng thôi vì đã đủ nhiệm vụ (con cùng tên đứng cạnh chết vì đòn lan), không phải thua.
 - Con vừa đánh dở thì thành viên không vào lại khi máu nó còn đang giảm, và nhớ mọi con như vậy trong chuyến. Vì sao: chỉ nhớ một con thì hai con cùng mã thay nhau lọt,
   mỗi lần vào lại xóa bộ đếm lượt, và đội nhường đội trưởng mãi không tan.
 - Con đã để lại khi đánh một mình (`GivenUp`) giữ nguyên, trừ khi nhiệm vụ xong.

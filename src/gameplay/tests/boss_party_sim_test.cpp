@@ -293,10 +293,22 @@ static void too_weak(bool leader_stuck){   // Cả đội không kịp 2 phút: 
     check(w.promotes-w.first_promotes==6&&w.count("main-party=DISBAND")==3&&w.count("main-party=DISBAND reason=over")>=2,"thua xong nhường đúng hai vòng rồi cùng tan, thật "+std::to_string(w.promotes-w.first_promotes)+"\n"+w.state());
     check(w.hits.back().at-w.hits.front().at<=132000,"không đánh quá 2 phút");(void)one_target(w,3);
 }
+static void lucky_credit(){   // Con cùng tên đứng cạnh chết vì đòn lan, đội trưởng đủ nhiệm vụ và đi trả khi con chính còn máu: đội mạnh, không phải thua (đo thật 27/12).
+    Server w;w.mobs[901]={{1500,500},142200,142200};w.mobs[902]={{1500,620},142200,142200};w.add(17,true,{1300,500});w.alone(17);w.power=500;
+    w.add(18,false,{520,500});w.add(19,false,{480,500});w.gather();
+    w.must(w.until([&]{return w.count("main-party=START")==3;},60),"cả ba vào trận");
+    const I main=w.hits.front().target;
+    w.must(w.until([&]{return w.mobs[main].hp<60000;},120),"đang hạ kịp");
+    for(auto& [id,x]:w.mobs)if(id!=main)x.hp=0;
+    auto& lead=w.bot(17);lead.progress=1;ktmcore::session::WorldEvent ev;ev.task=std::vector<std::int32_t>{33,kTask,1,0,0};w.show(lead,{139,{}},ev);
+    w.must(w.until([&]{return w.members.empty();},300),"tan đội");
+    check(w.bot(17).count("main-party=WIN")==1,"đội trưởng thắng\n"+w.state());
+    check(w.count("main-party=LOSE")==0,"không ai nhớ nhầm là đội đã thua\n"+w.state());
+}
 int main(int argc,char** argv){
     if(argc<2){std::cerr<<"usage: boss_party_sim_test <repo>/config\n";return 2;}
     g_config=argv[1];int bad=0;
-    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}}};
+    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}}};
     for(const auto& [name,run]:cases)
         try{run();}catch(const std::exception& e){++bad;std::cerr<<"boss-party-sim=FAIL "<<name<<": "<<e.what()<<"\n";}
     if(!bad)std::cout<<"boss-party-sim=PASS checks="<<checks<<"\n";
