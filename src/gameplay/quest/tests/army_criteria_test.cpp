@@ -497,6 +497,16 @@ int main(){try{
         r.task_progress(77,7000,-1);
         check(!r.army->power_need(),"nhiệm vụ không còn: thôi báo quá sức");
     }
+    {   // Bot chết khi đang săn (KiemTheMobile#308): thua một lần là theo đường trên, biết ngay trong observe dù chưa được tick.
+        Rig r(data(),"",8,205,200,active(77,7000,0));r.army->set_power(power(25,true));
+        for(int i=0;i<6&&r.hunter.goals.empty();++i)(void)r.tick();
+        strong(r,1);r.hunter.strong->why=g::PowerWhy::defeat;
+        r.with([&](c::GameIo& io){r.army->observe({166,{}},{},io);return 0;});
+        const auto need=r.army->power_need();check(need&&need->why==g::PowerWhy::defeat,"chết: báo bộ não ngay");
+        r.army->set_power(power(25,true));
+        check(r.army->status().reason.starts_with("Để lại")&&r.army->status().reason.find("hạ bot")!=std::string::npos,"câu cho người đọc: "+r.army->status().reason);
+        check(r.tick_until_sent(0)&&r.sent.back()==50004&&r.hunter.goals.size()==1,"không đánh lại, về NPC theo army_unfit");
+    }
     {   // army_unfit = skip: giữ nhiệm vụ; mạnh lên và tính ra vừa sức thì đánh lại ngay, không chờ army_recheck_ms.
         Rig r(data(),R"("army_unfit":"skip")",8,205,200,active(77,7000,0));r.army->set_power(power(25,false));
         for(int i=0;i<6&&r.hunter.goals.empty();++i)(void)r.tick();

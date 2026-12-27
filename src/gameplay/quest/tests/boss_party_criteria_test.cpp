@@ -169,6 +169,11 @@ void main_quest(){
         Rig r("");r.stuck();r.w.now=31*minute;r.beat(3);
         check(!r.meeting()&&!r.ready()&&r.squad.goals.empty(),"boss_party tắt: không gọi đội");
     }
+    {   // Bot chết khi đánh trùm vừa sức (KiemTheMobile#308): đủ sát thương mà một mình không chịu nổi, nên không nói "cần 1 người".
+        Rig r;r.beat(3);r.hunter.refuse=g::TooStrong{55,418,g::PowerWhy::defeat,10000,300,33334,120000,9000,1,300};
+        r.w.observe(*r.quest,166,{});r.beat(3);r.w.now=18*minute;(void)r.ready();
+        r.expect({"Để lại Vô Ưu Tử (418)","hạ bot","Cần 2 người, hẹn lập đội sau 12 phút."},"chết một mình");
+    }
     {   // Kẹt trùm: tới giờ thì có hẹn, tới chỗ hẹn, gom đội.
         Rig r;r.stuck();check(!r.meeting(),"ngoài giờ hẹn: chưa có hẹn");
         r.w.now=31*minute;r.beat(2);check(r.meeting()&&r.ready(),"giờ hẹn: có hẹn, sẵn sàng");

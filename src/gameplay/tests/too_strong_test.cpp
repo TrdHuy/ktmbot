@@ -60,6 +60,23 @@ struct FarmData final : Data {
     const c::ItemDef* item(int id)const override{return id==bottle.id?&bottle:nullptr;}
 };
 
+// Chính tuyến thật: đang làm nhiệm vụ 254 (hạ quái 418) ngay ở map 59; bình máu 100 không ai bán.
+struct QuestData final : Data {
+    c::QuestDef task;c::MonsterSpawn mob;c::ItemDef bottle;
+    QuestData(){
+        task.id=254;task.min_level=1;task.max_level=150;task.accept_npc=task.finish_npc=11;task.accept_map=task.finish_map=6;
+        task.target=c::QuestTarget::kill_monster;task.target_map=59;task.target_id=418;task.target_count=1;task.reward.exp=1000;
+        mob.map=59;mob.monster=418;mob.level=25;mob.name="Vô Ưu Tử";mob.ordinary=true;mob.max_hp=1000;mob.areas={{{1300,1000},100,1}};
+        bottle.id=100;bottle.genre=17;bottle.buff=100021;bottle.consumed=true;bottle.stack=50;bottle.effects={{"lifepotion_v",100,5000}};
+    }
+    const c::QuestDef* quest(int id)const override{return id==task.id?&task:nullptr;}
+    std::vector<int> main_line()const override{return {task.id};}
+    std::vector<c::MonsterSpawn> spawns(int m)const override{return m==mob.monster?std::vector{mob}:std::vector<c::MonsterSpawn>{};}
+    std::vector<c::MonsterSpawn> map_spawns(int m)const override{return m==mob.map?std::vector{mob}:std::vector<c::MonsterSpawn>{};}
+    const c::ItemDef* item(int id)const override{return id==bottle.id?&bottle:nullptr;}
+    std::vector<c::ItemDef> items()const override{return {bottle};}
+};
+
 // Config hành vi thật: schema và mặc định của repo, cộng lớp bot tùy chọn.
 static std::filesystem::path g_config;
 static std::string slurp(const std::filesystem::path& p){std::ifstream in(p,std::ios::binary);std::ostringstream t;t<<in.rdbuf();return t.str();}
@@ -118,7 +135,7 @@ struct Rig {
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::uint64_t now=1000;unsigned sent=0;std::vector<int> commands;
     std::unique_ptr<c::Brain> brain;
-    explicit Rig(const std::string& extra="",bool train_on=true,bool real=false){
+    explicit Rig(const std::string& extra="",bool train_on=true,bool real=false,std::shared_ptr<const c::GameData> given={}){
         g::brain_detail::Children children;
         children.outfitter=[this](std::shared_ptr<const c::GameData>,g::Mover&,g::Buyer&,g::ClickClock*)
             ->std::unique_ptr<g::Outfitter>{return std::make_unique<MockOutfitter>(outfit);};
@@ -135,7 +152,7 @@ struct Rig {
             children.train={};
             children.crafter=[](std::shared_ptr<const c::GameData> d,g::Buyer& b,g::ClickClock* k){return g::economy::make_crafter(std::move(d),{b,k});};
         }
-        brain=g::brain_detail::make_brain({},real?std::make_shared<FarmData>():std::make_shared<Data>(),children);
+        brain=g::brain_detail::make_brain({},given?given:real?std::make_shared<FarmData>():std::make_shared<Data>(),children);
         schema=*s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}},{"sprite_stop_move","int int int long int int",{}},{"cs_spr_use_goods","int *int",{}}});
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};   // chưa có danh sách kỹ năng thì Hunter chưa biết bot mạnh cỡ nào
         receiver.world.bind({{1,{I(17)}},{4,{I(3)}},{5,{I(25)}},{12,{I(6)}},{13,{I(1000)}},{14,{I(1000)}},{16,{I(100)}},
@@ -274,6 +291,31 @@ int main(int argc,char** argv){try{
         spots=g::brain_detail::town_spots(data,*cfg,59,{1200,1200},25);
         check(spots.size()==2&&spots[0].map==6&&spots[0].at.x==1500,"ở bãi quái: về thôn, không chọn NPC đứng ở bãi quái");
         check(g::brain_detail::town_spots(data,*behavior(R"({"sit_map_types":["city"]})"),59,{1200,1200},25).empty(),"không có map hợp loại: không đi");
+    }
+    {   // Bot chết là thua một lần (KiemTheMobile#308), chính tuyến, Hunter, Sống sót thật: chết lúc hết bình, có bình lại thì đánh lại một lần, chết
+        // nữa thì sang việc khác tới khi lên cấp.
+        Rig r("",true,false,std::make_shared<QuestData>());Log log;
+        r.brain->set_behavior_config(behavior(R"({"activity_pirate":true,"activity_order":["main_quest","pirate"],"food_buy":false,"potion_mp_percent":0,"activity_check_ms":1000})"));
+        auto& role=r.receiver.world.character.role;r.at(59,1000,1000);
+        role.fields.emplace_back(26,s::Value{s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(254)}},{3,{I(0)}}}}}});
+        const auto bottles=[&](int n){
+            std::vector<s::Object> rows;
+            if(n)rows.push_back({{1,{I(1001)}},{2,{I(100)}},{3,{I(-1)}},{4,{I(0)}},{7,{I(0)}},{9,{I(n)}},{10,{I(1)}},{11,{I(0)}}});
+            check(r.receiver.world.goods.storage.replace(0,std::move(rows)),"túi giả");};
+        const auto see=[&]{r.with([&](c::GameIo& io){r.brain->observe({166,{}},{},io);return 0;});};
+        const auto die=[&]{role.set(16,I(0));see();for(int i=0;i<3;++i)(void)r.tick();role.set(16,I(100));see();};
+        const auto beat=[&](int n){for(int i=0;i<n;++i)(void)r.tick();};
+        const auto say=[&](const char* what){return std::string(what)+" | "+r.brain->activity()+" | "+r.brain->status().reason+"\n"+log.text.str();};
+        bottles(0);see();beat(4);const auto main=r.brain->activity();
+        check(!main.empty()&&main!="pirate"&&log.count("main-power=")==0,say("đang làm chính tuyến"));
+        die();check(log.count("main-power=REFUSE")==1&&log.count("why=defeat")>=1,say("chết là thua"));
+        beat(4);check(r.brain->activity()=="pirate"&&log.count("main-power=RETRY")==0,say("chưa mua được bình: làm việc khác"));
+        const auto other=r.pirate.ticks;beat(50);check(r.pirate.ticks>=other+50&&log.count("main-power=RETRY")==0,say("không đứng im, không đánh lại y như cũ"));
+        bottles(5);beat(4);
+        check(r.brain->activity()==main&&log.count("by=refilled")==1,say("đủ bình: đánh lại"));
+        bottles(0);beat(1);die();bottles(5);beat(100);
+        check(r.brain->activity()=="pirate"&&log.count("main-power=REFUSE")==2&&log.count("main-power=RETRY")==1,say("chết nữa: để lại, dù lần này cũng hết bình"));
+        role.set(5,I(26));r.pirate.ready=false;beat(4);check(r.brain->activity()==main&&log.count("main-power=RETRY")==2,say("lên cấp, không còn việc khác để đo sức: quay lại"));
     }
     std::cout<<"gameplay-too-strong=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-too-strong=FAIL "<<e.what()<<"\n";return 1;}}

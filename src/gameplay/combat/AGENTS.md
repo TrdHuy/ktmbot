@@ -304,7 +304,7 @@ Owner chốt: chỉ cần thua một lần là phải đổi hướng khác.
   giây không đủ để nói con đó khó đánh hơn.
 - **Lúc chết Sống sót giữ nhịp, Hunter không được tick**, nên phải nhận cái chết trong `observe`. Một lần chết chỉ tính một lần.
 
-Tiêu chí xong: `tests/defeat_criteria_test.cpp` (`module_gameplay_combat_defeat`), bật bằng `KTMBOT_DEFEAT_CRITERIA`; PR cài đặt bỏ cờ.
+Tiêu chí xong: `tests/defeat_criteria_test.cpp` (`module_gameplay_combat_defeat`).
 
 ### Đánh theo đội (contract KiemTheMobile#318)
 

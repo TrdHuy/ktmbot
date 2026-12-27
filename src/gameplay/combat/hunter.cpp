@@ -97,6 +97,7 @@ class BasicHunter final : public Hunter {
     KillClock& clock(){return goal_&&with_party(*goal_)?team_:solo_;}
     const KillClock& clock()const{return goal_&&with_party(*goal_)?team_:solo_;}
     std::optional<TooStrong> too_strong_;
+    bool alive_=false;   // máu bot ở lần nhìn gần nhất là dương (#308)
     mutable const ktmcore::session::World* world_=nullptr;
     // Contract trang-bi-theo-cap (Hunter::fight_ms): mục tiêu đang đánh và lúc server nhận đòn đầu vào nó.
     std::int64_t fight_target_=0;std::uint64_t fight_start_=0;
@@ -475,6 +476,7 @@ class BasicHunter final : public Hunter {
     }
     void say_too_strong(){
         const auto& t=*too_strong_;
+        if(t.why==PowerWhy::defeat){reason_="quái "+std::to_string(t.monster)+" đã hạ bot, mạnh lên mới đánh lại";return;}
         reason_="quái "+std::to_string(t.monster)+" quá sức: "+(t.need_ms?"cần "+std::to_string((t.need_ms+999)/1000)+" giây":std::string("máu không giảm"))+
             ", tối đa "+std::to_string(t.limit_ms/1000)+" giây";
     }
@@ -565,6 +567,25 @@ class BasicHunter final : public Hunter {
         TooStrong why;why.hp=mob.hp;why.rate=*rate;why.need_ms=*need;
         give_up(*goal_,map,why,mob.hp);
         return TickResult::idle;
+    }
+    // Bot vừa chết lúc đang săn là thua (#308, AGENTS.md mục "Bot chết là thua"). Lúc chết Sống sót giữ nhịp nên phải xét ở observe.
+    void watch_death(const GameIo& io){
+        if(!io.view.fresh_for(io.view.session))return;
+        const auto& role=io.view.server_state->character.role;
+        const bool fell=alive_&&role_dead(io.view);alive_=role.number(16)>0;
+        if(!fell||!goal_||goal_->special||goal_->area>=0||with_party(*goal_)||(goal_->kills>0&&goal_->drop_count==0&&kills_>=goal_->kills))return;
+        const int map=int(role.number(12));const auto spawns=data_->spawns(goal_->monster);
+        if(goal_->map>0?goal_->map!=map:std::none_of(spawns.begin(),spawns.end(),[&](const auto& s){return s.map==map;}))return;
+        world_=io.view.server_state;now_=io.now_ms;
+        TooStrong why;why.why=PowerWhy::defeat;why.hp=config_hp(map,goal_->monster);why.rate=usual_rate();
+        std::int64_t left=why.hp;
+        if(const auto* f=clock().fight(clock().current());f&&!f->points.empty()){
+            why.hp=f->hp;left=f->points.back().hp;why.fought_ms=f->points.back().fought_ms;
+            const auto look=watch_kill(f->points,clock().rule());
+            if(why.fought_ms-f->points.front().fought_ms>=clock().rule().probe_ms&&!only_missed(*f,look))why.rate=look.rate;
+        }
+        why.need_ms=kill_need_ms(why.hp,why.rate).value_or(0);
+        give_up(*goal_,map,why,left);
     }
     // Đang đánh: xét lại từ máu quái giảm thật. nullopt: đánh tiếp.
     std::optional<TickResult> review_fight(GameIo& io){
@@ -1507,8 +1528,9 @@ public:
             bound_=view.session;wait_until_=0;seeking_=false;search_.reset();cooldowns_.clear();cast_at_.clear();target_.reset();end_fight();resync_actor_=0;
             unreachable_.clear();spawn_retry_=0;direct_logged_=-1;guard_={};results_until_=strike_at_=0;tail_.reset();single_.clear();
             met_.clear();reckless_until_=0;avoided_.clear();solo_.new_session();team_.new_session();
-            awaited_.clear();refused_buffs_.clear();owed_until_=0;bars_sent_.clear();bar_.reset();
+            awaited_.clear();refused_buffs_.clear();owed_until_=0;bars_sent_.clear();bar_.reset();alive_=false;
         }
+        watch_death(io);
         if(view.fresh_for(view.session)){
             world_=view.server_state;sync_power();
             const auto& mobs=world_->population.monsters;
@@ -1875,7 +1897,7 @@ public:
             if(pending_){if(h.target==pending_->actor&&pending_->hit.ack())pending_->dealt+=h.amount;}
             else if(guard_.open&&h.target==guard_.open_actor)
                 if(auto& last=guard_.tries[guard_.open].back();!last.missed)last.damage+=double(h.amount);}
-        earlier_.state(ev,io.now_ms);watch_casters(ev,io);
+        earlier_.state(ev,io.now_ms);watch_casters(ev,io);watch_death(io);
         if(!refused_buffs_.empty()&&role_dead(io.view))refused_buffs_.clear();   // hồi sinh xong thì thử lại
         if(using Cue=ktmcore::session::CombatUpdate::Actor;ev.combat.steering&&ev.combat.steering->actor==Cue::monster){
             const auto& row=ev.combat.steering->fields;const auto actor=wire::number(row,1);

@@ -1041,7 +1041,8 @@ int main(){try{
         for(int i=0;i<3;++i)check(f.w.tick(*f.h)!=c::TickResult::failed,"chết thì chờ");
         check(f.w.frames.size()==sent,"chết thì không đánh, không đi");
         f.w.receiver.world.character.role.set(16,I(100));
-        check(f.cast()==194,"hồi sinh xong thì săn tiếp");
+        const auto why=f.h->too_strong();check(why&&why->why==g::PowerWhy::defeat,"chết khi đang săn là thua (#308)");
+        for(int i=0;i<3;++i)(void)f.w.tick(*f.h);check(f.w.frames.size()==sent,"hồi sinh xong: không tự đánh lại y như cũ");
     }
     {   // Server trả Caster_Is_Dead (10) cho đòn đang chờ: không phải lỗi săn.
         Fight f({1,194},true);

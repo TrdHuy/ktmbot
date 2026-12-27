@@ -493,7 +493,7 @@ Câu cho người đọc khi `why = defeat`:
 
 Dòng `UPGRADE` và `SHELVE` thêm `why=` trước `name=`. Dashboard dùng nó để soạn cùng câu này; dòng cũ không có `why` thì đọc như trước.
 
-Tiêu chí xong: phần `KTMBOT_DEFEAT_CRITERIA` trong `tests/too_strong_criteria_test.cpp`. PR cài đặt thêm ca bot chết vào `army_criteria_test.cpp`, `src/gameplay/tests/too_strong_test.cpp` (chết,
+Tiêu chí xong: hàm `defeat` trong `tests/too_strong_criteria_test.cpp`. PR cài đặt thêm ca bot chết vào `army_criteria_test.cpp`, `src/gameplay/tests/too_strong_test.cpp` (chết,
 hồi sinh, mua bình, đánh lại một lần, chết nữa thì sang việc khác) và `tests/dashboard_test.py`.
 
 Hai ca cũ chốt hành vi trái với luật mới, PR cài đặt sửa cùng lúc: `src/gameplay/combat/tests/hunter_test.cpp`, ca "hồi sinh xong thì săn tiếp" (nay phải đánh thử hoặc mạnh lên mới
