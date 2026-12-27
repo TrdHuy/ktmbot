@@ -506,6 +506,44 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(page.count('...powerText(b'), 2)
         self.assertIn("row.unit === 'ms'", page)   # ô nhập mili giây hiện số dễ đọc
 
+    def test_party_trip_follows_the_last_line(self):
+        # KiemTheMobile#318: dòng main-party= gần nhất thành câu ở cột Trạng thái; DISBAND thì bỏ.
+        add_bot(self.db, 'a', 11)
+        at = lambda second, text: f'{text} at=2026-12-26T16:04:{second:02}.000+0700 bot=a'
+        self.write_log(at(0, 'activity=main_quest bot=a'))
+        self.assertIsNone(self.bot('a')['party'])
+        steps = [
+            ('SEEK task=254 monster=418 need=4 until=151800000 name=Vô Ưu Tử', 'Tìm đội hạ Vô Ưu Tử (418), cần 4 người.'),
+            ('SQUAD size=4 leader=17 levels=32,32,33,40 role=stuck', 'Ở đội 4 người hạ trùm chính tuyến.'),
+            ('LEAD task=254 monster=418 need=4 size=4 round=first name=Vô Ưu Tử', 'Dẫn đội 4 người đi hạ Vô Ưu Tử (418).'),
+            ('RALLY present=3 size=4', 'Dẫn đội 4 người đi hạ Vô Ưu Tử (418). Đã tới 3/4 người.'),
+            ('START task=254 monster=418 party=4 name=Vô Ưu Tử', 'Đội 4 người đang đánh Vô Ưu Tử (418).'),
+            ('DOWN task=254 monster=418', 'Chết khi cùng đội đánh Vô Ưu Tử (418), hồi sinh rồi quay lại.'),
+            ('MISSED task=254 monster=418', 'Vô Ưu Tử (418) chết lúc bot vắng nên không được tính, đánh con sau.'),
+            ('STOLEN task=254 monster=418', 'Người khác hạ mất Vô Ưu Tử (418), đánh con sau.'),
+            ('WIN task=254 monster=418 party=4 took-ms=112000 rate=1000 name=Vô Ưu Tử', 'Đội 4 người đã hạ Vô Ưu Tử (418) trong 1 phút 52 giây.'),
+            ('LOSE task=254 monster=418 party=4 why=slow rate=700 need-ms=160000 name=Vô Ưu Tử',
+             'Đội 4 người cần 2 phút 40 giây để hạ Vô Ưu Tử (418), quá lâu. Chờ đội đông hoặc mạnh hơn.'),
+            ('LOSE task=254 monster=418 party=4 why=wipe rate=0 need-ms=0 name=Vô Ưu Tử',
+             'Đội 4 người đã chết hết khi đánh Vô Ưu Tử (418). Chờ đội đông hoặc mạnh hơn.'),
+            ('PASS to=18 reason=lost-same', 'Nhường đội trưởng cho người kế: đã thua với đội như vậy.'),
+        ]
+        for second, (line, text) in enumerate(steps, 1):
+            self.write_log(at(second, 'main-party=' + line), mode='a')
+            self.assertEqual(self.bot('a')['party'], {'text': text, 'since': 1798275840000 + second * 1000}, line)
+            self.assertFalse([x for x in self.alerts() if 'Vô Ưu Tử' in x[1]], line)
+        self.write_log(at(30, 'main-party=DISBAND reason=outing'), mode='a')
+        self.assertIsNone(self.bot('a')['party'])
+        # Bot đi giúp; dòng hỏng không làm hỏng trang; đăng nhập lại thì quên.
+        self.write_log(at(31, 'main-party=SEEK task=0 monster=0 need=0 until=x name='), mode='a')
+        self.assertEqual(self.bot('a')['party']['text'], 'Tìm đội để đi giúp.')
+        self.write_log(at(32, 'main-party=SQUAD size=6 leader=17 levels=1 role=help'), mode='a')
+        self.assertEqual(self.bot('a')['party']['text'], 'Đi giúp đội 6 người hạ trùm chính tuyến.')
+        self.write_log(at(33, 'main-party=LOSE need-ms=x'), mode='a')
+        self.assertIn('Đội ? người', self.bot('a')['party']['text'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count(' partyText(b'), 2)
+
     def test_missing_db_and_writer_lock(self):
         empty = Source(self.folder / 'none.sqlite', 'x', 'y').snapshot(0)
         self.assertEqual(empty['db_error'], 'Chưa có file dữ liệu bot')

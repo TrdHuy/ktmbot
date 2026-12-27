@@ -60,6 +60,8 @@ SEARCH = re.compile(r'main-hunt=SEARCH monster=(\d+) map=(\d+) x=(\d+) y=(\d+) .
 SEARCH_OVER = re.compile(r'main-(?:hunt=(?!SEARCH)|quest=|task=|recovery=|step(?!=.* kind=(?:move|food) ))')
 PROGRESS = re.compile(r'main-(?:step(?!=.* kind=food )|hunt|task|recovery)=')
 # Quái quá sức (KiemTheMobile#298, định dạng ở src/gameplay/quest/AGENTS.md). REFUSE của Hunter có số đo, các dòng sau của hoạt động.
+PARTY = re.compile(r'main-party=(SEEK|SQUAD|LEAD|RALLY|START|WIN|LOSE|STOLEN|MISSED|DOWN|PASS|DISBAND)( .*)?$')
+PASS_WHY = {'no-boss': 'không kẹt trùm nào', 'need-more': 'chưa đủ người', 'lost-same': 'đã thua với đội như vậy', 'rally': 'chờ quá lâu'}
 POWER = re.compile(r'main-power=(REFUSE|UPGRADE|SHELVE|RETRY|CLEAR) (.*)$')
 GEAR = {'head': 'nón', 'body': 'áo', 'belt': 'thắt lưng', 'weapon': 'vũ khí', 'foot': 'giày', 'cuff': 'hộ uyển', 'amulet': 'hộ thân phù',
         'ring': 'nhẫn', 'necklace': 'dây chuyền', 'pendant': 'ngọc bội'}
@@ -263,6 +265,49 @@ def too_strong(known, line):
     # REFUSE chỉ có số đo; hoạt động nào không dừng vì con đó (Hải Tặc) thì không có dòng UPGRADE theo sau.
     out[task] = {'text': text, 'shown': what != 'REFUSE', 'shelved': what == 'SHELVE', 'need': need, 'limit': limit}
     return out
+
+
+def party(known, line):
+    """Chuyến đi hạ trùm cùng đội (KiemTheMobile#318): {text, lead, who} sau khi đọc thêm một dòng log main-party=; {} khi không ở chuyến nào,
+    None khi dòng không nói tới."""
+    match = PARTY.search(line)
+    if not match:
+        return None
+    what, rest = match.groups()
+    rest, _, name = (rest or '').partition(' name=')
+    v = dict(part.split('=', 1) for part in rest.split() if '=' in part)
+    number = lambda key: int(v[key]) if v.get(key, '').isdigit() else None
+    if what == 'DISBAND':
+        return {}
+    who, lead = known.get('who') or 'trùm', known.get('lead', '')
+    if number('monster'):
+        # STOLEN, MISSED, DOWN không có tên: giữ tên đã biết của đúng con đó.
+        code = f'({number("monster")})'
+        who = f'{name.strip()} {code}' if name.strip() else who if who.endswith(code) else f'Quái {code}'
+    team = f'Đội {v.get("party", "?")} người'
+    if what == 'SEEK':
+        # until tính theo đồng hồ từ lúc bật máy (GameIo::now_ms), không đổi ra giờ trong ngày được.
+        text = f'Tìm đội hạ {who}, cần {v.get("need", "?")} người.' if number('monster') else 'Tìm đội để đi giúp.'
+    elif what == 'SQUAD':
+        text = f'{"Đi giúp" if v.get("role") == "help" else "Ở"} đội {v.get("size", "?")} người hạ trùm chính tuyến.'
+    elif what == 'LEAD':
+        text = lead = f'Dẫn đội {v.get("size", "?")} người đi hạ {who}.'
+    elif what == 'RALLY':
+        text = f'{lead} Đã tới {v.get("present", "?")}/{v.get("size", "?")} người.'.strip()
+    elif what == 'START':
+        text = f'{team} đang đánh {who}.'
+    elif what == 'WIN':
+        text = f'{team} đã hạ {who}' + (f' trong {how_long(number("took-ms"))}.' if number('took-ms') is not None else '.')
+    elif what == 'LOSE':
+        why = (f'đã chết hết khi đánh {who}' if v.get('why') == 'wipe' else f'đánh không lại phần máu hồi của {who}'
+               if v.get('why') == 'healing' or not number('need-ms') else f'cần {how_long(number("need-ms"))} để hạ {who}, quá lâu')
+        text = f'{team} {why}. Chờ đội đông hoặc mạnh hơn.'
+    elif what == 'PASS':
+        text = f'Nhường đội trưởng cho người kế: {PASS_WHY.get(v.get("reason"), "không rõ lý do")}.'
+    else:
+        text = {'STOLEN': f'Người khác hạ mất {who}, đánh con sau.', 'MISSED': f'{who} chết lúc bot vắng nên không được tính, đánh con sau.',
+                'DOWN': f'Chết khi cùng đội đánh {who}, hồi sinh rồi quay lại.'}[what]
+    return {'text': text, 'who': who, 'lead': lead}
 
 
 def row(key, spec, current, files, suggest):
