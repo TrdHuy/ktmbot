@@ -38,6 +38,12 @@ class PickupEvidence {
         }
         return true;
     }
+    // Lấy dòng mới của các món khác món đang nhặt, để exact_inventory không coi thay đổi của chúng là sai.
+    void refresh_others(const ktmcore::session::World& world){
+        const auto rows=loot_detail::inventory(world);if(!rows)return;
+        for(auto& [db,row]:before_)
+            if(const auto it=rows->find(db);it!=rows->end()&&it->second.id==row.id&&row.id!=command_->pack.item)row=it->second;
+    }
 public:
     void begin(const LootCommand& command,const LootRule& rule,
                const ktmcore::session::World& world,std::uint64_t now){
@@ -101,9 +107,10 @@ public:
             auto fields=ktmcore::serialization::decode_fields(payload);
             if(fields&&number(*fields,2)==pack.auto_id){invalid("selected drop was announced again");return;}
         }
-        if(event.goods.reload||event.goods.refusal!=ktmcore::protocol::StorageRefusal::none){
-            invalid("inventory reload or refusal during pickup");return;
-        }
+        // Túi được cập nhật ngoài lần nhặt (KiemTheMobile#359): 428, 163 sửa một món khác (vd. độ bền món đang mặc khi bị đánh), 237 gửi lại cả
+        // túi, hoặc server từ chối vì túi đầy. Không gói nào mâu thuẫn với món đang nhặt: chờ biên nhận tiếp, quá hạn thì đối chiếu theo túi (#283).
+        if(event.goods.reload&&command!=237)refresh_others(world);
+        if(event.goods.reload||event.goods.refusal!=ktmcore::protocol::StorageRefusal::none)return;
         if(event.goods.event){
             const auto& change=*event.goods.event;
             auto after=loot_detail::item(change.row);
