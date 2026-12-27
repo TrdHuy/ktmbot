@@ -62,13 +62,14 @@ enum class PowerWhy : int {
     slow = 1,       // đang đánh, máu có xuống nhưng tính ra quá lâu
     healing = 2,    // đang đánh, máu không xuống (quái hồi nhanh hơn bot đánh)
     limit = 3,      // đã đánh hết thời gian cho phép
-    defeat = 4      // bot chết; để dành cho #308, #298 không dùng
+    defeat = 4      // bot chết lúc đang săn nó (KiemTheMobile#308)
 };
 struct TooStrong {
     int map = 0, monster = 0;
     PowerWhy why = PowerWhy::forecast;
     std::int64_t hp = 0;              // máu lúc bắt đầu đánh; chưa thấy quái thì máu trong config
-    double rate = 0;                  // máu quái mất mỗi giây đo được, đã trừ phần nó hồi; <= 0 là không xuống
+    double rate = 0;                  // máu quái mất mỗi giây đo được, đã trừ phần nó hồi; <= 0 là không xuống. defeat mà chưa đánh đủ
+                                      // hunt_probe_ms thì lấy bằng usual
     std::uint64_t need_ms = 0;        // thời gian hạ dự kiến cả con; 0 là không bao giờ hạ được
     std::uint64_t limit_ms = 0;       // hunt_max_kill_ms lúc đó
     std::uint64_t fought_ms = 0;      // đã đánh bao lâu; 0 khi forecast

@@ -256,7 +256,7 @@
     "food_min": {
       "type": "integer", "x-group": "thuc_an", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "phần",
       "x-label": "Mua khi còn ít hơn",
-      "description": "Ngưỡng số phần thức ăn dùng được trong túi để đi mua thêm."
+      "description": "Ngưỡng số phần thức ăn tốt nhất (cấp hiện tại dùng được, có bán) trong túi để đi mua thêm. Món yếu hơn không được đếm."
     },
     "food_batch": {
       "type": "integer", "x-group": "thuc_an", "x-kind": "behavior", "minimum": 1, "maximum": 50, "x-unit": "phần",
@@ -297,7 +297,7 @@
     "potion_stock": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 0, "maximum": 50, "x-unit": "bình",
       "x-label": "Số bình mua lại khi hết",
-      "description": "Hết bình dùng được (từng loại: máu, nội lực) thì mua lại cho đủ số này. 0 là không mua bình."
+      "description": "Hết bình dùng được (từng loại: máu, nội lực) thì mua lại cho đủ số này; không đủ tiền thì mua được bao nhiêu lấy bấy nhiêu. 0 là không mua bình."
     },
     "potion_max_uses": {
       "type": "integer", "x-group": "binh", "x-kind": "behavior", "minimum": 1, "maximum": 100000, "x-unit": "lần",
@@ -312,12 +312,12 @@
     "revive_per_hour": {
       "type": "integer", "x-group": "song_sot", "x-kind": "behavior", "minimum": 0, "maximum": 60, "x-unit": "lần/giờ",
       "x-label": "Số lần hồi sinh tối đa mỗi giờ",
-      "description": "Trong một giờ bất kỳ không hồi sinh quá số lần này."
+      "description": "Chết đủ số lần này trong một giờ thì bot vẫn hồi sinh về thành, rồi nghỉ ở đó tới khi số lần trong một giờ gần nhất xuống dưới mức này. 0 là nghỉ một giờ sau mỗi lần chết."
     },
     "revive_max": {
       "type": "integer", "x-group": "song_sot", "x-kind": "behavior", "minimum": 1, "maximum": 16, "x-unit": "lần",
-      "x-label": "Số lần hồi sinh tối đa mỗi phiên",
-      "description": "Trần an toàn số lần hồi sinh trong một phiên đăng nhập."
+      "x-label": "Số lần gửi lệnh hồi sinh cho một lần chết",
+      "description": "Server bỏ qua lệnh hồi sinh thì gửi lại tối đa số lần này, rồi một giờ sau thử tiếp. Sống lại thì đếm lại từ đầu."
     },
     "sit_hp_percent": {
       "type": "integer", "x-group": "song_sot", "x-kind": "behavior", "minimum": 1, "maximum": 99, "x-unit": "%",
@@ -349,14 +349,14 @@
     "supply_use_choice": {
       "type": "string", "x-group": "song_sot", "x-kind": "behavior", "enum": ["strongest", "weakest"],
       "x-enum-labels": {"strongest": "Món hồi nhiều nhất mỗi nhịp", "weakest": "Món hồi ít nhất mỗi nhịp (dành món tốt)"},
-      "x-label": "Dùng thức ăn, bình nào trước",
-      "description": "Chọn trong các món có trong túi, dùng được ở map và cấp hiện tại."
+      "x-label": "Dùng bình nào trước",
+      "description": "Chọn trong các bình có trong túi, dùng được ở map và cấp hiện tại. Thức ăn luôn ăn món tốt nhất."
     },
     "supply_buy_choice": {
       "type": "string", "x-group": "song_sot", "x-kind": "behavior", "enum": ["cheapest", "strongest"],
       "x-enum-labels": {"cheapest": "Món rẻ nhất có bán", "strongest": "Món hồi nhiều nhất có bán"},
-      "x-label": "Mua thức ăn, bình nào",
-      "description": "Chọn trong GameData::offers của các món dùng được."
+      "x-label": "Mua bình nào",
+      "description": "Chọn trong các bình dùng được có bán. Thức ăn không theo khóa này: luôn mua món tốt nhất cấp hiện tại dùng được."
     },
     "equip": {
       "type": "boolean", "x-group": "trang_bi", "x-kind": "behavior",

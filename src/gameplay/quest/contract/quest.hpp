@@ -45,9 +45,9 @@
     struct GivenUp {
         TooStrong fight;                 // lần Hunter từ chối gần nhất
         std::vector<PowerMark> tried;    // mọi tình trạng sức mạnh đã bị từ chối, kể cả lần gần nhất
-        bool lacking = false;            // lúc bị từ chối đang thiếu bình, thức ăn hoặc điểm chưa cộng
+        bool lacking = false;            // lúc bị từ chối đang thiếu bình, thức ăn hoặc điểm chưa cộng; bot chết thì là lúc chết (#308)
         bool refilled = false;           // đã đánh lại một lần nhờ bù đủ
-        bool measured = false;           // đã từng đo trên chính con đó (có lần why khác forecast)
+        bool measured = false;           // đã từng đo trên chính con đó (có lần why khác forecast, kể cả bot chết)
     };
     enum class Retry {
         upgrade,                         // còn thứ nâng được ngay: đang nâng, chưa đánh
