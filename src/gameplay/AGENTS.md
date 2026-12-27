@@ -176,8 +176,8 @@ Luật ở `combat/AGENTS.md` ("Tối đa bao lâu một con") và `quest/AGENTS
 
 ### Chỗ dành cho hoạt động train
 
-Owner chốt 26/12/2026: làm hết hoạt động thì bot đi train để lấy kinh nghiệm và bạc khóa. PR này chỉ giữ chỗ. Cách train (lửa trại, chọn bãi, đi một mình hay theo đội) và khóa
-bật/tắt nằm ở contract riêng, sau khi phân tích xong lửa trại trong code server. Train là một `Activity` bình thường, `id()` là `contracts::fallback_activity.id`, và:
+Owner chốt 26/12/2026: làm hết hoạt động thì bot đi train để lấy kinh nghiệm và bạc khóa. Cách train và khóa `activity_train` ở `activities/AGENTS.md`, mục "Farm quái"
+(KiemTheMobile#331): một mình, chưa có lửa trại. Train là một `Activity` bình thường, `id()` là `contracts::fallback_activity.id`, và:
 
 - **Khi nào chọn**: mỗi `activity_check_ms`, khi không hoạt động nào của `activity_order` đang bật mà `ready`, còn train thì `ready`. Áp dụng cả khi không có con quái nào bị để
   lại. Luôn đứng cuối; không có trong `activity_order`.
@@ -186,7 +186,8 @@ bật/tắt nằm ở contract riêng, sau khi phân tích xong lửa trại tro
 - **Quan hệ với luật 2 phút**: train đánh qua cùng `Hunter`, nên quái train cũng theo mốc này và các trận đó cho số đo để biết lúc nào quay lại trùm. Gặp con quá sức thì train tự
   chọn con khác; `power_need()` của train luôn trống.
 - Log `activity=train`, `status().reason` nói đang train để làm gì, ví dụ "Train lấy kinh nghiệm, chờ đủ sức đánh Vô Ưu Tử (418)".
-- Khi `fallback_activity.implemented` còn sai thì bộ não bỏ qua bước này.
+- Khi `fallback_activity.implemented` còn sai, hoặc `activity_train` tắt, thì bộ não bỏ qua bước này.
+- Bộ não đưa `Crafter::silver_short` vào `OutfitSignals::craft_silver`, và giao `ClickClock` chung cho Crafter.
 
 Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/too_strong_test.cpp` với hoạt động giả: nối đủ các điểm trên; không có việc khác thì về thành một lần rồi đứng yên. Ca chọn và
 nhường train do PR train viết.

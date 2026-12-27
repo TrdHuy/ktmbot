@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 17,
+  "x-version": 18,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -91,12 +91,17 @@
     "army_craft": {
       "type": "boolean", "x-group": "nghia_quan", "x-kind": "behavior",
       "x-label": "Làm nhiệm vụ Nghĩa Quân chế đồ",
-      "description": "Nhiệm vụ Nghĩa Quân loại chế đồ (TargetType 10: nộp vật phẩm PropsName, server đếm trong túi khi trả, TaskDailyArmyManager.cs:672-685) giao cho Crafter: tốn tinh lực, hoạt lực và có thể phải mua nguyên liệu theo các khóa mua bán. Tắt thì nhiệm vụ chế đồ coi là không làm được (army_unfit)."
+      "description": "Bật thì lúc rảnh bot còn uống bình tinh lực, hoạt lực, luyện nghề và chế sẵn món nộp. Nhiệm vụ Nghĩa Quân loại chế đồ (TargetType 10: nộp vật phẩm PropsName, server đếm trong túi khi trả, TaskDailyArmyManager.cs:672-685) giao cho Crafter: tốn tinh lực, hoạt lực và có thể phải mua nguyên liệu theo các khóa mua bán. Tắt thì nhiệm vụ chế đồ coi là không làm được (army_unfit)."
     },
     "army_recheck_ms": {
       "type": "integer", "x-group": "nghia_quan", "x-kind": "behavior", "minimum": 60000, "maximum": 86400000, "x-unit": "ms",
       "x-label": "Chờ trước khi quay lại NPC Nghĩa Quân",
       "description": "Khi server không giao nhiệm vụ (hết lượt hôm nay, chưa đủ cấp hoặc chưa vào phái), khi đạt army_max_per_day, hoặc khi giữ nhiệm vụ không làm được (skip), bot thôi Nghĩa Quân trong khoảng này rồi mới về NPC xét lại. Server đặt lại lượt khi sang ngày theo giờ máy chủ (KTLogic.cs:1133-1152, gọi mỗi nhịp ở ClientManager.cs:4327); bot không biết múi giờ máy chủ nên xét lại theo khoảng này."
+    },
+    "activity_train": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Farm quái khi hết việc",
+      "description": "Không còn hoạt động nào làm được thì bot đi đánh quái. Hôm nay còn được nhận bình tinh lực, hoạt lực và đủ sức hạ Tinh Anh, Thủ Lĩnh trong hunt_max_kill_ms thì farm chúng; không thì đánh quái thường ở bãi cho nhiều kinh nghiệm nhất. Có hoạt động khác sẵn sàng thì bot đánh nốt con đang đánh rồi đi. Luôn xếp sau mọi hoạt động trong activity_order."
     },
     "activity_pirate": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
@@ -576,8 +581,8 @@
     },
     "mount_exchange": {
       "type": "boolean", "x-group": "thu_cuoi", "x-kind": "behavior",
-      "x-label": "Đổi bạc khóa lấy bạc thường để mua ngựa",
-      "description": "Ô ngựa trống mà thiếu bạc thường thì bot đổi vừa đủ ở Chủ Thương Hội: mỗi 10.000 bạc khóa ra 10.000 bạc thường, tốn 1 uy danh. Không dùng đồng. Cần trade_money là bound_then_silver."
+      "x-label": "Đổi bạc khóa lấy bạc thường để mua ngựa, nguyên liệu chế",
+      "description": "Thiếu bạc thường để mua ngựa (ô ngựa trống) hoặc nguyên liệu luyện nghề, chế đồ Nghĩa Quân (army_craft) thì bot đổi vừa đủ ở Chủ Thương Hội: mỗi 10.000 bạc khóa ra 10.000 bạc thường, tốn 1 uy danh. Không dùng đồng. Cần trade_money là bound_then_silver."
     },
     "mount_exchange_prestige_keep": {
       "type": "integer", "x-group": "thu_cuoi", "x-kind": "behavior", "minimum": 0, "maximum": 10000, "x-unit": "điểm",

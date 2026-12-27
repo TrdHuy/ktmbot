@@ -25,7 +25,8 @@ struct OutfitterPorts { Mover& mover; Buyer& buyer; ClickClock* clicks = nullptr
                                                         OutfitterPorts ports);
 
 // B4. Crafter mua nguyên liệu qua Buyer (đi tới NPC qua Buyer); chế đồ không cần NPC (KT_TCPHandler_Crafting.cs:34).
-struct CrafterPorts { Buyer& buyer; };
+// clicks: nhịp dùng vật phẩm chung của bot (uống bình, mở rương; KiemTheMobile#331); nullptr thì Crafter không uống, không mở.
+struct CrafterPorts { Buyer& buyer; ClickClock* clicks = nullptr; };
 [[nodiscard]] std::unique_ptr<Crafter> make_crafter(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                     CrafterPorts ports);
 
@@ -314,7 +315,8 @@ struct EnhanceQuote { std::int64_t money = 0; int prob = 0; int true_prob = 0; }
                                                         const std::vector<int>& crystals);
 
 // Một bước chế: chạy recipe times lần.
-struct CraftStep { int recipe = 0; int times = 0; };
+// open khác 0 (khi đó recipe = 0): mở vật phẩm open times lần, theo ItemDef::opens (KiemTheMobile#331).
+struct CraftStep { int recipe = 0; int times = 0; int open = 0; };
 // Kế hoạch để túi có count món item. skill_levels: cấp kỹ năng sống server báo; thiếu kỹ năng nào thì coi là cấp 1
 // (server mặc định cấp 1 cho kỹ năng 1..11, KPlayer_Data.cs:1053-1066). bag: số món đang có. Chọn công thức có
 // products chứa item với rate lớn nhất (bằng nhau thì ID nhỏ), skill_level <= cấp hiện có, cost = 0 hoặc
@@ -324,7 +326,15 @@ struct CraftStep { int recipe = 0; int times = 0; };
 //  - feasible: các bước đủ đưa túi tới count (kể cả khi đã đủ sẵn: steps rỗng).
 //  - missing khác rỗng: có nguyên liệu không chế được, phải mua đủ missing rồi lập lại; khi đó steps rỗng.
 //  - feasible false và missing rỗng: không có công thức nào ra item với kỹ năng hiện có.
-struct CraftPlan { std::vector<CraftStep> steps; std::vector<ktmbot::contracts::ItemCount> missing; bool feasible = false; };
+// KiemTheMobile#331:
+//  - Món không có công thức nào ra thẳng mà có vật phẩm mở ra nó (ItemDef::opens): cần số rương = phần thiếu chia opens.count, làm tròn lên.
+//    Dùng rương có trong túi trước, còn thiếu thì lập kế hoạch chế rương; bước mở đứng cuối. Nhiều loại rương thì có sẵn trong túi trước, rồi mã nhỏ.
+//  - gather, make: tổng tinh lực, hoạt lực các bước cần, kể cả khi còn missing. plan_craft không so với điểm đang có; Crafter so.
+//  - need_skill, need_level: nghề và cấp còn thiếu, 0 khi không thiếu. Đặt khi item (hoặc rương mở ra nó) chỉ có công thức ở cấp cao hơn; khi đó
+//    missing rỗng. Cũng đặt khi nguyên liệu không có ở offers mà chỉ có công thức ở cấp cao hơn; nguyên liệu đó vẫn nằm trong missing.
+//    Nhiều nghề cùng thiếu thì lấy cái gặp đầu tiên, mỗi vật phẩm lấy công thức cấp thấp nhất.
+struct CraftPlan { std::vector<CraftStep> steps; std::vector<ktmbot::contracts::ItemCount> missing; bool feasible = false;
+                   int gather = 0, make = 0; int need_skill = 0, need_level = 0; };
 [[nodiscard]] CraftPlan plan_craft(const ktmbot::contracts::GameData& data, int item, int count,
                                    const std::map<int, int>& skill_levels, const std::map<int, std::int64_t>& bag,
                                    bool allow_cost);
@@ -335,4 +345,26 @@ struct CraftPlan { std::vector<CraftStep> steps; std::vector<ktmbot::contracts::
 // nullopt nếu không có.
 [[nodiscard]] std::optional<ktmbot::contracts::ShopOffer> cheapest_offer(const ktmbot::contracts::GameData& data,
                                                                          int item, bool allow_silver);
+
+// ----- Luyện nghề, chế sẵn đồ Nghĩa Quân (KiemTheMobile#331, AGENTS.md mục "Luyện nghề, chế đồ Nghĩa Quân") -----
+// Món Nghĩa Quân có thể đòi ở cấp này: nhiệm vụ của quests_of_kind(QuestKind::army) có target crafting, min_level <= level, và level <=
+// max_level khi max_level khác 0. Mỗi món lấy số lượng lớn nhất, xếp theo mã món.
+[[nodiscard]] std::vector<ktmbot::contracts::ItemCount> army_crafts(const ktmbot::contracts::GameData& data, int level);
+struct CraftStock {
+    std::int64_t gather = 0, make = 0;        // tinh lực (RoleData 22), hoạt lực (RoleData 23)
+    std::map<int, int> skills;                // cấp nghề, thiếu là 1
+    std::map<int, std::int64_t> bag;
+};
+// Việc chế lúc rảnh, dạng CraftGoal (count là số món phải có trong túi khi xong). nullopt: không có gì để làm lúc này.
+//  1. Chế sẵn: trong các món wanted mà đủ cấp nghề và túi chưa đủ một lượt nộp, lấy món tốn ít điểm nhất (gather + make), bằng nhau thì mã
+//     nhỏ. Đủ điểm thì trả món đó. Không đủ thì nullopt: để dành điểm, không luyện.
+//  2. Luyện nghề, khi mọi món đủ cấp nghề đã có sẵn một lượt: trong các nghề còn món wanted chưa đủ cấp, lấy nghề cấp thấp nhất, bằng nhau
+//     thì mã nhỏ. Nghề của món là nghề ra rương, kể cả khi thứ còn thiếu là cấp gia công nguyên liệu: chế rương bậc dưới cũng luyện gia công. Bài luyện là rương của một món wanted thuộc nghề đó, chế được ở cấp hiện có, tốn ít điểm nhất cho mỗi kinh nghiệm nghề
+//     (kể cả điểm gia công nguyên liệu), bằng nhau thì công thức cấp cao hơn. Đủ điểm thì trả {rương, số đang có + 1}; không thì nullopt.
+//  3. Mọi nghề đã đủ cấp thì không luyện nữa.
+[[nodiscard]] std::optional<CraftGoal> spare_craft(const ktmbot::contracts::GameData& data,
+                                                   const std::vector<ktmbot::contracts::ItemCount>& wanted, const CraftStock& stock);
+// Rương luyện nghề thừa nên bán: rương mở ra món wanted; túi đã có đủ một lượt món đó thì mọi rương là thừa, chưa đủ thì giữ một rương.
+[[nodiscard]] std::vector<ktmbot::contracts::ItemCount> surplus_boxes(const ktmbot::contracts::GameData& data,
+    const std::vector<ktmbot::contracts::ItemCount>& wanted, const std::map<int, std::int64_t>& bag);
 } // namespace ktmbot::gameplay::economy

@@ -96,7 +96,16 @@ struct PowerState {
 // KiemTheMobile#318: party là số người cùng đội đang đánh con này, kể cả mình; 1 là một mình. Lớn hơn 1 thì vẫn theo luật lúc đang đánh, với tốc
 // độ là của cả đội. Trận đó không vào mẫu của usual_rate, và bị dừng thì không làm Hunter từ chối con đó khi bot đánh một mình.
 struct HuntGoal { int map = 0; int monster = 0; int kills = 0; int drop_item = 0; int drop_count = 0; std::string why;
-                  bool special = false; bool trial = false; int party = 1; };
+                  bool special = false; bool trial = false; int party = 1;
+                  // KiemTheMobile#331, chỉ hoạt động train dùng. area >= 0: ở yên trong bãi thứ area của MonsterSpawn::areas.
+                  // elite: hạ cả Tinh Anh, Thủ Lĩnh cùng mã quái (MonsterData trường 17 là 1, 2), con nào ra thì đánh con đó trước.
+                  int area = -1; bool elite = false; };
+// KiemTheMobile#331. Số con do chính bot hạ (đòn cuối) và số lần thấy con quá sức, đếm từ lần hunt nhận mục tiêu mới nhất.
+struct HuntTally {
+    int normal = 0, elite = 0, leader = 0;
+    int held = 0;       // Tinh Anh, Thủ Lĩnh đã bỏ vì quá hunt_max_kill_ms, hoặc đang đứng trong bãi mà tính trước là quá
+    int others = 0;     // người chơi khác đang đánh quái trong bãi lúc này
+};
 class Hunter : public Capability {
 public:
     // false: không săn được mục tiêu này lúc này, lý do ở status().reason. Do quái quá sức (KiemTheMobile#298) thì too_strong() có
@@ -113,6 +122,8 @@ public:
     // KiemTheMobile#318: tốc độ mất máu của quái ở trận theo đội gần nhất (HuntGoal::party > 1), thắng hay bị dừng; 0 khi chưa có trận nào đủ
     // hunt_probe_ms. Quái chết sớm hơn thì tính trên cả trận.
     [[nodiscard]] virtual double team_rate() const { return 0; }
+    // KiemTheMobile#331. Thân mặc định cho Hunter giả của test.
+    [[nodiscard]] virtual HuntTally tally() const { return {}; }
     // Contract trang-bi-theo-cap: đã đánh mục tiêu hiện tại bao lâu (now_ms trừ lúc server nhận đòn đầu tiên vào mục
     // tiêu đó). 0 khi không có mục tiêu, mục tiêu vừa chết, bị đổi hoặc bỏ, hay chưa có đòn nào được nhận, và khi HuntGoal::special. Từ
     // KiemTheMobile#298 không còn là dấu hiệu bot yếu (đã bỏ khóa weak_kill_ms).
@@ -198,6 +209,8 @@ public:
 class Looter : public Capability {
 public:
     [[nodiscard]] virtual bool has_pending_drop() const = 0;
+    // KiemTheMobile#331: số món item đã rơi cho mình (server ghi bot là chủ) từ đầu phiên, nhặt được hay không. Mỗi món rơi đếm một lần.
+    [[nodiscard]] virtual int dropped(int item) const { (void)item; return 0; }
 };
 
 // Contract hái vật. Thu thập ở điểm thu thập trên map (GameData::grow_points) tới khi túi có count món item, như client
@@ -270,6 +283,11 @@ public:
     // nguyên liệu, gửi 50058, chờ 50059, lặp tới khi túi có count món (công thức Rate < 100 có thể phải chế lại).
     virtual bool craft(const CraftGoal& goal) = 0;
     [[nodiscard]] virtual int count_in_bag(int item) const = 0;
+    // KiemTheMobile#331: việc tự làm lúc rảnh, theo thứ tự: uống bình tinh lực, hoạt lực; chế sẵn món nộp; luyện nghề (economy/AGENTS.md mục
+    // "Luyện nghề, chế đồ Nghĩa Quân"). true: có việc, các nhịp sau tick như craft. false: không có gì làm lúc này.
+    virtual bool spare_work(const GameIo& io) { (void)io; return false; }
+    // Việc lúc rảnh đang dừng vì thiếu bao nhiêu bạc thường; 0 là không thiếu. Bộ não đưa vào OutfitSignals::craft_silver.
+    [[nodiscard]] virtual std::int64_t silver_short() const { return 0; }
 };
 
 // B4. Lo đồ đạc giữa các hoạt động: bán đồ thừa, mặc trang bị tốt hơn hợp phái/nhánh/giới/cấp, mua Huyền Tinh và
@@ -289,6 +307,7 @@ struct OutfitSignals {
     int power_need = 0;
     // Đang có hoạt động dừng vì quái quá sức. Khi đó Outfitter còn việc nâng đồ làm được (maxed sai, ví dụ vừa kiếm đủ tiền) cũng mở lượt.
     bool power_wanted = false;
+    std::int64_t craft_silver = 0;   // KiemTheMobile#331: Crafter::silver_short
 };
 class Outfitter : public Capability {
 public:

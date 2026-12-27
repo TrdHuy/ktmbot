@@ -9,6 +9,7 @@
   "army_cancel_row_max": 10,
   "army_craft": false,
   "army_recheck_ms": 3600000,
+  "activity_train": false,
   "activity_pirate": false,
   "pirate_max_per_day": 0,
   "pirate_unfit": "cancel",
