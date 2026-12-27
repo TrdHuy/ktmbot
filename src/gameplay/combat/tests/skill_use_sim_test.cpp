@@ -33,8 +33,9 @@ struct Sim {
     I support_ack=19;
     std::map<int,I> damage{{strong,300},{old_skill,520},{basic,10}};
     std::map<int,int> levels{{aura,13},{support,14},{strong,2},{old_skill,20}};
-    I hp=200000;
-    std::uint64_t gate=0;int misses=0;                  // misses: chiêu này luôn hụt
+    I hp=200000,bullet=9000;
+    std::uint64_t gate=0;int misses=0,flies=0;          // misses: chiêu này luôn bị né; flies: đạn luôn bay hụt, không có kết quả nào
+    bool slow_ack=false,owed=false;                     // ACK và buff của chiêu bổ trợ tới cùng lúc với đòn kế
     explicit Sim(const std::string& config="{}",std::optional<std::string> bar=std::string("-1|-1|-1|-1|-1|-1|-1|-1|-1|-1")){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}},{"g2_c_sprite_series_state","int int float int",{}},{"g2_c_sprite_buff","int int int long long int int text",{}},
@@ -81,10 +82,18 @@ struct Sim {
             I skill=0,target=0;for(auto& [tag,v]:*row){if(tag==1)skill=std::get<I>(v.data);if(tag==3)target=std::get<I>(v.data);}
             shots.push_back({45009,int(skill),target,w.now,{}});
             check(w.now>=gate,"gửi trong cổng tốc đánh\n"+out.str());gate=w.now+500;w.now+=20;
+            if(skill==support&&slow_ack){owed=true;continue;}
+            if(std::exchange(owed,false)){
+                w.message(*h,45009,"g2_c_use_skill_result",{{1,{I(19)}},{2,{I(4000)}},{3,{I(3000)}}});buff(support,true);}
             const I code=skill==support?support_ack:19;
             if(skill==support&&!silent&&code==19)buff(support,true);
             w.message(*h,45009,"g2_c_use_skill_result",{{1,{code}},{2,{I(4000)}},{3,{I(3000)}}});
             if(skill==support)continue;
+            if(skill==flies){
+                w.message(*h,45012,"g2_c_create_bullet",{{1,{++bullet}},{2,{I(129)}},{3,{I(4000)}},{4,{I(3000)}},{5,{I(4000)}},{6,{I(3100)}},
+                    {7,{I(-1)}},{8,{I(650)}},{9,{1.0}},{10,{true}},{11,{0.0}},{12,{I(17)}}});
+                continue;
+            }
             w.now+=100;
             if(skill==misses)bullet_line(target,0,1);else bullet_line(target,damage[int(skill)]);
         }
@@ -123,6 +132,10 @@ void silent_server(){
 void refused(){   // Server từ chối: rejected ngay, đánh tiếp, ACK không lẫn.
     Sim f;f.support_ack=12;f.attacks(5);
     CHECK(f.said("skill=177 level=14 result=rejected")==1&&f.count(45009,support)==1&&f.said("main-hunt=HIT")==5,"từ chối thì thôi");
+}
+void slow_ack(){   // ACK của chiêu bổ trợ tới sau khi đã ra đòn kế: vẫn là của nó, không làm hỏng biên nhận của đòn.
+    Sim f;f.slow_ack=true;f.attacks(4);
+    CHECK(f.said("AMBIGUOUS")==0&&f.said("main-hunt=HIT")==4&&f.said("skill=177 level=14 result=on")==1&&f.count(45009,support)==1,"ACK muộn");
 }
 void late_buff(){   // Buff báo muộn hơn cửa sổ của ý định: vẫn ghi on, không gửi lại.
     Sim f;f.silent=true;f.attacks(4);f.buff(aura,true);f.run(1);
@@ -167,6 +180,7 @@ void gear(){   // Đổi vũ khí: đo lại hết.
 void counts_miss(){   // Chiêu cấp 50 đau hơn nhưng luôn hụt.
     Sim f;f.damage[strong]=5000;f.misses=strong;f.attacks(25,90);
     CHECK(f.said("24:0")==1&&f.count(45009,old_skill)>=10,"hụt tính 0");
+    Sim g;g.flies=strong;g.attacks(25,120);{auto& f=g;CHECK(f.said("NO-EFFECT skill=24")==10&&f.said("24:0")==1,"đạn bay hụt cũng tính 0");}
 }
 void late_damage(){   // Sát thương tới sau khi đòn đã đóng (bẫy, độc, đạn sau) tính cho chiêu gây ra nó.
     Sim f;std::size_t done=0;
@@ -200,6 +214,6 @@ void skill_bar(){
 }
 }
 int main(){try{
-    turns_on();silent_server();refused();late_buff();death();expires();switched_off();no_mana();measured();gear();counts_miss();late_damage();poison();skill_bar();
+    turns_on();silent_server();refused();slow_ack();late_buff();death();expires();switched_off();no_mana();measured();gear();counts_miss();late_damage();poison();skill_bar();
     std::cout<<"skill-use-sim=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"skill-use-sim=FAIL "<<e.what()<<"\n";return 1;}}
