@@ -16,6 +16,7 @@ public:
         int map=0,monster=0,hits=0;
         std::int64_t hp=0;                            // máu lúc bắt đầu đánh
         std::int64_t from=0,last=0,lost=0;            // máu đầu đoạn này, ở đòn trúng gần nhất; máu mất ở các đoạn trước
+        std::uint64_t wasted=0;                       // phần của fought dành cho đòn trượt (#276)
         std::uint64_t fought=0,hit_at=0,point_at=0;   // đã đánh tới đòn trúng gần nhất; lúc của đòn đó; lúc ghi điểm cuối
         std::vector<KillPoint> points;                // từ đòn đầu hoặc từ sau khoảng nghỉ gần nhất
     };

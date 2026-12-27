@@ -21,6 +21,8 @@ class Army final : public DailyQuest {
     bool crafting_=false;
     int crafting_task_=0;
     std::optional<int> done_today_,cancels_today_;
+    std::int64_t hunted_=0;                  // nhiệm vụ (db_id) Hunter đã nhận săn
+    std::pair<std::int64_t,int> yielded_{};  // nhiệm vụ và tiến độ lúc tạm thôi vì Hunter đang săn thì hết chỗ săn (#276)
     PowerWall wall_;   // con quái quá sức đang phải dừng (KiemTheMobile#298)
 
     TickResult drive_crafter(GameIo& io){
@@ -46,9 +48,14 @@ class Army final : public DailyQuest {
             if(!ports_.hunter.hunt(h)){
                 if(ports_.hunter.too_strong())return give_way();
                 const auto reason=ports_.hunter.status().reason;
+                // Đã săn được mà giờ không săn được (mọi bãi đang bị chắn đòn): tạm thôi rồi thử lại, chưa hủy. Thử lại vẫn không thêm con
+                // nào thì mới là nhiệm vụ không làm được.
+                if(const std::pair now{a.db_id,a.progress};hunted_==a.db_id&&yielded_!=now){
+                    yielded_=now;pause(io.now_ms,reason);result=TickResult::idle;return {};
+                }
                 return "không săn được quái "+std::to_string(q.target_id)+(reason.empty()?"":": "+reason);
             }
-            hunting_=true;result=drive_hunter(io);return {};
+            hunted_=a.db_id;hunting_=true;result=drive_hunter(io);return {};
         }
         case QuestTarget::crafting: {
             if(!config_->flag("army_craft"))return "nhiệm vụ chế đồ, army_craft tắt";

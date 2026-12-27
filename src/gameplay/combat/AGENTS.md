@@ -321,9 +321,16 @@ Hành vi:
 7. Không trượt mãi (QA 175, 27/12/2026: trượt liền 434 và 1147 đòn). Đang bị dồn mà thêm `hunt_blocked_limit` đòn liền không trúng thì
    bước ra một chỗ trống bất kỳ, xa như lần dời thứ hai ở mục 3, để con chắn bỏ đuổi về chỗ của nó, rồi quay lại như mục 4. Chỉ một lần, tới khi
    có đòn trúng. Hunter cộng thời gian ra đòn mà không trúng con nào, kể cả khi đổi mục tiêu (mỗi khoảng giữa hai đòn tính tối đa 10
-   giây). Đã bước ra mà vẫn bị dồn thì bỏ mục tiêu ở 2 x `hunt_probe_ms`, như con không mất máu; còn đang dời thì ở `hunt_max_kill_ms`.
-   Log `main-hunt=STUCK blocked-by= casts= dry-ms= cornered= task=` rồi `main-power=REFUSE why=healing need-ms=0`; `rate` là tốc độ thường của
-   bot, vì chưa đo được con này. Sau đó như mọi lần từ chối: không quay lại tới khi mạnh lên. `HuntGoal::special` không bị bỏ kiểu này.
+   giây). Mốc là 2 x `hunt_probe_ms` khi đã bước ra mà vẫn bị dồn, và `hunt_max_kill_ms` khi còn đang dời.
+8. Hết mốc đó thì đây là trở ngại **tạm thời**, không phải quái quá sức: không đi qua `too_strong`, không ghi `main-power=`. Trận quá 2 phút mà do
+   đòn trượt (đang trượt liền `hunt_probe_ms`, hoặc bỏ thời gian trượt ra thì vừa sức) cũng xử lý như vậy. Đòn trúng mà máu quái không
+   giảm đủ nhanh thì vẫn theo mục "Tối đa bao lâu một con".
+   - Nhớ chỗ bị chắn trong 2 phút, mỗi lần bỏ chỗ tiếp theo mà chưa trúng đòn nào thì gấp đôi, tối đa 8 phút, áp cho mọi chỗ đang nhớ (vùng đuổi quanh con chắn, riêng cho mã quái đang săn), quên thời gian đã đánh các con ở đó. Log `main-hunt=STUCK
+     monster= blocked-by= map= x= y= casts= dry-ms= retry-ms= task=`. Bãi và quái trong vùng đó bị bỏ qua: bot sang bãi khác của cùng mục tiêu,
+     kể cả ở map khác khi `HuntGoal::map` cho phép. Chưa ra hẳn khỏi vùng đó thì chưa ra đòn.
+   - Không bãi nào khác tới được: bước ra khỏi vùng đó, thôi ra đòn, `hunt` trả `false` tới khi có chỗ hết hạn, `too_strong()` rỗng, `status().reason` ghi
+     quái nào chắn, ở đâu. Log `main-hunt=REST monster= map= task= reason=`. Hoạt động tự tạm thôi rồi giao lại (`quest/AGENTS.md`).
+   - `HuntGoal::special` không áp mục này.
 
 Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_blocked_criteria`), chạy ở mọi lần build.
 

@@ -87,7 +87,9 @@ void KillClock::miss(std::int64_t actor,int map,int monster,std::int64_t hp,std:
     if(dry_.map!=map||dry_.monster!=monster)dry_={map,monster,0,0};
     if(dry_.at)dry_.ms+=std::min(now-dry_.at,rest_ms);
     dry_.at=now;
-    if(hp>0)hit(actor,map,monster,hp,hp,now,false);
+    if(hp<=0)return;
+    if(const auto it=fights_.find(actor);it!=fights_.end()&&now-it->second.hit_at<=rest_ms)it->second.wasted+=now-it->second.hit_at;
+    hit(actor,map,monster,hp,hp,now,false);
 }
 void KillClock::see(std::int64_t hp,std::uint64_t now){
     const auto it=fights_.find(current_);
