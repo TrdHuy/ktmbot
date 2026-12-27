@@ -84,9 +84,9 @@ class Reflexes final : public Survival {
     bool item_click_ready(std::uint64_t now)const{return clicks_.ready(now);}
     bool note_item_click(std::uint64_t now){if(!now)return false;clicks_.note(now);return true;}
     std::string task()const{return std::to_string(focus_?focus_->task:0);}
-    // Đường cũ chỉ ăn và mua lại thức ăn khi đang săn quái nhiệm vụ (TaskType 1/2) chưa đủ tiến độ.
+    // Đường cũ chỉ ăn và mua lại thức ăn khi đang săn quái nhiệm vụ (TaskType 1/2) chưa đủ tiến độ. Farm (#331) cũng là săn, mã nhiệm vụ là 0.
     bool hunting()const{
-        return focus_&&focus_->task>0&&!focus_->ready&&
+        return focus_&&!focus_->ready&&
             (focus_->target==contracts::QuestTarget::kill_monster||focus_->target==contracts::QuestTarget::monster_drop);
     }
     bool send_item(std::uint64_t now,int command,std::span<const std::uint8_t> body,const contracts::Send& send){

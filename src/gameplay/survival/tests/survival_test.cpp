@@ -199,6 +199,10 @@ int main(){try{
         check(b.sent(160),"có thức ăn trong túi, thiếu hiệu ứng thì ăn (gửi 160)");
         check(b.buyer.goals.size()==1,"đủ thức ăn thì không mua thêm");
     }
+    {   // Farm (#331): săn mà không có nhiệm vụ (mã 0) thì vẫn mua thức ăn.
+        Bot b(38);b.sv->set_focus(g::ActivityFocus{0,c::QuestTarget::kill_monster,0,false,0});
+        check(b.w.tick(*b.sv)==c::TickResult::working&&b.buyer.goals.size()==1&&b.buyer.goals[0].offer.item==128,"đang farm mà thiếu thức ăn thì mua");
+    }
     {   // Thức ăn: không săn, xong tiến độ, nhiệm vụ nói chuyện thì không đi mua.
         Bot b(38);
         check(b.w.tick(*b.sv)==c::TickResult::idle&&b.buyer.goals.empty(),"không săn thì không mua");

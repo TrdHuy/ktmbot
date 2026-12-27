@@ -58,10 +58,10 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
     return r.config;
 }
-struct Counts { unsigned ticks=0,configs=0,observed=0,interrupted=0; bool maxed=true; g::OutfitSignals signals; std::shared_ptr<const c::BehaviorConfig> config; };
+struct Counts { unsigned ticks=0,configs=0,observed=0,interrupted=0; bool maxed=true,wants=false; I short_silver=0; g::OutfitSignals signals; std::shared_ptr<const c::BehaviorConfig> config; };
 struct MockOutfitter final : g::Outfitter {
     Counts& n;explicit MockOutfitter(Counts& c):n(c){}
-    bool wants_turn(const c::GameIo&)const override{return false;}
+    bool wants_turn(const c::GameIo&)const override{return n.wants;}
     bool maxed(const c::GameIo&)const override{return n.maxed;}
     void set_signals(const g::OutfitSignals& x)override{n.signals=x;}
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig>)override{}
@@ -74,6 +74,7 @@ struct MockCrafter final : g::Crafter {
     Counts& n;explicit MockCrafter(Counts& c):n(c){}
     bool craft(const g::CraftGoal&)override{return false;}
     int count_in_bag(int)const override{return 0;}
+    I silver_short()const override{return n.short_silver;}
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig> cfg)override{++n.configs;n.config=std::move(cfg);}
     c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{++n.observed;}
@@ -81,7 +82,7 @@ struct MockCrafter final : g::Crafter {
     c::CapabilityStatus status()const override{return {false,"crafter giả"};}
 };
 // Hoạt động giả: ready và power_need do test đặt; nhớ PowerState bộ não đưa.
-struct Fake { bool ready=true,active=false;unsigned ticks=0,powers=0;std::optional<g::TooStrong> need;g::PowerState power; };
+struct Fake { bool ready=true,active=false,busy=false;unsigned ticks=0,powers=0;std::optional<g::TooStrong> need;g::PowerState power; };
 struct MockActivity final : g::Activity {
     Fake& n;std::string id_;MockActivity(Fake& f,std::string id):n(f),id_(std::move(id)){}
     const std::string& id()const override{return id_;}
@@ -94,16 +95,16 @@ struct MockActivity final : g::Activity {
     c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {false,"lý do của "+id_};}
+    c::CapabilityStatus status()const override{return {n.busy,"lý do của "+id_};}
 };
 static g::TooStrong boss(int count){g::TooStrong x;x.map=59;x.monster=418;x.hp=111150;x.need_ms=370500;x.limit_ms=120000;x.count=count;return x;}
 struct Rig {
-    Counts outfit,craft;Fake army,pirate;
+    Counts outfit,craft;Fake army,pirate,train;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::uint64_t now=1000;unsigned sent=0;
     std::unique_ptr<c::Brain> brain;
-    Rig(){
+    explicit Rig(const std::string& extra="",bool train_on=true){
         g::brain_detail::Children children;
         children.outfitter=[this](std::shared_ptr<const c::GameData>,g::Mover&,g::Buyer&,g::ClickClock*)
             ->std::unique_ptr<g::Outfitter>{return std::make_unique<MockOutfitter>(outfit);};
@@ -113,6 +114,9 @@ struct Rig {
             ->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(army,"army");};
         children.pirate=[this](std::shared_ptr<const c::GameData>,g::quest::Ports)
             ->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(pirate,"pirate");};
+        children.train=[this](std::shared_ptr<const c::GameData>,g::activities::TrainPorts ports)
+            ->std::unique_ptr<g::Activity>{check(ports.crafter,"train nhận Crafter chung");return std::make_unique<MockActivity>(train,"train");};
+        children.train_on=train_on;
         brain=g::brain_detail::make_brain({},std::make_shared<Data>(),children);
         schema=*s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}},{"sprite_stop_move","int int int long int int",{}}});
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};   // chưa có danh sách kỹ năng thì Hunter chưa biết bot mạnh cỡ nào
@@ -120,7 +124,7 @@ struct Rig {
             {17,{I(100)}},{18,{I(100)}},{20,{I(100)}},{25,{I(60)}},{50,{I(10)}},{51,{I(1)}},{28,{std::move(skills)}}});
         // Tắt chính tuyến: việc chỉ còn hai hoạt động giả. Tắt thức ăn, bình để không thiếu gì.
         brain->set_behavior_config(behavior(R"({"activity_main_quest":false,"activity_army":true,"activity_pirate":true,"activity_order":["army","pirate"],
-            "food_buy":false,"potion":false,"activity_check_ms":1000})"));
+            "food_buy":false,"potion":false,"activity_check_ms":1000)"+extra+"}"));
     }
     void at(I map,I x,I y){auto& role=receiver.world.character.role;role.set(12,map);role.set(13,x);role.set(14,y);}
     template<class F> auto with(F&& f){
@@ -184,6 +188,44 @@ int main(int argc,char** argv){try{
     {   // Không có con nào quá sức mà hết việc: như trước, không tự về thành.
         Rig r;Log log;r.army.ready=r.pirate.ready=false;for(int i=0;i<10;++i)(void)r.tick();
         check(r.sent==0&&log.count("reason=too-strong")==0,"hết việc vì lý do khác: hành vi cũ");
+    }
+    const std::string on=R"(,"activity_train":true)";
+    {   // Farm (KiemTheMobile#331): luôn cuối, chỉ khi không hoạt động nào khác sẵn sàng.
+        Rig r(on);(void)r.tick();
+        check(r.brain->activity()=="army"&&!r.train.active&&r.train.ticks==0,"có việc khác: không farm");
+        check(r.army.power.can_measure&&r.train.powers==1,"train cũng nhận tình trạng sức mạnh, và là việc đo lại được tốc độ");
+        Log log;r.army.ready=r.pirate.ready=false;for(int i=0;i<3;++i)(void)r.tick();
+        check(r.brain->activity()=="train"&&r.train.active&&r.train.ticks>0&&log.count("activity=train\n")==1,"hết việc: đi farm\n"+log.text.str());
+        check(r.brain->status().reason=="lý do của train","câu trạng thái là của train");
+        r.craft.short_silver=1234;(void)r.tick();check(r.outfit.signals.craft_silver==1234&&r.outfit.signals.hunt_task==254,"Outfitter biết Crafter thiếu bạc");
+        // Nhường: train đánh nốt con đang đánh; Outfitter và Sống sót vẫn chen được; hoạt động mới chỉ bắt đầu khi train xong.
+        r.train.busy=true;r.pirate.ready=true;const auto before=r.pirate.ticks;for(int i=0;i<3;++i)(void)r.tick();
+        const auto finishing=r.train.ticks;(void)r.tick();
+        check(!r.train.active&&r.train.ticks==finishing+1&&r.pirate.ticks==before,"có việc khác: báo train thôi, để nó đánh nốt");
+        r.outfit.wants=true;(void)r.tick();check(r.outfit.ticks==1&&r.train.ticks==finishing+1,"train đánh nốt không chặn lượt đồ đạc");r.outfit.wants=false;
+        r.train.busy=false;(void)r.tick();check(r.brain->activity()=="pirate"&&r.pirate.ticks==before+1,"xong thì việc mới chạy");
+        const auto idle=r.train.ticks;for(int i=0;i<5;++i)(void)r.tick();check(r.train.ticks==idle,"đang làm việc khác thì train đứng yên");
+    }
+    {   // Có trùm để lại mà farm được: không về thành, nói rõ đang chờ đủ sức.
+        Rig r(on);Log log;r.army.need=boss(1);r.army.ready=r.pirate.ready=false;for(int i=0;i<6;++i)(void)r.tick();
+        check(r.brain->activity()=="train"&&r.sent==0&&log.count("reason=too-strong")==0,"farm thay vì đứng chờ ở thành");
+        check(r.brain->status().reason=="lý do của train, chờ đủ sức đánh quái 418","câu trạng thái: "+r.brain->status().reason);
+        r.train.ready=false;for(int i=0;i<6;++i)(void)r.tick();
+        check(r.brain->activity().empty()&&log.count("reason=too-strong")==1,"hết bãi để farm: về thành như luật cũ");
+    }
+    {   // Tắt (mặc định), hoặc contract chưa bật: y như trước khi có farm.
+        const auto play=[](Rig& r){
+            Log log;std::string ran;
+            for(int i=0;i<40;++i){
+                r.army.ready=i<6;r.pirate.ready=i>=20&&i<26;if(i==8)r.army.need=boss(1);
+                (void)r.tick();ran+=r.brain->activity()+"/"+std::to_string(r.sent)+"/"+std::to_string(r.army.power.can_measure)+";";
+            }
+            check(r.train.ticks==0&&!r.train.active&&log.count("train")==0,"không tick, không log train");
+            return ran+log.text.str();
+        };
+        Rig off,unready("",true),unlisted(on,false);unready.train.ready=false;
+        const auto plain=play(off);check(plain==play(unready)&&plain==play(unlisted),"tắt activity_train thì mọi bước như cũ");
+        check(plain.find("reason=too-strong")!=std::string::npos,"ca này có cả lúc về thành đứng chờ");
     }
     {   // Chỗ đứng: NPC ở map thôn, thành, phái; gần nhất trước. Ở bãi quái thì theo đường đi thật về map gần nhất.
         const Data data;const auto cfg=behavior();
