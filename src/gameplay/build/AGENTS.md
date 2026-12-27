@@ -99,6 +99,9 @@ lại. Gửi một gói 45001 (`PlayAction::distribute`, nhánh và các cặp t
 `attack_first` xếp kỹ năng `IsDamageSkill` trước; xếp ổn định). Xác nhận bằng danh sách kỹ năng mới (45000)
 có cấp tăng đúng. Server từ chối thì không gửi lại tới khi cấp đổi.
 
+`skill_points` khác rỗng (KiemTheMobile#340) thì dùng `plan_wanted_points` thay cho `plan_skill_points`: cộng cho chiêu người quản lý chỉ định
+trước, không vượt cấp họ đặt, điểm dư theo `build_skill_order`. Mọi chiêu còn lại đều đặt cấp 0 thì để dành điểm, không báo lỗi.
+
 ### Nhịp và ưu tiên
 
 - Mỗi nhịp gửi tối đa một gói. Không cộng điểm khi đang có hộp thoại mở hoặc đang vào phái.
