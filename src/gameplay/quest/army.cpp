@@ -16,20 +16,43 @@ constexpr std::int64_t kAccept=1,kTurnIn=2,kCancel=3;
 // Chữ server ghi số lượt hôm nay trong hội thoại (TaskDailyArmyManager.cs:290).
 constexpr std::string_view kDoneLabel="Tổng nhiệm vụ đã hoàn thành : ";
 constexpr std::string_view kCancelLabel="Số lần hủy còn lại :";
+constexpr std::string_view kStreakLabel="liên tục hoàn thành ";
 
 class Army final : public DailyQuest {
     bool crafting_=false;
     int crafting_task_=0;
+    std::pair<std::int64_t,std::string> craft_failed_{};   // nhiệm vụ (db_id) Crafter bỏ dở và vì sao
     std::optional<int> done_today_,cancels_today_;
+    std::optional<int> cancel_limit_,streak_;   // N của "C/N" (hủy quá N thì mất chuỗi) và chuỗi liên tiếp, đọc từ chữ của NPC
+    int row_=0;                    // số lần hủy liền nhau chưa trả xong nhiệm vụ nào, chỉ trong phiên (KiemTheMobile#327)
+    std::uint64_t row_until_=0;    // đã đủ army_cancel_row_max: tới lúc này thì đếm lại từ 0
     std::int64_t hunted_=0;                  // nhiệm vụ (db_id) Hunter đã nhận săn
     std::pair<std::int64_t,int> yielded_{};  // nhiệm vụ và tiến độ lúc tạm thôi vì Hunter đang săn thì hết chỗ săn (#276)
     PowerWall wall_;   // con quái quá sức đang phải dừng (KiemTheMobile#298)
 
     TickResult drive_crafter(GameIo& io){
         const auto r=ports_.crafter->tick(io);
-        if(r==TickResult::failed)return port_result(r,ports_.crafter->status(),"craft");
+        if(r==TickResult::failed){
+            // Hết điểm giữa chừng, server từ chối, không mua được: nhiệm vụ này không làm được (army_unfit), không dừng cả hoạt động.
+            const auto* a=crafting_task_?current():nullptr;   // việc lúc rảnh hỏng thì không tính cho nhiệm vụ
+            craft_failed_={a?a->db_id:0,ports_.crafter->status().reason};crafting_=false;next_=io.now_ms+decision_ms();
+            return TickResult::working;
+        }
         if(r==TickResult::done||r==TickResult::idle){crafting_=false;next_=io.now_ms+decision_ms();}
         return TickResult::working;
+    }
+    void forget_row(){row_=0;row_until_=0;}
+    // cancel_any: đã hủy liền đủ army_cancel_row_max thì giữ nhiệm vụ, nghỉ army_recheck_ms.
+    bool row_spent(std::uint64_t now){
+        if(row_until_&&now>=row_until_)forget_row();
+        if(row_<config_->integer("army_cancel_row_max"))return false;
+        if(!row_until_)row_until_=now+recheck_ms();
+        return true;
+    }
+    // Chuỗi vừa mất vì lần hủy này: server chỉ xóa chuỗi khi đã hủy đủ N lần trước đó (TaskDailyArmyManager.cs:788-796).
+    [[nodiscard]] std::optional<int> lost_streak()const{
+        if(!cancels_today_||!cancel_limit_)return {};
+        return *cancels_today_<*cancel_limit_?std::optional<int>(0):streak_;
     }
     // Làm mục tiêu của nhiệm vụ đang dở. Trả lý do khi không làm được; rỗng khi đã giao việc hoặc đang chờ tiến độ.
     std::string work(GameIo& io,const contracts::QuestDef& q,const Active& a,TickResult& result){
@@ -61,7 +84,12 @@ class Army final : public DailyQuest {
             if(!config_->flag("army_craft"))return "nhiệm vụ chế đồ, army_craft tắt";
             if(!ports_.crafter)return "chưa có Crafter";
             if(q.target_items.size()!=1)return "nhiệm vụ chế đồ cần đúng một vật phẩm mục tiêu";
+            if(craft_failed_.first==a.db_id)return "Crafter bỏ dở: "+craft_failed_.second;
             if(crafting_task_!=q.id){
+                // Còn món đang chế dở, đang mua hay đang uống bình từ lúc rảnh: làm nốt đã.
+                if(ports_.crafter->status().busy){
+                    crafting_=true;block("chờ Crafter làm nốt việc đang dở");result=drive_crafter(io);return {};
+                }
                 if(!ports_.crafter->craft({q.target_items[0].item,q.target_count,why}))
                     return "Crafter từ chối: "+ports_.crafter->status().reason;
                 crafting_task_=q.id;crafting_=true;
@@ -69,7 +97,7 @@ class Army final : public DailyQuest {
                          <<" count="<<q.target_count<<"\n"<<std::flush;
                 result=drive_crafter(io);return {};
             }
-            (void)a;block("chờ server báo tiến độ chế đồ nhiệm vụ "+std::to_string(q.id));result=TickResult::idle;return {};
+            block("chờ server báo tiến độ chế đồ nhiệm vụ "+std::to_string(q.id));result=TickResult::idle;return {};
         }
         default:
             return "loại mục tiêu "+std::to_string(int(q.target))+" chưa hỗ trợ";
@@ -79,7 +107,11 @@ protected:
     [[nodiscard]] std::uint64_t recheck_ms()const override{return std::uint64_t(config_->integer("army_recheck_ms"));}
     void read_menu(const ObservedMenu& menu)override{
         if(auto n=number_after(menu.text,kDoneLabel))done_today_=n;
-        if(auto n=number_after(menu.text,kCancelLabel))cancels_today_=n;
+        if(auto n=number_after(menu.text,kCancelLabel)){
+            cancels_today_=n;
+            cancel_limit_=number_after(menu.text,std::string(kCancelLabel)+std::to_string(*n)+"/");
+        }
+        streak_=number_after(menu.text,kStreakLabel);
     }
     Choice choose(Want want,const ObservedMenu& menu,const Active* a,const std::string& unfit)override{
         const auto& choices=menu.dialog.choices;
@@ -96,9 +128,11 @@ protected:
             return {kTurnIn,{}};
         case Want::cancel:break;
         }
-        const auto max=config_->integer("army_cancel_max");
-        if(!cancels_today_)return {0,unfit+"; không đọc được số lần hủy hôm nay"};
-        if(*cancels_today_>=max)return {0,unfit+"; đã hủy "+std::to_string(*cancels_today_)+"/"+std::to_string(max)+" lần hôm nay (army_cancel_max)"};
+        if(config_->choice("army_unfit")!="cancel_any"){
+            const auto max=config_->integer("army_cancel_max");
+            if(!cancels_today_)return {0,unfit+"; không đọc được số lần hủy hôm nay"};
+            if(*cancels_today_>=max)return {0,unfit+"; đã hủy "+std::to_string(*cancels_today_)+"/"+std::to_string(max)+" lần hôm nay (army_cancel_max)"};
+        }
         if(!choices.contains(kCancel))return {0,unfit+"; server không cho hủy"};
         return {kCancel,{}};
     }
@@ -111,21 +145,27 @@ protected:
             return;
         case Kind::turnin:
             if(done_today_)++*done_today_;
+            forget_row();
             std::cout<<"army=PASS task="<<task<<" today="<<count(done_today_)<<" exp="<<gain<<"\n"<<std::flush;
             break;
-        case Kind::cancel:
-            if(cancels_today_)++*cancels_today_;
-            std::cout<<"army=CANCEL task="<<task<<" cancels="<<count(cancels_today_)<<" reason="<<why<<"\n"<<std::flush;
+        case Kind::cancel: {
+            const auto lost=lost_streak();
+            if(cancels_today_&&(!cancel_limit_||*cancels_today_<*cancel_limit_))++*cancels_today_;
+            ++row_;
+            std::cout<<"army=CANCEL task="<<task<<" cancels="<<count(cancels_today_)<<" row="<<row_<<" lost-streak="<<count(lost)
+                     <<" reason="<<why<<"\n"<<std::flush;
             break;
+        }
         }
         crafting_task_=0;
     }
     std::optional<TickResult> own_work(GameIo& io)override{
+        if(crafting_&&!crafting_task_&&ports_.crafter&&!ports_.crafter->status().busy)crafting_=false;   // đã làm nốt việc lúc rảnh
         if(crafting_&&ports_.crafter)return drive_crafter(io);
         return {};
     }
     [[nodiscard]] bool own_busy()const override{return crafting_&&ports_.crafter&&ports_.crafter->status().busy;}
-    void dropped()override{crafting_=false;crafting_task_=0;}
+    void dropped()override{crafting_=false;crafting_task_=0;craft_failed_={};forget_row();}
     TickResult decide(GameIo& io)override{
         const auto now=io.now_ms;
         const auto* a=current();
@@ -143,7 +183,12 @@ protected:
         if(unfit.empty())return result;
         if(hunting_)release_hunter();
         const auto why="nhiệm vụ "+std::to_string(q->id)+" không làm được: "+unfit;
-        if(config_->choice("army_unfit")=="skip"||config_->integer("army_cancel_max")==0){pause(now,why);return TickResult::idle;}
+        const auto unfit_choice=config_->choice("army_unfit");
+        if(unfit_choice=="skip"||(unfit_choice=="cancel"&&config_->integer("army_cancel_max")==0)){pause(now,why);return TickResult::idle;}
+        if(unfit_choice=="cancel_any"&&row_spent(now)){
+            pause(now,why+"; đã hủy liền "+std::to_string(row_)+" nhiệm vụ mà chưa làm xong cái nào (army_cancel_row_max)");
+            return TickResult::idle;
+        }
         return visit(io,{q->finish_npc},Want::cancel,a,why);
     }
 public:
@@ -153,6 +198,7 @@ public:
     [[nodiscard]] bool ready(const GameIo& io)const override{return available(io)&&!wall_.upgrading();}
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
         if(config)wall_.configure(*config);
+        forget_row();
         DailyQuest::set_behavior_config(std::move(config));
     }
     void set_power(const PowerState& power)override{if(wall_.set_power(power))pause_until_=0;}

@@ -51,6 +51,8 @@ struct Data final : c::GameData {
     std::vector<c::ItemDef> items()const override{std::vector<c::ItemDef> o;for(auto& [id,i]:item_list)o.push_back(i);return o;}
     c::EquipValueTable equip_values()const override{return table;}
     std::vector<c::RecipeDef> recipes()const override{return recipe_list;}
+    std::vector<c::LifeSkillDef> life_skill_list;
+    std::vector<c::LifeSkillDef> life_skills()const override{return life_skill_list;}
 };
 inline c::ItemDef equip(int id,int detail,int category,int level,I value,std::vector<c::ItemRequirement> req={}){
     c::ItemDef i;i.id=id;i.genre=1;i.detail=detail;i.category=category;i.level=level;i.value=value;i.requirements=std::move(req);

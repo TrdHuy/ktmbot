@@ -41,12 +41,6 @@ target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 # Tiêu chí xong của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318, src/gameplay/quest/AGENTS.md). Chưa cài đặt nên mặc định tắt;
 # PR cài đặt bỏ cờ này để các test chạy ở mọi lần build.
 option(KTMBOT_BOSS_PARTY_CRITERIA "Build test tiêu chí của contract tự tổ đội hạ trùm chính tuyến" OFF)
-# Tiêu chí xong của contract hủy nhiệm vụ Nghĩa Quân không làm được (KiemTheMobile#327, src/gameplay/quest/AGENTS.md).
-option(KTMBOT_ARMY_CANCEL_CRITERIA "Build test tiêu chí của contract hủy nhiệm vụ Nghĩa Quân không làm được" OFF)
-# Tiêu chí xong của contract farm quái (src/gameplay/activities/AGENTS.md) và luyện nghề, chế đồ Nghĩa Quân (src/gameplay/economy/AGENTS.md),
-# KiemTheMobile#331. Hai cờ riêng để làm hai PR cài đặt.
-option(KTMBOT_TRAIN_CRITERIA "Build test tiêu chí của contract farm quái" OFF)
-option(KTMBOT_CRAFT_CRITERIA "Build test tiêu chí của contract luyện nghề, chế đồ Nghĩa Quân" OFF)
 # Tiêu chí xong của contract thua một lần thì đổi hướng (KiemTheMobile#308, src/gameplay/quest/AGENTS.md mục "Bot chết là thua một lần").
 option(KTMBOT_DEFEAT_CRITERIA "Build test tiêu chí của contract thua một lần thì đổi hướng" OFF)
 

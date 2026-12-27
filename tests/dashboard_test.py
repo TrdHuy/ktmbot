@@ -268,6 +268,24 @@ class SourceTest(unittest.TestCase):
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertEqual(page.count('mountText(b'), 2)
 
+    def test_craft_points_skills_and_what_it_waits_for(self):
+        # KiemTheMobile#331: dòng craft= mới nhất của bot; chưa có dòng nào thì null.
+        add_bot(self.db, 'a', 7)
+        at = lambda text: f'{text} at=2026-12-27T16:04:10.000+0700 bot=a'
+        self.write_log(self.online_line('a', 6))
+        self.assertIsNone(self.bot('a')['craft'])
+        self.write_log(at('craft=POINTS gather=120 make=85 skills=1:12,6:10'), mode='a')
+        self.assertEqual(self.bot('a')['craft'], {'gather': 120, 'make': 85, 'skills': [[1, 12], [6, 10]], 'wait': None})
+        for reason, text in (('points', 'Chờ điểm'), ('silver', 'Thiếu bạc thường'), ('slots', 'Túi đầy')):
+            self.write_log(at(f'craft=WAIT reason={reason} need=40 have=12'), mode='a')
+            self.assertEqual(self.bot('a')['craft']['wait'], text)
+        self.write_log(at('craft=POINTS gather=130 make=95 skills='), at('craft=WAIT reason=lạ'), at('craft=POINTS hỏng'), mode='a')
+        self.assertEqual(self.bot('a')['craft'], {'gather': 130, 'make': 95, 'skills': [], 'wait': 'Túi đầy'})
+        self.write_log(at('craft=PRACTICE skill=6 level=10 recipe=1296'), mode='a')
+        self.assertIsNone(self.bot('a')['craft']['wait'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertEqual(page.count('craftText(b'), 2)
+
     def test_full_bag_says_slots_and_whether_selling(self):
         # KiemTheMobile#284: dòng log thật của kttcd55374 (QA 175), rồi các dòng Outfitter báo có bán được không.
         add_bot(self.db, 'kttcd55374', 7)
@@ -462,6 +480,27 @@ class SourceTest(unittest.TestCase):
         self.assertEqual([x for x in self.alerts() if 'thao tác chơi' in x[1]], [
             ('a', f'{text}. Đang chờ quái xuất hiện, từ {since}'), ('b', text)])
         self.assertEqual(self.bot('a')['action']['operation'], 'b1.potion.use')   # cột Hành động vẫn hiện việc mới nhất
+
+    def test_farm_line(self):
+        # KiemTheMobile#331: dòng train= mới nhất, mất khi bot chuyển hoạt động.
+        add_bot(self.db, 'a', 11)
+        at = lambda second, text: f'{text} at=2026-12-26T16:04:{second:02}.000+0700 bot=a'
+        train = lambda: self.bot('a')['train']
+        self.write_log(at(1, 'activity=train'))
+        self.assertIsNone(train())
+        self.write_log(at(2, 'train=SPOT map=20 monster=1015 level=15 area=42 mode=elite rate=478 reason=start'), mode='a')
+        self.assertEqual(train(), {'map': 20, 'area': 42, 'level': 15, 'elite': True, 'bottles': None, 'limit': None})
+        self.write_log(at(3, 'train=STATE map=20 area=42 normal=30 elite=2 leader=0 bottles=3 limit=10 exp=900'), mode='a')
+        self.assertEqual((train()['bottles'], train()['limit']), (3, 10))
+        self.write_log(at(4, 'train=SPOT map=55 monster=1055 level=55 area=1 mode=normal rate=478 reason=capped'), mode='a')
+        self.assertEqual(train(), {'map': 55, 'area': 1, 'level': 55, 'elite': False, 'bottles': 3, 'limit': 10})
+        self.write_log(at(5, 'activity=army'), mode='a')
+        self.assertIsNone(train())
+        self.write_log(at(6, 'activity=train') + '\n' + at(6, 'train=IDLE reason=no-spot'), mode='a')
+        self.assertIsNone(train())
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertIn('Farm Tinh Anh: ${map}, quái cấp ${t.level}, bãi ${t.area}.', page)
+        self.assertIn('Farm quái cấp ${t.level} lấy kinh nghiệm.', page)
 
     def test_too_strong_monster_says_what_is_missing(self):
         # KiemTheMobile#298: câu giống status().reason của hoạt động (src/gameplay/quest/AGENTS.md, mục "Quái quá sức").

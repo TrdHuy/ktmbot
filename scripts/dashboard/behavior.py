@@ -206,6 +206,45 @@ def mount_need(line):
         return None
 
 
+FARM = re.compile(r'train=(SPOT|STATE|IDLE)\b')
+
+
+def farming(was, text):
+    """Bot đang farm ở đâu (KiemTheMobile#331): {map, area, level, elite, bottles, limit}. None: chưa có bãi. was là kết quả của dòng trước."""
+    match = FARM.match(text)
+    if not match:
+        return was
+    row = dict(re.findall(r'(\w+)=(\S+)', text[match.end():]))
+    try:
+        if match[1] == 'SPOT':
+            return {'map': int(row['map']), 'area': int(row['area']), 'level': int(row['level']), 'elite': row['mode'] == 'elite',
+                    'bottles': was and was['bottles'], 'limit': was and was['limit']}
+        if match[1] == 'STATE' and was:
+            return {**was, 'bottles': int(row['bottles']), 'limit': int(row['limit'])}
+    except (KeyError, ValueError):   # dòng log bị cắt
+        return was
+    return None
+
+
+def craft_state(before, line):
+    """Điểm, cấp nghề và lý do đang chờ của bot, từ các dòng craft= của worker (KiemTheMobile#331); trả before khi dòng không nói gì mới."""
+    v = dict(part.split('=', 1) for part in line.split() if '=' in part)
+    now = dict(before or {'gather': None, 'make': None, 'skills': [], 'wait': None})
+    try:
+        if v.get('craft') == 'POINTS':
+            now.update(gather=int(v['gather']), make=int(v['make']),
+                       skills=[[int(x) for x in pair.split(':')] for pair in v['skills'].split(',') if pair])
+        elif v.get('craft') == 'WAIT':
+            now['wait'] = {'points': 'Chờ điểm', 'silver': 'Thiếu bạc thường', 'slots': 'Túi đầy', 'skill': 'Chưa đủ cấp nghề'}[v['reason']]
+        elif v.get('craft') in ('STOCK', 'PRACTICE') or v.get('main-craft') == 'QUEUED':
+            now['wait'] = None
+        else:
+            return before
+    except (KeyError, ValueError):
+        return before
+    return now
+
+
 def searching(line):
     """(dòng này có nói về việc tìm quái không, chữ báo và số giây đã tìm, hoặc None khi đã thôi tìm)."""
     match = SEARCH.search(line)

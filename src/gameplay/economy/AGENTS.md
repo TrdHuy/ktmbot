@@ -16,7 +16,8 @@ Cài đặt (B4):
   lượt `ShopOffer::selections`, chờ 50032 đúng ShopTab (`live_offer`), gửi 128 bằng `quest_purchase.hpp`
   (`plan_purchase`, `purchased`); log `main-supply=BOUGHT`. Không đọc file luật nào.
 - `outfitter.cpp` (`GearOutfitter`): mặc, mua vũ khí, bán, cường hóa; log `main-outfit=EQUIPPED|SOLD|ENHANCED|BUY|BAG-FULL|BAG-OK`.
-- `crafter.cpp` (`SkillCrafter`): chế đồ; log `main-craft=QUEUED|CRAFTED|BUY|DONE`.
+- `crafter.cpp` (`SkillCrafter`): chế đồ, uống bình, mở rương, luyện nghề; log `main-craft=QUEUED|CRAFTED|BUY|DONE` và `craft=` (mục "Luyện nghề, chế đồ
+  Nghĩa Quân"). Đổi bạc mua nguyên liệu nằm ở Outfitter: log `main-outfit=EXCHANGED amount= silver= prestige=`.
 - `rules.cpp`: quy tắc thuần của contract.
 - `session.hpp`: phần dùng chung (đọc túi, nhân vật, kỹ năng sống từ World; theo dõi hội thoại; chờ server ghi lại túi
   sau đăng nhập).
@@ -458,9 +459,17 @@ ngày lúc đầu, 2,8 khi nghề cấp 10, 4,5 khi nghề cấp 20.
 ### Tiêu chí xong
 
 `tests/craft_criteria_test.cpp` (CTest `module_gameplay_economy_craft_criteria`) và `libs/gametypes/src/tests/energy_real_config_test.cpp`
-(`gamedata_energy_real_config`, cần `KTMBOT_SERVER_CONFIG`), bật bằng `KTMBOT_CRAFT_CRITERIA`; PR cài đặt bỏ cờ. PR cài đặt viết thêm, với World của ktmcore: uống
-bình rồi điểm tăng; bình có trần thì dừng đúng số; mở rương ra món; thiếu ô thì không luyện; `craft` thiếu điểm thì trả false đúng câu; thiếu bạc thì
-Outfitter đổi rồi mua; không gói nào mua bằng đồng.
+(`gamedata_energy_real_config`, cần `KTMBOT_SERVER_CONFIG`), chạy ở mọi lần build. `tests/craft_flow_test.cpp` (CTest `module_gameplay_economy_craft_flow`), với
+World của ktmcore: uống bình rồi điểm tăng; bình có trần thì dừng đúng số; mở rương ra món; thiếu ô thì không luyện; `craft` thiếu điểm thì trả false đúng câu; thiếu bạc thì
+Outfitter đổi rồi mua; không gói nào mua bằng đồng; sang ngày của máy chủ thì uống tiếp; bán rương thừa; tắt `army_craft` thì chơi như trước.
+
+### Cài đặt
+
+- Tắt `army_craft` hoặc `craft_allow_cost`: `craft` lập kế hoạch bằng `detail::plan_without_boxes`, đúng như trước contract này.
+- Ngày để đếm bình lấy từ `Ticks` của gói nhịp tim 23 (giờ máy chủ). Chưa có gói đó thì coi như chưa sang ngày. Số bình đã uống chỉ nhớ trong phiên chạy;
+  bot khởi động lại giữa ngày thì thử một bình, server không trừ thì thôi mã đó tới hôm sau.
+- Việc lúc rảnh hỏng thì `tick` trả `idle` và nghỉ `army_recheck_ms`. Việc nhiệm vụ hỏng thì trả `failed`; Nghĩa Quân coi nhiệm vụ đó là không làm được.
+- Dùng bình, rương theo `ClickClock` chung với thuốc và thức ăn.
 
 ## Contract dùng
 
@@ -497,3 +506,5 @@ thao tác treo"). Các khóa đang có giữ nguyên tên và nghĩa.
 | `economy.sell` | `money-type`, `gain` | Ví nhận tiền; số tiền tối thiểu server phải cộng |
 | `economy.enhance` | `before-balance`, `stone-dbs` | Số dư ví `money-type`; mã các viên Huyền Tinh bỏ vào, cách nhau bằng `|` |
 | `economy.craft` | `materials` | `<item>*<số món trong túi trước khi chế>`, cách nhau bằng `|`, đủ mọi nguyên liệu của công thức |
+| `economy.drink` | `item`, `before-count`, `gather`, `make` | Bình đang uống, số bình trước khi uống, hai số điểm trước khi uống |
+| `economy.open` | `item`, `before-count`, `got`, `got-before` | Rương đang mở, số rương trước khi mở; món sẽ ra và số món đang có |

@@ -314,6 +314,8 @@ Mặc định đổi, số liệu từ nhật ký 8 bot trên QA 175, 26/12 18:5
 | `enhance_targets` | `weapon_only` | `weapon_then_others` | Bot chết vì thiếu máu, thiếu kháng chứ không chỉ thiếu sát thương |
 | `enhance_max` | `4` | `6` | Vũ khí của cả 8 bot đều đã lên +4, không còn gì để nâng, trong khi còn 45.104 đến 63.690 bạc khóa |
 
+`supply_buy_choice`, `supply_use_choice` giữ giá trị, nay chỉ áp dụng cho bình: thức ăn luôn mua và ăn món tốt nhất cấp hiện tại dùng được.
+
 `potion_mp_percent` giữ `0`, nay nghĩa là "không uống sớm hơn mức tự tính". `revive_per_hour`, `revive_max` giữ số, đổi nghĩa như mô tả trong schema.
 
 Chi phí cường hóa một món, tỉ lệ 100 %, tính từ `ItemEnhance.cs` và `List_Enhance_Value`. Thất bại không tụt cấp:

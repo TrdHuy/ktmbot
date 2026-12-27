@@ -1,4 +1,4 @@
-// Tiêu chí xong của contract farm quái (KiemTheMobile#331, AGENTS.md mục "Farm quái"). Build khi bật KTMBOT_TRAIN_CRITERIA; PR cài đặt bỏ cờ.
+// Tiêu chí xong của contract farm quái (KiemTheMobile#331, AGENTS.md mục "Farm quái"). Chạy ở mọi lần build.
 // Cấp, máu, số bình lấy từ config server thật (Monsters.xml, EliteEnergyDrop.xml của KiemTheMobile#330), tốc độ hạ lấy từ log bot. Đây là dữ
 // liệu test, không phải danh sách bot dùng lúc chạy.
 #include "../contract/train.hpp"

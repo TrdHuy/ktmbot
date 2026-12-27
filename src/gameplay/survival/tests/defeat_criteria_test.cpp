@@ -99,10 +99,20 @@ void supplies(){
     check(poor.buyer.goals.size()==1&&poor.buyer.goals[0].count==7,"còn 7 bạc: mua 7 bình thay vì bỏ lượt");
     Bot broke(200,dry,"",0);broke.sv->set_mana_need(150);broke.w.tick(*broke.sv);check(broke.buyer.goals.empty(),"hết bạc: không mua");
 
-    // Thức ăn cùng giá 1 bạc.
+    // Thức ăn: luôn món tốt nhất cấp hiện tại dùng được.
     const std::vector<s::Object> hungry{row(9002,100,50),row(9011,111,50)};
     Bot high(200,hungry);high.w.tick(*high.sv);check(high.buyer.goals.size()==1&&high.buyer.goals[0].offer.item==130,"cấp 52: mua loại hồi 45");
     Bot low(200,hungry,"",1000,20);low.w.tick(*low.sv);check(low.buyer.goals.size()==1&&low.buyer.goals[0].offer.item==128,"cấp 20 chưa dùng được loại đó: mua loại hồi 15");
+    const auto eats=[](std::vector<s::Object> bag,I silver,int price,const std::string& extra=""){
+        Bot b(200,std::move(bag),extra,silver);b.d->shop.back().price=price;b.w.tick(*b.sv);
+        return b.buyer.goals.empty()?0:b.buyer.goals[0].offer.item;
+    };
+    check(eats(hungry,1000,20)==130,"món tốt đắt hơn vẫn mua món tốt, không so giá");
+    check(eats(hungry,1000,20,R"("supply_buy_choice":"cheapest")")==130,"supply_buy_choice chỉ cho bình");
+    check(eats(hungry,10,20)==128,"không đủ tiền món tốt: mua món tốt nhất đủ tiền");
+    auto weak=hungry;weak.push_back(row(9001,128,20));
+    check(eats(weak,1000,1)==130,"còn nhiều món yếu, vừa đủ cấp món tốt: đi mua món tốt");
+    check(eats(weak,0,1)==0,"hết tiền thì ăn tạm món yếu, không đi mua");
 }
 void rest(){
     const std::vector<s::Object> full{row(9001,130,5),row(9002,100,50),row(9011,111,50)};

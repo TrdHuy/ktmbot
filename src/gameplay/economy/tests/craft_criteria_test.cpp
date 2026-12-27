@@ -1,5 +1,5 @@
-// Tiêu chí xong của contract luyện nghề, chế đồ Nghĩa Quân (KiemTheMobile#331, AGENTS.md mục cùng tên). Build khi bật KTMBOT_CRAFT_CRITERIA; PR cài
-// đặt bỏ cờ. Mã, cấp, điểm, kinh nghiệm của rương lấy từ LifeSkill.xml thật; nguyên liệu gộp lại một loại mỗi bậc cho gọn. Đây là dữ liệu test, không phải danh sách bot dùng.
+// Tiêu chí xong của contract luyện nghề, chế đồ Nghĩa Quân (KiemTheMobile#331, AGENTS.md mục cùng tên).
+// Chạy ở mọi lần build. Mã, cấp, điểm, kinh nghiệm của rương lấy từ LifeSkill.xml thật; nguyên liệu gộp lại một loại mỗi bậc cho gọn. Đây là dữ liệu test, không phải danh sách bot dùng.
 #include "../contract/economy.hpp"
 #include "b4_fakes.hpp"
 using namespace fake;

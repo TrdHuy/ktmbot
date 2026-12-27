@@ -52,7 +52,7 @@ struct MockCrafter final : g::Crafter {
     c::TickResult tick(c::GameIo&)override{return result;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {result==c::TickResult::working,accept?"":"thiếu nguyên liệu"};}
+    c::CapabilityStatus status()const override{return {result==c::TickResult::working&&!goals.empty(),accept?"":"thiếu nguyên liệu"};}
 };
 static std::shared_ptr<Data> data(c::QuestTarget target){
     auto d=std::make_shared<Data>();d->add_map(6);d->add_map(35);

@@ -8,6 +8,7 @@
 #include <ktmcore/session/batch.hpp>
 #include <iostream>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -111,12 +112,13 @@ struct MockBuilder final : g::Builder {
 };
 struct MockCrafter final : g::Crafter {
     std::vector<g::CraftGoal> goals;
-    bool craft(const g::CraftGoal& goal)override{goals.push_back(goal);return true;}
+    c::TickResult next=c::TickResult::working;bool busy=false;int ticks=0;std::string reason;
+    bool craft(const g::CraftGoal& goal)override{check(!busy,"không giao việc khi Crafter đang bận");goals.push_back(goal);return true;}
     int count_in_bag(int)const override{return 0;}
-    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    c::TickResult tick(c::GameIo&)override{++ticks;return next;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {};}
+    c::CapabilityStatus status()const override{c::CapabilityStatus st;st.busy=busy;st.reason=reason;return st;}
 };
 struct MockClicks final : g::ClickClock {
     bool ready(std::uint64_t)const override{return true;}
@@ -346,7 +348,6 @@ int main(){try{
         for(int i=0;i<6;++i)(void)r.tick();
         check(!r.replied(3)&&r.crafter.goals.empty()&&!r.ready(),"skip: giữ nhiệm vụ, tạm thôi");
     }
-#ifdef KTMBOT_ARMY_CANCEL_CRITERIA
     // Contract KiemTheMobile#327: army_unfit = cancel_any là mặc định, không giới hạn số lần hủy trong ngày.
     // Hủy nhiệm vụ chế đồ đang giữ, words là chữ của NPC. Trả false khi bot không chọn 3.
     const auto cancel_craft=[](Rig& r,I db,const std::string& words){
@@ -404,12 +405,62 @@ int main(){try{
         for(int i=0;i<6;++i)(void)r.tick();
         check(!r.replied(3)&&!r.replied(31)&&!r.ready(),"không có lựa chọn 3: tạm thôi, không chọn 31");
     }
-#endif
+    {   // Config mới đưa số đếm hủy liền về 0 ngay, không chờ army_recheck_ms.
+        const std::string one=R"("army_cancel_row_max":1)";
+        Rig r(data(),one,8,205,200,active(78,7378,0));
+        check(cancel_craft(r,78,text(3,5)),"hủy lần 1");accept(r,79,7378);
+        check(!cancel_craft(r,79,text(3,5))&&!r.ready(),"đủ số lần hủy liền: tạm thôi");
+        r.army->set_behavior_config(cfg(one));
+        check(r.ready()&&cancel_craft(r,79,text(3,5)),"config mới: đếm lại từ 0, hủy tiếp");
+    }
+    {   // Số đếm chỉ có trong phiên: mất kết nối thì đếm lại.
+        Rig r(data(),R"("army_cancel_row_max":1)",8,205,200,active(78,7378,0));
+        check(cancel_craft(r,78,text(3,5)),"hủy lần 1");accept(r,79,7378);
+        r.army->interrupted({});
+        check(cancel_craft(r,79,text(3,5)),"phiên sau: đếm lại từ 0");
+    }
+    {   // Nhật ký hủy: C sau khi hủy (tối đa 5), số lần hủy liền, chuỗi vừa mất.
+        const auto words=[](int streak,int cancels){return "Hôm nay ngươi liên tục hoàn thành "+std::to_string(streak)+
+            " nhiệm vụ<br><br>Tổng nhiệm vụ đã hoàn thành : 9/50<br><br>Số lần hủy còn lại :"+std::to_string(cancels)+"/5<br><br>Nhiệm Vụ :";};
+        std::ostringstream log;auto* old=std::cout.rdbuf(log.rdbuf());
+        bool ok=true;
+        try{
+            Rig r(data(),"",8,205,200,active(78,7378,0));
+            ok=cancel_craft(r,78,words(8,4));accept(r,79,7378);
+            ok=ok&&cancel_craft(r,79,words(8,5));accept(r,80,7378);
+            ok=ok&&cancel_craft(r,80,"Nhiệm Vụ :Thu Thập");
+            const auto n=r.sent.size();(void)r.tick_until_sent(n);
+            Rig unknown(data(),"",8,205,200,active(78,7378,0));
+            ok=ok&&cancel_craft(unknown,78,"Nhiệm Vụ :Thu Thập");(void)unknown.tick();
+        }catch(...){std::cout.rdbuf(old);throw;}
+        std::cout.rdbuf(old);const auto out=log.str();
+        const auto has=[&](const char* s){return out.find(s)!=std::string::npos;};
+        check(ok&&has("army=CANCEL task=7378 cancels=5 row=1 lost-streak=0 reason="),"hủy lần thứ 5: chuỗi còn nguyên");
+        check(has("army=CANCEL task=7378 cancels=5 row=2 lost-streak=8 reason="),"hủy khi đã 5/5: mất chuỗi 8, C vẫn 5");
+        check(has("army=CANCEL task=7378 cancels=5 row=3 lost-streak=? reason="),"chưa đọc được chuỗi: ghi ?");
+        check(has("army=CANCEL task=7378 cancels=? row=1 lost-streak=? reason="),"chưa đọc được gì: ghi ?");
+    }
     {   // army_craft bật: giao Crafter đúng vật phẩm, số lượng.
         Rig r(data(),R"("army_craft":true)",8,205,200,active(78,7378,0));
         for(int i=0;i<4&&r.crafter.goals.empty();++i)(void)r.tick();
         check(r.crafter.goals.size()==1&&r.crafter.goals[0].item==265&&r.crafter.goals[0].count==2&&
               r.crafter.goals[0].why=="army 7378","Crafter nhận đúng vật phẩm 265 x2");
+    }
+    {   // Crafter bỏ dở (hết điểm, server từ chối): nhiệm vụ không làm được, hủy theo army_unfit kèm lý do; hoạt động không dừng (KiemTheMobile#331).
+        Rig r(data(),R"("army_craft":true)",8,205,200,active(78,7378,0));
+        for(int i=0;i<4&&r.crafter.goals.empty();++i)(void)r.tick();
+        r.crafter.next=c::TickResult::failed;r.crafter.reason="thiếu hoạt lực: cần 40, có 12";
+        for(int i=0;i<10&&r.sent.empty();++i)check(r.tick()!=c::TickResult::failed,"Crafter hỏng không làm hỏng hoạt động");
+        r.dialog(11,{31,3,4},text(0,0));
+        check(r.tick_until_sent(1)&&r.last_choice()==3&&r.crafter.goals.size()==1,"hủy, không giao lại Crafter");
+    }
+    {   // Crafter còn việc từ lúc rảnh (đang uống, đang chế sẵn): làm nốt rồi mới giao, không hủy nhiệm vụ.
+        Rig r(data(),R"("army_craft":true)",8,205,200,active(78,7378,0));r.crafter.busy=true;
+        for(int i=0;i<4;++i)(void)r.tick();
+        check(r.crafter.goals.empty()&&r.sent.empty()&&r.crafter.ticks>0,"chờ Crafter xong việc đang dở");
+        r.crafter.busy=false;r.crafter.next=c::TickResult::idle;
+        for(int i=0;i<6&&r.crafter.goals.empty();++i)(void)r.tick();
+        check(r.crafter.goals.size()==1&&r.sent.empty(),"xong thì giao nhiệm vụ chế");
     }
     {   // Hunter từ chối (không có bãi quái hợp lệ): nhiệm vụ không làm được, hủy theo army_unfit.
         Rig r(data(),"",8,205,200,active(77,7000,0));r.hunter.accept=false;

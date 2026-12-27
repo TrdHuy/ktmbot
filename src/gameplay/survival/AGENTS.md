@@ -26,8 +26,8 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 | `sit_hp_percent`, `sit_timeout_ms`, `sit_entry_settle_ms`, `sit_map_types` | ngồi hồi ở map có `MapType` thuộc `sit_map_types` |
 | `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại |
 | `supply_only_when_hunting` | bật: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ; tắt: thiếu là mua |
-| `supply_use_choice` | `strongest`/`weakest`: dùng món có `per_tick` lớn nhất/nhỏ nhất trong túi (bình và thức ăn) |
-| `supply_buy_choice` | `cheapest`/`strongest`: mua món rẻ nhất/hồi nhiều nhất trong `offers` (bằng nhau thì rẻ hơn) |
+| `supply_use_choice` | `strongest`/`weakest`: dùng bình có `per_tick` lớn nhất/nhỏ nhất trong túi. Thức ăn luôn là món tốt nhất (KiemTheMobile#308) |
+| `supply_buy_choice` | `cheapest`/`strongest`: mua bình rẻ nhất (cùng giá thì bình hồi nhiều hơn)/hồi nhiều nhất (bằng nhau thì rẻ hơn) trong `offers`. Thức ăn luôn là món tốt nhất (KiemTheMobile#308) |
 | `decision_ms`, `reply_ms` | nhịp quyết định, chờ server |
 
 Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) theo các khóa trên. Hồi sinh, ngồi hồi được xác nhận bằng máu, map, tư thế server
@@ -98,14 +98,22 @@ Tiêu chí xong nằm ở test bộ não `module_gameplay_mount_brain`.
   uống, không mua. Thứ tự máu trước nội lực và luật uống khi đang no giữ như trên.
 - **Mua lại**: khi mức trên lớn hơn 0, bình nội lực vào `supplies_short`, `can_restock` và lượt mua như bình máu.
 - **Không đủ tiền cho cả lượt** (bình, thức ăn): mua số món đủ tiền, ít nhất một, thay vì bỏ lượt.
-- **Cùng giá thì lấy món hồi nhiều hơn**, khi `supply_buy_choice` là `cheapest`. Năm loại thức ăn đều giá 1 bạc: nhật ký 27/12 có 48 lần mua, cả 48 là loại cấp 1 (hồi 15), kể cả bot cấp
-  52 dùng được loại cấp 50 (hồi 45).
+- **Thức ăn: luôn dùng món tốt nhất cấp hiện tại dùng được** (owner chốt 27/12/2026). Tốt nhất là `per_tick` lớn nhất trong các món `min_level <= cấp`, `usable_here`,
+  có bán bằng loại tiền `food_money` cho phép.
+  - Mua: lấy món tốt nhất đủ tiền ít nhất một phần, không so giá giữa các loại. `supply_buy_choice`, `supply_use_choice` chỉ còn áp dụng cho bình.
+  - `food_min` chỉ đếm món tốt nhất đó. Còn món yếu hơn trong túi vẫn tính là thiếu, nên vừa đủ cấp cho món mới là đi mua. Không đủ tiền hoặc không tới được chỗ bán thì món
+    yếu hơn vẫn được đếm và ăn tạm, không đi mua lặp lại.
+  - Ăn: món tốt nhất có trong túi. Đang có buff của món yếu hơn mà bot biết (chính nó đã ăn trong phiên này) thì ăn món tốt luôn; server thay buff vì món mới còn hạn lâu
+    hơn (`ItemManager.cs`, `Buffs.AddBuff`). Không biết đang có buff của món nào thì chờ hết hạn, nhiều nhất 30 phút.
+  - Vì sao: 48 lần mua trong nhật ký 27/12 đều là món cấp 1 (hồi 30 nội lực mỗi giây), kể cả bot cấp 55 dùng được món cấp 50 (hồi 90 mỗi giây) ở cùng cửa hàng.
 - **`revive_per_hour`**: đủ số lần trong một giờ gần nhất thì vẫn hồi sinh về thành ngay, rồi nghỉ tới khi số lần xuống dưới mức. Nghỉ là Sống sót giữ mọi nhịp (kể cả giữa hai
   `decision_ms`), nên không hoạt động nào chạy; ngồi hồi, mua bình và thức ăn vẫn làm. `status().busy` sai, để người điều khiển vẫn nhận được nhân vật. Log một lần
   `main-recovery=REST until-ms=<còn bao lâu>`, và `status().reason` nói nghỉ vì chết mấy lần.
 - **`revive_max`**: đếm số lệnh gửi cho một lần chết, sống lại thì về 0. Hết thì một giờ sau thử tiếp. Trước đây đếm cả phiên, nên bot chạy nhiều ngày rồi sẽ nằm chết hẳn.
 
 Tiêu chí xong: `tests/defeat_criteria_test.cpp` (`module_gameplay_survival_defeat`), bật bằng `KTMBOT_DEFEAT_CRITERIA`; PR cài đặt bỏ cờ.
+PR cài đặt cũng sửa ca `supply_buy_choice` của thức ăn trong `tests/survival_test.cpp` (nay luôn mua món tốt nhất), và thêm ca đổi buff: đang có buff món yếu do bot
+vừa ăn, mua được món tốt thì ăn ngay; buff không rõ của món nào thì chờ hết.
 
 ## Contract dùng
 

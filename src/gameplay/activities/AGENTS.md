@@ -10,7 +10,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `choose_activity(...)` thuần, không gửi gói. Cài đặt ở `choose_activity.cpp` (target `ktmbot_gameplay_activities`); worker và test gameplay link target này.
 
-`contract/train.hpp`: hoạt động farm quái, xem mục dưới. Chưa cài đặt.
+`contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
 ## Farm quái (contract KiemTheMobile#331)
 
@@ -106,8 +106,9 @@ quái bị để lại thì thêm vế "chờ đủ sức đánh ..." như luậ
 
 ### Tiêu chí xong
 
-`tests/train_criteria_test.cpp` (CTest `module_gameplay_train_criteria`), bật bằng `KTMBOT_TRAIN_CRITERIA`; PR cài đặt bỏ cờ. Trong đó: `kill_exp`,
-`bottle_points`, `choose_spot`, `count_bottles` với số liệu thật ở bảng trên. PR cài đặt viết thêm, với Hunter, Looter, Mover, Crafter giả:
+`tests/train_criteria_test.cpp` (CTest `module_gameplay_train_criteria`), đã bỏ cờ, chạy ở mọi lần build. Trong đó: `kill_exp`,
+`bottle_points`, `choose_spot`, `count_bottles` với số liệu thật ở bảng trên. PR cài đặt viết thêm, với Hunter, Looter, Mover, Crafter giả
+(`tests/train_test.cpp`, `combat/tests/area_test.cpp`, `gameplay/tests/too_strong_test.cpp`):
 
 - `spare_work` có việc thì chưa ra bãi; `set_active(false)` thì đánh nốt con đang đánh rồi `busy` sai.
 - Từng lý do đổi bãi ở trên; đủ bình thì chuyển sang quái thường, sang ngày thì quay lại.
