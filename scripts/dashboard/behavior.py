@@ -63,6 +63,11 @@ PROGRESS = re.compile(r'main-(?:step(?!=.* kind=food )|hunt|task|recovery)=')
 POWER = re.compile(r'main-power=(REFUSE|UPGRADE|SHELVE|RETRY|CLEAR) (.*)$')
 GEAR = {'head': 'nón', 'body': 'áo', 'belt': 'thắt lưng', 'weapon': 'vũ khí', 'foot': 'giày', 'cuff': 'hộ uyển', 'amulet': 'hộ thân phù',
         'ring': 'nhẫn', 'necklace': 'dây chuyền', 'pendant': 'ngọc bội'}
+# Hoạt động ngày tự tạm thôi (daily_quest.cpp). Bot chuyển sang làm việc khác thì bước kế tiếp xóa câu này.
+PAUSED = re.compile(r'^([a-z_]+)=PAUSE reason=(.*) until=\d+')
+PAUSED_TEXT = 'Tạm thôi '
+ACTIVITY_NAMES = {'army': 'Nghĩa Quân'}
+NEXT_TASK = 'next task conditions not met'
 SCOPES = ('bot', 'group', 'world')
 
 
@@ -140,6 +145,11 @@ def translated(reason):
 def follow(state, line):
     """(lý do đang hiện, câu Outfitter báo gần nhất về thiếu ô) sau khi đọc thêm một dòng log của bot."""
     reason, selling = state
+    paused = PAUSED.search(line)
+    if paused:
+        return f'{PAUSED_TEXT}{ACTIVITY_NAMES.get(paused[1], paused[1])}: {paused[2][:200]}', selling
+    if reason and reason.startswith(PAUSED_TEXT) and NEXT_TASK in line:
+        return reason, selling   # hết chính tuyến không phải lý do bot chờ khi hoạt động đang tạm thôi
     short = bool(reason) and reason.startswith(BAG_SHORT)
     if BAG_SOLVED.search(line):
         selling = None

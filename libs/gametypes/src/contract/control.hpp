@@ -89,20 +89,27 @@ enum class PacketRule : std::uint8_t {
 //      (KT_TCPHandler_Core.cs:1106, 1213, 812, 958, 209).
 //   98, 99, 103: xóa và khôi phục role (enum TCPGameServerCmds; không có case trong ProcessCmd).
 //   22 CMD_LOG_OUT: luôn RESULT_FAILED (Server/TCPCmdHandler.cs, case CMD_LOG_OUT).
+//   10000..30767: lệnh các máy chủ nói với nhau và lệnh server báo cho client (CMD_DB_START_CMD ... CMD_DB_ERR_RETURN), trong đó
+//      14000 CMD_SPR_KF_SWITCH_SERVER (server báo client chuyển máy chủ), 14001 CMD_SPR_CHANGE_NAME (đổi tên nhân vật). GameServer 56475a6
+//      không có case nào cho dải này: client gửi thì rơi vào default của ProcessCmd và server đóng kết nối
+//      (Server/TCPCmdHandler.cs:3091-3103). Ca thật 26/12/2026: gửi 14000, 160 ms sau server đóng. Client không bao giờ gửi lệnh nào ở đây.
+//   50200 CMD_KT_GOI_COIN: nút mua gói đồng của client; server cũng không có case nên bấm là mất phiên.
 //   1141 CMD_SPR_KUAFU_MAP_ENTER: chuyển nhân vật sang máy chủ khác (KuaFuMapManager.cs:235); phiên không theo được.
 //   0xffff: server đóng kết nối ngay (Server/TCPManager.cs:455-468).
 //   23 nhịp tim cần token của session (KT_TCPHandler_Core.cs:1455); 105 đồng bộ giờ lúc đăng nhập (:1601);
 //   106, 124 vào map: session gửi sau 123 (KT_TCPHandler_Core.cs:109, KT_TCPHandler_Map.cs:29). Gửi 106 lần hai đặt lại nhân
 //      vật trên lưới map.
+inline constexpr int kServerCommandsFirst = 10000, kServerCommandsLast = 30767;
 [[nodiscard]] constexpr PacketRule control_packet_rule(int command) noexcept {
     switch (command) {
-    case 20: case 22: case 98: case 99: case 100: case 101: case 102: case 103: case 104: case 1141: case 0xffff:
+    case 20: case 22: case 98: case 99: case 100: case 101: case 102: case 103: case 104: case 1141: case 50200: case 0xffff:
         return PacketRule::forbidden;
     case 23: case 105: case 106: case 124:
         return PacketRule::session_owned;
     case 123:
         return PacketRule::map_change;
     default:
+        if (command >= kServerCommandsFirst && command <= kServerCommandsLast) return PacketRule::forbidden;
         return command < 0 || command > 0xffff ? PacketRule::forbidden : PacketRule::relay;
     }
 }

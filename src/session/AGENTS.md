@@ -33,6 +33,8 @@ người. Session chịu trách nhiệm để gói của người không làm h�
 - Ghi vị trí của người vào World, để gói 112 thay thế và bộ não lúc nhận lại đều đúng chỗ.
 
 Không kiểm nội dung của các lệnh khác. Như với client thật, lệnh có nội dung sai có thể làm server đóng kết nối; bot khi đó ở `disconnected`.
+Lệnh mà server không có chỗ xử lý cũng làm server đóng kết nối, nên dải lệnh nội bộ 10000–30767 (có 14000, báo chuyển máy chủ) và 50200
+bị chặn trong `control_packet_rule`.
 Bản đồ liên máy chủ: 1141 bị chặn. Người đi qua cổng tới bản đồ loại đó thì server gửi lệnh chuyển máy chủ; session không theo, và client
 không được mở kết nối khác.
 

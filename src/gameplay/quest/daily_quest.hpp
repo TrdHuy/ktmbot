@@ -117,6 +117,7 @@ private:
     std::optional<Pending> pending_;
     bool releasing_=false;
     std::uint64_t sequence_=0,answered_serial_=0,asked_serial_=0,last_click_ms_=0;
+    int unanswered_=0;   // số lần liền nhau server không làm lệnh nhận/hủy
 
 protected:
     [[nodiscard]] bool waiting_server()const{return pending_.has_value();}
