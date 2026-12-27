@@ -565,6 +565,8 @@ class SourceTest(unittest.TestCase):
              'Đội 4 người cần 2 phút 40 giây để hạ Vô Ưu Tử (418), quá lâu. Chờ đội đông hoặc mạnh hơn.'),
             ('LOSE task=254 monster=418 party=4 why=wipe rate=0 need-ms=0 name=Vô Ưu Tử',
              'Đội 4 người đã chết hết khi đánh Vô Ưu Tử (418). Chờ đội đông hoặc mạnh hơn.'),
+            ('LOSE task=254 monster=418 party=4 why=leader rate=0 need-ms=0 name=Vô Ưu Tử',
+             'Đội 4 người chưa hạ được Vô Ưu Tử (418). Chờ đội đông hoặc mạnh hơn.'),
             ('PASS to=18 reason=lost-same', 'Nhường đội trưởng cho người kế: đã thua với đội như vậy.'),
         ]
         for second, (line, text) in enumerate(steps, 1):

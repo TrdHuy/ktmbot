@@ -5,6 +5,7 @@
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
 #include <algorithm>
+#include <functional>
 #include <sstream>
 using namespace t;
 namespace g=ktmbot::gameplay;
@@ -207,6 +208,7 @@ void main_quest(){
         r.beat(4);check(r.escorts>0&&r.hunter.party_fights()==0,"đội trưởng chưa ra tay: đi theo, không đánh trước");
         r.boss(110000);r.beat(3);
         check(r.hunter.party_fights()==1&&r.hunter.goals.back().party==4&&r.hunter.goals.back().monster==418,"trùm mất máu: đánh cùng");
+        check(r.hunter.goals.back().actor==101,"đúng con đội trưởng đang đánh");
     }
     {   // Bot không kẹt trùm: chỉ tới giúp từ nửa sau giờ gom, và khi còn mức giúp.
         Rig r;r.beat(3);r.w.now=31*minute;check(!r.meeting(),"nửa đầu giờ gom dành cho người kẹt trùm");
@@ -241,8 +243,9 @@ void trips(){
         r.boss(111150);r.beat(2);check(log.count("START")==2,"đánh con sau");
     }
     {   // Trùm đã mất máu khi đội chưa ra đòn: không chen vào; chờ quá pirate_rally_ms thì nhường.
-        Trip r;Log log;r.boss(90000);r.beat(5);check(log.count("START")==0&&r.squad.passes.empty(),"người ngoài đang đánh: chờ");
-        r.beat(520);check(log.count("START")==0&&log.count("main-party=PASS to=18 reason=rally\n")==1,"chờ quá lâu: nhường lượt");
+        Trip r;Log log;I hp=90000;const auto fall=[&](int n){while(n-->0){r.boss(hp-=100);r.beat();}};
+        fall(5);check(log.count("START")==0&&r.squad.passes.empty(),"người ngoài đang đánh: chờ");
+        fall(520);check(log.count("START")==0&&log.count("main-party=PASS to=18 reason=rally\n")==1,"chờ quá lâu: nhường lượt");
     }
     {   // Đội trưởng chết, đồng đội đánh tiếp và hạ được: đội trưởng không được tính, đánh con sau.
         Trip r;Log log;r.beat(3);r.life(0);r.see();
@@ -307,8 +310,53 @@ void trips(){
         check(a.squad.goals.empty()&&a.squad.leaves==0&&a.escorts==0&&with.find("main-party=")==std::string::npos,"boss_party tắt: không dùng Squad");
     }
 }
+// Lần chạy thật với 6 bot ngày 27/12/2026: máu trùm không hồi, hai con cùng mã, nhường đội trưởng không dứt. Mỗi ca báo riêng.
+int real_run(){
+    const std::function<void()> cases[]={
+    [] {   // Thành viên thấy trùm máu chưa đầy nhưng đứng yên, hoặc đang mất máu mà đội trưởng không ở cạnh: không vào đánh.
+        const auto join=[](Rig& r,int leader_x){
+            r.stuck();r.w.now=41*minute;r.squad.team(4,false,300);r.squad.seen.members[1].role=16;r.boss(110000);r.stand(320,300);
+            r.w.receiver.world.character.peers[16]=std::make_shared<ktmcore::state::Entity>(
+                s::Object{{1,{I(16)}},{2,{std::string("P16")}},{5,{I(32)}},{12,{I(55)}},{13,{I(leader_x)}},{14,{I(300)}},{34,{I(5)}},{35,{I(16)}}});
+            r.beat(4);
+        };
+        Rig r;join(r,300);r.beat(30);check(r.hunter.party_fights()==0&&r.escorts>0,"máu chưa đầy mà đứng yên: đội trưởng chưa ra tay");
+        r.boss(109000);r.beat(2);check(r.hunter.party_fights()==1,"bắt đầu mất máu: vào đánh");
+        Rig far;join(far,1500);far.boss(109000);far.beat(3);check(far.hunter.party_fights()==0,"đội trưởng ở xa: người ngoài đang đánh, không vào");
+    },
+    [] {   // Đội trưởng nhường giữa trận mà trùm còn sống là đã thua: mình cũng nhớ, không dẫn đội đánh lại y như cũ. Trùm còn mất máu vì độc cũng không vào lại.
+        // Hai người nhường qua nhường lại thì tan sau đúng hai vòng.
+        Rig r;Log log;r.stuck();r.w.now=41*minute;I hp=111150;
+        const auto leader=[&](bool me){
+            r.squad.team(2,me,300);r.w.receiver.world.character.peers[18]=std::make_shared<ktmcore::state::Entity>(
+                s::Object{{1,{I(18)}},{2,{std::string("P18")}},{5,{I(32)}},{12,{I(55)}},{13,{I(300)}},{14,{I(300)}},{34,{I(5)}},{35,{I(me?17:18)}}});};
+        r.boss(hp);r.stand(320,300);leader(false);r.beat(3);r.boss(hp-=500);r.beat(3);check(r.hunter.party_fights()==1,"đánh cùng đội trưởng");
+        int turns=0;
+        while(turns<20&&!r.squad.leaves){++turns;leader(turns%2==1);for(int i=0;i<3&&!r.squad.leaves;++i){r.boss(hp-=20);r.beat();}}
+        check(log.count("main-party=LOSE")==1&&log.count("reason=lost-same")>0,"đội trưởng bỏ trận: tính là thua");
+        check(r.hunter.party_fights()==1&&log.count("START")==1,"không mở lại trận");
+        check(turns==4&&log.count("main-party=DISBAND reason=over\n")==1,"2 người: tan ở lần đổi đội trưởng thứ tư, thật "+std::to_string(turns));
+    },
+    [] {   // Trùm không hồi máu sau khi có người đánh dở: máu chưa đầy mà đứng yên thì không ai đang đánh, cứ đánh. Số người tính theo máu lúc này.
+        Trip r(2);Log log;r.boss(50000);r.beat(5);check(log.count("START")==0&&r.squad.passes.empty(),"mới thấy: chưa biết có ai đang đánh không");
+        r.beat(20);check(log.count("START")==1&&log.count("PASS")==0&&r.hunter.goals.back().actor==101,"máu đứng yên 10 giây: đánh, đúng con đó");
+        check(log.count("need=2 size=2 round=first")==1,"còn 50.000 máu thì 2 người là đủ");
+    },
+    [] {   // Hai con cùng mã, một con người ngoài đang đánh: đội trưởng chọn con không ai đánh.
+        Trip r;Log log;auto& all=r.w.receiver.world.population.monsters;
+        for(I hp=90000;hp>88000;hp-=100){
+            r.boss(hp);all[102]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(102)}},{6,{I(300)}},{7,{I(420)}},{9,{I(70000)}},{10,{I(111150)}},{11,{I(418)}},{12,{I(2)}}});
+            r.beat();
+        }
+        check(log.count("START")==1&&r.hunter.goals.back().actor==102,"đánh con đang rảnh");
+    },
+    };
+    int bad=0;
+    for(const auto& run:cases)try{run();}catch(const std::exception& e){++bad;std::cerr<<"gameplay-quest-boss-party=FAIL "<<e.what()<<"\n";}
+    return bad;
+}
 }
 int main(){try{
-    pure();main_quest();trips();
+    const int bad=real_run();pure();main_quest();trips();if(bad)return 1;
     std::cout<<"gameplay-quest-boss-party=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-boss-party=FAIL "<<e.what()<<"\n";return 1;}}
