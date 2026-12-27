@@ -1,0 +1,128 @@
+#pragma once
+// Chuyến đi hạ trùm chính tuyến cùng đội (KiemTheMobile#318, AGENTS.md mục "Tự tổ đội hạ trùm chính tuyến"): hẹn, gom, dẫn, chờ nhau, đánh,
+// nhường đội trưởng, đi giúp, tan đội. Không phải contract: chỉ main_quest.cpp dùng. Trả và nhận nhiệm vụ vẫn do chính tuyến làm.
+#include "contract/boss_party.hpp"
+#include "contract/quest.hpp"
+#include "too_strong.hpp"
+#include <ktmcore/gameplay/motion.hpp>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace ktmbot::gameplay::quest {
+// Nhiệm vụ chính tuyến của bot lúc này.
+struct MyQuest {
+    int task=0;                 // 0: không có nhiệm vụ nào làm được
+    bool active=false,complete=false,paused=false;
+    int progress=0,finish_npc=0;
+    bool drops=false;           // loại nhặt đồ rơi
+    HuntGoal hunt;              // monster 0: không phải nhiệm vụ săn đang dở
+};
+
+class BossTrip {
+public:
+    // Cờ và cách lái Mover, Hunter của chính tuyến: hai bên dùng chung một lượt đi, một lượt săn.
+    struct Host {bool* moving;bool* hunting;std::function<TickResult(GameIo&)> drive_mover,drive_hunter;};
+    BossTrip(const Ports& ports,std::shared_ptr<const contracts::GameData> data,const PowerWall& wall,Host host);
+    void configure(std::shared_ptr<const contracts::BehaviorConfig> config){config_=std::move(config);skip_slot_=never;}
+    void set_power(const PowerState& power){power_=power;}
+    [[nodiscard]] bool active()const{return trip_.gathering||trip_.formed;}
+    [[nodiscard]] bool leaving()const{return leaving_;}
+    [[nodiscard]] bool fighting()const{return fight_.has_value();}
+    // Activity::meeting.
+    [[nodiscard]] bool meeting(const GameIo& io)const;
+    // Chờ server trả lời gói đội, còn phải rời đội, hoặc bị tắt giữa chuyến: bộ não vẫn phải cho chính tuyến chạy.
+    [[nodiscard]] bool busy()const;
+    // Một nhịp khi không có việc nào chờ server. on: chính tuyến đang được chọn. nullopt: làm chính tuyến như thường.
+    std::optional<TickResult> step(GameIo& io,const MyQuest& quest,bool on);
+    // Mọi kết luận về trận nằm ở đây, vì lúc chết hoạt động không được tick.
+    void observe(const ktmcore::session::WorldEvent& ev,const GameIo& io,const MyQuest& quest);
+    void interrupted();
+    [[nodiscard]] const std::string& reason()const{return reason_;}
+    // Phần thêm vào câu "Để lại ..." khi đang chờ giờ hẹn; rỗng khi không gọi đội.
+    [[nodiscard]] std::string waiting()const;
+private:
+    using Position=ktmcore::gameplay::Position;
+    using World=ktmcore::session::World;
+    static constexpr std::uint64_t never=UINT64_MAX;
+    struct Boss {TooStrong fight;int task=0;std::string name;};
+    struct Fight {
+        Boss boss;int map=0,party=2,levels=0,progress=0;
+        HuntGoal goal;
+        bool lead=false,mine=false;             // mine: mình đang giữ nhiệm vụ của con này
+        std::int64_t actor=0;contracts::Point at;
+        std::uint64_t started=0,dead_at=0,gone_at=0,wipe_since=0,down_at=0;
+        bool dead=false,down=false;             // đang chết; đã chết trong trận và chưa quay lại trùm
+        bool counted=false,witnessed=false,hit=false;   // lúc trùm chết mình có được tính; thấy cả đội chết; mình đã đánh trúng
+    };
+    struct Mob {std::int64_t actor=0,hp=0,max=0;contracts::Point at;};
+    struct Leader {std::int64_t id=0;int map=0;std::optional<contracts::Point> at;std::string name;};
+    struct Trip {
+        bool gathering=false,formed=false,helper=false,won=false;
+        std::uint64_t until=0,formed_at=0;
+        std::int64_t leader=0;int handovers=0;
+        std::optional<TeamPace> pace;
+        // Lượt đội trưởng của mình
+        std::optional<Boss> boss;
+        std::string passing;int passes=0;std::uint64_t pass_at=0;
+        std::uint64_t rally_since=0,waited=0,wait_at=0;
+        int present=-1;std::pair<int,Round> led{0,Round::over};
+        std::int64_t spent=0;                   // con vừa thôi đánh: thành viên không quay lại nó khi nó chưa đầy máu
+    };
+
+    [[nodiscard]] std::uint64_t ms(const char* key)const{return std::uint64_t(config_->integer(key));}
+    [[nodiscard]] bool enabled()const;
+    [[nodiscard]] bool may_start(const GameIo& io)const;
+    [[nodiscard]] std::uint64_t slot(std::uint64_t now)const;
+    [[nodiscard]] bool may_help_now(std::uint64_t now)const;
+    [[nodiscard]] std::optional<Mob> see(const World& world,int monster,std::int64_t actor=0)const;
+    [[nodiscard]] Leader leader_of(const GameIo& io,const SquadView& squad)const;
+    [[nodiscard]] double own_rate(const TooStrong& fight)const;
+    [[nodiscard]] int need(const Boss& boss,const std::optional<TeamPace>& pace)const;
+    [[nodiscard]] std::optional<contracts::NpcSpot> spot(const GameIo& io)const;
+    [[nodiscard]] const std::vector<const contracts::QuestDef*>& hunts_on(int map);
+    [[nodiscard]] std::vector<const SquadMember*> near(const SquadView& squad,int map,contracts::Point at)const;
+
+    void start(const GameIo& io);
+    void form(const GameIo& io,const SquadView& squad);
+    void disband(const char* why,std::uint64_t now);
+    [[nodiscard]] const char* over(const GameIo& io,const SquadView& squad,bool on)const;
+    TickResult gather(GameIo& io,const SquadView& squad);
+    std::optional<TickResult> lead(GameIo& io,const SquadView& squad,const MyQuest& quest);
+    TickResult rally(GameIo& io,const SquadView& squad,const MyQuest& quest,Round round);
+    TickResult pass(GameIo& io,const SquadView& squad,const char* why);
+    std::optional<TickResult> follow(GameIo& io,const SquadView& squad,const MyQuest& quest);
+    TickResult fight_on(GameIo& io,const SquadView& squad,const MyQuest& quest);
+    TickResult engage(GameIo& io,Fight fight);
+    TickResult walk(GameIo& io,const MoveGoal& goal,bool& ok);
+    bool held_up(std::uint64_t now);            // cộng thời gian chờ trùm; true: quá pirate_rally_ms
+    void release();                             // thôi săn
+    void lose(const char* why,double rate,std::uint64_t need_ms,std::uint64_t now);
+    void win(std::uint64_t now);
+    void miss(const char* what,std::uint64_t now);
+    TickResult wait(std::string reason){reason_=std::move(reason);return TickResult::idle;}
+    static std::string who(const Boss& boss);
+
+    Ports ports_;
+    std::shared_ptr<const contracts::GameData> data_;
+    const PowerWall& wall_;
+    Host host_;
+    std::shared_ptr<const contracts::BehaviorConfig> config_;
+    PowerState power_;
+    std::vector<int> pirate_npcs_;
+    std::map<int,std::vector<const contracts::QuestDef*>> hunts_;   // nhiệm vụ săn chính tuyến theo map
+    Trip trip_;
+    std::optional<Fight> fight_;
+    bool leaving_=false;
+    std::uint64_t skip_slot_=never;
+    std::string reason_;
+    mutable std::uint64_t now_=0;
+    // Nhớ trong phiên.
+    std::map<int,TeamLoss> losses_;
+    std::map<int,std::string> lost_words_;
+    std::vector<HelpSpan> helps_;
+};
+} // namespace ktmbot::gameplay::quest

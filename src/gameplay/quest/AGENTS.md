@@ -564,8 +564,8 @@ main-party=DISBAND reason=outing|over|alone|help-limit|config
 
 `name=` luôn ở cuối dòng.
 
-Tiêu chí xong: `tests/boss_party_criteria_test.cpp` (`module_gameplay_quest_boss_party`), bật bằng `KTMBOT_BOSS_PARTY_CRITERIA`. PR cài đặt bỏ cờ và viết thêm ca cho `STOLEN`,
-`MISSED`, `DOWN`, có người rời đội, hết giờ chuyến đi.
+Tiêu chí xong: `tests/boss_party_criteria_test.cpp` (`module_gameplay_quest_boss_party`), có cả ca `STOLEN`, `MISSED`, `DOWN`, có người rời đội, hết giờ chuyến đi.
+Code: luật thuần ở `boss_party.cpp`, chuyến đi ở `boss_trip.cpp`, nối vào `main_quest.cpp`.
 
 ## Contract dùng
 
