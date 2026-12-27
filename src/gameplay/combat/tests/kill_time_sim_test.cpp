@@ -56,7 +56,7 @@ struct Sim {
     std::map<I,Mob> mobs;std::map<I,std::vector<std::uint64_t>> casts;   // con nào bị đánh, lúc nào
     std::size_t served=0;std::uint64_t start=0,healed=0,moved=0,still=0,asked=0;
     std::map<I,std::vector<double>> script;   // sát thương từng đòn đầu vào một con; hết thì theo power
-    unsigned refused=0;std::string refusal;bool failed=false,wild=false,special=false;double power=150;
+    unsigned refused=0;std::string refusal;bool failed=false,wild=false,special=false,corpses=false;double power=150;
     explicit Sim(const std::string& extra="{}",I config_hp=0){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}}});
@@ -74,7 +74,7 @@ struct Sim {
         auto& seen=w.receiver.world.population.monsters;const Spot me=m.at();
         const bool here=w.receiver.world.character.role.number(12)==59;
         for(auto& [id,x]:mobs){
-            if(x.dead||!here||std::abs(me.x-x.at.x)>780||std::abs(me.y-x.at.y)>780){seen.erase(id);continue;}
+            if((x.dead&&!corpses)||!here||std::abs(me.x-x.at.x)>780||std::abs(me.y-x.at.y)>780){seen.erase(id);continue;}
             if(!seen.contains(id))seen[id]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{id}},{6,{I(x.at.x)}},{7,{I(x.at.y)}},
                 {9,{I(x.hp)}},{11,{I(418)}},{12,{I(2)}}});
             seen[id]->set(9,I(x.hp));
@@ -120,6 +120,14 @@ struct Sim {
             if(line.find("main-power=")!=std::string::npos||(line.find("BLOCKED")!=std::string::npos&&line.find("cooldown")==std::string::npos))o<<"\n  "<<line;
         return o.str();}
 };
+void corpse(){   // Server để xác quái nằm lại với máu 0 (QA 175, 27/12/2026): 29 con hạ xong mà bot vẫn chưa biết sức mình.
+    Sim f;f.corpses=true;for(I i=1;i<=3;++i)f.mob(i,{fields[0].x+60,fields[0].y+double(i)*20},3000,0);
+    f.until([&]{return f.mobs[1].dead&&f.mobs[2].dead&&f.mobs[3].dead&&!f.h->status().busy;},200);
+    f.until([]{return false;},3);
+    CHECK(f.mobs[1].dead&&f.mobs[2].dead&&f.mobs[3].dead,"hạ đủ ba con");
+    const double real=9000/(f.spent(1)+f.spent(2)+f.spent(3));
+    CHECK(f.h->usual_rate()>real*0.7&&f.h->usual_rate()<real*1.3,"ba con là có số đo: "+std::to_string(f.h->usual_rate())+", thật khoảng "+std::to_string(real));
+}
 void outhealed(){   // Ba con cùng loại, con nào cũng hồi nhanh bằng sát thương: dừng sớm, và không sang đánh con kế bên.
     Sim f;for(std::size_t i=0;i<fields.size();++i)f.mob(I(i+1),{fields[i].x+60,fields[i].y},111150,900);
     f.until([&]{return f.refused>0;},120);
@@ -229,7 +237,7 @@ void pirate(){   // HuntGoal::special: người gọi tự giới hạn bằng t
 } // namespace
 int main(){
     std::ostringstream bad;
-    for(const auto& [name,run]:std::initializer_list<std::pair<const char*,void(*)()>>{{"outhealed",outhealed},{"slow",slow},{"breaks",breaks},
+    for(const auto& [name,run]:std::initializer_list<std::pair<const char*,void(*)()>>{{"corpse",corpse},{"outhealed",outhealed},{"slow",slow},{"breaks",breaks},
         {"elites",elites},{"stronger",stronger},{"mounted",mounted},{"mounted_clock",mounted_clock},
         {"unlucky",unlucky},{"one_bad_mob",one_bad_mob},{"bad_in_a_row",bad_in_a_row},{"leftover",leftover},{"pirate",pirate}})
         try{run();}catch(const std::exception& e){bad<<"combat-kill-time-sim=FAIL "<<name<<": "<<e.what()<<"\n";}
