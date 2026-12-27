@@ -237,7 +237,9 @@ Tiêu chí xong: `tests/kill_time_criteria_test.cpp` (`module_gameplay_combat_ki
 - Đồng hồ riêng cho mỗi trận theo đội, không cộng dồn với lần đánh một mình.
 - Không ghi vào mẫu của `loss_rate`, `usual_rate`: không thì bot tưởng mình mạnh gấp mấy lần rồi quay lại đánh một mình.
 - Bị dừng thì `too_strong()` có `party` là số người của trận đó. Đánh một mình con đó sau này xét như chưa có trận theo đội.
-- `team_rate()` là tốc độ của trận theo đội gần nhất, hạ được hay bị dừng.
+- `team_rate()` là tốc độ của trận theo đội gần nhất, hạ được hay bị dừng. Nhận trận theo đội mới thì về 0. Vì sao: trận quá ngắn từng báo lại số của trận trước.
+- `HuntGoal::actor` khác 0 thì chỉ đánh đúng con đó, dù con khác cùng mã đứng gần hơn. Vì sao: trên server thật hai bot cùng đội đã đánh hai con khác nhau cùng mã.
+  Bằng 0 (mặc định) thì chọn như trước.
 - Dòng `main-power=REFUSE` thêm `party=` trước `name=`.
 
 Tiêu chí xong: phần "Đánh theo đội" trong `tests/kill_time_criteria_test.cpp`.
