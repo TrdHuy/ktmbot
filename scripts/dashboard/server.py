@@ -68,7 +68,8 @@ class App:
         self.releases = client_release.from_config(path)
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
         names = lambda key, tag, attribute: xml_names(place(spec[key]) if spec.get(key) else None, tag, attribute)
-        self.names = {'tasks': names('tasks_file', 'Task', 'Title'), 'maps': names('maps_file', 'Map', 'Name')}
+        self.names = {'tasks': names('tasks_file', 'Task', 'Title'), 'maps': names('maps_file', 'Map', 'Name'),
+                      'skills': names('skills_file', 'TotalSkill', 'Name')}
         # Gợi ý cho khóa có x-suggest (schema hành vi): giá trị đọc từ config server, không có danh sách viết tay.
         self.suggest = {'map_types': xml_values(place(spec['maps_file']) if spec.get('maps_file') else None, 'Map', 'MapType')}
 
