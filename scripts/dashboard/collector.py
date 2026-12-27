@@ -14,6 +14,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
+import skills
 from behavior import RAW, RAW_AFTER, craft_state, farming, follow, mount_need, party, resting, searching, too_strong
 
 TICKS = os.sysconf('SC_CLK_TCK')
@@ -150,8 +151,11 @@ class Log:
         self.party = {}   # bot -> chuyến đi hạ trùm cùng đội (#318)
         self.rest = {}   # bot -> nghỉ ở thành vì chết nhiều, tới lúc nào (#308)
         self.train = {}   # bot -> đang farm ở đâu, bình hôm nay (#331)
+        self.skills = {}   # bot -> bảng kỹ năng gần nhất, giữ cả khi bot đã thoát (KiemTheMobile#340)
+        self.skills_sought = set()   # bot đã tìm trong phần đầu file
         self.selling = {}   # bot -> câu báo thiếu ô gần nhất của Outfitter (#284)
         self.maps, self.unread = {}, 0   # unread: số byte đầu file nằm trước phần đuôi, chưa tìm map trong đó
+        self.start = 0   # số byte đầu file không đọc
         self.heartbeat = None
         self.viewer_port = None
         self.failures = deque(maxlen=20)
@@ -181,6 +185,7 @@ class Log:
         self.partial = chunks.pop()[-LINE_LIMIT:]
         if skip:
             self.unread = start + len(chunks[0]) + 1 if chunks else self.offset   # gồm cả dòng bị cắt đôi, đã bỏ
+            self.start = self.unread
         for raw in chunks[1 if skip else 0:]:
             self.line(raw[:LINE_LIMIT].decode('utf-8', 'replace').rstrip('\r'))
         if skip and self.viewer_port is None:
@@ -235,6 +240,10 @@ class Log:
                 # Đổi qua lại giữa các lý do nguyên văn vẫn là một lần đứng yên: giữ mốc đầu.
                 same = old and old.startswith(RAW) and reason.startswith(RAW)
                 self.blocked[owner] = {'reason': reason, 'since': self.blocked[owner]['since'] if same else int(at * 1000)}
+            if text.startswith('skills=STATE'):
+                found = skills.state(text)
+                if found:
+                    self.skills[owner] = {**found, 'at': int(at * 1000)}
             if text.startswith('train='):
                 self.train[owner] = farming(self.train.get(owner), text)
             about, search = searching(text)
@@ -300,6 +309,15 @@ class Log:
             self.maps.update(earlier_maps(self.path, self.unread, missing))
             self.unread = 0
 
+    def recall_skills(self, bot):
+        """Bảng kỹ năng của bot; phần đuôi đã đọc không có thì tìm một lần trong phần đầu file."""
+        if bot not in self.skills and self.start and bot not in self.skills_sought:
+            self.skills_sought.add(bot)
+            found = earlier_skills(self.path, self.start, bot)
+            if found:
+                self.skills[bot] = found
+        return self.skills.get(bot)
+
     def tail(self, after=0, limit=300, wanted=None):
         rows = [r for r in self.lines if r[0] > after and (wanted is None or wanted(r[2], r[3]))]
         return [{'n': n, 'at': at, 'text': text, 'bot': owner} for n, at, text, owner in rows[-limit:]]
@@ -350,6 +368,34 @@ def earlier_maps(path, end, bots, chunk=1 << 20):
     except OSError:
         pass
     return found
+
+
+def earlier_skills(path, end, bot, chunk=1 << 20):
+    """Dòng skills=STATE mới nhất của bot trước `end`, đọc ngược từng khối."""
+    mark, owner = b'skills=STATE', b' bot=' + bot.encode()
+    try:
+        with path.open('rb') as stream:
+            tail = b''
+            while end > 0:
+                begin = max(0, end - chunk)
+                stream.seek(begin)
+                block = stream.read(end - begin) + tail
+                first = block.find(b'\n') + 1 if begin > 0 else 0   # dòng đầu khối có thể bị cắt, để khối sau
+                tail = block[:first] if first else block[:LINE_LIMIT] if begin > 0 else b''
+                at = block.rfind(mark) if first or begin == 0 else -1
+                while at >= first:
+                    raw = block[at:].split(b'\n', 1)[0].rstrip(b'\r')
+                    if (at == 0 or block[at - 1:at] == b'\n') and raw.endswith(owner):
+                        text = raw.decode('utf-8', 'replace')
+                        stamp = STAMP.search(text)
+                        found = skills.state(text[:stamp.start()]) if stamp else None
+                        if found:
+                            return {**found, 'at': int(datetime.strptime(stamp[1], '%Y-%m-%dT%H:%M:%S.%f%z').timestamp() * 1000)}
+                    at = block.rfind(mark, 0, at)
+                end = begin
+    except OSError:
+        pass
+    return None
 
 
 def facts(*texts):
@@ -827,7 +873,8 @@ class Source:
             named = self.logs['worker'].named
             log = self.logs['worker'].tail(limit=200, wanted=None if alone else
                                            lambda text, owner: owner == bot_id if owner else names.search(text))
-        return {'bot': bot, 'steps': steps, 'audit': [dict(r) for r in audit], 'log': log,
+            table = self.logs['worker'].recall_skills(bot_id)
+        return {'bot': bot, 'skills': table, 'steps': steps, 'audit': [dict(r) for r in audit], 'log': log,
                 'config_history': [dict(r) for r in history],
                 'log_complete': alone or named, 'trace_files': self.trace_files(bot_id)}
 

@@ -90,6 +90,30 @@ std::vector<int> fill_skill_bar(const std::vector<int>& current, const std::vect
     return bar;
 }
 
+// Contract bảng kỹ năng (KiemTheMobile#340).
+std::vector<int> choose_skills(const std::vector<int>& skills, const std::vector<int>& priority, const std::vector<int>& off) {
+    const auto in = [](const std::vector<int>& list, int id) { return std::find(list.begin(), list.end(), id) != list.end(); };
+    std::vector<int> out;
+    const auto take = [&](int id) { if (!in(off, id) && !in(out, id)) out.push_back(id); };
+    for (const int id : priority) if (in(skills, id)) take(id);
+    for (const int id : skills) take(id);
+    return out;
+}
+
+std::vector<int> pin_skill_bar(const std::vector<int>& current, const std::map<int, int>& pins, const std::vector<int>& learned) {
+    auto bar = current;
+    bar.resize(kSkillBarSlots, -1);
+    std::map<int, int> valid;   // ô (từ 0) -> chiêu
+    for (const auto& [slot, id] : pins)
+        if (slot >= 1 && slot <= int(kSkillBarSlots) && std::find(learned.begin(), learned.end(), id) != learned.end())
+            valid[slot - 1] = id;
+    for (std::size_t i = 0; i < bar.size(); ++i) {
+        if (const auto pin = valid.find(int(i)); pin != valid.end()) bar[i] = pin->second;
+        else if (std::any_of(valid.begin(), valid.end(), [&](const auto& p) { return p.second == bar[i]; })) bar[i] = -1;
+    }
+    return bar;
+}
+
 // Contract nội lực: đúng phép so của server (KTSkillManager.cs:383-402), chi phí theo cấp hiệu lực = cấp + bonus.
 std::optional<int> cast_shortage(const contracts::GameData& data, int skill, int level, int bonus, const Vitals& vitals) {
     const auto* def = data.skill(skill);

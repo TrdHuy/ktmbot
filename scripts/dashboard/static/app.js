@@ -128,7 +128,7 @@ function behaviorInput(row, editable) {
     return {node, read: () => node.value, event: 'change'};
   }
   // Danh sách: có enum hoặc gợi ý thì từng mục là một ô chọn; x-ordered thêm nút lên/xuống.
-  const picks = row.options.length ? row.options : [...new Set([...(row.suggest || []), ...(v || [])])].map(x => [x, x]);
+  const picks = row.options.length ? row.options : [...new Set([...(row.suggest || []), ...(v || [])])].map(x => [x, row.names?.[x] || x]);
   if (picks.length) {
     let order = [...(v || []), ...picks.map(p => p[0]).filter(x => !(v || []).includes(x))];
     const chosen = new Set(v || []);
@@ -149,7 +149,7 @@ function behaviorInput(row, editable) {
   const node = el('input', {type: 'text', value: (v || []).join(', '), disabled: !editable, ariaLabel: row.label, placeholder: 'các giá trị cách nhau bởi dấu phẩy'});
   return {node, read: () => node.value.split(',').map(x => x.trim()).filter(Boolean), event: 'input'};
 }
-function behaviorPanel(now, data) {
+function behaviorPanel(now, data, skills) {
   const box = now.behaviorBox ||= el('div', {class: 'behavior'});
   if (box.contains(document.activeElement) || now.behaviorSaving) return box;
   if (!data) {
@@ -159,6 +159,9 @@ function behaviorPanel(now, data) {
   }
   const editable = Boolean(now.cluster);
   const scope = now.behaviorScope ||= 'bot';
+  // Khóa của bảng kỹ năng (#340) sửa ở mục "Kỹ năng"; nhóm và world chưa có bảng riêng nên vẫn hiện ở đây.
+  const table_keys = scope === 'bot' ? Object.values(skills?.keys || {}) : [];
+  const groups = data.groups.map(g => ({...g, rows: g.rows.filter(r => !table_keys.includes(r.key))})).filter(g => g.rows.length);
   const file = data.files[scope];
   const errors = now.behaviorErrors ||= {};
   const send = async (path, body, done) => {
@@ -175,7 +178,9 @@ function behaviorPanel(now, data) {
     value === null ? 'Đã bỏ giá trị riêng; bot áp dụng ở quyết định kế tiếp' : 'Đã lưu; bot áp dụng ở quyết định kế tiếp');
   // Contract bản config đang chạy: ô có lỗi trong file (problems của manager) cũng báo đỏ cạnh ô.
   const fileErrors = Object.fromEntries(data.problems.filter(p => p.key).map(p => [p.key, p.reason]));
+  const known = Object.fromEntries((skills?.rows || []).map(r => [r.id, r.name]));
   const line = row => {
+    if (row.suggested === 'skills') row = {...row, suggest: Object.keys(known), names: {...skills?.names, ...known}};
     const input = behaviorInput(row, editable);
     const wrong = errors[row.key] || fileErrors[row.key];
     const own = row.set_in.includes(scope);
@@ -209,7 +214,7 @@ function behaviorPanel(now, data) {
     editable ? el('div', {class: 'bar'}, el('span', {textContent: 'Sửa cho:'}), ...Object.keys(SCOPE_TEXT).map(s => el('button', {
       class: s === scope ? 'primary' : null, ariaPressed: String(s === scope),
       textContent: s === 'bot' ? SCOPE_TEXT.bot : `${SCOPE_TEXT[s]} ${data.files[s].subject}`,
-      on: {click: () => { now.behaviorScope = s; behaviorPanel(now, data); }}}))) : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
+      on: {click: () => { now.behaviorScope = s; behaviorPanel(now, data, skills); }}}))) : el('p', {class: 'muted', textContent: 'Lượt chạy chỉ xem, không sửa được.'}),
     el('p', {class: 'muted', textContent: 'Giá trị mặc định nằm trong behavior.default.json, chỉ đổi qua PR có owner duyệt. Bot áp dụng thay đổi ở quyết định kế tiếp, không phải vào lại game.'}),
     problems.length ? el('div', {class: run ? 'bad alert-box' : 'bad', role: 'alert'},
       el('b', {textContent: data.warning || 'Config hành vi sai, bot không chạy được với file này:'}),
@@ -217,7 +222,7 @@ function behaviorPanel(now, data) {
       el('ul', {}, problems.map(p => el('li', {textContent: `${p.origin} ${p.key ? p.key + ': ' : ''}${p.reason}`})))) : null,
     stale ? el('p', {class: 'warn', role: 'status', textContent: `Bot chưa nhận bản mới (đang chạy sha ${String(run.sha).slice(0, 8)})`}) : null,
     data.note ? el('p', {class: 'warn', textContent: 'Chính tuyến: ' + data.note}) : null, other,
-    ...data.groups.map(g => group(g.id, g.label, brief(g.rows), table(g.rows))),
+    ...groups.map(g => group(g.id, g.label, brief(g.rows), table(g.rows))),
     data.advanced.length ? group('advanced', data.advanced_label || 'Nâng cao', brief(data.advanced),
       el('p', {class: 'muted', textContent: 'Thời gian chờ server và ngân sách tính toán. Chỉ đổi khi biết rõ ảnh hưởng.'}), table(data.advanced)) : null,
     history.length ? el('details', {open: now.historyOpen, on: {toggle: e => { now.historyOpen = e.target.open; }}},
@@ -575,7 +580,8 @@ async function refreshDetail() {
         stuckPanel(now, stuck),
         journalPanel(now),
         traceBar(now, b, d.trace_files),
-        behaviorPanel(now, d.behavior),
+        skillsPanel(now, d.skills, d.behavior, b),
+        behaviorPanel(now, d.behavior, d.skills),
         el('h3', {textContent: 'Các bước gần nhất'}), d.steps.length ? el('table', {}, el('tbody', {}, d.steps.slice(0, 30).map(s => { const [text, tone] = label(OUTCOMES, s.status);
           return el('tr', {}, el('td', {data: {l: 'Lúc'}}, clock(s.at)), el('td', {data: {l: 'Việc'}}, el('span', {}, fold(s.id, STEPS[s.operation] || s.operation, el('pre', {textContent: `${s.before}\n→ ${s.result || '(chưa có phản hồi)'}`})))),
             el('td', {data: {l: 'Kết quả'}, class: tone}, text)); }))) : el('p', {class: 'muted', textContent: 'Bot chưa làm gì.'}),
@@ -583,6 +589,7 @@ async function refreshDetail() {
         d.config && Object.keys(d.config).length ? [el('h3', {textContent: 'Cấu hình đang áp dụng'}), fold('config', `${Object.keys(d.config).length} mục`, el('pre', {textContent: Object.entries(d.config).map(([k, v]) => `${k} = ${v.value}  (${v.origin})`).join('\n')}))] : null,
         el('h3', {textContent: 'Log'}), d.log_complete ? null : el('p', {class: 'muted', textContent: 'Bản worker này không ghi tên bot ở mọi dòng, nên chỉ lọc được các dòng có tên hoặc role của bot này.'}), logBox(d.log)].flat();
     }
+    if (detail === now && now.skillsBox && pickingSkill(now)) return;
     if (detail === now) keepFocus($('detail-body'), () => $('detail-body').replaceChildren(...body.filter(Boolean)));
     if (detail === now && now.journal) loadJournal(now);
   } catch (e) { if (detail === now) $('detail-body').replaceChildren(el('p', {class: 'bad', textContent: message(e)})); }

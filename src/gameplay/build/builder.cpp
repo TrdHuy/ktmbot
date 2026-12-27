@@ -11,6 +11,7 @@
 #include <ktmcore/session/play_actions.hpp>
 #include <ktmcore/session/world.hpp>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -72,6 +73,29 @@ std::vector<std::pair<int, int>> plan_skill_points(const c::GameData& data, cons
         out.emplace_back(id, add);
         points -= add;
     }
+    return out;
+}
+
+// Bảng kỹ năng (KiemTheMobile#340).
+std::vector<std::pair<int, int>> plan_wanted_points(const c::GameData& data, const c::FactionRoute& route, int level, int points,
+                                                    const std::map<int, int>& current,
+                                                    const std::vector<std::pair<int, int>>& wanted) {
+    std::vector<std::pair<int, int>> out;
+    c::FactionRoute rest = route;   // chiêu không ai chỉ định
+    for (const auto& [id, target] : wanted) {
+        const auto left = std::find(rest.skills.begin(), rest.skills.end(), id);
+        if (left == rest.skills.end()) continue;   // không thuộc nhánh, hoặc mã lặp
+        std::erase(rest.skills, id);
+        const auto* def = data.skill(id);
+        const auto now = current.find(id);
+        if (!def || now == current.end()) continue;
+        const int add = std::min(std::min({target, def->max_level, level - def->require_level + 1}) - now->second, points);
+        if (add <= 0) continue;
+        out.emplace_back(id, add);
+        points -= add;
+    }
+    const auto more = plan_skill_points(data, rest, level, points, current);
+    out.insert(out.end(), more.begin(), more.end());
     return out;
 }
 
@@ -202,9 +226,17 @@ class FactionBuilder final : public Builder {
     }
     // Kỹ năng theo build_skill_order: route_order giữ thứ tự Faction.xml; highest_level_first xếp RequireLevel cao
     // trước; attack_first xếp kỹ năng gây sát thương (IsDamageSkill) trước. Xếp ổn định rồi plan_skill_points.
+    // skill_points khác rỗng (#340): cộng cho chiêu người quản lý chỉ định trước, không vượt cấp đã đặt.
     std::vector<std::pair<int, int>> skill_plan(const c::FactionRoute& r, int points, const std::map<int, int>& current) const {
         const auto& order = config_->choice("build_skill_order");
-        if (order == "route_order") return plan_skill_points(*data_, r, level_, points, current);
+        std::vector<std::pair<int, int>> wanted;
+        for (const auto& text : config_->list("skill_points")) {   // "mã:cấp", dạng đã kiểm theo schema
+            int id = 0, target = 0;
+            const char* end = text.data() + text.size();
+            const auto colon = std::from_chars(text.data(), end, id).ptr;
+            if (colon != end && std::from_chars(colon + 1, end, target).ec == std::errc{}) wanted.emplace_back(id, target);
+        }
+        if (order == "route_order") return plan_wanted_points(*data_, r, level_, points, current, wanted);
         c::FactionRoute shaped = r;
         auto rank = [&](int id) {
             const auto* d = data_->skill(id);
@@ -212,7 +244,7 @@ class FactionBuilder final : public Builder {
             return order == "highest_level_first" ? -d->require_level : (d->damage ? 0 : 1);
         };
         std::stable_sort(shaped.skills.begin(), shaped.skills.end(), [&](int a, int b) { return rank(a) < rank(b); });
-        return plan_skill_points(*data_, shaped, level_, points, current);
+        return plan_wanted_points(*data_, shaped, level_, points, current, wanted);
     }
 
     static bool same_role(const c::SessionIdentity& a, const c::SessionIdentity& b) {
