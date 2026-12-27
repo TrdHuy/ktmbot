@@ -31,7 +31,9 @@ int main(){
     c->set_hooks({.on_role_loaded=[](const contracts::SessionIdentity&){return true;},
                   .on_online=[&](const contracts::SessionIdentity&){online=true;added_before_online=added;},
                   .on_sent=[&](int cmd,std::span<const std::uint8_t>){sent.push_back(cmd);}});
+    std::vector<ser::Bytes> beats;
     const contracts::GameConnection::OnFrame on_frame=[&](const ser::Frame& f,const auto& event){
+        if(f.command==23)beats.push_back(f.body);
         if(f.command==130&&event.handled)++added;
     };
     std::size_t answered=0;int peer=-1;
@@ -64,6 +66,12 @@ int main(){
     }
     expect(bag==std::vector<I>({40,50,60}),"vừa vào game túi có đủ đồ tới sớm, mỗi món một dòng");
     expect(until,"giữ hạn dùng");
+    // Nhịp tim (SCClientHeart) mang giờ máy chủ: đã online thì cũng tới on_frame, đủ body (KiemTheMobile#331).
+    const auto beat_schema=ser::build_schema({{"heart","int int long",{}}});
+    const auto beat=ser::encode_message(*beat_schema,"heart",{{1,{I{5}}},{2,{I{1}}},{3,{I{63900000000000}}}});
+    if(online&&beat)send_all(peer,server_frame(23,*beat));
+    for(const auto until=now_ms()+3000;beats.empty()&&now_ms()<until;){pool->wait(10);c->poll(now_ms(),on_frame);}
+    expect(beat&&beats.size()==1&&beats[0]==*beat,"nhịp tim tới on_frame đúng một lần, nguyên body");
     c->close();if(peer>=0)::close(peer);
     stop=true;sdk_thread.join();::close(sdk);::close(game);
     if(failures)return 1;

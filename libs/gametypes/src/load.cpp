@@ -11,6 +11,8 @@
 #include <bit>
 #include <charconv>
 #include <fstream>
+#include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -69,8 +71,10 @@ public:
     std::vector<RecipeDef> recipe_list;
     std::vector<RevivePoint> revive_list;
     std::vector<contracts::GrowPointDef> grow_list;   // theo map tăng dần rồi thứ tự trong GrowPoints.xml
+    contracts::EnergyDrop energy;                     // EliteEnergyDrop.xml
 
     const std::string& source_sha() const override { return sha; }
+    contracts::EnergyDrop energy_drop() const override { return energy; }
     const MapInfo* map(int id) const override {
         const auto it = maps.find(id);
         return it == maps.end() ? nullptr : &it->second;
@@ -1057,6 +1061,43 @@ void load_revives(Source& source, Data& data) {
         if (e.name == "Village") data.revive_list.push_back({number(e, "ID"), {number(e, "PosX"), number(e, "PosY")}});
 }
 
+// Bình Tinh Anh, Thủ Lĩnh rơi (KiemTheMobile#330, EliteEnergyDrop.cs:Parse). Thiếu file hoặc file sai thì server ghi log và không rơi gì,
+// nên ở đây cũng là bảng rỗng chứ không phải lỗi nạp. Đọc sau load_items.
+void load_energy_drop(Source& source, Data& data) {
+    const std::string file = "Config/KT_Drop/EliteEnergyDrop.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        const auto read = [](const Element& e, std::string_view key, int max) {
+            const int value = number(e, key);
+            if (value < 0 || value > max) fail(std::string(key) + " = " + std::to_string(value) + " không hợp lệ");
+            return value;
+        };
+        contracts::EnergyDrop out;
+        out.elite_rate = read(root, "EliteRate", 10000);
+        out.leader_rate = read(root, "LeaderRate", 10000);
+        out.daily_limit = read(root, "DailyLimit", std::numeric_limits<int>::max());
+        for (const auto& e : root.children) {
+            if (e.name != "Level") continue;
+            contracts::EnergyDropTier tier{read(e, "Min", std::numeric_limits<int>::max()), {}};
+            const auto items = text(e, "ItemIDs");
+            for (const auto part : split(items, ';')) {
+                const auto id = as_int(part);
+                if (!id || !data.item_defs.contains(*id)) fail("không có vật phẩm " + std::string(part));
+                tier.items.push_back(*id);
+            }
+            if (tier.items.empty() || items.back() == ';') fail("sai ItemIDs");
+            out.tiers.push_back(std::move(tier));
+        }
+        std::sort(out.tiers.begin(), out.tiers.end(), [](const auto& a, const auto& b) { return a.min_level < b.min_level; });
+        const auto same = [](const auto& a, const auto& b) { return a.min_level == b.min_level; };
+        if (out.tiers.empty() || std::adjacent_find(out.tiers.begin(), out.tiers.end(), same) != out.tiers.end()) fail("mốc cấp bị thiếu hoặc trùng");
+        data.energy = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không rơi bình\n";
+    }
+}
+
 struct MapEntry { int level = 0; std::string code; std::string type; };
 
 std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
@@ -1092,6 +1133,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_values(source, *data);
     load_crafting(source, *data);
     load_revives(source, *data);
+    load_energy_drop(source, *data);
 
     data->sha = source.hex();
     return data;

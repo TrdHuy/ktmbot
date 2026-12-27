@@ -103,6 +103,12 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gamedata-monster-hp-test PRIVATE ktmbot_lib_gametypes)
   add_test(NAME gamedata_monster_hp COMMAND ktmbot-gamedata-monster-hp-test)
 endif()
+# Bình Tinh Anh, Thủ Lĩnh rơi (KiemTheMobile#330, #331).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gamedata-energy-drop-test src/tests/energy_drop_load_test.cpp)
+  target_link_libraries(ktmbot-gamedata-energy-drop-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_energy_drop COMMAND ktmbot-gamedata-energy-drop-test)
+endif()
 # Bình tinh lực, hoạt lực và rương (KiemTheMobile#331). PR cài đặt bỏ cờ.
 if(BUILD_TESTING AND KTMBOT_CRAFT_CRITERIA)
   add_executable(ktmbot-gamedata-energy-real-config-test src/tests/energy_real_config_test.cpp)
