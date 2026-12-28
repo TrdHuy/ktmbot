@@ -274,7 +274,9 @@ Luật khi dựng lại:
 
 - Bảng nhiệm vụ trong World (tag 26, 61 của role) là của lúc đăng nhập và không được cập nhật. Bộ não phải tự nhớ các gói nhiệm vụ đã nhận
   trong phiên rồi phát lại cho con mới, cùng túi hiện tại (237).
-- `make_survival(..., previous)` mang sang bảng hồi sinh và các lần hồi sinh đã tính; không con nào khác được nhận số liệu cũ.
+- `make_survival(..., previous)` mang sang bảng hồi sinh, các lần hồi sinh đã tính, và lệnh ăn, uống chưa rõ kết quả (KiemTheMobile#283, AGENTS
+  survival mục "Không ăn, uống thừa dù một món"); không con nào khác được nhận số liệu cũ. Số món ghi trong lệnh đang chờ chỉ dùng để biết lệnh
+  đó đã xong chưa, không phải số đếm trước của túi.
 - Mã ý định phải duy nhất trong cả phiên. Con mới đếm lại từ 1, nên bộ não thêm đuôi `-c<số lần nhận lại>`.
 
 Người để nhân vật cưỡi ngựa: contract thú cưỡi (KiemTheMobile#287) đọc trạng thái ngựa từ World nên tự xử lý. PR cài đặt của #294 vì vậy
