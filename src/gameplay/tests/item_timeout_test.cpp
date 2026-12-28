@@ -7,8 +7,10 @@
 #include "../economy/contract/economy.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <ktmcore/session/batch.hpp>
+#include <ktmcore/session/pulse.hpp>
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -99,6 +101,9 @@ struct Rig {
     bool controlled=false,mute=false;                 // server: đang bị khống chế; bỏ mọi lệnh
     std::uint64_t click=0;                             // LastClickDialog
     std::uint64_t slow_ms=0,due=0;I slow_db=0;         // khác 0: server làm lệnh kế tiếp muộn chừng đó
+    std::uint64_t stall=0;                             // tới lúc này server chưa xử lý gói nào
+    std::deque<std::pair<int,s::Bytes>> inbox;         // server xử lý lần lượt: gói sau chờ gói trước xong
+    bool lose_pings=false;std::uint64_t beat=0;unsigned pings=0;   // không trả lời ping nữa; nhịp tim 60 giây; số ping đã trả lời
     std::vector<std::uint64_t> uses;unsigned dropped=0,eaten=0,refused=0;bool lose_receipts=false;
     std::string open;Log closed,receipts;              // nhật ký như Store: một ý định chưa đóng mỗi lúc
     std::shared_ptr<Data> data=std::make_shared<Data>();
@@ -108,7 +113,7 @@ struct Rig {
         schema=*s::build_schema({{"cs_spr_use_goods","int *int",{}},{"g2_c_sprite_buff","int int int long long int int text",{}},
                                  {"g2_c_sprite_series_state","int int float int int int",{}},
                                  {"sprite_life_change_data","int int int int int int int",{}}});
-        receiver.context.active=true;
+        receiver.context.active=true;receiver.pulse.timing.enter(I(now));
         g::brain_detail::Children k;
         k.outfitter=[](std::shared_ptr<const c::GameData>,g::Mover&,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Outfitter>{return std::make_unique<QuietOutfit>();};
         k.crafter=[](std::shared_ptr<const c::GameData>,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Crafter>{return std::make_unique<QuietCrafter>();};
@@ -121,7 +126,9 @@ struct Rig {
         std::vector<s::Object> rows;
         for(const auto& [item,count]:bag)rows.push_back({{1,n(9000+item)},{2,n(item)},{3,n(-1)},{4,n(0)},{7,n(0)},{9,n(count)},{10,n(1)},{11,n(item)}});
         check(receiver.world.goods.storage.replace(0,std::move(rows)),"túi giả");
-        ktmcore::session::WorldEvent reload;reload.goods.reload=true;       // server ghi lại túi sau khi vào game (237)
+        // Server ghi lại túi (237) sau khi bot đã vào game, tức sau nhịp đầu: thấy gói này thì Sống sót thôi chờ túi.
+        hunt->hunting=false;with([&](c::GameIo& io){(void)brain->tick(io);});hunt->hunting=true;
+        ktmcore::session::WorldEvent reload;reload.goods.reload=true;
         with([&](c::GameIo& io){brain->observe({237,{}},reload,io);});
     }
     template<class F> void with(F&& f){
@@ -167,9 +174,14 @@ struct Rig {
         else message(166,"sprite_life_change_data",{{1,n(17)},{2,n(90)},{3,n(100)},{4,n(100)},{5,n(100)},{6,n(100)},{7,n(100)}});
     }
     void serve(){
-        if(due&&now>=due){due=0;consume(slow_db);}
-        auto sent=std::move(out);out.clear();
-        for(const auto& [command,body]:sent){
+        for(auto& packet:out)inbox.push_back(std::move(packet));
+        out.clear();
+        if(now<stall||now<due)return;
+        if(due){due=0;consume(slow_db);}
+        while(!inbox.empty()){
+            const auto [command,body]=std::move(inbox.front());inbox.pop_front();
+            if(command==613&&!lose_pings){receiver.pulse.timing.received(613,I(now));++pings;}
+            if(command==23)feed(23,{});
             if(command!=160&&command!=50006)continue;
             const bool soon=click&&now-click<500;
             if(command==160)uses.push_back(now);
@@ -179,13 +191,18 @@ struct Rig {
             if(controlled||mute){++dropped;continue;}       // ItemManager.cs:2827
             const auto request=s::decode_message(schema,"cs_spr_use_goods",body,{1});check(bool(request),"gói 160");
             I db=0;for(const auto& [tag,value]:*request)if(tag==2)db=std::get<I>(std::get<s::List>(value.data).at(0).data);
-            if(slow_ms){due=now+std::exchange(slow_ms,0);slow_db=db;continue;}
+            if(slow_ms){due=now+std::exchange(slow_ms,0);slow_db=db;return;}
             consume(db);
         }
     }
     void run(std::uint64_t ms){
         for(const auto end=now+ms;now<end;){
             now+=50;
+            // Worker gửi 112, 613 bằng chính ktmcore, chỉ khi bộ não cho phép (run.cpp); nhịp tim thì luôn gửi.
+            if(brain->scene_pulse_allowed())
+                (void)receiver.pulse.position({17,56,100,100,{},true,false},{I(now),I(now),I(now)},false,
+                    [&](int command,std::span<const std::uint8_t> b){out.push_back({command,s::Bytes(b.begin(),b.end())});return true;});
+            if(now>=beat){beat=now+60000;out.push_back({23,{}});}
             with([&](c::GameIo& io){check(brain->tick(io)!=c::TickResult::failed,"bộ não không dừng: "+brain->status().reason);});
             serve();
         }
@@ -234,10 +251,28 @@ int main(int argc,char** argv){try{
         check(r.closed==Log{"confirmed"}&&r.eaten==1&&r.receipts[0].find("count-after=2;consumed=1")!=std::string::npos,"mất biên nhận: "+join(r.closed));
         r.quiet("mất biên nhận");
     }
-    {   // Server làm muộn hơn cả hạn chờ: tốn thêm nhiều nhất một món, rồi thôi.
-        Rig r({{food,5}});r.slow_ms=3400;r.until_use(1);r.run(20000);
-        check(r.eaten<=2&&r.uses.size()<=2&&r.bag[food]>=3,"làm muộn: ăn "+std::to_string(r.eaten));
+    for(std::uint64_t slow:{3400,9000,25000}){   // Server làm muộn hơn cả hạn chờ: vẫn đúng một món, trong lúc chờ vẫn đánh.
+        Rig r({{food,5}});r.slow_ms=slow;r.until_use(1);r.run(3200);
+        const auto before=r.hunt->ticks;r.run(slow-3300);
+        check(slow<9000||r.hunt->ticks>before+(slow-3300)/50/2,"làm muộn "+std::to_string(slow)+": vẫn đánh trong lúc chờ");
+        r.run(20000);
+        check(r.eaten==1&&r.uses.size()==1&&r.bag[food]==4,"làm muộn "+std::to_string(slow)+": ăn "+std::to_string(r.eaten));
         r.quiet("làm muộn");
+    }
+    {   // Trả lời của ping gửi TRƯỚC lệnh ăn không chứng minh gì: server trả lời ping đó rồi mới làm lệnh ăn, rất muộn.
+        Rig r({{food,5}});r.hunt->hunting=false;
+        for(int i=0;i<400&&std::none_of(r.inbox.begin(),r.inbox.end(),[](const auto& p){return p.first==613;});++i){r.stall=r.now+100;r.run(50);}
+        r.stall=r.now+4500;r.slow_ms=9000;r.hunt->hunting=true;r.run(1500);
+        const auto count=[&](int command){return std::count_if(r.inbox.begin(),r.inbox.end(),[&](const auto& p){return p.first==command;});};
+        check(count(613)==1&&count(160)==1,"một ping dở, rồi lệnh ăn");
+        const auto answered=r.pings;r.run(4000);
+        check(r.pings==answered+1&&r.eaten==0&&r.closed==Log{"rejected"},"đã có trả lời ping cũ, lệnh ăn chưa làm");
+        r.run(30000);check(r.eaten==1&&r.uses.size()==1&&r.bag[food]==4,"ping cũ: ăn "+std::to_string(r.eaten));
+    }
+    {   // Server làm rơi trả lời ping (ktmcore thôi ping) rồi bỏ lệnh ăn: nhịp tim thay thế, vẫn ăn lại được.
+        Rig r({{food,3}});r.lose_pings=true;r.controlled=true;r.until_use(1);r.controlled=false;
+        r.run(100000);check(r.uses.size()==1,"chưa đủ ba nhịp tim thì chưa ăn lại");
+        r.run(100000);check(r.uses.size()==2&&r.eaten==1&&r.closed==Log{"rejected","confirmed"},"đủ ba nhịp tim: ăn lại");
     }
     {   // Server bỏ mãi: không dừng, thưa dần, và giữa các lần bot vẫn đánh.
         Rig r({{food,3}});r.mute=true;r.run(60000);
@@ -254,6 +289,14 @@ int main(int argc,char** argv){try{
         r.quiet("bình");
         Rig held({{bottle,3}},R"("food_eat":false)");held.receiver.world.character.role.set(16,20);held.state(6,true,1.0);held.run(800);
         check(held.uses.empty(),"choáng: chưa uống");held.state(6,false);held.run(1000);check(held.uses.size()==1,"hết choáng: uống");
+    }
+    {   // Bình làm muộn hơn cả hạn chờ: đúng một bình. Máu vẫn thấp lúc bình vừa có tác dụng thì cũng chưa uống bình nữa.
+        Rig r({{bottle,3}},R"("food_eat":false)");r.receiver.world.character.role.set(16,20);r.slow_ms=9000;r.until_use(1);
+        for(int i=0;i<400&&!r.eaten;++i)r.run(50);
+        check(r.eaten==1&&r.uses.size()==1,"bình làm muộn: chưa uống bình thứ hai");
+        r.receiver.world.character.role.set(16,20);r.run(4500);
+        check(r.eaten==1&&r.uses.size()==1,"bình muộn còn tác dụng 5 giây: chưa uống nữa");
+        r.run(3000);check(r.uses.size()==2,"hết tác dụng mà máu thấp: uống tiếp");
     }
     {   // Bình nội lực (#283): bỏ im lặng thì uống lại; đang bị khống chế thì chưa uống; bỏ mãi vẫn không dừng.
         const std::string only=R"("food_eat":false,"potion_mp_percent":50)";
