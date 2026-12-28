@@ -438,6 +438,17 @@ int main(){try{
         auto sword=ready;sword[2]=row(19,3737,3);sword.push_back(row(3,3214,2));      // Đồng Kiếm sai loại, có thắt lưng
         auto a=fresh(low);a.w->put(sword);a.w->tick(*a.o);
         check(a.b->goals.size()==1&&a.b->goals[0].offer.item==3727,"ít bạc: vẫn mua vũ khí đúng loại");
+        {   // Cả chuỗi với mặc định, không ghi khóa giữ nào: 500 bạc, cầm kiếm sai loại, tới dịp mua thì mua Triền Thủ rồi mặc vào ô vũ khí.
+            Mover m;Buyer buyer;World w;auto o=configured(e::make_outfitter(d,{m,buyer}),R"("sell":false,"enhance":false)");
+            w.bind(6,100,100,12,7,1,0,60,0,500);w.now+=12000;
+            const std::vector<s::Object> worn_wrong{row(19,3737,3)};w.put(worn_wrong);
+            for(int i=0;i<5&&buyer.goals.empty();++i)w.tick(*o,1100);
+            check(buyer.goals.size()==1&&buyer.goals[0].offer.item==3727&&buyer.goals[0].offer.currency=="silver","mặc định, 500 bạc: mua vũ khí đúng loại trước");
+            auto have=worn_wrong;have.push_back(row(40,3727));
+            w.bind(6,100,100,12,7,1,0,60,0,499);w.put(have);buyer.next=c::TickResult::done;w.tick(*o,1100);buyer.next=c::TickResult::working;
+            for(int i=0;i<5&&w.count(131)==0;++i)w.tick(*o,1100);
+            check(w.recorded("economy.equip",{"db=40","item=3727","slot=3"}),"mua xong thì mặc vào ô vũ khí");
+        }
         auto b=fresh(low);b.w->put(ready);b.w->tick(*b.o);
         check(b.b->goals.size()==1&&b.b->goals[0].offer.item==3214,"ít bạc: vẫn lấp ô thắt lưng trống");
         auto worn=ready;worn.push_back(row(3,3212,2));                                // thắt lưng cấp 1, có bán cấp 3

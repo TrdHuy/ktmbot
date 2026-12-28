@@ -136,6 +136,8 @@ int main(){
         if(full)event.goods.refusal=ktmcore::protocol::StorageRefusal::bag_full;else event.goods.reload=true;
         f.loot.observe(full?131:237,event,f.receiver.world,f.id,1100,{});f.tick(1200);check(!f.loot.failed()&&f.loot.active(),"reload or refusal keeps waiting");
         f.tick(4000);check(!f.loot.failed()&&!f.loot.active()&&f.indeterminate()==1&&f.sent.size()==1,"no receipt: closed at deadline, bot goes on");
+        for(const std::uint64_t later:{7000,12000,20000})f.tick(later);
+        check(!f.loot.failed()&&f.sent.size()==1,"the refused drop is skipped, never picked again");
     }
     for(int which=0;which<5;++which){
         Fixture f;f.pack();f.tick();auto stale=f.id;
