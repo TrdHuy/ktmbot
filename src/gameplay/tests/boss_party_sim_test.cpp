@@ -1,10 +1,13 @@
 // Đội hạ trùm chính tuyến (KiemTheMobile#318) khi chơi thật: ba bot, mỗi bot có chính tuyến, Hunter, Squad, Follower thật, cùng một server giả. Dựng theo lần
 // chạy ngày 27/12/2026: trùm không hồi máu sau khi bị đánh dở, hai con cùng mã đứng gần nhau, xác nằm lại với máu 0, ai đứng gần cũng thấy máu trùm.
+// Chuyến 28/12/2026: đòn lan sang trùm bên cạnh, ai đứng gần thấy đội trưởng ra chiêu (45010) nhưng không thấy kết quả đòn, vị trí người khác trên client đứng
+// yên từ lúc họ vào tầm nhìn (ktmcore không sửa theo 107), lời mời tới lúc còn đang đi.
 // Mover là bản giả đi thẳng. Đối số 1: thư mục config/ của repo.
 #include "../combat/contract/combat.hpp"
 #include "../quest/contract/quest.hpp"
 #include "../social/contract/social.hpp"
 #include <ktmcore/serialization/layouts.hpp>
+#include <ktmcore/gameplay/motion.hpp>
 #include <ktmcore/session/batch.hpp>
 #include <algorithm>
 #include <cmath>
@@ -21,19 +24,21 @@ using I=std::int64_t;
 static unsigned checks=0;
 static void check(bool ok,const std::string& why){++checks;if(!ok)throw std::runtime_error(why);}
 constexpr std::uint64_t minute=60000;
-constexpr int kMap=55,kBoss=1220,kTask=390;
+constexpr int kMap=55,kBoss=1220,kTask=390,kNext=1221,kTrash=77;   // kNext: trùm của nhiệm vụ kế, kTask+1
 struct Spot{double x=0,y=0;};
 static double gap(Spot a,Spot b){return std::hypot(a.x-b.x,a.y-b.y);}
 
 struct Data final : c::GameData {
     std::string sha=std::string(64,'d');std::map<int,c::MapInfo> maps;std::vector<c::Gate> none;c::AttackSkill attack{1,140,0};
-    c::MonsterSpawn boss{kMap,kBoss,52,"Quản đốc thợ mỏ",true,{{{1500,500},100,1},{{1500,620},100,1}},142200};c::QuestDef quest_,pirate;
+    c::MonsterSpawn boss{kMap,kBoss,52,"Quản đốc thợ mỏ",true,{{{1500,500},100,1},{{1500,620},100,1}},142200};
+    c::MonsterSpawn next{kMap,kNext,52,"Phó quản đốc",true,{{{1500,700},100,1}},73375};c::MonsterSpawn trash{kMap,kTrash,52,"Lính mỏ",true,{{{1300,900},100,3}},5000};c::QuestDef quest_,second,pirate;
     Data(){
         auto& m=maps[kMap];m.id=kMap;m.allow_attack=true;m.width=m.height=4000;m.cols=m.rows=256;m.walkable.assign(256*256,1);
         m.team={true,true,true,true,true,true,true};
         quest_.id=kTask;quest_.kind=0;quest_.min_level=52;quest_.max_level=150;quest_.accept_npc=quest_.finish_npc=18;quest_.accept_map=quest_.finish_map=kMap;
         quest_.target=c::QuestTarget::kill_monster;quest_.target_map=kMap;quest_.target_id=kBoss;quest_.target_count=1;quest_.reward.exp=1000;
-        pirate=quest_;pirate.id=6000;pirate.kind=int(c::QuestKind::pirate);pirate.accept_npc=pirate.finish_npc=2994;
+        second=quest_;second.id=kTask+1;second.prev=kTask;second.target_id=kNext;quest_.next=kTask+1;
+        pirate=quest_;pirate.next=0;pirate.id=6000;pirate.kind=int(c::QuestKind::pirate);pirate.accept_npc=pirate.finish_npc=2994;
     }
     const std::string& source_sha()const override{return sha;}
     const c::MapInfo* map(int id)const override{const auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
@@ -43,12 +48,12 @@ struct Data final : c::GameData {
         return {};
     }
     const std::vector<c::Gate>& gates()const override{return none;}
-    std::vector<c::MonsterSpawn> spawns(int m)const override{return m==kBoss?std::vector{boss}:std::vector<c::MonsterSpawn>{};}
-    std::vector<c::MonsterSpawn> map_spawns(int m)const override{return m==kMap?std::vector{boss}:std::vector<c::MonsterSpawn>{};}
+    std::vector<c::MonsterSpawn> spawns(int m)const override{return m==kBoss?std::vector{boss}:m==kNext?std::vector{next}:m==kTrash?std::vector{trash}:std::vector<c::MonsterSpawn>{};}
+    std::vector<c::MonsterSpawn> map_spawns(int m)const override{return m==kMap?std::vector{boss,next,trash}:std::vector<c::MonsterSpawn>{};}
     const c::AttackSkill* basic_attack()const override{return &attack;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
-    const c::QuestDef* quest(int id)const override{return id==kTask?&quest_:id==6000?&pirate:nullptr;}
-    std::vector<int> main_line()const override{return {kTask};}
+    const c::QuestDef* quest(int id)const override{return id==kTask?&quest_:id==kTask+1?&second:id==6000?&pirate:nullptr;}
+    std::vector<int> main_line()const override{return {kTask,kTask+1};}
     std::vector<int> quests_of_kind(int kind)const override{return kind==int(c::QuestKind::pirate)?std::vector{6000}:std::vector<int>{};}
 };
 static std::filesystem::path g_config;
@@ -84,12 +89,12 @@ struct Walker final : g::Mover {
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {walk||halt,""};}
 };
-struct Mob{Spot at;double hp=0,full=0;};
+struct Mob{Spot at;double hp=0,full=0;int code=kBoss;std::uint64_t dead_at=0;};
 struct Hit{std::uint64_t at=0;I bot=0,target=0;double hurt=0;};
 struct Bot {
     I role=0;bool has_quest=false;ktmcore::session::Receiver receiver;std::ostringstream log;std::vector<s::Frame> sent;
     Walker mover;std::unique_ptr<g::Hunter> hunter;std::unique_ptr<g::Squad> squad;std::unique_ptr<g::social::Follower> follower;std::unique_ptr<g::Activity> quest;
-    bool escorting=false;std::size_t served=0;int progress=0;
+    bool escorting=false;std::size_t served=0;int progress=0,task=kTask;
     int count(const std::string& what)const{const auto all=log.str();int n=0;for(auto i=all.find(what);i!=all.npos;i=all.find(what,i+1))++n;return n;}
 };
 struct NoBuyer final : g::Buyer {
@@ -115,11 +120,11 @@ struct Clicks final : g::ClickClock {
 };
 static g::PowerMark strong(){g::PowerMark m;m.level=52;return m;}
 struct Server {
-    s::Schema schema;std::uint64_t now=20*minute;std::vector<std::unique_ptr<Bot>> bots;std::map<I,Mob> mobs;std::vector<Hit> hits;int promotes=0;double power=350;
+    s::Schema schema;std::uint64_t now=20*minute;std::vector<std::unique_ptr<Bot>> bots;std::map<I,Mob> mobs;std::vector<Hit> hits;int promotes=0,teams=0;double power=350,splash=0;   // splash: phần sát thương lan sang trùm khác trong 250
     I team=-1,leader=-1;std::vector<I> members;NoBuyer buyer;NoBuilder builder;Clicks clicks;
     std::shared_ptr<Data> data=std::make_shared<Data>();
     Server(){
-        schema=*s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},{"skill_result","int int int int int",{}}});
+        schema=*s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},{"g2_c_use_skill","int int int int int",{}},{"skill_result","int int int int int",{}}});
         ktmcore::session::install_world_layouts(schema);
     }
     Bot& add(I role,bool has_quest,Spot at){
@@ -170,6 +175,7 @@ struct Server {
     }
     void team_command(Bot& b,const s::Frame& f){
         const std::string body(f.body.begin(),f.body.end());
+        if(f.command==50017)++teams;
         if(f.command==50017&&team<0){team=5;leader=b.role;members={b.role};}
         else if(f.command==50016){const std::string text="5:"+std::to_string(b.role)+":P"+std::to_string(b.role);
             show(bot(std::stoll(body)),{50016,s::Bytes(text.begin(),text.end())});}
@@ -182,16 +188,30 @@ struct Server {
     void strike(Bot& b,const s::Frame& f){
         const auto row=s::decode_message(schema,"c2_g_use_skill",f.body,{1});check(bool(row),"gói đánh");
         I target=0;for(const auto& [tag,v]:*row)if(tag==3)target=std::get<I>(v.data);
-        auto& x=mobs.at(target);const bool was=x.hp>0;const double hurt=std::min(power,x.hp);x.hp-=hurt;hits.push_back({now,b.role,target,hurt});
+        auto& x=mobs.at(target);const bool was=x.hp>0;const double hurt=std::min(power,x.hp);
+        const Spot from=at(b);const int facing=ktmcore::gameplay::Motion::heading({float(x.at.x-from.x),float(x.at.y-from.y)});
+        for(auto& o:bots)if(o.get()!=&b&&gap(at(*o),from)<=780)message(*o,45010,"g2_c_use_skill",{{1,{b.role}},{2,{I(facing)}},{3,{I(1)}},{4,{I(from.x)}},{5,{I(from.y)}}});
+        x.hp-=hurt;for(auto& [id,o]:mobs)if(id!=target&&o.hp>1&&gap(o.at,x.at)<=250)o.hp=std::max(1.0,o.hp-hurt*splash);
+        hits.push_back({now,b.role,target,hurt});
         world();
         message(b,45009,"g2_c_use_skill_result",{{1,{I(19)}}});
         message(b,45014,"skill_result",{{1,{b.role}},{2,{target}},{3,{I(hurt>0?4:1)}},{4,{I(hurt)}},{5,{I(x.hp)}}});
         if(!was||x.hp>0)return;
+        x.dead_at=now;
         for(auto& other:bots){   // MonsterDeadHelper: người đánh đòn cuối và đồng đội trong 2000 đang giữ nhiệm vụ
             const bool mate=other->role==b.role||(std::ranges::count(members,b.role)&&std::ranges::count(members,other->role));
-            if(!mate||!other->has_quest||other->progress||gap(at(*other),x.at)>2000)continue;
-            other->progress=1;ktmcore::session::WorldEvent ev;ev.task=std::vector<std::int32_t>{33,kTask,1,0,0};show(*other,{139,{}},ev);
+            if(!mate||!other->has_quest||other->progress||x.code!=(other->task==kTask?kBoss:kNext)||gap(at(*other),x.at)>2000)continue;
+            credit(*other);
         }
+    }
+    void credit(Bot& b){
+        b.progress=1;ktmcore::session::WorldEvent ev;ev.task=std::vector<std::int32_t>{33,b.task,1,0,0};show(b,{139,{}},ev);
+    }
+    // Trả nhiệm vụ đầu và nhận nhiệm vụ kế ngay khi tới NPC, bỏ phần hội thoại.
+    void npc(Bot& b){
+        if(!b.has_quest||!b.progress||b.task!=kTask||gap(at(b),{300,500})>20)return;
+        ktmcore::session::WorldEvent done,next;done.task=std::vector<std::int32_t>{33,kTask,-2,0,0};show(b,{139,{}},done);
+        b.task=kTask+1;b.progress=0;next.task=s::Object{{1,{I(33)}},{2,{I(kTask+1)}},{3,{I(0)}}};show(b,{125,{}},next);
     }
     void world(){
         for(auto& b:bots){
@@ -199,20 +219,23 @@ struct Server {
             for(const auto& [id,x]:mobs){
                 if(gap(me,x.at)>780){seen.erase(id);continue;}   // xác thì vẫn thấy, máu 0
                 if(!seen.contains(id))seen[id]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{id}},{6,{I(x.at.x)}},{7,{I(x.at.y)}},{9,{I(x.hp)}},{10,{I(x.full)}},
-                    {11,{I(kBoss)}},{12,{I(2)}}});
+                    {11,{I(x.code)}},{12,{I(2)}}});
                 seen[id]->set(9,I(x.hp));
             }
             for(auto& o:bots)if(o!=b){
                 const Spot p=at(*o);if(gap(me,p)>780){w.character.peers.erase(o->role);continue;}
                 const bool mate=std::ranges::count(members,o->role)>0;const auto& r=o->receiver.world.character.role;
-                w.character.peers[o->role]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{o->role}},{2,{"P"+std::to_string(o->role)}},{5,{r.number(5)}},{12,{I(kMap)}},
-                    {13,{I(p.x)}},{14,{I(p.y)}},{16,{r.number(16)}},{17,{I(100)}},{34,{mate?team:I(-1)}},{35,{mate?leader:I(-1)}}});
+                auto& peer=w.character.peers[o->role];Spot old=p;if(peer)old={double(peer->number(13)),double(peer->number(14))};   // đứng yên từ lúc vào tầm nhìn
+                peer=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{o->role}},{2,{"P"+std::to_string(o->role)}},{5,{r.number(5)}},{12,{I(kMap)}},
+                    {13,{I(old.x)}},{14,{I(old.y)}},{16,{r.number(16)}},{17,{I(100)}},{34,{mate?team:I(-1)}},{35,{mate?leader:I(-1)}}});
             }
         }
     }
-    std::uint64_t listed=0;int first_promotes=0;   // số lần nhường trước đòn đầu tiên của đội
+    bool respawn=false;std::uint64_t listed=0;int first_promotes=0;   // số lần nhường trước đòn đầu tiên của đội
     void step(std::uint64_t ms=50){
-        now+=ms;world();
+        now+=ms;
+        if(respawn)for(auto& [id,x]:mobs)if(x.hp<=0&&x.dead_at&&now-x.dead_at>=20000){x.hp=x.full;x.dead_at=0;}
+        world();for(auto& b:bots)npc(*b);
         if(team>=0&&now-listed>=5000){listed=now;roster();}   // 50023 mỗi 5 giây
         for(auto& p:bots){
             auto& b=*p;show(b,{0,{}});
@@ -234,6 +257,16 @@ struct Server {
         return done();
     }
     int count(const std::string& what)const{int n=0;for(const auto& b:bots)n+=b->count(what);return n;}
+    // Hạ ba con quái thường để có số đo sức riêng, như bot đã chơi một lúc.
+    void practice(I role){
+        auto& b=bot(role);for(I id:{951,952,953})mobs[id]={{1300,900},8000,8000,kTrash};
+        for(const auto from=now;now-from<120000&&b.hunter->usual_rate()<=0;){
+            now+=50;world();show(b,{0,{}});with(b,[&](c::GameIo& io){(void)b.hunter->hunt({kMap,kTrash,0,0,0,"0"});return b.hunter->tick(io);});
+            for(;b.served<b.sent.size();++b.served)if(b.sent[b.served].command==45009)strike(b,b.sent[b.served]);
+        }
+        b.hunter->stop();for(I id:{951,952,953})mobs.erase(id);for(auto& x:bots)for(I id:{951,952,953})x->receiver.world.population.monsters.erase(id);
+        hits.clear();check(b.hunter->usual_rate()>0,"có số đo sức riêng: "+b.log.str());
+    }
     // Đánh một mình tới khi để trùm lại; trùm giữ nguyên máu đã mất.
     void alone(I role){
         auto& b=bot(role);must(until([&]{return b.count("main-power=SHELVE")>0;},200),"đánh một mình quá sức");
@@ -250,7 +283,7 @@ struct Server {
         for(const auto& [id,x]:mobs)o<<", trùm "<<id<<" máu "<<x.hp;
         for(const auto& b:bots){
             o<<"\n  bot "<<b->role<<" ("<<int(at(*b).x)<<","<<int(at(*b).y)<<"): "<<b->quest->status().reason;int lines=0;
-            std::istringstream log(b->log.str());for(std::string line;std::getline(log,line)&&lines<40;)if(line.find("main-party=")==0||line.find("main-power=")==0){o<<"\n    "<<line;++lines;}
+            std::istringstream log(b->log.str());for(std::string line;std::getline(log,line)&&lines<40;)if(line.find("main-party=")==0||line.find("main-power=")==0||line.find("squad=")==0){o<<"\n    "<<line;++lines;}
         }
         return o.str();
     }
@@ -304,15 +337,48 @@ static void lucky_credit(){   // Con cùng tên đứng cạnh chết vì đòn 
     const I main=w.hits.front().target;
     w.must(w.until([&]{return w.mobs[main].hp<60000;},120),"đang hạ kịp");
     for(auto& [id,x]:w.mobs)if(id!=main)x.hp=0;
-    auto& lead=w.bot(17);lead.progress=1;ktmcore::session::WorldEvent ev;ev.task=std::vector<std::int32_t>{33,kTask,1,0,0};w.show(lead,{139,{}},ev);
+    auto& lead=w.bot(17);w.credit(lead);
     w.must(w.until([&]{return w.members.empty();},300),"tan đội");
     check(w.bot(17).count("main-party=WIN")==1,"đội trưởng thắng\n"+w.state());
     check(w.count("main-party=LOSE")==0,"không ai nhớ nhầm là đội đã thua\n"+w.state());
 }
+// Đòn lan làm trùm kế bên mất máu; đội trưởng đi trả nhiệm vụ rồi dẫn đánh trùm kế; trùm cũ sống lại sau 20 giây ngay cạnh. Thành viên chỉ đánh con đội trưởng
+// đang đánh: không tự mở trận khi đội trưởng đi vắng, không quay lại trùm cũ.
+static void next_boss(){
+    Server w;w.splash=0.05;w.respawn=true;w.mobs[901]={{1500,500},142200,142200};w.mobs[903]={{1500,700},73375,73375,kNext};w.add(17,true,{1300,500});w.practice(17);w.alone(17);
+    w.add(18,false,{520,500});w.add(19,false,{480,500});w.gather();
+    auto& lead=w.bot(17);
+    w.must(w.until([&]{return lead.count("main-party=WIN task=390")==1;},300),"hạ được trùm đầu");
+    const auto from=w.hits.size();
+    w.must(w.until([&]{return lead.count("main-party=START task=391")==1;},120),"đội trưởng dẫn đi đánh trùm kế");
+    for(auto i=from;i<w.hits.size();++i)check(w.hits[i].hurt<=0||w.hits[i].bot==17||w.hits[i].at<w.hits[from].at+2000,"đội trưởng chưa đánh thì thành viên không đánh con nào\n"+w.state());
+    w.must(w.until([&]{return lead.count("main-party=WIN task=391")+lead.count("main-party=LOSE")==1;},200),"xong trận với trùm kế");
+    check(w.count("main-party=LOSE")==0&&w.count("main-party=START task=390")==3&&w.count("main-party=START task=391")==3,"cả đội đánh mỗi trùm đúng một trận\n"+w.state());
+}
+// Đội trưởng đủ nhiệm vụ khi con chính còn nhiều máu (con cùng tên chết vì đòn lan) và dẫn đi trùm kế: thành viên bỏ con cũ, vào đánh cùng.
+static void follow_the_leader(){
+    Server w;w.power=500;w.mobs[901]={{1500,500},142200,142200};w.data->next.areas={{{1500,1150},100,1}};w.mobs[903]={{1500,1150},73375,73375,kNext};
+    w.add(17,true,{1300,500});w.practice(17);w.alone(17);w.mobs[901].hp=100000;
+    w.add(18,false,{520,500});w.add(19,false,{480,500});w.gather();
+    w.must(w.until([&]{return w.count("main-party=START")==3;},60),"cả ba vào trận");
+    auto& lead=w.bot(17);w.credit(lead);
+    w.must(w.until([&]{return lead.count("main-party=START task=391")==1;},120),"đội trưởng đánh trùm kế");const auto at=w.now;
+    w.must(w.until([&]{std::map<I,I> last;for(const auto& h:w.hits)if(h.at>at)last[h.bot]=h.target;return last.size()==3&&std::ranges::all_of(last,[](const auto& x){return x.second==903;});},20),
+        "cả đội sang đánh cùng đội trưởng");
+    w.must(w.until([&]{return lead.count("main-party=WIN task=391")==1;},120),"hạ được trùm kế");check(w.count("main-party=LOSE")==0,"không ai thua\n"+w.state());
+}
+// Lời mời tới lúc bot đi giúp còn đang đi: tới nơi thì vào đội đó, dù mình có ID nhỏ nhất và đang thấy một người chưa có đội.
+static void one_squad(){
+    Server w;w.mobs[901]={{1500,500},142200,142200};w.add(18,true,{1300,500});w.alone(18);
+    w.add(20,false,{520,500});w.now=30*minute;w.must(w.until([&]{return w.members.size()==2;},8*60,250),"hai người vào đội");
+    w.now=std::max(w.now,36*minute);w.add(16,false,{1400,500});w.add(21,false,{1410,500});
+    w.must(w.until([&]{return w.members.size()==4;},3*60),"cả bốn vào một đội");
+    check(w.teams==1,"không ai lập đội thứ hai\n"+w.state());
+}
 int main(int argc,char** argv){
     if(argc<2){std::cerr<<"usage: boss_party_sim_test <repo>/config\n";return 2;}
     g_config=argv[1];int bad=0;
-    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}}};
+    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}}};
     for(const auto& [name,run]:cases)
         try{run();}catch(const std::exception& e){++bad;std::cerr<<"boss-party-sim=FAIL "<<name<<": "<<e.what()<<"\n";}
     if(!bad)std::cout<<"boss-party-sim=PASS checks="<<checks<<"\n";
