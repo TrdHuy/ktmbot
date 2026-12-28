@@ -406,6 +406,30 @@ int main(){try{
         Rig r(data(),on);const auto out=r.log([&]{train(r,50);for(int i=0;i<4;++i)(void)r.tick();});
         check(r.squad.goals.empty()&&!r.ready(),"cần quá 6 người: chưa săn\n"+out);
     }
+    {   // Mới trên đường, chưa đánh hải tặc: đo được sức là cần 4 người thì tới chỗ hẹn. Đã đánh trúng thì đánh cho xong.
+        // QA 175, 28/12/2026: 4 bot nhận nhiệm vụ lúc chưa có số đo rồi giữ việc đánh một mình suốt 5 giờ, không tới giờ hẹn nào.
+        Rig r(data(),on,88,250,250,active(77,6000,0));for(int i=0;i<4;++i)(void)r.tick();
+        check(!r.hunter.goals.empty()&&r.squad.goals.empty(),"chưa có số đo: đi một mình");
+        const auto stops=r.hunter.stops;train(r,125);const auto out=r.log([&]{for(int i=0;i<4;++i)(void)r.tick();});
+        check(has(out,"pirate=SEEK need=4")&&r.hunter.stops>stops,"chưa đánh hải tặc: thôi đi một mình, tìm đội\n"+out);
+        r.now=600000;check(!r.ready(),"ngoài giờ hẹn: nhường việc khác, không quay lại một mình");
+        Rig k(data(),on,88,250,250,active(77,6000,0));for(int i=0;i<4;++i)(void)k.tick();
+        k.boss(507800);(void)k.tick();k.hit(17,500,600,507200);train(k,125);
+        const auto solo=k.log([&]{for(int i=0;i<4;++i)(void)k.tick();});
+        check(!has(solo,"pirate=SEEK")&&k.ready(),"đã đánh một mình: đánh cho xong\n"+solo);
+    }
+    {   // Hết giờ hẹn: ready sai nên bộ não tắt hoạt động trước nhịp quyết định. Lý do vẫn là thiếu người, kèm số người đang có.
+        Rig r(data(),on);train(r,125);check(r.tick_until_sent(0),"đọc số lượt");r.dialog(11,{1,5,4},text(6));
+        for(int i=0;i<4;++i)(void)r.tick();
+        r.now=600000;check(!r.ready(),"hết giờ hẹn");r.pirate->set_active(false);
+        auto out=r.log([&]{for(int i=0;i<3;++i)(void)r.tick();});
+        check(has(out,"DISBAND reason=not-enough-people size=0 need=4")&&!has(out,"switched-off"),"hết giờ, không ai tới\n"+out);
+        Rig k(data(),on);train(k,125);check(k.tick_until_sent(0),"đọc số lượt");k.dialog(11,{1,5,4},text(6));
+        for(int i=0;i<4;++i)(void)k.tick();
+        k.squad.team(2,true,8,0);k.squad.seen.complete=false;for(int i=0;i<3;++i)(void)k.tick();
+        out=k.log([&]{k.now=600000;for(int i=0;i<3;++i)(void)k.tick();});
+        check(has(out,"DISBAND reason=not-enough-people size=2 need=4"),"có 2 người, cần 4\n"+out);
+    }
     {   // pirate_party tắt: không bao giờ gom đội.
         Rig r(data());train(r,125);for(int i=0;i<4;++i)(void)r.tick();
         check(r.squad.goals.empty(),"pirate_party tắt");
@@ -478,7 +502,7 @@ int main(){try{
         Rig r(data(),on);auto out=r.log([&]{outing(r,4,false);r.squad.seen={};for(int i=0;i<3;++i)(void)r.tick();});
         check(has(out,"DISBAND reason=team-gone")&&!r.ready(),"mất đội: chờ mốc sau\n"+out);
         Rig k(data(),on);out=k.log([&]{outing(k,4,false);k.squad.team(3,false,8,0);for(int i=0;i<3;++i)(void)k.tick();});
-        check(has(out,"DISBAND reason=too-few")&&k.squad.leaves==1,"rớt mạng còn 3, cần 4: giải tán\n"+out);
+        check(has(out,"DISBAND reason=too-few size=3 need=4")&&k.squad.leaves==1,"rớt mạng còn 3, cần 4: giải tán\n"+out);
     }
     {   // Đang trên đường qua cổng: đồng đội ở map khác báo máu -1. Không phải thua, chưa đánh. Người tụt lại: chờ có hạn.
         auto wide=data();auto& m=wide->maps[88];m.width=m.height=2560;m.cols=m.rows=128;m.walkable.assign(128*128,1);

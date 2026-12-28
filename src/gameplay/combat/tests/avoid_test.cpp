@@ -60,7 +60,7 @@ struct Sim {
     Walker m;World w;std::unique_ptr<g::Hunter> h;std::ostringstream out;std::streambuf* old;
     struct Shot{int code;Spot from,mob;};std::vector<Shot> shots;
     std::map<I,std::pair<Spot,int>> all;   // mọi quái trên map: chỗ đứng, mã
-    std::size_t seen=0;I bullet=9000;bool plain=false;   // plain: gửi hải tặc với loại 0
+    std::size_t seen=0;I bullet=9000;
     explicit Sim(const std::vector<Spot>& areas=camps,Spot at=gate,g::HuntGoal goal={87,2132,0,0,0,"361"}){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}},
@@ -81,7 +81,7 @@ struct Sim {
             const bool view=std::abs(hero.x-mob.first.x)<800&&std::abs(hero.y-mob.first.y)<800;
             if(!view)near.erase(id);
             else if(!near.contains(id))near[id]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{id}},{6,{I(mob.first.x)}},
-                {7,{I(mob.first.y)}},{9,{I(100000)}},{11,{I(mob.second)}},{12,{I(2)}},{17,{I(mob.second==2132||plain?0:4)}}});
+                {7,{I(mob.first.y)}},{9,{I(100000)}},{11,{I(mob.second)}},{12,{I(2)}},{17,{I(mob.second==2132?0:4)}}});
             else{near[id]->set(6,I(mob.first.x));near[id]->set(7,I(mob.first.y));}
         }
         check(w.tick(*h,50)!=c::TickResult::failed,"không dừng hẳn\n"+out.str());
@@ -118,8 +118,7 @@ void no_safe_camp(){   // Không bãi nào an toàn: chọn bãi xa nhất, khô
     for(auto& x:f.shots)CHECK(gap(x.mob,{4485,5724})<=290,"đánh quái của bãi xa hơn");
 }
 void pirate_goal(){   // Mục tiêu chính là hải tặc: không tránh nó.
-    // observed_targets bỏ mọi con có MonsterType khác 0, kể cả mục tiêu đặc biệt; ca này chỉ kiểm việc không tránh.
-    Sim f(camps,gate,{87,3002,1,0,0,"pirate 6000",true});f.plain=true;
+    Sim f(camps,gate,{87,3002,1,0,0,"pirate 6000",true});
     CHECK(f.until(5,60)&&f.shots[0].code==3002&&f.count("AVOID")==0,"đánh hải tặc 3002");
 }
 void pirate_comes(){   // Đang đánh thì hải tặc tới sát (20:54:09: cách 82): bỏ bãi, không quay lại, không chạy qua chạy lại.

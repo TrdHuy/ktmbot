@@ -96,6 +96,7 @@ struct Loss {
 struct Outing {
     bool gathering=false,formed=false,engaged=false,down=false,dead=false,missed=false,witnessed=false;
     int need=0,size=0,present=-1;
+    int members=0;                 // số người trong đội ở nhịp gần nhất; size là số người lúc vào trận
     unsigned spots=0;              // số chỗ chờ đã đi thử
     std::int64_t quest_db=0;       // nhiệm vụ cả đội nhận chung
     std::uint64_t until=0,formed_at=0,accept_by=0,next_accept=0,travel_since=0,rally_since=0,engaged_at=0,wipe_since=0,alone_since=0;
