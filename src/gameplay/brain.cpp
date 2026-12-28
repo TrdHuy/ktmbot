@@ -138,6 +138,25 @@ public:
     void session_bound(){seen_=just_sent_=false;at_=0;}
 };
 
+// Buyer mà Sống sót thấy. Đang đi hạ trùm cùng đội mà còn no hoặc còn món để ăn thì từ chối mua dự trữ: bot rời đội giữa trận để chạy qua mấy
+// map mua thêm thì đội thiếu người (KiemTheMobile#318, chuyến 13:50 ngày 28/12/2026). Sống sót xử lý như mọi lần Buyer từ chối: ăn món đang có,
+// supply_retry_ms sau hỏi lại. Lần mua đã nhận trước khi vào đội thì vẫn làm nốt. Bộ não nuôi Buyer thật (all()), ở đây chỉ chuyển lời.
+class SupplyBuyer final : public Buyer {
+    Buyer& buyer_;
+    bool refused_=false;
+public:
+    bool hold=false;                              // bộ não đặt trước mỗi nhịp của Sống sót
+    explicit SupplyBuyer(Buyer& buyer):buyer_(buyer){}
+    bool buy(const PurchaseGoal& goal)override{refused_=hold;return !hold&&buyer_.buy(goal);}
+    [[nodiscard]] int count_in_bag(int item)const override{return buyer_.count_in_bag(item);}
+    TickResult tick(GameIo& io)override{return buyer_.tick(io);}
+    void observe(const ktmcore::serialization::Frame&,const ktmcore::session::WorldEvent&,const GameIo&)override{}
+    void interrupted(const contracts::FinishIntent&)override{}
+    [[nodiscard]] CapabilityStatus status()const override{
+        return refused_?CapabilityStatus{false,"đang đi hạ trùm cùng đội, còn thức ăn"}:buyer_.status();
+    }
+};
+
 class FailedBrain final : public contracts::Brain {
     std::string reason_;
 public:
@@ -163,6 +182,7 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Rider> rider_;
     std::unique_ptr<Mover> mover_;
     std::unique_ptr<Buyer> buyer_;
+    std::unique_ptr<SupplyBuyer> supply_buyer_;   // buyer_ nhìn từ Sống sót
     std::unique_ptr<Hunter> hunter_;
     std::unique_ptr<Builder> builder_;
     std::unique_ptr<Survival> survival_;
@@ -180,6 +200,7 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<social::Follower> follower_;
     std::unique_ptr<Capability> clan_;
     std::shared_ptr<const contracts::GameData> data_;
+    std::vector<survival::Consumable> foods_;     // mọi món ăn có hiệu ứng trong GameData
     Children children_;
     // Người điều khiển bot (KiemTheMobile#294; AGENTS.md, mục cùng tên).
     bool yielding_=false,cutting_=false;          // đang nhường; đang tự cắt ý định ngồi trước hạn
@@ -223,7 +244,10 @@ class GameBrain final : public contracts::Brain {
 public:
     // Module con chỉ nhận GameData và cổng; mọi khóa hành vi tới qua set_behavior_config trước nhịp đầu.
     GameBrain(const BrainConfig&,std::shared_ptr<const contracts::GameData> data,const Children& children)
-        :data_(std::move(data)),children_(children){build(nullptr);}
+        :data_(std::move(data)),children_(children){
+        if(data_){foods_=survival::consumables(*data_);std::erase_if(foods_,[](const auto& c){return !c.food||c.buff<=0;});}
+        build(nullptr);
+    }
 private:
     // Dựng mọi con. previous: Sống sót đang chạy mà bản mới thay (người điều khiển vừa trả nhân vật).
     void build(const Survival* previous){
@@ -233,10 +257,11 @@ private:
                                        [this]{return clicks_.can_act();}});
         mover_=movement::make_mover(data,{rider_.get()});
         buyer_=economy::make_buyer(data,{*mover_});
+        supply_buyer_=std::make_unique<SupplyBuyer>(*buyer_);
         hunter_=combat::make_hunter(data,{*mover_,rider_.get()});
         // pick để trống: Builder dùng nguồn ngẫu nhiên của hệ thống.
         builder_=build::make_builder(data,{*mover_,&clicks_,{}});
-        survival_=survival::make_survival(data,{*mover_,*buyer_,clicks_,rider_.get()},previous);
+        survival_=survival::make_survival(data,{*mover_,*supply_buyer_,clicks_,rider_.get()},previous);
         looter_=loot::make_looter({*mover_,data});
         outfitter_=children.outfitter(data,*mover_,*buyer_,&clicks_);
         crafter_=children.crafter(data,*buyer_,&clicks_);
@@ -365,6 +390,15 @@ public:
         if(!config_->flag("pirate_party")||std::ranges::find(ranked_,pirate_->id())==ranked_.end())return false;
         return io.now_ms%std::uint64_t(config_->integer("pirate_party_every_ms"))<std::uint64_t(config_->integer("pirate_party_wait_ms"))&&
                pirate_->ready(io);
+    }
+    // Còn hiệu ứng thức ăn, hoặc trong túi còn món ăn được ở map này.
+    [[nodiscard]] bool fed(const GameIo& io)const{
+        if(!io.view.fresh_for(io.view.session))return false;
+        const auto& role=io.view.server_state->character.role;
+        const auto buffs=ktmcore::state::effects(role,36);
+        return std::ranges::any_of(foods_,[&](const auto& c){
+            return (std::ranges::any_of(buffs,[&](const auto& b){return b.id==c.buff;})||
+                (c.min_level<=role.number(5)&&buyer_->count_in_bag(c.item)>0&&survival::usable_here(*data_,int(role.number(12)),c.item)));});
     }
     // Một con tổ đội/gia tộc: chỉ khi nó bận hoặc không con nào khác bận. idle thì nhịp đi tiếp.
     std::optional<TickResult> social_turn(Capability& child,GameIo& io){
@@ -514,6 +548,7 @@ public:
         {   // Sống sót biết việc của hoạt động đang chạy (không có thì của chính tuyến như trước).
             const auto* r=running();survival_->set_focus((r?r:main_quest_.get())->focus());
         }
+        supply_buyer_->hold=main_squad_->view(io).in_team&&fed(io);
         // Sống sót luôn trước, nhưng không cắt ngang một hành động đang chờ server của con khác.
         if(survival_->status().busy||!busy_except(survival_.get())){
             const auto r=survival_->tick(io);
@@ -642,7 +677,7 @@ public:
         const auto* previous=survival_.get();
         const auto retire=[&](auto& child){old.push_back(std::move(child));};
         retire(train_);retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(main_squad_);retire(squad_);retire(gatherer_);
-        retire(crafter_);retire(outfitter_);retire(looter_);retire(survival_);retire(builder_);retire(hunter_);retire(buyer_);retire(mover_);retire(rider_);
+        retire(crafter_);retire(outfitter_);retire(looter_);retire(survival_);retire(builder_);retire(hunter_);retire(buyer_);supply_buyer_.reset();retire(mover_);retire(rider_);
         build(previous);
         for(auto& child:old)child.reset();
         ++turns_;
