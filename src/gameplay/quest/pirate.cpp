@@ -50,7 +50,8 @@ class Pirate final : public DailyQuest {
     mutable std::map<int,std::int64_t> hp_of_;   // máu hải tặc theo nhiệm vụ (GameData không đổi trong phiên)
 
     // ----- Sức mạnh và các lần thua -----
-    [[nodiscard]] double strength(const Shape& s)const{return power_.dps()*double(s.hp_max);}
+    // Lần thua kèm số đo máu tối đa mới nhất so được với lúc thua.
+    [[nodiscard]] static Loss measured(Loss l,const Shape& now){l.measure(now);return l;}
     [[nodiscard]] double strongest_loss()const{
         double best=0;for(const auto& l:losses_)best=std::max(best,l.strength);return best;
     }
@@ -59,8 +60,9 @@ class Pirate final : public DailyQuest {
     }
     // Đánh lại được: có thứ đã đổi so với lần thua gần nhất, và mạnh hơn hẳn lần thua mạnh nhất.
     [[nodiscard]] bool stronger(const ktmcore::session::World& world)const{
-        const auto now=Shape::of(world);
-        return !losses_.empty()&&!losses_.back().shape.changes(now).empty()&&strength(now)>=needed_strength()&&power_.dps()>0;
+        if(losses_.empty()||power_.dps()<=0)return false;
+        const auto now=Shape::of(world);const auto last=measured(losses_.back(),now);
+        return !last.changes(now).empty()&&power_.dps()*double(last.hp_plain)>=needed_strength();
     }
     [[nodiscard]] static std::string fight_line(const Fight& f,const Shape& s,double dps,std::uint64_t now,int size,double strength){
         std::ostringstream out;
@@ -79,7 +81,10 @@ class Pirate final : public DailyQuest {
     }
     void lose(const contracts::QuestDef& q,const ktmcore::session::World& world,std::uint64_t now,const char* why){
         Loss l;l.task=q.id;l.monster=q.target_id;l.min_level=q.min_level;l.max_level=q.max_level;
-        l.shape=Shape::of(world);l.size=std::max(1,outing_.size);l.team_hp=team_hp(l.shape);l.strength=power_.dps()*l.size*double(l.team_hp);
+        l.shape=Shape::of(world);
+        if(fight_&&fight_->hp_max>0){l.shape.hp_max=fight_->hp_max;l.shape.effects=fight_->effects;}   // chết là mất buff: lấy lúc đang đánh
+        l.hp_same=l.hp_plain=l.shape.hp_max;
+        l.size=std::max(1,outing_.size);l.team_hp=team_hp(l.shape);l.strength=power_.dps()*l.size*double(l.team_hp);
         if(!fight_){fight_=Fight{};fight_->task=q.id;fight_->monster=q.target_id;fight_->start=outing_.engaged_at;fight_->hp_left=boss_.hp;}
         l.line=fight_line(*fight_,l.shape,power_.dps(),now,l.size,l.strength)+" why="+why+" attempt="+std::to_string(losses_.size()+1);
         fight_.reset();solo_db_=0;retry_due_=true;
@@ -103,8 +108,8 @@ class Pirate final : public DailyQuest {
         return sum+own.hp_max*(others-seen);   // chưa thấy máu của ai thì coi như bằng mình
     }
     void retry(const contracts::QuestDef& q,const ktmcore::session::World& world){
-        const auto now=Shape::of(world);const auto& last=losses_.back();const int size=std::max(1,outing_.size);
-        auto changed=last.shape.changes(now);
+        auto now=Shape::of(world);const auto last=measured(losses_.back(),now);const int size=std::max(1,outing_.size);
+        auto changed=last.changes(now);now.hp_max=last.hp_plain;
         if(size!=last.size)changed+=(changed.empty()?"":",")+std::string("size:")+std::to_string(last.size)+">"+std::to_string(size);
         std::cout<<"pirate=RETRY task="<<q.id<<" attempt="<<losses_.size()+1<<" changed="<<changed
                  <<" strength="<<whole(last.strength)<<">"<<whole(power_.dps()*size*double(team_hp(now)))<<"\n"<<std::flush;
@@ -161,9 +166,10 @@ class Pirate final : public DailyQuest {
         const Loss* last=nullptr;double top=0;
         for(const auto& l:losses_)if(l.min_level==range.first&&l.max_level==range.second){last=&l;top=std::max(top,l.strength);}
         if(!last)return n;
+        const auto lost=measured(*last,shape);
         const double enough=top*(1+double(config_->integer("pirate_stronger_percent"))/100);
-        const auto strength=[&](int size){return n.dps*size*size*double(shape.hp_max);};
-        if(n.dps>0&&strength(last->size)>=enough&&!last->shape.changes(shape).empty()){n.loss=last->size;return n;}
+        const auto strength=[&](int size){return n.dps*size*size*double(lost.hp_plain);};
+        if(n.dps>0&&strength(last->size)>=enough&&!lost.changes(shape).empty()){n.loss=last->size;return n;}
         for(n.loss=last->size+1;n.loss<=kMaxSquad&&strength(n.loss)<enough;)++n.loss;
         return n;
     }
@@ -390,6 +396,10 @@ class Pirate final : public DailyQuest {
     }
     void blows(const contracts::QuestDef* q,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& world,
                std::int64_t me,std::uint64_t now){
+        const auto body=[&]{
+            if(world.character.role.number(16)<=0)return;
+            auto s=Shape::of(world);fight_->hp_max=s.hp_max;fight_->effects=std::move(s.effects);
+        };
         const auto is_boss=[&](std::int64_t actor){
             const auto it=world.population.monsters.find(actor);
             return q&&(actor==boss_.actor||(it!=world.population.monsters.end()&&it->second&&it->second->number(11)==q->target_id));
@@ -404,14 +414,14 @@ class Pirate final : public DailyQuest {
                         fight_->start=now;fight_->hp_start=h.hp+h.amount;
                         if(!outing_.engaged)solo_db_=current()->db_id;
                     }
-                    fight_->dealt+=h.amount;
+                    fight_->dealt+=h.amount;body();
                 }
                 if(fight_&&h.target==fight_->actor){
                     fight_->hp_left=h.hp;
                     if(h.hp<=0&&!fight_->dead_at)fight_->dead_at=now;
                 }
             }else if(h.target==me&&h.source!=me&&fight_&&h.amount>0){
-                if(is_boss(h.source)){fight_->taken+=h.amount;fight_->taken_max=std::max(fight_->taken_max,h.amount);}
+                if(is_boss(h.source)){body();fight_->taken+=h.amount;fight_->taken_max=std::max(fight_->taken_max,h.amount);}
                 else fight_->taken_other+=h.amount;
             }
         }
@@ -618,6 +628,7 @@ public:
         const auto& world=*io.view.server_state;const auto now=io.now_ms;
         const auto* q=target();
         blows(q,ev,world,io.view.session.role_id,now);
+        if(!losses_.empty()){const auto now_shape=Shape::of(world);for(auto& l:losses_)l.measure(now_shape);}
         // Thua khi chưa đo được sức (chưa đủ hai đòn): lấy số đo đầu tiên có được làm mức đã thua.
         if(!losses_.empty()&&losses_.back().strength<=0)
             losses_.back().strength=power_.dps()*losses_.back().size*double(losses_.back().team_hp);
