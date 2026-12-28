@@ -7,6 +7,7 @@
 #include "../town.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <ktmcore/session/batch.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -77,6 +78,41 @@ struct QuestData final : Data {
     std::vector<c::ItemDef> items()const override{return {bottle};}
 };
 
+// KiemTheMobile#308: như trên, trùm 418 cấp 45 nên không đáng farm; map 59 còn quái 2025 vừa sức.
+struct FarmQuestData final : Data {
+    c::QuestDef task;std::vector<c::MonsterSpawn> mobs;
+    FarmQuestData(){
+        all_gates.push_back({6,1,{3000,1000},100,59,{1000,1000}});
+        task.id=254;task.min_level=1;task.max_level=150;task.accept_npc=task.finish_npc=11;task.accept_map=task.finish_map=6;
+        task.target=c::QuestTarget::kill_monster;task.target_map=59;task.target_id=418;task.target_count=1;task.reward.exp=1000;
+        c::MonsterSpawn x;x.map=59;x.monster=418;x.level=45;x.name="Vô Ưu Tử";x.ordinary=true;x.max_hp=1000;x.areas={{{1300,1000},100,1}};mobs.push_back(x);
+        x.monster=2025;x.level=20;x.name="Quái";x.areas={{{2600,1000},100,20}};mobs.push_back(x);
+    }
+    const c::QuestDef* quest(int id)const override{return id==task.id?&task:nullptr;}
+    std::vector<int> main_line()const override{return {task.id};}
+    std::vector<c::MonsterSpawn> spawns(int m)const override{std::vector<c::MonsterSpawn> o;for(auto& x:mobs)if(x.monster==m)o.push_back(x);return o;}
+    std::vector<c::MonsterSpawn> map_spawns(int m)const override{return m==59?mobs:std::vector<c::MonsterSpawn>{};}
+};
+// KiemTheMobile#316: 398 đã xong, nhiệm vụ chính kế tiếp (399) đòi cấp 60.
+struct LevelData final : Data {
+    std::map<int,c::QuestDef> tasks;
+    LevelData(){c::QuestDef q;q.id=398;q.min_level=50;q.max_level=150;q.next=399;q.accept_npc=q.finish_npc=11;q.accept_map=q.finish_map=6;
+        q.target=c::QuestTarget::talk;tasks[398]=q;q.id=399;q.prev=398;q.next=0;q.min_level=60;tasks[399]=q;}
+    const c::QuestDef* quest(int id)const override{const auto it=tasks.find(id);return it==tasks.end()?nullptr:&it->second;}
+    std::vector<int> main_line()const override{return {398,399};}
+};
+// KiemTheMobile#338: một món thức ăn, một tiệm ở map 6 bán bằng bạc khóa.
+struct ShopData final : Data {
+    c::ItemDef food;c::ShopOffer offer;
+    ShopData(){
+        food.id=128;food.genre=17;food.buff=100020;food.consumed=true;food.stack=5;food.price=20;food.effects={{"lifegrow_v",15,1800000}};
+        offer.map=6;offer.npc=11;offer.shop=offer.tab=201;offer.offer=821;offer.item=128;offer.price=20;offer.currency="bound_silver";offer.selections={31};
+    }
+    std::vector<c::ShopOffer> offers(int item)const override{return item==food.id?std::vector{offer}:std::vector<c::ShopOffer>{};}
+    const c::ItemDef* item(int id)const override{return id==food.id?&food:nullptr;}
+    std::vector<c::ItemDef> items()const override{return {food};}
+};
+
 // Config hành vi thật: schema và mặc định của repo, cộng lớp bot tùy chọn.
 static std::filesystem::path g_config;
 static std::string slurp(const std::filesystem::path& p){std::ifstream in(p,std::ios::binary);std::ostringstream t;t<<in.rdbuf();return t.str();}
@@ -133,7 +169,7 @@ struct Rig {
     Counts outfit,craft;Fake army,pirate,train;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
-    std::uint64_t now=1000;unsigned sent=0;std::vector<int> commands;
+    std::uint64_t now=1000;unsigned sent=0;std::vector<int> commands;std::vector<s::Frame> frames;
     std::unique_ptr<c::Brain> brain;
     explicit Rig(const std::string& extra="",bool train_on=true,bool real=false,std::shared_ptr<const c::GameData> given={}){
         g::brain_detail::Children children;
@@ -167,7 +203,8 @@ struct Rig {
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
         const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
-        const c::Send send=[this](int command,std::span<const std::uint8_t>){++sent;commands.push_back(command);return true;};
+        const c::Send send=[this](int command,std::span<const std::uint8_t> body){
+            ++sent;commands.push_back(command);frames.push_back({command,s::Bytes(body.begin(),body.end())});return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);
     }
@@ -316,6 +353,96 @@ int main(int argc,char** argv){try{
         bottles(0);beat(1);die();bottles(5);beat(100);
         check(r.brain->activity()=="pirate"&&log.count("main-power=REFUSE")==2&&log.count("main-power=RETRY")==1,say("chết nữa: để lại, dù lần này cũng hết bình"));
         role.set(5,I(26));r.pirate.ready=false;beat(4);check(r.brain->activity()==main&&log.count("main-power=RETRY")==2,say("lên cấp, không còn việc khác để đo sức: quay lại"));
+    }
+    {   // KiemTheMobile#308: để lại trùm, không còn gì nâng, không còn việc khác: train thật ra bãi quái vừa sức, lên cấp thì quay lại đánh trùm.
+        Rig r("",true,true,std::make_shared<FarmQuestData>());Log log;auto& world=r.receiver.world;auto& role=world.character.role;r.receiver.context.active=true;
+        r.schema=*s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}},{"sprite_stop_move","int int int long int int",{}},{"cs_spr_use_goods","int *int",{}},
+            {"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},{"skill_result","int int int int int",{}}});
+        r.brain->set_behavior_config(behavior(R"({"activity_train":true,"army_craft":false,"food_buy":false,"potion":false,"loot":false})"));
+        r.at(59,1000,1000);
+        role.fields.emplace_back(26,s::Value{s::List{s::Value{s::Object{{1,{I(33)}},{2,{I(254)}},{3,{I(0)}}}}}});
+        const auto message=[&](int command,const char* layout,s::Object fields){
+            auto body=s::encode_message(r.schema,layout,fields);check(bool(body),layout);const s::Frame frame{command,*body};
+            const auto ev=world.receive(frame,r.schema,true,I(r.now));r.with([&](c::GameIo& io){r.brain->observe(frame,ev,io);return 0;});};
+        std::map<int,int> hits,kills;std::size_t seen=0;I next=100;bool boss_here=true;
+        const auto mob=[&](I id,int code,int x,int y,I hp){world.population.monsters[id]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{id}},{6,{I(x)}},{7,{I(y)}},{9,{hp}},{11,{I(code)}},{12,{I(2)}}});};
+        const auto beat=[&](int n){for(int i=0;i<n;++i){
+            auto& all=world.population.monsters;const auto x=role.number(13);const bool field=role.number(12)==59;
+            // Server chỉ gửi quái trong tầm nhìn: trùm ở 1300, quái thường ở 2600.
+            if(!field||std::abs(x-1300)>780)all.erase(7);else if(boss_here&&!all.contains(7))mob(7,418,1300,1000,1000);
+            const bool farm=std::any_of(all.begin(),all.end(),[](const auto& e){return e.second->number(11)==2025;});
+            if(!field||std::abs(x-2600)>780)std::erase_if(all,[](const auto& e){return e.second->number(11)==2025;});
+            else if(!farm){++next;mob(next,2025,2600,1000,1000);}
+            (void)r.tick();
+            for(;seen<r.frames.size();++seen){
+                if(r.frames[seen].command!=45009)continue;
+                const auto row=s::decode_message(r.schema,"c2_g_use_skill",r.frames[seen].body,{1});check(bool(row),"gói đánh");
+                const I target=ktmcore::state::Entity(*row).number(3);const auto it=all.find(target);if(it==all.end())continue;
+                const int code=int(it->second->number(11));++hits[code];
+                const I hp=it->second->number(9)-200;it->second->set(9,hp);
+                message(45009,"g2_c_use_skill_result",{{1,{I(19)}}});
+                message(45014,"skill_result",{{1,{I(17)}},{2,{target}},{3,{I(4)}},{4,{I(200)}},{5,{hp}}});
+                if(hp<=0){++kills[code];all.erase(target);if(code==418)boss_here=false;}
+            }
+        }};
+        const auto say=[&](const std::string& what){return what+" | "+r.brain->activity()+" | "+r.brain->status().reason+" | trùm "+std::to_string(hits[418])+" quái "+std::to_string(hits[2025])+"\n"+log.text.str();};
+        const auto see=[&]{r.with([&](c::GameIo& io){r.brain->observe({166,{}},{},io);return 0;});};
+        see();for(int i=0;i<60&&hits[418]<2;++i)beat(1);
+        check(hits[418]>=2&&r.brain->activity()=="main_quest",say("đang đánh trùm"));
+        role.set(16,I(0));see();beat(3);role.set(16,I(100));see();if(const auto it=world.population.monsters.find(7);it!=world.population.monsters.end())it->second->set(9,I(1000));
+        const auto fought=hits[418];
+        for(int i=0;i<600&&kills[2025]<5;++i)beat(1);
+        check(log.count("main-power=SHELVE")==1&&r.brain->activity()=="train"&&log.count("train=SPOT map=59 monster=2025")==1,say("để lại trùm, đi farm quái vừa sức"));
+        check(kills[2025]>=5&&hits[418]==fought&&log.count("main-power=RETRY")==0,say("đang farm, chưa mạnh lên: không đánh lại trùm"));
+        check(r.brain->status().reason.find("chờ đủ sức đánh")!=std::string::npos,say("nói rõ đang chờ đủ sức"));
+        role.set(5,I(26));for(int i=0;i<600&&!kills[418];++i)beat(1);
+        check(log.count("main-power=RETRY")==1&&log.count("changed=level:25>26")>=1,say("lên cấp thì được đánh lại"));
+        check(r.brain->activity()=="main_quest"&&kills[418]==1,say("tự quay lại nhiệm vụ và hạ trùm"));
+    }
+    {   // KiemTheMobile#316: cấp 55, nhiệm vụ kế tiếp đòi cấp 60. Thứ tự mặc định: chính tuyến, Nghĩa Quân, Hải Tặc; farm sau cùng. Đủ cấp thì tự về chính tuyến.
+        Rig r("",true,false,std::make_shared<LevelData>());Log log;auto& role=r.receiver.world.character.role;role.set(5,I(55));
+        role.fields.emplace_back(61,s::Value{s::List{s::Value{s::Object{{1,{I(0)}},{2,{I(398)}}}}}});
+        r.brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_pirate":true,"activity_train":true,"food_buy":false,"potion":false})"));
+        const auto beat=[&](int n){for(int i=0;i<n;++i)(void)r.tick();};
+        const auto say=[&](const std::string& what){return what+" | "+r.brain->activity()+" | "+r.brain->status().reason+"\n"+log.text.str();};
+        beat(20);check(r.brain->activity()=="army"&&r.army.ticks>=15&&r.pirate.ticks==0&&r.train.ticks==0,say("chưa đủ cấp: làm Nghĩa Quân"));
+        r.army.ready=false;beat(20);check(r.brain->activity()=="pirate"&&r.train.ticks==0,say("hết Nghĩa Quân: Hải Tặc"));
+        r.pirate.ready=false;beat(20);check(r.brain->activity()=="train"&&r.train.ticks>=15,say("hết cả: farm"));
+        r.train.ready=false;beat(20);check(r.brain->activity().empty()&&r.brain->status().reason=="next task conditions not met",say("không còn việc nào: vẫn nói vì sao chờ"));
+        r.army.ready=r.pirate.ready=r.train.ready=true;beat(5);check(r.brain->activity()=="army",say("có việc lại thì làm"));
+        const auto before=log.count("activity=");role.set(5,I(60));beat(3);
+        check(r.brain->activity()=="main_quest"&&!r.army.active,say("đủ cấp: tự quay lại chính tuyến"));
+        const auto army=r.army.ticks,sent=r.sent;beat(10);
+        check(r.brain->activity()=="main_quest"&&log.count("activity=")==before+1&&r.army.ticks==army&&r.sent>=sent&&r.sent>0,say("ở lại chính tuyến, không đổi qua đổi lại"));
+    }
+    {   // KiemTheMobile#338: đang săn, hết thức ăn. Không tiền thì không đi mua, việc đang làm vẫn chạy; có tiền thì đi mua.
+        Rig r("",true,false,std::make_shared<ShopData>());Log log;auto& role=r.receiver.world.character.role;role.set(41,I(0));role.set(7,I(0));
+        r.brain->set_behavior_config(behavior(R"({"activity_army":true,"potion":false})"));
+        const auto beat=[&](int n){for(int i=0;i<n;++i)(void)r.tick();};
+        beat(200);
+        check(r.army.ticks>=190&&r.sent==0&&log.count("main-supply=QUEUED")==0,"2 phút không tiền: Nghĩa Quân vẫn chạy "+std::to_string(r.army.ticks)+"/200 nhịp\n"+log.text.str());
+        role.set(41,I(1000));for(int i=0;i<200&&!log.count("main-supply=QUEUED");++i)beat(1);
+        check(log.count("main-supply=QUEUED task=254 item=128 npc=11")==1,"có tiền: đi mua thức ăn\n"+log.text.str());
+        // Tới tiệm thì hết sạch tiền: Buyer bỏ lần mua sau reply_ms, việc kia được làm tiếp.
+        r.schema=*s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}},{"sprite_stop_move","int int int long int int",{}},{"cs_spr_use_goods","int *int",{}},
+            {"gift","int int int",{}},{"c2_g_lua_npcdialog","int int int gift %text",{}}});
+        r.receiver.context.active=true;auto& world=r.receiver.world;world.population.residents[901]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(901)}},{2,{I(11)}},{5,{I(1500)}},{6,{I(1000)}}});
+        std::size_t seen=r.commands.size();const auto had=r.army.ticks;
+        const auto see=[&](int command,const ktmcore::session::WorldEvent& ev){r.with([&](c::GameIo& io){r.brain->observe({command,{}},ev,io);return 0;});};
+        for(int i=0;i<200;++i){
+            beat(1);
+            for(;seen<r.commands.size();++seen){
+                if(r.commands[seen]==50004){
+                    world.dialog.open({{5,901,{}},{{-31},{}},{},false,{}});
+                    ktmcore::session::WorldEvent ev;ev.dialog_row=s::Object{{1,{I(5)}},{2,{I(901)}},{4,s::Value{s::Object{{-31,s::Value{std::string("Cửa hàng")}}}}}};see(50005,ev);
+                }else if(r.commands[seen]==50006){
+                    role.set(41,I(0));
+                    world.shop.open({{2,{I(201)}},{3,s::Value{s::List{s::Value{s::Object{{1,{I(821)}},{2,{I(128)}}}}}}},{4,{I(0)}},{5,{I(0)}}});see(50032,{});
+                }
+            }
+        }
+        check(log.count("main-supply=GIVE-UP item=128 reason=insufficient money")==1&&!std::count(r.commands.begin(),r.commands.end(),128),"tới tiệm hết tiền: bỏ lần mua, ghi lý do, không gửi lệnh mua\n"+log.text.str());
+        check(r.army.ticks>=had+100,"mua hụt: quay lại việc đang làm, "+std::to_string(r.army.ticks-had)+"/200 nhịp\n"+log.text.str());
     }
     std::cout<<"gameplay-too-strong=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-too-strong=FAIL "<<e.what()<<"\n";return 1;}}
