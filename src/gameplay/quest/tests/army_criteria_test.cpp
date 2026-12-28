@@ -84,7 +84,7 @@ struct MockMover final : g::Mover {
 struct MockHunter final : g::Hunter {
     std::vector<g::HuntGoal> goals;unsigned stops=0;bool accept=true;
     std::optional<g::TooStrong> strong;   // quá sức (KiemTheMobile#298); đánh thử thì nhận lại
-    bool hunt(const g::HuntGoal& h)override{if(h.trial)strong.reset();if(accept&&!strong)goals.push_back(h);return accept&&!strong;}
+    bool hunt(const g::HuntGoal& h)override{if(h.trial||(strong&&(strong->party>1||strong->monster!=h.monster)))strong.reset();if(accept&&!strong)goals.push_back(h);return accept&&!strong;}
     std::optional<g::TooStrong> too_strong()const override{return strong;}
     void stop()override{++stops;}
     std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
@@ -506,6 +506,22 @@ int main(){try{
         r.army->set_power(power(25,true));
         check(r.army->status().reason.starts_with("Để lại")&&r.army->status().reason.find("hạ bot")!=std::string::npos,"câu cho người đọc: "+r.army->status().reason);
         check(r.tick_until_sent(0)&&r.sent.back()==50004&&r.hunter.goals.size()==1,"không đánh lại, về NPC theo army_unfit");
+    }
+    // Đang săn dở thì chính tuyến đi hạ trùm cùng đội rồi thua (KiemTheMobile#318, chạy thật 28/12): trùm đó không phải quái của nhiệm vụ này.
+    for(const auto why:{g::PowerWhy::slow,g::PowerWhy::defeat}){
+        Rig r(data(),"",8,205,200,active(77,7000,0));r.army->set_power(power(25,true));
+        for(int i=0;i<6&&r.hunter.goals.empty();++i)(void)r.tick();
+        strong(r,1);r.hunter.strong->monster=437;r.hunter.strong->party=5;r.hunter.strong->why=why;
+        r.with([&](c::GameIo& io){r.army->observe({166,{}},{},io);return 0;});
+        for(int i=0;i<6&&r.hunter.goals.size()<2;++i)(void)r.tick();
+        check(!r.army->power_need()&&r.ready()&&r.sent.empty(),"đội thua trùm: không để lại, không hủy nhiệm vụ Nghĩa Quân");
+        check(r.hunter.goals.size()==2&&r.hunter.goals[1].monster==2222,"săn tiếp quái của nhiệm vụ");
+    }
+    {   // Trận theo đội với đúng loại quái này cũng không nói gì về sức một mình.
+        Rig r(data(),"",8,205,200,active(77,7000,0));r.army->set_power(power(25,true));
+        for(int i=0;i<6&&r.hunter.goals.empty();++i)(void)r.tick();
+        strong(r,1);r.hunter.strong->party=5;for(int i=0;i<6&&r.hunter.goals.size()<2;++i)(void)r.tick();
+        check(!r.army->power_need()&&r.hunter.goals.size()==2,"trận theo đội: săn tiếp");
     }
     {   // army_unfit = skip: giữ nhiệm vụ; mạnh lên và tính ra vừa sức thì đánh lại ngay, không chờ army_recheck_ms.
         Rig r(data(),R"("army_unfit":"skip")",8,205,200,active(77,7000,0));r.army->set_power(power(25,false));

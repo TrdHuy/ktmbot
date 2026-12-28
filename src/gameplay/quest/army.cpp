@@ -54,22 +54,28 @@ class Army final : public DailyQuest {
         if(!cancels_today_||!cancel_limit_)return {};
         return *cancels_today_<*cancel_limit_?std::optional<int>(0):streak_;
     }
+    // Hunter dùng chung với chính tuyến: con quá sức trong trận theo đội, hay con của việc khác, không phải của nhiệm vụ này (KiemTheMobile#318).
+    [[nodiscard]] std::optional<TooStrong> too_strong(const contracts::QuestDef& q)const{
+        auto strong=ports_.hunter.too_strong();
+        if(strong&&(strong->party>1||strong->monster!=q.target_id))strong.reset();
+        return strong;
+    }
     // Làm mục tiêu của nhiệm vụ đang dở. Trả lý do khi không làm được; rỗng khi đã giao việc hoặc đang chờ tiến độ.
     std::string work(GameIo& io,const contracts::QuestDef& q,const Active& a,TickResult& result){
         const auto why="army "+std::to_string(q.id);
         switch(q.target){
         case QuestTarget::kill_monster:case QuestTarget::monster_drop: {
-            const auto give_way=[&]{wall_.refuse(q.id,*data_,*ports_.hunter.too_strong());release_hunter();result=TickResult::idle;return std::string();};
+            const auto give_way=[&]{wall_.refuse(q.id,*data_,*too_strong(q));release_hunter();result=TickResult::idle;return std::string();};
             if(wall_.upgrading()){result=TickResult::idle;return {};}
             if(wall_.stopped())return wall_.reason();   // đã nâng hết cỡ: như nhiệm vụ không làm được
-            if(hunting_&&ports_.hunter.too_strong())return give_way();
+            if(hunting_&&too_strong(q))return give_way();
             const bool drop=q.target==QuestTarget::monster_drop;
             if(drop&&q.target_item<=0)return "nhiệm vụ "+std::to_string(q.id)+" rơi đồ thiếu vật phẩm mục tiêu";
             HuntGoal h{q.target_map>0?q.target_map:0,q.target_id,drop?0:q.target_count,drop?q.target_item:0,
                        drop?q.target_count:0,why};
             h.trial=wall_.trial(q.id);
             if(!ports_.hunter.hunt(h)){
-                if(ports_.hunter.too_strong())return give_way();
+                if(too_strong(q))return give_way();
                 const auto reason=ports_.hunter.status().reason;
                 // Đã săn được mà giờ không săn được (mọi bãi đang bị chắn đòn): tạm thôi rồi thử lại, chưa hủy. Thử lại vẫn không thêm con
                 // nào thì mới là nhiệm vụ không làm được.
@@ -206,10 +212,10 @@ public:
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         DailyQuest::observe(frame,ev,io);
         if(!io.view.server_state)return;
-        const auto strong=ports_.hunter.too_strong();
+        const auto* a=current();const auto* q=a?quest_of(a->task_id):nullptr;
+        const auto strong=q?too_strong(*q):std::nullopt;
         const bool fell=strong&&strong->why==PowerWhy::defeat&&hunting_&&!releasing_&&!wall_.stopped();   // bot chết lúc đang săn (KiemTheMobile#308)
         if(!wall_.task()&&!fell)return;
-        const auto* a=current();const auto* q=a?quest_of(a->task_id):nullptr;
         const bool enough=q&&a&&complete(*q,*a);
         if(wall_.task())wall_.follow(a?a->task_id:0,enough);
         if(fell&&q&&!enough){wall_.refuse(q->id,*data_,*strong);release_hunter();}
