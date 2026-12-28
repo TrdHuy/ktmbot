@@ -5,6 +5,7 @@
 #include <climits>
 #include <cmath>
 #include <iostream>
+#include <utility>
 
 namespace ktmbot::gameplay::quest {
 namespace {
@@ -182,8 +183,6 @@ void BossTrip::start(const GameIo& io){
     trip_={};trip_.gathering=true;trip_.until=m?m->until:now;
     const auto* fight=wall_.shelved();
     trip_.helper=!fight;
-    std::cout<<"main-party=SEEK task="<<(fight?wall_.task():0)<<" monster="<<(fight?fight->monster:0)<<" need="
-             <<(fight?need({*fight,0,{}},{}):0)<<" until="<<trip_.until<<" name="<<(fight?wall_.name():std::string())<<"\n"<<std::flush;
 }
 void BossTrip::form(const GameIo& io,const SquadView& squad){
     trip_.gathering=false;trip_.formed=true;trip_.formed_at=io.now_ms;trip_.leader=leader_of(io,squad).id;
@@ -211,8 +210,12 @@ const char* BossTrip::over(const GameIo& io,const SquadView& squad,bool on)const
 TickResult BossTrip::gather(GameIo& io,const SquadView& squad){
     const auto now=io.now_ms;const auto& role=io.view.server_state->character.role;
     const auto* fight=wall_.shelved();
-    const auto count=std::to_string(squad.in_team?squad.members.size():1);
-    reason_=(fight?"Tìm đội hạ "+who({*fight,0,wall_.name()})+": có "+count+" người, cần "+std::to_string(need({*fight,0,{}},{})):
+    const int have=squad.in_team?int(squad.members.size()):1,want=fight?need({*fight,0,{}},{}):0;
+    if(have!=std::exchange(trip_.have,have))   // dashboard đọc dòng này: đang tìm đội cho trùm nào, có mấy người, cần mấy
+        std::cout<<"main-party=SEEK task="<<(fight?wall_.task():0)<<" monster="<<(fight?fight->monster:0)<<" need="<<want<<" have="<<have
+                 <<" until="<<trip_.until<<" name="<<(fight?wall_.name():std::string())<<"\n"<<std::flush;
+    const auto count=std::to_string(have);
+    reason_=(fight?"Tìm đội hạ "+who({*fight,0,wall_.name()})+": có "+count+" người, cần "+std::to_string(want):
              "Tìm đội để đi giúp: có "+count+" người")+". Gom thêm "+std::to_string(minutes(trip_.until>now?trip_.until-now:0))+" phút.";
     const auto to=spot(io);
     if(!to){disband("alone",now);return TickResult::idle;}

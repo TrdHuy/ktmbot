@@ -268,7 +268,7 @@ const blockedText = bot => bot.blocked ? el('span', {class: 'muted warn', textCo
 const farmText = bot => {
   if (!bot.training) return null;
   const t = bot.train, map = t && (names.maps[t.map] || `map ${t.map}`).trim();
-  const text = !t ? 'Đang train' : !t.elite ? `Farm quái cấp ${t.level} lấy kinh nghiệm.`
+  const text = !t ? 'Đang train' : !t.elite ? `Farm quái cấp ${t.level} lấy kinh nghiệm: ${map}, bãi ${t.area}.`
     : `Farm Tinh Anh: ${map}, quái cấp ${t.level}, bãi ${t.area}.${t.limit ? ` Bình hôm nay ${t.bottles}/${t.limit}.` : ''}`;
   return el('span', {class: 'muted', textContent: text});
 };

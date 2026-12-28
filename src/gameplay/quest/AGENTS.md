@@ -610,7 +610,7 @@ bỏ qua giờ hẹn kia. Hai hoạt động có hai `Squad` riêng, nên không
 - Thua: "Đội 4 người cần 2 phút 40 giây để hạ Vô Ưu Tử (418), tối đa 2 phút. Chờ đội đông hoặc mạnh hơn."
 
 ```
-main-party=SEEK task=254 monster=418 need=4 until= name=Vô Ưu Tử
+main-party=SEEK task=254 monster=418 need=4 have=2 until= name=Vô Ưu Tử   (ghi lại mỗi khi số người đổi)
 main-party=SQUAD size= leader= levels= role=stuck|help
 main-party=LEAD task= monster= need= size= round=first|second name=
 main-party=RALLY present= size=

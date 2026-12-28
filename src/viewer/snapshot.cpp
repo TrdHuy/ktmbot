@@ -36,6 +36,25 @@ std::vector<std::uint8_t> inflate_prefix(std::span<const std::uint8_t> body) {
     return out;
 }
 
+// Giải hết body nén; rỗng khi hỏng hoặc dài hơn limit.
+std::vector<std::uint8_t> inflate_all(std::span<const std::uint8_t> body, std::size_t limit) {
+    std::vector<std::uint8_t> out;
+    z_stream z{};
+    if (inflateInit(&z) != Z_OK) return {};
+    z.next_in = const_cast<Bytef*>(body.data());
+    z.avail_in = static_cast<uInt>(body.size());
+    int rc = Z_OK;
+    while (rc == Z_OK && out.size() < limit) {
+        out.resize(std::max<std::size_t>(out.size() * 2, kPrefix));
+        z.next_out = out.data() + z.total_out;
+        z.avail_out = static_cast<uInt>(out.size() - z.total_out);
+        rc = inflate(&z, Z_NO_FLUSH);
+    }
+    out.resize(z.total_out);
+    inflateEnd(&z);
+    return rc == Z_STREAM_END ? out : std::vector<std::uint8_t>{};
+}
+
 bool varint(std::span<const std::uint8_t> data, std::size_t& at, std::uint64_t& value) {
     value = 0;
     for (int shift = 0; shift < 64 && at < data.size(); shift += 7) {
@@ -227,6 +246,61 @@ void Snapshot::begin(Record role) {
     constexpr std::size_t header = 11;  // [u8 loại][u32 độ dài] rồi [u32 độ dài][u16 command]
     if (role->size() > header) own_ = proto_int(std::span(*role).subspan(header), 1).value_or(0);
     role_ = std::move(role);
+}
+
+// Bản ghi 104: [u8 loại][u32 độ dài][u32 độ dài khung][u16 command][body]. Body nén zlib thì giải ra, sửa rồi nén lại.
+void Snapshot::set_skill_bar(std::span<const std::uint8_t> bar) {
+    constexpr std::size_t header = 11, max_body = 8u << 20, max_bar = 1024;
+    constexpr int kBar = 30;  // RoleData.MainQuickBarKeys
+    if (!role_ || role_->size() <= header || bar.size() > max_bar) return;
+    std::span<const std::uint8_t> body = std::span(*role_).subspan(header);
+    const bool packed = zlib_header(body);
+    std::vector<std::uint8_t> plain;
+    if (packed) {
+        plain = inflate_all(body, max_body);
+        if (plain.empty()) return;
+        body = plain;
+    }
+    std::vector<std::uint8_t> out;
+    out.reserve(body.size() + bar.size() + 8);
+    for (std::size_t at = 0; at < body.size();) {
+        const auto start = at;
+        std::uint64_t tag = 0, value = 0;
+        if (!varint(body, at, tag)) return;
+        const auto left = [&] { return body.size() - at; };
+        switch (tag & 7) {
+        case 0: if (!varint(body, at, value)) return; break;
+        case 1: if (left() < 8) return; at += 8; break;
+        case 2: if (!varint(body, at, value) || value > left()) return; at += value; break;
+        case 5: if (left() < 4) return; at += 4; break;
+        default: return;  // không hiểu 104 thì giữ nguyên
+        }
+        if ((tag >> 3) != kBar) out.insert(out.end(), body.begin() + std::ptrdiff_t(start), body.begin() + std::ptrdiff_t(at));
+    }
+    const auto put = [&](std::uint64_t v) {
+        for (; v > 127; v >>= 7) out.push_back(std::uint8_t(v & 127) | 128);
+        out.push_back(std::uint8_t(v));
+    };
+    put(std::uint64_t(kBar) << 3 | 2);
+    put(bar.size());
+    out.insert(out.end(), bar.begin(), bar.end());
+    if (packed) {
+        uLongf size = compressBound(static_cast<uLong>(out.size()));
+        std::vector<std::uint8_t> small(size);
+        if (compress(small.data(), &size, out.data(), static_cast<uLong>(out.size())) != Z_OK) return;
+        small.resize(size);
+        out = std::move(small);
+    }
+    auto record = std::make_shared<std::vector<std::uint8_t>>(role_->begin(), role_->begin() + header);
+    const auto length = [&](std::size_t at, std::size_t v) {
+        for (int i = 0; i < 4; ++i) (*record)[at + std::size_t(i)] = std::uint8_t(v >> (8 * i));
+    };
+    length(1, out.size() + 6);
+    length(5, out.size() + 2);
+    record->insert(record->end(), out.begin(), out.end());
+    bytes_ += record->size() - role_->size();
+    role_ = std::move(record);
+    trim();
 }
 
 // Khung trạng thái ở lại: chỉ phần sau lần vào map trước bị thay.
