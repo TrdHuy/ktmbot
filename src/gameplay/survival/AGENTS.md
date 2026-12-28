@@ -35,8 +35,14 @@ báo. Cấp, kinh nghiệm, bạc, túi, tiến độ đổi trong lúc chờ th
 
 Hết hạn chờ trong phiên (KiemTheMobile#283), không dừng bot: ăn, uống thì đếm món trong túi; mất một là đã dùng, còn nguyên là server
 từ chối, dùng lại. Hồi sinh, ngồi thì để bộ não đối chiếu theo máu, nhịp sau tính lại (hồi sinh trong `revive_max`, `revive_per_hour`).
-Lần đầu thử lại ngay ở nhịp kế; vẫn không được thì mỗi lần nghỉ thêm một hạn chờ, trong lúc nghỉ bot đánh tiếp. Biên nhận
+Vẫn không được thì mỗi lần nghỉ thêm một hạn chờ, trong lúc chờ và nghỉ bot đánh tiếp. Biên nhận
 mâu thuẫn trước hạn, gửi hỏng, đổi phiên vẫn dừng.
+
+Không dùng thừa món khi server làm lệnh muộn hơn hạn chờ (`server_passed.hpp`): món còn nguyên lúc hết hạn chưa phải là server đã bỏ lệnh, nên
+chưa dùng món khác. GameServer xử lý gói của một kết nối lần lượt, có trả lời cho gói gửi sau lệnh thì lệnh đã xong hoặc đã bị bỏ. Trả lời ping
+(613) không ghi của ping nào, nên chờ lần trả lời thứ ba sau lệnh (khoảng 4 giây khi server bình thường); server làm rơi trả lời ping thì
+chờ nhịp tim (23) thứ ba. Món bị trừ trong lúc chờ là đã dùng. Kết quả ghi ở log `main-step=LATE ... kind=food consumed=` và
+`combat-potion=LATE ... consumed=`. Không áp cho vật phẩm có script, vì server chạy script ở luồng khác.
 
 ## Hồi sinh, thuốc, thức ăn từ dữ liệu server (contract B4)
 
