@@ -280,6 +280,58 @@ void test_refused_portal_keeps_map() {
     CHECK(snap.size() == 2 && snap.back().body() == map_change(27, -1));                      // qua cổng thật thì sang map mới
 }
 
+// KiemTheMobile#336: server không báo lại 45002. Bot học chiêu mới rồi xếp thanh, người mở trang sau phải thấy thanh mới dù bot chưa đăng nhập lại.
+void test_skill_bar_updates_role() {
+    const auto field = [](int number, const std::string& value) {
+        Bytes b;
+        for (unsigned v = unsigned(number) << 3 | 2; ; v >>= 7) { b.push_back(std::uint8_t(v < 128 ? v : (v & 127) | 128)); if (v < 128) break; }
+        b.push_back(std::uint8_t(value.size()));
+        b.insert(b.end(), value.begin(), value.end());
+        return b;
+    };
+    const auto join = [](std::vector<Bytes> parts) { Bytes b; for (auto& p : parts) b.insert(b.end(), p.begin(), p.end()); return b; };
+    const Bytes id{8, 42}, name = field(2, "bot"), quest = field(26, std::string(100, 'q'));
+    const auto old_bar = field(30, "59|-1"), new_bar = field(30, "59|62"), human = field(30, "62|-1|59");
+    const auto packed = [](const Bytes& b) {
+        uLongf n = compressBound(uLong(b.size())); Bytes out(n);
+        if (compress(out.data(), &n, b.data(), uLong(b.size())) != Z_OK) throw std::runtime_error("nén");
+        out.resize(n); return out;
+    };
+    const auto unpacked = [](const Bytes& b) {
+        uLongf n = 65536; Bytes out(n);
+        if (uncompress(out.data(), &n, b.data(), uLong(b.size())) != Z_OK) throw std::runtime_error("giải nén");
+        out.resize(n); return out;
+    };
+    for (const bool zip : {false, true}) {
+        auto hub = make_feed_hub(FeedOptions{});
+        auto feed = hub->open("bot-a");
+        const auto role = join({id, name, old_bar, quest});
+        const auto body = [&] { const auto snap = snapshot_of(*hub, "bot-a"); return snap.empty() ? Bytes{} : zip ? unpacked(snap[0].body()) : snap[0].body(); };
+        feed->frame(Direction::server_to_bot, 104, zip ? packed(role) : role);
+        feed->frame(Direction::server_to_bot, 700, text("npc"));
+        CHECK(body() == role);
+        Client watching(hub->port(), "WATCH bot-a\n");
+        CHECK(run(*hub, [&] { return watching.live(); }, {&watching}));
+        const auto before = watching.records.size();
+        feed->frame(Direction::bot_to_server, 45002, text("59|62"));
+        CHECK(body() == join({id, name, quest, new_bar}));
+        CHECK(watching.records.size() == before);                       // gói này không phát cho ai
+        feed->frame(Direction::bot_to_server, 45002, text("62|-1|59"));   // người điều khiển tự xếp
+        CHECK(body() == join({id, name, quest, human}));
+        const auto snap = snapshot_of(*hub, "bot-a");
+        CHECK(snap.size() == 2 && snap[0].command() == 104 && snap[1].command() == 700);
+        feed->frame(Direction::bot_to_server, 45002, filled(5000, 'x'));   // quá dài: giữ thanh cũ
+        CHECK(body() == join({id, name, quest, human}));
+    }
+    // 104 lạ thì giữ nguyên, không hỏng kênh xem.
+    auto hub = make_feed_hub(FeedOptions{});
+    auto feed = hub->open("bot-a");
+    feed->frame(Direction::server_to_bot, 104, filled(100, 1));
+    feed->frame(Direction::bot_to_server, 45002, text("59|62"));
+    const auto snap = snapshot_of(*hub, "bot-a");
+    CHECK(snap.size() == 1 && snap[0].body() == filled(100, 1));
+}
+
 void test_slow_viewer() {
     FeedOptions o;
     o.max_viewer_backlog_bytes = 64 * 1024;
@@ -585,6 +637,7 @@ int main() {
     test_allowlist();
     test_snapshot_limit();
     test_refused_portal_keeps_map();
+    test_skill_bar_updates_role();
     test_slow_viewer();
     test_offline_and_other_bot();
     test_reconnect_gap();

@@ -25,6 +25,8 @@ không phình theo thời gian online, đọc khóa như client ktmcli:
   xóa mọi khung của món đó; nếu món có 130 trong ảnh chụp thì bỏ luôn khung rời túi, nếu không thì giữ nó.
 - 163 (`kết quả:role:món:cấp cường hóa:khóa`): theo id món (trường thứ ba), giữ bản mới nhất, rời ảnh chụp cùng món.
 - 237 (cả túi) xóa mọi khung đồ trước nó (130, 131, 163, 174, 428, 237 cũ).
+- 45002 (thanh kỹ năng, bot hoặc người điều khiển gửi lên): server không báo lại, nên thân gói được ghi vào trường 30 của 104
+  trong ảnh chụp (#336). Gói này không phát cho người xem.
 
 ### Nhiệm vụ (#242)
 
