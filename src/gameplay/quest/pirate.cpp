@@ -605,6 +605,11 @@ public:
         }
         return !weak_since_||stronger(world);
     }
+    // Từ lúc vào đội tới lúc xong chuyến hoặc giải tán: việc đứng trước trong activity_order phải chờ (KiemTheMobile#363). Đã giải tán mà
+    // server chưa đưa ra khỏi đội thì không còn hẹn.
+    [[nodiscard]] bool meeting(const GameIo& io)const override{
+        return (outing_.gathering||outing_.formed)&&ready(io)&&party_on()&&ports_.squad->view(io).in_team;
+    }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         const auto db=[&]{const auto* a=current();return a?a->db_id:0;};
         const auto before=db();
