@@ -48,6 +48,8 @@ public:
     void clear();
     void begin(Record role);
     void enter_map(Record entry);
+    // Thanh kỹ năng vừa gửi lên server (thân gói 45002): ghi vào trường 30 của 104, vì server không báo lại (KiemTheMobile#336).
+    void set_skill_bar(std::span<const std::uint8_t> bar);
     // record là bản ghi loopback đã dựng cho khung này; command và body dùng để lấy khóa.
     void add(Direction direction, int command, std::span<const std::uint8_t> body, Record record);
 

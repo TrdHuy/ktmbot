@@ -545,6 +545,8 @@ public:
                 state_->publish(s, record);
                 return;
             }
+            // Thanh kỹ năng của bot hay của người điều khiển: không phát, chỉ sửa 104 để người mở trang sau thấy đúng.
+            if (direction == Direction::bot_to_server && s.active && command == 45002) s.snapshot.set_skill_bar(body);
             // Chỉ command trong danh sách cho phép; gói đăng nhập, chọn role luôn bị chặn dù cấu hình có ghi.
             if (direction != Direction::bot_to_server || !s.active || !state_->allowed.contains(command) ||
                 login_command(command) || command == 104 || command == 105)

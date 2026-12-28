@@ -66,6 +66,7 @@ private:
     struct Trip {
         bool gathering=false,formed=false,helper=false,won=false;
         std::uint64_t until=0,formed_at=0;
+        int have=0;                             // số người đã ghi ở dòng SEEK gần nhất
         std::int64_t leader=0;int handovers=0;
         std::optional<TeamPace> pace;
         // Lượt đội trưởng của mình

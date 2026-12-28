@@ -294,6 +294,11 @@ void trips(){
         Log log;Rig r(R"(,"boss_party":true,"boss_party_help_ms":600000)");helper(r);
         check(log.count("role=help")==1&&r.meeting(),"đang đi giúp");r.expect({"Đi cùng đội","3 người","Đã giúp","tối đa 10 phút"},"đi giúp");
         r.w.now+=11*minute;r.beat(2);check(r.squad.leaves==1&&log.count("main-party=DISBAND reason=help-limit\n")==1,"hết mức giúp");
+        // Bot giúp không giữ nhiệm vụ nào: trong chuyến vẫn báo Sống sót là đang săn, để nó ăn trước khi đánh; hết chuyến thì thôi.
+        Rig idle;idle.w.bind(55,400,400,s::List{},20);idle.beat(3);check(!idle.quest->focus(),"không có việc săn: không báo gì");
+        idle.w.now=36*minute;idle.beat(2);idle.squad.team(3,false,500);idle.beat(2);
+        const auto f=idle.quest->focus();check(f&&!f->ready&&f->target==c::QuestTarget::kill_monster,"đi giúp: báo đang săn");
+        idle.w.now+=3*hour;idle.beat(4);check(idle.squad.leaves==1&&!idle.quest->focus(),"tan đội: hết báo");
         Rig off;helper(off);off.quest->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10,"npc_probe_attempts":0})"));
         check(!off.meeting()&&off.quest->status().busy,"vừa tắt: còn việc phải làm");off.beat(2);
         check(off.squad.leaves==1&&log.count("main-party=DISBAND reason=config\n")==1&&!off.quest->status().busy,"tắt khóa: rời đội");

@@ -267,6 +267,10 @@ static void damaged_boss(){   // Trùm còn máu dở từ lúc đánh một mì
     Server w;w.mobs[901]={{1500,500},142200,142200};w.add(17,true,{1300,500});w.alone(17);
     const double left=w.mobs[901].hp;check(left<142200&&left>100000,"trùm mất máu dở và không hồi");
     w.add(18,false,{520,500});w.add(19,false,{480,500});w.gather();
+    // Dòng cho dashboard lúc gom: trùm nào, có mấy người, cần mấy; mỗi lần đổi số người ghi một dòng.
+    {const auto& me=w.bot(17);const auto log=me.log.str();
+     check(me.count("main-party=SEEK task=390 monster=1220 need=")==3&&log.find(" have=1 ")<log.find(" have=2 ")&&log.find(" have=2 ")<log.find(" have=3 ")
+           &&log.find(" have=3 ")<log.find("main-party=SQUAD size=3"),"SEEK theo số người\n"+w.state());}
     w.must(w.until([&]{return w.mobs[901].hp<=0;},300),"hạ được trùm");for(int i=0;i<100;++i)w.step();
     const auto from=w.hits.front().at,took=w.hits.back().at-from;
     check(w.hits.front().bot==17,"đội trưởng ra đòn trước\n"+w.state());check(took<=132000,"trong 2 phút, lố tối đa 10 %");(void)one_target(w,3);
