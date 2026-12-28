@@ -296,8 +296,9 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
     // Túi đồ nói đúng món đó đang ở đâu. Tới muộn: Outfitter xem lại túi trước khi gửi nên không gửi lại món đã xong; gói gửi
     // trùng thì server không còn món ở chỗ cũ để làm lần hai. Cường hóa hết giờ thì tắt tới phiên sau.
     if (op == "economy.equip" || op == "economy.unequip" || op == "economy.sell" || op == "economy.enhance") return settle("bag-reread");
-    // Ăn, uống bình (KiemTheMobile#283): đúng món đó còn bao nhiêu. Tới muộn: tốn thêm nhiều nhất một món.
-    if (op == "b4.food.use" || op == "b1.potion.use") return settle("one-more-item");
+    // Ăn, uống bình (KiemTheMobile#283): đúng món đó còn bao nhiêu. Tới muộn: Survival chưa dùng món nào nữa tới khi server
+    // đi qua lệnh này (survival/server_passed.hpp), nên không tốn thêm món.
+    if (op == "b4.food.use" || op == "b1.potion.use") return settle("blocks-reuse");
     // Vật phẩm nhiệm vụ: tới muộn thì tiến độ nhiệm vụ (139) tăng và quest không dùng nữa.
     if (op == "main.quest.use-item") return settle("quest-progress-stops-reuse");
     // Mua: Buyer đếm lại túi trước mỗi lần mua. Tới muộn: dư nhiều nhất một lượt mua, trong trần buy_max_spend.
