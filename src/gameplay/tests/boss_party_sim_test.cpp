@@ -500,10 +500,35 @@ static void army_waits(){
     w.must(w.until([&]{return w.count("pirate=PASS")==3;},300),"cả ba cùng hạ và trả nhiệm vụ dù Nghĩa Quân sẵn sàng giữa trận");
     check(w.count("pirate=DISBAND")==0&&w.count("pirate=STOLEN")==0&&w.count("pirate=LOSE")==0,"không ai bỏ đội\n"+w.state());
 }
+#ifdef KTMBOT_PIRATE_RULES_CRITERIA
+// Đứng ngay cạnh trùm nhưng còn đang đánh con quái khác: chưa có mặt, đội trưởng chờ (contract KiemTheMobile#318).
+static void busy_member(){
+    Server w;w.mobs[901]={{1500,500},142200,142200};w.mobs[903]={{1300,900},1000000,1000000,kTrash};
+    w.add(17,true,{1300,500});w.practice(17);w.alone(17);w.mobs[901].hp=w.mobs[901].full;w.add(18,false,{520,500});w.add(19,false,{480,500});
+    // Bot 19 ra chiêu vào con quái mỗi giây; trạng thái bot không quan trọng, đội trưởng chỉ thấy gói server gửi.
+    bool busy=true;std::uint64_t last=0;
+    w.each=[&]{
+        if(!busy||w.now-last<1000)return;
+        last=w.now;const Spot from=w.at(w.bot(19));auto& x=w.mobs.at(903);
+        const int facing=ktmcore::gameplay::Motion::heading({float(x.at.x-from.x),float(x.at.y-from.y)});x.hp-=100;
+        for(auto& o:w.bots)if(o->role!=19&&gap(w.at(*o),from)<=780)
+            w.message(*o,45010,"g2_c_use_skill",{{1,{I(19)}},{2,{I(facing)}},{3,{I(1)}},{4,{I(from.x)}},{5,{I(from.y)}}});
+    };
+    w.gather();const auto at_boss=[&]{return gap(w.at(w.bot(19)),{1500,500})<=800;};
+    w.must(w.until(at_boss,60),"bot 19 tới cạnh trùm");
+    (void)w.until([]{return false;},60);
+    check(at_boss()&&std::ranges::none_of(w.hits,[](const Hit& h){return h.target==901;}),"một người còn bận: đội trưởng chờ\n"+w.state());
+    busy=false;w.must(w.until([&]{return std::ranges::any_of(w.hits,[](const Hit& h){return h.target==901;});},40),"người đó xong thì đánh");
+}
+#endif
 int main(int argc,char** argv){
     if(argc<2){std::cerr<<"usage: boss_party_sim_test <repo>/config\n";return 2;}
     g_config=argv[1];int bad=0;
-    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"same_quest",same_quest},{"with_pirates",with_pirates},{"army_waits",army_waits},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}}};
+    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"same_quest",same_quest},{"with_pirates",with_pirates},{"army_waits",army_waits},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}},
+#ifdef KTMBOT_PIRATE_RULES_CRITERIA
+        {"busy_member",busy_member},
+#endif
+    };
     for(const auto& [name,run]:cases)
         try{run();}catch(const std::exception& e){++bad;std::cerr<<"boss-party-sim=FAIL "<<name<<": "<<e.what()<<"\n";}
     if(!bad)std::cout<<"boss-party-sim=PASS checks="<<checks<<"\n";

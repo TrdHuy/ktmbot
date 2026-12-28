@@ -73,3 +73,7 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-mount-gift-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_mount_gift COMMAND ktmbot-gameplay-mount-gift-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
 endif()
+# Luật Hải Tặc và đội hạ trùm (KiemTheMobile#363, #318): ca tiêu chí bật khi có code; PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_PIRATE_RULES_CRITERIA)
+  target_compile_definitions(ktmbot-gameplay-boss-party-sim-test PRIVATE KTMBOT_PIRATE_RULES_CRITERIA)
+endif()
