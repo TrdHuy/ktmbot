@@ -134,14 +134,19 @@ std::shared_ptr<Data> data(){
     pirate.accept_map=pirate.finish_map=-2;
     d->quests={{254,x},{6000,pirate}};d->chain={254};return d;
 }
+// Thêm nhiệm vụ kế 255 với trùm 419 ít máu hơn, đứng gần trùm 418.
+std::shared_ptr<Data> two_bosses(){
+    auto d=data();auto next=d->quests.at(254);next.id=255;next.prev=254;next.target_id=419;d->quests.at(254).next=255;d->quests[255]=next;d->chain={254,255};
+    d->monsters.push_back({55,419,35,"Tiểu Vô Ưu",true,{{{400,300},100,1}},70000});return d;
+}
 struct Rig {
     MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockSquad squad;World w;
     unsigned escorts=0;std::unique_ptr<g::Activity> quest;
     g::PowerState full{mark(32),false,true,300,true};
-    explicit Rig(const std::string& extra=R"(,"boss_party":true)"){
+    explicit Rig(const std::string& extra=R"(,"boss_party":true)",std::shared_ptr<Data> d=data()){
         q::Ports ports{mover,hunter,buyer,builder,clicks};ports.squad=&squad;
         ports.escort=[this](c::GameIo&){++escorts;return c::TickResult::idle;};
-        quest=q::make_main_quest(data(),ports);
+        quest=q::make_main_quest(std::move(d),ports);
         quest->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10,"npc_probe_attempts":0)"+extra+"}"));
         w.now=10*minute;stand(400,400);
     }
@@ -150,7 +155,14 @@ struct Rig {
         auto& all=w.receiver.world.population.monsters;all.clear();
         all[101]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(101)}},{6,{I(300)}},{7,{I(300)}},{9,{hp}},{10,{I(111150)}},{11,{I(418)}},{12,{I(2)}}});
     }
+    void mob(I id,int code,int x,I hp,I max){
+        w.receiver.world.population.monsters[id]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{id}},{6,{I(x)}},{7,{I(300)}},{9,{hp}},{10,{max}},{11,{I(code)}},{12,{I(2)}}});
+    }
     void see_log(std::ostream& out){out<<ready()<<meeting()<<bool(quest->power_need())<<quest->status().busy<<quest->status().reason<<"\n";}
+    // Đội trưởng ra chiêu (45010) đứng ở (x, 300), quay về phía đông.
+    void cast(I leader,int x=300){
+        ktmcore::session::WorldEvent ev;ev.combat.skill=s::Object{{1,{leader}},{2,{I(6)}},{3,{I(1)}},{4,{I(x)}},{5,{I(300)}}};w.observe(*quest,45010,ev);
+    }
     bool ready(){return w.with([&](c::GameIo& io){return quest->ready(io);});}
     bool meeting(){return w.with([&](c::GameIo& io){return quest->meeting(io);});}
     void beat(int n=1){while(n-->0){w.now+=600;quest->set_power(full);if(ready())w.tick(*quest,0);}}
@@ -211,7 +223,8 @@ void main_quest(){
         r.w.receiver.world.character.peers[16]=std::make_shared<ktmcore::state::Entity>(
             s::Object{{1,{I(16)}},{2,{std::string("P16")}},{5,{I(32)}},{12,{I(55)}},{13,{I(300)}},{14,{I(300)}},{34,{I(5)}},{35,{I(16)}}});
         r.beat(4);check(r.escorts>0&&r.hunter.party_fights()==0,"đội trưởng chưa ra tay: đi theo, không đánh trước");
-        r.boss(110000);r.beat(3);
+        r.boss(111000);r.beat(3);check(r.hunter.party_fights()==0,"máu giảm mà đội trưởng không ra chiêu nào: đòn lan hoặc người ngoài, không vào");
+        r.cast(16);r.boss(110000);r.beat(3);
         check(r.hunter.party_fights()==1&&r.hunter.goals.back().party==4&&r.hunter.goals.back().monster==418,"trùm mất máu: đánh cùng");
         check(r.hunter.goals.back().actor==101,"đúng con đội trưởng đang đánh");
     }
@@ -331,8 +344,8 @@ int real_run(){
             r.beat(4);
         };
         Rig r;join(r,300);r.beat(30);check(r.hunter.party_fights()==0&&r.escorts>0,"máu chưa đầy mà đứng yên: đội trưởng chưa ra tay");
-        r.boss(109000);r.beat(2);check(r.hunter.party_fights()==1,"bắt đầu mất máu: vào đánh");
-        Rig far;join(far,1500);far.boss(109000);far.beat(3);check(far.hunter.party_fights()==0,"đội trưởng ở xa: người ngoài đang đánh, không vào");
+        r.cast(16);r.boss(109000);r.beat(2);check(r.hunter.party_fights()==1,"bắt đầu mất máu: vào đánh");
+        Rig far;join(far,1500);far.cast(16,1500);far.boss(109000);far.beat(3);check(far.hunter.party_fights()==0,"đội trưởng ở xa: người ngoài đang đánh, không vào");
     },
     [] {   // Đội trưởng nhường giữa trận mà trùm còn sống là đã thua: mình cũng nhớ, không dẫn đội đánh lại y như cũ. Trùm còn mất máu vì độc cũng không vào lại.
         // Hai người nhường qua nhường lại thì tan sau đúng hai vòng.
@@ -340,12 +353,31 @@ int real_run(){
         const auto leader=[&](bool me){
             r.squad.team(2,me,300);r.w.receiver.world.character.peers[18]=std::make_shared<ktmcore::state::Entity>(
                 s::Object{{1,{I(18)}},{2,{std::string("P18")}},{5,{I(32)}},{12,{I(55)}},{13,{I(300)}},{14,{I(300)}},{34,{I(5)}},{35,{I(me?17:18)}}});};
-        r.boss(hp);r.stand(320,300);leader(false);r.beat(3);r.boss(hp-=500);r.beat(3);check(r.hunter.party_fights()==1,"đánh cùng đội trưởng");
+        r.boss(hp);r.stand(320,300);leader(false);r.beat(3);r.cast(18);r.boss(hp-=500);r.beat(3);check(r.hunter.party_fights()==1,"đánh cùng đội trưởng");
         int turns=0;
         while(turns<20&&!r.squad.leaves){++turns;leader(turns%2==1);for(int i=0;i<3&&!r.squad.leaves;++i){r.boss(hp-=20);r.beat();}}
         check(log.count("main-party=LOSE")==1&&log.count("reason=lost-same")>0,"đội trưởng bỏ trận: tính là thua");
         check(r.hunter.party_fights()==1&&log.count("START")==1,"không mở lại trận");
         check(turns==4&&log.count("main-party=DISBAND reason=over\n")==1,"2 người: tan ở lần đổi đội trưởng thứ tư, thật "+std::to_string(turns));
+    },
+    [] {   // Chuyến 28/12/2026: đòn lan làm cả hai trùm mất máu. Đánh con đội trưởng quay mặt vào, không phải con nhiều máu nhất. Hạ xong một con thì đòn
+        // lan sang nó lúc sống lại không kéo thành viên quay về, trừ khi đội trưởng đánh lại nó thật.
+        Rig r(R"(,"boss_party":true)",two_bosses());Log log;r.stuck();r.w.now=41*minute;r.squad.team(4,false,300);r.squad.seen.members[1].role=16;
+        r.w.receiver.world.character.peers[16]=std::make_shared<ktmcore::state::Entity>(
+            s::Object{{1,{I(16)}},{2,{std::string("P16")}},{5,{I(32)}},{12,{I(55)}},{13,{I(300)}},{14,{I(300)}},{34,{I(5)}},{35,{I(16)}}});
+        I a=111000,b=69000;const auto both=[&](I da,I db){r.mob(101,418,200,a-=da,111150);r.mob(102,419,400,b-=db,70000);r.w.observe(*r.quest,112,{});r.beat();};
+        r.stand(320,300);both(0,0);both(0,0);r.cast(16);both(100,300);both(100,300);
+        check(r.hunter.party_fights()==1&&r.hunter.goals.back().monster==419,"đội trưởng ở (300, 300) quay về phía đông: đánh con 419 trước mặt, không phải con 418 sau lưng");
+        b=0;both(0,0);check(log.count("main-party=WIN task=255")==1,"hạ được 419\n"+log.text.str());
+        r.cast(16);a=111000;b=69000;both(100,100);both(100,100);both(100,100);check(log.count("START")==1,"chiêu tới muộn của trận vừa xong: không mở trận mới");
+        r.w.now+=1000;r.cast(16,100);both(300,300);both(300,300);
+        check(log.count("START")==2&&r.hunter.goals.back().monster==418,"hai con cùng trước mặt: con vừa hạ xếp sau");
+        Rig k(R"(,"boss_party":true)",two_bosses());k.stuck();k.w.now=41*minute;k.squad.team(4,false,300);k.squad.seen.members[1].role=16;
+        k.w.receiver.world.character.peers[16]=r.w.receiver.world.character.peers[16];k.stand(320,300);
+        const auto one=[&](I hp){k.mob(102,419,400,hp,70000);k.w.observe(*k.quest,112,{});k.beat();};
+        one(69000);one(69000);k.cast(16);one(68000);one(67000);one(0);one(0);check(k.hunter.party_fights()==1,"hạ một con");
+        k.w.now+=20000;one(70000);k.cast(16);one(69900);one(69800);k.cast(16);one(69700);check(log.count("task=255 monster=419 party=4 name")==2,"một hai chiêu: chưa vào lại");
+        k.cast(16);one(69600);one(69500);check(log.count("main-party=START task=255")==3,"đội trưởng đánh lại nó thật: vào đánh");
     },
     [] {   // Trùm không hồi máu sau khi có người đánh dở: máu chưa đầy mà đứng yên thì không ai đang đánh, cứ đánh. Số người tính theo máu lúc này.
         Trip r(2);Log log;r.boss(50000);r.beat(5);check(log.count("START")==0&&r.squad.passes.empty(),"mới thấy: chưa biết có ai đang đánh không");

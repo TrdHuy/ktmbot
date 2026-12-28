@@ -62,6 +62,9 @@ private:
     struct Mob {std::int64_t actor=0,hp=0,max=0;contracts::Point at;};
     // Máu một con theo thời gian. Trùm bị đánh dở không hồi máu, nên máu chưa đầy không có nghĩa là đang có người đánh.
     struct Watch {std::int64_t hp=0;std::uint64_t since=0,fell_at=0;};   // since: thấy liên tục từ lúc nào; fell_at 0: chưa thấy giảm
+    // Một lần đội trưởng ra chiêu (45010): đứng đâu, quay hướng nào, chiêu với tới đâu. Server không gửi kết quả đòn của người khác và gói này không
+    // ghi đánh ai, nên đội trưởng đang đánh con nào phải suy từ đây.
+    struct Cast {contracts::Point from;int facing=-1;float reach=0;std::uint64_t at=0;};
     struct Leader {std::int64_t id=0;int map=0;std::optional<contracts::Point> at;std::string name;};
     struct Trip {
         bool gathering=false,formed=false,helper=false,won=false;
@@ -76,6 +79,9 @@ private:
         int present=-1;std::pair<int,Round> led{0,Round::over};
         std::set<int> ahead;                    // trùm mà đội trưởng nhường giữa trận dù đội đang hạ kịp: không phải thua
         std::set<std::int64_t> spent;           // các con đã đánh dở: thành viên không vào lại khi máu nó còn đang giảm
+        std::vector<Cast> casts;                // chiêu của đội trưởng trong kSettledMs gần nhất, tính từ sau trận trước của mình
+        std::uint64_t ended_at=0;               // lúc trận trước của mình xong
+        std::set<int> felled;                   // trùm đội đã hạ trong lượt đội trưởng này mà nhiệm vụ chỉ cần một con
     };
 
     [[nodiscard]] std::uint64_t ms(const char* key)const{return std::uint64_t(config_->integer(key));}
@@ -89,6 +95,11 @@ private:
     [[nodiscard]] bool losing(std::int64_t actor,std::uint64_t now)const;   // đang có người đánh
     [[nodiscard]] bool quiet(const Mob& mob,std::uint64_t now)const;        // chắc là không ai đánh
     [[nodiscard]] std::optional<Mob> pick(const World& world,int monster,std::uint64_t now)const;   // con đội trưởng nhắm
+    void note_cast(const ktmcore::session::WorldEvent& ev,std::int64_t me,std::uint64_t now);
+    [[nodiscard]] static bool faces(const Cast& cast,contracts::Point mob);
+    [[nodiscard]] std::vector<std::pair<int,Mob>> leader_mobs(const World& world,std::uint64_t now);   // mã quái, con: đội trưởng đang đánh
+    [[nodiscard]] bool leader_moved_on(const World& world,const Fight& f,std::uint64_t now);
+    void ended(std::uint64_t now){trip_.casts.clear();trip_.ended_at=now;}
     [[nodiscard]] double pace_of(const Fight& f,std::uint64_t now)const;    // tốc độ mất máu của trận; 0: chưa đo được
     [[nodiscard]] Leader leader_of(const GameIo& io,const SquadView& squad)const;
     [[nodiscard]] double own_rate(const TooStrong& fight)const;
