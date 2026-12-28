@@ -533,6 +533,7 @@ Server xử lý (`gameserver-306` `56475a6`):
 3. **Ai tới:** bot đang kẹt trùm (`Retry::shelve`, đã đo thật) tới từ đầu giờ hẹn. Bot không kẹt trùm nào thì tới giúp, bắt đầu gom từ nửa sau (`Meeting::helpers`), để
    người kẹt có chỗ trước. Bot chết, đang bận chờ server, hoặc đang ở đội khác thì không tới.
 4. **Gom:** `squad.gather` với `need = 2`, mọi cấp, `why = "main"`, tới `Meeting::until`. Một mình thì về.
+   Gọi `gather` từ lúc còn đang đi, để lời mời tới giữa đường không bị bỏ; tới nơi mới nhận lời.
 
 `meeting(io)` đúng từ lúc giờ hẹn mở mà bot cần đi, và suốt lúc ở trong đội. Lúc đó `ready()` cũng đúng.
 
@@ -557,6 +558,10 @@ Server xử lý (`gameserver-306` `56475a6`):
    bị đánh dở không hồi máu, chờ nó đầy thì đội trưởng chờ mãi.
    Thành viên chỉ vào khi máu con đó đang giảm (có lần giảm trong 10 giây gần nhất) và đội trưởng đứng cách nó không quá 600 (`leader_target`). Vì sao: chỉ xét máu chưa
    đầy thì thành viên xông vào trước đội trưởng.
+   Cách bot biết đội trưởng đang đánh con nào: gói 45010 (ra chiêu) gửi cho mọi người đứng gần, có chỗ đứng và hướng quay, không có mục tiêu. Con được chọn phải mất máu từ
+   lúc đội trưởng ra chiêu và nằm trước mặt anh ta. Con đội vừa hạ trong lượt này xếp sau, trừ khi nhiệm vụ của nó cần nhiều con hoặc nhặt đồ. Vì sao: đòn lan làm trùm bên
+   cạnh cũng mất máu, nên chỉ xét máu giảm thì thành viên tự mở trận lúc đội trưởng đi vắng (chuyến 28/12/2026).
+   Ba chiêu liền của đội trưởng nhắm con khác thì thành viên bỏ con đang đánh, sang đánh cùng.
    Cả đội đánh đúng một con: chọn xong thì đặt `HuntGoal::actor`. Vì sao: hai con cùng mã đứng gần nhau thì mỗi bot lấy con gần mình nhất. Đang đánh thì không ai rời trùm quá `kTeamReach`, trừ lúc chết.
 5. **Đánh mấy lần:** đánh lại tới khi nhiệm vụ của đội trưởng đủ. Người khác đang giữ cùng nhiệm vụ được tính luôn trong mỗi lần. Ai còn thiếu thì chờ lượt mình.
 
