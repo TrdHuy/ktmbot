@@ -413,6 +413,8 @@ Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_quest_
 Cài đặt đi săn theo đội: đang giữ nhiệm vụ đã bắt đầu đánh một mình thì đánh cho xong, không đổi sang tìm đội giữa chừng vì số đo dao
 động. Bị tắt khi còn trong đội thì `status().busy` tới lúc rời đội xong. Bot không thấy trận kết thúc (chết, hồi sinh ở map khác, đồng đội
 cũng không còn ở map đó 10 giây) thì là `MISSED`; đồng đội rời đội ngay sau đó thì tính là đội đã thua, vì không được đánh lại y như cũ.
+Từ lúc vào đội tới lúc xong chuyến hoặc giải tán, `meeting(io)` đúng, nên việc đứng trước trong `activity_order` phải chờ (KiemTheMobile#363). Lúc còn đi tới
+chỗ hẹn hoặc đánh một mình thì vẫn theo `activity_order`.
 
 ## Quái quá sức thì nâng sức mạnh rồi mới đánh (contract KiemTheMobile#298)
 

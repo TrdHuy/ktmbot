@@ -215,6 +215,12 @@ int main(int argc,char** argv){try{
         Rig off;off.brain->set_behavior_config(behavior(R"({"activity_main_quest":false,"activity_army":true,"food_buy":false,"potion":false})"));
         off.main.meeting=true;off.tick(3);check(off.brain->activity()=="army","hoạt động bị tắt: không đi hẹn");
     }
+    {   // Hải Tặc có hẹn (KiemTheMobile#363): Nghĩa Quân đứng trước, sẵn sàng lại giữa chuyến thì chờ; hết hẹn mới tới lượt.
+        Rig r;r.army.ready=false;r.pirate.meeting=true;r.tick();check(r.brain->activity()=="pirate","Hải Tặc đang đi cùng đội");
+        r.army.ready=true;r.tick(30);check(r.brain->activity()=="pirate"&&r.pirate.active&&r.army.ticks==0,"Nghĩa Quân sẵn sàng giữa chuyến: chờ");
+        r.main.meeting=true;r.tick(15);check(r.brain->activity()=="pirate","giờ hẹn hạ trùm mở: chuyến Hải Tặc đi tiếp");
+        r.main.meeting=r.pirate.meeting=false;r.tick();check(r.brain->activity()=="army","xong chuyến: tới lượt Nghĩa Quân");
+    }
     const std::string farm=R"(,"activity_train":true)";
     {   // Đang farm (KiemTheMobile#331) mà tới giờ hẹn: chọn chính tuyến ngay, đánh nốt con đang đánh rồi mới đi; xong chuyến thì về farm.
         Rig r(farm);r.nothing_else();r.tick(3);check(r.brain->activity()=="train"&&r.train.active&&r.train.ticks>0,"hết việc: đi farm");

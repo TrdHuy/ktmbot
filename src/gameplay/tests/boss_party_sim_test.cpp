@@ -132,7 +132,7 @@ struct Server {
             {"gift","int int int",{}},{"g2_c_lua_npcdialog","int int text %text *gift bool %text",{}},{"c2_g_lua_npcdialog","int int int gift %text",{}}});
         ktmcore::session::install_world_layouts(schema);
     }
-    bool talks=false,pirates=false;std::function<void()> each;   // talks: NPC có hội thoại; pirates: bật cả Hải Tặc; each: kiểm sau mỗi nhịp
+    bool talks=false,pirates=false,army=false;std::function<void()> each;   // talks: NPC có hội thoại; pirates: bật cả Hải Tặc; each: kiểm sau mỗi nhịp
     Bot& add(I role,bool has_quest,Spot at){
         bots.push_back(std::make_unique<Bot>());auto& b=*bots.back();b.role=role;b.has_quest=has_quest;
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}},active;
@@ -310,10 +310,13 @@ struct Server {
         }
         if(each)each();
     }
-    // Thứ tự của bộ não (brain.cpp; ca riêng ở boss_party_test.cpp): việc đang bận làm nốt, có hẹn thì đi trước, rồi activity_order: chính tuyến, Hải Tặc.
+    // Thứ tự của bộ não (brain.cpp; ca riêng ở boss_party_test.cpp): việc đang bận làm nốt, có hẹn thì đi trước (cái đang chạy được giữ), rồi
+    // activity_order: chính tuyến, Nghĩa Quân (army: sẵn sàng, bot đứng yên làm việc đó), Hải Tặc.
     c::TickResult choose(Bot& b,c::GameIo& io){
         g::Activity *main=b.quest.get(),*pirate=b.pirate.get();
-        if(!b.doing||!b.doing->status().busy)b.doing=main->meeting(io)||main->ready(io)?main:pirate->ready(io)?pirate:nullptr;
+        if(!b.doing||!b.doing->status().busy){
+            if(!(b.doing&&b.doing->meeting(io)))b.doing=main->meeting(io)?main:pirate->meeting(io)?pirate:main->ready(io)?main:army?nullptr:pirate->ready(io)?pirate:nullptr;
+        }
         main->set_active(b.doing==main);pirate->set_active(b.doing==pirate);
         for(auto* a:{main,pirate})if(a!=b.doing&&a->status().busy)return a->tick(io);
         return (b.doing?b.doing:main)->tick(io);
@@ -486,10 +489,21 @@ static void with_pirates(){
     check(w.count("main-party=SQUAD")==trips&&boss==0&&pirate>0,"không ai sang đội hạ trùm\n"+w.state());
     w.must(std::ranges::all_of(w.bots,[](const auto& b){return b->count("pirate=PASS")>=2;}),"đội Hải Tặc hạ và trả được nhiệm vụ");
 }
+// Dựng lại 21:17–21:26 ngày 28/12/2026 trên QA 175 (KiemTheMobile#363): đội Hải Tặc đang đánh dở thì Nghĩa Quân, đứng trước trong activity_order, sẵn sàng lại.
+static void army_waits(){
+    Server w;w.talks=w.pirates=true;w.now=56*minute;w.data->second.min_level=100;w.mobs[904]={{500,3500},40000,40000,kPirate};
+    w.add(17,false,{500,520});w.practice(17,70000);w.add(18,false,{520,500});w.practice(18,70000);w.add(19,false,{480,500});w.practice(19,70000);
+    w.now=std::max(w.now,60*minute);
+    w.must(w.until([&]{return w.count("pirate=SQUAD size=3")==3;},310,250),"lập đội Hải Tặc");
+    w.must(w.until([&]{return w.mobs[904].hp<30000;},300),"đang đánh dở");
+    w.army=true;
+    w.must(w.until([&]{return w.count("pirate=PASS")==3;},300),"cả ba cùng hạ và trả nhiệm vụ dù Nghĩa Quân sẵn sàng giữa trận");
+    check(w.count("pirate=DISBAND")==0&&w.count("pirate=STOLEN")==0&&w.count("pirate=LOSE")==0,"không ai bỏ đội\n"+w.state());
+}
 int main(int argc,char** argv){
     if(argc<2){std::cerr<<"usage: boss_party_sim_test <repo>/config\n";return 2;}
     g_config=argv[1];int bad=0;
-    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"same_quest",same_quest},{"with_pirates",with_pirates},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}}};
+    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"same_quest",same_quest},{"with_pirates",with_pirates},{"army_waits",army_waits},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}}};
     for(const auto& [name,run]:cases)
         try{run();}catch(const std::exception& e){++bad;std::cerr<<"boss-party-sim=FAIL "<<name<<": "<<e.what()<<"\n";}
     if(!bad)std::cout<<"boss-party-sim=PASS checks="<<checks<<"\n";
