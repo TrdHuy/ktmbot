@@ -466,6 +466,15 @@ public:
     }
     void set_active(bool active)override{active_=active;}
     [[nodiscard]] std::optional<ActivityFocus> focus()const override{
+        const auto own=own_focus();
+        // Trong chuyến hạ trùm cùng đội là đang đi săn, kể cả bot đi giúp không giữ nhiệm vụ săn nào: Sống sót mới cho ăn và mua thức ăn, bình
+        // (KiemTheMobile#318, chạy thật 28/12: ba bot giúp hết hiệu ứng thức ăn, cạn nội lực, chỉ còn đánh thường).
+        const bool hunts=own&&!own->ready&&(own->target==contracts::QuestTarget::kill_monster||own->target==contracts::QuestTarget::monster_drop);
+        if(!failed_&&trip_.active()&&!hunts)return ActivityFocus{0,contracts::QuestTarget::kill_monster,0,false,0};
+        return own;
+    }
+    // Nhiệm vụ chính tuyến đang giữ.
+    [[nodiscard]] std::optional<ActivityFocus> own_focus()const{
         if(failed_||done_||!current_task_)return {};
         const auto* t=tasks_.find(current_task_);const auto* a=observed_.active(current_task_);
         if(!t||!a)return {};
