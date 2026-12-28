@@ -94,8 +94,10 @@ struct Driver {
                 check(data&&b::potion_detail::number(*data,1)==id.role_id,"core packet owns current role");
                 const auto* ids=ktmbot::gameplay::quest::wire::get<s::List>(*data,2);
                 check(ids&&ids->size()==1,"one observed item instance per intent");
-                packets.push_back({cmd,{body.begin(),body.end()}});return send_ok;});
+                packets.push_back({cmd,{body.begin(),body.end()}});return send_ok;},receiver);
     }
+    // Server trả lời ba ping liên tiếp: chắc chắn đã đi qua lệnh trước (survival/server_passed.hpp).
+    void server_passes(){for(int i=0;i<3;++i){receiver.pulse.timing.received(613,0);session.server_tick(receiver);}}
     void start(){auto result=tick(100);check(result.admitted&&requests.size()==1&&packets.size()==1,"one potion durably admitted and sent");
         deadline=requests.front().deadline_monotonic_ms;check(deadline==3100,"explicit exact potion deadline");
         auto saved=row();check(saved.bot==id.bot_id&&saved.world==id.world_id&&saved.role==id.role_id&&
@@ -273,7 +275,7 @@ int main(int argc,char** argv){
     run("mana_spent_faster_than_restored_closes_by_bag",[&]{Driver d(true);thirsty(d);d.policy.reply_ms=15000;d.tick(100);
         d.bag(110,1,5002);d.health(4000,200,10);d.tick(4001);check(d.row().status=="pending","potion buff still running");
         d.health(5100,200,5);d.tick(5101);d.expect_reconciled(c::RequestPhase::confirmed);});
-    run("mana_silent_server_then_use_again",[&]{Driver d(true);thirsty(d);d.start();d.expire(false);d.tick(d.deadline+1);
+    run("mana_silent_server_then_use_again",[&]{Driver d(true);thirsty(d);d.start();d.expire(false);d.server_passes();d.tick(d.deadline+1);
         check(d.packets.size()==2&&d.rows().back().before.find("item=111;")!=std::string::npos,"dropped mana potion used again");});
     run("health_then_mana_without_waiting",[&]{Driver d(true);thirsty(d);d.receiver.world.character.role.set(16,40);d.start();
         d.bag();d.health(111,110,30);d.tick(112);check(d.rows().back().status=="confirmed","HP first");
@@ -295,9 +297,10 @@ int main(int argc,char** argv){
     run("policy_and_budget_denied",[]{Driver d;d.allowed=false;d.tick(100);check(d.packets.empty(),"worker policy gates admission");});
     run("pending_deadline_even_without_dispatch_budget",[]{Driver d;d.start();d.allowed=false;d.expire(false);});
     run("silent_server_then_use_again",[]{Driver d;d.start();d.expire(false);d.tick(d.deadline+1);
+        check(d.packets.size()==1,"server may still run the first use: no second potion");d.server_passes();d.tick(d.deadline+1);
         check(d.packets.size()==2&&d.rows().back().status=="pending","dropped potion is used again under a new intent");
         d.tick(d.requests.back().deadline_monotonic_ms);const auto second=d.requests.back().deadline_monotonic_ms;
-        d.tick(second+2999);check(d.packets.size()==2,"second miss waits one more reply window");
+        d.server_passes();d.tick(second);d.tick(second+2999);check(d.packets.size()==2,"second miss waits one more reply window");
         d.tick(second+3000);check(d.packets.size()==3&&!d.session.failed(),"then tries again");});
     run("unreadable_bag_at_deadline_does_not_stop",[]{Driver d;d.start();
         check(d.receiver.world.goods.storage.replace(0,{bag_row(5001,100,1)}),"two potions gone");
