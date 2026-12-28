@@ -218,6 +218,10 @@ class SourceTest(unittest.TestCase):
                        at(42, 'activity=army'), at(42, pause))
         since = int(datetime.strptime('2026-12-27T04:32:56+0700', '%Y-%m-%dT%H:%M:%S%z').timestamp() * 1000)
         self.assertEqual(self.bot('a')['blocked'], {'reason': 'Tạm thôi Nghĩa Quân: ' + why, 'since': since})
+        # Hủy liền đủ army_cancel_row_max lần (#327): câu của Army::pause cũng hiện nguyên lý do.
+        row = 'nhiệm vụ 7378 không làm được: nhiệm vụ chế đồ, army_craft tắt; đã hủy liền 10 nhiệm vụ mà chưa làm xong cái nào (army_cancel_row_max)'
+        self.write_log(at(45, 'main-step=QUEUED task=0 kind=move army npc=3573'), at(46, f'army=PAUSE reason={row} until=1193707976'), mode='a')
+        self.assertEqual(self.bot('a')['blocked']['reason'], 'Tạm thôi Nghĩa Quân: ' + row)
         # Bot làm việc khác thì không còn đứng chờ.
         self.write_log(at(50, 'main-step=QUEUED task=310 kind=move'), mode='a')
         self.assertIsNone(self.bot('a')['blocked'])
@@ -226,6 +230,17 @@ class SourceTest(unittest.TestCase):
         # #238
         line = 'main-quest=BLOCKED reason=no consume service for item 1702'
         self.assertEqual(behavior.waiting([line]), 'Bot chưa biết dùng vật phẩm nhiệm vụ 1702')
+        # Cả đường từ worker.log tới trạng thái của bot: vẫn online nhưng có lý do và mốc giờ.
+        add_bot(self.db, 'a', 7)
+        self.write_log(self.online_line('a', 34), f'{line} at=2026-12-25T11:14:15.000+0700 bot=a')
+        blocked = self.bot('a')['blocked']
+        self.assertEqual(blocked['reason'], 'Bot chưa biết dùng vật phẩm nhiệm vụ 1702')
+        self.assertEqual(blocked['since'], int(datetime.strptime('2026-12-25T11:14:15+0700', '%Y-%m-%dT%H:%M:%S%z').timestamp() * 1000))
+
+    def test_reward_block_with_free_slots_is_not_silent(self):
+        # #238: túi còn đủ ô mà vẫn không trả được nhiệm vụ (thưởng lạ, túi chưa đọc được): lý do khác, phải hiện nguyên văn.
+        line = 'main-quest=BLOCKED reason=reward capacity/shape not verified active=1 rewards=1 bag=0 free=9 need=1 slots=100 award=186,1 other='
+        self.assertEqual(behavior.waiting([line]), behavior.RAW + line.split('reason=')[1])
 
     def test_unknown_reason_shows_verbatim_only_after_a_while(self):
         add_bot(self.db, 'a', 7)
@@ -315,12 +330,12 @@ class SourceTest(unittest.TestCase):
             self.assertEqual(reason(), f'{full}: {text}')
             self.write_log(at(13, 'main-task=COMPLETE task=300 count=1 level=47'), mode='a')
             self.assertIsNone(self.bot('kttcd55374')['blocked'])
-        # Xong nhiệm vụ thì câu bán đồ cũ không còn dính sang lần sau; không kiểm được vì lý do khác thì không báo thiếu ô.
+        # Xong nhiệm vụ thì câu bán đồ cũ không còn dính sang lần sau; bị chặn vì lý do khác thì không báo thiếu ô mà hiện nguyên văn (#238).
         self.write_log(at(20, real.split(' at=')[0]), mode='a')
         self.assertEqual(reason(), full)
         self.assertGreater(self.bot('kttcd55374')['blocked']['since'], since)
         self.write_log(at(21, real.split(' at=')[0].replace('free=0', 'free=5')), mode='a')
-        self.assertIsNone(self.bot('kttcd55374')['blocked'])
+        self.assertTrue(reason().startswith(behavior.RAW + 'reward capacity/shape not verified'), reason())
         # Ô "Chính tuyến:" của mục Hành vi đọc cùng luật.
         self.assertEqual(behavior.waiting([space('no-junk'), 'main-step=QUEUED task=299 kind=move', real]), full + ': không có đồ thừa để bán')
         self.assertIsNone(behavior.waiting([real, 'main-task=COMPLETE task=299']))

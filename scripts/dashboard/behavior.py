@@ -158,7 +158,8 @@ def follow(state, line):
     about, text = standstill(line)
     if not about:
         return reason, selling
-    if text and text.startswith(RAW) and reason and not reason.startswith(RAW):
+    enough = short and REWARD_SPACE.search(line)   # đã đủ ô nhưng vẫn bị chặn: câu thiếu ô không còn đúng
+    if text and text.startswith(RAW) and reason and not reason.startswith(RAW) and not enough:
         return reason, selling   # lần chờ ngắn (vd. trước khi ăn) không xóa lý do bị chặn đang hiện
     if 'main-outfit=BAG-FULL' in line:
         selling = text
@@ -174,8 +175,9 @@ def standstill(line):
     space = REWARD_SPACE.search(line)
     if space:
         free, need, action = space.groups()
-        if int(free) >= int(need):   # không kiểm được phần thưởng vì lý do khác
-            return True, None
+        if int(free) >= int(need):   # đủ ô mà vẫn bị chặn: lý do khác, hiện nguyên văn (KiemTheMobile#238)
+            blocked = BLOCKED.search(line)
+            return True, RAW + blocked[1][:200] if blocked else None
         text = f'{BAG_SHORT} (còn {free} ô, cần {need})'
         return True, f'{text}: {SELLING[action]}' if action in SELLING else text
     if UNREACHABLE in line:
