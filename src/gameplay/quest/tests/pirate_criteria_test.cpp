@@ -174,6 +174,7 @@ struct Rig {
     }
     c::TickResult tick(){now+=600;return with([&](c::GameIo& io){return pirate->tick(io);});}
     bool ready(){return with([&](c::GameIo& io){return pirate->ready(io);});}
+    bool meeting(){return with([&](c::GameIo& io){return pirate->meeting(io);});}
     // Tick tới khi gửi thêm một gói (tối đa n nhịp).
     bool tick_until_sent(std::size_t before,int n=12){for(int i=0;i<n&&sent.size()==before;++i)(void)tick();return sent.size()>before;}
     void feed_event(int command,const ktmcore::session::WorldEvent& ev){with([&](c::GameIo& io){pirate->observe({command,{}},ev,io);return 0;});}
@@ -491,6 +492,27 @@ int main(){try{
             check(tries>=2,"thử nhận lại");
         });
         check(has(out,"pirate=SQUAD size=4 leader=1")&&has(out,"pirate=DISBAND reason=no-quest")&&!r.ready(),"không nhận được: giải tán\n");
+    }
+    {   // Có hẹn với đội (Activity::meeting) từ lúc vào đội tới lúc xong chuyến, để việc đứng trước trong activity_order không kéo bot đi giữa trận.
+        // QA 175, 28/12/2026: Nghĩa Quân hết giờ nghỉ, bốn bot lần lượt bỏ đội khi hải tặc còn 260.000 máu.
+        Rig r(data(),on);check(!r.meeting(),"chưa có đội: theo activity_order");
+        const auto out=r.log([&]{
+            outing(r,4,true);r.receiver.world.team.bind(0,30);check(r.meeting()&&r.ready(),"đủ đội: có hẹn");
+            r.task_new(90,6000);(void)r.tick();check(r.meeting(),"đang tới bãi");
+            arrive(r,4);r.squad.team(4,true,88,100);r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();check(r.meeting(),"giữa trận");
+            r.now=1800000;check(r.meeting(),"ngoài giờ hẹn mà còn trong trận: vẫn có hẹn");
+            r.squad.team(3,true,88,100);(void)r.tick();check(r.meeting(),"thiếu người: đánh nốt trận");
+            r.squad.team(4,true,88,100);r.task_progress(90,6000,1);(void)r.tick();check(r.meeting(),"còn về trả cùng đội");
+        });
+        check(!has(out,"pirate=DISBAND"),"không ai rời đội\n"+out);
+        // Đã thôi thì hết hẹn ngay, dù server chưa đưa mình ra khỏi đội.
+        const auto team=r.squad.seen;
+        (void)r.log([&]{r.pirate->set_active(false);(void)r.tick();});r.squad.seen=team;check(!r.meeting(),"đã giải tán: hết hẹn");
+        Rig g(data(),on);train(g,125);check(g.tick_until_sent(0),"đọc số lượt");g.dialog(11,{1,5,4},text(6));
+        for(int i=0;i<4;++i)(void)g.tick();
+        check(!g.squad.goals.empty()&&!g.meeting(),"đang chờ ở chỗ hẹn, chưa có đội: theo activity_order");
+        g.squad.team(2,true,8,0);g.squad.seen.complete=false;check(g.meeting(),"vừa vào đội, còn chờ thêm người: đã có hẹn");
+        Rig other(data(),on);other.receiver.world.team.bind(0,30);check(!other.meeting(),"đội không do Hải Tặc lập: không có hẹn");
     }
     {   // Đang gom mà bộ não chuyển sang việc khác: rời đội, còn bận tới lúc rời xong.
         Rig r(data(),on);(void)r.log([&]{outing(r,4,false);});
