@@ -420,6 +420,12 @@ int main(){try{
         check(!r.ready(),"ngoài giờ hẹn, chỉ thêm máu nhờ ngựa: không quay lại một mình");
         r.set(5,51);check(r.ready(),"lên cấp và đủ mạnh: được đánh một mình");
     }
+    {   // Gói đủ tiến độ tới trước gói đòn cuối (QA 175, 21:25:42, ktb01d764f1): chỉ ghi thắng một lần.
+        auto r=fight("");const auto out=r.log([&]{
+            r.boss(1100);(void)r.tick();r.hit(17,500,608,492);r.task_progress(77,6000,1);r.hit(17,500,492,0);(void)r.tick();});
+        const auto first=out.find("pirate=WIN");
+        check(first!=std::string::npos&&out.find("pirate=WIN",first+1)==std::string::npos,"một con chỉ ghi thắng một lần\n"+out);
+    }
     {   // Thắng: ghi số liệu, quên các lần thua khi trả xong.
         auto r=fight("");const auto out=r.log([&]{
             r.boss(600);(void)r.tick();r.hit(17,500,600,0);r.task_progress(77,6000,1);});

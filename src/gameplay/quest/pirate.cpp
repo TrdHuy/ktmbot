@@ -408,7 +408,8 @@ class Pirate final : public DailyQuest {
             const auto& h=row.hit;
             if(h.source==me&&h.target!=me&&row.monster)power_.hit(now,h.amount);
             if(is_boss(h.target)){
-                if(h.source==me&&h.amount>0){
+                // Gói đủ tiến độ có thể tới trước gói đòn cuối: trận đã ghi thắng rồi, đòn đó không mở trận mới.
+                if(h.source==me&&h.amount>0&&(fight_||!complete(*q,*current()))){
                     if(!fight_){
                         fight_=Fight{};fight_->task=q->id;fight_->monster=q->target_id;fight_->actor=h.target;
                         fight_->start=now;fight_->hp_start=h.hp+h.amount;
