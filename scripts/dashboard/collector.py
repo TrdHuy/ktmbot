@@ -15,7 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import skills
-from behavior import RAW, RAW_AFTER, craft_state, farming, follow, mount_need, searching, too_strong
+from behavior import RAW, RAW_AFTER, craft_state, farming, follow, mount_need, party, searching, too_strong
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -148,6 +148,7 @@ class Log:
         self.control, self.control_last = {}, {}   # bot -> lượt điều khiển đang có; lượt gần nhất đã kết thúc hoặc bị từ chối
         self.searching = {}   # bot -> đang tìm quái nào, ở đâu, từ lúc nào (#297)
         self.power, self.activity = {}, {}   # bot -> quái quá sức theo nhiệm vụ; bot -> việc đang làm, có đang hết việc vì quá sức không (#298)
+        self.party = {}   # bot -> chuyến đi hạ trùm cùng đội (#318)
         self.train = {}   # bot -> đang farm ở đâu, bình hôm nay (#331)
         self.skills = {}   # bot -> bảng kỹ năng gần nhất, giữ cả khi bot đã thoát (KiemTheMobile#340)
         self.skills_sought = set()   # bot đã tìm trong phần đầu file
@@ -220,6 +221,7 @@ class Log:
             self.searching.pop(match[1], None)
             self.selling.pop(match[1], None)
             self.power.pop(match[1], None)
+            self.party.pop(match[1], None)
             self.train.pop(match[1], None)
             self.craft.pop(match[1], None)
             self.activity.pop(match[1], None)
@@ -253,6 +255,9 @@ class Log:
                     was = self.power.get(owner, {}).get(task)
                     now['since'] = was['since'] if was and was['shelved'] == now['shelved'] and was['shown'] else int(at * 1000)
                 self.power[owner] = power
+            trip = party(self.party.get(owner, {}), text)
+            if trip is not None:
+                self.party[owner] = {**trip, 'since': int(at * 1000)} if trip else {}
         match = ACTIVITY.match(text)
         if match and (owner or match[3]):
             who, (chosen, why, _) = owner or match[3], match.groups()
@@ -542,6 +547,8 @@ class Source:
             # Quái quá sức: các câu cho người đọc, từ lúc nào; waiting là không còn việc nào khác, đang đứng ở thành chờ người quyết.
             item['power'] = {'text': ' '.join(v['text'] for v in power), 'since': min(v['since'] for v in power),
                              'waiting': stuck} if power else None
+            trip = worker.party.get(bot) if item['state'] == 'online' else None
+            item['party'] = {'text': trip['text'], 'since': trip['since']} if trip else None
             item['training'] = item['state'] == 'online' and chosen == 'train'
             item['train'] = worker.train.get(bot) if item['training'] else None
             item['searching'] = worker.searching.get(bot) if item['state'] == 'online' else None

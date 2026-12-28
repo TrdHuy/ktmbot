@@ -92,6 +92,8 @@ cập nhật bởi 50018/50020 và 50023). Tọa độ < 0 là chưa biết.
     như `no-route`.
 - Thôi theo (`follow_leader` tắt, rời đội, đội trưởng đổi, đội trưởng sang phụ bản...) mà Mover đang đi theo lệnh
   của Follower thì `mover.cancel()` một lần, log `follow=STOP reason=`.
+- Mover từ chối đích mới vì còn dở bước đi của chính Follower (đội trưởng sang map khác): cancel, tick tới khi Mover dừng hẳn, rồi
+  đi tiếp ngay. Không bao giờ bỏ mặc bước đi dở: ý định đi sẽ treo và chặn mọi việc sau của bot.
 - Không đánh quái, không nhặt đồ, không gửi gói nào ngoài qua Mover. Không bao giờ gửi 112, 107 trực tiếp.
 - Log: `follow=START leader= map=`, `follow=MOVE leader= map= x= y= dist=`, `follow=MAP from= to= leader=`,
   `follow=WAIT reason=`, `follow=STOP reason=`.
@@ -184,7 +186,7 @@ Tiêu chí xong: `tests/squad_criteria_test.cpp` (CTest `module_gameplay_social_
   `make_party`. Cái này đang có đội thì cái kia thấy là "đang ở đội khác".
 - **`Follower::escort`**: đi theo đội trưởng khi `follow_leader` tắt, sang map khác cũng theo khi `follow_cross_map` tắt. Mọi thứ khác như mục "Đi theo đội trưởng".
 
-Tiêu chí xong: phần `KTMBOT_BOSS_PARTY_CRITERIA` trong `tests/squad_criteria_test.cpp` và `tests/b6_criteria_test.cpp`.
+Tiêu chí xong: phần KiemTheMobile#318 trong `tests/squad_criteria_test.cpp` và `tests/b6_criteria_test.cpp`.
 
 ## Contract dùng
 

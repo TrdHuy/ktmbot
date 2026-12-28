@@ -100,7 +100,10 @@ struct HuntGoal { int map = 0; int monster = 0; int kills = 0; int drop_item = 0
                   bool special = false; bool trial = false; int party = 1;
                   // KiemTheMobile#331, chỉ hoạt động train dùng. area >= 0: ở yên trong bãi thứ area của MonsterSpawn::areas.
                   // elite: hạ cả Tinh Anh, Thủ Lĩnh cùng mã quái (MonsterData trường 17 là 1, 2), con nào ra thì đánh con đó trước.
-                  int area = -1; bool elite = false; };
+                  int area = -1; bool elite = false;
+                  // KiemTheMobile#318, chỉ đội hạ trùm dùng. Khác 0: chỉ đánh đúng con quái có mã này (MonsterData trường 1), dù quanh đó còn con
+                  // khác cùng monster; chưa thấy nó thì đi tìm như thường. Đổi actor là mục tiêu mới, đo thời gian lại từ đầu. 0: con nào cũng được.
+                  std::int64_t actor = 0; };
 // KiemTheMobile#331. Số con do chính bot hạ (đòn cuối) và số lần thấy con quá sức, đếm từ lần hunt nhận mục tiêu mới nhất.
 struct HuntTally {
     int normal = 0, elite = 0, leader = 0;
@@ -121,7 +124,7 @@ public:
     // KiemTheMobile#298: tốc độ hạ quái đo được ở tình trạng sức mạnh hiện tại (loss_rate); 0 khi chưa đủ mẫu.
     [[nodiscard]] virtual double usual_rate() const { return 0; }
     // KiemTheMobile#318: tốc độ mất máu của quái ở trận theo đội gần nhất (HuntGoal::party > 1), thắng hay bị dừng; 0 khi chưa có trận nào đủ
-    // hunt_probe_ms. Quái chết sớm hơn thì tính trên cả trận.
+    // hunt_probe_ms. Quái chết sớm hơn thì tính trên cả trận. Nhận một trận theo đội mới thì về 0, để không lấy nhầm số của trận trước.
     [[nodiscard]] virtual double team_rate() const { return 0; }
     // KiemTheMobile#331. Thân mặc định cho Hunter giả của test.
     [[nodiscard]] virtual HuntTally tally() const { return {}; }

@@ -55,7 +55,7 @@ void KillClock::power(PowerMark now){
 void KillClock::forget_all(){samples_.clear();refused_.clear();proofs_.clear();new_session();}
 void KillClock::new_session(){dry_={};fights_.clear();skipped_.clear();current_=0;}
 void KillClock::trial(int map,int monster){
-    refused_.erase({map,monster});dry_={};
+    refused_.erase({map,monster});dry_={};last_rate_=0;
     std::erase_if(fights_,[&](const auto& f){return f.second.monster==monster;});
     if(!fights_.contains(current_))current_=0;
 }
@@ -96,8 +96,11 @@ void KillClock::see(std::int64_t hp,std::uint64_t now){
     const auto it=fights_.find(current_);
     if(it==fights_.end()||now-it->second.hit_at>rest_ms)return;
     auto& f=it->second;
-    if(hp<=0){fights_.erase(it);current_=0;return;}   // người khác hạ
+    if(hp<=0){note(f,f.fought+(now-f.hit_at),0);fights_.erase(it);current_=0;return;}   // người khác hạ
     if(hp!=f.points.back().hp||now-f.point_at>=point_ms)add(f,f.fought+(now-f.hit_at),hp,now);
+}
+void KillClock::note(const Fight& f,std::uint64_t fought,std::int64_t hp){
+    if(fought&&(hp<=0||fought>=rule_.probe_ms))last_rate_=std::max(0.0,double(f.lost+f.from-std::max<std::int64_t>(0,hp))*1000/double(fought));
 }
 void KillClock::add(Fight& f,std::uint64_t fought,std::int64_t hp,std::uint64_t now){
     if(fought==f.points.back().fought_ms)f.points.back().hp=hp;
@@ -105,7 +108,7 @@ void KillClock::add(Fight& f,std::uint64_t fought,std::int64_t hp,std::uint64_t 
     // watch_kill chỉ nhìn lại 3 lần hunt_probe_ms từ mỗi điểm của hunt_probe_ms cuối: bỏ điểm cũ hơn thì kết quả vẫn vậy.
     const auto old=std::find_if(f.points.begin(),f.points.end(),[&](const auto& p){return fought-p.fought_ms<=6*rule_.probe_ms;});
     f.points.erase(f.points.begin(),old);
-    f.point_at=now;changed_=true;
+    f.point_at=now;changed_=true;note(f,fought,hp);
 }
 KillOutlook KillClock::outlook(){
     const auto it=fights_.find(current_);
@@ -118,7 +121,7 @@ const TooStrong* KillClock::refused(int map,int monster)const{
     return it==refused_.end()?nullptr:&it->second;
 }
 TooStrong KillClock::refuse(int map,TooStrong why){
-    why.limit_ms=rule_.limit_ms;why.usual=rate().value_or(0);why.count=++count_;
+    why.limit_ms=rule_.limit_ms;
     dry_={};current_=0;proofs_.erase(why.monster);refused_[{map,why.monster}]=why;
     return why;
 }

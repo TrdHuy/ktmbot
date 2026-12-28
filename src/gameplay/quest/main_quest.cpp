@@ -3,6 +3,7 @@
 // NPC chưa thấy, và giao phần đi lại cho Mover, săn quái cho Hunter, mua cho Buyer, vào phái cho Builder (B3),
 // chế đồ cho Crafter (B4). Không gửi gói của con khác.
 #include "contract/quest.hpp"
+#include "boss_trip.hpp"
 #include "item_objective.hpp"
 #include "npc_approach.hpp"
 #include "too_strong.hpp"
@@ -93,6 +94,7 @@ class MainQuest final : public Activity {
     bool gathering_=false,gather_stopped_=false;
     int gathering_task_=0;
     PowerWall wall_;   // con quái quá sức đang phải dừng (KiemTheMobile#298)
+    BossTrip trip_;    // đi hạ trùm cùng đội (KiemTheMobile#318)
     std::uint64_t next_=0,sequence_=0;
     unsigned completed_=0;
     // Bước hết giờ liên tiếp, và số thứ tự hội thoại cuối trước đó: hội thoại cũ có thể server đã đóng, phải mở lại.
@@ -292,8 +294,24 @@ class MainQuest final : public Activity {
     TickResult drive_hunter(GameIo& io){
         const auto r=ports_.hunter.tick(io);
         if(r==TickResult::failed)return port_result(r,ports_.hunter.status(),"hunt");
-        if(!wall_.stopped()&&ports_.hunter.too_strong())return give_way(current_task_);
+        if(!trip_.fighting()&&!wall_.stopped()&&ports_.hunter.too_strong())return give_way(current_task_);
         return TickResult::working;
+    }
+    static HuntGoal hunt_goal(const Task& t){
+        const auto item=t.target_type==2?required_item(t):std::nullopt;
+        return {t.target_map>0?t.target_map:0,t.target_npc,t.target_type==1?t.target_num:0,item.value_or(0),
+                t.target_type==2?t.target_num:0,std::to_string(t.id)};
+    }
+    MyQuest my_quest(const GameIo& io)const{
+        MyQuest out;const auto& role=io.view.server_state->character.role;
+        const auto goal=goal_for(role);
+        if(!goal.task)return out;
+        const auto& t=*goal.task;const auto* a=observed_.active(t.id);
+        out.task=t.id;out.paused=paused(io.now_ms,t.id,role.number(5));out.finish_npc=t.destination_npc;out.drops=t.target_type==2;
+        if(!a)return out;
+        out.active=true;out.progress=a->progress;out.complete=quest::ready(t,*a);
+        if((t.target_type==1||t.target_type==2)&&!out.complete)out.hunt=hunt_goal(t);
+        return out;
     }
     // Con quái quá sức: thôi săn, báo bộ não nâng sức mạnh.
     TickResult give_way(int task){
@@ -416,20 +434,27 @@ class MainQuest final : public Activity {
         return TickResult::working;
     }
 public:
-    MainQuest(std::shared_ptr<const contracts::GameData> data,Ports ports):ports_(ports),data_(std::move(data)){
+    MainQuest(std::shared_ptr<const contracts::GameData> data,Ports ports):ports_(ports),data_(std::move(data)),
+        trip_(ports_,data_,wall_,{&moving_,&hunting_,[this](GameIo& io){return drive_mover(io);},[this](GameIo& io){return drive_hunter(io);}}){
         if(!data_){fail("main quest requires loaded game data");return;}
         tasks_=Catalog(data_->source_sha());
         for(int id:data_->main_line())if(const auto* q=data_->quest(id))(void)tasks_.add(task_from(*q));
     }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
-        config_=std::move(config);if(config_)wall_.configure(*config_);
+        config_=std::move(config);if(!config_)return;
+        wall_.configure(*config_);trip_.configure(config_);
     }
     [[nodiscard]] const std::string& id()const override{return id_;}
-    void set_power(const PowerState& power)override{if(wall_.set_power(power))pause_until_=0;}
-    [[nodiscard]] std::optional<TooStrong> power_need()const override{return wall_.need();}
+    // Trong chuyến đi cùng đội: con đang để lại giữ nguyên, không mở lượt đi mua đồ (KiemTheMobile#318).
+    void set_power(const PowerState& power)override{trip_.set_power(power);if(!trip_.active()&&wall_.set_power(power))pause_until_=0;}
+    [[nodiscard]] std::optional<TooStrong> power_need()const override{return trip_.active()?std::nullopt:wall_.need();}
+    [[nodiscard]] bool meeting(const GameIo& io)const override{
+        return !failed_&&!done_&&(!pending_||trip_.active())&&observed_.valid_for(io.view.session)&&trip_.meeting(io);
+    }
     // Có nhiệm vụ làm được ngay (đang làm dở, hoặc nhiệm vụ kế đủ cấp, phái, giới tính) và không đang tạm thôi. Tính lại từ trạng thái
     // server mỗi lần hỏi, nên lên cấp là quay lại. Chưa có danh sách nhiệm vụ của phiên thì coi như có việc.
     [[nodiscard]] bool ready(const GameIo& io)const override{
+        if(meeting(io))return true;
         if(failed_||done_||wall_.stopped())return false;   // quái quá sức: chờ mạnh lên (KiemTheMobile#298)
         if(!config_||!io.view.server_state||!observed_.valid_for(io.view.session)||status().busy)return true;
         const auto& role=io.view.server_state->character.role;
@@ -474,6 +499,10 @@ public:
         const int map=int(role.number(12));
         const geo::Position here{float(role.number(13)),float(role.number(14))};
         if(pending_)return tick_pending(io);
+        if(role.number(16)>0){
+            ensure_known();
+            if(const auto r=trip_.step(io,my_quest(io),active_)){settling_=true;return *r;}
+        }
         if(now<next_)return hunting_?drive_hunter(io):TickResult::idle;
         next_=now+decision_ms();
         if(role.number(16)<=0){block("role dead; survival owns revival");return TickResult::idle;}
@@ -504,9 +533,7 @@ public:
             // Nhịp đầu của bộ não (vào game, người trả nhân vật): Sống sót chưa biết đang săn nên chưa xét mua thức ăn, mà bãi ở map khác
             // thì Hunter đi luôn một chặng dài. Nghỉ tới nhịp quyết định kế tiếp, lúc đó Sống sót được hỏi trước.
             if((!told||told->task!=t.id)&&!spawns_on(*data_,map,t.target_npc))return TickResult::idle;
-            const auto item=t.target_type==2?required_item(t):std::nullopt;
-            HuntGoal h{t.target_map>0?t.target_map:0,t.target_npc,t.target_type==1?t.target_num:0,item.value_or(0),
-                       t.target_type==2?t.target_num:0,std::to_string(t.id)};
+            HuntGoal h=hunt_goal(t);
             h.trial=wall_.trial(t.id);
             if(!ports_.hunter.hunt(h)){
                 if(ports_.hunter.too_strong())return give_way(t.id);
@@ -727,6 +754,7 @@ public:
             const auto* t=tasks_.find(id);const auto* a=observed_.active(id);
             wall_.follow(a?id:0,t&&a&&quest::ready(*t,*a));
         }
+        if(trip_.active()||trip_.leaving())trip_.observe(ev,io,my_quest(io));
         if(const auto& menu=observed_.menu();menu&&menu->serial!=traced_menu_){
             traced_menu_=menu->serial;
             trace(io,"dialog","open id=",menu->dialog.conversation_id," actor=",menu->dialog.actor_id," choices=",menu->dialog.choices.size());
@@ -734,15 +762,16 @@ public:
         if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;bag_rewritten_at_=io.now_ms;}
     }
     void interrupted(const contracts::FinishIntent& finish)override{
-        joining_task_=0;
+        joining_task_=0;trip_.interrupted();
         if(pending_){(void)unresolved(finish);fail("connection lost with pending action; manual reconciliation required");}
     }
     [[nodiscard]] CapabilityStatus status()const override{
         const bool busy=bool(pending_)||(moving_&&ports_.mover.status().busy)||
             (buying_&&ports_.buyer.status().busy)||(hunting_&&ports_.hunter.status().busy)||
             (crafting_&&ports_.crafter&&ports_.crafter->status().busy)||
-            (gathering_&&ports_.gatherer&&ports_.gatherer->status().busy);
-        return {busy,wall_.stopped()?wall_.reason():last_reason_};
+            (gathering_&&ports_.gatherer&&ports_.gatherer->status().busy)||trip_.busy();
+        if(trip_.active())return {busy,trip_.reason()};
+        return {busy,wall_.stopped()?wall_.reason()+trip_.waiting():last_reason_};
     }
 };
 } // namespace

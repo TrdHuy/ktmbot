@@ -2,6 +2,7 @@
 // đi theo đội trưởng (Follower) và gia tộc, bang hội (make_clan). Server giả là World của ktmcore nhận đúng gói
 // GameServer gửi (dòng trích ở AGENTS.md); Mover giả ghi mục tiêu. Config hành vi dựng từ schema và mặc định thật
 // (tests/behavior_fixture.hpp).
+#include <utility>
 #include "../contract/social.hpp"
 #include "behavior_fixture.hpp"
 #include <ktmcore/session/batch.hpp>
@@ -60,13 +61,15 @@ struct Data final : c::GameData {
 // Mover giả: ghi mục tiêu, đang đi cho tới khi test đặt walking = false.
 struct FakeMover final : g::Mover {
     std::vector<g::MoveGoal> goals;unsigned ticks=0,cancels=0;bool accept=true,walking_=false;std::string reason;
-    bool go(const g::MoveGoal& goal)override{if(!accept)return false;goals.push_back(goal);walking_=true;return true;}
-    void cancel()override{++cancels;walking_=false;}
+    // Như Mover thật: đang đi bộ thì không nhận đích ở map khác (walk_map), và cancel chỉ dừng hẳn ở nhịp tick sau khi stop_late.
+    int walk_map=0;bool stop_late=false,halting=false;
+    bool go(const g::MoveGoal& goal)override{if(!accept||(walking_&&walk_map&&goal.map!=walk_map))return false;goals.push_back(goal);walking_=true;return true;}
+    void cancel()override{++cancels;if(stop_late)halting=true;else walking_=false;}
     bool walking()const override{return walking_;}
     bool arrived()const override{return !walking_&&reason.empty();}
     std::optional<c::RegionEntry> region_entry()const override{return {};}
     bool region_entered(const c::GameIo&)override{return false;}
-    c::TickResult tick(c::GameIo&)override{++ticks;return walking_?c::TickResult::working:c::TickResult::idle;}
+    c::TickResult tick(c::GameIo&)override{++ticks;if(std::exchange(halting,false))walking_=false;return walking_?c::TickResult::working:c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {walking_,reason};}
@@ -370,7 +373,6 @@ static void follow_cases(){
         t.f->set_behavior_config(cfg("{}"));
         check(!t.r.following(*t.f),"tắt follow_leader: thôi theo");
     }
-#ifdef KTMBOT_BOSS_PARTY_CRITERIA
     {   // Đội tự lập (KiemTheMobile#318): escort theo đội trưởng dù follow_leader, follow_cross_map đang tắt.
         const auto escort=[](FollowRig& t){return t.r.with([&](c::GameIo& io){return t.f->escort(io);});};
         FollowRig t("{}");t.team(18,1000,100);escort(t);
@@ -379,8 +381,25 @@ static void follow_cases(){
         check(far.mover.goals.size()==1&&goal_is(far.mover.goals[0],35,15,15,300),"escort: sang map khác cũng theo");
         FollowRig near("{}");near.team(18,300,100);
         check(escort(near)==c::TickResult::idle&&near.mover.goals.empty(),"escort: đã ở gần thì đứng yên");
+        escort(t);t.r.tick(*t.f);
+        check(!t.f->status().busy,"thôi gọi escort: nhịp tick sau dừng Mover");
     }
-#endif
+    {   // Đội trưởng sang map khác lúc đang đi theo: Mover chưa nhận đích mới. Phải dừng bước đi dở rồi đi tiếp, không bỏ mặc
+        // (KiemTheMobile#318: hai bot đứng im hơn hai giờ vì ý định đi treo).
+        const auto escort=[](FollowRig& t){return t.r.with([&](c::GameIo& io){return t.f->escort(io);});};
+        FollowRig t("{}");t.mover.walk_map=6;t.mover.stop_late=true;t.team(18,1000,100);escort(t);
+        t.r.deliver({t.f.get()},team_change(t.r.schema,{{18,35,-1,-1},{17,6,400,100}}));
+        check(escort(t)==c::TickResult::working&&t.mover.cancels==1&&t.f->status().busy,"đích mới bị từ chối: cancel bước đi dở, Follower vẫn bận");
+        t.r.now+=100;escort(t);
+        check(!t.mover.walking_&&!t.f->status().busy,"Follower tick Mover tới khi dừng hẳn");
+        t.r.now+=100;escort(t);
+        check(t.mover.goals.size()==2&&goal_is(t.mover.goals[1],35,15,15,300),"dừng xong thì đi ngay sang map đội trưởng, không chờ social_retry_ms");
+        // Đội tan đúng lúc đang dừng: thôi gọi escort, bộ não gọi tick vì Follower còn bận.
+        FollowRig u("{}");u.mover.walk_map=6;u.mover.stop_late=true;u.team(18,1000,100);escort(u);
+        u.r.deliver({u.f.get()},team_change(u.r.schema,{{18,35,-1,-1},{17,6,400,100}}));escort(u);
+        u.r.deliver({u.f.get()},text(50025,""));u.r.tick(*u.f);
+        check(!u.mover.walking_&&!u.f->status().busy&&u.mover.cancels==1,"đội tan lúc đang dừng: bước đi vẫn được đóng");
+    }
     {   // Follower không gửi gói nào trực tiếp.
         FollowRig t(on);t.team(18,1000,100);
         for(int i=0;i<5;++i)t.r.tick(*t.f);

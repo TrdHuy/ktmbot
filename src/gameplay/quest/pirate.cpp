@@ -3,6 +3,7 @@
 // PirateTaskManager.GetNpcDataQuest, viết tắt P); săn giao Hunter với HuntGoal::special. Thua một lần là đổi hướng: không đánh
 // lại khi chưa có gì đổi và chưa mạnh hơn hẳn.
 #include "daily_quest.hpp"
+#include "meeting_spot.hpp"
 #include "pirate_fight.hpp"
 #include <algorithm>
 #include <climits>
@@ -178,16 +179,8 @@ class Pirate final : public DailyQuest {
         const auto until=slot(now)+std::uint64_t(config_->integer("pirate_party_wait_ms"));
         return now<until&&slot(now)!=skip_slot_?until:0;
     }
-    // Chỗ hẹn: NPC nhận nhiệm vụ ở map có mã nhỏ nhất mà cấp vào được và cho lập, mời, vào đội. Bot nào cũng tính ra cùng chỗ.
     [[nodiscard]] std::optional<contracts::NpcSpot> meeting(std::int64_t level)const{
-        std::optional<contracts::NpcSpot> best;
-        for(int npc:accept_npcs_)for(const auto& s:spots(npc)){
-            const auto* m=data_->map(s.map);
-            if(!m||m->copy_scene||m->level>level||!m->team.create||!m->team.invite||!m->team.join)continue;
-            const auto key=[](const contracts::NpcSpot& x){return std::tuple{x.map,x.npc,x.at.x,x.at.y};};
-            if(!best||key(s)<key(*best))best=s;
-        }
-        return best;
+        return meeting_spot(*data_,accept_npcs_,level);
     }
     // Đi tới chỗ hẹn; nullopt là đang đứng đó.
     std::optional<TickResult> go_meeting(GameIo& io){

@@ -171,6 +171,7 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Crafter> crafter_;
     std::unique_ptr<Gatherer> gatherer_;   // contract hái vật: quest giao việc và tick, bộ não không tick
     std::unique_ptr<Squad> squad_;         // đội tự lập: Hải Tặc giao việc và tick, bộ não không tick
+    std::unique_ptr<Squad> main_squad_;    // như trên, của chính tuyến (KiemTheMobile#318)
     std::unique_ptr<Activity> main_quest_;
     std::unique_ptr<Activity> army_;
     std::unique_ptr<Activity> pirate_;
@@ -189,10 +190,12 @@ class GameBrain final : public contracts::Brain {
     std::vector<std::pair<int,Task>> tasks_;
     bool bag_reloaded_=false;                     // server đã ghi lại cả túi (237) trong phiên này
     bool follow_logged_=false;
+    bool escorting_=false;                        // chính tuyến đã gọi Follower::escort ở nhịp trước
     std::shared_ptr<const contracts::BehaviorConfig> config_;   // bản hợp lệ mới nhất worker đưa vào
     std::vector<std::string> ranked_;
     std::string activity_;
     bool activity_known_=false;
+    std::string invited_;                         // hoạt động có hẹn với đội ở nhịp trước
     std::uint64_t next_activity_=0;
     std::string reason_;
     bool failed_=false;
@@ -204,7 +207,7 @@ class GameBrain final : public contracts::Brain {
     bool parked_=false,homing_=false;             // hết việc: đã tính chuyện về thành; đang đi
     std::vector<Capability*> all()const{
         return {rider_.get(),mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),gatherer_.get(),squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get(),
+                crafter_.get(),gatherer_.get(),squad_.get(),main_squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get(),
                 train_.get()};   // sau Looter: đếm bình theo số Looter vừa cộng
     }
     // Mọi hoạt động bộ não chọn được. Thêm hoạt động mới thì thêm vào đây và all().
@@ -239,12 +242,17 @@ private:
         crafter_=children.crafter(data,*buyer_,&clicks_);
         if(!outfitter_||!crafter_)throw std::runtime_error("outfitter or crafter unavailable");
         gatherer_=loot::make_gatherer({*mover_,data});
-        main_quest_=quest::make_main_quest(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),gatherer_.get()});
+        main_squad_=children.main_squad?children.main_squad(data):social::make_squad(data);
+        if(!main_squad_)throw std::runtime_error("main squad unavailable");
+        const quest::Ports main{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),gatherer_.get(),main_squad_.get(),
+                                [this](GameIo& io){escorting_=true;return follower_->escort(io);}};   // follower_ dựng sau
+        main_quest_=children.main_quest?children.main_quest(data,main):quest::make_main_quest(data,main);
+        if(!main_quest_)throw std::runtime_error("main quest activity unavailable");
         if(children.army)army_=children.army(data,{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get()});
         if(!army_)throw std::runtime_error("army activity unavailable");
         squad_=children.squad?children.squad(data):social::make_squad(data);
         if(!squad_)throw std::runtime_error("squad unavailable");
-        const quest::Ports pirate{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),nullptr,squad_.get()};
+        const quest::Ports pirate{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),nullptr,squad_.get(),{}};
         pirate_=children.pirate?children.pirate(data,pirate):quest::make_pirate(data,pirate);
         if(!pirate_)throw std::runtime_error("pirate activity unavailable");
         const activities::TrainPorts farm{*mover_,*hunter_,*looter_,crafter_.get()};
@@ -350,9 +358,10 @@ public:
         if(plan.legs.empty())return {};
         return plan.legs.back().arrive;
     }
+    [[nodiscard]] bool in_own_team(const GameIo& io)const{return squad_->view(io).in_team||main_squad_->view(io).in_team;}
     // Đang trong giờ hẹn Hải Tặc mà bot tới được, hoặc đang ở đội tự lập: đồng đội chờ có hạn.
     [[nodiscard]] bool appointment(const GameIo& io)const{
-        if(squad_->view(io).in_team)return true;
+        if(in_own_team(io)||std::ranges::any_of(every_activity(),[&](const auto* a){return a->meeting(io);}))return true;
         if(!config_->flag("pirate_party")||std::ranges::find(ranked_,pirate_->id())==ranked_.end())return false;
         return io.now_ms%std::uint64_t(config_->integer("pirate_party_every_ms"))<std::uint64_t(config_->integer("pirate_party_wait_ms"))&&
                pirate_->ready(io);
@@ -369,6 +378,12 @@ public:
     Activity* activity_by_id(const std::string& id)const{
         for(auto* a:every_activity())if(a->id()==id)return a;
         return nullptr;
+    }
+    // Hoạt động đang bật có hẹn với đội (KiemTheMobile#318), đi trước activity_order; cái đang chạy được giữ. Rỗng: không có hẹn.
+    [[nodiscard]] std::string expected(const GameIo& io)const{
+        std::string out;
+        for(const auto& id:ranked_)if(const auto* a=activity_by_id(id);a&&a->meeting(io)&&(out.empty()||id==activity_))out=id;
+        return out;
     }
     Activity* running()const{return activity_by_id(activity_);}
     // Hết việc thì farm: chỉ khi code đã bật và khóa activity_train bật.
@@ -513,9 +528,9 @@ public:
         }
         for(auto* child:{party_.get(),clan_.get()})
             if(auto r=social_turn(*child,io))return *r;
-        // Theo đội trưởng, trừ khi đang ở đội tự lập (Hải Tặc tự lo việc đi): hoạt động chỉ làm xong việc dở, không Outfitter, không chọn hoạt động. Follower còn bận
+        // Theo đội trưởng, trừ khi đang ở đội tự lập (hoạt động tự lo việc đi): hoạt động chỉ làm xong việc dở, không Outfitter, không chọn hoạt động. Follower còn bận
         // (vừa thôi theo, đang dừng Mover) thì tick cho nó dừng hẳn.
-        if(!squad_->view(io).in_team&&follower_->following(io)){
+        if(!in_own_team(io)&&follower_->following(io)){
             if(!follow_logged_){
                 std::cout<<"activity=follow_leader\n"<<std::flush;
                 follow_logged_=true;activity_="follow_leader";homing_=parked_=false;
@@ -531,7 +546,8 @@ public:
             // Thôi theo: chọn lại hoạt động ngay ở nhịp này.
             follow_logged_=false;activity_known_=false;next_activity_=0;
         }
-        if(follower_->status().busy){
+        // Chính tuyến vừa gọi escort thì để nó gọi tiếp; thôi gọi thì Follower dừng Mover ở đây.
+        if(const bool escorted=std::exchange(escorting_,false);follower_->status().busy&&!escorted){
             const auto r=follower_->tick(io);
             if(r==TickResult::failed)return failed(*follower_);
             if(r!=TickResult::idle)return TickResult::working;
@@ -561,11 +577,14 @@ public:
             if(outfit_turn_)return TickResult::working;
         }
         outfit_turn_=false;
+        const auto invited=expected(io);
+        if(invited!=invited_){invited_=invited;next_activity_=0;}   // vừa có hẹn, vừa hết hẹn: chọn lại ngay
         if(io.now_ms>=next_activity_){
             next_activity_=io.now_ms+std::uint64_t(config_->integer("activity_check_ms"));
             const auto* current=running();
             // Rời train thì không chờ: set_active(false) để nó đánh nốt con đang đánh, việc mới bắt đầu khi nó xong (vòng "còn bận" ở dưới).
-            auto chosen=activities::choose_activity(ranked_,activity_,!current||current==train_.get()||!current->status().busy,
+            const bool free=!current||current==train_.get()||!current->status().busy;
+            auto chosen=free&&!invited.empty()?invited:activities::choose_activity(ranked_,activity_,free,
                 [&](const std::string& id){const auto* a=activity_by_id(id);return a&&a->ready(io);});
             if(chosen.empty()&&can_train(io))chosen=train_->id();
             if(chosen!=activity_||!activity_known_){
@@ -584,6 +603,12 @@ public:
         }
         if(const auto r=wait_in_town(io))return *r;
         Activity* a=running();
+        // Chính tuyến đã giải tán mà map lúc đó không cho rời đội: việc khác đang chạy (cả farm) thì không ai xin rời lại, nên hỏi ở đây.
+        // Gói rời đội đã gửi thì Squad bận, chính tuyến lo nốt ở vòng trên.
+        if(a&&a!=main_quest_.get()&&main_squad_->view(io).in_team&&!main_quest_->meeting(io)&&!busy_except(nullptr)){
+            (void)main_squad_->tick(io);
+            if(main_squad_->status().busy)return TickResult::working;
+        }
         // Chưa có hoạt động nào được chọn: chính tuyến vẫn tick ở trạng thái tắt (báo lý do, như trước B5).
         if(!a)a=main_quest_.get();
         const auto r=a->tick(io);
@@ -616,13 +641,13 @@ public:
         std::vector<std::unique_ptr<Capability>> old;   // giữ tới khi dựng xong: con cũ trỏ lẫn nhau
         const auto* previous=survival_.get();
         const auto retire=[&](auto& child){old.push_back(std::move(child));};
-        retire(train_);retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(squad_);retire(gatherer_);
+        retire(train_);retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(main_squad_);retire(squad_);retire(gatherer_);
         retire(crafter_);retire(outfitter_);retire(looter_);retire(survival_);retire(builder_);retire(hunter_);retire(buyer_);retire(mover_);retire(rider_);
         build(previous);
         for(auto& child:old)child.reset();
         ++turns_;
         open_.reset();opened_=0;timed_out_=false;
-        activity_.clear();activity_known_=false;follow_logged_=false;reason_.clear();outfit_turn_=false;
+        activity_.clear();activity_known_=false;follow_logged_=escorting_=false;invited_.clear();reason_.clear();outfit_turn_=false;
         needs_.clear();power_need_=0;maxed_=parked_=homing_=false;
         if(config_)set_behavior_config(config_);
         // Người có thể vừa bấm vật phẩm hay NPC: server đo khoảng cách chung cho cả hai bên.

@@ -6,6 +6,10 @@
 #include <string>
 
 namespace ktmbot::gameplay::quest {
+// "2 phút 40 giây", làm tròn lên giây.
+[[nodiscard]] std::string how_long(std::uint64_t ms);
+// Tên quái trong GameData, bỏ thẻ màu.
+[[nodiscard]] std::string plain_name(const contracts::GameData& data,const TooStrong& fight);
 class PowerWall {
 public:
     // Đổi một trong ba khóa của luật 2 phút thì quên con đã để lại.
@@ -22,6 +26,9 @@ public:
     [[nodiscard]] bool trial(int task)const{return state_==State::fight&&task==task_;}
     [[nodiscard]] std::optional<TooStrong> need()const{return stopped()?std::optional(given_.fight):std::nullopt;}
     [[nodiscard]] std::string reason()const;
+    // Đã nâng hết cỡ, đã đo thật mà vẫn quá sức: con đang để lại. nullptr khi không có.
+    [[nodiscard]] const TooStrong* shelved()const{return state_==State::shelve?&given_.fight:nullptr;}
+    [[nodiscard]] const std::string& name()const{return name_;}
 private:
     enum class State {none,upgrade,shelve,fight};
     void clear(const char* reason);

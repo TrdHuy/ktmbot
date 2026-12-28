@@ -522,6 +522,7 @@ Server xử lý (`gameserver-306` `56475a6`):
 
 - Số người là `people_needed`. Chưa đánh chung lần nào trong chuyến thì coi ai cũng mạnh như mình: chỉ là đoán, tối đa 6. Đã đánh chung một trận thì tính theo tốc độ
   thật của cả đội.
+- Máu để tính là máu lúc này của con sẽ đánh; chưa thấy con nào thì dùng số đã biết. Vì sao: trùm bị đánh dở cần ít người hơn trùm đầy máu.
 - Chưa đủ người thì đội trưởng nhường lượt (`may_lead`). Hết hai vòng không ai có trùm để đánh thì tan đội. Mỗi bot về làm việc khác, chờ giờ hẹn sau.
 - Tính ra hơn 6 người là cả đội chưa đủ sức. Trùm vẫn để lại như #298: bot làm việc khác, train, lên cấp.
 
@@ -552,8 +553,11 @@ Server xử lý (`gameserver-306` `56475a6`):
 2. **Thành viên** gọi `Ports::escort` mỗi nhịp. Không tự làm chính tuyến của mình, trừ trả nhiệm vụ vừa xong khi NPC ở cùng map và đội trưởng còn cách không quá 1500.
 3. **Chờ nhau:** đội trưởng đứng cạnh trùm chờ mọi người đang online cùng map, còn sống, cách trùm không quá `kTeamReach`. Quá `pirate_rally_ms` thì đánh nếu số người
    có mặt vẫn đủ theo `may_lead`, không thì nhường lượt.
-4. **Đánh:** đội trưởng ra đòn trước, `HuntGoal::party` là số người có mặt, `trial = true`. Thành viên thấy trùm mất máu thì đánh cùng con đó (`leader_target`), cả đội
-   chỉ đánh một con. Đang đánh thì không ai rời trùm quá `kTeamReach`, trừ lúc chết.
+4. **Đánh:** đội trưởng ra đòn trước, `HuntGoal::party` là số người có mặt, `trial = true`. Trùm máu chưa đầy mà nhìn 10 giây không thấy giảm thì vẫn đánh. Vì sao: trùm
+   bị đánh dở không hồi máu, chờ nó đầy thì đội trưởng chờ mãi.
+   Thành viên chỉ vào khi máu con đó đang giảm (có lần giảm trong 10 giây gần nhất) và đội trưởng đứng cách nó không quá 600 (`leader_target`). Vì sao: chỉ xét máu chưa
+   đầy thì thành viên xông vào trước đội trưởng.
+   Cả đội đánh đúng một con: chọn xong thì đặt `HuntGoal::actor`. Vì sao: hai con cùng mã đứng gần nhau thì mỗi bot lấy con gần mình nhất. Đang đánh thì không ai rời trùm quá `kTeamReach`, trừ lúc chết.
 5. **Đánh mấy lần:** đánh lại tới khi nhiệm vụ của đội trưởng đủ. Người khác đang giữ cùng nhiệm vụ được tính luôn trong mỗi lần. Ai còn thiếu thì chờ lượt mình.
 
 ### Khi có chuyện
@@ -561,7 +565,8 @@ Server xử lý (`gameserver-306` `56475a6`):
 - **Một người chết:** những người còn lại đánh tiếp. Người chết hồi sinh theo luật của Sống sót rồi quay lại. Trùm chết lúc người đó vắng thì người đó không được tính, ghi
   `MISSED`; đội trưởng bị vậy thì đánh con sau.
 - **Cả đội chết**, tức không ai còn sống trong 2000 quanh trùm suốt 10 giây: tính là thua, như Hải Tặc.
-- **Người ngoài đang đánh trùm** (trùm đã mất máu khi đội chưa ra đòn): không chen vào, chờ con sau. Đội đang đánh mà người ngoài lấy mất, nhiệm vụ không tăng: `STOLEN`,
+- **Người ngoài đang đánh trùm** (máu trùm đang giảm khi đội chưa ra đòn): không chen vào; có con khác cùng mã đang yên thì đánh con đó, không thì chờ con sau. Vì sao:
+  máu chưa đầy có thể là do lần đánh dở trước, không phải do có người đang đánh. Đội đang đánh mà người ngoài lấy mất, nhiệm vụ không tăng: `STOLEN`,
   không phải thua, đánh con sau. Chờ và mất tổng cộng quá `pirate_rally_ms` thì nhường lượt.
 - **Có người rời đội, rớt mạng:** hỏi lại `may_lead` với số người mới. Đang giữa trận thì đánh nốt theo mốc 2 phút.
 
@@ -571,6 +576,10 @@ Server xử lý (`gameserver-306` `56475a6`):
 - Trận theo đội không tính vào sức riêng của bot (`combat/AGENTS.md`).
 - **Thua một lần thì đổi hướng:** ghi `TeamLoss`. Chỉ đánh lại con đó khi đông người hơn, tổng cấp cao hơn, hoặc chính mình mạnh lên. Trong lúc chờ, đội đi trùm của
   người khác.
+- **Đội trưởng nhường giữa trận khi trùm còn sống** là đội đã thua: thành viên cũng ghi `TeamLoss` (`why=leader`). Vì sao: không ghi thì tới lượt mình lại dẫn đội
+  đánh y như cũ. Trừ khi số đo của trận cho thấy đội hạ kịp trong 2 phút: đội trưởng thôi vì đã đủ nhiệm vụ (con cùng tên đứng cạnh chết vì đòn lan), không phải thua.
+- Con vừa đánh dở thì thành viên không vào lại khi máu nó còn đang giảm, và nhớ mọi con như vậy trong chuyến. Vì sao: chỉ nhớ một con thì hai con cùng mã thay nhau lọt,
+  mỗi lần vào lại xóa bộ đếm lượt, và đội nhường đội trưởng mãi không tan.
 - Con đã để lại khi đánh một mình (`GivenUp`) giữ nguyên, trừ khi nhiệm vụ xong.
 
 ### Tan đội
@@ -607,7 +616,7 @@ main-party=LEAD task= monster= need= size= round=first|second name=
 main-party=RALLY present= size=
 main-party=START task= monster= party= name=
 main-party=WIN task= monster= party= took-ms= rate= name=
-main-party=LOSE task= monster= party= why=slow|healing|limit|wipe rate= need-ms= name=
+main-party=LOSE task= monster= party= why=slow|healing|limit|wipe|leader rate= need-ms= name=
 main-party=STOLEN|MISSED|DOWN task= monster=
 main-party=PASS to= reason=no-boss|need-more|lost-same|rally
 main-party=DISBAND reason=outing|over|alone|help-limit|config
@@ -615,8 +624,9 @@ main-party=DISBAND reason=outing|over|alone|help-limit|config
 
 `name=` luôn ở cuối dòng.
 
-Tiêu chí xong: `tests/boss_party_criteria_test.cpp` (`module_gameplay_quest_boss_party`), bật bằng `KTMBOT_BOSS_PARTY_CRITERIA`. PR cài đặt bỏ cờ và viết thêm ca cho `STOLEN`,
-`MISSED`, `DOWN`, có người rời đội, hết giờ chuyến đi.
+Tiêu chí xong: `../tests/boss_party_sim_test.cpp` (ba bot với chính tuyến, Hunter, Squad, Follower thật trên một server giả) và
+`tests/boss_party_criteria_test.cpp` (`module_gameplay_quest_boss_party`), có cả ca `STOLEN`, `MISSED`, `DOWN`, có người rời đội, hết giờ chuyến đi.
+Code: luật thuần ở `boss_party.cpp`, chuyến đi ở `boss_trip.cpp`, nối vào `main_quest.cpp`.
 
 ## Contract dùng
 

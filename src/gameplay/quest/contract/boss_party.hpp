@@ -61,7 +61,8 @@
     // Người nhận đội trưởng kế tiếp: role ID nhỏ nhất trong các ID lớn hơn me; không có thì ID nhỏ nhất. members gồm cả me. 0 khi chỉ còn me.
     [[nodiscard]] std::int64_t next_leader(const std::vector<std::int64_t>& members, std::int64_t me);
 
-    // Một con quái đang thấy, là mục tiêu của ít nhất một nhiệm vụ săn chính tuyến ở map này (người gọi lọc bằng GameData).
+    // Một con quái đang thấy, là mục tiêu của ít nhất một nhiệm vụ săn chính tuyến ở map này (người gọi lọc bằng GameData), máu đang giảm và
+    // đội trưởng đứng cạnh nó. Máu chưa đầy không đủ: trùm bị đánh dở không hồi máu, nên con không ai đánh cũng có thể thiếu máu.
     struct Sight { int monster = 0; contracts::Point at; std::int64_t hp = 0, hp_max = 0; };
     // Thành viên biết đánh con nào mà không cần ai nói: con còn sống, đã mất máu, cách đội trưởng không quá kTeamReach. Nhiều con thì lấy con
     // có hp_max lớn nhất; bằng nhau thì con gần đội trưởng nhất. nullopt: đội trưởng chưa ra tay.

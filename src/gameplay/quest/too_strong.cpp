@@ -35,6 +35,7 @@ template<class M,class F> void each_change(const M& from,const M& to,F&& f){
     auto all=to;all.insert(from.begin(),from.end());
     for(const auto& [key,any]:all)if(at(from,key)!=at(to,key))f(key,at(from,key),at(to,key));
 }
+} // namespace
 std::string how_long(std::uint64_t ms){
     const auto seconds=(ms+999)/1000,minutes=seconds/60,rest=seconds%60;
     std::string out;
@@ -50,7 +51,6 @@ std::string plain_name(const contracts::GameData& data,const TooStrong& fight){
     }
     return {};
 }
-} // namespace
 
 void PowerWall::configure(const contracts::BehaviorConfig& config){
     const std::int64_t now[]={config.integer("hunt_max_kill_ms"),config.integer("hunt_probe_ms"),config.integer("hunt_kill_slack_percent")};

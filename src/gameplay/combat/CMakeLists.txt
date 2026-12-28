@@ -125,10 +125,6 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_area COMMAND ktmbot-gameplay-combat-area-test)
 endif()
-# Phần của contract tự tổ đội hạ trùm chính tuyến (KiemTheMobile#318) nằm trong kill_time_criteria_test.cpp; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_BOSS_PARTY_CRITERIA)
-  target_compile_definitions(ktmbot-gameplay-combat-kill-time-test PRIVATE KTMBOT_BOSS_PARTY_CRITERIA)
-endif()
 # Tiêu chí xong của contract dùng hết chiêu đã học (KiemTheMobile#336), và chạy cả Hunter với server giả.
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-skill-use-criteria-test tests/skill_use_criteria_test.cpp)
