@@ -168,9 +168,15 @@ static void refused_gate_has_a_ceiling(){
         for(int i=0;i<300;++i){game.run(200);if(!game.m->status().busy)(void)game.m->go(goal);}
         const auto first=game.portals;
         check(first>=3&&first<=9*3,"60 giây, số lần gõ cổng: "+std::to_string(first));
+        std::vector<std::uint64_t> gaps;
         for(std::size_t i=0,last=0;i<game.w.sent.size();++i)if(game.w.sent[i]==123){
-            check(!last||game.w.sent_at[i]-last>=400,"hai lần gõ cách nhau quá ngắn");last=game.w.sent_at[i];
+            check(!last||game.w.sent_at[i]-last>=400,"hai lần gõ cách nhau quá ngắn");if(last)gaps.push_back(game.w.sent_at[i]-last);last=game.w.sent_at[i];
         }
+        // KiemTheMobile#317: tới lúc đóng cổng, lần sau không bao giờ sát hơn lần trước, và lần cuối thưa hơn hẳn lần đầu.
+        std::string all;for(auto x:gaps)all+=std::to_string(x)+" ";
+        const std::size_t turn=std::min<std::size_t>(gaps.size(),8);   // một lượt có 9 lần gõ
+        for(std::size_t i=1;i<turn;++i)check(gaps[i]>=gaps[i-1],"các lần gõ phải thưa dần: "+all);
+        check(turn>=2&&gaps[turn-1]>=gaps[0]*4,"lần cuối thưa hơn hẳn lần đầu: "+all);
         check(game.log.has("main-gate=CLOSED"),"đóng cổng tạm");
         if(other)check(game.log.has("maps=28>15>6"),"đi đường khác");
     }
