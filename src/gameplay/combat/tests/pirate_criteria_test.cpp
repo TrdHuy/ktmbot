@@ -54,7 +54,7 @@ struct Fight {
         if(weapon)bag.push_back({{1,{I(9001)}},{2,{I(3727)}},{3,{I(3)}},{4,{I(0)}},{7,{I(0)}},{9,{I(1)}},{10,{I(1)}},{11,{I(0)}}});
         check(w.receiver.world.goods.storage.replace(0,std::move(bag)),"túi đồ thử");
         w.receiver.world.population.monsters[101]=std::make_shared<ktmcore::state::Entity>(s::Object{
-            {1,{I(101)}},{6,{I(360)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
+            {1,{I(101)}},{6,{I(360)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}},{17,{I(4)}}});   // Monster.cs:174: MonsterAIType.Pirate
         accepted=h->hunt({38,2204,1,0,0,"pirate 6000",special});
     }
     // Kỹ năng của gói đánh (45009) kế tiếp; 0 nếu không gửi gói nào.
@@ -82,6 +82,11 @@ int main(){try{
         land(f);
         check(f.h->fight_ms(f.w.now+600000)==0,"special: đánh lâu không báo cho Outfitter là bot yếu");
         check(f.cast()==194,"special: đánh tiếp");
+    }
+    {   // QA 175, 28/12/2026: hải tặc đứng ngay cạnh mà bot chờ "waiting for visible quest monsters" rồi đi tìm khắp map.
+        Fight f({1,194},true,"",true);
+        for(int i=0;i<4;++i)f.w.tick(*f.h);
+        check(f.h->status().reason.find("waiting for visible quest monsters")==std::string::npos,"thấy hải tặc loại 4 server gửi");
     }
     std::cout<<"combat-pirate=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-pirate=FAIL "<<e.what()<<"\n";return 1;}}
