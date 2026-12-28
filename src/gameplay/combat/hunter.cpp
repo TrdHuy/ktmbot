@@ -1233,7 +1233,7 @@ class BasicHunter final : public Hunter {
         const auto& role=view.server_state->character.role;const int map=int(role.number(12));
         const geo::Position here{float(role.number(13)),float(role.number(14))};
         const auto* res=(goal_->map<=0||goal_->map==map)?resource(map,goal_->monster,goal_->area):nullptr;
-        auto seen=res?observed_targets(res->rule,view,goal_->elite):std::nullopt;
+        auto seen=res?observed_targets(res->rule,view,goal_->elite,goal_->special):std::nullopt;
         if(!seen)return false;
         keep_area(*res,*seen,io);
         keep_actor(seen->monsters);
@@ -1684,7 +1684,7 @@ public:
             return TickResult::working;
         }
         if(moving_==false&&!mover_.status().busy)mover_.cancel();
-        auto seen=observed_targets(res->rule,view,goal_->elite);
+        auto seen=observed_targets(res->rule,view,goal_->elite,goal_->special);
         if(!seen){block("alive role or learned skill list not observed");return TickResult::working;}
         keep_area(*res,*seen,io);
         keep_actor(seen->monsters);
