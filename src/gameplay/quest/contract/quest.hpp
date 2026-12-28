@@ -56,7 +56,8 @@
     };
     // Tốc độ dự kiến với đúng con đó khi tốc độ chung nay là rate. Con đó đã đo được thì sửa theo nó: fight.rate > 0 thì nhân tỉ lệ
     // fight.rate / fight.usual; fight.rate <= 0 (quái hồi nhanh) thì trừ đúng phần chênh fight.usual - fight.rate. Chưa có
-    // fight.usual, hoặc why = forecast, thì lấy thẳng rate.
+    // fight.usual, hoặc why = forecast, thì lấy thẳng rate. Hải Tặc cũng dùng hàm này cho trận đã thua (AGENTS.md, "Tính sức theo trận
+    // đã thua", KiemTheMobile#363).
     [[nodiscard]] double expected_rate(const TooStrong& fight, double rate);
     // Xét theo thứ tự:
     //  1. !now.maxed: upgrade.
