@@ -14,7 +14,7 @@ Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và
 
 **Farm và luyện nghề** (contract KiemTheMobile#331). Dưới trạng thái của mỗi bot, và `train`, `craft` trong `/api/state`, `null` khi chưa có dòng log:
 
-- "Farm Tinh Anh: <tên map>, quái cấp 15, bãi 42. Bình hôm nay 3/10." Hoặc "Farm quái cấp 55 lấy kinh nghiệm." Lấy từ `train=SPOT`, `train=STATE` mới nhất;
+- "Farm Tinh Anh: <tên map>, quái cấp 15, bãi 42. Bình hôm nay 3/10." Hoặc "Farm quái cấp 55 lấy kinh nghiệm: <tên map>, bãi 1." Lấy từ `train=SPOT`, `train=STATE` mới nhất;
   mất khi bot chuyển hoạt động.
 - "Tinh lực 120, hoạt lực 85. Vũ khí 10, Phòng cụ 10, Trang sức 9, Khoáng 12, Da 10." Lấy từ `craft=POINTS`. Tên nghề lấy từ `LifeSkill.xml`.
 - "Chờ điểm", "Thiếu bạc thường", "Túi đầy" từ `craft=WAIT`.

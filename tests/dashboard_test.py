@@ -501,7 +501,7 @@ class SourceTest(unittest.TestCase):
         self.assertIsNone(train())
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertIn('Farm Tinh Anh: ${map}, quái cấp ${t.level}, bãi ${t.area}.', page)
-        self.assertIn('Farm quái cấp ${t.level} lấy kinh nghiệm.', page)
+        self.assertIn('Farm quái cấp ${t.level} lấy kinh nghiệm: ${map}, bãi ${t.area}.', page)
 
     def test_skills_line(self):
         # KiemTheMobile#340: bảng kỹ năng là dòng skills=STATE mới nhất của đúng bot, giữ cả khi bot đã thoát game.
@@ -629,6 +629,8 @@ class SourceTest(unittest.TestCase):
         self.assertIsNone(self.bot('a')['party'])
         steps = [
             ('SEEK task=254 monster=418 need=4 until=151800000 name=Vô Ưu Tử', 'Tìm đội hạ Vô Ưu Tử (418), cần 4 người.'),
+            ('SEEK task=254 monster=418 need=4 have=1 until=151800000 name=Vô Ưu Tử', 'Tìm đội hạ Vô Ưu Tử (418): có 1 người, cần 4.'),
+            ('SEEK task=254 monster=418 need=4 have=3 until=151800000 name=Vô Ưu Tử', 'Tìm đội hạ Vô Ưu Tử (418): có 3 người, cần 4.'),
             ('SQUAD size=4 leader=17 levels=32,32,33,40 role=stuck', 'Ở đội 4 người hạ trùm chính tuyến.'),
             ('LEAD task=254 monster=418 need=4 size=4 round=first name=Vô Ưu Tử', 'Dẫn đội 4 người đi hạ Vô Ưu Tử (418).'),
             ('RALLY present=3 size=4', 'Dẫn đội 4 người đi hạ Vô Ưu Tử (418). Đã tới 3/4 người.'),
@@ -654,6 +656,8 @@ class SourceTest(unittest.TestCase):
         # Bot đi giúp; dòng hỏng không làm hỏng trang; đăng nhập lại thì quên.
         self.write_log(at(31, 'main-party=SEEK task=0 monster=0 need=0 until=x name='), mode='a')
         self.assertEqual(self.bot('a')['party']['text'], 'Tìm đội để đi giúp.')
+        self.write_log(at(31, 'main-party=SEEK task=0 monster=0 need=0 have=2 until=1 name='), mode='a')
+        self.assertEqual(self.bot('a')['party']['text'], 'Tìm đội để đi giúp: có 2 người.')
         self.write_log(at(32, 'main-party=SQUAD size=6 leader=17 levels=1 role=help'), mode='a')
         self.assertEqual(self.bot('a')['party']['text'], 'Đi giúp đội 6 người hạ trùm chính tuyến.')
         self.write_log(at(33, 'main-party=LOSE need-ms=x'), mode='a')
