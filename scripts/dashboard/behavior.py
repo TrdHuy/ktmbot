@@ -342,7 +342,11 @@ def party(known, line):
     team = f'Đội {v.get("party", "?")} người'
     if what == 'SEEK':
         # until tính theo đồng hồ từ lúc bật máy (GameIo::now_ms), không đổi ra giờ trong ngày được.
-        text = f'Tìm đội hạ {who}, cần {v.get("need", "?")} người.' if number('monster') else 'Tìm đội để đi giúp.'
+        have, need = number('have'), v.get('need', '?')   # log của worker cũ không có have
+        if number('monster'):
+            text = f'Tìm đội hạ {who}, cần {need} người.' if have is None else f'Tìm đội hạ {who}: có {have} người, cần {need}.'
+        else:
+            text = 'Tìm đội để đi giúp.' if have is None else f'Tìm đội để đi giúp: có {have} người.'
     elif what == 'SQUAD':
         text = f'{"Đi giúp" if v.get("role") == "help" else "Ở"} đội {v.get("size", "?")} người hạ trùm chính tuyến.'
     elif what == 'LEAD':
