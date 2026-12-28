@@ -371,6 +371,61 @@ int main(){try{
         const auto out=k.log([&]{(void)k.tick();});
         check(has(out,"pirate=RETRY")&&has(out,"changed=gear3:->3727+8"),"ghi món đã đổi\n"+out);
     }
+    // Trạng thái tạm thời của bot: cưỡi ngựa (RoleData 54), buff (RoleData 36), kèm máu tối đa server gửi.
+    const auto state=[](Rig& r,I hp_max,bool riding,std::vector<I> buffs={}){
+        s::List list;for(const I id:buffs)list.push_back(s::Value{s::Object{{1,{id}},{2,{I(1)}},{3,{I(600000)}},{4,{I(1)}}}});
+        auto& f=r.receiver.world.character.role.fields;std::erase_if(f,[](const auto& x){return x.first==54||x.first==36;});
+        f.push_back({54,{riding}});f.push_back({36,{std::move(list)}});r.set(17,hp_max);r.feed_event(166,{});
+    };
+    const auto farm=[](Rig& r){for(int i=0;i<700;++i){r.now+=500;r.hit(17,501,2000,9000);}};   // số đo tăng nhiều lần, như lúc farm cả bầy
+    {   // QA 175, 28/12/2026, bot kttcd55374: thua lúc đi bộ (1216 máu), farm xong lên ngựa (thêm 600 máu) thì tưởng đã mạnh lên, đánh lại
+        // và thua y như cũ. Ngựa, buff không phải là mạnh lên.
+        for(const bool buffed:{false,true}){
+            auto r=fight("");state(r,1216,false);(void)r.log([&]{r.die();});farm(r);
+            state(r,1816,!buffed,buffed?std::vector<I>{8000}:std::vector<I>{});
+            const auto out=r.log([&]{for(int i=0;i<4;++i)(void)r.tick();});
+            check(!r.ready()&&!has(out,"pirate=RETRY"),std::string("máu tối đa chỉ tăng nhờ ")+(buffed?"buff":"ngựa")+": chưa đánh lại\n"+out);
+            state(r,1216,false);check(!r.ready(),"hết phần cộng tạm: vẫn chưa đánh lại");
+        }
+        // Có thêm máu thật thì đánh lại, và vẫn nhớ điều đó khi lên ngựa.
+        auto r=fight("");state(r,1216,false);(void)r.log([&]{r.die();});farm(r);
+        state(r,1300,false);check(r.ready(),"thêm máu thật khi đi bộ: đánh lại");
+        state(r,1900,true);const auto out=r.log([&]{check(r.ready(),"đang cưỡi vẫn nhớ");(void)r.tick();});
+        check(has(out,"changed=hp-max:1216>1300 "),"ghi số máu so được, không gồm phần của ngựa\n"+out);
+    }
+    {   // Lúc thua đang có buff thì so trong đúng tình trạng đó. Chết là mất buff: số lúc thua phải là số lúc đang đánh.
+        auto r=fight("");state(r,1500,false,{8000});
+        (void)r.log([&]{r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();r.hit(17,500,400,506800);
+            r.set(16,0);state(r,1200,false);r.now+=5000;r.set(16,100);(void)r.tick();});farm(r);
+        state(r,1500,false,{8000});check(!r.ready(),"có lại đúng buff cũ: không phải mạnh lên");
+        state(r,1500,false,{8000});state(r,1560,false,{8000});check(r.ready(),"cùng buff mà nhiều máu hơn: mạnh lên thật");
+        // Lúc thua đang bị trừ máu: hết bị trừ không phải là mạnh lên.
+        auto k=fight("");state(k,600,false,{8100});(void)k.log([&]{k.die();});farm(k);
+        state(k,1216,false);check(!k.ready(),"hết buff trừ máu: không phải mạnh lên");
+        k.set(5,51);check(k.ready(),"lên cấp thì đánh lại");
+    }
+    {   // Sức mạnh tính bằng máu so được: lên cấp thật nhưng phần đủ 20% chỉ nhờ ngựa thì chưa đánh.
+        auto r=fight(R"("pirate_stronger_percent":20)");state(r,1216,false);(void)r.log([&]{r.die();});
+        r.set(5,51);state(r,1816,true);check(!r.ready(),"cưỡi ngựa không làm strength tăng");
+        state(r,1500,false);check(r.ready(),"thêm hơn 20% máu thật: đánh lại");
+    }
+    {   // Mặc hay tháo Mã bài không làm bot mạnh lên: ngựa chỉ cộng lúc cưỡi, mà cưỡi là tạm thời.
+        auto r=fight("");state(r,1216,false);(void)r.log([&]{r.die();});farm(r);
+        check(r.receiver.world.goods.storage.replace(0,{{{1,{I(9002)}},{2,{I(34701)}},{3,{I(10)}},{4,{I(0)}}}}),"mặc Mã bài");
+        state(r,1816,true);check(!r.ready(),"có ngựa: không phải mạnh lên");
+    }
+    {   // Theo đội cũng cùng cách so: thua một mình, lên ngựa thì vẫn cần thêm người.
+        Rig r(data(),R"("pirate_party":true,"pirate_fight_goal_ms":3600000)",88,250,250,active(77,6000,0));state(r,1216,false);
+        (void)r.log([&]{r.die();farm(r);});state(r,1816,true);r.now=3600000+700000;
+        check(!r.ready(),"ngoài giờ hẹn, chỉ thêm máu nhờ ngựa: không quay lại một mình");
+        r.set(5,51);check(r.ready(),"lên cấp và đủ mạnh: được đánh một mình");
+    }
+    {   // Gói đủ tiến độ tới trước gói đòn cuối (QA 175, 21:25:42, ktb01d764f1): chỉ ghi thắng một lần.
+        auto r=fight("");const auto out=r.log([&]{
+            r.boss(1100);(void)r.tick();r.hit(17,500,608,492);r.task_progress(77,6000,1);r.hit(17,500,492,0);(void)r.tick();});
+        const auto first=out.find("pirate=WIN");
+        check(first!=std::string::npos&&out.find("pirate=WIN",first+1)==std::string::npos,"một con chỉ ghi thắng một lần\n"+out);
+    }
     {   // Thắng: ghi số liệu, quên các lần thua khi trả xong.
         auto r=fight("");const auto out=r.log([&]{
             r.boss(600);(void)r.tick();r.hit(17,500,600,0);r.task_progress(77,6000,1);});

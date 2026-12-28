@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -41,9 +42,13 @@ public:
     [[nodiscard]] double dps()const{const auto ms=measured_ms();return ms?double(damage_)*1000/double(ms):0;}
 };
 
-// Những thứ làm bot mạnh lên, để biết lần đánh lại khác lần thua ở đâu.
+// Những thứ làm bot mạnh lên, để biết lần đánh lại khác lần thua ở đâu. Cấp và đồ là của bot; máu tối đa server gửi (RoleData 17) thì
+// gộp cả phần cộng tạm của ngựa đang cưỡi (KItem.AttachRiderEffect) và buff, nên luôn đi kèm effects lúc đo.
 struct Shape {
+    static constexpr std::int64_t horse_slot=10;   // emEQUIPPOS_HORSE: chỉ cộng lúc cưỡi
+    using Effects=std::set<std::pair<std::int64_t,std::int64_t>>;
     std::int64_t level=0,hp_max=0;
+    Effects effects;   // tình trạng tạm thời: (mã, cấp) từng buff; đang cưỡi ngựa là {0,0}
     std::map<std::int64_t,std::pair<std::int64_t,std::int64_t>> gear;   // ô mặc -> (mã món, cấp cường hóa)
     static Shape of(const ktmcore::session::World& world){
         Shape s;s.level=world.character.role.number(5);s.hp_max=world.character.role.number(17);
@@ -52,6 +57,10 @@ struct Shape {
             const auto slot=wire::number(row,3,-1);
             if(slot>=0)s.gear[slot]={wire::number(row,2),wire::number(row,4)};
         }
+        const auto& fields=world.character.role.fields;
+        if(const auto* on=wire::get<bool>(fields,54);on&&*on)s.effects.insert({0,0});
+        if(const auto* buffs=wire::get<wire::List>(fields,36))for(const auto& v:*buffs)   // BufferData: 1 mã, 4 cấp
+            if(const auto* row=std::get_if<wire::Object>(&v.data))s.effects.insert({wire::number(*row,1),wire::number(*row,4)});
         return s;
     }
     static std::string item(const std::pair<std::int64_t,std::int64_t>& g){return std::to_string(g.first)+"+"+std::to_string(g.second);}
@@ -60,15 +69,16 @@ struct Shape {
         for(const auto& [slot,g]:gear)out+=(out.empty()?"":",")+item(g);
         return out;
     }
-    // "level:50>51,hp-max:100>125,gear3:3727+0>3727+2"; rỗng khi không có gì đổi.
-    [[nodiscard]] std::string changes(const Shape& now)const{
+    // "level:50>51,hp-max:100>125,gear3:3727+0>3727+2"; rỗng khi không có gì đổi. hp là máu tối đa đo lại trong đúng tình trạng tạm
+    // thời của this; tăng mới là mạnh lên.
+    [[nodiscard]] std::string changes(const Shape& now,std::int64_t hp)const{
         std::string out;
         const auto add=[&](const std::string& name,const std::string& a,const std::string& b){
             if(a!=b)out+=(out.empty()?"":",")+name+":"+a+">"+b;
         };
         add("level",std::to_string(level),std::to_string(now.level));
-        add("hp-max",std::to_string(hp_max),std::to_string(now.hp_max));
-        auto slots=gear;slots.insert(now.gear.begin(),now.gear.end());
+        if(hp>hp_max)add("hp-max",std::to_string(hp_max),std::to_string(hp));
+        auto slots=gear;slots.insert(now.gear.begin(),now.gear.end());slots.erase(horse_slot);
         const auto worn=[](const Shape& s,std::int64_t slot){const auto it=s.gear.find(slot);return it==s.gear.end()?std::string("-"):item(it->second);};
         for(const auto& [slot,g]:slots)add("gear"+std::to_string(slot),worn(*this,slot),worn(now,slot));
         return out;
@@ -82,6 +92,7 @@ struct Fight {
     std::uint64_t start=0;
     std::int64_t dealt=0,taken=0,taken_max=0,taken_other=0;
     std::uint64_t dead_at=0,gone_at=0;   // thấy hải tặc chết; không còn thấy hải tặc
+    std::int64_t hp_max=0;Shape::Effects effects;   // máu tối đa và tình trạng tạm thời của bot ở đòn gần nhất lúc còn sống
 };
 
 struct Loss {
@@ -90,6 +101,15 @@ struct Loss {
     double strength=0;
     std::int64_t team_hp=0;   // tổng máu tối đa của những người cùng đánh
     std::string line;   // số liệu đã ghi ở pirate=LOSE, để ghi lại khi hết hướng
+    // Máu tối đa đo lại sau khi thua. hp_same: đúng tình trạng tạm thời lúc thua, hơn lúc thua là bot có thêm máu thật. hp_plain: không có
+    // trợ lực nào mà lúc thua không có, để tính strength; mất một buff trừ máu thì số này tăng nên không dùng để kết luận "đã đổi".
+    std::int64_t hp_same=0,hp_plain=0;
+    void measure(const Shape& now){
+        if(now.hp_max<=0)return;
+        if(now.effects==shape.effects)hp_same=now.hp_max;
+        if(std::includes(shape.effects.begin(),shape.effects.end(),now.effects.begin(),now.effects.end()))hp_plain=now.hp_max;
+    }
+    [[nodiscard]] std::string changes(const Shape& now)const{return shape.changes(now,hp_same);}
 };
 
 // Đội đi săn đang gom hoặc đang đi, của riêng bot này. Bảng đội là của server (Squad::view).
