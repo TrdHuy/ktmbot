@@ -45,7 +45,7 @@ class Pirate final : public DailyQuest {
     std::string lost_way_;
     Outing outing_;
     bool retry_due_=false;      // đã thua, lần đánh tới phải ghi khác lần trước ở đâu
-    std::int64_t solo_db_=0;    // nhiệm vụ đang đánh một mình: không đổi ý giữa chừng khi số đo dao động
+    std::int64_t solo_db_=0;    // nhiệm vụ đã đánh trúng hải tặc một mình: không đổi ý giữa chừng khi số đo dao động
     std::uint64_t skip_slot_=kNever,look_slot_=kNever,next_review_=0;   // mốc hẹn đã thôi; mốc đã đọc số lượt
     mutable std::map<int,std::int64_t> hp_of_;   // máu hải tặc theo nhiệm vụ (GameData không đổi trong phiên)
 
@@ -201,7 +201,7 @@ class Pirate final : public DailyQuest {
         outing_.formed_at=old.formed_at;outing_.hp_max=old.hp_max;
     }
     void disband(std::uint64_t now,const std::string& why){
-        std::cout<<"pirate=DISBAND reason="<<why<<" size="<<outing_.size<<" need="<<outing_.need<<"\n"<<std::flush;
+        std::cout<<"pirate=DISBAND reason="<<why<<" size="<<outing_.members<<" need="<<outing_.need<<"\n"<<std::flush;
         ports_.squad->leave();
         if(hunting_)release_hunter();
         outing_={};skip_slot_=slot(now);
@@ -402,6 +402,7 @@ class Pirate final : public DailyQuest {
                     if(!fight_){
                         fight_=Fight{};fight_->task=q->id;fight_->monster=q->target_id;fight_->actor=h.target;
                         fight_->start=now;fight_->hp_start=h.hp+h.amount;
+                        if(!outing_.engaged)solo_db_=current()->db_id;
                     }
                     fight_->dealt+=h.amount;
                 }
@@ -522,7 +523,9 @@ protected:
         return DailyQuest::unconfirmed(io,kind);
     }
     void switched_off(GameIo& io)override{
-        if(outing_.gathering||outing_.formed)disband(io.now_ms,"switched-off");
+        // Hết giờ hẹn thì ready sai, bộ não tắt hoạt động trước khi decide kịp xét: lý do thật là không đủ người.
+        const bool late=outing_.gathering&&io.now_ms>=outing_.until;
+        if(outing_.gathering||outing_.formed)disband(io.now_ms,late?"not-enough-people":"switched-off");
         fight_.reset();absent_since_=astray_since_=0;
     }
     void paused(std::uint64_t now)override{if(outing_.gathering||outing_.formed)disband(now,"paused");}
@@ -541,6 +544,7 @@ protected:
         const auto* a=current();
         if(!stopped_.empty()){if(hunting_)release_hunter();return TickResult::idle;}
         const auto squad=ports_.squad?ports_.squad->view(io):SquadView{};
+        outing_.members=squad.in_team?int(squad.members.size()):0;
         if(outing_.gathering&&!squad.in_team&&now>=outing_.until){disband(now,"not-enough-people");return TickResult::idle;}
         if(squad.in_team){
             if(!party_on()){disband(now,"switched-off");return TickResult::idle;}
@@ -563,7 +567,6 @@ protected:
         }else if(weak_since_&&!stronger(world)){if(hunting_)release_hunter();return TickResult::idle;}
         if(!a)return visit_acceptor(io,Want::accept);
         if(retry_due_)retry(*q,world);
-        solo_db_=a->db_id;
         return attack(io,*q,*a);
     }
     // Đánh, dùng chung cho một mình và theo đội: xét mất công, quá giờ, chờ quá lâu, rồi giao Hunter.
