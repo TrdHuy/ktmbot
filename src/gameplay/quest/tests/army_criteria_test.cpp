@@ -386,6 +386,26 @@ int main(){try{
         r.now+=60000;
         check(r.ready()&&cancel_craft(r,80,text(3,5)),"hết army_recheck_ms: đếm lại từ đầu, hủy tiếp");
     }
+    {   // Cách cũ (cancel): còn lượt thì hủy, không xét số lần hủy liền; đủ 5/5 thì giữ nhiệm vụ để giữ chuỗi, nói rõ lý do.
+        Rig r(data(),R"("army_unfit":"cancel","army_cancel_row_max":1)",8,205,200,active(78,7378,0));
+        check(cancel_craft(r,78,text(3,3)),"cách cũ, 3/5: hủy");accept(r,79,7378);
+        check(cancel_craft(r,79,text(3,4)),"cách cũ, 4/5: hủy, không vướng army_cancel_row_max");accept(r,80,7378);
+        std::ostringstream log;auto* old=std::cout.rdbuf(log.rdbuf());
+        const bool more=cancel_craft(r,80,text(3,5));std::cout.rdbuf(old);
+        check(!more&&!r.ready()&&!r.replied(31),"cách cũ, 5/5: dừng, giữ nhiệm vụ");
+        check(log.str().find("đã hủy 5/5 lần hôm nay (army_cancel_max)")!=std::string::npos,"cách cũ, lý do: "+log.str());
+    }
+    {   // Mặc định army_cancel_row_max là 10: hủy liền đúng 10 lần rồi nghỉ, nói rõ lý do; hết giờ nghỉ thì hủy tiếp.
+        Rig r(data(),"",8,205,200,active(78,7378,0));
+        for(I i=0;i<10;++i){check(cancel_craft(r,78+i,text(3,5)),"mặc định: hủy lần "+std::to_string(i+1));accept(r,79+i,7378);}
+        std::ostringstream log;auto* old=std::cout.rdbuf(log.rdbuf());
+        const bool more=cancel_craft(r,88,text(3,5));std::cout.rdbuf(old);
+        check(!more&&!r.ready(),"mặc định: không hủy lần 11, nghỉ");
+        check(log.str().find("army=PAUSE reason=nhiệm vụ 7378 không làm được")!=std::string::npos&&
+              log.str().find("đã hủy liền 10 nhiệm vụ mà chưa làm xong cái nào (army_cancel_row_max)")!=std::string::npos,"lý do nghỉ: "+log.str());
+        r.now+=60000;
+        check(r.ready()&&cancel_craft(r,88,text(3,5))&&!r.replied(31),"hết giờ nghỉ: thử tiếp, không dùng đồng");
+    }
     {   // Trả xong một nhiệm vụ thì đếm lại từ đầu.
         Rig r(data(),R"("army_cancel_row_max":1)",8,205,200,active(78,7378,0));
         check(cancel_craft(r,78,text(3,5)),"hủy lần 1");accept(r,79,7000);
