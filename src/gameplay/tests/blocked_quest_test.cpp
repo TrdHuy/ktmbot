@@ -243,9 +243,27 @@ void mounting_is_not_stronger(){
     skills(11,1);f.run(5);check(f.count("main-power=RETRY")==1&&f.count("by=stronger")==1,"học thêm chiêu thì đánh lại"+f.state());
     f.run(60);check(f.count("main-power=REFUSE")==2&&f.shots.size()>hits,"vẫn quá sức: lại để lại"+f.state());
 }
+// KiemTheMobile#298: con quái hồi máu nhanh bằng sát thương của bot (hai đòn mỗi 5 giây không hạ nổi 5.000 máu hồi). Bot thôi sớm, ghi lý do
+// rồi làm việc khác; không lúc nào quá 1 phút mà vừa không ra đòn vừa không làm việc khác.
+void healing_monster_is_left(){
+    Sim f;f.power=true;auto& all=f.w.receiver.world.population.monsters;all.clear();
+    constexpr I full=142684;f.mob(7001,{2700,3100},full,monster);
+    std::uint64_t healed=f.w.now,idle_since=f.w.now,longest=0;auto shots=f.shots.size();auto other=f.other;
+    for(const auto end=f.w.now+900000;f.w.now<end;){
+        f.step();
+        if(f.w.now-healed>=5000){healed=f.w.now;if(auto* e=f.get(7001))e->set(9,std::min(full,e->number(9)+5000));}
+        if(f.shots.size()!=shots||f.other!=other){shots=f.shots.size();other=f.other;idle_since=f.w.now;}
+        longest=std::max(longest,f.w.now-idle_since);
+    }
+    check(!f.shots.empty()&&f.shots.back().at-f.shots.front().at<=60000,"đánh thử chưa tới 1 phút rồi thôi"+f.state());
+    check(longest<=60000,"không đứng im quá 1 phút, lâu nhất "+std::to_string(longest)+" ms"+f.state());
+    check(f.other>=f.total*8/10,"phần lớn 15 phút là làm việc khác"+f.state());
+    check(f.count("main-power=REFUSE")==1&&f.count("main-power=SHELVE")==1&&f.count("why=healing")>=1,"log ghi vì sao để lại"+f.state());
+    check(f.quest->status().reason.find("máu không giảm vì nó hồi nhanh")!=std::string::npos,"lý do cho người đọc"+f.state());
+}
 }
 int main(int argc,char** argv){try{
     if(argc<2){std::cerr<<"usage: blocked_quest_test <repo>/config\n";return 2;}
-    g_config=argv[1];comes_back();never_leaves();mounting_is_not_stronger();
+    g_config=argv[1];comes_back();never_leaves();mounting_is_not_stronger();healing_monster_is_left();
     std::cout<<"gameplay-blocked-quest=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-blocked-quest=FAIL "<<e.what()<<"\n";return 1;}}
