@@ -96,6 +96,16 @@ int main(){try{
         Mover n;World x;auto late=at_tab(n,x);x.put(full);x.tick(*late);x.tick(*late);x.put({});
         x.tick(*late);x.tick(*late);check(x.count(128)==1,"túi có chỗ lại trước hạn: mua");
     }
+    {   // KiemTheMobile#338: tới cửa hàng thì hết tiền (đủ lúc đi, bị trừ trên đường). Không gửi lệnh mua, trả việc cho bên gọi, không giữ bot đứng im.
+        Mover m;World w;auto b=configured(e::make_buyer(data(),{m}));w.bind(6,200,200);w.npc(900,6782,200,200);w.tick(*b);
+        check(b->buy({want,2,0,false,"supply task=0"}),"lúc đi còn đủ tiền");w.now+=12000;w.tick(*b,1000);
+        w.menu(*b,900,{-31});w.tick(*b);w.tick(*b);w.w().character.role.set(41,1);w.shop(*b,201,0,{{821,128}});
+        w.tick(*b);w.tick(*b);
+        check(b->status().reason.find("insufficient money")!=std::string::npos,"đúng lý do thiếu tiền: "+b->status().reason);
+        check(w.tick(*b,16000)==c::TickResult::idle&&w.count(128)==0&&!b->status().busy,"quá reply_ms: trả việc, không failed, không mua");
+        check(w.tick(*b)==c::TickResult::idle,"mục tiêu đã bỏ");
+        w.w().character.role.set(41,1000);check(b->buy({want,2,0,false,"supply task=0"}),"có tiền lại thì bên gọi giao lại được");
+    }
     {   // Lọc theo tiền và theo trường khác 0 của goal.
         Mover m;World w;auto b=configured(e::make_buyer(data(),{m}));w.bind(6,100,100);
         auto none=want;none.item=9999;check(!b->buy({none,1,0,false,"x"}),"không ai bán thì từ chối");

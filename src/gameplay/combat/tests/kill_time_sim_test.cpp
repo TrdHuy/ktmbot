@@ -234,12 +234,28 @@ void pirate(){   // HuntGoal::special: người gọi tự giới hạn bằng t
     f.until([]{return false;},600);
     CHECK(f.count("main-power=")==0&&f.refused==0&&f.casts[1].size()>500,"hải tặc: đánh tiếp");
 }
+void other_map(){   // KiemTheMobile#298: trần 1024 đòn cũ làm bot đứng im cả sau khi đổi bản đồ. Đánh quá số đó, sang map 6 rồi về: đánh tiếp ngay.
+    const auto trip=[](Sim& f,double seconds){
+        auto& role=f.w.receiver.world.character.role;role.set(12,6);f.away(seconds);role.set(12,59);f.m.put({1000,1000});f.world();};
+    Sim f;f.special=true;f.mob(1,{1060,1000},5000000,900);
+    f.until([&]{return f.casts[1].size()>=1100;},3000);
+    CHECK(f.casts[1].size()>=1100&&!f.refused,"đánh quá 1024 đòn vẫn đánh");
+    for(int i=0;i<3;++i){
+        trip(f,60);const auto had=f.casts[1].size();f.until([&]{return f.casts[1].size()>=had+20;},60);
+        CHECK(f.casts[1].size()>=had+20&&!f.refused&&!f.failed,"về lại bãi thì đánh tiếp trong 1 phút, chuyến "+std::to_string(i+1));
+    }
+    // Con quá sức đã để lại: đi map khác rồi về cũng không đứng ở bãi, Hunter trả quyền ngay để làm việc khác. Loại khác thì đánh được.
+    Sim x;x.mob(1,{1060,1000},111150,900);x.until([&]{return x.refused>0;},120);
+    trip(x,60);check(!x.ask()&&!x.h->status().busy,"về lại bãi vẫn trả quyền, không giữ bot đứng chờ\n"+x.state());
+    x.w.receiver.world.character.role.set(5,40);x.power=4000;x.until([&]{return x.mobs[1].dead;},120);
+    check(x.mobs[1].dead,"mạnh lên thì hạ được, không còn trần nào giữ lại\n"+x.state());
+}
 } // namespace
 int main(){
     std::ostringstream bad;
     for(const auto& [name,run]:std::initializer_list<std::pair<const char*,void(*)()>>{{"corpse",corpse},{"outhealed",outhealed},{"slow",slow},{"breaks",breaks},
         {"elites",elites},{"stronger",stronger},{"mounted",mounted},{"mounted_clock",mounted_clock},
-        {"unlucky",unlucky},{"one_bad_mob",one_bad_mob},{"bad_in_a_row",bad_in_a_row},{"leftover",leftover},{"pirate",pirate}})
+        {"unlucky",unlucky},{"one_bad_mob",one_bad_mob},{"bad_in_a_row",bad_in_a_row},{"leftover",leftover},{"pirate",pirate},{"other_map",other_map}})
         try{run();}catch(const std::exception& e){bad<<"combat-kill-time-sim=FAIL "<<name<<": "<<e.what()<<"\n";}
     if(!bad.str().empty()){std::cerr<<bad.str();return 1;}
     std::cout<<"combat-kill-time-sim=PASS checks="<<checks<<"\n";return 0;
