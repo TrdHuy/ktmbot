@@ -63,6 +63,7 @@ PROGRESS = re.compile(r'main-(?:step(?!=.* kind=food )|hunt|task|recovery)=')
 PARTY = re.compile(r'main-party=(SEEK|SQUAD|LEAD|RALLY|START|WIN|LOSE|STOLEN|MISSED|DOWN|PASS|DISBAND)( .*)?$')
 PASS_WHY = {'no-boss': 'không kẹt trùm nào', 'need-more': 'chưa đủ người', 'lost-same': 'đã thua với đội như vậy', 'rally': 'chờ quá lâu'}
 POWER = re.compile(r'main-power=(REFUSE|UPGRADE|SHELVE|RETRY|CLEAR) (.*)$')
+REST = re.compile(r'main-recovery=REST until-ms=(\d+)')
 GEAR = {'head': 'nón', 'body': 'áo', 'belt': 'thắt lưng', 'weapon': 'vũ khí', 'foot': 'giày', 'cuff': 'hộ uyển', 'amulet': 'hộ thân phù',
         'ring': 'nhẫn', 'necklace': 'dây chuyền', 'pendant': 'ngọc bội'}
 # Hoạt động ngày tự tạm thôi (daily_quest.cpp). Bot chuyển sang làm việc khác thì bước kế tiếp xóa câu này.
@@ -298,6 +299,15 @@ def too_strong(known, line):
     if not all(x is None or x.isdigit() for x in (need, limit)):
         return known
     who = f'{name.strip() or "Quái"} ({v.get("monster", "?")})'
+    if v.get('why') == 'defeat':
+        # Bot chết khi đánh con đó (KiemTheMobile#308). Cùng câu với PowerWall::reason (src/gameplay/quest/too_strong.cpp).
+        missing = v.get('short-dps', '0')
+        text = f'{who} đã hạ bot. Đang nâng sức mạnh.' if what != 'SHELVE' else ''.join((
+            f'Để lại {who}: đã hạ bot', f', còn thiếu {missing} sát thương mỗi giây' if missing != '0' else '', f'. {raised(v.get("changed", ""))} ',
+            'Cần lên cấp, đồ hoặc cường hóa tốt hơn rồi mới quay lại.',
+            ' Đang thiếu bình hoặc thức ăn, chưa mua được.' if v.get('lacking') == '1' else ''))
+        out[task] = {'text': text, 'shown': what != 'REFUSE', 'shelved': what == 'SHELVE', 'need': need, 'limit': limit}
+        return out
     why = 'quá sức' if need is None or limit is None else 'máu không giảm vì nó hồi nhanh' if need == '0' else \
         f'cần {how_long(need)} để hạ, tối đa {how_long(limit)}'
     text = f'{who} {why}. Đang nâng sức mạnh.' if what != 'SHELVE' else \
@@ -306,6 +316,12 @@ def too_strong(known, line):
     # REFUSE chỉ có số đo; hoạt động nào không dừng vì con đó (Hải Tặc) thì không có dòng UPGRADE theo sau.
     out[task] = {'text': text, 'shown': what != 'REFUSE', 'shelved': what == 'SHELVE', 'need': need, 'limit': limit}
     return out
+
+
+def resting(line):
+    """Số mili giây bot còn nghỉ ở thành vì chết nhiều lần trong một giờ (KiemTheMobile#308); None khi dòng không nói tới."""
+    match = REST.search(line)
+    return int(match[1]) if match else None
 
 
 def party(known, line):

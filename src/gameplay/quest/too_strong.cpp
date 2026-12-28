@@ -23,6 +23,13 @@ std::int64_t short_dps(const TooStrong& fight){
     return std::max<std::int64_t>(0,std::int64_t(std::ceil(double(fight.hp)*1000/double(fight.limit_ms)-fight.rate)));
 }
 namespace {
+bool defeated(const TooStrong& fight){return fight.why==PowerWhy::defeat;}
+// Sát thương còn thiếu để ghi ra. Bot chết khi chưa có số đo nào thì chưa biết thiếu bao nhiêu: 0.
+std::int64_t lacks_dps(const TooStrong& fight){return defeated(fight)&&fight.rate==0&&fight.usual==0?0:short_dps(fight);}
+std::string why_field(const TooStrong& fight){
+    static constexpr const char* names[]={"forecast","slow","healing","limit","defeat"};
+    return std::string(" why=")+names[int(fight.why)];
+}
 // Ô mặc: tên trong log (như gear_slot_priority) và tên cho người đọc.
 struct Slot {const char* key;const char* title;};
 Slot slot(int id){
@@ -62,13 +69,13 @@ bool PowerWall::set_power(const PowerState& power){
     if(!stopped())return false;
     switch(retry(given_,power_)){
     case Retry::upgrade:
-        if(state_!=State::upgrade)log("UPGRADE"," count="+std::to_string(given_.fight.count)+" lacking="+(power_.lacking?"1":"0"));
+        if(state_!=State::upgrade)log("UPGRADE"," count="+std::to_string(given_.fight.count)+" lacking="+(power_.lacking?"1":"0")+why_field(given_.fight));
         state_=State::upgrade;return false;
     case Retry::shelve:
         if(state_!=State::shelve){
             const auto& f=given_.fight;
             log("SHELVE"," hp="+std::to_string(f.hp)+" need-ms="+std::to_string(f.need_ms)+" limit-ms="+std::to_string(f.limit_ms)+
-                " short-dps="+std::to_string(short_dps(f))+" changed="+changed());
+                " short-dps="+std::to_string(lacks_dps(f))+" changed="+changed()+" lacking="+(power_.lacking?"1":"0")+why_field(f));
         }
         state_=State::shelve;return false;
     case Retry::fight:break;
@@ -86,7 +93,7 @@ void PowerWall::refuse(int task,const contracts::GameData& data,const TooStrong&
     given_.measured=given_.measured||fight.why!=PowerWhy::forecast;
     if(std::find(given_.tried.begin(),given_.tried.end(),power_.mark)==given_.tried.end())given_.tried.push_back(power_.mark);
     state_=State::upgrade;
-    log("UPGRADE"," count="+std::to_string(fight.count)+" lacking="+(given_.lacking?"1":"0"));
+    log("UPGRADE"," count="+std::to_string(fight.count)+" lacking="+(given_.lacking?"1":"0")+why_field(fight));
 }
 void PowerWall::follow(int task,bool complete){
     if(state_==State::none)return;
@@ -125,6 +132,12 @@ std::string PowerWall::raised()const{
 std::string PowerWall::reason()const{
     const auto& f=given_.fight;
     const auto who=(name_.empty()?"Quái":name_)+" ("+std::to_string(f.monster)+")";
+    if(defeated(f)){
+        if(state_!=State::shelve)return who+" đã hạ bot. Đang nâng sức mạnh.";
+        const auto missing=lacks_dps(f);
+        return "Để lại "+who+": đã hạ bot"+(missing?", còn thiếu "+std::to_string(missing)+" sát thương mỗi giây":std::string())+". "+raised()+
+            " Cần lên cấp, đồ hoặc cường hóa tốt hơn rồi mới quay lại."+(power_.lacking?" Đang thiếu bình hoặc thức ăn, chưa mua được.":"");
+    }
     const auto why=f.need_ms?"cần "+how_long(f.need_ms)+" để hạ, tối đa "+how_long(f.limit_ms):std::string("máu không giảm vì nó hồi nhanh");
     if(state_!=State::shelve)return who+" "+why+". Đang nâng sức mạnh.";
     return "Để lại "+who+": "+why+", còn thiếu "+std::to_string(short_dps(f))+" sát thương mỗi giây. "+raised()+" Làm việc khác, mạnh lên thì quay lại.";

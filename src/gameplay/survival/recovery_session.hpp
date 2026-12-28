@@ -38,7 +38,9 @@ class RecoverySession {
     std::optional<Action> pending_;
     std::optional<Entry> entry_;
     std::string before_context_,last_reason_;
-    std::uint32_t revive_attempts_=0;
+    std::uint32_t revive_attempts_=0;   // số lệnh hồi sinh đã gửi cho lần chết này
+    std::uint64_t revive_last_=0;       // lúc gửi lệnh gần nhất
+    static constexpr std::uint64_t hour_ms=3600000;
     unsigned misses_=0;std::uint64_t retry_at_=0;   // số lần ngồi liên tiếp không xong; lúc được ngồi lại
     bool failed_=false;
     static std::string digest(std::string_view text){
@@ -114,7 +116,7 @@ class RecoverySession {
                  <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation
                  <<" map="<<view.server_state->character.role.number(12)
                  <<(changed.empty()?"":" changed=")<<changed<<"\n"<<std::flush;
-        pending_.reset();before_context_.clear();last_reason_.clear();misses_=0;retry_at_=0;return true;
+        pending_.reset();before_context_.clear();last_reason_.clear();misses_=0;retry_at_=0;if(revive)alive();return true;
     }
     // Hết hạn chờ mà phiên còn sống (KiemTheMobile#283): đóng chưa rõ, bộ não đối chiếu theo máu server báo (judge_live), nhịp sau
     // tính lại từ máu đó: đã sống thì thôi, chưa thì hồi sinh lại (trong hạn mức hồi sinh). Ngồi không động tới tài sản;
@@ -164,7 +166,19 @@ public:
         if(pending_)fail("connection lost with pending recovery",finish);
     }
     // Bản mới trong cùng phiên: hạn mức hồi sinh đã dùng vẫn tính.
-    void keep_limits(const RecoverySession& old){revive_attempts_=old.revive_attempts_;revive_times_=old.revive_times_;}
+    void keep_limits(const RecoverySession& old){revive_attempts_=old.revive_attempts_;revive_last_=old.revive_last_;revive_times_=old.revive_times_;}
+    // Đang sống: lần chết sau đếm lệnh hồi sinh lại từ đầu.
+    void alive(){revive_attempts_=0;}
+    // Số lần chết phải hồi sinh trong một giờ gần nhất.
+    std::size_t deaths(std::uint64_t now)const{
+        return std::size_t(std::count_if(revive_times_.begin(),revive_times_.end(),[&](auto at){return now-at<hour_ms;}));
+    }
+    // Còn phải nghỉ bao lâu vì đã chết đủ hạn mức một giờ (0 lần: nghỉ một giờ sau mỗi lần chết); 0 là không phải nghỉ.
+    std::uint64_t rest_ms(std::uint64_t now)const{
+        const auto most=std::size_t(std::max(revive_per_hour_,1));
+        if(revive_per_hour_<0||deaths(now)<most)return 0;
+        return revive_times_[revive_times_.size()-most]+hour_ms-now;
+    }
     // Nhường nhân vật cho người (KiemTheMobile#294): bỏ lượt ngồi đang chờ, đóng như lúc hết giờ nhưng không tính là một lần ngồi hụt.
     void end_sit(const QaFinishIntent& finish){
         if(failed_||!pending_||!std::holds_alternative<Sit>(*pending_)||!finish)return;
@@ -173,7 +187,7 @@ public:
         std::cout<<"main-recovery=CUT kind=sit\n"<<std::flush;
         pending_.reset();before_context_.clear();rebound();
     }
-    // Operator behavior: revival on/off and a rolling one-hour budget (negative: policy budget only).
+    // Bật tắt hồi sinh; số lần chết trong một giờ thì phải nghỉ (rest_ms), âm là không có hạn mức.
     void limit_revives(bool enabled,int per_hour){revive_enabled_=enabled;revive_per_hour_=per_hour;}
     Tick tick(const RecoveryPolicy& policy,const contracts::CoreStateView& view,
               const contracts::WorkerBudget& budget,const ktmcore::serialization::Schema& schema,
@@ -230,9 +244,11 @@ public:
             auto rule=policy.towns.find(snap->map);
             if(rule==policy.towns.end()){block("no revive point for map "+std::to_string(snap->map));return {true};}
             if(!revive_enabled_){block("revival disabled by bot behavior");return {true};}
-            if(revive_attempts_>=policy.max_revives){block("configured revival budget exhausted");return {true};}
-            while(!revive_times_.empty()&&now-revive_times_.front()>=3600000)revive_times_.pop_front();
-            if(revive_per_hour_>=0&&revive_times_.size()>=std::size_t(revive_per_hour_)){block("hourly revival limit reached");return {true};}
+            // Server bỏ qua ngần ấy lệnh cho cùng một lần chết: một giờ sau gửi lại từ đầu (#308).
+            if(revive_attempts_>=policy.max_revives){
+                if(now-revive_last_<hour_ms){block("server ignored every revive request; next try in one hour");return {true};}
+                revive_attempts_=0;
+            }
             if(!reply_ms||now>UINT64_MAX-reply_ms){block("invalid revival deadline");return {true};}
             auto plan=plan_town_revive(rule->second,view,budget,schema,now,now+reply_ms,next_intent("town-revive"));
             if(!plan.command){block(plan.result.reason);return {true};}action=std::move(*plan.command);
@@ -263,7 +279,12 @@ public:
         },*action);
         if(!admitted){fail("recovery journal admission rejected",finish);return {true};}
         pending_=std::move(action);before_context_=std::move(*before);
-        if(revive){++revive_attempts_;revive_times_.push_back(now);}
+        if(revive){
+            if(!revive_attempts_++){   // một lần chết chỉ tính một lần
+                std::erase_if(revive_times_,[&](auto at){return now-at>=hour_ms;});revive_times_.push_back(now);
+            }
+            revive_last_=now;
+        }
         const bool sent=std::visit([&](auto& prepared){return prepared.admit(view,budget,now)&&send(prepared.packet.command,prepared.packet.body);},*pending_);
         if(!sent){fail("recovery send failed",finish);return {true};}
         std::cout<<"main-recovery=QUEUED kind="<<(revive?"town-revive":"sit")

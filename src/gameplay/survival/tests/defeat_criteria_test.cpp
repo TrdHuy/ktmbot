@@ -1,5 +1,4 @@
-// Tiêu chí xong của contract KiemTheMobile#308 cho Sống sót (AGENTS.md mục "Thức ăn tốt nhất, nghỉ khi chết nhiều"). Chỉ build khi bật
-// -DKTMBOT_DEFEAT_CRITERIA=ON; PR cài đặt bỏ cờ. Giá và mức hồi như medicine.xml thật.
+// Tiêu chí xong của contract KiemTheMobile#308 cho Sống sót (AGENTS.md mục "Thức ăn tốt nhất, nghỉ khi chết nhiều"). Giá và mức hồi như medicine.xml thật.
 #include "../contract/survival.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"

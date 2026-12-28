@@ -94,6 +94,7 @@ protected:
     int told_=0;   // db_id của việc săn đã có một nhịp để Sống sót biết
     std::uint64_t next_=0,pause_until_=0;
     std::string last_reason_;
+    bool releasing_=false;   // đã thôi săn, chờ Hunter đóng xong đòn dở
 
 private:
     struct Pending {
@@ -115,7 +116,6 @@ private:
     contracts::QuestKind kind_;
     int min_level_=0,max_level_=0;   // max_level_ 0: không giới hạn trên
     std::optional<Pending> pending_;
-    bool releasing_=false;
     std::uint64_t sequence_=0,answered_serial_=0,asked_serial_=0,last_click_ms_=0;
     int unanswered_=0;   // số lần liền nhau server không làm lệnh nhận/hủy
 

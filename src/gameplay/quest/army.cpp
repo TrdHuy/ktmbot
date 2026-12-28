@@ -205,9 +205,14 @@ public:
     [[nodiscard]] std::optional<TooStrong> power_need()const override{return wall_.need();}
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         DailyQuest::observe(frame,ev,io);
-        if(!wall_.task()||!io.view.server_state)return;
+        if(!io.view.server_state)return;
+        const auto strong=ports_.hunter.too_strong();
+        const bool fell=strong&&strong->why==PowerWhy::defeat&&hunting_&&!releasing_&&!wall_.stopped();   // bot chết lúc đang săn (KiemTheMobile#308)
+        if(!wall_.task()&&!fell)return;
         const auto* a=current();const auto* q=a?quest_of(a->task_id):nullptr;
-        wall_.follow(a?a->task_id:0,q&&a&&complete(*q,*a));
+        const bool enough=q&&a&&complete(*q,*a);
+        if(wall_.task())wall_.follow(a?a->task_id:0,enough);
+        if(fell&&q&&!enough){wall_.refuse(q->id,*data_,*strong);release_hunter();}
     }
     [[nodiscard]] CapabilityStatus status()const override{
         auto out=DailyQuest::status();

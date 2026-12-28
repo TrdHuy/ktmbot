@@ -39,7 +39,7 @@ void pure(){
     y.rate=2000;check(q::short_dps(y)==0,"không âm");
 }
 struct MockHunter final : g::Hunter {
-    std::vector<g::HuntGoal> goals;unsigned stops=0;std::optional<g::TooStrong> refuse;
+    std::vector<g::HuntGoal> goals;unsigned stops=0;std::optional<g::TooStrong> refuse;bool busy=false;   // busy: còn đòn chờ server trả lời
     bool hunt(const g::HuntGoal& goal)override{
         if(refuse&&!goal.trial)return false;
         if(goals.empty()||goals.back().monster!=goal.monster||goals.back().trial!=goal.trial||refuse)goals.push_back(goal);
@@ -48,10 +48,10 @@ struct MockHunter final : g::Hunter {
     void stop()override{++stops;}
     std::uint64_t fight_ms(std::uint64_t)const override{return 0;}
     std::optional<g::TooStrong> too_strong()const override{return refuse;}
-    c::TickResult tick(c::GameIo&)override{return refuse?c::TickResult::idle:c::TickResult::working;}
+    c::TickResult tick(c::GameIo&)override{busy=false;return refuse?c::TickResult::idle:c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {false,refuse?"quái quá sức":""};}
+    c::CapabilityStatus status()const override{return {busy,refuse?"quái quá sức":""};}
 };
 struct MockBuyer final : g::Buyer {
     bool buy(const g::PurchaseGoal&)override{return true;}
@@ -120,7 +120,6 @@ void main_quest(){
     r.config(R"(,"hunt_max_kill_ms":600000)");r.hunter.refuse.reset();r.beat(up,2);
     check(r.ready()&&!r.quest->power_need(),"config mới: quên con đã để lại, săn lại");
 }
-#ifdef KTMBOT_DEFEAT_CRITERIA
 // Bot chết là thua một lần (KiemTheMobile#308): đi đúng đường của quái quá sức.
 void defeat(){
     // Luật thuần: chết tính là đã đo. Tốc độ hạ vẫn đủ, chỉ là bot chịu không nổi.
@@ -152,13 +151,16 @@ void defeat(){
     // Chết mà không thiếu gì: không có lượt đánh lại nào.
     Rig z;z.beat(full,3);z.hunter.refuse=g::TooStrong{55,418,W::defeat,30000,300,100000,120000,20000,1,300};z.w.observe(*z.quest,166,{});
     z.beat(full,2000);check(z.hunter.goals.size()==1&&!z.ready(),"thua một lần là đổi hướng");
+
+    // Chết lúc còn đòn chờ, Sống sót hồi sinh và mua đủ bình trước khi Hunter đóng đòn đó: câu "đã thua" cũ không được tính thành lần thua mới.
+    Rig y;y.beat(empty,3);y.quest->set_power(empty);y.hunter.busy=true;
+    y.hunter.refuse=g::TooStrong{55,418,W::defeat,30000,300,100000,120000,20000,1,300};y.w.observe(*y.quest,166,{});
+    check(y.quest->power_need()&&!y.ready(),"còn đòn chờ: vẫn biết đã thua");
+    y.beat(full,4);check(y.hunter.goals.size()==2&&y.hunter.goals.back().trial&&y.ready(),"đóng xong đòn cũ: vẫn được đánh lại lần đó");
 }
-#endif
 }
 int main(){try{
     pure();main_quest();
-#ifdef KTMBOT_DEFEAT_CRITERIA
     defeat();
-#endif
     std::cout<<"gameplay-quest-too-strong=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-too-strong=FAIL "<<e.what()<<"\n";return 1;}}

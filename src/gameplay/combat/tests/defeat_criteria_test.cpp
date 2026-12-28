@@ -1,5 +1,4 @@
-// Tiêu chí xong của contract KiemTheMobile#308 cho Hunter (AGENTS.md mục "Bot chết là thua"). Chỉ build khi bật
-// -DKTMBOT_DEFEAT_CRITERIA=ON; PR cài đặt bỏ cờ.
+// Tiêu chí xong của contract KiemTheMobile#308 cho Hunter (AGENTS.md mục "Bot chết là thua").
 #include "../contract/combat.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"

@@ -80,7 +80,8 @@ std::string BossTrip::waiting()const{
 // ----- Công cụ -----
 double BossTrip::own_rate(const TooStrong& fight)const{return power_.rate>0?expected_rate(fight,power_.rate):fight.rate;}
 int BossTrip::need(const Boss& b,const std::optional<TeamPace>& pace)const{
-    return people_needed(b.fight.hp,b.fight.limit_ms,own_rate(b.fight),pace);
+    const int people=people_needed(b.fight.hp,b.fight.limit_ms,own_rate(b.fight),pace);
+    return b.fight.why==PowerWhy::defeat?std::max(2,people):people;   // đủ sát thương mà một mình đã chết (#308): cần thêm ít nhất một người
 }
 std::optional<BossTrip::Mob> BossTrip::see(const World& world,int monster,std::int64_t actor)const{
     std::optional<Mob> best;const auto here=place(world.character.role);

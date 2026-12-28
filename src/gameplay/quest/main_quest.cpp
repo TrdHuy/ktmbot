@@ -89,6 +89,7 @@ class MainQuest final : public Activity {
     Observed observed_;
     std::optional<Pending> pending_;
     bool active_=true,moving_=false,hunting_=false,buying_=false,crafting_=false;
+    bool refused_=false;   // đã nhận câu "quá sức" của Hunter; tới lần giao săn kế, câu đó là chuyện cũ
     int crafting_task_=0;   // nhiệm vụ đã giao Crafter (mỗi nhiệm vụ một lần)
     // Contract hái vật: nhiệm vụ thu thập (TaskType 7) đang giao Gatherer; gather_stopped_: đã stop(), chờ lần bấm dở đóng.
     bool gathering_=false,gather_stopped_=false;
@@ -294,7 +295,9 @@ class MainQuest final : public Activity {
     TickResult drive_hunter(GameIo& io){
         const auto r=ports_.hunter.tick(io);
         if(r==TickResult::failed)return port_result(r,ports_.hunter.status(),"hunt");
-        if(!trip_.fighting()&&!wall_.stopped()&&ports_.hunter.too_strong())return give_way(current_task_);
+        if(trip_.fighting())return TickResult::working;
+        if(refused_)hunting_=ports_.hunter.status().busy;   // thua giữa lúc đòn còn chờ: đóng xong đòn đó là thôi săn
+        else if(ports_.hunter.too_strong())return give_way(current_task_);
         return TickResult::working;
     }
     static HuntGoal hunt_goal(const Task& t){
@@ -316,7 +319,7 @@ class MainQuest final : public Activity {
     // Con quái quá sức: thôi săn, báo bộ não nâng sức mạnh.
     TickResult give_way(int task){
         wall_.refuse(task,*data_,*ports_.hunter.too_strong());
-        ports_.hunter.stop();hunting_=ports_.hunter.status().busy;
+        ports_.hunter.stop();hunting_=ports_.hunter.status().busy;refused_=true;
         return TickResult::idle;
     }
     TickResult drive_buyer(GameIo& io){
@@ -529,7 +532,7 @@ public:
         if(!hunt&&hunting_){ports_.hunter.stop();hunting_=false;}
         if(hunt){
             if(wall_.stopped()){hunting_=false;return TickResult::idle;}
-            if(hunting_&&ports_.hunter.too_strong())return give_way(t.id);
+            if(hunting_&&!refused_&&ports_.hunter.too_strong())return give_way(t.id);
             // Nhịp đầu của bộ não (vào game, người trả nhân vật): Sống sót chưa biết đang săn nên chưa xét mua thức ăn, mà bãi ở map khác
             // thì Hunter đi luôn một chặng dài. Nghỉ tới nhịp quyết định kế tiếp, lúc đó Sống sót được hỏi trước.
             if((!told||told->task!=t.id)&&!spawns_on(*data_,map,t.target_npc))return TickResult::idle;
@@ -540,7 +543,8 @@ public:
                 const auto why=ports_.hunter.status().reason;
                 block(why.empty()?"hunt capability not enabled for this map/monster":why);return TickResult::idle;
             }
-            hunting_=true;
+            if(refused_){last_reason_.clear();idle_since_=0;}   // lý do và lúc rảnh từ trước khi thua: để lại thì vừa quay lại đã bị tạm thôi
+            hunting_=true;refused_=false;
             return drive_hunter(io);
         }
         const bool use=active&&t.target_type==4&&!quest::ready(t,*active);
@@ -753,6 +757,12 @@ public:
         if(const int id=wall_.task()){
             const auto* t=tasks_.find(id);const auto* a=observed_.active(id);
             wall_.follow(a?id:0,t&&a&&quest::ready(*t,*a));
+        }
+        // Bot chết lúc đang săn là thua (KiemTheMobile#308): dừng ngay ở đây. Chờ tới lượt tick thì Sống sót đã mua bình xong, quên mất lúc chết
+        // đang thiếu gì.
+        if(const auto strong=ports_.hunter.too_strong();strong&&strong->why==PowerWhy::defeat&&hunting_&&!refused_&&!trip_.fighting()&&!wall_.stopped()){
+            const auto* t=tasks_.find(current_task_);const auto* a=observed_.active(current_task_);
+            if(t&&a&&!quest::ready(*t,*a))(void)give_way(current_task_);
         }
         if(trip_.active()||trip_.leaving())trip_.observe(ev,io,my_quest(io));
         if(const auto& menu=observed_.menu();menu&&menu->serial!=traced_menu_){

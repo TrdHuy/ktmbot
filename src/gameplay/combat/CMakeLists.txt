@@ -143,8 +143,8 @@ if(BUILD_TESTING)
            COMMAND ktmbot-gameplay-combat-skill-use-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_combat_skill_use_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
-# Tiêu chí xong của contract thua một lần thì đổi hướng (KiemTheMobile#308). Bật bằng KTMBOT_DEFEAT_CRITERIA; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_DEFEAT_CRITERIA)
+# Tiêu chí xong của contract thua một lần thì đổi hướng (KiemTheMobile#308).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-defeat-test tests/defeat_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-defeat-test PRIVATE ktmbot_gameplay_combat)
   target_compile_definitions(ktmbot-gameplay-combat-defeat-test PRIVATE

@@ -36,7 +36,9 @@ void late_buff(){   // Buff báo muộn hơn cửa sổ của ý định: vẫn 
 void death(){   // Chết mất buff: sống lại thì bật lại, kể cả chiêu đã bị từ chối.
     Sim f;f.support_ack=12;f.attacks(3);f.role().set(16,I(0));f.buff(aura,false);f.run(3);
     const auto before=f.shots.size();f.run(1);CHECK(f.shots.size()==before,"chết thì không gửi gì");
-    f.support_ack=19;f.role().set(16,I(100));f.run(5);
+    f.support_ack=19;f.role().set(16,I(100));
+    g::HuntGoal again{map_id,quest,40,0,0,"361"};again.trial=true;check(f.h->hunt(again),"nhận đánh thử");   // chết là thua (#308): chỉ đánh lại khi được giao đánh thử
+    f.run(5);
     CHECK(f.count(45003,aura)==2&&f.count(45009,support)==2&&f.said("skill=177 level=14 result=on")==1,"bật lại sau hồi sinh");
 }
 void expires(){   // Quái thường: hết buff giữa trận thì để tới con sau. Trùm: bật lại ngay.
