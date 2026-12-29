@@ -258,7 +258,7 @@ Worker giao nhân vật cho người rồi nhận lại (`src/worker/AGENTS.md`,
 Trong lúc người điều khiển: không có `tick`; `observe` và `region_entered` vẫn được gọi. Con không được đóng, mở ý định hay coi gói của người
 là kết quả của mình.
 
-`control_returned(io)`: kết quả phải giống một bộ não mới tạo, đã nhận config, đang đứng ở trạng thái trong `io.view`. Cách chắc nhất là dựng lại
+`control_returned(io)`: kết quả phải giống một bộ não mới tạo, đã nhận config và trí nhớ lúc giao (mục "Trí nhớ qua lần khởi động lại"), đang đứng ở trạng thái trong `io.view`. Cách chắc nhất là dựng lại
 mọi con. Đặc biệt không được giữ:
 
 - mục tiêu, đường đi, con quái đang đánh, chuyến mua sắm, bước hội thoại, cửa hàng đang mở;
@@ -275,7 +275,7 @@ Luật khi dựng lại:
 - Bảng nhiệm vụ trong World (tag 26, 61 của role) là của lúc đăng nhập và không được cập nhật. Bộ não phải tự nhớ các gói nhiệm vụ đã nhận
   trong phiên rồi phát lại cho con mới, cùng túi hiện tại (237).
 - `make_survival(..., previous)` mang sang bảng hồi sinh, các lần hồi sinh đã tính, và lệnh ăn, uống chưa rõ kết quả (KiemTheMobile#283, AGENTS
-  survival mục "Không ăn, uống thừa dù một món"); không con nào khác được nhận số liệu cũ. Số món ghi trong lệnh đang chờ chỉ dùng để biết lệnh
+  survival mục "Không ăn, uống thừa dù một món"); ngoài trí nhớ nói trên, không con nào khác được nhận số liệu cũ. Số món ghi trong lệnh đang chờ chỉ dùng để biết lệnh
   đó đã xong chưa, không phải số đếm trước của túi.
 - Mã ý định phải duy nhất trong cả phiên. Con mới đếm lại từ 1, nên bộ não thêm đuôi `-c<số lần nhận lại>`.
 
@@ -287,6 +287,19 @@ không làm cả hai, nên bot chết sẽ nằm mãi. Server cho làm: ngồi (
 chọn 1) không xét chế độ PK. Server chỉ từ chối hồi sinh tại chỗ (lựa chọn 2, 3) ở chế độ sự kiện `Custom`, và bot không dùng hai lựa chọn đó.
 
 Tiêu chí xong: `gameplay_control_criteria`.
+
+## Trí nhớ qua lần khởi động lại (contract KiemTheMobile#363)
+
+Luật nhớ gì, khi nào quên: `quest/AGENTS.md`, mục cùng tên. Đọc, ghi kho: `src/worker/AGENTS.md`. Bộ não chỉ gom và chia, không hiểu nội dung và không biết kho:
+
+- `memory()`: mỗi hoạt động một phần, tên là id của hoạt động (`activity_order`), rỗng thì không có phần đó.
+- `recall(saved, io)`: đưa từng phần cho đúng hoạt động. Mỗi phần một dòng log `brain-memory=RECALLED part=<id> bytes=<n>`, hoặc `IGNORED` khi hoạt động không đọc
+  được. Phần hỏng không ảnh hưởng phần khác. Phần của hoạt động không còn thì bỏ qua.
+- Hoạt động có `power_need()` với `count` 0 (nhớ từ lần chạy trước) vẫn là đang phải dừng.
+- **Người điều khiển bot:** từ `yield_control(true)`, `memory()` trả đúng bản lúc đó, nên việc người làm không thành trí nhớ của bot. `control_returned` đưa bản đó cho các
+  con mới dựng, sau khi phát lại gói nhiệm vụ. Từ nhịp `tick` đầu tiên sau khi thôi nhường, `memory()` lại trả bản hiện tại.
+
+Tiêu chí xong (cờ `KTMBOT_MEMORY_CRITERIA`): phần cùng tên trong `tests/too_strong_test.cpp`; lớp bọc ở `src/worker_app.cpp` chuyển tiếp cả hai hàm (`tests/scoped_brain_test.cpp` ở gốc).
 
 ## Contract thao tác treo (KiemTheMobile#250)
 
