@@ -26,7 +26,7 @@ const STEPS = {'b1.move': 'Di chuyển', 'b1.move.portal': 'Qua cổng', 'b1.com
   'main.quest.buy-item': 'Mua đồ', 'main.supply.buy-food': 'Mua thức ăn', 'b4.food.use': 'Ăn',
   'movement.travel': 'Đi Xa Phu', 'loot.gather': 'Hái vật', 'economy.buy': 'Mua đồ', 'economy.sell': 'Bán đồ', 'economy.equip': 'Mặc đồ',
   'economy.unequip': 'Tháo đồ', 'economy.enhance': 'Cường hóa', 'economy.craft': 'Chế đồ', 'army.turnin': 'Trả nhiệm vụ Nghĩa Quân',
-  'army.cancel': 'Hủy nhiệm vụ Nghĩa Quân', 'build.join_faction': 'Vào phái'};
+  'army.cancel': 'Hủy nhiệm vụ Nghĩa Quân', 'build.join_faction': 'Vào phái', 'gift.claim': 'Nhận quà hằng ngày'};
 // Người vận hành phải xem gì trong game trước khi gỡ một thao tác treo.
 const CHECKS = {'economy.buy': 'Xem túi đã có món cần mua chưa và bạc đã trừ chưa', 'economy.sell': 'Xem món còn trong túi không và bạc đã cộng chưa',
   'economy.enhance': 'Xem cấp cường hóa của món đồ, số Huyền Tinh và bạc', 'economy.craft': 'Xem túi đã có đồ chế chưa và nguyên liệu còn không',
@@ -263,6 +263,9 @@ const craftText = bot => {
   const points = c.gather === null ? '' : `Tinh lực ${c.gather}, hoạt lực ${c.make}.`;
   return el('span', {class: 'muted', textContent: [points, skills && `${skills}.`, c.wait && `${c.wait}.`].filter(Boolean).join(' ')});
 };
+// Quà hằng ngày (#386): mỗi trang một câu. Còn biết giờ mở thì đếm ngược; tới giờ rồi thì bot nhận khi rảnh tay.
+const giftText = bot => bot.gifts?.length ? el('span', {class: 'muted', textContent: bot.gifts.map(g => !g.until ? g.text
+  : g.until > Date.now() ? `${g.name}, chờ thêm ${duration((g.until - Date.now()) / 1000)}` : `${g.name}, đã tới mốc, nhận khi rảnh tay`).join('. ') + '.'}) : null;
 const blockedText = bot => bot.blocked ? el('span', {class: 'muted warn', textContent: `Đang bị chặn từ ${ago(bot.blocked.since)}: ${bot.blocked.reason}`}) : null;
 // Farm khi hết việc (#331). Bình chưa đếm (chưa có dòng train=STATE) thì không ghi số.
 const farmText = bot => {
@@ -310,7 +313,7 @@ function botRows(list, source, alive) {
   return list.map(bot => el('tr', {},
     cell('Bot', el('button', {class: 'link', textContent: bot.id, on: {click: () => openDetail({...source, id: bot.id})}}),
       el('span', {class: 'muted', textContent: bot.role ? `role ${bot.role}` : 'chưa có role'})),
-    cell('Trạng thái', stateText(bot), controlText(bot), staleText(bot), blockedText(bot), restText(bot), ...powerText(bot), partyText(bot), searchText(bot), mountText(bot), craftText(bot), source.cluster ? order(source.cluster, bot) : null,
+    cell('Trạng thái', stateText(bot), controlText(bot), staleText(bot), blockedText(bot), restText(bot), ...powerText(bot), partyText(bot), searchText(bot), mountText(bot), craftText(bot), giftText(bot), source.cluster ? order(source.cluster, bot) : null,
       DESIRED[bot.desired] && source.cluster ? el('span', {class: 'muted', textContent: `Đặt: ${DESIRED[bot.desired]}${bot.trace ? ' · Đang trace' : ''}`}) : null),
     cell('Cấp', String(bot.level ?? UNKNOWN)), cell('Map', named(names.maps, bot.map)),
     cell('Nhiệm vụ', named(names.tasks, bot.task)), cell('Việc gần nhất', actionText(bot)),

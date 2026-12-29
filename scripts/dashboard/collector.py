@@ -15,7 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import skills
-from behavior import RAW, RAW_AFTER, craft_state, farming, follow, mount_need, party, resting, searching, too_strong
+from behavior import RAW, RAW_AFTER, craft_state, farming, follow, gifts, mount_need, party, resting, searching, too_strong
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -74,11 +74,12 @@ OPERATIONS = {'b1.move': 'đi bộ', 'b1.move.portal': 'qua cổng', 'movement.t
               'b1.loot.take': 'nhặt đồ', 'loot.gather': 'hái vật', 'b4.food.use': 'ăn', 'b1.potion.use': 'uống bình',
               'main.quest.use-item': 'dùng vật phẩm', 'main.quest.turnin': 'trả nhiệm vụ', 'main.quest.complete': 'hoàn thành nhiệm vụ',
               'economy.buy': 'mua', 'main.quest.buy-item': 'mua', 'main.supply.buy-food': 'mua thức ăn', 'economy.sell': 'bán',
-              'economy.equip': 'mặc đồ', 'economy.enhance': 'cường hóa', 'economy.craft': 'chế đồ', 'b1.revive.town': 'hồi sinh về thành'}
+              'economy.equip': 'mặc đồ', 'economy.enhance': 'cường hóa', 'economy.craft': 'chế đồ', 'b1.revive.town': 'hồi sinh về thành',
+              'gift.claim': 'nhận quà hằng ngày'}
 
 
-# Ăn, uống không phải là chơi: bot đứng im vẫn ăn đều (KiemTheMobile#298).
-SELF_CARE = ('b4.food.use', 'b1.potion.use')
+# Ăn, uống, nhận quà không phải là chơi: bot đứng im vẫn làm đều (KiemTheMobile#298, #386).
+SELF_CARE = ('b4.food.use', 'b1.potion.use', 'gift.claim')
 ACTIVITY = re.compile(r'activity=(\S+)(?: (?:reason=(\S+)|bot=(\S+)))?')
 
 
@@ -150,6 +151,7 @@ class Log:
         self.power, self.activity = {}, {}   # bot -> quái quá sức theo nhiệm vụ; bot -> việc đang làm, có đang hết việc vì quá sức không (#298)
         self.party = {}   # bot -> chuyến đi hạ trùm cùng đội (#318)
         self.rest = {}   # bot -> nghỉ ở thành vì chết nhiều, tới lúc nào (#308)
+        self.gifts = {}   # bot -> trang quà hằng ngày -> câu cho người đọc (#386)
         self.train = {}   # bot -> đang farm ở đâu, bình hôm nay (#331)
         self.skills = {}   # bot -> bảng kỹ năng gần nhất, giữ cả khi bot đã thoát (KiemTheMobile#340)
         self.skills_sought = set()   # bot đã tìm trong phần đầu file
@@ -226,6 +228,7 @@ class Log:
             self.rest.pop(match[1], None)
             self.train.pop(match[1], None)
             self.craft.pop(match[1], None)
+            self.gifts.pop(match[1], None)
             self.activity.pop(match[1], None)
         if owner:
             if text.startswith('main-mount='):
@@ -244,6 +247,8 @@ class Log:
                 found = skills.state(text)
                 if found:
                     self.skills[owner] = {**found, 'at': int(at * 1000)}
+            if text.startswith('gift=STATE'):
+                self.gifts[owner] = gifts(self.gifts.get(owner), text, int(at * 1000))
             if text.startswith('train='):
                 self.train[owner] = farming(self.train.get(owner), text)
             about, search = searching(text)
@@ -549,6 +554,7 @@ class Source:
             item['control_last'] = worker.control_last.get(bot)
             item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
             item['craft'] = worker.craft.get(bot) if item['state'] == 'online' else None
+            item['gifts'] = list((worker.gifts.get(bot) or {}).values()) if item['state'] == 'online' else []
             power = [v for v in worker.power.get(bot, {}).values() if v['shown']] if item['state'] == 'online' else []
             chosen, stuck = worker.activity.get(bot, ('', False))
             # Quái quá sức: các câu cho người đọc, từ lúc nào; waiting là không còn việc nào khác, đang đứng ở thành chờ người quyết.
