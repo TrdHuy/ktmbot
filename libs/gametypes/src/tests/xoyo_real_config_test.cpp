@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
+#include <string>
 
 int main(int argc, char** argv) {
     const char* env = std::getenv("KTMBOT_SERVER_CONFIG");
@@ -48,6 +51,19 @@ int main(int argc, char** argv) {
         check(std::any_of(m.foes.begin(), m.foes.end(), [](const auto& f) { return f.boss; }), name + " có trùm");
         check(std::all_of(m.foes.begin(), m.foes.end(), [&](const auto& f) { return f.hp > 0 && f.hp_per_level >= 0 && data->seek_range(f.monster); }), name + ": quái có máu và có trong danh mục");
     }
+    // Không bỏ sót con nào: mọi thẻ Monster, Guardian (hộ vệ của ải cơ quan), Boss ngoài chú thích đều thành một foe.
+    std::ostringstream raw;
+    raw << std::ifstream(root / "Config/KT_CopyScenes/XoYo.xml", std::ios::binary).rdbuf();
+    auto xml = raw.str();
+    for (auto from = xml.find("<!--"); from != std::string::npos; from = xml.find("<!--", from)) {
+        const auto end = xml.find("-->", from);
+        xml.erase(from, end == std::string::npos ? end : end + 3 - from);
+    }
+    std::size_t tags = 0, foes = 0;
+    for (const std::string tag : {"<Monster ", "<Guardian ", "<Boss "})
+        for (auto i = xml.find(tag); i != std::string::npos; i = xml.find(tag, i + 1)) ++tags;
+    for (const auto& m : x->maps) foes += m.foes.size();
+    check(tags > 0 && tags == foes, "đủ mọi quái trong XoYo.xml: " + std::to_string(foes) + "/" + std::to_string(tags));
     std::cout << "gamedata xoyo real config: " << (bad ? "FAIL" : "PASS") << "\n";
     return bad ? 1 : 0;
 }
