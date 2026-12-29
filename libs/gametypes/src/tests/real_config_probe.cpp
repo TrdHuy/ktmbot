@@ -31,6 +31,11 @@ int main(int argc, char** argv) {
     }
     std::cout << "nạp=" << ms << "ms sha=" << data->source_sha() << "\nmap=" << maps << " npc=" << npcs
               << " cổng=" << data->gates().size() << " chính_tuyến=" << data->main_line().size() << "\n";
+    std::map<int, int> seeks;
+    for (int id = 0; id <= 100'000; ++id) if (const auto seek = data->seek_range(id)) ++seeks[*seek];
+    std::cout << "SeekRange:";
+    for (const auto& [seek, count] : seeks) std::cout << " " << seek << ": " << count;
+    std::cout << "\n";
     for (const auto& spawn : data->spawns(2010))
         std::cout << "spawns(2010): map=" << spawn.map << " vùng=" << spawn.areas.size() << " level=" << spawn.level << " tên=" << spawn.name << "\n";
     if (const auto* q = data->quest(120))

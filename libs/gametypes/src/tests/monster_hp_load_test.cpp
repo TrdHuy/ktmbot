@@ -135,7 +135,6 @@ int main() {
     const auto none = wild(R"(<Monster ID="1" Code="2010" X="210" Y="610" Radius="40" Num="1" />)");
     check(none && none->spawns(2010).size() == 1 && none->spawns(2010)[0].areas.size() == 1 && none->spawns(2010)[0].areas[0].at.x == 210,
           "không ô nào đi được: giữ nguyên, nạp vẫn xong");
-#ifdef KTMBOT_SEEK_CRITERIA
     // KiemTheMobile#322: seek_range đọc cột SeekRange như server; thiếu hoặc hỏng ở bất kỳ quái nào là lỗi nạp, nói rõ quái nào.
     const auto seek = [&](const std::string& column) {
         error.clear();
@@ -153,7 +152,6 @@ int main() {
     for (const char* column : {"", R"(SeekRange="")", R"(SeekRange="xa")", R"(SeekRange="600.5")", R"(SeekRange="2147483648")"})
         check(!seek(column) && error.find("7000") != std::string::npos && error.find("SeekRange") != std::string::npos,
               ("không nạp, lỗi nêu mã quái và tên cột: " + std::string(column) + " -> " + error).c_str());
-#endif
     fs::remove_all(root);
     if (failures == 0) std::cout << "gamedata-monster-hp=PASS\n";
     return failures == 0 ? 0 : 1;

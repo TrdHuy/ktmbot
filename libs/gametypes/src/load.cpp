@@ -59,6 +59,7 @@ public:
     std::multimap<int, NpcSpot> npc_spots;
     std::vector<Gate> all_gates;
     std::map<int, std::vector<MonsterSpawn>> monsters;
+    std::map<int, int> seeks;
     std::optional<AttackSkill> attack;
     std::map<int, QuestDef> quests;
     std::vector<int> chain;
@@ -89,6 +90,10 @@ public:
     std::vector<MonsterSpawn> spawns(int monster) const override {
         const auto it = monsters.find(monster);
         return it == monsters.end() ? std::vector<MonsterSpawn>{} : it->second;
+    }
+    std::optional<int> seek_range(int monster) const override {
+        const auto it = seeks.find(monster);
+        return it == seeks.end() ? std::nullopt : std::optional(it->second);
     }
     const AttackSkill* basic_attack() const override { return attack ? &*attack : nullptr; }
     std::vector<ShopOffer> offers(int item) const override {
@@ -287,14 +292,17 @@ int cells(int extent) {
     return static_cast<int>(std::bit_ceil(static_cast<unsigned>((extent - 1) / cell_size + 1)));
 }
 
-struct MonsterDef { std::string name; int level = 0; bool ordinary = false; std::int64_t max_hp = 0; };
+struct MonsterDef { std::string name; int level = 0; bool ordinary = false; std::int64_t max_hp = 0; int seek = 0; };
 
 std::map<int, MonsterDef> load_monsters(const Element& root) {
     std::map<int, MonsterDef> out;
     each(root, "Monster", [&](const Element& e) {
         const int id = number(e, "ID");
+        const auto seek = as_int(text(e, "SeekRange"));   // như server mới (GameServer#61): thiếu, hỏng là lỗi, không có số mặc định
+        if (!seek) fail("Config/KT_Monster/Monsters.xml: quái " + std::to_string(id) + " thiếu hoặc sai SeekRange");
         out[id] = {text(e, "Name"), number(e, "Level"), number(e, "MonsterType") == 0,
-                   std::max<std::int64_t>(0, as_int64(text(e, "MaxHP")).value_or(0))};   // thiếu, hỏng: 0 là chưa biết
+                   std::max<std::int64_t>(0, as_int64(text(e, "MaxHP")).value_or(0)),    // thiếu, hỏng: 0 là chưa biết
+                   std::max(0, *seek)};
     });
     return out;
 }
@@ -1187,6 +1195,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_quests(source.document("Config/KT_Task/SystemTasks.xml"), *data);
     data->chain = main_chain(data->quests);
     const auto catalog = load_monsters(source.document("Config/KT_Monster/Monsters.xml"));
+    for (const auto& [id, def] : catalog) data->seeks[id] = def.seek;
     const auto skills = source.document("Config/KT_Skill/SkillData.xml");
     const auto properties = source.document("Config/KT_Skill/SkillPropertiesLua.xml");
     data->attack = load_attack(skills, properties);

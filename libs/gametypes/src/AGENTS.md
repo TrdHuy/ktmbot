@@ -269,7 +269,7 @@ người vận hành tắt rồi bật bot trên dashboard.
 - Thiếu, để trống, không phải số nguyên 32 bit: lỗi nạp, nêu mã quái và tên cột. Số âm trả 0. Không có trần.
 - Mã không có trong danh mục: `nullopt`. Cách bot xử lý ở `src/gameplay/combat/AGENTS.md`, "Tầm đuổi của từng con".
 - `real_config_probe` in số quái theo từng giá trị, để kiểm Config trước khi lên bản. Với Config mới: `600: 3344`.
-- Tiêu chí xong (cờ `KTMBOT_SEEK_CRITERIA`): phần cùng cờ trong `src/tests/monster_hp_load_test.cpp` (CTest `gamedata_monster_hp`).
+- Tiêu chí xong (chạy ở mọi lần build): phần #322 trong `src/tests/monster_hp_load_test.cpp` (CTest `gamedata_monster_hp`).
 
 ## Contract cung cấp
 
