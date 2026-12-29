@@ -18,6 +18,12 @@ namespace s=ktmcore::serialization;
 namespace g=ktmbot::gameplay;
 using I=std::int64_t;
 static unsigned checks=0;
+// Contract "Đội trưởng quyết số người" và ba luật đi kèm (AGENTS.md, KiemTheMobile#363). PR cài đặt bỏ cờ, chỉ giữ nhánh kTeamRules.
+#ifdef KTMBOT_PIRATE_TEAM_CRITERIA
+static constexpr bool kTeamRules=true;
+#else
+static constexpr bool kTeamRules=false;
+#endif
 static void check(bool ok,const std::string& why){++checks;if(!ok)throw std::runtime_error(why);}
 
 struct Data final : c::GameData {
@@ -86,12 +92,13 @@ struct MockHunter final : g::Hunter {
     c::CapabilityStatus status()const override{return {false,accept?idle:"không có bãi quái"};}
 };
 struct MockBuyer final : g::Buyer {
+    bool busy=false;   // Sống sót đang dùng nó để đi mua
     bool buy(const g::PurchaseGoal&)override{return false;}
     int count_in_bag(int)const override{return 0;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {};}
+    c::CapabilityStatus status()const override{return {busy,""};}
 };
 struct MockBuilder final : g::Builder {
     bool points_pending(const c::GameIo&)const override{return false;}
@@ -113,10 +120,11 @@ struct MockCrafter final : g::Crafter {
 };
 // Đội giả: test đặt view.
 struct MockSquad final : g::Squad {
-    std::vector<g::SquadGoal> goals;unsigned leaves=0;g::SquadView seen;
+    std::vector<g::SquadGoal> goals;unsigned leaves=0;g::SquadView seen;std::vector<I> promoted;
     bool gather(const g::SquadGoal& x)override{goals.push_back(x);return true;}
     g::SquadView view(const c::GameIo&)const override{return seen;}
     void leave()override{++leaves;seen={};}
+    bool promote(I role)override{promoted.push_back(role);return true;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
@@ -174,6 +182,9 @@ struct Rig {
     }
     c::TickResult tick(){now+=600;return with([&](c::GameIo& io){return pirate->tick(io);});}
     bool ready(){return with([&](c::GameIo& io){return pirate->ready(io);});}
+    bool unfinished(){return with([&](c::GameIo& io){return pirate->unfinished(io);});}
+    // Bảng đội của server: đội trưởng là leader.
+    void led_by(I leader){receiver.world.team.bind(5,leader);squad.seen.leader=leader==17;}
     bool meeting(){return with([&](c::GameIo& io){return pirate->meeting(io);});}
     // Tick tới khi gửi thêm một gói (tối đa n nhịp).
     bool tick_until_sent(std::size_t before,int n=12){for(int i=0;i<n&&sent.size()==before;++i)(void)tick();return sent.size()>before;}
@@ -459,14 +470,14 @@ int main(){try{
         check(r.ready(),"trong giờ hẹn: sẵn sàng");
         check(r.tick_until_sent(0),"đọc số lượt trước");r.dialog(11,{1,5,4},text(6));
         for(int i=0;i<4;++i)(void)r.tick();
-        check(!r.squad.goals.empty()&&r.squad.goals.back().need==4&&r.squad.goals.back().map==8&&r.squad.goals.back().min_level==50&&
-              r.squad.goals.back().max_level==59&&r.squad.goals.back().until_ms==600000,"gom 4 người ở chỗ hẹn tới hết giờ");
+        check(!r.squad.goals.empty()&&r.squad.goals.back().need==(kTeamRules?2:4)&&r.squad.goals.back().map==8&&r.squad.goals.back().min_level==50&&
+              r.squad.goals.back().max_level==59&&r.squad.goals.back().until_ms==600000,"gom ở chỗ hẹn tới hết giờ");
         check(!r.replied(1)&&r.hunter.goals.empty(),"chưa đủ người: chưa nhận, chưa đánh");
         const auto out=r.log([&]{r.now=600000;for(int i=0;i<4;++i)(void)r.tick();});
         check(has(out,"pirate=DISBAND")&&r.squad.leaves>=1&&!r.ready(),"hết giờ không đủ người: giải tán, làm việc khác\n"+out);
         r.now=3600000;check(r.ready(),"mốc hẹn sau: thử lại");
     }
-    {   // 100 máu/giây: cần 9 người, quá 6: không kéo đội, đi mạnh lên.
+    if(!kTeamRules){   // 100 máu/giây: cần 9 người, quá 6: không kéo đội, đi mạnh lên.
         Rig r(data(),on);const auto out=r.log([&]{train(r,50);for(int i=0;i<4;++i)(void)r.tick();});
         check(r.squad.goals.empty()&&!r.ready(),"cần quá 6 người: chưa săn\n"+out);
     }
@@ -534,7 +545,7 @@ int main(){try{
     const auto outing=[&](Rig& r,int n,bool leader){
         train(r,125);check(r.tick_until_sent(0),"đọc số lượt");r.dialog(11,{1,5,4},text(6));
         for(int i=0;i<4;++i)(void)r.tick();
-        check(!r.squad.goals.empty()&&r.squad.goals.back().need==4,"gom đội");
+        check(!r.squad.goals.empty()&&r.squad.goals.back().need==(kTeamRules?2:4),"gom đội");
         r.squad.team(n,leader,8,0);(void)r.tick();
     };
     const auto arrive=[&](Rig& r,int n){   // tới bãi hải tặc, cả đội có mặt, bắt đầu đánh
@@ -586,8 +597,8 @@ int main(){try{
     {   // Đội tan hoặc bị đưa ra khỏi đội trước khi đánh; đội còn ít hơn số cần.
         Rig r(data(),on);auto out=r.log([&]{outing(r,4,false);r.squad.seen={};for(int i=0;i<3;++i)(void)r.tick();});
         check(has(out,"DISBAND reason=team-gone")&&!r.ready(),"mất đội: chờ mốc sau\n"+out);
-        Rig k(data(),on);out=k.log([&]{outing(k,4,false);k.squad.team(3,false,8,0);for(int i=0;i<3;++i)(void)k.tick();});
-        check(has(out,"DISBAND reason=too-few size=3 need=4")&&k.squad.leaves==1,"rớt mạng còn 3, cần 4: giải tán\n"+out);
+        if(!kTeamRules){Rig k(data(),on);out=k.log([&]{outing(k,4,false);k.squad.team(3,false,8,0);for(int i=0;i<3;++i)(void)k.tick();});
+        check(has(out,"DISBAND reason=too-few size=3 need=4")&&k.squad.leaves==1,"rớt mạng còn 3, cần 4: giải tán\n"+out);}
     }
     {   // Đang trên đường qua cổng: đồng đội ở map khác báo máu -1. Không phải thua, chưa đánh. Người tụt lại: chờ có hạn.
         auto wide=data();auto& m=wide->maps[88];m.width=m.height=2560;m.cols=m.rows=128;m.walkable.assign(128*128,1);
@@ -605,14 +616,14 @@ int main(){try{
         Rig k(data(),on+R"(,"pirate_rally_ms":60000)");
         const auto few=k.log([&]{outing(k,4,true);k.task_new(90,6000);k.set(12,88);k.set(13,250);k.set(14,250);k.squad.team(4,true,88,900);
             k.squad.seen.members[3].map=8;for(int i=0;i<130;++i)(void)k.tick();});
-        check(has(few,"DISBAND reason=rally")&&k.hunter.goals.empty()&&!k.replied(3)&&k.pirate->focus(),"thiếu người: giải tán, giữ nhiệm vụ\n"+few);
+        check(has(few,kTeamRules?"DISBAND reason=cannot-hand-over":"DISBAND reason=rally")&&k.hunter.goals.empty()&&!k.replied(3)&&k.pirate->focus(),"thiếu người: giải tán, giữ nhiệm vụ\n"+few);
     }
     {   // Rớt một người giữa trận: đánh nốt. Người lạ dứt điểm: mất công, không phải thua.
         Rig r(data(),on);
         const auto out=r.log([&]{outing(r,4,true);arrive(r,4);r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);
             r.squad.team(3,true,88,100);for(int i=0;i<5;++i)(void)r.tick();check(r.squad.leaves==0,"trận dở: đánh nốt");
             r.hit(99,500,600,0);r.receiver.world.population.monsters.erase(500);for(int i=0;i<8;++i)(void)r.tick();});
-        check(has(out,"pirate=STOLEN")&&!has(out,"pirate=LOSE")&&has(out,"DISBAND reason=too-few"),"mất công, hết trận mới giải tán\n"+out);
+        check(has(out,"pirate=STOLEN")&&!has(out,"pirate=LOSE")&&has(out,kTeamRules?"DISBAND reason=cannot-hand-over":"DISBAND reason=too-few"),"mất công, hết trận mới giải tán\n"+out);
     }
     {   // Chết, hồi sinh ở map khác, đồng đội hạ xong đã về: MISSED, không phải thua, không quay lại đánh một mình.
         Rig r(data(),on);
@@ -639,7 +650,7 @@ int main(){try{
         (void)r.log([&]{train(r,200);});   // số đo tăng 1,6 lần nhưng cấp, máu, đồ y như cũ
         check(r.ready(),"mốc sau: gom lại");const auto n=r.sent.size();
         (void)r.log([&]{if(r.tick_until_sent(n))r.dialog(60,{2525,3,5,4},text(6));for(int i=0;i<4;++i)(void)r.tick();});
-        check(r.squad.goals.back().need==5,"thua với 4 người: lần sau cần 5, không phải "+std::to_string(r.squad.goals.back().need));
+        if(!kTeamRules)check(r.squad.goals.back().need==5,"thua với 4 người: lần sau cần 5, không phải "+std::to_string(r.squad.goals.back().need));
     }
     {   // Trả xong nhiệm vụ cuối của ngày: hết lượt thì rời đội, không giữ chỗ.
         Rig r(data(),on+R"(,"pirate_max_per_day":1)");
@@ -782,13 +793,146 @@ int main(){try{
                 if(r.sent.size()>k&&r.sent.back()==50004)r.dialog(40+i,{2525,3,5,4},text(1));}});
         check(has(out,"pirate=MISSED")&&has(out,"pirate=DISBAND")&&!r.replied(3)&&r.pirate->focus(),"giữ nhiệm vụ cuối\n"+out);
     });
-    run("đội vơi dần",[&]{   // Vừa hết giờ gom thì có người rời (họ cần đông hơn): đội không còn đủ nên người còn lại không hủy.
+    if(!kTeamRules)run("đội vơi dần",[&]{   // Vừa hết giờ gom thì có người rời (họ cần đông hơn): đội không còn đủ nên người còn lại không hủy.
         Rig r(data(),on,8,205,200,active(77,6000,0));
         const auto out=r.log([&]{train(r,125);check(r.tick_until_sent(0),"đọc số lượt");r.dialog(11,{2525,3,5,4},text(4));for(int i=0;i<4;++i)(void)r.tick();
             const auto beat=[&](int id){const auto k=r.sent.size();(void)r.tick();if(r.sent.size()>k&&r.sent.back()==50004)r.dialog(id,{2525,3,5,4},text(4));};
             r.squad.team(5,false,8,0);beat(20);beat(21);r.squad.team(4,false,8,0);beat(22);beat(23);r.squad.team(3,false,8,0);beat(24);beat(25);});
         check(has(out,"pirate=SQUAD size=5")&&has(out,"DISBAND reason=too-few size=3 need=4")&&!r.replied(3)&&r.pirate->focus(),"đội vơi dần: không ai hủy oan\n"+out);
     });
+    if(kTeamRules){
+    const auto near_npc=[](Rig& r){r.set(12,8);r.set(13,205);r.set(14,200);
+        r.receiver.world.population.residents[900]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(900)}},{2,{I(2994)}},{5,{I(200)}},{6,{I(200)}}});};
+    // Bot đánh dps máu/giây tới chỗ hẹn ở đầu giờ, còn left lượt; đang giữ nhiệm vụ cũ hay không.
+    const auto meet=[&](I dps,bool holding,const std::string& extra=""){
+        auto wide=data();auto& m=wide->maps[88];m.width=m.height=2560;m.cols=m.rows=128;m.walkable.assign(128*128,1);   // có chỗ chờ ngoài tầm đuổi
+        auto r=std::make_unique<Rig>(wide,on+extra,8,205,200,holding?active(77,6000,0):s::List{});train(*r,dps/2);
+        check(r->ready(),"tới giờ hẹn");check(r->tick_until_sent(0),"đọc số lượt");r->dialog(11,holding?std::vector<I>{2525,3,5,4}:std::vector<I>{1,5,4},text(4));
+        for(int i=0;i<4;++i)(void)r->tick();
+        check(!r->squad.goals.empty()&&r->squad.goals.back().need==2,"đến là vào đội, không đòi số người của riêng mình");
+        return r;
+    };
+    // Trả lời hội thoại trong n nhịp.
+    const auto live=[&](Rig& r,int n,bool holding){for(int i=0;i<n;++i){const auto k=r.sent.size();(void)r.tick();
+        if(r.sent.size()>k&&r.sent.back()==50004)r.dialog(100+i,holding?std::vector<I>{2525,3,5,4}:std::vector<I>{1,5,4},text(4));}};
+    // ----- 1. Đội trưởng quyết số người -----
+    run("người yếu không tự bỏ về",[&]{   // QA 175, 10:17:48 ngày 29/12/2026: ktt6216719 tính cần 5, đội có 4 người, đội trưởng cần 2.
+        auto p=meet(170,true,R"(,"reply_ms":15000)");auto& r=*p;   // 507800/(170*600) = 5
+        const auto out=r.log([&]{r.squad.team(4,false,8,0);r.led_by(18);live(r,6,true);check(!r.replied(3),"chưa chắc ai dẫn: chưa hủy");for(int i=0;i<20&&!r.replied(3);++i)live(r,1,true);});
+        check(has(out,"pirate=SQUAD size=4")&&!has(out,"pirate=DISBAND")&&r.squad.leaves==0,"ở lại đội\n"+out);
+        check(r.replied(3)&&!r.replied(1),"đội trưởng đứng yên là nhận dẫn: hủy nhiệm vụ cũ để nhận chung, không tự bấm nhận");
+        const auto fewer=r.log([&]{r.task_progress(77,6000,-1);(void)r.tick();r.task_new(90,6000);r.squad.team(3,false,8,0);r.led_by(18);for(int i=0;i<12;++i)(void)r.tick();});
+        check(!has(fewer,"pirate=DISBAND"),"bớt một người giữa đường: vẫn theo đội trưởng\n"+fewer);
+        const auto alone=r.log([&]{r.squad.team(1,true,8,0);r.led_by(17);for(int i=0;i<12;++i)(void)r.tick();});
+        check(has(alone,"DISBAND reason=too-few"),"còn một mình thì thôi\n"+alone);
+    });
+    run("đổi đội trưởng thì chờ lại",[&]{   // Mỗi lần đổi đội trưởng, người đang giữ nhiệm vụ chờ lại từ đầu rồi mới hủy.
+        auto p=meet(170,true,R"(,"reply_ms":15000)");auto& r=*p;
+        r.squad.team(4,false,8,0);r.led_by(18);live(r,8,true);r.led_by(19);live(r,8,true);check(!r.replied(3),"đội trưởng vừa đổi: chưa hủy");
+        live(r,20,true);check(r.replied(3),"đội trưởng mới đứng yên: hủy");
+    });
+    run("đội trưởng yếu thì nhường",[&]{
+        auto p=meet(170,true);auto& r=*p;
+        const auto out=r.log([&]{r.squad.team(4,true,8,0);r.led_by(17);live(r,2,true);});
+        check(r.squad.promoted==std::vector<I>{18}&&has(out,"pirate=HANDOVER to=18 need=5 size=4")&&r.squad.leaves==0&&!r.replied(3),"nhường người kế, chưa mất lượt\n"+out);
+        const auto back=r.log([&]{r.led_by(18);live(r,2,true);r.led_by(19);live(r,2,true);r.led_by(20);live(r,2,true);r.led_by(17);live(r,2,true);});
+        check(has(back,"DISBAND reason=nobody-leads size=4 need=5")&&r.squad.promoted.size()==1&&!r.replied(3)&&r.pirate->focus(),"hết một vòng: tan, giữ nhiệm vụ và lượt\n"+back);
+        auto stuck=meet(170,true);auto& k=*stuck;
+        const auto silent=k.log([&]{k.squad.team(4,true,8,0);k.led_by(17);live(k,10,true);});
+        check(has(silent,"DISBAND reason=cannot-hand-over")&&k.squad.leaves==1,"không đổi được đội trưởng: rời để server đưa người khác lên\n"+silent);
+    });
+    run("đội trưởng đủ thì nhận",[&]{
+        auto p=meet(500,false);auto& r=*p;   // cần 2
+        const auto out=r.log([&]{r.squad.team(4,true,8,0);r.led_by(17);live(r,12,false);});
+        check(r.replied(1)&&r.squad.promoted.empty()&&!has(out,"DISBAND"),"bấm nhận cho cả đội\n"+out);
+    });
+    run("hết hạn chờ nhau",[&]{   // Còn một người chưa tới: đội trưởng quyết, thành viên theo sau.
+        auto p=meet(170,false,R"(,"pirate_rally_ms":60000)");auto& r=*p;
+        const auto place=[](Rig& r,bool leader){r.squad.team(4,leader,8,0);r.led_by(leader?17:18);(void)r.tick();r.task_new(90,6000);
+            r.set(12,88);r.set(13,250);r.set(14,250);r.squad.team(4,leader,88,900);r.squad.seen.members[3].map=8;r.led_by(leader?17:18);};
+        const auto out=r.log([&]{place(r,false);for(int i=0;i<150;++i)(void)r.tick();});
+        check(r.hunter.goals.empty()&&!has(out,"DISBAND"),"thành viên không tự vào trước, không tự bỏ về\n"+out);
+        r.squad.seen.members[1].at={500,300};(void)r.tick();check(!r.hunter.goals.empty(),"đội trưởng đã vào đánh: vào theo");
+        auto q=meet(300,false,R"(,"pirate_rally_ms":60000)");auto& k=*q;   // cần 3, có mặt 3
+        (void)k.log([&]{place(k,true);for(int i=0;i<60;++i)(void)k.tick();check(k.hunter.goals.empty(),"chưa hết hạn: chờ");for(int i=0;i<90;++i)(void)k.tick();});
+        check(!k.hunter.goals.empty(),"đội trưởng thấy đủ: đánh");
+    });
+    // ----- 2. Tính ra cần hơn 6 người -----
+    const auto lost_with=[&](Rig& r,int n){   // cả đội n người vào trận rồi chết hết; đủ 6 thì bot dẫn, không thì theo người khác
+        const auto place=[&,n](int map,int dist,int hp=100){r.squad.team(n,n==6,map,dist,hp);r.led_by(n==6?17:18);};
+        return r.log([&]{place(8,0);(void)r.tick();r.task_new(90,6000);r.set(12,88);r.set(13,250);r.set(14,250);place(88,900);
+            r.receiver.world.population.residents.clear();for(int i=0;i<4;++i)(void)r.tick();check(!r.hunter.goals.empty(),"cả đội có mặt: đánh");
+            place(88,100);r.boss(507800);(void)r.tick();
+            for(int i=0;i<20;++i){r.now+=1000;r.hit(17,500,100,507700-i*100);}
+            place(88,100,0);r.set(16,0);for(int i=0;i<20;++i){r.now+=600;r.feed_event(50023,{});}
+            r.set(16,100);r.receiver.world.population.monsters.clear();r.receiver.world.team.clear();near_npc(r);});
+    };
+    run("cần hơn 6: gọi đủ 6, thử một lần",[&]{
+        auto p=meet(100,false);auto& r=*p;   // 507800/(100*600) = 9
+        const auto five=r.log([&]{r.squad.team(5,true,8,0);r.led_by(17);live(r,2,false);});
+        check(has(five,"pirate=HANDOVER to=18 need=6 size=5"),"mới có 5: chưa dám dẫn\n"+five);
+        auto q=meet(100,false);auto& k=*q;
+        const auto six=k.log([&]{k.squad.team(6,true,8,0);k.led_by(17);live(k,12,false);});
+        check(k.replied(1)&&k.squad.promoted.empty(),"đủ 6: đi thử\n"+six);
+    });
+    run("thua với đủ 6 thì mạnh lên đã",[&]{
+        auto p=meet(100,false);auto& r=*p;auto out=lost_with(r,6);
+        check(has(out,"pirate=LOSE")&&has(out,"size=6")&&has(out,"pirate=WEAK"),"thua: yếu\n"+out);
+        r.now=3600000;check(!r.ready(),"giờ hẹn sau, chưa mạnh hơn: không gọi lại y như cũ");
+        r.set(5,51);r.set(17,200);r.feed_event(166,{});r.now+=60000;check(r.ready(),"lên cấp, máu gấp đôi: thử lại với đủ 6");
+        auto q=meet(100,false);auto& k=*q;out=lost_with(k,4);k.now=3600000;
+        check(has(out,"size=4")&&k.ready(),"thua với 4 người: còn đường gọi đủ 6\n"+out);
+    });
+    run("thua một mình, tính ra cần 15 người",[&]{   // như ktt521c663, 10:07 ngày 29/12/2026: 59 máu/giây trong trận
+        Rig r(data(),on,88,250,250,active(77,6000,0));const auto out=r.log([&]{train(r,250);lose(r,90,59);near_npc(r);r.now=700000;(void)r.tick();r.now=3600000;for(int i=0;i<4;++i)(void)r.tick();});
+        check(r.ready()&&has(out,"pirate=SEEK need=6"),"vẫn tới giờ hẹn\n"+out);
+    });
+    // ----- 3. Hết bình giữa chuyến (phần giữ người lại nằm ở boss_party_test) -----
+    run("đi mua rồi quay lại",[&]{   // QA 175, 07:23:37–07:24:46 ngày 29/12/2026: hai bot cùng bỏ đi mua, ghi MISSED rồi hủy nhiệm vụ.
+        auto p=meet(500,false,R"(,"pirate_rally_ms":60000)");auto& r=*p;std::size_t hunts=0;
+        const auto away=[&]{for(int i=0;i<60;++i){r.now+=600;r.feed_event(50023,{});}};
+        const auto out=r.log([&]{r.squad.team(2,true,8,0);r.led_by(17);(void)r.tick();arrive(r,2);r.led_by(17);r.squad.team(2,true,88,100);r.boss(507800);(void)r.tick();
+            r.hit(17,500,600,461500);
+            r.buyer.busy=true;r.feed_event(50023,{});r.receiver.world.population.monsters.clear();r.set(12,8);r.squad.team(2,true,8,0,-1);away();
+            r.buyer.busy=false;(void)r.tick();check(!r.mover.goals.empty()&&r.mover.goals.back().map==88,"mua xong: quay lại bãi");away();
+            hunts=r.hunter.goals.size();r.set(12,88);r.set(13,250);r.set(14,250);r.squad.team(2,true,88,900);r.squad.seen.members[1]={18,52,8,{-1,-1},-1,-1};
+            for(int i=0;i<20;++i)(void)r.tick();check(r.hunter.goals.size()==hunts,"về trước: chờ đồng đội, không một mình đánh trận của đội");
+            r.squad.team(2,true,88,900);r.boss(461500);(void)r.tick();(void)r.tick();});
+        check(r.hunter.goals.size()>hunts,"đủ mặt: đánh tiếp\n"+out);
+        check(!has(out,"pirate=MISSED")&&!has(out,"pirate=LOSE")&&!has(out,"pirate=DISBAND")&&!r.replied(3)&&r.pirate->focus()&&r.pirate->focus()->db_id==90,"vẫn là trận đó\n"+out);
+        const auto won=r.log([&]{r.hit(17,500,461500,0);r.task_progress(90,6000,1);});
+        check(has(won,"pirate=WIN task=6000")&&has(won,"dealt=462100"),"số liệu trận gồm cả phần trước lúc đi mua\n"+won);
+    });
+    run("mua xong mà đội đã đánh xong",[&]{
+        auto p=meet(500,false,R"(,"pirate_rally_ms":60000)");auto& r=*p;
+        const auto out=r.log([&]{r.squad.team(3,false,8,0);r.led_by(18);(void)r.tick();r.task_new(90,6000);r.set(12,88);r.set(13,250);r.set(14,250);
+            r.squad.team(3,false,88,900);r.led_by(18);r.receiver.world.population.residents.clear();for(int i=0;i<4;++i)(void)r.tick();
+            r.boss(507800);(void)r.tick();r.hit(17,500,600,300000);r.buyer.busy=true;r.feed_event(50023,{});r.receiver.world.population.monsters.clear();
+            r.set(12,8);r.squad.team(3,false,8,0,-1);r.led_by(18);for(int i=0;i<30;++i){r.now+=600;r.feed_event(50023,{});}
+            r.buyer.busy=false;r.set(12,88);r.squad.seen.members[0].map=88;for(int i=0;i<60;++i)(void)r.tick();});
+        check(!has(out,"pirate=MISSED"),"chưa hết hạn chờ: chưa kết luận\n"+out);
+        const auto late=r.log([&]{for(int i=0;i<60;++i)(void)r.tick();});
+        check(has(late,"pirate=MISSED")&&!has(late,"pirate=LOSE"),"về rồi, hết hạn chờ mà không ai ở đó: lỡ trận\n"+late);
+    });
+    // ----- 4. Đang đánh dở một mình -----
+    run("đánh dở một mình",[&]{
+        auto r=fight("");check(!r.unfinished(),"còn trên đường: chưa phải đánh dở");
+        const auto start=[&](Rig& r){r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();};
+        (void)r.log([&]{start(r);});check(r.unfinished()&&r.ready()&&!r.meeting(),"đã đánh trúng: đang dở");
+        // Rời map đi mua rồi quay lại: vẫn dở. Về đúng chỗ mà không thấy hải tặc 10 giây: hết dở.
+        const auto walk=[](Rig& r,int seconds){for(int i=0;i<seconds;++i){r.now+=1000;r.feed_event(166,{});}};
+        r.receiver.world.population.monsters.clear();r.set(12,8);walk(r,60);check(r.unfinished(),"đi mua: vẫn dở");
+        r.set(12,88);r.boss(507200);walk(r,20);check(r.unfinished(),"quay lại, hải tặc còn đó");
+        r.receiver.world.population.monsters.clear();walk(r,12);check(!r.unfinished(),"quay lại mà không thấy hải tặc: hết dở");
+        auto far=fight("");(void)far.log([&]{start(far);far.receiver.world.population.monsters.clear();far.set(12,8);walk(far,130);});
+        check(!far.unfinished(),"rời map quá pirate_wait_max_ms: hết dở");
+        auto lost=fight("");(void)lost.log([&]{lost.die();});check(!lost.unfinished(),"thua: hết dở");
+        auto won=fight("");(void)won.log([&]{start(won);won.hit(17,500,507200,0);won.task_progress(77,6000,1);});check(!won.unfinished(),"thắng: hết dở");
+        // Bộ não cho đi hẹn hạ trùm của mình: không tính là thua, xong thì đánh lại.
+        auto cut=fight("");const auto out=cut.log([&]{start(cut);cut.pirate->set_active(false);for(int i=0;i<3;++i)(void)cut.tick();});
+        check(!has(out,"pirate=LOSE")&&cut.ready()&&cut.unfinished(),"bị cắt ngang: không thua, còn dở\n"+out);
+    });
+    }
     if(bad)return 1;
     std::cout<<"gameplay-quest-pirate=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-pirate=FAIL "<<e.what()<<"\n";return 1;}}

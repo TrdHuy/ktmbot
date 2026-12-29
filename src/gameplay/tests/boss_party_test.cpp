@@ -17,6 +17,12 @@ namespace g=ktmbot::gameplay;
 namespace s=ktmcore::serialization;
 using I=std::int64_t;
 static unsigned checks=0;
+// Contract KiemTheMobile#363 (quest/AGENTS.md, "Hết bình giữa chuyến", "Đánh dở một mình"). PR cài đặt bỏ cờ.
+#ifdef KTMBOT_PIRATE_TEAM_CRITERIA
+static constexpr bool kTeamRules=true;
+#else
+static constexpr bool kTeamRules=false;
+#endif
 static void check(bool ok,const std::string& why){++checks;if(!ok)throw std::runtime_error(why);}
 
 struct Data : c::GameData {
@@ -95,13 +101,15 @@ struct MockCrafter final : g::Crafter {
     c::CapabilityStatus status()const override{return {n.busy,"crafter giả"};}
 };
 // Hoạt động giả: ready, meeting, busy do test đặt.
-struct Fake { bool ready=true,meeting=false,busy=false,active=false,escort=false,hunting=false;unsigned ticks=0; };
+struct Fake { bool ready=true,meeting=false,helping=false,unfinished=false,busy=false,active=false,escort=false,hunting=false;unsigned ticks=0; };
 struct MockActivity final : g::Activity {
     Fake& n;std::string id_;std::function<c::TickResult(c::GameIo&)> escort;
     MockActivity(Fake& f,std::string id,std::function<c::TickResult(c::GameIo&)> e={}):n(f),id_(std::move(id)),escort(std::move(e)){}
     const std::string& id()const override{return id_;}
     bool ready(const c::GameIo&)const override{return n.ready||n.meeting;}
     bool meeting(const c::GameIo&)const override{return n.meeting;}
+    bool helping(const c::GameIo&)const override{return n.helping;}
+    bool unfinished(const c::GameIo&)const override{return n.unfinished;}
     void set_active(bool a)override{n.active=a;}
     std::optional<g::ActivityFocus> focus()const override{
         return n.hunting?std::optional{g::ActivityFocus{0,c::QuestTarget::kill_monster,0,false,0}}:std::nullopt;
@@ -221,6 +229,17 @@ int main(int argc,char** argv){try{
         r.main.meeting=true;r.tick(15);check(r.brain->activity()=="pirate","giờ hẹn hạ trùm mở: chuyến Hải Tặc đi tiếp");
         r.main.meeting=r.pirate.meeting=false;r.tick();check(r.brain->activity()=="army","xong chuyến: tới lượt Nghĩa Quân");
     }
+    if(kTeamRules){   // Đang đánh dở hải tặc một mình (KiemTheMobile#363): Nghĩa Quân, chính tuyến thường, hẹn đi giúp đều chờ; hẹn hạ trùm của chính mình thì đi.
+        Rig r;r.army.ready=r.main.ready=false;r.tick();check(r.brain->activity()=="pirate","đánh hải tặc một mình");
+        r.pirate.unfinished=true;r.army.ready=r.main.ready=true;r.tick(30);check(r.brain->activity()=="pirate"&&r.army.ticks==0,"Nghĩa Quân sẵn sàng: chờ");
+        r.main.meeting=r.main.helping=true;r.tick(30);check(r.brain->activity()=="pirate"&&r.main.ticks==0,"hẹn đi giúp: chờ");
+        r.main.helping=false;r.tick(2);check(r.brain->activity()=="main_quest"&&!r.pirate.active,"bot kẹt trùm: bỏ dở, tới hẹn");
+        r.tick(30);check(r.brain->activity()=="main_quest","suốt chuyến hạ trùm: không quay lại hải tặc");
+        r.main.meeting=false;r.tick();check(r.brain->activity()=="pirate","xong chuyến: quay lại con đang dở trước Nghĩa Quân");
+        r.pirate.unfinished=false;r.tick();check(r.brain->activity()=="army","hết dở: theo activity_order");
+        Rig busy;busy.army.ready=busy.main.ready=false;busy.tick();busy.pirate.unfinished=busy.pirate.busy=busy.main.meeting=true;busy.tick(15);
+        check(busy.brain->activity()=="pirate","đang chờ server: xong gói đó mới đi hẹn");
+    }
     const std::string farm=R"(,"activity_train":true)";
     {   // Đang farm (KiemTheMobile#331) mà tới giờ hẹn: chọn chính tuyến ngay, đánh nốt con đang đánh rồi mới đi; xong chuyến thì về farm.
         Rig r(farm);r.nothing_else();r.tick(3);check(r.brain->activity()=="train"&&r.train.active&&r.train.ticks>0,"hết việc: đi farm");
@@ -269,10 +288,15 @@ int main(int argc,char** argv){try{
         Supply empty(0,5,false);empty.second.in_team=true;check(empty.shopping()==1,"trong đội, hết sạch: vẫn đi mua như cũ");
         last.second.in_team=false;check(last.shopping(60)==1,"tan đội: đi mua bù");
         // QA 175, 07:23:37 ngày 29/12/2026, ktt6216719 (task 6012): vừa ăn món 130, hết bình 100, hải tặc còn 461.960 máu. Trong chuyến hạ trùm thì
-        // ở lại đánh. Câu luật nằm ở mục đội hạ trùm nên chưa áp cho đội Hải Tặc: bot vẫn bỏ đi mua như hôm đó.
+        // ở lại đánh. Câu luật nằm ở mục đội hạ trùm nên chưa áp cho đội Hải Tặc: chưa bật kTeamRules thì bot vẫn bỏ đi mua như hôm đó.
         Supply boss(0,0,true);boss.second.in_team=true;check(boss.shopping()==0,"chuyến hạ trùm, còn hiệu ứng thức ăn, hết bình: ở lại");
-        Supply sea(2,0,true);sea.first.in_team=true;check(sea.shopping()==1,"đội Hải Tặc, hết bình: vẫn đi mua, chờ chủ dự án quyết");
-        Supply pirate(1,5,true);pirate.first.in_team=true;check(pirate.shopping()==1,"đội Hải Tặc: giữ nguyên như cũ");
+        Supply sea(2,0,true);sea.first.in_team=true;check(sea.shopping()==(kTeamRules?0:1),"đội Hải Tặc, hết bình, còn thức ăn");
+        Supply pirate(1,5,true);pirate.first.in_team=true;check(pirate.shopping()==(kTeamRules?0:1),"đội Hải Tặc, còn một món");
+        if(kTeamRules){
+            Supply ate(0,0,true);ate.first.in_team=true;check(ate.shopping()==0,"đội Hải Tặc, còn hiệu ứng thức ăn: ở lại");
+            Supply none(0,5,false);none.first.in_team=true;check(none.shopping()==1,"đội Hải Tặc, hết sạch thức ăn: đi mua");
+            Supply solo(2,0,true);solo.main.meeting=false;solo.pirate.unfinished=solo.pirate.hunting=true;check(solo.shopping()==1,"đánh hải tặc một mình: đi mua rồi quay lại, như cũ");
+        }
     }
     {   // Hai Squad là hai đối tượng, cùng nhận config, gói server, mất kết nối; người trả nhân vật thì dựng lại cả hai.
         Rig r;check(r.main_squad&&r.pirate_squad&&r.main_squad!=r.pirate_squad,"hai Squad khác nhau");
