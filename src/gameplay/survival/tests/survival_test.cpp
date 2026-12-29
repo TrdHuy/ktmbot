@@ -325,7 +325,7 @@ int main(){try{
                   "biên nhận ghi lý do và nguồn đối chiếu");
             check(log.str().find("combat-potion=RECONCILED")!=std::string::npos&&log.str().find("FAIL")==std::string::npos,"log RECONCILED, không FAIL");
             const auto before=std::count(b.w.sent.begin(),b.w.sent.end(),160);
-            for(int i=0;i<20&&std::count(b.w.sent.begin(),b.w.sent.end(),160)==before;++i){b.w.ping();b.w.tick(*b.sv,1000);}
+            for(int i=0;i<20&&std::count(b.w.sent.begin(),b.w.sent.end(),160)==before;++i){b.w.serve(*b.sv);b.w.tick(*b.sv,1000);}
             check(std::count(b.w.sent.begin(),b.w.sent.end(),160)>before,"máu vẫn dưới ngưỡng: survival tính lại và uống tiếp");
         }
     }
@@ -357,7 +357,7 @@ int main(){try{
                   "biên nhận ghi lý do và nguồn đối chiếu");
             check(log.str().find("kind=food consumed=")!=std::string::npos&&log.str().find("FAIL")==std::string::npos,"log RECONCILED, không FAIL");
             const auto before=std::count(b.w.sent.begin(),b.w.sent.end(),160);
-            for(int i=0;i<30;++i){b.w.ping();b.w.tick(*b.sv,1000);}
+            for(int i=0;i<30;++i){b.w.serve(*b.sv);b.w.tick(*b.sv,1000);}
             const auto after=std::count(b.w.sent.begin(),b.w.sent.end(),160);
             check(eaten?after==before:after>before,eaten?"đã có buff: không ăn thêm":"chưa ăn: survival tính lại và ăn lại");
         }

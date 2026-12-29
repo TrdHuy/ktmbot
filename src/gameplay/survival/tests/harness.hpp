@@ -64,7 +64,14 @@ struct World {
     c::TickResult tick(ktmbot::gameplay::Capability& cap,std::uint64_t step=600){
         now+=step;return with([&](c::GameIo& io){return cap.tick(io);});
     }
-    void ping(){receiver.pulse.timing.received(613,I(now));}   // server trả lời một ping, như lúc server chạy bình thường
+    std::size_t served=0;unsigned bags=0;
+    // Server chạy bình thường: trả lời một ping, và gửi lại cả túi (237) cho mỗi lần bot hỏi.
+    void serve(ktmbot::gameplay::Capability& cap){
+        receiver.pulse.timing.received(613,I(now));
+        while(served<sent.size())if(sent[served++]==237){
+            ktmcore::session::WorldEvent bag;bag.goods.reload=true;++bags;observe(cap,237,bag);
+        }
+    }
     void observe(ktmbot::gameplay::Capability& cap,int command,const ktmcore::session::WorldEvent& ev){
         with([&](c::GameIo& io){cap.observe({command,{}},ev,io);return 0;});
     }
