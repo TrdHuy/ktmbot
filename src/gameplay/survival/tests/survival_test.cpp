@@ -543,5 +543,25 @@ int main(){try{
         std::ostringstream log;auto* out=std::cout.rdbuf(log.rdbuf());const bool ok=running(*b);std::cout.rdbuf(out);
         check(ok&&log.str().find("main-recovery=CONFIRMED kind=town-revive role=17 generation=3 map=5 x=1580 y=2260\n")!=std::string::npos,"log nơi về: "+log.str());
     }
+#ifdef KTMBOT_COMPOSE_HUNGRY_CRITERIA
+    {   // KiemTheMobile#380: mua hụt vì túi hết ô, rồi có ô ngay ở map có bán thì mua luôn, không chờ supply_retry_ms.
+        struct Trip {
+            Bot b;
+            Trip(int map,int used):b(map,100,R"("potion":false,"supply_only_when_hunting":false)"){
+                auto& role=b.w.receiver.world.character.role;std::erase_if(role.fields,[](const auto& f){return f.first==25;});
+                role.fields.emplace_back(25,s::Value{I(3)});b.buyer.result=c::TickResult::idle;bag(used);b.w.tick(*b.sv);
+                check(b.buyer.goals.size()==1,"mua hụt lần đầu");
+            }
+            void bag(int used){std::vector<s::Object> rows;for(int i=0;i<used;++i)rows.push_back(bag_row(9100+i,777,1));b.w.receiver.world.goods.storage.replace(0,rows);}
+            std::size_t tries(int n=3){while(n--)b.w.tick(*b.sv);return b.buyer.goals.size();}
+            bool can(){return b.w.with([&](c::GameIo& io){return b.sv->can_restock(io);});}
+        };
+        Trip t(6,3);check(t.tries()==1&&!t.can(),"túi vẫn đầy: chờ");
+        t.bag(2);check(t.can(),"có ô: can_restock đúng ngay");check(t.tries(2)==2,"có ô, đang ở chỗ bán: mua luôn, một lần");
+        check(t.tries()==2&&!t.can(),"lần này hỏng dù có ô: chờ supply_retry_ms");
+        Trip other(6,2);other.bag(1);check(other.tries()==1,"hỏng vì lý do khác: chờ như cũ");
+        Trip far(38,3);far.bag(2);check(far.tries()==1&&!far.can(),"map không bán thức ăn: chờ như cũ");
+    }
+#endif
     std::cout<<"gameplay-survival=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-survival=FAIL "<<e.what()<<"\n";return 1;}}

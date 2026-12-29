@@ -252,6 +252,116 @@ static const NpcService* to(const std::vector<NpcService>& list, int map) {
     return it == list.end() ? nullptr : &*it;
 }
 
+#ifdef KTMBOT_XOYO_CRITERIA
+// Tiêu Dao Cốc (KiemTheMobile#387). Hai script rút gọn từ XoYoChuanSongRen_ChengShi.lua và XoYo_BaoMing_ZhaoKan.lua; mã map là của bộ thu nhỏ.
+static const char* kXoyoGo = R"LUA(local XoYoChuanSongRen_ChengShi = Scripts[902]
+local EnterSceneInfo = {
+	SceneID = 5,
+	PosX = 1869,
+	PosY = 817,
+}
+function XoYoChuanSongRen_ChengShi:OnOpen(scene, npc, player, otherParams)
+	local dialog = GUI.CreateNPCDialog()
+	dialog:AddSelection(1, "Đưa ta đến Tiêu Dao Cốc")
+	dialog:AddSelection(100, "Ta chỉ ghé qua thôi")
+	dialog:Show(npc, player)
+end
+function XoYoChuanSongRen_ChengShi:OnSelection(scene, npc, player, selectionID, otherParams)
+	if selectionID == 100 then
+		GUI.CloseDialog(player)
+		return
+	end
+	if selectionID == 1 then
+		player:ChangeScene(EnterSceneInfo.SceneID, EnterSceneInfo.PosX, EnterSceneInfo.PosY)
+	end
+end
+)LUA";
+static const char* kXoyoRegister = R"LUA(local XoYo_BaoMing_ZhaoKan = Scripts[903]
+function XoYo_BaoMing_ZhaoKan:OnOpen(scene, npc, player, otherParams)
+	local dialog = GUI.CreateNPCDialog()
+	if self:IsRegisterTime() == true then
+		dialog:AddSelection(1, "Vào <color=yellow>Tiêu Dao Cốc (dễ)</color>")
+		dialog:AddSelection(3, "Vào <color=yellow>Tiêu Dao Cốc (khó)</color>")
+	end
+	dialog:AddSelection(100, "Ta chỉ ghé qua...")
+	dialog:Show(npc, player)
+end
+function XoYo_BaoMing_ZhaoKan:OnSelection(scene, npc, player, selectionID, otherParams)
+	if selectionID == 1 or selectionID == 3 then
+		if self:IsRegisterTime() == false then
+			return
+		end
+		EventManager.XoYo_Begin(player, selectionID)
+		return
+	end
+end
+function XoYo_BaoMing_ZhaoKan:IsRegisterTime()
+	local nHour = System.GetHour()
+	if nHour >= 0 and nHour < 2 then
+		return true
+	end
+	if nHour >= 12 and nHour < 23 then
+		return true
+	end
+end
+)LUA";
+static void xoyo(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const auto none = load();
+    check(none && !none->xoyo(), "server không có XoYo.xml: rỗng, không phải lỗi nạp");
+    put(resources / "LuaScripts/ScriptIndex.xml", R"(<?xml version="1.0" encoding="utf-8"?><ScriptIndex>
+	<Script ID="902" Dir="CopyScene/XoYo/Go.lua" /><Script ID="903" Dir="CopyScene/XoYo/Register.lua" /></ScriptIndex>)");
+    put(resources / "LuaScripts/CopyScene/XoYo/Go.lua", kXoyoGo);
+    put(resources / "LuaScripts/CopyScene/XoYo/Register.lua", kXoyoRegister);
+    put(resources / "Config/MapConfig/town2/npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs>
+  <NPC Code="3237" Name="Triệu Khản" X="30" Y="30" ScriptID="902" /></NPCs></Map>)");
+    put(resources / "Config/MapConfig/town3/npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs>
+  <NPC Code="3238" Name="Triệu Khản" X="40" Y="30" ScriptID="903" /></NPCs></Map>)");
+    const auto file = [&](const char* duration) {
+        put(resources / "Config/Config/KT_CopyScenes/XoYo.xml", std::string(R"(<?xml version="1.0" encoding="utf-8"?>
+<XoYo EventID="11" LimitMember="1" RequireLevel="50" LimitRoundEachDay="2" MaxStage="5">
+  <Repute><Stage Difficulty="1" OneRound="1" TwoRound="1" ThreeRound="1" FourRound="1" FiveRound="2" LossRound="1" /></Repute>
+  <RegisterMap ID="5" EnterPosX="1869" EnterPosY="817" />
+  <WaitingMap ID="38" EnterPosX="2044" EnterPosY="1259" />
+  <Map ID="101" Type="KillMonster" Duration=")") + duration + R"(" EnterPosX="40" EnterPosY="20" Difficulty="1">
+    <Monster ID="2204" PosX="20" PosY="30" BaseHP="5770" HPIncreaseEachLevel="225" AIType="5" SpawnAfter="-1" />
+    <Boss ID="9001" PosX="50" PosY="60" BaseHP="342000" HPIncreaseEachLevel="1000" AIType="3" SpawnAfter="-1" />
+  </Map>
+  <Map ID="101" Type="UnlockTriggerAndKillMonster" Duration="600000" EnterPosX="40" EnterPosY="20" Difficulty="3" />
+</XoYo>)");
+    };
+    file("300000");
+    const auto data = load();
+    check(bool(data), error.c_str());
+    if (!data) return;
+    const auto go = data->services(NpcServiceKind::travel);
+    check(go.size() == 1 && go[0].npc == 3237 && go[0].map == 1 && go[0].to_map == 5 && go[0].selections == std::vector<int>{1} &&
+          go[0].arrive.x == 1869 && go[0].arrive.y == 817 && go[0].price == 0, "bảng { Trường = số }: đọc được đường tới phòng báo danh");
+    const auto x = data->xoyo();
+    check(x.has_value(), "đọc được XoYo.xml");
+    if (!x) return;
+    check(x->min_level == 50 && x->rounds_per_day == 2 && x->stages == 5 && x->register_map == 5 && x->waiting_map == 38, "cấp, lượt, số ải, hai map");
+    check(x->register_npc == 3238 && x->selections == std::map<int, int>{{1, 1}, {3, 3}}, "NPC ghi danh tìm theo script, không theo mã viết tay");
+    check(x->open_hours == std::vector<std::pair<int, int>>{{0, 2}, {12, 23}}, "giờ mở đọc từ script");
+    check(x->rewards.at(1) == std::vector<int>{1, 1, 1, 1, 2}, "thưởng từng ải");
+    check(x->maps.size() == 2 && x->maps[0].kill_only && !x->maps[1].kill_only && x->maps[1].difficulty == 3, "hai ải cùng map, đúng thứ tự");
+    const auto& s = x->maps.at(0);
+    check(s.map == 101 && s.difficulty == 1 && s.duration_ms == 300000 && s.enter.x == 40 && s.foes.size() == 2 && !s.foes[0].boss &&
+          s.foes[0].monster == 2204 && s.foes[0].at.y == 30 && s.foes[0].hp == 5770 && s.foes[0].hp_per_level == 225 && s.foes[1].boss &&
+          s.foes[1].hp == 342000, "quái, trùm, máu, chỗ đứng");
+    file("480000");
+    const auto changed = load();
+    check(changed && changed->xoyo() && changed->xoyo()->maps.at(0).duration_ms == 480000 && changed->source_sha() != data->source_sha(),
+          "server đổi XoYo.xml: nạp lại thấy ngay");
+    auto shut = std::string(kXoyoRegister);
+    shut.replace(shut.find("nHour < 23"), 10, "Dong() < 23");
+    put(resources / "LuaScripts/CopyScene/XoYo/Register.lua", shut);
+    const auto unread = load();
+    check(unread && unread->xoyo() && unread->xoyo()->open_hours.empty(), "giờ mở không đọc chắc chắn: rỗng, không đoán một nửa");
+}
+#endif
+
 int main() {
     const fs::path resources = fs::temp_directory_path() / ("ktmbot-travel-" + std::to_string(std::rand()) + std::to_string(::getpid())) / "resources";
     build(resources, 8242);
@@ -313,6 +423,10 @@ int main() {
     auto updated = gamedata::load_game_data(resources / "Config", error);
     const auto* moved = updated ? to(at(updated->services(NpcServiceKind::travel), 3698, 6), 1) : nullptr;
     check(moved && moved->arrive.x == 8000 && updated->source_sha() != data->source_sha(), "đổi ScriptGlobal.lua: nạp lại thấy tọa độ mới");
+
+#ifdef KTMBOT_XOYO_CRITERIA
+    xoyo(resources);
+#endif
 
     // Thiếu LuaScripts: không có travel, map_spawns vẫn có.
     fs::remove_all(resources / "LuaScripts");
