@@ -9,7 +9,7 @@ Sống sót, luôn ưu tiên: hồi sinh về thành và ngồi hồi, ăn thứ
 ## Contract cung cấp
 
 `make_survival(data, ports, previous)` trả `Survival`. `previous` là bản đang dùng trước khi người điều khiển trả nhân vật (KiemTheMobile#294):
-chép bảng hồi sinh server đã mở và hạn mức hồi sinh, không chép gì khác. `end_rest(io)` đứng dậy sớm khi đang ngồi hồi.
+chép bảng hồi sinh server đã mở, hạn mức hồi sinh và lệnh ăn, uống chưa rõ kết quả, không chép gì khác. `end_rest(io)` đứng dậy sớm khi đang ngồi hồi.
 
 Config hành vi (contract `config/README.md`): Survival override `set_behavior_config` và đọc khóa ở mỗi quyết định từ
 bản mới nhất; kiểu, khoảng, giá trị ở `config/behavior.schema.json` và `config/behavior.default.json`, không có giá trị
@@ -43,6 +43,29 @@ chưa dùng món khác. GameServer xử lý gói của một kết nối lần l
 (613) không ghi của ping nào, nên chờ lần trả lời thứ ba sau lệnh (khoảng 4 giây khi server bình thường); server làm rơi trả lời ping thì
 chờ nhịp tim (23) thứ ba. Món bị trừ trong lúc chờ là đã dùng. Kết quả ghi ở log `main-step=LATE ... kind=food consumed=` và
 `combat-potion=LATE ... consumed=`. Không áp cho vật phẩm có script, vì server chạy script ở luồng khác.
+
+## Không ăn, uống thừa dù một món (contract KiemTheMobile#283)
+
+Owner chốt: không ăn thừa dù một món. Áp cho thức ăn và bình, không áp cho vật phẩm có script. Còn hai ca `server_passed.hpp` chưa chặn được.
+
+- **Người trả nhân vật lúc bot đang chờ một lệnh ăn, uống.** `previous` mang sang lệnh đang chờ, số trả lời server đã đếm, thời gian nghỉ và
+  hiệu ứng món đã dùng còn tới bao giờ. Bản mới chờ tiếp như chưa có gì xảy ra.
+- **Mất gói báo trừ món (131).** Server bỏ gói khi đường truyền nghẽn (`SendBuffer.CanSend2`), nên túi bot thấy còn nguyên chưa phải là chưa dùng.
+  Server đã đi qua lệnh mà túi còn nguyên thì bot gửi 237 (thân là mã nhân vật, như nút "Sắp xếp túi" của client; server gửi lại cả túi).
+  - Chỉ gói 237 tới **sau khi hỏi** mới là trả lời. Gói tới trước đó, hoặc gói bộ não phát lại khi nhận nhân vật, không tính. Trạng thái "đã hỏi"
+    không mang qua `previous`: bản mới hỏi lại.
+  - Chưa có trả lời thì hỏi lại, mỗi lần chờ thêm một `reply_ms`. Trong lúc đó không ăn, uống món nào cùng loại, vẫn đánh.
+  - Gói hỏi theo `Ports::clicks` như ăn, uống: server dùng chung mốc 500 ms (`LastClickDialog`).
+- **Kết luận từ túi mới**: tìm món theo mã riêng (thẻ 1), không theo vị trí, vì sắp xếp túi đổi vị trí. Đúng món đó còn đúng số lượng thì server đã
+  bỏ lệnh, được dùng lại. Mọi trường hợp khác là đã dùng.
+- **Đã dùng mà không thấy hiệu ứng** (gói 45015 cũng mất): coi là hiệu ứng đang chạy tới hết thời gian của món, tính từ lúc biết đã dùng, rồi mới
+  ăn, uống tiếp. Thấy hiệu ứng thật thì theo hiệu ứng thật.
+
+Cái giá: túi của bot bị xếp lại mỗi lần hỏi. Người bán hoặc dùng đúng món đó trong lúc bot chờ thì bot hiểu là đã ăn, nhịn nhiều nhất một thời gian của món.
+
+Tiêu chí xong: các ca sau cờ `KTMBOT_NO_EXTRA_ITEM_CRITERIA` trong `src/gameplay/tests/item_timeout_test.cpp` (`module_gameplay_item_timeout`); PR cài đặt bỏ cờ.
+PR cài đặt cũng dạy server giả ở `tests/survival_test.cpp` trả lời 237.
+Chạy thật: đếm món trong DB trước và sau, khi người lấy rồi trả nhân vật giữa lúc bot ăn.
 
 ## Hồi sinh, thuốc, thức ăn từ dữ liệu server (contract B4)
 
