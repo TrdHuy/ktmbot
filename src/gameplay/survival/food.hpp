@@ -141,16 +141,24 @@ public:
     const std::string& reason()const{return reason_;}
     bool receipts_complete()const{return buff_seen_&&bag_seen_;}
     bool resyncing()const{return resync_&&!invalid_;}
-    // Chỉ theo số món trong túi (hết giờ chờ, đổi map): đã mất một (true), còn nguyên (false), hay chưa rõ.
+    // Chỉ theo số món trong túi (hết giờ chờ, đổi map): đã mất một (true), còn nguyên (false), hay chưa rõ. Tìm theo mã riêng, không theo
+    // vị trí: sắp xếp túi (237) đổi vị trí (KiemTheMobile#283).
     std::optional<bool> spent(const ktmcore::session::World& world)const{
         if(world.character.role.number(1)!=session.role_id)return {};
         int found=0;std::int64_t count=0;
         for(const auto& row:world.goods.storage.rows(0))if(food_detail::number(row,1)==before.db){
-            auto after=food_detail::item(row);if(!after||!food_detail::same_instance(before,*after))return {};
+            auto after=food_detail::item(row);if(!after)return {};
+            after->index=before.index;if(!food_detail::same_instance(before,*after))return {};
             ++found;count=after->count;
         }
         if(found>1||(count!=before.count&&count!=before.count-1))return {};
         return count==before.count-1;
+    }
+    // Túi server gửi sau khi đã đi qua lệnh ăn: đúng món đó còn đúng số lượng, tức server đã bỏ lệnh.
+    bool intact(const ktmcore::session::World& world)const{
+        for(const auto& row:world.goods.storage.rows(0))
+            if(food_detail::number(row,1)==before.db)return food_detail::number(row,9)==before.count;
+        return false;
     }
     // Sau khi server tải lại túi: món mất một và có buff của món thì đã ăn (true); món còn nguyên và không có buff
     // đó thì chưa ăn (false); lệch nhau thì chưa rõ.

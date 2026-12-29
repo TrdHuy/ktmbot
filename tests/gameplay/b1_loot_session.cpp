@@ -131,6 +131,18 @@ int main(){
         if(when==0)update();f.add();if(when==1)update();f.text(148,"301:17");f.text(150,"17:501");if(when==2)update();f.tick(1200);
         check(!f.loot.failed()&&f.confirmed()==1,"update of another item does not break the pickup");
     }
+    // KiemTheMobile#283: Survival vừa hỏi cả túi (237) rồi bot nhặt đồ. Túi mới đổi vị trí và số món cũ; lần nhặt vẫn được nhận.
+    for(int when=0;when<2;++when)for(const bool stack:{false,true}){
+        Fixture f(true);f.pack();f.tick();
+        const auto sorted=[&](std::vector<s::Object> rows){
+            check(f.receiver.world.goods.storage.replace(0,std::move(rows)),"sorted bag");
+            ktmcore::session::WorldEvent event;event.goods.reload=true;f.loot.observe(237,event,f.receiver.world,f.id,1100,{});};
+        const auto take=[&](int index){if(stack)f.change(when?5:4,5001,index);else f.add();};
+        if(when==0){sorted({bag_row(5001,501,3,9)});take(9);}
+        else{take(3);if(stack)sorted({bag_row(5001,501,5,9)});else sorted({bag_row(5001,501,4,9),bag_row(6001,501,1,10)});}
+        f.text(148,"301:17");f.text(150,"17:501");f.tick(1200);
+        check(!f.loot.failed()&&f.confirmed()==1,"sorted bag does not break the pickup");
+    }
     for(const bool full:{false,true}){
         Fixture f;f.pack();f.tick();ktmcore::session::WorldEvent event;
         if(full)event.goods.refusal=ktmcore::protocol::StorageRefusal::bag_full;else event.goods.reload=true;

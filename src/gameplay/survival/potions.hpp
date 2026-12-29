@@ -270,12 +270,24 @@ public:
     // Trạng thái đổi giữa chừng: kết quả lấy từ túi đồ server (đối chiếu theo nhật ký), không từ biên nhận.
     bool resyncing()const{return resync_&&!invalid_;}
     const std::string& resync_reason()const{return resync_reason_;}
-    // Túi server: bình đã mất một (true), còn nguyên (false), hay chưa rõ (món đổi chỗ, túi chưa về).
+    // Biên nhận không còn đọc được (vd. thức ăn của lệnh muộn vừa có tác dụng): kết quả lấy từ túi.
+    void resync(std::string why){if(!invalid_&&!resync_){resync_reason_=std::move(why);resync_=true;}}
+    // Túi server: bình đã mất một (true), còn nguyên (false), hay chưa rõ (túi chưa về, số lệch). Tìm theo mã riêng, không theo vị trí:
+    // sắp xếp túi (237) đổi vị trí (KiemTheMobile#283).
     std::optional<bool> consumed(const ktmcore::session::World& world)const{
         if(world.transition.waiting())return {};
-        if(potion_detail::bag_is(world,before,before.count-1))return true;
-        if(potion_detail::bag_is(world,before,before.count))return false;
+        auto moved=before;
+        for(const auto& row:world.goods.storage.rows(0))if(potion_detail::number(row,1)==before.db)
+            moved.index=potion_detail::number(row,11).value_or(before.index);
+        if(potion_detail::bag_is(world,moved,before.count-1))return true;
+        if(potion_detail::bag_is(world,moved,before.count))return false;
         return {};
+    }
+    // Túi server gửi sau khi đã đi qua lệnh uống: đúng bình đó còn đúng số lượng, tức server đã bỏ lệnh.
+    bool intact(const ktmcore::session::World& world)const{
+        for(const auto& row:world.goods.storage.rows(0))
+            if(potion_detail::number(row,1)==before.db)return potion_detail::number(row,9)==before.count;
+        return false;
     }
     void interrupted(){fail("potion interrupted; original consumption unresolved, no replay");}
     std::string before_fields()const {

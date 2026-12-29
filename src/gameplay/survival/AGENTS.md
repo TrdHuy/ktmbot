@@ -67,6 +67,12 @@ Tiêu chí xong: các ca sau cờ `KTMBOT_NO_EXTRA_ITEM_CRITERIA` trong `src/gam
 PR cài đặt cũng dạy server giả ở `tests/survival_test.cpp` trả lời 237.
 Chạy thật: đếm món trong DB trước và sau, khi người lấy rồi trả nhân vật giữa lúc bot ăn.
 
+Ghi chú cài đặt: `BagQuery` (`server_passed.hpp`) giữ việc hỏi và chờ 237, dùng chung cho thức ăn và bình; lệnh bình đang chờ tính riêng theo máu, nội
+lực. Lệnh ăn muộn có tác dụng lúc đang chờ một bình thì bình đó đối chiếu theo túi. Hiệu ứng thật là 45015 của món, hoặc buff của món có trong World
+(trừ khi ăn đè, vì buff cùng mã có thể là của món cũ). Log: `main-bag=ASK kind=<food|potion> times=`, `main-bag=ANSWERED times=`, rồi
+`main-step=LATE ... kind=food consumed= effect=` (`effect=0`: đã ăn mà không thấy hiệu ứng) hoặc `combat-potion=LATE ... consumed=`.
+Bộ não tính 237 vào khoảng click chung (`SharedClicks::sent`); Looter đọc lại cả túi khi 237 tới giữa lần nhặt (`loot/evidence.hpp`).
+
 ## Hồi sinh, thuốc, thức ăn từ dữ liệu server (contract B4)
 
 Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng quy tắc thuần ở `contract/survival.hpp`.
