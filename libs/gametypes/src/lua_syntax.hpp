@@ -64,4 +64,9 @@ using Tables = std::map<std::string, std::optional<Table>, std::less<>>;
 [[nodiscard]] Tables tables(const Block& top);
 [[nodiscard]] Tables tables(std::string_view source);
 
+// Bảng phẳng cấp file: Ten = { Trường = số, ... } (EnterSceneInfo của Tiêu Dao Cốc). Cùng luật với tables: nullopt khi tên được gán hơn
+// một lần, bị sửa trường, hoặc không đúng dạng.
+using Records = std::map<std::string, std::optional<Entry>, std::less<>>;
+[[nodiscard]] Records records(const Block& top);
+
 } // namespace ktmbot::gamedata::lua
