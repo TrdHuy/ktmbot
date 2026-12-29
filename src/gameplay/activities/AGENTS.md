@@ -176,7 +176,7 @@ nhiên. Thua một ải vẫn sang ải sau. Đã vào thì không ra được t
 | Chỗ | Bây giờ | Cần |
 |---|---|---|
 | Đường tới map 341 | Đã làm (`lua::records`). Trước đó bot **không** đọc được. Script để đích trong bảng `EnterSceneInfo = { SceneID = 341, ... }`, còn `lua_syntax.cpp` chỉ hiểu bảng dạng `[số] = {...}`. Đưa script thật vào `travel::analyze` thì ra 0 đường; thay bằng số viết thẳng thì ra đúng 341 (1869, 817) | Bộ đọc hiểu bảng `{ Trường = số }`. Có rồi thì Mover tự đi, vì 341 không phải phụ bản |
-| Quái trong ải | `Hunter` lấy bãi từ `GameData::spawns`, mà `Monsters.xml` của các map ải rỗng. Hunter sẽ không đánh | `HuntGoal::areas` |
+| Quái trong ải | Đã làm (`combat/AGENTS.md`, mục "Đánh trong phụ bản"). Trước đó `Hunter` chỉ lấy bãi từ `GameData::spawns`, mà `Monsters.xml` của các map ải rỗng | `HuntGoal::areas` |
 | Server đưa sang map khác | Chỉ Mover (NPC, cổng) và hồi sinh về thành trả lời 162. Ngoài hai việc đó không ai trả lời, bot đứng ở map cũ | Hoạt động này trả lời |
 | Đi lại trong một map ải | Được. Chỉ đường **giữa** các map mới bỏ qua phụ bản | Không |
 | Chết trong ải | Sống sót đã chờ server đưa về, không dừng bot | Không |
