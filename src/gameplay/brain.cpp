@@ -215,6 +215,7 @@ class GameBrain final : public contracts::Brain {
     bool bag_reloaded_=false;                     // server đã ghi lại cả túi (237) trong phiên này
     bool follow_logged_=false;
     std::optional<contracts::RegionEntry> carried_;   // server đang đưa bot đi trong lượt Tiêu Dao Cốc, không phải Mover hay hồi sinh
+    int xoyo_wait_=0;                             // khu chờ của người đã ngã (XoyoDef::waiting_map), 0 khi server không có
     std::uint64_t carried_until_=0;               // quá lúc này mà server không trả lời 123 thì thôi nhường nhịp
     bool escorting_=false;                        // chính tuyến đã gọi Follower::escort ở nhịp trước
     std::shared_ptr<const contracts::BehaviorConfig> config_;   // bản hợp lệ mới nhất worker đưa vào
@@ -252,6 +253,7 @@ public:
     // Module con chỉ nhận GameData và cổng; mọi khóa hành vi tới qua set_behavior_config trước nhịp đầu.
     GameBrain(const BrainConfig&,std::shared_ptr<const contracts::GameData> data,const Children& children)
         :data_(std::move(data)),children_(children){
+        if(data_)if(const auto valley=data_->xoyo())xoyo_wait_=valley->waiting_map;
         if(data_){foods_=survival::consumables(*data_);std::erase_if(foods_,[](const auto& c){return !c.food||c.buff<=0;});}
         build(nullptr);
     }
@@ -567,9 +569,10 @@ public:
         {   // Sống sót biết việc của hoạt động đang chạy (không có thì của chính tuyến như trước).
             const auto* r=running();survival_->set_focus((r?r:main_quest_.get())->focus());
         }
-        // Trong ải Tiêu Dao Cốc không có đường ra tiệm: từ chối luôn, kể cả khi hết sạch thức ăn (KiemTheMobile#387).
+        // Trong ải và khu chờ Tiêu Dao Cốc không có đường ra tiệm: từ chối luôn, kể cả khi hết sạch thức ăn (KiemTheMobile#387).
+        // Khu chờ không phải phụ bản theo MapSetting.xml, nên phải so mã map.
         const auto* place=data_&&io.view.server_state?data_->map(int(io.view.server_state->character.role.number(12))):nullptr;
-        supply_buyer_->hold=(in_own_team(io)&&fed(io))||(xoyo_->status().busy&&place&&place->copy_scene);
+        supply_buyer_->hold=(in_own_team(io)&&fed(io))||(xoyo_->status().busy&&place&&(place->copy_scene||place->id==xoyo_wait_));
         // Sống sót luôn trước, nhưng không cắt ngang một hành động đang chờ server của con khác.
         if(survival_->status().busy||!busy_except(survival_.get())){
             const auto r=survival_->tick(io);

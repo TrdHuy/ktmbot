@@ -47,7 +47,8 @@ struct FarmData final : Data {
 // Thức ăn, bình có bán ở NPC map khác.
 constexpr int kFood=130,kBottle=100;constexpr I kFed=100020;
 struct ShopData final : Data {
-    std::map<int,c::ItemDef> list;
+    std::map<int,c::ItemDef> list;std::optional<c::XoyoDef> valley;
+    std::optional<c::XoyoDef> xoyo()const override{return valley;}
     ShopData(){
         c::MapInfo m;m.id=6;m.allow_attack=true;m.width=m.height=640;m.cell=20;m.cols=m.rows=32;m.walkable.assign(32*32,1);maps[6]=m;
         const auto medicine=[&](int id,int buff,c::ItemEffect e){c::ItemDef d;d.id=id;d.genre=17;d.buff=buff;d.effects={e};d.consumed=true;d.stack=50;d.price=1;list[id]=d;};
@@ -352,10 +353,10 @@ int main(int argc,char** argv){try{
         check(!other.entered(),"server tự chuyển");
     }
     {   // Trong ải hết sạch thức ăn cũng không đi mua; ngoài ải thì có.
-        for(const bool inside:{true,false}){
-            auto shop=std::make_shared<ShopData>();shop->maps[6].copy_scene=inside;
+        for(const int inside:{2,1,0}){
+            auto shop=std::make_shared<ShopData>();shop->maps[6].copy_scene=inside==1;shop->valley.emplace().waiting_map=inside==2?6:304;
             Supply r(0,5,false,shop,R"(,"activity_xoyo":true)");r.main.meeting=r.main.ready=r.main.hunting=false;r.valley.ready=r.valley.meeting=r.valley.busy=r.valley.hunting=true;
-            check(r.shopping()==(inside?0:1),inside?"trong ải: không đi mua":"ngoài ải: đi mua như thường");
+            check(r.shopping()==(inside?0:1),inside?"trong ải, khu chờ: không đi mua":"ngoài ải: đi mua như thường");
         }
         Supply hungry(3,5,false,std::make_shared<ShopData>(),R"(,"activity_xoyo":true)");hungry.main.meeting=hungry.main.ready=hungry.main.hunting=false;
         hungry.valley.ready=hungry.valley.meeting=hungry.valley.busy=hungry.valley.hunting=true;(void)hungry.shopping();check(hungry.ate(),"trong lượt Sống sót vẫn chạy: ăn");

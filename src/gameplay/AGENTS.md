@@ -222,7 +222,7 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 - **Đổi map do server:** thêm `region_entry`, `region_entered` cho hoạt động này. `Brain::region_entry` hỏi Sống sót, Mover, rồi tới nó. Khi đang trong lượt thì chỉ nó trả lời 162; không trả lời hai lần.
   `Activity` không có hai hàm đó, nên bộ não giữ nơi đến từ gói 162 (`carried_`). Có nó thì hoạt động được tick trước mọi con khác, kể cả lúc nhân vật đang ngã.
 - Đang trong lượt (kể cả đứng ở khu chờ) thì không chọn hoạt động khác, không cho Outfitter lượt.
-  Sống sót, nhặt đồ vẫn chen được, trừ lúc hoạt động đang chờ server trả lời. Trong phụ bản thì từ chối mọi lần đi mua, vì không có đường ra tiệm.
+  Sống sót, nhặt đồ vẫn chen được, trừ lúc hoạt động đang chờ server trả lời. Trong ải và khu chờ thì từ chối mọi lần đi mua, vì không có đường ra tiệm.
 
 ## Contract dùng
 
