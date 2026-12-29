@@ -344,9 +344,13 @@ class GearOutfitter final : public Outfitter {
     std::int64_t reserve_of(GearStep step)const{
         return key(step==GearStep::enhance||step==GearStep::repute?"buy_gear_reserve":"buy_gear_basic_reserve");
     }
+    // hungry: đang giữ tiền cho thức ăn, bình (hoặc có hẹn).
     std::int64_t spare(const ktmcore::session::World& w,const std::string& currency,const Waiting& waiting)const{
+        return spare(w,currency,waiting,signals_.supplies_short);
+    }
+    std::int64_t spare(const ktmcore::session::World& w,const std::string& currency,const Waiting& waiting,bool hungry)const{
         const auto it=waiting.find(currency);
-        return spare_money(money_of(w,currency),reserve_of(GearStep::enhance),it==waiting.end()?0:it->second.price,signals_.supplies_short);
+        return spare_money(money_of(w,currency),reserve_of(GearStep::enhance),it==waiting.end()?0:it->second.price,hungry);
     }
 
     // ----- Lập kế hoạch -----
@@ -816,8 +820,10 @@ class GearOutfitter final : public Outfitter {
         }
         if(memo.dbs.empty()||memo.money<=0)return std::nullopt;
         Job j;j.kind=Job::Kind::compose;j.map=npc->map;j.npc=npc->npc;j.dbs=memo.dbs;j.amount=memo.money;
-        j.money=spare(w,"bound_silver",waiting)>=j.amount?0:1;
-        if(j.money==1&&(!trade_silver()||spare(w,"silver",waiting)<j.amount))return std::nullopt;
+        // Túi hết sạch ô thì thiếu thức ăn không khóa tiền công: không ghép thì không có ô để mua. Có hẹn với đội thì vẫn khóa.
+        const bool hungry=signals_.supplies_short&&(signals_.appointment||purchase_detail::free_slots(w)>=1);
+        j.money=spare(w,"bound_silver",waiting,hungry)>=j.amount?0:1;
+        if(j.money==1&&(!trade_silver()||spare(w,"silver",waiting,hungry)<j.amount))return std::nullopt;
         j.travel=j.map!=int(w.character.role.number(12));
         return j;
     }
@@ -1359,7 +1365,7 @@ public:
     }
     // Thiếu thức ăn, bình (luật tiền), nhiệm vụ săn, quái quá sức (dịp weak): bộ não điền mỗi nhịp.
     void set_signals(const OutfitSignals& signals)override{
-        if(signals.supplies_short!=signals_.supplies_short||signals.craft_silver!=signals_.craft_silver)cached_valid_=probe_valid_=false;
+        if(signals.supplies_short!=signals_.supplies_short||signals.appointment!=signals_.appointment||signals.craft_silver!=signals_.craft_silver)cached_valid_=probe_valid_=false;
         signals_=signals;
     }
     [[nodiscard]] bool wants_turn(const GameIo& io)const override{
