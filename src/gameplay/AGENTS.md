@@ -216,11 +216,13 @@ Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/boss_party
 
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của bộ não:
 
 - Dựng `activities::make_xoyo` với `Squad` thứ ba. Hoạt động có trong mọi danh sách như Hải Tặc; đội này cũng tính là đội tự lập (`appointment`, không theo đội trưởng, không bỏ đi mua khi còn thức ăn).
 - **Đổi map do server:** thêm `region_entry`, `region_entered` cho hoạt động này. `Brain::region_entry` hỏi Sống sót, Mover, rồi tới nó. Khi đang trong lượt thì chỉ nó trả lời 162; không trả lời hai lần.
+  `Activity` không có hai hàm đó, nên bộ não giữ nơi đến từ gói 162 (`carried_`). Có nó thì hoạt động được tick trước mọi con khác, kể cả lúc nhân vật đang ngã.
 - Đang trong lượt (kể cả đứng ở khu chờ) thì không chọn hoạt động khác, không cho Outfitter lượt.
+  Sống sót, nhặt đồ vẫn chen được, trừ lúc hoạt động đang chờ server trả lời. Trong phụ bản thì từ chối mọi lần đi mua, vì không có đường ra tiệm.
 
 ## Contract dùng
 
