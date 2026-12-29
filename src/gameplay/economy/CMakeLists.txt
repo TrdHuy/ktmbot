@@ -113,6 +113,7 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-economy-compose-criteria-test tests/compose_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-economy-compose-criteria-test PRIVATE ktmbot_gameplay_economy)
   target_compile_definitions(ktmbot-gameplay-economy-compose-criteria-test PRIVATE
+    $<$<BOOL:${KTMBOT_COMPOSE_HUNGRY_CRITERIA}>:KTMBOT_COMPOSE_HUNGRY_CRITERIA>
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_economy_compose_criteria COMMAND ktmbot-gameplay-economy-compose-criteria-test)

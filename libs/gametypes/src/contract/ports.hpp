@@ -312,6 +312,8 @@ struct OutfitSignals {
     // Đang có hoạt động dừng vì quái quá sức. Khi đó Outfitter còn việc nâng đồ làm được (maxed sai, ví dụ vừa kiếm đủ tiền) cũng mở lượt.
     bool power_wanted = false;
     std::int64_t craft_silver = 0;   // KiemTheMobile#331: Crafter::silver_short
+    // KiemTheMobile#380: có hẹn với đội hoặc đang ở đội tự lập. Khi đó supplies_short cũng đúng; cờ này để biết không được bỏ đi ghép Huyền Tinh.
+    bool appointment = false;
 };
 class Outfitter : public Capability {
 public:
