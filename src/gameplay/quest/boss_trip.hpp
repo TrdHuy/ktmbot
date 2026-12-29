@@ -36,6 +36,7 @@ public:
         return in.ok();
     }
     void restore(std::map<int,TeamLoss> losses){losses_=std::move(losses);}
+    [[nodiscard]] bool helping()const{return active()?trip_.helper:!wall_.shelved();}   // Activity::helping, khi meeting đúng
     [[nodiscard]] bool active()const{return trip_.gathering||trip_.formed;}
     [[nodiscard]] bool leaving()const{return leaving_;}
     [[nodiscard]] bool fighting()const{return fight_.has_value();}
