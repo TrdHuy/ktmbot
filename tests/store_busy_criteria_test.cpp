@@ -494,7 +494,6 @@ void exit_busy() {
     }
 }
 
-#ifdef KTMBOT_MEMORY_CRITERIA
 // Trí nhớ qua lần khởi động lại (KiemTheMobile#363, src/worker/AGENTS.md mục cùng tên).
 using Parts = std::map<std::string, std::string>;
 // Để lại trong kho trí nhớ của lần chạy trước.
@@ -560,7 +559,62 @@ void memory_unwritable(const std::string& site) {
     CHECK(rig.run() == 0 && !rig.pool.timed_out && rig.tracks["b1"].logins == 1 && rig.logged("bot-session=login-failed") == 0);
     CHECK(rig.logged("brain-memory=FAIL bot=b1 ") == (site == "put_memory" ? 0u : 1u));
 }
-#endif
+// Tắt bot rồi bật lại: phiên sau nhận đúng bản lúc dừng. Kho bận đúng lúc dừng thì không chờ, phiên sau nhận bản trước đó.
+void memory_across_restart(bool locked) {
+    scene = std::string("[trí nhớ, tắt rồi bật") + (locked ? ", kho bận]" : "]");
+    Rig rig;
+    int stage = 0;
+    rig.store->desired("b3", "online");
+    rig.pool.step = [&] {
+        auto& b3 = rig.tracks["b3"];
+        if (stage == 0 && b3.ticks > 3) { b3.memo["pirate"] = "1"; stage = 1; }
+        else if (stage == 1 && rig.store->real->memory("b3") == Parts{{"pirate", "1"}}) {
+            b3.memo["pirate"] = "2 lúc dừng";
+            if (locked) rig.store->lock("put_memory", 1);
+            rig.store->desired("b3", "offline");
+            stage = 2;
+        } else if (stage == 2 && rig.store->bot("b3")->status == "offline") { rig.store->desired("b3", "online"); stage = 3; }
+        return stage == 3 && b3.recalled.size() == 2;
+    };
+    CHECK(rig.run() == 0 && !rig.pool.timed_out && rig.tracks["b3"].logins == 2);
+    // Lần so mỗi giây có thể rơi đúng vào giữa hai việc trên và gặp khóa trước: khi đó lần dừng ghi được.
+    const auto& got = rig.tracks["b3"].recalled.back();
+    CHECK((got == Parts{{"pirate", "2 lúc dừng"}} || (locked && got == Parts{{"pirate", "1"}})));
+    CHECK(!locked || rig.store->hits == 1);
+}
+// Bộ não đã bị cách ly thì không còn nhịp nào, nhưng điều nó vừa nhớ vẫn vào kho trong khoảng một giây, không đợi tới lúc dừng.
+void memory_without_ticks() {
+    scene = "[trí nhớ, cách ly]";
+    Rig rig;
+    int stage = 0;
+    std::chrono::steady_clock::time_point changed{};
+    rig.pool.step = [&] {
+        auto& b1 = rig.tracks["b1"];
+        if (stage == 0 && rig.played("b1", "b2") >= 3) { b1.broken = true; stage = 1; }
+        else if (stage == 1 && rig.store->bot("b1")->status == "quarantined") { b1.memo["pirate"] = "1"; changed = std::chrono::steady_clock::now(); stage = 2; }
+        return stage == 2 && (!rig.store->real->memory("b1").empty() || std::chrono::steady_clock::now() - changed > std::chrono::seconds(5));
+    };
+    CHECK(rig.run() == 0 && !rig.pool.timed_out);
+    CHECK(stage == 2 && std::chrono::steady_clock::now() - changed < std::chrono::seconds(4));
+}
+// Worker khác đã nhận bot: worker cũ không ghi đè trí nhớ của worker mới, kể cả lúc dừng.
+void memory_fenced() {
+    scene = "[trí nhớ, mất lease]";
+    Rig rig;
+    auto rival = ktmbot::persistence::open_store(rig.path);
+    c::Lease theirs;
+    rig.pool.step = [&] {
+        if (!theirs.granted && rig.tracks["b1"].ticks > 3 && rig.played("b1", "b2") >= 3) {
+            rig.store->other.exec("UPDATE leases SET expires=1 WHERE bot_id='b1'");
+            theirs = rival->acquire("b1", "wk-rival", 60000, 100);
+            CHECK(rival->put_memory("b1", theirs, "pirate", "của worker mới"));
+            rig.tracks["b1"].memo["pirate"] = "của worker cũ";
+        }
+        return theirs.granted && rig.logged("bot-session=logout bot=b1") > 0;
+    };
+    CHECK(rig.run() == 0 && !rig.pool.timed_out && theirs.granted);
+    CHECK((rival->memory("b1") == Parts{{"pirate", "của worker mới"}}));
+}
 
 // Luật báo lỗi của Store: bận thì StoreBusy và chưa ghi gì; đọc lỗi thì ném lỗi khác, không trả kết quả thiếu.
 void store_rules() {
@@ -677,13 +731,15 @@ int main() {
     refused_after_busy();
     quarantine_busy();
     exit_busy();
-#ifdef KTMBOT_MEMORY_CRITERIA
     remembering();
     memory_unreadable("memory");
     memory_unreadable("memory-broken");
     memory_unwritable("put_memory");
     memory_unwritable("put-broken");
-#endif
+    memory_across_restart(false);
+    memory_across_restart(true);
+    memory_without_ticks();
+    memory_fenced();
     // Máy đứng quá hạn lease rồi kho bận đúng lúc gia hạn lại: chưa xác nhận được quyền thì không gửi thao tác mới.
     int sent_at_lock = -1, sent_at_pass = -1;
     playing("renew", 3, [&](Rig& r) {

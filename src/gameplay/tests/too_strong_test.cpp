@@ -447,7 +447,6 @@ int main(int argc,char** argv){try{
         check(log.count("main-supply=GIVE-UP item=128 reason=insufficient money")==1&&!std::count(r.commands.begin(),r.commands.end(),128),"tới tiệm hết tiền: bỏ lần mua, ghi lý do, không gửi lệnh mua\n"+log.text.str());
         check(r.army.ticks>=had+100,"mua hụt: quay lại việc đang làm, "+std::to_string(r.army.ticks-had)+"/200 nhịp\n"+log.text.str());
     }
-#ifdef KTMBOT_MEMORY_CRITERIA
     {   // Trí nhớ qua lần khởi động lại (KiemTheMobile#363): mỗi hoạt động một phần; phần hỏng không kéo theo phần khác.
         using Parts=std::map<std::string,std::string>;
         Rig r;Log log;check(r.brain->memory().empty(),"không có gì để nhớ");
@@ -463,15 +462,20 @@ int main(int argc,char** argv){try{
         r.army.recalled.clear();r.pirate.recalled.clear();
         r.brain->yield_control(false);r.with([&](c::GameIo& io){r.brain->control_returned(io);return 0;});
         check(r.army.recalled=="1 a"&&r.pirate.recalled=="1 b","nhận lại bản lúc giao");
+        check(r.brain->memory()==Parts{{"army","1 a"},{"pirate","1 b"}},"chưa chơi nhịp nào: worker ghi lúc này vẫn là bản lúc giao");
         (void)r.tick();check(r.brain->memory()==Parts{{"army","1 a"},{"pirate","1 người"}},"chơi tiếp thì nhớ như thường");
         // Xin rồi thôi: không mất gì.
         r.brain->yield_control(true);r.pirate.memo="1 d";r.brain->yield_control(false);(void)r.tick();
         check(r.brain->memory().at("pirate")=="1 d","thôi nhường: nhớ như thường");
+        // Người xin lái trước lúc worker đọc xong trí nhớ (kho bận): không được coi là chưa nhớ gì, nếu không worker xóa bản đã lưu.
+        Rig e;e.brain->yield_control(true);const Parts saved{{"pirate","1 cũ"}};
+        e.with([&](c::GameIo& io){e.brain->recall(saved,io);return 0;});check(e.brain->memory()==saved,"đang nhường: giữ bản vừa đọc");
+        e.pirate.recalled.clear();e.brain->yield_control(false);e.with([&](c::GameIo& io){e.brain->control_returned(io);return 0;});
+        check(e.pirate.recalled=="1 cũ","trả lại: nhận đúng bản vừa đọc");
         // Con quái nhớ từ lần chạy trước có count 0: vẫn là đang phải dừng.
         r.army.need=boss(0);r.army.ready=false;(void)r.tick();(void)r.tick();
         check(r.outfit.signals.power_wanted&&r.army.power.maxed,"count 0 vẫn là đang phải dừng");
         r.army.need=boss(1);(void)r.tick();check(r.outfit.signals.power_need==1,"thua mới trong phiên này: số lần tăng");
     }
-#endif
     std::cout<<"gameplay-too-strong=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-too-strong=FAIL "<<e.what()<<"\n";return 1;}}

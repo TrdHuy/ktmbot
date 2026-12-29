@@ -29,12 +29,6 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
-# Tiêu chí của contract trí nhớ qua lần khởi động lại (KiemTheMobile#363, src/worker/AGENTS.md): thêm ca vào các test sẵn có và
-# một test của kho. PR cài đặt bỏ cờ này.
-option(KTMBOT_MEMORY_CRITERIA "Build ca tiêu chí của contract trí nhớ qua lần khởi động lại" OFF)
-if(KTMBOT_MEMORY_CRITERIA)
-  add_compile_definitions(KTMBOT_MEMORY_CRITERIA)
-endif()
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.

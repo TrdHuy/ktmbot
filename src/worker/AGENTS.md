@@ -413,4 +413,4 @@ Bộ não có vài điều phải nhớ qua lần khởi động lại (`src/gam
 - **Log:** kho bận theo mục "Kho bận". Lỗi khác: một dòng `brain-memory=FAIL bot=<id> reason=<lý do>` cho mỗi đợt lỗi, tới lần đọc hay ghi được kế tiếp.
 - Người đang điều khiển thì bộ não trả bản lúc giao, nên worker không cần luật riêng.
 
-Tiêu chí xong (cờ `KTMBOT_MEMORY_CRITERIA`): phần cùng tên trong `tests/store_busy_criteria_test.cpp` ở gốc.
+Tiêu chí xong: phần cùng tên trong `tests/store_busy_criteria_test.cpp` ở gốc.
