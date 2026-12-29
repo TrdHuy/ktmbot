@@ -449,7 +449,7 @@ class Pirate final : public DailyQuest {
             }
         }
     }
-    // Sang ngày (giờ máy chủ, SCClientHeart thẻ 3) thì server cho lại đủ lượt: số đã đọc và số lần đã hủy không còn đúng. Nhờ vậy bot hết lượt không phải
+    // Sang ngày (giờ máy chủ, SCClientHeart thẻ 3) thì server cho lại đủ lượt: số đã đọc và số lần đã hủy không còn đúng. Nhờ vậy bot giữ nhiệm vụ ở lượt cuối không phải
     // tới NPC mỗi giờ hẹn để hỏi. Chưa có gói nhịp tim thì chưa sang ngày.
     void heart(const ktmcore::serialization::Frame& frame){
         const auto fields=ktmcore::serialization::decode_fields(frame.body);
@@ -614,7 +614,7 @@ protected:
             const auto n=need(world);
             if(n.size()>1){
                 if(hunting_)release_hunter();
-                if(const auto why=turns_left(a);!why.empty()){   // không vào đội; giữ nhiệm vụ tới khi mạnh lên hoặc sang ngày
+                if(const auto why=a?turns_left(true):std::string{};!why.empty()){   // không vào đội; giữ nhiệm vụ tới khi mạnh lên hoặc sang ngày
                     if(outing_.gathering)disband(now,why);
                     block("cần "+std::to_string(n.size())+" người nhưng "+why);return TickResult::idle;
                 }
@@ -659,7 +659,7 @@ public:
         if(a&&complete(*quest_of(a->task_id),*a))return true;   // chỉ còn về trả
         if(party_on()&&!(a&&a->db_id==solo_db_)){
             const auto n=need(world).size();
-            return n==1||(n<=kMaxSquad&&meeting_until(io.now_ms)&&(!a||may_cancel())&&turns_left(a).empty());
+            return n==1||(n<=kMaxSquad&&meeting_until(io.now_ms)&&(!a||(may_cancel()&&turns_left(true).empty())));
         }
         return !weak_since_||stronger(world);
     }

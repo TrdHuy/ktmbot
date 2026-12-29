@@ -415,8 +415,8 @@ tầm đuổi của mọi chỗ, nếu có chỗ đứng như vậy. QA 175, 29/
 
 Cài đặt số lượt khi đi theo đội (KiemTheMobile#363): server chỉ trừ lượt lúc hủy và lúc trả, không trừ lúc nhận, nên N đọc ở NPC còn gồm cả lượt của
 nhiệm vụ đang giữ. Hủy để nhận chung cần `N - 1` > 0 (và còn trong `pirate_max_per_day`). Không đủ thì bot không vào đội, giữ nhiệm vụ, `ready` sai
-trừ khi `need` là 1, và không tạm thôi. Bot nhớ N nên các giờ hẹn sau trong ngày không tới hỏi lại, kể cả khi không giữ nhiệm vụ và N là 0. Sang ngày theo
-giờ máy chủ (`SCClientHeart`, gói 23) thì quên N và số lần đã hủy. Đội vừa đủ người thì chờ `reply_ms / 2` không ai rời mới hủy, để người thấy đội chưa
+trừ khi `need` là 1, và không tạm thôi. Bot nhớ N nên khi đang giữ nhiệm vụ, các giờ hẹn sau trong ngày không tới hỏi lại; không giữ nhiệm vụ thì
+vẫn xét lại theo `pirate_recheck_ms`. Sang ngày theo giờ máy chủ (`SCClientHeart`, gói 23) thì quên N và số lần đã hủy. Đội vừa đủ người thì chờ `reply_ms / 2` không ai rời mới hủy, để người thấy đội chưa
 đủ cho mình rời trước. QA 175, 29/12/2026: hủy nhiệm vụ cuối xong mới thấy hết lượt, đội tan.
 
 Cài đặt so với lần thua: "đã đổi" chỉ tính thứ bot giữ được. RoleData 17 gộp cả phần cộng tạm của ngựa đang cưỡi và buff, nên lúc thua bot nhớ
