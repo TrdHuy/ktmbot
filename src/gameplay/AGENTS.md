@@ -302,7 +302,7 @@ Luật nhớ gì, khi nào quên: `quest/AGENTS.md`, mục cùng tên. Đọc, g
 - **Người điều khiển bot:** từ `yield_control(true)`, `memory()` trả đúng bản lúc đó, nên việc người làm không thành trí nhớ của bot. `control_returned` đưa bản đó cho các
   con mới dựng, sau khi phát lại gói nhiệm vụ. Từ nhịp `tick` đầu tiên sau khi thôi nhường, `memory()` lại trả bản hiện tại.
 
-Tiêu chí xong (cờ `KTMBOT_MEMORY_CRITERIA`): phần cùng tên trong `tests/too_strong_test.cpp`; lớp bọc ở `src/worker_app.cpp` chuyển tiếp cả hai hàm (`tests/scoped_brain_test.cpp` ở gốc).
+Tiêu chí xong: phần cùng tên trong `tests/too_strong_test.cpp`; lớp bọc ở `src/worker_app.cpp` chuyển tiếp cả hai hàm (`tests/scoped_brain_test.cpp` ở gốc).
 
 ## Contract thao tác treo (KiemTheMobile#250)
 

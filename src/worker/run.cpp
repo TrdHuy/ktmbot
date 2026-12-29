@@ -180,6 +180,11 @@ struct Bot {
     bool stopped = false;                             // worker đã dừng bot (người vận hành tắt, mất lease, thoát)
     bool brain_failed = false;
     bool intents_settled = false;                     // đã đối chiếu ý định treo của phiên trước (#250)
+    // Trí nhớ qua lần khởi động lại (KiemTheMobile#363): bản đang có trong kho; chưa đọc xong thì không ghi.
+    bool recalled = false;
+    std::map<std::string, std::string> memory;
+    std::uint64_t next_memory = 0;
+    bool memory_fail_logged = false;
     std::string kept;                                 // ý định treo không chứng minh được: "<loại> (<mã>: <bằng chứng>), ..."
     bool settle_fail_logged = false;
     // Việc ghi kho còn nợ vì kho bận; flush làm lại ở nhịp sau.
@@ -254,6 +259,9 @@ private:
             for (auto& [id, bot] : active_) (void)flush(*bot);
             drain();
             for (auto& [id, bot] : active_) tick(*bot);
+            // Ngoài tick: bot đã mất kết nối, bị cách ly hay có người lái vẫn còn điều chưa ghi.
+            for (auto& [id, bot] : active_)
+                if (now >= bot->next_memory) { bot->next_memory = now + 1000; save_memory(*bot); }
             if (p_.frames) p_.frames->poll();
             for (auto& [id, bot] : active_) control(*bot);
             std::uint64_t online = 0;
@@ -825,6 +833,7 @@ private:
     void stop(Bot& bot, const char* reason) {
         if (bot.stopped) return;
         bot.stopped = true;
+        save_memory(bot);
         end_control(bot, contracts::ControlCode::stopped);
         clear_running(bot);
         try {
@@ -1047,6 +1056,39 @@ private:
             bot.settle_fail_logged = true;
             return false;
         }
+    }
+
+    // Đọc trí nhớ của lần chạy trước rồi đưa cho bộ não. false: chưa đọc được, nhịp sau thử lại; bộ não chưa chạy.
+    bool recall_memory(Bot& bot) {
+        try {
+            if (!write("memory", [&] { bot.memory = p_.store.memory(bot.record.id); })) return false;
+            with_io(bot, [&](contracts::GameIo& io) { bot.brain->recall(bot.memory, io); });
+            bot.memory_fail_logged = false;
+            return bot.recalled = true;
+        } catch (const std::exception& e) { memory_failed(bot, e.what()); return false; }
+    }
+    // Ghi phần đã đổi; không đổi thì không chạm kho. Kho bận hay lỗi thì lần sau ghi lại; không dừng bot.
+    void save_memory(Bot& bot) {
+        if (!bot.recalled) return;
+        try {
+            auto now = bot.brain->memory();
+            for (const auto& [part, text] : bot.memory) now.try_emplace(part);   // phần không còn: ghi rỗng để xóa
+            std::erase_if(now, [&](const auto& row) {
+                const auto it = bot.memory.find(row.first);
+                return it != bot.memory.end() ? it->second == row.second : row.second.empty();
+            });
+            if (now.empty() || right(bot) != Right::mine) return;
+            for (const auto& [part, text] : now) {
+                bool held = false;
+                if (!write("memory", [&] { held = p_.store.put_memory(bot.record.id, bot.lease, part, text); }) || !held) return;
+                if (text.empty()) bot.memory.erase(part); else bot.memory[part] = text;
+                bot.memory_fail_logged = false;
+            }
+        } catch (const std::exception& e) { memory_failed(bot, e.what()); }
+    }
+    void memory_failed(Bot& bot, const std::string& why) {
+        if (!bot.memory_fail_logged) say(std::cout, bot.journal, "brain-memory=FAIL bot=" + bot.record.id + " reason=" + why);
+        bot.memory_fail_logged = true;
     }
 
     // Bộ não ngừng chơi; bot vẫn đứng trong game (nhịp tim vẫn chạy), không đăng nhập lại. Lý do vào log và bảng audit để
@@ -1316,6 +1358,7 @@ private:
             if (!(bot.intents_settled = settle_open_intents(bot))) return;
             if (!bot.kept.empty()) { quarantine(bot, "thao tác treo chưa chứng minh được kết quả: " + bot.kept); return; }
         }
+        if (!bot.recalled && !recall_memory(bot)) return;
         try {
             // Xung vị trí/tầm nhìn bình thường, chỉ khi bộ não không chờ server xác nhận di chuyển.
             if (bot.brain->scene_pulse_allowed()) {

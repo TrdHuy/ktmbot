@@ -57,6 +57,8 @@ struct Store : c::Store {
         return {{*open, "pending"}};
     }
     std::int64_t audit_count() override { return 0; }
+    std::map<std::string, std::string> memory(const std::string&) override { return {}; }
+    bool put_memory(const std::string&, const c::Lease&, const std::string&, const std::string&) override { return true; }
     void put_running_behavior(const c::RunningBehavior&) override {}
     void clear_running_behavior(const std::string&, const std::string&) override {}
 };

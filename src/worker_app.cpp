@@ -232,6 +232,8 @@ public:
         auto s = scope();
         return inner_->judge_intent(intent, io);
     }
+    [[nodiscard]] std::map<std::string, std::string> memory() const override { auto s = scope(); return inner_->memory(); }
+    void recall(const std::map<std::string, std::string>& saved, const contracts::GameIo& io) override { auto s = scope(); inner_->recall(saved, io); }
     void yield_control(bool yielding) override { auto s = scope(); inner_->yield_control(yielding); }
     void control_returned(const contracts::GameIo& io) override { auto s = scope(); inner_->control_returned(io); }
     void socket_closed(const contracts::SessionIdentity& old, std::uint64_t now_ms,

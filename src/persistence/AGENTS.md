@@ -73,4 +73,4 @@ Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_persistence_release_
 - Tạo bằng `CREATE TABLE IF NOT EXISTS`: kho cũ mở ra là dùng được, chưa nhớ gì. Worker bản cũ không biết bảng này nên lùi bản được; lúc lên lại, bot đọc bản đã lưu trước khi lùi.
 - `put_memory` kiểm lease và ghi trong một giao dịch, như thao tác gameplay. Không ghi audit. Kho bận thì `StoreBusy`, chưa đổi gì.
 
-Tiêu chí xong (cờ `KTMBOT_MEMORY_CRITERIA`): `tests/memory_criteria_test.cpp` (`module_persistence_memory_criteria`).
+Tiêu chí xong: `tests/memory_criteria_test.cpp` (`module_persistence_memory_criteria`).

@@ -85,6 +85,8 @@ struct FakeStore : c::Store {
     std::optional<c::RunningBehavior> running;
     std::vector<std::pair<std::string, std::string>> running_clears;
     int running_busy = 0;                  // số lần ghi bản đang chạy gặp kho bận (KiemTheMobile#275)
+    std::map<std::string, std::string> memory(const std::string&) override { return {}; }
+    bool put_memory(const std::string&, const c::Lease&, const std::string&, const std::string&) override { return true; }
     void put_running_behavior(const c::RunningBehavior& r) override {
         if (running_busy > 0) { --running_busy; throw c::StoreBusy("database is locked"); }
         g_log.push_back("running-put"); running = r;

@@ -29,12 +29,6 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
-# Tiêu chí của contract trí nhớ qua lần khởi động lại (KiemTheMobile#363, src/worker/AGENTS.md): thêm ca vào các test sẵn có và
-# một test của kho. PR cài đặt bỏ cờ này.
-option(KTMBOT_MEMORY_CRITERIA "Build ca tiêu chí của contract trí nhớ qua lần khởi động lại" OFF)
-if(KTMBOT_MEMORY_CRITERIA)
-  add_compile_definitions(KTMBOT_MEMORY_CRITERIA)
-endif()
 # Tiêu chí của contract tầm đuổi của từng con quái (KiemTheMobile#322, src/gameplay/combat/AGENTS.md): thêm ca vào các test sẵn có.
 # PR cài đặt bỏ cờ này.
 option(KTMBOT_SEEK_CRITERIA "Build ca tiêu chí của contract tầm đuổi của từng con quái" OFF)
@@ -49,9 +43,6 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 # Gốc (worker_app.cpp) nạp GameData (libs/gametypes) rồi đưa vào worker.
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
-
-# Tiêu chí xong của contract đội trưởng Hải Tặc quyết số người và ba luật đi kèm (KiemTheMobile#363, src/gameplay/quest/AGENTS.md).
-option(KTMBOT_PIRATE_TEAM_CRITERIA "Build test tiêu chí của contract đội trưởng Hải Tặc quyết số người" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")

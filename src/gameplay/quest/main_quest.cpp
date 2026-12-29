@@ -448,12 +448,23 @@ public:
         wall_.configure(*config_);trip_.configure(config_);
     }
     [[nodiscard]] const std::string& id()const override{return id_;}
+    [[nodiscard]] std::string memory()const override{
+        Saver out(1);wall_.save(out);trip_.save(out);
+        auto text=out.text();return text=="1 0 0 ."?std::string{}:text;
+    }
+    [[nodiscard]] bool recall(const std::string& saved,const GameIo&)override{
+        Loader in(saved);int version=0;in>>version;if(version!=1||!data_)return false;
+        auto wall=wall_;std::map<int,TeamLoss> losses;
+        if(!wall.restore(in,*data_)||!BossTrip::load(in,losses)||!in.done())return false;
+        wall_=std::move(wall);trip_.restore(std::move(losses));return true;
+    }
     // Trong chuyến đi cùng đội: con đang để lại giữ nguyên, không mở lượt đi mua đồ (KiemTheMobile#318).
     void set_power(const PowerState& power)override{trip_.set_power(power);if(!trip_.active()&&wall_.set_power(power))pause_until_=0;}
     [[nodiscard]] std::optional<TooStrong> power_need()const override{return trip_.active()?std::nullopt:wall_.need();}
     [[nodiscard]] bool meeting(const GameIo& io)const override{
         return !failed_&&!done_&&(!pending_||trip_.active())&&observed_.valid_for(io.view.session)&&trip_.meeting(io);
     }
+    [[nodiscard]] bool helping(const GameIo& io)const override{return meeting(io)&&trip_.helping();}
     // Có nhiệm vụ làm được ngay (đang làm dở, hoặc nhiệm vụ kế đủ cấp, phái, giới tính) và không đang tạm thôi. Tính lại từ trạng thái
     // server mỗi lần hỏi, nên lên cấp là quay lại. Chưa có danh sách nhiệm vụ của phiên thì coi như có việc.
     [[nodiscard]] bool ready(const GameIo& io)const override{
