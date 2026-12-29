@@ -344,6 +344,10 @@ int main(int argc,char** argv){try{
             const auto entry=r.land(map);check(entry&&entry->destination_map==map&&entry->cause=="xoyo","báo nơi đến");
             check(r.entered()&&!r.brain->region_entry(),"đúng lần đổi map đang chờ, xong thì quên");
         }
+        Rig mute(valley);mute.valley.ready=mute.valley.meeting=mute.valley.busy=true;mute.tick();mute.push(298);mute.tick(5);
+        mute.valley.ready=mute.valley.meeting=mute.valley.busy=false;const auto idle=mute.army.ticks;mute.tick(5);
+        check(mute.army.ticks==idle,"đang chờ server trả lời: chưa ai chen");
+        mute.tick(310);check(mute.army.ticks>idle,"server im lặng: bot làm việc khác, không chờ mãi");
         Rig other(valley);other.push(298);other.tick(3);check(!other.brain->region_entry()&&other.sent.empty(),"không trong lượt: không nhận là của mình");
         check(!other.entered(),"server tự chuyển");
     }

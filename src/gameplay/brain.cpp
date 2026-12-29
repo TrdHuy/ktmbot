@@ -215,6 +215,7 @@ class GameBrain final : public contracts::Brain {
     bool bag_reloaded_=false;                     // server đã ghi lại cả túi (237) trong phiên này
     bool follow_logged_=false;
     std::optional<contracts::RegionEntry> carried_;   // server đang đưa bot đi trong lượt Tiêu Dao Cốc, không phải Mover hay hồi sinh
+    std::uint64_t carried_until_=0;               // quá lúc này mà server không trả lời 123 thì thôi nhường nhịp
     bool escorting_=false;                        // chính tuyến đã gọi Follower::escort ở nhịp trước
     std::shared_ptr<const contracts::BehaviorConfig> config_;   // bản hợp lệ mới nhất worker đưa vào
     std::vector<std::string> ranked_;
@@ -548,7 +549,7 @@ public:
         // Đang chờ server đổi trạng thái cưỡi (tối đa mount_reply_ms): nhật ký chỉ giữ một ý định, mọi con khác đợi. Nhịp đóng
         // ý định cũng dừng ở đây để reconcile_timeout đối chiếu xong trước.
         // Server đang đưa bot đi trong lượt Tiêu Dao Cốc: trả lời ngay, trước mọi con khác. Cả đội vắng 10 giây là mất ải (KiemTheMobile#387).
-        if(carried_&&io.view.server_state&&io.view.server_state->transition.waiting()){
+        if(carried_&&io.now_ms<carried_until_&&io.view.server_state&&io.view.server_state->transition.waiting()){
             if(xoyo_->tick(io)==TickResult::failed)return failed(*xoyo_);
             return TickResult::working;
         }
@@ -679,7 +680,7 @@ public:
         Hooks hooks(*this,io);
         for(auto* c:all())c->observe(frame,event,hooks.io);
         if(frame.command==162&&event.forced){
-            carried_.reset();
+            carried_.reset();carried_until_=config_?io.now_ms+2*std::uint64_t(config_->integer("reply_ms")):0;
             if(xoyo_->status().busy)for(const auto& [tag,value]:*event.forced)
                 if(const auto* map=std::get_if<std::int64_t>(&value.data);tag==3&&map)carried_=contracts::RegionEntry{io.view.session,int(*map),"xoyo"};
         }
