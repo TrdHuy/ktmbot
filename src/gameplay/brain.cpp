@@ -204,6 +204,7 @@ class GameBrain final : public contracts::Brain {
     Children children_;
     // Người điều khiển bot (KiemTheMobile#294; AGENTS.md, mục cùng tên).
     bool yielding_=false,cutting_=false;          // đang nhường; đang tự cắt ý định ngồi trước hạn
+    std::optional<std::map<std::string,std::string>> handed_;   // trí nhớ lúc bắt đầu nhường, giữ tới nhịp chơi kế tiếp
     unsigned turns_=0;                            // số lần người đã trả nhân vật trong phiên
     // World giữ danh sách nhiệm vụ của lúc vào game (thẻ 26, 61), các con tự cộng dồn 125/139/156. Bộ não giữ lại các gói đó để
     // con dựng lại giữa phiên thấy đúng danh sách hiện tại. Mỗi nhiệm vụ chỉ giữ tiến độ mới nhất.
@@ -222,7 +223,7 @@ class GameBrain final : public contracts::Brain {
     bool failed_=false;
     bool outfit_turn_=false;   // lượt vừa rồi là của Outfitter và chưa hoạt động nào chen vào
     // Quái quá sức (KiemTheMobile#298; AGENTS.md, mục cùng tên).
-    std::vector<int> needs_;                      // TooStrong::count từng hoạt động đang phải dừng, 0 là không
+    std::vector<int> needs_;                      // TooStrong::count từng hoạt động đang phải dừng, -1 là không
     int power_need_=0;                            // số lớn nhất từng thấy, không giảm
     bool maxed_=false;                            // đã nâng hết cỡ, tính lại mỗi nhịp khi có hoạt động đang dừng
     bool parked_=false,homing_=false;             // hết việc: đã tính chuyện về thành; đang đi
@@ -434,11 +435,11 @@ public:
     bool gather_needs(){
         std::vector<int> now;
         for(const auto* a:every_activity()){
-            const auto need=a->power_need();now.push_back(need?need->count:0);
+            const auto need=a->power_need();now.push_back(need?need->count:-1);
             power_need_=std::max(power_need_,now.back());
         }
         if(now!=needs_){needs_=std::move(now);next_activity_=0;}
-        return std::ranges::any_of(needs_,[](int n){return n>0;});
+        return std::ranges::any_of(needs_,[](int n){return n>=0;});
     }
     // Tình trạng sức mạnh cho mọi hoạt động, trước khi hỏi ready. maxed chỉ để xét lại con đang dừng nên chỉ tính khi có.
     void share_power(const GameIo& io,bool wanted){
@@ -522,6 +523,7 @@ public:
         return true;
     }
     TickResult tick(GameIo& outer)override{
+        if(!yielding_)handed_.reset();
         clicks_.tick(outer.now_ms);goods_.tick(outer.now_ms);
         if(!failed_&&!reconcile_timeout(outer))return TickResult::working;
         Hooks hooks(*this,outer);
@@ -667,11 +669,28 @@ public:
     }
     void yield_control(bool yielding)override{
         if(yielding_==yielding)return;
+        if(yielding)handed_=memory();   // việc người làm không thành trí nhớ của bot
         yielding_=yielding;
         if(!yielding)next_activity_=0;   // chọn lại việc ở nhịp sau
     }
+    // Trí nhớ qua lần khởi động lại (KiemTheMobile#363).
+    [[nodiscard]] std::map<std::string,std::string> memory()const override{
+        if(handed_)return *handed_;
+        std::map<std::string,std::string> out;
+        for(const auto* a:every_activity())if(auto text=a->memory();!text.empty())out[a->id()]=std::move(text);
+        return out;
+    }
+    void recall(const std::map<std::string,std::string>& saved,const GameIo& io)override{
+        if(handed_)handed_=saved;   // người xin lái trước lúc đọc xong: bản lúc giao chính là bản này, không phải bản rỗng
+        for(auto* a:every_activity()){
+            const auto it=saved.find(a->id());if(it==saved.end())continue;
+            const bool ok=a->recall(it->second,io);
+            std::cout<<"brain-memory="<<(ok?"RECALLED":"IGNORED")<<" part="<<it->first<<" bytes="<<it->second.size()<<"\n"<<std::flush;
+        }
+    }
     // Bộ não như mới tạo ở đúng trạng thái này: dựng lại mọi con rồi cho chúng thấy lại những gì server chỉ báo một lần.
     void control_returned(const GameIo& outer)override{
+        const auto kept=memory();handed_=kept;   // dựng lại hỏng giữa chừng thì trí nhớ vẫn còn
         yielding_=false;
         if(failed_)return;
         std::vector<std::unique_ptr<Capability>> old;   // giữ tới khi dựng xong: con cũ trỏ lẫn nhau
@@ -695,6 +714,7 @@ public:
         };
         if(bag_reloaded_){ktmcore::session::WorldEvent event;event.goods.reload=true;show(237,event);}
         for(const auto& [command,task]:tasks_){ktmcore::session::WorldEvent event;event.task=task;show(command,event);}
+        recall(kept,hooks.io);
         std::cout<<"brain-replanned=control-returned turn="<<turns_<<" quests="<<tasks_.size()<<"\n"<<std::flush;
     }
     // Phiên đã tải role (104); mỗi phiên một bộ não. Chỉ từ chối vào thế giới khi bộ não hoặc một con đã hỏng.

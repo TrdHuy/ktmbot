@@ -100,6 +100,25 @@ void PowerWall::follow(int task,bool complete){
     if(task!=task_)clear("quest-changed");
     else if(complete)clear("killed");
 }
+void PowerWall::save(Saver& out)const{
+    out<<int(state_);if(state_==State::none)return;
+    out<<task_<<keys_[0]<<keys_[1]<<keys_[2];quest::save(out,given_.fight);
+    out<<given_.tried.size();for(const auto& m:given_.tried)quest::save(out,m);
+    out<<given_.lacking<<given_.refilled<<given_.measured;quest::save(out,first_);
+}
+bool PowerWall::restore(Loader& in,const contracts::GameData& data){
+    int state=0,task=0;std::int64_t keys[3]={};GivenUp given;PowerMark first;
+    in>>state;if(state==int(State::none))return in.ok();
+    in>>task>>keys[0]>>keys[1]>>keys[2];load(in,given.fight);
+    for(auto n=in.count();n--&&in.ok();){PowerMark m;load(in,m);given.tried.push_back(std::move(m));}
+    in>>given.lacking>>given.refilled>>given.measured;load(in,first);
+    if(!in.ok()||state<0||state>int(State::fight))return false;
+    if(!std::equal(std::begin(keys),std::end(keys),std::begin(keys_)))return true;
+    // Đang nâng hay đã để lại thì xét lại từ bước nâng, để ghi lại dòng trạng thái cho dashboard. Đang đánh dở thì vẫn được đánh.
+    state_=State(state)==State::fight?State::fight:State::upgrade;
+    task_=task;given_=std::move(given);first_=std::move(first);name_=plain_name(data,given_.fight);
+    return true;
+}
 void PowerWall::clear(const char* reason){
     if(state_==State::none)return;
     log("CLEAR",std::string(" reason=")+reason);

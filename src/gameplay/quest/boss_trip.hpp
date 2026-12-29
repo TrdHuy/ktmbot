@@ -29,6 +29,13 @@ public:
     BossTrip(const Ports& ports,std::shared_ptr<const contracts::GameData> data,const PowerWall& wall,Host host);
     void configure(std::shared_ptr<const contracts::BehaviorConfig> config){config_=std::move(config);skip_slot_=never;}
     void set_power(const PowerState& power){power_=power;}
+    // Trí nhớ qua lần khởi động lại.
+    void save(Saver& out)const{out<<losses_.size();for(const auto& [id,l]:losses_){out<<id<<l.size<<l.levels;quest::save(out,l.mark);}}
+    [[nodiscard]] static bool load(Loader& in,std::map<int,TeamLoss>& out){
+        for(auto n=in.count();n--&&in.ok();){int id=0;TeamLoss l;in>>id>>l.size>>l.levels;quest::load(in,l.mark);out[id]=std::move(l);}
+        return in.ok();
+    }
+    void restore(std::map<int,TeamLoss> losses){losses_=std::move(losses);}
     [[nodiscard]] bool helping()const{return active()?trip_.helper:!wall_.shelved();}   // Activity::helping, khi meeting đúng
     [[nodiscard]] bool active()const{return trip_.gathering||trip_.formed;}
     [[nodiscard]] bool leaving()const{return leaving_;}
@@ -150,8 +157,8 @@ private:
     std::uint64_t skip_slot_=never;
     std::string reason_;
     mutable std::uint64_t now_=0;
+    std::map<int,TeamLoss> losses_;   // nhớ qua lần khởi động lại (KiemTheMobile#363)
     // Nhớ trong phiên.
-    std::map<int,TeamLoss> losses_;
     std::map<int,std::string> lost_words_;
     std::vector<HelpSpan> helps_;
 };

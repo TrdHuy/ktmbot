@@ -406,14 +406,8 @@ static void too_weak(bool leader_stuck){   // Cả đội không kịp 2 phút: 
     check(w.promotes-w.first_promotes==6&&w.count("main-party=DISBAND")==3&&w.count("main-party=DISBAND reason=over")>=2,"thua xong nhường đúng hai vòng rồi cùng tan, thật "+std::to_string(w.promotes-w.first_promotes)+"\n"+w.state());
     check(w.hits.back().at-w.hits.front().at<=132000,"không đánh quá 2 phút");(void)one_target(w,3);
 }
-#ifdef KTMBOT_MEMORY_CRITERIA
-constexpr bool kMemory=true;
-#else
-constexpr bool kMemory=false;   // contract trí nhớ qua lần khởi động lại chưa cài (KiemTheMobile#363)
-#endif
 // Cả đội vừa thua thì mọi bot khởi động lại: gặp lại đúng đội cũ, không ai mạnh lên, thì không đánh lại y như cũ.
 static void remembered_loss(){
-    if(!kMemory)return;
     std::map<I,std::string> saved;
     const auto setup=[](Server& w){w.power=120;w.mobs[901]={{1500,500},142200,142200};};
     const auto others=[](Server& w){w.add(18,false,{520,500});w.add(19,false,{480,500});};

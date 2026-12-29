@@ -28,8 +28,8 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-persistence-release-criteria-test PRIVATE ktmbot_persistence)
   add_test(NAME module_persistence_release_criteria COMMAND ktmbot-persistence-release-criteria-test)
 endif()
-# Tiêu chí xong của contract trí nhớ qua lần khởi động lại (KiemTheMobile#363); PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_MEMORY_CRITERIA)
+# Tiêu chí xong của contract trí nhớ qua lần khởi động lại (KiemTheMobile#363).
+if(BUILD_TESTING)
   add_executable(ktmbot-persistence-memory-criteria-test tests/memory_criteria_test.cpp)
   target_link_libraries(ktmbot-persistence-memory-criteria-test PRIVATE ktmbot_persistence SQLite::SQLite3)
   add_test(NAME module_persistence_memory_criteria COMMAND ktmbot-persistence-memory-criteria-test)

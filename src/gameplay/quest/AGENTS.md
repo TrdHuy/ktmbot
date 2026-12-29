@@ -802,9 +802,7 @@ giây mới, rồi chỉ dùng số mới.
 Mỗi hoạt động tự chọn định dạng, bắt đầu bằng số phiên bản. Văn bản bị cắt hay thừa phải nhận ra được. PR đổi định dạng phải đọc được bản liền trước, vì lên
 bản chính là lúc cần nhớ. Không ghi mốc `now_ms`: đồng hồ đó không còn nghĩa sau khi khởi động lại.
 
-Tiêu chí xong (cờ `KTMBOT_MEMORY_CRITERIA`, mặc định tắt, PR cài đặt bỏ cờ): phần cùng tên trong `tests/pirate_criteria_test.cpp`,
-`tests/too_strong_criteria_test.cpp`, `src/gameplay/tests/boss_party_sim_test.cpp`. PR cài đặt cũng sửa câu "hoặc bật lại bot" trong mô tả khóa `pirate_weak_max_ms`
-(`config/behavior.schema.json`).
+Tiêu chí xong: phần cùng tên trong `tests/pirate_criteria_test.cpp`, `tests/too_strong_criteria_test.cpp`, `src/gameplay/tests/boss_party_sim_test.cpp`.
 
 ## Contract dùng
 

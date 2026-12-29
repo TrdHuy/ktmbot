@@ -147,7 +147,7 @@
     "pirate_weak_max_ms": {
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 600000, "maximum": 604800000, "x-unit": "ms",
       "x-label": "Chờ mạnh lên tối đa",
-      "description": "Thua rồi mà quá khoảng này vẫn chưa đủ mạnh để đánh lại thì coi là hết hướng: bot dừng hẳn Hải Tặc, báo số liệu từng lần thua, chờ người vận hành đổi config hoặc bật lại bot. Các hoạt động khác vẫn chạy."
+      "description": "Thua rồi mà quá khoảng này vẫn chưa đủ mạnh để đánh lại thì coi là hết hướng: bot dừng hẳn Hải Tặc, báo số liệu từng lần thua, chờ người vận hành đổi một khóa Hải Tặc. Các hoạt động khác vẫn chạy."
     },
     "pirate_party": {
       "type": "boolean", "x-group": "hai_tac", "x-kind": "behavior",
