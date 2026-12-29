@@ -38,6 +38,8 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
+# Tiêu chí xong của contract chiêu chỉ để người chơi bấm (KiemTheMobile#336, src/gameplay/combat/AGENTS.md).
+option(KTMBOT_PLAYER_SKILLS_CRITERIA "Build test tiêu chí của contract khinh công, khống chế trên thanh kỹ năng" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
