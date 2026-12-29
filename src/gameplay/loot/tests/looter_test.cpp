@@ -89,6 +89,30 @@ int main(){try{
         check(run(R"({"loot_radius":300})")==0,"đồ rơi ngoài loot_radius: không đi tới");
         check(run(R"({"loot_radius":1200})")==1,"đồ rơi trong loot_radius: đi tới");
     }
+    // 175, 30/12/2026 00:32, ktt3132d03: đã gửi 150 thì món rơi hết giờ (148 "<gói>:-1") hoặc người khác nhặt trước (148 "<gói>:<mã họ>").
+    // Server xóa gói mà không trao món cho mình: đóng lần nhặt là bị từ chối, bỏ món đó, chơi tiếp; không dừng bot.
+    for(const std::string to:{"-1","99"}){
+        MockMover m;World w;
+        auto schema=s::build_schema({{"new_goods_pack_data","int int int int int long int text int int int",{}}});
+        check(bool(schema),"schema thử");w.schema=*schema;
+        w.bind(38,100,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));
+        check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
+        auto l=g::loot::make_looter({m,data()});l->set_behavior_config(fixture::behavior());
+        (void)w.tick(*l);
+        pack(w,17,2950,301);
+        const auto takes=[&]{return std::count(w.sent.begin(),w.sent.end(),150);};
+        for(int i=0;i<10&&!takes();++i)w.tick(*l);
+        check(takes()==1&&l->status().busy,"đã gửi nhặt, đang chờ (148 "+to+")");
+        const auto text="301:"+to;
+        w.with([&](c::GameIo& io){l->observe({148,s::Bytes(text.begin(),text.end())},{},io);return 0;});
+        check(w.tick(*l)!=c::TickResult::failed&&!l->status().busy,"món rơi mất: không dừng, không treo (148 "+to+")");
+        check(w.finished==std::vector{c::RequestPhase::rejected},"ý định nhặt đóng một lần, bị từ chối (148 "+to+")");
+        for(int i=0;i<10;++i)check(w.tick(*l)!=c::TickResult::failed,"chạy tiếp");
+        check(takes()==1,"không nhặt lại món đã mất (148 "+to+")");
+        pack(w,17,2950,302);
+        for(int i=0;i<30&&takes()<2;++i)w.tick(*l);
+        check(takes()==2,"món rơi sau vẫn nhặt (148 "+to+")");
+    }
     {   // Looter::dropped (#331): đếm món server ghi bot là chủ, mỗi món một lần, kể cả khi tắt nhặt.
         MockMover m;World w;
         auto schema=s::build_schema({{"new_goods_pack_data","int int int int int long int text int int int",{}}});

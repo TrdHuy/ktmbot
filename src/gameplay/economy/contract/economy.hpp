@@ -229,7 +229,7 @@ struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint6
 // bước (KiemTheMobile#264): weapon, empty_slot và upgrade giữ buy_gear_basic_reserve; repute và enhance giữ
 // buy_gear_reserve. Hai khoản tính riêng cho từng loại tiền, không cộng dồn. Bước đồ danh vọng và enhance chỉ tiêu
 // phần "dư" của một loại tiền:
-//   supplies_short (OutfitSignals) thì 0;
+//   supplies_short (OutfitSignals) thì 0, trừ tiền công ghép Huyền Tinh khi túi hết sạch ô (KiemTheMobile#380, AGENTS.md);
 //   còn lại max(0, balance - reserve - waiting), reserve = buy_gear_reserve, waiting = giá (sau giảm) của món bước weapon/empty_slot/upgrade
 //   đang chờ đủ tiền cùng loại tiền (món đầu tiên các bước đó chọn khi coi như đủ tiền mà giá cộng khoản giữ của chính
 //   bước đó vượt số dư; không có thì 0).

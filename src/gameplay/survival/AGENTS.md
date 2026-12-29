@@ -24,7 +24,7 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 | `potion_max_uses`, `potion_reply_ms`, `item_click_ms` | trần số lần uống mỗi phiên, chờ xác nhận, khoảng click của luật bình |
 | `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành; nghỉ ở thành khi đủ số lần mỗi giờ; số lệnh gửi cho một lần chết |
 | `sit_hp_percent`, `sit_timeout_ms`, `sit_entry_settle_ms`, `sit_map_types` | ngồi hồi ở map có `MapType` thuộc `sit_map_types` |
-| `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại |
+| `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại, trừ khi túi vừa có ô ngay tại chỗ bán (mục dưới) |
 | `supply_only_when_hunting` | bật: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ; tắt: thiếu là mua |
 | `supply_use_choice` | `strongest`/`weakest`: dùng bình có `per_tick` lớn nhất/nhỏ nhất trong túi. Thức ăn luôn là món tốt nhất (KiemTheMobile#308) |
 | `supply_buy_choice` | `cheapest`/`strongest`: mua bình rẻ nhất (cùng giá thì bình hồi nhiều hơn)/hồi nhiều nhất (bằng nhau thì rẻ hơn) trong `offers`. Thức ăn luôn là món tốt nhất (KiemTheMobile#308) |
@@ -145,6 +145,12 @@ Tiêu chí xong nằm ở test bộ não `module_gameplay_mount_brain`.
 
 `can_restock(io)`: đang `supplies_short`, và lúc này có chỗ bán tới được cùng đủ tiền cho ít nhất một món theo `food_money`, `supply_buy_choice`. Buyer vừa từ chối thì sai tới khi hết
 `supply_retry_ms`. Bộ não dùng để biết bot đã nâng hết cỡ hay còn chờ mua bình. PR cài đặt thêm ca vào `tests/survival_test.cpp`: thiếu và đủ tiền thì đúng, hết tiền thì sai.
+
+## Túi vừa có ô thì mua luôn (contract KiemTheMobile#380)
+
+Chưa cài đặt (cờ `KTMBOT_COMPOSE_HUNGRY_CRITERIA`). Lần mua bị từ chối hoặc bỏ lúc túi hết sạch ô, rồi túi có ô trống khi bot đang đứng ở map có bán món cần: mua luôn, không chờ hết
+`supply_retry_ms`. Ô trống thường có nhờ Outfitter bán đồ thừa hoặc ghép Huyền Tinh trong cùng chuyến. Được một lần cho mỗi lần hỏng; hỏng vì lý do khác, hoặc đang ở map không bán,
+thì chờ như cũ. `can_restock` theo cùng luật. Vì sao: 175, 29/12/2026, `kttcd55374` bốn lần tới tiệm tay không (19:54–20:04), vì bán xong thì đã quay ra bãi nhặt đầy lại.
 
 ## Thức ăn tốt nhất, nghỉ khi chết nhiều (contract KiemTheMobile#308)
 
