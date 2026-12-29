@@ -77,6 +77,8 @@ struct FakeStore : c::Store {
     // Contract bản config đang chạy: ghi lại để ca behavior_running_reported kiểm.
     std::optional<c::RunningBehavior> running;
     std::vector<std::pair<std::string, std::string>> running_clears;
+    std::map<std::string, std::string> memory(const std::string&) override { return {}; }
+    bool put_memory(const std::string&, const c::Lease&, const std::string&, const std::string&) override { return true; }
     void put_running_behavior(const c::RunningBehavior& r) override { g_log.push_back("running-put"); running = r; }
     std::optional<c::RunningBehavior> running_behavior(const std::string&) override { return running; }
     void clear_running_behavior(const std::string& bot, const std::string& worker) override {

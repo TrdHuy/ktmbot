@@ -76,11 +76,9 @@ int main() {
     open.request.intent_id = "main-7-1-2237-hunt-cast";
     const auto verdict = brain.judge_intent(open, io);
     CHECK(verdict.phase == P::rejected && verdict.evidence == "id=main-7-1-2237-hunt-cast");
-#ifdef KTMBOT_MEMORY_CRITERIA   // contract trí nhớ qua lần khởi động lại (KiemTheMobile#363)
     CHECK(brain.memory().size() == 1);
     brain.recall({{"pirate", "1"}}, io);
     CHECK(calls["memory"] == 1 && calls["recall"] == 1);
-#endif
     c::SessionIdentity old;
     old.bot_id = "bot1";
     brain.socket_closed(old, 9, finish);

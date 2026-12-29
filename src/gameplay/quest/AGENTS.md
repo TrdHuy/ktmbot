@@ -495,8 +495,7 @@ cưỡi. QA 175, 28/12/2026: lên ngựa thêm 600 máu, bot tưởng mạnh lê
 thể tới trước gói đòn cuối; đòn đó không mở trận mới, nên `pirate=WIN` ghi một lần với `boss-hp-left` là máu còn trước đòn cuối.
 
 Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_quest_pirate_criteria`). Các mục "Đội trưởng quyết số người", "`need` trên 6", "Hết bình giữa
-chuyến Hải Tặc", "Đánh dở một mình": ca sau cờ `KTMBOT_PIRATE_TEAM_CRITERIA` trong file đó, `../tests/boss_party_test.cpp` và `../tests/boss_party_sim_test.cpp`. PR cài đặt bỏ cờ
-và bỏ các nhánh `!kTeamRules`, là hành vi cũ.
+chuyến Hải Tặc", "Đánh dở một mình": ca trong file đó, `../tests/boss_party_test.cpp` và `../tests/boss_party_sim_test.cpp`, luôn chạy.
 
 Cài đặt đi săn theo đội: đang giữ nhiệm vụ đã bắt đầu đánh một mình thì đánh cho xong, không đổi sang tìm đội giữa chừng vì số đo dao
 động. Bị tắt khi còn trong đội thì `status().busy` tới lúc rời đội xong. Bot không thấy trận kết thúc (chết, hồi sinh ở map khác, đồng đội
@@ -803,9 +802,7 @@ giây mới, rồi chỉ dùng số mới.
 Mỗi hoạt động tự chọn định dạng, bắt đầu bằng số phiên bản. Văn bản bị cắt hay thừa phải nhận ra được. PR đổi định dạng phải đọc được bản liền trước, vì lên
 bản chính là lúc cần nhớ. Không ghi mốc `now_ms`: đồng hồ đó không còn nghĩa sau khi khởi động lại.
 
-Tiêu chí xong (cờ `KTMBOT_MEMORY_CRITERIA`, mặc định tắt, PR cài đặt bỏ cờ): phần cùng tên trong `tests/pirate_criteria_test.cpp`,
-`tests/too_strong_criteria_test.cpp`, `src/gameplay/tests/boss_party_sim_test.cpp`. PR cài đặt cũng sửa câu "hoặc bật lại bot" trong mô tả khóa `pirate_weak_max_ms`
-(`config/behavior.schema.json`).
+Tiêu chí xong: phần cùng tên trong `tests/pirate_criteria_test.cpp`, `tests/too_strong_criteria_test.cpp`, `src/gameplay/tests/boss_party_sim_test.cpp`.
 
 ## Contract dùng
 

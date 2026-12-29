@@ -5,6 +5,7 @@
 #include "../../../libs/gametypes/src/contract/ports.hpp"
 #include "observed.hpp"
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -126,6 +127,8 @@ struct Loss {
 // Đội đi săn đang gom hoặc đang đi, của riêng bot này. Bảng đội là của server (Squad::view).
 struct Outing {
     bool gathering=false,formed=false,engaged=false,down=false,dead=false,missed=false,witnessed=false;
+    bool declined=false,led=false,handed=false,errand=false;   // đã không nhận dẫn; nhịp trước đang là đội trưởng; đã xin nhường; đang đi mua giữa chuyến
+    std::int64_t leader=0;std::uint64_t leader_at=0,hand_since=0;   // đội trưởng đang thấy, từ lúc nào; bắt đầu nhường
     int need=0,size=0,present=-1;
     int members=0;                 // số người trong đội ở nhịp gần nhất; size là số người lúc vào trận
     unsigned spots=0;              // số chỗ chờ đã đi thử
@@ -139,6 +142,7 @@ struct Need {
     int damage=1,loss=1;
     std::int64_t max_hp=0;
     double dps=0;
-    [[nodiscard]] int size()const{return std::max(damage,loss);}
+    int cap=INT_MAX;   // chưa thua với đủ 6 người thì không đòi hơn 6
+    [[nodiscard]] int size()const{return std::min(cap,std::max(damage,loss));}
 };
 } // namespace ktmbot::gameplay::quest

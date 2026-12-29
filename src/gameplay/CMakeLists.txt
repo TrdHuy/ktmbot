@@ -27,11 +27,6 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-boss-party-sim-test tests/boss_party_sim_test.cpp)
   target_link_libraries(ktmbot-gameplay-boss-party-sim-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_boss_party_sim COMMAND ktmbot-gameplay-boss-party-sim-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
-  # Thêm ca của contract đội trưởng Hải Tặc quyết số người (KiemTheMobile#363); PR cài đặt bỏ cờ.
-  if(KTMBOT_PIRATE_TEAM_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-boss-party-test PRIVATE KTMBOT_PIRATE_TEAM_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-boss-party-sim-test PRIVATE KTMBOT_PIRATE_TEAM_CRITERIA)
-  endif()
 endif()
 # Bị quái khác chắn đòn thì nhường lượt rồi tự thử lại (KiemTheMobile#276).
 if(BUILD_TESTING)

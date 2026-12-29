@@ -124,6 +124,8 @@ public:
         exec("CREATE TABLE IF NOT EXISTS gameplay_intent_authority (bot_id TEXT NOT NULL,intent_id TEXT NOT NULL,world TEXT NOT NULL,role_id INTEGER NOT NULL,lease_epoch INTEGER NOT NULL,connection_generation INTEGER NOT NULL,PRIMARY KEY(bot_id,intent_id),FOREIGN KEY(bot_id,intent_id) REFERENCES intents(bot_id,intent_id))");
         // Contract bản config đang chạy (config/README.md, "Bản đang chạy"): mỗi bot một dòng, worker ghi đè.
         exec("CREATE TABLE IF NOT EXISTS behavior_running (bot_id TEXT PRIMARY KEY,worker TEXT NOT NULL,sha TEXT NOT NULL,values_json TEXT NOT NULL,applied_ms INTEGER NOT NULL,checked_ms INTEGER NOT NULL,file_ok INTEGER NOT NULL,problems_json TEXT NOT NULL)");
+        // Contract trí nhớ qua lần khởi động lại (KiemTheMobile#363).
+        exec("CREATE TABLE IF NOT EXISTS bot_memory (bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,part TEXT NOT NULL,text TEXT NOT NULL,saved_ms INTEGER NOT NULL,PRIMARY KEY(bot_id,part))");
         exec("CREATE INDEX IF NOT EXISTS idx_bot_world_status ON bots(world,desired)");
         exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_role_unique ON bots(role_id) WHERE role_id>0");
         sqlite3_busy_timeout(db_,75);
@@ -198,6 +200,25 @@ public:
     bool holds(const std::string& id,const Lease& lease) override{
         Statement s(db_,"SELECT 1 FROM leases WHERE bot_id=? AND worker=? AND epoch=? AND expires>?");
         s.text(1,id);s.text(2,lease.worker);s.integer(3,lease.epoch);s.integer(4,current_ms());return s.step()==SQLITE_ROW;
+    }
+    std::map<std::string,std::string> memory(const std::string& bot) override{
+        Statement s(db_,"SELECT part,text FROM bot_memory WHERE bot_id=?");s.text(1,bot);
+        std::map<std::string,std::string> out;
+        while(s.step()==SQLITE_ROW)out[s.value(0)]=s.value(1);
+        return out;
+    }
+    bool put_memory(const std::string& bot,const Lease& lease,const std::string& part,const std::string& text) override{
+        Tx tx(*this);
+        if(!holds(bot,lease))return false;
+        if(text.empty()){
+            Statement s(db_,"DELETE FROM bot_memory WHERE bot_id=? AND part=?");s.text(1,bot);s.text(2,part);
+            require(s.step()==SQLITE_DONE,"Memory delete failed");
+        }else{
+            Statement s(db_,"INSERT INTO bot_memory(bot_id,part,text,saved_ms) VALUES(?,?,?,?) ON CONFLICT(bot_id,part) DO UPDATE SET text=excluded.text,saved_ms=excluded.saved_ms");
+            s.text(1,bot);s.text(2,part);s.text(3,text);s.integer(4,current_ms());
+            require(s.step()==SQLITE_DONE,"Memory write failed");
+        }
+        tx.commit();return true;
     }
     void release(const std::string& id,const Lease& lease) override{
         // Retain the epoch across releases; a new owner must get a strictly

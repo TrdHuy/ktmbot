@@ -29,12 +29,6 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
-# Tiêu chí của contract trí nhớ qua lần khởi động lại (KiemTheMobile#363, src/worker/AGENTS.md): thêm ca vào các test sẵn có và
-# một test của kho. PR cài đặt bỏ cờ này.
-option(KTMBOT_MEMORY_CRITERIA "Build ca tiêu chí của contract trí nhớ qua lần khởi động lại" OFF)
-if(KTMBOT_MEMORY_CRITERIA)
-  add_compile_definitions(KTMBOT_MEMORY_CRITERIA)
-endif()
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
@@ -46,9 +40,6 @@ target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
 # Tiêu chí xong của contract ghép Huyền Tinh (KiemTheMobile#380, src/gameplay/economy/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_COMPOSE_CRITERIA "Build test tiêu chí của contract ghép Huyền Tinh" OFF)
-# Tiêu chí xong của contract đội trưởng Hải Tặc quyết số người và ba luật đi kèm (KiemTheMobile#363, src/gameplay/quest/AGENTS.md).
-option(KTMBOT_PIRATE_TEAM_CRITERIA "Build test tiêu chí của contract đội trưởng Hải Tặc quyết số người" OFF)
-
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")

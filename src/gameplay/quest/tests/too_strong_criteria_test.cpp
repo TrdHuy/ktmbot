@@ -2,6 +2,7 @@
 // Phần đầu là luật thuần trong contract/quest.hpp, phần sau là chính tuyến với Hunter giả.
 // Số liệu như nhiệm vụ 254 thật: hạ quái 418, 111.150 máu.
 #include "../contract/quest.hpp"
+#include "../saved.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
 using namespace t;
@@ -159,7 +160,6 @@ void defeat(){
     y.beat(full,4);check(y.hunter.goals.size()==2&&y.hunter.goals.back().trial&&y.ready(),"đóng xong đòn cũ: vẫn được đánh lại lần đó");
 }
 }
-#ifdef KTMBOT_MEMORY_CRITERIA
 // Trí nhớ qua lần khởi động lại (KiemTheMobile#363, AGENTS.md mục cùng tên).
 void remembered(){
     const auto full=at(mark(52),300,true);
@@ -194,17 +194,18 @@ void remembered(){
         Rig b;b.w.bind(55,400,400,{},32);check(recall(b,saved),"đọc được");b.w.observe(*b.quest,166,{});
         check(!b.quest->power_need(),"không còn giữ nhiệm vụ đó: quên con đã để lại");
     }
+    for(const int why:{-1,5}){   // lý do ngoài danh sách: hỏng, không đem đi tra tên
+        g::TooStrong odd;odd.why=W(why);g::quest::Saver out(1);save(out,odd);
+        g::quest::Loader in(out.text());int version=0;in>>version;g::TooStrong got;load(in,got);check(!in.done(),"lý do lạ: không đọc được");
+    }
     for(const auto& bad:{std::string{},std::string("rác"),std::string("999 1 2 3"),saved.substr(0,saved.size()/2),saved.substr(0,saved.size()-1),saved+"1"}){
         Rig b;check(!recall(b,bad),"văn bản hỏng: báo không đọc được");b.beat(full,3);
         check(b.hunter.goals.size()==1&&!b.quest->power_need(),"văn bản hỏng: chơi như chưa nhớ gì");
     }
 }
-#endif
 int main(){try{
     pure();main_quest();
     defeat();
-#ifdef KTMBOT_MEMORY_CRITERIA
     remembered();
-#endif
     std::cout<<"gameplay-quest-too-strong=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-too-strong=FAIL "<<e.what()<<"\n";return 1;}}

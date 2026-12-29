@@ -59,6 +59,8 @@ Quy tắc thuần ở `contract/economy.hpp` (mỗi hàm ghi dòng code server t
   `main-supply=BOUGHT item= offer= shop= npc= spent=`; không có món thì `BLOCKED reason=no shop offer for item <id>`.
   Server im lặng tới hết hạn (KiemTheMobile#283): đóng để bộ não đối chiếu, đếm lại túi rồi mở lại hội thoại một lần; im lặng hai bước
   liên tiếp thì bỏ mục tiêu, trả `idle` kèm lý do, bên gọi quyết định. Log `main-supply=TIMEOUT`.
+  Tới tiệm mà túi hết ô trống: bỏ mục tiêu (`GIVE-UP`). Sau đó `buy` từ chối ngay, không đi lại, tới khi túi có ô trống. Lần đầu vẫn đi, vì tới thôn, thành
+  thì Outfitter mới bán được đồ thừa.
 - Outfitter (`make_outfitter`): `wants_turn` true khi một trong ba việc có việc làm và config bật việc đó (`equip`,
   `sell`, `enhance`).
   - Mặc (`equip`): `better_equipment` với `Wearer` từ trạng thái nhân vật và `route_weapon_categories` của nhánh
