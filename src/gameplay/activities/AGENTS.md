@@ -152,6 +152,9 @@ biên dịch `GameServer/VLTK`).
 - Server nói túi thiếu ô dù bot đếm đủ: chờ tới khi số ô trống **tăng** so với lúc đó.
 - Bị từ chối, hoặc quá `reply_ms` không có trả lời: thôi trang đó tới gói 833 kế tiếp hoặc lần vào game sau. Các trang khác vẫn nhận. Hỏi trang mà không có trả lời thì
   cũng vậy.
+- Đang chờ trả lời một gói nhận mà bot chết, bị đánh (máu tụt) hoặc đổi map: bỏ chờ ngay trong nhịp đó, đóng ý định `rejected`, để bot kịp hồi sinh, uống bình. Chờ
+  `reply_ms`, hỏi lại trang đó, rồi mới nhận: server đã trao thì trang ghi đã nhận, nên không nhận trùng. Bỏ chờ kiểu này không tính là bị từ chối hay im lặng. Đang chết
+  thì không gửi gì.
 - Không quà nào làm bot đăng xuất, vào lại, hay `failed`.
 
 ### Nhớ qua lần khởi động lại
@@ -162,8 +165,11 @@ ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi h�
 ### Log và dashboard
 
 - `gift=GOT page= id= item= count=` mỗi lần nhận được.
-- `gift=STATE page= claimed= total= wait=time|bag|refused|silent|closed|none next_ms=` mỗi trang một dòng, chỉ khi có đổi. Dashboard dựng từ đây câu cho người đọc, ví dụ "Quà
-  online 2/4, chờ thêm 9 phút" hoặc "Quà đăng nhập: túi còn 6 ô, cần 10".
+- `gift=STATE page= claimed= total= wait=time|bag|refused|silent|closed|none next_ms=` mỗi trang một dòng, chỉ khi có đổi.
+- Chỉ khi `wait=bag`, cuối dòng có thêm `free= need=`: số ô trống bot đếm, và số ô phải có thì mới gửi. `need` là `kGiftFreeSlots`; server nói thiếu ô dù bot đếm đủ thì
+  là số ô lúc đó cộng 1.
+- Vẫn `wait=bag` mà chỉ `free`, `need` đổi: ghi lại khi dòng trước của trang đó đã cách ít nhất `kGiftBagLogMs`. `wait` đổi thì ghi ngay.
+- Dashboard dựng từ đây câu cho người đọc, ví dụ "Quà online 2/4, chờ thêm 9 phút" hoặc "Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)".
 
 ### Tiêu chí xong
 
