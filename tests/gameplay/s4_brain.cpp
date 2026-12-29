@@ -545,8 +545,6 @@ int main(){try{accept_hunt_and_turn_in();turn_in_with_worn_gear(92,true);turn_in
     for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout})portal_lost_reply(loss);
     cast_pending_owns_slot();pending_pickup_blocks_hunt();silent_quest_steps();
     movement_pending_owns_slot();food_pending_owns_slot();recovery_pending_owns_slot();blocked_reasons();death_mid_move(false);death_mid_move(true);
-#ifdef KTMBOT_REVIVE_PLACE_CRITERIA
     death_mid_move(false,51);   // đi tiếp từ nơi đã lưu
-#endif
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}
