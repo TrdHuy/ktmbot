@@ -42,6 +42,7 @@ if(BUILD_TESTING)
   # Tiêu chí xong của contract đi đường an toàn (map_spawns, dịch vụ travel từ Lua): chạy ở mọi lần build.
   add_executable(ktmbot-gamedata-travel-test src/tests/travel_load_test.cpp)
   target_link_libraries(ktmbot-gamedata-travel-test PRIVATE ktmbot_lib_gametypes)
+  target_compile_definitions(ktmbot-gamedata-travel-test PRIVATE $<$<BOOL:${KTMBOT_XOYO_CRITERIA}>:KTMBOT_XOYO_CRITERIA>)
   add_test(NAME gamedata_travel COMMAND ktmbot-gamedata-travel-test)
   # Tiêu chí xong của contract nội lực: SkillDef::cost_type, SkillDef::cost theo cấp như server (chạy ở mọi lần build).
   add_executable(ktmbot-gamedata-skill-cost-test src/tests/skill_cost_load_test.cpp)
