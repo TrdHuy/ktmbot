@@ -543,7 +543,6 @@ int main(){try{
         std::ostringstream log;auto* out=std::cout.rdbuf(log.rdbuf());const bool ok=running(*b);std::cout.rdbuf(out);
         check(ok&&log.str().find("main-recovery=CONFIRMED kind=town-revive role=17 generation=3 map=5 x=1580 y=2260\n")!=std::string::npos,"log nơi về: "+log.str());
     }
-#ifdef KTMBOT_COMPOSE_HUNGRY_CRITERIA
     {   // KiemTheMobile#380: mua hụt vì túi hết ô, rồi có ô ngay ở map có bán thì mua luôn, không chờ supply_retry_ms.
         struct Trip {
             Bot b;
@@ -561,7 +560,25 @@ int main(){try{
         check(t.tries()==2&&!t.can(),"lần này hỏng dù có ô: chờ supply_retry_ms");
         Trip other(6,2);other.bag(1);check(other.tries()==1,"hỏng vì lý do khác: chờ như cũ");
         Trip far(38,3);far.bag(2);check(far.tries()==1&&!far.can(),"map không bán thức ăn: chờ như cũ");
+        Trip done(6,3);done.b.buyer.result=c::TickResult::done;done.bag(2);
+        check(done.tries()==2,"mua lại sớm chỉ một lần cho mỗi lần hỏng, kể cả khi lần đó mua được");
+        Trip twice(6,3);twice.bag(2);twice.b.buyer.result=c::TickResult::working;twice.b.w.tick(*twice.b.sv);
+        twice.bag(3);twice.b.buyer.result=c::TickResult::idle;check(twice.tries()==2,"túi lại đầy đúng lúc mua lại: vẫn là một lần hỏng mới");
+        twice.bag(2);check(twice.tries()==3,"lần hỏng mới vì túi đầy: có ô thì được một lần nữa");
     }
-#endif
+    {   // KiemTheMobile#380: thôn 6 bán đắt hơn thôn 5. Hụt vì túi đầy rồi có ô ngay ở 6 thì mua ở 6, không đi sang 5 và không chờ.
+        // Món yếu trong túi không che được món đang thiếu, nên can_restock và lúc mua thật nói cùng một điều.
+        Bot b(6,100,R"("potion":false,"supply_only_when_hunting":false)");
+        b.d->shop={{6,6782,201,201,821,129,60,"bound_silver"},{5,6700,200,200,820,129,50,"bound_silver"}};
+        auto& role=b.w.receiver.world.character.role;std::erase_if(role.fields,[](const auto& f){return f.first==25;});role.fields.emplace_back(25,s::Value{I(2)});
+        const auto bag=[&](bool full){std::vector<s::Object> rows{bag_row(9000,128,9)};if(full)rows.push_back(bag_row(9001,777,1));b.w.receiver.world.goods.storage.replace(0,rows);};
+        const auto ask=[&](bool can){return b.w.with([&](c::GameIo& io){return can?b.sv->can_restock(io):b.sv->supplies_short(io);});};
+        bag(true);b.buyer.result=c::TickResult::idle;b.w.tick(*b.sv);b.w.tick(*b.sv);
+        check(b.buyer.goals.size()==1&&b.buyer.goals[0].offer.map==5&&!ask(true),"lần đầu tới chỗ rẻ nhất, túi đầy: hụt");
+        bag(false);check(ask(false)&&ask(true),"có ô ở map có bán: thiếu, và mua được ngay");
+        b.w.tick(*b.sv);b.w.tick(*b.sv);
+        check(b.buyer.goals.size()==2&&b.buyer.goals[1].offer.map==6&&b.buyer.goals[1].offer.npc==6782&&b.buyer.goals[1].count==5&&
+              b.buyer.goals[1].max_spend==300,"mua đủ suất ở map đang đứng, theo giá ở đó");
+    }
     std::cout<<"gameplay-survival=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-survival=FAIL "<<e.what()<<"\n";return 1;}}

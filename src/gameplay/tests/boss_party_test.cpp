@@ -369,7 +369,6 @@ int main(int argc,char** argv){try{
             check(r.with([&](c::GameIo& io){return r.brain->judge_intent(open,io);}).phase==c::RequestPhase::rejected,"vào lại game: ý định cũ hết hiệu lực");
         }
     }
-#ifdef KTMBOT_COMPOSE_HUNGRY_CRITERIA
     {   // KiemTheMobile#380: Outfitter phân biệt được thiếu thức ăn với có hẹn.
         Supply r(0,0,false);r.main.meeting=r.main.hunting=false;r.tick();   // không săn thì chưa đi mua, nhưng vẫn là thiếu
         check(r.outfit.signals.supplies_short&&!r.outfit.signals.appointment,"chỉ thiếu thức ăn: không phải có hẹn");
@@ -377,6 +376,5 @@ int main(int argc,char** argv){try{
         Rig full;full.tick();check(!full.outfit.signals.appointment,"không hẹn");
         full.main.meeting=true;full.tick();check(full.outfit.signals.supplies_short&&full.outfit.signals.appointment,"có hẹn, đủ thức ăn: vẫn giữ tiền");
     }
-#endif
     std::cout<<"gameplay-boss-party=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-boss-party=FAIL "<<e.what()<<"\n";return 1;}}
