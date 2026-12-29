@@ -108,3 +108,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_economy_craft_criteria COMMAND ktmbot-gameplay-economy-craft-criteria-test)
 endif()
+# Tiêu chí của contract ghép Huyền Tinh (KiemTheMobile#TICKET, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_COMPOSE_CRITERIA)
+  add_executable(ktmbot-gameplay-economy-compose-criteria-test tests/compose_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-compose-criteria-test PRIVATE ktmbot_gameplay_economy)
+  target_compile_definitions(ktmbot-gameplay-economy-compose-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_economy_compose_criteria COMMAND ktmbot-gameplay-economy-compose-criteria-test)
+endif()
