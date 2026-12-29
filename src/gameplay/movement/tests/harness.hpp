@@ -24,6 +24,11 @@ struct Data final : c::GameData {
     c::MapInfo& add_map(int id,int level=0){
         auto& m=maps[id];m.id=id;m.level=level;m.allow_attack=true;m.width=m.height=640;m.cols=m.rows=32;m.walkable.assign(32*32,1);return m;
     }
+    // Tầm đuổi (KiemTheMobile#322): mặc định 600 như dữ liệu server; seeks đặt riêng từng mã, số âm là mã không có trong danh mục.
+    std::map<int,int> seeks;
+    std::optional<int> seek_range(int m)const override{
+        const auto it=seeks.find(m);if(it==seeks.end())return 600;
+        return it->second<0?std::nullopt:std::optional<int>(it->second);}
     const std::string& source_sha()const override{return sha;}
     const c::MapInfo* map(int id)const override{auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
     std::vector<c::NpcSpot> npcs(int npc)const override{std::vector<c::NpcSpot> o;for(auto& n:npc_spots)if(n.npc==npc)o.push_back(n);return o;}

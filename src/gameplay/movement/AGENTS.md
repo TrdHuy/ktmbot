@@ -196,10 +196,11 @@ lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên m�
 
 ## Đi vòng quái tự đánh (KiemTheMobile#308)
 
-Đường trong map đi qua vùng quái tự tìm người (mọi quái `ordinary` sai trong `GameData::map_spawns`, bán kính 600 cộng độ lệch lúc sinh) thì
+Đường trong map đi qua vùng quái tự tìm người (mọi quái `ordinary` sai trong `GameData::map_spawns`, bán kính là tầm đuổi của con đó, `GameData::seek_range`,
+cộng độ lệch lúc sinh; tầm 0 thì không có vùng né; mã không có trong danh mục thì lấy tầm xa nhất trong các quái của map; KiemTheMobile#322) thì
 `safer_journey` (grid.hpp) tìm lại đường với các vùng đó coi như vật cản. Dùng đường vòng khi nó dài không quá hai lần đường thường và không
 quá `max_waypoints`; không có thì đi đường thường. Vùng chứa chỗ đứng hoặc đích thì không tránh, nên vẫn tới được hải tặc hay NPC ở gần nó.
-Test: `detour` trong `tests/mover_test.cpp`.
+Test: `detour` trong `tests/mover_test.cpp`; `seek_detour` cùng file (cờ `KTMBOT_SEEK_CRITERIA`).
 
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 

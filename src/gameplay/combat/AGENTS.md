@@ -393,6 +393,49 @@ còn 23/203 mà Hunter vẫn ra đòn 194; server trả `ack=3` (`UseSkillResult
     phí 194 thì có `main-hunt=LOW skill=194 ... resource=mp` rồi `main-hunt=HIT skill=6`, không có `ack=3` lặp lại và không
     có `disconnect`/vào lại game do săn quái trong 5 phút.
 
+## Tầm đuổi của từng con (contract KiemTheMobile#322)
+
+Server đọc cột `SeekRange` của `Config/KT_Monster/Monsters.xml` (GameServer#61). Bot đọc cùng cột đó qua `GameData::seek_range`. Đổi tầm của
+con nào thì chỉ sửa dữ liệu. Không module nào giữ số 600 thay cho tầm của quái.
+
+Tầm của một con có hai nghĩa trên server: quái tự đánh thấy người trong tầm này, và mọi quái bỏ đuổi khi cách **chỗ ở** từ tầm này trở lên.
+
+| Việc của bot | Cách tính |
+|---|---|
+| Bãi an toàn | Với **từng con** tự đánh: khoảng cách tới bãi trừ tầm của con đó là phần dư. Bãi an toàn khi phần dư với mọi con ít nhất bằng tầm chiêu xa nhất của bot. Không bãi nào đạt thì chọn bãi còn dư nhiều nhất, không phải bãi cách xa nhất |
+| Con tự đánh tới gần | Rời bãi khi nó vào trong tầm của chính nó. Chỗ đã nhớ của một con không che được con có tầm xa hơn |
+| Đường đi | Vùng né của mỗi con là tầm của con đó (`src/gameplay/movement/AGENTS.md`) |
+| Dời vì bị chắn | Theo tầm của chính con chắn. Mỗi chỗ đã rời nhớ tầm của con chắn ở đó |
+| Hải Tặc | Theo tầm của con hải tặc trong nhiệm vụ (`src/gameplay/quest/AGENTS.md`) |
+
+Các trường hợp riêng:
+
+- **Tầm 0** (số âm cũng tính là 0): quái đứng yên, chỉ đáp trả khi bị đánh. Bot không coi nó là quái tự đánh: không né, không bỏ bãi, không
+  vòng đường. Nó chắn đạn thì vẫn dời, chỉ cần ra khỏi khoảng lúc nó chắn.
+- **Tầm rất lớn:** không có mức trần. Không bãi nào an toàn thì đánh ở bãi dư nhiều nhất; không có đường vòng thì đi đường thường; hết chỗ dời
+  thì theo mục "Quái chắn đòn" bước 5 tới 8. Bot không đứng yên vì một con số.
+- **Cột thiếu, để trống, không phải số nguyên:** GameData không nạp, worker không chạy, lỗi ghi mã quái và `SeekRange`. Server mới cũng báo lỗi.
+  Không có số mặc định.
+- **Đang thấy con có mã không nằm trong danh mục:** Config của bot khác Config của server. Dùng tầm xa nhất trong các quái của map đó, log một lần
+  `main-hunt=SEEK-UNKNOWN monster= map= use= task=`. Chọn số xa nhất vì né thừa thì mất công, né thiếu thì chết.
+
+Thứ tự lên bản. Không có code tương thích với dữ liệu cũ:
+
+1. Config có mọi `SeekRange` bằng 600 (Extension#29) phải có mặt ở nơi bot đọc **trước** khi chạy bot bản này. Dữ liệu cũ ghi 250 tới 750 trong khi
+   server cũ đuổi tới 600: bot mới chạy với dữ liệu cũ sẽ né thiếu.
+2. Khi cả cột là 600 thì bot và server (GameServer#61) lên trước hay sau đều được: số nào cũng là 600.
+3. Chỉ đổi một số khác 600 khi **cả** server và bot đã đọc cột này, và cập nhật Config của hai bên cùng lúc.
+4. Lùi Config về trước Extension#29 thì phải lùi cả bot.
+
+Kiểm trước khi chạy: `real_config_probe` in số quái theo từng `SeekRange`. Ở bước 1 phải chỉ có một dòng 600.
+
+Khi mọi con là 600 thì bot làm y như trước contract này: cùng bãi, cùng đường, cùng chỗ dời.
+
+Tiêu chí xong (cờ `KTMBOT_SEEK_CRITERIA`, mặc định tắt, PR cài đặt bỏ cờ): các ca `seek_*` trong `tests/avoid_test.cpp`,
+`tests/blocked_criteria_test.cpp`, `../movement/tests/mover_test.cpp`; phần cùng cờ trong `../quest/tests/pirate_criteria_test.cpp` và
+`libs/gametypes/src/tests/monster_hp_load_test.cpp`. Mọi ca cũ (GameData giả trả 600) giữ nguyên kết quả. Với Config thật toàn 600,
+`tests/avoid_real_config_test.cpp` in ra đúng danh sách bãi như trước khi cài đặt.
+
 ## Quái chắn đòn (contract KiemTheMobile#276)
 
 Ca thật QA 175, 25/12/2026: Tinh Anh đứng cách bot 59, bot đổi mục tiêu vòng tròn và đánh trượt 47 đòn trong 95 giây.
@@ -405,8 +448,8 @@ Căn cứ (GameServer `KiemThe/`, client Unity `FSPlay/KiemVu/`):
   dừng ở con đầu tiên (`KTBulletManager_Logic.cs:111-118`). Chiêu 175 dùng đạn 117: 30 × 2 = 60, không xuyên.
 - Quái cận chiến đuổi tới đúng `CastRange - 20` = 60 (`KTMonsterAI_ScriptDefault.cs:49`, `:271`), nên con bám sát luôn nằm
   trong 60 và chắn mọi hướng. Không hướng bắn nào tránh được khi đứng yên.
-- Quái đuổi trong 600 quanh **chỗ ở** của nó; ra tới mép thì bỏ đuổi và về chỗ ở (`Monster_AI.cs:164-174`). Server gán cứng
-  600 (`MonsterManager.cs:251`) và bỏ qua `SeekRange="400"` trong `Monsters.xml`, nên bot không đọc được số này từ GameData. Nó
+- Quái đuổi trong **tầm đuổi** của nó quanh **chỗ ở**; ra tới mép thì bỏ đuổi và về chỗ ở (`Monster_AI.cs:164-174`). Mỗi mã quái một
+  tầm, đọc bằng `GameData::seek_range` (mục "Tầm đuổi của từng con"). Nó
   chạy nhanh bằng bot (tốc độ 12), nên chỉ thoát được bằng cách ra khỏi vùng đuổi.
 - Tự đánh của client chọn con gần nhất trong tầm chiêu (`KTAutoFightManager_Target.cs:128-166`), nên thường đánh luôn con chắn;
   client không có luật dời chỗ. Tinh Anh máu gấp 40 lần quái thường (`EliteMonsterManager.cs:143-147`), bot cấp 12 đánh
@@ -434,11 +477,11 @@ Hành vi:
    `main-hunt=FRONT actor= blocked-by= task=`. Đứng trước là hình chiếu của con chắn lên đường đạn xa hơn mục tiêu.
    Gần bot hơn nhưng ở phía ngược lại thì vẫn bị chắn. Chọn kiểu này mà vẫn trượt thì bỏ con đó và đếm tiếp.
 2. Đủ `hunt_blocked_limit` đòn liên tiếp, kể cả khi nhiều con thay nhau hứng đòn (với quái nhiệm vụ thường, đòn đầu tiên luôn
-   được nhắm lại một lần dù khóa đặt là 1): đi hết một chặng tới chỗ nằm ngoài vùng đuổi quanh con chắn (600 cộng khoảng cách
+   được nhắm lại một lần dù khóa đặt là 1): đi hết một chặng tới chỗ nằm ngoài vùng đuổi quanh con chắn (tầm của nó cộng khoảng cách
    lúc nó chắn). Chọn chỗ cạnh quái nhiệm vụ cũng nằm ngoài vùng đó trước để tới nơi là đánh được, rồi tâm bãi quái; mỗi
    nhóm gần bot trước. Log `main-hunt=RELOCATE from=<con chắn> casts= x= y= to-x= to-y= away=<cách con chắn> task=`.
 3. Bot không biết chỗ ở của con chắn, nên lần dời đầu có thể vẫn trong vùng đuổi. Dời xong mà đòn đầu vẫn bị chính nó chắn, hoặc
-   sau này lại bị nó chắn đủ số đòn, thì dời xa thêm 600 nữa: chỗ ở của nó ở đâu thì chỗ này cũng ngoài vùng đuổi.
+   sau này lại bị nó chắn đủ số đòn, thì dời xa thêm một lần tầm của nó nữa: chỗ ở của nó ở đâu thì chỗ này cũng ngoài vùng đuổi.
 4. Không chạy qua lại: không đứng và không chọn quái trong vùng đuổi quanh các chỗ đã rời khi còn quái chỗ khác, kể cả khi đã
    đi xa và không còn thấy con chắn. Hết quái chỗ khác thì chờ hồi sinh `reply_ms` rồi mới quay lại.
    Riêng quái nhiệm vụ thường vừa hứng đòn thì vẫn nhắm theo mục 1 khi nó còn ở gần bot, không đuổi theo nó về chỗ đã rời.
@@ -457,7 +500,7 @@ Hành vi:
 8. Hết mốc đó thì đây là trở ngại **tạm thời**, không phải quái quá sức: không đi qua `too_strong`, không ghi `main-power=`. Trận quá 2 phút mà do
    đòn trượt (đang trượt liền `hunt_probe_ms`, hoặc bỏ thời gian trượt ra thì vừa sức) cũng xử lý như vậy. Đòn trúng mà máu quái không
    giảm đủ nhanh thì vẫn theo mục "Tối đa bao lâu một con".
-   - Nhớ chỗ bị chắn trong 2 phút, mỗi lần bỏ chỗ tiếp theo mà chưa trúng đòn nào thì gấp đôi, tối đa 8 phút, áp cho mọi chỗ đang nhớ (vùng đuổi quanh con chắn, riêng cho mã quái đang săn), quên thời gian đã đánh các con ở đó. Log `main-hunt=STUCK
+   - Nhớ chỗ bị chắn trong 2 phút, mỗi lần bỏ chỗ tiếp theo mà chưa trúng đòn nào thì gấp đôi, tối đa 8 phút, áp cho mọi chỗ đang nhớ (vùng đuổi quanh con chắn, không hẹp hơn 600, riêng cho mã quái đang săn; không còn thấy con chắn thì lấy tầm xa nhất trong các quái của map), quên thời gian đã đánh các con ở đó. Log `main-hunt=STUCK
      monster= blocked-by= map= x= y= casts= dry-ms= retry-ms= task=`. Bãi và quái trong vùng đó bị bỏ qua: bot sang bãi khác của cùng mục tiêu,
      kể cả ở map khác khi `HuntGoal::map` cho phép. Chưa ra hẳn khỏi vùng đó thì chưa ra đòn.
    - Không bãi nào khác tới được: bước ra khỏi vùng đó, thôi ra đòn, `hunt` trả `false` tới khi có chỗ hết hạn, `too_strong()` rỗng, `status().reason` ghi
@@ -471,14 +514,14 @@ Tiêu chí xong: `tests/blocked_criteria_test.cpp` (`module_gameplay_combat_bloc
 Ca thật QA 175, 26/12/2026: nhiệm vụ 361 ở map 87. Bãi gần cổng nhất cách hải tặc 3002 (cấp 55, 507.800 máu) 959 đơn vị, bot đứng xa 458
 nên lọt vào tầm của nó; hai bot chết 32 lần. Quái nhiệm vụ 2132 chỉ đánh trả.
 
-- Quái thường (loại 0) chỉ đuổi khi bị đánh. Loại 1–7 (tinh anh, thủ lĩnh, boss, hải tặc, chữ đỏ, đặc biệt) tự tìm người trong 600
-  (`Monster_AI.cs:221-231`); server gán cứng 600 (`MonsterManager.cs:251`). Vị trí và loại lấy từ `GameData::map_spawns` (`ordinary` sai).
+- Quái thường (loại 0) chỉ đuổi khi bị đánh. Loại 1–7 (tinh anh, thủ lĩnh, boss, hải tặc, chữ đỏ, đặc biệt) tự tìm người trong tầm đuổi
+  của nó (`Monster_AI.cs:221-231`), mỗi mã một tầm (mục "Tầm đuổi của từng con"). Tầm 0 thì không tự tìm ai, nên không phải tránh. Vị trí và loại lấy từ `GameData::map_spawns` (`ordinary` sai).
   Trong `Monsters.xml` chỉ có loại 3, 4, 5. Boss xuất hiện theo giờ cũng bị tính, vì GameData không có `BirthType`.
-- Bãi an toàn khi cả bãi (hình vuông nửa cạnh `radius`) cách mọi con đó ít nhất 600 cộng tầm xa nhất của các chiêu. Chọn bãi an toàn gần
-  bot nhất. Không bãi nào an toàn thì chọn bãi xa chúng nhất, không đứng yên. Công thức ở `danger.hpp`.
+- Bãi an toàn khi cả bãi (hình vuông nửa cạnh `radius`) cách từng con đó ít nhất tầm của nó cộng tầm xa nhất của các chiêu. Chọn bãi an toàn gần
+  bot nhất. Không bãi nào an toàn thì chọn bãi còn dư nhiều nhất sau khi trừ tầm từng con, không đứng yên. Công thức ở `danger.hpp`.
 - Chỉ đánh quái trong bãi được chọn, quái ở chỗ an toàn hẳn, và quái đang trong tầm chiêu khi cả nó và bot đều ngoài tầm tự đánh. Tìm
   quái đi lạc (#297) cũng không ghé ô trong tầm tự đánh.
-- Đang ở bãi mà một con loại 3–7 vào trong 600: nhớ chỗ gặp trong 5 phút và sang bãi khác theo luật trên, nếu còn bãi ngoài tầm nó. Mỗi
+- Đang ở bãi mà một con loại 3–7 vào trong tầm của nó: nhớ chỗ gặp trong 5 phút và sang bãi khác theo luật trên, nếu còn bãi ngoài tầm nó. Mỗi
   bãi chỉ bị bỏ một lần trong 5 phút, nên không chạy qua chạy lại. Hết bãi thì đánh tiếp.
 - Tinh Anh, Thủ Lĩnh (loại 1, 2) sinh ra ngay trong bãi khi giết quái thường (`EliteMonsterManager.cs`), không có trong config: vẫn theo mục
   "Quái chắn đòn", tức là chỉ dời khi nó chắn đủ `hunt_blocked_limit` đòn.

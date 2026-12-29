@@ -34,9 +34,9 @@ static const char* kMapConfig = R"(<?xml version="1.0" encoding="utf-8"?>
 
 // Danh mục quái: 2204 quái thường cấp 15, 3000 quái thường cấp 60, 9001 boss cấp 90.
 static const char* kMonsterCatalog = R"(<?xml version="1.0" encoding="utf-8"?><Config><Monsters>
-  <Monster ID="2204" Name="Quái bãi 15" MonsterType="0" Level="15" />
-  <Monster ID="3000" Name="Quái bãi 60" MonsterType="0" Level="60" />
-  <Monster ID="9001" Name="Boss" MonsterType="1" Level="90" />
+  <Monster ID="2204" Name="Quái bãi 15" MonsterType="0" SeekRange="600" Level="15" />
+  <Monster ID="3000" Name="Quái bãi 60" MonsterType="0" SeekRange="600" Level="60" />
+  <Monster ID="9001" Name="Boss" MonsterType="1" SeekRange="600" Level="90" />
 </Monsters></Config>)";
 
 static const char* kSkills = R"(<?xml version="1.0" encoding="utf-8"?><Config>

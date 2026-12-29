@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -476,6 +477,12 @@ public:
     // dung giống hệt phần tử cùng map của spawns(monster) (level, ordinary lấy từ Config/KT_Monster/Monsters.xml).
     // Thứ tự theo mã quái tăng dần. Map không có quái hoặc không có trong config thì rỗng.
     [[nodiscard]] virtual std::vector<MonsterSpawn> map_spawns(int /*map*/) const { return {}; }
+    // KiemTheMobile#322. Tầm đuổi của mã quái: thuộc tính SeekRange trong Config/KT_Monster/Monsters.xml, cùng số server dùng. Quái tự
+    // đánh thấy người trong tầm này; mọi quái bỏ đuổi khi cách chỗ ở của nó từ tầm này trở lên. 0: đứng yên, chỉ đáp trả khi bị đánh.
+    // Số âm trả 0. nullopt: mã không có trong danh mục (luật xử lý: src/gameplay/combat/AGENTS.md "Tầm đuổi của từng con"). Thiếu hoặc
+    // hỏng SeekRange ở bất kỳ quái nào là lỗi nạp, nên nullopt không bao giờ có nghĩa đó. Bản mặc định ném lỗi thay vì trả một số, để
+    // GameData nào chưa có tầm đuổi thì lộ ra ngay; load_game_data phải override (tiêu chí: test gamedata_monster_hp).
+    [[nodiscard]] virtual std::optional<int> seek_range(int /*monster*/) const { throw std::logic_error("GameData này chưa có seek_range"); }
 
     // Contract hái vật. Mọi điểm thu thập có Code == code trong GrowPoints.xml của mọi map đã nạp, theo map tăng dần
     // rồi thứ tự trong file. Rỗng nếu không có. Bản mặc định rỗng để GameData đang có vẫn build; bộ đọc load_game_data

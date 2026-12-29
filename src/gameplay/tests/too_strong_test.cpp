@@ -41,6 +41,7 @@ struct Data : c::GameData {
         return out;
     }
     const std::vector<c::Gate>& gates()const override{return all_gates;}
+    std::optional<int> seek_range(int)const override{return 600;}   // KiemTheMobile#322: như dữ liệu server
     std::vector<c::MonsterSpawn> spawns(int)const override{return {};}
     const c::AttackSkill* basic_attack()const override{return &attack;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
