@@ -11,7 +11,8 @@
     struct Ports { Mover& mover; Buyer& buyer; ClickClock& clicks; Rider* rider = nullptr; };
     // previous: bản đang chạy trong cùng phiên mà bản mới thay (KiemTheMobile#294, người điều khiển bot vừa trả nhân vật). Chỉ lấy
     // sang điều server báo một lần và hạn mức đã dùng: bảng hồi sinh còn mở, các lần hồi sinh đã tính, túi đã được server ghi
-    // lại sau đăng nhập. Mọi kế hoạch và số liệu khác bỏ. Không giữ con trỏ. nullptr: phiên mới.
+    // lại sau đăng nhập, lệnh ăn, uống chưa rõ kết quả và hiệu ứng món đã dùng còn tới bao giờ (KiemTheMobile#283, AGENTS.md mục
+    // "Không ăn, uống thừa dù một món"). Mọi kế hoạch và số liệu khác bỏ. Không giữ con trỏ. nullptr: phiên mới.
     [[nodiscard]] std::unique_ptr<Survival> make_survival(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                           Ports ports, const Survival* previous = nullptr);
 

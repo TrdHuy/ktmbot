@@ -440,6 +440,45 @@ struct NpcScript {
     auto operator<=>(const NpcScript&) const = default;
 };
 
+// Tâm vùng nằm ở ô bị chặn thì quái không đứng ở đó: server chọn đều một ô trong hình vuông nửa cạnh radius, ô bị chặn thì lấy ô đi
+// được đầu tiên theo 8 hướng, xa dần (Global.GetMapPointByGridXY và GetAGridPointIn4Direction, Logic/Global/Global.cs:827-1005). Trả các
+// chỗ quái hiện ra thật, gom theo cụm, cụm hay gặp nhất trước; rỗng khi không ô nào đi được.
+std::vector<contracts::SpawnArea> landings(const MapInfo& map, const contracts::SpawnArea& area) {
+    constexpr int cluster = 400 / cell_size;   // nửa tầm nhìn 800: đứng ở tâm cụm là thấy cả cụm
+    const auto open = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < map.cols - 1 && y < map.rows - 1 && x * cell_size < map.width && y * cell_size < map.height &&
+               map.walkable[std::size_t(x) * std::size_t(map.rows) + std::size_t(y)] == 1;
+    };
+    const int cx = area.at.x / cell_size, cy = area.at.y / cell_size, half = area.radius / cell_size;
+    if (open(cx, cy)) return {area};
+    static constexpr std::pair<int, int> around[] = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}, {1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+    std::map<std::pair<int, int>, int> seen;   // ô quái hiện ra -> số ô của hình vuông dẫn tới nó
+    for (int x = std::max(0, cx - half); x <= std::min(map.cols - 1, cx + half); ++x)
+        for (int y = std::max(0, cy - half); y <= std::min(map.rows - 1, cy + half); ++y) {
+            if (open(x, y)) { ++seen[{x, y}]; continue; }
+            bool found = false;
+            for (int far = 1; !found && far < std::max(map.cols, map.rows); ++far)
+                for (const auto& [dx, dy] : around)
+                    if (open(x + dx * far, y + dy * far)) { ++seen[{x + dx * far, y + dy * far}]; found = true; break; }
+        }
+    std::vector<std::pair<int, contracts::SpawnArea>> groups;
+    while (!seen.empty()) {
+        const auto top = std::max_element(seen.begin(), seen.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+        int weight = 0, reach = 0;
+        std::erase_if(seen, [&](const auto& cell) {
+            const int away = std::max(std::abs(cell.first.first - top.first), std::abs(cell.first.second - top.second));
+            if (away > cluster) return false;
+            weight += cell.second; reach = std::max(reach, away);
+            return true;
+        });
+        groups.push_back({weight, {{top.first * cell_size + cell_size / 2, top.second * cell_size + cell_size / 2}, reach * cell_size, area.count}});
+    }
+    std::stable_sort(groups.begin(), groups.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<contracts::SpawnArea> out;
+    for (const auto& g : groups) out.push_back(g.second);
+    return out;
+}
+
 void load_map(Source& source, int id, int level, const std::string& code, const std::string& type,
               const std::map<int, MonsterDef>& catalog, Data& data, std::vector<NpcScript>& scripts) {
     const auto dir = "MapConfig/" + code + "/";
@@ -512,7 +551,11 @@ void load_map(Source& source, int id, int level, const std::string& code, const 
             spawn.ordinary = def->second.ordinary;
             spawn.max_hp = def->second.max_hp;
         }
-        spawn.areas.push_back({{number(e, "X"), number(e, "Y")}, number(e, "Radius"), count});
+        const contracts::SpawnArea area{{number(e, "X"), number(e, "Y")}, number(e, "Radius"), count};
+        // Quái không thường chỉ có một chỗ, nên chỗ đó phải là nơi nó hiện ra thật. Quái thường có nhiều bãi: giữ nguyên số bãi và thứ tự.
+        const auto real = spawn.ordinary ? std::vector<contracts::SpawnArea>{} : landings(info, area);
+        if (real.empty()) spawn.areas.push_back(area);
+        else spawn.areas.insert(spawn.areas.end(), real.begin(), real.end());
     });
     for (auto& [monster, spawn] : found) data.monsters[monster].push_back(std::move(spawn));
 

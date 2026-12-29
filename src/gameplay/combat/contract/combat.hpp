@@ -103,6 +103,13 @@
     // trên thanh vào ô trống đầu tiên. Không dời, không xóa ô đã có chiêu. Hết ô thì bỏ phần còn lại.
     [[nodiscard]] std::vector<int> fill_skill_bar(const std::vector<int>& current, const std::vector<int>& wanted);
 
+    // Chiêu chỉ đặt lên thanh cho người điều khiển bấm, bot không bao giờ tự ra (AGENTS.md mục "Chiêu chỉ để người chơi bấm"; tiêu chí
+    // xong: tests/player_skills_criteria_test.cpp). Điều kiện học, nhánh, vũ khí, ngựa như attack_skills. Không damage, không aura, và:
+    //  - khinh công, đứng trước: type 1, không target_enemy, không target_self;
+    //  - khống chế: target_enemy, type khác 3 và -1.
+    // Trong mỗi nhóm: require_level lớn trước, rồi cấp đã học lớn trước, rồi thứ tự trong route.skills.
+    [[nodiscard]] std::vector<int> player_only_skills(const ktmbot::contracts::GameData& data, const CastContext& context);
+
     // ----- Bảng kỹ năng: người quản lý chỉ định chiêu (KiemTheMobile#340; tiêu chí xong: tests/skill_panel_criteria_test.cpp) -----
 
     // Bỏ các chiêu trong off, rồi đưa các chiêu trong priority lên đầu theo đúng thứ tự của priority; phần còn lại giữ thứ tự. Mã không có

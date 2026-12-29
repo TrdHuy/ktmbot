@@ -678,5 +678,29 @@ int main(){try{
         const auto brief=called(3,1);check(has(brief,"pirate=SEEK need=2"),"trận 3 giây không nói gì về sức\n"+brief);
     }
 #endif
+    // ----- KiemTheMobile#363, QA 175, 29/12/2026: nhiệm vụ 6020, cả đội tới chỗ tập hợp rồi đứng im 11 phút -----
+    {   // Không bãi nào đánh được: cả đội biết ngay lúc nhận, không đi tập hợp, hủy để nhận con khác.
+        auto d=data();auto& m=d->maps[88];m.walkable[std::size_t(300/20)*32+300/20]=0;
+        Rig r(d,on);const auto out=r.log([&]{outing(r,4,true);r.hunter.accept=false;r.task_new(90,6000);
+            const auto k=r.sent.size();check(r.tick_until_sent(k)&&r.sent.back()==50004,"ở lại NPC để hủy");
+            r.dialog(70,{2525,3,5,4},text(6));check(r.tick_until_sent(k+1)&&r.last_choice()==3,"hủy nhiệm vụ không đánh được");
+            r.task_progress(90,6000,-1);(void)r.tick();});
+        check(!has(out,"pirate=RALLY")&&has(out,"pirate=CANCEL task=6000")&&has(out,"không có bãi quái")&&r.squad.leaves==0,"đội còn nguyên để nhận con khác\n"+out);
+        check(std::none_of(r.mover.goals.begin(),r.mover.goals.end(),[](const auto& g){return g.map==88;}),"không đi tới map đó");
+    }
+    {   // Đã ở map đích, Hunter thôi vì không tới được: nhớ lại và đi hủy một mạch, dù trên đường về Hunter lại chịu nhận.
+        Rig r(data(),"",88,250,250,active(77,6000,0));for(int i=0;i<3;++i)(void)r.tick();
+        r.hunter.accept=false;(void)r.tick();r.hunter.accept=true;const auto hunts=r.hunter.goals.size();
+        for(int i=0;i<5;++i)(void)r.tick();
+        check(r.hunter.goals.size()==hunts&&!r.mover.goals.empty()&&r.mover.goals.back().map==8,"về NPC hủy, không quay lại");
+    }
+    {   // Hải tặc có thể hiện ra ở nhiều chỗ: chờ nhau ngoài tầm đuổi của mọi chỗ.
+        auto d=data();auto& m=d->maps[88];m.width=m.height=5120;m.cols=m.rows=256;m.walkable.assign(256*256,1);
+        d->monsters[0].areas={{{2500,2500},160,1},{{1700,1700},120,1}};
+        Rig r(d,on);(void)r.log([&]{outing(r,4,true);r.task_new(90,6000);for(int i=0;i<3;++i)(void)r.tick();});
+        check(!r.mover.goals.empty()&&r.mover.goals.back().map==88,"đi tập hợp");
+        for(const auto& a:d->monsters[0].areas)
+            check(std::hypot(r.mover.goals.back().at.x-a.at.x,r.mover.goals.back().at.y-a.at.y)>600+a.radius*1.41,"đứng ngoài tầm đuổi của chỗ ở x="+std::to_string(a.at.x));
+    }
     std::cout<<"gameplay-quest-pirate=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-pirate=FAIL "<<e.what()<<"\n";return 1;}}

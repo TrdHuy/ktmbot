@@ -57,6 +57,15 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_pirate_criteria COMMAND ktmbot-gameplay-combat-pirate-criteria-test)
+  # Config server thật (KiemTheMobile#363): không đặt KTMBOT_SERVER_CONFIG thì bỏ qua (mã 77).
+  add_executable(ktmbot-gameplay-combat-pirate-real-config-test tests/pirate_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-pirate-real-config-test PRIVATE ktmbot_gameplay_combat ktmbot_lib_gametypes)
+  target_compile_definitions(ktmbot-gameplay-combat-pirate-real-config-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_pirate_real_config
+           COMMAND ktmbot-gameplay-combat-pirate-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_combat_pirate_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 # Tiêu chí xong của contract thú cưỡi (KiemTheMobile#287).
 if(BUILD_TESTING)
@@ -163,4 +172,13 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_skill_panel_sim COMMAND ktmbot-gameplay-combat-skill-panel-sim-test)
+endif()
+# Tiêu chí xong của contract chiêu chỉ để người chơi bấm (KiemTheMobile#336). Bật bằng KTMBOT_PLAYER_SKILLS_CRITERIA; PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_PLAYER_SKILLS_CRITERIA)
+  add_executable(ktmbot-gameplay-combat-player-skills-test tests/player_skills_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-player-skills-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-player-skills-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_player_skills COMMAND ktmbot-gameplay-combat-player-skills-test)
 endif()

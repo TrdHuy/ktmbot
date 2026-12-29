@@ -49,6 +49,10 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-item-timeout-test tests/item_timeout_test.cpp)
   target_link_libraries(ktmbot-gameplay-item-timeout-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_item_timeout COMMAND ktmbot-gameplay-item-timeout-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+  # Thêm ca của contract "Không ăn, uống thừa dù một món"; PR cài đặt bỏ cờ.
+  if(KTMBOT_NO_EXTRA_ITEM_CRITERIA)
+    target_compile_definitions(ktmbot-gameplay-item-timeout-test PRIVATE KTMBOT_NO_EXTRA_ITEM_CRITERIA)
+  endif()
 endif()
 # Tiêu chí xong của contract thao tác treo (KiemTheMobile#250). PR cài đặt đã bỏ cờ
 # KTMBOT_RECONCILE_CRITERIA, chạy ở mọi lần build.

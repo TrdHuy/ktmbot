@@ -25,6 +25,12 @@ Mục tiêu đặc biệt (contract Hải Tặc, `HuntGoal::special`): Hunter b�
 không săn được hải tặc (`MonsterType` 4). Khi `special = true`: nhận spawn của đúng `monster` dù không thường; không áp
 `hunt_max_kill_ms`, vì Hải Tặc có đồng hồ riêng `pirate_fight_max_ms` (người gọi tự giới hạn bằng thời gian); `fight_ms` trả 0. `special = false` giữ nguyên hành vi. Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_combat_pirate_criteria`).
 
+Không tới được mục tiêu đặc biệt (KiemTheMobile#363): quái chỉ đích danh không có con khác thay, nên Hunter không đứng chờ.
+- Dữ liệu không có bãi nào đánh được ở map đích thì `hunt` trả false ngay, lý do `không có bãi đánh được quái ...`.
+- Đã tới map mà ba lần không tới được (Mover từ chối mọi bãi, hoặc thấy nó mà không chỗ nào đứng đánh được) khi chưa đánh trúng lần nào thì log
+  `main-hunt=CUT-OFF monster= map= task= reason=`, thôi mục tiêu, và `hunt` trả false tới khi người gọi `stop`.
+- Đứng trong bãi mà chưa thấy nó là chờ hồi sinh, không tính. Đã đi được tới một bãi thì bãi khác bị từ chối cũng không tính.
+
 Đòn được server nhận mà không có kết quả vào mục tiêu (#239): server trả ACK 19 nhưng đạn bay hụt (quái đã đi chỗ
 khác), trúng quái khác trên đường bay, hay quái bị người khác kết liễu rồi xóa khỏi tầm nhìn. Server không gửi gì khi
 đạn không chạm ai (`KTBulletManager_Logic.cs:62-66`), client thật không chờ kết quả (nhận ACK là đánh tiếp). Hunter
@@ -177,7 +183,8 @@ Pháp (24) cấp 2 cộng 153% ngoại công, Phục Ma Đao Pháp (21) cấp 20
 - Đổi cấp chiêu, vũ khí hoặc đồ thì xóa số đo của các chiêu bị ảnh hưởng và đo lại.
 - Đòn thường luôn đứng cuối. Log `main-hunt=ORDER skills=<id:trung bình,...>` mỗi khi thứ tự đổi.
 
-**Thanh kỹ năng** (`skill_bar_auto`). Muốn có: chiêu tấn công theo thứ tự đang dùng, rồi chiêu bổ trợ không phải vòng sáng. Khi `fill_skill_bar`
+**Thanh kỹ năng** (`skill_bar_auto`). Muốn có, theo thứ tự: chiêu tấn công bot đang dùng, chiêu bổ trợ không phải vòng sáng, rồi
+`player_only_skills` (khinh công, chiêu khống chế; xem mục "Chiêu chỉ để người chơi bấm"). Khi `fill_skill_bar`
 khác thanh server báo (`RoleData` trường 30) thì gửi một gói 45002, mười số cách nhau bằng `|`. Server không trả lời và chỉ lưu khi
 nhân vật thoát, nên mỗi phiên gửi tối đa một lần cho mỗi nội dung và không chờ xác nhận. Người đang điều khiển bot thì không gửi.
 
@@ -195,6 +202,23 @@ kỹ năng cấp 40 cho tới khi đầy ở cấp 59. Điểm đã cộng giữ
 Tiêu chí xong: `tests/skill_use_criteria_test.cpp` (`module_gameplay_combat_skill_use_criteria`, chạy ở mọi
 lần build), cả Hunter với server giả trong `tests/skill_use_sim_test.cpp`, và chạy thật: log có `main-hunt=BUFF ... result=on` cho vòng sáng của `ktt3f74187`, máu quái mất mỗi giây sau khi bật
 không thấp hơn trước, thanh kỹ năng còn nguyên khi vào lại bằng client.
+
+## Chiêu chỉ để người chơi bấm (contract KiemTheMobile#336)
+
+Owner đồng ý: người vào điều khiển bot có sẵn cả khinh công và chiêu khống chế đã học trên thanh kỹ năng.
+
+- **Bot không bao giờ tự ra các chiêu này.** Bot chỉ đặt chúng lên thanh. Thứ tự ra chiêu và chiêu bổ trợ của bot không đổi.
+- **Thứ tự lấy ô trống:** tấn công, bổ trợ, khinh công, khống chế. Thiếu ô thì bỏ từ cuối danh sách. Client chỉ hiện nút cho ô 1–5 (`UISkillBar.cs`), nên năm
+  ô đầu quan trọng nhất; ô 6–10 vẫn được lưu.
+- **Ô đã có chiêu giữ nguyên**, kể cả khi thanh đầy mà thiếu khinh công. Ô người quản lý chỉ định (`skill_bar`), chiêu tắt (`skill_off`) và
+  `skill_bar_auto` tắt vẫn theo luật cũ.
+- **Loại chiêu** đọc từ `SkillDef` của config server lúc chạy, luật ở `player_only_skills`. Không có danh sách mã chiêu. Khống chế ở đây là mọi chiêu
+  nhắm địch mà không gây sát thương, nên gồm cả bẫy và bùa chú gây bất lợi.
+- Khinh công chung của mọi nhân vật (mã 10) không thuộc nhánh nào nên không lên thanh: client đã có nút Nhảy riêng.
+- Chiêu chỉ dùng cho đồng đội (hồi máu, hồi sinh) chưa tự lên thanh.
+
+Tiêu chí xong: `tests/player_skills_criteria_test.cpp` (`module_gameplay_combat_player_skills`), bật bằng `KTMBOT_PLAYER_SKILLS_CRITERIA`; PR cài đặt bỏ cờ.
+Chạy thật: vào điều khiển bot Đường Môn đã học 64 và 71 thì thấy cả hai trên thanh, và nhật ký không có `main-hunt=HIT` của hai chiêu đó.
 
 ## Bảng kỹ năng (contract KiemTheMobile#340)
 
