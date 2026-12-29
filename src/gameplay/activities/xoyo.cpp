@@ -622,7 +622,8 @@ public:
         if (run_ || transfer_) return true;
         return blocked(io).empty() && (outing_.gathering || outing_.formed || meeting_until(io.now_ms));
     }
-    [[nodiscard]] bool meeting(const GameIo& io) const override { return ready(io); }
+    // Tắt hoạt động thì không hẹn ai: bộ não hỏi cả hoạt động không được xếp hạng. Lượt đang chơi thì chơi nốt.
+    [[nodiscard]] bool meeting(const GameIo& io) const override { return ready(io) && (run_ || transfer_ || config_->flag("activity_xoyo")); }
     [[nodiscard]] CapabilityStatus status() const override {
         return {!failed_ && (run_ || transfer_ || pending_ || moving_ || (hunting_ && ports_.hunter.status().busy) || ports_.squad.status().busy ||
                              (!active_ && (outing_.gathering || outing_.formed))), reason_};   // bị thôi giữa lúc lập đội: còn phải rời đội

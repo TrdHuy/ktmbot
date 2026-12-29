@@ -255,6 +255,11 @@ void conditions() {
     { Rig r; check(r.ready() && r.meeting() && r.reason().find("chưa") == std::string::npos, "đủ điều kiện, đang giờ hẹn: đi"); }
     { Rig r("", -1); check(!r.ready(), "chưa có giờ máy chủ: không đi"); r.event(400); check(r.reason() == "chờ giờ máy chủ", "nói rõ"); }
     { Rig r("", 5); check(!r.ready() && r.reason() == "ngoài giờ báo danh" && r.log.has("xoyo=SKIP reason=ngoài giờ báo danh"), "giờ đóng"); }
+    {   // Tắt hoạt động: không phải "có hẹn", nếu không cả bộ não giữ tiền và nhường việc trong giờ hẹn của việc không làm.
+        const auto off = [](Rig& r) { r.xoyo->set_behavior_config(fixture::behavior(R"({"activity_xoyo":false,"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10})")); };
+        Rig r; off(r); check(!r.meeting(), "đang giờ hẹn mà activity_xoyo tắt: không có hẹn");
+        Rig in; in.enter_stage(1, 299); off(in); check(in.meeting(), "tắt giữa lượt: vẫn chơi nốt");
+    }
     { Rig r; r.now += 600000; r.event(400); check(!r.ready() && !r.meeting() && r.reason() == "chờ giờ hẹn", "hết giờ hẹn"); }
     { Rig r; r.set(5, 49); check(!r.ready(), "thiếu cấp"); }
     { Rig r; r.receiver.world.team.bind(9, 40); check(!r.ready(), "đang ở đội khác"); r.squad.seen.in_team = true; check(r.ready(), "đội do mình lập thì được"); }
