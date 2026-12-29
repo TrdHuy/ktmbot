@@ -35,6 +35,9 @@ jobs:
           repository: TrdHuy/ktmcore
           ref: master
           path: external/ktmcore
+          # ktmcore is a private repository, the default token cannot read it.
+          token: ${{ secrets.KIEMTHE_PROJECT_TOKEN || github.token }}
+          persist-credentials: false
       - name: Install C++ dependencies
         run: |
           sudo apt-get update -qq
