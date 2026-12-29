@@ -28,7 +28,8 @@ int main(int argc,char** argv){
             for(const auto& a:s.areas)if(grid.walkable({float(a.at.x),float(a.at.y)}))open.push_back(a);
             if(open.empty())continue;
             ++hunts;
-            const auto threats=cb::threats_of(*data,s.map);const float clear=cb::safe_distance(threats,open,range);
+            const auto threats=cb::threats_of(*data,s.map);const float clear=cb::safe_margin(threats,open,range);
+            const auto far=[&](const c::SpawnArea& a){return std::to_string(int(cb::clearance(threats,Position{float(a.at.x),float(a.at.y)})-cb::corner(a.radius)));};
             std::set<std::string> lines;
             for(const auto& g:data->gates())if(g.to_map==s.map){
                 const Position in{float(g.arrive.x),float(g.arrive.y)};
@@ -36,20 +37,20 @@ int main(int argc,char** argv){
                     const c::SpawnArea* best=nullptr;float least=0;
                     for(const auto& a:open){
                         const float d=(in-Position{float(a.at.x),float(a.at.y)}).length();
-                        if((any||cb::clearance(threats,a)>=clear)&&(!best||d<least)){best=&a;least=d;}
+                        if((any||cb::margin(threats,a)>=clear)&&(!best||d<least)){best=&a;least=d;}
                     }
                     return best;
                 };
                 const auto *was=nearest(true),*now=nearest(false);
-                if(!now||cb::clearance(threats,*now)<cb::clearance(threats,*was)){++wrong;continue;}
+                if(!now||cb::margin(threats,*now)<cb::margin(threats,*was)){++wrong;continue;}
                 if(was==now)continue;
                 if(id==361&&s.map==87)ticket=ticket||(was->at.x==4485&&now->at.x==6034&&now->at.y==5313);
                 lines.insert("nhiệm vụ "+std::to_string(id)+" map "+std::to_string(s.map)+" quái "+std::to_string(s.monster)+": bỏ ("+
-                    std::to_string(was->at.x)+","+std::to_string(was->at.y)+") cách "+std::to_string(int(cb::clearance(threats,*was)))+", chọn ("+
-                    std::to_string(now->at.x)+","+std::to_string(now->at.y)+") cách "+std::to_string(int(cb::clearance(threats,*now))));
+                    std::to_string(was->at.x)+","+std::to_string(was->at.y)+") cách "+far(*was)+", chọn ("+
+                    std::to_string(now->at.x)+","+std::to_string(now->at.y)+") cách "+far(*now));
             }
             for(const auto& l:lines)std::cout<<l<<"\n";
-            moved+=!lines.empty();unsafe+=clear<cb::monster_seek+range;
+            moved+=!lines.empty();unsafe+=clear<range;
         }
     }
     std::cout<<"nhiệm vụ săn x map: "<<hunts<<", đổi bãi: "<<moved<<", không có bãi an toàn hẳn: "<<unsafe<<"\n";

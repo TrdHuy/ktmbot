@@ -140,7 +140,6 @@ void unreachable(){   // Bãi an toàn không có đường tới: săn ở bãi
     Sim f({{4485,5724},{7351,4229}});f.m.open=[](Spot p){return p.x<5000;};
     CHECK(f.until(5,60)&&f.count("main-hunt=AVOID-OFF")==1,"săn như thường");
 }
-#ifdef KTMBOT_SEEK_CRITERIA
 // ----- Tầm đuổi của từng con (KiemTheMobile#322, AGENTS.md mục cùng tên). Hải tặc 3002 cách bãi (4485, 5724) 959. -----
 const g::HuntGoal quest361{87,2132,0,0,0,"361"};
 bool only(const Sim& f,Spot camp,std::size_t from=0){
@@ -189,18 +188,38 @@ void seek_unknown(){   // Con đang thấy mang mã không có trong danh mục:
     CHECK(f.until(was+20,90)&&gap(f.shots.back().from,f.all[4444].first)>650,"rời bãi");
     CHECK(f.count("main-hunt=SEEK-UNKNOWN monster=4444 map=87 use=650")==1,"log một lần");
 }
-#endif
+// Mọi con 600 thì chọn y như công thức trước KiemTheMobile#322 (chép nguyên ở đây): một số 600 chung, so khoảng cách.
+void same_as_before(){
+    using Position=ktmcore::gameplay::Position;
+    unsigned seed=322;const auto pick=[&](int most){seed=seed*1103515245u+12345u;return int((seed>>8)%unsigned(most));};
+    unsigned open=0,none=0;
+    for(int round=0;round<20000;++round){
+        Data d;const int ranges[]{140,458,520,900};const float range=float(ranges[pick(4)]);
+        for(int i=1+pick(5);i>0;--i)d.monsters.push_back({87,2999+i,55,"",false,{{{pick(8200),pick(7400)},pick(300),1}},1});
+        std::vector<c::SpawnArea> areas;for(int i=1+pick(6);i>0;--i)areas.push_back({{pick(8200),pick(7400)},pick(400),20});
+        const auto threats=g::combat::threats_of(d,87);
+        const auto old=[&](Position p){float least=1e30f;for(const auto& s:d.monsters)for(const auto& a:s.areas)
+            least=std::min(least,(p-Position{float(a.at.x),float(a.at.y)}).length()-g::combat::corner(a.radius));return least;};
+        const auto old_area=[&](const c::SpawnArea& a){return old({float(a.at.x),float(a.at.y)})-g::combat::corner(a.radius);};
+        float was=-1e30f;for(const auto& a:areas)was=std::max(was,old_area(a));
+        was=std::min(was,600+range);
+        const float now=g::combat::safe_margin(threats,areas,range);(was==600+range?open:none)++;
+        for(const auto& a:areas)check((old_area(a)<was)==(g::combat::margin(threats,a)<now),"cùng bãi được giữ, vòng "+std::to_string(round));
+        for(int i=0;i<4;++i){const Position p{float(pick(8200)),float(pick(7400))};
+            check((old(p)>=std::min(600.f,was))==(g::combat::margin(threats,p)>=std::min(0.f,now))&&(old(p)<600+range)==(g::combat::margin(threats,p)<range),
+                  "cùng chỗ được coi là an toàn, vòng "+std::to_string(round));}
+    }
+    check(open>1000&&none>1000,"có cả lúc còn bãi an toàn và lúc không");
+}
 void rule(){
-    const std::vector<g::combat::Threat> one{{{0,0},0,1,0}};
+    const std::vector<g::combat::Threat> one{{{0,0},0,1,0,600}};
     const std::vector<c::SpawnArea> areas{{{1000,0},0,1},{{2000,0},0,1}};
-    check(g::combat::safe_distance(one,areas,100)==700&&g::combat::safe_distance(one,areas,5000)==2000,"đủ xa, hoặc bãi xa nhất");
-    check(g::combat::clearance({},areas[0])>1e30f,"không có quái tự đánh");
+    check(g::combat::safe_margin(one,areas,100)==100&&g::combat::safe_margin(one,areas,5000)==1400,"đủ xa, hoặc bãi xa nhất");
+    check(g::combat::margin({},areas[0])>1e30f,"không có quái tự đánh");
 }
 }
 int main(){try{
-    rule();ticket_case();no_safe_camp();pirate_goal();pirate_comes();nowhere_else();unreachable();
-#ifdef KTMBOT_SEEK_CRITERIA
+    rule();same_as_before();ticket_case();no_safe_camp();pirate_goal();pirate_comes();nowhere_else();unreachable();
     seek_all_600();seek_short();seek_long();seek_zero();seek_huge();seek_best();seek_live();seek_two_live();seek_unknown();
-#endif
     std::cout<<"combat-avoid=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-avoid=FAIL "<<e.what()<<"\n";return 1;}}

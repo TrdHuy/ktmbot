@@ -431,8 +431,8 @@ Kiểm trước khi chạy: `real_config_probe` in số quái theo từng `SeekR
 
 Khi mọi con là 600 thì bot làm y như trước contract này: cùng bãi, cùng đường, cùng chỗ dời.
 
-Tiêu chí xong (cờ `KTMBOT_SEEK_CRITERIA`, mặc định tắt, PR cài đặt bỏ cờ): các ca `seek_*` trong `tests/avoid_test.cpp`,
-`tests/blocked_criteria_test.cpp`, `../movement/tests/mover_test.cpp`; phần cùng cờ trong `../quest/tests/pirate_criteria_test.cpp` và
+Tiêu chí xong (chạy ở mọi lần build): các ca `seek_*` trong `tests/avoid_test.cpp`,
+`tests/blocked_criteria_test.cpp`, `../movement/tests/mover_test.cpp`; phần #322 trong `../quest/tests/pirate_criteria_test.cpp` và
 `libs/gametypes/src/tests/monster_hp_load_test.cpp`. Mọi ca cũ (GameData giả trả 600) giữ nguyên kết quả. Với Config thật toàn 600,
 `tests/avoid_real_config_test.cpp` in ra đúng danh sách bãi như trước khi cài đặt.
 
