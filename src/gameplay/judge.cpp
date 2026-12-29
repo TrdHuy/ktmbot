@@ -271,7 +271,8 @@ constexpr std::array ended_with_session{
     std::string_view{"main.quest.shop-open"}, std::string_view{"main.quest.shop-select"}, std::string_view{"army.talk"},
     std::string_view{"army.accept"}, std::string_view{"pirate.talk"}, std::string_view{"pirate.accept"},
     std::string_view{"build.potential"}, std::string_view{"build.skills"},
-    std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"}};
+    std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"},
+    std::string_view{"gift.claim"}};   // quà: server nhớ mốc đã nhận, phiên mới hỏi lại trang trước khi nhận
 } // namespace
 
 IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session::World& world) {
@@ -345,6 +346,8 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
         const auto why = "riding=" + std::to_string(riding);
         return want && (*want != 0) == riding ? Judge::yes(why) : Judge::no(why);
     }
+    // Nhận quà: tới muộn thì server ghi mốc đã nhận, lần hỏi trang sau thấy; không gửi lại mốc cũ.
+    if (op == "gift.claim") return Judge::no("timed-out-page-reread=1");
     // Builder không cộng nữa ở cấp này; lên cấp thì hỏi lại điểm còn (50001), hoặc tính từ cấp kỹ năng server vừa gửi (45000).
     if (op == "build.potential" || op == "build.skills") return Judge::no("timed-out-asks-server-before-next=1");
     // Còn lại: con tự đóng trong cùng nhịp (đi, qua cổng, Xa Phu, đòn đánh, hái, quân doanh, vào phái, tổ đội, gia tộc).

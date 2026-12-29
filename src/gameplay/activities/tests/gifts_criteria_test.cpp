@@ -1,4 +1,4 @@
-// Tiêu chí xong của contract nhận quà hằng ngày (KiemTheMobile#386, AGENTS.md mục cùng tên). Chạy khi bật KTMBOT_GIFT_CRITERIA.
+// Tiêu chí xong của contract nhận quà hằng ngày (KiemTheMobile#386, AGENTS.md mục cùng tên). Chạy ở mọi lần build.
 // Mốc quà lấy từ KTEveryDayEvent.xml, KTSevenDaysLogin.xml, KTTotalDaySeriesLogin.xml, KTLevelUpEvent.xml. Đây là dữ liệu test, bot đọc từ gói server.
 #include "../contract/gifts.hpp"
 #include "behavior_fixture.hpp"
