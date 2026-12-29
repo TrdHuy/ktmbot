@@ -504,7 +504,7 @@ static void army_waits(){
     w.must(w.until([&]{return w.count("pirate=PASS")==3;},300),"cả ba cùng hạ và trả nhiệm vụ dù Nghĩa Quân sẵn sàng giữa trận");
     check(w.count("pirate=DISBAND")==0&&w.count("pirate=STOLEN")==0&&w.count("pirate=LOSE")==0,"không ai bỏ đội\n"+w.state());
 }
-#ifdef KTMBOT_PIRATE_RULES_CRITERIA
+// Phần KTMBOT_PIRATE_RULES_CRITERIA mà AGENTS.md nhắc tới: nay luôn chạy.
 // Đứng ngay cạnh trùm nhưng còn đang đánh con quái khác: chưa có mặt, đội trưởng chờ (contract KiemTheMobile#318).
 static void busy_member(){
     Server w;w.mobs[901]={{1500,500},142200,142200};w.mobs[903]={{1300,900},1000000,1000000,kTrash};
@@ -524,7 +524,6 @@ static void busy_member(){
     check(at_boss()&&std::ranges::none_of(w.hits,[](const Hit& h){return h.target==901;}),"một người còn bận: đội trưởng chờ\n"+w.state());
     busy=false;w.must(w.until([&]{return std::ranges::any_of(w.hits,[](const Hit& h){return h.target==901;});},40),"người đó xong thì đánh");
 }
-#endif
 // Dựng lại ngày 29/12/2026 trên QA 175 (KiemTheMobile#363): các bot giữ nhiệm vụ Hải Tặc từ trước, tới giờ hẹn để nhận chung.
 static void hold(Server& w,I role,int left){
     auto& b=w.bot(role);b.left=left;b.hunted=0;w.give(b,77,kPirateTask);
@@ -562,9 +561,7 @@ int main(int argc,char** argv){
     if(argc<2){std::cerr<<"usage: boss_party_sim_test <repo>/config\n";return 2;}
     g_config=argv[1];int bad=0;
     const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"same_quest",same_quest},{"with_pirates",with_pirates},{"army_waits",army_waits},{"last_turn",last_turn},{"teammate_leaves",teammate_leaves},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}},
-#ifdef KTMBOT_PIRATE_RULES_CRITERIA
         {"busy_member",busy_member},
-#endif
     };
     for(const auto& [name,run]:cases)
         try{run();}catch(const std::exception& e){++bad;std::cerr<<"boss-party-sim=FAIL "<<name<<": "<<e.what()<<"\n";}
