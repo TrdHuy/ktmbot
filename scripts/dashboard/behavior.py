@@ -231,9 +231,9 @@ def farming(was, text):
     return None
 
 
-GIFT = re.compile(r'gift=STATE page=(\w+) claimed=(\d+) total=(\d+) wait=(\w+) next_ms=(\d+)')
+GIFT = re.compile(r'gift=STATE page=(\w+) claimed=(\d+) total=(\d+) wait=(\w+) next_ms=(\d+)(?: free=(-?\d+) need=(\d+))?')
 GIFT_PAGES = {'online': 'Quà online', 'login': 'Quà đăng nhập', 'total': 'Quà tích lũy ngày đăng nhập', 'level': 'Quà thăng cấp'}
-GIFT_WAITS = {'time': 'chưa tới mốc kế', 'bag': 'chờ túi có đủ ô trống (server đòi 10 ô)', 'refused': 'server từ chối, thử lại khi sang ngày',
+GIFT_WAITS = {'time': 'chưa tới mốc kế', 'bag': 'chờ túi có đủ ô trống', 'refused': 'server từ chối, thử lại khi sang ngày',
               'silent': 'server không trả lời, thử lại khi sang ngày', 'closed': 'trang đang đóng'}
 
 
@@ -242,9 +242,11 @@ def gifts(was, line, at):
     match = GIFT.match(line)
     if not match or match[1] not in GIFT_PAGES:
         return was
-    page, claimed, total, wait, left = match.groups()
+    page, claimed, total, wait, left, free, need = match.groups()
     known = f'{GIFT_PAGES[page]} {claimed}/{total}' if total != '0' else GIFT_PAGES[page]
     why = 'đã nhận hết' if wait == 'none' and claimed == total else 'đang nhận' if wait == 'none' else GIFT_WAITS.get(wait, wait)
+    if free is not None:
+        why += f' (còn {free} ô, cần {need})'
     until = at + int(left) if wait == 'time' and int(left) else None
     return {**(was or {}), page: {'text': known + (': ' if wait != 'time' else ', ') + why, 'name': known, 'until': until}}
 

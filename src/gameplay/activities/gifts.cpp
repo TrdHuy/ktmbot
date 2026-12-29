@@ -47,7 +47,8 @@ struct Sheet {
     std::int64_t need = kGiftFreeSlots;
     int claimed = 0, total = 0;
     std::string logged;              // dòng gift=STATE gần nhất, không kể next_ms
-    std::uint64_t logged_due = kNever;
+    std::uint64_t logged_due = kNever, logged_at = 0;
+    std::int64_t logged_room = 0, logged_need = 0;   // số ô ở dòng đó, chỉ dùng khi wait=bag
 };
 struct Claim { contracts::ProtocolRequest request; std::size_t sheet = 0; Prize prize; std::int64_t map = 0, hp = 0; };
 
@@ -137,7 +138,7 @@ class Gifts final : public Capability {
         next_ = io.now_ms + ms("reply_ms");
         close(io.finish, Phase::rejected, "gift claim not sent");
     }
-    // gift=STATE của các trang đã có trả lời, chỉ khi có đổi.
+    // gift=STATE của các trang đã có trả lời, chỉ khi có đổi; riêng số ô thì cách nhau ít nhất kGiftBagLogMs.
     void report(std::uint64_t now, std::int64_t room) {
         for (auto& s : sheets_) {
             if (s.stop == Stop::none && (s.ask || (asking_ && &s == &sheets_[*asking_]))) continue;
@@ -145,11 +146,18 @@ class Gifts final : public Capability {
                 : !s.ready.empty() ? (room < s.need ? "bag" : "none") : s.claimed < s.total ? "time" : "none";
             const auto line = "gift=STATE page=" + std::string(name(s.page)) + " claimed=" + std::to_string(s.claimed) + " total=" +
                               std::to_string(s.total) + " wait=" + wait;
+            const bool bag = std::string_view(wait) == "bag";
             const auto drift = std::max(s.due, s.logged_due) - std::min(s.due, s.logged_due);
-            if (line == s.logged && drift < kDueJitterMs) continue;
+            const bool slots = bag && (room != s.logged_room || s.need != s.logged_need) && now >= s.logged_at + kGiftBagLogMs;
+            if (line == s.logged && drift < kDueJitterMs && !slots) continue;
             s.logged = line;
             s.logged_due = s.due;
-            std::cout << line << " next_ms=" << (s.due == kNever || s.due <= now ? 0 : s.due - now) << "\n" << std::flush;
+            s.logged_at = now;
+            s.logged_room = room;
+            s.logged_need = s.need;
+            std::cout << line << " next_ms=" << (s.due == kNever || s.due <= now ? 0 : s.due - now);
+            if (bag) std::cout << " free=" << room << " need=" << s.need;
+            std::cout << "\n" << std::flush;
         }
     }
     void read_page(const ktmcore::serialization::Frame& frame, const GameIo& io) {

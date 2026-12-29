@@ -175,7 +175,12 @@ static void logs() {
     const int lines = log.count("gift=STATE"); g.run(120); check(log.count("gift=STATE") == lines, "không đổi thì không ghi thêm");
 
     Log full; Game b; b.seconds = 5000; b.used = 95; b.role(); b.reply = [&](int command) { return b.answer(command); }; b.run(30);
-    check(full.count("gift=STATE page=online claimed=0 total=4 wait=bag next_ms=0\n") == 1 && b.count(542) == 0, "túi thiếu ô:\n" + full.text.str());
+    check(full.count("gift=STATE page=online claimed=0 total=4 wait=bag next_ms=0 free=5 need=10\n") == 1 && b.count(542) == 0, "túi thiếu ô:\n" + full.text.str());
+    b.used = 93; b.role(); b.run(10); check(full.count("page=online claimed=0 total=4 wait=bag") == 1, "số ô vừa đổi: chưa ghi");
+    b.run(50); check(full.count("page=online claimed=0 total=4 wait=bag next_ms=0 free=7 need=10\n") == 1, "đủ kGiftBagLogMs thì ghi số ô mới");
+    b.run(130); check(full.count("page=online claimed=0 total=4 wait=bag") == 2, "số ô không đổi thì không ghi lại");
+    Log more; Game m; m.total_days = 1; m.reply = [](int) { return "17:1:-3"; }; m.run(30);
+    check(more.count("gift=STATE page=total claimed=0 total=3 wait=bag next_ms=0 free=100 need=101\n") == 1, "server đếm khác bot: need là số ô phải có\n" + more.text.str());
     Log quiet; Game q; q.total_days = 1; q.reply = [](int) { return ""; }; q.run(40);
     check(quiet.count("gift=STATE page=total claimed=0 total=3 wait=silent next_ms=0\n") == 1, "im lặng:\n" + quiet.text.str());
     Log refused; Game r; r.total_days = 1; r.reply = [](int) { return "17:1:-1"; }; r.run(30);

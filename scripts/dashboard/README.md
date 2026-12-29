@@ -20,8 +20,7 @@ Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và
 - "Chờ điểm", "Thiếu bạc thường", "Túi đầy" từ `craft=WAIT`.
 
 **Nhận quà hằng ngày** (contract KiemTheMobile#386). Dưới trạng thái của mỗi bot, và `gifts` trong `/api/state` (danh sách rỗng khi chưa có dòng log), một câu cho mỗi trang quà, lấy từ dòng
-`gift=STATE` mới nhất của trang đó: "Quà online 2/4, chờ thêm 9 phút", "Quà đăng nhập 1/7: chờ túi có đủ ô trống (server đòi 10 ô)", "Quà thăng cấp 7/7: đã nhận hết". Dòng log không có số ô
-đang trống nên câu cũng không ghi. Bot vào game lại thì đọc lại từ đầu.
+`gift=STATE` mới nhất của trang đó: "Quà online 2/4, chờ thêm 9 phút", "Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)", "Quà thăng cấp 7/7: đã nhận hết". Bot vào game lại thì đọc lại từ đầu.
 
 ## Cài đặt
 
