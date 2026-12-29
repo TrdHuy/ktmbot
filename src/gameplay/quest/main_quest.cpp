@@ -454,6 +454,7 @@ public:
     [[nodiscard]] bool meeting(const GameIo& io)const override{
         return !failed_&&!done_&&(!pending_||trip_.active())&&observed_.valid_for(io.view.session)&&trip_.meeting(io);
     }
+    [[nodiscard]] bool helping(const GameIo& io)const override{return meeting(io)&&trip_.helping();}
     // Có nhiệm vụ làm được ngay (đang làm dở, hoặc nhiệm vụ kế đủ cấp, phái, giới tính) và không đang tạm thôi. Tính lại từ trạng thái
     // server mỗi lần hỏi, nên lên cấp là quay lại. Chưa có danh sách nhiệm vụ của phiên thì coi như có việc.
     [[nodiscard]] bool ready(const GameIo& io)const override{

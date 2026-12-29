@@ -29,6 +29,7 @@ public:
     BossTrip(const Ports& ports,std::shared_ptr<const contracts::GameData> data,const PowerWall& wall,Host host);
     void configure(std::shared_ptr<const contracts::BehaviorConfig> config){config_=std::move(config);skip_slot_=never;}
     void set_power(const PowerState& power){power_=power;}
+    [[nodiscard]] bool helping()const{return active()?trip_.helper:!wall_.shelved();}   // Activity::helping, khi meeting đúng
     [[nodiscard]] bool active()const{return trip_.gathering||trip_.formed;}
     [[nodiscard]] bool leaving()const{return leaving_;}
     [[nodiscard]] bool fighting()const{return fight_.has_value();}
