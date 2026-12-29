@@ -88,7 +88,3 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_idle COMMAND ktmbot-gameplay-quest-idle-test)
 endif()
-# Luật Hải Tặc và đội hạ trùm (KiemTheMobile#363, #318): ca tiêu chí bật khi có code; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_PIRATE_RULES_CRITERIA)
-  target_compile_definitions(ktmbot-gameplay-quest-pirate-test PRIVATE KTMBOT_PIRATE_RULES_CRITERIA)
-endif()

@@ -216,6 +216,8 @@ struct Rig {
             {1,{I(500)}},{6,{I(300)}},{7,{I(300)}},{9,{hp}},{11,{I(3003)}},{12,{I(2)}}});
     }
     void set(int tag,I value){receiver.world.character.role.set(tag,value);}
+    // Farm quái thường 60 giây, 800 máu/giây: đủ để biết dps thường ngày (AGENTS.md "Tính sức theo trận đã thua").
+    void practice(){for(int i=0;i<120;++i){now+=500;hit(17,501,400,9000);}}
     // Đánh hai đòn rồi chết giữa trận. Lúc chết Sống sót giữ nhịp nên hoạt động không được tick.
     void die(){
         boss(507800);(void)tick();
@@ -301,7 +303,7 @@ int main(){try{
     const auto fight=[](const std::string& extra){return Rig(data(),extra,88,250,250,active(77,6000,0));};
     {   // Thua một lần là đổi hướng: không đánh lại y như cũ. Chỉ đánh lại khi có thứ đã đổi VÀ mạnh hơn đủ 20%.
         auto r=fight(R"("pirate_stronger_percent":20,"pirate_weak_max_ms":600000)");
-        check(r.ready(),"chưa thua: đánh");
+        r.practice();check(r.ready(),"chưa thua: đánh");
         auto out=r.log([&]{r.die();});
         for(const char* part:{"pirate=LOSE","task=6000","monster=3003","why=death","attempt=1","level=50","hp-max=100","gear=","strength=",
                               "dealt=1000","taken=100","taken-max=100","taken-other=0","boss-hp-left=506800","pirate=WEAK"})
@@ -367,10 +369,10 @@ int main(){try{
         check(!has(out,"pirate=LOSE")&&r.ready(),"chết khi chưa đánh hải tặc: không thua\n"+out);
     }
     {   // Đồ đổi mà sức mạnh chưa đo thấy tăng: không đánh lại. Chỉ số đo tăng mà không có gì đổi: cũng không.
-        auto r=fight("");(void)r.log([&]{r.die();});
+        auto r=fight("");(void)r.log([&]{r.practice();r.die();});
         check(r.receiver.world.goods.storage.replace(0,{{{1,{I(9001)}},{2,{I(3727)}},{3,{I(3)}},{4,{I(8)}}}}),"mặc vũ khí mới");
         check(!r.ready(),"đồ mới, sức chưa tăng: chưa đánh");
-        auto k=fight("");(void)k.log([&]{k.die();});
+        auto k=fight("");(void)k.log([&]{k.practice();k.die();});
         for(int i=0;i<200;++i){k.now+=500;k.hit(17,501,2000,9000);}
         check(!k.ready(),"số đo tăng nhưng cấp, máu, đồ y như cũ: chưa đánh");
         check(k.receiver.world.goods.storage.replace(0,{{{1,{I(9001)}},{2,{I(3727)}},{3,{I(3)}},{4,{I(8)}}}}),"mặc vũ khí mới");
@@ -387,42 +389,42 @@ int main(){try{
     {   // QA 175, 28/12/2026, bot kttcd55374: thua lúc đi bộ (1216 máu), farm xong lên ngựa (thêm 600 máu) thì tưởng đã mạnh lên, đánh lại
         // và thua y như cũ. Ngựa, buff không phải là mạnh lên.
         for(const bool buffed:{false,true}){
-            auto r=fight("");state(r,1216,false);(void)r.log([&]{r.die();});farm(r);
+            auto r=fight("");state(r,1216,false);(void)r.log([&]{r.practice();r.die();});farm(r);
             state(r,1816,!buffed,buffed?std::vector<I>{8000}:std::vector<I>{});
             const auto out=r.log([&]{for(int i=0;i<4;++i)(void)r.tick();});
             check(!r.ready()&&!has(out,"pirate=RETRY"),std::string("máu tối đa chỉ tăng nhờ ")+(buffed?"buff":"ngựa")+": chưa đánh lại\n"+out);
             state(r,1216,false);check(!r.ready(),"hết phần cộng tạm: vẫn chưa đánh lại");
         }
         // Có thêm máu thật thì đánh lại, và vẫn nhớ điều đó khi lên ngựa.
-        auto r=fight("");state(r,1216,false);(void)r.log([&]{r.die();});farm(r);
+        auto r=fight("");state(r,1216,false);(void)r.log([&]{r.practice();r.die();});farm(r);
         state(r,1300,false);check(r.ready(),"thêm máu thật khi đi bộ: đánh lại");
         state(r,1900,true);const auto out=r.log([&]{check(r.ready(),"đang cưỡi vẫn nhớ");(void)r.tick();});
         check(has(out,"changed=hp-max:1216>1300 "),"ghi số máu so được, không gồm phần của ngựa\n"+out);
     }
     {   // Lúc thua đang có buff thì so trong đúng tình trạng đó. Chết là mất buff: số lúc thua phải là số lúc đang đánh.
         auto r=fight("");state(r,1500,false,{8000});
-        (void)r.log([&]{r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();r.hit(17,500,400,506800);
+        (void)r.log([&]{r.practice();r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();r.hit(17,500,400,506800);
             r.set(16,0);state(r,1200,false);r.now+=5000;r.set(16,100);(void)r.tick();});farm(r);
         state(r,1500,false,{8000});check(!r.ready(),"có lại đúng buff cũ: không phải mạnh lên");
         state(r,1500,false,{8000});state(r,1560,false,{8000});check(r.ready(),"cùng buff mà nhiều máu hơn: mạnh lên thật");
         // Lúc thua đang bị trừ máu: hết bị trừ không phải là mạnh lên.
-        auto k=fight("");state(k,600,false,{8100});(void)k.log([&]{k.die();});farm(k);
+        auto k=fight("");state(k,600,false,{8100});(void)k.log([&]{k.practice();k.die();});farm(k);
         state(k,1216,false);check(!k.ready(),"hết buff trừ máu: không phải mạnh lên");
         k.set(5,51);check(k.ready(),"lên cấp thì đánh lại");
     }
     {   // Sức mạnh tính bằng máu so được: lên cấp thật nhưng phần đủ 20% chỉ nhờ ngựa thì chưa đánh.
-        auto r=fight(R"("pirate_stronger_percent":20)");state(r,1216,false);(void)r.log([&]{r.die();});
+        auto r=fight(R"("pirate_stronger_percent":20)");state(r,1216,false);(void)r.log([&]{r.practice();r.die();});
         r.set(5,51);state(r,1816,true);check(!r.ready(),"cưỡi ngựa không làm strength tăng");
         state(r,1500,false);check(r.ready(),"thêm hơn 20% máu thật: đánh lại");
     }
     {   // Mặc hay tháo Mã bài không làm bot mạnh lên: ngựa chỉ cộng lúc cưỡi, mà cưỡi là tạm thời.
-        auto r=fight("");state(r,1216,false);(void)r.log([&]{r.die();});farm(r);
+        auto r=fight("");state(r,1216,false);(void)r.log([&]{r.practice();r.die();});farm(r);
         check(r.receiver.world.goods.storage.replace(0,{{{1,{I(9002)}},{2,{I(34701)}},{3,{I(10)}},{4,{I(0)}}}}),"mặc Mã bài");
         state(r,1816,true);check(!r.ready(),"có ngựa: không phải mạnh lên");
     }
     {   // Theo đội cũng cùng cách so: thua một mình, lên ngựa thì vẫn cần thêm người.
         Rig r(data(),R"("pirate_party":true,"pirate_fight_goal_ms":3600000)",88,250,250,active(77,6000,0));state(r,1216,false);
-        (void)r.log([&]{r.die();farm(r);});state(r,1816,true);r.now=3600000+700000;
+        (void)r.log([&]{r.practice();r.die();farm(r);});state(r,1816,true);r.now=3600000+700000;
         check(!r.ready(),"ngoài giờ hẹn, chỉ thêm máu nhờ ngựa: không quay lại một mình");
         r.set(5,51);check(r.ready(),"lên cấp và đủ mạnh: được đánh một mình");
     }
@@ -646,7 +648,7 @@ int main(){try{
             check(r.tick_until_sent(k+1)&&r.last_choice()==2,"trả");r.task_progress(90,6000,-2);for(int i=0;i<4;++i)(void)r.tick();});
         check(has(out,"pirate=PASS")&&has(out,"DISBAND reason=đã dùng 1/1")&&r.squad.leaves==1&&!r.ready(),"hết lượt: giải tán\n"+out);
     }
-#ifdef KTMBOT_PIRATE_RULES_CRITERIA
+    // Phần KTMBOT_PIRATE_RULES_CRITERIA mà AGENTS.md nhắc tới: nay luôn chạy.
     // ----- Chết trước khi kịp đánh trúng; tính sức theo trận đã thua (contract KiemTheMobile#363) -----
     // Hải tặc đánh chết bot, rồi hồi sinh.
     const auto killed=[](Rig& r){r.hit(500,17,100,0);r.set(16,0);r.feed_event(106,{});r.now+=5000;r.set(16,100);(void)r.tick();};
@@ -683,7 +685,37 @@ int main(){try{
         // Trận quá ngắn để đo: tính như chưa đo, chỉ thêm người vì đã thua.
         const auto brief=called(3,1);check(has(brief,"pirate=SEEK need=2"),"trận 3 giây không nói gì về sức\n"+brief);
     }
-#endif
+    {   // Bảng "Khi thiếu số đo". Có dps trận, chưa có dps thường ngày: xét lại bằng số của trận; số thường ngày đầu tiên sau trận làm mốc.
+        auto r=fight("");const auto out=r.log([&]{lose(r,53,110);});
+        check(has(out," dps=0 fight-dps=112")&&has(out,"strength=11212 "),"chưa farm lần nào: strength theo dps của trận\n"+out);
+        r.set(5,51);check(!r.ready(),"lên cấp, chưa đo lại: vẫn là sức của trận thua");
+        r.set(17,125);check(r.ready(),"thêm 25% máu: đủ mức dù chưa có số thường ngày");r.set(17,100);r.feed_event(166,{});
+        (void)r.log([&]{farm5(r,550);});check(!r.ready(),"số thường ngày đầu tiên chỉ là mốc, không phải mạnh lên");
+        (void)r.log([&]{farm5(r,700);});check(r.ready(),"hơn mốc 27%: đánh lại");
+        // Thiếu cả hai: chưa đánh lại một mình; số đầu tiên làm cả hai.
+        auto k=fight("");(void)k.log([&]{lose(k,3,1);});k.set(5,51);k.set(17,200);check(!k.ready(),"chưa có số đo nào: chưa đánh lại");
+        k.set(17,100);k.feed_event(166,{});(void)k.log([&]{farm5(k,550);});check(!k.ready(),"số đầu tiên làm mốc");
+        (void)k.log([&]{farm5(k,700);});check(k.ready(),"hơn mốc: đánh lại");
+    }
+    {   // Đòn vào hải tặc không lẫn vào dps thường ngày, và dps thường ngày của trận là số ngay trước trận.
+        auto r=fight("");const auto out=r.log([&]{train(r,550);lose(r,200,110);});
+        check(has(out," dps=1100 "),"trận 200 giây không kéo số thường ngày xuống\n"+out);
+    }
+    {   // Trận tính giờ từ đòn trúng đầu tiên, kể cả đòn của hải tặc.
+        auto r=fight(R"("pirate_fight_max_ms":60000)");r.boss(507800);(void)r.tick();r.hit(500,17,10,90);
+        const auto out=r.log([&]{r.now+=60000;(void)r.tick();});check(has(out,"why=timeout")&&has(out,"dealt=0"),"đếm từ đòn của hải tặc\n"+out);
+    }
+    {   // Trúng một đòn khi đi ngang rồi sang map khác: trận dở. Chết ở đó vì quái khác không phải là thua.
+        auto r=fight("");r.pirate->set_active(false);const auto out=r.log([&]{r.boss(507800);r.hit(500,17,10,90);r.receiver.world.population.monsters.clear();
+            r.set(12,8);r.now+=20000;r.feed_event(166,{});r.hit(700,17,90,0);r.set(16,0);r.feed_event(106,{});});
+        check(!has(out,"pirate=LOSE"),"chết ở map khác\n"+out);
+    }
+    {   // Đang chờ nhau mà hải tặc giết một người: chưa phải đội thua, hồi sinh rồi quay lại.
+        Rig r(data(),on+R"(,"pirate_rally_ms":300000)",88,250,250);const auto out=r.log([&]{
+            train(r,125);r.squad.team(4,true,88,900);r.squad.seen.members[3].map=8;r.task_new(77,6000);for(int i=0;i<4;++i)(void)r.tick();
+            r.boss(507800);killed(r);(void)r.tick();});
+        check(has(out,"pirate=DOWN")&&!has(out,"pirate=LOSE")&&r.squad.leaves==0,"một người chết lúc chờ nhau\n"+out);
+    }
     // ----- KiemTheMobile#363, QA 175, 29/12/2026: nhiệm vụ 6020, cả đội tới chỗ tập hợp rồi đứng im 11 phút -----
     {   // Không bãi nào đánh được: cả đội biết ngay lúc nhận, không đi tập hợp, hủy để nhận con khác.
         auto d=data();auto& m=d->maps[88];m.walkable[std::size_t(300/20)*32+300/20]=0;
