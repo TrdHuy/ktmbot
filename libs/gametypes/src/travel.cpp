@@ -13,6 +13,7 @@ namespace {
 using lua::Block;
 using lua::Entry;
 using lua::Kind;
+using lua::Records;
 using lua::Stmt;
 using lua::Table;
 using lua::Tables;
@@ -48,6 +49,11 @@ struct Run {
     std::string scene_name, player_name, selection_name;
     const Tables* locals = nullptr;
     const Tables* globals = nullptr;
+    const Records* records = nullptr;         // bảng phẳng cấp file của script
+    // Chỉ event_entry đặt: giờ máy chủ đang thử, và cả file để tính self:Ham() không tham số.
+    std::optional<int> hour;
+    const Block* top = nullptr;
+    int depth = 0;
     bool strict = false;                      // OnSelection: điều kiện không đọc được mà ảnh hưởng hành động thì bỏ
     std::map<std::string, Val, std::less<>> vars;   // biến vòng lặp for ... in pairs(T)
 
@@ -63,6 +69,8 @@ struct Run {
         return nullptr;
     }
 };
+
+Val call(std::string_view method, const Run& r);
 
 class Expr {
     const std::vector<Token>& t_;
@@ -117,6 +125,16 @@ class Expr {
             i_ += 4;
             return skip_postfix() ? unknown() : number(r_.scene);
         }
+        // System.GetHour() và self:Ham(): chỉ khi đang thử từng giờ.
+        if (r_.hour && i_ + 3 < end_ && t_[i_ + 1].kind == Kind::name && t_[i_ + 2].text == "(" && t_[i_ + 3].text == ")") {
+            const auto method = t_[i_ + 1].text;
+            const bool clock = name == "System" && is(".") && method == "GetHour";
+            if (clock || (name == "self" && is(":"))) {
+                i_ += 4;
+                const auto v = clock ? number(*r_.hour) : call(method, r_);
+                return skip_postfix() ? unknown() : v;
+            }
+        }
         if (const auto it = r_.vars.find(name); it != r_.vars.end()) {
             auto v = is(".") ? field(it->second) : it->second;
             return skip_postfix() ? unknown() : v;
@@ -136,6 +154,14 @@ class Expr {
             }
             return skip_postfix() ? unknown() : v;
         }
+        if (r_.records && is("."))
+            if (const auto it = r_.records->find(name); it != r_.records->end() && it->second) {
+                Val base;
+                base.k = Val::K::entry;
+                base.e = &*it->second;
+                const auto v = field(base);
+                return skip_postfix() ? unknown() : v;
+            }
         skip_postfix();
         return unknown();
     }
@@ -354,12 +380,158 @@ const Stmt* handler(const Block& top, std::string_view name) {
     return found;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Tính một hàm của script không gửi gì, ví dụ IsRegisterTime: gán biến, if và return.
+
+// Mọi tên được gán trong câu lệnh thành không biết.
+void forget(const Stmt& s, Run& r) {
+    if (s.type == Stmt::Type::simple)
+        for (const auto& tok : s.tokens) {
+            if (tok.text == "=") break;
+            if (tok.kind == Kind::name && !keyword(tok)) r.vars[std::string(tok.text)] = unknown();
+        }
+    for (const auto& b : s.blocks) for (const auto& inner : b) forget(inner, r);
+}
+// Giá trị trả về của khối; nullopt khi chạy hết khối mà chưa return.
+std::optional<Val> value_of(const Block& block, Run& r, bool nested) {
+    for (const auto& s : block) {
+        switch (s.type) {
+        case Stmt::Type::ret: return s.tokens.empty() ? Val{Val::K::nil} : evaluate(s.tokens, 0, s.tokens.size(), r);
+        case Stmt::Type::function: break;
+        case Stmt::Type::simple: {
+            const auto& t = s.tokens;
+            const std::size_t i = !t.empty() && t[0].text == "local" ? 1 : 0;
+            const bool one = i + 1 < t.size() && t[i].kind == Kind::name && t[i + 1].text == "=";
+            const auto v = one && !nested ? evaluate(t, i + 2, t.size(), r) : unknown();   // biến gán trong khối con: không theo phạm vi, coi như không biết
+            forget(s, r);
+            if (one && !nested) r.vars[std::string(t[i].text)] = v;
+            break;
+        }
+        case Stmt::Type::branch: {
+            bool taken = false;
+            for (std::size_t c = 0; c < s.conds.size() && !taken; ++c) {
+                const auto v = truthy(evaluate(s.conds[c], 0, s.conds[c].size(), r));
+                if (!v) return unknown();
+                if (!*v) continue;
+                taken = true;
+                if (const auto out = value_of(s.blocks[c], r, true)) return out;
+            }
+            if (!taken && s.has_else)
+                if (const auto out = value_of(s.blocks.back(), r, true)) return out;
+            break;
+        }
+        default: return unknown();   // vòng lặp, khối do: không tính
+        }
+    }
+    return std::nullopt;
+}
+Val call(std::string_view method, const Run& r) {
+    const auto* f = r.top ? handler(*r.top, method) : nullptr;
+    if (!f || !f->params.empty() || r.depth >= 4) return unknown();
+    Run inner = r;
+    ++inner.depth;
+    inner.vars.clear();
+    inner.scene_name = inner.player_name = inner.selection_name = "";
+    const auto v = value_of(f->blocks[0], inner, false);
+    return v ? *v : Val{Val::K::nil};
+}
+
+// Mọi số đầu của AddSelection trong khối, kể cả trong nhánh không biết có chạy không.
+void offered(const Block& block, const Run& r, std::vector<int>& out) {
+    for (const auto& s : block) {
+        if (s.type == Stmt::Type::function) continue;
+        Run one = r;
+        if (s.type == Stmt::Type::simple) effects(s.tokens, one);
+        out.insert(out.end(), one.selections.begin(), one.selections.end());
+        for (const auto& b : s.blocks) offered(b, r, out);
+    }
+}
+
+// Các số truyền cho EventManager.<event>(player, số) ở mọi đường có thể tới. Điều kiện không đọc được (giờ, cấp, đội) thì đi cả hai phía.
+// nullopt trong out: có lời gọi mà số không đọc được. Trả true khi khối chắc chắn return.
+bool starts(const Block& block, const Run& r, std::string_view event, std::set<std::optional<int>>& out) {
+    for (const auto& s : block) {
+        for (std::size_t i = 0; s.type == Stmt::Type::simple && i + 3 < s.tokens.size(); ++i) {
+            const auto& t = s.tokens;
+            if (t[i].text != "EventManager" || t[i + 1].text != "." || t[i + 2].text != event) continue;
+            const auto args = arguments(t, i + 3);
+            const auto v = args && args->size() == 2 ? evaluate(t, (*args)[1].first, (*args)[1].second, r) : unknown();
+            out.insert(v.k == Val::K::number && v.n > 0 && v.n <= INT32_MAX ? std::optional(int(v.n)) : std::nullopt);
+        }
+        if (s.type == Stmt::Type::ret) return true;
+        if (s.type == Stmt::Type::block && starts(s.blocks[0], r, event, out)) return true;
+        if (s.type == Stmt::Type::loop || s.type == Stmt::Type::for_in) starts(s.blocks[0], r, event, out);
+        if (s.type != Stmt::Type::branch) continue;
+        bool every = true, taken = false;   // mọi phía có thể đi đều return; đã gặp phía chắc chắn đi
+        for (std::size_t c = 0; c < s.conds.size() && !taken; ++c) {
+            const auto v = truthy(evaluate(s.conds[c], 0, s.conds[c].size(), r));
+            if (v == false) continue;
+            taken = v == true;
+            every = starts(s.blocks[c], r, event, out) && every;
+        }
+        if (!taken) every = s.has_else && starts(s.blocks.back(), r, event, out) && every;
+        if (every) return true;
+    }
+    return false;
+}
+
 } // namespace
+
+EventEntry event_entry(std::string_view source, int scene, const Tables& globals, std::string_view event) {
+    if (source.find(event) == std::string_view::npos) return {};
+    const auto top = lua::parse(source);
+    if (!top) return {};
+    const auto locals = lua::tables(*top);
+    const auto records = lua::records(*top);
+    const auto* open = handler(*top, "OnOpen");
+    const auto* select = handler(*top, "OnSelection");
+    if (!open || !select || open->params.size() < 3 || select->params.size() < 4) return {};
+    Run base;
+    base.scene = scene;
+    base.locals = &locals;
+    base.globals = &globals;
+    base.records = &records;
+    Run first = base;
+    first.scene_name = open->params[0];
+    first.player_name = open->params[2];
+
+    EventEntry out;
+    std::vector<int> choices;
+    offered(open->blocks[0], first, choices);
+    for (const int choice : choices) {
+        Run r = base;
+        r.scene_name = select->params[0];
+        r.player_name = select->params[2];
+        r.selection_name = select->params[3];
+        r.selection = choice;
+        std::set<std::optional<int>> found;
+        starts(select->blocks[0], r, event, found);
+        if (found.size() == 1 && *found.begin()) out.selections.try_emplace(**found.begin(), choice);
+    }
+    if (out.selections.empty()) return out;
+
+    for (int hour = 0; hour < 24; ++hour) {
+        Run r = first;
+        r.strict = true;
+        r.hour = hour;
+        r.top = &*top;
+        execute(open->blocks[0], r);
+        const auto shown = std::count_if(out.selections.begin(), out.selections.end(), [&](const auto& s) {
+            return std::find(r.selections.begin(), r.selections.end(), s.second) != r.selections.end();
+        });
+        if (r.uncertain || (shown != 0 && std::size_t(shown) != out.selections.size())) { out.open_hours.clear(); return out; }
+        if (shown == 0) continue;
+        if (out.open_hours.empty() || out.open_hours.back().second != hour) out.open_hours.emplace_back(hour, hour);
+        out.open_hours.back().second = hour + 1;
+    }
+    return out;
+}
 
 std::vector<Hop> analyze(std::string_view source, int scene, const Tables& globals) {
     const auto top = lua::parse(source);
     if (!top) return {};
     const auto locals = lua::tables(*top);
+    const auto records = lua::records(*top);
     const auto* open = handler(*top, "OnOpen");
     const auto* select = handler(*top, "OnSelection");
     if (!open || !select || open->params.size() < 3 || select->params.size() < 4) return {};
@@ -368,6 +540,7 @@ std::vector<Hop> analyze(std::string_view source, int scene, const Tables& globa
     base.scene = scene;
     base.locals = &locals;
     base.globals = &globals;
+    base.records = &records;
     Run first = base;
     first.scene_name = open->params[0];
     first.player_name = open->params[2];

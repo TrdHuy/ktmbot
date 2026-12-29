@@ -7,8 +7,10 @@
 #include "lua_syntax.hpp"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ktmbot::gamedata::travel {
@@ -25,5 +27,13 @@ struct Hop {
 // Các đích mà NPC dùng script này mở được khi đặt ở map scene. globals: bảng của ScriptGlobal.lua; bảng local cùng
 // tên trong file script che bảng global. Script không đọc được thì rỗng.
 [[nodiscard]] std::vector<Hop> analyze(std::string_view source, int scene, const lua::Tables& globals);
+
+// NPC mở một sự kiện bằng EventManager.<event>(player, số) (Tiêu Dao Cốc: XoYo_Begin, KiemTheMobile#387).
+struct EventEntry {
+    std::map<int, int> selections;                // số truyền cho sự kiện -> lựa chọn ở hội thoại đầu tiên. Rỗng: script không mở sự kiện này
+    std::vector<std::pair<int, int>> open_hours;  // [từ, tới) theo System.GetHour(): giờ mà mọi lựa chọn trên có trong hội thoại.
+                                                  // Rỗng: có giờ không đọc chắc chắn, hoặc các lựa chọn mở khác giờ nhau
+};
+[[nodiscard]] EventEntry event_entry(std::string_view source, int scene, const lua::Tables& globals, std::string_view event);
 
 } // namespace ktmbot::gamedata::travel
