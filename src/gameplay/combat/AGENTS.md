@@ -220,6 +220,10 @@ Owner đồng ý: người vào điều khiển bot có sẵn cả khinh công v
 Tiêu chí xong: `tests/player_skills_criteria_test.cpp` (`module_gameplay_combat_player_skills`), bật bằng `KTMBOT_PLAYER_SKILLS_CRITERIA`; PR cài đặt bỏ cờ.
 Chạy thật: vào điều khiển bot Đường Môn đã học 64 và 71 thì thấy cả hai trên thanh, và nhật ký không có `main-hunt=HIT` của hai chiêu đó.
 
+Ghi chú cài đặt: cờ `KTMBOT_PLAYER_SKILLS_CRITERIA` đã bỏ, ca tiêu chí chạy ở mọi lần build. Hunter đọc `player_only_skills` ở một chỗ
+duy nhất là lúc xếp thanh (`bar_only_skills` trong `hunter.cpp`, sau khi bỏ `skill_off`). Test thêm: `tests/player_skills_test.cpp` (không cài
+đặt nào của người quản lý làm bot ra chiêu) và `tests/player_skills_real_config_test.cpp` (mọi nhánh trong config server thật).
+
 ## Bảng kỹ năng (contract KiemTheMobile#340)
 
 Người quản lý chỉ định chiêu cho từng bot trên dashboard. Khóa rỗng thì bot tự chọn như mục trên.

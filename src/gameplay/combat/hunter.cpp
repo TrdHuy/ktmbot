@@ -874,6 +874,11 @@ class BasicHunter final : public Hunter {
         for(const int id:skill_ids("skill_off"))ctx.learned.erase(id);
         return support_skills(*data_,ctx);
     }
+    // player_only_skills của các chiêu không bị tắt: chỉ để xếp lên thanh, không đường ra chiêu nào đọc.
+    std::vector<int> bar_only_skills(CastContext ctx)const{
+        for(const int id:skill_ids("skill_off"))ctx.learned.erase(id);
+        return player_only_skills(*data_,ctx);
+    }
     // Chiêu tấn công của phái, không có đòn thường. Thứ tự theo khóa hunt_skill_order: strongest là attack_skills; measured xếp theo sát
     // thương đo được; route_order theo thứ tự trong Faction.xml. Rồi tới chỉ định của người quản lý (choose_skills).
     std::vector<int> faction_skills(const CastContext& ctx)const{
@@ -1090,6 +1095,7 @@ class BasicHunter final : public Hunter {
         if(fill){
             auto wanted=faction_skills(foot);
             for(const int id:buff_skills(foot))if(!data_->skill(id)->aura)wanted.push_back(id);
+            for(const int id:bar_only_skills(foot))wanted.push_back(id);   // sau cùng: thiếu ô thì bỏ trước (#336)
             full=fill_skill_bar(full,wanted);
         }
         if(full==bar)return;
