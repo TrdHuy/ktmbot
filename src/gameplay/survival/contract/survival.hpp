@@ -41,7 +41,8 @@
     [[nodiscard]] bool usable_here(const ktmbot::contracts::GameData& data, int map, int item);
     // Nơi hồi sinh "về thành" (lựa chọn 1) khi chết ở map: mọi revive_points() nếu map có trong GameData, không phải
     // phụ bản và MapInfo::type thuộc {"village", "city", "faction", "fight"}; loại khác (sự kiện, phụ bản, chiến
-    // trường) server tự xử lý riêng nên trả rỗng. Không có danh sách map thành viết tay.
+    // trường) server tự xử lý riêng nên trả rỗng. Không có danh sách map thành viết tay. Khác rỗng nghĩa là bấm "về thành"
+    // được; nơi về thật do server chọn, có thể là điểm đã lưu ở Thủ Khố, không có ở đây (KiemTheMobile#381).
     [[nodiscard]] std::vector<ktmbot::contracts::RevivePoint> revive_destinations(const ktmbot::contracts::GameData& data,
                                                                                 int map);
     } // namespace ktmbot::gameplay::survival

@@ -401,7 +401,8 @@ struct RecipeDef {
 // không tính). Hồi sinh "về thành" (lựa chọn 1) ở map thường đưa về một điểm ngẫu nhiên trong danh sách này, cho
 // MỌI map, không theo map chết (KT_TCPHandler_Revive.cs:120-156, GetPlayerDefaultRelivePos :283-289; đọc file ở
 // KTGlobal.cs:2183). Ngoại lệ server tự xử lý: phụ bản (ReliveMapCode của KT_CopyScenes, chỉ cho lựa chọn 1),
-// Tống Kim, Môn phái chiến, và map có sự kiện (GameMapEventsManager.OnPlayerClickReliveButton).
+// Tống Kim, Môn phái chiến, và map có sự kiện (GameMapEventsManager.OnPlayerClickReliveButton). Nhân vật đã lưu điểm ở
+// Thủ Khố thì server có thể đưa về điểm đó, không có trong danh sách này (KiemTheMobile#381).
 struct RevivePoint { int map = 0; Point at; };
 
 // Contract hái vật (nhiệm vụ thu thập, TaskType 7). Một điểm thu thập đặt sẵn trên map: <GrowPoint> trong

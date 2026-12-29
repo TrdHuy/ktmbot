@@ -492,7 +492,8 @@ static std::shared_ptr<ktmbot::tests::FakeGameData> deadly_route(){
     d->villages={{6,{200,200}}};
     return d;
 }
-static void death_mid_move(bool journey){
+// home: map server đưa về khi hồi sinh. 6 là NewbieVillages, map khác là điểm người chơi đã lưu ở Thủ Khố (KiemTheMobile#381).
+static void death_mid_move(bool journey,int home=6){
     logs.str("");
     auto cfg=config();
     Driver d(deadly_route(),cfg,journey?R"({"stuck_recovery": true, "stuck_max_repaths": 2, "stuck_reload_timeout_ms": 15000,
@@ -519,29 +520,33 @@ static void death_mid_move(bool journey){
     check(d.brain->status().reason.find("brain")==std::string::npos,"không có lỗi bộ não");
     check(std::count_if(d.sent.begin(),d.sent.end(),[](const s::Frame& f){return f.command==50011;})==1,"Survival gửi hồi sinh về thành (50011)");
     check(d.started.back().capability_id!="b1.move","không đi tiếp khi đang chết");
-    // Server hồi sinh ở thôn 6 (NewbieVillages), bot vào vùng mới.
+    // Server chọn nơi hồi sinh, bot vào vùng mới.
     d.message(119,"monster_realive_data",{{1,{I(17)}},{2,{I(200)}},{3,{I(200)}},{4,{I(0)}},{5,{I(100)}},{6,{I(100)}},{7,{I(100)}},{8,{I(100)}}});
-    d.text(162,"17:6:200:200:0:0");
+    d.text(162,"17:"+std::to_string(home)+":200:200:0:0");
     for(int i=0;i<3&&d.sent.back().command!=123;++i)check(d.tick()!=c::TickResult::failed,"server đổi map hồi sinh");
     check(d.sent.back().command==123,"trả lời đổi map về thôn (123)");
-    d.message(123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(6)}},{4,{I(200)}},{5,{I(200)}},{6,{I(0)}},{7,{I(-1)}}});
+    d.message(123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(home)}},{4,{I(200)}},{5,{I(200)}},{6,{I(0)}},{7,{I(-1)}}});
     auto entry=d.brain->region_entry();
-    check(entry&&entry->destination_map==6,"chờ vào vùng ở thôn 6");
+    check(entry&&entry->destination_map==home,"chờ vào vùng ở nơi hồi sinh");
     auto* out=std::cout.rdbuf(logs.rdbuf());
     const bool entered=d.with_io([&](c::GameIo& io){return d.brain->region_entered(io);});
     std::cout.rdbuf(out);
-    check(entered,"hồi sinh xác nhận ở thôn 6");
+    check(entered,"hồi sinh xác nhận ở nơi server chọn");
     check(d.log().find("main-recovery=CONFIRMED kind=town-revive")!=std::string::npos,"Survival xác nhận hồi sinh");
     // Nhiệm vụ giao lại việc: đi lại tới map săn, tránh map 50 vừa chết.
     const auto before=d.sent.size();
     for(int i=0;i<6&&d.sent.size()==before;++i)check(d.tick()!=c::TickResult::failed,"sau hồi sinh săn tiếp");
     check(d.sent.size()>before&&d.sent.back().command==107,"đi lại tới map săn");
-    check(d.log().find("main-route=PLAN maps=6>51>52>35 legs=gate,gate,gate avoid=50 task=117")!=std::string::npos,"tránh map vừa chết khi còn đường khác");
+    check(d.log().find(home==6?"main-route=PLAN maps=6>51>52>35 legs=gate,gate,gate avoid=50 task=117":
+                                 "main-route=PLAN maps=51>52>35 legs=gate,gate avoid=50 task=117")!=std::string::npos,"tránh map vừa chết khi còn đường khác");
 }
 
 int main(){try{accept_hunt_and_turn_in();turn_in_with_worn_gear(92,true);turn_in_with_worn_gear(99,true);turn_in_with_worn_gear(100,false);sells_to_fit_reward();portal_region();
     for(auto loss:{PortalLoss::disconnect,PortalLoss::timeout})portal_lost_reply(loss);
     cast_pending_owns_slot();pending_pickup_blocks_hunt();silent_quest_steps();
     movement_pending_owns_slot();food_pending_owns_slot();recovery_pending_owns_slot();blocked_reasons();death_mid_move(false);death_mid_move(true);
+#ifdef KTMBOT_REVIVE_PLACE_CRITERIA
+    death_mid_move(false,51);   // đi tiếp từ nơi đã lưu
+#endif
     std::cout<<"s4-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"s4-brain=FAIL "<<e.what()<<"\n";return 1;}}

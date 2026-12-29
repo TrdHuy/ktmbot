@@ -32,7 +32,7 @@ static s::Schema schema(){
         {"c2_g_client_revive","int",{}},{"c2_g_sprite_change_action","int int int int long",{}},{"cs_spr_use_goods","int *int",{}},{"g2_c_show_revive_frame","text bool",{}},
         {"sprite_life_change_data","int int int int int int int",{}},
         {"monster_realive_data","int int int int int int int int",{}},
-        {"scmap_change","int int int int int int int uint",{}}});
+        {"scmap_change","int int int int int int int uint",{}},{"g2_c_move_speed_changed","int int",{}}});
     check(bool(out),"schema thử");return *out;
 }
 static c::ItemDef medicine(int id,int buff,std::vector<c::ItemEffect> effects){
@@ -451,5 +451,50 @@ int main(){try{
         h.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});
         check(can(h),"đang săn: mua được");
     }
+#ifdef KTMBOT_REVIVE_PLACE_CRITERIA
+    // Tiêu chí của contract nơi hồi sinh do server chọn (KiemTheMobile#381). NewbieVillages chỉ có thôn 6; điểm đã lưu nằm ở thôn 5.
+    const auto dead=[](int map){auto b=std::make_unique<Bot>(map,0);b->d->add_map(5).type="village";b->revive_frame();b->w.tick(*b->sv);
+        check(b->sent(50011),"chết thì gửi về thành");return b;};
+    const auto revived=[](Bot& b,I x,I y,I role=17){b.message(119,"monster_realive_data",{{1,{role}},{2,{x}},{3,{y}},{4,{I(0)}},{5,{I(12)}},
+        {6,{I(100)}},{7,{I(20)}},{8,{I(20)}}});};
+    const auto speed=[](Bot& b,I role=17){b.message(45019,"g2_c_move_speed_changed",{{1,{role}},{2,{I(12)}}});};
+    const auto moved=[](Bot& b,I map,I x,I y){b.message(123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{map}},{4,{x}},{5,{y}},{6,{I(0)}},{7,{I(-1)}}});};
+    const auto entered=[](Bot& b){return b.w.with([&](c::GameIo& io){return b.sv->region_entered(io);});};
+    const auto closed=[](Bot& b,const std::string& place){return b.w.finished.size()==1&&b.w.finished[0].first==c::RequestPhase::confirmed&&
+        b.w.finished[0].second.find(place)!=std::string::npos&&b.w.tick(*b.sv)!=c::TickResult::failed&&!b.sv->needs_control();};
+    {   // Về điểm đã lưu, không có trong NewbieVillages. 162 tới muộn hơn 119 một nhịp vẫn chờ, không coi là đã xong.
+        const auto b=dead(38);revived(*b,1580,2260);
+        check(b->w.tick(*b->sv)!=c::TickResult::failed&&b->w.finished.empty(),"mới có 119: chưa biết có đổi map không, chờ");
+        b->text(162,"17:5:1580:2260:0:0");speed(*b);
+        check(b->w.tick(*b->sv)!=c::TickResult::failed&&b->sent(123),"server đưa về thôn 5: trả lời 123");
+        moved(*b,5,1580,2260);const auto entry=b->sv->region_entry();
+        check(entry&&entry->destination_map==5&&entry->cause=="revive"&&entered(*b),"vào thôn 5: đúng lần hồi sinh đang chờ");
+        check(closed(*b,";to-map=5;to-x=1580;to-y=2260;"),"xác nhận, nhật ký ghi nơi về thật");
+    }
+    for(const auto& [map,x,y]:{std::tuple{5,1580,2260},std::tuple{6,7800,3400}}){   // sống lại tại map đang đứng: điểm đã lưu; server cũ
+        const auto b=dead(map);revived(*b,x,y);speed(*b,18);b->w.tick(*b->sv);
+        check(b->w.finished.empty(),"tốc độ của người khác không nói gì về mình");
+        speed(*b);b->w.tick(*b->sv);
+        check(closed(*b,";to-map="+std::to_string(map)+";to-x="+std::to_string(x)+";")&&!b->sent(123)&&!b->sv->region_entry(),"sống lại tại chỗ: không đổi map");
+    }
+    {   // Gói của người khác không phải của mình: bỏ qua, vẫn về thôn 5 được.
+        const auto b=dead(38);revived(*b,1,1,18);b->text(162,"18:6:7800:3400:0:0");
+        check(b->w.tick(*b->sv)!=c::TickResult::failed&&!b->sent(123)&&b->w.finished.empty(),"gói của người khác: bỏ qua");
+        revived(*b,1580,2260);b->text(162,"17:5:1580:2260:0:0");
+        check(b->w.tick(*b->sv)!=c::TickResult::failed&&b->sent(123),"gói của mình tới sau vẫn nhận");
+    }
+    // Gói không khớp nhau: dừng như trước, không trả lời đổi map.
+    const auto refused=[&](const char* why,const auto& packets){const auto b=dead(38);packets(*b);
+        check(b->w.tick(*b->sv)==c::TickResult::failed&&!b->sent(123)&&b->w.finished.back().first==c::RequestPhase::indeterminate,why);};
+    refused("162 trước 119",[&](Bot& b){b.text(162,"17:5:1580:2260:0:0");});
+    refused("119 hai lần",[&](Bot& b){revived(b,1580,2260);revived(b,1580,2260);});
+    refused("162 hai lần",[&](Bot& b){revived(b,1580,2260);b.text(162,"17:5:1580:2260:0:0");b.text(162,"17:5:1580:2260:0:0");});
+    for(const auto* text:{"17:999:1580:2260:0:0","17:5:1581:2260:0:0","17:5:1580:2261:0:0","17:38:1580:2260:0:0","17:5:1580:2260:1:0","17:5:1580:2260:0:1"})
+        refused(text,[&](Bot& b){revived(b,1580,2260);b.text(162,text);});   // map lạ, tọa độ khác, chính map đang đứng, hướng khác, cờ khác
+    for(const auto& [map,x]:{std::pair{6,1580},std::pair{5,1581}}){
+        const auto b=dead(38);revived(*b,1580,2260);b->text(162,"17:5:1580:2260:0:0");b->w.tick(*b->sv);moved(*b,map,x,2260);
+        check(!entered(*b)&&b->w.tick(*b->sv)==c::TickResult::failed,"123 khác nơi 162 đã báo: dừng");
+    }
+#endif
     std::cout<<"gameplay-survival=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-survival=FAIL "<<e.what()<<"\n";return 1;}}
