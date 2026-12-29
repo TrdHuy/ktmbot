@@ -55,10 +55,6 @@ endif()
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-judge-criteria-test tests/judge_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-judge-criteria-test PRIVATE ktmbot_gameplay)
-  # Thêm ca của contract ghép Huyền Tinh (KiemTheMobile#380); PR cài đặt bỏ cờ.
-  if(KTMBOT_COMPOSE_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-judge-criteria-test PRIVATE KTMBOT_COMPOSE_CRITERIA)
-  endif()
   add_test(NAME module_gameplay_judge_criteria COMMAND ktmbot-gameplay-judge-criteria-test)
 endif()
 # Tiêu chí xong của contract Hải Tặc cho bộ não.
