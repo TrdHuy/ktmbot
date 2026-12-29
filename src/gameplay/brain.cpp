@@ -153,7 +153,7 @@ public:
     void observe(const ktmcore::serialization::Frame&,const ktmcore::session::WorldEvent&,const GameIo&)override{}
     void interrupted(const contracts::FinishIntent&)override{}
     [[nodiscard]] CapabilityStatus status()const override{
-        return refused_?CapabilityStatus{false,"đang đi hạ trùm cùng đội, còn thức ăn"}:buyer_.status();
+        return refused_?CapabilityStatus{false,"đang đi cùng đội, còn thức ăn"}:buyer_.status();
     }
 };
 
@@ -415,9 +415,10 @@ public:
     }
     // Hoạt động đang bật có hẹn với đội (KiemTheMobile#318), đi trước activity_order; cái đang chạy được giữ. Rỗng: không có hẹn.
     [[nodiscard]] std::string expected(const GameIo& io)const{
-        std::string out;
-        for(const auto& id:ranked_)if(const auto* a=activity_by_id(id);a&&a->meeting(io)&&(out.empty()||id==activity_))out=id;
-        return out;
+        std::string out,open;
+        for(const auto& id:ranked_)if(const auto* a=activity_by_id(id);a&&a->unfinished(io)&&open.empty())open=id;
+        for(const auto& id:ranked_)if(const auto* a=activity_by_id(id);a&&a->meeting(io)&&(open.empty()||!a->helping(io))&&(out.empty()||id==activity_))out=id;
+        return out.empty()?open:out;
     }
     Activity* running()const{return activity_by_id(activity_);}
     // Hết việc thì farm: chỉ khi code đã bật và khóa activity_train bật.
@@ -548,7 +549,7 @@ public:
         {   // Sống sót biết việc của hoạt động đang chạy (không có thì của chính tuyến như trước).
             const auto* r=running();survival_->set_focus((r?r:main_quest_.get())->focus());
         }
-        supply_buyer_->hold=main_squad_->view(io).in_team&&fed(io);
+        supply_buyer_->hold=in_own_team(io)&&fed(io);
         // Sống sót luôn trước, nhưng không cắt ngang một hành động đang chờ server của con khác.
         if(survival_->status().busy||!busy_except(survival_.get())){
             const auto r=survival_->tick(io);
