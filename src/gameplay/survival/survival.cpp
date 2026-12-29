@@ -32,6 +32,12 @@ std::int64_t in_bag(const ktmcore::session::World& world,int item){
         if(cell(row,2)==item&&cell(row,7)==0&&cell(row,3,-1)<0)n+=std::max<std::int64_t>(cell(row,9),0);
     return n;
 }
+// Túi còn ô trống không (RoleData 25 là số ô; đồ đang mặc không chiếm ô).
+bool has_room(const ktmcore::session::World& world){
+    std::int64_t used=0;
+    for(const auto& row:world.goods.storage.rows(0))if(cell(row,7)==0&&cell(row,3,-1)<0)++used;
+    return used<world.character.role.number(25);
+}
 using contracts::BehaviorConfig;
 // Map được ngồi hồi: MapType của map thuộc khóa sit_map_types (thay danh sách thành, thôn, phái viết cứng). Map đánh
 // quái mặc định không ngồi: thuốc lo phần đó.
@@ -63,6 +69,7 @@ class Reflexes final : public Survival {
     std::uint64_t rest_until_=0;   // đang nghỉ ở thành vì chết nhiều (#308), tới lúc này; 0 là không nghỉ
     bool buying_=false,control_=false,failed_=false;
     std::uint64_t sequence_=0,next_=0,supply_retry_at_=0;
+    bool supply_full_=false;   // lần mua gần nhất hỏng lúc túi hết sạch ô: có ô ngay ở chỗ bán thì được mua lại một lần (#380)
     unsigned food_misses_=0;std::uint64_t food_retry_at_=0;   // số lần ăn liên tiếp server không làm; lúc được ăn lại
     // Lệnh ăn đã đóng vì hết hạn mà server có thể còn làm muộn: chưa ăn món nào nữa tới khi biết chắc (#283).
     std::optional<FoodUse> late_food_;std::uint64_t late_rest_=0;
@@ -214,11 +221,12 @@ class Reflexes final : public Survival {
     bool pays_silver()const{return config_->choice("food_money")=="bound_then_silver";}
     // Chỗ rẻ nhất bán item mà bot đủ tiền mua ít nhất một: bỏ món hạn chế và đổi vật phẩm; bạc khóa, thêm bạc thường khi được phép
     // (đơn giá sau giảm chia nguyên như ShopManager.cs:310-311).
-    std::optional<contracts::ShopOffer> cheapest(const ktmcore::state::Entity& role,int item)const{
+    // map khác 0: chỉ xét chỗ bán ở map đó.
+    std::optional<contracts::ShopOffer> cheapest(const ktmcore::state::Entity& role,int item,int map=0)const{
         const bool silver=pays_silver();
         std::optional<contracts::ShopOffer> best;std::int64_t best_unit=0;
         for(const auto& o:data_->offers(item)){
-            if(o.restricted||o.barter_item!=0||o.price<=0)continue;
+            if(o.restricted||o.barter_item!=0||o.price<=0||(map&&o.map!=map))continue;
             const bool bound=o.currency=="bound_silver";
             if(!bound&&!(silver&&o.currency=="silver"))continue;
             const std::int64_t unit=unit_price(o);
@@ -256,22 +264,22 @@ class Reflexes final : public Survival {
                             pays_silver(),"supply task="+task()};
     }
     // Thức ăn đang thiếu (#308): đếm món tốt nhất đang mua được và món không kém nó; món yếu hơn không tính, nên vừa đủ cấp cho món mới là
-    // thiếu. Không mua được món nào (hết tiền, không ai bán, Buyer vừa từ chối vì không tới được chỗ bán) thì đếm mọi món dùng được.
+    // thiếu. Không mua được món nào (hết tiền, không ai bán, Buyer vừa từ chối vì không tới được chỗ bán: can_buy sai) thì đếm mọi món dùng được.
     struct FoodGap {std::optional<Pick> pick;int batch=0;};
-    std::optional<FoodGap> food_gap(const ktmcore::session::World& world,std::uint64_t now)const{
+    std::optional<FoodGap> food_gap(const ktmcore::session::World& world,bool can_buy)const{
         if(!config_->flag("food_buy"))return {};
         const auto& role=world.character.role;const auto foods=usable(int(role.number(12)),int(role.number(5)),true);
         if(foods.empty())return {};
-        FoodGap out;if(now>=supply_retry_at_)out.pick=choose(role,foods,true);
+        FoodGap out;if(can_buy)out.pick=choose(role,foods,true);
         std::int64_t held=0;for(const auto* c:foods)if(!out.pick||c->per_tick>=out.pick->per_tick)held+=in_bag(world,c->item);
         if(held>=key("food_min")||held>=key("food_batch"))return {};
         out.batch=int(key("food_batch")-held);return out;
     }
     // supply_need của đường cũ: thức ăn tốt nhất ít hơn food_min thì mua cho túi có food_batch phần; mỗi loại bình
     // đang bật ngưỡng dùng được ít hơn potion_min thì mua cho đủ potion_stock bình. quiet: chỉ hỏi, không ghi log.
-    std::optional<PurchaseGoal> supply_need(const ktmcore::session::World& world,std::uint64_t now,bool quiet=false)const{
+    std::optional<PurchaseGoal> supply_need(const ktmcore::session::World& world,bool quiet)const{
         const auto& role=world.character.role;const int map=int(role.number(12)),level=int(role.number(5));
-        if(const auto gap=food_gap(world,now))if(auto goal=restock(world,gap->pick,gap->batch,"food",quiet))return goal;
+        if(const auto gap=food_gap(world,true))if(auto goal=restock(world,gap->pick,gap->batch,"food",quiet))return goal;
         // Contract nội lực: từng loại bình đang bật ngưỡng (máu: potion_hp_percent, nội lực: potion_mp_percent) tính riêng
         // số bình, cùng potion_min và potion_stock.
         auto potion=[&](int resource,bool wanted,const char* what)->std::optional<PurchaseGoal>{
@@ -284,6 +292,21 @@ class Reflexes final : public Survival {
         };
         if(auto goal=potion(0,key("potion_hp_percent")>0,"potion"))return goal;
         return potion(1,key("potion_mp_percent")>0,"mana potion");
+    }
+    // Lần mua được làm lúc này. Vừa hỏng thì chờ supply_retry_ms, trừ khi hỏng vì túi hết ô mà nay có ô và map đang đứng có bán món cần
+    // (#380): mua ở ngay map này, dù supply_need chọn chỗ bán ở map khác.
+    std::optional<PurchaseGoal> to_buy(const ktmcore::session::World& world,std::uint64_t now,bool quiet=false)const{
+        if(now>=supply_retry_at_)return supply_need(world,quiet);
+        if(!supply_full_||!has_room(world))return {};
+        auto need=supply_need(world,true);
+        const auto& role=world.character.role;const int map=int(role.number(12));
+        if(!need||need->offer.map==map)return need;
+        const auto offer=cheapest(role,need->offer.item,map);
+        if(!offer)return {};
+        return restock(world,Pick{*offer,unit_price(*offer)},int(need->count-in_bag(world,offer->item)),"supply",true);
+    }
+    void supply_failed(const ktmcore::session::World* world,std::uint64_t now){
+        supply_retry_at_=now+ms("supply_retry_ms");supply_full_=world&&!has_room(*world);
     }
     // Server tải lại túi, đổi map hoặc im lặng tới hết hạn (KiemTheMobile#283: server bỏ lệnh dùng vật phẩm mà không báo khi nhân
     // vật bị khống chế): đóng ý định theo túi và buff của server, rồi survival tính lại ở nhịp sau. Đã ăn: confirmed. Tới hạn mà
@@ -404,7 +427,7 @@ class Reflexes final : public Survival {
         const auto r=buyer_.tick(io);
         if(r==TickResult::failed){fail("purchase: "+buyer_.status().reason);return TickResult::failed;}
         // Buyer bỏ lần mua (idle: cửa hàng im lặng): như bị từ chối, chờ supply_retry_ms rồi mới mua lại.
-        if(r==TickResult::idle)supply_retry_at_=io.now_ms+ms("supply_retry_ms");
+        if(r==TickResult::idle)supply_failed(io.view.server_state,io.now_ms);
         if(r==TickResult::done||r==TickResult::idle){buying_=false;return TickResult::working;}
         return TickResult::working;
     }
@@ -485,10 +508,11 @@ class Reflexes final : public Survival {
             }
         }
         // supply_only_when_hunting: chỉ mua bổ sung khi đang săn cho nhiệm vụ chưa đủ tiến độ; tắt thì mua khi thiếu.
-        if((hunting()||!config_->flag("supply_only_when_hunting"))&&now>=supply_retry_at_)if(auto need=supply_need(world,now)){
+        if(hunting()||!config_->flag("supply_only_when_hunting"))if(auto need=to_buy(world,now)){
+            supply_full_=false;   // mỗi lần hỏng chỉ được mua lại sớm một lần
             if(!buyer_.buy(*need)){
                 // Buyer từ chối (đang bận, không tới được NPC): thử lại sau supply_retry_ms, không giữ quyền điều khiển.
-                block("purchase refused: "+buyer_.status().reason);supply_retry_at_=now+ms("supply_retry_ms");return TickResult::idle;
+                block("purchase refused: "+buyer_.status().reason);supply_failed(&world,now);return TickResult::idle;
             }
             std::cout<<"main-supply=QUEUED task="<<task()<<" item="<<need->offer.item<<" npc="<<need->offer.npc
                      <<" count="<<need->count<<"\n"<<std::flush;
@@ -584,7 +608,7 @@ public:
         const auto& world=*io.view.server_state;const auto& role=world.character.role;
         const int map=int(role.number(12)),level=int(role.number(5));
         auto held=[&](const std::vector<const Consumable*>& v){std::int64_t n=0;for(const auto* c:v)n+=in_bag(world,c->item);return n;};
-        if(food_gap(world,io.now_ms))return true;
+        if(food_gap(world,io.now_ms>=supply_retry_at_||to_buy(world,io.now_ms,true)))return true;
         auto potion=[&](int resource,bool wanted){
             if(!wanted||!config_->flag("potion")||key("potion_stock")<=0)return false;
             const auto v=usable(map,level,false,resource);
@@ -596,8 +620,8 @@ public:
     // KiemTheMobile#298: cùng luật với lúc mua thật (đủ tiền cho cả lần mua, supply_only_when_hunting, chờ sau khi Buyer từ chối). Nói mua
     // được mà thật ra không đi mua thì bộ não chờ mãi, không bao giờ coi là đã nâng hết cỡ.
     [[nodiscard]] bool can_restock(const GameIo& io)const override{
-        return supplies_short(io)&&io.now_ms>=supply_retry_at_&&(hunting()||!config_->flag("supply_only_when_hunting"))&&
-               supply_need(*io.view.server_state,io.now_ms,true).has_value();
+        return supplies_short(io)&&(hunting()||!config_->flag("supply_only_when_hunting"))&&
+               to_buy(*io.view.server_state,io.now_ms,true).has_value();
     }
     TickResult tick(GameIo& io)override{
         food_server_.tick(io.receiver);potion_.server_tick(io.receiver);

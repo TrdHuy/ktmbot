@@ -148,7 +148,7 @@ Tiêu chí xong nằm ở test bộ não `module_gameplay_mount_brain`.
 
 ## Túi vừa có ô thì mua luôn (contract KiemTheMobile#380)
 
-Chưa cài đặt (cờ `KTMBOT_COMPOSE_HUNGRY_CRITERIA`). Lần mua bị từ chối hoặc bỏ lúc túi hết sạch ô, rồi túi có ô trống khi bot đang đứng ở map có bán món cần: mua luôn, không chờ hết
+Đã cài đặt. Lần mua bị từ chối hoặc bỏ lúc túi hết sạch ô, rồi túi có ô trống khi bot đang đứng ở map có bán món cần: mua luôn, không chờ hết
 `supply_retry_ms`. Ô trống thường có nhờ Outfitter bán đồ thừa hoặc ghép Huyền Tinh trong cùng chuyến. Được một lần cho mỗi lần hỏng; hỏng vì lý do khác, hoặc đang ở map không bán,
 thì chờ như cũ. `can_restock` theo cùng luật. Vì sao: 175, 29/12/2026, `kttcd55374` bốn lần tới tiệm tay không (19:54–20:04), vì bán xong thì đã quay ra bãi nhặt đầy lại.
 

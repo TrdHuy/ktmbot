@@ -409,7 +409,7 @@ bạc khóa hoặc có viên khóa.
 1. `enhance` bật, túi còn ít hơn `sell_free_slots` ô trống. Không thêm khóa config.
 2. Bước `enhance` tới lượt mà không cường hóa được món nào và không mua được Huyền Tinh. Cường hóa được thì luôn cường hóa trước.
 3. `crystals_to_compose` có kết quả. Tiền công theo luật tiền của bước `enhance`: chỉ tiền dư sau `buy_gear_reserve`, bạc khóa trước, không bao giờ dùng đồng.
-   **Chưa cài đặt** (cờ `KTMBOT_COMPOSE_HUNGRY_CRITERIA`): túi hết sạch ô trống thì `supplies_short` không khóa tiền công, vì không ghép thì không có ô để mua thức ăn (175,
+   Đã cài đặt: túi hết sạch ô trống thì `supplies_short` không khóa tiền công, vì không ghép thì không có ô để mua thức ăn (175,
    29/12/2026: `ktb01d764f1` có 400.885 bạc khóa mà không trả phí 460). Khoản giữ và món đang chờ vẫn trừ như cũ. Còn ô trống, hoặc `OutfitSignals::appointment` đúng, thì vẫn khóa.
    Cường hóa vẫn bị khóa, nên lúc này bot ghép cả khi đá đã đủ để cường hóa.
 4. Dã Luyện Đại Sư trong tầm của bước `enhance` (đang có dịp, hoặc đứng cùng map). **Túi hết sạch ô trống** thì không cần dịp: đi luôn, trong `buy_gear_max_hops` chặng.
