@@ -361,6 +361,25 @@ Chỉ khi `HuntGoal::elite` bật; mọi mục tiêu khác vẫn không bao gi�
 
 Tiêu chí xong: `tests/area_test.cpp` (CTest `module_gameplay_combat_area`), danh sách ở `activities/AGENTS.md`.
 
+### Đánh trong phụ bản (contract KiemTheMobile#387)
+
+`Monsters.xml` của các map ải rỗng, nên `GameData::spawns` không có quái phụ bản. Người gọi đưa chỗ quái đứng qua `HuntGoal::areas`.
+
+- `areas` khác rỗng: Hunter dùng các chỗ đó thay cho `GameData::spawns`. Rỗng thì mọi thứ như cũ.
+- Chỉ đánh ở map đang đứng. `map` khác map đang đứng, hoặc không chỗ nào đi được, thì `hunt` trả false khi `special`, còn đang săn thì đứng yên và nói lý do.
+  Không bao giờ tự đi sang map khác.
+- Đổi `areas` mà vẫn mục tiêu đó: tìm quái lại từ chỗ mới, giữ số con đã hạ.
+- Server đưa bot sang map khác lúc đang chờ kết quả đòn: đóng ý định `indeterminate` rồi `rejected` (`outcome=unknown`), ghi `main-hunt=MOVED`, đánh tiếp được. Không
+  gửi lại đòn, không tính vào `hunt_reject_limit`. Mục tiêu không có `areas` vẫn theo luật cũ.
+
+`boss_rate()` (`boss_meter.hpp`): máu mỗi giây do riêng bot gây ra, đọc từ 45014 có nguồn là bot.
+
+- Quái được tính: `MonsterSpawn::ordinary` sai ở map đang đứng, hoặc trùm (trường 17 của `MonsterData` là 3) của mục tiêu có `areas`. Quái ải thường, Tinh Anh, Thủ Lĩnh không tính.
+- Một mình hay theo đội, thắng hay thua đều đo. Đòn của đồng đội không tính. Độc còn trừ máu sau khi bot chết không tính.
+- Đổi con, hoặc nghỉ quá 10 giây, thì đo đoạn mới. Đoạn chưa đủ `hunt_probe_ms` thì giữ số cũ. Phiên mới vẫn giữ số cũ.
+
+Test: `tests/ground_test.cpp` (`module_gameplay_combat_ground`); mọi ải dễ của config thật: `tests/ground_real_config_test.cpp`.
+
 ## Kiểm nội lực trước khi ra đòn (contract nội lực)
 
 Ca chạy thật (PR #81, nghiệm thu config hành vi, bot `ktb01d764f1`): tắt "Tự ăn" với `potion_mp_percent = 0`, nội lực
