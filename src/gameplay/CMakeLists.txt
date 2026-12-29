@@ -49,10 +49,6 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-item-timeout-test tests/item_timeout_test.cpp)
   target_link_libraries(ktmbot-gameplay-item-timeout-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_item_timeout COMMAND ktmbot-gameplay-item-timeout-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
-  # Thêm ca của contract "Không ăn, uống thừa dù một món"; PR cài đặt bỏ cờ.
-  if(KTMBOT_NO_EXTRA_ITEM_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-item-timeout-test PRIVATE KTMBOT_NO_EXTRA_ITEM_CRITERIA)
-  endif()
 endif()
 # Tiêu chí xong của contract thao tác treo (KiemTheMobile#250). PR cài đặt đã bỏ cờ
 # KTMBOT_RECONCILE_CRITERIA, chạy ở mọi lần build.
@@ -76,8 +72,4 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-mount-gift-test tests/mount_gift_test.cpp)
   target_link_libraries(ktmbot-gameplay-mount-gift-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_mount_gift COMMAND ktmbot-gameplay-mount-gift-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
-endif()
-# Luật Hải Tặc và đội hạ trùm (KiemTheMobile#363, #318): ca tiêu chí bật khi có code; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_PIRATE_RULES_CRITERIA)
-  target_compile_definitions(ktmbot-gameplay-boss-party-sim-test PRIVATE KTMBOT_PIRATE_RULES_CRITERIA)
 endif()

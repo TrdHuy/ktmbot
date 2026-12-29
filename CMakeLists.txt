@@ -29,8 +29,6 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
-# Tiêu chí xong của contract không ăn, uống thừa dù một món (KiemTheMobile#283, src/gameplay/survival/AGENTS.md).
-option(KTMBOT_NO_EXTRA_ITEM_CRITERIA "Build test tiêu chí của contract không ăn, uống thừa dù một món" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
@@ -39,8 +37,6 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 # Gốc (worker_app.cpp) nạp GameData (libs/gametypes) rồi đưa vào worker.
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
-
-option(KTMBOT_PIRATE_RULES_CRITERIA "Build test tiêu chí của contract luật Hải Tặc và đội hạ trùm (KiemTheMobile#363, #318; PR cài đặt)" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")

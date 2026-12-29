@@ -80,6 +80,7 @@ private:
         std::set<int> ahead;                    // trùm mà đội trưởng nhường giữa trận dù đội đang hạ kịp: không phải thua
         std::set<std::int64_t> spent;           // các con đã đánh dở: thành viên không vào lại khi máu nó còn đang giảm
         std::vector<Cast> casts;                // chiêu của đội trưởng trong kSettledMs gần nhất, tính từ sau trận trước của mình
+        std::map<std::int64_t,std::vector<Cast>> mates;   // như casts, của từng đồng đội: đội trưởng xem ai còn đánh con khác
         std::uint64_t ended_at=0;               // lúc trận trước của mình xong
         std::set<int> felled;                   // trùm đội đã hạ trong lượt đội trưởng này mà nhiệm vụ chỉ cần một con
     };
@@ -95,11 +96,16 @@ private:
     [[nodiscard]] bool losing(std::int64_t actor,std::uint64_t now)const;   // đang có người đánh
     [[nodiscard]] bool quiet(const Mob& mob,std::uint64_t now)const;        // chắc là không ai đánh
     [[nodiscard]] std::optional<Mob> pick(const World& world,int monster,std::uint64_t now)const;   // con đội trưởng nhắm
-    void note_cast(const ktmcore::session::WorldEvent& ev,std::int64_t me,std::uint64_t now);
+    void note_cast(const ktmcore::session::WorldEvent& ev,const World& world,std::int64_t me,std::uint64_t now);
     [[nodiscard]] static bool faces(const Cast& cast,contracts::Point mob);
+    // Các con đang mất máu từ lúc loạt chiêu này ra, ở cạnh người ra chiêu.
+    [[nodiscard]] std::vector<std::pair<int,Mob>> struck(const World& world,const std::vector<Cast>& casts,std::uint64_t now)const;
+    // Chỉ giữ con nằm trước mặt nhiều chiêu nhất; trả số chiêu đó.
+    static std::ptrdiff_t aimed(std::vector<std::pair<int,Mob>>& mobs,const std::vector<Cast>& casts);
+    [[nodiscard]] bool elsewhere(const World& world,std::int64_t mate,std::int64_t boss,std::uint64_t now)const;   // đang đánh con khác
     [[nodiscard]] std::vector<std::pair<int,Mob>> leader_mobs(const World& world,std::uint64_t now);   // mã quái, con: đội trưởng đang đánh
     [[nodiscard]] bool leader_moved_on(const World& world,const Fight& f,std::uint64_t now);
-    void ended(std::uint64_t now){trip_.casts.clear();trip_.ended_at=now;}
+    void ended(std::uint64_t now){trip_.casts.clear();trip_.mates.clear();trip_.ended_at=now;}
     [[nodiscard]] double pace_of(const Fight& f,std::uint64_t now)const;    // tốc độ mất máu của trận; 0: chưa đo được
     [[nodiscard]] Leader leader_of(const GameIo& io,const SquadView& squad)const;
     [[nodiscard]] double own_rate(const TooStrong& fight)const;

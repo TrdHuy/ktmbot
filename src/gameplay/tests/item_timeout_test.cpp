@@ -104,6 +104,7 @@ struct Rig {
     std::uint64_t stall=0;                             // tới lúc này server chưa xử lý gói nào
     std::deque<std::pair<int,s::Bytes>> inbox;         // server xử lý lần lượt: gói sau chờ gói trước xong
     bool lose_packets=false;unsigned sorts=0,lose_sorts=0,lost_sorts=0;   // đường truyền nghẽn: server làm xong mà mọi gói báo bị bỏ; số lần được hỏi cả túi, số lần trả lời bị bỏ
+    bool lose_count=false;std::vector<std::uint64_t> asks;   // chỉ mất gói trừ món (131), hiệu ứng vẫn tới; lúc server nhận từng lần hỏi cả túi
     bool lose_pings=false;std::uint64_t beat=0;unsigned pings=0;   // không trả lời ping nữa; nhịp tim 60 giây; số ping đã trả lời
     std::vector<std::uint64_t> uses;unsigned dropped=0,eaten=0,refused=0;bool lose_receipts=false;
     std::string open;Log closed,receipts;              // nhật ký như Store: một ý định chưa đóng mỗi lúc
@@ -180,7 +181,7 @@ struct Rig {
             write_bag(I(sorts));
             return;
         }
-        feed(131,s::encode_direct(std::array<std::int32_t,8>{0,3,int(db),-1,0,int(left),item+int(sorts),0}));
+        if(!lose_count)feed(131,s::encode_direct(std::array<std::int32_t,8>{0,3,int(db),-1,0,int(left),item+int(sorts),0}));
         if(item==food)message(45015,"g2_c_sprite_buff",{{1,n(17)},{2,n(food_buff)},{4,n(1)},{5,n(food_ms)},{6,n(1)},{7,n(1)}});
         else message(166,"sprite_life_change_data",{{1,n(17)},{2,n(90)},{3,n(100)},{4,n(100)},{5,n(100)},{6,n(100)},{7,n(100)}});
     }
@@ -197,6 +198,7 @@ struct Rig {
             const bool soon=click&&now-click<500;
             if(command==237){                               // ProcessSpriteResetBagCmd: chung mốc 500 ms với dùng vật phẩm
                 check(body==s::Bytes{'1','7'},"gói 237 mang mã nhân vật");
+                asks.push_back(now);
                 if(soon)continue;
                 click=now;if(lose_sorts){--lose_sorts;++lost_sorts;continue;}
                 send_bag();continue;
@@ -336,8 +338,7 @@ int main(int argc,char** argv){try{
         check(deaf.uses.size()>=2&&deaf.bag[mana]==3&&std::count(deaf.closed.begin(),deaf.closed.end(),"confirmed")==0,"server bỏ mãi: "+std::to_string(deaf.uses.size()));
         const auto before=deaf.hunt->ticks;deaf.run(5000);check(deaf.hunt->ticks>before,"vẫn đánh");
     }
-#ifdef KTMBOT_NO_EXTRA_ITEM_CRITERIA
-    // Contract "Không ăn, uống thừa dù một món" (AGENTS.md survival). PR cài đặt bỏ cờ.
+    // Contract "Không ăn, uống thừa dù một món" (AGENTS.md survival).
     {   // Mất gói trừ túi và gói hiệu ứng: hỏi lại cả túi rồi mới kết luận. Đã ăn thì no tới hết thời gian của món.
         Rig r({{food,5}});r.lose_packets=true;r.until_use(1);r.run(3000);r.lose_packets=false;
         const auto before=r.hunt->ticks;r.run(40000);
@@ -387,7 +388,44 @@ int main(int argc,char** argv){try{
         check(r.eaten==1&&r.uses.size()==1,"trả nhân vật: chưa uống bình thứ hai");
         r.receiver.world.character.role.set(16,20);r.run(4500);check(r.uses.size()==1,"bình muộn còn tác dụng");
     }
-#endif
+    // Ca của PR cài đặt.
+    {   // Chỉ mất gói trừ món, hiệu ứng vẫn tới: trước đây lần ăn sau thấy số món không khớp rồi bộ não dừng hẳn.
+        Rig r({{food,5}});r.lose_count=true;r.until_use(1);r.run(3000);r.lose_count=false;r.run(20000);
+        check(r.sorts==1&&r.asks.size()==1&&r.uses.size()==1,"mất 131: hỏi cả túi một lần");
+        for(auto& [tag,value]:r.receiver.world.character.role.fields)if(tag==36)value=s::Value{s::List{}};
+        r.run(5000);   // hiệu ứng thật hết: theo hiệu ứng thật, không nhịn thêm
+        check(r.uses.size()==2&&r.eaten==2&&r.bag[food]==3&&r.closed.back()=="confirmed","ăn tiếp được, số món khớp lại");
+        r.quiet("mất 131");
+        Rig b({{bottle,3}},R"("food_eat":false)");b.receiver.world.character.role.set(16,20);b.lose_count=true;b.until_use(1);b.run(3000);b.lose_count=false;
+        for(int i=0;i<800&&!b.sorts;++i)b.run(50);
+        b.run(6000);b.receiver.world.character.role.set(16,20);b.run(3000);
+        check(b.sorts==1&&b.uses.size()==2&&b.eaten==2&&b.bag[bottle]==1&&b.closed.back()=="confirmed","bình mất 131: uống tiếp được");
+    }
+    {   // Không bao giờ có trả lời: không ăn, hỏi thưa dần, vẫn đánh, vẫn uống bình khi máu thấp.
+        Rig r({{food,5},{bottle,5}});r.lose_packets=true;r.lose_sorts=1000000;r.until_use(1);r.run(3000);r.lose_packets=false;
+        const auto before=r.hunt->ticks;r.run(600000);
+        check(r.sorts==0&&r.eaten==1&&r.uses.size()==1,"không có trả lời: không ăn thêm");
+        check(r.asks.size()>=5&&r.asks.size()<=20,"hỏi có giới hạn: "+std::to_string(r.asks.size()));
+        for(std::size_t i=1;i<r.asks.size();++i)check(r.asks[i]-r.asks[i-1]>=3000*i,"lần hỏi sau cách xa hơn");
+        check(r.hunt->ticks-before>600000/50*9/10,"vẫn đánh: "+std::to_string(r.hunt->ticks-before));
+        r.receiver.world.character.role.set(16,20);r.run(3000);
+        check(r.uses.size()==2&&r.bag[bottle]==4&&r.closed.back()=="confirmed","máu thấp vẫn uống bình");
+        r.quiet("không có trả lời");
+        const auto used=r.uses.size();r.lose_sorts=0;r.run(120000);
+        check(r.sorts==1&&r.uses.size()==used,"có trả lời thì thôi hỏi, vẫn nhớ là đang no");
+    }
+    {   // Chưa biết bình nội lực đã uống chưa thì chỉ không uống bình nội lực; máu thấp vẫn uống bình máu.
+        Rig r({{mana,3},{bottle,3}},R"("food_eat":false,"potion_mp_percent":50)");r.receiver.world.character.role.set(18,20);
+        r.lose_packets=true;r.lose_sorts=1000000;r.until_use(1);r.run(3200);r.lose_packets=false;
+        r.receiver.world.character.role.set(16,20);r.run(3000);
+        check(r.bag[mana]==2&&r.bag[bottle]==2,"bình máu không bị lệnh nội lực chặn");
+    }
+    for(std::uint64_t slow:{5000,9000}){   // Lệnh ăn làm muộn có tác dụng đúng lúc đang chờ một bình: không phải biên nhận mâu thuẫn.
+        Rig r({{food,5},{bottle,5}});r.slow_ms=slow;r.until_use(1);r.run(3200);
+        r.receiver.world.character.role.set(16,20);r.run(slow+20000);
+        check(r.bag[food]==4&&r.eaten>=2&&r.eaten<=5,"ăn muộn lúc chờ bình "+std::to_string(slow)+": ăn "+std::to_string(5-r.bag[food]));
+        r.quiet("ăn muộn lúc chờ bình");
+    }
     std::cout.rdbuf(old);
     std::cout<<"gameplay-item-timeout=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-item-timeout=FAIL "<<e.what()<<"\n";return 1;}}

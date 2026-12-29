@@ -104,10 +104,10 @@ public:
     void bag_rewritten(std::uint64_t now){rewritten_=true;rewritten_at_=now;}
     // Server giữ MỘT mốc click cho cả hội thoại và vật phẩm (KPlayer.LastClickDialog): trả lời hội thoại NPC
     // (50006, KT_TCPHandler_NPCAndItem.cs:345-350), hội thoại vật phẩm (50031, :505-510) và dùng vật phẩm (160, :660-668)
-    // đều ghi mốc đó, và gói đến sớm hơn DialogClickDelay/ItemClickDelay (500 ms, KTGlobal.cs:300, 305) bị bỏ im lặng.
+    // và sắp xếp túi (237, ProcessSpriteResetBagCmd) đều ghi mốc đó, và gói đến sớm hơn DialogClickDelay/ItemClickDelay (500 ms, KTGlobal.cs:300, 305) bị bỏ im lặng.
     // Ca 175 ngày 24/12/2026: nhận nhiệm vụ 137 (50006) rồi ăn 128 (160) sau 418 ms, server bỏ gói ăn, ý định
-    // b4.food.use hết hạn và bot bị khóa. Vì vậy mọi gói đã gửi trong ba loại này đều ghi nhịp chung.
-    void sent(int command,std::uint64_t now){if(command==50006||command==50031||command==160){just_sent_=true;hold(now);}}
+    // b4.food.use hết hạn và bot bị khóa. Vì vậy mọi gói đã gửi trong các loại này đều ghi nhịp chung.
+    void sent(int command,std::uint64_t now){if(command==50006||command==50031||command==160||command==237){just_sent_=true;hold(now);}}
     // Đầu mỗi nhịp: gói gửi ở nhịp trước chắc chắn đã rời máy trước lúc này (xem GoodsGap::tick).
     void tick(std::uint64_t now){control_.tick(now);if(std::exchange(just_sent_,false))hold(now);}
     void session_bound(){rewritten_=false;rewritten_at_=0;control_={};}

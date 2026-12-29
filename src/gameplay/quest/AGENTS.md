@@ -440,6 +440,10 @@ Cài đặt: Hunter đứng yên ngoài map đích và nêu lý do suốt 10 gi�
 cạnh bot 10 giây mà không thấy lúc nó chết thì cũng là `STOLEN`, ghi `evidence=gone`. Thua khi thiếu
 số đo thì theo bảng ở mục "Tính sức theo trận đã thua".
 
+Cài đặt trận và sức (KiemTheMobile#363): `Fight`, `Loss`, `Power` ở `pirate_fight.hpp`; mọi chỗ cần `dps` gọi `expected_dps` trong `pirate.cpp`. Cả đội chết thì
+trận tính tới lúc người cuối ngã, không gồm 10 giây chờ kết luận. Đang chờ nhau mà hải tặc giết một người thì ghi `DOWN`, không phải thua. Bot trúng
+đòn rồi sống sót sang map khác quá 10 giây thì bỏ trận dở, để chết ở đó không bị tính là thua hải tặc.
+
 Cài đặt tới được hay không (KiemTheMobile#363): chỗ tập hợp và `Hunter::hunt` cùng dùng bãi của `GameData::spawns`, đã là chỗ hải tặc hiện ra thật
 (`libs/gametypes/src/AGENTS.md`, "Chỗ quái không thường hiện ra"). Không bãi nào đánh được thì không đi tập hợp mà về hủy ngay lúc nhận. Hunter
 từ chối thì lý do được nhớ tới lúc hủy xong hoặc tạm thôi, để bot không quay lại giữa đường. Hải tặc có thể hiện ra ở nhiều chỗ thì chờ nhau ngoài
@@ -687,6 +691,8 @@ Tiêu chí xong: `../tests/boss_party_sim_test.cpp` (ba bot với chính tuyến
 `tests/boss_party_criteria_test.cpp` (`module_gameplay_quest_boss_party`), có cả ca `STOLEN`, `MISSED`, `DOWN`, có người rời đội, hết giờ chuyến đi.
 Luật "đang ra chiêu vào con khác thì chưa có mặt": ca `busy_member` trong `boss_party_sim_test.cpp`, bật bằng `KTMBOT_PIRATE_RULES_CRITERIA`.
 Code: luật thuần ở `boss_party.cpp`, chuyến đi ở `boss_trip.cpp`, nối vào `main_quest.cpp`.
+"Đang ra chiêu vào con khác" là `BossTrip::elsewhere`, dùng chung `struck` và `aimed` với `leader_mobs`. "Không bỏ đi mua" là `SupplyBuyer` trong `../brain.cpp`,
+chỉ áp khi ở đội của chính tuyến.
 
 ## Contract dùng
 

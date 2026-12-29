@@ -67,6 +67,12 @@ class Reflexes final : public Survival {
     // Lệnh ăn đã đóng vì hết hạn mà server có thể còn làm muộn: chưa ăn món nào nữa tới khi biết chắc (#283).
     std::optional<FoodUse> late_food_;std::uint64_t late_rest_=0;
     ServerPassed food_server_;
+    BagQuery bag_;BagQuery::Need food_need_;   // hỏi lại cả túi khi gói báo trừ món có thể đã mất
+    // Đã thấy 45015 thêm hiệu ứng của món đang chờ (cả lệnh muộn).
+    bool food_effect_=false;
+    // Đã ăn mà không thấy hiệu ứng: coi là đang no tới lúc này. over: ăn đè, nên hiệu ứng cùng mã đang thấy là của món cũ.
+    struct Full {int buff=0;std::uint64_t until=0;bool over=false;};
+    std::optional<Full> full_;
     static constexpr std::uint64_t bag_rewrite_guard_ms=7000,bag_rewrite_overdue_ms=12000;
     std::uint64_t bag_bound_at_=0,bag_rewritten_at_=0;
     bool bag_rewritten_=false;
@@ -305,23 +311,56 @@ class Reflexes final : public Survival {
         std::cout<<"main-step=RECONCILED task="<<task()<<" kind=food consumed="<<*verdict
                  <<" reason="<<why<<"\n"<<std::flush;
         if(!*verdict){retry_food(now);return TickResult::working;}
-        note_eaten(food_->food.rule);food_.reset();food_misses_=0;next_=now+ms("decision_ms");last_block_.clear();
+        eaten(food_->food,*view.server_state,now);food_.reset();next_=now+ms("decision_ms");last_block_.clear();
         return TickResult::working;
+    }
+    // Hỏi cả túi như nút "Sắp xếp túi" của client; thân là mã nhân vật (KT_TCPHandler_NPCAndItem.cs, ProcessSpriteResetBagCmd).
+    // Server dùng chung mốc 500 ms với ăn, uống nên theo clicks_. true: đã có túi mới.
+    bool bag_known(BagQuery::Need& need,GameIo& io,const char* kind){
+        const auto now=io.now_ms;
+        if(bag_.known(need,now))return true;
+        if(!bag_.due(now)||!clicks_.ready(now)||!io.send)return false;
+        const auto role=std::to_string(io.view.session.role_id);
+        clicks_.note(now);bag_.asked(now,ms("reply_ms"));
+        const bool sent=io.send(237,{reinterpret_cast<const std::uint8_t*>(role.data()),role.size()});
+        std::cout<<"main-bag=ASK kind="<<kind<<" times="<<bag_.times()<<" sent="<<sent<<"\n"<<std::flush;
+        return false;
+    }
+    [[nodiscard]] static bool has_buff(const ktmcore::session::World& world,int buff){
+        for(const auto& b:ktmcore::state::effects(world.character.role,36))if(b.id==buff)return true;
+        return false;
+    }
+    // Biết chắc món đã được ăn.
+    void eaten(const FoodUse& use,const ktmcore::session::World& world,std::uint64_t now){
+        note_eaten(use.rule);food_misses_=0;full_.reset();
+        if(!food_effect_&&(use.replaces()||!has_buff(world,use.rule.buff)))
+            full_=Full{use.rule.buff,now+std::uint64_t(use.rule.duration_ms),use.replaces()};
+    }
+    // Coi như đang no. Thấy hiệu ứng thật (ở đây hoặc 45015) thì theo hiệu ứng thật.
+    bool assumed_full(const ktmcore::session::World& world,std::uint64_t now){
+        if(full_&&(now>=full_->until||(!full_->over&&has_buff(world,full_->buff))))full_.reset();
+        return full_.has_value();
     }
     // Lần đầu: ăn lại ngay khi biết server đã bỏ lệnh. Vẫn không được thì mỗi lần nghỉ thêm một reply_ms. Trong lúc chờ và nghỉ bot đánh tiếp.
     void retry_food(std::uint64_t now){
         if(food_->food.replaces())eaten_.reset();   // server không cho đè: buff đang có không như bot nghĩ, chờ nó hết
-        late_food_=std::move(food_->food);late_rest_=food_misses_++*ms("reply_ms");
+        late_food_=std::move(food_->food);food_need_.reset();late_rest_=food_misses_++*ms("reply_ms");
         food_.reset();next_=now+ms("decision_ms");last_block_.clear();
     }
-    // Còn chờ lệnh ăn muộn. Món bị trừ là đã ăn. Server đã đi qua mà món còn nguyên là lệnh bị bỏ, được ăn lại.
-    bool waiting_late_food(const contracts::CoreStateView& view,std::uint64_t now){
+    // Còn chờ lệnh ăn muộn. Món bị trừ là đã ăn. Server đã đi qua mà túi còn nguyên: hỏi cả túi rồi mới kết luận. Túi mới còn đúng món đó,
+    // đúng số lượng là lệnh bị bỏ, được ăn lại; mọi trường hợp khác là đã ăn.
+    bool waiting_late_food(GameIo& io){
         if(!late_food_)return false;
-        const auto used=late_food_->spent(*view.server_state);
-        if(used&&*used){note_eaten(late_food_->rule);food_misses_=0;}
-        else if(!food_server_.passed())return true;
+        const auto& world=*io.view.server_state;const auto now=io.now_ms;
+        if(world.transition.waiting())return true;
+        bool used=late_food_->spent(world).value_or(false);
+        if(!used){
+            if(!food_server_.passed()||!bag_known(food_need_,io,"food"))return true;
+            used=!late_food_->intact(world);
+        }
+        if(used)eaten(*late_food_,world,now);
         else food_retry_at_=now+late_rest_;
-        std::cout<<"main-step=LATE task="<<task()<<" kind=food consumed="<<(used&&*used)<<"\n"<<std::flush;
+        std::cout<<"main-step=LATE task="<<task()<<" kind=food consumed="<<used<<" effect="<<!full_<<"\n"<<std::flush;
         late_food_.reset();return false;
     }
     void note_eaten(const FoodRule& rule){
@@ -358,7 +397,7 @@ class Reflexes final : public Survival {
             fail("journal receipt rejected");return TickResult::failed;
         }
         std::cout<<"main-step=CONFIRMED task="<<task()<<" kind=food generation="<<view.session.connection_generation<<"\n"<<std::flush;
-        note_eaten(food_->food.rule);food_.reset();food_misses_=0;next_=now+ms("decision_ms");last_block_.clear();
+        eaten(food_->food,*view.server_state,now);food_.reset();next_=now+ms("decision_ms");last_block_.clear();
         return TickResult::working;
     }
     TickResult drive_buyer(GameIo& io){
@@ -376,7 +415,7 @@ class Reflexes final : public Survival {
         recovery_.limit_revives(config_->flag("revive"),int(key("revive_per_hour")));
         const auto& view=io.view;const auto now=io.now_ms;
         if(view.fresh_for(view.session)&&!contracts::same_authority(bound_,view.session)){
-            bound_=view.session;recovery_.rebound();food_planner_.reset();eaten_.reset();late_food_.reset();
+            bound_=view.session;recovery_.rebound();food_planner_.reset();eaten_.reset();late_food_.reset();full_.reset();bag_={};
             bag_bound_at_=now?now:1;bag_rewritten_=false;bag_rewritten_at_=0;
             for(const auto& c:consumables_)io.receiver.world.items.insert(c.item);
         }
@@ -438,7 +477,8 @@ class Reflexes final : public Survival {
             if(auto policy=potion_policy(world)){
                 potion_policy_=std::move(policy);
                 const auto action=potion_.tick(*potion_policy_,view,io.budget,io.schema,now,sequence_,io.start,potion_finish(io.finish,now,task()),
-                    [&](int command,std::span<const std::uint8_t> body){return send_item(now,command,body,io.send);},io.receiver);
+                    [&](int command,std::span<const std::uint8_t> body){return send_item(now,command,body,io.send);},io.receiver,
+                    [&](BagQuery::Need& need){return bag_known(need,io,"potion");});
                 if(potion_.failed()){fail(potion_.reason());return TickResult::failed;}
                 // Không có bình, đang có hiệu ứng hồi, chưa tới giờ: hoãn bình, không chặn việc khác.
                 if(action.admitted||potion_.active())return TickResult::working;
@@ -454,9 +494,10 @@ class Reflexes final : public Survival {
                      <<" count="<<need->count<<"\n"<<std::flush;
             buying_=true;return drive_buyer(io);
         }
+        const bool late=waiting_late_food(io);
         // Ăn giữ hiệu ứng hồi máu chỉ khi đang săn (như đường cũ).
         if(!hunting()||rest_until_)return TickResult::idle;
-        if(!waiting_late_food(view,now)&&config_->flag("food_eat")&&now>=food_retry_at_){
+        if(!late&&!assumed_full(world,now)&&config_->flag("food_eat")&&now>=food_retry_at_){
             auto policy=food_policy(world);
             if(!policy)return TickResult::idle;
             if(!item_click_ready(now)){block("waiting for shared source item-click gap before food");return TickResult::working;}
@@ -470,7 +511,7 @@ class Reflexes final : public Survival {
                 const auto before="task="+task()+";map="+std::to_string(map)+";"+food.use->before_fields();
                 auto packet=food.use->packet;
                 if(!io.start(request,before)){fail("food journal admission rejected");return TickResult::failed;}
-                food_=PendingFood{request,std::move(*food.use)};food_server_.arm(io.receiver);
+                food_=PendingFood{request,std::move(*food.use)};food_effect_=false;food_server_.arm(io.receiver);
                 if(!send_item(now,packet.command,packet.body,io.send)){
                     (void)food_unresolved(io.finish,"mainline lost receipt; no replay");fail("food send failed; no replay");return TickResult::failed;
                 }
@@ -479,6 +520,15 @@ class Reflexes final : public Survival {
             }
         }
         return TickResult::idle;
+    }
+    // 45015 của chính nhân vật. Từ đây trạng thái hiệu ứng trong World là thật, thôi coi như đang no.
+    void own_effect(int buff,bool on){
+        if(full_&&full_->buff==buff)full_.reset();
+        const auto* use=food_?&food_->food:late_food_?&*late_food_:nullptr;
+        if(!use||use->rule.buff!=buff||!on)return;
+        food_effect_=true;
+        // Lệnh ăn muộn vừa có tác dụng lúc đang chờ một bình: không phải biên nhận mâu thuẫn, bình đó đối chiếu theo túi.
+        if(!food_)potion_.resync("late food took effect during pending potion");
     }
     // Chết đủ revive_per_hour lần trong một giờ (#308): nghỉ ở chỗ hồi sinh tới khi số lần xuống dưới mức. true: đang nghỉ.
     bool resting(const GameIo& io){
@@ -506,6 +556,10 @@ public:
     void inherit(const Reflexes& old){
         bound_=old.bound_;revive_offer_=old.revive_offer_;recovery_.keep_limits(old.recovery_);
         bag_bound_at_=old.bag_bound_at_;bag_rewritten_at_=old.bag_rewritten_at_;bag_rewritten_=old.bag_rewritten_;
+        // Lệnh ăn, uống còn chờ và hiệu ứng món đã dùng (#283). bag_ thì không: trả lời của lần hỏi cũ không tính, bản này hỏi lại.
+        late_food_=old.food_?std::optional{old.food_->food}:old.late_food_;late_rest_=old.late_rest_;
+        food_misses_=old.food_misses_;food_retry_at_=old.food_retry_at_;food_server_=old.food_server_;
+        food_effect_=old.food_effect_;full_=old.full_;potion_.inherit(old.potion_);
         sequence_=old.sequence_;   // mã ý định không trùng trong một phiên
     }
     void end_rest(const GameIo& io)override{recovery_.end_sit(io.finish);}
@@ -560,7 +614,11 @@ public:
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         if(frame.command==23){food_server_.heart();potion_.server_heart();}
-        if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;bag_rewritten_at_=io.now_ms;}
+        if(frame.command==237&&ev.goods.reload){
+            bag_rewritten_=true;bag_rewritten_at_=io.now_ms;
+            if(bag_.answer())std::cout<<"main-bag=ANSWERED times="<<bag_.times()<<"\n"<<std::flush;
+        }
+        if(frame.command==45015&&ev.buff&&cell(ev.buff->event,1)==io.view.session.role_id)own_effect(int(cell(ev.buff->event,2)),cell(ev.buff->event,7)==1);
         // 50010 = CMD_KT_G2C_SHOWREVIVEFRAME (server chỉ gửi cho chính role đó); close_revival: core thấy máu dương
         // của chính role, hồi sinh (120) hay đổi map (123), như client đóng bảng hồi sinh.
         if(frame.command==50010)revive_offer_=io.view.session;
