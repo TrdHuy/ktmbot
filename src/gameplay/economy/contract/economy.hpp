@@ -314,6 +314,23 @@ struct EnhanceQuote { std::int64_t money = 0; int prob = 0; int true_prob = 0; }
 [[nodiscard]] std::optional<EnhanceQuote> enhance_quote(const ktmbot::contracts::GameData& data, int item, int forge,
                                                         const std::vector<int>& crystals);
 
+// ----- Ghép Huyền Tinh (KiemTheMobile#TICKET, AGENTS.md mục "Ghép Huyền Tinh") -----
+// Báo giá ghép các viên crystals (ItemID, có thể lặp) thành một viên, đúng ItemEnhance.ComposeItem (ItemEnhance.cs:808-893):
+//   total = tổng value; money = total / 10 (chia nguyên). low là Huyền Tinh thường (particular 1) cấp cao nhất có value <= total, high là viên
+//   trên nó một cấp. high_percent = (total - low.value) * 100 / (high.value - low.value), làm tròn gần nhất; còn lại ra low.
+// nullopt khi rỗng, có món không phải Huyền Tinh, money <= 0, hoặc không có low hay high (từ cấp cao nhất trở lên server không ghép).
+struct ComposeQuote { std::int64_t money = 0; int low = 0; int high = 0; int high_percent = 0; };
+[[nodiscard]] std::optional<ComposeQuote> compose_quote(const ktmbot::contracts::GameData& data, const std::vector<int>& crystals);
+
+// Các viên nên ghép thành một để trống ô túi nhiều nhất mà viên ra vẫn dùng được. bag: Huyền Tinh trong túi, mỗi dòng là một ô một viên
+// {db, ItemID}. step_cost: giá trị bước cường hóa rẻ nhất còn chờ, sau khi trừ tiền công (cost của enhance_quote).
+//  - Viên trần: Huyền Tinh thường (particular 1) cấp cao nhất mà một viên không vượt 120 % step_cost. Vượt thì server chê "quá nhiều".
+//  - Lấy từ viên value nhỏ, bằng nhau thì db nhỏ, chừng nào tổng còn NHỎ HƠN HẲN value của viên trần. Vì vậy viên ra không bao giờ lớn hơn viên trần.
+//  - Ít nhất hai viên và compose_quote phải có kết quả; không thì rỗng. Trả db theo thứ tự lấy.
+struct CrystalSlot { std::int64_t db = 0; int item = 0; };
+[[nodiscard]] std::vector<std::int64_t> crystals_to_compose(const ktmbot::contracts::GameData& data, const std::vector<CrystalSlot>& bag,
+                                                            double step_cost);
+
 // Một bước chế: chạy recipe times lần.
 // open khác 0 (khi đó recipe = 0): mở vật phẩm open times lần, theo ItemDef::opens (KiemTheMobile#331).
 struct CraftStep { int recipe = 0; int times = 0; int open = 0; };
