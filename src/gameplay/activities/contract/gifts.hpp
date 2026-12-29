@@ -13,6 +13,8 @@ enum class GiftPage : int { online = 541, login = 543, total = 553, level = 634 
 inline constexpr int kGiftFreeSlots = 10;
 // Quà online và quà đăng nhập vào túi sau khi server trả lời từng này ms (GetAwardByTime(7)).
 inline constexpr std::uint64_t kGiftDeliveryMs = 7000;
+// Túi vẫn thiếu ô mà chỉ số ô đổi: hai dòng gift=STATE của một trang cách nhau ít nhất từng này ms.
+inline constexpr std::uint64_t kGiftBagLogMs = 60000;
 
 // Đọc trả lời của gói nhận quà (page + 1): given là server đã ghi nhận mốc; bag_short là server nói rõ túi thiếu ô; refused là mọi lời từ
 // chối khác; malformed là thân gói không đúng dạng (không tính là trả lời).
@@ -25,6 +27,6 @@ struct OnlineStep { int step = 0; int seconds = 0; };
 [[nodiscard]] std::optional<std::uint64_t> next_online_ms(int online_seconds, int claimed_step, const std::vector<OnlineStep>& steps);
 
 // Người nhận quà. Không phải hoạt động, không xếp hạng, không đi đâu. tick chỉ được gọi khi không con nào khác bận; trả idle khi không có gì
-// để gửi. status().busy khi đang chờ trả lời một gói nhận quà.
+// để gửi. status().busy khi đang chờ trả lời một gói nhận quà; chết, bị đánh hay đổi map thì tick bỏ chờ ngay trong nhịp đó và trả idle.
 [[nodiscard]] std::unique_ptr<Capability> make_gifts();
 } // namespace ktmbot::gameplay::activities

@@ -5,6 +5,7 @@
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
+#include <sstream>
 
 namespace a = ktmbot::gameplay::activities;
 using t::check; using t::I;
@@ -38,7 +39,7 @@ static void timing() {
 struct Game {
     t::World w;
     std::unique_ptr<ktmbot::gameplay::Capability> gifts;
-    int seconds = 100, online = 0, days = 1, login = 0, total_days = 0, total = 0, level_flags = 0, level = 50, used = 0;
+    int seconds = 100, online = 0, days = 1, login = 0, total_days = 0, total = 0, level_flags = 0, level = 50, used = 0, hp = 100, map = 1;
     bool total_open = true, mute_claims = false, mute_pages = false;
     std::size_t seen = 0;
     std::vector<int> all;   // mọi gói bot gửi
@@ -59,7 +60,7 @@ struct Game {
         t::s::List goods;
         for (I i = 0; i < used; ++i)
             goods.push_back({t::s::Object{{1, {i + 1}}, {2, {I(700)}}, {3, {I(-1)}}, {7, {I(0)}}, {9, {I(1)}}, {11, {i}}}});
-        w.receiver.world.bind({{1, {I(17)}}, {4, {I(1)}}, {5, {I(level)}}, {12, {I(1)}}, {16, {I(100)}}, {17, {I(100)}}, {25, {I(100)}}, {27, {goods}}});
+        w.receiver.world.bind({{1, {I(17)}}, {4, {I(1)}}, {5, {I(level)}}, {12, {I(map)}}, {16, {I(hp)}}, {17, {I(100)}}, {25, {I(100)}}, {27, {goods}}});
     }
     void text(int command, const std::string& body) {
         t::s::Frame frame{command, t::s::Bytes(body.begin(), body.end())};
@@ -146,6 +147,37 @@ static void bag() {
     check(h.sent(544) == 1, "server nói thiếu ô: không gửi lại khi số ô chưa tăng");
 }
 
+// Số ô trong log khi túi thiếu ô: có free, need; đổi số ô liên tục thì không ghi dồn.
+static void bag_log() {
+    std::ostringstream text; auto* const old = std::cout.rdbuf(text.rdbuf());
+    struct Back { std::streambuf* old; ~Back() { std::cout.rdbuf(old); } } back{old};
+    const auto count = [&](const std::string& what) { int n = 0; const auto s = text.str(); for (auto i = s.find(what); i != s.npos; i = s.find(what, i + 1)) ++n; return n; };
+    Game g; g.login = 1; g.seconds = 5000; g.used = 94; g.role(); g.run(20000);
+    const std::string line = "gift=STATE page=online claimed=0 total=4 wait=bag next_ms=0 free=";
+    check(count(line + "6 need=10\n") == 1 && count(line) == 1, "túi thiếu ô: ghi số ô một lần");
+    for (int i = 0; i < 120; ++i) { g.used = 92 + i % 2; g.role(); g.run(1000); }
+    check(count(line) >= 2 && count(line) <= 3, "số ô đổi mỗi giây trong 120 giây: không ghi dồn, " + std::to_string(count(line)));
+    g.used = 0; g.role(); g.run(60000);
+    check(g.online == 4 && count("free=") == count("wait=bag"), "đủ ô thì nhận; free chỉ có khi wait=bag");
+}
+
+// Đang chờ trả lời mà chết, bị đánh, đổi map: bỏ chờ ngay, chờ reply_ms (15000), hỏi lại trang rồi mới nhận.
+static void let_go() {
+    for (const int why : {0, 1, 2}) {
+        const auto ca = ", ca " + std::to_string(why);
+        Game g; g.login = 1; g.total_days = 1; g.mute_claims = true;
+        for (int i = 0; i < 60 && !g.claims(); ++i) g.run(1000);
+        check(g.gifts->status().busy, "đang chờ trả lời" + ca);
+        if (why == 0) g.hp = 0; else if (why == 1) g.hp = 60; else g.map = 2;
+        g.role(); const int asked = g.sent(553); g.mute_claims = false;
+        g.run(1000);
+        check(!g.gifts->status().busy && g.w.finished == std::vector<P>({P::rejected}), "bỏ chờ ngay" + ca);
+        g.run(12000); check(g.sent(554) == 1 && g.sent(553) == asked, "chưa hết reply_ms: chưa hỏi, chưa nhận" + ca);
+        if (why == 0) { const auto all = g.all.size(); g.run(60000); check(g.all.size() == all, "đang chết: không gửi gì"); g.hp = 100; g.role(); }
+        g.run(30000); check(g.sent(553) > asked && g.sent(554) == 2 && g.total, "hỏi lại trang rồi nhận" + ca);
+    }
+}
+
 static void silent_and_new_day() {
     Game g; g.online = 4; g.total_days = 1; g.mute_claims = true; g.run(120000);
     check(g.sent(544) == 1 && g.sent(554) == 1, "im lặng: mỗi trang thôi sau một lần, trang khác vẫn nhận");
@@ -170,7 +202,7 @@ static void closed_level_break() {
 }
 
 int main() {
-    try { replies(); timing(); asks_first(); claims_all(); delivery_gap(); online_later(); bag(); silent_and_new_day(); closed_level_break(); }
+    try { replies(); timing(); asks_first(); claims_all(); delivery_gap(); online_later(); bag(); bag_log(); let_go(); silent_and_new_day(); closed_level_break(); }
     catch (const std::exception& e) { std::cerr << "gifts-criteria=FAIL " << e.what() << "\n"; return 1; }
     std::cout << "gifts-criteria=PASS " << t::checks << "\n"; return 0;
 }
