@@ -30,6 +30,11 @@ struct Data final : c::GameData {
         auto& m=maps[id];m.id=id;m.level=level;m.allow_attack=true;m.width=m.height=640;m.cols=m.rows=32;
         m.walkable.assign(32*32,1);m.type="city";m.team={true,true,true,true,true,true,true};return m;
     }
+    // Tầm đuổi (KiemTheMobile#322): mặc định 600 như dữ liệu server; seeks đặt riêng từng mã, số âm là mã không có trong danh mục.
+    std::map<int,int> seeks;
+    std::optional<int> seek_range(int m)const override{
+        const auto it=seeks.find(m);if(it==seeks.end())return 600;
+        return it->second<0?std::nullopt:std::optional<int>(it->second);}
     const std::string& source_sha()const override{return sha;}
     const c::MapInfo* map(int id)const override{auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
     std::vector<c::NpcSpot> npcs(int npc)const override{std::vector<c::NpcSpot> o;for(auto& n:npc_spots)if(n.npc==npc)o.push_back(n);return o;}
@@ -500,6 +505,18 @@ int main(){try{
         Rig r(data());train(r,125);for(int i=0;i<4;++i)(void)r.tick();
         check(r.squad.goals.empty(),"pirate_party tắt");
     }
+    // QA 175, 29/12/2026: bot chết, độc còn trên người hải tặc trừ thêm máu. Đòn muộn đó, lúc còn nằm chết hay lúc vừa sống lại mà chưa
+    // đổi map, không mở trận mới: chỉ một lần thua, và bot vẫn phải đổi hướng.
+    for(const bool revived:{true,false}){
+        Rig r(data(),on,8,205,200,active(77,6000,0));
+        const auto out=r.log([&]{r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();
+            r.hit(500,17,100,0);r.set(16,0);r.feed_event(106,{});r.now+=300;
+            if(revived)r.set(16,100);
+            r.hit(17,500,33,507167);r.now+=5000;r.set(16,100);(void)r.tick();});
+        const auto first=out.find("pirate=LOSE");
+        check(first!=std::string::npos&&out.find("pirate=LOSE",first+1)==std::string::npos&&has(out,"pirate=SEEK")&&!has(out,"pirate=RETRY"),
+              "đòn muộn sau khi chết: thua một lần, tìm đội, không đánh lại y như cũ\n"+out);
+    }
     {   // Thua một mình thì tìm đội; chỉ hủy nhiệm vụ cũ khi đội đã đủ người. Thành viên không bấm nhận.
         Rig r(data(),on,8,205,200,active(77,6000,0));(void)r.log([&]{r.die();});
         check(r.ready(),"thua một mình: tìm đội ngay trong giờ hẹn");
@@ -834,6 +851,17 @@ int main(){try{
         for(const auto& a:d->monsters[0].areas)
             check(std::hypot(r.mover.goals.back().at.x-a.at.x,r.mover.goals.back().at.y-a.at.y)>600+a.radius*1.41,"đứng ngoài tầm đuổi của chỗ ở x="+std::to_string(a.at.x));
     }
+#ifdef KTMBOT_SEEK_CRITERIA
+    // Tầm đuổi của từng con (KiemTheMobile#322): chờ nhau ngoài tầm của chính hải tặc đó, vẫn trong 1500 để tính là có mặt.
+    for(const auto& [seek,least,most]:{std::tuple{0,790,1201},{300,790,1201},{600,790,1201},{900,1090,1500},{5000,1490,1500}}){
+        auto d=data();auto& m=d->maps[88];m.width=m.height=5120;m.cols=m.rows=256;m.walkable.assign(256*256,1);
+        d->monsters[0].areas={{{2500,2500},100,1}};d->seeks[3003]=seek;
+        Rig r(d,on);(void)r.log([&]{outing(r,4,true);r.task_new(90,6000);for(int i=0;i<3;++i)(void)r.tick();});
+        check(!r.mover.goals.empty()&&r.mover.goals.back().map==88,"đi tập hợp");
+        const auto at=r.mover.goals.back().at;const double away=std::hypot(at.x-2500,at.y-2500);
+        check(away>=least&&away<=most,"tầm "+std::to_string(seek)+": chờ cách "+std::to_string(int(away)));
+    }
+#endif
     // ----- KiemTheMobile#363, QA 175, 29/12/2026: hủy nhiệm vụ cuối của ngày để nhận chung rồi mới thấy hết lượt -----
     // Mỗi ca chạy riêng, để một ca trượt không che ca khác.
     constexpr I day=86400000;int bad=0;

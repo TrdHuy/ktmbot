@@ -31,6 +31,12 @@ target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC 
 include(CTest)
 # Tiêu chí xong của contract nơi hồi sinh do server chọn (KiemTheMobile#381, src/gameplay/survival/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_REVIVE_PLACE_CRITERIA "Build ca tiêu chí của contract nơi hồi sinh do server chọn" OFF)
+# Tiêu chí của contract tầm đuổi của từng con quái (KiemTheMobile#322, src/gameplay/combat/AGENTS.md): thêm ca vào các test sẵn có.
+# PR cài đặt bỏ cờ này.
+option(KTMBOT_SEEK_CRITERIA "Build ca tiêu chí của contract tầm đuổi của từng con quái" OFF)
+if(KTMBOT_SEEK_CRITERIA)
+  add_compile_definitions(KTMBOT_SEEK_CRITERIA)
+endif()
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
@@ -40,6 +46,8 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
+# Tiêu chí xong của contract ghép Huyền Tinh (KiemTheMobile#380, src/gameplay/economy/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_COMPOSE_CRITERIA "Build test tiêu chí của contract ghép Huyền Tinh" OFF)
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")

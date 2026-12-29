@@ -44,6 +44,7 @@ struct Data final : c::GameData {
     std::vector<c::NpcSpot> npcs(int id)const override{if(id==2994)return {{56,2994,{1000,1000}}};return {};}
     std::vector<int> quests_of_kind(int kind)const override{std::vector<int> o;for(const auto& [id,q]:quests)if(q.kind==kind)o.push_back(id);return o;}
     const std::vector<c::Gate>& gates()const override{return none;}
+    std::optional<int> seek_range(int)const override{return 600;}   // KiemTheMobile#322: như dữ liệu server
     std::vector<c::MonsterSpawn> spawns(int id)const override{
         if(id==3003)return {{56,3003,55,"Hải tặc",false,{{{6000,1000},1,1}},507800}};
         if(id!=2204)return {};

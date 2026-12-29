@@ -40,8 +40,8 @@ static std::string monsters_on_map(int code) {
 
 static std::string monster_catalog(int code, const char* name) {
     return R"(<?xml version="1.0" encoding="utf-8"?><Config><Monsters>
-  <Monster ID=")" + std::to_string(code) + R"(" Name=")" + name + R"(" MonsterType="0" Level="5" />
-  <Monster ID="9001" Name="Boss" MonsterType="1" Level="9" />
+  <Monster ID=")" + std::to_string(code) + R"(" Name=")" + name + R"(" MonsterType="0" SeekRange="600" Level="5" />
+  <Monster ID="9001" Name="Boss" MonsterType="1" SeekRange="600" Level="9" />
 </Monsters></Config>)";
 }
 

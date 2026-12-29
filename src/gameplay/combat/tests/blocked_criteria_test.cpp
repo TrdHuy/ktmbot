@@ -47,10 +47,11 @@ struct Walker final : g::Mover {
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {walk||halt,""};}
 };
-std::shared_ptr<Data> field(bool single=false){   // single: chỉ có bãi đang đứng
+std::shared_ptr<Data> field(bool single=false,int seek=600){   // single: chỉ có bãi đang đứng
     auto d=std::make_shared<Data>();auto& m=d->add_map(38,10);
     m.width=8000;m.height=7200;m.cols=m.rows=512;m.walkable.assign(512*512,1);
     // Ba bãi của quái 2203 ở map 38 (MapConfig/zhendongmuyuan/Monsters.xml).
+    d->seeks[2203]=seek;
     d->monsters.push_back({38,2203,15,"Cường Tặc",true,{{{4114,4254},300,20},{{4780,3496},300,20},{{2715,3076},300,20}}});
     if(single)d->monsters.back().areas={{{2715,3076},300,20}};
     d->attack=c::AttackSkill{1,140,0};
@@ -68,15 +69,16 @@ struct Sim {
     struct Shot{I target,struck;int skill;Spot from;std::uint64_t at;};
     struct Dead{I id;Spot spot;std::uint64_t at;};std::vector<Dead> dead;
     std::vector<Shot> shots;std::size_t seen=0;I bullet=9000;
-    double leash=600;Spot home{2796,3097};bool returning=false,follows=true,lie=false;I power=56;std::uint64_t beat=0;
+    double leash=600;Spot home{2796,3097};bool returning=false,follows=true,lie=false,shield=false;I power=56;std::uint64_t beat=0;
     int dodges=0;   // chừng này đòn thường kế tiếp bị né
-    explicit Sim(const std::string& extra="",std::vector<int> learned={1,swing,bolt},bool single=false){
+    explicit Sim(const std::string& extra="",std::vector<int> learned={1,swing,bolt},bool single=false,int seek=600){
+        leash=seek;
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}},
             {"g2_c_create_bullet","int int int int int int int int float bool float int",{}},
             {"g2_c_bullet_explode","int int int int float int",{}}});
         check(bool(schema),"schema thử");w.schema=*schema;m.w=&w;
-        h=g::combat::make_hunter(field(single),{m});h->set_behavior_config(fixture::behavior("{\"build_branch\":1"+extra+"}"));
+        h=g::combat::make_hunter(field(single,seek),{m});h->set_behavior_config(fixture::behavior("{\"build_branch\":1"+extra+"}"));
         w.bind(38,2762,3049,{},12,10);
         auto& role=w.receiver.world.character.role;
         s::List rows;for(int id:learned)rows.push_back(s::Value{s::Object{{2,{I(id)}},{3,{I(1)}}}});
@@ -113,6 +115,7 @@ struct Sim {
     }
     I struck(int skill,I target){
         const Spot from=m.at(),aim=where(target);
+        if(shield)return elite;   // con chắn hứng mọi đòn
         if(skill!=bolt)return target;
         if(lie&&gap(from,where(elite))<=60)return elite;
         const double length=gap(from,aim);I first=0;double best=1e9;
@@ -464,12 +467,37 @@ void configured(){   // hunt_blocked_limit chỉnh được, đọc ở mỗi qu
     }
 }
 }
+#ifdef KTMBOT_SEEK_CRITERIA
+// ----- Tầm đuổi của từng con (KiemTheMobile#322, AGENTS.md mục cùng tên) -----
+void seek_leave(){   // Dời ra ngoài tầm của chính con chắn: tầm ngắn thì gần, tầm dài thì xa.
+    for(const int seek:{300,900}){
+        Sim f("",{1,swing,bolt},false,seek);
+        for(I k=0;k<4;++k){f.mob(700+k,{3230+30*double(k),3330+40*double(k)},615);f.mob(710+k,{3900+30*double(k),3500+40*double(k)},615);}
+        CHECK(f.until([&]{return !f.m.goals.empty();},30),"dời");
+        const Spot to{double(f.m.goals[0].at.x),double(f.m.goals[0].at.y)};const double away=gap(to,f.where(elite));
+        CHECK(away>=seek+58&&(seek>600||away<658),"tầm "+std::to_string(seek)+": dời cách "+std::to_string(int(away)));
+        const auto n=f.hits();CHECK(f.until([&]{return f.hits()>=n+20;},120)&&f.longest_blocked()<=6,"thoát, đánh trúng đều");
+    }
+}
+void seek_still(){   // Tầm 0: con chắn không đuổi theo. Bước ra khỏi nó là đánh được, không coi là hết chỗ.
+    Sim f("",{1,swing,bolt},false,0);
+    CHECK(f.until([&]{return f.hits()>=20;},120)&&!f.logged("main-hunt=STUCK")&&!f.logged("main-hunt=REST"),"đánh trúng đều");
+}
+void seek_shut(){   // Tầm 0 mà đánh mãi không trúng: chỗ bị bỏ vẫn rộng 600, bot thôi săn chứ không quay lại đúng chỗ đó mãi.
+    Sim f("",{1,bolt},true,0);f.shield=true;
+    CHECK(f.until([&]{return f.logged("main-hunt=REST");},300)&&f.count("main-hunt=STUCK")==1&&f.resting(),"thôi săn sau một lần bỏ chỗ");
+}
+#endif
 int main(){
     std::ostringstream bad;
     for(const auto& [name,run]:std::initializer_list<std::pair<const char*,void(*)()>>{
         {"ticket_case",ticket_case},{"far_home",far_home},{"in_front",in_front},{"once",once},{"cornered",cornered},
         {"whiff_434",whiff_434},{"other_field",other_field},{"whiff_1147",whiff_1147},{"rare_hits",rare_hits},{"main_skill_back",main_skill_back},{"relentless",relentless},
-        {"free_again",free_again},{"killable",killable},{"alternating",alternating},{"near_left",near_left},{"configured",configured}})
+        {"free_again",free_again},{"killable",killable},{"alternating",alternating},{"near_left",near_left},{"configured",configured},
+#ifdef KTMBOT_SEEK_CRITERIA
+        {"seek_leave",seek_leave},{"seek_still",seek_still},{"seek_shut",seek_shut},
+#endif
+        })
         try{run();}catch(const std::exception& e){bad<<"combat-blocked=FAIL "<<name<<": "<<e.what()<<"\n";}
     if(!bad.str().empty()){std::cerr<<bad.str();return 1;}
     std::cout<<"combat-blocked=PASS checks="<<checks<<"\n";return 0;

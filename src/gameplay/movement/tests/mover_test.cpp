@@ -255,8 +255,34 @@ static void detour(){
     const auto only=g::movement::safer_journey(Grid(8200,7400,cells),{{{3526,5200},741}},{1727,5200},{6034,5200},100000,64);
     check(only.path&&only.path->size()==2,"không có đường vòng thì đi đường cũ");
 }
+#ifdef KTMBOT_SEEK_CRITERIA
+// Tầm đuổi của từng con (KiemTheMobile#322, AGENTS.md "Đi vòng quái tự đánh"). Từ cổng (1727, 4661): đường thẳng tới (6500, 6300) cách hải tặc
+// 3002 là 413, tới bãi (6034, 5313) là 773, tới (5325, 6769) là 0. Vùng né rộng bằng tầm cộng 141 (góc của vùng xuất hiện).
+static void seek_detour(){
+    const auto detours=[](int seek,int x,int y){
+        auto d=std::make_shared<Data>();auto& map=d->add_map(87);map.width=8200;map.height=7400;map.cols=map.rows=512;map.walkable.assign(512*512,1);
+        d->monsters.push_back({87,3002,55,"Hải tặc",false,{{{3526,5715},100,1}}});
+        d->monsters.push_back({87,2132,55,"Quái thường",true,{{{6034,5313},300,20}}});d->seeks={{3002,seek},{2132,700}};
+        World w;auto schema=s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}}});check(bool(schema),"schema");w.schema=*schema;
+        w.receiver.context.active=true;w.bind(87,1727,4661,{},55);auto m=mover(d);
+        m->set_behavior_config(fixture::behavior(R"({"move_wait_ms":10000,"search_limit":100000,"max_waypoints":64,"stuck_recovery":false})"));Log log;
+        check(m->go({87,{x,y},0,"x"}),"nhận đích");w.tick(*m);
+        const auto text=log.text.str();const auto at=text.find(" total=");
+        check(at!=std::string::npos,"có đường đi\n"+text+m->status().reason);
+        return std::stod(text.substr(at+7))>std::hypot(x-1727,y-4661)+20;};
+    check(detours(600,6500,6300)&&!detours(600,6034,5313),"tầm 600: né và không né như nay");
+    check(!detours(200,6500,6300),"tầm 200: đường thẳng đã ở ngoài tầm");
+    check(detours(900,6034,5313),"tầm 900: né cả đường mà tầm 600 không phải né");
+    check(!detours(0,6500,6300)&&!detours(0,5325,6769),"tầm 0: không có vùng né, kể cả khi đường đi qua đúng chỗ nó đứng");
+    check(!detours(2000000000,6500,6300),"tầm phủ cả map: đi đường thường, không đứng yên");
+    check(detours(-1,6034,5313),"mã không có trong danh mục: lấy tầm xa nhất trong các quái của map (700)");
+}
+#endif
 int main(){try{
     detour();
+#ifdef KTMBOT_SEEK_CRITERIA
+    seek_detour();
+#endif
     walk_disconnect();
     admission_guards();
     {

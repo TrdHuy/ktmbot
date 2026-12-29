@@ -51,6 +51,7 @@ struct Data final : c::GameData {
     }
     const std::vector<c::Gate>& gates()const override{return none;}
     std::vector<c::MonsterSpawn> spawns(int m)const override{return m==kBoss?std::vector{boss}:m==kNext?std::vector{next}:m==kTrash?std::vector{trash}:m==kPirate?std::vector{sea}:std::vector<c::MonsterSpawn>{};}
+    std::optional<int> seek_range(int)const override{return 600;}   // KiemTheMobile#322: như dữ liệu server
     std::vector<c::MonsterSpawn> map_spawns(int m)const override{return m==kMap?std::vector{boss,next,trash,sea}:std::vector<c::MonsterSpawn>{};}
     const c::AttackSkill* basic_attack()const override{return &attack;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
