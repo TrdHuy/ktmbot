@@ -260,7 +260,7 @@ int main(){try{
         b.squad->interrupted([](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;});
         check(!b.squad->status().busy&&!b.view().in_team,"phiên mới không nhận vơ đội cũ");
     }
-#ifdef KTMBOT_PIRATE_RULES_CRITERIA
+    // Phần KTMBOT_PIRATE_RULES_CRITERIA mà AGENTS.md nhắc tới: nay luôn chạy.
     // ----- Thấy đội còn chỗ thì chờ được mời trước (contract KiemTheMobile#318). social_retry_ms của test là 10 giây, mỗi nhịp 0,6 giây. -----
     {   // Mình có ID nhỏ nhất vẫn chờ. Được mời thì vào, không lập đội thứ hai.
         Bot b;b.r.stand(20,55,5,20);b.r.stand(21,55);b.run(10);check(b.r.count(50017)==0,"thấy đội còn chỗ: chờ mời");
@@ -275,6 +275,5 @@ int main(){try{
         Bot full;for(I id=20;id<26;++id)full.r.stand(id,55,5,20);full.r.stand(30,55);full.run(1);check(full.r.count(50017)==1,"đội đã đủ 6: lập ngay");
         Bot high;high.r.stand(20,65,5,20);high.r.stand(30,55);high.run(1);check(high.r.count(50017)==1,"đội khác khoảng cấp: lập ngay");
     }
-#endif
     std::cout<<"gameplay-social-squad=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-social-squad=FAIL "<<e.what()<<"\n";return 1;}}

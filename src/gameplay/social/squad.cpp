@@ -28,12 +28,12 @@ public:
         if (config_->choice("party_mode") != "off") return refuse("party_mode khác off: người vận hành đang tự quản đội");
         if (goal.map <= 0 || goal.min_level <= 0 || goal.max_level < goal.min_level)
             return refuse("việc gom đội thiếu map hoặc khoảng cấp");
-        if (!goal_ || goal_->why != goal.why || goal_->map != goal.map) { waiting_since_ = 0; yielded_.clear(); }
+        if (!goal_ || goal_->why != goal.why || goal_->map != goal.map) { waiting_since_ = open_team_since_ = 0; yielded_.clear(); }
         goal_ = goal;
         tag_ = goal.why;
         return true;
     }
-    void leave() override { goal_.reset(); promote_ = 0; invites_.clear(); waiting_since_ = 0; yielded_.clear(); }
+    void leave() override { goal_.reset(); promote_ = 0; invites_.clear(); waiting_since_ = open_team_since_ = 0; yielded_.clear(); }
 
     // Không có GameIo ở đây: xét theo bảng đội của nhịp gần nhất, nhịp gửi xét lại.
     bool promote(std::int64_t role) override {
@@ -189,6 +189,13 @@ private:
             return send(io, 50018, ktmcore::protocol::team_request(ktmcore::protocol::TeamOp::accept, invite.sender, invite.team),
                         "accept", invite.sender, invite.team, "ACCEPT");
         }
+        // Đội còn chỗ đang thấy: chờ được mời trước, kể cả khi mình có ID nhỏ nhất (KiemTheMobile#318).
+        std::map<std::int64_t, std::size_t> sizes;
+        for (const auto& [id, p] : peers) if (p && !alone(*p)) ++sizes[p->number(34)];
+        const bool room = std::any_of(peers.begin(), peers.end(), [&](const auto& x) {
+            return fits(x.second.get()) && leads(x.first, *x.second) && sizes[x.second->number(34)] < kMaxSize;
+        });
+        if (room && !open_team_since_) open_team_since_ = std::max<std::uint64_t>(io.now_ms, 1);
         bool anyone = false, smaller = false;
         for (const auto& [id, p] : peers) {
             if (!fits(p.get())) continue;
@@ -199,6 +206,7 @@ private:
         if (!waiting_since_) waiting_since_ = io.now_ms;
         // Có người ID nhỏ hơn thì chờ họ mời; quá social_retry_ms thì tự lập, vì đó có thể chỉ là người qua đường.
         if (smaller && io.now_ms - waiting_since_ < retry_ms()) return idle("chờ người có ID nhỏ hơn mời");
+        if (room && io.now_ms - open_team_since_ < retry_ms()) return idle("chờ đội còn chỗ mời");
         if (!map.team.create || !due("create", 0, io.now_ms)) return idle("");
         asked_create_ = true;
         return send(io, 50017, ktmcore::protocol::team_request(ktmcore::protocol::TeamOp::create, 0, -1), "create", 0, -1, "CREATE");
@@ -258,7 +266,7 @@ private:
     std::int64_t promote_ = 0, me_ = 0;            // người sắp được nhường đội trưởng; bảng đội của nhịp gần nhất cho promote()
     std::set<std::int64_t> members_;
     bool leading_ = false, may_promote_ = false;
-    std::uint64_t waiting_since_ = 0, sequence_ = 0;
+    std::uint64_t waiting_since_ = 0, open_team_since_ = 0, sequence_ = 0;
     std::string reason_;
 };
 } // namespace
