@@ -569,7 +569,9 @@ class Pirate final : public DailyQuest {
             // Gói đủ tiến độ có thể tới trước gói đòn cuối: trận đã ghi thắng rồi, đòn đó không mở trận mới.
             const bool counts=h.amount>0&&q&&(fight_||!complete(*q,*current()));
             if(is_boss(h.target)){
-                if(h.source==me&&counts){
+                // Đã thua mà chưa quyết đánh lại: độc còn trên người hải tặc vẫn trừ máu sau khi bot chết. Đòn đó không mở trận mới, không thì bot
+                // coi như đang đánh dở một mình và quay lại y như cũ (KiemTheMobile#363, 175, 29/12/2026).
+                if(h.source==me&&counts&&!retry_due_){
                     open(h.target,h.hp+h.amount);
                     if(!fight_->dealt&&!outing_.engaged){
                         solo_db_=current()->db_id;

@@ -500,6 +500,18 @@ int main(){try{
         Rig r(data());train(r,125);for(int i=0;i<4;++i)(void)r.tick();
         check(r.squad.goals.empty(),"pirate_party tắt");
     }
+    // QA 175, 29/12/2026: bot chết, độc còn trên người hải tặc trừ thêm máu. Đòn muộn đó, lúc còn nằm chết hay lúc vừa sống lại mà chưa
+    // đổi map, không mở trận mới: chỉ một lần thua, và bot vẫn phải đổi hướng.
+    for(const bool revived:{true,false}){
+        Rig r(data(),on,8,205,200,active(77,6000,0));
+        const auto out=r.log([&]{r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);(void)r.tick();
+            r.hit(500,17,100,0);r.set(16,0);r.feed_event(106,{});r.now+=300;
+            if(revived)r.set(16,100);
+            r.hit(17,500,33,507167);r.now+=5000;r.set(16,100);(void)r.tick();});
+        const auto first=out.find("pirate=LOSE");
+        check(first!=std::string::npos&&out.find("pirate=LOSE",first+1)==std::string::npos&&has(out,"pirate=SEEK")&&!has(out,"pirate=RETRY"),
+              "đòn muộn sau khi chết: thua một lần, tìm đội, không đánh lại y như cũ\n"+out);
+    }
     {   // Thua một mình thì tìm đội; chỉ hủy nhiệm vụ cũ khi đội đã đủ người. Thành viên không bấm nhận.
         Rig r(data(),on,8,205,200,active(77,6000,0));(void)r.log([&]{r.die();});
         check(r.ready(),"thua một mình: tìm đội ngay trong giờ hẹn");
