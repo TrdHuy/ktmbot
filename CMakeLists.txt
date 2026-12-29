@@ -44,7 +44,7 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
-# Tiêu chí xong của contract ghép Huyền Tinh (KiemTheMobile#TICKET, src/gameplay/economy/AGENTS.md); PR cài đặt bỏ cờ.
+# Tiêu chí xong của contract ghép Huyền Tinh (KiemTheMobile#380, src/gameplay/economy/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_COMPOSE_CRITERIA "Build test tiêu chí của contract ghép Huyền Tinh" OFF)
 # Tiêu chí xong của contract đội trưởng Hải Tặc quyết số người và ba luật đi kèm (KiemTheMobile#363, src/gameplay/quest/AGENTS.md).
 option(KTMBOT_PIRATE_TEAM_CRITERIA "Build test tiêu chí của contract đội trưởng Hải Tặc quyết số người" OFF)

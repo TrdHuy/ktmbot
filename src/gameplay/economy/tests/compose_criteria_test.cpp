@@ -1,4 +1,4 @@
-// Tiêu chí xong của contract ghép Huyền Tinh (KiemTheMobile#TICKET, economy/AGENTS.md mục "Ghép Huyền Tinh"). Giá trị Huyền Tinh, bảng cường hóa
+// Tiêu chí xong của contract ghép Huyền Tinh (KiemTheMobile#380, economy/AGENTS.md mục "Ghép Huyền Tinh"). Giá trị Huyền Tinh, bảng cường hóa
 // và túi chép từ config server và DB của QA 175 ngày 29/12/2026; mã trong test không phải danh sách bot dùng.
 #include "../contract/economy.hpp"
 #include "b4_fakes.hpp"

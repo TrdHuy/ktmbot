@@ -314,7 +314,7 @@ struct EnhanceQuote { std::int64_t money = 0; int prob = 0; int true_prob = 0; }
 [[nodiscard]] std::optional<EnhanceQuote> enhance_quote(const ktmbot::contracts::GameData& data, int item, int forge,
                                                         const std::vector<int>& crystals);
 
-// ----- Ghép Huyền Tinh (KiemTheMobile#TICKET, AGENTS.md mục "Ghép Huyền Tinh") -----
+// ----- Ghép Huyền Tinh (KiemTheMobile#380, AGENTS.md mục "Ghép Huyền Tinh") -----
 // Báo giá ghép các viên crystals (ItemID, có thể lặp) thành một viên, đúng ItemEnhance.ComposeItem (ItemEnhance.cs:808-893):
 //   total = tổng value; money = total / 10 (chia nguyên). low là Huyền Tinh thường (particular 1) cấp cao nhất có value <= total, high là viên
 //   trên nó một cấp. high_percent = (total - low.value) * 100 / (high.value - low.value), làm tròn gần nhất; còn lại ra low.

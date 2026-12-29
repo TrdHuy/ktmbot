@@ -115,7 +115,7 @@ int main() {
          {.bag = {{20, 5, 1, 3, 1}, {30, 8, 1}, {31, 8, 1}}}, P::indeterminate},
         {"cường hóa, ý định cũ thiếu khóa", "economy.enhance", "db=20;item=5;forge=1;stones=2;money-type=0", {.bag = {{20, 5, 1, 3, 1}}}, P::indeterminate},
 #ifdef KTMBOT_COMPOSE_CRITERIA
-        // Ghép Huyền Tinh (KiemTheMobile#TICKET)
+        // Ghép Huyền Tinh (KiemTheMobile#380)
         {"đã ghép", "economy.compose", "stones=2;money-type=0;before-balance=1020;stone-dbs=30|31", {.bag = {{40, 8, 1}}}, P::confirmed},
         {"chưa ghép", "economy.compose", "stones=2;money-type=0;before-balance=1000;stone-dbs=30|31", {.bag = {{30, 8, 1}, {31, 8, 1}}}, P::rejected},
         {"ghép: mất tiền còn đá", "economy.compose", "stones=2;money-type=0;before-balance=1020;stone-dbs=30|31", {.bag = {{30, 8, 1}, {31, 8, 1}}}, P::indeterminate},

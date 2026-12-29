@@ -390,7 +390,7 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE
 
 Tiêu chí xong: phần "quái quá sức" trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
 
-## Ghép Huyền Tinh (contract KiemTheMobile#TICKET)
+## Ghép Huyền Tinh (contract KiemTheMobile#380)
 
 Chưa cài đặt.
 
@@ -536,7 +536,7 @@ thao tác treo"). Các khóa đang có giữ nguyên tên và nghĩa.
 | `economy.buy` | `money-type` | 0 bạc khóa, 1 bạc thường: ví của `before-balance` |
 | `economy.sell` | `money-type`, `gain` | Ví nhận tiền; số tiền tối thiểu server phải cộng |
 | `economy.enhance` | `before-balance`, `stone-dbs` | Số dư ví `money-type`; mã các viên Huyền Tinh bỏ vào, cách nhau bằng `|` |
-| `economy.compose` | `money-type`, `before-balance`, `stone-dbs` | Như `economy.enhance`, cho các viên đem ghép (KiemTheMobile#TICKET) |
+| `economy.compose` | `money-type`, `before-balance`, `stone-dbs` | Như `economy.enhance`, cho các viên đem ghép (KiemTheMobile#380) |
 | `economy.craft` | `materials` | `<item>*<số món trong túi trước khi chế>`, cách nhau bằng `|`, đủ mọi nguyên liệu của công thức |
 | `economy.drink` | `item`, `before-count`, `gather`, `make` | Bình đang uống, số bình trước khi uống, hai số điểm trước khi uống |
 | `economy.open` | `item`, `before-count`, `got`, `got-before` | Rương đang mở, số rương trước khi mở; món sẽ ra và số món đang có |
