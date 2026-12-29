@@ -181,4 +181,17 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_player_skills COMMAND ktmbot-gameplay-combat-player-skills-test)
+  # Hunter với server giả: không cài đặt nào của người quản lý làm bot ra các chiêu này.
+  add_executable(ktmbot-gameplay-combat-player-skills-sim-test tests/player_skills_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-player-skills-sim-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-player-skills-sim-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_player_skills_sim COMMAND ktmbot-gameplay-combat-player-skills-sim-test)
+  # Config server thật: chiêu chỉ để người chơi bấm không trùng chiêu bot ra, và in thanh của từng nhánh; không đặt config thì bỏ qua (mã 77).
+  add_executable(ktmbot-gameplay-combat-player-skills-real-config-test tests/player_skills_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-player-skills-real-config-test PRIVATE ktmbot_gameplay_combat ktmbot_lib_gametypes)
+  add_test(NAME module_gameplay_combat_player_skills_real_config
+           COMMAND ktmbot-gameplay-combat-player-skills-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_combat_player_skills_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
