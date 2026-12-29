@@ -29,8 +29,6 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
-# Tiêu chí xong của contract nơi hồi sinh do server chọn (KiemTheMobile#381, src/gameplay/survival/AGENTS.md); PR cài đặt bỏ cờ.
-option(KTMBOT_REVIVE_PLACE_CRITERIA "Build ca tiêu chí của contract nơi hồi sinh do server chọn" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
@@ -168,8 +166,7 @@ if(BUILD_TESTING)
   # Bộ não chạy trên GameData giả: nhận nhiệm vụ săn quái, đánh, trả, đăng nhập lại kiểm trạng thái.
   add_ktmbot_gameplay_test(s4_brain tests/gameplay/s4_brain.cpp)
   target_link_libraries(ktmbot-s4_brain-test PRIVATE ktmbot_gameplay)
-  target_compile_definitions(ktmbot-s4_brain-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config"
-    $<$<BOOL:${KTMBOT_REVIVE_PLACE_CRITERIA}>:KTMBOT_REVIVE_PLACE_CRITERIA>)
+  target_compile_definitions(ktmbot-s4_brain-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
   add_ktmbot_gameplay_test(gameplay_control_criteria tests/gameplay/control_criteria.cpp)
   target_link_libraries(ktmbot-gameplay_control_criteria-test PRIVATE ktmbot_gameplay)
   target_compile_definitions(ktmbot-gameplay_control_criteria-test PRIVATE KTMBOT_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")

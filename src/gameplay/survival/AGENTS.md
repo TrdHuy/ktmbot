@@ -131,6 +131,10 @@ nhận nơi server báo, không so với `NewbieVillages.xml`. Chưa lưu, hoặ
 Tiêu chí xong: các ca sau cờ `KTMBOT_REVIVE_PLACE_CRITERIA` trong `tests/survival_test.cpp` và `tests/gameplay/s4_brain.cpp` ở gốc; PR cài đặt bỏ cờ.
 Chạy thật: lưu điểm ở một thôn khác thôn 6, để bot chết, bot về đúng đó rồi đi săn tiếp.
 
+Ghi chú cài đặt: buff hết hạn cũng gửi 45019, từ luồng khác (`KTBuffManager`), nên gói này có thể chen giữa 119 và 162. Vì vậy có 45019 rồi
+bot còn nghe server thêm một `decision_ms` (tính theo giờ nhận gói, không theo đồng hồ), vẫn không có 162 mới kết luận là sống lại tại chỗ.
+Log: `main-recovery=CONFIRMED kind=town-revive ... map= x= y=` là nơi về thật.
+
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 
 Client không cho ngồi khi đang cưỡi (`PlayZone_UI_Control.cs:222`). Cần ngồi mà đang cưỡi thì `Ports::rider->dismount` trước, xuống xong

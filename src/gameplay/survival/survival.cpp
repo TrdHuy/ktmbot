@@ -135,9 +135,9 @@ class Reflexes final : public Survival {
         p.max_revives=std::uint32_t(key("revive_max"));p.sit_timeout_ms=ms("sit_timeout_ms");
         p.sit_entry_settle_ms=ms("sit_entry_settle_ms");
         if(dead){
-            TownReviveRule rule{map,{},data_->source_sha()};
-            for(const auto& r:revive_destinations(*data_,map))rule.destinations.push_back({r.map,r.at.x,r.at.y});
-            if(!rule.destinations.empty())p.towns.emplace(map,std::move(rule));
+            if(!revive_destinations(*data_,map).empty())
+                p.towns.emplace(map,TownReviveRule{map,[d=data_](std::int64_t id){return d->map(int(id))!=nullptr;},
+                    ms("decision_ms"),data_->source_sha()});
         }
         if(const auto* m=data_->map(map);m&&sit_allowed(*config_,*m)){
             const int hp=int(key("sit_hp_percent"));
@@ -627,6 +627,9 @@ public:
         if(!io.view.server_state)return;
         const auto& world=*io.view.server_state;
         recovery_.observe(frame.command,ev,world,io.view.session,io.now_ms,frame.body);
+        if(frame.command==45019)
+            if(const auto row=ktmcore::serialization::decode_message(io.schema,"g2_c_move_speed_changed",frame.body,{1});
+               row&&cell(*row,1)==io.view.session.role_id)recovery_.own_speed(io.view.session,io.now_ms);
         potion_.observe(frame.command,ev,world,io.view.session,io.now_ms,frame.body);
         if(food_)food_->food.observe(frame.command,ev,io.view.session);
     }

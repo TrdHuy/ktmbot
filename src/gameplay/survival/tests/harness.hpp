@@ -44,7 +44,8 @@ struct World {
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<int> sent;
     std::vector<std::pair<c::RequestPhase,std::string>> finished;   // nhật ký đóng ý định: pha, biên nhận
-    std::uint64_t now=1000;
+    std::uint64_t now=1000,heard=0;
+    bool quiet=false;   // server im: giờ vẫn chạy, view giữ lúc nhận gói gần nhất
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
         receiver.world.bind({{1,{I(17)}},{4,{faction}},{5,{level}},{12,{I(map)}},{13,{I(x)}},{14,{I(y)}},
@@ -52,7 +53,8 @@ struct World {
             {26,{std::move(active)}},{28,{std::move(skills)}}});
     }
     template<class F> auto with(F&& f){
-        const c::CoreStateView view{id,&receiver.world,now,false};
+        if(!quiet)heard=now;
+        const c::CoreStateView view{id,&receiver.world,heard,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
         const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string& r,bool){

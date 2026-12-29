@@ -6,6 +6,7 @@
 #include <ktmcore/session/outgoing.hpp>
 #include <ktmcore/session/world.hpp>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -18,13 +19,12 @@
 // vì không được include module anh em (architecture §8 quy tắc 1, 2).
 namespace ktmbot::gameplay::survival {
 
-// B4: nơi hồi sinh lấy từ revive_destinations (NewbieVillages), không còn danh sách map thành duyệt tay. Server chọn
-// ngẫu nhiên một điểm (KT_TCPHandler_Revive.cs:283-289) nên mọi điểm đều là đích hợp lệ; điểm thật được chốt theo
-// tọa độ hồi sinh (119) và thông báo đổi map (162) của server.
+// Nơi về do server chọn (KiemTheMobile#381): tọa độ ở 119, map ở 162; không có 162 thì là map đang đứng.
 struct ReviveDestination { std::int64_t map=0,x=0,y=0; };
 struct TownReviveRule {
     std::int64_t from_map=0;
-    std::vector<ReviveDestination> destinations;
+    std::function<bool(std::int64_t)> known;   // map có trong GameData
+    std::uint64_t settle_ms=0;                 // nghe server thêm chừng này sau 45019 rồi mới kết luận là không đổi map
     std::string source_sha;   // GameData::source_sha() của config đã nạp
     bool valid()const;
 };
@@ -68,8 +68,9 @@ class TownRevive {
     recovery_detail::Snapshot before_,after_;
     recovery_detail::Guard guard_;
     bool revived_=false,transferred_=false,entered_=false;
-    std::optional<std::size_t> chosen_;   // điểm hồi sinh server đã chọn (chốt ở 119, chỉnh ở 162)
-    const ReviveDestination* dest()const{return chosen_&&*chosen_<rule.destinations.size()?&rule.destinations[*chosen_]:nullptr;}
+    std::optional<ReviveDestination> dest_;   // tọa độ từ 119, map từ 162
+    std::uint64_t speed_at_=0;                // lúc nhận 45019 đầu tiên của mình sau 119
+    const ReviveDestination* dest()const{return dest_?&*dest_:nullptr;}
     bool same_map()const{const auto* d=dest();return d&&d->map==rule.from_map;}
     std::optional<ktmcore::serialization::Object> forced_fields_;
     bool forced_request_taken_=false;
@@ -85,6 +86,9 @@ public:
     void observe(int command,const ktmcore::session::WorldEvent&,const ktmcore::session::World&,
                  const contracts::SessionIdentity&,std::uint64_t now,
                  std::span<const std::uint8_t> payload={});
+    // Server báo tốc độ chạy của chính role (45019).
+    void own_speed(const contracts::SessionIdentity&,std::uint64_t now);
+    bool stayed(const contracts::CoreStateView&)const;
     // One response to the original admitted revival's exact own S162 only.
     // Consumes before returning: the host sends once or marks the intent interrupted.
     std::optional<ktmcore::serialization::Frame> take_forced_map_request(
@@ -195,8 +199,7 @@ inline std::string vitals(const Snapshot& before){
 
 inline bool TownReviveRule::valid()const {
     // Phạt khi chết (GameObject.DeathPunish) tính lúc chết, không phải lúc hồi sinh, nên không giới hạn cấp ở đây.
-    if(from_map<=0||from_map>INT32_MAX||destinations.empty()||destinations.size()>64||!recovery_detail::source_sha(source_sha))return false;
-    for(const auto& d:destinations)if(d.map<=0||d.map>INT32_MAX||d.x<0||d.x>INT32_MAX||d.y<0||d.y>INT32_MAX)return false;
+    if(from_map<=0||from_map>INT32_MAX||!known||!recovery_detail::source_sha(source_sha))return false;
     return true;
 }
 inline bool SitRule::valid()const {
@@ -226,17 +229,11 @@ inline void TownRevive::observe(int command,const ktmcore::session::WorldEvent& 
     if(!guard_.accepts(request,authority,now))return;
     if(command==119&&event.scene.revived&&event.scene.revived->id==request.session.role_id){
         const auto& revival=*event.scene.revived;auto own=recovery_detail::snapshot(world);
-        // Server hồi sinh tại tọa độ của điểm đã chọn trên map đang đứng, rồi mới báo đổi map (162) nếu khác map.
-        std::optional<std::size_t> pick;
-        for(std::size_t i=0;i<rule.destinations.size();++i){
-            const auto& d=rule.destinations[i];
-            if(d.x!=revival.x||d.y!=revival.y)continue;
-            if(!pick||d.map==rule.from_map)pick=i;
-        }
+        // 119 chỉ có tọa độ nơi về; khác map thì server báo map ở 162 ngay sau đó.
         if(revived_||revival.monster||!event.close_revival||!own||own->role!=request.session.role_id||
-           own->map!=rule.from_map||own->hp<=0||!pick||
+           own->map!=rule.from_map||own->hp<=0||
            own->x!=revival.x||own->y!=revival.y){guard_.fail("conflicting own revival receipt");return;}
-        revived_=true;revived_hp_=own->hp;after_=*own;chosen_=pick;
+        revived_=true;revived_hp_=own->hp;after_=*own;dest_=ReviveDestination{rule.from_map,revival.x,revival.y};
     }
     if(command==162){
         if(payload.empty()||payload.size()>128){
@@ -259,18 +256,12 @@ inline void TownRevive::observe(int command,const ktmcore::session::WorldEvent& 
            own->role!=request.session.role_id||own->map!=rule.from_map||own->x!=at->x||own->y!=at->y||
            own->hp<=0||!world.transition.waiting()||!event.forced){
             guard_.fail("unexpected or duplicate own revival forced-map notice");return;}
-        // Đích thật là điểm cùng tọa độ hồi sinh, đúng map server báo, khác map đang đứng.
-        std::optional<std::size_t> pick;
-        for(std::size_t i=0;i<rule.destinations.size();++i){
-            const auto& d=rule.destinations[i];
-            if(d.map==destination->map&&d.x==at->x&&d.y==at->y&&d.map!=rule.from_map){pick=i;break;}
-        }
-        if(!pick){guard_.fail("revival forced-map notice differs from server revive points");return;}
-        chosen_=pick;at=dest();
+        if(destination->map==rule.from_map||!rule.known(destination->map)){guard_.fail("revival forced-map notice names an unusable map");return;}
+        dest_->map=destination->map;at=dest();
         const auto expected=std::to_string(request.session.role_id)+":"+std::to_string(at->map)+":"+
             std::to_string(at->x)+":"+std::to_string(at->y)+":"+std::to_string(own->direction)+":0";
         if(text!=expected||destination->restore||destination->map!=at->map||destination->x!=at->x||destination->y!=at->y){
-            guard_.fail("revival forced-map notice differs from server revive points");return;}
+            guard_.fail("revival forced-map notice differs from own revival receipt");return;}
         // Use the request generated by ktmcore, never construct an arbitrary negative gate.
         constexpr int tags[]={1,2,3,4,5,8};
         const std::int64_t values[]={request.session.role_id,-1,at->map,at->x,at->y,0};
@@ -297,6 +288,15 @@ inline void TownRevive::observe(int command,const ktmcore::session::WorldEvent& 
             transferred_=true;after_=*own;
         }
     }
+}
+inline void TownRevive::own_speed(const contracts::SessionIdentity& authority,std::uint64_t now){
+    if(guard_.accepts(request,authority,now)&&revived_&&!speed_at_)speed_at_=now;
+}
+// 45019 chưa đủ để kết luận: buff hết hạn cũng gửi gói này từ luồng khác (KTBuffManager), có thể chen giữa 119 và 162.
+// Server xếp 162 ngay sau 119 và không bao giờ bỏ nó (SendBuffer.CanDiscardCmd), nên còn nhận gói mới sau đó settle_ms mà vẫn
+// không có 162 thì là không đổi map. Tính theo gói server gửi, không theo đồng hồ: đường truyền đứng thì chưa kết luận.
+inline bool TownRevive::stayed(const contracts::CoreStateView& view)const{
+    return same_map()&&speed_at_&&!forced_fields_&&view.observed_at_monotonic_ms>=speed_at_+rule.settle_ms;
 }
 inline std::optional<ktmcore::serialization::Frame> TownRevive::take_forced_map_request(
     const contracts::CoreStateView& view,const contracts::WorkerBudget& budget,
@@ -327,16 +327,14 @@ inline bool TownRevive::region_entered(const contracts::CoreStateView& view){
 inline bool TownRevive::confirmed(const contracts::CoreStateView& view){
     const auto* at=dest();
     if(!guard_.admitted||guard_.invalid||!revived_||!at||!recovery_detail::current(guard_,request,view)||
-       (!same_map()&&(!forced_fields_||!forced_request_taken_||!transferred_||!entered_)))return false;
+       (same_map()&&!stayed(view))||(!same_map()&&(!forced_fields_||!forced_request_taken_||!transferred_||!entered_)))return false;
     auto own=recovery_detail::snapshot(*view.server_state);
     if(!own||own->map!=at->map||own->x!=at->x||own->y!=at->y||own->hp<=0)return false;
     after_=*own;guard_.complete=true;return true;
 }
 inline std::string TownRevive::before_fields()const {
-    std::string points;
-    for(const auto& d:rule.destinations)points+=(points.empty()?"":"|")+std::to_string(d.map)+"@"+std::to_string(d.x)+","+std::to_string(d.y);
     return "method=1;from-map="+std::to_string(rule.from_map)+";from-x="+std::to_string(before_.x)+";from-y="+std::to_string(before_.y)+
-        ";revive-points="+points+recovery_detail::vitals(before_)+";recovery-source="+rule.source_sha;
+        recovery_detail::vitals(before_)+";recovery-source="+rule.source_sha;
 }
 inline std::string TownRevive::receipt_fields()const {
     if(!guard_.complete)return {};
