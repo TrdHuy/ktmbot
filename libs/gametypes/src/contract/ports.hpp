@@ -337,6 +337,13 @@ public:
     // KiemTheMobile#298: con quái hoạt động này đang phải dừng vì quá sức; nullopt khi không có. Có giá trị suốt lúc đang nâng sức mạnh và lúc
     // đã để con đó lại, tới khi được đánh lại hoặc nhiệm vụ xong. Thân mặc định cho hoạt động không săn quái.
     [[nodiscard]] virtual std::optional<TooStrong> power_need() const { return {}; }
+    // ----- Trí nhớ qua lần khởi động lại (KiemTheMobile#363) -----
+    // Phần của hoạt động này trong Brain::memory, cùng luật: rỗng khi không có gì để nhớ, chỉ đổi khi điều cần nhớ đổi. Hoạt động tự chọn định
+    // dạng, bắt đầu bằng số phiên bản. Thân mặc định cho hoạt động không cần nhớ.
+    [[nodiscard]] virtual std::string memory() const { return {}; }
+    // Nhận lại văn bản memory() đã trả ở lần chạy trước, sau set_behavior_config, trước ready và tick đầu tiên. false: không đọc được
+    // (hỏng, thiếu, phiên bản lạ) và không đổi gì trong hoạt động. Không gửi gói, không ném lỗi.
+    [[nodiscard]] virtual bool recall(const std::string& saved, const GameIo& io) { (void)saved; (void)io; return false; }
     // KiemTheMobile#318: hoạt động có hẹn với đội ở nhịp này: đang trong đội nó lập, hoặc đang giờ hẹn mà nó cần đi. Bộ não cho nó chạy trước mọi
     // hoạt động khác, bất kể activity_order, vì đồng đội chỉ chờ có hạn. true thì ready cũng true. Thân mặc định: không bao giờ có hẹn.
     [[nodiscard]] virtual bool meeting(const GameIo& io) const { (void)io; return false; }

@@ -323,12 +323,12 @@ nhiệm vụ khác.
 - Chỉ đánh lại khi đủ **cả hai**: có ít nhất một thứ đã đổi so với lần thua (cấp, máu tối đa, món đang mặc hoặc cấp cường hóa), và
   `strength` ≥ lần thua có `strength` lớn nhất × (1 + `pirate_stronger_percent` / 100). Điều kiện đầu chặn trường hợp chỉ là số đo
   dao động. Chờ lâu không đủ để đánh lại. Lúc đánh lại ghi `pirate=RETRY` nêu đã đổi gì.
-- **Hết hướng**: ở WEAK liên tục quá `pirate_weak_max_ms` mà chưa đủ mạnh thì vào **STOP**: `ready` sai tới khi có config mới hoặc bật
-  lại bot, `status().reason` ghi rõ để dashboard hiện, và log lại số liệu từng lần thua. Xét việc này trong `observe`, vì hoạt động không sẵn sàng thì
+- **Hết hướng**: ở WEAK liên tục quá `pirate_weak_max_ms` mà chưa đủ mạnh thì vào **STOP**: `ready` sai tới khi một khóa Hải Tặc đổi giá
+  trị, `status().reason` ghi rõ để dashboard hiện, và log lại số liệu từng lần thua. Xét việc này trong `observe`, vì hoạt động không sẵn sàng thì
   bộ não không tick. Không cần trần số lần thua: mỗi lần
   đánh lại đòi mạnh hơn hẳn, nên không thể lặp vô hạn.
-- Config mới xóa tạm thôi, WEAK, STOP và các lần thua đã nhớ. Bộ nhớ này chỉ có trong phiên: bot không tự đăng nhập lại, nên chỉ
-  mất khi người vận hành bật lại bot.
+- Config mới xóa tạm thôi. Chỉ khi một khóa Hải Tặc đổi giá trị thì mới xóa WEAK, STOP và các lần thua đã nhớ. Bật lại bot hay khởi
+  động lại worker không xóa: mục "Trí nhớ qua lần khởi động lại".
 
 #### Tính sức theo trận đã thua (contract KiemTheMobile#363)
 
@@ -550,7 +550,7 @@ Khi nào đánh lại con đã để lại:
 - Chờ lâu không phải là lý do.
 
 `ready()` sai khi `retry` là `upgrade` hoặc `shelve`. Vì hoạt động không được tick lúc đó, việc xét lại nằm trong `ready()` và `set_power`. Nhiệm vụ xong hoặc đổi nhiệm vụ thì
-xóa `GivenUp`. Bộ nhớ chỉ có trong phiên; bật lại bot thì bot đánh thử lại một lần rồi mới để lại.
+xóa `GivenUp`. Bật lại bot hay khởi động lại worker không xóa: mục "Trí nhớ qua lần khởi động lại".
 
 Nghĩa Quân: tới `shelve` thì xử lý như nhiệm vụ không làm được (`army_unfit`, `army_cancel_max`). Hải Tặc: không đổi.
 
@@ -585,7 +585,7 @@ Thế nào là thua ở `combat/AGENTS.md`, mục "Bot chết là thua". Sau đ�
 4. **Không phải vậy, hoặc đã dùng lượt đó**: `shelve`. Bot làm hoạt động khác, hết thì farm. Chỉ quay lại khi `PowerMark` đã đổi: lên cấp, đổi món, cường hóa hoặc học chiêu. Mỗi
    tình trạng sức mạnh đánh một lần, nên chết nữa thì lại phải mạnh hơn nữa. Không giới hạn chênh lệch cấp.
 
-Bot tắt rồi bật lại thì quên, đánh thử một lần rồi mới để lại, như luật trên. Nghĩa Quân cũng theo mục này: tới `shelve` thì xử lý theo `army_unfit`.
+Bot tắt rồi bật lại vẫn nhớ con đã để lại (mục "Trí nhớ qua lần khởi động lại"); riêng Nghĩa Quân thì quên. Nghĩa Quân cũng theo mục này: tới `shelve` thì xử lý theo `army_unfit`.
 
 Câu cho người đọc khi `why = defeat`:
 
@@ -741,6 +741,71 @@ Luật "đang ra chiêu vào con khác thì chưa có mặt": ca `busy_member` t
 Code: luật thuần ở `boss_party.cpp`, chuyến đi ở `boss_trip.cpp`, nối vào `main_quest.cpp`.
 "Đang ra chiêu vào con khác" là `BossTrip::elsewhere`, dùng chung `struck` và `aimed` với `leader_mobs`. "Không bỏ đi mua" là `SupplyBuyer` trong `../brain.cpp`,
 chỉ áp khi ở đội của chính tuyến.
+
+## Trí nhớ qua lần khởi động lại (contract KiemTheMobile#363)
+
+Khởi động lại worker, hay tắt rồi bật bot, không được làm bot quên một lần thua. "Thua một lần là phải đổi hướng" tính theo nhân vật, không theo
+lần chạy. Đường đi của dữ liệu ở `src/worker/AGENTS.md`, mục cùng tên; đây là phần của `Activity::memory` và `Activity::recall`.
+
+Hai ca thật trên QA 175, cùng bot `ktt391b118`:
+
+- 28/12/2026 23:55 thua hải tặc 3000. Worker khởi động lại 29/12 10:03. 10:05 bot đánh lại đúng con đó, thua sau 19 giây, log lại ghi `attempt=1`.
+- 29/12/2026 14:49 bot tính cần 3 người từ `dps` thường ngày đo được (294). Các lần thua cũ đã xóa vì vừa trả xong nhiệm vụ. Worker khởi động lại
+  lúc 14:50, bot mất số đo nên coi như một mình đủ sức, nhận nhiệm vụ 6020 rồi chết lúc 15:38. Ca này chỉ nhớ lần thua thì không chặn được.
+
+### Nhớ gì
+
+Chỉ nhớ thứ mà mất đi thì bot lặp lại một lỗi đã biết:
+
+| Của ai | Nhớ | Mất thì sao |
+|---|---|---|
+| Hải Tặc | Các lần thua: nhiệm vụ, quái, khoảng cấp, số người, cấp, máu, đồ, buff, `strength`, `dps` trận, `dps` thường ngày, máu cả đội, dòng số liệu | Đánh lại y như cũ |
+| Hải Tặc | Đang STOP và lý do | Đánh lại dù đã hết hướng |
+| Hải Tặc | `dps` thường ngày | Tưởng một mình đủ sức |
+| Hải Tặc | Số lượt còn lại, số lần đã hủy, ngày máy chủ của hai số đó | Hủy quá `pirate_cancel_max` trong ngày |
+| Hải Tặc | Nhiệm vụ đang đánh dở một mình | Có `dps` nên đòi tìm đội, bỏ trận đang đánh |
+| Hải Tặc | Giá trị các khóa Hải Tặc lúc ghi | Không biết người đã đổi khóa |
+| Chính tuyến | Con quái đang phải dừng (`GivenUp`), nhiệm vụ của nó, đang nâng, đã để lại hay đang đánh lại, ba khóa của luật 2 phút | Đánh lại y như cũ |
+| Chính tuyến | Lần đội hạ trùm thua theo từng quái (`TeamLoss`) | Cả đội đánh lại y như cũ |
+
+Không nhớ: mục tiêu, đường đi, đội, giờ hẹn, chuyến đang đi, trận đang đánh, tạm thôi, mức giúp `boss_party_help_ms`, câu hiện trên dashboard. Khởi động
+lại thì tính lại từ trạng thái server. **Nghĩa Quân không nhớ gì:** mặc định bot hủy nhiệm vụ quá sức, mất nhớ thì tốn một lần thử.
+
+`dps` thường ngày: nhớ ngay khi đo đủ 60 giây lần đầu, sau đó nhiều nhất 5 phút một lần để ít ghi kho. Khởi động lại thì dùng số đã nhớ cho tới khi đo đủ 60
+giây mới, rồi chỉ dùng số mới.
+
+### Khi đọc lại
+
+- Hải Tặc còn lần thua mà không đi theo đội và không đang đánh dở: vào WEAK, đồng hồ `pirate_weak_max_ms` đếm lại từ đầu. Đang STOP thì vẫn STOP. Lúc xét đánh
+  lại, so với đúng cấp, máu, đồ lúc thua; `attempt` đếm tiếp.
+- Sang ngày mới của máy chủ (gói 23) thì số lượt và số lần hủy tính lại, như khi đang chơi.
+- Chính tuyến: con đã để lại thì xét lại ngay bằng sức mạnh hiện tại, chưa mạnh lên thì để lại tiếp. Đang đánh lại dở thì được đánh lượt đó: trận chưa có kết quả.
+  Không còn giữ nhiệm vụ đó thì quên.
+- `TooStrong::count` về 0, vì Hunter của phiên mới đếm từ 1. `count` 0 vẫn là đang phải dừng.
+
+### Khi nào quên
+
+| Chuyện xảy ra | Quên |
+|---|---|
+| Trả xong nhiệm vụ, có nhiệm vụ khác, thắng trùm | Như luật từng mục ở trên |
+| Đổi giá trị khóa `activity_pirate` hoặc một khóa `pirate_*` | Mọi lần thua, WEAK, STOP của Hải Tặc. `dps`, số lượt, số lần hủy vẫn giữ |
+| Đổi một trong `hunt_max_kill_ms`, `hunt_probe_ms`, `hunt_kill_slack_percent` | Con quái chính tuyến đang phải dừng |
+| Đổi khóa khác | Không quên |
+| Bản mới thêm hoặc bớt khóa | Không quên: khóa chỉ có ở một bên thì bỏ qua |
+| Tắt bật bot, khởi động lại worker, để lâu | Không quên |
+| Đổi phái | Không có luật riêng: lần thua vẫn giữ, `dps` đo lại sau 60 giây. Chính tuyến thấy chiêu đổi thì tự xét lại |
+| Văn bản hỏng, cụt, phiên bản lạ | Bỏ cả văn bản của hoạt động đó, chơi như chưa nhớ gì |
+
+Đổi khóa lúc bot đang chơi hay lúc đang tắt đều như nhau: so giá trị khóa đã nhớ với config đang dùng. Muốn bot thử lại ngay thì tắt rồi bật công tắc Hải Tặc.
+
+### Văn bản
+
+Mỗi hoạt động tự chọn định dạng, bắt đầu bằng số phiên bản. Văn bản bị cắt hay thừa phải nhận ra được. PR đổi định dạng phải đọc được bản liền trước, vì lên
+bản chính là lúc cần nhớ. Không ghi mốc `now_ms`: đồng hồ đó không còn nghĩa sau khi khởi động lại.
+
+Tiêu chí xong (cờ `KTMBOT_MEMORY_CRITERIA`, mặc định tắt, PR cài đặt bỏ cờ): phần cùng tên trong `tests/pirate_criteria_test.cpp`,
+`tests/too_strong_criteria_test.cpp`, `src/gameplay/tests/boss_party_sim_test.cpp`. PR cài đặt cũng sửa câu "hoặc bật lại bot" trong mô tả khóa `pirate_weak_max_ms`
+(`config/behavior.schema.json`).
 
 ## Contract dùng
 

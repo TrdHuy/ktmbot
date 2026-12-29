@@ -159,8 +159,52 @@ void defeat(){
     y.beat(full,4);check(y.hunter.goals.size()==2&&y.hunter.goals.back().trial&&y.ready(),"đóng xong đòn cũ: vẫn được đánh lại lần đó");
 }
 }
+#ifdef KTMBOT_MEMORY_CRITERIA
+// Trí nhớ qua lần khởi động lại (KiemTheMobile#363, AGENTS.md mục cùng tên).
+void remembered(){
+    const auto full=at(mark(52),300,true);
+    const auto lose=[&](Rig& r,int count){
+        r.hunter.refuse=g::TooStrong{55,418,W::defeat,30000,300,100000,120000,20000,count,300};
+        r.w.receiver.world.character.role.set(16,I(0));r.w.observe(*r.quest,166,{});r.w.receiver.world.character.role.set(16,I(100));};
+    const auto recall=[](Rig& r,const std::string& saved){return r.w.with([&](c::GameIo& io){return r.quest->recall(saved,io);});};
+    Rig a;check(a.quest->memory().empty(),"chưa vướng con nào: không có gì để nhớ");
+    a.beat(full,3);lose(a,1);a.beat(full,50);
+    const auto saved=a.quest->memory();
+    check(!saved.empty()&&!a.ready(),"đã để trùm lại");a.beat(full,200);check(a.quest->memory()==saved,"không có gì mới thì văn bản không đổi");
+    {   // Khởi động lại: không đánh thử lại, câu cho người đọc vẫn đúng, mạnh lên mới quay lại.
+        Rig b;check(recall(b,saved),"đọc lại được");b.beat(full,2000);
+        check(b.hunter.goals.empty()&&!b.ready()&&b.quest->power_need()&&b.quest->power_need()->monster==418,"không đánh lại y như cũ");
+        check(b.quest->power_need()->count==0,"số lần tính lại từ đầu, để lần thua mới vẫn là mới");
+        check(b.quest->status().reason.find("Để lại Vô Ưu Tử")!=std::string::npos,"lý do: "+b.quest->status().reason);
+        b.beat(at(mark(53),300,true),2);check(b.hunter.goals.size()==1&&b.hunter.goals.back().trial,"lên một cấp: đánh lại một lần");
+        // Tắt giữa trận đánh lại: trận dở không phải kết quả, vào lại vẫn được đánh.
+        Rig c;check(recall(c,b.quest->memory()),"đọc lại được lúc đang đánh lại");c.beat(at(mark(53),300,true),2);
+        check(c.hunter.goals.size()==1&&c.hunter.goals.back().trial,"đánh tiếp lượt còn dở");
+        lose(c,1);c.beat(at(mark(53),300,true),2000);check(c.hunter.goals.size()==1&&!c.ready(),"thua nữa: để lại");
+        Rig d;check(recall(d,c.quest->memory()),"đọc lại lần nữa");d.beat(full,500);d.beat(at(mark(53),300,true),500);
+        check(d.hunter.goals.empty(),"nhớ mọi tình trạng sức mạnh đã thua, không chỉ lần cuối");
+    }
+    {   // Trong lúc tắt, người đã đổi khóa của luật 2 phút: quên, như khi đổi lúc đang chơi.
+        Rig b;b.config(R"(,"hunt_max_kill_ms":600000)");check(recall(b,saved),"đọc được");b.beat(full,2);
+        check(b.hunter.goals.size()==1&&!b.quest->power_need(),"khóa đã đổi: đánh lại");
+        Rig k;k.config(R"(,"loot_radius":900)");
+        check(recall(k,saved),"đọc được");k.beat(full,200);check(k.hunter.goals.empty(),"khóa khác đổi: vẫn nhớ");
+    }
+    {   // Người đã trả nhiệm vụ đó trong lúc bot tắt: bỏ.
+        Rig b;b.w.bind(55,400,400,{},32);check(recall(b,saved),"đọc được");b.w.observe(*b.quest,166,{});
+        check(!b.quest->power_need(),"không còn giữ nhiệm vụ đó: quên con đã để lại");
+    }
+    for(const auto& bad:{std::string{},std::string("rác"),std::string("999 1 2 3"),saved.substr(0,saved.size()/2),saved.substr(0,saved.size()-1),saved+"1"}){
+        Rig b;check(!recall(b,bad),"văn bản hỏng: báo không đọc được");b.beat(full,3);
+        check(b.hunter.goals.size()==1&&!b.quest->power_need(),"văn bản hỏng: chơi như chưa nhớ gì");
+    }
+}
+#endif
 int main(){try{
     pure();main_quest();
     defeat();
+#ifdef KTMBOT_MEMORY_CRITERIA
+    remembered();
+#endif
     std::cout<<"gameplay-quest-too-strong=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-too-strong=FAIL "<<e.what()<<"\n";return 1;}}

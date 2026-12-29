@@ -410,6 +410,31 @@ static void too_weak(bool leader_stuck){   // Cả đội không kịp 2 phút: 
     check(w.promotes-w.first_promotes==6&&w.count("main-party=DISBAND")==3&&w.count("main-party=DISBAND reason=over")>=2,"thua xong nhường đúng hai vòng rồi cùng tan, thật "+std::to_string(w.promotes-w.first_promotes)+"\n"+w.state());
     check(w.hits.back().at-w.hits.front().at<=132000,"không đánh quá 2 phút");(void)one_target(w,3);
 }
+#ifdef KTMBOT_MEMORY_CRITERIA
+constexpr bool kMemory=true;
+#else
+constexpr bool kMemory=false;   // contract trí nhớ qua lần khởi động lại chưa cài (KiemTheMobile#363)
+#endif
+// Cả đội vừa thua thì mọi bot khởi động lại: gặp lại đúng đội cũ, không ai mạnh lên, thì không đánh lại y như cũ.
+static void remembered_loss(){
+    if(!kMemory)return;
+    std::map<I,std::string> saved;
+    const auto setup=[](Server& w){w.power=120;w.mobs[901]={{1500,500},142200,142200};};
+    const auto others=[](Server& w){w.add(18,false,{520,500});w.add(19,false,{480,500});};
+    {
+        Server w;setup(w);w.add(17,true,{1300,500});w.alone(17);others(w);w.gather();
+        w.must(w.until([&]{return w.members.empty();},600),"tan đội");check(w.count("main-party=LOSE")>=1,"đội đã thua\n"+w.state());
+        for(auto& b:w.bots)saved[b->role]=b->quest->memory();
+    }
+    for(const bool keep:{true,false}){
+        Server w;setup(w);w.add(17,true,{1300,500});if(!keep)w.alone(17);
+        others(w);if(keep)for(auto& b:w.bots)if(!saved[b->role].empty())w.must(w.with(*b,[&](c::GameIo& io){return b->quest->recall(saved[b->role],io);}),"đọc lại được");
+        w.now=30*minute;w.must(w.until([&]{return w.count("main-party=SQUAD")==3;},11*60,250),"gom đội");
+        w.must(w.until([&]{return w.members.empty();},600),"tan đội");
+        if(keep)check(w.count("main-party=START")==0&&w.hits.empty(),"nhớ đã thua: không đánh lại y như cũ\n"+w.state());
+        else check(w.count("main-party=START")>0,"đối chứng: không nhớ thì đánh lại\n"+w.state());
+    }
+}
 static void lucky_credit(){   // Con cùng tên đứng cạnh chết vì đòn lan, đội trưởng đủ nhiệm vụ và đi trả khi con chính còn máu: đội mạnh, không phải thua (đo thật 27/12).
     Server w;w.mobs[901]={{1500,500},142200,142200};w.mobs[902]={{1500,620},142200,142200};w.add(17,true,{1300,500});w.alone(17);w.power=500;
     w.add(18,false,{520,500});w.add(19,false,{480,500});w.gather();
@@ -599,7 +624,7 @@ static void who_needs_it(){
 int main(int argc,char** argv){
     if(argc<2){std::cerr<<"usage: boss_party_sim_test <repo>/config\n";return 2;}
     g_config=argv[1];int bad=0;
-    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"same_quest",same_quest},{"with_pirates",with_pirates},{"army_waits",army_waits},{"last_turn",last_turn},{"teammate_leaves",teammate_leaves},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}},
+    const std::pair<const char*,std::function<void()>> cases[]={{"remembered_loss",remembered_loss},{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"same_quest",same_quest},{"with_pirates",with_pirates},{"army_waits",army_waits},{"last_turn",last_turn},{"teammate_leaves",teammate_leaves},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}},
         {"busy_member",busy_member},
     };
     std::vector<std::pair<const char*,std::function<void()>>> all(std::begin(cases),std::end(cases));

@@ -41,7 +41,7 @@
     // ----- Quái quá sức thì nâng sức mạnh rồi mới đánh (KiemTheMobile#298, AGENTS.md mục cùng tên) -----
     // Một luật cho chính tuyến và Nghĩa Quân; #308 dùng lại cho trường hợp bot chết. Tiêu chí xong: tests/too_strong_criteria_test.cpp.
 
-    // Con quái một nhiệm vụ đang phải dừng. Hoạt động nhớ theo nhiệm vụ, chỉ trong phiên.
+    // Con quái một nhiệm vụ đang phải dừng. Hoạt động nhớ theo nhiệm vụ, qua cả lần khởi động lại (AGENTS.md, "Trí nhớ qua lần khởi động lại").
     struct GivenUp {
         TooStrong fight;                 // lần Hunter từ chối gần nhất
         std::vector<PowerMark> tried;    // mọi tình trạng sức mạnh đã bị từ chối, kể cả lần gần nhất
