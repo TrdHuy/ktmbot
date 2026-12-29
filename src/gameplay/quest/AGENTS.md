@@ -439,10 +439,12 @@ Bot chỉ thấy cấp, map, chỗ đứng, máu của đồng đội. Server kh
 
 Cùng đánh:
 
-- Mỗi bot tự đi tới map (Mover) và tự đánh (Hunter), không cần đi theo nhau. Tới gần thì dừng ở ngoài tầm đuổi 600 của hải tặc.
+- Mỗi bot tự đi tới map (Mover) và tự đánh (Hunter), không cần đi theo nhau. Tới gần thì dừng ở ngoài vùng trận đánh.
+  Vùng trận đánh là tầm đuổi của chính con hải tặc (`GameData::seek_range`, KiemTheMobile#322), không dưới 600 vì đội trưởng đứng đánh xa tới chừng đó.
+  Chỗ chờ cách nó thêm 200 tới 600, nhưng không quá 1500 để còn tính là có mặt.
 - Bắt đầu khi mọi thành viên đang online đã có mặt (cùng map, còn sống, cách chỗ xuất hiện ≤ 1500 theo 50023). Hết
   `pirate_rally_ms` mà còn thiếu mặt thì đội trưởng quyết: số người có mặt ≥ `need` của mình thì đánh; thiếu thì nhường, một mình thì giải tán, giữ nhiệm vụ.
-  Thành viên không vào trước: thấy đội trưởng đã vào trong tầm đuổi 600 của hải tặc mới vào. Chờ như vậy thêm quá `pirate_wait_max_ms` thì giải tán.
+  Thành viên không vào trước: thấy đội trưởng đã vào trong vùng trận đánh mới vào. Chờ như vậy thêm quá `pirate_wait_max_ms` thì giải tán.
 - **Một người chết mà đội còn người đánh:** chưa phải thua, log `pirate=DOWN`; hồi sinh rồi quay lại, vẫn là trận đó. Hải tặc chết lúc
   nó chưa về kịp thì nó không được tính: log `pirate=MISSED`, nhiệm vụ còn giữ, xử lý như bước 4 ở lần gom đội sau.
 - **Rớt mạng hoặc rời đội:** server bỏ người đó khỏi đội. Trận đang dở thì đánh nốt; sau đó đội trưởng xét lại như mục trên.
@@ -661,7 +663,7 @@ Server xử lý (`gameserver-306` `56475a6`):
    cách thành viên nhận ra đội trưởng đang đánh con nào (bước 4), nhưng xét mọi quái đang thấy, không chỉ quái nhiệm vụ. Không rõ đang đánh con nào thì vẫn tính là có mặt.
 4. **Đánh:** đội trưởng ra đòn trước, `HuntGoal::party` là số người có mặt, `trial = true`. Trùm máu chưa đầy mà nhìn 10 giây không thấy giảm thì vẫn đánh. Vì sao: trùm
    bị đánh dở không hồi máu, chờ nó đầy thì đội trưởng chờ mãi.
-   Thành viên chỉ vào khi máu con đó đang giảm (có lần giảm trong 10 giây gần nhất) và đội trưởng đứng cách nó không quá 600 (`leader_target`). Vì sao: chỉ xét máu chưa
+   Thành viên chỉ vào khi máu con đó đang giảm (có lần giảm trong 10 giây gần nhất) và đội trưởng đứng cách nó không quá 600 (`leader_target`; đây là cỡ tầm chiêu, không phải tầm đuổi của trùm, nên không đổi theo KiemTheMobile#322). Vì sao: chỉ xét máu chưa
    đầy thì thành viên xông vào trước đội trưởng.
    Cách bot biết đội trưởng đang đánh con nào: gói 45010 (ra chiêu) gửi cho mọi người đứng gần, có chỗ đứng và hướng quay, không có mục tiêu. Con được chọn phải mất máu từ
    lúc đội trưởng ra chiêu và nằm trước mặt anh ta. Con đội vừa hạ trong lượt này xếp sau, trừ khi nhiệm vụ của nó cần nhiều con hoặc nhặt đồ. Vì sao: đòn lan làm trùm bên

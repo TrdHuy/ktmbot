@@ -187,7 +187,7 @@ Chỉ thêm khóa. Hành vi ở `src/gameplay/quest/AGENTS.md` mục "Đi săn t
 | `pirate_party_outing_ms` | `3600000` | Khoảng ba tới bốn lượt với trận 10 phút cộng đi lại |
 | `pirate_rally_ms` | `300000` | Bằng thời gian hồi sinh của hải tặc |
 
-Không thành khóa: tối đa 6 người (`KTTeamManager.MaxTeamSize`), khoảng 2000 quanh xác và tầm đuổi 600 là luật server.
+Không thành khóa: tối đa 6 người (`KTTeamManager.MaxTeamSize`), khoảng 2000 quanh xác là luật server; tầm đuổi của hải tặc đọc từ `Monsters.xml` (KiemTheMobile#322).
 
 ## Thú cưỡi (contract thú cưỡi, `x-version` 13)
 
@@ -503,8 +503,8 @@ Vì sao là 3: một đòn trúng con khác thường do quái chạy ngang, đ�
 nhau mà vẫn trúng con khác thì con đó đứng sát bot và hứng mọi hướng. Mỗi đòn khoảng 2 giây nên bot mất khoảng 6 giây, còn
 dưới trần 5 đòn của tiêu chí nghiệm thu. Đặt 1 thì bot dời chỗ cả khi quái chỉ chạy ngang qua.
 
-Khoảng cách dời không phải khóa: quái đuổi trong 600 quanh chỗ ở, do server gán cứng (`MonsterManager.cs:251`, bỏ qua
-`SeekRange` trong `Monsters.xml`; `Monster_AI.cs:164-174`), thuộc loại "Luật server" trong bảng dưới.
+Khoảng cách dời không phải khóa: quái đuổi trong tầm `SeekRange` của nó (`Monsters.xml`) quanh chỗ ở (`Monster_AI.cs:164-174`).
+Bot đọc cùng cột đó lúc nạp (KiemTheMobile#322), thuộc loại "Luật server" trong bảng dưới.
 
 Tiêu chí xong: `module_gameplay_combat_blocked_criteria` (`src/gameplay/combat/tests/blocked_criteria_test.cpp`).
 
