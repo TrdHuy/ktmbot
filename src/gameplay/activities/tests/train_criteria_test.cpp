@@ -27,6 +27,7 @@ struct Data final : c::GameData {
     std::vector<c::ShopOffer> offers(int) const override { return {}; }
     const c::QuestDef* quest(int) const override { return nullptr; }
     std::vector<int> main_line() const override { return {}; }
+    std::optional<int> seek_range(int)const override{return 600;}   // KiemTheMobile#322: như dữ liệu server
     std::vector<c::MonsterSpawn> map_spawns(int id) const override { auto it = maps.find(id); return it == maps.end() ? std::vector<c::MonsterSpawn>{} : it->second; }
     const c::ItemDef* item(int id) const override { auto it = list.find(id); return it == list.end() ? nullptr : &it->second; }
     c::EnergyDrop energy_drop() const override { return drop; }

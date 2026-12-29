@@ -35,6 +35,12 @@ option(KTMBOT_MEMORY_CRITERIA "Build ca tiêu chí của contract trí nhớ qua
 if(KTMBOT_MEMORY_CRITERIA)
   add_compile_definitions(KTMBOT_MEMORY_CRITERIA)
 endif()
+# Tiêu chí của contract tầm đuổi của từng con quái (KiemTheMobile#322, src/gameplay/combat/AGENTS.md): thêm ca vào các test sẵn có.
+# PR cài đặt bỏ cờ này.
+option(KTMBOT_SEEK_CRITERIA "Build ca tiêu chí của contract tầm đuổi của từng con quái" OFF)
+if(KTMBOT_SEEK_CRITERIA)
+  add_compile_definitions(KTMBOT_SEEK_CRITERIA)
+endif()
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.

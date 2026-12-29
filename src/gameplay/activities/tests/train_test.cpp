@@ -18,6 +18,7 @@ struct Farm final : c::GameData {
     std::vector<c::NpcSpot> npcs(int)const override{return {};}
     const std::vector<c::Gate>& gates()const override{return base.gate_list;}
     std::vector<c::MonsterSpawn> spawns(int m)const override{return base.spawns(m);}
+    std::optional<int> seek_range(int)const override{return 600;}   // KiemTheMobile#322: như dữ liệu server
     std::vector<c::MonsterSpawn> map_spawns(int m)const override{return base.map_spawns(m);}
     std::vector<c::NpcService> services(c::NpcServiceKind k)const override{return k==c::NpcServiceKind::travel?travels:std::vector<c::NpcService>{};}
     const c::AttackSkill* basic_attack()const override{return base.basic_attack();}

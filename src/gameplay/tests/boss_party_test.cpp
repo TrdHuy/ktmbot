@@ -32,6 +32,7 @@ struct Data : c::GameData {
     const c::MapInfo* map(int id)const override{auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
     std::vector<c::NpcSpot> npcs(int)const override{return {};}
     const std::vector<c::Gate>& gates()const override{return none;}
+    std::optional<int> seek_range(int)const override{return 600;}   // KiemTheMobile#322: như dữ liệu server
     std::vector<c::MonsterSpawn> spawns(int)const override{return {};}
     const c::AttackSkill* basic_attack()const override{return &attack;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
