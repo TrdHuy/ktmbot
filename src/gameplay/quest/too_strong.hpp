@@ -2,6 +2,7 @@
 // Con quái một nhiệm vụ đang phải dừng vì quá sức (KiemTheMobile#298, AGENTS.md mục "Quái quá sức"). Không phải contract: chính tuyến và
 // Nghĩa Quân cùng dùng. Luật khi nào đánh lại là retry() trong contract/quest.hpp; lớp này nhớ trạng thái, ghi log và soạn câu cho người đọc.
 #include "contract/quest.hpp"
+#include "saved.hpp"
 #include <optional>
 #include <string>
 
@@ -20,6 +21,9 @@ public:
     void refuse(int task,const contracts::GameData& data,const TooStrong& fight);
     // Nhiệm vụ task không còn là việc đang dở (task 0: không có việc nào), hoặc đã đủ mục tiêu.
     void follow(int task,bool complete);
+    // Trí nhớ qua lần khởi động lại. restore gọi sau configure; khóa của luật đã đổi thì bỏ con đã để lại.
+    void save(Saver& out)const;
+    [[nodiscard]] bool restore(Loader& in,const contracts::GameData& data);
     [[nodiscard]] int task()const{return state_==State::none?0:task_;}
     [[nodiscard]] bool stopped()const{return state_==State::upgrade||state_==State::shelve;}
     [[nodiscard]] bool upgrading()const{return state_==State::upgrade;}
