@@ -40,7 +40,7 @@ struct Fight {
     int casts()const{return int(std::count(w.sent.begin(),w.sent.end(),45009));}
     bool strikes(int ticks=12){const int n=casts();for(int i=0;i<ticks&&casts()==n;++i)w.tick(*h);return casts()>n;}
     void hit(I target,I amount,I source=17){
-        w.message(*h,45014,"skill_result",{{1,{source}},{2,{target}},{3,{I(0)}},{4,{amount}},{5,{I(90000)}}});}
+        w.message(*h,45014,"skill_result",{{1,{source}},{2,{target}},{3,{I(4)}},{4,{amount}},{5,{I(90000)}}});}
     // Cứ step ms một dòng, tổng cộng ms.
     void beat(I target,I amount,std::uint64_t ms,std::uint64_t step=1000){
         for(std::uint64_t at=0;at<=ms;at+=step){hit(target,amount);w.now+=step;}
