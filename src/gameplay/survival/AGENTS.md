@@ -80,8 +80,8 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
 - Chết là khi server đã mở bảng hồi sinh (S50010) cho phiên đó và chưa đóng (máu dương 166, hồi sinh 120, đổi map
   123), như client chỉ hiện nút "Về thành" khi nhận gói này. Máu 0 mà chưa có bảng thì chờ, không gửi (ca 175 ngày
   24/12/2026: role mới cấp 1 vừa vào game báo máu 0, server bỏ qua lệnh hồi sinh vì role không chết).
-- Hồi sinh: chết ở map nào thì gửi lựa chọn 1 (về thành) khi `revive_destinations(data, map)` khác rỗng, chờ vào
-  một trong các map đích (báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản, sự kiện) và báo
+- Hồi sinh: chết ở map nào thì gửi lựa chọn 1 (về thành) khi `revive_destinations(data, map)` khác rỗng, rồi nhận nơi
+  server chọn (mục "Nơi hồi sinh do server chọn"; báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản, sự kiện) và báo
   `reason=revive handled by server for map type <type>`, không `failed`. Không dùng lựa chọn 2 (hồi tại chỗ cần
   buff hồi sinh). Ca chạy thật: bot cấp 12 chết ở map 38 (`MapType="fight"`) từng dừng với `main-recovery=BLOCKED
   reason=dead role outside reviewed town revival maps`; sau B4 về map 6 (NewbieVillages).
@@ -113,6 +113,23 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
   - Test cài đặt: chết ở map `fight` không có khóa `hunt-recovery` thì gửi lựa chọn 1 và báo `region_entry` tới map
     6; thiếu buff thức ăn thì mua 128 qua Buyer rồi dùng; map có `BanItems` chứa thuốc thì không uống.
   - `grep -rn "hunt-recovery\|combat-potions\|hunt-food\|food-shop" src/gameplay/survival` rỗng.
+
+## Nơi hồi sinh do server chọn (contract KiemTheMobile#381)
+
+Người chơi lưu được điểm về thành ở Thủ Khố, và server đưa nhân vật về điểm đó (GameServer PR #62). Người điều khiển bot cũng lưu được. Nên bot
+nhận nơi server báo, không so với `NewbieVillages.xml`. Chưa lưu, hoặc server cũ, thì vẫn về một điểm trong file đó.
+
+- **Các gói phải khớp nhau**, sau lệnh hồi sinh của chính bot: 119 của mình, máu dương, đúng một lần, cho tọa độ. Đổi map thì 162 của mình, tới sau 119,
+  đúng một lần, cùng tọa độ và hướng, map có trong GameData và khác map đang đứng. Rồi 123 và lúc vào vùng cùng map, cùng tọa độ với 162.
+- **Sống lại ngay tại map đang đứng**: server không gửi 162. 119 không nói map, nên chưa kết luận khi mới có 119. Server gửi tốc độ chạy (45019) của nhân vật ở
+  cuối mỗi lần hồi sinh, sau cả 162 (`PlayerManager.Relive`, `DoRelive`): có 45019 của mình sau 119 mà không có 162 là sống lại tại chỗ.
+- Gói không khớp hoặc lặp thì dừng như trước. Gói của người khác thì bỏ qua. Thiếu gói thì hết `reply_ms` đối chiếu theo máu như trước.
+- Nhật ký: `before_state` bỏ `revive-points` (lúc gửi chưa biết nơi về). Nơi về thật ở biên nhận: `to-map`, `to-x`, `to-y`. Bot vào lại thì vẫn chỉ xét máu.
+- `revive_destinations` chỉ còn cho biết map này có được bấm "Về thành" không. Không module nào được dùng nó để đoán nơi bot sẽ về.
+- Sống lại xong, việc dở được tính đường lại từ map và tọa độ server báo.
+
+Tiêu chí xong: các ca sau cờ `KTMBOT_REVIVE_PLACE_CRITERIA` trong `tests/survival_test.cpp` và `tests/gameplay/s4_brain.cpp` ở gốc; PR cài đặt bỏ cờ.
+Chạy thật: lưu điểm ở một thôn khác thôn 6, để bot chết, bot về đúng đó rồi đi săn tiếp.
 
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 
