@@ -408,6 +408,11 @@ Cài đặt: Hunter đứng yên ngoài map đích và nêu lý do suốt 10 gi�
 cạnh bot 10 giây mà không thấy lúc nó chết thì cũng là `STOLEN`, ghi `evidence=gone`. Thua khi chưa đo được `dps` (chưa đủ hai đòn) thì
 lấy số đo đầu tiên có được sau đó làm mức đã thua.
 
+Cài đặt tới được hay không (KiemTheMobile#363): chỗ tập hợp và `Hunter::hunt` cùng dùng bãi của `GameData::spawns`, đã là chỗ hải tặc hiện ra thật
+(`libs/gametypes/src/AGENTS.md`, "Chỗ quái không thường hiện ra"). Không bãi nào đánh được thì không đi tập hợp mà về hủy ngay lúc nhận. Hunter
+từ chối thì lý do được nhớ tới lúc hủy xong hoặc tạm thôi, để bot không quay lại giữa đường. Hải tặc có thể hiện ra ở nhiều chỗ thì chờ nhau ngoài
+tầm đuổi của mọi chỗ, nếu có chỗ đứng như vậy. QA 175, 29/12/2026: nhiệm vụ 6020, cả đội đứng im 11 phút.
+
 Cài đặt so với lần thua: "đã đổi" chỉ tính thứ bot giữ được. RoleData 17 gộp cả phần cộng tạm của ngựa đang cưỡi và buff, nên lúc thua bot nhớ
 tình trạng tạm thời ở đòn gần nhất (đang cưỡi hay không, các buff). Máu tối đa chỉ là "đã đổi" khi đo lại đúng trong tình trạng đó mà cao hơn;
 `strength` lúc xét lại dùng số đo gần nhất không có trợ lực nào mà lúc thua không có. Mã bài không tính là món đang mặc, vì ngựa chỉ cộng lúc
