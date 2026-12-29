@@ -51,5 +51,23 @@ int main(){try{
         v.character.role.set(7,4);v.goods.storage.replace(0,{});
         check(!e::plan_purchase(silver,sview,request,10,10,1000),"không đủ bạc");
     }
+    {   // Món danh vọng (restricted) ở cửa hàng phái: mua được khi đủ mức và đúng phái, như offer_open.
+        ktmcore::session::World v;
+        const auto repute=[&](std::int64_t level){
+            auto& f=v.character.role.fields;std::erase_if(f,[](const auto& x){return x.first==59;});
+            f.push_back({59,s::Value{s::List{{s::Value{s::Object{{1,n(101)},{2,n(level)}}}}}}});};
+        v.bind({{1,n(7)},{4,n(1)},{5,n(4)},{12,n(6)},{25,n(60)},{41,n(9000)},{7,n(0)}});
+        const contracts::CoreStateView rview{id,&v,10,false};
+        auto gear=offer;gear.shop=gear.tab=37;gear.offer=1254;gear.item=12400;gear.price=5000;
+        gear.repute=101;gear.repute_level=4;gear.faction=1;gear.restricted=true;
+        v.shop.open({{2,n(37)},{3,s::Value{s::List{{s::Object{{1,n(1254)},{2,n(12400)}}}}}},{4,n(0)},{5,n(0)}});
+        std::string why;
+        repute(4);auto p=e::plan_purchase(gear,rview,request,1,1,9000,&why);
+        check(p&&p->count==1&&p->cost==5000,"đủ danh vọng thì mua được");
+        repute(3);check(!e::plan_purchase(gear,rview,request,1,1,9000,&why)&&why=="offer not purchasable","thiếu danh vọng");
+        repute(4);v.character.role.set(4,7);check(!e::plan_purchase(gear,rview,request,1,1,9000),"cửa hàng phái khác");
+        v.character.role.set(4,1);auto honor=gear;honor.other_limits=true;
+        check(!e::plan_purchase(honor,rview,request,1,1,9000),"còn điều kiện khác thì không mua");
+    }
     std::cout<<"b4-quest-purchase=PASS\n";return 0;
 }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 1;}}

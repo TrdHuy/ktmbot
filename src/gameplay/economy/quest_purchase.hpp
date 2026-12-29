@@ -4,6 +4,7 @@
 // ShopManager.BuyItem (KiemThe/Core/Shop/ShopManager.cs:270-318): t = n * price; t -= discount * t / 100.
 // Chỉ bạc khóa (MoneyType 0) và bạc (MoneyType 1); đồng không bao giờ được tiêu.
 #include "core_commands.hpp"
+#include "contract/economy.hpp"
 #include "../../../libs/gametypes/src/contract/state.hpp"
 #include "../../../libs/gametypes/src/contract/game_data.hpp"
 #include <ktmcore/session/world.hpp>
@@ -66,6 +67,7 @@ struct ShopPurchase {
     std::optional<ktmcore::session::WorldEvent::ShopPurchase> receipt;
     Packet packet;
 };
+// Món có điều kiện danh vọng, phái: cùng luật offer_open với lúc chọn món (contract do-danh-vong).
 // Mua thêm tối đa batch món để túi có required món. Không vượt cap (tổng tiền), không vượt số dư, đủ ô trống.
 inline std::optional<ShopPurchase> plan_purchase(const contracts::ShopOffer& offer,const contracts::CoreStateView& view,
         const contracts::ProtocolRequest& request,std::int64_t required,std::int64_t batch,std::int64_t cap,
@@ -75,7 +77,8 @@ inline std::optional<ShopPurchase> plan_purchase(const contracts::ShopOffer& off
         return no("stale authority");
     const auto& w=*view.server_state;const auto& role=w.character.role;
     const int money=money_type(offer.currency);
-    if(money<0||offer.price<0||offer.offer<=0||offer.item<=0||offer.restricted||offer.barter_item!=0)return no("offer not purchasable");
+    if(money<0||offer.price<0||offer.offer<=0||offer.item<=0||
+       !offer_open(offer,int(role.number(4)),repute_levels(w)))return no("offer not purchasable");
     if(role.number(1)!=view.session.role_id||role.number(12)!=offer.map||!live_offer(offer,w.shop))return no("shop tab not verified");
     const auto held=purchase_detail::bag_count(w,offer.item);
     if(held>=required)return no("already held");
