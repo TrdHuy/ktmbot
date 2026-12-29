@@ -61,6 +61,8 @@ struct FakeStore : c::Store {
     std::vector<ktmbot::contracts::OpenIntent> open_intents(const std::string&) override { return {}; }
     std::vector<std::pair<std::string, std::string>> unresolved_intents(const std::string&) override { return {}; }
     std::int64_t audit_count() override { return 0; }
+    std::map<std::string, std::string> memory(const std::string&) override { return {}; }
+    bool put_memory(const std::string&, const c::Lease&, const std::string&, const std::string&) override { return true; }
     void put_running_behavior(const c::RunningBehavior&) override {}
     std::optional<c::RunningBehavior> running_behavior(const std::string&) override { return std::nullopt; }
     void clear_running_behavior(const std::string&, const std::string&) override {}
