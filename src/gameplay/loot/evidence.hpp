@@ -13,7 +13,7 @@ class PickupEvidence {
     std::optional<loot_detail::Item> added_;
     std::int64_t map_=0,total_before_=0,db_before_=0;
     std::uint64_t started_=0;
-    bool ack_=false,removed_=false,invalid_=false,cleaned_=false;
+    bool ack_=false,removed_=false,invalid_=false,cleaned_=false,gone_=false;
     std::string reason_;
     contracts::RequestPhase phase_=contracts::RequestPhase::not_sent;
     void invalid(std::string reason){
@@ -81,13 +81,14 @@ public:
     const std::string& reason()const{return reason_;}
     bool receipts_complete()const{return ack_&&removed_&&added_.has_value();}
     std::int64_t auto_id()const{return command_->auto_id;}
+    bool gone()const{return gone_;}   // món rơi đã mất trước khi tới lượt mình
     bool expired(std::uint64_t now)const{return command_&&now>=request().deadline_monotonic_ms;}
     void interrupted(){if(command_&&phase_==contracts::RequestPhase::pending)invalid("pickup interrupted; no replay");}
     void observe(int command,const ktmcore::session::WorldEvent& event,
                  const ktmcore::session::World& world,const contracts::SessionIdentity& source,
                  std::uint64_t now,std::span<const std::uint8_t> payload){
         using loot_detail::number;
-        if(!current(source)||invalid_||phase_!=contracts::RequestPhase::pending)return;
+        if(!current(source)||invalid_||gone_||phase_!=contracts::RequestPhase::pending)return;
         if(now<started_)return;
         if(now>=request().deadline_monotonic_ms)return;   // quá hạn: phiên nhặt đóng ở nhịp kế tiếp (session.hpp)
         if(!context(world)){invalid("pickup map or role changed");return;}
@@ -107,8 +108,12 @@ public:
                 // pack from the map. That notice is not a foreign pickup/expiry.
                 cleaned_=true;
             }else if(text.starts_with(selected)){
-                if(removed_||text!=selected+std::to_string(source.role_id)){
-                    invalid("selected drop expired or was removed for another recipient");return;
+                if(removed_){invalid("selected drop was removed twice");return;}
+                if(text!=selected+std::to_string(source.role_id)){
+                    // Server trao món (130, 131) rồi mới xóa gói cho người nhặt (GoodsPackManager.ProcessGetThing). Gói bị xóa cho người khác hoặc
+                    // hết giờ (-1) mà mình chưa được trao gì thì lần nhặt này không được: không phải mâu thuẫn.
+                    if(ack_||added_){invalid("selected drop expired or was removed for another recipient");return;}
+                    gone_=true;return;
                 }
                 removed_=true;
             }

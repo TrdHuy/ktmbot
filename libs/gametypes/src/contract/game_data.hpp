@@ -427,6 +427,22 @@ struct GrowPointDef {
     bool interrupt_on_damage = false;      // InteruptIfTakeDamage: bị đánh thì server hủy thanh tiến trình
 };
 
+// Contract Tiêu Dao Cốc (KiemTheMobile#387): Config/KT_CopyScenes/XoYo.xml, cùng số server dùng, và NPC ghi danh.
+// Một con trong ải. Máu thật là hp + hp_per_level * cấp người cao nhất đội.
+struct XoyoFoe { int monster = 0; Point at; std::int64_t hp = 0; std::int64_t hp_per_level = 0; bool boss = false; };
+// Một dòng <Map>. Hai dòng cùng mã map là hai ải khác nhau. kill_only: Type="KillMonster" (không có cơ quan, bẫy).
+struct XoyoStage { int map = 0; int difficulty = 0; bool kill_only = false; std::uint64_t duration_ms = 0; Point enter;
+                   std::vector<XoyoFoe> foes; };
+struct XoyoDef {
+    int min_level = 0, rounds_per_day = 0, stages = 0;   // RequireLevel, LimitRoundEachDay, MaxStage
+    int register_map = 0, waiting_map = 0;               // RegisterMap, WaitingMap: báo danh; khu chờ của người đã chết
+    int register_npc = 0;                                // NPC ở register_map có script gọi EventManager.XoYo_Begin
+    std::map<int, int> selections;                       // độ khó -> lựa chọn ở NPC đó
+    std::vector<std::pair<int, int>> open_hours;         // [từ, tới) theo giờ máy chủ, đọc từ script đó; rỗng: không đọc được
+    std::map<int, std::vector<int>> rewards;             // độ khó -> uy danh khi qua ải thứ 1, 2, ... trong ngày (OneRound...)
+    std::vector<XoyoStage> maps;                         // đúng thứ tự trong file
+};
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -492,6 +508,9 @@ public:
 
     // KiemTheMobile#331. Server chưa có file luật rơi thì trả bảng rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual EnergyDrop energy_drop() const { return {}; }
+
+    // KiemTheMobile#387. Server không có XoYo.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
+    [[nodiscard]] virtual std::optional<XoyoDef> xoyo() const { return {}; }
 };
 
 } // namespace ktmbot::contracts
