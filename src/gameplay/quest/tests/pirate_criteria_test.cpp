@@ -851,7 +851,6 @@ int main(){try{
         for(const auto& a:d->monsters[0].areas)
             check(std::hypot(r.mover.goals.back().at.x-a.at.x,r.mover.goals.back().at.y-a.at.y)>600+a.radius*1.41,"đứng ngoài tầm đuổi của chỗ ở x="+std::to_string(a.at.x));
     }
-#ifdef KTMBOT_SEEK_CRITERIA
     // Tầm đuổi của từng con (KiemTheMobile#322): chờ nhau ngoài tầm của chính hải tặc đó, vẫn trong 1500 để tính là có mặt.
     for(const auto& [seek,least,most]:{std::tuple{0,790,1201},{300,790,1201},{600,790,1201},{900,1090,1500},{5000,1490,1500}}){
         auto d=data();auto& m=d->maps[88];m.width=m.height=5120;m.cols=m.rows=256;m.walkable.assign(256*256,1);
@@ -860,8 +859,11 @@ int main(){try{
         check(!r.mover.goals.empty()&&r.mover.goals.back().map==88,"đi tập hợp");
         const auto at=r.mover.goals.back().at;const double away=std::hypot(at.x-2500,at.y-2500);
         check(away>=least&&away<=most,"tầm "+std::to_string(seek)+": chờ cách "+std::to_string(int(away)));
+        // Mover dừng cách đích gần bằng arrival_tolerance (10), về phía xa hải tặc: vẫn là đã tới, không đi vòng sang chỗ chờ khác.
+        r.set(12,88);r.set(13,I(std::lround(at.x+(at.x-2500)/away*9)));r.set(14,I(std::lround(at.y+(at.y-2500)/away*9)));r.squad.team(4,true,88,900);
+        const auto walks=r.mover.goals.size();const auto out=r.log([&]{for(int i=0;i<10;++i)(void)r.tick();});
+        check(r.mover.goals.size()==walks&&has(out,"pirate=RALLY"),"tầm "+std::to_string(seek)+": tới chỗ chờ thì đứng chờ\n"+out);
     }
-#endif
     // ----- KiemTheMobile#363, QA 175, 29/12/2026: hủy nhiệm vụ cuối của ngày để nhận chung rồi mới thấy hết lượt -----
     // Mỗi ca chạy riêng, để một ca trượt không che ca khác.
     constexpr I day=86400000;int bad=0;
@@ -907,8 +909,8 @@ int main(){try{
     const auto near_npc=[](Rig& r){r.set(12,8);r.set(13,205);r.set(14,200);
         r.receiver.world.population.residents[900]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(900)}},{2,{I(2994)}},{5,{I(200)}},{6,{I(200)}}});};
     // Bot đánh dps máu/giây tới chỗ hẹn ở đầu giờ, còn left lượt; đang giữ nhiệm vụ cũ hay không.
-    const auto meet=[&](I dps,bool holding,const std::string& extra="",bool two_lairs=false){
-        auto wide=data();auto& m=wide->maps[88];m.width=m.height=2560;m.cols=m.rows=128;m.walkable.assign(128*128,1);   // có chỗ chờ ngoài tầm đuổi
+    const auto meet=[&](I dps,bool holding,const std::string& extra="",bool two_lairs=false,int seek=600){
+        auto wide=data();wide->seeks[3003]=seek;auto& m=wide->maps[88];m.width=m.height=2560;m.cols=m.rows=128;m.walkable.assign(128*128,1);   // có chỗ chờ ngoài tầm đuổi
         if(two_lairs)wide->monsters[0].areas.push_back({{1700,1700},1,1});
         auto r=std::make_unique<Rig>(wide,on+extra,8,205,200,holding?active(77,6000,0):s::List{});train(*r,dps/2);
         check(r->ready(),"tới giờ hẹn");check(r->tick_until_sent(0),"đọc số lượt");r->dialog(11,holding?std::vector<I>{2525,3,5,4}:std::vector<I>{1,5,4},text(4));
@@ -973,6 +975,17 @@ int main(){try{
             r.squad.team(4,false,88,900);r.squad.seen.members[3].map=8;r.led_by(18);for(int i=0;i<110;++i)(void)r.tick();});
         check(r.hunter.goals.empty(),"đội trưởng còn chờ: chưa vào\n"+out);
         r.squad.seen.members[1].at={1600,1500};(void)r.tick();check(!r.hunter.goals.empty(),"đội trưởng vào chỗ thứ hai: theo");
+    });
+    // KiemTheMobile#322: vùng trận đánh rộng theo tầm của chính hải tặc, không dưới 600. Tầm 5000: đội trưởng còn đứng ở chỗ chờ (cách gần 1500) thì
+    // chưa phải là vào đánh.
+    for(const auto& [seek,wait,fight]:{std::tuple{0,650,550},{300,650,550},{600,650,550},{900,950,850},{5000,1480,1250}})for(const bool second:{false,true})
+    run(("thành viên theo đội trưởng, tầm "+std::to_string(seek)+(second?", chỗ thứ hai":"")).c_str(),[&]{
+        auto p=meet(170,false,R"(,"pirate_rally_ms":60000)",true,seek);auto& r=*p;
+        const auto lead=[&](int away){r.squad.seen.members[1].at=second?c::Point{1700,1700-away}:c::Point{300+away,300};};
+        const auto out=r.log([&]{r.squad.team(4,false,8,0);r.led_by(18);(void)r.tick();r.task_new(90,6000);r.set(12,88);r.set(13,250);r.set(14,250);
+            r.squad.team(4,false,88,900);r.squad.seen.members[3].map=8;r.led_by(18);lead(wait);for(int i=0;i<110;++i)(void)r.tick();});
+        check(r.hunter.goals.empty(),"đội trưởng cách "+std::to_string(wait)+": chưa vào\n"+out);
+        lead(fight);(void)r.tick();check(!r.hunter.goals.empty(),"đội trưởng cách "+std::to_string(fight)+": vào theo");
     });
     // ----- 2. Tính ra cần hơn 6 người -----
     const auto lost_with=[&](Rig& r,int n){   // cả đội n người vào trận rồi chết hết; đủ 6 thì bot dẫn, không thì theo người khác
