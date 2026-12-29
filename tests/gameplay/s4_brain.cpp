@@ -46,7 +46,8 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& extr
     c::BehaviorSchema schema;std::string error;
     if(!c::parse_behavior_schema(slurp(KTMBOT_CONFIG_DIR "/behavior.schema.json"),schema,error))
         throw std::runtime_error("nạp schema: "+error);
-    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(KTMBOT_CONFIG_DIR "/behavior.default.json")},
+    // Tắt nhận quà hằng ngày (#386): ca ở đây đếm từng nhịp, từng gói; phần quà có gifts_brain_test.cpp.
+    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(KTMBOT_CONFIG_DIR "/behavior.default.json")},{"test","test.json",R"({"gift_claim":false})"},
                                      {"group:s4","groups/s4.json",kBotLayer},{"bot:bot","bots/bot.json",extra}};
     auto r=c::merge_behavior(schema,layers);
     if(!r.ok())throw std::runtime_error("config hành vi sai: "+r.problems.front().reason);
