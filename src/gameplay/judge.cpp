@@ -185,6 +185,22 @@ struct Judge {
         if (row->forge == *forge && left == 0 && *money < *balance) return no(why + ";server-enhance-failed=1");
         return unknown("stones-and-money-disagree;" + why);
     }
+    IntentVerdict composed() const {
+        const auto balance = before.number("before-balance"), money = wallet();
+        const auto stones = before.text("stone-dbs");
+        if (!balance || !money || !stones || stones->empty()) return missing();
+        std::size_t total = 0, left = 0;
+        for (auto text : split(*stones, '|')) {
+            const auto stone = integer(text);
+            if (!stone) return missing();
+            ++total;
+            left += bag.find(*stone) != nullptr;
+        }
+        const auto why = kv("stones", I(total)) + ";" + kv("stones-now", I(left)) + ";" + kv("balance-before", *balance) + ";" +
+                         kv("balance-now", *money);
+        if (left == 0 && *money < *balance) return yes(why);
+        return left == total && *money == *balance ? no(why) : unknown("stones-and-money-disagree;" + why);
+    }
     IntentVerdict crafted() const {
         const auto item = before.number("item"), had = before.number("have");
         const auto materials = before.text("materials");
@@ -275,6 +291,7 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "economy.exchange") return j.exchanged();
     if (op == "economy.equip" || op == "economy.unequip") return j.worn(op == "economy.equip");
     if (op == "economy.enhance") return j.enhanced();
+    if (op == "economy.compose") return j.composed();
     if (op == "economy.craft") return j.crafted();
     if (op == "main.quest.accept") return j.accepted();
     if (op == "main.quest.complete" || op == "main.quest.answer") return j.turned_in();
@@ -294,8 +311,9 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
         return Judge::no("outcome=unknown;late=" + std::string(late) + ";" + verdict.evidence);
     };
     // Túi đồ nói đúng món đó đang ở đâu. Tới muộn: Outfitter xem lại túi trước khi gửi nên không gửi lại món đã xong; gói gửi
-    // trùng thì server không còn món ở chỗ cũ để làm lần hai. Cường hóa hết giờ thì tắt tới phiên sau.
-    if (op == "economy.equip" || op == "economy.unequip" || op == "economy.sell" || op == "economy.enhance") return settle("bag-reread");
+    // trùng thì server không còn món ở chỗ cũ để làm lần hai. Cường hóa, ghép hết giờ thì tắt tới phiên sau.
+    if (op == "economy.equip" || op == "economy.unequip" || op == "economy.sell" || op == "economy.enhance" ||
+        op == "economy.compose") return settle("bag-reread");
     // Ăn, uống bình (KiemTheMobile#283): đúng món đó còn bao nhiêu. Tới muộn: Survival chưa dùng món nào nữa tới khi server
     // đi qua lệnh này (survival/server_passed.hpp), nên không tốn thêm món.
     if (op == "b4.food.use" || op == "b1.potion.use") return settle("blocks-reuse");
