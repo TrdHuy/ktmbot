@@ -47,6 +47,7 @@ static_assert(std::is_same_v<decltype(&ktmbot::contracts::GameData::quests_of_ki
 static_assert(ktmbot::contracts::activities[1].id == "army" && ktmbot::contracts::activities[1].implemented);
 // Contract Hải Tặc: hoạt động chơi được; mục tiêu săn được chỉ đích danh quái không phải quái thường, mặc định không.
 static_assert(ktmbot::contracts::activities[2].id == "pirate" && ktmbot::contracts::activities[2].implemented);
+static_assert(ktmbot::contracts::activities[6].id == "xoyo" && ktmbot::contracts::activities[6].implemented);   // KiemTheMobile#387
 // KiemTheMobile#298: train là việc cuối cùng, không xếp hạng được.
 static_assert(ktmbot::contracts::fallback_activity.id == "train" &&
               std::none_of(ktmbot::contracts::activities.begin(), ktmbot::contracts::activities.end(),
