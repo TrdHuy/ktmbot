@@ -255,7 +255,6 @@ static void detour(){
     const auto only=g::movement::safer_journey(Grid(8200,7400,cells),{{{3526,5200},741}},{1727,5200},{6034,5200},100000,64);
     check(only.path&&only.path->size()==2,"không có đường vòng thì đi đường cũ");
 }
-#ifdef KTMBOT_SEEK_CRITERIA
 // Tầm đuổi của từng con (KiemTheMobile#322, AGENTS.md "Đi vòng quái tự đánh"). Từ cổng (1727, 4661): đường thẳng tới (6500, 6300) cách hải tặc
 // 3002 là 413, tới bãi (6034, 5313) là 773, tới (5325, 6769) là 0. Vùng né rộng bằng tầm cộng 141 (góc của vùng xuất hiện).
 static void seek_detour(){
@@ -277,12 +276,9 @@ static void seek_detour(){
     check(!detours(2000000000,6500,6300),"tầm phủ cả map: đi đường thường, không đứng yên");
     check(detours(-1,6034,5313),"mã không có trong danh mục: lấy tầm xa nhất trong các quái của map (700)");
 }
-#endif
 int main(){try{
     detour();
-#ifdef KTMBOT_SEEK_CRITERIA
     seek_detour();
-#endif
     walk_disconnect();
     admission_guards();
     {
