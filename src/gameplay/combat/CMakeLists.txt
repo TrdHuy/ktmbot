@@ -173,8 +173,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_skill_panel_sim COMMAND ktmbot-gameplay-combat-skill-panel-sim-test)
 endif()
-# Tiêu chí xong của contract chiêu chỉ để người chơi bấm (KiemTheMobile#336). Bật bằng KTMBOT_PLAYER_SKILLS_CRITERIA; PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_PLAYER_SKILLS_CRITERIA)
+# Tiêu chí xong của contract chiêu chỉ để người chơi bấm (KiemTheMobile#336).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-player-skills-test tests/player_skills_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-player-skills-test PRIVATE ktmbot_gameplay_combat)
   target_compile_definitions(ktmbot-gameplay-combat-player-skills-test PRIVATE
