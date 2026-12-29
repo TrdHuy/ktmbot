@@ -8,6 +8,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -716,6 +717,80 @@ int main(){try{
             r.boss(507800);killed(r);(void)r.tick();});
         check(has(out,"pirate=DOWN")&&!has(out,"pirate=LOSE")&&r.squad.leaves==0,"một người chết lúc chờ nhau\n"+out);
     }
+#ifdef KTMBOT_MEMORY_CRITERIA
+    // ----- Trí nhớ qua lần khởi động lại (contract KiemTheMobile#363, AGENTS.md mục cùng tên) -----
+    const auto reload=[](Rig& next,const std::string& saved,std::uint64_t now){
+        next.now=now;return next.with([&](c::GameIo& io){return next.pirate->recall(saved,io);});};
+    const auto handover=[&](Rig& next,Rig& old){(void)next.log([&]{check(reload(next,old.pirate->memory(),old.now+180000),"đọc lại được trí nhớ");});};
+    {   // QA 175, 29/12/2026, 14:49 tới 15:38, ktt391b118: đo được 294 máu/giây, cần 3 người. Worker khởi động lại, bot quên số đo nên tưởng đánh
+        // một mình được, đi 45 phút rồi chết. Lúc đó bot không nhớ trận thua nào: chỉ nhớ trận thua thì không chặn được ca này.
+        Rig r(data(),on);train(r,147);r.now=700000;check(!r.ready(),"cần 3 người, ngoài giờ hẹn: chờ");
+        Rig k(data(),on);handover(k,r);check(!k.ready(),"khởi động lại: vẫn biết cần 3 người, không đi một mình");
+        for(int i=0;i<6;++i)(void)k.tick();check(k.sent.empty()&&k.hunter.goals.empty(),"không nhận nhiệm vụ, không đánh");
+        k.now=3600000;const auto out=k.log([&]{check(k.ready(),"tới giờ hẹn");for(int i=0;i<3;++i)(void)k.tick();});
+        check(has(out,"pirate=SEEK need=3"),"tìm đúng số người như trước khi khởi động lại\n"+out);
+        // Đo lại đủ 60 giây thì dùng số mới, không ôm số cũ.
+        Rig m(data(),on);handover(m,r);train(m,500);check(m.ready(),"nay 1000 máu/giây: một mình đủ sức");
+    }
+    {   // QA 175, 28/12 23:55 rồi 29/12 10:05, cùng bot đó: thua quái 3000, worker khởi động lại, 2 phút sau thua lại đúng con đó, log lại ghi attempt=1.
+        auto r=fight(R"("pirate_stronger_percent":20)");(void)r.log([&]{r.practice();r.die();});check(!r.ready(),"đã thua");
+        auto k=fight(R"("pirate_stronger_percent":20)");handover(k,r);
+        check(!k.ready(),"khởi động lại: vẫn nhớ đã thua");(void)k.log([&]{k.practice();});check(!k.ready(),"đo lại ra như cũ: vẫn chưa đánh");
+        k.set(5,51);k.set(17,125);k.feed_event(166,{});check(k.ready(),"mạnh hơn 25%: đánh lại");
+        auto out=k.log([&]{(void)k.tick();});check(has(out,"pirate=RETRY")&&has(out,"level:50>51")&&has(out,"hp-max:100>125"),"so đúng với lúc thua\n"+out);
+        out=k.log([&]{k.die();});check(has(out,"attempt=2")&&!k.ready(),"đếm tiếp số lần thua\n"+out);
+        auto m=fight(R"("pirate_stronger_percent":20)");handover(m,k);check(!m.ready(),"nhớ cả hai trận");
+    }
+    {   // Cả đội đã thua: nhớ số người lúc thua, lần sau phải đông hơn.
+        Rig r(data(),on);(void)r.log([&]{outing(r,4,true);arrive(r,4);r.squad.team(4,true,88,100);r.boss(507800);(void)r.tick();
+            r.hit(17,500,600,507200);r.set(16,0);r.squad.team(4,true,88,100,0);for(int i=0;i<30;++i){r.now+=600;r.feed_event(50023,{});}r.set(16,100);(void)r.tick();});
+        Rig k(data(),on,8,205,200,active(90,6000,0));handover(k,r);k.now=7200000;const auto out=k.log([&]{for(int i=0;i<3;++i)(void)k.tick();});
+        check(has(out,"need-loss=5"),"thua với 4 người: lần sau cần 5\n"+out);
+    }
+    {   // STOP vẫn là STOP; người vận hành mở lại bằng cách đổi một khóa Hải Tặc, trong phiên hay lúc bot tắt. Đổi khóa khác thì không quên.
+        const std::string base=R"("pirate_weak_max_ms":600000)";
+        auto r=fight(base);(void)r.log([&]{r.practice();r.die();r.now+=600000;r.feed_event(106,{});});
+        const auto why=r.pirate->status().reason;check(!why.empty()&&!r.ready(),"đã dừng hẳn");
+        auto k=fight(base);handover(k,r);k.set(17,1000);check(!k.ready()&&k.pirate->status().reason==why,"khởi động lại vẫn dừng, còn nguyên lý do");
+        k.pirate->set_behavior_config(cfg(base+R"(,"loot_radius":900)"));check(!k.ready(),"đổi khóa không phải của Hải Tặc: không quên");
+        k.pirate->set_behavior_config(cfg(R"("pirate_weak_max_ms":700000)"));check(k.ready(),"đổi khóa Hải Tặc: xét lại");
+        auto m=fight(R"("pirate_weak_max_ms":700000)");handover(m,r);check(m.ready(),"khóa Hải Tặc đã đổi trong lúc tắt: xét lại");
+        auto n=fight(base+R"(,"loot_radius":900)");handover(n,r);check(!n.ready(),"khóa khác đổi trong lúc tắt: vẫn nhớ");
+    }
+    {   // Số lần hủy trong ngày: khởi động lại không cho hủy thêm. Sang ngày thì đếm lại.
+        constexpr I today=86400000;
+        const auto cancel=[&](Rig& r,I db,int left){
+            const auto n=r.sent.size();if(!r.tick_until_sent(n))return false;
+            r.dialog(I(100+n),{2525,3,5,4},text(left));for(int i=0;i<6;++i)(void)r.tick();
+            if(!r.replied(3))return false;
+            r.task_progress(db,6500,-1);(void)r.tick();return true;
+        };
+        Rig r(data(),R"("pirate_cancel_max":1)",8,205,200,active(78,6500,0));r.heart(100*today);
+        (void)r.log([&]{check(cancel(r,78,6),"hủy lần đầu");});
+        Rig k(data(),R"("pirate_cancel_max":1)",8,205,200,active(79,6500,0));handover(k,r);k.heart(100*today+3600000);
+        (void)k.log([&]{check(!cancel(k,79,5)&&!k.replied(3),"cùng ngày: hết lượt hủy, dù đã khởi động lại");});
+        Rig m(data(),R"("pirate_cancel_max":1)",8,205,200,active(79,6500,0));handover(m,r);m.heart(101*today+1);
+        (void)m.log([&]{check(cancel(m,79,6),"sang ngày: được hủy lại");});
+    }
+    {   // Đang đánh dở một mình mà khởi động lại: đánh cho xong, không bỏ đi tìm đội rồi mất lượt.
+        Rig r(data(),on,88,250,250,active(77,6000,0));for(int i=0;i<4;++i)(void)r.tick();r.boss(507800);(void)r.tick();r.hit(17,500,600,507200);train(r,125);
+        Rig k(data(),on,88,250,250,active(77,6000,0));(void)k.log([&]{check(reload(k,r.pirate->memory(),k.now),"đọc lại được");});const auto out=k.log([&]{for(int i=0;i<4;++i)(void)k.tick();});
+        check(k.ready()&&!k.hunter.goals.empty()&&!has(out,"pirate=SEEK"),"đánh tiếp nhiệm vụ đang dở\n"+out);
+        Rig m(data(),on,88,250,250,active(80,6000,0));handover(m,r);m.now=700000;check(!m.ready(),"nhiệm vụ khác: xét lại số người như thường");
+    }
+    {   // Văn bản chỉ đổi khi điều cần nhớ đổi: đánh liên tục mà không ghi kho liên tục.
+        auto r=fight("");check(r.pirate->memory().empty(),"chưa có gì để nhớ");
+        train(r,147);const auto first=r.pirate->memory();check(!first.empty(),"đo đủ lần đầu: nhớ ngay");
+        std::set<std::string> seen;for(int i=0;i<3600;++i){r.now+=1000;r.hit(17,501,250+i%97*7,9000);seen.insert(r.pirate->memory());}
+        check(seen.size()>=6&&seen.size()<=14,"một giờ đánh liên tục: "+std::to_string(seen.size())+" lần đổi, mỗi 5 phút nhiều nhất một lần");
+    }
+    {   // Hỏng, thiếu, phiên bản lạ: báo không đọc được, không đổi gì, chơi như chưa nhớ gì.
+        auto r=fight("");(void)r.log([&]{r.practice();r.die();});const auto saved=r.pirate->memory();
+        for(const auto& bad:{std::string{},std::string("rác"),std::string("999 1 2 3"),saved.substr(0,saved.size()/2),saved.substr(0,saved.size()-1),saved+"1"}){
+            auto k=fight("");check(!reload(k,bad,r.now),"văn bản hỏng: báo không đọc được");check(k.ready()&&k.pirate->memory().empty(),"văn bản hỏng: như bot mới");
+        }
+    }
+#endif
     // ----- KiemTheMobile#363, QA 175, 29/12/2026: nhiệm vụ 6020, cả đội tới chỗ tập hợp rồi đứng im 11 phút -----
     {   // Không bãi nào đánh được: cả đội biết ngay lúc nhận, không đi tập hợp, hủy để nhận con khác.
         auto d=data();auto& m=d->maps[88];m.walkable[std::size_t(300/20)*32+300/20]=0;
