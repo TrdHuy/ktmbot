@@ -274,6 +274,27 @@ static void chase(){
     f.m.walk=false;
     check(f.cast()==1,"nhịp sau: đánh");
 }
+// 175, 29/12/2026 23:11, ktt6216719 đang farm bãi 1: chết ngay sau khi gửi lệnh đi đuổi quái. Hunter phải để Mover đóng lệnh đó
+// (Mover::tick); không thì lệnh treo mãi, bộ não không cho Survival tới lượt và bot nằm chết luôn. Săn cho nhiệm vụ thì chết là bỏ
+// mục tiêu nên không treo; farm theo bãi (area >= 0) giữ mục tiêu.
+static void death_while_chasing(int area){
+    const auto name=" (area="+std::to_string(area)+")";
+    Fight f({1},false);
+    g::HuntGoal goal{38,2204,5,0,0,"200"};goal.area=area;
+    check(f.h->hunt(goal),"nhận mục tiêu"+name);
+    // Quái trong bãi (300,300 bán kính 100), bot cách 220: ngoài tầm đánh 140.
+    f.w.receiver.world.population.monsters[101]->set(6,300);f.w.receiver.world.character.role.set(14,I(520));
+    f.m.walk=true;
+    for(int i=0;i<4&&f.m.goals.empty();++i)f.w.tick(*f.h);
+    check(f.m.goals.size()==1&&f.m.goals[0].why.find("actor=101")!=std::string::npos&&f.h->status().busy,"đang đuổi quái"+name);
+    f.w.receiver.world.character.role.set(16,I(0));
+    const auto before=f.m.ticks;
+    f.w.tick(*f.h,5000);   // quá cả decision_ms lẫn vòng 0,2 giây
+    check(f.m.ticks==before+1,"chết giữa đường: vẫn tick Mover để đóng lệnh đi"+name);
+    f.m.walk=false;        // Mover đã đóng lệnh
+    for(int i=0;i<3;++i)check(f.w.tick(*f.h,5000)!=c::TickResult::failed,"chờ hồi sinh"+name);
+    check(!f.h->status().busy&&f.m.goals.size()==1&&f.w.frames.empty(),"lệnh đi đã đóng: không bận, không đi, không đánh"+name);
+}
 // Ca nghiệm thu chung (moc-qa/ca/nt-chung, 24/12): dừng giữa đường cách quái 59 (tầm 80), đánh ngay thì server trả
 // ack 2 vì server dừng role ở nhịp storyboard gần nhất; bot vào lại game. Client chỉ báo lỗi, không đăng nhập lại.
 static void out_of_range(){
@@ -968,6 +989,7 @@ int main(){try{
     poison_tick_247();
     rock_249_case();
     chase();
+    for(int area:{-1,0})death_while_chasing(area);
     out_of_range();
     locked();
     cast_receipts();
