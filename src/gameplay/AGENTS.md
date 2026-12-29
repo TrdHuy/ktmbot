@@ -39,7 +39,7 @@ nhặt đồ, tổ đội đứng trước nên vẫn chen được. Test: `test
 
 Hết giờ chờ trong phiên (KiemTheMobile#277): module con đóng ý định là `indeterminate` sau hạn chờ thì cuối nhịp bộ não đối chiếu bằng
 `judge_live` (`judge.cpp`) với trạng thái server của chính phiên đó. Phiên còn sống thì server vẫn có thể xử lý gói muộn, nên
-chỉ đóng loại mà kết quả tới muộn không gây hại: mặc, tháo, bán, cường hóa (theo túi đồ); mở NPC, chọn mục, ngồi
+chỉ đóng loại mà kết quả tới muộn không gây hại: mặc, tháo, bán, cường hóa, ghép Huyền Tinh (theo túi đồ); mở NPC, chọn mục, ngồi
 (`timed-out-no-asset=1`); `build.potential`, `build.skills` (`timed-out-asks-server-before-next=1`); ăn, uống, dùng vật phẩm nhiệm vụ,
 mua, chế, nhặt, nhận và trả nhiệm vụ, hồi sinh (KiemTheMobile#283): đọc lại trạng thái server, làm rồi thì `confirmed`, chưa thì `rejected`, không rõ
 thì `rejected` với `outcome=unknown`. Module con tính lại từ trạng thái đó rồi mới thử lại; muộn hơn cả hạn chờ thì tốn thêm nhiều nhất
@@ -328,7 +328,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `economy.sell` | Túi và bạc (`KT_TCPHandler_Shop.cs:394, 399`) | Server từ chối vì `db` không còn | Hết dòng `db` và ví `money-type` không dưới `before-balance + gain` | Còn dòng `db` | Hết dòng `db` mà tiền chưa đủ, hoặc thiếu khóa |
 | `economy.equip`, `economy.unequip` | Túi | Không | Dòng `db` ở đúng chỗ muốn (mặc ở `slot` / nằm trong túi) | Dòng `db` còn, ở chỗ khác | Hết dòng `db` |
 | `economy.enhance` | Cấp cường hóa, túi, bạc (`ItemEnhance.cs:491, 519, 531, 548`) | Mất đá và tiền | `Forge_level` của `db` lớn hơn `forge` | `forge` không đổi và: còn đủ mọi `stone-dbs`, ví đúng `before-balance` (server chưa làm); hoặc hết mọi `stone-dbs`, ví giảm (server làm rồi, thất bại) | Khác, hoặc thiếu khóa |
-| `economy.compose` (KiemTheMobile#380, chưa cài đặt) | Túi, bạc (`ItemEnhance.cs:719, 730, 754, 770`): trừ tiền, xóa đá, rồi tạo viên mới | Mất đá và tiền | Hết mọi `stone-dbs` và ví giảm so với `before-balance` | Còn đủ mọi `stone-dbs` và ví đúng `before-balance` | Khác, hoặc thiếu khóa |
+| `economy.compose` (KiemTheMobile#380) | Túi, bạc (`ItemEnhance.cs:719, 730, 754, 770`): trừ tiền, xóa đá, rồi tạo viên mới | Mất đá và tiền | Hết mọi `stone-dbs` và ví giảm so với `before-balance` | Còn đủ mọi `stone-dbs` và ví đúng `before-balance` | Khác, hoặc thiếu khóa |
 | `economy.exchange` | Bạc, uy danh (`FirmTaskManager.cs:576-589`) | Đổi thêm một lượt | Bạc thường tăng ít nhất `amount` so với `before-silver` | Bạc thường chưa tăng đủ, bạc khóa và uy danh không giảm | Khác, hoặc thiếu khóa |
 | `economy.craft` | Túi (`ItemCraftingManager.cs:234, 247, 306`): nguyên liệu mất ngay, đồ tạo sau | Mất nguyên liệu | Số món `item` lớn hơn `have` | Số món không đổi và mọi `materials` còn đúng số trước khi chế | Nguyên liệu đã mất mà chưa có đồ, hoặc thiếu khóa |
 | `main.quest.accept` | Danh sách nhiệm vụ đang làm và đã xong | Server từ chối nhận hai lần | `task` đang làm hoặc đã xong | Không có | |

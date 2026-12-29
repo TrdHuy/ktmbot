@@ -1,6 +1,7 @@
 // Tiêu chí xong của contract thao tác treo cho bộ não (KiemTheMobile#250; AGENTS.md, "Contract thao tác treo"): bảng phán
 // quyết của Brain::judge_intent. Chạy ở mọi lần build.
 #include "../contract/gameplay.hpp"
+#include "../judge.hpp"
 #include <ktmcore/session/batch.hpp>
 #include <iostream>
 #include <memory>
@@ -114,7 +115,6 @@ int main() {
         {"cường hóa: mất tiền còn đá", "economy.enhance", "db=20;item=5;forge=1;stones=2;money-type=0;before-balance=1100;stone-dbs=30|31",
          {.bag = {{20, 5, 1, 3, 1}, {30, 8, 1}, {31, 8, 1}}}, P::indeterminate},
         {"cường hóa, ý định cũ thiếu khóa", "economy.enhance", "db=20;item=5;forge=1;stones=2;money-type=0", {.bag = {{20, 5, 1, 3, 1}}}, P::indeterminate},
-#ifdef KTMBOT_COMPOSE_CRITERIA
         // Ghép Huyền Tinh (KiemTheMobile#380)
         {"đã ghép", "economy.compose", "stones=2;money-type=0;before-balance=1020;stone-dbs=30|31", {.bag = {{40, 8, 1}}}, P::confirmed},
         {"chưa ghép", "economy.compose", "stones=2;money-type=0;before-balance=1000;stone-dbs=30|31", {.bag = {{30, 8, 1}, {31, 8, 1}}}, P::rejected},
@@ -122,7 +122,6 @@ int main() {
         {"ghép: mất đá còn tiền", "economy.compose", "stones=2;money-type=0;before-balance=1000;stone-dbs=30|31", {}, P::indeterminate},
         {"ghép: mất một viên", "economy.compose", "stones=2;money-type=0;before-balance=1020;stone-dbs=30|31", {.bag = {{30, 8, 1}}}, P::indeterminate},
         {"ghép: thiếu khóa", "economy.compose", "stones=2;money-type=0", {}, P::indeterminate},
-#endif
         // Chế đồ
         {"đã chế", "economy.craft", "recipe=1;item=128;have=1;want=2;materials=40*3", {.bag = {food}}, P::confirmed},
         {"chưa chế", "economy.craft", "recipe=1;item=128;have=2;want=3;materials=40*3", {.bag = {food, {41, 40, 3}}}, P::rejected},
@@ -177,6 +176,18 @@ int main() {
             std::cerr << "FAIL " << k.why << " (" << k.operation << "): " << names[std::size_t(verdict.phase) % 7] << ", cần "
                       << names[std::size_t(k.want) % 7] << "; evidence=" << verdict.evidence << (touched ? "; đã gửi hoặc ghi" : "") << "\n";
         }
+    }
+    // Ghép Huyền Tinh hết giờ khi phiên còn sống (KiemTheMobile#380): luôn đóng được, nếu không ý định treo chặn mọi việc sau.
+    for (const Case& k : {Case{"ghép: hết giờ, đã làm", "", "", {.bag = {{40, 8, 1}}}, P::confirmed},
+                          Case{"ghép: hết giờ, chưa làm", "", "", {.bound = 1020, .bag = {{30, 8, 1}, {31, 8, 1}}}, P::rejected},
+                          Case{"ghép: hết giờ, mới xóa một viên", "", "", {.bag = {{30, 8, 1}}}, P::rejected}}) {
+        ktmcore::session::Receiver receiver;
+        receiver.world.bind(role(k.server));
+        c::OpenIntent intent;
+        intent.request.capability_id = "economy.compose";
+        intent.before_state = "stones=2;money-type=0;before-balance=1020;stone-dbs=30|31";
+        const auto verdict = ktmbot::gameplay::judge_live(intent, receiver.world);
+        if (verdict.phase != k.want) { ++failures; std::cerr << "FAIL " << k.why << "; evidence=" << verdict.evidence << "\n"; }
     }
     if (failures) { std::cerr << "judge-criteria=FAIL " << failures << "/" << cases.size() << "\n"; return 1; }
     std::cout << "judge-criteria=PASS " << cases.size() << "\n";

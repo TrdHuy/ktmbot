@@ -15,7 +15,7 @@ Cài đặt (B4):
 - `buyer.cpp` (`ShopBuyer`): mua món có trong `GameData::offers()`, đi tới NPC qua Mover, mở hội thoại, chọn lần
   lượt `ShopOffer::selections`, chờ 50032 đúng ShopTab (`live_offer`), gửi 128 bằng `quest_purchase.hpp`
   (`plan_purchase`, `purchased`); log `main-supply=BOUGHT`. Không đọc file luật nào.
-- `outfitter.cpp` (`GearOutfitter`): mặc, mua vũ khí, bán, cường hóa; log `main-outfit=EQUIPPED|SOLD|ENHANCED|BUY|BAG-FULL|BAG-OK`.
+- `outfitter.cpp` (`GearOutfitter`): mặc, mua vũ khí, bán, cường hóa; log `main-outfit=EQUIPPED|SOLD|ENHANCED|COMPOSED|BUY|BAG-FULL|BAG-OK`.
 - `crafter.cpp` (`SkillCrafter`): chế đồ, uống bình, mở rương, luyện nghề; log `main-craft=QUEUED|CRAFTED|BUY|DONE` và `craft=` (mục "Luyện nghề, chế đồ
   Nghĩa Quân"). Đổi bạc mua nguyên liệu nằm ở Outfitter: log `main-outfit=EXCHANGED amount= silver= prestige=`.
 - `rules.cpp`: quy tắc thuần của contract.
@@ -394,7 +394,7 @@ Tiêu chí xong: phần "quái quá sức" trong `tests/gear_criteria_test.cpp` 
 
 ## Ghép Huyền Tinh (contract KiemTheMobile#380)
 
-Chưa cài đặt.
+Đã cài đặt (`compose_quote`, `crystals_to_compose` ở `rules.cpp`; `plan_compose` ở `outfitter.cpp`).
 
 **Vì sao cần.** Mỗi viên Huyền Tinh chiếm một ô. Bước +3 lên +4 của món không phải vũ khí cần giá trị 10.800, server chỉ nhận từ 100 % tới 120 % (theo `enhance_min_prob` 100).
 Quái thường chỉ rơi cấp 1 (100) và cấp 2 (360). Gom đủ thì cần khoảng 77 ô, còn viên cấp 5 (16.796) lại vượt 120 %. Túi đầy trước khi đủ, bot không nhặt được nữa và kẹt
@@ -420,7 +420,7 @@ của nó. Viên lớn hơn hoặc bằng viên trần không bao giờ bị gh�
 
 **Không đổi**: Huyền Tinh không bán (bán được 0 bạc), không vứt. Ghép không tính là "còn nâng được sức mạnh" (`maxed`, dịp `weak`).
 
-Tiêu chí xong (cờ `KTMBOT_COMPOSE_CRITERIA`, PR cài đặt bỏ cờ): `tests/compose_criteria_test.cpp` (`module_gameplay_economy_compose_criteria`) và ca `economy.compose` trong
+Tiêu chí xong: `tests/compose_criteria_test.cpp` (`module_gameplay_economy_compose_criteria`) và ca `economy.compose` trong
 `src/gameplay/tests/judge_criteria_test.cpp`.
 
 ## Luyện nghề, chế đồ Nghĩa Quân (contract KiemTheMobile#331)

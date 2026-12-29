@@ -108,12 +108,22 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_economy_craft_criteria COMMAND ktmbot-gameplay-economy-craft-criteria-test)
 endif()
-# Tiêu chí của contract ghép Huyền Tinh (KiemTheMobile#380, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_COMPOSE_CRITERIA)
+# Tiêu chí của contract ghép Huyền Tinh (KiemTheMobile#380, AGENTS.md mục cùng tên) và test với server giả ghép như thật.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-economy-compose-criteria-test tests/compose_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-economy-compose-criteria-test PRIVATE ktmbot_gameplay_economy)
   target_compile_definitions(ktmbot-gameplay-economy-compose-criteria-test PRIVATE
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_economy_compose_criteria COMMAND ktmbot-gameplay-economy-compose-criteria-test)
+  add_executable(ktmbot-gameplay-economy-compose-flow-test tests/compose_flow_test.cpp)
+  target_link_libraries(ktmbot-gameplay-economy-compose-flow-test PRIVATE ktmbot_gameplay_economy ktmbot_lib_gametypes)
+  target_compile_definitions(ktmbot-gameplay-economy-compose-flow-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_economy_compose_flow COMMAND ktmbot-gameplay-economy-compose-flow-test)
+  # Cùng luồng trên config server thật (tham số hoặc KTMBOT_SERVER_CONFIG); không có thì bỏ qua (mã 77).
+  add_test(NAME module_gameplay_economy_compose_real_config
+           COMMAND ktmbot-gameplay-economy-compose-flow-test real ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_economy_compose_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
