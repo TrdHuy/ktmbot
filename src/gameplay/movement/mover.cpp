@@ -771,10 +771,14 @@ class GridMover final : public Mover {
     Terrain ground(int map){
         const auto grid=grids_.at(map);auto t=terrain(grid,search_limit());
         auto [zones,fresh]=zones_.try_emplace(map);
-        // Vùng quái không phải loại thường: tầm tự tìm người 600 (Monster_AI.cs:221-231, MonsterManager.cs:251 gán cứng) cộng độ lệch
+        // Vùng quái không phải loại thường: tầm tự tìm người của nó (GameData::seek_range) cộng độ lệch
         // khi sinh trong hình vuông nửa cạnh radius.
-        if(fresh)for(const auto& s:data_->map_spawns(map))if(!s.ordinary)for(const auto& a:s.areas)
-            zones->second.push_back({{float(a.at.x),float(a.at.y)},600+float(a.radius)*1.41421356f});
+        if(fresh){
+            const auto spawns=data_->map_spawns(map);int longest=0;
+            for(const auto& s:spawns)longest=std::max(longest,data_->seek_range(s.monster).value_or(0));
+            for(const auto& s:spawns)if(!s.ordinary)if(const int seek=data_->seek_range(s.monster).value_or(longest);seek>0)for(const auto& a:s.areas)
+                zones->second.push_back({{float(a.at.x),float(a.at.y)},float(seek)+float(a.radius)*1.41421356f});
+        }
         if(!zones->second.empty())t.navigation.journey=[grid,&z=zones->second,limit=search_limit(),most=limits().max_waypoints](auto from,auto to,auto){
             return safer_journey(*grid,z,from,to,limit,most);};
         return t;

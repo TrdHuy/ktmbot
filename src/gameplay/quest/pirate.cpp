@@ -25,10 +25,11 @@ constexpr std::int64_t kMinPrestige=20;                           // P:281; Role
 // Không thấy hải tặc lâu chừng này dù đứng gần chỗ thấy nó lần cuối thì coi như nó đã chết ngoài tầm nhìn; Hunter đứng yên
 // ngoài map đích lâu chừng này thì coi như không có đường. Đây là thời gian để loại dao động của gói tin.
 constexpr std::uint64_t kSettledMs=10000;
-constexpr float kNear=600;                                        // tầm đuổi của hải tặc (MapConfig, Monsters.xml)
+constexpr float kNear=600;                                        // đứng cách chừng này là đang ở chỗ hải tặc; số của bot
 constexpr int kMaxSquad=6;                                        // KTTeamManager.cs:17
 constexpr float kShare=2000;                                      // MonsterDeadHelper.cs:726: xa hơn thì không được tính
 constexpr float kPresent=1500;                                    // coi là đã tới chỗ hẹn đánh (AGENTS.md)
+constexpr float kApart=200;                                       // chỗ chờ cách vùng trận đánh ít nhất chừng này (AGENTS.md)
 constexpr std::uint64_t kNever=UINT64_MAX;
 
 std::string whole(double v){return std::to_string(std::llround(v));}
@@ -408,12 +409,13 @@ class Pirate final : public DailyQuest {
         }
         if(present<size){
             const auto waited=now-outing_.rally_since,limit=std::uint64_t(config_->integer("pirate_rally_ms"));
-            // Đội trưởng đã vào tầm đuổi của hải tặc. Nó có thể hiện ra ở chỗ khác chỗ hẹn; chỗ khác mà mình đang chờ sẵn trong tầm đuổi thì không nói lên gì.
-            const auto areas=lairs(q);
+            // Đội trưởng đã vào vùng trận đánh. Nó có thể hiện ra ở chỗ khác chỗ hẹn; chỗ khác mà mình đang chờ sẵn trong vùng đó thì không nói lên gì.
+            // Tầm quá dài thì chỗ chờ (kPresent) nằm ngay trong vùng: thu vùng lại để người đang chờ không bị coi là đã vào đánh.
+            const auto areas=lairs(q);const float zone=std::min(field(q),kPresent-kApart);
             const auto lead=leader_of(io,squad);
             const bool begun=!squad.leader&&std::any_of(squad.members.begin(),squad.members.end(),[&](const SquadMember& m){
-                return m.role==lead&&m.map==q.target_map&&m.hp>0&&(apart(m.at,*at)<=kNear||std::any_of(areas.begin(),areas.end(),[&](const auto& x){
-                    return apart(here,x.at)>kNear&&apart(m.at,x.at)<=kNear;}));});
+                return m.role==lead&&m.map==q.target_map&&m.hp>0&&(apart(m.at,*at)<=zone||std::any_of(areas.begin(),areas.end(),[&](const auto& x){
+                    return apart(here,x.at)>zone&&apart(m.at,x.at)<=zone;}));});
             if(!begun&&waited<limit){block("chờ đồng đội tới");return TickResult::idle;}
             if(outing_.errand&&std::none_of(squad.members.begin(),squad.members.end(),[&](const SquadMember& m){
                    return m.role!=io.view.session.role_id&&m.map==q.target_map;})){
@@ -441,11 +443,17 @@ class Pirate final : public DailyQuest {
         for(const auto& g:data_->gates())if(g.to_map==q.target_map&&g.from_map!=g.to_map)return g.arrive;
         return fallback;
     }
+    // Vùng trận đánh quanh hải tặc: tầm đuổi của nó, không dưới tầm đội trưởng đứng đánh.
+    [[nodiscard]] float field(const contracts::QuestDef& q)const{return std::max(kNear,float(data_->seek_range(q.target_id).value_or(0)));}
     // Các điểm đi được ngoài tầm đuổi mà vẫn tính là có mặt, gần from trước.
     [[nodiscard]] std::vector<contracts::Point> waiting_spots(const contracts::QuestDef& q,contracts::Point at,contracts::Point from)const{
         std::vector<contracts::Point> out;
         const auto* map=data_->map(q.target_map);
-        for(const float radius:{1000.f,800.f,1200.f})for(int i=0;i<16;++i){
+        // Mover dừng cách đích tới arrival_tolerance vẫn là tới: chừa đúng chừng đó để còn trong kPresent, không thì bot đi mãi từ chỗ chờ này
+        // sang chỗ chờ khác. Cộng 1 vì int() bên dưới cắt phần lẻ.
+        const float zone=field(q),far=kPresent-arrival_tolerance()+1;
+        for(const float more:{400.f,kApart,600.f})for(int i=0;i<16;++i){
+            const float radius=std::min(zone+more,far);
             const float angle=float(i)*float(M_PI)/8;
             const contracts::Point p{at.x+int(radius*std::cos(angle)),at.y+int(radius*std::sin(angle))};
             if(walkable(map,{float(p.x),float(p.y)}))out.push_back(p);
@@ -453,7 +461,7 @@ class Pirate final : public DailyQuest {
         std::stable_sort(out.begin(),out.end(),[&](const auto& a,const auto& b){return apart(a,from)<apart(b,from);});
         const auto areas=lairs(q);   // nó có thể hiện ra ở chỗ khác: ngoài tầm đuổi của mọi chỗ thì đứng trước
         std::stable_partition(out.begin(),out.end(),[&](const auto& p){return std::all_of(areas.begin(),areas.end(),[&](const auto& a){
-            return apart(p,a.at)>kNear+float(a.radius)*float(M_SQRT2);});});
+            return apart(p,a.at)>zone+float(a.radius)*float(M_SQRT2);});});
         return out;
     }
     // Đang trong trận. Chết rồi hồi sinh thì quay lại, nhưng chỉ khi còn đồng đội ở đó: không một mình đánh trận của đội.

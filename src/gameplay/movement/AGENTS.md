@@ -200,7 +200,7 @@ lưới mịn cần khoảng 150000 nút, chính sách QA đặt 100000 nên m�
 cộng độ lệch lúc sinh; tầm 0 thì không có vùng né; mã không có trong danh mục thì lấy tầm xa nhất trong các quái của map; KiemTheMobile#322) thì
 `safer_journey` (grid.hpp) tìm lại đường với các vùng đó coi như vật cản. Dùng đường vòng khi nó dài không quá hai lần đường thường và không
 quá `max_waypoints`; không có thì đi đường thường. Vùng chứa chỗ đứng hoặc đích thì không tránh, nên vẫn tới được hải tặc hay NPC ở gần nó.
-Test: `detour` trong `tests/mover_test.cpp`; `seek_detour` cùng file (cờ `KTMBOT_SEEK_CRITERIA`).
+Test: `detour` trong `tests/mover_test.cpp`; `seek_detour` cùng file.
 
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 
