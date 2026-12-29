@@ -7,6 +7,7 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-survival-impl-test PRIVATE ktmbot_gameplay_survival)
   # Fixture config hành vi (tests/behavior_fixture.hpp): schema và mặc định của đúng bản repo.
   target_compile_definitions(ktmbot-gameplay-survival-impl-test PRIVATE
+    $<$<BOOL:${KTMBOT_COMPOSE_HUNGRY_CRITERIA}>:KTMBOT_COMPOSE_HUNGRY_CRITERIA>
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_survival_impl COMMAND ktmbot-gameplay-survival-impl-test)

@@ -3,13 +3,14 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 21,
+  "x-version": 22,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
     {"id": "hoat_dong", "label": "Hoạt động"},
     {"id": "nghia_quan", "label": "Nghĩa Quân"},
     {"id": "hai_tac", "label": "Hải Tặc"},
+    {"id": "tieu_dao", "label": "Tiêu Dao Cốc"},
     {"id": "phat_trien", "label": "Phát triển nhân vật: phái, nhánh, điểm"},
     {"id": "ky_nang", "label": "Chọn kỹ năng"},
     {"id": "thuc_an", "label": "Thức ăn"},
@@ -41,6 +42,8 @@
      "message": "follow_distance phải lớn hơn hai lần arrival_tolerance, nếu không bot đổi đích liên tục quanh đội trưởng"},
     {"left": "pirate_party_every_ms", "op": ">", "right": "pirate_party_wait_ms", "factor": 2,
      "message": "pirate_party_every_ms phải lớn hơn hai lần pirate_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
+    {"left": "xoyo_party_every_ms", "op": ">", "right": "xoyo_party_wait_ms", "factor": 2,
+     "message": "xoyo_party_every_ms phải lớn hơn hai lần xoyo_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
     {"left": "hunt_max_kill_ms", "op": ">=", "right": "hunt_probe_ms", "factor": 2,
      "message": "hunt_max_kill_ms phải ít nhất bằng hai lần hunt_probe_ms, nếu không bot chưa đo xong đã hết giờ"}
   ],
@@ -183,6 +186,41 @@
       "type": "integer", "x-group": "hai_tac", "x-kind": "behavior", "minimum": 30000, "maximum": 1800000, "x-unit": "ms",
       "x-label": "Chờ nhau trước khi đánh",
       "description": "Tới gần hải tặc thì đứng ngoài tầm đuổi của nó chờ đồng đội. Hết khoảng này thì đánh nếu số người có mặt vẫn đủ, không đủ thì giải tán. Đội hạ trùm chính tuyến (boss_party) dùng chung khóa này."
+    },
+    "activity_xoyo": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi Tiêu Dao Cốc",
+      "description": "Bật thì tới giờ hẹn bot tới phòng báo danh, lập đội với người đứng đó rồi vào độ dễ. Chỉ đi khi ước tính đội qua được đủ số ải (xoyo_min_pass_percent). Không tốn đồng. Tắt giữa lượt thì bot chơi hết lượt đó, vì server không cho ra giữa chừng."
+    },
+    "xoyo_min_pass_percent": {
+      "type": "integer", "x-group": "tieu_dao", "x-kind": "behavior", "minimum": 1, "maximum": 100, "x-unit": "%",
+      "x-label": "Phải qua được bao nhiêu phần ải mới đi",
+      "description": "Ước tính từ sát thương đo lúc đánh trùm, số người, và máu quái, thời gian ải trong XoYo.xml. 50 là qua được ít nhất nửa số ải dễ. Chưa đo được sức đánh trùm thì bot không đi."
+    },
+    "xoyo_stronger_percent": {
+      "type": "integer", "x-group": "tieu_dao", "x-kind": "behavior", "minimum": 5, "maximum": 500, "x-unit": "%",
+      "x-label": "Mạnh hơn bao nhiêu mới vào lại",
+      "description": "Thua cả lượt (không qua ải nào) thì bot không vào lại y như cũ. Chỉ vào lại khi đông người hơn, sức cao hơn chừng này phần trăm, hoặc có người khác vào thay và tổng cấp cao hơn."
+    },
+    "xoyo_second_round": {
+      "type": "string", "x-group": "tieu_dao", "x-kind": "behavior", "enum": ["rewarded", "always", "never"], "x-enum-labels": {"rewarded": "Chỉ khi còn thưởng", "always": "Luôn đi", "never": "Không đi"},
+      "x-label": "Có đi lượt sau trong ngày không",
+      "description": "Server đang chỉ thưởng uy danh, danh vọng cho 5 ải qua đầu tiên trong ngày. Còn thưởng: chỉ vào thêm khi hôm nay chưa qua đủ số ải có thưởng. Luôn đi: vào thêm cả khi chỉ còn kinh nghiệm. Không đi: mỗi ngày một lượt."
+    },
+    "xoyo_party_every_ms": {
+      "type": "integer", "x-group": "tieu_dao", "x-kind": "behavior", "minimum": 600000, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Bao lâu hẹn nhau một lần",
+      "description": "Mọi bot cùng máy tới cùng lúc mà không cần báo nhau, như pirate_party_every_ms. Nên để bằng khóa đó, nếu không hai giờ hẹn sẽ có lúc trùng."
+    },
+    "xoyo_party_offset_ms": {
+      "type": "integer", "x-group": "tieu_dao", "x-kind": "behavior", "minimum": 0, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Hẹn sau giờ Hải Tặc bao lâu",
+      "description": "900000 là 15 phút sau khi giờ hẹn Hải Tặc bắt đầu. Với mặc định thì nằm giữa giờ hẹn Hải Tặc và giờ hẹn hạ trùm, cách mỗi bên 5 phút."
+    },
+    "xoyo_party_wait_ms": {
+      "type": "integer", "x-group": "tieu_dao", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Chờ đủ người bao lâu",
+      "description": "Từ mốc hẹn, bot gom người trong khoảng này. Đủ 6 người thì vào ngay. Hết giờ mà không ai thấy đủ sức dẫn đội thì giải tán, về làm việc khác."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",

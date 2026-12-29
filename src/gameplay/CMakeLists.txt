@@ -22,6 +22,7 @@ if(BUILD_TESTING)
   # Đội hạ trùm chính tuyến (KiemTheMobile#318).
   add_executable(ktmbot-gameplay-boss-party-test tests/boss_party_test.cpp)
   target_link_libraries(ktmbot-gameplay-boss-party-test PRIVATE ktmbot_gameplay)
+  target_compile_definitions(ktmbot-gameplay-boss-party-test PRIVATE $<$<BOOL:${KTMBOT_COMPOSE_HUNGRY_CRITERIA}>:KTMBOT_COMPOSE_HUNGRY_CRITERIA>)
   add_test(NAME module_gameplay_boss_party COMMAND ktmbot-gameplay-boss-party-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
   # Ba bot với chính tuyến, Hunter, Squad, Follower thật trên một server giả chung.
   add_executable(ktmbot-gameplay-boss-party-sim-test tests/boss_party_sim_test.cpp)
