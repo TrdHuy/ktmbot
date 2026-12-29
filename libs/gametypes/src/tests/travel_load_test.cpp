@@ -252,7 +252,6 @@ static const NpcService* to(const std::vector<NpcService>& list, int map) {
     return it == list.end() ? nullptr : &*it;
 }
 
-#ifdef KTMBOT_XOYO_CRITERIA
 // Tiêu Dao Cốc (KiemTheMobile#387). Hai script rút gọn từ XoYoChuanSongRen_ChengShi.lua và XoYo_BaoMing_ZhaoKan.lua; mã map là của bộ thu nhỏ.
 static const char* kXoyoGo = R"LUA(local XoYoChuanSongRen_ChengShi = Scripts[902]
 local EnterSceneInfo = {
@@ -360,7 +359,6 @@ static void xoyo(const fs::path& resources) {
     const auto unread = load();
     check(unread && unread->xoyo() && unread->xoyo()->open_hours.empty(), "giờ mở không đọc chắc chắn: rỗng, không đoán một nửa");
 }
-#endif
 
 int main() {
     const fs::path resources = fs::temp_directory_path() / ("ktmbot-travel-" + std::to_string(std::rand()) + std::to_string(::getpid())) / "resources";
@@ -424,9 +422,7 @@ int main() {
     const auto* moved = updated ? to(at(updated->services(NpcServiceKind::travel), 3698, 6), 1) : nullptr;
     check(moved && moved->arrive.x == 8000 && updated->source_sha() != data->source_sha(), "đổi ScriptGlobal.lua: nạp lại thấy tọa độ mới");
 
-#ifdef KTMBOT_XOYO_CRITERIA
     xoyo(resources);
-#endif
 
     // Thiếu LuaScripts: không có travel, map_spawns vẫn có.
     fs::remove_all(resources / "LuaScripts");
