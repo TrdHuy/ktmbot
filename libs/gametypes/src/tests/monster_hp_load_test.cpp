@@ -107,6 +107,34 @@ int main() {
             check(!unknown.empty() && unknown[0].max_hp == 0, "MaxHP thiếu hoặc hỏng: 0, vẫn nạp được");
         }
     }
+    // KiemTheMobile#363: hải tặc 3015 đặt ở ô bị chặn (714, 4089), server cho nó hiện ra ở ô đi được bên cạnh.
+    // Map 1280x1280, 64x64 ô: chỉ đi được từ cột 20 (x >= 400).
+    std::string mask(64 * 64, '\0');
+    for (int x = 20; x < 63; ++x) for (int y = 0; y < 63; ++y) mask[std::size_t(x * 64 + y)] = '\1';
+    const auto wild = [&](const char* spots) {
+        put(root / "MapConfig/wild/Obs.xml", R"(<Obs OriginGridSizeXNum="64" OriginGridSizeYNum="64" MapWidth="1280" MapHeight="1280" />)");
+        put(root / "MapConfig/wild/Obs.txt", mask);
+        put(root / "MapConfig/wild/Monsters.xml", std::string("<Map><Monsters>") + spots + "</Monsters></Map>");
+        return gamedata::load_game_data(root, error);
+    };
+    const auto blocked = wild(R"(<Monster ID="1" Code="2010" X="210" Y="610" Radius="40" Num="1" />
+        <Monster ID="2" Code="9001" X="610" Y="610" Radius="40" Num="1" />)");
+    check(blocked != nullptr, ("nạp map có ô chặn: " + error).c_str());
+    if (blocked) {
+        const auto open = [&](const contracts::SpawnArea& a) { return a.at.x >= 400 && a.at.x < 1260 && a.at.y >= 0 && a.at.y < 1260; };
+        const auto s = blocked->spawns(2010);
+        check(s.size() == 1 && s[0].areas.size() == 1 && open(s[0].areas[0]), "chỗ xuất hiện là ô đi được");
+        // Hình vuông ô 8..12 x 28..32; cột c cách cột 20 đúng 20-c ô, hướng (+,+) thử trước: hiện ra ở hàng y+20-c, tức 36..44.
+        check(!s.empty() && s[0].areas[0].at.x == 410 && std::abs(s[0].areas[0].at.y - 810) + s[0].areas[0].radius >= 80 &&
+              s[0].areas[0].radius <= 160, "đúng chỗ server đặt, bán kính phủ hết");
+        const auto fine = blocked->spawns(9001);
+        check(fine.size() == 1 && fine[0].areas.size() == 1 && fine[0].areas[0].at.x == 610 && fine[0].areas[0].radius == 40, "tâm đi được: giữ nguyên");
+        check(blocked->map_spawns(35).size() == 2 && blocked->map_spawns(35)[0].areas[0].at.x == s[0].areas[0].at.x, "map_spawns cùng dữ liệu");
+    }
+    mask.assign(64 * 64, '\0');
+    const auto none = wild(R"(<Monster ID="1" Code="2010" X="210" Y="610" Radius="40" Num="1" />)");
+    check(none && none->spawns(2010).size() == 1 && none->spawns(2010)[0].areas.size() == 1 && none->spawns(2010)[0].areas[0].at.x == 210,
+          "không ô nào đi được: giữ nguyên, nạp vẫn xong");
     fs::remove_all(root);
     if (failures == 0) std::cout << "gamedata-monster-hp=PASS\n";
     return failures == 0 ? 0 : 1;

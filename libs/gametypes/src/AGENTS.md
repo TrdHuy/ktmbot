@@ -365,6 +365,19 @@ không mở hội thoại: `:OnUse` gọi thẳng `Player.RemoveItem(player, ite
 làm hỏng việc nạp. Hải Tặc dùng để ước lượng số người cần. Tiêu chí xong:
 `src/tests/monster_hp_load_test.cpp` (CTest `gamedata_monster_hp`).
 
+## Chỗ quái không thường hiện ra (KiemTheMobile#363)
+
+`Monsters.xml` có thể đặt tâm vùng ở ô bị chặn. Server chọn đều một ô trong hình vuông nửa cạnh `Radius`, ô bị chặn thì lấy ô đi được đầu
+tiên theo 8 hướng, xa dần (`Global.GetMapPointByGridXY`, `GetAGridPointIn4Direction`, `Logic/Global/Global.cs:827-1005`; server Linux biên dịch cây
+`KiemThe/`, không phải `VLTK/`). Vì vậy quái luôn đứng ở ô đi được, có khi cách tâm vài trăm đơn vị.
+
+- Quái không thường (`ordinary` sai) có tâm bị chặn: `landings` (`load.cpp`) tính lại như server. Mỗi cụm chỗ hiện ra thành một `SpawnArea`, cụm hay
+  gặp nhất trước, `at` là ô đi được, `radius` phủ hết cụm. `count` giữ số của `Monsters.xml`, nên không cộng `count` của các cụm.
+- Tâm đi được, hoặc không ô nào trong map đi được: giữ nguyên dòng của `Monsters.xml`.
+- Quái thường giữ nguyên, kể cả bãi có tâm bị chặn, vì `HuntGoal::area` là số thứ tự bãi; Hunter bỏ các bãi đó như cũ.
+- Test: `gamedata_monster_hp`; config thật: `module_gameplay_quest_pirate_real_config` (in ra con nào có tâm bị chặn, trượt khi hải tặc nào không có
+  bãi đi bộ tới được) và `module_gameplay_combat_pirate_real_config`.
+
 ## Bình tinh lực, hoạt lực và rương (KiemTheMobile#331)
 
 `src/item_use.hpp` đọc script của vật phẩm, `load_item_use` (`load.cpp`) ghép với `ListExtPram` rồi đặt vào `ItemDef::energy`, `ItemDef::opens`. Hiểu ba dạng:

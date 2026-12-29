@@ -272,8 +272,16 @@ class Pirate final : public DailyQuest {
         return visit_acceptor(io,Want::accept);
     }
     [[nodiscard]] static float apart(contracts::Point a,contracts::Point b){return std::hypot(float(a.x-b.x),float(a.y-b.y));}
+    // Chỗ hải tặc hay hiện ra nhất. Rỗng khi không bãi nào đánh được, cùng luật với Hunter::hunt nên hai bên không nói khác nhau.
     [[nodiscard]] std::optional<contracts::Point> lair(const contracts::QuestDef& q)const{
-        for(const auto& s:data_->spawns(q.target_id))if(s.map==q.target_map&&!s.areas.empty())return s.areas.front().at;
+        const auto* map=data_->map(q.target_map);
+        if(!map||!map->allow_attack)return {};
+        for(const auto& a:lairs(q))if(walkable(map,{float(a.at.x),float(a.at.y)}))return a.at;
+        return {};
+    }
+    // Mọi chỗ hải tặc có thể hiện ra, hay gặp nhất trước (GameData).
+    [[nodiscard]] std::vector<contracts::SpawnArea> lairs(const contracts::QuestDef& q)const{
+        for(auto& s:data_->spawns(q.target_id))if(s.map==q.target_map)return s.areas;
         return {};
     }
     // Chờ nhau ngoài tầm đuổi của hải tặc rồi mới đánh.
@@ -320,6 +328,9 @@ class Pirate final : public DailyQuest {
             if(walkable(map,{float(p.x),float(p.y)}))out.push_back(p);
         }
         std::stable_sort(out.begin(),out.end(),[&](const auto& a,const auto& b){return apart(a,from)<apart(b,from);});
+        const auto areas=lairs(q);   // nó có thể hiện ra ở chỗ khác: ngoài tầm đuổi của mọi chỗ thì đứng trước
+        std::stable_partition(out.begin(),out.end(),[&](const auto& p){return std::all_of(areas.begin(),areas.end(),[&](const auto& a){
+            return apart(p,a.at)>kNear+float(a.radius)*float(M_SQRT2);});});
         return out;
     }
     // Đang trong trận. Chết rồi hồi sinh thì quay lại, nhưng chỉ khi còn đồng đội ở đó: không một mình đánh trận của đội.
@@ -444,6 +455,13 @@ class Pirate final : public DailyQuest {
         fight_.reset();
     }
 
+    // Hunter không nhận: nhớ lại để đi hủy một mạch. Đang bận nốt việc cũ thì lần sau hỏi lại.
+    std::string refused(const contracts::QuestDef& q){
+        const auto hunter=ports_.hunter.status();
+        const auto why="không săn được hải tặc "+std::to_string(q.target_id)+": "+hunter.reason;
+        if(!hunter.busy){lost_task_=q.id;lost_way_=why;}
+        return why;
+    }
     TickResult hunt(GameIo& io,const contracts::QuestDef& q,const Active& a){
         const auto now=io.now_ms;const auto& world=*io.view.server_state;
         std::string unfit;
@@ -451,7 +469,7 @@ class Pirate final : public DailyQuest {
         else if(!pirate_supported(q.target))unfit="loại mục tiêu "+std::to_string(int(q.target))+" chưa hỗ trợ";
         else if(lost_task_==q.id)unfit=lost_way_;
         else if(!ports_.hunter.hunt({q.target_map,q.target_id,q.target_count,0,0,"pirate "+std::to_string(q.id),true}))
-            unfit="không săn được hải tặc "+std::to_string(q.target_id)+": "+ports_.hunter.status().reason;
+            unfit=refused(q);
         else{
             hunting_=true;
             const auto r=drive_hunter(io);

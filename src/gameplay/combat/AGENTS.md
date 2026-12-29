@@ -25,6 +25,12 @@ Mục tiêu đặc biệt (contract Hải Tặc, `HuntGoal::special`): Hunter b�
 không săn được hải tặc (`MonsterType` 4). Khi `special = true`: nhận spawn của đúng `monster` dù không thường; không áp
 `hunt_max_kill_ms`, vì Hải Tặc có đồng hồ riêng `pirate_fight_max_ms` (người gọi tự giới hạn bằng thời gian); `fight_ms` trả 0. `special = false` giữ nguyên hành vi. Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_combat_pirate_criteria`).
 
+Không tới được mục tiêu đặc biệt (KiemTheMobile#363): quái chỉ đích danh không có con khác thay, nên Hunter không đứng chờ.
+- Dữ liệu không có bãi nào đánh được ở map đích thì `hunt` trả false ngay, lý do `không có bãi đánh được quái ...`.
+- Đã tới map mà ba lần không tới được (Mover từ chối mọi bãi, hoặc thấy nó mà không chỗ nào đứng đánh được) khi chưa đánh trúng lần nào thì log
+  `main-hunt=CUT-OFF monster= map= task= reason=`, thôi mục tiêu, và `hunt` trả false tới khi người gọi `stop`.
+- Đứng trong bãi mà chưa thấy nó là chờ hồi sinh, không tính. Đã đi được tới một bãi thì bãi khác bị từ chối cũng không tính.
+
 Đòn được server nhận mà không có kết quả vào mục tiêu (#239): server trả ACK 19 nhưng đạn bay hụt (quái đã đi chỗ
 khác), trúng quái khác trên đường bay, hay quái bị người khác kết liễu rồi xóa khỏi tầm nhìn. Server không gửi gì khi
 đạn không chạm ai (`KTBulletManager_Logic.cs:62-66`), client thật không chờ kết quả (nhận ACK là đánh tiếp). Hunter

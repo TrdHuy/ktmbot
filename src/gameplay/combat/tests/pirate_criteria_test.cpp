@@ -88,5 +88,32 @@ int main(){try{
         for(int i=0;i<4;++i)f.w.tick(*f.h);
         check(f.h->status().reason.find("waiting for visible quest monsters")==std::string::npos,"thấy hải tặc loại 4 server gửi");
     }
+    // ----- KiemTheMobile#363, QA 175, 29/12/2026: hải tặc 3015 của nhiệm vụ 6020, bot đứng im 11 phút -----
+    {   // Dữ liệu không có bãi nào đánh được: từ chối ngay lúc giao, để Hải Tặc hủy nhiệm vụ.
+        MockMover m;auto d=minh();d->maps[38].walkable.assign(32*32,0);auto h=hunter(d,m);
+        check(!h->hunt({38,2204,1,0,0,"pirate 6020",true})&&h->status().reason.find("không có bãi")!=std::string::npos,
+              "không có bãi: từ chối ngay, nêu lý do ("+h->status().reason+")");
+        check(!h->hunt({39,2204,1,0,0,"pirate 6020",true}),"map không có hải tặc này: từ chối ngay");
+        auto shut=minh();shut->maps[38].allow_attack=false;h=hunter(shut,m);
+        check(!h->hunt({38,2204,1,0,0,"pirate 6020",true}),"map cấm đánh: từ chối ngay");
+    }
+    {   // Có bãi trong dữ liệu nhưng Mover không tìm được đường: thôi trong chốc lát, và nói lý do khi được hỏi lại.
+        Fight f({1,194},true,"",true);f.w.receiver.world.population.monsters.clear();f.m.accept=false;
+        auto& role=f.w.receiver.world.character.role;role.set(13,I(20));role.set(14,I(20));
+        int n=0;for(;n<60&&f.h->hunt({38,2204,1,0,0,"pirate 6000",true});++n)f.w.tick(*f.h);
+        check(n<60,"không có đường tới bãi: thôi trong 36 giây, không đứng chờ");
+        check(f.h->status().reason.find("không tới được")!=std::string::npos,"nêu lý do ("+f.h->status().reason+")");
+        f.h->stop();check(f.h->hunt({38,2204,1,0,0,"pirate 6000",true}),"người gọi đã thôi: lần sau thử lại từ đầu");
+    }
+    {   // Thấy hải tặc mà không chỗ nào đứng đánh được: cũng thôi.
+        Fight f({1,194},true,"",true);f.m.accept=false;
+        auto& role=f.w.receiver.world.character.role;role.set(13,I(20));role.set(14,I(20));
+        int n=0;for(;n<80&&f.h->hunt({38,2204,1,0,0,"pirate 6000",true});++n)f.w.tick(*f.h);
+        check(n<80,"thấy mà không tới được: thôi, không đứng nhìn");
+    }
+    {   // Đang đứng trong bãi, hải tặc chưa hồi: đó là chờ, không phải không tới được.
+        Fight f({1,194},true,"",true);f.w.receiver.world.population.monsters.clear();f.m.accept=false;
+        for(int i=0;i<100;++i){check(f.h->hunt({38,2204,1,0,0,"pirate 6000",true}),"chờ hồi sinh: vẫn giữ mục tiêu");f.w.tick(*f.h);}
+    }
     std::cout<<"combat-pirate=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-pirate=FAIL "<<e.what()<<"\n";return 1;}}
