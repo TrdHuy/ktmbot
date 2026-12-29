@@ -392,6 +392,37 @@ Tiêu chí xong của PR cài đặt (đã đạt, đã bỏ cờ `KTMBOT_REPUTE
 
 Tiêu chí xong: phần "quái quá sức" trong `tests/gear_criteria_test.cpp` (`module_gameplay_economy_gear_criteria`).
 
+## Ghép Huyền Tinh (contract KiemTheMobile#380)
+
+Chưa cài đặt.
+
+**Vì sao cần.** Mỗi viên Huyền Tinh chiếm một ô. Bước +3 lên +4 của món không phải vũ khí cần giá trị 10.800, server chỉ nhận từ 100 % tới 120 % (theo `enhance_min_prob` 100).
+Quái thường chỉ rơi cấp 1 (100) và cấp 2 (360). Gom đủ thì cần khoảng 77 ô, còn viên cấp 5 (16.796) lại vượt 120 %. Túi đầy trước khi đủ, bot không nhặt được nữa và kẹt
+luôn (175, 29/12/2026: ba bot có 50–54 viên cấp 1, đủ 66–78 %). Người chơi thật ghép ở Dã Luyện Đại Sư. Số ở đây để người đọc hiểu, code đọc GameData.
+
+**Server làm gì** (`ItemEnhance.cs:681-893`, `KT_TCPHandler_Equip.cs:193-275`): gói 50048 gồm các viên và loại tiền. Tiền công là một phần mười tổng giá trị. Ra đúng một viên, ở
+một trong hai cấp kề nhau; tính trung bình thì không mất giá trị. Cần đứng cạnh Dã Luyện Đại Sư (100) ở thôn hoặc thành, như cường hóa. Viên ra là viên khóa khi trả bằng
+bạc khóa hoặc có viên khóa.
+
+**Khi nào ghép**, đủ mọi điều kiện:
+
+1. `enhance` bật, túi còn ít hơn `sell_free_slots` ô trống. Không thêm khóa config.
+2. Bước `enhance` tới lượt mà không cường hóa được món nào và không mua được Huyền Tinh. Cường hóa được thì luôn cường hóa trước.
+3. `crystals_to_compose` có kết quả. Tiền công theo luật tiền của bước `enhance`: chỉ tiền dư sau `buy_gear_reserve`, bạc khóa trước, không bao giờ dùng đồng.
+4. Dã Luyện Đại Sư trong tầm của bước `enhance` (đang có dịp, hoặc đứng cùng map). **Túi hết sạch ô trống** thì không cần dịp: đi luôn, trong `buy_gear_max_hops` chặng.
+
+**Ghép viên nào**: `step_cost` là bước rẻ nhất trong các món theo `enhance_targets` mà cấp tối đa (`enhance_max`, `max_forge`) khác 0. Món đã tới cấp tối đa thì tính bước cuối
+của nó. Viên lớn hơn hoặc bằng viên trần không bao giờ bị ghép. Ghép xong vẫn thiếu ô thì ghép tiếp, tới khi `crystals_to_compose` rỗng.
+
+**Hỏng**: server trả 0 hoặc im lặng thì thôi ghép tới phiên sau. Cường hóa vẫn chạy như thường.
+
+**Log**: `main-outfit=COMPOSED stones=<số viên> money=<tiền công>`.
+
+**Không đổi**: Huyền Tinh không bán (bán được 0 bạc), không vứt. Ghép không tính là "còn nâng được sức mạnh" (`maxed`, dịp `weak`).
+
+Tiêu chí xong (cờ `KTMBOT_COMPOSE_CRITERIA`, PR cài đặt bỏ cờ): `tests/compose_criteria_test.cpp` (`module_gameplay_economy_compose_criteria`) và ca `economy.compose` trong
+`src/gameplay/tests/judge_criteria_test.cpp`.
+
 ## Luyện nghề, chế đồ Nghĩa Quân (contract KiemTheMobile#331)
 
 Crafter làm chủ tinh lực, hoạt lực. Cần `army_craft` và `craft_allow_cost` bật; tắt một trong hai thì `spare_work` luôn false.
@@ -507,6 +538,7 @@ thao tác treo"). Các khóa đang có giữ nguyên tên và nghĩa.
 | `economy.buy` | `money-type` | 0 bạc khóa, 1 bạc thường: ví của `before-balance` |
 | `economy.sell` | `money-type`, `gain` | Ví nhận tiền; số tiền tối thiểu server phải cộng |
 | `economy.enhance` | `before-balance`, `stone-dbs` | Số dư ví `money-type`; mã các viên Huyền Tinh bỏ vào, cách nhau bằng `|` |
+| `economy.compose` | `money-type`, `before-balance`, `stone-dbs` | Như `economy.enhance`, cho các viên đem ghép (KiemTheMobile#380) |
 | `economy.craft` | `materials` | `<item>*<số món trong túi trước khi chế>`, cách nhau bằng `|`, đủ mọi nguyên liệu của công thức |
 | `economy.drink` | `item`, `before-count`, `gather`, `make` | Bình đang uống, số bình trước khi uống, hai số điểm trước khi uống |
 | `economy.open` | `item`, `before-count`, `got`, `got-before` | Rương đang mở, số rương trước khi mở; món sẽ ra và số món đang có |
