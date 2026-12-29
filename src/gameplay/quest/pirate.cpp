@@ -18,6 +18,7 @@ using contracts::QuestTarget;
 constexpr std::int64_t kAccept=1,kTurnIn=2,kCancel=3;
 constexpr std::string_view kLeftLabel="Tổng số lượt còn lại ";   // P:1006
 constexpr int kTurnsPerDay=6;                                     // P:293
+constexpr std::int64_t kDayMs=86400000;                           // KPlayer_Data.cs:83-133: lượt tính lại theo ngày của máy chủ
 constexpr std::int64_t kMinPrestige=20;                           // P:281; RoleData 47
 // Không thấy hải tặc lâu chừng này dù đứng gần chỗ thấy nó lần cuối thì coi như nó đã chết ngoài tầm nhìn; Hunter đứng yên
 // ngoài map đích lâu chừng này thì coi như không có đường. Đây là thời gian để loại dao động của gói tin.
@@ -41,6 +42,7 @@ class Pirate final : public DailyQuest {
     std::string stopped_;
     std::optional<int> left_;   // số lượt còn lại NPC ghi lần gần nhất
     int cancels_=0,talk_misses_=0;
+    std::int64_t day_=-1;       // ngày của máy chủ theo gói nhịp tim gần nhất; -1 là chưa có gói nào
     int lost_task_=0;           // nhiệm vụ Hunter không tìm được đường tới
     std::string lost_way_;
     Outing outing_;
@@ -132,9 +134,15 @@ class Pirate final : public DailyQuest {
     [[nodiscard]] bool may_cancel()const{
         return config_->choice("pirate_unfit")!="skip"&&cancels_<config_->integer("pirate_cancel_max");
     }
-    // Lý do không được nhận thêm hôm nay; rỗng là còn lượt (hoặc chưa đọc được).
-    [[nodiscard]] std::string turns_left()const{
+    // Lý do không được nhận thêm hôm nay; rỗng là còn lượt (hoặc chưa đọc được). held: đang giữ một nhiệm vụ chưa xong và phải hủy nó trước. Server chỉ
+    // trừ lượt lúc hủy và lúc trả (P:556-562, 788-790), nên số lượt NPC ghi còn gồm cả lượt của nhiệm vụ đang giữ.
+    [[nodiscard]] std::string turns_left(bool held=false)const{
         if(!left_)return {};
+        if(held){
+            const int after=*left_-1;const auto max=config_->integer("pirate_max_per_day");
+            if(after>0&&(max<=0||kTurnsPerDay-after<max))return {};
+            return "hủy nhiệm vụ đang giữ thì hết lượt để nhận chung";
+        }
         if(*left_<=0)return "hết lượt hôm nay";
         const auto max=config_->integer("pirate_max_per_day");
         if(max>0&&kTurnsPerDay-*left_>=max)
@@ -204,7 +212,7 @@ class Pirate final : public DailyQuest {
         const auto old=std::move(outing_);
         outing_={};
         outing_.gathering=old.gathering;outing_.formed=old.formed;outing_.need=old.need;outing_.until=old.until;
-        outing_.formed_at=old.formed_at;outing_.hp_max=old.hp_max;
+        outing_.formed_at=old.formed_at;outing_.shrunk_at=old.shrunk_at;outing_.members=old.members;outing_.hp_max=old.hp_max;
     }
     void disband(std::uint64_t now,const std::string& why){
         std::cout<<"pirate=DISBAND reason="<<why<<" size="<<outing_.members<<" need="<<outing_.need<<"\n"<<std::flush;
@@ -257,7 +265,7 @@ class Pirate final : public DailyQuest {
         if(ours)return outing_.engaged?rejoin(io,squad,*q,*a):rally(io,squad,*q,*a);
         if(hunting_)release_hunter();
         if(!a&&now-outing_.formed_at>=std::uint64_t(config_->integer("pirate_party_outing_ms"))){disband(now,"outing-over");return TickResult::idle;}
-        if(!a)if(const auto why=turns_left();!why.empty()){disband(now,why);return TickResult::idle;}
+        if(const auto why=turns_left(a);!why.empty()){disband(now,why);return TickResult::idle;}
         if(a&&!may_cancel()){disband(now,"cannot-cancel-old-quest");return TickResult::idle;}
         if(!outing_.accept_by){
             outing_.accept_by=now+std::uint64_t(config_->integer("pirate_party_wait_ms"));
@@ -266,6 +274,9 @@ class Pirate final : public DailyQuest {
         if(now>=outing_.accept_by){disband(now,"no-quest");return TickResult::idle;}
         if(auto r=go_meeting(io))return *r;
         // Server không cho đội nhận khi có người đang giữ nhiệm vụ Hải Tặc (P:216-231): đội đã đủ người mới hủy.
+        // Người thấy đội chưa đủ cho mình rời ngay sau khi hết giờ gom, và mỗi người rời có thể kéo theo người khác. Chờ đội thôi vơi rồi mới hủy, nhưng
+        // xong trước lúc đội trưởng bấm nhận (reply_ms).
+        if(a&&now<std::max(outing_.formed_at,outing_.shrunk_at)+reply_ms()/2){block("đội vừa đủ người: chờ chắc không ai rời rồi mới hủy nhiệm vụ đang giữ");return TickResult::idle;}
         if(a)return visit(io,{q->finish_npc},Want::cancel,a,"nhận chung với đội");
         if(!squad.leader){block("chờ đội trưởng nhận nhiệm vụ");return TickResult::idle;}
         if(now<outing_.next_accept)return TickResult::idle;
@@ -438,6 +449,16 @@ class Pirate final : public DailyQuest {
             }
         }
     }
+    // Sang ngày (giờ máy chủ, SCClientHeart thẻ 3) thì server cho lại đủ lượt: số đã đọc và số lần đã hủy không còn đúng. Nhờ vậy bot giữ nhiệm vụ ở lượt cuối không phải
+    // tới NPC mỗi giờ hẹn để hỏi. Chưa có gói nhịp tim thì chưa sang ngày.
+    void heart(const ktmcore::serialization::Frame& frame){
+        const auto fields=ktmcore::serialization::decode_fields(frame.body);
+        const auto ms=fields?ktmcore::state::Entity(*fields).number(3):0;
+        if(ms<=0)return;
+        const auto day=ms/kDayMs;
+        if(day_>=0&&day!=day_){left_.reset();cancels_=0;}
+        day_=day;
+    }
     // Hải tặc đã chết (hoặc biến mất ngay cạnh bot) mà tiến độ không tăng: người khác được tính. Không phải thua.
     void check_stolen(const contracts::QuestDef& q,const ktmcore::session::World& world,std::uint64_t now){
         if(!fight_)return;
@@ -512,6 +533,8 @@ protected:
             return {kTurnIn,{}};
         case Want::look:
             look_slot_=outing_.until;
+            // Đang giữ nhiệm vụ: decide xét số lượt vừa đọc. Không tạm thôi, vì mạnh lên thì vẫn được đánh một mình.
+            if(current()&&left_)return {};
             return {0,left_&&*left_>0?turns_left():"hết lượt hôm nay"};
         case Want::cancel:break;
         }
@@ -573,7 +596,9 @@ protected:
         const auto* a=current();
         if(!stopped_.empty()){if(hunting_)release_hunter();return TickResult::idle;}
         const auto squad=ports_.squad?ports_.squad->view(io):SquadView{};
-        outing_.members=squad.in_team?int(squad.members.size()):0;
+        const int members=squad.in_team?int(squad.members.size()):0;
+        if(members<outing_.members)outing_.shrunk_at=now;
+        outing_.members=members;
         if(outing_.gathering&&!squad.in_team&&now>=outing_.until){disband(now,"not-enough-people");return TickResult::idle;}
         if(squad.in_team){
             if(!party_on()){disband(now,"switched-off");return TickResult::idle;}
@@ -589,6 +614,10 @@ protected:
             const auto n=need(world);
             if(n.size()>1){
                 if(hunting_)release_hunter();
+                if(const auto why=a?turns_left(true):std::string{};!why.empty()){   // không vào đội; giữ nhiệm vụ tới khi mạnh lên hoặc sang ngày
+                    if(outing_.gathering)disband(now,why);
+                    block("cần "+std::to_string(n.size())+" người nhưng "+why);return TickResult::idle;
+                }
                 if(n.size()>kMaxSquad||!meeting_until(now)||(a&&!may_cancel())){block("cần "+std::to_string(n.size())+" người: chờ giờ hẹn hoặc mạnh lên");return TickResult::idle;}
                 return seek(io,n);
             }
@@ -630,7 +659,7 @@ public:
         if(a&&complete(*quest_of(a->task_id),*a))return true;   // chỉ còn về trả
         if(party_on()&&!(a&&a->db_id==solo_db_)){
             const auto n=need(world).size();
-            return n==1||(n<=kMaxSquad&&meeting_until(io.now_ms)&&(!a||may_cancel()));
+            return n==1||(n<=kMaxSquad&&meeting_until(io.now_ms)&&(!a||(may_cancel()&&turns_left(true).empty())));
         }
         return !weak_since_||stronger(world);
     }
@@ -643,6 +672,7 @@ public:
         const auto db=[&]{const auto* a=current();return a?a->db_id:0;};
         const auto before=db();
         DailyQuest::observe(frame,ev,io);
+        if(frame.command==23)heart(frame);
         if(!config_||!io.view.server_state)return;
         const auto& world=*io.view.server_state;const auto now=io.now_ms;
         const auto* q=target();
