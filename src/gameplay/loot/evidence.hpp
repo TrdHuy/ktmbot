@@ -38,6 +38,16 @@ class PickupEvidence {
         }
         return true;
     }
+    // Cả túi (237): sắp xếp lại nên mọi vị trí đổi, và số món là số thật của server. Survival hỏi 237 lúc có thể sắp nhặt (KiemTheMobile#283).
+    void refresh_bag(const ktmcore::session::World& world){
+        auto rows=loot_detail::inventory(world);if(!rows)return;
+        if(added_){
+            const auto it=rows->find(added_->db);
+            if(it==rows->end()||it->second.id!=added_->id||it->second.count!=added_->count)return;
+            added_=it->second;
+        }
+        before_=std::move(*rows);
+    }
     // Lấy dòng mới của các món khác món đang nhặt, để exact_inventory không coi thay đổi của chúng là sai.
     void refresh_others(const ktmcore::session::World& world){
         const auto rows=loot_detail::inventory(world);if(!rows)return;
@@ -109,7 +119,7 @@ public:
         }
         // Túi được cập nhật ngoài lần nhặt (KiemTheMobile#359): 428, 163 sửa một món khác (vd. độ bền món đang mặc khi bị đánh), 237 gửi lại cả
         // túi, hoặc server từ chối vì túi đầy. Không gói nào mâu thuẫn với món đang nhặt: chờ biên nhận tiếp, quá hạn thì đối chiếu theo túi (#283).
-        if(event.goods.reload&&command!=237)refresh_others(world);
+        if(event.goods.reload){if(command==237)refresh_bag(world);else refresh_others(world);}
         if(event.goods.reload||event.goods.refusal!=ktmcore::protocol::StorageRefusal::none)return;
         if(event.goods.event){
             const auto& change=*event.goods.event;
