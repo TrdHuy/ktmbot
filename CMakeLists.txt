@@ -40,6 +40,7 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
+option(KTMBOT_PIRATE_RULES_CRITERIA "Build test tiêu chí của contract luật Hải Tặc và đội hạ trùm (KiemTheMobile#363, #318; PR cài đặt)" OFF)
 # Tiêu chí xong của contract chiêu chỉ để người chơi bấm (KiemTheMobile#336, src/gameplay/combat/AGENTS.md).
 option(KTMBOT_PLAYER_SKILLS_CRITERIA "Build test tiêu chí của contract khinh công, khống chế trên thanh kỹ năng" OFF)
 

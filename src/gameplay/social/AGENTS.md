@@ -161,6 +161,10 @@ không cần kênh dữ liệu mới giữa các phiên. Không chat.
 - **Ai làm đội trưởng:** chưa có đội, có lời mời của người đang thấy và hợp cấp thì nhận (50018). Không có lời mời: role ID của mình nhỏ
   nhất trong những người hợp đang thấy (và thấy ít nhất một người) thì lập đội ngay (50017). Không nhỏ nhất thì chờ
   `social_retry_ms`; vẫn không ai mời thì tự lập, vì người có ID nhỏ hơn có thể chỉ là người qua đường.
+- **Thấy đội còn chỗ thì chờ được mời trước** (KiemTheMobile#318): đội còn chỗ là thấy đội trưởng (thẻ 35 bằng ID của người đó) cùng map, hợp
+  cấp, và đếm được dưới 6 người đang thấy có cùng mã đội. Chờ tối đa `social_retry_ms` kể từ lần đầu thấy một đội như vậy; hết giờ mà
+  không ai mời thì theo luật "Ai làm đội trưởng", được lập đội dù đội kia còn đó. Áp dụng cả khi mình có ID nhỏ nhất. Thấy thêm đội khác
+  không tính lại từ đầu. Dùng chung cho đội Hải Tặc và đội hạ trùm.
 - **Hai đội trưởng chờ nhau:** đội trưởng chưa có thành viên nào mà thấy một đội trưởng khác hợp cấp (thẻ 35 bằng ID của người đó) có ID
   **nhỏ hơn** thì rời đội (50025) rồi chờ mời. ID nhỏ hơn không bao giờ nhường, nên hai bên không nhường qua nhường lại.
 - **Mời:** đội trưởng mời (50016) từng người hợp đang thấy, mỗi lúc một ý định, mỗi người cách nhau ≥ `social_retry_ms`, tới khi đủ 6.
@@ -186,7 +190,8 @@ Tiêu chí xong: `tests/squad_criteria_test.cpp` (CTest `module_gameplay_social_
   `make_party`. Cái này đang có đội thì cái kia thấy là "đang ở đội khác".
 - **`Follower::escort`**: đi theo đội trưởng khi `follow_leader` tắt, sang map khác cũng theo khi `follow_cross_map` tắt. Mọi thứ khác như mục "Đi theo đội trưởng".
 
-Tiêu chí xong: phần KiemTheMobile#318 trong `tests/squad_criteria_test.cpp` và `tests/b6_criteria_test.cpp`.
+Tiêu chí xong: phần KiemTheMobile#318 trong `tests/squad_criteria_test.cpp` và `tests/b6_criteria_test.cpp`; luật "Thấy đội còn chỗ" ở phần
+`KTMBOT_PIRATE_RULES_CRITERIA` của `squad_criteria_test.cpp`.
 
 ## Contract dùng
 

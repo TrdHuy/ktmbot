@@ -646,6 +646,44 @@ int main(){try{
             check(r.tick_until_sent(k+1)&&r.last_choice()==2,"trả");r.task_progress(90,6000,-2);for(int i=0;i<4;++i)(void)r.tick();});
         check(has(out,"pirate=PASS")&&has(out,"DISBAND reason=đã dùng 1/1")&&r.squad.leaves==1&&!r.ready(),"hết lượt: giải tán\n"+out);
     }
+#ifdef KTMBOT_PIRATE_RULES_CRITERIA
+    // ----- Chết trước khi kịp đánh trúng; tính sức theo trận đã thua (contract KiemTheMobile#363) -----
+    // Hải tặc đánh chết bot, rồi hồi sinh.
+    const auto killed=[](Rig& r){r.hit(500,17,100,0);r.set(16,0);r.feed_event(106,{});r.now+=5000;r.set(16,100);(void)r.tick();};
+    // Trận dài seconds giây, mỗi giây bot đánh trúng amount, rồi chết.
+    const auto lose=[&](Rig& r,int seconds,I amount){
+        r.boss(507800);for(int i=0;i<seconds;++i){r.now+=1000;r.hit(17,500,amount,507800-amount*(i+1));}
+        killed(r);
+    };
+    // Farm 5 phút: mỗi nửa giây một đòn vào quái thường.
+    const auto farm5=[](Rig& r,I amount){for(int i=0;i<620;++i){r.now+=500;r.hit(17,501,amount,9000);}};
+    {   // Hải tặc đánh trúng trước, bot chết mà chưa đánh trúng lần nào: vẫn là thua.
+        auto r=fight("");const auto out=r.log([&]{r.boss(507800);(void)r.tick();killed(r);});
+        check(has(out,"pirate=LOSE")&&has(out,"why=death")&&has(out,"dealt=0")&&has(out,"taken=100")&&!r.ready(),"chưa kịp đánh trúng cũng là thua\n"+out);
+        // Đòn hụt của hải tặc không mở trận: quái khác giết thì không phải thua.
+        auto k=fight("");const auto miss=k.log([&]{k.boss(507800);(void)k.tick();k.hit(500,17,0,100);k.hit(700,17,100,0);k.set(16,0);k.feed_event(106,{});
+            k.now+=5000;k.set(16,100);(void)k.tick();});
+        check(!has(miss,"pirate=LOSE")&&k.ready(),"hải tặc đánh hụt: chưa vào trận\n"+miss);
+    }
+    {   // Như kttcd55374: farm 1100 máu/giây, đánh hải tặc 110 máu/giây. Farm vẫn 1100 thì không phải mạnh lên, dù đã lên cấp.
+        auto r=fight("");const auto out=r.log([&]{train(r,550);lose(r,53,110);});
+        check(has(out,"why=death")&&has(out,"fight-dps=11"),"ghi dps của trận\n"+out);   // 110 tới 112 tùy cách chia
+        r.set(5,51);(void)r.log([&]{farm5(r,550);});check(!r.ready(),"farm nhanh như cũ: không phải mạnh lên");
+        (void)r.log([&]{farm5(r,700);});check(r.ready(),"farm nhanh hơn 27%: dự kiến với hải tặc cũng hơn 27%, đánh lại");
+    }
+    // Số người cần gọi sau khi thua một mình, ở giờ hẹn kế tiếp.
+    const auto called=[&](int seconds,I amount){
+        Rig r(data(),on,88,250,250,active(77,6000,0));
+        return r.log([&]{
+            train(r,250);lose(r,seconds,amount);farm5(r,250);
+            r.set(12,8);r.set(13,205);r.set(14,200);r.now=3600000;for(int i=0;i<4;++i)(void)r.tick();});
+    };
+    {   // Farm 500 máu/giây thì chỉ cần 2 người; nhưng đã đo với hải tặc chỉ được một nửa nên cần 4.
+        const auto out=called(60,250);check(has(out,"pirate=SEEK need=4"),"số người tính theo trận đã thua\n"+out);
+        // Trận quá ngắn để đo: tính như chưa đo, chỉ thêm người vì đã thua.
+        const auto brief=called(3,1);check(has(brief,"pirate=SEEK need=2"),"trận 3 giây không nói gì về sức\n"+brief);
+    }
+#endif
     // ----- KiemTheMobile#363, QA 175, 29/12/2026: nhiệm vụ 6020, cả đội tới chỗ tập hợp rồi đứng im 11 phút -----
     {   // Không bãi nào đánh được: cả đội biết ngay lúc nhận, không đi tập hợp, hủy để nhận con khác.
         auto d=data();auto& m=d->maps[88];m.walkable[std::size_t(300/20)*32+300/20]=0;
