@@ -144,3 +144,7 @@ Consult [`docs/operation-A.md`](docs/operation-A.md) and the newest evidence on
 [KiemTheMobile #25](https://github.com/TrdHuy/KiemTheMobile/issues/25).
 **Still not gameplay:** no autonomous quests, farming, combat/build planning or
 full 195-map QA; multi-host HA is not claimed by these tests.
+
+## License
+
+All rights reserved. This repository is public for viewing only. No use, copying, modification or distribution is allowed without prior written permission. See [LICENSE](LICENSE).
