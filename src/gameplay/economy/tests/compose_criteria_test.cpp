@@ -119,5 +119,26 @@ int main(){try{
         // Cường hóa vẫn chạy.
         w.put(stuck(99,76));w.observe(*o,237);check(wants(w,*o),"đủ đá thì vẫn cường hóa");
     }
+#ifdef KTMBOT_COMPOSE_HUNGRY_CRITERIA
+    {   // Thiếu thức ăn mà túi hết sạch ô: vẫn trả tiền công ghép. Còn ô, có hẹn, hoặc bạc dư không đủ thì không.
+        struct Case{int used=100;bool appointment=false;I bound=380000,silver=1471;int level1=52;};
+        auto sent=[&](Case k,int command=50048){
+            Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),only());at(w,1,400,400,k.bound);w.w().character.role.set(7,k.silver);
+            g::OutfitSignals hungry;hungry.supplies_short=true;hungry.appointment=k.appointment;o->set_signals(hungry);
+            w.put(stuck(k.used,k.level1));talk(w,*o);
+            if(w.count(50048))check(w.recorded("economy.compose",{k.bound>=1460?"money-type=0":"money-type=1"}),"bạc khóa trước, rồi bạc thường");
+            return w.count(command);};
+        check(sent({})==1,"túi 100/100, thiếu thức ăn: ghép");
+        check(sent({.used=99})==0,"còn một ô để mua thức ăn: giữ tiền như cũ");
+        check(sent({.appointment=true})==0,"có hẹn với đội: không bỏ đi ghép");
+        check(sent({.bound=1459,.silver=1459})==0&&sent({.bound=1460,.silver=0})==1&&sent({.bound=1459,.silver=1460})==1,"vẫn giữ buy_gear_reserve ở từng ví");
+        check(sent({.level1=76},50047)==0&&sent({.level1=76})==1,"cường hóa vẫn bị khóa; đủ đá cường hóa cũng ghép để có ô");
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),only(R"("buy_gear_occasions":[])"));at(w,87,100,100);
+        g::OutfitSignals hungry;hungry.supplies_short=true;hungry.appointment=true;o->set_signals(hungry);
+        w.put(stuck(100));check(!wants(w,*o),"ở bãi, đang có hẹn: ở lại");
+        hungry.appointment=false;o->set_signals(hungry);check(wants(w,*o),"hết hẹn: đi ghép ngay, không chờ nhịp tính lại");
+        w.tick(*o);check(m.goals.size()==1&&m.goals[0].map==1,"tới dã luyện");
+    }
+#endif
     std::cout<<"compose_criteria=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& ex){std::cerr<<"compose_criteria=FAIL "<<ex.what()<<"\n";return 1;}}

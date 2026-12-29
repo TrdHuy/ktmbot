@@ -1739,7 +1739,8 @@ public:
         // Đang đi tới quái: mỗi nhịp quyết định xem lại quái như client đuổi mục tiêu (KTLeaderMovingManager.cs:50-107):
         // vào tầm thì dừng để đánh, quái chạy thì đổi đích giữa đường. Đi map hoặc tới điểm xuất hiện thì đi tiếp.
         // Vào tầm hay chưa thì xem theo vòng 0,2 giây của client; đổi đích thì theo decision_ms.
-        const bool chasing=moving_&&chase_to_&&mover_.walking()&&goal_&&(now>=next_||now>=chase_at_);
+        // Đã chết thì không đuổi nữa: để Mover đóng lệnh đi đang chờ, Survival mới tới lượt hồi sinh.
+        const bool chasing=!role_dead(view)&&moving_&&chase_to_&&mover_.walking()&&goal_&&(now>=next_||now>=chase_at_);
         if(chasing)chase_at_=now+client_loop_ms;
         // Đang đi xem bãi trống (#297): thấy quái thì dừng, nhịp sau đánh.
         if(moving_&&roaming_&&mover_.walking()&&goal_&&now>=roam_at_){
