@@ -397,7 +397,11 @@ Một mình hay theo đội:
 - `need_after_loss`: 1 khi chưa thua nhiệm vụ nào cùng khoảng cấp. Đã thua thì là số `n` nhỏ nhất, lớn hơn số người của lần thua gần
   nhất, mà `dps × n × (n × hp-max)` đủ mức `pirate_stronger_percent` so với `strength` lớn nhất đã thua. Nếu bản thân đã mạnh hơn
   đủ mức với đúng số người cũ thì giữ số người cũ.
-- `need = max(need_damage, need_after_loss)`: 1 thì đánh một mình; 2–6 thì tìm đội; trên 6 thì WEAK, làm việc khác để mạnh lên.
+- `need = max(need_damage, need_after_loss)`: 1 thì đánh một mình; 2–6 thì tìm đội.
+- **`need` trên 6:** chưa thua lần nào với đủ 6 người (cùng khoảng cấp) thì coi là 6, gọi đủ 6 và thử. Đã thua với đủ 6 thì WEAK, trừ khi
+  `need_after_loss` tính lại còn 6 trở xuống, tức là đã mạnh lên đủ mức; khi đó lại coi là 6 và thử thêm một lần. Như vậy mỗi mức sức mạnh chỉ thử
+  đủ 6 người một lần, không đánh lại y như cũ.
+- `need` là số của riêng từng bot, tính như thể ai cũng mạnh bằng mình. Trong đội chỉ `need` của đội trưởng được dùng, xem "Đội trưởng quyết số người".
 - Thua một mình thì tìm đội ngay ở giờ hẹn kế tiếp. Trong lúc chưa tới giờ hẹn hoặc không đủ người, hoạt động khác vẫn chạy nên
   bot vẫn lên cấp và nâng đồ. Mạnh lên đủ để `need` về 1 thì lại đánh một mình.
 
@@ -408,33 +412,62 @@ Gặp nhau, không cần bot nào biết bot nào:
 2. **Chỗ hẹn:** NPC nhận nhiệm vụ ở map có mã nhỏ nhất trong các chỗ đặt mà cấp vào được và cho lập, mời, vào đội. Ai cũng tính ra
    cùng chỗ.
 3. Tới nơi thì đọc số lượt còn lại trước; hết lượt thì tạm thôi, không vào đội. Còn lượt thì `squad.gather` với khoảng cấp của
-   nhiệm vụ và `need`.
-4. **Đủ người** (`view().complete`): còn giữ nhiệm vụ Hải Tặc cũ thì hủy (mất 1 lượt, tính vào `pirate_cancel_max`), vì server không cho
-   đội nhận khi có người đang giữ. Không được phép hủy thì không tìm đội từ đầu. Chỉ hủy khi đội đã đủ, để không mất lượt vô ích.
-5. Đội trưởng chờ `reply_ms` rồi bấm nhận; hỏng thì thử lại mỗi `social_retry_ms`. Thành viên không bấm, chờ gói 125.
-6. Hết `pirate_party_wait_ms` chưa đủ người: `squad.leave()`, chờ mốc sau. Đủ người mà hết thêm một `pirate_party_wait_ms` chưa nhận được
+   nhiệm vụ và `need = 2`: ai tới cũng vào đội, không đòi trước số người của riêng mình.
+4. **Đủ người** (`view().complete`) và đã có đội trưởng nhận dẫn: còn giữ nhiệm vụ Hải Tặc cũ thì hủy (mất 1 lượt, tính vào `pirate_cancel_max`), vì server không cho
+   đội nhận khi có người đang giữ. Không được phép hủy thì không tìm đội từ đầu. Chỉ hủy khi đội đã đủ, và nửa `reply_ms`
+   liền không ai rời, không đổi đội trưởng, để không mất lượt vô ích.
+5. Đội trưởng nhận dẫn chờ `reply_ms` kể từ lúc cầm đội trưởng rồi bấm nhận; hỏng thì thử lại mỗi `social_retry_ms`. Thành viên không bấm, chờ gói 125.
+6. Hết `pirate_party_wait_ms` mà vẫn một mình: `squad.leave()`, chờ mốc sau. Đủ người mà hết thêm một `pirate_party_wait_ms` chưa nhận được
    nhiệm vụ cũng vậy (có người không đủ điều kiện).
+
+##### Đội trưởng quyết số người (contract KiemTheMobile#363)
+
+QA 175, 29/12/2026, 10:17:48: bốn bot vào một đội, cộng lại khoảng 1.417 máu/giây theo số từng bot tự đo. Hai bot tính cần 2 người, hai bot tính cần 5. Hai bot
+sau tự bỏ về, đội tan trong ba giây. Ba bot đã thắng ba trận liền lúc 06:17–06:45 với khoảng 1.314 tới 1.668 máu/giây.
+
+Bot chỉ thấy cấp, map, chỗ đứng, máu của đồng đội. Server không gửi sát thương của họ và bot không nói chuyện riêng với nhau, nên không ai cộng được sức cả
+đội trước trận. Vì vậy chỉ cần **một** người thấy đủ thì cả đội đi, và người đó phải cầm đội trưởng để người khác biết mà theo.
+
+- **Chỉ đội trưởng so số người với `need` của mình.** Thành viên không tự bỏ về vì thiếu người; chỉ rời khi còn một mình, hoặc vì lý do khác ở mục "Giải tán".
+- **Đội trưởng thấy đủ:** giữ đội trưởng, nhận nhiệm vụ như bước 5. Đứng yên không nhường chính là dấu hiệu cho đồng đội hủy nhiệm vụ cũ.
+- **Đội trưởng thấy thiếu:** nhường ngay bằng `squad.promote(next_leader)`, cùng thứ tự với đội hạ trùm. Người mới tự xét như trên. Mỗi bot chỉ được từ chối một
+  lần trong một chuyến; đội trưởng quay lại người đã từ chối thì người đó rời đội (`nobody-leads`), đội tan dần, không ai hủy nhiệm vụ. Phải nhường xong
+  trong nửa `reply_ms`; map không cho đổi đội trưởng hoặc không nhường được thì rời đội (`cannot-hand-over`), server tự đưa người khác lên.
+- **Giữa đường bớt người, đội trưởng đổi:** đội trưởng lúc đó xét lại với số người còn lại, đủ thì đi tiếp, thiếu thì nhường như trên. Đang trong trận thì đánh nốt.
+- **Không trái luật "thua một lần là đổi hướng":** cả đội thua thì ai cũng nhớ và ai cũng tính cần đông hơn, nên đúng đội đó gặp lại thì không ai nhận dẫn. Bot vừa thua
+  vẫn được theo đội trưởng chưa thua, vì đội đã khác.
 
 Cùng đánh:
 
 - Mỗi bot tự đi tới map (Mover) và tự đánh (Hunter), không cần đi theo nhau. Tới gần thì dừng ở ngoài tầm đuổi 600 của hải tặc.
 - Bắt đầu khi mọi thành viên đang online đã có mặt (cùng map, còn sống, cách chỗ xuất hiện ≤ 1500 theo 50023). Hết
-  `pirate_rally_ms` thì đánh nếu số người có mặt ≥ `need`, không thì giải tán, giữ nhiệm vụ.
+  `pirate_rally_ms` mà còn thiếu mặt thì đội trưởng quyết: số người có mặt ≥ `need` của mình thì đánh; thiếu thì nhường, một mình thì giải tán, giữ nhiệm vụ.
+  Thành viên không vào trước: thấy đội trưởng đã vào trong tầm đuổi 600 của hải tặc mới vào. Chờ như vậy thêm quá `pirate_wait_max_ms` thì giải tán.
 - **Một người chết mà đội còn người đánh:** chưa phải thua, log `pirate=DOWN`; hồi sinh rồi quay lại, vẫn là trận đó. Hải tặc chết lúc
   nó chưa về kịp thì nó không được tính: log `pirate=MISSED`, nhiệm vụ còn giữ, xử lý như bước 4 ở lần gom đội sau.
-- **Rớt mạng hoặc rời đội:** server bỏ người đó khỏi đội. Còn ≥ `need` người thì đánh tiếp, thiếu thì đánh nốt trận đang dở rồi giải tán.
+- **Rớt mạng hoặc rời đội:** server bỏ người đó khỏi đội. Trận đang dở thì đánh nốt; sau đó đội trưởng xét lại như mục trên.
 - **Tụt lại hoặc bận việc khác:** không chờ quá `pirate_rally_ms`; bot đang bận thì không tới giờ hẹn, không ai chờ nó.
 - **Đội thua** khi trận đã bắt đầu, hải tặc còn sống mà không thành viên nào còn sống trong 2000 quanh nó suốt 10 giây (hai lần
   50023): `why=wipe`; hoặc quá `pirate_fight_max_ms`. Mỗi bot tự ghi `strength = dps × n × tổng hp-max của đội`.
 - Đội thua một lần thì giải tán. Lần sau `need_after_loss` tăng, tức là phải thêm người, hoặc cả nhóm phải mạnh hơn. `pirate=RETRY` ghi
   cả `size:<cũ>><mới>`. Đã 6 người mà chưa mạnh hơn thì WEAK, rồi STOP như phần "Khi thua".
 
+##### Hết bình giữa chuyến Hải Tặc (contract KiemTheMobile#363)
+
+QA 175, 29/12/2026, 07:23–07:24: hải tặc còn khoảng 461.500 máu thì hai bot cùng bỏ đi mua bình. Cả hai ghi `MISSED`, hủy nhiệm vụ, mất lượt.
+
+- **Ở trong đội Hải Tặc thì theo đúng luật của đội hạ trùm** (mục "Một chuyến đi", đoạn "Tiền"): mua đủ trước giờ hẹn; còn thức ăn trong túi hoặc còn hiệu ứng thức ăn
+  thì không bỏ đi mua vì hết bình; hết sạch thức ăn thì đi mua như thường. Đánh một mình thì giữ như cũ: đi mua rồi quay lại.
+- **Đi mua thật rồi thì quay lại đánh tiếp trận đó.** Từ lúc Buyer bận tới lúc quay lại, bot không kết luận gì về trận: không `MISSED`, không `LOSE`, không hủy, số liệu
+  trận giữ nguyên. Về tới bãi thì gặp nhau như bước "Bắt đầu" ở trên rồi đánh tiếp.
+- Về tới bãi mà hết `pirate_rally_ms` vẫn không có đồng đội nào ở map đó thì mới là `MISSED`.
+
 Giải tán (`squad.leave()`, mỗi bot tự rời) khi: hết `pirate_party_outing_ms` và không còn trận hay nhiệm vụ chờ trả; hết lượt hoặc đạt
-`pirate_max_per_day`; đội thua; còn ít hơn `need`; `set_active(false)` hay config tắt. Trả xong mà còn giờ, còn lượt thì cả đội ở lại chỗ
+`pirate_max_per_day`; đội thua; còn một mình; không ai nhận dẫn; `set_active(false)` hay config tắt. Trả xong mà còn giờ, còn lượt thì cả đội ở lại chỗ
 hẹn nhận nhiệm vụ tiếp.
 
 Log thêm: `pirate=SEEK need= need-damage= need-loss= dps= max-hp= until=`, `pirate=SQUAD size= leader= levels=`,
-`pirate=RALLY present= size=`, `pirate=DOWN`, `pirate=MISSED`, `pirate=DISBAND reason=`. `WIN`, `LOSE` có thêm `size=`.
+`pirate=HANDOVER to= need= size=`, `pirate=RALLY present= size=`, `pirate=DOWN`, `pirate=MISSED`, `pirate=DISBAND reason=`. `WIN`, `LOSE` có thêm `size=`.
 
 Cài đặt: Hunter đứng yên ngoài map đích và nêu lý do suốt 10 giây thì coi như không có đường (`pirate_unfit`). Hải tặc biến mất ngay
 cạnh bot 10 giây mà không thấy lúc nó chết thì cũng là `STOLEN`, ghi `evidence=gone`. Thua khi thiếu
@@ -452,8 +485,8 @@ tầm đuổi của mọi chỗ, nếu có chỗ đứng như vậy. QA 175, 29/
 Cài đặt số lượt khi đi theo đội (KiemTheMobile#363): server chỉ trừ lượt lúc hủy và lúc trả, không trừ lúc nhận, nên N đọc ở NPC còn gồm cả lượt của
 nhiệm vụ đang giữ. Hủy để nhận chung cần `N - 1` > 0 (và còn trong `pirate_max_per_day`). Không đủ thì bot không vào đội, giữ nhiệm vụ, `ready` sai
 trừ khi `need` là 1, và không tạm thôi. Bot nhớ N nên khi đang giữ nhiệm vụ, các giờ hẹn sau trong ngày không tới hỏi lại; không giữ nhiệm vụ thì
-vẫn xét lại theo `pirate_recheck_ms`. Sang ngày theo giờ máy chủ (`SCClientHeart`, gói 23) thì quên N và số lần đã hủy. Đội vừa đủ người thì chờ `reply_ms / 2` không ai rời mới hủy, để người thấy đội chưa
-đủ cho mình rời trước. QA 175, 29/12/2026: hủy nhiệm vụ cuối xong mới thấy hết lượt, đội tan.
+vẫn xét lại theo `pirate_recheck_ms`. Sang ngày theo giờ máy chủ (`SCClientHeart`, gói 23) thì quên N và số lần đã hủy. Đội vừa đủ người thì chờ `reply_ms / 2` không ai rời mới hủy, để người không đi tiếp
+được rời trước. QA 175, 29/12/2026: hủy nhiệm vụ cuối xong mới thấy hết lượt, đội tan.
 
 Cài đặt so với lần thua: "đã đổi" chỉ tính thứ bot giữ được. RoleData 17 gộp cả phần cộng tạm của ngựa đang cưỡi và buff, nên lúc thua bot nhớ
 tình trạng tạm thời ở đòn gần nhất (đang cưỡi hay không, các buff). Máu tối đa chỉ là "đã đổi" khi đo lại đúng trong tình trạng đó mà cao hơn;
@@ -461,13 +494,27 @@ tình trạng tạm thời ở đòn gần nhất (đang cưỡi hay không, cá
 cưỡi. QA 175, 28/12/2026: lên ngựa thêm 600 máu, bot tưởng mạnh lên nên đánh lại và thua y như cũ (KiemTheMobile#363). Gói đủ tiến độ có
 thể tới trước gói đòn cuối; đòn đó không mở trận mới, nên `pirate=WIN` ghi một lần với `boss-hp-left` là máu còn trước đòn cuối.
 
-Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_quest_pirate_criteria`).
+Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_quest_pirate_criteria`). Các mục "Đội trưởng quyết số người", "`need` trên 6", "Hết bình giữa
+chuyến Hải Tặc", "Đánh dở một mình": ca sau cờ `KTMBOT_PIRATE_TEAM_CRITERIA` trong file đó, `../tests/boss_party_test.cpp` và `../tests/boss_party_sim_test.cpp`. PR cài đặt bỏ cờ
+và bỏ các nhánh `!kTeamRules`, là hành vi cũ.
 
 Cài đặt đi săn theo đội: đang giữ nhiệm vụ đã bắt đầu đánh một mình thì đánh cho xong, không đổi sang tìm đội giữa chừng vì số đo dao
 động. Bị tắt khi còn trong đội thì `status().busy` tới lúc rời đội xong. Bot không thấy trận kết thúc (chết, hồi sinh ở map khác, đồng đội
 cũng không còn ở map đó 10 giây) thì là `MISSED`; đồng đội rời đội ngay sau đó thì tính là đội đã thua, vì không được đánh lại y như cũ.
 Từ lúc vào đội tới lúc xong chuyến hoặc giải tán, `meeting(io)` đúng, nên việc đứng trước trong `activity_order` phải chờ (KiemTheMobile#363). Lúc còn đi tới
-chỗ hẹn hoặc đánh một mình thì vẫn theo `activity_order`.
+chỗ hẹn thì vẫn theo `activity_order`.
+
+##### Đánh dở một mình (contract KiemTheMobile#363)
+
+Từ lúc bot đánh trúng hải tặc của nhiệm vụ khi đi một mình, `unfinished(io)` đúng và mọi hoạt động khác phải chờ: Nghĩa Quân, chính tuyến thường, hẹn đi giúp đội hạ trùm.
+Sống sót, nhặt đồ, mua bình và thức ăn vẫn làm như thường.
+
+- **Ngoại lệ duy nhất:** bot đang kẹt trùm chính tuyến tới giờ hẹn thì bỏ dở để đi (`meeting` đúng, `helping` sai). Bỏ dở không tính là thua, không hủy nhiệm vụ; xong chuyến
+  thì quay lại đánh tiếp.
+- **Hết dở** khi: thắng, thua, mất công (`STOLEN`), nhiệm vụ không còn; quay lại đúng chỗ mà không thấy hải tặc 10 giây; hoặc rời map quá `pirate_wait_max_ms`. Hết dở thì theo
+  `activity_order` như trước.
+- `pirate_fight_max_ms` vẫn áp dụng, nên không giữ bot mãi.
+- Vì sao chưa đủ: chỗ chặn "không bỏ dở con đang đánh" của bot đi giúp dùng `Hunter::fight_ms`, mà hàm này luôn trả 0 khi đánh hải tặc.
 
 ## Quái quá sức thì nâng sức mạnh rồi mới đánh (contract KiemTheMobile#298)
 
@@ -596,7 +643,8 @@ Server xử lý (`gameserver-306` `56475a6`):
 
 - Bot đã qua nhiệm vụ vẫn đi giúp, vì server không cấm. Bot chưa tới nhiệm vụ đó cũng đi giúp được, nhưng không được tính trước.
 - Bot kẹt trùm mà đi cùng đội thì vừa giúp vừa chờ tới lượt mình: không tính vào mức giúp.
-- Bot không kẹt trùm nào thì chỉ giúp tối đa `boss_party_help_ms` trong 24 giờ gần nhất (`may_help`). Trong mức đó, giúp đội đứng trước việc của mình. Hết mức thì đánh
+- Bot không kẹt trùm nào thì chỉ giúp tối đa `boss_party_help_ms` trong 24 giờ gần nhất (`may_help`). Trong mức đó, giúp đội đứng trước việc của mình,
+  trừ khi đang đánh dở hải tặc một mình (mục "Đánh dở một mình"). `helping(io)` đúng khi `meeting(io)` đúng mà bot không kẹt trùm nào. Hết mức thì đánh
   nốt trận đang dở rồi rời đội. Bộ nhớ chỉ có trong phiên.
 
 ### Một chuyến đi
@@ -657,7 +705,7 @@ Mỗi bot tự rời (`squad.leave()`) khi một trong các điều sau đúng, 
 Rời xong thì `meeting` sai, bot chọn lại việc theo `activity_order` như trước.
 
 **Với Hải Tặc:** hai giờ hẹn không chồng nhau, vì schema đã buộc `pirate_party_every_ms` lớn hơn hai lần `pirate_party_wait_ms`. Đang trong chuyến nào thì đi hết chuyến đó,
-bỏ qua giờ hẹn kia. Hai hoạt động có hai `Squad` riêng, nên không ai rời nhầm đội của bên kia.
+bỏ qua giờ hẹn kia. Đánh hải tặc một mình không phải là chuyến đi cùng đội: mục "Đánh dở một mình". Hai hoạt động có hai `Squad` riêng, nên không ai rời nhầm đội của bên kia.
 
 **Tiền:** không tiêu đồng. Trong chuyến, `power_need()` trống nên không mở lượt đi mua đồ; bình và thức ăn vẫn mua theo Sống sót trước khi tới chỗ hẹn.
 Mua đủ trước giờ hẹn. Trong chuyến, còn thức ăn trong túi hoặc còn hiệu ứng thức ăn thì không bỏ đi mua vì hết bình máu; hết sạch thức ăn thì đi mua như thường.

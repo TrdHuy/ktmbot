@@ -340,6 +340,11 @@ public:
     // KiemTheMobile#318: hoạt động có hẹn với đội ở nhịp này: đang trong đội nó lập, hoặc đang giờ hẹn mà nó cần đi. Bộ não cho nó chạy trước mọi
     // hoạt động khác, bất kể activity_order, vì đồng đội chỉ chờ có hạn. true thì ready cũng true. Thân mặc định: không bao giờ có hẹn.
     [[nodiscard]] virtual bool meeting(const GameIo& io) const { (void)io; return false; }
+    // KiemTheMobile#363: hẹn đang có (meeting đúng) chỉ là đi giúp đội người khác, bot không cần chuyến đó cho việc của mình.
+    [[nodiscard]] virtual bool helping(const GameIo& io) const { (void)io; return false; }
+    // KiemTheMobile#363: đang đánh dở một mình một con mà bỏ đi là mất công đã đánh. Bộ não giữ hoạt động này, việc khác chờ, kể cả hẹn đi giúp
+    // (helping); chỉ hẹn mà bot cần cho việc của mình (meeting đúng, helping sai) được cắt ngang. true thì ready cũng true.
+    [[nodiscard]] virtual bool unfinished(const GameIo& io) const { (void)io; return false; }
 };
 
 } // namespace ktmbot::gameplay

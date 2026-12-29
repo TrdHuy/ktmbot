@@ -204,6 +204,9 @@ Luật ở `quest/AGENTS.md`, mục cùng tên. Phần của bộ não:
 - Dựng `Squad` thứ hai cho chính tuyến, chuyển config, gói, mất kết nối cho nó như cái đầu. Nối `quest::Ports::escort` với `Follower::escort`.
 - **Có hẹn thì đi trước:** hoạt động nào `meeting(io)` thì được chọn trước `activity_order`, khi việc đang làm không bận. Hai hoạt động cùng có hẹn thì giữ cái đang chạy.
   Sống sót, nhặt đồ vẫn chen được như thường.
+- **Đang đánh dở thì giữ** (KiemTheMobile#363): có hoạt động `unfinished(io)` thì chọn nó trước `activity_order`; hẹn có `helping(io)` không tính. Hẹn còn lại, tức là bot cần cho
+  việc của mình, vẫn đi trước. Hiện chỉ Hải Tặc dùng `unfinished`, luật ở `quest/AGENTS.md`, mục "Đánh dở một mình".
+- **Không bỏ đi mua khi còn thức ăn** áp cho đội của cả hai `Squad`, không chỉ đội hạ trùm (`quest/AGENTS.md`, mục "Hết bình giữa chuyến Hải Tặc").
 - `meeting` của hoạt động nào đúng thì `appointment(io)` cũng đúng: Outfitter giữ tiền và không mở lượt đi xa.
 - Đang ở đội do một trong hai `Squad` lập thì không chạy phần "theo đội trưởng" của `follow_leader`: hoạt động tự gọi `escort`.
 - `status().reason` của chính tuyến lên cột Trạng thái như câu "Để lại" của #298.
