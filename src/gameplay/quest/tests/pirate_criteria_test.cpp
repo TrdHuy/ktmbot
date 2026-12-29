@@ -223,6 +223,12 @@ struct Rig {
         hit(17,500,400,506800);hit(500,17,100,0);set(16,0);feed_event(106,{});
         now+=5000;set(16,100);(void)tick();
     }
+    // Nhịp tim của server: giờ máy chủ (SCClientHeart thẻ 3).
+    void heart(I server_ms){
+        const s::Schema one{{"heart",{{"int","int","long","long"},{}}}};
+        const auto body=s::encode_message(one,"heart",{{1,{I(17)}},{2,{I(1)}},{3,{server_ms}},{4,{I(0)}}});check(body.has_value(),"gói nhịp tim");
+        with([&](c::GameIo& io){pirate->observe({23,*body},{},io);return 0;});
+    }
     std::string log(auto&& f){
         std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
         try{f();}catch(...){std::cout.rdbuf(old);throw;}
@@ -664,5 +670,55 @@ int main(){try{
         for(const auto& a:d->monsters[0].areas)
             check(std::hypot(r.mover.goals.back().at.x-a.at.x,r.mover.goals.back().at.y-a.at.y)>600+a.radius*1.41,"đứng ngoài tầm đuổi của chỗ ở x="+std::to_string(a.at.x));
     }
+    // ----- KiemTheMobile#363, QA 175, 29/12/2026: hủy nhiệm vụ cuối của ngày để nhận chung rồi mới thấy hết lượt -----
+    // Mỗi ca chạy riêng, để một ca trượt không che ca khác.
+    constexpr I day=86400000;int bad=0;
+    const auto run=[&](const char* name,auto&& body){try{body();}catch(const std::exception& e){++bad;std::cerr<<"gameplay-quest-pirate=FAIL "<<name<<": "<<e.what()<<"\n";}};
+    for(const auto& turn:{std::pair<std::string,int>{on,1},{on+R"(,"pirate_max_per_day":3)",4}})run("lượt cuối",[&]{
+        const auto& [extra,left]=turn;
+        // Giữ nhiệm vụ mà hủy xong thì hết lượt (của server, hoặc của pirate_max_per_day): không vào đội, giữ nhiệm vụ.
+        Rig r(data(),extra,8,205,200,active(77,6000,0));r.heart(100*day);train(r,125);
+        check(r.ready(),"chưa biết số lượt: tới hỏi một lần");
+        const auto out=r.log([&]{check(r.tick_until_sent(0),"đọc số lượt");r.dialog(11,{2525,3,5,4},text(left));for(int i=0;i<4;++i)(void)r.tick();});
+        check(r.squad.goals.empty()&&!r.replied(3)&&r.pirate->focus(),"không vào đội, giữ nhiệm vụ\n"+out);
+        check(!r.ready()&&!r.pirate->status().busy&&!has(out,"pirate=PAUSE"),"nhường việc khác ngay\n"+out);
+        const auto sent=r.sent.size(),walks=r.mover.goals.size();
+        for(int slot=1;slot<=5;++slot){r.now=3600000ull*unsigned(slot);r.heart(100*day+slot*3600000);check(!r.ready(),"giờ hẹn sau, cùng ngày: không tới hỏi lại");}
+        check(r.sent.size()==sent&&r.mover.goals.size()==walks,"không đi lại vô ích");
+        r.heart(101*day+1);check(r.ready(),"sang ngày thì đủ lượt lại: tới giờ hẹn");
+        check(r.tick_until_sent(sent),"đọc lại số lượt");r.dialog(12,{2525,3,5,4},text(6));for(int i=0;i<4;++i)(void)r.tick();
+        check(!r.squad.goals.empty(),"còn lượt: gom đội");
+    });
+    run("lượt cuối, đủ mạnh",[&]{   // Lượt cuối đang giữ vẫn đánh một mình được khi đủ mạnh, không phải chờ hết pirate_recheck_ms.
+        Rig r(data(),on+R"(,"pirate_recheck_ms":3600000)",8,205,200,active(77,6000,0));train(r,125);
+        check(r.tick_until_sent(0),"đọc số lượt");r.dialog(11,{2525,3,5,4},text(1));for(int i=0;i<4;++i)(void)r.tick();
+        check(!r.ready(),"cần 4 người, không còn lượt để nhận chung");
+        for(int i=0;i<700;++i){r.now+=500;r.hit(17,501,2000,9000);}
+        check(r.ready(),"một mình đủ mạnh: đánh");for(int i=0;i<4;++i)(void)r.tick();
+        check(!r.hunter.goals.empty()&&!r.replied(3),"đánh nhiệm vụ đang giữ");
+    });
+    run("còn hai lượt",[&]{   // Còn 2 lượt kể cả lượt đang giữ: hủy xong vẫn nhận chung được, nên vẫn vào đội.
+        Rig r(data(),on,8,205,200,active(77,6000,0));train(r,125);
+        check(r.tick_until_sent(0),"đọc số lượt");r.dialog(11,{2525,3,5,4},text(2));for(int i=0;i<4;++i)(void)r.tick();
+        check(!r.squad.goals.empty(),"còn đủ lượt: gom đội");
+    });
+    run("lỡ trận ở lượt cuối",[&]{   // Đi cùng đội, trận bị lỡ, mà nhiệm vụ đang giữ là lượt cuối: rời đội, không hủy.
+        Rig r(data(),on);const auto out=r.log([&]{train(r,125);check(r.tick_until_sent(0),"đọc số lượt");r.dialog(11,{1,5,4},text(1));
+            for(int i=0;i<4;++i)(void)r.tick();r.squad.team(4,true,8,0);(void)r.tick();arrive(r,4);r.squad.team(4,true,88,100);r.boss(507800);(void)r.tick();
+            r.hit(17,500,600,507200);r.set(16,0);r.feed_event(106,{});r.receiver.world.population.monsters.clear();
+            r.set(16,100);r.set(12,8);r.set(13,205);r.set(14,200);r.squad.team(4,true,8,0);
+            r.receiver.world.population.residents[900]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(900)}},{2,{I(2994)}},{5,{I(200)}},{6,{I(200)}}});
+            for(int i=0;i<30;++i){const auto k=r.sent.size();(void)r.tick();r.feed_event(50023,{});
+                if(r.sent.size()>k&&r.sent.back()==50004)r.dialog(40+i,{2525,3,5,4},text(1));}});
+        check(has(out,"pirate=MISSED")&&has(out,"pirate=DISBAND")&&!r.replied(3)&&r.pirate->focus(),"giữ nhiệm vụ cuối\n"+out);
+    });
+    run("đội vơi dần",[&]{   // Vừa hết giờ gom thì có người rời (họ cần đông hơn): đội không còn đủ nên người còn lại không hủy.
+        Rig r(data(),on,8,205,200,active(77,6000,0));
+        const auto out=r.log([&]{train(r,125);check(r.tick_until_sent(0),"đọc số lượt");r.dialog(11,{2525,3,5,4},text(4));for(int i=0;i<4;++i)(void)r.tick();
+            const auto beat=[&](int id){const auto k=r.sent.size();(void)r.tick();if(r.sent.size()>k&&r.sent.back()==50004)r.dialog(id,{2525,3,5,4},text(4));};
+            r.squad.team(5,false,8,0);beat(20);beat(21);r.squad.team(4,false,8,0);beat(22);beat(23);r.squad.team(3,false,8,0);beat(24);beat(25);});
+        check(has(out,"pirate=SQUAD size=5")&&has(out,"DISBAND reason=too-few size=3 need=4")&&!r.replied(3)&&r.pirate->focus(),"đội vơi dần: không ai hủy oan\n"+out);
+    });
+    if(bad)return 1;
     std::cout<<"gameplay-quest-pirate=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-pirate=FAIL "<<e.what()<<"\n";return 1;}}

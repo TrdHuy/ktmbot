@@ -413,6 +413,12 @@ Cài đặt tới được hay không (KiemTheMobile#363): chỗ tập hợp và
 từ chối thì lý do được nhớ tới lúc hủy xong hoặc tạm thôi, để bot không quay lại giữa đường. Hải tặc có thể hiện ra ở nhiều chỗ thì chờ nhau ngoài
 tầm đuổi của mọi chỗ, nếu có chỗ đứng như vậy. QA 175, 29/12/2026: nhiệm vụ 6020, cả đội đứng im 11 phút.
 
+Cài đặt số lượt khi đi theo đội (KiemTheMobile#363): server chỉ trừ lượt lúc hủy và lúc trả, không trừ lúc nhận, nên N đọc ở NPC còn gồm cả lượt của
+nhiệm vụ đang giữ. Hủy để nhận chung cần `N - 1` > 0 (và còn trong `pirate_max_per_day`). Không đủ thì bot không vào đội, giữ nhiệm vụ, `ready` sai
+trừ khi `need` là 1, và không tạm thôi. Bot nhớ N nên khi đang giữ nhiệm vụ, các giờ hẹn sau trong ngày không tới hỏi lại; không giữ nhiệm vụ thì
+vẫn xét lại theo `pirate_recheck_ms`. Sang ngày theo giờ máy chủ (`SCClientHeart`, gói 23) thì quên N và số lần đã hủy. Đội vừa đủ người thì chờ `reply_ms / 2` không ai rời mới hủy, để người thấy đội chưa
+đủ cho mình rời trước. QA 175, 29/12/2026: hủy nhiệm vụ cuối xong mới thấy hết lượt, đội tan.
+
 Cài đặt so với lần thua: "đã đổi" chỉ tính thứ bot giữ được. RoleData 17 gộp cả phần cộng tạm của ngựa đang cưỡi và buff, nên lúc thua bot nhớ
 tình trạng tạm thời ở đòn gần nhất (đang cưỡi hay không, các buff). Máu tối đa chỉ là "đã đổi" khi đo lại đúng trong tình trạng đó mà cao hơn;
 `strength` lúc xét lại dùng số đo gần nhất không có trợ lực nào mà lúc thua không có. Mã bài không tính là món đang mặc, vì ngựa chỉ cộng lúc
