@@ -12,6 +12,8 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
+`contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Chưa cài đặt.
+
 ## Farm quái (contract KiemTheMobile#331)
 
 Hết hoạt động khác thì bot đi farm (id `train`). Khi nào chọn, khi nào nhường đã chốt ở `src/gameplay/AGENTS.md`, mục "Chỗ dành cho hoạt động
@@ -116,6 +118,57 @@ quái bị để lại thì thêm vế "chờ đủ sức đánh ..." như luậ
 - Bộ não: `train` chỉ chạy khi không hoạt động nào khác sẵn sàng; tắt `activity_train` thì như hôm nay.
 
 Kiểm trên server: một bot cấp 55 farm tới khi nhận ít nhất một bình và uống được.
+
+## Nhận quà hằng ngày (contract KiemTheMobile#386)
+
+Contract: `contract/gifts.hpp`. Bật bằng khóa `gift_claim`. Mã server: GameServer `e485e992`, cây `GameServer/KiemThe` (bản Linux chỉ biên dịch cây này, không
+biên dịch `GameServer/VLTK`).
+
+### Nhận gì
+
+| Trang | Hỏi / nhận | Quà | Trả lời gói nhận |
+|---|---|---|---|
+| `online` | 541 / 542 | Mốc số giây online trong ngày | `role:1:mốc:giây:món,số`; từ chối là `role:-1:...` |
+| `login` | 543 / 544 | Mốc số ngày đăng nhập liền nhau, mỗi mốc một lần trong đời | Như trên, nhưng `-1` luôn là túi thiếu ô; từ chối khác thì **im lặng** |
+| `total` | 553 / 554 | Mốc tổng số ngày đăng nhập, mỗi mốc một lần | `role:mốc:mã`: 1 được, -3 túi thiếu ô, còn lại từ chối |
+| `level` | 634 / 635 | Mốc cấp, mỗi mốc một lần | `mã:mốc`: 1 được, 5 túi thiếu ô, còn lại từ chối |
+
+- Mốc, món và mốc nào đã nhận đều lấy từ gói server trả khi hỏi trang. Không đọc file, không có danh sách trong code.
+- Không bao giờ gửi: 637, 638 (quà nạp), 850, 851 (thẻ tháng), vòng quay, Bách Bảo Rương, 50071 (quà tải game: server giấu nút với người chơi).
+- Trang có trường mở là `false` thì không nhận, kể cả `total`: server không tự kiểm và ktmcore không lọc trang này.
+
+### Khi nào
+
+- Chỉ lúc bộ não rảnh tay (`src/gameplay/AGENTS.md`, mục cùng tên). Không đi đâu, không bỏ việc đang làm, không cần ở thành.
+- Hỏi bốn trang, mỗi lúc một trang, theo thứ tự của `GiftPage`: sau khi vào game và mỗi khi server báo đã sang ngày (gói 833). **Không** dựa vào giờ: trước gói 833
+  server còn từ chối quà của ngày mới.
+- Hỏi lại `online` khi tới mốc kế (`next_online_ms`); hỏi lại `level` khi lên cấp; hỏi lại đúng trang đó sau mỗi lần nhận được.
+- Luôn hỏi trang trước khi nhận, kể cả sau khi vào lại: chưa ai mở trang `total` lần nào thì server trả nhầm là đã nhận.
+- Mỗi lúc một gói nhận. Nhận được quà `online`, `login` thì chờ `kGiftDeliveryMs` rồi mới nhận tiếp, vì món vào túi trễ. Trong lúc chờ bot vẫn làm việc khác.
+
+### Túi, từ chối, im lặng
+
+- Túi còn dưới `kGiftFreeSlots` ô: chưa gửi, chờ. Có đủ ô thì nhận ngay. Không bán hay vứt đồ để lấy chỗ; việc dọn túi theo `sell_free_slots` như cũ.
+- Server nói túi thiếu ô dù bot đếm đủ: chờ tới khi số ô trống **tăng** so với lúc đó.
+- Bị từ chối, hoặc quá `reply_ms` không có trả lời: thôi trang đó tới gói 833 kế tiếp hoặc lần vào game sau. Các trang khác vẫn nhận. Hỏi trang mà không có trả lời thì
+  cũng vậy.
+- Không quà nào làm bot đăng xuất, vào lại, hay `failed`.
+
+### Nhớ qua lần khởi động lại
+
+Server nhớ mốc đã nhận, nên bot không lưu gì (`memory()` trống) và hỏi lại trang khi vào game. Ý định `gift.claim`, `before_state` là `page=;id=`; hỏi trang là chỉ đọc nên không
+ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi hỏi lại trang: server đã trao thì trang ghi đã nhận, chưa trao thì nhận lại.
+
+### Log và dashboard
+
+- `gift=GOT page= id= item= count=` mỗi lần nhận được.
+- `gift=STATE page= claimed= total= wait=time|bag|refused|silent|closed|none next_ms=` mỗi trang một dòng, chỉ khi có đổi. Dashboard dựng từ đây câu cho người đọc, ví dụ "Quà
+  online 2/4, chờ thêm 9 phút" hoặc "Quà đăng nhập: túi còn 6 ô, cần 10".
+
+### Tiêu chí xong
+
+`tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`, sau cờ `KTMBOT_GIFT_CRITERIA`, mặc định
+tắt; PR cài đặt bỏ cờ. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
 
 ## Contract dùng
 

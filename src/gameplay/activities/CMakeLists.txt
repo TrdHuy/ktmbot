@@ -18,3 +18,12 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_train COMMAND ktmbot-gameplay-train-test)
 endif()
+# Tiêu chí xong của contract nhận quà hằng ngày (KiemTheMobile#386, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_GIFT_CRITERIA)
+  add_executable(ktmbot-gameplay-gifts-criteria-test tests/gifts_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-gifts-criteria-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-gifts-criteria-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_gifts_criteria COMMAND ktmbot-gameplay-gifts-criteria-test)
+endif()
