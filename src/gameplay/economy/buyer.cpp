@@ -38,7 +38,11 @@ class ShopBuyer final : public Buyer {
     // Contract do-danh-vong: phái (RoleData 4) và danh vọng (RoleData 59) server báo ở nhịp gần nhất, cho offer_open.
     int faction_=0;
     std::map<int,int> repute_;
+    // Lần mua gần nhất đã bỏ vì túi hết ô trống, và từ đó chưa có ô nào trống. Server đòi ô trống kể cả khi món cộng dồn được
+    // (ShopManager.BuyItem kiểm IsHaveSpace trước), nên đi tới cửa hàng nữa cũng vô ích.
+    bool full_=false;
     void remember(const ktmcore::session::World& w){
+        if(purchase_detail::free_slots(w)>=1)full_=false;
         bag_=counts(bag(w));faction_=int(w.character.role.number(4));repute_=repute_levels(w);
     }
     BagGuard guard_;
@@ -133,6 +137,7 @@ class ShopBuyer final : public Buyer {
         if(io.now_ms-refused_at_<ms("reply_ms"))return TickResult::working;
         const auto item=offer_->item;
         finish_goal(io);reason_="shop purchase precondition: "+why;
+        full_=purchase_detail::free_slots(*io.view.server_state)<1;
         std::cout<<"main-supply=GIVE-UP item="<<item<<" reason="<<why<<"\n"<<std::flush;
         return TickResult::idle;
     }
@@ -200,6 +205,9 @@ public:
         }
         if(pending_)return false;
         const auto held=bag_.contains(goal.offer.item)?bag_.at(goal.offer.item):0;
+        // Lần đầu vẫn đi: tới thôn, thành thì Outfitter bán được đồ thừa. Đã về mà túi vẫn đầy thì ở lại làm việc khác tới khi có ô trống
+        // (175, 29/12/2026: ktt521c663 cứ hai phút lại về tiệm rồi tay không quay ra).
+        if(full_&&held<goal.count){block("bag still full, not walking to the shop for item "+std::to_string(goal.offer.item));return false;}
         std::int64_t limit=config_->integer("buy_max_spend");if(goal.max_spend>0)limit=std::min<std::int64_t>(limit,goal.max_spend);
         if(held<goal.count&&shop_cost(offer->price,offer->discount,goal.count-held)>limit){
             block("spending limit for item "+std::to_string(goal.offer.item));return false;

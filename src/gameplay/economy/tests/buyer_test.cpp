@@ -91,7 +91,17 @@ int main(){try{
         check(w.tick(*b,16000)==c::TickResult::idle&&w.count(128)==0,"quá reply_ms: trả việc cho bên gọi, không failed");
         check(!b->status().busy&&b->status().reason.find("insufficient bag slots")!=std::string::npos,"không bận, còn lý do");
         check(w.tick(*b)==c::TickResult::idle,"mục tiêu đã bỏ");
-        w.put({});check(b->buy({want,2,0,false,"supply task=0"}),"dọn túi xong thì bên gọi giao lại được");
+        // 175, 29/12/2026 (ktt521c663): túi vẫn đầy mà bên gọi giao lại sau supply_retry_ms, bot đi bộ về tiệm rồi tay không quay ra, lặp mãi.
+        w.bind(38,100,100);w.put(full);w.observe(*b,237);const auto walks=m.goals.size();
+        check(!b->buy({want,2,0,false,"supply task=0"})&&b->status().reason.find("bag still full")!=std::string::npos,"túi vẫn đầy: từ chối ngay, có lý do");
+        check(w.tick(*b)==c::TickResult::idle&&m.goals.size()==walks,"không đi tới tiệm");
+        // Món đang có đủ số thì không cần ô trống: nhận việc và xong ngay.
+        auto stocked=full;stocked.back()=goods(1059,128,2);w.put(stocked);w.observe(*b,237);
+        check(b->buy({want,2,0,false,"supply task=0"})&&w.tick(*b)==c::TickResult::done,"đủ món rồi thì xong, dù túi đầy");
+        w.put(full);w.observe(*b,237);check(!b->buy({want,2,0,false,"supply task=0"}),"vẫn nhớ túi đầy");
+        full.pop_back();w.put(full);w.observe(*b,237);
+        check(b->buy({want,2,0,false,"supply task=0"}),"có một ô trống thì bên gọi giao lại được");
+        w.tick(*b);check(m.goals.size()==walks+1,"và đi tới tiệm");full.push_back(goods(1059,7059,1));
         // Túi trống lại trước hạn thì mua tiếp như thường.
         Mover n;World x;auto late=at_tab(n,x);x.put(full);x.tick(*late);x.tick(*late);x.put({});
         x.tick(*late);x.tick(*late);check(x.count(128)==1,"túi có chỗ lại trước hạn: mua");
