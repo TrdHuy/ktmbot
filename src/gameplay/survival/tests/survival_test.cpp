@@ -451,7 +451,6 @@ int main(){try{
         h.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});
         check(can(h),"đang săn: mua được");
     }
-#ifdef KTMBOT_REVIVE_PLACE_CRITERIA
     // Tiêu chí của contract nơi hồi sinh do server chọn (KiemTheMobile#381). NewbieVillages chỉ có thôn 6; điểm đã lưu nằm ở thôn 5.
     const auto dead=[](int map){auto b=std::make_unique<Bot>(map,0);b->d->add_map(5).type="village";b->revive_frame();b->w.tick(*b->sv);
         check(b->sent(50011),"chết thì gửi về thành");return b;};
@@ -495,6 +494,54 @@ int main(){try{
         const auto b=dead(38);revived(*b,1580,2260);b->text(162,"17:5:1580:2260:0:0");b->w.tick(*b->sv);moved(*b,map,x,2260);
         check(!entered(*b)&&b->w.tick(*b->sv)==c::TickResult::failed,"123 khác nơi 162 đã báo: dừng");
     }
-#endif
+    const auto running=[](Bot& b){return b.w.tick(*b.sv)!=c::TickResult::failed;};
+    const auto to5=[&](Bot& b,const std::string& why){   // từ 162 tới lúc vào thôn 5
+        b.text(162,"17:5:1580:2260:0:0");
+        check(running(b)&&b.sent(123),why+": vẫn trả lời đổi map");
+        moved(b,5,1580,2260);check(entered(b)&&closed(b,";to-map=5;to-x=1580;to-y=2260;"),why+": xác nhận ở thôn 5");
+    };
+    {   // Buff hết hạn (luồng khác của server) cũng gửi 45019. Tới trước 119: không tính.
+        const auto b=dead(38);speed(*b);revived(*b,1580,2260);
+        for(int i=0;i<3;++i)check(running(*b)&&b->w.finished.empty(),"45019 trước 119 không nói server đã làm xong");
+        to5(*b,"45019 trước 119");
+    }
+    {   // Chen giữa 119 và 162, bộ não ra quyết định đúng lúc đó: chưa kết luận là sống lại tại chỗ.
+        const auto b=dead(38);revived(*b,1580,2260);speed(*b);
+        check(b->w.tick(*b->sv,1)!=c::TickResult::failed&&b->w.finished.empty()&&b->sv->needs_control(),"45019 của buff giữa 119 và 162: còn chờ");
+        speed(*b);check(b->w.tick(*b->sv,100)!=c::TickResult::failed&&b->w.finished.empty(),"thêm 45019 vẫn chờ");
+        to5(*b,"45019 giữa 119 và 162");
+    }
+    {   // Đường truyền đứng sau 45019: đồng hồ chạy nhưng chưa có gói nào mới, 162 có thể còn trên đường.
+        const auto b=dead(38);revived(*b,1580,2260);speed(*b);
+        b->w.quiet=true;for(int i=0;i<2;++i)check(running(*b)&&b->w.finished.empty(),"chưa nghe thêm gì từ server: còn chờ");
+        b->w.quiet=false;to5(*b,"162 tới sau lúc đường truyền đứng");
+    }
+    {   // 162 tới muộn, không có 45019: chờ trong reply_ms, vẫn đổi map.
+        const auto b=dead(38);revived(*b,1580,2260);
+        for(int i=0;i<3;++i)check(running(*b)&&b->w.finished.empty()&&b->sv->needs_control(),"chưa có 162: chờ");
+        to5(*b,"162 muộn");
+    }
+    {   // Mất 45019 (server được bỏ gói này khi nghẽn): hết reply_ms thì đóng để bộ não đối chiếu theo máu, chơi tiếp, không hồi sinh lại.
+        const auto b=dead(5);revived(*b,1580,2260);
+        for(int i=0;i<6;++i)check(running(*b),"mất 45019: không dừng");
+        check(b->w.finished.size()==1&&b->w.finished[0].first==c::RequestPhase::indeterminate&&!b->sv->needs_control(),"hết reply_ms: thôi chờ");
+        check(std::count(b->w.sent.begin(),b->w.sent.end(),50011)==1&&!b->sent(123),"đang sống: không hồi sinh lại");
+    }
+    for(const bool concluded:{true,false}){   // Chết lại ngay sau khi sống tại chỗ, sau và trước lúc kịp kết luận.
+        const auto b=dead(5);revived(*b,1580,2260);speed(*b);
+        if(concluded)check(running(*b)&&closed(*b,";to-map=5;"),"sống lại tại chỗ");
+        b->w.receiver.world.character.role.set(16,I(0));b->revive_frame();
+        for(int i=0;i<8&&std::count(b->w.sent.begin(),b->w.sent.end(),50011)<2;++i)check(running(*b),"chết lại không làm bot dừng");
+        check(std::count(b->w.sent.begin(),b->w.sent.end(),50011)==2,"chết lại thì hồi sinh lại");
+        if(!concluded)check(b->w.finished[0].first==c::RequestPhase::indeterminate,"lần trước không được xác nhận khi đang chết");
+        const auto n=b->w.finished.size();
+        revived(*b,1580,2260);speed(*b);
+        check(running(*b)&&b->w.finished.size()==n+1&&b->w.finished.back().first==c::RequestPhase::confirmed&&running(*b)&&!b->sv->needs_control(),"lần sau xác nhận bình thường");
+    }
+    {   // Dòng log để kiểm trên server thật ghi nơi về.
+        const auto b=dead(5);revived(*b,1580,2260);speed(*b);
+        std::ostringstream log;auto* out=std::cout.rdbuf(log.rdbuf());const bool ok=running(*b);std::cout.rdbuf(out);
+        check(ok&&log.str().find("main-recovery=CONFIRMED kind=town-revive role=17 generation=3 map=5 x=1580 y=2260\n")!=std::string::npos,"log nơi về: "+log.str());
+    }
     std::cout<<"gameplay-survival=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-survival=FAIL "<<e.what()<<"\n";return 1;}}
