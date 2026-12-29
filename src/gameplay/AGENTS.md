@@ -214,6 +214,14 @@ Luật ở `quest/AGENTS.md`, mục cùng tên. Phần của bộ não:
 Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/boss_party_test.cpp` với hoạt động, `Squad` và `Follower` giả: có hẹn thì chính tuyến chạy trước Nghĩa Quân dù
 `activity_order` để Nghĩa Quân đứng trước; việc đang bận thì chờ; hết hẹn thì trở lại thứ tự cũ; `escort` tới đúng `Follower`; hai `Squad` là hai đối tượng.
 
+## Tiêu Dao Cốc (contract KiemTheMobile#387)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+
+- Dựng `activities::make_xoyo` với `Squad` thứ ba. Hoạt động có trong mọi danh sách như Hải Tặc; đội này cũng tính là đội tự lập (`appointment`, không theo đội trưởng, không bỏ đi mua khi còn thức ăn).
+- **Đổi map do server:** thêm `region_entry`, `region_entered` cho hoạt động này. `Brain::region_entry` hỏi Sống sót, Mover, rồi tới nó. Khi đang trong lượt thì chỉ nó trả lời 162; không trả lời hai lần.
+- Đang trong lượt (kể cả đứng ở khu chờ) thì không chọn hoạt động khác, không cho Outfitter lượt.
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.
@@ -320,7 +328,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `b1.move.portal`, `movement.travel` | Map đặt trước khi gửi 123 (`ClientManager.cs:2067-2068, 2100`) | Không; Xa Phu có giá thì mất tiền | Map bằng `destination` / `to-map` | Map khác đích và `price` là 0 (cổng: luôn miễn phí) | Xa Phu có `price` khác 0 và map khác đích |
 | `b1.combat.cast`, `b1.recover.sit` | Không báo đòn cũ | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
 | `b1.revive.town` | Máu | Không | Máu > 0 | Máu = 0, bộ não hồi sinh lại | |
-| `*.npc-open`, `*.shop-open`, `*.shop-select`, `main.quest.open`, `main.quest.offer`, `main.quest.turnin`, `army.talk`, `army.accept`, `pirate.talk`, `pirate.accept` | Hội thoại đóng cùng phiên; Nghĩa Quân, Hải Tặc đọc lại danh sách nhiệm vụ | Không | | Luôn luôn | |
+| `*.npc-open`, `*.shop-open`, `*.shop-select`, `main.quest.open`, `main.quest.offer`, `main.quest.turnin`, `army.talk`, `army.accept`, `pirate.talk`, `pirate.accept`, `xoyo.talk`, `xoyo.enter`, `xoyo.map` | Hội thoại đóng cùng phiên; Nghĩa Quân, Hải Tặc đọc lại danh sách nhiệm vụ; Tiêu Dao Cốc: vào lại là đã ở ngoài, số lượt ở trí nhớ | Không | | Luôn luôn | |
 | `b1.loot.take`, `loot.gather` | Túi | Không | Số món tăng so với `item-count-before` / `have` | Số món không tăng | |
 | `b4.food.use`, `b1.potion.use` | Túi (`KT_TCPHandler_NPCAndItem.cs:619-752`) | Mất thêm một món | Dòng túi `db` còn `count-before - 1` (hết dòng khi `count-before` là 1) | Dòng `db` còn đúng `count-before` | Khác |
 | `main.quest.use-item`, `economy.drink`, `economy.open` | Túi | Mất thêm một món | Số món bằng `before-count - 1` | Bằng `before-count` | Khác |

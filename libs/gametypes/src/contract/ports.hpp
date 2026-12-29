@@ -103,7 +103,10 @@ struct HuntGoal { int map = 0; int monster = 0; int kills = 0; int drop_item = 0
                   int area = -1; bool elite = false;
                   // KiemTheMobile#318, chỉ đội hạ trùm dùng. Khác 0: chỉ đánh đúng con quái có mã này (MonsterData trường 1), dù quanh đó còn con
                   // khác cùng monster; chưa thấy nó thì đi tìm như thường. Đổi actor là mục tiêu mới, đo thời gian lại từ đầu. 0: con nào cũng được.
-                  std::int64_t actor = 0; };
+                  std::int64_t actor = 0;
+                  // KiemTheMobile#387, chỉ dùng trong phụ bản: chỗ quái đứng do người gọi đưa. Khác rỗng thì Hunter dùng các chỗ này thay cho
+                  // GameData::spawns (không có quái phụ bản), chỉ đánh ở map đang đứng, không bao giờ tự đi sang map khác.
+                  std::vector<contracts::SpawnArea> areas = {}; };
 // KiemTheMobile#331. Số con do chính bot hạ (đòn cuối) và số lần thấy con quá sức, đếm từ lần hunt nhận mục tiêu mới nhất.
 struct HuntTally {
     int normal = 0, elite = 0, leader = 0;
@@ -126,6 +129,9 @@ public:
     // KiemTheMobile#318: tốc độ mất máu của quái ở trận theo đội gần nhất (HuntGoal::party > 1), thắng hay bị dừng; 0 khi chưa có trận nào đủ
     // hunt_probe_ms. Quái chết sớm hơn thì tính trên cả trận. Nhận một trận theo đội mới thì về 0, để không lấy nhầm số của trận trước.
     [[nodiscard]] virtual double team_rate() const { return 0; }
+    // KiemTheMobile#387: máu mỗi giây do riêng mình gây ra (45014) vào quái không thường (MonsterSpawn::ordinary sai, hoặc trùm phụ bản) ở trận gần
+    // nhất đủ hunt_probe_ms, một mình hay theo đội, thắng hay thua. 0: chưa đo. Không lấy số từ lúc train.
+    [[nodiscard]] virtual double boss_rate() const { return 0; }
     // KiemTheMobile#331. Thân mặc định cho Hunter giả của test.
     [[nodiscard]] virtual HuntTally tally() const { return {}; }
     // Contract trang-bi-theo-cap: đã đánh mục tiêu hiện tại bao lâu (now_ms trừ lúc server nhận đòn đầu tiên vào mục
