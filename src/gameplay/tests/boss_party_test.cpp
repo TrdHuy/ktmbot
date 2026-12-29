@@ -268,6 +268,10 @@ int main(int argc,char** argv){try{
         Supply bottle(3,0,true);bottle.second.in_team=true;check(bottle.shopping()==0,"trong đội, còn thức ăn mà hết bình: không đi mua");
         Supply empty(0,5,false);empty.second.in_team=true;check(empty.shopping()==1,"trong đội, hết sạch: vẫn đi mua như cũ");
         last.second.in_team=false;check(last.shopping(60)==1,"tan đội: đi mua bù");
+        // QA 175, 07:23:37 ngày 29/12/2026, ktt6216719 (task 6012): vừa ăn món 130, hết bình 100, hải tặc còn 461.960 máu. Trong chuyến hạ trùm thì
+        // ở lại đánh. Câu luật nằm ở mục đội hạ trùm nên chưa áp cho đội Hải Tặc: bot vẫn bỏ đi mua như hôm đó.
+        Supply boss(0,0,true);boss.second.in_team=true;check(boss.shopping()==0,"chuyến hạ trùm, còn hiệu ứng thức ăn, hết bình: ở lại");
+        Supply sea(2,0,true);sea.first.in_team=true;check(sea.shopping()==1,"đội Hải Tặc, hết bình: vẫn đi mua, chờ chủ dự án quyết");
         Supply pirate(1,5,true);pirate.first.in_team=true;check(pirate.shopping()==1,"đội Hải Tặc: giữ nguyên như cũ");
     }
     {   // Hai Squad là hai đối tượng, cùng nhận config, gói server, mất kết nối; người trả nhân vật thì dựng lại cả hai.

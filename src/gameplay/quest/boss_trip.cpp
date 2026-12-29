@@ -104,10 +104,10 @@ void BossTrip::turn(std::int64_t leader){
     trip_.casts.clear();trip_.felled.clear();
 }
 void BossTrip::watch(const World& world,std::uint64_t now){
-    const auto& all=world.population.monsters;const auto& hunts=hunts_on(int(world.character.role.number(12)));
+    const auto& all=world.population.monsters;   // mọi quái, để biết đồng đội đang đánh con nào
     std::erase_if(watched_,[&](const auto& x){const auto it=all.find(x.first);return it==all.end()||!it->second||it->second->number(9)<=0;});
     for(const auto& [id,mob]:all){
-        if(!mob||std::none_of(hunts.begin(),hunts.end(),[&](const auto* q){return q->target_id==mob->number(11);}))continue;
+        if(!mob)continue;
         const Mob x{id,mob->number(9),mob->number(10),{}};
         if(x.hp<=0){trip_.spent.erase(id);continue;}
         auto& w=watched_.try_emplace(id,Watch{x.hp,now,0}).first->second;
@@ -132,16 +132,21 @@ std::optional<BossTrip::Mob> BossTrip::pick(const World& world,int monster,std::
         if(const auto x=see(world,monster,id);x&&quiet(*x,now)&&(!best||apart(x->at,here)<apart(best->at,here)))best=x;
     return best?best:see(world,monster);
 }
-void BossTrip::note_cast(const ktmcore::session::WorldEvent& ev,std::int64_t me,std::uint64_t now){
-    std::erase_if(trip_.casts,[&](const Cast& c){return now-c.at>=kSettledMs;});
-    if(!ev.combat.skill||trip_.leader==me)return;
+void BossTrip::note_cast(const ktmcore::session::WorldEvent& ev,const World& world,std::int64_t me,std::uint64_t now){
+    const auto old=[&](const Cast& c){return now-c.at>=kSettledMs;};
+    std::erase_if(trip_.casts,old);
+    std::erase_if(trip_.mates,[&](auto& x){std::erase_if(x.second,old);return x.second.empty();});
+    if(!ev.combat.skill)return;
     const auto n=[&](int tag){
         for(const auto& [key,v]:*ev.combat.skill)if(key==tag)if(const auto* x=std::get_if<std::int64_t>(&v.data))return *x;
         return std::int64_t{0};};
-    if(n(1)!=trip_.leader||(trip_.ended_at&&now-trip_.ended_at<kLateCastMs))return;
+    const auto who=n(1);
+    if(who==me||(who!=trip_.leader&&!world.team.members().contains(who))||(trip_.ended_at&&now-trip_.ended_at<kLateCastMs))return;
     const auto* skill=data_->skill(int(n(3)));
     if(skill&&!skill->damage)return;   // chiêu hỗ trợ
-    trip_.casts.push_back({{int(n(4)),int(n(5))},int(n(2)),skill&&skill->range>0?std::min(kJoin,float(skill->range)+kReachSlack):kJoin,now});
+    const Cast cast{{int(n(4)),int(n(5))},int(n(2)),skill&&skill->range>0?std::min(kJoin,float(skill->range)+kReachSlack):kJoin,now};
+    trip_.mates[who].push_back(cast);
+    if(who==trip_.leader)trip_.casts.push_back(cast);
 }
 bool BossTrip::faces(const Cast& cast,Point mob){
     const float far=apart(cast.from,mob);
@@ -151,26 +156,44 @@ bool BossTrip::faces(const Cast& cast,Point mob){
     const double angle=std::atan2(double(mob.y-cast.from.y),double(mob.x-cast.from.x))*180/std::acos(-1.0);
     return std::abs(std::remainder(angle-(6-cast.facing)*45,360.0))<=kFacing;
 }
+std::vector<std::pair<int,BossTrip::Mob>> BossTrip::struck(const World& world,const std::vector<Cast>& casts,std::uint64_t now)const{
+    std::vector<std::pair<int,Mob>> out;
+    if(casts.empty())return out;
+    for(const auto& [id,mob]:world.population.monsters){
+        if(!mob||mob->number(9)<=0)continue;
+        const Mob x{id,mob->number(9),mob->number(10),{int(mob->number(6)),int(mob->number(7))}};
+        const auto w=watched_.find(id);
+        if(losing(id,now)&&w->second.fell_at>=casts.front().at&&apart(x.at,casts.back().from)<=kJoin)out.push_back({int(mob->number(11)),x});
+    }
+    return out;
+}
+std::ptrdiff_t BossTrip::aimed(std::vector<std::pair<int,Mob>>& mobs,const std::vector<Cast>& casts){
+    const auto count=[&](const auto& x){return std::count_if(casts.begin(),casts.end(),[&](const Cast& c){return faces(c,x.second.at);});};
+    std::ptrdiff_t best=0;for(const auto& x:mobs)best=std::max(best,count(x));
+    std::erase_if(mobs,[&](const auto& x){return count(x)<best;});
+    return best;
+}
+// Không con nào nằm trước mặt, hoặc trùm cũng có thể là con đó: không rõ, tính như không bận.
+bool BossTrip::elsewhere(const World& world,std::int64_t mate,std::int64_t boss,std::uint64_t now)const{
+    const auto it=trip_.mates.find(mate);
+    if(it==trip_.mates.end())return false;
+    auto casts=it->second;std::erase_if(casts,[&](const Cast& c){return now-c.at>=kSettledMs;});
+    auto mobs=struck(world,casts,now);
+    return aimed(mobs,casts)>0&&std::none_of(mobs.begin(),mobs.end(),[&](const auto& x){return x.second.actor==boss;});
+}
 // Con đang mất máu từ lúc đội trưởng ra chiêu và đội trưởng đứng cạnh. Đòn lan làm con bên cạnh cũng mất máu, nên lấy con mà đội trưởng quay mặt
 // vào nhiều nhất; con đội vừa hạ xong trong lượt này xếp sau, vì đội trưởng đã đủ nhiệm vụ của nó.
 std::vector<std::pair<int,BossTrip::Mob>> BossTrip::leader_mobs(const World& world,std::uint64_t now){
-    std::vector<std::pair<int,Mob>> out;const auto& casts=trip_.casts;
-    if(casts.empty())return out;
+    const auto& casts=trip_.casts;
+    auto out=struck(world,casts,now);
+    if(out.empty())return out;
     const auto& hunts=hunts_on(int(world.character.role.number(12)));
-    for(const auto& [id,mob]:world.population.monsters){
-        const int code=mob?int(mob->number(11)):0;
-        if(!code||mob->number(9)<=0||std::none_of(hunts.begin(),hunts.end(),[&](const auto* q){return q->target_id==code;}))continue;
-        const Mob x{id,mob->number(9),mob->number(10),{int(mob->number(6)),int(mob->number(7))}};
-        const auto w=watched_.find(id);
-        if(!losing(id,now)||w->second.fell_at<casts.front().at||trip_.spent.contains(id)||apart(x.at,casts.back().from)>kJoin)continue;
-        out.push_back({code,x});
-    }
+    std::erase_if(out,[&](const auto& x){return trip_.spent.contains(x.second.actor)||
+        std::none_of(hunts.begin(),hunts.end(),[&](const auto* q){return q->target_id==x.first;});});
     const auto felled=[&](const auto& x){return trip_.felled.contains(x.first);};
     if(!std::all_of(out.begin(),out.end(),felled))std::erase_if(out,felled);
     else if(casts.size()<3)return {};   // chỉ thấy con vừa hạ mất máu: chờ xem đội trưởng đánh lại nó thật không
-    const auto aimed=[&](const auto& x){return std::count_if(casts.begin(),casts.end(),[&](const Cast& c){return faces(c,x.second.at);});};
-    std::ptrdiff_t best=0;for(const auto& x:out)best=std::max(best,aimed(x));
-    std::erase_if(out,[&](const auto& x){return aimed(x)<best;});
+    (void)aimed(out,casts);
     return out;
 }
 // Ba chiêu liền của đội trưởng đều không nhắm con mình đang đánh, và đội trưởng đang đánh một con khác.
@@ -389,7 +412,9 @@ TickResult BossTrip::rally(GameIo& io,const SquadView& squad,const MyQuest& ques
         return ok?r:pass(io,squad,"rally");   // không có đường tới trùm
     }
     if(!trip_.rally_since)trip_.rally_since=now;
-    const auto here=near(squad,map,at);const int present=int(here.size());
+    auto here=near(squad,map,at);
+    std::erase_if(here,[&](const auto* m){return elsewhere(world,m->role,mob?mob->actor:0,now);});   // còn đánh con khác: chưa có mặt
+    const int present=int(here.size());
     if(present!=trip_.present){
         trip_.present=present;std::cout<<"main-party=RALLY present="<<present<<" size="<<size<<"\n"<<std::flush;
     }
@@ -514,7 +539,7 @@ void BossTrip::observe(const ktmcore::session::WorldEvent& ev,const GameIo& io,c
     if(!io.view.server_state)return;
     const auto& world=*io.view.server_state;const auto now=now_=io.now_ms;
     if(leaving_&&world.team.id()<0&&!ports_.squad->status().busy)leaving_=false;
-    if(trip_.formed){turn(world.team.leader());watch(world,now);note_cast(ev,io.view.session.role_id,now);}   // đội trưởng có thể đổi mấy lần giữa hai nhịp
+    if(trip_.formed){turn(world.team.leader());watch(world,now);note_cast(ev,world,io.view.session.role_id,now);}   // đội trưởng có thể đổi mấy lần giữa hai nhịp
     if(!fight_)return;
     auto& f=*fight_;const auto& role=world.character.role;const auto me=io.view.session.role_id;
     const bool alive=role.number(16)>0,here=role.number(12)==f.map;

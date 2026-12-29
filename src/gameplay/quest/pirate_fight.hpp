@@ -2,6 +2,7 @@
 // Phần đo và nhớ trận đánh của Hải Tặc, không gửi gói: sức mạnh đo được, số liệu một trận, các lần thua. Luật ở AGENTS.md mục
 // "Hải Tặc", phần "Khi thua". Không phải contract.
 #include "../../../libs/gametypes/src/contract/game_io.hpp"
+#include "../../../libs/gametypes/src/contract/ports.hpp"
 #include "observed.hpp"
 #include <algorithm>
 #include <cmath>
@@ -15,14 +16,14 @@
 #include <vector>
 
 namespace ktmbot::gameplay::quest {
-// Sát thương mỗi giây của bot lên quái, trên tối đa 5 phút giao tranh gần nhất. Hai đòn cách nhau quá 10 giây thì khoảng
+// Sát thương mỗi giây của bot lên quái thường (không gồm hải tặc), trên tối đa 5 phút giao tranh gần nhất. Hai đòn cách nhau quá 10 giây thì khoảng
 // giữa không phải giao tranh. n đòn chỉ có n - 1 khoảng, nên thời gian tính thêm một khoảng trung bình cho mỗi đòn đầu.
 class Power {
     struct Blow {std::uint64_t gap=0;std::int64_t damage=0;};
     std::deque<Blow> blows_;
     std::uint64_t last_=0,gaps_ms_=0,gaps_=0;
     std::int64_t damage_=0;
-    static constexpr std::uint64_t window_ms=300000,pause_ms=10000;
+    static constexpr std::uint64_t window_ms=300000,pause_ms=10000,enough_ms=60000;
 public:
     void hit(std::uint64_t now,std::int64_t damage){
         if(damage<=0)return;
@@ -39,7 +40,8 @@ public:
     }
     // Thời gian giao tranh đã đo; 0 khi chưa đủ hai đòn liền nhau.
     [[nodiscard]] std::uint64_t measured_ms()const{return gaps_?gaps_ms_*blows_.size()/gaps_:0;}
-    [[nodiscard]] double dps()const{const auto ms=measured_ms();return ms?double(damage_)*1000/double(ms):0;}
+    // Số thường ngày; 0 khi chưa đủ 60 giây giao tranh để kết luận.
+    [[nodiscard]] double usual()const{const auto ms=measured_ms();return ms>=enough_ms?double(damage_)*1000/double(ms):0;}
 };
 
 // Những thứ làm bot mạnh lên, để biết lần đánh lại khác lần thua ở đâu. Cấp và đồ là của bot; máu tối đa server gửi (RoleData 17) thì
@@ -85,11 +87,12 @@ struct Shape {
     }
 };
 
-// Một trận: từ đòn đầu của bot trúng hải tặc của nhiệm vụ.
+// Một trận: từ đòn trúng đầu tiên giữa bot và hải tặc của nhiệm vụ, bên nào đánh trước cũng tính.
 struct Fight {
     int task=0,monster=0;
     std::int64_t actor=-1,hp_start=0,hp_left=0;
-    std::uint64_t start=0;
+    std::uint64_t start=0,last=0;   // đòn trúng đầu tiên, gần nhất giữa hai bên
+    double usual=0;                 // dps thường ngày ngay trước trận; 0: chưa đo được
     std::int64_t dealt=0,taken=0,taken_max=0,taken_other=0;
     std::uint64_t dead_at=0,gone_at=0;   // thấy hải tặc chết; không còn thấy hải tặc
     std::int64_t hp_max=0;Shape::Effects effects;   // máu tối đa và tình trạng tạm thời của bot ở đòn gần nhất lúc còn sống
@@ -99,6 +102,14 @@ struct Loss {
     int task=0,monster=0,min_level=0,max_level=0,size=1;
     Shape shape;
     double strength=0;
+    TooStrong fight;   // rate: dps của trận; usual: dps thường ngày lúc đó; 0: chưa có (AGENTS.md "Tính sức theo trận đã thua")
+    // Chưa đủ số đo thì số thường ngày đầu tiên có được thay cho phần còn thiếu.
+    void settle(double usual){
+        if(fight.usual>0||usual<=0)return;
+        fight.usual=usual;if(fight.rate<=0)fight.rate=usual;
+        rate_strength();
+    }
+    void rate_strength(){strength=fight.rate*size*double(team_hp);}
     std::int64_t team_hp=0;   // tổng máu tối đa của những người cùng đánh
     std::string line;   // số liệu đã ghi ở pirate=LOSE, để ghi lại khi hết hướng
     // Máu tối đa đo lại sau khi thua. hp_same: đúng tình trạng tạm thời lúc thua, hơn lúc thua là bot có thêm máu thật. hp_plain: không có
