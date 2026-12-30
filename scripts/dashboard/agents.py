@@ -10,6 +10,7 @@ import time
 
 import board as boards
 from push import Push, allowed
+import wake
 
 KINDS = ('pr', 'question', 'failed')
 CONTRACT = re.compile(r'(^|/)contract/|^docs/architecture\.md$')
@@ -88,12 +89,12 @@ def session_rows(spec):
         sid, run = job['sessionId'], live.pop(job['sessionId'][:8], None)
         state, waiting = job.get('state'), job.get('state') == 'blocked' and job.get('tempo') == 'blocked'
         # Vừa nhận tin mới thì `detail` là nguyên văn tin nhắn của Owner, không đưa lên trang.
-        doing = 'Đang xử lý tin nhắn mới' if state == 'blocked' and not waiting else scrub(job.get('detail'))
+        doing = 'Đang xử lý tin nhắn mới' if state == 'blocked' and not waiting or str(job.get('detail')).startswith(boards.REPLY_HEADS) else scrub(job.get('detail'))
         status = 'failed' if state == 'failed' else 'waiting' if waiting else 'done' if state == 'done' or not run else \
             'busy' if run.get('status') == 'busy' else 'idle'
         out[sid] = {'id': sid, 'ids': list({sid, job.get('resumeSessionId') or sid, run['sessionId'] if run else sid}), 'terminal': False,
                     'current': run['sessionId'] if run else job.get('resumeSessionId') or sid,
-                    'name': scrub(job.get('name') or sid[:8], 80), 'status': status, 'doing': doing,
+                    'name': scrub(job.get('name') or sid[:8], 80), 'status': status, 'doing': doing, 'running': run and run.get('status'),
                     'question': scrub(job.get('needs'), 600) if waiting else None, 'at': stamp(job.get('updatedAt')),
                     'pulls': [m[1] for c in job.get('children') or [] if c.get('kind') == 'pr'
                               and (m := re.search(r'github\.com/([^/]+/[^/]+/pull/\d+)', str(c.get('href'))))]}
@@ -101,7 +102,7 @@ def session_rows(spec):
         sid = run['sessionId']
         if sid not in out:
             out[sid] = {'id': sid, 'ids': [sid], 'current': sid, 'terminal': run.get('kind') == 'interactive', 'name': scrub(run.get('name') or sid[:8], 80), 'status': 'busy' if run.get('status') == 'busy' else 'idle',
-                        'doing': '', 'question': None, 'at': int(run.get('updatedAt', 0) / 1000) or None, 'pulls': []}
+                        'doing': '', 'running': run.get('status'), 'question': None, 'at': int(run.get('updatedAt', 0) / 1000) or None, 'pulls': []}
     return sorted(out.values(), key=lambda r: -(r['at'] or 0))
 
 
@@ -137,6 +138,10 @@ class Agents:
         self.spec, self.gh = spec, os.path.expanduser(spec.get('gh', 'gh'))
         self.board = boards.Board(base / os.path.expanduser(spec['board']))
         self.push = Push(base / os.path.expanduser(spec['push_key']) if spec.get('push_key') else None)
+        self.waker = wake.Waker(os.path.expanduser(spec['claude']), spec['claude_dir'], spec['project_dir']) if spec.get('claude') else None
+        # Dashboard tắt giữa lúc giao thì không biết phiên đã nhận chưa; không tự gửi lại để khỏi giao hai lần.
+        for row in self.board.replies(state='sending'):
+            self.board.move_reply(row['id'], 'sending', 'failed', 'Dashboard khởi động lại lúc đang gửi. Xem phiên đã nhận chưa rồi hãy gửi lại.')
         self.cache = self.board.path.with_suffix('.github.json')
         self.lock = threading.Lock()
         self.sessions, self.sessions_at = [], None
@@ -149,14 +154,15 @@ class Agents:
     # Thu thập
 
     def start(self):
-        for step, every in ((self.poll_sessions, 10), (self.poll_github, 120)):
+        for step, every in ((self.poll_sessions, 10), (self.poll_github, 120), *([(self.deliver, 3)] if self.waker else [])):
             threading.Thread(target=self.loop, args=(step, every), daemon=True).start()
 
     def loop(self, step, every):
         while True:
             try:
                 step()
-                self.notify()
+                if step != self.deliver:
+                    self.notify()
             except Exception as error:  # lỗi ở đây không được đụng tới trang bot
                 print(time.strftime('%F %T'), f'agents {step.__name__} {type(error).__name__}: {error}', flush=True)
             time.sleep(every)
@@ -176,6 +182,24 @@ class Agents:
         rows = session_rows(self.spec)
         with self.lock:
             self.sessions, self.sessions_at = rows, int(time.time())
+
+    def deliver(self):
+        """Giao các câu trả lời đang chờ. Phiên đang bận thì để đó: hook sẽ đưa vào ở lượt kế tiếp."""
+        waiting = self.board.replies(state='queued')
+        busy = {s['id'] for s in session_rows(self.spec) if s['running'] == 'busy'} if waiting else ()
+        for row in reversed(waiting):
+            if row['session'] in busy or not self.board.move_reply(row['id'], 'queued', 'sending'):
+                continue
+            try:
+                self.waker.send(row['session'], boards.reply_text(row))
+                self.board.move_reply(row['id'], 'sending', 'delivered')
+            except wake.Later:
+                self.board.move_reply(row['id'], 'sending', 'queued')
+            except wake.Failed as error:
+                self.board.move_reply(row['id'], 'sending', 'failed', str(error))
+            except Exception:
+                self.board.move_reply(row['id'], 'sending', 'failed', 'Lỗi trong dashboard, chưa chắc phiên đã nhận')
+                raise
 
     def source_pull(self, commit):
         """PR nguồn của commit mà CI dùng để tạo PR, dạng owner/repo/pull/N; None khi không xác định được đúng một PR."""
@@ -262,7 +286,9 @@ class Agents:
 
     def state(self, owner):
         loaded, claims = self.board.sessions()
-        notices = self.board.notices()
+        # Tin riêng của Owner chỉ hiện cho Owner.
+        notices, history = self.board.notices(), self.board.replies() if owner else []
+        replies = {r['session']: {k: r[k] for k in ('id', 'at', 'text', 'question', 'state', 'error', 'done_at')} for r in reversed(history)}
         rules = [{**r, 'text': scrub(r['text'], 400)} for r in boards.rules(self.spec)]
         with self.lock:
             pulls = sorted(self.pulls(), key=lambda r: r['since'] or 0)
@@ -276,13 +302,16 @@ class Agents:
             claim = max((claims[i] for i in s['ids'] if i in claims), key=lambda c: c['at'], default=None)
             s['claim'] = claim and {**claim, 'work': scrub(claim['work'], 300)}
             s['loaded_at'] = max((loaded[i] or 0 for i in s['ids'] if i in loaded), default=0) or None
-            del s['pulls'], s['ids'], s['current']
+            s['reply'] = replies.get(s['id'])
+            s['can_reply'] = bool(self.waker) and not s['terminal']
+            del s['pulls'], s['ids'], s['current'], s['running']
             named = [int(n) for n in re.findall(r'#(\d+)', claim['work'])] if claim else []
             s['tickets'] = list(dict.fromkeys([t for p in opened for t in p['tickets']] + named))
         return {'now': int(time.time()), 'owner': owner, 'pulls': pulls, 'sessions': sessions, 'sessions_at': sessions_at,
                 'issues': github['issues'], 'issues_at': github['issues_at'], 'pulls_at': min(times) if all(times) else None,
                 'errors': github['errors'], 'truncated': github['truncated'], 'tickets_repo': self.spec['tickets_repo'],
                 'notices': [{**n, 'text': n['text'] if n['kind'] == 'owner' else scrub(n['text'], 2000)} for n in notices],
+                'replies': [{k: r[k] for k in ('id', 'at', 'name', 'question', 'text', 'state', 'error', 'done_at')} for r in history[:50]],
                 'rules': rules, 'push_key': self.push.public}
 
     # Báo về điện thoại
@@ -352,7 +381,22 @@ class Agents:
             return self.subscribe(body.get('endpoint'), body.get('kinds'))
         if path == '/api/agents/unsubscribe':
             return self.unsubscribe(body.get('endpoint'))
+        if path == '/api/agents/reply':
+            return self.reply(body.get('session'), body.get('question'), body.get('text'))
+        if path == '/api/agents/reply-retry':
+            if type(body.get('id')) is not int or not self.board.move_reply(body['id'], 'failed', 'queued'):
+                raise boards.Refusal('Tin này không còn ở trạng thái lỗi')
+            return {'ok': True}
         return None
+
+    def reply(self, session, question, text):
+        """Xếp hàng một câu trả lời. `question` là câu Owner nhìn thấy lúc gửi; None là tin nhắn thường."""
+        row = next((s for s in session_rows(self.spec) if s['id'] == session and not s['terminal']), None)
+        if not self.waker or row is None:
+            raise boards.Refusal('Không nhắn được cho phiên này')
+        if question is not None and question != row['question']:
+            raise boards.Refusal('Agent đã đổi câu hỏi hoặc đang chạy tiếp. Hãy xem lại rồi gửi.')
+        return {'id': self.board.reply(session, row['name'], question, text)}
 
 
 def is_local(address):

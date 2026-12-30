@@ -100,12 +100,41 @@ function pullItem(p) {
 }
 const folded = (title, rows, note) => rows.length > 0 && el('section', {}, el('details', {}, el('summary', {}, `${title} (${rows.length})`), note && empty(note), rows));
 
+const REPLY = {queued: ['Đang chờ gửi: phiên nhận ở lượt kế tiếp, hoặc ngay khi nó dừng', 'warn'], sending: ['Đang gửi…', 'warn'], delivered: ['Phiên đã nhận', 'ok'], failed: ['Chưa gửi được', 'bad']};
+const drafts = new Map();     // nội dung đang gõ, giữ qua các lần trang tự vẽ lại
+const sending = s => s.reply && ['queued', 'sending'].includes(s.reply.state);
+// Vừa giao xong thì file trạng thái của phiên còn trễ vài giây, đừng hiện lại câu đã trả lời.
+const waiting = s => s.status === 'waiting' && !sending(s) && !(s.reply?.state === 'delivered' && s.reply.question === s.question && s.at <= s.reply.done_at);
+function replyState(r) {
+  const [label, kind] = REPLY[r.state];
+  return el('div', {}, el('p', {className: 'muted text'}, 'Anh: ' + r.text), el('p', {className: kind}, `${label}${r.error ? ': ' + r.error : ''} (${before(r.done_at || r.at)})`),
+    r.state === 'failed' && state.owner && el('button', {onclick: async () => {
+      try { await api('/api/agents/reply-retry', {id: r.id}); await refresh(true); } catch (error) { toast(error.message); }
+    }}, 'Gửi lại'));
+}
+function replyForm(s) {
+  if (sending(s)) return replyState(s.reply);
+  if (!state.owner || !s.can_reply) return null;
+  const text = el('textarea', {value: drafts.get(s.id) || '', maxLength: 8000, placeholder: s.question ? 'Trả lời câu hỏi này' : 'Nhắn cho phiên này', ariaLabel: 'Tin cho ' + s.name});
+  const send = el('button', {className: 'primary'}, 'Gửi');
+  text.oninput = () => drafts.set(s.id, text.value);
+  send.onclick = async () => {
+    if (!text.value.trim()) return text.focus();
+    send.disabled = true;
+    try { await api('/api/agents/reply', {session: s.id, question: s.question, text: text.value}); drafts.delete(s.id); toast(`Đã nhận tin, đang giao cho ${s.name}.`); } catch (error) { toast(error.message); }
+    send.disabled = false;
+    await refresh(true).catch(() => {});
+  };
+  return el('div', {}, s.reply?.state === 'failed' && replyState(s.reply), el('div', {className: 'form'}, text, el('div', {className: 'bar end'}, send)));
+}
+
 function viewWait() {
   const group = name => state.pulls.filter(p => p.group === name);
-  const questions = state.sessions.filter(s => s.status === 'waiting').sort((a, b) => (a.at || 0) - (b.at || 0));
+  const questions = state.sessions.filter(waiting).sort((a, b) => (a.at || 0) - (b.at || 0));
   const mine = group('owner');
   return [questions.length > 0 && section('Agent đang hỏi anh', questions.length, questions.map(s => el('div', {className: 'item'},
-      el('h3', {}, s.name), el('p', {className: 'question text'}, s.question || s.doing), el('div', {className: 'meta'}, `chờ ${ago(s.at)}`)))),
+      el('h3', {}, s.name), el('p', {className: 'question text'}, s.question || s.doing), el('div', {className: 'meta'}, `chờ ${ago(s.at)}`), replyForm(s)))),
+    state.sessions.some(sending) && section('Đang gửi cho agent', null, state.sessions.filter(sending).map(s => el('div', {className: 'item'}, el('h3', {}, s.name), replyState(s.reply)))),
     section('PR chờ anh duyệt', mine.length, mine.length ? mine.map(pullItem) : empty('Không có PR nào chờ anh.')),
     group('merge').length > 0 && section('Anh đã approve, chờ agent merge', group('merge').length, group('merge').map(pullItem)),
     folded('Agent tự merge khi test đạt', group('agent').map(pullItem), 'PR của ktmcli và ktmbot không đổi contract, anh không cần duyệt.'),
@@ -122,7 +151,9 @@ function agentItem(s) {
     s.claim ? el('details', {}, el('summary', {}, `Tự khai theo ${s.claim.rules.length} rule, ${before(s.claim.at)}`),
       el('p', {}, 'Việc: ' + s.claim.work), el('ul', {}, s.claim.rules.map(k => el('li', {}, (state.rules.find(r => r.key === k) || {title: k + ' (rule đã bỏ)'}).title))))
       : !s.terminal && s.status !== 'done' && el('p', {className: 'muted'}, 'Chưa khai rule đang theo.'),
-    stale ? el('p', {className: 'warn'}, `Có ${stale} rule sửa sau lần phiên này nạp rule.`) : '');
+    stale ? el('p', {className: 'warn'}, `Có ${stale} rule sửa sau lần phiên này nạp rule.`) : '',
+    s.reply?.state === 'delivered' && replyState(s.reply),
+    s.can_reply && (sending(s) ? replyState(s.reply) : state.owner && el('details', {className: 'talk'}, el('summary', {}, s.question ? 'Trả lời' : 'Nhắn cho phiên này'), replyForm(s))));
 }
 function viewAgent() {
   const active = state.sessions.filter(s => !s.terminal && !['done', 'failed'].includes(s.status));
@@ -182,7 +213,8 @@ function viewNews() {
     write = section('Đăng thông báo', null, el('div', {className: 'form'}, text, el('div', {className: 'bar'}, el('label', {}, 'Hiệu lực', hours), el('label', {}, pin, 'Ghim'), send),
       empty('Mọi agent phải làm theo. Phiên đang chạy dở nhận ở lượt kế tiếp; việc gấp thì nhắn thẳng phiên đó.')));
   } else write = section('Đăng thông báo', null, empty('Chỉ điện thoại, máy tính của anh mở qua địa chỉ HTTPS của Tailscale mới đăng được. Ở đây chỉ xem.'));
-  return [write, section('Đang có hiệu lực', active.length, active.length ? active.map(noticeItem) : empty('Chưa có tin nào.')), folded('Tin cũ', old.map(noticeItem))];
+  return [write, section('Đang có hiệu lực', active.length, active.length ? active.map(noticeItem) : empty('Chưa có tin nào.')), folded('Tin cũ', old.map(noticeItem)),
+    folded('Tin anh đã gửi riêng', state.replies.map(r => el('div', {className: 'item'}, el('h3', {}, r.name), r.question && el('p', {className: 'question text'}, r.question), replyState(r))))];
 }
 function ruleItem(r) {
   const running = state.sessions.filter(s => !s.terminal && s.status !== 'done');
@@ -259,21 +291,22 @@ async function drawPush(box) {
 
 const VIEWS = {wait: viewWait, agent: viewAgent, ticket: viewTicket, news: viewNews, rule: viewRule, setup: viewSetup};
 function drawTabs() {
-  const waiting = state ? state.pulls.filter(p => p.group === 'owner').length + state.sessions.filter(s => s.status === 'waiting').length : 0;
+  const count = state ? state.pulls.filter(p => p.group === 'owner').length + state.sessions.filter(waiting).length : 0;
   $('tabs').replaceChildren(...TABS.map(([key, name]) => {
-    const button = el('button', {onclick: () => go(key)}, name + (key === 'wait' && waiting ? ` (${waiting})` : ''));
+    const button = el('button', {onclick: () => go(key)}, name + (key === 'wait' && count ? ` (${count})` : ''));
     if (key === tab) button.setAttribute('aria-current', 'true');
     return button;
   }));
 }
+const foldKey = s => (s.closest('.item')?.id || '') + (s.parentElement.className || s.textContent).replace(/\(\d+\)$/, '');
 function draw(force) {
   const text = JSON.stringify([tab, state, Math.floor(Date.now() / 60000)].map((x, i) => i === 1 ? {...x, now: 0, sessions_at: 0, pulls_at: 0, issues_at: 0} : x));
   // Không vẽ lại khi người dùng đang nhập, hoặc khi không có gì đổi.
   if (!force && (text === shown || $('view').contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || tab === 'news' && $('view').querySelector('textarea')?.value || tab === 'setup' && shown)) return drawTabs();
   shown = text;
-  const open = new Set([...$('view').querySelectorAll('details[open]>summary')].map(s => s.textContent.replace(/\(\d+\)$/, '')));
+  const open = new Set([...$('view').querySelectorAll('details[open]>summary')].map(foldKey));
   $('view').replaceChildren(...VIEWS[tab]().flat().filter(Boolean));
-  for (const s of $('view').querySelectorAll('details>summary')) if (open.has(s.textContent.replace(/\(\d+\)$/, ''))) s.parentElement.open = true;
+  for (const s of $('view').querySelectorAll('details>summary')) if (open.has(foldKey(s))) s.parentElement.open = true;
   drawTabs(); jump();
 }
 function jump() {

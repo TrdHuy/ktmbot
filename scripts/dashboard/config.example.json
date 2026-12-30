@@ -17,6 +17,7 @@
     "keep": 20
   },
   "agents": {
+    "claude": "~/.local/bin/claude",
     "claude_dir": "~/.claude",
     "project_dir": "~/project",
     "rule_files": ["~/project/AGENTS.md"],

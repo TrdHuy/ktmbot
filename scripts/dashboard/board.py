@@ -19,10 +19,13 @@ CREATE TABLE IF NOT EXISTS notice(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEG
 CREATE TABLE IF NOT EXISTS receipt(notice INTEGER, session TEXT, name TEXT, at INTEGER, PRIMARY KEY(notice, session));
 CREATE TABLE IF NOT EXISTS session(id TEXT PRIMARY KEY, name TEXT, loaded_at INTEGER, nudged_at INTEGER);
 CREATE TABLE IF NOT EXISTS claim(session TEXT PRIMARY KEY, name TEXT, at INTEGER, work TEXT, rules TEXT);
+CREATE TABLE IF NOT EXISTS reply(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, session TEXT, name TEXT, question TEXT,
+  text TEXT, state TEXT, error TEXT, done_at INTEGER);
 CREATE TABLE IF NOT EXISTS device(endpoint TEXT PRIMARY KEY, kinds TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, at INTEGER, kind TEXT, title TEXT, anchor TEXT);
 '''
 TEXT_LIMIT, DAY = 2000, 86400
+REPLY_HEADS = ('Owner trả lời trên dashboard', 'Owner nhắn trên dashboard')
 HOOKS = ('SessionStart', 'UserPromptSubmit')
 
 
@@ -95,6 +98,31 @@ class Board:
             rows = [r for r in rows if r['kind'] == 'owner' or r['at'] > now - DAY]
             db.executemany('INSERT INTO receipt VALUES(?,?,?,?)', [(r['id'], session, name, now) for r in rows])
         return rows
+
+    # Câu trả lời của Owner cho một phiên. `session` là mã gốc của job. queued -> sending -> delivered | failed.
+
+    def reply(self, session, name, question, text):
+        with self.open() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute("SELECT 1 FROM reply WHERE session=? AND state IN ('queued','sending')", (session,)).fetchone():
+                raise Refusal('Phiên này còn một tin đang gửi, hãy chờ gửi xong')
+            return db.execute('INSERT INTO reply(at,session,name,question,text,state) VALUES(?,?,?,?,?,?)',
+                              (int(time.time()), session, name, question, clean(text, 8000), 'queued')).lastrowid
+
+    def move_reply(self, reply, before, after, error=None):
+        """Đổi trạng thái nếu đang đúng `before`; hook và dashboard cùng giao thì chỉ một bên thắng."""
+        with self.open() as db:
+            return db.execute('UPDATE reply SET state=?, error=?, done_at=? WHERE id=? AND state=?',
+                              (after, error, int(time.time()), reply, before)).rowcount == 1
+
+    def replies(self, session=None, state=None, limit=200):
+        with self.open() as db:
+            return [dict(r) for r in db.execute('SELECT * FROM reply WHERE (? IS NULL OR session=?) AND (? IS NULL OR state=?) ORDER BY id DESC LIMIT ?',
+                                                (session, session, state, state, limit))]
+
+    def take_replies(self, session):
+        """Hook nhận các câu đang chờ của phiên này."""
+        return [r for r in reversed(self.replies(session, 'queued')) if self.move_reply(r['id'], 'queued', 'delivered')]
 
     def loaded(self, session, name):
         with self.open() as db:
@@ -171,6 +199,23 @@ def session_name(claude_dir, session):
     return None
 
 
+def job_session(claude_dir, session):
+    """Mã gốc của phiên chạy nền: phiên đổi mã sau `/clear` nhưng job vẫn giữ mã đầu."""
+    for path in Path(os.path.expanduser(claude_dir)).glob('jobs/*/state.json'):
+        try:
+            row = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(row, dict) and session in (row.get('sessionId'), row.get('resumeSessionId')):
+            return row['sessionId']
+    return session
+
+
+def reply_text(row):
+    about = f' cho câu hỏi "{row["question"]}"' if row['question'] else ''
+    return f"{REPLY_HEADS[0 if about else 1]}{about}:\n\n{row['text']}"
+
+
 def load(config):
     path = Path(config).resolve()
     spec = json.loads(path.read_text()).get('agents')
@@ -179,9 +224,9 @@ def load(config):
     return spec, Board(path.parent / os.path.expanduser(spec['board']))
 
 
-def hook_text(board, session, name, event, command):
+def hook_text(board, session, name, event, command, job=None):
     rows = board.deliver(session, name)
-    lines = []
+    lines = [reply_text(r) for r in board.take_replies(job or session)] if event == 'UserPromptSubmit' else []
     owner = [r for r in rows if r['kind'] == 'owner']
     if owner:
         lines.append('Thông báo Owner đăng trên dashboard cho mọi agent, hãy làm theo:')
@@ -208,7 +253,7 @@ def hook(config, command):
         name = session_name(spec['claude_dir'], session) or session[:8]
         if event == 'SessionStart':
             board.loaded(session, name)
-        text = hook_text(board, session, name, event, command)
+        text = hook_text(board, session, name, event, command, job_session(spec['claude_dir'], session))
         if text:
             print(json.dumps({'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}, ensure_ascii=False))
     except Exception as error:

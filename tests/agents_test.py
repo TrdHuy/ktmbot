@@ -21,6 +21,7 @@ import agents
 import board
 import push
 import server as dashboard
+import wake
 
 SID, OLD, OTHER = ('11111111-0000-4000-8000-000000000001', '22222222-0000-4000-8000-000000000002', '33333333-0000-4000-8000-000000000003')
 HEAD, SOURCE = 'a' * 40, 'b' * 40
@@ -138,6 +139,8 @@ class Join(Case):
     def test_owner_message_and_paths_are_hidden(self):
         self.job(SID, state='blocked', tempo='active', detail='nguyên văn tin của Owner')
         self.assertEqual(agents.session_rows(self.spec)[0]['doing'], 'Đang xử lý tin nhắn mới')
+        self.job(SID, detail=board.reply_text({'question': 'A?', 'text': 'riêng tư'}))
+        self.assertEqual(agents.session_rows(self.spec)[0]['doing'], 'Đang xử lý tin nhắn mới')
         self.job(SID, state='blocked', tempo='blocked', needs='Xem /home/ai/x.txt rồi chọn?')
         row = agents.session_rows(self.spec)[0]
         self.assertEqual((row['status'], row['question']), ('waiting', 'Xem … rồi chọn?'))
@@ -245,6 +248,123 @@ class News(Case):
         for data in ('', '{}', json.dumps({'session_id': '../../x', 'hook_event_name': 'SessionStart'})):
             done = self.cli('hook', data=data)
             self.assertEqual((done.returncode, done.stdout), (0, ''))
+
+
+# `claude` giả theo hành vi đo được: có tiến trình hoặc có cờ thì thành bản sao; dừng xong phải hỏi vài lần mới tắt hẳn.
+FAKE_CLAUDE = '''#!/usr/bin/env python3
+import json, os, pathlib, sys
+here = pathlib.Path(__file__).parent
+state = json.loads((here / 'claude.json').read_text())
+args = sys.argv[1:]
+state['calls'].append(args)
+state['leak'] = any(k.startswith('CLAUDE') for k in os.environ)
+if args[0] == 'agents':
+    row = {'id': state['job']}
+    if state['pid']: row.update(pid=state['pid'], status=state['status'])
+    if state['stopping']:
+        state['stopping'] -= 1
+        if not state['stopping']: state['pid'] = None
+    print(json.dumps([row]))
+elif args[0] == 'stop' and args[1] == state['job']: state['stopping'] = 2
+elif args[0] == '--bg':
+    if state.get('broken'): sys.exit('het han dang nhap')
+    copy = state['pid'] or len(args) != 4
+    print('backgrounded · ' + ('deadbeef' if copy else state['job']) + ' · ten')
+(here / 'claude.json').write_text(json.dumps(state))
+'''
+
+
+class Answer(Case):
+    def setUp(self):
+        super().setUp()
+        self.spec['claude'] = str(self.root / 'claude-gia')
+        (self.root / 'claude-gia').write_text(FAKE_CLAUDE)
+        (self.root / 'claude-gia').chmod(0o755)
+        self.fake(pid=None)
+        self.ask()
+        self.agents = self.app()
+
+    def fake(self, **changes):
+        (self.root / 'claude.json').write_text(json.dumps({'job': SID[:8], 'pid': None, 'status': 'idle', 'stopping': 0, 'calls': [], **changes}))
+
+    def calls(self, first):
+        return [c for c in json.loads((self.root / 'claude.json').read_text())['calls'] if c[0] == first]
+
+    def ask(self, question='A hay B?', **changes):
+        self.job(SID, **{'state': 'blocked', 'tempo': 'blocked', 'needs': question, 'inFlight': {'tasks': 0, 'queued': 0}, **changes})
+
+    def last(self):
+        row = self.agents.board.replies()[0]
+        return row['state'], row['error']
+
+    def test_stopped_session_is_resumed_without_flags(self):
+        self.agents.reply(SID, 'A hay B?', '/clear là chữ thường')
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': OTHER}):
+            self.agents.waker = wake.Waker(self.spec['claude'], self.spec['claude_dir'], self.spec['project_dir'])
+        self.agents.deliver(), self.agents.deliver()
+        self.assertEqual(self.last(), ('delivered', None))
+        self.assertEqual(self.calls('--bg'), [['--bg', '--resume', SID, 'Owner trả lời trên dashboard cho câu hỏi "A hay B?":\n\n/clear là chữ thường']])
+        self.assertEqual(self.calls('stop'), [])
+        self.assertFalse(json.loads((self.root / 'claude.json').read_text())['leak'])
+
+    def test_idle_process_is_stopped_first(self):
+        self.fake(pid=999999)
+        self.agents.reply(SID, 'A hay B?', 'A')
+        self.agents.deliver()
+        self.assertEqual((self.last()[0], self.calls('stop'), len(self.calls('--bg'))), ('delivered', [['stop', SID[:8]]], 1))
+
+    def test_busy_session_keeps_the_reply_for_its_hook(self):
+        for changes, flight in (({'pid': 999999, 'status': 'busy'}, {}), ({'pid': 999999}, {'inFlight': {'tasks': 1}})):
+            self.fake(**changes), self.ask(**flight)
+            if not self.agents.board.replies(state='queued'):
+                self.agents.reply(SID, 'A hay B?', 'A')
+            self.agents.deliver()
+            self.assertEqual((self.last()[0], self.calls('stop'), self.calls('--bg')), ('queued', [], []))
+        self.job(SID, resumeSessionId=OLD)                                        # phiên đã đổi mã, hook mang mã mới
+        job = board.job_session(self.spec['claude_dir'], OLD)
+        self.assertNotIn('Owner trả lời', board.hook_text(self.agents.board, OLD, 'Thợ', 'SessionStart', 'x', job))
+        self.assertIn('Owner trả lời trên dashboard cho câu hỏi "A hay B?":\n\nA', board.hook_text(self.agents.board, OLD, 'Thợ', 'UserPromptSubmit', 'x', job))
+        self.assertNotIn('Owner trả lời', board.hook_text(self.agents.board, OLD, 'Thợ', 'UserPromptSubmit', 'x', job))
+        self.assertEqual(self.last()[0], 'delivered')
+
+    def test_changed_question_and_double_send_are_refused(self):
+        self.ask('C hay D?')
+        for args in ((SID, 'A hay B?', 'A'), (OTHER, None, 'A'), (SID, 'C hay D?', '  ')):
+            self.assertRaises(board.Refusal, self.agents.reply, *args)
+        self.agents.reply(SID, 'C hay D?', 'C')
+        self.assertRaises(board.Refusal, self.agents.reply, SID, 'C hay D?', 'D')
+        self.assertEqual(len(self.agents.board.replies()), 1)
+
+    def test_failure_keeps_the_text_and_can_be_retried(self):
+        self.fake(broken=True)
+        self.agents.reply(SID, 'A hay B?', 'A')
+        self.agents.deliver()
+        self.assertEqual(self.last()[0], 'failed')
+        self.fake()
+        self.agents.post('/api/agents/reply-retry', {'id': 1})
+        self.agents.deliver()
+        self.assertEqual(self.last(), ('delivered', None))
+        self.assertRaises(board.Refusal, self.agents.post, '/api/agents/reply-retry', {'id': 1})
+
+    def test_copy_is_stopped_and_reported(self):
+        self.agents.reply(SID, None, 'A')
+        with mock.patch.object(self.agents.waker, 'pid', return_value=(None, None)):
+            self.fake(pid=999999)
+            self.agents.deliver()
+        self.assertEqual((self.last()[0], self.calls('stop')), ('failed', [['stop', 'deadbeef']]))
+
+    def test_restart_while_sending_does_not_send_twice(self):
+        self.agents.reply(SID, None, 'A')
+        self.agents.board.move_reply(1, 'queued', 'sending')
+        self.agents = self.app()
+        self.agents.deliver()
+        self.assertEqual((self.last()[0], self.calls('--bg')), ('failed', []))
+
+    def test_only_the_owner_sees_replies(self):
+        self.agents.reply(SID, None, 'riêng tư')
+        self.agents.poll_sessions()
+        self.assertIn('riêng tư', json.dumps(self.agents.state(True), ensure_ascii=False))
+        self.assertNotIn('riêng tư', json.dumps(self.agents.state(False), ensure_ascii=False))
 
 
 class Owner(unittest.TestCase):
@@ -362,7 +482,7 @@ class Web(Case):
 
     def test_forged_identity_is_refused(self):
         forged = {'Tailscale-User-Login': 'me@example.com', 'X-Forwarded-Proto': 'https', 'X-Forwarded-For': '100.64.0.9'}
-        for path in ('notice', 'notice-end', 'subscribe', 'unsubscribe', 'khac'):
+        for path in ('notice', 'notice-end', 'subscribe', 'unsubscribe', 'reply', 'reply-retry', 'khac'):
             self.assertEqual(self.call('POST', '/api/agents/' + path, {'text': 'giả'}, forged)[0].status, 403)
         self.assertEqual(self.dashboard.agents.board.notices(), [])
 
