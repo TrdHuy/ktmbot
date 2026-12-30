@@ -447,6 +447,34 @@ void offered(const Block& block, const Run& r, std::vector<int>& out) {
     }
 }
 
+// Như offered, nhưng bỏ nhánh chắc chắn không chạy (điều kiện theo lựa chọn đang xét) và phần sau return. Trả true khi khối chắc chắn return.
+bool shown(const Block& block, const Run& r, std::vector<int>& out) {
+    for (const auto& s : block) {
+        if (s.type == Stmt::Type::function) continue;
+        if (s.type == Stmt::Type::simple) {
+            Run one = r;
+            effects(s.tokens, one);
+            out.insert(out.end(), one.selections.begin(), one.selections.end());
+            continue;
+        }
+        if (s.type == Stmt::Type::ret) return true;
+        if (s.type != Stmt::Type::branch) {
+            for (const auto& b : s.blocks) if (shown(b, r, out) && s.type == Stmt::Type::block) return true;
+            continue;
+        }
+        bool every = true, taken = false;
+        for (std::size_t c = 0; c < s.conds.size() && !taken; ++c) {
+            const auto v = truthy(evaluate(s.conds[c], 0, s.conds[c].size(), r));
+            if (v == false) continue;
+            taken = v == true;
+            every = shown(s.blocks[c], r, out) && every;
+        }
+        if (!taken) every = s.has_else && shown(s.blocks.back(), r, out) && every;
+        if (every) return true;
+    }
+    return false;
+}
+
 // Token chuỗi (còn hoặc đã bỏ dấu nháy) có đúng nội dung này.
 bool quoted(std::string_view token, std::string_view text) {
     if (token.size() == text.size() + 2 && (token.front() == '"' || token.front() == '\'')) token = token.substr(1, text.size());
@@ -590,7 +618,7 @@ std::vector<int> faction_battle_path(std::string_view source, int scene, const T
     first.scene_name = open->params[0];
     first.player_name = open->params[2];
     std::vector<int> choices;
-    offered(open->blocks[0], first, choices);
+    shown(open->blocks[0], first, choices);
     // Duyệt theo chiều rộng, mỗi lựa chọn xét một lần: đường tìm thấy đầu tiên là ngắn nhất.
     std::set<int> seen;
     std::vector<std::vector<int>> queue;
@@ -606,7 +634,7 @@ std::vector<int> faction_battle_path(std::string_view source, int scene, const T
         starts(select->blocks[0], r, Call{"Player", "JoinFactionBattle"}, found);
         if (!found.empty()) return path;
         choices.clear();
-        offered(select->blocks[0], r, choices);
+        shown(select->blocks[0], r, choices);
         for (const int s : choices) if (seen.insert(s).second) { queue.push_back(path); queue.back().push_back(s); }
     }
     return {};
