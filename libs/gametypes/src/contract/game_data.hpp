@@ -499,6 +499,7 @@ struct FactionBattleDef {
     std::uint64_t register_ms = 0, award_ms = 0;         // SIGN_UP_DULATION, REVICE_AWARD
     std::map<int, int> maps;                             // phái -> map đấu
     std::vector<FactionBattleDoor> doors;
+    std::vector<Point> spawns;                           // PVPRandomRevice: chỗ server thả người trong vòng hỗn chiến; có thể rỗng
 };
 // Contract Tống Kim (KiemTheMobile#390): một file Config/KT_Battle/Battle_SongJin_*.xml, và NPC, cổng của trận đó.
 // camp: phe server đặt cho người và quái (10 Tống, 20 Kim). general: tướng (IsBoss), after_ms từ lúc trận bắt đầu mới có (RebornTime).
