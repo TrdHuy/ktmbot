@@ -533,6 +533,13 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(texts(), ['Quà online 4/4: đã nhận hết', 'Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)',
                                    'Quà thăng cấp: server không trả lời, thử lại khi sang ngày'])
         self.assertIsNone(self.bot('a')['gifts'][0]['until'])
+        # Tắt khóa thì nói là đang tắt, không giữ câu cũ; bật lại thì về như trước.
+        self.db.execute('CREATE TABLE behavior_running(bot_id TEXT PRIMARY KEY,values_json TEXT)')
+        put = lambda on: (self.db.execute('INSERT OR REPLACE INTO behavior_running VALUES(?,?)', ('a', json.dumps({'gift_claim': on}))), self.db.commit())
+        put(False)
+        self.assertEqual(texts(), ['Nhận quà hằng ngày đang tắt'])
+        put(True)
+        self.assertEqual(len(texts()), 3)
         page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
         self.assertIn('${g.name}, chờ thêm ${duration(', page)
         self.assertIn("'gift.claim': 'Nhận quà hằng ngày'", page)

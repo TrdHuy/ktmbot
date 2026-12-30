@@ -83,6 +83,16 @@ SELF_CARE = ('b4.food.use', 'b1.potion.use', 'gift.claim')
 ACTIVITY = re.compile(r'activity=(\S+)(?: (?:reason=(\S+)|bot=(\S+)))?')
 
 
+GIFTS_OFF = {'text': 'Nhận quà hằng ngày đang tắt', 'name': 'Nhận quà hằng ngày', 'until': None}
+
+
+def switched_off(db, key):
+    """Bot đang chạy với công tắc key tắt, theo config mà worker báo đã nạp."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='behavior_running'").fetchone():
+        return set()
+    return {row['bot_id'] for row in db.execute('SELECT bot_id,values_json FROM behavior_running') if json.loads(row['values_json']).get(key) is False}
+
+
 def unresolved(db):
     """{bot: [{'id','operation','status','at'}]} thao tác chưa rõ kết quả, cũ trước."""
     found = {}
@@ -512,6 +522,7 @@ class Source:
                       db.execute('SELECT MIN(at_ms) FROM intents WHERE bot_id=?', (bot,)).fetchone()[0] for bot in newest}
             traced = self.traced(db, rows)
             left = unresolved(db)
+            gifts_off = switched_off(db, 'gift_claim')
             settled = {}
             for bot, row in newest.items():
                 # The newest receipts; a pending action has none yet.
@@ -554,7 +565,8 @@ class Source:
             item['control_last'] = worker.control_last.get(bot)
             item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
             item['craft'] = worker.craft.get(bot) if item['state'] == 'online' else None
-            item['gifts'] = list((worker.gifts.get(bot) or {}).values()) if item['state'] == 'online' else []
+            # Tắt khóa thì bot thôi ghi gift=STATE, câu cũ không còn đúng (#386).
+            item['gifts'] = [] if item['state'] != 'online' else [GIFTS_OFF] if bot in gifts_off else list((worker.gifts.get(bot) or {}).values())
             power = [v for v in worker.power.get(bot, {}).values() if v['shown']] if item['state'] == 'online' else []
             chosen, stuck = worker.activity.get(bot, ('', False))
             # Quái quá sức: các câu cho người đọc, từ lúc nào; waiting là không còn việc nào khác, đang đứng ở thành chờ người quyết.
