@@ -227,7 +227,7 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 
 ## Bí Cảnh (contract KiemTheMobile#392)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
 khác, không cho Outfitter lượt, từ chối đi mua. Sống sót không gửi hồi sinh trong phụ bản (như nay), hoạt động tự gửi.
 
 ## Contract dùng

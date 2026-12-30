@@ -16,10 +16,11 @@ struct Activity {
 // Contract B5: army (Nghĩa Quân) chơi được qua quest::make_army; bật bằng khóa activity_army của config hành vi.
 // Contract Hải Tặc: pirate chơi được qua quest::make_pirate; bật bằng khóa activity_pirate.
 // KiemTheMobile#387: xoyo (Tiêu Dao Cốc) chơi được qua activities::make_xoyo; bật bằng khóa activity_xoyo.
+// KiemTheMobile#392: mi_jing (Bí Cảnh) chơi được qua activities::make_mi_jing; bật bằng khóa activity_mi_jing.
 inline constexpr std::array activities{
     Activity{"main_quest",true},Activity{"army",true},Activity{"pirate",true},Activity{"firm",false},
     Activity{"bai_hu_tang",false},Activity{"military_camp",false},Activity{"xoyo",true},Activity{"song_jin",false},
-    Activity{"you_long",false},Activity{"mi_jing",false},Activity{"emperor_tomb",false}};
+    Activity{"you_long",false},Activity{"mi_jing",true},Activity{"emperor_tomb",false}};
 // KiemTheMobile#298: hoạt động "train" (đánh quái lấy kinh nghiệm và bạc khóa) luôn đứng cuối, sau mọi hoạt động trong activity_order, nên không
 // nằm trong danh mục xếp hạng và người vận hành không kéo nó lên trên được. Bật bằng khóa activity_train; cách train ở
 // src/gameplay/activities/AGENTS.md (KiemTheMobile#331).

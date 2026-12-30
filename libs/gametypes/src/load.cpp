@@ -79,6 +79,8 @@ public:
     const std::string& source_sha() const override { return sha; }
     contracts::EnergyDrop energy_drop() const override { return energy; }
     std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
+    std::optional<contracts::MiJingDef> mi_jing_def;  // KT_CopyScenes/MiJing.xml và NPC mở phụ bản
+    std::optional<contracts::MiJingDef> mi_jing() const override { return mi_jing_def; }
     const MapInfo* map(int id) const override {
         const auto it = maps.find(id);
         return it == maps.end() ? nullptr : &it->second;
@@ -798,6 +800,31 @@ void load_xoyo(Source& source, Data& data) {
     }
 }
 
+// Bí Cảnh (KiemTheMobile#392, MiJing.cs:Parse). Thiếu file hoặc file sai thì rỗng, như Tiêu Dao Cốc. NPC và lựa chọn do load_services điền.
+void load_mi_jing(Source& source, Data& data) {
+    const std::string file = "Config/KT_CopyScenes/MiJing.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        contracts::MiJingDef out;
+        out.min_level = number(root, "RequireLevel");
+        out.rounds_per_day = number(root, "LimitRoundPerDay");
+        out.duration_ms = std::uint64_t(std::max(0, number(root, "Duration")));
+        for (const auto& e : root.children) {
+            if (e.name == "MapInfo") out.map = number(e, "ID");
+            else if (e.name == "MapItem") out.ticket = number(e, "ID");
+            else if (e.name == "Monsters")
+                for (const auto& f : e.children)
+                    if (f.name == "Monster")
+                        out.foes.push_back({number(f, "ID"), {number(f, "PosX"), number(f, "PosY")}, number(f, "BaseHP"), number(f, "HPIncreaseEachLevel"), number(f, "AIType") != 0});
+        }
+        if (out.map <= 0 || out.ticket <= 0 || !out.duration_ms || out.foes.empty()) fail("thiếu MapInfo, MapItem, Duration hoặc Monsters");
+        data.mi_jing_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Bí Cảnh\n";
+    }
+}
+
 // Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md): vào phái,
 // cửa hàng, sửa đồ, dã luyện, dùng vật phẩm (lua.hpp) và dịch chuyển (travel.hpp). Mỗi file Lua đọc một lần.
 void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalog& catalog, Data& data) {
@@ -896,6 +923,23 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
             s.price = hop.price;
             s.currency = hop.currency;
             data.service_list.push_back(std::move(s));
+        }
+    }
+
+    // NPC mở Bí Cảnh: map có mã nhỏ nhất, để mọi bot tự chọn cùng một chỗ hẹn (KiemTheMobile#392).
+    if (data.mi_jing_def) {
+        auto& def = *data.mi_jing_def;
+        for (const auto& n : npcs) {
+            const auto map = data.maps.find(n.map);
+            if (map == data.maps.end() || map->second.copy_scene || (def.gate_map && std::pair(def.gate_map, def.gate_npc) <= std::pair(n.map, n.npc))) continue;
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (text == sources.end()) continue;
+            auto path = travel::event_path(text->second, n.map, globals, "MiJing_Begin");
+            if (path.empty()) continue;
+            def.gate_map = n.map;
+            def.gate_npc = n.npc;
+            def.selections = std::move(path);
         }
     }
 
@@ -1279,6 +1323,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_factions(source, *data);
     const auto item_catalog = load_items(source, *data);
     load_xoyo(source, *data);
+    load_mi_jing(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
     load_shops(source, *data);
     load_values(source, *data);

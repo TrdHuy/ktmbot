@@ -1,5 +1,5 @@
 # Module gameplay/activities: luật chọn hoạt động và điều kiện tham gia.
-add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp train.cpp xoyo.cpp xoyo_rules.cpp)
+add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp train.cpp xoyo.cpp xoyo_rules.cpp mi_jing.cpp)
 target_compile_features(ktmbot_gameplay_activities PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_activities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_activities PUBLIC ktmcore::ktmcore)
@@ -30,9 +30,15 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_xoyo COMMAND ktmbot-gameplay-xoyo-test)
 endif()
-# Tiêu chí xong của contract Bí Cảnh (KiemTheMobile#392, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_MI_JING_CRITERIA)
+# Tiêu chí xong của contract Bí Cảnh (KiemTheMobile#392, AGENTS.md mục cùng tên): hàm thuần, rồi hoạt động với cổng giả.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-mi-jing-criteria-test tests/mi_jing_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-mi-jing-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_mi_jing_criteria COMMAND ktmbot-gameplay-mi-jing-criteria-test)
+  add_executable(ktmbot-gameplay-mi-jing-test tests/mi_jing_test.cpp)
+  target_link_libraries(ktmbot-gameplay-mi-jing-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-mi-jing-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_mi_jing COMMAND ktmbot-gameplay-mi-jing-test)
 endif()

@@ -36,4 +36,8 @@ struct EventEntry {
 };
 [[nodiscard]] EventEntry event_entry(std::string_view source, int scene, const lua::Tables& globals, std::string_view event);
 
+// Chuỗi lựa chọn ngắn nhất (tối đa 3 bước) dẫn tới một lời gọi EventManager.<event>(...) (Bí Cảnh: MiJing_Begin, KiemTheMobile#392). Điều kiện
+// không đọc được thì coi là có thể đi. Rỗng: không có.
+[[nodiscard]] std::vector<int> event_path(std::string_view source, int scene, const lua::Tables& globals, std::string_view event);
+
 } // namespace ktmbot::gamedata::travel

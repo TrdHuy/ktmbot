@@ -475,7 +475,69 @@ bool starts(const Block& block, const Run& r, std::string_view event, std::set<s
     return false;
 }
 
+// Lựa chọn hiện ra ở mọi đường có thể tới, bỏ nhánh chắc chắn không đi.
+void possible(const Block& block, const Run& r, std::vector<int>& out) {
+    for (const auto& s : block) {
+        if (s.type == Stmt::Type::function) continue;
+        if (s.type == Stmt::Type::simple) {
+            Run one = r;
+            effects(s.tokens, one);
+            out.insert(out.end(), one.selections.begin(), one.selections.end());
+        }
+        if (s.type != Stmt::Type::branch) { for (const auto& b : s.blocks) possible(b, r, out); continue; }
+        bool taken = false;
+        for (std::size_t c = 0; c < s.conds.size() && !taken; ++c) {
+            const auto v = truthy(evaluate(s.conds[c], 0, s.conds[c].size(), r));
+            if (v == false) continue;
+            taken = v == true;
+            possible(s.blocks[c], r, out);
+        }
+        if (!taken && s.has_else) possible(s.blocks.back(), r, out);
+    }
+}
+
 } // namespace
+
+std::vector<int> event_path(std::string_view source, int scene, const Tables& globals, std::string_view event) {
+    if (source.find(event) == std::string_view::npos) return {};
+    const auto top = lua::parse(source);
+    if (!top) return {};
+    const auto locals = lua::tables(*top);
+    const auto records = lua::records(*top);
+    const auto* open = handler(*top, "OnOpen");
+    const auto* select = handler(*top, "OnSelection");
+    if (!open || !select || open->params.size() < 3 || select->params.size() < 4) return {};
+    Run base;
+    base.scene = scene;
+    base.locals = &locals;
+    base.globals = &globals;
+    base.records = &records;
+    Run first = base;
+    first.scene_name = open->params[0];
+    first.player_name = open->params[2];
+    std::vector<int> choices;
+    possible(open->blocks[0], first, choices);
+    std::vector<std::vector<int>> queue;
+    std::set<int> seen;
+    const auto add = [&](const std::vector<int>& path) { for (const int c : choices) if (seen.insert(c).second) { auto next = path; next.push_back(c); queue.push_back(std::move(next)); } };
+    add({});
+    for (std::size_t q = 0; q < queue.size(); ++q) {
+        const auto path = queue[q];
+        Run r = base;
+        r.scene_name = select->params[0];
+        r.player_name = select->params[2];
+        r.selection_name = select->params[3];
+        r.selection = path.back();
+        std::set<std::optional<int>> found;
+        starts(select->blocks[0], r, event, found);
+        if (!found.empty()) return path;
+        if (path.size() >= 3) continue;
+        choices.clear();
+        possible(select->blocks[0], r, choices);
+        add(path);
+    }
+    return {};
+}
 
 EventEntry event_entry(std::string_view source, int scene, const Tables& globals, std::string_view event) {
     if (source.find(event) == std::string_view::npos) return {};
