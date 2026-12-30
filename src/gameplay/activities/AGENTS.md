@@ -10,7 +10,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `choose_activity(...)` thuần, không gửi gói. Cài đặt ở `choose_activity.cpp` (target `ktmbot_gameplay_activities`); worker và test gameplay link target này.
 
-`contract/mi_jing.hpp`: hoạt động Bí Cảnh, xem mục cùng tên. Chưa cài đặt.
+`contract/mi_jing.hpp`: hoạt động Bí Cảnh, xem mục cùng tên.
 
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
@@ -339,7 +339,7 @@ Kiểm trên server (`CreateItem 1026`, `ResetYouLong`): một trận thắng, m
 
 ## Bí Cảnh (contract KiemTheMobile#392)
 
-Chưa cài đặt. Hoạt động id `mi_jing`, mặc định tắt (`activity_mi_jing`). Hàm thuần ở `contract/mi_jing.hpp`.
+Đã cài đặt: hoạt động và hàm thuần ở `mi_jing.cpp`; phần bấm NPC, đổi map, hồi sinh ở `server_trip.hpp`, dùng lại được cho hoạt động khác. Hoạt động id `mi_jing`, mặc định tắt (`activity_mi_jing`). Hàm thuần ở `contract/mi_jing.hpp`.
 
 **Server làm gì** (`CopySceneEvents/MiJing/`, `KT_CopyScenes/MiJing.xml`; số chỉ để đối chiếu, bot đọc `GameData::mi_jing()`): đội trưởng nói chuyện với Quan Quân Nhu (chọn 2, rồi 3), nộp một
 Bản Đồ Bí Cảnh. Cả đội cấp 80, cùng map, còn lượt (2 lượt mỗi ngày). Vào map 343 trong 2 giờ: 30 quái thường, 1 Tinh Anh, 1 Thủ Lĩnh, hồi sinh sau 8–36 giây, cấp bằng cấp trung bình đội.
@@ -389,12 +389,12 @@ Tinh Anh, Thủ Lĩnh, lửa trại; đi một mình; tự kiếm bản đồ (D
 
 ### Tiêu chí xong
 
-`tests/mi_jing_criteria_test.cpp` (`module_gameplay_mi_jing_criteria`, sau cờ `KTMBOT_MI_JING_CRITERIA`). PR cài đặt thêm: `GameData::mi_jing()` ở `travel_load_test.cpp` và với config thật;
+`tests/mi_jing_criteria_test.cpp` (`module_gameplay_mi_jing_criteria`), `tests/mi_jing_test.cpp` (`module_gameplay_mi_jing`). Đã có: `GameData::mi_jing()` ở `travel_load_test.cpp` và với config thật;
 hoạt động với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; không ai có bản đồ thì giải tán, không bấm; có bản đồ thì chọn đúng chuỗi lựa chọn; chết thì gửi 50011 đúng một lần; hết giờ thì ra.
 
 ## Bạch Hổ Đường (contract KiemTheMobile#394)
 
-Chưa cài đặt. Hoạt động id `bai_hu_tang`, mặc định tắt (`activity_bai_hu_tang`). Hàm thuần ở `contract/bai_hu_tang.hpp`.
+Đã cài đặt ở `bai_hu_tang.cpp` (bấm NPC, đổi map, hồi sinh: `server_trip.hpp`). Hoạt động id `bai_hu_tang`, mặc định tắt (`activity_bai_hu_tang`). Hàm thuần ở `contract/bai_hu_tang.hpp`.
 
 **Server làm gì** (`GameEvents/BaiHuTang/`, `KT_GameEvents/BaiHuTang.xml`, `KT_Activity/Activity.xml`; số chỉ để đối chiếu, bot đọc `GameData::bai_hu_tang()`): Hộ Vệ ở thành đưa tới Đại Điện (sơ 225,
 cao 233). Báo danh 10 phút trước 9, 12, 15, 20 giờ ở bốn cửa; cấp 60–89 bản sơ, từ 90 bản cao; mỗi ngày một lần. Ba tầng, mỗi tầng 20 phút, cách nhau 10 phút. Trùm ra ở phút thứ 5, tại một trong năm chỗ.
@@ -448,7 +448,7 @@ Rời đội, về việc cũ. Chưa hạ được trùm nào là thua: nhớ `B
 
 ### Tiêu chí xong
 
-`tests/bai_hu_tang_criteria_test.cpp` (`module_gameplay_bai_hu_tang_criteria`, sau cờ `KTMBOT_BAI_HU_TANG_CRITERIA`). PR cài đặt thêm: `GameData::bai_hu_tang()` ở `travel_load_test.cpp` và với config thật; hoạt động
+`tests/bai_hu_tang_criteria_test.cpp` (`module_gameplay_bai_hu_tang_criteria`), `tests/bai_hu_tang_test.cpp` (`module_gameplay_bai_hu_tang`). Đã có: `GameData::bai_hu_tang()` ở `travel_load_test.cpp` và với config thật; hoạt động
 với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; tới giờ thì bấm đúng cửa một lần; bị người đánh thì chạy, không giao mục tiêu nào cho Hunter; trùm chết thì tới cổng; chết là hết trận.
 
 ## Contract dùng

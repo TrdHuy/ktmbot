@@ -79,6 +79,10 @@ public:
     const std::string& source_sha() const override { return sha; }
     contracts::EnergyDrop energy_drop() const override { return energy; }
     std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
+    std::optional<contracts::MiJingDef> mi_jing_def;  // KT_CopyScenes/MiJing.xml và NPC mở phụ bản
+    std::optional<contracts::MiJingDef> mi_jing() const override { return mi_jing_def; }
+    std::optional<contracts::BaiHuDef> bai_hu_def;    // KT_GameEvents/BaiHuTang.xml, giờ ở KT_Activity/Activity.xml, cửa ở script Lua
+    std::optional<contracts::BaiHuDef> bai_hu_tang() const override { return bai_hu_def; }
     const MapInfo* map(int id) const override {
         const auto it = maps.find(id);
         return it == maps.end() ? nullptr : &it->second;
@@ -798,6 +802,109 @@ void load_xoyo(Source& source, Data& data) {
     }
 }
 
+// Bí Cảnh (KiemTheMobile#392, MiJing.cs:Parse). Thiếu file hoặc file sai thì rỗng, như Tiêu Dao Cốc. NPC và lựa chọn do load_services điền.
+void load_mi_jing(Source& source, Data& data) {
+    const std::string file = "Config/KT_CopyScenes/MiJing.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        contracts::MiJingDef out;
+        out.min_level = number(root, "RequireLevel");
+        out.rounds_per_day = number(root, "LimitRoundPerDay");
+        out.duration_ms = std::uint64_t(std::max(0, number(root, "Duration")));
+        for (const auto& e : root.children) {
+            if (e.name == "MapInfo") out.map = number(e, "ID");
+            else if (e.name == "MapItem") out.ticket = number(e, "ID");
+            else if (e.name == "Monsters")
+                for (const auto& f : e.children)
+                    if (f.name == "Monster")
+                        out.foes.push_back({number(f, "ID"), {number(f, "PosX"), number(f, "PosY")}, number(f, "BaseHP"), number(f, "HPIncreaseEachLevel"), number(f, "AIType") != 0});
+        }
+        if (out.map <= 0 || out.ticket <= 0 || !out.duration_ms || out.foes.empty()) fail("thiếu MapInfo, MapItem, Duration hoặc Monsters");
+        data.mi_jing_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Bí Cảnh\n";
+    }
+}
+
+// Bạch Hổ Đường (KiemTheMobile#394). Cửa vào đọc sau, ở load_services.
+void load_bai_hu_tang(Source& source, Data& data) {
+    const std::string file = "Config/KT_GameEvents/BaiHuTang.xml", clock = "Config/KT_Activity/Activity.xml";
+    if (!source.exists(file) || !source.exists(clock)) return;
+    try {
+        struct Times { std::vector<int> at; std::uint64_t length = 0; };
+        std::map<int, Times> times;
+        each(source.document(clock), "Activity", [&](const Element& e) {
+            if (as_int(text(e, "Type")).value_or(0) != 1) return;   // Type 1: "HH;MM_HH;MM", mỗi ngày
+            Times t;
+            t.length = std::uint64_t(std::max(0, number_or(e, "DurationTicks", 0)));
+            const auto written = text(e, "Time");
+            for (const auto one : split(written, '_')) {
+                const auto parts = split(one, ';');
+                const auto hour = parts.size() == 2 ? as_int(parts[0]) : std::nullopt, minute = parts.size() == 2 ? as_int(parts[1]) : std::nullopt;
+                if (!hour || !minute) return;
+                t.at.push_back(*hour * 60 + *minute);
+            }
+            times[number_or(e, "ID", 0)] = std::move(t);
+        });
+        contracts::BaiHuDef out;
+        for (const auto& part : source.document(file).children) {
+            const auto activities = [&](auto&& each_one) {
+                for (const auto& a : part.children)
+                    if (a.name == "Activity") if (const auto t = times.find(number(a, "ActivityID")); t != times.end()) each_one(a, t->first, t->second);
+            };
+            if (part.name == "Prepare") activities([&](const Element&, int, const Times& t) { out.register_at = t.at; out.register_ms = t.length; });
+            if (!part.name.starts_with("Round")) continue;
+            const auto round = as_int(std::string_view(part.name).substr(5));
+            if (!round) continue;
+            activities([&](const Element& a, int id, const Times& t) {
+                contracts::BaiHuStage stage;
+                stage.round = *round;
+                stage.level = number(a, "ActivityLevel");
+                stage.starts = t.at;
+                stage.duration_ms = t.length;
+                // IDs="101_2660;106_2662": mỗi hoạt động một loại quái.
+                const auto monster = [&](const Element& e) {
+                    const auto ids = text(e, "IDs");
+                    for (const auto one : split(ids, ';')) if (const auto p = split(one, '_'); p.size() == 2 && as_int(p[0]) == id) return as_int(p[1]).value_or(0);
+                    return 0;
+                };
+                for (const auto& e : part.children) {
+                    if (e.name == "Monsters") for (const auto& f : e.children)
+                        if (const int code = f.name == "Monster" ? monster(f) : 0)
+                            stage.foes.push_back({code, {number(f, "PosX"), number(f, "PosY")}, number(f, "BaseHP"), number(f, "HPIncreaseEachLevel"), false});
+                    if (e.name == "Boss") if (const int code = monster(e)) {
+                        stage.boss_after_ms = std::uint64_t(std::max(0, number(e, "SpawnAfter")));
+                        const auto spots = text(e, "RandomPos");
+                        for (const auto one : split(spots, ';'))
+                            if (const auto p = split(one, '_'); p.size() == 2 && as_int(p[0]) && as_int(p[1]))
+                                stage.foes.push_back({code, {*as_int(p[0]), *as_int(p[1])}, number(e, "BaseHP"), number(e, "HPIncreaseEachLevel"), true});
+                    }
+                    if (e.name == "Teleport") stage.exit = {number(e, "PosX"), number(e, "PosY")};
+                }
+                const auto maps = text(a, "MapIDs");
+                for (const auto one : split(maps, ';')) if (const auto map = as_int(one)) {
+                    auto here = stage;
+                    here.map = *map;
+                    for (const auto& e : part.children) for (const auto& m : e.children) {
+                        if (m.name != "Map" || number(m, "FromMapID") != *map) continue;
+                        if (e.name == "NextMapInfo") here.next_map = number(m, "NextMapID");
+                        if (e.name == "OutMapInfo") here.out_map = number(m, "OutMapID");
+                    }
+                    out.stages.push_back(std::move(here));
+                }
+            });
+        }
+        if (out.register_at.empty() || !out.register_ms || out.stages.empty()) fail("thiếu giờ báo danh hoặc các tầng");
+        for (const auto& s : out.stages)
+            if (s.starts.empty() || !s.duration_ms || std::none_of(s.foes.begin(), s.foes.end(), [](const auto& f) { return f.boss; }))
+                fail("tầng ở map " + std::to_string(s.map) + " thiếu giờ hoặc trùm");
+        data.bai_hu_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Bạch Hổ Đường\n";
+    }
+}
+
 // Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md): vào phái,
 // cửa hàng, sửa đồ, dã luyện, dùng vật phẩm (lua.hpp) và dịch chuyển (travel.hpp). Mỗi file Lua đọc một lần.
 void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalog& catalog, Data& data) {
@@ -896,6 +1003,40 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
             s.price = hop.price;
             s.currency = hop.currency;
             data.service_list.push_back(std::move(s));
+        }
+    }
+
+    // NPC mở Bí Cảnh: map có mã nhỏ nhất, để mọi bot tự chọn cùng một chỗ hẹn (KiemTheMobile#392).
+    if (data.mi_jing_def) {
+        auto& def = *data.mi_jing_def;
+        for (const auto& n : npcs) {
+            const auto map = data.maps.find(n.map);
+            if (map == data.maps.end() || map->second.copy_scene || (def.gate_map && std::pair(def.gate_map, def.gate_npc) <= std::pair(n.map, n.npc))) continue;
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (text == sources.end()) continue;
+            auto path = travel::event_path(text->second, n.map, globals, "MiJing_Begin");
+            if (path.empty()) continue;
+            def.gate_map = n.map;
+            def.gate_npc = n.npc;
+            def.selections = std::move(path);
+        }
+    }
+
+    // Cửa Bạch Hổ Đường: NPC có script hỏi "hôm nay đã đi chưa" (KiemTheMobile#394). Không đọc được cửa nào thì coi như server không có.
+    if (data.bai_hu_def) {
+        auto& def = *data.bai_hu_def;
+        for (const auto& n : npcs) {
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (text == sources.end() || text->second.find("EventManager.BaiHuTang_HasCompletedToday") == std::string::npos) continue;
+            const auto gate = travel::level_gate(text->second, n.map);
+            if (!gate || std::none_of(def.stages.begin(), def.stages.end(), [&](const auto& s) { return s.map == gate->to_map; })) continue;
+            def.doors.push_back({n.map, n.npc, {gate->selection}, gate->to_map, gate->min_level, gate->max_level});
+        }
+        if (def.doors.empty()) {
+            std::cerr << "gamedata=WARN không đọc được cửa Bạch Hổ Đường; coi như server không có\n";
+            data.bai_hu_def.reset();
         }
     }
 
@@ -1279,7 +1420,10 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_factions(source, *data);
     const auto item_catalog = load_items(source, *data);
     load_xoyo(source, *data);
+    load_mi_jing(source, *data);
+    load_bai_hu_tang(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
+    if (data->bai_hu_def && data->bai_hu_def->doors.empty()) data->bai_hu_def.reset();
     load_shops(source, *data);
     load_values(source, *data);
     load_crafting(source, *data);

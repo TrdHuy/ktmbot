@@ -237,12 +237,12 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần c
 
 ## Bạch Hổ Đường (contract KiemTheMobile#394)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của trận; đang trong trận thì không chọn hoạt động khác, không cho
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của trận; đang trong trận thì không chọn hoạt động khác, không cho
 Outfitter lượt, từ chối đi mua. Hai việc cùng có hẹn thì theo `activity_order` như nay.
 
 ## Bí Cảnh (contract KiemTheMobile#392)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
 khác, không cho Outfitter lượt, từ chối đi mua. Sống sót không gửi hồi sinh trong phụ bản (như nay), hoạt động tự gửi.
 
 ## Contract dùng
