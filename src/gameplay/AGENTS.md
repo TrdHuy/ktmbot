@@ -227,7 +227,7 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 
 ## Du Long Các (contract KiemTheMobile#389)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của bộ não:
 
 - Dựng `activities::make_you_long`, có trong mọi danh sách như Tiêu Dao Cốc nhưng không có `Squad` riêng và không bao giờ có hẹn.
 - Đổi map do server và luật "không đi mua khi ở trong phụ bản": dùng lại đúng phần của Tiêu Dao Cốc.

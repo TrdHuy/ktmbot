@@ -7,6 +7,7 @@
 #include "activities/contract/xoyo.hpp"
 #include "activities/contract/bai_hu_tang.hpp"
 #include "activities/contract/mi_jing.hpp"
+#include "activities/contract/you_long.hpp"
 #include "quest/contract/quest.hpp"
 #include "social/contract/social.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
@@ -33,6 +34,8 @@ struct Children {
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::MiJingPorts)> mi_jing;
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> bai_hu_squad;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::BaiHuPorts)> bai_hu;
+    // Du Long Các (KiemTheMobile#389), để trống thì dùng activities::make_you_long.
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::YouLongPorts)> you_long;
     // Đội hạ trùm chính tuyến (KiemTheMobile#318): Squad riêng của chính tuyến, và chính tuyến (để trống thì dùng bản thật).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> main_squad;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> main_quest;

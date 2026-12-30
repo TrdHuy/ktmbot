@@ -83,6 +83,8 @@ public:
     std::optional<contracts::MiJingDef> mi_jing() const override { return mi_jing_def; }
     std::optional<contracts::BaiHuDef> bai_hu_def;    // KT_GameEvents/BaiHuTang.xml, giờ ở KT_Activity/Activity.xml, cửa ở script Lua
     std::optional<contracts::BaiHuDef> bai_hu_tang() const override { return bai_hu_def; }
+    std::optional<contracts::YouLongDef> you_long_def;   // KT_CopyScenes/YouLong.xml và NPC mở nó
+    std::optional<contracts::YouLongDef> you_long() const override { return you_long_def; }
     const MapInfo* map(int id) const override {
         const auto it = maps.find(id);
         return it == maps.end() ? nullptr : &it->second;
@@ -802,6 +804,34 @@ void load_xoyo(Source& source, Data& data) {
     }
 }
 
+// Du Long Các (KiemTheMobile#389, YouLong.cs:Parse). Thiếu file hoặc file sai thì rỗng, như Tiêu Dao Cốc. NPC vào do load_services điền từ script.
+void load_you_long(Source& source, Data& data) {
+    const std::string file = "Config/KT_CopyScenes/YouLong.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        contracts::YouLongDef out;
+        out.min_level = number(root, "RequireLevel");
+        out.fights_per_day = number(root, "LimitRoundPerDay");
+        out.ticket_item = number(root, "RequireItem");
+        const int kick = number(root, "KickOutIfNoChallengeFor");
+        const auto at = [](const Element& e) { return contracts::Point{number(e, "PosX"), number(e, "PosY")}; };
+        for (const auto& e : root.children) {
+            if (e.name == "Map") out.map = number(e, "ID");
+            else if (e.name == "NPC") { out.host_npc = number(e, "ID"); out.host_at = at(e); }
+            else if (e.name == "Boss") {
+                out.boss = number(e, "ID"); out.boss_at = at(e);
+                out.boss_hp = number(e, "BaseHP"); out.boss_hp_per_level = number(e, "HPIncreaseEachLevel");
+            } else if (e.name == "Awards") out.again_max = number(e, "MaxTryTime");
+        }
+        if (out.map <= 0 || out.host_npc <= 0 || out.boss <= 0 || out.ticket_item <= 0 || out.boss_hp <= 0 || kick <= 0) fail("thiếu Map, NPC, Boss, RequireItem hoặc KickOutIfNoChallengeFor");
+        out.idle_kick_ms = std::uint64_t(kick);
+        data.you_long_def = out;
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Du Long Các\n";
+    }
+}
+
 // Bí Cảnh (KiemTheMobile#392, MiJing.cs:Parse). Thiếu file hoặc file sai thì rỗng, như Tiêu Dao Cốc. NPC và lựa chọn do load_services điền.
 void load_mi_jing(Source& source, Data& data) {
     const std::string file = "Config/KT_CopyScenes/MiJing.xml";
@@ -1004,6 +1034,23 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
             s.currency = hop.currency;
             data.service_list.push_back(std::move(s));
         }
+    }
+
+    // NPC vào Du Long Các: NPC đầu tiên có script mở được sự kiện (KiemTheMobile#389). Không có thì coi như server không có Du Long Các.
+    if (data.you_long_def) {
+        auto& duel = *data.you_long_def;
+        for (const auto& n : npcs) {
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (text == sources.end()) continue;
+            const auto entry = travel::event_entry(text->second, n.map, globals, "YouLong_Begin");
+            const auto choice = entry.selections.find(0);
+            if (choice == entry.selections.end()) continue;
+            duel.entry_npc = n.npc;
+            duel.entry_selection = choice->second;
+            break;
+        }
+        if (duel.entry_npc <= 0) data.you_long_def.reset();
     }
 
     // NPC mở Bí Cảnh: map có mã nhỏ nhất, để mọi bot tự chọn cùng một chỗ hẹn (KiemTheMobile#392).
@@ -1422,6 +1469,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_xoyo(source, *data);
     load_mi_jing(source, *data);
     load_bai_hu_tang(source, *data);
+    load_you_long(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
     if (data->bai_hu_def && data->bai_hu_def->doors.empty()) data->bai_hu_def.reset();
     load_shops(source, *data);

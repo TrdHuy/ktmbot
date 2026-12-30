@@ -304,6 +304,38 @@ function XoYo_BaoMing_ZhaoKan:IsRegisterTime()
 	end
 end
 )LUA";
+static void you_long(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const auto file = [&](const char* item) {
+        put(resources / "Config/Config/KT_CopyScenes/YouLong.xml", std::string(R"(<?xml version="1.0" encoding="utf-8"?>
+<YouLong EventID="13" Duration="3600000" RequireLevel="51" LimitRoundPerDay="19" KickOutIfNoChallengeFor="350000" RequireItem=")") + item + R"(">
+  <Map ID="101" EnterPosX="941" EnterPosY="563" /><NPC ID="3690" PosX="715" PosY="647" />
+  <Boss ID="3689" PosX="716" PosY="648" BaseHP="10000" HPIncreaseEachLevel="1000" /><Awards Count="20" MaxTryTime="4" />
+</YouLong>)");
+    };
+    check(load() && !load()->you_long(), "server không có YouLong.xml: rỗng");
+    file("1026");
+    check(load() && !load()->you_long(), "không NPC nào mở: rỗng");
+    put(resources / "LuaScripts/ScriptIndex.xml", R"(<?xml version="1.0" encoding="utf-8"?><ScriptIndex><Script ID="904" Dir="NPC/Duel.lua" /></ScriptIndex>)");
+    put(resources / "LuaScripts/NPC/Duel.lua", R"(local N = Scripts[904]
+function N:OnOpen(scene, npc, player, o) local d = GUI.CreateNPCDialog() d:AddSelection(1, "a") d:AddSelection(3, "b") d:Show(npc, player) end
+function N:OnSelection(scene, npc, player, id, o)
+  if id == 1 then Player.OpenShop(npc, player, 166)
+  elseif id == 3 then local ret = EventManager.YouLong_CheckCondition(player) if ret ~= "OK" then return end EventManager.YouLong_Begin(player) end
+end)");
+    put(resources / "Config/MapConfig/town2/npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs>
+  <NPC Code="3571" Name="Long" X="30" Y="30" ScriptID="904" /></NPCs></Map>)");
+    const auto data = load();
+    const auto y = data ? data->you_long() : std::nullopt;
+    check(y.has_value(), "đọc được Du Long Các");
+    if (!y) return;
+    check(y->entry_npc == 3571 && y->entry_selection == 3, "NPC vào tìm theo script");
+    check(y->min_level == 51 && y->fights_per_day == 19 && y->ticket_item == 1026 && y->idle_kick_ms == 350000 && y->map == 101 && y->host_npc == 3690 &&
+          y->host_at.x == 715 && y->boss == 3689 && y->boss_at.y == 648 && y->boss_hp == 10000 && y->boss_hp_per_level == 1000 && y->again_max == 4, "đủ trường");
+    file("sai");
+    check(load() && !load()->you_long(), "file sai: rỗng, bot vẫn chạy");
+}
 static void xoyo(const fs::path& resources) {
     std::string error;
     auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
@@ -526,6 +558,7 @@ int main() {
     const auto* moved = updated ? to(at(updated->services(NpcServiceKind::travel), 3698, 6), 1) : nullptr;
     check(moved && moved->arrive.x == 8000 && updated->source_sha() != data->source_sha(), "đổi ScriptGlobal.lua: nạp lại thấy tọa độ mới");
 
+    you_long(resources);
     xoyo(resources);
     mi_jing(resources);
     bai_hu_tang(resources);
