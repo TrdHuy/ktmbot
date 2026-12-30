@@ -41,7 +41,8 @@ vì server không tự xóa nó.
 - Mover không tới được: `avoid` một giờ.
 - Chết `weak_deaths` lần trong `weak_deaths_window_ms`: chỉ chọn quái cấp thấp hơn (`max_monster`), tới khi `power_mark` đổi.
 - Không còn bãi nào: `ready` sai trong 10 phút, bot về thành đứng như luật cũ.
-- Đang đứng trong phụ bản: `ready` sai, nhưng không tính là hết bãi; ra ngoài thì xét lại ngay.
+- Đang đứng trong phụ bản, hay ở map không có cổng và NPC nào đưa ra (chiến trường, đấu trường): `ready` sai, nhưng không tính là hết bãi;
+  server đưa ra rồi thì xét lại ngay.
 
 ### Không giành bãi
 

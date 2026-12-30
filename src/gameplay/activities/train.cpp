@@ -164,6 +164,14 @@ class Train final : public Activity {
         for (int id : open) if (const auto* m = data_->map(id); m && !m->copy_scene && m->allow_attack) out.push_back(id);
         return out;
     }
+    // Map không có cổng hay NPC nào đưa đi nơi khác: chỉ server đưa ra được.
+    [[nodiscard]] bool sealed(int map) const {
+        const auto* m = data_->map(map);
+        if (m && m->copy_scene) return true;
+        const auto leaves = [map](const auto& g) { return g.from_map == map; };
+        const auto& travel = data_->services(contracts::NpcServiceKind::travel);
+        return std::ranges::none_of(data_->gates(), leaves) && std::ranges::none_of(travel, [map](const auto& s) { return s.map == map && s.to_map != map; });
+    }
     [[nodiscard]] std::optional<TrainSpot> choose(const GameIo& io) const {
         const auto me = around(io);
         TrainView v;
@@ -320,8 +328,8 @@ public:
         const auto now = io.now_ms;
         if (now < idle_until_) return false;
         if (spot_ || now < checked_until_) return true;
-        // Đang trong phụ bản: từ đây không tính được đường ra bãi. Chưa biết gì về bãi ngoài kia nên không nghỉ kIdleMs, ra ngoài thì xét ngay.
-        if (const auto* m = data_->map(around(io).map); m && m->copy_scene) return false;
+        // Phụ bản, chiến trường: không có đường tự đi ra. Chưa biết gì về bãi ngoài kia nên không nghỉ kIdleMs, server đưa ra rồi thì xét ngay.
+        if (sealed(around(io).map)) return false;
         if (!choose(io)) { idle(now); return false; }
         checked_until_ = now + kIdleMs;
         return true;
