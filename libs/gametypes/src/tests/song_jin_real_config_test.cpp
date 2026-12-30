@@ -43,6 +43,7 @@ int main(int argc, char** argv) {
     // Thi đấu môn phái (KiemTheMobile#391): phái nào có map đấu cũng có đúng Chưởng môn dẫn tới.
     const auto f = data->faction_battle();
     check(f && !f->days.empty() && f->register_ms > 0 && f->min_level > 0, "đọc được thi đấu môn phái");
+    check(f && !f->spawns.empty(), "đọc được chỗ thả người trong vòng hỗn chiến");
     if (f) {
         std::cout << "môn phái: cấp=" << f->min_level << " giờ=" << f->open.first << ":" << f->open.second << " báo danh=" << f->register_ms / 1000 << " giây\n";
         for (const auto& [faction, map] : f->maps) {
