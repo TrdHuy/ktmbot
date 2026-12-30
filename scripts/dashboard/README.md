@@ -19,6 +19,9 @@ Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và
 - "Tinh lực 120, hoạt lực 85. Vũ khí 10, Phòng cụ 10, Trang sức 9, Khoáng 12, Da 10." Lấy từ `craft=POINTS`. Tên nghề lấy từ `LifeSkill.xml`.
 - "Chờ điểm", "Thiếu bạc thường", "Túi đầy" từ `craft=WAIT`.
 
+**Nhận quà hằng ngày** (contract KiemTheMobile#386). Dưới trạng thái của mỗi bot, và `gifts` trong `/api/state` (danh sách rỗng khi chưa có dòng log), một câu cho mỗi trang quà, lấy từ dòng
+`gift=STATE` mới nhất của trang đó: "Quà online 2/4, chờ thêm 9 phút", "Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)", "Quà thăng cấp 7/7: đã nhận hết". Bot vào game lại thì đọc lại từ đầu.
+
 ## Cài đặt
 
 1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.
@@ -44,7 +47,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `listen` | Các địa chỉ `host:cổng` để mở trang; viết `https://host:cổng` để mở bằng HTTPS (cần `tls_cert`, `tls_key`) |
 | `tls_cert`, `tls_key` | Đường dẫn chứng chỉ và khóa (PEM, tính từ thư mục config) cho các địa chỉ `https://` |
 | `extra_hosts` | Tên miền khác dùng để vào trang, nếu có |
-| `idle_seconds` | Cảnh báo khi bot đang chơi mà không có thao tác chơi nào lâu hơn số giây này, mặc định 300. Ăn và uống bình không tính là chơi. Biết lý do bị chặn thì cảnh báo ghi luôn lý do và từ lúc nào |
+| `idle_seconds` | Cảnh báo khi bot đang chơi mà không có thao tác chơi nào lâu hơn số giây này, mặc định 300. Ăn, uống bình và nhận quà hằng ngày không tính là chơi. Biết lý do bị chặn thì cảnh báo ghi luôn lý do và từ lúc nào |
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
 | `tasks_file`, `maps_file` | File `SystemTasks.xml` và `MapConfig.xml` để hiện tên nhiệm vụ, tên map (không bắt buộc) |
 | `combat_skills_file` | File `SkillData.xml` để hiện tên chiêu trong bảng kỹ năng (không bắt buộc; thiếu thì hiện mã) |

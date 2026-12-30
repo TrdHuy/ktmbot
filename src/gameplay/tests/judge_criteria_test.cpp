@@ -131,9 +131,7 @@ int main() {
         {"chưa uống bình", "economy.drink", "item=128;before-count=2;gather=0;make=5", {.bag = {food}}, P::rejected},
         {"đã mở rương", "economy.open", "item=301;before-count=1;got=265;got-before=0", {.bag = {{50, 265, 10}}}, P::confirmed},
         {"chưa mở rương", "economy.open", "item=301;before-count=1;got=265;got-before=0", {.bag = {{50, 301, 1}}}, P::rejected},
-#ifdef KTMBOT_GIFT_CRITERIA
         {"nhận quà: hỏi lại trang, không treo", "gift.claim", "page=541;id=1", {}, P::rejected},
-#endif
         // Nhiệm vụ
         {"đã nhận", "main.quest.accept", "task=137;map=1;db=0", {.active = {{900, 137}}}, P::confirmed},
         {"chưa nhận", "main.quest.accept", "task=137;map=1;db=0", {.done = {136}}, P::rejected},
