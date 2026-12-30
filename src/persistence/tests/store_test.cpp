@@ -1,4 +1,5 @@
 #include "../store.hpp"
+#include <sqlite3.h>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -101,6 +102,18 @@ int main(){
         }
         {db::Store rest(path.string());req(rest.bot("bot01")->role==200001,"role persistent");
          req(rest.effective(*rest.bot("bot01")).at("decision_per_minute").value=="75","config persistent");}
+        // Tìm việc đang chờ phải đi thẳng bằng chỉ mục, không đọc mọi thao tác cũ của bot (KiemTheMobile#414).
+        {sqlite3* raw=nullptr;req(sqlite3_open(path.string().c_str(),&raw)==SQLITE_OK,"open for plan");
+         auto plan=[&](const std::string& sql){std::string out;sqlite3_stmt* q=nullptr;
+             req(sqlite3_prepare_v2(raw,("EXPLAIN QUERY PLAN "+sql).c_str(),-1,&q,nullptr)==SQLITE_OK,"plan");
+             while(sqlite3_step(q)==SQLITE_ROW)out+=reinterpret_cast<const char*>(sqlite3_column_text(q,3));
+             sqlite3_finalize(q);return out;};
+         for(const char* sql:{"SELECT 1 FROM intents WHERE bot_id=? AND status IN ('pending','indeterminate') LIMIT 1",
+                              "SELECT intent_id,status FROM intents WHERE bot_id=? AND status IN ('pending','indeterminate')",
+                              "SELECT i.intent_id FROM intents i LEFT JOIN gameplay_intent_authority a ON a.bot_id=i.bot_id AND a.intent_id=i.intent_id "
+                              "WHERE i.bot_id=? AND i.status IN ('pending','indeterminate') ORDER BY i.at_ms,i.rowid"})
+             req(plan(sql).find("idx_intent_open")!=std::string::npos,"open intents use the index");
+         sqlite3_close(raw);}
         std::filesystem::remove(path);std::filesystem::remove(path.string()+"-wal");std::filesystem::remove(path.string()+"-shm");
         std::cout<<"store-test=PASS identity=PASS config=PASS lease=PASS persistence=PASS\n";
         return 0;

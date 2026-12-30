@@ -100,8 +100,18 @@
 
     inline constexpr std::size_t kSkillBarSlots = 10;   // gói 45002 phải có đúng 10 ô (KT_TCPHandler_Skill.cs:314)
     // Thanh kỹ năng nên có. current: các ô server báo, -1 là trống; thiếu ô thì coi là trống. Lần lượt đặt các chiêu của wanted chưa có
-    // trên thanh vào ô trống đầu tiên. Không dời, không xóa ô đã có chiêu. Hết ô thì bỏ phần còn lại.
+    // trên thanh vào ô trống đầu tiên. Không dời, không xóa ô đã có chiêu. Hết ô thì bỏ phần còn lại. Riêng ô 1: xem set_main_slot.
     [[nodiscard]] std::vector<int> fill_skill_bar(const std::vector<int>& current, const std::vector<int>& wanted);
+
+    // Chiêu cho ô 1, ô to nhất trên màn hình (KiemTheMobile#414; tiêu chí xong: tests/main_slot_criteria_test.cpp). attacks: attack_skills
+    // không có đòn thường, đã bỏ skill_off và đưa skill_priority lên đầu (trừ basic_only); không xếp theo số đo, để ô chính không nhảy giữa trận. cooldown_ms: thời gian hồi server báo cho từng chiêu đã học, thiếu thì coi là 0.
+    // Chọn chiêu đầu tiên không có hồi chiêu, tức chiêu đánh liên tục được. Chiêu nào cũng phải hồi thì lấy chiêu hồi nhanh nhất, bằng nhau
+    // lấy chiêu đứng trước. Không có chiêu nào thì 0.
+    [[nodiscard]] int main_slot_skill(const std::vector<int>& attacks, const std::map<int, std::int64_t>& cooldown_ms);
+    // Đặt skill vào ô 1 bằng cách đổi chỗ: chiêu đang ở ô 1 sang ô cũ của skill, hoặc ô trống đầu tiên nếu skill chưa có trên thanh. Không
+    // còn ô trống, skill <= 0, hoặc ô 1 là chiêu ngoài attacks (người chơi tự đặt) thì giữ nguyên thanh. Các ô khác không đổi. Gọi trước pin_skill_bar, nên ô người quản lý chỉ
+    // định luôn thắng.
+    [[nodiscard]] std::vector<int> set_main_slot(const std::vector<int>& current, int skill, const std::vector<int>& attacks);
 
     // Chiêu chỉ đặt lên thanh cho người điều khiển bấm, bot không bao giờ tự ra (AGENTS.md mục "Chiêu chỉ để người chơi bấm"; tiêu chí
     // xong: tests/player_skills_criteria_test.cpp). Điều kiện học, nhánh, vũ khí, ngựa như attack_skills. Không damage, không aura, và:

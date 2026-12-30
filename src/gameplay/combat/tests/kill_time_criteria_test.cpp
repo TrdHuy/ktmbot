@@ -1,5 +1,6 @@
 // Tiêu chí xong của contract "Tối đa bao lâu một con" (KiemTheMobile#298, AGENTS.md).
 // Phần đầu là luật thuần trong contract/combat.hpp, phần sau là Hunter đánh với server giả có quái hồi máu.
+#include "../kill_clock.hpp"
 #include "../contract/combat.hpp"
 #include "behavior_fixture.hpp"
 #include "harness.hpp"
@@ -135,6 +136,25 @@ void hunter(){
         check(f.hunt(2204,20)&&!f.h->too_strong(),"quái vừa sức vẫn săn được");
         f.w.receiver.world.character.role.set(5,13);(void)f.w.tick(*f.h,600);
         check(f.h->usual_rate()==0,"lên cấp: số đo cũ bỏ, chờ đo lại");
+    }
+    {   // Bot mạnh hạ mỗi con ba đòn (KiemTheMobile#392): cộng dồn nhiều con thì vẫn có số đo, và không thấp hơn khi đánh con nhiều máu.
+        Fight slow;slow.hunt(2204,20);for(int i=0;i<4;++i){slow.spawn(2204,480);(void)slow.run(60);}
+        const auto full=slow.h->usual_rate();
+        Fight f;f.hunt(2204,99);f.spawn(2204,100);(void)f.run(60);check(f.hits==3&&f.h->usual_rate()==0,"một con quá ngắn: chưa có số đo");
+        for(int i=0;i<30;++i){f.spawn(2204,100);(void)f.run(60);}
+        const auto quick=f.h->usual_rate();
+        check(quick>full*0.8&&quick<full*1.3,"30 con ba đòn: số đo "+std::to_string(quick)+" gần với "+std::to_string(full));
+    }
+    {   // Con quái chết vì đạn, độc của đòn trước, hoặc không rõ đòn nào: vẫn vào số đo như con mình hạ.
+        const auto twenty=[](auto&& die){
+            k::KillClock clock;clock.configure({},"");std::uint64_t now=1000;
+            for(I actor=1;actor<=20;++actor,now+=5000){
+                clock.hit(actor,1,7,3000,2000,now);clock.hit(actor,1,7,2000,1000,now+=1000);die(clock,actor,now+500);clock.pause();
+            }
+            return clock.rate().value_or(0);
+        };
+        check(twenty([](auto& c,I,std::uint64_t at){c.see(0,at);})==1000,"thấy xác: 1.000 máu mỗi giây");
+        check(twenty([](auto& c,I actor,std::uint64_t at){c.hit(actor,1,7,0,0,at,false);})==1000,"không rõ đòn nào giết: vẫn 1.000 máu mỗi giây");
     }
     {   // Hải Tặc có đồng hồ riêng (HuntGoal::special).
         Fight f;f.d->monsters[1].ordinary=false;f.spawn(2205,100000);

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent và việc chờ duyệt</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/agents.css">
+<script src="/agents.js" defer></script>
+</head>
+<body class="agents">
+<header>
+  <h1>Agent</h1>
+  <a class="button" href="/">Bot</a>
+  <span id="fresh" role="status">Đang tải…</span>
+</header>
+<nav id="tabs" aria-label="Các phần của trang"></nav>
+<main>
+  <div id="problems" role="alert"></div>
+  <p id="readonly" hidden></p>
+  <div id="view"></div>
+</main>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <div class="bar"><h2 id="dialog-title"></h2><button id="dialog-close">Đóng</button></div>
+  <div id="dialog-body"></div>
+</dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>

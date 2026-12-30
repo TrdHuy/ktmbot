@@ -175,6 +175,13 @@ void unreachable(){
     e.w.now+=600000;check(!e.ready()&&e.log.count("train=IDLE")==2,"10 phút sau xem lại một lần");
     e.w.now+=3600000;check(e.ready(),"hết hạn tránh thì lại sẵn sàng");
 }
+void pirates(){   // KiemTheMobile#421: chọn bãi mà không nhìn hải tặc đứng cạnh.
+    const auto foe=[](Farm& d,int map,int x){d.base.monsters.push_back({map,3000,55,"Hải tặc",false,{{{x,300},100,1}},507800});};
+    {   auto d=world();d->drop={};auto& far=d->base.monsters[2];check(far.map==55,"bãi cấp 55");far.areas[0].at.x=2000;foe(*d,55,500);
+        Rig r(478,d);(void)r.tick(2);check(r.spot()=="55/0N","chỉ còn bãi ngoài tầm hải tặc, dù role 17 chia dư 3 là bãi 2: "+r.spot());}
+    {   auto d=world();d->drop={};foe(*d,55,300);Rig r(478,d);(void)r.tick(2);check(r.goal().map==45,"cả ba bãi trong tầm: loại quái khác");}
+    {   auto d=world();d->drop={};for(int map:{15,45,55})foe(*d,map,300);Rig r(478,d);check(r.ready(),"không bãi nào ngoài tầm: vẫn farm");(void)r.tick(2);check(r.goal().map==55,"chọn như cũ");}
+}
 void deaths(){
     Rig r;r.d->drop={};auto n=std::make_unique<Rig>(478,r.d);(void)n->tick(2);check(n->goal().map==55,"quái thường cấp 55");
     auto& role=n->w.receiver.world.character.role;
@@ -220,6 +227,8 @@ void state(){
 }
 void reach(){
     auto d=world();d->base.maps[15].copy_scene=true;Rig a1(478,d);(void)a1.tick(2);check(a1.goal().map!=15,"không vào phụ bản");
+    d=world();d->base.maps[343].copy_scene=true;Rig in(478,d);for(int map:{343,1641}){in.at(map,100,100);check(!in.ready()&&in.log.count("train=IDLE")==0,"phụ bản, chiến trường không có đường ra: chưa kết luận hết bãi");}
+    in.at(6,100,100);check(in.ready(),"vừa ra khỏi phụ bản là có bãi ngay");
     d=world();d->base.maps[55].level=60;d->drop={};Rig b(478,d);(void)b.tick(2);check(b.goal().map==45,"map đòi cấp cao hơn thì không chọn");
     d=world();d->base.gate_list.clear();Rig none(478,d);check(!none.ready(),"không đường nào ra bãi: không sẵn sàng");
     c::NpcService x;x.kind=c::NpcServiceKind::travel;x.npc=5;x.map=6;x.to_map=45;d->travels={x};Rig n(478,d);check(n.ready(),"đi bằng NPC dịch chuyển");
@@ -230,7 +239,7 @@ void reach(){
 int main(){
     int bad=0;
     for(auto [name,run]:{std::pair{"start",&start},{"craft_first",&craft_first},{"yield",&yield},{"held",&held},{"no_elite",&no_elite},{"others",&others},
-            {"unreachable",&unreachable},{"deaths",&deaths},{"bottles",&bottles},{"power",&power},{"state",&state},{"reach",&reach}})
+            {"unreachable",&unreachable},{"pirates",&pirates},{"deaths",&deaths},{"bottles",&bottles},{"power",&power},{"state",&state},{"reach",&reach}})
         try{run();std::cout<<"train "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"train "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cout<<"gameplay-train checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }

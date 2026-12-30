@@ -14,7 +14,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
-`contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Chưa cài đặt.
+`contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
 
 ## Farm quái (contract KiemTheMobile#331)
 
@@ -40,9 +40,13 @@ vì server không tự xóa nó.
 - Đã hạ `kLeaderAfter` con thường mà không con Tinh Anh, Thủ Lĩnh nào ra: ghi vào `avoid` một giờ. Server đánh số bãi trùng nhau giữa các map (325
   trong 942 mã), nên con đó có thể đã ra ở map khác.
 - Có người chơi khác đang đánh trong bãi (`others`): lúc mới tới thì đi bãi khác, `avoid` 10 phút. Đang farm mà có người tới sau thì ở lại.
+- Bãi có một phần nằm trong tầm đuổi (`seek_range`) của quái không thường theo config (hải tặc, boss): để sau cùng, chỉ chọn khi không còn bãi nào khác
+  (KiemTheMobile#421). Hải tặc vẫn tới bãi thì Hunter thôi mục tiêu, `avoid` một giờ như bãi không tới được.
 - Mover không tới được: `avoid` một giờ.
 - Chết `weak_deaths` lần trong `weak_deaths_window_ms`: chỉ chọn quái cấp thấp hơn (`max_monster`), tới khi `power_mark` đổi.
 - Không còn bãi nào: `ready` sai trong 10 phút, bot về thành đứng như luật cũ.
+- Đang đứng trong phụ bản, hay ở map không có cổng và NPC nào đưa ra (chiến trường, đấu trường): `ready` sai, nhưng không tính là hết bãi;
+  server đưa ra rồi thì xét lại ngay.
 
 ### Không giành bãi
 
@@ -175,8 +179,8 @@ ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi h�
 
 ### Tiêu chí xong
 
-`tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`, sau cờ `KTMBOT_GIFT_CRITERIA`, mặc định
-tắt; PR cài đặt bỏ cờ. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
+`tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`: chạy ở mọi lần build
+(PR cài đặt đã bỏ cờ `KTMBOT_GIFT_CRITERIA`). PR cài đặt viết thêm `tests/gifts_test.cpp` và `gameplay/tests/gifts_brain_test.cpp`. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
 
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)
 

@@ -50,6 +50,12 @@ std::shared_ptr<Data> cave(I config_hp){
     spawn.max_hp=config_hp;d->monsters.push_back(spawn);d->attack=c::AttackSkill{1,140,0};
     return d;
 }
+// #421: thêm chiêu phái 162 tốn 81 nội lực; đòn tay không vẫn là chiêu 1.
+constexpr int spell=162;
+std::shared_ptr<Data> with_spell(std::shared_ptr<Data> d){
+    c::SkillDef k;k.id=spell;k.type=5;k.require_level=1;k.max_level=20;k.range=140;k.target_enemy=k.damage=true;k.cost_type=1;k.cost.assign(20,81);d->skill_list[spell]=k;
+    c::FactionRoute route;route.id=1;route.skills={spell};c::FactionDef f;f.id=9;f.routes={route};d->faction_list={f};return d;
+}
 struct Mob{Spot at;double hp=0,full=0,heal=0;bool dead=false;};   // heal: máu hồi mỗi 5 giây
 struct Sim {
     Walker m;World w;std::unique_ptr<g::Hunter> h;std::ostringstream out;std::streambuf* old;std::mt19937 dice{298};
@@ -57,14 +63,19 @@ struct Sim {
     std::size_t served=0;std::uint64_t start=0,healed=0,moved=0,still=0,asked=0;
     std::map<I,std::vector<double>> script;   // sát thương từng đòn đầu vào một con; hết thì theo power
     unsigned refused=0;std::string refusal;bool failed=false,wild=false,special=false,corpses=false;double power=150;
-    explicit Sim(const std::string& extra="{}",I config_hp=0){
+    // Chỉ dùng khi có chiêu phái: nội lực hiện có, tối đa, cộng mỗi nửa giây (món ăn cấp 50: 45; đứng trong vòng sáng hải tặc: 45-65); sát thương đòn thường.
+    I mana=0,mana_max=0,regen=45;std::uint64_t fed=0;double plain=0;
+    explicit Sim(const std::string& extra="{}",I config_hp=0,bool mage=false){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}}});
         check(bool(schema),"schema thử");w.schema=*schema;m.w=&w;
-        h=g::combat::make_hunter(cave(config_hp),{m});h->set_behavior_config(fixture::behavior(extra));
-        w.bind(59,1000,1000,{},39);start=moved=healed=w.now;
+        h=g::combat::make_hunter(mage?with_spell(cave(config_hp)):cave(config_hp),{m});h->set_behavior_config(fixture::behavior(extra));
+        w.bind(59,1000,1000,{},39,mage?9:0);if(mage)learn_spell();start=moved=healed=w.now;
         old=std::cout.rdbuf(out.rdbuf());
     }
+    void learn_spell(){
+        auto& fields=w.receiver.world.character.role.fields;std::erase_if(fields,[](const auto& x){return x.first==28;});
+        fields.emplace_back(28,s::Value{s::List{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}},s::Value{s::Object{{2,{I(spell)}},{3,{I(7)}}}}}});}
     double spent(I id)const{const auto& c=casts.at(id);return double(c.back()-c.front())/1000;}
     ~Sim(){std::cout.rdbuf(old);}
     void mob(I id,Spot at,double hp,double heal){mobs[id]={at,hp,hp,heal};}
@@ -81,7 +92,9 @@ struct Sim {
         }
     }
     void step(){   // một nhịp như chính tuyến: hỏi lại hunt() mỗi decision_ms khi Hunter không bận
-        world();
+        world();if(!fed)fed=w.now;
+        for(;w.now-fed>=500;fed+=500)mana=std::clamp<I>(mana+regen,0,mana_max);
+        if(mana_max)w.receiver.world.character.role.set(18,mana);
         if(!h->status().busy&&w.now>=asked){asked=w.now+750;if(!ask()){++refused;refusal=h->status().reason;}}
         const Spot was=m.at();
         if(w.tick(*h,50)==c::TickResult::failed)failed=true;
@@ -89,9 +102,10 @@ struct Sim {
         for(;served<w.frames.size();++served){
             if(w.frames[served].command!=45009)continue;
             auto row=s::decode_message(w.schema,"c2_g_use_skill",w.frames[served].body,{1});check(bool(row),"gói đánh");
-            I target=0;for(auto& [tag,v]:*row)if(tag==3)target=std::get<I>(v.data);
+            I target=0,skill=0;for(auto& [tag,v]:*row){if(tag==3)target=std::get<I>(v.data);if(tag==1)skill=std::get<I>(v.data);}
             auto& x=mobs.at(target);casts[target].push_back(w.now);moved=w.now;
-            double hurt=power;if(wild)hurt*=std::uniform_real_distribution<>(0,2)(dice);
+            double hurt=power;if(mana_max){if(skill==spell)mana-=81;else hurt=plain;}
+            if(wild)hurt*=std::uniform_real_distribution<>(0,2)(dice);
             if(const auto n=casts[target].size();n<=script[target].size())hurt=script[target][n-1];
             hurt=std::min(std::floor(hurt),x.hp);x.hp-=hurt;x.dead=x.hp<1;
             w.message(*h,45009,"g2_c_use_skill_result",{{1,{I(19)}}});
@@ -212,6 +226,23 @@ void one_bad_mob(){   // Loại đã hạ được mà một con đánh mãi kh�
     f.script.clear();f.until([&]{return f.mobs[38].dead;},240);
     CHECK(f.mobs[38].dead&&f.count("main-power=REFUSE")==0,"bãi chỉ còn con đó: hết hạn thì thử lại, không đứng mãi");
 }
+// KiemTheMobile#421, ktt6216719, 30/12/2026 13:33: hạ một con 2133, hết nội lực, đánh thường 82 đòn vào con kế trong 2 phút, máu nó vẫn đầy.
+void out_of_mana(){
+    Sim f("{}",0,true);f.power=270;f.plain=8;f.mana=f.mana_max=1370;
+    for(I id=1;id<=2;++id){f.mob(id,{1060,1000},mob_hp,mob_heal);f.until([&]{return f.mobs[id].dead;},120);CHECK(f.mobs[id].dead,"đủ nội lực thì hạ được");}
+    f.mana=0;f.regen=45-65;f.mob(3,{1060,1000},mob_hp,mob_heal);f.mob(4,{1060,3000},mob_hp,mob_heal);
+    f.until([&]{return f.count("main-hunt=SPENT")>0;},120);
+    CHECK(f.count("main-hunt=SPENT monster=418")==1&&f.spent(3)<=32,"hết nội lực, máu quái không giảm: rời chỗ trong khoảng 20 giây");
+    CHECK(f.count("main-power=")==0&&!f.h->too_strong(),"không kết luận quái quá sức");
+    const auto hits=f.casts[3].size();f.regen=45;f.until([&]{return f.mobs[4].dead;},90);
+    CHECK(f.mobs[4].dead&&f.casts[3].size()==hits,"sang bãi khác, nội lực hồi thì đánh bằng chiêu phái");
+    f.until([&]{return f.mobs[3].dead;},300);CHECK(f.mobs[3].dead,"hết hạn thì quay lại hạ con cũ");
+}
+void low_but_winning(){   // Hết nội lực mà đòn thường vẫn hạ được quái: đánh cho xong, không bỏ.
+    Sim f("{}",0,true);f.power=270;f.plain=120;f.mana=f.mana_max=1370;f.mob(1,{1060,1000},mob_hp,mob_heal);f.until([&]{return f.mobs[1].dead;},120);
+    f.mana=f.regen=0;f.mob(2,{1060,1000},mob_hp,mob_heal);f.until([&]{return f.mobs[2].dead;},130);
+    CHECK(f.mobs[2].dead&&f.count("main-hunt=SPENT")==0,"đánh thường vẫn hạ được");
+}
 void bad_in_a_row(){   // Ba con liền không hạ được: bằng chứng lặp lại, từ chối cả loại, và lần đánh thử sau đó dừng sớm như loại chưa hạ được.
     Sim f;f.power=155;warm_up(f,3);f.power=0;
     for(I id=40;id<43;++id){
@@ -255,7 +286,7 @@ int main(){
     std::ostringstream bad;
     for(const auto& [name,run]:std::initializer_list<std::pair<const char*,void(*)()>>{{"corpse",corpse},{"outhealed",outhealed},{"slow",slow},{"breaks",breaks},
         {"elites",elites},{"stronger",stronger},{"mounted",mounted},{"mounted_clock",mounted_clock},
-        {"unlucky",unlucky},{"one_bad_mob",one_bad_mob},{"bad_in_a_row",bad_in_a_row},{"leftover",leftover},{"pirate",pirate},{"other_map",other_map}})
+        {"unlucky",unlucky},{"one_bad_mob",one_bad_mob},{"out_of_mana",out_of_mana},{"low_but_winning",low_but_winning},{"bad_in_a_row",bad_in_a_row},{"leftover",leftover},{"pirate",pirate},{"other_map",other_map}})
         try{run();}catch(const std::exception& e){bad<<"combat-kill-time-sim=FAIL "<<name<<": "<<e.what()<<"\n";}
     if(!bad.str().empty()){std::cerr<<bad.str();return 1;}
     std::cout<<"combat-kill-time-sim=PASS checks="<<checks<<"\n";return 0;

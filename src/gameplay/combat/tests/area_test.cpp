@@ -31,7 +31,7 @@ struct StepMover final : g::Mover {
 };
 // Map 38: quái 2204 ở hai bãi, bãi 0 quanh (300, 300) bán kính 60, bãi 1 quanh (1500, 300). Đòn tay không tầm 140, 48 sát thương.
 struct Field {
-    struct Mob {I hp=0;int x=0,kind=0;};
+    struct Mob {I hp=0;int x=0,kind=0;I code=2204;};
     StepMover m;World w;std::shared_ptr<Data> d=std::make_shared<Data>();std::unique_ptr<g::Hunter> h;std::map<I,Mob> mobs;std::vector<I> hits;std::size_t seen=0;bool last_blow=true;
     explicit Field(int x=300,const std::string& extra=""){
         const auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
@@ -46,7 +46,7 @@ struct Field {
     void show(){
         auto& all=w.receiver.world.population.monsters;all.clear();
         for(const auto& [id,mob]:mobs)if(mob.hp>0)all[id]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{id}},{6,{I(mob.x)}},{7,{I(300)}},{9,{mob.hp}},
-            {11,{I(2204)}},{12,{I(2)}},{17,{I(mob.kind)}}});
+            {11,{mob.code}},{12,{I(2)}},{17,{I(mob.kind)}}});
     }
     void put(I id,I hp,int x,int kind=0){mobs[id]={hp,x,kind};show();}
     bool hunt(int area,bool elite){g::HuntGoal x;x.map=38;x.monster=2204;x.why="train";x.area=area;x.elite=elite;return h->hunt(x);}
@@ -126,10 +126,24 @@ void tally_mine(){
     f.mobs[1].hp=0;f.show();(void)f.run(5);
     check(f.h->tally().normal==0,"người khác kết liễu: không đếm");
 }
+// KiemTheMobile#421, QA 175 30/12/2026: bãi 1 của quái 2133 cách hải tặc 3000 chỉ 440, vòng sáng của nó rút cạn nội lực, bot đứng đánh tới chết.
+void pirate_near(){
+    {   Field f;check(f.hunt(0,false),"nhận");f.put(1,4800,340);(void)f.run(3);check(!f.hits.empty(),"đang đánh");
+        f.mobs[3000]={507800,740,4,3000};f.show();
+        check(f.run(5)==c::TickResult::idle&&!f.h->too_strong()&&!f.h->status().busy,"hải tặc vào tầm: thôi bãi này, không phải quái quá sức");
+        check(f.h->status().reason.find("quái tự đánh 3000 chiếm bãi 0")!=std::string::npos,"lý do: "+f.h->status().reason);
+        check(f.hunt(1,false),"nhận bãi khác");f.mobs.erase(3000);f.put(2,96,1480);(void)f.run(20);check(f.mobs[2].hp==0,"đánh tiếp ở bãi khác");}
+    {   Field f;check(f.hunt(0,false),"nhận");f.mobs[3000]={507800,1000,4,3000};f.put(1,480,340);(void)f.run(20);
+        check(f.mobs[1].hp==0,"hải tặc ngoài tầm 600: đánh như thường");}
+    {   Field f;check(f.hunt(0,false),"nhận");f.d->seeks[3000]=0;f.mobs[3000]={507800,400,4,3000};f.put(1,480,340);(void)f.run(20);
+        check(f.mobs[1].hp==0,"tầm 0 thì không tự đánh ai: ở lại");}
+    {   Field f(1500);check(f.hunt(0,false),"nhận");f.mobs[3000]={507800,1600,4,3000};f.put(1,96,340);(void)f.run(20);
+        check(f.mobs[1].hp==0,"đi ngang qua hải tặc trên đường tới bãi: không tính");}
+}
 } // namespace
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"area",&area},{"lost",&lost},{"elite",&elite},{"held",&held},{"others",&others},{"tally",&tally_mine}})
+    for(auto [name,run]:{std::pair{"area",&area},{"lost",&lost},{"elite",&elite},{"held",&held},{"others",&others},{"tally",&tally_mine},{"pirate_near",&pirate_near}})
         try{run();std::cout<<"hunt-area "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"hunt-area "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cout<<"gameplay-hunt-area checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }

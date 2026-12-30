@@ -15,7 +15,8 @@ import time
 import xml.etree.ElementTree as ET
 
 import skills
-from behavior import RAW, RAW_AFTER, craft_state, farming, follow, mount_need, party, resting, searching, too_strong
+from behavior import (ACTIVITY_TAGS, RAW, RAW_AFTER, activity_notes, chose, craft_state, farming, follow, gifts, mount_need, noted, party, resting,
+                      searching, too_strong)
 
 TICKS = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
@@ -74,21 +75,77 @@ OPERATIONS = {'b1.move': 'đi bộ', 'b1.move.portal': 'qua cổng', 'movement.t
               'b1.loot.take': 'nhặt đồ', 'loot.gather': 'hái vật', 'b4.food.use': 'ăn', 'b1.potion.use': 'uống bình',
               'main.quest.use-item': 'dùng vật phẩm', 'main.quest.turnin': 'trả nhiệm vụ', 'main.quest.complete': 'hoàn thành nhiệm vụ',
               'economy.buy': 'mua', 'main.quest.buy-item': 'mua', 'main.supply.buy-food': 'mua thức ăn', 'economy.sell': 'bán',
-              'economy.equip': 'mặc đồ', 'economy.enhance': 'cường hóa', 'economy.craft': 'chế đồ', 'b1.revive.town': 'hồi sinh về thành'}
+              'economy.equip': 'mặc đồ', 'economy.enhance': 'cường hóa', 'economy.craft': 'chế đồ', 'b1.revive.town': 'hồi sinh về thành',
+              'gift.claim': 'nhận quà hằng ngày'}
 
 
-# Ăn, uống không phải là chơi: bot đứng im vẫn ăn đều (KiemTheMobile#298).
-SELF_CARE = ('b4.food.use', 'b1.potion.use')
+# Ăn, uống, nhận quà không phải là chơi: bot đứng im vẫn làm đều (KiemTheMobile#298, #386).
+SELF_CARE = ('b4.food.use', 'b1.potion.use', 'gift.claim')
 ACTIVITY = re.compile(r'activity=(\S+)(?: (?:reason=(\S+)|bot=(\S+)))?')
+# Các dòng cần để biết bot đang làm hoạt động nào hoặc vì sao chưa làm; worker chỉ ghi khi có thay đổi nên có thể nằm rất xa cuối file.
+ACTIVITY_LINES = re.compile((r'^(?:worker-ready=|bot-session=login-start |activity=|(?:' + '|'.join(ACTIVITY_TAGS) + r')=)[^\n]*').encode(), re.M)
 
 
-def unresolved(db):
-    """{bot: [{'id','operation','status','at'}]} thao tác chưa rõ kết quả, cũ trước."""
-    found = {}
-    for bot, intent, operation, status, at in db.execute(
-            "SELECT bot_id,intent_id,operation,status,at_ms FROM intents WHERE status IN ('pending','indeterminate') ORDER BY at_ms"):
-        found.setdefault(bot, []).append({'id': intent, 'operation': operation, 'status': status, 'at': at})
-    return found
+GIFTS_OFF = {'text': 'Nhận quà hằng ngày đang tắt', 'name': 'Nhận quà hằng ngày', 'until': None}
+
+
+def running_values(db):
+    """{bot: {khóa: {value, origin}}} theo config mà worker báo đã nạp."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='behavior_running'").fetchone():
+        return {}
+    return {row['bot_id']: json.loads(row['values_json']) for row in db.execute('SELECT bot_id,values_json FROM behavior_running')}
+
+
+class Intents:
+    """Số thao tác của từng bot, chỉ đọc các dòng mới của bảng intents: bảng có hàng triệu dòng, đếm lại cả bảng mỗi lần làm mới trang mất vài giây.
+    Bảng chỉ thêm dòng, và BotStore chỉ đổi trạng thái của dòng còn OPEN, nên mỗi lần chỉ cần xem lại các dòng OPEN đã biết và dòng sau `seen`."""
+
+    OPEN = ('pending', 'indeterminate')   # chưa rõ kết quả
+
+    def __init__(self):
+        self.file = None
+        self.forget()
+
+    def forget(self):
+        self.seen, self.open = 0, set()
+        self.settled = {}   # (bot, operation, status) -> số dòng đã có kết quả
+        self.newest, self.played, self.first = {}, {}, {}   # bot -> rowid mới nhất; rowid thao tác chơi mới nhất; at_ms sớm nhất
+
+    def read(self, db, path):
+        """Đọc phần mới. Trả ({(bot, operation, status): n}, {bot: [thao tác chưa rõ kết quả, cũ trước]})."""
+        stat = os.stat(path)
+        top = db.execute('SELECT MAX(rowid) FROM intents').fetchone()[0] or 0
+        if self.file != (stat.st_dev, stat.st_ino) or top < self.seen:   # đổi sang file khác, hoặc trả lại bản sao lưu
+            self.file = (stat.st_dev, stat.st_ino)
+            self.forget()
+        columns = 'SELECT rowid,bot_id,intent_id,operation,status,at_ms FROM intents WHERE rowid'
+        # Đọc xong hết rồi mới ghi vào sổ: DB bận giữa chừng thì lần sau đọc lại từ đầu, không đếm hai lần.
+        known = [db.execute(columns + '=?', (row,)).fetchone() for row in sorted(self.open)]
+        known += db.execute(columns + ">? AND rowid<=? AND status IN ('pending','indeterminate')", (self.seen, top)).fetchall()
+        fresh = db.execute('SELECT bot_id,operation,status,COUNT(*) AS n,MAX(rowid) AS last,MIN(at_ms) AS first FROM intents '
+                           'WHERE rowid>? AND rowid<=? GROUP BY 1,2,3', (self.seen, top)).fetchall()
+        still, waiting, left = set(), {}, {}
+        for r in fresh:
+            bot = r['bot_id']
+            self.newest[bot] = max(self.newest.get(bot, 0), r['last'])
+            self.first[bot] = min(self.first.get(bot, r['first']), r['first'])
+            if r['operation'] not in SELF_CARE:
+                self.played[bot] = max(self.played.get(bot, 0), r['last'])
+            if r['status'] not in self.OPEN:
+                key = (bot, r['operation'], r['status'])
+                self.settled[key] = self.settled.get(key, 0) + r['n']
+        for r in known:
+            key = (r['bot_id'], r['operation'], r['status'])
+            if r['status'] in self.OPEN:
+                still.add(r['rowid'])
+                waiting[key] = waiting.get(key, 0) + 1
+                left.setdefault(r['bot_id'], []).append({'id': r['intent_id'], 'operation': r['operation'], 'status': r['status'], 'at': r['at_ms']})
+            else:
+                self.settled[key] = self.settled.get(key, 0) + 1
+        self.seen, self.open = top, still
+        for actions in left.values():
+            actions.sort(key=lambda action: action['at'])
+        return {**self.settled, **waiting}, left
 
 
 def describe(actions):
@@ -150,6 +207,8 @@ class Log:
         self.power, self.activity = {}, {}   # bot -> quái quá sức theo nhiệm vụ; bot -> việc đang làm, có đang hết việc vì quá sức không (#298)
         self.party = {}   # bot -> chuyến đi hạ trùm cùng đội (#318)
         self.rest = {}   # bot -> nghỉ ở thành vì chết nhiều, tới lúc nào (#308)
+        self.notes = {}   # bot -> hoạt động -> đang làm gì hoặc vì sao chưa đi (#386)
+        self.gifts = {}   # bot -> trang quà hằng ngày -> câu cho người đọc (#386)
         self.train = {}   # bot -> đang farm ở đâu, bình hôm nay (#331)
         self.skills = {}   # bot -> bảng kỹ năng gần nhất, giữ cả khi bot đã thoát (KiemTheMobile#340)
         self.skills_sought = set()   # bot đã tìm trong phần đầu file
@@ -186,12 +245,38 @@ class Log:
         if skip:
             self.unread = start + len(chunks[0]) + 1 if chunks else self.offset   # gồm cả dòng bị cắt đôi, đã bỏ
             self.start = self.unread
+            if not any(raw.startswith(b'worker-ready=') for raw in chunks):
+                for raw in earlier_activity(self.path, self.unread):
+                    self.acted(raw)
         for raw in chunks[1 if skip else 0:]:
             self.line(raw[:LINE_LIMIT].decode('utf-8', 'replace').rstrip('\r'))
         if skip and self.viewer_port is None:
             # Worker chạy lâu: dòng viewer-port nằm trước phần đuôi vừa đọc (vd. dashboard khởi động lại).
             self.viewer_port = earlier_viewer_port(self.path, start)
         self.live = True
+
+    def acted(self, text, owner=None):
+        """Một dòng log nói về hoạt động của bot. Dòng đọc bù từ phần đầu file còn nguyên đuôi giờ và bot nên không có owner."""
+        for secret in self.secrets:
+            text = text.replace(secret, '***')
+        stamp = STAMP.search(text)
+        if stamp:
+            owner, text = stamp[2], text[:stamp.start()]
+        match = SESSION_START.match(text)
+        if match:
+            self.activity.pop(match[1], None)
+            self.notes.pop(match[1], None)
+            return
+        match = ACTIVITY.match(text)
+        if match and (owner or match[3]):
+            who, (chosen, why, _) = owner or match[3], match.groups()
+            before, was_stuck = self.activity.get(who, ('', False))
+            # Worker ghi "activity=none" ngay sau dòng có lý do của bộ não: vẫn là một lần hết việc.
+            self.activity[who] = (chosen, chosen == 'none' and (why == 'too-strong' or was_stuck))
+            if chosen != before:   # mỗi lần đổi có hai dòng, của bộ não rồi của worker
+                self.notes[who] = chose(self.notes.get(who, {}), chosen)
+        elif owner:
+            self.notes[owner] = noted(self.notes.get(owner, {}), text, self.activity.get(owner, ('', False))[0])
 
     def line(self, text):
         for secret in self.secrets:
@@ -226,7 +311,7 @@ class Log:
             self.rest.pop(match[1], None)
             self.train.pop(match[1], None)
             self.craft.pop(match[1], None)
-            self.activity.pop(match[1], None)
+            self.gifts.pop(match[1], None)
         if owner:
             if text.startswith('main-mount='):
                 self.mount[owner] = mount_need(text)
@@ -244,6 +329,8 @@ class Log:
                 found = skills.state(text)
                 if found:
                     self.skills[owner] = {**found, 'at': int(at * 1000)}
+            if text.startswith('gift=STATE'):
+                self.gifts[owner] = gifts(self.gifts.get(owner), text, int(at * 1000))
             if text.startswith('train='):
                 self.train[owner] = farming(self.train.get(owner), text)
             about, search = searching(text)
@@ -265,12 +352,7 @@ class Log:
             trip = party(self.party.get(owner, {}), text)
             if trip is not None:
                 self.party[owner] = {**trip, 'since': int(at * 1000)} if trip else {}
-        match = ACTIVITY.match(text)
-        if match and (owner or match[3]):
-            who, (chosen, why, _) = owner or match[3], match.groups()
-            # Worker ghi "activity=none" ngay sau dòng có lý do của bộ não: vẫn là một lần hết việc.
-            stuck = chosen == 'none' and (why == 'too-strong' or self.activity.get(who, ('', False))[1])
-            self.activity[who] = (chosen, stuck)
+        self.acted(text, owner)
         match = SESSION_END.match(text)
         if match:
             self.ended[match[1]] = {'cause': match[2], 'code': int(match[3]), 'reason': match[4]}
@@ -345,6 +427,30 @@ def earlier_viewer_port(path, end, chunk=1 << 20):
     except OSError:
         pass
     return None
+
+
+def earlier_activity(path, end, chunk=1 << 20):
+    """Các dòng ACTIVITY_LINES trước `end` của lượt worker đang chạy (tính từ worker-ready= gần nhất), theo thứ tự trong file."""
+    found = []
+    try:
+        with path.open('rb') as stream:
+            tail = b''
+            while end > 0:
+                begin = max(0, end - chunk)
+                stream.seek(begin)
+                block = stream.read(end - begin) + tail
+                first = block.find(b'\n') + 1 if begin > 0 else 0   # dòng đầu khối có thể bị cắt, để khối sau
+                tail = block[:first] if first else block[:LINE_LIMIT] if begin > 0 else b''
+                if first or begin == 0:
+                    lines = ACTIVITY_LINES.findall(block, first)
+                    fresh = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith(b'worker-ready=')), None)
+                    found.append(lines[fresh or 0:])
+                    if fresh is not None:
+                        break
+                end = begin
+    except OSError:
+        pass
+    return [raw[:LINE_LIMIT].decode('utf-8', 'replace').rstrip('\r') for lines in reversed(found) for raw in lines]
 
 
 def earlier_maps(path, end, bots, chunk=1 << 20):
@@ -440,6 +546,7 @@ class Source:
         self.idle_seconds = idle_seconds
         self.cpu = {}
         self.lock = threading.Lock()
+        self.intents = Intents()
         self.cached = None
         self.cached_at = 0
 
@@ -494,19 +601,17 @@ class Source:
             rows = db.execute(
                 'SELECT b.*,l.worker AS owner,COALESCE(l.expires,0) AS expires FROM bots b '
                 'LEFT JOIN leases l ON l.bot_id=b.id ORDER BY b.id').fetchall()
-            totals, newest, played = {}, {}, {}
-            for r in db.execute('SELECT bot_id,operation,status,COUNT(*) AS n,MAX(rowid) AS last FROM intents GROUP BY 1,2,3'):
-                totals.setdefault(r['bot_id'], {}).setdefault(r['operation'], {})[r['status']] = r['n']
-                newest[r['bot_id']] = max(newest.get(r['bot_id'], 0), r['last'])
-                if r['operation'] not in SELF_CARE:
-                    played[r['bot_id']] = max(played.get(r['bot_id'], 0), r['last'])
+            counted, left = self.intents.read(db, self.database)
+            totals, newest, played = {}, self.intents.newest, self.intents.played
+            for (bot, operation, status), n in counted.items():
+                totals.setdefault(bot, {}).setdefault(operation, {})[status] = n
             intents = {bot: db.execute('SELECT * FROM intents WHERE rowid=?', (row,)).fetchone()
                        for bot, row in newest.items()}
             # Thao tác chơi gần nhất; chưa từng chơi mà chỉ ăn, uống thì tính từ lần ăn, uống đầu tiên.
             played = {bot: db.execute('SELECT at_ms FROM intents WHERE rowid=?', (played[bot],)).fetchone()[0] if bot in played else
-                      db.execute('SELECT MIN(at_ms) FROM intents WHERE bot_id=?', (bot,)).fetchone()[0] for bot in newest}
+                      self.intents.first[bot] for bot in newest}
             traced = self.traced(db, rows)
-            left = unresolved(db)
+            running = running_values(db)
             settled = {}
             for bot, row in newest.items():
                 # The newest receipts; a pending action has none yet.
@@ -549,6 +654,9 @@ class Source:
             item['control_last'] = worker.control_last.get(bot)
             item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
             item['craft'] = worker.craft.get(bot) if item['state'] == 'online' else None
+            # Tắt khóa thì bot thôi ghi gift=STATE, câu cũ không còn đúng (#386).
+            item['gifts'] = [] if item['state'] != 'online' else [GIFTS_OFF] if running.get(bot, {}).get('gift_claim', {}).get('value') is False else list((worker.gifts.get(bot) or {}).values())
+            item['activities'] = activity_notes(worker.notes.get(bot, {}), running.get(bot, {})) if item['state'] == 'online' else []
             power = [v for v in worker.power.get(bot, {}).values() if v['shown']] if item['state'] == 'online' else []
             chosen, stuck = worker.activity.get(bot, ('', False))
             # Quái quá sức: các câu cho người đọc, từ lúc nào; waiting là không còn việc nào khác, đang đứng ở thành chờ người quyết.
