@@ -225,6 +225,16 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 - Đang trong lượt (kể cả đứng ở khu chờ) thì không chọn hoạt động khác, không cho Outfitter lượt.
   Sống sót, nhặt đồ vẫn chen được, trừ lúc hoạt động đang chờ server trả lời. Trong ải và khu chờ thì từ chối mọi lần đi mua, vì không có đường ra tiệm.
 
+## Du Long Các (contract KiemTheMobile#389)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+
+- Dựng `activities::make_you_long`, có trong mọi danh sách như Tiêu Dao Cốc nhưng không có `Squad` riêng và không bao giờ có hẹn.
+- Đổi map do server và luật "không đi mua khi ở trong phụ bản": dùng lại đúng phần của Tiêu Dao Cốc.
+- Hoạt động khác có `meeting(io)` trong lúc `you_long` đang bận: gọi `set_active(false)` cho nó. Nó đánh nốt trận, nhận thưởng rồi ra, chậm nhất 6 phút. Giờ hẹn Hải Tặc, Tiêu Dao Cốc,
+  hạ trùm dài 10 phút nên vẫn kịp nếu đường không xa.
+- `judge_intent`: `you_long.talk`, `you_long.fight`, `you_long.award`, `you_long.map` hết hiệu lực cùng phiên, như `xoyo.*`.
+
 ## Bí Cảnh (contract KiemTheMobile#392)
 
 Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
@@ -307,6 +317,13 @@ chọn 1) không xét chế độ PK. Server chỉ từ chối hồi sinh tại 
 
 Tiêu chí xong: `gameplay_control_criteria`.
 
+## Nhận quà hằng ngày (contract KiemTheMobile#386)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não dựng `activities::make_gifts()`, thay được qua `brain_detail::Children::gifts`; có trong `all()` và `busy_except`.
+Mỗi nhịp tick nó ngay sau `clan`, trước phần đi theo đội trưởng và Outfitter, **chỉ khi không con nào khác bận** và không ở giữa một lượt của Outfitter; trả `idle` thì đi
+tiếp. Nó không nằm trong `activity_order`. Ca thử của bộ não do PR cài đặt viết: đang đánh, đang đi, đang mở tiệm thì không tick; rảnh thì tick; trả `idle` thì hoạt động
+vẫn chạy trong cùng nhịp.
+
 ## Trí nhớ qua lần khởi động lại (contract KiemTheMobile#363)
 
 Luật nhớ gì, khi nào quên: `quest/AGENTS.md`, mục cùng tên. Đọc, ghi kho: `src/worker/AGENTS.md`. Bộ não chỉ gom và chia, không hiểu nội dung và không biết kho:
@@ -352,6 +369,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `army.turnin`, `army.cancel`, `pirate.turnin`, `pirate.cancel` | Danh sách nhiệm vụ đang làm; server không báo nhiệm vụ ngày đã xong | Server từ chối vì nhiệm vụ không còn | `task` không còn đang làm | `task` còn đang làm | `task` là 0 |
 | `build.join_faction` | Phái | Server từ chối vào hai lần | Phái bằng `faction` | Phái = 0 | Phái khác |
 | `build.potential`, `build.skills` | Builder hỏi lại điểm còn trước mỗi lần cộng | Server chỉ cho cộng số điểm còn | | Luôn luôn | |
+| `gift.claim` (KiemTheMobile#386) | Hỏi lại trang quà trong phiên | Server nhớ mốc đã nhận và từ chối | | Luôn luôn | |
 | `mount.toggle` | Đang cưỡi hay không (thẻ 54), mốc 15 giây về 0 | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
 | `b6.party`, `b6.clan` | Tổ đội, gia tộc hỏi lại trong phiên | Không | | Luôn luôn | |
 
