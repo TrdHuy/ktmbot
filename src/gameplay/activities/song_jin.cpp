@@ -159,7 +159,7 @@ class SongJin final : public Activity {
     // Trận đang báo danh hoặc vừa mở, tính ra một số duy nhất; -1 là không có.
     [[nodiscard]] std::int64_t slot(const contracts::SongJinDef& def, std::uint64_t now) const {
         const auto at = server_ms_ + std::int64_t(now - server_at_), day = at / kDayMs;
-        const auto open = song_jin_slot(def, int((day + 3) % 7) + 1, at % kDayMs);   // 1/1/1970 là thứ Năm
+        const auto open = song_jin_slot(def, int(day % 7) + 1, at % kDayMs);   // SCClientHeart.Ticks tính từ 1/1/0001, là thứ Hai
         return open ? day * kDayMs + *open : -1;
     }
     static int free_slots(const GameIo& io) {
