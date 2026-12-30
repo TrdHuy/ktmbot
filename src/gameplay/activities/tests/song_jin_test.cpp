@@ -179,9 +179,22 @@ void silence(){
     check(!m.duel.open,"mất kết nối: thôi đánh");
 }
 }
+// Trận thật 30/12: tâm cổng phe Kim ở map 1641 nằm trên ô bị chặn, bot đứng trong trại hết trận.
+void blocked_spots(){
+    Rig r;auto& field=r.d->base.maps[kField];
+    const auto shut=[&](int px,int py){field.walkable[std::size_t(px/20)*32+std::size_t(py/20)]=0;};
+    const auto open=[&](c::Point p){return field.walkable[std::size_t(p.x/20)*32+std::size_t(p.y/20)]==1;};
+    shut(550,600);shut(400,400);
+    r.enter(600,600,20);r.d->defs[0].foes={{2509,{400,400},10,false,0}};r.fighting(2600);(void)r.tick(2);
+    check(!r.mover.goals.empty()&&open(r.mover.goals.back().at)&&std::hypot(r.mover.goals.back().at.x-550,r.mover.goals.back().at.y-600)<30,
+        "tâm cổng bị chặn thì tới ô đi được trong tầm cổng");
+    Rig q;q.d->base.maps[kField].walkable=field.walkable;q.enter(150,350,10);q.fighting(2000,1000);(void)q.tick(2);
+    check(!q.duel.goals.empty()&&open(q.duel.goals.back().hold)&&std::hypot(q.duel.goals.back().hold.x-400,q.duel.goals.back().hold.y-400)<30,
+        "chỗ quái bị chặn thì đứng ở ô đi được bên cạnh");
+}
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"switched-off",&switched_off},{"silence",&silence}})
+    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"switched-off",&switched_off},{"silence",&silence},{"blocked-spots",&blocked_spots}})
         try{run();std::cerr<<"song-jin "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"song-jin "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"song-jin checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }
