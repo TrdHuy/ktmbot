@@ -52,6 +52,7 @@ public:
 private:
     void forget_all();
     void sample(KillSample s);
+    void quick(KillSample so_far,int hits);
     void note(const Fight& f,std::uint64_t fought,std::int64_t hp);
     void add(Fight& f,std::uint64_t fought,std::int64_t hp,std::uint64_t now);
     KillRule rule_;std::string order_;std::optional<PowerMark> mark_;

@@ -265,7 +265,7 @@ Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max
   thì cộng dồn tiếp (đòn trượt vào nó cũng là đang đánh nó, #276), nên nghỉ giữa chừng không làm mới được 2 phút. Tốc độ thì đo lại từ sau khoảng nghỉ.
 - Con hạ xong được ghi vào danh sách mẫu nếu có ít nhất 5 đòn trúng và dài hơn 3 giây. `loss_rate` lấy 10 con gần nhất, cần ít nhất 3 con.
 - Con hạ nhanh hơn thế thì cộng dồn, đủ 5 đòn và hơn 3 giây mới thành một mẫu. Đòn cuối không tính, vì thường thừa sát thương và làm số đo thấp giả. Trước đó bot mạnh
-  không bao giờ có số đo nên không đi Bí Cảnh (QA 175, 30/12/2026: hạ 126 con vẫn báo "chưa đo được sức đánh"). Con chết trong một hai đòn vẫn không cho số đo.
+  không bao giờ có số đo nên không đi Bí Cảnh (QA 175, 30/12/2026: hạ 126 con vẫn báo "chưa đo được sức đánh"). Con chết vì đạn, độc của đòn trước hoặc không rõ đòn nào cũng được tính. Con chết trong một hai đòn vẫn không cho số đo.
 - `power_mark` đổi (lên cấp, đổi đồ, cường hóa, học chiêu) hoặc `hunt_skill_order` đổi thì xóa danh sách mẫu, đồng hồ và các lần từ chối.
 
 **Trước khi đánh.** `kill_need_ms(máu, loss_rate)` rồi `may_start`.

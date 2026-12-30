@@ -1520,6 +1520,8 @@ class BasicHunter final : public Hunter {
         const auto cast_at=p.hit.ack_at().value_or(now);
         cooldowns_[p.skill].sent(cast_at,basic_attack_action_gap_ms());cast_at_[p.skill]=cast_at;
         action_until_=std::max(action_until_,cast_at+basic_attack_action_gap_ms());
+        // Chiêu trúng nhiều lần thường chết theo đường này: đồng hồ hạ quái vẫn phải biết con đó đã chết (KiemTheMobile#392).
+        if(state=="dead"&&goal_&&!goal_->special)clock().hit(p.actor,p.map,goal_->monster,0,0,now,false);
         if(state!="alive"){target_.confirmed_dead(p.attack.target,view.session);end_fight();}
         meter_.closed(p.actor,0);
         pending_.reset();next_=now+decision_ms();last_block_.clear();
