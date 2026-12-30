@@ -16,6 +16,22 @@
     "build_tools": "~/android-sdk/build-tools/36.1.0",
     "keep": 20
   },
+  "agents": {
+    "claude_dir": "~/.claude",
+    "project_dir": "~/project",
+    "rule_files": ["~/project/AGENTS.md"],
+    "memory_dir": "~/.claude/projects/-home-me-project/memory",
+    "transcripts_dir": "~/.claude/projects/-home-me-project",
+    "board": "agents/board.sqlite",
+    "push_key": "agents/push-key.pem",
+    "repos": ["me/project", "me/app"],
+    "self_merge_repos": ["me/app"],
+    "generated": {"branch_prefix": "ci/", "source_repo": "me/project"},
+    "tickets_repo": "me/project",
+    "project_number": 1,
+    "owner_github": "me",
+    "owner_login": "me@example.com"
+  },
   "clusters": [
     {
       "id": "qa",
