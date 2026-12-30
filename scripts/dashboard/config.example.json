@@ -32,7 +32,9 @@
     "tickets_repo": "me/project",
     "project_number": 1,
     "owner_github": "me",
-    "owner_login": "me@example.com"
+    "owner_login": "me@example.com",
+    "owner_networks": ["192.168.1.0/24"],
+    "owner_url": "https://host.tailnet.ts.net/agents"
   },
   "clusters": [
     {

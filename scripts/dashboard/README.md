@@ -437,7 +437,12 @@ CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản clie
 
 **Quyền của Owner**
 
-Đăng, dừng thông báo và đăng ký nhận báo chỉ làm được khi đủ các điều kiện: request do `tailscaled` chuyển tới qua `tailscale serve`, tài khoản Tailscale đúng `owner_login`, và không xuất phát từ chính máy chạy dashboard. Vì vậy tiến trình trên máy này không giả danh Owner qua trang được. Tiến trình cùng tài khoản Linux vẫn sửa được thẳng file dữ liệu, dashboard không ngăn được điều đó.
+Đăng thông báo, trả lời agent và đăng ký nhận báo chỉ làm được theo một trong hai đường:
+
+- Máy trong `owner_networks` mở thẳng dashboard bằng HTTPS, trừ chính máy chạy dashboard. Trang không có đăng nhập, nên mọi máy trong mạng đó đều được coi là Owner; bỏ khóa này thì LAN chỉ còn để xem.
+- Thiết bị Tailscale, khi đủ các điều kiện: request do `tailscaled` chuyển tới qua `tailscale serve`, tài khoản Tailscale đúng `owner_login`, và không xuất phát từ chính máy chạy dashboard.
+
+Địa chỉ khác chỉ để xem, trang hiện link `owner_url`. Vì vậy tiến trình trên máy này không giả danh Owner qua trang được. Tiến trình cùng tài khoản Linux vẫn sửa được thẳng file dữ liệu, dashboard không ngăn được điều đó.
 
 Approve do trình duyệt gọi thẳng `api.github.com` với `commit_id` của bản đang hiện. Token nằm trong bộ nhớ của trình duyệt theo địa chỉ trang, không gửi về dashboard. Mã JavaScript do dashboard phục vụ vẫn đọc được token, nên chỉ dùng fine-grained token có quyền Pull requests.
 

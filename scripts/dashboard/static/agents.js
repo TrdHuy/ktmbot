@@ -212,7 +212,7 @@ function viewNews() {
     };
     write = section('Đăng thông báo', null, el('div', {className: 'form'}, text, el('div', {className: 'bar'}, el('label', {}, 'Hiệu lực', hours), el('label', {}, pin, 'Ghim'), send),
       empty('Mọi agent phải làm theo. Phiên đang chạy dở nhận ở lượt kế tiếp; việc gấp thì nhắn thẳng phiên đó.')));
-  } else write = section('Đăng thông báo', null, empty('Chỉ điện thoại, máy tính của anh mở qua địa chỉ HTTPS của Tailscale mới đăng được. Ở đây chỉ xem.'));
+  } else write = section('Đăng thông báo', null, empty('Địa chỉ này chỉ để xem, không đăng được.'));
   return [write, section('Đang có hiệu lực', active.length, active.length ? active.map(noticeItem) : empty('Chưa có tin nào.')), folded('Tin cũ', old.map(noticeItem)),
     folded('Tin anh đã gửi riêng', state.replies.map(r => el('div', {className: 'item'}, el('h3', {}, r.name), r.question && el('p', {className: 'question text'}, r.question), replyState(r))))];
 }
@@ -237,7 +237,7 @@ function viewRule() {
 
 // Cài đặt trên từng máy: token GitHub và thông báo.
 function viewSetup() {
-  if (!state.owner) return [section('Cài đặt', null, empty('Mở trang bằng địa chỉ HTTPS của Tailscale trên thiết bị của anh để bật approve và thông báo.'))];
+  if (!state.owner) return [section('Cài đặt', null, empty('Địa chỉ này chỉ để xem, nên không bật được approve và thông báo.'))];
   const saved = localStorage.getItem(TOKEN), field = el('input', {type: 'password', placeholder: 'github_pat_…', autocomplete: 'off', ariaLabel: 'Token GitHub'});
   const save = el('button', {className: 'primary'}, 'Lưu và kiểm tra');
   save.onclick = async () => {
@@ -333,6 +333,8 @@ async function refresh(force) {
   const notes = [errors.length && `Chưa lấy được số liệu mới từ GitHub: ${errors.join(', ')}. Phần đó đang là số liệu cũ.`,
     data.truncated.length && `Có hơn 50 PR đang mở ở ${data.truncated.map(short).join(', ')}, trang chỉ hiện 50 PR mới nhất.`].filter(Boolean);
   $('problems').replaceChildren(...notes.map(n => el('p', {}, n)));
+  $('readonly').hidden = data.owner;
+  if (!data.owner) $('readonly').replaceChildren('Địa chỉ này chỉ để xem. ', data.owner_url ? link('Mở trang này để trả lời và approve', data.owner_url) : '');
   draw(force);
 }
 function fresh() {
