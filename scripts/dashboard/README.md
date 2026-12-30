@@ -474,6 +474,10 @@ python3 -I board.py --config <config.json> report --pr ktmbot#262 --ticket 389 \
 - `review.py` ghép báo cáo với GitHub. PR còn mở hay không, CI, và thứ tự xếp chồng (nhánh gốc) lấy từ GitHub; báo cáo khác thì trang ghi cảnh báo. Merge một PR thì việc nó chặn tự được gỡ.
 - Hook `UserPromptSubmit` nhắc phiên có PR chưa báo cáo hoặc báo cáo cũ. Hook `Stop` (cùng lệnh, giữ `|| true`) cho phiên làm thêm một lượt để nộp, mỗi PR một lần trong 6 giờ. PR nháp không bị nhắc.
 
+**Agent biết PR đã được approve**
+
+Owner approve trên trang hay trên GitHub đều được: lượt lấy GitHub kế tiếp (2 phút) thấy approve đúng commit mới nhất thì xếp một tin tự động cho phiên mở PR. Phiên đang nghỉ được gọi dậy, phiên đang bận nhận ở lượt kế tiếp, phiên đang hỏi Owner thì chờ Owner trả lời xong. Trang ghi "Anh đã approve" kèm việc agent đã được báo chưa. Đẩy commit mới sau approve thì PR quay lại bảng với chữ "Duyệt lại".
+
 **Trả lời agent**
 
 Đặt `claude` trỏ tới lệnh Claude Code thì Owner trả lời được câu hỏi và nhắn riêng cho từng phiên chạy nền (KiemTheMobile#418). Điều kiện về thiết bị giống phần đăng thông báo. Câu trả lời có hiệu lực như Owner gõ vào phiên.

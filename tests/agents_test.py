@@ -425,6 +425,31 @@ class Answer(Case):
             self.agents.deliver()
         self.assertEqual((self.last()[0], self.calls('stop')), ('failed', [['stop', 'deadbeef']]))
 
+    def approve(self):
+        self.agents.poll_sessions()
+        for change in ({}, {'latestReviews': approval(HEAD)}):
+            self.github(pulls={'goi': [node(1, **change), node(2, **change)]})
+            self.agents.poll_github()
+
+    def test_approval_wakes_the_session_once(self):
+        self.job(SID, children=[{'kind': 'pr', 'href': f'https://github.com/me/goi/pull/{n}'} for n in (1, 2)])
+        self.approve(), self.agents.poll_github()
+        self.assertEqual(self.agents.state(True)['pulls'][0]['told']['state'], 'queued')
+        self.agents.reply(SID, None, 'Owner vẫn nhắn được')
+        self.agents.board.move_reply(2, 'queued', 'delivered')
+        self.agents.deliver(), self.agents.deliver()
+        sent = self.calls('--bg')
+        self.assertEqual((len(sent), 'goi#1' in sent[0][-1], 'goi#2' in sent[0][-1], 'Tin tự động' in sent[0][-1]), (1, True, True, True))
+        state = self.agents.state(True)
+        self.assertEqual((state['pulls'][0]['told']['state'], [r['text'] for r in state['replies']]), ('delivered', ['Owner vẫn nhắn được']))
+        self.assertNotIn('told', self.agents.state(False)['pulls'][0])
+
+    def test_approval_waits_while_the_session_asks_the_owner(self):
+        self.ask(children=[{'kind': 'pr', 'href': 'https://github.com/me/goi/pull/1'}])
+        self.approve(), self.agents.deliver()
+        self.assertEqual((self.last()[0], self.calls('--bg')), ('queued', []))
+        self.agents.reply(SID, 'A hay B?', 'A')                   # tin tự báo không chặn Owner trả lời
+
     def test_restart_while_sending_does_not_send_twice(self):
         self.agents.reply(SID, None, 'A')
         self.agents.board.move_reply(1, 'queued', 'sending')
