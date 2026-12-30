@@ -96,13 +96,56 @@ def running_values(db):
     return {row['bot_id']: json.loads(row['values_json']) for row in db.execute('SELECT bot_id,values_json FROM behavior_running')}
 
 
-def unresolved(db):
-    """{bot: [{'id','operation','status','at'}]} thao tác chưa rõ kết quả, cũ trước."""
-    found = {}
-    for bot, intent, operation, status, at in db.execute(
-            "SELECT bot_id,intent_id,operation,status,at_ms FROM intents WHERE status IN ('pending','indeterminate') ORDER BY at_ms"):
-        found.setdefault(bot, []).append({'id': intent, 'operation': operation, 'status': status, 'at': at})
-    return found
+class Intents:
+    """Số thao tác của từng bot, chỉ đọc các dòng mới của bảng intents: bảng có hàng triệu dòng, đếm lại cả bảng mỗi lần làm mới trang mất vài giây.
+    Bảng chỉ thêm dòng, và BotStore chỉ đổi trạng thái của dòng còn OPEN, nên mỗi lần chỉ cần xem lại các dòng OPEN đã biết và dòng sau `seen`."""
+
+    OPEN = ('pending', 'indeterminate')   # chưa rõ kết quả
+
+    def __init__(self):
+        self.file = None
+        self.forget()
+
+    def forget(self):
+        self.seen, self.open = 0, set()
+        self.settled = {}   # (bot, operation, status) -> số dòng đã có kết quả
+        self.newest, self.played, self.first = {}, {}, {}   # bot -> rowid mới nhất; rowid thao tác chơi mới nhất; at_ms sớm nhất
+
+    def read(self, db, path):
+        """Đọc phần mới. Trả ({(bot, operation, status): n}, {bot: [thao tác chưa rõ kết quả, cũ trước]})."""
+        stat = os.stat(path)
+        top = db.execute('SELECT MAX(rowid) FROM intents').fetchone()[0] or 0
+        if self.file != (stat.st_dev, stat.st_ino) or top < self.seen:   # đổi sang file khác, hoặc trả lại bản sao lưu
+            self.file = (stat.st_dev, stat.st_ino)
+            self.forget()
+        columns = 'SELECT rowid,bot_id,intent_id,operation,status,at_ms FROM intents WHERE rowid'
+        # Đọc xong hết rồi mới ghi vào sổ: DB bận giữa chừng thì lần sau đọc lại từ đầu, không đếm hai lần.
+        known = [db.execute(columns + '=?', (row,)).fetchone() for row in sorted(self.open)]
+        known += db.execute(columns + ">? AND rowid<=? AND status IN ('pending','indeterminate')", (self.seen, top)).fetchall()
+        fresh = db.execute('SELECT bot_id,operation,status,COUNT(*) AS n,MAX(rowid) AS last,MIN(at_ms) AS first FROM intents '
+                           'WHERE rowid>? AND rowid<=? GROUP BY 1,2,3', (self.seen, top)).fetchall()
+        still, waiting, left = set(), {}, {}
+        for r in fresh:
+            bot = r['bot_id']
+            self.newest[bot] = max(self.newest.get(bot, 0), r['last'])
+            self.first[bot] = min(self.first.get(bot, r['first']), r['first'])
+            if r['operation'] not in SELF_CARE:
+                self.played[bot] = max(self.played.get(bot, 0), r['last'])
+            if r['status'] not in self.OPEN:
+                key = (bot, r['operation'], r['status'])
+                self.settled[key] = self.settled.get(key, 0) + r['n']
+        for r in known:
+            key = (r['bot_id'], r['operation'], r['status'])
+            if r['status'] in self.OPEN:
+                still.add(r['rowid'])
+                waiting[key] = waiting.get(key, 0) + 1
+                left.setdefault(r['bot_id'], []).append({'id': r['intent_id'], 'operation': r['operation'], 'status': r['status'], 'at': r['at_ms']})
+            else:
+                self.settled[key] = self.settled.get(key, 0) + 1
+        self.seen, self.open = top, still
+        for actions in left.values():
+            actions.sort(key=lambda action: action['at'])
+        return {**self.settled, **waiting}, left
 
 
 def describe(actions):
@@ -503,6 +546,7 @@ class Source:
         self.idle_seconds = idle_seconds
         self.cpu = {}
         self.lock = threading.Lock()
+        self.intents = Intents()
         self.cached = None
         self.cached_at = 0
 
@@ -557,19 +601,16 @@ class Source:
             rows = db.execute(
                 'SELECT b.*,l.worker AS owner,COALESCE(l.expires,0) AS expires FROM bots b '
                 'LEFT JOIN leases l ON l.bot_id=b.id ORDER BY b.id').fetchall()
-            totals, newest, played = {}, {}, {}
-            for r in db.execute('SELECT bot_id,operation,status,COUNT(*) AS n,MAX(rowid) AS last FROM intents GROUP BY 1,2,3'):
-                totals.setdefault(r['bot_id'], {}).setdefault(r['operation'], {})[r['status']] = r['n']
-                newest[r['bot_id']] = max(newest.get(r['bot_id'], 0), r['last'])
-                if r['operation'] not in SELF_CARE:
-                    played[r['bot_id']] = max(played.get(r['bot_id'], 0), r['last'])
+            counted, left = self.intents.read(db, self.database)
+            totals, newest, played = {}, self.intents.newest, self.intents.played
+            for (bot, operation, status), n in counted.items():
+                totals.setdefault(bot, {}).setdefault(operation, {})[status] = n
             intents = {bot: db.execute('SELECT * FROM intents WHERE rowid=?', (row,)).fetchone()
                        for bot, row in newest.items()}
             # Thao tác chơi gần nhất; chưa từng chơi mà chỉ ăn, uống thì tính từ lần ăn, uống đầu tiên.
             played = {bot: db.execute('SELECT at_ms FROM intents WHERE rowid=?', (played[bot],)).fetchone()[0] if bot in played else
-                      db.execute('SELECT MIN(at_ms) FROM intents WHERE bot_id=?', (bot,)).fetchone()[0] for bot in newest}
+                      self.intents.first[bot] for bot in newest}
             traced = self.traced(db, rows)
-            left = unresolved(db)
             running = running_values(db)
             settled = {}
             for bot, row in newest.items():

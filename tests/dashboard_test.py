@@ -544,6 +544,24 @@ class SourceTest(unittest.TestCase):
         self.assertIn('${g.name}, chờ thêm ${duration(', page)
         self.assertIn("'gift.claim': 'Nhận quà hằng ngày'", page)
 
+    def test_counts_read_only_new_intents(self):
+        # Bảng thao tác có hàng triệu dòng: mỗi lần làm mới chỉ đọc dòng mới và dòng chưa rõ kết quả, số đếm vẫn bằng đếm cả bảng.
+        add_bot(self.db, 'a', 11)
+        for i in range(5):
+            add_intent(self.db, 'a', f'x{i}', 'b1.combat.cast', 'task=1', 'confirmed')
+        add_intent(self.db, 'a', 'wait', 'b1.combat.cast', 'task=1', 'pending')
+        self.db.commit()
+        hits = lambda: self.bot('a')['counts']['hits']
+        self.assertEqual((hits(), hits()), (5, 5))
+        self.db.execute("UPDATE intents SET status='confirmed' WHERE intent_id='wait'")
+        add_intent(self.db, 'a', 'loot', 'b1.loot.take', 'task=1', 'confirmed')
+        self.db.commit()
+        self.assertEqual((hits(), self.bot('a')['counts']['loot'], hits()), (6, 1, 6))
+        # Trả lại bản sao lưu ít dòng hơn: đếm lại từ đầu.
+        self.db.execute("DELETE FROM intents WHERE intent_id<>'x0'")
+        self.db.commit()
+        self.assertEqual(hits(), 1)
+
     def test_activity_notes(self):
         # KiemTheMobile#386: mỗi hoạt động có công tắc riêng nói đang làm gì, vì sao chưa đi, hay đang tắt.
         add_bot(self.db, 'a', 11)
