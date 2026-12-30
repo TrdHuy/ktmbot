@@ -184,7 +184,7 @@ ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi h�
 
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)
 
-Đã cài đặt: hoạt động ở `xoyo.cpp`, các hàm thuần của contract ở `xoyo_rules.cpp`. Hoạt động id `xoyo`, mặc định tắt (`activity_xoyo`).
+Đã cài đặt: hoạt động ở `xoyo.cpp`, các hàm thuần của contract ở `xoyo_rules.cpp`. Hoạt động id `xoyo`, mặc định bật (`activity_xoyo`).
 
 **Phạm vi:** chỉ độ dễ, 13 ải đều là giết quái. Chưa làm: độ trung bình, khó, ải cơ quan, đốt lửa trại. Không làm: ải bẫy (config không có), thưởng tháng (server đang tắt), tiệm danh vọng.
 
@@ -279,7 +279,7 @@ Kiểm trên server: một đội 6 bot vào độ dễ, qua ít nhất một �
 
 ## Du Long Các (contract KiemTheMobile#389)
 
-Đã cài đặt (`you_long.cpp`, `you_long_rules.cpp`). Hoạt động id `you_long`, mặc định tắt (`activity_you_long`). Đánh một mình với Thiên Thiên (3689), mỗi trận tốn một Chiến Thư (1026).
+Đã cài đặt (`you_long.cpp`, `you_long_rules.cpp`). Hoạt động id `you_long`, mặc định bật (`activity_you_long`). Đánh một mình với Thiên Thiên (3689), mỗi trận tốn một Chiến Thư (1026).
 
 **Chiến Thư từ đâu ra** (dữ liệu `ext-8426d539`): chỉ đổi bằng Nguyệt Ảnh Thạch (928), mà Nguyệt Ảnh Thạch chỉ bán ở Kỳ Trân Các giá 250 đồng. Bảng rơi có Chiến Thư là
 `DropConfig.xml`, server không đọc file đó (nó đọc `DropBuild.xml`). Vì vậy bot chỉ đi khi túi **sẵn có** Chiến Thư. Bot không mua, không đổi Nguyệt Ảnh Thạch.
@@ -343,7 +343,7 @@ Kiểm trên server (`CreateItem 1026`, `ResetYouLong`): một trận thắng, m
 
 ## Bí Cảnh (contract KiemTheMobile#392)
 
-Đã cài đặt: hoạt động và hàm thuần ở `mi_jing.cpp`; phần bấm NPC, đổi map, hồi sinh ở `server_trip.hpp`, dùng lại được cho hoạt động khác. Hoạt động id `mi_jing`, mặc định tắt (`activity_mi_jing`). Hàm thuần ở `contract/mi_jing.hpp`.
+Đã cài đặt: hoạt động và hàm thuần ở `mi_jing.cpp`; phần bấm NPC, đổi map, hồi sinh ở `server_trip.hpp`, dùng lại được cho hoạt động khác. Hoạt động id `mi_jing`, mặc định bật (`activity_mi_jing`). Hàm thuần ở `contract/mi_jing.hpp`.
 
 **Server làm gì** (`CopySceneEvents/MiJing/`, `KT_CopyScenes/MiJing.xml`; số chỉ để đối chiếu, bot đọc `GameData::mi_jing()`): đội trưởng nói chuyện với Quan Quân Nhu (chọn 2, rồi 3), nộp một
 Bản Đồ Bí Cảnh. Cả đội cấp 80, cùng map, còn lượt (2 lượt mỗi ngày). Vào map 343 trong 2 giờ: 30 quái thường, 1 Tinh Anh, 1 Thủ Lĩnh, hồi sinh sau 8–36 giây, cấp bằng cấp trung bình đội.
@@ -398,7 +398,7 @@ hoạt động với cổng giả: công tắc tắt thì `meeting` sai và khô
 
 ## Bạch Hổ Đường (contract KiemTheMobile#394)
 
-Đã cài đặt ở `bai_hu_tang.cpp` (bấm NPC, đổi map, hồi sinh: `server_trip.hpp`). Hoạt động id `bai_hu_tang`, mặc định tắt (`activity_bai_hu_tang`). Hàm thuần ở `contract/bai_hu_tang.hpp`.
+Đã cài đặt ở `bai_hu_tang.cpp` (bấm NPC, đổi map, hồi sinh: `server_trip.hpp`). Hoạt động id `bai_hu_tang`, mặc định bật (`activity_bai_hu_tang`). Hàm thuần ở `contract/bai_hu_tang.hpp`.
 
 **Server làm gì** (`GameEvents/BaiHuTang/`, `KT_GameEvents/BaiHuTang.xml`, `KT_Activity/Activity.xml`; số chỉ để đối chiếu, bot đọc `GameData::bai_hu_tang()`): Hộ Vệ ở thành đưa tới Đại Điện (sơ 225,
 cao 233). Báo danh 10 phút trước 9, 12, 15, 20 giờ ở bốn cửa; cấp 60–89 bản sơ, từ 90 bản cao; mỗi ngày một lần. Ba tầng, mỗi tầng 20 phút, cách nhau 10 phút. Trùm ra ở phút thứ 5, tại một trong năm chỗ.
@@ -457,7 +457,7 @@ với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; t
 
 ## Tống Kim (contract KiemTheMobile#390)
 
-Đã cài đặt ở `song_jin.cpp`. Hoạt động id `song_jin`, mặc định tắt (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
+Đã cài đặt ở `song_jin.cpp`. Hoạt động id `song_jin`, mặc định bật (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
 
 **Server đang thiếu cửa cho cấp dưới 90:** hội thoại của Triệu Nguyên Tịnh và Hoàn Nhan Long Húc chỉ còn đưa ra bậc trung. Bot chỉ bấm lựa chọn có trong hội thoại, nên bot cấp 57–60 chưa đi được, lý do
 "server không có chỗ báo danh cho cấp này". Server mở lại lựa chọn 1 ở hai NPC là bot tự đi được, không phải sửa bot.
@@ -507,7 +507,7 @@ Xin rương bình trong trận; đánh theo nhóm; tranh Nguyên Soái; bảng h
 
 ## Thi đấu môn phái (contract KiemTheMobile#391)
 
-Đã cài đặt ở `faction_battle.cpp`. Hoạt động id `faction_battle`, mặc định tắt (`activity_faction_battle`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người"; ở đây phe của mỗi người là chính mã nhân vật, nên ai cũng là
+Đã cài đặt ở `faction_battle.cpp`. Hoạt động id `faction_battle`, mặc định bật (`activity_faction_battle`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người"; ở đây phe của mỗi người là chính mã nhân vật, nên ai cũng là
 đối phương. Cách chơi và số liệu server ở ticket.
 
 ### Khi nào đi
