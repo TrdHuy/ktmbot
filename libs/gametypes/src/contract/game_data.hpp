@@ -457,6 +457,18 @@ struct YouLongDef {
     int again_max = 0;                                   // Awards MaxTryTime
 };
 
+// Contract Bí Cảnh (KiemTheMobile#392): Config/KT_CopyScenes/MiJing.xml, cùng số server dùng, và NPC mở phụ bản.
+struct MiJingDef {
+    int min_level = 0, rounds_per_day = 0;               // RequireLevel, LimitRoundPerDay
+    std::uint64_t duration_ms = 0;                       // Duration
+    int map = 0;                                         // MapInfo ID
+    int ticket = 0;                                      // MapItem ID: đội trưởng nộp một cái
+    int gate_map = 0, gate_npc = 0;                      // chỗ hẹn: map có mã nhỏ nhất (không phải phụ bản) có NPC gọi EventManager.MiJing_Begin
+    std::vector<int> selections;                         // các lựa chọn theo thứ tự hội thoại tới lời gọi đó; rỗng: không đọc được
+    std::vector<XoyoFoe> foes;                           // đúng thứ tự trong file. boss: AIType khác 0 (Tinh Anh, Thủ Lĩnh).
+                                                         // Máu thật là hp + hp_per_level * cấp trung bình của đội
+};
+
 // Contract Tống Kim (KiemTheMobile#390): một file Config/KT_Battle/Battle_SongJin_*.xml, và NPC, cổng của trận đó.
 // camp: phe server đặt cho người và quái (10 Tống, 20 Kim). general: tướng (IsBoss), after_ms từ lúc trận bắt đầu mới có (RebornTime).
 struct SongJinFoe { int monster = 0; Point at; int camp = 0; bool general = false; std::uint64_t after_ms = 0; };
@@ -550,6 +562,8 @@ public:
     // KiemTheMobile#389. Server không có YouLong.xml, hoặc không NPC nào mở nó, thì rỗng, không phải lỗi nạp. Bản mặc định rỗng như trên.
     [[nodiscard]] virtual std::optional<YouLongDef> you_long() const { return {}; }
 
+    // KiemTheMobile#392. Server không có MiJing.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
+    [[nodiscard]] virtual std::optional<MiJingDef> mi_jing() const { return {}; }
     // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::vector<SongJinDef> song_jin() const { return {}; }
 };
