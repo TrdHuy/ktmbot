@@ -90,7 +90,7 @@ def switched_off(db, key):
     """Bot đang chạy với công tắc key tắt, theo config mà worker báo đã nạp."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='behavior_running'").fetchone():
         return set()
-    return {row['bot_id'] for row in db.execute('SELECT bot_id,values_json FROM behavior_running') if json.loads(row['values_json']).get(key) is False}
+    return {row['bot_id'] for row in db.execute('SELECT bot_id,values_json FROM behavior_running') if json.loads(row['values_json']).get(key, {}).get('value') is False}
 
 
 def unresolved(db):
