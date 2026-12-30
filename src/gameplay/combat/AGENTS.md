@@ -579,7 +579,7 @@ Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_combat_mount`
 
 ## Đánh người (contract KiemTheMobile#390, #391)
 
-Chưa cài đặt. Contract: `Duelist` trong `ports.hpp`, `contract/duel.hpp`.
+Đã cài đặt ở `duel.cpp`. Contract: `Duelist` trong `ports.hpp`, `contract/duel.hpp`.
 
 **Hunter không bao giờ đánh người.** Chỉ `Duelist` làm được, và chỉ trong trận do server mở: Tống Kim, thi đấu môn phái. Mặc định khi không chắc là không đánh.
 
@@ -602,7 +602,7 @@ Chưa cài đặt. Contract: `Duelist` trong `ports.hpp`, `contract/duel.hpp`.
 
 Log: `duel=OPEN event= map= camp=`, `duel=CAST target= kind=person|monster skill=`, `duel=KILL`, `duel=HOLD reason=<Strike>` (chỉ ghi khi lý do đổi), `duel=PEACE try=`, `duel=CLOSED reason=`.
 
-**Tiêu chí xong:** `tests/duel_criteria_test.cpp` sau cờ `KTMBOT_SONG_JIN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với World và cổng giả: mỗi cách ra khỏi trận ở trên, dù người phe kia vẫn đứng
+**Tiêu chí xong:** `tests/duel_criteria_test.cpp`, chạy mọi lần build. `tests/duel_test.cpp`, với World và cổng giả: mỗi cách ra khỏi trận ở trên, dù người phe kia vẫn đứng
 cạnh, không còn gói ra chiêu nào; ngừng giao phép thì ngừng đánh; ở ngoài trận có người chế độ 5 đứng cạnh cũng không đánh; người cùng phe đứng gần hơn thì bỏ qua; còn chế độ 5 ở ngoài trận thì đúng một
 gói 151 trong `kPeaceRetryMs`.
 

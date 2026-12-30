@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -35,5 +36,21 @@ struct EventEntry {
                                                   // Rỗng: có giờ không đọc chắc chắn, hoặc các lựa chọn mở khác giờ nhau
 };
 [[nodiscard]] EventEntry event_entry(std::string_view source, int scene, const lua::Tables& globals, std::string_view event);
+
+// Chuỗi lựa chọn ngắn nhất (tối đa 3 bước) dẫn tới một lời gọi EventManager.<event>(...) (Bí Cảnh: MiJing_Begin, KiemTheMobile#392). Điều kiện
+// không đọc được thì coi là có thể đi. Rỗng: không có.
+[[nodiscard]] std::vector<int> event_path(std::string_view source, int scene, const lua::Tables& globals, std::string_view event);
+
+// Cửa theo cấp của map scene (Bạch Hổ Đường, KiemTheMobile#394): bảng local Ten = { [scene] = { RequireLevel = {Min, Max}, EnterScene = {SceneID, ...} } }
+// và nhánh "selectionID == n" gọi ChangeScene. Chỉ đọc token; thiếu một phần thì nullopt.
+struct LevelGate { int selection = 0, to_map = 0, min_level = 0, max_level = 0; };
+[[nodiscard]] std::optional<LevelGate> level_gate(std::string_view source, int scene);
+
+// NPC báo danh Tống Kim (KiemTheMobile#390): bậc -> lựa chọn ở hội thoại đầu tiên dẫn tới Player.JoinSongJinBattle(npc, player, side, bậc). Chỉ tính lựa
+// chọn OnOpen có đưa ra; lựa chọn chỉ còn trong OnSelection thì bỏ.
+[[nodiscard]] std::map<int, int> battle_doors(std::string_view source, int scene, const lua::Tables& globals, std::string_view side);
+
+// Chưởng môn mở thi đấu môn phái (KiemTheMobile#391): chuỗi lựa chọn ngắn nhất từ OnOpen tới Player.JoinFactionBattle(npc, player). Rỗng: script không dẫn tới.
+[[nodiscard]] std::vector<int> faction_battle_path(std::string_view source, int scene, const lua::Tables& globals);
 
 } // namespace ktmbot::gamedata::travel

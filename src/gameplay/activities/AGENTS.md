@@ -10,7 +10,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `choose_activity(...)` thuần, không gửi gói. Cài đặt ở `choose_activity.cpp` (target `ktmbot_gameplay_activities`); worker và test gameplay link target này.
 
-`contract/mi_jing.hpp`: hoạt động Bí Cảnh, xem mục cùng tên. Chưa cài đặt.
+`contract/mi_jing.hpp`: hoạt động Bí Cảnh, xem mục cùng tên.
 
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
@@ -279,7 +279,7 @@ Kiểm trên server: một đội 6 bot vào độ dễ, qua ít nhất một �
 
 ## Du Long Các (contract KiemTheMobile#389)
 
-Chưa cài đặt. Hoạt động id `you_long`, mặc định tắt (`activity_you_long`). Đánh một mình với Thiên Thiên (3689), mỗi trận tốn một Chiến Thư (1026).
+Đã cài đặt (`you_long.cpp`, `you_long_rules.cpp`). Hoạt động id `you_long`, mặc định tắt (`activity_you_long`). Đánh một mình với Thiên Thiên (3689), mỗi trận tốn một Chiến Thư (1026).
 
 **Chiến Thư từ đâu ra** (dữ liệu `ext-8426d539`): chỉ đổi bằng Nguyệt Ảnh Thạch (928), mà Nguyệt Ảnh Thạch chỉ bán ở Kỳ Trân Các giá 250 đồng. Bảng rơi có Chiến Thư là
 `DropConfig.xml`, server không đọc file đó (nó đọc `DropBuild.xml`). Vì vậy bot chỉ đi khi túi **sẵn có** Chiến Thư. Bot không mua, không đổi Nguyệt Ảnh Thạch.
@@ -320,7 +320,7 @@ Khóa tắt thì `ready`, `busy`, `meeting` đều sai và không giữ gì củ
 ### Log
 
 `you-long=ENTER tickets= today= rate= hp=`, `you-long=FIGHT n= again=`, `you-long=WIN ms= item= count=`, `you-long=LOSE why=dead|time rate=`, `you-long=LEAVE reason=`, `you-long=REFUSED text=`,
-`you-long=SKIP reason=` (chỉ ghi khi lý do đổi).
+`you-long=SKIP reason=` (chỉ ghi khi lý do đổi), `you-long=WAIT reason=` (đang trong lượt mà đứng yên, ghi khi lý do đổi).
 
 ### Phải làm thêm
 
@@ -330,7 +330,7 @@ Khóa tắt thì `ready`, `busy`, `meeting` đều sai và không giữ gì củ
 
 ### Tiêu chí xong
 
-`tests/you_long_criteria_test.cpp` (`module_gameplay_you_long_criteria`, sau cờ `KTMBOT_YOU_LONG_CRITERIA`). PR cài đặt viết thêm với cổng giả:
+`tests/you_long_criteria_test.cpp` (`module_gameplay_you_long_criteria`). PR cài đặt viết thêm với cổng giả:
 
 - Khóa tắt mà túi có Chiến Thư: `ready`, `busy`, `meeting` đều sai, hoạt động khác chạy như thường.
 - Không có Chiến Thư: không đi, không gói nào được gửi. Có đồng trong túi cũng không mua.
@@ -343,7 +343,7 @@ Kiểm trên server (`CreateItem 1026`, `ResetYouLong`): một trận thắng, m
 
 ## Bí Cảnh (contract KiemTheMobile#392)
 
-Chưa cài đặt. Hoạt động id `mi_jing`, mặc định tắt (`activity_mi_jing`). Hàm thuần ở `contract/mi_jing.hpp`.
+Đã cài đặt: hoạt động và hàm thuần ở `mi_jing.cpp`; phần bấm NPC, đổi map, hồi sinh ở `server_trip.hpp`, dùng lại được cho hoạt động khác. Hoạt động id `mi_jing`, mặc định tắt (`activity_mi_jing`). Hàm thuần ở `contract/mi_jing.hpp`.
 
 **Server làm gì** (`CopySceneEvents/MiJing/`, `KT_CopyScenes/MiJing.xml`; số chỉ để đối chiếu, bot đọc `GameData::mi_jing()`): đội trưởng nói chuyện với Quan Quân Nhu (chọn 2, rồi 3), nộp một
 Bản Đồ Bí Cảnh. Cả đội cấp 80, cùng map, còn lượt (2 lượt mỗi ngày). Vào map 343 trong 2 giờ: 30 quái thường, 1 Tinh Anh, 1 Thủ Lĩnh, hồi sinh sau 8–36 giây, cấp bằng cấp trung bình đội.
@@ -385,7 +385,7 @@ Rời đội, về việc cũ. `memory()` giữ ngày máy chủ, số lượt, 
 ### Log
 
 `mi_jing=SEEK until= tickets=`, `mi_jing=SQUAD size= leader= level=`, `mi_jing=HANDOVER to=`, `mi_jing=DISBAND reason=`, `mi_jing=REFUSED text=`, `mi_jing=ENTER round= size=`, `mi_jing=DOWN count=`,
-`mi_jing=END minutes= exp= kills=`, `mi_jing=SKIP reason=`. `exp` để so với một giờ train của cùng bot.
+`mi_jing=END minutes= exp= kills=`, `mi_jing=SKIP reason=`, `mi_jing=WAIT reason=` (đang trong lượt mà đứng yên, ghi khi lý do đổi). `exp` để so với một giờ train của cùng bot.
 
 ### Để sau
 
@@ -393,12 +393,12 @@ Tinh Anh, Thủ Lĩnh, lửa trại; đi một mình; tự kiếm bản đồ (D
 
 ### Tiêu chí xong
 
-`tests/mi_jing_criteria_test.cpp` (`module_gameplay_mi_jing_criteria`, sau cờ `KTMBOT_MI_JING_CRITERIA`). PR cài đặt thêm: `GameData::mi_jing()` ở `travel_load_test.cpp` và với config thật;
+`tests/mi_jing_criteria_test.cpp` (`module_gameplay_mi_jing_criteria`), `tests/mi_jing_test.cpp` (`module_gameplay_mi_jing`). Đã có: `GameData::mi_jing()` ở `travel_load_test.cpp` và với config thật;
 hoạt động với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; không ai có bản đồ thì giải tán, không bấm; có bản đồ thì chọn đúng chuỗi lựa chọn; chết thì gửi 50011 đúng một lần; hết giờ thì ra.
 
 ## Bạch Hổ Đường (contract KiemTheMobile#394)
 
-Chưa cài đặt. Hoạt động id `bai_hu_tang`, mặc định tắt (`activity_bai_hu_tang`). Hàm thuần ở `contract/bai_hu_tang.hpp`.
+Đã cài đặt ở `bai_hu_tang.cpp` (bấm NPC, đổi map, hồi sinh: `server_trip.hpp`). Hoạt động id `bai_hu_tang`, mặc định tắt (`activity_bai_hu_tang`). Hàm thuần ở `contract/bai_hu_tang.hpp`.
 
 **Server làm gì** (`GameEvents/BaiHuTang/`, `KT_GameEvents/BaiHuTang.xml`, `KT_Activity/Activity.xml`; số chỉ để đối chiếu, bot đọc `GameData::bai_hu_tang()`): Hộ Vệ ở thành đưa tới Đại Điện (sơ 225,
 cao 233). Báo danh 10 phút trước 9, 12, 15, 20 giờ ở bốn cửa; cấp 60–89 bản sơ, từ 90 bản cao; mỗi ngày một lần. Ba tầng, mỗi tầng 20 phút, cách nhau 10 phút. Trùm ra ở phút thứ 5, tại một trong năm chỗ.
@@ -444,7 +444,7 @@ Rời đội, về việc cũ. Chưa hạ được trùm nào là thua: nhớ `B
 ### Log
 
 `bai_hu_tang=SEEK door= left=`, `bai_hu_tang=ENTER map= size=`, `bai_hu_tang=STAGE round= map=`, `bai_hu_tang=BOSS round= hp=`, `bai_hu_tang=PASS round=`, `bai_hu_tang=ATTACKED by=`, `bai_hu_tang=DOWN round=`,
-`bai_hu_tang=END passed= minutes= exp=`, `bai_hu_tang=LOSE rate= people=`, `bai_hu_tang=REFUSED text=`, `bai_hu_tang=SKIP reason=`.
+`bai_hu_tang=END passed= minutes= exp=`, `bai_hu_tang=LOSE rate= people=`, `bai_hu_tang=REFUSED text=`, `bai_hu_tang=SKIP reason=`, `bai_hu_tang=WAIT reason=` (đang trong lượt mà đứng yên, ghi khi lý do đổi).
 
 ### Để sau
 
@@ -452,12 +452,12 @@ Rời đội, về việc cũ. Chưa hạ được trùm nào là thua: nhớ `B
 
 ### Tiêu chí xong
 
-`tests/bai_hu_tang_criteria_test.cpp` (`module_gameplay_bai_hu_tang_criteria`, sau cờ `KTMBOT_BAI_HU_TANG_CRITERIA`). PR cài đặt thêm: `GameData::bai_hu_tang()` ở `travel_load_test.cpp` và với config thật; hoạt động
+`tests/bai_hu_tang_criteria_test.cpp` (`module_gameplay_bai_hu_tang_criteria`), `tests/bai_hu_tang_test.cpp` (`module_gameplay_bai_hu_tang`). Đã có: `GameData::bai_hu_tang()` ở `travel_load_test.cpp` và với config thật; hoạt động
 với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; tới giờ thì bấm đúng cửa một lần; bị người đánh thì chạy, không giao mục tiêu nào cho Hunter; trùm chết thì tới cổng; chết là hết trận.
 
 ## Tống Kim (contract KiemTheMobile#390)
 
-Chưa cài đặt. Hoạt động id `song_jin`, mặc định tắt (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
+Đã cài đặt ở `song_jin.cpp`. Hoạt động id `song_jin`, mặc định tắt (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
 
 **Server đang thiếu cửa cho cấp dưới 90:** hội thoại của Triệu Nguyên Tịnh và Hoàn Nhan Long Húc chỉ còn đưa ra bậc trung. Bot chỉ bấm lựa chọn có trong hội thoại, nên bot cấp 57–60 chưa đi được, lý do
 "server không có chỗ báo danh cho cấp này". Server mở lại lựa chọn 1 ở hai NPC là bot tự đi được, không phải sửa bot.
@@ -478,6 +478,7 @@ Chưa cài đặt. Hoạt động id `song_jin`, mặc định tắt (`activity_
 - **Báo danh:** tới NPC của phe `song_jin_side`, đứng trong 100, mở hội thoại, bấm lựa chọn của cửa đó khi hội thoại có nó. Không được đưa vào trong `reply_ms` thì sang NPC phe kia một lần. Vẫn không được thì thôi trận này.
 - **Đổi map:** lần đưa vào và đưa ra do server làm (162). Hoạt động trả lời 123 như Tiêu Dao Cốc; dịch chuyển trong cùng map (qua cổng, sống lại) thì chỉ có gói đổi vị trí.
 - **Đang chờ** (`waiting`): đứng yên trong khu của phe, không giao phép đánh.
+- Chỗ cần tới nằm trên ô bị chặn thì tới ô đi được gần nhất trong tầm (tâm cổng phe Kim ở map 1641 là ô bị chặn; trận thật 30/12/2026 bot đứng trong trại hết trận).
 - **Đang đánh** (`fighting`): ra cổng của phe, rồi giao `DuelGoal` mỗi nhịp. Điểm dưới `award_points` và tướng phe mình đã ra thì `hold` là chỗ tướng gần nhất còn sống, `leash` là `kSongJinGuardRange`. Còn lại thì `hold`
   là chỗ quái phe kia gần nhất, `leash` 0.
 - **`over` hoặc `unknown`:** gọi `stop()` ngay. Server vẫn để chế độ chiến trường trong 15 phút nhận thưởng, nhưng bot không đánh ai nữa.
@@ -497,7 +498,7 @@ Log: `song-jin=SKIP reason=` (khi lý do đổi), `song-jin=REGISTER camp= tier=
 
 ### Tiêu chí xong
 
-`tests/song_jin_criteria_test.cpp` sau cờ `KTMBOT_SONG_JIN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo danh và không gói nào được gửi; hết
+`tests/song_jin_criteria_test.cpp`, chạy mọi lần build. `tests/song_jin_test.cpp`, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo danh và không gói nào được gửi; hết
 trận thì `stop()` trước mọi việc khác; tắt giữa trận thì không giao phép nữa; config có cửa bậc 1 thì đọc ra cửa đó, còn lựa chọn chỉ nằm trong `OnSelection` thì không.
 
 ### Để sau
@@ -506,7 +507,7 @@ Xin rương bình trong trận; đánh theo nhóm; tranh Nguyên Soái; bảng h
 
 ## Thi đấu môn phái (contract KiemTheMobile#391)
 
-Chưa cài đặt. Hoạt động id `faction_battle`, mặc định tắt (`activity_faction_battle`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người"; ở đây phe của mỗi người là chính mã nhân vật, nên ai cũng là
+Đã cài đặt ở `faction_battle.cpp`. Hoạt động id `faction_battle`, mặc định tắt (`activity_faction_battle`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người"; ở đây phe của mỗi người là chính mã nhân vật, nên ai cũng là
 đối phương. Cách chơi và số liệu server ở ticket.
 
 ### Khi nào đi
@@ -543,7 +544,7 @@ Log: `faction-battle=SKIP reason=` (khi lý do đổi), `faction-battle=REGISTER
 
 ### Tiêu chí xong
 
-`tests/faction_battle_criteria_test.cpp` sau cờ `KTMBOT_FACTION_BATTLE_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo
+`tests/faction_battle_criteria_test.cpp`, chạy mọi lần build. `tests/faction_battle_test.cpp`, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo
 danh và không gói nào được gửi; hết vòng đánh thì `stop()` khi nghe bảng; tắt giữa trận thì không giao phép nữa; còn đội thì không bấm; chưa tới giờ mở thì không bấm.
 
 ### Để sau

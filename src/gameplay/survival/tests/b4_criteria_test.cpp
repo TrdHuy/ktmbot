@@ -14,6 +14,8 @@ static unsigned checks = 0;
 static void check(bool ok, const std::string& why) { ++checks; if (!ok) throw std::runtime_error(why); }
 
 struct Data final : c::GameData {
+    std::optional<c::YouLongDef> duel;
+    std::optional<c::YouLongDef> you_long() const override { return duel; }
     std::string sha = std::string(64, 's');
     std::vector<c::Gate> gate_list;
     std::map<int, c::MapInfo> maps;
@@ -87,6 +89,9 @@ int main() try {
     check(s::revive_destinations(d, 6).size() == 1 && s::revive_destinations(d, 24).size() == 1, "thành, map phái");
     check(s::revive_destinations(d, 300).empty() && s::revive_destinations(d, 343).empty() && s::revive_destinations(d, 999).empty(),
           "sự kiện, phụ bản, map không có: server xử lý riêng");
+    d.duel.emplace().map = 343;
+    check(s::revive_destinations(d, 343).size() == 1, "Du Long Các: phụ bản nhưng phải bấm về thành (KiemTheMobile#389)");
+    d.duel.reset();
     d.villages.push_back({1, {3230, 3410}});
     check(s::revive_destinations(d, 38).size() == 2, "nhiều điểm thì trả hết (server chọn ngẫu nhiên)");
 

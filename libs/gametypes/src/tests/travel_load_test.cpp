@@ -304,6 +304,38 @@ function XoYo_BaoMing_ZhaoKan:IsRegisterTime()
 	end
 end
 )LUA";
+static void you_long(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const auto file = [&](const char* item) {
+        put(resources / "Config/Config/KT_CopyScenes/YouLong.xml", std::string(R"(<?xml version="1.0" encoding="utf-8"?>
+<YouLong EventID="13" Duration="3600000" RequireLevel="51" LimitRoundPerDay="19" KickOutIfNoChallengeFor="350000" RequireItem=")") + item + R"(">
+  <Map ID="101" EnterPosX="941" EnterPosY="563" /><NPC ID="3690" PosX="715" PosY="647" />
+  <Boss ID="3689" PosX="716" PosY="648" BaseHP="10000" HPIncreaseEachLevel="1000" /><Awards Count="20" MaxTryTime="4" />
+</YouLong>)");
+    };
+    check(load() && !load()->you_long(), "server không có YouLong.xml: rỗng");
+    file("1026");
+    check(load() && !load()->you_long(), "không NPC nào mở: rỗng");
+    put(resources / "LuaScripts/ScriptIndex.xml", R"(<?xml version="1.0" encoding="utf-8"?><ScriptIndex><Script ID="904" Dir="NPC/Duel.lua" /></ScriptIndex>)");
+    put(resources / "LuaScripts/NPC/Duel.lua", R"(local N = Scripts[904]
+function N:OnOpen(scene, npc, player, o) local d = GUI.CreateNPCDialog() d:AddSelection(1, "a") d:AddSelection(3, "b") d:Show(npc, player) end
+function N:OnSelection(scene, npc, player, id, o)
+  if id == 1 then Player.OpenShop(npc, player, 166)
+  elseif id == 3 then local ret = EventManager.YouLong_CheckCondition(player) if ret ~= "OK" then return end EventManager.YouLong_Begin(player) end
+end)");
+    put(resources / "Config/MapConfig/town2/npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs>
+  <NPC Code="3571" Name="Long" X="30" Y="30" ScriptID="904" /></NPCs></Map>)");
+    const auto data = load();
+    const auto y = data ? data->you_long() : std::nullopt;
+    check(y.has_value(), "đọc được Du Long Các");
+    if (!y) return;
+    check(y->entry_npc == 3571 && y->entry_selection == 3, "NPC vào tìm theo script");
+    check(y->min_level == 51 && y->fights_per_day == 19 && y->ticket_item == 1026 && y->idle_kick_ms == 350000 && y->map == 101 && y->host_npc == 3690 &&
+          y->host_at.x == 715 && y->boss == 3689 && y->boss_at.y == 648 && y->boss_hp == 10000 && y->boss_hp_per_level == 1000 && y->again_max == 4, "đủ trường");
+    file("sai");
+    check(load() && !load()->you_long(), "file sai: rỗng, bot vẫn chạy");
+}
 static void xoyo(const fs::path& resources) {
     std::string error;
     auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
@@ -358,6 +390,110 @@ static void xoyo(const fs::path& resources) {
     put(resources / "LuaScripts/CopyScene/XoYo/Register.lua", shut);
     const auto unread = load();
     check(unread && unread->xoyo() && unread->xoyo()->open_hours.empty(), "giờ mở không đọc chắc chắn: rỗng, không đoán một nửa");
+}
+
+// Bí Cảnh (KiemTheMobile#392): chuỗi hai lựa chọn, NPC ở map có mã nhỏ nhất, không phải phụ bản.
+const char* const kMiJing = R"LUA(
+local Npc = Scripts[000917]
+function Npc:OnOpen(scene, npc, player, otherParams)
+	local dialog = GUI.CreateNPCDialog()
+	dialog:AddSelection(1, "Mua")
+	dialog:AddSelection(2, "Bí Cảnh")
+	dialog:Show(npc, player)
+end
+function Npc:OnSelection(scene, npc, player, selectionID, otherParams)
+	if selectionID == 1 then
+		Player.OpenShop(npc, player, 37)
+	elseif selectionID == 2 then
+		local dialog = GUI.CreateNPCDialog()
+		dialog:AddSelection(3, "Vào")
+		dialog:AddSelection(50, "Thôi")
+		dialog:Show(npc, player)
+	elseif selectionID == 3 then
+		local ret = EventManager.MiJing_CheckCondition(player)
+		if ret ~= "OK" then
+			return
+		end
+		EventManager.MiJing_Begin(player)
+	end
+end
+)LUA";
+static void mi_jing(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const auto none = load();
+    check(none && !none->mi_jing(), "server không có MiJing.xml: rỗng, không phải lỗi nạp");
+    put(resources / "LuaScripts/ScriptIndex.xml", R"(<?xml version="1.0" encoding="utf-8"?><ScriptIndex><Script ID="917" Dir="NPC/QuanQuanNhu.lua" /></ScriptIndex>)");
+    put(resources / "LuaScripts/NPC/QuanQuanNhu.lua", kMiJing);
+    const auto npc = [](int x) { return R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs><NPC Code="2711" Name="Quan" X=")" + std::to_string(x) + R"(" Y="30" ScriptID="917" /></NPCs></Map>)"; };
+    put(resources / "Config/MapConfig/town3/npcs.xml", npc(40));
+    put(resources / "Config/MapConfig/town2/npcs.xml", npc(30));
+    const std::string file = R"(<?xml version="1.0" encoding="utf-8"?>
+<MiJing EventID="12" Duration="7200000" RequireLevel="80" LimitRoundPerDay="2"><MapInfo ID="343" EnterPosX="1" EnterPosY="2" /><MapItem ID="590" />
+<Monsters><Monster ID="2038" PosX="935" PosY="1432" BaseHP="1675" HPIncreaseEachLevel="132" AIType="0" />
+<Monster ID="21048" PosX="726" PosY="1065" BaseHP="134000" HPIncreaseEachLevel="10520" AIType="1" /></Monsters></MiJing>)";
+    put(resources / "Config/Config/KT_CopyScenes/MiJing.xml", file);
+    const auto data = load();
+    const auto d = data ? data->mi_jing() : std::nullopt;
+    check(d.has_value(), "đọc được MiJing.xml");
+    if (!d) return;
+    check(d->min_level == 80 && d->rounds_per_day == 2 && d->duration_ms == 7200000 && d->map == 343 && d->ticket == 590, "điều kiện vào");
+    check(d->foes.size() == 2 && !d->foes[0].boss && d->foes[1].boss && d->foes[0].at.x == 935 && d->foes[0].hp == 1675 && d->foes[0].hp_per_level == 132, "quái");
+    check(d->selections == std::vector<int>{2, 3} && d->gate_npc == 2711 && d->gate_map == 1, "chuỗi lựa chọn, NPC ở map có mã nhỏ nhất");
+    put(resources / "Config/Config/KT_CopyScenes/MiJing.xml", file.substr(0, file.find("<Monsters>")) + "</MiJing>");
+    const auto broken = load();
+    check(broken && !broken->mi_jing(), "file thiếu quái: coi như không có, không phải lỗi nạp");
+}
+
+// Bạch Hổ Đường (KiemTheMobile#394): cửa đọc từ script Lua, giờ từ Activity.xml, tầng từ BaiHuTang.xml.
+static void bai_hu_tang(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const auto none = load();
+    check(none && !none->bai_hu_tang(), "server không có BaiHuTang.xml: rỗng, không phải lỗi nạp");
+    put(resources / "LuaScripts/ScriptIndex.xml", R"(<?xml version="1.0" encoding="utf-8"?><ScriptIndex><Script ID="917" Dir="NPC/HuWei.lua" /></ScriptIndex>)");
+    const std::string lua = R"LUA(
+local HuWei = Scripts[917]
+local Details = {
+	[1] = { RequireLevel = {Min = 60, Max = 89}, EnterScene = { SceneID = 226, PosX = 1449, PosY = 821, }, },
+	[99] = { RequireLevel = {Min = 90, Max = 200}, EnterScene = { SceneID = 234, PosX = 1449, PosY = 821, }, },
+}
+function HuWei:OnSelection(scene, npc, player, selectionID, otherParams)
+	if selectionID == 100 then
+		return
+	end
+	if selectionID == 1 then
+		if EventManager.BaiHuTang_HasCompletedToday(player) == true then
+			return
+		end
+		player:ChangeScene(Details[scene:GetID()].EnterScene.SceneID, 1, 2)
+	end
+end
+)LUA";
+    put(resources / "LuaScripts/NPC/HuWei.lua", lua);
+    put(resources / "Config/Config/KT_Activity/Activity.xml", R"(<?xml version="1.0" encoding="utf-8"?><Activities>
+<Activity ID="100" Type="1" Time="08;50_11;50" DurationTicks="600000" /><Activity ID="101" Type="1" Time="09;00_12;00" DurationTicks="1200000" /></Activities>)");
+    const std::string file = R"(<?xml version="1.0" encoding="utf-8"?><BaiHuTang ID="10"><Prepare><Activity ActivityID="100" ActivityLevel="80" MapIDs="226" /></Prepare>
+<Round1><Activity ActivityID="101" ActivityLevel="80" MapIDs="226;227" /><Activity ActivityID="106" ActivityLevel="120" MapIDs="234" />
+<Monsters><Monster IDs="101_2660;106_2662" PosX="969" PosY="1287" BaseHP="1000" HPIncreaseEachLevel="300" /></Monsters>
+<Boss IDs="101_2661;106_2663" RandomPos="2684_1441;2019_1810" BaseHP="10000" HPIncreaseEachLevel="100000" SpawnAfter="300000" />
+<Teleport PosX="4240" PosY="2116" Radius="100" /><OutMapInfo><Map FromMapID="226" OutMapID="225" /></OutMapInfo>
+<NextMapInfo><Map FromMapID="226" NextMapID="230" /></NextMapInfo></Round1></BaiHuTang>)";
+    put(resources / "Config/Config/KT_GameEvents/BaiHuTang.xml", file);
+    const auto data = load();
+    const auto d = data ? data->bai_hu_tang() : std::nullopt;
+    check(d.has_value(), "đọc được Bạch Hổ Đường");
+    if (!d) return;
+    check(d->register_at == std::vector<int>{530, 710} && d->register_ms == 600000, "giờ báo danh");
+    check(d->doors.size() == 1 && d->doors[0].hall_map == 1 && d->doors[0].npc == 2711 && d->doors[0].map == 226 && d->doors[0].selections == std::vector<int>{1} &&
+          d->doors[0].min_level == 60 && d->doors[0].max_level == 89, "cửa, cấp, lựa chọn");
+    check(d->stages.size() == 2 && d->stages[0].map == 226 && d->stages[0].next_map == 230 && d->stages[0].out_map == 225 && d->stages[0].starts == std::vector<int>{540, 720} &&
+          d->stages[0].boss_after_ms == 300000 && d->stages[0].exit.x == 4240, "tầng; hoạt động không có trong Activity.xml thì bỏ");
+    check(d->stages[0].foes.size() == 3 && d->stages[0].foes[0].monster == 2660 && !d->stages[0].foes[0].boss && d->stages[0].foes[2].boss && d->stages[0].foes[2].at.x == 2019 &&
+          d->stages[0].foes[2].monster == 2661, "quái thường, mỗi chỗ trùm một dòng");
+    put(resources / "LuaScripts/NPC/HuWei.lua", "-- trống\n");
+    const auto shut = load();
+    check(shut && !shut->bai_hu_tang(), "không đọc được cửa: coi như không có");
 }
 
 int main() {
@@ -422,7 +558,10 @@ int main() {
     const auto* moved = updated ? to(at(updated->services(NpcServiceKind::travel), 3698, 6), 1) : nullptr;
     check(moved && moved->arrive.x == 8000 && updated->source_sha() != data->source_sha(), "đổi ScriptGlobal.lua: nạp lại thấy tọa độ mới");
 
+    you_long(resources);
     xoyo(resources);
+    mi_jing(resources);
+    bai_hu_tang(resources);
 
     // Thiếu LuaScripts: không có travel, map_spawns vẫn có.
     fs::remove_all(resources / "LuaScripts");

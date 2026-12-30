@@ -5,6 +5,7 @@
 // Contract nội lực: bỏ kỹ năng thiếu tài nguyên (cast_shortage) trước khi gửi; bị từ chối kỹ năng thì không vào lại game.
 // Đi lại qua Mover; thuốc và thức ăn thuộc Survival nên không nằm ở đây.
 #include "contract/combat.hpp"
+#include "attack_choice.hpp"
 #include "boss_meter.hpp"
 #include "danger.hpp"
 #include "kill_clock.hpp"
@@ -299,7 +300,6 @@ class BasicHunter final : public Hunter {
         std::cout<<" skill="<<p.skill<<" casts="<<guard_.casts<<"/"<<config_->integer("hunt_blocked_limit")
                  <<" task="<<task()<<"\n"<<std::flush;
     }
-    struct Candidate;
     // Bị dồn: ghi kết quả đo của đòn vừa đóng. Đòn kết liễu chỉ lấy phần máu còn lại nên không đo.
     void measure(const Pending& p,bool missed,bool killed){
         if(!guard_.cornered)return;
@@ -905,41 +905,13 @@ class BasicHunter final : public Hunter {
         });
     }
     // Một kỹ năng ứng viên cho đòn kế tiếp.
-    struct Candidate { int id=0,range=0,type=5,weapon=0,max_level=1,require=0; bool plain=false; LearnedRow learned; };   // plain: đòn thường
     // Trạng thái server báo đủ để biết kỹ năng nào dùng được (contract CastContext).
     CastContext cast_context(const ktmcore::session::World& world,const std::vector<LearnedRow>& learned,std::int64_t role_id)const{
-        CastContext ctx;const auto& role=world.character.role;
-        for(const auto& l:learned)ctx.learned[l.id]=l.level;
-        ctx.faction=int(role.number(4));
-        for(const auto& row:world.goods.storage.rows(0)){
-            // GoodsData.Using == emEQUIPPOS_WEAPON (3): vũ khí đang mặc; loại vũ khí là ItemData.Category.
-            if(wire::number(row,3,-1)!=3)continue;
-            const auto* item=data_->item(int(wire::number(row,2)));
-            ctx.weapon_category=item?item->category:-1;
-        }
-        // Server không lưu nhánh (KPlayerFaction bỏ routeID): đoán như Builder chọn (AGENTS build): build_branch khác 0
-        // và phái có nhánh đó; nếu không, nhánh có kỹ năng riêng đã học; chưa có thì theo build_branch_auto.
-        for(const auto& f:data_->factions())if(f.id==ctx.faction&&!f.routes.empty()){
-            const int wanted=int(config_->integer("build_branch"));
-            for(const auto& r:f.routes)if(wanted>0&&r.id==wanted)ctx.route=r.id;
-            auto only=[&](int skill,const contracts::FactionRoute& mine){
-                for(const auto& r:f.routes)if(&r!=&mine&&std::find(r.skills.begin(),r.skills.end(),skill)!=r.skills.end())return false;
-                return true;
-            };
-            for(const auto& r:f.routes)for(int id:r.skills)
-                if(!ctx.route&&ctx.learned.contains(id)&&ctx.learned.at(id)>0&&only(id,r))ctx.route=r.id;
-            const auto& by=config_->choice("build_branch_auto");
-            for(const auto& r:f.routes)
-                if(!ctx.route&&((by=="physical"&&r.physical)||(by=="magic"&&!r.physical)))ctx.route=r.id;
-            if(!ctx.route)ctx.route=f.routes[std::size_t(role_id>0?role_id:0)%f.routes.size()].id;
-        }
-        return ctx;
+        return ktmbot::gameplay::combat::cast_context(*data_,*config_,world,learned,role_id);
     }
     bool horse_limited(int skill)const{const auto* def=data_->skill(skill);return def&&def->horse_limit;}
     // Khóa bảng kỹ năng (#340), đọc ở mỗi quyết định: danh sách mã, và danh sách "số:số" theo thứ tự đã ghi.
-    static int number_of(std::string_view text){int n=0;(void)std::from_chars(text.data(),text.data()+text.size(),n);return n;}
-    std::vector<int> skill_ids(std::string_view key)const{
-        std::vector<int> out;for(const auto& v:config_->list(key))out.push_back(number_of(v));return out;}
+    std::vector<int> skill_ids(std::string_view key)const{return configured_skills(*config_,key);}
     std::map<int,int> bar_pins()const{
         std::map<int,int> out;
         for(const std::string_view v:config_->list("skill_bar"))
@@ -956,22 +928,16 @@ class BasicHunter final : public Hunter {
         for(const int id:skill_ids("skill_off"))ctx.learned.erase(id);
         return player_only_skills(*data_,ctx);
     }
+    // Chiêu được chọn cho ô 1 của thanh: thứ tự attack_skills cố định, không theo số đo, để ô chính không nhảy giữa trận (KiemTheMobile#414).
+    std::vector<int> main_candidates(const CastContext& ctx)const{
+        auto ids=attack_skills(*data_,ctx);
+        if(data_->basic_attack()&&!ids.empty())ids.pop_back();
+        return choose_skills(ids,config_->choice("hunt_skill_order")=="basic_only"?std::vector<int>{}:skill_ids("skill_priority"),skill_ids("skill_off"));
+    }
     // Chiêu tấn công của phái, không có đòn thường. Thứ tự theo khóa hunt_skill_order: strongest là attack_skills; measured xếp theo sát
     // thương đo được; route_order theo thứ tự trong Faction.xml. Rồi tới chỉ định của người quản lý (choose_skills).
     std::vector<int> faction_skills(const CastContext& ctx)const{
-        auto ids=attack_skills(*data_,ctx);
-        if(data_->basic_attack()&&!ids.empty())ids.pop_back();
-        const auto& order=config_->choice("hunt_skill_order");
-        const auto chosen=[&](const std::vector<int>& in){
-            return choose_skills(in,order=="basic_only"?std::vector<int>{}:skill_ids("skill_priority"),skill_ids("skill_off"));};
-        if(order=="measured")return chosen(meter_.order(ids));
-        if(order!="route_order")return chosen(ids);
-        const contracts::FactionRoute* route=nullptr;
-        const auto factions=data_->factions();
-        for(const auto& f:factions)if(f.id==ctx.faction)for(const auto& r:f.routes)if(r.id==ctx.route)route=&r;
-        if(route)std::stable_sort(ids.begin(),ids.end(),[&](int a,int b){
-            const auto rank=[&](int id){return std::find(route->skills.begin(),route->skills.end(),id);};return rank(a)<rank(b);});
-        return chosen(ids);
+        return ktmbot::gameplay::combat::faction_skills(*data_,*config_,ctx,[this](const std::vector<int>& ids){return meter_.order(ids);});
     }
     // Trạng thái lúc đứng dưới đất: danh sách chiêu không đổi theo việc bot lên, xuống ngựa.
     CastContext on_foot(CastContext ctx)const{ctx.riding=false;return ctx;}
@@ -1168,7 +1134,12 @@ class BasicHunter final : public Hunter {
         if(bar_&&bar_->first==text)bar=bar_->second;   // server không báo lại: World còn thanh cũ thì thanh thật là thanh vừa gửi
         const auto foot=on_foot(ctx);
         std::vector<int> learned;for(const auto& [id,level]:ctx.learned)if(level>0)learned.push_back(id);
-        auto full=pin_skill_bar(bar,pins,learned);
+        auto full=bar;
+        if(fill)if(const auto rows=learned_rows(*io.view.server_state)){   // ô 1 là chiêu đánh liên tục được (KiemTheMobile#414)
+            std::map<int,std::int64_t> wait;for(const auto& row:*rows)wait[row.id]=row.cooldown;
+            const auto attacks=main_candidates(foot);full=set_main_slot(full,main_slot_skill(attacks,wait),attacks);
+        }
+        full=pin_skill_bar(full,pins,learned);
         if(fill){
             auto wanted=faction_skills(foot);
             for(const int id:buff_skills(foot))if(!data_->skill(id)->aura)wanted.push_back(id);
@@ -1186,38 +1157,7 @@ class BasicHunter final : public Hunter {
     // vũ khí: SkillData 1..6) trước đòn thường GameData, vì cầm vũ khí thì đòn tay không bị từ chối (14).
     // Chiêu phái xếp theo faction_skills; hunt_skill_order = basic_only chỉ giữ đòn thường (theo loại vũ khí rồi đòn thường GameData).
     std::vector<Candidate> candidates(const CastContext& ctx,const std::vector<LearnedRow>& learned)const{
-        const auto* basic=data_->basic_attack();
-        auto ids=config_->choice("hunt_skill_order")=="basic_only"?std::vector<int>{}:faction_skills(ctx);
-        if(basic)ids.push_back(basic->id);
-        std::vector<int> extra;
-        if(ctx.weapon_category>0&&ctx.weapon_category!=11){
-            std::set<int> routed;
-            for(const auto& f:data_->factions())for(const auto& r:f.routes)routed.insert(r.skills.begin(),r.skills.end());
-            for(const auto& l:learned){
-                const auto* def=data_->skill(l.id);
-                if(!def||routed.contains(l.id)||(basic&&basic->id==l.id)||!def->damage||!def->target_enemy||
-                   def->type==3||def->type==-1||def->aura||def->weapon_limit!=ctx.weapon_category||
-                   (def->horse_limit&&ctx.riding))continue;
-                if(std::find(ids.begin(),ids.end(),l.id)==ids.end())extra.push_back(l.id);
-            }
-            auto at=basic&&!ids.empty()&&ids.back()==basic->id?ids.end()-1:ids.end();
-            ids.insert(at,extra.begin(),extra.end());
-        }
-        std::vector<Candidate> out;
-        for(int id:ids){
-            auto row=std::find_if(learned.begin(),learned.end(),[&](const auto& l){return l.id==id;});
-            if(row==learned.end())continue;   // server chưa báo đã học (45000): không dùng
-            Candidate c;c.id=id;c.learned=*row;
-            c.plain=(basic&&basic->id==id)||std::find(extra.begin(),extra.end(),id)!=extra.end();
-            if(const auto* def=data_->skill(id)){
-                c.range=def->range;c.type=def->type>0?def->type:5;c.weapon=def->weapon_limit;
-                c.max_level=std::max(def->max_level,1);c.require=def->require_level;
-            }
-            if(basic&&basic->id==id){c.range=basic->range;if(!data_->skill(id)){c.weapon=11;c.require=basic->min_level;}}
-            if(c.range<=20||c.range>1000)continue;
-            out.push_back(c);
-        }
-        return out;
+        return attack_candidates(*data_,ctx,learned,config_->choice("hunt_skill_order")=="basic_only"?std::vector<int>{}:faction_skills(ctx));
     }
     // Log một lần khi kỹ năng đứng đầu chuyển sang thiếu tài nguyên (contract nội lực, AGENTS combat).
     void log_low(const GameIo& io,const Candidate& c,int code,const Vitals& v)const{

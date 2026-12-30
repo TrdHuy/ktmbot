@@ -1,5 +1,5 @@
 # Module gameplay/activities: luật chọn hoạt động và điều kiện tham gia.
-add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp gifts.cpp train.cpp xoyo.cpp xoyo_rules.cpp)
+add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp faction_battle.cpp gifts.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp you_long.cpp you_long_rules.cpp mi_jing.cpp bai_hu_tang.cpp)
 target_compile_features(ktmbot_gameplay_activities PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_activities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_activities PUBLIC ktmcore::ktmcore)
@@ -45,35 +45,65 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_xoyo COMMAND ktmbot-gameplay-xoyo-test)
 endif()
-# Tiêu chí xong của contract Du Long Các (KiemTheMobile#389, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_YOU_LONG_CRITERIA)
+# Du Long Các (KiemTheMobile#389, AGENTS.md mục cùng tên).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-you-long-criteria-test tests/you_long_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-you-long-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_you_long_criteria COMMAND ktmbot-gameplay-you-long-criteria-test)
+  add_executable(ktmbot-gameplay-you-long-test tests/you_long_test.cpp)
+  target_link_libraries(ktmbot-gameplay-you-long-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-you-long-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_you_long COMMAND ktmbot-gameplay-you-long-test)
 endif()
-# Tiêu chí xong của contract Bí Cảnh (KiemTheMobile#392, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_MI_JING_CRITERIA)
+# Tiêu chí xong của contract Bí Cảnh (KiemTheMobile#392, AGENTS.md mục cùng tên): hàm thuần, rồi hoạt động với cổng giả.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-mi-jing-criteria-test tests/mi_jing_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-mi-jing-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_mi_jing_criteria COMMAND ktmbot-gameplay-mi-jing-criteria-test)
+  add_executable(ktmbot-gameplay-mi-jing-test tests/mi_jing_test.cpp)
+  target_link_libraries(ktmbot-gameplay-mi-jing-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-mi-jing-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_mi_jing COMMAND ktmbot-gameplay-mi-jing-test)
 endif()
-# Tiêu chí xong của contract Bạch Hổ Đường (KiemTheMobile#394, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_BAI_HU_TANG_CRITERIA)
+# Tiêu chí xong của contract Bạch Hổ Đường (KiemTheMobile#394, AGENTS.md mục cùng tên): hàm thuần, rồi hoạt động với cổng giả.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-bai-hu-tang-criteria-test tests/bai_hu_tang_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-bai-hu-tang-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_bai_hu_tang_criteria COMMAND ktmbot-gameplay-bai-hu-tang-criteria-test)
+  add_executable(ktmbot-gameplay-bai-hu-tang-test tests/bai_hu_tang_test.cpp)
+  target_link_libraries(ktmbot-gameplay-bai-hu-tang-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-bai-hu-tang-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_bai_hu_tang COMMAND ktmbot-gameplay-bai-hu-tang-test)
 endif()
 
-# Tiêu chí xong của contract Tống Kim (KiemTheMobile#390, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_SONG_JIN_CRITERIA)
+# Tiêu chí xong của contract Tống Kim (KiemTheMobile#390, AGENTS.md mục cùng tên).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-song-jin-criteria-test tests/song_jin_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-song-jin-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_song_jin_criteria COMMAND ktmbot-gameplay-song-jin-criteria-test)
+  add_executable(ktmbot-gameplay-song-jin-test tests/song_jin_test.cpp)
+  target_link_libraries(ktmbot-gameplay-song-jin-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-song-jin-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_song_jin COMMAND ktmbot-gameplay-song-jin-test)
 endif()
 
-# Tiêu chí xong của contract Thi đấu môn phái (KiemTheMobile#391, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_FACTION_BATTLE_CRITERIA)
+# Tiêu chí xong của contract Thi đấu môn phái (KiemTheMobile#391, AGENTS.md mục cùng tên).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-faction-battle-criteria-test tests/faction_battle_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-faction-battle-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_faction_battle_criteria COMMAND ktmbot-gameplay-faction-battle-criteria-test)
+  add_executable(ktmbot-gameplay-faction-battle-test tests/faction_battle_test.cpp)
+  target_link_libraries(ktmbot-gameplay-faction-battle-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-faction-battle-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_faction_battle COMMAND ktmbot-gameplay-faction-battle-test)
 endif()

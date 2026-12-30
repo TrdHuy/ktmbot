@@ -271,7 +271,13 @@ constexpr std::array ended_with_session{
     std::string_view{"main.quest.shop-open"}, std::string_view{"main.quest.shop-select"}, std::string_view{"army.talk"},
     std::string_view{"army.accept"}, std::string_view{"pirate.talk"}, std::string_view{"pirate.accept"},
     std::string_view{"xoyo.talk"}, std::string_view{"xoyo.enter"}, std::string_view{"xoyo.map"},
+    std::string_view{"mi_jing.talk"}, std::string_view{"mi_jing.choose"}, std::string_view{"mi_jing.map"}, std::string_view{"mi_jing.revive"},
+    std::string_view{"bai_hu_tang.talk"}, std::string_view{"bai_hu_tang.choose"}, std::string_view{"bai_hu_tang.map"}, std::string_view{"bai_hu_tang.revive"},
+    std::string_view{"you_long.talk"}, std::string_view{"you_long.fight"}, std::string_view{"you_long.award"}, std::string_view{"you_long.map"},
     std::string_view{"build.potential"}, std::string_view{"build.skills"},
+    std::string_view{"duel.cast"}, std::string_view{"song_jin.talk"}, std::string_view{"song_jin.enter"},
+    std::string_view{"song_jin.leave"}, std::string_view{"song_jin.map"},
+    std::string_view{"faction_battle.talk"}, std::string_view{"faction_battle.enter"}, std::string_view{"faction_battle.map"},
     std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"},
     std::string_view{"gift.claim"}};   // quà: server nhớ mốc đã nhận, phiên mới hỏi lại trang trước khi nhận
 } // namespace
@@ -299,6 +305,12 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "main.quest.complete" || op == "main.quest.answer") return j.turned_in();
     if (op == "army.turnin" || op == "army.cancel" || op == "pirate.turnin" || op == "pirate.cancel") return j.army_left();
     if (op == "build.join_faction") return j.joined();
+    // Xin về hòa bình (KiemTheMobile#390): chế độ PK server báo (thẻ 10, gói 151).
+    if (op == "duel.peace") {
+        const auto why = "pk-mode=" + std::to_string(j.role(10));
+        return j.role(10) == 0 ? Judge::yes(why) : Judge::no(why);
+    }
+    if (op == "song_jin.revive" || op == "faction_battle.revive") return j.revived();
     return Judge::unknown("unknown-operation");
 }
 
@@ -351,6 +363,11 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
     if (op == "gift.claim") return Judge::no("timed-out-page-reread=1");
     // Builder không cộng nữa ở cấp này; lên cấp thì hỏi lại điểm còn (50001), hoặc tính từ cấp kỹ năng server vừa gửi (45000).
     if (op == "build.potential" || op == "build.skills") return Judge::no("timed-out-asks-server-before-next=1");
+    // Trong trận (KiemTheMobile#390): không động tới tài sản, bước sau xem lại trạng thái server trước khi gửi.
+    if (op == "duel.cast" || op == "song_jin.talk" || op == "song_jin.enter" || op == "song_jin.leave" || op == "song_jin.map" ||
+        op == "faction_battle.talk" || op == "faction_battle.enter" || op == "faction_battle.map")
+        return Judge::no("timed-out-no-asset=1");
+    if (op == "duel.peace" || op == "song_jin.revive" || op == "faction_battle.revive") return judge(intent, world);
     // Còn lại: con tự đóng trong cùng nhịp (đi, qua cổng, Xa Phu, đòn đánh, hái, quân doanh, vào phái, tổ đội, gia tộc).
     return Judge::unknown("session-alive");
 }

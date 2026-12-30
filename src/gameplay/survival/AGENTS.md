@@ -81,7 +81,7 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
   123), như client chỉ hiện nút "Về thành" khi nhận gói này. Máu 0 mà chưa có bảng thì chờ, không gửi (ca 175 ngày
   24/12/2026: role mới cấp 1 vừa vào game báo máu 0, server bỏ qua lệnh hồi sinh vì role không chết).
 - Hồi sinh: chết ở map nào thì gửi lựa chọn 1 (về thành) khi `revive_destinations(data, map)` khác rỗng, rồi nhận nơi
-  server chọn (mục "Nơi hồi sinh do server chọn"; báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản, sự kiện) và báo
+  server chọn (mục "Nơi hồi sinh do server chọn"; báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản trừ Du Long Các, sự kiện) và báo
   `reason=revive handled by server for map type <type>`, không `failed`. Không dùng lựa chọn 2 (hồi tại chỗ cần
   buff hồi sinh). Ca chạy thật: bot cấp 12 chết ở map 38 (`MapType="fight"`) từng dừng với `main-recovery=BLOCKED
   reason=dead role outside reviewed town revival maps`; sau B4 về map 6 (NewbieVillages).

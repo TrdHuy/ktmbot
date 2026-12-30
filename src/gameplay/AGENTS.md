@@ -227,7 +227,7 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 
 ## Du Long Các (contract KiemTheMobile#389)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của bộ não:
 
 - Dựng `activities::make_you_long`, có trong mọi danh sách như Tiêu Dao Cốc nhưng không có `Squad` riêng và không bao giờ có hẹn.
 - Đổi map do server và luật "không đi mua khi ở trong phụ bản": dùng lại đúng phần của Tiêu Dao Cốc.
@@ -237,17 +237,17 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần c
 
 ## Bạch Hổ Đường (contract KiemTheMobile#394)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của trận; đang trong trận thì không chọn hoạt động khác, không cho
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của trận; đang trong trận thì không chọn hoạt động khác, không cho
 Outfitter lượt, từ chối đi mua. Hai việc cùng có hẹn thì theo `activity_order` như nay.
 
 ## Bí Cảnh (contract KiemTheMobile#392)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
 khác, không cho Outfitter lượt, từ chối đi mua. Sống sót không gửi hồi sinh trong phụ bản (như nay), hoạt động tự gửi.
 
 ## Đánh người, Tống Kim (contract KiemTheMobile#390)
 
-Chưa cài đặt. Luật ở `combat/AGENTS.md` ("Đánh người") và `activities/AGENTS.md` ("Tống Kim"). Phần của bộ não:
+Đã cài đặt. Luật ở `combat/AGENTS.md` ("Đánh người") và `activities/AGENTS.md` ("Tống Kim"). Phần của bộ não:
 
 - Dựng đúng một `Duelist`, chuyển config, gói, mất kết nối cho nó như Hunter. `yield_control(true)`, `region_entered`, `socket_closed` thì gọi `stop()`.
 - Mỗi nhịp gọi `settle(io)` trước khi chọn hoạt động, kể cả khi mọi hoạt động tắt. True thì chỉ Sống sót và Mover được chạy.

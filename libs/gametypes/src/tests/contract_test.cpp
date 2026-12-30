@@ -48,6 +48,7 @@ static_assert(ktmbot::contracts::activities[1].id == "army" && ktmbot::contracts
 // Contract Hải Tặc: hoạt động chơi được; mục tiêu săn được chỉ đích danh quái không phải quái thường, mặc định không.
 static_assert(ktmbot::contracts::activities[2].id == "pirate" && ktmbot::contracts::activities[2].implemented);
 static_assert(ktmbot::contracts::activities[6].id == "xoyo" && ktmbot::contracts::activities[6].implemented);   // KiemTheMobile#387
+static_assert(ktmbot::contracts::activities[9].id == "mi_jing" && ktmbot::contracts::activities[9].implemented);   // KiemTheMobile#392
 // KiemTheMobile#298: train là việc cuối cùng, không xếp hạng được.
 static_assert(ktmbot::contracts::fallback_activity.id == "train" &&
               std::none_of(ktmbot::contracts::activities.begin(), ktmbot::contracts::activities.end(),
