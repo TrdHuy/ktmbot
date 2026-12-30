@@ -43,6 +43,7 @@ constexpr std::uint64_t kDialogGapMs = 600;      // KTGlobal.DialogClickDelay 50
 constexpr std::uint64_t kBoardMs = 20000;        // bảng tới mỗi 5 giây; im quá chừng này thì coi như không biết đang ở giai đoạn nào
 constexpr std::uint64_t kRetryMs = 10000;        // chưa được nhận, hoặc chưa tới giờ nhận thưởng: chừng này mới hỏi lại
 constexpr float kTalkRange = 100;                // KTLuaLib_Player.cs:1000
+constexpr float kStandRange = 50;                // dừng hẳn bên trong tầm trên: server thấy bot chậm hơn vài bước so với chỗ bot tự tính
 
 template<class T> const T* get(const Object& row, int key) {
     for (const auto& [tag, value] : row) if (tag == key) return std::get_if<T>(&value.data);
@@ -255,7 +256,7 @@ class FactionBattle final : public Activity {
             for (const auto& s : data_->npcs(d->npc)) if (s.map == d->map) { spots.push_back({d, s.at}); break; }
         std::stable_sort(spots.begin(), spots.end(), [&](const Spot& a, const Spot& b) { return (a.door->map == here(io)) > (b.door->map == here(io)); });
         for (const auto& s : spots) {
-            const auto r = reach(io, s.door->map, s.at, kTalkRange, "faction_battle register");
+            const auto r = reach(io, s.door->map, s.at, kStandRange, "faction_battle register");
             if (!r) return at_door(io, *s.door, s.at);
             if (*r != TickResult::idle) return *r;
         }
@@ -327,7 +328,7 @@ class FactionBattle final : public Activity {
             for (const auto& [actor, who] : io.view.server_state->population.residents)
                 if (who && who->number(2) == kChampionFlagNpc) { at = contracts::Point{int(who->number(5)), int(who->number(6))}; break; }
         if (!at) { reason_ = "không thấy Cờ Quán Quân"; return halt(io); }
-        if (const auto r = reach(io, run.map, *at, kTalkRange, "faction_battle award")) return *r;
+        if (const auto r = reach(io, run.map, *at, kStandRange, "faction_battle award")) return *r;
         if (io.now_ms < run.wait_until || (clicked_at_ && io.now_ms < clicked_at_ + kDialogGapMs)) return TickResult::working;
         const auto actor = resident(io, kChampionFlagNpc, *at);
         if (actor < 0) return TickResult::idle;
