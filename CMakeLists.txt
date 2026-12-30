@@ -29,6 +29,8 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
+# Tiêu chí xong của contract Du Long Các (KiemTheMobile#389, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_YOU_LONG_CRITERIA "Build ca tiêu chí của contract Du Long Các" OFF)
 # Tiêu chí của contract đánh người và Tống Kim (KiemTheMobile#390, combat/AGENTS.md, activities/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_SONG_JIN_CRITERIA "Build ca tiêu chí của contract đánh người và Tống Kim" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
@@ -40,6 +42,8 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
+# Tiêu chí xong của contract nhận quà hằng ngày (KiemTheMobile#386, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_GIFT_CRITERIA "Build test tiêu chí của contract nhận quà hằng ngày" OFF)
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
   add_test(NAME wire_money_audit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wire_money_audit_test.py")

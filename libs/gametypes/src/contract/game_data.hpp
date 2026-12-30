@@ -443,6 +443,20 @@ struct XoyoDef {
     std::vector<XoyoStage> maps;                         // đúng thứ tự trong file
 };
 
+// KiemTheMobile#389. Du Long Các, đọc từ KT_CopyScenes/YouLong.xml và script Lua của NPC mở nó. Tên trong ngoặc là thuộc tính của file.
+struct YouLongDef {
+    int min_level = 0, fights_per_day = 0;               // RequireLevel, LimitRoundPerDay
+    int ticket_item = 0;                                 // RequireItem: Chiến Thư, một món mỗi trận
+    std::uint64_t idle_kick_ms = 0;                      // KickOutIfNoChallengeFor, tính từ lúc trận gần nhất bắt đầu
+    int entry_npc = 0, entry_selection = 0;              // NPC có script gọi EventManager.YouLong_Begin; mọi chỗ đứng: npcs(entry_npc)
+    int map = 0, host_npc = 0;                           // Map, NPC trong phụ bản
+    Point host_at;
+    int boss = 0;                                        // Boss
+    Point boss_at;
+    std::int64_t boss_hp = 0, boss_hp_per_level = 0;     // BaseHP, HPIncreaseEachLevel
+    int again_max = 0;                                   // Awards MaxTryTime
+};
+
 // Contract Tống Kim (KiemTheMobile#390): một file Config/KT_Battle/Battle_SongJin_*.xml, và NPC, cổng của trận đó.
 // camp: phe server đặt cho người và quái (10 Tống, 20 Kim). general: tướng (IsBoss), after_ms từ lúc trận bắt đầu mới có (RebornTime).
 struct SongJinFoe { int monster = 0; Point at; int camp = 0; bool general = false; std::uint64_t after_ms = 0; };
@@ -530,6 +544,9 @@ public:
 
     // KiemTheMobile#387. Server không có XoYo.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual std::optional<XoyoDef> xoyo() const { return {}; }
+
+    // KiemTheMobile#389. Server không có YouLong.xml, hoặc không NPC nào mở nó, thì rỗng, không phải lỗi nạp. Bản mặc định rỗng như trên.
+    [[nodiscard]] virtual std::optional<YouLongDef> you_long() const { return {}; }
 
     // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::vector<SongJinDef> song_jin() const { return {}; }

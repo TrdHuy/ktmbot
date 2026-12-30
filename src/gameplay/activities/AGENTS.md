@@ -12,6 +12,8 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
+`contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Chưa cài đặt.
+
 ## Farm quái (contract KiemTheMobile#331)
 
 Hết hoạt động khác thì bot đi farm (id `train`). Khi nào chọn, khi nào nhường đã chốt ở `src/gameplay/AGENTS.md`, mục "Chỗ dành cho hoạt động
@@ -117,6 +119,63 @@ quái bị để lại thì thêm vế "chờ đủ sức đánh ..." như luậ
 
 Kiểm trên server: một bot cấp 55 farm tới khi nhận ít nhất một bình và uống được.
 
+## Nhận quà hằng ngày (contract KiemTheMobile#386)
+
+Contract: `contract/gifts.hpp`. Bật bằng khóa `gift_claim`. Mã server: GameServer `e485e992`, cây `GameServer/KiemThe` (bản Linux chỉ biên dịch cây này, không
+biên dịch `GameServer/VLTK`).
+
+### Nhận gì
+
+| Trang | Hỏi / nhận | Quà | Trả lời gói nhận |
+|---|---|---|---|
+| `online` | 541 / 542 | Mốc số giây online trong ngày | `role:1:mốc:giây:món,số`; từ chối là `role:-1:...` |
+| `login` | 543 / 544 | Mốc số ngày đăng nhập liền nhau, mỗi mốc một lần trong đời | Như trên, nhưng `-1` luôn là túi thiếu ô; từ chối khác thì **im lặng** |
+| `total` | 553 / 554 | Mốc tổng số ngày đăng nhập, mỗi mốc một lần | `role:mốc:mã`: 1 được, -3 túi thiếu ô, còn lại từ chối |
+| `level` | 634 / 635 | Mốc cấp, mỗi mốc một lần | `mã:mốc`: 1 được, 5 túi thiếu ô, còn lại từ chối |
+
+- Mốc, món và mốc nào đã nhận đều lấy từ gói server trả khi hỏi trang. Không đọc file, không có danh sách trong code.
+- Không bao giờ gửi: 637, 638 (quà nạp), 850, 851 (thẻ tháng), vòng quay, Bách Bảo Rương, 50071 (quà tải game: server giấu nút với người chơi).
+- Trang có trường mở là `false` thì không nhận, kể cả `total`: server không tự kiểm và ktmcore không lọc trang này.
+
+### Khi nào
+
+- Chỉ lúc bộ não rảnh tay (`src/gameplay/AGENTS.md`, mục cùng tên). Không đi đâu, không bỏ việc đang làm, không cần ở thành.
+- Hỏi bốn trang, mỗi lúc một trang, theo thứ tự của `GiftPage`: sau khi vào game và mỗi khi server báo đã sang ngày (gói 833). **Không** dựa vào giờ: trước gói 833
+  server còn từ chối quà của ngày mới.
+- Hỏi lại `online` khi tới mốc kế (`next_online_ms`); hỏi lại `level` khi lên cấp; hỏi lại đúng trang đó sau mỗi lần nhận được.
+- Luôn hỏi trang trước khi nhận, kể cả sau khi vào lại: chưa ai mở trang `total` lần nào thì server trả nhầm là đã nhận.
+- Mỗi lúc một gói nhận. Nhận được quà `online`, `login` thì chờ `kGiftDeliveryMs` rồi mới nhận tiếp, vì món vào túi trễ. Trong lúc chờ bot vẫn làm việc khác.
+
+### Túi, từ chối, im lặng
+
+- Túi còn dưới `kGiftFreeSlots` ô: chưa gửi, chờ. Có đủ ô thì nhận ngay. Không bán hay vứt đồ để lấy chỗ; việc dọn túi theo `sell_free_slots` như cũ.
+- Server nói túi thiếu ô dù bot đếm đủ: chờ tới khi số ô trống **tăng** so với lúc đó.
+- Bị từ chối, hoặc quá `reply_ms` không có trả lời: thôi trang đó tới gói 833 kế tiếp hoặc lần vào game sau. Các trang khác vẫn nhận. Hỏi trang mà không có trả lời thì
+  cũng vậy.
+- Đang chờ trả lời một gói nhận mà bot chết, bị đánh (máu tụt) hoặc đổi map: bỏ chờ ngay trong nhịp đó, đóng ý định `rejected`, để bot kịp hồi sinh, uống bình. Chờ
+  `reply_ms`, hỏi lại trang đó, rồi mới nhận: server đã trao thì trang ghi đã nhận, nên không nhận trùng. Bỏ chờ kiểu này không tính là bị từ chối hay im lặng. Đang chết
+  thì không gửi gì.
+- Không quà nào làm bot đăng xuất, vào lại, hay `failed`.
+
+### Nhớ qua lần khởi động lại
+
+Server nhớ mốc đã nhận, nên bot không lưu gì (`memory()` trống) và hỏi lại trang khi vào game. Ý định `gift.claim`, `before_state` là `page=;id=`; hỏi trang là chỉ đọc nên không
+ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi hỏi lại trang: server đã trao thì trang ghi đã nhận, chưa trao thì nhận lại.
+
+### Log và dashboard
+
+- `gift=GOT page= id= item= count=` mỗi lần nhận được.
+- `gift=STATE page= claimed= total= wait=time|bag|refused|silent|closed|none next_ms=` mỗi trang một dòng, chỉ khi có đổi.
+- Chỉ khi `wait=bag`, cuối dòng có thêm `free= need=`: số ô trống bot đếm, và số ô phải có thì mới gửi. `need` là `kGiftFreeSlots`; server nói thiếu ô dù bot đếm đủ thì
+  là số ô lúc đó cộng 1.
+- Vẫn `wait=bag` mà chỉ `free`, `need` đổi: ghi lại khi dòng trước của trang đó đã cách ít nhất `kGiftBagLogMs`. `wait` đổi thì ghi ngay.
+- Dashboard dựng từ đây câu cho người đọc, ví dụ "Quà online 2/4, chờ thêm 9 phút" hoặc "Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)".
+
+### Tiêu chí xong
+
+`tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`, sau cờ `KTMBOT_GIFT_CRITERIA`, mặc định
+tắt; PR cài đặt bỏ cờ. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
+
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)
 
 Đã cài đặt: hoạt động ở `xoyo.cpp`, các hàm thuần của contract ở `xoyo_rules.cpp`. Hoạt động id `xoyo`, mặc định tắt (`activity_xoyo`).
@@ -211,6 +270,70 @@ Cài đặt ghi thêm: `xoyo=DISBAND reason= size=` (bỏ chuyến), `xoyo=MAP-R
 - Hunter: có `areas` thì đánh ở map không có trong `spawns`, không đi map khác; không có `areas` thì như cũ. `boss_rate` không đổi khi đánh quái thường.
 
 Kiểm trên server: một đội 6 bot vào độ dễ, qua ít nhất một ải, một người chết rồi vào lại ải sau, ra về map 341. So máu, uy danh từng ải với bảng của `XoYo.xml`.
+
+## Du Long Các (contract KiemTheMobile#389)
+
+Chưa cài đặt. Hoạt động id `you_long`, mặc định tắt (`activity_you_long`). Đánh một mình với Thiên Thiên (3689), mỗi trận tốn một Chiến Thư (1026).
+
+**Chiến Thư từ đâu ra** (dữ liệu `ext-8426d539`): chỉ đổi bằng Nguyệt Ảnh Thạch (928), mà Nguyệt Ảnh Thạch chỉ bán ở Kỳ Trân Các giá 250 đồng. Bảng rơi có Chiến Thư là
+`DropConfig.xml`, server không đọc file đó (nó đọc `DropBuild.xml`). Vì vậy bot chỉ đi khi túi **sẵn có** Chiến Thư. Bot không mua, không đổi Nguyệt Ảnh Thạch.
+
+**Server làm gì** (`CopySceneEvents/YouLong/`, `KT_CopyScenes/YouLong.xml`; số chỉ để đối chiếu, bot đọc `GameData::you_long()`): Long Ngũ Thái Gia (3571) ở tám tân thủ thôn đưa vào map 1665,
+chưa mất Chiến Thư. Chọn `kYouLongFight` ở NPC trong đó thì mất Chiến Thư, NPC biến mất, đối thủ hiện ra: máu 10.000 + 1.000 mỗi cấp. Từ lúc trận bắt đầu có 360 giây cho cả đánh và nhận
+thưởng, hết thì bị đưa ra. `ChallengeDuration` (300 giây) có trong file nhưng code không dùng.
+
+### Khi nào đi
+
+`ready` đúng khi đủ mọi điều sau. Thiếu điều nào thì `status().reason` nói rõ điều đó.
+
+1. Khóa bật, có `GameData::you_long()`, đủ cấp, không ở trong đội (map này xóa đội).
+2. Túi có Chiến Thư và còn ít nhất một ô trống.
+3. Hôm nay mới đánh dưới `fights_per_day` trận.
+4. `you_long_can_win` với `Hunter::boss_rate`, hoặc số đã nhớ. Chưa đo thì không đi, lý do "chưa đo được sức đánh trùm". Không lấy số lúc train.
+5. Chưa thua, hoặc `Hunter::power_mark` đã khác lúc thua.
+
+Khóa tắt thì `ready`, `busy`, `meeting` đều sai và không giữ gì của bot. Hoạt động này không có giờ hẹn: `meeting` luôn sai.
+
+### Một chuyến
+
+- Mover tới NPC vào gần nhất, chọn `entry_selection`. Đổi map vào và ra đều do server đưa: trả lời 162 và báo `region_entry` như Tiêu Dao Cốc.
+- Chọn `kYouLongFight`, đếm thêm một trận **trước khi** bấm. Đánh bằng `HuntGoal` với `special = true` và `areas` là `boss_at`.
+- Mốc 2 phút dùng để **quyết định vào**. Đã vào trận thì đánh tới khi thắng, chết hoặc bị đưa ra, vì giữa trận không có lối ra và Chiến Thư đã mất.
+- Thắng (gói 50095, `step` 0): gửi `draw`, đợi `step` 1, gửi `take`, đợi `step` 2, rồi gửi `you_long_next`. Túi đầy thì server giữ món; dọn được ô thì `take` lại trong thời gian còn lại.
+- Luôn nhận món, **không đổi ra Tiền Du Long**: tiệm Du Long rẻ nhất 150 tiền một món, mỗi trận chỉ đổi được khoảng 2 tới 15.
+- Còn lần đánh lại thì đánh lại trước khi lấy danh sách mới: giá như nhau, món dễ ra đã bị lấy đi nên lần sau hay ra món hiếm hơn.
+- Giữa hai trận mà bị `set_active(false)` thì nhận thưởng xong là ra. `status().busy` đúng từ lúc vào tới lúc đã ra map cũ.
+
+### Thua, hết lượt
+
+- Chết: Sống sót hồi sinh "về thành" như thường, server đưa về chỗ NPC vào. Không vào lại tới khi `power_mark` đổi; hết 360 giây mà chưa thắng cũng vậy.
+- Số trận bot tự đếm, vì server không gửi số lượt. Server còn bỏ sót trận đầu của mỗi lần vào; bot vẫn đếm đủ, không lợi dụng.
+- NPC từ chối (trả lời bằng hội thoại thay vì đưa vào): thôi tới ngày mai theo giờ máy chủ. Hết Chiến Thư: ra ngay, về việc khác.
+- `memory()` giữ: ngày máy chủ, số trận, sức đo gần nhất, `power_mark` lúc thua. Có số phiên bản ở đầu.
+
+### Log
+
+`you-long=ENTER tickets= today= rate= hp=`, `you-long=FIGHT n= again=`, `you-long=WIN ms= item= count=`, `you-long=LOSE why=dead|time rate=`, `you-long=LEAVE reason=`, `you-long=REFUSED text=`,
+`you-long=SKIP reason=` (chỉ ghi khi lý do đổi).
+
+### Phải làm thêm
+
+- `load_you_long` ở `libs/gametypes`. `travel::event_entry` hiện chỉ nhận sự kiện có tham số số; `EventManager.YouLong_Begin(player)` không có tham số nên phải nới.
+- Bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
+- Dùng món thưởng (phù kinh nghiệm, phù uy danh) chưa có trong contract này.
+
+### Tiêu chí xong
+
+`tests/you_long_criteria_test.cpp` (`module_gameplay_you_long_criteria`, sau cờ `KTMBOT_YOU_LONG_CRITERIA`). PR cài đặt viết thêm với cổng giả:
+
+- Khóa tắt mà túi có Chiến Thư: `ready`, `busy`, `meeting` đều sai, hoạt động khác chạy như thường.
+- Không có Chiến Thư: không đi, không gói nào được gửi. Có đồng trong túi cũng không mua.
+- Thắng hai trận rồi hết Chiến Thư: đúng hai lần `take`, không lần nào gửi 2, rồi `leave`.
+- Chết: không vào lại, kể cả sau khi khởi động lại; `power_mark` đổi thì vào. Hết 360 giây: như chết.
+- Hoạt động khác có hẹn giữa hai trận: nhận thưởng, ra, nhường.
+- Config server thật: đọc đủ `YouLongDef`, NPC vào có ở tám map.
+
+Kiểm trên server (`CreateItem 1026`, `ResetYouLong`): một trận thắng, một trận thua, hết Chiến Thư thì về train.
 
 ## Tống Kim (contract KiemTheMobile#390)
 
