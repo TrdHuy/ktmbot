@@ -144,6 +144,20 @@ void battle(){
     check(r.w.sent.size()==sent,"nhận xong thì đứng chờ");
     r.land(kSchool,200,200);check(r.idle_everywhere(),"server đưa ra thì xong");
 }
+void looking_for_people(){
+    Rig r;r.d->def->spawns={{100,100},{1000,1000},{1900,1900}};r.make(true);r.heart(20,1);r.enter();
+    r.set(13,100);r.set(14,100);r.board("Vòng PK Hỗn Chiến","TIME|60");(void)r.tick(2);
+    auto hold=[&]{const auto h=r.duel.goals.back().hold;return std::pair<int,int>{h.x,h.y};};
+    const std::pair<int,int> middle{1000,1000},none{0,0};
+    check(hold()==middle,"hỗn chiến: về giữa khu thả người để gặp nhau");
+    r.board("Vòng PK Hỗn Chiến","TIME|50");(void)r.tick(8);check(hold()==middle,"chưa tới nơi thì vẫn đi tới đó");
+    r.set(13,1000);r.set(14,1000);
+    for(int i=0;i<4;++i){r.board("Vòng PK Hỗn Chiến","TIME|"+std::to_string(40-i));(void)r.tick(8);}
+    check(hold()!=middle,"tới nơi mà vắng lâu thì sang chỗ khác");
+    r.board("Thời gian đấu loại trực tiếp","TIME|60");(void)r.tick(2);
+    r.set(13,5000);r.set(14,5000);r.board("Thời gian tỉ thí còn:","TIME|50");(void)r.tick(2);
+    check(hold()==none,"đấu cặp ở lôi đài: không bỏ đi tìm");
+}
 void switched_off(){
     Rig r;r.enter();r.board("Vòng PK Hỗn Chiến","TIME|60");(void)r.tick(2);check(r.duel.open,"đang đánh");
     r.config(false);const auto given=r.duel.goals.size();const auto sent=r.w.sent.size();
@@ -160,7 +174,7 @@ void silence(){
 }
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"switched-off",&switched_off},{"silence",&silence}})
+    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"looking",&looking_for_people},{"switched-off",&switched_off},{"silence",&silence}})
         try{run();std::cerr<<"faction-battle "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"faction-battle "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"faction-battle checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }
