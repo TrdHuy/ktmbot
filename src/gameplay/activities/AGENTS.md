@@ -320,7 +320,7 @@ Khóa tắt thì `ready`, `busy`, `meeting` đều sai và không giữ gì củ
 ### Log
 
 `you-long=ENTER tickets= today= rate= hp=`, `you-long=FIGHT n= again=`, `you-long=WIN ms= item= count=`, `you-long=LOSE why=dead|time rate=`, `you-long=LEAVE reason=`, `you-long=REFUSED text=`,
-`you-long=SKIP reason=` (chỉ ghi khi lý do đổi).
+`you-long=SKIP reason=` (chỉ ghi khi lý do đổi), `you-long=WAIT reason=` (đang trong lượt mà đứng yên, ghi khi lý do đổi).
 
 ### Phải làm thêm
 
@@ -385,7 +385,7 @@ Rời đội, về việc cũ. `memory()` giữ ngày máy chủ, số lượt, 
 ### Log
 
 `mi_jing=SEEK until= tickets=`, `mi_jing=SQUAD size= leader= level=`, `mi_jing=HANDOVER to=`, `mi_jing=DISBAND reason=`, `mi_jing=REFUSED text=`, `mi_jing=ENTER round= size=`, `mi_jing=DOWN count=`,
-`mi_jing=END minutes= exp= kills=`, `mi_jing=SKIP reason=`. `exp` để so với một giờ train của cùng bot.
+`mi_jing=END minutes= exp= kills=`, `mi_jing=SKIP reason=`, `mi_jing=WAIT reason=` (đang trong lượt mà đứng yên, ghi khi lý do đổi). `exp` để so với một giờ train của cùng bot.
 
 ### Để sau
 
@@ -444,7 +444,7 @@ Rời đội, về việc cũ. Chưa hạ được trùm nào là thua: nhớ `B
 ### Log
 
 `bai_hu_tang=SEEK door= left=`, `bai_hu_tang=ENTER map= size=`, `bai_hu_tang=STAGE round= map=`, `bai_hu_tang=BOSS round= hp=`, `bai_hu_tang=PASS round=`, `bai_hu_tang=ATTACKED by=`, `bai_hu_tang=DOWN round=`,
-`bai_hu_tang=END passed= minutes= exp=`, `bai_hu_tang=LOSE rate= people=`, `bai_hu_tang=REFUSED text=`, `bai_hu_tang=SKIP reason=`.
+`bai_hu_tang=END passed= minutes= exp=`, `bai_hu_tang=LOSE rate= people=`, `bai_hu_tang=REFUSED text=`, `bai_hu_tang=SKIP reason=`, `bai_hu_tang=WAIT reason=` (đang trong lượt mà đứng yên, ghi khi lý do đổi).
 
 ### Để sau
 
