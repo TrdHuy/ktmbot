@@ -590,6 +590,12 @@ Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_combat_mount`
 - **Hết phép ngay** khi: `stop()`, 50063 State 0, có 162 hoặc 123 đổi map, mình ngã, `yield_control(true)`, mất kết nối. Đang đuổi theo ai thì bỏ đuổi.
 - **Chọn người đánh:** gần nhất trong số `may_strike` cho phép, người trước quái khi cách ngang nhau, trong `leash` quanh `hold`. Chiêu, tầm, hồi chiêu, nội lực theo đúng luật của Hunter khi đánh quái
   (`attack_skills`, `cast_shortage`, tốc đánh). Đang cưỡi thì xuống như Hunter.
+- **Bỏ mục tiêu quá sức** (KiemTheMobile#436; chỉ áp dụng cho quái, không áp dụng cho người): đánh một con đủ `hunt_probe_ms` thì lấy máu nó còn chia cho tốc độ máu nó đang giảm.
+  Tốc độ tính theo máu server báo, gồm cả đòn của đồng đội. Từ lúc bắt đầu đánh tới lúc hạ được mà quá `hunt_max_kill_ms` thì bỏ con đó và chọn con khác.
+  - Con đã bỏ thì trong `hunt_max_kill_ms` kế tiếp chỉ đánh lại khi quanh đó không còn ai khác đánh được. Không đứng không.
+  - Đã đánh quá `hunt_max_kill_ms` mà ước tính hạ nốt trong `hunt_probe_ms` nữa thì đánh cho xong, vì điểm chỉ tính cho người ra đòn kết liễu.
+  - Đang giữ tướng phe mình thì vẫn trong `leash`, không vì đổi mục tiêu mà rời chỗ giữ.
+  - Log: `duel=DROP target= hp= rate= reason=too-long`.
 - **Không trả đũa:** bị đánh ở ngoài trận không phải lý do để đánh người.
 
 **Về hòa bình.** Server tự trả về hòa bình khi vào thành, thôn, môn phái và khi đăng nhập, nhưng quên khi rời Tống Kim ra map khác (`KPlayer_Events.cs:847-907`). Vì vậy `settle`:
