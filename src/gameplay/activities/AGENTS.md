@@ -14,7 +14,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
-`contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Chưa cài đặt.
+`contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
 
 ## Farm quái (contract KiemTheMobile#331)
 
@@ -175,8 +175,8 @@ ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi h�
 
 ### Tiêu chí xong
 
-`tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`, sau cờ `KTMBOT_GIFT_CRITERIA`, mặc định
-tắt; PR cài đặt bỏ cờ. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
+`tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`: chạy ở mọi lần build
+(PR cài đặt đã bỏ cờ `KTMBOT_GIFT_CRITERIA`). PR cài đặt viết thêm `tests/gifts_test.cpp` và `gameplay/tests/gifts_brain_test.cpp`. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
 
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)
 

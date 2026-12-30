@@ -43,6 +43,8 @@ struct Children {
     std::function<std::unique_ptr<Capability>(std::shared_ptr<const contracts::GameData>,social::Ports)> party;
     std::function<std::unique_ptr<social::Follower>(std::shared_ptr<const contracts::GameData>,social::FollowPorts)> follower;
     std::function<std::unique_ptr<Capability>(std::shared_ptr<const contracts::GameData>)> clan;
+    // Nhận quà hằng ngày (KiemTheMobile#386; để trống thì dùng activities::make_gifts).
+    std::function<std::unique_ptr<Capability>()> gifts;
 };
 // Hoạt động đang bật theo config hành vi: activity_order rồi các hoạt động còn lại của danh mục, chỉ giữ hoạt động
 // code chơi được và có công tắc activity_<id> bằng true.

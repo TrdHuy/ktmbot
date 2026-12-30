@@ -518,6 +518,25 @@ class SourceTest(unittest.TestCase):
         self.assertIn('Farm Tinh Anh: ${map}, quái cấp ${t.level}, bãi ${t.area}.', page)
         self.assertIn('Farm quái cấp ${t.level} lấy kinh nghiệm: ${map}, bãi ${t.area}.', page)
 
+    def test_gift_line(self):
+        # KiemTheMobile#386: mỗi trang quà một câu, dòng gift=STATE mới nhất thắng; vào game lại thì bỏ.
+        add_bot(self.db, 'a', 11)
+        at = lambda second, text: f'{text} at=2026-12-30T08:04:{second:02}.000+0700 bot=a'
+        texts = lambda: [g['text'] for g in self.bot('a')['gifts']]
+        self.write_log(at(1, 'activity=army'))
+        self.assertEqual(texts(), [])
+        self.write_log(at(2, 'gift=STATE page=online claimed=1 total=4 wait=time next_ms=60000'), mode='a')
+        base = int(datetime.fromisoformat('2026-12-30T08:04:02+07:00').timestamp() * 1000)
+        self.assertEqual(self.bot('a')['gifts'], [{'text': 'Quà online 1/4, chưa tới mốc kế', 'name': 'Quà online 1/4', 'until': base + 60000}])
+        self.write_log(at(3, 'gift=GOT page=online id=2 item=184 count=1') + '\n' + at(4, 'gift=STATE page=login claimed=1 total=7 wait=bag next_ms=0 free=6 need=10') + '\n' +
+                       at(5, 'gift=STATE page=online claimed=4 total=4 wait=none next_ms=0') + '\n' + at(6, 'gift=STATE page=level claimed=0 total=0 wait=silent next_ms=0'), mode='a')
+        self.assertEqual(texts(), ['Quà online 4/4: đã nhận hết', 'Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)',
+                                   'Quà thăng cấp: server không trả lời, thử lại khi sang ngày'])
+        self.assertIsNone(self.bot('a')['gifts'][0]['until'])
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertIn('${g.name}, chờ thêm ${duration(', page)
+        self.assertIn("'gift.claim': 'Nhận quà hằng ngày'", page)
+
     def test_skills_line(self):
         # KiemTheMobile#340: bảng kỹ năng là dòng skills=STATE mới nhất của đúng bot, giữ cả khi bot đã thoát game.
         add_bot(self.db, 'a', 11)

@@ -7,6 +7,7 @@
 #include "judge.hpp"
 #include "town.hpp"
 #include "activities/contract/activities.hpp"
+#include "activities/contract/gifts.hpp"
 #include "build/contract/build.hpp"
 #include "combat/contract/combat.hpp"
 #include "economy/contract/economy.hpp"
@@ -206,6 +207,7 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Capability> party_;
     std::unique_ptr<social::Follower> follower_;
     std::unique_ptr<Capability> clan_;
+    std::unique_ptr<Capability> gifts_;    // quà hằng ngày (KiemTheMobile#386): việc nền, không phải hoạt động
     std::shared_ptr<const contracts::GameData> data_;
     std::vector<survival::Consumable> foods_;     // mọi món ăn có hiệu ứng trong GameData
     Children children_;
@@ -240,7 +242,7 @@ class GameBrain final : public contracts::Brain {
     std::vector<Capability*> all()const{
         return {rider_.get(),mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
                 crafter_.get(),gatherer_.get(),squad_.get(),main_squad_.get(),xoyo_squad_.get(),mi_jing_squad_.get(),bai_hu_squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),xoyo_.get(),you_long_.get(),mi_jing_.get(),bai_hu_.get(),party_.get(),follower_.get(),clan_.get(),
-                train_.get()};   // sau Looter: đếm bình theo số Looter vừa cộng
+                gifts_.get(),train_.get()};   // sau Looter: đếm bình theo số Looter vừa cộng
     }
     // Mọi hoạt động bộ não chọn được. Thêm hoạt động mới thì thêm vào đây và all().
     std::array<Activity*,8> every_activity()const{return {main_quest_.get(),army_.get(),pirate_.get(),xoyo_.get(),you_long_.get(),mi_jing_.get(),bai_hu_.get(),train_.get()};}
@@ -335,6 +337,8 @@ private:
         follower_=children.follower?children.follower(data,std::move(follow)):social::make_follower(data,std::move(follow));
         clan_=children.clan?children.clan(data):social::make_clan(data);
         if(!party_||!follower_||!clan_)throw std::runtime_error("social unavailable");
+        gifts_=children.gifts?children.gifts():activities::make_gifts();
+        if(!gifts_)throw std::runtime_error("gifts unavailable");
     }
     void remember_task(int command,const Task& task){
         using Row=std::vector<std::int32_t>;
@@ -407,7 +411,7 @@ private:
             cutting_=true;survival_->end_rest(io);cutting_=false;
             return TickResult::working;
         }
-        const std::array<Capability*,16> owners{rider_.get(),builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
+        const std::array<Capability*,17> owners{rider_.get(),gifts_.get(),builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
             outfitter_.get(),main_quest_.get(),army_.get(),pirate_.get(),xoyo_.get(),you_long_.get(),mi_jing_.get(),bai_hu_.get(),train_.get()};
         for(auto* child:owners){
             if(!open_||timed_out_)break;
@@ -589,6 +593,9 @@ public:
             return TickResult::working;
         }
         if(rider_->status().busy){(void)rider_->tick(io);return TickResult::working;}
+        // Đang chờ trả lời một gói nhận quà (KiemTheMobile#386): cũng giữ ý định duy nhất, nên hỏi nó trước Builder. Nó tự nhả khi có trả lời,
+        // hết hạn, chết, bị đánh hay đổi map; nhả rồi thì sống sót được hỏi ngay trong nhịp này.
+        if(gifts_->status().busy&&gifts_->tick(io)==TickResult::working)return TickResult::working;
         // Builder tick đầu nhịp (vào phái, cộng điểm khi rảnh). Đang rảnh thì nhường sống sót và nhặt đồ đang dở,
         // để hai bên không cùng điều khiển Mover.
         if(builder_->status().busy||(!survival_->status().busy&&!looter_->status().busy)){
@@ -620,12 +627,15 @@ public:
         }
         for(auto* child:{party_.get(),clan_.get()})
             if(auto r=social_turn(*child,io))return *r;
+        // Quà hằng ngày: chỉ lúc rảnh tay. Đang đánh dở một con thì Hunter không bận giữa hai đòn, nên hỏi thêm fight_ms. Quà không bao giờ
+        // làm bộ não dừng: kết quả nào khác working cũng là đi tiếp.
+        if(!outfit_turn_&&!hunter_->fight_ms(io.now_ms)&&!busy_except(nullptr)&&gifts_->tick(io)==TickResult::working)return TickResult::working;
         // Theo đội trưởng, trừ khi đang ở đội tự lập (hoạt động tự lo việc đi): hoạt động chỉ làm xong việc dở, không Outfitter, không chọn hoạt động. Follower còn bận
         // (vừa thôi theo, đang dừng Mover) thì tick cho nó dừng hẳn.
         if(!in_own_team(io)&&follower_->following(io)){
             if(!follow_logged_){
                 std::cout<<"activity=follow_leader\n"<<std::flush;
-                follow_logged_=true;activity_="follow_leader";homing_=parked_=false;
+                follow_logged_=true;activity_="follow_leader";homing_=parked_=outfit_turn_=false;
             }
             Capability* turn=nullptr;
             for(auto* a:every_activity()){a->set_active(false);if(!turn&&a->status().busy)turn=a;}
@@ -759,7 +769,7 @@ public:
         const auto* previous=survival_.get();
         const auto retire=[&](auto& child){old.push_back(std::move(child));};
         carried_.reset();
-        retire(train_);retire(bai_hu_);retire(bai_hu_squad_);retire(mi_jing_);retire(mi_jing_squad_);retire(you_long_);retire(xoyo_);retire(xoyo_squad_);retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(main_squad_);retire(squad_);retire(gatherer_);
+        retire(train_);retire(gifts_);retire(bai_hu_);retire(bai_hu_squad_);retire(mi_jing_);retire(mi_jing_squad_);retire(you_long_);retire(xoyo_);retire(xoyo_squad_);retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(main_squad_);retire(squad_);retire(gatherer_);
         retire(crafter_);retire(outfitter_);retire(looter_);retire(survival_);retire(builder_);retire(hunter_);retire(buyer_);supply_buyer_.reset();retire(mover_);retire(rider_);
         build(previous);
         for(auto& child:old)child.reset();
