@@ -218,7 +218,7 @@ void no_ticket() {
     r.squad.seen.leader = true; r.receiver.world.team.bind(5, 17); (void)r.tick(3);
     check(r.log.has("mi_jing=DISBAND reason=nobody-has-ticket") && r.sent.empty() && r.buyer.buys == 0 && r.squad.leaves == 1, "hết vòng thì tan, không bấm, không mua");
     r.receiver.world.team.bind(-1, -1);
-    r.now += 4 * kHour - 60000;
+    r.now += 4 * kHour;
     check(r.ready(), "mới hỏng một lần: hẹn sau thử lại");
     (void)r.tick(2); r.now += 600000; (void)r.tick(2);
     r.now += 4 * kHour - 600000; r.event(400);
