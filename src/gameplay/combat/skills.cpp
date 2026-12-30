@@ -3,6 +3,7 @@
 // cast_shortage (contract nội lực): thiếu sinh lực, nội lực, thể lực theo SkillDef::cost (KTSkillManager.cs:383-402).
 #include "contract/combat.hpp"
 #include <algorithm>
+#include <utility>
 #include <numeric>
 #include <tuple>
 
@@ -101,6 +102,28 @@ std::vector<int> fill_skill_bar(const std::vector<int>& current, const std::vect
         if (free == bar.end()) break;
         *free = id;
     }
+    return bar;
+}
+
+// Contract ô chính trên thanh kỹ năng (KiemTheMobile#414).
+int main_slot_skill(const std::vector<int>& attacks, const std::map<int, std::int64_t>& cooldown_ms) {
+    const auto wait = [&](int id) { const auto it = cooldown_ms.find(id); return it == cooldown_ms.end() ? std::int64_t(0) : std::max<std::int64_t>(it->second, 0); };
+    const auto best = std::min_element(attacks.begin(), attacks.end(), [&](int a, int b) { return wait(a) < wait(b); });
+    return best == attacks.end() ? 0 : *best;
+}
+
+std::vector<int> set_main_slot(const std::vector<int>& current, int skill, const std::vector<int>& attacks) {
+    auto bar = current;
+    bar.resize(kSkillBarSlots, -1);
+    if (skill <= 0 || bar.front() == skill) return bar;
+    if (bar.front() != -1 && std::find(attacks.begin(), attacks.end(), bar.front()) == attacks.end()) return bar;
+    auto from = std::find(bar.begin(), bar.end(), skill);
+    if (from == bar.end()) {
+        if (bar.front() == -1) { bar.front() = skill; return bar; }
+        from = std::find(bar.begin(), bar.end(), -1);
+        if (from == bar.end()) return bar;
+    }
+    *from = std::exchange(bar.front(), skill);
     return bar;
 }
 

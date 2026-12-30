@@ -101,6 +101,8 @@ void skill_bar(){
     Sim f;f.attacks(25);CHECK((f.bars()==std::vector<std::string>{"24|21|177|-1|-1|-1|-1|-1|-1|-1"}),"xếp một lần, không có vòng sáng");
     Sim kept("{}","-1|21|6|-1|-1|-1|-1|-1|-1|-1");kept.attacks(3);
     {auto& f=kept;CHECK((f.bars()==std::vector<std::string>{"24|21|6|177|-1|-1|-1|-1|-1|-1"}),"không đè ô đã có");}
+    Sim swap("{}","21|24|6");swap.attacks(3);{auto& f=swap;CHECK((f.bars()==std::vector<std::string>{"24|21|6|177|-1|-1|-1|-1|-1|-1"}),"ô 1 là chiêu chính, đổi chỗ");}
+    Sim pinned("{\"skill_bar\":[\"1:21\"]}","21|24|6");pinned.attacks(3);{auto& f=pinned;CHECK(!f.bars().empty()&&f.bars().front().starts_with("21|"),"ô người quản lý chỉ định thắng");}
     Sim full("{}","1|2|3|4|5|6|7|8|9|10");full.attacks(3);{auto& f=full;CHECK(f.bars().empty(),"thanh đầy");}
     Sim odd("{}","1|x|3");odd.attacks(3);{auto& f=odd;CHECK(f.bars().empty(),"thanh lạ thì không động vào");}
     Sim none("{}",std::string{});none.attacks(3);{auto& f=none;CHECK(f.bars().size()==1,"server chưa có thanh");}

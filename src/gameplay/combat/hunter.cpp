@@ -928,6 +928,12 @@ class BasicHunter final : public Hunter {
         for(const int id:skill_ids("skill_off"))ctx.learned.erase(id);
         return player_only_skills(*data_,ctx);
     }
+    // Chiêu được chọn cho ô 1 của thanh: thứ tự attack_skills cố định, không theo số đo, để ô chính không nhảy giữa trận (KiemTheMobile#414).
+    std::vector<int> main_candidates(const CastContext& ctx)const{
+        auto ids=attack_skills(*data_,ctx);
+        if(data_->basic_attack()&&!ids.empty())ids.pop_back();
+        return choose_skills(ids,config_->choice("hunt_skill_order")=="basic_only"?std::vector<int>{}:skill_ids("skill_priority"),skill_ids("skill_off"));
+    }
     // Chiêu tấn công của phái, không có đòn thường. Thứ tự theo khóa hunt_skill_order: strongest là attack_skills; measured xếp theo sát
     // thương đo được; route_order theo thứ tự trong Faction.xml. Rồi tới chỉ định của người quản lý (choose_skills).
     std::vector<int> faction_skills(const CastContext& ctx)const{
@@ -1128,7 +1134,12 @@ class BasicHunter final : public Hunter {
         if(bar_&&bar_->first==text)bar=bar_->second;   // server không báo lại: World còn thanh cũ thì thanh thật là thanh vừa gửi
         const auto foot=on_foot(ctx);
         std::vector<int> learned;for(const auto& [id,level]:ctx.learned)if(level>0)learned.push_back(id);
-        auto full=pin_skill_bar(bar,pins,learned);
+        auto full=bar;
+        if(fill)if(const auto rows=learned_rows(*io.view.server_state)){   // ô 1 là chiêu đánh liên tục được (KiemTheMobile#414)
+            std::map<int,std::int64_t> wait;for(const auto& row:*rows)wait[row.id]=row.cooldown;
+            const auto attacks=main_candidates(foot);full=set_main_slot(full,main_slot_skill(attacks,wait),attacks);
+        }
+        full=pin_skill_bar(full,pins,learned);
         if(fill){
             auto wanted=faction_skills(foot);
             for(const int id:buff_skills(foot))if(!data_->skill(id)->aura)wanted.push_back(id);

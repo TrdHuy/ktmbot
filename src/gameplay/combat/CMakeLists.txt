@@ -211,7 +211,7 @@ if(BUILD_TESTING)
            COMMAND ktmbot-gameplay-combat-player-skills-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_combat_player_skills_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
-# Tiêu chí xong của contract đánh người (KiemTheMobile#390, AGENTS.md mục "Đánh người"). PR cài đặt bỏ cờ.
+# Tiêu chí xong của contract đánh người (KiemTheMobile#390, AGENTS.md mục "Đánh người"), chạy ở mọi lần build.
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-duel-criteria-test tests/duel_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-duel-criteria-test PRIVATE ktmbot_gameplay_combat)
@@ -223,8 +223,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_combat_duel COMMAND ktmbot-gameplay-combat-duel-test)
 endif()
-# Tiêu chí xong của contract ô chính trên thanh kỹ năng (KiemTheMobile#414, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_MAIN_SLOT_CRITERIA)
+# Tiêu chí xong của contract ô chính trên thanh kỹ năng (KiemTheMobile#414, AGENTS.md mục cùng tên), chạy ở mọi lần build.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-main-slot-criteria-test tests/main_slot_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-main-slot-criteria-test PRIVATE ktmbot_gameplay_combat)
   add_test(NAME module_gameplay_combat_main_slot_criteria COMMAND ktmbot-gameplay-combat-main-slot-criteria-test)
