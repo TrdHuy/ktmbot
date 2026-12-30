@@ -118,6 +118,13 @@ class BaiHuTang final : public Activity {
         if (!bai_hu_may_retry(lost_, {rate(), int(kTeam)}, stronger())) return "lần trước thua, chưa mạnh hơn " + std::to_string(stronger()) + "%";
         return {};
     }
+    // Đứng yên trong map server đưa vào vì không đi hay không đánh được: một dòng log khi lý do đổi.
+    TickResult stuck(std::string why) {
+        reason_ = std::move(why);
+        if (reason_ != stuck_) { stuck_ = reason_; std::cout << "bai_hu_tang=WAIT reason=" << stuck_ << "\n" << std::flush; }
+        return TickResult::idle;
+    }
+    std::string stuck_;
     void fail(const std::string& why) { failed_ = true; reason_ = why; std::cout << "bai_hu_tang=FAIL reason=" << why << "\n" << std::flush; }
     TickResult broken(const std::string& why) { fail(why); return TickResult::failed; }
 
@@ -136,6 +143,7 @@ class BaiHuTang final : public Activity {
         run_->at = old.at; run_->exp = old.exp; run_->passed = old.passed; run_->people = old.people; run_->rate = old.rate;
         run_->map = map;
         run_->entered = io.now_ms;
+        stuck_.clear();
         std::cout << "bai_hu_tang=STAGE round=" << s->round << " map=" << map << "\n" << std::flush;
     }
     void pass(int map) {
@@ -192,7 +200,7 @@ class BaiHuTang final : public Activity {
         if (moving_ && halt(io)) return TickResult::working;
         const bool boss = sees || *played >= s->boss_after_ms;
         const auto foe = std::find_if(s->foes.begin(), s->foes.end(), [&](const auto& f) { return f.boss == boss; });
-        if (foe == s->foes.end()) { reason_ = where + ": không có quái để đánh"; return rest(io); }
+        if (foe == s->foes.end()) { (void)stuck(where + ": không có quái để đánh"); return rest(io); }
         const auto squad = ports_.squad.view(io);
         const int here = int(std::count_if(squad.members.begin(), squad.members.end(), [&](const auto& m) { return m.map == s->map && m.hp > 0; }));
         if (boss) run.people = std::max(run.people, here);
@@ -201,9 +209,9 @@ class BaiHuTang final : public Activity {
         for (const auto& f : s->foes) if (f.boss == boss && f.monster == foe->monster) goal.areas.push_back({f.at, 0, 1});
         reason_ = where + (boss ? ": đánh trùm" : ": đánh quái chờ trùm");
         if (!ports_.hunter.hunt(goal) && !ports_.hunter.status().busy) {
-            reason_ += ", " + ports_.hunter.status().reason;
+            const auto why = reason_ + ", " + ports_.hunter.status().reason;
             ports_.hunter.stop();
-            return TickResult::idle;
+            return stuck(why);
         }
         hunting_ = true;
         return drive_hunter(io);
@@ -233,7 +241,7 @@ class BaiHuTang final : public Activity {
         if (hunting_) if (const auto r = rest(io); r != TickResult::idle) return r;
         if (moving_) return drive_mover(io);
         if (ServerTrip::apart(ServerTrip::position(io), to) <= tolerance()) return TickResult::idle;
-        if (!ports_.mover.go({s.map, to, 0, id_ + " walk"})) { reason_ += ", không đi được: " + ports_.mover.status().reason; return TickResult::idle; }
+        if (!ports_.mover.go({s.map, to, 0, id_ + " walk"})) return stuck(reason_ + ", không đi được: " + ports_.mover.status().reason);
         moving_ = true;
         return drive_mover(io);
     }
