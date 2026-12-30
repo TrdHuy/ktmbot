@@ -361,7 +361,7 @@ Chưa cài đặt. Hoạt động id `song_jin`, mặc định tắt (`activity_
 - **Đang đánh** (`fighting`): ra cổng của phe, rồi giao `DuelGoal` mỗi nhịp. Điểm dưới `award_points` và tướng phe mình đã ra thì `hold` là chỗ tướng gần nhất còn sống, `leash` là `kSongJinGuardRange`. Còn lại thì `hold`
   là chỗ quái phe kia gần nhất, `leash` 0.
 - **`over` hoặc `unknown`:** gọi `stop()` ngay. Server vẫn để chế độ chiến trường trong 15 phút nhận thưởng, nhưng bot không đánh ai nữa.
-- **Ngã:** Sống sót bấm về như ở map thường; server cho sống lại trong khu của phe. Sống rồi thì ra cổng lại. Không giới hạn số lần, không coi là thua.
+- **Ngã:** hoạt động tự bấm về (50011, lựa chọn 1), vì Sống sót chỉ bấm ở map thường. Server cho sống lại trong khu của phe. Sống rồi thì ra cổng lại. Không giới hạn số lần, không coi là thua.
 - **Hết trận:** điểm từ `award_points` trở lên thì tới NPC nhận thưởng của phe, chọn "Nhận Thưởng", rồi chọn rời trận. Dưới mức thì rời luôn. Server hỏi lại bằng hộp xác nhận thì đồng ý.
 - **Tắt giữa trận:** `stop()` ngay, rời trận bằng NPC, không chờ thưởng.
 - **Rớt mạng:** không tự vào lại, coi như xong trận. Người vận hành bật lại thì server đưa bot về thành ở chế độ hòa bình.
