@@ -82,16 +82,19 @@ void KillClock::hit(std::int64_t actor,int map,int monster,std::int64_t before,s
     if(f.fought<=rule_.limit_ms){auto& p=proofs_[f.monster];p.hp=std::max(p.hp,f.hp);p.failed=0;}
     if(f.hits>=sample_hits&&f.fought>sample_ms){
         sample({f.lost+f.from,f.fought});
-    }else if(before_last.ms){
-        // Bot mạnh hạ mỗi con vài đòn: từng con quá ngắn để đo, nhiều con cộng lại thì đủ. Bỏ đòn cuối, vì đòn đó thường thừa sát thương.
-        quick_.lost+=before_last.lost;quick_.ms+=before_last.ms;quick_hits_+=f.hits-1;
-        if(quick_hits_>=sample_hits&&quick_.ms>sample_ms){sample(quick_);quick_={};quick_hits_=0;}
-    }
+    }else quick(before_last,f.hits-own);
     fights_.erase(actor);current_=0;
 }
 void KillClock::sample(KillSample s){
     samples_.push_back(s);
     if(samples_.size()>kKillSamplesMax)samples_.erase(samples_.begin());
+}
+// Bot mạnh hạ mỗi con vài đòn: từng con quá ngắn để đo, nhiều con cộng lại thì đủ. so_far tính tới đòn áp chót, vì đòn cuối thường thừa sát thương.
+void KillClock::quick(KillSample so_far,int hits){
+    if(!so_far.ms)return;
+    quick_.lost+=so_far.lost;quick_.ms+=so_far.ms;quick_hits_+=hits;
+    if(quick_hits_<sample_hits||quick_.ms<=sample_ms)return;
+    sample(quick_);quick_={};quick_hits_=0;
 }
 void KillClock::miss(std::int64_t actor,int map,int monster,std::int64_t hp,std::uint64_t now){
     if(dry_.map!=map||dry_.monster!=monster)dry_={map,monster,0,0};
@@ -105,7 +108,10 @@ void KillClock::see(std::int64_t hp,std::uint64_t now){
     const auto it=fights_.find(current_);
     if(it==fights_.end()||now-it->second.hit_at>rest_ms)return;
     auto& f=it->second;
-    if(hp<=0){note(f,f.fought+(now-f.hit_at),0);fights_.erase(it);current_=0;return;}   // người khác hạ
+    if(hp<=0){   // người khác hạ, hoặc đạn, độc của đòn trước
+        note(f,f.fought+(now-f.hit_at),0);quick({f.lost+f.from-f.last,f.fought},f.hits);
+        fights_.erase(it);current_=0;return;
+    }
     if(hp!=f.points.back().hp||now-f.point_at>=point_ms)add(f,f.fought+(now-f.hit_at),hp,now);
 }
 void KillClock::note(const Fight& f,std::uint64_t fought,std::int64_t hp){
