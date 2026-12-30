@@ -233,6 +233,10 @@ void round() {
     check(r.hunter.goals.size() > hunts, "10 giây không bị đánh: đánh tiếp");
     r.mob(500, kBoss, 0); r.event(400); (void)r.tick(3);
     check(r.log.has("bai_hu_tang=PASS round=1") && r.mover.goals.back().at.x == 1400, "trùm chết: ra cổng");
+    r.mover.accept = false; (void)r.tick(5);
+    const auto text = r.log.text.str(); const auto first = text.find("bai_hu_tang=WAIT reason=");
+    check(first != std::string::npos && text.find("bai_hu_tang=WAIT", first + 1) == std::string::npos, "không đi được: một dòng log có lý do");
+    r.mover.accept = true;
     r.go_to(kSecond);
     check(r.log.has("bai_hu_tang=STAGE round=2 map=230"), "sang tầng sau");
     r.receiver.world.character.role.set(16, I(0));
