@@ -54,8 +54,11 @@ const ticketLinks = numbers => numbers.map(n => link('#' + n, `${GITHUB}${state.
 async function github(path, options = {}) {
   const reply = await fetch(API + path, {...options, cache: 'no-store', headers: {Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + localStorage.getItem(TOKEN)}});
   if (reply.status === 401) throw new Error('Token GitHub sai hoặc hết hạn. Vào Cài đặt để dán token mới.');
-  if (reply.status === 403 || reply.status === 404) throw new Error('Token chưa có quyền Pull requests ở repo này.');
-  const data = await reply.json();
+  const data = await reply.json().catch(() => ({}));
+  if (reply.status === 403 || reply.status === 404) {
+    const repo = (path.match(/^\/repos\/([^/]+\/[^/]+)/) || [])[1];
+    throw new Error(`${repo ? short(repo) + ': ' : ''}token ${reply.status === 404 ? 'không thấy repo này. Sửa token: Repository access phải có repo này' : 'chỉ đọc được. Sửa token: Pull requests phải là Read and write, Repository access phải có repo này'} (GitHub: ${data.message || reply.status}).`);
+  }
   if (!reply.ok) throw new Error([data.message, ...(data.errors || [])].filter(x => typeof x === 'string').join(': ') || 'GitHub báo lỗi');
   return data;
 }
