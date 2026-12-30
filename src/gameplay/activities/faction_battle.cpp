@@ -93,10 +93,10 @@ class FactionBattle final : public Activity {
     // Đấu trường nào cũng tính: người lái có thể đã đổi phái.
     [[nodiscard]] bool arena(int map) const { return def_ && std::any_of(def_->maps.begin(), def_->maps.end(), [&](const auto& m) { return m.second == map; }); }
     [[nodiscard]] std::int64_t clock(std::uint64_t now) const { return server_ms_ + std::int64_t(now - server_at_); }
-    // Kỳ đang nhận người hoặc sắp mở: giờ mở, ms từ 1970 theo giờ máy chủ; -1 là không có.
+    // Kỳ đang nhận người hoặc sắp mở: giờ mở, cùng mốc với giờ máy chủ (ms từ 1/1/0001); -1 là không có.
     [[nodiscard]] std::int64_t slot(std::uint64_t now) const {
         const auto at = clock(now), day = at / kDayMs;
-        const auto open = faction_battle_slot(*def_, int((day + 3) % 7) + 1, at % kDayMs);   // 1/1/1970 là thứ Năm
+        const auto open = faction_battle_slot(*def_, int(day % 7) + 1, at % kDayMs);   // SCClientHeart.Ticks tính từ 1/1/0001, là thứ Hai
         return open ? day * kDayMs + *open : -1;
     }
     [[nodiscard]] std::vector<const contracts::FactionBattleDoor*> doors(int faction) const {

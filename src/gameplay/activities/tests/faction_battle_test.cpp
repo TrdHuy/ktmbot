@@ -10,7 +10,7 @@ namespace g=ktmbot::gameplay;
 namespace a=ktmbot::gameplay::activities;
 namespace {
 constexpr int kSchool=57,kArena=243,kMaster=3003,kActor=900,kFaction=3;
-constexpr I kTuesday=103;   // (103+3)%7+1 = 2
+constexpr I kTuesday=739978;   // 29/12/2026: ngày server báo thật, đếm từ 1/1/0001
 constexpr I kMinute=60000,kHour=60*kMinute,kDay=24*kHour;
 struct Land final : c::GameData {
     Data base;std::optional<c::FactionBattleDef> def;
@@ -104,7 +104,8 @@ void when(){
     Rig r;check(r.ready(),"đang báo danh thì đi");
     r.heart(19,56);check(r.ready(),"đi trước giờ mở");
     r.heart(19,50);check(!r.ready(),"còn sớm");
-    r.heart(20,1,kTuesday+1);check(!r.ready(),"ngày không có thi đấu");
+    r.heart(20,1,kTuesday+1);check(!r.ready(),"thứ Tư không có thi đấu");
+    r.heart(20,1,kTuesday+3);check(r.ready(),"thứ Sáu thì có");
     r.heart(20,1);r.set(5,49);check(!r.ready(),"thiếu cấp");r.set(5,57);
     r.set(4,9);check(!r.ready(),"phái này không có chỗ báo danh");
 }
