@@ -10,6 +10,7 @@ namespace g=ktmbot::gameplay;
 namespace a=ktmbot::gameplay::activities;
 namespace {
 constexpr int kTown=23,kField=1635,kSongNpc=2607,kJinNpc=2608,kClerk=2504,kActor=900,kDoor=1;
+constexpr I kWednesday=739979;   // 30/12/2026: ngày server báo thật, đếm từ 1/1/0001
 constexpr I kMinute=60000,kHour=60*kMinute,kDay=24*kHour;
 struct Land final : c::GameData {
     Data base;std::vector<c::SongJinDef> defs;
@@ -65,7 +66,7 @@ struct Rig {
         w.with([&](c::GameIo& io){x->observe(f,ev,io);return 0;});
     }
     void text(int command,const std::string& body){feed(command,s::Bytes(body.begin(),body.end()));}
-    void heart(I hour,I minute,I day=100){
+    void heart(I hour,I minute,I day=kWednesday){
         s::Bytes body{0x18};
         for(auto v=std::uint64_t(day*kDay+hour*kHour+minute*kMinute);;v>>=7){if(v<128){body.push_back(std::uint8_t(v));break;}body.push_back(std::uint8_t(v|128));}
         w.with([&](c::GameIo& io){x->observe({23,body},{},io);return 0;});
@@ -112,6 +113,8 @@ void when(){
     r.heart(10,55);r.set(25,6);check(!r.ready(),"túi thiếu ô");r.set(25,100);
     r.set(4,0);check(!r.ready(),"chưa có môn phái");r.set(4,3);
     r.set(5,95);check(!r.ready(),"không có trận tính điểm cho cấp này");
+    Rig w;w.d->defs[0].days={3};w.make(true);w.heart(10,55);check(w.ready(),"30/12/2026 là thứ Tư: ngày có trận thì đi");
+    w.heart(10,55,kWednesday+1);check(!w.ready(),"thứ Năm không có trận");
     Rig n(true,false);check(!n.ready(),"NPC không còn cửa cho cấp này: không đi");
 }
 void registers(){
