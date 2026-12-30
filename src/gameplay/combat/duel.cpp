@@ -31,6 +31,7 @@ bool peace_due(const DuelSelf& self, bool event_open, int event_map) {
 namespace {
 constexpr std::uint64_t kPeaceSettleMs = 5000;   // server đặt lại chế độ mỗi 5 giây trong trận: chờ qua một lần rồi mới coi là quên trả
 constexpr std::uint64_t kAvoidMs = 5000;         // đối tượng không tới được hoặc server từ chối: chọn người khác chừng này
+constexpr std::uint64_t kRestMs = 10000;         // không ra đòn vào nó quá chừng này: đo lại từ đầu (như Hunter)
 constexpr float kSamePlace = 100;                // cách nhau dưới chừng này coi là ngang nhau: đánh người trước quái
 constexpr int kAccepted = 19;                    // UseSkillResult.Success
 
@@ -66,6 +67,10 @@ class BasicDuelist final : public Duelist {
     std::map<int, HuntCooldown> cooldowns_;
     std::map<int, std::uint64_t> cast_at_, skip_until_;
     std::map<std::int64_t, std::uint64_t> avoid_;
+    // Quái đang đánh và quái đã bỏ vì hạ quá lâu (#436, AGENTS.md "Bỏ mục tiêu quá sức"). Máu là máu server báo, gồm cả đòn của đồng đội.
+    struct Trial { std::uint64_t from = 0, last = 0; std::int64_t hp = 0; };
+    std::map<std::int64_t, Trial> trials_;
+    std::map<std::int64_t, std::uint64_t> dropped_;
     std::int64_t target_ = 0;
     std::string reason_ = "not in a battle", held_;
     std::map<int, Terrain> grids_;
@@ -219,10 +224,28 @@ class BasicDuelist final : public Duelist {
         cooldowns_[c.id].launched();
         pending_ = Pending{request, false, c.id, foe, {}, 0};
         target_ = foe.who.id; held_.clear(); reason_ = "fighting";
+        if (!foe.who.person) {
+            auto& t = trials_[foe.who.id];
+            if (!t.from || now_ > t.last + kRestMs) t = {now_, now_, foe.hp};
+            t.last = now_;
+        }
         if (!io.send(cast.command->packet.command, cast.command->packet.body)) { failed_ = true; reason_ = "duel send failed; no replay"; return TickResult::failed; }
         std::cout << "duel=CAST target=" << foe.who.id << " kind=" << (foe.who.person ? "person" : "monster") << " camp=" << *foe.who.camp
                   << " skill=" << c.id << " hp=" << foe.hp << "\n" << std::flush;
         return TickResult::working;
+    }
+    // Đo đủ hunt_probe_ms mà tính ra cả trận quá hunt_max_kill_ms thì bỏ; sắp hạ được thì đánh cho xong.
+    void weigh(const Foe& f) {
+        const auto it = trials_.find(f.who.id);
+        if (f.who.person || dropped_.contains(f.who.id) || it == trials_.end() || now_ > it->second.last + kRestMs) return;
+        const auto probe = ms("hunt_probe_ms"), limit = ms("hunt_max_kill_ms"), fought = now_ - it->second.from;
+        if (fought < probe) return;
+        const double rate = double(std::max<std::int64_t>(it->second.hp - f.hp, 0)) / double(fought);   // máu mỗi mili giây
+        const double left = rate > 0 ? double(f.hp) / rate : std::numeric_limits<double>::infinity();
+        if (left <= double(probe) || double(fought) + left <= double(limit)) return;
+        std::cout << "duel=DROP target=" << f.who.id << " hp=" << f.hp << " rate=" << std::llround(rate * 1000) << " reason=too-long\n" << std::flush;
+        dropped_[f.who.id] = now_ + limit;
+        trials_.erase(it);
     }
     TickResult fight_on(GameIo& io) {
         const auto& world = *io.view.server_state;
@@ -240,20 +263,25 @@ class BasicDuelist final : public Duelist {
         std::erase_if(avoid_, [&](const auto& e) { return now_ >= e.second; });
         const auto* field = grid(me.map);
         if (!field) { hold("map grid unavailable"); return TickResult::idle; }
-        const Foe* best = nullptr;
+        std::erase_if(dropped_, [&](const auto& e) { return now_ >= e.second; });
+        const Foe *best = nullptr, *spare = nullptr;   // spare: con đã bỏ, chỉ đánh lại khi không còn ai khác
         const auto foes = around(io);
         const auto rank = [&](const Foe& f) { return std::tuple{int((f.at - spot).length() / kSamePlace), !f.who.person, (f.at - spot).length()}; };
         for (const auto& f : foes) {
             if (may_strike(goal_, true, me, f.who, now_) != Strike::yes || avoid_.contains(f.who.id)) continue;
             if (goal_->leash > 0 && (f.at - centre).length() > float(goal_->leash)) continue;
             if (!field->walkable(f.at)) continue;
+            if (f.who.id == target_) weigh(f);
+            if (dropped_.contains(f.who.id)) { if (!spare || rank(f) < rank(*spare)) spare = &f; continue; }
             if (f.who.id == target_) { best = &f; break; }   // đang đánh ai thì đánh cho xong
             if (!best || rank(f) < rank(*best)) best = &f;
         }
+        const auto near = float(std::max<std::int64_t>(config_->integer("arrival_tolerance"), 1)) * 2;
+        const bool away_from_post = (goal_->hold.x || goal_->hold.y) && (spot - centre).length() > near;
+        if (!best && !away_from_post) best = spare;   // còn chỗ khác để tới thì tới đó tìm người trước
         if (!best) {
             target_ = 0; reason_ = "no opponent in sight";
-            const auto near = float(std::max<std::int64_t>(config_->integer("arrival_tolerance"), 1)) * 2;
-            if ((goal_->hold.x || goal_->hold.y) && (spot - centre).length() > near) {
+            if (away_from_post) {
                 if (chasing_ && mover_.walking()) return drive(io);
                 return walk(io, centre, "duel hold");
             }
@@ -316,7 +344,7 @@ public:
         if (goal.until_ms > now_ + kDuelLeaseMs) { reason_ = "duel permit too long"; return false; }
         const bool fresh = !goal_ || goal_->event != goal.event || goal_->map != goal.map;
         goal_ = goal;
-        if (fresh) { held_.clear(); std::cout << "duel=OPEN event=" << goal.event << " map=" << goal.map << " why=" << goal.why << "\n" << std::flush; }
+        if (fresh) { held_.clear(); trials_.clear(); dropped_.clear(); std::cout << "duel=OPEN event=" << goal.event << " map=" << goal.map << " why=" << goal.why << "\n" << std::flush; }
         return true;
     }
     void stop() override { revoke("stop"); target_ = 0; }
@@ -375,13 +403,13 @@ public:
         for (const auto& h : event.combat.hits)
             if (h.hit.source == me && h.hit.target != me && h.hit.hp <= 0 && h.hit.target == target_) {
                 std::cout << "duel=KILL target=" << target_ << " kind=" << (h.monster ? "monster" : "person") << "\n" << std::flush;
-                target_ = 0;
+                trials_.erase(target_); dropped_.erase(target_); target_ = 0;
             }
     }
     void interrupted(const contracts::FinishIntent& finish) override {
         revoke("disconnected");
         if (pending_ && finish) (void)finish({pending_->request, contracts::RequestPhase::indeterminate, false, false}, pending_->request.session, "socket closed", false);
-        pending_.reset(); events_.clear(); chasing_ = false; fought_ = false; target_ = 0;
+        pending_.reset(); events_.clear(); chasing_ = false; fought_ = false; target_ = 0; trials_.clear(); dropped_.clear();
     }
     [[nodiscard]] CapabilityStatus status() const override { return {pending_.has_value() || chasing_, reason_}; }
 };
