@@ -276,7 +276,17 @@ static void seek_detour(){
     check(!detours(2000000000,6500,6300),"tầm phủ cả map: đi đường thường, không đứng yên");
     check(detours(-1,6034,5313),"mã không có trong danh mục: lấy tầm xa nhất trong các quái của map (700)");
 }
+// Server đưa bot sang map không có đường nào tới (phụ bản) khi Mover đang nghỉ: go() trong map mới phải nhận ngay (KiemTheMobile#387, #389).
+static void carried_elsewhere(){
+    auto d=travel_data();d->add_map(1665);
+    auto w=travel_world();auto m=mover(d);w.tick(*m);
+    check(!m->go({1665,{300,100},0,"x"}),"không có đường đi bộ vào phụ bản");
+    message(w,*m,123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{I(1665)}},{4,{I(100)}},{5,{I(100)}},{6,{I(0)}},{7,{I(-1)}},{8,{I(0)}}});
+    check(w.receiver.world.character.role.number(12)==1665,"server đã đưa vào phụ bản");
+    check(m->go({1665,{300,100},0,"x"}),"trong phụ bản: đi được ngay, chưa cần tick");
+}
 int main(){try{
+    carried_elsewhere();
     detour();
     seek_detour();
     walk_disconnect();
