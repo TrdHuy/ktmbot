@@ -43,6 +43,7 @@ constexpr std::uint64_t kDialogGapMs = 600;      // KTGlobal.DialogClickDelay 50
 constexpr std::uint64_t kBoardMs = 20000;        // bảng tới mỗi 5 giây; im quá chừng này thì coi như không biết đang ở giai đoạn nào
 constexpr std::uint64_t kRetryMs = 10000;        // chưa được nhận, hoặc chưa tới giờ nhận thưởng: chừng này mới hỏi lại
 constexpr float kTalkRange = 100;                // KTLuaLib_Player.cs:1000
+constexpr std::uint64_t kMeetMs = 15000;         // tới nơi mà vắng bấy lâu thì sang chỗ kế
 constexpr float kStandRange = 50;                // đứng hẳn bên trong tầm trên
 
 template<class T> const T* get(const Object& row, int key) {
@@ -65,6 +66,10 @@ class FactionBattle final : public Activity {
         std::uint64_t board_at = 0, wait_until = 0;
         std::set<std::int64_t> asked;               // lựa chọn nhận thưởng đã bấm
         bool down = false;
+        std::vector<contracts::Point> meets;        // vòng hỗn chiến: chỗ đi tìm người, gần giữa khu trước; rỗng là đấu tay đôi
+        std::size_t meet = 0;
+        std::uint64_t meet_at = 0;                  // lúc tới chỗ đang tìm; 0 là chưa tới
+        bool round = false;                         // đang trong một vòng đánh
     };
 
     const std::string id_ = "faction_battle";
@@ -307,10 +312,31 @@ class FactionBattle final : public Activity {
         if (!packet || !open(io, Step::revive, -1, "map=" + std::to_string(here(io)) + ";hp=0")) return TickResult::working;
         return io.send(packet->command, packet->body) ? TickResult::working : unsent(io);
     }
+    // Hỗn chiến: server thả mỗi người một chỗ (FactionBattle.cs:2302), thường không thấy nhau. Ai cũng về giữa khu thì gặp;
+    // vắng thì lần lượt tới các chỗ thả khác. Vòng đấu tay đôi không thả ở các chỗ này nên không đi tìm.
+    contracts::Point meeting_point(const GameIo& io) {
+        auto& run = *run_;
+        const auto me = position(io);
+        if (!run.round) {
+            run.round = true; run.meet = 0; run.meet_at = 0;
+            run.meets = def_->spawns;
+            if (std::none_of(run.meets.begin(), run.meets.end(), [&](const auto& p) { return apart(p, me) <= kTalkRange; })) run.meets.clear();
+            if (!run.meets.empty()) {
+                std::int64_t x = 0, y = 0;
+                for (const auto& p : run.meets) { x += p.x; y += p.y; }
+                const contracts::Point middle{int(x / std::int64_t(run.meets.size())), int(y / std::int64_t(run.meets.size()))};
+                std::stable_sort(run.meets.begin(), run.meets.end(), [&](const auto& a, const auto& b) { return apart(a, middle) < apart(b, middle); });
+            }
+        }
+        if (run.meets.empty()) return {};
+        if (!run.meet_at && apart(run.meets[run.meet], me) <= kStandRange) run.meet_at = io.now_ms;
+        if (run.meet_at && io.now_ms >= run.meet_at + kMeetMs) { run.meet = (run.meet + 1) % run.meets.size(); run.meet_at = 0; }
+        return run.meets[run.meet];
+    }
     TickResult fight(GameIo& io) {
         if (moving_) { ports_.mover.cancel(); if (const auto r = drive_mover(io); moving_ || r == TickResult::failed) return r; }
         reason_ = "đang đánh";
-        if (!ports_.duelist.fight({kFactionBattleEvent, run_->map, io.now_ms + kDuelLeaseMs, {}, 0, id_})) { reason_ = ports_.duelist.status().reason; return TickResult::idle; }
+        if (!ports_.duelist.fight({kFactionBattleEvent, run_->map, io.now_ms + kDuelLeaseMs, meeting_point(io), 0, id_})) { reason_ = ports_.duelist.status().reason; return TickResult::idle; }
         if (ports_.duelist.tick(io) == TickResult::failed) { fail("duel: " + ports_.duelist.status().reason); return TickResult::failed; }
         return TickResult::working;
     }
@@ -348,6 +374,7 @@ class FactionBattle final : public Activity {
         if (!enabled()) { reason_ = "đã tắt, chờ server đưa ra"; return halt(io); }
         const auto now = phase(io.now_ms);
         if (now == FactionBattlePhase::fighting) return fight(io);
+        run_->round = false;
         ports_.duelist.stop();
         if (now == FactionBattlePhase::award) return award(io);
         reason_ = now == FactionBattlePhase::waiting ? "chờ vòng đánh" : "chưa rõ trận đang ở giai đoạn nào, không đánh";

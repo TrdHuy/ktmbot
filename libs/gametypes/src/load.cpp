@@ -863,6 +863,7 @@ void load_faction_battle(Source& source, Data& data) {
         for (const auto& e : root.children) {
             if (e.name == "OPEN_WEEK_DATE") { if (const auto day = as_int(e.text)) out.days.push_back(*day); }
             else if (e.name == "TimeBattle") out.open = {number(e, "Hours"), number(e, "Minute")};
+            else if (e.name == "PVPRandomRevice") out.spawns.push_back({number(e, "X"), number(e, "Y")});
             else if (e.name == "MapFactionList") out.maps[number(e, "FactionID")] = number(e, "MapId");
             else if (e.name == "TimeAct") {
                 out.register_ms = std::uint64_t(std::max(number(e, "SIGN_UP_DULATION"), 0)) * 1000;
