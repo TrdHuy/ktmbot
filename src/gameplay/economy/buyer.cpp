@@ -252,7 +252,7 @@ public:
         std::string why;
         if(tab){
             p.kind=Kind::buy;
-            p.request={view.session,"economy.buy",intent(io,sequence_,"buy-item"),now+ms("reply_ms"),true};
+            p.request={view.session,"economy.buy",intent(io,"buy",sequence_,"buy-item"),now+ms("reply_ms"),true};
             p.buy=plan_purchase(*offer_,view,p.request,goal_->count,batch(),cap(),&why);
             if(!p.buy)return refuse(io,why);
             refused_at_=0;
@@ -267,7 +267,7 @@ public:
                 p.kind=Kind::select;p.selection=*next_selection_;
             }else p.kind=Kind::open;
             io.receiver.world.shop.close();verified_.reset();
-            p.request={view.session,std::string("economy.")+label(p.kind),intent(io,sequence_,label(p.kind)),now+ms("reply_ms"),true};
+            p.request={view.session,std::string("economy.")+label(p.kind),intent(io,"buy",sequence_,label(p.kind)),now+ms("reply_ms"),true};
         }
         auto before="task="+task()+";map="+std::to_string(map)+";actor="+std::to_string(who)+";npc="+std::to_string(offer_->npc)+
             ";x="+std::to_string(role.number(13))+";y="+std::to_string(role.number(14));

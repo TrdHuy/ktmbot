@@ -63,6 +63,12 @@ int main(){try{
         q.next=c::TickResult::idle;check(x.tick(*buying)==c::TickResult::working,"Buyer bỏ lần mua: không dừng");
         x.tick(*buying,60000);check(q.goals.size()==2,"mua lại");
     }
+    {   // Mua hỏng giữa chừng: Crafter hỏng thì không còn "đang bận", nếu không bộ não vào trận sẽ tick nó và dừng cả bot.
+        Buyer b;World w;auto cr=configured(e::make_crafter(data(),{b}));w.bind(6,100,100);w.put({});w.tick(*cr);
+        check(cr->craft({3787,1,"x"}),"nhận");w.tick(*cr);check(cr->status().busy,"đang mua nguyên liệu");
+        b.next=c::TickResult::failed;
+        check(w.tick(*cr)==c::TickResult::failed&&!cr->status().busy,"mua hỏng: không giữ cờ bận");
+    }
     {   // Không có công thức ra vật phẩm: từ chối.
         Buyer b;World w;auto cr=configured(e::make_crafter(data(),{b}));
         w.bind(6,100,100);w.tick(*cr);

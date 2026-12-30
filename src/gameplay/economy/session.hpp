@@ -154,8 +154,9 @@ struct BagGuard {
     }
 };
 
-inline std::string intent(const contracts::GameIo& io,std::uint64_t& sequence,const char* op){
-    return std::string("eco-")+std::to_string(io.view.session.lease_epoch)+"-"+
+// Mỗi con đếm sequence riêng, nên mã phải có tên con (owner): trùng mã thì nhật ký từ chối và việc đó hỏng.
+inline std::string intent(const contracts::GameIo& io,const char* owner,std::uint64_t& sequence,const char* op){
+    return std::string("eco-")+owner+"-"+std::to_string(io.view.session.lease_epoch)+"-"+
         std::to_string(io.view.session.connection_generation)+"-"+std::to_string(++sequence)+"-"+op;
 }
 } // namespace ktmbot::gameplay::economy::detail

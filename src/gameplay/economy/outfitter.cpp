@@ -1079,7 +1079,7 @@ class GearOutfitter final : public Outfitter {
     TickResult send(GameIo& io,Pending p,const std::string& op,const std::string& before,
                     std::optional<ktmcore::serialization::Frame> packet){
         const auto& view=io.view;
-        p.request={view.session,"economy."+op,intent(io,sequence_,op.c_str()),io.now_ms+p.request.deadline_monotonic_ms,true};
+        p.request={view.session,"economy."+op,intent(io,"outfit",sequence_,op.c_str()),io.now_ms+p.request.deadline_monotonic_ms,true};
         if(!io.start(p.request,before)){block("journal admission rejected (possibly prior unresolved intent)");forget();return TickResult::working;}
         pending_=std::move(p);
         bool ok=false;

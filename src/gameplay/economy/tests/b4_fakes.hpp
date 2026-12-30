@@ -77,6 +77,7 @@ struct World {
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<Frame> sent;
     std::vector<std::string> started;   // before_state của từng ý định, dạng "<loại>;<before_state>;"
+    std::vector<std::string> ids;       // mã của từng ý định; nhật ký thật từ chối mã đã dùng
     std::uint64_t now=1000;
     World(){
         receiver.context.active=true;
@@ -96,7 +97,7 @@ struct World {
     template<class F> auto with(F&& f){
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
-        const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string& before){started.push_back(r.capability_id+";"+before+";");return true;};
+        const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string& before){started.push_back(r.capability_id+";"+before+";");ids.push_back(r.intent_id);return true;};
         const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
         const c::Send send=[&](int command,std::span<const std::uint8_t> body){sent.push_back({command,std::string(body.begin(),body.end())});return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
