@@ -58,3 +58,10 @@ if(BUILD_TESTING AND KTMBOT_SONG_JIN_CRITERIA)
   target_link_libraries(ktmbot-gameplay-song-jin-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_song_jin_criteria COMMAND ktmbot-gameplay-song-jin-criteria-test)
 endif()
+
+# Tiêu chí xong của contract Thi đấu môn phái (KiemTheMobile#391, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_FACTION_BATTLE_CRITERIA)
+  add_executable(ktmbot-gameplay-faction-battle-criteria-test tests/faction_battle_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-faction-battle-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_faction_battle_criteria COMMAND ktmbot-gameplay-faction-battle-criteria-test)
+endif()

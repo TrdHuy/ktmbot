@@ -33,6 +33,8 @@ include(CTest)
 option(KTMBOT_YOU_LONG_CRITERIA "Build ca tiêu chí của contract Du Long Các" OFF)
 # Tiêu chí của contract đánh người và Tống Kim (KiemTheMobile#390, combat/AGENTS.md, activities/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_SONG_JIN_CRITERIA "Build ca tiêu chí của contract đánh người và Tống Kim" OFF)
+# Tiêu chí của contract Thi đấu môn phái (KiemTheMobile#391, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_FACTION_BATTLE_CRITERIA "Build ca tiêu chí của contract Thi đấu môn phái" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
