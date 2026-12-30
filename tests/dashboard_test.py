@@ -544,6 +544,68 @@ class SourceTest(unittest.TestCase):
         self.assertIn('${g.name}, chờ thêm ${duration(', page)
         self.assertIn("'gift.claim': 'Nhận quà hằng ngày'", page)
 
+    def test_activity_notes(self):
+        # KiemTheMobile#386: mỗi hoạt động có công tắc riêng nói đang làm gì, vì sao chưa đi, hay đang tắt.
+        add_bot(self.db, 'a', 11)
+        clock = iter(range(1, 60))
+        at = lambda text: f'{text} at=2026-12-30T11:04:{next(clock):02}.000+0700 bot=a'
+        notes = lambda: {n['name']: (n['state'], n['text']) for n in self.bot('a')['activities']}
+        add = lambda *lines: self.write_log(*map(at, lines), mode='a')
+        self.write_log(at('faction-battle=SKIP reason=đã xong kỳ hôm nay'))
+        self.assertEqual(notes(), {})   # chưa biết worker đang chạy có những khóa nào
+        self.db.execute('CREATE TABLE behavior_running(bot_id TEXT PRIMARY KEY,values_json TEXT)')
+        def put(**keys):
+            values = {'activity_' + k: {'value': v, 'origin': 'default'} for k, v in keys.items()}
+            self.db.execute('INSERT OR REPLACE INTO behavior_running VALUES(?,?)', ('a', json.dumps(values)))
+            self.db.commit()
+        put(army=True, xoyo=False)   # worker bản cũ: chỉ có Tiêu Dao Cốc
+        self.assertEqual(notes(), {'Tiêu Dao Cốc': ('off', None)})
+        put(xoyo=True, you_long=False, song_jin=True, faction_battle=True)
+        self.assertEqual(notes(), {'Tiêu Dao Cốc': ('ready', None), 'Du Long Các': ('off', None), 'Tống Kim': ('ready', None),
+                                   'Thi đấu môn phái': ('waiting', 'đã xong kỳ hôm nay')})
+        self.assertEqual(self.bot('a')['activities'][3]['id'], 'faction_battle')
+        # Bắt đầu làm thì lý do cũ mất; dòng thứ hai của worker cho cùng lần đổi không ghi đè bước đang làm.
+        add('activity=faction_battle')
+        self.assertEqual(notes()['Thi đấu môn phái'], ('doing', 'đang làm'))
+        add('faction-battle=REGISTER npc=3518', 'activity=faction_battle', 'faction-battle=REFUSED text=server không đưa vào')
+        self.assertEqual(notes()['Thi đấu môn phái'], ('waiting', 'server từ chối: server không đưa vào'))
+        add('faction-battle=ENTER map=243', 'faction-battle=PHASE fighting seconds=55')
+        self.assertEqual(notes()['Thi đấu môn phái'], ('doing', 'đang tham gia'))
+        put(xoyo=True, song_jin=True, faction_battle=False)   # tắt giữa trận: vẫn đang ở trong tới khi ra
+        self.assertEqual(notes()['Thi đấu môn phái'][0], 'doing')
+        add('faction-battle=LEAVE reason=server awards=2', 'activity=army')
+        self.assertEqual(notes()['Thi đấu môn phái'], ('off', None))
+        put(xoyo=True, song_jin=True, faction_battle=True)
+        # Bỏ chuyến: mã được dịch, câu của server không bị mã "refused" đè.
+        add('activity=xoyo', 'xoyo=SEEK percent=80 people=1', 'xoyo=DISBAND reason=not-enough-people size=1', 'activity=army')
+        self.assertEqual(notes()['Tiêu Dao Cốc'], ('waiting', 'bỏ chuyến vừa rồi: không gom đủ người'))
+        add('activity=xoyo', 'xoyo=REFUSED text=hết lượt tuần này', 'xoyo=DISBAND reason=refused size=2')
+        self.assertEqual(notes()['Tiêu Dao Cốc'], ('waiting', 'server từ chối: hết lượt tuần này'))
+        add('song-jin=SKIP reason=túi cần trống 5 ô', 'song-jin=SKIP reason=chờ giờ máy chủ')
+        self.assertEqual(notes()['Tống Kim'], ('ready', None))
+        # Vào game lại thì bỏ hết câu cũ.
+        self.write_log('bot-session=login-start bot=a world=w account=a cause=operator_start', mode='a')
+        self.assertEqual({v for v in notes().values()}, {('ready', None)})
+        page = (ROOT / 'scripts/dashboard/static/app.js').read_text(encoding='utf-8')
+        self.assertIn('...activityText(bot), giftText(bot)', page)
+        self.assertIn('...activityText(b, true)', page)
+
+    def test_activity_notes_before_the_tail(self):
+        # Worker chỉ ghi lý do khi đổi: dashboard khởi động lại phải tìm được dòng nằm trước phần đuôi, và chỉ của lượt worker đang chạy.
+        add_bot(self.db, 'a', 11)
+        self.db.execute('CREATE TABLE behavior_running(bot_id TEXT PRIMARY KEY,values_json TEXT)')
+        self.db.execute('INSERT INTO behavior_running VALUES(?,?)', ('a', json.dumps({f'activity_{k}': {'value': True, 'origin': 'default'} for k in ('xoyo', 'you_long', 'song_jin')})))
+        self.db.commit()
+        stamp = ' at=2026-12-30T11:04:05.000+0700'
+        filler = f'main-step=QUEUED kind=move{stamp} bot=b\n'
+        with (self.folder / 'worker.log').open('w') as f:
+            f.write(f'you-long=SKIP reason=không có Chiến Thư{stamp} bot=a\nworker-ready=PASS worker=w{stamp}\n'
+                    f'xoyo=SKIP reason=ngoài giờ báo danh{stamp} bot=a\nactivity=song_jin{stamp} bot=a\n')
+            f.write(filler * (2 * FIRST_READ // len(filler)))
+            f.write(f'song-jin=ENTER camp=1 round=1 map=9{stamp} bot=a\n')
+        self.assertEqual([(n['id'], n['state'], n['text']) for n in self.bot('a')['activities']],
+                         [('xoyo', 'waiting', 'ngoài giờ báo danh'), ('you_long', 'ready', None), ('song_jin', 'doing', 'đang tham gia')])
+
     def test_skills_line(self):
         # KiemTheMobile#340: bảng kỹ năng là dòng skills=STATE mới nhất của đúng bot, giữ cả khi bot đã thoát game.
         add_bot(self.db, 'a', 11)
