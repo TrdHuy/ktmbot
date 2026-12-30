@@ -16,6 +16,7 @@
 .agents #toast{width:max-content}
 .agents input[type=checkbox]{flex:none;min-width:0;width:20px;height:20px;min-height:0}
 .question{border-left:3px solid var(--warn);padding-left:10px;margin:6px 0}
+.item .form,.item>div>button{margin-top:8px}.item textarea{min-height:70px}
 #problems:not(:empty){background:var(--card);border:1px solid var(--bad);border-radius:10px;padding:10px 14px;margin-bottom:16px;color:var(--bad)}
 .sha{font-family:ui-monospace,monospace}
 @media(max-width:760px){#tabs{padding:6px 10px;display:grid;grid-template-columns:repeat(3,1fr)}#tabs button{padding:6px 4px}.row.stack{flex-direction:column;gap:8px}.row.stack>button,.row.stack>a.button{width:100%;text-align:center}.agents .filters input[type=search]{max-width:none;flex-basis:100%}}

@@ -446,6 +446,18 @@ Thêm vào `.claude/settings.local.json` của dự án, cho hai sự kiện `Se
 
 Mỗi thông báo được đưa vào một phiên đúng một lần, ở đầu lượt kế tiếp. Hook lỗi thì phiên vẫn chạy bình thường; phải giữ `|| true`, vì thiếu file script thì Python thoát mã 2 và Claude Code sẽ chặn lượt của phiên. Agent dùng `board.py --config … post "nội dung" --hours 4`, `end <số>`, `read`, `rules --list` và `rules "việc đang làm" <mã rule>...`. Tin luôn mang tên phiên đang chạy lệnh.
 
+**Trả lời agent**
+
+Đặt `claude` trỏ tới lệnh Claude Code thì Owner trả lời được câu hỏi và nhắn riêng cho từng phiên chạy nền (KiemTheMobile#418). Điều kiện về thiết bị giống phần đăng thông báo. Câu trả lời có hiệu lực như Owner gõ vào phiên.
+
+- Phiên đã dừng: dashboard chạy `claude --bg --resume <mã phiên>` kèm câu trả lời; phiên giữ lịch sử, model và quyền đã lưu.
+- Phiên vừa hỏi xong mà tiến trình còn mở, không có việc nền: dashboard chạy `claude stop`, chờ tắt hẳn rồi mở lại như trên.
+- Phiên đang chạy hoặc còn việc nền: câu trả lời nằm trong hàng đợi, hook `UserPromptSubmit` đưa vào lượt kế tiếp. Phiên dừng trước thì dashboard mở lại để giao.
+- Mỗi câu chỉ giao một lần. Lỗi thì trang ghi lý do và có nút **Gửi lại**; dashboard không tự gửi lại khi chưa chắc phiên đã nhận chưa.
+- Câu hỏi đã đổi so với lúc Owner nhìn thấy thì dashboard không nhận câu trả lời. Chỉ Owner thấy nội dung đã gửi.
+
+Các điều phải giữ khi sửa cách mở lại phiên nằm ở đầu `wake.py`.
+
 **Báo về điện thoại**
 
 Cần một khóa P-256 riêng, chỉ dùng cho Web Push; đổi khóa thì mọi thiết bị phải bật lại:
