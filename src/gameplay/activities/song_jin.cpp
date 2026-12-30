@@ -263,13 +263,30 @@ class SongJin final : public Activity {
         moving_ = ports_.mover.status().busy;
         return TickResult::working;
     }
+    // Chỗ đặt chân gần at nhất trong tầm near. Dữ liệu server có chỗ nằm trên ô bị chặn (tâm cổng phe Kim ở 1641), đi thẳng
+    // tới đó thì Mover không có đường. Không có ô nào thì trả lại at, để Mover báo không có đường.
+    [[nodiscard]] contracts::Point foot(int map, contracts::Point at, float near) const {
+        const auto* info = data_->map(map);
+        if (!info || info->cell <= 0 || info->walkable.size() != std::size_t(info->cols) * std::size_t(info->rows)) return at;
+        const int cell = info->cell, col = at.x / cell, row = at.y / cell, span = int(near) / cell + 1;
+        const auto open = [&](int x, int y) { return x >= 0 && y >= 0 && x < info->cols && y < info->rows && info->walkable[std::size_t(x) * std::size_t(info->rows) + std::size_t(y)] == 1; };
+        if (open(col, row)) return at;
+        auto best = at;
+        float least = near;
+        for (int x = col - span; x <= col + span; ++x)
+            for (int y = row - span; y <= row + span; ++y) {
+                const contracts::Point p{x * cell + cell / 2, y * cell + cell / 2};
+                if (open(x, y) && apart(p, at) < least) { best = p; least = apart(p, at); }
+            }
+        return best;
+    }
     // Tới trong tầm near của at. nullopt: đã tới. idle: không có đường.
     std::optional<TickResult> reach(GameIo& io, int map, contracts::Point at, float near, const char* why) {
         // Đi cho hết đường: lệnh dừng thì server bỏ qua tọa độ client, giữ nhân vật ở chỗ server đang tính, chậm hơn bot
         // (KT_TCPHandler_Moving.cs:204), nên NPC báo "Khoảng cách quá xa".
         if (moving_) return drive_mover(io);
         if (here(io) == map && apart(position(io), at) < near) return {};
-        if (!ports_.mover.go({map, at, 0, why})) return TickResult::idle;
+        if (!ports_.mover.go({map, foot(map, at, near), 0, why})) return TickResult::idle;
         moving_ = true;
         return drive_mover(io);
     }
@@ -451,7 +468,7 @@ class SongJin final : public Activity {
         if (monster != run_->guarding) { run_->guarding = monster; if (monster) std::cout << "song-jin=GUARD monster=" << monster << "\n" << std::flush; }
         reason_ = guard ? "đang giữ tướng phe mình" : "đang đánh";
         reason_ += ", " + std::to_string(run_->score) + " điểm";
-        const DuelGoal goal{kSongJinEvent, def.map, io.now_ms + kDuelLeaseMs, spot ? def.foes[spot->first].at : contracts::Point{}, guard ? kSongJinGuardRange : 0, id_};
+        const DuelGoal goal{kSongJinEvent, def.map, io.now_ms + kDuelLeaseMs, spot ? foot(def.map, def.foes[spot->first].at, kArrived) : contracts::Point{}, guard ? kSongJinGuardRange : 0, id_};
         if (!ports_.duelist.fight(goal)) { reason_ = ports_.duelist.status().reason; return TickResult::idle; }
         if (ports_.duelist.tick(io) == TickResult::failed) { fail("duel: " + ports_.duelist.status().reason); return TickResult::failed; }
         return TickResult::working;

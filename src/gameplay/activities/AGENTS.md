@@ -415,6 +415,7 @@ hoạt động với cổng giả: công tắc tắt thì `meeting` sai và khô
 - **Báo danh:** tới NPC của phe `song_jin_side`, đứng trong 100, mở hội thoại, bấm lựa chọn của cửa đó khi hội thoại có nó. Không được đưa vào trong `reply_ms` thì sang NPC phe kia một lần. Vẫn không được thì thôi trận này.
 - **Đổi map:** lần đưa vào và đưa ra do server làm (162). Hoạt động trả lời 123 như Tiêu Dao Cốc; dịch chuyển trong cùng map (qua cổng, sống lại) thì chỉ có gói đổi vị trí.
 - **Đang chờ** (`waiting`): đứng yên trong khu của phe, không giao phép đánh.
+- Chỗ cần tới nằm trên ô bị chặn thì tới ô đi được gần nhất trong tầm (tâm cổng phe Kim ở map 1641 là ô bị chặn; trận thật 30/12/2026 bot đứng trong trại hết trận).
 - **Đang đánh** (`fighting`): ra cổng của phe, rồi giao `DuelGoal` mỗi nhịp. Điểm dưới `award_points` và tướng phe mình đã ra thì `hold` là chỗ tướng gần nhất còn sống, `leash` là `kSongJinGuardRange`. Còn lại thì `hold`
   là chỗ quái phe kia gần nhất, `leash` 0.
 - **`over` hoặc `unknown`:** gọi `stop()` ngay. Server vẫn để chế độ chiến trường trong 15 phút nhận thưởng, nhưng bot không đánh ai nữa.
