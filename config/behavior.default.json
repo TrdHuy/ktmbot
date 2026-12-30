@@ -38,6 +38,8 @@
   "mi_jing_party_every_ms": 14400000,
   "mi_jing_party_offset_ms": 10200000,
   "mi_jing_party_wait_ms": 600000,
+  "activity_song_jin": false,
+  "song_jin_per_day": 1,
   "build_faction": 0,
   "build_branch": 0,
   "build_branch_auto": "role_id",

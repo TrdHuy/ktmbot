@@ -577,6 +577,35 @@ config server thật.
 
 Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_combat_mount`).
 
+## Đánh người (contract KiemTheMobile#390, #391)
+
+Chưa cài đặt. Contract: `Duelist` trong `ports.hpp`, `contract/duel.hpp`.
+
+**Hunter không bao giờ đánh người.** Chỉ `Duelist` làm được, và chỉ trong trận do server mở: Tống Kim, thi đấu môn phái. Mặc định khi không chắc là không đánh.
+
+- **Trước mỗi gói ra chiêu** phải gọi `may_strike` với trạng thái lúc đó. Chỉ `Strike::yes` mới gửi. Không có đường nào khác gửi chiêu vào người.
+- **Nguồn dữ liệu:** chế độ PK và phe của mình, của người khác lấy từ thẻ 10, 51 của World (gói vào map và gói 151 `RoleID:PKMode:Camp`); phe của quái từ thẻ 12. Trận đang mở theo gói 50063
+  do chính Duelist nghe. Map của trận từ config server. Không dựa vào tên map, tên người, cấp, bang hội, hay danh sách nào.
+- **Phép ngắn hạn:** hoạt động giao lại `DuelGoal` ở mỗi nhịp còn được đánh. Ngừng giao quá `kDuelLeaseMs` là hết phép. Vì vậy tắt công tắc, người lái, bộ não đổi việc đều ngừng đánh mà không cần ai gọi `stop`.
+- **Hết phép ngay** khi: `stop()`, 50063 State 0, có 162 hoặc 123 đổi map, mình ngã, `yield_control(true)`, mất kết nối. Đang đuổi theo ai thì bỏ đuổi.
+- **Chọn người đánh:** gần nhất trong số `may_strike` cho phép, người trước quái khi cách ngang nhau, trong `leash` quanh `hold`. Chiêu, tầm, hồi chiêu, nội lực theo đúng luật của Hunter khi đánh quái
+  (`attack_skills`, `cast_shortage`, tốc đánh). Đang cưỡi thì xuống như Hunter.
+- **Không trả đũa:** bị đánh ở ngoài trận không phải lý do để đánh người.
+
+**Về hòa bình.** Server tự trả về hòa bình khi vào thành, thôn, môn phái và khi đăng nhập, nhưng quên khi rời Tống Kim ra map khác (`KPlayer_Events.cs:847-907`). Vì vậy `settle`:
+
+- `peace_due` đúng thì gửi gói 151 `<role>:0`, ý định `duel.peace`, tối đa `kPeaceTries` lần cho mỗi lần đổi map, cách nhau `kPeaceRetryMs`. Xong khi 151 của mình báo chế độ 0.
+- Trong lúc đó bộ não chỉ cho Sống sót và đi lại, không cho Hunter hay Duelist đánh. Hết số lần thì báo lý do ở `status().reason`, bot về thành là server trả.
+- Chỉ đụng tới chế độ 5 mà phiên này đã thấy ở map trận (`MapInfo::type` là `battle`, `factionbattle`): sự kiện khác cũng dùng chế độ 5, và lúc báo danh server
+  đặt chế độ trước khi đổi map. Chế độ khác là người điều khiển chọn, để yên. Trong map trận mà chưa nghe 50063 thì không xin về, cũng không đánh.
+- Bot vào lại game: `duel.peace`, `duel.cast` còn mở thì đối chiếu bằng trạng thái server lúc đó, không gửi lại.
+
+Log: `duel=OPEN event= map= camp=`, `duel=CAST target= kind=person|monster skill=`, `duel=KILL`, `duel=HOLD reason=<Strike>` (chỉ ghi khi lý do đổi), `duel=PEACE try=`, `duel=CLOSED reason=`.
+
+**Tiêu chí xong:** `tests/duel_criteria_test.cpp` sau cờ `KTMBOT_SONG_JIN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với World và cổng giả: mỗi cách ra khỏi trận ở trên, dù người phe kia vẫn đứng
+cạnh, không còn gói ra chiêu nào; ngừng giao phép thì ngừng đánh; ở ngoài trận có người chế độ 5 đứng cạnh cũng không đánh; người cùng phe đứng gần hơn thì bỏ qua; còn chế độ 5 ở ngoài trận thì đúng một
+gói 151 trong `kPeaceRetryMs`.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

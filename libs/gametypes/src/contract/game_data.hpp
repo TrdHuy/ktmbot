@@ -469,6 +469,27 @@ struct MiJingDef {
                                                          // Máu thật là hp + hp_per_level * cấp trung bình của đội
 };
 
+// Contract Tống Kim (KiemTheMobile#390): một file Config/KT_Battle/Battle_SongJin_*.xml, và NPC, cổng của trận đó.
+// camp: phe server đặt cho người và quái (10 Tống, 20 Kim). general: tướng (IsBoss), after_ms từ lúc trận bắt đầu mới có (RebornTime).
+struct SongJinFoe { int monster = 0; Point at; int camp = 0; bool general = false; std::uint64_t after_ms = 0; };
+// NPC báo danh: script có Player.JoinSongJinBattle(npc, player, phe, tier) ở lựa chọn mà OnOpen thật sự đưa ra. Lựa chọn chỉ còn trong
+// OnSelection (đã bị ghi chú bỏ ở OnOpen) thì không tính, dù server vẫn nhận mã đó.
+struct SongJinDoor { int npc = 0; int map = 0; int camp = 0; int selection = 0; };
+// Cổng trong map trận: id là Code trong teleports.xml; server chọn ngẫu nhiên chỗ đưa ra, chỉ khi trận đã mở.
+struct SongJinGate { int id = 0; Point at; int radius = 0; };
+struct SongJinDef {
+    int tier = 0, map = 0;                               // 1 sơ, 2 trung, 3 cao; MapID
+    int min_level = 0, max_level = 0;                    // MinLevel, MaxLevel
+    std::vector<int> days;                               // 1 thứ Hai ... 7 Chủ nhật
+    std::vector<std::pair<int, int>> opens;              // (giờ, phút) trận bắt đầu, giờ máy chủ, tăng dần
+    std::uint64_t register_ms = 0, fight_ms = 0, award_ms = 0;
+    int award_points = 0;                                // điểm thấp nhất trong BattelAward
+    std::vector<SongJinDoor> doors;                      // rỗng: server không có đường báo danh cho bậc này
+    std::map<int, std::vector<Point>> clerks;            // phe -> NPC nhận thưởng (ScriptID 5000), gần khu của phe nào thì thuộc phe đó
+    std::map<int, SongJinGate> gates;                    // phe -> cổng từ khu của phe ra chiến trường
+    std::vector<SongJinFoe> foes;
+};
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -543,6 +564,8 @@ public:
 
     // KiemTheMobile#392. Server không có MiJing.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual std::optional<MiJingDef> mi_jing() const { return {}; }
+    // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.
+    [[nodiscard]] virtual std::vector<SongJinDef> song_jin() const { return {}; }
 };
 
 } // namespace ktmbot::contracts
