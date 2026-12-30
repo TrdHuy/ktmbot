@@ -38,6 +38,8 @@ vì server không tự xóa nó.
 - Đã hạ `kLeaderAfter` con thường mà không con Tinh Anh, Thủ Lĩnh nào ra: ghi vào `avoid` một giờ. Server đánh số bãi trùng nhau giữa các map (325
   trong 942 mã), nên con đó có thể đã ra ở map khác.
 - Có người chơi khác đang đánh trong bãi (`others`): lúc mới tới thì đi bãi khác, `avoid` 10 phút. Đang farm mà có người tới sau thì ở lại.
+- Bãi có một phần nằm trong tầm đuổi (`seek_range`) của quái không thường theo config (hải tặc, boss): để sau cùng, chỉ chọn khi không còn bãi nào khác
+  (KiemTheMobile#421). Hải tặc vẫn tới bãi thì Hunter thôi mục tiêu, `avoid` một giờ như bãi không tới được.
 - Mover không tới được: `avoid` một giờ.
 - Chết `weak_deaths` lần trong `weak_deaths_window_ms`: chỉ chọn quái cấp thấp hơn (`max_monster`), tới khi `power_mark` đổi.
 - Không còn bãi nào: `ready` sai trong 10 phút, bot về thành đứng như luật cũ.

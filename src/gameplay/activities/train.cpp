@@ -182,7 +182,24 @@ class Train final : public Activity {
         for (const auto& [area, until] : avoid_) if (io.now_ms < until) v.avoid.insert(area);
         if (!strong_.empty()) for (int map : v.maps) for (const auto& s : data_->map_spawns(map))
             if (strong_.contains(s.monster)) for (std::size_t i = 0; i < s.areas.size(); ++i) v.avoid.insert({map, s.monster, int(i)});
+        // #421: bãi có quái tự đánh với tới thì để sau cùng. Sức đánh không nói gì về việc sống được ở đó.
+        auto calm = v;
+        for (int map : v.maps) exposed(map, calm.avoid);
+        if (auto spot = choose_spot(*data_, calm)) return spot;
         return choose_spot(*data_, v);
+    }
+    // Bãi mà một phần nằm trong tầm đuổi của quái không thường (hải tặc, boss), theo config: cả hai bên lệch tới góc hình vuông của vùng mình. Cùng
+    // cách đo với mục "Tránh quái tự đánh" của combat, nhưng chỉ cần ra khỏi tầm, vì tới nơi Hunter còn xem con đang thấy.
+    void exposed(int map, std::set<AreaKey>& out) const {
+        const auto all = data_->map_spawns(map);
+        for (const auto& foe : all) {
+            const int seek = foe.ordinary ? 0 : data_->seek_range(foe.monster).value_or(0);
+            if (seek <= 0) continue;
+            for (const auto& at : foe.areas) for (const auto& s : all) if (s.ordinary) for (std::size_t i = 0; i < s.areas.size(); ++i) {
+                const auto& a = s.areas[i];
+                if (std::hypot(double(a.at.x - at.at.x), double(a.at.y - at.at.y)) < seek + std::sqrt(2.0) * (a.radius + at.radius)) out.insert({map, s.monster, int(i)});
+            }
+        }
     }
     void idle(std::uint64_t now) const {
         idle_until_ = now + kIdleMs; checked_until_ = 0;
