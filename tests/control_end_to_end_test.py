@@ -223,6 +223,7 @@ class EndToEnd(unittest.TestCase):
         time.sleep(1)
         client.run('return')
         self.assertFalse(client.driving())
+        base.until(lambda: 413 in self.game.commands())   # lệnh dừng dọn lượt của người, có thể tới sau khi trả xong
         since = len(self.game.got)
         time.sleep(1.5)
         self.assertLessEqual(set(self.game.commands(since)), QUIET, 'trả rồi thì không còn gói nào của người')

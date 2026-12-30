@@ -99,6 +99,34 @@ Chi tiết bot online có nút **Xem trong game**, mở tab mới `/watch-page/<
 
 Dashboard tìm hub của worker qua dòng `viewer-port=<cổng>` trong log worker, nối vào `127.0.0.1:<cổng>` (worker và dashboard phải chạy cùng máy), gửi `WATCH <bot>` rồi chuyển mỗi bản ghi `[u8 loại][u32 LE độ dài][nội dung]` thành một message WebSocket binary. Khi chỉ xem, dữ liệu trình duyệt gửi lên không tới worker (mục dưới nói về lúc điều khiển). Trình duyệt chậm (hàng đợi quá 6 MiB: ảnh chụp 4 MiB cộng 2 MiB live) thì bị đóng; hub đóng thì WebSocket đóng theo. Mã nguồn: `watch.py`.
 
+## Trang xem tự lên bản client mới (KiemTheMobile#375)
+
+`tu-len-web.sh` (gọi `tu_len_web.py`) do user timer `ktmbot-web-client.timer` chạy khoảng 10 phút một lần:
+
+1. So `origin/master` của ktmcli với commit trong `BUILD.txt` của `web_client_dir`. Giống thì thôi.
+2. Build đúng commit đó ở worktree cố định (`build_tree`, giữ `out/` làm bộ đệm). Lệnh build đi qua `heavy`, tức hàng đợi
+   việc nặng của máy. Ổ đĩa phải còn trống từ 20 GB.
+3. `thu_vao_game.py` mở trang xem một bot trên Chrome của máy Windows. Chỉ tab đó nhận bản mới. Đạt khi client in
+   `MAP_PRESENTED` rồi còn xem được thêm 10 giây.
+4. Đạt thì đặt tên `web-<8 ký tự commit>` và chỉ sửa dòng `web_client_dir`. Dashboard tự đọc lại dòng này, không khởi động
+   lại, nên bot và người đang xem không bị ngắt. Script kiểm mã bản và `index.pck` đang phục vụ, sai thì tự lùi.
+5. Giữ bản đang chạy và 2 bản trước. Chỉ xóa thư mục có file `.tu-len-web` do script tạo.
+
+Người đang mở trang vẫn dùng bản cũ và thấy nhãn "đã lên bản …, tải lại trang". Ai đang tải trang đúng lúc đổi bản có thể nhận
+lẫn file của hai bản và phải tải lại.
+
+Commit build hỏng hoặc không vào được game được thử tối đa 2 lần. Máy bận, Windows tắt hay đang có lượt quay bot thì hoãn,
+không tính là hỏng. Trạng thái nằm ở `web-client-status.json` cạnh file cấu hình. Trang chủ và trang xem hiện mã bản
+đang dùng, kèm "đang chờ bản mới" hoặc lỗi (`GET /api/web-client`).
+
+Cài: tạo `tu-len-web.json` từ `tu-len-web.example.json`, sửa đường dẫn trong hai file unit rồi chép vào
+`~/.config/systemd/user/`, sau đó `systemctl --user enable --now ktmbot-web-client.timer`.
+
+- Xem log: `journalctl --user -u ktmbot-web-client`
+- Tắt: `systemctl --user disable --now ktmbot-web-client.timer`
+- Lùi về bản trước (và không tự lên lại bản vừa bỏ): `tu-len-web.sh <cấu hình> --lui`
+- Thử lại commit đã ghi là hỏng: `tu-len-web.sh <cấu hình> --thu-lai`
+
 ## Điều khiển bot từ trang xem (KiemTheMobile#294)
 
 Trang xem mặc định chỉ xem. Người xem bấm **Điều khiển** trong game thì chơi trên chính phiên của bot; bấm **Trả lại cho bot** thì bot chơi
@@ -369,7 +397,7 @@ Mục "Kỹ năng" trong chi tiết bot, thay cho form tự sinh của nhóm `ky
 python3 tests/dashboard_test.py <đường dẫn ktmbot-manager> <đường dẫn ktmbot-worker>
 ```
 
-CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản client có test riêng, không cần Android SDK: `python3 tests/client_release_test.py` (CTest: `client_release`).
+CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản client có test riêng, không cần Android SDK: `python3 tests/client_release_test.py` (CTest: `client_release`). Tự lên bản client: `python3 tests/web_client_test.py` (CTest: `web_client`).
 
 ## Quái quá sức (contract KiemTheMobile#298)
 

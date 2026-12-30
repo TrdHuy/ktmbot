@@ -25,6 +25,7 @@ from cluster import Cluster, Refused, Rejected
 import qr
 import skills
 import watch
+import web_client
 from collector import BOT_ID, JOURNAL_KINDS, Runs, TRACE_DOWNLOAD, xml_names, xml_values
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
@@ -73,6 +74,9 @@ class App:
             raise ValueError('content_origin phải là URL http hoặc https')
         self.watch = watch.Watch(self, place(folder) if folder else None, spec.get('web_globals', {}),
                                  spec.get('web_isolation') is True)
+        self.config_file, self.web_seen = path, path.stat().st_mtime_ns
+        self.web_commit = web_client.build_commit(self.watch.web_dir)
+        self.web_status = base / web_client.STATUS_FILE
         self.releases = client_release.from_config(path)
         self.agents = agents.from_config(path)
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
@@ -90,6 +94,25 @@ class App:
             raise Refused('Không có cụm này')
         return self.clusters[name]
 
+    def refresh_web(self):
+        """Đổi web_client_dir trong cấu hình là trang xem dùng bản mới ngay, không khởi động lại (KiemTheMobile#375).
+        Cấu hình đang ghi dở hoặc thư mục thiếu bản web thì giữ bản đang phục vụ."""
+        try:
+            seen = self.config_file.stat().st_mtime_ns
+            if seen == self.web_seen:
+                return
+            folder = json.loads(self.config_file.read_text()).get('web_client_dir')
+        except (OSError, ValueError):
+            return
+        folder = (self.config_file.parent / os.path.expanduser(folder)).resolve() if folder else None
+        if folder and (folder / 'index.html').is_file():
+            self.watch.web_dir, self.web_commit = folder, web_client.build_commit(folder)
+        self.web_seen = seen
+
+    def web_client(self):
+        self.refresh_web()
+        return web_client.info(self.web_commit, self.web_status)
+
     def source(self, query):
         """(read model, cluster or None) for a configured cluster or a view-only run."""
         if query.get('cluster'):
@@ -102,7 +125,10 @@ class App:
 
     def get(self, path, query):
         if path == '/api/state':
-            return {'clusters': [c.state() for c in self.clusters.values()], 'runs': self.runs.list()}
+            return {'clusters': [c.state() for c in self.clusters.values()], 'runs': self.runs.list(),
+                    'web_client': self.web_client()}
+        if path == '/api/web-client':
+            return self.web_client()
         if path == '/api/names':
             return self.names
         if path == '/api/run':
@@ -342,6 +368,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def watch_page(self, bot):
         """Trang host: vé mới, biến cho bản web, rồi nạp game từ /game/."""
+        self.app.refresh_web()
         index = self.app.watch.file('index.html')
         if index is None or not BOT_ID.fullmatch(bot):
             return self.reply(404, {'error': 'Chưa cấu hình web_client_dir hoặc chưa có bản web'})
@@ -353,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
         scheme_page = 'https' if scheme == 'wss' else 'http'
         extra = {'ktmOrigin': f"{scheme_page}://{self.headers['Host']}/content/"} if self.app.content_origin else {}
         values = {**self.app.watch.globals, **extra, 'watchRoute': f"{scheme}://{self.headers['Host']}/watch/{bot}", 'watchTicket': ticket}
-        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});{self.app.watch.page_script(cluster, bot)}</script>'
+        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});{self.app.watch.page_script(cluster, bot)}{web_client.page_script(self.app.web_client())}</script>'
         html = index.read_text(errors='replace').replace('<script', f'<script nonce="{nonce}"', )
         head = html.find('<head>')
         html = html[:head + 6] + '<base href="/game/">' + script + html[head + 6:] if head >= 0 else script + html

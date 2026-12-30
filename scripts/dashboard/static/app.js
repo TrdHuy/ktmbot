@@ -356,8 +356,14 @@ function keepFocus(root, change) {
   if (active && active !== document.body && document.contains(active) && document.activeElement !== active) { active.focus({preventScroll: true}); return; }
   if (at >= 0) { const all = focusable(); (all[at]?.textContent === text ? all[at] : all.find(b => b.textContent === text))?.focus({preventScroll: true}); }
 }
+function drawWebClient(x) {
+  const box = $('web-client');
+  box.className = x?.error ? 'bad' : 'muted';
+  box.textContent = !x?.commit ? '' : `Client web ${x.commit}` + (x.pending ? ` · đang chờ bản mới ${x.latest}` : '') + (x.error ? ` · lỗi lên bản: ${x.error}` : '');
+}
 function draw() {
   if (!state) return;
+  drawWebClient(state.web_client);
   for (const c of state.clusters) {
     const p = panel(c), op = c.operation;
     const alerts = c.alerts.map(a => el('li', {class: a.level === 'error' ? 'bad' : 'warn', textContent: (a.bot ? a.bot + ': ' : '') + a.text}));
