@@ -1,0 +1,9 @@
+[Unit]
+Description=ktmbot: xem ktmcli master có bản mới mỗi 10 phút
+
+[Timer]
+OnStartupSec=5min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

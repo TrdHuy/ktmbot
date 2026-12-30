@@ -22,6 +22,18 @@ Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và
 **Nhận quà hằng ngày** (contract KiemTheMobile#386). Dưới trạng thái của mỗi bot, và `gifts` trong `/api/state` (danh sách rỗng khi chưa có dòng log), một câu cho mỗi trang quà, lấy từ dòng
 `gift=STATE` mới nhất của trang đó: "Quà online 2/4, chờ thêm 9 phút", "Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)", "Quà thăng cấp 7/7: đã nhận hết". Bot vào game lại thì đọc lại từ đầu.
 
+**Hoạt động có công tắc riêng** (KiemTheMobile#386): Tiêu Dao Cốc, Du Long Các, Tống Kim, Thi đấu môn phái, Bí Cảnh, Bạch Hổ Đường. Dưới trạng thái của mỗi bot, và `activities` trong `/api/state`
+(mỗi phần tử có `id`, `name`, `state`, `text`; danh sách rỗng khi bot không ở trong game):
+
+- `doing`, "Thi đấu môn phái: đang tham gia." Lấy từ dòng `activity=` và các dòng `SEEK`, `SQUAD`, `REGISTER`, `ENTER` của hoạt động.
+- `waiting`, "Thi đấu môn phái: đã xong kỳ hôm nay." Lý do lấy từ dòng `SKIP`, `WAIT`, `REFUSED`, `DISBAND`, `FAIL` mới nhất. Mất khi bot bắt đầu làm hoạt động đó hoặc vào game lại.
+- `ready`, "Đang bật, chưa tới lượt: Tống Kim." Công tắc đang bật và worker không báo vướng gì: chờ giờ hẹn, hoặc việc ưu tiên hơn chưa xong.
+- `off`, "Đang tắt: Du Long Các, Bí Cảnh."
+
+Bật hay tắt lấy từ config mà worker báo đã nạp (`behavior_running`); worker chưa có khóa `activity_<id>` thì không hiện hoạt động đó. Bảng bot ghi tối đa hai lý do, trang của bot ghi đủ. Worker chỉ ghi
+lý do khi nó đổi, nên lúc khởi động dashboard đọc ngược log tới lần `worker-ready=` gần nhất. Worker không ghi gì lúc hết vướng: điều kiện vừa đủ mà bot còn bận việc khác thì lý do cũ còn hiện tới khi bot bắt đầu đi.
+Thêm hoạt động mới thì thêm một dòng vào `ACTIVITIES` trong `behavior.py`.
+
 ## Cài đặt
 
 1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.
@@ -58,6 +70,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `web_globals` | Biến `window` thêm cho trang xem, nếu bản web cần (không bắt buộc) |
 | `web_isolation` | `true` thì thêm COOP/COEP cho `/game/`. Bản export đơn luồng không cần, mặc định tắt |
 | `client_releases` | Kho bản client nội bộ cho trang `/client`, xem mục "Trang tải bản client" (không bắt buộc) |
+| `agents` | Trang `/agents`: phiên Claude, PR chờ duyệt, ticket, bảng tin, xem mục "Trang agent" (không bắt buộc) |
 | `clusters` | Mỗi cụm gồm một manager, một worker và một file dữ liệu |
 | `worker_env` | Biến môi trường cho worker. Không đặt mật khẩu ở đây |
 
@@ -85,6 +98,40 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 Chi tiết bot online có nút **Xem trong game**, mở tab mới `/watch-page/<bot>?cluster=<cụm>`. Trang này lấy vé xem mới (ngẫu nhiên, sống 60 giây, dùng một lần, gắn đúng một bot, chỉ cấp khi bot online), đặt `window.watchRoute` và `window.watchTicket` rồi nạp bản web ở `/game/`. Trình duyệt nối `GET /watch/<bot>` với subprotocol `["ktm-watch", <vé>]`; vé sai, hết hạn hoặc sai bot thì nhận 403.
 
 Dashboard tìm hub của worker qua dòng `viewer-port=<cổng>` trong log worker, nối vào `127.0.0.1:<cổng>` (worker và dashboard phải chạy cùng máy), gửi `WATCH <bot>` rồi chuyển mỗi bản ghi `[u8 loại][u32 LE độ dài][nội dung]` thành một message WebSocket binary. Khi chỉ xem, dữ liệu trình duyệt gửi lên không tới worker (mục dưới nói về lúc điều khiển). Trình duyệt chậm (hàng đợi quá 6 MiB: ảnh chụp 4 MiB cộng 2 MiB live) thì bị đóng; hub đóng thì WebSocket đóng theo. Mã nguồn: `watch.py`.
+
+## Trang xem tự lên bản client mới (KiemTheMobile#375)
+
+`tu-len-web.sh` (gọi `tu_len_web.py`) do user timer `ktmbot-web-client.timer` chạy khoảng 10 phút một lần:
+
+1. So `origin/master` của ktmcli với commit trong `BUILD.txt` của `web_client_dir`. Giống thì thôi.
+2. Build đúng commit đó ở worktree cố định (`build_tree`, giữ `out/` làm bộ đệm). Lệnh build đi qua `heavy`, tức hàng đợi
+   việc nặng của máy. Ổ đĩa phải còn trống từ 20 GB.
+3. `thu_vao_game.py` mở trang xem một bot trên Chrome của máy Windows. Chỉ tab đó nhận bản mới. Đạt khi client in
+   `MAP_PRESENTED` rồi còn xem được thêm 10 giây.
+4. Đạt thì đặt tên `web-<8 ký tự commit>` và chỉ sửa dòng `web_client_dir`. Dashboard tự đọc lại dòng này, không khởi động
+   lại, nên bot và người đang xem không bị ngắt. Script kiểm mã bản và `index.pck` đang phục vụ, sai thì tự lùi.
+5. Giữ bản đang chạy và 2 bản trước. Chỉ xóa thư mục có file `.tu-len-web` do script tạo.
+
+Người đang mở trang vẫn dùng bản cũ và thấy nhãn "đã lên bản …, tải lại trang". Ai đang tải trang đúng lúc đổi bản có thể nhận
+lẫn file của hai bản và phải tải lại.
+
+Commit build hỏng hoặc không vào được game được thử tối đa 2 lần. Máy bận, Windows tắt hay đang có lượt quay bot thì hoãn,
+không tính là hỏng. Trạng thái nằm ở `web-client-status.json` cạnh file cấu hình. Trang chủ và trang xem hiện mã bản
+đang dùng, kèm "đang chờ bản mới" hoặc lỗi (`GET /api/web-client`).
+
+Cài: tạo `tu-len-web.json` từ `tu-len-web.example.json`, sửa đường dẫn trong hai file unit rồi chép vào
+`~/.config/systemd/user/`, sau đó `systemctl --user enable --now ktmbot-web-client.timer`.
+
+- Xem log: `journalctl --user -u ktmbot-web-client`
+- Tắt: `systemctl --user disable --now ktmbot-web-client.timer`
+- Lùi về bản trước (và không tự lên lại bản vừa bỏ): `tu-len-web.sh <cấu hình> --lui`
+- Thử lại commit đã ghi là hỏng: `tu-len-web.sh <cấu hình> --thu-lai`
+
+## Video các lượt quay bot (KiemTheMobile#366)
+
+Khóa `visual_runs` trỏ tới thư mục kết quả (`output`) của skill `bot-visual-check`. Có khóa này thì trang chủ hiện nút
+**Video bot**, mở `/videos`: danh sách lượt quay, video từng bot và từng bảng, kèm `bao-cao.md` của lượt nếu có.
+Nút **Chép link tới giây này** cho địa chỉ dạng `/videos#<lượt>/<bot>/<giây>`. Dashboard chỉ đọc; skill tự xóa video quá 7 ngày.
 
 ## Điều khiển bot từ trang xem (KiemTheMobile#294)
 
@@ -356,7 +403,7 @@ Mục "Kỹ năng" trong chi tiết bot, thay cho form tự sinh của nhóm `ky
 python3 tests/dashboard_test.py <đường dẫn ktmbot-manager> <đường dẫn ktmbot-worker>
 ```
 
-CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản client có test riêng, không cần Android SDK: `python3 tests/client_release_test.py` (CTest: `client_release`).
+CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản client có test riêng, không cần Android SDK: `python3 tests/client_release_test.py` (CTest: `client_release`). Tự lên bản client: `python3 tests/web_client_test.py` (CTest: `web_client`).
 
 ## Quái quá sức (contract KiemTheMobile#298)
 
@@ -374,3 +421,60 @@ CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản clie
 - `main-party=LOSE` không tô đỏ: bot tự chờ đội mạnh hơn, không cần người vận hành.
 - Hai khóa `boss_party`, `boss_party_help_ms` tự hiện trên form nhờ schema.
 - Tiêu chí xong: PR cài đặt thêm ca đọc các dòng trên vào `tests/dashboard_test.py`.
+
+## Trang agent
+
+`/agents` cho Owner xem việc đang chờ mình, từng phiên Claude Code đang làm gì, ticket, bảng tin chung và rule chung (KiemTheMobile#415). Thiếu mục `agents` trong config thì trang tắt. Việc gom dữ liệu chạy ở luồng riêng; lỗi ở đây chỉ ghi vào log của service, không ảnh hưởng trang bot.
+
+**Dữ liệu**
+
+- Phiên: `sessions/*.json` và `jobs/*/state.json` trong `claude_dir`, đọc lại mỗi 10 giây, chỉ lấy phiên có thư mục làm việc trong `project_dir`. Không đọc file khóa; đường dẫn máy bị bỏ khỏi chữ hiện lên trang.
+- PR và ticket: lệnh `gh` đã đăng nhập trên máy, mỗi 2 phút. GitHub lỗi thì giữ số liệu cũ, kể cả sau khi khởi động lại, và ghi rõ trên trang.
+- Ticket của PR: số `<tên tickets_repo>#N` hoặc link ticket trong tiêu đề, không có thì trong mô tả.
+- Phiên của PR: link PR mà Claude Code ghi cho phiên. Không có thì tra lệnh `gh pr create` trong `transcripts_dir`. PR có nhánh bắt đầu bằng `generated.branch_prefix` thì lần về PR nguồn ở `generated.source_repo`. Không xác định được thì ghi "chưa rõ".
+- PR thuộc `self_merge_repos` mà không đụng `contract/` hay `docs/architecture.md` thì agent tự merge, không nằm trong phần chờ Owner.
+- Rule: các mục `##` của `rule_files` và ghi nhớ `type: feedback` trong `memory_dir`. Trang chỉ hiện tên, mô tả và giờ sửa.
+
+**Quyền của Owner**
+
+Đăng thông báo, trả lời agent và đăng ký nhận báo chỉ làm được theo một trong hai đường:
+
+- Máy trong `owner_networks` mở thẳng dashboard bằng HTTPS, trừ chính máy chạy dashboard. Trang không có đăng nhập, nên mọi máy trong mạng đó đều được coi là Owner; bỏ khóa này thì LAN chỉ còn để xem.
+- Thiết bị Tailscale, khi đủ các điều kiện: request do `tailscaled` chuyển tới qua `tailscale serve`, tài khoản Tailscale đúng `owner_login`, và không xuất phát từ chính máy chạy dashboard.
+
+Địa chỉ khác chỉ để xem, trang hiện link `owner_url`. Vì vậy tiến trình trên máy này không giả danh Owner qua trang được. Tiến trình cùng tài khoản Linux vẫn sửa được thẳng file dữ liệu, dashboard không ngăn được điều đó.
+
+Approve do trình duyệt gọi thẳng `api.github.com` với `commit_id` của bản đang hiện. Token nằm trong bộ nhớ của trình duyệt theo địa chỉ trang, không gửi về dashboard. Mã JavaScript do dashboard phục vụ vẫn đọc được token, nên chỉ dùng fine-grained token có quyền Pull requests.
+
+**Hook và lệnh cho agent**
+
+Thêm vào `.claude/settings.local.json` của dự án, cho hai sự kiện `SessionStart` và `UserPromptSubmit`:
+
+```json
+{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 5,
+  "command": "python3 -I /đường/dẫn/scripts/dashboard/board.py --config /đường/dẫn/config.json hook || true"}]}]}}
+```
+
+Mỗi thông báo được đưa vào một phiên đúng một lần, ở đầu lượt kế tiếp. Hook lỗi thì phiên vẫn chạy bình thường; phải giữ `|| true`, vì thiếu file script thì Python thoát mã 2 và Claude Code sẽ chặn lượt của phiên. Agent dùng `board.py --config … post "nội dung" --hours 4`, `end <số>`, `read`, `rules --list` và `rules "việc đang làm" <mã rule>...`. Tin luôn mang tên phiên đang chạy lệnh.
+
+**Trả lời agent**
+
+Đặt `claude` trỏ tới lệnh Claude Code thì Owner trả lời được câu hỏi và nhắn riêng cho từng phiên chạy nền (KiemTheMobile#418). Điều kiện về thiết bị giống phần đăng thông báo. Câu trả lời có hiệu lực như Owner gõ vào phiên.
+
+- Phiên đã dừng: dashboard chạy `claude --bg --resume <mã phiên>` kèm câu trả lời; phiên giữ lịch sử, model và quyền đã lưu.
+- Phiên vừa hỏi xong mà tiến trình còn mở, không có việc nền: dashboard chạy `claude stop`, chờ tắt hẳn rồi mở lại như trên.
+- Phiên đang chạy hoặc còn việc nền: câu trả lời nằm trong hàng đợi, hook `UserPromptSubmit` đưa vào lượt kế tiếp. Phiên dừng trước thì dashboard mở lại để giao.
+- Mỗi câu chỉ giao một lần. Lỗi thì trang ghi lý do và có nút **Gửi lại**; dashboard không tự gửi lại khi chưa chắc phiên đã nhận chưa.
+- Câu hỏi đã đổi so với lúc Owner nhìn thấy thì dashboard không nhận câu trả lời. Chỉ Owner thấy nội dung đã gửi.
+
+Các điều phải giữ khi sửa cách mở lại phiên nằm ở đầu `wake.py`.
+
+**Báo về điện thoại**
+
+Cần một khóa P-256 riêng, chỉ dùng cho Web Push; đổi khóa thì mọi thiết bị phải bật lại:
+
+```
+openssl ecparam -name prime256v1 -genkey -noout -out push-key.pem && chmod 600 push-key.pem
+```
+
+Đặt đường dẫn vào `push_key`. Tín hiệu gửi qua dịch vụ push của trình duyệt không có nội dung; điện thoại nhận xong tự hỏi dashboard qua Tailscale. Thiếu khóa thì chỉ phần này tắt.

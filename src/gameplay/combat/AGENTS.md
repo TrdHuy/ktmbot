@@ -264,6 +264,8 @@ Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max
 - Đồng hồ của một con chạy từ kết quả đòn đầu tiên. Khoảng giữa hai đòn dài hơn 10 giây (bot chết, đi mua, đuổi quái) không tính. Đánh lại đúng con đó
   thì cộng dồn tiếp (đòn trượt vào nó cũng là đang đánh nó, #276), nên nghỉ giữa chừng không làm mới được 2 phút. Tốc độ thì đo lại từ sau khoảng nghỉ.
 - Con hạ xong được ghi vào danh sách mẫu nếu có ít nhất 5 đòn trúng và dài hơn 3 giây. `loss_rate` lấy 10 con gần nhất, cần ít nhất 3 con.
+- Con hạ nhanh hơn thế thì cộng dồn, đủ 5 đòn và hơn 3 giây mới thành một mẫu. Đòn cuối không tính, vì thường thừa sát thương và làm số đo thấp giả. Trước đó bot mạnh
+  không bao giờ có số đo nên không đi Bí Cảnh (QA 175, 30/12/2026: hạ 126 con vẫn báo "chưa đo được sức đánh"). Con chết trong một hai đòn vẫn không cho số đo.
 - `power_mark` đổi (lên cấp, đổi đồ, cường hóa, học chiêu) hoặc `hunt_skill_order` đổi thì xóa danh sách mẫu, đồng hồ và các lần từ chối.
 
 **Trước khi đánh.** `kill_need_ms(máu, loss_rate)` rồi `may_start`.
@@ -289,6 +291,9 @@ Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max
 - Ba con liền nhau như vậy, giữa chừng không hạ được con nào, thì từ chối cả loại. Lần đánh thử sau đó lại dừng sớm.
 - Trùm, loại chưa hạ được con nào, hoặc chỉ mới hạ nốt một con còn ít máu: vẫn dừng sau khoảng 20 giây.
 - `power_mark` hoặc mốc đổi thì quên các bằng chứng này.
+- **Hết nội lực thì không phải xui** (KiemTheMobile#421). Mọi chiêu phái đều thiếu nội lực, chỉ còn đòn thường, mà kết quả là `healing` (máu không giảm): rời chỗ ngay,
+  khoảng 20 giây, không chờ hết mốc. Dùng cách rời chỗ của mục "Quái chắn đòn": sang bãi khác, hết bãi thì `rest`, 2 phút sau quay lại, lúc đó nội lực đã hồi.
+  Không tính là quái quá sức. Đòn thường vẫn làm máu quái giảm thì đánh tiếp. Log `main-hunt=SPENT`, các trường như `main-hunt=STUCK`.
 
 **`power_mark` không đổi vì thứ tạm thời.** Server gửi phần cộng cấp chiêu là một số chung, gộp cả đồ, ngựa đang cưỡi và buff (`SkillData.BonusLevel`). Hunter lấy
 số nhỏ nhất đã thấy khi mặc đúng bộ đồ đang mặc làm phần của đồ, nên lên xuống ngựa hay có buff không làm bot tưởng mình mạnh lên (QA 175, 27/12/2026: lặp 119 lần
@@ -544,6 +549,9 @@ nên lọt vào tầm của nó; hai bot chết 32 lần. Quái nhiệm vụ 213
   bãi chỉ bị bỏ một lần trong 5 phút, nên không chạy qua chạy lại. Hết bãi thì đánh tiếp.
 - Tinh Anh, Thủ Lĩnh (loại 1, 2) sinh ra ngay trong bãi khi giết quái thường (`EliteMonsterManager.cs`), không có trong config: vẫn theo mục
   "Quái chắn đòn", tức là chỉ dời khi nó chắn đủ `hunt_blocked_limit` đòn.
+- Farm (`HuntGoal::area`) chỉ có một bãi, bãi khác do hoạt động train chọn. Đang ở bãi (tính thêm tầm chiêu) mà lọt vào tầm một con loại 3–7: thôi mục tiêu, log
+  `main-hunt=AREA-LOST ... threat=<mã> actor=<id>`, `tick` trả `idle`, để train sang bãi khác. Vì sao: vòng sáng 78 của hải tặc trừ 65 nội lực mỗi nửa giây trong
+  tầm 520, món ăn cấp 50 chỉ hồi 45 (QA 175, 30/12/2026, KiemTheMobile#421).
 - `HuntGoal::special` (mục tiêu chính là loại đó) thì không tránh gì.
 - Không có đường tới bãi an toàn nào: log `main-hunt=AVOID-OFF map= reason= for-ms= task=` rồi săn như thường trong 5 phút.
 - Log `main-hunt=AVOID monster=<mã quái tự đánh> actor=<0: theo config, khác 0: đang thấy> map= distance=<cách bãi bỏ> skip-x= skip-y=
