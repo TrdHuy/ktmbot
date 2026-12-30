@@ -975,7 +975,8 @@ void load_song_jin(Source& source, Data& data) {
                 } else if (e.name == "BattelMonster") {
                     const bool general = text(e, "IsBoss") == "true";
                     const int reborn = number(e, "RebornTime");
-                    out.foes.push_back({number(e, "ID"), {number(e, "PosX"), number(e, "PosY")}, number(e, "Camp"), general, std::uint64_t(std::max(reborn, 0)) * 1000});
+                    // RebornTime tính bằng mili giây (Battle_SongJin.cs:CreateMonster), khác các mốc giờ ở thẻ gốc tính bằng giây.
+                    out.foes.push_back({number(e, "ID"), {number(e, "PosX"), number(e, "PosY")}, number(e, "Camp"), general, std::uint64_t(std::max(reborn, 0))});
                 }
             }
             if (out.map <= 0 || out.days.empty() || out.opens.empty()) fail("thiếu MapID, DayOfWeek hoặc OpenTime");
