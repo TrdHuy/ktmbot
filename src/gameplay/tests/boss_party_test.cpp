@@ -130,7 +130,7 @@ struct MockSquad final : g::Squad {
 };
 // Tiêu Dao Cốc giả (KiemTheMobile#387): trả lời 162 trong tick như bản thật.
 struct MockValley final : g::Activity {
-    Fake& n;std::string id_="xoyo";explicit MockValley(Fake& f):n(f){}
+    Fake& n;std::string id_;explicit MockValley(Fake& f,std::string id="xoyo"):n(f),id_(std::move(id)){}
     const std::string& id()const override{return id_;}
     bool ready(const c::GameIo&)const override{return n.ready;}
     bool meeting(const c::GameIo&)const override{return n.meeting;}
@@ -155,7 +155,7 @@ struct MockFollower final : g::social::Follower {
     c::CapabilityStatus status()const override{return {n.busy,""};}
 };
 struct Rig {
-    Counts outfit,craft;Fake main,army,pirate,train,valley;SquadCounts first,second,third;FollowCounts follow;
+    Counts outfit,craft;Fake main,army,pirate,train,valley,duel;SquadCounts first,second,third;FollowCounts follow;
     g::Squad *pirate_squad=nullptr,*main_squad=nullptr,*valley_squad=nullptr;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
@@ -169,7 +169,8 @@ struct Rig {
         x.main_squad=[this](Game)->std::unique_ptr<g::Squad>{return std::make_unique<MockSquad>(second);};
         x.xoyo_squad=[this](Game)->std::unique_ptr<g::Squad>{return std::make_unique<MockSquad>(third);};
         x.xoyo=[this](Game,g::activities::XoyoPorts p)->std::unique_ptr<g::Activity>{valley_squad=&p.squad;return std::make_unique<MockValley>(valley);};
-        valley.ready=false;
+        x.you_long=[this](Game,g::activities::YouLongPorts)->std::unique_ptr<g::Activity>{return std::make_unique<MockValley>(duel,"you_long");};
+        valley.ready=duel.ready=false;
         x.follower=[this](Game,g::social::FollowPorts)->std::unique_ptr<g::social::Follower>{return std::make_unique<MockFollower>(follow);};
         x.army=[this](Game,g::quest::Ports)->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(army,"army");};
         x.pirate=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{pirate_squad=p.squad;return std::make_unique<MockActivity>(pirate,"pirate");};
@@ -365,6 +366,20 @@ int main(int argc,char** argv){try{
         Rig r(valley);r.third.in_team=true;r.follow.wants=true;r.tick(3);check(r.third.ticks==3&&r.follow.ticks==0&&r.brain->activity()=="army","đội Tiêu Dao Cốc cũng là đội tự lập");
         r.with([&](c::GameIo& io){r.brain->control_returned(io);return 0;});check(r.third.configs==2,"người trả nhân vật: dựng lại");
         for(const auto* kind:{"xoyo.talk","xoyo.enter","xoyo.map"}){
+            c::OpenIntent open;open.request.capability_id=kind;
+            check(r.with([&](c::GameIo& io){return r.brain->judge_intent(open,io);}).phase==c::RequestPhase::rejected,"vào lại game: ý định cũ hết hiệu lực");
+        }
+    }
+    {   // Du Long Các (KiemTheMobile#389): trong phụ bản không ai chen, trả lời server đưa đi, có hẹn khác thì được bảo thôi.
+        const std::string on=R"(,"activity_you_long":true)";
+        Rig off;off.duel.ready=true;off.tick(3);check(off.brain->activity()=="army"&&off.duel.ticks==0&&!off.duel.active,"công tắc tắt: không đi");
+        Rig r(on);r.nothing_else();r.duel.ready=true;r.tick();check(r.brain->activity()=="you_long"&&r.duel.active&&!r.outfit.signals.appointment,"đi, không tính là có hẹn");
+        r.duel.busy=r.duel.hunting=r.outfit.wants=true;r.push(1665);r.tick();check(std::ranges::count(r.sent,123)==1&&r.outfit.ticks==0,"trả lời 162, Outfitter không chen");
+        const auto entry=r.land(1665);check(entry&&entry->destination_map==1665&&entry->cause=="you_long"&&r.entered(),"báo nơi đến");
+        r.main.ready=r.main.meeting=true;const auto before=r.duel.ticks;r.tick(20);
+        check(!r.duel.active&&r.duel.ticks==before+20&&r.main.ticks==0,"có hẹn khác: bảo thôi, đánh nốt");
+        r.duel.busy=r.duel.hunting=r.duel.ready=r.outfit.wants=false;r.tick(15);check(r.brain->activity()=="main_quest","ra rồi thì đi hẹn");
+        for(const auto* kind:{"you_long.talk","you_long.fight","you_long.award","you_long.map"}){
             c::OpenIntent open;open.request.capability_id=kind;
             check(r.with([&](c::GameIo& io){return r.brain->judge_intent(open,io);}).phase==c::RequestPhase::rejected,"vào lại game: ý định cũ hết hiệu lực");
         }

@@ -271,6 +271,7 @@ constexpr std::array ended_with_session{
     std::string_view{"main.quest.shop-open"}, std::string_view{"main.quest.shop-select"}, std::string_view{"army.talk"},
     std::string_view{"army.accept"}, std::string_view{"pirate.talk"}, std::string_view{"pirate.accept"},
     std::string_view{"xoyo.talk"}, std::string_view{"xoyo.enter"}, std::string_view{"xoyo.map"},
+    std::string_view{"you_long.talk"}, std::string_view{"you_long.fight"}, std::string_view{"you_long.award"}, std::string_view{"you_long.map"},
     std::string_view{"build.potential"}, std::string_view{"build.skills"},
     std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"}};
 } // namespace

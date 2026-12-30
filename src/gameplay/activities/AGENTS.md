@@ -273,7 +273,7 @@ Kiểm trên server: một đội 6 bot vào độ dễ, qua ít nhất một �
 
 ## Du Long Các (contract KiemTheMobile#389)
 
-Chưa cài đặt. Hoạt động id `you_long`, mặc định tắt (`activity_you_long`). Đánh một mình với Thiên Thiên (3689), mỗi trận tốn một Chiến Thư (1026).
+Đã cài đặt (`you_long.cpp`, `you_long_rules.cpp`). Hoạt động id `you_long`, mặc định tắt (`activity_you_long`). Đánh một mình với Thiên Thiên (3689), mỗi trận tốn một Chiến Thư (1026).
 
 **Chiến Thư từ đâu ra** (dữ liệu `ext-8426d539`): chỉ đổi bằng Nguyệt Ảnh Thạch (928), mà Nguyệt Ảnh Thạch chỉ bán ở Kỳ Trân Các giá 250 đồng. Bảng rơi có Chiến Thư là
 `DropConfig.xml`, server không đọc file đó (nó đọc `DropBuild.xml`). Vì vậy bot chỉ đi khi túi **sẵn có** Chiến Thư. Bot không mua, không đổi Nguyệt Ảnh Thạch.
@@ -324,7 +324,7 @@ Khóa tắt thì `ready`, `busy`, `meeting` đều sai và không giữ gì củ
 
 ### Tiêu chí xong
 
-`tests/you_long_criteria_test.cpp` (`module_gameplay_you_long_criteria`, sau cờ `KTMBOT_YOU_LONG_CRITERIA`). PR cài đặt viết thêm với cổng giả:
+`tests/you_long_criteria_test.cpp` (`module_gameplay_you_long_criteria`). PR cài đặt viết thêm với cổng giả:
 
 - Khóa tắt mà túi có Chiến Thư: `ready`, `busy`, `meeting` đều sai, hoạt động khác chạy như thường.
 - Không có Chiến Thư: không đi, không gói nào được gửi. Có đồng trong túi cũng không mua.
