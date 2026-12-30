@@ -224,7 +224,7 @@ class SkillCrafter final : public Crafter {
         if(!packet)return give_up(io,"core từ chối gói dùng vật phẩm "+std::to_string(p.item));
         p.before=count_in_bag(p.item);p.got_before=p.got?count_in_bag(p.got):0;
         const char* op=p.kind==Kind::drink?"drink":"open";
-        p.request={io.view.session,std::string("economy.")+op,intent(io,sequence_,op),now+ms("reply_ms")*(1+p.selections.size()),true};
+        p.request={io.view.session,std::string("economy.")+op,intent(io,"craft",sequence_,op),now+ms("reply_ms")*(1+p.selections.size()),true};
         auto before="item="+std::to_string(p.item)+";before-count="+std::to_string(p.before);
         if(p.kind==Kind::drink)before+=";gather="+std::to_string(gather_)+";make="+std::to_string(make_);
         else before+=";got="+std::to_string(p.got)+";got-before="+std::to_string(p.got_before);
@@ -359,7 +359,7 @@ class SkillCrafter final : public Crafter {
             for(const auto& m:r.materials)materials+=(materials.empty()?"":"|")+std::to_string(m.item)+"*"+std::to_string(count_in_bag(m.item));
         }
         Pending p;p.recipe=first.recipe;p.skill=skill;
-        p.request={io.view.session,"economy.craft",intent(io,sequence_,"craft"),now+std::uint64_t(std::max<std::int64_t>(make_ms,0))+ms("reply_ms"),true};
+        p.request={io.view.session,"economy.craft",intent(io,"craft",sequence_,"craft"),now+std::uint64_t(std::max<std::int64_t>(make_ms,0))+ms("reply_ms"),true};
         const auto before="recipe="+std::to_string(first.recipe)+";item="+std::to_string(goal_->item)+";have="+
             std::to_string(count_in_bag(goal_->item))+";want="+std::to_string(goal_->count)+
             ";materials="+materials;
@@ -508,7 +508,7 @@ public:
         bound_={};menu_.reset();
         if(pending_){(void)close(finish,c::RequestPhase::indeterminate,"connection lost; no replay");pending_.reset();}
     }
-    [[nodiscard]] CapabilityStatus status()const override{return {bool(pending_)||buying_,reason_};}
+    [[nodiscard]] CapabilityStatus status()const override{return {!failed_&&(pending_||buying_),reason_};}
 };
 } // namespace
 

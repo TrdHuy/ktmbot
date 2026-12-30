@@ -2,6 +2,7 @@
 // mua, bán rương thừa, và tắt army_craft thì như cũ. World, bảng gói của ktmcore; server giả trả lời đúng thứ tự gói thật.
 #include "../contract/economy.hpp"
 #include "b4_fakes.hpp"
+#include <algorithm>
 #include <functional>
 #include <sstream>
 using namespace fake;
@@ -196,6 +197,14 @@ static void silver(){
     check(w.recorded("economy.exchange",{"amount=10000","before-silver=400"}),"đổi một phần 10.000");
     w.w().character.role.set(7,10400);w.w().character.role.set(41,20000);
     const auto text=log([&]{w.tick(*o);});check(has(text,"main-outfit=EXCHANGED amount=10000"),"nhật ký đổi bạc: "+text);
+    // Đổi bạc xong thì mua trong cùng phiên, cả hai đều chọn lựa chọn ở lượt thứ hai: mã ý định vẫn phải khác nhau.
+    d->offer_list[0].selections={31};d->spots.push_back({6,700,{100,100}});w.npc(56,700,100,100);
+    auto real=configured(e::make_buyer(d,{m}),extra);w.observe(*real,130);w.now+=20000;
+    check(real->buy({d->offer_list[0],1,0,true,"x"}),"Buyer thật nhận mua");w.tick(*real);
+    w.menu(*real,56,{-31});w.tick(*real);w.tick(*real);
+    int selects=0;for(const auto& row:w.started)selects+=row.starts_with("economy.shop-select;");
+    check(selects==2,"Outfitter chọn một lần, Buyer chọn một lần: "+std::to_string(selects));
+    auto ids=w.ids;std::sort(ids.begin(),ids.end());check(std::adjacent_find(ids.begin(),ids.end())==ids.end(),"mã ý định không trùng");
     b.silver=10400;b.stats();b.frame(130);check(b.crafter->silver_short()==0,"đủ bạc: thôi báo thiếu");
     b.idle(2);check(b.bag[265]==10&&b.buyer.goals.size()==2,"mua nguyên liệu rồi chế");
     for(const auto& goal:b.buyer.goals)check(goal.offer.currency=="silver","mua bằng bạc thường, không bằng đồng");
