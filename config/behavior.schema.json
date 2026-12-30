@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 21,
+  "x-version": 22,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -106,6 +106,11 @@
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
       "x-label": "Farm quái khi hết việc",
       "description": "Không còn hoạt động nào làm được thì bot đi đánh quái. Hôm nay còn được nhận bình tinh lực, hoạt lực và đủ sức hạ Tinh Anh, Thủ Lĩnh trong hunt_max_kill_ms thì farm chúng; không thì đánh quái thường ở bãi cho nhiều kinh nghiệm nhất. Có hoạt động khác sẵn sàng thì bot đánh nốt con đang đánh rồi đi. Luôn xếp sau mọi hoạt động trong activity_order."
+    },
+    "gift_claim": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Nhận quà hằng ngày",
+      "description": "Tự nhận quà miễn phí trong bảng Phúc Lợi khi tới mốc: quà online, quà đăng nhập, quà tích lũy ngày đăng nhập, quà thăng cấp. Nhận tại chỗ lúc rảnh tay, không đi đâu, không tốn tiền. Server đòi 10 ô túi trống. Không đụng quà nạp đồng, thẻ tháng, vòng quay."
     },
     "activity_pirate": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
