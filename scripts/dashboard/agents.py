@@ -286,13 +286,15 @@ class Agents:
         part.replace(self.cache)
 
     def find_creators(self):
-        """PR chưa rõ phiên thì tra nhật ký một lần rồi nhớ kết quả; PR quá mới thì để lần sau. PR mới xét trước vì PR càng cũ phải đọc càng nhiều nhật ký."""
+        """PR chưa rõ phiên thì tra nhật ký một lần rồi nhớ kết quả. PR dưới 10 phút mà chưa thấy thì lượt sau tra lại, vì nhật ký có thể chưa ghi xong. PR mới xét trước vì PR càng cũ phải đọc càng nhiều nhật ký."""
         folder = self.spec.get('transcripts_dir')
         for row in sorted(self.pulls(), key=lambda r: -r['since']) if folder else []:
             key = self.key(row)
-            if key and not row['agents'] and key not in self.github['creators'] and row['since'] < time.time() - 600:
+            if key and not row['agents'] and key not in self.github['creators'] and row['created'] < time.time() - 20:
                 repo, number = key.split('/pull/')
-                self.github['creators'][key] = creator(Path(os.path.expanduser(folder)), repo, number, row['created'] if not row['generated'] else 0)
+                found = creator(Path(os.path.expanduser(folder)), repo, number, row['created'] if not row['generated'] else 0)
+                if found or row['created'] < time.time() - 600:
+                    self.github['creators'][key] = found
 
     # Ghép dữ liệu
 

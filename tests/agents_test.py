@@ -178,6 +178,20 @@ class Join(Case):
         self.assertEqual(agents.creator(self.root / 'logs', 'me/app', 9, 0), SID)
         self.assertEqual(agents.creator(self.root / 'logs', 'me/app', 99, 0), '')
 
+    def test_new_pull_is_looked_up_again_until_found(self):
+        self.job(SID)
+        old, new = time.time() - 3600, time.time() - 60
+        iso = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
+        self.github(pulls={'app': [node(8, createdAt=iso(old)), node(9, createdAt=iso(new))]})
+        app = self.app()
+        app.spec['transcripts_dir'] = str(self.root / 'logs')
+        with mock.patch.object(agents, 'creator', return_value='') as look:
+            app.poll_sessions(), app.poll_github(), app.poll_github()
+            self.assertEqual(sorted(c.args[2] for c in look.call_args_list), ['8', '9', '9'])      # PR cũ chỉ tra một lần
+            look.return_value = SID
+            app.poll_github()
+        self.assertEqual({p['number']: [a['name'] for a in p['agents']] for p in app.pulls()}, {8: [], 9: ['Thợ']})
+
     def test_creator_through_a_script_is_the_first_to_show_the_link(self):
         line = lambda at, **part: json.dumps({'timestamp': at, 'message': {'content': [part]}}) + '\n'
         out = dict(type='tool_result', content='https://github.com/me/app/pull/9')
