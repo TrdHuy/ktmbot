@@ -43,7 +43,7 @@ constexpr std::uint64_t kDialogGapMs = 600;      // KTGlobal.DialogClickDelay 50
 constexpr std::uint64_t kBoardMs = 20000;        // bảng tới mỗi 5 giây; im quá chừng này thì coi như không biết đang ở giai đoạn nào
 constexpr std::uint64_t kRetryMs = 10000;        // chưa được nhận, hoặc chưa tới giờ nhận thưởng: chừng này mới hỏi lại
 constexpr float kTalkRange = 100;                // KTLuaLib_Player.cs:1000
-constexpr float kStandRange = 50;                // dừng hẳn bên trong tầm trên: server thấy bot chậm hơn vài bước so với chỗ bot tự tính
+constexpr float kStandRange = 50;                // đứng hẳn bên trong tầm trên
 
 template<class T> const T* get(const Object& row, int key) {
     for (const auto& [tag, value] : row) if (tag == key) return std::get_if<T>(&value.data);
@@ -197,12 +197,10 @@ class FactionBattle final : public Activity {
     }
     // Tới trong tầm near của at. nullopt: đã tới. idle: không có đường.
     std::optional<TickResult> reach(GameIo& io, int map, contracts::Point at, float near, const char* why) {
-        if (here(io) == map && apart(position(io), at) < near) {
-            if (!moving_) return {};
-            ports_.mover.cancel();
-            return drive_mover(io);
-        }
+        // Đi cho hết đường: lệnh dừng thì server bỏ qua tọa độ client, giữ nhân vật ở chỗ server đang tính, chậm hơn bot
+        // (KT_TCPHandler_Moving.cs:204), nên NPC báo "Khoảng cách quá xa".
         if (moving_) return drive_mover(io);
+        if (here(io) == map && apart(position(io), at) < near) return {};
         if (!ports_.mover.go({map, at, 0, why})) return TickResult::idle;
         moving_ = true;
         return drive_mover(io);
