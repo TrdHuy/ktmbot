@@ -119,6 +119,13 @@ class YouLong final : public Activity {
     }
 
     // ----- Ghi ý định -----
+    // Đứng yên trong map server đưa vào vì không đi hay không đánh được: một dòng log khi lý do đổi.
+    TickResult stuck(std::string why) {
+        reason_ = std::move(why);
+        if (reason_ != stuck_) { stuck_ = reason_; std::cout << "you-long=WAIT reason=" << stuck_ << "\n" << std::flush; }
+        return TickResult::idle;
+    }
+    std::string stuck_;
     void fail(const std::string& why) { failed_ = true; reason_ = why; std::cout << "you-long=FAIL reason=" << why << "\n" << std::flush; }
     bool open(GameIo& io, Step step, std::int64_t actor, const std::string& before, YouLongAsk ask = YouLongAsk::draw) {
         static constexpr const char* names[] = {"talk", "enter", "fight", "quit", "award", "map"};
@@ -191,6 +198,7 @@ class YouLong final : public Activity {
     void enter_room(const GameIo& io) {
         if (run_) return;
         run_.emplace();
+        stuck_.clear();
         std::cout << "you-long=ENTER tickets=" << tickets(io) << " today=" << fights_ << " rate=" << std::llround(rate())
                   << " hp=" << you_long_boss_hp(*def_, int(role(io, 5))) << "\n" << std::flush;
     }
@@ -276,7 +284,7 @@ class YouLong final : public Activity {
         if (hunting_ && ports_.hunter.status().busy) return drive_hunter(io);
         HuntGoal goal{def_->map, def_->boss, 0, 0, 0, "you_long", true};
         goal.areas = {{def_->boss_at, 0, 1}};
-        if (!ports_.hunter.hunt(goal) && !ports_.hunter.status().busy) { reason_ += ": " + ports_.hunter.status().reason; ports_.hunter.stop(); return TickResult::idle; }
+        if (!ports_.hunter.hunt(goal) && !ports_.hunter.status().busy) { const auto why = reason_ + ": " + ports_.hunter.status().reason; ports_.hunter.stop(); return stuck(why); }
         hunting_ = true;
         return drive_hunter(io);
     }
@@ -338,7 +346,7 @@ class YouLong final : public Activity {
     // nullopt: đang đứng đó, hoặc không đi được (reason_ của Mover, người gọi xét ở nhịp sau).
     std::optional<TickResult> go(GameIo& io, const MoveGoal& to) {
         if (here(io) == to.map && apart(position(io), to.at) <= tolerance()) return {};
-        if (!ports_.mover.go(to)) { reason_ = "không đi được: " + ports_.mover.status().reason; return TickResult::idle; }
+        if (!ports_.mover.go(to)) return stuck("không đi được: " + ports_.mover.status().reason);
         moving_ = true;
         return drive_mover(io);
     }
