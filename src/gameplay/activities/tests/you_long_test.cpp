@@ -307,6 +307,10 @@ void yielding() {
     Rig m;   // bộ não dựng lại giữa trận
     m.receiver.world.character.role.set(12, kRoom); m.boss(); m.event(); m.tick(2);
     check(!m.hunter.goals.empty() && m.act->status().busy, "đánh nốt trận");
+    Rig w;   // vào phòng mà Mover từ chối: ghi lý do, một dòng
+    w.enter(); w.receiver.world.character.role.set(13, 500); w.mover.accept = false; w.tick(8);
+    const auto text = w.log.text.str(); const auto first = text.find("you-long=WAIT reason=");
+    check(first != std::string::npos && text.find("you-long=WAIT", first + 1) == std::string::npos, "không đi được trong phòng: một dòng log có lý do");
     Rig d;
     d.enter(); d.with([&](c::GameIo& io) { d.act->interrupted(io.finish); return 0; });
     check(d.open == 0 && !d.act->status().busy, "mất kết nối");
