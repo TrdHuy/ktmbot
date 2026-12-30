@@ -642,3 +642,19 @@ Hunter không trả `reload` ở bất kỳ nhánh nào (`TickResult` không cò
 | Sau ack 2 không có chặng đồng bộ nào đi được | `TickResult::reload` để lấy vị trí từ server | Bỏ mục tiêu đó, chọn mục tiêu khác ở nhịp sau, log `main-hunt=RETARGET actor= reason=no-resync-leg` | như trên |
 
 Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_gameplay_combat_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): ack 7 và ack 0 không dừng săn, Hunter đánh tiếp.
+
+## Ô chính trên thanh kỹ năng (contract KiemTheMobile#414)
+
+Ca thật 30/12/2026: `ktb01d764f1` để Khốn Hổ Vân Tiếu (199, dữ liệu ghi "Chủ động hỗ trợ chiến đấu", hồi 3 giây) ở ô 1, còn Khai Thiên
+Thức (194, không hồi, ra nhiều nhất) ở ô 2. Lý do: `fill_skill_bar` xếp theo lúc học và không bao giờ dời ô.
+
+- Ô 1 là `main_slot_skill`: chiêu tấn công cấp cao nhất không có hồi chiêu. Thời gian hồi lấy từ server, không có danh sách chiêu.
+  Thứ tự cố định theo `attack_skills`, không theo số đo sát thương (`hunt_skill_order`), để ô chính không nhảy qua lại giữa trận.
+- `set_main_slot` đổi chỗ hai chiêu, không xóa chiêu nào. Thanh đầy mà chưa có chiêu đó thì giữ nguyên. Ô 1 là chiêu không phải
+  chiêu tấn công của bot (người chơi tự đặt, như #336) thì cũng giữ nguyên.
+- Chỉ làm khi `skill_bar_auto` bật, trước `pin_skill_bar`. Vì vậy muốn ô 1 là chiêu khác thì đặt `skill_bar`, bot không đè.
+- Người đang điều khiển thì không gửi, như cũ. Người đặt một chiêu tấn công khác của bot vào ô 1 mà không đặt `skill_bar` thì bot xếp
+  lại khi nhận quyền.
+- Gói 45002 và luật mỗi nội dung gửi một lần không đổi.
+
+Tiêu chí xong: `tests/main_slot_criteria_test.cpp`, và chạy thật: tám bot bỏ hết `skill_bar` mà ô 1 vẫn là chiêu đánh liên tục.

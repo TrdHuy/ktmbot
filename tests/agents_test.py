@@ -20,6 +20,7 @@ sys.path.insert(0, str(SCRIPTS))
 import agents
 import board
 import push
+import review
 import server as dashboard
 import wake
 
@@ -30,7 +31,9 @@ import json, pathlib, sys
 data = json.loads((pathlib.Path(__file__).parent / 'gh.json').read_text())
 args = sys.argv[2:]
 if data.get('down'): sys.exit('gh: khong ket noi duoc')
-if args[0] != 'graphql': print(json.dumps(data['rest'][args[0]])); sys.exit()
+if args[0] != 'graphql':
+    if args[0] not in data['rest']: sys.exit('gh: Not Found (HTTP 404)')
+    print(json.dumps(data['rest'][args[0]])); sys.exit()
 name = next(a[5:] for a in args if a.startswith('name='))
 if 'issues(' in ''.join(args):
     row = {'issues': {'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': data['issues']}}
@@ -43,7 +46,7 @@ print(json.dumps({'data': {'repository': row}}))
 
 def node(number, title='Việc', **changes):
     row = {'number': number, 'title': title, 'url': f'https://github.com/me/app/pull/{number}', 'body': '', 'isDraft': False,
-           'createdAt': '2026-01-02T03:04:05Z', 'headRefName': 'feat/x', 'headRefOid': HEAD, 'mergeable': 'MERGEABLE', 'author': {'login': 'bot'},
+           'createdAt': '2026-01-02T03:04:05Z', 'headRefName': f'feat/{number}', 'baseRefName': 'master', 'headRefOid': HEAD, 'mergeable': 'MERGEABLE', 'author': {'login': 'bot'},
            'timelineItems': {'nodes': []}, 'latestReviews': {'nodes': []}, 'files': {'nodes': [{'path': 'src/a.cpp'}]},
            'commits': {'nodes': [{'commit': {'statusCheckRollup': {'state': 'SUCCESS'}}}]}}
     return {**row, **changes}
@@ -102,19 +105,30 @@ class Join(Case):
         self.assertEqual(find('me/Tong', 'Sửa #7'), [7])
 
     def test_groups(self):
-        group = lambda repo='me/app', **c: agents.pull_row(repo, node(1, **c), self.spec)['group']
+        def group(repo='me/app', need=None, **c):
+            return review.group(agents.pull_row(repo, node(1, **c), self.spec), need and {'need': need}, repo == 'me/app')
         contract = {'files': {'nodes': [{'path': 'src/a/contract/x.hpp'}]}}
-        self.assertEqual(group(), 'agent')
-        self.assertEqual(group(**contract), 'owner')
-        self.assertEqual(group('me/goi'), 'owner')
-        self.assertEqual(group(isDraft=True, **contract), 'notready')
+        checks = lambda state, *contexts: {'commits': {'nodes': [{'commit': {'statusCheckRollup': state and {'state': state, 'contexts': {'nodes': list(contexts)}}}}]}}
+        self.assertEqual((group(), group(**contract), group('me/goi')), ('agent', 'owner', 'owner'))
+        self.assertEqual(group(isDraft=True, need='review', **contract), 'notready')
         self.assertEqual(group('me/goi', mergeable='CONFLICTING'), 'notready')
-        for ci in ('FAILURE', 'ERROR', 'PENDING'):
-            self.assertEqual(group('me/goi', commits={'nodes': [{'commit': {'statusCheckRollup': {'state': ci}}}]}), 'notready')
-        self.assertEqual(group('me/goi', commits={'nodes': [{'commit': {'statusCheckRollup': None}}]}), 'owner')
+        self.assertEqual(group('me/goi', **checks('PENDING')), 'notready')
+        self.assertEqual(group('me/goi', **checks('FAILURE')), 'owner')           # CI đỏ vẫn phải hiện cho Owner
+        self.assertEqual(group('me/goi', **checks(None)), 'owner')
+        self.assertEqual([group('me/goi', need=n) for n in board.NEEDS], ['owner', 'owner', 'hold', 'agent'])
+        self.assertEqual(group(need='none', **contract), 'owner')                 # contract thì agent không tự miễn duyệt được
+        self.assertEqual(group(need='review', **checks('PENDING')), 'owner')
+        red = agents.pull_row('me/goi', node(1, **checks('FAILURE', {'name': 'verify', 'conclusion': 'FAILURE'}, {'name': 'x', 'conclusion': 'SUCCESS'}, {'context': 'y', 'state': 'ERROR'})), self.spec)
+        self.assertEqual(red['red'], ['verify', 'y'])
+        ok, off, bad = [{'name': 'atlas', 'conclusion': c} for c in ('SUCCESS', 'CANCELLED', 'FAILURE')]
+        ci = lambda *runs: [agents.pull_row('me/goi', node(1, **checks('FAILURE', *runs)), self.spec)[k] for k in ('ci', 'red')]
+        self.assertEqual((ci(off, ok), ci(off), ci(bad, ok)), (['SUCCESS', []], ['FAILURE', ['atlas']], ['FAILURE', ['atlas']]))
+        self.assertEqual(ci(off, ok, {'name': 'khác', 'conclusion': None}), ['PENDING', []])
 
     def test_approval_belongs_to_the_seen_commit(self):
-        row = lambda reviews: agents.pull_row('me/goi', node(1, latestReviews=reviews), self.spec)
+        def row(reviews):
+            pull = agents.pull_row('me/goi', node(1, latestReviews=reviews), self.spec)
+            return {**pull, 'group': review.group(pull, None, False)}
         self.assertEqual((row(approval(HEAD))['group'], row(approval(HEAD))['approved']), ('merge', True))
         old = row(approval('c' * 40))
         self.assertEqual((old['group'], old['approved'], old['stale_approval']), ('owner', False, True))
@@ -163,6 +177,28 @@ class Join(Case):
         (self.root / 'logs' / f'{OTHER}.jsonl').write_text(line(type='tool_use', id='b', input={'command': 'gh pr view 9'}) + line(type='tool_result', tool_use_id='b', content=url))
         self.assertEqual(agents.creator(self.root / 'logs', 'me/app', 9, 0), SID)
         self.assertEqual(agents.creator(self.root / 'logs', 'me/app', 99, 0), '')
+
+    def test_new_pull_is_looked_up_again_until_found(self):
+        self.job(SID)
+        old, new = time.time() - 3600, time.time() - 60
+        iso = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
+        self.github(pulls={'app': [node(8, createdAt=iso(old)), node(9, createdAt=iso(new))]})
+        app = self.app()
+        app.spec['transcripts_dir'] = str(self.root / 'logs')
+        with mock.patch.object(agents, 'creator', return_value='') as look:
+            app.poll_sessions(), app.poll_github(), app.poll_github()
+            self.assertEqual(sorted(c.args[2] for c in look.call_args_list), ['8', '9', '9'])      # PR cũ chỉ tra một lần
+            look.return_value = SID
+            app.poll_github()
+        self.assertEqual({p['number']: [a['name'] for a in p['agents']] for p in app.pulls()}, {8: [], 9: ['Thợ']})
+
+    def test_creator_through_a_script_is_the_first_to_show_the_link(self):
+        line = lambda at, **part: json.dumps({'timestamp': at, 'message': {'content': [part]}}) + '\n'
+        out = dict(type='tool_result', content='https://github.com/me/app/pull/9')
+        created = agents.stamp('2026-01-02T03:04:05Z')
+        (self.root / 'logs' / f'{SID}.jsonl').write_text(line('2026-01-02T03:04:08.1Z', tool_use_id='a', **out))
+        (self.root / 'logs' / f'{OTHER}.jsonl').write_text(line('2026-01-02T04:00:00.1Z', tool_use_id='b', **out))
+        self.assertEqual(agents.creator(self.root / 'logs', 'me/app', 9, created), SID)
 
     def test_github_down_keeps_old_rows(self):
         self.github(pulls={'app': [node(9)]}, issues=[{'number': 3, 'title': 'T', 'url': 'u', 'createdAt': '2026-01-01T00:00:00Z', 'projectItems': {
@@ -243,6 +279,42 @@ class News(Case):
         row = app.state(False)['sessions'][0]
         self.assertEqual((row['claim']['rules'], row['tickets']), (['ticket-truoc'], [12]))
         self.assertAlmostEqual(row['loaded_at'], time.time(), delta=5)
+
+    REPORT = ('report', '--pr', 'app#9', '--ticket', '3', '--done', 'Làm x', '--checked', 'Test đạt', '--need', 'review', '--ask', 'Duyệt x', '--blocks', 'app#10: chờ x', '--after', 'app#8')
+
+    def rest(self, *closed):
+        pull = lambda n: {'state': 'closed' if n in closed else 'open', 'head': {'sha': HEAD}}
+        return {**{f'repos/me/app/pulls/{n}': pull(n) for n in (8, 9, 10)}, **{f'repos/me/app/issues/{n}': {'pull_request': {}} for n in (8, 9, 10)}, 'repos/me/Tong/issues/3': {}}
+
+    def test_report_is_stored_and_checked(self):
+        self.github(rest=self.rest())
+        done = self.cli(*self.REPORT)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        row = self.board.reports()['me/app/pull/9']
+        self.assertEqual((row['name'], row['session'], row['head'], row['blocks'], row['after']), ('Thợ', SID, HEAD, [['me/app/pull/10', 'chờ x']], ['me/app/pull/8']))
+        swap = lambda a, b: [b if x == a else x for x in self.REPORT]
+        drop = lambda *names: [x for i, x in enumerate(self.REPORT) if x not in names and (i == 0 or self.REPORT[i - 1] not in names)]
+        for bad, why in ((swap('app#9', 'app#77'), 'GitHub không có'), (swap('app#9', 'la#9'), 'Không rõ repo'), (swap('app#8', 'app#9'), 'chính nó'), (swap('3', '4'), 'GitHub không có'),
+                         (drop('--ask'), '--ask'), (drop('--blocks'), '--blocks'), (drop('--checked'), '--checked'), (drop('--pr'), '--pr'), (swap('app#10: chờ x', 'app10'), 'Không hiểu')):
+            done = self.cli(*bad)
+            self.assertNotEqual(done.returncode, 0, bad)
+            self.assertIn(why, done.stderr)
+        self.github(rest=self.rest(9))
+        self.assertIn('không còn mở', self.cli(*self.REPORT).stderr)
+        self.assertEqual(list(self.board.reports()), ['me/app/pull/9'])
+
+    def test_missing_report_is_asked_for_once(self):
+        self.hook()
+        self.board.set_todo({SID: [['me/app/pull/9', 'missing'], ['me/app/pull/8', 'stale']]})
+        stop = self.cli('hook', data=json.dumps({'session_id': SID, 'hook_event_name': 'Stop'}))
+        self.assertEqual((json.loads(stop.stdout)['decision'], 'app#9' in stop.stdout, 'app#8' in stop.stdout), ('block', True, False))
+        self.assertEqual(self.cli('hook', data=json.dumps({'session_id': SID, 'hook_event_name': 'Stop'})).stdout, '')
+        self.assertIn('app#8', self.hook())
+        self.assertEqual(self.hook(), '')
+        self.board.set_todo({SID: [['me/app/pull/10', 'missing']]})
+        self.assertEqual(self.cli('hook', data=json.dumps({'session_id': SID, 'hook_event_name': 'Stop', 'stop_hook_active': True})).stdout, '')
+        self.board.report('me/app/pull/10', SID, 'Thợ', HEAD, {})
+        self.assertEqual(self.hook(), '')                                       # vừa báo cáo xong thì không nhắc nữa
 
     def test_hook_never_blocks_the_session(self):
         for data in ('', '{}', json.dumps({'session_id': '../../x', 'hook_event_name': 'SessionStart'})):
@@ -353,6 +425,31 @@ class Answer(Case):
             self.agents.deliver()
         self.assertEqual((self.last()[0], self.calls('stop')), ('failed', [['stop', 'deadbeef']]))
 
+    def approve(self):
+        self.agents.poll_sessions()
+        for change in ({}, {'latestReviews': approval(HEAD)}):
+            self.github(pulls={'goi': [node(1, **change), node(2, **change)]})
+            self.agents.poll_github()
+
+    def test_approval_wakes_the_session_once(self):
+        self.job(SID, children=[{'kind': 'pr', 'href': f'https://github.com/me/goi/pull/{n}'} for n in (1, 2)])
+        self.approve(), self.agents.poll_github()
+        self.assertEqual(self.agents.state(True)['pulls'][0]['told']['state'], 'queued')
+        self.agents.reply(SID, None, 'Owner vẫn nhắn được')
+        self.agents.board.move_reply(2, 'queued', 'delivered')
+        self.agents.deliver(), self.agents.deliver()
+        sent = self.calls('--bg')
+        self.assertEqual((len(sent), 'goi#1' in sent[0][-1], 'goi#2' in sent[0][-1], 'Tin tự động' in sent[0][-1]), (1, True, True, True))
+        state = self.agents.state(True)
+        self.assertEqual((state['pulls'][0]['told']['state'], [r['text'] for r in state['replies']]), ('delivered', ['Owner vẫn nhắn được']))
+        self.assertNotIn('told', self.agents.state(False)['pulls'][0])
+
+    def test_approval_waits_while_the_session_asks_the_owner(self):
+        self.ask(children=[{'kind': 'pr', 'href': 'https://github.com/me/goi/pull/1'}])
+        self.approve(), self.agents.deliver()
+        self.assertEqual((self.last()[0], self.calls('--bg')), ('queued', []))
+        self.agents.reply(SID, 'A hay B?', 'A')                   # tin tự báo không chặn Owner trả lời
+
     def test_restart_while_sending_does_not_send_twice(self):
         self.agents.reply(SID, None, 'A')
         self.agents.board.move_reply(1, 'queued', 'sending')
@@ -365,6 +462,64 @@ class Answer(Case):
         self.agents.poll_sessions()
         self.assertIn('riêng tư', json.dumps(self.agents.state(True), ensure_ascii=False))
         self.assertNotIn('riêng tư', json.dumps(self.agents.state(False), ensure_ascii=False))
+
+
+class Table(Case):
+    """Chuỗi 1 <- 2 <- 3 (xếp chồng), PR 1 còn chặn ticket #5, PR 4 riêng lẻ, PR 9 đã đóng."""
+    def setUp(self):
+        super().setUp()
+        self.job(SID, children=[{'kind': 'pr', 'href': f'https://github.com/me/goi/pull/{n}'} for n in (1, 2, 4)])
+        self.job(OTHER, name='Bạn', state='blocked', tempo='blocked', needs='A hay B?', children=[{'kind': 'pr', 'href': 'https://github.com/me/goi/pull/3'}])
+        self.nodes = [node(1), node(2, baseRefName='feat/1'), node(3, baseRefName='feat/2'), node(4)]
+        self.issue = {'number': 5, 'title': 'Việc sau', 'url': 'u5', 'createdAt': '2026-01-01T00:00:00Z', 'projectItems': {'nodes': []}}
+        self.load()
+        self.agents = self.app()
+        self.agents.poll_sessions(), self.agents.poll_github()
+
+    def load(self):
+        self.github(pulls={'goi': self.nodes}, issues=[self.issue])
+
+    def report(self, number, head=HEAD, **changes):
+        body = {'tickets': [5], 'done': 'x', 'checked': 'y', 'need': 'review', 'ask': 'Duyệt', 'blocks': [], 'after': [], 'ci_note': '', **changes}
+        self.agents.board.report(f'me/goi/pull/{number}', SID, 'Thợ', head, body)
+
+    def rows(self):
+        state = self.agents.state(True)
+        return {p['number']: p for p in state['pulls']}, state
+
+    def test_order_blocks_and_waiting(self):
+        self.report(1, blocks=[['me/Tong/issues/5', 'làm tiếp'], ['me/goi/pull/9', 'đã đóng']])
+        rows, state = self.rows()
+        self.assertEqual([p['number'] for p in state['pulls']][0], 1)                      # chặn nhiều nhất nằm trên cùng
+        self.assertEqual(({b['label'] for b in rows[1]['blocks']}, rows[1]['weight']), ({'goi#2', 'Tong#5'}, 3))
+        self.assertEqual(([a['label'] for a in rows[2]['after']], [a['label'] for a in rows[3]['after']]), (['goi#1'], ['goi#2']))
+        blocked = {r['agent']: r for r in state['blocked'] if r['wait']}
+        self.assertEqual({k: sorted(i['label'] for i in r['items']) for k, r in blocked.items()}, {'Thợ': ['Tong#5', 'goi#2'], 'Bạn': ['goi#3']})
+        self.assertEqual([r['question'] for r in state['blocked'] if not r['wait']], ['A hay B?'])
+
+    def test_merging_frees_the_waiting_work(self):
+        self.report(1, blocks=[['me/Tong/issues/5', '']])
+        self.nodes = [node(2), node(3, baseRefName='feat/2'), node(4)]
+        self.load(), self.agents.poll_github()
+        rows, state = self.rows()
+        self.assertEqual((rows[2]['after'], [r['wait']['label'] for r in state['blocked'] if r['wait']]), ([], ['goi#2']))
+
+    def test_warnings(self):
+        self.report(1, head='c' * 40), self.report(2), self.report(3, after=['me/goi/pull/2'])
+        rows, _ = self.rows()
+        self.assertIn('Báo cáo cũ', rows[1]['warnings'][0])
+        self.assertIn('xếp trên goi#1', rows[2]['warnings'][0])
+        self.assertEqual((rows[3]['warnings'], rows[4]['report'], rows[4]['group']), ([], None, 'owner'))
+
+    def test_todo_reaches_the_hook_table(self):
+        self.report(1), self.report(2, head='c' * 40)
+        self.agents.poll_github()
+        self.assertEqual({tuple(x) for x in self.agents.board.due(SID)}, {('me/goi/pull/2', 'stale'), ('me/goi/pull/4', 'missing')})
+        self.assertEqual(self.agents.board.due(OTHER), [['me/goi/pull/3', 'missing']])
+
+    def test_cycle_does_not_hang(self):
+        self.report(1, after=['me/goi/pull/3'])
+        self.assertEqual(self.rows()[0][1]['weight'], 2)
 
 
 class Owner(unittest.TestCase):
