@@ -588,7 +588,8 @@ Chưa cài đặt. Contract: `Duelist` trong `ports.hpp`, `contract/duel.hpp`.
 
 - `peace_due` đúng thì gửi gói 151 `<role>:0`, ý định `duel.peace`, tối đa `kPeaceTries` lần cho mỗi lần đổi map, cách nhau `kPeaceRetryMs`. Xong khi 151 của mình báo chế độ 0.
 - Trong lúc đó bộ não chỉ cho Sống sót và đi lại, không cho Hunter hay Duelist đánh. Hết số lần thì báo lý do ở `status().reason`, bot về thành là server trả.
-- Chỉ đụng tới chế độ 5. Chế độ khác là người điều khiển chọn, để yên.
+- Chỉ đụng tới chế độ 5 mà phiên này đã thấy ở map trận (`MapInfo::type` là `battle`, `factionbattle`): sự kiện khác cũng dùng chế độ 5, và lúc báo danh server
+  đặt chế độ trước khi đổi map. Chế độ khác là người điều khiển chọn, để yên. Trong map trận mà chưa nghe 50063 thì không xin về, cũng không đánh.
 - Bot vào lại game: `duel.peace`, `duel.cast` còn mở thì đối chiếu bằng trạng thái server lúc đó, không gửi lại.
 
 Log: `duel=OPEN event= map= camp=`, `duel=CAST target= kind=person|monster skill=`, `duel=KILL`, `duel=HOLD reason=<Strike>` (chỉ ghi khi lý do đổi), `duel=PEACE try=`, `duel=CLOSED reason=`.

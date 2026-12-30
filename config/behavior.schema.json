@@ -11,6 +11,7 @@
     {"id": "nghia_quan", "label": "Nghĩa Quân"},
     {"id": "hai_tac", "label": "Hải Tặc"},
     {"id": "tieu_dao", "label": "Tiêu Dao Cốc"},
+    {"id": "bi_canh", "label": "Bí Cảnh"},
     {"id": "chien_truong", "label": "Chiến trường: đánh người chơi khác"},
     {"id": "phat_trien", "label": "Phát triển nhân vật: phái, nhánh, điểm"},
     {"id": "ky_nang", "label": "Chọn kỹ năng"},
@@ -45,6 +46,8 @@
      "message": "pirate_party_every_ms phải lớn hơn hai lần pirate_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
     {"left": "xoyo_party_every_ms", "op": ">", "right": "xoyo_party_wait_ms", "factor": 2,
      "message": "xoyo_party_every_ms phải lớn hơn hai lần xoyo_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
+    {"left": "mi_jing_party_every_ms", "op": ">", "right": "mi_jing_party_wait_ms", "factor": 2,
+     "message": "mi_jing_party_every_ms phải lớn hơn hai lần mi_jing_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
     {"left": "hunt_max_kill_ms", "op": ">=", "right": "hunt_probe_ms", "factor": 2,
      "message": "hunt_max_kill_ms phải ít nhất bằng hai lần hunt_probe_ms, nếu không bot chưa đo xong đã hết giờ"}
   ],
@@ -227,6 +230,26 @@
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
       "x-label": "Đi Du Long Các",
       "description": "Bật thì khi trong túi sẵn có Chiến Thư, bot vào Du Long Các đánh một mình, mỗi trận tốn một Chiến Thư. Chỉ đi khi tính ra hạ được đối thủ trong hunt_max_kill_ms. Không bao giờ mua Chiến Thư hay Nguyệt Ảnh Thạch, vì chỉ có bán bằng đồng. Không có Chiến Thư thì coi như không có hoạt động này. Tắt giữa trận thì đánh hết trận đó, nhận thưởng rồi ra."
+    },
+    "activity_mi_jing": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi Bí Cảnh",
+      "description": "Bật thì tới giờ hẹn bot tới Quan Quân Nhu, lập đội từ 2 người rồi vào farm tới hết giờ (2 giờ). Đội trưởng phải có sẵn Bản Đồ Bí Cảnh trong túi; bot không mua vì chỉ bán bằng đồng. Đang ở trong thì bỏ qua các giờ hẹn khác. Tắt giữa lượt thì bot farm hết lượt đó."
+    },
+    "mi_jing_party_every_ms": {
+      "type": "integer", "x-group": "bi_canh", "x-kind": "behavior", "minimum": 600000, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Bao lâu hẹn nhau một lần",
+      "description": "Mọi bot cùng máy tới cùng lúc mà không cần báo nhau, như xoyo_party_every_ms. Mỗi lượt dài 2 giờ nên không cần hẹn mỗi giờ."
+    },
+    "mi_jing_party_offset_ms": {
+      "type": "integer", "x-group": "bi_canh", "x-kind": "behavior", "minimum": 0, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Lệch bao lâu trong mỗi nhịp hẹn",
+      "description": "Mốc tính theo giờ UTC. 10200000 là 2 giờ 50 phút: với nhịp 4 giờ thì hẹn lúc 01:50, 05:50, 09:50, 13:50, 17:50, 21:50 giờ Việt Nam, không trùng giờ hẹn Hải Tặc, Tiêu Dao Cốc, hạ trùm."
+    },
+    "mi_jing_party_wait_ms": {
+      "type": "integer", "x-group": "bi_canh", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Chờ đủ người bao lâu",
+      "description": "Từ mốc hẹn, bot gom người trong khoảng này. Đủ 6 người thì vào ngay. Hết giờ mà không ai trong đội có bản đồ thì giải tán, về làm việc khác."
     },
     "activity_song_jin": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",

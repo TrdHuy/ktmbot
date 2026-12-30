@@ -41,6 +41,7 @@ namespace ktmbot::contracts {
 // 21: Tiêu Dao Cốc (activity_xoyo, xoyo_*; KiemTheMobile#387).
 // 22: nhận quà hằng ngày (gift_claim; KiemTheMobile#386).
 // 23: Du Long Các (activity_you_long; KiemTheMobile#389).
+// 24: Bí Cảnh (activity_mi_jing, mi_jing_*; KiemTheMobile#392).
 // 25: Tống Kim (activity_song_jin, song_jin_per_day; KiemTheMobile#390).
 inline constexpr int kBehaviorSchemaVersion = 25;
 
