@@ -455,6 +455,7 @@ bool starts(const Block& block, const Run& r, std::string_view event, std::set<s
             const auto& t = s.tokens;
             if (t[i].text != "EventManager" || t[i + 1].text != "." || t[i + 2].text != event) continue;
             const auto args = arguments(t, i + 3);
+            if (args && args->size() == 1) { out.insert(0); continue; }   // EventManager.X(player): sự kiện không có tham số
             const auto v = args && args->size() == 2 ? evaluate(t, (*args)[1].first, (*args)[1].second, r) : unknown();
             out.insert(v.k == Val::K::number && v.n > 0 && v.n <= INT32_MAX ? std::optional(int(v.n)) : std::nullopt);
         }

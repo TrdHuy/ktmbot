@@ -79,6 +79,8 @@ public:
     const std::string& source_sha() const override { return sha; }
     contracts::EnergyDrop energy_drop() const override { return energy; }
     std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
+    std::optional<contracts::YouLongDef> you_long_def;   // KT_CopyScenes/YouLong.xml và NPC mở nó
+    std::optional<contracts::YouLongDef> you_long() const override { return you_long_def; }
     const MapInfo* map(int id) const override {
         const auto it = maps.find(id);
         return it == maps.end() ? nullptr : &it->second;
@@ -798,6 +800,34 @@ void load_xoyo(Source& source, Data& data) {
     }
 }
 
+// Du Long Các (KiemTheMobile#389, YouLong.cs:Parse). Thiếu file hoặc file sai thì rỗng, như Tiêu Dao Cốc. NPC vào do load_services điền từ script.
+void load_you_long(Source& source, Data& data) {
+    const std::string file = "Config/KT_CopyScenes/YouLong.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        contracts::YouLongDef out;
+        out.min_level = number(root, "RequireLevel");
+        out.fights_per_day = number(root, "LimitRoundPerDay");
+        out.ticket_item = number(root, "RequireItem");
+        const int kick = number(root, "KickOutIfNoChallengeFor");
+        const auto at = [](const Element& e) { return contracts::Point{number(e, "PosX"), number(e, "PosY")}; };
+        for (const auto& e : root.children) {
+            if (e.name == "Map") out.map = number(e, "ID");
+            else if (e.name == "NPC") { out.host_npc = number(e, "ID"); out.host_at = at(e); }
+            else if (e.name == "Boss") {
+                out.boss = number(e, "ID"); out.boss_at = at(e);
+                out.boss_hp = number(e, "BaseHP"); out.boss_hp_per_level = number(e, "HPIncreaseEachLevel");
+            } else if (e.name == "Awards") out.again_max = number(e, "MaxTryTime");
+        }
+        if (out.map <= 0 || out.host_npc <= 0 || out.boss <= 0 || out.ticket_item <= 0 || out.boss_hp <= 0 || kick <= 0) fail("thiếu Map, NPC, Boss, RequireItem hoặc KickOutIfNoChallengeFor");
+        out.idle_kick_ms = std::uint64_t(kick);
+        data.you_long_def = out;
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Du Long Các\n";
+    }
+}
+
 // Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md): vào phái,
 // cửa hàng, sửa đồ, dã luyện, dùng vật phẩm (lua.hpp) và dịch chuyển (travel.hpp). Mỗi file Lua đọc một lần.
 void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalog& catalog, Data& data) {
@@ -897,6 +927,23 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
             s.currency = hop.currency;
             data.service_list.push_back(std::move(s));
         }
+    }
+
+    // NPC vào Du Long Các: NPC đầu tiên có script mở được sự kiện (KiemTheMobile#389). Không có thì coi như server không có Du Long Các.
+    if (data.you_long_def) {
+        auto& duel = *data.you_long_def;
+        for (const auto& n : npcs) {
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (text == sources.end()) continue;
+            const auto entry = travel::event_entry(text->second, n.map, globals, "YouLong_Begin");
+            const auto choice = entry.selections.find(0);
+            if (choice == entry.selections.end()) continue;
+            duel.entry_npc = n.npc;
+            duel.entry_selection = choice->second;
+            break;
+        }
+        if (duel.entry_npc <= 0) data.you_long_def.reset();
     }
 
     // NPC ghi danh Tiêu Dao Cốc: NPC đầu tiên ở map báo danh có script mở được sự kiện (KiemTheMobile#387).
@@ -1279,6 +1326,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_factions(source, *data);
     const auto item_catalog = load_items(source, *data);
     load_xoyo(source, *data);
+    load_you_long(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
     load_shops(source, *data);
     load_values(source, *data);
