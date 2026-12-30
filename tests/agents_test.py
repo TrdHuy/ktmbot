@@ -372,7 +372,7 @@ class Owner(unittest.TestCase):
 
     def check(self, headers=None, peer=('127.0.0.1', 5000), address='100.64.0.9', uid=0, local=False, spec=None):
         return agents.is_owner({'owner_login': 'me@example.com'} if spec is None else spec, self.HEADERS if headers is None else headers,
-                               peer, 80, address, lambda *_: uid, lambda _: local)
+                               peer, 80, address, False, lambda *_: uid, lambda _: local)
 
     def test_only_the_owner_device_through_tailscaled(self):
         self.assertTrue(self.check())
@@ -383,6 +383,16 @@ class Owner(unittest.TestCase):
         self.assertFalse(self.check({**self.HEADERS, 'Tailscale-User-Login': 'khach@example.com'}))
         self.assertFalse(self.check({'Tailscale-User-Login': 'me@example.com'}))
         self.assertFalse(self.check({}, spec={}))
+
+    def test_owner_network(self):
+        spec = {'owner_networks': ['192.168.1.0/24']}
+        check = lambda host, secure=True, local=False, headers={}: agents.is_owner(spec, headers, (host, 5000), 443, host, secure, lambda *_: 1000, lambda _: local)
+        self.assertTrue(check('192.168.1.9'))
+        self.assertFalse(check('192.168.1.9', secure=False))
+        self.assertFalse(check('192.168.1.24', local=True))                     # agent trên máy chạy dashboard
+        self.assertFalse(check('192.168.2.9'))
+        self.assertFalse(check('127.0.0.1', headers={'X-Forwarded-For': '192.168.1.9'}))
+        self.assertFalse(agents.is_owner({}, {}, ('192.168.1.9', 5000), 443, '192.168.1.9', True, lambda *_: 0, lambda _: False))
 
     def test_peer_uid_reads_the_real_socket(self):
         with socket.create_server(('127.0.0.1', 0)) as listener, socket.create_connection(listener.getsockname()):

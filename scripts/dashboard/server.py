@@ -282,7 +282,8 @@ class Handler(BaseHTTPRequestHandler):
         return peer
 
     def is_owner(self):
-        return agents.is_owner(self.app.agents.spec, self.headers, self.client_address, self.server.server_address[1], self.address())
+        return agents.is_owner(self.app.agents.spec, self.headers, self.client_address, self.server.server_address[1], self.address(),
+                               getattr(self.server, 'secure', False))
 
     def reply(self, code, body, kind='application/json', headers=()):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
@@ -588,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith('/api/agents/') and self.app.agents:
             if origin is None or not self.is_owner():
                 self.audit(f'{url.path} by={self.address()} refused: không phải thiết bị của Owner')
-                return self.reply(403, {'error': 'Chỉ thiết bị của Owner, mở qua địa chỉ HTTPS của Tailscale, mới làm được việc này'})
+                return self.reply(403, {'error': 'Địa chỉ này chỉ để xem. Hãy mở trang bằng HTTPS từ mạng của Owner hoặc qua Tailscale'})
             try:
                 result = self.app.agents.post(url.path, body)
             except board.Refusal as error:

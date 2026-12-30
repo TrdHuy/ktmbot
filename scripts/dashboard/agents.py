@@ -1,4 +1,5 @@
 """Trang /agents: PR chờ duyệt, phiên Claude, ticket, bảng tin và rule chung. Chạy ở luồng riêng, chỉ đọc. Xem README.md, mục "Trang agent"."""
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -135,6 +136,9 @@ class Agents:
         missing = [k for k in ('claude_dir', 'project_dir', 'board', 'repos', 'tickets_repo', 'owner_github') if not spec.get(k)]
         if missing:
             raise ValueError('agents thiếu ' + ', '.join(missing))
+        for network in spec.get('owner_networks', []):
+            if ipaddress.ip_network(network).is_loopback or not ipaddress.ip_network(network).is_private:
+                raise ValueError('agents.owner_networks chỉ nhận mạng riêng')
         self.spec, self.gh = spec, os.path.expanduser(spec.get('gh', 'gh'))
         self.board = boards.Board(base / os.path.expanduser(spec['board']))
         self.push = Push(base / os.path.expanduser(spec['push_key']) if spec.get('push_key') else None)
@@ -307,7 +311,7 @@ class Agents:
             del s['pulls'], s['ids'], s['current'], s['running']
             named = [int(n) for n in re.findall(r'#(\d+)', claim['work'])] if claim else []
             s['tickets'] = list(dict.fromkeys([t for p in opened for t in p['tickets']] + named))
-        return {'now': int(time.time()), 'owner': owner, 'pulls': pulls, 'sessions': sessions, 'sessions_at': sessions_at,
+        return {'now': int(time.time()), 'owner': owner, 'owner_url': self.spec.get('owner_url'), 'pulls': pulls, 'sessions': sessions, 'sessions_at': sessions_at,
                 'issues': github['issues'], 'issues_at': github['issues_at'], 'pulls_at': min(times) if all(times) else None,
                 'errors': github['errors'], 'truncated': github['truncated'], 'tickets_repo': self.spec['tickets_repo'],
                 'notices': [{**n, 'text': n['text'] if n['kind'] == 'owner' else scrub(n['text'], 2000)} for n in notices],
@@ -419,12 +423,18 @@ def peer_uid(peer, server_port, table='/proc/net/tcp'):
     return None
 
 
-def is_owner(spec, headers, peer, server_port, address, uid=peer_uid, local=is_local):
-    """Request có đến từ thiết bị Tailscale của Owner qua `tailscale serve` không.
+def is_owner(spec, headers, peer, server_port, address, secure=False, uid=peer_uid, local=is_local):
+    """Request có đến từ Owner không: thiết bị Tailscale của Owner qua `tailscale serve`, hoặc máy trong `owner_networks` mở thẳng bằng HTTPS.
 
     Header danh tính ai trên máy này cũng giả được, nên phải do tailscaled (chạy bằng root) chuyển tới.
     Máy chạy dashboard cũng thuộc tài khoản của Owner, nên loại chính nó: agent chạy trên đó không phải Owner.
     """
+    try:
+        # Địa chỉ của chính kết nối TCP, không phải header. Agent trên máy này mang địa chỉ của máy nên bị loại.
+        if secure and any(ipaddress.ip_address(peer[0]) in ipaddress.ip_network(n) for n in spec.get('owner_networks', [])):
+            return not local(peer[0])
+    except ValueError:
+        return False
     login = spec.get('owner_login')
     return bool(login) and headers.get('Tailscale-User-Login') == login and headers.get('X-Forwarded-Proto') == 'https' \
         and peer[0] == '127.0.0.1' and address != peer[0] and uid(peer, server_port) == 0 and not local(address)
