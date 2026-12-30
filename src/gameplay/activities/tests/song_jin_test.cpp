@@ -34,7 +34,7 @@ struct FakeDuel final : g::Duelist {
     c::CapabilityStatus status()const override{return {};}
 };
 s::Schema schema(){
-    auto out=s::build_schema({{"gift","int int int",{}},{"g2_c_lua_npcdialog","int int text %text *gift bool %text",{}},
+    auto out=s::build_schema({{"gift","int int int",{}},{"c2_g_client_revive","int",{}},{"g2_c_lua_npcdialog","int int text %text *gift bool %text",{}},
         {"c2_g_lua_npcdialog","int int int gift %text",{}},{"scmap_change","int int int int int int int uint",{}},
         {"g2_c_event_notification","text text *text",{}},{"g2_c_show_message_box","int int text text *text",{}}});
     if(!out)throw std::runtime_error("schema");return *out;
@@ -131,6 +131,10 @@ void battle(){
     r.fighting(2700);(void)r.tick(3);
     check(!r.mover.goals.empty()&&r.mover.goals.back().at.x==150&&r.duel.goals.empty(),"trận mở: ra cổng trước, chưa đánh");
     r.set(13,150);(void)r.tick(3);check(r.count(123)==2,"đứng ở cổng thì xin qua");
+    // Tới nơi mà không thấy ai thì hoạt động bỏ chỗ đó một lúc, nên phải có người đứng ở hai chỗ.
+    auto& seen=r.w.receiver.world.population.monsters;
+    seen[1]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(1)}},{6,{I(400)}},{7,{I(400)}},{9,{I(100)}},{11,{I(2509)}},{12,{I(20)}}});
+    seen[2]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{I(2)}},{6,{I(300)}},{7,{I(300)}},{9,{I(100)}},{11,{I(2512)}},{12,{I(10)}}});
     r.text(161,"17:350:350:0");(void)r.tick();
     check(!r.duel.goals.empty()&&r.duel.goals.back().event==a::kSongJinEvent&&r.duel.goals.back().map==kField&&r.duel.goals.back().hold.x==400&&r.duel.goals.back().leash==0,"ra ngoài thì đánh, tới chỗ quái phe kia");
     check(r.duel.goals.back().until_ms<=r.w.now+g::kDuelLeaseMs,"phép ngắn hạn");

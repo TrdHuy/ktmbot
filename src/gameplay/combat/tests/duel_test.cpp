@@ -112,8 +112,10 @@ void peace(){
     a.run(40);check(a.count(151)==1,"server quên trả: đúng một gói trong một phút");
     const auto& body=std::find_if(a.w.frames.begin(),a.w.frames.end(),[](const auto& f){return f.command==151;})->body;
     check(std::string(body.begin(),body.end())=="17:0","xin về hòa bình");
-    a.side(17,0,-1);a.run(1);
-    check(!a.settle()&&a.w.finished.back()==c::RequestPhase::confirmed,"server báo hòa bình thì xong, bot làm việc khác");
+    Arena q;q.run(1);q.me().set(12,kWild);
+    for(int i=0;i<200&&q.count(151)==0;++i)q.step();
+    q.side(17,0,-1);q.run(1);
+    check(!q.settle()&&!q.w.finished.empty()&&q.w.finished.back()==c::RequestPhase::confirmed,"server báo hòa bình thì xong, bot làm việc khác");
     Arena n;n.run(1);n.me().set(12,kWild);n.run(400);
     check(n.count(151)==k::kPeaceTries&&!n.settle(),"server không trả lời: thôi sau vài lần, không giữ bot mãi");
     Arena h;h.me().set(12,kWild);h.side(17,3,-1);h.run(30);
