@@ -151,7 +151,7 @@ struct Rig {
     }
     void dialog(std::vector<I> choices, const std::string& words = "Quan Quân Nhu") {
         s::Object options;
-        for (auto ch : choices) options.push_back({int(ch), {std::string("lựa chọn")}});
+        for (auto ch : choices) options.push_back({int(-ch), {std::string("lựa chọn")}});   // server gửi số âm của số trong script Lua
         auto body = s::encode_message(sch, "g2_c_lua_npcdialog", {{1, {I(50)}}, {2, {I(kActor)}}, {3, {words}}, {4, {options}}});
         check(body.has_value(), "mã hóa 50005");
         feed(50005, *body);
@@ -193,8 +193,8 @@ struct Rig {
     void ask() {
         (void)tick(2); team(3, true);
         check(asked() && sent.back() == 50004, "đội trưởng bấm NPC");
-        dialog({1, 2, 50}); check(asked() && sent.back() == 50006 && last_choice() == 2, "chọn Vào Bí Cảnh");
-        dialog({3, 50}); check(asked() && sent.back() == 50006 && last_choice() == 3, "chọn vào");
+        dialog({1, 2, 50}); check(asked() && sent.back() == 50006 && last_choice() == -2, "chọn Vào Bí Cảnh");
+        dialog({3, 50}); check(asked() && sent.back() == 50006 && last_choice() == -3, "chọn vào");
     }
 };
 

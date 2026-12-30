@@ -65,7 +65,7 @@ public:
         return TickResult::working;
     }
 
-    // Bấm NPC npc đứng ở at rồi chọn lần lượt path. Gọi lại mỗi nhịp tới khi khác working; được đưa đi thì answer() lo tiếp.
+    // Bấm NPC npc đứng ở at rồi chọn lần lượt path (số trong script Lua của NPC, dương; không dùng cho hội thoại do C# dựng). Gọi lại mỗi nhịp tới khi khác working; được đưa đi thì answer() lo tiếp.
     Talk converse(GameIo& io, int npc, contracts::Point at, const std::vector<int>& path, float tolerance) {
         if (pending_) {
             const bool answered = menu_.has_value(), late = io.now_ms >= pending_->request.deadline_monotonic_ms;
@@ -93,7 +93,7 @@ public:
                 return unsent(io);
             return Talk::working;
         }
-        const int choice = path.at(step_);
+        const auto choice = -std::int64_t(path.at(step_));   // Lua_NPCDialog.AddSelection đặt Selections[-id]: trên dây là số âm, cả hai chiều
         auto packet = menu_->choices.contains(choice) ? io.view.server_state->dialog_reply(io.schema, {menu_->id, actor, {}}, choice, -1) : std::nullopt;
         if (!packet) { reset_talk(); return Talk::refused; }
         if (!open(io, Step::choose, before + ";choice=" + std::to_string(choice))) return Talk::working;
