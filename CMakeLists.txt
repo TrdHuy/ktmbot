@@ -29,6 +29,8 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
+# Tiêu chí xong của contract Du Long Các (KiemTheMobile#389, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_YOU_LONG_CRITERIA "Build ca tiêu chí của contract Du Long Các" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.

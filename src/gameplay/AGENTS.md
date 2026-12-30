@@ -225,6 +225,16 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 - Đang trong lượt (kể cả đứng ở khu chờ) thì không chọn hoạt động khác, không cho Outfitter lượt.
   Sống sót, nhặt đồ vẫn chen được, trừ lúc hoạt động đang chờ server trả lời. Trong ải và khu chờ thì từ chối mọi lần đi mua, vì không có đường ra tiệm.
 
+## Du Long Các (contract KiemTheMobile#389)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+
+- Dựng `activities::make_you_long`, có trong mọi danh sách như Tiêu Dao Cốc nhưng không có `Squad` riêng và không bao giờ có hẹn.
+- Đổi map do server và luật "không đi mua khi ở trong phụ bản": dùng lại đúng phần của Tiêu Dao Cốc.
+- Hoạt động khác có `meeting(io)` trong lúc `you_long` đang bận: gọi `set_active(false)` cho nó. Nó đánh nốt trận, nhận thưởng rồi ra, chậm nhất 6 phút. Giờ hẹn Hải Tặc, Tiêu Dao Cốc,
+  hạ trùm dài 10 phút nên vẫn kịp nếu đường không xa.
+- `judge_intent`: `you_long.talk`, `you_long.fight`, `you_long.award`, `you_long.map` hết hiệu lực cùng phiên, như `xoyo.*`.
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.

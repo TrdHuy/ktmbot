@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 22,
+  "x-version": 23,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -221,6 +221,11 @@
       "type": "integer", "x-group": "tieu_dao", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
       "x-label": "Chờ đủ người bao lâu",
       "description": "Từ mốc hẹn, bot gom người trong khoảng này. Đủ 6 người thì vào ngay. Hết giờ mà không ai thấy đủ sức dẫn đội thì giải tán, về làm việc khác."
+    },
+    "activity_you_long": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi Du Long Các",
+      "description": "Bật thì khi trong túi sẵn có Chiến Thư, bot vào Du Long Các đánh một mình, mỗi trận tốn một Chiến Thư. Chỉ đi khi tính ra hạ được đối thủ trong hunt_max_kill_ms. Không bao giờ mua Chiến Thư hay Nguyệt Ảnh Thạch, vì chỉ có bán bằng đồng. Không có Chiến Thư thì coi như không có hoạt động này. Tắt giữa trận thì đánh hết trận đó, nhận thưởng rồi ra."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",
