@@ -235,6 +235,11 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần c
   hạ trùm dài 10 phút nên vẫn kịp nếu đường không xa.
 - `judge_intent`: `you_long.talk`, `you_long.fight`, `you_long.award`, `you_long.map` hết hiệu lực cùng phiên, như `xoyo.*`.
 
+## Bí Cảnh (contract KiemTheMobile#392)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
+khác, không cho Outfitter lượt, từ chối đi mua. Sống sót không gửi hồi sinh trong phụ bản (như nay), hoạt động tự gửi.
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.
