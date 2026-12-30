@@ -1,0 +1,19 @@
+{
+  "dashboard_config": "~/ktmbot-dashboard/config.json",
+  "work_dir": "~/ktmbot-dashboard/tu-len-web",
+  "source_repo": "~/ktmcli",
+  "build_tree": "~/ktmcli-web-ban",
+  "branch": "master",
+  "emsdk": "~/emsdk",
+  "godot": "~/godot/Godot_v4.7.2-stable_linux.x86_64",
+  "tpz": "~/godot/templates47.tpz",
+  "path_prepend": ["~/.local/bin"],
+  "lock": "~/.local/share/kiemthe/viec-nang.lock",
+  "skill_repo": "~/KiemTheMobile",
+  "skill_ref": "origin/dev",
+  "skill_config": "~/.config/kiemthe/bot-visual-check.json",
+  "service": "ktmbot-dashboard",
+  "check_url": "https://dashboard.example:9196",
+  "cluster": "qa175",
+  "keep": 2
+}

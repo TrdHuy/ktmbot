@@ -23,6 +23,7 @@ from cluster import Cluster, Refused, Rejected
 import qr
 import skills
 import watch
+import web_client
 from collector import BOT_ID, JOURNAL_KINDS, Runs, TRACE_DOWNLOAD, xml_names, xml_values
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
@@ -66,6 +67,9 @@ class App:
             raise ValueError('content_origin phải là URL http hoặc https')
         self.watch = watch.Watch(self, place(folder) if folder else None, spec.get('web_globals', {}),
                                  spec.get('web_isolation') is True)
+        # web_client_dir chỉ đọc lúc khởi động, nên mã bản đang phục vụ cũng vậy (KiemTheMobile#375).
+        self.web_commit = web_client.build_commit(place(folder)) if folder else None
+        self.web_status = base / web_client.STATUS_FILE
         self.releases = client_release.from_config(path)
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
         names = lambda key, tag, attribute: xml_names(place(spec[key]) if spec.get(key) else None, tag, attribute)
@@ -82,6 +86,9 @@ class App:
             raise Refused('Không có cụm này')
         return self.clusters[name]
 
+    def web_client(self):
+        return web_client.info(self.web_commit, self.web_status)
+
     def source(self, query):
         """(read model, cluster or None) for a configured cluster or a view-only run."""
         if query.get('cluster'):
@@ -94,7 +101,10 @@ class App:
 
     def get(self, path, query):
         if path == '/api/state':
-            return {'clusters': [c.state() for c in self.clusters.values()], 'runs': self.runs.list()}
+            return {'clusters': [c.state() for c in self.clusters.values()], 'runs': self.runs.list(),
+                    'web_client': self.web_client()}
+        if path == '/api/web-client':
+            return self.web_client()
         if path == '/api/names':
             return self.names
         if path == '/api/run':
@@ -342,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
         scheme_page = 'https' if scheme == 'wss' else 'http'
         extra = {'ktmOrigin': f"{scheme_page}://{self.headers['Host']}/content/"} if self.app.content_origin else {}
         values = {**self.app.watch.globals, **extra, 'watchRoute': f"{scheme}://{self.headers['Host']}/watch/{bot}", 'watchTicket': ticket}
-        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});{self.app.watch.page_script(cluster, bot)}</script>'
+        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});{self.app.watch.page_script(cluster, bot)}{web_client.page_script(self.app.web_client())}</script>'
         html = index.read_text(errors='replace').replace('<script', f'<script nonce="{nonce}"', )
         head = html.find('<head>')
         html = html[:head + 6] + '<base href="/game/">' + script + html[head + 6:] if head >= 0 else script + html
