@@ -57,6 +57,8 @@ std::vector<contracts::RevivePoint> revive_destinations(const contracts::GameDat
     // không theo map chết. Phụ bản, Tống Kim, Môn phái chiến, map có sự kiện thì server tự xử lý.
     static constexpr std::string_view ordinary[] = {"village", "city", "faction", "fight"};
     const auto* info = data.map(map);
+    // Du Long Các (KiemTheMobile#389) là phụ bản nhưng server chờ người chơi bấm "Về thành" (:93-122), không tự đưa ra.
+    if (const auto duel = data.you_long(); info && duel && duel->map == map) return data.revive_points();
     if (!info || info->copy_scene) return {};
     if (std::find(std::begin(ordinary), std::end(ordinary), info->type) == std::end(ordinary)) return {};
     return data.revive_points();

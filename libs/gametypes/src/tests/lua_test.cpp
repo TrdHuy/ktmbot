@@ -50,6 +50,8 @@ local E = { X = 1 } or nil)");
           "lựa chọn không tới được sự kiện");
     check(travel::event_entry(script("d:AddSelection(7, a)", "if x() then EventManager.Go(player, 1) else EventManager.Go(player, 2) end", ""), 1, {}, "Go").selections.empty(),
           "một lựa chọn, hai độ khó: không đoán");
+    check(travel::event_entry(script("d:AddSelection(7, a) d:AddSelection(9, b)", "if id == 7 then Shop() elseif id == 9 then if x(player) ~= \"OK\" then return end EventManager.Go(player) end", ""), 1, {}, "Go").selections ==
+          std::map<int, int>{{0, 9}}, "sự kiện không có tham số: khóa 0 (KiemTheMobile#389)");
 }
 
 // Như NPC/BietKinhPhu/ThuongGiaTieuDao.lua: chuỗi elseif, AddSelection gọi bằng '.', hội thoại con (11 -> 30).
