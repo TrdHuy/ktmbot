@@ -39,8 +39,9 @@ namespace ktmbot::contracts {
 // 16: tự tổ đội hạ trùm chính tuyến (boss_party, boss_party_help_ms; KiemTheMobile#318).
 // 17: hủy nhiệm vụ Nghĩa Quân không làm được (army_cancel_row_max; KiemTheMobile#327). 18: farm quái (activity_train; KiemTheMobile#331).
 // 21: Tiêu Dao Cốc (activity_xoyo, xoyo_*; KiemTheMobile#387).
-// 22: Du Long Các (activity_you_long; KiemTheMobile#389).
-inline constexpr int kBehaviorSchemaVersion = 22;
+// 22: nhận quà hằng ngày (gift_claim; KiemTheMobile#386).
+// 23: Du Long Các (activity_you_long; KiemTheMobile#389).
+inline constexpr int kBehaviorSchemaVersion = 23;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false
