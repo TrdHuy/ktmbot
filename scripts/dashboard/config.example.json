@@ -9,6 +9,7 @@
   "combat_skills_file": "resources/SkillData.xml",
   "factions_file": "resources/Faction.xml",
   "web_client_dir": "web-client",
+  "visual_runs": "~/ktmbot-qa/xem-windows/dinhky",
   "client_releases": {
     "dir": "client-releases",
     "package": "synclab.wayfarer",

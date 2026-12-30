@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Video bot</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/videos.js" defer></script>
+</head>
+<body class="videos">
+<header><h1>Video bot</h1><a class="button" href="/">Quản lý bot</a></header>
+<main>
+  <section id="player" hidden>
+    <div class="bar"><h2 id="title"></h2><span id="at" class="muted"></span><button id="copy" type="button">Chép link tới giây này</button></div>
+    <video id="video" controls playsinline preload="metadata"></video>
+    <p class="muted">Thấy chỗ lạ thì dừng video, bấm nút trên rồi gửi link. Video giữ 7 ngày.</p>
+  </section>
+  <div id="runs" role="status"><section>Đang tải danh sách…</section></div>
+</main>
+</body>
+</html>
