@@ -4,6 +4,7 @@
 // chỉ brain.cpp và tests/ của gameplay dùng.
 #include "contract/gameplay.hpp"
 #include "activities/contract/train.hpp"
+#include "activities/contract/xoyo.hpp"
 #include "quest/contract/quest.hpp"
 #include "social/contract/social.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
@@ -23,6 +24,9 @@ struct Children {
     bool train_on=contracts::fallback_activity.implemented;
     // Contract đội Hải Tặc: đội tự lập (để trống thì dùng social::make_squad).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> squad;
+    // Tiêu Dao Cốc (KiemTheMobile#387): Squad riêng và hoạt động (để trống thì dùng bản thật).
+    std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> xoyo_squad;
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::XoyoPorts)> xoyo;
     // Đội hạ trùm chính tuyến (KiemTheMobile#318): Squad riêng của chính tuyến, và chính tuyến (để trống thì dùng bản thật).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> main_squad;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> main_quest;
@@ -30,6 +34,8 @@ struct Children {
     std::function<std::unique_ptr<Capability>(std::shared_ptr<const contracts::GameData>,social::Ports)> party;
     std::function<std::unique_ptr<social::Follower>(std::shared_ptr<const contracts::GameData>,social::FollowPorts)> follower;
     std::function<std::unique_ptr<Capability>(std::shared_ptr<const contracts::GameData>)> clan;
+    // Nhận quà hằng ngày (KiemTheMobile#386; để trống thì dùng activities::make_gifts).
+    std::function<std::unique_ptr<Capability>()> gifts;
 };
 // Hoạt động đang bật theo config hành vi: activity_order rồi các hoạt động còn lại của danh mục, chỉ giữ hoạt động
 // code chơi được và có công tắc activity_<id> bằng true.

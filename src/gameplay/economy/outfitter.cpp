@@ -1,7 +1,7 @@
 // make_outfitter (B4, trang-bi-theo-cap): lo đồ đạc giữa các hoạt động. Các bước theo gear_steps (mặc định: vũ khí đúng
 // loại kỹ năng nhánh cần, mặc đồ tốt hơn trong túi, mua cho ô trống, mua bậc cao hơn, cường hóa), rồi bán đồ thừa khi
 // túi gần đầy ở map cho bán. Mua và cường hóa chỉ vào dịp buy_gear_occasions, theo luật tiền của contract. Mọi vật phẩm, cửa hàng, NPC dã
-// luyện tra GameData lúc chạy; gói 131, 129 (qua cửa hàng đang mở), 50047 do ktmcore dựng. Mọi lựa chọn đọc từ config
+// luyện tra GameData lúc chạy; gói 131, 129 (qua cửa hàng đang mở), 50047, 50048 do ktmcore dựng. Mọi lựa chọn đọc từ config
 // hành vi ở mỗi quyết định (config/README.md). Luồng và khóa: AGENTS.md của module.
 #include "session.hpp"
 #include <ktmcore/session/outgoing.hpp>
@@ -24,22 +24,23 @@ constexpr int kHorse=10;   // KE_EQUIP_POSITION của Mã bài (slot_by_name("ho
 constexpr int kExchangeMenu=5,kExchangeChoice=100;
 
 struct Job {
-    enum class Kind {equip,buy,sell,enhance,unequip,exchange} kind=Kind::equip;
+    enum class Kind {equip,buy,sell,enhance,unequip,exchange,compose} kind=Kind::equip;
     std::int64_t db=0;               // equip, enhance, unequip: món cần mặc/cường hóa/tháo
     int item=0,slot=-1,forge=0;
     PurchaseGoal goal;               // buy
     int map=0,npc=0,shop=0;          // sell, enhance: NPC dịch vụ; sell với npc = 0 là bán tại chỗ (sell_where = here)
     std::vector<int> selections;     // sell: lựa chọn mở cửa hàng; exchange: lựa chọn hội thoại C#, cái cuối là số tiền đổi
-    std::vector<std::int64_t> dbs;   // sell: món cần bán; enhance: Huyền Tinh
-    int money=0;                     // enhance: MoneyType
-    std::int64_t amount=0;           // exchange: số bạc đổi
+    std::vector<std::int64_t> dbs;   // sell: món cần bán; enhance, compose: Huyền Tinh
+    int money=0;                     // enhance, compose: MoneyType
+    std::int64_t amount=0;           // exchange: số bạc đổi; compose: tiền công
     // Khóa của lựa chọn thứ i trên dây: hội thoại Lua âm, hội thoại C# (Chủ Thương Hội) dương.
     [[nodiscard]] std::int64_t choice(std::size_t i)const{return kind==Kind::exchange?selections[i]:lua_choice(selections[i]);}
+    bool travel=false;               // compose: lập kế hoạch từ map khác, tới nơi thì tính lại
     int repute_have=0;               // buy của bước repute: cấp danh vọng đang có (nhật ký)
 };
 
 class GearOutfitter final : public Outfitter {
-    enum class Kind {open,select,equip,sell,enhance,unequip,exchange};
+    enum class Kind {open,select,equip,sell,enhance,unequip,exchange,compose};
     struct Pending {
         c::ProtocolRequest request;
         Kind kind=Kind::open;
@@ -48,7 +49,8 @@ class GearOutfitter final : public Outfitter {
         std::uint64_t serial=0;
         std::size_t selection=0;
         bool tab=false;
-        std::optional<int> ret;      // 50047
+        std::optional<int> ret;      // 50047, 50048
+        std::vector<std::int64_t> dbs;   // compose: các viên đã gửi đi ghép
     };
     Mover& mover_;
     Buyer& buyer_;
@@ -76,6 +78,7 @@ class GearOutfitter final : public Outfitter {
     bool continuing_=false;
     std::uint64_t buyer_seen_=0,buyer_stalled_ms_=0;   // thời gian Buyer không chờ server, không đi, mà chưa mua xong
     std::string reason_,last_block_,enhance_off_;
+    mutable std::string compose_off_;   // server từ chối hoặc im lặng khi ghép: không ghép nữa tới phiên sau (notice xóa)
     std::string exchange_off_;       // server từ chối, im lặng hoặc không có đường tới Chủ Thương Hội: không đổi bạc nữa trong phiên
     mutable std::string mount_note_; // dòng main-mount=NEED gần nhất; rỗng khi không thiếu
     // Kế hoạch tính lại tối đa mỗi decision_ms (wants_turn gọi mỗi nhịp).
@@ -89,6 +92,7 @@ class GearOutfitter final : public Outfitter {
     static constexpr const char* op_sell="sell";
     static constexpr const char* op_enhance="enhance";
     static constexpr const char* op_exchange="exchange";
+    static constexpr const char* op_compose="compose";
     mutable std::optional<std::vector<c::ItemDef>> crystals_;
     mutable std::optional<std::set<int>> quest_items_;
     // gear_to_buy duyệt mọi ItemDef: chỉ tính lại khi đầu vào đổi (nhân vật, túi, tiền, map, config), mỗi bước một bản.
@@ -99,6 +103,9 @@ class GearOutfitter final : public Outfitter {
     mutable bool mount_far_=false;   // mount_offer_ chỉ bán ngoài tầm lần này
     struct WishMemo { std::string key; std::vector<GearPurchase> list; };
     mutable std::map<GearShopping::Need,WishMemo> wish_memo_;   // gear_wishlist khi coi như đủ tiền (mua gom, #243)
+    // crystals_to_compose, compose_quote duyệt mọi ItemDef: chỉ tính lại khi các viên trong túi hoặc bước đang chờ đổi.
+    struct ComposeMemo { std::vector<std::pair<std::int64_t,int>> bag; double cost=0; std::vector<std::int64_t> dbs; std::int64_t money=0; };
+    mutable ComposeMemo compose_memo_;
     mutable GearMemo repute_memo_;   // bước repute (contract do-danh-vong)
     // Contract trang-bi-theo-cap: tín hiệu từ bộ não, dịp mua (lượt mua đang mở), các lần chết đếm cho dịp weak.
     OutfitSignals signals_{};
@@ -136,7 +143,7 @@ class GearOutfitter final : public Outfitter {
     // Việc đổi bạc, cường hóa đang làm không tới được NPC: bỏ, để không giữ lượt mãi vì một việc không làm được.
     void drop_unreachable(const std::string& why){
         if(job_&&job_->kind==Job::Kind::exchange)exchange_off_=why;
-        if(job_&&job_->kind==Job::Kind::enhance)far_npc_.insert(job_->npc);
+        if(job_&&(job_->kind==Job::Kind::enhance||job_->kind==Job::Kind::compose))far_npc_.insert(job_->npc);
     }
     void forget(){job_.reset();cached_valid_=false;misses_=0;continuing_=false;}
     void settle(){forget();continuing_=true;}
@@ -296,7 +303,7 @@ class GearOutfitter final : public Outfitter {
     void notice(const GameIo& io)const{
         if(!config_||!io.view.fresh_for(io.view.session))return;
         const auto& w=*io.view.server_state;const auto now=io.now_ms;
-        if(!seen_||!c::same_authority(*seen_,io.view.session)){seen_=io.view.session;load_quests(w);space_note_.clear();open_window("login");}
+        if(!seen_||!c::same_authority(*seen_,io.view.session)){seen_=io.view.session;load_quests(w);space_note_.clear();compose_off_.clear();open_window("login");}
         const auto level=w.character.role.number(5),faction=w.character.role.number(4);
         const bool ready=config_->flag("ready_gate");
         const bool levelled=seen_level_>=0&&level>seen_level_;
@@ -337,9 +344,13 @@ class GearOutfitter final : public Outfitter {
     std::int64_t reserve_of(GearStep step)const{
         return key(step==GearStep::enhance||step==GearStep::repute?"buy_gear_reserve":"buy_gear_basic_reserve");
     }
+    // hungry: đang giữ tiền cho thức ăn, bình (hoặc có hẹn).
     std::int64_t spare(const ktmcore::session::World& w,const std::string& currency,const Waiting& waiting)const{
+        return spare(w,currency,waiting,signals_.supplies_short);
+    }
+    std::int64_t spare(const ktmcore::session::World& w,const std::string& currency,const Waiting& waiting,bool hungry)const{
         const auto it=waiting.find(currency);
-        return spare_money(money_of(w,currency),reserve_of(GearStep::enhance),it==waiting.end()?0:it->second.price,signals_.supplies_short);
+        return spare_money(money_of(w,currency),reserve_of(GearStep::enhance),it==waiting.end()?0:it->second.price,hungry);
     }
 
     // ----- Lập kế hoạch -----
@@ -762,11 +773,8 @@ class GearOutfitter final : public Outfitter {
         for(std::size_t i=0;i<kinds.size();++i)for(int k=0;k<best[i];++k)out.push_back(kinds[i].dbs[std::size_t(k)]);
         return out;
     }
-    // Bước enhance: NPC trong where, tiền công và Huyền Tinh chỉ tiêu tiền dư (spare_money) của loại tiền trả.
-    std::optional<Job> plan_enhance(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Reach& where,
-                                    const Waiting& waiting)const{
-        if(!where.any)return std::nullopt;
-        const int map=int(w.character.role.number(12));
+    // Dã Luyện Đại Sư trong where: cùng map trước, rồi (map, npc) nhỏ nhất.
+    std::optional<c::NpcService> forge_npc(int map,const Reach& where)const{
         std::optional<c::NpcService> npc;
         for(const auto& s:data_->services(c::NpcServiceKind::enhance)){
             const auto* info=data_->map(s.map);
@@ -774,14 +782,64 @@ class GearOutfitter final : public Outfitter {
             if(skip_npc_.contains(s.npc)||far_npc_.contains(s.npc))continue;
             if(!npc||(s.map==map&&npc->map!=map)||((s.map==map)==(npc->map==map)&&std::pair{s.map,s.npc}<std::pair{npc->map,npc->npc}))npc=s;
         }
+        return npc;
+    }
+    // Giá trị Huyền Tinh cần để lên forge + 1, cùng công thức GetEnhItem: sau khi trừ tiền công (ItemEnhance.cs:600-615). 0: không lên được.
+    double step_cost(const c::ItemDef& d,int forge,const c::EquipValueTable& table)const{
+        const auto quote=enhance_quote(*data_,d.id,forge,{});
+        if(!quote)return 0;
+        int rate=100;if(auto it=table.type_rate.find(d.detail);it!=table.type_rate.end())rate=it->second;
+        const auto it=table.enhance_value.find(forge+1);
+        return it==table.enhance_value.end()?0:double(rate/100)*double(it->second)-double(quote->money);
+    }
+    // Ghép Huyền Tinh khi túi sắp đầy (AGENTS.md "Ghép Huyền Tinh"). Gọi khi bước enhance không còn gì cường hóa được.
+    std::optional<Job> plan_compose(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Reach& where,const Waiting& waiting)const{
+        if(!where.any||!compose_off_.empty())return std::nullopt;
+        const auto npc=forge_npc(int(w.character.role.number(12)),where);
+        if(!npc)return std::nullopt;
+        const bool weapon_only=config_->choice("enhance_targets")=="weapon_only";
+        std::vector<CrystalSlot> stones;
+        std::vector<std::pair<std::int64_t,int>> held;
+        for(const auto& r:rows)if(r.slot<0&&r.count==1&&!expires(r))if(const auto* d=data_->item(int(r.item));d&&is_crystal(*d)){
+            stones.push_back({r.db,d->id});held.emplace_back(r.db,d->id);
+        }
+        if(stones.size()<2)return std::nullopt;
+        const auto table=data_->equip_values();
+        double cheapest=0;
+        for(const auto& r:rows)if(r.slot>=0&&(!weapon_only||r.slot==3))if(const auto* d=data_->item(int(r.item))){
+            const int limit=std::min(int(key("enhance_max")),max_forge(*d));
+            if(limit<=0)continue;
+            const double cost=step_cost(*d,std::min(int(r.forge),limit-1),table);
+            if(cost>0&&(cheapest<=0||cost<cheapest))cheapest=cost;
+        }
+        auto& memo=compose_memo_;
+        if(memo.bag!=held||memo.cost!=cheapest){
+            memo={std::move(held),cheapest,crystals_to_compose(*data_,stones,cheapest),0};
+            std::vector<int> ids;for(auto db:memo.dbs)ids.push_back(int(find(rows,db)->item));
+            if(const auto quote=compose_quote(*data_,ids))memo.money=quote->money;
+        }
+        if(memo.dbs.empty()||memo.money<=0)return std::nullopt;
+        Job j;j.kind=Job::Kind::compose;j.map=npc->map;j.npc=npc->npc;j.dbs=memo.dbs;j.amount=memo.money;
+        // Túi hết sạch ô thì thiếu thức ăn không khóa tiền công: không ghép thì không có ô để mua. Có hẹn với đội thì vẫn khóa.
+        const bool hungry=signals_.supplies_short&&(signals_.appointment||purchase_detail::free_slots(w)>=1);
+        j.money=spare(w,"bound_silver",waiting,hungry)>=j.amount?0:1;
+        if(j.money==1&&(!trade_silver()||spare(w,"silver",waiting,hungry)<j.amount))return std::nullopt;
+        j.travel=j.map!=int(w.character.role.number(12));
+        return j;
+    }
+    // Bước enhance: NPC trong where, tiền công và Huyền Tinh chỉ tiêu tiền dư (spare_money) của loại tiền trả.
+    std::optional<Job> plan_enhance(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Reach& where,
+                                    const Waiting& waiting)const{
+        if(!where.any)return std::nullopt;
+        const auto npc=forge_npc(int(w.character.role.number(12)),where);
         if(!npc)return std::nullopt;
         std::vector<const BagRow*> worn;
         // enhance_targets: weapon_only chỉ cường hóa vũ khí; weapon_then_others vũ khí trước rồi các món khác.
         const bool weapon_only=config_->choice("enhance_targets")=="weapon_only";
         for(const auto& r:rows)if(r.slot>=0&&(!weapon_only||r.slot==3))worn.push_back(&r);
         const auto min_prob=key("enhance_min_prob");
-        std::stable_sort(worn.begin(),worn.end(),[](auto a,auto b){return std::pair{a->slot!=3,a->slot}<std::pair{b->slot!=3,b->slot};});
         const auto table=data_->equip_values();
+        std::stable_sort(worn.begin(),worn.end(),[](auto a,auto b){return std::pair{a->slot!=3,a->slot}<std::pair{b->slot!=3,b->slot};});
         for(const auto* r:worn){
             const auto* d=data_->item(int(r->item));
             if(!d||skip_.contains(r->db))continue;
@@ -789,10 +847,7 @@ class GearOutfitter final : public Outfitter {
             if(r->forge>=limit)continue;
             const auto quote=enhance_quote(*data_,d->id,int(r->forge),{});
             if(!quote)continue;
-            // Cùng công thức GetEnhItem: cost sau khi trừ tiền công (ItemEnhance.cs:600-615).
-            int rate=100;if(auto it=table.type_rate.find(d->detail);it!=table.type_rate.end())rate=it->second;
-            const auto need=table.enhance_value.contains(int(r->forge)+1)?table.enhance_value.at(int(r->forge)+1):0;
-            const double cost=double(rate/100)*double(need)-double(quote->money);
+            const double cost=step_cost(*d,int(r->forge),table);
             if(cost<=0)continue;
             // Bạc khóa trước, hết thì bạc thường (trade_money); chỉ phần dư sau tiền giữ lại và món đang chờ đủ tiền.
             const int money=spare(w,"bound_silver",waiting)>=quote->money?0:1;
@@ -892,6 +947,12 @@ class GearOutfitter final : public Outfitter {
                     if(b&&b->kind==Job::Kind::buy){buying=true;break;}
                 }
                 if(!buying&&config_->flag("enhance")&&enhance_off_.empty())j=plan_enhance(w,rows,where,waiting);
+                const auto free=purchase_detail::free_slots(w);
+                if(!j&&!buying&&!probing_&&config_->flag("enhance")&&free<key("sell_free_slots")){
+                    // Túi hết sạch ô: không cần dịp, đi tới dã luyện trong buy_gear_max_hops chặng.
+                    auto to=where;if(free<1){to.any=true;to.hops=map_hops(int(w.character.role.number(12)),who.level,int(key("buy_gear_max_hops")));}
+                    j=plan_compose(w,rows,to,waiting);
+                }
             }else if(step==GearStep::repute){
                 // Tiền dư tính sau khi biết món bước weapon, empty_slot, upgrade đang chờ (luật tiền).
                 for(auto buy:{GearStep::weapon,GearStep::empty_slot,GearStep::upgrade})(void)run(buy);
@@ -1132,6 +1193,25 @@ class GearOutfitter final : public Outfitter {
             if(auto r=approach(io,who))return *r;
             return converse(io,who);
         }
+        case Job::Kind::compose: {
+            for(auto db:job_->dbs)if(const auto* r=find(rows,db);!r||r->slot>=0){forget();return TickResult::working;}
+            // Từ bãi về tới nơi: tính lại, vì ở đây có thể cường hóa được luôn, mà cường hóa đứng trước ghép.
+            if(job_->travel&&int(role.number(12))==job_->map){settle();return TickResult::working;}
+            std::int64_t who=-1;
+            if(auto r=approach(io,who))return *r;
+            const auto* m=dialogs_.menu?&*dialogs_.menu:nullptr;
+            if(!(next_selection_&&m&&m->actor==who&&m->npc==job_->npc&&c::same_authority(m->session,view.session)))
+                return converse(io,who);
+            ktmcore::protocol::ForgeOrder order{0,job_->money,0,0,0,job_->dbs};
+            auto packet=ktmcore::session::Outgoing{io.schema,view.session.role_id,true}.forge(50048,order);
+            if(!packet){compose_off_="core rejected compose packet";block(compose_off_);settle();return TickResult::working;}
+            Pending p;p.kind=Kind::compose;p.gain=job_->amount;p.dbs=job_->dbs;p.request.deadline_monotonic_ms=ms("reply_ms");
+            next_selection_.reset();
+            std::string stones;
+            for(auto db:job_->dbs)stones+=(stones.empty()?"":"|")+std::to_string(db);
+            return send(io,std::move(p),op_compose,"stones="+std::to_string(job_->dbs.size())+";money-type="+std::to_string(job_->money)+
+                        ";before-balance="+std::to_string(balance(w,job_->money))+";stone-dbs="+stones,std::move(packet));
+        }
         case Job::Kind::enhance: {
             const auto* row=find(rows,job_->db);
             if(!row||row->slot<0||row->forge!=job_->forge){forget();return TickResult::working;}
@@ -1170,7 +1250,7 @@ class GearOutfitter final : public Outfitter {
         case Kind::open:
         case Kind::select: {
             const std::size_t next=p.kind==Kind::open?0:p.selection+1;
-            if(job_&&job_->kind==Job::Kind::enhance){
+            if(job_&&(job_->kind==Job::Kind::enhance||job_->kind==Job::Kind::compose)){
                 const auto* m=dialogs_.fresh(p.serial,p.actor,view.session);
                 proof=m&&m->npc==job_->npc;
                 if(proof)next_selection_=0;
@@ -1227,6 +1307,19 @@ class GearOutfitter final : public Outfitter {
             }
             break;
         }
+        case Kind::compose:
+            if(p.ret&&*p.ret!=1){
+                (void)close(io.finish,c::RequestPhase::rejected,"server compose rejected ret="+std::to_string(*p.ret));
+                compose_off_="server từ chối ghép Huyền Tinh";block(compose_off_);
+                pending_.reset();settle();next_=now+ms("decision_ms");return TickResult::working;
+            }
+            // Server xóa đá rồi mới trả lời; còn thấy viên nào trong túi thì chưa coi là xong, để không đem chính viên đó đi ghép lại.
+            proof=p.ret&&std::none_of(p.dbs.begin(),p.dbs.end(),[&](auto db){return find(rows,db);});
+            if(proof){
+                evidence="server compose stones="+std::to_string(p.dbs.size())+";money="+std::to_string(p.gain);
+                std::cout<<"main-outfit=COMPOSED stones="<<p.dbs.size()<<" money="<<p.gain<<"\n"<<std::flush;
+            }
+            break;
         case Kind::enhance:
             if(p.ret&&*p.ret==-1){
                 (void)close(io.finish,c::RequestPhase::rejected,"server enhance rejected ret=-1");
@@ -1246,7 +1339,8 @@ class GearOutfitter final : public Outfitter {
             if(p.db&&(p.kind==Kind::enhance||!find(rows,p.db)||++tries_[p.db]>=key("outfit_try_max")))skip_.insert(p.db);
             if((p.kind==Kind::open||p.kind==Kind::select)&&job_)skip_npc_.insert(job_->npc);
             if(p.kind==Kind::exchange)exchange_off_="exchange not confirmed by server";
-            if(p.kind==Kind::enhance){enhance_off_="enhance not confirmed by server";block(enhance_off_);}
+            if(p.kind==Kind::compose){compose_off_="compose not confirmed by server";block(compose_off_);}
+            else if(p.kind==Kind::enhance){enhance_off_="enhance not confirmed by server";block(enhance_off_);}
             else block("server did not confirm "+std::string(p.kind==Kind::equip?"equip":p.kind==Kind::unequip?"unequip":
                                                               p.kind==Kind::sell?"sale":p.kind==Kind::exchange?"exchange":"dialog"));
             pending_.reset();settle();next_=now+ms("decision_ms");return TickResult::working;
@@ -1254,7 +1348,7 @@ class GearOutfitter final : public Outfitter {
         if(!io.finish({p.request,c::RequestPhase::confirmed,true,true},view.session,evidence+";config="+data_->source_sha(),false)){
             fail("journal receipt rejected");return TickResult::failed;
         }
-        const bool terminal=p.kind==Kind::equip||p.kind==Kind::unequip||p.kind==Kind::enhance||p.kind==Kind::exchange;
+        const bool terminal=p.kind==Kind::equip||p.kind==Kind::unequip||p.kind==Kind::enhance||p.kind==Kind::exchange||p.kind==Kind::compose;
         tries_.erase(p.db);
         pending_.reset();last_block_.clear();next_=now+ms("decision_ms");
         if(terminal)settle();
@@ -1271,7 +1365,7 @@ public:
     }
     // Thiếu thức ăn, bình (luật tiền), nhiệm vụ săn, quái quá sức (dịp weak): bộ não điền mỗi nhịp.
     void set_signals(const OutfitSignals& signals)override{
-        if(signals.supplies_short!=signals_.supplies_short||signals.craft_silver!=signals_.craft_silver)cached_valid_=probe_valid_=false;
+        if(signals.supplies_short!=signals_.supplies_short||signals.appointment!=signals_.appointment||signals.craft_silver!=signals_.craft_silver)cached_valid_=probe_valid_=false;
         signals_=signals;
     }
     [[nodiscard]] bool wants_turn(const GameIo& io)const override{
@@ -1325,7 +1419,7 @@ public:
         if((cmd==237||cmd==130||cmd==131||cmd==174)&&io.view.server_state)note_expired(*io.view.server_state);
         if(!pending_||!c::same_authority(pending_->request.session,io.view.session))return;
         if(cmd==50032&&io.view.server_state&&!io.view.server_state->shop.tab().empty())pending_->tab=true;
-        if(cmd==50047&&pending_->kind==Kind::enhance){
+        if((cmd==50047&&pending_->kind==Kind::enhance)||(cmd==50048&&pending_->kind==Kind::compose)){
             std::string text(frame.body.begin(),frame.body.end());
             try{pending_->ret=std::stoi(text);}catch(const std::exception&){}
         }

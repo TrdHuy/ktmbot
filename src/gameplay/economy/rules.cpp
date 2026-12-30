@@ -468,6 +468,52 @@ std::optional<EnhanceQuote> enhance_quote(const c::GameData& data, int item, int
     return q;
 }
 
+// ----- Ghép Huyền Tinh (KiemTheMobile#380) -----
+namespace {
+// Huyền Tinh server tạo ra khi ghép: thường (particular 1), theo cấp.
+std::map<int, c::ItemDef> plain_crystals(const c::GameData& data) {
+    std::map<int, c::ItemDef> out;
+    for (const auto& d : data.items()) if (is_crystal(d) && d.particular == 1 && d.value > 0) out.try_emplace(d.level, d);
+    return out;
+}
+} // namespace
+
+std::optional<ComposeQuote> compose_quote(const c::GameData& data, const std::vector<int>& crystals) {
+    std::int64_t total = 0;
+    for (int id : crystals) {
+        const auto* x = data.item(id);
+        if (!x || !is_crystal(*x)) return std::nullopt;
+        total += x->value;
+    }
+    if (total / 10 <= 0) return std::nullopt;
+    const auto levels = plain_crystals(data);
+    const c::ItemDef* low = nullptr;
+    for (const auto& [level, d] : levels) if (d.value <= total) low = &d;
+    if (!low) return std::nullopt;
+    const auto high = levels.find(low->level + 1);
+    if (high == levels.end() || high->second.value <= low->value) return std::nullopt;
+    const double percent = double(total - low->value) * 100 / double(high->second.value - low->value);
+    return ComposeQuote{total / 10, low->id, high->second.id, int(std::floor(percent + 0.5))};
+}
+
+std::vector<std::int64_t> crystals_to_compose(const c::GameData& data, const std::vector<CrystalSlot>& bag, double step_cost) {
+    std::int64_t top = 0;
+    if (step_cost > 0) for (const auto& [level, d] : plain_crystals(data))
+        if (std::floor(double(d.value) / step_cost * 100) <= 120) top = d.value;
+    struct Stone { std::int64_t value, db; int item; };
+    std::vector<Stone> stones;
+    for (const auto& s : bag) if (const auto* d = data.item(s.item); d && is_crystal(*d) && d->value > 0) stones.push_back({d->value, s.db, s.item});
+    std::sort(stones.begin(), stones.end(), [](const auto& a, const auto& b) { return std::pair{a.value, a.db} < std::pair{b.value, b.db}; });
+    std::vector<std::int64_t> out;
+    std::vector<int> items;
+    std::int64_t total = 0;
+    for (const auto& s : stones) {
+        if (total + s.value >= top) break;
+        total += s.value; out.push_back(s.db); items.push_back(s.item);
+    }
+    return out.size() >= 2 && compose_quote(data, items) ? out : std::vector<std::int64_t>{};
+}
+
 // ----- Chế đồ (KiemTheMobile#331) -----
 namespace {
 // Dữ liệu chế dùng chung cho một lần tính, để không chép lại công thức và vật phẩm ở mỗi kế hoạch.

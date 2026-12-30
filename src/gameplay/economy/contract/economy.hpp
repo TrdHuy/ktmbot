@@ -229,7 +229,7 @@ struct WeakRule { int deaths_needed = 0; std::uint64_t window_ms = 0; std::uint6
 // bước (KiemTheMobile#264): weapon, empty_slot và upgrade giữ buy_gear_basic_reserve; repute và enhance giữ
 // buy_gear_reserve. Hai khoản tính riêng cho từng loại tiền, không cộng dồn. Bước đồ danh vọng và enhance chỉ tiêu
 // phần "dư" của một loại tiền:
-//   supplies_short (OutfitSignals) thì 0;
+//   supplies_short (OutfitSignals) thì 0, trừ tiền công ghép Huyền Tinh khi túi hết sạch ô (KiemTheMobile#380, AGENTS.md);
 //   còn lại max(0, balance - reserve - waiting), reserve = buy_gear_reserve, waiting = giá (sau giảm) của món bước weapon/empty_slot/upgrade
 //   đang chờ đủ tiền cùng loại tiền (món đầu tiên các bước đó chọn khi coi như đủ tiền mà giá cộng khoản giữ của chính
 //   bước đó vượt số dư; không có thì 0).
@@ -313,6 +313,23 @@ struct EnhanceQuote { std::int64_t money = 0; int prob = 0; int true_prob = 0; }
 // Server từ chối khi true_prob < 10 hoặc > 120 (DoEnhItem); người gọi tự kiểm.
 [[nodiscard]] std::optional<EnhanceQuote> enhance_quote(const ktmbot::contracts::GameData& data, int item, int forge,
                                                         const std::vector<int>& crystals);
+
+// ----- Ghép Huyền Tinh (KiemTheMobile#380, AGENTS.md mục "Ghép Huyền Tinh") -----
+// Báo giá ghép các viên crystals (ItemID, có thể lặp) thành một viên, đúng ItemEnhance.ComposeItem (ItemEnhance.cs:808-893):
+//   total = tổng value; money = total / 10 (chia nguyên). low là Huyền Tinh thường (particular 1) cấp cao nhất có value <= total, high là viên
+//   trên nó một cấp. high_percent = (total - low.value) * 100 / (high.value - low.value), làm tròn gần nhất; còn lại ra low.
+// nullopt khi rỗng, có món không phải Huyền Tinh, money <= 0, hoặc không có low hay high (từ cấp cao nhất trở lên server không ghép).
+struct ComposeQuote { std::int64_t money = 0; int low = 0; int high = 0; int high_percent = 0; };
+[[nodiscard]] std::optional<ComposeQuote> compose_quote(const ktmbot::contracts::GameData& data, const std::vector<int>& crystals);
+
+// Các viên nên ghép thành một để trống ô túi nhiều nhất mà viên ra vẫn dùng được. bag: Huyền Tinh trong túi, mỗi dòng là một ô một viên
+// {db, ItemID}. step_cost: giá trị bước cường hóa rẻ nhất còn chờ, sau khi trừ tiền công (cost của enhance_quote).
+//  - Viên trần: Huyền Tinh thường (particular 1) cấp cao nhất mà một viên không vượt 120 % step_cost. Vượt thì server chê "quá nhiều".
+//  - Lấy từ viên value nhỏ, bằng nhau thì db nhỏ, chừng nào tổng còn NHỎ HƠN HẲN value của viên trần. Vì vậy viên ra không bao giờ lớn hơn viên trần.
+//  - Ít nhất hai viên và compose_quote phải có kết quả; không thì rỗng. Trả db theo thứ tự lấy.
+struct CrystalSlot { std::int64_t db = 0; int item = 0; };
+[[nodiscard]] std::vector<std::int64_t> crystals_to_compose(const ktmbot::contracts::GameData& data, const std::vector<CrystalSlot>& bag,
+                                                            double step_cost);
 
 // Một bước chế: chạy recipe times lần.
 // open khác 0 (khi đó recipe = 0): mở vật phẩm open times lần, theo ItemDef::opens (KiemTheMobile#331).

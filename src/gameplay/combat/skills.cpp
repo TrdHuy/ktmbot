@@ -64,6 +64,20 @@ std::vector<int> support_skills(const contracts::GameData& data, const CastConte
     return out;
 }
 
+// Chiêu chỉ để người chơi bấm (KiemTheMobile#336). Không damage nên attack_skills không lấy, không target_self với khinh công và
+// không trùng TargetType với khống chế nên support_skills cũng không: bot không có đường nào ra các chiêu này.
+std::vector<int> player_only_skills(const contracts::GameData& data, const CastContext& context) {
+    std::vector<int> out;
+    const auto add = [&](auto want) {
+        auto picks = usable_skills(data, context, [&](const contracts::SkillDef& s) { return !s.damage && !s.aura && want(s); });
+        std::stable_sort(picks.begin(), picks.end(), stronger);
+        for (const auto& p : picks) out.push_back(p.id);
+    };
+    add([](const contracts::SkillDef& s) { return s.type == 1 && !s.target_enemy && !s.target_self; });   // khinh công
+    add([](const contracts::SkillDef& s) { return s.target_enemy; });                                    // khống chế
+    return out;
+}
+
 std::vector<int> order_by_damage(const std::vector<int>& skills, const std::map<int, std::vector<std::int64_t>>& hits) {
     std::map<int, double> average;   // chỉ chiêu đã đủ số đòn
     for (const auto& [id, damage] : hits)

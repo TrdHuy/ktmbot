@@ -26,6 +26,7 @@ struct Data : c::GameData {
     const c::MapInfo* map(int id)const override{auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
     std::vector<c::NpcSpot> npcs(int)const override{return {};}
     const std::vector<c::Gate>& gates()const override{return none;}
+    std::optional<int> seek_range(int)const override{return 600;}   // KiemTheMobile#322: như dữ liệu server
     std::vector<c::MonsterSpawn> spawns(int)const override{return {};}
     const c::AttackSkill* basic_attack()const override{return &attack;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
@@ -46,7 +47,8 @@ struct FarmData final : Data {
 // Thức ăn, bình có bán ở NPC map khác.
 constexpr int kFood=130,kBottle=100;constexpr I kFed=100020;
 struct ShopData final : Data {
-    std::map<int,c::ItemDef> list;
+    std::map<int,c::ItemDef> list;std::optional<c::XoyoDef> valley;
+    std::optional<c::XoyoDef> xoyo()const override{return valley;}
     ShopData(){
         c::MapInfo m;m.id=6;m.allow_attack=true;m.width=m.height=640;m.cell=20;m.cols=m.rows=32;m.walkable.assign(32*32,1);maps[6]=m;
         const auto medicine=[&](int id,int buff,c::ItemEffect e){c::ItemDef d;d.id=id;d.genre=17;d.buff=buff;d.effects={e};d.consumed=true;d.stack=50;d.price=1;list[id]=d;};
@@ -65,7 +67,8 @@ static std::string slurp(const std::filesystem::path& p){std::ifstream in(p,std:
 static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_layer="{}"){
     c::BehaviorSchema schema;std::string error;
     check(c::parse_behavior_schema(slurp(g_config/"behavior.schema.json"),schema,error),"nạp schema: "+error);
-    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},
+    // Tắt nhận quà hằng ngày (#386): ca ở đây đếm từng nhịp, từng gói; phần quà có gifts_brain_test.cpp.
+    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",R"({"gift_claim":false})"},
                                      {"bot:bot","bots/bot.json",bot_layer}};
     auto r=c::merge_behavior(schema,layers);
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
@@ -95,13 +98,15 @@ struct MockCrafter final : g::Crafter {
     c::CapabilityStatus status()const override{return {n.busy,"crafter giả"};}
 };
 // Hoạt động giả: ready, meeting, busy do test đặt.
-struct Fake { bool ready=true,meeting=false,busy=false,active=false,escort=false,hunting=false;unsigned ticks=0; };
+struct Fake { bool ready=true,meeting=false,helping=false,unfinished=false,busy=false,active=false,escort=false,hunting=false;unsigned ticks=0; };
 struct MockActivity final : g::Activity {
     Fake& n;std::string id_;std::function<c::TickResult(c::GameIo&)> escort;
     MockActivity(Fake& f,std::string id,std::function<c::TickResult(c::GameIo&)> e={}):n(f),id_(std::move(id)),escort(std::move(e)){}
     const std::string& id()const override{return id_;}
     bool ready(const c::GameIo&)const override{return n.ready||n.meeting;}
     bool meeting(const c::GameIo&)const override{return n.meeting;}
+    bool helping(const c::GameIo&)const override{return n.helping;}
+    bool unfinished(const c::GameIo&)const override{return n.unfinished;}
     void set_active(bool a)override{n.active=a;}
     std::optional<g::ActivityFocus> focus()const override{
         return n.hunting?std::optional{g::ActivityFocus{0,c::QuestTarget::kill_monster,0,false,0}}:std::nullopt;
@@ -124,6 +129,21 @@ struct MockSquad final : g::Squad {
     void interrupted(const c::FinishIntent&)override{++n.interrupted;}
     c::CapabilityStatus status()const override{return {};}
 };
+// Tiêu Dao Cốc giả (KiemTheMobile#387): trả lời 162 trong tick như bản thật.
+struct MockValley final : g::Activity {
+    Fake& n;std::string id_="xoyo";explicit MockValley(Fake& f):n(f){}
+    const std::string& id()const override{return id_;}
+    bool ready(const c::GameIo&)const override{return n.ready;}
+    bool meeting(const c::GameIo&)const override{return n.meeting;}
+    void set_active(bool a)override{n.active=a;}
+    std::optional<g::ActivityFocus> focus()const override{
+        return n.hunting?std::optional{g::ActivityFocus{0,c::QuestTarget::kill_monster,0,false,0}}:std::nullopt;}
+    void set_behavior_config(std::shared_ptr<const c::BehaviorConfig>)override{}
+    c::TickResult tick(c::GameIo& io)override{++n.ticks;if(io.view.server_state->transition.waiting())(void)io.send(123,{});return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {n.busy,"trong ải"};}
+};
 // escort thì bận (đang đi) tới khi được tick thường, như bản thật dừng Mover.
 struct FollowCounts { bool wants=false,busy=false;unsigned ticks=0,escorts=0; };
 struct MockFollower final : g::social::Follower {
@@ -136,8 +156,8 @@ struct MockFollower final : g::social::Follower {
     c::CapabilityStatus status()const override{return {n.busy,""};}
 };
 struct Rig {
-    Counts outfit,craft;Fake main,army,pirate,train;SquadCounts first,second;FollowCounts follow;
-    g::Squad *pirate_squad=nullptr,*main_squad=nullptr;
+    Counts outfit,craft;Fake main,army,pirate,train,valley;SquadCounts first,second,third;FollowCounts follow;
+    g::Squad *pirate_squad=nullptr,*main_squad=nullptr,*valley_squad=nullptr;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::uint64_t now=1000;std::unique_ptr<c::Brain> brain;
@@ -148,6 +168,9 @@ struct Rig {
         x.crafter=[this](Game,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Crafter>{return std::make_unique<MockCrafter>(craft);};
         x.squad=[this](Game)->std::unique_ptr<g::Squad>{return std::make_unique<MockSquad>(first);};
         x.main_squad=[this](Game)->std::unique_ptr<g::Squad>{return std::make_unique<MockSquad>(second);};
+        x.xoyo_squad=[this](Game)->std::unique_ptr<g::Squad>{return std::make_unique<MockSquad>(third);};
+        x.xoyo=[this](Game,g::activities::XoyoPorts p)->std::unique_ptr<g::Activity>{valley_squad=&p.squad;return std::make_unique<MockValley>(valley);};
+        valley.ready=false;
         x.follower=[this](Game,g::social::FollowPorts)->std::unique_ptr<g::social::Follower>{return std::make_unique<MockFollower>(follow);};
         x.army=[this](Game,g::quest::Ports)->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(army,"army");};
         x.pirate=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{pirate_squad=p.squad;return std::make_unique<MockActivity>(pirate,"pirate");};
@@ -171,11 +194,20 @@ struct Rig {
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);
     }
+    // Server báo đưa bot sang map (162), rồi đặt bot ở đó.
+    void push(int map){
+        const auto text="17:"+std::to_string(map)+":100:100:0:0";const s::Bytes body(text.begin(),text.end());
+        auto ev=receiver.world.receive({162,body},schema,true,I(now));
+        with([&](c::GameIo& io){brain->observe({162,body},ev,io);return 0;});
+    }
+    std::optional<c::RegionEntry> land(int map){
+        const auto entry=brain->region_entry();receiver.world.character.role.set(12,I(map));receiver.world.transition={};return entry;}
+    bool entered(){return with([&](c::GameIo& io){return brain->region_entered(io);});}
     void tick(int n=1){while(n-->0){now+=100;with([&](c::GameIo& io){return brain->tick(io);});}}
 };
 // Trong chuyến đi hạ trùm, chính tuyến luôn báo đang săn (1193f1f). Túi có foods phần thức ăn, bottles bình; fed: đang có hiệu ứng thức ăn.
 struct Supply : Rig {
-    Supply(int foods,int bottles,bool fed):Rig("",false,std::make_shared<ShopData>()){
+    Supply(int foods,int bottles,bool fed,std::shared_ptr<ShopData> shop=std::make_shared<ShopData>(),const std::string& extra=""):Rig("",false,std::move(shop)){
         schema=*s::build_schema({{"cs_spr_use_goods","int *int",{}}});receiver.context.active=true;main.meeting=main.hunting=true;
         auto& w=receiver.world;w.character.role.set(41,1000);
         if(fed)w.character.role.fields.push_back({36,s::Value{s::List{s::Value{s::Object{{1,{kFed}},{2,{I(1)}},{3,{I(0)}},{4,{I(1800000)}}}}}}});
@@ -183,7 +215,7 @@ struct Supply : Rig {
         for(const auto& [item,count]:{std::pair{kFood,foods},std::pair{kBottle,bottles}})
             if(count)rows.push_back({{1,{I(9000+item)}},{2,{I(item)}},{3,{I(-1)}},{4,{I(0)}},{7,{I(0)}},{9,{I(count)}},{10,{I(1)}},{11,{I(item)}}});
         check(w.goods.storage.replace(0,std::move(rows)),"túi giả");
-        brain->set_behavior_config(behavior(R"({"activity_main_quest":true,"loot":false,"supply_retry_ms":5000})"));
+        brain->set_behavior_config(behavior(R"({"activity_main_quest":true,"loot":false,"supply_retry_ms":5000)"+extra+"}"));
         with([&](c::GameIo& io){brain->observe({112,{}},{},io);return 0;});
     }
     // Số lần đi mua trong n nhịp.
@@ -220,6 +252,17 @@ int main(int argc,char** argv){try{
         r.army.ready=true;r.tick(30);check(r.brain->activity()=="pirate"&&r.pirate.active&&r.army.ticks==0,"Nghĩa Quân sẵn sàng giữa chuyến: chờ");
         r.main.meeting=true;r.tick(15);check(r.brain->activity()=="pirate","giờ hẹn hạ trùm mở: chuyến Hải Tặc đi tiếp");
         r.main.meeting=r.pirate.meeting=false;r.tick();check(r.brain->activity()=="army","xong chuyến: tới lượt Nghĩa Quân");
+    }
+    {   // Đang đánh dở hải tặc một mình (KiemTheMobile#363): Nghĩa Quân, chính tuyến thường, hẹn đi giúp đều chờ; hẹn hạ trùm của chính mình thì đi.
+        Rig r;r.army.ready=r.main.ready=false;r.tick();check(r.brain->activity()=="pirate","đánh hải tặc một mình");
+        r.pirate.unfinished=true;r.army.ready=r.main.ready=true;r.tick(30);check(r.brain->activity()=="pirate"&&r.army.ticks==0,"Nghĩa Quân sẵn sàng: chờ");
+        r.main.meeting=r.main.helping=true;r.tick(30);check(r.brain->activity()=="pirate"&&r.main.ticks==0,"hẹn đi giúp: chờ");
+        r.main.helping=false;r.tick(2);check(r.brain->activity()=="main_quest"&&!r.pirate.active,"bot kẹt trùm: bỏ dở, tới hẹn");
+        r.tick(30);check(r.brain->activity()=="main_quest","suốt chuyến hạ trùm: không quay lại hải tặc");
+        r.main.meeting=false;r.tick();check(r.brain->activity()=="pirate","xong chuyến: quay lại con đang dở trước Nghĩa Quân");
+        r.pirate.unfinished=false;r.tick();check(r.brain->activity()=="army","hết dở: theo activity_order");
+        Rig busy;busy.army.ready=busy.main.ready=false;busy.tick();busy.pirate.unfinished=busy.pirate.busy=busy.main.meeting=true;busy.tick(15);
+        check(busy.brain->activity()=="pirate","đang chờ server: xong gói đó mới đi hẹn");
     }
     const std::string farm=R"(,"activity_train":true)";
     {   // Đang farm (KiemTheMobile#331) mà tới giờ hẹn: chọn chính tuyến ngay, đánh nốt con đang đánh rồi mới đi; xong chuyến thì về farm.
@@ -268,7 +311,14 @@ int main(int argc,char** argv){try{
         Supply bottle(3,0,true);bottle.second.in_team=true;check(bottle.shopping()==0,"trong đội, còn thức ăn mà hết bình: không đi mua");
         Supply empty(0,5,false);empty.second.in_team=true;check(empty.shopping()==1,"trong đội, hết sạch: vẫn đi mua như cũ");
         last.second.in_team=false;check(last.shopping(60)==1,"tan đội: đi mua bù");
-        Supply pirate(1,5,true);pirate.first.in_team=true;check(pirate.shopping()==1,"đội Hải Tặc: giữ nguyên như cũ");
+        // QA 175, 07:23:37 ngày 29/12/2026, ktt6216719 (task 6012): vừa ăn món 130, hết bình 100, hải tặc còn 461.960 máu. Hôm đó bot
+        // bỏ đi mua; nay trong đội nào do bot lập cũng ở lại đánh.
+        Supply boss(0,0,true);boss.second.in_team=true;check(boss.shopping()==0,"chuyến hạ trùm, còn hiệu ứng thức ăn, hết bình: ở lại");
+        Supply sea(2,0,true);sea.first.in_team=true;check(sea.shopping()==0,"đội Hải Tặc, hết bình, còn thức ăn");
+        Supply pirate(1,5,true);pirate.first.in_team=true;check(pirate.shopping()==0,"đội Hải Tặc, còn một món");
+        Supply ate(0,0,true);ate.first.in_team=true;check(ate.shopping()==0,"đội Hải Tặc, còn hiệu ứng thức ăn: ở lại");
+        Supply none(0,5,false);none.first.in_team=true;check(none.shopping()==1,"đội Hải Tặc, hết sạch thức ăn: đi mua");
+        Supply solo(2,0,true);solo.main.meeting=false;solo.pirate.unfinished=solo.pirate.hunting=true;check(solo.shopping()==1,"đánh hải tặc một mình: đi mua rồi quay lại, như cũ");
     }
     {   // Hai Squad là hai đối tượng, cùng nhận config, gói server, mất kết nối; người trả nhân vật thì dựng lại cả hai.
         Rig r;check(r.main_squad&&r.pirate_squad&&r.main_squad!=r.pirate_squad,"hai Squad khác nhau");
@@ -278,6 +328,54 @@ int main(int argc,char** argv){try{
         r.with([&](c::GameIo& io){r.brain->control_returned(io);return 0;});
         check(r.main_squad!=r.pirate_squad&&r.first.configs==2&&r.second.configs==2,"dựng lại cả hai");
         r.tick();check(r.brain->activity()=="army","vẫn chọn việc như thường");
+    }
+    const std::string valley=R"(,"activity_xoyo":true)";
+    {   // Tiêu Dao Cốc (KiemTheMobile#387): có hẹn thì đi trước, trong lượt không việc nào chen, Outfitter không được lượt.
+        Rig r(valley);r.valley.ready=r.valley.meeting=true;r.tick();check(r.brain->activity()=="xoyo"&&r.outfit.signals.supplies_short,"tới giờ hẹn: đi trước Nghĩa Quân");
+        check(r.valley_squad&&r.valley_squad!=r.main_squad&&r.valley_squad!=r.pirate_squad,"Squad riêng");
+        r.valley.busy=r.outfit.wants=r.main.meeting=true;const auto before=r.valley.ticks;r.tick(30);
+        check(r.brain->activity()=="xoyo"&&r.outfit.ticks==0&&r.main.ticks==0&&r.valley.ticks==before+30,"trong lượt: chỉ có nó");
+        r.valley.busy=r.valley.ready=r.valley.meeting=r.main.meeting=false;r.tick();check(r.outfit.ticks==1,"hết lượt: Outfitter lại có lượt");
+        Rig off;off.valley.ready=off.valley.meeting=true;off.tick(3);check(off.brain->activity()=="army","công tắc tắt: không đi");
+    }
+    {   // Server đưa đi: trả lời ngay cả khi đang ngã, báo đúng nơi đến, một lần đổi map một lần báo.
+        Rig r(valley);r.valley.ready=r.valley.meeting=r.valley.busy=true;r.tick();r.receiver.world.character.role.set(16,I(0));
+        for(const int map:{298,298,304}){
+            const auto sent=std::ranges::count(r.sent,123);r.push(map);r.tick();
+            check(std::ranges::count(r.sent,123)==sent+1,"trả lời 162 trong nhịp kế, trước Sống sót");
+            const auto entry=r.land(map);check(entry&&entry->destination_map==map&&entry->cause=="xoyo","báo nơi đến");
+            check(r.entered()&&!r.brain->region_entry(),"đúng lần đổi map đang chờ, xong thì quên");
+        }
+        Rig mute(valley);mute.valley.ready=mute.valley.meeting=mute.valley.busy=true;mute.tick();mute.push(298);mute.tick(5);
+        mute.valley.ready=mute.valley.meeting=mute.valley.busy=false;const auto idle=mute.army.ticks;mute.tick(5);
+        check(mute.army.ticks==idle,"đang chờ server trả lời: chưa ai chen");
+        mute.tick(310);check(mute.army.ticks>idle,"server im lặng: bot làm việc khác, không chờ mãi");
+        Rig other(valley);other.push(298);other.tick(3);check(!other.brain->region_entry()&&other.sent.empty(),"không trong lượt: không nhận là của mình");
+        check(!other.entered(),"server tự chuyển");
+    }
+    {   // Trong ải hết sạch thức ăn cũng không đi mua; ngoài ải thì có.
+        for(const int inside:{2,1,0}){
+            auto shop=std::make_shared<ShopData>();shop->maps[6].copy_scene=inside==1;shop->valley.emplace().waiting_map=inside==2?6:304;
+            Supply r(0,5,false,shop,R"(,"activity_xoyo":true)");r.main.meeting=r.main.ready=r.main.hunting=false;r.valley.ready=r.valley.meeting=r.valley.busy=r.valley.hunting=true;
+            check(r.shopping()==(inside?0:1),inside?"trong ải, khu chờ: không đi mua":"ngoài ải: đi mua như thường");
+        }
+        Supply hungry(3,5,false,std::make_shared<ShopData>(),R"(,"activity_xoyo":true)");hungry.main.meeting=hungry.main.ready=hungry.main.hunting=false;
+        hungry.valley.ready=hungry.valley.meeting=hungry.valley.busy=hungry.valley.hunting=true;(void)hungry.shopping();check(hungry.ate(),"trong lượt Sống sót vẫn chạy: ăn");
+    }
+    {   // Tan rồi mà chưa rời được đội: xin rời lại. Ở đội đó thì không theo đội trưởng.
+        Rig r(valley);r.third.in_team=true;r.follow.wants=true;r.tick(3);check(r.third.ticks==3&&r.follow.ticks==0&&r.brain->activity()=="army","đội Tiêu Dao Cốc cũng là đội tự lập");
+        r.with([&](c::GameIo& io){r.brain->control_returned(io);return 0;});check(r.third.configs==2,"người trả nhân vật: dựng lại");
+        for(const auto* kind:{"xoyo.talk","xoyo.enter","xoyo.map"}){
+            c::OpenIntent open;open.request.capability_id=kind;
+            check(r.with([&](c::GameIo& io){return r.brain->judge_intent(open,io);}).phase==c::RequestPhase::rejected,"vào lại game: ý định cũ hết hiệu lực");
+        }
+    }
+    {   // KiemTheMobile#380: Outfitter phân biệt được thiếu thức ăn với có hẹn.
+        Supply r(0,0,false);r.main.meeting=r.main.hunting=false;r.tick();   // không săn thì chưa đi mua, nhưng vẫn là thiếu
+        check(r.outfit.signals.supplies_short&&!r.outfit.signals.appointment,"chỉ thiếu thức ăn: không phải có hẹn");
+        r.main.meeting=true;r.tick();check(r.outfit.signals.supplies_short&&r.outfit.signals.appointment,"có hẹn");
+        Rig full;full.tick();check(!full.outfit.signals.appointment,"không hẹn");
+        full.main.meeting=true;full.tick();check(full.outfit.signals.supplies_short&&full.outfit.signals.appointment,"có hẹn, đủ thức ăn: vẫn giữ tiền");
     }
     std::cout<<"gameplay-boss-party=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-boss-party=FAIL "<<e.what()<<"\n";return 1;}}

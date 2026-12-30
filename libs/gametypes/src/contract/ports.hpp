@@ -103,7 +103,10 @@ struct HuntGoal { int map = 0; int monster = 0; int kills = 0; int drop_item = 0
                   int area = -1; bool elite = false;
                   // KiemTheMobile#318, chỉ đội hạ trùm dùng. Khác 0: chỉ đánh đúng con quái có mã này (MonsterData trường 1), dù quanh đó còn con
                   // khác cùng monster; chưa thấy nó thì đi tìm như thường. Đổi actor là mục tiêu mới, đo thời gian lại từ đầu. 0: con nào cũng được.
-                  std::int64_t actor = 0; };
+                  std::int64_t actor = 0;
+                  // KiemTheMobile#387, chỉ dùng trong phụ bản: chỗ quái đứng do người gọi đưa. Khác rỗng thì Hunter dùng các chỗ này thay cho
+                  // GameData::spawns (không có quái phụ bản), chỉ đánh ở map đang đứng, không bao giờ tự đi sang map khác.
+                  std::vector<contracts::SpawnArea> areas = {}; };
 // KiemTheMobile#331. Số con do chính bot hạ (đòn cuối) và số lần thấy con quá sức, đếm từ lần hunt nhận mục tiêu mới nhất.
 struct HuntTally {
     int normal = 0, elite = 0, leader = 0;
@@ -126,6 +129,9 @@ public:
     // KiemTheMobile#318: tốc độ mất máu của quái ở trận theo đội gần nhất (HuntGoal::party > 1), thắng hay bị dừng; 0 khi chưa có trận nào đủ
     // hunt_probe_ms. Quái chết sớm hơn thì tính trên cả trận. Nhận một trận theo đội mới thì về 0, để không lấy nhầm số của trận trước.
     [[nodiscard]] virtual double team_rate() const { return 0; }
+    // KiemTheMobile#387: máu mỗi giây do riêng mình gây ra (45014) vào quái không thường (MonsterSpawn::ordinary sai, hoặc trùm phụ bản) ở trận gần
+    // nhất đủ hunt_probe_ms, một mình hay theo đội, thắng hay thua. 0: chưa đo. Không lấy số từ lúc train.
+    [[nodiscard]] virtual double boss_rate() const { return 0; }
     // KiemTheMobile#331. Thân mặc định cho Hunter giả của test.
     [[nodiscard]] virtual HuntTally tally() const { return {}; }
     // Contract trang-bi-theo-cap: đã đánh mục tiêu hiện tại bao lâu (now_ms trừ lúc server nhận đòn đầu tiên vào mục
@@ -312,6 +318,8 @@ struct OutfitSignals {
     // Đang có hoạt động dừng vì quái quá sức. Khi đó Outfitter còn việc nâng đồ làm được (maxed sai, ví dụ vừa kiếm đủ tiền) cũng mở lượt.
     bool power_wanted = false;
     std::int64_t craft_silver = 0;   // KiemTheMobile#331: Crafter::silver_short
+    // KiemTheMobile#380: có hẹn với đội hoặc đang ở đội tự lập. Khi đó supplies_short cũng đúng; cờ này để biết không được bỏ đi ghép Huyền Tinh.
+    bool appointment = false;
 };
 class Outfitter : public Capability {
 public:
@@ -337,9 +345,21 @@ public:
     // KiemTheMobile#298: con quái hoạt động này đang phải dừng vì quá sức; nullopt khi không có. Có giá trị suốt lúc đang nâng sức mạnh và lúc
     // đã để con đó lại, tới khi được đánh lại hoặc nhiệm vụ xong. Thân mặc định cho hoạt động không săn quái.
     [[nodiscard]] virtual std::optional<TooStrong> power_need() const { return {}; }
+    // ----- Trí nhớ qua lần khởi động lại (KiemTheMobile#363) -----
+    // Phần của hoạt động này trong Brain::memory, cùng luật: rỗng khi không có gì để nhớ, chỉ đổi khi điều cần nhớ đổi. Hoạt động tự chọn định
+    // dạng, bắt đầu bằng số phiên bản. Thân mặc định cho hoạt động không cần nhớ.
+    [[nodiscard]] virtual std::string memory() const { return {}; }
+    // Nhận lại văn bản memory() đã trả ở lần chạy trước, sau set_behavior_config, trước ready và tick đầu tiên. false: không đọc được
+    // (hỏng, thiếu, phiên bản lạ) và không đổi gì trong hoạt động. Không gửi gói, không ném lỗi.
+    [[nodiscard]] virtual bool recall(const std::string& saved, const GameIo& io) { (void)saved; (void)io; return false; }
     // KiemTheMobile#318: hoạt động có hẹn với đội ở nhịp này: đang trong đội nó lập, hoặc đang giờ hẹn mà nó cần đi. Bộ não cho nó chạy trước mọi
     // hoạt động khác, bất kể activity_order, vì đồng đội chỉ chờ có hạn. true thì ready cũng true. Thân mặc định: không bao giờ có hẹn.
     [[nodiscard]] virtual bool meeting(const GameIo& io) const { (void)io; return false; }
+    // KiemTheMobile#363: hẹn đang có (meeting đúng) chỉ là đi giúp đội người khác, bot không cần chuyến đó cho việc của mình.
+    [[nodiscard]] virtual bool helping(const GameIo& io) const { (void)io; return false; }
+    // KiemTheMobile#363: đang đánh dở một mình một con mà bỏ đi là mất công đã đánh. Bộ não giữ hoạt động này, việc khác chờ, kể cả hẹn đi giúp
+    // (helping); chỉ hẹn mà bot cần cho việc của mình (meeting đúng, helping sai) được cắt ngang. true thì ready cũng true.
+    [[nodiscard]] virtual bool unfinished(const GameIo& io) const { (void)io; return false; }
 };
 
 } // namespace ktmbot::gameplay

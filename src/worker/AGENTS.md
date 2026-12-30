@@ -398,3 +398,19 @@ Tiêu chí xong: `tests/reconcile_criteria_test.cpp` ở gốc (CTest `reconcile
 - Kho lỗi đúng lúc phiên kết thúc: worker ghi `worker-error where=session-end` vào nhật ký của bot và chạy tiếp; ý định còn
   treo thì lần bật lại sau đối chiếu.
 - Test: `tests/resume_after_disconnect_test.cpp` ở gốc (CTest `resume_after_disconnect`), Mover và bộ não thật.
+
+## Trí nhớ qua lần khởi động lại (contract KiemTheMobile#363)
+
+Bộ não có vài điều phải nhớ qua lần khởi động lại (`src/gameplay/quest/AGENTS.md`, mục cùng tên). Worker chuyển giữa bộ não và kho, không hiểu nội dung:
+`Brain::memory`, `Brain::recall` (`game_io.hpp`), `Store::memory`, `Store::put_memory` (`store.hpp`).
+
+- **Đọc:** một lần mỗi lần bật bot, khi đã online, sau khi đối chiếu thao tác treo và trước `tick` đầu tiên. Chưa lưu gì thì vẫn gọi `recall` với bản rỗng.
+- **Chưa đọc được thì chưa chơi:** kho bận hay đọc lỗi thì bot đứng trong game, chưa `tick`, nhịp sau đọc lại. Chưa đọc xong thì không bao giờ ghi, để không đè bản cũ
+  bằng bản rỗng.
+- **Ghi:** mỗi giây so `memory()` với bản đã lưu, chỉ ghi phần đã đổi; phần không còn thì ghi rỗng để xóa. Không đổi thì không chạm kho.
+- **Lúc dừng bot:** ghi lần cuối trước khi trả lease. Kho bận thì bỏ qua, không chờ. Tiến trình chết đột ngột thì mất nhiều nhất khoảng một giây cuối.
+- **Ghi không được:** bot vẫn chơi, lần sau ghi lại. Mất lease thì không ghi.
+- **Log:** kho bận theo mục "Kho bận". Lỗi khác: một dòng `brain-memory=FAIL bot=<id> reason=<lý do>` cho mỗi đợt lỗi, tới lần đọc hay ghi được kế tiếp.
+- Người đang điều khiển thì bộ não trả bản lúc giao, nên worker không cần luật riêng.
+
+Tiêu chí xong: phần cùng tên trong `tests/store_busy_criteria_test.cpp` ở gốc.

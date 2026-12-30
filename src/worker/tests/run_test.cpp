@@ -85,6 +85,8 @@ struct FakeStore : c::Store {
     std::optional<c::RunningBehavior> running;
     std::vector<std::pair<std::string, std::string>> running_clears;
     int running_busy = 0;                  // số lần ghi bản đang chạy gặp kho bận (KiemTheMobile#275)
+    std::map<std::string, std::string> memory(const std::string&) override { return {}; }
+    bool put_memory(const std::string&, const c::Lease&, const std::string&, const std::string&) override { return true; }
     void put_running_behavior(const c::RunningBehavior& r) override {
         if (running_busy > 0) { --running_busy; throw c::StoreBusy("database is locked"); }
         g_log.push_back("running-put"); running = r;
@@ -636,7 +638,7 @@ struct BehaviorDir {
     explicit BehaviorDir(const std::string& name)
         : dir(fs::temp_directory_path() / ("ktmbot-worker-" + name + "-" + std::to_string(::getpid()))) {
         fs::remove_all(dir);
-        put("behavior.schema.json", R"({"x-version": 20, "type": "object", "additionalProperties": false,
+        put("behavior.schema.json", R"({"x-version": 22, "type": "object", "additionalProperties": false,
   "x-groups": [{"id": "a", "label": "A"}],
   "properties": {"n": {"type": "integer", "x-group": "a", "x-kind": "behavior", "x-label": "Số", "description": "Số.",
                        "minimum": 0, "maximum": 50},

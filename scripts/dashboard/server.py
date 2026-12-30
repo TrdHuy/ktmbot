@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Web dashboard for ktmbot processes. Standard library only; see README.md."""
+import agents
 import behavior
+import board
 import argparse
 import client_release
 import hmac
@@ -28,7 +30,12 @@ from collector import BOT_ID, JOURNAL_KINDS, Runs, TRACE_DOWNLOAD, xml_names, xm
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
           '/style.css': ('style.css', 'text/css'), '/skills.js': ('skills.js', 'text/javascript'),
-          '/client': ('client.html', 'text/html'), '/client.js': ('client.js', 'text/javascript')}
+          '/client': ('client.html', 'text/html'), '/client.js': ('client.js', 'text/javascript'),
+          '/agents': ('agents.html', 'text/html'), '/agents.js': ('agents.js', 'text/javascript'),
+          '/agents.css': ('agents.css', 'text/css'), '/agents-sw.js': ('agents-sw.js', 'text/javascript')}
+# Trang agent gọi thẳng GitHub để approve, nên token của Owner không đi qua dashboard.
+AGENTS_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.github.com; worker-src 'self'; "
+              "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 DOWNLOAD_STALL = 120    # giây chờ mỗi khối 64 KiB khi tải APK; máy tester chậm hoặc chập chờn vẫn tải tiếp được
 
 
@@ -71,6 +78,7 @@ class App:
         self.web_commit = web_client.build_commit(place(folder)) if folder else None
         self.web_status = base / web_client.STATUS_FILE
         self.releases = client_release.from_config(path)
+        self.agents = agents.from_config(path)
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
         names = lambda key, tag, attribute: xml_names(place(spec[key]) if spec.get(key) else None, tag, attribute)
         self.names = {'tasks': names('tasks_file', 'Task', 'Title'), 'maps': names('maps_file', 'Map', 'Name'),
@@ -253,6 +261,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             pass
         return peer
+
+    def is_owner(self):
+        return agents.is_owner(self.app.agents.spec, self.headers, self.client_address, self.server.server_address[1], self.address())
 
     def reply(self, code, body, kind='application/json', headers=()):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
@@ -496,10 +507,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.client_releases()
         if url.path in STATIC:
             name, kind = STATIC[url.path]
-            return self.reply(200, (Path(__file__).parent / 'static' / name).read_bytes(), kind)
+            return self.reply(200, (Path(__file__).parent / 'static' / name).read_bytes(), kind,
+                              headers=[('Content-Security-Policy', AGENTS_CSP)] if url.path == '/agents' else ())
         if url.path == '/api/session':
             return self.reply(200, {'form': self.app.form})
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == '/api/agents':
+            return self.reply(200, {'configured': True, **self.app.agents.state(self.is_owner())} if self.app.agents else {'configured': False})
+        if url.path == '/api/agents/events' and self.app.agents:
+            return self.reply(200, self.app.agents.events(query.get('kinds', '').split(',')))
         if url.path == '/api/journal-file':
             name, data = self.app.journal_download(query)
             return self.reply(200, data, 'text/plain', headers=[('Content-Disposition', f'attachment; filename="{name}"')])
@@ -530,6 +546,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {'error': 'Phiên không hợp lệ, hãy tải lại trang'})
         target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'bot', 'scope', 'action', 'on', 'patch', 'audit', 'intent', 'actor', 'note')
                           if k in body).encode('unicode_escape').decode()
+        if url.path.startswith('/api/agents/') and self.app.agents:
+            if origin is None or not self.is_owner():
+                self.audit(f'{url.path} by={self.address()} refused: không phải thiết bị của Owner')
+                return self.reply(403, {'error': 'Chỉ thiết bị của Owner, mở qua địa chỉ HTTPS của Tailscale, mới làm được việc này'})
+            try:
+                result = self.app.agents.post(url.path, body)
+            except board.Refusal as error:
+                raise Refused(str(error))
+            self.audit(f"{url.path} by={self.address()} {'unknown' if result is None else 'ok'}")
+            return self.reply(404, {'error': 'Không có lệnh này'}) if result is None else self.reply(200, result)
         try:
             result = self.app.post(url.path, body, self.address())
         except Refused as error:
@@ -561,6 +587,8 @@ def serve(config):
     for name in (signal.SIGTERM, signal.SIGINT):
         signal.signal(name, lambda *_: stop.set())
     servers = start(app)
+    if app.agents:
+        app.agents.start()
     print('dashboard-ready', ' '.join(f"{'https' if (h, p) in app.tls_listen else 'http'}://{h}:{p}/" for h, p in app.listen), flush=True)
     stop.wait()
     for server in servers:

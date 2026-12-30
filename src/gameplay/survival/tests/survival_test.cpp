@@ -32,7 +32,7 @@ static s::Schema schema(){
         {"c2_g_client_revive","int",{}},{"c2_g_sprite_change_action","int int int int long",{}},{"cs_spr_use_goods","int *int",{}},{"g2_c_show_revive_frame","text bool",{}},
         {"sprite_life_change_data","int int int int int int int",{}},
         {"monster_realive_data","int int int int int int int int",{}},
-        {"scmap_change","int int int int int int int uint",{}}});
+        {"scmap_change","int int int int int int int uint",{}},{"g2_c_move_speed_changed","int int",{}}});
     check(bool(out),"schema thử");return *out;
 }
 static c::ItemDef medicine(int id,int buff,std::vector<c::ItemEffect> effects){
@@ -325,7 +325,7 @@ int main(){try{
                   "biên nhận ghi lý do và nguồn đối chiếu");
             check(log.str().find("combat-potion=RECONCILED")!=std::string::npos&&log.str().find("FAIL")==std::string::npos,"log RECONCILED, không FAIL");
             const auto before=std::count(b.w.sent.begin(),b.w.sent.end(),160);
-            for(int i=0;i<20&&std::count(b.w.sent.begin(),b.w.sent.end(),160)==before;++i){b.w.ping();b.w.tick(*b.sv,1000);}
+            for(int i=0;i<20&&std::count(b.w.sent.begin(),b.w.sent.end(),160)==before;++i){b.w.serve(*b.sv);b.w.tick(*b.sv,1000);}
             check(std::count(b.w.sent.begin(),b.w.sent.end(),160)>before,"máu vẫn dưới ngưỡng: survival tính lại và uống tiếp");
         }
     }
@@ -357,7 +357,7 @@ int main(){try{
                   "biên nhận ghi lý do và nguồn đối chiếu");
             check(log.str().find("kind=food consumed=")!=std::string::npos&&log.str().find("FAIL")==std::string::npos,"log RECONCILED, không FAIL");
             const auto before=std::count(b.w.sent.begin(),b.w.sent.end(),160);
-            for(int i=0;i<30;++i){b.w.ping();b.w.tick(*b.sv,1000);}
+            for(int i=0;i<30;++i){b.w.serve(*b.sv);b.w.tick(*b.sv,1000);}
             const auto after=std::count(b.w.sent.begin(),b.w.sent.end(),160);
             check(eaten?after==before:after>before,eaten?"đã có buff: không ăn thêm":"chưa ăn: survival tính lại và ăn lại");
         }
@@ -450,6 +450,135 @@ int main(){try{
         check(!can(h),"chỉ mua khi săn mà đang không săn: lúc này không mua");
         h.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});
         check(can(h),"đang săn: mua được");
+    }
+    // Tiêu chí của contract nơi hồi sinh do server chọn (KiemTheMobile#381). NewbieVillages chỉ có thôn 6; điểm đã lưu nằm ở thôn 5.
+    const auto dead=[](int map){auto b=std::make_unique<Bot>(map,0);b->d->add_map(5).type="village";b->revive_frame();b->w.tick(*b->sv);
+        check(b->sent(50011),"chết thì gửi về thành");return b;};
+    const auto revived=[](Bot& b,I x,I y,I role=17){b.message(119,"monster_realive_data",{{1,{role}},{2,{x}},{3,{y}},{4,{I(0)}},{5,{I(12)}},
+        {6,{I(100)}},{7,{I(20)}},{8,{I(20)}}});};
+    const auto speed=[](Bot& b,I role=17){b.message(45019,"g2_c_move_speed_changed",{{1,{role}},{2,{I(12)}}});};
+    const auto moved=[](Bot& b,I map,I x,I y){b.message(123,"scmap_change",{{1,{I(17)}},{2,{I(-1)}},{3,{map}},{4,{x}},{5,{y}},{6,{I(0)}},{7,{I(-1)}}});};
+    const auto entered=[](Bot& b){return b.w.with([&](c::GameIo& io){return b.sv->region_entered(io);});};
+    const auto closed=[](Bot& b,const std::string& place){return b.w.finished.size()==1&&b.w.finished[0].first==c::RequestPhase::confirmed&&
+        b.w.finished[0].second.find(place)!=std::string::npos&&b.w.tick(*b.sv)!=c::TickResult::failed&&!b.sv->needs_control();};
+    {   // Về điểm đã lưu, không có trong NewbieVillages. 162 tới muộn hơn 119 một nhịp vẫn chờ, không coi là đã xong.
+        const auto b=dead(38);revived(*b,1580,2260);
+        check(b->w.tick(*b->sv)!=c::TickResult::failed&&b->w.finished.empty(),"mới có 119: chưa biết có đổi map không, chờ");
+        b->text(162,"17:5:1580:2260:0:0");speed(*b);
+        check(b->w.tick(*b->sv)!=c::TickResult::failed&&b->sent(123),"server đưa về thôn 5: trả lời 123");
+        moved(*b,5,1580,2260);const auto entry=b->sv->region_entry();
+        check(entry&&entry->destination_map==5&&entry->cause=="revive"&&entered(*b),"vào thôn 5: đúng lần hồi sinh đang chờ");
+        check(closed(*b,";to-map=5;to-x=1580;to-y=2260;"),"xác nhận, nhật ký ghi nơi về thật");
+    }
+    for(const auto& [map,x,y]:{std::tuple{5,1580,2260},std::tuple{6,7800,3400}}){   // sống lại tại map đang đứng: điểm đã lưu; server cũ
+        const auto b=dead(map);revived(*b,x,y);speed(*b,18);b->w.tick(*b->sv);
+        check(b->w.finished.empty(),"tốc độ của người khác không nói gì về mình");
+        speed(*b);b->w.tick(*b->sv);
+        check(closed(*b,";to-map="+std::to_string(map)+";to-x="+std::to_string(x)+";")&&!b->sent(123)&&!b->sv->region_entry(),"sống lại tại chỗ: không đổi map");
+    }
+    {   // Gói của người khác không phải của mình: bỏ qua, vẫn về thôn 5 được.
+        const auto b=dead(38);revived(*b,1,1,18);b->text(162,"18:6:7800:3400:0:0");
+        check(b->w.tick(*b->sv)!=c::TickResult::failed&&!b->sent(123)&&b->w.finished.empty(),"gói của người khác: bỏ qua");
+        revived(*b,1580,2260);b->text(162,"17:5:1580:2260:0:0");
+        check(b->w.tick(*b->sv)!=c::TickResult::failed&&b->sent(123),"gói của mình tới sau vẫn nhận");
+    }
+    // Gói không khớp nhau: dừng như trước, không trả lời đổi map.
+    const auto refused=[&](const char* why,const auto& packets){const auto b=dead(38);packets(*b);
+        check(b->w.tick(*b->sv)==c::TickResult::failed&&!b->sent(123)&&b->w.finished.back().first==c::RequestPhase::indeterminate,why);};
+    refused("162 trước 119",[&](Bot& b){b.text(162,"17:5:1580:2260:0:0");});
+    refused("119 hai lần",[&](Bot& b){revived(b,1580,2260);revived(b,1580,2260);});
+    refused("162 hai lần",[&](Bot& b){revived(b,1580,2260);b.text(162,"17:5:1580:2260:0:0");b.text(162,"17:5:1580:2260:0:0");});
+    for(const auto* text:{"17:999:1580:2260:0:0","17:5:1581:2260:0:0","17:5:1580:2261:0:0","17:38:1580:2260:0:0","17:5:1580:2260:1:0","17:5:1580:2260:0:1"})
+        refused(text,[&](Bot& b){revived(b,1580,2260);b.text(162,text);});   // map lạ, tọa độ khác, chính map đang đứng, hướng khác, cờ khác
+    for(const auto& [map,x]:{std::pair{6,1580},std::pair{5,1581}}){
+        const auto b=dead(38);revived(*b,1580,2260);b->text(162,"17:5:1580:2260:0:0");b->w.tick(*b->sv);moved(*b,map,x,2260);
+        check(!entered(*b)&&b->w.tick(*b->sv)==c::TickResult::failed,"123 khác nơi 162 đã báo: dừng");
+    }
+    const auto running=[](Bot& b){return b.w.tick(*b.sv)!=c::TickResult::failed;};
+    const auto to5=[&](Bot& b,const std::string& why){   // từ 162 tới lúc vào thôn 5
+        b.text(162,"17:5:1580:2260:0:0");
+        check(running(b)&&b.sent(123),why+": vẫn trả lời đổi map");
+        moved(b,5,1580,2260);check(entered(b)&&closed(b,";to-map=5;to-x=1580;to-y=2260;"),why+": xác nhận ở thôn 5");
+    };
+    {   // Buff hết hạn (luồng khác của server) cũng gửi 45019. Tới trước 119: không tính.
+        const auto b=dead(38);speed(*b);revived(*b,1580,2260);
+        for(int i=0;i<3;++i)check(running(*b)&&b->w.finished.empty(),"45019 trước 119 không nói server đã làm xong");
+        to5(*b,"45019 trước 119");
+    }
+    {   // Chen giữa 119 và 162, bộ não ra quyết định đúng lúc đó: chưa kết luận là sống lại tại chỗ.
+        const auto b=dead(38);revived(*b,1580,2260);speed(*b);
+        check(b->w.tick(*b->sv,1)!=c::TickResult::failed&&b->w.finished.empty()&&b->sv->needs_control(),"45019 của buff giữa 119 và 162: còn chờ");
+        speed(*b);check(b->w.tick(*b->sv,100)!=c::TickResult::failed&&b->w.finished.empty(),"thêm 45019 vẫn chờ");
+        to5(*b,"45019 giữa 119 và 162");
+    }
+    {   // Đường truyền đứng sau 45019: đồng hồ chạy nhưng chưa có gói nào mới, 162 có thể còn trên đường.
+        const auto b=dead(38);revived(*b,1580,2260);speed(*b);
+        b->w.quiet=true;for(int i=0;i<2;++i)check(running(*b)&&b->w.finished.empty(),"chưa nghe thêm gì từ server: còn chờ");
+        b->w.quiet=false;to5(*b,"162 tới sau lúc đường truyền đứng");
+    }
+    {   // 162 tới muộn, không có 45019: chờ trong reply_ms, vẫn đổi map.
+        const auto b=dead(38);revived(*b,1580,2260);
+        for(int i=0;i<3;++i)check(running(*b)&&b->w.finished.empty()&&b->sv->needs_control(),"chưa có 162: chờ");
+        to5(*b,"162 muộn");
+    }
+    {   // Mất 45019 (server được bỏ gói này khi nghẽn): hết reply_ms thì đóng để bộ não đối chiếu theo máu, chơi tiếp, không hồi sinh lại.
+        const auto b=dead(5);revived(*b,1580,2260);
+        for(int i=0;i<6;++i)check(running(*b),"mất 45019: không dừng");
+        check(b->w.finished.size()==1&&b->w.finished[0].first==c::RequestPhase::indeterminate&&!b->sv->needs_control(),"hết reply_ms: thôi chờ");
+        check(std::count(b->w.sent.begin(),b->w.sent.end(),50011)==1&&!b->sent(123),"đang sống: không hồi sinh lại");
+    }
+    for(const bool concluded:{true,false}){   // Chết lại ngay sau khi sống tại chỗ, sau và trước lúc kịp kết luận.
+        const auto b=dead(5);revived(*b,1580,2260);speed(*b);
+        if(concluded)check(running(*b)&&closed(*b,";to-map=5;"),"sống lại tại chỗ");
+        b->w.receiver.world.character.role.set(16,I(0));b->revive_frame();
+        for(int i=0;i<8&&std::count(b->w.sent.begin(),b->w.sent.end(),50011)<2;++i)check(running(*b),"chết lại không làm bot dừng");
+        check(std::count(b->w.sent.begin(),b->w.sent.end(),50011)==2,"chết lại thì hồi sinh lại");
+        if(!concluded)check(b->w.finished[0].first==c::RequestPhase::indeterminate,"lần trước không được xác nhận khi đang chết");
+        const auto n=b->w.finished.size();
+        revived(*b,1580,2260);speed(*b);
+        check(running(*b)&&b->w.finished.size()==n+1&&b->w.finished.back().first==c::RequestPhase::confirmed&&running(*b)&&!b->sv->needs_control(),"lần sau xác nhận bình thường");
+    }
+    {   // Dòng log để kiểm trên server thật ghi nơi về.
+        const auto b=dead(5);revived(*b,1580,2260);speed(*b);
+        std::ostringstream log;auto* out=std::cout.rdbuf(log.rdbuf());const bool ok=running(*b);std::cout.rdbuf(out);
+        check(ok&&log.str().find("main-recovery=CONFIRMED kind=town-revive role=17 generation=3 map=5 x=1580 y=2260\n")!=std::string::npos,"log nơi về: "+log.str());
+    }
+    {   // KiemTheMobile#380: mua hụt vì túi hết ô, rồi có ô ngay ở map có bán thì mua luôn, không chờ supply_retry_ms.
+        struct Trip {
+            Bot b;
+            Trip(int map,int used):b(map,100,R"("potion":false,"supply_only_when_hunting":false)"){
+                auto& role=b.w.receiver.world.character.role;std::erase_if(role.fields,[](const auto& f){return f.first==25;});
+                role.fields.emplace_back(25,s::Value{I(3)});b.buyer.result=c::TickResult::idle;bag(used);b.w.tick(*b.sv);
+                check(b.buyer.goals.size()==1,"mua hụt lần đầu");
+            }
+            void bag(int used){std::vector<s::Object> rows;for(int i=0;i<used;++i)rows.push_back(bag_row(9100+i,777,1));b.w.receiver.world.goods.storage.replace(0,rows);}
+            std::size_t tries(int n=3){while(n--)b.w.tick(*b.sv);return b.buyer.goals.size();}
+            bool can(){return b.w.with([&](c::GameIo& io){return b.sv->can_restock(io);});}
+        };
+        Trip t(6,3);check(t.tries()==1&&!t.can(),"túi vẫn đầy: chờ");
+        t.bag(2);check(t.can(),"có ô: can_restock đúng ngay");check(t.tries(2)==2,"có ô, đang ở chỗ bán: mua luôn, một lần");
+        check(t.tries()==2&&!t.can(),"lần này hỏng dù có ô: chờ supply_retry_ms");
+        Trip other(6,2);other.bag(1);check(other.tries()==1,"hỏng vì lý do khác: chờ như cũ");
+        Trip far(38,3);far.bag(2);check(far.tries()==1&&!far.can(),"map không bán thức ăn: chờ như cũ");
+        Trip done(6,3);done.b.buyer.result=c::TickResult::done;done.bag(2);
+        check(done.tries()==2,"mua lại sớm chỉ một lần cho mỗi lần hỏng, kể cả khi lần đó mua được");
+        Trip twice(6,3);twice.bag(2);twice.b.buyer.result=c::TickResult::working;twice.b.w.tick(*twice.b.sv);
+        twice.bag(3);twice.b.buyer.result=c::TickResult::idle;check(twice.tries()==2,"túi lại đầy đúng lúc mua lại: vẫn là một lần hỏng mới");
+        twice.bag(2);check(twice.tries()==3,"lần hỏng mới vì túi đầy: có ô thì được một lần nữa");
+    }
+    {   // KiemTheMobile#380: thôn 6 bán đắt hơn thôn 5. Hụt vì túi đầy rồi có ô ngay ở 6 thì mua ở 6, không đi sang 5 và không chờ.
+        // Món yếu trong túi không che được món đang thiếu, nên can_restock và lúc mua thật nói cùng một điều.
+        Bot b(6,100,R"("potion":false,"supply_only_when_hunting":false)");
+        b.d->shop={{6,6782,201,201,821,129,60,"bound_silver"},{5,6700,200,200,820,129,50,"bound_silver"}};
+        auto& role=b.w.receiver.world.character.role;std::erase_if(role.fields,[](const auto& f){return f.first==25;});role.fields.emplace_back(25,s::Value{I(2)});
+        const auto bag=[&](bool full){std::vector<s::Object> rows{bag_row(9000,128,9)};if(full)rows.push_back(bag_row(9001,777,1));b.w.receiver.world.goods.storage.replace(0,rows);};
+        const auto ask=[&](bool can){return b.w.with([&](c::GameIo& io){return can?b.sv->can_restock(io):b.sv->supplies_short(io);});};
+        bag(true);b.buyer.result=c::TickResult::idle;b.w.tick(*b.sv);b.w.tick(*b.sv);
+        check(b.buyer.goals.size()==1&&b.buyer.goals[0].offer.map==5&&!ask(true),"lần đầu tới chỗ rẻ nhất, túi đầy: hụt");
+        bag(false);check(ask(false)&&ask(true),"có ô ở map có bán: thiếu, và mua được ngay");
+        b.w.tick(*b.sv);b.w.tick(*b.sv);
+        check(b.buyer.goals.size()==2&&b.buyer.goals[1].offer.map==6&&b.buyer.goals[1].offer.npc==6782&&b.buyer.goals[1].count==5&&
+              b.buyer.goals[1].max_spend==300,"mua đủ suất ở map đang đứng, theo giá ở đó");
     }
     std::cout<<"gameplay-survival=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-survival=FAIL "<<e.what()<<"\n";return 1;}}

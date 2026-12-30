@@ -41,7 +41,7 @@
     // ----- Quái quá sức thì nâng sức mạnh rồi mới đánh (KiemTheMobile#298, AGENTS.md mục cùng tên) -----
     // Một luật cho chính tuyến và Nghĩa Quân; #308 dùng lại cho trường hợp bot chết. Tiêu chí xong: tests/too_strong_criteria_test.cpp.
 
-    // Con quái một nhiệm vụ đang phải dừng. Hoạt động nhớ theo nhiệm vụ, chỉ trong phiên.
+    // Con quái một nhiệm vụ đang phải dừng. Hoạt động nhớ theo nhiệm vụ, qua cả lần khởi động lại (AGENTS.md, "Trí nhớ qua lần khởi động lại").
     struct GivenUp {
         TooStrong fight;                 // lần Hunter từ chối gần nhất
         std::vector<PowerMark> tried;    // mọi tình trạng sức mạnh đã bị từ chối, kể cả lần gần nhất
@@ -56,7 +56,8 @@
     };
     // Tốc độ dự kiến với đúng con đó khi tốc độ chung nay là rate. Con đó đã đo được thì sửa theo nó: fight.rate > 0 thì nhân tỉ lệ
     // fight.rate / fight.usual; fight.rate <= 0 (quái hồi nhanh) thì trừ đúng phần chênh fight.usual - fight.rate. Chưa có
-    // fight.usual, hoặc why = forecast, thì lấy thẳng rate.
+    // fight.usual, hoặc why = forecast, thì lấy thẳng rate. Hải Tặc cũng dùng hàm này cho trận đã thua (AGENTS.md, "Tính sức theo trận
+    // đã thua", KiemTheMobile#363).
     [[nodiscard]] double expected_rate(const TooStrong& fight, double rate);
     // Xét theo thứ tự:
     //  1. !now.maxed: upgrade.

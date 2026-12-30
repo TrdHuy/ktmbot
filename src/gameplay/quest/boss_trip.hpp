@@ -29,6 +29,14 @@ public:
     BossTrip(const Ports& ports,std::shared_ptr<const contracts::GameData> data,const PowerWall& wall,Host host);
     void configure(std::shared_ptr<const contracts::BehaviorConfig> config){config_=std::move(config);skip_slot_=never;}
     void set_power(const PowerState& power){power_=power;}
+    // Trí nhớ qua lần khởi động lại.
+    void save(Saver& out)const{out<<losses_.size();for(const auto& [id,l]:losses_){out<<id<<l.size<<l.levels;quest::save(out,l.mark);}}
+    [[nodiscard]] static bool load(Loader& in,std::map<int,TeamLoss>& out){
+        for(auto n=in.count();n--&&in.ok();){int id=0;TeamLoss l;in>>id>>l.size>>l.levels;quest::load(in,l.mark);out[id]=std::move(l);}
+        return in.ok();
+    }
+    void restore(std::map<int,TeamLoss> losses){losses_=std::move(losses);}
+    [[nodiscard]] bool helping()const{return active()?trip_.helper:!wall_.shelved();}   // Activity::helping, khi meeting đúng
     [[nodiscard]] bool active()const{return trip_.gathering||trip_.formed;}
     [[nodiscard]] bool leaving()const{return leaving_;}
     [[nodiscard]] bool fighting()const{return fight_.has_value();}
@@ -80,6 +88,7 @@ private:
         std::set<int> ahead;                    // trùm mà đội trưởng nhường giữa trận dù đội đang hạ kịp: không phải thua
         std::set<std::int64_t> spent;           // các con đã đánh dở: thành viên không vào lại khi máu nó còn đang giảm
         std::vector<Cast> casts;                // chiêu của đội trưởng trong kSettledMs gần nhất, tính từ sau trận trước của mình
+        std::map<std::int64_t,std::vector<Cast>> mates;   // như casts, của từng đồng đội: đội trưởng xem ai còn đánh con khác
         std::uint64_t ended_at=0;               // lúc trận trước của mình xong
         std::set<int> felled;                   // trùm đội đã hạ trong lượt đội trưởng này mà nhiệm vụ chỉ cần một con
     };
@@ -95,11 +104,16 @@ private:
     [[nodiscard]] bool losing(std::int64_t actor,std::uint64_t now)const;   // đang có người đánh
     [[nodiscard]] bool quiet(const Mob& mob,std::uint64_t now)const;        // chắc là không ai đánh
     [[nodiscard]] std::optional<Mob> pick(const World& world,int monster,std::uint64_t now)const;   // con đội trưởng nhắm
-    void note_cast(const ktmcore::session::WorldEvent& ev,std::int64_t me,std::uint64_t now);
+    void note_cast(const ktmcore::session::WorldEvent& ev,const World& world,std::int64_t me,std::uint64_t now);
     [[nodiscard]] static bool faces(const Cast& cast,contracts::Point mob);
+    // Các con đang mất máu từ lúc loạt chiêu này ra, ở cạnh người ra chiêu.
+    [[nodiscard]] std::vector<std::pair<int,Mob>> struck(const World& world,const std::vector<Cast>& casts,std::uint64_t now)const;
+    // Chỉ giữ con nằm trước mặt nhiều chiêu nhất; trả số chiêu đó.
+    static std::ptrdiff_t aimed(std::vector<std::pair<int,Mob>>& mobs,const std::vector<Cast>& casts);
+    [[nodiscard]] bool elsewhere(const World& world,std::int64_t mate,std::int64_t boss,std::uint64_t now)const;   // đang đánh con khác
     [[nodiscard]] std::vector<std::pair<int,Mob>> leader_mobs(const World& world,std::uint64_t now);   // mã quái, con: đội trưởng đang đánh
     [[nodiscard]] bool leader_moved_on(const World& world,const Fight& f,std::uint64_t now);
-    void ended(std::uint64_t now){trip_.casts.clear();trip_.ended_at=now;}
+    void ended(std::uint64_t now){trip_.casts.clear();trip_.mates.clear();trip_.ended_at=now;}
     [[nodiscard]] double pace_of(const Fight& f,std::uint64_t now)const;    // tốc độ mất máu của trận; 0: chưa đo được
     [[nodiscard]] Leader leader_of(const GameIo& io,const SquadView& squad)const;
     [[nodiscard]] double own_rate(const TooStrong& fight)const;
@@ -143,8 +157,8 @@ private:
     std::uint64_t skip_slot_=never;
     std::string reason_;
     mutable std::uint64_t now_=0;
+    std::map<int,TeamLoss> losses_;   // nhớ qua lần khởi động lại (KiemTheMobile#363)
     // Nhớ trong phiên.
-    std::map<int,TeamLoss> losses_;
     std::map<int,std::string> lost_words_;
     std::vector<HelpSpan> helps_;
 };

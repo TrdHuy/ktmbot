@@ -299,39 +299,71 @@ Hành vi:
 Khi thua: **thua một lần là phải đổi hướng, không bao giờ đánh lại y như cũ.** Nhớ theo từng nhiệm vụ, xóa khi trả xong hoặc có
 nhiệm vụ khác.
 
-- **Trận** bắt đầu ở đòn đầu của bot trúng hải tặc của nhiệm vụ (actor có mã `target_id`), hết khi nó chết hoặc bot thua. Đi đường
-  và chờ hồi sinh không tính vào trận.
+- **Trận** bắt đầu ở đòn trúng đầu tiên giữa bot và hải tặc của nhiệm vụ (actor có mã `target_id`), bên nào đánh trước cũng tính. Bot
+  chết sau đó là thua, `why=death`, kể cả khi bot chưa đánh trúng lần nào (KiemTheMobile#363). Đi theo đội thì một người chết chưa phải
+  là thua, xem "Cùng đánh" ở mục "Đi săn theo đội". Trận hết khi hải tặc chết hoặc bot thua. Đi đường và chờ hồi sinh không tính vào trận.
+- Đòn trúng là đòn server báo (45014) có sát thương lớn hơn 0, kể cả sát thương của vòng sáng và chính đòn giết bot. Đòn hụt không
+  tính. `pirate_fight_max_ms` cũng đếm từ đòn này.
 
 | Chuyện xảy ra | Tính là thua | Vì sao |
 |---|---|---|
 | Bot chết giữa trận | Có, `why=death` | Bot không chịu nổi; quay lại y như cũ thì chết tiếp |
 | Trận dài quá `pirate_fight_max_ms` | Có, `why=timeout`; bot gọi `Hunter::stop` | Bot không hạ nổi; đánh thêm cũng vậy |
 | Người khác đánh đòn cuối | Không, log `pirate=STOLEN` | Không nói gì về sức của bot; chờ con sau, vẫn bị `pirate_wait_max_ms` chặn |
-| Bot chết ngoài trận (trên đường, quái khác) | Không | Chưa đánh hải tặc; Sống sót xử lý như thường |
+| Bot chết ngoài trận: chưa có đòn trúng nào giữa hai bên (trên đường, quái khác) | Không | Chưa gặp hải tặc; Sống sót xử lý như thường |
 | Mất kết nối, người vận hành tắt | Không | Không phải kết quả trận |
 
 - Phải nhận ra cái chết trong `observe`, vì lúc chết Sống sót giữ nhịp và hoạt động không được tick.
 - **Sức mạnh đo được** `strength = dps × hp-max`: `dps` là sát thương bot gây lên quái chia cho thời gian giao tranh, lấy trên tối
   đa 5 phút giao tranh gần nhất (hai đòn cách nhau quá 10 giây thì không tính khoảng giữa); `hp-max` là RoleData 17. Hai số nhân
   nhau vì thắng hay thua là so thời gian hạ hải tặc với thời gian sống sót.
+- Khi xét hải tặc, `dps` là số dự kiến theo trận đã thua: mục "Tính sức theo trận đã thua" dưới đây.
 - Thua thì ghi lại `strength`, cấp, máu tối đa, đồ đang mặc, rồi vào **WEAK**: giữ nhiệm vụ, `ready` sai, để hoạt động khác lên cấp
   và Outfitter mua, cường hóa đồ. Có `pirate_party` thì tìm đội trước (mục "Đi săn theo đội").
 - Chỉ đánh lại khi đủ **cả hai**: có ít nhất một thứ đã đổi so với lần thua (cấp, máu tối đa, món đang mặc hoặc cấp cường hóa), và
   `strength` ≥ lần thua có `strength` lớn nhất × (1 + `pirate_stronger_percent` / 100). Điều kiện đầu chặn trường hợp chỉ là số đo
   dao động. Chờ lâu không đủ để đánh lại. Lúc đánh lại ghi `pirate=RETRY` nêu đã đổi gì.
-- **Hết hướng**: ở WEAK liên tục quá `pirate_weak_max_ms` mà chưa đủ mạnh thì vào **STOP**: `ready` sai tới khi có config mới hoặc bật
-  lại bot, `status().reason` ghi rõ để dashboard hiện, và log lại số liệu từng lần thua. Xét việc này trong `observe`, vì hoạt động không sẵn sàng thì
+- **Hết hướng**: ở WEAK liên tục quá `pirate_weak_max_ms` mà chưa đủ mạnh thì vào **STOP**: `ready` sai tới khi một khóa Hải Tặc đổi giá
+  trị, `status().reason` ghi rõ để dashboard hiện, và log lại số liệu từng lần thua. Xét việc này trong `observe`, vì hoạt động không sẵn sàng thì
   bộ não không tick. Không cần trần số lần thua: mỗi lần
   đánh lại đòi mạnh hơn hẳn, nên không thể lặp vô hạn.
-- Config mới xóa tạm thôi, WEAK, STOP và các lần thua đã nhớ. Bộ nhớ này chỉ có trong phiên: bot không tự đăng nhập lại, nên chỉ
-  mất khi người vận hành bật lại bot.
+- Config mới xóa tạm thôi. Chỉ khi một khóa Hải Tặc đổi giá trị thì mới xóa WEAK, STOP và các lần thua đã nhớ. Bật lại bot hay khởi
+  động lại worker không xóa: mục "Trí nhớ qua lần khởi động lại".
+
+#### Tính sức theo trận đã thua (contract KiemTheMobile#363)
+
+Ca thật QA 175, 28/12/2026, `kttcd55374`: farm quái thường khoảng 1100 máu/giây, đánh hải tặc chỉ 116 máu/giây (6171 máu trong 53
+giây). Lấy số farm để đoán trận hải tặc thì bot luôn tưởng mình đủ mạnh.
+
+- **Lúc thua, nhớ hai số:** `dps` của trận (sát thương của riêng bot lên hải tặc chia cho thời gian trận) và `dps` thường ngày đo ngay
+  trước trận. `dps` thường ngày là số ở mục trên nhưng **không gồm đòn vào hải tặc**, và cần ít nhất 60 giây giao tranh.
+- **Lúc xét lại:** `dps` dự kiến = `dps` thường ngày mới × (`dps` trận thua / `dps` thường ngày lúc đó). Lấy tỉ lệ của lần thua gần nhất
+  cùng khoảng cấp nhiệm vụ. Chưa thua lần nào thì dùng thẳng `dps` thường ngày.
+- **Dùng ở mọi chỗ của Hải Tặc cần `dps`:** `strength` khi xét đánh lại, `need_damage`, `need_after_loss`. `strength` của lần thua tính bằng
+  `dps` của chính trận đó. Thua theo đội cũng vậy: mỗi bot dùng phần sát thương của mình.
+- **Tính bằng `expected_rate` của #298** (`contract/quest.hpp`), không viết hàm thứ hai: `rate` là `dps` trận, `usual` là `dps` thường
+  ngày lúc đó, `why` là `defeat` hoặc `limit`.
+
+Khi thiếu số đo:
+
+| Thiếu gì | Làm sao |
+|---|---|
+| Trận ngắn hơn `hunt_probe_ms`, hoặc bot chưa đánh trúng lần nào | Chưa đủ để kết luận: coi `dps` trận bằng `dps` thường ngày (tỉ lệ 1), như #308 |
+| Có `dps` trận, chưa có `dps` thường ngày lúc thua | Số thường ngày đo được đầu tiên sau trận làm "lúc đó" |
+| Thiếu cả hai | Số thường ngày đo được đầu tiên sau trận làm cả hai |
+| Lúc xét lại chưa có `dps` thường ngày | Dùng `dps` của trận thua; cũng không có thì chưa đánh lại một mình |
+
+Tiêu chí xong: phần `KTMBOT_PIRATE_RULES_CRITERIA` trong `tests/pirate_criteria_test.cpp`. Vài ca cũ trong file đó lấy số đo của trận làm sức
+thường ngày; PR cài đặt sửa các ca đó cho khớp mục này.
+
+#### Log và khóa
 
 Log (mỗi dòng một sự kiện, khóa cố định để thống kê):
 
 - `pirate=ACCEPT task= db= left=<N>`, `pirate=TURNIN task=`, `pirate=PASS task= left= exp=`, `pirate=CANCEL task= reason=`,
   `pirate=PAUSE reason= until=`, `pirate=BLOCKED reason=`, `pirate=STOLEN task= monster=`.
 - `pirate=WIN` và `pirate=LOSE` có cùng số liệu của trận: `task= monster= level= hp-max= gear=<mã món>+<cấp cường hóa>,...
-  strength= seconds= dealt= dps= taken= taken-max= taken-other= boss-hp-start= boss-hp-left=`; `LOSE` thêm `why= attempt=<n>`. `dealt` là tổng sát thương bot gây lên hải tặc, `taken` là hải tặc gây lên bot, `taken-max` là đòn nặng
+  strength= seconds= dealt= dps=<thường ngày> fight-dps=<của trận> taken= taken-max= taken-other= boss-hp-start= boss-hp-left=`; `LOSE` thêm `why= attempt=<n>`. `dealt` là tổng sát thương bot gây lên hải tặc, `taken` là hải tặc gây lên bot, `taken-max` là đòn nặng
   nhất, `taken-other` là quái khác gây lên bot; lấy từ kết quả đòn server gửi (45014).
 - `pirate=WEAK task= strength= need=`, `pirate=RETRY task= attempt= changed=<tên>:<cũ>><mới>,... strength=<cũ>><mới>`.
 - `pirate=STOP reason=no-option task= monster= losses=<n>`, kèm một dòng `pirate=LOSS-HISTORY` cho mỗi lần thua (cùng số liệu `LOSE`).
@@ -360,12 +392,16 @@ Server xử lý đội (`c0f5a92`):
 Một mình hay theo đội:
 
 - `need_damage = ceil(max_hp / (dps × pirate_fight_goal_ms / 1000))`. `max_hp` là `MonsterSpawn::max_hp` của hải tặc: nhiệm vụ đang giữ,
-  hoặc lớn nhất trong các nhiệm vụ hợp cấp khi chưa nhận. `dps` như phần "Khi thua", cần ít nhất 60 giây giao tranh. Thiếu
+  hoặc lớn nhất trong các nhiệm vụ hợp cấp khi chưa nhận. `dps` như phần "Khi thua", đã sửa theo trận đã thua nếu có; cần ít nhất 60 giây giao tranh. Thiếu
   một trong hai số thì chưa kết luận: `need_damage = 1`.
 - `need_after_loss`: 1 khi chưa thua nhiệm vụ nào cùng khoảng cấp. Đã thua thì là số `n` nhỏ nhất, lớn hơn số người của lần thua gần
   nhất, mà `dps × n × (n × hp-max)` đủ mức `pirate_stronger_percent` so với `strength` lớn nhất đã thua. Nếu bản thân đã mạnh hơn
   đủ mức với đúng số người cũ thì giữ số người cũ.
-- `need = max(need_damage, need_after_loss)`: 1 thì đánh một mình; 2–6 thì tìm đội; trên 6 thì WEAK, làm việc khác để mạnh lên.
+- `need = max(need_damage, need_after_loss)`: 1 thì đánh một mình; 2–6 thì tìm đội.
+- **`need` trên 6:** chưa thua lần nào với đủ 6 người (cùng khoảng cấp) thì coi là 6, gọi đủ 6 và thử. Đã thua với đủ 6 thì WEAK, trừ khi
+  `need_after_loss` tính lại còn 6 trở xuống, tức là đã mạnh lên đủ mức; khi đó lại coi là 6 và thử thêm một lần. Như vậy mỗi mức sức mạnh chỉ thử
+  đủ 6 người một lần, không đánh lại y như cũ.
+- `need` là số của riêng từng bot, tính như thể ai cũng mạnh bằng mình. Trong đội chỉ `need` của đội trưởng được dùng, xem "Đội trưởng quyết số người".
 - Thua một mình thì tìm đội ngay ở giờ hẹn kế tiếp. Trong lúc chưa tới giờ hẹn hoặc không đủ người, hoạt động khác vẫn chạy nên
   bot vẫn lên cấp và nâng đồ. Mạnh lên đủ để `need` về 1 thì lại đánh một mình.
 
@@ -376,37 +412,72 @@ Gặp nhau, không cần bot nào biết bot nào:
 2. **Chỗ hẹn:** NPC nhận nhiệm vụ ở map có mã nhỏ nhất trong các chỗ đặt mà cấp vào được và cho lập, mời, vào đội. Ai cũng tính ra
    cùng chỗ.
 3. Tới nơi thì đọc số lượt còn lại trước; hết lượt thì tạm thôi, không vào đội. Còn lượt thì `squad.gather` với khoảng cấp của
-   nhiệm vụ và `need`.
-4. **Đủ người** (`view().complete`): còn giữ nhiệm vụ Hải Tặc cũ thì hủy (mất 1 lượt, tính vào `pirate_cancel_max`), vì server không cho
-   đội nhận khi có người đang giữ. Không được phép hủy thì không tìm đội từ đầu. Chỉ hủy khi đội đã đủ, để không mất lượt vô ích.
-5. Đội trưởng chờ `reply_ms` rồi bấm nhận; hỏng thì thử lại mỗi `social_retry_ms`. Thành viên không bấm, chờ gói 125.
-6. Hết `pirate_party_wait_ms` chưa đủ người: `squad.leave()`, chờ mốc sau. Đủ người mà hết thêm một `pirate_party_wait_ms` chưa nhận được
+   nhiệm vụ và `need = 2`: ai tới cũng vào đội, không đòi trước số người của riêng mình.
+4. **Đủ người** (`view().complete`) và đã có đội trưởng nhận dẫn: còn giữ nhiệm vụ Hải Tặc cũ thì hủy (mất 1 lượt, tính vào `pirate_cancel_max`), vì server không cho
+   đội nhận khi có người đang giữ. Không được phép hủy thì không tìm đội từ đầu. Chỉ hủy khi đội đã đủ, và nửa `reply_ms`
+   liền không ai rời, không đổi đội trưởng, để không mất lượt vô ích.
+5. Đội trưởng nhận dẫn chờ `reply_ms` kể từ lúc cầm đội trưởng rồi bấm nhận; hỏng thì thử lại mỗi `social_retry_ms`. Thành viên không bấm, chờ gói 125.
+6. Hết `pirate_party_wait_ms` mà vẫn một mình: `squad.leave()`, chờ mốc sau. Đủ người mà hết thêm một `pirate_party_wait_ms` chưa nhận được
    nhiệm vụ cũng vậy (có người không đủ điều kiện).
+
+##### Đội trưởng quyết số người (contract KiemTheMobile#363)
+
+QA 175, 29/12/2026, 10:17:48: bốn bot vào một đội, cộng lại khoảng 1.417 máu/giây theo số từng bot tự đo. Hai bot tính cần 2 người, hai bot tính cần 5. Hai bot
+sau tự bỏ về, đội tan trong ba giây. Ba bot đã thắng ba trận liền lúc 06:17–06:45 với khoảng 1.314 tới 1.668 máu/giây.
+
+Bot chỉ thấy cấp, map, chỗ đứng, máu của đồng đội. Server không gửi sát thương của họ và bot không nói chuyện riêng với nhau, nên không ai cộng được sức cả
+đội trước trận. Vì vậy chỉ cần **một** người thấy đủ thì cả đội đi, và người đó phải cầm đội trưởng để người khác biết mà theo.
+
+- **Chỉ đội trưởng so số người với `need` của mình.** Thành viên không tự bỏ về vì thiếu người; chỉ rời khi còn một mình, hoặc vì lý do khác ở mục "Giải tán".
+- **Đội trưởng thấy đủ:** giữ đội trưởng, nhận nhiệm vụ như bước 5. Đứng yên không nhường chính là dấu hiệu cho đồng đội hủy nhiệm vụ cũ.
+- **Đội trưởng thấy thiếu:** nhường ngay bằng `squad.promote(next_leader)`, cùng thứ tự với đội hạ trùm. Người mới tự xét như trên. Mỗi bot chỉ được từ chối một
+  lần trong một chuyến; đội trưởng quay lại người đã từ chối thì người đó rời đội (`nobody-leads`), đội tan dần, không ai hủy nhiệm vụ. Phải nhường xong
+  trong nửa `reply_ms`; map không cho đổi đội trưởng hoặc không nhường được thì rời đội (`cannot-hand-over`), server tự đưa người khác lên.
+- **Giữa đường bớt người, đội trưởng đổi:** đội trưởng lúc đó xét lại với số người còn lại, đủ thì đi tiếp, thiếu thì nhường như trên. Đang trong trận thì đánh nốt.
+- **Không trái luật "thua một lần là đổi hướng":** cả đội thua thì ai cũng nhớ và ai cũng tính cần đông hơn, nên đúng đội đó gặp lại thì không ai nhận dẫn. Bot vừa thua
+  vẫn được theo đội trưởng chưa thua, vì đội đã khác.
 
 Cùng đánh:
 
-- Mỗi bot tự đi tới map (Mover) và tự đánh (Hunter), không cần đi theo nhau. Tới gần thì dừng ở ngoài tầm đuổi 600 của hải tặc.
+- Mỗi bot tự đi tới map (Mover) và tự đánh (Hunter), không cần đi theo nhau. Tới gần thì dừng ở ngoài vùng trận đánh.
+  Vùng trận đánh là tầm đuổi của chính con hải tặc (`GameData::seek_range`, KiemTheMobile#322), không dưới 600 vì đội trưởng đứng đánh xa tới chừng đó.
+  Chỗ chờ cách nó thêm 200 tới 600, nhưng không quá 1500 để còn tính là có mặt.
 - Bắt đầu khi mọi thành viên đang online đã có mặt (cùng map, còn sống, cách chỗ xuất hiện ≤ 1500 theo 50023). Hết
-  `pirate_rally_ms` thì đánh nếu số người có mặt ≥ `need`, không thì giải tán, giữ nhiệm vụ.
+  `pirate_rally_ms` mà còn thiếu mặt thì đội trưởng quyết: số người có mặt ≥ `need` của mình thì đánh; thiếu thì nhường, một mình thì giải tán, giữ nhiệm vụ.
+  Thành viên không vào trước: thấy đội trưởng đã vào trong vùng trận đánh mới vào. Chờ như vậy thêm quá `pirate_wait_max_ms` thì giải tán.
 - **Một người chết mà đội còn người đánh:** chưa phải thua, log `pirate=DOWN`; hồi sinh rồi quay lại, vẫn là trận đó. Hải tặc chết lúc
   nó chưa về kịp thì nó không được tính: log `pirate=MISSED`, nhiệm vụ còn giữ, xử lý như bước 4 ở lần gom đội sau.
-- **Rớt mạng hoặc rời đội:** server bỏ người đó khỏi đội. Còn ≥ `need` người thì đánh tiếp, thiếu thì đánh nốt trận đang dở rồi giải tán.
+- **Rớt mạng hoặc rời đội:** server bỏ người đó khỏi đội. Trận đang dở thì đánh nốt; sau đó đội trưởng xét lại như mục trên.
 - **Tụt lại hoặc bận việc khác:** không chờ quá `pirate_rally_ms`; bot đang bận thì không tới giờ hẹn, không ai chờ nó.
 - **Đội thua** khi trận đã bắt đầu, hải tặc còn sống mà không thành viên nào còn sống trong 2000 quanh nó suốt 10 giây (hai lần
   50023): `why=wipe`; hoặc quá `pirate_fight_max_ms`. Mỗi bot tự ghi `strength = dps × n × tổng hp-max của đội`.
 - Đội thua một lần thì giải tán. Lần sau `need_after_loss` tăng, tức là phải thêm người, hoặc cả nhóm phải mạnh hơn. `pirate=RETRY` ghi
   cả `size:<cũ>><mới>`. Đã 6 người mà chưa mạnh hơn thì WEAK, rồi STOP như phần "Khi thua".
 
+##### Hết bình giữa chuyến Hải Tặc (contract KiemTheMobile#363)
+
+QA 175, 29/12/2026, 07:23–07:24: hải tặc còn khoảng 461.500 máu thì hai bot cùng bỏ đi mua bình. Cả hai ghi `MISSED`, hủy nhiệm vụ, mất lượt.
+
+- **Ở trong đội Hải Tặc thì theo đúng luật của đội hạ trùm** (mục "Một chuyến đi", đoạn "Tiền"): mua đủ trước giờ hẹn; còn thức ăn trong túi hoặc còn hiệu ứng thức ăn
+  thì không bỏ đi mua vì hết bình; hết sạch thức ăn thì đi mua như thường. Đánh một mình thì giữ như cũ: đi mua rồi quay lại.
+- **Đi mua thật rồi thì quay lại đánh tiếp trận đó.** Từ lúc Buyer bận tới lúc quay lại, bot không kết luận gì về trận: không `MISSED`, không `LOSE`, không hủy, số liệu
+  trận giữ nguyên. Về tới bãi thì gặp nhau như bước "Bắt đầu" ở trên rồi đánh tiếp.
+- Về tới bãi mà hết `pirate_rally_ms` vẫn không có đồng đội nào ở map đó thì mới là `MISSED`.
+
 Giải tán (`squad.leave()`, mỗi bot tự rời) khi: hết `pirate_party_outing_ms` và không còn trận hay nhiệm vụ chờ trả; hết lượt hoặc đạt
-`pirate_max_per_day`; đội thua; còn ít hơn `need`; `set_active(false)` hay config tắt. Trả xong mà còn giờ, còn lượt thì cả đội ở lại chỗ
+`pirate_max_per_day`; đội thua; còn một mình; không ai nhận dẫn; `set_active(false)` hay config tắt. Trả xong mà còn giờ, còn lượt thì cả đội ở lại chỗ
 hẹn nhận nhiệm vụ tiếp.
 
 Log thêm: `pirate=SEEK need= need-damage= need-loss= dps= max-hp= until=`, `pirate=SQUAD size= leader= levels=`,
-`pirate=RALLY present= size=`, `pirate=DOWN`, `pirate=MISSED`, `pirate=DISBAND reason=`. `WIN`, `LOSE` có thêm `size=`.
+`pirate=HANDOVER to= need= size=`, `pirate=RALLY present= size=`, `pirate=DOWN`, `pirate=MISSED`, `pirate=DISBAND reason=`. `WIN`, `LOSE` có thêm `size=`.
 
 Cài đặt: Hunter đứng yên ngoài map đích và nêu lý do suốt 10 giây thì coi như không có đường (`pirate_unfit`). Hải tặc biến mất ngay
-cạnh bot 10 giây mà không thấy lúc nó chết thì cũng là `STOLEN`, ghi `evidence=gone`. Thua khi chưa đo được `dps` (chưa đủ hai đòn) thì
-lấy số đo đầu tiên có được sau đó làm mức đã thua.
+cạnh bot 10 giây mà không thấy lúc nó chết thì cũng là `STOLEN`, ghi `evidence=gone`. Thua khi thiếu
+số đo thì theo bảng ở mục "Tính sức theo trận đã thua".
+
+Cài đặt trận và sức (KiemTheMobile#363): `Fight`, `Loss`, `Power` ở `pirate_fight.hpp`; mọi chỗ cần `dps` gọi `expected_dps` trong `pirate.cpp`. Cả đội chết thì
+trận tính tới lúc người cuối ngã, không gồm 10 giây chờ kết luận. Đang chờ nhau mà hải tặc giết một người thì ghi `DOWN`, không phải thua. Bot trúng
+đòn rồi sống sót sang map khác quá 10 giây thì bỏ trận dở, để chết ở đó không bị tính là thua hải tặc.
 
 Cài đặt tới được hay không (KiemTheMobile#363): chỗ tập hợp và `Hunter::hunt` cùng dùng bãi của `GameData::spawns`, đã là chỗ hải tặc hiện ra thật
 (`libs/gametypes/src/AGENTS.md`, "Chỗ quái không thường hiện ra"). Không bãi nào đánh được thì không đi tập hợp mà về hủy ngay lúc nhận. Hunter
@@ -416,8 +487,8 @@ tầm đuổi của mọi chỗ, nếu có chỗ đứng như vậy. QA 175, 29/
 Cài đặt số lượt khi đi theo đội (KiemTheMobile#363): server chỉ trừ lượt lúc hủy và lúc trả, không trừ lúc nhận, nên N đọc ở NPC còn gồm cả lượt của
 nhiệm vụ đang giữ. Hủy để nhận chung cần `N - 1` > 0 (và còn trong `pirate_max_per_day`). Không đủ thì bot không vào đội, giữ nhiệm vụ, `ready` sai
 trừ khi `need` là 1, và không tạm thôi. Bot nhớ N nên khi đang giữ nhiệm vụ, các giờ hẹn sau trong ngày không tới hỏi lại; không giữ nhiệm vụ thì
-vẫn xét lại theo `pirate_recheck_ms`. Sang ngày theo giờ máy chủ (`SCClientHeart`, gói 23) thì quên N và số lần đã hủy. Đội vừa đủ người thì chờ `reply_ms / 2` không ai rời mới hủy, để người thấy đội chưa
-đủ cho mình rời trước. QA 175, 29/12/2026: hủy nhiệm vụ cuối xong mới thấy hết lượt, đội tan.
+vẫn xét lại theo `pirate_recheck_ms`. Sang ngày theo giờ máy chủ (`SCClientHeart`, gói 23) thì quên N và số lần đã hủy. Đội vừa đủ người thì chờ `reply_ms / 2` không ai rời mới hủy, để người không đi tiếp
+được rời trước. QA 175, 29/12/2026: hủy nhiệm vụ cuối xong mới thấy hết lượt, đội tan.
 
 Cài đặt so với lần thua: "đã đổi" chỉ tính thứ bot giữ được. RoleData 17 gộp cả phần cộng tạm của ngựa đang cưỡi và buff, nên lúc thua bot nhớ
 tình trạng tạm thời ở đòn gần nhất (đang cưỡi hay không, các buff). Máu tối đa chỉ là "đã đổi" khi đo lại đúng trong tình trạng đó mà cao hơn;
@@ -425,13 +496,26 @@ tình trạng tạm thời ở đòn gần nhất (đang cưỡi hay không, cá
 cưỡi. QA 175, 28/12/2026: lên ngựa thêm 600 máu, bot tưởng mạnh lên nên đánh lại và thua y như cũ (KiemTheMobile#363). Gói đủ tiến độ có
 thể tới trước gói đòn cuối; đòn đó không mở trận mới, nên `pirate=WIN` ghi một lần với `boss-hp-left` là máu còn trước đòn cuối.
 
-Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_quest_pirate_criteria`).
+Tiêu chí xong: `tests/pirate_criteria_test.cpp` (CTest `module_gameplay_quest_pirate_criteria`). Các mục "Đội trưởng quyết số người", "`need` trên 6", "Hết bình giữa
+chuyến Hải Tặc", "Đánh dở một mình": ca trong file đó, `../tests/boss_party_test.cpp` và `../tests/boss_party_sim_test.cpp`, luôn chạy.
 
 Cài đặt đi săn theo đội: đang giữ nhiệm vụ đã bắt đầu đánh một mình thì đánh cho xong, không đổi sang tìm đội giữa chừng vì số đo dao
 động. Bị tắt khi còn trong đội thì `status().busy` tới lúc rời đội xong. Bot không thấy trận kết thúc (chết, hồi sinh ở map khác, đồng đội
 cũng không còn ở map đó 10 giây) thì là `MISSED`; đồng đội rời đội ngay sau đó thì tính là đội đã thua, vì không được đánh lại y như cũ.
 Từ lúc vào đội tới lúc xong chuyến hoặc giải tán, `meeting(io)` đúng, nên việc đứng trước trong `activity_order` phải chờ (KiemTheMobile#363). Lúc còn đi tới
-chỗ hẹn hoặc đánh một mình thì vẫn theo `activity_order`.
+chỗ hẹn thì vẫn theo `activity_order`.
+
+##### Đánh dở một mình (contract KiemTheMobile#363)
+
+Từ lúc bot đánh trúng hải tặc của nhiệm vụ khi đi một mình, `unfinished(io)` đúng và mọi hoạt động khác phải chờ: Nghĩa Quân, chính tuyến thường, hẹn đi giúp đội hạ trùm.
+Sống sót, nhặt đồ, mua bình và thức ăn vẫn làm như thường.
+
+- **Ngoại lệ duy nhất:** bot đang kẹt trùm chính tuyến tới giờ hẹn thì bỏ dở để đi (`meeting` đúng, `helping` sai). Bỏ dở không tính là thua, không hủy nhiệm vụ; xong chuyến
+  thì quay lại đánh tiếp.
+- **Hết dở** khi: thắng, thua, mất công (`STOLEN`), nhiệm vụ không còn; quay lại đúng chỗ mà không thấy hải tặc 10 giây; hoặc rời map quá `pirate_wait_max_ms`. Hết dở thì theo
+  `activity_order` như trước.
+- `pirate_fight_max_ms` vẫn áp dụng, nên không giữ bot mãi.
+- Vì sao chưa đủ: chỗ chặn "không bỏ dở con đang đánh" của bot đi giúp dùng `Hunter::fight_ms`, mà hàm này luôn trả 0 khi đánh hải tặc.
 
 ## Quái quá sức thì nâng sức mạnh rồi mới đánh (contract KiemTheMobile#298)
 
@@ -467,7 +551,7 @@ Khi nào đánh lại con đã để lại:
 - Chờ lâu không phải là lý do.
 
 `ready()` sai khi `retry` là `upgrade` hoặc `shelve`. Vì hoạt động không được tick lúc đó, việc xét lại nằm trong `ready()` và `set_power`. Nhiệm vụ xong hoặc đổi nhiệm vụ thì
-xóa `GivenUp`. Bộ nhớ chỉ có trong phiên; bật lại bot thì bot đánh thử lại một lần rồi mới để lại.
+xóa `GivenUp`. Bật lại bot hay khởi động lại worker không xóa: mục "Trí nhớ qua lần khởi động lại".
 
 Nghĩa Quân: tới `shelve` thì xử lý như nhiệm vụ không làm được (`army_unfit`, `army_cancel_max`). Hải Tặc: không đổi.
 
@@ -502,7 +586,7 @@ Thế nào là thua ở `combat/AGENTS.md`, mục "Bot chết là thua". Sau đ�
 4. **Không phải vậy, hoặc đã dùng lượt đó**: `shelve`. Bot làm hoạt động khác, hết thì farm. Chỉ quay lại khi `PowerMark` đã đổi: lên cấp, đổi món, cường hóa hoặc học chiêu. Mỗi
    tình trạng sức mạnh đánh một lần, nên chết nữa thì lại phải mạnh hơn nữa. Không giới hạn chênh lệch cấp.
 
-Bot tắt rồi bật lại thì quên, đánh thử một lần rồi mới để lại, như luật trên. Nghĩa Quân cũng theo mục này: tới `shelve` thì xử lý theo `army_unfit`.
+Bot tắt rồi bật lại vẫn nhớ con đã để lại (mục "Trí nhớ qua lần khởi động lại"); riêng Nghĩa Quân thì quên. Nghĩa Quân cũng theo mục này: tới `shelve` thì xử lý theo `army_unfit`.
 
 Câu cho người đọc khi `why = defeat`:
 
@@ -560,7 +644,8 @@ Server xử lý (`gameserver-306` `56475a6`):
 
 - Bot đã qua nhiệm vụ vẫn đi giúp, vì server không cấm. Bot chưa tới nhiệm vụ đó cũng đi giúp được, nhưng không được tính trước.
 - Bot kẹt trùm mà đi cùng đội thì vừa giúp vừa chờ tới lượt mình: không tính vào mức giúp.
-- Bot không kẹt trùm nào thì chỉ giúp tối đa `boss_party_help_ms` trong 24 giờ gần nhất (`may_help`). Trong mức đó, giúp đội đứng trước việc của mình. Hết mức thì đánh
+- Bot không kẹt trùm nào thì chỉ giúp tối đa `boss_party_help_ms` trong 24 giờ gần nhất (`may_help`). Trong mức đó, giúp đội đứng trước việc của mình,
+  trừ khi đang đánh dở hải tặc một mình (mục "Đánh dở một mình"). `helping(io)` đúng khi `meeting(io)` đúng mà bot không kẹt trùm nào. Hết mức thì đánh
   nốt trận đang dở rồi rời đội. Bộ nhớ chỉ có trong phiên.
 
 ### Một chuyến đi
@@ -573,9 +658,11 @@ Server xử lý (`gameserver-306` `56475a6`):
 2. **Thành viên** gọi `Ports::escort` mỗi nhịp. Không tự làm chính tuyến của mình, trừ trả nhiệm vụ vừa xong khi NPC ở cùng map và đội trưởng còn cách không quá 1500.
 3. **Chờ nhau:** đội trưởng đứng cạnh trùm chờ mọi người đang online cùng map, còn sống, cách trùm không quá `kTeamReach`. Quá `pirate_rally_ms` thì đánh nếu số người
    có mặt vẫn đủ theo `may_lead`, không thì nhường lượt.
+   Người đang ra chiêu vào con khác thì chưa tính là có mặt, đội trưởng chờ người đó. "Đang" là có ra chiêu trong 10 giây gần nhất. Đội trưởng nhận ra bằng đúng
+   cách thành viên nhận ra đội trưởng đang đánh con nào (bước 4), nhưng xét mọi quái đang thấy, không chỉ quái nhiệm vụ. Không rõ đang đánh con nào thì vẫn tính là có mặt.
 4. **Đánh:** đội trưởng ra đòn trước, `HuntGoal::party` là số người có mặt, `trial = true`. Trùm máu chưa đầy mà nhìn 10 giây không thấy giảm thì vẫn đánh. Vì sao: trùm
    bị đánh dở không hồi máu, chờ nó đầy thì đội trưởng chờ mãi.
-   Thành viên chỉ vào khi máu con đó đang giảm (có lần giảm trong 10 giây gần nhất) và đội trưởng đứng cách nó không quá 600 (`leader_target`). Vì sao: chỉ xét máu chưa
+   Thành viên chỉ vào khi máu con đó đang giảm (có lần giảm trong 10 giây gần nhất) và đội trưởng đứng cách nó không quá 600 (`leader_target`; đây là cỡ tầm chiêu, không phải tầm đuổi của trùm, nên không đổi theo KiemTheMobile#322). Vì sao: chỉ xét máu chưa
    đầy thì thành viên xông vào trước đội trưởng.
    Cách bot biết đội trưởng đang đánh con nào: gói 45010 (ra chiêu) gửi cho mọi người đứng gần, có chỗ đứng và hướng quay, không có mục tiêu. Con được chọn phải mất máu từ
    lúc đội trưởng ra chiêu và nằm trước mặt anh ta. Con đội vừa hạ trong lượt này xếp sau, trừ khi nhiệm vụ của nó cần nhiều con hoặc nhặt đồ. Vì sao: đòn lan làm trùm bên
@@ -619,9 +706,10 @@ Mỗi bot tự rời (`squad.leave()`) khi một trong các điều sau đúng, 
 Rời xong thì `meeting` sai, bot chọn lại việc theo `activity_order` như trước.
 
 **Với Hải Tặc:** hai giờ hẹn không chồng nhau, vì schema đã buộc `pirate_party_every_ms` lớn hơn hai lần `pirate_party_wait_ms`. Đang trong chuyến nào thì đi hết chuyến đó,
-bỏ qua giờ hẹn kia. Hai hoạt động có hai `Squad` riêng, nên không ai rời nhầm đội của bên kia.
+bỏ qua giờ hẹn kia. Đánh hải tặc một mình không phải là chuyến đi cùng đội: mục "Đánh dở một mình". Hai hoạt động có hai `Squad` riêng, nên không ai rời nhầm đội của bên kia.
 
 **Tiền:** không tiêu đồng. Trong chuyến, `power_need()` trống nên không mở lượt đi mua đồ; bình và thức ăn vẫn mua theo Sống sót trước khi tới chỗ hẹn.
+Mua đủ trước giờ hẹn. Trong chuyến, còn thức ăn trong túi hoặc còn hiệu ứng thức ăn thì không bỏ đi mua vì hết bình máu; hết sạch thức ăn thì đi mua như thường.
 
 ### Dashboard và log
 
@@ -650,7 +738,73 @@ main-party=DISBAND reason=outing|over|alone|help-limit|config
 
 Tiêu chí xong: `../tests/boss_party_sim_test.cpp` (ba bot với chính tuyến, Hunter, Squad, Follower thật trên một server giả) và
 `tests/boss_party_criteria_test.cpp` (`module_gameplay_quest_boss_party`), có cả ca `STOLEN`, `MISSED`, `DOWN`, có người rời đội, hết giờ chuyến đi.
+Luật "đang ra chiêu vào con khác thì chưa có mặt": ca `busy_member` trong `boss_party_sim_test.cpp`, bật bằng `KTMBOT_PIRATE_RULES_CRITERIA`.
 Code: luật thuần ở `boss_party.cpp`, chuyến đi ở `boss_trip.cpp`, nối vào `main_quest.cpp`.
+"Đang ra chiêu vào con khác" là `BossTrip::elsewhere`, dùng chung `struck` và `aimed` với `leader_mobs`. "Không bỏ đi mua" là `SupplyBuyer` trong `../brain.cpp`,
+chỉ áp khi ở đội của chính tuyến.
+
+## Trí nhớ qua lần khởi động lại (contract KiemTheMobile#363)
+
+Khởi động lại worker, hay tắt rồi bật bot, không được làm bot quên một lần thua. "Thua một lần là phải đổi hướng" tính theo nhân vật, không theo
+lần chạy. Đường đi của dữ liệu ở `src/worker/AGENTS.md`, mục cùng tên; đây là phần của `Activity::memory` và `Activity::recall`.
+
+Hai ca thật trên QA 175, cùng bot `ktt391b118`:
+
+- 28/12/2026 23:55 thua hải tặc 3000. Worker khởi động lại 29/12 10:03. 10:05 bot đánh lại đúng con đó, thua sau 19 giây, log lại ghi `attempt=1`.
+- 29/12/2026 14:49 bot tính cần 3 người từ `dps` thường ngày đo được (294). Các lần thua cũ đã xóa vì vừa trả xong nhiệm vụ. Worker khởi động lại
+  lúc 14:50, bot mất số đo nên coi như một mình đủ sức, nhận nhiệm vụ 6020 rồi chết lúc 15:38. Ca này chỉ nhớ lần thua thì không chặn được.
+
+### Nhớ gì
+
+Chỉ nhớ thứ mà mất đi thì bot lặp lại một lỗi đã biết:
+
+| Của ai | Nhớ | Mất thì sao |
+|---|---|---|
+| Hải Tặc | Các lần thua: nhiệm vụ, quái, khoảng cấp, số người, cấp, máu, đồ, buff, `strength`, `dps` trận, `dps` thường ngày, máu cả đội, dòng số liệu | Đánh lại y như cũ |
+| Hải Tặc | Đang STOP và lý do | Đánh lại dù đã hết hướng |
+| Hải Tặc | `dps` thường ngày | Tưởng một mình đủ sức |
+| Hải Tặc | Số lượt còn lại, số lần đã hủy, ngày máy chủ của hai số đó | Hủy quá `pirate_cancel_max` trong ngày |
+| Hải Tặc | Nhiệm vụ đang đánh dở một mình | Có `dps` nên đòi tìm đội, bỏ trận đang đánh |
+| Hải Tặc | Giá trị các khóa Hải Tặc lúc ghi | Không biết người đã đổi khóa |
+| Chính tuyến | Con quái đang phải dừng (`GivenUp`), nhiệm vụ của nó, đang nâng, đã để lại hay đang đánh lại, ba khóa của luật 2 phút | Đánh lại y như cũ |
+| Chính tuyến | Lần đội hạ trùm thua theo từng quái (`TeamLoss`) | Cả đội đánh lại y như cũ |
+
+Không nhớ: mục tiêu, đường đi, đội, giờ hẹn, chuyến đang đi, trận đang đánh, tạm thôi, mức giúp `boss_party_help_ms`, câu hiện trên dashboard. Khởi động
+lại thì tính lại từ trạng thái server. **Nghĩa Quân không nhớ gì:** mặc định bot hủy nhiệm vụ quá sức, mất nhớ thì tốn một lần thử.
+
+`dps` thường ngày: nhớ ngay khi đo đủ 60 giây lần đầu, sau đó nhiều nhất 5 phút một lần để ít ghi kho. Khởi động lại thì dùng số đã nhớ cho tới khi đo đủ 60
+giây mới, rồi chỉ dùng số mới.
+
+### Khi đọc lại
+
+- Hải Tặc còn lần thua mà không đi theo đội và không đang đánh dở: vào WEAK, đồng hồ `pirate_weak_max_ms` đếm lại từ đầu. Đang STOP thì vẫn STOP. Lúc xét đánh
+  lại, so với đúng cấp, máu, đồ lúc thua; `attempt` đếm tiếp.
+- Sang ngày mới của máy chủ (gói 23) thì số lượt và số lần hủy tính lại, như khi đang chơi.
+- Chính tuyến: con đã để lại thì xét lại ngay bằng sức mạnh hiện tại, chưa mạnh lên thì để lại tiếp. Đang đánh lại dở thì được đánh lượt đó: trận chưa có kết quả.
+  Không còn giữ nhiệm vụ đó thì quên.
+- `TooStrong::count` về 0, vì Hunter của phiên mới đếm từ 1. `count` 0 vẫn là đang phải dừng.
+
+### Khi nào quên
+
+| Chuyện xảy ra | Quên |
+|---|---|
+| Trả xong nhiệm vụ, có nhiệm vụ khác, thắng trùm | Như luật từng mục ở trên |
+| Đổi giá trị khóa `activity_pirate` hoặc một khóa `pirate_*` | Mọi lần thua, WEAK, STOP của Hải Tặc. `dps`, số lượt, số lần hủy vẫn giữ |
+| Đổi một trong `hunt_max_kill_ms`, `hunt_probe_ms`, `hunt_kill_slack_percent` | Con quái chính tuyến đang phải dừng |
+| Đổi khóa khác | Không quên |
+| Bản mới thêm hoặc bớt khóa | Không quên: khóa chỉ có ở một bên thì bỏ qua |
+| Tắt bật bot, khởi động lại worker, để lâu | Không quên |
+| Đổi phái | Không có luật riêng: lần thua vẫn giữ, `dps` đo lại sau 60 giây. Chính tuyến thấy chiêu đổi thì tự xét lại |
+| Văn bản hỏng, cụt, phiên bản lạ | Bỏ cả văn bản của hoạt động đó, chơi như chưa nhớ gì |
+
+Đổi khóa lúc bot đang chơi hay lúc đang tắt đều như nhau: so giá trị khóa đã nhớ với config đang dùng. Muốn bot thử lại ngay thì tắt rồi bật công tắc Hải Tặc.
+
+### Văn bản
+
+Mỗi hoạt động tự chọn định dạng, bắt đầu bằng số phiên bản. Văn bản bị cắt hay thừa phải nhận ra được. PR đổi định dạng phải đọc được bản liền trước, vì lên
+bản chính là lúc cần nhớ. Không ghi mốc `now_ms`: đồng hồ đó không còn nghĩa sau khi khởi động lại.
+
+Tiêu chí xong: phần cùng tên trong `tests/pirate_criteria_test.cpp`, `tests/too_strong_criteria_test.cpp`, `src/gameplay/tests/boss_party_sim_test.cpp`.
 
 ## Contract dùng
 

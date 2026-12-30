@@ -37,6 +37,11 @@ struct Inner final : c::Brain {
         seen("socket_closed");
         CHECK(old.bot_id == "bot1" && now == 9);
     }
+    std::map<std::string, std::string> memory() const override { seen("memory"); return {{"pirate", "1"}}; }
+    void recall(const std::map<std::string, std::string>& saved, const c::GameIo& io) override {
+        seen("recall");
+        CHECK(io.now_ms == 7 && saved.at("pirate") == "1");
+    }
     void yield_control(bool on) override { seen("yield_control"); CHECK(on); }
     void control_returned(const c::GameIo& io) override { seen("control_returned"); CHECK(io.now_ms == 7); }
 };
@@ -71,6 +76,9 @@ int main() {
     open.request.intent_id = "main-7-1-2237-hunt-cast";
     const auto verdict = brain.judge_intent(open, io);
     CHECK(verdict.phase == P::rejected && verdict.evidence == "id=main-7-1-2237-hunt-cast");
+    CHECK(brain.memory().size() == 1);
+    brain.recall({{"pirate", "1"}}, io);
+    CHECK(calls["memory"] == 1 && calls["recall"] == 1);
     c::SessionIdentity old;
     old.bot_id = "bot1";
     brain.socket_closed(old, 9, finish);

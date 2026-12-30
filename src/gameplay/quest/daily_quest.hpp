@@ -65,6 +65,7 @@ protected:
     [[nodiscard]] const contracts::QuestDef* quest_of(int id)const;
     // Nhiệm vụ loại này đang làm theo gói server (125/139 hoặc RoleData 26). Server chỉ cho giữ một.
     [[nodiscard]] const Active* current()const;
+    void bind(const GameIo& io);   // đọc nhiệm vụ đang giữ của phiên này nếu chưa đọc
     // Cấp nhân vật còn trong khoảng của nhiệm vụ; ngoài khoảng thì server không tính tiến độ (IsTaskValid, ProcessTask.cs:87-97).
     [[nodiscard]] static bool in_level_band(const contracts::QuestDef& q,const GameIo& io){
         const auto level=io.view.server_state->character.role.number(5);
@@ -107,7 +108,6 @@ private:
     };
     static const char* label(Kind k);
     std::string intent(const GameIo& io,const char* op);
-    void bind(const GameIo& io);
     std::vector<contracts::NpcSpot> nearest_first(std::vector<contracts::NpcSpot> all,int map,int level)const;
     TickResult tick_pending(GameIo& io);
     TickResult send(GameIo& io,Pending p,const std::optional<ktmcore::serialization::Frame>& packet,const std::string& before);

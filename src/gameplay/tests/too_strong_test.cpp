@@ -41,6 +41,7 @@ struct Data : c::GameData {
         return out;
     }
     const std::vector<c::Gate>& gates()const override{return all_gates;}
+    std::optional<int> seek_range(int)const override{return 600;}   // KiemTheMobile#322: như dữ liệu server
     std::vector<c::MonsterSpawn> spawns(int)const override{return {};}
     const c::AttackSkill* basic_attack()const override{return &attack;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
@@ -119,7 +120,8 @@ static std::string slurp(const std::filesystem::path& p){std::ifstream in(p,std:
 static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_layer="{}"){
     c::BehaviorSchema schema;std::string error;
     check(c::parse_behavior_schema(slurp(g_config/"behavior.schema.json"),schema,error),"nạp schema: "+error);
-    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},
+    // Tắt nhận quà hằng ngày (#386): ca ở đây đếm từng nhịp, từng gói; phần quà có gifts_brain_test.cpp.
+    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",R"({"gift_claim":false})"},
                                      {"bot:bot","bots/bot.json",bot_layer}};
     auto r=c::merge_behavior(schema,layers);
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
@@ -149,7 +151,8 @@ struct MockCrafter final : g::Crafter {
     c::CapabilityStatus status()const override{return {false,"crafter giả"};}
 };
 // Hoạt động giả: ready và power_need do test đặt; nhớ PowerState bộ não đưa.
-struct Fake { bool ready=true,active=false,busy=false;unsigned ticks=0,powers=0;std::optional<g::TooStrong> need;g::PowerState power; };
+struct Fake { bool ready=true,active=false,busy=false;unsigned ticks=0,powers=0;std::optional<g::TooStrong> need;g::PowerState power;
+              std::string memo,recalled;bool readable=true; };
 struct MockActivity final : g::Activity {
     Fake& n;std::string id_;MockActivity(Fake& f,std::string id):n(f),id_(std::move(id)){}
     const std::string& id()const override{return id_;}
@@ -157,6 +160,8 @@ struct MockActivity final : g::Activity {
     void set_active(bool a)override{n.active=a;}
     void set_power(const g::PowerState& p)override{n.power=p;++n.powers;}
     std::optional<g::TooStrong> power_need()const override{return n.need;}
+    std::string memory()const override{return n.memo;}
+    bool recall(const std::string& saved,const c::GameIo&)override{n.recalled=saved;return n.readable;}
     std::optional<g::ActivityFocus> focus()const override{return g::ActivityFocus{254,c::QuestTarget::kill_monster,0,false,77};}
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig>)override{}
     c::TickResult tick(c::GameIo&)override{++n.ticks;return c::TickResult::working;}
@@ -443,6 +448,36 @@ int main(int argc,char** argv){try{
         }
         check(log.count("main-supply=GIVE-UP item=128 reason=insufficient money")==1&&!std::count(r.commands.begin(),r.commands.end(),128),"tới tiệm hết tiền: bỏ lần mua, ghi lý do, không gửi lệnh mua\n"+log.text.str());
         check(r.army.ticks>=had+100,"mua hụt: quay lại việc đang làm, "+std::to_string(r.army.ticks-had)+"/200 nhịp\n"+log.text.str());
+    }
+    {   // Trí nhớ qua lần khởi động lại (KiemTheMobile#363): mỗi hoạt động một phần; phần hỏng không kéo theo phần khác.
+        using Parts=std::map<std::string,std::string>;
+        Rig r;Log log;check(r.brain->memory().empty(),"không có gì để nhớ");
+        r.army.memo="1 a";r.pirate.memo="1 b";check(r.brain->memory()==Parts{{"army","1 a"},{"pirate","1 b"}},"mỗi hoạt động một phần theo id");
+        const auto recall=[&](const Parts& saved){r.with([&](c::GameIo& io){r.brain->recall(saved,io);return 0;});};
+        r.army.readable=false;recall({{"army","hỏng"},{"pirate","1 b"},{"đã bỏ","1 c"}});
+        check(r.army.recalled=="hỏng"&&r.pirate.recalled=="1 b","đưa đúng phần cho đúng hoạt động, phần lạ thì bỏ qua");
+        check(log.count("brain-memory=IGNORED part=army")==1&&log.count("brain-memory=RECALLED part=pirate")==1,"ghi log từng phần\n"+log.text.str());
+        r.army.readable=true;(void)r.tick();
+        // Người lái: việc người làm không thành trí nhớ của bot. Trả lại thì bộ não nhận đúng bản lúc giao.
+        r.brain->yield_control(true);r.pirate.memo="1 người";
+        check(r.brain->memory()==Parts{{"army","1 a"},{"pirate","1 b"}},"đang giao cho người: giữ bản lúc giao");
+        r.army.recalled.clear();r.pirate.recalled.clear();
+        r.brain->yield_control(false);r.with([&](c::GameIo& io){r.brain->control_returned(io);return 0;});
+        check(r.army.recalled=="1 a"&&r.pirate.recalled=="1 b","nhận lại bản lúc giao");
+        check(r.brain->memory()==Parts{{"army","1 a"},{"pirate","1 b"}},"chưa chơi nhịp nào: worker ghi lúc này vẫn là bản lúc giao");
+        (void)r.tick();check(r.brain->memory()==Parts{{"army","1 a"},{"pirate","1 người"}},"chơi tiếp thì nhớ như thường");
+        // Xin rồi thôi: không mất gì.
+        r.brain->yield_control(true);r.pirate.memo="1 d";r.brain->yield_control(false);(void)r.tick();
+        check(r.brain->memory().at("pirate")=="1 d","thôi nhường: nhớ như thường");
+        // Người xin lái trước lúc worker đọc xong trí nhớ (kho bận): không được coi là chưa nhớ gì, nếu không worker xóa bản đã lưu.
+        Rig e;e.brain->yield_control(true);const Parts saved{{"pirate","1 cũ"}};
+        e.with([&](c::GameIo& io){e.brain->recall(saved,io);return 0;});check(e.brain->memory()==saved,"đang nhường: giữ bản vừa đọc");
+        e.pirate.recalled.clear();e.brain->yield_control(false);e.with([&](c::GameIo& io){e.brain->control_returned(io);return 0;});
+        check(e.pirate.recalled=="1 cũ","trả lại: nhận đúng bản vừa đọc");
+        // Con quái nhớ từ lần chạy trước có count 0: vẫn là đang phải dừng.
+        r.army.need=boss(0);r.army.ready=false;(void)r.tick();(void)r.tick();
+        check(r.outfit.signals.power_wanted&&r.army.power.maxed,"count 0 vẫn là đang phải dừng");
+        r.army.need=boss(1);(void)r.tick();check(r.outfit.signals.power_need==1,"thua mới trong phiên này: số lần tăng");
     }
     std::cout<<"gameplay-too-strong=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-too-strong=FAIL "<<e.what()<<"\n";return 1;}}

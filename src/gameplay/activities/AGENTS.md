@@ -12,6 +12,8 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
+`contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
+
 ## Farm quái (contract KiemTheMobile#331)
 
 Hết hoạt động khác thì bot đi farm (id `train`). Khi nào chọn, khi nào nhường đã chốt ở `src/gameplay/AGENTS.md`, mục "Chỗ dành cho hoạt động
@@ -116,6 +118,158 @@ quái bị để lại thì thêm vế "chờ đủ sức đánh ..." như luậ
 - Bộ não: `train` chỉ chạy khi không hoạt động nào khác sẵn sàng; tắt `activity_train` thì như hôm nay.
 
 Kiểm trên server: một bot cấp 55 farm tới khi nhận ít nhất một bình và uống được.
+
+## Nhận quà hằng ngày (contract KiemTheMobile#386)
+
+Contract: `contract/gifts.hpp`. Bật bằng khóa `gift_claim`. Mã server: GameServer `e485e992`, cây `GameServer/KiemThe` (bản Linux chỉ biên dịch cây này, không
+biên dịch `GameServer/VLTK`).
+
+### Nhận gì
+
+| Trang | Hỏi / nhận | Quà | Trả lời gói nhận |
+|---|---|---|---|
+| `online` | 541 / 542 | Mốc số giây online trong ngày | `role:1:mốc:giây:món,số`; từ chối là `role:-1:...` |
+| `login` | 543 / 544 | Mốc số ngày đăng nhập liền nhau, mỗi mốc một lần trong đời | Như trên, nhưng `-1` luôn là túi thiếu ô; từ chối khác thì **im lặng** |
+| `total` | 553 / 554 | Mốc tổng số ngày đăng nhập, mỗi mốc một lần | `role:mốc:mã`: 1 được, -3 túi thiếu ô, còn lại từ chối |
+| `level` | 634 / 635 | Mốc cấp, mỗi mốc một lần | `mã:mốc`: 1 được, 5 túi thiếu ô, còn lại từ chối |
+
+- Mốc, món và mốc nào đã nhận đều lấy từ gói server trả khi hỏi trang. Không đọc file, không có danh sách trong code.
+- Không bao giờ gửi: 637, 638 (quà nạp), 850, 851 (thẻ tháng), vòng quay, Bách Bảo Rương, 50071 (quà tải game: server giấu nút với người chơi).
+- Trang có trường mở là `false` thì không nhận, kể cả `total`: server không tự kiểm và ktmcore không lọc trang này.
+
+### Khi nào
+
+- Chỉ lúc bộ não rảnh tay (`src/gameplay/AGENTS.md`, mục cùng tên). Không đi đâu, không bỏ việc đang làm, không cần ở thành.
+- Hỏi bốn trang, mỗi lúc một trang, theo thứ tự của `GiftPage`: sau khi vào game và mỗi khi server báo đã sang ngày (gói 833). **Không** dựa vào giờ: trước gói 833
+  server còn từ chối quà của ngày mới.
+- Hỏi lại `online` khi tới mốc kế (`next_online_ms`); hỏi lại `level` khi lên cấp; hỏi lại đúng trang đó sau mỗi lần nhận được.
+- Luôn hỏi trang trước khi nhận, kể cả sau khi vào lại: chưa ai mở trang `total` lần nào thì server trả nhầm là đã nhận.
+- Mỗi lúc một gói nhận. Nhận được quà `online`, `login` thì chờ `kGiftDeliveryMs` rồi mới nhận tiếp, vì món vào túi trễ. Trong lúc chờ bot vẫn làm việc khác.
+
+### Túi, từ chối, im lặng
+
+- Túi còn dưới `kGiftFreeSlots` ô: chưa gửi, chờ. Có đủ ô thì nhận ngay. Không bán hay vứt đồ để lấy chỗ; việc dọn túi theo `sell_free_slots` như cũ.
+- Server nói túi thiếu ô dù bot đếm đủ: chờ tới khi số ô trống **tăng** so với lúc đó.
+- Bị từ chối, hoặc quá `reply_ms` không có trả lời: thôi trang đó tới gói 833 kế tiếp hoặc lần vào game sau. Các trang khác vẫn nhận. Hỏi trang mà không có trả lời thì
+  cũng vậy.
+- Đang chờ trả lời một gói nhận mà bot chết, bị đánh (máu tụt) hoặc đổi map: bỏ chờ ngay trong nhịp đó, đóng ý định `rejected`, để bot kịp hồi sinh, uống bình. Chờ
+  `reply_ms`, hỏi lại trang đó, rồi mới nhận: server đã trao thì trang ghi đã nhận, nên không nhận trùng. Bỏ chờ kiểu này không tính là bị từ chối hay im lặng. Đang chết
+  thì không gửi gì.
+- Không quà nào làm bot đăng xuất, vào lại, hay `failed`.
+
+### Nhớ qua lần khởi động lại
+
+Server nhớ mốc đã nhận, nên bot không lưu gì (`memory()` trống) và hỏi lại trang khi vào game. Ý định `gift.claim`, `before_state` là `page=;id=`; hỏi trang là chỉ đọc nên không
+ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi hỏi lại trang: server đã trao thì trang ghi đã nhận, chưa trao thì nhận lại.
+
+### Log và dashboard
+
+- `gift=GOT page= id= item= count=` mỗi lần nhận được.
+- `gift=STATE page= claimed= total= wait=time|bag|refused|silent|closed|none next_ms=` mỗi trang một dòng, chỉ khi có đổi.
+- Chỉ khi `wait=bag`, cuối dòng có thêm `free= need=`: số ô trống bot đếm, và số ô phải có thì mới gửi. `need` là `kGiftFreeSlots`; server nói thiếu ô dù bot đếm đủ thì
+  là số ô lúc đó cộng 1.
+- Vẫn `wait=bag` mà chỉ `free`, `need` đổi: ghi lại khi dòng trước của trang đó đã cách ít nhất `kGiftBagLogMs`. `wait` đổi thì ghi ngay.
+- Dashboard dựng từ đây câu cho người đọc, ví dụ "Quà online 2/4, chờ thêm 9 phút" hoặc "Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)".
+
+### Tiêu chí xong
+
+`tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`: chạy ở mọi lần build
+(PR cài đặt đã bỏ cờ `KTMBOT_GIFT_CRITERIA`). PR cài đặt viết thêm `tests/gifts_test.cpp` và `gameplay/tests/gifts_brain_test.cpp`. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
+
+## Tiêu Dao Cốc (contract KiemTheMobile#387)
+
+Đã cài đặt: hoạt động ở `xoyo.cpp`, các hàm thuần của contract ở `xoyo_rules.cpp`. Hoạt động id `xoyo`, mặc định tắt (`activity_xoyo`).
+
+**Phạm vi:** chỉ độ dễ, 13 ải đều là giết quái. Chưa làm: độ trung bình, khó, ải cơ quan, đốt lửa trại. Không làm: ải bẫy (config không có), thưởng tháng (server đang tắt), tiệm danh vọng.
+
+**Server làm gì** (`CopySceneEvents/XoYo/`, `KT_CopyScenes/XoYo.xml`; số ở đây chỉ để đối chiếu, bot đọc `GameData::xoyo()`): Triệu Khản (3237) ở Biện Kinh đưa tới phòng báo danh, map 341. Đội
+trưởng chọn độ khó ở Triệu Khản (3238). Cần cấp 50, cả đội cùng map, còn lượt (2 lượt mỗi ngày); một người thiếu là cả đội không vào. Một lượt 5 ải, server chọn ngẫu
+nhiên. Thua một ải vẫn sang ải sau. Đã vào thì không ra được tới hết lượt.
+
+### Khi nào đi
+
+`ready` đúng khi đủ mọi điều sau. Thiếu điều nào thì `status().reason` nói rõ điều đó để dashboard hiện.
+
+1. Có `GameData::xoyo()`, đọc được NPC, lựa chọn và giờ mở. Đang trong giờ mở theo giờ máy chủ (gói nhịp tim). Đủ cấp. Không ở đội nào khác.
+2. `xoyo_round_left` với số lượt và số ải đã qua hôm nay.
+3. Đã đo sức: `Hunter::boss_rate` khác 0. Chưa có thì dùng số đã nhớ. Vẫn không có thì không đi, lý do "chưa đo được sức đánh trùm". Không bao giờ lấy số lúc train thay vào.
+4. `xoyo_people` khác 0: đủ 6 người mạnh bằng mình thì qua được ít nhất `xoyo_min_pass_percent` số ải.
+5. Có trận thua đã nhớ thì đội 6 người phải qua được `xoyo_may_retry`.
+6. Trong giờ hẹn `xoyo_meeting`, hoặc đang ở đội do hoạt động này lập. Khi đó `meeting(io)` cũng đúng, nên đi trước `activity_order`.
+
+### Lập đội và vào
+
+- Dùng lại `Squad` của Hải Tặc (`social/AGENTS.md`, "Đội tự lập"), một cái riêng, `why = "xoyo"`, `need = 2`. Chỗ hẹn là NPC ghi danh ở map báo danh. Đứng ở đó rồi mới gom.
+- **Chỉ đội trưởng quyết**, như đội Hải Tặc. Đội đủ (`view().complete`) thì đội trưởng tính `xoyo_pass_percent` với cấp cao nhất đội và `số người * sức của mình`, rồi xét `xoyo_may_retry`.
+  Đạt thì vào. Không đạt thì `promote` cho người có role ID lớn hơn kế tiếp, hết thì về ID nhỏ nhất. Mỗi người từ chối một lần; quay lại người đã từ chối thì rời đội.
+- Đội trưởng xem lại giờ mở, chờ `reply_ms` không ai rời đội rồi mới bấm. NPC trả lời câu khác thay vì đưa vào thì giải tán, bỏ giờ hẹn này. Hai lần như vậy trong ngày thì thôi tới ngày mai.
+- Lượt được ghi vào trí nhớ ngay trước khi bấm, để tắt bot giữa chừng không quên. NPC từ chối thì trừ lại. Thành viên ghi khi được đưa vào ải 1.
+
+### Trong lượt
+
+- **Đổi map:** mọi lần server đưa đi (vào ải, sang ải, chết, ra) đều là 162 không do Mover xin. Hoạt động này trả lời 123 trong một nhịp và báo `region_entry` cho bộ não
+  (`gameplay/AGENTS.md`, mục cùng tên). Cả đội vắng 10 giây là mất ải. Ải kế có thể trùng mã map: nhận ra ải mới bằng 162/123 và số ải trong gói 50061, không so mã map. Sang ải thì quên hết quái cũ.
+- **Đánh:** ải nào thì lấy `XoyoStage` có cùng map; nhiều dòng cùng map thì chọn dòng có mã quái và chỗ đứng khớp với quái đang thấy. Đánh hết quái thường rồi tới trùm, bằng `HuntGoal` với
+  `special = true`, `party` là số người còn sống trong map và `areas` là chỗ đứng của quái. Thành viên đánh con đội trưởng đang đánh; không thấy đội trưởng thì đánh con gần nhất.
+- **Qua một ải:** trùm cuối của ải chết khi mình còn sống trong map. Đếm thêm một ải đã qua hôm nay.
+- **Chết:** server cho sống lại ở khu chờ (`waiting_map`). Đứng yên chờ ải sau là bình thường: không coi là kẹt, không đi đâu, `status().reason` "chờ ở khu chờ, ải N". Chết ở ải cuối thì về phòng báo danh.
+- **Đội trưởng rớt mạng:** server đưa người khác lên, đội đánh tiếp. Còn một mình vẫn đánh tới hết lượt.
+- **Bot rớt mạng:** không tự đăng nhập lại. Người vận hành bật lại thì bot ở ngoài, lượt đó coi như đã dùng.
+- **Tắt hoạt động giữa lượt:** chơi hết lượt rồi mới thôi, `status().busy` đúng.
+- Trong lượt không hoạt động nào khác được chọn. Không đi mua đồ ở map khác.
+
+### Hết lượt
+
+- Rời đội, về việc cũ. Lượt sau chờ giờ hẹn khác.
+- **Thua cả lượt** là mình không qua ải nào. Nhớ `XoyoTeam` lúc vào. Chỉ quên khi có một lượt qua được ít nhất một ải, hoặc một khóa `xoyo_*` đổi giá trị. Khởi động lại hay sang ngày không quên.
+- Thua vài ải thì không phải thua cả lượt.
+- Chết được 1 uy danh, nhưng bot không bao giờ vào chỉ để lấy số đó: ngoài các điều kiện ở "Khi nào đi" không có đường nào khác.
+- **Lượt hai:** server cộng dồn số ải đã qua cả ngày mà bảng thưởng chỉ có 5 ải, nên từ ải thứ sáu không có uy danh, danh vọng. Mặc định `xoyo_second_round = rewarded`: chỉ đi lượt hai khi hôm nay
+  chưa qua đủ 5 ải. Server sửa xong thì đổi khóa thành `always`.
+- `memory()` giữ: ngày máy chủ, số lượt, số ải đã qua, số lần bị từ chối, sức đo gần nhất, trận thua cả lượt. Có số phiên bản ở đầu.
+
+### Phải làm thêm trước khi chạy được
+
+Đã đọc và chạy thử mã `668e224`:
+
+| Chỗ | Bây giờ | Cần |
+|---|---|---|
+| Đường tới map 341 | Đã làm (`lua::records`). Trước đó bot **không** đọc được. Script để đích trong bảng `EnterSceneInfo = { SceneID = 341, ... }`, còn `lua_syntax.cpp` chỉ hiểu bảng dạng `[số] = {...}`. Đưa script thật vào `travel::analyze` thì ra 0 đường; thay bằng số viết thẳng thì ra đúng 341 (1869, 817) | Bộ đọc hiểu bảng `{ Trường = số }`. Có rồi thì Mover tự đi, vì 341 không phải phụ bản |
+| Quái trong ải | Đã làm (`combat/AGENTS.md`, mục "Đánh trong phụ bản"). Trước đó `Hunter` chỉ lấy bãi từ `GameData::spawns`, mà `Monsters.xml` của các map ải rỗng | `HuntGoal::areas` |
+| Server đưa sang map khác | Chỉ Mover (NPC, cổng) và hồi sinh về thành trả lời 162. Ngoài hai việc đó không ai trả lời, bot đứng ở map cũ | Đã làm: hoạt động này trả lời |
+| Đi lại trong một map ải | Được. Chỉ đường **giữa** các map mới bỏ qua phụ bản | Không |
+| Chết trong ải | Sống sót đã chờ server đưa về, không dừng bot | Không |
+| Luật ải | Đã làm (`load_xoyo`, `travel::event_entry`) | `GameData::xoyo()` |
+
+### Log
+
+`xoyo=SEEK percent= people= rate= until=`, `xoyo=SQUAD size= leader= levels= percent=`, `xoyo=HANDOVER to=`, `xoyo=ENTER round= size=`, `xoyo=REFUSED text=`, `xoyo=STAGE n= map=`, `xoyo=PASS n= today=`,
+`xoyo=DOWN n=`, `xoyo=END passed= round=`, `xoyo=LOSE size= rate= levels=`, `xoyo=SKIP reason=` (chỉ ghi khi lý do đổi).
+
+Cài đặt ghi thêm: `xoyo=DISBAND reason= size=` (bỏ chuyến), `xoyo=MAP-REFUSED to=`, `xoyo=MAP-SILENT to=` (server không cho đổi map, không trả lời), `xoyo=RECALL` (đọc lại trí nhớ).
+
+### Cài đặt chốt thêm
+
+- Trả lời 162 kể cả khi nhật ký còn ý định của việc khác (đòn đánh chưa có kết quả). Lúc đó không có ý định `xoyo.map`, nhưng vẫn thôi chờ sau `reply_ms`.
+- 162 tới map ải được nhận cả khi hoạt động không biết mình trong đội; 162 tới map khác chỉ được nhận khi đang trong lượt. Đi NPC, hồi sinh về thành vẫn của Mover và Sống sót.
+- Người vận hành lái giữa lượt rồi trả lại: thấy mình ở map ải hoặc khu chờ thì chơi nốt, không đếm thêm lượt.
+- Trùm của ải có thể chết và mất xác giữa hai nhịp, nên đếm ở mọi gói.
+- Con đang đánh của đội trưởng là con nó vừa đánh trong 10 giây (gói 45014). Quá 10 giây thì đánh con gần nhất.
+- NPC im lặng sau khi chọn độ khó tính như một lần từ chối.
+
+### Tiêu chí xong
+
+`tests/xoyo_criteria_test.cpp` (`module_gameplay_xoyo_criteria`) cho các hàm trong `contract/xoyo.hpp`. Ca cho đường tới map 341 và
+`GameData::xoyo()` ở `libs/gametypes/src/tests/travel_load_test.cpp`, đã chạy ở mọi lần build. Thêm với cổng giả (`tests/xoyo_test.cpp`, `module_gameplay_xoyo`; phần Hunter ở `module_gameplay_combat_ground`; phần bộ não ở `module_gameplay_boss_party`):
+
+- Đủ 6 người mà đội trưởng thấy yếu: nhường hết vòng rồi tan, không gói nào chọn độ khó được gửi. Đội đủ sức: đúng một lần bấm, chỉ độ dễ.
+- Năm lần 162 liên tiếp, có hai ải trùng mã map: mỗi lần một gói 123, quái cũ không còn trong mục tiêu.
+- Chết ở ải 2: đứng yên ở khu chờ quá thời gian một ải mà không báo kẹt, không đi, rồi vào ải 3. Chết ở ải 5: hết lượt.
+- Không qua ải nào, khởi động lại, sang ngày: vẫn không dẫn đúng đội đó vào. Thêm người thì vào.
+- Hết lượt, hoặc đã qua 5 ải với `rewarded`: `ready` sai.
+- Hunter: có `areas` thì đánh ở map không có trong `spawns`, không đi map khác; không có `areas` thì như cũ. `boss_rate` không đổi khi đánh quái thường.
+
+Kiểm trên server: một đội 6 bot vào độ dễ, qua ít nhất một ải, một người chết rồi vào lại ải sau, ra về map 341. So máu, uy danh từng ải với bảng của `XoYo.xml`.
 
 ## Contract dùng
 

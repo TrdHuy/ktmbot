@@ -45,14 +45,14 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-outfit-turn-test tests/outfit_turn_test.cpp)
   target_link_libraries(ktmbot-gameplay-outfit-turn-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_outfit_turn COMMAND ktmbot-gameplay-outfit-turn-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+  # KiemTheMobile#380: túi hết ô, hết thức ăn thì đi ghép Huyền Tinh rồi mua được (Sống sót, Outfitter, Buyer, Mover thật).
+  add_executable(ktmbot-gameplay-compose-supply-test tests/compose_supply_test.cpp)
+  target_link_libraries(ktmbot-gameplay-compose-supply-test PRIVATE ktmbot_gameplay)
+  add_test(NAME module_gameplay_compose_supply COMMAND ktmbot-gameplay-compose-supply-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
   # KiemTheMobile#283: server bỏ im lặng lệnh ăn, uống (Sống sót thật, server giả bỏ gói khi bị khống chế hoặc bấm quá dày).
   add_executable(ktmbot-gameplay-item-timeout-test tests/item_timeout_test.cpp)
   target_link_libraries(ktmbot-gameplay-item-timeout-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_item_timeout COMMAND ktmbot-gameplay-item-timeout-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
-  # Thêm ca của contract "Không ăn, uống thừa dù một món"; PR cài đặt bỏ cờ.
-  if(KTMBOT_NO_EXTRA_ITEM_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-item-timeout-test PRIVATE KTMBOT_NO_EXTRA_ITEM_CRITERIA)
-  endif()
 endif()
 # Tiêu chí xong của contract thao tác treo (KiemTheMobile#250). PR cài đặt đã bỏ cờ
 # KTMBOT_RECONCILE_CRITERIA, chạy ở mọi lần build.
@@ -76,4 +76,10 @@ if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-mount-gift-test tests/mount_gift_test.cpp)
   target_link_libraries(ktmbot-gameplay-mount-gift-test PRIVATE ktmbot_gameplay)
   add_test(NAME module_gameplay_mount_gift COMMAND ktmbot-gameplay-mount-gift-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+endif()
+# Nhận quà hằng ngày (KiemTheMobile#386): bộ não chỉ cho nhận lúc rảnh tay, và một lần nhận dở không chặn hồi sinh, ăn uống.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-gifts-brain-test tests/gifts_brain_test.cpp)
+  target_link_libraries(ktmbot-gameplay-gifts-brain-test PRIVATE ktmbot_gameplay)
+  add_test(NAME module_gameplay_gifts_brain COMMAND ktmbot-gameplay-gifts-brain-test "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
 endif()

@@ -49,7 +49,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - `x-suggest: "skills"`: mã kỹ năng, dashboard hiện tên từ `SkillData.xml` (`combat_skills_file`).
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 156 khóa trong 21 nhóm, `x-version` 20 (mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 164 khóa trong 22 nhóm, `x-version` 22 (mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -187,7 +187,7 @@ Chỉ thêm khóa. Hành vi ở `src/gameplay/quest/AGENTS.md` mục "Đi săn t
 | `pirate_party_outing_ms` | `3600000` | Khoảng ba tới bốn lượt với trận 10 phút cộng đi lại |
 | `pirate_rally_ms` | `300000` | Bằng thời gian hồi sinh của hải tặc |
 
-Không thành khóa: tối đa 6 người (`KTTeamManager.MaxTeamSize`), khoảng 2000 quanh xác và tầm đuổi 600 là luật server.
+Không thành khóa: tối đa 6 người (`KTTeamManager.MaxTeamSize`), khoảng 2000 quanh xác là luật server; tầm đuổi của hải tặc đọc từ `Monsters.xml` (KiemTheMobile#322).
 
 ## Thú cưỡi (contract thú cưỡi, `x-version` 13)
 
@@ -278,6 +278,32 @@ Luật ở `src/gameplay/quest/AGENTS.md`, mục "Nghĩa Quân (contract B5)". C
 | `army_cancel_row_max` | nghia_quan | integer 1–100 lần | `10` | Khóa mới. Chặn hủy mãi khi mọi nhiệm vụ đều không làm được. Cấp 55 có 12 trong 33 nhiệm vụ là chế đồ, gặp liền 10 cái chỉ khoảng 4 phần 100.000 |
 
 File ghi đè cũ không phải sửa. Bot đang ghi đè `army_unfit` là `cancel` hoặc `skip` thì giữ cách cũ.
+
+## Nhận quà hằng ngày (KiemTheMobile#386, `x-version` 22)
+
+Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên.
+
+| Khóa | Nhóm | Kiểu | Mặc định | Lý do |
+|---|---|---|---|---|
+| `gift_claim` | hoat_dong | boolean | `true` | Khóa mới. Quà miễn phí, nhận tại chỗ, không làm bot bỏ việc đang làm |
+
+Dùng lại `reply_ms`, `decision_ms`. Muốn túi hay có đủ 10 ô thì đặt `sell_free_slots` thành 10. File ghi đè cũ không cần chuyển.
+
+## Tiêu Dao Cốc (KiemTheMobile#387, `x-version` 21)
+
+Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm khóa, file ghi đè cũ không cần chuyển.
+
+| Khóa | Mặc định | Lý do |
+|---|---|---|
+| `activity_xoyo` | `false` | Hoạt động mới, người vận hành bật |
+| `xoyo_min_pass_percent` | `50` | Owner chốt: đi khi qua được ít nhất nửa số ải dễ |
+| `xoyo_stronger_percent` | `20` | Như `pirate_stronger_percent`: lớn hơn dao động khi đo |
+| `xoyo_second_round` | `rewarded` | Từ ải qua thứ sáu trong ngày server không cộng uy danh, danh vọng |
+| `xoyo_party_every_ms` | `3600000` | Bằng `pirate_party_every_ms`, để hai giờ hẹn không trôi vào nhau |
+| `xoyo_party_offset_ms` | `900000` | Hải Tặc hẹn phút 0–10 của mỗi nhịp, hạ trùm phút 30–40; Tiêu Dao Cốc phút 15–25 |
+| `xoyo_party_wait_ms` | `600000` | Như `pirate_party_wait_ms` |
+
+Không thành khóa: độ dễ, 6 người, 60 giây thêm của mỗi ải là luật server; cấp, số lượt, giờ mở, máu, thời gian ải đọc từ config server.
 
 ## Bảng kỹ năng (KiemTheMobile#340, `x-version` 20)
 
@@ -503,8 +529,8 @@ Vì sao là 3: một đòn trúng con khác thường do quái chạy ngang, đ�
 nhau mà vẫn trúng con khác thì con đó đứng sát bot và hứng mọi hướng. Mỗi đòn khoảng 2 giây nên bot mất khoảng 6 giây, còn
 dưới trần 5 đòn của tiêu chí nghiệm thu. Đặt 1 thì bot dời chỗ cả khi quái chỉ chạy ngang qua.
 
-Khoảng cách dời không phải khóa: quái đuổi trong 600 quanh chỗ ở, do server gán cứng (`MonsterManager.cs:251`, bỏ qua
-`SeekRange` trong `Monsters.xml`; `Monster_AI.cs:164-174`), thuộc loại "Luật server" trong bảng dưới.
+Khoảng cách dời không phải khóa: quái đuổi trong tầm `SeekRange` của nó (`Monsters.xml`) quanh chỗ ở (`Monster_AI.cs:164-174`).
+Bot đọc cùng cột đó lúc nạp (KiemTheMobile#322), thuộc loại "Luật server" trong bảng dưới.
 
 Tiêu chí xong: `module_gameplay_combat_blocked_criteria` (`src/gameplay/combat/tests/blocked_criteria_test.cpp`).
 

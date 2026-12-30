@@ -19,6 +19,9 @@ Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và
 - "Tinh lực 120, hoạt lực 85. Vũ khí 10, Phòng cụ 10, Trang sức 9, Khoáng 12, Da 10." Lấy từ `craft=POINTS`. Tên nghề lấy từ `LifeSkill.xml`.
 - "Chờ điểm", "Thiếu bạc thường", "Túi đầy" từ `craft=WAIT`.
 
+**Nhận quà hằng ngày** (contract KiemTheMobile#386). Dưới trạng thái của mỗi bot, và `gifts` trong `/api/state` (danh sách rỗng khi chưa có dòng log), một câu cho mỗi trang quà, lấy từ dòng
+`gift=STATE` mới nhất của trang đó: "Quà online 2/4, chờ thêm 9 phút", "Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)", "Quà thăng cấp 7/7: đã nhận hết". Bot vào game lại thì đọc lại từ đầu.
+
 ## Cài đặt
 
 1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.
@@ -44,7 +47,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `listen` | Các địa chỉ `host:cổng` để mở trang; viết `https://host:cổng` để mở bằng HTTPS (cần `tls_cert`, `tls_key`) |
 | `tls_cert`, `tls_key` | Đường dẫn chứng chỉ và khóa (PEM, tính từ thư mục config) cho các địa chỉ `https://` |
 | `extra_hosts` | Tên miền khác dùng để vào trang, nếu có |
-| `idle_seconds` | Cảnh báo khi bot đang chơi mà không có thao tác chơi nào lâu hơn số giây này, mặc định 300. Ăn và uống bình không tính là chơi. Biết lý do bị chặn thì cảnh báo ghi luôn lý do và từ lúc nào |
+| `idle_seconds` | Cảnh báo khi bot đang chơi mà không có thao tác chơi nào lâu hơn số giây này, mặc định 300. Ăn, uống bình và nhận quà hằng ngày không tính là chơi. Biết lý do bị chặn thì cảnh báo ghi luôn lý do và từ lúc nào |
 | `run_folders` | Thư mục chứa các lượt chạy thử, chỉ xem |
 | `tasks_file`, `maps_file` | File `SystemTasks.xml` và `MapConfig.xml` để hiện tên nhiệm vụ, tên map (không bắt buộc) |
 | `combat_skills_file` | File `SkillData.xml` để hiện tên chiêu trong bảng kỹ năng (không bắt buộc; thiếu thì hiện mã) |
@@ -55,6 +58,7 @@ Trang xem bot live cần *secure context*: ngoài `127.0.0.1` trình duyệt ch�
 | `web_globals` | Biến `window` thêm cho trang xem, nếu bản web cần (không bắt buộc) |
 | `web_isolation` | `true` thì thêm COOP/COEP cho `/game/`. Bản export đơn luồng không cần, mặc định tắt |
 | `client_releases` | Kho bản client nội bộ cho trang `/client`, xem mục "Trang tải bản client" (không bắt buộc) |
+| `agents` | Trang `/agents`: phiên Claude, PR chờ duyệt, ticket, bảng tin, xem mục "Trang agent" (không bắt buộc) |
 | `clusters` | Mỗi cụm gồm một manager, một worker và một file dữ liệu |
 | `worker_env` | Biến môi trường cho worker. Không đặt mật khẩu ở đây |
 
@@ -396,3 +400,43 @@ CTest chạy cùng bộ test này với tên `dashboard`. Trang tải bản clie
 - `main-party=LOSE` không tô đỏ: bot tự chờ đội mạnh hơn, không cần người vận hành.
 - Hai khóa `boss_party`, `boss_party_help_ms` tự hiện trên form nhờ schema.
 - Tiêu chí xong: PR cài đặt thêm ca đọc các dòng trên vào `tests/dashboard_test.py`.
+
+## Trang agent
+
+`/agents` cho Owner xem việc đang chờ mình, từng phiên Claude Code đang làm gì, ticket, bảng tin chung và rule chung (KiemTheMobile#415). Thiếu mục `agents` trong config thì trang tắt. Việc gom dữ liệu chạy ở luồng riêng; lỗi ở đây chỉ ghi vào log của service, không ảnh hưởng trang bot.
+
+**Dữ liệu**
+
+- Phiên: `sessions/*.json` và `jobs/*/state.json` trong `claude_dir`, đọc lại mỗi 10 giây, chỉ lấy phiên có thư mục làm việc trong `project_dir`. Không đọc file khóa; đường dẫn máy bị bỏ khỏi chữ hiện lên trang.
+- PR và ticket: lệnh `gh` đã đăng nhập trên máy, mỗi 2 phút. GitHub lỗi thì giữ số liệu cũ, kể cả sau khi khởi động lại, và ghi rõ trên trang.
+- Ticket của PR: số `<tên tickets_repo>#N` hoặc link ticket trong tiêu đề, không có thì trong mô tả.
+- Phiên của PR: link PR mà Claude Code ghi cho phiên. Không có thì tra lệnh `gh pr create` trong `transcripts_dir`. PR có nhánh bắt đầu bằng `generated.branch_prefix` thì lần về PR nguồn ở `generated.source_repo`. Không xác định được thì ghi "chưa rõ".
+- PR thuộc `self_merge_repos` mà không đụng `contract/` hay `docs/architecture.md` thì agent tự merge, không nằm trong phần chờ Owner.
+- Rule: các mục `##` của `rule_files` và ghi nhớ `type: feedback` trong `memory_dir`. Trang chỉ hiện tên, mô tả và giờ sửa.
+
+**Quyền của Owner**
+
+Đăng, dừng thông báo và đăng ký nhận báo chỉ làm được khi đủ các điều kiện: request do `tailscaled` chuyển tới qua `tailscale serve`, tài khoản Tailscale đúng `owner_login`, và không xuất phát từ chính máy chạy dashboard. Vì vậy tiến trình trên máy này không giả danh Owner qua trang được. Tiến trình cùng tài khoản Linux vẫn sửa được thẳng file dữ liệu, dashboard không ngăn được điều đó.
+
+Approve do trình duyệt gọi thẳng `api.github.com` với `commit_id` của bản đang hiện. Token nằm trong bộ nhớ của trình duyệt theo địa chỉ trang, không gửi về dashboard. Mã JavaScript do dashboard phục vụ vẫn đọc được token, nên chỉ dùng fine-grained token có quyền Pull requests.
+
+**Hook và lệnh cho agent**
+
+Thêm vào `.claude/settings.local.json` của dự án, cho hai sự kiện `SessionStart` và `UserPromptSubmit`:
+
+```json
+{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 5,
+  "command": "python3 -I /đường/dẫn/scripts/dashboard/board.py --config /đường/dẫn/config.json hook"}]}]}}
+```
+
+Mỗi thông báo được đưa vào một phiên đúng một lần, ở đầu lượt kế tiếp. Hook lỗi thì phiên vẫn chạy bình thường. Agent dùng `board.py --config … post "nội dung" --hours 4`, `end <số>`, `read`, `rules --list` và `rules "việc đang làm" <mã rule>...`. Tin luôn mang tên phiên đang chạy lệnh.
+
+**Báo về điện thoại**
+
+Cần một khóa P-256 riêng, chỉ dùng cho Web Push; đổi khóa thì mọi thiết bị phải bật lại:
+
+```
+openssl ecparam -name prime256v1 -genkey -noout -out push-key.pem && chmod 600 push-key.pem
+```
+
+Đặt đường dẫn vào `push_key`. Tín hiệu gửi qua dịch vụ push của trình duyệt không có nội dung; điện thoại nhận xong tự hỏi dashboard qua Tailscale. Thiếu khóa thì chỉ phần này tắt.

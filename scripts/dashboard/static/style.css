@@ -49,7 +49,7 @@ a.button{display:inline-block;border:1px solid var(--line);border-radius:7px;pad
 .client main{max-width:640px}.client h2{overflow-wrap:anywhere}#latest h2{font-size:26px}.client .notes{white-space:pre-line;overflow-wrap:anywhere}.client ol{padding-left:22px;margin:8px 0 0}.client li{margin-bottom:6px}
 .client a.download{display:block;text-align:center;font-size:18px;font-weight:600;padding:12px;margin:16px 0;background:var(--accent);border-color:var(--accent);color:var(--card)}.client a.download:hover{background:var(--accent);filter:brightness(1.1)}
 .client details p{overflow-wrap:anywhere}.client summary{cursor:pointer;padding:11px 0}.client .group{margin-top:10px}#qr svg{display:block;width:200px;max-width:100%;margin:12px auto 8px}#address{text-align:center;overflow-wrap:anywhere}
-header h1,#client-link{white-space:nowrap;flex:none}
+header h1,#client-link,#agents-link{white-space:nowrap;flex:none}
 .skills{padding:14px 16px;margin:16px 0}.skills>.bar h3{margin:0 auto 0 0;font-size:17px}.skills table{margin-top:8px}.skills .s-name{min-width:150px}
 .skills .s-use input{width:20px;height:20px;min-height:0;margin:0;accent-color:var(--accent);vertical-align:middle}.skills .s-order button{min-width:34px;padding:4px 8px}.skills .s-order .muted{white-space:nowrap}
 .skills .s-points input{width:96px}.skills input:invalid{border-color:var(--bad)}.skills .s-hint{display:none}.skills .s-state span{white-space:nowrap}

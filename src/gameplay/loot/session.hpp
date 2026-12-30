@@ -73,6 +73,16 @@ public:
                 std::cout<<"main-loot=TIMEOUT auto="<<pending_->auto_id()<<"\n"<<std::flush;
                 skip(pending_->auto_id());pending_.reset();reason_.clear();return {true,{}};
             }
+            // Món rơi hết giờ hoặc người khác nhặt trước khi server xét gói của mình: đóng là bị từ chối, bỏ món đó.
+            if(!pending_->ambiguous()&&pending_->gone()){
+                if(!finish)return {true,{}};
+                if(!finish({pending_->request(),contracts::RequestPhase::rejected,true,true},view.session,
+                           "server loot-gone auto="+std::to_string(pending_->auto_id()),false)){
+                    fail("pickup journal update rejected",finish);return {true,{}};
+                }
+                std::cout<<"main-loot=GONE auto="<<pending_->auto_id()<<"\n"<<std::flush;
+                skip(pending_->auto_id());pending_.reset();reason_.clear();return {true,{}};
+            }
             const bool complete=pending_->verify(view,now);
             if(pending_->ambiguous()){fail(pending_->reason(),finish);return {true,{}};}
             if(!complete||!budget.can_dispatch(view)||!finish)return {true,{}};

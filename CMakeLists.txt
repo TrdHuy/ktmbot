@@ -29,8 +29,6 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
-# Tiêu chí xong của contract không ăn, uống thừa dù một món (KiemTheMobile#283, src/gameplay/survival/AGENTS.md).
-option(KTMBOT_NO_EXTRA_ITEM_CRITERIA "Build test tiêu chí của contract không ăn, uống thừa dù một món" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
@@ -39,9 +37,6 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 # Gốc (worker_app.cpp) nạp GameData (libs/gametypes) rồi đưa vào worker.
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
-
-# Tiêu chí xong của contract chiêu chỉ để người chơi bấm (KiemTheMobile#336, src/gameplay/combat/AGENTS.md).
-option(KTMBOT_PLAYER_SKILLS_CRITERIA "Build test tiêu chí của contract khinh công, khống chế trên thanh kỹ năng" OFF)
 
 if(BUILD_TESTING)
   add_test(NAME gamedb_oracle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gamedb_oracle_test.py")
@@ -75,6 +70,8 @@ if(BUILD_TESTING)
   # Trang tải bản client (KiemTheMobile#312): lệnh đăng/ngừng dùng/ghim với SDK giả, API tải APK, mã QR.
   add_test(NAME client_release COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/client_release_test.py")
   add_test(NAME web_client COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web_client_test.py")
+  # Trang /agents: ghép PR, ticket, phiên; bảng tin và hook; chỉ thiết bị của Owner được ra lệnh.
+  add_test(NAME dashboard_agents COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/agents_test.py")
   # Đọc log worker theo định dạng hiện tại (main-hunt=HIT skill=, main-route=PLAN, behavior-config=...), mẫu log thật.
   add_test(NAME worker_log COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_log_test.py")
   # Contract config hành vi (config/README.md): schema đúng tập con đã chốt, không có giá trị mặc định.

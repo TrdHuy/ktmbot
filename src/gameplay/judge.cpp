@@ -185,6 +185,22 @@ struct Judge {
         if (row->forge == *forge && left == 0 && *money < *balance) return no(why + ";server-enhance-failed=1");
         return unknown("stones-and-money-disagree;" + why);
     }
+    IntentVerdict composed() const {
+        const auto balance = before.number("before-balance"), money = wallet();
+        const auto stones = before.text("stone-dbs");
+        if (!balance || !money || !stones || stones->empty()) return missing();
+        std::size_t total = 0, left = 0;
+        for (auto text : split(*stones, '|')) {
+            const auto stone = integer(text);
+            if (!stone) return missing();
+            ++total;
+            left += bag.find(*stone) != nullptr;
+        }
+        const auto why = kv("stones", I(total)) + ";" + kv("stones-now", I(left)) + ";" + kv("balance-before", *balance) + ";" +
+                         kv("balance-now", *money);
+        if (left == 0 && *money < *balance) return yes(why);
+        return left == total && *money == *balance ? no(why) : unknown("stones-and-money-disagree;" + why);
+    }
     IntentVerdict crafted() const {
         const auto item = before.number("item"), had = before.number("have");
         const auto materials = before.text("materials");
@@ -254,8 +270,10 @@ constexpr std::array ended_with_session{
     std::string_view{"main.quest.open"}, std::string_view{"main.quest.offer"}, std::string_view{"main.quest.turnin"},
     std::string_view{"main.quest.shop-open"}, std::string_view{"main.quest.shop-select"}, std::string_view{"army.talk"},
     std::string_view{"army.accept"}, std::string_view{"pirate.talk"}, std::string_view{"pirate.accept"},
+    std::string_view{"xoyo.talk"}, std::string_view{"xoyo.enter"}, std::string_view{"xoyo.map"},
     std::string_view{"build.potential"}, std::string_view{"build.skills"},
-    std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"}};
+    std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"},
+    std::string_view{"gift.claim"}};   // quà: server nhớ mốc đã nhận, phiên mới hỏi lại trang trước khi nhận
 } // namespace
 
 IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session::World& world) {
@@ -275,6 +293,7 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "economy.exchange") return j.exchanged();
     if (op == "economy.equip" || op == "economy.unequip") return j.worn(op == "economy.equip");
     if (op == "economy.enhance") return j.enhanced();
+    if (op == "economy.compose") return j.composed();
     if (op == "economy.craft") return j.crafted();
     if (op == "main.quest.accept") return j.accepted();
     if (op == "main.quest.complete" || op == "main.quest.answer") return j.turned_in();
@@ -294,8 +313,9 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
         return Judge::no("outcome=unknown;late=" + std::string(late) + ";" + verdict.evidence);
     };
     // Túi đồ nói đúng món đó đang ở đâu. Tới muộn: Outfitter xem lại túi trước khi gửi nên không gửi lại món đã xong; gói gửi
-    // trùng thì server không còn món ở chỗ cũ để làm lần hai. Cường hóa hết giờ thì tắt tới phiên sau.
-    if (op == "economy.equip" || op == "economy.unequip" || op == "economy.sell" || op == "economy.enhance") return settle("bag-reread");
+    // trùng thì server không còn món ở chỗ cũ để làm lần hai. Cường hóa, ghép hết giờ thì tắt tới phiên sau.
+    if (op == "economy.equip" || op == "economy.unequip" || op == "economy.sell" || op == "economy.enhance" ||
+        op == "economy.compose") return settle("bag-reread");
     // Ăn, uống bình (KiemTheMobile#283): đúng món đó còn bao nhiêu. Tới muộn: Survival chưa dùng món nào nữa tới khi server
     // đi qua lệnh này (survival/server_passed.hpp), nên không tốn thêm món.
     if (op == "b4.food.use" || op == "b1.potion.use") return settle("blocks-reuse");
@@ -327,6 +347,8 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
         const auto why = "riding=" + std::to_string(riding);
         return want && (*want != 0) == riding ? Judge::yes(why) : Judge::no(why);
     }
+    // Nhận quà: tới muộn thì server ghi mốc đã nhận, lần hỏi trang sau thấy; không gửi lại mốc cũ.
+    if (op == "gift.claim") return Judge::no("timed-out-page-reread=1");
     // Builder không cộng nữa ở cấp này; lên cấp thì hỏi lại điểm còn (50001), hoặc tính từ cấp kỹ năng server vừa gửi (45000).
     if (op == "build.potential" || op == "build.skills") return Judge::no("timed-out-asks-server-before-next=1");
     // Còn lại: con tự đóng trong cùng nhịp (đi, qua cổng, Xa Phu, đòn đánh, hái, quân doanh, vào phái, tổ đội, gia tộc).

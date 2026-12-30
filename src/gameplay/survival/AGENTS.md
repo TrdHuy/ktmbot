@@ -24,7 +24,7 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 | `potion_max_uses`, `potion_reply_ms`, `item_click_ms` | trần số lần uống mỗi phiên, chờ xác nhận, khoảng click của luật bình |
 | `revive`, `revive_per_hour`, `revive_max` | hồi sinh về thành; nghỉ ở thành khi đủ số lần mỗi giờ; số lệnh gửi cho một lần chết |
 | `sit_hp_percent`, `sit_timeout_ms`, `sit_entry_settle_ms`, `sit_map_types` | ngồi hồi ở map có `MapType` thuộc `sit_map_types` |
-| `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại |
+| `supply_retry_ms` | Buyer từ chối hoặc bỏ lần mua (`idle`) thì chờ chừng này mới thử mua lại, trừ khi túi vừa có ô ngay tại chỗ bán (mục dưới) |
 | `supply_only_when_hunting` | bật: chỉ mua khi `set_focus` báo đang săn TaskType 1/2 chưa đủ; tắt: thiếu là mua |
 | `supply_use_choice` | `strongest`/`weakest`: dùng bình có `per_tick` lớn nhất/nhỏ nhất trong túi. Thức ăn luôn là món tốt nhất (KiemTheMobile#308) |
 | `supply_buy_choice` | `cheapest`/`strongest`: mua bình rẻ nhất (cùng giá thì bình hồi nhiều hơn)/hồi nhiều nhất (bằng nhau thì rẻ hơn) trong `offers`. Thức ăn luôn là món tốt nhất (KiemTheMobile#308) |
@@ -67,6 +67,12 @@ Tiêu chí xong: các ca sau cờ `KTMBOT_NO_EXTRA_ITEM_CRITERIA` trong `src/gam
 PR cài đặt cũng dạy server giả ở `tests/survival_test.cpp` trả lời 237.
 Chạy thật: đếm món trong DB trước và sau, khi người lấy rồi trả nhân vật giữa lúc bot ăn.
 
+Ghi chú cài đặt: `BagQuery` (`server_passed.hpp`) giữ việc hỏi và chờ 237, dùng chung cho thức ăn và bình; lệnh bình đang chờ tính riêng theo máu, nội
+lực. Lệnh ăn muộn có tác dụng lúc đang chờ một bình thì bình đó đối chiếu theo túi. Hiệu ứng thật là 45015 của món, hoặc buff của món có trong World
+(trừ khi ăn đè, vì buff cùng mã có thể là của món cũ). Log: `main-bag=ASK kind=<food|potion> times=`, `main-bag=ANSWERED times=`, rồi
+`main-step=LATE ... kind=food consumed= effect=` (`effect=0`: đã ăn mà không thấy hiệu ứng) hoặc `combat-potion=LATE ... consumed=`.
+Bộ não tính 237 vào khoảng click chung (`SharedClicks::sent`); Looter đọc lại cả túi khi 237 tới giữa lần nhặt (`loot/evidence.hpp`).
+
 ## Hồi sinh, thuốc, thức ăn từ dữ liệu server (contract B4)
 
 Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng quy tắc thuần ở `contract/survival.hpp`.
@@ -74,8 +80,8 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
 - Chết là khi server đã mở bảng hồi sinh (S50010) cho phiên đó và chưa đóng (máu dương 166, hồi sinh 120, đổi map
   123), như client chỉ hiện nút "Về thành" khi nhận gói này. Máu 0 mà chưa có bảng thì chờ, không gửi (ca 175 ngày
   24/12/2026: role mới cấp 1 vừa vào game báo máu 0, server bỏ qua lệnh hồi sinh vì role không chết).
-- Hồi sinh: chết ở map nào thì gửi lựa chọn 1 (về thành) khi `revive_destinations(data, map)` khác rỗng, chờ vào
-  một trong các map đích (báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản, sự kiện) và báo
+- Hồi sinh: chết ở map nào thì gửi lựa chọn 1 (về thành) khi `revive_destinations(data, map)` khác rỗng, rồi nhận nơi
+  server chọn (mục "Nơi hồi sinh do server chọn"; báo qua `region_entry` như cũ). Rỗng thì chờ server tự xử lý (phụ bản, sự kiện) và báo
   `reason=revive handled by server for map type <type>`, không `failed`. Không dùng lựa chọn 2 (hồi tại chỗ cần
   buff hồi sinh). Ca chạy thật: bot cấp 12 chết ở map 38 (`MapType="fight"`) từng dừng với `main-recovery=BLOCKED
   reason=dead role outside reviewed town revival maps`; sau B4 về map 6 (NewbieVillages).
@@ -108,6 +114,27 @@ Bỏ khóa `hunt-recovery`, `combat-potions`, `hunt-food`, `food-shop`; dùng qu
     6; thiếu buff thức ăn thì mua 128 qua Buyer rồi dùng; map có `BanItems` chứa thuốc thì không uống.
   - `grep -rn "hunt-recovery\|combat-potions\|hunt-food\|food-shop" src/gameplay/survival` rỗng.
 
+## Nơi hồi sinh do server chọn (contract KiemTheMobile#381)
+
+Người chơi lưu được điểm về thành ở Thủ Khố, và server đưa nhân vật về điểm đó (GameServer PR #62). Người điều khiển bot cũng lưu được. Nên bot
+nhận nơi server báo, không so với `NewbieVillages.xml`. Chưa lưu, hoặc server cũ, thì vẫn về một điểm trong file đó.
+
+- **Các gói phải khớp nhau**, sau lệnh hồi sinh của chính bot: 119 của mình, máu dương, đúng một lần, cho tọa độ. Đổi map thì 162 của mình, tới sau 119,
+  đúng một lần, cùng tọa độ và hướng, map có trong GameData và khác map đang đứng. Rồi 123 và lúc vào vùng cùng map, cùng tọa độ với 162.
+- **Sống lại ngay tại map đang đứng**: server không gửi 162. 119 không nói map, nên chưa kết luận khi mới có 119. Server gửi tốc độ chạy (45019) của nhân vật ở
+  cuối mỗi lần hồi sinh, sau cả 162 (`PlayerManager.Relive`, `DoRelive`): có 45019 của mình sau 119 mà không có 162 là sống lại tại chỗ.
+- Gói không khớp hoặc lặp thì dừng như trước. Gói của người khác thì bỏ qua. Thiếu gói thì hết `reply_ms` đối chiếu theo máu như trước.
+- Nhật ký: `before_state` bỏ `revive-points` (lúc gửi chưa biết nơi về). Nơi về thật ở biên nhận: `to-map`, `to-x`, `to-y`. Bot vào lại thì vẫn chỉ xét máu.
+- `revive_destinations` chỉ còn cho biết map này có được bấm "Về thành" không. Không module nào được dùng nó để đoán nơi bot sẽ về.
+- Sống lại xong, việc dở được tính đường lại từ map và tọa độ server báo.
+
+Tiêu chí xong: các ca sau cờ `KTMBOT_REVIVE_PLACE_CRITERIA` trong `tests/survival_test.cpp` và `tests/gameplay/s4_brain.cpp` ở gốc; PR cài đặt bỏ cờ.
+Chạy thật: lưu điểm ở một thôn khác thôn 6, để bot chết, bot về đúng đó rồi đi săn tiếp.
+
+Ghi chú cài đặt: buff hết hạn cũng gửi 45019, từ luồng khác (`KTBuffManager`), nên gói này có thể chen giữa 119 và 162. Vì vậy có 45019 rồi
+bot còn nghe server thêm một `decision_ms` (tính theo giờ nhận gói, không theo đồng hồ), vẫn không có 162 mới kết luận là sống lại tại chỗ.
+Log: `main-recovery=CONFIRMED kind=town-revive ... map= x= y=` là nơi về thật.
+
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 
 Client không cho ngồi khi đang cưỡi (`PlayZone_UI_Control.cs:222`). Cần ngồi mà đang cưỡi thì `Ports::rider->dismount` trước, xuống xong
@@ -118,6 +145,12 @@ Tiêu chí xong nằm ở test bộ não `module_gameplay_mount_brain`.
 
 `can_restock(io)`: đang `supplies_short`, và lúc này có chỗ bán tới được cùng đủ tiền cho ít nhất một món theo `food_money`, `supply_buy_choice`. Buyer vừa từ chối thì sai tới khi hết
 `supply_retry_ms`. Bộ não dùng để biết bot đã nâng hết cỡ hay còn chờ mua bình. PR cài đặt thêm ca vào `tests/survival_test.cpp`: thiếu và đủ tiền thì đúng, hết tiền thì sai.
+
+## Túi vừa có ô thì mua luôn (contract KiemTheMobile#380)
+
+Đã cài đặt. Lần mua bị từ chối hoặc bỏ lúc túi hết sạch ô, rồi túi có ô trống khi bot đang đứng ở map có bán món cần: mua luôn, không chờ hết
+`supply_retry_ms`. Ô trống thường có nhờ Outfitter bán đồ thừa hoặc ghép Huyền Tinh trong cùng chuyến. Được một lần cho mỗi lần hỏng; hỏng vì lý do khác, hoặc đang ở map không bán,
+thì chờ như cũ. `can_restock` theo cùng luật. Vì sao: 175, 29/12/2026, `kttcd55374` bốn lần tới tiệm tay không (19:54–20:04), vì bán xong thì đã quay ra bãi nhặt đầy lại.
 
 ## Thức ăn tốt nhất, nghỉ khi chết nhiều (contract KiemTheMobile#308)
 

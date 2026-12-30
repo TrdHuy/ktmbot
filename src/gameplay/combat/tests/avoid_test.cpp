@@ -46,8 +46,8 @@ struct Walker final : g::Mover {
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {walk||halt,""};}
 };
-std::shared_ptr<Data> field(const std::vector<Spot>& areas){
-    auto d=std::make_shared<Data>();auto& m=d->add_map(87,45);
+std::shared_ptr<Data> field(const std::vector<Spot>& areas,const std::map<int,int>& seeks){
+    auto d=std::make_shared<Data>();d->seeks=seeks;auto& m=d->add_map(87,45);
     m.width=8200;m.height=7400;m.cols=m.rows=512;m.walkable.assign(512*512,1);
     c::MonsterSpawn quest{87,2132,55,"Thiết Diều Tử",true,{},4000};
     for(auto p:areas)quest.areas.push_back({{int(p.x),int(p.y)},300,20});
@@ -61,13 +61,13 @@ struct Sim {
     struct Shot{int code;Spot from,mob;};std::vector<Shot> shots;
     std::map<I,std::pair<Spot,int>> all;   // mọi quái trên map: chỗ đứng, mã
     std::size_t seen=0;I bullet=9000;
-    explicit Sim(const std::vector<Spot>& areas=camps,Spot at=gate,g::HuntGoal goal={87,2132,0,0,0,"361"}){
+    explicit Sim(const std::vector<Spot>& areas=camps,Spot at=gate,g::HuntGoal goal={87,2132,0,0,0,"361"},const std::map<int,int>& seeks={}){
         auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}},
             {"g2_c_create_bullet","int int int int int int int int float bool float int",{}},
             {"g2_c_bullet_explode","int int int int float int",{}}});
         check(bool(schema),"schema thử");w.schema=*schema;m.w=&w;
-        h=g::combat::make_hunter(field(areas),{m});h->set_behavior_config(fixture::behavior("{\"hunt_max_kill_ms\":3600000}"));   // quái ở đây 100.000 máu, không chết
+        h=g::combat::make_hunter(field(areas,seeks),{m});h->set_behavior_config(fixture::behavior("{\"hunt_max_kill_ms\":3600000}"));   // quái ở đây 100.000 máu, không chết
         w.bind(87,int(at.x),int(at.y),{},52);
         I id=100;for(auto p:areas)for(int i=0;i<8;++i)all[++id]={{p.x+280*std::cos(i*0.785),p.y+280*std::sin(i*0.785)},2132};
         for(auto& [code,p]:pirates)all[code]={p,code};
@@ -140,14 +140,86 @@ void unreachable(){   // Bãi an toàn không có đường tới: săn ở bãi
     Sim f({{4485,5724},{7351,4229}});f.m.open=[](Spot p){return p.x<5000;};
     CHECK(f.until(5,60)&&f.count("main-hunt=AVOID-OFF")==1,"săn như thường");
 }
+// ----- Tầm đuổi của từng con (KiemTheMobile#322, AGENTS.md mục cùng tên). Hải tặc 3002 cách bãi (4485, 5724) 959. -----
+const g::HuntGoal quest361{87,2132,0,0,0,"361"};
+bool only(const Sim& f,Spot camp,std::size_t from=0){
+    return f.shots.size()>from&&std::all_of(f.shots.begin()+std::ptrdiff_t(from),f.shots.end(),[&](auto& x){return gap(x.mob,camp)<=290;});}
+void seek_all_600(){   // Mọi con 600, ghi tường minh: y như ca thật ở trên.
+    Sim f(camps,gate,quest361,{{2132,600},{2999,600},{3000,600},{3001,600},{3002,600}});CHECK(f.until(20,60),"có đánh");
+    CHECK(f.count("main-hunt=AVOID monster=3002 actor=0 map=87 distance=959 skip-x=4485 skip-y=5724 to-x=6034 to-y=5313")==1,"cùng bãi bỏ, cùng bãi chọn");
+}
+void seek_short(){   // Tầm 300: bãi cách 1474 đã an toàn (300 + 520 + góc bãi). Tầm 600 thì chưa.
+    const std::vector<Spot> two{{5000,5715},{6034,5313}};
+    {Sim f(two,gate,quest361,{{3002,300}});CHECK(f.until(10,60)&&only(f,two[0])&&f.count("AVOID")==0,"tầm 300: đánh ở bãi gần");}
+    {Sim f(two);CHECK(f.until(10,60)&&f.count("skip-x=5000 skip-y=5715 to-x=6034 to-y=5313")==1,"tầm 600: sang bãi xa");}
+}
+void seek_long(){   // Tầm 2000: bãi (6034, 5313) cách 2540 không còn an toàn.
+    Sim f(camps,gate,quest361,{{3002,2000}});CHECK(f.until(10,90)&&f.count("skip-x=6034 skip-y=5313 to-x=7351 to-y=4229")==1,"sang bãi ngoài tầm 2000");
+    for(auto& x:f.shots)CHECK(gap(x.from,pirate)>2000,"mọi đòn đều đứng ngoài tầm 2000");
+}
+void seek_zero(){   // Tầm 0: đứng yên, không tự đánh, nên không phải con cần tránh.
+    Sim f(camps,gate,quest361,{{3002,0}});CHECK(f.until(10,60)&&only(f,{4485,5724})&&f.count("AVOID")==0,"đánh ở bãi gần nhất");
+}
+void seek_huge(){   // Tầm phủ cả map: không bãi nào an toàn. Vẫn đánh, không đứng yên.
+    Sim f(camps,gate,quest361,{{3002,2000000000}});CHECK(f.until(10,90),"vẫn đánh");
+}
+void seek_best(){   // Không bãi nào an toàn: so phần dư sau khi trừ tầm từng con, không so khoảng cách. Bãi đầu cách con tầm 300 1300, bãi sau cách con tầm 1200 1500.
+    const std::vector<Spot> two{{4826,5715},{5603,6809}};
+    Sim f(two,gate,quest361,{{3002,300},{3001,1200}});CHECK(f.until(10,60)&&only(f,two[0]),"chọn bãi dư nhiều hơn");
+}
+void seek_live(){   // Con tự đánh tới gần lúc đang đánh: xét theo tầm của nó.
+    for(const auto& [range,away,leave]:{std::tuple{300,400,false},{750,700,true}}){
+        Sim f(camps,gate,quest361,{{3001,range}});CHECK(f.until(5,60),"đang đánh");
+        const auto at=f.m.at();f.all[3001].first={at.x-away,at.y};const auto moves=f.m.goals.size(),was=f.shots.size();
+        CHECK(f.until(was+30,90),"đánh tiếp");
+        const bool left=f.m.goals.size()>moves&&gap(f.shots.back().from,f.all[3001].first)>range;
+        CHECK(left==leave,"tầm "+std::to_string(range)+", cách "+std::to_string(away)+(leave?": rời bãi":": đánh tiếp tại chỗ"));
+    }
+}
+void seek_two_live(){   // Hai con cùng tới, tầm 300 và 760, con tầm ngắn được xét trước: chỗ đã nhớ của nó không che con kia.
+    const std::vector<Spot> three{{3000,6500},{4700,6500},{3000,4500}};
+    Sim f(three,{1700,6500},quest361,{{2999,300},{3000,760},{3001,0},{3002,0}});CHECK(f.until(5,60)&&only(f,three[0]),"đang đánh");
+    const auto at=f.m.at();f.all[2999].first={at.x+200,at.y};f.all[3000].first={at.x+700,at.y};const auto was=f.shots.size();
+    CHECK(f.until(was+20,90)&&gap(f.shots.back().mob,three[2])<=290,"sang bãi ngoài tầm cả hai");
+}
+void seek_unknown(){   // Con đang thấy mang mã không có trong danh mục: dùng tầm xa nhất trong các quái của map, ghi log một lần.
+    Sim f(camps,gate,quest361,{{4444,-1},{2999,650}});CHECK(f.until(5,60),"đang đánh");
+    const auto at=f.m.at();f.all[4444]={{at.x-400,at.y},4444};const auto was=f.shots.size();
+    CHECK(f.until(was+20,90)&&gap(f.shots.back().from,f.all[4444].first)>650,"rời bãi");
+    CHECK(f.count("main-hunt=SEEK-UNKNOWN monster=4444 map=87 use=650")==1,"log một lần");
+}
+// Mọi con 600 thì chọn y như công thức trước KiemTheMobile#322 (chép nguyên ở đây): một số 600 chung, so khoảng cách.
+void same_as_before(){
+    using Position=ktmcore::gameplay::Position;
+    unsigned seed=322;const auto pick=[&](int most){seed=seed*1103515245u+12345u;return int((seed>>8)%unsigned(most));};
+    unsigned open=0,none=0;
+    for(int round=0;round<20000;++round){
+        Data d;const int ranges[]{140,458,520,900};const float range=float(ranges[pick(4)]);
+        for(int i=1+pick(5);i>0;--i)d.monsters.push_back({87,2999+i,55,"",false,{{{pick(8200),pick(7400)},pick(300),1}},1});
+        std::vector<c::SpawnArea> areas;for(int i=1+pick(6);i>0;--i)areas.push_back({{pick(8200),pick(7400)},pick(400),20});
+        const auto threats=g::combat::threats_of(d,87);
+        const auto old=[&](Position p){float least=1e30f;for(const auto& s:d.monsters)for(const auto& a:s.areas)
+            least=std::min(least,(p-Position{float(a.at.x),float(a.at.y)}).length()-g::combat::corner(a.radius));return least;};
+        const auto old_area=[&](const c::SpawnArea& a){return old({float(a.at.x),float(a.at.y)})-g::combat::corner(a.radius);};
+        float was=-1e30f;for(const auto& a:areas)was=std::max(was,old_area(a));
+        was=std::min(was,600+range);
+        const float now=g::combat::safe_margin(threats,areas,range);(was==600+range?open:none)++;
+        for(const auto& a:areas)check((old_area(a)<was)==(g::combat::margin(threats,a)<now),"cùng bãi được giữ, vòng "+std::to_string(round));
+        for(int i=0;i<4;++i){const Position p{float(pick(8200)),float(pick(7400))};
+            check((old(p)>=std::min(600.f,was))==(g::combat::margin(threats,p)>=std::min(0.f,now))&&(old(p)<600+range)==(g::combat::margin(threats,p)<range),
+                  "cùng chỗ được coi là an toàn, vòng "+std::to_string(round));}
+    }
+    check(open>1000&&none>1000,"có cả lúc còn bãi an toàn và lúc không");
+}
 void rule(){
-    const std::vector<g::combat::Threat> one{{{0,0},0,1,0}};
+    const std::vector<g::combat::Threat> one{{{0,0},0,1,0,600}};
     const std::vector<c::SpawnArea> areas{{{1000,0},0,1},{{2000,0},0,1}};
-    check(g::combat::safe_distance(one,areas,100)==700&&g::combat::safe_distance(one,areas,5000)==2000,"đủ xa, hoặc bãi xa nhất");
-    check(g::combat::clearance({},areas[0])>1e30f,"không có quái tự đánh");
+    check(g::combat::safe_margin(one,areas,100)==100&&g::combat::safe_margin(one,areas,5000)==1400,"đủ xa, hoặc bãi xa nhất");
+    check(g::combat::margin({},areas[0])>1e30f,"không có quái tự đánh");
 }
 }
 int main(){try{
-    rule();ticket_case();no_safe_camp();pirate_goal();pirate_comes();nowhere_else();unreachable();
+    rule();same_as_before();ticket_case();no_safe_camp();pirate_goal();pirate_comes();nowhere_else();unreachable();
+    seek_all_600();seek_short();seek_long();seek_zero();seek_huge();seek_best();seek_live();seek_two_live();seek_unknown();
     std::cout<<"combat-avoid=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"combat-avoid=FAIL "<<e.what()<<"\n";return 1;}}

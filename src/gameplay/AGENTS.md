@@ -39,7 +39,7 @@ nhặt đồ, tổ đội đứng trước nên vẫn chen được. Test: `test
 
 Hết giờ chờ trong phiên (KiemTheMobile#277): module con đóng ý định là `indeterminate` sau hạn chờ thì cuối nhịp bộ não đối chiếu bằng
 `judge_live` (`judge.cpp`) với trạng thái server của chính phiên đó. Phiên còn sống thì server vẫn có thể xử lý gói muộn, nên
-chỉ đóng loại mà kết quả tới muộn không gây hại: mặc, tháo, bán, cường hóa (theo túi đồ); mở NPC, chọn mục, ngồi
+chỉ đóng loại mà kết quả tới muộn không gây hại: mặc, tháo, bán, cường hóa, ghép Huyền Tinh (theo túi đồ); mở NPC, chọn mục, ngồi
 (`timed-out-no-asset=1`); `build.potential`, `build.skills` (`timed-out-asks-server-before-next=1`); ăn, uống, dùng vật phẩm nhiệm vụ,
 mua, chế, nhặt, nhận và trả nhiệm vụ, hồi sinh (KiemTheMobile#283): đọc lại trạng thái server, làm rồi thì `confirmed`, chưa thì `rejected`, không rõ
 thì `rejected` với `outcome=unknown`. Module con tính lại từ trạng thái đó rồi mới thử lại; muộn hơn cả hạn chờ thì tốn thêm nhiều nhất
@@ -158,7 +158,8 @@ Còn khác đường cũ: `interrupted` không mang `now_ms` nên Mover dùng nh
 Bộ não dựng `mount::make_rider` trước Mover, đưa Rider cho Mover, Hunter, Survival; Rider hỏi ngược `Hunter::needs_foot` và trạng thái
 khống chế (`SharedClicks::can_act`). Rider đang chờ server thì nhịp đó chỉ tick Rider rồi trả `working`: nhật ký mỗi lúc một ý định, chờ
 tối đa `mount_reply_ms`. Hết hạn thì `judge_live` so `want` với thẻ 54: bằng nhau là `confirmed`, khác là `rejected`, nên
-`mount.toggle` không bao giờ treo. Trong giờ hẹn Hải Tặc mà bot tới được, hoặc khi ở đội tự lập, bộ não báo `supplies_short` cho Outfitter: không đi đổi bạc mua ngựa, mua đồ danh vọng, cường hóa. Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
+`mount.toggle` không bao giờ treo. Trong giờ hẹn Hải Tặc mà bot tới được, hoặc khi ở đội tự lập, bộ não báo `supplies_short` cho Outfitter: không đi đổi bạc mua ngựa, mua đồ danh vọng, cường hóa.
+Lúc đó `OutfitSignals::appointment` cũng đúng, để Outfitter không bỏ hẹn đi ghép Huyền Tinh (KiemTheMobile#380). Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
 
 ## Quái quá sức (contract KiemTheMobile#298)
 
@@ -204,12 +205,25 @@ Luật ở `quest/AGENTS.md`, mục cùng tên. Phần của bộ não:
 - Dựng `Squad` thứ hai cho chính tuyến, chuyển config, gói, mất kết nối cho nó như cái đầu. Nối `quest::Ports::escort` với `Follower::escort`.
 - **Có hẹn thì đi trước:** hoạt động nào `meeting(io)` thì được chọn trước `activity_order`, khi việc đang làm không bận. Hai hoạt động cùng có hẹn thì giữ cái đang chạy.
   Sống sót, nhặt đồ vẫn chen được như thường.
+- **Đang đánh dở thì giữ** (KiemTheMobile#363): có hoạt động `unfinished(io)` thì chọn nó trước `activity_order`; hẹn có `helping(io)` không tính. Hẹn còn lại, tức là bot cần cho
+  việc của mình, vẫn đi trước. Hiện chỉ Hải Tặc dùng `unfinished`, luật ở `quest/AGENTS.md`, mục "Đánh dở một mình".
+- **Không bỏ đi mua khi còn thức ăn** áp cho đội của cả hai `Squad`, không chỉ đội hạ trùm (`quest/AGENTS.md`, mục "Hết bình giữa chuyến Hải Tặc").
 - `meeting` của hoạt động nào đúng thì `appointment(io)` cũng đúng: Outfitter giữ tiền và không mở lượt đi xa.
 - Đang ở đội do một trong hai `Squad` lập thì không chạy phần "theo đội trưởng" của `follow_leader`: hoạt động tự gọi `escort`.
 - `status().reason` của chính tuyến lên cột Trạng thái như câu "Để lại" của #298.
 
 Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/boss_party_test.cpp` với hoạt động, `Squad` và `Follower` giả: có hẹn thì chính tuyến chạy trước Nghĩa Quân dù
 `activity_order` để Nghĩa Quân đứng trước; việc đang bận thì chờ; hết hẹn thì trở lại thứ tự cũ; `escort` tới đúng `Follower`; hai `Squad` là hai đối tượng.
+
+## Tiêu Dao Cốc (contract KiemTheMobile#387)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của bộ não:
+
+- Dựng `activities::make_xoyo` với `Squad` thứ ba. Hoạt động có trong mọi danh sách như Hải Tặc; đội này cũng tính là đội tự lập (`appointment`, không theo đội trưởng, không bỏ đi mua khi còn thức ăn).
+- **Đổi map do server:** thêm `region_entry`, `region_entered` cho hoạt động này. `Brain::region_entry` hỏi Sống sót, Mover, rồi tới nó. Khi đang trong lượt thì chỉ nó trả lời 162; không trả lời hai lần.
+  `Activity` không có hai hàm đó, nên bộ não giữ nơi đến từ gói 162 (`carried_`). Có nó thì hoạt động được tick trước mọi con khác, kể cả lúc nhân vật đang ngã.
+- Đang trong lượt (kể cả đứng ở khu chờ) thì không chọn hoạt động khác, không cho Outfitter lượt.
+  Sống sót, nhặt đồ vẫn chen được, trừ lúc hoạt động đang chờ server trả lời. Trong ải và khu chờ thì từ chối mọi lần đi mua, vì không có đường ra tiệm.
 
 ## Contract dùng
 
@@ -258,7 +272,7 @@ Worker giao nhân vật cho người rồi nhận lại (`src/worker/AGENTS.md`,
 Trong lúc người điều khiển: không có `tick`; `observe` và `region_entered` vẫn được gọi. Con không được đóng, mở ý định hay coi gói của người
 là kết quả của mình.
 
-`control_returned(io)`: kết quả phải giống một bộ não mới tạo, đã nhận config, đang đứng ở trạng thái trong `io.view`. Cách chắc nhất là dựng lại
+`control_returned(io)`: kết quả phải giống một bộ não mới tạo, đã nhận config và trí nhớ lúc giao (mục "Trí nhớ qua lần khởi động lại"), đang đứng ở trạng thái trong `io.view`. Cách chắc nhất là dựng lại
 mọi con. Đặc biệt không được giữ:
 
 - mục tiêu, đường đi, con quái đang đánh, chuyến mua sắm, bước hội thoại, cửa hàng đang mở;
@@ -275,7 +289,7 @@ Luật khi dựng lại:
 - Bảng nhiệm vụ trong World (tag 26, 61 của role) là của lúc đăng nhập và không được cập nhật. Bộ não phải tự nhớ các gói nhiệm vụ đã nhận
   trong phiên rồi phát lại cho con mới, cùng túi hiện tại (237).
 - `make_survival(..., previous)` mang sang bảng hồi sinh, các lần hồi sinh đã tính, và lệnh ăn, uống chưa rõ kết quả (KiemTheMobile#283, AGENTS
-  survival mục "Không ăn, uống thừa dù một món"); không con nào khác được nhận số liệu cũ. Số món ghi trong lệnh đang chờ chỉ dùng để biết lệnh
+  survival mục "Không ăn, uống thừa dù một món"); ngoài trí nhớ nói trên, không con nào khác được nhận số liệu cũ. Số món ghi trong lệnh đang chờ chỉ dùng để biết lệnh
   đó đã xong chưa, không phải số đếm trước của túi.
 - Mã ý định phải duy nhất trong cả phiên. Con mới đếm lại từ 1, nên bộ não thêm đuôi `-c<số lần nhận lại>`.
 
@@ -287,6 +301,26 @@ không làm cả hai, nên bot chết sẽ nằm mãi. Server cho làm: ngồi (
 chọn 1) không xét chế độ PK. Server chỉ từ chối hồi sinh tại chỗ (lựa chọn 2, 3) ở chế độ sự kiện `Custom`, và bot không dùng hai lựa chọn đó.
 
 Tiêu chí xong: `gameplay_control_criteria`.
+
+## Nhận quà hằng ngày (contract KiemTheMobile#386)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não dựng `activities::make_gifts()`, thay được qua `brain_detail::Children::gifts`; có trong `all()` và `busy_except`.
+Mỗi nhịp tick nó ngay sau `clan`, trước phần đi theo đội trưởng và Outfitter, **chỉ khi không con nào khác bận** và không ở giữa một lượt của Outfitter; trả `idle` thì đi
+tiếp. Nó không nằm trong `activity_order`. Ca thử của bộ não do PR cài đặt viết: đang đánh, đang đi, đang mở tiệm thì không tick; rảnh thì tick; trả `idle` thì hoạt động
+vẫn chạy trong cùng nhịp.
+
+## Trí nhớ qua lần khởi động lại (contract KiemTheMobile#363)
+
+Luật nhớ gì, khi nào quên: `quest/AGENTS.md`, mục cùng tên. Đọc, ghi kho: `src/worker/AGENTS.md`. Bộ não chỉ gom và chia, không hiểu nội dung và không biết kho:
+
+- `memory()`: mỗi hoạt động một phần, tên là id của hoạt động (`activity_order`), rỗng thì không có phần đó.
+- `recall(saved, io)`: đưa từng phần cho đúng hoạt động. Mỗi phần một dòng log `brain-memory=RECALLED part=<id> bytes=<n>`, hoặc `IGNORED` khi hoạt động không đọc
+  được. Phần hỏng không ảnh hưởng phần khác. Phần của hoạt động không còn thì bỏ qua.
+- Hoạt động có `power_need()` với `count` 0 (nhớ từ lần chạy trước) vẫn là đang phải dừng.
+- **Người điều khiển bot:** từ `yield_control(true)`, `memory()` trả đúng bản lúc đó, nên việc người làm không thành trí nhớ của bot. `control_returned` đưa bản đó cho các
+  con mới dựng, sau khi phát lại gói nhiệm vụ. Từ nhịp `tick` đầu tiên sau khi thôi nhường, `memory()` lại trả bản hiện tại.
+
+Tiêu chí xong: phần cùng tên trong `tests/too_strong_test.cpp`; lớp bọc ở `src/worker_app.cpp` chuyển tiếp cả hai hàm (`tests/scoped_brain_test.cpp` ở gốc).
 
 ## Contract thao tác treo (KiemTheMobile#250)
 
@@ -304,7 +338,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `b1.move.portal`, `movement.travel` | Map đặt trước khi gửi 123 (`ClientManager.cs:2067-2068, 2100`) | Không; Xa Phu có giá thì mất tiền | Map bằng `destination` / `to-map` | Map khác đích và `price` là 0 (cổng: luôn miễn phí) | Xa Phu có `price` khác 0 và map khác đích |
 | `b1.combat.cast`, `b1.recover.sit` | Không báo đòn cũ | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
 | `b1.revive.town` | Máu | Không | Máu > 0 | Máu = 0, bộ não hồi sinh lại | |
-| `*.npc-open`, `*.shop-open`, `*.shop-select`, `main.quest.open`, `main.quest.offer`, `main.quest.turnin`, `army.talk`, `army.accept`, `pirate.talk`, `pirate.accept` | Hội thoại đóng cùng phiên; Nghĩa Quân, Hải Tặc đọc lại danh sách nhiệm vụ | Không | | Luôn luôn | |
+| `*.npc-open`, `*.shop-open`, `*.shop-select`, `main.quest.open`, `main.quest.offer`, `main.quest.turnin`, `army.talk`, `army.accept`, `pirate.talk`, `pirate.accept`, `xoyo.talk`, `xoyo.enter`, `xoyo.map` | Hội thoại đóng cùng phiên; Nghĩa Quân, Hải Tặc đọc lại danh sách nhiệm vụ; Tiêu Dao Cốc: vào lại là đã ở ngoài, số lượt ở trí nhớ | Không | | Luôn luôn | |
 | `b1.loot.take`, `loot.gather` | Túi | Không | Số món tăng so với `item-count-before` / `have` | Số món không tăng | |
 | `b4.food.use`, `b1.potion.use` | Túi (`KT_TCPHandler_NPCAndItem.cs:619-752`) | Mất thêm một món | Dòng túi `db` còn `count-before - 1` (hết dòng khi `count-before` là 1) | Dòng `db` còn đúng `count-before` | Khác |
 | `main.quest.use-item`, `economy.drink`, `economy.open` | Túi | Mất thêm một món | Số món bằng `before-count - 1` | Bằng `before-count` | Khác |
@@ -312,6 +346,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `economy.sell` | Túi và bạc (`KT_TCPHandler_Shop.cs:394, 399`) | Server từ chối vì `db` không còn | Hết dòng `db` và ví `money-type` không dưới `before-balance + gain` | Còn dòng `db` | Hết dòng `db` mà tiền chưa đủ, hoặc thiếu khóa |
 | `economy.equip`, `economy.unequip` | Túi | Không | Dòng `db` ở đúng chỗ muốn (mặc ở `slot` / nằm trong túi) | Dòng `db` còn, ở chỗ khác | Hết dòng `db` |
 | `economy.enhance` | Cấp cường hóa, túi, bạc (`ItemEnhance.cs:491, 519, 531, 548`) | Mất đá và tiền | `Forge_level` của `db` lớn hơn `forge` | `forge` không đổi và: còn đủ mọi `stone-dbs`, ví đúng `before-balance` (server chưa làm); hoặc hết mọi `stone-dbs`, ví giảm (server làm rồi, thất bại) | Khác, hoặc thiếu khóa |
+| `economy.compose` (KiemTheMobile#380) | Túi, bạc (`ItemEnhance.cs:719, 730, 754, 770`): trừ tiền, xóa đá, rồi tạo viên mới | Mất đá và tiền | Hết mọi `stone-dbs` và ví giảm so với `before-balance` | Còn đủ mọi `stone-dbs` và ví đúng `before-balance` | Khác, hoặc thiếu khóa |
 | `economy.exchange` | Bạc, uy danh (`FirmTaskManager.cs:576-589`) | Đổi thêm một lượt | Bạc thường tăng ít nhất `amount` so với `before-silver` | Bạc thường chưa tăng đủ, bạc khóa và uy danh không giảm | Khác, hoặc thiếu khóa |
 | `economy.craft` | Túi (`ItemCraftingManager.cs:234, 247, 306`): nguyên liệu mất ngay, đồ tạo sau | Mất nguyên liệu | Số món `item` lớn hơn `have` | Số món không đổi và mọi `materials` còn đúng số trước khi chế | Nguyên liệu đã mất mà chưa có đồ, hoặc thiếu khóa |
 | `main.quest.accept` | Danh sách nhiệm vụ đang làm và đã xong | Server từ chối nhận hai lần | `task` đang làm hoặc đã xong | Không có | |
@@ -319,6 +354,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `army.turnin`, `army.cancel`, `pirate.turnin`, `pirate.cancel` | Danh sách nhiệm vụ đang làm; server không báo nhiệm vụ ngày đã xong | Server từ chối vì nhiệm vụ không còn | `task` không còn đang làm | `task` còn đang làm | `task` là 0 |
 | `build.join_faction` | Phái | Server từ chối vào hai lần | Phái bằng `faction` | Phái = 0 | Phái khác |
 | `build.potential`, `build.skills` | Builder hỏi lại điểm còn trước mỗi lần cộng | Server chỉ cho cộng số điểm còn | | Luôn luôn | |
+| `gift.claim` (KiemTheMobile#386) | Hỏi lại trang quà trong phiên | Server nhớ mốc đã nhận và từ chối | | Luôn luôn | |
 | `mount.toggle` | Đang cưỡi hay không (thẻ 54), mốc 15 giây về 0 | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
 | `b6.party`, `b6.clan` | Tổ đội, gia tộc hỏi lại trong phiên | Không | | Luôn luôn | |
 

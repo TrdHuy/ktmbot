@@ -45,6 +45,7 @@ struct World {
     s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<int> sent;
+    std::vector<c::RequestPhase> finished;   // các ý định đã đóng, theo thứ tự
     std::uint64_t now=1000;
     void bind(int map,int x,int y,s::List active={},I level=5,I faction=0){
         s::List skills{s::Value{s::Object{{2,{I(1)}},{3,{I(1)}}}}};
@@ -56,7 +57,7 @@ struct World {
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
-        const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
+        const c::FinishIntent finish=[&](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){finished.push_back(o.phase);return true;};
         const c::Send send=[&](int command,std::span<const std::uint8_t>){sent.push_back(command);return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);

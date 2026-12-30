@@ -51,6 +51,7 @@ struct Data final : c::GameData {
     }
     const std::vector<c::Gate>& gates()const override{return none;}
     std::vector<c::MonsterSpawn> spawns(int m)const override{return m==kBoss?std::vector{boss}:m==kNext?std::vector{next}:m==kTrash?std::vector{trash}:m==kPirate?std::vector{sea}:std::vector<c::MonsterSpawn>{};}
+    std::optional<int> seek_range(int)const override{return 600;}   // KiemTheMobile#322: như dữ liệu server
     std::vector<c::MonsterSpawn> map_spawns(int m)const override{return m==kMap?std::vector{boss,next,trash,sea}:std::vector<c::MonsterSpawn>{};}
     const c::AttackSkill* basic_attack()const override{return &attack;}
     std::vector<c::ShopOffer> offers(int)const override{return {};}
@@ -98,7 +99,7 @@ struct Bot {
     Walker mover;std::unique_ptr<g::Hunter> hunter;std::unique_ptr<g::Squad> squad;std::unique_ptr<g::social::Follower> follower;std::unique_ptr<g::Activity> quest;
     std::unique_ptr<g::Squad> crew;std::unique_ptr<g::Activity> pirate;g::Activity* doing=nullptr;   // Hải Tặc: Squad riêng, như bộ não dựng; doing: việc đang chạy
     bool escorting=false;std::size_t served=0;int progress=0,task=kTask;
-    std::uint64_t leaves_at=0;
+    std::uint64_t leaves_at=0;std::uint64_t passes_at=0;std::string passes;
     int talk=0,stage=0,turned=0,hunted=-1,left=6;   // hội thoại đang mở với NPC nào, bước mấy; số lần đã trả; tiến độ nhiệm vụ Hải Tặc (-1: không giữ), lượt còn lại
     int count(const std::string& what)const{const auto all=log.str();int n=0;for(auto i=all.find(what);i!=all.npos;i=all.find(what,i+1))++n;return n;}
 };
@@ -125,7 +126,7 @@ struct Clicks final : g::ClickClock {
 };
 static g::PowerMark strong(){g::PowerMark m;m.level=52;return m;}
 struct Server {
-    s::Schema schema;std::uint64_t now=20*minute;std::vector<std::unique_ptr<Bot>> bots;std::map<I,Mob> mobs;std::vector<Hit> hits;int promotes=0,teams=0;double power=350,splash=0;   // splash: phần sát thương lan sang trùm khác trong 250
+    s::Schema schema;std::uint64_t now=20*minute;std::vector<std::unique_ptr<Bot>> bots;std::map<I,Mob> mobs;std::vector<Hit> hits;int promotes=0,teams=0;double power=350,splash=0;std::map<I,double> powers;   // powers: đòn riêng của từng bot; splash: phần sát thương lan sang trùm khác trong 250
     I team=-1,leader=-1;std::vector<I> members;NoBuyer buyer;NoBuilder builder;Clicks clicks;
     std::shared_ptr<Data> data=std::make_shared<Data>();
     Server(){
@@ -196,7 +197,8 @@ struct Server {
         else if(f.command==50016){const std::string text="5:"+std::to_string(b.role)+":P"+std::to_string(b.role);
             show(bot(std::stoll(body)),{50016,s::Bytes(text.begin(),text.end())});}
         else if(f.command==50018)members.push_back(b.role);
-        else if(f.command==50022){leader=std::stoll(body);++promotes;if(hits.empty())first_promotes=promotes;}
+        else if(f.command==50022&&promote_lag&&!b.passes_at){b.passes_at=now+promote_lag;b.passes=body;return;}
+        else if(f.command==50022){b.passes_at=0;leader=std::stoll(body);++promotes;if(hits.empty())first_promotes=promotes;}
         else if(f.command==50025&&leave_lag&&!b.leaves_at){b.leaves_at=now+leave_lag;return;}   // server xử lý việc rời đội chậm hơn một nhịp
         else if(f.command==50025){b.leaves_at=0;std::erase(members,b.role);if(members.empty())team=leader=-1;else if(leader==b.role)leader=members.front();}
         else return;
@@ -205,7 +207,7 @@ struct Server {
     void strike(Bot& b,const s::Frame& f){
         const auto row=s::decode_message(schema,"c2_g_use_skill",f.body,{1});check(bool(row),"gói đánh");
         I target=0;for(const auto& [tag,v]:*row)if(tag==3)target=std::get<I>(v.data);
-        auto& x=mobs.at(target);const bool was=x.hp>0;const double hurt=std::min(power,x.hp);
+        auto& x=mobs.at(target);const bool was=x.hp>0;const auto own=powers.find(b.role);const double hurt=std::min(own==powers.end()?power:own->second,x.hp);
         const Spot from=at(b);const int facing=ktmcore::gameplay::Motion::heading({float(x.at.x-from.x),float(x.at.y-from.y)});
         for(auto& o:bots)if(o.get()!=&b&&gap(at(*o),from)<=780)message(*o,45010,"g2_c_use_skill",{{1,{b.role}},{2,{I(facing)}},{3,{I(1)}},{4,{I(from.x)}},{5,{I(from.y)}}});
         x.hp-=hurt;for(auto& [id,o]:mobs)if(id!=target&&o.hp>1&&gap(o.at,x.at)<=250)o.hp=std::max(1.0,o.hp-hurt*splash);
@@ -289,13 +291,14 @@ struct Server {
             }
         }
     }
-    std::uint64_t leave_lag=0;
+    std::uint64_t leave_lag=0,promote_lag=0;
     bool respawn=false;std::uint64_t listed=0;int first_promotes=0;   // số lần nhường trước đòn đầu tiên của đội
     void step(std::uint64_t ms=50){
         now+=ms;
         if(respawn)for(auto& [id,x]:mobs)if(x.hp<=0&&x.dead_at&&now-x.dead_at>=20000){x.hp=x.full;x.dead_at=0;}
         world();for(auto& b:bots)npc(*b);
         for(auto& b:bots)if(b->leaves_at&&now>=b->leaves_at)team_command(*b,{50025,{}});
+        for(auto& b:bots)if(b->passes_at&&now>=b->passes_at)team_command(*b,{50022,s::Bytes(b->passes.begin(),b->passes.end())});
         if(team>=0&&now-listed>=5000){listed=now;roster();}   // 50023 mỗi 5 giây
         for(auto& p:bots){
             auto& b=*p;show(b,{0,{}});
@@ -404,6 +407,25 @@ static void too_weak(bool leader_stuck){   // Cả đội không kịp 2 phút: 
     check(w.promotes-w.first_promotes==6&&w.count("main-party=DISBAND")==3&&w.count("main-party=DISBAND reason=over")>=2,"thua xong nhường đúng hai vòng rồi cùng tan, thật "+std::to_string(w.promotes-w.first_promotes)+"\n"+w.state());
     check(w.hits.back().at-w.hits.front().at<=132000,"không đánh quá 2 phút");(void)one_target(w,3);
 }
+// Cả đội vừa thua thì mọi bot khởi động lại: gặp lại đúng đội cũ, không ai mạnh lên, thì không đánh lại y như cũ.
+static void remembered_loss(){
+    std::map<I,std::string> saved;
+    const auto setup=[](Server& w){w.power=120;w.mobs[901]={{1500,500},142200,142200};};
+    const auto others=[](Server& w){w.add(18,false,{520,500});w.add(19,false,{480,500});};
+    {
+        Server w;setup(w);w.add(17,true,{1300,500});w.alone(17);others(w);w.gather();
+        w.must(w.until([&]{return w.members.empty();},600),"tan đội");check(w.count("main-party=LOSE")>=1,"đội đã thua\n"+w.state());
+        for(auto& b:w.bots)saved[b->role]=b->quest->memory();
+    }
+    for(const bool keep:{true,false}){
+        Server w;setup(w);w.add(17,true,{1300,500});if(!keep)w.alone(17);
+        others(w);if(keep)for(auto& b:w.bots)if(!saved[b->role].empty())w.must(w.with(*b,[&](c::GameIo& io){return b->quest->recall(saved[b->role],io);}),"đọc lại được");
+        w.now=30*minute;w.must(w.until([&]{return w.count("main-party=SQUAD")==3;},11*60,250),"gom đội");
+        w.must(w.until([&]{return w.members.empty();},600),"tan đội");
+        if(keep)check(w.count("main-party=START")==0&&w.hits.empty(),"nhớ đã thua: không đánh lại y như cũ\n"+w.state());
+        else check(w.count("main-party=START")>0,"đối chứng: không nhớ thì đánh lại\n"+w.state());
+    }
+}
 static void lucky_credit(){   // Con cùng tên đứng cạnh chết vì đòn lan, đội trưởng đủ nhiệm vụ và đi trả khi con chính còn máu: đội mạnh, không phải thua (đo thật 27/12).
     Server w;w.mobs[901]={{1500,500},142200,142200};w.mobs[902]={{1500,620},142200,142200};w.add(17,true,{1300,500});w.alone(17);w.power=500;
     w.add(18,false,{520,500});w.add(19,false,{480,500});w.gather();
@@ -504,6 +526,26 @@ static void army_waits(){
     w.must(w.until([&]{return w.count("pirate=PASS")==3;},300),"cả ba cùng hạ và trả nhiệm vụ dù Nghĩa Quân sẵn sàng giữa trận");
     check(w.count("pirate=DISBAND")==0&&w.count("pirate=STOLEN")==0&&w.count("pirate=LOSE")==0,"không ai bỏ đội\n"+w.state());
 }
+// Phần KTMBOT_PIRATE_RULES_CRITERIA mà AGENTS.md nhắc tới: nay luôn chạy.
+// Đứng ngay cạnh trùm nhưng còn đang đánh con quái khác: chưa có mặt, đội trưởng chờ (contract KiemTheMobile#318).
+static void busy_member(){
+    Server w;w.mobs[901]={{1500,500},142200,142200};w.mobs[903]={{1300,900},1000000,1000000,kTrash};
+    w.add(17,true,{1300,500});w.practice(17);w.alone(17);w.mobs[901].hp=w.mobs[901].full;w.add(18,false,{520,500});w.add(19,false,{480,500});
+    // Bot 19 ra chiêu vào con quái mỗi giây; trạng thái bot không quan trọng, đội trưởng chỉ thấy gói server gửi.
+    bool busy=true;std::uint64_t last=0;
+    w.each=[&]{
+        if(!busy||w.now-last<1000)return;
+        last=w.now;const Spot from=w.at(w.bot(19));auto& x=w.mobs.at(903);
+        const int facing=ktmcore::gameplay::Motion::heading({float(x.at.x-from.x),float(x.at.y-from.y)});x.hp-=100;
+        for(auto& o:w.bots)if(o->role!=19&&gap(w.at(*o),from)<=780)
+            w.message(*o,45010,"g2_c_use_skill",{{1,{I(19)}},{2,{I(facing)}},{3,{I(1)}},{4,{I(from.x)}},{5,{I(from.y)}}});
+    };
+    w.gather();const auto at_boss=[&]{return gap(w.at(w.bot(19)),{1500,500})<=800;};
+    w.must(w.until(at_boss,60),"bot 19 tới cạnh trùm");
+    (void)w.until([]{return false;},60);
+    check(at_boss()&&std::ranges::none_of(w.hits,[](const Hit& h){return h.target==901;}),"một người còn bận: đội trưởng chờ\n"+w.state());
+    busy=false;w.must(w.until([&]{return std::ranges::any_of(w.hits,[](const Hit& h){return h.target==901;});},40),"người đó xong thì đánh");
+}
 // Dựng lại ngày 29/12/2026 trên QA 175 (KiemTheMobile#363): các bot giữ nhiệm vụ Hải Tặc từ trước, tới giờ hẹn để nhận chung.
 static void hold(Server& w,I role,int left){
     auto& b=w.bot(role);b.left=left;b.hunted=0;w.give(b,77,kPirateTask);
@@ -532,15 +574,46 @@ static void teammate_leaves(){
         for(I id:{17,18}){w.add(id,false,{500.0+double(id-17)*20,500});w.power=id==needy?250:350;w.practice(id,70000);}
         const I keeper=35-needy;auto& b=w.bot(keeper);
         w.now=60*minute-1000;hold(w,keeper,3);
-        w.must(w.until([&]{return w.count("pirate=DISBAND")==2;},330,50),"hết giờ gom, cả hai rời đội");
-        w.must(b.count("pirate=SQUAD size=2")==1&&w.bot(needy).count("DISBAND reason=not-enough-people")==1,"một bot thấy đủ, một bot thấy thiếu");
-        w.must(b.count("pirate=CANCEL")==0&&b.hunted==0&&b.left==3,"đội không còn đủ người: giữ nhiệm vụ và lượt");
+        // Người cần đông hơn không bỏ về nữa: ai làm đội trưởng trước thì đội cũng đi.
+        w.mobs[904]={{500,3500},40000,40000,kPirate};
+        w.must(w.until([&]{return w.count("pirate=PASS")==2;},900,50),"cả hai cùng hạ và trả nhiệm vụ");
+        w.must(b.count("pirate=CANCEL")==1&&w.count("pirate=DISBAND reason=not-enough-people")==0,"chỉ mất lượt của nhiệm vụ cũ");
     }
+}
+// 10:17:48: ktb01d764f1 cần 2 người, ktt391b118 cần 2, ktt6216719 và ktt521c663 cần 5. Bốn bot đã vào một đội rồi tan trong ba giây vì người yếu tự bỏ về.
+// Chỉ một người thấy đủ là đội đi, dù người đó có làm đội trưởng từ đầu hay không. Không ai thấy đủ thì tan, không ai mất lượt.
+static void uneven_team(){
+    // lag: server đổi đội trưởng chậm, nhưng vẫn trong nửa reply_ms (7,5 giây).
+    for(const auto [strong,lag]:{std::pair<I,std::uint64_t>{17,0},{20,0},{0,0},{20,6000},{0,6000}}){
+        Server w;w.promote_lag=lag;w.talks=w.pirates=true;w.now=46*minute;w.data->second.min_level=100;w.data->sea.max_hp=65000;w.mobs[904]={{500,3500},65000,65000,kPirate};
+        for(I id:{17,18,19,20}){w.powers[id]=id==strong?677:220;w.add(id,false,{500.0+double(id-17)*10,500});w.practice(id,70000);}
+        w.now=60*minute-1000;for(I id:{17,18,19,20})hold(w,id,3);
+        if(!strong){
+            w.must(w.until([&]{return w.count("pirate=DISBAND")==4;},420,50),"không ai thấy đủ: tan");
+            w.must(w.count("pirate=HANDOVER")==4,"mỗi người cầm đội trưởng một lượt");
+            w.must(w.count("pirate=CANCEL")==0&&std::ranges::all_of(w.bots,[](const auto& b){return b->left==3&&b->hunted==0;}),"không ai mất lượt");
+            continue;
+        }
+        w.must(w.until([&]{return w.count("pirate=PASS")==4;},1200,50),"cả bốn cùng hạ và trả nhiệm vụ");
+        w.must(w.bot(strong).count("pirate=SEEK need=2")==1&&w.count("pirate=SEEK need=5")+w.count("pirate=SEEK need=6")==3,"một người cần 2, ba người cần 5 hoặc 6");
+        w.must(w.count("pirate=HANDOVER")==int(strong-17)&&w.count("pirate=CANCEL")==4&&w.count("pirate=LOSE")==0,"nhường tới người mạnh, mỗi người chỉ mất lượt của nhiệm vụ cũ");
+        w.must(w.count("pirate=DISBAND reason=too-few")==0&&w.count("pirate=DISBAND reason=not-enough-people")==0,"không ai bỏ về trước trận");
+    }
+}
+// Hẹn hạ trùm: bot đang kẹt trùm cần chuyến đó (helping sai), bot còn lại chỉ đi giúp (helping đúng).
+static void who_needs_it(){
+    Server w;w.mobs[901]={{1500,500},142200,142200};w.add(17,true,{1300,500});w.alone(17);w.add(18,false,{520,500});w.step();w.now=36*minute;
+    const auto ask=[&](I role){return w.with(w.bot(role),[&](c::GameIo& io){const auto& q=*w.bot(role).quest;return std::pair{q.meeting(io),q.helping(io)};});};
+    w.must(ask(17)==std::pair{true,false},"kẹt trùm: hẹn của mình");w.must(ask(18)==std::pair{true,true},"không kẹt trùm: đi giúp");
+    w.must(w.until([&]{return w.count("main-party=SQUAD")==2;},11*60,250),"vào đội");
+    w.must(ask(17)==std::pair{true,false}&&ask(18)==std::pair{true,true},"đang đi: vẫn vậy");
 }
 int main(int argc,char** argv){
     if(argc<2){std::cerr<<"usage: boss_party_sim_test <repo>/config\n";return 2;}
     g_config=argv[1];int bad=0;
-    const std::pair<const char*,std::function<void()>> cases[]={{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"same_quest",same_quest},{"with_pirates",with_pirates},{"army_waits",army_waits},{"last_turn",last_turn},{"teammate_leaves",teammate_leaves},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}}};
+    const std::pair<const char*,std::function<void()>> cases[]={{"remembered_loss",remembered_loss},{"damaged_boss",damaged_boss},{"two_bosses",two_bosses},{"lucky_credit",lucky_credit},{"next_boss",next_boss},{"follow_the_leader",follow_the_leader},{"one_squad",one_squad},{"same_quest",same_quest},{"with_pirates",with_pirates},{"army_waits",army_waits},{"last_turn",last_turn},{"teammate_leaves",teammate_leaves},{"too_weak",[]{too_weak(true);}},{"too_weak_helper_leads",[]{too_weak(false);}},
+        {"busy_member",busy_member},{"uneven_team",uneven_team},{"who_needs_it",who_needs_it},
+    };
     for(const auto& [name,run]:cases)
         try{run();}catch(const std::exception& e){++bad;std::cerr<<"boss-party-sim=FAIL "<<name<<": "<<e.what()<<"\n";}
     if(!bad)std::cout<<"boss-party-sim=PASS checks="<<checks<<"\n";

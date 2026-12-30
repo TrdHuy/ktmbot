@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -401,7 +402,8 @@ struct RecipeDef {
 // không tính). Hồi sinh "về thành" (lựa chọn 1) ở map thường đưa về một điểm ngẫu nhiên trong danh sách này, cho
 // MỌI map, không theo map chết (KT_TCPHandler_Revive.cs:120-156, GetPlayerDefaultRelivePos :283-289; đọc file ở
 // KTGlobal.cs:2183). Ngoại lệ server tự xử lý: phụ bản (ReliveMapCode của KT_CopyScenes, chỉ cho lựa chọn 1),
-// Tống Kim, Môn phái chiến, và map có sự kiện (GameMapEventsManager.OnPlayerClickReliveButton).
+// Tống Kim, Môn phái chiến, và map có sự kiện (GameMapEventsManager.OnPlayerClickReliveButton). Nhân vật đã lưu điểm ở
+// Thủ Khố thì server có thể đưa về điểm đó, không có trong danh sách này (KiemTheMobile#381).
 struct RevivePoint { int map = 0; Point at; };
 
 // Contract hái vật (nhiệm vụ thu thập, TaskType 7). Một điểm thu thập đặt sẵn trên map: <GrowPoint> trong
@@ -423,6 +425,22 @@ struct GrowPointDef {
     std::int64_t respawn_ms = 0;
     int script = 0;                        // ScriptID; 0 khi config ghi -1 (không có script: không cho vật phẩm nào)
     bool interrupt_on_damage = false;      // InteruptIfTakeDamage: bị đánh thì server hủy thanh tiến trình
+};
+
+// Contract Tiêu Dao Cốc (KiemTheMobile#387): Config/KT_CopyScenes/XoYo.xml, cùng số server dùng, và NPC ghi danh.
+// Một con trong ải. Máu thật là hp + hp_per_level * cấp người cao nhất đội.
+struct XoyoFoe { int monster = 0; Point at; std::int64_t hp = 0; std::int64_t hp_per_level = 0; bool boss = false; };
+// Một dòng <Map>. Hai dòng cùng mã map là hai ải khác nhau. kill_only: Type="KillMonster" (không có cơ quan, bẫy).
+struct XoyoStage { int map = 0; int difficulty = 0; bool kill_only = false; std::uint64_t duration_ms = 0; Point enter;
+                   std::vector<XoyoFoe> foes; };
+struct XoyoDef {
+    int min_level = 0, rounds_per_day = 0, stages = 0;   // RequireLevel, LimitRoundEachDay, MaxStage
+    int register_map = 0, waiting_map = 0;               // RegisterMap, WaitingMap: báo danh; khu chờ của người đã chết
+    int register_npc = 0;                                // NPC ở register_map có script gọi EventManager.XoYo_Begin
+    std::map<int, int> selections;                       // độ khó -> lựa chọn ở NPC đó
+    std::vector<std::pair<int, int>> open_hours;         // [từ, tới) theo giờ máy chủ, đọc từ script đó; rỗng: không đọc được
+    std::map<int, std::vector<int>> rewards;             // độ khó -> uy danh khi qua ải thứ 1, 2, ... trong ngày (OneRound...)
+    std::vector<XoyoStage> maps;                         // đúng thứ tự trong file
 };
 
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
@@ -476,6 +494,12 @@ public:
     // dung giống hệt phần tử cùng map của spawns(monster) (level, ordinary lấy từ Config/KT_Monster/Monsters.xml).
     // Thứ tự theo mã quái tăng dần. Map không có quái hoặc không có trong config thì rỗng.
     [[nodiscard]] virtual std::vector<MonsterSpawn> map_spawns(int /*map*/) const { return {}; }
+    // KiemTheMobile#322. Tầm đuổi của mã quái: thuộc tính SeekRange trong Config/KT_Monster/Monsters.xml, cùng số server dùng. Quái tự
+    // đánh thấy người trong tầm này; mọi quái bỏ đuổi khi cách chỗ ở của nó từ tầm này trở lên. 0: đứng yên, chỉ đáp trả khi bị đánh.
+    // Số âm trả 0. nullopt: mã không có trong danh mục (luật xử lý: src/gameplay/combat/AGENTS.md "Tầm đuổi của từng con"). Thiếu hoặc
+    // hỏng SeekRange ở bất kỳ quái nào là lỗi nạp, nên nullopt không bao giờ có nghĩa đó. Bản mặc định ném lỗi thay vì trả một số, để
+    // GameData nào chưa có tầm đuổi thì lộ ra ngay; load_game_data phải override (tiêu chí: test gamedata_monster_hp).
+    [[nodiscard]] virtual std::optional<int> seek_range(int /*monster*/) const { throw std::logic_error("GameData này chưa có seek_range"); }
 
     // Contract hái vật. Mọi điểm thu thập có Code == code trong GrowPoints.xml của mọi map đã nạp, theo map tăng dần
     // rồi thứ tự trong file. Rỗng nếu không có. Bản mặc định rỗng để GameData đang có vẫn build; bộ đọc load_game_data
@@ -484,6 +508,9 @@ public:
 
     // KiemTheMobile#331. Server chưa có file luật rơi thì trả bảng rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual EnergyDrop energy_drop() const { return {}; }
+
+    // KiemTheMobile#387. Server không có XoYo.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
+    [[nodiscard]] virtual std::optional<XoyoDef> xoyo() const { return {}; }
 };
 
 } // namespace ktmbot::contracts

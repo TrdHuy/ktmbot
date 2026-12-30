@@ -40,9 +40,9 @@ static std::string monsters_on_map(int code) {
 
 static std::string monster_catalog(int code, const char* name) {
     return R"(<?xml version="1.0" encoding="utf-8"?><Config><Monsters>
-  <Monster ID=")" + std::to_string(code) + R"(" Name=")" + name + R"(" MonsterType="4" MaxHP="507800" Level="5" />
-  <Monster ID="9001" Name="Boss" MonsterType="1" Level="9" />
-  <Monster ID="9002" Name="Hỏng" MonsterType="1" MaxHP="nhiều" Level="9" />
+  <Monster ID=")" + std::to_string(code) + R"(" Name=")" + name + R"(" MonsterType="4" SeekRange="600" MaxHP="507800" Level="5" />
+  <Monster ID="9001" Name="Boss" MonsterType="1" SeekRange="600" Level="9" />
+  <Monster ID="9002" Name="Hỏng" MonsterType="1" SeekRange="600" MaxHP="nhiều" Level="9" />
 </Monsters></Config>)";
 }
 
@@ -135,6 +135,23 @@ int main() {
     const auto none = wild(R"(<Monster ID="1" Code="2010" X="210" Y="610" Radius="40" Num="1" />)");
     check(none && none->spawns(2010).size() == 1 && none->spawns(2010)[0].areas.size() == 1 && none->spawns(2010)[0].areas[0].at.x == 210,
           "không ô nào đi được: giữ nguyên, nạp vẫn xong");
+    // KiemTheMobile#322: seek_range đọc cột SeekRange như server; thiếu hoặc hỏng ở bất kỳ quái nào là lỗi nạp, nói rõ quái nào.
+    const auto seek = [&](const std::string& column) {
+        error.clear();
+        put(root / "Config/KT_Monster/Monsters.xml", R"(<Config><Monster ID="2010" Name="Hải tặc" MonsterType="4" SeekRange="750" Level="5" />
+  <Monster ID="7000" Name="Không đặt ở map nào" MonsterType="0" )" + column + R"( Level="5" /></Config>)");
+        return gamedata::load_game_data(root, error);
+    };
+    const auto normal = seek(R"(SeekRange="300")");
+    check(normal && normal->seek_range(2010) == 750 && normal->seek_range(7000) == 300, "mỗi quái một tầm, kể cả quái không đặt ở map nào");
+    check(normal && !normal->seek_range(4444), "mã không có trong danh mục: không có số nào");
+    for (const auto& [text, value] : {std::pair{"0", 0}, {"1", 1}, {"-5", 0}, {" 600 ", 600}, {"2147483647", 2147483647}}) {
+        const auto one = seek("SeekRange=\"" + std::string(text) + "\"");
+        check(one && one->seek_range(7000) == value, (std::string("SeekRange=") + text + " " + error).c_str());
+    }
+    for (const char* column : {"", R"(SeekRange="")", R"(SeekRange="xa")", R"(SeekRange="600.5")", R"(SeekRange="2147483648")"})
+        check(!seek(column) && error.find("7000") != std::string::npos && error.find("SeekRange") != std::string::npos,
+              ("không nạp, lỗi nêu mã quái và tên cột: " + std::string(column) + " -> " + error).c_str());
     fs::remove_all(root);
     if (failures == 0) std::cout << "gamedata-monster-hp=PASS\n";
     return failures == 0 ? 0 : 1;

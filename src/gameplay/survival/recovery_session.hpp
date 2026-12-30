@@ -115,6 +115,7 @@ class RecoverySession {
         std::cout<<"main-recovery=CONFIRMED kind="<<(revive?"town-revive":"sit")
                  <<" role="<<view.session.role_id<<" generation="<<view.session.connection_generation
                  <<" map="<<view.server_state->character.role.number(12)
+                 <<" x="<<view.server_state->character.role.number(13)<<" y="<<view.server_state->character.role.number(14)
                  <<(changed.empty()?"":" changed=")<<changed<<"\n"<<std::flush;
         pending_.reset();before_context_.clear();last_reason_.clear();misses_=0;retry_at_=0;if(revive)alive();return true;
     }
@@ -160,6 +161,10 @@ public:
     void observe(int command,const ktmcore::session::WorldEvent& event,const ktmcore::session::World& world,
                  const contracts::SessionIdentity& authority,std::uint64_t now,std::span<const std::uint8_t> payload={}){
         if(!failed_&&pending_)std::visit([&](auto& action){action.observe(command,event,world,authority,now,payload);},*pending_);
+    }
+    void own_speed(const contracts::SessionIdentity& authority,std::uint64_t now){
+        if(failed_||!pending_)return;
+        if(auto* revive=std::get_if<Revive>(&*pending_))revive->own_speed(authority,now);
     }
     void interrupted(const QaFinishIntent& finish){
         rebound();

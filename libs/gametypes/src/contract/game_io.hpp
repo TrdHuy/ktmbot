@@ -9,6 +9,7 @@
 #include <optional>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -135,8 +136,17 @@ public:
     // Người vừa trả nhân vật, gọi trước tick kế tiếp; không còn ý định nào của bot đang mở. Bộ não bỏ mọi kế hoạch, mục
     // tiêu, đường đi, hội thoại, cửa hàng và số liệu đọc trước đó, rồi quyết định lại từ io.view như một bộ não mới vừa vào
     // game ở đúng chỗ này. Chỉ giữ điều server chỉ báo một lần và observe đã thấy: bảng hồi sinh (50010) còn mở, và các hạn
-    // mức đếm theo thời gian (ví dụ revive_per_hour). Giữ cả config hành vi. Không gửi gói trong hàm này.
+    // mức đếm theo thời gian (ví dụ revive_per_hour), và trí nhớ (memory) lúc yield_control(true). Giữ cả config hành vi. Không gửi gói trong hàm này.
     virtual void control_returned(const GameIo& io) { (void)io; }
+    // ----- Trí nhớ qua lần khởi động lại (KiemTheMobile#363; src/gameplay/AGENTS.md, mục cùng tên) -----
+    // Những điều bộ não cần nhớ sau khi worker hoặc bot khởi động lại, theo phần (id hoạt động -> văn bản). Không có gì để nhớ thì
+    // không có phần đó. Worker gọi tối đa mỗi giây một lần, so với bản đã lưu và chỉ ghi phần đã đổi, nên văn bản chỉ được đổi khi điều
+    // cần nhớ đổi: không để đồng hồ hay số đo đang chạy vào đây.
+    [[nodiscard]] virtual std::map<std::string, std::string> memory() const { return {}; }
+    // Bản đã lưu của lần chạy trước. Gọi đúng một lần, khi bot đã online, sau set_behavior_config đầu tiên và judge_intent, trước tick đầu
+    // tiên; chưa lưu gì thì saved rỗng. Phần nào đọc không được thì bộ não ghi log, bỏ phần đó và chơi như chưa nhớ gì; không ném lỗi. Không
+    // gửi gói trong hàm này.
+    virtual void recall(const std::map<std::string, std::string>& saved, const GameIo& io) { (void)saved; (void)io; }
     // Phiên kết thúc (người vận hành tắt bot, mất lease, mất kết nối thật). Ý định đang chờ của phiên old đóng là
     // indeterminate qua finish. Không có phiên mới cho Brain này.
     virtual void socket_closed(const SessionIdentity& old, std::uint64_t now_ms, const FinishIntent& finish) = 0;

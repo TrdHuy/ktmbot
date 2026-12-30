@@ -169,6 +169,20 @@ public:
         (void)bot; (void)worker;
         throw std::logic_error("Store::clear_running_behavior chưa cài");
     }
+    // ----- Contract trí nhớ qua lần khởi động lại (KiemTheMobile#363; src/worker/AGENTS.md, mục cùng tên) -----
+    // Thân mặc định ném std::logic_error như trên; persistence override cả hai hàm. Store không hiểu nội dung: part là tên phần
+    // (id hoạt động), text là văn bản bộ não đưa, không có ký tự NUL.
+    // Mọi phần đang lưu của bot; chưa có thì rỗng.
+    [[nodiscard]] virtual std::map<std::string, std::string> memory(const std::string& bot) {
+        (void)bot;
+        throw std::logic_error("Store::memory chưa cài");
+    }
+    // Ghi đè một phần; text rỗng thì xóa phần đó. true: đã ghi (hoặc đã xóa, không có gì để xóa cũng là true). false: lease này
+    // không còn giữ bot (như holds), không đổi gì. Kiểm lease và ghi là một thao tác nguyên tử. Không ghi audit.
+    virtual bool put_memory(const std::string& bot, const Lease& lease, const std::string& part, const std::string& text) {
+        (void)bot; (void)lease; (void)part; (void)text;
+        throw std::logic_error("Store::put_memory chưa cài");
+    }
 };
 
 } // namespace ktmbot::contracts

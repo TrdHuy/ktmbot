@@ -2,9 +2,11 @@
 // GameData::quests_of_kind lúc chạy; khung về NPC, nhận, trả, hủy ở daily_quest.hpp (hội thoại server mở:
 // PirateTaskManager.GetNpcDataQuest, viết tắt P); săn giao Hunter với HuntGoal::special. Thua một lần là đổi hướng: không đánh
 // lại khi chưa có gì đổi và chưa mạnh hơn hẳn.
+#include "contract/boss_party.hpp"
 #include "daily_quest.hpp"
 #include "meeting_spot.hpp"
 #include "pirate_fight.hpp"
+#include "saved.hpp"
 #include <algorithm>
 #include <climits>
 #include <iostream>
@@ -23,11 +25,11 @@ constexpr std::int64_t kMinPrestige=20;                           // P:281; Role
 // Không thấy hải tặc lâu chừng này dù đứng gần chỗ thấy nó lần cuối thì coi như nó đã chết ngoài tầm nhìn; Hunter đứng yên
 // ngoài map đích lâu chừng này thì coi như không có đường. Đây là thời gian để loại dao động của gói tin.
 constexpr std::uint64_t kSettledMs=10000;
-constexpr float kNear=600;                                        // tầm đuổi của hải tặc (MapConfig, Monsters.xml)
+constexpr float kNear=600;                                        // đứng cách chừng này là đang ở chỗ hải tặc; số của bot
 constexpr int kMaxSquad=6;                                        // KTTeamManager.cs:17
 constexpr float kShare=2000;                                      // MonsterDeadHelper.cs:726: xa hơn thì không được tính
 constexpr float kPresent=1500;                                    // coi là đã tới chỗ hẹn đánh (AGENTS.md)
-constexpr std::uint64_t kEnoughMs=60000;                          // giao tranh ít hơn thì chưa kết luận gì về dps
+constexpr float kApart=200;                                       // chỗ chờ cách vùng trận đánh ít nhất chừng này (AGENTS.md)
 constexpr std::uint64_t kNever=UINT64_MAX;
 
 std::string whole(double v){return std::to_string(std::llround(v));}
@@ -48,10 +50,38 @@ class Pirate final : public DailyQuest {
     Outing outing_;
     bool retry_due_=false;      // đã thua, lần đánh tới phải ghi khác lần trước ở đâu
     std::int64_t solo_db_=0;    // nhiệm vụ đã đánh trúng hải tặc một mình: không đổi ý giữa chừng khi số đo dao động
+    std::int64_t open_db_=0;std::uint64_t open_since_=0,away_since_=0,unseen_since_=0;   // đánh dở một mình, từ lúc nào; rời map; quay lại mà không thấy hải tặc
     std::uint64_t skip_slot_=kNever,look_slot_=kNever,next_review_=0;   // mốc hẹn đã thôi; mốc đã đọc số lượt
+    // Trí nhớ qua lần khởi động lại (KiemTheMobile#363).
+    std::map<std::string,std::string> keys_;     // các khóa Hải Tặc đang dùng: đổi một khóa thì quên trận thua
+    double told_=0;                              // số thường ngày để nhớ: chép lần đầu đo đủ, rồi mỗi kTellMs
+    std::optional<std::uint64_t> told_at_;
+    static constexpr std::uint64_t kTellMs=300000;
     mutable std::map<int,std::int64_t> hp_of_;   // máu hải tặc theo nhiệm vụ (GameData không đổi trong phiên)
 
     // ----- Sức mạnh và các lần thua -----
+    // Chưa đo lại đủ sau khi khởi động lại thì dùng số đã nhớ.
+    [[nodiscard]] double usual()const{const auto fresh=power_.usual();return fresh>0?fresh:told_;}
+    [[nodiscard]] static std::map<std::string,std::string> keys_of(const contracts::BehaviorConfig& c){
+        std::map<std::string,std::string> out;
+        for(const auto& k:c.schema().keys){
+            if(!k.key.starts_with("pirate_")&&k.key!="activity_pirate")continue;
+            std::ostringstream v;v.precision(17);
+            switch(k.type){
+            case contracts::BehaviorType::boolean:v<<c.flag(k.key);break;
+            case contracts::BehaviorType::integer:v<<c.integer(k.key);break;
+            case contracts::BehaviorType::number:v<<c.number(k.key);break;
+            case contracts::BehaviorType::choice:v<<c.choice(k.key);break;
+            case contracts::BehaviorType::list:for(const auto& x:c.list(k.key))v<<x<<',';break;
+            }
+            out[k.key]=v.str();
+        }
+        return out;
+    }
+    // Khóa chỉ có ở một bên (bản mới thêm hoặc bỏ khóa) không tính là đổi.
+    [[nodiscard]] static bool same_keys(const std::map<std::string,std::string>& a,const std::map<std::string,std::string>& b){
+        return std::all_of(a.begin(),a.end(),[&](const auto& x){const auto it=b.find(x.first);return it==b.end()||it->second==x.second;});
+    }
     // Lần thua kèm số đo máu tối đa mới nhất so được với lúc thua.
     [[nodiscard]] static Loss measured(Loss l,const Shape& now){l.measure(now);return l;}
     [[nodiscard]] double strongest_loss()const{
@@ -60,17 +90,30 @@ class Pirate final : public DailyQuest {
     [[nodiscard]] double needed_strength()const{
         return strongest_loss()*(1+double(config_->integer("pirate_stronger_percent"))/100);
     }
+    // Tốc độ dự kiến khi đánh hải tặc: số thường ngày, sửa theo lần thua gần nhất cùng khoảng cấp nhiệm vụ. 0: chưa biết.
+    [[nodiscard]] double expected_dps(const ktmcore::session::World& world)const{
+        const auto everyday=usual();const auto range=band(world.character.role.number(5));
+        const auto l=std::find_if(losses_.rbegin(),losses_.rend(),[&](const Loss& x){return x.min_level==range.first&&x.max_level==range.second;});
+        if(l==losses_.rend())return everyday;
+        return everyday>0?expected_rate(l->fight,everyday):l->fight.rate;
+    }
+    // dps của trận; 0 khi trận quá ngắn hoặc bot chưa đánh trúng lần nào: chưa nói gì về sức.
+    [[nodiscard]] double fight_dps(const Fight& f,std::uint64_t end)const{
+        const auto ms=end>f.start?end-f.start:0;
+        return f.dealt>0&&ms>0&&ms>=std::uint64_t(config_->integer("hunt_probe_ms"))?double(f.dealt)*1000/double(ms):0;
+    }
     // Đánh lại được: có thứ đã đổi so với lần thua gần nhất, và mạnh hơn hẳn lần thua mạnh nhất.
     [[nodiscard]] bool stronger(const ktmcore::session::World& world)const{
-        if(losses_.empty()||power_.dps()<=0)return false;
+        const auto dps=expected_dps(world);
+        if(losses_.empty()||dps<=0)return false;
         const auto now=Shape::of(world);const auto last=measured(losses_.back(),now);
-        return !last.changes(now).empty()&&power_.dps()*double(last.hp_plain)>=needed_strength();
+        return !last.changes(now).empty()&&dps*double(last.hp_plain)>=needed_strength();
     }
-    [[nodiscard]] static std::string fight_line(const Fight& f,const Shape& s,double dps,std::uint64_t now,int size,double strength){
+    [[nodiscard]] static std::string fight_line(const Fight& f,const Shape& s,double usual,double rate,std::uint64_t end,int size,double strength){
         std::ostringstream out;
         out<<"task="<<f.task<<" monster="<<f.monster<<" level="<<s.level<<" hp-max="<<s.hp_max<<" gear="<<s.gear_text()
            <<" size="<<size
-           <<" strength="<<whole(strength)<<" seconds="<<(now-f.start)/1000<<" dealt="<<f.dealt<<" dps="<<whole(dps)
+           <<" strength="<<whole(strength)<<" seconds="<<(end-std::min(end,f.start))/1000<<" dealt="<<f.dealt<<" dps="<<whole(usual)<<" fight-dps="<<whole(rate)
            <<" taken="<<f.taken<<" taken-max="<<f.taken_max<<" taken-other="<<f.taken_other<<" boss-hp-start="<<f.hp_start
            <<" boss-hp-left="<<f.hp_left;
         return out.str();
@@ -78,7 +121,8 @@ class Pirate final : public DailyQuest {
     void win(const ktmcore::session::World& world,std::uint64_t now){
         if(!fight_)return;
         const auto s=Shape::of(world);const int size=std::max(1,outing_.size);
-        std::cout<<"pirate=WIN "<<fight_line(*fight_,s,power_.dps(),now,size,power_.dps()*size*double(team_hp(s)))<<"\n"<<std::flush;
+        const auto everyday=fight_->usual>0?fight_->usual:usual(),rate=fight_dps(*fight_,now);
+        std::cout<<"pirate=WIN "<<fight_line(*fight_,s,everyday,rate,now,size,(rate>0?rate:everyday)*size*double(team_hp(s)))<<"\n"<<std::flush;
         fight_.reset();
     }
     void lose(const contracts::QuestDef& q,const ktmcore::session::World& world,std::uint64_t now,const char* why){
@@ -86,10 +130,17 @@ class Pirate final : public DailyQuest {
         l.shape=Shape::of(world);
         if(fight_&&fight_->hp_max>0){l.shape.hp_max=fight_->hp_max;l.shape.effects=fight_->effects;}   // chết là mất buff: lấy lúc đang đánh
         l.hp_same=l.hp_plain=l.shape.hp_max;
-        l.size=std::max(1,outing_.size);l.team_hp=team_hp(l.shape);l.strength=power_.dps()*l.size*double(l.team_hp);
+        l.size=std::max(1,outing_.size);l.team_hp=team_hp(l.shape);
         if(!fight_){fight_=Fight{};fight_->task=q.id;fight_->monster=q.target_id;fight_->start=outing_.engaged_at;fight_->hp_left=boss_.hp;}
-        l.line=fight_line(*fight_,l.shape,power_.dps(),now,l.size,l.strength)+" why="+why+" attempt="+std::to_string(losses_.size()+1);
-        fight_.reset();solo_db_=0;retry_due_=true;
+        // Cả đội chết thì trận hết lúc người cuối ngã, không phải lúc bot kết luận.
+        const auto end=outing_.wipe_since?outing_.wipe_since:outing_.missed&&outing_.alone_since?outing_.alone_since:now;
+        const auto rate=fight_dps(*fight_,end);
+        l.fight.map=q.target_map;l.fight.monster=q.target_id;l.fight.hp=hp_of(q);
+        l.fight.why=std::string_view(why)=="timeout"?PowerWhy::limit:PowerWhy::defeat;
+        l.fight.rate=rate;l.rate_strength();
+        l.settle(fight_->usual>0?fight_->usual:usual());
+        l.line=fight_line(*fight_,l.shape,l.fight.usual,rate,end,l.size,l.strength)+" why="+why+" attempt="+std::to_string(losses_.size()+1);
+        fight_.reset();solo_db_=open_db_=0;retry_due_=true;
         std::cout<<"pirate=LOSE "<<l.line<<"\n"<<std::flush;
         losses_.push_back(std::move(l));
         if(hunting_)release_hunter();
@@ -114,7 +165,7 @@ class Pirate final : public DailyQuest {
         auto changed=last.changes(now);now.hp_max=last.hp_plain;
         if(size!=last.size)changed+=(changed.empty()?"":",")+std::string("size:")+std::to_string(last.size)+">"+std::to_string(size);
         std::cout<<"pirate=RETRY task="<<q.id<<" attempt="<<losses_.size()+1<<" changed="<<changed
-                 <<" strength="<<whole(last.strength)<<">"<<whole(power_.dps()*size*double(team_hp(now)))<<"\n"<<std::flush;
+                 <<" strength="<<whole(last.strength)<<">"<<whole(expected_dps(world)*size*double(team_hp(now)))<<"\n"<<std::flush;
         weak_since_=0;retry_due_=false;last_reason_.clear();
     }
     // Yếu quá lâu mà chưa mạnh lên đủ: hết hướng. Xét trong observe vì hoạt động không sẵn sàng thì không được tick.
@@ -168,17 +219,19 @@ class Pirate final : public DailyQuest {
         const auto* a=current();
         for(int id:ids_)if(const auto* q=quest_of(id);q&&pirate_supported(q->target)&&(a?a->task_id==id:
                 q->min_level==range.first&&q->max_level==range.second))n.max_hp=std::max(n.max_hp,hp_of(*q));
-        n.dps=power_.dps();
-        if(n.max_hp>0&&n.dps>0&&power_.measured_ms()>=kEnoughMs)
+        n.dps=expected_dps(world);
+        if(n.max_hp>0&&n.dps>0)
             n.damage=int(std::min(1000.0,std::ceil(double(n.max_hp)*1000/(n.dps*double(config_->integer("pirate_fight_goal_ms"))))));
         const Loss* last=nullptr;double top=0;
         for(const auto& l:losses_)if(l.min_level==range.first&&l.max_level==range.second){last=&l;top=std::max(top,l.strength);}
-        if(!last)return n;
+        if(!last){n.cap=kMaxSquad;return n;}
         const auto lost=measured(*last,shape);
         const double enough=top*(1+double(config_->integer("pirate_stronger_percent"))/100);
         const auto strength=[&](int size){return n.dps*size*size*double(lost.hp_plain);};
-        if(n.dps>0&&strength(last->size)>=enough&&!lost.changes(shape).empty()){n.loss=last->size;return n;}
-        for(n.loss=last->size+1;n.loss<=kMaxSquad&&strength(n.loss)<enough;)++n.loss;
+        if(n.dps>0&&strength(last->size)>=enough&&!lost.changes(shape).empty())n.loss=last->size;
+        else for(n.loss=last->size+1;n.loss<=kMaxSquad&&strength(n.loss)<enough;)++n.loss;
+        const bool full=std::any_of(losses_.begin(),losses_.end(),[&](const Loss& l){return l.min_level==range.first&&l.max_level==range.second&&l.size>=kMaxSquad;});
+        if(!full||n.loss<=kMaxSquad)n.cap=kMaxSquad;
         return n;
     }
     // Cần quá 6 người là yếu: làm việc khác để mạnh lên, quá pirate_weak_max_ms thì hết hướng.
@@ -212,12 +265,15 @@ class Pirate final : public DailyQuest {
         const auto old=std::move(outing_);
         outing_={};
         outing_.gathering=old.gathering;outing_.formed=old.formed;outing_.need=old.need;outing_.until=old.until;
+        outing_.leader=old.leader;outing_.leader_at=old.leader_at;outing_.declined=old.declined;outing_.led=old.led;
+        outing_.handed=old.handed;outing_.hand_since=old.hand_since;
         outing_.formed_at=old.formed_at;outing_.shrunk_at=old.shrunk_at;outing_.members=old.members;outing_.hp_max=old.hp_max;
     }
     void disband(std::uint64_t now,const std::string& why){
         std::cout<<"pirate=DISBAND reason="<<why<<" size="<<outing_.members<<" need="<<outing_.need<<"\n"<<std::flush;
         ports_.squad->leave();
         if(hunting_)release_hunter();
+        if(outing_.errand)fight_.reset();   // đang đi mua mà hết đội: không biết trận ra sao, không kết luận gì
         outing_={};skip_slot_=slot(now);
         last_reason_="thôi đi săn theo đội: "+why;
     }
@@ -234,14 +290,43 @@ class Pirate final : public DailyQuest {
         const auto& role=io.view.server_state->character.role;
         const auto range=band(role.number(5));
         const SquadGoal goal{int(role.number(12)),{int(role.number(13)),int(role.number(14))},range.first,
-                             range.second>0?range.second:INT_MAX,n.size(),outing_.until,"pirate"};
+                             range.second>0?range.second:INT_MAX,2,outing_.until,"pirate"};
         if(!ports_.squad->gather(goal)){pause(now,"không gom được đội: "+ports_.squad->status().reason);return TickResult::idle;}
         (void)ports_.squad->tick(io);
         return TickResult::working;
     }
+    // Đội trưởng thấy chưa đủ người cho mình: nhường người kế; quay lại mình lần nữa là không ai nhận dẫn.
+    TickResult hand_over(GameIo& io,const SquadView& squad){
+        const auto now=io.now_ms;const auto me=io.view.session.role_id;
+        if(outing_.declined&&!outing_.led){disband(now,"nobody-leads");return TickResult::idle;}
+        if(!outing_.led)outing_.hand_since=now;
+        outing_.declined=outing_.led=true;
+        if(hunting_)release_hunter();
+        // Đồng đội đang giữ nhiệm vụ chờ đội trưởng đứng yên nửa reply_ms rồi hủy: phải nhường hoặc rời xong trước lúc đó.
+        const auto* map=data_->map(int(io.view.server_state->character.role.number(12)));
+        if(!map||!map->team.change_leader||now-outing_.hand_since>=reply_ms()/3){disband(now,"cannot-hand-over");return TickResult::idle;}
+        if(!outing_.handed){
+            std::vector<std::int64_t> ids;for(const auto& m:squad.members)ids.push_back(m.role);
+            const auto to=next_leader(ids,me);
+            if(ports_.squad->promote(to)){
+                outing_.handed=true;
+                std::cout<<"pirate=HANDOVER to="<<to<<" need="<<outing_.need<<" size="<<squad.members.size()<<"\n"<<std::flush;
+            }
+        }
+        (void)ports_.squad->tick(io);return TickResult::working;
+    }
+    // Đội trưởng theo bảng đội; bảng chưa có thì xem thẻ đội trưởng của người đang thấy, như đội hạ trùm. 0: chưa biết.
+    [[nodiscard]] static std::int64_t leader_of(const GameIo& io,const SquadView& squad){
+        const auto& world=*io.view.server_state;const auto me=io.view.session.role_id;
+        if(squad.leader)return me;
+        if(const auto id=world.team.leader();id>0&&id!=me)return id;
+        for(const auto& m:squad.members)
+            if(const auto it=world.character.peers.find(m.role);it!=world.character.peers.end()&&it->second&&it->second->number(35)==m.role)return m.role;
+        return 0;
+    }
     // Đang ở đội do Squad lập.
     TickResult together(GameIo& io,const SquadView& squad,const Active* a){
-        const auto now=io.now_ms;const auto& world=*io.view.server_state;
+        const auto now=io.now_ms;
         const int size=int(squad.members.size());
         if(!outing_.formed){
             if(!squad.complete){
@@ -261,7 +346,12 @@ class Pirate final : public DailyQuest {
             return visit(io,{q->finish_npc},Want::turnin,a,{});
         }
         const bool ours=a&&a->db_id==outing_.quest_db&&!outing_.missed;
-        if(size<outing_.need&&!(ours&&fight_)){disband(now,"too-few");return TickResult::idle;}
+        const auto lead=leader_of(io,squad);
+        if(lead!=outing_.leader){outing_.leader=lead;outing_.leader_at=now;outing_.handed=false;}
+        if(!squad.leader)outing_.led=false;
+        // Đi mua về mà hết đồng đội thì cũng thôi: không một mình đánh trận của đội.
+        if(size<2&&!(ours&&fight_&&!outing_.errand)){disband(now,"too-few");return TickResult::idle;}
+        if(squad.leader&&size<outing_.need&&!(ours&&fight_))return hand_over(io,squad);
         if(ours)return outing_.engaged?rejoin(io,squad,*q,*a):rally(io,squad,*q,*a);
         if(hunting_)release_hunter();
         if(!a&&now-outing_.formed_at>=std::uint64_t(config_->integer("pirate_party_outing_ms"))){disband(now,"outing-over");return TickResult::idle;}
@@ -276,10 +366,10 @@ class Pirate final : public DailyQuest {
         // Server không cho đội nhận khi có người đang giữ nhiệm vụ Hải Tặc (P:216-231): đội đã đủ người mới hủy.
         // Người thấy đội chưa đủ cho mình rời ngay sau khi hết giờ gom, và mỗi người rời có thể kéo theo người khác. Chờ đội thôi vơi rồi mới hủy, nhưng
         // xong trước lúc đội trưởng bấm nhận (reply_ms).
-        if(a&&now<std::max(outing_.formed_at,outing_.shrunk_at)+reply_ms()/2){block("đội vừa đủ người: chờ chắc không ai rời rồi mới hủy nhiệm vụ đang giữ");return TickResult::idle;}
+        if(a&&(outing_.leader<=0||now<std::max({outing_.formed_at,outing_.shrunk_at,outing_.leader_at})+reply_ms()/2)){block("đội vừa đủ người: chờ chắc không ai rời rồi mới hủy nhiệm vụ đang giữ");return TickResult::idle;}
         if(a)return visit(io,{q->finish_npc},Want::cancel,a,"nhận chung với đội");
         if(!squad.leader){block("chờ đội trưởng nhận nhiệm vụ");return TickResult::idle;}
-        if(now<outing_.next_accept)return TickResult::idle;
+        if(now<std::max(outing_.next_accept,outing_.leader_at+reply_ms()))return TickResult::idle;
         return visit_acceptor(io,Want::accept);
     }
     [[nodiscard]] static float apart(contracts::Point a,contracts::Point b){return std::hypot(float(a.x-b.x),float(a.y-b.y));}
@@ -318,10 +408,34 @@ class Pirate final : public DailyQuest {
             outing_.present=present;std::cout<<"pirate=RALLY present="<<present<<" size="<<size<<"\n"<<std::flush;
         }
         if(present<size){
-            if(now-outing_.rally_since<std::uint64_t(config_->integer("pirate_rally_ms"))){block("chờ đồng đội tới");return TickResult::idle;}
-            if(present<outing_.need){disband(now,"rally");return TickResult::idle;}
+            const auto waited=now-outing_.rally_since,limit=std::uint64_t(config_->integer("pirate_rally_ms"));
+            // Đội trưởng đã vào vùng trận đánh. Nó có thể hiện ra ở chỗ khác chỗ hẹn; chỗ khác mà mình đang chờ sẵn trong vùng đó thì không nói lên gì.
+            // Tầm quá dài thì chỗ chờ (kPresent) nằm ngay trong vùng: thu vùng lại để người đang chờ không bị coi là đã vào đánh.
+            const auto areas=lairs(q);const float zone=std::min(field(q),kPresent-kApart);
+            const auto lead=leader_of(io,squad);
+            const bool begun=!squad.leader&&std::any_of(squad.members.begin(),squad.members.end(),[&](const SquadMember& m){
+                return m.role==lead&&m.map==q.target_map&&m.hp>0&&(apart(m.at,*at)<=zone||std::any_of(areas.begin(),areas.end(),[&](const auto& x){
+                    return apart(here,x.at)>zone&&apart(m.at,x.at)<=zone;}));});
+            if(!begun&&waited<limit){block("chờ đồng đội tới");return TickResult::idle;}
+            if(outing_.errand&&std::none_of(squad.members.begin(),squad.members.end(),[&](const SquadMember& m){
+                   return m.role!=io.view.session.role_id&&m.map==q.target_map;})){
+                outing_.missed=outing_.engaged=true;outing_.errand=false;
+                outing_.size=size;   // ai rời đội trong lúc mình đi mua thì không nói lên là đội đã thua
+                std::cout<<"pirate=MISSED task="<<q.id<<" monster="<<q.target_id<<" down="<<int(outing_.down)<<"\n"<<std::flush;
+                return TickResult::idle;
+            }
+            if(!begun&&!squad.leader){
+                if(waited>=limit+std::uint64_t(config_->integer("pirate_wait_max_ms"))){disband(now,"rally");return TickResult::idle;}
+                block("chờ đội trưởng vào đánh");return TickResult::idle;
+            }
+            if(squad.leader&&present<std::max(2,outing_.need)){
+                if(present<2){disband(now,"rally");return TickResult::idle;}
+                return hand_over(io,squad);
+            }
         }
-        outing_.engaged=true;outing_.engaged_at=now;outing_.size=size;absent_since_=0;
+        if(!outing_.errand||!fight_){outing_.engaged_at=now;outing_.size=size;}   // đi mua về: vẫn là trận đó
+        else fight_->gone_at=0;                                              // lúc đi mua không thấy nó không phải là nó biến mất
+        outing_.engaged=true;absent_since_=0;outing_.errand=outing_.down=false;
         if(retry_due_)retry(q,world);
         return attack(io,q,a);
     }
@@ -329,11 +443,17 @@ class Pirate final : public DailyQuest {
         for(const auto& g:data_->gates())if(g.to_map==q.target_map&&g.from_map!=g.to_map)return g.arrive;
         return fallback;
     }
+    // Vùng trận đánh quanh hải tặc: tầm đuổi của nó, không dưới tầm đội trưởng đứng đánh.
+    [[nodiscard]] float field(const contracts::QuestDef& q)const{return std::max(kNear,float(data_->seek_range(q.target_id).value_or(0)));}
     // Các điểm đi được ngoài tầm đuổi mà vẫn tính là có mặt, gần from trước.
     [[nodiscard]] std::vector<contracts::Point> waiting_spots(const contracts::QuestDef& q,contracts::Point at,contracts::Point from)const{
         std::vector<contracts::Point> out;
         const auto* map=data_->map(q.target_map);
-        for(const float radius:{1000.f,800.f,1200.f})for(int i=0;i<16;++i){
+        // Mover dừng cách đích tới arrival_tolerance vẫn là tới: chừa đúng chừng đó để còn trong kPresent, không thì bot đi mãi từ chỗ chờ này
+        // sang chỗ chờ khác. Cộng 1 vì int() bên dưới cắt phần lẻ.
+        const float zone=field(q),far=kPresent-arrival_tolerance()+1;
+        for(const float more:{400.f,kApart,600.f})for(int i=0;i<16;++i){
+            const float radius=std::min(zone+more,far);
             const float angle=float(i)*float(M_PI)/8;
             const contracts::Point p{at.x+int(radius*std::cos(angle)),at.y+int(radius*std::sin(angle))};
             if(walkable(map,{float(p.x),float(p.y)}))out.push_back(p);
@@ -341,12 +461,17 @@ class Pirate final : public DailyQuest {
         std::stable_sort(out.begin(),out.end(),[&](const auto& a,const auto& b){return apart(a,from)<apart(b,from);});
         const auto areas=lairs(q);   // nó có thể hiện ra ở chỗ khác: ngoài tầm đuổi của mọi chỗ thì đứng trước
         std::stable_partition(out.begin(),out.end(),[&](const auto& p){return std::all_of(areas.begin(),areas.end(),[&](const auto& a){
-            return apart(p,a.at)>kNear+float(a.radius)*float(M_SQRT2);});});
+            return apart(p,a.at)>zone+float(a.radius)*float(M_SQRT2);});});
         return out;
     }
     // Đang trong trận. Chết rồi hồi sinh thì quay lại, nhưng chỉ khi còn đồng đội ở đó: không một mình đánh trận của đội.
     TickResult rejoin(GameIo& io,const SquadView& squad,const contracts::QuestDef& q,const Active& a){
         const auto me=io.view.session.role_id;
+        if(outing_.errand){   // mua xong: quay lại, gặp nhau như lúc mới tới rồi đánh tiếp trận đó
+            if(hunting_)release_hunter();
+            outing_.engaged=false;outing_.present=-1;outing_.travel_since=outing_.rally_since=0;
+            return rally(io,squad,q,a);
+        }
         if(outing_.down&&std::none_of(squad.members.begin(),squad.members.end(),[&](const SquadMember& m){
                return m.role!=me&&m.map==q.target_map;})){
             if(hunting_)release_hunter();
@@ -373,6 +498,8 @@ class Pirate final : public DailyQuest {
             return;
         }
         if(fight_&&fight_->dead_at)return;   // hải tặc đã chết: chờ tiến độ
+        if(role.number(16)>0&&ports_.buyer.status().busy)outing_.errand=true;
+        if(outing_.errand){outing_.wipe_since=outing_.alone_since=0;return;}   // đi mua: chưa kết luận gì về trận
         const auto spawn=lair(q);
         const contracts::Point at=boss_.actor>=0?contracts::Point{int(boss_.at.x),int(boss_.at.y)}:spawn.value_or(contracts::Point{});
         bool near=false,others=false;
@@ -416,11 +543,29 @@ class Pirate final : public DailyQuest {
         else if(!absent_since_)absent_since_=now;
         if(fight_){if(alive)fight_->gone_at=0;else if(!fight_->gone_at)fight_->gone_at=now;}
     }
+    [[nodiscard]] static std::int64_t mob_hp(std::int64_t actor,const ktmcore::session::World& world){
+        const auto it=world.population.monsters.find(actor);
+        return it!=world.population.monsters.end()&&it->second?it->second->number(9):0;
+    }
+    // Hải tặc của bất kỳ nhiệm vụ nào: đòn vào nó không tính vào dps thường ngày.
+    [[nodiscard]] bool is_pirate(std::int64_t actor,const ktmcore::session::World& world)const{
+        if(actor==boss_.actor)return true;
+        const auto it=world.population.monsters.find(actor);
+        return it!=world.population.monsters.end()&&it->second&&std::any_of(ids_.begin(),ids_.end(),[&](int id){
+            const auto* q=quest_of(id);return q&&pirate_supported(q->target)&&q->target_id==it->second->number(11);});
+    }
     void blows(const contracts::QuestDef* q,const ktmcore::session::WorldEvent& ev,const ktmcore::session::World& world,
                std::int64_t me,std::uint64_t now){
         const auto body=[&]{
             if(world.character.role.number(16)<=0)return;
             auto s=Shape::of(world);fight_->hp_max=s.hp_max;fight_->effects=std::move(s.effects);
+        };
+        const auto open=[&](std::int64_t actor,std::int64_t hp){
+            if(!fight_){
+                fight_=Fight{};fight_->task=q->id;fight_->monster=q->target_id;fight_->actor=actor;
+                fight_->start=now;fight_->hp_start=fight_->hp_left=hp;fight_->usual=usual();
+            }
+            fight_->last=now;
         };
         const auto is_boss=[&](std::int64_t actor){
             const auto it=world.population.monsters.find(actor);
@@ -428,14 +573,17 @@ class Pirate final : public DailyQuest {
         };
         for(const auto& row:ev.combat.hits){
             const auto& h=row.hit;
-            if(h.source==me&&h.target!=me&&row.monster)power_.hit(now,h.amount);
+            if(h.source==me&&h.target!=me&&row.monster&&!is_pirate(h.target,world))power_.hit(now,h.amount);
+            // Gói đủ tiến độ có thể tới trước gói đòn cuối: trận đã ghi thắng rồi, đòn đó không mở trận mới.
+            const bool counts=h.amount>0&&q&&(fight_||!complete(*q,*current()));
             if(is_boss(h.target)){
-                // Gói đủ tiến độ có thể tới trước gói đòn cuối: trận đã ghi thắng rồi, đòn đó không mở trận mới.
-                if(h.source==me&&h.amount>0&&(fight_||!complete(*q,*current()))){
-                    if(!fight_){
-                        fight_=Fight{};fight_->task=q->id;fight_->monster=q->target_id;fight_->actor=h.target;
-                        fight_->start=now;fight_->hp_start=h.hp+h.amount;
-                        if(!outing_.engaged)solo_db_=current()->db_id;
+                // Đã thua mà chưa quyết đánh lại: độc còn trên người hải tặc vẫn trừ máu sau khi bot chết. Đòn đó không mở trận mới, không thì bot
+                // coi như đang đánh dở một mình và quay lại y như cũ (KiemTheMobile#363, 175, 29/12/2026).
+                if(h.source==me&&counts&&!retry_due_){
+                    open(h.target,h.hp+h.amount);
+                    if(!fight_->dealt&&!outing_.engaged){
+                        solo_db_=current()->db_id;
+                        if(open_db_!=solo_db_){open_db_=solo_db_;open_since_=now;away_since_=unseen_since_=0;}
                     }
                     fight_->dealt+=h.amount;body();
                 }
@@ -443,8 +591,10 @@ class Pirate final : public DailyQuest {
                     fight_->hp_left=h.hp;
                     if(h.hp<=0&&!fight_->dead_at)fight_->dead_at=now;
                 }
-            }else if(h.target==me&&h.source!=me&&fight_&&h.amount>0){
-                if(is_boss(h.source)){body();fight_->taken+=h.amount;fight_->taken_max=std::max(fight_->taken_max,h.amount);}
+            }else if(h.target==me&&h.source!=me&&counts){
+                const bool boss=is_boss(h.source);
+                if(!boss&&!fight_)continue;
+                if(boss){open(h.source,mob_hp(h.source,world));body();fight_->taken+=h.amount;fight_->taken_max=std::max(fight_->taken_max,h.amount);}
                 else fight_->taken_other+=h.amount;
             }
         }
@@ -455,7 +605,9 @@ class Pirate final : public DailyQuest {
         const auto fields=ktmcore::serialization::decode_fields(frame.body);
         const auto ms=fields?ktmcore::state::Entity(*fields).number(3):0;
         if(ms<=0)return;
-        const auto day=ms/kDayMs;
+        new_day(ms/kDayMs);
+    }
+    void new_day(std::int64_t day){
         if(day_>=0&&day!=day_){left_.reset();cancels_=0;}
         day_=day;
     }
@@ -471,6 +623,7 @@ class Pirate final : public DailyQuest {
         const bool gone=fight_->gone_at&&now-fight_->gone_at>=kSettledMs&&
             (ktmcore::gameplay::Position{float(role.number(13)),float(role.number(14))}-boss_.at).length()<=kNear;
         if(!dead&&!gone)return;
+        open_db_=0;
         std::cout<<"pirate=STOLEN task="<<q.id<<" monster="<<q.target_id<<" evidence="<<(dead?"dead":"gone")<<" dealt="<<fight_->dealt
                  <<" seconds="<<(now-fight_->start)/1000<<"\n"<<std::flush;
         fight_.reset();
@@ -647,7 +800,48 @@ public:
         :DailyQuest("pirate","Hải Tặc",contracts::QuestKind::pirate,std::move(data),ports){}
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
         DailyQuest::set_behavior_config(std::move(config));
-        forget_losses();skip_slot_=look_slot_=kNever;
+        skip_slot_=look_slot_=kNever;
+        if(!config_)return;
+        auto now=keys_of(*config_);if(!same_keys(keys_,now))forget_losses();
+        keys_=std::move(now);
+    }
+    [[nodiscard]] std::string memory()const override{
+        if(losses_.empty()&&stopped_.empty()&&told_<=0&&!solo_db_&&!left_&&!cancels_)return {};
+        Saver out(1);
+        out<<keys_.size();for(const auto& [k,v]:keys_)out<<k<<v;
+        out<<losses_.size();
+        for(const auto& l:losses_){
+            out<<l.task<<l.monster<<l.min_level<<l.max_level<<l.size<<l.shape.level<<l.shape.hp_max<<l.strength<<l.team_hp<<l.line;
+            out<<l.shape.effects.size();for(const auto& [id,level]:l.shape.effects)out<<id<<level;
+            out<<l.shape.gear.size();for(const auto& [slot,g]:l.shape.gear)out<<slot<<g.first<<g.second;
+            save(out,l.fight);
+        }
+        out<<stopped_<<told_<<solo_db_<<left_.value_or(-1)<<cancels_<<day_;
+        return out.text();
+    }
+    [[nodiscard]] bool recall(const std::string& saved,const GameIo& io)override{
+        Loader in(saved);int version=0;in>>version;if(version!=1)return false;
+        std::map<std::string,std::string> keys;std::vector<Loss> losses;std::string stopped;double told=0;std::int64_t solo=0,day=0;int left=0,cancels=0;
+        for(auto n=in.count();n--&&in.ok();){std::string k,v;in>>k>>v;keys[k]=v;}
+        for(auto n=in.count();n--&&in.ok();){
+            Loss l;in>>l.task>>l.monster>>l.min_level>>l.max_level>>l.size>>l.shape.level>>l.shape.hp_max>>l.strength>>l.team_hp>>l.line;
+            for(auto m=in.count();m--&&in.ok();){std::int64_t a=0,b=0;in>>a>>b;l.shape.effects.insert({a,b});}
+            for(auto m=in.count();m--&&in.ok();){std::int64_t a=0,b=0,c=0;in>>a>>b>>c;l.shape.gear[a]={b,c};}
+            load(in,l.fight);l.hp_same=l.hp_plain=l.shape.hp_max;losses.push_back(std::move(l));
+        }
+        in>>stopped>>told>>solo>>left>>cancels>>day;
+        if(!in.done())return false;
+        told_=told;cancels_=cancels;left_.reset();if(left>=0)left_=left;
+        if(const auto today=std::exchange(day_,day);today>=0)new_day(today);   // gói nhịp tim đã tới trước lúc đọc được
+        bind(io);
+        if(const auto* a=current();a&&a->db_id==solo)solo_db_=solo;            // nhiệm vụ đó có thể đã bị hủy trong lúc bot tắt
+        if(same_keys(keys,keys_)){
+            losses_=std::move(losses);stopped_=std::move(stopped);
+            retry_due_=!losses_.empty();
+            if(!party_on()&&retry_due_&&!solo_db_)weak_since_=std::max<std::uint64_t>(io.now_ms,1);
+        }
+        std::cout<<"pirate=RECALL losses="<<losses_.size()<<" dps="<<whole(told_)<<" cancels="<<cancels_<<" stopped="<<!stopped_.empty()<<"\n"<<std::flush;
+        return true;
     }
     [[nodiscard]] bool ready(const GameIo& io)const override{
         if(!available(io)||!stopped_.empty())return false;
@@ -668,6 +862,22 @@ public:
     [[nodiscard]] bool meeting(const GameIo& io)const override{
         return (outing_.gathering||outing_.formed)&&ready(io)&&party_on()&&ports_.squad->view(io).in_team;
     }
+    [[nodiscard]] bool unfinished(const GameIo& io)const override{
+        const auto* a=current();
+        return a&&open_db_&&a->db_id==open_db_&&!complete(*quest_of(a->task_id),*a)&&io.view.server_state&&io.view.server_state->team.id()<0&&ready(io);
+    }
+    // Trận dở hết hạn: rời map quá lâu, về đúng chỗ mà hải tặc không còn, hoặc đi mua nhiều lần (mỗi lần về là một trận mới) mà cộng lại đã quá pirate_fight_max_ms.
+    // Một trận liền mạch quá giờ thì để attack ghi thua.
+    void watch_open(const contracts::QuestDef& q,const ktmcore::session::World& world,std::uint64_t now){
+        const auto& role=world.character.role;const bool there=role.number(12)==q.target_map;
+        if(there)away_since_=0;else if(!away_since_)away_since_=now;
+        const auto spawn=lair(q);   // vừa nối lại phiên thì chưa biết nó đứng đâu
+        const contracts::Point at=boss_.actor>=0?contracts::Point{int(boss_.at.x),int(boss_.at.y)}:spawn.value_or(contracts::Point{});
+        const bool near=there&&apart({int(role.number(13)),int(role.number(14))},at)<=kNear;
+        if(!near||boss_.alive)unseen_since_=0;else if(!unseen_since_)unseen_since_=now;
+        if((away_since_&&now-away_since_>=std::uint64_t(config_->integer("pirate_wait_max_ms")))||(unseen_since_&&now-unseen_since_>=kSettledMs)||
+           (now-open_since_>=std::uint64_t(config_->integer("pirate_fight_max_ms"))&&(!fight_||fight_->start>open_since_)))open_db_=0;
+    }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         const auto db=[&]{const auto* a=current();return a?a->db_id:0;};
         const auto before=db();
@@ -678,9 +888,8 @@ public:
         const auto* q=target();
         blows(q,ev,world,io.view.session.role_id,now);
         if(!losses_.empty()){const auto now_shape=Shape::of(world);for(auto& l:losses_)l.measure(now_shape);}
-        // Thua khi chưa đo được sức (chưa đủ hai đòn): lấy số đo đầu tiên có được làm mức đã thua.
-        if(!losses_.empty()&&losses_.back().strength<=0)
-            losses_.back().strength=power_.dps()*losses_.back().size*double(losses_.back().team_hp);
+        for(auto& l:losses_)l.settle(usual());
+        if(const auto fresh=power_.usual();fresh>0&&(!told_at_||now-*told_at_>=kTellMs)){told_=std::round(fresh);told_at_=now;}
         const auto squad=ports_.squad?ports_.squad->view(io):SquadView{};
         if(squad.in_team&&db()&&db()!=before){next_quest();outing_.quest_db=db();}   // nhận chung qua gói 125
         const bool team=squad.in_team&&outing_.engaged;
@@ -689,9 +898,17 @@ public:
         else if(complete(*q,*current()))win(world,now);
         else{
             watch(*q,world,now);
+            if(open_db_)watch_open(*q,world,now);
             // Chết thì Sống sót giữ nhịp, hoạt động không được tick, nên phải nhận ra ở đây.
             if(team)watch_team(*q,world,squad,now);
-            else if(fight_&&!fight_->dead_at&&world.character.role.number(16)<=0)lose(*q,world,now,"death");
+            else if(fight_&&!fight_->dead_at&&!outing_.errand&&world.character.role.number(16)<=0){
+                if(squad.in_team&&outing_.quest_db&&db()==outing_.quest_db){   // còn đang chờ nhau: một người chết chưa phải là đội thua
+                    std::cout<<"pirate=DOWN task="<<q->id<<" level="<<world.character.role.number(5)<<" size="<<squad.members.size()
+                             <<" boss-hp-left="<<fight_->hp_left<<"\n"<<std::flush;
+                    fight_.reset();
+                }else lose(*q,world,now,"death");
+            // Đã sống sót rời map của hải tặc: trận dở. Xét ở đây vì hoạt động có thể không được tick, và chết ở nơi khác sau đó không phải thua.
+            }else if(fight_&&!outing_.errand&&world.character.role.number(12)!=q->target_map&&now-fight_->last>=kSettledMs)fight_.reset();
         }
         give_up_if_stuck(world,now);
     }

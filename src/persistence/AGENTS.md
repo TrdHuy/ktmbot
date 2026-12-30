@@ -63,3 +63,14 @@ Cài `open_intents` (nối `intents` với `gameplay_intent_authority`, dòng kh
 đổi status, để worker không nhận bot giữa chừng.
 
 Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_persistence_release_criteria`), chạy ở mọi lần build.
+
+## Trí nhớ qua lần khởi động lại (contract KiemTheMobile#363)
+
+`memory`, `put_memory` (`store.hpp`) lưu văn bản của bộ não; luật dùng ở `src/worker/AGENTS.md`, mục cùng tên. Kho không đọc nội dung.
+
+- Bảng `bot_memory(bot_id, part, text, saved_ms)`, khóa chính `(bot_id, part)`, `bot_id` trỏ tới `bots` và xóa theo bot. Mỗi bot gắn cố định một nhân vật
+  (`update_role`) nên khóa theo bot là đủ.
+- Tạo bằng `CREATE TABLE IF NOT EXISTS`: kho cũ mở ra là dùng được, chưa nhớ gì. Worker bản cũ không biết bảng này nên lùi bản được; lúc lên lại, bot đọc bản đã lưu trước khi lùi.
+- `put_memory` kiểm lease và ghi trong một giao dịch, như thao tác gameplay. Không ghi audit. Kho bận thì `StoreBusy`, chưa đổi gì.
+
+Tiêu chí xong: `tests/memory_criteria_test.cpp` (`module_persistence_memory_criteria`).

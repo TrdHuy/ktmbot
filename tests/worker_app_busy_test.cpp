@@ -53,7 +53,8 @@ std::size_t count(const std::string& text, const std::string& part) {
 }
 template<class F> bool until(F&& ready) {
     for (const auto end = clock_type::now() + std::chrono::seconds(20); clock_type::now() < end;) {
-        if (ready()) return true;
+        // Test dùng chung kho với worker đang chạy: đụng lúc worker ghi thì kho cũng báo bận cho test, làm lại như worker.
+        try { if (ready()) return true; } catch (const c::StoreBusy&) {}
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     return false;
@@ -90,7 +91,7 @@ void real_worker() {
         std::this_thread::sleep_for(std::chrono::milliseconds(2500));      // quá hạn lease
         sqlite3_exec(other, "ROLLBACK", nullptr, nullptr, nullptr);
         kept = until([&] { return held(lease); });                          // cùng worker, cùng epoch
-        store->desired("b1", "offline");
+        CHECK(until([&] { store->desired("b1", "offline"); return true; }));
         offline = until([&] { return store->bot("b1")->status == "offline" && !held(lease); });
         std::raise(SIGTERM);
     });

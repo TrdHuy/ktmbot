@@ -13,7 +13,7 @@ class PickupEvidence {
     std::optional<loot_detail::Item> added_;
     std::int64_t map_=0,total_before_=0,db_before_=0;
     std::uint64_t started_=0;
-    bool ack_=false,removed_=false,invalid_=false,cleaned_=false;
+    bool ack_=false,removed_=false,invalid_=false,cleaned_=false,gone_=false;
     std::string reason_;
     contracts::RequestPhase phase_=contracts::RequestPhase::not_sent;
     void invalid(std::string reason){
@@ -37,6 +37,16 @@ class PickupEvidence {
             if(it==rows->end()||!loot_detail::same_instance(row,it->second)||row.count!=it->second.count)return false;
         }
         return true;
+    }
+    // Cả túi (237): sắp xếp lại nên mọi vị trí đổi, và số món là số thật của server. Survival hỏi 237 lúc có thể sắp nhặt (KiemTheMobile#283).
+    void refresh_bag(const ktmcore::session::World& world){
+        auto rows=loot_detail::inventory(world);if(!rows)return;
+        if(added_){
+            const auto it=rows->find(added_->db);
+            if(it==rows->end()||it->second.id!=added_->id||it->second.count!=added_->count)return;
+            added_=it->second;
+        }
+        before_=std::move(*rows);
     }
     // Lấy dòng mới của các món khác món đang nhặt, để exact_inventory không coi thay đổi của chúng là sai.
     void refresh_others(const ktmcore::session::World& world){
@@ -71,13 +81,14 @@ public:
     const std::string& reason()const{return reason_;}
     bool receipts_complete()const{return ack_&&removed_&&added_.has_value();}
     std::int64_t auto_id()const{return command_->auto_id;}
+    bool gone()const{return gone_;}   // món rơi đã mất trước khi tới lượt mình
     bool expired(std::uint64_t now)const{return command_&&now>=request().deadline_monotonic_ms;}
     void interrupted(){if(command_&&phase_==contracts::RequestPhase::pending)invalid("pickup interrupted; no replay");}
     void observe(int command,const ktmcore::session::WorldEvent& event,
                  const ktmcore::session::World& world,const contracts::SessionIdentity& source,
                  std::uint64_t now,std::span<const std::uint8_t> payload){
         using loot_detail::number;
-        if(!current(source)||invalid_||phase_!=contracts::RequestPhase::pending)return;
+        if(!current(source)||invalid_||gone_||phase_!=contracts::RequestPhase::pending)return;
         if(now<started_)return;
         if(now>=request().deadline_monotonic_ms)return;   // quá hạn: phiên nhặt đóng ở nhịp kế tiếp (session.hpp)
         if(!context(world)){invalid("pickup map or role changed");return;}
@@ -97,8 +108,12 @@ public:
                 // pack from the map. That notice is not a foreign pickup/expiry.
                 cleaned_=true;
             }else if(text.starts_with(selected)){
-                if(removed_||text!=selected+std::to_string(source.role_id)){
-                    invalid("selected drop expired or was removed for another recipient");return;
+                if(removed_){invalid("selected drop was removed twice");return;}
+                if(text!=selected+std::to_string(source.role_id)){
+                    // Server trao món (130, 131) rồi mới xóa gói cho người nhặt (GoodsPackManager.ProcessGetThing). Gói bị xóa cho người khác hoặc
+                    // hết giờ (-1) mà mình chưa được trao gì thì lần nhặt này không được: không phải mâu thuẫn.
+                    if(ack_||added_){invalid("selected drop expired or was removed for another recipient");return;}
+                    gone_=true;return;
                 }
                 removed_=true;
             }
@@ -109,7 +124,7 @@ public:
         }
         // Túi được cập nhật ngoài lần nhặt (KiemTheMobile#359): 428, 163 sửa một món khác (vd. độ bền món đang mặc khi bị đánh), 237 gửi lại cả
         // túi, hoặc server từ chối vì túi đầy. Không gói nào mâu thuẫn với món đang nhặt: chờ biên nhận tiếp, quá hạn thì đối chiếu theo túi (#283).
-        if(event.goods.reload&&command!=237)refresh_others(world);
+        if(event.goods.reload){if(command==237)refresh_bag(world);else refresh_others(world);}
         if(event.goods.reload||event.goods.refusal!=ktmcore::protocol::StorageRefusal::none)return;
         if(event.goods.event){
             const auto& change=*event.goods.event;
