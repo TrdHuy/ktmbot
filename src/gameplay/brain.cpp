@@ -154,7 +154,7 @@ public:
     void observe(const ktmcore::serialization::Frame&,const ktmcore::session::WorldEvent&,const GameIo&)override{}
     void interrupted(const contracts::FinishIntent&)override{}
     [[nodiscard]] CapabilityStatus status()const override{
-        return refused_?CapabilityStatus{false,"đang đi cùng đội, còn thức ăn"}:buyer_.status();
+        return refused_?CapabilityStatus{false,"đang đi cùng đội, chưa đi mua"}:buyer_.status();
     }
 };
 
@@ -196,6 +196,8 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Activity> main_quest_;
     std::unique_ptr<Activity> army_;
     std::unique_ptr<Activity> pirate_;
+    std::unique_ptr<Squad> xoyo_squad_;    // như trên, của Tiêu Dao Cốc (KiemTheMobile#387)
+    std::unique_ptr<Activity> xoyo_;
     std::unique_ptr<Activity> train_;      // farm khi hết việc: luôn xếp sau mọi hoạt động của ranked_
     std::unique_ptr<Capability> party_;
     std::unique_ptr<social::Follower> follower_;
@@ -214,6 +216,9 @@ class GameBrain final : public contracts::Brain {
     std::vector<std::pair<int,Task>> tasks_;
     bool bag_reloaded_=false;                     // server đã ghi lại cả túi (237) trong phiên này
     bool follow_logged_=false;
+    std::optional<contracts::RegionEntry> carried_;   // server đang đưa bot đi trong lượt Tiêu Dao Cốc, không phải Mover hay hồi sinh
+    int xoyo_wait_=0;                             // khu chờ của người đã ngã (XoyoDef::waiting_map), 0 khi server không có
+    std::uint64_t carried_until_=0;               // quá lúc này mà server không trả lời 123 thì thôi nhường nhịp
     bool escorting_=false;                        // chính tuyến đã gọi Follower::escort ở nhịp trước
     std::shared_ptr<const contracts::BehaviorConfig> config_;   // bản hợp lệ mới nhất worker đưa vào
     std::vector<std::string> ranked_;
@@ -231,14 +236,16 @@ class GameBrain final : public contracts::Brain {
     bool parked_=false,homing_=false;             // hết việc: đã tính chuyện về thành; đang đi
     std::vector<Capability*> all()const{
         return {rider_.get(),mover_.get(),buyer_.get(),hunter_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),gatherer_.get(),squad_.get(),main_squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),party_.get(),follower_.get(),clan_.get(),
+                crafter_.get(),gatherer_.get(),squad_.get(),main_squad_.get(),xoyo_squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),xoyo_.get(),party_.get(),follower_.get(),clan_.get(),
                 gifts_.get(),train_.get()};   // sau Looter: đếm bình theo số Looter vừa cộng
     }
     // Mọi hoạt động bộ não chọn được. Thêm hoạt động mới thì thêm vào đây và all().
-    std::array<Activity*,4> every_activity()const{return {main_quest_.get(),army_.get(),pirate_.get(),train_.get()};}
+    std::array<Activity*,5> every_activity()const{return {main_quest_.get(),army_.get(),pirate_.get(),xoyo_.get(),train_.get()};}
     bool busy_except(const Capability* skip)const{
         // Train đang đánh nốt một con thì Sống sót, nhặt đồ vẫn chen được: việc chờ server của nó là của Hunter, Mover, Crafter, đã hỏi ở đây.
-        for(const auto* c:all())if(c!=skip&&c!=train_.get()&&c->status().busy)return true;
+        // Lượt Tiêu Dao Cốc dài cả chục phút cũng vậy, trừ lúc chính nó đang chờ server trả lời (NPC, đổi map).
+        const bool asking=open_&&open_->request.capability_id.starts_with("xoyo.");
+        for(const auto* c:all())if(c!=skip&&c!=train_.get()&&(c!=xoyo_.get()||asking)&&c->status().busy)return true;
         return false;
     }
     TickResult failed(const Capability& child){
@@ -248,6 +255,7 @@ public:
     // Module con chỉ nhận GameData và cổng; mọi khóa hành vi tới qua set_behavior_config trước nhịp đầu.
     GameBrain(const BrainConfig&,std::shared_ptr<const contracts::GameData> data,const Children& children)
         :data_(std::move(data)),children_(children){
+        if(data_)if(const auto valley=data_->xoyo())xoyo_wait_=valley->waiting_map;
         if(data_){foods_=survival::consumables(*data_);std::erase_if(foods_,[](const auto& c){return !c.food||c.buff<=0;});}
         build(nullptr);
     }
@@ -283,6 +291,11 @@ private:
         const quest::Ports pirate{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),nullptr,squad_.get(),{}};
         pirate_=children.pirate?children.pirate(data,pirate):quest::make_pirate(data,pirate);
         if(!pirate_)throw std::runtime_error("pirate activity unavailable");
+        xoyo_squad_=children.xoyo_squad?children.xoyo_squad(data):social::make_squad(data);
+        if(!xoyo_squad_)throw std::runtime_error("xoyo squad unavailable");
+        const activities::XoyoPorts valley{*mover_,*hunter_,*xoyo_squad_};
+        xoyo_=children.xoyo?children.xoyo(data,valley):activities::make_xoyo(data,valley);
+        if(!xoyo_)throw std::runtime_error("xoyo activity unavailable");
         const activities::TrainPorts farm{*mover_,*hunter_,*looter_,crafter_.get()};
         train_=children.train?children.train(data,farm):activities::make_train(data,farm);
         if(!train_)throw std::runtime_error("train activity unavailable");
@@ -366,8 +379,8 @@ private:
             cutting_=true;survival_->end_rest(io);cutting_=false;
             return TickResult::working;
         }
-        const std::array<Capability*,13> owners{rider_.get(),gifts_.get(),builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
-            outfitter_.get(),main_quest_.get(),army_.get(),pirate_.get(),train_.get()};
+        const std::array<Capability*,14> owners{rider_.get(),gifts_.get(),builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
+            outfitter_.get(),main_quest_.get(),army_.get(),pirate_.get(),xoyo_.get(),train_.get()};
         for(auto* child:owners){
             if(!open_||timed_out_)break;
             if(!child->status().busy)continue;
@@ -388,7 +401,7 @@ public:
         if(plan.legs.empty())return {};
         return plan.legs.back().arrive;
     }
-    [[nodiscard]] bool in_own_team(const GameIo& io)const{return squad_->view(io).in_team||main_squad_->view(io).in_team;}
+    [[nodiscard]] bool in_own_team(const GameIo& io)const{return squad_->view(io).in_team||main_squad_->view(io).in_team||xoyo_squad_->view(io).in_team;}
     // Đang trong giờ hẹn Hải Tặc mà bot tới được, hoặc đang ở đội tự lập: đồng đội chờ có hạn.
     [[nodiscard]] bool appointment(const GameIo& io)const{
         if(in_own_team(io)||std::ranges::any_of(every_activity(),[&](const auto* a){return a->meeting(io);}))return true;
@@ -541,6 +554,11 @@ public:
         if(!config_)return TickResult::idle;
         // Đang chờ server đổi trạng thái cưỡi (tối đa mount_reply_ms): nhật ký chỉ giữ một ý định, mọi con khác đợi. Nhịp đóng
         // ý định cũng dừng ở đây để reconcile_timeout đối chiếu xong trước.
+        // Server đang đưa bot đi trong lượt Tiêu Dao Cốc: trả lời ngay, trước mọi con khác. Cả đội vắng 10 giây là mất ải (KiemTheMobile#387).
+        if(carried_&&io.now_ms<carried_until_&&io.view.server_state&&io.view.server_state->transition.waiting()){
+            if(xoyo_->tick(io)==TickResult::failed)return failed(*xoyo_);
+            return TickResult::working;
+        }
         if(rider_->status().busy){(void)rider_->tick(io);return TickResult::working;}
         // Đang chờ trả lời một gói nhận quà (KiemTheMobile#386): cũng giữ ý định duy nhất, nên hỏi nó trước Builder. Nó tự nhả khi có trả lời,
         // hết hạn, chết, bị đánh hay đổi map; nhả rồi thì sống sót được hỏi ngay trong nhịp này.
@@ -558,7 +576,10 @@ public:
         {   // Sống sót biết việc của hoạt động đang chạy (không có thì của chính tuyến như trước).
             const auto* r=running();survival_->set_focus((r?r:main_quest_.get())->focus());
         }
-        supply_buyer_->hold=in_own_team(io)&&fed(io);
+        // Trong ải và khu chờ Tiêu Dao Cốc không có đường ra tiệm: từ chối luôn, kể cả khi hết sạch thức ăn (KiemTheMobile#387).
+        // Khu chờ không phải phụ bản theo MapSetting.xml, nên phải so mã map.
+        const auto* place=data_&&io.view.server_state?data_->map(int(io.view.server_state->character.role.number(12))):nullptr;
+        supply_buyer_->hold=(in_own_team(io)&&fed(io))||(xoyo_->status().busy&&place&&(place->copy_scene||place->id==xoyo_wait_));
         // Sống sót luôn trước, nhưng không cắt ngang một hành động đang chờ server của con khác.
         if(survival_->status().busy||!busy_except(survival_.get())){
             const auto r=survival_->tick(io);
@@ -608,8 +629,9 @@ public:
             const bool hunt=f&&(f->target==contracts::QuestTarget::kill_monster||f->target==contracts::QuestTarget::monster_drop);
             // Có hẹn với đội thì cũng giữ tiền như lúc thiếu thức ăn: không đi đổi bạc, mua đồ danh vọng hay cường hóa. Mặc, bán,
             // mua đồ cho sức mạnh vẫn làm.
-            outfitter_->set_signals({survival_->supplies_short(io)||appointment(io),hunter_->fight_ms(io.now_ms),hunt?f->task:0,
-                                     builder_->points_pending(io),power_need_,too_strong,crafter_->silver_short()});
+            const bool meeting=appointment(io);
+            outfitter_->set_signals({survival_->supplies_short(io)||meeting,hunter_->fight_ms(io.now_ms),hunt?f->task:0,
+                                     builder_->points_pending(io),power_need_,too_strong,crafter_->silver_short(),meeting});
         }
         share_power(io,too_strong);
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
@@ -617,7 +639,7 @@ public:
         // không được bắt đầu một bước đi dài rồi quay lại đúng tiệm cũ (KiemTheMobile#243). Giữ không quá modify_ms + slack_ms mỗi
         // gói túi đồ; sống sót, nhặt đồ, tổ đội đã được hỏi ở trên nên vẫn chen được.
         const bool goods_ready=goods_.ready(io.now_ms,GoodsGap::modify_ms)&&clicks_.can_act();
-        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&(goods_ready||outfit_turn_)&&outfitter_->wants_turn(io))){
+        if(outfitter_->status().busy||(!busy_except(outfitter_.get())&&!xoyo_->status().busy&&(goods_ready||outfit_turn_)&&outfitter_->wants_turn(io))){
             if(!outfitter_->status().busy&&!goods_ready)return TickResult::working;
             const auto r=outfitter_->tick(io);
             if(r==TickResult::failed)return failed(*outfitter_);
@@ -651,11 +673,12 @@ public:
         }
         if(const auto r=wait_in_town(io))return *r;
         Activity* a=running();
-        // Chính tuyến đã giải tán mà map lúc đó không cho rời đội: việc khác đang chạy (cả farm) thì không ai xin rời lại, nên hỏi ở đây.
-        // Gói rời đội đã gửi thì Squad bận, chính tuyến lo nốt ở vòng trên.
-        if(a&&a!=main_quest_.get()&&main_squad_->view(io).in_team&&!main_quest_->meeting(io)&&!busy_except(nullptr)){
-            (void)main_squad_->tick(io);
-            if(main_squad_->status().busy)return TickResult::working;
+        // Chính tuyến, Tiêu Dao Cốc đã giải tán mà map lúc đó không cho rời đội: việc khác đang chạy (cả farm) thì không ai xin rời lại, nên hỏi ở đây.
+        // Gói rời đội đã gửi thì Squad bận, hoạt động đó lo nốt ở vòng trên.
+        const std::pair<Activity*,Squad*> teams[]={{main_quest_.get(),main_squad_.get()},{xoyo_.get(),xoyo_squad_.get()}};
+        for(const auto& [owner,squad]:teams)if(a&&a!=owner&&squad->view(io).in_team&&!owner->meeting(io)&&!busy_except(nullptr)){
+            (void)squad->tick(io);
+            if(squad->status().busy)return TickResult::working;
         }
         // Chưa có hoạt động nào được chọn: chính tuyến vẫn tick ở trạng thái tắt (báo lý do, như trước B5).
         if(!a)a=main_quest_.get();
@@ -670,6 +693,11 @@ public:
         if(event.task)remember_task(frame.command,event.task);
         Hooks hooks(*this,io);
         for(auto* c:all())c->observe(frame,event,hooks.io);
+        if(frame.command==162&&event.forced){
+            carried_.reset();carried_until_=config_?io.now_ms+2*std::uint64_t(config_->integer("reply_ms")):0;
+            if(xoyo_->status().busy)for(const auto& [tag,value]:*event.forced)
+                if(const auto* map=std::get_if<std::int64_t>(&value.data);tag==3&&map)carried_=contracts::RegionEntry{io.view.session,int(*map),"xoyo"};
+        }
     }
     void interrupted(const contracts::FinishIntent& finish)override{
         contracts::FinishIntent named;
@@ -706,12 +734,12 @@ public:
         std::vector<std::unique_ptr<Capability>> old;   // giữ tới khi dựng xong: con cũ trỏ lẫn nhau
         const auto* previous=survival_.get();
         const auto retire=[&](auto& child){old.push_back(std::move(child));};
-        retire(train_);retire(gifts_);retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(main_squad_);retire(squad_);retire(gatherer_);
+        retire(train_);retire(gifts_);retire(xoyo_);retire(xoyo_squad_);retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(main_squad_);retire(squad_);retire(gatherer_);
         retire(crafter_);retire(outfitter_);retire(looter_);retire(survival_);retire(builder_);retire(hunter_);retire(buyer_);supply_buyer_.reset();retire(mover_);retire(rider_);
         build(previous);
         for(auto& child:old)child.reset();
         ++turns_;
-        open_.reset();opened_=0;timed_out_=false;
+        open_.reset();opened_=0;timed_out_=false;carried_.reset();
         activity_.clear();activity_known_=false;follow_logged_=escorting_=false;invited_.clear();reason_.clear();outfit_turn_=false;
         needs_.clear();power_need_=0;maxed_=parked_=homing_=false;
         if(config_)set_behavior_config(config_);
@@ -741,15 +769,18 @@ public:
     [[nodiscard]] std::optional<contracts::RegionEntry> region_entry()const override{
         if(failed_)return {};
         if(auto entry=survival_->region_entry())return entry;
-        return mover_->region_entry();
+        if(auto entry=mover_->region_entry())return entry;
+        return carried_;
     }
     // Đã vào map mới trên cùng phiên. true: đúng lần đổi map một con đang chờ (hồi sinh, cổng, Xa Phu). false: server tự
     // chuyển; Mover bỏ chặng dở và nhịp sau lập lại đường từ map mới. Cả hai trường hợp bot vẫn ở trong game.
     [[nodiscard]] bool region_entered(const GameIo& io)override{
         if(failed_)return false;
         Hooks hooks(*this,io);
+        const auto carried=std::exchange(carried_,std::nullopt);
         if(survival_->region_entry())return survival_->region_entered(hooks.io);
-        return mover_->region_entered(hooks.io);
+        if(mover_->region_entered(hooks.io))return true;   // không phải chặng của Mover thì nó bỏ chặng dở
+        return carried&&io.view.server_state&&io.view.server_state->character.role.number(12)==carried->destination_map;
     }
     // Phiên kết thúc: mọi con đóng ý định đang chờ thành indeterminate. Không có phiên sau cho bộ não này.
     void socket_closed(const contracts::SessionIdentity&,std::uint64_t,const contracts::FinishIntent& finish)override{

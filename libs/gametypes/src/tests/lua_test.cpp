@@ -1,6 +1,9 @@
 // Bộ đọc tĩnh Lua (lua.cpp): các mẫu có trong LuaScripts thật ngoài ca của gamedata_b3, và các mẫu phải bỏ.
 #include "../lua.hpp"
+#include "../travel.hpp"
 #include <iostream>
+#include <map>
+#include <string>
 #include <vector>
 
 using namespace ktmbot::gamedata;
@@ -8,6 +11,46 @@ using ktmbot::contracts::NpcServiceKind;
 
 static int failures = 0;
 static void check(bool ok, const char* what) { if (!ok) { ++failures; std::cerr << "FAIL: " << what << "\n"; } }
+
+// Bảng phẳng và NPC mở sự kiện theo giờ (KiemTheMobile#387).
+static void events() {
+    const auto top = lua::parse(R"(local A = { SceneID = 5, Name = "x", Sub = { 1, 2 }, PosX = -7, Calc = 1 + 2, Twice = 1, Twice = f(3) }
+local B = { X = 1 }
+B.X = 2
+local C = { X = 1 }
+C = { X = 3 }
+local D = { [1] = { X = 1 } }
+local E = { X = 1 } or nil)");
+    check(top.has_value(), "tách được");
+    const auto r = lua::records(*top);
+    check(r.at("A") && r.at("A")->numbers.size() == 2 && r.at("A")->numbers.at("SceneID") == 5 && r.at("A")->numbers.at("PosX") == -7,
+          "bảng phẳng: chỉ giữ số viết thẳng, trường viết lại bằng thứ khác thì bỏ");
+    check(!r.at("B") && !r.at("C") && !r.at("D") && !r.at("E"), "sửa trường, gán lại, bảng theo khóa, thêm phép tính: không chắc");
+
+    const auto script = [](const std::string& offers, const std::string& start, const std::string& more) {
+        return "local N = Scripts[1]\nfunction N:OnOpen(scene, npc, player, o)\n" + offers + "\nend\nfunction N:OnSelection(scene, npc, player, id, o)\n" +
+               start + "\nend\n" + more;
+    };
+    const std::string start = "if id == 7 or id == 8 then if self:Late() == true then return end EventManager.Go(player, id - 6) end";
+    const auto read = [&](const std::string& offers, const std::string& more) { return travel::event_entry(script(offers, start, more), 1, {}, "Go"); };
+    using Hours = std::vector<std::pair<int, int>>;
+    const auto free = read("d:AddSelection(7, a) d:AddSelection(8, b) d:AddSelection(9, c)", "");
+    check(free.selections == std::map<int, int>{{1, 7}, {2, 8}} && free.open_hours == Hours{{0, 24}}, "không có cổng giờ: mở cả ngày");
+    const std::string gate = "function N:Open() local h = System.GetHour() if h < 6 or h >= 22 then return true else return false end end ";
+    check(read("if self:Open() then d:AddSelection(7, a) d:AddSelection(8, b) end", gate).open_hours == Hours{{0, 6}, {22, 24}}, "hai khoảng giờ");
+    check(read("if not self:Open() then d:AddSelection(7, a) d:AddSelection(8, b) end", gate).open_hours == Hours{{6, 22}}, "phủ định");
+    const auto uneven = read("d:AddSelection(8, b) if self:Open() then d:AddSelection(7, a) end", gate);
+    check(uneven.selections.size() == 2 && uneven.open_hours.empty(), "hai độ khó mở khác giờ nhau: không có một câu trả lời");
+    check(read("if player:Rich() then return end d:AddSelection(7, a) d:AddSelection(8, b)", "").open_hours.empty(), "return theo điều kiện không đọc được: không đoán");
+    const std::string moved = "function N:Open() local h = System.GetHour() if Fast() then h = 3 end return h < 6 end ";
+    check(read("if self:Open() then d:AddSelection(7, a) d:AddSelection(8, b) end", moved).open_hours.empty(), "giờ bị sửa trong nhánh không đọc được");
+    const std::string shadow = "function N:Open() local h = System.GetHour() if true then h = 3 end return h < 6 end ";
+    check(read("if self:Open() then d:AddSelection(7, a) d:AddSelection(8, b) end", shadow).open_hours.empty(), "biến gán trong khối con: không theo");
+    check(travel::event_entry(script("d:AddSelection(7, a)", "if id == 7 then return end EventManager.Go(player, 1)", ""), 1, {}, "Go").selections.empty(),
+          "lựa chọn không tới được sự kiện");
+    check(travel::event_entry(script("d:AddSelection(7, a)", "if x() then EventManager.Go(player, 1) else EventManager.Go(player, 2) end", ""), 1, {}, "Go").selections.empty(),
+          "một lựa chọn, hai độ khó: không đoán");
+}
 
 // Như NPC/BietKinhPhu/ThuongGiaTieuDao.lua: chuỗi elseif, AddSelection gọi bằng '.', hội thoại con (11 -> 30).
 // Như NPC/Common/ChuongMon.lua lựa chọn 6: mỗi phái một cửa hàng trong điều kiện -> không chắc, bỏ.
@@ -80,6 +123,7 @@ end
 )";
 
 int main() {
+    events();
     const auto shop = lua::analyze(kShop, "OnOpen");
     const auto find = [&](int id) {
         for (const auto& a : shop) if (a.kind == NpcServiceKind::shop && a.shop == id) return &a;

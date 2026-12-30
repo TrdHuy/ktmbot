@@ -270,6 +270,7 @@ constexpr std::array ended_with_session{
     std::string_view{"main.quest.open"}, std::string_view{"main.quest.offer"}, std::string_view{"main.quest.turnin"},
     std::string_view{"main.quest.shop-open"}, std::string_view{"main.quest.shop-select"}, std::string_view{"army.talk"},
     std::string_view{"army.accept"}, std::string_view{"pirate.talk"}, std::string_view{"pirate.accept"},
+    std::string_view{"xoyo.talk"}, std::string_view{"xoyo.enter"}, std::string_view{"xoyo.map"},
     std::string_view{"build.potential"}, std::string_view{"build.skills"},
     std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"},
     std::string_view{"gift.claim"}};   // quà: server nhớ mốc đã nhận, phiên mới hỏi lại trang trước khi nhận
