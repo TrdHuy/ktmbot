@@ -242,7 +242,7 @@ khác, không cho Outfitter lượt, từ chối đi mua. Sống sót không g�
 
 ## Đánh người, Tống Kim (contract KiemTheMobile#390)
 
-Chưa cài đặt. Luật ở `combat/AGENTS.md` ("Đánh người") và `activities/AGENTS.md` ("Tống Kim"). Phần của bộ não:
+Đã cài đặt. Luật ở `combat/AGENTS.md` ("Đánh người") và `activities/AGENTS.md` ("Tống Kim"). Phần của bộ não:
 
 - Dựng đúng một `Duelist`, chuyển config, gói, mất kết nối cho nó như Hunter. `yield_control(true)`, `region_entered`, `socket_closed` thì gọi `stop()`.
 - Mỗi nhịp gọi `settle(io)` trước khi chọn hoạt động, kể cả khi mọi hoạt động tắt. True thì chỉ Sống sót và Mover được chạy.

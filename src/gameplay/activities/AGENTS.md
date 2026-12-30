@@ -394,7 +394,7 @@ hoạt động với cổng giả: công tắc tắt thì `meeting` sai và khô
 
 ## Tống Kim (contract KiemTheMobile#390)
 
-Chưa cài đặt. Hoạt động id `song_jin`, mặc định tắt (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
+Đã cài đặt ở `song_jin.cpp`. Hoạt động id `song_jin`, mặc định tắt (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
 
 **Server đang thiếu cửa cho cấp dưới 90:** hội thoại của Triệu Nguyên Tịnh và Hoàn Nhan Long Húc chỉ còn đưa ra bậc trung. Bot chỉ bấm lựa chọn có trong hội thoại, nên bot cấp 57–60 chưa đi được, lý do
 "server không có chỗ báo danh cho cấp này". Server mở lại lựa chọn 1 ở hai NPC là bot tự đi được, không phải sửa bot.
@@ -434,7 +434,7 @@ Log: `song-jin=SKIP reason=` (khi lý do đổi), `song-jin=REGISTER camp= tier=
 
 ### Tiêu chí xong
 
-`tests/song_jin_criteria_test.cpp` sau cờ `KTMBOT_SONG_JIN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo danh và không gói nào được gửi; hết
+`tests/song_jin_criteria_test.cpp`, chạy mọi lần build. `tests/song_jin_test.cpp`, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo danh và không gói nào được gửi; hết
 trận thì `stop()` trước mọi việc khác; tắt giữa trận thì không giao phép nữa; config có cửa bậc 1 thì đọc ra cửa đó, còn lựa chọn chỉ nằm trong `OnSelection` thì không.
 
 ### Để sau

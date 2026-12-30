@@ -122,8 +122,25 @@ function Npc:JoinFaction(scene, npc, player, factionID)
 end
 )";
 
+// NPC báo danh Tống Kim (KiemTheMobile#390): chỉ cửa OnOpen thật sự đưa ra mới tính.
+static void battle() {
+    const auto script = [](const std::string& offers) {
+        return "local N = Scripts[1]\nfunction N:OnOpen(scene, npc, player)\nlocal dialog = GUI.CreateNPCDialog()\nlocal state = Player.StateBattle(player,2)\n" + offers +
+               "\ndialog:Show(npc, player)\nend\nfunction N:OnSelection(scene, npc, player, selectionID)\n"
+               "if selectionID == 1 then\nPlayer.JoinSongJinBattle(npc, player, \"TONG\", 1)\nelseif selectionID == 2 then\n"
+               "Player.JoinSongJinBattle(npc, player, \"TONG\", 2)\nend\nend\n";
+    };
+    const auto doors = [&](const std::string& offers, std::string_view side) { return travel::battle_doors(script(offers), 23, {}, side); };
+    const std::string second = "if state == 2 then\ndialog:AddSelection(2, \"Vào\")\nelse\ndialog:AddSelection(2, \"Báo danh\")\nend";
+    check(doors(second, "TONG") == std::map<int, int>{{2, 2}}, "bậc 1 chỉ còn trong OnSelection: không tính");
+    check(doors("--dialog:AddSelection(1, \"a\")\n" + second, "TONG") == std::map<int, int>{{2, 2}}, "bậc 1 bị ghi chú bỏ: không tính");
+    check(doors("dialog:AddSelection(1, \"a\")\n" + second, "TONG") == std::map<int, int>{{1, 1}, {2, 2}}, "bậc 1 được đưa ra: đọc được");
+    check(doors(second, "KIM").empty(), "script của phe Tống không có cửa phe Kim");
+}
+
 int main() {
     events();
+    battle();
     const auto shop = lua::analyze(kShop, "OnOpen");
     const auto find = [&](int id) {
         for (const auto& a : shop) if (a.kind == NpcServiceKind::shop && a.shop == id) return &a;
