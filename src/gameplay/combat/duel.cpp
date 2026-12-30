@@ -322,7 +322,7 @@ public:
     void stop() override { revoke("stop"); target_ = 0; }
     bool settle(GameIo& io) override {
         now_ = io.now_ms;
-        if (!config_ || failed_ || !io.view.fresh_for(io.view.session)) return false;
+        if (!config_ || !data_ || failed_ || !io.view.fresh_for(io.view.session)) return false;
         const auto me = self(io);
         const bool in_arena = arena(me.map);
         if (me.mode != kBattleMode) fought_ = false;
@@ -349,7 +349,7 @@ public:
     TickResult tick(GameIo& io) override {
         now_ = io.now_ms;
         if (failed_) return TickResult::failed;
-        if (!config_ || !io.view.fresh_for(io.view.session)) return TickResult::idle;
+        if (!config_ || !data_ || !io.view.fresh_for(io.view.session)) return TickResult::idle;
         if (settle_pending(io)) return TickResult::working;
         if (failed_) return TickResult::failed;
         if (!goal_) return stand(io) ? TickResult::idle : TickResult::working;
