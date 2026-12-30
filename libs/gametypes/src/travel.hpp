@@ -36,4 +36,8 @@ struct EventEntry {
 };
 [[nodiscard]] EventEntry event_entry(std::string_view source, int scene, const lua::Tables& globals, std::string_view event);
 
+// NPC báo danh Tống Kim (KiemTheMobile#390): bậc -> lựa chọn ở hội thoại đầu tiên dẫn tới Player.JoinSongJinBattle(npc, player, side, bậc). Chỉ tính lựa
+// chọn OnOpen có đưa ra; lựa chọn chỉ còn trong OnSelection thì bỏ.
+[[nodiscard]] std::map<int, int> battle_doors(std::string_view source, int scene, const lua::Tables& globals, std::string_view side);
+
 } // namespace ktmbot::gamedata::travel

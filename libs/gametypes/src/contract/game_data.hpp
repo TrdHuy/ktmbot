@@ -463,6 +463,8 @@ struct SongJinFoe { int monster = 0; Point at; int camp = 0; bool general = fals
 // NPC báo danh: script có Player.JoinSongJinBattle(npc, player, phe, tier) ở lựa chọn mà OnOpen thật sự đưa ra. Lựa chọn chỉ còn trong
 // OnSelection (đã bị ghi chú bỏ ở OnOpen) thì không tính, dù server vẫn nhận mã đó.
 struct SongJinDoor { int npc = 0; int map = 0; int camp = 0; int selection = 0; };
+// Cổng trong map trận: id là Code trong teleports.xml; server chọn ngẫu nhiên chỗ đưa ra, chỉ khi trận đã mở.
+struct SongJinGate { int id = 0; Point at; int radius = 0; };
 struct SongJinDef {
     int tier = 0, map = 0;                               // 1 sơ, 2 trung, 3 cao; MapID
     int min_level = 0, max_level = 0;                    // MinLevel, MaxLevel
@@ -472,7 +474,7 @@ struct SongJinDef {
     int award_points = 0;                                // điểm thấp nhất trong BattelAward
     std::vector<SongJinDoor> doors;                      // rỗng: server không có đường báo danh cho bậc này
     std::map<int, std::vector<Point>> clerks;            // phe -> NPC nhận thưởng (ScriptID 5000), gần khu của phe nào thì thuộc phe đó
-    std::map<int, std::pair<Point, int>> gates;          // phe -> cổng ra chiến trường (vị trí, bán kính)
+    std::map<int, SongJinGate> gates;                    // phe -> cổng từ khu của phe ra chiến trường
     std::vector<SongJinFoe> foes;
 };
 

@@ -31,8 +31,6 @@ target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC 
 include(CTest)
 # Tiêu chí xong của contract Du Long Các (KiemTheMobile#389, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_YOU_LONG_CRITERIA "Build ca tiêu chí của contract Du Long Các" OFF)
-# Tiêu chí của contract đánh người và Tống Kim (KiemTheMobile#390, combat/AGENTS.md, activities/AGENTS.md); PR cài đặt bỏ cờ.
-option(KTMBOT_SONG_JIN_CRITERIA "Build ca tiêu chí của contract đánh người và Tống Kim" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.

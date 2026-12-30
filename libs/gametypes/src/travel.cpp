@@ -447,15 +447,27 @@ void offered(const Block& block, const Run& r, std::vector<int>& out) {
     }
 }
 
-// Các số truyền cho EventManager.<event>(player, số) ở mọi đường có thể tới. Điều kiện không đọc được (giờ, cấp, đội) thì đi cả hai phía.
+// Token chuỗi (còn hoặc đã bỏ dấu nháy) có đúng nội dung này.
+bool quoted(std::string_view token, std::string_view text) {
+    if (token.size() == text.size() + 2 && (token.front() == '"' || token.front() == '\'')) token = token.substr(1, text.size());
+    return token == text;
+}
+
+// Lời gọi cần tìm: object.method với đúng count tham số, số cần đọc ở tham số thứ at. literal khác rỗng: tham số thứ literal_at phải là chuỗi đó.
+struct Call { std::string_view object, method; std::size_t count = 2, at = 1; std::string_view literal = {}; std::size_t literal_at = 0; };
+// Các số truyền cho lời gọi đó (EventManager.<event>(player, số)) ở mọi đường có thể tới. Điều kiện không đọc được (giờ, cấp, đội) thì đi cả hai phía.
 // nullopt trong out: có lời gọi mà số không đọc được. Trả true khi khối chắc chắn return.
-bool starts(const Block& block, const Run& r, std::string_view event, std::set<std::optional<int>>& out) {
+bool starts(const Block& block, const Run& r, const Call& event, std::set<std::optional<int>>& out) {
     for (const auto& s : block) {
         for (std::size_t i = 0; s.type == Stmt::Type::simple && i + 3 < s.tokens.size(); ++i) {
             const auto& t = s.tokens;
-            if (t[i].text != "EventManager" || t[i + 1].text != "." || t[i + 2].text != event) continue;
+            if (t[i].text != event.object || t[i + 1].text != "." || t[i + 2].text != event.method) continue;
             const auto args = arguments(t, i + 3);
-            const auto v = args && args->size() == 2 ? evaluate(t, (*args)[1].first, (*args)[1].second, r) : unknown();
+            if (args && !event.literal.empty()) {
+                const auto* side = event.literal_at < args->size() ? &(*args)[event.literal_at] : nullptr;
+                if (!side || side->second != side->first + 1 || !quoted(t[side->first].text, event.literal)) continue;
+            }
+            const auto v = args && args->size() == event.count ? evaluate(t, (*args)[event.at].first, (*args)[event.at].second, r) : unknown();
             out.insert(v.k == Val::K::number && v.n > 0 && v.n <= INT32_MAX ? std::optional(int(v.n)) : std::nullopt);
         }
         if (s.type == Stmt::Type::ret) return true;
@@ -505,7 +517,7 @@ EventEntry event_entry(std::string_view source, int scene, const Tables& globals
         r.selection_name = select->params[3];
         r.selection = choice;
         std::set<std::optional<int>> found;
-        starts(select->blocks[0], r, event, found);
+        starts(select->blocks[0], r, Call{"EventManager", event}, found);
         if (found.size() == 1 && *found.begin()) out.selections.try_emplace(**found.begin(), choice);
     }
     if (out.selections.empty()) return out;
@@ -523,6 +535,39 @@ EventEntry event_entry(std::string_view source, int scene, const Tables& globals
         if (shown == 0) continue;
         if (out.open_hours.empty() || out.open_hours.back().second != hour) out.open_hours.emplace_back(hour, hour);
         out.open_hours.back().second = hour + 1;
+    }
+    return out;
+}
+
+std::map<int, int> battle_doors(std::string_view source, int scene, const Tables& globals, std::string_view side) {
+    if (source.find("JoinSongJinBattle") == std::string_view::npos) return {};
+    const auto top = lua::parse(source);
+    if (!top) return {};
+    const auto locals = lua::tables(*top);
+    const auto records = lua::records(*top);
+    const auto* open = handler(*top, "OnOpen");
+    const auto* select = handler(*top, "OnSelection");
+    if (!open || !select || open->params.size() < 3 || select->params.size() < 4) return {};
+    Run base;
+    base.scene = scene;
+    base.locals = &locals;
+    base.globals = &globals;
+    base.records = &records;
+    Run first = base;
+    first.scene_name = open->params[0];
+    first.player_name = open->params[2];
+    std::vector<int> choices;
+    offered(open->blocks[0], first, choices);
+    std::map<int, int> out;
+    for (const int choice : choices) {
+        Run r = base;
+        r.scene_name = select->params[0];
+        r.player_name = select->params[2];
+        r.selection_name = select->params[3];
+        r.selection = choice;
+        std::set<std::optional<int>> found;
+        starts(select->blocks[0], r, Call{"Player", "JoinSongJinBattle", 4, 3, side, 2}, found);
+        if (found.size() == 1 && *found.begin()) out.try_emplace(**found.begin(), choice);
     }
     return out;
 }
