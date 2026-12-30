@@ -441,6 +441,50 @@ trận thì `stop()` trước mọi việc khác; tắt giữa trận thì khôn
 
 Xin rương bình trong trận; đánh theo nhóm; tranh Nguyên Soái; bảng hạng (50064); tiệm trang bị Tống Kim.
 
+## Thi đấu môn phái (contract KiemTheMobile#391)
+
+Đã cài đặt ở `faction_battle.cpp`. Hoạt động id `faction_battle`, mặc định tắt (`activity_faction_battle`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người"; ở đây phe của mỗi người là chính mã nhân vật, nên ai cũng là
+đối phương. Cách chơi và số liệu server ở ticket.
+
+### Khi nào đi
+
+`ready` đúng khi đủ, thiếu điều nào thì `status().reason` nói điều đó:
+
+1. Cấp từ `min_level`, phái mình có map đấu (`maps`) và có cửa (`doors`) ở map đi tới được.
+2. Đang trong `faction_battle_slot` theo giờ máy chủ, hoặc đang ở trong trận.
+3. Kỳ hôm nay chưa vào, chưa bị từ chối.
+
+`meeting(io)` đúng khi `ready` đúng. **Tắt thì `ready`, `meeting`, `unfinished` đều sai**, trừ lúc còn ở map đấu; không giữ chỗ, không chặn việc khác.
+
+### Vào, đánh, ra
+
+- **Báo danh:** tới đứng cạnh Chưởng môn phái mình trong 100. Đang có đội thì chưa bấm, vì server không nhận người có đội: bot không tự rời đội người vận
+  hành hay hoạt động khác đã lập, chờ tới hết giờ báo danh rồi thôi kỳ này. Từ lúc mở mới bấm, theo đúng chuỗi `selections`, chỉ bấm lựa chọn có trong hội thoại.
+  Không được đưa vào thì thử lại mỗi 10 giây tới hết giờ báo danh, rồi thôi kỳ này.
+- **Đổi map:** đưa vào và đưa ra đều do server (162), hoạt động trả lời 123 như Tống Kim.
+- **`waiting`:** đứng yên, không giao phép. Kể cả lúc tìm cờ và lúc người khác đấu.
+- **`fighting`:** giao `DuelGoal` mỗi nhịp, không chỗ giữ, không tầm. Trong đấu loại chỉ hai người của cặp ở chế độ chiến trường, Duelist tự chọn đúng người đó.
+- **Ngã:** tự bấm về (50011, lựa chọn 1). Hỗn chiến thì đánh tiếp, đấu loại thì server đã cho về hòa bình.
+- **`award`:** `stop()`, tới `kChampionFlagNpc`, bấm `kChampionChoice` nếu hội thoại có, rồi `kAwardChoice`, mỗi cái một lần. Sau đó đứng chờ server đưa ra.
+- **Không tự ra giữa chừng**, kể cả khi tắt công tắc: server đang đặt lại chế độ đánh nhau cho người đã ra ngoài. Tắt thì chỉ thôi đánh, thôi nhận thưởng.
+- **`unknown`, bảng im quá lâu, rớt mạng:** `stop()` ngay. Rớt mạng thì không tự vào lại.
+- `memory()` giữ ngày máy chủ của kỳ đã vào. Có số phiên bản ở đầu.
+
+**Va chạm giờ hẹn:** 19:55 tới khoảng 20:15, đông người thì 20:25. Đè Hải Tặc (07–17), có thể chạm Tiêu Dao Cốc (15–25). Đã vào trận thì bỏ hẹn đó.
+
+**Bộ não** giữ hoạt động này trong trận y như Tống Kim, dùng chung `Duelist`: trả lời 162, không cho Outfitter, Crafter, nhặt đồ, theo đội trưởng chạy; chỉ một trong hai hoạt động cầm phép đánh mỗi lúc.
+
+Log: `faction-battle=SKIP reason=` (khi lý do đổi), `faction-battle=REGISTER npc=`, `faction-battle=REFUSED text=`, `faction-battle=ENTER map=`, `faction-battle=PHASE`, `faction-battle=AWARD choice=`, `faction-battle=LEAVE reason=`.
+
+### Tiêu chí xong
+
+`tests/faction_battle_criteria_test.cpp`, chạy mọi lần build. `tests/faction_battle_test.cpp`, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo
+danh và không gói nào được gửi; hết vòng đánh thì `stop()` khi nghe bảng; tắt giữa trận thì không giao phép nữa; còn đội thì không bấm; chưa tới giờ mở thì không bấm.
+
+### Để sau
+
+Tìm cờ lấy điểm; nhặt rương quanh lôi đài; xem hạng; mua đồ thi đấu môn phái.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

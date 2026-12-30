@@ -274,6 +274,7 @@ constexpr std::array ended_with_session{
     std::string_view{"build.potential"}, std::string_view{"build.skills"},
     std::string_view{"duel.cast"}, std::string_view{"song_jin.talk"}, std::string_view{"song_jin.enter"},
     std::string_view{"song_jin.leave"}, std::string_view{"song_jin.map"},
+    std::string_view{"faction_battle.talk"}, std::string_view{"faction_battle.enter"}, std::string_view{"faction_battle.map"},
     std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"}};
 } // namespace
 
@@ -305,7 +306,7 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
         const auto why = "pk-mode=" + std::to_string(j.role(10));
         return j.role(10) == 0 ? Judge::yes(why) : Judge::no(why);
     }
-    if (op == "song_jin.revive") return j.revived();
+    if (op == "song_jin.revive" || op == "faction_battle.revive") return j.revived();
     return Judge::unknown("unknown-operation");
 }
 
@@ -357,9 +358,10 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
     // Builder không cộng nữa ở cấp này; lên cấp thì hỏi lại điểm còn (50001), hoặc tính từ cấp kỹ năng server vừa gửi (45000).
     if (op == "build.potential" || op == "build.skills") return Judge::no("timed-out-asks-server-before-next=1");
     // Trong trận (KiemTheMobile#390): không động tới tài sản, bước sau xem lại trạng thái server trước khi gửi.
-    if (op == "duel.cast" || op == "song_jin.talk" || op == "song_jin.enter" || op == "song_jin.leave" || op == "song_jin.map")
+    if (op == "duel.cast" || op == "song_jin.talk" || op == "song_jin.enter" || op == "song_jin.leave" || op == "song_jin.map" ||
+        op == "faction_battle.talk" || op == "faction_battle.enter" || op == "faction_battle.map")
         return Judge::no("timed-out-no-asset=1");
-    if (op == "duel.peace" || op == "song_jin.revive") return judge(intent, world);
+    if (op == "duel.peace" || op == "song_jin.revive" || op == "faction_battle.revive") return judge(intent, world);
     // Còn lại: con tự đóng trong cùng nhịp (đi, qua cổng, Xa Phu, đòn đánh, hái, quân doanh, vào phái, tổ đội, gia tộc).
     return Judge::unknown("session-alive");
 }

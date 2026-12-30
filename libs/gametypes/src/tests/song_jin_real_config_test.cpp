@@ -40,6 +40,23 @@ int main(int argc, char** argv) {
         }
     }
     check(doors > 0, "có ít nhất một bậc báo danh được");
+    // Thi đấu môn phái (KiemTheMobile#391): phái nào có map đấu cũng có đúng Chưởng môn dẫn tới.
+    const auto f = data->faction_battle();
+    check(f && !f->days.empty() && f->register_ms > 0 && f->min_level > 0, "đọc được thi đấu môn phái");
+    if (f) {
+        std::cout << "môn phái: cấp=" << f->min_level << " giờ=" << f->open.first << ":" << f->open.second << " báo danh=" << f->register_ms / 1000 << " giây\n";
+        for (const auto& [faction, map] : f->maps) {
+            const auto name = "phái " + std::to_string(faction);
+            const auto* arena = data->map(map);
+            check(arena && arena->type == "factionbattle", name + ": map đấu");
+            const auto door = std::find_if(f->doors.begin(), f->doors.end(), [&](const auto& d) { return d.faction == faction; });
+            check(door != f->doors.end(), name + ": có cửa báo danh");
+            if (door == f->doors.end()) continue;
+            std::cout << name << ": npc=" << door->npc << " map=" << door->map << " chọn=";
+            for (const int s : door->selections) std::cout << s << " ";
+            std::cout << "\n";
+        }
+    }
     if (!bad) std::cout << "song_jin_real_config: đạt\n";
     return bad ? 1 : 0;
 }

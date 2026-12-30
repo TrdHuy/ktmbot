@@ -81,6 +81,8 @@ public:
 
     const std::string& source_sha() const override { return sha; }
     std::vector<contracts::SongJinDef> song_jin() const override { return song_jin_defs; }
+    std::optional<contracts::FactionBattleDef> faction_battle_def;   // KT_Battle/Faction_Battle.xml, cửa điền từ script
+    std::optional<contracts::FactionBattleDef> faction_battle() const override { return faction_battle_def; }
     contracts::EnergyDrop energy_drop() const override { return energy; }
     std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
     const MapInfo* map(int id) const override {
@@ -849,6 +851,32 @@ void load_song_jin(Source& source, Data& data) {
     }
 }
 
+// Thi đấu môn phái (KiemTheMobile#391). Cửa báo danh điền sau, trong load_services.
+void load_faction_battle(Source& source, Data& data) {
+    const std::string file = "Config/KT_Battle/Faction_Battle.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        contracts::FactionBattleDef out;
+        out.min_level = number(root, "MIN_LEVEL");
+        out.max_players = number(root, "MAX_ATTEND_PLAYER");
+        for (const auto& e : root.children) {
+            if (e.name == "OPEN_WEEK_DATE") { if (const auto day = as_int(e.text)) out.days.push_back(*day); }
+            else if (e.name == "TimeBattle") out.open = {number(e, "Hours"), number(e, "Minute")};
+            else if (e.name == "MapFactionList") out.maps[number(e, "FactionID")] = number(e, "MapId");
+            else if (e.name == "TimeAct") {
+                out.register_ms = std::uint64_t(std::max(number(e, "SIGN_UP_DULATION"), 0)) * 1000;
+                out.award_ms = std::uint64_t(std::max(number(e, "REVICE_AWARD"), 0)) * 1000;
+            }
+        }
+        if (out.days.empty() || out.maps.empty() || out.open.first < 0 || !out.register_ms || !out.award_ms)
+            fail("thiếu OPEN_WEEK_DATE, MapFactionList, TimeBattle hoặc TimeAct");
+        data.faction_battle_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có thi đấu môn phái\n";
+    }
+}
+
 // Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md): vào phái,
 // cửa hàng, sửa đồ, dã luyện, dùng vật phẩm (lua.hpp) và dịch chuyển (travel.hpp). Mỗi file Lua đọc một lần.
 void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalog& catalog, Data& data) {
@@ -949,6 +977,17 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
             data.service_list.push_back(std::move(s));
         }
     }
+
+    // Chưởng môn mở thi đấu môn phái (KiemTheMobile#391): phái là phái của map NPC đứng.
+    if (data.faction_battle_def)
+        for (const auto& n : npcs) {
+            const auto faction = faction_of_map.find(n.map);
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (faction == faction_of_map.end() || text == sources.end()) continue;
+            if (auto path = travel::faction_battle_path(text->second, n.map, globals); !path.empty())
+                data.faction_battle_def->doors.push_back({n.npc, n.map, faction->second, std::move(path)});
+        }
 
     // Cửa báo danh và NPC nhận thưởng Tống Kim (KiemTheMobile#390).
     if (!data.song_jin_defs.empty()) {
@@ -1365,6 +1404,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     const auto item_catalog = load_items(source, *data);
     load_xoyo(source, *data);
     load_song_jin(source, *data);
+    load_faction_battle(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
     load_shops(source, *data);
     load_values(source, *data);

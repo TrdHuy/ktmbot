@@ -40,4 +40,7 @@ struct EventEntry {
 // chọn OnOpen có đưa ra; lựa chọn chỉ còn trong OnSelection thì bỏ.
 [[nodiscard]] std::map<int, int> battle_doors(std::string_view source, int scene, const lua::Tables& globals, std::string_view side);
 
+// Chưởng môn mở thi đấu môn phái (KiemTheMobile#391): chuỗi lựa chọn ngắn nhất từ OnOpen tới Player.JoinFactionBattle(npc, player). Rỗng: script không dẫn tới.
+[[nodiscard]] std::vector<int> faction_battle_path(std::string_view source, int scene, const lua::Tables& globals);
+
 } // namespace ktmbot::gamedata::travel

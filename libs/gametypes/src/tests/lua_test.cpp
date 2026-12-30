@@ -138,9 +138,23 @@ static void battle() {
     check(doors(second, "KIM").empty(), "script của phe Tống không có cửa phe Kim");
 }
 
+// Chưởng môn mở thi đấu môn phái (KiemTheMobile#391): lời gọi nằm ở hội thoại thứ hai.
+static void faction_battle() {
+    const auto script = [](const std::string& page) {
+        return "local N = Scripts[1]\nfunction N:OnOpen(scene, npc, player)\nlocal dialog = GUI.CreateNPCDialog()\nif player:GetFactionID() == 0 then\n"
+               "dialog:AddSelection(1, \"a\")\nelse\ndialog:AddSelection(3, \"b\")\ndialog:AddSelection(7, \"c\")\nend\ndialog:Show(npc, player)\nend\n"
+               "function N:OnSelection(scene, npc, player, selectionID)\nif selectionID == 103 then\nif player:GetFactionID() ~= 3 then\nreturn\nend\n"
+               "Player.JoinFactionBattle(npc, player)\nreturn\nend\nif selectionID == 7 then\nlocal dialog = GUI.CreateNPCDialog()\n" + page +
+               "\ndialog:Show(npc, player)\nreturn\nend\nend\n";
+    };
+    check(travel::faction_battle_path(script("dialog:AddSelection(103, \"d\")"), 9, {}) == std::vector<int>{7, 103}, "hai bước");
+    check(travel::faction_battle_path(script("dialog:AddSelection(2, \"d\")"), 9, {}).empty(), "hội thoại không đưa ra thì không có đường");
+}
+
 int main() {
     events();
     battle();
+    faction_battle();
     const auto shop = lua::analyze(kShop, "OnOpen");
     const auto find = [&](int id) {
         for (const auto& a : shop) if (a.kind == NpcServiceKind::shop && a.shop == id) return &a;

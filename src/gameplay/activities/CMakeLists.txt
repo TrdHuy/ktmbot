@@ -1,5 +1,5 @@
 # Module gameplay/activities: luật chọn hoạt động và điều kiện tham gia.
-add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp)
+add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp faction_battle.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp)
 target_compile_features(ktmbot_gameplay_activities PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_activities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_activities PUBLIC ktmcore::ktmcore)
@@ -63,4 +63,17 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_song_jin COMMAND ktmbot-gameplay-song-jin-test)
+endif()
+
+# Tiêu chí xong của contract Thi đấu môn phái (KiemTheMobile#391, AGENTS.md mục cùng tên).
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-faction-battle-criteria-test tests/faction_battle_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-faction-battle-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_faction_battle_criteria COMMAND ktmbot-gameplay-faction-battle-criteria-test)
+  add_executable(ktmbot-gameplay-faction-battle-test tests/faction_battle_test.cpp)
+  target_link_libraries(ktmbot-gameplay-faction-battle-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-faction-battle-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_faction_battle COMMAND ktmbot-gameplay-faction-battle-test)
 endif()

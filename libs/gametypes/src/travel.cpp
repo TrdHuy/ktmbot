@@ -572,6 +572,46 @@ std::map<int, int> battle_doors(std::string_view source, int scene, const Tables
     return out;
 }
 
+std::vector<int> faction_battle_path(std::string_view source, int scene, const Tables& globals) {
+    if (source.find("JoinFactionBattle") == std::string_view::npos) return {};
+    const auto top = lua::parse(source);
+    if (!top) return {};
+    const auto locals = lua::tables(*top);
+    const auto records = lua::records(*top);
+    const auto* open = handler(*top, "OnOpen");
+    const auto* select = handler(*top, "OnSelection");
+    if (!open || !select || open->params.size() < 3 || select->params.size() < 4) return {};
+    Run base;
+    base.scene = scene;
+    base.locals = &locals;
+    base.globals = &globals;
+    base.records = &records;
+    Run first = base;
+    first.scene_name = open->params[0];
+    first.player_name = open->params[2];
+    std::vector<int> choices;
+    offered(open->blocks[0], first, choices);
+    // Duyệt theo chiều rộng, mỗi lựa chọn xét một lần: đường tìm thấy đầu tiên là ngắn nhất.
+    std::set<int> seen;
+    std::vector<std::vector<int>> queue;
+    for (const int s : choices) if (seen.insert(s).second) queue.push_back({s});
+    for (std::size_t q = 0; q < queue.size(); ++q) {
+        const auto path = queue[q];
+        Run r = base;
+        r.scene_name = select->params[0];
+        r.player_name = select->params[2];
+        r.selection_name = select->params[3];
+        r.selection = path.back();
+        std::set<std::optional<int>> found;
+        starts(select->blocks[0], r, Call{"Player", "JoinFactionBattle"}, found);
+        if (!found.empty()) return path;
+        choices.clear();
+        offered(select->blocks[0], r, choices);
+        for (const int s : choices) if (seen.insert(s).second) { queue.push_back(path); queue.back().push_back(s); }
+    }
+    return {};
+}
+
 std::vector<Hop> analyze(std::string_view source, int scene, const Tables& globals) {
     const auto top = lua::parse(source);
     if (!top) return {};
