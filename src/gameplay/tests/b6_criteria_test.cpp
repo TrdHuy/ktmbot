@@ -95,7 +95,7 @@ struct Rig {
             ->std::unique_ptr<g::Outfitter>{return std::make_unique<MockOutfitter>(outfit);};
         children.crafter=[this](std::shared_ptr<const c::GameData>,g::Buyer&,g::ClickClock*)
             ->std::unique_ptr<g::Crafter>{return std::make_unique<MockCrafter>(craft);};
-        // Nghĩa Quân (contract B5): bản thật như make_brain, activity_army mặc định tắt nên không chạy.
+        // Nghĩa Quân (contract B5): bản thật như make_brain, không thay bằng Mock.
         children.army=[](std::shared_ptr<const c::GameData> d,g::quest::Ports p){return g::quest::make_army(std::move(d),p);};
         children.party=[this](std::shared_ptr<const c::GameData> d,so::Ports ports)->std::unique_ptr<g::Capability>{
             check(bool(d),"tổ đội nhận GameData");rules_dir=ports.rules_dir;return std::make_unique<Mock<g::Capability>>(party);};

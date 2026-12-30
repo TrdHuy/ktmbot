@@ -144,11 +144,11 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 
 | Khóa | Nhóm | Mặc định | Lý do |
 |---|---|---|---|
-| `activity_army` | hoat_dong | `false` | Hoạt động mới: giữ nguyên hành vi đang chạy (chỉ chính tuyến) tới khi người vận hành bật từng bot |
+| `activity_army` | hoat_dong | `true` | Mọi hoạt động mặc định bật; hoạt động nào chưa đủ điều kiện thì bot bỏ qua |
 | `army_max_per_day` | nghia_quan | `0` | Làm tới khi server hết lượt (50/ngày, `TaskDailyArmyManager.cs:190`); không tốn tiền |
 | `army_unfit` | nghia_quan | `cancel_any` (bản 4 tới 16 là `cancel`) | Hủy không mất phí và server giao nhiệm vụ khác ngay (`:780-799`); lý do đổi ở mục "Hủy nhiệm vụ Nghĩa Quân không làm được" |
 | `army_cancel_max` | nghia_quan | `5` | Chỉ dùng với `army_unfit` = `cancel`. Server không mất chuỗi liên tiếp trong 5 lần hủy đầu mỗi ngày (`:788-796`); hết thì như `skip` |
-| `army_craft` | nghia_quan | `false` | Chế đồ tốn tinh lực, hoạt lực và có thể phải mua nguyên liệu; Crafter mới qua B4, chưa chạy thật với nhiệm vụ lặp |
+| `army_craft` | nghia_quan | `true` | Bật cùng nhiệm vụ Nghĩa Quân. Chế đồ tốn tinh lực, hoạt lực và có thể phải mua nguyên liệu bằng bạc |
 | `army_recheck_ms` | nghia_quan | `3600000` | Server đặt lại lượt theo giờ máy chủ, bot không biết múi giờ: xét lại mỗi giờ, tối đa khoảng 24 lần về NPC mỗi ngày |
 
 Không thành khóa: lựa chọn "Hoàn Thành Nhanh (300 đồng)" (lựa chọn 31). Bot không bao giờ chọn vì trừ đồng (tiền nạp),
@@ -161,7 +161,7 @@ Chỉ thêm khóa nên file ghi đè cũ không cần chuyển; `behavior.migrat
 
 | Khóa | Nhóm | Mặc định | Lý do |
 |---|---|---|---|
-| `activity_pirate` | hoat_dong | `false` | Hoạt động mới: người vận hành bật từng bot |
+| `activity_pirate` | hoat_dong | `true` | Mọi hoạt động mặc định bật; hoạt động nào chưa đủ điều kiện thì bot bỏ qua |
 | `pirate_max_per_day` | hai_tac | `0` | Làm tới khi hết 6 lượt server cho; không tốn tiền |
 | `pirate_unfit` | hai_tac | `cancel` | Giữ nhiệm vụ không tới được thì bot kẹt ở nó mãi; hủy chỉ mất 1 lượt |
 | `pirate_cancel_max` | hai_tac | `2` | Mỗi lần hủy mất 1 trong 6 lượt: chừa ít nhất 4 lượt để đánh |
@@ -180,7 +180,7 @@ Chỉ thêm khóa. Hành vi ở `src/gameplay/quest/AGENTS.md` mục "Đi săn t
 
 | Khóa | Mặc định | Lý do |
 |---|---|---|
-| `pirate_party` | `false` | Hoạt động mới, người vận hành bật |
+| `pirate_party` | `true` | Mọi hoạt động mặc định bật; hoạt động nào chưa đủ điều kiện thì bot bỏ qua |
 | `pirate_fight_goal_ms` | `600000` | Với 507.800 máu và bot gây 280 máu mỗi giây thì ra 4 người; bot 110 máu mỗi giây ra 8, nên đi mạnh lên trước |
 | `pirate_party_every_ms` | `3600000` | Mỗi giờ một lần, bot không bỏ việc khác quá lâu |
 | `pirate_party_wait_ms` | `600000` | Đủ để về thành; nếu không đủ người thì mất tối đa 10 phút mỗi giờ |
@@ -260,7 +260,7 @@ Luật ở `src/gameplay/quest/AGENTS.md`, mục "Tự tổ đội hạ trùm ch
 
 | Khóa | Nhóm | Kiểu | Mặc định | Lý do |
 |---|---|---|---|---|
-| `boss_party` | to_doi | boolean | `false` | Chưa thử thật. Bật cho một nhóm bot trước, đạt rồi mới đổi mặc định bằng PR riêng |
+| `boss_party` | to_doi | boolean | `true` | Mọi hoạt động mặc định bật; hoạt động nào chưa đủ điều kiện thì bot bỏ qua |
 | `boss_party_help_ms` | to_doi | integer 0–86400000 ms | `7200000` | Bot không kẹt trùm giúp tối đa 2 giờ trong 24 giờ; 0 là chỉ gọi đội cho mình |
 
 Dùng chung với đội Hải Tặc, không thêm khóa: `pirate_party_every_ms` (lệch nửa nhịp), `pirate_party_wait_ms`, `pirate_party_outing_ms`, `pirate_rally_ms`. Các khóa này có tác
@@ -295,7 +295,7 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm kh
 
 | Khóa | Mặc định | Lý do |
 |---|---|---|
-| `activity_bai_hu_tang` | `false` | Hoạt động mới, có người chơi khác đánh nhau; người vận hành bật |
+| `activity_bai_hu_tang` | `true` | Trong đó có người chơi khác đánh nhau; bot chỉ chạy, không đánh lại |
 | `bai_hu_tang_stronger_percent` | `20` | Như `xoyo_stronger_percent` |
 
 Không thành khóa: giờ báo danh, giờ từng tầng, cấp, cửa, quái, trùm đọc từ config server.
@@ -306,7 +306,7 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm kh
 
 | Khóa | Mặc định | Lý do |
 |---|---|---|
-| `activity_mi_jing` | `false` | Hoạt động mới, người vận hành bật |
+| `activity_mi_jing` | `true` | Mọi hoạt động mặc định bật; hoạt động nào chưa đủ điều kiện thì bot bỏ qua |
 | `mi_jing_party_every_ms` | `14400000` | Một lượt 2 giờ, mỗi ngày 2 lượt: hẹn mỗi giờ là thừa |
 | `mi_jing_party_offset_ms` | `10200000` | Phút 50–60 không trùng giờ hẹn nào; 6 mốc trong ngày cũng không trùng giờ báo danh Bạch Hổ Đường (08:50, 11:50, 14:50, 19:50) |
 | `mi_jing_party_wait_ms` | `600000` | Như `xoyo_party_wait_ms` |
@@ -319,7 +319,7 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm kh
 
 | Khóa | Mặc định | Lý do |
 |---|---|---|
-| `activity_xoyo` | `false` | Hoạt động mới, người vận hành bật |
+| `activity_xoyo` | `true` | Mọi hoạt động mặc định bật; hoạt động nào chưa đủ điều kiện thì bot bỏ qua |
 | `xoyo_min_pass_percent` | `50` | Owner chốt: đi khi qua được ít nhất nửa số ải dễ |
 | `xoyo_stronger_percent` | `20` | Như `pirate_stronger_percent`: lớn hơn dao động khi đo |
 | `xoyo_second_round` | `rewarded` | Từ ải qua thứ sáu trong ngày server không cộng uy danh, danh vọng |
@@ -335,7 +335,7 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm kh
 
 | Khóa | Mặc định | Lý do |
 |---|---|---|
-| `activity_you_long` | `false` | Hoạt động mới. Hiện Chiến Thư chỉ mua được bằng đồng, nên bot thường không có |
+| `activity_you_long` | `true` | Hiện Chiến Thư chỉ mua được bằng đồng, nên bot thường không có và bỏ qua |
 
 Mốc "đủ sức" dùng chung `hunt_max_kill_ms`. Cấp, số trận mỗi ngày, vật phẩm, máu đối thủ, số lần đánh lại đọc từ config server.
 
@@ -345,7 +345,7 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm kh
 
 | Khóa | Mặc định | Lý do |
 |---|---|---|
-| `activity_song_jin` | `false` | Hoạt động đầu tiên bot đánh người chơi khác, người vận hành bật |
+| `activity_song_jin` | `true` | Bot đánh người chơi khác, chỉ trong trận |
 | `song_jin_per_day` | `1` | Một trận chiếm một giờ, đè cả ba giờ hẹn trong giờ đó |
 
 Không thành khóa: cấp, ngày, giờ, thời gian, map, điểm tối thiểu đọc từ config server; mức lệch 3 người, 7 ô túi là luật trong mã server.
@@ -356,7 +356,7 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm kh
 
 | Khóa | Mặc định | Lý do |
 |---|---|---|
-| `activity_faction_battle` | `false` | Có đánh người chơi khác, người vận hành bật. Phái chỉ có một người thì server hủy trận |
+| `activity_faction_battle` | `true` | Bot đánh người chơi khác, chỉ trong trận. Phái chỉ có một người thì server hủy trận |
 
 Không thành khóa: ngày, giờ, cấp, map đọc từ config server; đi trước 5 phút, mã NPC nhận thưởng là số trong code.
 
@@ -393,13 +393,13 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục "Farm quái", và `src/gam
 
 | Khóa | Nhóm | Kiểu | Mặc định | Lý do |
 |---|---|---|---|---|
-| `activity_train` | hoat_dong | boolean | `false` | Khóa mới. Tắt như mọi hoạt động mới, người vận hành bật từng bot |
+| `activity_train` | hoat_dong | boolean | `true` | Mọi hoạt động mặc định bật; hoạt động nào chưa đủ điều kiện thì bot bỏ qua |
 
 Không thêm khóa nào khác. Các khóa có sẵn được dùng lại:
 
 | Khóa | Vai trò thêm |
 |---|---|
-| `army_craft` | Bật thì lúc rảnh bot còn uống bình, luyện nghề và chế sẵn món nộp. Vẫn mặc định `false` |
+| `army_craft` | Bật thì lúc rảnh bot còn uống bình, luyện nghề và chế sẵn món nộp. Mặc định `true` |
 | `craft_allow_cost` | Tắt thì không luyện, không chế gì tốn điểm |
 | `hunt_max_kill_ms` | Mốc 2 phút, áp cho cả Tinh Anh, Thủ Lĩnh |
 | `trade_money`, `buy_max_spend`, `buy_gear_reserve` | Tiền mua nguyên liệu |
@@ -638,10 +638,10 @@ giá trị hôm nay; cột "Giá trị" là giá trị đang dùng (mặc địn
 | `potential_mode` `potential_single` `potential_manual_*` | phat_trien | luôn `split_potential` theo `FactionAttributes.xml` (`builder.cpp:41,569`) | weights; route_main; 25 × 4 (chỉ dùng khi manual) |
 | `build_skill_order` | phat_trien | `plan_skill_points` duyệt `route.skills` theo thứ tự (`builder.cpp:60`) | attack_first |
 | `activity_main_quest` | hoat_dong | settings `main_quest` (`activity.hpp:41`, thiếu là tắt) | tùy bot |
-| `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | false, 0, cancel_any, 5, 10, false, 3600000 |
-| `activity_train` | hoat_dong | chưa có (mục "Farm quái, luyện nghề") | false |
-| `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | false, 0, cancel, 2, 3600000, 900000, 3600000, 20, 86400000; đội: false, 600000, 3600000, 600000, 3600000, 300000 |
-| `boss_party` `boss_party_help_ms` | to_doi | chưa có (mục "Đội hạ trùm chính tuyến") | false, 7200000 |
+| `activity_army` `army_*` | hoat_dong, nghia_quan | chưa có (contract B5, mục "Nghĩa Quân") | true, 0, cancel_any, 5, 10, false, 3600000 |
+| `activity_train` | hoat_dong | chưa có (mục "Farm quái, luyện nghề") | true |
+| `activity_pirate` `pirate_*` | hoat_dong, hai_tac | chưa có (mục "Hải Tặc") | true, 0, cancel, 2, 3600000, 900000, 3600000, 20, 86400000; đội: true, 600000, 3600000, 600000, 3600000, 300000 |
+| `boss_party` `boss_party_help_ms` | to_doi | chưa có (mục "Đội hạ trùm chính tuyến") | true, 7200000 |
 | `quest_max_completed` | hoat_dong | `policy.txt` trường 8 (`quest/policy_values.hpp:38`, thiếu là 0) | 36 |
 | `food_buy` `food_min` `food_batch` `food_money` `food_eat` | thuc_an | `behavior.hpp:12-16` | true, 2, 5, bound, true |
 | `potion` | binh | `behavior.hpp:17` | true |

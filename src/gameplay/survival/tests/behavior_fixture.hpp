@@ -2,7 +2,7 @@
 // Fixture config hành vi cho test của module (chép nguyên trong từng module gameplay con vì test của module không
 // include module khác). Dựng BehaviorConfig qua interface contract (libs/gametypes/src/contract/behavior_config.hpp),
 // không dùng phần cài đặt của libs/gametypes: kiểu và khoảng của khóa đọc từ config/behavior.schema.json, giá trị từ
-// config/behavior.default.json (owner duyệt), cộng lớp ghi đè JSON của từng ca test. Đọc khóa lạ hoặc sai kiểu ném
+// config/behavior.default.json (owner duyệt), tắt các công tắc hoạt động, cộng lớp ghi đè JSON của từng ca test. Đọc khóa lạ hoặc sai kiểu ném
 // std::logic_error như contract; ghi đè khóa lạ, sai kiểu hoặc ngoài khoảng ném std::invalid_argument.
 // Đường dẫn hai file do CMake truyền vào: KTMBOT_BEHAVIOR_SCHEMA, KTMBOT_BEHAVIOR_DEFAULT.
 #include "../../../../libs/gametypes/src/contract/behavior_config.hpp"
@@ -166,6 +166,9 @@ public:
         set(parse_json(read_file(KTMBOT_BEHAVIOR_DEFAULT)), "default");
         for (const auto& k : schema().keys)
             if (!values_.contains(k.key)) throw std::invalid_argument("behavior.default.json thiếu khóa " + k.key);
+        // Mặc định bật mọi hoạt động; ca test tự bật đúng thứ nó cần nên lớp này tắt hết trước.
+        set(parse_json(R"({"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
+                       R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false})"), "test");
         set(parse_json(overrides), "bot:test");
     }
     [[nodiscard]] bool flag(std::string_view key) const override { return at(key, bc::BehaviorType::boolean).flag; }
