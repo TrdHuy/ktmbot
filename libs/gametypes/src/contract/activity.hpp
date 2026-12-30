@@ -19,7 +19,7 @@ struct Activity {
 inline constexpr std::array activities{
     Activity{"main_quest",true},Activity{"army",true},Activity{"pirate",true},Activity{"firm",false},
     Activity{"bai_hu_tang",false},Activity{"military_camp",false},Activity{"xoyo",true},Activity{"song_jin",false},
-    Activity{"you_long",false},Activity{"mi_jing",false},Activity{"emperor_tomb",false}};
+    Activity{"you_long",false},Activity{"mi_jing",false},Activity{"emperor_tomb",false},Activity{"faction_battle",false}};
 // KiemTheMobile#298: hoạt động "train" (đánh quái lấy kinh nghiệm và bạc khóa) luôn đứng cuối, sau mọi hoạt động trong activity_order, nên không
 // nằm trong danh mục xếp hạng và người vận hành không kéo nó lên trên được. Bật bằng khóa activity_train; cách train ở
 // src/gameplay/activities/AGENTS.md (KiemTheMobile#331).
