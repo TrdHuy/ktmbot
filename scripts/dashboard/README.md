@@ -22,6 +22,18 @@ Bot chưa có ngựa vì thiếu bạc thường thì dưới trạng thái (và
 **Nhận quà hằng ngày** (contract KiemTheMobile#386). Dưới trạng thái của mỗi bot, và `gifts` trong `/api/state` (danh sách rỗng khi chưa có dòng log), một câu cho mỗi trang quà, lấy từ dòng
 `gift=STATE` mới nhất của trang đó: "Quà online 2/4, chờ thêm 9 phút", "Quà đăng nhập 1/7: chờ túi có đủ ô trống (còn 6 ô, cần 10)", "Quà thăng cấp 7/7: đã nhận hết". Bot vào game lại thì đọc lại từ đầu.
 
+**Hoạt động có công tắc riêng** (KiemTheMobile#386): Tiêu Dao Cốc, Du Long Các, Tống Kim, Thi đấu môn phái, Bí Cảnh, Bạch Hổ Đường. Dưới trạng thái của mỗi bot, và `activities` trong `/api/state`
+(mỗi phần tử có `id`, `name`, `state`, `text`; danh sách rỗng khi bot không ở trong game):
+
+- `doing`, "Thi đấu môn phái: đang tham gia." Lấy từ dòng `activity=` và các dòng `SEEK`, `SQUAD`, `REGISTER`, `ENTER` của hoạt động.
+- `waiting`, "Thi đấu môn phái: đã xong kỳ hôm nay." Lý do lấy từ dòng `SKIP`, `WAIT`, `REFUSED`, `DISBAND`, `FAIL` mới nhất. Mất khi bot bắt đầu làm hoạt động đó hoặc vào game lại.
+- `ready`, "Đang bật, chưa tới lượt: Tống Kim." Công tắc đang bật và worker không báo vướng gì: chờ giờ hẹn, hoặc việc ưu tiên hơn chưa xong.
+- `off`, "Đang tắt: Du Long Các, Bí Cảnh."
+
+Bật hay tắt lấy từ config mà worker báo đã nạp (`behavior_running`); worker chưa có khóa `activity_<id>` thì không hiện hoạt động đó. Bảng bot ghi tối đa hai lý do, trang của bot ghi đủ. Worker chỉ ghi
+lý do khi nó đổi, nên lúc khởi động dashboard đọc ngược log tới lần `worker-ready=` gần nhất. Worker không ghi gì lúc hết vướng: điều kiện vừa đủ mà bot còn bận việc khác thì lý do cũ còn hiện tới khi bot bắt đầu đi.
+Thêm hoạt động mới thì thêm một dòng vào `ACTIVITIES` trong `behavior.py`.
+
 ## Cài đặt
 
 1. Tạo một thư mục riêng ngoài repo, chép `config.example.json` vào đó thành `config.json` và sửa đường dẫn. Đường dẫn tương đối tính từ thư mục chứa `config.json`.

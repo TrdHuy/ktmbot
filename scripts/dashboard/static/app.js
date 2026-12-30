@@ -266,6 +266,15 @@ const craftText = bot => {
 // Quà hằng ngày (#386): mỗi trang một câu. Còn biết giờ mở thì đếm ngược; tới giờ rồi thì bot nhận khi rảnh tay.
 const giftText = bot => bot.gifts?.length ? el('span', {class: 'muted', textContent: bot.gifts.map(g => !g.until ? g.text
   : g.until > Date.now() ? `${g.name}, chờ thêm ${duration((g.until - Date.now()) / 1000)}` : `${g.name}, đã tới mốc, nhận khi rảnh tay`).join('. ') + '.'}) : null;
+// Hoạt động có công tắc riêng (#386). Bảng bot chỉ ghi tối đa hai lý do cho gọn; trang của bot (full) ghi đủ, mỗi lý do một dòng.
+const activityText = (bot, full) => {
+  const pick = state => (bot.activities || []).filter(a => a.state === state);
+  const say = a => `${a.name}: ${a.text}.`, list = rows => rows.map(a => a.name).join(', ');
+  const waiting = pick('waiting'), ready = pick('ready'), off = pick('off'), more = full ? 0 : Math.max(0, waiting.length - 2);
+  const lines = [...pick('doing').map(say), ...waiting.slice(0, waiting.length - more).map(say), more && `Còn ${more} hoạt động khác chưa đi được.`,
+    ready.length && `Đang bật, chưa tới lượt: ${list(ready)}.`, off.length && (off.length === 1 ? `${off[0].name} đang tắt.` : `Đang tắt: ${list(off)}.`)].filter(Boolean);
+  return (full ? lines : lines.length ? [lines.join(' ')] : []).map(textContent => el('span', {class: 'muted', textContent}));
+};
 const blockedText = bot => bot.blocked ? el('span', {class: 'muted warn', textContent: `Đang bị chặn từ ${ago(bot.blocked.since)}: ${bot.blocked.reason}`}) : null;
 // Farm khi hết việc (#331). Bình chưa đếm (chưa có dòng train=STATE) thì không ghi số.
 const farmText = bot => {
@@ -313,7 +322,7 @@ function botRows(list, source, alive) {
   return list.map(bot => el('tr', {},
     cell('Bot', el('button', {class: 'link', textContent: bot.id, on: {click: () => openDetail({...source, id: bot.id})}}),
       el('span', {class: 'muted', textContent: bot.role ? `role ${bot.role}` : 'chưa có role'})),
-    cell('Trạng thái', stateText(bot), controlText(bot), staleText(bot), blockedText(bot), restText(bot), ...powerText(bot), partyText(bot), searchText(bot), mountText(bot), craftText(bot), giftText(bot), source.cluster ? order(source.cluster, bot) : null,
+    cell('Trạng thái', stateText(bot), controlText(bot), staleText(bot), blockedText(bot), restText(bot), ...powerText(bot), partyText(bot), searchText(bot), mountText(bot), craftText(bot), ...activityText(bot), giftText(bot), source.cluster ? order(source.cluster, bot) : null,
       DESIRED[bot.desired] && source.cluster ? el('span', {class: 'muted', textContent: `Đặt: ${DESIRED[bot.desired]}${bot.trace ? ' · Đang trace' : ''}`}) : null),
     cell('Cấp', String(bot.level ?? UNKNOWN)), cell('Map', named(names.maps, bot.map)),
     cell('Nhiệm vụ', named(names.tasks, bot.task)), cell('Việc gần nhất', actionText(bot)),
@@ -576,7 +585,7 @@ async function refreshDetail() {
       const fold = (key, title, ...x) => el('details', {data: {key}, open: opened.has(key)}, el('summary', {}, title), ...x);
       body = [now.run ? el('button', {textContent: '← Về lượt ' + now.run, on: {click: () => openRun(now.run)}}) : buttons(now.cluster, b, !!cluster?.manager),
         now.run ? null : watchButton(now.cluster, b),
-        el('div', {class: 'facts'}, item('Trạng thái', [stateText(b), controlText(b), staleText(b), blockedText(b), restText(b), ...powerText(b), partyText(b), searchText(b), mountText(b), craftText(b)]), item('Cấp · EXP', `${b.level ?? UNKNOWN} · ${b.xp ?? UNKNOWN}`),
+        el('div', {class: 'facts'}, item('Trạng thái', [stateText(b), controlText(b), staleText(b), blockedText(b), restText(b), ...powerText(b), partyText(b), searchText(b), mountText(b), craftText(b), ...activityText(b, true)]), item('Cấp · EXP', `${b.level ?? UNKNOWN} · ${b.xp ?? UNKNOWN}`),
           item('Map', named(names.maps, b.map)), item('Nhiệm vụ', named(names.tasks, b.task)), item('Nhiệm vụ đã xong', String(c.tasks)),
           item('Lượt đánh trúng · Nhặt đồ', `${c.hits} · ${c.loot}`), item('Dùng thuốc · Hồi sinh', `${c.potions} · ${c.revives}`), item('Lượt điều khiển gần nhất', controlLast(b)), item('Lần ra khỏi game gần nhất', b.ended ? `${b.ended.cause} · mã ${b.ended.code} · ${b.ended.reason}` : '—')),
         el('p', {class: 'muted', textContent: `Tài khoản ${b.account} · nhóm ${b.group} · DB cập nhật ${ago(b.updated_at)}`}),
