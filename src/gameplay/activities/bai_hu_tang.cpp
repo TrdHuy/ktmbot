@@ -390,7 +390,7 @@ public:
         const auto why = blocked(io);
         if (why != skipped_) {
             skipped_ = why;
-            if (!why.empty()) std::cout << "bai_hu_tang=SKIP reason=" << why << "\n" << std::flush;
+            std::cout << "bai_hu_tang=SKIP reason=" << (why.empty() ? "chờ giờ báo danh" : why) << "\n" << std::flush;   // hết bị chặn cũng ghi, để dashboard không giữ lý do cũ
         }
         if (!why.empty()) reason_ = why;
         else if (!seeking_ && !left(now)) reason_ = "chờ giờ báo danh";
