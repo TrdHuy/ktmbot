@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Web dashboard for ktmbot processes. Standard library only; see README.md."""
+import agents
 import behavior
+import board
 import argparse
 import client_release
 import hmac
@@ -22,12 +24,20 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from cluster import Cluster, Refused, Rejected
 import qr
 import skills
+import videos
 import watch
+import web_client
 from collector import BOT_ID, JOURNAL_KINDS, Runs, TRACE_DOWNLOAD, xml_names, xml_values
 
 STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
           '/style.css': ('style.css', 'text/css'), '/skills.js': ('skills.js', 'text/javascript'),
-          '/client': ('client.html', 'text/html'), '/client.js': ('client.js', 'text/javascript')}
+          '/client': ('client.html', 'text/html'), '/client.js': ('client.js', 'text/javascript'),
+          '/videos': ('videos.html', 'text/html'), '/videos.js': ('videos.js', 'text/javascript'),
+          '/agents': ('agents.html', 'text/html'), '/agents.js': ('agents.js', 'text/javascript'),
+          '/agents.css': ('agents.css', 'text/css'), '/agents-sw.js': ('agents-sw.js', 'text/javascript')}
+# Trang agent gọi thẳng GitHub để approve, nên token của Owner không đi qua dashboard.
+AGENTS_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.github.com; worker-src 'self'; "
+              "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 DOWNLOAD_STALL = 120    # giây chờ mỗi khối 64 KiB khi tải APK; máy tester chậm hoặc chập chờn vẫn tải tiếp được
 
 
@@ -66,7 +76,12 @@ class App:
             raise ValueError('content_origin phải là URL http hoặc https')
         self.watch = watch.Watch(self, place(folder) if folder else None, spec.get('web_globals', {}),
                                  spec.get('web_isolation') is True)
+        self.config_file, self.web_seen = path, path.read_text()
+        self.web_commit = web_client.build_commit(self.watch.web_dir)
+        self.web_status = base / web_client.STATUS_FILE
         self.releases = client_release.from_config(path)
+        self.agents = agents.from_config(path)
+        self.videos = videos.Videos(place(spec['visual_runs'])) if spec.get('visual_runs') else None
         self.runs = Runs([place(x) for x in spec.get('run_folders', [])], idle)
         names = lambda key, tag, attribute: xml_names(place(spec[key]) if spec.get(key) else None, tag, attribute)
         self.names = {'tasks': names('tasks_file', 'Task', 'Title'), 'maps': names('maps_file', 'Map', 'Name'),
@@ -82,6 +97,25 @@ class App:
             raise Refused('Không có cụm này')
         return self.clusters[name]
 
+    def refresh_web(self):
+        """Đổi web_client_dir trong cấu hình là trang xem dùng bản mới ngay, không khởi động lại (KiemTheMobile#375).
+        Cấu hình đang ghi dở hoặc thư mục thiếu bản web thì giữ bản đang phục vụ."""
+        try:
+            seen = self.config_file.read_text()    # so nội dung: hai lần ghi sát nhau có thể trùng giờ sửa
+            if seen == self.web_seen:
+                return
+            folder = json.loads(seen).get('web_client_dir')
+        except (OSError, ValueError):
+            return
+        folder = (self.config_file.parent / os.path.expanduser(folder)).resolve() if folder else None
+        if folder and (folder / 'index.html').is_file():
+            self.watch.web_dir, self.web_commit = folder, web_client.build_commit(folder)
+        self.web_seen = seen
+
+    def web_client(self):
+        self.refresh_web()
+        return web_client.info(self.web_commit, self.web_status)
+
     def source(self, query):
         """(read model, cluster or None) for a configured cluster or a view-only run."""
         if query.get('cluster'):
@@ -94,7 +128,10 @@ class App:
 
     def get(self, path, query):
         if path == '/api/state':
-            return {'clusters': [c.state() for c in self.clusters.values()], 'runs': self.runs.list()}
+            return {'clusters': [c.state() for c in self.clusters.values()], 'runs': self.runs.list(),
+                    'web_client': self.web_client()}
+        if path == '/api/web-client':
+            return self.web_client()
         if path == '/api/names':
             return self.names
         if path == '/api/run':
@@ -244,6 +281,10 @@ class Handler(BaseHTTPRequestHandler):
             pass
         return peer
 
+    def is_owner(self):
+        return agents.is_owner(self.app.agents.spec, self.headers, self.client_address, self.server.server_address[1], self.address(),
+                               getattr(self.server, 'secure', False))
+
     def reply(self, code, body, kind='application/json', headers=()):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
         self.send_response(code)
@@ -254,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Referrer-Policy', 'no-referrer')
         if not any(name == 'Content-Security-Policy' for name, _ in headers):
             self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; "
-                             "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                             "connect-src 'self'; img-src data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
@@ -331,6 +372,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def watch_page(self, bot):
         """Trang host: vé mới, biến cho bản web, rồi nạp game từ /game/."""
+        self.app.refresh_web()
         index = self.app.watch.file('index.html')
         if index is None or not BOT_ID.fullmatch(bot):
             return self.reply(404, {'error': 'Chưa cấu hình web_client_dir hoặc chưa có bản web'})
@@ -342,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
         scheme_page = 'https' if scheme == 'wss' else 'http'
         extra = {'ktmOrigin': f"{scheme_page}://{self.headers['Host']}/content/"} if self.app.content_origin else {}
         values = {**self.app.watch.globals, **extra, 'watchRoute': f"{scheme}://{self.headers['Host']}/watch/{bot}", 'watchTicket': ticket}
-        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});{self.app.watch.page_script(cluster, bot)}</script>'
+        script = f'<script nonce="{nonce}">Object.assign(window,{json.dumps(values).replace("<", "\\u003c")});{self.app.watch.page_script(cluster, bot)}{web_client.page_script(self.app.web_client())}</script>'
         html = index.read_text(errors='replace').replace('<script', f'<script nonce="{nonce}"', )
         head = html.find('<head>')
         html = html[:head + 6] + '<base href="/game/">' + script + html[head + 6:] if head >= 0 else script + html
@@ -431,45 +473,60 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return self.reply(404, {'error': 'Không có bản này'})
         with stream:
-            size, tag = os.fstat(stream.fileno()).st_size, f'"{row["sha256"]}"'
-            if size != row['size']:
+            if os.fstat(stream.fileno()).st_size != row['size']:
                 raise Refused('File của bản này bị hỏng, hãy báo người đăng bản')
-            first, last, status = 0, size - 1, 200
-            asked = re.fullmatch(r'bytes=([0-9]{0,18})-([0-9]{0,18})', self.headers.get('Range', '').strip())
-            if asked and any(asked.groups()) and self.headers.get('If-Range', tag) == tag:
-                start, end = asked.groups()
-                first = int(start) if start else max(size - int(end), 0)
-                last = min(int(end), size - 1) if start and end else size - 1
-                status = 206 if first <= last else 416
-                if start and end and int(end) < int(start):    # khoảng viết sai thì bỏ qua, gửi cả file
-                    first, last, status = 0, size - 1, 200
-            if tag in self.headers.get('If-None-Match', ''):
-                status = 304
-            # Chrome chỉ tải tiếp khi phản hồi là HTTP/1.1; vẫn đóng kết nối sau mỗi lượt như các trang khác.
-            self.protocol_version = 'HTTP/1.1'
-            self.send_response(status)
-            for key, value in (('ETag', tag), ('Accept-Ranges', 'bytes'), ('Cache-Control', 'no-cache'),
-                               ('X-Content-Type-Options', 'nosniff'), ('Connection', 'close')):
+            self.send_stream(stream, f'"{row["sha256"]}"', 'application/vnd.android.package-archive',
+                             (('Content-Disposition', f'attachment; filename="Wayfarer-{row["version"]}.apk"'),))
+
+    def video_file(self, name):
+        """GET /videos/<lượt>/<tên>.mp4: video một lượt quay bot (KiemTheMobile#366), tua được nhờ Range."""
+        run, _, clip = name.partition('/')
+        path = self.app.videos.file(run, clip) if self.app.videos else None
+        if path is None:
+            return self.reply(404, {'error': 'Không có video này'})
+        with path.open('rb') as stream:
+            info = os.fstat(stream.fileno())
+            self.send_stream(stream, f'"{info.st_mtime_ns:x}-{info.st_size:x}"', 'video/mp4')
+
+    def send_stream(self, stream, tag, kind, extra=()):
+        """Gửi file theo khối 64 KiB, có ETag và Range một khoảng."""
+        size = os.fstat(stream.fileno()).st_size
+        first, last, status = 0, size - 1, 200
+        asked = re.fullmatch(r'bytes=([0-9]{0,18})-([0-9]{0,18})', self.headers.get('Range', '').strip())
+        if asked and any(asked.groups()) and self.headers.get('If-Range', tag) == tag:
+            start, end = asked.groups()
+            first = int(start) if start else max(size - int(end), 0)
+            last = min(int(end), size - 1) if start and end else size - 1
+            status = 206 if first <= last else 416
+            if start and end and int(end) < int(start):    # khoảng viết sai thì bỏ qua, gửi cả file
+                first, last, status = 0, size - 1, 200
+        if tag in self.headers.get('If-None-Match', ''):
+            status = 304
+        # Chrome chỉ tải tiếp khi phản hồi là HTTP/1.1; vẫn đóng kết nối sau mỗi lượt như các trang khác.
+        self.protocol_version = 'HTTP/1.1'
+        self.send_response(status)
+        for key, value in (('ETag', tag), ('Accept-Ranges', 'bytes'), ('Cache-Control', 'no-cache'),
+                           ('X-Content-Type-Options', 'nosniff'), ('Connection', 'close')):
+            self.send_header(key, value)
+        if status in (206, 416):
+            self.send_header('Content-Range', f'bytes {first}-{last}/{size}' if status == 206 else f'bytes */{size}')
+        left = last - first + 1 if status in (200, 206) else 0
+        if status != 304:
+            self.send_header('Content-Length', str(left))
+        if left:
+            for key, value in (('Content-Type', kind), *extra):
                 self.send_header(key, value)
-            if status in (206, 416):
-                self.send_header('Content-Range', f'bytes {first}-{last}/{size}' if status == 206 else f'bytes */{size}')
-            left = last - first + 1 if status in (200, 206) else 0
-            if status != 304:
-                self.send_header('Content-Length', str(left))
-            if left:
-                self.send_header('Content-Type', 'application/vnd.android.package-archive')
-                self.send_header('Content-Disposition', f'attachment; filename="Wayfarer-{row["version"]}.apk"')
-            self.end_headers()
-            if self.command == 'HEAD':
-                return
-            self.connection.settimeout(DOWNLOAD_STALL)
-            stream.seek(first)
-            try:
-                while left and (chunk := stream.read(min(left, 1 << 16))):
-                    self.wfile.write(chunk)
-                    left -= len(chunk)
-            except OSError:    # tester hủy tải hoặc mất mạng: đã gửi header nên không trả lỗi JSON được nữa
-                pass
+        self.end_headers()
+        if self.command == 'HEAD':
+            return
+        self.connection.settimeout(DOWNLOAD_STALL)
+        stream.seek(first)
+        try:
+            while left and (chunk := stream.read(min(left, 1 << 16))):
+                self.wfile.write(chunk)
+                left -= len(chunk)
+        except OSError:    # tester hủy tải hoặc mất mạng: đã gửi header nên không trả lỗi JSON được nữa
+            pass
 
     def read(self, url):
         if url.path.startswith('/content/'):
@@ -482,14 +539,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.game_file(unquote(url.path[6:]))
         if url.path.startswith('/client/apk/'):
             return self.client_apk(url.path[12:])
+        if url.path.startswith('/videos/'):
+            return self.video_file(url.path[8:])
+        if url.path == '/api/videos':
+            return self.reply(200, {'configured': bool(self.app.videos), 'runs': self.app.videos.list() if self.app.videos else []})
         if url.path == '/api/client-releases':
             return self.client_releases()
         if url.path in STATIC:
             name, kind = STATIC[url.path]
-            return self.reply(200, (Path(__file__).parent / 'static' / name).read_bytes(), kind)
+            return self.reply(200, (Path(__file__).parent / 'static' / name).read_bytes(), kind,
+                              headers=[('Content-Security-Policy', AGENTS_CSP)] if url.path == '/agents' else ())
         if url.path == '/api/session':
             return self.reply(200, {'form': self.app.form})
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == '/api/agents':
+            return self.reply(200, {'configured': True, **self.app.agents.state(self.is_owner())} if self.app.agents else {'configured': False})
+        if url.path == '/api/agents/events' and self.app.agents:
+            return self.reply(200, self.app.agents.events(query.get('kinds', '').split(',')))
         if url.path == '/api/journal-file':
             name, data = self.app.journal_download(query)
             return self.reply(200, data, 'text/plain', headers=[('Content-Disposition', f'attachment; filename="{name}"')])
@@ -520,6 +586,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {'error': 'Phiên không hợp lệ, hãy tải lại trang'})
         target = ' '.join(str(body.get(k, ''))[:130] for k in ('cluster', 'id', 'bot', 'scope', 'action', 'on', 'patch', 'audit', 'intent', 'actor', 'note')
                           if k in body).encode('unicode_escape').decode()
+        if url.path.startswith('/api/agents/') and self.app.agents:
+            if origin is None or not self.is_owner():
+                self.audit(f'{url.path} by={self.address()} refused: không phải thiết bị của Owner')
+                return self.reply(403, {'error': 'Địa chỉ này chỉ để xem. Hãy mở trang bằng HTTPS từ mạng của Owner hoặc qua Tailscale'})
+            try:
+                result = self.app.agents.post(url.path, body)
+            except board.Refusal as error:
+                raise Refused(str(error))
+            self.audit(f"{url.path} by={self.address()} {'unknown' if result is None else 'ok'}")
+            return self.reply(404, {'error': 'Không có lệnh này'}) if result is None else self.reply(200, result)
         try:
             result = self.app.post(url.path, body, self.address())
         except Refused as error:
@@ -551,6 +627,8 @@ def serve(config):
     for name in (signal.SIGTERM, signal.SIGINT):
         signal.signal(name, lambda *_: stop.set())
     servers = start(app)
+    if app.agents:
+        app.agents.start()
     print('dashboard-ready', ' '.join(f"{'https' if (h, p) in app.tls_listen else 'http'}://{h}:{p}/" for h, p in app.listen), flush=True)
     stop.wait()
     for server in servers:

@@ -164,6 +164,14 @@ class Train final : public Activity {
         for (int id : open) if (const auto* m = data_->map(id); m && !m->copy_scene && m->allow_attack) out.push_back(id);
         return out;
     }
+    // Map không có cổng hay NPC nào đưa đi nơi khác: chỉ server đưa ra được.
+    [[nodiscard]] bool sealed(int map) const {
+        const auto* m = data_->map(map);
+        if (m && m->copy_scene) return true;
+        const auto leaves = [map](const auto& g) { return g.from_map == map; };
+        const auto& travel = data_->services(contracts::NpcServiceKind::travel);
+        return std::ranges::none_of(data_->gates(), leaves) && std::ranges::none_of(travel, [map](const auto& s) { return s.map == map && s.to_map != map; });
+    }
     [[nodiscard]] std::optional<TrainSpot> choose(const GameIo& io) const {
         const auto me = around(io);
         TrainView v;
@@ -174,7 +182,24 @@ class Train final : public Activity {
         for (const auto& [area, until] : avoid_) if (io.now_ms < until) v.avoid.insert(area);
         if (!strong_.empty()) for (int map : v.maps) for (const auto& s : data_->map_spawns(map))
             if (strong_.contains(s.monster)) for (std::size_t i = 0; i < s.areas.size(); ++i) v.avoid.insert({map, s.monster, int(i)});
+        // #421: bãi có quái tự đánh với tới thì để sau cùng. Sức đánh không nói gì về việc sống được ở đó.
+        auto calm = v;
+        for (int map : v.maps) exposed(map, calm.avoid);
+        if (auto spot = choose_spot(*data_, calm)) return spot;
         return choose_spot(*data_, v);
+    }
+    // Bãi mà một phần nằm trong tầm đuổi của quái không thường (hải tặc, boss), theo config: cả hai bên lệch tới góc hình vuông của vùng mình. Cùng
+    // cách đo với mục "Tránh quái tự đánh" của combat, nhưng chỉ cần ra khỏi tầm, vì tới nơi Hunter còn xem con đang thấy.
+    void exposed(int map, std::set<AreaKey>& out) const {
+        const auto all = data_->map_spawns(map);
+        for (const auto& foe : all) {
+            const int seek = foe.ordinary ? 0 : data_->seek_range(foe.monster).value_or(0);
+            if (seek <= 0) continue;
+            for (const auto& at : foe.areas) for (const auto& s : all) if (s.ordinary) for (std::size_t i = 0; i < s.areas.size(); ++i) {
+                const auto& a = s.areas[i];
+                if (std::hypot(double(a.at.x - at.at.x), double(a.at.y - at.at.y)) < seek + std::sqrt(2.0) * (a.radius + at.radius)) out.insert({map, s.monster, int(i)});
+            }
+        }
     }
     void idle(std::uint64_t now) const {
         idle_until_ = now + kIdleMs; checked_until_ = 0;
@@ -320,7 +345,11 @@ public:
         const auto now = io.now_ms;
         if (now < idle_until_) return false;
         if (spot_ || now < checked_until_) return true;
-        if (!choose(io)) { idle(now); return false; }
+        if (!choose(io)) {
+            // Phụ bản, chiến trường: không có đường tự đi ra nên chưa biết gì về bãi ngoài kia. Không nghỉ kIdleMs, server đưa ra rồi thì xét ngay.
+            if (!sealed(around(io).map)) idle(now);
+            return false;
+        }
         checked_until_ = now + kIdleMs;
         return true;
     }

@@ -51,10 +51,13 @@ public:
     TooStrong refuse(int map,TooStrong why);          // map: HuntGoal::map; điền limit_ms; count, usual do người gọi điền
 private:
     void forget_all();
+    void sample(KillSample s);
+    void quick(KillSample so_far,int hits);
     void note(const Fight& f,std::uint64_t fought,std::int64_t hp);
     void add(Fight& f,std::uint64_t fought,std::int64_t hp,std::uint64_t now);
     KillRule rule_;std::string order_;std::optional<PowerMark> mark_;
     std::vector<KillSample> samples_;
+    KillSample quick_;int quick_hits_=0;              // các con hạ quá nhanh, cộng dồn tới khi đủ dài để thành một mẫu (KiemTheMobile#392)
     std::map<std::int64_t,Fight> fights_;std::map<std::int64_t,std::uint64_t> skipped_;   // bỏ qua con này tới lúc nào
     struct Proof {std::int64_t hp=0;std::size_t failed=0;};   // máu nhiều nhất đã hạ trong mốc; số con liền nhau hết mốc từ lần hạ gần nhất
     std::map<int,Proof> proofs_;

@@ -152,7 +152,13 @@ struct Party final : Quiet<g::Capability> {
     c::TickResult tick(c::GameIo&)override{++ticks;return c::TickResult::idle;}
     c::CapabilityStatus status()const override{return {false,""};}
 };
+struct Gifts final : Quiet<g::Capability> {   // quà hằng ngày (KiemTheMobile#386): nhớ các nhịp được hỏi
+    Shared& w;std::vector<std::uint64_t>& at;Gifts(Shared& x,std::vector<std::uint64_t>& t):w(x),at(t){}
+    c::TickResult tick(c::GameIo&)override{at.push_back(w.now);return c::TickResult::idle;}
+    c::CapabilityStatus status()const override{return {false,""};}
+};
 struct Rig {
+    std::vector<std::uint64_t> gifts;
     Shared w;unsigned party=0;bool server_equips=true;unsigned sits=0;
     std::uint64_t silent_from=0;               // khác 0: từ lúc này không còn nghe server
     // Đồng hồ của server (LastPickUpDropItemTicks): mỗi gói 131, 150 tới lúc nào. delays: {nhịp gửi còn chạy thêm bao lâu trước
@@ -183,6 +189,7 @@ struct Rig {
         k.crafter=[](std::shared_ptr<const c::GameData>,g::Buyer&,g::ClickClock*)->std::unique_ptr<g::Crafter>{return std::make_unique<FakeCrafter>();};
         k.army=[this,probe](std::shared_ptr<const c::GameData>,g::quest::Ports)->std::unique_ptr<g::Activity>{if(probe=="nhặt")return std::make_unique<Picker>(w);if(!probe.empty())return std::make_unique<Prober>(w,probe);return std::make_unique<Walker>(w);};
         k.party=[this](std::shared_ptr<const c::GameData>,g::social::Ports)->std::unique_ptr<g::Capability>{return std::make_unique<Party>(party);};
+        k.gifts=[this]()->std::unique_ptr<g::Capability>{return std::make_unique<Gifts>(w,gifts);};
         brain=g::brain_detail::make_brain({},data,k);
         brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_order":["army","main_quest"],"food_buy":false,"buy_gear_reserve":0,"buy_gear_basic_reserve":0,"trade_money":"bound_then_silver","sell":false)"+
                                             (extra.empty()?"":","+extra)+"}"));
@@ -278,6 +285,8 @@ int main(int argc,char** argv){try{
         check(r.w.log==Log{"tiệm 6778 3154","mặc 3154","tiệm 6778 3401","mặc 3401","tiệm 6779 3144","mặc 3144",kWalk},
               "mua và mặc hết rồi mới đi: "+join(r.w.log));
         check(r.goods_at.size()==3&&r.w.now-r.goods_at.back()<=100,"hết việc thì đi ngay, không chờ khoảng giãn");
+        const auto shopping=std::ranges::count_if(r.gifts,[&](auto at){return at>1100&&at<=r.goods_at.back();});
+        check(!r.gifts.empty()&&shopping==0,"đang mua, mặc dở thì không nhận quà: "+std::to_string(shopping));
         for(std::size_t i=1;i<r.goods_at.size();++i)check(r.goods_at[i]-r.goods_at[i-1]>=1000,"giữ khoảng 1000 ms giữa hai gói túi đồ");
     }
     {   // Túi sẵn nhiều món: mặc liền nhau, cách nhau đủ 1000 ms, không đi đâu giữa chừng.

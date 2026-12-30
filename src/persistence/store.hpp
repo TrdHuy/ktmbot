@@ -128,6 +128,9 @@ public:
         exec("CREATE TABLE IF NOT EXISTS bot_memory (bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,part TEXT NOT NULL,text TEXT NOT NULL,saved_ms INTEGER NOT NULL,PRIMARY KEY(bot_id,part))");
         exec("CREATE INDEX IF NOT EXISTS idx_bot_world_status ON bots(world,desired)");
         exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_role_unique ON bots(role_id) WHERE role_id>0");
+        // Mỗi thao tác đều hỏi "bot còn việc nào đang chờ?". Không có chỉ mục này thì phải đọc mọi thao tác cũ của bot (KiemTheMobile#414).
+        // Điều kiện phải viết y hệt các câu hỏi bên dưới thì SQLite mới dùng.
+        exec("CREATE INDEX IF NOT EXISTS idx_intent_open ON intents(bot_id) WHERE status IN ('pending','indeterminate')");
         sqlite3_busy_timeout(db_,75);
     }
     ~Store(){sqlite3_close(db_);}
