@@ -136,6 +136,14 @@ void hunter(){
         f.w.receiver.world.character.role.set(5,13);(void)f.w.tick(*f.h,600);
         check(f.h->usual_rate()==0,"lên cấp: số đo cũ bỏ, chờ đo lại");
     }
+    {   // Bot mạnh hạ mỗi con ba đòn (KiemTheMobile#392): cộng dồn nhiều con thì vẫn có số đo, và không thấp hơn khi đánh con nhiều máu.
+        Fight slow;slow.hunt(2204,20);for(int i=0;i<4;++i){slow.spawn(2204,480);(void)slow.run(60);}
+        const auto full=slow.h->usual_rate();
+        Fight f;f.hunt(2204,99);f.spawn(2204,100);(void)f.run(60);check(f.hits==3&&f.h->usual_rate()==0,"một con quá ngắn: chưa có số đo");
+        for(int i=0;i<30;++i){f.spawn(2204,100);(void)f.run(60);}
+        const auto quick=f.h->usual_rate();
+        check(quick>full*0.8&&quick<full*1.3,"30 con ba đòn: số đo "+std::to_string(quick)+" gần với "+std::to_string(full));
+    }
     {   // Hải Tặc có đồng hồ riêng (HuntGoal::special).
         Fight f;f.d->monsters[1].ordinary=false;f.spawn(2205,100000);
         check(f.h->hunt({38,2205,1,0,0,"pirate 6000",true}),"nhận hải tặc");(void)f.run(60);

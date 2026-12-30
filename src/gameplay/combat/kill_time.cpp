@@ -52,7 +52,7 @@ void KillClock::power(PowerMark now){
     if(mark_&&*mark_!=now)forget_all();
     mark_=std::move(now);
 }
-void KillClock::forget_all(){samples_.clear();refused_.clear();proofs_.clear();new_session();}
+void KillClock::forget_all(){samples_.clear();quick_={};quick_hits_=0;refused_.clear();proofs_.clear();new_session();}
 void KillClock::new_session(){dry_={};fights_.clear();skipped_.clear();current_=0;}
 void KillClock::trial(int map,int monster){
     refused_.erase({map,monster});dry_={};last_rate_=0;
@@ -61,6 +61,7 @@ void KillClock::trial(int map,int monster){
 }
 void KillClock::hit(std::int64_t actor,int map,int monster,std::int64_t before,std::int64_t after,std::uint64_t now,bool own){
     if(own||after<=0)dry_={};
+    KillSample before_last;   // máu đã mất và thời gian tới đòn áp chót
     if(!fights_.contains(actor)){
         if(!own)return;   // chưa đánh trúng lần nào: không có gì để đo
         // Chỉ nhớ một số con gần nhất: con bỏ dở từ lâu thì quái đã hồi đầy.
@@ -71,6 +72,7 @@ void KillClock::hit(std::int64_t actor,int map,int monster,std::int64_t before,s
         fights_[actor]=std::move(f);
     }else{
         auto& f=fights_[actor];
+        before_last={f.lost+f.from-f.last,f.fought};
         if(now-f.hit_at<=rest_ms){f.fought+=now-f.hit_at;add(f,f.fought,after,now);}
         else{f.lost+=f.from-f.last;f.from=after;f.points={{f.fought,after}};f.point_at=now;}   // vừa nghỉ xong: đo lại từ đây
     }
@@ -79,10 +81,17 @@ void KillClock::hit(std::int64_t actor,int map,int monster,std::int64_t before,s
     if(after>0)return;
     if(f.fought<=rule_.limit_ms){auto& p=proofs_[f.monster];p.hp=std::max(p.hp,f.hp);p.failed=0;}
     if(f.hits>=sample_hits&&f.fought>sample_ms){
-        samples_.push_back({f.lost+f.from,f.fought});
-        if(samples_.size()>kKillSamplesMax)samples_.erase(samples_.begin());
+        sample({f.lost+f.from,f.fought});
+    }else if(before_last.ms){
+        // Bot mạnh hạ mỗi con vài đòn: từng con quá ngắn để đo, nhiều con cộng lại thì đủ. Bỏ đòn cuối, vì đòn đó thường thừa sát thương.
+        quick_.lost+=before_last.lost;quick_.ms+=before_last.ms;quick_hits_+=f.hits-1;
+        if(quick_hits_>=sample_hits&&quick_.ms>sample_ms){sample(quick_);quick_={};quick_hits_=0;}
     }
     fights_.erase(actor);current_=0;
+}
+void KillClock::sample(KillSample s){
+    samples_.push_back(s);
+    if(samples_.size()>kKillSamplesMax)samples_.erase(samples_.begin());
 }
 void KillClock::miss(std::int64_t actor,int map,int monster,std::int64_t hp,std::uint64_t now){
     if(dry_.map!=map||dry_.monster!=monster)dry_={map,monster,0,0};
