@@ -1,5 +1,5 @@
 # Module gameplay/combat: đánh quái bằng kỹ năng phái đã học (attack_skills) rồi đòn thường, đi lại qua Mover.
-add_library(ktmbot_gameplay_combat STATIC hunter.cpp kill_time.cpp skills.cpp)
+add_library(ktmbot_gameplay_combat STATIC duel.cpp hunter.cpp kill_time.cpp skills.cpp)
 target_compile_features(ktmbot_gameplay_combat PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_combat PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
@@ -210,4 +210,16 @@ if(BUILD_TESTING)
   add_test(NAME module_gameplay_combat_player_skills_real_config
            COMMAND ktmbot-gameplay-combat-player-skills-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_combat_player_skills_real_config PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+# Tiêu chí xong của contract đánh người (KiemTheMobile#390, AGENTS.md mục "Đánh người"). PR cài đặt bỏ cờ.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-combat-duel-criteria-test tests/duel_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-duel-criteria-test PRIVATE ktmbot_gameplay_combat)
+  add_test(NAME module_gameplay_combat_duel_criteria COMMAND ktmbot-gameplay-combat-duel-criteria-test)
+  add_executable(ktmbot-gameplay-combat-duel-test tests/duel_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-duel-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-duel-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_duel COMMAND ktmbot-gameplay-combat-duel-test)
 endif()

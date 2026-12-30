@@ -3,6 +3,8 @@
 // bằng bản giả (B4: hai con này do module economy cài, test brain không phụ thuộc cài đặt đó). Không phải contract:
 // chỉ brain.cpp và tests/ của gameplay dùng.
 #include "contract/gameplay.hpp"
+#include "activities/contract/faction_battle.hpp"
+#include "activities/contract/song_jin.hpp"
 #include "activities/contract/train.hpp"
 #include "activities/contract/xoyo.hpp"
 #include "activities/contract/bai_hu_tang.hpp"
@@ -36,6 +38,10 @@ struct Children {
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::BaiHuPorts)> bai_hu;
     // Du Long Các (KiemTheMobile#389), để trống thì dùng activities::make_you_long.
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::YouLongPorts)> you_long;
+    // Tống Kim (KiemTheMobile#390): Duelist duy nhất của bot và hoạt động (để trống thì dùng bản thật).
+    std::function<std::unique_ptr<Duelist>(std::shared_ptr<const contracts::GameData>,Mover&,Rider*)> duelist;
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::SongJinPorts)> song_jin;
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::FactionBattlePorts)> faction_battle;
     // Đội hạ trùm chính tuyến (KiemTheMobile#318): Squad riêng của chính tuyến, và chính tuyến (để trống thì dùng bản thật).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> main_squad;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> main_quest;

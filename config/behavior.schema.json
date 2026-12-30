@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 26,
+  "x-version": 27,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -12,6 +12,7 @@
     {"id": "hai_tac", "label": "Hải Tặc"},
     {"id": "tieu_dao", "label": "Tiêu Dao Cốc"},
     {"id": "bi_canh", "label": "Bí Cảnh"},
+    {"id": "chien_truong", "label": "Chiến trường: đánh người chơi khác"},
     {"id": "phat_trien", "label": "Phát triển nhân vật: phái, nhánh, điểm"},
     {"id": "ky_nang", "label": "Chọn kỹ năng"},
     {"id": "thuc_an", "label": "Thức ăn"},
@@ -55,9 +56,9 @@
       "type": "array", "x-group": "hoat_dong", "x-kind": "behavior", "x-ordered": true,
       "x-label": "Thứ tự ưu tiên hoạt động",
       "description": "Hoạt động đứng trước được chọn trước khi cùng sẵn sàng. Hoạt động không có trong danh sách xếp sau, theo thứ tự của danh mục hoạt động trong code (libs/gametypes/src/contract/activity.hpp).",
-      "items": {"type": "string", "enum": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb"]},
-      "x-enum-labels": {"main_quest": "Nhiệm vụ chính tuyến", "army": "Nghĩa Quân", "pirate": "Truy nã Hải Tặc", "firm": "Thương Hội", "bai_hu_tang": "Bạch Hổ Đường", "military_camp": "Quân Doanh", "xoyo": "Tiêu Dao Cốc", "song_jin": "Tống Kim", "you_long": "Du Long Các", "mi_jing": "Bí Cảnh", "emperor_tomb": "Tần Lăng"},
-      "uniqueItems": true, "minItems": 1, "maxItems": 11
+      "items": {"type": "string", "enum": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb", "faction_battle"]},
+      "x-enum-labels": {"main_quest": "Nhiệm vụ chính tuyến", "army": "Nghĩa Quân", "pirate": "Truy nã Hải Tặc", "firm": "Thương Hội", "bai_hu_tang": "Bạch Hổ Đường", "military_camp": "Quân Doanh", "xoyo": "Tiêu Dao Cốc", "song_jin": "Tống Kim", "you_long": "Du Long Các", "mi_jing": "Bí Cảnh", "emperor_tomb": "Tần Lăng", "faction_battle": "Thi đấu môn phái"},
+      "uniqueItems": true, "minItems": 1, "maxItems": 12
     },
     "activity_main_quest": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
@@ -259,6 +260,21 @@
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 5, "maximum": 500, "x-unit": "%",
       "x-label": "Bạch Hổ Đường: mạnh hơn bao nhiêu mới đi lại",
       "description": "Lần trước không hạ được trùm nào thì chỉ đi lại khi đội đông người hơn, hoặc sức đánh trùm cao hơn lần đó chừng này phần trăm."
+    },
+    "activity_song_jin": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi Tống Kim",
+      "description": "Bật thì tới giờ báo danh bot vào chiến trường đúng cấp, đánh quái và NGƯỜI CHƠI phe kia, đủ điểm thì nhận thưởng rồi về. Ngoài trận không bao giờ đánh người. Không tốn đồng. Tắt giữa trận thì bot ngừng đánh ngay và rời trận."
+    },
+    "song_jin_per_day": {
+      "type": "integer", "x-group": "chien_truong", "x-kind": "behavior", "minimum": 1, "maximum": 5, "x-unit": "trận",
+      "x-label": "Tống Kim: mỗi ngày mấy trận",
+      "description": "Một trận mất khoảng một giờ và bỏ các giờ hẹn Hải Tặc, Tiêu Dao Cốc, hạ trùm trong giờ đó. Bot đi các trận đầu tiên trong ngày mà nó rảnh."
+    },
+    "activity_faction_battle": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi thi đấu môn phái",
+      "description": "Bật thì tối có thi đấu (theo config server) bot tới Chưởng môn báo danh (đang có đội thì không vào được), đánh NGƯỜI CHƠI cùng phái trong đấu trường rồi nhận thưởng. Chỉ đánh khi server báo trận đang mở và cả hai ở chế độ chiến trường. Phải có ít nhất 2 người cùng phái, không thì server hủy trận. Tắt giữa trận thì bot ngừng đánh, đứng chờ server đưa ra. Xem activities/AGENTS.md, mục Thi đấu môn phái."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",

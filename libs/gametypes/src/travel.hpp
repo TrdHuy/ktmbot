@@ -46,4 +46,11 @@ struct EventEntry {
 struct LevelGate { int selection = 0, to_map = 0, min_level = 0, max_level = 0; };
 [[nodiscard]] std::optional<LevelGate> level_gate(std::string_view source, int scene);
 
+// NPC báo danh Tống Kim (KiemTheMobile#390): bậc -> lựa chọn ở hội thoại đầu tiên dẫn tới Player.JoinSongJinBattle(npc, player, side, bậc). Chỉ tính lựa
+// chọn OnOpen có đưa ra; lựa chọn chỉ còn trong OnSelection thì bỏ.
+[[nodiscard]] std::map<int, int> battle_doors(std::string_view source, int scene, const lua::Tables& globals, std::string_view side);
+
+// Chưởng môn mở thi đấu môn phái (KiemTheMobile#391): chuỗi lựa chọn ngắn nhất từ OnOpen tới Player.JoinFactionBattle(npc, player). Rỗng: script không dẫn tới.
+[[nodiscard]] std::vector<int> faction_battle_path(std::string_view source, int scene, const lua::Tables& globals);
+
 } // namespace ktmbot::gamedata::travel

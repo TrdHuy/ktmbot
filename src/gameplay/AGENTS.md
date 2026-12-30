@@ -245,6 +245,15 @@ Outfitter lượt, từ chối đi mua. Hai việc cùng có hẹn thì theo `ac
 Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
 khác, không cho Outfitter lượt, từ chối đi mua. Sống sót không gửi hồi sinh trong phụ bản (như nay), hoạt động tự gửi.
 
+## Đánh người, Tống Kim (contract KiemTheMobile#390)
+
+Đã cài đặt. Luật ở `combat/AGENTS.md` ("Đánh người") và `activities/AGENTS.md` ("Tống Kim"). Phần của bộ não:
+
+- Dựng đúng một `Duelist`, chuyển config, gói, mất kết nối cho nó như Hunter. `yield_control(true)`, `region_entered`, `socket_closed` thì gọi `stop()`.
+- Mỗi nhịp gọi `settle(io)` trước khi chọn hoạt động, kể cả khi mọi hoạt động tắt. True thì chỉ Sống sót và Mover được chạy.
+- Chỉ hoạt động đang được chọn mới được giao phép đánh. Không module nào khác cầm `Duelist`.
+- Dựng `activities::make_song_jin`. Trả lời 162 và giữ hoạt động suốt trận như Tiêu Dao Cốc. Trong trận không cho Outfitter, Crafter, nhặt đồ, theo đội trưởng được chạy.
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.
