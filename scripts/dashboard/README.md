@@ -127,6 +127,12 @@ Cài: tạo `tu-len-web.json` từ `tu-len-web.example.json`, sửa đường d�
 - Lùi về bản trước (và không tự lên lại bản vừa bỏ): `tu-len-web.sh <cấu hình> --lui`
 - Thử lại commit đã ghi là hỏng: `tu-len-web.sh <cấu hình> --thu-lai`
 
+## Video các lượt quay bot (KiemTheMobile#366)
+
+Khóa `visual_runs` trỏ tới thư mục kết quả (`output`) của skill `bot-visual-check`. Có khóa này thì trang chủ hiện nút
+**Video bot**, mở `/videos`: danh sách lượt quay, video từng bot và từng bảng, kèm `bao-cao.md` của lượt nếu có.
+Nút **Chép link tới giây này** cho địa chỉ dạng `/videos#<lượt>/<bot>/<giây>`. Dashboard chỉ đọc; skill tự xóa video quá 7 ngày.
+
 ## Điều khiển bot từ trang xem (KiemTheMobile#294)
 
 Trang xem mặc định chỉ xem. Người xem bấm **Điều khiển** trong game thì chơi trên chính phiên của bot; bấm **Trả lại cho bot** thì bot chơi

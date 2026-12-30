@@ -634,5 +634,6 @@ $('detail').addEventListener('close', () => { detail = null; });
 document.addEventListener('visibilitychange', () => refresh(true));
 api('/api/agents/events').then(() => { $('agents-link').hidden = false; }).catch(() => {});
 api('/api/client-releases').then(x => { $('client-link').hidden = !x.configured; }).catch(() => {});
+api('/api/videos').then(x => { $('videos-link').hidden = !x.configured; }).catch(() => {});
 setInterval(refresh, 2000); setInterval(() => { if (form) age(); }, 1000);
 open();
