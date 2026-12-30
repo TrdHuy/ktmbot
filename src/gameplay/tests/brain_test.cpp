@@ -42,7 +42,10 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     c::BehaviorSchema schema;std::string error;
     check(c::parse_behavior_schema(slurp(g_config/"behavior.schema.json"),schema,error),"nạp schema: "+error);
     // Tắt nhận quà hằng ngày (#386): ca ở đây đếm từng nhịp, từng gói; phần quà có gifts_brain_test.cpp.
-    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",R"({"gift_claim":false})"},
+    // Tắt các hoạt động mặc định đang bật: ca nào cần hoạt động nào thì tự bật.
+    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",
+        R"({"gift_claim":false,"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
+        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false})"},
                                      {"bot:bot","bots/bot.json",bot_layer}};
     auto r=c::merge_behavior(schema,layers);
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
@@ -101,7 +104,7 @@ struct Rig {
             ->std::unique_ptr<g::Outfitter>{check(d&&k,"Outfitter nhận GameData và nhịp click chung");outfit.clicks=k;return std::make_unique<MockOutfitter>(outfit);};
         children.crafter=[this](std::shared_ptr<const c::GameData> d,g::Buyer&,g::ClickClock*)
             ->std::unique_ptr<g::Crafter>{check(bool(d),"Crafter nhận GameData");return std::make_unique<MockCrafter>(craft);};
-        // B5: Nghĩa Quân thật (quest::make_army); tắt theo mặc định activity_army = false.
+        // B5: Nghĩa Quân thật (quest::make_army); activity_army tắt trong behavior() ở trên.
         children.army=[idle_army](std::shared_ptr<const c::GameData> d,g::quest::Ports p)->std::unique_ptr<g::Activity>{
             if(idle_army)return std::make_unique<IdleArmy>();
             return g::quest::make_army(std::move(d),p);};
@@ -126,7 +129,15 @@ int main(int argc,char** argv){try{
     if(argc<2){std::cerr<<"usage: brain_test <repo>/config\n";return 2;}
     g_config=argv[1];
     {   // Hoạt động đang bật từ config: activity_order + công tắc activity_<id>, chỉ hoạt động code chơi được.
-        check(g::brain_detail::ranked_activities(*behavior())==std::vector<std::string>{"main_quest"},"mặc định bật chính tuyến");
+        check(g::brain_detail::ranked_activities(*behavior())==std::vector<std::string>{"main_quest"},"các hoạt động khác tắt: chỉ còn chính tuyến");
+        // Mặc định của repo (không lớp ghi đè): mọi hoạt động code chơi được đều bật, đúng thứ tự activity_order.
+        c::BehaviorSchema schema;std::string error;
+        check(c::parse_behavior_schema(slurp(g_config/"behavior.schema.json"),schema,error),"nạp schema: "+error);
+        const c::BehaviorLayer only[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")}};
+        const auto shipped=c::merge_behavior(schema,only);
+        check(shipped.ok()&&g::brain_detail::ranked_activities(*shipped.config)==std::vector<std::string>(
+                  {"main_quest","army","pirate","bai_hu_tang","xoyo","song_jin","you_long","mi_jing","faction_battle"}),
+              "mặc định bật mọi hoạt động, chính tuyến đứng đầu");
         check(g::brain_detail::ranked_activities(*behavior(R"({"activity_main_quest": false})")).empty(),
               "activity_main_quest = false thì không có hoạt động");
     }

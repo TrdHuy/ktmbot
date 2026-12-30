@@ -68,7 +68,10 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     c::BehaviorSchema schema;std::string error;
     check(c::parse_behavior_schema(slurp(g_config/"behavior.schema.json"),schema,error),"nạp schema: "+error);
     // Tắt nhận quà hằng ngày (#386): ca ở đây đếm từng nhịp, từng gói; phần quà có gifts_brain_test.cpp.
-    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",R"({"gift_claim":false})"},
+    // Tắt các hoạt động mặc định đang bật: ca nào cần hoạt động nào thì tự bật.
+    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",
+        R"({"gift_claim":false,"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
+        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false})"},
                                      {"bot:bot","bots/bot.json",bot_layer}};
     auto r=c::merge_behavior(schema,layers);
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
