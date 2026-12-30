@@ -469,6 +469,25 @@ struct MiJingDef {
                                                          // Máu thật là hp + hp_per_level * cấp trung bình của đội
 };
 
+// Contract Bạch Hổ Đường (KiemTheMobile#394): Config/KT_GameEvents/BaiHuTang.xml, Config/KT_Activity/Activity.xml và script Lua của các NPC cửa.
+// Một cửa ở Đại Điện. Cấp đọc từ bảng RequireLevel trong script.
+struct BaiHuDoor { int hall_map = 0, npc = 0; std::vector<int> selections; int map = 0; int min_level = 0, max_level = 0; };
+struct BaiHuStage {
+    int map = 0, round = 0, level = 0;                   // một dòng cho mỗi map; level: ActivityLevel, cấp quái và trùm
+    std::vector<int> starts;                             // phút trong ngày (giờ máy chủ) tầng này bắt đầu
+    std::uint64_t duration_ms = 0;                       // DurationTicks của hoạt động
+    std::uint64_t boss_after_ms = 0;                     // SpawnAfter: trùm ra sau lúc bắt đầu chừng này
+    std::vector<XoyoFoe> foes;                           // quái thường (boss sai); trùm: mỗi chỗ có thể ra một dòng (boss đúng), chỉ ra ở một chỗ
+    Point exit;                                          // cổng sang tầng sau, mở khi trùm chết và tầng sau đã bắt đầu
+    int next_map = 0, out_map = 0;                       // 0: tầng cuối, cổng dẫn ra out_map (Đại Điện)
+};
+struct BaiHuDef {
+    std::vector<int> register_at;                        // phút trong ngày mở báo danh
+    std::uint64_t register_ms = 0;                       // mở bao lâu
+    std::vector<BaiHuDoor> doors;
+    std::vector<BaiHuStage> stages;
+};
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -543,6 +562,9 @@ public:
 
     // KiemTheMobile#392. Server không có MiJing.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual std::optional<MiJingDef> mi_jing() const { return {}; }
+
+    // KiemTheMobile#394. Server không có BaiHuTang.xml, hoặc không đọc được cửa hay giờ, thì rỗng, không phải lỗi nạp. Bản mặc định rỗng như trên.
+    [[nodiscard]] virtual std::optional<BaiHuDef> bai_hu_tang() const { return {}; }
 };
 
 } // namespace ktmbot::contracts
