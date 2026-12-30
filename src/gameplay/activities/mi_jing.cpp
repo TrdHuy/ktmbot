@@ -89,6 +89,13 @@ class MiJing final : public Activity {
         if (!fit(level)) return "quái Bí Cảnh quá sức";
         return {};
     }
+    // Đứng yên trong map server đưa vào vì không đi hay không đánh được: một dòng log khi lý do đổi.
+    TickResult stuck(std::string why) {
+        reason_ = std::move(why);
+        if (reason_ != stuck_) { stuck_ = reason_; std::cout << "mi_jing=WAIT reason=" << stuck_ << "\n" << std::flush; }
+        return TickResult::idle;
+    }
+    std::string stuck_;
     void fail(const std::string& why) { failed_ = true; reason_ = why; std::cout << "mi_jing=FAIL reason=" << why << "\n" << std::flush; }
     TickResult broken(const std::string& why) { fail(why); return TickResult::failed; }
 
@@ -96,6 +103,7 @@ class MiJing final : public Activity {
     void begin(const GameIo& io, bool count) {
         run_.emplace();
         run_->at = io.now_ms;
+        stuck_.clear();
         run_->tally = ports_.hunter.tally().normal;
         if (count) ++today_.rounds;
         outing_.gathering = false;
@@ -122,9 +130,9 @@ class MiJing final : public Activity {
         HuntGoal goal{def_->map, foe(), 0, 0, 0, "mi_jing"};
         goal.areas = run_->areas;
         if (!ports_.hunter.hunt(goal) && !ports_.hunter.status().busy) {
-            reason_ = "trong Bí Cảnh: " + ports_.hunter.status().reason;
+            const auto why = "trong Bí Cảnh: " + ports_.hunter.status().reason;
             ports_.hunter.stop();
-            return TickResult::idle;
+            return stuck(why);
         }
         hunting_ = true;
         const auto left = def_->duration_ms > io.now_ms - run_->at ? (def_->duration_ms - (io.now_ms - run_->at)) / 60000 : 0;
@@ -140,8 +148,7 @@ class MiJing final : public Activity {
         if (hunting_) if (const auto r = rest(io); r != TickResult::idle) return r;
         while (!downs_.empty() && io.now_ms - downs_.front() >= kHourMs) downs_.pop_front();
         if (!config_->flag("revive") || std::int64_t(downs_.size()) > config_->integer("revive_per_hour")) {
-            reason_ = "ngã quá nhiều trong Bí Cảnh, nằm chờ";
-            return TickResult::idle;
+            return stuck("ngã quá nhiều trong Bí Cảnh, nằm chờ");
         }
         reason_ = "đã ngã, hồi sinh trong Bí Cảnh";
         return trip_.revive(io) ? TickResult::working : TickResult::idle;

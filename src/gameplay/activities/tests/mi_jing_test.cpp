@@ -52,7 +52,8 @@ struct FakeHunter final : g::Hunter {
     std::vector<g::HuntGoal> goals;
     double usual = 500;
     int normal = 0;
-    bool hunt(const g::HuntGoal& x) override { goals.push_back(x); return true; }
+    bool accept = true;
+    bool hunt(const g::HuntGoal& x) override { if (accept) goals.push_back(x); return accept; }
     void stop() override {}
     double usual_rate() const override { return usual; }
     g::HuntTally tally() const override { g::HuntTally t; t.normal = normal; return t; }
@@ -234,6 +235,9 @@ void round() {
     (void)r.tick(2);
     const auto& goal = r.hunter.goals.back();
     check(goal.map == kInside && goal.monster == 2038 && !goal.special && goal.areas.size() == 2 && goal.areas[0].at.x == 0, "mỗi người một phần chỗ quái, không đánh Tinh Anh");
+    r.hunter.accept = false; (void)r.tick(5); r.hunter.accept = true;
+    const auto text = r.log.text.str(); const auto first = text.find("mi_jing=WAIT reason=");
+    check(first != std::string::npos && text.find("mi_jing=WAIT", first + 1) == std::string::npos, "không đánh được: một dòng log có lý do");
     r.squad.seen.members.pop_back(); (void)r.tick();
     check(r.hunter.goals.back().areas.size() == 3, "bớt người thì chia lại");
     r.now += kHour; r.config(false); r.act->set_active(false);
