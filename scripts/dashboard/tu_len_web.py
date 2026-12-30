@@ -8,9 +8,7 @@ Phép thử (đừng dùng khi chạy thường): --gia-dinh-dang-phuc-vu <commi
 
 Mã thoát: 0 xong hoặc không có việc, 75 hoãn tới lượt sau, 1 lỗi đã ghi vào file trạng thái."""
 import argparse
-from contextlib import contextmanager
 from datetime import datetime
-import fcntl
 import hashlib
 import io
 import json
@@ -18,7 +16,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import signal
 import ssl
 import subprocess
 import sys
@@ -33,6 +30,12 @@ MARK = '.tu-len-web'          # chỉ thư mục có file này mới được sc
 TESTED = '.da-thu'
 NAME = re.compile(r'web-(dang-build-|dang-thu-)?[0-9a-f]{8}')
 PACKED = ('index.js', 'index.pck', 'index.side.wasm', 'index.wasm', 'libktmbridge.wasm')
+BUILD = '''set -e
+bash native/build.sh linux
+bash native/build.sh web
+"$1" -B scripts/export_web.py --release --tpz "$2" --output "$3"
+cd "$3"; shift 3
+gzip -k -9 "$@"'''
 MAX_FAILURES = 2              # một lần đầu và tối đa một lần thử lại
 
 
@@ -135,28 +138,6 @@ class Updater:
         return self.git(tree, 'rev-parse', f'origin/{branch}')
 
     # Build
-    @contextmanager
-    def heavy_slot(self):
-        """Hàng đợi việc nặng dùng chung của máy (cùng khóa với build-wt.sh), và còn đủ RAM."""
-        lock = path(self.cfg['lock'])
-        with open(lock, 'a') as handle:
-            wait_lock(handle, self.cfg.get('lock_wait_seconds', 1500))
-            need = self.cfg.get('min_free_ram_mb', 4000)
-            second = lock.with_name(lock.stem + '-2.lock')
-            for _ in range(120):
-                with open(second, 'a') as other:    # chỗ 2 đang chạy (trần 3000M) thì chừa thêm
-                    try:
-                        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        want = need
-                    except OSError:
-                        want = need + 2500
-                if free_ram_mb() >= want:
-                    break
-                time.sleep(5)
-            else:
-                raise Later('chờ 10 phút vẫn thiếu RAM')
-            yield
-
     def build(self, commit, target):
         """Build đúng commit ở worktree cố định (giữ out/ làm bộ đệm) rồi mới đặt tên thư mục đích."""
         tree = path(self.cfg['build_tree'])
@@ -167,92 +148,59 @@ class Updater:
         export = work / 'export'
         emsdk, godot = path(self.cfg['emsdk']), path(self.cfg['godot'])
         env = {'EMSDK': str(emsdk), 'EM_CONFIG': str(emsdk / '.emscripten'), 'GODOT': str(godot), 'G': str(godot),
-               'JOBS': str(self.cfg.get('jobs', 3))}
+               'JOBS': str(self.cfg.get('jobs', 4))}
+        self.git(tree, 'checkout', '-q', '-f', '--detach', commit)
+        self.git(tree, 'submodule', 'update', '-q', '--init', '--recursive', timeout=900)
+        work.mkdir()
+        (work / MARK).write_text(commit + '\n')
         begin = time.time()
-        with self.heavy_slot():
-            self.git(tree, 'checkout', '-q', '-f', '--detach', commit)
-            self.git(tree, 'submodule', 'update', '-q', '--init', '--recursive', timeout=900)
-            work.mkdir()
-            (work / MARK).write_text(commit + '\n')
-            say(f'build {commit[:8]}, log {log}')
-            for step in (['bash', 'native/build.sh', 'linux'], ['bash', 'native/build.sh', 'web'],
-                         [sys.executable, '-B', 'scripts/export_web.py', '--release', '--tpz', path(self.cfg['tpz']),
-                          '--output', export]):
-                try:
-                    code = self.run(['nice', '-n', '19', *step], 2400, tree, env, log)[0]
-                except subprocess.TimeoutExpired:
-                    code = 'quá 40 phút'
-                if code:
-                    self.remove(work)
-                    raise Bad(f'build hỏng ở {step[-1] if step[0] == "bash" else "export_web"} (mã {code}), xem {log.name}')
+        say(f'build {commit[:8]}, log {log}')
+        # `heavy` là hàng đợi việc nặng của máy (viec-nang.sh): 75 là chờ quá lâu, 137 là bị dừng vì thiếu RAM.
+        try:
+            code = self.run([*map(path, self.cfg.get('heavy', [])), 'nice', '-n', '19', 'bash', '-c', BUILD, 'build', sys.executable,
+                             path(self.cfg['tpz']), export, *PACKED], 3 * 3600, tree, env, log)[0]
+        except subprocess.TimeoutExpired:
+            code = 75
+        if code:
+            self.remove(work)
+            raise (Later if code in (75, 137) else Bad)(f'build dừng với mã {code}, xem {log.name}')
         lines = [f'bản web release từ ktmcli {commit}', f'Ngày build: {datetime.now().astimezone():%F %T %z}']
-        for name in PACKED:
-            file = export / name
-            if not file.is_file():
-                self.remove(work)
-                raise Bad(f'bản export thiếu {name}')
-            lines.append(f'{name}: sha256 {sha256(file)}')
-            self.run(['nice', '-n', '19', 'gzip', '-k', '-9', file], 600)
+        lines += [f'{name}: sha256 {sha256(export / name)}' for name in PACKED]
         (export / 'BUILD.txt').write_text('\n'.join(lines) + '\n')
         (export / MARK).write_text(commit + '\n')
         self.remove(target)
         os.replace(export, target)
         self.remove(work)
-        say(f'build xong sau {time.time() - begin:.0f}s')
+        say(f'build xong sau {time.time() - begin:.0f}s (gồm lúc chờ hàng đợi)')
 
     # Thử vào game
-    def busy(self):
-        """Đang có lượt quay bot (của skill hoặc phiên khác)?"""
-        for pid, argv in processes():
-            if pid != os.getpid() and any(a.endswith('kiem.py') and b in ('chay', 'mau') for a, b in zip(argv, argv[1:])):
-                return True
-        return False
-
     def smoke(self, folder):
-        """Một bot, chỉ tab kiểm nhận bản mới (client.override_dir); đạt khi script nhận ra giao diện trong game."""
-        if self.busy():
-            raise Later('đang có lượt quay bot khác')
+        """Một bot trên Chrome của máy Windows, chỉ tab kiểm nhận bản mới; đạt khi client báo đã vẽ xong bản đồ."""
         spec = json.loads(path(self.cfg['skill_config']).read_text())
-        reference = (spec.get('ready') or {}).get('reference')
-        if not reference or not path(reference).is_file():
-            raise Later('thiếu ảnh mẫu HUD của skill bot-visual-check')
-        if self.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', spec['windows']['ssh'], 'exit'], 60)[0]:
-            raise Later('máy Windows không kết nối được')
-        skill = self.skill()
         cluster = spec['view']['cluster']
         online = [b['id'] for c in self.state()['clusters'] if c['id'] == cluster for b in c['bots'] if b.get('state') == 'online']
         if not online:
             raise Later('không có bot nào online để xem')
         bot = next((b for b in spec.get('bots', []) if b in online), online[0])
         output = self.work / 'thu'
-        spec.update(bots=[bot], panel_bot=bot, panels=[], seconds_per_bot=20, output=str(output), retention_days=2,
-                    client={'dashboard_config': str(self.dashboard), 'repo': str(path(self.cfg['build_tree'])),
-                            'branch': f"origin/{self.cfg.get('branch', 'master')}", 'override_dir': str(folder)})
-        config = self.work / 'bot-visual-check.json'
-        config.write_text(json.dumps(spec, ensure_ascii=False, indent=1))
-        before = set(output.glob('2*')) if output.is_dir() else set()
+        shutil.rmtree(output, ignore_errors=True)
+        output.mkdir()
         log = self.work / 'thu.log'
         log.write_bytes(b'')
         say(f'thử vào game bằng {folder.name}, bot {bot}, log {log}')
         try:
-            self.run([sys.executable, '-B', skill / 'scripts/kiem.py', '--config', config, 'chay', '--giay', '20'], 900, log=log)
+            code = self.run([sys.executable, '-B', Path(__file__).with_name('thu_vao_game.py'), self.skill() / 'scripts',
+                             path(self.cfg['skill_config']), folder, bot, output], 600, log=log)[0]
         except subprocess.TimeoutExpired:
-            raise Later('lượt thử quá 15 phút') from None
-        runs = sorted((set(output.glob('2*')) if output.is_dir() else set()) - before)
-        if not runs:
-            raise Later('lượt thử không chạy được, xem thu.log')
-        note = (runs[-1] / 'nhat-ky.txt').read_text(errors='replace')
-        try:
-            row = json.loads((runs[-1] / 'khung.json').read_text())['bots'][bot]
-        except (OSError, ValueError, KeyError):
-            row = {}
-        if f'dùng bản client {folder.name}' not in note or 'frames' not in row:
-            raise Later(f'không quay được bằng bản mới (Windows hoặc Chrome), xem {runs[-1]}')
-        if row.get('mo_sau') is None:
-            if bot not in self.online():    # server game dừng hay bot rớt thì không đổ cho bản mới
-                raise Later(f'bot {bot} rớt khỏi game trong lúc thử, chờ lượt sau')
-            raise Bad(f'bản mới không vào được game, xem {runs[-1]} (giao diện HUD đổi thì làm lại ảnh mẫu bằng kiem.py mau)')
-        say(f'thử đạt: vào game sau {row["mo_sau"]:.0f}s, bằng chứng {runs[-1]}')
+            raise Later('lượt thử quá 10 phút') from None
+        if code == 0:
+            say(f'thử đạt, ảnh {output}/trong-game.jpg')
+        elif code != 1:
+            raise Later(f'chưa thử được (máy Windows hoặc Chrome), xem {log.name}')
+        elif bot not in self.online():    # server game dừng hay bot rớt thì không đổ cho bản mới
+            raise Later(f'bot {bot} rớt khỏi game trong lúc thử')
+        else:
+            raise Bad(f'bản mới không vào được game, xem {log.name}')
 
     def skill(self):
         """Bản skill đã merge trên KiemTheMobile, không phụ thuộc worktree tạm của phiên nào."""
@@ -289,61 +237,35 @@ class Updater:
         except Later:
             return []
 
-    def workers(self):
-        """PID worker của các cụm dashboard quản lý (không tính worker của lượt test khác trên máy)."""
-        return {c['id']: (c.get('worker') or {}).get('pid') for c in self.state()['clusters']}
-
-    def restart(self):
-        if self.run(['systemctl', '--user', 'restart', self.cfg['service']], 120)[0]:
-            raise OSError('không restart được dashboard')
-
-    def verify(self, folder, workers, bot):
-        """Trang trả 200, đang phục vụ đúng index.pck, worker giữ nguyên PID. Trả về lý do nếu sai."""
-        want, problem = sha256(folder / 'index.pck'), 'dashboard chưa trả lời'
-        deadline = time.time() + self.cfg.get('verify_seconds', 60)
+    def verify(self, folder):
+        """Dashboard đang phục vụ đúng index.pck của `folder`. Trả về lý do nếu sai."""
+        want, commit = sha256(folder / 'index.pck'), web_client.build_commit(folder)
+        problem, deadline = '', time.time() + self.cfg.get('verify_seconds', 30)
         while time.time() < deadline:
             try:
-                pages = ['/'] + ([f"/watch-page/{bot}?cluster={self.cfg['cluster']}"] if bot else [])
-                codes = [self.fetch(x)[0] for x in pages]
+                shown = json.loads(self.fetch('/api/web-client')[1])['commit']
                 served = hashlib.sha256(self.fetch('/game/index.pck')[1]).hexdigest()
-                if any(c != 200 for c in codes):
-                    problem = f'trang trả {codes}'
-                elif served != want:
-                    problem = 'index.pck đang phục vụ không khớp'
-                elif (now := self.workers()) != workers:
-                    problem = f'PID worker đổi {workers} -> {now}'
-                else:
-                    return None
-            except (OSError, Later) as e:
-                problem = f'không tải được trang ({type(e).__name__})'
-            time.sleep(2)
+            except (OSError, ValueError, KeyError) as e:
+                raise Later(f'dashboard không trả lời ({type(e).__name__})') from None
+            if shown == commit[:8] and served == want:
+                return None
+            problem = f'dashboard vẫn phục vụ bản {shown}'
+            time.sleep(1)
         return problem
 
     def switch(self, folder):
-        """Đổi trang xem sang `folder`; kiểm sai thì tự trả về thư mục đang dùng."""
-        if self.busy():
-            raise Later('đang có lượt quay bot, chưa khởi động lại dashboard')
-        previous, workers, before = self.web_dir(), self.workers(), self.online()
-        say(f'lên {folder.name} (đang {previous.name}); worker {workers}, {len(before)} bot online')
+        """Đổi trang xem sang `folder`, dashboard tự đọc lại cấu hình; kiểm sai thì trả về thư mục đang dùng."""
+        previous = self.web_dir()
         self.set_web_dir(folder)
         try:
-            self.restart()
-            problem = self.verify(folder, workers, before[0] if before else None)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            problem = str(e)
-        if problem:
-            say(f'kiểm sai: {problem}; lùi về {previous.name}')
+            problem = self.verify(folder)
+        except Later:
             self.set_web_dir(previous)
-            self.restart()
-            kind = Later if problem.startswith('PID worker') else Bad    # worker khởi động lại không phải lỗi của bản mới
-            raise kind(f'đã lùi về {previous.name}: {problem}')
-        after = self.online()
-        for _ in range(30):
-            if len(after) >= len(before):
-                break
-            time.sleep(2)
-            after = self.online()
-        say(f'đã lên {folder.name}: trang 200, index.pck khớp, worker {self.workers()}, {len(after)} bot online (trước {len(before)})')
+            raise
+        if problem:
+            self.set_web_dir(previous)
+            raise Bad(f'đã lùi về {previous.name}: {problem}')
+        say(f'đã lên {folder.name} (trước là {previous.name}), {len(self.online())} bot online')
         return previous
 
     def prune(self):
@@ -384,8 +306,6 @@ class Updater:
             if not (staging / TESTED).is_file():
                 self.smoke(staging)
                 (staging / TESTED).touch()
-            if self.busy():
-                raise Later('đang có lượt quay bot, chưa khởi động lại dashboard')
             self.remove(final)
             os.replace(staging, final)
             try:
@@ -434,42 +354,12 @@ class Updater:
         return 0
 
 
-def wait_lock(handle, seconds):
-    """flock chờ chặn như `flock -w`: hỏi thăm dò thì các lượt đang chờ chặn luôn giành trước."""
-    def late(*_):
-        raise Later('chờ hàng đợi việc nặng quá lâu')
-    previous = signal.signal(signal.SIGALRM, late)
-    signal.alarm(seconds)
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
-
-
 def sha256(file):
     digest = hashlib.sha256()
     with open(file, 'rb') as stream:
         while chunk := stream.read(1 << 20):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def free_ram_mb():
-    for line in open('/proc/meminfo'):
-        if line.startswith('MemAvailable'):
-            return int(line.split()[1]) // 1024
-    return 0
-
-
-def processes():
-    for entry in os.scandir('/proc'):
-        if entry.name.isdigit():
-            try:
-                argv = Path(entry.path, 'cmdline').read_bytes().decode(errors='replace').split('\0')[:-1]
-            except OSError:
-                continue
-            yield int(entry.name), argv
 
 
 def main(argv=None):

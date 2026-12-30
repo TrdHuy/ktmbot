@@ -74,8 +74,8 @@ class App:
             raise ValueError('content_origin phải là URL http hoặc https')
         self.watch = watch.Watch(self, place(folder) if folder else None, spec.get('web_globals', {}),
                                  spec.get('web_isolation') is True)
-        # web_client_dir chỉ đọc lúc khởi động, nên mã bản đang phục vụ cũng vậy (KiemTheMobile#375).
-        self.web_commit = web_client.build_commit(place(folder)) if folder else None
+        self.config_file, self.web_seen = path, path.stat().st_mtime_ns
+        self.web_commit = web_client.build_commit(self.watch.web_dir)
         self.web_status = base / web_client.STATUS_FILE
         self.releases = client_release.from_config(path)
         self.agents = agents.from_config(path)
@@ -94,7 +94,23 @@ class App:
             raise Refused('Không có cụm này')
         return self.clusters[name]
 
+    def refresh_web(self):
+        """Đổi web_client_dir trong cấu hình là trang xem dùng bản mới ngay, không khởi động lại (KiemTheMobile#375).
+        Cấu hình đang ghi dở hoặc thư mục thiếu bản web thì giữ bản đang phục vụ."""
+        try:
+            seen = self.config_file.stat().st_mtime_ns
+            if seen == self.web_seen:
+                return
+            folder = json.loads(self.config_file.read_text()).get('web_client_dir')
+        except (OSError, ValueError):
+            return
+        folder = (self.config_file.parent / os.path.expanduser(folder)).resolve() if folder else None
+        if folder and (folder / 'index.html').is_file():
+            self.watch.web_dir, self.web_commit = folder, web_client.build_commit(folder)
+        self.web_seen = seen
+
     def web_client(self):
+        self.refresh_web()
         return web_client.info(self.web_commit, self.web_status)
 
     def source(self, query):
@@ -352,6 +368,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def watch_page(self, bot):
         """Trang host: vé mới, biến cho bản web, rồi nạp game từ /game/."""
+        self.app.refresh_web()
         index = self.app.watch.file('index.html')
         if index is None or not BOT_ID.fullmatch(bot):
             return self.reply(404, {'error': 'Chưa cấu hình web_client_dir hoặc chưa có bản web'})

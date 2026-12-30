@@ -92,25 +92,28 @@ Dashboard tìm hub của worker qua dòng `viewer-port=<cổng>` trong log worke
 `tu-len-web.sh` (gọi `tu_len_web.py`) do user timer `ktmbot-web-client.timer` chạy khoảng 10 phút một lần:
 
 1. So `origin/master` của ktmcli với commit trong `BUILD.txt` của `web_client_dir`. Giống thì thôi.
-2. Build đúng commit đó ở worktree cố định (`build_tree`, giữ `out/` làm bộ đệm), qua khóa hàng đợi việc nặng, `nice 19`,
-   RAM trống từ 4 GB, ổ đĩa trống từ 20 GB.
-3. Thử vào game bằng skill `bot-visual-check` với `client.override_dir`: một bot, 20 giây, dashboard không đổi.
-4. Đạt thì đặt tên `web-<8 ký tự commit>`, chỉ sửa dòng `web_client_dir`, khởi động lại dashboard, kiểm trang trả 200,
-   `index.pck` khớp và PID worker không đổi. Sai thì tự lùi.
+2. Build đúng commit đó ở worktree cố định (`build_tree`, giữ `out/` làm bộ đệm). Lệnh build đi qua `heavy`, tức hàng đợi
+   việc nặng của máy. Ổ đĩa phải còn trống từ 20 GB.
+3. `thu_vao_game.py` mở trang xem một bot trên Chrome của máy Windows. Chỉ tab đó nhận bản mới. Đạt khi client in
+   `MAP_PRESENTED` rồi còn xem được thêm 10 giây.
+4. Đạt thì đặt tên `web-<8 ký tự commit>` và chỉ sửa dòng `web_client_dir`. Dashboard tự đọc lại dòng này, không khởi động
+   lại, nên bot và người đang xem không bị ngắt. Script kiểm mã bản và `index.pck` đang phục vụ, sai thì tự lùi.
 5. Giữ bản đang chạy và 2 bản trước. Chỉ xóa thư mục có file `.tu-len-web` do script tạo.
+
+Người đang mở trang vẫn dùng bản cũ và thấy nhãn "đã lên bản …, tải lại trang". Ai đang tải trang đúng lúc đổi bản có thể nhận
+lẫn file của hai bản và phải tải lại.
 
 Commit build hỏng hoặc không vào được game được thử tối đa 2 lần. Máy bận, Windows tắt hay đang có lượt quay bot thì hoãn,
 không tính là hỏng. Trạng thái nằm ở `web-client-status.json` cạnh file cấu hình. Trang chủ và trang xem hiện mã bản
 đang dùng, kèm "đang chờ bản mới" hoặc lỗi (`GET /api/web-client`).
 
-Cài: chép `web_client.py`, `tu_len_web.py`, `tu-len-web.sh` vào thư mục vận hành, tạo `tu-len-web.json` từ
-`tu-len-web.example.json`, chép hai file unit vào `~/.config/systemd/user/`, rồi
-`systemctl --user enable --now ktmbot-web-client.timer`.
+Cài: tạo `tu-len-web.json` từ `tu-len-web.example.json`, sửa đường dẫn trong hai file unit rồi chép vào
+`~/.config/systemd/user/`, sau đó `systemctl --user enable --now ktmbot-web-client.timer`.
 
 - Xem log: `journalctl --user -u ktmbot-web-client`
 - Tắt: `systemctl --user disable --now ktmbot-web-client.timer`
-- Lùi về bản trước (và không tự lên lại bản vừa bỏ): `tu-len-web.sh --lui`
-- Thử lại commit đã ghi là hỏng: `tu-len-web.sh --thu-lai`
+- Lùi về bản trước (và không tự lên lại bản vừa bỏ): `tu-len-web.sh <cấu hình> --lui`
+- Thử lại commit đã ghi là hỏng: `tu-len-web.sh <cấu hình> --thu-lai`
 
 ## Điều khiển bot từ trang xem (KiemTheMobile#294)
 

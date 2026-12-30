@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Trang xem tự lên bản client mới (KiemTheMobile#375): mã bản hiện trên trang, đưa bản lên, giữ bản đang chạy khi hỏng,
-tự lùi, dọn bản cũ. Dashboard thật trong cùng tiến trình; git, build, thử vào game và systemctl được thay."""
+tự lùi, dọn bản cũ. Dashboard thật trong cùng tiến trình; git, build và thử vào game được thay."""
 import http.client
 import json
 import socket
@@ -56,14 +56,6 @@ class Fake(tu_len_web.Updater):
         if self.test.smoke_error:
             raise self.test.smoke_error
 
-    def restart(self):
-        self.test.restarts += 1
-        if not self.test.stuck:    # stuck: dashboard vẫn phục vụ bản cũ
-            self.test.serve()
-
-    def busy(self):
-        return self.test.recording
-
 
 class WebClientTest(unittest.TestCase):
     def setUp(self):
@@ -75,10 +67,10 @@ class WebClientTest(unittest.TestCase):
         self.config = self.root / 'config.json'
         self.config.write_text('{\n  "listen": ["127.0.0.1:%d"],\n  "web_client_dir": "%s",\n  "clusters": []\n}\n' % (self.port, self.old))
         self.cfg = {'dashboard_config': str(self.config), 'work_dir': str(self.root / 'work'), 'build_tree': str(self.root / 'tree'),
-                    'check_url': f'http://127.0.0.1:{self.port}', 'cluster': 'qa', 'service': 'x', 'min_free_gb_disk': 0,
+                    'check_url': f'http://127.0.0.1:{self.port}', 'min_free_gb_disk': 0,
                     'verify_seconds': 1}
-        self.head, self.builds, self.restarts = commit(1), [], 0
-        self.smoke_error, self.stuck, self.recording = None, False, False
+        self.head, self.builds = commit(1), []
+        self.smoke_error = None
         self.serve()
         self.addCleanup(self.stop)
 
@@ -90,7 +82,8 @@ class WebClientTest(unittest.TestCase):
 
     def serve(self):
         self.stop()
-        self.servers = dashboard.start(dashboard.App(self.config))
+        self.app = dashboard.App(self.config)
+        self.servers = dashboard.start(self.app)
 
     def get(self, path):
         c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
@@ -108,7 +101,7 @@ class WebClientTest(unittest.TestCase):
 
     def test_up_to_date_does_nothing(self):
         self.assertEqual(self.update(), 0)
-        self.assertEqual((self.builds, self.restarts, self.serving()), ([], 0, 'web-khangia1'))
+        self.assertEqual((self.builds, self.serving()), ([], 'web-khangia1'))
         self.assertEqual(self.get('/api/web-client'), {'commit': '11111111', 'latest': '11111111', 'pending': False, 'error': None})
 
     def test_new_commit_goes_live_and_only_one_line_changes(self):
@@ -124,7 +117,7 @@ class WebClientTest(unittest.TestCase):
         self.head, self.smoke_error = commit(2), tu_len_web.Bad('không vào được game')
         for _ in range(3):
             self.assertEqual(self.update(), 1)
-        self.assertEqual((len(self.builds), self.restarts, self.serving()), (2, 0, 'web-khangia1'))
+        self.assertEqual((len(self.builds), self.serving()), (2, 'web-khangia1'))
         shown = self.get('/api/web-client')
         self.assertTrue(shown['pending'])
         self.assertIn('không vào được game', shown['error'])
@@ -143,17 +136,30 @@ class WebClientTest(unittest.TestCase):
         self.assertEqual(self.update(), 0)
         self.assertEqual((self.builds, self.serving()), ([commit(2)], 'web-22222222'))
 
-    def test_recording_in_progress_postpones_restart(self):
-        self.head, self.recording = commit(2), True
+    def test_dashboard_down_is_postponed_and_config_restored(self):
+        self.head = commit(2)
+        self.stop()
         self.assertEqual(self.update(), 75)
-        self.assertEqual((self.restarts, self.serving()), (0, 'web-khangia1'))
+        self.assertEqual(self.serving(), 'web-khangia1')
+        self.serve()
+        self.assertEqual(self.update(), 0)
+        self.assertEqual((self.builds, self.serving()), ([commit(2)], 'web-22222222'))
 
-    def test_wrong_file_after_restart_rolls_back(self):
-        self.head, self.stuck = commit(2), True
+    def test_dashboard_that_does_not_switch_rolls_back(self):
+        self.head, self.app.refresh_web = commit(2), lambda: None
         self.assertEqual(self.update(), 1)
-        self.assertEqual((self.restarts, self.serving()), (2, 'web-khangia1'))
+        self.assertEqual(self.serving(), 'web-khangia1')
         self.assertIn('đã lùi', self.get('/api/web-client')['error'])
         self.assertFalse((self.root / 'web-22222222').exists())
+
+    def test_running_dashboard_keeps_its_version_when_config_is_broken(self):
+        good = self.config.read_text()
+        for broken in (good[:20], good.replace('web-khangia1', 'web-khong-co')):
+            self.config.write_text(broken)
+            self.assertEqual(self.get('/api/web-client')['commit'], '11111111')
+        new = bundle(self.root / 'web-moi', commit(4))
+        self.config.write_text(good.replace(str(self.old), str(new)))
+        self.assertEqual(self.get('/api/web-client')['commit'], '44444444')
 
     def test_keeps_two_previous_versions_and_only_removes_its_own(self):
         other = bundle(self.root / 'web-aaaaaaaa', commit(10), mark=False)

@@ -4,11 +4,12 @@ Description=ktmbot: tự đưa bản client web mới của ktmcli lên trang xe
 
 [Service]
 Type=oneshot
-ExecStart=%h/ktmbot-dashboard/tu-len-web.sh
+ExecStart=%h/ktmbot/scripts/dashboard/tu-len-web.sh %h/ktmbot-dashboard/tu-len-web.json
 Nice=19
 CPUWeight=20
-TimeoutStartSec=2h
-MemoryMax=5G
+# Gồm lúc chờ hàng đợi việc nặng.
+TimeoutStartSec=4h
+MemoryMax=2G
 MemorySwapMax=0
 # 75: hoãn tới lượt sau, không phải lỗi của service.
 SuccessExitStatus=75

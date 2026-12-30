@@ -19,7 +19,7 @@ def build_commit(folder):
 
 
 def info(commit, status_file):
-    """commit: bản dashboard đang phục vụ (đọc lúc khởi động, vì web_client_dir chỉ đọc lúc đó)."""
+    """commit: bản dashboard đang phục vụ."""
     try:
         status = json.loads(Path(status_file).read_text())
         latest, error = str(status.get('latest') or ''), str(status.get('error') or '')
