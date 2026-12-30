@@ -14,7 +14,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
-`contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Chưa cài đặt.
+`contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
 
 ## Farm quái (contract KiemTheMobile#331)
 
@@ -40,9 +40,13 @@ vì server không tự xóa nó.
 - Đã hạ `kLeaderAfter` con thường mà không con Tinh Anh, Thủ Lĩnh nào ra: ghi vào `avoid` một giờ. Server đánh số bãi trùng nhau giữa các map (325
   trong 942 mã), nên con đó có thể đã ra ở map khác.
 - Có người chơi khác đang đánh trong bãi (`others`): lúc mới tới thì đi bãi khác, `avoid` 10 phút. Đang farm mà có người tới sau thì ở lại.
+- Bãi có một phần nằm trong tầm đuổi (`seek_range`) của quái không thường theo config (hải tặc, boss): để sau cùng, chỉ chọn khi không còn bãi nào khác
+  (KiemTheMobile#421). Hải tặc vẫn tới bãi thì Hunter thôi mục tiêu, `avoid` một giờ như bãi không tới được.
 - Mover không tới được: `avoid` một giờ.
 - Chết `weak_deaths` lần trong `weak_deaths_window_ms`: chỉ chọn quái cấp thấp hơn (`max_monster`), tới khi `power_mark` đổi.
 - Không còn bãi nào: `ready` sai trong 10 phút, bot về thành đứng như luật cũ.
+- Đang đứng trong phụ bản, hay ở map không có cổng và NPC nào đưa ra (chiến trường, đấu trường): `ready` sai, nhưng không tính là hết bãi;
+  server đưa ra rồi thì xét lại ngay.
 
 ### Không giành bãi
 
@@ -175,8 +179,8 @@ ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi h�
 
 ### Tiêu chí xong
 
-`tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`, sau cờ `KTMBOT_GIFT_CRITERIA`, mặc định
-tắt; PR cài đặt bỏ cờ. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
+`tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`: chạy ở mọi lần build
+(PR cài đặt đã bỏ cờ `KTMBOT_GIFT_CRITERIA`). PR cài đặt viết thêm `tests/gifts_test.cpp` và `gameplay/tests/gifts_brain_test.cpp`. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
 
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)
 
@@ -450,6 +454,101 @@ Rời đội, về việc cũ. Chưa hạ được trùm nào là thua: nhớ `B
 
 `tests/bai_hu_tang_criteria_test.cpp` (`module_gameplay_bai_hu_tang_criteria`, sau cờ `KTMBOT_BAI_HU_TANG_CRITERIA`). PR cài đặt thêm: `GameData::bai_hu_tang()` ở `travel_load_test.cpp` và với config thật; hoạt động
 với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; tới giờ thì bấm đúng cửa một lần; bị người đánh thì chạy, không giao mục tiêu nào cho Hunter; trùm chết thì tới cổng; chết là hết trận.
+
+## Tống Kim (contract KiemTheMobile#390)
+
+Chưa cài đặt. Hoạt động id `song_jin`, mặc định tắt (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
+
+**Server đang thiếu cửa cho cấp dưới 90:** hội thoại của Triệu Nguyên Tịnh và Hoàn Nhan Long Húc chỉ còn đưa ra bậc trung. Bot chỉ bấm lựa chọn có trong hội thoại, nên bot cấp 57–60 chưa đi được, lý do
+"server không có chỗ báo danh cho cấp này". Server mở lại lựa chọn 1 ở hai NPC là bot tự đi được, không phải sửa bot.
+
+### Khi nào đi
+
+`ready` đúng khi đủ, thiếu điều nào thì `status().reason` nói điều đó:
+
+1. `song_jin_tier` của cấp mình có, và có ít nhất một cửa (`doors`) ở map đi tới được. Đã có môn phái.
+2. Đang trong `song_jin_slot` theo giờ máy chủ, hoặc đang ở trong trận.
+3. Hôm nay chưa đủ `song_jin_per_day` trận. Tính một trận khi đã vào map trận. Trận này chưa bị từ chối.
+4. Túi trống ít nhất `kSongJinBagSlots` ô. Thiếu thì chờ Outfitter bán đồ, không tự bỏ món nào.
+
+`meeting(io)` đúng khi `ready` đúng. Hẹn khác đang chạy thì để nó xong. **Tắt thì `ready`, `meeting`, `unfinished` đều sai**, trừ lúc còn ở map trận để rời ra; không giữ chỗ, không chặn việc khác.
+
+### Vào, đánh, ra
+
+- **Báo danh:** tới NPC của phe `song_jin_side`, đứng trong 100, mở hội thoại, bấm lựa chọn của cửa đó khi hội thoại có nó. Không được đưa vào trong `reply_ms` thì sang NPC phe kia một lần. Vẫn không được thì thôi trận này.
+- **Đổi map:** lần đưa vào và đưa ra do server làm (162). Hoạt động trả lời 123 như Tiêu Dao Cốc; dịch chuyển trong cùng map (qua cổng, sống lại) thì chỉ có gói đổi vị trí.
+- **Đang chờ** (`waiting`): đứng yên trong khu của phe, không giao phép đánh.
+- **Đang đánh** (`fighting`): ra cổng của phe, rồi giao `DuelGoal` mỗi nhịp. Điểm dưới `award_points` và tướng phe mình đã ra thì `hold` là chỗ tướng gần nhất còn sống, `leash` là `kSongJinGuardRange`. Còn lại thì `hold`
+  là chỗ quái phe kia gần nhất, `leash` 0.
+- **`over` hoặc `unknown`:** gọi `stop()` ngay. Server vẫn để chế độ chiến trường trong 15 phút nhận thưởng, nhưng bot không đánh ai nữa.
+- **Ngã:** hoạt động tự bấm về (50011, lựa chọn 1), vì Sống sót chỉ bấm ở map thường. Server cho sống lại trong khu của phe. Sống rồi thì ra cổng lại. Không giới hạn số lần, không coi là thua.
+- **Hết trận:** điểm từ `award_points` trở lên thì tới NPC nhận thưởng của phe, chọn "Nhận Thưởng", rồi chọn rời trận. Dưới mức thì rời luôn. Server hỏi lại bằng hộp xác nhận thì đồng ý.
+- **Tắt giữa trận:** `stop()` ngay, rời trận bằng NPC, không chờ thưởng.
+- **Rớt mạng:** không tự vào lại, coi như xong trận. Người vận hành bật lại thì server đưa bot về thành ở chế độ hòa bình.
+- Trong trận không hoạt động nào khác được chọn, không đi mua đồ, không nhặt đồ ở xa.
+- `memory()` giữ: ngày máy chủ, số trận đã vào hôm nay. Có số phiên bản ở đầu.
+
+**Va chạm giờ hẹn:** một trận từ phút 50 tới khoảng phút 50 của giờ sau, đè Hải Tặc (07–17), Tiêu Dao Cốc (15–25), hạ trùm (37–47).
+
+**`GameData::song_jin()`** đọc mọi `Config/KT_Battle/Battle_SongJin_{Low,Mid,High}.xml` (tên file nằm trong mã server) thành tier 1, 2, 3; cửa đọc từ script của NPC, như `travel::event_entry`: lời gọi
+`Player.JoinSongJinBattle(npc, player, "TONG"|"KIM", <tier>)` ở nhánh của lựa chọn mà `OnOpen` có thêm vào ở ít nhất một trạng thái của trận.
+
+Log: `song-jin=SKIP reason=` (khi lý do đổi), `song-jin=REGISTER camp= tier=`, `song-jin=REFUSED camp= text=`, `song-jin=ENTER camp= round=`, `song-jin=PHASE`, `song-jin=GUARD monster=`, `song-jin=SCORE`, `song-jin=AWARD score=`, `song-jin=LEAVE reason=`.
+
+### Tiêu chí xong
+
+`tests/song_jin_criteria_test.cpp` sau cờ `KTMBOT_SONG_JIN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo danh và không gói nào được gửi; hết
+trận thì `stop()` trước mọi việc khác; tắt giữa trận thì không giao phép nữa; config có cửa bậc 1 thì đọc ra cửa đó, còn lựa chọn chỉ nằm trong `OnSelection` thì không.
+
+### Để sau
+
+Xin rương bình trong trận; đánh theo nhóm; tranh Nguyên Soái; bảng hạng (50064); tiệm trang bị Tống Kim.
+
+## Thi đấu môn phái (contract KiemTheMobile#391)
+
+Chưa cài đặt. Hoạt động id `faction_battle`, mặc định tắt (`activity_faction_battle`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người"; ở đây phe của mỗi người là chính mã nhân vật, nên ai cũng là
+đối phương. Cách chơi và số liệu server ở ticket.
+
+### Khi nào đi
+
+`ready` đúng khi đủ, thiếu điều nào thì `status().reason` nói điều đó:
+
+1. Cấp từ `min_level`, phái mình có map đấu (`maps`) và có cửa (`doors`) ở map đi tới được.
+2. Đang trong `faction_battle_slot` theo giờ máy chủ, hoặc đang ở trong trận.
+3. Kỳ hôm nay chưa vào, chưa bị từ chối.
+
+`meeting(io)` đúng khi `ready` đúng. **Tắt thì `ready`, `meeting`, `unfinished` đều sai**, trừ lúc còn ở map đấu; không giữ chỗ, không chặn việc khác.
+
+### Vào, đánh, ra
+
+- **Báo danh:** tới đứng cạnh Chưởng môn phái mình trong 100. Đang có đội thì chưa bấm, vì server không nhận người có đội: bot không tự rời đội người vận
+  hành hay hoạt động khác đã lập, chờ tới hết giờ báo danh rồi thôi kỳ này. Từ lúc mở mới bấm, theo đúng chuỗi `selections`, chỉ bấm lựa chọn có trong hội thoại.
+  Không được đưa vào thì thử lại mỗi 10 giây tới hết giờ báo danh, rồi thôi kỳ này.
+- **Đổi map:** đưa vào và đưa ra đều do server (162), hoạt động trả lời 123 như Tống Kim.
+- **`waiting`:** đứng yên, không giao phép. Kể cả lúc tìm cờ và lúc người khác đấu.
+- **`fighting`:** giao `DuelGoal` mỗi nhịp, không chỗ giữ, không tầm. Trong đấu loại chỉ hai người của cặp ở chế độ chiến trường, Duelist tự chọn đúng người đó.
+- **Hỗn chiến không thấy ai:** server thả mỗi người một chỗ (`spawns`). `hold` là chỗ thả gần giữa khu nhất, tới nơi 15 giây vẫn vắng thì
+  sang chỗ kế. Đấu tay đôi (đang đứng ngoài khu thả) thì `hold` để trống.
+- **Ngã:** tự bấm về (50011, lựa chọn 1). Hỗn chiến thì đánh tiếp, đấu loại thì server đã cho về hòa bình.
+- **`award`:** `stop()`, tới `kChampionFlagNpc`, bấm `kChampionChoice` nếu hội thoại có, rồi `kAwardChoice`, mỗi cái một lần. Sau đó đứng chờ server đưa ra.
+- **Không tự ra giữa chừng**, kể cả khi tắt công tắc: server đang đặt lại chế độ đánh nhau cho người đã ra ngoài. Tắt thì chỉ thôi đánh, thôi nhận thưởng.
+- **`unknown`, bảng im quá lâu, rớt mạng:** `stop()` ngay. Rớt mạng thì không tự vào lại.
+- `memory()` giữ ngày máy chủ của kỳ đã vào. Có số phiên bản ở đầu.
+
+**Va chạm giờ hẹn:** 19:55 tới khoảng 20:15, đông người thì 20:25. Đè Hải Tặc (07–17), có thể chạm Tiêu Dao Cốc (15–25). Đã vào trận thì bỏ hẹn đó.
+
+**Bộ não** giữ hoạt động này trong trận y như Tống Kim, dùng chung `Duelist`: trả lời 162, không cho Outfitter, Crafter, nhặt đồ, theo đội trưởng chạy; chỉ một trong hai hoạt động cầm phép đánh mỗi lúc.
+
+Log: `faction-battle=SKIP reason=` (khi lý do đổi), `faction-battle=REGISTER npc=`, `faction-battle=REFUSED text=`, `faction-battle=ENTER map=`, `faction-battle=PHASE`, `faction-battle=AWARD choice=`, `faction-battle=LEAVE reason=`.
+
+### Tiêu chí xong
+
+`tests/faction_battle_criteria_test.cpp` sau cờ `KTMBOT_FACTION_BATTLE_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo
+danh và không gói nào được gửi; hết vòng đánh thì `stop()` khi nghe bảng; tắt giữa trận thì không giao phép nữa; còn đội thì không bấm; chưa tới giờ mở thì không bấm.
+
+### Để sau
+
+Tìm cờ lấy điểm; nhặt rương quanh lôi đài; xem hạng; mua đồ thi đấu môn phái.
 
 ## Contract dùng
 

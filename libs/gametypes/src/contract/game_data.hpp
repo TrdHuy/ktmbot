@@ -488,6 +488,40 @@ struct BaiHuDef {
     std::vector<BaiHuStage> stages;
 };
 
+// Contract Thi đấu môn phái (KiemTheMobile#391): Config/KT_Battle/Faction_Battle.xml (bỏ phần nằm trong chú thích) và lối báo danh.
+// Lối báo danh: NPC có script gọi Player.JoinFactionBattle(npc, player); selections là các lựa chọn theo thứ tự hội thoại tới lời gọi đó, faction là
+// môn phái của map NPC đứng (bảng map -> phái mà chính script đó dùng). NPC đứng ở map không có trong bảng thì không tính.
+struct FactionBattleDoor { int npc = 0; int map = 0; int faction = 0; std::vector<int> selections; };
+struct FactionBattleDef {
+    int min_level = 0, max_players = 0;                  // MIN_LEVEL, MAX_ATTEND_PLAYER
+    std::vector<int> days;                               // OPEN_WEEK_DATE: 1 thứ Hai ... 7 Chủ nhật
+    std::pair<int, int> open{-1, -1};                    // (giờ, phút) mở báo danh, giờ máy chủ
+    std::uint64_t register_ms = 0, award_ms = 0;         // SIGN_UP_DULATION, REVICE_AWARD
+    std::map<int, int> maps;                             // phái -> map đấu
+    std::vector<FactionBattleDoor> doors;
+    std::vector<Point> spawns;                           // PVPRandomRevice: chỗ server thả người trong vòng hỗn chiến; có thể rỗng
+};
+// Contract Tống Kim (KiemTheMobile#390): một file Config/KT_Battle/Battle_SongJin_*.xml, và NPC, cổng của trận đó.
+// camp: phe server đặt cho người và quái (10 Tống, 20 Kim). general: tướng (IsBoss), after_ms từ lúc trận bắt đầu mới có (RebornTime).
+struct SongJinFoe { int monster = 0; Point at; int camp = 0; bool general = false; std::uint64_t after_ms = 0; };
+// NPC báo danh: script có Player.JoinSongJinBattle(npc, player, phe, tier) ở lựa chọn mà OnOpen thật sự đưa ra. Lựa chọn chỉ còn trong
+// OnSelection (đã bị ghi chú bỏ ở OnOpen) thì không tính, dù server vẫn nhận mã đó.
+struct SongJinDoor { int npc = 0; int map = 0; int camp = 0; int selection = 0; };
+// Cổng trong map trận: id là Code trong teleports.xml; server chọn ngẫu nhiên chỗ đưa ra, chỉ khi trận đã mở.
+struct SongJinGate { int id = 0; Point at; int radius = 0; };
+struct SongJinDef {
+    int tier = 0, map = 0;                               // 1 sơ, 2 trung, 3 cao; MapID
+    int min_level = 0, max_level = 0;                    // MinLevel, MaxLevel
+    std::vector<int> days;                               // 1 thứ Hai ... 7 Chủ nhật
+    std::vector<std::pair<int, int>> opens;              // (giờ, phút) trận bắt đầu, giờ máy chủ, tăng dần
+    std::uint64_t register_ms = 0, fight_ms = 0, award_ms = 0;
+    int award_points = 0;                                // điểm thấp nhất trong BattelAward
+    std::vector<SongJinDoor> doors;                      // rỗng: server không có đường báo danh cho bậc này
+    std::map<int, std::vector<Point>> clerks;            // phe -> NPC nhận thưởng (ScriptID 5000), gần khu của phe nào thì thuộc phe đó
+    std::map<int, SongJinGate> gates;                    // phe -> cổng từ khu của phe ra chiến trường
+    std::vector<SongJinFoe> foes;
+};
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -562,9 +596,12 @@ public:
 
     // KiemTheMobile#392. Server không có MiJing.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual std::optional<MiJingDef> mi_jing() const { return {}; }
-
     // KiemTheMobile#394. Server không có BaiHuTang.xml, hoặc không đọc được cửa hay giờ, thì rỗng, không phải lỗi nạp. Bản mặc định rỗng như trên.
     [[nodiscard]] virtual std::optional<BaiHuDef> bai_hu_tang() const { return {}; }
+    // KiemTheMobile#391. Server không có Faction_Battle.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
+    [[nodiscard]] virtual std::optional<FactionBattleDef> faction_battle() const { return {}; }
+    // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.
+    [[nodiscard]] virtual std::vector<SongJinDef> song_jin() const { return {}; }
 };
 
 } // namespace ktmbot::contracts

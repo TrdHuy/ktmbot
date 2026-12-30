@@ -538,7 +538,8 @@ class Xoyo final : public Activity {
             return TickResult::working;
         }
         answered_ = menu_->serial;
-        const auto choice = def_->selections.at(kXoyoEasy);
+        // Server gửi và nhận lựa chọn của script Lua bằng số âm (Lua_NPCDialog.AddSelection), dữ liệu của bot giữ số trong script.
+        const auto choice = -std::int64_t(def_->selections.at(kXoyoEasy));
         if (!menu_->choices.contains(choice)) return refused(io, menu_->text);
         auto packet = io.view.server_state->dialog_reply(io.schema, {menu_->id, actor, {}}, choice, -1);
         if (!packet) return refused(io, "không dựng được gói trả lời hội thoại");
@@ -684,7 +685,7 @@ public:
         const auto why = blocked(io);
         if (why != skipped_) {
             skipped_ = why;
-            if (!why.empty()) std::cout << "xoyo=SKIP reason=" << why << "\n" << std::flush;
+            std::cout << "xoyo=SKIP reason=" << (why.empty() ? "chờ giờ hẹn" : why) << "\n" << std::flush;   // hết bị chặn cũng ghi, để dashboard không giữ lý do cũ
         }
         if (!why.empty()) reason_ = why;
         else if (!outing_.gathering && !outing_.formed && !meeting_until(now)) reason_ = "chờ giờ hẹn";

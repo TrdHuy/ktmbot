@@ -264,6 +264,8 @@ Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max
 - Đồng hồ của một con chạy từ kết quả đòn đầu tiên. Khoảng giữa hai đòn dài hơn 10 giây (bot chết, đi mua, đuổi quái) không tính. Đánh lại đúng con đó
   thì cộng dồn tiếp (đòn trượt vào nó cũng là đang đánh nó, #276), nên nghỉ giữa chừng không làm mới được 2 phút. Tốc độ thì đo lại từ sau khoảng nghỉ.
 - Con hạ xong được ghi vào danh sách mẫu nếu có ít nhất 5 đòn trúng và dài hơn 3 giây. `loss_rate` lấy 10 con gần nhất, cần ít nhất 3 con.
+- Con hạ nhanh hơn thế thì cộng dồn, đủ 5 đòn và hơn 3 giây mới thành một mẫu. Đòn cuối không tính, vì thường thừa sát thương và làm số đo thấp giả. Trước đó bot mạnh
+  không bao giờ có số đo nên không đi Bí Cảnh (QA 175, 30/12/2026: hạ 126 con vẫn báo "chưa đo được sức đánh"). Con chết vì đạn, độc của đòn trước hoặc không rõ đòn nào cũng được tính. Con chết trong một hai đòn vẫn không cho số đo.
 - `power_mark` đổi (lên cấp, đổi đồ, cường hóa, học chiêu) hoặc `hunt_skill_order` đổi thì xóa danh sách mẫu, đồng hồ và các lần từ chối.
 
 **Trước khi đánh.** `kill_need_ms(máu, loss_rate)` rồi `may_start`.
@@ -289,6 +291,9 @@ Ngoài phạm vi: Hải Tặc (`HuntGoal::special`) vẫn theo `pirate_fight_max
 - Ba con liền nhau như vậy, giữa chừng không hạ được con nào, thì từ chối cả loại. Lần đánh thử sau đó lại dừng sớm.
 - Trùm, loại chưa hạ được con nào, hoặc chỉ mới hạ nốt một con còn ít máu: vẫn dừng sau khoảng 20 giây.
 - `power_mark` hoặc mốc đổi thì quên các bằng chứng này.
+- **Hết nội lực thì không phải xui** (KiemTheMobile#421). Mọi chiêu phái đều thiếu nội lực, chỉ còn đòn thường, mà kết quả là `healing` (máu không giảm): rời chỗ ngay,
+  khoảng 20 giây, không chờ hết mốc. Dùng cách rời chỗ của mục "Quái chắn đòn": sang bãi khác, hết bãi thì `rest`, 2 phút sau quay lại, lúc đó nội lực đã hồi.
+  Không tính là quái quá sức. Đòn thường vẫn làm máu quái giảm thì đánh tiếp. Log `main-hunt=SPENT`, các trường như `main-hunt=STUCK`.
 
 **`power_mark` không đổi vì thứ tạm thời.** Server gửi phần cộng cấp chiêu là một số chung, gộp cả đồ, ngựa đang cưỡi và buff (`SkillData.BonusLevel`). Hunter lấy
 số nhỏ nhất đã thấy khi mặc đúng bộ đồ đang mặc làm phần của đồ, nên lên xuống ngựa hay có buff không làm bot tưởng mình mạnh lên (QA 175, 27/12/2026: lặp 119 lần
@@ -544,6 +549,9 @@ nên lọt vào tầm của nó; hai bot chết 32 lần. Quái nhiệm vụ 213
   bãi chỉ bị bỏ một lần trong 5 phút, nên không chạy qua chạy lại. Hết bãi thì đánh tiếp.
 - Tinh Anh, Thủ Lĩnh (loại 1, 2) sinh ra ngay trong bãi khi giết quái thường (`EliteMonsterManager.cs`), không có trong config: vẫn theo mục
   "Quái chắn đòn", tức là chỉ dời khi nó chắn đủ `hunt_blocked_limit` đòn.
+- Farm (`HuntGoal::area`) chỉ có một bãi, bãi khác do hoạt động train chọn. Đang ở bãi (tính thêm tầm chiêu) mà lọt vào tầm một con loại 3–7: thôi mục tiêu, log
+  `main-hunt=AREA-LOST ... threat=<mã> actor=<id>`, `tick` trả `idle`, để train sang bãi khác. Vì sao: vòng sáng 78 của hải tặc trừ 65 nội lực mỗi nửa giây trong
+  tầm 520, món ăn cấp 50 chỉ hồi 45 (QA 175, 30/12/2026, KiemTheMobile#421).
 - `HuntGoal::special` (mục tiêu chính là loại đó) thì không tránh gì.
 - Không có đường tới bãi an toàn nào: log `main-hunt=AVOID-OFF map= reason= for-ms= task=` rồi săn như thường trong 5 phút.
 - Log `main-hunt=AVOID monster=<mã quái tự đánh> actor=<0: theo config, khác 0: đang thấy> map= distance=<cách bãi bỏ> skip-x= skip-y=
@@ -568,6 +576,35 @@ config server thật.
 - `dismount` không gửi được: không gửi chiêu server chắc chắn từ chối, thử lại nhịp sau.
 
 Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_combat_mount`).
+
+## Đánh người (contract KiemTheMobile#390, #391)
+
+Chưa cài đặt. Contract: `Duelist` trong `ports.hpp`, `contract/duel.hpp`.
+
+**Hunter không bao giờ đánh người.** Chỉ `Duelist` làm được, và chỉ trong trận do server mở: Tống Kim, thi đấu môn phái. Mặc định khi không chắc là không đánh.
+
+- **Trước mỗi gói ra chiêu** phải gọi `may_strike` với trạng thái lúc đó. Chỉ `Strike::yes` mới gửi. Không có đường nào khác gửi chiêu vào người.
+- **Nguồn dữ liệu:** chế độ PK và phe của mình, của người khác lấy từ thẻ 10, 51 của World (gói vào map và gói 151 `RoleID:PKMode:Camp`); phe của quái từ thẻ 12. Trận đang mở theo gói 50063
+  do chính Duelist nghe. Map của trận từ config server. Không dựa vào tên map, tên người, cấp, bang hội, hay danh sách nào.
+- **Phép ngắn hạn:** hoạt động giao lại `DuelGoal` ở mỗi nhịp còn được đánh. Ngừng giao quá `kDuelLeaseMs` là hết phép. Vì vậy tắt công tắc, người lái, bộ não đổi việc đều ngừng đánh mà không cần ai gọi `stop`.
+- **Hết phép ngay** khi: `stop()`, 50063 State 0, có 162 hoặc 123 đổi map, mình ngã, `yield_control(true)`, mất kết nối. Đang đuổi theo ai thì bỏ đuổi.
+- **Chọn người đánh:** gần nhất trong số `may_strike` cho phép, người trước quái khi cách ngang nhau, trong `leash` quanh `hold`. Chiêu, tầm, hồi chiêu, nội lực theo đúng luật của Hunter khi đánh quái
+  (`attack_skills`, `cast_shortage`, tốc đánh). Đang cưỡi thì xuống như Hunter.
+- **Không trả đũa:** bị đánh ở ngoài trận không phải lý do để đánh người.
+
+**Về hòa bình.** Server tự trả về hòa bình khi vào thành, thôn, môn phái và khi đăng nhập, nhưng quên khi rời Tống Kim ra map khác (`KPlayer_Events.cs:847-907`). Vì vậy `settle`:
+
+- `peace_due` đúng thì gửi gói 151 `<role>:0`, ý định `duel.peace`, tối đa `kPeaceTries` lần cho mỗi lần đổi map, cách nhau `kPeaceRetryMs`. Xong khi 151 của mình báo chế độ 0.
+- Trong lúc đó bộ não chỉ cho Sống sót và đi lại, không cho Hunter hay Duelist đánh. Hết số lần thì báo lý do ở `status().reason`, bot về thành là server trả.
+- Chỉ đụng tới chế độ 5 mà phiên này đã thấy ở map trận (`MapInfo::type` là `battle`, `factionbattle`): sự kiện khác cũng dùng chế độ 5, và lúc báo danh server
+  đặt chế độ trước khi đổi map. Chế độ khác là người điều khiển chọn, để yên. Trong map trận mà chưa nghe 50063 thì không xin về, cũng không đánh.
+- Bot vào lại game: `duel.peace`, `duel.cast` còn mở thì đối chiếu bằng trạng thái server lúc đó, không gửi lại.
+
+Log: `duel=OPEN event= map= camp=`, `duel=CAST target= kind=person|monster skill=`, `duel=KILL`, `duel=HOLD reason=<Strike>` (chỉ ghi khi lý do đổi), `duel=PEACE try=`, `duel=CLOSED reason=`.
+
+**Tiêu chí xong:** `tests/duel_criteria_test.cpp` sau cờ `KTMBOT_SONG_JIN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với World và cổng giả: mỗi cách ra khỏi trận ở trên, dù người phe kia vẫn đứng
+cạnh, không còn gói ra chiêu nào; ngừng giao phép thì ngừng đánh; ở ngoài trận có người chế độ 5 đứng cạnh cũng không đánh; người cùng phe đứng gần hơn thì bỏ qua; còn chế độ 5 ở ngoài trận thì đúng một
+gói 151 trong `kPeaceRetryMs`.
 
 ## Contract dùng
 
@@ -605,3 +642,19 @@ Hunter không trả `reload` ở bất kỳ nhánh nào (`TickResult` không cò
 | Sau ack 2 không có chặng đồng bộ nào đi được | `TickResult::reload` để lấy vị trí từ server | Bỏ mục tiêu đó, chọn mục tiêu khác ở nhịp sau, log `main-hunt=RETARGET actor= reason=no-resync-leg` | như trên |
 
 Tiêu chí xong: `tests/in_game_criteria_test.cpp` (CTest `module_gameplay_combat_in_game_criteria`, chạy luôn; PR cài đặt `feat/luon-trong-game` đã bỏ cờ `KTMBOT_IN_GAME_CRITERIA`): ack 7 và ack 0 không dừng săn, Hunter đánh tiếp.
+
+## Ô chính trên thanh kỹ năng (contract KiemTheMobile#414)
+
+Ca thật 30/12/2026: `ktb01d764f1` để Khốn Hổ Vân Tiếu (199, dữ liệu ghi "Chủ động hỗ trợ chiến đấu", hồi 3 giây) ở ô 1, còn Khai Thiên
+Thức (194, không hồi, ra nhiều nhất) ở ô 2. Lý do: `fill_skill_bar` xếp theo lúc học và không bao giờ dời ô.
+
+- Ô 1 là `main_slot_skill`: chiêu tấn công cấp cao nhất không có hồi chiêu. Thời gian hồi lấy từ server, không có danh sách chiêu.
+  Thứ tự cố định theo `attack_skills`, không theo số đo sát thương (`hunt_skill_order`), để ô chính không nhảy qua lại giữa trận.
+- `set_main_slot` đổi chỗ hai chiêu, không xóa chiêu nào. Thanh đầy mà chưa có chiêu đó thì giữ nguyên. Ô 1 là chiêu không phải
+  chiêu tấn công của bot (người chơi tự đặt, như #336) thì cũng giữ nguyên.
+- Chỉ làm khi `skill_bar_auto` bật, trước `pin_skill_bar`. Vì vậy muốn ô 1 là chiêu khác thì đặt `skill_bar`, bot không đè.
+- Người đang điều khiển thì không gửi, như cũ. Người đặt một chiêu tấn công khác của bot vào ô 1 mà không đặt `skill_bar` thì bot xếp
+  lại khi nhận quyền.
+- Gói 45002 và luật mỗi nội dung gửi một lần không đổi.
+
+Tiêu chí xong: `tests/main_slot_criteria_test.cpp`, và chạy thật: tám bot bỏ hết `skill_bar` mà ô 1 vẫn là chiêu đánh liên tục.

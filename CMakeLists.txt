@@ -31,6 +31,10 @@ target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC 
 include(CTest)
 # Tiêu chí xong của contract Du Long Các (KiemTheMobile#389, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_YOU_LONG_CRITERIA "Build ca tiêu chí của contract Du Long Các" OFF)
+# Tiêu chí của contract đánh người và Tống Kim (KiemTheMobile#390, combat/AGENTS.md, activities/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_SONG_JIN_CRITERIA "Build ca tiêu chí của contract đánh người và Tống Kim" OFF)
+# Tiêu chí của contract Thi đấu môn phái (KiemTheMobile#391, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_FACTION_BATTLE_CRITERIA "Build ca tiêu chí của contract Thi đấu môn phái" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
@@ -40,8 +44,6 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
-# Tiêu chí xong của contract nhận quà hằng ngày (KiemTheMobile#386, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
-option(KTMBOT_GIFT_CRITERIA "Build test tiêu chí của contract nhận quà hằng ngày" OFF)
 # Tiêu chí xong của contract Bạch Hổ Đường (KiemTheMobile#394, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_BAI_HU_TANG_CRITERIA "Build test tiêu chí của contract Bạch Hổ Đường" OFF)
 # Tiêu chí xong của contract Bí Cảnh (KiemTheMobile#392, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
@@ -77,6 +79,11 @@ if(BUILD_TESTING)
   add_test(NAME dashboard_https COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_https_test.py")
   # Trang tải bản client (KiemTheMobile#312): lệnh đăng/ngừng dùng/ghim với SDK giả, API tải APK, mã QR.
   add_test(NAME client_release COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/client_release_test.py")
+  add_test(NAME web_client COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web_client_test.py")
+  # Trang /videos: video các lượt quay bot (KiemTheMobile#366).
+  add_test(NAME dashboard_videos COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/videos_test.py")
+  # Trang /agents: ghép PR, ticket, phiên; bảng tin và hook; chỉ thiết bị của Owner được ra lệnh.
+  add_test(NAME dashboard_agents COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/agents_test.py")
   # Đọc log worker theo định dạng hiện tại (main-hunt=HIT skill=, main-route=PLAN, behavior-config=...), mẫu log thật.
   add_test(NAME worker_log COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_log_test.py")
   # Contract config hành vi (config/README.md): schema đúng tập con đã chốt, không có giá trị mặc định.

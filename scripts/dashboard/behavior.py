@@ -231,6 +231,98 @@ def farming(was, text):
     return None
 
 
+# Hoạt động có công tắc riêng và tự ghi vì sao chưa đi (KiemTheMobile#386): id -> (tên trong log, tên cho người đọc). Khóa bật tắt là
+# activity_<id>; worker chưa có khóa đó thì không hiện. Thêm hoạt động mới chỉ cần thêm một dòng.
+ACTIVITIES = {'xoyo': ('xoyo', 'Tiêu Dao Cốc'), 'you_long': ('you-long', 'Du Long Các'), 'song_jin': ('song-jin', 'Tống Kim'),
+              'faction_battle': ('faction-battle', 'Thi đấu môn phái'), 'mi_jing': ('mi_jing', 'Bí Cảnh'),
+              'bai_hu_tang': ('bai_hu_tang', 'Bạch Hổ Đường')}
+ACTIVITY_TAGS = {tag: name for name, (tag, _) in ACTIVITIES.items()}
+ACTIVITY_NOTE = re.compile(f"({'|'.join(ACTIVITY_TAGS)})=([A-Z]+)(?: (.*))?$")
+ACTIVITY_STEPS = {'SEEK': 'đang đi báo danh, lập đội', 'SQUAD': 'đã có đội, chờ vào', 'REGISTER': 'đã báo danh, chờ vào', 'ENTER': 'đang tham gia'}
+ACTIVITY_CODES = {'not-enough-people': 'không gom đủ người', 'too-few': 'đội không còn đủ người', 'nobody-starts': 'trưởng nhóm không báo danh',
+                  'nobody-leads': 'không ai nhận làm trưởng nhóm', 'nobody-has-ticket': 'cả đội không ai có vé', 'team-gone': 'đội đã tan',
+                  'cannot-hand-over': 'không chuyển được trưởng nhóm', 'refused': 'server từ chối', 'npc-silent': 'NPC không trả lời',
+                  'switched-off': 'đã chuyển sang việc khác', 'too-late': 'tới muộn, hết giờ báo danh'}
+# Chỉ đúng trong vài giây đầu sau khi vào game. Khi có giờ server mà không còn gì vướng thì worker không ghi thêm dòng nào,
+# nên giữ câu này lại sẽ thành câu sai.
+ACTIVITY_PASSING = ('chờ giờ máy chủ', 'chưa nhận config hành vi hoặc trạng thái server')
+
+
+def chose(notes, activity):
+    """Bộ não vừa đổi sang hoạt động activity: việc cũ thôi là "đang làm", lý do chưa đi của việc mới không còn đúng."""
+    kept = {k: v for k, v in notes.items() if k == activity or not v['doing']}
+    if activity in ACTIVITIES and not kept.get(activity, {}).get('doing'):
+        kept[activity] = {'text': 'đang làm', 'doing': True}
+    return kept
+
+
+def noted(notes, line, chosen):
+    """{id hoạt động: {text, doing}} sau một dòng log của hoạt động đó; doing là đang làm, không thì text là lý do chưa đi. chosen: việc đang chọn."""
+    match = ACTIVITY_NOTE.match(line)
+    if not match:
+        return notes
+    who, what, rest = ACTIVITY_TAGS[match[1]], match[2], match[3] or ''
+    left = {k: v for k, v in notes.items() if k != who}
+    why = re.search(r'(?:^| )(?:reason|text)=(.*)', rest)
+    why = why[1].strip() if why else ''
+    if what in ACTIVITY_STEPS:
+        return {**left, who: {'text': ACTIVITY_STEPS[what], 'doing': True}}
+    if what in ('END', 'LEAVE'):
+        return {**left, who: {'text': 'vừa xong một lượt', 'doing': True}} if chosen == who else left
+    if what == 'DISBAND':
+        code = why.partition(' size=')[0]
+        if code == 'refused' and who in notes and not notes[who]['doing']:
+            return notes   # dòng REFUSED ngay trước đã có nguyên văn câu của server
+        return {**left, who: {'text': 'bỏ chuyến vừa rồi: ' + ACTIVITY_CODES.get(code, code), 'doing': False}}
+    if what in ('SKIP', 'WAIT', 'REFUSED', 'FAIL'):
+        if why in ACTIVITY_PASSING:
+            return left
+        if what == 'SKIP' and why == 'refused' and who in notes and not notes[who]['doing']:
+            return notes
+        why = ACTIVITY_CODES.get(why, why) or 'không rõ lý do'
+        return {**left, who: {'text': {'REFUSED': 'server từ chối: ', 'FAIL': 'lỗi: '}.get(what, '') + why, 'doing': False}}
+    return notes
+
+
+def activity_notes(notes, running):
+    """[{id, name, state, text}] cho dashboard. state: doing đang làm, waiting có lý do chưa đi, ready đang bật mà worker không báo vướng gì,
+    off đang tắt. running là values_json của behavior_running: {khóa: {value, origin}}."""
+    rows = []
+    for who, (_, name) in ACTIVITIES.items():
+        switch = running.get('activity_' + who)
+        if not switch:
+            continue
+        note = notes.get(who)
+        if note and note['doing']:
+            state = 'doing'
+        elif switch.get('value') is False:
+            state, note = 'off', None
+        else:
+            state = 'waiting' if note else 'ready'
+        rows.append({'id': who, 'name': name, 'state': state, 'text': note['text'] if note else None})
+    return rows
+
+
+GIFT = re.compile(r'gift=STATE page=(\w+) claimed=(\d+) total=(\d+) wait=(\w+) next_ms=(\d+)(?: free=(-?\d+) need=(\d+))?')
+GIFT_PAGES = {'online': 'Quà online', 'login': 'Quà đăng nhập', 'total': 'Quà tích lũy ngày đăng nhập', 'level': 'Quà thăng cấp'}
+GIFT_WAITS = {'time': 'chưa tới mốc kế', 'bag': 'chờ túi có đủ ô trống', 'refused': 'server từ chối, thử lại khi sang ngày',
+              'silent': 'server không trả lời, thử lại khi sang ngày', 'closed': 'trang đang đóng'}
+
+
+def gifts(was, line, at):
+    """Quà hằng ngày theo trang (KiemTheMobile#386): {trang: {text, until}} sau một dòng gift=STATE; until là lúc mốc kế mở (ms), None khi không biết giờ."""
+    match = GIFT.match(line)
+    if not match or match[1] not in GIFT_PAGES:
+        return was
+    page, claimed, total, wait, left, free, need = match.groups()
+    known = f'{GIFT_PAGES[page]} {claimed}/{total}' if total != '0' else GIFT_PAGES[page]
+    why = 'đã nhận hết' if wait == 'none' and claimed == total else 'đang nhận' if wait == 'none' else GIFT_WAITS.get(wait, wait)
+    if free is not None:
+        why += f' (còn {free} ô, cần {need})'
+    until = at + int(left) if wait == 'time' and int(left) else None
+    return {**(was or {}), page: {'text': known + (': ' if wait != 'time' else ', ') + why, 'name': known, 'until': until}}
+
+
 def craft_state(before, line):
     """Điểm, cấp nghề và lý do đang chờ của bot, từ các dòng craft= của worker (KiemTheMobile#331); trả before khi dòng không nói gì mới."""
     v = dict(part.split('=', 1) for part in line.split() if '=' in part)

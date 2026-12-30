@@ -143,6 +143,25 @@ public:
     [[nodiscard]] virtual bool needs_foot(const GameIo& io) const { (void)io; return false; }
 };
 
+// KiemTheMobile#390, #391: đánh người chơi khác. Luật an toàn: src/gameplay/combat/AGENTS.md, mục "Đánh người". Hunter không bao giờ đánh
+// người; chỉ Duelist làm được, và chỉ trong trận do server mở (Tống Kim, thi đấu môn phái).
+// Một lần giao việc cũng là phép đánh: hết until_ms thì hết phép. Hoạt động phải giao lại ở mỗi nhịp còn được đánh; ngừng giao (bị tắt, người
+// lái, bộ não chọn việc khác) thì phép tự hết. until_ms không được quá now_ms + kDuelLeaseMs.
+// event: mã sự kiện của gói 50063 (20 Tống Kim, 21 thi đấu môn phái). map: map của trận, đọc từ config server.
+// hold, leash: chỉ đuổi trong leash quanh hold; leash 0 là không giới hạn. Không thấy ai đánh được thì đi về hold.
+inline constexpr std::uint64_t kDuelLeaseMs = 2000;
+struct DuelGoal { int event = 0; int map = 0; std::uint64_t until_ms = 0; contracts::Point hold; int leash = 0; std::string why; };
+class Duelist : public Capability {
+public:
+    // Đánh đối phương gần nhất: người và quái phe kia. false (lý do ở status().reason): thiếu event, map, hoặc until_ms quá xa.
+    virtual bool fight(const DuelGoal& goal) = 0;
+    // Bỏ phép ngay, không ra đòn mới. Đòn đã gửi vẫn đóng ý định như thường.
+    virtual void stop() = 0;
+    // Bộ não gọi ở mọi nhịp, kể cả khi mọi hoạt động tắt. true: đang ở ngoài trận mà server còn để chế độ chiến trường; Duelist lo xin về hòa
+    // bình (combat::peace_due) và bộ não không cho đánh gì tới khi false.
+    virtual bool settle(GameIo& io) { (void)io; return false; }
+};
+
 // Contract thú cưỡi (KiemTheMobile#287, src/gameplay/mount/AGENTS.md). Chủ duy nhất của trạng thái cưỡi: chỉ Rider gửi 50046.
 // ground: đang đứng dưới đất. mounted: đang cưỡi, server cho xuống ngay. locked: đang cưỡi, chưa đủ 15 giây từ lần đổi trước
 // (hoặc vừa bị từ chối). changing: đã gửi lệnh, đang chờ server.

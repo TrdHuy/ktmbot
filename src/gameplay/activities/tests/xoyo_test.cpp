@@ -167,7 +167,8 @@ struct Rig {
     }
     void dialog(std::vector<I> choices, const std::string& words = "Tiêu Dao Cốc") {
         s::Object options;
-        for (auto ch : choices) options.push_back({int(ch), {std::string("lựa chọn")}});
+        for (auto ch : choices) options.push_back({int(-ch),   // lựa chọn của Lua đi số âm (Lua_NPCDialog.AddSelection)
+                                                   {std::string("lựa chọn")}});
         auto body = s::encode_message(sch, "g2_c_lua_npcdialog", {{1, {I(50 + I(sent.size()))}}, {2, {I(kActor)}}, {3, {words}}, {4, {options}}});
         check(body.has_value(), "mã hóa 50005");
         feed(50005, *body);
@@ -247,7 +248,7 @@ struct Rig {
         ask(people);
         dialog({kChoice, 8, 9});
         (void)tick(3);
-        check(sent.back() == 50006 && last_choice() == kChoice, "chọn độ dễ");
+        check(sent.back() == 50006 && last_choice() == -kChoice, "chọn độ dễ");
     }
 };
 

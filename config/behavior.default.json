@@ -1,5 +1,5 @@
 {
-  "activity_order": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb"],
+  "activity_order": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb", "faction_battle"],
   "activity_main_quest": true,
   "quest_max_completed": 0,
   "activity_army": false,
@@ -40,6 +40,9 @@
   "mi_jing_party_wait_ms": 600000,
   "activity_bai_hu_tang": false,
   "bai_hu_tang_stronger_percent": 20,
+  "activity_song_jin": false,
+  "song_jin_per_day": 1,
+  "activity_faction_battle": false,
   "build_faction": 0,
   "build_branch": 0,
   "build_branch_auto": "role_id",

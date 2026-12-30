@@ -1,0 +1,15 @@
+# Sửa đường dẫn rồi chép vào ~/.config/systemd/user/ cùng ktmbot-web-client.timer
+[Unit]
+Description=ktmbot: tự đưa bản client web mới của ktmcli lên trang xem (KiemTheMobile#375)
+
+[Service]
+Type=oneshot
+ExecStart=%h/ktmbot/scripts/dashboard/tu-len-web.sh %h/ktmbot-dashboard/tu-len-web.json
+Nice=19
+CPUWeight=20
+# Gồm lúc chờ hàng đợi việc nặng.
+TimeoutStartSec=4h
+MemoryMax=2G
+MemorySwapMax=0
+# 75: hoãn tới lượt sau, không phải lỗi của service.
+SuccessExitStatus=75

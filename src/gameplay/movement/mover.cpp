@@ -897,6 +897,10 @@ class GridMover final : public Mover {
         std::cout<<"main-step=QUEUED "<<label("portal")<<"\n"<<std::flush;
         return TickResult::working;
     }
+    void remember_place(const GameIo& io){
+        const auto& role=io.view.server_state->character.role;
+        map_=int(role.number(12));level_=int(role.number(5));generation_=io.view.session.connection_generation;
+    }
 public:
     GridMover(std::shared_ptr<const contracts::GameData> data,Ports ports):data_(data),grids_(data),ports_(ports){
         if(!data){reason_="main quest requires loaded game data";failed_=true;}
@@ -939,10 +943,7 @@ public:
             return io.now_ms>=c.second.until;});
         if(closed_.empty())closed_why_.clear();
         std::erase_if(held_,[&](const auto& h){return io.now_ms>=h.second;});
-        if(io.view.fresh_for(io.view.session)){
-            map_=int(io.view.server_state->character.role.number(12));level_=int(io.view.server_state->character.role.number(5));
-            generation_=io.view.session.connection_generation;
-        }
+        if(io.view.fresh_for(io.view.session))remember_place(io);
         if((walk_||pending_||goal_||travel_)&&role_dead(io.view))return on_death(io);
         if(travel_)return tick_travel(io);
         if(walk_)return tick_walk(io);
@@ -957,6 +958,9 @@ public:
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         const int cmd=frame.command;
+        // Server vừa chuyển bot sang map khác, kể cả khi không phải Mover đang đi (hoạt động đưa vào phụ bản): nhớ ngay. Chờ tới nhịp
+        // tick thì go() trong map mới còn so với map cũ, từ chối, và không ai tick nữa (KiemTheMobile#387, #389).
+        if(cmd==123&&ev.map_reply&&ev.map_reply->transfer&&io.view.server_state)remember_place(io);
         // Server kéo về giữa đường (161 của chính role, ForceChangePosNotifySelfOnly): ktmcore đã ghi vị trí vào role.
         if(cmd==161&&ev.relocation&&walk_&&ev.relocation->id==io.view.session.role_id&&
            contracts::same_authority(walk_->request.session,io.view.session))corrected_=cmd;
