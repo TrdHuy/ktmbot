@@ -538,7 +538,8 @@ class Xoyo final : public Activity {
             return TickResult::working;
         }
         answered_ = menu_->serial;
-        const auto choice = def_->selections.at(kXoyoEasy);
+        // Server gửi và nhận lựa chọn của script Lua bằng số âm (Lua_NPCDialog.AddSelection), dữ liệu của bot giữ số trong script.
+        const auto choice = -std::int64_t(def_->selections.at(kXoyoEasy));
         if (!menu_->choices.contains(choice)) return refused(io, menu_->text);
         auto packet = io.view.server_state->dialog_reply(io.schema, {menu_->id, actor, {}}, choice, -1);
         if (!packet) return refused(io, "không dựng được gói trả lời hội thoại");
