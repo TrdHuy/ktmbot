@@ -328,9 +328,11 @@ public:
         const auto now = io.now_ms;
         if (now < idle_until_) return false;
         if (spot_ || now < checked_until_) return true;
-        // Phụ bản, chiến trường: không có đường tự đi ra. Chưa biết gì về bãi ngoài kia nên không nghỉ kIdleMs, server đưa ra rồi thì xét ngay.
-        if (sealed(around(io).map)) return false;
-        if (!choose(io)) { idle(now); return false; }
+        if (!choose(io)) {
+            // Phụ bản, chiến trường: không có đường tự đi ra nên chưa biết gì về bãi ngoài kia. Không nghỉ kIdleMs, server đưa ra rồi thì xét ngay.
+            if (!sealed(around(io).map)) idle(now);
+            return false;
+        }
         checked_until_ = now + kIdleMs;
         return true;
     }
