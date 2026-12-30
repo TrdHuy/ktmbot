@@ -225,6 +225,15 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 - Đang trong lượt (kể cả đứng ở khu chờ) thì không chọn hoạt động khác, không cho Outfitter lượt.
   Sống sót, nhặt đồ vẫn chen được, trừ lúc hoạt động đang chờ server trả lời. Trong ải và khu chờ thì từ chối mọi lần đi mua, vì không có đường ra tiệm.
 
+## Đánh người, Tống Kim (contract KiemTheMobile#390)
+
+Chưa cài đặt. Luật ở `combat/AGENTS.md` ("Đánh người") và `activities/AGENTS.md` ("Tống Kim"). Phần của bộ não:
+
+- Dựng đúng một `Duelist`, chuyển config, gói, mất kết nối cho nó như Hunter. `yield_control(true)`, `region_entered`, `socket_closed` thì gọi `stop()`.
+- Mỗi nhịp gọi `settle(io)` trước khi chọn hoạt động, kể cả khi mọi hoạt động tắt. True thì chỉ Sống sót và Mover được chạy.
+- Chỉ hoạt động đang được chọn mới được giao phép đánh. Không module nào khác cầm `Duelist`.
+- Dựng `activities::make_song_jin`. Trả lời 162 và giữ hoạt động suốt trận như Tiêu Dao Cốc. Trong trận không cho Outfitter, Crafter, nhặt đồ, theo đội trưởng được chạy.
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.

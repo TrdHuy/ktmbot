@@ -212,6 +212,55 @@ Cài đặt ghi thêm: `xoyo=DISBAND reason= size=` (bỏ chuyến), `xoyo=MAP-R
 
 Kiểm trên server: một đội 6 bot vào độ dễ, qua ít nhất một ải, một người chết rồi vào lại ải sau, ra về map 341. So máu, uy danh từng ải với bảng của `XoYo.xml`.
 
+## Tống Kim (contract KiemTheMobile#390)
+
+Chưa cài đặt. Hoạt động id `song_jin`, mặc định tắt (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
+
+**Server đang thiếu cửa cho cấp dưới 90:** hội thoại của Triệu Nguyên Tịnh và Hoàn Nhan Long Húc chỉ còn đưa ra bậc trung. Bot chỉ bấm lựa chọn có trong hội thoại, nên bot cấp 57–60 chưa đi được, lý do
+"server không có chỗ báo danh cho cấp này". Server mở lại lựa chọn 1 ở hai NPC là bot tự đi được, không phải sửa bot.
+
+### Khi nào đi
+
+`ready` đúng khi đủ, thiếu điều nào thì `status().reason` nói điều đó:
+
+1. `song_jin_tier` của cấp mình có, và có ít nhất một cửa (`doors`) ở map đi tới được. Đã có môn phái.
+2. Đang trong `song_jin_slot` theo giờ máy chủ, hoặc đang ở trong trận.
+3. Hôm nay chưa đủ `song_jin_per_day` trận. Tính một trận khi đã vào map trận. Trận này chưa bị từ chối.
+4. Túi trống ít nhất `kSongJinBagSlots` ô. Thiếu thì chờ Outfitter bán đồ, không tự bỏ món nào.
+
+`meeting(io)` đúng khi `ready` đúng. Hẹn khác đang chạy thì để nó xong. **Tắt thì `ready`, `meeting`, `unfinished` đều sai**, trừ lúc còn ở map trận để rời ra; không giữ chỗ, không chặn việc khác.
+
+### Vào, đánh, ra
+
+- **Báo danh:** tới NPC của phe `song_jin_side`, đứng trong 100, mở hội thoại, bấm lựa chọn của cửa đó khi hội thoại có nó. Không được đưa vào trong `reply_ms` thì sang NPC phe kia một lần. Vẫn không được thì thôi trận này.
+- **Đổi map:** lần đưa vào và đưa ra do server làm (162). Hoạt động trả lời 123 như Tiêu Dao Cốc; dịch chuyển trong cùng map (qua cổng, sống lại) thì chỉ có gói đổi vị trí.
+- **Đang chờ** (`waiting`): đứng yên trong khu của phe, không giao phép đánh.
+- **Đang đánh** (`fighting`): ra cổng của phe, rồi giao `DuelGoal` mỗi nhịp. Điểm dưới `award_points` và tướng phe mình đã ra thì `hold` là chỗ tướng gần nhất còn sống, `leash` là `kSongJinGuardRange`. Còn lại thì `hold`
+  là chỗ quái phe kia gần nhất, `leash` 0.
+- **`over` hoặc `unknown`:** gọi `stop()` ngay. Server vẫn để chế độ chiến trường trong 15 phút nhận thưởng, nhưng bot không đánh ai nữa.
+- **Ngã:** Sống sót bấm về như ở map thường; server cho sống lại trong khu của phe. Sống rồi thì ra cổng lại. Không giới hạn số lần, không coi là thua.
+- **Hết trận:** điểm từ `award_points` trở lên thì tới NPC nhận thưởng của phe, chọn "Nhận Thưởng", rồi chọn rời trận. Dưới mức thì rời luôn. Server hỏi lại bằng hộp xác nhận thì đồng ý.
+- **Tắt giữa trận:** `stop()` ngay, rời trận bằng NPC, không chờ thưởng.
+- **Rớt mạng:** không tự vào lại, coi như xong trận. Người vận hành bật lại thì server đưa bot về thành ở chế độ hòa bình.
+- Trong trận không hoạt động nào khác được chọn, không đi mua đồ, không nhặt đồ ở xa.
+- `memory()` giữ: ngày máy chủ, số trận đã vào hôm nay. Có số phiên bản ở đầu.
+
+**Va chạm giờ hẹn:** một trận từ phút 50 tới khoảng phút 50 của giờ sau, đè Hải Tặc (07–17), Tiêu Dao Cốc (15–25), hạ trùm (37–47).
+
+**`GameData::song_jin()`** đọc mọi `Config/KT_Battle/Battle_SongJin_{Low,Mid,High}.xml` (tên file nằm trong mã server) thành tier 1, 2, 3; cửa đọc từ script của NPC, như `travel::event_entry`: lời gọi
+`Player.JoinSongJinBattle(npc, player, "TONG"|"KIM", <tier>)` ở nhánh của lựa chọn mà `OnOpen` có thêm vào ở ít nhất một trạng thái của trận.
+
+Log: `song-jin=SKIP reason=` (khi lý do đổi), `song-jin=REGISTER camp= tier=`, `song-jin=REFUSED camp= text=`, `song-jin=ENTER camp= round=`, `song-jin=PHASE`, `song-jin=GUARD monster=`, `song-jin=SCORE`, `song-jin=AWARD score=`, `song-jin=LEAVE reason=`.
+
+### Tiêu chí xong
+
+`tests/song_jin_criteria_test.cpp` sau cờ `KTMBOT_SONG_JIN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo danh và không gói nào được gửi; hết
+trận thì `stop()` trước mọi việc khác; tắt giữa trận thì không giao phép nữa; config có cửa bậc 1 thì đọc ra cửa đó, còn lựa chọn chỉ nằm trong `OnSelection` thì không.
+
+### Để sau
+
+Xin rương bình trong trận; đánh theo nhóm; tranh Nguyên Soái; bảng hạng (50064); tiệm trang bị Tống Kim.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

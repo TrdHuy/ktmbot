@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 21,
+  "x-version": 22,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -11,6 +11,7 @@
     {"id": "nghia_quan", "label": "Nghĩa Quân"},
     {"id": "hai_tac", "label": "Hải Tặc"},
     {"id": "tieu_dao", "label": "Tiêu Dao Cốc"},
+    {"id": "chien_truong", "label": "Chiến trường: đánh người chơi khác"},
     {"id": "phat_trien", "label": "Phát triển nhân vật: phái, nhánh, điểm"},
     {"id": "ky_nang", "label": "Chọn kỹ năng"},
     {"id": "thuc_an", "label": "Thức ăn"},
@@ -216,6 +217,16 @@
       "type": "integer", "x-group": "tieu_dao", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
       "x-label": "Chờ đủ người bao lâu",
       "description": "Từ mốc hẹn, bot gom người trong khoảng này. Đủ 6 người thì vào ngay. Hết giờ mà không ai thấy đủ sức dẫn đội thì giải tán, về làm việc khác."
+    },
+    "activity_song_jin": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi Tống Kim",
+      "description": "Bật thì tới giờ báo danh bot vào chiến trường đúng cấp, đánh quái và NGƯỜI CHƠI phe kia, đủ điểm thì nhận thưởng rồi về. Ngoài trận không bao giờ đánh người. Không tốn đồng. Tắt giữa trận thì bot ngừng đánh ngay và rời trận."
+    },
+    "song_jin_per_day": {
+      "type": "integer", "x-group": "chien_truong", "x-kind": "behavior", "minimum": 1, "maximum": 5, "x-unit": "trận",
+      "x-label": "Tống Kim: mỗi ngày mấy trận",
+      "description": "Một trận mất khoảng một giờ và bỏ các giờ hẹn Hải Tặc, Tiêu Dao Cốc, hạ trùm trong giờ đó. Bot đi các trận đầu tiên trong ngày mà nó rảnh."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",
