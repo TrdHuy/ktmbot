@@ -401,10 +401,10 @@ Thêm vào `.claude/settings.local.json` của dự án, cho hai sự kiện `Se
 
 ```json
 {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 5,
-  "command": "python3 -I /đường/dẫn/scripts/dashboard/board.py --config /đường/dẫn/config.json hook"}]}]}}
+  "command": "python3 -I /đường/dẫn/scripts/dashboard/board.py --config /đường/dẫn/config.json hook || true"}]}]}}
 ```
 
-Mỗi thông báo được đưa vào một phiên đúng một lần, ở đầu lượt kế tiếp. Hook lỗi thì phiên vẫn chạy bình thường. Agent dùng `board.py --config … post "nội dung" --hours 4`, `end <số>`, `read`, `rules --list` và `rules "việc đang làm" <mã rule>...`. Tin luôn mang tên phiên đang chạy lệnh.
+Mỗi thông báo được đưa vào một phiên đúng một lần, ở đầu lượt kế tiếp. Hook lỗi thì phiên vẫn chạy bình thường; phải giữ `|| true`, vì thiếu file script thì Python thoát mã 2 và Claude Code sẽ chặn lượt của phiên. Agent dùng `board.py --config … post "nội dung" --hours 4`, `end <số>`, `read`, `rules --list` và `rules "việc đang làm" <mã rule>...`. Tin luôn mang tên phiên đang chạy lệnh.
 
 **Báo về điện thoại**
 
