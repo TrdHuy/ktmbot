@@ -464,6 +464,8 @@ Xin rương bình trong trận; đánh theo nhóm; tranh Nguyên Soái; bảng h
 - **Đổi map:** đưa vào và đưa ra đều do server (162), hoạt động trả lời 123 như Tống Kim.
 - **`waiting`:** đứng yên, không giao phép. Kể cả lúc tìm cờ và lúc người khác đấu.
 - **`fighting`:** giao `DuelGoal` mỗi nhịp, không chỗ giữ, không tầm. Trong đấu loại chỉ hai người của cặp ở chế độ chiến trường, Duelist tự chọn đúng người đó.
+- **Hỗn chiến không thấy ai:** server thả mỗi người một chỗ (`spawns`). `hold` là chỗ thả gần giữa khu nhất, tới nơi 15 giây vẫn vắng thì
+  sang chỗ kế. Đấu tay đôi (đang đứng ngoài khu thả) thì `hold` để trống.
 - **Ngã:** tự bấm về (50011, lựa chọn 1). Hỗn chiến thì đánh tiếp, đấu loại thì server đã cho về hòa bình.
 - **`award`:** `stop()`, tới `kChampionFlagNpc`, bấm `kChampionChoice` nếu hội thoại có, rồi `kAwardChoice`, mỗi cái một lần. Sau đó đứng chờ server đưa ra.
 - **Không tự ra giữa chừng**, kể cả khi tắt công tắc: server đang đặt lại chế độ đánh nhau cho người đã ra ngoài. Tắt thì chỉ thôi đánh, thôi nhận thưởng.
