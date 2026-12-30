@@ -25,4 +25,4 @@
 .grid td .tag{display:table;margin:4px 0 0}.grid td:nth-child(5){overflow-wrap:normal}.grid td button.primary{white-space:nowrap}
 #dialog{width:min(720px,calc(100vw - 24px))}#dialog dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:12px 0}#dialog dt{color:var(--muted)}#dialog dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}#dialog ul{margin:0;padding-left:18px}#dialog a:not(.button){padding:0}
 @media(max-width:760px){.grid{display:table;table-layout:fixed;width:100%}.grid thead{display:table-header-group}.grid tbody{display:table-row-group}.grid tr{display:table-row}.grid th,.grid td{display:table-cell;padding:10px 8px 10px 0;border-bottom:1px solid var(--line)}.grid .wide{display:none}.grid th:first-child{width:31%}.grid th:nth-child(3){width:25%}.grid td:first-child button{white-space:normal;text-align:left}#dialog dl{grid-template-columns:1fr;gap:2px}#dialog dd{margin-bottom:8px}}
-.grid td a{white-space:nowrap}@media(max-width:760px){.grid td{font-size:14px}}
+.grid td a{white-space:nowrap}.grid td:nth-child(2) a{white-space:normal}@media(max-width:760px){.grid td{font-size:14px}}

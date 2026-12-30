@@ -84,6 +84,8 @@ async function approve(p) {
 }
 
 const pullId = p => `pr-${p.repo.split('/')[1]}-${p.number}`;
+// Chữ của agent luôn là chữ thường; chỉ đoạn http(s) thành link bấm được.
+const linked = text => text.split(/(https?:\/\/[^\s)]+)/).map((x, i) => i % 2 ? link(x.replace(/^https?:\/\/[^/]+\//, '…/'), x) : x);
 const refs = rows => rows.flatMap((r, i) => [i ? ', ' : '', link(r.label, r.url)]);
 const ciText = p => p.pending ? 'Đang chạy' : p.red.length ? 'Đỏ: ' + p.red.join(', ') : (CI[p.ci] || ['Không có'])[0].replace('CI đạt', 'Đạt').replace('CI đỏ', 'Đỏ');
 const ciKind = p => (CI[p.ci] || [])[1] || 'muted';
@@ -105,16 +107,16 @@ function approveButton(p) {
 function pullDialog(p) {
   const r = p.report, line = (name, ...value) => [el('dt', {}, name), el('dd', {}, ...value)];
   dialog(`${short(p.repo)} #${p.number}`, el('p', {}, el('b', {}, link(p.title, p.url))), p.warnings.map(w => el('p', {className: 'warn'}, w)),
-    el('dl', {}, line('Cần anh', action(p)), line('Đang chặn', p.blocks.length ? el('ul', {}, p.blocks.map(b => el('li', {}, link(b.label, b.url), ` ${b.text}`, b.agents.length > 0 && ` (${b.agents.join(', ')})`))) : r ? 'Không chặn việc gì' : 'Chưa rõ, chưa có báo cáo'),
+    el('dl', {}, line('Cần anh', linked(action(p))), line('Đang chặn', p.blocks.length ? el('ul', {}, p.blocks.map(b => el('li', {}, link(b.label, b.url), ` ${b.text}`, b.agents.length > 0 && ` (${b.agents.join(', ')})`))) : r ? 'Không chặn việc gì' : 'Chưa rõ, chưa có báo cáo'),
       p.after.length > 0 && line('Duyệt sau', refs(p.after)), line('Agent', agentsOf(p)), p.tickets.length > 0 && line('Ticket', ticketLinks(p.tickets).flatMap((x, i) => i ? [' ', x] : [x])),
       line('CI', el('span', {className: ciKind(p)}, ciText(p)), r?.ci_note && ` · ${r.ci_note}`), p.conflict && line('Xung đột', el('span', {className: 'bad'}, 'Có xung đột với nhánh gốc')),
-      r && [line('Đã làm', r.done), line('Đã kiểm', r.checked), line('Báo cáo', `${r.name}, ${before(r.at)}`)], line('Chờ', ago(p.since))),
+      r && [line('Đã làm', linked(r.done)), line('Đã kiểm', linked(r.checked)), line('Báo cáo', `${r.name}, ${before(r.at)}`)], line('Chờ', ago(p.since))),
     p.own && p.group === 'owner' && el('p', {className: 'muted'}, 'PR này mang tên anh nên GitHub không cho tự approve.'),
     el('div', {className: 'bar end'}, link('Mở GitHub', p.url, {className: 'button'}), approveButton(p)));
 }
 const PULLS = [
   {name: 'PR', keep: true, cell: p => [el('button', {className: 'link', onclick: () => pullDialog(p)}, `${short(p.repo)} #${p.number}`), p.contract && tag('Contract', 'warn')]},
-  {name: 'Cần anh làm gì', keep: true, cell: p => [el('div', {}, action(p)), !p.report ? el('div', {className: 'muted'}, p.title, el('b', {}, ' · Chưa có báo cáo')) : p.warnings.length > 0 && el('div', {className: 'warn small'}, p.warnings.join('. '))]},
+  {name: 'Cần anh làm gì', keep: true, cell: p => [el('div', {}, linked(action(p))), !p.report ? el('div', {className: 'muted'}, p.title, el('b', {}, ' · Chưa có báo cáo')) : p.warnings.length > 0 && el('div', {className: 'warn small'}, p.warnings.join('. '))]},
   {name: 'Đang chặn', keep: true, cell: p => [el('b', {className: p.weight ? 'warn' : 'muted'}, p.weight ? `${p.weight} việc` : p.report ? 'Không' : '–'), p.blocks.length > 0 && el('div', {className: 'wide small'}, refs(p.blocks.slice(0, 4)), p.blocks.length > 4 && '…')]},
   {name: 'Duyệt sau', cell: p => p.after.length ? refs(p.after) : '–'},
   {name: 'Agent', cell: p => agentsOf(p)},
@@ -145,7 +147,7 @@ function pullItem(p) {
       el('span', {className: kind}, ci), el('span', {}, `chờ ${ago(p.since)}`),
       p.draft && el('span', {}, 'PR nháp'), p.conflict && el('span', {className: 'bad'}, 'Có xung đột'), !p.report && !p.draft && el('span', {className: 'warn'}, 'Chưa có báo cáo'),
       p.stale_approval && el('span', {className: 'warn'}, 'Có commit mới sau khi anh approve')),
-    p.report?.ask && el('p', {}, p.report.ask)), button));
+    p.report?.ask && el('p', {}, linked(p.report.ask))), button));
 }
 const folded = (title, rows, note) => rows.length > 0 && el('section', {}, el('details', {}, el('summary', {}, `${title} (${rows.length})`), note && empty(note), rows));
 
