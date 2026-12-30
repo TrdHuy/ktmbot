@@ -457,6 +457,23 @@ Thêm vào `.claude/settings.local.json` của dự án, cho hai sự kiện `Se
 
 Mỗi thông báo được đưa vào một phiên đúng một lần, ở đầu lượt kế tiếp. Hook lỗi thì phiên vẫn chạy bình thường; phải giữ `|| true`, vì thiếu file script thì Python thoát mã 2 và Claude Code sẽ chặn lượt của phiên. Agent dùng `board.py --config … post "nội dung" --hours 4`, `end <số>`, `read`, `rules --list` và `rules "việc đang làm" <mã rule>...`. Tin luôn mang tên phiên đang chạy lệnh.
 
+**Báo cáo của agent và bảng tổng hợp (KiemTheMobile#423)**
+
+Xong việc hoặc mở PR, agent nộp báo cáo; nộp lại cho cùng PR thì thay bản cũ:
+
+```bash
+python3 -I board.py --config <config.json> report --pr ktmbot#262 --ticket 389 \
+  --done "Contract cho bot đi Du Long Các" --checked "Test contract đạt" \
+  --need review --ask "Duyệt luật: chỉ dùng Chiến Thư sẵn có" \
+  --blocks "ktmbot#266: phần triển khai" --after ktmbot#260 --ci-note "vì sao CI đỏ"
+```
+
+- `--need`: `review` (duyệt), `answer` (trả lời), `wait` (khoan merge), `none` (không cần). PR đổi contract của `self_merge_repos` luôn cần Owner duyệt, dù báo cáo ghi `none`.
+- `--blocks` lặp lại được; không chặn việc gì thì ghi `--blocks-none`. Tham chiếu viết `repo#số`, `#số` là ticket repo tổng. Việc không có PR thì bỏ `--pr`.
+- Lệnh hỏi GitHub qua `gh`: thiếu mục, PR không có thật hoặc đã đóng thì từ chối kèm lý do.
+- `review.py` ghép báo cáo với GitHub. PR còn mở hay không, CI, và thứ tự xếp chồng (nhánh gốc) lấy từ GitHub; báo cáo khác thì trang ghi cảnh báo. Merge một PR thì việc nó chặn tự được gỡ.
+- Hook `UserPromptSubmit` nhắc phiên có PR chưa báo cáo hoặc báo cáo cũ. Hook `Stop` (cùng lệnh, giữ `|| true`) cho phiên làm thêm một lượt để nộp, mỗi PR một lần trong 6 giờ. PR nháp không bị nhắc.
+
 **Trả lời agent**
 
 Đặt `claude` trỏ tới lệnh Claude Code thì Owner trả lời được câu hỏi và nhắn riêng cho từng phiên chạy nền (KiemTheMobile#418). Điều kiện về thiết bị giống phần đăng thông báo. Câu trả lời có hiệu lực như Owner gõ vào phiên.

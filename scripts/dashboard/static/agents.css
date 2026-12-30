@@ -1,4 +1,4 @@
-.agents main{max-width:900px}
+.agents main{max-width:1200px}
 #tabs{display:flex;gap:4px;overflow-x:auto;padding:8px 20px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
 .agents header{position:static}
 #tabs button{flex:none;border-color:transparent;min-height:44px;white-space:nowrap}#tabs button[aria-current=true]{background:var(--accent);color:var(--card)}
@@ -21,3 +21,8 @@
 #readonly{background:var(--card);border:1px solid var(--warn);border-radius:10px;padding:10px 14px;margin:0 0 16px}
 .sha{font-family:ui-monospace,monospace}
 @media(max-width:760px){#tabs{padding:6px 10px;display:grid;grid-template-columns:repeat(3,1fr)}#tabs button{padding:6px 4px}.row.stack{flex-direction:column;gap:8px}.row.stack>button,.row.stack>a.button{width:100%;text-align:center}.agents .filters input[type=search]{max-width:none;flex-basis:100%}}
+.grid .small{font-size:13px}.grid td{vertical-align:top;overflow-wrap:anywhere}.grid td a{padding:0}.grid .item-row{cursor:pointer;scroll-margin-top:120px}.grid .item-row:hover,.grid .item-row.target{background:var(--soft)}
+.grid td .tag{display:table;margin:4px 0 0}.grid td:nth-child(5){overflow-wrap:normal}.grid td button.primary{white-space:nowrap}
+#dialog{width:min(720px,calc(100vw - 24px))}#dialog dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:12px 0}#dialog dt{color:var(--muted)}#dialog dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}#dialog ul{margin:0;padding-left:18px}#dialog a:not(.button){padding:0}
+@media(max-width:760px){.grid{display:table;table-layout:fixed;width:100%}.grid thead{display:table-header-group}.grid tbody{display:table-row-group}.grid tr{display:table-row}.grid th,.grid td{display:table-cell;padding:10px 8px 10px 0;border-bottom:1px solid var(--line)}.grid .wide{display:none}.grid th:first-child{width:31%}.grid th:nth-child(3){width:25%}.grid td:first-child button{white-space:normal;text-align:left}#dialog dl{grid-template-columns:1fr;gap:2px}#dialog dd{margin-bottom:8px}}
+.grid td a{white-space:nowrap}@media(max-width:760px){.grid td{font-size:14px}}
