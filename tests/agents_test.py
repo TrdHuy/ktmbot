@@ -120,6 +120,10 @@ class Join(Case):
         self.assertEqual(group(need='review', **checks('PENDING')), 'owner')
         red = agents.pull_row('me/goi', node(1, **checks('FAILURE', {'name': 'verify', 'conclusion': 'FAILURE'}, {'name': 'x', 'conclusion': 'SUCCESS'}, {'context': 'y', 'state': 'ERROR'})), self.spec)
         self.assertEqual(red['red'], ['verify', 'y'])
+        ok, off, bad = [{'name': 'atlas', 'conclusion': c} for c in ('SUCCESS', 'CANCELLED', 'FAILURE')]
+        ci = lambda *runs: [agents.pull_row('me/goi', node(1, **checks('FAILURE', *runs)), self.spec)[k] for k in ('ci', 'red')]
+        self.assertEqual((ci(off, ok), ci(off), ci(bad, ok)), (['SUCCESS', []], ['FAILURE', ['atlas']], ['FAILURE', ['atlas']]))
+        self.assertEqual(ci(off, ok, {'name': 'khác', 'conclusion': None}), ['PENDING', []])
 
     def test_approval_belongs_to_the_seen_commit(self):
         def row(reviews):

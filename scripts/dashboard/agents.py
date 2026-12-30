@@ -20,7 +20,7 @@ LOCAL_PATH = re.compile(r'(?<![\w:/.])(~|/(home|tmp|root|run|media|mnt|var|opt))
 PULLS = '''query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:50,orderBy:{field:CREATED_AT,direction:DESC}){
 totalCount nodes{number title url body isDraft createdAt headRefName baseRefName headRefOid mergeable author{login}
 timelineItems(itemTypes:READY_FOR_REVIEW_EVENT,last:1){nodes{...on ReadyForReviewEvent{createdAt}}}
-latestReviews(first:20){nodes{state author{login} commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion} ...on StatusContext{context state}}}}}}} files(first:100){nodes{path}}}}}}'''
+latestReviews(first:20){nodes{state author{login} commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){totalCount nodes{...on CheckRun{name conclusion checkSuite{workflowRun{workflow{name}}}} ...on StatusContext{context state}}}}}}} files(first:100){nodes{path}}}}}}'''
 ISSUES = '''query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){issues(states:OPEN,first:100,after:$after,
 orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title url createdAt
 projectItems(first:10){nodes{project{number} fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}}'''
@@ -53,8 +53,15 @@ def pull_row(repo, node, spec):
     commit = (node['commits']['nodes'] or [{}])[0].get('commit') or {}
     rollup = commit.get('statusCheckRollup') or {}
     ci = rollup.get('state')
-    red = [c.get('name') or c.get('context') for c in (rollup.get('contexts') or {}).get('nodes', [])
-           if (c.get('conclusion') or c.get('state')) in ('FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'STARTUP_FAILURE', 'ACTION_REQUIRED')]
+    contexts = rollup.get('contexts') or {}
+    checks = [((((c.get('checkSuite') or {}).get('workflowRun') or {}).get('workflow') or {}).get('name'), c.get('name') or c.get('context'), c.get('conclusion') or c.get('state'))
+              for c in contexts.get('nodes', [])]
+    # Lượt bị hủy không tính là đỏ khi cùng check đó đã có lượt đạt trên cùng commit; GitHub vẫn tính là đỏ.
+    passed = {c[:2] for c in checks if c[2] == 'SUCCESS'}
+    red = [name for flow, name, result in checks if result in ('FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED')
+           or result == 'CANCELLED' and (flow, name) not in passed]
+    if ci == 'FAILURE' and checks and not red and contexts.get('totalCount', len(checks)) <= len(checks):
+        ci = 'PENDING' if any(c[2] in (None, 'PENDING', 'EXPECTED') for c in checks) else 'SUCCESS'
     owner, head = spec['owner_github'], node['headRefOid']
     approvals = [(r.get('commit') or {}).get('oid') for r in node['latestReviews']['nodes']
                  if r['state'] == 'APPROVED' and (r.get('author') or {}).get('login') == owner]
