@@ -11,15 +11,16 @@ import time
 
 import board as boards
 from push import Push, allowed
+import review
 import wake
 
 KINDS = ('pr', 'question', 'failed')
 CONTRACT = re.compile(r'(^|/)contract/|^docs/architecture\.md$')
 LOCAL_PATH = re.compile(r'(?<![\w:/.])(~|/(home|tmp|root|run|media|mnt|var|opt))/[^\s"\'`),;]*|\b[A-Z]:\\[^\s"\'`),;]*')
 PULLS = '''query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:50,orderBy:{field:CREATED_AT,direction:DESC}){
-totalCount nodes{number title url body isDraft createdAt headRefName headRefOid mergeable author{login}
+totalCount nodes{number title url body isDraft createdAt headRefName baseRefName headRefOid mergeable author{login}
 timelineItems(itemTypes:READY_FOR_REVIEW_EVENT,last:1){nodes{...on ReadyForReviewEvent{createdAt}}}
-latestReviews(first:20){nodes{state author{login} commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{state}}}} files(first:100){nodes{path}}}}}}'''
+latestReviews(first:20){nodes{state author{login} commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){totalCount nodes{...on CheckRun{name conclusion checkSuite{workflowRun{workflow{name}}}} ...on StatusContext{context state}}}}}}} files(first:100){nodes{path}}}}}}'''
 ISSUES = '''query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){issues(states:OPEN,first:100,after:$after,
 orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title url createdAt
 projectItems(first:10){nodes{project{number} fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}}'''
@@ -50,23 +51,31 @@ def pull_row(repo, node, spec):
     """Một PR từ GraphQL sang dòng của trang, chưa gắn phiên."""
     ready = node['timelineItems']['nodes']
     commit = (node['commits']['nodes'] or [{}])[0].get('commit') or {}
-    ci = (commit.get('statusCheckRollup') or {}).get('state')
+    rollup = commit.get('statusCheckRollup') or {}
+    ci = rollup.get('state')
+    contexts = rollup.get('contexts') or {}
+    checks = [((((c.get('checkSuite') or {}).get('workflowRun') or {}).get('workflow') or {}).get('name'), c.get('name') or c.get('context'), c.get('conclusion') or c.get('state'))
+              for c in contexts.get('nodes', [])]
+    # Lượt bị hủy không tính là đỏ khi cùng check đó đã có lượt đạt trên cùng commit; GitHub vẫn tính là đỏ.
+    passed = {c[:2] for c in checks if c[2] == 'SUCCESS'}
+    red = [name for flow, name, result in checks if result in ('FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED')
+           or result == 'CANCELLED' and (flow, name) not in passed]
+    if ci == 'FAILURE' and checks and not red and contexts.get('totalCount', len(checks)) <= len(checks):
+        ci = 'PENDING' if any(c[2] in (None, 'PENDING', 'EXPECTED') for c in checks) else 'SUCCESS'
     owner, head = spec['owner_github'], node['headRefOid']
     approvals = [(r.get('commit') or {}).get('oid') for r in node['latestReviews']['nodes']
                  if r['state'] == 'APPROVED' and (r.get('author') or {}).get('login') == owner]
     author = (node.get('author') or {}).get('login', '')
     contract = any(CONTRACT.search(f['path']) for f in node['files']['nodes'])
-    blockers = [text for bad, text in ((node['isDraft'], 'PR nháp'), (ci in ('FAILURE', 'ERROR'), 'CI đỏ'),
-                                       (ci in ('PENDING', 'EXPECTED'), 'CI đang chạy'), (node['mergeable'] == 'CONFLICTING', 'Có xung đột')) if bad]
-    self_merge = repo in spec.get('self_merge_repos', []) and not contract
     generated = spec.get('generated') or {}
     made = bool(generated) and node['headRefName'].startswith(generated['branch_prefix'])
     source = re.search(re.escape(generated['source_repo']) + r'/commit/([0-9a-f]{40})', node.get('body') or '') if made else None
     return {'repo': repo, 'number': node['number'], 'title': scrub(node['title'], 300), 'url': node['url'], 'head': head,
-            'since': stamp(ready[0]['createdAt'] if ready else node['createdAt']), 'tickets': tickets_of(repo, spec['tickets_repo'], node['title'], node.get('body')),
+            'created': stamp(node['createdAt']), 'since': stamp(ready[0]['createdAt'] if ready else node['createdAt']),
+            'branch': node['headRefName'], 'base': node['baseRefName'], 'draft': node['isDraft'], 'conflict': node['mergeable'] == 'CONFLICTING',
+            'pending': ci in ('PENDING', 'EXPECTED'), 'red': red, 'tickets': tickets_of(repo, spec['tickets_repo'], node['title'], node.get('body')),
             'ci': ci, 'contract': contract, 'generated': made, 'source': source and source[1],
-            'own': author == owner, 'approved': head in approvals, 'stale_approval': bool(approvals) and head not in approvals, 'blockers': blockers,
-            'group': 'notready' if blockers else 'merge' if head in approvals else 'agent' if self_merge else 'owner'}
+            'own': author == owner, 'approved': head in approvals, 'stale_approval': bool(approvals) and head not in approvals}
 
 
 def session_rows(spec):
@@ -108,8 +117,11 @@ def session_rows(spec):
 
 
 def creator(folder, repo, number, since):
-    """Mã phiên đã chạy `gh pr create` ra PR này, tra trong nhật ký phiên; '' khi không có đúng một phiên. Chỉ trả về mã phiên."""
+    """Mã phiên đã mở PR này, tra trong nhật ký phiên; '' khi không có đúng một phiên. Chỉ trả về mã phiên.
+
+    Phiên chạy `gh pr create` ra link này là chủ. Không có thì lấy phiên có link hiện ra trong 3 phút sau khi PR mở (mở bằng script riêng)."""
     url, found = f'https://github.com/{repo}/pull/{number}', set()
+    early = set()
     exact, needle = re.compile(re.escape(url) + r'(?!\d)'), url.encode()
     for path in folder.glob('**/*.jsonl'):
         if path.stat().st_mtime < since:
@@ -120,14 +132,20 @@ def creator(folder, repo, number, since):
                 if b'gh pr create' not in line and needle not in line:
                     continue
                 try:
-                    content = json.loads(line)['message']['content']
+                    entry = json.loads(line)
+                    content = entry['message']['content']
                 except (ValueError, KeyError, TypeError):
                     continue
                 for part in content if isinstance(content, list) else []:
                     if part.get('type') == 'tool_use' and 'gh pr create' in str((part.get('input') or {}).get('command')):
                         calls.add(part['id'])
-                    if part.get('type') == 'tool_result' and part.get('tool_use_id') in calls and exact.search(json.dumps(part.get('content'))):
-                        found.add(path.relative_to(folder).parts[0].removesuffix('.jsonl'))
+                    if part.get('type') == 'tool_result' and exact.search(json.dumps(part.get('content'))):
+                        name = path.relative_to(folder).parts[0].removesuffix('.jsonl')
+                        if part.get('tool_use_id') in calls:
+                            found.add(name)
+                        elif since <= (stamp(entry.get('timestamp')) or 0) <= since + 180:
+                            early.add(name)
+    found = found or early
     return found.pop() if len(found) == 1 else ''
 
 
@@ -148,10 +166,14 @@ class Agents:
             self.board.move_reply(row['id'], 'sending', 'failed', 'Dashboard khởi động lại lúc đang gửi. Xem phiên đã nhận chưa rồi hãy gửi lại.')
         self.cache = self.board.path.with_suffix('.github.json')
         self.lock = threading.Lock()
-        self.sessions, self.sessions_at = [], None
+        self.sessions, self.sessions_at, self.reported = [], None, {}
         self.github = {'pulls': {}, 'pulls_at': {}, 'issues': [], 'issues_at': None, 'sources': {}, 'creators': {}, 'errors': {}, 'truncated': []}
         try:
             self.github.update(json.loads(self.cache.read_text()))
+            self.github['creators'] = {k: v for k, v in self.github['creators'].items() if v}      # chưa rõ thì tra lại
+            # Bản lưu của phiên bản cũ thiếu trường mới: bỏ, đợi lượt lấy đầu tiên.
+            if any('branch' not in r for rows in self.github['pulls'].values() for r in rows):
+                self.github['pulls'], self.github['pulls_at'] = {}, {}
         except (OSError, ValueError):
             pass
 
@@ -253,6 +275,10 @@ class Agents:
             errors['ticket'] = scrub(error)
         self.find_creators()
         with self.lock:
+            reports = self.board.reports()
+            missing = review.todo(self.pulls(), reports)
+        self.board.set_todo(missing)
+        with self.lock:
             self.github['errors'], self.github['truncated'] = errors, truncated
             text = json.dumps(self.github, ensure_ascii=False)
         part = self.cache.with_suffix('.tmp')
@@ -260,13 +286,13 @@ class Agents:
         part.replace(self.cache)
 
     def find_creators(self):
-        """PR chưa rõ phiên thì tra nhật ký một lần rồi nhớ kết quả; PR quá mới thì để lần sau."""
+        """PR chưa rõ phiên thì tra nhật ký một lần rồi nhớ kết quả; PR quá mới thì để lần sau. PR mới xét trước vì PR càng cũ phải đọc càng nhiều nhật ký."""
         folder = self.spec.get('transcripts_dir')
-        for row in self.pulls() if folder else []:
+        for row in sorted(self.pulls(), key=lambda r: -r['since']) if folder else []:
             key = self.key(row)
             if key and not row['agents'] and key not in self.github['creators'] and row['since'] < time.time() - 600:
                 repo, number = key.split('/pull/')
-                self.github['creators'][key] = creator(Path(os.path.expanduser(folder)), repo, number, row['since'] if not row['generated'] else 0)
+                self.github['creators'][key] = creator(Path(os.path.expanduser(folder)), repo, number, row['created'] if not row['generated'] else 0)
 
     # Ghép dữ liệu
 
@@ -279,39 +305,57 @@ class Agents:
         """Các phiên đã mở PR này. Nhiều hơn một phiên là chưa rõ."""
         key = self.key(row)
         made = self.github['creators'].get(key)
-        return [{'id': s['id'], 'name': s['name']} for s in self.sessions if key and (key in s['pulls'] or made in s['ids'])]
+        found = [{'id': s['id'], 'name': s['name']} for s in self.sessions if key and (key in s['pulls'] or made and made in s['ids'])]
+        report = None if found else self.reported.get(review.key(row))
+        return found or [{'id': s['id'], 'name': s['name']} for s in self.sessions if report and s['id'] == report['session']]
 
     def current(self, session):
         """Mã phiên mà hook đang dùng: mã của tiến trình đang chạy, khác mã gốc khi phiên đã chạy lại."""
         return next((s['current'] for s in self.sessions if s['id'] == session), session)
 
     def pulls(self):
+        self.reported = self.board.reports()
         return [{**r, 'agents': self.owners(r)} for rows in self.github['pulls'].values() for r in rows]
 
+    def table(self):
+        """(PR đã ghép báo cáo, dòng "đang bị chặn", phiên). Gọi khi đang giữ khóa."""
+        pulls, sessions = self.pulls(), [dict(s) for s in self.sessions]
+        claims = self.board.sessions()[1]
+        for s in sessions:
+            claim = max((claims[i] for i in s['ids'] if i in claims), key=lambda c: c['at'], default=None)
+            named = [int(n) for n in re.findall(r'#(\d+)', claim['work'])] if claim else []
+            s['opened'] = [p for p in pulls if any(a['id'] == s['id'] for a in p['agents'])]
+            s['claim'], s['tickets'] = claim, list(dict.fromkeys([t for p in s['opened'] for t in p['tickets']] + named))
+        blocked = review.build(pulls, self.reported, sessions, self.github['issues'], self.spec['tickets_repo'], self.spec.get('self_merge_repos', []))
+        return pulls, blocked, sessions
+
     def state(self, owner):
-        loaded, claims = self.board.sessions()
+        loaded = self.board.sessions()[0]
         # Tin riêng của Owner chỉ hiện cho Owner.
         notices, history = self.board.notices(), self.board.replies() if owner else []
         replies = {r['session']: {k: r[k] for k in ('id', 'at', 'text', 'question', 'state', 'error', 'done_at')} for r in reversed(history)}
         rules = [{**r, 'text': scrub(r['text'], 400)} for r in boards.rules(self.spec)]
         with self.lock:
-            pulls = sorted(self.pulls(), key=lambda r: r['since'] or 0)
-            sessions = [dict(s) for s in self.sessions]
+            pulls, blocked, sessions = self.table()
+            pulls.sort(key=lambda r: (-r['weight'], r['since'] or 0))
             github = {k: self.github[k] for k in ('issues', 'issues_at', 'errors', 'truncated')}
             times = [self.github['pulls_at'].get(r) for r in self.spec['repos']]
             sessions_at = self.sessions_at
         for s in sessions:
-            opened = [p for p in pulls if any(a['id'] == s['id'] for a in p['agents'])]
-            s['open'] = [{'repo': p['repo'], 'number': p['number'], 'url': p['url']} for p in opened]
-            claim = max((claims[i] for i in s['ids'] if i in claims), key=lambda c: c['at'], default=None)
+            s['open'] = [{'repo': p['repo'], 'number': p['number'], 'url': p['url']} for p in s.pop('opened')]
+            claim, last = s['claim'], max((r for r in self.reported.values() if r['session'] == s['id']), key=lambda r: r['at'], default=None)
+            s['report'] = last and {k: scrub(last[k], 1500) if isinstance(last[k], str) else last[k] for k in ('at', 'done', 'checked', 'need', 'ask')}
             s['claim'] = claim and {**claim, 'work': scrub(claim['work'], 300)}
             s['loaded_at'] = max((loaded[i] or 0 for i in s['ids'] if i in loaded), default=0) or None
             s['reply'] = replies.get(s['id'])
             s['can_reply'] = bool(self.waker) and not s['terminal']
             del s['pulls'], s['ids'], s['current'], s['running']
-            named = [int(n) for n in re.findall(r'#(\d+)', claim['work'])] if claim else []
-            s['tickets'] = list(dict.fromkeys([t for p in opened for t in p['tickets']] + named))
-        return {'now': int(time.time()), 'owner': owner, 'owner_url': self.spec.get('owner_url'), 'pulls': pulls, 'sessions': sessions, 'sessions_at': sessions_at,
+        for row in [b for p in pulls for b in p['blocks']] + [i for b in blocked for i in b['items']]:
+            row['text'] = scrub(row['text'], 300)
+        for p in pulls:
+            if p['report']:
+                p['report'].update({k: scrub(p['report'][k], 1500) for k in ('ask', 'done', 'checked', 'ci_note')})
+        return {'now': int(time.time()), 'owner': owner, 'owner_url': self.spec.get('owner_url'), 'pulls': pulls, 'blocked': blocked, 'sessions': sessions, 'sessions_at': sessions_at,
                 'issues': github['issues'], 'issues_at': github['issues_at'], 'pulls_at': min(times) if all(times) else None,
                 'errors': github['errors'], 'truncated': github['truncated'], 'tickets_repo': self.spec['tickets_repo'],
                 'notices': [{**n, 'text': n['text'] if n['kind'] == 'owner' else scrub(n['text'], 2000)} for n in notices],
@@ -323,7 +367,7 @@ class Agents:
     def pending(self):
         """Việc cần Owner ngay lúc này: (khóa, loại, tiêu đề, neo trên trang)."""
         with self.lock:
-            for r in self.pulls():
+            for r in self.table()[0]:
                 if r['group'] == 'owner':
                     short = r['repo'].split('/')[1]
                     yield f"pr:{r['repo']}#{r['number']}", 'pr', f"{short}#{r['number']}: {r['title']}", f"pr-{short}-{r['number']}"

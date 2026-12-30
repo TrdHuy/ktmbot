@@ -3,12 +3,12 @@ const $ = id => document.getElementById(id);
 // Dữ liệu chỉ đi qua text node, không ghép HTML.
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
-  node.append(...children.flat().filter(x => x || x === 0));
+  node.append(...children.flat(Infinity).filter(x => x || x === 0));
   return node;
 };
 const link = (text, url, props = {}) => el('a', {href: url, target: '_blank', rel: 'noopener', ...props}, text);
 const tag = (text, kind = '') => el('span', {className: 'tag ' + kind}, text);
-const short = repo => repo.split('/')[1].replace(/^KiemTheMobile\./, '');
+const short = repo => repo.split('/')[1].split('.').pop();
 const GITHUB = 'https://github.com/', API = 'https://api.github.com', TOKEN = 'ktm-github-token';
 const CI = {SUCCESS: ['CI đạt', 'ok'], FAILURE: ['CI đỏ', 'bad'], ERROR: ['CI đỏ', 'bad'], PENDING: ['CI đang chạy', 'warn'], EXPECTED: ['CI đang chạy', 'warn']};
 const STATUS = {busy: ['Đang làm', ''], waiting: ['Chờ anh trả lời', 'warn'], failed: ['Lỗi, đã dừng', 'bad'], idle: ['Đang rảnh', 'muted'], done: ['Đã xong việc', 'muted']};
@@ -42,7 +42,7 @@ async function api(path, body) {
   return data;
 }
 function dialog(title, ...body) {
-  $('dialog-title').textContent = title; $('dialog-body').replaceChildren(...body);
+  $('dialog-title').textContent = title; $('dialog-body').replaceChildren(el('div', {}, body));
   if (!$('dialog').open) $('dialog').showModal();
 }
 $('dialog-close').onclick = () => $('dialog').close();
@@ -84,19 +84,70 @@ async function approve(p) {
 }
 
 const pullId = p => `pr-${p.repo.split('/')[1]}-${p.number}`;
+// Chữ của agent luôn là chữ thường; chỉ đoạn http(s) thành link bấm được.
+const linked = text => text.split(/(https?:\/\/[^\s)]+)/).map((x, i) => i % 2 ? link(x.replace(/^https?:\/\/[^/]+\//, '…/'), x) : x);
+const refs = rows => rows.flatMap((r, i) => [i ? ', ' : '', link(r.label, r.url)]);
+const ciText = p => p.pending ? 'Đang chạy' : p.red.length ? 'Đỏ: ' + p.red.join(', ') : (CI[p.ci] || ['Không có'])[0].replace('CI đạt', 'Đạt').replace('CI đỏ', 'Đỏ');
+const ciKind = p => (CI[p.ci] || [])[1] || 'muted';
+const agentsOf = p => p.agents.length ? p.agents.map(a => a.name).join(' hoặc ') : 'chưa rõ';
+const action = p => p.report?.ask || (p.contract ? 'Duyệt contract' : p.own ? 'Merge' : 'Duyệt');
+// Bảng: trên điện thoại chỉ giữ cột có `keep`, phần còn lại xem khi bấm vào dòng.
+function table(columns, rows, open) {
+  return el('table', {className: 'grid'}, el('thead', {}, el('tr', {}, columns.map(c => el('th', {className: c.keep ? '' : 'wide', scope: 'col'}, c.name)))),
+    el('tbody', {}, rows.map(row => {
+      const line = el('tr', {id: row.id || '', className: 'item-row'}, columns.map(c => el('td', {className: c.keep ? '' : 'wide'}, c.cell(row))));
+      if (open) line.onclick = event => { if (!event.target.closest('a,button')) open(row); };
+      return line;
+    })));
+}
+function approveButton(p) {
+  if (p.approved || p.draft) return null;
+  return p.own ? link('Mở để merge', p.url, {className: 'button'}) : el('button', {className: 'primary', onclick: () => approve(p)}, 'Approve');
+}
+function pullDialog(p) {
+  const r = p.report, line = (name, ...value) => [el('dt', {}, name), el('dd', {}, ...value)];
+  dialog(`${short(p.repo)} #${p.number}`, el('p', {}, el('b', {}, link(p.title, p.url))), p.warnings.map(w => el('p', {className: 'warn'}, w)),
+    el('dl', {}, line('Cần anh', linked(action(p))), line('Đang chặn', p.blocks.length ? el('ul', {}, p.blocks.map(b => el('li', {}, link(b.label, b.url), ` ${b.text}`, b.agents.length > 0 && ` (${b.agents.join(', ')})`))) : r ? 'Không chặn việc gì' : 'Chưa rõ, chưa có báo cáo'),
+      p.after.length > 0 && line('Duyệt sau', refs(p.after)), line('Agent', agentsOf(p)), p.tickets.length > 0 && line('Ticket', ticketLinks(p.tickets).flatMap((x, i) => i ? [' ', x] : [x])),
+      line('CI', el('span', {className: ciKind(p)}, ciText(p)), r?.ci_note && ` · ${r.ci_note}`), p.conflict && line('Xung đột', el('span', {className: 'bad'}, 'Có xung đột với nhánh gốc')),
+      r && [line('Đã làm', linked(r.done)), line('Đã kiểm', linked(r.checked)), line('Báo cáo', `${r.name}, ${before(r.at)}`)], line('Chờ', ago(p.since))),
+    p.own && p.group === 'owner' && el('p', {className: 'muted'}, 'PR này mang tên anh nên GitHub không cho tự approve.'),
+    el('div', {className: 'bar end'}, link('Mở GitHub', p.url, {className: 'button'}), approveButton(p)));
+}
+const PULLS = [
+  {name: 'PR', keep: true, cell: p => [el('button', {className: 'link', onclick: () => pullDialog(p)}, `${short(p.repo)} #${p.number}`), p.contract && tag('Contract', 'warn')]},
+  {name: 'Cần anh làm gì', keep: true, cell: p => [el('div', {}, linked(action(p))), !p.report ? el('div', {className: 'muted'}, p.title, el('b', {}, ' · Chưa có báo cáo')) : p.warnings.length > 0 && el('div', {className: 'warn small'}, p.warnings.join('. '))]},
+  {name: 'Đang chặn', keep: true, cell: p => [el('b', {className: p.weight ? 'warn' : 'muted'}, p.weight ? `${p.weight} việc` : p.report ? 'Không' : '–'), p.blocks.length > 0 && el('div', {className: 'wide small'}, refs(p.blocks.slice(0, 4)), p.blocks.length > 4 && '…')]},
+  {name: 'Duyệt sau', cell: p => p.after.length ? refs(p.after) : '–'},
+  {name: 'Agent', cell: p => agentsOf(p)},
+  {name: 'CI', cell: p => [el('span', {className: ciKind(p)}, ciText(p)), p.report?.ci_note && el('div', {className: 'muted'}, p.report.ci_note)]},
+  {name: 'Chờ', cell: p => ago(p.since)},
+  {name: '', cell: p => approveButton(p)},
+];
+const STATE = {owner: 'chờ anh duyệt', merge: 'đã approve, chờ merge', agent: 'chờ agent merge', hold: 'đang khoan merge', notready: 'chưa sẵn sàng'};
+const BLOCKED = [
+  {name: 'Agent', keep: true, cell: r => el('b', {}, r.agent)},
+  {name: 'Việc đang dừng', keep: true, cell: r => r.items.length ? [`${r.items.length} việc: `, refs(r.items.slice(0, 6)), r.items.length > 6 && '…'] : 'Đang dừng chờ câu trả lời'},
+  {name: 'Chờ', keep: true, cell: r => r.wait ? [link(r.wait.label, r.wait.url), el('div', {className: 'muted'}, STATE[r.group])] : el('span', {className: 'warn'}, 'Anh trả lời')},
+  {name: 'Từ lúc', cell: r => ago(r.at)},
+];
+const pullTable = rows => table(PULLS, rows.map(p => Object.assign(p, {id: pullId(p)})), pullDialog);
+function blockedDialog(r) {
+  if (!r.wait) return dialog(r.agent + ' đang hỏi', el('p', {className: 'question text'}, r.question), empty('Trả lời ở mục "Agent đang hỏi anh".'));
+  dialog(`${r.agent} đang chờ ${r.wait.label}`, el('p', {}, link(r.wait.title, r.wait.url), ` (${STATE[r.group]}, ${ago(r.at)})`), el('ul', {}, r.items.map(i => el('li', {}, link(i.label, i.url), ' ' + i.text))));
+}
 function pullItem(p) {
   const [ci, kind] = CI[p.ci] || ['Không có CI', ''];
-  const canApprove = p.group === 'owner' && !p.own;
-  const button = canApprove ? el('button', {className: 'primary', onclick: () => approve(p)}, 'Approve') : p.group === 'owner' && link('Mở để merge', p.url, {className: 'button'});
+  const button = el('button', {onclick: () => pullDialog(p)}, 'Chi tiết');
   return el('div', {className: 'item', id: pullId(p)}, el('div', {className: 'row stack'}, el('div', {},
     el('h3', {}, p.contract && tag('Contract', 'warn'), p.generated && tag('CI tạo', 'muted'), link(p.title, p.url)),
     el('div', {className: 'meta'}, el('span', {}, `${short(p.repo)} #${p.number}`),
       el('span', {}, 'Phiên: ', p.agents.length ? p.agents.map(a => a.name).join(' hoặc ') : 'chưa rõ'),
       el('span', {}, 'Ticket: ', p.tickets.length ? ticketLinks(p.tickets).flatMap((x, i) => i ? [' ', x] : [x]) : 'không ghi'),
       el('span', {className: kind}, ci), el('span', {}, `chờ ${ago(p.since)}`),
-      p.blockers.filter(b => !b.startsWith('CI')).map(b => el('span', {className: 'bad'}, b)),
+      p.draft && el('span', {}, 'PR nháp'), p.conflict && el('span', {className: 'bad'}, 'Có xung đột'), !p.report && !p.draft && el('span', {className: 'warn'}, 'Chưa có báo cáo'),
       p.stale_approval && el('span', {className: 'warn'}, 'Có commit mới sau khi anh approve')),
-    p.own && p.group === 'owner' && el('p', {className: 'muted'}, 'PR này mang tên anh nên GitHub không cho tự approve.')), button));
+    p.report?.ask && el('p', {}, linked(p.report.ask))), button));
 }
 const folded = (title, rows, note) => rows.length > 0 && el('section', {}, el('details', {}, el('summary', {}, `${title} (${rows.length})`), note && empty(note), rows));
 
@@ -135,10 +186,12 @@ function viewWait() {
   return [questions.length > 0 && section('Agent đang hỏi anh', questions.length, questions.map(s => el('div', {className: 'item'},
       el('h3', {}, s.name), el('p', {className: 'question text'}, s.question || s.doing), el('div', {className: 'meta'}, `chờ ${ago(s.at)}`), replyForm(s)))),
     state.sessions.some(sending) && section('Đang gửi cho agent', null, state.sessions.filter(sending).map(s => el('div', {className: 'item'}, el('h3', {}, s.name), replyState(s.reply)))),
-    section('PR chờ anh duyệt', mine.length, mine.length ? mine.map(pullItem) : empty('Không có PR nào chờ anh.')),
+    section('Cần anh duyệt', mine.length, mine.length ? [empty('PR đang chặn nhiều việc nhất nằm trên cùng. Bấm vào dòng để xem đủ.'), pullTable(mine)] : empty('Không có PR nào chờ anh.')),
+    section('Agent đang bị chặn', state.blocked.length, state.blocked.length ? table(BLOCKED, state.blocked, blockedDialog) : empty('Không có agent nào bị chặn.')),
+    group('hold').length > 0 && section('Khoan merge, chờ agent báo', group('hold').length, group('hold').map(pullItem)),
     group('merge').length > 0 && section('Anh đã approve, chờ agent merge', group('merge').length, group('merge').map(pullItem)),
-    folded('Agent tự merge khi test đạt', group('agent').map(pullItem), 'PR của ktmcli và ktmbot không đổi contract, anh không cần duyệt.'),
-    folded('Chưa sẵn sàng', group('notready').map(pullItem), 'PR nháp, CI chưa đạt hoặc đang có xung đột.')];
+    folded('Agent tự merge khi test đạt', group('agent').map(pullItem), 'Agent báo không cần anh duyệt, hoặc PR của ktmcli và ktmbot không đổi contract.'),
+    folded('Chưa sẵn sàng', group('notready').map(pullItem), 'PR nháp; PR chưa có báo cáo mà CI đang chạy hoặc có xung đột.')];
 }
 function agentItem(s) {
   const [label, kind] = STATUS[s.status];
@@ -152,6 +205,7 @@ function agentItem(s) {
       el('p', {}, 'Việc: ' + s.claim.work), el('ul', {}, s.claim.rules.map(k => el('li', {}, (state.rules.find(r => r.key === k) || {title: k + ' (rule đã bỏ)'}).title))))
       : !s.terminal && s.status !== 'done' && el('p', {className: 'muted'}, 'Chưa khai rule đang theo.'),
     stale ? el('p', {className: 'warn'}, `Có ${stale} rule sửa sau lần phiên này nạp rule.`) : '',
+    s.report && el('details', {className: 'report'}, el('summary', {}, `Báo cáo gần nhất, ${before(s.report.at)}`), el('p', {}, 'Đã làm: ' + s.report.done), el('p', {}, 'Đã kiểm: ' + s.report.checked), s.report.ask && el('p', {}, 'Cần anh: ' + s.report.ask)),
     s.reply?.state === 'delivered' && replyState(s.reply),
     s.can_reply && (sending(s) ? replyState(s.reply) : state.owner && el('details', {className: 'talk'}, el('summary', {}, s.question ? 'Trả lời' : 'Nhắn cho phiên này'), replyForm(s))));
 }
