@@ -212,9 +212,11 @@ class Agents:
     def deliver(self):
         """Giao các câu trả lời đang chờ. Phiên đang bận thì để đó: hook sẽ đưa vào ở lượt kế tiếp."""
         waiting = self.board.replies(state='queued')
-        busy = {s['id'] for s in session_rows(self.spec) if s['running'] == 'busy'} if waiting else ()
+        rows = session_rows(self.spec) if waiting else ()
+        busy = {s['id'] for s in rows if s['running'] == 'busy'}
+        asking = {s['id'] for s in rows if s['status'] == 'waiting'}      # gọi dậy lúc này thì câu hỏi cho Owner biến khỏi trang
         for row in reversed(waiting):
-            if row['session'] in busy or not self.board.move_reply(row['id'], 'queued', 'sending'):
+            if row['session'] in busy or row['question'] == boards.APPROVED and row['session'] in asking or not self.board.move_reply(row['id'], 'queued', 'sending'):
                 continue
             try:
                 self.waker.send(row['session'], boards.reply_text(row))
@@ -238,7 +240,7 @@ class Agents:
         return self.github['sources'][commit]
 
     def poll_github(self):
-        errors, truncated = {}, []
+        errors, truncated, approved = {}, [], {}
         for repo in self.spec['repos']:
             try:
                 found = self.query(PULLS, repo)['pullRequests']
@@ -253,10 +255,16 @@ class Agents:
                 for row in rows:
                     if row['approved'] and row['number'] in before and not before[row['number']]['approved']:
                         owners = self.owners(row)
-                        self.board.add('system', 'hệ thống', f"Owner đã approve {repo.split('/')[1]}#{row['number']}: {row['title']}",
-                                       hours=24, target=self.current(owners[0]['id']) if len(owners) == 1 else None)
+                        text = f"{repo.split('/')[1]}#{row['number']} (commit {row['head'][:7]}): {row['title']}"
+                        if self.waker and len(owners) == 1 and any(s['id'] == owners[0]['id'] and not s['terminal'] for s in self.sessions):
+                            approved.setdefault((owners[0]['id'], owners[0]['name']), []).append(text)
+                        else:
+                            self.board.add('system', 'hệ thống', 'Owner đã approve ' + text, hours=24, target=self.current(owners[0]['id']) if len(owners) == 1 else None)
             except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 errors[repo] = scrub(error)
+        for (session, name), texts in approved.items():      # một tin cho mỗi phiên, để phiên đang nghỉ chỉ bị gọi dậy một lần
+            self.board.reply(session, name, boards.APPROVED, 'Owner đã approve trên GitHub: ' + '; '.join(texts) +
+                             '. Kiểm lại trên GitHub rồi làm bước tiếp theo đúng rule dự án và thứ tự xếp chồng.')
         try:
             issues, after = [], None
             while True:
@@ -286,13 +294,15 @@ class Agents:
         part.replace(self.cache)
 
     def find_creators(self):
-        """PR chưa rõ phiên thì tra nhật ký một lần rồi nhớ kết quả; PR quá mới thì để lần sau. PR mới xét trước vì PR càng cũ phải đọc càng nhiều nhật ký."""
+        """PR chưa rõ phiên thì tra nhật ký một lần rồi nhớ kết quả. PR dưới 10 phút mà chưa thấy thì lượt sau tra lại, vì nhật ký có thể chưa ghi xong. PR mới xét trước vì PR càng cũ phải đọc càng nhiều nhật ký."""
         folder = self.spec.get('transcripts_dir')
         for row in sorted(self.pulls(), key=lambda r: -r['since']) if folder else []:
             key = self.key(row)
-            if key and not row['agents'] and key not in self.github['creators'] and row['since'] < time.time() - 600:
+            if key and not row['agents'] and key not in self.github['creators'] and row['created'] < time.time() - 20:
                 repo, number = key.split('/pull/')
-                self.github['creators'][key] = creator(Path(os.path.expanduser(folder)), repo, number, row['created'] if not row['generated'] else 0)
+                found = creator(Path(os.path.expanduser(folder)), repo, number, row['created'] if not row['generated'] else 0)
+                if found or row['created'] < time.time() - 600:
+                    self.github['creators'][key] = found
 
     # Ghép dữ liệu
 
@@ -333,6 +343,8 @@ class Agents:
         loaded = self.board.sessions()[0]
         # Tin riêng của Owner chỉ hiện cho Owner.
         notices, history = self.board.notices(), self.board.replies() if owner else []
+        told = [r for r in self.board.replies() if r['question'] == boards.APPROVED]
+        history = [r for r in history if r['question'] != boards.APPROVED]
         replies = {r['session']: {k: r[k] for k in ('id', 'at', 'text', 'question', 'state', 'error', 'done_at')} for r in reversed(history)}
         rules = [{**r, 'text': scrub(r['text'], 400)} for r in boards.rules(self.spec)]
         with self.lock:
@@ -350,6 +362,9 @@ class Agents:
             s['reply'] = replies.get(s['id'])
             s['can_reply'] = bool(self.waker) and not s['terminal']
             del s['pulls'], s['ids'], s['current'], s['running']
+        for p in pulls if owner else ():
+            mark = f"{p['repo'].split('/')[1]}#{p['number']} (commit {p['head'][:7]})"
+            p['told'] = next(({k: r[k] for k in ('name', 'state', 'at', 'done_at')} for r in told if mark in r['text']), None) if p['approved'] else None
         for row in [b for p in pulls for b in p['blocks']] + [i for b in blocked for i in b['items']]:
             row['text'] = scrub(row['text'], 300)
         for p in pulls:

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT 
 '''
 TEXT_LIMIT, DAY = 2000, 86400
 REPLY_HEADS = ('Owner trả lời trên dashboard', 'Owner nhắn trên dashboard')
+APPROVED = '@approve'     # `question` của tin tự báo Owner đã approve trên GitHub, xếp chung hàng với câu trả lời
 HOOKS = ('SessionStart', 'UserPromptSubmit', 'Stop')
 NEEDS = ('review', 'answer', 'wait', 'none')
 
@@ -108,7 +109,7 @@ class Board:
     def reply(self, session, name, question, text):
         with self.open() as db:
             db.execute('BEGIN IMMEDIATE')
-            if db.execute("SELECT 1 FROM reply WHERE session=? AND state IN ('queued','sending')", (session,)).fetchone():
+            if question != APPROVED and db.execute("SELECT 1 FROM reply WHERE session=? AND question IS NOT ? AND state IN ('queued','sending')", (session, APPROVED)).fetchone():
                 raise Refusal('Phiên này còn một tin đang gửi, hãy chờ gửi xong')
             return db.execute('INSERT INTO reply(at,session,name,question,text,state) VALUES(?,?,?,?,?,?)',
                               (int(time.time()), session, name, question, clean(text, 8000), 'queued')).lastrowid
@@ -249,6 +250,8 @@ def job_session(claude_dir, session):
 
 
 def reply_text(row):
+    if row['question'] == APPROVED:
+        return f"[dashboard] Tin tự động, không phải lời Owner gõ. {row['text']}"
     about = f' cho câu hỏi "{row["question"]}"' if row['question'] else ''
     return f"{REPLY_HEADS[0 if about else 1]}{about}:\n\n{row['text']}"
 

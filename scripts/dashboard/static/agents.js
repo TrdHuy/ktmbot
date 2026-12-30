@@ -54,8 +54,11 @@ const ticketLinks = numbers => numbers.map(n => link('#' + n, `${GITHUB}${state.
 async function github(path, options = {}) {
   const reply = await fetch(API + path, {...options, cache: 'no-store', headers: {Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + localStorage.getItem(TOKEN)}});
   if (reply.status === 401) throw new Error('Token GitHub sai hoặc hết hạn. Vào Cài đặt để dán token mới.');
-  if (reply.status === 403 || reply.status === 404) throw new Error('Token chưa có quyền Pull requests ở repo này.');
-  const data = await reply.json();
+  const data = await reply.json().catch(() => ({}));
+  if (reply.status === 403 || reply.status === 404) {
+    const repo = (path.match(/^\/repos\/([^/]+\/[^/]+)/) || [])[1];
+    throw new Error(`${repo ? short(repo) + ': ' : ''}token ${reply.status === 404 ? 'không thấy repo này. Sửa token: Repository access phải có repo này' : 'chỉ đọc được. Sửa token: Pull requests phải là Read and write, Repository access phải có repo này'} (GitHub: ${data.message || reply.status}).`);
+  }
   if (!reply.ok) throw new Error([data.message, ...(data.errors || [])].filter(x => typeof x === 'string').join(': ') || 'GitHub báo lỗi');
   return data;
 }
@@ -73,7 +76,7 @@ async function approve(p) {
       try {
         // commit_id buộc approve đúng commit vừa xem.
         await github(path + '/reviews', {method: 'POST', body: JSON.stringify({commit_id: p.head, event: 'APPROVE'})});
-        p.approved = true; p.group = 'merge'; $('dialog').close(); draw(true); toast(`Đã approve ${short(p.repo)} #${p.number}`);
+        approvals.set(pullId(p), p.head); keepApprovals(); $('dialog').close(); draw(true); toast(`Đã approve ${short(p.repo)} #${p.number}`);
       } catch (error) { yes.disabled = false; toast(error.message); }
     };
     dialog(`Approve ${short(p.repo)} #${p.number}`, el('p', {}, el('b', {}, live.title)),
@@ -83,6 +86,16 @@ async function approve(p) {
   } catch (error) { dialog(`Approve ${short(p.repo)} #${p.number}`, el('p', {className: 'bad'}, error.message)); }
 }
 
+// Vừa approve trên trang này thì giữ trạng thái đó tới khi dữ liệu GitHub của dashboard (2 phút một lần) theo kịp.
+const approvals = new Map();
+function keepApprovals() {
+  for (const p of state.pulls) {
+    const mine = approvals.get(pullId(p));
+    if (!mine) continue;
+    if (p.approved || p.head !== mine) approvals.delete(pullId(p)); else { p.approved = true; p.group = 'merge'; }
+  }
+}
+const TOLD = {queued: 'agent đang bận, sẽ biết ở lượt kế tiếp', sending: 'đang báo cho agent', delivered: 'agent đã được báo', failed: 'chưa báo được cho agent'};
 const pullId = p => `pr-${p.repo.split('/')[1]}-${p.number}`;
 // Chữ của agent luôn là chữ thường; chỉ đoạn http(s) thành link bấm được.
 const linked = text => text.split(/(https?:\/\/[^\s)]+)/).map((x, i) => i % 2 ? link(x.replace(/^https?:\/\/[^/]+\//, '…/'), x) : x);
@@ -90,7 +103,7 @@ const refs = rows => rows.flatMap((r, i) => [i ? ', ' : '', link(r.label, r.url)
 const ciText = p => p.pending ? 'Đang chạy' : p.red.length ? 'Đỏ: ' + p.red.join(', ') : (CI[p.ci] || ['Không có'])[0].replace('CI đạt', 'Đạt').replace('CI đỏ', 'Đỏ');
 const ciKind = p => (CI[p.ci] || [])[1] || 'muted';
 const agentsOf = p => p.agents.length ? p.agents.map(a => a.name).join(' hoặc ') : 'chưa rõ';
-const action = p => p.report?.ask || (p.contract ? 'Duyệt contract' : p.own ? 'Merge' : 'Duyệt');
+const action = p => p.stale_approval && !p.approved ? 'Duyệt lại: có commit mới sau khi anh approve' : p.report?.ask || (p.contract ? 'Duyệt contract' : p.own ? 'Merge' : 'Duyệt');
 // Bảng: trên điện thoại chỉ giữ cột có `keep`, phần còn lại xem khi bấm vào dòng.
 function table(columns, rows, open) {
   return el('table', {className: 'grid'}, el('thead', {}, el('tr', {}, columns.map(c => el('th', {className: c.keep ? '' : 'wide', scope: 'col'}, c.name)))),
@@ -116,7 +129,7 @@ function pullDialog(p) {
 }
 const PULLS = [
   {name: 'PR', keep: true, cell: p => [el('button', {className: 'link', onclick: () => pullDialog(p)}, `${short(p.repo)} #${p.number}`), p.contract && tag('Contract', 'warn')]},
-  {name: 'Cần anh làm gì', keep: true, cell: p => [el('div', {}, linked(action(p))), !p.report ? el('div', {className: 'muted'}, p.title, el('b', {}, ' · Chưa có báo cáo')) : p.warnings.length > 0 && el('div', {className: 'warn small'}, p.warnings.join('. '))]},
+  {name: 'Cần anh làm gì', keep: true, cell: p => [el('div', {className: p.stale_approval ? 'warn' : ''}, linked(action(p))), p.stale_approval && p.report?.ask && el('div', {className: 'muted'}, linked(p.report.ask)), !p.report ? el('div', {className: 'muted'}, p.title, el('b', {}, ' · Chưa có báo cáo')) : p.warnings.length > 0 && el('div', {className: 'warn small'}, p.warnings.join('. '))]},
   {name: 'Đang chặn', keep: true, cell: p => [el('b', {className: p.weight ? 'warn' : 'muted'}, p.weight ? `${p.weight} việc` : p.report ? 'Không' : '–'), p.blocks.length > 0 && el('div', {className: 'wide small'}, refs(p.blocks.slice(0, 4)), p.blocks.length > 4 && '…')]},
   {name: 'Duyệt sau', cell: p => p.after.length ? refs(p.after) : '–'},
   {name: 'Agent', cell: p => agentsOf(p)},
@@ -145,7 +158,7 @@ function pullItem(p) {
       el('span', {}, 'Phiên: ', p.agents.length ? p.agents.map(a => a.name).join(' hoặc ') : 'chưa rõ'),
       el('span', {}, 'Ticket: ', p.tickets.length ? ticketLinks(p.tickets).flatMap((x, i) => i ? [' ', x] : [x]) : 'không ghi'),
       el('span', {className: kind}, ci), el('span', {}, `chờ ${ago(p.since)}`),
-      p.draft && el('span', {}, 'PR nháp'), p.conflict && el('span', {className: 'bad'}, 'Có xung đột'), !p.report && !p.draft && el('span', {className: 'warn'}, 'Chưa có báo cáo'),
+      p.approved && el('span', {className: p.told?.state === 'failed' ? 'bad' : 'ok'}, `Anh đã approve${p.told ? ', ' + TOLD[p.told.state] : ''}`), p.draft && el('span', {}, 'PR nháp'), p.conflict && el('span', {className: 'bad'}, 'Có xung đột'), !p.report && !p.draft && el('span', {className: 'warn'}, 'Chưa có báo cáo'),
       p.stale_approval && el('span', {className: 'warn'}, 'Có commit mới sau khi anh approve')),
     p.report?.ask && el('p', {}, linked(p.report.ask))), button));
 }
@@ -382,7 +395,7 @@ function route() {
 async function refresh(force) {
   const data = await api('/api/agents');
   if (!data.configured) { $('view').replaceChildren(section('Chưa cấu hình', null, empty('Dashboard này chưa bật trang agent.'))); $('fresh').textContent = ''; return; }
-  state = data;
+  state = data; keepApprovals();
   const errors = Object.keys(data.errors).map(k => k === 'ticket' ? 'ticket' : short(k));
   const notes = [errors.length && `Chưa lấy được số liệu mới từ GitHub: ${errors.join(', ')}. Phần đó đang là số liệu cũ.`,
     data.truncated.length && `Có hơn 50 PR đang mở ở ${data.truncated.map(short).join(', ')}, trang chỉ hiện 50 PR mới nhất.`].filter(Boolean);
