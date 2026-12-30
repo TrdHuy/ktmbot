@@ -74,3 +74,9 @@ Tiêu chí xong: `tests/release_criteria_test.cpp` (`module_persistence_release_
 - `put_memory` kiểm lease và ghi trong một giao dịch, như thao tác gameplay. Không ghi audit. Kho bận thì `StoreBusy`, chưa đổi gì.
 
 Tiêu chí xong: `tests/memory_criteria_test.cpp` (`module_persistence_memory_criteria`).
+
+## Chỉ mục việc đang chờ (KiemTheMobile#414)
+
+`intents` chỉ thêm, không xóa: 8 bot chạy năm ngày được 1,84 triệu dòng. `start_gameplay_intent`, `unresolved_intents`, `open_intents`
+hỏi theo `bot_id` và `status IN ('pending','indeterminate')`, nên phải có chỉ mục riêng phần `idx_intent_open`. Thiếu nó, mỗi câu mất
+khoảng 150 ms và cả worker một luồng đứng chờ. Câu hỏi mới về việc đang chờ phải viết điều kiện y như vậy; `store_test` kiểm kế hoạch chạy.
