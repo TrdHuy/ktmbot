@@ -34,6 +34,8 @@ int main(int argc, char** argv) {
         for (const auto& [camp, gate] : d.gates) check(gate.id != 0 && gate.radius > 0, name + ": cổng phe " + std::to_string(camp));
         for (const int camp : {10, 20})
             check(std::any_of(d.foes.begin(), d.foes.end(), [&](const auto& f) { return f.camp == camp && f.general; }), name + ": có tướng của phe " + std::to_string(camp));
+        for (const auto& f : d.foes)
+            check(!f.general || (f.after_ms > 0 && f.after_ms < d.fight_ms), name + ": tướng " + std::to_string(f.monster) + " ra trong giờ đánh, đọc được " + std::to_string(f.after_ms) + " ms");
         for (const auto& x : d.doors) {
             const auto spots = data->npcs(x.npc);
             check(std::any_of(spots.begin(), spots.end(), [&](const auto& s) { return s.map == x.map; }), name + ": NPC báo danh có chỗ đứng");
