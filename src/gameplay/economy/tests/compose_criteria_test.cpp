@@ -119,7 +119,6 @@ int main(){try{
         // Cường hóa vẫn chạy.
         w.put(stuck(99,76));w.observe(*o,237);check(wants(w,*o),"đủ đá thì vẫn cường hóa");
     }
-#ifdef KTMBOT_COMPOSE_HUNGRY_CRITERIA
     {   // Thiếu thức ăn mà túi hết sạch ô: vẫn trả tiền công ghép. Còn ô, có hẹn, hoặc bạc dư không đủ thì không.
         struct Case{int used=100;bool appointment=false;I bound=380000,silver=1471;int level1=52;};
         auto sent=[&](Case k,int command=50048){
@@ -139,6 +138,5 @@ int main(){try{
         hungry.appointment=false;o->set_signals(hungry);check(wants(w,*o),"hết hẹn: đi ghép ngay, không chờ nhịp tính lại");
         w.tick(*o);check(m.goals.size()==1&&m.goals[0].map==1,"tới dã luyện");
     }
-#endif
     std::cout<<"compose_criteria=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& ex){std::cerr<<"compose_criteria=FAIL "<<ex.what()<<"\n";return 1;}}

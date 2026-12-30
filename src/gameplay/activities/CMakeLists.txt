@@ -1,5 +1,5 @@
 # Module gameplay/activities: luật chọn hoạt động và điều kiện tham gia.
-add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp train.cpp)
+add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp train.cpp xoyo.cpp xoyo_rules.cpp)
 target_compile_features(ktmbot_gameplay_activities PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_activities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_activities PUBLIC ktmcore::ktmcore)
@@ -27,9 +27,15 @@ if(BUILD_TESTING AND KTMBOT_GIFT_CRITERIA)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_gifts_criteria COMMAND ktmbot-gameplay-gifts-criteria-test)
 endif()
-# Tiêu chí xong của contract Tiêu Dao Cốc (KiemTheMobile#387, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_XOYO_CRITERIA)
+# Tiêu chí xong của contract Tiêu Dao Cốc (KiemTheMobile#387, AGENTS.md mục cùng tên): hàm thuần, rồi hoạt động với cổng giả.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-xoyo-criteria-test tests/xoyo_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-xoyo-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_xoyo_criteria COMMAND ktmbot-gameplay-xoyo-criteria-test)
+  add_executable(ktmbot-gameplay-xoyo-test tests/xoyo_test.cpp)
+  target_link_libraries(ktmbot-gameplay-xoyo-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-xoyo-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_xoyo COMMAND ktmbot-gameplay-xoyo-test)
 endif()

@@ -18,8 +18,8 @@ Các phần này gộp chung một thư viện vì chúng dùng kiểu của nha
 
 Mọi bộ đọc tĩnh script Lua dùng chung `lua_syntax.*`: tách từ (chú thích, chuỗi dài, số hệ 10/16), cây câu lệnh tối
 thiểu (`if`/`elseif`/`else`, `for`, `while`, `do`, `function`, `return`) và bảng hằng cấp file
-`Ten = { [số] = { Trường = số, ... } }` (`lua::tables`). Trên đó có hai bộ phân tích: `lua.*` (vào phái, cửa hàng,
-sửa đồ, dã luyện, dùng vật phẩm) và `travel.*` (dịch chuyển bằng `ChangeScene`). `load_services` đọc
+`Ten = { [số] = { Trường = số, ... } }` (`lua::tables`) hoặc `Ten = { Trường = số, ... }` (`lua::records`). Trên đó có hai bộ phân tích: `lua.*` (vào phái, cửa hàng,
+sửa đồ, dã luyện, dùng vật phẩm) và `travel.*` (dịch chuyển bằng `ChangeScene`; NPC mở sự kiện bằng `EventManager`). `load_services` đọc
 `ScriptIndex.xml`, `ScriptGlobal.lua` và mỗi file Lua một lần cho cả hai; `faction_by_map` và bảng đích Xa Phu cùng
 lấy từ bảng hằng của `ScriptGlobal.lua`.
 
@@ -147,7 +147,7 @@ Thay các file luật ghim `config_sha` (`quest-shop`, `food-shop`, `item-use`, 
 - Cài đặt (`travel.cpp` trên `lua_syntax.*`, `load.cpp`): đọc tĩnh `OnOpen`/`OnSelection` với `scene` là map đặt NPC và `selectionID` là
   lựa chọn đang thử; tính được hằng số, `selectionID`, `scene:GetID()`, biến vòng lặp `for k, v in pairs(T)` và bảng
   hằng `[số] = { Trường = số, ... }` của `ScriptGlobal.lua` hoặc bảng `local` cấp file (che bảng global cùng tên, ví
-  dụ `IDMapTele` của `NPC/AllCity/Xaphu.lua`). Bảng gán hơn một lần hoặc sai dạng thì không dùng. `AddSelection` gọi
+  dụ `IDMapTele` của `NPC/AllCity/Xaphu.lua`), và bảng phẳng `{ Trường = số, ... }` cấp file của chính script (`EnterSceneInfo` của Tiêu Dao Cốc). Bảng gán hơn một lần hoặc sai dạng thì không dùng. `AddSelection` gọi
   bằng `.` hay `:` đều nhận; hội thoại con tối đa 3 bước. Trong `OnSelection`, điều kiện không tính được mà nhánh có
   `ChangeScene`/`AddSelection`/`MinusMoney`/`return` thì bỏ cả lựa chọn đó; trong `OnOpen` thì chỉ bỏ câu `if` đó.
   File có `repeat ... until` hoặc không tách được câu lệnh thì bỏ cả file. Mỗi (NPC, map) mỗi đích một phần tử (lựa
@@ -295,6 +295,21 @@ Include bằng đường tương đối tới `libs/gametypes/src/contract/<file
 - `gamedata_real_config`: chạy với `-DKTMBOT_SERVER_CONFIG=<resources/Config>`; không đặt thì bỏ qua. In thêm phái,
   nhánh nội/ngoại, dịch vụ vào phái, số vật phẩm, món bán, công thức, điểm hồi sinh, MapType của map 38, kỹ năng tấn
   công từng nhánh kèm `WeaponLimit`, dịch vụ travel của map 6, `map_spawns` của map 6, 1, 38 và thời gian nạp.
+
+- `gamedata_xoyo_real_config`: Tiêu Dao Cốc trên config thật, cũng cần `KTMBOT_SERVER_CONFIG`.
+
+## Tiêu Dao Cốc (contract KiemTheMobile#387)
+
+`GameData::xoyo()` đọc hai nguồn:
+
+- `Config/KT_CopyScenes/XoYo.xml` (`load_xoyo`): cấp, lượt, số ải, hai map, thưởng, mọi dòng `<Map>` đúng thứ tự. `foes` gồm `Monster`, `Guardian`, `Boss`.
+  Thiếu file thì rỗng. File sai thì ghi `gamedata=WARN` và cũng rỗng, để bot vẫn làm việc khác.
+- Script của NPC đứng ở map báo danh (`travel::event_entry`): NPC đầu tiên có lựa chọn dẫn tới `EventManager.XoYo_Begin(player, độ khó)`.
+  Điều kiện không đọc được (cấp, đội) thì vẫn coi là có thể tới. Một lựa chọn dẫn tới hai độ khó thì bỏ.
+- Giờ mở: thử `OnOpen` với `System.GetHour()` từ 0 tới 23, tính cả hàm `self:Ham()` không tham số. Giờ mở là giờ mọi lựa chọn trên đều hiện.
+  Chỉ một giờ không đọc chắc chắn thì `open_hours` rỗng. Không có cổng giờ thì là `0–24`.
+
+Ca kiểm: `gamedata_travel` (config thu nhỏ), `gamedata_lua` (bảng phẳng, giờ mở), `gamedata_xoyo_real_config`.
 
 ## Điều cấm
 

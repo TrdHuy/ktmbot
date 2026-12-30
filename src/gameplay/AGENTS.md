@@ -159,7 +159,7 @@ Bộ não dựng `mount::make_rider` trước Mover, đưa Rider cho Mover, Hunt
 khống chế (`SharedClicks::can_act`). Rider đang chờ server thì nhịp đó chỉ tick Rider rồi trả `working`: nhật ký mỗi lúc một ý định, chờ
 tối đa `mount_reply_ms`. Hết hạn thì `judge_live` so `want` với thẻ 54: bằng nhau là `confirmed`, khác là `rejected`, nên
 `mount.toggle` không bao giờ treo. Trong giờ hẹn Hải Tặc mà bot tới được, hoặc khi ở đội tự lập, bộ não báo `supplies_short` cho Outfitter: không đi đổi bạc mua ngựa, mua đồ danh vọng, cường hóa.
-Lúc đó `OutfitSignals::appointment` cũng đúng, để Outfitter không bỏ hẹn đi ghép Huyền Tinh (KiemTheMobile#380, chưa cài đặt). Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
+Lúc đó `OutfitSignals::appointment` cũng đúng, để Outfitter không bỏ hẹn đi ghép Huyền Tinh (KiemTheMobile#380). Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_mount_brain`).
 
 ## Quái quá sức (contract KiemTheMobile#298)
 
@@ -217,11 +217,13 @@ Tiêu chí xong của bộ não do PR cài đặt viết trong `tests/boss_party
 
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của bộ não:
 
 - Dựng `activities::make_xoyo` với `Squad` thứ ba. Hoạt động có trong mọi danh sách như Hải Tặc; đội này cũng tính là đội tự lập (`appointment`, không theo đội trưởng, không bỏ đi mua khi còn thức ăn).
 - **Đổi map do server:** thêm `region_entry`, `region_entered` cho hoạt động này. `Brain::region_entry` hỏi Sống sót, Mover, rồi tới nó. Khi đang trong lượt thì chỉ nó trả lời 162; không trả lời hai lần.
+  `Activity` không có hai hàm đó, nên bộ não giữ nơi đến từ gói 162 (`carried_`). Có nó thì hoạt động được tick trước mọi con khác, kể cả lúc nhân vật đang ngã.
 - Đang trong lượt (kể cả đứng ở khu chờ) thì không chọn hoạt động khác, không cho Outfitter lượt.
+  Sống sót, nhặt đồ vẫn chen được, trừ lúc hoạt động đang chờ server trả lời. Trong ải và khu chờ thì từ chối mọi lần đi mua, vì không có đường ra tiệm.
 
 ## Contract dùng
 

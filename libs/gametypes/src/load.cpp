@@ -74,9 +74,11 @@ public:
     std::vector<RevivePoint> revive_list;
     std::vector<contracts::GrowPointDef> grow_list;   // theo map tăng dần rồi thứ tự trong GrowPoints.xml
     contracts::EnergyDrop energy;                     // EliteEnergyDrop.xml
+    std::optional<contracts::XoyoDef> xoyo_def;       // KT_CopyScenes/XoYo.xml và NPC ghi danh
 
     const std::string& source_sha() const override { return sha; }
     contracts::EnergyDrop energy_drop() const override { return energy; }
+    std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
     const MapInfo* map(int id) const override {
         const auto it = maps.find(id);
         return it == maps.end() ? nullptr : &it->second;
@@ -752,6 +754,50 @@ void load_item_use(int id, std::string_view script, const ItemCatalog& catalog, 
     }
 }
 
+// Tiêu Dao Cốc (KiemTheMobile#387, XoYo.cs:Parse). Thiếu file hoặc file sai thì rỗng, như EliteEnergyDrop: bot vẫn làm việc khác được.
+// NPC ghi danh, lựa chọn, giờ mở do load_services điền từ script.
+void load_xoyo(Source& source, Data& data) {
+    const std::string file = "Config/KT_CopyScenes/XoYo.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        contracts::XoyoDef out;
+        out.min_level = number(root, "RequireLevel");
+        out.rounds_per_day = number(root, "LimitRoundEachDay");
+        out.stages = number(root, "MaxStage");
+        const auto at = [](const Element& e, const char* x, const char* y) { return contracts::Point{number(e, x), number(e, y)}; };
+        for (const auto& e : root.children) {
+            if (e.name == "RegisterMap") out.register_map = number(e, "ID");
+            else if (e.name == "WaitingMap") out.waiting_map = number(e, "ID");
+            else if (e.name == "Repute") {
+                for (const auto& s : e.children) {
+                    if (s.name != "Stage") continue;
+                    std::vector<int> each_pass;
+                    for (const char* round : {"OneRound", "TwoRound", "ThreeRound", "FourRound", "FiveRound"}) each_pass.push_back(number(s, round));
+                    out.rewards[number(s, "Difficulty")] = std::move(each_pass);
+                }
+            } else if (e.name == "Map") {
+                contracts::XoyoStage stage;
+                stage.map = number(e, "ID");
+                stage.difficulty = number(e, "Difficulty");
+                stage.kill_only = text(e, "Type") == "KillMonster";
+                const int duration = number(e, "Duration");
+                if (duration <= 0) fail("Duration = " + std::to_string(duration) + " không hợp lệ");
+                stage.duration_ms = std::uint64_t(duration);
+                stage.enter = at(e, "EnterPosX", "EnterPosY");
+                for (const auto& f : e.children)   // Guardian: hộ vệ của ải cơ quan, cũng phải hạ hết
+                    if (f.name == "Monster" || f.name == "Guardian" || f.name == "Boss")
+                        stage.foes.push_back({number(f, "ID"), at(f, "PosX", "PosY"), number(f, "BaseHP"), number(f, "HPIncreaseEachLevel"), f.name == "Boss"});
+                out.maps.push_back(std::move(stage));
+            }
+        }
+        if (out.register_map <= 0 || out.waiting_map <= 0) fail("thiếu RegisterMap hoặc WaitingMap");
+        data.xoyo_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Tiêu Dao Cốc\n";
+    }
+}
+
 // Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md): vào phái,
 // cửa hàng, sửa đồ, dã luyện, dùng vật phẩm (lua.hpp) và dịch chuyển (travel.hpp). Mỗi file Lua đọc một lần.
 void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalog& catalog, Data& data) {
@@ -851,6 +897,22 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
             s.currency = hop.currency;
             data.service_list.push_back(std::move(s));
         }
+    }
+
+    // NPC ghi danh Tiêu Dao Cốc: NPC đầu tiên ở map báo danh có script mở được sự kiện (KiemTheMobile#387).
+    if (!data.xoyo_def) return;
+    auto& xoyo = *data.xoyo_def;
+    for (const auto& n : npcs) {
+        if (n.map != xoyo.register_map) continue;
+        const auto file = index.find(n.script);
+        const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+        if (text == sources.end()) continue;
+        auto entry = travel::event_entry(text->second, n.map, globals, "XoYo_Begin");
+        if (entry.selections.empty()) continue;
+        xoyo.register_npc = n.npc;
+        xoyo.selections = std::move(entry.selections);
+        xoyo.open_hours = std::move(entry.open_hours);
+        break;
     }
 }
 
@@ -1216,6 +1278,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_skills(skills, properties, *data);
     load_factions(source, *data);
     const auto item_catalog = load_items(source, *data);
+    load_xoyo(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
     load_shops(source, *data);
     load_values(source, *data);

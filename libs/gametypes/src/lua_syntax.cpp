@@ -206,45 +206,79 @@ public:
     [[nodiscard]] bool done() const { return ok_ && i_ >= t_.size(); }
 };
 
+bool symbol(const std::vector<Token>& t, std::size_t at, std::string_view text) {
+    return at < t.size() && t[at].kind == Kind::symbol && t[at].text == text;
+}
+
+// { Trường = giá trị, ... } bắt đầu ở t[i] == "{"; xong thì i ở ngay sau "}". Chỉ giữ trường số viết thẳng.
+std::optional<Entry> fields(const std::vector<Token>& t, std::size_t& i) {
+    if (!symbol(t, i, "{")) return std::nullopt;
+    ++i;
+    Entry entry;
+    while (i < t.size() && !symbol(t, i, "}")) {
+        if (t[i].kind != Kind::name || keyword(t[i]) || !symbol(t, i + 1, "=")) return std::nullopt;
+        const std::string field(t[i].text);
+        i += 2;
+        std::int64_t sign = 1;
+        std::size_t v = i;
+        if (symbol(t, v, "-")) { sign = -1; ++v; }
+        if (v < t.size() && t[v].integer && (symbol(t, v + 1, ",") || symbol(t, v + 1, ";") || symbol(t, v + 1, "}"))) {
+            entry.numbers[field] = sign * *t[v].integer;
+            i = v + 1;
+        } else {
+            entry.numbers.erase(field);   // viết lại trường thì Lua lấy giá trị sau
+            while (i < t.size() && !symbol(t, i, ",") && !symbol(t, i, ";") && !symbol(t, i, "}")) i = skip_balanced(t, i);
+        }
+        if (symbol(t, i, ",") || symbol(t, i, ";")) ++i;
+    }
+    if (!symbol(t, i, "}")) return std::nullopt;
+    ++i;
+    return entry;
+}
+
 // { [số] = { Tên = giá trị, ... }, ... } bắt đầu ở t[i] == "{" và kết thúc đúng ở cuối câu lệnh.
 std::optional<Table> constructor(const std::vector<Token>& t, std::size_t i) {
-    auto is = [&](std::size_t at, std::string_view text) {
-        return at < t.size() && t[at].kind == Kind::symbol && t[at].text == text;
-    };
-    if (!is(i, "{")) return std::nullopt;
+    if (!symbol(t, i, "{")) return std::nullopt;
     ++i;
     Table out;
-    while (i < t.size() && !is(i, "}")) {
-        if (!is(i, "[")) return std::nullopt;
+    while (i < t.size() && !symbol(t, i, "}")) {
+        if (!symbol(t, i, "[")) return std::nullopt;
         std::int64_t sign = 1;
         std::size_t k = i + 1;
-        if (is(k, "-")) { sign = -1; ++k; }
-        if (k >= t.size() || !t[k].integer || !is(k + 1, "]") || !is(k + 2, "=") || !is(k + 3, "{")) return std::nullopt;
+        if (symbol(t, k, "-")) { sign = -1; ++k; }
+        if (k >= t.size() || !t[k].integer || !symbol(t, k + 1, "]") || !symbol(t, k + 2, "=")) return std::nullopt;
         const auto key = sign * *t[k].integer;
-        Entry entry;
-        i = k + 4;
-        while (i < t.size() && !is(i, "}")) {
-            if (t[i].kind != Kind::name || keyword(t[i]) || !is(i + 1, "=")) return std::nullopt;
-            const auto field = t[i].text;
-            i += 2;
-            std::int64_t value_sign = 1;
-            std::size_t v = i;
-            if (is(v, "-")) { value_sign = -1; ++v; }
-            const bool number = v < t.size() && t[v].integer && (is(v + 1, ",") || is(v + 1, ";") || is(v + 1, "}"));
-            if (number) {
-                entry.numbers[std::string(field)] = value_sign * *t[v].integer;
-                i = v + 1;
-            } else {
-                while (i < t.size() && !is(i, ",") && !is(i, ";") && !is(i, "}")) i = skip_balanced(t, i);
-            }
-            if (is(i, ",") || is(i, ";")) ++i;
-        }
-        if (!is(i, "}")) return std::nullopt;
-        ++i;
-        if (!out.emplace(key, std::move(entry)).second) return std::nullopt;
-        if (is(i, ",") || is(i, ";")) ++i;
+        i = k + 3;
+        auto entry = fields(t, i);
+        if (!entry || !out.emplace(key, std::move(*entry)).second) return std::nullopt;
+        if (symbol(t, i, ",") || symbol(t, i, ";")) ++i;
     }
-    if (!is(i, "}") || i + 1 != t.size()) return std::nullopt;
+    if (!symbol(t, i, "}") || i + 1 != t.size()) return std::nullopt;
+    return out;
+}
+
+std::optional<Entry> record(const std::vector<Token>& t, std::size_t i) {
+    auto entry = fields(t, i);
+    if (!entry || i != t.size()) return std::nullopt;
+    return entry;
+}
+
+// Mọi tên được gán ở cấp file, đọc bằng read; gán hai lần hay sửa một phần (T[..] =, T.x =) thì nullopt.
+template <class Value> std::map<std::string, std::optional<Value>, std::less<>> constants(
+    const Block& top, std::optional<Value> (*read)(const std::vector<Token>&, std::size_t)) {
+    std::map<std::string, std::optional<Value>, std::less<>> out;
+    for (const auto& s : top) {
+        if (s.type != Stmt::Type::simple || s.tokens.empty()) continue;
+        std::size_t i = s.tokens[0].kind == Kind::name && s.tokens[0].text == "local" ? 1 : 0;
+        if (i >= s.tokens.size() || s.tokens[i].kind != Kind::name || keyword(s.tokens[i])) continue;
+        const std::string name(s.tokens[i].text);
+        const bool assign = i + 1 < s.tokens.size() && s.tokens[i + 1].text == "=";
+        const bool touch = i + 1 < s.tokens.size() && (s.tokens[i + 1].text == "[" || s.tokens[i + 1].text == ".");
+        if (!assign && !touch) continue;
+        auto value = assign ? read(s.tokens, i + 2) : std::nullopt;
+        if (out.contains(name) || touch) out[name] = std::nullopt;
+        else out[name] = std::move(value);
+    }
     return out;
 }
 
@@ -360,22 +394,8 @@ std::optional<Block> parse(std::string_view source) {
     return top;
 }
 
-Tables tables(const Block& top) {
-    Tables out;
-    for (const auto& s : top) {
-        if (s.type != Stmt::Type::simple || s.tokens.empty()) continue;
-        std::size_t i = s.tokens[0].kind == Kind::name && s.tokens[0].text == "local" ? 1 : 0;
-        if (i >= s.tokens.size() || s.tokens[i].kind != Kind::name || keyword(s.tokens[i])) continue;
-        const std::string name(s.tokens[i].text);
-        const bool assign = i + 1 < s.tokens.size() && s.tokens[i + 1].text == "=";
-        const bool touch = i + 1 < s.tokens.size() && (s.tokens[i + 1].text == "[" || s.tokens[i + 1].text == ".");
-        if (!assign && !touch) continue;
-        auto table = assign ? constructor(s.tokens, i + 2) : std::nullopt;
-        if (out.contains(name) || touch) out[name] = std::nullopt;
-        else out[name] = std::move(table);
-    }
-    return out;
-}
+Tables tables(const Block& top) { return constants<Table>(top, constructor); }
+Records records(const Block& top) { return constants<Entry>(top, record); }
 
 Tables tables(std::string_view source) {
     const auto top = parse(source);

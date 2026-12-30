@@ -178,7 +178,7 @@ tắt; PR cài đặt bỏ cờ. Kiểm trên server: một bot nhận đủ b�
 
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)
 
-Chưa cài đặt. Hoạt động id `xoyo`, mặc định tắt (`activity_xoyo`). Bật lúc này không có tác dụng, tới khi PR cài đặt đổi `implemented` của `xoyo` trong `activity.hpp`.
+Đã cài đặt: hoạt động ở `xoyo.cpp`, các hàm thuần của contract ở `xoyo_rules.cpp`. Hoạt động id `xoyo`, mặc định tắt (`activity_xoyo`).
 
 **Phạm vi:** chỉ độ dễ, 13 ải đều là giết quái. Chưa làm: độ trung bình, khó, ải cơ quan, đốt lửa trại. Không làm: ải bẫy (config không có), thưởng tháng (server đang tắt), tiệm danh vọng.
 
@@ -234,22 +234,33 @@ nhiên. Thua một ải vẫn sang ải sau. Đã vào thì không ra được t
 
 | Chỗ | Bây giờ | Cần |
 |---|---|---|
-| Đường tới map 341 | Bot **không** đọc được. Script để đích trong bảng `EnterSceneInfo = { SceneID = 341, ... }`, còn `lua_syntax.cpp` chỉ hiểu bảng dạng `[số] = {...}`. Đưa script thật vào `travel::analyze` thì ra 0 đường; thay bằng số viết thẳng thì ra đúng 341 (1869, 817) | Bộ đọc hiểu bảng `{ Trường = số }`. Có rồi thì Mover tự đi, vì 341 không phải phụ bản |
-| Quái trong ải | `Hunter` lấy bãi từ `GameData::spawns`, mà `Monsters.xml` của các map ải rỗng. Hunter sẽ không đánh | `HuntGoal::areas` |
-| Server đưa sang map khác | Chỉ Mover (NPC, cổng) và hồi sinh về thành trả lời 162. Ngoài hai việc đó không ai trả lời, bot đứng ở map cũ | Hoạt động này trả lời |
+| Đường tới map 341 | Đã làm (`lua::records`). Trước đó bot **không** đọc được. Script để đích trong bảng `EnterSceneInfo = { SceneID = 341, ... }`, còn `lua_syntax.cpp` chỉ hiểu bảng dạng `[số] = {...}`. Đưa script thật vào `travel::analyze` thì ra 0 đường; thay bằng số viết thẳng thì ra đúng 341 (1869, 817) | Bộ đọc hiểu bảng `{ Trường = số }`. Có rồi thì Mover tự đi, vì 341 không phải phụ bản |
+| Quái trong ải | Đã làm (`combat/AGENTS.md`, mục "Đánh trong phụ bản"). Trước đó `Hunter` chỉ lấy bãi từ `GameData::spawns`, mà `Monsters.xml` của các map ải rỗng | `HuntGoal::areas` |
+| Server đưa sang map khác | Chỉ Mover (NPC, cổng) và hồi sinh về thành trả lời 162. Ngoài hai việc đó không ai trả lời, bot đứng ở map cũ | Đã làm: hoạt động này trả lời |
 | Đi lại trong một map ải | Được. Chỉ đường **giữa** các map mới bỏ qua phụ bản | Không |
 | Chết trong ải | Sống sót đã chờ server đưa về, không dừng bot | Không |
-| Luật ải | Chưa nạp `XoYo.xml` | `GameData::xoyo()` |
+| Luật ải | Đã làm (`load_xoyo`, `travel::event_entry`) | `GameData::xoyo()` |
 
 ### Log
 
 `xoyo=SEEK percent= people= rate= until=`, `xoyo=SQUAD size= leader= levels= percent=`, `xoyo=HANDOVER to=`, `xoyo=ENTER round= size=`, `xoyo=REFUSED text=`, `xoyo=STAGE n= map=`, `xoyo=PASS n= today=`,
 `xoyo=DOWN n=`, `xoyo=END passed= round=`, `xoyo=LOSE size= rate= levels=`, `xoyo=SKIP reason=` (chỉ ghi khi lý do đổi).
 
+Cài đặt ghi thêm: `xoyo=DISBAND reason= size=` (bỏ chuyến), `xoyo=MAP-REFUSED to=`, `xoyo=MAP-SILENT to=` (server không cho đổi map, không trả lời), `xoyo=RECALL` (đọc lại trí nhớ).
+
+### Cài đặt chốt thêm
+
+- Trả lời 162 kể cả khi nhật ký còn ý định của việc khác (đòn đánh chưa có kết quả). Lúc đó không có ý định `xoyo.map`, nhưng vẫn thôi chờ sau `reply_ms`.
+- 162 tới map ải được nhận cả khi hoạt động không biết mình trong đội; 162 tới map khác chỉ được nhận khi đang trong lượt. Đi NPC, hồi sinh về thành vẫn của Mover và Sống sót.
+- Người vận hành lái giữa lượt rồi trả lại: thấy mình ở map ải hoặc khu chờ thì chơi nốt, không đếm thêm lượt.
+- Trùm của ải có thể chết và mất xác giữa hai nhịp, nên đếm ở mọi gói.
+- Con đang đánh của đội trưởng là con nó vừa đánh trong 10 giây (gói 45014). Quá 10 giây thì đánh con gần nhất.
+- NPC im lặng sau khi chọn độ khó tính như một lần từ chối.
+
 ### Tiêu chí xong
 
-Cờ `KTMBOT_XOYO_CRITERIA`, PR cài đặt bỏ cờ: `tests/xoyo_criteria_test.cpp` (`module_gameplay_xoyo_criteria`) cho các hàm trong `contract/xoyo.hpp`; phần cùng cờ trong
-`libs/gametypes/src/tests/travel_load_test.cpp` cho đường tới map 341 và `GameData::xoyo()`. PR cài đặt viết thêm, với cổng giả:
+`tests/xoyo_criteria_test.cpp` (`module_gameplay_xoyo_criteria`) cho các hàm trong `contract/xoyo.hpp`. Ca cho đường tới map 341 và
+`GameData::xoyo()` ở `libs/gametypes/src/tests/travel_load_test.cpp`, đã chạy ở mọi lần build. Thêm với cổng giả (`tests/xoyo_test.cpp`, `module_gameplay_xoyo`; phần Hunter ở `module_gameplay_combat_ground`; phần bộ não ở `module_gameplay_boss_party`):
 
 - Đủ 6 người mà đội trưởng thấy yếu: nhường hết vòng rồi tan, không gói nào chọn độ khó được gửi. Đội đủ sức: đúng một lần bấm, chỉ độ dễ.
 - Năm lần 162 liên tiếp, có hai ải trùng mã map: mỗi lần một gói 123, quái cũ không còn trong mục tiêu.
