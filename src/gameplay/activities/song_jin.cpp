@@ -78,7 +78,7 @@ constexpr std::uint64_t kBoardMs = 20000;        // bảng tới mỗi 5 giây; 
 constexpr std::uint64_t kSettledMs = 10000;      // người vào map nhận bảng của cả ba trận (B:2189): hết trận phải đúng qua hai lần gửi mới ra về
 constexpr std::uint64_t kAwayMs = 60000;         // tới nơi không thấy ai: chừng này mới xét lại chỗ đó
 constexpr float kTalkRange = 100;                // KTLuaLib_Player.cs:1000
-constexpr float kStandRange = 50;                // dừng hẳn bên trong tầm trên: server thấy bot chậm hơn vài bước so với chỗ bot tự tính
+constexpr float kStandRange = 50;                // đứng hẳn bên trong tầm trên
 constexpr float kArrived = 200;
 constexpr int kAward = -1, kLeave = -2, kCrate = -3;   // lựa chọn của NPC nhận thưởng (B:1397-1415), viết cứng trong mã server
 
@@ -265,12 +265,10 @@ class SongJin final : public Activity {
     }
     // Tới trong tầm near của at. nullopt: đã tới. idle: không có đường.
     std::optional<TickResult> reach(GameIo& io, int map, contracts::Point at, float near, const char* why) {
-        if (here(io) == map && apart(position(io), at) < near) {
-            if (!moving_) return {};
-            ports_.mover.cancel();
-            return drive_mover(io);
-        }
+        // Đi cho hết đường: lệnh dừng thì server bỏ qua tọa độ client, giữ nhân vật ở chỗ server đang tính, chậm hơn bot
+        // (KT_TCPHandler_Moving.cs:204), nên NPC báo "Khoảng cách quá xa".
         if (moving_) return drive_mover(io);
+        if (here(io) == map && apart(position(io), at) < near) return {};
         if (!ports_.mover.go({map, at, 0, why})) return TickResult::idle;
         moving_ = true;
         return drive_mover(io);
