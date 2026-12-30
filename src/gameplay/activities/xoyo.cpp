@@ -685,7 +685,7 @@ public:
         const auto why = blocked(io);
         if (why != skipped_) {
             skipped_ = why;
-            if (!why.empty()) std::cout << "xoyo=SKIP reason=" << why << "\n" << std::flush;
+            std::cout << "xoyo=SKIP reason=" << (why.empty() ? "chờ giờ hẹn" : why) << "\n" << std::flush;   // hết bị chặn cũng ghi, để dashboard không giữ lý do cũ
         }
         if (!why.empty()) reason_ = why;
         else if (!outing_.gathering && !outing_.formed && !meeting_until(now)) reason_ = "chờ giờ hẹn";
