@@ -44,6 +44,8 @@ target_link_libraries(ktmbot-worker PRIVATE ktmbot_viewer)
 target_link_libraries(ktmbot-worker PRIVATE ktmbot_lib_gametypes)
 target_link_libraries(ktmbot-manager PRIVATE ktmbot_lib_gametypes)
 
+# Tiêu chí xong của contract Bạch Hổ Đường (KiemTheMobile#394, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_BAI_HU_TANG_CRITERIA "Build test tiêu chí của contract Bạch Hổ Đường" OFF)
 # Tiêu chí xong của contract Bí Cảnh (KiemTheMobile#392, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_MI_JING_CRITERIA "Build test tiêu chí của contract Bí Cảnh" OFF)
 if(BUILD_TESTING)

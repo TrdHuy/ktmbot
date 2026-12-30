@@ -49,7 +49,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - `x-suggest: "skills"`: mã kỹ năng, dashboard hiện tên từ `SkillData.xml` (`combat_skills_file`).
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 172 khóa trong 24 nhóm, `x-version` 27 (mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 174 khóa trong 24 nhóm, `x-version` 27 (mục "Bạch Hổ Đường" thêm 2 khóa; mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -288,6 +288,17 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên.
 | `gift_claim` | hoat_dong | boolean | `true` | Khóa mới. Quà miễn phí, nhận tại chỗ, không làm bot bỏ việc đang làm |
 
 Dùng lại `reply_ms`, `decision_ms`. Muốn túi hay có đủ 10 ô thì đặt `sell_free_slots` thành 10. File ghi đè cũ không cần chuyển.
+
+## Bạch Hổ Đường (KiemTheMobile#394, `x-version` 26)
+
+Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm khóa, file ghi đè cũ không cần chuyển.
+
+| Khóa | Mặc định | Lý do |
+|---|---|---|
+| `activity_bai_hu_tang` | `false` | Hoạt động mới, có người chơi khác đánh nhau; người vận hành bật |
+| `bai_hu_tang_stronger_percent` | `20` | Như `xoyo_stronger_percent` |
+
+Không thành khóa: giờ báo danh, giờ từng tầng, cấp, cửa, quái, trùm đọc từ config server.
 
 ## Bí Cảnh (KiemTheMobile#392, `x-version` 24)
 

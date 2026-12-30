@@ -251,6 +251,16 @@
       "x-label": "Chờ đủ người bao lâu",
       "description": "Từ mốc hẹn, bot gom người trong khoảng này. Đủ 6 người thì vào ngay. Hết giờ mà không ai trong đội có bản đồ thì giải tán, về làm việc khác."
     },
+    "activity_bai_hu_tang": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi Bạch Hổ Đường",
+      "description": "Bật thì tới giờ báo danh (theo config server) bot tới Đại Điện, lập đội với người đứng đó, vào cửa hợp cấp, đánh quái và trùm. Trong đó người khác đánh được bot; bot chỉ chạy, không đánh lại. Mỗi ngày một lần. Thua thì chỉ đi lại khi mạnh hơn hoặc đông hơn."
+    },
+    "bai_hu_tang_stronger_percent": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 5, "maximum": 500, "x-unit": "%",
+      "x-label": "Bạch Hổ Đường: mạnh hơn bao nhiêu mới đi lại",
+      "description": "Lần trước không hạ được trùm nào thì chỉ đi lại khi đội đông người hơn, hoặc sức đánh trùm cao hơn lần đó chừng này phần trăm."
+    },
     "activity_song_jin": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
       "x-label": "Đi Tống Kim",

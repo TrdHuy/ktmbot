@@ -396,6 +396,65 @@ Tinh Anh, Thủ Lĩnh, lửa trại; đi một mình; tự kiếm bản đồ (D
 `tests/mi_jing_criteria_test.cpp` (`module_gameplay_mi_jing_criteria`, sau cờ `KTMBOT_MI_JING_CRITERIA`). PR cài đặt thêm: `GameData::mi_jing()` ở `travel_load_test.cpp` và với config thật;
 hoạt động với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; không ai có bản đồ thì giải tán, không bấm; có bản đồ thì chọn đúng chuỗi lựa chọn; chết thì gửi 50011 đúng một lần; hết giờ thì ra.
 
+## Bạch Hổ Đường (contract KiemTheMobile#394)
+
+Chưa cài đặt. Hoạt động id `bai_hu_tang`, mặc định tắt (`activity_bai_hu_tang`). Hàm thuần ở `contract/bai_hu_tang.hpp`.
+
+**Server làm gì** (`GameEvents/BaiHuTang/`, `KT_GameEvents/BaiHuTang.xml`, `KT_Activity/Activity.xml`; số chỉ để đối chiếu, bot đọc `GameData::bai_hu_tang()`): Hộ Vệ ở thành đưa tới Đại Điện (sơ 225,
+cao 233). Báo danh 10 phút trước 9, 12, 15, 20 giờ ở bốn cửa; cấp 60–89 bản sơ, từ 90 bản cao; mỗi ngày một lần. Ba tầng, mỗi tầng 20 phút, cách nhau 10 phút. Trùm ra ở phút thứ 5, tại một trong năm chỗ.
+Trùm chết và tầng sau đã bắt đầu thì cổng mở. Vào trận server ép chế độ bang hội: khác đội, tộc, bang là đánh được nhau. Chết là về Đại Điện, không vào lại được.
+
+**Sức cần có:** trùm sơ tầng 1 là 8 triệu máu, tối đa 15 phút. Bot hiện đánh 150–550 mỗi giây, nên một đội 6 bot không qua nổi nếu không có người mạnh. Bot không tính trước để từ chối, vì không biết ai khác sẽ vào;
+đi thử một lần rồi nhớ lần thua.
+
+### Khi nào đi
+
+`ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
+
+1. Có `GameData::bai_hu_tang()`; đã có giờ máy chủ; có `bai_hu_door` cho cấp của mình; không ở đội nào khác; hôm nay chưa vào.
+2. `bai_hu_may_retry` với sức đang có, coi đội đủ 6 người.
+3. Đang mở báo danh (`bai_hu_register_left`), hoặc đang trong trận. Khi đó `meeting(io)` cũng đúng.
+
+**Công tắc tắt thì `meeting` luôn sai** khi không ở trong trận: không giữ chỗ, không giữ tiền, không chặn việc khác.
+
+### Báo danh
+
+- Tới Đại Điện hợp cấp, đứng ở cửa của mình. Gom đội bằng một `Squad` riêng (`why = "bai_hu_tang"`, `need = 2`) tới khi đủ 6 người hoặc còn 2 phút là đóng báo danh.
+- Đủ người hay không cũng tự bấm vào: mỗi người tự báo danh, đội chỉ để không đánh nhau. Đội phải cùng một cửa.
+- `bai_hu_may_retry` được xét lại với số người thật ngay trước khi bấm. Không đạt thì rời đội, thôi lần này.
+- NPC từ chối thì thôi tới ngày mai.
+
+### Trong trận
+
+- Trả lời 162 trong một nhịp, như Tiêu Dao Cốc.
+- Trước `boss_after_ms`: đánh quái thường (`special = false`). Thấy trùm, hoặc đã tới giờ trùm ra: `HuntGoal` với `special = true`, `areas` là các chỗ trùm có thể ra, `party` là số người trong đội ở map đó.
+- Trùm chết: tới `exit`, đứng chờ cổng đưa sang tầng sau. Tầng sau làm lại từ đầu. Tầng cuối thì cổng đưa về Đại Điện.
+- **Không bao giờ đánh người.** Hoạt động chỉ giao quái cho Hunter. Bị người khác đánh trúng thì thôi đánh, chạy tới `bai_hu_retreat`, 10 giây không bị đánh nữa mới đánh tiếp.
+  Chỗ này sẽ nối vào `Duelist` của contract đánh người (KiemTheMobile#390) khi chủ dự án cho phép; việc nối là một PR contract khác.
+- **Chết:** gửi 50011 lựa chọn 1, về Đại Điện, hết trận.
+- Công tắc tắt giữa trận thì đánh hết trận, vì không có đường ra giữa chừng. Trong trận không chọn hoạt động khác, không đi mua.
+
+### Hết trận
+
+Rời đội, về việc cũ. Chưa hạ được trùm nào là thua: nhớ `BaiHuTeam`. Hạ được một trùm, hoặc khóa `bai_hu_tang_*` đổi, thì quên. Khởi động lại hay sang ngày không quên. `memory()` giữ ngày máy chủ, đã vào chưa, lần thua.
+
+**Va chạm giờ hẹn:** với config server hiện tại báo danh mở vào phút 50–60, không trùng giờ hẹn mặc định của Hải Tặc, Tiêu Dao Cốc, hạ trùm, Bí Cảnh. Đã vào trận thì bỏ các hẹn đó tới khi ra, chậm nhất phút 40.
+Đang trong lượt của hoạt động khác thì bỏ lần báo danh này. Trùng thì theo `activity_order`.
+
+### Log
+
+`bai_hu_tang=SEEK door= left=`, `bai_hu_tang=ENTER map= size=`, `bai_hu_tang=STAGE round= map=`, `bai_hu_tang=BOSS round= hp=`, `bai_hu_tang=PASS round=`, `bai_hu_tang=ATTACKED by=`, `bai_hu_tang=DOWN round=`,
+`bai_hu_tang=END passed= minutes= exp=`, `bai_hu_tang=LOSE rate= people=`, `bai_hu_tang=REFUSED text=`, `bai_hu_tang=SKIP reason=`.
+
+### Để sau
+
+Đánh trả người chơi; hơn một đội phối hợp; tiệm danh vọng; tính trước có hạ nổi trùm không.
+
+### Tiêu chí xong
+
+`tests/bai_hu_tang_criteria_test.cpp` (`module_gameplay_bai_hu_tang_criteria`, sau cờ `KTMBOT_BAI_HU_TANG_CRITERIA`). PR cài đặt thêm: `GameData::bai_hu_tang()` ở `travel_load_test.cpp` và với config thật; hoạt động
+với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; tới giờ thì bấm đúng cửa một lần; bị người đánh thì chạy, không giao mục tiêu nào cho Hunter; trùm chết thì tới cổng; chết là hết trận.
+
 ## Tống Kim (contract KiemTheMobile#390)
 
 Chưa cài đặt. Hoạt động id `song_jin`, mặc định tắt (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
