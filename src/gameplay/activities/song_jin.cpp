@@ -78,6 +78,7 @@ constexpr std::uint64_t kBoardMs = 20000;        // bảng tới mỗi 5 giây; 
 constexpr std::uint64_t kSettledMs = 10000;      // người vào map nhận bảng của cả ba trận (B:2189): hết trận phải đúng qua hai lần gửi mới ra về
 constexpr std::uint64_t kAwayMs = 60000;         // tới nơi không thấy ai: chừng này mới xét lại chỗ đó
 constexpr float kTalkRange = 100;                // KTLuaLib_Player.cs:1000
+constexpr float kStandRange = 50;                // dừng hẳn bên trong tầm trên: server thấy bot chậm hơn vài bước so với chỗ bot tự tính
 constexpr float kArrived = 200;
 constexpr int kAward = -1, kLeave = -2, kCrate = -3;   // lựa chọn của NPC nhận thưởng (B:1397-1415), viết cứng trong mã server
 
@@ -341,8 +342,8 @@ class SongJin final : public Activity {
         }
         std::stable_sort(spots.begin(), spots.end(), [&](const Spot& a, const Spot& b) { return (a.door->map == here(io)) > (b.door->map == here(io)); });
         for (const auto& s : spots) {
-            if (here(io) == s.door->map && apart(position(io), s.at) < kTalkRange && !moving_) return at_door(io, *def, *s.door, s.at);
-            const auto r = reach(io, s.door->map, s.at, kTalkRange, "song_jin register");
+            if (here(io) == s.door->map && apart(position(io), s.at) < kStandRange && !moving_) return at_door(io, *def, *s.door, s.at);
+            const auto r = reach(io, s.door->map, s.at, kStandRange, "song_jin register");
             if (!r) return TickResult::working;
             if (*r != TickResult::idle) return *r;
         }
@@ -467,7 +468,7 @@ class SongJin final : public Activity {
         const auto clerks = run.def->clerks.find(camp);
         if (clerks == run.def->clerks.end() || clerks->second.empty()) { reason_ = "không có NPC rời trận, chờ server đưa về"; return halt(io); }
         const auto at = *std::min_element(clerks->second.begin(), clerks->second.end(), [&](auto a, auto b) { return apart(position(io), a) < apart(position(io), b); });
-        if (const auto r = reach(io, run.def->map, at, kTalkRange, "song_jin clerk")) return *r;
+        if (const auto r = reach(io, run.def->map, at, kStandRange, "song_jin clerk")) return *r;
         if (io.now_ms < run.wait_until || (clicked_at_ && io.now_ms < clicked_at_ + kDialogGapMs)) return TickResult::working;
         const auto actor = resident(io, 0, at);
         if (actor < 0) return TickResult::idle;
