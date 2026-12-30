@@ -10,6 +10,8 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `choose_activity(...)` thuần, không gửi gói. Cài đặt ở `choose_activity.cpp` (target `ktmbot_gameplay_activities`); worker và test gameplay link target này.
 
+`contract/mi_jing.hpp`: hoạt động Bí Cảnh, xem mục cùng tên. Chưa cài đặt.
+
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
 ## Farm quái (contract KiemTheMobile#331)
@@ -211,6 +213,61 @@ Cài đặt ghi thêm: `xoyo=DISBAND reason= size=` (bỏ chuyến), `xoyo=MAP-R
 - Hunter: có `areas` thì đánh ở map không có trong `spawns`, không đi map khác; không có `areas` thì như cũ. `boss_rate` không đổi khi đánh quái thường.
 
 Kiểm trên server: một đội 6 bot vào độ dễ, qua ít nhất một ải, một người chết rồi vào lại ải sau, ra về map 341. So máu, uy danh từng ải với bảng của `XoYo.xml`.
+
+## Bí Cảnh (contract KiemTheMobile#392)
+
+Chưa cài đặt. Hoạt động id `mi_jing`, mặc định tắt (`activity_mi_jing`). Hàm thuần ở `contract/mi_jing.hpp`.
+
+**Server làm gì** (`CopySceneEvents/MiJing/`, `KT_CopyScenes/MiJing.xml`; số chỉ để đối chiếu, bot đọc `GameData::mi_jing()`): đội trưởng nói chuyện với Quan Quân Nhu (chọn 2, rồi 3), nộp một
+Bản Đồ Bí Cảnh. Cả đội cấp 80, cùng map, còn lượt (2 lượt mỗi ngày). Vào map 343 trong 2 giờ: 30 quái thường, 1 Tinh Anh, 1 Thủ Lĩnh, hồi sinh sau 8–36 giây, cấp bằng cấp trung bình đội.
+Chỉ đội trưởng được nhân đôi kinh nghiệm. Hết giờ server đưa cả đội về chỗ đội trưởng đã bấm.
+
+### Khi nào đi
+
+`ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
+
+1. Có `GameData::mi_jing()` với NPC và lựa chọn đọc được; đã có giờ máy chủ; đủ cấp; không ở đội nào khác.
+2. `mi_jing_left`: còn lượt, và hôm nay chưa đủ `kMiJingMisses` lần hẹn hỏng.
+3. `mi_jing_fit` với cấp của mình và `Hunter::usual_rate`. Chưa đo được thì không đi; train đo giúp.
+4. Trong giờ hẹn (`xoyo_meeting` với các khóa `mi_jing_party_*`), hoặc đang ở đội do hoạt động này lập. Khi đó `meeting(io)` cũng đúng.
+
+**Công tắc tắt thì `meeting` luôn sai** khi không ở trong lượt: không giữ chỗ, không giữ tiền, không chặn việc khác. Bot không có bản đồ vẫn đi, vì người khác trong đội có thể có.
+
+### Lập đội và vào
+
+- Một `Squad` riêng, `why = "mi_jing"`, `need = 2`, chỗ hẹn là `gate_npc` ở `gate_map`.
+- Đội trưởng có bản đồ (`Buyer::count_in_bag(ticket)`) và `mi_jing_fit` với cấp trung bình đội thì bấm. Không thì `promote` người kế như Tiêu Dao Cốc; hết vòng thì giải tán.
+- Không vào được vì bất cứ lý do gì là một lần hẹn hỏng. Bot không bao giờ mua bản đồ.
+- Lượt đếm khi đã đứng trong Bí Cảnh, cho cả đội trưởng lẫn thành viên.
+
+### Trong lượt
+
+- Trả lời 162 trong một nhịp, như Tiêu Dao Cốc.
+- **Mỗi bot một nhóm chỗ quái**: `mi_jing_share` với vị trí của mình trong danh sách role ID tăng dần của người đang ở trong map. Đội đổi người thì chia lại.
+- `HuntGoal` với `areas`, `special = false`, `party = 1`: quái thường, đo sức và luật quá sức như lúc train. Không tìm đánh Tinh Anh, Thủ Lĩnh.
+- **Chết:** gửi 50011 lựa chọn 1, sống lại ngay trong map rồi đánh tiếp. Đủ `revive_per_hour` lần trong một giờ, hoặc `revive` tắt, thì nằm chờ, không gửi.
+- Không chọn hoạt động khác, không đi mua, không theo đội trưởng, tới khi server đưa ra. Công tắc tắt giữa lượt thì farm hết lượt.
+- Bật bot lên mà thấy mình đang ở map Bí Cảnh thì farm tiếp, không đếm thêm lượt.
+
+### Hết lượt
+
+Rời đội, về việc cũ. `memory()` giữ ngày máy chủ, số lượt, số lần hẹn hỏng.
+
+**Ưu tiên:** lượt đang chơi đứng trên mọi giờ hẹn khác. Hải Tặc, Tiêu Dao Cốc, hạ trùm hẹn lại mỗi giờ nên hai lượt (4 giờ) không làm mất lượt trong ngày của chúng.
+
+### Log
+
+`mi_jing=SEEK until= tickets=`, `mi_jing=SQUAD size= leader= level=`, `mi_jing=HANDOVER to=`, `mi_jing=DISBAND reason=`, `mi_jing=REFUSED text=`, `mi_jing=ENTER round= size=`, `mi_jing=DOWN count=`,
+`mi_jing=END minutes= exp= kills=`, `mi_jing=SKIP reason=`. `exp` để so với một giờ train của cùng bot.
+
+### Để sau
+
+Tinh Anh, Thủ Lĩnh, lửa trại; đi một mình; tự kiếm bản đồ (Du Long Các, #389); mua đủ thức ăn cho 2 giờ; tự chọn giữa Bí Cảnh và bãi ngoài theo số đo.
+
+### Tiêu chí xong
+
+`tests/mi_jing_criteria_test.cpp` (`module_gameplay_mi_jing_criteria`, sau cờ `KTMBOT_MI_JING_CRITERIA`). PR cài đặt thêm: `GameData::mi_jing()` ở `travel_load_test.cpp` và với config thật;
+hoạt động với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; không ai có bản đồ thì giải tán, không bấm; có bản đồ thì chọn đúng chuỗi lựa chọn; chết thì gửi 50011 đúng một lần; hết giờ thì ra.
 
 ## Contract dùng
 

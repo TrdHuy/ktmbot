@@ -225,6 +225,11 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 - Đang trong lượt (kể cả đứng ở khu chờ) thì không chọn hoạt động khác, không cho Outfitter lượt.
   Sống sót, nhặt đồ vẫn chen được, trừ lúc hoạt động đang chờ server trả lời. Trong ải và khu chờ thì từ chối mọi lần đi mua, vì không có đường ra tiệm.
 
+## Bí Cảnh (contract KiemTheMobile#392)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Tiêu Dao Cốc: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của lượt; đang trong lượt thì không chọn hoạt động
+khác, không cho Outfitter lượt, từ chối đi mua. Sống sót không gửi hồi sinh trong phụ bản (như nay), hoạt động tự gửi.
+
 ## Contract dùng
 
 `src/contract/` (game_io, game_data, behavior, activity) và contract của các con trực tiếp.

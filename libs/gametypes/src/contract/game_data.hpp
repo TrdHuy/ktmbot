@@ -443,6 +443,18 @@ struct XoyoDef {
     std::vector<XoyoStage> maps;                         // đúng thứ tự trong file
 };
 
+// Contract Bí Cảnh (KiemTheMobile#392): Config/KT_CopyScenes/MiJing.xml, cùng số server dùng, và NPC mở phụ bản.
+struct MiJingDef {
+    int min_level = 0, rounds_per_day = 0;               // RequireLevel, LimitRoundPerDay
+    std::uint64_t duration_ms = 0;                       // Duration
+    int map = 0;                                         // MapInfo ID
+    int ticket = 0;                                      // MapItem ID: đội trưởng nộp một cái
+    int gate_map = 0, gate_npc = 0;                      // chỗ hẹn: map có mã nhỏ nhất (không phải phụ bản) có NPC gọi EventManager.MiJing_Begin
+    std::vector<int> selections;                         // các lựa chọn theo thứ tự hội thoại tới lời gọi đó; rỗng: không đọc được
+    std::vector<XoyoFoe> foes;                           // đúng thứ tự trong file. boss: AIType khác 0 (Tinh Anh, Thủ Lĩnh).
+                                                         // Máu thật là hp + hp_per_level * cấp trung bình của đội
+};
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -511,6 +523,9 @@ public:
 
     // KiemTheMobile#387. Server không có XoYo.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual std::optional<XoyoDef> xoyo() const { return {}; }
+
+    // KiemTheMobile#392. Server không có MiJing.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
+    [[nodiscard]] virtual std::optional<MiJingDef> mi_jing() const { return {}; }
 };
 
 } // namespace ktmbot::contracts
