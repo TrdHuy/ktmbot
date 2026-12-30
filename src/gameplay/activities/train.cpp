@@ -320,6 +320,8 @@ public:
         const auto now = io.now_ms;
         if (now < idle_until_) return false;
         if (spot_ || now < checked_until_) return true;
+        // Đang trong phụ bản: từ đây không tính được đường ra bãi. Chưa biết gì về bãi ngoài kia nên không nghỉ kIdleMs, ra ngoài thì xét ngay.
+        if (const auto* m = data_->map(around(io).map); m && m->copy_scene) return false;
         if (!choose(io)) { idle(now); return false; }
         checked_until_ = now + kIdleMs;
         return true;

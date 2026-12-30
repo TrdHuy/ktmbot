@@ -220,6 +220,8 @@ void state(){
 }
 void reach(){
     auto d=world();d->base.maps[15].copy_scene=true;Rig a1(478,d);(void)a1.tick(2);check(a1.goal().map!=15,"không vào phụ bản");
+    d=world();d->base.maps[343].copy_scene=true;Rig in(478,d);in.at(343,100,100);check(!in.ready()&&in.log.count("train=IDLE")==0,"đang trong phụ bản: chưa kết luận hết bãi");
+    in.at(6,100,100);check(in.ready(),"vừa ra khỏi phụ bản là có bãi ngay");
     d=world();d->base.maps[55].level=60;d->drop={};Rig b(478,d);(void)b.tick(2);check(b.goal().map==45,"map đòi cấp cao hơn thì không chọn");
     d=world();d->base.gate_list.clear();Rig none(478,d);check(!none.ready(),"không đường nào ra bãi: không sẵn sàng");
     c::NpcService x;x.kind=c::NpcServiceKind::travel;x.npc=5;x.map=6;x.to_map=45;d->travels={x};Rig n(478,d);check(n.ready(),"đi bằng NPC dịch chuyển");
