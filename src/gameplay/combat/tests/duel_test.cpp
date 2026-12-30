@@ -40,6 +40,13 @@ struct Arena {
         w.receiver.world.population.monsters[id]=std::make_shared<ktmcore::state::Entity>(
             s::Object{{1,{id}},{6,{I(x)}},{7,{I(300)}},{9,{I(100)}},{11,{I(2509)}},{12,{I(camp)}}});
     }
+    void hp(I id,I left){w.receiver.world.population.monsters.at(id)->set(9,left);}
+    // Đánh seconds giây, mỗi giây con id mất loss máu. Trả lại các mục tiêu đã đánh trong lúc đó.
+    std::vector<I> wear(I id,I from,I loss,int seconds){
+        const auto before=targets().size();
+        for(int i=0;i<seconds;++i){hp(id,from-loss*i);run(1);}
+        const auto all=targets();return {all.begin()+std::ptrdiff_t(before),all.end()};
+    }
     bool settle(){return w.with([&](c::GameIo& io){return duel->settle(io);});}
     // Một nhịp như bộ não: settle, giao lại phép nếu hoạt động còn muốn, rồi tick. Trả lời đòn vừa gửi.
     void step(std::uint64_t ms=100){
@@ -74,6 +81,30 @@ void picks(){
     check(m.count(kCast)>0,"quái phe kia thì đánh");for(auto id:m.targets())check(id==902,"không đánh quái phe mình");
     Arena l;l.hold={300,300};l.leash=50;l.person(900,400,5,20);l.run(3);
     check(l.count(kCast)==0,"ngoài tầm giữ chỗ thì không đuổi");
+}
+// Bỏ quái hạ quá 2 phút (KiemTheMobile#436): fixture dùng hunt_probe_ms 10 giây, hunt_max_kill_ms 120 giây như mặc định.
+void too_long(){
+    const auto only=[](const std::vector<I>& v,I id){return !v.empty()&&std::all_of(v.begin(),v.end(),[&](I x){return x==id;});};
+    Arena a;a.monster(902,330,20);a.monster(903,400,20);
+    check(only(a.wear(902,1000000,1000,9),902),"chưa đo đủ thì chưa bỏ");
+    (void)a.wear(902,991000,1000,3);
+    check(only(a.wear(902,988000,1000,8),903),"mất 1.000 máu mỗi giây trên một triệu: bỏ, sang con khác");
+    a.w.receiver.world.population.monsters.erase(903);
+    check(only(a.wear(902,900000,1000,5),902),"quanh đó không còn ai khác: đánh lại, không đứng không");
+    a.monster(904,410,20);
+    check(only(a.wear(902,890000,1000,5),904),"có người khác tới thì bỏ con quá sức ngay");
+    Arena b;b.monster(902,330,20);b.monster(903,400,20);
+    check(only(b.wear(902,100000,1000,99),902),"hạ được trong 2 phút thì đánh cho xong");
+    Arena n;n.monster(902,330,20);n.monster(903,400,20);
+    check(only(n.wear(902,130000,1000,9),902),"chưa đo đủ");
+    Arena e;e.monster(902,330,20);e.monster(903,400,20);
+    check(only(e.wear(902,100000,1000,90),902),"kịp trong 2 phút: chưa bỏ");
+    check(only(e.wear(902,10000,150,35),902),"sắp hạ được mà quá mốc một chút: đánh cho xong");
+    Arena p;p.person(900,330,5,20,5000);p.monster(903,400,20);p.run(30);
+    check(only(p.targets(),900),"người thì không áp dụng");
+    Arena h;h.hold={800,300};h.monster(902,330,20);
+    (void)h.wear(902,1000000,1000,14);const auto held=h.targets().size();h.run(3);
+    check(h.targets().size()==held&&!h.mover.goals.empty()&&h.mover.goals.back().at.x==800,"còn chỗ khác để tới: đi tới đó, không quay lại đánh con quá sức");
 }
 // Mỗi cách ra khỏi trận. Hoạt động vẫn cố giao phép (lease), trừ ca ngừng giao, để thấy chính Duelist chặn.
 void leaves(){
@@ -128,7 +159,7 @@ void peace(){
 }
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"leaves",&leaves},{"permits",&permits},{"peace",&peace}})
+    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"too-long",&too_long},{"leaves",&leaves},{"permits",&permits},{"peace",&peace}})
         try{run();std::cerr<<"duel "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"duel "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"duel checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }
