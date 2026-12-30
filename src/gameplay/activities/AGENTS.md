@@ -212,6 +212,70 @@ Cài đặt ghi thêm: `xoyo=DISBAND reason= size=` (bỏ chuyến), `xoyo=MAP-R
 
 Kiểm trên server: một đội 6 bot vào độ dễ, qua ít nhất một ải, một người chết rồi vào lại ải sau, ra về map 341. So máu, uy danh từng ải với bảng của `XoYo.xml`.
 
+## Du Long Các (contract KiemTheMobile#389)
+
+Chưa cài đặt. Hoạt động id `you_long`, mặc định tắt (`activity_you_long`). Đánh một mình với Thiên Thiên (3689), mỗi trận tốn một Chiến Thư (1026).
+
+**Chiến Thư từ đâu ra** (dữ liệu `ext-8426d539`): chỉ đổi bằng Nguyệt Ảnh Thạch (928), mà Nguyệt Ảnh Thạch chỉ bán ở Kỳ Trân Các giá 250 đồng. Bảng rơi có Chiến Thư là
+`DropConfig.xml`, server không đọc file đó (nó đọc `DropBuild.xml`). Vì vậy bot chỉ đi khi túi **sẵn có** Chiến Thư. Bot không mua, không đổi Nguyệt Ảnh Thạch.
+
+**Server làm gì** (`CopySceneEvents/YouLong/`, `KT_CopyScenes/YouLong.xml`; số chỉ để đối chiếu, bot đọc `GameData::you_long()`): Long Ngũ Thái Gia (3571) ở tám tân thủ thôn đưa vào map 1665,
+chưa mất Chiến Thư. Chọn `kYouLongFight` ở NPC trong đó thì mất Chiến Thư, NPC biến mất, đối thủ hiện ra: máu 10.000 + 1.000 mỗi cấp. Từ lúc trận bắt đầu có 360 giây cho cả đánh và nhận
+thưởng, hết thì bị đưa ra. `ChallengeDuration` (300 giây) có trong file nhưng code không dùng.
+
+### Khi nào đi
+
+`ready` đúng khi đủ mọi điều sau. Thiếu điều nào thì `status().reason` nói rõ điều đó.
+
+1. Khóa bật, có `GameData::you_long()`, đủ cấp, không ở trong đội (map này xóa đội).
+2. Túi có Chiến Thư và còn ít nhất một ô trống.
+3. Hôm nay mới đánh dưới `fights_per_day` trận.
+4. `you_long_can_win` với `Hunter::boss_rate`, hoặc số đã nhớ. Chưa đo thì không đi, lý do "chưa đo được sức đánh trùm". Không lấy số lúc train.
+5. Chưa thua, hoặc `Hunter::power_mark` đã khác lúc thua.
+
+Khóa tắt thì `ready`, `busy`, `meeting` đều sai và không giữ gì của bot. Hoạt động này không có giờ hẹn: `meeting` luôn sai.
+
+### Một chuyến
+
+- Mover tới NPC vào gần nhất, chọn `entry_selection`. Đổi map vào và ra đều do server đưa: trả lời 162 và báo `region_entry` như Tiêu Dao Cốc.
+- Chọn `kYouLongFight`, đếm thêm một trận **trước khi** bấm. Đánh bằng `HuntGoal` với `special = true` và `areas` là `boss_at`.
+- Mốc 2 phút dùng để **quyết định vào**. Đã vào trận thì đánh tới khi thắng, chết hoặc bị đưa ra, vì giữa trận không có lối ra và Chiến Thư đã mất.
+- Thắng (gói 50095, `step` 0): gửi `draw`, đợi `step` 1, gửi `take`, đợi `step` 2, rồi gửi `you_long_next`. Túi đầy thì server giữ món; dọn được ô thì `take` lại trong thời gian còn lại.
+- Luôn nhận món, **không đổi ra Tiền Du Long**: tiệm Du Long rẻ nhất 150 tiền một món, mỗi trận chỉ đổi được khoảng 2 tới 15.
+- Còn lần đánh lại thì đánh lại trước khi lấy danh sách mới: giá như nhau, món dễ ra đã bị lấy đi nên lần sau hay ra món hiếm hơn.
+- Giữa hai trận mà bị `set_active(false)` thì nhận thưởng xong là ra. `status().busy` đúng từ lúc vào tới lúc đã ra map cũ.
+
+### Thua, hết lượt
+
+- Chết: Sống sót hồi sinh "về thành" như thường, server đưa về chỗ NPC vào. Không vào lại tới khi `power_mark` đổi; hết 360 giây mà chưa thắng cũng vậy.
+- Số trận bot tự đếm, vì server không gửi số lượt. Server còn bỏ sót trận đầu của mỗi lần vào; bot vẫn đếm đủ, không lợi dụng.
+- NPC từ chối (trả lời bằng hội thoại thay vì đưa vào): thôi tới ngày mai theo giờ máy chủ. Hết Chiến Thư: ra ngay, về việc khác.
+- `memory()` giữ: ngày máy chủ, số trận, sức đo gần nhất, `power_mark` lúc thua. Có số phiên bản ở đầu.
+
+### Log
+
+`you-long=ENTER tickets= today= rate= hp=`, `you-long=FIGHT n= again=`, `you-long=WIN ms= item= count=`, `you-long=LOSE why=dead|time rate=`, `you-long=LEAVE reason=`, `you-long=REFUSED text=`,
+`you-long=SKIP reason=` (chỉ ghi khi lý do đổi).
+
+### Phải làm thêm
+
+- `load_you_long` ở `libs/gametypes`. `travel::event_entry` hiện chỉ nhận sự kiện có tham số số; `EventManager.YouLong_Begin(player)` không có tham số nên phải nới.
+- Bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
+- Dùng món thưởng (phù kinh nghiệm, phù uy danh) chưa có trong contract này.
+
+### Tiêu chí xong
+
+`tests/you_long_criteria_test.cpp` (`module_gameplay_you_long_criteria`, sau cờ `KTMBOT_YOU_LONG_CRITERIA`). PR cài đặt viết thêm với cổng giả:
+
+- Khóa tắt mà túi có Chiến Thư: `ready`, `busy`, `meeting` đều sai, hoạt động khác chạy như thường.
+- Không có Chiến Thư: không đi, không gói nào được gửi. Có đồng trong túi cũng không mua.
+- Thắng hai trận rồi hết Chiến Thư: đúng hai lần `take`, không lần nào gửi 2, rồi `leave`.
+- Chết: không vào lại, kể cả sau khi khởi động lại; `power_mark` đổi thì vào. Hết 360 giây: như chết.
+- Hoạt động khác có hẹn giữa hai trận: nhận thưởng, ra, nhường.
+- Config server thật: đọc đủ `YouLongDef`, NPC vào có ở tám map.
+
+Kiểm trên server (`CreateItem 1026`, `ResetYouLong`): một trận thắng, một trận thua, hết Chiến Thư thì về train.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

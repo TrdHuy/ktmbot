@@ -443,6 +443,20 @@ struct XoyoDef {
     std::vector<XoyoStage> maps;                         // đúng thứ tự trong file
 };
 
+// KiemTheMobile#389. Du Long Các, đọc từ KT_CopyScenes/YouLong.xml và script Lua của NPC mở nó. Tên trong ngoặc là thuộc tính của file.
+struct YouLongDef {
+    int min_level = 0, fights_per_day = 0;               // RequireLevel, LimitRoundPerDay
+    int ticket_item = 0;                                 // RequireItem: Chiến Thư, một món mỗi trận
+    std::uint64_t idle_kick_ms = 0;                      // KickOutIfNoChallengeFor, tính từ lúc trận gần nhất bắt đầu
+    int entry_npc = 0, entry_selection = 0;              // NPC có script gọi EventManager.YouLong_Begin; mọi chỗ đứng: npcs(entry_npc)
+    int map = 0, host_npc = 0;                           // Map, NPC trong phụ bản
+    Point host_at;
+    int boss = 0;                                        // Boss
+    Point boss_at;
+    std::int64_t boss_hp = 0, boss_hp_per_level = 0;     // BaseHP, HPIncreaseEachLevel
+    int again_max = 0;                                   // Awards MaxTryTime
+};
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -511,6 +525,9 @@ public:
 
     // KiemTheMobile#387. Server không có XoYo.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual std::optional<XoyoDef> xoyo() const { return {}; }
+
+    // KiemTheMobile#389. Server không có YouLong.xml, hoặc không NPC nào mở nó, thì rỗng, không phải lỗi nạp. Bản mặc định rỗng như trên.
+    [[nodiscard]] virtual std::optional<YouLongDef> you_long() const { return {}; }
 };
 
 } // namespace ktmbot::contracts
