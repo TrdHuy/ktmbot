@@ -535,7 +535,6 @@ static void clan_cases(){
     }
 }
 
-#ifdef KTMBOT_FAMILY_FUBEN_CRITERIA
 // KiemTheMobile#395: lập gia tộc và duyệt đơn (AGENTS.md mục "Gia tộc và bang hội").
 static void found_cases(){
     auto data=std::make_shared<Data>();
@@ -609,14 +608,11 @@ static void found_cases(){
         }
     }
 }
-#endif
 
 int main(){try{
     party_cases();
     follow_cases();
     clan_cases();
-#ifdef KTMBOT_FAMILY_FUBEN_CRITERIA
     found_cases();
-#endif
     std::cout<<"gameplay-social-b6-criteria=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-social-b6-criteria=FAIL "<<e.what()<<"\n";return 1;}}

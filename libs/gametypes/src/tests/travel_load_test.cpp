@@ -496,6 +496,66 @@ end
     check(shut && !shut->bai_hu_tang(), "không đọc được cửa: coi như không có");
 }
 
+// Vượt ải gia tộc (KiemTheMobile#395): lựa chọn mở phó bản chỉ hiện với tộc trưởng nên nằm trong một if của OnOpen.
+static void family_fuben(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const auto none = load();
+    check(none && !none->family_fuben(), "server không có FamilyFuBen.xml: rỗng, không phải lỗi nạp");
+    put(resources / "LuaScripts/ScriptIndex.xml", R"(<?xml version="1.0" encoding="utf-8"?><ScriptIndex><Script ID="200" Dir="NPC/MaXuyenSon.lua" /></ScriptIndex>)");
+    put(resources / "LuaScripts/NPC/MaXuyenSon.lua", R"LUA(
+local MaXuyenSon = Scripts[200]
+function MaXuyenSon:OnOpen(scene, npc, player, otherParams)
+	local dialog = GUI.CreateNPCDialog()
+	dialog:AddSelection(3, "Đổi phần thưởng")
+	if player:GetFamilyID() > 0 and player:GetFamilyRank() == Global_FamilyRank.Master then
+		dialog:AddSelection(4, "Bắt đầu Vượt ải gia tộc")
+	end
+	dialog:Show(npc, player)
+end
+function MaXuyenSon:OnSelection(scene, npc, player, selectionID, otherParams)
+	if selectionID == 3 then
+		return
+	end
+	if selectionID == 4 then
+		local ret = EventManager.FamilyFuBen_CheckCondition(player)
+		if ret ~= "OK" then
+			self:ShowDialog(npc, player, ret)
+			return
+		end
+		EventManager.FamilyFuBen_Begin(player)
+		return
+	end
+end
+)LUA");
+    const auto npc = [](int x) { return R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs><NPC Code="2955" Name="Mã" X=")" + std::to_string(x) + R"(" Y="30" ScriptID="200" /></NPCs></Map>)"; };
+    put(resources / "Config/MapConfig/town3/npcs.xml", npc(40));
+    put(resources / "Config/MapConfig/town2/npcs.xml", npc(30));
+    const auto file = [&](const std::string& coin, const std::string& extra) {
+        put(resources / "Config/Config/KT_CopyScenes/FamilyFuBen.xml", R"(<?xml version="1.0" encoding="utf-8"?>
+<FamilyFuBen><Config EventID="14" Duration="7200000" PrepareDuration="60000" MaxParticipatedTimesPerWeek="2" MinLevel="80" />
+<Map MapID="101" EnterPosX="65" EnterPosY="31" /><Item FamilyCoinItemID="371" )" + coin + R"( /><GameRule>
+<Step ID="1"><Boss ID="6754" PosX="98" PosY="76" BaseHP="600000" HPIncreaseEachLevel="7" /><Boss ID="6754" PosX="139" PosY="52" BaseHP="600000" HPIncreaseEachLevel="0" />
+<Teleport PosX="12" PosY="66" ToMapID="-1" ToPosX="13" ToPosY="70" /></Step>
+<Step ID="2">)" + extra + R"(<Teleport PosX="149" PosY="81" ToMapID="-1" ToPosX="-1" ToPosY="-1" /></Step></GameRule></FamilyFuBen>)");
+    };
+    file(R"(FamilyCoinPerBoss="4")", "");
+    const auto data = load();
+    const auto d = data ? data->family_fuben() : std::nullopt;
+    check(d.has_value(), "đọc được FamilyFuBen.xml");
+    if (!d) return;
+    check(d->min_level == 80 && d->rounds_per_week == 2 && d->prepare_ms == 60000 && d->duration_ms == 7200000 && d->map == 101 && d->enter.x == 65, "điều kiện, map");
+    check(d->bosses.size() == 2 && d->bosses[0].monster == 6754 && d->bosses[0].at.x == 98 && d->bosses[0].hp_per_level == 7 && d->bosses[1].at.y == 52, "trùm đúng thứ tự");
+    check(d->exit && d->exit->x == 149 && d->coin == 371 && d->coin_per_boss == 4, "cổng ra là cổng về chỗ báo danh, đồng mỗi trùm");
+    check(d->selections == std::vector<int>{4} && d->gate_npc == 2955 && d->gate_map == 1 && d->gate.x == 30, "lựa chọn của tộc trưởng, chỗ hẹn ở map có mã nhỏ nhất");
+    file("", "");
+    const auto old = load();
+    check(old && old->family_fuben() && old->family_fuben()->coin_per_boss == 0, "dữ liệu cũ không có FamilyCoinPerBoss: 0, vẫn đọc được");
+    file("", R"(<Trigger ID="1" PosX="1" PosY="1" />)");
+    const auto odd = load();
+    check(odd && !odd->family_fuben(), "phó bản có cơ quan: coi như không có, không phải lỗi nạp");
+}
+
 // Tần Lăng (KiemTheMobile#397): giờ từ Activity.xml, tầng đầu từ EmperorTomb.xml, NPC vào ở npcs.xml, NPC ra chỉ có trong EmperorTomb.xml.
 static void emperor_tomb(const fs::path& resources) {
     std::string error;
@@ -618,6 +678,8 @@ int main() {
     mi_jing(resources);
     bai_hu_tang(resources);
     emperor_tomb(resources);
+
+    family_fuben(resources);   // ghi đè ScriptIndex.xml: để cuối
 
     // Thiếu LuaScripts: không có travel, map_spawns vẫn có.
     fs::remove_all(resources / "LuaScripts");

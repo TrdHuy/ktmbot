@@ -40,10 +40,6 @@ if(BUILD_TESTING)
   target_compile_definitions(ktmbot-gameplay-social-b6-test PRIVATE
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
-  # Lập gia tộc, duyệt đơn (KiemTheMobile#395). PR cài đặt bỏ cờ.
-  if(KTMBOT_FAMILY_FUBEN_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-social-b6-test PRIVATE KTMBOT_FAMILY_FUBEN_CRITERIA)
-  endif()
   add_test(NAME module_gameplay_social_b6_criteria COMMAND ktmbot-gameplay-social-b6-test)
 endif()
 # Tiêu chí xong của contract đội Hải Tặc (AGENTS.md mục "Đội tự lập").
@@ -53,8 +49,5 @@ if(BUILD_TESTING)
   target_compile_definitions(ktmbot-gameplay-social-squad-test PRIVATE
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
-  if(KTMBOT_FAMILY_FUBEN_CRITERIA)
-    target_compile_definitions(ktmbot-gameplay-social-squad-test PRIVATE KTMBOT_FAMILY_FUBEN_CRITERIA)
-  endif()
   add_test(NAME module_gameplay_social_squad_criteria COMMAND ktmbot-gameplay-social-squad-test)
 endif()

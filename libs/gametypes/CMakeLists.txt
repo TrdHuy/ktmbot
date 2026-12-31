@@ -140,6 +140,13 @@ if(BUILD_TESTING)
   add_test(NAME gamedata_emperor_tomb_real_config COMMAND ktmbot-gamedata-emperor-tomb-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(gamedata_emperor_tomb_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+# Vượt ải gia tộc trên config thật (KiemTheMobile#395; ca config thu nhỏ ở gamedata_travel): không đặt KTMBOT_SERVER_CONFIG thì bỏ qua.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gamedata-family-fuben-real-config-test src/tests/family_fuben_real_config_test.cpp)
+  target_link_libraries(ktmbot-gamedata-family-fuben-real-config-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_family_fuben_real_config COMMAND ktmbot-gamedata-family-fuben-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(gamedata_family_fuben_real_config PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 # Bí Cảnh trên config thật (KiemTheMobile#392; ca config thu nhỏ ở gamedata_travel): không đặt KTMBOT_SERVER_CONFIG thì bỏ qua.
 if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-mi-jing-real-config-test src/tests/mi_jing_real_config_test.cpp)

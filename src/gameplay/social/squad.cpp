@@ -173,7 +173,8 @@ private:
     // Người đang thấy ở chỗ hẹn, cấp trong khoảng. Entity của ktmcore dùng thẻ RoleData (remote.cpp inflate): 5 cấp, 12 map,
     // 34 đội, 35 đội trưởng; 50026 cập nhật đúng hai thẻ sau.
     [[nodiscard]] bool fits(const Entity* p) const {
-        return p && p->number(12) == goal_->map && p->number(5) >= goal_->min_level && p->number(5) <= goal_->max_level;
+        return p && p->number(12) == goal_->map && p->number(5) >= goal_->min_level && p->number(5) <= goal_->max_level &&
+               (!goal_->family || p->number(8) == goal_->family);
     }
     [[nodiscard]] static bool alone(const Entity& p) { return p.number(34) < 0; }
     [[nodiscard]] static bool leads(std::int64_t id, const Entity& p) { return p.number(34) >= 0 && p.number(35) == id; }

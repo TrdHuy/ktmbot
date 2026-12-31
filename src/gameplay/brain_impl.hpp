@@ -5,6 +5,7 @@
 #include "contract/gameplay.hpp"
 #include "activities/contract/emperor_tomb.hpp"
 #include "activities/contract/faction_battle.hpp"
+#include "activities/contract/family_fuben.hpp"
 #include "activities/contract/lantern.hpp"
 #include "activities/contract/song_jin.hpp"
 #include "activities/contract/train.hpp"
@@ -48,6 +49,9 @@ struct Children {
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::LanternPorts)> lantern;
     // Tần Lăng (KiemTheMobile#397), để trống thì dùng activities::make_emperor_tomb.
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::EmperorTombPorts)> emperor_tomb;
+    // Vượt ải gia tộc (KiemTheMobile#395) và Squad riêng của nó, để trống thì dùng bản thật.
+    std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> family_squad;
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::FamilyFubenPorts)> family_fuben;
     // Đội hạ trùm chính tuyến (KiemTheMobile#318): Squad riêng của chính tuyến, và chính tuyến (để trống thì dùng bản thật).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> main_squad;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> main_quest;
