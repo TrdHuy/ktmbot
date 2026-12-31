@@ -274,7 +274,12 @@
     "activity_lantern": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
       "x-label": "Đi đoán hoa đăng",
-      "description": "Bật thì tối có sự kiện (theo config server) bot đủ cấp tới một tân thủ thôn, tìm Nhan Như Ngọc và trả lời câu hỏi tới hết lượt trong ngày. Bot chọn đáp án ngẫu nhiên, không xem đáp án trong dữ liệu server. Trả lời sai không mất gì. Tắt giữa chừng thì thôi ngay."
+      "description": "Bật thì tối có sự kiện (theo config server) bot đủ cấp tới một tân thủ thôn, tìm Nhan Như Ngọc và trả lời câu hỏi tới hết lượt trong ngày. Trả lời sai không mất gì. Tắt giữa chừng thì thôi ngay."
+    },
+    "lantern_random_answer": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đoán hoa đăng: trả lời ngẫu nhiên",
+      "description": "Tắt thì bot biết trước đáp án (đọc từ config server) và trả lời đúng. Bật thì bot chọn ngẫu nhiên một đáp án, đúng khoảng một phần tư."
     },
     "activity_faction_battle": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
