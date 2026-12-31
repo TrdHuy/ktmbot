@@ -17,7 +17,10 @@
                    Squad* squad = nullptr;   // Hải Tặc và chính tuyến gom đội, mỗi hoạt động một Squad riêng; nullptr thì chỉ chơi một mình
                    // KiemTheMobile#318: đi theo đội trưởng một nhịp, sang map khác cũng theo; bộ não nối với social::Follower::escort. idle: đã ở
                    // gần. Rỗng thì chính tuyến không gọi đội và không đi giúp.
-                   std::function<contracts::TickResult(GameIo&)> escort; };
+                   std::function<contracts::TickResult(GameIo&)> escort;
+                   // KiemTheMobile#388: tên hoạt động đang bật còn cho ra món này hôm nay (Activity::gives), rỗng là không có. Bộ não nối; chỉ Thương
+                   // Hội dùng. Để trống thì coi như không hoạt động nào cho.
+                   std::function<std::string(int item, const GameIo&)> source = {}; };
     [[nodiscard]] std::unique_ptr<Activity> make_main_quest(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                             Ports ports);
     // TaskType nào đã có handler. Test độ phủ dùng hàm này với toàn bộ chính tuyến trong GameData.
@@ -37,6 +40,11 @@
     [[nodiscard]] std::unique_ptr<Activity> make_pirate(std::shared_ptr<const ktmbot::contracts::GameData> data, Ports ports);
     // Loại mục tiêu Hải Tặc có handler: chỉ kill_monster. Loại khác xử lý theo pirate_unfit.
     [[nodiscard]] bool pirate_supported(ktmbot::contracts::QuestTarget target);
+
+    // Contract Thương Hội (KiemTheMobile#388): hoạt động id "firm", nhiệm vụ TaskClass 3 (QuestKind::firm). Nhiệm vụ, NPC, map, món tra GameData
+    // lúc chạy như Nghĩa Quân; điều kiện, số lượt, mốc thưởng ở GameData::firm(), rỗng thì không bao giờ sẵn sàng. Khóa activity_firm. Hàm thuần ở
+    // contract/firm.hpp. Hành vi đầy đủ: AGENTS.md mục "Thương Hội".
+    [[nodiscard]] std::unique_ptr<Activity> make_firm(std::shared_ptr<const ktmbot::contracts::GameData> data, Ports ports);
 
     // ----- Quái quá sức thì nâng sức mạnh rồi mới đánh (KiemTheMobile#298, AGENTS.md mục cùng tên) -----
     // Một luật cho chính tuyến và Nghĩa Quân; #308 dùng lại cho trường hợp bot chết. Tiêu chí xong: tests/too_strong_criteria_test.cpp.

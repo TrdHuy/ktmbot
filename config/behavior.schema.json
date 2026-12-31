@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 32,
+  "x-version": 33,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -292,6 +292,11 @@
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
       "x-label": "Đi thi đấu môn phái",
       "description": "Bật thì tối có thi đấu (theo config server) bot tới Chưởng môn báo danh (đang có đội thì không vào được), đánh NGƯỜI CHƠI cùng phái trong đấu trường rồi nhận thưởng. Chỉ đánh khi server báo trận đang mở và cả hai ở chế độ chiến trường. Phải có ít nhất 2 người cùng phái, không thì server hủy trận. Tắt giữa trận thì bot ngừng đánh, đứng chờ server đưa ra. Xem activities/AGENTS.md, mục Thi đấu môn phái."
+    },
+    "activity_firm": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Làm nhiệm vụ Thương Hội",
+      "description": "Bật thì bot đủ cấp, đủ uy danh, đã vào phái nhận nhiệm vụ ở Chủ Thương Hội tới hết lượt trong tuần. Món phải nộp do hoạt động khác cho ra (Hải Tặc, Nghĩa Quân, Tiêu Dao Cốc...) thì giữ nhiệm vụ và chờ hoạt động đó. Nhiệm vụ không tự làm được thì hủy lấy cái khác, mất một lượt. Bật thì bot cũng giữ lại đủ lệnh bài để nộp và giữ uy danh đủ mức nhận nhiệm vụ khi đổi bạc. Không bao giờ dùng đồng để hoàn thành nhanh."
     },
     "activity_emperor_tomb": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",

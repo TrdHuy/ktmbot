@@ -30,6 +30,13 @@ struct CrafterPorts { Buyer& buyer; ClickClock* clicks = nullptr; };
 [[nodiscard]] std::unique_ptr<Crafter> make_crafter(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                     CrafterPorts ports);
 
+// ----- Thương Hội (KiemTheMobile#388, AGENTS.md mục cùng tên; tiêu chí xong: tests/firm_reserve_test.cpp) -----
+// Hai hàm chỉ gọi khi activity_firm bật. Server không có GameData::firm(), hoặc level dưới mức vào, thì không giữ gì.
+// Món phải nộp và số nhiều nhất một nhiệm vụ Thương Hội hợp cấp đòi. Crafter chỉ dùng phần dư.
+[[nodiscard]] std::map<int, int> firm_reserve(const ktmbot::contracts::GameData& data, int level);
+// Uy danh giữ lại khi đổi bạc: số lớn hơn giữa configured (mount_exchange_prestige_keep) và mức vào Thương Hội.
+[[nodiscard]] std::int64_t firm_prestige_keep(const ktmbot::contracts::GameData& data, int level, std::int64_t configured);
+
 // ----- Quy tắc thuần (tiêu chí xong: tests/b4_criteria_test.cpp) -----
 
 // Nhân vật đang mặc thử, như server truyền vào KPlayerEquipBody.IsCanUsing (route, level, faction, series, sex).

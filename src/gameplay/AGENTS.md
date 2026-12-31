@@ -235,6 +235,15 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
   hạ trùm dài 10 phút nên vẫn kịp nếu đường không xa.
 - `judge_intent`: `you_long.talk`, `you_long.fight`, `you_long.award`, `you_long.map` hết hiệu lực cùng phiên, như `xoyo.*`.
 
+## Thương Hội (contract KiemTheMobile#388)
+
+Luật ở `quest/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+
+- Dựng `quest::make_firm`, có trong mọi danh sách như Nghĩa Quân. Không có `Squad`, không bao giờ có hẹn.
+- `Ports::source`: hỏi `gives` của các hoạt động trong `ranked_` theo đúng thứ tự, trả tên đầu tiên khác rỗng.
+- `OutfitSignals::bag_slots` là số lớn nhất trong `bag_slots()` của các hoạt động trong `ranked_`.
+- `judge_intent`: `firm.talk`, `firm.accept`, `firm.turnin`, `firm.cancel` như của Nghĩa Quân.
+
 ## Tần Lăng (contract KiemTheMobile#397)
 
 Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với Du Long Các: không có `Squad` riêng, không bao giờ có hẹn; 162 lúc vào và ra là của hoạt động; ở trong thì không chọn

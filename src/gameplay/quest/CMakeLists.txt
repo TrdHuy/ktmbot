@@ -88,3 +88,10 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_idle COMMAND ktmbot-gameplay-quest-idle-test)
 endif()
+
+# Tiêu chí xong của contract Thương Hội (KiemTheMobile#388, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_FIRM_CRITERIA)
+  add_executable(ktmbot-gameplay-quest-firm-criteria-test tests/firm_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-quest-firm-criteria-test PRIVATE ktmbot_gameplay_quest)
+  add_test(NAME module_gameplay_quest_firm_criteria COMMAND ktmbot-gameplay-quest-firm-criteria-test)
+endif()
