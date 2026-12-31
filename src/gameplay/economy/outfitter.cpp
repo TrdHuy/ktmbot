@@ -149,7 +149,8 @@ class GearOutfitter final : public Outfitter {
     void settle(){forget();continuing_=true;}
     bool close(const c::FinishIntent& finish,c::RequestPhase phase,const std::string& why){
         if(!pending_||!finish)return false;
-        return finish({pending_->request,phase,phase!=c::RequestPhase::indeterminate,false},pending_->request.session,why,false);
+        const bool known=phase!=c::RequestPhase::indeterminate;   // Store chỉ đóng rejected khi ghi là đã đối chiếu với server
+        return finish({pending_->request,phase,known,known},pending_->request.session,why,false);
     }
     void rebind(const GameIo& io){
         if(!io.view.fresh_for(io.view.session)||c::same_authority(bound_,io.view.session))return;

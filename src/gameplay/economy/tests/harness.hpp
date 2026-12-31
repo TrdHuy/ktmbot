@@ -49,7 +49,11 @@ struct World {
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
-        const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
+        const c::FinishIntent finish=[](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string& receipt,bool){   // luật của Store
+            check(o.phase==c::RequestPhase::indeterminate||(o.server_observed&&o.postcondition_verified&&!receipt.empty()&&
+                (o.phase==c::RequestPhase::confirmed||o.phase==c::RequestPhase::rejected)),"Store không nhận cách đóng này: "+receipt);
+            return true;
+        };
         const c::Send send=[&](int command,std::span<const std::uint8_t>){sent.push_back(command);return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);
