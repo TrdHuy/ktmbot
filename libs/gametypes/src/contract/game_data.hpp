@@ -546,6 +546,49 @@ struct FamilyFubenDef {
     int coin = 0, coin_per_boss = 0;                     // FamilyCoinItemID; FamilyCoinPerBoss, dữ liệu trước KiemTheMobile#460 không có thì 0
 };
 
+// Contract Quân doanh (KiemTheMobile#396): Config/KT_CopyScenes/MilitaryCamp.xml và NPC mở phó bản. Số trong ngoặc là Type của <Task>.
+enum class CampTaskKind { collect = 1, boss = 2, give = 3, summon = 4, escort = 5, ordered = 6, open = 7, guess = 8, together = 9, protect = 10 };
+struct CampTrigger { int code = 0; std::string name; std::uint64_t collect_ms = 0; int order = 0; };   // vật bấm được trong cảnh, gói 50039: code là ResID
+struct CampTask {
+    int id = 0;
+    CampTaskKind kind = CampTaskKind::collect;
+    std::string name;                                    // đúng chữ server ghi trên bảng tiến độ
+    std::vector<int> after;                              // RequireTasks
+    std::vector<std::pair<int, int>> items;              // collect, give: Target Items (món, số lượng)
+    bool each_member = false;                            // RequireAllMembers: mỗi người đủ số; sai thì cả đội cộng lại
+    std::vector<CampTrigger> triggers;                   // collect: một loại điểm hái. summon, open: một cơ quan. ordered: xếp theo order. together, protect
+    std::vector<Point> spots;                            // các chỗ triggers có thể đứng. Bằng số triggers thì trigger thứ i đứng ở spots[i], trừ collect
+    int npc = 0; Point at;                               // give, guess: NPC. escort: người đi và chỗ xuất phát
+    Point to; int radius = 0;                            // escort: đích; phải có người trong bán kính này
+    std::vector<XoyoFoe> foes;                           // boss, summon: quái phải hạ. Máu thật là hp + hp_per_level * cấp cao nhất trong đội
+    CampTrigger fire;                                    // protect: thánh hỏa, hiện quanh cơ quan đã mở, phải gỡ
+};
+// Cổng trong map, bán kính 100 (số chỉ có trong code server). at_start: có từ lúc tầng bắt đầu; sai: qua tầng mới hiện. Cổng của tầng cũ vẫn còn.
+struct CampPortal { Point at, to; bool at_start = false; };
+inline constexpr int kCampPortalRadius = 100;
+struct CampStage {
+    std::vector<CampTask> tasks;
+    std::vector<CampPortal> portals;
+    std::vector<SpawnArea> traps;                        // bước vào là bị đưa về enter; hết tầng thì mất
+    std::vector<XoyoFoe> foes;                           // quái thường của tầng, sống lại hoài; không phải hạ
+};
+struct CampEvent {
+    std::string name;
+    std::vector<int> selections;                         // các lựa chọn ở gate_npc mở phó bản này
+    int map = 0;
+    Point enter;
+    std::uint64_t duration_ms = 0;
+    std::int64_t exp = 0;
+    std::vector<CampStage> stages;
+    int leave_npc = 0; Point leave_at; std::vector<int> leave;   // NPC trong phó bản đưa ra ngoài và lựa chọn; leave rỗng: không có
+};
+struct MilitaryCampDef {
+    int min_level = 0, min_members = 0, rounds_per_week = 0;     // RequireLevel, LimitMembers, RoundsPerWeek: lượt tính riêng cho từng phó bản
+    int gate_map = 0, gate_npc = 0;                      // chỗ hẹn: map có mã nhỏ nhất (không phải phụ bản) có NPC gọi EventManager.MilitaryCamp_Begin
+    Point gate;
+    std::vector<CampEvent> events;                       // đúng thứ tự trong file, cũng là số truyền cho MilitaryCamp_Begin
+};
+
 // Contract Thi đấu môn phái (KiemTheMobile#391): Config/KT_Battle/Faction_Battle.xml (bỏ phần nằm trong chú thích) và lối báo danh.
 // Lối báo danh: NPC có script gọi Player.JoinFactionBattle(npc, player); selections là các lựa chọn theo thứ tự hội thoại tới lời gọi đó, faction là
 // môn phái của map NPC đứng (bảng map -> phái mà chính script đó dùng). NPC đứng ở map không có trong bảng thì không tính.
@@ -671,6 +714,8 @@ public:
     [[nodiscard]] virtual std::optional<EmperorTombDef> emperor_tomb() const { return {}; }
     // KiemTheMobile#395. Server không có FamilyFuBen.xml, hoặc không đọc được NPC mở, thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::optional<FamilyFubenDef> family_fuben() const { return {}; }
+    // KiemTheMobile#396. Server không có MilitaryCamp.xml, không đọc được NPC mở, hoặc file chỉ là mẫu (map, vị trí, nhiệm vụ không dùng được), thì rỗng, không phải lỗi nạp.
+    [[nodiscard]] virtual std::optional<MilitaryCampDef> military_camp() const { return {}; }
     // KiemTheMobile#393. Server không có KnowledgeChallenge.xml, hoặc không có giờ mở, thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::optional<LanternDef> lantern() const { return {}; }
     // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.

@@ -16,6 +16,8 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/family_fuben.hpp`: hoạt động Vượt ải gia tộc, xem mục cùng tên.
 
+`contract/military_camp.hpp`: hoạt động Quân doanh, xem mục cùng tên.
+
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
 `contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
@@ -772,6 +774,86 @@ NPC từ chối, tính là hẹn hỏng.
 - **Đổi 100 Đồng Tiền Cổ lấy thưởng ở Mã Xuyên Sơn.** Muốn đọc được từ dữ liệu phải thêm vào contract một loại dịch vụ mới (NPC đổi vật phẩm: món nộp, số lượng, món nhận, lựa chọn) và bộ đọc
   script riêng. Trong khi mỗi tuần bot chỉ được 16 đồng, sớm nhất 7 tuần mới dùng tới. Bot giữ đồng trong túi, một ô chứa được 1.000.
 - Câu Hồn Ngọc gọi trùm (hơn 118 triệu máu một con); phó bản có cơ quan, hộ vệ.
+
+## Quân doanh (contract KiemTheMobile#396)
+
+Chưa cài đặt. Hoạt động id `military_camp`, mặc định bật (`activity_military_camp`). Hàm thuần ở `contract/military_camp.hpp`.
+
+**Server làm gì** (`CopySceneEvents/MilitaryCamp/` sau KiemTheMobile#459, `KT_CopyScenes/MilitaryCamp.xml`; số chỉ để đối chiếu, bot đọc `GameData::military_camp()`):
+
+- Đội trưởng nói chuyện với Trịnh Bát Cô ở Ba Lăng Huyện, chọn một trong ba phó bản: Hậu Sơn Phục Ngưu (3 tầng), Bách Man Sơn (6 tầng), Hải Lăng Vương Mộ (7 tầng). Cả đội phải cùng map, cấp
+  90, mỗi người còn lượt của phó bản đó (2 lượt mỗi tuần). Lượt trừ cho cả đội lúc vào. Phó bản dài 90 phút; không tốn gì.
+- Mỗi tầng có vài nhiệm vụ, có thứ tự trước sau. Xong hết thì mở cổng sang tầng kế. Xong tầng cuối thì ai đang ở trong được thưởng, 30 giây sau server đưa ra.
+- Bảng tiến độ (50061) ghi "Tầng i/n" rồi mỗi nhiệm vụ đang làm một dòng. Bot chỉ dựa vào bảng này để biết đang tới đâu.
+- Chết thì sống lại ở đầu tầng đang chơi. Mất kết nối là mất chỗ: server không cho vào lại.
+- Nguyên liệu bị thu lại khi vào và khi ra. Bị đánh khi đang bấm cơ quan hay hái thì phải bấm lại.
+- **Dữ liệu cũ** (trước KiemTheMobile#459) chỉ là mẫu, không có NPC mở: coi như server không có hoạt động này.
+
+### Khi nào đi
+
+`ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
+
+1. Có `GameData::military_camp()`; đã có giờ máy chủ; đủ cấp; không ở đội khác; túi còn ít nhất một ô trống.
+2. `military_camp_choices` không rỗng, với `Hunter::boss_rate`, chưa đo thì `usual_rate`, và đội 2 người. Hôm nay hẹn hỏng chưa tới `kMilitaryCampMisses` lần.
+3. Đang giờ hẹn (`xoyo_meeting` với `military_camp_party_*`), hoặc đã nhận hẹn.
+
+`meeting` như Bí Cảnh. Tắt thì `ready`, `meeting`, `busy` sai, trừ lượt đang chơi.
+
+### Lập đội
+
+Như Bí Cảnh: tới `gate`, `Squad::gather` với `need` là số lớn hơn giữa 2 và `min_members`; đội đủ và mọi người cùng map thì đội trưởng xin vào. Đội trưởng xin lần lượt từng phó bản trong
+`military_camp_choices` (tính theo đội thật). NPC từ chối một phó bản, thường vì có người hết lượt, thì xin phó bản kế; bị từ chối hết thì hỏng một lần hẹn.
+
+### Trong phó bản
+
+Mỗi nhịp: đọc bảng, lấy nhiệm vụ đang làm đầu tiên theo thứ tự trong file mà mình còn việc, làm việc của loại đó. Mọi bot cùng làm một nhiệm vụ.
+
+| Loại | Bot làm |
+|---|---|
+| 1 hái đồ | Hái điểm thấy được; ưu tiên điểm thuộc phần mình (`military_camp_seat`). `each_member`: đủ phần mình thì làm việc khác, không thì hái tới khi bảng báo xong |
+| 2 trùm | `HuntGoal` với `special`, `party`. Con phụ không cần hạ |
+| 3 nộp đồ | Một người bấm NPC, chọn lựa chọn thứ nhất. Đội thiếu đồ (có người chết, ra ngoài) thì hái thêm ở nhiệm vụ hái đồ đó rồi nộp lại |
+| 4 mở rồi diệt | Bấm cơ quan, rồi hạ hết quái hiện ra |
+| 5 hộ tống | Đi sát người được hộ tống, đánh quái cản đường nhưng không rời xa |
+| 6 mở theo thứ tự | Bảng ghi "k/n": mở cơ quan thứ k + 1 theo `order`, nhận ra bằng tên |
+| 7 mở cơ quan | Bấm cơ quan |
+| 8 đoán số | Tới lượt mình (bảng ghi tên) thì bấm NPC, nhập số giữa của khoảng còn lại |
+| 9 mở cùng lúc | Mỗi người một cơ quan theo thứ tự role ID, bấm liên tục cho tới khi bảng báo xong. Không cần báo nhau |
+| 10 mở và giữ | Chia cơ quan theo thứ tự role ID; thấy thánh hỏa thì gỡ trước. Bảng tụt số thì mở lại từ đầu |
+
+- **Cổng và bẫy:** `CampPaths` tính đi thẳng hay phải qua cổng nào. `Mover::avoid` giữ cho mọi đường khác không đi vào cổng, bẫy.
+- **Quái quấy:** quái sống ở gần chỗ sắp bấm thì hạ trước, vì bị đánh là hỏng lần bấm.
+- **Thua** (nhớ tới hết tuần, chỉ phó bản đó): ngã quá `revive_per_hour`, hoặc bảng và máu trùm không đổi suốt một phần `kMilitaryCampStuckPart` thời gian phó bản. Thua thì tới Xa Phu trong phó
+  bản (`leave_npc`) mà ra. Không tới được Xa Phu (đã sang tầng sau, cổng chỉ có một chiều) thì chơi tiếp tới khi server đưa ra: không có đường ra nào khác.
+- Tắt giữa lượt thì chơi hết lượt.
+- Khởi động lại: còn ở trong phó bản thì chơi tiếp, không đếm thêm lượt. Đã bị đưa ra thì mất lượt đó.
+
+`memory()` giữ: tuần, số lượt đã vào và phó bản đã thua theo map, ngày, số lần hẹn hỏng. Có số phiên bản ở đầu.
+
+### Log
+
+`military_camp=SEEK until=`, `military_camp=SQUAD size= leader=`, `military_camp=ASK event=`, `military_camp=REFUSED text=`, `military_camp=DISBAND reason= misses=`, `military_camp=ENTER event= round= size=`,
+`military_camp=STAGE index= of=`, `military_camp=TASK stage= id= kind=`, `military_camp=PORTAL index=`, `military_camp=DOWN count=`, `military_camp=LOSE why=dead|stuck`,
+`military_camp=END done= stage= minutes= exp= downs=`, `military_camp=SKIP reason=` (khi lý do đổi), `military_camp=WAIT reason=` (ở trong mà đứng yên).
+
+### Phải làm thêm
+
+- `load_military_camp` ở `libs/gametypes`; `Mover::avoid` ở `movement/mover.cpp`; bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
+
+### Tiêu chí xong
+
+`tests/military_camp_criteria_test.cpp`, sau cờ `KTMBOT_MILITARY_CAMP_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+
+- Tắt thì không gửi gói nào và không giữ gì; chưa đủ cấp, hết lượt, quá sức, túi đầy thì không đi, có lý do.
+- Bị từ chối một phó bản thì xin phó bản kế; bị từ chối hết thì về làm việc khác.
+- Mỗi loại nhiệm vụ một ca, đi tới khi bảng báo xong. Loại 9 với hai bot: hai cơ quan khác nhau.
+- Phải qua cổng thì qua; chết thì hồi sinh rồi làm tiếp; kẹt hay ngã quá nhiều thì ra bằng Xa Phu và không vào lại phó bản đó trong tuần.
+- Khởi động lại trong phó bản thì chơi tiếp, không đếm thêm lượt.
+- Config server thật: ba phó bản, mọi nhiệm vụ của mọi tầng tới được bằng đi bộ và cổng. Dữ liệu cũ: không có hoạt động, không lỗi nạp.
+
+### Để sau
+
+Con phụ của trùm (không cần hạ); cửa ngục ở tầng 2 Hậu Sơn Phục Ngưu (đi vòng được, không cần mở).
 
 ## Contract dùng
 
