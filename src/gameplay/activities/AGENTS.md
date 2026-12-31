@@ -15,6 +15,7 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
 `contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
+`contract/mail.hpp`: phần nhận thư của người nhận quà, xem mục "Nhận thư có quà".
 
 ## Farm quái (contract KiemTheMobile#331)
 
@@ -181,6 +182,45 @@ ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi h�
 
 `tests/gifts_criteria_test.cpp` (CTest `module_gameplay_gifts_criteria`) và ca `gift.claim` của `judge_criteria_test.cpp` ở `src/gameplay`: chạy ở mọi lần build
 (PR cài đặt đã bỏ cờ `KTMBOT_GIFT_CRITERIA`). PR cài đặt viết thêm `tests/gifts_test.cpp` và `gameplay/tests/gifts_brain_test.cpp`. Kiểm trên server: một bot nhận đủ bốn quà online và quà đăng nhập trong ngày, túi đầy thì chờ rồi vẫn nhận được, khởi động lại không gửi lại mốc đã nhận.
+
+## Nhận thư có quà (contract KiemTheMobile#454)
+
+Contract: `contract/mail.hpp`. Bật bằng khóa `mail_claim`, độc lập với `gift_claim`. Người làm là `make_gifts()`: cùng lúc rảnh tay, cùng cách nhường. Mã server: GameServer
+`cd6cf15`, `KiemThe/Network/KT_TCPHandler_Mail.cs`.
+
+| Gói | Gửi | Trả lời |
+|---|---|---|
+| 365 | `role` | Danh sách thư, mới nhất trước, nhiều nhất 100. Có cờ còn quà hay không, không có danh sách món |
+| 366 | `role:thư` | Nội dung một thư, có danh sách món |
+| 367 | `role:thư` | `mã:role:thư`: 1 được, -125 túi thiếu ô, mã âm khác là từ chối |
+
+### Khi nào
+
+- Hỏi 365 sau khi vào game, khi server báo sang ngày (gói 833), và cách lần trước `kMailRecheckMs`. Làm sau các trang quà.
+- Mỗi lúc một gói, hai gói cách nhau ít nhất `kMailGapMs`.
+- Chỉ mở thư còn quà, từ thư cũ nhất. Mở (366) để biết món, đủ ô thì nhận (367).
+
+### Túi, từ chối, im lặng
+
+- Cần `mail_slots` ô trống. Thiếu thì để thư đó lại, xét thư kế; khi số ô trống tăng tới mức cần thì nhận. Server chỉ so số dòng món với số ô, và xóa món khỏi thư trước khi
+  tạo món vào túi, nên bot phải tự đếm đủ, không dựa vào mã -125.
+- Bị từ chối hoặc quá `reply_ms` không có trả lời: thôi thư đó tới lần vào game sau. Các thư khác vẫn nhận.
+- Chết, bị đánh hoặc đổi map khi đang chờ: bỏ chờ ngay, đóng ý định `rejected`, hỏi lại 365 rồi mới nhận tiếp.
+- Không xóa thư, không gửi thư. Không việc nào ở đây làm bot đăng xuất hay `failed`.
+
+### Nhớ qua lần khởi động lại
+
+Không lưu gì. Ý định `mail.claim`, `before_state` là `mail=`; đóng khi đứt giữa chừng như `gift.claim`: phiên sau hỏi lại 365, thư đã nhận thì server ghi là hết quà.
+
+### Log và dashboard
+
+- `mail=GOT id= items=<mã>*<số>,… token= money=` mỗi thư nhận được.
+- `mail=STATE left= wait=bag|refused|silent|none` khi có đổi; `wait=bag` có thêm `free= need=`.
+
+### Tiêu chí xong
+
+`tests/mail_criteria_test.cpp` sau cờ `KTMBOT_MAIL_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả: tắt thì không gửi gói thư nào; thiếu ô thì chờ, có ô thì
+nhận; từ chối, im lặng thì sang thư khác; đứt giữa chừng không nhận trùng; giữ `kMailGapMs`; ca `mail.claim` của `judge_criteria_test.cpp`.
 
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)
 
