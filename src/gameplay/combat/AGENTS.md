@@ -362,6 +362,8 @@ Chỉ khi `HuntGoal::elite` bật; mọi mục tiêu khác vẫn không bao gi�
 - Vẫn mốc `hunt_max_kill_ms`, tính theo máu thật của con đó. Quá mốc thì bỏ, cộng `HuntTally::held`, **không** coi là cả mã quái quá sức.
 - Trận Tinh Anh, Thủ Lĩnh có vào mẫu của `loss_rate` như con thường.
 - `HuntGoal::area`: chỉ chọn quái trong vòng `radius` của bãi cộng tầm đánh; hết quái thì đứng giữa bãi chờ hồi sinh, không đi bãi khác.
+- `tally()` và số con của mục tiêu đếm mọi con chính bot đưa về 0 máu: đòn đang chờ, nhịp sau của đòn đã chốt, độc, chiêu lan trúng con cùng mã. Mỗi con đếm một lần. Log
+  `main-hunt=FELLED` khi con đó chết ngoài đòn đang chờ (KiemTheMobile#397).
 - `tally().others`: số người chơi khác đứng trong bãi và có ra đòn trong 10 giây gần nhất.
 
 Tiêu chí xong: `tests/area_test.cpp` (CTest `module_gameplay_combat_area`), danh sách ở `activities/AGENTS.md`.
