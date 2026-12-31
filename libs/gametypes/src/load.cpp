@@ -83,6 +83,8 @@ public:
     std::vector<contracts::SongJinDef> song_jin() const override { return song_jin_defs; }
     std::optional<contracts::FactionBattleDef> faction_battle_def;   // KT_Battle/Faction_Battle.xml, cửa điền từ script
     std::optional<contracts::FactionBattleDef> faction_battle() const override { return faction_battle_def; }
+    std::optional<contracts::LanternDef> lantern_def;   // KT_GameEvents/KnowledgeChallenge.xml và giờ mở
+    std::optional<contracts::LanternDef> lantern() const override { return lantern_def; }
     contracts::EnergyDrop energy_drop() const override { return energy; }
     std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
     std::optional<contracts::MiJingDef> mi_jing_def;  // KT_CopyScenes/MiJing.xml và NPC mở phụ bản
@@ -1015,6 +1017,56 @@ void load_song_jin(Source& source, Data& data) {
     }
 }
 
+// Đoán hoa đăng (KiemTheMobile#393).
+void load_lantern(Source& source, Data& data) {
+    constexpr int kStart = 301;   // KnowledgeChallenge_ActivityScript.cs:Begin: 300 báo trước, 301 bắt đầu, 302 kết thúc
+    const std::string file = "Config/KT_GameEvents/KnowledgeChallenge.xml", clock = "Config/KT_Activity/Activity.xml";
+    if (!source.exists(file) || !source.exists(clock)) return;
+    try {
+        contracts::LanternDef out;
+        each(source.document(clock), "Activity", [&](const Element& e) {
+            if (number_or(e, "ID", 0) != kStart || number_or(e, "Type", 0) != 2) return;   // Type 2: "thứ;HH;MM_thứ;HH;MM", DayOfWeek của .NET: 0 là Chủ nhật
+            const auto written = text(e, "Time");
+            for (const auto one : split(written, '_')) {
+                const auto parts = split(one, ';');
+                if (parts.size() != 3) continue;
+                const auto day = as_int(parts[0]), hour = as_int(parts[1]), minute = as_int(parts[2]);
+                if (day && hour && minute) out.opens.emplace_back(*day == 0 ? 7 : *day, *hour * 60 + *minute);
+            }
+            out.open_ms = std::uint64_t(std::max(0, number_or(e, "DurationTicks", 0)));
+        });
+        for (const auto& part : source.document(file).children) {
+            if (part.name == "Config") out.min_level = number(part, "LimitLevel");
+            if (part.name == "Questions")
+                for (const auto& q : part.children)
+                    if (q.name == "Question") out.questions.push_back({std::string(text(q, "Content")), std::string(text(q, "RightAnswer")), {std::string(text(q, "OtherAnswer_1")), std::string(text(q, "OtherAnswer_2")), std::string(text(q, "OtherAnswer_3"))}});
+            if (part.name != "Event") continue;
+            for (const auto& e : part.children) {
+                if (e.name == "Config") {
+                    out.questions_per_day = number(e, "MaxQuestions");
+                    out.stand_ms = std::uint64_t(std::max(0, number(e, "NPCStandDuration")));
+                    out.gap_ms = std::uint64_t(std::max(0, number(e, "DelayTicksEachQuestion")));
+                } else if (e.name == "NPC") {
+                    out.npc = number(e, "NPCID");
+                    out.walker = number(e, "MonsterID");
+                    for (const auto& v : e.children) {
+                        if (v.name != "VillagePosition") continue;
+                        auto& spots = out.spots[number(v, "MapID")];
+                        const auto written = text(v, "Positions");
+                        for (const auto one : split(written, ';'))
+                            if (const auto p = split(one, '_'); p.size() == 2 && as_int(p[0]) && as_int(p[1])) spots.push_back({*as_int(p[0]), *as_int(p[1])});
+                    }
+                }
+            }
+        }
+        std::erase_if(out.spots, [&](const auto& v) { return v.second.empty() || !data.map(v.first); });
+        if (out.opens.empty() || !out.open_ms || out.questions_per_day <= 0 || out.npc <= 0 || out.spots.empty()) fail("thiếu giờ mở, MaxQuestions, NPCID hoặc VillagePosition");
+        data.lantern_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Đoán hoa đăng\n";
+    }
+}
+
 // Thi đấu môn phái (KiemTheMobile#391). Cửa báo danh điền sau, trong load_services.
 void load_faction_battle(Source& source, Data& data) {
     const std::string file = "Config/KT_Battle/Faction_Battle.xml";
@@ -1625,6 +1677,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_you_long(source, *data);
     load_song_jin(source, *data);
     load_faction_battle(source, *data);
+    load_lantern(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
     if (data->bai_hu_def && data->bai_hu_def->doors.empty()) data->bai_hu_def.reset();
     load_shops(source, *data);

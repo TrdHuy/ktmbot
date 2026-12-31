@@ -278,6 +278,7 @@ constexpr std::array ended_with_session{
     std::string_view{"duel.cast"}, std::string_view{"song_jin.talk"}, std::string_view{"song_jin.enter"},
     std::string_view{"song_jin.leave"}, std::string_view{"song_jin.map"},
     std::string_view{"faction_battle.talk"}, std::string_view{"faction_battle.enter"}, std::string_view{"faction_battle.map"},
+    std::string_view{"lantern.talk"}, std::string_view{"lantern.answer"},
     std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"},
     std::string_view{"gift.claim"}};   // quà: server nhớ mốc đã nhận, phiên mới hỏi lại trang trước khi nhận
 } // namespace
