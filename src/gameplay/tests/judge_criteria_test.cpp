@@ -134,6 +134,7 @@ int main() {
         {"chưa dùng quà", "economy.reward", "item=335;before-count=1", {.bag = {{50, 335, 1}}}, P::rejected},
         {"chưa mở rương", "economy.open", "item=301;before-count=1;got=265;got-before=0", {.bag = {{50, 301, 1}}}, P::rejected},
         {"nhận quà: hỏi lại trang, không treo", "gift.claim", "page=541;id=1", {}, P::rejected},
+        {"nhận thư: hỏi lại hộp thư, không treo", "mail.claim", "mail=9", {}, P::rejected},
         // Nhiệm vụ
         {"đã nhận", "main.quest.accept", "task=137;map=1;db=0", {.active = {{900, 137}}}, P::confirmed},
         {"chưa nhận", "main.quest.accept", "task=137;map=1;db=0", {.done = {136}}, P::rejected},

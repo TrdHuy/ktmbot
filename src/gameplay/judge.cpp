@@ -280,6 +280,7 @@ constexpr std::array ended_with_session{
     std::string_view{"faction_battle.talk"}, std::string_view{"faction_battle.enter"}, std::string_view{"faction_battle.map"},
     std::string_view{"lantern.talk"}, std::string_view{"lantern.answer"},
     std::string_view{"b6.party"}, std::string_view{"b6.clan"}, std::string_view{"mount.toggle"},
+    std::string_view{"mail.claim"},     // thư: server nhớ thư đã nhận, phiên mới hỏi lại danh sách
     std::string_view{"gift.claim"}};   // quà: server nhớ mốc đã nhận, phiên mới hỏi lại trang trước khi nhận
 } // namespace
 
@@ -361,7 +362,7 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
         return want && (*want != 0) == riding ? Judge::yes(why) : Judge::no(why);
     }
     // Nhận quà: tới muộn thì server ghi mốc đã nhận, lần hỏi trang sau thấy; không gửi lại mốc cũ.
-    if (op == "gift.claim") return Judge::no("timed-out-page-reread=1");
+    if (op == "gift.claim" || op == "mail.claim") return Judge::no("timed-out-page-reread=1");
     // Builder không cộng nữa ở cấp này; lên cấp thì hỏi lại điểm còn (50001), hoặc tính từ cấp kỹ năng server vừa gửi (45000).
     if (op == "build.potential" || op == "build.skills") return Judge::no("timed-out-asks-server-before-next=1");
     // Trong trận (KiemTheMobile#390): không động tới tài sản, bước sau xem lại trạng thái server trước khi gửi.
