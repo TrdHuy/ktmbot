@@ -498,6 +498,19 @@ struct BaiHuDef {
     std::vector<BaiHuStage> stages;
 };
 
+// Contract Đoán hoa đăng (KiemTheMobile#393): Config/KT_GameEvents/KnowledgeChallenge.xml và giờ mở trong KT_Activity/Activity.xml.
+// Owner chốt 31/12/2026: bot được biết trước đáp án.
+struct LanternQuestion { std::string content, right; std::vector<std::string> wrong; };   // Content, RightAnswer, OtherAnswer_1..3
+struct LanternDef {
+    int min_level = 0, questions_per_day = 0;            // LimitLevel, MaxQuestions
+    std::uint64_t stand_ms = 0, gap_ms = 0;              // NPCStandDuration: đứng một chỗ bao lâu; DelayTicksEachQuestion: hai lần mở câu hỏi cách nhau
+    int npc = 0, walker = 0;                             // NPCID: lúc đứng, hỏi được; MonsterID: lúc đang đi sang chỗ khác, là quái, không hỏi được
+    std::vector<std::pair<int, int>> opens;              // (thứ 1 Hai ... 7 Chủ nhật, phút trong ngày), giờ máy chủ
+    std::uint64_t open_ms = 0;                           // mở trong bao lâu
+    std::map<int, std::vector<Point>> spots;             // map -> các chỗ NPC có thể đứng
+    std::vector<LanternQuestion> questions;              // hai câu có thể trùng lời mà khác đáp án
+};
+
 // Contract Thi đấu môn phái (KiemTheMobile#391): Config/KT_Battle/Faction_Battle.xml (bỏ phần nằm trong chú thích) và lối báo danh.
 // Lối báo danh: NPC có script gọi Player.JoinFactionBattle(npc, player); selections là các lựa chọn theo thứ tự hội thoại tới lời gọi đó, faction là
 // môn phái của map NPC đứng (bảng map -> phái mà chính script đó dùng). NPC đứng ở map không có trong bảng thì không tính.
@@ -610,6 +623,8 @@ public:
     [[nodiscard]] virtual std::optional<BaiHuDef> bai_hu_tang() const { return {}; }
     // KiemTheMobile#391. Server không có Faction_Battle.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual std::optional<FactionBattleDef> faction_battle() const { return {}; }
+    // KiemTheMobile#393. Server không có KnowledgeChallenge.xml, hoặc không có giờ mở, thì rỗng, không phải lỗi nạp.
+    [[nodiscard]] virtual std::optional<LanternDef> lantern() const { return {}; }
     // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::vector<SongJinDef> song_jin() const { return {}; }
 };
