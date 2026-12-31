@@ -5,6 +5,8 @@
 #include "../brain_impl.hpp"
 #include "../quest/contract/quest.hpp"
 #include <ktmcore/session/batch.hpp>
+#include <ktmcore/serialization/layouts.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -33,6 +35,7 @@ struct Data final : c::GameData {
     Data(){for(int id:{1,2}){auto& q=quests[id];q.id=id;q.min_level=id==1?1:60;q.prev=id-1;q.next=id==1?2:0;q.target=c::QuestTarget::talk;}}
     const c::QuestDef* quest(int id)const override{const auto it=quests.find(id);return it==quests.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{return {1,2};}
+    std::vector<c::RevivePoint> revive_points()const override{return {{1,{50,50}}};}
 };
 
 // Config hành vi thật: schema và mặc định của repo, cộng lớp bot tùy chọn.
@@ -45,7 +48,7 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     // Tắt các hoạt động mặc định đang bật: ca nào cần hoạt động nào thì tự bật.
     const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",
         R"({"gift_claim":false,"mail_claim":false,"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
-        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false,"activity_firm":false,"activity_emperor_tomb":false,"activity_family_fuben":false,"activity_military_camp":false})"},
+        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false,"activity_firm":false,"activity_emperor_tomb":false,"activity_family_fuben":false,"activity_military_camp":false,"activity_guild_war":false})"},
                                      {"bot:bot","bots/bot.json",bot_layer}};
     auto r=c::merge_behavior(schema,layers);
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
@@ -89,7 +92,22 @@ struct IdleArmy final : g::Activity {
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {false,"nghĩa quân giả"};}
 };
+// Tranh đoạt lãnh thổ giả: đang ở giữa trận.
+struct MockWar final : g::Activity {
+    bool& on;unsigned& ticks;std::string id_="guild_war";
+    MockWar(bool& o,unsigned& t):on(o),ticks(t){}
+    const std::string& id()const override{return id_;}
+    bool ready(const c::GameIo&)const override{return on;}
+    bool unfinished(const c::GameIo&)const override{return on;}
+    void set_active(bool)override{}
+    std::optional<g::ActivityFocus> focus()const override{return {};}
+    c::TickResult tick(c::GameIo&)override{++ticks;return c::TickResult::working;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {on,"lãnh thổ giả"};}
+};
 struct Rig {
+    bool war=false;unsigned war_ticks=0;std::vector<int> sent;
     Counts outfit,craft;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
@@ -108,7 +126,10 @@ struct Rig {
         children.army=[idle_army](std::shared_ptr<const c::GameData> d,g::quest::Ports p)->std::unique_ptr<g::Activity>{
             if(idle_army)return std::make_unique<IdleArmy>();
             return g::quest::make_army(std::move(d),p);};
+        children.guild_war=[this](std::shared_ptr<const c::GameData>,g::activities::GuildWarPorts){return std::make_unique<MockWar>(war,war_ticks);};
         auto data=std::make_shared<Data>();
+        auto& field=data->maps[6];field.id=6;field.type="fight";
+        schema=*s::build_schema({{"c2_g_client_revive","int",{}}});
         brain=g::brain_detail::make_brain(config,data,children);
         receiver.world.bind({{1,{I(17)}},{5,{I(5)}},{12,{I(6)}},{13,{I(100)}},{14,{I(100)}},{16,{I(100)}},{17,{I(100)}},
             {18,{I(100)}},{20,{I(100)}},{25,{I(60)}},{51,{I(1)}},
@@ -119,7 +140,7 @@ struct Rig {
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[](const c::ProtocolRequest&,const std::string&){return true;};
         const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
-        const c::Send send=[](int,std::span<const std::uint8_t>){return true;};
+        const c::Send send=[this](int command,std::span<const std::uint8_t>){sent.push_back(command);return true;};
         c::GameIo io{view,budget,receiver,schema,now,start,finish,send};
         return f(io);
     }
@@ -136,7 +157,7 @@ int main(int argc,char** argv){try{
         const c::BehaviorLayer only[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")}};
         const auto shipped=c::merge_behavior(schema,only);
         check(shipped.ok()&&g::brain_detail::ranked_activities(*shipped.config)==std::vector<std::string>(
-                  {"main_quest","army","pirate","firm","bai_hu_tang","military_camp","xoyo","song_jin","you_long","mi_jing","faction_battle","lantern","emperor_tomb","family_fuben"}),
+                  {"main_quest","army","pirate","firm","bai_hu_tang","military_camp","xoyo","song_jin","you_long","mi_jing","faction_battle","lantern","emperor_tomb","family_fuben","guild_war"}),
               "mặc định bật mọi hoạt động, chính tuyến đứng đầu");
         check(g::brain_detail::ranked_activities(*behavior(R"({"activity_main_quest": false})")).empty(),
               "activity_main_quest = false thì không có hoạt động");
@@ -230,6 +251,17 @@ int main(int argc,char** argv){try{
             (void)r.tick();(void)r.tick();   // 2400 ms sau
             check(r.outfit.ticks==2,"đủ 1000 ms và phần dư thì Outfitter được lượt");
         }
+    }
+    {   // KiemTheMobile#398: giữa trận lãnh thổ thì giữ hoạt động, không cho đi sắm đồ; map là map thường nên ngã thì Sống sót bấm về thành.
+        Rig r;r.brain->set_behavior_config(behavior());r.war=true;r.outfit.wants=true;
+        for(int i=0;i<4;++i)(void)r.tick();
+        check(r.brain->activity()=="guild_war"&&r.war_ticks>=3&&r.outfit.ticks==0,"giữ trận, không đi sắm đồ");
+        const auto revived=[&]{return std::count(r.sent.begin(),r.sent.end(),50011);};
+        check(revived()==0,"còn sống thì không bấm hồi sinh");
+        for(int tag:{7,9,10,15,41,16})r.receiver.world.character.role.set(tag,0);
+        r.with([&](c::GameIo& io){r.brain->observe({50010,{}},{},io);return 0;});
+        for(int i=0;i<10;++i)(void)r.tick();
+        check(revived()>=1,"ngã trong trận: Sống sót bấm về thành");
     }
     std::cout<<"gameplay-brain=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-brain=FAIL "<<e.what()<<"\n";return 1;}}

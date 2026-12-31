@@ -168,7 +168,7 @@ public:
             if (!values_.contains(k.key)) throw std::invalid_argument("behavior.default.json thiếu khóa " + k.key);
         // Mặc định bật mọi hoạt động; ca test tự bật đúng thứ nó cần nên lớp này tắt hết trước.
         set(parse_json(R"({"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
-                       R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false,"activity_firm":false,"activity_emperor_tomb":false,"activity_family_fuben":false,"activity_military_camp":false})"), "test");
+                       R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false,"activity_firm":false,"activity_emperor_tomb":false,"activity_family_fuben":false,"activity_military_camp":false,"activity_guild_war":false})"), "test");
         set(parse_json(overrides), "bot:test");
     }
     [[nodiscard]] bool flag(std::string_view key) const override { return at(key, bc::BehaviorType::boolean).flag; }

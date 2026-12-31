@@ -114,6 +114,8 @@ public:
         reset_talk();
         return !talking || close(finish, contracts::RequestPhase::confirmed, receipt);
     }
+    // Hội thoại converse đang mở có lựa chọn này không (số đúng như trên dây).
+    [[nodiscard]] bool offers(std::int64_t choice) const { return talking_ && menu_ && menu_->choices.contains(choice); }
     void reset_talk() { menu_.reset(); step_ = 0; talking_ = false; }
 
     // Đang ngã trong map mà server chờ người chơi bấm "Về thành". true: đã gửi hoặc đang chờ.

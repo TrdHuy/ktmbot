@@ -631,6 +631,68 @@ end
     check(sample && !sample->military_camp(), "dữ liệu mẫu: coi như không có, không phải lỗi nạp");
 }
 
+// Tranh đoạt lãnh thổ (KiemTheMobile#398): lựa chọn 4 và 3 của Quan Lãnh Thổ cùng một lời gọi, mỗi lúc chỉ hiện một.
+static void guild_war(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const auto none = load();
+    check(none && !none->guild_war(), "server không có GuildWarConfig.xml: rỗng, không phải lỗi nạp");
+    put(resources / "LuaScripts/ScriptIndex.xml", R"(<?xml version="1.0" encoding="utf-8"?><ScriptIndex><Script ID="16" Dir="NPC/Common/QuanLanhTho.lua" /></ScriptIndex>)");
+    const auto script = [&](const std::string& call) {
+        put(resources / "LuaScripts/NPC/Common/QuanLanhTho.lua", R"LUA(
+local QuanLanhTho = Scripts[000016]
+function QuanLanhTho:OnOpen(scene, npc, player, otherParams)
+	local State = Player.CheckGuildWarState();
+	local dialog = GUI.CreateNPCDialog()
+	dialog:AddSelection(1, "Từ điển")
+	if State == 1 or State == 2 then
+		dialog:AddSelection(4, "Tuyên Chiến")
+	elseif State == 5 then
+		dialog:AddSelection(3, "Phần thưởng")
+	end
+	dialog:AddSelection(7, "Ta không mua nữa")
+	dialog:Show(npc, player)
+end
+function QuanLanhTho:OnSelection(scene, npc, player, selectionID, otherParams)
+	if selectionID == 4 or selectionID == 3  then
+		)LUA" + call + R"LUA(
+	end
+	if selectionID == 7 then
+		GUI.CloseDialog(player)
+	end
+end
+)LUA");
+    };
+    script("Player.NpcGuildWarBattle(npc,player)");
+    put(resources / "Config/MapConfig/town2/npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs><NPC Code="3406" Name="Q" X="30" Y="30" ScriptID="16" /></NPCs></Map>)");
+    const auto file = [&](const std::string& times) {
+        const std::string pillar = R"(<ObjectPostion Name="Trụ" ID="3424" Posx="20" PosY="20" IsMonster="false" /><ObjectPostion Name="Lính" ID="3413" Posx="25" PosY="25" IsMonster="true" />)";
+        put(resources / "Config/Config/KT_Battle/GuildWarConfig.xml", R"(<?xml version="1.0" encoding="utf-8"?><GuildWardConfig>
+<WarMapConfigs MapID="1" MapName="Thôn" FightMapID="38" Star="2">)" + pillar + R"(</WarMapConfigs><WarMapConfigs MapID="38" MapName="Đất" FightMapID="-1" Star="2">)" + pillar +
+R"(</WarMapConfigs><WarMapConfigs MapID="9999" MapName="Không nạp" FightMapID="-1" Star="2">)" + pillar + R"(</WarMapConfigs>)" + times +
+R"(<NearMapConfig MapId="38" MapName="Đất"><NearMap>1</NearMap><NearMap>9999</NearMap></NearMapConfig></GuildWardConfig>)");
+    };
+    const std::string times = R"(<DayOfWeek>6</DayOfWeek><DayOfWeek>7</DayOfWeek><OpenTime Hours="20" Minute="5" /><Activity SIGN_UP_DULATION="300" WAR_DULATION="3000" WAR_STOP="300" WAR_CLEAR="200" />)";
+    file(times);
+    const auto data = load();
+    const auto d = data ? data->guild_war() : std::nullopt;
+    check(d.has_value(), "đọc được GuildWarConfig.xml");
+    if (!d) return;
+    check(d->lands.size() == 2 && d->lands[0].fight_map == 38 && d->lands[0].village() && !d->lands[1].village() && d->lands[1].fight_map == 38, "thôn đánh ở map khác, đất ngoài đánh tại chỗ, bỏ map không nạp");
+    check(d->lands[0].pillar == 3424 && d->lands[0].pillars.size() == 1 && d->lands[0].name == "Thôn", "long trụ, không lấy lính");
+    check(d->days == std::vector<int>{6, 7} && d->open == std::pair{20, 5} && d->register_ms == 300000 && d->war_ms == 3000000 && d->last_ms == 300000 && d->award_ms == 200000, "giờ");
+    check(d->near.at(38) == std::vector<int>{1, 9999}, "liền kề");
+    auto choices = d->selections; std::sort(choices.begin(), choices.end());
+    check(choices == std::vector<int>{3, 4} && !d->clerks.empty() && d->clerks.front().npc == 3406 && d->clerks.front().at.x == 30, "Quan Lãnh Thổ và hai lựa chọn");
+    file("");
+    const auto sample = load();
+    check(sample && !sample->guild_war(), "thiếu giờ: coi như không có, không phải lỗi nạp");
+    file(times);
+    script("GUI.CloseDialog(player)");
+    const auto closed = load();
+    check(closed && !closed->guild_war(), "NPC không còn gọi: coi như không có, không phải lỗi nạp");
+}
+
 // Tần Lăng (KiemTheMobile#397): giờ từ Activity.xml, tầng đầu từ EmperorTomb.xml, NPC vào ở npcs.xml, NPC ra chỉ có trong EmperorTomb.xml.
 static void emperor_tomb(const fs::path& resources) {
     std::string error;
@@ -789,6 +851,7 @@ int main() {
 
     family_fuben(resources);   // ghi đè ScriptIndex.xml: để cuối
     military_camp(resources);
+    guild_war(resources);
 
     // Thiếu LuaScripts: không có travel, map_spawns vẫn có.
     fs::remove_all(resources / "LuaScripts");

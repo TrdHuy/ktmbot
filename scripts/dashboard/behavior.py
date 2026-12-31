@@ -237,7 +237,8 @@ ACTIVITIES = {'firm': ('firm', 'Thương Hội'), 'xoyo': ('xoyo', 'Tiêu Dao C�
               'faction_battle': ('faction-battle', 'Thi đấu môn phái'), 'mi_jing': ('mi_jing', 'Bí Cảnh'),
               'bai_hu_tang': ('bai_hu_tang', 'Bạch Hổ Đường'), 'emperor_tomb': ('emperor_tomb', 'Tần Lăng'),
               'family_fuben': ('family_fuben', 'Vượt ải gia tộc'),
-              'military_camp': ('military_camp', 'Quân doanh')}
+              'military_camp': ('military_camp', 'Quân doanh'),
+              'guild_war': ('guild_war', 'Tranh đoạt lãnh thổ')}
 ACTIVITY_TAGS = {tag: name for name, (tag, _) in ACTIVITIES.items()}
 ACTIVITY_NOTE = re.compile(f"({'|'.join(ACTIVITY_TAGS)})=([A-Z]+)(?: (.*))?$")
 ACTIVITY_STEPS = {'SEEK': 'đang đi báo danh, lập đội', 'SQUAD': 'đã có đội, chờ vào', 'REGISTER': 'đã báo danh, chờ vào', 'ENTER': 'đang tham gia'}

@@ -21,12 +21,13 @@ struct Activity {
 // KiemTheMobile#394: bai_hu_tang (Bạch Hổ Đường) chơi được qua activities::make_bai_hu_tang; bật bằng khóa activity_bai_hu_tang.
 // KiemTheMobile#395: family_fuben (Vượt ải gia tộc) chơi được qua activities::make_family_fuben; bật bằng khóa activity_family_fuben.
 // KiemTheMobile#396: military_camp (Quân doanh) chơi được qua activities::make_military_camp; bật bằng khóa activity_military_camp.
+// KiemTheMobile#398: guild_war (Tranh đoạt lãnh thổ) chơi được qua activities::make_guild_war; bật bằng khóa activity_guild_war.
 // KiemTheMobile#388: firm (Thương Hội) chơi được qua quest::make_firm; bật bằng khóa activity_firm.
 inline constexpr std::array activities{
     Activity{"main_quest",true},Activity{"army",true},Activity{"pirate",true},Activity{"firm",true},
     Activity{"bai_hu_tang",true},Activity{"military_camp",true},Activity{"xoyo",true},Activity{"song_jin",true},
     Activity{"you_long",true},Activity{"mi_jing",true},Activity{"emperor_tomb",true},Activity{"faction_battle",true},Activity{"lantern",true},
-    Activity{"family_fuben",true},Activity{"guild_war",false}};
+    Activity{"family_fuben",true},Activity{"guild_war",true}};
 // KiemTheMobile#298: hoạt động "train" (đánh quái lấy kinh nghiệm và bạc khóa) luôn đứng cuối, sau mọi hoạt động trong activity_order, nên không
 // nằm trong danh mục xếp hạng và người vận hành không kéo nó lên trên được. Bật bằng khóa activity_train; cách train ở
 // src/gameplay/activities/AGENTS.md (KiemTheMobile#331).

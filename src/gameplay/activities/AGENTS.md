@@ -855,7 +855,7 @@ Con phụ của trùm (không cần hạ); cửa ngục ở tầng 2 Hậu Sơn 
 
 ## Tranh đoạt lãnh thổ (contract KiemTheMobile#398)
 
-Chưa cài đặt. Hoạt động id `guild_war`, mặc định bật (`activity_guild_war`). Hàm thuần ở `contract/guild_war.hpp`.
+Đã cài đặt: hoạt động ở `guild_war.cpp`, hàm thuần ở `guild_war_rules.cpp`. Hoạt động id `guild_war`, mặc định bật (`activity_guild_war`).
 
 **Server làm gì** (`GameEvents/GuildWarManager/`, `KT_Battle/GuildWarConfig.xml`; số chỉ để đối chiếu, bot đọc `GameData::guild_war()`):
 
@@ -907,13 +907,9 @@ Bot **không** lập bang, không xin vào bang ở đây; việc vào bang do `
 `guild_war=OPEN at= by=schedule|server`, `guild_war=DECLARE map=`, `guild_war=REFUSED text=`, `guild_war=LAND map= by=chat|board|near`, `guild_war=ENTER map=`, `guild_war=TARGET x= y= hold= mine= of=`,
 `guild_war=DOWN count=`, `guild_war=AWARD text=`, `guild_war=END map= won= entered= downs=`, `guild_war=SKIP reason=` (khi lý do đổi).
 
-### Phải làm thêm
-
-- `load_guild_war` ở `libs/gametypes`; `DuelGoal::siege` ở `combat/duel.cpp`; bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
-
 ### Tiêu chí xong
 
-`tests/guild_war_criteria_test.cpp`, sau cờ `KTMBOT_GUILD_WAR_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+`tests/guild_war_criteria_test.cpp`; `tests/guild_war_test.cpp` với cổng giả; ca `sieges` của `module_gameplay_combat_duel`; `gamedata_guild_war_real_config` trên config thật:
 
 - Tắt, chưa có bang, chưa tới giờ, bang chưa tuyên chiến: không gửi gói nào, không giữ gì, có lý do.
 - Bang chủ tuyên chiến đúng một lần, bằng đúng lựa chọn hội thoại đưa ra; thua thì lần sau chọn đất khác.

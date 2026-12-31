@@ -35,6 +35,9 @@ struct EventEntry {
     std::vector<std::pair<int, int>> open_hours;  // [từ, tới) theo System.GetHour(): giờ mà mọi lựa chọn trên có trong hội thoại.
                                                   // Rỗng: có giờ không đọc chắc chắn, hoặc các lựa chọn mở khác giờ nhau
 };
+// Các lựa chọn ở hội thoại đầu tiên mà bấm vào thì script gọi object.method(npc, player), theo thứ tự hội thoại; gồm cả lựa chọn chỉ hiện ở một số lúc (Quan Lãnh Thổ,
+// KiemTheMobile#398: tuyên chiến và nhận thưởng).
+[[nodiscard]] std::vector<int> call_choices(std::string_view source, int scene, const lua::Tables& globals, std::string_view object, std::string_view method);
 [[nodiscard]] EventEntry event_entry(std::string_view source, int scene, const lua::Tables& globals, std::string_view event);
 
 // Chuỗi lựa chọn ngắn nhất (tối đa 3 bước) dẫn tới một lời gọi EventManager.<event>(...) (Bí Cảnh: MiJing_Begin, KiemTheMobile#392). Điều kiện
