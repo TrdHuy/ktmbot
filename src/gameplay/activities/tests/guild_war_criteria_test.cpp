@@ -20,7 +20,7 @@ static c::GuildWarDef def() {
     d.register_ms = 300000; d.war_ms = 3000000; d.last_ms = 300000; d.award_ms = 300000;
     return d;
 }
-static void clock() {
+static void hours() {
     auto d = def();
     const auto open = saturday * day + 20 * hour;
     check(!a::guild_war_open(d, open - a::kGuildWarEarlyMs - 1) && a::guild_war_open(d, open - a::kGuildWarEarlyMs) == open, "tới sớm một quãng");
@@ -69,7 +69,7 @@ static void target() {
 }
 int main() {
     int bad = 0;
-    for (auto [name, run] : {std::pair{"clock", &clock}, {"words", &words}, {"choice", &choice}, {"target", &target}})
+    for (auto [name, run] : {std::pair{"hours", &hours}, {"words", &words}, {"choice", &choice}, {"target", &target}})
         try { run(); std::cout << "guild-war-criteria " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "guild-war-criteria " << name << "=FAIL " << e.what() << "\n"; }
     std::cout << "guild-war-criteria checks=" << checks << " failed=" << bad << "\n";
