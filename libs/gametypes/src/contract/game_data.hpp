@@ -325,6 +325,14 @@ struct ItemBasicProp {
 struct ItemEnergy { int gather = 0; int make = 0; int per_day = 0; };
 // Mở một món (rương) được count món item. item = 0: không phải vật phẩm mở ra món khác, hoặc script không hiểu được.
 struct ItemOpens { int item = 0; int count = 0; };
+// Contract mở rương, dùng lệnh bài (KiemTheMobile#438).
+// Rương cho món ngẫu nhiên: script gọi Player.OpenRandomBox, nội dung ở KT_ConfigRandomBox.xml theo ItemValue. free_slots: số ô trống server đòi
+// khi mở một rương; per_day, per_week: số rương server cho mở, 0 là không giới hạn. free_slots = 0: không phải loại này, hộp không có trong
+// file, hoặc món chồng được (server hỏi số lượng bằng bảng nhập, bot chưa trả lời được).
+struct ItemRandomBox { int free_slots = 0; int per_day = 0; int per_week = 0; };
+// Lệnh bài: dùng một món được points danh vọng (Player.AddRetupeValue), món mất. per_day: số món mỗi ngày, đếm riêng từng mã; 0 là không giới
+// hạn. points = 0: không phải lệnh bài, hoặc script không hiểu được.
+struct ItemRepute { int points = 0; int per_day = 0; };
 
 struct ItemDef {
     int id = 0;                            // ItemID
@@ -354,6 +362,8 @@ struct ItemDef {
     int ride_speed = 0;
     ItemEnergy energy;                     // KiemTheMobile#331; toàn 0 khi dùng món này không được điểm
     ItemOpens opens;                       // KiemTheMobile#331
+    ItemRandomBox random_box;              // KiemTheMobile#438
+    ItemRepute repute;                     // KiemTheMobile#438
 };
 
 // Luật rơi bình tinh lực, hoạt lực của Tinh Anh, Thủ Lĩnh: Config/KT_Drop/EliteEnergyDrop.xml (KiemTheMobile#330).

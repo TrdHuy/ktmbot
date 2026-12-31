@@ -107,6 +107,7 @@
   "sell_kinds": ["unwearable", "worse"],
   "sell_forged": true,
   "sell_free_slots": 5,
+  "use_rewards": true,
   "sell_gap_ms": 500,
   "sell_map_types": ["village", "city", "faction"],
   "craft_allow_cost": true,
