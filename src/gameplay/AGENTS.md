@@ -237,7 +237,7 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 
 ## Thương Hội (contract KiemTheMobile#388)
 
-Luật ở `quest/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+Luật ở `quest/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của bộ não:
 
 - Dựng `quest::make_firm`, có trong mọi danh sách như Nghĩa Quân. Không có `Squad`, không bao giờ có hẹn.
 - `Ports::source`: hỏi `gives` của các hoạt động trong `ranked_` theo đúng thứ tự, trả tên đầu tiên khác rỗng.

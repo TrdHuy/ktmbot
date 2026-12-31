@@ -763,6 +763,21 @@ bool bot_weak(const std::vector<std::uint64_t>& deaths, std::uint64_t now_ms, st
     for (auto t : deaths) if (t <= now_ms && now_ms - t < rule.window_ms) ++n;
     return n >= rule.deaths_needed;
 }
+std::map<int, int> firm_reserve(const ktmbot::contracts::GameData& data, int level) {
+    std::map<int, int> out;
+    const auto def = data.firm();
+    if (!def || level < def->min_level) return out;
+    for (const int id : data.quests_of_kind(int(ktmbot::contracts::QuestKind::firm))) {
+        const auto* q = data.quest(id);
+        if (!q || q->target != ktmbot::contracts::QuestTarget::transfer_item || level < q->min_level || (q->max_level > 0 && level > q->max_level)) continue;
+        for (const auto& t : q->target_items) out[t.item] = std::max(out[t.item], q->target_count);
+    }
+    return out;
+}
+std::int64_t firm_prestige_keep(const ktmbot::contracts::GameData& data, int level, std::int64_t configured) {
+    const auto def = data.firm();
+    return def && level >= def->min_level ? std::max<std::int64_t>(configured, def->min_prestige) : configured;
+}
 std::int64_t spare_money(std::int64_t balance, std::int64_t reserve, std::int64_t waiting, bool supplies_short) {
     if (supplies_short) return 0;
     return std::max<std::int64_t>(0, balance - reserve - waiting);

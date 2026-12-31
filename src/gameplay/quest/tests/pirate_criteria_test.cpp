@@ -883,6 +883,13 @@ int main(){try{
         check(r.tick_until_sent(sent),"đọc lại số lượt");r.dialog(12,{2525,3,5,4},text(6));for(int i=0;i<4;++i)(void)r.tick();
         check(!r.squad.goals.empty(),"còn lượt: gom đội");
     });
+    run("món cho Thương Hội",[&]{   // KiemTheMobile#388: món thưởng của nhiệm vụ hợp cấp, khi còn lượt.
+        auto d=data();d->quests[6000].reward.items={{489,2}};
+        const auto asks=[](Rig& r,int item){return r.with([&](c::GameIo& io){return r.pirate->gives(item,io);});};
+        Rig r(d,on);r.heart(100*day);r.now=20*60000;
+        check(asks(r,489)=="Hải Tặc"&&asks(r,488).empty(),"món thưởng của nhiệm vụ hợp cấp");
+        r.set(5,60);check(asks(r,489).empty(),"không có nhiệm vụ hợp cấp");
+    });
     run("lượt cuối, đủ mạnh",[&]{   // Lượt cuối đang giữ vẫn đánh một mình được khi đủ mạnh, không phải chờ hết pirate_recheck_ms.
         Rig r(data(),on+R"(,"pirate_recheck_ms":3600000)",8,205,200,active(77,6000,0));train(r,125);
         check(r.tick_until_sent(0),"đọc số lượt");r.dialog(11,{2525,3,5,4},text(1));for(int i=0;i<4;++i)(void)r.tick();

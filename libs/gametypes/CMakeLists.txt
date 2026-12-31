@@ -133,6 +133,13 @@ if(BUILD_TESTING)
   add_test(NAME gamedata_you_long_real_config COMMAND ktmbot-gamedata-you-long-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(gamedata_you_long_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+# Thương Hội trên config thật (KiemTheMobile#388): không đặt KTMBOT_SERVER_CONFIG, hoặc server chưa có FirmTask.xml thì bỏ qua.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gamedata-firm-real-config-test src/tests/firm_real_config_test.cpp)
+  target_link_libraries(ktmbot-gamedata-firm-real-config-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_firm_real_config COMMAND ktmbot-gamedata-firm-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(gamedata_firm_real_config PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 # Tần Lăng trên config thật (KiemTheMobile#397): không đặt KTMBOT_SERVER_CONFIG thì bỏ qua.
 if(BUILD_TESTING)
   add_executable(ktmbot-gamedata-emperor-tomb-real-config-test src/tests/emperor_tomb_real_config_test.cpp)

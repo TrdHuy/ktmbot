@@ -69,7 +69,7 @@ GEAR = {'head': 'nón', 'body': 'áo', 'belt': 'thắt lưng', 'weapon': 'vũ kh
 # Hoạt động ngày tự tạm thôi (daily_quest.cpp). Bot chuyển sang làm việc khác thì bước kế tiếp xóa câu này.
 PAUSED = re.compile(r'^([a-z_]+)=PAUSE reason=(.*) until=\d+')
 PAUSED_TEXT = 'Tạm thôi '
-ACTIVITY_NAMES = {'army': 'Nghĩa Quân'}
+ACTIVITY_NAMES = {'army': 'Nghĩa Quân', 'firm': 'Thương Hội'}
 NEXT_TASK = 'next task conditions not met'
 SCOPES = ('bot', 'group', 'world')
 
@@ -233,7 +233,7 @@ def farming(was, text):
 
 # Hoạt động có công tắc riêng và tự ghi vì sao chưa đi (KiemTheMobile#386): id -> (tên trong log, tên cho người đọc). Khóa bật tắt là
 # activity_<id>; worker chưa có khóa đó thì không hiện. Thêm hoạt động mới chỉ cần thêm một dòng.
-ACTIVITIES = {'xoyo': ('xoyo', 'Tiêu Dao Cốc'), 'you_long': ('you-long', 'Du Long Các'), 'song_jin': ('song-jin', 'Tống Kim'),
+ACTIVITIES = {'firm': ('firm', 'Thương Hội'), 'xoyo': ('xoyo', 'Tiêu Dao Cốc'), 'you_long': ('you-long', 'Du Long Các'), 'song_jin': ('song-jin', 'Tống Kim'),
               'faction_battle': ('faction-battle', 'Thi đấu môn phái'), 'mi_jing': ('mi_jing', 'Bí Cảnh'),
               'bai_hu_tang': ('bai_hu_tang', 'Bạch Hổ Đường'), 'emperor_tomb': ('emperor_tomb', 'Tần Lăng'),
               'family_fuben': ('family_fuben', 'Vượt ải gia tộc')}

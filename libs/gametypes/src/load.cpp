@@ -91,6 +91,11 @@ public:
     std::optional<contracts::EmperorTombDef> emperor_tomb() const override { return emperor_tomb_def; }
     std::optional<contracts::FamilyFubenDef> family_fuben_def;   // KT_CopyScenes/FamilyFuBen.xml và NPC mở phó bản
     std::optional<contracts::FamilyFubenDef> family_fuben() const override { return family_fuben_def; }
+    std::optional<contracts::FirmDef> firm_def;                  // KT_Task/FirmTask.xml
+    std::map<int, std::vector<int>> item_droppers, item_boxes;   // chỉ món phải nộp của Thương Hội
+    std::optional<contracts::FirmDef> firm() const override { return firm_def; }
+    std::vector<int> droppers(int item) const override { const auto it = item_droppers.find(item); return it == item_droppers.end() ? std::vector<int>{} : it->second; }
+    std::vector<int> boxes_with(int item) const override { const auto it = item_boxes.find(item); return it == item_boxes.end() ? std::vector<int>{} : it->second; }
     contracts::EnergyDrop energy_drop() const override { return energy; }
     std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
     std::optional<contracts::MiJingDef> mi_jing_def;  // KT_CopyScenes/MiJing.xml và NPC mở phụ bản
@@ -583,6 +588,11 @@ void load_map(Source& source, int id, int level, const std::string& code, const 
             spawn.name = def->second.name;
             spawn.ordinary = def->second.ordinary;
             spawn.max_hp = def->second.max_hp;
+        }
+        // Timeslot: giây, server đổi ra RespawnTime. Quái sinh ở nhiều dòng thì lấy lúc mọc lại sớm nhất.
+        if (const auto slot = as_int(text(e, "Timeslot")); slot && *slot > 0) {
+            const auto ms = std::uint64_t(*slot) * 1000;
+            spawn.respawn_ms = spawn.respawn_ms ? std::min(spawn.respawn_ms, ms) : ms;
         }
         const contracts::SpawnArea area{{number(e, "X"), number(e, "Y")}, number(e, "Radius"), count};
         // Quái không thường chỉ có một chỗ, nên chỗ đó phải là nơi nó hiện ra thật. Quái thường có nhiều bãi: giữ nguyên số bãi và thứ tự.
@@ -1107,6 +1117,62 @@ void load_lantern(Source& source, Data& data) {
     } catch (const std::exception& e) {
         std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Đoán hoa đăng\n";
     }
+}
+
+// Thương Hội (KiemTheMobile#388): điều kiện, số lượt, mốc thưởng.
+void load_firm(Source& source, Data& data) {
+    const std::string file = "Config/KT_Task/FirmTask.xml";
+    if (!source.exists(file)) return;
+    try {
+        contracts::FirmDef out;
+        each(source.document(file), "FirmTask", [&](const Element& root) {
+            out.min_level = number(root, "MinLevel");
+            out.min_prestige = number(root, "MinPrestige");
+            out.week_limit = number(root, "WeekLimit");
+            for (const auto& m : root.children) if (m.name == "Milestone")
+                out.milestones.push_back({number(m, "Count"), std::max(number_or(m, "ItemID", 0), 0), std::max(number_or(m, "ItemNumber", 0), 0)});
+        });
+        if (out.week_limit <= 0) fail("thiếu WeekLimit");
+        std::sort(out.milestones.begin(), out.milestones.end(), [](const auto& a, const auto& b) { return a.count < b.count; });
+        data.firm_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Thương Hội\n";
+    }
+}
+// Nguồn của món phải nộp: quái rơi (ItemDropManager.GetDropItem: dòng đầu tiên của quái trong MapDropProfile.xml, rồi bảng rơi trong DropBuild.xml)
+// và rương ngẫu nhiên. File thiếu hoặc sai thì món đó coi như không có nguồn.
+void load_firm_sources(Source& source, Data& data) {
+    if (!data.firm_def) return;
+    std::set<int> wanted;
+    for (const auto& [id, q] : data.quests)
+        if (q.kind == int(contracts::QuestKind::firm) && q.target == QuestTarget::transfer_item) for (const auto& t : q.target_items) wanted.insert(t.item);
+    if (wanted.empty()) return;
+    const std::string tables = "Config/KT_Drop/DropBuild.xml", owners = "Config/KT_Drop/MapDropProfile.xml", boxes = "Config/KT_Item/KT_ConfigRandomBox.xml";
+    const auto warn = [](const std::string& file, const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như món nộp Thương Hội không có nguồn ở đây\n";
+    };
+    if (source.exists(tables) && source.exists(owners)) try {
+        std::map<std::string, std::set<int>> holds;
+        each(source.document(tables), "DropProfile", [&](const Element& e) {
+            if (const int item = number_or(e, "ItemID", 0); wanted.contains(item) && number_or(e, "Rate", 0) > 0) holds[text(e, "DropProfileID")].insert(item);
+        });
+        std::map<int, std::string> first;
+        each(source.document(owners), "MapDropInfo", [&](const Element& e) { first.try_emplace(number(e, "MonsterID"), text(e, "DropProfile")); });
+        std::map<int, std::vector<int>> out;
+        for (const auto& [monster, profile] : first) if (const auto it = holds.find(profile); it != holds.end()) for (const int item : it->second) out[item].push_back(monster);
+        data.item_droppers = std::move(out);
+    } catch (const std::exception& e) { warn(tables, e); }
+    if (source.exists(boxes)) try {
+        std::map<int, std::set<int>> inside;   // IDBox -> món mở ra được
+        each(source.document(boxes), "Boxs", [&](const Element& box) {
+            for (const auto& e : box.children)
+                if (e.name == "Items" && number_or(e, "Type", -1) == 0 && number_or(e, "Rate", 0) > 0 && wanted.contains(number_or(e, "ItemID", 0))) inside[number(box, "IDBox")].insert(number(e, "ItemID"));
+        });
+        std::map<int, std::vector<int>> out;
+        for (const auto& [id, item] : data.item_defs) if (item.random_box.free_slots > 0)
+            if (const auto it = inside.find(int(item.value)); it != inside.end()) for (const int x : it->second) out[x].push_back(id);
+        data.item_boxes = std::move(out);
+    } catch (const std::exception& e) { warn(boxes, e); }
 }
 
 // Tần Lăng (KiemTheMobile#397). Chỉ đọc tầng của Relive. NPC vào và NPC ra điền sau, trong load_services.
@@ -1833,7 +1899,9 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_faction_battle(source, *data);
     load_lantern(source, *data);
     load_emperor_tomb(source, *data);
+    load_firm(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
+    load_firm_sources(source, *data);   // sau load_services: rương nhận ra từ script của món
     if (data->bai_hu_def && data->bai_hu_def->doors.empty()) data->bai_hu_def.reset();
     if (data->emperor_tomb_def && data->emperor_tomb_def->doors.empty()) data->emperor_tomb_def.reset();
     if (data->family_fuben_def && !data->family_fuben_def->gate_map) data->family_fuben_def.reset();

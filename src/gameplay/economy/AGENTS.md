@@ -459,13 +459,13 @@ trên, ca `economy.reward` trong `src/gameplay/tests/judge_criteria_test.cpp`.
 
 ## Giữ đồ cho Thương Hội (contract KiemTheMobile#388)
 
-Chưa cài đặt. Áp dụng khi `activity_firm` bật, server có `GameData::firm()` và bot đủ cấp vào Thương Hội:
+Áp dụng khi `activity_firm` bật, server có `GameData::firm()` và bot đủ cấp vào Thương Hội:
 
 - Crafter không dùng lệnh bài, rương nằm trong `firm_reserve` tới khi túi có nhiều hơn số đó. Chỉ dùng phần dư. Log `reward=SKIP item= reason=firm`.
 - Đổi bạc (mua ngựa, mua nguyên liệu) giữ uy danh theo `firm_prestige_keep` thay cho `mount_exchange_prestige_keep`.
 - `OutfitSignals::bag_slots` lớn hơn số ô trống thì bán đồ thừa như lúc thiếu ô nhận thưởng (KiemTheMobile#284). Đồ là mục tiêu nhiệm vụ vẫn không bán, như cũ.
 
-Tiêu chí xong (cờ `KTMBOT_FIRM_CRITERIA`; PR cài đặt bỏ cờ): `tests/firm_reserve_test.cpp`.
+Đã cài đặt. Test: `tests/firm_reserve_test.cpp`.
 
 ## Luyện nghề, chế đồ Nghĩa Quân (contract KiemTheMobile#331)
 

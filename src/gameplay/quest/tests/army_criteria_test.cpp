@@ -222,6 +222,18 @@ int main(){try{
         (void)off.tick();(void)off.tick();
         check(off.sent.empty()&&off.mover.goals.empty(),"tắt hoạt động thì không bắt đầu việc mới");
     }
+    {   // Lệnh bài cho Thương Hội (KiemTheMobile#388): một cái mỗi ngày, tới khi túi vừa thêm một cái.
+        Rig r(data());const auto asks=[&](int item){return r.with([&](c::GameIo& io){return r.army->gives(item,io);});};
+        const auto bag=[&](I n){std::vector<s::Object> rows;if(n)rows.push_back({{1,{I(7001)}},{2,{I(343)}},{3,{I(-1)}},{4,{I(0)}},{7,{I(0)}},{9,{n}}});
+            check(r.receiver.world.goods.storage.replace(0,std::move(rows)),"túi thử");r.feed_event(130,{});};
+        const auto heart=[&](I ms){const s::Schema one{{"heart",{{"int","int","long","long"},{}}}};
+            const auto body=s::encode_message(one,"heart",{{1,{I(17)}},{2,{I(1)}},{3,{ms}},{4,{I(0)}}});check(body.has_value(),"gói nhịp tim");
+            r.with([&](c::GameIo& io){r.army->observe({23,*body},{},io);return 0;});};
+        heart(100*86400000LL);bag(1);check(asks(343)=="Nghĩa Quân"&&asks(342).empty(),"hôm nay còn");
+        bag(2);check(asks(343).empty(),"hôm nay đã nhận");heart(101*86400000LL);check(!asks(343).empty(),"hôm sau lại có");
+        bag(1);check(!asks(343).empty(),"nộp đi thì không phải là nhận");
+        Rig few(data(),R"("army_max_per_day":9)");check(few.with([&](c::GameIo& io){return few.army->gives(343,io);}).empty(),"làm không tới 10 nhiệm vụ thì không có");
+    }
     {   // NPC ở map khác: Mover đi tới chỗ đặt NPC (tra npcs(SourceNPC)).
         Rig r(data(),"",6,100,100);(void)r.tick();(void)r.tick();
         check(!r.mover.goals.empty()&&r.mover.goals.back().map==8&&r.mover.goals.back().at.x==200,"đi tới NPC Nghĩa Quân ở map 8");

@@ -47,6 +47,8 @@ struct Children {
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::FactionBattlePorts)> faction_battle;
     // Đoán hoa đăng (KiemTheMobile#393), để trống thì dùng activities::make_lantern.
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::LanternPorts)> lantern;
+    // Thương Hội (KiemTheMobile#388), để trống thì dùng quest::make_firm.
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> firm;
     // Tần Lăng (KiemTheMobile#397), để trống thì dùng activities::make_emperor_tomb.
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::EmperorTombPorts)> emperor_tomb;
     // Vượt ải gia tộc (KiemTheMobile#395) và Squad riêng của nó, để trống thì dùng bản thật.

@@ -223,12 +223,23 @@ static void no_exchange(){
         for(int i=0;i<4;++i)w.tick(*o);
         check(w.started.empty(),"không đổi bạc: "+off);
     }
+    // Giữ uy danh đủ mức nhận nhiệm vụ Thương Hội (KiemTheMobile#388): 25 uy danh, mức vào 25, đổi một phần là tụt.
+    for(const bool on:{true,false}){
+        d->firm_def=c::FirmDef{50,25,40,{}};
+        Mover m;Buyer shop;World w;auto o=configured(e::make_outfitter(d,{m,shop}),kOn+R"(,"mount_exchange":true,"mount_exchange_prestige_keep":20,"activity_firm":)"+(on?"true":"false"));
+        w.bind(6,100,100,50,1,1,0,60,30000,400);w.w().character.role.set(47,25);w.put({});w.npc(55,800,100,100);w.now+=20000;
+        g::OutfitSignals signal;signal.craft_silver=650;o->set_signals(signal);w.w().character.role.set(5,51);
+        for(int i=0;i<4;++i)w.tick(*o);
+        check(w.sent.empty()==on,on?"bật Thương Hội: giữ 25 uy danh":"tắt: chỉ giữ 20");
+    }
 }
 // Rương luyện nghề thừa bán như đồ thừa khi túi sắp đầy; tắt army_craft thì không đụng.
 static void sell(){
     const auto d=data();
+    int slots=0;
     auto sold=[&](const std::string& extra){
         Mover m;Buyer shop;World w;auto o=configured(e::make_outfitter(d,{m,shop}),extra+R"(,"sell":true,"sell_where":"here")");
+        g::OutfitSignals signal;signal.bag_slots=slots;o->set_signals(signal);
         w.bind(6,100,100,50,1,1,0,8,0,0);w.put({goods(1,265,2),goods(2,301),goods(3,301),goods(4,311),goods(5,2214,9)});w.now+=20000;
         for(int i=0;i<8;++i){
             w.tick(*o);
@@ -239,6 +250,8 @@ static void sell(){
     };
     check(sold(kOn)==std::vector<std::string>{"17:2","17:3"},"đủ món 265: bán cả hai rương 301, giữ rương 311 và nguyên liệu");
     check(sold(R"("army_craft":false,"sell_free_slots":5)").empty(),"tắt army_craft: không bán rương");
+    check(sold(kOn+R"(,"sell_free_slots":0)").empty(),"chưa sắp đầy: chưa bán");
+    slots=5;check(sold(kOn+R"(,"sell_free_slots":0)").size()==2,"hoạt động đang chờ dọn túi (KiemTheMobile#388): bán ngay");
 }
 // Lệnh bài, rương ngẫu nhiên (KiemTheMobile#438).
 static void reward(){
@@ -274,6 +287,13 @@ static void reward(){
         Bot b;b.uses=false;b.bag={{335,2},{338,1}};b.enter();b.day(10*kDay);b.idle();
         check(b.w.count(160)==2&&!b.spare()&&has(b.text,"reward=SKIP item=335 reason=refused"),"mỗi món thử một lần: "+b.text);
         b.uses=true;b.day(11*kDay);b.idle();check(b.bag.empty(),"hôm sau thử lại được");
+    }
+    {   // Giữ lệnh bài phải nộp cho Thương Hội (KiemTheMobile#388): chỉ dùng phần dư; tắt hoạt động thì dùng hết.
+        auto d=data();d->firm_def=c::FirmDef{40,50,40,{}};
+        c::QuestDef q;q.id=8010;q.kind=int(c::QuestKind::firm);q.min_level=40;q.target=c::QuestTarget::transfer_item;q.target_count=3;q.target_items={{339,3}};d->quest_list[8010]=q;
+        Bot b(d,R"("army_craft":false,"activity_firm":true)");b.bag={{339,4}};b.enter();b.day(10*kDay);b.idle();
+        check(b.bag[339]==3&&has(b.text,"reward=SKIP item=339 reason=firm"),"giữ ba cái: "+b.text);
+        Bot off(d,R"("army_craft":false,"activity_firm":false)");off.bag={{339,4}};off.enter();off.day(10*kDay);off.idle();check(off.bag.empty(),"tắt Thương Hội: dùng hết");
     }
     {   // Chưa vào phái thì chưa dùng lệnh bài; tắt khóa thì để nguyên.
         Bot b;b.faction=0;b.bag={{338,1}};b.enter();check(!b.spare(),"chưa vào phái");

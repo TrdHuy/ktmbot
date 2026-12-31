@@ -24,6 +24,7 @@ struct Land final : c::GameData {
     const c::QuestDef* quest(int)const override{return nullptr;}
     std::vector<int> main_line()const override{return {};}
     std::optional<c::FactionBattleDef> faction_battle()const override{return def;}
+    std::vector<int> boxes_with(int item)const override{return item==338?std::vector<int>{335}:item==339?std::vector<int>{336}:std::vector<int>{};}
 };
 struct FakeDuel final : g::Duelist {
     std::vector<g::DuelGoal> goals;unsigned stops=0,ticks=0;bool open=false;
@@ -100,6 +101,16 @@ void off(){
     r.heart(19,56);(void)r.tick(5);check(r.idle_everywhere(),"cả lúc đi trước giờ mở");
     check(r.w.sent.empty()&&r.mover.goals.empty()&&r.duel.goals.empty(),"tắt thì không gửi gói nào, không đi đâu");
 }
+// Món cho Thương Hội (KiemTheMobile#388): mở được từ rương của trận, khi hôm nay hoặc ngày mai còn kỳ.
+void gives(){
+    Rig r;const auto asks=[&](int item){return r.io([&](auto& i){return r.x->gives(item,i);});};
+    check(asks(338)=="Thi đấu môn phái"&&asks(339).empty()&&asks(1).empty(),"chỉ món trong rương của trận");
+    r.heart(10,0);check(!asks(338).empty(),"chiều nay còn kỳ");
+    r.heart(21,0);check(asks(338).empty(),"kỳ hôm nay đã đóng, mai không có");
+    r.heart(10,0,kTuesday+2);check(!asks(338).empty(),"thứ Năm: mai có kỳ");
+    r.heart(10,0);r.set(5,49);check(asks(338).empty(),"thiếu cấp");r.set(5,57);
+    r.x->set_behavior_config(fixture::behavior(R"({"activity_faction_battle":true,"use_rewards":false})"));check(asks(338).empty(),"không mở rương thì không có món");
+}
 void when(){
     Rig r;check(r.ready(),"đang báo danh thì đi");
     r.heart(19,56);check(r.ready(),"đi trước giờ mở");
@@ -174,7 +185,7 @@ void silence(){
 }
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"looking",&looking_for_people},{"switched-off",&switched_off},{"silence",&silence}})
+    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"gives",&gives},{"registers",&registers},{"battle",&battle},{"looking",&looking_for_people},{"switched-off",&switched_off},{"silence",&silence}})
         try{run();std::cerr<<"faction-battle "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"faction-battle "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"faction-battle checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }

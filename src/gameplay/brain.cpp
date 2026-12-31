@@ -208,6 +208,7 @@ class GameBrain final : public contracts::Brain {
     std::unique_ptr<Activity> song_jin_;
     std::unique_ptr<Activity> faction_battle_;
     std::unique_ptr<Activity> lantern_;       // Đoán hoa đăng (KiemTheMobile#393)
+    std::unique_ptr<Activity> firm_;          // Thương Hội (KiemTheMobile#388)
     std::unique_ptr<Activity> emperor_tomb_;  // Tần Lăng (KiemTheMobile#397)
     std::unique_ptr<Squad> family_squad_;     // Squad riêng của Vượt ải gia tộc (KiemTheMobile#395)
     std::unique_ptr<Activity> family_fuben_;
@@ -250,11 +251,11 @@ class GameBrain final : public contracts::Brain {
     bool parked_=false,homing_=false;             // hết việc: đã tính chuyện về thành; đang đi
     std::vector<Capability*> all()const{
         return {rider_.get(),mover_.get(),buyer_.get(),hunter_.get(),duelist_.get(),builder_.get(),survival_.get(),looter_.get(),outfitter_.get(),
-                crafter_.get(),gatherer_.get(),squad_.get(),main_squad_.get(),xoyo_squad_.get(),mi_jing_squad_.get(),bai_hu_squad_.get(),family_squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),xoyo_.get(),you_long_.get(),mi_jing_.get(),bai_hu_.get(),song_jin_.get(),faction_battle_.get(),lantern_.get(),emperor_tomb_.get(),family_fuben_.get(),party_.get(),follower_.get(),clan_.get(),
+                crafter_.get(),gatherer_.get(),squad_.get(),main_squad_.get(),xoyo_squad_.get(),mi_jing_squad_.get(),bai_hu_squad_.get(),family_squad_.get(),main_quest_.get(),army_.get(),pirate_.get(),firm_.get(),xoyo_.get(),you_long_.get(),mi_jing_.get(),bai_hu_.get(),song_jin_.get(),faction_battle_.get(),lantern_.get(),emperor_tomb_.get(),family_fuben_.get(),party_.get(),follower_.get(),clan_.get(),
                 gifts_.get(),train_.get()};   // sau Looter: đếm bình theo số Looter vừa cộng
     }
     // Mọi hoạt động bộ não chọn được. Thêm hoạt động mới thì thêm vào đây và all().
-    std::array<Activity*,13> every_activity()const{return {main_quest_.get(),army_.get(),pirate_.get(),xoyo_.get(),you_long_.get(),mi_jing_.get(),bai_hu_.get(),song_jin_.get(),faction_battle_.get(),lantern_.get(),emperor_tomb_.get(),family_fuben_.get(),train_.get()};}
+    std::array<Activity*,14> every_activity()const{return {main_quest_.get(),army_.get(),pirate_.get(),firm_.get(),xoyo_.get(),you_long_.get(),mi_jing_.get(),bai_hu_.get(),song_jin_.get(),faction_battle_.get(),lantern_.get(),emperor_tomb_.get(),family_fuben_.get(),train_.get()};}
     // Hoạt động đang ở giữa lượt trong map server đưa vào (Tiêu Dao Cốc, Bí Cảnh, Bạch Hổ Đường, Vượt ải gia tộc, Du Long Các và Tần Lăng khi đã ở trong): giữ quyền tới hết lượt. nullptr: không có.
     Activity* touring()const{
         for(auto* a:{running(),xoyo_.get(),mi_jing_.get(),bai_hu_.get(),family_fuben_.get()})if(a&&(a==xoyo_.get()||a==mi_jing_.get()||a==bai_hu_.get()||a==family_fuben_.get())&&a->status().busy)return a;
@@ -325,6 +326,10 @@ private:
         const quest::Ports pirate{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),nullptr,squad_.get(),{}};
         pirate_=children.pirate?children.pirate(data,pirate):quest::make_pirate(data,pirate);
         if(!pirate_)throw std::runtime_error("pirate activity unavailable");
+        quest::Ports firm{*mover_,*hunter_,*buyer_,*builder_,clicks_,crafter_.get(),gatherer_.get(),nullptr,{}};
+        firm.source=[this](int item,const GameIo& io){return source_of(item,io);};
+        firm_=children.firm?children.firm(data,firm):quest::make_firm(data,firm);
+        if(!firm_)throw std::runtime_error("firm activity unavailable");
         xoyo_squad_=children.xoyo_squad?children.xoyo_squad(data):social::make_squad(data);
         if(!xoyo_squad_)throw std::runtime_error("xoyo squad unavailable");
         const activities::XoyoPorts valley{*mover_,*hunter_,*xoyo_squad_};
@@ -442,8 +447,8 @@ private:
             cutting_=true;survival_->end_rest(io);cutting_=false;
             return TickResult::working;
         }
-        const std::array<Capability*,23> owners{rider_.get(),gifts_.get(),duelist_.get(),song_jin_.get(),faction_battle_.get(),builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
-            outfitter_.get(),main_quest_.get(),army_.get(),pirate_.get(),xoyo_.get(),you_long_.get(),mi_jing_.get(),bai_hu_.get(),lantern_.get(),emperor_tomb_.get(),family_fuben_.get(),train_.get()};
+        const std::array<Capability*,24> owners{rider_.get(),gifts_.get(),duelist_.get(),song_jin_.get(),faction_battle_.get(),builder_.get(),survival_.get(),looter_.get(),party_.get(),clan_.get(),follower_.get(),
+            outfitter_.get(),main_quest_.get(),army_.get(),pirate_.get(),firm_.get(),xoyo_.get(),you_long_.get(),mi_jing_.get(),bai_hu_.get(),lantern_.get(),emperor_tomb_.get(),family_fuben_.get(),train_.get()};
         for(auto* child:owners){
             if(!open_||timed_out_)break;
             if(!child->status().busy)continue;
@@ -493,6 +498,16 @@ public:
     Activity* activity_by_id(const std::string& id)const{
         for(auto* a:every_activity())if(a->id()==id)return a;
         return nullptr;
+    }
+    // Hoạt động đang bật đầu tiên còn cho ra món đó hôm nay (KiemTheMobile#388); rỗng là không có.
+    [[nodiscard]] std::string source_of(int item,const GameIo& io)const{
+        for(const auto& id:ranked_)if(const auto* a=activity_by_id(id))if(auto name=a->gives(item,io);!name.empty())return name;
+        return {};
+    }
+    [[nodiscard]] int slots_wanted()const{
+        int out=0;
+        for(const auto& id:ranked_)if(const auto* a=activity_by_id(id))out=std::max(out,a->bag_slots());
+        return out;
     }
     // Hoạt động đang bật có hẹn với đội (KiemTheMobile#318), đi trước activity_order; cái đang chạy được giữ. Rỗng: không có hẹn.
     [[nodiscard]] std::string expected(const GameIo& io)const{
@@ -734,7 +749,7 @@ public:
             // mua đồ cho sức mạnh vẫn làm.
             const bool meeting=appointment(io);
             outfitter_->set_signals({survival_->supplies_short(io)||meeting,hunter_->fight_ms(io.now_ms),hunt?f->task:0,
-                                     builder_->points_pending(io),power_need_,too_strong,crafter_->silver_short(),meeting});
+                                     builder_->points_pending(io),power_need_,too_strong,crafter_->silver_short(),meeting,slots_wanted()});
         }
         share_power(io,too_strong);
         // Đồ đạc (bán, mặc, cường hóa): chỉ khi có việc và không con nào khác đang chờ server (kể cả hoạt động).
@@ -843,7 +858,7 @@ public:
         const auto* previous=survival_.get();
         const auto retire=[&](auto& child){old.push_back(std::move(child));};
         carried_.reset();
-        retire(train_);retire(gifts_);retire(family_fuben_);retire(family_squad_);retire(emperor_tomb_);retire(lantern_);retire(faction_battle_);retire(song_jin_);retire(bai_hu_);retire(bai_hu_squad_);retire(mi_jing_);retire(mi_jing_squad_);retire(you_long_);retire(xoyo_);retire(xoyo_squad_);retire(clan_);retire(follower_);retire(party_);retire(pirate_);retire(army_);retire(main_quest_);retire(main_squad_);retire(squad_);retire(gatherer_);
+        retire(train_);retire(gifts_);retire(family_fuben_);retire(family_squad_);retire(emperor_tomb_);retire(lantern_);retire(faction_battle_);retire(song_jin_);retire(bai_hu_);retire(bai_hu_squad_);retire(mi_jing_);retire(mi_jing_squad_);retire(you_long_);retire(xoyo_);retire(xoyo_squad_);retire(clan_);retire(follower_);retire(party_);retire(firm_);retire(pirate_);retire(army_);retire(main_quest_);retire(main_squad_);retire(squad_);retire(gatherer_);
         retire(crafter_);retire(outfitter_);retire(looter_);retire(survival_);retire(builder_);retire(duelist_);retire(hunter_);retire(buyer_);supply_buyer_.reset();retire(mover_);retire(rider_);
         build(previous);
         for(auto& child:old)child.reset();

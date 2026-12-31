@@ -234,10 +234,12 @@ class SkillCrafter final : public Crafter {
     std::optional<int> next_reward(const GameIo& io){
         if(!clicks_||!config_->flag("use_rewards"))return std::nullopt;
         const bool joined=wearer(*io.view.server_state,*data_).faction>0;
+        const auto kept=config_->flag("activity_firm")?firm_reserve(*data_,int(level_)):std::map<int,int>{};   // để nộp Thương Hội (KiemTheMobile#388)
         for(const bool token:{true,false})for(const auto& [id,n]:bag_){
             const auto* d=n>0?data_->item(id):nullptr;
             if(!d||(token?d->repute.points<=0:d->repute.points>0||d->random_box.free_slots<=0))continue;
-            const std::string why=reward_block(*d,joined);
+            const auto held=kept.find(id);
+            const std::string why=held!=kept.end()&&n<=held->second?"firm":reward_block(*d,joined);
             if(why.empty()){skipped_.erase(id);return id;}
             if(skipped_[id]!=why){
                 skipped_[id]=why;

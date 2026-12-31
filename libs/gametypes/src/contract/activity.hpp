@@ -20,8 +20,9 @@ struct Activity {
 // KiemTheMobile#392: mi_jing (Bí Cảnh) chơi được qua activities::make_mi_jing; bật bằng khóa activity_mi_jing.
 // KiemTheMobile#394: bai_hu_tang (Bạch Hổ Đường) chơi được qua activities::make_bai_hu_tang; bật bằng khóa activity_bai_hu_tang.
 // KiemTheMobile#395: family_fuben (Vượt ải gia tộc) chơi được qua activities::make_family_fuben; bật bằng khóa activity_family_fuben.
+// KiemTheMobile#388: firm (Thương Hội) chơi được qua quest::make_firm; bật bằng khóa activity_firm.
 inline constexpr std::array activities{
-    Activity{"main_quest",true},Activity{"army",true},Activity{"pirate",true},Activity{"firm",false},
+    Activity{"main_quest",true},Activity{"army",true},Activity{"pirate",true},Activity{"firm",true},
     Activity{"bai_hu_tang",true},Activity{"military_camp",false},Activity{"xoyo",true},Activity{"song_jin",true},
     Activity{"you_long",true},Activity{"mi_jing",true},Activity{"emperor_tomb",true},Activity{"faction_battle",true},Activity{"lantern",true},
     Activity{"family_fuben",true}};

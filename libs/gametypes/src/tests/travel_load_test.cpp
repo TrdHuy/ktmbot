@@ -611,6 +611,38 @@ end
     check(stuck && !stuck->emperor_tomb(), "không có lối ra: coi như không có");
 }
 
+// Thương Hội (KiemTheMobile#388): FirmTask.xml, nguồn của món phải nộp, lúc mọc lại của con canh.
+static void firm(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const fs::path root = resources / "Config";
+    put(root / "Config/KT_Task/SystemTasks.xml", R"(<?xml version="1.0" encoding="utf-8"?><Config><Tasks>
+  <Task ID="8009" TaskClass="3" PrevTask="-1" NextTask="0" MinLevel="60" SourceNPC="3698" SourceMapCode="6" DestNPC="3698" DestMapCode="6" TargetType="5" TargetNPC="0" TargetMapCode="0" PropsName="645" FallPercent="0" TargetNum="2" />
+</Tasks></Config>)");
+    put(root / "Config/KT_Drop/DropBuild.xml", R"(<?xml version="1.0" encoding="utf-8"?><ArrayOfDropProfile><DropProfile DropProfileID="a" ItemID="645" Rate="10" /><DropProfile DropProfileID="a" ItemID="700" Rate="10" />
+<DropProfile DropProfileID="b" ItemID="645" Rate="0" /></ArrayOfDropProfile>)");
+    put(root / "Config/KT_Drop/MapDropProfile.xml", R"(<?xml version="1.0" encoding="utf-8"?><ArrayOfMapDropInfo><MapDropInfo MonsterID="3000" DropProfile="a" /><MapDropInfo MonsterID="2204" DropProfile="b" />
+<MapDropInfo MonsterID="2204" DropProfile="a" /><MapDropInfo MonsterID="9001" DropProfile="a" /></ArrayOfMapDropInfo>)");
+    put(root / "MapConfig/deep/Monsters.xml", spawn_list(R"(
+  <Monster ID="1" Code="9001" X="30" Y="30" Radius="10" Num="1" Timeslot="78" />
+  <Monster ID="2" Code="3000" X="30" Y="30" Radius="10" Num="1" Timeslot="-1" />)"));
+    const auto none = load();
+    check(none && !none->firm() && none->droppers(645).empty(), "server cũ không có FirmTask.xml: rỗng, không phải lỗi nạp");
+    const auto file = root / "Config/KT_Task/FirmTask.xml";
+    put(file, R"(<?xml version="1.0" encoding="utf-8"?><FirmTask MinLevel="60" MinPrestige="50" WeekLimit="40" FastToken="500">
+<Milestone Count="40" Exp="1" Prestige="40" ItemID="189" ItemNumber="2" /><Milestone Count="10" Exp="1" Prestige="0" ItemID="188" ItemNumber="3" /></FirmTask>)");
+    const auto data = load();
+    const auto d = data ? data->firm() : std::nullopt;
+    check(d && d->min_level == 60 && d->min_prestige == 50 && d->week_limit == 40 && d->milestones.size() == 2 && d->milestones[0].count == 10 && d->milestones[0].item == 188 &&
+          d->milestones[0].number == 3 && d->milestones[1].count == 40, "điều kiện, số lượt, mốc theo thứ tự");
+    check(data && data->droppers(645) == std::vector<int>{3000, 9001} && data->droppers(700).empty(), "quái rơi: dòng đầu của từng quái, chỉ món phải nộp");
+    for (const auto& s : data ? data->map_spawns(101) : std::vector<contracts::MonsterSpawn>{})
+        check(s.respawn_ms == (s.monster == 9001 ? 78000u : 0u), "Timeslot đổi ra ms");
+    put(file, R"(<FirmTask MinLevel="x" />)");
+    const auto broken = load();
+    check(broken && !broken->firm(), "file sai: coi như không có, vẫn nạp được phần còn lại");
+}
+
 int main() {
     const fs::path resources = fs::temp_directory_path() / ("ktmbot-travel-" + std::to_string(std::rand()) + std::to_string(::getpid())) / "resources";
     build(resources, 8242);
@@ -678,6 +710,7 @@ int main() {
     mi_jing(resources);
     bai_hu_tang(resources);
     emperor_tomb(resources);
+    firm(resources);
 
     family_fuben(resources);   // ghi đè ScriptIndex.xml: để cuối
 

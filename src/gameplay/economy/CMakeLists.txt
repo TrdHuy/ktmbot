@@ -128,8 +128,8 @@ if(BUILD_TESTING)
   set_tests_properties(module_gameplay_economy_compose_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
-# Tiêu chí xong của contract Thương Hội (KiemTheMobile#388, AGENTS.md mục "Giữ đồ cho Thương Hội"). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_FIRM_CRITERIA)
+# Tiêu chí xong của contract Thương Hội (KiemTheMobile#388, AGENTS.md mục "Giữ đồ cho Thương Hội").
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-economy-firm-reserve-test tests/firm_reserve_test.cpp)
   target_link_libraries(ktmbot-gameplay-economy-firm-reserve-test PRIVATE ktmbot_gameplay_economy)
   add_test(NAME module_gameplay_economy_firm_reserve COMMAND ktmbot-gameplay-economy-firm-reserve-test)

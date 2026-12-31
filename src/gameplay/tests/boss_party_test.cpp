@@ -71,7 +71,7 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     // Tắt các hoạt động mặc định đang bật: ca nào cần hoạt động nào thì tự bật.
     const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",
         R"({"gift_claim":false,"mail_claim":false,"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
-        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false,"activity_emperor_tomb":false,"activity_family_fuben":false})"},
+        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false,"activity_firm":false,"activity_emperor_tomb":false,"activity_family_fuben":false})"},
                                      {"bot:bot","bots/bot.json",bot_layer}};
     auto r=c::merge_behavior(schema,layers);
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
@@ -101,7 +101,7 @@ struct MockCrafter final : g::Crafter {
     c::CapabilityStatus status()const override{return {n.busy,"crafter giả"};}
 };
 // Hoạt động giả: ready, meeting, busy do test đặt.
-struct Fake { bool ready=true,meeting=false,helping=false,unfinished=false,busy=false,active=false,escort=false,hunting=false;unsigned ticks=0; };
+struct Fake { std::string gives; bool ready=true,meeting=false,helping=false,unfinished=false,busy=false,active=false,escort=false,hunting=false;unsigned ticks=0; };
 struct MockActivity final : g::Activity {
     Fake& n;std::string id_;std::function<c::TickResult(c::GameIo&)> escort;
     MockActivity(Fake& f,std::string id,std::function<c::TickResult(c::GameIo&)> e={}):n(f),id_(std::move(id)),escort(std::move(e)){}
@@ -110,6 +110,7 @@ struct MockActivity final : g::Activity {
     bool meeting(const c::GameIo&)const override{return n.meeting;}
     bool helping(const c::GameIo&)const override{return n.helping;}
     bool unfinished(const c::GameIo&)const override{return n.unfinished;}
+    std::string gives(int item,const c::GameIo&)const override{return item==489?n.gives:"";}
     void set_active(bool a)override{n.active=a;}
     std::optional<g::ActivityFocus> focus()const override{
         return n.hunting?std::optional{g::ActivityFocus{0,c::QuestTarget::kill_monster,0,false,0}}:std::nullopt;
@@ -119,6 +120,21 @@ struct MockActivity final : g::Activity {
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {n.busy,"lý do của "+id_};}
+};
+// Thương Hội giả (KiemTheMobile#388): hỏi nguồn món qua cổng bộ não nối, báo số ô cần.
+struct MockFirm final : g::Activity {
+    std::string& found;int& slots;g::quest::Ports ports;std::string id_="firm";
+    MockFirm(std::string& f,int& s,g::quest::Ports p):found(f),slots(s),ports(std::move(p)){}
+    const std::string& id()const override{return id_;}
+    bool ready(const c::GameIo& io)const override{found=ports.source(489,io);return false;}
+    int bag_slots()const override{return slots;}
+    void set_active(bool)override{}
+    std::optional<g::ActivityFocus> focus()const override{return {};}
+    void set_behavior_config(std::shared_ptr<const c::BehaviorConfig>)override{}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
 };
 struct SquadCounts { unsigned observed=0,configs=0,interrupted=0,ticks=0;bool in_team=false; };
 struct MockSquad final : g::Squad {
@@ -159,6 +175,7 @@ struct MockFollower final : g::social::Follower {
     c::CapabilityStatus status()const override{return {n.busy,""};}
 };
 struct Rig {
+    std::string firm_found;int firm_slots=0;
     Counts outfit,craft;Fake main,army,pirate,train,valley,duel,tomb;SquadCounts first,second,third;FollowCounts follow;
     g::Squad *pirate_squad=nullptr,*main_squad=nullptr,*valley_squad=nullptr;
     ktmcore::session::Receiver receiver;s::Schema schema;
@@ -182,6 +199,7 @@ struct Rig {
         x.main_quest=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{
             main_squad=p.squad;return std::make_unique<MockActivity>(main,"main_quest",p.escort);};
         if(!real_train)x.train=[this](Game,g::activities::TrainPorts)->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(train,"train");};
+        x.firm=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{return std::make_unique<MockFirm>(firm_found,firm_slots,std::move(p));};
         x.train_on=true;
         brain=g::brain_detail::make_brain({},data?data:real_train?std::make_shared<FarmData>():std::make_shared<Data>(),x);
         receiver.world.bind({{1,{I(17)}},{4,{I(3)}},{5,{I(25)}},{12,{I(6)}},{13,{I(100)}},{14,{I(100)}},{16,{I(100)}},
@@ -245,6 +263,15 @@ int main(int argc,char** argv){try{
         r.army.busy=false;r.tick(11);check(r.brain->activity()=="main_quest"&&r.main.active&&!r.army.active,"rảnh thì đi hẹn dù Nghĩa Quân đứng trước");
         r.tick(30);check(r.brain->activity()=="main_quest","suốt lúc có hẹn: vẫn là chính tuyến");
         r.main.meeting=false;r.tick();check(r.brain->activity()=="army","hết hẹn: về thứ tự cũ ngay");
+    }
+    {   // Thương Hội (KiemTheMobile#388): nguồn món là hoạt động đang bật đầu tiên có món; số ô cần tới Outfitter; tắt thì thôi.
+        const std::string on=R"(,"activity_firm":true,"activity_order":["army","pirate","firm","main_quest"])";
+        Rig r;r.brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_pirate":true,"activity_main_quest":true,"food_buy":false,"potion":false)"+on+"}"));
+        r.pirate.gives="Hải Tặc";r.main.gives="Chính tuyến";r.firm_slots=2;r.tick(12);
+        check(r.firm_found=="Hải Tặc"&&r.outfit.signals.bag_slots==2,"hỏi theo thứ tự hoạt động, báo số ô");
+        r.brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_pirate":false,"activity_main_quest":true,"food_buy":false,"potion":false)"+on+"}"));
+        r.tick(12);check(r.firm_found=="Chính tuyến","hoạt động tắt thì không tính");
+        r.brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_firm":false,"food_buy":false,"potion":false})"));r.tick(12);check(r.outfit.signals.bag_slots==0,"tắt Thương Hội: không đòi ô");
     }
     {   // Hai hoạt động cùng có hẹn: giữ cái đang chạy. Hoạt động bị tắt thì hẹn không tính.
         Rig r;r.main.meeting=true;r.tick();check(r.brain->activity()=="main_quest","chính tuyến có hẹn");

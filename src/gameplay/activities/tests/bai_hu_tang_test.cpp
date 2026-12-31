@@ -26,7 +26,10 @@ struct Realm final : c::GameData {
     const c::QuestDef* quest(int) const override { return nullptr; }
     std::vector<int> main_line() const override { return {}; }
     std::optional<c::BaiHuDef> bai_hu_tang() const override { return def; }
+    std::map<int, std::vector<int>> drops;
+    std::vector<int> droppers(int item) const override { const auto it = drops.find(item); return it == drops.end() ? std::vector<int>{} : it->second; }
 };
+constexpr int kLate = 8888;
 std::shared_ptr<Realm> realm() {
     auto d = std::make_shared<Realm>();
     for (int id : {kTown, kInside, kSecond}) d->base.add_map(id).team = {true, true, true, true, true, true, true};
@@ -40,7 +43,9 @@ std::shared_ptr<Realm> realm() {
     one.exit = {1400, 100}; one.next_map = kSecond; one.out_map = kTown;
     auto two = one;
     two.map = kSecond; two.round = 2; two.starts = {550, 730}; two.next_map = 0;
+    two.foes.push_back({kLate, {60, 60}, 10000, 100000, true});             // chỉ có ở tầng hai
     x.stages = {one, two};
+    d->drops = {{376, {kBoss}}, {377, {9999}}, {378, {kLate}}};
     d->def = x;
     return d;
 }
@@ -207,6 +212,14 @@ void switched_off() {
     (void)r.tick(40);
     check(!r.meeting() && r.sent.empty() && r.squad.goals.empty() && r.mover.goals.empty() && !r.act->status().busy, "công tắc tắt, đang giờ báo danh: không hẹn, không làm gì");
 }
+// Món cho Thương Hội (KiemTheMobile#388): theo quái của cửa hợp cấp, cả các tầng sau; ngoài giờ báo danh vẫn tính là còn.
+void gives() {
+    const auto asks = [&](Rig& r, int item) { return r.with([&](c::GameIo& io) { return r.act->gives(item, io); }); };
+    Rig r;
+    check(asks(r, 376) == "Bạch Hổ Đường" && asks(r, 378) == "Bạch Hổ Đường" && asks(r, 377).empty() && asks(r, 1).empty(), "theo bảng rơi của server");
+    r.heart(100, 545); check(!r.ready() && !asks(r, 376).empty(), "đã đóng báo danh: chờ lần sau");
+    r.receiver.world.character.role.set(5, I(59)); check(asks(r, 376).empty(), "không có cửa hợp cấp");
+}
 void conditions() {
     { Rig r; check(r.ready() && r.meeting(), "đang mở báo danh"); r.heart(100, 545); check(!r.ready() && !r.meeting(), "đã đóng"); }
     { Rig r; r.receiver.world.character.role.set(5, I(59)); check(!r.ready(), "thiếu cấp"); }
@@ -272,7 +285,7 @@ void refused() {
 
 int main() {
     int bad = 0;
-    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"round", &round}, {"lose", &lose}, {"refused", &refused}})
+    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"gives", &gives}, {"round", &round}, {"lose", &lose}, {"refused", &refused}})
         try { run(); std::cout << "bai-hu " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "bai-hu " << name << "=FAIL " << e.what() << "\n"; }
     std::cout << "bai-hu checks=" << checks << " failed=" << bad << "\n";

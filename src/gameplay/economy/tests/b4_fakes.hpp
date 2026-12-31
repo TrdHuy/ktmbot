@@ -38,6 +38,8 @@ struct Data final : c::GameData {
     std::vector<c::MonsterSpawn> spawns(int)const override{return {};}
     const c::AttackSkill* basic_attack()const override{return nullptr;}
     std::vector<c::ShopOffer> offers(int item)const override{std::vector<c::ShopOffer> o;for(auto& x:offer_list)if(x.item==item)o.push_back(x);return o;}
+    std::optional<c::FirmDef> firm_def;
+    std::optional<c::FirmDef> firm()const override{return firm_def;}
     std::map<int,c::QuestDef> quest_list;   // chính tuyến theo thứ tự id
     const c::QuestDef* quest(int id)const override{auto it=quest_list.find(id);return it==quest_list.end()?nullptr:&it->second;}
     std::vector<int> main_line()const override{std::vector<int> o;for(auto& [id,q]:quest_list)o.push_back(id);return o;}
