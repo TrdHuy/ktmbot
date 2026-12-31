@@ -185,7 +185,7 @@ ghi ý định. Đứt giữa chừng thì phiên sau đóng `rejected` rồi h�
 
 ## Nhận thư có quà (contract KiemTheMobile#454)
 
-Contract: `contract/mail.hpp`. Bật bằng khóa `mail_claim`, độc lập với `gift_claim`. Người làm là `make_gifts()`: cùng lúc rảnh tay, cùng cách nhường. Mã server: GameServer
+Contract: `contract/mail.hpp`. Bật bằng khóa `mail_claim`, độc lập với `gift_claim`. Người làm là `make_gifts(data)`, có `data` thì mới nhận thư: cùng lúc rảnh tay, cùng cách nhường. Mã server: GameServer
 `cd6cf15`, `KiemThe/Network/KT_TCPHandler_Mail.cs`.
 
 | Gói | Gửi | Trả lời |
