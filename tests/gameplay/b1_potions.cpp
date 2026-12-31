@@ -130,6 +130,11 @@ struct Driver {
               outcomes.front().postcondition_verified,"one outcome verified by authoritative bag");
         check(row().receipt.find("potion-reconciled=bag")!=std::string::npos,"receipt names bag reconciliation");
     }
+    void expect_unresolved(){
+        check(!session.failed()&&row().status=="indeterminate"&&packets.size()==1,"unexplained bag: closed as unknown, session usable, no second use");
+        check(outcomes.size()==1&&outcomes.front().phase==c::RequestPhase::indeterminate&&!outcomes.front().server_observed,"no fabricated effect");
+        check(row().receipt.find("conflicting potion inventory receipt (")!=std::string::npos,"journal names the difference");
+    }
     void expect_indeterminate(){
         check(session.failed()&&row().status=="indeterminate","uncertain original stays durably indeterminate");
         check(outcomes.size()==1&&outcomes.front().phase==c::RequestPhase::indeterminate&&
@@ -195,13 +200,16 @@ int main(int argc,char** argv){
     run("stale_arrival",[]{Driver d;d.start();d.bag(99);d.health();d.tick(112);d.expect_indeterminate();});
     run("stale_view_cannot_confirm",[]{Driver d;d.start();d.bag();d.health();d.tick(112,100);
         check(d.row().status=="pending","view older than receipt not fresh proof");d.tick(113);d.confirmed();});
-    run("duplicate_bag_is_ambiguous",[]{Driver d;d.start();d.bag(110);d.bag(111);d.health(112);d.tick(113);d.expect_indeterminate();});
+    // KiemTheMobile#462: biên nhận túi lệch với món đang nhớ thì đóng theo túi server, không dừng, không uống lần hai.
+    run("duplicate_bag_is_read_from_bag",[]{Driver d;d.start();d.bag(110);d.bag(111);d.health(112);d.tick(113);d.expect_reconciled(c::RequestPhase::confirmed);});
     run("duplicate_health_is_not_another_use",[]{Driver d;d.start();d.bag();d.health(111);d.health(112);d.tick(113);d.confirmed();
         check(d.session.uses()==1&&d.packets.size()==1,"health refresh cannot admit another action");});
     for(int bad=0;bad<4;++bad)run("conflicting_instance_"+std::to_string(bad),[&]{Driver d;d.start();
         if(bad==0)d.bag(110,1);if(bad==1)d.bag(110,2,5001,1);if(bad==2)d.bag(110,2,5001,0,8);
         if(bad==3)d.bag(110,2,5001);if(bad==3)d.bag(111,1,5001);
-        d.health(112);d.tick(113);d.expect_indeterminate();});
+        d.health(112);d.tick(113);
+        if(bad==2){d.expect_reconciled(c::RequestPhase::confirmed);check(d.row().receipt.find("index=3>8")!=std::string::npos,"chỉ đổi ô: đã uống, ghi chỗ lệch");return;}
+        check(d.row().status=="pending","chưa giải thích được: chờ tới hạn");d.tick(d.deadline);d.expect_unresolved();});
     run("foreign_instance_does_not_confirm",[]{Driver d;d.start();d.bag(110,1,5002);d.health();d.tick(112);d.expire(false);});
     for(int bad=0;bad<4;++bad)run("context_change_"+std::to_string(bad),[&]{Driver d;d.start();
         if(bad==0)d.receiver.world.character.role.set(12,6);if(bad==1)d.receiver.world.character.role.set(5,7);
