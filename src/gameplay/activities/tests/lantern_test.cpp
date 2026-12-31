@@ -188,7 +188,8 @@ void pace_and_moves() {
     check(r.count(50004) == 2 && r.now >= first + 10000, "đủ 10 giây mới hỏi câu kế: " + std::to_string(r.now - first));
     r.question(2); r.clear(); r.tick(2);
     check(r.count(50006) == 2, "NPC vừa đi mất: câu đang mở vẫn trả lời được");
-    r.tick(8); check(r.mover.goals.back().map == kVillage && r.mover.goals.back().at.x != 3000, "mất dấu: đi tìm chỗ khác");
+    const auto before = r.mover.goals.size(); r.tick(4);
+    check(r.mover.goals.size() > before && r.mover.goals[before].map == kVillage && r.mover.goals[before].at.x == 1000, "mất dấu: ghé chỗ gần nhất chưa ghé");
     r.act->set_active(false); r.tick(2); check(!r.act->status().busy, "nhường: dừng");
 }
 void silence_and_off() {
