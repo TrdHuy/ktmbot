@@ -126,6 +126,28 @@ void tally_mine(){
     f.mobs[1].hp=0;f.show();(void)f.run(5);
     check(f.h->tally().normal==0,"người khác kết liễu: không đếm");
 }
+// KiemTheMobile#397, QA 175 01/01/2027: chiêu nhiều nhịp ở Tần Lăng hạ 42 con mà chỉ đếm 3.
+void tail_kills(){
+    Field f;check(f.hunt(0,true),"nhận");f.put(1,4800,340);(void)f.run(2);check(!f.hits.empty(),"đang đánh");
+    const auto line=[&](I target,I amount,I source=17){f.w.message(*f.h,45014,"skill_result",{{1,{source}},{2,{target}},{3,{I(4)}},{4,{amount}},{5,{I(0)}}});};
+    const auto normal=[&]{return f.h->tally().normal;};
+    // Chờ tới lúc đòn đã chốt với quái còn máu và chưa ra đòn mới, rồi nhịp sau mới đưa về 0; server gửi hai dòng của cùng nhịp.
+    const auto casts=f.hits.size();for(int i=0;i<60&&f.hits.size()==casts;++i)(void)f.run(.05);
+    (void)f.w.tick(*f.h,50);(void)f.w.tick(*f.h,50);
+    f.mobs[1].hp=0;f.w.receiver.world.population.monsters.at(1)->set(9,I(0));line(1,40);line(1,12);   // server để xác lại một lúc, máu 0
+    check(normal()==1,"nhịp sau kết liễu: đếm một con, được "+std::to_string(normal()));
+    f.put(2,480,345);line(2,40);line(2,40);check(normal()==2,"chiêu lan hạ con bên cạnh: đếm một lần, được "+std::to_string(normal()));
+    f.put(3,480,350);line(3,40,99);check(normal()==2,"người khác hạ: không đếm");
+    f.mobs[2].hp=f.mobs[3].hp=0;f.put(1,96,340);(void)f.run(10);check(f.mobs[1].hp==0&&normal()==3,"cùng mã đó hồi sinh rồi bị hạ: đếm tiếp, được "+std::to_string(normal()));
+}
+void enough(){
+    Field f;g::HuntGoal x;x.map=38;x.monster=2204;x.kills=2;x.why="254";check(f.h->hunt(x),"mục tiêu hai con");
+    f.put(1,4800,340);(void)f.run(2);check(!f.hits.empty(),"đang đánh");
+    f.put(2,480,345);f.put(3,480,350);
+    for(const I id:{I(2),I(3)})f.w.message(*f.h,45014,"skill_result",{{1,{I(17)}},{2,{id}},{3,{I(4)}},{4,{I(48)}},{5,{I(0)}}});
+    bool done=false;for(int i=0;i<60&&!done;++i)done=f.w.tick(*f.h,50)==c::TickResult::done;
+    check(done,"đủ số con nhờ chiêu lan: báo xong");
+}
 // KiemTheMobile#421, QA 175 30/12/2026: bãi 1 của quái 2133 cách hải tặc 3000 chỉ 440, vòng sáng của nó rút cạn nội lực, bot đứng đánh tới chết.
 void pirate_near(){
     {   Field f;check(f.hunt(0,false),"nhận");f.put(1,4800,340);(void)f.run(3);check(!f.hits.empty(),"đang đánh");
@@ -143,7 +165,7 @@ void pirate_near(){
 } // namespace
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"area",&area},{"lost",&lost},{"elite",&elite},{"held",&held},{"others",&others},{"tally",&tally_mine},{"pirate_near",&pirate_near}})
+    for(auto [name,run]:{std::pair{"area",&area},{"lost",&lost},{"elite",&elite},{"held",&held},{"others",&others},{"tally",&tally_mine},{"tail_kills",&tail_kills},{"enough",&enough},{"pirate_near",&pirate_near}})
         try{run();std::cout<<"hunt-area "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"hunt-area "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cout<<"gameplay-hunt-area checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }
