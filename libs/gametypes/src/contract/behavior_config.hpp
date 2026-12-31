@@ -45,7 +45,8 @@ namespace ktmbot::contracts {
 // 26: Bạch Hổ Đường (activity_bai_hu_tang, bai_hu_tang_stronger_percent; KiemTheMobile#394). 25 dành cho Tống Kim (#390).
 // 25: Tống Kim (activity_song_jin, song_jin_per_day; KiemTheMobile#390).
 // 26: để cho Bạch Hổ Đường (KiemTheMobile#394). 27: Thi đấu môn phái (activity_faction_battle, activity_order có thêm faction_battle; KiemTheMobile#391).
-inline constexpr int kBehaviorSchemaVersion = 27;
+// 28: mở rương ngẫu nhiên, dùng lệnh bài (use_rewards; KiemTheMobile#438).
+inline constexpr int kBehaviorSchemaVersion = 28;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false

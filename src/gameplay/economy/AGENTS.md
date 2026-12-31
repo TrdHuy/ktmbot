@@ -426,9 +426,39 @@ của nó. Viên lớn hơn hoặc bằng viên trần không bao giờ bị gh�
 Tiêu chí xong: `tests/compose_criteria_test.cpp` (`module_gameplay_economy_compose_criteria`) và ca `economy.compose` trong
 `src/gameplay/tests/judge_criteria_test.cpp`.
 
+## Mở rương, dùng lệnh bài (contract KiemTheMobile#438)
+
+**Vì sao cần.** Rương thi đấu môn phái cho Huyền Tinh cấp 5 tới 7, bạc khóa hoặc lệnh bài danh vọng, nhưng bot không mở. Mỗi rương chiếm một ô túi (175,
+31/12/2026: một bot giữ 20 rương).
+
+**Khi nào.** Crafter làm trong `spare_work`, sau bước uống bình và trước bước chế sẵn. Cần `use_rewards` bật, **không** cần `army_craft` hay
+`craft_allow_cost`. `spare_work` chỉ được gọi trước khi ra bãi farm hoặc khi đổi bãi, nên không mở giữa lúc đánh, trong trận hay trong phụ bản.
+
+**Thứ tự**: lệnh bài trước (chỉ làm túi trống thêm), rồi tới rương.
+
+- **Lệnh bài** (`ItemDef::repute.points` khác 0): dùng tới khi hết hoặc đủ `per_day`. Cần đã vào phái.
+- **Rương** (`ItemDef::random_box.free_slots` khác 0): mở khi túi còn ít nhất `free_slots` ô trống, chưa đủ `per_day`, `per_week`. Thiếu ô thì để đó, làm
+  việc khác. Trong hội thoại chọn theo `selections` của dịch vụ `consume`, như mở rương chế đồ.
+
+**Xong một món** khi số món đó trong túi giảm. Không kiểm món nhận được, vì ngẫu nhiên và có khi là bạc.
+
+**Hỏng.** Hết hạn mà số món không giảm: thôi mã đó tới ngày hôm sau của máy chủ, làm việc khác. Không bao giờ dừng bot. Lượt trong ngày đếm từ lúc vào game;
+server mới là bên quyết định, bị từ chối thì theo luật này.
+
+**Không đổi**: không bán, không vứt, không cất kho. Không tốn đồng.
+
+**Log**: `reward=OPEN item= left= free=`, `reward=TOKEN item= points= today= limit=`, `reward=SKIP item= reason=slots|limit|refused` (chỉ ghi khi đổi).
+
+**Đọc từ server lúc chạy.** `random_box`: script có `Player.OpenRandomBox`, hộp tra theo `ItemValue`. Số ô như `ItemRandomBox.cs` tính cho một rương: số món
+`Type` 0 trong hộp, cộng `Stack` nhỏ nhất chia chính nó, trừ 1. `repute`: script gọi đúng một lần `Player.AddRetupeValue` và một lần `Player.RemoveItem`, điểm
+là bảng theo cấp vật phẩm. Dạng khác thì để 0 và bot không dùng món đó. Không viết mã vật phẩm trong code.
+
+Tiêu chí xong: ca nạp dữ liệu với config thật (rương 335 cần 6 ô; lệnh bài 338, 339, 340 được 30, 60, 100 điểm, 5 món mỗi ngày), ca Crafter cho từng luật ở
+trên, ca `economy.reward` trong `src/gameplay/tests/judge_criteria_test.cpp`.
+
 ## Luyện nghề, chế đồ Nghĩa Quân (contract KiemTheMobile#331)
 
-Crafter làm chủ tinh lực, hoạt lực. Cần `army_craft` và `craft_allow_cost` bật; tắt một trong hai thì `spare_work` luôn false.
+Crafter làm chủ tinh lực, hoạt lực. Cần `army_craft` và `craft_allow_cost` bật; tắt một trong hai thì `spare_work` chỉ còn phần "Mở rương, dùng lệnh bài".
 
 Tên gọi: **tinh lực** là GatherPoint (RoleData 22), dùng cho nghề gia công nguyên liệu. **Hoạt lực** là MakePoint (RoleData 23), dùng cho nghề chế tạo. Server
 gửi cả hai trong gói 50056 `"tinh:hoạt"`. Câu thông báo thiếu điểm của server ghi ngược tên, đừng dựa vào chữ.
@@ -545,3 +575,4 @@ thao tác treo"). Các khóa đang có giữ nguyên tên và nghĩa.
 | `economy.craft` | `materials` | `<item>*<số món trong túi trước khi chế>`, cách nhau bằng `|`, đủ mọi nguyên liệu của công thức |
 | `economy.drink` | `item`, `before-count`, `gather`, `make` | Bình đang uống, số bình trước khi uống, hai số điểm trước khi uống |
 | `economy.open` | `item`, `before-count`, `got`, `got-before` | Rương đang mở, số rương trước khi mở; món sẽ ra và số món đang có |
+| `economy.reward` | `item`, `before-count` | Rương ngẫu nhiên hoặc lệnh bài đang dùng, số món trước khi dùng (KiemTheMobile#438) |

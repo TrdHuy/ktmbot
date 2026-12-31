@@ -360,6 +360,16 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm kh
 
 Không thành khóa: ngày, giờ, cấp, map đọc từ config server; đi trước 5 phút, mã NPC nhận thưởng là số trong code.
 
+## Mở rương, dùng lệnh bài (KiemTheMobile#438, `x-version` 28)
+
+Luật ở `src/gameplay/economy/AGENTS.md`, mục cùng tên. Chỉ thêm khóa, file ghi đè cũ không cần chuyển.
+
+| Khóa | Nhóm | Kiểu | Mặc định | Lý do |
+|---|---|---|---|---|
+| `use_rewards` | mua_ban | boolean | `true` | Để trong túi thì chỉ chiếm ô, bán được 0 bạc |
+
+Không thành khóa: rương nào mở được, số ô trống cần, số lượt mỗi ngày, mỗi tuần đọc từ `KT_ConfigRandomBox.xml` và script của vật phẩm.
+
 ## Bảng kỹ năng (KiemTheMobile#340, `x-version` 20)
 
 Luật ở `src/gameplay/combat/AGENTS.md`, mục cùng tên; giao diện ở `scripts/dashboard/README.md`, mục cùng tên. Cả bốn khóa mặc định là
