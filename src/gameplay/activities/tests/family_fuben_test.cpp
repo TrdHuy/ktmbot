@@ -52,9 +52,9 @@ struct FakeHunter final : g::Hunter {
     std::vector<g::HuntGoal> goals;
     double usual = 500, boss = 0;
     int normal = 0;
-    bool accept = true;
-    bool hunt(const g::HuntGoal& x) override { if (accept) goals.push_back(x); return accept; }
-    void stop() override {}
+    bool accept = true, cut = false;   // cut: như Hunter thật sau CUT-OFF, từ chối tới khi stop
+    bool hunt(const g::HuntGoal& x) override { if (accept && !cut) goals.push_back(x); return accept && !cut; }
+    void stop() override { cut = false; }
     double usual_rate() const override { return usual; }
     double boss_rate() const override { return boss; }
     g::HuntTally tally() const override { g::HuntTally t; t.normal = normal; return t; }
@@ -322,6 +322,10 @@ void lost() {
     }
 }
 void refuses_hunt() {
+    {
+        Rig r; r.enter(); (void)r.tick(); r.hunter.cut = true; const auto hunts = r.hunter.goals.size(); (void)r.tick(3);
+        check(r.hunter.goals.size() > hunts, "Hunter bỏ cuộc vì bị đẩy lại nhiều lần: giao lại, không đứng luôn");
+    }
     Rig r; r.enter(); r.hunter.accept = false; (void)r.tick(5);
     check(r.mover.goals.back().at.x == 3000, "Hunter chưa nhận: tự đi tới chỗ trùm");
     r.stand(3000); (void)r.tick(3);

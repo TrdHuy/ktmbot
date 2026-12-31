@@ -194,6 +194,7 @@ class FamilyFuben final : public Activity {
         goal.areas = {{boss.at, 0, 1}};
         if (!ports_.hunter.hunt(goal) && !ports_.hunter.status().busy) {
             const auto why = "trong Vượt ải: " + ports_.hunter.status().reason;
+            ports_.hunter.stop();   // Hunter bỏ cuộc giữa đường (bị cổng đẩy lại nhiều lần) thì chỉ nhận lại sau stop: ở đây không còn việc khác để làm
             hunting_ = false;
             if (auto r = walk(io, boss.at, "family_fuben boss")) return *r;
             return stuck(why);
