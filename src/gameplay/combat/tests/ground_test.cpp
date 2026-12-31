@@ -39,8 +39,8 @@ struct Fight {
     void move(int map){auto& r=w.receiver.world.character.role;r.set(12,I(map));w.receiver.world.population.monsters.clear();}
     int casts()const{return int(std::count(w.sent.begin(),w.sent.end(),45009));}
     bool strikes(int ticks=12){const int n=casts();for(int i=0;i<ticks&&casts()==n;++i)w.tick(*h);return casts()>n;}
-    void hit(I target,I amount,I source=17,I hp=90000){
-        w.message(*h,45014,"skill_result",{{1,{source}},{2,{target}},{3,{I(4)}},{4,{amount}},{5,{hp}}});}
+    void hit(I target,I amount,I source=17){
+        w.message(*h,45014,"skill_result",{{1,{source}},{2,{target}},{3,{I(4)}},{4,{amount}},{5,{I(90000)}}});}
     // Cứ step ms một dòng, tổng cộng ms.
     void beat(I target,I amount,std::uint64_t ms,std::uint64_t step=1000){
         for(std::uint64_t at=0;at<=ms;at+=step){hit(target,amount);w.now+=step;}
@@ -134,9 +134,9 @@ void rate(){
     }
     {   Fight f(town);f.mob(101,pirate,4);f.mob(103,pirate,4);   // hạ trùm trước hunt_probe_ms
         f.beat(101,4000,3000);check(f.h->boss_rate()==0,"trùm còn sống, chưa đủ hunt_probe_ms: chưa có số");
-        f.w.now+=1000;f.hit(101,4000,17,0);
-        check(near(f.h->boss_rate(),4000),"trùm chết sớm: lấy trận đó ("+std::to_string(f.h->boss_rate())+")");
-        f.w.now+=20000;f.hit(103,90000,17,0);
+        f.w.receiver.world.population.monsters.erase(101);f.hit(103,0);
+        check(near(f.h->boss_rate(),4000),"trùm biến mất sớm: lấy trận đó ("+std::to_string(f.h->boss_rate())+")");
+        f.w.now+=20000;f.beat(103,90000,1000);f.w.receiver.world.population.monsters.erase(103);f.hit(101,0);
         check(near(f.h->boss_rate(),4000),"đã có số thì trận ngắn không đổi nó");
     }
     {   Fight f(town);f.mob(102,foe,3);   // trùm đời thường của map thường mà không có areas: dữ liệu nói là quái thường
