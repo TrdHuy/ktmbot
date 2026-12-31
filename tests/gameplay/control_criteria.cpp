@@ -48,7 +48,7 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& extr
     c::BehaviorSchema schema;std::string error;
     check(c::parse_behavior_schema(slurp(KTMBOT_CONFIG_DIR "/behavior.schema.json"),schema,error),"schema");
     // Tắt nhận quà hằng ngày (#386): ca ở đây đếm từng nhịp, từng gói; phần quà có gifts_brain_test.cpp.
-    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(KTMBOT_CONFIG_DIR "/behavior.default.json")},{"test","test.json",R"({"gift_claim":false})"},
+    const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(KTMBOT_CONFIG_DIR "/behavior.default.json")},{"test","test.json",R"({"gift_claim":false,"mail_claim":false})"},
         {"bot:bot","bots/bot.json",R"({"decision_ms":500,"move_wait_ms":10000,"reply_ms":3000,"search_limit":2000,
           "max_waypoints":64,"origin_tolerance":20,"arrival_tolerance":10)"+(extra.empty()?"":","+extra)+"}"}};
     auto r=c::merge_behavior(schema,layers);check(r.ok(),"config");

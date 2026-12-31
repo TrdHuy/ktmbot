@@ -355,7 +355,7 @@ private:
         follower_=children.follower?children.follower(data,std::move(follow)):social::make_follower(data,std::move(follow));
         clan_=children.clan?children.clan(data):social::make_clan(data);
         if(!party_||!follower_||!clan_)throw std::runtime_error("social unavailable");
-        gifts_=children.gifts?children.gifts():activities::make_gifts();
+        gifts_=children.gifts?children.gifts():activities::make_gifts(data);
         if(!gifts_)throw std::runtime_error("gifts unavailable");
     }
     void remember_task(int command,const Task& task){

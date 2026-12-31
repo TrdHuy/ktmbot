@@ -219,7 +219,7 @@ Không lưu gì. Ý định `mail.claim`, `before_state` là `mail=`; đóng khi
 
 ### Tiêu chí xong
 
-`tests/mail_criteria_test.cpp` sau cờ `KTMBOT_MAIL_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả: tắt thì không gửi gói thư nào; thiếu ô thì chờ, có ô thì
+`tests/mail_criteria_test.cpp`. `tests/mail_test.cpp`, với cổng giả: tắt thì không gửi gói thư nào; thiếu ô thì chờ, có ô thì
 nhận; từ chối, im lặng thì sang thư khác; đứt giữa chừng không nhận trùng; giữ `kMailGapMs`; ca `mail.claim` của `judge_criteria_test.cpp`.
 
 ## Tiêu Dao Cốc (contract KiemTheMobile#387)

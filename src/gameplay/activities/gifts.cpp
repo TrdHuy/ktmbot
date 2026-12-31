@@ -1,6 +1,7 @@
 // make_gifts: nhận quà miễn phí trong bảng Phúc Lợi (contract KiemTheMobile#386, AGENTS.md mục "Nhận quà hằng ngày"). Đọc trang và chọn mốc
 // nhận được là của ktmcore (session::Rewards); ở đây chỉ quyết định lúc nào hỏi, lúc nào nhận, và luôn đóng ý định đã mở.
 #include "contract/gifts.hpp"
+#include "mail_box.hpp"
 #include <ktmcore/session/rewards.hpp>
 #include <algorithm>
 #include <array>
@@ -62,21 +63,9 @@ class Gifts final : public Capability {
     std::uint64_t next_ = 0, delivered_ = 0; // lúc sớm nhất cho gói kế; lúc món vừa nhận đã vào túi
     std::uint64_t sequence_ = 0;
     std::int64_t level_ = 0;
+    MailBox mail_;
 
     [[nodiscard]] std::uint64_t ms(std::string_view key) const { return std::uint64_t(config_->integer(key)); }
-    // Như KTGlobal.IsHaveSpace: ô có đồ là món ở túi (GoodsData 7 Site bằng 0), không đang mặc (3 Using âm), còn số lượng (9 GCount).
-    static std::int64_t free_slots(const ktmcore::session::World& world) {
-        std::int64_t used = 0;
-        for (const auto& row : world.goods.storage.rows(0)) {
-            const auto number = [&](int key, std::int64_t missing) {
-                for (const auto& [tag, value] : row)
-                    if (tag == key) if (const auto* n = std::get_if<std::int64_t>(&value.data)) return *n;
-                return missing;
-            };
-            used += number(7, 0) == 0 && number(3, -1) < 0 && number(9, 0) > 0;
-        }
-        return world.character.role.number(25) - used;
-    }
     static bool send(GameIo& io, int command, const std::string& body) {
         return io.send(command, std::span(reinterpret_cast<const std::uint8_t*>(body.data()), body.size()));
     }
@@ -213,10 +202,7 @@ class Gifts final : public Capability {
                   << (counts.empty() ? "0" : counts) << "\n" << std::flush;
     }
 
-public:
-    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config) override { config_ = std::move(config); }
-
-    TickResult tick(GameIo& io) override {
+    TickResult pages(GameIo& io) {
         if (!config_) return TickResult::idle;
         if (claim_) {
             wait(io);
@@ -248,7 +234,18 @@ public:
         }
         return TickResult::idle;
     }
+
+public:
+    explicit Gifts(std::shared_ptr<const contracts::GameData> data) : mail_(std::move(data)) {}
+    void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config) override { config_ = std::move(config); mail_.configure(config_); }
+
+    TickResult tick(GameIo& io) override {
+        if (mail_.busy()) return mail_.tick(io);
+        const auto sent = pages(io);
+        return sent != TickResult::idle || claim_ || asking_ ? sent : mail_.tick(io);
+    }
     void observe(const ktmcore::serialization::Frame& frame, const ktmcore::session::WorldEvent&, const GameIo& io) override {
+        mail_.observe(frame, io);
         if (frame.command == 833) {   // server đã sang ngày
             for (auto& s : sheets_) {
                 s.ask = true;
@@ -264,11 +261,12 @@ public:
     }
     void interrupted(const contracts::FinishIntent& finish) override {
         if (claim_) close(finish, Phase::indeterminate, "gift reply lost; no replay");
+        mail_.interrupted(finish);
         asking_.reset();
         for (auto& s : sheets_) s = Sheet{s.page};
     }
     [[nodiscard]] CapabilityStatus status() const override {
-        return {claim_.has_value(), claim_ ? "Đang nhận quà hằng ngày" : ""};
+        return {claim_ || mail_.busy(), claim_ ? "Đang nhận quà hằng ngày" : mail_.busy() ? "Đang nhận thư" : ""};
     }
 };
 } // namespace
@@ -295,5 +293,5 @@ std::optional<std::uint64_t> next_online_ms(int online_seconds, int claimed_step
     return best;
 }
 
-std::unique_ptr<Capability> make_gifts(std::shared_ptr<const contracts::GameData>) { return std::make_unique<Gifts>(); }
+std::unique_ptr<Capability> make_gifts(std::shared_ptr<const contracts::GameData> data) { return std::make_unique<Gifts>(std::move(data)); }
 } // namespace ktmbot::gameplay::activities
