@@ -54,13 +54,14 @@ const Stmt* function(const Block& top, std::string_view name) {
 }
 
 // Giá trị của biến địa phương mà script dùng được.
-struct Value { enum class K { param, level, listed, used_today, found } k = K::param; int param = 0; std::string_view list; Opens opens; };
+struct Value { enum class K { param, level, listed, used_today, found, number } k = K::param; int param = 0; std::string_view list; Opens opens; };
 
 class Reader {
     const Constants constants_;
     const std::string item_;
     std::map<std::string_view, Value> vars_;
-    bool bad_ = false, removes_ = false, counts_ = false, adds_ = false, random_ = false;
+    std::map<std::string_view, std::optional<Value>> over_;   // hằng số cấp file bị hàm gán lại: giá trị mới, nullopt là không rõ
+    bool bad_ = false, removes_ = false, counts_ = false, adds_ = false, random_ = false, compared_ = false;   // compared_: có so số đã dùng hôm nay theo cách không đọc được
     Points repute_;
     int reputes_ = 0;
     Energy energy_;
@@ -89,7 +90,12 @@ class Reader {
     std::optional<Value> value(const Tokens& e) const {
         if (const auto n = param(e)) return Value{Value::K::param, *n, {}, {}};
         if (level(e)) return Value{Value::K::level, 0, {}, {}};
-        if (e.size() == 1) { const auto v = vars_.find(e[0].text); return v == vars_.end() ? std::nullopt : std::optional(v->second); }
+        if (e.size() == 1) {
+            if (const auto o = over_.find(e[0].text); o != over_.end()) return o->second;
+            if (const auto v = vars_.find(e[0].text); v != vars_.end()) return v->second;
+            const auto k = constants_.numbers.find(e[0].text);
+            return k == constants_.numbers.end() ? std::nullopt : std::optional(Value{Value::K::number, k->second, {}, {}});
+        }
         if (e.size() >= 4 && texts(e, 1, {"["}) && e.back().text == "]" && constants_.lists.contains(e[0].text) && level(cut(e, 2, e.size() - 1)))
             return Value{Value::K::listed, 0, e[0].text, {}};
         if (const auto what = call(e, "GetValueOfDailyRecore", 1, 2); what && texts(*what, 0, {item_, ":", "GetItemID", "(", ")"}) && what->size() == 5)
@@ -134,6 +140,17 @@ class Reader {
         if (!v || !sure) return;
         if (v->k == Value::K::param) repute_.param = v->param;
         else if (v->k == Value::K::listed) repute_.by_level = constants_.lists.at(v->list);
+        else if (v->k == Value::K::number) repute_.flat = v->param;
+    }
+    // "for k, v in pairs(bảng) do if HẰNG == k then <khối> end end": khối chạy nhiều nhất một lần. nullptr: không phải dạng đó.
+    static const Block* once(const Stmt& s) {
+        if (s.type != Stmt::Type::for_in || s.tokens.size() != 8 || !texts(s.tokens, 1, {","}) || !texts(s.tokens, 3, {"in", "pairs", "("}) || s.blocks.size() != 1 || s.blocks[0].size() != 1) return nullptr;
+        const auto& inner = s.blocks[0][0];
+        if (inner.type != Stmt::Type::branch || inner.conds.size() != 1 || inner.blocks.size() != 1) return nullptr;
+        const auto c = bare(inner.conds[0]);
+        const auto key = s.tokens[0].text;
+        if (c.size() != 3 || c[1].text != "==" || c[0].kind != Kind::name || c[2].kind != Kind::name || (c[0].text == key) == (c[2].text == key)) return nullptr;
+        return &inner.blocks[0];
     }
     void open_random(const Tokens& t) {
         for (std::size_t i = 0; i < t.size(); ++i)
@@ -164,7 +181,7 @@ class Reader {
     // "đã dùng hôm nay >= N" rồi return: trần mỗi ngày.
     void daily_limit(const Tokens& c, const Block& then) {
         const auto v = c.size() == 3 ? vars_.find(c[0].text) : vars_.end();
-        if (v == vars_.end() || v->second.k != Value::K::used_today || !returns(then)) return;
+        if (v == vars_.end() || v->second.k != Value::K::used_today || !returns(then) || over_.contains(c[2].text)) return;
         std::optional<int> n = int_value(c[2]);
         if (const auto k = constants_.numbers.find(c[2].text); !n && k != constants_.numbers.end()) n = k->second;
         if (n && c[1].text == ">" && *n < INT_MAX) ++*n;
@@ -178,8 +195,9 @@ class Reader {
             touch(s.tokens);
             if (mentions(s.tokens, "FindItemID")) ++finds_;
             if (const auto a = assign(s)) {
-                if (constants_.lists.contains(a->name) || constants_.numbers.contains(a->name)) bad_ = true;
+                if (constants_.lists.contains(a->name)) bad_ = true;
                 const auto v = value(a->value);
+                if (constants_.numbers.contains(a->name)) { over_[a->name] = sure && !loop ? v : std::nullopt; continue; }
                 const auto had = vars_.find(a->name);
                 // Gán lại số đã dùng (đổi -1 thành 0, cộng thêm lần này) không làm mất ý nghĩa của biến đếm.
                 if (had != vars_.end() && had->second.k == Value::K::used_today) continue;
@@ -189,16 +207,21 @@ class Reader {
             }
             if (s.type == Stmt::Type::simple) { add_points(s.tokens, sure, guard); add_repute(s.tokens, sure && !loop); }
             else if (mentions(s.tokens, "AddRetupeValue")) ++reputes_;
+            if (const auto* one = once(s); one && !loop) { walk(*one, sure, {}, false); continue; }
             for (std::size_t k = 0; k < s.blocks.size(); ++k) {
                 std::string_view inner;
                 if (k < s.conds.size()) {
                     const auto c = bare(s.conds[k]);
                     touch(c);
                     if (mentions(c, "AddCurGatherPoint") || mentions(c, "AddMakePoint")) bad_ = true;
+                    const auto limit = energy_.per_day;
                     if (sure && k == 0) {
                         daily_limit(c, s.blocks[0]);
                         if (c.size() == 3 && c[1].text == ">" && int_value(c[2]) == 0) inner = c[0].text;
                     }
+                    // Đổi -1 (chưa dùng) thành 0 không phải trần.
+                    if (energy_.per_day == limit && !(c.size() == 4 && texts(c, 1, {"==", "-", "1"})) && !(c.size() == 3 && texts(c, 1, {"==", "-1"})) &&
+                        std::any_of(c.begin(), c.end(), [&](const Token& x) { const auto v = vars_.find(x.text); return v != vars_.end() && v->second.k == Value::K::used_today; })) compared_ = true;
                 }
                 walk(s.blocks[k], s.type == Stmt::Type::block && sure, inner, loop || s.type == Stmt::Type::loop || s.type == Stmt::Type::for_in);
             }
@@ -211,21 +234,22 @@ public:
     }
     [[nodiscard]] std::optional<Energy> energy() const {
         const auto some = [](const Points& p) { return p.param > 0 || !p.by_level.empty(); };
-        if (bad_ || !removes_ || (!some(energy_.gather) && !some(energy_.make)) || (counts_ && !energy_.per_day)) return std::nullopt;
+        if (bad_ || !over_.empty() || !removes_ || (!some(energy_.gather) && !some(energy_.make)) || (counts_ && !energy_.per_day)) return std::nullopt;
         return energy_;
     }
     [[nodiscard]] std::optional<Repute> repute() const {
-        if (bad_ || !removes_ || reputes_ != 1 || (repute_.param <= 0 && repute_.by_level.empty()) || (counts_ && !energy_.per_day)) return std::nullopt;
+        if (bad_ || !removes_ || reputes_ != 1 || (repute_.param <= 0 && repute_.by_level.empty() && repute_.flat <= 0) || (counts_ && !energy_.per_day && compared_)) return std::nullopt;
         return Repute{repute_, energy_.per_day};
     }
     [[nodiscard]] bool opens_random() const { return random_; }
-    [[nodiscard]] std::optional<Opens> opens() const { return bad_ || !removes_ || finds_ != 1 ? std::nullopt : opens_; }
+    [[nodiscard]] std::optional<Opens> opens() const { return bad_ || !removes_ || !over_.empty() || finds_ != 1 ? std::nullopt : opens_; }
 };
 } // namespace
 
 int Points::of(int level, const std::map<int, int>& ext) const {
     int n = 0;
     if (param > 0) { const auto it = ext.find(param); n = it == ext.end() ? 0 : it->second; }
+    else if (flat > 0) n = flat;
     else if (level >= 1 && std::size_t(level) <= by_level.size()) n = by_level[std::size_t(level - 1)];
     return std::max(n, 0);
 }

@@ -36,6 +36,11 @@ int main(int argc, char** argv) {
         const auto* i = data->item(338 + k);
         check(i && i->repute.points == (k == 0 ? 30 : k == 1 ? 60 : 100) && i->repute.per_day == 5 && !i->random_box.free_slots, "lệnh bài " + std::to_string(338 + k));
     }
+    const auto* army = data->item(343);
+    check(army && army->repute.points == 20 && army->repute.per_day == 0, "Lệnh Bài Nghĩa Quân: 20 điểm, không có trần");
+    int tokens = 0;
+    for (const auto& i : data->items()) tokens += i.repute.points > 0;
+    std::cout << "lệnh bài đọc được=" << tokens << "\n";
     // Server có luật rơi (KiemTheMobile#330) thì mọi bình trong bảng phải đọc được điểm. Chưa có thì bảng rỗng, vẫn nạp được.
     const auto drop = data->energy_drop();
     for (const auto& t : drop.tiers) for (int id : t.items) { const auto* i = data->item(id); check(i && i->energy.gather + i->energy.make > 0, "bình rơi " + std::to_string(id)); }
