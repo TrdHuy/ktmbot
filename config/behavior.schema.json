@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 34,
+  "x-version": 35,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -60,9 +60,9 @@
       "type": "array", "x-group": "hoat_dong", "x-kind": "behavior", "x-ordered": true,
       "x-label": "Thứ tự ưu tiên hoạt động",
       "description": "Hoạt động đứng trước được chọn trước khi cùng sẵn sàng. Hoạt động không có trong danh sách xếp sau, theo thứ tự của danh mục hoạt động trong code (libs/gametypes/src/contract/activity.hpp).",
-      "items": {"type": "string", "enum": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb", "faction_battle", "lantern", "family_fuben"]},
-      "x-enum-labels": {"main_quest": "Nhiệm vụ chính tuyến", "army": "Nghĩa Quân", "pirate": "Truy nã Hải Tặc", "firm": "Thương Hội", "bai_hu_tang": "Bạch Hổ Đường", "military_camp": "Quân Doanh", "xoyo": "Tiêu Dao Cốc", "song_jin": "Tống Kim", "you_long": "Du Long Các", "mi_jing": "Bí Cảnh", "emperor_tomb": "Tần Lăng", "faction_battle": "Thi đấu môn phái", "lantern": "Đoán hoa đăng", "family_fuben": "Vượt ải gia tộc"},
-      "uniqueItems": true, "minItems": 1, "maxItems": 14
+      "items": {"type": "string", "enum": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb", "faction_battle", "lantern", "family_fuben", "guild_war"]},
+      "x-enum-labels": {"main_quest": "Nhiệm vụ chính tuyến", "army": "Nghĩa Quân", "pirate": "Truy nã Hải Tặc", "firm": "Thương Hội", "bai_hu_tang": "Bạch Hổ Đường", "military_camp": "Quân Doanh", "xoyo": "Tiêu Dao Cốc", "song_jin": "Tống Kim", "you_long": "Du Long Các", "mi_jing": "Bí Cảnh", "emperor_tomb": "Tần Lăng", "faction_battle": "Thi đấu môn phái", "lantern": "Đoán hoa đăng", "family_fuben": "Vượt ải gia tộc", "guild_war": "Tranh đoạt lãnh thổ"},
+      "uniqueItems": true, "minItems": 1, "maxItems": 15
     },
     "activity_main_quest": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
@@ -359,6 +359,11 @@
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
       "x-label": "Quân doanh: chờ đủ người bao lâu",
       "description": "Hết giờ này mà chưa có ai thì về làm việc khác. Đã có đội mà quá thêm chừng này vẫn chưa vào được thì cũng thôi."
+    },
+    "activity_guild_war": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi Tranh đoạt lãnh thổ",
+      "description": "Bật thì bot đã có bang hội sẽ đi vào ngày giờ server mở. Bot là bang chủ thì tới Quan Lãnh Thổ tuyên chiến; thành viên tới lãnh thổ bang đã tuyên chiến. Trong trận bot chiếm và giữ long trụ, đánh người bang khác cản đường, hết trận thì nhận thưởng. Bot không tự lập bang, không tự xin vào bang. Không tốn gì. Tắt giữa trận thì bot thôi đánh ngay."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",

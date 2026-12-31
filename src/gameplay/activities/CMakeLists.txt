@@ -159,6 +159,13 @@ if(BUILD_TESTING)
   add_test(NAME module_gameplay_family_fuben COMMAND ktmbot-gameplay-family-fuben-test)
 endif()
 
+# Tiêu chí xong của contract Tranh đoạt lãnh thổ (KiemTheMobile#398, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_GUILD_WAR_CRITERIA)
+  add_executable(ktmbot-gameplay-guild-war-criteria-test tests/guild_war_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-guild-war-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_guild_war_criteria COMMAND ktmbot-gameplay-guild-war-criteria-test)
+endif()
+
 # Quân doanh (KiemTheMobile#396, AGENTS.md mục cùng tên): tiêu chí của contract, rồi cả hoạt động với cổng giả.
 if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-military-camp-test tests/military_camp_test.cpp)

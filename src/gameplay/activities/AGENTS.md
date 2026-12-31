@@ -18,6 +18,8 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/military_camp.hpp`: hoạt động Quân doanh, xem mục cùng tên.
 
+`contract/guild_war.hpp`: hoạt động Tranh đoạt lãnh thổ, xem mục cùng tên.
+
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
 `contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
@@ -850,6 +852,79 @@ Mỗi nhịp: đọc bảng, lấy nhiệm vụ đang làm đầu tiên theo th�
 ### Để sau
 
 Con phụ của trùm (không cần hạ); cửa ngục ở tầng 2 Hậu Sơn Phục Ngưu (đi vòng được, không cần mở).
+
+## Tranh đoạt lãnh thổ (contract KiemTheMobile#398)
+
+Chưa cài đặt. Hoạt động id `guild_war`, mặc định bật (`activity_guild_war`). Hàm thuần ở `contract/guild_war.hpp`.
+
+**Server làm gì** (`GameEvents/GuildWarManager/`, `KT_Battle/GuildWarConfig.xml`; số chỉ để đối chiếu, bot đọc `GameData::guild_war()`):
+
+- Thứ Bảy, Chủ nhật 20:00 mở tuyên chiến 5 phút, đánh 50 phút (5 phút cuối là chặng chốt), nhận thưởng 5 phút. GM mở và kết thúc được bất cứ lúc nào; server báo từng pha ở kênh hệ thống.
+- Chỉ bang chủ tuyên chiến được, ở Quan Lãnh Thổ (7 thành). Bang chưa có đất thì chọn một tân thủ thôn; chỉ có thôn thì chọn một đất ngoài; có đất ngoài rồi thì không tuyên chiến, được đánh
+  mọi đất liền kề. Tuyên chiến xong thì server báo tên đất ở kênh bang.
+- Thôn đánh ở map hoang cạnh đó, đất ngoài đánh ngay tại chỗ. Đi bộ vào. Vào map lúc đang đánh thì server đặt chế độ chiến trường, phe là mã bang, gửi 50063 sự kiện 50. Bang không tham chiến thì bị
+  khóa kỹ năng.
+- Mỗi đất có 6 long trụ. Hạ trụ thì trụ mọc lại, thuộc bang người ra đòn cuối. Bang nhiều điểm nhất được đất; đất chưa có chủ thì phải đang giữ ít nhất 3 trụ lúc hết giờ.
+- Chết thì về thành, phải đi bộ lại. Không tốn gì. Thưởng: từng người tự nhận ở Quan Lãnh Thổ, cấp 80, túi trống một ô, phải từng vào trận.
+
+### Khi nào đi
+
+Bot **không** lập bang, không xin vào bang ở đây; việc vào bang do `guild_mode` lo. `ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
+
+1. Có `GameData::guild_war()`; đã có giờ máy chủ; đang ở trong bang (thẻ 6).
+2. Đang trong một pha: giờ mở là lịch (`guild_war_open`) hoặc thông báo của server (`guild_war_notice`), cái sau đúng hơn.
+3. Theo pha:
+   - `soon`: chỉ bang chủ, để kịp đứng ở Quan Lãnh Thổ lúc mở.
+   - `declare`: bang chủ chưa tuyên chiến thì đi tuyên chiến. Ai đã biết đất thì tới đó đứng chờ.
+   - `fight`, `last`: đã biết đất của bang, chưa ngã quá nhiều.
+   - `award`: đã vào trận, chưa nhận thưởng, đủ cấp, túi trống một ô.
+
+`meeting` bằng `ready`: trận chỉ có vài lần mỗi tuần. `unfinished` khi đang ở map đánh trong giờ đánh. Tắt thì mọi thứ trên sai ngay, kể cả giữa trận.
+
+### Biết đất của bang
+
+- **Bang chủ** bấm Quan Lãnh Thổ, chọn bằng `guild_war_choice` trong những đất hội thoại đưa ra. Thứ tự là thứ tự trong file, bỏ đất quá cấp hoặc không có đường tới.
+- **Thành viên** nghe câu của kênh bang (`guild_war_declared`). Lỡ câu đó thì hỏi 50123: dòng "Tuyên Chiến" mang mã bang mình.
+- **Bang có đất ngoài:** 50123 cho biết đất đang giữ; cả bang tới đất đầu tiên có đường trong `guild_war_neighbours`.
+
+Đất nằm trong trí nhớ nên khởi động lại giữa trận vẫn biết.
+
+### Trong trận
+
+- Chưa tới giờ đánh thì đứng ở chỗ vừa vào map.
+- Hỏi 50150 mỗi hơn 5 giây để biết trụ nào của ai, chọn trụ bằng `guild_war_target`, giao phép ngắn hạn cho `Duelist` với `siege` là mã trụ. Không cần tổ đội: cả bang tự chọn cùng một trụ.
+- Tên bang mình lấy từ 50123; thấy tận mắt trụ mang phe của mình thì tin cái thấy.
+- Người bang khác lại gần thì đánh người trước (`combat/AGENTS.md`, "Đánh công trình").
+- Ở trong map lúc đang đánh hơn 35 giây mà server không đặt chế độ chiến trường: bang không tham chiến ở đây, thôi trận này.
+- **Ngã:** Sống sót hồi sinh ở thành, rồi đi lại. Ngã tới `revive_per_hour` trừ một lần thì thôi đánh, chờ nhận thưởng: thêm một lần nữa là Sống sót bắt nghỉ, lỡ giờ nhận.
+- **Hết trận:** tới Quan Lãnh Thổ gần nhất, nhận thưởng. Hội thoại nói bang có chiếm được hay giữ được đất không.
+- **Thua thì đổi hướng:** đất đã tuyên chiến mà không chiếm được thì lần sau bang chủ chọn đất kế tiếp. Đất liền kề thì xoay theo ngày.
+
+`memory()` giữ: giờ mở, đất, đã vào trận, đã nhận thưởng, thắng hay thua, số lần ngã, các đất đã thua. Có số phiên bản ở đầu.
+
+### Log
+
+`guild_war=OPEN at= by=schedule|server`, `guild_war=DECLARE map=`, `guild_war=REFUSED text=`, `guild_war=LAND map= by=chat|board|near`, `guild_war=ENTER map=`, `guild_war=TARGET x= y= hold= mine= of=`,
+`guild_war=DOWN count=`, `guild_war=AWARD text=`, `guild_war=END map= won= entered= downs=`, `guild_war=SKIP reason=` (khi lý do đổi).
+
+### Phải làm thêm
+
+- `load_guild_war` ở `libs/gametypes`; `DuelGoal::siege` ở `combat/duel.cpp`; bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
+
+### Tiêu chí xong
+
+`tests/guild_war_criteria_test.cpp`, sau cờ `KTMBOT_GUILD_WAR_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+
+- Tắt, chưa có bang, chưa tới giờ, bang chưa tuyên chiến: không gửi gói nào, không giữ gì, có lý do.
+- Bang chủ tuyên chiến đúng một lần, bằng đúng lựa chọn hội thoại đưa ra; thua thì lần sau chọn đất khác.
+- Thành viên nghe kênh bang thì tới đúng map đánh; khởi động lại vẫn nhớ. Người chơi khác gõ câu giống vậy thì không tin.
+- Hai bot của hai bang trên cùng map đánh nhau được; hết trận thì không còn đòn nào.
+- Ngã thì về rồi đi lại; hết trận thì nhận thưởng một lần.
+- Config server thật: đất nào cũng có ít nhất 3 trụ đi tới được. Không có file thì không có hoạt động, không lỗi nạp.
+
+### Để sau
+
+Giữ đất đang có khi bang khác tới đánh; mua trang bị danh vọng lãnh thổ; đánh trùm của trận.
 
 ## Contract dùng
 

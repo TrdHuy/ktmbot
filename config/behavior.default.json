@@ -1,5 +1,5 @@
 {
-  "activity_order": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "faction_battle", "lantern", "emperor_tomb", "family_fuben"],
+  "activity_order": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "faction_battle", "lantern", "emperor_tomb", "family_fuben", "guild_war"],
   "activity_main_quest": true,
   "quest_max_completed": 0,
   "activity_army": true,
@@ -59,6 +59,7 @@
   "military_camp_party_every_ms": 14400000,
   "military_camp_party_offset_ms": 6600000,
   "military_camp_party_wait_ms": 600000,
+  "activity_guild_war": true,
   "build_faction": 0,
   "build_branch": 0,
   "build_branch_auto": "role_id",
