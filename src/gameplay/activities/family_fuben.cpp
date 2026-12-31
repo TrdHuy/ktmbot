@@ -11,7 +11,7 @@
 namespace ktmbot::gameplay::activities {
 using contracts::FamilyFubenDef;
 
-std::int64_t family_fuben_week(std::int64_t server_ms) { return (server_ms / ServerTrip::kDayMs + 3) / 7; }   // ngày 0 (01/01 năm 1970) là thứ Năm
+std::int64_t family_fuben_week(std::int64_t server_ms) { return server_ms / ServerTrip::kDayMs / 7; }   // ngày 0 (01/01/0001) là thứ Hai
 
 bool family_fuben_left(const FamilyFubenDef& def, const FamilyFubenWeek& week) { return !week.lost && week.rounds < def.rounds_per_week; }
 
