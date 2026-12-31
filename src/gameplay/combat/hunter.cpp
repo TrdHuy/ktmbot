@@ -504,7 +504,7 @@ class BasicHunter final : public Hunter {
             if(!(goal_&&lent(*goal_)&&goal_->monster==code&&mob->second->number(17)==3)&&
                std::none_of(known.begin(),known.end(),[&](const auto& s){return s.map==map&&!s.ordinary;}))return;
         }
-        boss_.hit(h.target,h.amount,io.now_ms,std::uint64_t(config_->integer("hunt_probe_ms")),KillClock::rest_ms);
+        boss_.hit(h.target,h.amount,h.hp<=0,io.now_ms,std::uint64_t(config_->integer("hunt_probe_ms")),KillClock::rest_ms);
     }
     std::int64_t config_hp(int map,int monster)const{
         for(const auto& s:data_->spawns(monster))if((map<=0||s.map==map)&&s.max_hp>0)return s.max_hp;
