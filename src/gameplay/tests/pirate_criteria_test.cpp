@@ -41,7 +41,7 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     // Tắt nhận quà hằng ngày (#386): ca ở đây đếm từng nhịp, từng gói; phần quà có gifts_brain_test.cpp.
     // Tắt các hoạt động mặc định đang bật: ca nào cần hoạt động nào thì tự bật.
     const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",
-        R"({"gift_claim":false,"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
+        R"({"gift_claim":false,"mail_claim":false,"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
         R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false})"},
                                      {"bot:bot","bots/bot.json",bot_layer}};
     auto r=c::merge_behavior(schema,layers);
