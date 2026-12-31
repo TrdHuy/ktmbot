@@ -131,6 +131,7 @@ public:
     [[nodiscard]] virtual double team_rate() const { return 0; }
     // KiemTheMobile#387: máu mỗi giây do riêng mình gây ra (45014) vào quái không thường (MonsterSpawn::ordinary sai, hoặc trùm phụ bản) ở trận gần
     // nhất đủ hunt_probe_ms, một mình hay theo đội, thắng hay thua. 0: chưa đo. Không lấy số từ lúc train.
+    // KiemTheMobile#397: tính cả quái loại 4, 5 của mục tiêu có areas, nhưng chỉ con đang nhắm: chiêu đánh lan trúng con khác không làm đo lại từ đầu.
     [[nodiscard]] virtual double boss_rate() const { return 0; }
     // KiemTheMobile#331. Thân mặc định cho Hunter giả của test.
     [[nodiscard]] virtual HuntTally tally() const { return {}; }

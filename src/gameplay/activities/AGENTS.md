@@ -12,6 +12,8 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/mi_jing.hpp`: hoạt động Bí Cảnh, xem mục cùng tên.
 
+`contract/emperor_tomb.hpp`: hoạt động Tần Lăng, xem mục cùng tên.
+
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
 `contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
@@ -628,6 +630,78 @@ Log: `lantern=SKIP reason=` (khi lý do đổi), `lantern=GO map=`, `lantern=ASK
 `tests/lantern_criteria_test.cpp`. `tests/lantern_test.cpp`, với cổng giả: tắt thì không gửi gói nào; chưa đủ `gap_ms`
 thì không bấm; NPC đổi chỗ thì đi theo; đủ số câu thì thôi và nhớ qua `memory()`; ba lần im lặng thì thôi; trả lời đúng câu có trong dữ liệu dù thứ tự và
 mã đáp án thế nào; bật `lantern_random_answer` hoặc gặp câu lạ thì chọn ngẫu nhiên.
+
+## Tần Lăng (contract KiemTheMobile#397)
+
+Chưa cài đặt. Hoạt động id `emperor_tomb`, mặc định bật (`activity_emperor_tomb`), đứng cuối `activity_order`. Hàm thuần ở `contract/emperor_tomb.hpp`.
+
+**Server làm gì** (`GameEvents/EmperorTomb/`, `KT_GameEvents/EmperorTomb.xml`, `KT_Activity/Activity.xml` mã 400 mở, 402 đóng; số chỉ để đối chiếu, bot đọc `GameData::emperor_tomb()`):
+
+- Mở 18:00 tới 16:00 hôm sau. Cấp 100. Mỗi chu kỳ được ở trong 2 giờ, đồng hồ chỉ chạy khi đang ở trong. Hết giờ thì server đưa về điểm về thành.
+- NPC ở thành đưa vào tầng một, không tốn gì. Tầng hai, ba tốn Dạ Minh Châu: bot không đi, không tới cổng sang tầng.
+- Tầng một có 40 quái, mỗi con khoảng 871.000 máu, 40 giây hồi sinh, đều tự đánh người. Trùm nhỏ ra ngẫu nhiên ở một trong hai chỗ, trùm lớn ra lúc 9:00.
+- Chỗ vào có khu an toàn, Xa Phu và tiệm thuốc. Chết thì hồi sinh ở đó với đầy máu.
+- Người chơi đánh nhau tự do ngoài khu an toàn. Bot không đánh trả.
+- Vào rồi mà tài phú đổi bậc (đổi trang bị) thì server đuổi ra, và đuổi tiếp mỗi lần vào lại trong ngày. Vì vậy ở trong thì không thay đồ.
+
+### Khi nào đi
+
+`ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
+
+1. Có `GameData::emperor_tomb()`; đã có giờ máy chủ; đủ cấp; không ở trong đội.
+2. Đang trong `emperor_tomb_cycle`; giờ của mình (`emperor_tomb_left`) và giờ tới lúc đóng đều còn ít nhất `kTombMinStayMs`.
+3. `emperor_tomb_fit` với `Hunter::boss_rate`, hoặc số đã nhớ, và `hunt_max_kill_ms`. Chưa đo thì không đi. Không lấy số lúc train.
+4. Chu kỳ này chưa bị NPC từ chối, chưa bị server đuổi ra sớm, và chưa thua; hoặc thua rồi mà `Hunter::power_mark` đã khác lúc thua.
+5. Không thiếu bình, thức ăn, không còn điểm chưa cộng (`PowerState::lacking`).
+
+Không có giờ hẹn: `meeting` luôn sai. Tắt thì `ready`, `busy` sai, trừ lúc còn ở trong để đi ra.
+
+### Một chuyến
+
+- Tới NPC gần nhất theo số lần đổi map, chọn `selections`. Đổi map do server đưa: trả lời 162 như Bí Cảnh.
+- `HuntGoal` với `special = true` (quái ở đây là loại 5), `areas` là `emperor_tomb_spots`, bỏ mọi chỗ trong tầm đuổi của trùm cộng `kTombBossGap`. Có hai mã quái: hạ xong một con, hoặc không còn
+  thấy con nào của mã đang đánh, thì xét lại mã của con gần nhất.
+- **Trùm:** không bao giờ là mục tiêu. Thấy trùm còn sống mà mình ở trong tầm đuổi của nó thì thôi đánh, chạy về khu an toàn, 10 giây không còn trùm nào với tới thì đánh tiếp ở chỗ xa nó.
+- **Quá sức:** đang đánh mà số đo mới (`boss_rate`) cho thấy một con lâu hơn `hunt_max_kill_ms` cộng `hunt_kill_slack_percent` là thua.
+- **Chết** là thua: hồi sinh tại chỗ (50011, lựa chọn 1), rồi đi ra. `revive` tắt thì nằm chờ. Thua thì nhớ `power_mark` và chu kỳ.
+- **Tự đi ra** bằng NPC `exit` ở khu an toàn khi: còn `kTombOutMs`; thua; công tắc tắt; hoạt động khác có hẹn (`set_active(false)`); thiếu bình hoặc thức ăn. Hai lý do sau thì quay lại được khi
+  hết vướng, vì ở ngoài đồng hồ không chạy. `lacking` phải kéo dài 30 giây mới tính: vừa lên cấp là còn điểm chưa cộng vài giây.
+- `Hunter` không nhận chỗ nào suốt 2 phút thì cũng đi ra, và thôi tới chu kỳ sau.
+- Ở trong thì không đi mua, không cho Outfitter lượt. `status().busy` đúng từ lúc bấm NPC tới lúc đã ra ngoài.
+- Server đưa ra khi giờ đã hết: xong chu kỳ, làm việc khác. Đưa ra khi còn hơn `kTombOutMs`: thôi tới chu kỳ sau.
+
+### Thời gian còn lại
+
+Server gửi bảng 50061 (`TIME|<giây>`) lúc mình vào. Nó gửi cùng bảng đó cho **mọi người trong map** mỗi khi có ai vào, với giờ của người vừa vào. Trước bảng của
+riêng mình, server gửi cho riêng mình gói 50063. Vì vậy bot chỉ tin bảng đến ngay sau 50063, còn lại tự đếm. `memory()` giữ: chu kỳ, đã dùng bao lâu (làm tròn lên phút), bị từ chối, sức đo gần nhất, `power_mark` lúc thua. Có số phiên bản ở đầu.
+
+### Log
+
+`emperor_tomb=SEEK map= left=`, `emperor_tomb=ENTER left= rate= hp=`, `emperor_tomb=TIME left= from=board`, `emperor_tomb=BOSS monster= distance=`, `emperor_tomb=DOWN`, `emperor_tomb=LOSE why=dead|slow rate=`,
+`emperor_tomb=OUT reason=` (bắt đầu đi ra), `emperor_tomb=END minutes= exp= kills= left= reason=`, `emperor_tomb=REFUSED text=`, `emperor_tomb=SKIP reason=` (khi lý do đổi), `emperor_tomb=WAIT reason=` (ở trong mà
+đứng yên). `left` tính bằng phút. `exp` để so với một giờ train của cùng bot.
+
+### Phải làm thêm
+
+- `load_emperor_tomb` ở `libs/gametypes`. NPC trong tầng nằm ở `EmperorTomb.xml`, không ở `npcs.xml` của map, nên phải đọc script của chúng riêng để có `exit`: đích đầu tiên cũng có NPC vào, không có
+  thì đích đầu tiên.
+- `Hunter::boss_rate` đo cả quái loại 3 tới 5 của mục tiêu có `areas` (`combat/AGENTS.md`, "Đánh trong phụ bản").
+- Bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
+
+### Tiêu chí xong
+
+`tests/emperor_tomb_criteria_test.cpp` sau cờ `KTMBOT_EMPEROR_TOMB_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+
+- Tắt thì không gửi gói nào và không giữ gì; chưa đo sức thì không đi, có lý do.
+- Vào, đánh, hết giờ thì ra bằng NPC; bảng của người khác vào sau không làm đổi giờ của mình.
+- Chết: hồi sinh đúng một lần, đi ra, không vào lại kể cả sau khi khởi động lại; `power_mark` đổi hoặc sang chu kỳ thì vào.
+- Thấy trùm thì chạy, không bao giờ giao trùm cho Hunter.
+- Có hẹn thì ra; hết hẹn thì vào lại với phần giờ còn lại.
+- Config server thật: đọc đủ, có NPC vào ở các thành, có lối ra, mọi chỗ đánh đi bộ tới được từ chỗ vào mà không qua tầm của trùm.
+
+### Để sau
+
+Tầng hai, ba; trùm; đổi Hòa Thị Bích; đi theo đội; nhiều bot chia nhau chỗ đánh.
 
 ## Contract dùng
 
