@@ -107,3 +107,10 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_faction_battle COMMAND ktmbot-gameplay-faction-battle-test)
 endif()
+
+# Tiêu chí xong của contract Đoán hoa đăng (KiemTheMobile#393, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_LANTERN_CRITERIA)
+  add_executable(ktmbot-gameplay-lantern-criteria-test tests/lantern_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-lantern-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_lantern_criteria COMMAND ktmbot-gameplay-lantern-criteria-test)
+endif()
