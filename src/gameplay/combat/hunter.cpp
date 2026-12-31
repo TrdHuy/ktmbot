@@ -504,6 +504,7 @@ class BasicHunter final : public Hunter {
             if(!(goal_&&lent(*goal_)&&goal_->monster==code&&mob->second->number(17)==3)&&
                std::none_of(known.begin(),known.end(),[&](const auto& s){return s.map==map&&!s.ordinary;}))return;
         }
+        if(h.target!=boss_.actor())boss_gone(0,io);   // chốt đoạn của con trước rồi mới đo con mới
         boss_.hit(h.target,h.amount,io.now_ms,std::uint64_t(config_->integer("hunt_probe_ms")),KillClock::rest_ms);
     }
     // Dòng sát thương cuối có thể còn máu: server báo chết bằng 183 (máu 0) hoặc xóa quái, không phải lúc nào cũng gửi dòng về 0.
