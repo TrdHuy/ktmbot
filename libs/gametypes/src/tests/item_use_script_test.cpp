@@ -122,6 +122,34 @@ function L:OnUse(scene, item, player, otherParams)
 	end
 end
 )";
+// Item/Common/LenhBaiNghiaQuan.lua: hằng số bị gán lại, cộng trong vòng lặp tìm phe, đếm mà không chặn.
+static const std::string kArmy = R"(local CAMP = 101;
+local ValuePoin= 20;
+local POINT= 1;
+local L = Scripts[200048]
+function L:OnUse(scene, item, player, otherParams)
+	local nLevel = item:GetItemLevel()
+	if (nLevel ~=1) then
+		return;
+	end
+	local GetValue = Player.GetValueOfDailyRecore(player,item:GetItemID())
+	if(GetValue==-1) then
+		GetValue = 0;
+	end
+	Player.SetValueOfDailyRecore(player,item:GetItemID(),GetValue+1)
+	if item:GetItemID() == 922 then
+		POINT = ValuePoin*50;
+	end
+	POINT = ValuePoin;
+	for key,value in pairs(Global_CAMP) do
+		if CAMP == key then
+			Player.AddRetupeValue(player,CAMP,POINT)
+			Player.RemoveItem(player,item:GetID())
+			player:AddNotification("Hôm nay đã dùng "..(GetValue+1))
+		end
+	end
+end
+)";
 static const std::string kRandom = R"(local R = Scripts[200060]
 function R:OnUse(scene, item, player, otherParams)
 end
@@ -166,6 +194,14 @@ int main() {
     check(!lua::repute(change(kToken, "Player.AddRetupeValue(player,CAMP,POINT)", "Player.AddRetupeValue(player,CAMP,POINT) Player.AddRetupeValue(player,CAMP,POINT)")), "cộng danh vọng hai lần");
     check(!lua::repute(change(kToken, "Player.AddRetupeValue(player,CAMP,POINT)", "if CAMP > 1 then Player.AddRetupeValue(player,CAMP,POINT) end")), "danh vọng trong điều kiện lạ");
     check(!lua::repute(change(kToken, "(GetValue >= USED_LIMIT)", "(GetValue >= Limit())")), "lệnh bài có trần không đọc được");
+    const auto army = lua::repute(kArmy);
+    check(army && army->per_day == 0 && army->points.of(1, {}) == 20, "lệnh bài Nghĩa Quân: 20 điểm, không có trần");
+    check(!lua::repute(change(kArmy, "	POINT = ValuePoin;\n", "")), "điểm chỉ gán trong điều kiện: không rõ");
+    check(!lua::repute(change(kArmy, "if CAMP == key then", "if CAMP > key then")), "vòng lặp có thể cộng nhiều lần");
+    check(!lua::repute(change(kArmy, "if(GetValue==-1) then", "if(GetValue > Limit()) then return end if(GetValue==-1) then")), "có trần không đọc được");
+    check(!lua::repute(change(kArmy, "			Player.RemoveItem(player,item:GetID())\n", "")), "món không mất");
+    const auto capped = lua::repute(change(change(kArmy, "local POINT= 1;", "local POINT= 1; local USED = 3"), "if(GetValue==-1) then", "if(GetValue >= USED) then return end if(GetValue==-1) then"));
+    check(capped && capped->per_day == 3 && capped->points.of(1, {}) == 20, "cùng dạng, có trần");
     check(lua::opens_random(kRandom) && !lua::opens_random(kBox), "rương ngẫu nhiên");
     check(!lua::opens_random(change(kRandom, "item:GetID()", "123")), "mở món khác");
     if (!failures) std::cout << "gamedata-item-use-script=PASS\n";

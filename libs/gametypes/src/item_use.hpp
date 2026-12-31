@@ -10,10 +10,11 @@
 
 namespace ktmbot::gamedata::lua {
 
-// Số điểm script cộng: item:GetExtParam(param), hoặc by_level[cấp vật phẩm - 1]. Cả hai trống là không cộng loại này.
+// Số điểm script cộng: item:GetExtParam(param), by_level[cấp vật phẩm - 1], hoặc flat cho mọi cấp (chỉ lệnh bài). Cả ba trống là không cộng loại này.
 struct Points {
     int param = 0;
     std::vector<int> by_level;
+    int flat = 0;
     // Điểm của một món cụ thể; 0 khi món không có tham số đó hoặc cấp ngoài bảng.
     [[nodiscard]] int of(int level, const std::map<int, int>& ext) const;
 };
@@ -27,7 +28,7 @@ struct Opens { int genre = 0, detail = 0, particular = 0, level = 0, count = 0; 
 [[nodiscard]] std::optional<Opens> opens(std::string_view source);
 
 // Lệnh bài (KiemTheMobile#438), từ :OnUse. nullopt khi không đúng một lần Player.AddRetupeValue với điểm đọc được, món không mất, hoặc trần mỗi
-// ngày không đọc được.
+// ngày không đọc được. Lời gọi nằm trong "for k, v in pairs(bảng) do if HẰNG == k then ... end end" vẫn tính là một lần: khóa của bảng không trùng nhau.
 struct Repute { Points points; int per_day = 0; };
 [[nodiscard]] std::optional<Repute> repute(std::string_view source);
 // :OnSelection mở rương ngẫu nhiên của chính món đó: Player.OpenRandomBox(player, item:GetID()).
