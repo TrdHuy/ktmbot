@@ -1,9 +1,10 @@
-// make_lantern: hoạt động Đoán hoa đăng (KiemTheMobile#393, AGENTS.md mục cùng tên). Tới làng, tìm Nhan Như Ngọc, mở câu hỏi rồi chọn ngẫu nhiên một
-// đáp án, tới hết lượt trong ngày. Luật server: KnowledgeChallenge_Script_Main.cs.
+// make_lantern: hoạt động Đoán hoa đăng (KiemTheMobile#393, AGENTS.md mục cùng tên). Tới làng, tìm Nhan Như Ngọc, mở câu hỏi rồi trả
+// lời, tới hết lượt trong ngày. Luật server: KnowledgeChallenge_Script_Main.cs.
 #include "contract/lantern.hpp"
 #include <ktmcore/session/outgoing.hpp>
 #include <ktmcore/session/play_actions.hpp>
 #include <ktmcore/state/population.hpp>
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <iostream>
@@ -40,6 +41,17 @@ std::optional<std::pair<int, int>> lantern_count(const std::string& text) {
         std::from_chars(part.data() + slash + 1, end, most).ec != std::errc{} || most <= 0) return {};
     return std::pair(asked, most);
 }
+std::optional<std::int64_t> lantern_answer(const std::vector<contracts::LanternQuestion>& questions, const std::string& text, const std::map<std::int64_t, std::string>& options) {
+    const auto of = [&](const std::string& words) -> std::optional<std::int64_t> {
+        for (const auto& [code, label] : options) if (label == words) return code;
+        return {};
+    };
+    for (const auto& q : questions) {
+        if (q.content.empty() || text.find(q.content) == std::string::npos || options.size() != q.wrong.size() + 1) continue;
+        if (const auto right = of(q.right); right && std::all_of(q.wrong.begin(), q.wrong.end(), [&](const auto& w) { return of(w).has_value(); })) return right;
+    }
+    return {};
+}
 std::optional<std::int64_t> lantern_pick(const std::set<std::int64_t>& choices, std::uint64_t roll) {
     if (choices.empty()) return {};
     return *std::next(choices.begin(), std::ptrdiff_t(roll % choices.size()));
@@ -69,7 +81,7 @@ std::int64_t number(const Object& row, int key) { const auto* n = get<std::int64
 
 class Lantern final : public Activity {
     struct Pending { contracts::ProtocolRequest request; bool answer = false; std::int64_t actor = -1, silver = 0; std::uint64_t serial = 0, at = 0; };
-    struct Menu { std::int64_t id = 0, actor = -1; std::string text; std::set<std::int64_t> choices; std::uint64_t serial = 0; };
+    struct Menu { std::int64_t id = 0, actor = -1; std::string text; std::map<std::int64_t, std::string> choices; std::uint64_t serial = 0; };
     struct Seen { bool standing = false; std::int64_t actor = -1; contracts::Point at; };
 
     const std::string id_ = "lantern";
@@ -206,7 +218,16 @@ class Lantern final : public Activity {
         if (io.now_ms < clicked_at_ + kDialogGapMs) return TickResult::working;
         const auto menu = *menu_;
         answered_ = menu.serial;
-        const auto choice = lantern_pick(menu.choices, dice_());
+        std::optional<std::int64_t> choice;
+        if (!config_->flag("lantern_random_answer")) {
+            choice = lantern_answer(def_->questions, menu.text, menu.choices);
+            if (!choice) std::cout << "lantern=UNKNOWN choices=" << menu.choices.size() << "\n" << std::flush;
+        }
+        if (!choice) {
+            std::set<std::int64_t> codes;
+            for (const auto& [code, label] : menu.choices) codes.insert(code);
+            choice = lantern_pick(codes, dice_());
+        }
         auto packet = choice ? io.view.server_state->dialog_reply(io.schema, {menu.id, menu.actor, {}}, *choice, -1) : std::nullopt;
         if (!packet) return TickResult::working;    // không có gì để chọn: câu này coi như bỏ
         if (!open(io, true, menu.actor, "actor=" + std::to_string(menu.actor) + ";map=" + std::to_string(here(io)), kAnswerMs)) { answered_ = 0; return TickResult::idle; }
@@ -289,7 +310,7 @@ public:
             Menu m;
             m.id = number(*ev.dialog_row, 1); m.actor = number(*ev.dialog_row, 2);
             if (const auto* text = get<std::string>(*ev.dialog_row, 3)) m.text = *text;
-            if (const auto* options = get<Object>(*ev.dialog_row, 4)) for (const auto& [key, label] : *options) m.choices.insert(key);
+            if (const auto* options = get<Object>(*ev.dialog_row, 4)) for (const auto& [key, label] : *options) { const auto* words = std::get_if<std::string>(&label.data); m.choices[key] = words ? *words : std::string{}; }
             m.serial = ++serial_;
             if (m.actor == pending_->actor) menu_ = std::move(m);
         }

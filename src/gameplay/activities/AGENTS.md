@@ -565,8 +565,9 @@ Hoạt động id `lantern`, bật tắt bằng `activity_lantern`. Chỉ trả 
 
 ### Luật
 
-- **Không gian lận.** Bot không nạp câu hỏi và đáp án trong file server. Server luôn đánh số đáp án đúng là 1, người chơi không thấy số đó, nên bot
-  chọn ngẫu nhiên đều trong các đáp án của hội thoại, không dựa vào mã. Trung bình đúng một phần tư.
+- **Trả lời** (owner chốt 31/12/2026): bot biết trước đáp án. Khóa `lantern_random_answer` tắt (mặc định) thì tìm câu trong `LanternDef::questions` rồi chọn đáp án
+  đúng, so bằng chữ (`lantern_answer`), không dựa vào mã server đánh. Không nhận ra câu thì chọn ngẫu nhiên, vì bấm rồi là đã mất lượt. Khóa bật thì luôn chọn ngẫu
+  nhiên đều trong các đáp án của hội thoại (`lantern_pick`), đúng khoảng một phần tư.
 - **Khi nào đi:** đủ cấp, đang mở, hôm nay chưa hết lượt, có đường tới một làng trong `spots`. Thiếu điều nào thì `status().reason` nói điều đó. `meeting(io)`
   bằng `ready(io)`: sự kiện có giờ nên được đi trước việc không hẹn giờ. Đang trong trận hay phụ bản thì không chen ngang.
 - **Chọn làng:** đang đứng ở làng nào thì ở lại làng đó; không thì làng đầu tiên Mover nhận đường. Đã chọn thì giữ tới hết.
@@ -580,16 +581,13 @@ Hoạt động id `lantern`, bật tắt bằng `activity_lantern`. Chỉ trả 
 
 Ý định: `lantern.talk`, `lantern.answer`; đều hết hiệu lực cùng phiên cũ, không gửi lại. Đúng hay sai nhận ra bằng bạc khóa tăng, chỉ để ghi nhật ký.
 
-Log: `lantern=SKIP reason=` (khi lý do đổi), `lantern=GO map=`, `lantern=ASK count=<đã hỏi>/<tối đa>`, `lantern=RIGHT`, `lantern=WRONG`, `lantern=DONE right= asked= reason=`.
+Log: `lantern=SKIP reason=` (khi lý do đổi), `lantern=GO map=`, `lantern=ASK count=<đã hỏi>/<tối đa>`, `lantern=RIGHT`, `lantern=WRONG`, `lantern=UNKNOWN` (không nhận ra câu), `lantern=DONE right= asked= reason=`.
 
 ### Tiêu chí xong
 
 `tests/lantern_criteria_test.cpp`. `tests/lantern_test.cpp`, với cổng giả: tắt thì không gửi gói nào; chưa đủ `gap_ms`
-thì không bấm; NPC đổi chỗ thì đi theo; đủ số câu thì thôi và nhớ qua `memory()`; ba lần im lặng thì thôi; đáp án chọn không phụ thuộc vị trí hay mã.
-
-### Để sau
-
-Nhớ câu đã gặp để lần sau trả lời đúng, như người chơi rút kinh nghiệm: server có báo đúng sai cho người trả lời.
+thì không bấm; NPC đổi chỗ thì đi theo; đủ số câu thì thôi và nhớ qua `memory()`; ba lần im lặng thì thôi; trả lời đúng câu có trong dữ liệu dù thứ tự và
+mã đáp án thế nào; bật `lantern_random_answer` hoặc gặp câu lạ thì chọn ngẫu nhiên.
 
 ## Contract dùng
 

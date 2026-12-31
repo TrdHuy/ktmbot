@@ -35,6 +35,7 @@ std::shared_ptr<Fair> fair() {
     l.min_level = 80; l.questions_per_day = 5; l.stand_ms = 60000; l.gap_ms = 10000; l.npc = kNpc; l.walker = kWalker;
     l.opens = {{1, 1260}, {5, 1260}}; l.open_ms = 50 * kMinute;
     l.spots[kVillage] = {{100, 100}, {1000, 100}, {3000, 100}};
+    for (int n = 1; n <= 5; ++n) l.questions.push_back({"Câu " + std::to_string(n) + "?", "đúng", {"sai 1", "sai 2", "sai 3"}});
     d->def = l;
     return d;
 }
@@ -97,8 +98,8 @@ struct Rig {
         act->set_active(true);
         heart(day, minute);
     }
-    void config(bool on) {
-        act->set_behavior_config(fixture::behavior(std::string(R"({"activity_lantern":)") + (on ? "true" : "false") + R"(,"decision_ms":500,"reply_ms":3000})"));
+    void config(bool on, bool random = false) {
+        act->set_behavior_config(fixture::behavior(std::string(R"({"activity_lantern":)") + (on ? "true" : "false") + R"(,"lantern_random_answer":)" + (random ? "true" : "false") + R"(,"decision_ms":500,"reply_ms":3000})"));
     }
     template<class F> auto with(F&& f) {
         const c::CoreStateView view{id, &receiver.world, now, false};
@@ -123,15 +124,17 @@ struct Rig {
     void clear() { receiver.world.population.residents.clear(); receiver.world.population.monsters.clear(); }
     void npc(I at) { clear(); receiver.world.population.residents[kActor] = std::make_shared<ktmcore::state::Entity>(s::Object{{1, {kActor}}, {2, {I(kNpc)}}, {5, {at}}, {6, {I(100)}}}); }
     void walker(I at) { clear(); receiver.world.population.monsters[700] = std::make_shared<ktmcore::state::Entity>(s::Object{{1, {I(700)}}, {6, {at}}, {7, {I(100)}}, {9, {I(100)}}, {11, {I(kWalker)}}}); }
-    void dialog(const std::string& words, std::vector<I> choices = {-3, -1, -4, -2}) {
+    I key = -1;                                     // mã của đáp án đúng trong hội thoại kế tiếp
+    void dialog(const std::string& words) {
         s::Object options;
-        for (auto ch : choices) options.push_back({int(ch), {std::string("đáp án")}});
+        int wrong = 0;
+        for (I ch : {-3, -1, -4, -2}) options.push_back({int(ch), {ch == key ? std::string("đúng") : "sai " + std::to_string(++wrong)}});
         auto body = s::encode_message(sch, "g2_c_lua_npcdialog", {{1, {I(50 + I(sent.size()))}}, {2, {kActor}}, {3, {words}}, {4, {options}}});
         check(body.has_value(), "mã hóa 50005");
         auto ev = receiver.world.receive({50005, *body}, sch, true, I(now));
         with([&](c::GameIo& io) { act->observe({50005, *body}, ev, io); return 0; });
     }
-    void question(int n) { dialog("ĐOÁN HOA ĐĂNG<br>- Tổng số câu hỏi đã tham gia: <color=green>" + std::to_string(n) + "/5</color><br>Hỏi gì đó 9/9"); }
+    void question(int n, bool strange = false) { dialog("ĐOÁN HOA ĐĂNG<br>- Tổng số câu hỏi đã tham gia: <color=green>" + std::to_string(n) + "/5</color><br>" + (strange ? "Câu lạ 9/9?" : "Câu " + std::to_string(n) + "?")); }
     I last_choice() {
         auto row = s::decode_message(sch, "c2_g_lua_npcdialog", bodies.back());
         check(row.has_value(), "giải mã trả lời hội thoại");
@@ -139,11 +142,11 @@ struct Rig {
         return 0;
     }
     // Đứng cạnh NPC, đã qua khoảng chờ: hỏi câu n, trả lời; right thì server trả bạc khóa.
-    I one(int n, bool right) {
+    I one(int n, bool right, bool strange = false) {
         const int talks = count(50004), answers = count(50006);
         for (int i = 0; i < 20 && count(50004) == talks; ++i) tick();
         check(count(50004) == talks + 1, "mở câu hỏi: " + act->status().reason);
-        question(n); tick(2);
+        question(n, strange); tick(2);
         check(count(50006) == answers + 1, "trả lời một lần");
         const auto choice = last_choice();
         if (right) { auto& r = receiver.world.character.role; r.set(41, r.number(41) + 5000); tick(); } else tick(4);
@@ -179,7 +182,7 @@ void pace_and_moves() {
     Rig r(true, kFriday, 1260, 80, kVillage);
     r.walker(3000); r.tick(3);
     check(r.count(50004) == 0 && r.mover.goals.back().at.x == 3000, "đi theo lúc nó đang đi, không bấm");
-    r.npc(3000); r.tick(2); check(r.count(50004) == 1, "đứng lại thì hỏi");
+    r.npc(3000); r.tick(); check(r.count(50004) == 1, "đứng lại thì hỏi");
     const auto first = r.now; r.question(1); r.tick(6);
     while (r.count(50004) == 1 && r.now < first + 20000) r.tick();
     check(r.count(50004) == 2 && r.now >= first + 10000, "đủ 10 giây mới hỏi câu kế: " + std::to_string(r.now - first));
@@ -202,9 +205,18 @@ void silence_and_off() {
     e.npc(500); (void)e.one(1, true); e.heart(kFriday, 1310); e.event();
     check(e.log.has("lantern=DONE right=1 asked=1 reason=hết giờ") && !e.ready(), "hết giờ");
 }
-void fair_choice() {   // không thiên về đáp án nào, kể cả mã -1 (server luôn đánh số đáp án đúng là 1)
+void knows_answers() {
+    Rig r(true, kFriday, 1260, 80, kVillage);
+    r.npc(500);
+    for (int n = 1; n <= 4; ++n) { r.key = -n; check(r.one(n, true) == -n, "trả lời đúng dù mã đáp án là " + std::to_string(-n)); }
+    check(!r.log.has("lantern=UNKNOWN"), "nhận ra mọi câu");
+    std::map<I, int> picks;   // câu lạ: vẫn trả lời, chọn ngẫu nhiên
+    for (int n = 0; n < 60; ++n) { Rig s(true, kFriday, 1260, 80, kVillage); s.npc(500); ++picks[s.one(1, false, true)]; check(s.log.has("lantern=UNKNOWN choices=4"), "câu lạ"); }
+    check(picks.size() == 4, "câu lạ: chọn ngẫu nhiên");
+}
+void random_choice() {   // bật lantern_random_answer: không thiên về đáp án nào
     std::map<I, int> picks;
-    for (int n = 0; n < 200; ++n) { Rig r(true, kFriday, 1260, 80, kVillage); r.npc(500); ++picks[r.one(1, false)]; }
+    for (int n = 0; n < 200; ++n) { Rig r(true, kFriday, 1260, 80, kVillage); r.config(true, true); r.npc(500); ++picks[r.one(1, false)]; }
     check(picks.size() == 4, "chọn đủ cả bốn đáp án");
     for (const auto& [choice, times] : picks) check(times > 20 && times < 90, "đáp án " + std::to_string(choice) + " được chọn " + std::to_string(times) + "/200 lần");
 }
@@ -212,7 +224,7 @@ void fair_choice() {   // không thiên về đáp án nào, kể cả mã -1 (s
 int main() {
     int bad = 0;
     for (const auto& [name, run] : std::vector<std::pair<const char*, void (*)()>>{{"conditions", conditions}, {"whole_evening", whole_evening},
-             {"pace_and_moves", pace_and_moves}, {"silence_and_off", silence_and_off}, {"fair_choice", fair_choice}})
+             {"pace_and_moves", pace_and_moves}, {"silence_and_off", silence_and_off}, {"knows_answers", knows_answers}, {"random_choice", random_choice}})
         try { run(); } catch (const std::exception& e) { ++bad; std::cerr << "FAIL " << name << ": " << e.what() << "\n"; }
     std::cout << "gameplay lantern: " << (bad ? "FAIL" : "PASS") << " checks=" << checks << "\n";
     return bad ? 1 : 0;

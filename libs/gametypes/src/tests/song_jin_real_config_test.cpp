@@ -66,6 +66,9 @@ int main(int argc, char** argv) {
     if (l) {
         std::cout << "hoa đăng: cấp=" << l->min_level << " câu=" << l->questions_per_day << " mở=" << l->open_ms / 60000 << " phút:";
         for (const auto& [day, minute] : l->opens) { std::cout << " thứ " << day << " " << minute / 60 << ":" << minute % 60; check(day >= 1 && day <= 7, "thứ trong tuần"); }
+        check(!l->questions.empty(), "đọc được câu hỏi");
+        for (const auto& q : l->questions) check(!q.content.empty() && !q.right.empty() && std::find(q.wrong.begin(), q.wrong.end(), q.right) == q.wrong.end(), "câu có đúng một đáp án đúng: " + q.content);
+        std::cout << " câu hỏi=" << l->questions.size();
         std::size_t all = 0, shut = 0;
         for (const auto& [map, spots] : l->spots) {
             const auto* village = data->map(map);

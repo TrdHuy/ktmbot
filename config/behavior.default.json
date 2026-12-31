@@ -43,6 +43,7 @@
   "activity_song_jin": true,
   "song_jin_per_day": 1,
   "activity_lantern": true,
+  "lantern_random_answer": false,
   "activity_faction_battle": true,
   "build_faction": 0,
   "build_branch": 0,

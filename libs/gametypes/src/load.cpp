@@ -1017,7 +1017,7 @@ void load_song_jin(Source& source, Data& data) {
     }
 }
 
-// Đoán hoa đăng (KiemTheMobile#393). Không đọc Questions: đáp án không phải thứ người chơi thấy.
+// Đoán hoa đăng (KiemTheMobile#393).
 void load_lantern(Source& source, Data& data) {
     constexpr int kStart = 301;   // KnowledgeChallenge_ActivityScript.cs:Begin: 300 báo trước, 301 bắt đầu, 302 kết thúc
     const std::string file = "Config/KT_GameEvents/KnowledgeChallenge.xml", clock = "Config/KT_Activity/Activity.xml";
@@ -1037,6 +1037,9 @@ void load_lantern(Source& source, Data& data) {
         });
         for (const auto& part : source.document(file).children) {
             if (part.name == "Config") out.min_level = number(part, "LimitLevel");
+            if (part.name == "Questions")
+                for (const auto& q : part.children)
+                    if (q.name == "Question") out.questions.push_back({std::string(text(q, "Content")), std::string(text(q, "RightAnswer")), {std::string(text(q, "OtherAnswer_1")), std::string(text(q, "OtherAnswer_2")), std::string(text(q, "OtherAnswer_3"))}});
             if (part.name != "Event") continue;
             for (const auto& e : part.children) {
                 if (e.name == "Config") {
