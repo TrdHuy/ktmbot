@@ -71,7 +71,7 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     // Tắt các hoạt động mặc định đang bật: ca nào cần hoạt động nào thì tự bật.
     const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",
         R"({"gift_claim":false,"mail_claim":false,"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
-        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false})"},
+        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false,"activity_emperor_tomb":false})"},
                                      {"bot:bot","bots/bot.json",bot_layer}};
     auto r=c::merge_behavior(schema,layers);
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
@@ -159,7 +159,7 @@ struct MockFollower final : g::social::Follower {
     c::CapabilityStatus status()const override{return {n.busy,""};}
 };
 struct Rig {
-    Counts outfit,craft;Fake main,army,pirate,train,valley,duel;SquadCounts first,second,third;FollowCounts follow;
+    Counts outfit,craft;Fake main,army,pirate,train,valley,duel,tomb;SquadCounts first,second,third;FollowCounts follow;
     g::Squad *pirate_squad=nullptr,*main_squad=nullptr,*valley_squad=nullptr;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
@@ -174,7 +174,8 @@ struct Rig {
         x.xoyo_squad=[this](Game)->std::unique_ptr<g::Squad>{return std::make_unique<MockSquad>(third);};
         x.xoyo=[this](Game,g::activities::XoyoPorts p)->std::unique_ptr<g::Activity>{valley_squad=&p.squad;return std::make_unique<MockValley>(valley);};
         x.you_long=[this](Game,g::activities::YouLongPorts)->std::unique_ptr<g::Activity>{return std::make_unique<MockValley>(duel,"you_long");};
-        valley.ready=duel.ready=false;
+        x.emperor_tomb=[this](Game,g::activities::EmperorTombPorts)->std::unique_ptr<g::Activity>{return std::make_unique<MockValley>(tomb,"emperor_tomb");};
+        valley.ready=duel.ready=tomb.ready=false;
         x.follower=[this](Game,g::social::FollowPorts)->std::unique_ptr<g::social::Follower>{return std::make_unique<MockFollower>(follow);};
         x.army=[this](Game,g::quest::Ports)->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(army,"army");};
         x.pirate=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{pirate_squad=p.squad;return std::make_unique<MockActivity>(pirate,"pirate");};
@@ -384,6 +385,21 @@ int main(int argc,char** argv){try{
         check(!r.duel.active&&r.duel.ticks==before+20&&r.main.ticks==0,"có hẹn khác: bảo thôi, đánh nốt");
         r.duel.busy=r.duel.hunting=r.duel.ready=r.outfit.wants=false;r.tick(15);check(r.brain->activity()=="main_quest","ra rồi thì đi hẹn");
         for(const auto* kind:{"you_long.talk","you_long.fight","you_long.award","you_long.map"}){
+            c::OpenIntent open;open.request.capability_id=kind;
+            check(r.with([&](c::GameIo& io){return r.brain->judge_intent(open,io);}).phase==c::RequestPhase::rejected,"vào lại game: ý định cũ hết hiệu lực");
+        }
+    }
+    {   // Tần Lăng (KiemTheMobile#397): như Du Long Các, và đang đi tới NPC thì cũng giữ lượt.
+        const std::string on=R"(,"activity_emperor_tomb":true)";
+        Rig off;off.tomb.ready=true;off.tick(3);check(off.brain->activity()=="army"&&off.tomb.ticks==0&&!off.tomb.active,"công tắc tắt: không đi");
+        Rig r(on);r.nothing_else();r.tomb.ready=true;r.tick();check(r.brain->activity()=="emperor_tomb"&&r.tomb.active&&!r.outfit.signals.appointment,"đi, không tính là có hẹn");
+        r.tomb.busy=r.outfit.wants=true;r.tick();check(r.outfit.ticks==0,"đang đi tới NPC: Outfitter không chen");
+        r.tomb.hunting=true;r.push(1536);r.tick();check(std::ranges::count(r.sent,123)==1&&r.outfit.ticks==0,"trả lời 162");
+        const auto entry=r.land(1536);check(entry&&entry->destination_map==1536&&entry->cause=="emperor_tomb"&&r.entered(),"báo nơi đến");
+        r.main.ready=r.main.meeting=true;const auto before=r.tomb.ticks;r.tick(20);
+        check(!r.tomb.active&&r.tomb.ticks==before+20&&r.main.ticks==0,"có hẹn khác: bảo thôi, chờ nó ra");
+        r.tomb.busy=r.tomb.hunting=r.tomb.ready=r.outfit.wants=false;r.tick(15);check(r.brain->activity()=="main_quest","ra rồi thì đi hẹn");
+        for(const auto* kind:{"emperor_tomb.talk","emperor_tomb.choose","emperor_tomb.map","emperor_tomb.revive"}){
             c::OpenIntent open;open.request.capability_id=kind;
             check(r.with([&](c::GameIo& io){return r.brain->judge_intent(open,io);}).phase==c::RequestPhase::rejected,"vào lại game: ý định cũ hết hiệu lực");
         }

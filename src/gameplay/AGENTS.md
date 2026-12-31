@@ -237,7 +237,7 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 
 ## Tần Lăng (contract KiemTheMobile#397)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Du Long Các: không có `Squad` riêng, không bao giờ có hẹn; 162 lúc vào và ra là của hoạt động; ở trong thì không chọn
+Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với Du Long Các: không có `Squad` riêng, không bao giờ có hẹn; 162 lúc vào và ra là của hoạt động; ở trong thì không chọn
 hoạt động khác, không cho Outfitter lượt, từ chối đi mua. Hoạt động khác có `meeting(io)` thì gọi `set_active(false)`: nó đi ra ngay, giờ chưa dùng để đi sau. Map này không phải phụ bản theo
 `MapSetting.xml`, nên phải nhận ra bằng hoạt động, không bằng map. `judge_intent`: `emperor_tomb.talk`, `emperor_tomb.choose`, `emperor_tomb.map`, `emperor_tomb.revive` hết hiệu lực cùng phiên.
 

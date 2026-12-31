@@ -633,7 +633,7 @@ mã đáp án thế nào; bật `lantern_random_answer` hoặc gặp câu lạ t
 
 ## Tần Lăng (contract KiemTheMobile#397)
 
-Chưa cài đặt. Hoạt động id `emperor_tomb`, mặc định bật (`activity_emperor_tomb`), đứng cuối `activity_order`. Hàm thuần ở `contract/emperor_tomb.hpp`.
+Hoạt động id `emperor_tomb`, mặc định bật (`activity_emperor_tomb`), đứng cuối `activity_order`. Hàm thuần ở `contract/emperor_tomb.hpp`.
 
 **Server làm gì** (`GameEvents/EmperorTomb/`, `KT_GameEvents/EmperorTomb.xml`, `KT_Activity/Activity.xml` mã 400 mở, 402 đóng; số chỉ để đối chiếu, bot đọc `GameData::emperor_tomb()`):
 
@@ -681,23 +681,23 @@ riêng mình, server gửi cho riêng mình gói 50063. Vì vậy bot chỉ tin 
 `emperor_tomb=OUT reason=` (bắt đầu đi ra), `emperor_tomb=END minutes= exp= kills= left= reason=`, `emperor_tomb=REFUSED text=`, `emperor_tomb=SKIP reason=` (khi lý do đổi), `emperor_tomb=WAIT reason=` (ở trong mà
 đứng yên). `left` tính bằng phút. `exp` để so với một giờ train của cùng bot.
 
-### Phải làm thêm
+### Chỗ khác có phần của nó
 
-- `load_emperor_tomb` ở `libs/gametypes`. NPC trong tầng nằm ở `EmperorTomb.xml`, không ở `npcs.xml` của map, nên phải đọc script của chúng riêng để có `exit`: đích đầu tiên cũng có NPC vào, không có
-  thì đích đầu tiên.
+- `load_emperor_tomb` ở `libs/gametypes`. NPC trong tầng nằm ở `EmperorTomb.xml`, không ở `npcs.xml` của map, nên script của chúng đọc riêng để có `exit`: đích đầu tiên cũng có NPC vào, không có
+  thì đích đầu tiên. Không đọc được NPC vào hoặc NPC ra thì coi như server không có Tần Lăng.
 - `Hunter::boss_rate` đo cả quái loại 3 tới 5 của mục tiêu có `areas` (`combat/AGENTS.md`, "Đánh trong phụ bản").
 - Bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
 
-### Tiêu chí xong
+### Test
 
-`tests/emperor_tomb_criteria_test.cpp` sau cờ `KTMBOT_EMPEROR_TOMB_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+`tests/emperor_tomb_criteria_test.cpp` (hàm thuần), `tests/emperor_tomb_test.cpp` (cổng giả), `libs/gametypes` `gamedata_travel` (config thu nhỏ) và `gamedata_emperor_tomb_real_config` (config
+server thật: đủ số, có NPC vào, có lối ra, mọi chỗ đánh đi bộ tới được từ chỗ vào mà đường ngắn nhất không qua tầm của trùm). Phải giữ:
 
 - Tắt thì không gửi gói nào và không giữ gì; chưa đo sức thì không đi, có lý do.
 - Vào, đánh, hết giờ thì ra bằng NPC; bảng của người khác vào sau không làm đổi giờ của mình.
 - Chết: hồi sinh đúng một lần, đi ra, không vào lại kể cả sau khi khởi động lại; `power_mark` đổi hoặc sang chu kỳ thì vào.
 - Thấy trùm thì chạy, không bao giờ giao trùm cho Hunter.
 - Có hẹn thì ra; hết hẹn thì vào lại với phần giờ còn lại.
-- Config server thật: đọc đủ, có NPC vào ở các thành, có lối ra, mọi chỗ đánh đi bộ tới được từ chỗ vào mà không qua tầm của trùm.
 
 ### Để sau
 

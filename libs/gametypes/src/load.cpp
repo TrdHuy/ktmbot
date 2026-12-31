@@ -85,6 +85,10 @@ public:
     std::optional<contracts::FactionBattleDef> faction_battle() const override { return faction_battle_def; }
     std::optional<contracts::LanternDef> lantern_def;   // KT_GameEvents/KnowledgeChallenge.xml và giờ mở
     std::optional<contracts::LanternDef> lantern() const override { return lantern_def; }
+    std::optional<contracts::EmperorTombDef> emperor_tomb_def;   // KT_GameEvents/EmperorTomb.xml, giờ ở KT_Activity/Activity.xml, NPC vào và ra ở script Lua
+    struct TombNpc { int npc = 0, script = 0; contracts::Point at; };
+    std::vector<TombNpc> tomb_npcs;      // NPC trong tầng: chỉ có ở EmperorTomb.xml, không ở npcs.xml
+    std::optional<contracts::EmperorTombDef> emperor_tomb() const override { return emperor_tomb_def; }
     contracts::EnergyDrop energy_drop() const override { return energy; }
     std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
     std::optional<contracts::MiJingDef> mi_jing_def;  // KT_CopyScenes/MiJing.xml và NPC mở phụ bản
@@ -1067,6 +1071,61 @@ void load_lantern(Source& source, Data& data) {
     }
 }
 
+// Tần Lăng (KiemTheMobile#397). Chỉ đọc tầng của Relive. NPC vào và NPC ra điền sau, trong load_services.
+void load_emperor_tomb(Source& source, Data& data) {
+    constexpr int kOpen = 400, kClose = 402;   // mã viết cứng ở EmperorTomb_ActivityScript.cs và GameMapEventsManager
+    const std::string file = "Config/KT_GameEvents/EmperorTomb.xml", clock = "Config/KT_Activity/Activity.xml";
+    if (!source.exists(file) || !source.exists(clock)) return;
+    try {
+        contracts::EmperorTombDef out;
+        std::optional<int> opens, closes;
+        each(source.document(clock), "Activity", [&](const Element& e) {
+            const int id = number_or(e, "ID", 0);
+            if ((id != kOpen && id != kClose) || as_int(text(e, "Type")).value_or(0) != 1) return;   // Type 1: "HH;MM", mỗi ngày
+            const auto written = text(e, "Time");
+            const auto parts = split(written, ';');
+            const auto hour = parts.size() == 2 ? as_int(parts[0]) : std::nullopt, minute = parts.size() == 2 ? as_int(parts[1]) : std::nullopt;
+            if (!hour || !minute || *hour < 0 || *hour > 23 || *minute < 0 || *minute > 59) return;
+            (id == kOpen ? opens : closes) = *hour * 60 + *minute;
+            if (id == kOpen) out.open_ms = std::uint64_t(std::max(0, number_or(e, "DurationTicks", 0)));
+        });
+        if (!opens || !out.open_ms) fail("thiếu giờ mở (Activity " + std::to_string(kOpen) + ")");
+        out.opens_at = *opens;
+        if (closes && *closes != *opens) out.open_ms = std::min(out.open_ms, std::uint64_t((*closes - *opens + 1440) % 1440) * 60000);
+        const auto& root = source.document(file);
+        for (const auto& part : root.children) {
+            if (part.name == "Config") {
+                out.min_level = number(part, "LimitLevel");
+                out.duration_ms = std::uint64_t(std::max(0, number(part, "DurationPerDay")));
+                out.monster_level = number(part, "MonsterLevel");
+            }
+            if (part.name == "Event") for (const auto& e : part.children) if (e.name == "Relive") {
+                out.map = number(e, "MapID");
+                out.enter = {number(e, "PosX"), number(e, "PosY")};
+            }
+        }
+        std::vector<Data::TombNpc> npcs;
+        const auto foe = [&](const Element& e, bool boss) {
+            out.foes.push_back({number(e, "ID"), {number(e, "PosX"), number(e, "PosY")}, number(e, "BaseHP"), number(e, "HPIncreaseEachLevel"), boss});
+        };
+        each(root, "Stage", [&](const Element& stage) {
+            if (!out.map || number(stage, "MapID") != out.map) return;
+            for (const auto& group : stage.children) {
+                if (group.name == "SafeZones") for (const auto& z : group.children) if (z.name == "Zone") out.safe.push_back({{number(z, "PosX"), number(z, "PosY")}, number(z, "Radius"), 0});
+                if (group.name == "NPCs") for (const auto& n : group.children) if (n.name == "NPC") npcs.push_back({number(n, "ID"), number_or(n, "ScriptID", 0), {number(n, "PosX"), number(n, "PosY")}});
+                if (group.name == "Monsters") for (const auto& m : group.children) if (m.name == "Monster") foe(m, false);
+            }
+            each(stage, "Boss", [&](const Element& b) { foe(b, true); });   // trùm nhỏ (mọi chỗ có thể ra) và trùm giờ cố định
+        });
+        if (out.min_level <= 0 || !out.duration_ms || !data.map(out.map) || std::none_of(out.foes.begin(), out.foes.end(), [](const auto& f) { return !f.boss; }))
+            fail("thiếu cấp, thời gian mỗi ngày, map hoặc quái của tầng đầu");
+        data.emperor_tomb_def = std::move(out);
+        data.tomb_npcs = std::move(npcs);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Tần Lăng\n";
+    }
+}
+
 // Thi đấu môn phái (KiemTheMobile#391). Cửa báo danh điền sau, trong load_services.
 void load_faction_battle(Source& source, Data& data) {
     const std::string file = "Config/KT_Battle/Faction_Battle.xml";
@@ -1116,6 +1175,7 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
     std::set<int> used;
     for (const auto& n : npcs) used.insert(n.script);
     for (const auto& [item, script] : items) used.insert(script);
+    if (data.emperor_tomb_def) for (const auto& n : data.tomb_npcs) if (n.script > 0) used.insert(n.script);
     std::map<std::string, std::string> sources;
     for (const int script : used)
         if (const auto it = index.find(script); it != index.end() && !sources.contains(it->second) && source.exists(it->second))
@@ -1244,6 +1304,37 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
         if (def.doors.empty()) {
             std::cerr << "gamedata=WARN không đọc được cửa Bạch Hổ Đường; coi như server không có\n";
             data.bai_hu_def.reset();
+        }
+    }
+
+    // NPC vào và NPC ra Tần Lăng (KiemTheMobile#397). Thiếu một trong hai thì coi như server không có: vào mà không ra được là kẹt tới hết giờ.
+    if (data.emperor_tomb_def) {
+        auto& def = *data.emperor_tomb_def;
+        const auto script_text = [&](int script) -> const std::string* {
+            const auto file = index.find(script);
+            const auto found = file == index.end() ? sources.end() : sources.find(file->second);
+            return found == sources.end() ? nullptr : &found->second;
+        };
+        for (const auto& n : npcs) {
+            const auto map = data.maps.find(n.map);
+            const auto* text = script_text(n.script);
+            if (!text || map == data.maps.end() || map->second.copy_scene || n.map == def.map) continue;
+            const auto path = travel::event_path(*text, n.map, globals, "EmperorTomb_MoveToMap");
+            if (!path.empty()) for (const auto& s : data.npcs(n.npc)) if (s.map == n.map) def.doors.push_back({n.map, n.npc, s.at, path, def.map});
+        }
+        for (const auto& n : data.tomb_npcs) {
+            const auto* text = script_text(n.script);
+            if (!text) continue;
+            for (const auto& hop : travel::analyze(*text, def.map, globals)) {
+                const auto to = data.maps.find(hop.to_map);
+                if (hop.price > 0 || hop.to_map == def.map || to == data.maps.end() || to->second.copy_scene) continue;
+                const auto near = [&](int map) { return std::any_of(def.doors.begin(), def.doors.end(), [&](const auto& d) { return d.map == map; }); };
+                if (!def.exit.npc || (!near(def.exit.to_map) && near(hop.to_map))) def.exit = {def.map, n.npc, n.at, hop.selections, hop.to_map};
+            }
+        }
+        if (def.doors.empty() || !def.exit.npc) {
+            std::cerr << "gamedata=WARN không đọc được NPC " << (def.doors.empty() ? "vào" : "ra") << " Tần Lăng; coi như server không có\n";
+            data.emperor_tomb_def.reset();
         }
     }
 
@@ -1678,8 +1769,10 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_song_jin(source, *data);
     load_faction_battle(source, *data);
     load_lantern(source, *data);
+    load_emperor_tomb(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
     if (data->bai_hu_def && data->bai_hu_def->doors.empty()) data->bai_hu_def.reset();
+    if (data->emperor_tomb_def && data->emperor_tomb_def->doors.empty()) data->emperor_tomb_def.reset();
     load_shops(source, *data);
     load_values(source, *data);
     load_crafting(source, *data);

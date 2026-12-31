@@ -1,5 +1,5 @@
 # Module gameplay/activities: luật chọn hoạt động và điều kiện tham gia.
-add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp faction_battle.cpp gifts.cpp lantern.cpp mail_box.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp you_long.cpp you_long_rules.cpp mi_jing.cpp bai_hu_tang.cpp)
+add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp emperor_tomb.cpp emperor_tomb_rules.cpp faction_battle.cpp gifts.cpp lantern.cpp mail_box.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp you_long.cpp you_long_rules.cpp mi_jing.cpp bai_hu_tang.cpp)
 target_compile_features(ktmbot_gameplay_activities PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_activities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_activities PUBLIC ktmcore::ktmcore)
@@ -133,9 +133,15 @@ if(BUILD_TESTING)
   add_test(NAME module_gameplay_mail COMMAND ktmbot-gameplay-mail-test)
 endif()
 
-# Tiêu chí xong của contract Tần Lăng (KiemTheMobile#397, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_EMPEROR_TOMB_CRITERIA)
+# Tiêu chí xong của contract Tần Lăng (KiemTheMobile#397, AGENTS.md mục cùng tên). Hàm thuần, rồi hoạt động với cổng giả.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-emperor-tomb-criteria-test tests/emperor_tomb_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-emperor-tomb-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_emperor_tomb_criteria COMMAND ktmbot-gameplay-emperor-tomb-criteria-test)
+  add_executable(ktmbot-gameplay-emperor-tomb-test tests/emperor_tomb_test.cpp)
+  target_link_libraries(ktmbot-gameplay-emperor-tomb-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-emperor-tomb-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_emperor_tomb COMMAND ktmbot-gameplay-emperor-tomb-test)
 endif()

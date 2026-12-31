@@ -1,6 +1,7 @@
 // make_you_long: hoạt động Du Long Các (KiemTheMobile#389, AGENTS.md mục cùng tên). Tới NPC vào, rồi trong phụ bản: nói chuyện (host), đánh (fight),
 // nhận thưởng (box). Đổi map vào và ra đều do server đưa, trả lời 162 như xoyo.cpp. Luật server viết tắt: S = YouLong_Script_Main.cs.
 #include "contract/you_long.hpp"
+#include "map_order.hpp"
 #include <ktmcore/session/play_actions.hpp>
 #include <ktmcore/state/population.hpp>
 #include <algorithm>
@@ -417,22 +418,11 @@ class YouLong final : public Activity {
         return refused("không mở được trận mới");
     }
 
-    // Chỗ đứng của NPC vào, gần trước, theo số lần đổi map (cổng và NPC dịch chuyển, cùng luật với train.cpp).
+    // Chỗ đứng của NPC vào, gần trước, theo số lần đổi map.
     [[nodiscard]] std::vector<contracts::NpcSpot> entries(int from, int level) const {
-        std::multimap<int, int> edges;
-        for (const auto& g : data_->gates()) edges.emplace(g.from_map, g.to_map);
-        if (config_->flag("route_travel")) for (const auto& s : data_->services(contracts::NpcServiceKind::travel))
-            if (s.item == 0 && s.npc > 0 && s.price <= config_->integer("route_travel_max_price")) edges.emplace(s.map, s.to_map);
-        std::vector<int> order{from};
-        std::set<int> seen{from};
-        for (std::size_t i = 0; i < order.size(); ++i)
-            for (auto [it, end] = edges.equal_range(order[i]); it != end; ++it) {
-                const auto* m = data_->map(it->second);
-                if (m && !m->copy_scene && m->level <= level && seen.insert(it->second).second) order.push_back(it->second);
-            }
         std::vector<contracts::NpcSpot> out;
         const auto all = data_->npcs(def_->entry_npc);
-        for (const int map : order) for (const auto& s : all) if (s.map == map) out.push_back(s);
+        for (const int map : maps_by_distance(*data_, *config_, from, level)) for (const auto& s : all) if (s.map == map) out.push_back(s);
         return out;
     }
     TickResult approach(GameIo& io) {
