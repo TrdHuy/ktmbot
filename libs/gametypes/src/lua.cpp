@@ -187,7 +187,8 @@ class Analyzer {
                 out.push_back({NpcServiceKind::repair, here, {}, g});
                 continue;
             }
-            if (player_call && s_.is(i + 2, "RemoveItem") && removes_used_item(i + 3, bind)) {
+            // OpenRandomBox: server tự xóa rương bên trong (ItemRandomBox.cs), script không gọi RemoveItem (KiemTheMobile#438).
+            if (player_call && (s_.is(i + 2, "RemoveItem") || s_.is(i + 2, "OpenRandomBox")) && removes_used_item(i + 3, bind)) {
                 out.push_back({NpcServiceKind::consume, here, {}, g});
                 continue;
             }

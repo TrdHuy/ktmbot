@@ -3,6 +3,7 @@
 // gửi 50058 "<recipe>" (ktmcore PlayAction::craft), chờ 50059 rồi lập lại kế hoạch. Không cần NPC (KT_TCPHandler_Crafting.cs:34).
 // army_craft và craft_allow_cost cùng bật thì thêm: uống bình tinh lực, hoạt lực, mở rương (gói 160), chế sẵn và luyện nghề lúc rảnh (spare_work),
 // kiểm điểm, nghề, tiền trước khi nhận việc. Tắt một trong hai thì chỉ còn phần chế như trước.
+// use_rewards bật thì lúc rảnh còn dùng lệnh bài danh vọng và mở rương ngẫu nhiên (KiemTheMobile#438).
 #include "session.hpp"
 #include <ktmcore/session/outgoing.hpp>
 #include <ktmcore/session/play_actions.hpp>
@@ -19,7 +20,7 @@ constexpr int kHeart=23;                 // gói nhịp tim, SCClientHeart {1 Ro
 constexpr std::int64_t kDayMs=86400000;
 
 class SkillCrafter final : public Crafter {
-    enum class Kind {craft,drink,open};
+    enum class Kind {craft,drink,open,reward};
     struct Pending {
         c::ProtocolRequest request;
         Kind kind=Kind::craft;
@@ -44,6 +45,7 @@ class SkillCrafter final : public Crafter {
     std::optional<CraftGoal> goal_;
     bool idle_=false,made_=false;                 // goal_ là việc lúc rảnh; đã chế ra món của việc đó
     bool drinking_=false;                         // spare_work đã báo có bình để uống
+    bool rewarding_=false;                        // spare_work đã báo có lệnh bài, rương để dùng
     std::optional<Pending> pending_;
     std::optional<ItemMenu> menu_;
     Purchase purchase_;
@@ -62,6 +64,8 @@ class SkillCrafter final : public Crafter {
     std::int64_t day_=-1;
     std::map<int,int> drunk_;
     std::set<int> done_today_;
+    std::map<int,int> used_today_,used_week_;     // lệnh bài, rương đã dùng
+    std::map<int,std::string> skipped_;           // lý do đã ghi cho từng món
     std::string reason_,last_block_,points_note_,wait_note_;
 
     // ----- Trạng thái -----
@@ -119,7 +123,8 @@ class SkillCrafter final : public Crafter {
         const auto ticks=number(*reply,3);
         if(ticks<=0)return;
         const auto day=ticks/kDayMs;
-        if(day_>=0&&day!=day_){drunk_.clear();done_today_.clear();}
+        if(day_>=0&&day!=day_){drunk_.clear();done_today_.clear();used_today_.clear();skipped_.clear();}
+        if(day_>=0&&day/7!=day_/7)used_week_.clear();   // ngày 0 là thứ Hai 1/1/0001
         day_=day;
     }
 
@@ -215,7 +220,42 @@ class SkillCrafter final : public Crafter {
         return out;
     }
 
-    // ----- Dùng vật phẩm (uống bình, mở rương) -----
+    // ----- Lệnh bài, rương ngẫu nhiên (KiemTheMobile#438) -----
+    // Vì sao chưa dùng món này; rỗng là dùng được.
+    const char* reward_block(const c::ItemDef& d,bool joined)const{
+        const auto spent=[&](const std::map<int,int>& used,int limit){const auto it=used.find(d.id);return limit>0&&it!=used.end()&&it->second>=limit;};
+        if(done_today_.contains(d.id))return "refused";
+        if(d.req_level>level_||(d.repute.points>0&&!joined))return "level";
+        if(spent(used_today_,d.repute.points>0?d.repute.per_day:d.random_box.per_day)||spent(used_week_,d.random_box.per_week))return "limit";
+        return d.repute.points<=0&&free_<d.random_box.free_slots?"slots":"";
+    }
+    // Món kế tiếp: lệnh bài trước vì chỉ làm túi trống thêm, rồi tới rương; mã nhỏ trước.
+    std::optional<int> next_reward(const GameIo& io){
+        if(!clicks_||!config_->flag("use_rewards"))return std::nullopt;
+        const bool joined=wearer(*io.view.server_state,*data_).faction>0;
+        for(const bool token:{true,false})for(const auto& [id,n]:bag_){
+            const auto* d=n>0?data_->item(id):nullptr;
+            if(!d||(token?d->repute.points<=0:d->repute.points>0||d->random_box.free_slots<=0))continue;
+            const std::string why=reward_block(*d,joined);
+            if(why.empty()){skipped_.erase(id);return id;}
+            if(skipped_[id]!=why){
+                skipped_[id]=why;
+                std::cout<<"reward=SKIP item="<<id<<" reason="<<why<<" left="<<n<<" free="<<free_<<"\n"<<std::flush;
+            }
+        }
+        return std::nullopt;
+    }
+    TickResult use_reward(GameIo& io,int item){
+        Pending p;p.kind=Kind::reward;p.item=item;
+        if(const auto* d=data_->item(item);d&&d->repute.points<=0){
+            int services=0;
+            for(const auto& s:data_->services(c::NpcServiceKind::consume))if(s.item==item&&!services++)p.selections=s.selections;
+            if(services!=1){done_today_.insert(item);block("không biết cách mở rương "+std::to_string(item));return TickResult::working;}
+        }
+        return use_item(io,std::move(p));
+    }
+
+    // ----- Dùng vật phẩm (uống bình, mở rương, lệnh bài) -----
     TickResult use_item(GameIo& io,Pending p){
         const auto now=io.now_ms;
         if(!clicks_->ready(now)){block("chờ nhịp dùng vật phẩm chung");return TickResult::working;}
@@ -223,11 +263,11 @@ class SkillCrafter final : public Crafter {
         const auto packet=p.db>0?ktmcore::session::Outgoing{io.schema,io.view.session.role_id,true}.use({p.db}):std::nullopt;
         if(!packet)return give_up(io,"core từ chối gói dùng vật phẩm "+std::to_string(p.item));
         p.before=count_in_bag(p.item);p.got_before=p.got?count_in_bag(p.got):0;
-        const char* op=p.kind==Kind::drink?"drink":"open";
+        const char* op=p.kind==Kind::drink?"drink":p.kind==Kind::reward?"reward":"open";
         p.request={io.view.session,std::string("economy.")+op,intent(io,"craft",sequence_,op),now+ms("reply_ms")*(1+p.selections.size()),true};
         auto before="item="+std::to_string(p.item)+";before-count="+std::to_string(p.before);
         if(p.kind==Kind::drink)before+=";gather="+std::to_string(gather_)+";make="+std::to_string(make_);
-        else before+=";got="+std::to_string(p.got)+";got-before="+std::to_string(p.got_before);
+        else if(p.kind==Kind::open)before+=";got="+std::to_string(p.got)+";got-before="+std::to_string(p.got_before);
         if(!io.start(p.request,before)){fail("journal admission rejected (possibly prior unresolved intent)");return TickResult::failed;}
         pending_=std::move(p);menu_.reset();
         if(!io.send(packet->command,packet->body)){
@@ -266,9 +306,9 @@ class SkillCrafter final : public Crafter {
         auto& p=*pending_;const auto now=io.now_ms;
         const auto* d=data_->item(p.item);
         const auto left=count_in_bag(p.item),got=p.got?count_in_bag(p.got):0;
-        const bool proof=left<p.before&&(p.kind==Kind::drink||got>p.got_before);
+        const bool proof=left<p.before&&(p.kind!=Kind::open||got>p.got_before);
         if(!proof){
-            if(p.kind==Kind::open&&p.next<p.selections.size()&&now<p.request.deadline_monotonic_ms)return choose(io);
+            if(p.kind!=Kind::drink&&p.next<p.selections.size()&&now<p.request.deadline_monotonic_ms)return choose(io);
             if(now<p.request.deadline_monotonic_ms)return TickResult::working;
             // Túi nói rõ món còn hay mất. Còn nguyên: server không dùng.
             const bool untouched=left==p.before;
@@ -278,6 +318,7 @@ class SkillCrafter final : public Crafter {
             }
             const auto kind=p.kind;const int item=p.item;
             pending_.reset();next_=now+ms("decision_ms");
+            if(kind==Kind::reward){done_today_.insert(item);block("dùng "+std::to_string(item)+" không được, thôi tới ngày hôm sau");return TickResult::working;}
             if(kind==Kind::drink){done_today_.insert(item);block("uống "+std::to_string(item)+" không được, thôi tới ngày hôm sau");return TickResult::working;}
             if(open_tries_++<1){block("mở rương "+std::to_string(item)+" không được, thử lại");return TickResult::working;}
             return give_up(io,"mở rương "+std::to_string(item)+" không được");
@@ -290,6 +331,10 @@ class SkillCrafter final : public Crafter {
             const int today=++drunk_[p.item];
             std::cout<<"craft=DRINK item="<<p.item<<" gather="<<(d?d->energy.gather:0)<<" make="<<(d?d->energy.make:0)<<" today="<<today
                      <<" limit="<<(d?d->energy.per_day:0)<<"\n"<<std::flush;
+        }else if(p.kind==Kind::reward){
+            const int today=++used_today_[p.item];++used_week_[p.item];
+            if(d&&d->repute.points>0)std::cout<<"reward=TOKEN item="<<p.item<<" points="<<d->repute.points<<" today="<<today<<" limit="<<d->repute.per_day<<"\n"<<std::flush;
+            else std::cout<<"reward=OPEN item="<<p.item<<" left="<<left<<" free="<<free_<<"\n"<<std::flush;
         }else{
             std::cout<<"craft=OPEN item="<<p.item<<" got="<<p.got<<" count="<<got-p.got_before<<"\n"<<std::flush;
             open_tries_=0;
@@ -414,11 +459,15 @@ public:
         auto it=bag_.find(item);return it==bag_.end()?0:int(std::min<std::int64_t>(it->second,INT32_MAX));
     }
     bool spare_work(const GameIo& io)override{
-        if(failed_||!points_on()||!io.view.fresh_for(io.view.session))return false;
+        if(failed_||!config_||!io.view.fresh_for(io.view.session))return false;
         refresh(io);
         if(pending_||buying_||goal_)return true;
-        silver_need_=0;
-        if(next_bottle())return drinking_=true;
+        if(points_on()){
+            silver_need_=0;
+            if(next_bottle())return drinking_=true;
+        }
+        if(next_reward(io))return rewarding_=true;
+        if(!points_on())return false;
         if(io.now_ms<rest_until_)return false;
         const auto wanted=army_crafts(*data_,level_);
         CraftStock stock{gather_,make_,skills_,bag_};
@@ -453,17 +502,18 @@ public:
         refresh(io);
         if(pending_)return tick_pending(io);
         if(buying_)return drive_buyer(io);
-        if(!goal_&&!drinking_)return TickResult::idle;
+        if(!goal_&&!drinking_&&!rewarding_)return TickResult::idle;
         const auto now=io.now_ms;
         if(now<next_)return TickResult::working;
         next_=now+ms("decision_ms");
         const bool can=io.budget.can_dispatch(io.view)&&io.start&&io.finish;
         if(!goal_){
             const auto bottle=points_on()?next_bottle():std::nullopt;
-            if(!bottle){drinking_=false;last_block_.clear();return TickResult::done;}
+            const auto reward=bottle?std::nullopt:next_reward(io);
+            if(!bottle&&!reward){drinking_=rewarding_=false;last_block_.clear();return TickResult::done;}
             if(!can){block("authority/policy unavailable");return TickResult::working;}
             if(!guard_.ready(now)){block("waiting for post-login bag rewrite before use");return TickResult::working;}
-            return drink(io,*bottle);
+            return bottle?drink(io,*bottle):use_reward(io,*reward);
         }
         if(count_in_bag(goal_->item)>=goal_->count||made_){
             std::cout<<"main-craft=DONE item="<<goal_->item<<" count="<<count_in_bag(goal_->item)<<"\n"<<std::flush;

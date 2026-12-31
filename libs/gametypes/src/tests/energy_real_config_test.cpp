@@ -27,6 +27,15 @@ int main(int argc, char** argv) {
         check(std::count_if(all.begin(), all.end(), [&](const auto& s) { return s.item == box && s.selections == std::vector<int>{1}; }) == 1, "mở rương bằng lựa chọn 1");
     };
     for (int k = 0; k < 4; ++k) { opens(301 + k, 265 + k); opens(311 + k, 275 + k); opens(321 + k, 285 + k); }
+    // Mở rương ngẫu nhiên, lệnh bài (KiemTheMobile#438).
+    const auto* box = data->item(335);
+    check(box && box->random_box.free_slots == 6 && !box->random_box.per_day && !box->random_box.per_week && !box->opens.item, "rương thi đấu môn phái cần 6 ô");
+    const auto uses = data->services(contracts::NpcServiceKind::consume);
+    check(std::count_if(uses.begin(), uses.end(), [](const auto& s) { return s.item == 335 && s.selections == std::vector<int>{1}; }) == 1, "mở rương 335 bằng lựa chọn 1");
+    for (int k = 0; k < 3; ++k) {
+        const auto* i = data->item(338 + k);
+        check(i && i->repute.points == (k == 0 ? 30 : k == 1 ? 60 : 100) && i->repute.per_day == 5 && !i->random_box.free_slots, "lệnh bài " + std::to_string(338 + k));
+    }
     // Server có luật rơi (KiemTheMobile#330) thì mọi bình trong bảng phải đọc được điểm. Chưa có thì bảng rỗng, vẫn nạp được.
     const auto drop = data->energy_drop();
     for (const auto& t : drop.tiers) for (int id : t.items) { const auto* i = data->item(id); check(i && i->energy.gather + i->energy.make > 0, "bình rơi " + std::to_string(id)); }
