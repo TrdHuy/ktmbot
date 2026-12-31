@@ -65,7 +65,7 @@ public:
         return TickResult::working;
     }
 
-    // Bấm NPC npc đứng ở at rồi chọn lần lượt path (số trong script Lua của NPC, dương; không dùng cho hội thoại do C# dựng). Gọi lại mỗi nhịp tới khi khác working; được đưa đi thì answer() lo tiếp.
+    // Bấm NPC npc đứng ở at rồi chọn lần lượt path (số trong script Lua của NPC, dương; hội thoại do C# dựng: xem settle). Gọi lại mỗi nhịp tới khi khác working; được đưa đi thì answer() lo tiếp.
     Talk converse(GameIo& io, int npc, contracts::Point at, const std::vector<int>& path, float tolerance) {
         if (pending_) {
             const bool answered = menu_.has_value(), late = io.now_ms >= pending_->request.deadline_monotonic_ms;
@@ -106,6 +106,13 @@ public:
     bool expire(GameIo& io) {
         if (!pending_ || (!menu_ && io.now_ms < pending_->request.deadline_monotonic_ms)) return true;
         return close(io.finish, contracts::RequestPhase::rejected, "trip dropped; server map=" + std::to_string(here(io)));
+    }
+    // Hội thoại do C# dựng trong phó bản (KiemTheMobile#396) không trả lời lựa chọn cuối: người gọi thấy server đổi theo thì gọi hàm này. Lựa chọn thứ n của nó
+    // là -n trên dây, nên path dùng số dương như thường. false: nhật ký hỏng.
+    bool settle(const contracts::FinishIntent& finish, const std::string& receipt) {
+        const bool talking = pending_ && (pending_->step == Step::talk || pending_->step == Step::choose);
+        reset_talk();
+        return !talking || close(finish, contracts::RequestPhase::confirmed, receipt);
     }
     void reset_talk() { menu_.reset(); step_ = 0; talking_ = false; }
 

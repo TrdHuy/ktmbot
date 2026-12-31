@@ -777,7 +777,7 @@ NPC từ chối, tính là hẹn hỏng.
 
 ## Quân doanh (contract KiemTheMobile#396)
 
-Chưa cài đặt. Hoạt động id `military_camp`, mặc định bật (`activity_military_camp`). Hàm thuần ở `contract/military_camp.hpp`.
+Đã cài đặt: hoạt động ở `military_camp.cpp`, hàm thuần ở `military_camp_rules.cpp`, bấm cơ quan ở `scene_touch.hpp`. Hoạt động id `military_camp`, mặc định bật (`activity_military_camp`).
 
 **Server làm gì** (`CopySceneEvents/MilitaryCamp/` sau KiemTheMobile#459, `KT_CopyScenes/MilitaryCamp.xml`; số chỉ để đối chiếu, bot đọc `GameData::military_camp()`):
 
@@ -836,13 +836,9 @@ Mỗi nhịp: đọc bảng, lấy nhiệm vụ đang làm đầu tiên theo th�
 `military_camp=STAGE index= of=`, `military_camp=TASK stage= id= kind=`, `military_camp=PORTAL index=`, `military_camp=DOWN count=`, `military_camp=LOSE why=dead|stuck`,
 `military_camp=END done= stage= minutes= exp= downs=`, `military_camp=SKIP reason=` (khi lý do đổi), `military_camp=WAIT reason=` (ở trong mà đứng yên).
 
-### Phải làm thêm
-
-- `load_military_camp` ở `libs/gametypes`; `Mover::avoid` ở `movement/mover.cpp`; bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
-
 ### Tiêu chí xong
 
-`tests/military_camp_criteria_test.cpp`, sau cờ `KTMBOT_MILITARY_CAMP_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+`tests/military_camp_criteria_test.cpp`; `tests/military_camp_test.cpp` với cổng giả; `gamedata_military_camp_real_config` và `module_gameplay_military_camp_real_config` trên config thật:
 
 - Tắt thì không gửi gói nào và không giữ gì; chưa đủ cấp, hết lượt, quá sức, túi đầy thì không đi, có lý do.
 - Bị từ chối một phó bản thì xin phó bản kế; bị từ chối hết thì về làm việc khác.

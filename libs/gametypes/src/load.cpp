@@ -91,6 +91,10 @@ public:
     std::optional<contracts::EmperorTombDef> emperor_tomb() const override { return emperor_tomb_def; }
     std::optional<contracts::FamilyFubenDef> family_fuben_def;   // KT_CopyScenes/FamilyFuBen.xml và NPC mở phó bản
     std::optional<contracts::FamilyFubenDef> family_fuben() const override { return family_fuben_def; }
+    std::optional<contracts::MilitaryCampDef> military_camp_def;   // KT_CopyScenes/MilitaryCamp.xml và NPC mở phó bản
+    struct CampNpc { std::size_t event = 0; int npc = 0, script = 0; contracts::Point at; int out = 0; };   // NPC trong phó bản; out: OutMapID
+    std::vector<CampNpc> camp_npcs;
+    std::optional<contracts::MilitaryCampDef> military_camp() const override { return military_camp_def; }
     std::optional<contracts::FirmDef> firm_def;                  // KT_Task/FirmTask.xml
     std::map<int, std::vector<int>> item_droppers, item_boxes;   // chỉ món phải nộp của Thương Hội
     std::optional<contracts::FirmDef> firm() const override { return firm_def; }
@@ -946,6 +950,154 @@ void load_family_fuben(Source& source, Data& data) {
     }
 }
 
+// Quân doanh (KiemTheMobile#396, MilitaryCamp.cs). NPC và lựa chọn do load_services điền. Có một phần không dùng được (dữ liệu cũ chỉ là mẫu) thì coi như không có.
+void load_military_camp(Source& source, Data& data) {
+    const std::string file = "Config/KT_CopyScenes/MilitaryCamp.xml";
+    if (!source.exists(file)) return;
+    try {
+        using contracts::CampTaskKind;
+        const auto root = source.document(file);
+        contracts::MilitaryCampDef out;
+        std::vector<Data::CampNpc> npcs;
+        const auto at = [](const Element& e) { return contracts::Point{number(e, "PosX"), number(e, "PosY")}; };
+        const auto foe = [&](const Element& e, bool boss) { return contracts::XoyoFoe{number(e, "ID"), at(e), number(e, "BaseHP"), number(e, "HPIncreaseEachLevel"), boss}; };
+        const auto trigger = [](const Element& e) {
+            return contracts::CampTrigger{number(e, "ID"), text(e, "Name"), std::uint64_t(std::max(0, number(e, "CollectTick"))), number_or(e, "Order", 0)};
+        };
+        const auto child = [](const Element& e, std::string_view name) -> const Element* {
+            for (const auto& c : e.children) if (c.name == name) return &c;
+            return nullptr;
+        };
+        const auto required = [&](const Element& e, std::string_view name) -> const Element& {
+            const auto* c = child(e, name);
+            if (!c) fail("nhiệm vụ " + text(e, "Name") + " thiếu " + std::string(name));
+            return *c;
+        };
+        const auto task_of = [&](const Element& e) {
+            contracts::CampTask t;
+            t.id = number(e, "ID");
+            t.name = text(e, "Name");
+            const int kind = number(e, "Type");
+            if (kind < 1 || kind > 10 || t.name.empty()) fail("nhiệm vụ lạ, loại " + std::to_string(kind));
+            t.kind = CampTaskKind(kind);
+            const auto after = text(e, "RequireTasks");
+            for (const auto one : split(after, ';')) if (const auto id = as_int(one); id && *id > 0) t.after.push_back(*id);
+            if (t.kind == CampTaskKind::collect || t.kind == CampTaskKind::give) {
+                const auto& target = required(e, "Target");
+                const auto items = text(target, "Items");
+                for (const auto one : split(items, ';')) {
+                    const auto p = split(one, '_');
+                    const auto item = p.size() == 2 ? as_int(p[0]) : std::nullopt, count = p.size() == 2 ? as_int(p[1]) : std::nullopt;
+                    if (!item || !count || *item <= 0 || *count <= 0) fail("Target Items sai: " + items);
+                    t.items.emplace_back(*item, *count);
+                }
+                t.each_member = flag(&target, "RequireAllMembers");
+            }
+            const auto single = [&](const Element& c) { t.triggers.push_back(trigger(c)); t.spots.push_back(at(c)); };
+            switch (t.kind) {
+                case CampTaskKind::collect: {
+                    const auto& points = required(e, "GrowPoints");
+                    t.triggers.push_back(trigger(points));
+                    each(points, "Position", [&](const Element& p) { t.spots.push_back(at(p)); });
+                    if (t.items.size() != 1 || t.items.front().first != number(points, "ItemID")) fail("nhiệm vụ " + t.name + " cần món mà điểm hái không cho");
+                    break;
+                }
+                case CampTaskKind::boss: t.foes.push_back(foe(required(e, "Boss"), true)); break;
+                case CampTaskKind::summon:
+                    single(required(e, "Trigger"));
+                    each(required(e, "Monsters"), "Monster", [&](const Element& m) { t.foes.push_back(foe(m, false)); });
+                    if (t.foes.empty()) fail("nhiệm vụ " + t.name + " không có quái");
+                    break;
+                case CampTaskKind::open: single(required(e, "Trigger")); break;
+                case CampTaskKind::give:
+                case CampTaskKind::guess: { const auto& n = required(e, "NPC"); t.npc = number(n, "ID"); t.at = at(n); break; }
+                case CampTaskKind::escort: {
+                    const auto& n = required(e, "MovingNPC");
+                    t.npc = number(n, "ID"); t.at = at(n); t.to = {number(n, "ToPosX"), number(n, "ToPosY")}; t.radius = number(n, "Radius");
+                    break;
+                }
+                case CampTaskKind::ordered:
+                case CampTaskKind::together: {
+                    const auto& group = required(e, "IndexTriggers");
+                    each(group, "Position", [&](const Element& p) { t.spots.push_back(at(p)); });
+                    each(group, "Trigger", [&](const Element& c) { t.triggers.push_back(trigger(c)); });
+                    if (t.triggers.empty() || t.spots.size() < t.triggers.size()) fail("nhiệm vụ " + t.name + " thiếu cơ quan hoặc chỗ đặt");
+                    if (t.kind == CampTaskKind::together) break;
+                    // Đủ chỗ cho từng cơ quan thì server đặt theo thứ tự trong file: xếp lại cả hai theo Order.
+                    std::vector<std::size_t> order(t.triggers.size());
+                    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+                    std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return t.triggers[a].order < t.triggers[b].order; });
+                    const auto triggers = t.triggers;
+                    const auto spots = t.spots;
+                    std::set<std::string> names;
+                    for (std::size_t i = 0; i < order.size(); ++i) {
+                        t.triggers[i] = triggers[order[i]];
+                        if (spots.size() == triggers.size()) t.spots[i] = spots[order[i]];
+                        names.insert(t.triggers[i].name);
+                    }
+                    if (names.size() != triggers.size()) fail("nhiệm vụ " + t.name + " có hai cơ quan cùng tên, không biết thứ tự");
+                    break;
+                }
+                case CampTaskKind::protect: {
+                    const auto& group = required(e, "ProtectTriggers");
+                    each(group, "Trigger", single);
+                    t.fire = trigger(required(group, "HolyFire"));
+                    break;
+                }
+            }
+            if (t.kind != CampTaskKind::boss && !t.npc && (t.triggers.empty() || t.spots.empty())) fail("nhiệm vụ " + t.name + " không có gì để bấm");
+            return t;
+        };
+        for (const auto& e : root.children) {
+            if (e.name == "Condition") {
+                out.min_level = number(e, "RequireLevel");
+                out.min_members = number(e, "LimitMembers");
+                out.rounds_per_week = number(e, "RoundsPerWeek");
+                continue;
+            }
+            const auto& config = required(e, "Config");
+            contracts::CampEvent event;
+            event.name = text(e, "Name");
+            event.duration_ms = std::uint64_t(std::max(0, number(e, "Duration")));
+            event.map = number(config, "MapID");
+            event.enter = {number(config, "EnterPosX"), number(config, "EnterPosY")};
+            if (const auto* award = child(e, "Award")) event.exp = number_or(*award, "Exp", 0);
+            if (const auto* people = child(e, "NPCs")) for (const auto& n : people->children) if (n.name == "NPC")
+                npcs.push_back({out.events.size(), number(n, "ID"), number_or(n, "ScriptID", 0), at(n), number(config, "OutMapID")});
+            const auto* map = data.map(event.map);
+            const auto stands = [&](contracts::Point p) {
+                return map && p.x >= 0 && p.y >= 0 && p.x < map->width && p.y < map->height && map->walkable[std::size_t(p.x / map->cell) * std::size_t(map->rows) + std::size_t(p.y / map->cell)] == 1;
+            };
+            for (const auto& s : e.children) {
+                if (s.name != "Stage") continue;
+                contracts::CampStage stage;
+                for (const auto& part : s.children) {
+                    if (part.name == "Tasks") for (const auto& t : part.children) if (t.name == "Task") stage.tasks.push_back(task_of(t));
+                    if (part.name == "Monsters") for (const auto& m : part.children) if (m.name == "Monster") stage.foes.push_back(foe(m, false));
+                    if (part.name == "Teleports") for (const auto& p : part.children) if (p.name == "Teleport")
+                        stage.portals.push_back({at(p), {number(p, "ToPosX"), number(p, "ToPosY")}, flag(&p, "SpawnImmediate")});
+                    if (part.name == "Triggers") for (const auto& p : part.children) if (p.name == "Trap") stage.traps.push_back({at(p), number(p, "Radius"), 0});
+                }
+                if (stage.tasks.empty()) fail(event.name + " có tầng không có nhiệm vụ");
+                for (const auto& t : stage.tasks) {
+                    auto spots = t.spots;
+                    for (const auto& f : t.foes) spots.push_back(f.at);
+                    if (t.npc) spots.push_back(t.at);
+                    if (!std::all_of(spots.begin(), spots.end(), stands)) fail(event.name + ", nhiệm vụ " + t.name + " có chỗ không đứng được");
+                }
+                event.stages.push_back(std::move(stage));
+            }
+            if (!event.duration_ms || event.stages.empty() || !stands(event.enter)) fail(event.name + " thiếu thời gian, tầng hoặc map");
+            out.events.push_back(std::move(event));
+        }
+        if (out.min_level <= 0 || out.rounds_per_week <= 0 || out.events.empty()) fail("thiếu cấp, lượt hoặc phó bản");
+        data.military_camp_def = std::move(out);
+        data.camp_npcs = std::move(npcs);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Quân doanh\n";
+    }
+}
+
 // Bạch Hổ Đường (KiemTheMobile#394). Cửa vào đọc sau, ở load_services.
 void load_bai_hu_tang(Source& source, Data& data) {
     const std::string file = "Config/KT_GameEvents/BaiHuTang.xml", clock = "Config/KT_Activity/Activity.xml";
@@ -1280,6 +1432,7 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
     for (const auto& n : npcs) used.insert(n.script);
     for (const auto& [item, script] : items) used.insert(script);
     if (data.emperor_tomb_def) for (const auto& n : data.tomb_npcs) if (n.script > 0) used.insert(n.script);
+    if (data.military_camp_def) for (const auto& n : data.camp_npcs) if (n.script > 0) used.insert(n.script);
     std::map<std::string, std::string> sources;
     for (const int script : used)
         if (const auto it = index.find(script); it != index.end() && !sources.contains(it->second) && source.exists(it->second))
@@ -1415,6 +1568,45 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
         if (!def.gate_map) {
             std::cerr << "gamedata=WARN không đọc được NPC mở Vượt ải gia tộc; coi như server không có\n";
             data.family_fuben_def.reset();
+        }
+    }
+
+    // NPC mở Quân doanh: chọn chỗ hẹn như Bí Cảnh; số truyền cho sự kiện là thứ tự phó bản trong file (KiemTheMobile#396). NPC trong phó bản đưa ra ngoài: chỉ là Xa Phu, chọn đích là chỗ
+    // server vốn đưa ra, không có thì đích đầu tiên.
+    if (data.military_camp_def) {
+        auto& def = *data.military_camp_def;
+        for (const auto& n : npcs) {
+            const auto map = data.maps.find(n.map);
+            if (map == data.maps.end() || map->second.copy_scene || (def.gate_map && std::pair(def.gate_map, def.gate_npc) <= std::pair(n.map, n.npc))) continue;
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (text == sources.end()) continue;
+            const auto choices = travel::event_choices(text->second, n.map, globals, "MilitaryCamp_Begin");
+            const auto spots = data.npcs(n.npc);
+            const auto spot = std::find_if(spots.begin(), spots.end(), [&](const auto& s) { return s.map == n.map; });
+            if (choices.size() != def.events.size() || spot == spots.end()) continue;
+            if (std::size_t i = 0; std::any_of(choices.begin(), choices.end(), [&](const auto& c) { return c.first != int(i++); })) continue;
+            def.gate_map = n.map;
+            def.gate_npc = n.npc;
+            def.gate = spot->at;
+            for (const auto& [event, choice] : choices) def.events[std::size_t(event)].selections = {choice};
+        }
+        for (const auto& n : data.camp_npcs) {
+            auto& event = def.events[n.event];
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (text == sources.end()) continue;
+            for (const auto& hop : travel::analyze(text->second, event.map, globals)) {
+                const auto to = data.maps.find(hop.to_map);
+                if (hop.price > 0 || hop.to_map == event.map || to == data.maps.end() || to->second.copy_scene || (!event.leave.empty() && hop.to_map != n.out)) continue;
+                event.leave_npc = n.npc;
+                event.leave_at = n.at;
+                event.leave = hop.selections;
+            }
+        }
+        if (!def.gate_map) {
+            std::cerr << "gamedata=WARN không đọc được NPC mở Quân doanh; coi như server không có\n";
+            data.military_camp_def.reset();
         }
     }
 
@@ -1893,6 +2085,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_xoyo(source, *data);
     load_mi_jing(source, *data);
     load_family_fuben(source, *data);
+    load_military_camp(source, *data);
     load_bai_hu_tang(source, *data);
     load_you_long(source, *data);
     load_song_jin(source, *data);
@@ -1905,6 +2098,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     if (data->bai_hu_def && data->bai_hu_def->doors.empty()) data->bai_hu_def.reset();
     if (data->emperor_tomb_def && data->emperor_tomb_def->doors.empty()) data->emperor_tomb_def.reset();
     if (data->family_fuben_def && !data->family_fuben_def->gate_map) data->family_fuben_def.reset();
+    if (data->military_camp_def && !data->military_camp_def->gate_map) data->military_camp_def.reset();
     load_shops(source, *data);
     load_values(source, *data);
     load_crafting(source, *data);
