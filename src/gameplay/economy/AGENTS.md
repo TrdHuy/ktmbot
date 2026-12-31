@@ -449,8 +449,9 @@ server mới là bên quyết định, bị từ chối thì theo luật này.
 
 **Log**: `reward=OPEN item= left= free=`, `reward=TOKEN item= points= today= limit=`, `reward=SKIP item= reason=slots|limit|refused` (chỉ ghi khi đổi).
 
-**Đọc từ server lúc chạy.** `random_box`: script có `Player.OpenRandomBox`, hộp tra theo `ItemValue`. Số ô như `ItemRandomBox.cs` tính cho một rương: số món
-`Type` 0 trong hộp, cộng `Stack` nhỏ nhất chia chính nó, trừ 1. `repute`: script gọi đúng một lần `Player.AddRetupeValue` và một lần `Player.RemoveItem`, điểm
+**Đọc từ server lúc chạy.** `random_box`: script có `Player.OpenRandomBox`, hộp tra theo `ItemValue`. Script không tự xóa rương, server xóa bên trong lời gọi
+đó, nên `services(consume)` coi nhánh gọi `Player.OpenRandomBox(player, item:GetID())` là nhánh dùng vật phẩm, như nhánh gọi `Player.RemoveItem`. Số ô như `ItemRandomBox.cs` tính cho một rương: số món
+`Type` 0 trong hộp, cộng `Stack` nhỏ nhất chia chính nó, trừ 1; ít nhất là 1. `repute`: script gọi đúng một lần `Player.AddRetupeValue` và một lần `Player.RemoveItem`, điểm
 là bảng theo cấp vật phẩm. Dạng khác thì để 0 và bot không dùng món đó. Không viết mã vật phẩm trong code.
 
 Tiêu chí xong: ca nạp dữ liệu với config thật (rương 335 cần 6 ô; lệnh bài 338, 339, 340 được 30, 60, 100 điểm, 5 món mỗi ngày), ca Crafter cho từng luật ở
