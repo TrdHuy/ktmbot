@@ -384,6 +384,7 @@ cần dùng, giá trị không phải số, hoặc loại không có trong bản
 | `build.join_faction` | Phái | Server từ chối vào hai lần | Phái bằng `faction` | Phái = 0 | Phái khác |
 | `build.potential`, `build.skills` | Builder hỏi lại điểm còn trước mỗi lần cộng | Server chỉ cho cộng số điểm còn | | Luôn luôn | |
 | `gift.claim` (KiemTheMobile#386) | Hỏi lại trang quà trong phiên | Server nhớ mốc đã nhận và từ chối | | Luôn luôn | |
+| `mail.claim` (KiemTheMobile#454) | Hỏi lại hộp thư trong phiên | Server nhớ thư đã nhận và từ chối | | Luôn luôn | |
 | `mount.toggle` | Đang cưỡi hay không (thẻ 54), mốc 15 giây về 0 | Không mất tài sản | | Luôn luôn (hết hiệu lực cùng phiên) | |
 | `b6.party`, `b6.clan` | Tổ đội, gia tộc hỏi lại trong phiên | Không | | Luôn luôn | |
 

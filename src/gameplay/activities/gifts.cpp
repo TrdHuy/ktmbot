@@ -295,5 +295,5 @@ std::optional<std::uint64_t> next_online_ms(int online_seconds, int claimed_step
     return best;
 }
 
-std::unique_ptr<Capability> make_gifts() { return std::make_unique<Gifts>(); }
+std::unique_ptr<Capability> make_gifts(std::shared_ptr<const contracts::GameData>) { return std::make_unique<Gifts>(); }
 } // namespace ktmbot::gameplay::activities

@@ -1,5 +1,6 @@
 #pragma once
 // Nhận quà hằng ngày (contract KiemTheMobile#386). Luật ở ../AGENTS.md, mục cùng tên.
+#include "../../../../libs/gametypes/src/contract/game_data.hpp"
 #include "../../../../libs/gametypes/src/contract/ports.hpp"
 #include <memory>
 #include <string_view>
@@ -28,5 +29,6 @@ struct OnlineStep { int step = 0; int seconds = 0; };
 
 // Người nhận quà. Không phải hoạt động, không xếp hạng, không đi đâu. tick chỉ được gọi khi không con nào khác bận; trả idle khi không có gì
 // để gửi. status().busy khi đang chờ trả lời một gói nhận quà; chết, bị đánh hay đổi map thì tick bỏ chờ ngay trong nhịp đó và trả idle.
-[[nodiscard]] std::unique_ptr<Capability> make_gifts();
+// data: giới hạn chồng của món, để tính số ô khi nhận thư (mail.hpp, KiemTheMobile#454); để trống thì không đụng tới thư.
+[[nodiscard]] std::unique_ptr<Capability> make_gifts(std::shared_ptr<const contracts::GameData> data = {});
 } // namespace ktmbot::gameplay::activities

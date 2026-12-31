@@ -11,6 +11,7 @@
   "army_recheck_ms": 3600000,
   "activity_train": true,
   "gift_claim": true,
+  "mail_claim": true,
   "activity_pirate": true,
   "pirate_max_per_day": 0,
   "pirate_unfit": "cancel",
