@@ -382,6 +382,8 @@ Tiêu chí xong: `tests/area_test.cpp` (CTest `module_gameplay_combat_area`), da
 - Quái được tính: `MonsterSpawn::ordinary` sai ở map đang đứng, hoặc trùm (trường 17 của `MonsterData` là 3) của mục tiêu có `areas`. Quái ải thường, Tinh Anh, Thủ Lĩnh không tính.
 - Một mình hay theo đội, thắng hay thua đều đo. Đòn của đồng đội không tính. Độc còn trừ máu sau khi bot chết không tính.
 - Đổi con, hoặc nghỉ quá 10 giây, thì đo đoạn mới. Đoạn chưa đủ `hunt_probe_ms` thì giữ số cũ. Phiên mới vẫn giữ số cũ.
+- Chưa có số nào mà trùm chết hoặc biến mất trước `hunt_probe_ms` thì lấy luôn trận đó. Ca thật QA 175, 01/01/2027: `kttea64852` hạ trùm Du Long trong 7 giây nên không
+  có số, và không vào được Tần Lăng (KiemTheMobile#397).
 
 Test: `tests/ground_test.cpp` (`module_gameplay_combat_ground`); mọi ải dễ của config thật: `tests/ground_real_config_test.cpp`.
 

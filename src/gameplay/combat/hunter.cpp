@@ -504,7 +504,14 @@ class BasicHunter final : public Hunter {
             if(!(goal_&&lent(*goal_)&&goal_->monster==code&&mob->second->number(17)==3)&&
                std::none_of(known.begin(),known.end(),[&](const auto& s){return s.map==map&&!s.ordinary;}))return;
         }
+        if(h.target!=boss_.actor())boss_gone(0,io);   // chốt đoạn của con trước rồi mới đo con mới
         boss_.hit(h.target,h.amount,io.now_ms,std::uint64_t(config_->integer("hunt_probe_ms")),KillClock::rest_ms);
+    }
+    // Dòng sát thương cuối có thể còn máu: server báo chết bằng 183 (máu 0) hoặc xóa quái, không phải lúc nào cũng gửi dòng về 0.
+    void boss_gone(int command,const GameIo& io){
+        if(boss_.actor()==0||!io.view.server_state)return;
+        const auto& monsters=io.view.server_state->population.monsters;const auto mob=monsters.find(boss_.actor());
+        if(mob==monsters.end()||!mob->second||(command==183&&mob->second->number(9)==0))boss_.ended();
     }
     std::int64_t config_hp(int map,int monster)const{
         for(const auto& s:data_->spawns(monster))if((map<=0||s.map==map)&&s.max_hp>0)return s.max_hp;
@@ -2068,6 +2075,7 @@ public:
             if(pending_){if(h.target==pending_->actor&&pending_->hit.ack())pending_->dealt+=h.amount;}
             else if(guard_.open&&h.target==guard_.open_actor)
                 if(auto& last=guard_.tries[guard_.open].back();!last.missed)last.damage+=double(h.amount);}
+        boss_gone(frame.command,io);
         earlier_.state(ev,io.now_ms);watch_casters(ev,io);watch_death(io);
         if(!refused_buffs_.empty()&&role_dead(io.view))refused_buffs_.clear();   // hồi sinh xong thì thử lại
         if(using Cue=ktmcore::session::CombatUpdate::Actor;ev.combat.steering&&ev.combat.steering->actor==Cue::monster){
