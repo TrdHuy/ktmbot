@@ -14,6 +14,8 @@ Danh sách hoạt động game, điều kiện tham gia từ config server, và 
 
 `contract/emperor_tomb.hpp`: hoạt động Tần Lăng, xem mục cùng tên.
 
+`contract/family_fuben.hpp`: hoạt động Vượt ải gia tộc, xem mục cùng tên.
+
 `contract/train.hpp`: hoạt động farm quái, xem mục dưới. Đã cài đặt ở `train.cpp`; bộ não chỉ chọn khi `contracts::fallback_activity.implemented` đúng.
 
 `contract/gifts.hpp`: người nhận quà hằng ngày, xem mục cùng tên. Đã cài đặt ở `gifts.cpp`.
@@ -633,7 +635,7 @@ mã đáp án thế nào; bật `lantern_random_answer` hoặc gặp câu lạ t
 
 ## Tần Lăng (contract KiemTheMobile#397)
 
-Hoạt động id `emperor_tomb`, mặc định bật (`activity_emperor_tomb`), đứng cuối `activity_order`. Hàm thuần ở `contract/emperor_tomb.hpp`.
+Hoạt động id `emperor_tomb`, mặc định bật (`activity_emperor_tomb`), đứng gần cuối `activity_order`. Hàm thuần ở `contract/emperor_tomb.hpp`.
 
 **Server làm gì** (`GameEvents/EmperorTomb/`, `KT_GameEvents/EmperorTomb.xml`, `KT_Activity/Activity.xml` mã 400 mở, 402 đóng; số chỉ để đối chiếu, bot đọc `GameData::emperor_tomb()`):
 
@@ -702,6 +704,78 @@ server thật: đủ số, có NPC vào, có lối ra, mọi chỗ đánh đi b�
 ### Để sau
 
 Tầng hai, ba; trùm; đổi Hòa Thị Bích; đi theo đội; nhiều bot chia nhau chỗ đánh.
+
+## Vượt ải gia tộc (contract KiemTheMobile#395)
+
+Chưa cài đặt. Hoạt động id `family_fuben`, mặc định bật (`activity_family_fuben`), đứng cuối `activity_order`. Hàm thuần ở `contract/family_fuben.hpp`. Lập gia tộc, xin vào, duyệt đơn là việc của
+`make_clan` (`social/AGENTS.md`, "Gia tộc và bang hội"); hoạt động này chỉ đọc thẻ 8 (gia tộc) và 39 (chức, 1 là tộc trưởng) của mình và người quanh mình.
+
+**Server làm gì** (`CopySceneEvents/Family/`, `KT_CopyScenes/FamilyFuBen.xml`; số chỉ để đối chiếu, bot đọc `GameData::family_fuben()`):
+
+- Tộc trưởng bấm Mã Xuyên Sơn. Cần ít nhất 5 người cùng gia tộc, cấp 80, còn lượt, đứng trong bán kính 1.500 quanh tộc trưởng, kể cả tộc trưởng. Mỗi người 2 lượt và mỗi gia tộc 2 lượt
+  một tuần. Không tốn gì. Ai đủ điều kiện đứng gần đều bị đưa vào.
+- Vào rồi 60 giây sau hai trùm mới ra, mỗi con 600.000 máu. Hạ cả hai thì có cổng đưa về chỗ báo danh. Tối đa 2 giờ.
+- Chết thì sống lại ở cửa vào, đầy máu, không mất gì. Muốn có kinh nghiệm phải còn sống trong 2.000 đơn vị quanh trùm lúc nó chết và ở cùng đội.
+- Từ cấp 100 mỗi trùm cho 1 kinh nghiệm (`MonsterDeadHelper.cs:323-335`).
+- **Dữ liệu cũ** (trước KiemTheMobile#460): giữa lối đi có cổng "Cửa trước" đẩy người quay lại bằng gói 161; trùm không rơi gì; lượt bị trừ trước khi vào. **Dữ liệu mới**: không còn cổng đó;
+  mỗi trùm rơi 4 Đồng Tiền Cổ riêng cho từng người; vào tới nơi mới trừ lượt. Bot chạy được với cả hai, không hỏi đang là bản nào.
+
+### Khi nào đi
+
+`ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
+
+1. Có `GameData::family_fuben()`; đã có giờ máy chủ; cấp từ `min_level` tới `family_fuben_max_level` (0 là không giới hạn); đã có gia tộc; không ở đội khác.
+2. `family_fuben_left` của tuần này; hôm nay hẹn hỏng chưa tới `kFamilyFubenMisses` lần.
+3. `family_fuben_fit` với `Hunter::boss_rate`, chưa đo thì `usual_rate`, `kFamilyFubenPeople` người, `family_fuben_kill_ms`. Chưa đo gì thì không đi.
+4. Đang giờ hẹn (`xoyo_meeting` với `family_fuben_party_*`), hoặc đã nhận hẹn.
+
+`meeting` như Bí Cảnh. Tắt thì `ready`, `meeting`, `busy` sai, trừ lượt đang chơi.
+
+### Một chuyến
+
+- **Gom người:** tới `gate`. `Squad::gather` với `family` là gia tộc của mình, cần 2 người: tổ đội chỉ để chia kinh nghiệm, không phải điều kiện vào. Đợi hết giờ hẹn mới mở, để ai ở xa cũng
+  kịp. Đếm người bằng những ai đang thấy quanh mình: cùng gia tộc, cùng map, đủ cấp, trong bán kính `kFamilyFubenRadius`.
+- **Mở:** hết giờ hẹn mà đủ `kFamilyFubenPeople` người thì tộc trưởng bấm `selections`. Người khác đứng chờ, tối đa thêm một `family_fuben_party_wait_ms`. Không đủ người, không thấy tộc trưởng,
+  NPC từ chối hay im lặng: hỏng một lần, rời đội, về làm việc khác. Không ai nhường quyền bấm được.
+- **Trong phó bản:** đánh trùm theo thứ tự trong file, mọi người cùng một con. `HuntGoal` với `special = true`, `party` là số người trong map, `areas` là chỗ của đúng con đó. Hai trùm cùng một
+  mã, nên một chỗ là xong khi: thấy trùm quanh chỗ đó chết; hoặc trùm đã phải ra mà mình đứng ở đó 10 giây không thấy con nào còn sống (người khác đã hạ).
+- **Nhặt đồ:** trùm chết thì tới chỗ nó chết, đứng ít nhất `kFamilyFubenLootMs` và tới khi `Looter::has_pending_drop` sai, tối đa 30 giây. Looter tự nhặt mọi món rơi cho mình, gồm Đồng Tiền Cổ.
+- **Bị cổng đẩy lại:** Mover đã hiểu gói 161 và tự tìm đường lại từ chỗ mới; hoạt động không làm gì thêm.
+- **Ra:** xong mọi trùm thì đi vào `exit`. Không có `exit`, hoặc đứng đó mà chưa được đưa ra, thì chờ. Server đưa ra là hết lượt, rời đội.
+- **Thua** (nhớ tới hết tuần): ngã quá `revive_per_hour`, hoặc đánh một trùm lâu hơn hai lần `family_fuben_kill_ms`. Không có đường ra giữa chừng: quá lâu thì cứ đánh tiếp; ngã quá nhiều thì
+  nằm chờ server đưa ra.
+- Tắt giữa lượt thì chơi hết lượt.
+
+`memory()` giữ: tuần, số lượt đã vào, đã thua chưa, ngày, số lần hẹn hỏng. Có số phiên bản ở đầu. Bot không hỏi NPC số lượt: NPC chỉ trả lời tộc trưởng, bằng câu chữ. Số lượt nhớ sai (đổi máy) thì
+NPC từ chối, tính là hẹn hỏng.
+
+### Log
+
+`family_fuben=SEEK until=`, `family_fuben=SQUAD size= near=`, `family_fuben=DISBAND reason= near= misses=`, `family_fuben=REFUSED text=`, `family_fuben=ENTER round= size=`, `family_fuben=BOSS index= hp=`,
+`family_fuben=KILL index= seen=`, `family_fuben=DOWN count=`, `family_fuben=LOSE why=dead|slow`, `family_fuben=END killed= minutes= exp= coins= downs=`, `family_fuben=SKIP reason=` (khi lý do đổi),
+`family_fuben=WAIT reason=` (ở trong mà đứng yên).
+
+### Phải làm thêm
+
+- `load_family_fuben` ở `libs/gametypes`; `SquadGoal::family` ở `social/squad.cpp`; phần lập gia tộc, duyệt đơn ở `social/clan.cpp`.
+- Bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
+
+### Tiêu chí xong
+
+`tests/family_fuben_criteria_test.cpp` và phần `found_cases` của `social/tests/b6_criteria_test.cpp`, sau cờ `KTMBOT_FAMILY_FUBEN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+
+- Tắt thì không gửi gói nào và không giữ gì; chưa có gia tộc, quá cấp, hết lượt, chưa đo sức thì không đi, có lý do.
+- Chỉ tộc trưởng bấm; bốn người thì không bấm; NPC từ chối thì về làm việc khác và không thử quá hai lần một ngày.
+- Hạ trùm một, nhặt, trùm hai, nhặt, ra cổng; trùm đã bị người khác hạ thì không đứng chờ mãi.
+- Bị đẩy lại giữa đường thì đi tiếp. Chết thì hồi sinh đúng một lần rồi quay lại.
+- Khởi động lại trong phó bản thì chơi tiếp, không đếm thêm lượt.
+- Config server thật, cả bản trước và sau KiemTheMobile#460: đọc đủ, chỗ trùm và cổng ra đi bộ tới được.
+
+### Để sau
+
+- **Đổi 100 Đồng Tiền Cổ lấy thưởng ở Mã Xuyên Sơn.** Muốn đọc được từ dữ liệu phải thêm vào contract một loại dịch vụ mới (NPC đổi vật phẩm: món nộp, số lượng, món nhận, lựa chọn) và bộ đọc
+  script riêng. Trong khi mỗi tuần bot chỉ được 16 đồng, sớm nhất 7 tuần mới dùng tới. Bot giữ đồng trong túi, một ô chứa được 1.000.
+- Câu Hồn Ngọc gọi trùm (hơn 118 triệu máu một con); phó bản có cơ quan, hộ vệ.
 
 ## Contract dùng
 

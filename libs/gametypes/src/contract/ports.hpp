@@ -266,7 +266,8 @@ public:
 // map, at: chỗ hẹn. min_level, max_level: khoảng cấp nhận vào đội. need: số người ít nhất kể cả mình. until_ms: hết giờ gom người
 // (cùng đồng hồ với GameIo::now_ms).
 struct SquadGoal { int map = 0; contracts::Point at; int min_level = 0; int max_level = 0; int need = 2;
-                   std::uint64_t until_ms = 0; std::string why; };
+                   std::uint64_t until_ms = 0; std::string why;
+                   std::int64_t family = 0; };   // KiemTheMobile#395: khác 0 thì chỉ nhận người của gia tộc này (thẻ 8), như một điều kiện của "hợp"
 // Một thành viên theo server báo (50018, 50023 mỗi 5 giây). Khác map thì at, hp là -1.
 struct SquadMember { std::int64_t role = 0; int level = 0; int map = 0; contracts::Point at; std::int64_t hp = 0, hp_max = 0; };
 // members gồm cả mình. complete: đội do gather lập đã đủ need, và đã đủ 6 người hoặc đã tới until_ms.

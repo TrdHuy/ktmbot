@@ -530,6 +530,21 @@ struct EmperorTombDef {
     EmperorTombDoor exit;                                // NPC trong tầng đưa ra thành
 };
 
+// Contract Vượt ải gia tộc (KiemTheMobile#395): Config/KT_CopyScenes/FamilyFuBen.xml và NPC mở phó bản. Chỉ có khi mọi bước chỉ gồm trùm và cổng: có cơ
+// quan hay hộ vệ thì coi như server không có hoạt động này, vì bot chưa biết làm.
+struct FamilyFubenDef {
+    int min_level = 0, rounds_per_week = 0;              // MinLevel; MaxParticipatedTimesPerWeek: vừa là lượt của mỗi người, vừa là lượt của gia tộc
+    std::uint64_t prepare_ms = 0, duration_ms = 0;       // PrepareDuration: vào rồi chờ chừng này trùm mới ra; Duration
+    int map = 0;
+    Point enter;                                         // cũng là chỗ hồi sinh
+    int gate_map = 0, gate_npc = 0;                      // chỗ hẹn: map có mã nhỏ nhất (không phải phụ bản) có NPC gọi EventManager.FamilyFuBen_Begin
+    Point gate;
+    std::vector<int> selections;                         // các lựa chọn theo thứ tự hội thoại tới lời gọi đó; chỉ tộc trưởng thấy
+    std::vector<XoyoFoe> bosses;                         // trùm của mọi bước, đúng thứ tự trong file. Máu thật là hp + hp_per_level * số người trong phó bản
+    std::optional<Point> exit;                           // cổng đưa về chỗ báo danh (ToPosX, ToPosY là -1). Rỗng: chờ hết giờ server đưa ra
+    int coin = 0, coin_per_boss = 0;                     // FamilyCoinItemID; FamilyCoinPerBoss, dữ liệu trước KiemTheMobile#460 không có thì 0
+};
+
 // Contract Thi đấu môn phái (KiemTheMobile#391): Config/KT_Battle/Faction_Battle.xml (bỏ phần nằm trong chú thích) và lối báo danh.
 // Lối báo danh: NPC có script gọi Player.JoinFactionBattle(npc, player); selections là các lựa chọn theo thứ tự hội thoại tới lời gọi đó, faction là
 // môn phái của map NPC đứng (bảng map -> phái mà chính script đó dùng). NPC đứng ở map không có trong bảng thì không tính.
@@ -644,6 +659,8 @@ public:
     [[nodiscard]] virtual std::optional<FactionBattleDef> faction_battle() const { return {}; }
     // KiemTheMobile#397. Server không có EmperorTomb.xml, hoặc không đọc được giờ mở, NPC vào, NPC ra, thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::optional<EmperorTombDef> emperor_tomb() const { return {}; }
+    // KiemTheMobile#395. Server không có FamilyFuBen.xml, hoặc không đọc được NPC mở, thì rỗng, không phải lỗi nạp.
+    [[nodiscard]] virtual std::optional<FamilyFubenDef> family_fuben() const { return {}; }
     // KiemTheMobile#393. Server không có KnowledgeChallenge.xml, hoặc không có giờ mở, thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::optional<LanternDef> lantern() const { return {}; }
     // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.

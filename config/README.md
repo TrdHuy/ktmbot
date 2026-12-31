@@ -49,7 +49,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - `x-suggest: "skills"`: mã kỹ năng, dashboard hiện tên từ `SkillData.xml` (`combat_skills_file`).
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 180 khóa trong 24 nhóm, `x-version` 31 (mục "Tần Lăng" thêm 2 khóa; mục "Nhận thư có quà" thêm 1 khóa; mục "Đoán hoa đăng" thêm 2 khóa và một mục trong `activity_order`; mục "Mở rương, dùng lệnh bài" thêm 1 khóa; mục "Bạch Hổ Đường" thêm 2 khóa; mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 187 khóa trong 24 nhóm, `x-version` 32 (mục "Vượt ải gia tộc" thêm 7 khóa, một giá trị của `family_mode` và một mục trong `activity_order`; mục "Tần Lăng" thêm 2 khóa; mục "Nhận thư có quà" thêm 1 khóa; mục "Đoán hoa đăng" thêm 2 khóa và một mục trong `activity_order`; mục "Mở rương, dùng lệnh bài" thêm 1 khóa; mục "Bạch Hổ Đường" thêm 2 khóa; mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -359,6 +359,24 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm kh
 | `activity_faction_battle` | `true` | Bot đánh người chơi khác, chỉ trong trận. Phái chỉ có một người thì server hủy trận |
 
 Không thành khóa: ngày, giờ, cấp, map đọc từ config server; đi trước 5 phút, mã NPC nhận thưởng là số trong code.
+
+## Vượt ải gia tộc (KiemTheMobile#395, `x-version` 32)
+
+Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên; phần gia tộc ở `src/gameplay/social/AGENTS.md`. File ghi đè cũ không cần chuyển.
+
+| Khóa | Mặc định | Lý do |
+|---|---|---|
+| `activity_family_fuben` | `true` | Owner chốt 01/01/2027: làm và bật. Bot chưa đủ cấp, chưa có gia tộc hoặc chưa đủ sức thì tự bỏ qua |
+| `family_fuben_max_level` | `99` | Từ cấp 100 mỗi trùm chỉ cho 1 kinh nghiệm. Là khóa để người vận hành mở cho bot cấp cao đi lấy Đồng Tiền Cổ |
+| `family_fuben_kill_ms` | `600000` | Phó bản dài 2 giờ mà chỉ có hai trùm, nên mốc 2 phút của `hunt_max_kill_ms` quá chặt: sẽ đòi mỗi bot 1.000 máu mỗi giây |
+| `family_fuben_party_every_ms`, `_offset_ms`, `_wait_ms` | 4 giờ, lệch 50 phút, chờ 10 phút | Xen giữa các giờ hẹn Bí Cảnh |
+| `family_mode` | `found` (trước là `off`) | Bot tự lập gia tộc. `family_name` rỗng thì vẫn không làm gì, nên chưa điền tên là như cũ |
+| `family_member` | `[]` | Không duyệt ai cho tới khi người vận hành ghi tên |
+
+Để năm bot đi được: ở mức world hoặc nhóm, đặt cùng một `family_name`, và ghi tên cả nhóm vào `family_member`.
+
+Không thành khóa: cấp thấp nhất, lượt mỗi tuần, map, trùm, máu, cổng, NPC đọc từ config server. 5 người và bán kính 1.500 chỉ có trong code C# của server nên là hằng số trong
+`contract/family_fuben.hpp`, có ghi nguồn.
 
 ## Tần Lăng (KiemTheMobile#397, `x-version` 31)
 

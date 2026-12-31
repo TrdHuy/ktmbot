@@ -100,7 +100,7 @@ cập nhật bởi 50018/50020 và 50023). Tọa độ < 0 là chưa biết.
 
 ### Gia tộc và bang hội (`make_clan`)
 
-Khóa: `family_mode`, `family_name`, `guild_mode`, `guild_name`, `social_retry_ms`, `reply_ms`. Mỗi lúc một ý định,
+Khóa: `family_mode`, `family_name`, `family_member`, `guild_mode`, `guild_name`, `social_retry_ms`, `reply_ms`. Mỗi lúc một ý định,
 ghi nhật ký trước khi gửi (`io.start`), thân gói do ktmcore dựng (`World::family`, `World::guild`, `core_adapter.hpp`).
 Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = tộc trưởng), 6 (bang), 38 (chức bang, 1 = bang chủ).
 
@@ -115,6 +115,15 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
      `family=APPLY id= name=`; `-1` (đã xin) cũng là đơn đang chờ; số âm khác thì `rejected`. Không trả lời trong
      `reply_ms`: `rejected` (như lời mời đội). Chưa được duyệt thì xin lại sau `social_retry_ms` (server bỏ đơn trùng).
   5. Thẻ 8 đổi thành mã đó (50122 hoặc RoleData phiên sau): log `family=JOINED id=`.
+- `family_mode = found` (KiemTheMobile#395, mặc định; `family_name` rỗng thì không làm gì): như `join`, thêm:
+  1. Tên không có trong danh sách của server, cấp ≥ 30, đã vào phái: gửi 50082 (`Family::create`). Trả lời `0`: `confirmed`, log `family=CREATE name=`. `-1` là tên đã có (bot khác vừa lập
+     trước): `rejected`, xin lại danh sách ngay rồi xin vào. Vì vậy nhiều bot cùng lập một tên cũng chỉ ra một gia tộc. Số âm khác: `rejected`, log
+     `family=SKIP reason=create-refused reply=`, một giờ sau mới thử lại. Server có thể trả số kèm dấu nháy đơn ở cuối.
+  2. Cấp 30 và 1 bạc chỉ có trong code server (`KT_TCPHandler_Family.cs:58-114`).
+- **Duyệt đơn** (KiemTheMobile#395), khi `family_mode` là `join` hoặc `found`, bot đang ở đúng gia tộc `family_name`, là tộc trưởng hoặc tộc phó (thẻ 39 là 1, 2), và còn tên trong
+  `family_member` chưa ở trong gia tộc: mở bảng gia tộc (50092), đồng ý từng đơn của người có tên (50090, `Family::manage(admit)`), mỗi lúc một ý định. Trả lời `200:role:...` là
+  `confirmed`, log `family=ADMIT role=`; server im lặng (đơn đã hủy, gia tộc đầy) là `rejected`. 5 phút hỏi lại bảng một lần. Mọi tên đã vào thì thôi hỏi. Đơn của người khác để nguyên,
+  không từ chối. Không cần 'mời': server không có gói mời vào gia tộc, người muốn vào phải tự xin.
 - `family_mode = leave`: có gia tộc và không phải tộc trưởng: mở bảng gia tộc (50092, `Family::open`), nhận bảng rồi
   gửi 50091 (`Family::manage(quit)`); `confirmed` khi thẻ 8 về 0, log `family=LEFT id=`. Tộc trưởng: không gửi gì,
   `family=SKIP reason=master`.
@@ -125,8 +134,8 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
 - `guild_mode = leave`: bot là tộc trưởng, có bang, không phải bang chủ (thẻ 38 khác 1): mở thông tin bang (50101) rồi
   gửi 50121 thân `guildID` (`Guild::request(quit)`); `confirmed` khi thẻ 6 về 0, log `guild=LEFT id=`. Bang chủ hoặc
   không phải tộc trưởng: không gửi gì, `guild=SKIP reason=`.
-- Cấm: 50082 (tạo gia tộc), 50086 (giải tán gia tộc), 50100 (tạo bang), 50112 (giải tán bang), 50084, 50089, 50090,
-  50103, 50104, 50117 (quản lý). Lỗi cổng gửi: `indeterminate`, không gửi lại; mất kết nối: như tổ đội thật.
+- Cấm: 50086 (giải tán gia tộc), 50100 (tạo bang), 50112 (giải tán bang), 50084, 50089, 50103, 50104, 50117 (quản lý). 50082 (tạo gia tộc) và 50090 (duyệt đơn) trước đây cũng cấm;
+  KiemTheMobile#395 cho phép đúng hai trường hợp ở trên, và chỉ gửi 50090 để đồng ý. Lỗi cổng gửi: `indeterminate`, không gửi lại; mất kết nối: như tổ đội thật.
 
 ### Tiêu chí xong (đạt, chạy ở mọi lần build)
 
@@ -141,6 +150,7 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
   đội trưởng đi xa thì đổi đích, đi ít thì không; khác map thì gọi `entry` đúng tham số và `go` tới điểm vào;
   `follow_cross_map = false` hoặc `entry` trả `nullopt` thì không theo, sau `social_retry_ms` thử lại; thấy thực thể
   thì dùng vị trí thực thể; thôi theo khi đang đi thì `cancel` một lần.
+- Lập gia tộc và duyệt đơn (KiemTheMobile#395, sau cờ `KTMBOT_FAMILY_FUBEN_CRITERIA`, PR cài đặt bỏ cờ): `found_cases`.
 - Gia tộc: xin danh sách, gửi đơn đúng mã của tên trong config, không gửi khi không có tên hoặc đang ở gia tộc khác,
   xin lại sau `social_retry_ms`, báo `JOINED` khi thẻ 8 đổi; rời khi là thành viên, không rời khi là tộc trưởng.
 - Bang: tộc trưởng nhận đúng lời chiêu mộ của `guild_name`, bỏ bang khác; không phải tộc trưởng thì không trả lời;
@@ -156,7 +166,8 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
 12, đội 34, đội trưởng 35: ktmcore đổi thẻ của RoleDataMini sang thẻ RoleData ở `src/session/remote.cpp`), lời mời 50016, bảng đội 50018/50023. Cách này chạy được khi bot ở khác worker, có người chơi thật lẫn vào, và
 không cần kênh dữ liệu mới giữa các phiên. Không chat.
 
-"Hợp" là cùng map với chỗ hẹn, cấp trong `min_level..max_level`, đang không ở đội nào (thẻ 34 < 0).
+"Hợp" là cùng map với chỗ hẹn, cấp trong `min_level..max_level`, đang không ở đội nào (thẻ 34 < 0). `SquadGoal::family` khác 0 (KiemTheMobile#395) thì còn phải cùng gia tộc đó (thẻ 8); người
+khác gia tộc không được mời, lời mời của họ không nhận.
 
 - **Ai làm đội trưởng:** chưa có đội, có lời mời của người đang thấy và hợp cấp thì nhận (50018). Không có lời mời: role ID của mình nhỏ
   nhất trong những người hợp đang thấy (và thấy ít nhất một người) thì lập đội ngay (50017). Không nhỏ nhất thì chờ

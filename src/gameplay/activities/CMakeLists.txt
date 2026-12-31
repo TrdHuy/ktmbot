@@ -145,3 +145,10 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_emperor_tomb COMMAND ktmbot-gameplay-emperor-tomb-test)
 endif()
+
+# Tiêu chí xong của contract Vượt ải gia tộc (KiemTheMobile#395, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_FAMILY_FUBEN_CRITERIA)
+  add_executable(ktmbot-gameplay-family-fuben-criteria-test tests/family_fuben_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-family-fuben-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_family_fuben_criteria COMMAND ktmbot-gameplay-family-fuben-criteria-test)
+endif()
