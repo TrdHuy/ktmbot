@@ -553,7 +553,7 @@ Tìm cờ lấy điểm; nhặt rương quanh lôi đài; xem hạng; mua đồ 
 
 ## Đoán hoa đăng (contract KiemTheMobile#393)
 
-Chưa cài đặt. Hoạt động id `lantern`, bật tắt bằng `activity_lantern`. Chỉ trả lời câu hỏi, không đánh ai, không tốn tiền hay vật phẩm.
+Hoạt động id `lantern`, bật tắt bằng `activity_lantern`. Chỉ trả lời câu hỏi, không đánh ai, không tốn tiền hay vật phẩm.
 
 ### Server làm gì
 
@@ -584,7 +584,7 @@ Log: `lantern=SKIP reason=` (khi lý do đổi), `lantern=GO map=`, `lantern=ASK
 
 ### Tiêu chí xong
 
-`tests/lantern_criteria_test.cpp` sau cờ `KTMBOT_LANTERN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả: tắt thì không gửi gói nào; chưa đủ `gap_ms`
+`tests/lantern_criteria_test.cpp`. `tests/lantern_test.cpp`, với cổng giả: tắt thì không gửi gói nào; chưa đủ `gap_ms`
 thì không bấm; NPC đổi chỗ thì đi theo; đủ số câu thì thôi và nhớ qua `memory()`; ba lần im lặng thì thôi; đáp án chọn không phụ thuộc vị trí hay mã.
 
 ### Để sau

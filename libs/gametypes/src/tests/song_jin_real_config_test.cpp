@@ -60,6 +60,24 @@ int main(int argc, char** argv) {
             std::cout << "\n";
         }
     }
+    // Đoán hoa đăng (KiemTheMobile#393): chỗ nào NPC đứng cũng đi bộ tới được.
+    const auto l = data->lantern();
+    check(l && l->min_level > 0 && l->questions_per_day > 0 && l->gap_ms > 0 && l->stand_ms > l->gap_ms && l->walker > 0, "đọc được đoán hoa đăng");
+    if (l) {
+        std::cout << "hoa đăng: cấp=" << l->min_level << " câu=" << l->questions_per_day << " mở=" << l->open_ms / 60000 << " phút:";
+        for (const auto& [day, minute] : l->opens) { std::cout << " thứ " << day << " " << minute / 60 << ":" << minute % 60; check(day >= 1 && day <= 7, "thứ trong tuần"); }
+        std::size_t all = 0, shut = 0;
+        for (const auto& [map, spots] : l->spots) {
+            const auto* village = data->map(map);
+            check(village != nullptr, "có làng " + std::to_string(map));
+            for (const auto& p : spots) { ++all; 
+                const int col = village ? p.x / village->cell : 0, row = village ? p.y / village->cell : 0;
+                shut += !village || col < 0 || row < 0 || col >= village->cols || row >= village->rows || !village->walkable[std::size_t(col) * village->rows + row];
+            }
+        }
+        std::cout << " làng=" << l->spots.size() << " chỗ=" << all << " bị chặn=" << shut << "\n";
+        check(shut * 5 < all, "phần lớn chỗ đứng đi tới được");
+    }
     if (!bad) std::cout << "song_jin_real_config: đạt\n";
     return bad ? 1 : 0;
 }

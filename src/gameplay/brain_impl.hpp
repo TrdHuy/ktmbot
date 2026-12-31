@@ -4,6 +4,7 @@
 // chỉ brain.cpp và tests/ của gameplay dùng.
 #include "contract/gameplay.hpp"
 #include "activities/contract/faction_battle.hpp"
+#include "activities/contract/lantern.hpp"
 #include "activities/contract/song_jin.hpp"
 #include "activities/contract/train.hpp"
 #include "activities/contract/xoyo.hpp"
@@ -42,6 +43,8 @@ struct Children {
     std::function<std::unique_ptr<Duelist>(std::shared_ptr<const contracts::GameData>,Mover&,Rider*)> duelist;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::SongJinPorts)> song_jin;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::FactionBattlePorts)> faction_battle;
+    // Đoán hoa đăng (KiemTheMobile#393), để trống thì dùng activities::make_lantern.
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::LanternPorts)> lantern;
     // Đội hạ trùm chính tuyến (KiemTheMobile#318): Squad riêng của chính tuyến, và chính tuyến (để trống thì dùng bản thật).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> main_squad;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> main_quest;
