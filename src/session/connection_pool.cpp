@@ -75,7 +75,7 @@ class Connection final : public contracts::GameConnection {
     std::optional<contracts::SessionEnd> ended_;
     mutable contracts::ConnectionMetrics metrics_;
     std::uint64_t next_state_trace_=0;std::string last_state_trace_;
-    std::uint64_t region_enter_at_=0;
+    std::uint64_t region_enter_at_=0,region_retry_at_=0;
     std::uint64_t polled_at_=0,stalled_ms_=0;     // lần poll trước; khoảng cách tới lần poll này
     bool deadline_forgiven_=false;                // đã bù hạn chờ của bước này cho lúc worker đứng
     // Do Pool::wait() ghi lại, poll() xử lý.
@@ -175,7 +175,7 @@ class Connection final : public contracts::GameConnection {
     void release_peer();
     void accumulate(){
         if(monitor_){previous_hb_sent_+=monitor_->heartbeats_sent();previous_hb_ack_+=monitor_->heartbeats_received();previous_frames_+=monitor_->frames_observed();}
-        region_enter_at_=0;revents_=0;
+        region_enter_at_=region_retry_at_=0;revents_=0;
         monitor_.reset();projection_.reset();receiver_.reset();release_peer();login_.reset();pending_.reset();buffered_.clear();discard_inbound();
         request_tracker_=proto::RequestTracker{};control_={};
     }
@@ -404,6 +404,7 @@ class Connection final : public contracts::GameConnection {
             if(!lease_ok()){end({stop_cause(),"bot dừng khi đổi map",0});return;}
             if(!peer_||!send_frame({124,{}})){end({contracts::SessionEndCause::bot_fault,"không gửi được 124 khi đổi map",0});return;}
             phase(Phase::region_sync,"portal-region-sync");
+            region_retry_at_=now+std::uint64_t(cfg_.connect_timeout_ms)/3;
             std::cout<<"b1-portal-region=ENTER_QUEUED role="<<role_<<" generation="
                      <<auth_generation_<<"\n"<<std::flush;
         }
@@ -414,6 +415,14 @@ class Connection final : public contracts::GameConnection {
             trace("phase","map-entered map=",snap.map," x=",snap.x," y=",snap.y," generation=",auth_generation_);
             if(hooks_.on_region_entered)hooks_.on_region_entered(full_identity());
             return;
+        }
+        // Server chỉ gửi gói đồng bộ cho người đã đứng trên lưới map. 124 tới trước lúc đó thì gói mất hẳn và chờ mãi không có:
+        // gửi lại 124 mỗi phần ba hạn, hạn của bước giữ nguyên (KiemTheMobile#455).
+        if(phase_==Phase::region_sync&&region_retry_at_&&now>=region_retry_at_&&now<=deadline_){
+            region_retry_at_=now+std::uint64_t(cfg_.connect_timeout_ms)/3;
+            if(!lease_ok()){end({stop_cause(),"bot dừng khi đổi map",0});return;}
+            if(!peer_||!send_frame({124,{}})){end({contracts::SessionEndCause::bot_fault,"không gửi được 124 khi đổi map",0});return;}
+            std::cout<<"b1-portal-region=ENTER_RETRY role="<<role_<<" generation="<<auth_generation_<<"\n"<<std::flush;
         }
         if(phase_==Phase::online){
             trace_state(now);

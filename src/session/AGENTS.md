@@ -100,6 +100,7 @@ Owner chốt 24/12/2026: một `GameConnection` đăng nhập đúng một lần
 | `tick()` online, `map_resync_required` mà `approve_region_entry` false (`:345-357`) | `suspend("server-map-transition-resync")` | Server đã gửi 123 thành công thì luôn `begin_region_entry`, gửi 106 (pha `connecting`, trạng thái `changing-map`), báo `on_map_change`. Như client `ServerMapConversion` (`PlayZone_Network.cs:599-614, 4210-4223`) |
 | 106 trong `region_play` bị từ chối (`:152-157`) | Ném lỗi → `suspend` | Chỉ lỗi giao thức thật (106 không đúng role) mới `end(bot_fault)`; không có duyệt của gameplay |
 | `region_sync` xong (`:336-339`) | Gọi `on_region_entered`, ai không `reload` thì `suspend("portal region sync lost authority")` | Về `online` trên cùng socket, cùng `auth_generation_`, rồi gọi `on_region_entered`. Không `suspend` |
+| `region_sync` chưa thấy gói đồng bộ (KiemTheMobile#455) | Chờ tới hạn rồi kết thúc | Gửi lại 124 mỗi phần ba `connect_timeout_ms`, log `b1-portal-region=ENTER_RETRY`; hạn của bước giữ nguyên |
 | Gửi 124 lỗi (`:330`), hàng đợi nhịp tim đầy (`:362`) | `suspend` | `end({bot_fault, ...})` |
 | Thiếu ACK nhịp tim 60 s (`:363`), quá hạn bước đăng nhập (`:366`), lỗi socket / không nối được (`on_network`, SDK) | `suspend` → đăng nhập lại | `end({network, ...})` |
 | Server đóng socket (EOF) | `suspend` | `end({server_closed, reason, server_code})`; `server_code` là mã của gói báo lỗi cuối server gửi trước khi đóng nếu có |
