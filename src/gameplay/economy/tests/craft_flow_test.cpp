@@ -25,7 +25,8 @@ static std::shared_ptr<Data> data(){
     for(auto [id,name,gene]:{std::tuple{1,"Khoáng",1},{6,"Vũ khí",0},{7,"Phòng cụ",0}}){c::LifeSkillDef x;x.id=id;x.name=name;x.gene=gene;d->life_skill_list.push_back(x);}
     for(int raw:{2204,2205}){c::ShopOffer o;o.map=6;o.npc=700;o.shop=o.tab=9;o.offer=raw;o.item=raw;o.price=50;o.currency="silver";d->offer_list.push_back(o);}
     c::ShopOffer coin;coin.map=6;coin.npc=700;coin.shop=coin.tab=9;coin.offer=1;coin.item=2204;coin.price=1;coin.currency="coin";d->offer_list.push_back(coin);
-    for(int box:{301,302,311}){c::NpcService v;v.kind=c::NpcServiceKind::consume;v.item=box;v.selections={1};d->service_list.push_back(v);}
+    item(335,1)->random_box={6,0,0};item(336,1)->random_box={1,2,0};item(338,1)->repute={30,2};item(339,1)->repute={60,0};
+    for(int box:{301,302,311,335,336}){c::NpcService v;v.kind=c::NpcServiceKind::consume;v.item=box;v.selections={1};d->service_list.push_back(v);}
     auto quest=[&](int id,int need){c::QuestDef q;q.id=id;q.kind=int(c::QuestKind::army);q.min_level=20;q.max_level=150;q.target=c::QuestTarget::crafting;q.target_count=2;q.target_items={{need,2}};d->quest_list[id]=q;};
     quest(7378,265);quest(7382,275);
     return d;
@@ -47,7 +48,7 @@ struct Bot {
     std::shared_ptr<Data> d;Buyer buyer;Clicks clicks;World w;std::unique_ptr<g::Crafter> crafter;
     std::map<int,int> bag;std::map<int,int> used;std::map<int,int> skills;
     I gather=0,make=0,silver=0,slots=60;
-    int per_day=2;bool uses=true;std::size_t seen=0,bought=0;std::string text;
+    int per_day=2,gives=0;I repute=0,faction=3;bool uses=true;std::size_t seen=0,bought=0;std::string text;
     explicit Bot(std::shared_ptr<Data> data_=data(),const std::string& extra=kOn):d(std::move(data_)),crafter(configured(e::make_crafter(d,{buyer,&clicks}),extra)){
         auto schema=s::build_schema({{"cs_spr_use_goods","int *int",{}},{"gift","int int int",{}},{"c2_g_lua_item_dialog","int int int int gift %text",{}}});
         check(bool(schema),"bảng gói thử");w.schema=*schema;
@@ -56,7 +57,7 @@ struct Bot {
         s::Object life;for(auto [id,lv]:skills)life.push_back({id,s::Value{s::Object{{1,n(id)},{2,n(lv)},{3,n(0)}}}});
         w.bind(6,100,100,50,1,1,0,slots,0,silver,life);stats();sync();w.now+=20000;frame(130);
     }
-    void stats(){auto& r=w.w().character.role;r.set(22,gather);r.set(23,make);r.set(7,silver);}
+    void stats(){auto& r=w.w().character.role;r.set(22,gather);r.set(23,make);r.set(7,silver);r.set(4,faction);}
     void sync(){
         std::vector<s::Object> rows;I db=1000;
         for(auto [id,k]:bag){
@@ -81,10 +82,13 @@ struct Bot {
                 const auto db=std::get<I>(std::get<s::List>((*m)[1].second.data)[0].data);const int id=int(item_of(db));
                 const auto* i=d->item(id);check(i,"dùng món có trong túi");
                 if(!uses)continue;
-                if(i->energy.gather+i->energy.make>0){
+                if(i->repute.points>0){
+                    if(i->repute.per_day&&used[id]>=i->repute.per_day)continue;
+                    ++used[id];repute+=i->repute.points;take(id);sync();frame(130);
+                }else if(i->energy.gather+i->energy.make>0){
                     if(i->energy.per_day&&used[id]>=per_day)continue;
                     ++used[id];take(id);gather+=i->energy.gather;make+=i->energy.make;stats();sync();frame(130);
-                }else if(i->opens.item){
+                }else if(i->opens.item||i->random_box.free_slots){
                     w.w().dialog.open({{5,0,ktmcore::protocol::ItemIdentity{id,db}},{-1,-2},{},false,{}});
                     ktmcore::session::WorldEvent ev;s::Object options{{-1,s::Value{std::string("Ta đồng ý")}},{-2,s::Value{std::string("Ta suy nghĩ đã")}}};
                     ev.dialog_row=s::Object{{1,n(5)},{2,n(id)},{3,n(db)},{5,s::Value{options}}};
@@ -94,7 +98,8 @@ struct Bot {
                 const auto m=s::decode_message(w.schema,"c2_g_lua_item_dialog",body,{1,2,3,4});check(bool(m),"gói chọn");
                 const int id=int(std::get<I>((*m)[1].second.data));I choice=0;for(auto& [k,v]:*m)if(k==4)choice=std::get<I>(v.data);
                 check(choice==-1,"mở rương bằng lựa chọn 1, gửi "+std::to_string(choice));
-                take(id);bag[d->item(id)->opens.item]+=d->item(id)->opens.count;sync();frame(130);frame(50033);
+                take(id);if(const auto* i=d->item(id);i->opens.item)bag[i->opens.item]+=i->opens.count;else if(gives)++bag[gives];
+                sync();frame(130);frame(50033);
             }else if(f.command==50058){
                 const int id=std::stoi(f.body);
                 for(const auto& r:d->recipe_list)if(r.id==id){
@@ -235,6 +240,46 @@ static void sell(){
     check(sold(kOn)==std::vector<std::string>{"17:2","17:3"},"đủ món 265: bán cả hai rương 301, giữ rương 311 và nguyên liệu");
     check(sold(R"("army_craft":false,"sell_free_slots":5)").empty(),"tắt army_craft: không bán rương");
 }
+// Lệnh bài, rương ngẫu nhiên (KiemTheMobile#438).
+static void reward(){
+    {   // Tắt army_craft vẫn làm. Lệnh bài trước, rương sau; rương ra lệnh bài thì dùng luôn.
+        Bot b(data(),R"("army_craft":false)");b.gives=339;b.bag={{335,2},{339,1}};b.enter();b.day(10*kDay);
+        check(b.spare()&&b.run()==c::TickResult::done,"làm hết việc: "+b.text);
+        check(b.bag.empty()&&b.repute==180&&b.w.count(160)==5&&b.w.count(50031)==2,"hết túi, đủ danh vọng");
+        check(b.text.find("reward=TOKEN item=339 points=60 today=1 limit=0")<b.text.find("reward=OPEN item=335 left=1"),"lệnh bài trước: "+b.text);
+        check(std::any_of(b.w.started.begin(),b.w.started.end(),[](const auto& x){return x.starts_with("economy.reward;")&&has(x,"item=335;before-count=2");}),"ghi ý định");
+        check(!b.spare(),"hết việc");
+    }
+    {   // Bạc: túi không có thêm món nào, rương mất là xong.
+        Bot b;b.bag={{335,1}};b.enter();b.idle();check(b.bag.empty()&&has(b.text,"reward=OPEN item=335 left=0"),"rương ra bạc");
+    }
+    {   // Server đòi 6 ô trống.
+        Bot b;b.slots=6;b.bag={{335,1}};b.enter();
+        check(!b.spare()&&b.w.sent.empty()&&has(b.text,"reward=SKIP item=335 reason=slots left=1 free=5"),"thiếu ô thì để đó: "+b.text);
+        const auto before=b.text.size();check(!b.spare()&&b.text.size()==before,"không ghi lặp");
+        b.slots=7;b.enter();check(b.spare(),"đủ ô thì mở");
+    }
+    {   // Trần mỗi ngày của lệnh bài và của rương, sang ngày làm tiếp.
+        Bot b;b.bag={{336,3},{338,3}};b.enter();b.day(10*kDay);b.idle();
+        check(b.bag[336]==1&&b.bag[338]==1&&b.w.count(160)==4&&has(b.text,"reward=SKIP item=338 reason=limit"),"dừng đúng trần: "+b.text);
+        b.used.clear();b.day(11*kDay);b.idle();check(b.bag.empty(),"hôm sau dùng nốt");
+    }
+    {   // Trần mỗi tuần.
+        auto d=data();d->item_list[336].random_box={1,0,1};
+        Bot b(d);b.bag={{336,2}};b.enter();b.day(10*kDay);b.idle();check(b.bag[336]==1,"một rương mỗi tuần");
+        b.day(13*kDay);b.idle();check(b.bag[336]==1,"cùng tuần: chưa mở");
+        b.day(14*kDay);b.idle();check(!b.bag.contains(336),"sang tuần: mở tiếp");
+    }
+    {   // Server không dùng: một lần rồi thôi tới hôm sau, không báo hỏng.
+        Bot b;b.uses=false;b.bag={{335,2},{338,1}};b.enter();b.day(10*kDay);b.idle();
+        check(b.w.count(160)==2&&!b.spare()&&has(b.text,"reward=SKIP item=335 reason=refused"),"mỗi món thử một lần: "+b.text);
+        b.uses=true;b.day(11*kDay);b.idle();check(b.bag.empty(),"hôm sau thử lại được");
+    }
+    {   // Chưa vào phái thì chưa dùng lệnh bài; tắt khóa thì để nguyên.
+        Bot b;b.faction=0;b.bag={{338,1}};b.enter();check(!b.spare(),"chưa vào phái");
+        Bot off(data(),kOn+R"(,"use_rewards":false)");off.bag={{335,1},{338,1}};off.enter();check(!off.spare()&&off.w.sent.empty(),"tắt use_rewards");
+    }
+}
 // army_craft tắt: đúng như trước. Không uống, không mở, không việc lúc rảnh; chế thì theo luật cũ, câu cũ.
 static void off(){
     for(const auto& extra:{std::string(),kOn+R"(,"craft_allow_cost":false)"}){
@@ -251,7 +296,7 @@ static void off(){
 int main(){
     int bad=0;
     for(auto [name,run]:{std::pair{"drink",&drink},{"daily",&daily},{"open",&open},{"stock",&stock},{"practice",&practice},{"refuse",&refuse},
-                         {"silver",&silver},{"no-exchange",&no_exchange},{"sell",&sell},{"off",&off}})
+                         {"silver",&silver},{"no-exchange",&no_exchange},{"sell",&sell},{"reward",&reward},{"off",&off}})
         try{run();std::cout<<"craft-flow "<<name<<"=PASS\n";}
         catch(const std::exception& x){++bad;std::cerr<<"craft-flow "<<name<<"=FAIL "<<x.what()<<"\n";}
     std::cout<<"craft-flow checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;

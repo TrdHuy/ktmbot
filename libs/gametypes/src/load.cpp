@@ -745,8 +745,29 @@ std::vector<std::pair<int, int>> item_scripts(const Data& data) {
 // Phần của danh mục vật phẩm chỉ dùng lúc nạp: thứ tự server nạp (ItemManager.TotalItem) và ListExtPram của từng món.
 struct ItemCatalog { std::vector<int> order; std::map<int, std::map<int, int>> ext; };
 
-// ItemDef::energy, ItemDef::opens từ script của vật phẩm (KiemTheMobile#331, item_use.hpp).
-void load_item_use(int id, std::string_view script, const ItemCatalog& catalog, Data& data) {
+// Rương ngẫu nhiên (KiemTheMobile#438, ItemRandomBox.cs). Thiếu file hoặc file sai thì rỗng, bot để rương trong túi.
+std::map<int, contracts::ItemRandomBox> load_random_boxes(Source& source, const Data& data) {
+    const std::string file = "Config/KT_Item/KT_ConfigRandomBox.xml";
+    if (!source.exists(file)) return {};
+    try {
+        std::map<int, contracts::ItemRandomBox> out;
+        const auto root = source.document(file);
+        for (const auto& box : root.children) {
+            if (box.name != "Boxs") continue;
+            // GetTotalSpaceNeedToTakeItem cho một rương: Stack nhỏ nhất chia chính nó, cộng số món Type 0, trừ 1. Không có món nào thì server không
+            // đòi ô, ở đây tính 1 vì 0 nghĩa là không mở được.
+            int items = 0;
+            bool known = true;
+            for (const auto& e : box.children)
+                if (e.name == "Items" && number(e, "Type") == 0) { ++items; known = known && data.item_defs.contains(number(e, "ItemID")); }
+            if (known) out[number(box, "IDBox")] = {std::max(items, 1), std::max(number_or(box, "LimitDay", 0), 0), std::max(number_or(box, "LimitWeek", 0), 0)};
+        }
+        return out;
+    } catch (const std::exception&) { return {}; }
+}
+
+// ItemDef::energy, ItemDef::opens từ script của vật phẩm (KiemTheMobile#331, item_use.hpp); random_box, repute (KiemTheMobile#438).
+void load_item_use(int id, std::string_view script, const ItemCatalog& catalog, const std::map<int, contracts::ItemRandomBox>& boxes, Data& data) {
     auto& item = data.item_defs.at(id);
     static const std::map<int, int> none;
     const auto found = catalog.ext.find(id);
@@ -755,6 +776,11 @@ void load_item_use(int id, std::string_view script, const ItemCatalog& catalog, 
         item.energy = {e->gather.of(item.level, ext), e->make.of(item.level, ext), e->per_day};
         if (item.energy.gather + item.energy.make <= 0) item.energy = {};
     }
+    if (const auto r = lua::repute(script)) {
+        item.repute = {r->points.of(item.level, ext), r->per_day};
+        if (item.repute.points <= 0) item.repute = {};
+    }
+    if (const auto box = boxes.find(int(item.value)); item.stack <= 1 && box != boxes.end() && lua::opens_random(script)) item.random_box = box->second;
     const auto o = lua::opens(script);
     if (!o) return;
     const auto at = [&](int index) { const auto it = ext.find(index); return it == ext.end() ? -1 : it->second; };   // GetExtParam: thiếu là -1
@@ -1080,10 +1106,11 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
     };
     for (const auto& n : npcs)
         for (const auto& a : actions(n.script, false)) add(a, n.script, n.npc, n.map, 0);
+    const auto boxes = load_random_boxes(source, data);
     for (const auto& [item, script] : items) {
         for (const auto& a : actions(script, true)) add(a, script, 0, 0, item);
         if (const auto file = index.find(script); file != index.end())
-            if (const auto text = sources.find(file->second); text != sources.end()) load_item_use(item, text->second, catalog, data);
+            if (const auto text = sources.find(file->second); text != sources.end()) load_item_use(item, text->second, catalog, boxes, data);
     }
 
     // Dịch chuyển bằng NPC (contract đi đường an toàn): nhánh player:ChangeScene theo map đặt NPC (travel.hpp). Mỗi
