@@ -60,7 +60,9 @@ class Reader {
     const Constants constants_;
     const std::string item_;
     std::map<std::string_view, Value> vars_;
-    bool bad_ = false, removes_ = false, counts_ = false, adds_ = false;
+    bool bad_ = false, removes_ = false, counts_ = false, adds_ = false, random_ = false;
+    Points repute_;
+    int reputes_ = 0;
     Energy energy_;
     std::optional<Opens> opens_;
     int finds_ = 0;
@@ -123,6 +125,20 @@ class Reader {
             else bad_ = true;
         }
     }
+    // Player.AddRetupeValue(player, loại, điểm): câu lệnh phải luôn chạy khi món được dùng. Dạng khác thì không nhận là lệnh bài.
+    void add_repute(const Tokens& t, bool sure) {
+        if (!mentions(t, "AddRetupeValue")) return;
+        ++reputes_;
+        const auto what = call(t, "AddRetupeValue", 2, 3);
+        const auto v = what ? value(*what) : std::nullopt;
+        if (!v || !sure) return;
+        if (v->k == Value::K::param) repute_.param = v->param;
+        else if (v->k == Value::K::listed) repute_.by_level = constants_.lists.at(v->list);
+    }
+    void open_random(const Tokens& t) {
+        for (std::size_t i = 0; i < t.size(); ++i)
+            if (const auto what = call(t, "OpenRandomBox", 1, 2, i); what && what->size() == 5 && texts(*what, 0, {item_, ":", "GetID", "(", ")"})) random_ = true;
+    }
     void remove_item(const Tokens& t) {
         for (std::size_t i = 0; i < t.size(); ++i)
             if (const auto what = call(t, "RemoveItem", 1, 2, i); what && what->size() == 5 && texts(*what, 0, {item_, ":", "GetID", "(", ")"})) removes_ = true;
@@ -157,7 +173,7 @@ class Reader {
     }
     void walk(const Block& block, bool sure, std::string_view guard, bool loop) {
         for (const auto& s : block) {
-            const auto touch = [&](const Tokens& t) { remove_item(t); add_item(t); if (mentions(t, "GetValueOfDailyRecore")) counts_ = true; };
+            const auto touch = [&](const Tokens& t) { remove_item(t); add_item(t); open_random(t); if (mentions(t, "GetValueOfDailyRecore")) counts_ = true; };
             if (loop && (mentions(s.tokens, "AddCurGatherPoint") || mentions(s.tokens, "AddMakePoint") || mentions(s.tokens, "AddItemLua"))) bad_ = true;
             touch(s.tokens);
             if (mentions(s.tokens, "FindItemID")) ++finds_;
@@ -171,7 +187,8 @@ class Reader {
                 else if (had != vars_.end() && !(v && v->k == had->second.k && v->param == had->second.param)) vars_.erase(had);
                 continue;
             }
-            if (s.type == Stmt::Type::simple) add_points(s.tokens, sure, guard);
+            if (s.type == Stmt::Type::simple) { add_points(s.tokens, sure, guard); add_repute(s.tokens, sure && !loop); }
+            else if (mentions(s.tokens, "AddRetupeValue")) ++reputes_;
             for (std::size_t k = 0; k < s.blocks.size(); ++k) {
                 std::string_view inner;
                 if (k < s.conds.size()) {
@@ -197,6 +214,11 @@ public:
         if (bad_ || !removes_ || (!some(energy_.gather) && !some(energy_.make)) || (counts_ && !energy_.per_day)) return std::nullopt;
         return energy_;
     }
+    [[nodiscard]] std::optional<Repute> repute() const {
+        if (bad_ || !removes_ || reputes_ != 1 || (repute_.param <= 0 && repute_.by_level.empty()) || (counts_ && !energy_.per_day)) return std::nullopt;
+        return Repute{repute_, energy_.per_day};
+    }
+    [[nodiscard]] bool opens_random() const { return random_; }
     [[nodiscard]] std::optional<Opens> opens() const { return bad_ || !removes_ || finds_ != 1 ? std::nullopt : opens_; }
 };
 } // namespace
@@ -216,5 +238,15 @@ std::optional<Opens> opens(std::string_view source) {
     const auto top = parse(source);
     const auto* f = top ? function(*top, "OnSelection") : nullptr;
     return f ? Reader(*top, *f).opens() : std::nullopt;
+}
+std::optional<Repute> repute(std::string_view source) {
+    const auto top = parse(source);
+    const auto* f = top ? function(*top, "OnUse") : nullptr;
+    return f ? Reader(*top, *f).repute() : std::nullopt;
+}
+bool opens_random(std::string_view source) {
+    const auto top = parse(source);
+    const auto* f = top ? function(*top, "OnSelection") : nullptr;
+    return f && Reader(*top, *f).opens_random();
 }
 } // namespace ktmbot::gamedata::lua

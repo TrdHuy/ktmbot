@@ -91,6 +91,49 @@ function OpenChess:OnSelection(scene, item, player, selectionID, otherParams)
 end
 )";
 
+// Item/Common/LenhBaiThiDauMonPhai.lua và RandomBox.lua (KiemTheMobile#438).
+static const std::string kToken = R"(local ADD_SHENGWANG = {30, 60, 100}
+local USED_LIMIT	= 5 ;
+local L = Scripts[200018]
+function L:OnUse(scene, item, player, otherParams)
+	local nLevel = item:GetItemLevel()
+	if (nLevel < 1 or nLevel > 3) then
+		return;
+	end
+	if player:GetFactionID()==0 then
+		return;
+	end
+	local GetValue = Player.GetValueOfDailyRecore(player,item:GetItemID())
+	if (GetValue >= USED_LIMIT) then -- một ngày
+		return;
+	end
+	if(GetValue==-1) then
+		GetValue = 0;
+	end
+	Player.SetValueOfDailyRecore(player,item:GetItemID(),GetValue+1)
+	local CAMP = 300 + player:GetFactionID();
+	local POINT = ADD_SHENGWANG[nLevel];
+	Player.AddRetupeValue(player,CAMP,POINT)
+	Player.RemoveItem(player,item:GetID())
+	for key,value in pairs(Global_CAMP) do
+		if CAMP == key then
+			player:AddNotification("Hôm nay đã dùng "..(GetValue+1))
+		end
+	end
+end
+)";
+static const std::string kRandom = R"(local R = Scripts[200060]
+function R:OnUse(scene, item, player, otherParams)
+end
+function R:OnSelection(scene, item, player, selectionID, otherParams)
+    if selectionID == 1 then
+        Player.OpenRandomBox(player, item:GetID())
+        GUI.CloseDialog(player)
+		return
+	end
+end
+)";
+
 int main() {
     auto e = lua::energy(kDaily);
     check(e && e->per_day == 15 && e->gather.of(1, {}) == 500 && e->gather.of(4, {}) == 5000 && e->make.of(1, {}) == 0, "bảng theo cấp kèm trần mỗi ngày");
@@ -116,6 +159,15 @@ int main() {
     check(!lua::opens(change(kBox, "ItemFind, Number,Series", "ItemFind, 10,Series")), "số lượng viết thẳng trong script");
     check(!lua::opens(change(kBox, "Player.RemoveItem(player, item:GetID())", "")), "mở mà không mất rương");
     check(!lua::opens(kParam) && !lua::opens(kDaily), "bình không phải rương");
+    const auto r = lua::repute(kToken);
+    check(r && r->per_day == 5 && r->points.of(1, {}) == 30 && r->points.of(3, {}) == 100, "lệnh bài: điểm theo cấp, trần mỗi ngày");
+    check(!lua::energy(kToken) && !lua::repute(kDaily) && !lua::repute(kRandom), "lệnh bài không phải bình, bình không phải lệnh bài");
+    check(!lua::repute(change(kToken, "Player.RemoveItem(player,item:GetID())", "")), "lệnh bài không mất món");
+    check(!lua::repute(change(kToken, "Player.AddRetupeValue(player,CAMP,POINT)", "Player.AddRetupeValue(player,CAMP,POINT) Player.AddRetupeValue(player,CAMP,POINT)")), "cộng danh vọng hai lần");
+    check(!lua::repute(change(kToken, "Player.AddRetupeValue(player,CAMP,POINT)", "if CAMP > 1 then Player.AddRetupeValue(player,CAMP,POINT) end")), "danh vọng trong điều kiện lạ");
+    check(!lua::repute(change(kToken, "(GetValue >= USED_LIMIT)", "(GetValue >= Limit())")), "lệnh bài có trần không đọc được");
+    check(lua::opens_random(kRandom) && !lua::opens_random(kBox), "rương ngẫu nhiên");
+    check(!lua::opens_random(change(kRandom, "item:GetID()", "123")), "mở món khác");
     if (!failures) std::cout << "gamedata-item-use-script=PASS\n";
     return failures ? 1 : 0;
 }

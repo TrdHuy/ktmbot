@@ -26,4 +26,11 @@ struct Opens { int genre = 0, detail = 0, particular = 0, level = 0, count = 0; 
 // Từ :OnSelection. nullopt khi không đúng một lần Player.FindItemID và một lần Player.AddItemLua của món đó.
 [[nodiscard]] std::optional<Opens> opens(std::string_view source);
 
+// Lệnh bài (KiemTheMobile#438), từ :OnUse. nullopt khi không đúng một lần Player.AddRetupeValue với điểm đọc được, món không mất, hoặc trần mỗi
+// ngày không đọc được.
+struct Repute { Points points; int per_day = 0; };
+[[nodiscard]] std::optional<Repute> repute(std::string_view source);
+// :OnSelection mở rương ngẫu nhiên của chính món đó: Player.OpenRandomBox(player, item:GetID()).
+[[nodiscard]] bool opens_random(std::string_view source);
+
 } // namespace ktmbot::gamedata::lua

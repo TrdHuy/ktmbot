@@ -130,6 +130,8 @@ int main() {
         {"đã uống bình", "economy.drink", "item=128;before-count=3;gather=0;make=5", {.bag = {food}}, P::confirmed},
         {"chưa uống bình", "economy.drink", "item=128;before-count=2;gather=0;make=5", {.bag = {food}}, P::rejected},
         {"đã mở rương", "economy.open", "item=301;before-count=1;got=265;got-before=0", {.bag = {{50, 265, 10}}}, P::confirmed},
+        {"đã dùng quà, không kiểm món nhận được", "economy.reward", "item=335;before-count=2", {.bag = {{50, 335, 1}}}, P::confirmed},
+        {"chưa dùng quà", "economy.reward", "item=335;before-count=1", {.bag = {{50, 335, 1}}}, P::rejected},
         {"chưa mở rương", "economy.open", "item=301;before-count=1;got=265;got-before=0", {.bag = {{50, 301, 1}}}, P::rejected},
         {"nhận quà: hỏi lại trang, không treo", "gift.claim", "page=541;id=1", {}, P::rejected},
         // Nhiệm vụ
