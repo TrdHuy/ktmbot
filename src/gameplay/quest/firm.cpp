@@ -127,6 +127,8 @@ class Firm final : public DailyQuest {
         };
         if(!in_level_band(q,io))return {Step::cancel,"cấp ngoài khoảng "+std::to_string(q.min_level)+"-"+std::to_string(q.max_level)+" của nhiệm vụ"};
         if(!job_.broken.empty())return {Step::cancel,job_.broken};
+        // Xét trước khi đếm món: có thư rồi thì trong thành server cũng không cho trả.
+        if(firm_battle_delivery(q))return {Step::cancel,"phải giao trong chiến trường Tống Kim, bot chưa làm được"};
         if(handed(q)&&item<=0)return {Step::cancel,"nhiệm vụ cần đúng một món mục tiêu"};
         // Server còn đếm lại túi lúc trả, nên tiến độ đủ mà túi thiếu thì vẫn phải kiếm thêm.
         if(handed(q)?have>=q.target_count:complete(q,*a))return turnin();
