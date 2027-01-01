@@ -218,7 +218,7 @@ class FamilyFuben final : public Activity {
         return stuck("xong mọi trùm, đứng ở cổng ra chờ server đưa ra");
     }
     TickResult fallen(GameIo& io) {
-        if (moving_) { ports_.mover.cancel(); moving_ = false; }
+        if (moving_) { ports_.mover.cancel(); if (const auto r = drive_mover(io); moving_ || failed_) return r; }   // lệnh đi đóng xong mới bấm hồi sinh
         if (const auto r = rest(io); r != TickResult::idle) return r;
         while (!downs_.empty() && io.now_ms - downs_.front() >= kHourMs) downs_.pop_front();
         if (!config_->flag("revive") || std::int64_t(downs_.size()) > config_->integer("revive_per_hour")) {

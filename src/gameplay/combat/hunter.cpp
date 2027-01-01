@@ -482,6 +482,7 @@ class BasicHunter final : public Hunter {
         }
     }
     // ----- Bãi do người gọi đưa (#387, AGENTS.md mục "Đánh trong phụ bản") -----
+    bool handed_=false;   // lúc nhận mục tiêu, Mover còn đang đi theo lệnh của người gọi
     static bool lent(const HuntGoal& goal){return !goal.areas.empty();}
     static bool same_areas(const std::vector<contracts::SpawnArea>& a,const std::vector<contracts::SpawnArea>& b){
         return std::equal(a.begin(),a.end(),b.begin(),b.end(),[](const auto& x,const auto& y){
@@ -1653,6 +1654,7 @@ public:
                           int(config_->integer("hunt_kill_slack_percent"))},order);
     }
     bool hunt(const HuntGoal& goal)override{
+        handed_=!moving_&&mover_.status().busy;
         if(failed_||goal.monster<=0)return false;
         if(goal_&&goal_->monster==goal.monster&&goal_->map==goal.map&&goal_->why==goal.why&&goal_->area==goal.area&&goal_->elite==goal.elite&&
            goal_->actor==goal.actor&&with_party(*goal_)==with_party(goal)&&lent(*goal_)==lent(goal)){
@@ -1737,6 +1739,13 @@ public:
         }
         if(buff_)return tick_buff(io);
         if(pending_)return tick_pending(io);
+        // Người gọi vừa cho đi tới đây bằng chính Mover này: lệnh đi còn chờ server thì đóng xong mới ra đòn, nhật ký chỉ giữ một ý định (#396).
+        if(handed_&&(moving_||!mover_.status().busy))handed_=false;
+        if(handed_&&goal_){
+            mover_.cancel();
+            if(mover_.tick(io)==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
+            return TickResult::working;
+        }
         if(const auto r=review_fight(io))return *r;
         if(!moving_)if(const auto r=review_misses(io))return *r;
         // Đang đi tới quái: mỗi nhịp quyết định xem lại quái như client đuổi mục tiêu (KTLeaderMovingManager.cs:50-107):
