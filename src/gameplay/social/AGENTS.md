@@ -292,12 +292,17 @@ Bot không biết ai là người, và không có cách nào để biết. Vì v
 
 ### Hiểu câu nhờ
 
-Một luật chữ cho mọi câu (`help_read`), nghe ở năm kênh: thế giới, bang, gia tộc, lân cận, mật. Bỏ câu của chính mình và câu tên người gửi rỗng (của server). Có dấu, không dấu, chữ hoa đều như nhau.
+Một luật chữ cho mọi câu (`help_read`), nghe ở năm kênh: thế giới, bang, gia tộc, lân cận, mật. Bỏ câu của chính mình và câu tên người gửi rỗng (của server). Chữ hoa, chữ thường như nhau.
+
+Câu có dấu thì so có dấu với bảng loại trừ, nên "tới giúp", "chỗ mình giúp", "bản đồ" không bị hiểu thành "tôi giúp", "mình giúp", "bán đồ". Câu không dấu mà mơ hồ thì **nhận**: nhận nhầm chỉ tốn một
+chuyến đi, bỏ sót thì người chơi không được giúp.
 
 | Nhận | Không nhận |
 |---|---|
-| "giúp mình với", "giup em voi" | "không cần giúp nữa", "xong rồi, cảm ơn" |
-| "ai rảnh giúp mình con boss này" | "ai cần giúp thì gọi mình" |
+| "giúp mình với", "giup em voi" | "không cần giúp nữa", "cảm ơn đã giúp mình" |
+| "tới chỗ mình giúp với", "toi giup minh voi" | "ai giúp gì không" |
+| "ai rảnh giúp mình con boss này" | "ai cần giúp thì gọi mình", "để mình giúp" |
+| "giúp mình ở bản đồ Phục Ngưu Sơn" | "bán đồ giúp mình" |
 | "cứu với, bị quái vây" | "giúp mình ít bạc" |
 | "cần giúp 2 người cấp 60 [vị trí]" | "ai đi Tiêu Dao Cốc không" |
 

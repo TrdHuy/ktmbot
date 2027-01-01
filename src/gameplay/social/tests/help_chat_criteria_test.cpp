@@ -29,15 +29,30 @@ static void ask() {
 static void fold() {
     check(s::fold_text("  Giúp MÌNH với, Đại  hiệp ơi!!! ") == "giup minh voi dai hiep oi", "bỏ dấu, dấu câu, hoa thường");
     check(s::fold_text("Giu\xCC\x81p") == "giup" && s::fold_text("").empty(), "dấu rời; rỗng");
+    check(s::word_text(" GIÚP Đỡ, bản-đồ! ") == "giúp đỡ bản đồ" && s::word_text("Giu\xCC\x81p") == "giúp" && s::word_text("Giup Voi") == s::fold_text("Giup Voi"), "giữ dấu");
 }
 static void understand() {
-    for (const auto* t : {"giúp mình với", "giup minh voi", "GIÚP EM VỚI!!!", "Ai giúp mình đánh con boss này với", "cần giúp ở Phượng Tường", "bác nào rảnh giúp em một tay", "cứu với, bị quái vây",
-                          "nhờ giúp nhiệm vụ 342", "ai rảnh cứu mình cái", "anh em giúp tui với", "xin giúp đỡ", "help", "help me"})
+    // Câu thật, có dấu và không dấu. Câu không dấu mơ hồ thì nghiêng về nhận.
+    for (const auto* t : {
+        "giúp mình với", "giup minh voi", "GIÚP EM VỚI!!!", "Ai giúp mình đánh con boss này với", "cần giúp ở Phượng Tường", "bác nào rảnh giúp em một tay",
+        "cứu với, bị quái vây", "nhờ giúp nhiệm vụ 342", "ai rảnh cứu mình cái", "anh em giúp tui với", "xin giúp đỡ", "help", "help me", "tới giúp mình với",
+        "toi giup minh voi", "ai tới giúp em", "ai toi giup em", "ai tới giúp em với, bị vây rồi", "tới chỗ mình giúp với", "toi cho minh giup voi", "qua chỗ mình giúp cái",
+        "qua cho minh giup cai", "giúp mình ở bản đồ Phục Ngưu Sơn", "giup minh o ban do phuc nguu son", "trời mưa to, ai giúp mình với", "mùa này quái đông, giúp em với",
+        "mua nay quai dong giup em voi", "giúp mình ở chỗ bắc Phượng Tường", "giup minh cho bac phuong tuong", "xin bác giúp em với", "xin bac giup em voi",
+        "các bạn giúp mình với", "ban nao giup minh voi", "giúp mình với, cảm ơn nhiều", "giup em voi cam on a", "đánh không được rồi, giúp với",
+        "danh khong duoc roi giup voi", "mình cần giúp không ai tới à", "có ai giúp được không", "bị kẹt ở ải cần giúp với", "ai help mình với", "cuu em voi",
+        "giúp phát đi mấy bác"})
         check(s::help_read(t).has_value(), std::string("phải nhận: ") + t);
-    for (const auto* t : {"", "chào cả nhà", "ai đi Tiêu Dao Cốc không", "cần 2 người đi Tiêu Dao Cốc", "không cần giúp nữa", "xong rồi, cảm ơn đã giúp mình", "ai cần giúp thì gọi mình", "có ai cần giúp không",
-                          "để mình giúp cho", "giúp mình ít bạc", "cho bạc giúp em với", "giúp mình mua cái áo", "giupminh", "helper", "TieuLong ơi, mình tới giúp đây.",
-                          "TieuLong ơi, mình giúp được. Bạn bấm gửi vị trí vào kênh này nhé."})
+    for (const auto* t : {
+        "", "chào cả nhà", "ai đi Tiêu Dao Cốc không", "cần 2 người đi Tiêu Dao Cốc", "không cần giúp nữa", "khong can giup nua", "ko can giup dau",
+        "xong rồi, cảm ơn đã giúp mình", "xong roi cam on da giup minh", "cảm ơn bác giúp em nãy giờ", "cam on bac giup em nha", "ai cần giúp thì gọi mình",
+        "ai can giup thi goi minh", "ai cần giúp gọi mình", "có ai cần giúp không", "co ai can giup khong", "ai giúp gì không", "ai giup gi khong", "để mình giúp",
+        "de minh giup", "để mình giúp em", "de minh giup em", "để mình giúp cho", "tôi giúp cho", "toi giup cho", "giúp mình ít bạc", "giup minh it bac",
+        "cho bạc giúp em với", "xin bạc giúp em", "bán đồ giúp mình", "ban do giup minh", "giúp mình mua cái áo", "giup minh mua cai ao", "giupminh", "helper",
+        "TieuLong ơi, mình tới giúp đây.", "TieuLong ơi, mình giúp được. Bạn bấm gửi vị trí vào kênh này nhé."})
         check(!s::help_read(t), std::string("không được nhận: ") + t);
+    const std::string link = " <color=#3dfff9><link=\"GoTo_86_5000_3000\">[Phục Ngưu Sơn (250, 150)]</link></color>";
+    check(!s::help_read("giup minh it bac" + link) && s::help_read("toi giup minh voi" + link), "tên map có dấu không làm câu thành có dấu");
     const auto h = s::help_read("giúp mình với <color=#3dfff9><link=\"GoTo_86_5000_3000\">[Phục Ngưu Sơn (250, 150)]</link></color> cần 2 người cấp 60");
     check(h && h->people == 2 && h->level == 60 && h->place && h->place->map == 86, "số người, cấp, vị trí");
     const auto plain = s::help_read("giúp mình với");

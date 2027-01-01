@@ -26,17 +26,33 @@ inline constexpr std::uint64_t kHelpOpenMs = 90000;         // lời nhờ để
 //   "Nhờ giúp: hạ Hắc Hùng cấp 65, 800.000 máu, cần thêm 4 người. Mình ở @GOTO_86_5000_3000, chờ tới 14:25. Tới nơi mình mời vào đội."
 [[nodiscard]] std::string help_ask_text(const HelpAsk& ask, int leave_minute);
 
-// Câu này có phải lời nhờ giúp không. Một luật cho cả câu của bot lẫn câu người chơi tự gõ. Bỏ thẻ <...> rồi xét trên fold_text, so nguyên từ, theo thứ tự:
+// Chữ thường, giữ dấu (dấu rời ghép lại thành dạng dựng sẵn), phần còn lại như fold_text. word_text(t) == fold_text(t) nghĩa là câu không có dấu nào.
+[[nodiscard]] std::string word_text(const std::string& text);
+
+// Câu này có phải lời nhờ giúp không. Một luật cho cả câu của bot lẫn câu người chơi tự gõ. Nhận nhầm chỉ tốn một chuyến đi, bỏ sót thì người chơi không được giúp, nên chỗ
+// nào mơ hồ thì nhận. Bỏ nguyên khúc <link ...>...</link> (tên map do server điền luôn có dấu) và mọi thẻ <...> khác, rồi so nguyên từ, theo thứ tự:
 //  1. Câu nhận lời (help_answer_read) hoặc câu rao (shout_read): không.
-//  2. Có một trong kHelpNot: không. Đó là câu từ chối, cảm ơn, mời giúp người khác, xin tiền, mua bán.
-//  3. Có một trong kHelpYes: có.
+//  2. Có một trong kHelpNot, hoặc mở đầu bằng một trong kHelpNotFirst: không. Câu có dấu thì so word_text với hai bảng này, để "tới giúp", "chỗ mình giúp", "bản đồ", "mưa" không bị
+//     coi là "tôi giúp", "mình giúp", "bán đồ", "mua".
+//     Câu không có dấu nào thì so với kHelpNotPlain, kHelpNotPlainFirst: chỉ gồm cụm mà bỏ dấu rồi vẫn khó hiểu nhầm.
+//  3. Có một trong kHelpYes trên fold_text: có.
 //  4. Còn lại: không.
 // people: số ở "N người", 1 tới 5; không có thì 0. level: số sau "cấp"; không có thì 0. place như place_read.
-inline constexpr const char* kHelpYes[] = {"giup minh", "giup em", "giup toi", "giup tui", "giup to", "giup voi", "giup do", "giup mot tay", "can giup", "nho giup", "ai giup",
-                                           "cuu minh", "cuu em", "cuu toi", "cuu tui", "cuu voi", "help"};
-inline constexpr const char* kHelpNot[] = {"khong can", "khoi can", "khoi giup", "het can", "xong roi", "duoc roi", "cam on", "thanks", "minh giup", "toi giup", "tui giup",
-                                           "ai can giup", "can giup gi", "can giup khong", "can giup thi", "xin bac", "it bac", "cho bac", "vay bac", "xin tien", "it tien",
-                                           "vay tien", "mua", "ban do", "mat khau"};
+inline constexpr const char* kHelpYes[] = {"giup minh", "giup em", "giup toi", "giup tui", "giup to", "giup voi", "giup do", "giup cai", "giup phat", "giup di", "giup gium", "giup mot tay",
+                                           "can giup", "nho giup", "ai giup", "cuu minh", "cuu em", "cuu toi", "cuu tui", "cuu voi", "help"};
+// Từ chối, cảm ơn vì đã được giúp; mời giúp người khác; xin tiền, mua bán.
+inline constexpr const char* kHelpNot[] = {"không cần giúp", "ko cần giúp", "không cần nữa", "khỏi cần", "khỏi giúp", "hết cần", "đã giúp", "giúp được rồi",
+                                           "để mình giúp", "để tôi giúp", "để tui giúp", "để tớ giúp", "để em giúp", "để anh giúp", "ai cần giúp", "ai cần help", "bạn cần giúp không",
+                                           "cần giúp gì", "cần giúp thì", "giúp gì không", "giúp gì ko",
+                                           "xin bạc", "ít bạc", "cho bạc", "vay bạc", "xin tiền", "ít tiền", "cho tiền", "vay tiền", "mua", "bán", "mật khẩu"};
+inline constexpr const char* kHelpNotFirst[] = {"cảm ơn", "cám ơn", "thanks"};
+// Không có ở đây vì bỏ dấu là thành câu nhờ thật: "toi giup" (tới giúp), "minh giup" (chỗ mình giúp), "ban" (bạn, bản), "mua" (mưa, mùa), "xin bac" (xin bác), "cho bac" (chỗ bắc),
+// "cho tien" (chỗ tiện), "ai can giup" (ải cần giúp).
+inline constexpr const char* kHelpNotPlain[] = {"khong can giup", "ko can giup", "khong can nua", "khoi can", "khoi giup", "het can", "da giup", "giup duoc roi",
+                                                "de minh giup", "de toi giup", "de tui giup", "de em giup", "de anh giup", "ai can giup khong", "ai can giup ko", "ai can giup goi",
+                                                "ai can help", "ban can giup khong", "can giup gi", "can giup thi", "giup gi khong", "giup gi ko",
+                                                "it bac", "xin tien", "it tien", "vay tien", "giup minh mua", "giup em mua", "giup toi mua", "mua giup", "ban do giup", "mat khau"};
+inline constexpr const char* kHelpNotPlainFirst[] = {"cam on", "thanks"};
 struct HelpWords { int people = 0; int level = 0; std::optional<HelpPlace> place; };
 [[nodiscard]] std::optional<HelpWords> help_read(const std::string& text);
 
