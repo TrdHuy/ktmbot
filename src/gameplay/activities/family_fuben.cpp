@@ -1,6 +1,7 @@
 // make_family_fuben: hoạt động Vượt ải gia tộc (KiemTheMobile#395, AGENTS.md mục "Vượt ải gia tộc"). Ba đoạn: chờ đủ điều kiện (blocked), hẹn nhau ở
 // Mã Xuyên Sơn (meet), hạ từng trùm rồi ra (play). Phần bấm NPC, đổi map, hồi sinh ở server_trip.hpp.
 #include "contract/family_fuben.hpp"
+#include "bag_tidy.hpp"
 #include "server_trip.hpp"
 #include <algorithm>
 #include <climits>
@@ -56,6 +57,8 @@ class FamilyFuben final : public Activity {
     std::uint64_t next_ = 0, reviewed_at_ = 0;
     std::optional<Run> run_;
     Outing outing_;
+    BagTidy tidy_;
+    int room_ = 0;                              // bag_slots()
     std::optional<std::uint64_t> skip_until_;   // giờ hẹn đã thôi (mốc hết giờ gom)
     std::deque<std::uint64_t> downs_;           // các lần ngã trong một giờ qua
     // ----- Trí nhớ -----
@@ -82,6 +85,8 @@ class FamilyFuben final : public Activity {
             if (p && who != io.view.session.role_id && family > 0 && p->number(8) == family && p->number(12) == role(io, 12)) f(*p);
     }
 
+    [[nodiscard]] static std::int64_t room(const GameIo& io) { return free_slots(*io.view.server_state); }
+
     // Vì sao chưa đi được; rỗng là đi được (AGENTS.md, "Khi nào đi"). Không gồm giờ hẹn.
     [[nodiscard]] std::string blocked(const GameIo& io) const {
         if (failed_) return reason_;
@@ -99,6 +104,8 @@ class FamilyFuben final : public Activity {
         if (misses_ >= kFamilyFubenMisses) return "hôm nay hẹn " + std::to_string(misses_) + " lần không vào được";
         if (rate() <= 0) return "chưa đo được sức đánh";
         if (!family_fuben_fit(*def_, rate(), kFamilyFubenPeople, ms("family_fuben_kill_ms"))) return "trùm Vượt ải quá sức";
+        // Đã hẹn rồi thì vẫn vào cho đủ người, nhặt thiếu còn hơn cả đội mất lượt.
+        if (!outing_.on && room(io) < kFamilyFubenBagFloor) return BagTidy::lacking(kFamilyFubenBagFloor);
         return {};
     }
     void fail(const std::string& why) { failed_ = true; reason_ = why; std::cout << "family_fuben=FAIL reason=" << why << "\n" << std::flush; }
@@ -365,6 +372,7 @@ public:
         if (run_ || trip_.moving()) return true;
         return blocked(io).empty() && (outing_.on || meeting_until(io.now_ms));
     }
+    [[nodiscard]] int bag_slots() const override { return room_; }
     [[nodiscard]] bool meeting(const GameIo& io) const override { return ready(io) && (run_ || trip_.moving() || config_->flag("activity_family_fuben")); }
     [[nodiscard]] CapabilityStatus status() const override {
         return {!failed_ && (run_ || trip_.moving() || trip_.pending() || moving_ || (hunting_ && ports_.hunter.status().busy) || ports_.squad.status().busy ||
@@ -405,7 +413,8 @@ public:
         if (outing_.on) return meet(io, outing_.until);
         if (ports_.squad.view(io).in_team) { reason_ = "chờ rời đội cũ"; (void)ports_.squad.tick(io); return TickResult::idle; }
         const auto until = meeting_until(io.now_ms);
-        if (!until) { reason_ = "chờ giờ hẹn"; return TickResult::idle; }
+        if (!until) { reason_ = "chờ giờ hẹn"; tidy_.reset(); return TickResult::idle; }
+        if (tidy_.wait(io.now_ms, room(io) >= kFamilyFubenBagRoom)) { reason_ = BagTidy::kWhy; return TickResult::idle; }
         return meet(io, *until);
     }
 
@@ -430,6 +439,7 @@ public:
             else if (!inside && run_) finish(io);
         }
         if (run_) {
+            room_ = 0;
             for (const auto& [gain, value] : ev.changes.gains) if (gain == ktmcore::state::Gain::experience && value > 0) run_->exp += value;
             if (inside) watch(ev, io);
             const bool down = role(io, 16) <= 0;
@@ -444,8 +454,10 @@ public:
         // Lý do chưa đi hiện trên dashboard cả khi hoạt động không được chọn.
         if (now < reviewed_at_) return;
         reviewed_at_ = now + ms("decision_ms");
+        room_ = 0;
         if (!config_->flag("activity_family_fuben")) return;
         const auto why = blocked(io);
+        if ((why.empty() || why == BagTidy::lacking(kFamilyFubenBagFloor)) && (outing_.on || meeting_until(now)) && room(io) < kFamilyFubenBagRoom) room_ = kFamilyFubenBagRoom;
         if (why != skipped_) {
             skipped_ = why;
             std::cout << "family_fuben=SKIP reason=" << (why.empty() ? "chờ giờ hẹn" : why) << "\n" << std::flush;   // hết bị chặn cũng ghi, để dashboard không giữ lý do cũ

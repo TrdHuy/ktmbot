@@ -2,6 +2,7 @@
 // chọn một trong các việc hồi sinh, đi ra (go_out), tránh trùm (flee), xuống tầng (descend), lên tầng (review, climb), đánh (farm). Mọi lần đổi map đều do
 // server đưa, ServerTrip trả lời; observe() thấy tầng đổi thì gọi new_floor().
 #include "contract/emperor_tomb.hpp"
+#include "bag_tidy.hpp"
 #include "map_order.hpp"
 #include "server_trip.hpp"
 #include <algorithm>
@@ -92,6 +93,8 @@ class EmperorTomb final : public Activity {
     std::map<int, Boss> bosses_;                // trùm đang thấy, chỗ thấy; chỉ ghi lại khi nó đã đi xa, để bãi đánh không đổi mỗi nhịp
     unsigned bosses_seen_ = 0;                  // tăng mỗi lần bosses_ đổi: đường và bãi phải tính lại
     std::optional<Run> run_;
+    BagTidy tidy_;
+    int room_ = 0;                              // bag_slots()
     // ----- Trí nhớ -----
     std::int64_t cycle_ = 0;                    // TombCycle::from của các số dưới; 0: chưa biết
     std::uint64_t used_ = 0;
@@ -108,6 +111,7 @@ class EmperorTomb final : public Activity {
     static std::int64_t role(const GameIo& io, int tag) { return ServerTrip::role(io, tag); }
     static int here(const GameIo& io) { return ServerTrip::here(io); }
     static contracts::Point position(const GameIo& io) { return ServerTrip::position(io); }
+    static std::int64_t room(const GameIo& io) { return free_slots(*io.view.server_state); }
     [[nodiscard]] double rate() const { const auto fresh = ports_.hunter.boss_rate(); return fresh > 0 ? fresh : told_; }
     [[nodiscard]] std::uint64_t left() const { return emperor_tomb_left(*def_, config_->integer("emperor_tomb_minutes"), used_); }
     [[nodiscard]] int floor_of(int map) const {     // -1: không phải Tần Lăng
@@ -155,6 +159,7 @@ class EmperorTomb final : public Activity {
         if (lost_ && *lost_ == ports_.hunter.power_mark(io)) return "đã thua, chờ mạnh lên hoặc lần mở sau";
         if (power_.lacking) return "thiếu bình hoặc thức ăn, hoặc còn điểm chưa cộng";
         if (io.now_ms < retry_at_) return retry_why_;
+        if (room(io) < kTombBagFloor) return BagTidy::lacking(kTombBagFloor);
         return {};
     }
 
@@ -291,6 +296,7 @@ class EmperorTomb final : public Activity {
         if (!power_.lacking) run_->lack_since.reset();
         else if (!run_->lack_since) run_->lack_since = io.now_ms;
         else if (io.now_ms >= *run_->lack_since + kLackMs) return "thiếu bình hoặc thức ăn, hoặc còn điểm chưa cộng";
+        if (!upstairs && room(io) < 1) return "túi đầy";
         if (run_->stuck_since && io.now_ms >= *run_->stuck_since + kStuckMs) {
             refused_ = true;                    // vào lại cũng đứng yên
             return stuck_.empty() ? "không đánh được" : stuck_;
@@ -680,6 +686,7 @@ public:
         return ActivityFocus{0, contracts::QuestTarget::kill_monster, 0, false, 0};
     }
     [[nodiscard]] bool ready(const GameIo& io) const override { return !failed_ && config_ && (run_ || trip_.moving() || blocked(io).empty()); }
+    [[nodiscard]] int bag_slots() const override { return room_; }
     [[nodiscard]] CapabilityStatus status() const override {
         return {!failed_ && (run_ || trip_.moving() || trip_.pending() || moving_ || (hunting_ && ports_.hunter.status().busy)), reason_};
     }
@@ -705,9 +712,11 @@ public:
             trip_.reset_talk();
             door_.reset();
             unseen_since_.reset();
+            tidy_.reset();
             return TickResult::idle;
         }
         if (auto why = blocked(io); !why.empty()) { reason_ = std::move(why); trip_.reset_talk(); door_.reset(); return TickResult::idle; }
+        if (!door_ && tidy_.wait(io.now_ms, room(io) >= kTombBagRoom)) { reason_ = BagTidy::kWhy; return TickResult::idle; }
         return approach(io);
     }
 
@@ -735,6 +744,8 @@ public:
         }
         if (const auto fresh = ports_.hunter.boss_rate(); fresh > 0 && !(run_ && run_->slow_since) && (!told_at_ || now - *told_at_ >= kTellMs)) { told_ = std::round(fresh); told_at_ = now; }
         if (run_) {
+            room_ = 0;
+            tidy_.reset();
             for (const auto& [gain, value] : ev.changes.gains) if (gain == ktmcore::state::Gain::experience && value > 0) run_->exp += value;
             const int normal = ports_.hunter.tally().normal;
             if (normal != run_->tally) {        // hạ xong một con: xét lại mã; tally đếm lại từ đầu khi đổi mục tiêu
@@ -753,8 +764,11 @@ public:
         // Lý do chưa đi hiện trên dashboard cả khi hoạt động không được chọn. Tắt thì im lặng.
         if (now < reviewed_at_) return;
         reviewed_at_ = now + ms("decision_ms");
+        room_ = 0;
         if (!config_->flag("activity_emperor_tomb")) { skipped_.clear(); return; }
         const auto why = blocked(io);
+        // Đủ mọi điều mà chưa tới lượt thì chưa đòi: việc khác đang chạy không phải bỏ dở để dọn túi.
+        if (why == BagTidy::lacking(kTombBagFloor) || (why.empty() && active_ && room(io) < kTombBagRoom)) room_ = kTombBagRoom;
         if (why != skipped_) {
             skipped_ = why;
             if (!why.empty()) std::cout << "emperor_tomb=SKIP reason=" << why << "\n" << std::flush;

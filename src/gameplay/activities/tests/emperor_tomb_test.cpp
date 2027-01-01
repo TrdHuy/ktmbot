@@ -99,7 +99,7 @@ struct Rig {
     explicit Rig(bool on = true, int map = kTown, I at = 100 * kDay + 19 * kHour, double rate = 1000) {
         receiver.context.active = true;
         receiver.world.bind({{1, {I(17)}}, {4, {I(3)}}, {5, {I(100)}}, {12, {I(map)}}, {13, {I(200)}}, {14, {I(200)}},
-                             {16, {I(100)}}, {17, {I(100)}}, {18, {I(100)}}, {20, {I(100)}}, {50, {I(20)}}});
+                             {16, {I(100)}}, {17, {I(100)}}, {18, {I(100)}}, {20, {I(100)}}, {25, {I(100)}}, {50, {I(20)}}});
         residents();
         hunter.rate = rate;
         act = a::make_emperor_tomb(realm(), {mover, hunter});
@@ -257,6 +257,16 @@ void nearest_door() {
     check(!r.ready() && r.reason().starts_with("không tới được NPC Tần Lăng"), "không tới được: việc khác làm trước");
     r.now += 300000;
     check(r.ready(), "lát sau thử lại");
+}
+void full_bag() {       // KiemTheMobile#490
+    { Rig r; r.receiver.world.character.role.set(25, I(4)); r.now += 5000; r.event(400);
+      check(!r.ready() && r.act->bag_slots() == 10 && r.log.has("SKIP reason=túi cần trống 5 ô"), "túi gần đầy: chưa vào, đòi dọn 10 ô"); }
+    { Rig r; r.receiver.world.character.role.set(25, I(7)); r.now += 5000; r.event(400); (void)r.tick();
+      check(r.act->bag_slots() == 10 && r.mover.goals.empty() && r.sent.empty(), "còn 7 ô: đợi dọn một lát");
+      (void)r.tick(20); check(!r.mover.goals.empty() || !r.sent.empty(), "không dọn thêm được: vẫn đi");
+      r.act->set_active(false); r.now += 5000; r.event(400); check(r.act->bag_slots() == 0, "chưa tới lượt: không đòi"); }
+    { Rig r; r.enter(); (void)r.tick(2); check(r.act->bag_slots() == 0, "ở trong: không đòi");
+      r.receiver.world.character.role.set(25, I(0)); (void)r.tick(2); check(r.log.has("OUT reason=túi đầy"), "túi hết ô ở tầng một: ra dọn"); }
 }
 void round() {
     Rig r;
@@ -511,7 +521,7 @@ void restart() {
 
 int main() {
     int bad = 0;
-    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"nearest-door", &nearest_door}, {"round", &round}, {"short-stay", &short_stay}, {"dead", &dead},
+    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"nearest-door", &nearest_door}, {"full-bag", &full_bag}, {"round", &round}, {"short-stay", &short_stay}, {"dead", &dead},
                              {"too-slow", &too_slow}, {"boss", &boss}, {"appointment", &appointment}, {"kicked", &kicked}, {"refused", &refused}, {"field-shut", &field_shut}, {"climbs", &climbs}, {"stays", &stays}, {"upstairs", &upstairs}, {"midnight", &midnight}, {"restart", &restart}})
         try { run(); std::cout << "emperor-tomb " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "emperor-tomb " << name << "=FAIL " << e.what() << "\n"; }

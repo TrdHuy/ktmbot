@@ -112,7 +112,7 @@ struct Rig {
     explicit Rig(bool on = true, int map = kTown, I rank = 1) {
         receiver.context.active = true;
         receiver.world.bind({{1, {I(17)}}, {4, {I(3)}}, {5, {I(80)}}, {8, {I(kFamily)}}, {39, {rank}}, {12, {I(map)}}, {13, {I(200)}}, {14, {I(200)}},
-                             {16, {I(100)}}, {17, {I(100)}}, {18, {I(100)}}, {20, {I(100)}}});
+                             {16, {I(100)}}, {17, {I(100)}}, {18, {I(100)}}, {20, {I(100)}}, {25, {I(100)}}});
         receiver.world.population.residents[kActor] = std::make_shared<ktmcore::state::Entity>(
             s::Object{{1, {I(kActor)}}, {2, {I(kNpc)}}, {5, {I(200)}}, {6, {I(200)}}});
         act = a::make_family_fuben(realm(), {mover, hunter, squad, looter});
@@ -225,6 +225,18 @@ void conditions() {
     { Rig r; r.receiver.world.character.role.set(8, I(0)); check(!r.ready(), "chưa có gia tộc"); }
     { Rig r; r.hunter.usual = 0; check(!r.ready(), "chưa đo sức"); r.hunter.boss = 200; check(r.ready(), "đủ sức"); r.hunter.usual = 9000; r.hunter.boss = 199; check(!r.ready(), "có số đo với trùm thì dùng số đó"); }
     { Rig r; r.receiver.world.team.bind(9, 40); check(!r.ready(), "đang ở đội khác"); }
+}
+void full_bag() {       // KiemTheMobile#490
+    { Rig r; r.receiver.world.character.role.set(25, I(3)); r.now += 5000; r.event(400);
+      check(!r.ready() && r.act->bag_slots() == 10 && r.log.has("SKIP reason=túi cần trống 4 ô"), "túi gần đầy: chưa đi, đòi dọn 10 ô"); }
+    { Rig r; r.receiver.world.character.role.set(25, I(6)); r.kin(4); r.now += 5000; r.event(400); (void)r.tick();
+      check(r.ready() && r.act->bag_slots() == 10 && r.squad.goals.empty() && r.mover.goals.empty(), "còn 6 ô: đợi dọn một lát");
+      (void)r.tick(20);
+      check(!r.squad.goals.empty(), "không dọn thêm được: vẫn đi");
+      r.receiver.world.character.role.set(25, I(1)); (void)r.tick(3);
+      check(!r.log.has("DISBAND"), "đã hẹn rồi mà túi đầy: vẫn vào cho đủ người"); }
+    { Rig r; r.now += 5000; r.event(400); check(r.act->bag_slots() == 0, "túi đủ ô: không đòi"); r.now += 600000; r.receiver.world.character.role.set(25, I(3)); r.event(400);
+      check(r.act->bag_slots() == 0, "chưa tới giờ hẹn: không đòi"); }
 }
 void few_people() {
     Rig r;
@@ -369,7 +381,7 @@ void restart() {
 
 int main() {
     int bad = 0;
-    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"few-people", &few_people}, {"member", &member}, {"refused", &refused}, {"round", &round},
+    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"full-bag", &full_bag}, {"few-people", &few_people}, {"member", &member}, {"refused", &refused}, {"round", &round},
                              {"lost", &lost}, {"refuses-hunt", &refuses_hunt}, {"restart", &restart}})
         try { run(); std::cout << "family-fuben " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "family-fuben " << name << "=FAIL " << e.what() << "\n"; }
