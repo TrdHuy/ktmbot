@@ -49,7 +49,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - `x-suggest: "skills"`: mã kỹ năng, dashboard hiện tên từ `SkillData.xml` (`combat_skills_file`).
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 199 khóa trong 24 nhóm, `x-version` 36 (mục "Rao tìm tổ đội" thêm 4 khóa; mục "Tranh đoạt lãnh thổ" thêm 1 khóa và một mục trong `activity_order`; mục "Quân doanh" thêm 5 khóa; mục "Thương Hội" thêm 1 khóa; mục "Vượt ải gia tộc" thêm 8 khóa, một giá trị của `family_mode` và một mục trong `activity_order`; mục "Tần Lăng" thêm 2 khóa; mục "Nhận thư có quà" thêm 1 khóa; mục "Đoán hoa đăng" thêm 2 khóa và một mục trong `activity_order`; mục "Mở rương, dùng lệnh bài" thêm 1 khóa; mục "Bạch Hổ Đường" thêm 2 khóa; mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 206 khóa trong 24 nhóm, `x-version` 37 (mục "Nhờ giúp, đi giúp qua chat" thêm 7 khóa; mục "Rao tìm tổ đội" thêm 4 khóa; mục "Tranh đoạt lãnh thổ" thêm 1 khóa và một mục trong `activity_order`; mục "Quân doanh" thêm 5 khóa; mục "Thương Hội" thêm 1 khóa; mục "Vượt ải gia tộc" thêm 8 khóa, một giá trị của `family_mode` và một mục trong `activity_order`; mục "Tần Lăng" thêm 2 khóa; mục "Nhận thư có quà" thêm 1 khóa; mục "Đoán hoa đăng" thêm 2 khóa và một mục trong `activity_order`; mục "Mở rương, dùng lệnh bài" thêm 1 khóa; mục "Bạch Hổ Đường" thêm 2 khóa; mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -370,6 +370,23 @@ Luật ở `src/gameplay/quest/AGENTS.md`, mục cùng tên. Chỉ thêm một k
 
 Không thành khóa: cấp, uy danh, số lượt mỗi tuần, mốc thưởng, nguồn của từng món đọc từ config server. Mức quá sức của con canh dùng lại `hunt_max_kill_ms`. Uy danh giữ lại khi đổi
 bạc là số lớn hơn giữa `mount_exchange_prestige_keep` và mức vào của server. Thời gian tạm thôi, thời gian chờ một món là số trong code (`contract/firm.hpp`).
+
+## Nhờ giúp, đi giúp qua chat (KiemTheMobile#468, `x-version` 37)
+
+Luật ở `src/gameplay/social/AGENTS.md` (câu chữ), `src/gameplay/activities/AGENTS.md` (đi giúp), `src/gameplay/quest/AGENTS.md` (nhờ giúp). Chỉ thêm khóa, file ghi đè cũ không cần chuyển.
+Cả bảy khóa ở nhóm `to_doi`.
+
+| Khóa | Mặc định | Lý do |
+|---|---|---|
+| `help_ask`, `help_go` | `true` | Bot có mặt để giúp người chơi |
+| `help_wait_ms` | 5 phút | Đủ để người ở cách vài map đi tới; lâu hơn là đứng không |
+| `help_people` | 2 | Người chơi thường không nói cần mấy người; nhiều hơn thì thành cả đám bot kéo tới |
+| `help_max_hops` | 3 | Khoảng 5 phút đi đường |
+| `help_max_ms` | 20 phút | Đủ hạ con 800.000 máu với năm bot, còn dư giờ để hái |
+| `help_per_person_hour` | 2 | Không ai giữ được bot làm của riêng |
+
+Không thành khóa: danh sách từ để hiểu câu nhờ, tổng bốn lần một giờ, một ngày không giúp lại người đã làm bot ngã: số và chữ trong `contract/help_chat.hpp`, `contract/help.hpp`.
+Mức quái quá sức dùng lại `route_danger_margin`.
 
 ## Rao tìm tổ đội (KiemTheMobile#467, `x-version` 36)
 

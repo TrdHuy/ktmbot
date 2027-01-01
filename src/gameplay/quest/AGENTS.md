@@ -549,13 +549,36 @@ Hết lượt: thôi tới tuần sau. NPC không mời nhận mà không ghi s�
   - Không có, hoặc hoạt động đó hết lượt hôm nay: hủy. Vừa vào game, chưa có giờ máy chủ thì chưa kết luận.
   - Chờ `kFirmPatienceMs` theo giờ máy chủ mà túi không thêm món nào: hủy.
 - **Nhận món từ NPC** (`get_item`): mở hội thoại NPC, server tự đưa món. Hai lần mở mà tiến độ không tăng: hủy. Nhiệm vụ nối sau nó đòi đúng món vừa nhận, nên trả được ngay.
-- **Hái** (`collect`): giao `Gatherer`. Con canh là quái không thường trên map đó có tầm tới điểm hái (`firm_guards`).
+- **Hái** (`collect`): giao `Gatherer`. Quá sức thì nhờ giúp trước khi hủy, xem "Nhờ giúp khi quá sức". Con canh là quái không thường trên map đó có tầm tới điểm hái (`firm_guards`).
   - `firm_gather` là `cancel`: hủy, không đi. `measure`: đi đánh một con để có số đo rồi xét lại.
   - Có con canh còn sống ở gần thì ngừng hái, hạ nó (`HuntGoal::special`), rồi hái tiếp. Mỗi lần có số đo mới đều xét lại.
   - Bot chết khi đang làm nhiệm vụ này, `Gatherer` bỏ cuộc, hoặc `kFirmGatherMs` không thêm món nào: hủy. Thua một lần là đổi hướng, không quay lại.
 - **Loại khác**, hoặc cấp ra ngoài khoảng của nhiệm vụ: hủy.
 
-Không tự lập đội để hái: bốn đội tự lập hiện có đều gắn với nhiệm vụ của chính nó. Không tính rơi món trong Tống Kim: trong trận bot không nhặt đồ.
+Không tính rơi món trong Tống Kim: trong trận bot không nhặt đồ.
+
+### Nhờ giúp khi quá sức (contract KiemTheMobile#468)
+
+Chỉ khi `help_ask` bật, có `Ports::desk` và `Ports::squad`. Thiếu một trong hai thì hủy như trước.
+
+**Việc đáng nhờ** là việc đủ cả bốn điều: bot đã đo sức mình; một mình không làm nổi; không nhờ thì phải hủy; thêm người thì làm được. Nay chỉ có nhiệm vụ hái có quái canh. Trùm chính tuyến và Hải
+Tặc đã có giờ hẹn và câu rao riêng nên không nhờ kiểu này. Nhiệm vụ nộp món mà không hoạt động nào của bot cho món đó (ví dụ cần Tiêu Dao Cốc độ khó cao) vẫn hủy, không nhờ.
+
+1. `firm_gather` ra `cancel` thì hỏi `firm_help`. Có giá trị thì đi tới gần điểm hái, đứng ngoài tầm tự đánh của con canh (`GameData::seek_range`), rồi mới nhờ.
+2. `desk.ask` với con canh nhiều máu nhất, `people - 1` người. Cùng lúc `squad.gather` tại chỗ: mọi cấp, `need = 2`, `radius` 1000, hết giờ sau `help_wait_ms`, không `title`.
+   Ai tới cũng mời, kể cả người không trả lời trên chat.
+3. Đủ người, hoặc hết giờ mà có ít nhất một người: làm luôn với số đang có. Không có ai: `stop_asking`, rời đội, hủy nhiệm vụ.
+4. **Hạ được** (`kill`): cả đội hạ con canh (`HuntGoal::special`, `party`), rồi mình hái. **Giữ chân** (không `kill`): chờ đồng đội đánh con canh rồi mình hái; con canh quay sang mình thì đánh trả,
+   hết bị đánh thì hái tiếp.
+5. **Thua một lần là đổi hướng:** mình ngã, mọi người đi hết, bị ngắt lúc hái 5 lần liền, hoặc `help_max_ms` không xong: rời đội, hủy. Mỗi nhiệm vụ chỉ nhờ một lần.
+6. Xong thì nói ở kênh đội "Cảm ơn mọi người, mình xong rồi." rồi rời đội, đi trả.
+
+`unfinished(io)` đúng từ lúc nhờ tới lúc rời đội, nên việc khác chờ; hẹn của chính mình thì được cắt ngang. `memory()` nhớ đã nhờ cho nhiệm vụ này chưa.
+
+Chưa kiểm trên server: con canh có bám người đang đánh nó, để người khác hái được hay không. Nếu không thì bước 4 "giữ chân" thua, và bot hủy như trước.
+
+Log: `firm=HELP task= people= kill=0|1`, `firm=HELPED task= came=`, `firm=CANCEL ... reason=nobody-came|help-failed`. Tiêu chí: `tests/firm_help_criteria_test.cpp`; PR cài đặt thêm vào
+`tests/firm_test.cpp` với cổng giả: không ai tới thì hủy đúng lúc; có người tới thì làm xong rồi rời đội; thua thì hủy, không nhờ lại; `help_ask` tắt thì như trước.
 
 ### Túi
 

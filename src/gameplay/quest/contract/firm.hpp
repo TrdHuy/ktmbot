@@ -26,6 +26,13 @@ enum class FirmGather {
 // rate: Hunter::boss_rate. collect_ms: thời gian một lần hái. respawn_ms 0 là không biết, không xét. Không có con canh thì luôn go.
 [[nodiscard]] FirmGather firm_gather(const std::vector<FirmGuard>& guards, std::int64_t collect_ms, double rate, std::uint64_t max_kill_ms);
 
+// Nhờ giúp nhiệm vụ hái quá sức (KiemTheMobile#468). people: cả đội cần mấy người, kể cả mình, coi ai cũng mạnh như mình. kill: hạ hết con canh rồi hái; không thì
+// đồng đội đánh giữ chân con canh để mình hái.
+struct FirmHelp { int people = 0; bool kill = false; };
+// nullopt: không cần nhờ (firm_gather một mình là go với max_kill_ms), hoặc chưa đo được sức. Có giá trị: số người nhỏ nhất từ 2 tới 6 để firm_gather(rate * people,
+// limit_ms) là go; không số nào được thì 6 người, kill sai. limit_ms: nửa khóa help_max_ms.
+[[nodiscard]] std::optional<FirmHelp> firm_help(const std::vector<FirmGuard>& guards, std::int64_t collect_ms, double rate, std::uint64_t max_kill_ms, std::uint64_t limit_ms);
+
 // Con canh của điểm bị canh nặng nhất (tổng máu lớn nhất) trong các điểm của nhiệm vụ hái: bot không chọn trước được điểm nào còn quả.
 [[nodiscard]] std::vector<FirmGuard> firm_guards(const ktmbot::contracts::GameData& data, const ktmbot::contracts::QuestDef& quest);
 

@@ -57,3 +57,10 @@ if(BUILD_TESTING AND KTMBOT_SHOUT_CRITERIA)
   target_link_libraries(ktmbot-gameplay-social-shout-criteria-test PRIVATE ktmbot_gameplay_social)
   add_test(NAME module_gameplay_social_shout_criteria COMMAND ktmbot-gameplay-social-shout-criteria-test)
 endif()
+
+# Tiêu chí xong của contract nhờ giúp, đi giúp qua chat (KiemTheMobile#468, AGENTS.md). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_HELP_CRITERIA)
+  add_executable(ktmbot-gameplay-social-help-chat-criteria-test tests/help_chat_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-social-help-chat-criteria-test PRIVATE ktmbot_gameplay_social)
+  add_test(NAME module_gameplay_social_help_chat_criteria COMMAND ktmbot-gameplay-social-help-chat-criteria-test)
+endif()

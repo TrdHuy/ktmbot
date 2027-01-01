@@ -277,6 +277,54 @@ Bot không biết ai là người, và không có cách nào để biết. Vì v
 - Nói trong kênh đội cho người thật biết đang chờ gì, ví dụ phải hủy nhiệm vụ Hải Tặc cũ. Nay server từ chối cả đội thì đội thử lại rồi tan theo luật sẵn có.
 - Người thật bị nhường đội trưởng mà không bấm NPC thì đội cũng chỉ tan theo hạn chờ sẵn có.
 
+## Nhờ giúp, đi giúp qua chat (contract KiemTheMobile#468)
+
+`make_help_desk` trả `HelpDesk` (`ports.hpp`): nói câu nhờ, nghe câu nhờ, nhận lời. Quyết định nhờ việc gì ở `quest/AGENTS.md`, có đi giúp hay không ở `activities/AGENTS.md`. Hàm thuần ở
+`contract/help_chat.hpp`. Gói chat như mục "Rao tìm tổ đội".
+
+### Nhờ
+
+- Tối đa hai câu cho một việc (`help_channel`): câu đầu ở kênh bang, không có bang thì gia tộc; một phút sau còn thiếu người thì câu hai ở kênh thế giới. Không có cả bang lẫn gia tộc thì nhờ thẳng thế
+  giới, một phút sau nhắc lại.
+- `coming()` đếm câu nhận lời đúng mẫu có tên mình, mỗi người gửi một lần. Người chơi không trả lời mà tới thẳng cũng được mời vào đội.
+
+> Nhờ giúp: hạ Hắc Hùng cấp 65, 800.000 máu, cần thêm 4 người. Mình ở [Phục Ngưu Sơn (250, 150)], chờ tới 14:25. Tới nơi mình mời vào đội.
+
+### Hiểu câu nhờ
+
+Một luật chữ cho mọi câu (`help_read`), nghe ở năm kênh: thế giới, bang, gia tộc, lân cận, mật. Bỏ câu của chính mình và câu tên người gửi rỗng (của server). Có dấu, không dấu, chữ hoa đều như nhau.
+
+| Nhận | Không nhận |
+|---|---|
+| "giúp mình với", "giup em voi" | "không cần giúp nữa", "xong rồi, cảm ơn" |
+| "ai rảnh giúp mình con boss này" | "ai cần giúp thì gọi mình" |
+| "cứu với, bị quái vây" | "giúp mình ít bạc" |
+| "cần giúp 2 người cấp 60 [vị trí]" | "ai đi Tiêu Dao Cốc không" |
+
+Hiểu sai thì hậu quả nhỏ: bot hỏi vị trí một câu rồi thôi. Câu nói kiểu khác thì bot bỏ qua, không đoán.
+
+### Nhận lời, không kéo cả đám
+
+- Mỗi bot đợi `help_turn` (2 tới 30 giây, ở gần thì sớm hơn) rồi mới trả lời, ở đúng kênh đã nghe; kênh mật thì trả lời mật.
+- Trong lúc đợi mà nghe đủ số người khác nhận lời đó (`help_answer_read`) thì thôi. Đủ là số người trong câu nhờ, không nói thì `help_people`. Chưa biết chỗ thì một người hỏi là đủ.
+- Người nhờ gửi vị trí sau đó, cùng kênh, trong `kHelpOpenMs`: lời nhờ thành đủ thông tin, người đã nhận lời đi luôn, người khác đợi lượt lại nếu còn thiếu.
+- Cùng một người nhờ lại khi lời cũ còn mở: vẫn là một lời, cập nhật vị trí và số người.
+- Hai bot vẫn có thể cùng nhận một lúc và dư một người; không sao, người dư vẫn vào đội được.
+- Kênh thế giới 15 giây một câu: chưa đủ thì chờ, quá `kHelpOpenMs` thì bỏ.
+
+> TieuLong ơi, mình tới giúp đây.
+
+> TieuLong ơi, mình giúp được. Bạn bấm gửi vị trí vào kênh này nhé.
+
+### Log
+
+`help=ASK channel= people= count=`, `help=ANSWERED by= coming=`, `help=HEARD from= channel= people= map=`, `help=SAY to= where=0|1`, `help=YIELD to= taken=`. Không ghi nội dung chat của người chơi vào log.
+
+### Tiêu chí xong
+
+`tests/help_chat_criteria_test.cpp`. PR cài đặt thêm test với server giả chuyển gói 159 giữa nhiều bot: năm bot rảnh nghe một lời nhờ thì hai bot trả lời; câu của mình và của server thì bỏ; không có vị trí
+thì đúng một bot hỏi; tắt `help_ask`, `help_go` thì không gửi gói nào.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp` (`Mover`), `libs/gametypes/src/contract/game_io.hpp`,

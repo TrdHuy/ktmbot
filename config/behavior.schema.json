@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 36,
+  "x-version": 37,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -1043,6 +1043,41 @@
       "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 30000, "maximum": 3600000, "x-unit": "ms",
       "x-label": "Trước giờ đi bao lâu thì bot lấp nốt chỗ",
       "description": "120000 là 2 phút cuối: chỗ chừa mà chưa ai tới thì bot vào cho đủ đội. Giờ đi không đổi. Dài hơn thời gian gom đội thì coi như không chừa chỗ."
+    },
+    "help_ask": {
+      "type": "boolean", "x-group": "to_doi", "x-kind": "behavior",
+      "x-label": "Nhờ giúp khi gặp việc quá sức",
+      "description": "Bật thì gặp nhiệm vụ hái Thương Hội có quái canh một mình không hạ nổi, bot chat nhờ giúp ở kênh bang hoặc gia tộc, rồi kênh thế giới, tối đa hai câu. Có người tới thì lập đội và làm tiếp. Tắt thì bot hủy nhiệm vụ đó như trước."
+    },
+    "help_wait_ms": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 60000, "maximum": 1800000, "x-unit": "ms",
+      "x-label": "Nhờ giúp: chờ người tới bao lâu",
+      "description": "300000 là 5 phút kể từ câu nhờ đầu. Đủ người thì làm ngay. Hết giờ mà có người tới thì thử với số người đang có; không có ai thì hủy nhiệm vụ và làm việc khác."
+    },
+    "help_go": {
+      "type": "boolean", "x-group": "to_doi", "x-kind": "behavior",
+      "x-label": "Đi giúp người nhờ trên chat",
+      "description": "Bật thì bot đang rảnh (chỉ farm hoặc đứng không) đọc được câu nhờ giúp của người chơi hay bot khác thì trả lời, tới nơi, vào đội và đánh quái quanh người đó. Không giao dịch, không cho đồ, không đánh người. Tắt giữa lúc đang giúp thì bot đánh nốt con đang đánh rồi rời đội."
+    },
+    "help_people": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 1, "maximum": 5, "x-unit": "người",
+      "x-label": "Đi giúp: tối đa mấy bot cho một lời nhờ",
+      "description": "Dùng khi câu nhờ không nói cần mấy người. Thấy đủ người khác đã nhận lời thì bot thôi."
+    },
+    "help_max_hops": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 0, "maximum": 20, "x-unit": "lần đổi map",
+      "x-label": "Đi giúp: xa nhất mấy lần đổi map",
+      "description": "Tính theo đường đi của bot, gồm cả Xa Phu. 0 là chỉ giúp người ở cùng map."
+    },
+    "help_max_ms": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 120000, "maximum": 7200000, "x-unit": "ms",
+      "x-label": "Đi giúp: ở lại tối đa bao lâu",
+      "description": "1200000 là 20 phút kể từ lúc tới nơi. Hết giờ thì bot chào rồi rời đội. Khi bot là người nhờ, một nửa khoảng này là thời gian tối đa để cả đội hạ một con, dùng để tính cần mấy người."
+    },
+    "help_per_person_hour": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 1, "maximum": 20, "x-unit": "lần",
+      "x-label": "Đi giúp: một người tối đa mấy lần trong một giờ",
+      "description": "Mỗi bot tự đếm. Cộng mọi người lại thì mỗi bot giúp tối đa 4 lần một giờ."
     },
     "follow_leader": {
       "type": "boolean", "x-group": "to_doi", "x-kind": "behavior",

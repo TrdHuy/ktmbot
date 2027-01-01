@@ -31,6 +31,8 @@ target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC 
 include(CTest)
 # Tiêu chí của contract rao tìm tổ đội (KiemTheMobile#467, src/gameplay/social/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_SHOUT_CRITERIA "Build ca tiêu chí của contract rao tìm tổ đội" OFF)
+# Tiêu chí của contract nhờ giúp, đi giúp qua chat (KiemTheMobile#468, src/gameplay/{social,activities,quest}/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_HELP_CRITERIA "Build ca tiêu chí của contract nhờ giúp, đi giúp qua chat" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
