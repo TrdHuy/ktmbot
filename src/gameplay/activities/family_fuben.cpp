@@ -13,7 +13,11 @@ using contracts::FamilyFubenDef;
 
 std::int64_t family_fuben_week(std::int64_t server_ms) { return server_ms / ServerTrip::kDayMs / 7; }   // ngày 0 (01/01/0001) là thứ Hai
 
-bool family_fuben_left(const FamilyFubenDef& def, const FamilyFubenWeek& week) { return !week.lost && week.rounds < def.rounds_per_week; }
+bool family_fuben_left(const FamilyFubenDef& def, const FamilyFubenWeek& week) { return week.rounds < def.rounds_per_week; }
+bool family_fuben_may_retry(const std::optional<FamilyFubenLoss>& lost, std::int64_t day, double rate, int stronger_percent) {
+    if (!lost || day > lost->day) return true;
+    return lost->rate > 0 && rate * 100 >= lost->rate * (100 + stronger_percent) * (1 - 1e-9);
+}
 
 bool family_fuben_fit(const FamilyFubenDef& def, double rate, int people, std::uint64_t limit_ms) {
     std::int64_t most = 0;
@@ -34,7 +38,7 @@ class FamilyFuben final : public Activity {
         std::uint64_t at = 0;
         std::int64_t exp = 0;
         int downs = 0, coins = 0, people = 1;   // coins: Looter::dropped lúc vào; people: nhiều nhất từng thấy, để mục tiêu của Hunter không đổi hoài
-        bool down = false;
+        bool down = false, lost = false;
         std::vector<Spot> spots;
         std::optional<std::uint64_t> alone_since, fight_since, loot_since;
         contracts::Point loot_at;
@@ -57,11 +61,13 @@ class FamilyFuben final : public Activity {
     // ----- Trí nhớ -----
     std::int64_t week_no_ = -1, day_ = -1;      // theo giờ máy chủ; -1: chưa có
     FamilyFubenWeek week_;
+    std::optional<FamilyFubenLoss> lost_;       // lần thua gần nhất
     int misses_ = 0;                            // số lần hẹn hỏng trong day_
 
     [[nodiscard]] std::uint64_t ms(const char* key) const { return std::uint64_t(config_->integer(key)); }
     [[nodiscard]] float tolerance() const { return float(config_->integer("arrival_tolerance")); }
     [[nodiscard]] static std::int64_t role(const GameIo& io, int tag) { return ServerTrip::role(io, tag); }
+    [[nodiscard]] double rate() const { return ports_.hunter.boss_rate() > 0 ? ports_.hunter.boss_rate() : ports_.hunter.usual_rate(); }
     [[nodiscard]] std::optional<std::uint64_t> meeting_now(std::uint64_t now) const {
         return xoyo_meeting(now, ms("family_fuben_party_every_ms"), ms("family_fuben_party_offset_ms"), ms("family_fuben_party_wait_ms"));
     }
@@ -87,12 +93,12 @@ class FamilyFuben final : public Activity {
         if (most > 0 && level > most) return "quá cấp " + std::to_string(most) + ", trùm không còn cho kinh nghiệm";
         if (role(io, 8) <= 0) return "chưa có gia tộc";
         if (io.view.server_state->team.id() >= 0 && !ports_.squad.view(io).in_team) return "đang ở đội khác";
-        if (week_.lost) return "tuần này đã thua một lượt";
         if (!family_fuben_left(*def_, week_)) return "hết lượt tuần này";
+        if (const int more = int(config_->integer("family_fuben_stronger_percent")); !family_fuben_may_retry(lost_, day_, rate(), more))
+            return "hôm nay đã thua, nghỉ tới ngày mai hoặc tới khi mạnh hơn " + std::to_string(more) + "%";
         if (misses_ >= kFamilyFubenMisses) return "hôm nay hẹn " + std::to_string(misses_) + " lần không vào được";
-        const auto rate = ports_.hunter.boss_rate() > 0 ? ports_.hunter.boss_rate() : ports_.hunter.usual_rate();
-        if (rate <= 0) return "chưa đo được sức đánh";
-        if (!family_fuben_fit(*def_, rate, kFamilyFubenPeople, ms("family_fuben_kill_ms"))) return "trùm Vượt ải quá sức";
+        if (rate() <= 0) return "chưa đo được sức đánh";
+        if (!family_fuben_fit(*def_, rate(), kFamilyFubenPeople, ms("family_fuben_kill_ms"))) return "trùm Vượt ải quá sức";
         return {};
     }
     void fail(const std::string& why) { failed_ = true; reason_ = why; std::cout << "family_fuben=FAIL reason=" << why << "\n" << std::flush; }
@@ -123,8 +129,9 @@ class FamilyFuben final : public Activity {
         drop(io.now_ms);
     }
     void lose(const std::string& why) {
-        if (std::exchange(week_.lost, true)) return;
-        std::cout << "family_fuben=LOSE why=" << why << "\n" << std::flush;
+        if (std::exchange(run_->lost, true)) return;
+        lost_ = FamilyFubenLoss{day_, rate()};
+        std::cout << "family_fuben=LOSE why=" << why << " rate=" << std::int64_t(lost_->rate) << "\n" << std::flush;
     }
     void beaten(std::size_t i, contracts::Point at, bool seen, std::uint64_t now) {
         auto& spot = run_->spots[i];
@@ -449,19 +456,25 @@ public:
     [[nodiscard]] std::string memory() const override {
         if (day_ < 0) return {};
         std::ostringstream out;
-        out << "1 " << week_no_ << " " << week_.rounds << " " << int(week_.lost) << " " << day_ << " " << misses_;
+        out << "2 " << week_no_ << " " << week_.rounds << " " << day_ << " " << misses_ << " " << (lost_ ? lost_->day : -1) << " " << (lost_ ? std::int64_t(lost_->rate) : 0);
         return out.str();
     }
     [[nodiscard]] bool recall(const std::string& saved, const GameIo&) override {
         std::istringstream in(saved);
         int version = 0, rounds = 0, lost = 0, misses = 0;
-        std::int64_t week = -1, day = -1;
+        std::int64_t week = -1, day = -1, lost_day = -1, lost_rate = 0;
         std::string more;
-        if (!(in >> version >> week >> rounds >> lost >> day >> misses) || version != 1 || in >> more || week < 0 || day < 0 || rounds < 0 || misses < 0 || lost < 0 || lost > 1) return false;
+        if (!(in >> version >> week >> rounds)) return false;
+        if (version == 1) {   // bản 1 chỉ ghi tuần này đã thua hay chưa: coi như thua ở ngày đã lưu, không biết sức
+            if (!(in >> lost >> day >> misses) || lost < 0 || lost > 1) return false;
+            if (lost) lost_day = day;
+        } else if (version != 2 || !(in >> day >> misses >> lost_day >> lost_rate)) return false;
+        if (in >> more || week < 0 || day < 0 || rounds < 0 || misses < 0 || lost_day < -1 || lost_day > day || lost_rate < 0) return false;
         if (day_ < 0) { week_no_ = week; day_ = day; }   // gói nhịp tim tới sau sẽ tự sang tuần, sang ngày
-        if (week_no_ == week) { week_.rounds += rounds; week_.lost = week_.lost || lost; }
+        if (week_no_ == week) week_.rounds += rounds;
+        if (lost_day >= 0 && !lost_) lost_ = FamilyFubenLoss{lost_day, double(lost_rate)};
         if (day_ == day) misses_ += misses;
-        std::cout << "family_fuben=RECALL rounds=" << week_.rounds << " lost=" << int(week_.lost) << " misses=" << misses_ << "\n" << std::flush;
+        std::cout << "family_fuben=RECALL rounds=" << week_.rounds << " lost_day=" << (lost_ ? lost_->day : -1) << " misses=" << misses_ << "\n" << std::flush;
         return true;
     }
 };
