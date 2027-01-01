@@ -323,6 +323,11 @@
       "x-label": "Vượt ải gia tộc: hạ một trùm lâu nhất bao lâu",
       "description": "Tính cho 5 người có sức như mình. Lâu hơn thì không đi. Không dùng hunt_max_kill_ms vì ở đây có 2 giờ mà chỉ có hai trùm. 600000 là 10 phút: mỗi bot cần khoảng 200 máu mỗi giây với trùm 600.000 máu."
     },
+    "family_fuben_stronger_percent": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 5, "maximum": 500, "x-unit": "%",
+      "x-label": "Vượt ải gia tộc: mạnh hơn bao nhiêu thì đi lại sớm",
+      "description": "Thua thì bot nghỉ tới ngày hôm sau. Sức đánh cao hơn lần thua chừng này phần trăm thì đi lại ngay trong ngày. Vẫn phải còn lượt trong tuần."
+    },
     "family_fuben_party_every_ms": {
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 600000, "maximum": 86400000, "x-unit": "ms",
       "x-label": "Vượt ải gia tộc: bao lâu hẹn nhau một lần",
