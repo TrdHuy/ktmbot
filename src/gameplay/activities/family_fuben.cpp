@@ -232,8 +232,8 @@ class FamilyFuben final : public Activity {
     std::optional<TickResult> walk(GameIo& io, contracts::Point at, const char* why) {
         if (ServerTrip::apart(ServerTrip::position(io), at) <= tolerance()) {
             if (!moving_) return {};
-            // cancel chỉ xin dừng, Mover còn bận tới nhịp sau: bỏ mặc thì bộ não không cho Looter lượt nào (KiemTheMobile#483).
-            ports_.mover.cancel();
+            // Đi nốt tới đúng đích, không dừng ngang: dừng giữa chặng thì server giữ bot lại phía sau chừng 90, ngoài vùng cổng ra (KiemTheMobile#395).
+            // Mover còn bận thì vẫn phải tick: bỏ mặc thì bộ não không cho Looter lượt nào (KiemTheMobile#483).
             const auto r = drive_mover(io);
             return moving_ || failed_ ? std::optional(r) : std::nullopt;
         }
