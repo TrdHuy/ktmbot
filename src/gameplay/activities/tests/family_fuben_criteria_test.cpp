@@ -24,9 +24,15 @@ static void week() {
 }
 static void left() {
     const auto d = def();
-    check(a::family_fuben_left(d, {}) && a::family_fuben_left(d, {1, false}), "còn lượt");
-    check(!a::family_fuben_left(d, {2, false}), "hết lượt trong tuần");
-    check(!a::family_fuben_left(d, {1, true}), "đã thua thì thôi tới tuần sau, dù còn lượt");
+    check(a::family_fuben_left(d, {}) && a::family_fuben_left(d, {1}), "còn lượt");
+    check(!a::family_fuben_left(d, {2}), "hết lượt trong tuần");
+}
+static void retry() {
+    const a::FamilyFubenLoss lost{100, 200};
+    check(a::family_fuben_may_retry({}, 100, 0, 20), "chưa thua");
+    check(!a::family_fuben_may_retry(lost, 100, 239, 20) && a::family_fuben_may_retry(lost, 100, 240, 20), "trong ngày: mạnh hơn đủ phần trăm mới đi lại");
+    check(a::family_fuben_may_retry(lost, 101, 100, 20), "hôm sau thì đi lại, không cần mạnh hơn");
+    check(!a::family_fuben_may_retry(a::FamilyFubenLoss{100, 0}, 100, 1e9, 20) && a::family_fuben_may_retry(a::FamilyFubenLoss{100, 0}, 101, 0, 20), "không biết sức lúc thua thì chờ hôm sau");
 }
 static void fit() {
     const auto d = def();   // 5 người, 10 phút: 600.000 / 5 / 600 = 200 máu mỗi giây
@@ -36,7 +42,7 @@ static void fit() {
 }
 int main() {
     int bad = 0;
-    for (auto [name, run] : {std::pair{"week", &week}, {"left", &left}, {"fit", &fit}})
+    for (auto [name, run] : {std::pair{"week", &week}, {"left", &left}, {"retry", &retry}, {"fit", &fit}})
         try { run(); std::cout << "family-fuben-criteria " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "family-fuben-criteria " << name << "=FAIL " << e.what() << "\n"; }
     std::cout << "family-fuben-criteria checks=" << checks << " failed=" << bad << "\n";
