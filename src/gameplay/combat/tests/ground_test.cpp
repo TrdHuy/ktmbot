@@ -138,6 +138,13 @@ void rate(){
         f.mob(103,pirate,4);f.beat(103,600,5000);
         check(near(f.h->boss_rate(),300),"trận sau quá ngắn: giữ số cũ");
     }
+    {   Fight f(town);f.mob(101,pirate,4);f.mob(103,pirate,4);   // hạ trùm trước hunt_probe_ms
+        f.beat(101,4000,3000);check(f.h->boss_rate()==0,"trùm còn sống, chưa đủ hunt_probe_ms: chưa có số");
+        f.w.receiver.world.population.monsters.erase(101);f.hit(103,0);
+        check(near(f.h->boss_rate(),4000),"trùm biến mất sớm: lấy trận đó ("+std::to_string(f.h->boss_rate())+")");
+        f.w.now+=20000;f.beat(103,90000,1000);f.w.receiver.world.population.monsters.erase(103);f.hit(101,0);
+        check(near(f.h->boss_rate(),4000),"đã có số thì trận ngắn không đổi nó");
+    }
     {   Fight f(town);f.mob(102,foe,3);   // trùm đời thường của map thường mà không có areas: dữ liệu nói là quái thường
         f.beat(102,700,12000);check(f.h->boss_rate()==0,"không areas thì theo MonsterSpawn::ordinary");
     }

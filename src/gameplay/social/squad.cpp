@@ -1,6 +1,7 @@
 // make_squad: đội tự lập (AGENTS.md mục "Đội tự lập"). Gom đội với người chơi đang đứng cùng chỗ hẹn, chỉ bằng gói đội của game:
 // lập (50017), mời (50016), nhận lời và duyệt đơn (50018), nhường đội trưởng (50022), xin vào đội của một người (50027, chỉ khi SquadGoal::only), rời (50025). Không biết ai là bot. Chỉ rời đội do chính nó lập hoặc vào.
-// SquadGoal::title khác rỗng và party_shout bật (KiemTheMobile#467): đội trưởng rao (159), chừa chỗ cho người tới sau (mục "Rao tìm tổ đội").
+// SquadGoal::title khác rỗng và party_shout bật (KiemTheMobile#467): đội trưởng rao (159), chừa chỗ cho người tới sau (mục "Rao tìm tổ đội"),
+// và khi đội đầy mà có đơn xin vào thì một bot tự rời (mục "Đội đầy mà có người chơi xin vào").
 #include "contract/shout.hpp"
 #include "contract/social.hpp"
 #include "journal.hpp"
@@ -37,12 +38,19 @@ public:
             return refuse("việc gom đội thiếu map hoặc khoảng cấp");
         if (!goal_ || goal_->why != goal.why || goal_->map != goal.map) restart();
         // Cùng việc, cùng giờ đi là cùng một chuyến, kể cả khi vừa mất kết nối rồi vào gom lại: không quên đã rao mấy câu.
-        if (const auto trip = std::pair{goal.title, goal.until_ms}; trip != said_for_) { said_for_ = trip; said_ = 0; last_shout_ = 0; }
+        if (const auto trip = std::pair{goal.title, goal.until_ms}; trip != said_for_) {
+            said_for_ = trip;
+            said_ = 0;
+            last_shout_ = 0;
+            gave_ = under_way_ = false;
+            asked_for_.clear();
+        }
         goal_ = goal;
         tag_ = goal.why;
         return true;
     }
-    void leave() override { goal_.reset(); promote_ = 0; invites_.clear(); applicants_.clear(); note_.clear(); restart(); }
+    void leave() override { goal_.reset(); promote_ = 0; invites_.clear(); applicants_.clear(); note_.clear(); seating_ = false; restart(); }
+    void under_way() override { under_way_ = true; seating_ = false; seat_for_ = 0; seat_heard_at_ = 0; }
 
     // Không có GameIo ở đây: xét theo bảng đội của nhịp gần nhất, nhịp gửi xét lại.
     bool promote(std::int64_t role) override {
@@ -53,6 +61,7 @@ public:
 
     [[nodiscard]] SquadView view(const GameIo& io) const override {
         SquadView out;
+        out.gave_seat = gave_;
         if (!io.view.server_state) return out;
         const auto& world = *io.view.server_state;
         if (!owned(world.team)) return out;
@@ -83,12 +92,13 @@ public:
                 detail::close_intent(io.finish, *pending_, contracts::RequestPhase::confirmed,
                                      "team=" + std::to_string(team.id()) + ";leader=" + std::to_string(team.leader()) +
                                          ";members=" + std::to_string(team.members().size()));
+                if (pending_->kind == "leave" && std::exchange(giving_, false)) gave_ = true;
                 pending_.reset();
             } else if (io.now_ms >= pending_->request.deadline_monotonic_ms) {
                 // Hết reply_ms mà bảng đội của server không đổi: đóng rejected (journal.hpp), làm tiếp.
                 detail::close_intent(io.finish, *pending_, contracts::RequestPhase::rejected, "no team change after reply_ms");
                 if (due(pending_->kind, pending_->target, io.now_ms)) hold(pending_->kind, pending_->target, io.now_ms);
-                if (pending_->kind == "leave") leave_refused_ = true;
+                if (pending_->kind == "leave") { leave_refused_ = true; giving_ = false; tell_.clear(); }
                 if (shouting())   // mời không ai vào, xin vào không được
                     std::cout << "squad=TIMEOUT role=" << me << " kind=" << pending_->kind << " target=" << pending_->target << "\n" << std::flush;
                 pending_.reset();
@@ -97,6 +107,7 @@ public:
         const auto& role = world.character.role;
         const auto* map = data_ ? data_->map(int(role.number(12))) : nullptr;
         if (!map || !io.budget.can_dispatch(io.view)) return idle("");
+        if (!tell_.empty()) return tell(io, role);
         if (!goal_) {
             if (!owned(team)) return idle("");
             return quit(io, *map, "LEAVE");
@@ -106,6 +117,8 @@ public:
                         "PROMOTE");
         if (team.id() >= 0 && !owned(team)) return idle("đang ở đội khác");
         if (role.number(16) <= 0) return idle("");
+        if (gave_) return idle("đã nhường chỗ cho người chơi xin vào");
+        if (const auto r = leading_ ? seat(io, world, *map) : give(io, team, *map)) return *r;   // cả khi đã hết giờ gom mà chưa đi
         if (int(role.number(12)) != goal_->map) return idle("chưa tới chỗ hẹn");
         if (io.now_ms >= goal_->until_ms) return idle("");   // hết giờ gom: thôi mời, thôi nhận lời
         return team.id() < 0 ? join_or_create(io, world, *map, me) : lead(io, world, *map, me);
@@ -122,6 +135,7 @@ public:
                 applicants_.push_back(id);
                 std::cout << "squad=APPLICANT role=" << me_ << " target=" << id << " team=" << team_ << "\n" << std::flush;
             }
+            remember(io);
         }
         // Đọc thẳng gói "đội:người mời:tên": World::team.snapshot() chỉ trả thay đổi một lần, mà tổ đội (make_party) cũng đọc.
         if (frame.command != 50016 || !goal_) return;
@@ -138,6 +152,8 @@ public:
         if (pending_)
             detail::close_intent(finish, *pending_, contracts::RequestPhase::indeterminate, "squad receipt lost; no replay");
         pending_.reset();
+        giving_ = false;
+        tell_.clear();
         leave();
         team_ = asked_team_ = -1;
         leading_ = false;
@@ -148,7 +164,7 @@ public:
     }
     // Bận khi chờ server, hoặc còn phải rời đội. Server không cho rời ở map này thì không giữ nhịp của việc khác.
     [[nodiscard]] CapabilityStatus status() const override {
-        return {pending_.has_value() || promote_ || (team_ >= 0 && !goal_ && !leave_refused_), reason_.empty() ? note_ : reason_};
+        return {pending_.has_value() || promote_ || seating_ || seat_heard_at_ || !tell_.empty() || (team_ >= 0 && !goal_ && !leave_refused_), reason_.empty() ? note_ : reason_};
     }
 
 private:
@@ -161,6 +177,8 @@ private:
     void restart() {
         waiting_since_ = open_team_since_ = arrived_at_ = led_since_ = 0;
         held_team_ = held_size_ = 0;
+        seat_for_ = 0;
+        seat_heard_at_ = 0;
         yielded_.clear();
         invited_.clear();
         waited_for_.clear();
@@ -185,6 +203,13 @@ private:
         if (owned(world.team)) for (const auto& p : world.team.members().rows) members_.insert(p.id);
         const auto* map = data_ ? data_->map(int(world.character.role.number(12))) : nullptr;
         may_promote_ = map && map->team.change_leader;
+        seating_ = leading_ && map && shouting() && applicant(io, *map) != 0;
+        if (!seat_heard_at_) return;
+        // Câu nhờ nhường chỗ đã nghe: thôi xét khi chỗ trống đã có người, đổi đội trưởng, hoặc quá lâu.
+        const bool full = members_.size() >= kMaxSize;
+        seat_opened_ = seat_opened_ || !full;
+        if (!goal_ || !owned(world.team) || world.team.leader() != seat_leader_ || (seat_opened_ && full) || io.now_ms >= seat_heard_at_ + kSeatAskMs)
+            seat_heard_at_ = 0;
     }
     [[nodiscard]] bool settled(const Team& team, std::int64_t me) const {
         if (pending_->kind == "create") return team.id() >= 0 && team.leader() == me;
@@ -236,10 +261,90 @@ private:
         // Chỗ hẹn của vài hoạt động là chỗ đứng lúc bắt đầu gom, đã lệch tối đa một arrival_tolerance.
         return std::hypot(double(role.number(13) - goal_->at.x), double(role.number(14) - goal_->at.y)) <= 2 * double(config_->integer("arrival_tolerance"));
     }
+    // ----- Đội đầy mà có người chơi xin vào -----
+    // Đơn tới lượt trả lời: người đang thấy, hợp, chưa có đội. Đội đầy thì mỗi người chỉ được nhờ nhường chỗ một lần. 0: không có.
+    [[nodiscard]] std::int64_t applicant(const GameIo& io, const contracts::MapInfo& map) const {
+        if (!approves() || under_way_ || !map.team.join) return 0;
+        const auto& world = *io.view.server_state;
+        const auto& role = world.character.role;
+        const bool full = members_.size() >= kMaxSize, here = role.number(12) == goal_->map && at_meeting(role);
+        if (role.number(16) <= 0 || (full ? !shouting() || !here || !map.team.leave : !(here && shouting()) && io.now_ms >= goal_->until_ms)) return 0;
+        const auto& peers = world.character.peers;
+        for (const auto id : applicants_) {
+            const auto p = peers.find(id);   // chưa thấy, không hợp: để nguyên đơn
+            if (p == peers.end() || !fits(p->second.get()) || !alone(*p->second) || members_.contains(id)) continue;
+            if (!full || id == seat_for_ || !asked_for_.contains(id)) return id;
+        }
+        return 0;
+    }
+    // Đội trưởng: có chỗ thì đồng ý đơn, đầy thì nhờ một người nhường, không ai nhường thì tự nhường.
+    std::optional<TickResult> seat(GameIo& io, const ktmcore::session::World& world, const contracts::MapInfo& map) {
+        std::erase_if(applicants_, [&](std::int64_t id) { return members_.contains(id); });
+        const auto id = applicant(io, map);
+        if (id != seat_for_) seat_for_ = 0;
+        if (!id) return {};
+        const auto now = io.now_ms;
+        if (members_.size() < kMaxSize) {
+            seat_for_ = 0;
+            std::erase(applicants_, id);
+            return send(io, 50018, ktmcore::protocol::team_request(ktmcore::protocol::TeamOp::approve, id, team_), "approve", id, team_, "APPROVE");
+        }
+        const auto name = world.character.peers.at(id)->text(2);
+        if (!seat_for_) {
+            asked_for_.insert(id);
+            if (!say(io, world.character.role, "", seat_ask_text(name), ChatChannel::team)) return idle("không nói được ở kênh đội");
+            seat_for_ = id;
+            seat_asked_at_ = now;
+            std::cout << "squad=SEAT-ASK role=" << me_ << " target=" << id << " team=" << team_ << "\n" << std::flush;
+            return TickResult::working;
+        }
+        if (now < seat_asked_at_ + kSeatAskMs) return idle("có người chơi xin vào, chờ một người trong đội nhường chỗ");
+        seat_for_ = 0;
+        const auto r = quit(io, map, "SEAT-GIVE");
+        if (r == TickResult::working) { giving_ = true; tell_ = name; }
+        return r;
+    }
+    // Thành viên nghe đội trưởng nhờ: tới lượt thì rời. Có người rời rồi thì đứng chờ người xin vào.
+    std::optional<TickResult> give(GameIo& io, const Team& team, const contracts::MapInfo& map) {
+        if (!seat_heard_at_) return {};
+        if (seat_opened_) return idle("chờ người xin vào đội");
+        if (io.now_ms < seat_heard_at_ + seat_turn(me_, team.leader(), {members_.begin(), members_.end()})) return idle("đội trưởng nhờ nhường một chỗ");
+        seat_heard_at_ = 0;
+        const auto r = quit(io, map, "SEAT-GIVE");
+        giving_ = r == TickResult::working;
+        return r;
+    }
+    TickResult tell(GameIo& io, const Entity& role) {
+        const auto name = std::exchange(tell_, {});
+        if (say(io, role, name, seat_told_text(name), ChatChannel::whisper)) std::cout << "squad=SEAT-TOLD role=" << me_ << " target=" << name << "\n" << std::flush;
+        return TickResult::working;
+    }
+    bool say(GameIo& io, const Entity& role, const std::string& to, const std::string& text, ChatChannel channel) {
+        const auto packet = ktmcore::session::Outgoing{io.schema, me_, true}.chat(role.text(2), to, text, int(channel));
+        return packet && io.send && io.send(packet->command, packet->body);
+    }
+    // Đội trưởng của mình nhờ nhường chỗ: nhớ lại, give() lo phần còn lại.
+    void hear_seat(const std::string& from, const Entity& chat, const GameIo& io) {
+        const auto& world = *io.view.server_state;
+        if (!shouting() || under_way_ || leading_ || !owned(world.team) || world.character.role.number(12) != goal_->map || !seat_ask_read(chat.text(3))) return;
+        const auto& rows = world.team.members().rows;
+        const auto lead = std::find_if(rows.begin(), rows.end(), [&](const auto& p) { return p.id == world.team.leader(); });
+        if (lead == rows.end() || lead->name != from) return;
+        seat_leader_ = lead->id;
+        seat_heard_at_ = std::max<std::uint64_t>(io.now_ms, 1);
+        seat_opened_ = false;
+    }
+    // Như seat_for_me, và để chỗ vừa trống của đội từng đầy cho người xin vào.
+    [[nodiscard]] bool seat_open(std::int64_t team, std::size_t size, std::uint64_t now) const {
+        const auto it = full_seen_.find(team);
+        return seat_for_me(size, now) && (!shouting() || it == full_seen_.end() || now >= it->second + kSeatFreedMs);
+    }
+
     void hear(const Entity& chat, const GameIo& io) {
         auto from = chat.text(1);
         if (from.empty()) return;   // câu của server
         if (const auto bar = from.rfind('|'); bar != from.npos) from.erase(0, bar + 1);
+        if (ChatChannel(chat.number(4)) == ChatChannel::team) return hear_seat(from, chat, io);
         const auto said = shout_read(chat.text(3));
         if (from == io.view.server_state->character.role.text(2)) {
             if (ChatChannel(chat.number(4)) == ChatChannel::world) own_world_at_ = io.now_ms;
@@ -323,6 +428,7 @@ private:
         note_.clear();
         if (!arrived_at_) arrived_at_ = std::max<std::uint64_t>(now, 1);
         const auto sizes = team_sizes(peers);
+        for (const auto& [id, n] : sizes) if (n >= kMaxSize) full_seen_[id] = now;
         const auto size_of = [&](std::int64_t team) { const auto it = sizes.find(team); return it == sizes.end() ? std::size_t(1) : it->second; };
         // Lời mời mới nhất trước. Có rao thì lời mời vào đội chỉ còn chỗ chừa được giữ lại tới gần giờ đi: server không đặt hạn cho lời mời.
         for (auto i = invites_.size(); map.team.join && i-- > 0;) {
@@ -333,7 +439,7 @@ private:
             const auto& p = *it->second;
             const auto* friend_ = wanted(peers);   // only: đội trưởng của đội người đó mời cũng được
             if ((!fits(&p) && !(friend_ && friend_->number(34) == invite.team)) || (rao && !alone(p) && p.number(34) != invite.team)) { drop(); continue; }   // lệch cấp, hoặc đã sang đội khác
-            if (rao && !seat_for_me(size_of(invite.team), now)) continue;
+            if (rao && !seat_open(invite.team, size_of(invite.team), now)) continue;
             drop();
             asked_team_ = invite.team;
             return send(io, 50018, ktmcore::protocol::team_request(ktmcore::protocol::TeamOp::accept, invite.sender, invite.team),
@@ -351,7 +457,7 @@ private:
             if (!leads(id, *p)) continue;
             leader_seen = true;
             const auto size = size_of(p->number(34));
-            const bool takes = seat_for_me(size, now);
+            const bool takes = seat_open(p->number(34), size, now);
             room = room || takes;
             if (!takes && size < kMaxSize) held = p->number(34);
             if (takes || !rao) smaller = smaller || id < me;   // vừa nhường người đó, hoặc sắp được mời
@@ -412,23 +518,13 @@ private:
             if (p && !alone(*p) && p->number(34) != team.id() && team.members().size() <= 1 && map.team.leave && due("leave", 0, now)) return quit(io, map, "YIELD");
         } else if (!goal_->radius && team.members().size() <= 1 && map.team.leave && due("leave", 0, now))
             for (const auto& [id, p] : peers)
-                if (id < me && fits(p.get()) && leads(id, *p) && (!rao || seat_for_me(sizes.at(p->number(34)), now)) && yielded_.insert(id).second) {
+                if (id < me && fits(p.get()) && leads(id, *p) && (!rao || seat_open(p->number(34), sizes.at(p->number(34)), now)) && yielded_.insert(id).second) {
                     waiting_since_ = now;
                     return quit(io, map, "YIELD");
                 }
         const auto size = std::max<std::size_t>(team.members().size(), 1);
         if (approves()) {
             if (!led_since_) led_since_ = std::max<std::uint64_t>(now, 1);
-            if (map.team.join && size < kMaxSize)
-                for (auto it = applicants_.begin(); it != applicants_.end();) {
-                    const auto id = *it;
-                    const auto p = peers.find(id);
-                    if (team.members().contains(id)) { it = applicants_.erase(it); continue; }
-                    if (p == peers.end() || !fits(p->second.get()) || !alone(*p->second)) { ++it; continue; }   // chưa thấy, không hợp: để nguyên đơn
-                    applicants_.erase(it);
-                    return send(io, 50018, ktmcore::protocol::team_request(ktmcore::protocol::TeamOp::approve, id, team.id()), "approve", id, team.id(),
-                                "APPROVE");
-                }
             if (rao && shout(io, world.character.role, size)) return TickResult::working;
         }
         if (!map.team.invite || size >= kMaxSize) return idle("");
@@ -508,6 +604,14 @@ private:
     std::uint64_t last_shout_ = 0;
     std::vector<Heard> heard_;
     std::vector<std::int64_t> applicants_;         // đơn xin vào đội chưa trả lời
+    std::set<std::int64_t> asked_for_;             // người xin đã được nhờ nhường chỗ trong chuyến này
+    std::map<std::int64_t, std::uint64_t> full_seen_;   // đội của người khác, lần cuối thấy đầy
+    std::int64_t seat_for_ = 0, seat_leader_ = 0;  // đội trưởng: đang nhờ nhường cho ai; thành viên: ai nhờ
+    std::uint64_t seat_asked_at_ = 0, seat_heard_at_ = 0;
+    bool seating_ = false, seat_opened_ = false;   // còn đơn phải lo; đã có người rời từ lúc nghe
+    bool giving_ = false, gave_ = false;           // đang rời để nhường; đã nhường trong chuyến này
+    bool under_way_ = false;
+    std::string tell_;                             // tên người xin cần nhắn sau khi đội trưởng tự nhường
     std::uint64_t own_world_at_ = 0, sent_at_ = 0; // nghe lại câu thế giới của mình; câu rao đang chờ nghe lại
     std::string sent_title_, note_;                // note_: đã rao lúc nào, còn mấy chỗ
     std::string reason_;

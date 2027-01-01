@@ -677,6 +677,11 @@ public:
             reason_ = std::move(why);
             return TickResult::idle;
         }
+        if (squad.gave_seat && (outing_.gathering || outing_.formed)) {
+            (void)disband(io.now_ms, "gave-seat");
+            reason_ = "đã nhường chỗ cho người chơi xin vào, thôi chuyến này";
+            return TickResult::idle;
+        }
         if (squad.in_team && !outing_.gathering && !outing_.formed) { reason_ = "chờ rời đội cũ"; (void)ports_.squad.tick(io); return TickResult::idle; }
         if (squad.in_team) return together(io, squad);
         if (outing_.formed) return disband(io.now_ms, "team-gone");

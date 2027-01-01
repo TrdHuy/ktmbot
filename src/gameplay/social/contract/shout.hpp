@@ -73,4 +73,20 @@ struct ShoutNow {
 // Đội đang thấy chỉ còn chỗ chừa: mình đứng chờ tới gần giờ đi, hay đi lập đội khác. waiting: role ID của những người hợp, chưa có đội, đang thấy, không kể mình.
 // Chỉ kept người có ID nhỏ nhất chờ, người còn lại lập đội theo luật thường.
 [[nodiscard]] bool waits_for_seat(std::int64_t me, const std::vector<std::int64_t>& waiting, int kept);
+
+// ----- Đội đầy mà có người chơi xin vào (AGENTS.md mục cùng tên) -----
+inline constexpr std::uint64_t kSeatTurnMs = 5000;         // mỗi lượt nhường: đủ để người sau thấy người trước đã rời
+inline constexpr std::uint64_t kSeatAskMs = 35000;         // quá năm lượt mà không ai rời thì đội trưởng tự nhường
+inline constexpr std::uint64_t kSeatFreedMs = 30000;       // chỗ vừa trống của đội từng đầy để cho người xin vào trong chừng này
+
+// Câu đội trưởng nói ở kênh đội. Tên trống hoặc có ký tự server đổi thì bỏ tên.
+//   "Có bạn TieuLong xin vào mà đội đủ người rồi. Ai đổi đội được thì nhường một chỗ nhé, không ai nhường cũng không sao."
+[[nodiscard]] std::string seat_ask_text(const std::string& name);
+// Có phải câu trên không, tên nào cũng được.
+[[nodiscard]] bool seat_ask_read(const std::string& text);
+// Câu đội trưởng nhắn mật cho người xin sau khi tự nhường: "TieuLong ơi, mình nhường chỗ rồi. Bạn bấm xin vào đội lần nữa nhé."
+[[nodiscard]] std::string seat_told_text(const std::string& name);
+// Chờ bao lâu từ lúc nghe câu nhờ rồi mới rời. members: bảng đội, có cả mình và đội trưởng. Không kể đội trưởng, ID lớn nhất rời sau một kSeatTurnMs,
+// người kế thêm một lượt. Hết lượt cuối vẫn trước kSeatAskMs.
+[[nodiscard]] std::uint64_t seat_turn(std::int64_t me, std::int64_t leader, const std::vector<std::int64_t>& members);
 } // namespace ktmbot::gameplay::social

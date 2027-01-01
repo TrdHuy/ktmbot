@@ -120,6 +120,15 @@ inline std::optional<ktmcore::protocol::Item> item(const Object& row){
     if(n[0]<=0||n[1]<=0||n[2]!=-1||n[3]<0||n[4]!=0||n[5]<0||n[6]<0||n[6]>1||n[7]<0)return {};
     return ktmcore::protocol::Item{n[0],n[1],n[2],n[3],n[4],n[5],n[6],n[7]};
 }
+// Nói rõ biên nhận túi lệch món đang nhớ ở đâu.
+inline std::string difference(const ktmcore::protocol::Item& before,const std::optional<ktmcore::protocol::Item>& after,int command,bool repeated){
+    if(!after)return "unreadable row";
+    std::string out="cmd="+std::to_string(command)+(repeated?" repeated":"");
+    const auto note=[&](const char* name,std::int64_t a,std::int64_t b){if(a!=b)out+=std::string(" ")+name+"="+std::to_string(a)+">"+std::to_string(b);};
+    note("item",before.id,after->id);note("slot",before.slot,after->slot);note("forge",before.forge,after->forge);note("site",before.site,after->site);
+    note("count",before.count,after->count);note("binding",before.binding,after->binding);note("index",before.index,after->index);
+    return out;
+}
 inline bool same_instance(const ktmcore::protocol::Item& a,const ktmcore::protocol::Item& b){
     return a.db==b.db&&a.id==b.id&&a.slot==b.slot&&a.forge==b.forge&&a.site==b.site&&a.binding==b.binding&&a.index==b.index;
 }
@@ -226,7 +235,8 @@ public:
         if(event.goods.event&&potion_detail::number(event.goods.event->row,1)==before.db){
             auto after=potion_detail::item(event.goods.event->row);
             if(command!=131||bag_seen_||!after||!potion_detail::same_instance(before,*after)||after->count!=before.count-1){
-                fail("conflicting potion inventory receipt");return;}
+                // Server đã đổi ô hay số lượng khác điều đang nhớ (KiemTheMobile#462): kết quả lấy từ túi.
+                resync("conflicting potion inventory receipt ("+potion_detail::difference(before,after,command,bag_seen_)+")");return;}
             bag_seen_=true;last_receipt_at_=now;
         }
         if(command!=166)return;
