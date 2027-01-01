@@ -47,12 +47,29 @@ static void words() {
 }
 static void choice() {
     const std::vector<int> order{1, 7, 86};
-    check(a::guild_war_choice(order, {7, 1}, {}) == 1 && a::guild_war_choice(order, {7, 1}, {1}) == 7, "thua chỗ này thì chọn chỗ kế");
-    check(a::guild_war_choice(order, {7, 1}, {1, 7}) == 1 && a::guild_war_choice(order, {55}, {}) == 0, "thua hết thì làm lại; không có chỗ nào");
+    check(a::guild_war_rivals("Vân Trung Trấn | Đã tuyên chiến:2") == 2 && a::guild_war_rivals("Vân Trung Trấn | Đã tuyên chiến:0") == 0 && a::guild_war_rivals("Ta sẽ quay lại sau!") == 0, "đọc số bang đã tuyên chiến");
+    using M = std::map<int, int>;
+    check(a::guild_war_choice(order, {{7, 0}, {1, 0}}, {}, 20) == 1 && a::guild_war_choice(order, {{7, 0}, {1, 0}}, {}, 21) == 7, "còn trống hết: mã bang liền nhau thì hai đất khác nhau");
+    for (const std::int64_t guild : {20, 21, 22}) check(a::guild_war_choice(order, {{1, 1}, {7, 0}, {86, 1}}, {}, guild) == 7, "có bang nhắm rồi thì chọn đất trống");
+    check(a::guild_war_choice(order, {{1, 2}, {7, 1}}, {}, 20) == 7, "hết đất trống thì tới chỗ ít bang nhất");
+    check(a::guild_war_choice(order, {{7, 0}, {1, 0}}, {1}, 20) == 7 && a::guild_war_choice(order, {{7, 1}, {1, 0}}, {1}, 20) == 7, "thua đất nào thì đổi đất");
+    check(a::guild_war_choice(order, {{7, 1}, {1, 0}}, {1, 7}, 20) == 1 && a::guild_war_choice(order, M{{55, 0}}, {}, 20) == 0 && a::guild_war_choice(order, {}, {}, 20) == 0, "thua hết thì làm lại; không có chỗ nào");
+    check(a::guild_war_turn(22) == 0 && a::guild_war_turn(23) == a::kGuildWarTurnMs && a::guild_war_turn(32) == 10 * a::kGuildWarTurnMs, "lượt theo mã bang");
+    check(a::kGuildWarTurns * a::kGuildWarTurnMs < std::int64_t(def().register_ms) / 2, "lượt cuối vẫn còn nhiều giờ tuyên chiến");
+    // Mười bang vào lần lượt, tám đất: tám bang đầu mỗi bang một đất, hai bang sau mới trùng, và không đất nào quá hai bang.
+    std::vector<int> lands;
+    M seen;
+    for (int map = 1; map <= 8; ++map) { lands.push_back(map); seen[map] = 0; }
+    for (int guild = 40; guild < 50; ++guild) {
+        const int map = a::guild_war_choice(lands, seen, {}, guild * 3);
+        check(seen[map] == (guild < 48 ? 0 : 1), "hết đất trống mới trùng");
+        ++seen[map];
+    }
     const auto d = def();
-    check(a::guild_war_neighbours(d, {1, 86}, 0) == std::vector<int>{87, 100} && a::guild_war_neighbours(d, {1, 86}, 1) == std::vector<int>{100, 87}, "liền kề, xoay theo ngày, bỏ map không mở");
-    check(a::guild_war_neighbours(d, {86, 87}, 0) == std::vector<int>{100}, "bỏ lãnh thổ đã có");
-    check(a::guild_war_neighbours(d, {1}, 0).empty() && a::guild_war_neighbours(d, {}, 0).empty(), "chỉ có thôn thì không có liền kề");
+    check(a::guild_war_neighbours(d, {1, 86}, {}, 0) == std::vector<int>{87, 100} && a::guild_war_neighbours(d, {1, 86}, {}, 1) == std::vector<int>{100, 87}, "liền kề, xoay theo lượt, bỏ map không mở");
+    check(a::guild_war_neighbours(d, {86}, {87}, 0) == std::vector<int>{100, 87} && a::guild_war_neighbours(d, {86}, {87}, 1) == std::vector<int>{100, 87}, "đất chưa có chủ trước");
+    check(a::guild_war_neighbours(d, {86, 87}, {}, 0) == std::vector<int>{100}, "bỏ lãnh thổ đã có");
+    check(a::guild_war_neighbours(d, {1}, {}, 0).empty() && a::guild_war_neighbours(d, {}, {}, 0).empty(), "chỉ có thôn thì không có liền kề");
 }
 static void target() {
     std::vector<a::GuildWarPillar> p{{{0, 0}}, {{1000, 0}}, {{1100, 0}}, {{3000, 0}}};

@@ -4,6 +4,7 @@
 #include "../../../../libs/gametypes/src/contract/ports.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -34,12 +35,20 @@ enum class GuildWarPhase { none, soon, declare, fight, last, award };
 // Lãnh thổ trong câu "Bang hội đã Tuyên Chiến Thành công với lãnh thổ [tên] !" của kênh bang; câu khác hoặc tên lạ: 0.
 [[nodiscard]] int guild_war_declared(const ktmbot::contracts::GuildWarDef& def, const std::string& text);
 
-// Lãnh thổ sẽ tuyên chiến: cái đầu tiên của order mà hội thoại có đưa ra và chưa thua. Đã thua hết thì cái đầu tiên được đưa ra. order theo thứ tự trong file
-// nên hai bang bot thường chọn cùng một chỗ và có trận để đánh. Không có cái nào: 0.
-[[nodiscard]] int guild_war_choice(const std::vector<int>& order, const std::set<int>& offered, const std::set<int>& lost);
-// Lãnh thổ đánh được mà không phải tuyên chiến: liền kề với lãnh thổ (không phải thôn) bang đang giữ, chưa phải của bang. Xếp theo thứ tự trong file rồi xoay theo
-// ngày, để cả bang tới cùng một chỗ và lần sau đổi chỗ khác.
-[[nodiscard]] std::vector<int> guild_war_neighbours(const ktmbot::contracts::GuildWarDef& def, const std::set<int>& owned, std::int64_t day);
+// Mỗi bang một đất riêng, hết đất trống mới đánh nhau. Chỉ dùng điều người chơi thấy: số bang đã tuyên chiến trên lựa chọn của Quan Lãnh Thổ, đất đang có chủ trên
+// bản đồ lãnh thổ (50123), mã bang của mình. Các bot không báo nhau.
+// Số bang trong chữ "tên | Đã tuyên chiến:N" của lựa chọn; không có thì 0.
+[[nodiscard]] int guild_war_rivals(const std::string& option);
+// Bang chờ chừng này kể từ lúc mở rồi mới hỏi đất: mã bang chia kGuildWarTurns lấy dư, mỗi lượt kGuildWarTurnMs. Lượt sau thấy được đất lượt trước đã chọn.
+inline constexpr int kGuildWarTurns = 11;                // số nguyên tố: hai bang cùng lượt thường vẫn khác phần dư theo số đất
+inline constexpr std::int64_t kGuildWarTurnMs = 5000;    // đủ để hỏi, chọn và xác nhận xong
+[[nodiscard]] std::int64_t guild_war_turn(std::int64_t guild);
+// Lãnh thổ sẽ tuyên chiến. offered: đất hội thoại đưa ra -> số bang khác đang nhắm hoặc đang giữ. Lấy những đất của order có trong offered và chưa thua (đã thua hết
+// thì tính lại từ đầu), giữ lại các đất ít bang nhất, rồi chọn theo mã bang chia số đất đó lấy dư. Không có cái nào: 0.
+[[nodiscard]] int guild_war_choice(const std::vector<int>& order, const std::map<int, int>& offered, const std::set<int>& lost, std::int64_t guild);
+// Lãnh thổ đánh được mà không phải tuyên chiến: liền kề với lãnh thổ (không phải thôn) bang đang giữ, chưa phải của bang. Đất chưa có chủ đứng trước đất bang
+// khác đang giữ (held); mỗi nhóm theo thứ tự trong file rồi xoay theo turn (ngày cộng mã bang), để cả bang tới cùng một chỗ và lần sau đổi chỗ khác.
+[[nodiscard]] std::vector<int> guild_war_neighbours(const ktmbot::contracts::GuildWarDef& def, const std::set<int>& owned, const std::set<int>& held, std::int64_t turn);
 
 struct GuildWarPillar { ktmbot::contracts::Point at; bool mine = false; };
 struct GuildWarTarget { std::size_t index = 0; bool hold = false; };
