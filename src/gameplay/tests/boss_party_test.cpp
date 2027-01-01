@@ -101,7 +101,7 @@ struct MockCrafter final : g::Crafter {
     c::CapabilityStatus status()const override{return {n.busy,"crafter giả"};}
 };
 // Hoạt động giả: ready, meeting, busy do test đặt.
-struct Fake { std::string gives; bool ready=true,meeting=false,helping=false,unfinished=false,busy=false,active=false,escort=false,hunting=false;unsigned ticks=0; };
+struct Fake { std::string gives; bool ready=true,meeting=false,helping=false,unfinished=false,busy=false,active=false,escort=false,hunting=false,accepts=false;unsigned ticks=0; };   // accepts: nhận lời ngay ở lượt tới
 struct MockActivity final : g::Activity {
     Fake& n;std::string id_;std::function<c::TickResult(c::GameIo&)> escort;
     MockActivity(Fake& f,std::string id,std::function<c::TickResult(c::GameIo&)> e={}):n(f),id_(std::move(id)),escort(std::move(e)){}
@@ -116,7 +116,7 @@ struct MockActivity final : g::Activity {
         return n.hunting?std::optional{g::ActivityFocus{0,c::QuestTarget::kill_monster,0,false,0}}:std::nullopt;
     }
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig>)override{}
-    c::TickResult tick(c::GameIo& io)override{++n.ticks;return n.escort&&escort?escort(io):c::TickResult::working;}
+    c::TickResult tick(c::GameIo& io)override{++n.ticks;if(std::exchange(n.accepts,false))n.unfinished=n.busy=true;return n.escort&&escort?escort(io):c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {n.busy,"lý do của "+id_};}
@@ -344,7 +344,10 @@ int main(int argc,char** argv){try{
         r.nothing_else();r.army.busy=true;r.tick(2);check(!r.help.active,"việc dở chưa xong: chưa rảnh");r.army.busy=false;r.tick(12);
         const auto farmed=r.train.ticks;const auto listened=r.help.ticks;r.tick(5);
         check(r.brain->activity()=="train"&&r.help.active&&r.help.ticks==listened+5&&r.train.ticks==farmed+5,"rảnh: vừa farm vừa chờ lượt trả lời");
-        r.help.unfinished=r.help.busy=r.train.busy=true;r.tick();check(r.brain->activity()=="help"&&!r.train.active,"nhận lời xong: đổi việc ngay");
+        // 175, 01/01/2027 17:56, kttcd55374: nhận lời lúc đòn đánh còn chờ trả lời, cùng nhịp đó đi luôn nên bước đi bị nhật ký từ chối và bot dừng.
+        const auto before=r.help.ticks;r.help.accepts=r.train.busy=true;r.tick();
+        check(r.help.ticks==before+1&&r.help.unfinished,"nhận lời: hết nhịp, chưa đi");
+        r.tick();check(r.brain->activity()=="help"&&!r.train.active&&r.help.ticks==before+1,"nhận lời xong: đổi việc ngay, farm đánh nốt");
         const auto left=r.help.ticks;r.tick();check(r.help.ticks==left,"đánh nốt con đang đánh đã");r.train.busy=false;r.tick();check(r.help.ticks==left+1&&r.help.active,"rồi đi");
         r.army.ready=true;r.tick(30);check(r.brain->activity()=="help"&&r.help.active,"việc thường sẵn sàng giữa chuyến: chờ");
         r.pirate.meeting=r.pirate.helping=true;r.tick(15);check(r.brain->activity()=="help","hẹn đi giúp đội khác: chờ");
