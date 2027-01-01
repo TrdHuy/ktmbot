@@ -101,7 +101,7 @@ struct MockCrafter final : g::Crafter {
     c::CapabilityStatus status()const override{return {n.busy,"crafter giả"};}
 };
 // Hoạt động giả: ready, meeting, busy do test đặt.
-struct Fake { std::string gives; bool ready=true,meeting=false,helping=false,unfinished=false,busy=false,active=false,escort=false,hunting=false;unsigned ticks=0; };
+struct Fake { std::string gives; bool ready=true,meeting=false,helping=false,unfinished=false,busy=false,active=false,escort=false,hunting=false,accepts=false;unsigned ticks=0; };   // accepts: nhận lời ngay ở lượt tới
 struct MockActivity final : g::Activity {
     Fake& n;std::string id_;std::function<c::TickResult(c::GameIo&)> escort;
     MockActivity(Fake& f,std::string id,std::function<c::TickResult(c::GameIo&)> e={}):n(f),id_(std::move(id)),escort(std::move(e)){}
@@ -116,7 +116,7 @@ struct MockActivity final : g::Activity {
         return n.hunting?std::optional{g::ActivityFocus{0,c::QuestTarget::kill_monster,0,false,0}}:std::nullopt;
     }
     void set_behavior_config(std::shared_ptr<const c::BehaviorConfig>)override{}
-    c::TickResult tick(c::GameIo& io)override{++n.ticks;return n.escort&&escort?escort(io):c::TickResult::working;}
+    c::TickResult tick(c::GameIo& io)override{++n.ticks;if(std::exchange(n.accepts,false))n.unfinished=n.busy=true;return n.escort&&escort?escort(io):c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {n.busy,"lý do của "+id_};}
@@ -154,6 +154,19 @@ struct MockSquad final : g::Squad {
     void interrupted(const c::FinishIntent&)override{++n.interrupted;}
     c::CapabilityStatus status()const override{return {};}
 };
+// Người nghe chat giả (KiemTheMobile#468): chỉ đếm nhịp.
+struct MockDesk final : g::HelpDesk {
+    unsigned& ticks;explicit MockDesk(unsigned& n):ticks(n){}
+    bool ask(const g::HelpAsk&)override{return false;}
+    void stop_asking()override{}
+    int coming()const override{return 0;}
+    std::vector<g::HelpCall> calls(const c::GameIo&)const override{return {};}
+    Answer answer(const std::string&,int,const c::GameIo&)override{return Answer::closed;}
+    c::TickResult tick(c::GameIo&)override{++ticks;return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
 // Tiêu Dao Cốc giả (KiemTheMobile#387): trả lời 162 trong tick như bản thật.
 struct MockValley final : g::Activity {
     Fake& n;std::string id_;explicit MockValley(Fake& f,std::string id="xoyo"):n(f),id_(std::move(id)){}
@@ -183,7 +196,7 @@ struct MockFollower final : g::social::Follower {
 };
 struct Rig {
     std::string firm_found;int firm_slots=0;
-    Counts outfit,craft;Fake main,army,pirate,train,valley,duel,tomb,field;const MockFirm* firm=nullptr;g::Looter* field_looter=nullptr;g::BattleErrand* field_errand=nullptr;SquadCounts first,second,third;FollowCounts follow;
+    Counts outfit,craft;Fake main,army,pirate,train,valley,duel,tomb,help,field;unsigned heard=0;g::HelpDesk *firm_desk=nullptr,*help_desk=nullptr;g::Squad *firm_squad=nullptr,*help_squad=nullptr;const MockFirm* firm=nullptr;g::Looter* field_looter=nullptr;g::BattleErrand* field_errand=nullptr;SquadCounts fourth;SquadCounts first,second,third;FollowCounts follow;
     g::Squad *pirate_squad=nullptr,*main_squad=nullptr,*valley_squad=nullptr;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
@@ -199,14 +212,17 @@ struct Rig {
         x.xoyo=[this](Game,g::activities::XoyoPorts p)->std::unique_ptr<g::Activity>{valley_squad=&p.squad;return std::make_unique<MockValley>(valley);};
         x.you_long=[this](Game,g::activities::YouLongPorts)->std::unique_ptr<g::Activity>{return std::make_unique<MockValley>(duel,"you_long");};
         x.emperor_tomb=[this](Game,g::activities::EmperorTombPorts)->std::unique_ptr<g::Activity>{return std::make_unique<MockValley>(tomb,"emperor_tomb");};
-        valley.ready=duel.ready=tomb.ready=false;
+        valley.ready=duel.ready=tomb.ready=help.ready=false;
+        x.desk=[this](Game)->std::unique_ptr<g::HelpDesk>{return std::make_unique<MockDesk>(heard);};
+        x.help_squad=[this](Game)->std::unique_ptr<g::Squad>{return std::make_unique<MockSquad>(fourth);};
+        x.help=[this](Game,g::activities::HelpPorts p)->std::unique_ptr<g::Activity>{help_desk=&p.desk;help_squad=&p.squad;return std::make_unique<MockActivity>(help,"help");};
         x.follower=[this](Game,g::social::FollowPorts)->std::unique_ptr<g::social::Follower>{return std::make_unique<MockFollower>(follow);};
         x.army=[this](Game,g::quest::Ports)->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(army,"army");};
         x.pirate=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{pirate_squad=p.squad;return std::make_unique<MockActivity>(pirate,"pirate");};
         x.main_quest=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{
             main_squad=p.squad;return std::make_unique<MockActivity>(main,"main_quest",p.escort);};
         if(!real_train)x.train=[this](Game,g::activities::TrainPorts)->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(train,"train");};
-        x.firm=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{auto f=std::make_unique<MockFirm>(firm_found,firm_slots,std::move(p));firm=f.get();return f;};
+        x.firm=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{firm_desk=p.desk;firm_squad=p.squad;auto f=std::make_unique<MockFirm>(firm_found,firm_slots,std::move(p));firm=f.get();return f;};
         x.song_jin=[this](Game,g::activities::SongJinPorts p)->std::unique_ptr<g::Activity>{field_looter=p.looter;field_errand=p.errand;return std::make_unique<MockValley>(field,"song_jin");};
         field.ready=false;
         x.train_on=true;
@@ -321,6 +337,25 @@ int main(int argc,char** argv){try{
         r.train.busy=false;r.tick();check(r.main.ticks==1&&r.main.active,"xong con đó thì đi hẹn");
         const auto left=r.train.ticks;r.tick(30);check(r.brain->activity()=="main_quest"&&r.train.ticks==left,"suốt chuyến: không quay lại farm");
         r.main.meeting=false;r.tick();check(r.brain->activity()=="train"&&r.train.active&&r.train.ticks==left+1,"xong chuyến: về farm ngay");
+    }
+    {   // Đi giúp người nhờ qua chat (KiemTheMobile#468): chỉ khi farm hoặc đứng không; nghe thì vẫn farm, nhận lời xong mới đổi việc.
+        Rig r(farm);check(r.firm_desk&&r.firm_desk==r.help_desk&&r.firm_squad&&r.help_squad&&r.firm_squad!=r.help_squad,"một người nghe chung, hai Squad riêng");
+        r.help.ready=true;r.tick(15);check(r.brain->activity()=="army"&&!r.help.active&&r.heard==15,"đang làm việc của mình: không được nhận lời, vẫn nghe ở mọi nhịp");
+        r.nothing_else();r.army.busy=true;r.tick(2);check(!r.help.active,"việc dở chưa xong: chưa rảnh");r.army.busy=false;r.tick(12);
+        const auto farmed=r.train.ticks;const auto listened=r.help.ticks;r.tick(5);
+        check(r.brain->activity()=="train"&&r.help.active&&r.help.ticks==listened+5&&r.train.ticks==farmed+5,"rảnh: vừa farm vừa chờ lượt trả lời");
+        // 175, 01/01/2027 17:56, kttcd55374: nhận lời lúc đòn đánh còn chờ trả lời, cùng nhịp đó đi luôn nên bước đi bị nhật ký từ chối và bot dừng.
+        const auto before=r.help.ticks;r.help.accepts=r.train.busy=true;r.tick();
+        check(r.help.ticks==before+1&&r.help.unfinished,"nhận lời: hết nhịp, chưa đi");
+        r.tick();check(r.brain->activity()=="help"&&!r.train.active&&r.help.ticks==before+1,"nhận lời xong: đổi việc ngay, farm đánh nốt");
+        const auto left=r.help.ticks;r.tick();check(r.help.ticks==left,"đánh nốt con đang đánh đã");r.train.busy=false;r.tick();check(r.help.ticks==left+1&&r.help.active,"rồi đi");
+        r.army.ready=true;r.tick(30);check(r.brain->activity()=="help"&&r.help.active,"việc thường sẵn sàng giữa chuyến: chờ");
+        r.pirate.meeting=r.pirate.helping=true;r.tick(15);check(r.brain->activity()=="help","hẹn đi giúp đội khác: chờ");
+        r.pirate.helping=false;r.tick(2);check(r.brain->activity()=="pirate"&&!r.help.active&&r.pirate.ticks==0,"hẹn của mình: cho help rời đội trước");
+        r.help.unfinished=r.help.busy=false;r.tick();check(r.pirate.ticks>0,"rời xong thì đi hẹn");
+        Rig meet(farm);meet.nothing_else();meet.help.ready=true;meet.tick(3);check(meet.help.active,"đang farm");meet.first.in_team=true;meet.tick(2);check(!meet.help.active,"đang ở đội tự lập: không nhận lời");
+        Rig none;none.nothing_else();none.help.ready=true;none.tick(3);check(none.brain->activity().empty()&&none.help.active,"đứng không cũng là rảnh");
+        Rig stay(farm);stay.nothing_else();stay.tick(3);stay.help.unfinished=stay.help.busy=true;stay.outfit.wants=true;stay.tick(3);check(stay.outfit.ticks==0&&stay.help.ticks>0,"đang giúp thì không bỏ đi mua bán");
     }
     {   // Đang chế đồ lúc rảnh (train thật gọi Crafter::spare_work): làm nốt món đang chế, đi hẹn, xong thì về farm.
         Rig r(farm,true);r.nothing_else();r.craft.job=true;r.tick(3);

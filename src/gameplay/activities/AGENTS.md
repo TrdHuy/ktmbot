@@ -1040,7 +1040,7 @@ Giữ đất đang có khi bang khác tới đánh; mua trang bị danh vọng l
 
 ## Đi giúp người khác (contract KiemTheMobile#468)
 
-Hoạt động id `help` (`contracts::help_activity`), bật bằng `help_go`, không nằm trong `activity_order`. Hàm thuần ở `contract/help.hpp`. Nghe và hiểu câu nhờ là việc của `HelpDesk`
+Đã cài đặt (`help.cpp`). Hoạt động id `help` (`contracts::help_activity`), bật bằng `help_go`, không nằm trong `activity_order`. Hàm thuần ở `contract/help.hpp`. Nghe và hiểu câu nhờ là việc của `HelpDesk`
 (`social/AGENTS.md`, "Nhờ giúp, đi giúp qua chat"). Người nhờ là bot hay người chơi thì làm như nhau.
 
 ### Khi nào đi
@@ -1071,11 +1071,19 @@ Hoạt động id `help` (`contracts::help_activity`), bật bằng `help_go`, k
 
 ### Log
 
-`help=CALL who= channel= map= verdict=`, `help=GO who= map= hops=`, `help=ARRIVE who=`, `help=JOIN who= team=`, `help=FIGHT monster= actor=`, `help=END who= reason= minutes= kills=`.
+`help=CALL who= channel= map= verdict=`, `help=GO who= map= hops=`, `help=ARRIVE who=`, `help=JOIN who= team=`, `help=FIGHT monster= actor=`, `help=END who= reason= minutes= kills=`. `CALL` ghi mỗi khi kết luận về một người đổi;
+`verdict=busy` thì xem dòng `activity=` gần nhất để biết bot đang làm gì. Thêm `help=SKIP monster= reason=` khi `Hunter` không nhận con đó.
+
+### Cách cài
+
+- Đã nhận lời mà chờ vị trí thì không nhận thêm ai trong `kHelpOpenMs`.
+- Mình phải lập đội giúp thì nhường đội trưởng cho người nhờ ngay khi họ vào, để họ tự nhận thêm người.
+- Một con không mất máu suốt 30 giây, hoặc `Hunter` không nhận, thì bỏ con đó một phút.
+- Nhật ký chuyến: `reason=` theo `HelpEnd`, thêm `no-way` (Mover không tìm được đường), `no-squad` (Squad không nhận), `disconnected`.
 
 ### Tiêu chí xong
 
-`tests/help_criteria_test.cpp`. PR cài đặt thêm test với cổng giả: người chơi gõ "giúp mình với" kèm vị trí thì bot trả lời, tới, vào đội, đánh đúng con, rồi rời; không có vị trí thì hỏi; đang làm
+`tests/help_criteria_test.cpp`; `tests/help_test.cpp` với cổng giả: người chơi gõ "giúp mình với" kèm vị trí thì bot trả lời, tới, vào đội, đánh đúng con, rồi rời; không có vị trí thì hỏi; đang làm
 nhiệm vụ thì im lặng; ngã thì không quay lại; tắt `help_go` thì không trả lời ai.
 
 ### Để sau

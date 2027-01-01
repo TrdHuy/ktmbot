@@ -592,7 +592,7 @@ vẫn giữ; trong trận trả xong thì nhận tiếp; chuỗi lấy thư rồ
 
 ### Nhờ giúp khi quá sức (contract KiemTheMobile#468)
 
-Chỉ khi `help_ask` bật, có `Ports::desk` và `Ports::squad`. Thiếu một trong hai thì hủy như trước.
+Đã cài đặt (`firm_rally.cpp`). Chỉ khi `help_ask` bật, có `Ports::desk` và `Ports::squad`. Thiếu một trong hai thì hủy như trước.
 
 **Việc đáng nhờ** là việc đủ cả bốn điều: bot đã đo sức mình; một mình không làm nổi; không nhờ thì phải hủy; thêm người thì làm được. Nay chỉ có nhiệm vụ hái có quái canh. Trùm chính tuyến và Hải
 Tặc đã có giờ hẹn và câu rao riêng nên không nhờ kiểu này. Nhiệm vụ nộp món mà không hoạt động nào của bot cho món đó (ví dụ cần Tiêu Dao Cốc độ khó cao) vẫn hủy, không nhờ.
@@ -608,9 +608,12 @@ Tặc đã có giờ hẹn và câu rao riêng nên không nhờ kiểu này. Nh
 
 `unfinished(io)` đúng từ lúc nhờ tới lúc rời đội, nên việc khác chờ; hẹn của chính mình thì được cắt ngang. `memory()` nhớ đã nhờ cho nhiệm vụ này chưa.
 
+Cách cài: lúc bắt đầu làm thì tính lại `kill` theo số người thật đã vào đội. Giữ chân mà 20 giây không ai ra tay thì mình đánh trước. Mọi người đã về mà con canh cũng đã chết thì hái nốt,
+không tính là thua.
+
 Chưa kiểm trên server: con canh có bám người đang đánh nó, để người khác hái được hay không. Nếu không thì bước 4 "giữ chân" thua, và bot hủy như trước.
 
-Log: `firm=HELP task= people= kill=0|1`, `firm=HELPED task= came=`, `firm=CANCEL ... reason=nobody-came|help-failed`. Tiêu chí: `tests/firm_help_criteria_test.cpp`; PR cài đặt thêm vào
+Log: `firm=HELP task= people= kill=0|1`, `firm=HELPED task= came=`, `firm=CANCEL ... reason=nobody-came|help-failed`. Tiêu chí: `tests/firm_help_criteria_test.cpp`;
 `tests/firm_test.cpp` với cổng giả: không ai tới thì hủy đúng lúc; có người tới thì làm xong rồi rời đội; thua thì hủy, không nhờ lại; `help_ask` tắt thì như trước.
 
 ### Túi

@@ -5,6 +5,8 @@
 #include "behavior_fixture.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <ktmcore/session/batch.hpp>
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -26,7 +28,7 @@ struct Data final : c::GameData {
     std::map<int,c::QuestDef> quests;std::optional<c::FirmDef> def;std::vector<c::GrowPointDef> plants;std::map<int,c::ItemDef> goods;
     std::map<int,std::vector<int>> drops;std::vector<c::SongJinDef> battles;
     void add_map(int id){
-        auto& m=maps[id];m.id=id;m.allow_attack=true;m.width=m.height=640;m.cols=m.rows=32;m.walkable.assign(32*32,1);m.type="city";
+        auto& m=maps[id];m.id=id;m.allow_attack=true;m.width=m.height=640;m.cols=m.rows=32;m.walkable.assign(32*32,1);m.type="city";m.team={true,true,true,true,true,true,true};
     }
     const std::string& source_sha()const override{return sha;}
     const c::MapInfo* map(int id)const override{auto it=maps.find(id);return it==maps.end()?nullptr:&it->second;}
@@ -75,7 +77,8 @@ static std::shared_ptr<Data> with_battle(){
 static s::Schema schema(){
     auto out=s::build_schema({{"gift","int int int",{}},
         {"g2_c_lua_npcdialog","int int text %text *gift bool %text",{}},
-        {"c2_g_lua_npcdialog","int int int gift %text",{}}});
+        {"c2_g_lua_npcdialog","int int int gift %text",{}},
+        {"sprite_chat","text text text int",{}}});
     if(!out)throw std::runtime_error("schema");
     return *out;
 }
@@ -132,6 +135,29 @@ struct MockGatherer final : g::Gatherer {
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {busy,reason};}
 };
+struct MockSquad final : g::Squad {   // nhờ giúp (KiemTheMobile#468)
+    std::vector<g::SquadGoal> goals;g::SquadView team;int left=0;
+    bool gather(const g::SquadGoal& x)override{goals.push_back(x);return true;}
+    g::SquadView view(const c::GameIo&)const override{return team;}
+    void leave()override{++left;team={};}
+    void size(int n){team={};team.in_team=team.leader=n>1;for(int i=0;i<n;++i)team.members.push_back({17+i,80,86,{300,300},100,100});}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
+struct MockDesk final : g::HelpDesk {
+    std::vector<g::HelpAsk> asks;int stops=0;bool accept=true;
+    bool ask(const g::HelpAsk& a)override{if(accept)asks.push_back(a);return accept;}
+    void stop_asking()override{++stops;}
+    int coming()const override{return 0;}
+    std::vector<g::HelpCall> calls(const c::GameIo&)const override{return {};}
+    Answer answer(const std::string&,int,const c::GameIo&)override{return Answer::closed;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {false,"không có kênh nào"};}
+};
 struct MockClicks final : g::ClickClock {
     bool ready(std::uint64_t)const override{return true;}
     void note(std::uint64_t)override{}
@@ -143,7 +169,7 @@ static s::List active(I db,I task,I progress){return s::List{s::Value{s::Object{
 constexpr I kHour=3600000,kDay=24*kHour,kMonday=739000/7*7*kDay;   // một ngày thứ Hai theo giờ máy chủ
 
 struct Rig {
-    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockGatherer gatherer;
+    MockMover mover;MockHunter hunter;MockBuyer buyer;MockBuilder builder;MockClicks clicks;MockGatherer gatherer;MockSquad squad;MockDesk desk;bool friends=false;
     ktmcore::session::Receiver receiver;s::Schema sch=schema();
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<int> sent;std::vector<s::Bytes> bodies;std::vector<std::string> intents;
@@ -165,6 +191,7 @@ struct Rig {
     void make(){
         g::quest::Ports ports{mover,hunter,buyer,builder,clicks,nullptr,&gatherer};
         ports.source=[this](int item,const c::GameIo&){asked.push_back(item);return giver;};
+        if(friends){ports.squad=&squad;ports.desk=&desk;}
         if(wired)ports.battle=[this](const c::QuestDef&,const c::GameIo&){return fight;};
         firm=g::quest::make_firm(d,ports);
         firm->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10,"hunt_max_kill_ms":120000,"activity_firm":true)"+extra+"}"));
@@ -222,6 +249,13 @@ struct Rig {
         check(receiver.world.goods.storage.replace(0,std::move(rows)),"túi thử");feed_event(130,{});
     }
     void fill(int slots){std::map<int,int> m;for(int i=0;i<slots;++i)m[50000+i]=1;bag(m);}
+    // Có Squad và HelpDesk, biết sức mình là 5000 máu mỗi giây: một mình 160 giây một con canh, hai người thì kịp.
+    void befriend(const std::string& patch=""){friends=true;extra=patch;hunter.rate=5000;make();}
+    void stand(c::Point at){receiver.world.character.role.set(12,I(86));receiver.world.character.role.set(13,I(at.x));receiver.world.character.role.set(14,I(at.y));}
+    bool unfinished(){return with([&](c::GameIo& io){return firm->unfinished(io);});}
+    void hurt(I hp){receiver.world.character.role.set(16,hp);feed_event(110,{});}
+    int chats()const{return int(std::count(sent.begin(),sent.end(),159));}
+    void foe_max(I actor,I hp,I most){foe(actor,hp);receiver.world.population.monsters[actor]->set(10,most);}
     void foe(I actor,I hp,int x=300,int y=300){receiver.world.population.monsters[actor]=std::make_shared<ktmcore::state::Entity>(
         s::Object{{1,{actor}},{6,{I(x)}},{7,{I(y)}},{9,{hp}},{11,{I(2966)}},{12,{I(55)}},{17,{I(5)}}});}
     I last_choice(){
@@ -403,6 +437,52 @@ int main(){try{
     {   // Có đủ món mà server không cho trả: hai lần thì hủy.
         Rig r(data(),active(5,kDeliver,0));r.bag({{489,10}});check(r.visit(kHeld,text(0,40))==0,"chưa có lựa chọn trả");r.tick();check(!r.ready(),"tạm thôi");
         r.now+=g::quest::kFirmRecheckMs;check(r.visit(kHeld,text(0,40))==0,"lần hai");r.tick();check(r.visit(kHeld,text(0,40))==3,"hủy");
+    }
+    // ----- Nhờ giúp khi quá sức (KiemTheMobile#468) -----
+    const auto at_post=[](Rig& r){   // tới lúc đã nhờ
+        r.tick(2);check(!r.mover.goals.empty()&&r.mover.goals.back().map==86&&r.desk.asks.empty()&&!r.unfinished(),"đi tới chỗ chờ trước, chưa nhờ");
+        const auto at=r.mover.goals.back().at;check(std::hypot(at.x-300.0,at.y-300.0)>200,"đứng ngoài tầm con canh");
+        r.stand(at);r.tick(2);check(r.desk.asks.size()==1&&r.unfinished()&&r.ready(),"tới nơi mới nhờ, giữ việc này");
+        return at;
+    };
+    {   // Có người tới: hạ con canh cùng đội, hái, cảm ơn rồi rời đội.
+        Rig r(data(),active(5,kCollect,0),86,20,20);r.befriend();const auto at=at_post(r);
+        const auto& ask=r.desk.asks[0];check(ask.target=="Kiếm Tặc"&&ask.level==55&&ask.hp==800000&&ask.people==1&&ask.at.map==86&&ask.at.at.x==at.x&&ask.until_server_ms>0,"nhờ đúng con, đúng chỗ");
+        const auto& team=r.squad.goals.at(0);check(team.radius==1000&&team.only==0&&team.need==2&&team.title.empty()&&team.min_level<=1,"ai tới cũng mời, không rao");
+        r.tick(10);check(r.hunter.goals.empty()&&r.gatherer.goals.empty(),"chưa ai tới thì đứng chờ");
+        r.squad.size(2);r.foe(501,800000);r.tick(2);
+        check(!r.hunter.goals.empty()&&r.hunter.goals.back().actor==501&&r.hunter.goals.back().party==2&&r.hunter.goals.back().special&&r.desk.stops>0,"đủ người: cả đội hạ con canh");
+        r.foe(501,0);r.tick(3);check(!r.gatherer.goals.empty(),"nó chết thì hái");
+        r.squad.size(1);r.tick(2);check(r.unfinished(),"người giúp về rồi mà không còn con canh: hái nốt");
+        r.squad.size(2);r.bag({{2941,3}});r.gatherer.result=c::TickResult::done;r.tick(3);
+        check(r.squad.left==1&&r.chats()==1&&!r.unfinished()&&r.mover.goals.back().map==8,"xong: cảm ơn, rời đội, về trả");
+    }
+    {   // Không ai tới: hủy, không nhờ lại, kể cả sau khi khởi động lại.
+        Rig r(data(),active(5,kCollect,0),86,20,20);r.befriend();at_post(r);r.now+=300000;r.tick(3);
+        check(r.says("nobody-came")&&r.squad.left==1&&!r.unfinished()&&r.mover.goals.back().map==8,"hết giờ không ai tới: về hủy");
+        const auto saved=r.firm->memory();r.make();check(r.with([&](c::GameIo& io){return r.firm->recall(saved,io);}),"đọc lại");r.tick(3);check(r.desk.asks.size()==1,"không nhờ lại");
+    }
+    {   // Khởi động lại giữa lúc nhờ: coi như đã nhờ.
+        Rig r(data(),active(5,kCollect,0),86,20,20);r.befriend();at_post(r);const auto saved=r.firm->memory();r.make();
+        check(r.with([&](c::GameIo& io){return r.firm->recall(saved,io);}),"đọc lại");r.tick(3);check(r.desk.asks.size()==1&&r.says("con canh quá sức"),"mỗi nhiệm vụ nhờ một lần");
+    }
+    {   // Ngã khi có người giúp, hoặc mọi người bỏ đi lúc con canh còn sống: hủy.
+        Rig r(data(),active(5,kCollect,0),86,20,20);r.befriend();at_post(r);r.squad.size(2);r.foe(501,800000);r.tick(2);r.hurt(0);r.hurt(100);r.tick(2);check(r.says("help-failed")&&r.squad.left==1,"ngã là thôi");
+        Rig l(data(),active(5,kCollect,0),86,20,20);l.befriend();at_post(l);l.squad.size(2);l.foe(501,800000);l.tick(2);l.squad.size(1);l.tick(3);check(l.says("help-failed"),"mọi người đi hết");
+    }
+    {   // Giữ chân: cả đội cũng không hạ nổi thì chờ đồng đội đánh con canh rồi hái; bị đánh thì đánh trả; năm lần liền thì thôi.
+        auto d=data();d->monsters[0].max_hp=80000000;Rig r(d,active(5,kCollect,0),86,20,20);r.befriend();at_post(r);check(r.desk.asks[0].people==5,"nhờ năm người");
+        r.squad.size(3);r.foe_max(501,80000000,80000000);r.tick(3);check(r.gatherer.goals.empty(),"chưa đủ người, còn giờ: chờ");r.now+=300000;r.tick(2);
+        check(r.hunter.goals.empty()&&r.gatherer.goals.empty(),"chờ đồng đội ra tay");
+        r.foe_max(501,79000000,80000000);r.tick(2);check(!r.gatherer.goals.empty()&&r.hunter.goals.empty(),"có người giữ chân rồi thì hái");
+        I hp=100;for(int i=0;i<5;++i){check(!r.says("help-failed"),"chưa đủ năm lần");r.hurt(--hp);r.tick(2);check(!r.hunter.goals.empty(),"bị đánh thì đánh trả");r.now+=3000;r.tick(2);}
+        check(r.says("help-failed"),"bị ngắt năm lần liền");
+    }
+    {   // Tắt khóa, không có kênh nào, hoặc chưa đo sức: như trước. Có hẹn của mình thì thôi nhờ.
+        Rig off(data(),active(5,kCollect,0));off.befriend(R"(,"help_ask":false)");check(off.visit(kHeld,text(0,40))==3&&off.says("con canh quá sức")&&off.desk.asks.empty(),"tắt help_ask");
+        Rig mute(data(),active(5,kCollect,0),86,20,20);mute.befriend();mute.desk.accept=false;mute.tick(2);mute.stand(mute.mover.goals.back().at);mute.tick(4);
+        check(mute.says("con canh quá sức")&&mute.squad.goals.empty()&&mute.mover.goals.back().map==8,"không nhờ được thì hủy như trước");
+        Rig met(data(),active(5,kCollect,0),86,20,20);met.befriend();at_post(met);met.firm->set_active(false);check(met.firm->status().busy,"còn phải rời đội");met.tick(3);check(met.squad.left==1&&!met.unfinished(),"hẹn của mình cắt ngang");
     }
     std::cout<<"gameplay-quest-firm=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-quest-firm=FAIL "<<e.what()<<"\n";return 1;}}
