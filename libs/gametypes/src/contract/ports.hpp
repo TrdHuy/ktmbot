@@ -274,11 +274,16 @@ public:
 // (cùng đồng hồ với GameIo::now_ms).
 struct SquadGoal { int map = 0; contracts::Point at; int min_level = 0; int max_level = 0; int need = 2;
                    std::uint64_t until_ms = 0; std::string why;
-                   std::int64_t family = 0; };   // KiemTheMobile#395: khác 0 thì chỉ nhận người của gia tộc này (thẻ 8), như một điều kiện của "hợp"
+                   std::int64_t family = 0;   // KiemTheMobile#395: khác 0 thì chỉ nhận người của gia tộc này (thẻ 8), như một điều kiện của "hợp"
+                   // KiemTheMobile#467: tên hoạt động để rao tìm người ("Tiêu Dao Cốc"); rỗng thì không rao, không chừa chỗ, gom như trước. family khác 0 thì
+                   // rao ở kênh gia tộc, không thì kênh thế giới. any_size: ai hợp tới cũng đi được, kể cả khi tổ đội đã đủ 6 (Vượt ải gia tộc).
+                   // leave_server_ms: until_ms tính theo giờ máy chủ, cùng gốc với gói nhịp tim; 0 là chưa biết.
+                   std::string title = {}; bool any_size = false; std::int64_t leave_server_ms = 0; };
 // Một thành viên theo server báo (50018, 50023 mỗi 5 giây). Khác map thì at, hp là -1.
 struct SquadMember { std::int64_t role = 0; int level = 0; int map = 0; contracts::Point at; std::int64_t hp = 0, hp_max = 0; };
 // members gồm cả mình. complete: đội do gather lập đã đủ need, và đã đủ 6 người hoặc đã tới until_ms.
-struct SquadView { bool in_team = false; bool leader = false; bool complete = false; std::vector<SquadMember> members; };
+// gave_seat (KiemTheMobile#467): trong chuyến này mình đã nhường chỗ cho người chơi xin vào. Hoạt động thôi chuyến, không tính là hẹn hỏng. Đúng tới khi gather chuyến khác.
+struct SquadView { bool in_team = false; bool leader = false; bool complete = false; std::vector<SquadMember> members; bool gave_seat = false; };
 class Squad : public Capability {
 public:
     // Nhận việc gom đội; gọi lại với cùng why thì cập nhật need, until_ms. false (lý do ở status().reason) khi party_mode khác off
@@ -291,6 +296,8 @@ public:
     // không gửi gì khi: không ở đội do gather lập, mình không phải đội trưởng, role không có trong đội, đang chờ server, hoặc map không cho đổi
     // đội trưởng (MapInfo::team.change_leader). Thân mặc định cho Squad giả của test.
     virtual bool promote(std::int64_t role) { (void)role; return false; }
+    // KiemTheMobile#467: đội đã bắt đầu làm việc (nhận nhiệm vụ chung, lên đường): từ đây không đổi chỗ cho người xin vào nữa, tới khi gather chuyến khác.
+    virtual void under_way() {}
 };
 
 // Phát triển nhân vật: vào phái, cộng điểm tiềm năng và điểm kỹ năng theo nhánh. Phái, nhánh, trọng số và dịch vụ
