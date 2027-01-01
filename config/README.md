@@ -370,7 +370,7 @@ xuống cuối. File ghi đè cũ không cần chuyển.
 | `activity_emperor_tomb` | `true` | Owner chốt 01/01/2027: làm và bật. Bot chưa đủ cấp hoặc chưa đủ sức thì tự bỏ qua |
 | `emperor_tomb_minutes` | `0` | Dùng hết thời gian server cho. Đánh ở đây chậm hơn farm ngoài map nhiều lần, nên người vận hành cần chỗ để bớt |
 
-Không thành khóa: cấp, giờ mở, thời lượng, NPC, map, chỗ quái, máu quái, khu an toàn đọc từ config server. Mức quá sức dùng lại `hunt_max_kill_ms`, `hunt_kill_slack_percent`.
+Không thành khóa: cấp, giờ mở, thời lượng, NPC, map, chỗ quái, máu quái, khu an toàn, cổng lên tầng và số Dạ Minh Châu đọc từ config server. Mức quá sức dùng lại `hunt_max_kill_ms`, `hunt_kill_slack_percent`.
 
 ## Nhận thư có quà (KiemTheMobile#454, `x-version` 30)
 
