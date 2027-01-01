@@ -32,11 +32,13 @@ bình trong ngày.
 
 ## Nhặt theo chỉ định (contract KiemTheMobile#466)
 
-Chưa cài đặt. Dùng trong trận, khi bộ não không tự cho Looter lượt. `ours` liệt kê món đang nằm đất mà server cho mình nhặt ngay: chủ là mình, hoặc thẻ đội của gói 147 trùng mã đội mình đang ở
+Đã cài đặt trong `looter.cpp`. Dùng trong trận, khi bộ não không tự cho Looter lượt. `ours` liệt kê món đang nằm đất mà server cho mình nhặt ngay: chủ là mình, hoặc thẻ đội của gói 147 trùng mã đội mình đang ở
 (`GoodsPackManager.CanOpenGoodsPack`). Không ở đội nào thì chỉ món của mình. `take` đi tới và nhặt đúng món đó, theo `loot_gap_ms`, `loot_reply_ms` như mọi lần nhặt; không tự chọn món khác. `stop_take`
 bỏ đường đang đi, lần nhặt đã gửi vẫn đóng ý định như thường. Nhặt ngoài trận không đổi: vẫn chỉ đồ của mình.
 
-Test: PR cài đặt thêm vào test của module: món của đồng đội có trong `ours`, món của đội khác thì không; `take` món thứ hai thì không đụng món thứ nhất; `stop_take` giữa đường thì không gửi gói nhặt.
+`take` theo danh sách của lần gọi `ours` gần nhất. Không theo khóa `loot`: người gọi tự xét.
+
+Test (`tests/looter_test.cpp`): món của đồng đội có trong `ours`, món của đội khác thì không; `take` món thứ hai thì không đụng món thứ nhất; `stop_take` giữa đường thì không gửi gói nhặt.
 
 ## Hái vật (contract hái vật)
 

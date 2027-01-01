@@ -12,7 +12,7 @@ namespace k=ktmbot::gameplay::combat;
 namespace {
 constexpr int kField=1635,kWild=60,kCast=45009;
 struct Arena {
-    MockMover mover;World w;std::shared_ptr<Data> d=std::make_shared<Data>();std::unique_ptr<g::Duelist> duel;bool lease=true;int leash=0,siege=0;c::Point hold{};
+    std::vector<int> prefer;MockMover mover;World w;std::shared_ptr<Data> d=std::make_shared<Data>();std::unique_ptr<g::Duelist> duel;bool lease=true;int leash=0,siege=0;c::Point hold{};
     Arena(){
         const auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}},{"g2_c_use_skill","int int int int int",{}},{"g2_c_event_state","int int",{}}});
@@ -51,7 +51,7 @@ struct Arena {
     // Một nhịp như bộ não: settle, giao lại phép nếu hoạt động còn muốn, rồi tick. Trả lời đòn vừa gửi.
     void step(std::uint64_t ms=100){
         w.now+=ms;
-        if(!settle()&&lease)(void)duel->fight({20,kField,w.now+g::kDuelLeaseMs,hold,leash,"test",siege});
+        if(!settle()&&lease)(void)duel->fight({20,kField,w.now+g::kDuelLeaseMs,hold,leash,"test",siege,prefer});
         const auto before=w.sent.size();
         w.now-=600;(void)w.tick(*duel);
         for(auto i=before;i<w.sent.size();++i)if(w.sent[i]==kCast)w.message(*duel,kCast,"g2_c_use_skill_result",{{1,{I(19)}}});
@@ -122,6 +122,23 @@ void too_long(){
     (void)h.wear(902,1000000,1000,14);const auto held=h.targets().size();h.run(3);
     check(h.targets().size()==held&&!h.mover.goals.empty()&&h.mover.goals.back().at.x==800,"còn chỗ khác để tới: đi tới đó, không quay lại đánh con quá sức");
 }
+// Quái nên đánh trước, và sổ đếm trong trận (KiemTheMobile#466).
+void prefers(){
+    const auto only=[](const std::vector<I>& v,I id){return !v.empty()&&std::all_of(v.begin(),v.end(),[&](I x){return x==id;});};
+    Arena a;a.prefer={2600};a.monster(902,320,20);a.monster(903,400,20,2600);a.run(3);
+    check(only(a.targets(),903),"quái cần hạ đứng xa hơn vẫn đánh trước");
+    a.person(900,380,5,20);a.hp(903,0);auto before=a.targets().size();a.run(3);auto all=a.targets();
+    check(only({all.begin()+std::ptrdiff_t(before),all.end()},900),"người vẫn trước quái");
+    Arena b;b.prefer={2600};b.monster(902,330,20);b.monster(903,400,20,2600);
+    (void)b.wear(903,1000000,1000,9);(void)b.wear(903,991000,1000,3);
+    check(only(b.wear(903,988000,1000,8),902),"đã bỏ vì quá sức thì đánh con khác");
+    check(b.duel->tally(2600).dropped==1&&b.duel->tally(2600).killed==0&&b.duel->tally(2509).dropped==0,"đếm theo mã, mỗi con một lần");
+    b.duel->stop();b.run(2);check(b.duel->tally(2600).dropped==1,"thôi đánh một lúc trong trận: không đếm lại từ đầu");
+    b.state(0);b.state(1);check(b.duel->tally(2600).dropped==0,"trận mới: về 0");
+    Arena c;c.monster(902,330,20);c.run(2);check(c.duel->tally(2509).killed==0,"chưa hạ con nào");
+    for(int i=0;i<2;++i)c.w.message(*c.duel,45014,"skill_result",{{1,{I(17)}},{2,{I(902)}},{3,{I(4)}},{4,{I(100)}},{5,{I(0)}}});
+    check(c.duel->tally(2509).killed==1&&c.duel->tally(2600).killed==0,"đếm con đã hạ, một lần");
+}
 // Mỗi cách ra khỏi trận. Hoạt động vẫn cố giao phép (lease), trừ ca ngừng giao, để thấy chính Duelist chặn.
 void leaves(){
     const std::pair<const char*,std::function<void(Arena&)>> ways[]={
@@ -175,7 +192,7 @@ void peace(){
 }
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"sieges",&sieges},{"too-long",&too_long},{"leaves",&leaves},{"permits",&permits},{"peace",&peace}})
+    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"sieges",&sieges},{"too-long",&too_long},{"prefers",&prefers},{"leaves",&leaves},{"permits",&permits},{"peace",&peace}})
         try{run();std::cerr<<"duel "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"duel "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"duel checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }

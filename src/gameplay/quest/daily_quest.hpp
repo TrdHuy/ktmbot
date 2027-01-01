@@ -80,6 +80,8 @@ protected:
     void release_hunter();
     // Về NPC (đi qua Mover nếu cần), mở hội thoại, rồi chọn theo want.
     TickResult visit(GameIo& io,const std::vector<int>& npcs,Want want,const Active* a,const std::string& unfit);
+    // Đứng cách chỗ đặt NPC chừng này thì bấm được, không đi nữa.
+    [[nodiscard]] virtual float talk_range()const{return arrival_tolerance();}
     TickResult visit_acceptor(GameIo& io,Want want){
         return visit(io,{accept_npcs_.begin(),accept_npcs_.end()},want,nullptr,{});
     }
@@ -109,7 +111,6 @@ private:
     static const char* label(Kind k);
     std::string intent(const GameIo& io,const char* op);
     std::vector<contracts::NpcSpot> nearest_first(std::vector<contracts::NpcSpot> all,int map,int level)const;
-    TickResult tick_pending(GameIo& io);
     TickResult send(GameIo& io,Pending p,const std::optional<ktmcore::serialization::Frame>& packet,const std::string& before);
 
     std::string id_,title_;
@@ -121,6 +122,8 @@ private:
 
 protected:
     [[nodiscard]] bool waiting_server()const{return pending_.has_value();}
+    // Lần bấm đang chờ server. give_up: thôi chờ, đóng ngay theo trạng thái server lúc này. Chỉ gọi khi waiting_server.
+    TickResult tick_pending(GameIo& io,bool give_up=false);
 };
 
 // Ô đi được theo Obs.txt của MapInfo (cùng luật với chính tuyến).

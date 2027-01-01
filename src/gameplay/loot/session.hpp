@@ -37,6 +37,9 @@ class LootSession {
     }
 public:
     struct Tick {bool handled=false;std::optional<ktmcore::gameplay::Position> approach;std::int64_t drop=0;};
+    // Chỉ nhặt đúng món id (Looter::take). team: như observed_pack.
+    struct Only {std::int64_t id=0,team=-1;};
+    [[nodiscard]] bool skipped(std::int64_t auto_id)const{return skipped_.contains(auto_id);}
     void skip(std::int64_t auto_id){if(skipped_.size()>=4096)skipped_.clear();skipped_.insert(auto_id);}
     bool active()const{return pending_.has_value();}
     bool failed()const{return failed_;}
@@ -53,7 +56,7 @@ public:
               const contracts::WorkerBudget& budget,ktmcore::session::Receiver& receiver,
               const ktmcore::serialization::Schema& schema,std::uint64_t now,std::uint64_t& sequence,
               const QaStartIntent& start,const QaFinishIntent& finish,const ktmcore::session::Send& send,
-              bool available){
+              bool available,std::optional<Only> only={}){
         
         if(failed_)return {true,{}};
         if(pending_){
@@ -114,13 +117,20 @@ public:
         // no synthetic packet or replacement population is introduced.
         if(frame_>INT64_MAX-5){fail("loot frame budget exhausted",finish);return {true,{}};}
         frame_+=5;world.population.packs.advance(frame_,std::int64_t(now),0);
+        // Trong trận không ai tiến hàng đợi này, nên trước món được chỉ định có thể còn nhiều món của người khác.
+        const auto queued=[&]{const auto& rows=world.population.packs.pending;
+            return std::any_of(rows.begin(),rows.end(),[&](const auto& row){return row&&row->number(2)==only->id;});};
+        for(auto left=only?world.population.packs.pending.size():0;left&&queued()&&frame_<=INT64_MAX-5;--left){
+            frame_+=5;world.population.packs.advance(frame_,std::int64_t(now),0);
+        }
         std::vector<ktmcore::gameplay::Drop> drops;
         ktmcore::gameplay::BagCatalog catalog;
         for(const auto& [item,rule]:policy.items)catalog.emplace(item,ktmcore::gameplay::BagRecord{"","",rule.equipment});
         const auto map=loot_detail::number(world.character.role.fields,12);
         if(!map||*map<=0||*map>INT32_MAX)return {};
         for(const auto& [id,row]:world.population.packs.live){
-            auto p=row?observed_pack(*row,view.session):std::nullopt;
+            auto p=row?observed_pack(*row,view.session,only?only->team:-1):std::nullopt;
+            if(only&&id!=only->id)continue;
             if(!p||p->auto_id!=id||!policy.allowed(int(*map),int(p->item))||skipped_.contains(id))continue;
             drops.push_back({p->auto_id,p->item,{float(p->x),float(p->y)},int(p->stars)});
         }
@@ -129,11 +139,11 @@ public:
         const auto intent="main-"+std::to_string(view.session.lease_epoch)+"-"+
             std::to_string(view.session.connection_generation)+"-"+std::to_string(sequence+1)+"-loot";
         auto plan=plan_pickup(view,budget,picker_,drops,catalog,inventory,policy.selection,true,true,
-            now,now+policy.reply_ms,intent);
+            now,now+policy.reply_ms,intent,only?only->team:-1);
         if(plan.approach)return {true,plan.approach,plan.approach_id};
         if(!plan.command){reason_=plan.result.reason;return {};}
         Proof proof;
-        try{proof.begin(*plan.command,policy.items.at(int(plan.command->goods_id)),world,now);}
+        try{proof.begin(*plan.command,policy.items.at(int(plan.command->goods_id)),world,now,only?only->team:-1);}
         catch(const std::exception& error){fail(error.what(),finish);return {true,{}};}
         if(!start(proof.request(),proof.before_fields())){fail("pickup journal admission rejected",finish);return {true,{}};}
         ++sequence;++attempts_;next_request_=now+policy.request_gap_ms;pending_=std::move(proof);

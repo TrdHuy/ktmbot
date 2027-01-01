@@ -127,8 +127,11 @@ struct PackSnapshot {
     std::int64_t auto_id=0,owner=0,item=0,x=0,y=0,created_ms=0,team=0,count=0,stars=0,forge=0;
     bool operator==(const PackSnapshot&)const=default;
 };
+// team: mã đội mình đang ở, chỉ khi được chỉ định món (Looter::take): server cho cả đội nhặt món mang mã đội đó ngay
+// (GoodsPackManager.CanOpenGoodsPack). -1 thì chỉ món của mình.
 inline std::optional<PackSnapshot> observed_pack(const ktmcore::state::Entity& row,
-                                                const contracts::SessionIdentity& session){
+                                                const contracts::SessionIdentity& session,
+                                                std::int64_t team=-1){
     using loot_detail::number;
     for(int tag:{1,2,3,4,5,6,7,9,10,11})if(!number(row.fields,tag))return {};
     PackSnapshot p{*number(row.fields,2),*number(row.fields,1),*number(row.fields,5),
@@ -136,7 +139,7 @@ inline std::optional<PackSnapshot> observed_pack(const ktmcore::state::Entity& r
         *number(row.fields,9),*number(row.fields,10),*number(row.fields,11)};
     // Normal CreateGoodDataFromItemData emits exactly one unenhanced item.
     // Ownership is observed, never inferred from a kill or a team membership.
-    if(p.auto_id<=0||p.auto_id>INT32_MAX||p.owner!=session.role_id||p.item<=0||p.item>INT32_MAX||
+    if(p.auto_id<=0||p.auto_id>INT32_MAX||(p.owner!=session.role_id&&(team<0||p.team!=team))||p.item<=0||p.item>INT32_MAX||
        p.x<0||p.x>INT32_MAX||p.y<0||p.y>INT32_MAX||p.created_ms<=0||p.team < -1||p.team>INT32_MAX||
        p.count!=1||p.stars<0||p.stars>INT32_MAX||p.forge!=0)return {};
     return p;
@@ -168,7 +171,8 @@ struct LootPlan {
                                            bool fighting, bool idle,
                                            std::uint64_t now_ms,
                                            std::uint64_t deadline_ms,
-                                           std::string intent_id) {
+                                           std::string intent_id,
+                                           std::int64_t team=-1) {
     LootPlan plan;
     if (!budget.can_dispatch(observed)) { plan.result.reason = "worker/state gate rejected loot"; return plan; }
     const auto& world = *observed.server_state;
@@ -221,7 +225,7 @@ struct LootPlan {
     }
     // A mismatch is an unsafe projection; request a fresh snapshot instead.
     const auto& pack = world.population.packs.live.at(auto_id);
-    const auto actual=pack?observed_pack(*pack,observed.session):std::nullopt;
+    const auto actual=pack?observed_pack(*pack,observed.session,team):std::nullopt;
     if (!actual||actual->auto_id!=auto_id||actual->item!=it->item||
         !catalog.contains(it->item)||!std::isfinite(it->point.x)||!std::isfinite(it->point.y)||
         it->point.x!=float(actual->x)||it->point.y!=float(actual->y)||it->stars!=actual->stars) {
