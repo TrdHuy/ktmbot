@@ -892,8 +892,8 @@ Bot **không** lập bang, không xin vào bang ở đây; việc vào bang do `
   (chủ dự án chọn ngày 1/1/2027):
   - Lựa chọn của Quan Lãnh Thổ ghi "tên | Đã tuyên chiến:N", người chơi nào là bang chủ cũng thấy. N khác 0, hoặc 50123 cho thấy bang khác đang giữ đất đó, là đất không còn trống.
   - Không hỏi cùng lúc: bang chờ `guild_war_turn` theo mã bang của mình, muộn nhất 50 giây, rồi mới mở hội thoại. Lượt sau đọc được số của lượt trước.
-  - Nhiều đất cùng trống thì chọn theo mã bang. Đất đã thua thì bỏ qua, kể cả khi chỉ còn nó là trống; thua hết thì tính lại từ đầu.
-  - Vẫn trùng khi: không còn đất trống nào chưa thua; hai bang cùng lượt (mã bang chia 11 cùng số dư) mà mã bang cũng cùng số dư theo số đất trống; bang chủ là người chơi bấm cùng vài giây đó.
+  - Nhiều đất cùng trống thì chọn theo mã bang. Thứ tự: đất trống chưa thua, đất trống đã từng thua, hết đất trống mới vào đất ít bang nhất (chưa thua trước).
+  - Vẫn trùng khi: không còn đất trống; hai bang cùng lượt (mã bang chia 11 cùng số dư) mà mã bang cũng cùng số dư theo số đất trống; bang chủ là người chơi bấm cùng vài giây đó.
 - **Thành viên** nghe câu của kênh bang (`guild_war_declared`). Lỡ câu đó thì hỏi 50123: dòng "Tuyên Chiến" mang mã bang mình.
 - **Bang có đất ngoài:** 50123 cho biết đất đang giữ; cả bang tới đất đầu tiên có đường trong `guild_war_neighbours`, đất chưa có chủ trước.
   Loại này không tuyên chiến nên hai bang không thấy nhau chọn gì, vẫn có thể gặp nhau.
@@ -909,7 +909,7 @@ Bot **không** lập bang, không xin vào bang ở đây; việc vào bang do `
 - Ở trong map lúc đang đánh hơn 35 giây mà server không đặt chế độ chiến trường: bang không tham chiến ở đây, thôi trận này.
 - **Ngã:** Sống sót hồi sinh ở thành, rồi đi lại. Ngã tới `revive_per_hour` trừ một lần thì thôi đánh, chờ nhận thưởng: thêm một lần nữa là Sống sót bắt nghỉ, lỡ giờ nhận.
 - **Hết trận:** tới Quan Lãnh Thổ gần nhất, nhận thưởng. Hội thoại nói bang có chiếm được hay giữ được đất không.
-- **Thua thì đổi hướng:** đất đã tuyên chiến mà không chiếm được thì lần sau bang chủ chọn đất khác. Đất liền kề thì xoay theo ngày.
+- **Thua thì đổi hướng:** đất đã tuyên chiến mà không chiếm được thì lần sau bang chủ chọn đất khác cùng mức (cùng trống, hoặc cùng số bang). Không có thì vẫn chọn lại đất đó. Đất liền kề thì xoay theo ngày.
 
 `memory()` giữ: giờ mở, đất, đã vào trận, đã nhận thưởng, thắng hay thua, số lần ngã, các đất đã thua. Có số phiên bản ở đầu.
 

@@ -43,8 +43,9 @@ enum class GuildWarPhase { none, soon, declare, fight, last, award };
 inline constexpr int kGuildWarTurns = 11;                // số nguyên tố: hai bang cùng lượt thường vẫn khác phần dư theo số đất
 inline constexpr std::int64_t kGuildWarTurnMs = 5000;    // đủ để hỏi, chọn và xác nhận xong
 [[nodiscard]] std::int64_t guild_war_turn(std::int64_t guild);
-// Lãnh thổ sẽ tuyên chiến. offered: đất hội thoại đưa ra -> số bang khác đang nhắm hoặc đang giữ. Lấy những đất của order có trong offered và chưa thua (đã thua hết
-// thì tính lại từ đầu), giữ lại các đất ít bang nhất, rồi chọn theo mã bang chia số đất đó lấy dư. Không có cái nào: 0.
+// Lãnh thổ sẽ tuyên chiến. offered: đất hội thoại đưa ra -> số bang khác đang nhắm hoặc đang giữ. Trong những đất của order có trong offered: lấy các đất ít bang
+// nhất, trong đó ưu tiên đất chưa thua. Nên thứ tự là đất trống chưa thua, đất trống đã thua, rồi mới tới đất có bang khác. Còn nhiều đất ngang nhau thì chọn theo mã bang
+// chia số đất đó lấy dư. Không có cái nào: 0.
 [[nodiscard]] int guild_war_choice(const std::vector<int>& order, const std::map<int, int>& offered, const std::set<int>& lost, std::int64_t guild);
 // Lãnh thổ đánh được mà không phải tuyên chiến: liền kề với lãnh thổ (không phải thôn) bang đang giữ, chưa phải của bang. Đất chưa có chủ đứng trước đất bang
 // khác đang giữ (held); mỗi nhóm theo thứ tự trong file rồi xoay theo turn (ngày cộng mã bang), để cả bang tới cùng một chỗ và lần sau đổi chỗ khác.

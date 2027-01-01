@@ -52,7 +52,9 @@ static void choice() {
     check(a::guild_war_choice(order, {{7, 0}, {1, 0}}, {}, 20) == 1 && a::guild_war_choice(order, {{7, 0}, {1, 0}}, {}, 21) == 7, "còn trống hết: mã bang liền nhau thì hai đất khác nhau");
     for (const std::int64_t guild : {20, 21, 22}) check(a::guild_war_choice(order, {{1, 1}, {7, 0}, {86, 1}}, {}, guild) == 7, "có bang nhắm rồi thì chọn đất trống");
     check(a::guild_war_choice(order, {{1, 2}, {7, 1}}, {}, 20) == 7, "hết đất trống thì tới chỗ ít bang nhất");
-    check(a::guild_war_choice(order, {{7, 0}, {1, 0}}, {1}, 20) == 7 && a::guild_war_choice(order, {{7, 1}, {1, 0}}, {1}, 20) == 7, "thua đất nào thì đổi đất");
+    check(a::guild_war_choice(order, {{7, 0}, {1, 0}}, {1}, 20) == 7, "thua đất nào thì đổi đất");
+    check(a::guild_war_choice(order, {{7, 1}, {1, 0}}, {1}, 20) == 1, "đất trống đã thua vẫn hơn đất có bang khác");
+    check(a::guild_war_choice(order, {{7, 1}, {1, 1}, {86, 2}}, {1}, 20) == 7 && a::guild_war_choice(order, {{7, 2}, {1, 1}}, {1}, 20) == 1, "hết đất trống: ít bang nhất, ngang nhau thì chưa thua trước");
     check(a::guild_war_choice(order, {{7, 1}, {1, 0}}, {1, 7}, 20) == 1 && a::guild_war_choice(order, M{{55, 0}}, {}, 20) == 0 && a::guild_war_choice(order, {}, {}, 20) == 0, "thua hết thì làm lại; không có chỗ nào");
     check(a::guild_war_turn(22) == 0 && a::guild_war_turn(23) == a::kGuildWarTurnMs && a::guild_war_turn(32) == 10 * a::kGuildWarTurnMs, "lượt theo mã bang");
     check(a::kGuildWarTurns * a::kGuildWarTurnMs < std::int64_t(def().register_ms) / 2, "lượt cuối vẫn còn nhiều giờ tuyên chiến");
