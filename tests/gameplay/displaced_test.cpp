@@ -171,6 +171,12 @@ static void others(){
     check(world.character.peers[88]->number(13)==5100&&world.character.peers[88]->number(14)==5200,"người khác xông");
     r.fly(45020,88,5110,5210,1);
     check(world.character.peers[88]->number(13)==5110&&world.character.peers[88]->number(14)==5210,"người khác khinh công");
+    // Đi và dừng (KiemTheMobile#395).
+    world.character.peers[88]->set(16,I(100));
+    r.packet(107,"sprite_notify_other_move_data",{{1,{I(88)}},{2,{I(5110)}},{3,{I(5210)}},{4,{I(5300)}},{5,{I(5250)}}});
+    check(world.character.peers[88]->number(13)==5300&&world.character.peers[88]->number(14)==5250,"người khác đi: ghi điểm đến");
+    r.packet(413,"sprite_stop_move",{{1,{I(88)}},{2,{I(5200)}},{3,{I(5230)}}});
+    check(world.character.peers[88]->number(13)==5200&&world.character.peers[88]->number(14)==5230,"người khác dừng: ghi chỗ dừng");
     r.fly(45016,101,5400,5800,0.2);
     check(world.population.monsters[101]->number(6)==5400&&world.population.monsters[101]->number(7)==5800,"quái xông");
     r.fly(45016,999,1,1,0.2);

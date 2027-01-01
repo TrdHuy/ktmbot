@@ -16,6 +16,9 @@ Một kết nối game của một bot: đăng nhập SDK, chọn role, vào th�
 không ghi vị trí cho 45016 (KiemTheMobile#279). Server dời nhân vật xông ngay lúc gửi gói (`KTSkillManager_Logic_Blink.cs`), nên bot
 không nội suy trong thời gian hiệu ứng như client. Gói 112 lấy vị trí từ đây.
 
+Người khác đi (107) thì ghi điểm đến, dừng (413) thì ghi chỗ dừng, vì ktmcore chỉ ghi vị trí cho quái. Thiếu phần này thì bot giữ mãi chỗ lúc mới thấy
+người đó. Ca thật QA 175, 01/01/2027 19:08: năm bot đứng cùng chỗ hẹn Vượt ải mà ba bot chỉ đếm được 2 tới 3 người rồi tự tan đội (KiemTheMobile#395).
+
 ## Người điều khiển bot (KiemTheMobile#294)
 
 `GameConnection::relay`, `transfer_waiting`, `settle_control` (`connection.hpp`). Session không biết ai đang giữ quyền: worker chỉ gọi khi đúng
