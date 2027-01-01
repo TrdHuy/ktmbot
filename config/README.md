@@ -49,7 +49,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - `x-suggest: "skills"`: mã kỹ năng, dashboard hiện tên từ `SkillData.xml` (`combat_skills_file`).
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 178 khóa trong 24 nhóm, `x-version` 30 (mục "Nhận thư có quà" thêm 1 khóa; mục "Đoán hoa đăng" thêm 2 khóa và một mục trong `activity_order`; mục "Mở rương, dùng lệnh bài" thêm 1 khóa; mục "Bạch Hổ Đường" thêm 2 khóa; mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 180 khóa trong 24 nhóm, `x-version` 31 (mục "Tần Lăng" thêm 2 khóa; mục "Nhận thư có quà" thêm 1 khóa; mục "Đoán hoa đăng" thêm 2 khóa và một mục trong `activity_order`; mục "Mở rương, dùng lệnh bài" thêm 1 khóa; mục "Bạch Hổ Đường" thêm 2 khóa; mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -359,6 +359,18 @@ Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm kh
 | `activity_faction_battle` | `true` | Bot đánh người chơi khác, chỉ trong trận. Phái chỉ có một người thì server hủy trận |
 
 Không thành khóa: ngày, giờ, cấp, map đọc từ config server; đi trước 5 phút, mã NPC nhận thưởng là số trong code.
+
+## Tần Lăng (KiemTheMobile#397, `x-version` 31)
+
+Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Thêm hai khóa. `emperor_tomb` đã có sẵn trong `activity_order` từ trước nhưng chưa ai cài đặt; mặc định nay đưa nó
+xuống cuối. File ghi đè cũ không cần chuyển.
+
+| Khóa | Mặc định | Lý do |
+|---|---|---|
+| `activity_emperor_tomb` | `true` | Owner chốt 01/01/2027: làm và bật. Bot chưa đủ cấp hoặc chưa đủ sức thì tự bỏ qua |
+| `emperor_tomb_minutes` | `0` | Dùng hết thời gian server cho. Đánh ở đây chậm hơn farm ngoài map nhiều lần, nên người vận hành cần chỗ để bớt |
+
+Không thành khóa: cấp, giờ mở, thời lượng, NPC, map, chỗ quái, máu quái, khu an toàn, cổng lên tầng và số Dạ Minh Châu đọc từ config server. Mức quá sức dùng lại `hunt_max_kill_ms`, `hunt_kill_slack_percent`.
 
 ## Nhận thư có quà (KiemTheMobile#454, `x-version` 30)
 

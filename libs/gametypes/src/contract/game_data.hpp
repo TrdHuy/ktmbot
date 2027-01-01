@@ -511,6 +511,35 @@ struct LanternDef {
     std::vector<LanternQuestion> questions;              // hai câu có thể trùng lời mà khác đáp án
 };
 
+// Contract Tần Lăng (KiemTheMobile#397): Config/KT_GameEvents/EmperorTomb.xml, giờ ở KT_Activity/Activity.xml, NPC vào và NPC ra đọc từ script Lua.
+// stages: tầng đầu là tầng server đưa người mới vào (Relive MapID), rồi tới các tầng sau đúng thứ tự trong file. Cổng giữa các tầng chỉ có ở file này, không
+// có trong GameData::gates(). Từ tầng nào thiếu map, thiếu quái thường hoặc không có cổng từ tầng trước thì bỏ nó và mọi tầng sau.
+// selections: các lựa chọn theo thứ tự hội thoại. to_map: nơi được đưa tới.
+struct EmperorTombDoor { int map = 0, npc = 0; Point at; std::vector<int> selections; int to_map = 0; };
+struct EmperorTombGate { Point at; int to_map = 0; Point arrive; };   // Teleport: bước vào bán kính 100 là server đưa đi
+struct EmperorTombStage {
+    int map = 0;
+    int pearls = 0;                                      // RequireNightPearl, chưa nhân theo tài phú (emperor_tomb_pearls)
+    std::uint64_t respawn_ms = 0;                        // RespawnTicks của quái thường hồi sinh nhanh nhất; 0: không biết
+    std::vector<XoyoFoe> foes;                           // quái thường (boss sai), đúng thứ tự trong file; trùm giờ cố định và mọi chỗ trùm nhỏ có thể ra (boss
+                                                         // đúng). Máu thật là hp + hp_per_level * monster_level
+    std::vector<EmperorTombGate> gates;                  // mọi cổng của tầng, lên và xuống
+};
+struct EmperorTombDef {
+    int min_level = 0;                                   // LimitLevel
+    std::uint64_t duration_ms = 0;                       // DurationPerDay: tổng thời gian được ở trong mỗi chu kỳ, chỉ trôi khi đang ở trong
+    int monster_level = 0;                               // MonsterLevel: cấp của mọi quái, trùm
+    int pearl = 0;                                       // NightPearlItemID
+    int map = 0;                                         // tầng đầu
+    Point enter;                                         // Relive: chỗ vào; ngã ở tầng nào cũng hồi sinh ở đây
+    int opens_at = 0;                                    // phút trong ngày (giờ máy chủ) bắt đầu chu kỳ
+    std::uint64_t open_ms = 0;                           // mở bao lâu: tới DurationTicks hoặc tới giờ đóng, cái nào trước
+    std::vector<SpawnArea> safe;                         // SafeZones của tầng đầu, các tầng sau không có
+    std::vector<EmperorTombStage> stages;                // không rỗng, stages[0].map == map
+    std::vector<EmperorTombDoor> doors;                  // mọi NPC có script gọi EventManager.EmperorTomb_MoveToMap
+    EmperorTombDoor exit;                                // NPC ở tầng đầu đưa ra thành
+};
+
 // Contract Thi đấu môn phái (KiemTheMobile#391): Config/KT_Battle/Faction_Battle.xml (bỏ phần nằm trong chú thích) và lối báo danh.
 // Lối báo danh: NPC có script gọi Player.JoinFactionBattle(npc, player); selections là các lựa chọn theo thứ tự hội thoại tới lời gọi đó, faction là
 // môn phái của map NPC đứng (bảng map -> phái mà chính script đó dùng). NPC đứng ở map không có trong bảng thì không tính.
@@ -623,6 +652,8 @@ public:
     [[nodiscard]] virtual std::optional<BaiHuDef> bai_hu_tang() const { return {}; }
     // KiemTheMobile#391. Server không có Faction_Battle.xml thì rỗng, không phải lỗi nạp. Bản mặc định rỗng để GameData giả vẫn build.
     [[nodiscard]] virtual std::optional<FactionBattleDef> faction_battle() const { return {}; }
+    // KiemTheMobile#397. Server không có EmperorTomb.xml, hoặc không đọc được giờ mở, NPC vào, NPC ra, thì rỗng, không phải lỗi nạp.
+    [[nodiscard]] virtual std::optional<EmperorTombDef> emperor_tomb() const { return {}; }
     // KiemTheMobile#393. Server không có KnowledgeChallenge.xml, hoặc không có giờ mở, thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::optional<LanternDef> lantern() const { return {}; }
     // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.

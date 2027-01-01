@@ -132,3 +132,10 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_mail COMMAND ktmbot-gameplay-mail-test)
 endif()
+
+# Tiêu chí xong của contract Tần Lăng (KiemTheMobile#397, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_EMPEROR_TOMB_CRITERIA)
+  add_executable(ktmbot-gameplay-emperor-tomb-criteria-test tests/emperor_tomb_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-emperor-tomb-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_emperor_tomb_criteria COMMAND ktmbot-gameplay-emperor-tomb-criteria-test)
+endif()

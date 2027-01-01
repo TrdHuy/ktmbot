@@ -381,7 +381,9 @@ Tiêu chí xong: `tests/area_test.cpp` (CTest `module_gameplay_combat_area`), da
 
 `boss_rate()` (`boss_meter.hpp`): máu mỗi giây do riêng bot gây ra, đọc từ 45014 có nguồn là bot.
 
-- Quái được tính: `MonsterSpawn::ordinary` sai ở map đang đứng, hoặc trùm (trường 17 của `MonsterData` là 3) của mục tiêu có `areas`. Quái ải thường, Tinh Anh, Thủ Lĩnh không tính.
+- Quái được tính: `MonsterSpawn::ordinary` sai ở map đang đứng, hoặc quái loại 3 tới 5 (trường 17 của `MonsterData`: trùm, hải tặc, chữ đỏ) của mục tiêu có `areas`. Quái ải
+  thường, Tinh Anh, Thủ Lĩnh không tính. Loại 4, 5 thêm vào cho Tần Lăng (KiemTheMobile#397), nơi mọi quái là loại 5. Với loại 4, 5 chỉ đếm con
+  đang nhắm: ở đó quái đứng thành cụm, chiêu đánh lan trúng con bên cạnh không được làm đo lại từ đầu.
 - Một mình hay theo đội, thắng hay thua đều đo. Đòn của đồng đội không tính. Độc còn trừ máu sau khi bot chết không tính.
 - Đổi con, hoặc nghỉ quá 10 giây, thì đo đoạn mới. Đoạn chưa đủ `hunt_probe_ms` thì giữ số cũ. Phiên mới vẫn giữ số cũ.
 - Chưa có số nào mà trùm chết hoặc biến mất trước `hunt_probe_ms` thì lấy luôn trận đó. Ca thật QA 175, 01/01/2027: `kttea64852` hạ trùm Du Long trong 7 giây nên không
