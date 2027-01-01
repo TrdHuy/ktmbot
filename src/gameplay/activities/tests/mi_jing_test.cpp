@@ -213,7 +213,7 @@ void conditions() {
 void no_ticket() {
     Rig r;
     r.buyer.tickets = 0;
-    (void)r.tick(2); r.team(3, true); (void)r.tick(3);
+    (void)r.tick(2); check(!r.squad.goals.empty() && r.squad.goals.back().title == "Bí Cảnh", "gom đội, có rao"); r.team(3, true); (void)r.tick(3);
     check(r.squad.promoted == std::vector<I>{18}, "không có bản đồ: nhường người kế");
     r.squad.seen.leader = false; r.receiver.world.team.bind(5, 18); (void)r.tick(3);
     r.squad.seen.leader = true; r.receiver.world.team.bind(5, 17); (void)r.tick(3);

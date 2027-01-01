@@ -192,7 +192,7 @@ void main_quest(){
         check(!r.mover.goals.empty()&&r.mover.goals.back().map==55&&r.mover.goals.back().at.x==500&&r.mover.goals.back().at.y==500,"đi tới chỗ hẹn");
         r.stand(500,500);r.beat(2);
         check(!r.squad.goals.empty()&&r.squad.goals.back().need==2&&r.squad.goals.back().min_level<=1&&r.squad.goals.back().max_level>=150&&
-              r.squad.goals.back().until_ms==40*minute&&r.squad.goals.back().why=="main","gom đội mọi cấp tới hết giờ hẹn");
+              r.squad.goals.back().until_ms==40*minute&&r.squad.goals.back().why=="main"&&r.squad.goals.back().title=="Hạ trùm chính tuyến","gom đội mọi cấp tới hết giờ hẹn");
         r.squad.team(2,true,500,false);r.beat(2);r.expect({"Vô Ưu Tử","có 2 người","cần 4"},"đang gom");
         check(r.hunter.party_fights()==0,"chưa gom xong: chưa đánh");
         // Không đủ người: nhường đội trưởng cho người kế.

@@ -471,7 +471,7 @@ int main(){try{
         check(r.tick_until_sent(0),"đọc số lượt trước");r.dialog(11,{1,5,4},text(6));
         for(int i=0;i<4;++i)(void)r.tick();
         check(!r.squad.goals.empty()&&r.squad.goals.back().need==2&&r.squad.goals.back().map==8&&r.squad.goals.back().min_level==50&&
-              r.squad.goals.back().max_level==59&&r.squad.goals.back().until_ms==600000,"gom ở chỗ hẹn tới hết giờ");
+              r.squad.goals.back().max_level==59&&r.squad.goals.back().until_ms==600000&&r.squad.goals.back().title=="Hải Tặc","gom ở chỗ hẹn tới hết giờ");
         check(!r.replied(1)&&r.hunter.goals.empty(),"chưa đủ người: chưa nhận, chưa đánh");
         const auto out=r.log([&]{r.now=600000;for(int i=0;i<4;++i)(void)r.tick();});
         check(has(out,"pirate=DISBAND")&&r.squad.leaves>=1&&!r.ready(),"hết giờ không đủ người: giải tán, làm việc khác\n"+out);

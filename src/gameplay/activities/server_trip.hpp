@@ -30,6 +30,17 @@ public:
     // Giờ máy chủ lúc này; 0 khi chưa có gói nhịp tim nào.
     [[nodiscard]] std::int64_t server_ms(std::uint64_t now) const { return server_ms_ ? server_ms_ + std::int64_t(now - server_at_) : 0; }
 
+    // Một mốc theo đồng hồ now_ms, đổi sang giờ máy chủ; 0 khi chưa biết.
+    [[nodiscard]] std::int64_t server_at(std::uint64_t now, std::uint64_t at) const {
+        const auto server = server_ms(now);
+        return server ? server + std::int64_t(at - now) : 0;
+    }
+    // Lý do của hoạt động kèm lời của Squad: đã rao lúc nào, còn mấy chỗ, đang chờ gì.
+    [[nodiscard]] static std::string with_squad(std::string reason, const Squad& squad) {
+        const auto note = squad.status().reason;
+        return note.empty() ? reason : reason + "; " + note;
+    }
+
     static std::int64_t role(const GameIo& io, int tag) { return io.view.server_state->character.role.number(tag); }
     static int here(const GameIo& io) { return int(role(io, 12)); }
     static contracts::Point position(const GameIo& io) { return {int(role(io, 13)), int(role(io, 14))}; }

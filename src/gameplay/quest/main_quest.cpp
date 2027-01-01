@@ -767,6 +767,7 @@ public:
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         if(!io.view.server_state)return;
+        trip_.heart(frame,io.now_ms);
         if(!observed_.valid_for(io.view.session)){
             if(data_)for(const auto& s:data_->services(contracts::NpcServiceKind::consume))io.receiver.world.items.insert(s.item);
             observed_.bind(io.receiver.world,io.view.session);stale_menu_=0;

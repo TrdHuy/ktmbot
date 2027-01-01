@@ -270,7 +270,7 @@ struct Rig {
         return sent.size() > before;
     }
     void ask() {
-        (void)tick(2); check(!squad.goals.empty() && squad.goals.back().need == 5 && squad.goals.back().min_level == 90, "gom đội");
+        (void)tick(2); check(!squad.goals.empty() && squad.goals.back().need == 5 && squad.goals.back().min_level == 90 && squad.goals.back().title == "Quân doanh", "gom đội");
         team(5, true);
         check(asked() && sent.back() == 50004, "đội trưởng bấm NPC");
         dialog({1, 2, 3, 5}); check(asked() && sent.back() == 50006 && last_choice() == -2, "xin phó bản nhiều kinh nghiệm trước");

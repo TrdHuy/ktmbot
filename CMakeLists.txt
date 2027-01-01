@@ -29,8 +29,6 @@ add_executable(ktmbot-worker app/ktmbot-worker.cpp src/worker_app.cpp)
 target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
-# Tiêu chí của contract rao tìm tổ đội (KiemTheMobile#467, src/gameplay/social/AGENTS.md); PR cài đặt bỏ cờ.
-option(KTMBOT_SHOUT_CRITERIA "Build ca tiêu chí của contract rao tìm tổ đội" OFF)
 # Tiêu chí của contract nhờ giúp, đi giúp qua chat (KiemTheMobile#468, src/gameplay/{social,activities,quest}/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_HELP_CRITERIA "Build ca tiêu chí của contract nhờ giúp, đi giúp qua chat" OFF)
 # Tiêu chí của contract Thương Hội trong Tống Kim (KiemTheMobile#466, src/gameplay/{quest,activities}/AGENTS.md); PR cài đặt bỏ cờ.

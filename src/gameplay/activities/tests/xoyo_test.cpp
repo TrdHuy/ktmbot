@@ -293,7 +293,8 @@ void walking_and_gathering() {
     r.set(13, 200);
     (void)r.tick(2);
     check(!r.squad.goals.empty() && r.squad.goals.back().why == "xoyo" && r.squad.goals.back().need == 2 && r.squad.goals.back().map == kLobby &&
-              r.squad.goals.back().min_level == 50 && r.squad.goals.back().until_ms == 1500000, "gom đội ở chỗ NPC tới hết giờ hẹn");
+              r.squad.goals.back().min_level == 50 && r.squad.goals.back().until_ms == 1500000 && r.squad.goals.back().title == "Tiêu Dao Cốc" &&
+              r.squad.goals.back().leave_server_ms > 0, "gom đội ở chỗ NPC tới hết giờ hẹn");
     check(r.log.has("xoyo=SEEK percent=100"), "log SEEK");
     r.now = 1500000;
     (void)r.tick(2);
