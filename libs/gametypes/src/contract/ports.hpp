@@ -463,6 +463,7 @@ public:
     // KiemTheMobile#466: việc làm trong trận của hoạt động khác; chỉ Thương Hội có.
     [[nodiscard]] virtual BattleErrand* errand() { return nullptr; }
     // KiemTheMobile#388: hoạt động đang phải dừng tới khi túi trống ít nhất chừng này ô; 0 là không.
+    // KiemTheMobile#490: hoạt động sắp đi cũng trả số ô muốn có; không dọn được tới mức đó thì vẫn có thể đi.
     [[nodiscard]] virtual int bag_slots() const { return 0; }
 };
 

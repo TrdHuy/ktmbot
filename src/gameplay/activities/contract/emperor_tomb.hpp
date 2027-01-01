@@ -18,6 +18,8 @@ struct EmperorTombPorts { Mover& mover; Hunter& hunter; };
 
 inline constexpr std::uint64_t kTombMinStayMs = 300000;   // còn ít hơn chừng này (giờ của mình, hoặc tới lúc đóng) thì không vào nữa
 inline constexpr std::uint64_t kTombOutMs = 60000;        // còn chừng này thì tự đi ra, không đợi server đưa ra giữa bầy quái
+inline constexpr int kTombBagRoom = 10;                  // KiemTheMobile#490: sắp đi thì dọn túi cho trống chừng này ô
+inline constexpr int kTombBagFloor = 5;                  // KiemTheMobile#490: dọn rồi mà vẫn ít hơn chừng này thì chưa vào
 inline constexpr int kTombBossGap = 400;                  // chỗ đánh phải cách mép tầm đuổi của trùm ít nhất chừng này, vì bot đứng cách quái một tầm chiêu
 
 // Chu kỳ đang mở lúc server_ms (giờ máy chủ): from là lúc chu kỳ bắt đầu, dùng làm mã chu kỳ; left_ms là còn bao lâu thì đóng. Đang đóng: nullopt.

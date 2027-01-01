@@ -13,6 +13,8 @@ struct FamilyFubenPorts { Mover& mover; Hunter& hunter; Squad& squad; const Loot
 inline constexpr int kFamilyFubenPeople = 5;        // dòng 172: ít nhất từng này người cùng gia tộc, kể cả tộc trưởng
 inline constexpr int kFamilyFubenRadius = 1500;     // dòng 153: đứng quanh tộc trưởng trong bán kính này
 inline constexpr int kFamilyFubenMisses = 2;        // hẹn mà không vào được chừng này lần trong ngày thì thôi tới ngày mai
+inline constexpr int kFamilyFubenBagRoom = 10;       // KiemTheMobile#490: tới giờ hẹn thì dọn túi cho trống chừng này ô
+inline constexpr int kFamilyFubenBagFloor = 4;       // KiemTheMobile#490: dọn rồi mà vẫn ít hơn chừng này thì không đi: hai trùm, mỗi con hai món riêng
 inline constexpr std::uint64_t kFamilyFubenLootMs = 8000;   // trùm chết rồi thì đứng lại ít nhất chừng này để nhặt đồ
 
 // Tuần của giờ máy chủ, đổi vào 0 giờ thứ Hai như TimeUtil.GetIso8601WeekOfYear của server.
