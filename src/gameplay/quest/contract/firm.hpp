@@ -36,6 +36,10 @@ struct FirmHelp { int people = 0; bool kill = false; };
 // Con canh của điểm bị canh nặng nhất (tổng máu lớn nhất) trong các điểm của nhiệm vụ hái: bot không chọn trước được điểm nào còn quả.
 [[nodiscard]] std::vector<FirmGuard> firm_guards(const ktmbot::contracts::GameData& data, const ktmbot::contracts::QuestDef& quest);
 
+// Server chỉ nhận trả nhiệm vụ này trong một chiến trường Tống Kim đang mở, chiến trường nào cũng được (FirmTaskManager.CanDeliverHere). Dấu hiệu là
+// DestMapCode dương trong SystemTasks.xml; số đó không nói là map nào. Nhiệm vụ khác để 0 hoặc số âm, trả trong thành.
+[[nodiscard]] inline bool firm_battle_delivery(const ktmbot::contracts::QuestDef& quest) { return quest.finish_map > 0; }
+
 // Số ô trống server đòi lúc trả (FirmTaskManager.HasSpaceForReward): mỗi món thưởng của nhiệm vụ một ô, cộng ô cho thưởng mốc khi done + 1 đúng một mốc.
 [[nodiscard]] int firm_slots(const ktmbot::contracts::GameData& data, const ktmbot::contracts::FirmDef& def, const ktmbot::contracts::QuestDef& quest, int done);
 } // namespace ktmbot::gameplay::quest
