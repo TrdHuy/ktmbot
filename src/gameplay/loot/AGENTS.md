@@ -27,6 +27,9 @@ Hết hạn chờ mà chưa đủ biên nhận (KiemTheMobile#283): đóng để
 (`main-loot=TIMEOUT`). Biên nhận mâu thuẫn trước hạn vẫn dừng.
 Tiêu chí xong: test cài đặt nhặt món không có trong luật cũ khi có `data`; `grep -rn "ground-loot" src/gameplay/loot` rỗng.
 
+Một gói rơi có thể chứa nhiều cái (thẻ 9 của gói 147, vd. 50 Đồng Tiền Cổ). Nhặt cả gói; server lấp đầy chồng cũ rồi mới thêm chồng mới, nên một lần nhặt có thể có
+vài biên nhận 131 và 130, đủ số trong gói mới xong. Mỗi nhịp quyết định lấy hết hàng đợi gói rơi của core, vì trùm rơi hàng chục món của cả đội cùng lúc.
+
 `Looter::dropped(item)` (KiemTheMobile#331): đếm món rơi có chủ là bot, theo mã của từng món rơi, kể cả khi tắt `loot` hay túi đầy. Farm dùng để biết đã đủ
 bình trong ngày.
 

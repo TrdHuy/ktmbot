@@ -137,11 +137,11 @@ inline std::optional<PackSnapshot> observed_pack(const ktmcore::state::Entity& r
     PackSnapshot p{*number(row.fields,2),*number(row.fields,1),*number(row.fields,5),
         *number(row.fields,3),*number(row.fields,4),*number(row.fields,6),*number(row.fields,7),
         *number(row.fields,9),*number(row.fields,10),*number(row.fields,11)};
-    // Normal CreateGoodDataFromItemData emits exactly one unenhanced item.
+    // Một gói có thể chứa nhiều cái (thẻ 9): trùm Vượt ải gia tộc rơi 50 Đồng Tiền Cổ một gói. Chưa cường hóa.
     // Ownership is observed, never inferred from a kill or a team membership.
     if(p.auto_id<=0||p.auto_id>INT32_MAX||(p.owner!=session.role_id&&(team<0||p.team!=team))||p.item<=0||p.item>INT32_MAX||
        p.x<0||p.x>INT32_MAX||p.y<0||p.y>INT32_MAX||p.created_ms<=0||p.team < -1||p.team>INT32_MAX||
-       p.count!=1||p.stars<0||p.stars>INT32_MAX||p.forge!=0)return {};
+       p.count<=0||p.count>INT32_MAX||p.stars<0||p.stars>INT32_MAX||p.forge!=0)return {};
     return p;
 }
 

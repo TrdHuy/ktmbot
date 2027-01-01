@@ -38,7 +38,8 @@ int main(){
     auto& row=world.population.packs.live.at(301)->fields;
     auto set=[&](int tag,s::Value value){for(auto& field:row)if(field.first==tag){field.second=std::move(value);return;}};
     set(1,{I(99)});check(!plan({301,501,{510,10},0}).command,"another owner's pack unsupported");set(1,{I(17)});
-    set(9,{I(2)});check(!plan({301,501,{510,10},0}).command,"multi-item pack unsupported");set(9,{I(1)});
+    set(9,{I(50)});check(bool(plan({301,501,{510,10},0}).command),"multi-item pack is taken whole (KiemTheMobile#483)");
+    set(9,{I(0)});check(!plan({301,501,{510,10},0}).command,"empty pack unsupported");set(9,{I(1)});
     set(11,{I(1)});check(!plan({301,501,{510,10},0}).command,"enhanced pack unsupported");set(11,{I(0)});
     set(3,{std::string("510")});check(!plan({301,501,{510,10},0}).command,"wrong typed coordinate rejected");set(3,{I(510)});
     check(!plan({301,501,{510,10},1}).command,"caller stars cannot override source stars");

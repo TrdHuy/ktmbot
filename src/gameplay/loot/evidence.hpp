@@ -10,7 +10,10 @@ class PickupEvidence {
     std::optional<LootCommand> command_;
     LootRule rule_;
     loot_detail::Inventory before_;
-    std::optional<loot_detail::Item> added_;
+    // Các dòng túi server đã trao cho gói này, dòng cuối là last_. Gói nhiều cái có thể nằm ở vài dòng: server lấp đầy chồng cũ (131) rồi mới
+    // thêm chồng mới (130) (ItemManager.CreateItem).
+    loot_detail::Inventory added_;
+    std::int64_t last_=0,gained_=0;
     std::int64_t map_=0,total_before_=0,db_before_=0;
     std::uint64_t started_=0;
     bool ack_=false,removed_=false,invalid_=false,cleaned_=false,gone_=false;
@@ -28,9 +31,9 @@ class PickupEvidence {
             number(world.character.role.fields,12)==map_;
     }
     bool exact_inventory(const ktmcore::session::World& world)const {
-        if(!added_)return false;
+        if(added_.empty())return false;
         auto rows=loot_detail::inventory(world);if(!rows)return false;
-        auto expected=before_;expected.insert_or_assign(added_->db,*added_);
+        auto expected=before_;for(const auto& [db,row]:added_)expected.insert_or_assign(db,row);
         if(rows->size()!=expected.size())return false;
         for(const auto& [db,row]:expected){
             auto it=rows->find(db);
@@ -41,11 +44,11 @@ class PickupEvidence {
     // Cả túi (237): sắp xếp lại nên mọi vị trí đổi, và số món là số thật của server. Survival hỏi 237 lúc có thể sắp nhặt (KiemTheMobile#283).
     void refresh_bag(const ktmcore::session::World& world){
         auto rows=loot_detail::inventory(world);if(!rows)return;
-        if(added_){
-            const auto it=rows->find(added_->db);
-            if(it==rows->end()||it->second.id!=added_->id||it->second.count!=added_->count)return;
-            added_=it->second;
+        for(const auto& [db,row]:added_){
+            const auto it=rows->find(db);
+            if(it==rows->end()||it->second.id!=row.id||it->second.count!=row.count)return;
         }
+        for(auto& [db,row]:added_)row=rows->at(db);
         before_=std::move(*rows);
     }
     // Lấy dòng mới của các món khác món đang nhặt, để exact_inventory không coi thay đổi của chúng là sai.
@@ -79,7 +82,7 @@ public:
     const contracts::ProtocolRequest& request()const{return command_->request;}
     bool ambiguous()const{return invalid_||phase_==contracts::RequestPhase::indeterminate;}
     const std::string& reason()const{return reason_;}
-    bool receipts_complete()const{return ack_&&removed_&&added_.has_value();}
+    bool receipts_complete()const{return ack_&&removed_&&gained_==command_->pack.count;}
     std::int64_t auto_id()const{return command_->auto_id;}
     bool gone()const{return gone_;}   // món rơi đã mất trước khi tới lượt mình
     bool expired(std::uint64_t now)const{return command_&&now>=request().deadline_monotonic_ms;}
@@ -112,7 +115,7 @@ public:
                 if(text!=selected+std::to_string(source.role_id)){
                     // Server trao món (130, 131) rồi mới xóa gói cho người nhặt (GoodsPackManager.ProcessGetThing). Gói bị xóa cho người khác hoặc
                     // hết giờ (-1) mà mình chưa được trao gì thì lần nhặt này không được: không phải mâu thuẫn.
-                    if(ack_||added_){invalid("selected drop expired or was removed for another recipient");return;}
+                    if(ack_||!added_.empty()){invalid("selected drop expired or was removed for another recipient");return;}
                     gone_=true;return;
                 }
                 removed_=true;
@@ -129,22 +132,23 @@ public:
         if(event.goods.event){
             const auto& change=*event.goods.event;
             auto after=loot_detail::item(change.row);
-            if((command!=130&&command!=131)||added_||!after||after->id!=pack.item||
+            if((command!=130&&command!=131)||!after||added_.contains(after->db)||after->id!=pack.item||
                after->slot!=-1||after->site!=0||after->forge!=pack.forge||
-               after->count>rule_.max_stack||change.amount!=pack.count){
+               after->count>rule_.max_stack){
                 invalid("conflicting pickup inventory change");return;
             }
             auto old=before_.find(after->db);
+            const auto had=old==before_.end()?0:old->second.count,got=after->count-had;
+            if(got<=0||got>pack.count-gained_||change.amount!=got){invalid("conflicting pickup inventory change");return;}
             if(command==130){
-                if(old!=before_.end()||after->count!=pack.count){invalid("pickup add is not a new exact instance");return;}
+                if(old!=before_.end()){invalid("pickup add is not a new exact instance");return;}
             }else{
                 if(old==before_.end()||!loot_detail::same_instance(old->second,*after)||
-                   old->second.count>=rule_.max_stack||after->count!=old->second.count+pack.count){
+                   old->second.count>=rule_.max_stack){
                     invalid("pickup stack does not match its prior instance");return;
                 }
-                db_before_=old->second.count;
             }
-            added_=*after;
+            added_[after->db]=*after;last_=after->db;db_before_=had;gained_+=got;
             if(!exact_inventory(world)){invalid("pickup changed additional inventory state");return;}
         }else if(command==130){
             // Core rejects a duplicate add. It must not silently become a
@@ -155,7 +159,7 @@ public:
         }else if(command==131){
             auto row=ktmcore::serialization::decode_direct(payload,8);
             if(row){auto old=before_.find((*row)[2]);
-                if((old!=before_.end()&&old->second.id==pack.item)||(added_&&(*row)[2]==added_->db))
+                if((old!=before_.end()&&old->second.id==pack.item)||added_.contains((*row)[2]))
                     invalid("pickup update rejected by core inventory projection");
             }
         }
@@ -180,15 +184,15 @@ public:
     std::string before_fields()const{
         const auto& p=command_->pack;
         return "map="+std::to_string(map_)+";auto="+std::to_string(p.auto_id)+";item="+std::to_string(p.item)+
-            ";count=1;drop-owner="+std::to_string(p.owner)+";drop-x="+std::to_string(p.x)+";drop-y="+
+            ";count="+std::to_string(p.count)+";drop-owner="+std::to_string(p.owner)+";drop-x="+std::to_string(p.x)+";drop-y="+
             std::to_string(p.y)+";drop-created="+std::to_string(p.created_ms)+";drop-stars="+std::to_string(p.stars)+
             ";drop-forge="+std::to_string(p.forge)+";item-count-before="+std::to_string(total_before_)+
             ";loot-source="+rule_.source_sha;
     }
     std::string receipt_fields()const{
-        if(!added_)return {};
-        const auto& id=request().session;const auto& row=*added_;
-        return before_fields()+";item-count-after="+std::to_string(total_before_+1)+";db="+std::to_string(row.db)+
+        if(added_.empty())return {};
+        const auto& id=request().session;const auto& row=added_.at(last_);
+        return before_fields()+";item-count-after="+std::to_string(total_before_+gained_)+";db="+std::to_string(row.db)+
             ";db-count-before="+std::to_string(db_before_)+";db-count-after="+std::to_string(row.count)+
             ";binding="+std::to_string(row.binding)+";bag-index="+std::to_string(row.index)+
             ";slot="+std::to_string(row.slot)+";forge="+std::to_string(row.forge)+";site="+std::to_string(row.site)+
