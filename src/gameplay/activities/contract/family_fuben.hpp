@@ -18,9 +18,14 @@ inline constexpr std::uint64_t kFamilyFubenLootMs = 8000;   // trùm chết rồ
 // Tuần của giờ máy chủ, đổi vào 0 giờ thứ Hai như TimeUtil.GetIso8601WeekOfYear của server.
 [[nodiscard]] std::int64_t family_fuben_week(std::int64_t server_ms);
 
-// Tuần này đã vào mấy lượt; lost: đã thua một lượt.
-struct FamilyFubenWeek { int rounds = 0; bool lost = false; };
+// Tuần này đã vào mấy lượt.
+struct FamilyFubenWeek { int rounds = 0; };
 [[nodiscard]] bool family_fuben_left(const ktmbot::contracts::FamilyFubenDef& def, const FamilyFubenWeek& week);
+// Lần thua gần nhất. day: ngày theo giờ máy chủ. rate: sức đánh của mình lúc thua; 0 là không biết (trí nhớ bản cũ không ghi).
+struct FamilyFubenLoss { std::int64_t day = 0; double rate = 0; };
+// Thua rồi thì nghỉ; đi lại khi điều nào tới trước: sang ngày khác, hoặc rate không dưới của lần thua * (1 + stronger_percent / 100), cùng phép tính với xoyo_may_retry.
+// lost rỗng: được. Không biết sức lúc thua hoặc lúc này (rate <= 0): chỉ còn chờ sang ngày.
+[[nodiscard]] bool family_fuben_may_retry(const std::optional<FamilyFubenLoss>& lost, std::int64_t day, double rate, int stronger_percent);
 
 // people người, mỗi người rate máu mỗi giây, hạ xong trùm trâu nhất trong limit_ms. Máu trùm là hp + hp_per_level * people. rate <= 0, people < 1, hoặc
 // không có trùm nào: sai.
