@@ -140,7 +140,8 @@ struct Rig {
     std::uint64_t now = kMeet + 1000;
     Log log;
     std::unique_ptr<g::Activity> act;
-    explicit Rig(bool on = true, int map = kTown, I me = 17) {
+    int least = 5;
+    explicit Rig(bool on = true, int map = kTown, I me = 17, int people = 5) : least(people) {
         id.role_id = me;
         receiver.context.active = true;
         receiver.world.bind({{1, {I(me)}}, {2, {std::string("Tôi")}}, {4, {I(3)}}, {5, {I(95)}}, {12, {I(map)}}, {13, {I(200)}}, {14, {I(200)}},
@@ -153,7 +154,7 @@ struct Rig {
     }
     void config(bool on) {
         act->set_behavior_config(fixture::behavior(std::string(R"({"activity_military_camp":)") + (on ? "true" : "false") +
-                                                   R"(,"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10,"gather_reach":50,"revive":true,"revive_per_hour":2})"));
+                                                   R"(,"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10,"gather_reach":50,"revive":true,"revive_per_hour":2,"military_camp_min_people":)" + std::to_string(least) + "}"));
     }
     void resident(I actor, int npc, I x, I y) {
         receiver.world.population.residents[actor] = std::make_shared<ktmcore::state::Entity>(s::Object{{1, {actor}}, {2, {I(npc)}}, {5, {x}}, {6, {y}}});
@@ -269,8 +270,8 @@ struct Rig {
         return sent.size() > before;
     }
     void ask() {
-        (void)tick(2); check(!squad.goals.empty() && squad.goals.back().need == 2 && squad.goals.back().min_level == 90, "gom đội");
-        team(2, true);
+        (void)tick(2); check(!squad.goals.empty() && squad.goals.back().need == 5 && squad.goals.back().min_level == 90, "gom đội");
+        team(5, true);
         check(asked() && sent.back() == 50004, "đội trưởng bấm NPC");
         dialog({1, 2, 3, 5}); check(asked() && sent.back() == 50006 && last_choice() == -2, "xin phó bản nhiều kinh nghiệm trước");
     }
@@ -286,10 +287,26 @@ void switched_off() {
 void conditions() {
     { Rig r; check(r.ready() && r.meeting(), "đủ điều kiện, đang giờ hẹn: " + r.reason()); r.now += 600000; check(!r.ready(), "hết giờ hẹn"); }
     { Rig r; r.receiver.world.character.role.set(5, I(89)); check(!r.ready(), "thiếu cấp"); }
-    { Rig r; r.hunter.usual = 0; check(!r.ready(), "chưa đo sức"); r.hunter.usual = 100; check(!r.ready(), "quá sức"); }
+    { Rig r; r.hunter.usual = 0; check(!r.ready(), "chưa đo sức"); r.hunter.usual = 100; check(r.ready(), "đủ sức cho đội 5 người");
+      r.hunter.usual = 40; check(!r.ready(), "quá sức đội 5 người"); }
     { Rig r; r.receiver.world.team.bind(9, 40); check(!r.ready(), "đang ở đội khác"); }
     { auto none = realm(); none->def.reset(); Rig r; r.act = a::make_military_camp(none, {r.mover, r.hunter, r.squad}); r.config(true); r.act->set_active(true); r.heart(100); (void)r.tick(5);
       check(!r.ready() && r.sent.empty(), "server không có Quân doanh: không làm gì, không lỗi"); }
+}
+// Đội ít nhất 5 người (khóa military_camp_min_people); ai đứng trong đội cũng tính.
+void headcount() {
+    Rig r;
+    (void)r.tick(2); check(r.reason() == "đang lập đội đi Quân doanh, có 1/5 người", "một mình: " + r.reason());
+    r.team(4, true); r.squad.seen.complete = false; (void)r.tick(20);
+    check(r.count(50004) == 0 && r.reason() == "đang lập đội đi Quân doanh, có 4/5 người", "4 người: chưa xin vào: " + r.reason());
+    r.now = kMeet + 600000; (void)r.tick();
+    check(r.count(50004) == 0 && r.log.has("DISBAND reason=not-enough-people") && r.squad.leaves == 1 && r.reason() == "thôi chuyến này: chưa đủ người, có 4/5 người", "hết giờ hẹn: tan đội: " + r.reason());
+    Rig left;
+    (void)left.tick(2); left.team(5, true); (void)left.tick(2); left.team(4, true); (void)left.tick(2);
+    check(left.count(50004) == 0 && left.log.has("DISBAND reason=too-few"), "đủ rồi có người rời: không đi");
+    Rig two(true, kTown, 17, 2);
+    (void)two.tick(2); check(two.squad.goals.back().need == 2, "khóa đổi số người");
+    two.team(2, true); check(two.asked() && two.sent.back() == 50004, "đặt 2 thì 2 người đi");
 }
 void enter() {
     Rig r;
@@ -299,7 +316,7 @@ void enter() {
     check((r.sent.back() == 50004 || r.asked()) && r.sent.back() == 50004, "xin phó bản kế");
     r.dialog({1, 2, 3, 5}); check(r.asked() && r.last_choice() == -1, "chọn phó bản kế");
     r.go_to(kInside);
-    check(r.log.has("military_camp=ENTER event=Phó bản 556 round=1 size=2") && r.act->memory() == "1 14 100 0 1 556 1 0", "vào, đếm một lượt: " + r.act->memory());
+    check(r.log.has("military_camp=ENTER event=Phó bản 556 round=1 size=5") && r.act->memory() == "1 14 100 0 1 556 1 0", "vào, đếm một lượt: " + r.act->memory());
     (void)r.tick(3);
     r.config(false); r.act->set_active(false);
     check(r.meeting() && r.act->status().busy, "tắt giữa lượt: chơi nốt");
@@ -440,7 +457,7 @@ void death_and_loss() {
 
 int main() {
     int bad = 0;
-    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"enter", &enter}, {"refused", &refused}, {"restart", &restart}, {"collect", &collect}, {"portal", &portal_and_boss},
+    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"headcount", &headcount}, {"enter", &enter}, {"refused", &refused}, {"restart", &restart}, {"collect", &collect}, {"portal", &portal_and_boss},
                              {"summon", &summon}, {"escort", &escort}, {"ordered", &ordered}, {"guess", &guess}, {"together", &together}, {"protect", &protect}, {"death", &death_and_loss}})
         try { run(); std::cout << "military-camp " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "military-camp " << name << "=FAIL " << e.what() << "\n"; }

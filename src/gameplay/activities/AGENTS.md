@@ -796,15 +796,19 @@ NPC từ chối, tính là hẹn hỏng.
 `ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
 
 1. Có `GameData::military_camp()`; đã có giờ máy chủ; đủ cấp; không ở đội khác; túi còn ít nhất một ô trống.
-2. `military_camp_choices` không rỗng, với `Hunter::boss_rate`, chưa đo thì `usual_rate`, và đội 2 người. Hôm nay hẹn hỏng chưa tới `kMilitaryCampMisses` lần.
+2. `military_camp_choices` không rỗng, với `Hunter::boss_rate`, chưa đo thì `usual_rate`, và đội `military_camp_people` người. Hôm nay hẹn hỏng chưa tới `kMilitaryCampMisses` lần.
 3. Đang giờ hẹn (`xoyo_meeting` với `military_camp_party_*`), hoặc đã nhận hẹn.
 
 `meeting` như Bí Cảnh. Tắt thì `ready`, `meeting`, `busy` sai, trừ lượt đang chơi.
 
 ### Lập đội
 
-Như Bí Cảnh: tới `gate`, `Squad::gather` với `need` là số lớn hơn giữa 2 và `min_members`; đội đủ và mọi người cùng map thì đội trưởng xin vào. Đội trưởng xin lần lượt từng phó bản trong
-`military_camp_choices` (tính theo đội thật). NPC từ chối một phó bản, thường vì có người hết lượt, thì xin phó bản kế; bị từ chối hết thì hỏng một lần hẹn.
+Như Bí Cảnh: tới `gate`, `Squad::gather` với `need` là `military_camp_people`: số lớn hơn giữa khóa `military_camp_min_people` (mặc định 5) và `min_members` của server. Ai đứng trong đội
+cũng tính, kể cả người chơi thật. Đội đủ và mọi người cùng map thì đội trưởng xin vào. Chưa đủ thì không xin; đã đủ mà có người rời trước khi vào thì tan đội, tính là một lần hẹn hỏng. Vào
+phó bản rồi thì chơi tiếp dù có người ra. `status().reason` ghi có mấy trên mấy người.
+
+Đội trưởng xin lần lượt từng phó bản trong `military_camp_choices` (tính theo đội thật). NPC từ chối một phó bản, thường vì có người hết lượt, thì xin phó bản kế; bị từ chối hết thì hỏng một
+lần hẹn.
 
 ### Trong phó bản
 
