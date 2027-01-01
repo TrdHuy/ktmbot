@@ -24,6 +24,12 @@ constexpr std::uint64_t kMobMs = 30000;         // một con quái thường kh�
 constexpr std::uint64_t kTurnMs = 20000;        // người nộp đồ không nộp được thì tới lượt người kế
 constexpr std::uint64_t kPortalMs = 10000;      // đứng trong cổng chừng này mà chưa được đưa đi thì bước ra rồi vào lại
 constexpr int kLeaveTries = 3;
+constexpr int kTooStrong = 3;                   // cả đội dồn vào mà Hunter bỏ cuộc chừng này lần liền, giữa chừng không tiến triển: quá sức
+constexpr int kRefusals = 2;                    // nộp không được chừng này lần thì đi kiếm thêm
+constexpr std::uint64_t kRefillMs = 60000;      // kiếm thêm chừng này rồi nộp lại
+constexpr std::uint64_t kLookMs = 3000;         // đứng ở chỗ cơ quan chừng này mà vẫn không thấy nó là nó không còn
+constexpr float kStanding = 80;                 // người đứng cách cơ quan chừng này là đang giữ nó
+constexpr std::uint64_t kStationMs = 15000;     // mở cùng lúc chừng này chưa xong thì xem lại có cơ quan nào chưa ai đứng
 const std::vector<int> kAccept{1};              // hội thoại do C# dựng: nút thứ nhất là -1 trên dây (MilitaryCamp_Script_Main.ShowDialog)
 
 struct Spotted { std::int64_t actor = 0; contracts::Point at; std::string name; };
@@ -36,6 +42,9 @@ class MilitaryCamp final : public Activity {
         std::set<std::size_t> searched;                  // chỗ đã tới xem mà chưa thấy gì
         std::map<std::string, contracts::Point> known;   // ordered: cơ quan đã thấy đứng ở đâu
         std::set<std::size_t> opened;                    // protect: cơ quan mình đã mở từ lần nổ trước
+        std::uint64_t refill_until = 0;                  // give: đang kiếm thêm tới lúc nào
+        int picked = 0;                                  // unlucky: lượt đã chọn số
+        std::uint64_t station_at = 0; int shifts = 0;    // together: nhận cơ quan lúc nào, đã xem lại mấy lần
         int count = 0;                                   // protect: số trên bảng lần trước
         int refusals = 0;                                // give: số lần nộp không được
         std::optional<contracts::Point> station;         // together: cơ quan của mình
@@ -46,12 +55,18 @@ class MilitaryCamp final : public Activity {
         std::int64_t exp = 0;
         int downs = 0, stage = -1;
         bool down = false, lost = false;
+        bool waiting = false;                            // xong phần mình, chỉ còn chờ đồng đội
+        bool focus = false;                              // có con một mình hạ không nổi: cả đội dồn vào một con
+        int too_strong = 0;
         int leave_fails = 0;
         CampBoard board;
         std::string told;                                // bảng lần trước, để biết có tiến triển
         std::vector<contracts::CampPortal> portals;      // cổng đang có
         std::optional<CampPaths> paths;
-        std::map<std::int64_t, std::int64_t> hp;         // trùm -> máu thấp nhất đã thấy
+        std::set<std::size_t> doors;                     // các cửa của tầng đã mở
+        std::optional<std::uint64_t> key_at;             // tới chỗ cơ quan mở cửa từ lúc nào
+        std::map<std::int64_t, std::int64_t> hp;         // trùm, quái rơi đồ -> máu thấp nhất đã thấy
+        std::int64_t goods = 0;                          // số món nhiệm vụ trong túi lần trước
         std::optional<std::uint64_t> in_portal;
         Work work;
     };
@@ -64,7 +79,8 @@ class MilitaryCamp final : public Activity {
     };
     struct Mob { std::int64_t actor = 0, hp = 0; std::uint64_t since = 0; };
     struct Talk { int npc = 0; contracts::Point at; std::vector<int> path; bool leaving = false; };
-    struct Press { std::int64_t actor = 0; std::uint64_t collect = 0; std::size_t index = SIZE_MAX; };
+    struct Press { std::int64_t actor = 0; std::uint64_t collect = 0; std::size_t index = SIZE_MAX, door = SIZE_MAX; };
+    struct Unfinished { int map = 0; std::int64_t until = 0; };   // until: giờ máy chủ phó bản hết giờ
 
     const std::string id_ = "military_camp";
     MilitaryCampPorts ports_;
@@ -83,11 +99,14 @@ class MilitaryCamp final : public Activity {
     std::optional<Talk> talk_;
     std::optional<Press> press_;
     std::optional<std::int64_t> box_;                    // khung nhập số server vừa mở
+    bool gave_up_ = false;                               // đã tính lần Hunter bỏ cuộc gần nhất; tới lần giao kế thì câu đó là chuyện cũ
+    std::optional<std::uint64_t> returning_, returned_at_;   // bắt đầu quay lại, tới chỗ NPC lúc nào
     std::optional<std::uint64_t> skip_until_;            // giờ hẹn đã thôi (mốc hết giờ gom)
     std::deque<std::uint64_t> downs_;                    // các lần ngã trong một giờ qua
     // ----- Trí nhớ -----
     std::int64_t week_no_ = -1, day_ = -1;               // theo giờ máy chủ; -1: chưa có
-    MilitaryCampWeek week_;
+    MilitaryCampRecord record_;
+    std::optional<Unfinished> unfinished_;               // phó bản đang đi dở, để vào lại khi bị ra ngoài
     int misses_ = 0;                                     // số lần hẹn hỏng trong day_
 
     [[nodiscard]] std::uint64_t ms(const char* key) const { return std::uint64_t(config_->integer(key)); }
@@ -104,6 +123,15 @@ class MilitaryCamp final : public Activity {
     [[nodiscard]] int need() const { return military_camp_people(*def_, int(config_->integer("military_camp_min_people"))); }
     [[nodiscard]] std::string headcount(std::size_t have) const { return "có " + std::to_string(have) + "/" + std::to_string(need()) + " người"; }
     [[nodiscard]] double rate() const { return ports_.hunter.boss_rate() > 0 ? ports_.hunter.boss_rate() : ports_.hunter.usual_rate(); }
+    [[nodiscard]] std::uint64_t kill_ms() const { return ms("hunt_max_kill_ms"); }
+    [[nodiscard]] int stronger() const { return int(config_->integer("military_camp_stronger_percent")); }
+    [[nodiscard]] std::vector<int> choices(int level, const CampTeam& team) const { return military_camp_choices(*def_, record_, level, team, kill_ms(), stronger()); }
+    // Phó bản đang đi dở mà mình đang ở ngoài: chọn lại ở NPC là vào tiếp. nullptr: không có.
+    [[nodiscard]] const CampEvent* to_return(std::uint64_t now) const {
+        if (run_ || !unfinished_ || !config_ || !config_->flag("activity_military_camp")) return nullptr;
+        const auto at = trip_.server_ms(now);
+        return at && at + kMilitaryCampReturnMs <= unfinished_->until ? event_at(unfinished_->map) : nullptr;
+    }
     [[nodiscard]] const CampEvent* event_at(int map) const {
         for (const auto& e : def_->events) if (e.map == map) return &e;
         return nullptr;
@@ -136,11 +164,13 @@ class MilitaryCamp final : public Activity {
         const int level = int(role(io, 5));
         if (level < def_->min_level) return "cần cấp " + std::to_string(def_->min_level);
         if (io.view.server_state->team.id() >= 0 && !ports_.squad.view(io).in_team) return "đang ở đội khác";
-        if (std::none_of(def_->events.begin(), def_->events.end(), [&](const auto& e) { return military_camp_left(*def_, e, week_); }))
-            return week_.lost.empty() ? "hết lượt tuần này" : "tuần này không còn phó bản nào chưa thua mà còn lượt";
+        if (record_.rounds >= def_->rounds_per_day) return "hết " + std::to_string(def_->rounds_per_day) + " lượt hôm nay";
         if (misses_ >= kMilitaryCampMisses) return "hôm nay hẹn " + std::to_string(misses_) + " lần không vào được";
         if (rate() <= 0) return "chưa đo được sức đánh";
-        if (military_camp_choices(*def_, week_, level, rate(), need()).empty()) return "quái Quân doanh quá sức đội " + std::to_string(need()) + " người";
+        const CampTeam team{level, rate(), need()};
+        if (std::none_of(def_->events.begin(), def_->events.end(), [&](const auto& e) { return military_camp_fit(e, team, kill_ms()); }))
+            return "quái Quân doanh quá sức đội " + std::to_string(need()) + " người";
+        if (choices(level, team).empty()) return "đã thua các phó bản vừa sức, chờ mạnh hơn " + std::to_string(stronger()) + "%";
         if (!bag_open(io)) return "túi đầy, không nhận được nguyên liệu nhiệm vụ";
         return {};
     }
@@ -160,9 +190,10 @@ class MilitaryCamp final : public Activity {
         run_->at = run_->moved_at = io.now_ms;
         stuck_.clear();
         ignored_.clear();
-        if (count) ++week_.rounds[event.map];
+        if (count) ++record_.rounds;
+        if (const auto at = trip_.server_ms(io.now_ms); at && (!unfinished_ || unfinished_->map != event.map)) unfinished_ = Unfinished{event.map, at + std::int64_t(event.duration_ms)};
         outing_ = {};
-        std::cout << "military_camp=ENTER event=" << event.name << " round=" << (count ? week_.rounds[event.map] : 0) << " size=" << ports_.squad.view(io).members.size() << "\n" << std::flush;
+        std::cout << "military_camp=ENTER event=" << event.name << " round=" << (count ? record_.rounds : 0) << " size=" << ports_.squad.view(io).members.size() << "\n" << std::flush;
     }
     void finish(const GameIo& io) {
         std::cout << "military_camp=END done=" << int(run_->board.done) << " stage=" << run_->stage + 1 << "/" << run_->event->stages.size() << " minutes=" << (io.now_ms - run_->at) / 60000
@@ -170,12 +201,15 @@ class MilitaryCamp final : public Activity {
         ports_.mover.avoid(run_->event->map, {});
         run_.reset();
         talk_.reset(); press_.reset(); box_.reset(); mob_.reset();
-        drop(io.now_ms);
+        if (to_return(io.now_ms)) trip_.reset_talk();   // còn vào lại được: giữ đội
+        else { unfinished_.reset(); drop(io.now_ms); }
     }
-    void lose(const std::string& why) {
+    void lose(const GameIo& io, const std::string& why) {
         if (std::exchange(run_->lost, true)) return;
-        week_.lost.insert(run_->event->map);
-        std::cout << "military_camp=LOSE why=" << why << "\n" << std::flush;
+        unfinished_.reset();
+        const auto power = military_camp_power({0, rate(), seat(io).people});
+        if (why != "teammates") record_.lost[run_->event->map] = std::floor(power);
+        std::cout << "military_camp=LOSE why=" << why << " power=" << std::int64_t(power) << "\n" << std::flush;
     }
 
     // ----- Bảng tiến độ và tầng -----
@@ -187,27 +221,47 @@ class MilitaryCamp final : public Activity {
                 for (const auto& v : *list) if (const auto* s = std::get_if<std::string>(&v.data)) { lines.push_back(*s); all += *s + "\n"; }
         auto board = military_camp_board(*run_->event, lines);
         if (board.stage < 0 && !board.done) return;
-        if (all != run_->told) { run_->told = std::move(all); run_->moved_at = now; }
+        if (all != run_->told) { run_->told = std::move(all); progressed(now); }
+        if (board.done && !run_->board.done) { ++record_.completed; unfinished_.reset(); }
         if (!board.done && board.stage != run_->stage) enter_stage(board.stage);
         run_->board = std::move(board);
     }
+    void progressed(std::uint64_t now) { run_->moved_at = now; run_->too_strong = 0; }
     void enter_stage(int stage) {
         run_->stage = stage;
         run_->work = {};
         run_->portals.clear();
+        run_->doors.clear();
+        run_->key_at.reset();
         const auto& stages = run_->event->stages;
         for (int s = 0; s <= stage; ++s) for (const auto& p : stages[std::size_t(s)].portals) if (s < stage || p.at_start) run_->portals.push_back(p);
-        const auto& traps = stages[std::size_t(stage)].traps;
+        plan_paths();
+        std::cout << "military_camp=STAGE index=" << stage + 1 << " of=" << stages.size() << "\n" << std::flush;
+    }
+    // Cửa chưa mở là chỗ không được bước vào, như bẫy.
+    void plan_paths() {
+        const auto& stage = run_->event->stages[std::size_t(run_->stage)];
+        auto traps = stage.traps;
+        for (std::size_t i = 0; i < stage.barriers.size(); ++i) if (!run_->doors.contains(i)) traps.push_back({stage.barriers[i].at, stage.barriers[i].radius, 0});
         if (const auto* map = data_->map(run_->event->map)) run_->paths.emplace(*map, run_->portals, traps);
         std::vector<contracts::SpawnArea> avoid;
         for (const auto& p : run_->portals) avoid.push_back({p.at, contracts::kCampPortalRadius + CampPaths::kMargin / 2, 0});
         for (const auto& t : traps) avoid.push_back({t.at, t.radius + CampPaths::kMargin / 2, 0});
         ports_.mover.avoid(run_->event->map, std::move(avoid));
-        std::cout << "military_camp=STAGE index=" << stage + 1 << " of=" << stages.size() << "\n" << std::flush;
+    }
+    void set_door(std::size_t index, bool open) {
+        if (open ? !run_->doors.insert(index).second : !run_->doors.erase(index)) return;
+        run_->key_at.reset();
+        plan_paths();
+        std::cout << "military_camp=DOOR index=" << index + 1 << " open=" << int(open) << "\n" << std::flush;
     }
     [[nodiscard]] CampSeat seat(const GameIo& io) const {
+        // Bảng đội của server, kể cả khi đội không do Squad lập (vừa bật lại); không còn đội thì những người thấy được.
         std::set<std::int64_t> inside;
+        const auto& world = *io.view.server_state;
         for (const auto& m : ports_.squad.view(io).members) if (m.map == run_->event->map) inside.insert(m.role);
+        for (const auto& m : world.team.members().rows) if (m.map == run_->event->map) inside.insert(m.id);
+        if (inside.empty()) for (const auto& [id, peer] : world.character.peers) if (peer) inside.insert(id);
         return military_camp_seat(io.view.session.role_id, inside);
     }
     [[nodiscard]] const std::vector<CampTask>& tasks() const { return run_->event->stages[std::size_t(run_->stage)].tasks; }
@@ -223,7 +277,7 @@ class MilitaryCamp final : public Activity {
         if (box_) return answer_box(io);
         if (trip_.pending() && talk_) return talk(io);
         const auto limit = run.event->duration_ms / kMilitaryCampStuckPart;
-        if (!run.board.done && io.now_ms >= run.moved_at + limit) lose("stuck");
+        if (!run.board.done && io.now_ms >= run.moved_at + limit) lose(io, run.waiting ? "teammates" : "stuck");
         if (run.board.done) {
             if (const auto r = halt(io); r != TickResult::idle) return r;
             reason_ = "xong phó bản, chờ server đưa ra";
@@ -245,6 +299,7 @@ class MilitaryCamp final : public Activity {
             break;
         }
         const auto here = ServerTrip::position(io);
+        run.waiting = !task;
         if (!task) {
             if (auto r = defend(io, here)) return *r;
             if (const auto r = halt(io); r != TickResult::idle) return r;
@@ -264,6 +319,8 @@ class MilitaryCamp final : public Activity {
             case CampTaskKind::guess: return guess(io, *task, progress);
             case CampTaskKind::together: return together_open(io, *task);
             case CampTaskKind::protect: return protect(io, *task, progress);
+            case CampTaskKind::loot: return loot(io, *task);
+            case CampTaskKind::unlucky: return unlucky(io, *task, progress);
         }
         return stuck("nhiệm vụ lạ: " + task->name);
     }
@@ -280,7 +337,10 @@ class MilitaryCamp final : public Activity {
             return {};
         }
         if (const auto r = rest(io); r != TickResult::idle) return r;
-        if (!step) return stuck("không có đường tới " + std::to_string(at.x) + "," + std::to_string(at.y));
+        if (!step) {
+            if (auto r = unlock(io)) return *r;
+            return stuck("không có đường tới " + std::to_string(at.x) + "," + std::to_string(at.y));
+        }
         auto goal = at;
         if (through) {
             const auto& door = run.portals[std::size_t(*step)];
@@ -300,6 +360,23 @@ class MilitaryCamp final : public Activity {
         moving_ = false;
         (void)stuck("không đi được: " + ports_.mover.status().reason);
         return {};
+    }
+    // Mở một cửa đang chặn: đội chia nhau theo các cơ quan tới được, nên tự tách hai ngả. nullopt: không có cơ quan nào tới được.
+    std::optional<TickResult> unlock(GameIo& io) {
+        auto& run = *run_;
+        const auto& doors = run.event->stages[std::size_t(run.stage)].barriers;
+        const auto here = ServerTrip::position(io);
+        std::vector<std::size_t> shut;
+        for (std::size_t i = 0; i < doors.size(); ++i) if (!run.doors.contains(i) && run.paths->next(here, doors[i].key_at)) shut.push_back(i);
+        if (shut.empty()) return {};
+        const auto index = shut[std::size_t(seat(io).rank) % shut.size()];
+        const auto& door = doors[index];
+        reason_ = "mở " + door.name + " bằng " + door.key.name;
+        for (const auto& p : visible(io, door.key)) if (apart(p.at, door.key_at) <= kSight) return press_at(io, p, door.key.collect_ms, SIZE_MAX, index);
+        if (auto r = walk(io, door.key_at, tolerance(), "key")) return r;
+        if (!run.key_at) run.key_at = io.now_ms;
+        if (io.now_ms >= *run.key_at + kLookMs) set_door(index, true);   // cơ quan bấm rồi thì biến mất: có người mở trước khi mình vào
+        return TickResult::idle;
     }
     // Chỗ đi bộ được gần nhất ở ngoài cổng.
     [[nodiscard]] contracts::Point step_out(const contracts::CampPortal& door) const {
@@ -335,16 +412,21 @@ class MilitaryCamp final : public Activity {
         return drive_mover(io);
     }
     // actor 0: con nào cùng mã cũng được.
-    TickResult fight(GameIo& io, const contracts::XoyoFoe& foe, std::int64_t actor) {
+    // must: quái thường phải hạ mới qua được. crowd: cả đội cùng đánh con này.
+    TickResult fight(GameIo& io, const contracts::XoyoFoe& foe, std::int64_t actor, bool must = false, bool crowd = false) {
         auto& run = *run_;
         const auto here = ServerTrip::position(io);
         if (run.paths->next(here, foe.at) != -1) return walk(io, foe.at, kSight, "foe").value_or(TickResult::idle);
+        if (must && hunting_ && !gave_up_) if (const auto why = ports_.hunter.too_strong(); why && why->monster == foe.monster) return give_up(io, foe);
         HuntGoal goal{run.event->map, foe.monster, 0, 0, 0, id_};
         goal.special = foe.boss;
-        goal.party = foe.boss ? seat(io).people : 1;
+        goal.party = foe.boss || crowd ? seat(io).people : 1;
         goal.actor = actor;
         goal.areas = {{foe.at, 0, 1}};
-        if (!ports_.hunter.hunt(goal) && !ports_.hunter.status().busy) {
+        const bool accepted = ports_.hunter.hunt(goal);
+        if (accepted) gave_up_ = false;
+        if (!accepted && !ports_.hunter.status().busy) {
+            if (const auto weak = ports_.hunter.too_strong(); must && weak && weak->monster == foe.monster) return give_up(io, foe);
             const auto why = "trong Quân doanh: " + ports_.hunter.status().reason;
             ports_.hunter.stop();   // Hunter bỏ cuộc giữa đường thì chỉ nhận lại sau stop
             hunting_ = false;
@@ -355,6 +437,18 @@ class MilitaryCamp final : public Activity {
         if (moving_) { ports_.mover.cancel(); moving_ = false; }
         hunting_ = true;
         return drive_hunter(io);
+    }
+    // Hunter kết luận quái thường phải hạ quá sức: gọi cả đội dồn vào, dồn rồi vẫn vậy thì thua.
+    TickResult give_up(GameIo& io, const contracts::XoyoFoe& foe) {
+        ports_.hunter.stop();
+        hunting_ = ports_.hunter.status().busy;
+        gave_up_ = true;
+        mob_.reset();
+        if (!run_->focus && seat(io).people > 1) {
+            run_->focus = true;
+            std::cout << "military_camp=FOCUS monster=" << foe.monster << "\n" << std::flush;
+        } else if (seat(io).people <= 1 || ++run_->too_strong >= kTooStrong) lose(io, "too-strong");
+        return TickResult::idle;
     }
     [[nodiscard]] bool ignored(std::int64_t actor, std::uint64_t now) const { const auto it = ignored_.find(actor); return it != ignored_.end() && now < it->second; }
     // Hạ con quái thường gần around nhất trong bán kính radius, thuộc foes. nullopt: không có con nào.
@@ -387,12 +481,57 @@ class MilitaryCamp final : public Activity {
         mob_ = Mob{best->number(1), best->number(9), io.now_ms};
         return fight(io, *foe_of(*best), mob_->actor);
     }
+    // Quái thường phải hạ: mỗi người một bãi (thứ i trong spots). Một mình hạ quá hunt_max_kill_ms thì cả đội dồn vào con đang ít máu nhất.
+    TickResult cull(GameIo& io, const std::vector<contracts::XoyoFoe>& spots, const std::string& what) {
+        const auto s = seat(io);
+        const auto here = ServerTrip::position(io);
+        const auto number = [&](const ktmcore::state::Entity& m) {
+            const contracts::Point at{int(m.number(6)), int(m.number(7))};
+            std::size_t near = spots.size();
+            for (std::size_t i = 0; i < spots.size(); ++i) if (spots[i].monster == m.number(11) && (near == spots.size() || apart(spots[i].at, at) < apart(spots[near].at, at))) near = i;
+            return near;
+        };
+        const auto& monsters = io.view.server_state->population.monsters;
+        const ktmcore::state::Entity* best = nullptr;
+        double least = 0;
+        bool crowd = false;
+        const auto consider = [&](const ktmcore::state::Entity& m, std::int64_t actor) {
+            const auto spot = number(m);
+            if (m.number(9) <= 0 || spot == spots.size() || ignored(actor, io.now_ms)) return;
+            const contracts::Point at{int(m.number(6)), int(m.number(7))};
+            const auto whole = std::max(m.number(9), m.number(10));
+            const bool all = s.people > 1 && (run_->focus || military_camp_focus(whole, rate(), kill_ms())), hurt = m.number(9) < whole;
+            double cost = apart(here, at);
+            if (all) { if (hurt) cost = -2 + double(m.number(9)) / double(whole); }              // luôn đứng trước con chưa ai đánh
+            else if (mob_ && mob_->actor == actor) cost = -3;                                     // đang đánh thì đánh nốt
+            else cost += (int(spot) % s.people == s.rank ? 0 : kNotMine) + (hurt ? kNotMine : 0);   // con của đồng đội thì để họ
+            if (best && cost >= least) return;
+            if (run_->paths->next(here, at) != -1) return;
+            best = &m; least = cost; crowd = all;
+        };
+        for (const auto& [actor, m] : monsters) if (m) consider(*m, actor);
+        if (!best) {
+            mob_.reset();
+            std::vector<contracts::Point> places;
+            for (const auto& f : spots) places.push_back(f.at);
+            return search(io, places, run_->focus ? CampSeat{} : s, what);
+        }
+        run_->work.searched.clear();
+        const auto actor = best->number(1), hp = best->number(9);
+        if (!mob_ || mob_->actor != actor) mob_ = Mob{actor, hp, io.now_ms};
+        if (hp < mob_->hp) { mob_->hp = hp; mob_->since = io.now_ms; }
+        if (io.now_ms >= mob_->since + kMobMs) { ignored_[actor] = io.now_ms + kMobMs; mob_.reset(); return TickResult::idle; }
+        return fight(io, spots[number(*best)], actor, true, crowd);
+    }
     std::optional<TickResult> defend(GameIo& io, contracts::Point around) {
         if (run_->stage < 0) return {};
         std::vector<const contracts::XoyoFoe*> foes;
         const auto& stage = run_->event->stages[std::size_t(run_->stage)];
         for (const auto& f : stage.foes) foes.push_back(&f);
-        for (const auto& t : stage.tasks) if (t.kind == CampTaskKind::summon) for (const auto& f : t.foes) foes.push_back(&f);
+        for (const auto& t : stage.tasks) {
+            for (const auto& f : t.guards) foes.push_back(&f);
+            if (t.kind == CampTaskKind::summon) for (const auto& f : t.foes) foes.push_back(&f);
+        }
         return hit(io, foes, around, kGuard);
     }
 
@@ -410,12 +549,12 @@ class MilitaryCamp final : public Activity {
         std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return std::tuple{a.at.x, a.at.y, a.actor} < std::tuple{b.at.x, b.at.y, b.actor}; });
         return out;
     }
-    TickResult press_at(GameIo& io, const Spotted& what, std::uint64_t collect, std::size_t index) {
+    TickResult press_at(GameIo& io, const Spotted& what, std::uint64_t collect, std::size_t index, std::size_t door = SIZE_MAX) {
         if (auto r = walk(io, what.at, float(config_->integer("gather_reach")), "open")) return *r;
         if (auto r = defend(io, what.at)) return *r;
         if (const auto r = halt(io); r != TickResult::idle) return r;
         if (apart(ServerTrip::position(io), what.at) > std::max(tolerance(), float(config_->integer("gather_reach")))) { ignored_[what.actor] = io.now_ms + kMobMs; return TickResult::idle; }
-        press_ = Press{what.actor, collect, index};
+        press_ = Press{what.actor, collect, index, door};
         return press(io);
     }
     TickResult press(GameIo& io) {
@@ -424,7 +563,10 @@ class MilitaryCamp final : public Activity {
         switch (touch_.press(io, press_->actor, press_->collect, ms("reply_ms"), before)) {
             case SceneTouch::Touched::working: return TickResult::working;
             case SceneTouch::Touched::failed: return broken("nhật ký không nhận kết quả");
-            case SceneTouch::Touched::opened: if (press_->index != SIZE_MAX) run_->work.opened.insert(press_->index); break;
+            case SceneTouch::Touched::opened:
+                if (press_->index != SIZE_MAX) run_->work.opened.insert(press_->index);
+                if (press_->door != SIZE_MAX) set_door(press_->door, true);
+                break;
             case SceneTouch::Touched::missed: break;   // bị đánh giữa chừng, hoặc người khác vừa lấy mất: nhịp sau nhìn lại
         }
         press_.reset();
@@ -474,11 +616,16 @@ class MilitaryCamp final : public Activity {
         return press_at(io, *best, t.triggers.front().collect_ms, SIZE_MAX);
     }
     TickResult give(GameIo& io, const CampTask& t) {
-        // Thiếu đồ so với phần phải có: hái thêm. Đội cộng lại mà nộp mãi không được thì tự hái cho đủ một mình.
+        // Mình thiếu phần phải có, hoặc cả đội nộp mãi không được (có người mang đồ bỏ đi): kiếm thêm một lúc rồi nộp lại.
+        auto& work = run_->work;
+        if (work.refusals >= kRefusals) { work.refusals = 0; work.refill_until = io.now_ms + kRefillMs; }
         for (const auto& [item, count] : t.items) {
-            if ((!t.each_member && run_->work.refusals < 2) || in_bag(io, item) >= count) continue;
-            for (const auto& from : tasks())
-                if (from.kind == CampTaskKind::collect && std::any_of(from.items.begin(), from.items.end(), [&](const auto& i) { return i.first == item; })) return collect(io, from);
+            if ((!t.each_member && io.now_ms >= work.refill_until) || in_bag(io, item) >= count) continue;
+            for (const auto& from : tasks()) {
+                if (std::none_of(from.items.begin(), from.items.end(), [&](const auto& i) { return i.first == item; })) continue;
+                if (from.kind == CampTaskKind::collect) return collect(io, from);
+                if (from.kind == CampTaskKind::loot) return loot(io, from);
+            }
         }
         const auto s = seat(io);
         if (auto r = walk(io, t.at, tolerance(), "give")) return *r;
@@ -488,11 +635,32 @@ class MilitaryCamp final : public Activity {
         return converse(io, {t.npc, t.at, kAccept, false});
     }
     TickResult clear_foes(GameIo& io, const CampTask& t) {
-        std::vector<const contracts::XoyoFoe*> foes;
-        std::vector<contracts::Point> spots;
-        for (const auto& f : t.foes) { foes.push_back(&f); spots.push_back(f.at); }
-        if (auto r = hit(io, foes, ServerTrip::position(io), float(INT_MAX))) { run_->work.searched.clear(); return *r; }
-        return search(io, spots, seat(io), "quái của " + t.name);
+        return cull(io, t.foes, "quái của " + t.name);
+    }
+    // Mình đủ món rồi vẫn hạ tiếp tới khi bảng báo xong: server đưa món cho đồng đội còn thiếu.
+    TickResult loot(GameIo& io, const CampTask& t) {
+        std::vector<contracts::XoyoFoe> spots;
+        for (const auto& f : run_->event->stages[std::size_t(run_->stage)].foes) if (f.monster == t.drop) spots.push_back(f);
+        return cull(io, spots, "quái rơi đồ của " + t.name);
+    }
+    // Đoán số xui: số nào cũng như nhau, mỗi người một số để không ai trúng cùng lúc cả đội.
+    TickResult unlucky(GameIo& io, const CampTask& t, const std::string& progress) {
+        if (auto r = walk(io, t.at, tolerance(), "pick")) return *r;
+        if (auto r = defend(io, t.at)) return *r;
+        if (const auto r = halt(io); r != TickResult::idle) return r;
+        const auto round = military_camp_count(progress);
+        if (!round) return stuck("chờ bảng tiến độ của server");
+        if (run_->work.picked == round->first) { reason_ = "đã chọn số, chờ đồng đội"; return TickResult::idle; }
+        return converse(io, {t.npc, t.at, {1 + (seat(io).rank + round->first) % t.choices}, false});
+    }
+    // Lựa chọn vừa gửi là của lượt ghi trên bảng lúc đó: server chỉ báo bằng một câu, không mở hội thoại. Chọn trễ thì lượt sau chọn lại.
+    void note_pick() {
+        if (!talk_ || talk_->leaving || !trip_.chosen() || run_->stage < 0 || run_->work.task < 0 || tasks()[std::size_t(run_->work.task)].kind != CampTaskKind::unlucky) return;
+        const auto line = run_->board.tasks.find(run_->work.task);
+        const auto round = line == run_->board.tasks.end() ? std::nullopt : military_camp_count(line->second);
+        if (!round || run_->work.picked == round->first) return;
+        run_->work.picked = round->first;
+        std::cout << "military_camp=PICK round=" << round->first << "\n" << std::flush;
     }
     TickResult escort(GameIo& io, const CampTask& t) {
         for (const auto& [actor, m] : io.view.server_state->population.monsters) {
@@ -540,6 +708,15 @@ class MilitaryCamp final : public Activity {
         if (packet && io.send(packet->command, packet->body)) std::cout << "military_camp=GUESS number=" << number << " from=" << g->from << " to=" << g->to << "\n" << std::flush;
         return TickResult::working;
     }
+    // Người khác đang đứng ở chỗ at; 0 là không có ai.
+    [[nodiscard]] static std::int64_t holder(const GameIo& io, contracts::Point at) {
+        for (const auto& [id, peer] : io.view.server_state->character.peers)
+            if (peer && id != io.view.session.role_id && apart({int(peer->number(13)), int(peer->number(14))}, at) <= kStanding) return id;
+        return 0;
+    }
+    void take_empty(const GameIo& io, const std::vector<Spotted>& seen) {
+        for (const auto& p : seen) if (!holder(io, p.at)) { run_->work.station = p.at; run_->work.shifts = 0; return; }
+    }
     TickResult together_open(GameIo& io, const CampTask& t) {
         const auto s = seat(io);
         const auto& trigger = t.triggers.front();
@@ -556,6 +733,12 @@ class MilitaryCamp final : public Activity {
                 return stuck("chưa thấy đủ cơ quan " + trigger.name);
             }
             work.station = seen[std::size_t(s.rank % want)].at;   // người thừa cũng bấm, đỡ một người vừa ngã
+            work.station_at = io.now_ms;
+            if (holder(io, *work.station)) take_empty(io, seen);
+        } else if (io.now_ms >= work.station_at + kStationMs) {
+            // Chưa xong: có người giữ cùng cơ quan với mình thì một trong hai sang chỗ chưa ai đứng. Lần sau nữa vẫn vậy thì người kia không đổi chỗ: mình đổi.
+            work.station_at = io.now_ms;
+            if (const auto other = holder(io, *work.station); other && (other < io.view.session.role_id || ++work.shifts >= 2)) take_empty(io, visible(io, trigger, false));
         }
         for (const auto& p : visible(io, trigger, false)) if (p.at.x == work.station->x && p.at.y == work.station->y) return press_at(io, p, trigger.collect_ms, SIZE_MAX);
         if (auto r = walk(io, *work.station, tolerance(), "station")) return *r;
@@ -589,6 +772,7 @@ class MilitaryCamp final : public Activity {
     }
     TickResult talk(GameIo& io) {
         const auto t = *talk_;
+        note_pick();
         switch (trip_.converse(io, t.npc, t.at, t.path, tolerance() + kSight)) {
             case ServerTrip::Talk::working: return TickResult::working;
             case ServerTrip::Talk::failed: return broken(trip_.broken());
@@ -626,7 +810,7 @@ class MilitaryCamp final : public Activity {
         if (const auto r = rest(io); r != TickResult::idle) return r;
         while (!downs_.empty() && io.now_ms - downs_.front() >= kHourMs) downs_.pop_front();
         if (!config_->flag("revive") || std::int64_t(downs_.size()) > config_->integer("revive_per_hour")) {
-            lose("dead");
+            lose(io, "dead");
             return stuck("ngã quá nhiều trong Quân doanh, nằm chờ");
         }
         reason_ = "đã ngã, hồi sinh trong Quân doanh";
@@ -676,8 +860,8 @@ class MilitaryCamp final : public Activity {
     TickResult together(GameIo& io, const SquadView& squad) {
         const auto now = io.now_ms;
         std::set<std::int64_t> members;
-        int level = 0;
-        for (const auto& m : squad.members) { members.insert(m.role); level = std::max(level, m.level); }
+        std::vector<int> levels;
+        for (const auto& m : squad.members) { members.insert(m.role); levels.push_back(m.level); }
         const auto lead = squad.leader ? io.view.session.role_id : io.view.server_state->team.leader();
         if (members != outing_.members || lead != outing_.leader) {
             outing_.members = std::move(members);
@@ -706,12 +890,12 @@ class MilitaryCamp final : public Activity {
             reason_ = "chờ đồng đội tới chỗ hẹn";
             return TickResult::idle;
         }
-        return ask(io, level, int(squad.members.size()));
+        return ask(io, {military_camp_level(levels), rate(), int(squad.members.size())});
     }
-    TickResult ask(GameIo& io, int level, int people) {
-        const auto choices = military_camp_choices(*def_, week_, level, rate(), people);
-        if (outing_.asked >= choices.size()) return disband(io, choices.empty() ? "too-strong" : "refused");
-        const auto& event = def_->events[std::size_t(choices[outing_.asked])];
+    TickResult ask(GameIo& io, const CampTeam& team) {
+        const auto order = choices(int(role(io, 5)), team);
+        if (outing_.asked >= order.size()) return disband(io, order.empty() ? "too-strong" : "refused");
+        const auto& event = def_->events[std::size_t(order[outing_.asked])];
         reason_ = "đang xin vào " + event.name;
         const bool fresh = !trip_.pending() && !talk_;
         if (fresh) { talk_ = Talk{def_->gate_npc, def_->gate, event.selections, false}; std::cout << "military_camp=ASK event=" << event.name << "\n" << std::flush; }
@@ -719,15 +903,45 @@ class MilitaryCamp final : public Activity {
             case ServerTrip::Talk::working: return TickResult::working;
             case ServerTrip::Talk::unseen: reason_ = "chờ thấy NPC Quân doanh"; return TickResult::idle;
             case ServerTrip::Talk::failed: return broken(trip_.broken());
-            case ServerTrip::Talk::refused:   // thường vì có người hết lượt phó bản này: xin cái kế
+            case ServerTrip::Talk::refused:   // thường vì có người hết lượt: xin cái kế
                 std::cout << "military_camp=REFUSED text=" << trip_.text() << "\n" << std::flush;
                 talk_.reset();
                 ++outing_.asked;
-                return outing_.asked < choices.size() ? TickResult::working : disband(io, "refused");
+                return outing_.asked < order.size() ? TickResult::working : disband(io, "refused");
             case ServerTrip::Talk::silent: break;
         }
         talk_.reset();
         return disband(io, "npc-silent");
+    }
+
+    // Bị ra ngoài mà phó bản còn mở: chọn lại đúng phó bản đó là vào tiếp, không cần đủ đội, không mất lượt.
+    TickResult come_back(GameIo& io, const CampEvent& event) {
+        const auto gone = [&](const std::string& why) {
+            std::cout << "military_camp=GONE reason=" << why << "\n" << std::flush;
+            unfinished_.reset(); returning_.reset();
+            drop(io.now_ms);
+            reason_ = "không vào lại được " + event.name;
+            return TickResult::idle;
+        };
+        if (!returning_) {
+            returning_ = io.now_ms;
+            std::cout << "military_camp=RETURN event=" << event.name << "\n" << std::flush;
+        }
+        reason_ = "quay lại " + event.name + " đang đi dở";
+        if (!trip_.pending() && !(ServerTrip::here(io) == def_->gate_map && apart(ServerTrip::position(io), def_->gate) <= tolerance())) {
+            if (!ports_.mover.go({def_->gate_map, def_->gate, 0, "military_camp return"})) return gone("no-way: " + ports_.mover.status().reason);
+            moving_ = true;
+            return drive_mover(io);
+        }
+        if (!returned_at_) returned_at_ = io.now_ms;
+        switch (trip_.converse(io, def_->gate_npc, def_->gate, event.selections, tolerance())) {
+            case ServerTrip::Talk::working: return TickResult::working;
+            case ServerTrip::Talk::failed: return broken(trip_.broken());
+            case ServerTrip::Talk::unseen: return io.now_ms < *returned_at_ + ms("military_camp_party_wait_ms") ? TickResult::idle : gone("npc-unseen");
+            case ServerTrip::Talk::refused: return gone("refused: " + trip_.text());
+            case ServerTrip::Talk::silent: break;
+        }
+        return gone("npc-silent");
     }
 
 public:
@@ -749,7 +963,7 @@ public:
     }
     [[nodiscard]] bool ready(const GameIo& io) const override {
         if (failed_ || !config_) return false;
-        if (run_ || trip_.moving()) return true;
+        if (run_ || trip_.moving() || to_return(io.now_ms)) return true;
         return blocked(io).empty() && (outing_.gathering || outing_.formed || meeting_until(io.now_ms));
     }
     // Tắt công tắc thì không hẹn ai: bộ não hỏi cả hoạt động không được xếp hạng. Lượt đang chơi thì chơi nốt.
@@ -780,7 +994,10 @@ public:
         }
         if (ports_.squad.status().busy) { (void)ports_.squad.tick(io); return TickResult::working; }
         const auto squad = ports_.squad.view(io);
+        const auto* back = active_ ? to_return(io.now_ms) : nullptr;
+        if (!back) { returning_.reset(); returned_at_.reset(); }
         if (trip_.pending()) {   // chờ NPC: không đợi decision_ms
+            if (back) return come_back(io, *back);
             if (active_ && outing_.formed && squad.in_team) return together(io, squad);
             if (!trip_.expire(io)) return broken(trip_.broken());
             return TickResult::working;
@@ -793,6 +1010,7 @@ public:
             return TickResult::idle;
         }
         if (role(io, 16) <= 0) { reason_ = "đang ngã"; return TickResult::idle; }
+        if (back) return come_back(io, *back);
         if (auto why = blocked(io); !why.empty()) {
             if (outing_.gathering || outing_.formed) (void)disband(io, why);
             reason_ = std::move(why);
@@ -815,15 +1033,15 @@ public:
         touch_.observe(frame, ev, io);
         if (const auto at = trip_.server_ms(now)) {
             const auto week = military_camp_week(at), day = at / ServerTrip::kDayMs;
-            if (week_no_ >= 0 && week != week_no_) week_ = {};
-            if (day_ >= 0 && day != day_) misses_ = 0;
+            if (week_no_ >= 0 && week != week_no_) record_.completed = 0;
+            if (day_ >= 0 && day != day_) record_.rounds = misses_ = 0;
             week_no_ = week;
             day_ = day;
         }
         const auto* inside = event_at(ServerTrip::here(io));
         if (seen == ServerTrip::Seen::arrived || (!trip_.moving() && io.view.fresh_for(io.view.session))) {
             if (run_ && inside != run_->event) finish(io);
-            if (inside && !run_) { talk_.reset(); begin(io, *inside, seen == ServerTrip::Seen::arrived); }   // không phải vừa được đưa vào: bật bot lên thấy mình ở trong, không đếm lượt
+            if (inside && !run_) { talk_.reset(); begin(io, *inside, seen == ServerTrip::Seen::arrived && !(unfinished_ && unfinished_->map == inside->map)); }   // vào lại, hoặc bật bot lên thấy mình ở trong: không đếm lượt
         }
         if (run_) {
             for (const auto& [gain, value] : ev.changes.gains) if (gain == ktmcore::state::Gain::experience && value > 0) run_->exp += value;
@@ -841,7 +1059,7 @@ public:
         if (now < reviewed_at_) return;
         reviewed_at_ = now + ms("decision_ms");
         if (!config_->flag("activity_military_camp")) return;
-        const auto why = blocked(io);
+        const auto why = to_return(now) ? std::string{} : blocked(io);
         if (why != skipped_) {
             skipped_ = why;
             std::cout << "military_camp=SKIP reason=" << (why.empty() ? "chờ giờ hẹn" : why) << "\n" << std::flush;   // hết bị chặn cũng ghi, để dashboard không giữ lý do cũ
@@ -851,9 +1069,17 @@ public:
     }
     void watch(const ktmcore::serialization::Frame& frame, const ktmcore::session::WorldEvent& ev, const GameIo& io) {
         auto& run = *run_;
+        if (frame.command == 50002 && ev.profile.tip && run.stage >= 0) {
+            const auto& doors = run.event->stages[std::size_t(run.stage)].barriers;
+            for (std::size_t i = 0; i < doors.size(); ++i) {   // câu của MilitaryCamp_Script_Main.CreateStageTriggers, CreateBarrier
+                if (ev.profile.tip->find("đã khai mở " + doors[i].key.name + ".") != std::string::npos) set_door(i, true);
+                if (ev.profile.tip->starts_with(doors[i].name + " chưa mở")) set_door(i, false);
+            }
+        }
         if (frame.command == 50060 && ev.profile.row && talk_ && trip_.pending()) box_ = ktmcore::state::Entity(*ev.profile.row).number(1);
         if (frame.command == 50061 && ev.activity.board) {
             const auto told = run.told;
+            note_pick();
             read_board(*ev.activity.board, io.now_ms);
             // Hội thoại do C# dựng không có câu trả lời: bảng đổi mới là câu trả lời.
             if (run.told != told && talk_ && !talk_->leaving) {
@@ -861,13 +1087,23 @@ public:
                 talk_.reset(); box_.reset();
             }
         }
-        // Trùm mất máu cũng là tiến triển.
-        if (run.stage >= 0) for (const auto& t : tasks()) for (const auto& f : t.foes) if (f.boss)
-            for (const auto& [actor, m] : io.view.server_state->population.monsters) {
-                if (!m || m->number(11) != f.monster) continue;
-                const auto [low, fresh] = run.hp.try_emplace(actor, m->number(9));
-                if (!fresh && m->number(9) < low->second) { low->second = m->number(9); run.moved_at = io.now_ms; }
-            }
+        if (run.stage < 0) return;
+        // Trùm, quái rơi đồ mất máu, hay mình được thêm món của nhiệm vụ cũng là tiến triển.
+        std::set<int> watched;
+        std::int64_t goods = 0;
+        for (const auto& [index, text] : run.board.tasks) {
+            const auto& t = tasks()[std::size_t(index)];
+            for (const auto& f : t.foes) if (f.boss) watched.insert(f.monster);
+            if (t.drop) watched.insert(t.drop);
+            for (const auto& [item, count] : t.items) goods += in_bag(io, item);
+        }
+        if (goods > run.goods) progressed(io.now_ms);
+        run.goods = goods;
+        if (!watched.empty()) for (const auto& [actor, m] : io.view.server_state->population.monsters) {
+            if (!m || !watched.contains(int(m->number(11)))) continue;
+            const auto [low, fresh] = run.hp.try_emplace(actor, m->number(9));
+            if (!fresh && m->number(9) < low->second) { low->second = m->number(9); run.moved_at = io.now_ms; }
+        }
     }
     void interrupted(const contracts::FinishIntent& finish) override {
         trip_.interrupted(finish);
@@ -882,28 +1118,29 @@ public:
     [[nodiscard]] std::string memory() const override {
         if (day_ < 0) return {};
         std::ostringstream out;
-        out << "1 " << week_no_ << " " << day_ << " " << misses_ << " " << week_.rounds.size();
-        for (const auto& [map, n] : week_.rounds) out << " " << map << " " << n;
-        out << " " << week_.lost.size();
-        for (const int map : week_.lost) out << " " << map;
+        out << "2 " << week_no_ << " " << record_.completed << " " << day_ << " " << record_.rounds << " " << misses_ << " " << (unfinished_ ? unfinished_->map : 0) << " "
+            << (unfinished_ ? unfinished_->until : 0) << " " << record_.lost.size();
+        for (const auto& [map, power] : record_.lost) out << " " << map << " " << std::int64_t(power);
         return out.str();
     }
     [[nodiscard]] bool recall(const std::string& saved, const GameIo&) override {
         constexpr std::size_t kMost = 100;
         std::istringstream in(saved);
-        int version = 0, misses = 0;
+        int version = 0, completed = 0, rounds = 0, misses = 0;
         std::int64_t week = -1, day = -1;
+        Unfinished open;
         std::size_t count = 0;
-        MilitaryCampWeek old;
+        std::map<int, double> lost;
         std::string more;
-        if (!(in >> version >> week >> day >> misses >> count) || version != 1 || week < 0 || day < 0 || misses < 0 || count > kMost) return false;
-        for (std::size_t i = 0; i < count; ++i) { int map = 0, n = 0; if (!(in >> map >> n) || map <= 0 || n < 0) return false; old.rounds[map] = n; }
-        if (!(in >> count) || count > kMost) return false;
-        for (std::size_t i = 0; i < count; ++i) { int map = 0; if (!(in >> map) || map <= 0) return false; old.lost.insert(map); }
+        if (!(in >> version >> week >> completed >> day >> rounds >> misses >> open.map >> open.until >> count) || version != 2 || week < 0 || completed < 0 || day < 0 || rounds < 0 || misses < 0 ||
+            open.map < 0 || count > kMost) return false;
+        for (std::size_t i = 0; i < count; ++i) { int map = 0; std::int64_t power = 0; if (!(in >> map >> power) || map <= 0 || power < 0) return false; lost[map] = double(power); }
         if (in >> more) return false;
         if (day_ < 0) { week_no_ = week; day_ = day; }   // gói nhịp tim tới sau sẽ tự sang tuần, sang ngày
-        if (week_no_ == week) { for (const auto& [map, n] : old.rounds) week_.rounds[map] += n; week_.lost.merge(old.lost); }
-        if (day_ == day) misses_ += misses;
+        if (week_no_ == week) record_.completed += completed;
+        if (day_ == day) { record_.rounds += rounds; misses_ += misses; }
+        record_.lost.merge(lost);
+        if (open.map && (!unfinished_ || unfinished_->map == open.map)) unfinished_ = open;   // đã thấy mình ở trong trước khi nhớ lại: giờ cũ mới đúng
         std::cout << "military_camp=RECALL " << memory() << "\n" << std::flush;
         return true;
     }
