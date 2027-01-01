@@ -355,8 +355,36 @@ static void crowd(){
         q.run(kUntil);check(q.shape().front()==6,"đội đủ sáu");
     }
 }
+// ----- Gom đội để giúp nhau (KiemTheMobile#468): radius, only -----
+static void helping(){
+    const auto place=[](Bot& b,I id,int x,I team=-1,I leader=-1,I level=90){b.r.stand(id,level,team,leader);b.r.receiver.world.character.peers.at(id)->set(13,I(x));};
+    const auto with=[](Bot& b,int radius,I only){auto x=goal();x.why="help";x.min_level=1;x.max_level=1000;x.radius=radius;x.only=only;check(b.squad->gather(x),"nhận việc");};
+    {   // Người nhờ: ai đứng gần, cấp nào cũng lập đội mời ngay, không chờ ID nhỏ hơn; người đứng xa thì không.
+        Bot b;with(b,1000,0);place(b,5,1200);b.run(3);check(b.r.sent.empty(),"đứng xa 1100: không phải tới giúp");
+        place(b,5,900);b.run(1);check(b.r.count(50017)==1,"lập đội ngay");b.lead();b.run(2);check(b.r.count(50016)==1,"mời");
+        place(b,6,1900);auto form=[&](I id){auto body=s::encode_message(b.r.schema,"role_data_mini",s::Object{{2,{id}},{3,{"P"}}});check(bool(body),"đơn");b.r.deliver({b.squad.get()},{50027,std::move(*body)});};
+        b.r.deliver({b.squad.get()},team_info(b.r.schema,5,17,{{17,"A"},{5,"P5"}}));form(6);b.run(2);check(b.r.count(50018)==0,"đơn của người ở xa: để nguyên");
+        place(b,6,200);b.run(1);check(b.r.count(50018)==1&&b.r.body(50018)=="6|5","tới gần thì nhận đơn: "+b.r.body(50018));
+        check(b.r.count(159)==0&&b.r.unsaved==0,"không rao");
+    }
+    {   // Người đi giúp, người nhờ có đội: xin vào đội đó đúng một lần, được nhận thì là đội của mình.
+        Bot b;with(b,0,30);place(b,31,200);b.run(40);check(b.r.sent.empty(),"người khác ở đó không tính");
+        place(b,30,200,7,30);b.run(1);check(b.r.count(50027)==1&&b.r.body(50027)=="30","xin vào đội: "+b.r.body(50027));b.run(20);check(b.r.count(50027)==1,"không xin dồn dập");
+        b.r.deliver({b.squad.get()},team_info(b.r.schema,7,30,{{30,"P30"},{17,"A"}}));b.run(1);check(b.view().in_team&&b.view().members.size()==2,"người ta bấm nhận muộn vẫn tính");
+        b.squad->leave();b.run(2);check(b.r.count(50025)==1&&b.r.unsaved==0,"xong việc thì rời được");
+    }
+    {   // Người nhờ chưa có đội: chờ họ mời 20 giây, rồi tự lập và chỉ mời họ. Lời mời của người lạ thì bỏ.
+        Bot b;with(b,0,30);place(b,30,200);place(b,31,200);b.r.deliver({b.squad.get()},text(50016,"9:31:P31"));b.run(20);check(b.r.sent.empty(),"chờ được mời, không nhận của người lạ");
+        b.run(20);check(b.r.count(50017)==1,"tự lập");b.lead();b.run(10);check(b.r.count(50016)==1&&b.r.body(50016).starts_with("30"),"chỉ mời người nhờ: "+b.r.body(50016));
+        Bot h;with(h,0,30);place(h,30,200);h.r.deliver({h.squad.get()},text(50016,"9:30:P30"));h.run(1);check(h.r.count(50018)==1,"họ mời thì vào ngay");
+    }
+    {   // Vừa lập đội trống thì người nhờ vào đội khác: bỏ đội trống, xin sang đó.
+        Bot b;with(b,0,30);place(b,30,200);b.run(40);b.lead();place(b,30,200,8,30);b.run(2);check(b.r.count(50025)==1,"bỏ đội trống");
+        b.r.deliver({b.squad.get()},text(50025,""));b.run(2);check(b.r.count(50027)==1,"xin sang");
+    }
+}
 int main(){try{
-    shouting();crowd();
+    helping();shouting();crowd();
     {   // Đứng một mình thì chưa lập đội; thấy người hợp cấp mà mình có ID nhỏ nhất thì lập ngay, rồi mời.
         Bot b;b.run(3);check(b.r.sent.empty(),"chưa thấy ai: không gửi gì");
         b.r.stand(18,55);b.run(1);check(b.r.count(50017)==1,"ID nhỏ nhất: lập đội");

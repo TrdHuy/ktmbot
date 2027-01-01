@@ -1,5 +1,5 @@
 # Module gameplay/activities: luật chọn hoạt động và điều kiện tham gia.
-add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp emperor_tomb.cpp emperor_tomb_rules.cpp faction_battle.cpp family_fuben.cpp military_camp.cpp military_camp_rules.cpp gifts.cpp guild_war.cpp guild_war_rules.cpp lantern.cpp mail_box.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp you_long.cpp you_long_rules.cpp mi_jing.cpp bai_hu_tang.cpp)
+add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp emperor_tomb.cpp emperor_tomb_rules.cpp faction_battle.cpp family_fuben.cpp military_camp.cpp military_camp_rules.cpp gifts.cpp guild_war.cpp guild_war_rules.cpp help.cpp lantern.cpp mail_box.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp you_long.cpp you_long_rules.cpp mi_jing.cpp bai_hu_tang.cpp)
 target_compile_features(ktmbot_gameplay_activities PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_activities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_activities PUBLIC ktmcore::ktmcore)
@@ -189,11 +189,17 @@ if(BUILD_TESTING)
   add_test(NAME module_gameplay_military_camp_criteria COMMAND ktmbot-gameplay-military-camp-criteria-test)
 endif()
 
-# Tiêu chí xong của contract nhờ giúp, đi giúp qua chat (KiemTheMobile#468, AGENTS.md). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_HELP_CRITERIA)
+# Tiêu chí xong của contract nhờ giúp, đi giúp qua chat (KiemTheMobile#468, AGENTS.md).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-help-criteria-test tests/help_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-help-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_help_criteria COMMAND ktmbot-gameplay-help-criteria-test)
+  add_executable(ktmbot-gameplay-help-test tests/help_test.cpp)
+  target_link_libraries(ktmbot-gameplay-help-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-help-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_help COMMAND ktmbot-gameplay-help-test)
 endif()
 
 # Tiêu chí xong của contract Thương Hội trong Tống Kim (KiemTheMobile#466, AGENTS.md). PR cài đặt bỏ cờ.

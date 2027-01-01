@@ -8,6 +8,7 @@
 #include "activities/contract/family_fuben.hpp"
 #include "activities/contract/guild_war.hpp"
 #include "activities/contract/military_camp.hpp"
+#include "activities/contract/help.hpp"
 #include "activities/contract/lantern.hpp"
 #include "activities/contract/song_jin.hpp"
 #include "activities/contract/train.hpp"
@@ -16,6 +17,7 @@
 #include "activities/contract/mi_jing.hpp"
 #include "activities/contract/you_long.hpp"
 #include "quest/contract/quest.hpp"
+#include "social/contract/help_chat.hpp"
 #include "social/contract/social.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
 #include <functional>
@@ -51,6 +53,12 @@ struct Children {
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::LanternPorts)> lantern;
     // Thương Hội (KiemTheMobile#388), để trống thì dùng quest::make_firm.
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> firm;
+    // Nhờ giúp, đi giúp qua chat (KiemTheMobile#468): người nghe và nói chung, Squad riêng của Thương Hội và của "help"; để trống thì dùng bản thật. help_on: như
+    // train_on.
+    std::function<std::unique_ptr<HelpDesk>(std::shared_ptr<const contracts::GameData>)> desk;
+    std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> firm_squad,help_squad;
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::HelpPorts)> help;
+    bool help_on=contracts::help_activity.implemented;
     // Tần Lăng (KiemTheMobile#397), để trống thì dùng activities::make_emperor_tomb.
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::EmperorTombPorts)> emperor_tomb;
     // Vượt ải gia tộc (KiemTheMobile#395) và Squad riêng của nó, để trống thì dùng bản thật.

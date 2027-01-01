@@ -280,7 +280,7 @@ Bot không biết ai là người, và không có cách nào để biết. Vì v
 
 ## Nhờ giúp, đi giúp qua chat (contract KiemTheMobile#468)
 
-`make_help_desk` trả `HelpDesk` (`ports.hpp`): nói câu nhờ, nghe câu nhờ, nhận lời. Quyết định nhờ việc gì ở `quest/AGENTS.md`, có đi giúp hay không ở `activities/AGENTS.md`. Hàm thuần ở
+Đã cài đặt (`help_chat.cpp`). `make_help_desk` trả `HelpDesk` (`ports.hpp`): nói câu nhờ, nghe câu nhờ, nhận lời. Quyết định nhờ việc gì ở `quest/AGENTS.md`, có đi giúp hay không ở `activities/AGENTS.md`. Hàm thuần ở
 `contract/help_chat.hpp`. Gói chat như mục "Rao tìm tổ đội".
 
 ### Nhờ
@@ -324,12 +324,19 @@ Hiểu sai thì hậu quả nhỏ: bot hỏi vị trí một câu rồi thôi. C
 
 ### Log
 
-`help=ASK channel= people= count=`, `help=ANSWERED by= coming=`, `help=HEARD from= channel= people= map=`, `help=SAY to= where=0|1`, `help=YIELD to= taken=`. Không ghi nội dung chat của người chơi vào log.
+`help=ASK channel= people= count=`, `help=ANSWERED by= coming=`, `help=HEARD from= channel= people= map=`, `help=SAY to= where=0|1`, `help=YIELD to= taken=`. Thêm: `ASK` có `text=` là câu bot đã nói; `SAY` có
+`channel=`; `help=LOST ms=` khi nói mà không nghe lại được câu của mình trong `reply_ms`. Không ghi nội dung chat của người chơi vào log.
 
 ### Tiêu chí xong
 
-`tests/help_chat_criteria_test.cpp`. PR cài đặt thêm test với server giả chuyển gói 159 giữa nhiều bot: năm bot rảnh nghe một lời nhờ thì hai bot trả lời; câu của mình và của server thì bỏ; không có vị trí
+`tests/help_chat_criteria_test.cpp`. `tests/help_desk_test.cpp` với server giả chuyển gói 159 giữa nhiều bot: năm bot rảnh nghe một lời nhờ thì hai bot trả lời; câu của mình và của server thì bỏ; không có vị trí
 thì đúng một bot hỏi; tắt `help_ask`, `help_go` thì không gửi gói nào.
+
+### Cách cài
+
+- Nhớ tối đa 32 lời nhờ cùng lúc. Nhờ dồn dập không kéo dài thời gian mở: chỉ lần đầu biết chỗ mới tính lại `kHelpOpenMs` và lượt.
+- `Squad` với `radius`: thấy người hợp là lập đội ngay, không nhường đội trưởng, duyệt đơn cả khi không có `title`. Với `only`: nhận lời mời của người đó hoặc của đội trưởng đội họ; họ có đội thì
+  xin vào (50027); họ một mình quá 20 giây thì tự lập và mời.
 
 ## Contract dùng
 
