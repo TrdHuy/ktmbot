@@ -753,7 +753,7 @@ NPC từ chối, tính là hẹn hỏng.
 ### Log
 
 `family_fuben=SEEK until=`, `family_fuben=SQUAD size= near=`, `family_fuben=DISBAND reason= near= misses=`, `family_fuben=REFUSED text=`, `family_fuben=ENTER round= size=`, `family_fuben=BOSS index= hp=`,
-`family_fuben=KILL index= seen=`, `family_fuben=DOWN count=`, `family_fuben=LOSE why=dead|slow`, `family_fuben=END killed= minutes= exp= coins= downs=`, `family_fuben=SKIP reason=` (khi lý do đổi),
+`family_fuben=KILL index= seen=`, `family_fuben=DOWN count=`, `family_fuben=LOSE why=dead|slow rate=`, `family_fuben=END killed= minutes= exp= coins= downs=`, `family_fuben=SKIP reason=` (khi lý do đổi),
 `family_fuben=WAIT reason=` (ở trong mà đứng yên).
 
 ### Tiêu chí xong
