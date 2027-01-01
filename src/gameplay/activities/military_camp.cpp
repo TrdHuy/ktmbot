@@ -996,7 +996,7 @@ public:
             if (!active_) ports_.mover.cancel();
             return drive_mover(io);
         }
-        if (ports_.squad.status().busy) { (void)ports_.squad.tick(io); return TickResult::working; }
+        if (!trip_.pending() && ports_.squad.status().busy) { (void)ports_.squad.tick(io); return TickResult::working; }
         const auto squad = ports_.squad.view(io);
         const auto* back = active_ ? to_return(io.now_ms) : nullptr;
         if (!back) { returning_.reset(); returned_at_.reset(); }
@@ -1018,6 +1018,11 @@ public:
         if (auto why = blocked(io); !why.empty()) {
             if (outing_.gathering || outing_.formed) (void)disband(io, why);
             reason_ = std::move(why);
+            return TickResult::idle;
+        }
+        if (squad.gave_seat && (outing_.gathering || outing_.formed)) {
+            (void)disband(io, "gave-seat", false);
+            reason_ = "đã nhường chỗ cho người chơi xin vào, thôi chuyến này";
             return TickResult::idle;
         }
         if (squad.in_team && !outing_.gathering && !outing_.formed) { reason_ = "chờ rời đội cũ"; (void)ports_.squad.tick(io); return TickResult::idle; }

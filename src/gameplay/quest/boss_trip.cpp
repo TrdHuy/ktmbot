@@ -324,6 +324,7 @@ std::optional<TickResult> BossTrip::step(GameIo& io,const MyQuest& quest,bool on
             return {};
         }
     }
+    if(active()&&squad.gave_seat){disband("gave-seat",io.now_ms);return TickResult::idle;}
     if(!active()){
         if(!on||!enabled()||(!squad.in_team&&!may_start(io)))return {};
         start(io);
@@ -397,6 +398,7 @@ std::optional<TickResult> BossTrip::lead(GameIo& io,const SquadView& squad,const
 // Tới cạnh trùm, chờ nhau, rồi ra đòn trước.
 TickResult BossTrip::rally(GameIo& io,const SquadView& squad,const MyQuest& quest,Round round){
     const auto now=io.now_ms;const auto& world=*io.view.server_state;const auto& role=world.character.role;
+    ports_.squad->under_way();
     const auto boss=*trip_.boss;const int size=int(squad.members.size()),map=int(role.number(12));
     reason_="Dẫn đội "+std::to_string(size)+" người đi hạ "+who(boss)+".";
     const auto mob=pick(world,boss.fight.monster,now);
