@@ -258,7 +258,7 @@ hiệu lực cùng phiên.
 
 ## Quân doanh (contract KiemTheMobile#396)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162; đang trong phó bản thì không chọn hoạt động khác,
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162; đang trong phó bản thì không chọn hoạt động khác,
 không cho Outfitter lượt, từ chối đi mua; Sống sót vẫn được chen. `judge_intent`: `military_camp.talk`, `military_camp.choose`, `military_camp.map`, `military_camp.revive`,
 `military_camp.open` hết hiệu lực cùng phiên.
 

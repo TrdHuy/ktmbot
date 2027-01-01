@@ -285,7 +285,26 @@ static void carried_elsewhere(){
     check(w.receiver.world.character.role.number(12)==1665,"server đã đưa vào phụ bản");
     check(m->go({1665,{300,100},0,"x"}),"trong phụ bản: đi được ngay, chưa cần tick");
 }
+// Vùng phải tránh do người gọi đưa (Mover::avoid, KiemTheMobile#396): không có đường vòng thì không đi, vùng chứa đích thì bỏ qua, danh sách rỗng thì đi như thường.
+static void avoid(){
+    const auto route=[](std::vector<c::SpawnArea> areas,int x,bool corridor){   // độ dài đường; 0: không đi
+        auto d=std::make_shared<Data>();auto& map=d->add_map(87);map.width=map.height=4000;map.cols=map.rows=256;map.walkable.assign(256*256,1);
+        if(corridor)for(int col=0;col<256;++col)for(int row=0;row<256;++row)if(row<45||row>55)map.walkable[std::size_t(col)*256+std::size_t(row)]=0;
+        World w;auto schema=s::build_schema({{"sprite_move_data","int int int int int text",{{6,{std::string{""}}}}}});check(bool(schema),"schema");w.schema=*schema;
+        w.receiver.context.active=true;w.bind(87,500,1000,{},55);auto m=mover(d);
+        m->set_behavior_config(fixture::behavior(R"({"move_wait_ms":10000,"search_limit":100000,"max_waypoints":64,"stuck_recovery":false})"));
+        m->avoid(87,{{{1500,1000},300,0}});m->avoid(87,std::move(areas));Log log;
+        check(m->go({87,{x,1000},0,"x"}),"nhận đích");w.tick(*m);
+        const auto text=log.text.str();const auto at=text.find(" total=");
+        return at==std::string::npos?0.0:std::stod(text.substr(at+7));};
+    const std::vector<c::SpawnArea> trap{{{1500,1000},200,0}};
+    const auto plain=route({},2500,false),around=route(trap,2500,false);
+    check(plain>1990&&plain<2010&&around>plain+20,"đi vòng: "+std::to_string(plain)+" "+std::to_string(around));
+    check(route({},2500,true)>1990&&route(trap,2500,true)==0,"không có đường vòng thì không đi");
+    check(route({{{2500,1000},200,0}},2500,true)>1990,"đích ở trong vùng thì đi tới");
+}
 int main(){try{
+    avoid();
     carried_elsewhere();
     detour();
     seek_detour();

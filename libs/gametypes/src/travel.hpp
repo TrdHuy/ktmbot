@@ -41,6 +41,9 @@ struct EventEntry {
 // không đọc được thì coi là có thể đi. Rỗng: không có.
 [[nodiscard]] std::vector<int> event_path(std::string_view source, int scene, const lua::Tables& globals, std::string_view event);
 
+// Như event_path, cho lời gọi EventManager.<event>(player, số) có nhiều số (Quân doanh, KiemTheMobile#396): số, có thể là 0 -> lựa chọn ở hội thoại đầu tiên.
+[[nodiscard]] std::map<int, int> event_choices(std::string_view source, int scene, const lua::Tables& globals, std::string_view event);
+
 // Cửa theo cấp của map scene (Bạch Hổ Đường, KiemTheMobile#394): bảng local Ten = { [scene] = { RequireLevel = {Min, Max}, EnterScene = {SceneID, ...} } }
 // và nhánh "selectionID == n" gọi ChangeScene. Chỉ đọc token; thiếu một phần thì nullopt.
 struct LevelGate { int selection = 0, to_map = 0, min_level = 0, max_level = 0; };

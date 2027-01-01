@@ -115,6 +115,7 @@ class GridMover final : public Mover {
     bool mounting_=false;
     std::uint64_t ride_check_at_=0;
     static constexpr std::uint64_t ride_check_ms=500,ride_retry_ms=5000;
+    std::map<int,std::vector<Grid::Zone>> forbidden_;   // vùng phải tránh do người gọi đưa (Mover::avoid)
     std::map<int,std::vector<Grid::Zone>> zones_;   // vùng quái tự đánh theo map, từ GameData
     std::string last_route_;
     std::uint64_t generation_=0;
@@ -779,8 +780,13 @@ class GridMover final : public Mover {
             for(const auto& s:spawns)if(!s.ordinary)if(const int seek=data_->seek_range(s.monster).value_or(longest);seek>0)for(const auto& a:s.areas)
                 zones->second.push_back({{float(a.at.x),float(a.at.y)},float(seek)+float(a.radius)*1.41421356f});
         }
-        if(!zones->second.empty())t.navigation.journey=[grid,&z=zones->second,limit=search_limit(),most=limits().max_waypoints](auto from,auto to,auto){
-            return safer_journey(*grid,z,from,to,limit,most);};
+        const auto hard=forbidden_.find(map);
+        if(hard!=forbidden_.end()||!zones->second.empty())
+            t.navigation.journey=[grid,&z=zones->second,banned=hard==forbidden_.end()?std::vector<Grid::Zone>{}:hard->second,
+                                  limit=search_limit(),most=limits().max_waypoints](auto from,auto to,auto){
+                auto walls=banned;
+                std::erase_if(walls,[&](const auto& w){return (from-w.at).length()<=w.radius||(to-w.at).length()<=w.radius;});
+                return safer_journey(walls.empty()?*grid:grid->without(walls),z,from,to,limit,most);};
         return t;
     }
     // Đi trên lưới map hiện tại tới target (chép nhánh Kind::move của đường cũ).
@@ -927,6 +933,11 @@ public:
         if(walking()){stop_=true;retarget_.reset();return;}   // C413 ở nhịp kế, như client dừng
         mounting_=false;
         if(!status().busy){goal_.reset();arrived_=false;retry_at_=0;}
+    }
+    void avoid(int map,std::vector<contracts::SpawnArea> areas)override{
+        if(areas.empty()){forbidden_.erase(map);return;}
+        auto& walls=forbidden_[map];walls.clear();
+        for(const auto& a:areas)walls.push_back({{float(a.at.x),float(a.at.y)},float(a.radius)});
     }
     // Chỉ chờ hết bị khống chế, không có gói nào đang chờ server: vẫn nhận mục tiêu mới.
     bool only_held()const{

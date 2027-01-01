@@ -45,7 +45,7 @@ static std::shared_ptr<const c::BehaviorConfig> behavior(const std::string& bot_
     // Tắt các hoạt động mặc định đang bật: ca nào cần hoạt động nào thì tự bật.
     const c::BehaviorLayer layers[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")},{"test","test.json",
         R"({"gift_claim":false,"mail_claim":false,"activity_army":false,"army_craft":false,"activity_train":false,"activity_pirate":false,"pirate_party":false,"boss_party":false,)"
-        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false,"activity_firm":false,"activity_emperor_tomb":false,"activity_family_fuben":false})"},
+        R"("activity_xoyo":false,"activity_you_long":false,"activity_mi_jing":false,"activity_bai_hu_tang":false,"activity_song_jin":false,"activity_faction_battle":false,"activity_lantern":false,"activity_firm":false,"activity_emperor_tomb":false,"activity_family_fuben":false,"activity_military_camp":false})"},
                                      {"bot:bot","bots/bot.json",bot_layer}};
     auto r=c::merge_behavior(schema,layers);
     check(r.ok(),"config hành vi hợp lệ: "+bot_layer);
@@ -136,7 +136,7 @@ int main(int argc,char** argv){try{
         const c::BehaviorLayer only[]={{"default","behavior.default.json",slurp(g_config/"behavior.default.json")}};
         const auto shipped=c::merge_behavior(schema,only);
         check(shipped.ok()&&g::brain_detail::ranked_activities(*shipped.config)==std::vector<std::string>(
-                  {"main_quest","army","pirate","firm","bai_hu_tang","xoyo","song_jin","you_long","mi_jing","faction_battle","lantern","emperor_tomb","family_fuben"}),
+                  {"main_quest","army","pirate","firm","bai_hu_tang","military_camp","xoyo","song_jin","you_long","mi_jing","faction_battle","lantern","emperor_tomb","family_fuben"}),
               "mặc định bật mọi hoạt động, chính tuyến đứng đầu");
         check(g::brain_detail::ranked_activities(*behavior(R"({"activity_main_quest": false})")).empty(),
               "activity_main_quest = false thì không có hoạt động");
