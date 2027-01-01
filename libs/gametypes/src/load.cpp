@@ -978,11 +978,12 @@ void load_military_camp(Source& source, Data& data) {
             t.id = number(e, "ID");
             t.name = text(e, "Name");
             const int kind = number(e, "Type");
-            if (kind < 1 || kind > 10 || t.name.empty()) fail("nhiệm vụ lạ, loại " + std::to_string(kind));
+            if (kind < 1 || kind > int(CampTaskKind::unlucky) || t.name.empty()) fail("nhiệm vụ lạ, loại " + std::to_string(kind));
             t.kind = CampTaskKind(kind);
+            t.chest = number_or(e, "Chest", 0);
             const auto after = text(e, "RequireTasks");
             for (const auto one : split(after, ';')) if (const auto id = as_int(one); id && *id > 0) t.after.push_back(*id);
-            if (t.kind == CampTaskKind::collect || t.kind == CampTaskKind::give) {
+            if (t.kind == CampTaskKind::collect || t.kind == CampTaskKind::give || t.kind == CampTaskKind::loot) {
                 const auto& target = required(e, "Target");
                 const auto items = text(target, "Items");
                 for (const auto one : split(items, ';')) {
@@ -1002,13 +1003,22 @@ void load_military_camp(Source& source, Data& data) {
                     if (t.items.size() != 1 || t.items.front().first != number(points, "ItemID")) fail("nhiệm vụ " + t.name + " cần món mà điểm hái không cho");
                     break;
                 }
-                case CampTaskKind::boss: t.foes.push_back(foe(required(e, "Boss"), true)); break;
+                case CampTaskKind::boss:
+                    t.foes.push_back(foe(required(e, "Boss"), true));
+                    for (const auto& g : e.children) if (g.name == "ChildBoss") t.guards.push_back(foe(g, false));
+                    break;
+                case CampTaskKind::loot: t.drop = number(required(e, "DropMonster"), "ID"); break;
                 case CampTaskKind::summon:
                     single(required(e, "Trigger"));
                     each(required(e, "Monsters"), "Monster", [&](const Element& m) { t.foes.push_back(foe(m, false)); });
                     if (t.foes.empty()) fail("nhiệm vụ " + t.name + " không có quái");
                     break;
                 case CampTaskKind::open: single(required(e, "Trigger")); break;
+                case CampTaskKind::unlucky:
+                    t.choices = number(required(e, "Config"), "Choices");
+                    t.chest = number_or(required(e, "Config"), "UnluckyChest", 0);   // ai cũng được ít nhất rương này
+                    if (t.choices < 1) fail("nhiệm vụ " + t.name + " không có số nào để chọn");
+                    [[fallthrough]];
                 case CampTaskKind::give:
                 case CampTaskKind::guess: { const auto& n = required(e, "NPC"); t.npc = number(n, "ID"); t.at = at(n); break; }
                 case CampTaskKind::escort: {
@@ -1045,14 +1055,20 @@ void load_military_camp(Source& source, Data& data) {
                     break;
                 }
             }
-            if (t.kind != CampTaskKind::boss && !t.npc && (t.triggers.empty() || t.spots.empty())) fail("nhiệm vụ " + t.name + " không có gì để bấm");
+            if (t.kind != CampTaskKind::boss && t.kind != CampTaskKind::loot && !t.npc && (t.triggers.empty() || t.spots.empty())) fail("nhiệm vụ " + t.name + " không có gì để bấm");
             return t;
         };
         for (const auto& e : root.children) {
             if (e.name == "Condition") {
                 out.min_level = number(e, "RequireLevel");
                 out.min_members = number(e, "LimitMembers");
-                out.rounds_per_week = number(e, "RoundsPerWeek");
+                out.rounds_per_day = number(e, "RoundsPerDay");
+                out.main_awards = number_or(e, "MainAwardsPerWeek", 0);
+                out.daily_silver = number_or(e, "DailySilverPerWeek", 0);
+                continue;
+            }
+            if (e.name == "Chests") {
+                for (const auto& c : e.children) if (c.name == "Chest") out.chests[number(c, "ID")] = text(c, "Name");
                 continue;
             }
             const auto& config = required(e, "Config");
@@ -1061,7 +1077,12 @@ void load_military_camp(Source& source, Data& data) {
             event.duration_ms = std::uint64_t(std::max(0, number(e, "Duration")));
             event.map = number(config, "MapID");
             event.enter = {number(config, "EnterPosX"), number(config, "EnterPosY")};
-            if (const auto* award = child(e, "Award")) event.exp = number_or(*award, "Exp", 0);
+            for (const auto& a : e.children) {
+                if (a.name != "Award") continue;
+                const auto kind = text(a, "Kind");
+                if (kind != "Main" && kind != "Daily") fail(event.name + " có thưởng loại lạ: " + kind);
+                event.awards.push_back({kind == "Main", number(a, "MinLevel"), number64_or(a, "Exp"), number64_or(a, "Silver"), number_or(a, "Repute", 0)});
+            }
             if (const auto* people = child(e, "NPCs")) for (const auto& n : people->children) if (n.name == "NPC")
                 npcs.push_back({out.events.size(), number(n, "ID"), number_or(n, "ScriptID", 0), at(n), number(config, "OutMapID")});
             const auto* map = data.map(event.map);
@@ -1071,7 +1092,15 @@ void load_military_camp(Source& source, Data& data) {
             for (const auto& s : e.children) {
                 if (s.name != "Stage") continue;
                 contracts::CampStage stage;
+                const auto place = [&](const char* name, int otherwise) { return number_or(s, name, number_or(config, name, otherwise)); };
+                stage.revive = {place("RelivePosX", event.enter.x), place("RelivePosY", event.enter.y)};
+                std::map<int, contracts::CampBarrier> barriers;   // theo TriggerID của cửa
+                for (const auto& part : s.children) if (part.name == "Triggers") for (const auto& o : part.children)
+                    if (o.name == "ObstacleTrigger" && number_or(o, "Radius", 0) > 0)
+                        barriers[number(o, "TriggerID")] = {text(o, "Name"), at(o), number(o, "Radius"), {number(o, "BackX"), number(o, "BackY")}, {}, {}};
                 for (const auto& part : s.children) {
+                    if (part.name == "Triggers") for (const auto& k : part.children) if (k.name == "KeyTrigger")
+                        if (const auto door = barriers.find(number(k, "ObstacleTriggerID")); door != barriers.end()) { door->second.key = trigger(k); door->second.key_at = at(k); }
                     if (part.name == "Tasks") for (const auto& t : part.children) if (t.name == "Task") stage.tasks.push_back(task_of(t));
                     if (part.name == "Monsters") for (const auto& m : part.children) if (m.name == "Monster") stage.foes.push_back(foe(m, false));
                     if (part.name == "Teleports") for (const auto& p : part.children) if (p.name == "Teleport")
@@ -1079,10 +1108,16 @@ void load_military_camp(Source& source, Data& data) {
                     if (part.name == "Triggers") for (const auto& p : part.children) if (p.name == "Trap") stage.traps.push_back({at(p), number(p, "Radius"), 0});
                 }
                 if (stage.tasks.empty()) fail(event.name + " có tầng không có nhiệm vụ");
+                for (auto& [id, door] : barriers) {
+                    if (!door.key.code || door.key.name.empty() || !stands(door.key_at)) fail(event.name + ": " + door.name + " không có cơ quan mở");
+                    stage.barriers.push_back(std::move(door));
+                }
                 for (const auto& t : stage.tasks) {
                     auto spots = t.spots;
                     for (const auto& f : t.foes) spots.push_back(f.at);
                     if (t.npc) spots.push_back(t.at);
+                    if (t.drop && std::none_of(stage.foes.begin(), stage.foes.end(), [&](const auto& f) { return f.monster == t.drop; })) fail(event.name + ", nhiệm vụ " + t.name + " cần quái mà tầng không có");
+                    if (t.chest > 0 && !out.chests.contains(t.chest)) fail(event.name + ", nhiệm vụ " + t.name + " cho rương không có trong Chests");
                     if (!std::all_of(spots.begin(), spots.end(), stands)) fail(event.name + ", nhiệm vụ " + t.name + " có chỗ không đứng được");
                 }
                 event.stages.push_back(std::move(stage));
@@ -1090,7 +1125,7 @@ void load_military_camp(Source& source, Data& data) {
             if (!event.duration_ms || event.stages.empty() || !stands(event.enter)) fail(event.name + " thiếu thời gian, tầng hoặc map");
             out.events.push_back(std::move(event));
         }
-        if (out.min_level <= 0 || out.rounds_per_week <= 0 || out.events.empty()) fail("thiếu cấp, lượt hoặc phó bản");
+        if (out.min_level <= 0 || out.rounds_per_day <= 0 || out.events.empty()) fail("thiếu cấp, lượt hoặc phó bản");
         data.military_camp_def = std::move(out);
         data.camp_npcs = std::move(npcs);
     } catch (const std::exception& e) {

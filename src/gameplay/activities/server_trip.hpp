@@ -114,6 +114,8 @@ public:
         reset_talk();
         return !talking || close(finish, contracts::RequestPhase::confirmed, receipt);
     }
+    // Đã gửi lựa chọn, đang chờ server.
+    [[nodiscard]] bool chosen() const { return pending_ && pending_->step == Step::choose; }
     void reset_talk() { menu_.reset(); step_ = 0; talking_ = false; }
 
     // Đang ngã trong map mà server chờ người chơi bấm "Về thành". true: đã gửi hoặc đang chờ.
