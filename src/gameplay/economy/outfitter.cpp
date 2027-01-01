@@ -966,9 +966,9 @@ class GearOutfitter final : public Outfitter {
                 }
                 if(!buying&&config_->flag("enhance")&&enhance_off_.empty())j=plan_enhance(w,rows,where,waiting);
                 const auto free=purchase_detail::free_slots(w);
-                if(!j&&!buying&&!probing_&&config_->flag("enhance")&&free<key("sell_free_slots")){
-                    // Túi hết sạch ô: không cần dịp, đi tới dã luyện trong buy_gear_max_hops chặng.
-                    auto to=where;if(free<1){to.any=true;to.hops=map_hops(int(w.character.role.number(12)),who.level,int(key("buy_gear_max_hops")));}
+                if(!j&&!buying&&!probing_&&config_->flag("enhance")&&free<std::max(key("sell_free_slots"),std::int64_t(signals_.bag_slots))){
+                    // Túi hết sạch ô, hoặc có hoạt động đang đòi ô (KiemTheMobile#490): không cần dịp, đi tới dã luyện trong buy_gear_max_hops chặng.
+                    auto to=where;if(free<1||free<signals_.bag_slots){to.any=true;to.hops=map_hops(int(w.character.role.number(12)),who.level,int(key("buy_gear_max_hops")));}
                     j=plan_compose(w,rows,to,waiting);
                 }
             }else if(step==GearStep::repute){
