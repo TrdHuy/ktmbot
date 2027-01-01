@@ -646,6 +646,29 @@ struct SongJinDef {
     std::vector<SongJinFoe> foes;
 };
 
+// Contract Tranh đoạt lãnh thổ (KiemTheMobile#398): Config/KT_Battle/GuildWarConfig.xml và NPC tuyên chiến, nhận thưởng.
+// map: mã lãnh thổ (MapID), cũng là số của lựa chọn khi tuyên chiến. fight_map: map đánh trận; FightMapID > 0 (tân thủ thôn) thì là map đó, không thì chính map.
+struct GuildWarLand {
+    int map = 0, fight_map = 0;
+    std::string name;                                    // MapName: server nhắc tên này trong thông báo
+    int pillar = 0;                                      // mã quái của long trụ: ObjectPostion có IsMonster="false"
+    std::vector<Point> pillars;
+    [[nodiscard]] bool village() const { return fight_map != map; }
+};
+struct GuildWarClerk { int map = 0, npc = 0; Point at; };
+struct GuildWarDef {
+    std::vector<GuildWarLand> lands;                     // đúng thứ tự trong file; bỏ lãnh thổ mà server không nạp map hoặc không có long trụ
+    std::map<int, std::vector<int>> near;                // NearMapConfig: MapId -> NearMap
+    std::vector<int> days;                               // DayOfWeek: 1 thứ Hai ... 7 Chủ nhật
+    std::pair<int, int> open{-1, -1};                    // (giờ, phút) mở tuyên chiến, giờ máy chủ
+    std::uint64_t register_ms = 0;                       // SIGN_UP_DULATION: tuyên chiến, rồi tới trận
+    std::uint64_t war_ms = 0;                            // WAR_DULATION: cả trận, gồm chặng cuối
+    std::uint64_t last_ms = 0;                           // WAR_STOP: chặng cuối của trận
+    std::uint64_t award_ms = 0;                          // WAR_CLEAR: nhận thưởng sau trận
+    std::vector<GuildWarClerk> clerks;                   // NPC có script gọi Player.NpcGuildWarBattle(npc, player)
+    std::vector<int> selections;                         // các lựa chọn ở hội thoại đầu dẫn tới lời gọi đó; mỗi lúc server chỉ hiện một (tuyên chiến hoặc nhận thưởng)
+};
+
 // Contract Thương Hội (KiemTheMobile#388): Config/KT_Task/FirmTask.xml. Nhiệm vụ thì ở SystemTasks.xml, quests_of_kind(QuestKind::firm).
 // Mốc thưởng: trả xong nhiệm vụ thứ count trong tuần (không tính nhiệm vụ đã hủy) thì được thêm number món item.
 struct FirmMilestone { int count = 0; int item = 0; int number = 0; };
@@ -739,6 +762,8 @@ public:
     [[nodiscard]] virtual std::optional<FamilyFubenDef> family_fuben() const { return {}; }
     // KiemTheMobile#396. Server không có MilitaryCamp.xml, không đọc được NPC mở, hoặc file chỉ là mẫu (map, vị trí, nhiệm vụ không dùng được), thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::optional<MilitaryCampDef> military_camp() const { return {}; }
+    // KiemTheMobile#398. Server không có GuildWarConfig.xml, thiếu giờ, hoặc không đọc được Quan Lãnh Thổ, thì rỗng, không phải lỗi nạp.
+    [[nodiscard]] virtual std::optional<GuildWarDef> guild_war() const { return {}; }
     // KiemTheMobile#393. Server không có KnowledgeChallenge.xml, hoặc không có giờ mở, thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::optional<LanternDef> lantern() const { return {}; }
     // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.

@@ -262,6 +262,12 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não
 không cho Outfitter lượt, từ chối đi mua; Sống sót vẫn được chen. `judge_intent`: `military_camp.talk`, `military_camp.choose`, `military_camp.map`, `military_camp.revive`,
 `military_camp.open` hết hiệu lực cùng phiên.
 
+## Tranh đoạt lãnh thổ (contract KiemTheMobile#398)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với Tống Kim khi `unfinished` (ở map đánh, trong giờ đánh): giữ hoạt động suốt trận, không cho Outfitter, Crafter, nhặt đồ, theo đội trưởng chạy,
+từ chối đi mua. Khác Tống Kim: map đánh là map thường nên Sống sót lo hồi sinh ở thành; đường đi từ thành tới trận là việc bình thường. `judge_intent`: `guild_war.talk`, `guild_war.choose` hết hiệu lực
+cùng phiên.
+
 ## Bạch Hổ Đường (contract KiemTheMobile#394)
 
 Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của trận; đang trong trận thì không chọn hoạt động khác, không cho

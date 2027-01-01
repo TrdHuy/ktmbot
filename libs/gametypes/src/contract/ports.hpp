@@ -149,13 +149,16 @@ public:
 };
 
 // KiemTheMobile#390, #391: đánh người chơi khác. Luật an toàn: src/gameplay/combat/AGENTS.md, mục "Đánh người". Hunter không bao giờ đánh
-// người; chỉ Duelist làm được, và chỉ trong trận do server mở (Tống Kim, thi đấu môn phái).
+// người; chỉ Duelist làm được, và chỉ trong trận do server mở (Tống Kim, thi đấu môn phái, Tranh đoạt lãnh thổ).
 // Một lần giao việc cũng là phép đánh: hết until_ms thì hết phép. Hoạt động phải giao lại ở mỗi nhịp còn được đánh; ngừng giao (bị tắt, người
 // lái, bộ não chọn việc khác) thì phép tự hết. until_ms không được quá now_ms + kDuelLeaseMs.
-// event: mã sự kiện của gói 50063 (20 Tống Kim, 21 thi đấu môn phái). map: map của trận, đọc từ config server.
+// event: mã sự kiện của gói 50063 (20 Tống Kim, 21 thi đấu môn phái, 50 Tranh đoạt lãnh thổ). map: map của trận, đọc từ config server.
 // hold, leash: chỉ đuổi trong leash quanh hold; leash 0 là không giới hạn. Không thấy ai đánh được thì đi về hold.
+// siege (KiemTheMobile#398): mã quái của công trình đang đánh, 0 là không có. Khác 0 thì chỉ đánh quái có mã đó, đánh tới khi hạ dù quá hunt_max_kill_ms; người
+// phe kia được đánh trước công trình, kể cả người đứng ngoài leash mà cách mình không quá kSiegeGuard.
 inline constexpr std::uint64_t kDuelLeaseMs = 2000;
-struct DuelGoal { int event = 0; int map = 0; std::uint64_t until_ms = 0; contracts::Point hold; int leash = 0; std::string why; };
+inline constexpr int kSiegeGuard = 300;
+struct DuelGoal { int event = 0; int map = 0; std::uint64_t until_ms = 0; contracts::Point hold; int leash = 0; std::string why; int siege = 0; };
 class Duelist : public Capability {
 public:
     // Đánh đối phương gần nhất: người và quái phe kia. false (lý do ở status().reason): thiếu event, map, hoặc until_ms quá xa.

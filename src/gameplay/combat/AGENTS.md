@@ -587,7 +587,7 @@ Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_combat_mount`
 
 Đã cài đặt ở `duel.cpp`. Contract: `Duelist` trong `ports.hpp`, `contract/duel.hpp`.
 
-**Hunter không bao giờ đánh người.** Chỉ `Duelist` làm được, và chỉ trong trận do server mở: Tống Kim, thi đấu môn phái. Mặc định khi không chắc là không đánh.
+**Hunter không bao giờ đánh người.** Chỉ `Duelist` làm được, và chỉ trong trận do server mở: Tống Kim, thi đấu môn phái, Tranh đoạt lãnh thổ. Mặc định khi không chắc là không đánh.
 
 - **Trước mỗi gói ra chiêu** phải gọi `may_strike` với trạng thái lúc đó. Chỉ `Strike::yes` mới gửi. Không có đường nào khác gửi chiêu vào người.
 - **Nguồn dữ liệu:** chế độ PK và phe của mình, của người khác lấy từ thẻ 10, 51 của World (gói vào map và gói 151 `RoleID:PKMode:Camp`); phe của quái từ thẻ 12. Trận đang mở theo gói 50063
@@ -602,6 +602,9 @@ Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_combat_mount`
   - Đã đánh quá `hunt_max_kill_ms` mà ước tính hạ nốt trong `hunt_probe_ms` nữa thì đánh cho xong, vì điểm chỉ tính cho người ra đòn kết liễu.
   - Đang giữ tướng phe mình thì vẫn trong `leash`, không vì đổi mục tiêu mà rời chỗ giữ.
   - Log: `duel=DROP target= hp= rate= reason=too-long`.
+- **Đánh công trình** (`DuelGoal::siege`, contract KiemTheMobile#398): `siege` là mã quái của long trụ. Chỉ đánh quái có mã đó trong `leash` quanh `hold`; quái khác của trận (lính, tướng) thì bỏ qua.
+  Long trụ hơn một triệu máu nên không áp dụng "Bỏ mục tiêu quá sức". Có người phe kia trong `leash`, hoặc cách mình không quá `kSiegeGuard`, thì bỏ trụ đánh người đó trước. Trụ đã về phe mình
+  thì `may_strike` tự trả `same_side`: đứng giữ ở `hold`.
 - **Không trả đũa:** bị đánh ở ngoài trận không phải lý do để đánh người.
 
 **Về hòa bình.** Server tự trả về hòa bình khi vào thành, thôn, môn phái và khi đăng nhập, nhưng quên khi rời Tống Kim ra map khác (`KPlayer_Events.cs:847-907`). Vì vậy `settle`:
