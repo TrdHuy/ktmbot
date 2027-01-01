@@ -524,14 +524,14 @@ end
     put(resources / "Config/Config/KT_Activity/Activity.xml", R"(<?xml version="1.0" encoding="utf-8"?><Activities>
 <Activity ID="400" Type="1" Time="18;00" DurationTicks="79230000" /><Activity ID="402" Type="1" Time="16;00" DurationTicks="-1" /></Activities>)");
     const auto stage = [](int id, int map, int exit_script) {
-        return "<Stage ID=\"" + std::to_string(id) + "\" MapID=\"" + std::to_string(map) + "\"><SafeZones><Zone PosX=\"10\" PosY=\"20\" Radius=\"30\" /></SafeZones><NPCs><NPC ID=\"3698\" PosX=\"40\" PosY=\"20\" ScriptID=\"" +
-               std::to_string(exit_script) + R"(" /></NPCs><Monsters><Monster ID="2270" PosX="1" PosY="2" BaseHP="845440" HPIncreaseEachLevel="225" /></Monsters>
+        return "<Stage ID=\"" + std::to_string(id) + "\" MapID=\"" + std::to_string(map) + "\" RequireNightPearl=\"" + std::to_string(id - 1) + "\"><SafeZones><Zone PosX=\"10\" PosY=\"20\" Radius=\"30\" /></SafeZones><NPCs><NPC ID=\"3698\" PosX=\"40\" PosY=\"20\" ScriptID=\"" +
+               std::to_string(exit_script) + R"(" /></NPCs><Monsters><Monster ID="2270" PosX="1" PosY="2" BaseHP="845440" HPIncreaseEachLevel="225" RespawnTicks="40000" /></Monsters>
 <MiniBoss MinDuration="1" MaxDuration="2"><Boss ID="2429" PosX="3" PosY="4" BaseHP="5" HPIncreaseEachLevel="6" /><Boss ID="2429" PosX="7" PosY="8" BaseHP="5" HPIncreaseEachLevel="6" /></MiniBoss>
-<BigBoss><Boss ID="2474" PosX="9" PosY="9" BaseHP="5" HPIncreaseEachLevel="6" SpawnAt="9:00" /></BigBoss></Stage>)";
+<BigBoss><Boss ID="2474" PosX="9" PosY="9" BaseHP="5" HPIncreaseEachLevel="6" SpawnAt="9:00" /></BigBoss><Teleports><Teleport Name="Cửa" PosX="50" PosY="60" ToMapID=")" + std::to_string(map == 6 ? 101 : 6) + R"(" ToPosX="70" ToPosY="80" /></Teleports></Stage>)";
     };
     const auto file = [&](int exit_script) {
         put(resources / "Config/Config/KT_GameEvents/EmperorTomb.xml", R"(<?xml version="1.0" encoding="utf-8"?><EmperorTomb><Config LimitLevel="100" DurationPerDay="7200000" NightPearlItemID="796" MonsterLevel="115" />
-<Event><Relive MapID="6" PosX="11" PosY="12" />)" + stage(1, 6, exit_script) + stage(2, 101, exit_script) + "</Event></EmperorTomb>");
+<Event><Relive MapID="6" PosX="11" PosY="12" />)" + stage(1, 6, exit_script) + stage(2, 101, exit_script) + stage(3, 98765, exit_script) + "</Event></EmperorTomb>");
     };
     file(13);
     const auto data = load();
@@ -540,7 +540,11 @@ end
     if (!d) return;
     check(d->min_level == 100 && d->duration_ms == 7200000 && d->monster_level == 115 && d->map == 6 && d->enter.x == 11, "các số, tầng của Relive");
     check(d->opens_at == 18 * 60 && d->open_ms == 22 * 3600000ull, "mở 18:00, đóng 16:00 hôm sau, trước DurationTicks");
-    check(d->foes.size() == 4 && !d->foes[0].boss && d->foes[0].monster == 2270 && d->foes[1].boss && d->foes[2].at.x == 7 && d->foes[3].monster == 2474 && d->foes[3].boss, "chỉ quái, trùm của tầng đó");
+    const auto& foes = d->stages.at(0).foes;
+    check(foes.size() == 4 && !foes[0].boss && foes[0].monster == 2270 && foes[1].boss && foes[2].at.x == 7 && foes[3].monster == 2474 && foes[3].boss, "chỉ quái, trùm của tầng đó");
+    check(d->pearl == 796 && d->stages.size() == 2 && d->stages[0].map == 6 && d->stages[0].pearls == 0 && d->stages[1].map == 101 && d->stages[1].pearls == 1, "các tầng, bỏ từ tầng thiếu map");
+    const auto& gate = d->stages[0].gates.at(0);
+    check(d->stages[0].respawn_ms == 40000 && gate.at.x == 50 && gate.to_map == 101 && gate.arrive.y == 80, "cổng, giờ hồi sinh");
     check(d->safe.size() == 1 && d->safe[0].radius == 30, "khu an toàn");
     check(!d->doors.empty() && std::all_of(d->doors.begin(), d->doors.end(), [](const auto& x) {
         return x.map != 6 && x.npc == 2711 && x.at.x > 0 && x.selections == std::vector<int>{1} && x.to_map == 6; }), "mọi NPC vào");
