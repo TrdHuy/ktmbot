@@ -31,6 +31,10 @@ public:
     // Rảnh: bỏ mục tiêu. Đang đi bộ: dừng như client (KTLeaderMovingManager.cs:384-419, TCPGame.cs:495-516): ở nhịp
     // tick kế tiếp gửi C413 tại vị trí dự tính và đóng chặng superseded. Đang qua cổng/NPC thì không hủy.
     virtual void cancel() = 0;
+    // KiemTheMobile#396: từ nay không lập đường nào ở map đi qua các vùng này (cổng trong phó bản, bẫy), kể cả đường của Hunter; vòng xa bao nhiêu cũng vòng. Vùng
+    // chứa chỗ đứng hoặc đích thì không tránh. Không có đường vòng thì coi như không có đường. Gọi lại thì thay danh sách cũ của map đó, rỗng là thôi tránh. Chặng
+    // đang đi không đổi. Thân mặc định cho Mover giả của test.
+    virtual void avoid(int map, std::vector<contracts::SpawnArea> areas) { (void)map; (void)areas; }
     // Đang đi bộ một chặng trong map (đã gửi C107, chưa hết thời gian dự tính): go/cancel ngắt được. Thân mặc định
     // false để Mover giả trong test cũ còn build.
     [[nodiscard]] virtual bool walking() const { return false; }

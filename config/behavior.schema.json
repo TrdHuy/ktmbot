@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 33,
+  "x-version": 34,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -50,6 +50,8 @@
      "message": "mi_jing_party_every_ms phải lớn hơn hai lần mi_jing_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
     {"left": "family_fuben_party_every_ms", "op": ">", "right": "family_fuben_party_wait_ms", "factor": 2,
      "message": "family_fuben_party_every_ms phải lớn hơn hai lần family_fuben_party_wait_ms, nếu không bot chờ người mà không làm việc khác"},
+    {"left": "military_camp_party_every_ms", "op": ">", "right": "military_camp_party_wait_ms", "factor": 2,
+     "message": "military_camp_party_every_ms phải lớn hơn hai lần military_camp_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
     {"left": "hunt_max_kill_ms", "op": ">=", "right": "hunt_probe_ms", "factor": 2,
      "message": "hunt_max_kill_ms phải ít nhất bằng hai lần hunt_probe_ms, nếu không bot chưa đo xong đã hết giờ"}
   ],
@@ -342,6 +344,36 @@
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
       "x-label": "Vượt ải gia tộc: chờ đủ người bao lâu",
       "description": "Từ mốc hẹn, bot đợi hết khoảng này rồi tộc trưởng mới mở, để ai ở xa cũng kịp: lượt của gia tộc cũng chỉ có 2 mỗi tuần. Hết giờ mà chưa đủ 5 người, hoặc không thấy tộc trưởng, thì về làm việc khác."
+    },
+    "activity_military_camp": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi Quân doanh",
+      "description": "Bật thì tới giờ hẹn bot tới chỗ Trịnh Bát Cô, lập đội với bot khác, đội trưởng xin vào phó bản nhiều thưởng nhất mà đội đủ sức. Trong phó bản bot tự làm lần lượt mọi nhiệm vụ của từng tầng. Không tốn gì; số lượt mỗi ngày do server đặt, tính chung mọi phó bản. Bị đưa ra ngoài giữa chừng thì bot gặp lại NPC để vào tiếp. Tắt giữa lượt thì bot chơi hết lượt đó."
+    },
+    "military_camp_party_every_ms": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 600000, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Quân doanh: bao lâu hẹn nhau một lần",
+      "description": "Mọi bot cùng máy tới cùng lúc mà không cần báo nhau, như xoyo_party_every_ms. Hết lượt trong ngày thì bỏ qua giờ hẹn."
+    },
+    "military_camp_party_offset_ms": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 0, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Quân doanh: lệch bao lâu trong mỗi nhịp hẹn",
+      "description": "Mốc tính theo giờ UTC. 6600000 là 1 giờ 50 phút: với nhịp 4 giờ thì hẹn lúc 00:50, 04:50, 08:50, 12:50, 16:50, 20:50 giờ Việt Nam, xen giữa giờ hẹn Vượt ải gia tộc và Bí Cảnh."
+    },
+    "military_camp_party_wait_ms": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Quân doanh: chờ đủ người bao lâu",
+      "description": "Hết giờ này mà chưa đủ military_camp_min_people người thì về làm việc khác. Đã có đội mà quá thêm chừng này vẫn chưa vào được thì cũng thôi."
+    },
+    "military_camp_min_people": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 1, "maximum": 6, "x-unit": "người",
+      "x-label": "Quân doanh: đội ít nhất mấy người",
+      "description": "Đủ chừng này người trong đội, kể cả người chơi thật, thì đội trưởng mới xin vào. Bot cũng tính đủ sức hay không theo số này. Server đòi nhiều hơn thì theo server."
+    },
+    "military_camp_stronger_percent": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 5, "maximum": 500, "x-unit": "%",
+      "x-label": "Quân doanh: mạnh hơn bao nhiêu mới đi lại",
+      "description": "Thua ở phó bản nào thì bot đi phó bản khác. Chỉ quay lại phó bản đó khi sức cả đội (sát thương mỗi giây nhân số người) cao hơn lần thua chừng này phần trăm."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",

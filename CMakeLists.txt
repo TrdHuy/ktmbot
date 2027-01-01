@@ -30,6 +30,8 @@ target_compile_features(ktmbot-worker PRIVATE cxx_std_20)
 target_link_libraries(ktmbot-worker PRIVATE ktmcore::ktmcore PkgConfig::CURL_PC OpenSSL::Crypto ZLIB::ZLIB SQLite::SQLite3 Threads::Threads)
 include(CTest)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
+# Tiêu chí của contract Quân doanh (KiemTheMobile#396, src/gameplay/activities/AGENTS.md); PR cài đặt bỏ cờ.
+option(KTMBOT_MILITARY_CAMP_CRITERIA "Build ca tiêu chí của contract Quân doanh" OFF)
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
 add_subdirectory(src/viewer)

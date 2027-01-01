@@ -67,6 +67,9 @@ Biên 5: Truyền Tống Phù của server chia bãi luyện theo dải 10 cấp
 `ScriptGlobal.lua:368-395`, `Item/Common/TruyenThongPhu.lua:165-181`), nên quái ≤ cấp + 5 là vùng server dành cho
 cấp đó.
 
+Vùng phải tránh (KiemTheMobile#396): `Mover::avoid(map, areas)`. Khác "Đi vòng quái tự đánh" ở chỗ đây là luật cứng: mọi đường ở map đó coi các vùng là vật cản, không giới hạn đường vòng;
+không có đường vòng thì không có đường. Vùng chứa chỗ đứng hoặc đích thì bỏ qua. Dùng cho phó bản có cổng và bẫy dịch chuyển người đi qua.
+
 Hành vi Mover khi cài đặt:
 
 1. Mỗi lần nhận mục tiêu khác map và mỗi lần vào map mới: `plan_route` với cấp hiện tại và tập `avoid` (map vừa chết
