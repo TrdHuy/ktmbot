@@ -266,14 +266,17 @@ class BasicDuelist final : public Duelist {
         std::erase_if(dropped_, [&](const auto& e) { return now_ >= e.second; });
         const Foe *best = nullptr, *spare = nullptr;   // spare: con đã bỏ, chỉ đánh lại khi không còn ai khác
         const auto foes = around(io);
-        const auto rank = [&](const Foe& f) { return std::tuple{int((f.at - spot).length() / kSamePlace), !f.who.person, (f.at - spot).length()}; };
+        const bool siege = goal_->siege > 0;
+        const auto rank = [&](const Foe& f) { return std::tuple{siege && !f.who.person, int((f.at - spot).length() / kSamePlace), !f.who.person, (f.at - spot).length()}; };
         for (const auto& f : foes) {
             if (may_strike(goal_, true, me, f.who, now_) != Strike::yes || avoid_.contains(f.who.id)) continue;
-            if (goal_->leash > 0 && (f.at - centre).length() > float(goal_->leash)) continue;
+            if (siege && !f.who.person && f.code != goal_->siege) continue;
+            const bool beside = siege && f.who.person && (f.at - spot).length() <= float(kSiegeGuard);
+            if (goal_->leash > 0 && !beside && (f.at - centre).length() > float(goal_->leash)) continue;
             if (!field->walkable(f.at)) continue;
-            if (f.who.id == target_) weigh(f);
+            if (f.who.id == target_ && !siege) weigh(f);
             if (dropped_.contains(f.who.id)) { if (!spare || rank(f) < rank(*spare)) spare = &f; continue; }
-            if (f.who.id == target_) { best = &f; break; }   // đang đánh ai thì đánh cho xong
+            if (f.who.id == target_ && (!siege || f.who.person)) { best = &f; break; }   // đang đánh ai thì đánh cho xong; đang phá trụ thì người tới là đổi
             if (!best || rank(f) < rank(*best)) best = &f;
         }
         const auto near = float(std::max<std::int64_t>(config_->integer("arrival_tolerance"), 1)) * 2;

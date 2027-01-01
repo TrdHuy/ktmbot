@@ -83,6 +83,8 @@ public:
     std::vector<contracts::SongJinDef> song_jin() const override { return song_jin_defs; }
     std::optional<contracts::FactionBattleDef> faction_battle_def;   // KT_Battle/Faction_Battle.xml, cửa điền từ script
     std::optional<contracts::FactionBattleDef> faction_battle() const override { return faction_battle_def; }
+    std::optional<contracts::GuildWarDef> guild_war_def;   // KT_Battle/GuildWarConfig.xml, Quan Lãnh Thổ điền từ script
+    std::optional<contracts::GuildWarDef> guild_war() const override { return guild_war_def; }
     std::optional<contracts::LanternDef> lantern_def;   // KT_GameEvents/KnowledgeChallenge.xml và giờ mở
     std::optional<contracts::LanternDef> lantern() const override { return lantern_def; }
     std::optional<contracts::EmperorTombDef> emperor_tomb_def;   // KT_GameEvents/EmperorTomb.xml, giờ ở KT_Activity/Activity.xml, NPC vào và ra ở script Lua
@@ -1464,6 +1466,47 @@ void load_faction_battle(Source& source, Data& data) {
     }
 }
 
+// Tranh đoạt lãnh thổ (KiemTheMobile#398).
+void load_guild_war(Source& source, Data& data) {
+    const std::string file = "Config/KT_Battle/GuildWarConfig.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        contracts::GuildWarDef out;
+        const auto usable = [&](int map) { const auto it = data.maps.find(map); return it != data.maps.end() && !it->second.copy_scene; };
+        for (const auto& e : root.children) {
+            if (e.name == "DayOfWeek") { if (const auto day = as_int(e.text)) out.days.push_back(*day); }
+            else if (e.name == "OpenTime") out.open = {number(e, "Hours"), number(e, "Minute")};
+            else if (e.name == "Activity") {
+                const auto ms = [&](const char* key) { return std::uint64_t(std::max(number(e, key), 0)) * 1000; };
+                out.register_ms = ms("SIGN_UP_DULATION"); out.war_ms = ms("WAR_DULATION"); out.last_ms = ms("WAR_STOP"); out.award_ms = ms("WAR_CLEAR");
+            } else if (e.name == "NearMapConfig") {
+                auto& near = out.near[number(e, "MapId")];
+                for (const auto& n : e.children) if (n.name == "NearMap") if (const auto map = as_int(n.text)) near.push_back(*map);
+            } else if (e.name == "WarMapConfigs") {
+                contracts::GuildWarLand land;
+                land.map = number(e, "MapID");
+                land.fight_map = std::max(number(e, "FightMapID"), 0);
+                if (!land.fight_map) land.fight_map = land.map;
+                land.name = text(e, "MapName");
+                for (const auto& o : e.children) {
+                    if (o.name != "ObjectPostion" || text(o, "IsMonster") != "false") continue;
+                    land.pillar = number(o, "ID");
+                    land.pillars.push_back({number(o, "Posx"), number(o, "PosY")});
+                }
+                // Server lấy dòng đầu tiên của mỗi mã; đất có map không nạp thì không đánh được.
+                if (usable(land.map) && usable(land.fight_map) && !land.pillars.empty() &&
+                    std::none_of(out.lands.begin(), out.lands.end(), [&](const auto& l) { return l.map == land.map; })) out.lands.push_back(std::move(land));
+            }
+        }
+        if (out.lands.empty() || out.days.empty() || out.open.first < 0 || !out.register_ms || out.war_ms <= out.last_ms || !out.award_ms)
+            fail("thiếu WarMapConfigs, DayOfWeek, OpenTime hoặc Activity");
+        data.guild_war_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Tranh đoạt lãnh thổ\n";
+    }
+}
+
 // Dịch vụ từ LuaScripts: npcs.xml@ScriptID / ItemDef::script -> ScriptIndex.xml -> file Lua (AGENTS.md): vào phái,
 // cửa hàng, sửa đồ, dã luyện, dùng vật phẩm (lua.hpp) và dịch chuyển (travel.hpp). Mỗi file Lua đọc một lần.
 void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalog& catalog, Data& data) {
@@ -1723,6 +1766,20 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
             if (auto path = travel::faction_battle_path(text->second, n.map, globals); !path.empty())
                 data.faction_battle_def->doors.push_back({n.npc, n.map, faction->second, std::move(path)});
         }
+
+    // Quan Lãnh Thổ (KiemTheMobile#398).
+    if (data.guild_war_def) {
+        auto& def = *data.guild_war_def;
+        for (const auto& n : npcs) {
+            const auto map = data.maps.find(n.map);
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (text == sources.end() || map == data.maps.end() || map->second.copy_scene) continue;
+            const auto choices = travel::call_choices(text->second, n.map, globals, "Player", "NpcGuildWarBattle");
+            if (choices.empty() || (!def.selections.empty() && def.selections != choices)) continue;
+            for (const auto& s : data.npcs(n.npc)) if (s.map == n.map) { def.selections = choices; def.clerks.push_back({n.map, n.npc, s.at}); break; }
+        }
+    }
 
     // Cửa báo danh và NPC nhận thưởng Tống Kim (KiemTheMobile#390).
     if (!data.song_jin_defs.empty()) {
@@ -2145,11 +2202,16 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_you_long(source, *data);
     load_song_jin(source, *data);
     load_faction_battle(source, *data);
+    load_guild_war(source, *data);
     load_lantern(source, *data);
     load_emperor_tomb(source, *data);
     load_firm(source, *data);
     load_services(source, std::move(npc_scripts), item_catalog, *data);
     load_firm_sources(source, *data);   // sau load_services: rương nhận ra từ script của món
+    if (data->guild_war_def && data->guild_war_def->clerks.empty()) {
+        std::cerr << "gamedata=WARN không đọc được Quan Lãnh Thổ; coi như server không có Tranh đoạt lãnh thổ\n";
+        data->guild_war_def.reset();
+    }
     if (data->bai_hu_def && data->bai_hu_def->doors.empty()) data->bai_hu_def.reset();
     if (data->emperor_tomb_def && data->emperor_tomb_def->doors.empty()) data->emperor_tomb_def.reset();
     if (data->family_fuben_def && !data->family_fuben_def->gate_map) data->family_fuben_def.reset();

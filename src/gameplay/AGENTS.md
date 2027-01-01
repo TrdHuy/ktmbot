@@ -264,7 +264,7 @@ không cho Outfitter lượt, từ chối đi mua; Sống sót vẫn được ch
 
 ## Tranh đoạt lãnh thổ (contract KiemTheMobile#398)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với Tống Kim khi `unfinished` (ở map đánh, trong giờ đánh): giữ hoạt động suốt trận, không cho Outfitter, Crafter, nhặt đồ, theo đội trưởng chạy,
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Tống Kim khi `unfinished` (ở map đánh, trong giờ đánh): giữ hoạt động suốt trận, không cho Outfitter, Crafter, nhặt đồ, theo đội trưởng chạy,
 từ chối đi mua. Khác Tống Kim: map đánh là map thường nên Sống sót lo hồi sinh ở thành; đường đi từ thành tới trận là việc bình thường. `judge_intent`: `guild_war.talk`, `guild_war.choose` hết hiệu lực
 cùng phiên.
 

@@ -1,5 +1,5 @@
 #pragma once
-// Phần nhận thư của người nhận quà (KiemTheMobile#454, AGENTS.md mục "Nhận thư có quà"). Chỉ gifts.cpp dùng.
+// Phần nhận thư của người nhận quà (KiemTheMobile#454, AGENTS.md mục "Nhận thư có quà"). gifts.cpp dùng; riêng free_slots thì hoạt động khác cũng dùng.
 #include "contract/mail.hpp"
 #include "../../../libs/gametypes/src/contract/behavior_config.hpp"
 #include "../../../libs/gametypes/src/contract/game_data.hpp"

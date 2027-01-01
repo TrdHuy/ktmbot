@@ -183,3 +183,11 @@ if(BUILD_TESTING)
   add_test(NAME gamedata_military_camp_real_config COMMAND ktmbot-gamedata-military-camp-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(gamedata_military_camp_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+# Tranh đoạt lãnh thổ trên config thật (KiemTheMobile#398; ca config thu nhỏ ở gamedata_travel): không đặt KTMBOT_SERVER_CONFIG thì bỏ qua.
+if(BUILD_TESTING)
+  add_executable(ktmbot-gamedata-guild-war-real-config-test src/tests/guild_war_real_config_test.cpp)
+  target_link_libraries(ktmbot-gamedata-guild-war-real-config-test PRIVATE ktmbot_lib_gametypes)
+  add_test(NAME gamedata_guild_war_real_config COMMAND ktmbot-gamedata-guild-war-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(gamedata_guild_war_real_config PROPERTIES SKIP_RETURN_CODE 77)
+endif()

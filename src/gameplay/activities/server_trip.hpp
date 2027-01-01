@@ -7,7 +7,7 @@
 #include <ktmcore/state/population.hpp>
 #include <cmath>
 #include <iostream>
-#include <set>
+#include <map>
 #include <string>
 #include <utility>
 
@@ -114,6 +114,10 @@ public:
         reset_talk();
         return !talking || close(finish, contracts::RequestPhase::confirmed, receipt);
     }
+    // Hội thoại converse đang mở có lựa chọn này không (số đúng như trên dây).
+    [[nodiscard]] bool offers(std::int64_t choice) const { return talking_ && menu_ && menu_->choices.contains(choice); }
+    // Chữ của lựa chọn đó; không có thì rỗng.
+    [[nodiscard]] std::string label(std::int64_t choice) const { return offers(choice) ? menu_->choices.at(choice) : std::string{}; }
     // Đã gửi lựa chọn, đang chờ server.
     [[nodiscard]] bool chosen() const { return pending_ && pending_->step == Step::choose; }
     void reset_talk() { menu_.reset(); step_ = 0; talking_ = false; }
@@ -171,7 +175,7 @@ private:
     static constexpr std::uint64_t kGapMs = 600;    // KTGlobal.DialogClickDelay 500 ms, chừa 100 ms cho mạng
     enum class Step { talk, choose, map, revive };
     struct Pending { contracts::ProtocolRequest request; Step step = Step::talk; };
-    struct Menu { std::int64_t id = 0, actor = -1; std::set<std::int64_t> choices; };
+    struct Menu { std::int64_t id = 0, actor = -1; std::map<std::int64_t, std::string> choices; };
     struct Transfer { Object fields; int map = 0; bool sent = false; std::uint64_t at = 0; };
 
     std::string tag_, broken_, text_;
@@ -211,7 +215,7 @@ private:
         for (const auto& [key, value] : row) {
             if (const auto* n = std::get_if<std::int64_t>(&value.data)) { if (key == 1) m.id = *n; if (key == 2) m.actor = *n; }
             if (const auto* s = std::get_if<std::string>(&value.data); s && key == 3) text_ = *s;
-            if (const auto* o = std::get_if<Object>(&value.data); o && key == 4) for (const auto& option : *o) m.choices.insert(option.first);
+            if (const auto* o = std::get_if<Object>(&value.data); o && key == 4) for (const auto& [id, words] : *o) { const auto* said = std::get_if<std::string>(&words.data); m.choices[id] = said ? *said : std::string{}; }
         }
         menu_ = std::move(m);
     }

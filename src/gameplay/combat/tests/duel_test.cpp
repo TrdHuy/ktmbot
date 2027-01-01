@@ -12,7 +12,7 @@ namespace k=ktmbot::gameplay::combat;
 namespace {
 constexpr int kField=1635,kWild=60,kCast=45009;
 struct Arena {
-    MockMover mover;World w;std::shared_ptr<Data> d=std::make_shared<Data>();std::unique_ptr<g::Duelist> duel;bool lease=true;int leash=0;c::Point hold{};
+    MockMover mover;World w;std::shared_ptr<Data> d=std::make_shared<Data>();std::unique_ptr<g::Duelist> duel;bool lease=true;int leash=0,siege=0;c::Point hold{};
     Arena(){
         const auto schema=s::build_schema({{"c2_g_use_skill","int int int int int",{}},{"g2_c_use_skill_result","int int int",{}},
             {"skill_result","int int int int int",{}},{"g2_c_use_skill","int int int int int",{}},{"g2_c_event_state","int int",{}}});
@@ -36,9 +36,9 @@ struct Arena {
         w.receiver.world.character.peers[id]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{id}},{13,{I(x)}},{14,{I(300)}},{16,{hp}}});
         side(id,mode,camp);
     }
-    void monster(I id,int x,int camp){
+    void monster(I id,int x,int camp,int code=2509){
         w.receiver.world.population.monsters[id]=std::make_shared<ktmcore::state::Entity>(
-            s::Object{{1,{id}},{6,{I(x)}},{7,{I(300)}},{9,{I(100)}},{11,{I(2509)}},{12,{I(camp)}}});
+            s::Object{{1,{id}},{6,{I(x)}},{7,{I(300)}},{9,{I(100)}},{11,{I(code)}},{12,{I(camp)}}});
     }
     void hp(I id,I left){w.receiver.world.population.monsters.at(id)->set(9,left);}
     // Đánh seconds giây, mỗi giây con id mất loss máu. Trả lại các mục tiêu đã đánh trong lúc đó.
@@ -51,7 +51,7 @@ struct Arena {
     // Một nhịp như bộ não: settle, giao lại phép nếu hoạt động còn muốn, rồi tick. Trả lời đòn vừa gửi.
     void step(std::uint64_t ms=100){
         w.now+=ms;
-        if(!settle()&&lease)(void)duel->fight({20,kField,w.now+g::kDuelLeaseMs,hold,leash,"test"});
+        if(!settle()&&lease)(void)duel->fight({20,kField,w.now+g::kDuelLeaseMs,hold,leash,"test",siege});
         const auto before=w.sent.size();
         w.now-=600;(void)w.tick(*duel);
         for(auto i=before;i<w.sent.size();++i)if(w.sent[i]==kCast)w.message(*duel,kCast,"g2_c_use_skill_result",{{1,{I(19)}}});
@@ -81,6 +81,22 @@ void picks(){
     check(m.count(kCast)>0,"quái phe kia thì đánh");for(auto id:m.targets())check(id==902,"không đánh quái phe mình");
     Arena l;l.hold={300,300};l.leash=50;l.person(900,400,5,20);l.run(3);
     check(l.count(kCast)==0,"ngoài tầm giữ chỗ thì không đuổi");
+}
+// Phá long trụ (KiemTheMobile#398): phe là mã bang, trụ có mã quái riêng.
+void sieges(){
+    const auto only=[](const std::vector<I>& v,I id){return !v.empty()&&std::all_of(v.begin(),v.end(),[&](I x){return x==id;});};
+    Arena a;a.side(17,5,77);a.siege=3424;a.hold={330,300};a.leash=200;
+    a.monster(902,310,1000,3413);a.monster(903,330,1000,3424);
+    check(only(a.wear(903,1130000,1000,40),903),"bỏ qua lính, đánh trụ cho tới khi hạ dù quá 2 phút");
+    a.person(901,360,5,88);auto before=a.targets().size();a.run(3);
+    auto all=a.targets();check(only({all.begin()+std::ptrdiff_t(before),all.end()},901),"người bang khác tới thì đánh người trước, kể cả đang phá dở trụ");
+    a.person(901,360,5,88,0);before=a.targets().size();a.run(3);
+    all=a.targets();check(only({all.begin()+std::ptrdiff_t(before),all.end()},903),"hết người thì phá tiếp trụ");
+    a.monster(903,330,77,3424);a.run(1);before=a.targets().size();a.run(4);
+    check(a.targets().size()==before,"trụ đã về bang mình thì thôi");
+    Arena b;b.side(17,5,77);b.siege=3424;b.hold={600,300};b.leash=100;b.person(901,340,5,88);b.run(2);
+    check(only(b.targets(),901),"đang trên đường tới trụ mà có người bang khác sát bên thì đánh");
+    Arena c;c.side(17,5,77);c.siege=3424;c.person(901,340,5,77);c.run(2);check(c.targets().empty(),"người cùng bang thì không");
 }
 // Bỏ quái hạ quá 2 phút (KiemTheMobile#436): fixture dùng hunt_probe_ms 10 giây, hunt_max_kill_ms 120 giây như mặc định.
 void too_long(){
@@ -159,7 +175,7 @@ void peace(){
 }
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"too-long",&too_long},{"leaves",&leaves},{"permits",&permits},{"peace",&peace}})
+    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"sieges",&sieges},{"too-long",&too_long},{"leaves",&leaves},{"permits",&permits},{"peace",&peace}})
         try{run();std::cerr<<"duel "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"duel "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"duel checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }

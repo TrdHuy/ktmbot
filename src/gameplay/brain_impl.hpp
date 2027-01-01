@@ -6,6 +6,7 @@
 #include "activities/contract/emperor_tomb.hpp"
 #include "activities/contract/faction_battle.hpp"
 #include "activities/contract/family_fuben.hpp"
+#include "activities/contract/guild_war.hpp"
 #include "activities/contract/military_camp.hpp"
 #include "activities/contract/lantern.hpp"
 #include "activities/contract/song_jin.hpp"
@@ -58,6 +59,8 @@ struct Children {
     // Quân doanh (KiemTheMobile#396) và Squad riêng của nó, để trống thì dùng bản thật.
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> camp_squad;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::MilitaryCampPorts)> military_camp;
+    // Tranh đoạt lãnh thổ (KiemTheMobile#398), để trống thì dùng bản thật.
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::GuildWarPorts)> guild_war;
     // Đội hạ trùm chính tuyến (KiemTheMobile#318): Squad riêng của chính tuyến, và chính tuyến (để trống thì dùng bản thật).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> main_squad;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> main_quest;

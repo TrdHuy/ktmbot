@@ -619,6 +619,39 @@ std::map<int, int> event_choices(std::string_view source, int scene, const Table
     return out;
 }
 
+std::vector<int> call_choices(std::string_view source, int scene, const Tables& globals, std::string_view object, std::string_view method) {
+    if (source.find(method) == std::string_view::npos) return {};
+    const auto top = lua::parse(source);
+    if (!top) return {};
+    const auto locals = lua::tables(*top);
+    const auto records = lua::records(*top);
+    const auto* open = handler(*top, "OnOpen");
+    const auto* select = handler(*top, "OnSelection");
+    if (!open || !select || open->params.size() < 3 || select->params.size() < 4) return {};
+    Run base;
+    base.scene = scene;
+    base.locals = &locals;
+    base.globals = &globals;
+    base.records = &records;
+    Run first = base;
+    first.scene_name = open->params[0];
+    first.player_name = open->params[2];
+    std::vector<int> choices;
+    possible(open->blocks[0], first, choices);
+    std::vector<int> out;
+    for (const int choice : choices) {
+        Run r = base;
+        r.scene_name = select->params[0];
+        r.player_name = select->params[2];
+        r.selection_name = select->params[3];
+        r.selection = choice;
+        std::set<std::optional<int>> found;
+        starts(select->blocks[0], r, Call{object, method}, found);
+        if (!found.empty() && std::find(out.begin(), out.end(), choice) == out.end()) out.push_back(choice);
+    }
+    return out;
+}
+
 std::optional<LevelGate> level_gate(std::string_view source, int scene) {
     std::vector<lua::Token> t;
     if (!lua::tokenize(source, t)) return {};
