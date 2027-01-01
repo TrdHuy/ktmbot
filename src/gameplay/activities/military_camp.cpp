@@ -16,7 +16,6 @@ using contracts::MilitaryCampDef;
 
 namespace {
 constexpr std::uint64_t kHourMs = 3600000;
-constexpr int kLeastPeople = 2;
 constexpr float kSight = 300;                   // đứng cách một chỗ chừng này là chắc chắn thấy vật ở đó
 constexpr float kGuard = 350;                   // quái sống trong chừng này quanh chỗ sắp bấm thì hạ trước
 constexpr float kEscortFar = 250;
@@ -102,7 +101,8 @@ class MilitaryCamp final : public Activity {
         const auto until = meeting_now(now);
         return until && until != skip_until_ ? until : std::nullopt;
     }
-    [[nodiscard]] int need() const { return std::max(kLeastPeople, def_->min_members); }
+    [[nodiscard]] int need() const { return military_camp_people(*def_, int(config_->integer("military_camp_min_people"))); }
+    [[nodiscard]] std::string headcount(std::size_t have) const { return "có " + std::to_string(have) + "/" + std::to_string(need()) + " người"; }
     [[nodiscard]] double rate() const { return ports_.hunter.boss_rate() > 0 ? ports_.hunter.boss_rate() : ports_.hunter.usual_rate(); }
     [[nodiscard]] const CampEvent* event_at(int map) const {
         for (const auto& e : def_->events) if (e.map == map) return &e;
@@ -140,7 +140,7 @@ class MilitaryCamp final : public Activity {
             return week_.lost.empty() ? "hết lượt tuần này" : "tuần này không còn phó bản nào chưa thua mà còn lượt";
         if (misses_ >= kMilitaryCampMisses) return "hôm nay hẹn " + std::to_string(misses_) + " lần không vào được";
         if (rate() <= 0) return "chưa đo được sức đánh";
-        if (military_camp_choices(*def_, week_, level, rate(), need()).empty()) return "quái Quân doanh quá sức";
+        if (military_camp_choices(*def_, week_, level, rate(), need()).empty()) return "quái Quân doanh quá sức đội " + std::to_string(need()) + " người";
         if (!bag_open(io)) return "túi đầy, không nhận được nguyên liệu nhiệm vụ";
         return {};
     }
@@ -647,6 +647,11 @@ class MilitaryCamp final : public Activity {
         reason_ = "thôi chuyến này: " + why;
         return TickResult::idle;
     }
+    TickResult short_of(const GameIo& io, const std::string& why, std::size_t have) {
+        const auto r = disband(io, why);
+        reason_ = "thôi chuyến này: chưa đủ người, " + headcount(have);
+        return r;
+    }
     // Đi tới chỗ hẹn; nullopt là đang đứng đó.
     std::optional<TickResult> go_meeting(GameIo& io) {
         if (ServerTrip::here(io) == def_->gate_map && apart(ServerTrip::position(io), def_->gate) <= tolerance()) return {};
@@ -661,7 +666,7 @@ class MilitaryCamp final : public Activity {
             outing_.until = until;
             std::cout << "military_camp=SEEK until=" << until << "\n" << std::flush;
         }
-        reason_ = "đang lập đội đi Quân doanh";
+        reason_ = "đang lập đội đi Quân doanh, " + headcount(1);
         if (auto r = go_meeting(io)) return *r;
         if (!ports_.squad.gather({ServerTrip::here(io), ServerTrip::position(io), def_->min_level, INT_MAX, need(), outing_.until, id_}))
             return disband(io, "không gom được đội: " + ports_.squad.status().reason);
@@ -682,7 +687,8 @@ class MilitaryCamp final : public Activity {
         }
         if (!outing_.formed) {
             if (!squad.complete) {
-                if (now >= outing_.until) return disband(io, "not-enough-people");
+                reason_ = "đang lập đội đi Quân doanh, " + headcount(squad.members.size());
+                if (now >= outing_.until) return short_of(io, "not-enough-people", squad.members.size());
                 if (auto r = go_meeting(io)) return *r;
                 (void)ports_.squad.tick(io);
                 return TickResult::working;
@@ -691,7 +697,7 @@ class MilitaryCamp final : public Activity {
             outing_.wait_until = now + ms("military_camp_party_wait_ms");
             std::cout << "military_camp=SQUAD size=" << squad.members.size() << " leader=" << int(squad.leader) << "\n" << std::flush;
         }
-        if (int(squad.members.size()) < need()) return disband(io, "too-few");
+        if (int(squad.members.size()) < need()) return short_of(io, "too-few", squad.members.size());
         if (now >= outing_.wait_until) return disband(io, "nobody-starts");
         if (auto r = go_meeting(io)) return *r;
         if (!squad.leader) { reason_ = "chờ đội trưởng xin vào Quân doanh"; return TickResult::idle; }
@@ -796,7 +802,7 @@ public:
         if (squad.in_team) return together(io, squad);
         if (outing_.formed) return disband(io, "team-gone");
         const auto until = meeting_until(io.now_ms);
-        if (outing_.gathering && io.now_ms >= outing_.until) return disband(io, "not-enough-people");
+        if (outing_.gathering && io.now_ms >= outing_.until) return short_of(io, "not-enough-people", 1);
         if (!until) { reason_ = "chờ giờ hẹn"; return TickResult::idle; }
         return gather(io, *until);
     }
