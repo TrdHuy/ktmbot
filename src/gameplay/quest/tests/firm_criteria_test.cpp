@@ -61,6 +61,12 @@ int main() {
         const auto guards = q::firm_guards(d, collect);
         check(guards.size() == 2 && guards[0].hp == 800000 && guards[0].respawn_ms == 78000, "điểm b bị hai con canh");
 
+        // Chỗ trả: DestMapCode dương là phải giao trong Tống Kim; 0 và số âm là giao trong thành.
+        c::QuestDef letter;
+        for (const int map : {0, -2}) { letter.finish_map = map; check(!q::firm_battle_delivery(letter), "giao trong thành"); }
+        letter.finish_map = 1635;
+        check(q::firm_battle_delivery(letter), "giao trong Tống Kim");
+
         // Ô túi lúc trả.
         c::FirmDef def;
         def.milestones = {{10, 188, 2}, {20, 189, 5}, {30, 0, 0}};
