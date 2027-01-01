@@ -150,7 +150,7 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
   đội trưởng đi xa thì đổi đích, đi ít thì không; khác map thì gọi `entry` đúng tham số và `go` tới điểm vào;
   `follow_cross_map = false` hoặc `entry` trả `nullopt` thì không theo, sau `social_retry_ms` thử lại; thấy thực thể
   thì dùng vị trí thực thể; thôi theo khi đang đi thì `cancel` một lần.
-- Lập gia tộc và duyệt đơn (KiemTheMobile#395, sau cờ `KTMBOT_FAMILY_FUBEN_CRITERIA`, PR cài đặt bỏ cờ): `found_cases`.
+- Lập gia tộc và duyệt đơn (KiemTheMobile#395): `found_cases`.
 - Gia tộc: xin danh sách, gửi đơn đúng mã của tên trong config, không gửi khi không có tên hoặc đang ở gia tộc khác,
   xin lại sau `social_retry_ms`, báo `JOINED` khi thẻ 8 đổi; rời khi là thành viên, không rời khi là tộc trưởng.
 - Bang: tộc trưởng nhận đúng lời chiêu mộ của `guild_name`, bỏ bang khác; không phải tộc trưởng thì không trả lời;

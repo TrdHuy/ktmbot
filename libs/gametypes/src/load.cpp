@@ -89,6 +89,8 @@ public:
     struct TombNpc { int npc = 0, script = 0; contracts::Point at; };
     std::vector<TombNpc> tomb_npcs;      // NPC trong tầng: chỉ có ở EmperorTomb.xml, không ở npcs.xml
     std::optional<contracts::EmperorTombDef> emperor_tomb() const override { return emperor_tomb_def; }
+    std::optional<contracts::FamilyFubenDef> family_fuben_def;   // KT_CopyScenes/FamilyFuBen.xml và NPC mở phó bản
+    std::optional<contracts::FamilyFubenDef> family_fuben() const override { return family_fuben_def; }
     contracts::EnergyDrop energy_drop() const override { return energy; }
     std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
     std::optional<contracts::MiJingDef> mi_jing_def;  // KT_CopyScenes/MiJing.xml và NPC mở phụ bản
@@ -898,6 +900,42 @@ void load_mi_jing(Source& source, Data& data) {
     }
 }
 
+// Vượt ải gia tộc (KiemTheMobile#395, FamilyFuBen.cs). NPC và lựa chọn do load_services điền. Bước có cơ quan hoặc hộ vệ thì bot chưa biết làm: coi như không có.
+void load_family_fuben(Source& source, Data& data) {
+    const std::string file = "Config/KT_CopyScenes/FamilyFuBen.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        contracts::FamilyFubenDef out;
+        const auto at = [](const Element& e) { return contracts::Point{number(e, "PosX"), number(e, "PosY")}; };
+        for (const auto& e : root.children) {
+            if (e.name == "Config") {
+                out.min_level = number(e, "MinLevel");
+                out.rounds_per_week = number(e, "MaxParticipatedTimesPerWeek");
+                out.prepare_ms = std::uint64_t(std::max(0, number(e, "PrepareDuration")));
+                out.duration_ms = std::uint64_t(std::max(0, number(e, "Duration")));
+            } else if (e.name == "Map") {
+                out.map = number(e, "MapID");
+                out.enter = {number(e, "EnterPosX"), number(e, "EnterPosY")};
+            } else if (e.name == "Item") {
+                out.coin = number_or(e, "FamilyCoinItemID", 0);
+                out.coin_per_boss = std::max(0, number_or(e, "FamilyCoinPerBoss", 0));   // dữ liệu trước KiemTheMobile#460 không có
+            }
+        }
+        each(root, "Step", [&](const Element& step) {
+            for (const auto& e : step.children) {
+                if (e.name == "Guardian" || e.name == "Trigger") fail("bước " + text(step, "ID") + " có cơ quan hoặc hộ vệ");
+                if (e.name == "Boss") out.bosses.push_back({number(e, "ID"), at(e), number(e, "BaseHP"), number(e, "HPIncreaseEachLevel"), true});
+                if (e.name == "Teleport" && number(e, "ToPosX") == -1 && number(e, "ToPosY") == -1) out.exit = at(e);   // về chỗ báo danh (DoTeleportLogic)
+            }
+        });
+        if (out.min_level <= 0 || out.rounds_per_week <= 0 || !out.duration_ms || !data.map(out.map) || out.bosses.empty()) fail("thiếu cấp, lượt, thời gian, map hoặc trùm");
+        data.family_fuben_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Vượt ải gia tộc\n";
+    }
+}
+
 // Bạch Hổ Đường (KiemTheMobile#394). Cửa vào đọc sau, ở load_services.
 void load_bai_hu_tang(Source& source, Data& data) {
     const std::string file = "Config/KT_GameEvents/BaiHuTang.xml", clock = "Config/KT_Activity/Activity.xml";
@@ -1307,6 +1345,30 @@ void load_services(Source& source, std::vector<NpcScript> npcs, const ItemCatalo
             def.gate_map = n.map;
             def.gate_npc = n.npc;
             def.selections = std::move(path);
+        }
+    }
+
+    // NPC mở Vượt ải gia tộc: chọn chỗ hẹn như Bí Cảnh (KiemTheMobile#395).
+    if (data.family_fuben_def) {
+        auto& def = *data.family_fuben_def;
+        for (const auto& n : npcs) {
+            const auto map = data.maps.find(n.map);
+            if (map == data.maps.end() || map->second.copy_scene || (def.gate_map && std::pair(def.gate_map, def.gate_npc) <= std::pair(n.map, n.npc))) continue;
+            const auto file = index.find(n.script);
+            const auto text = file == index.end() ? sources.end() : sources.find(file->second);
+            if (text == sources.end()) continue;
+            auto path = travel::event_path(text->second, n.map, globals, "FamilyFuBen_Begin");
+            const auto spots = data.npcs(n.npc);
+            const auto spot = std::find_if(spots.begin(), spots.end(), [&](const auto& s) { return s.map == n.map; });
+            if (path.empty() || spot == spots.end()) continue;
+            def.gate_map = n.map;
+            def.gate_npc = n.npc;
+            def.gate = spot->at;
+            def.selections = std::move(path);
+        }
+        if (!def.gate_map) {
+            std::cerr << "gamedata=WARN không đọc được NPC mở Vượt ải gia tộc; coi như server không có\n";
+            data.family_fuben_def.reset();
         }
     }
 
@@ -1784,6 +1846,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     const auto item_catalog = load_items(source, *data);
     load_xoyo(source, *data);
     load_mi_jing(source, *data);
+    load_family_fuben(source, *data);
     load_bai_hu_tang(source, *data);
     load_you_long(source, *data);
     load_song_jin(source, *data);
@@ -1793,6 +1856,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     load_services(source, std::move(npc_scripts), item_catalog, *data);
     if (data->bai_hu_def && data->bai_hu_def->doors.empty()) data->bai_hu_def.reset();
     if (data->emperor_tomb_def && data->emperor_tomb_def->doors.empty()) data->emperor_tomb_def.reset();
+    if (data->family_fuben_def && !data->family_fuben_def->gate_map) data->family_fuben_def.reset();
     load_shops(source, *data);
     load_values(source, *data);
     load_crafting(source, *data);

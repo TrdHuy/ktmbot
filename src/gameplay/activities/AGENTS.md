@@ -738,7 +738,7 @@ server thật: đủ số, có NPC vào, có lối ra, mọi chỗ đánh ở t�
 
 ## Vượt ải gia tộc (contract KiemTheMobile#395)
 
-Chưa cài đặt. Hoạt động id `family_fuben`, mặc định bật (`activity_family_fuben`), đứng cuối `activity_order`. Hàm thuần ở `contract/family_fuben.hpp`. Lập gia tộc, xin vào, duyệt đơn là việc của
+`make_family_fuben` (`family_fuben.cpp`). Hoạt động id `family_fuben`, mặc định bật (`activity_family_fuben`), đứng cuối `activity_order`. Hàm thuần ở `contract/family_fuben.hpp`. Lập gia tộc, xin vào, duyệt đơn là việc của
 `make_clan` (`social/AGENTS.md`, "Gia tộc và bang hội"); hoạt động này chỉ đọc thẻ 8 (gia tộc) và 39 (chức, 1 là tộc trưởng) của mình và người quanh mình.
 
 **Server làm gì** (`CopySceneEvents/Family/`, `KT_CopyScenes/FamilyFuBen.xml`; số chỉ để đối chiếu, bot đọc `GameData::family_fuben()`):
@@ -785,17 +785,13 @@ NPC từ chối, tính là hẹn hỏng.
 ### Log
 
 `family_fuben=SEEK until=`, `family_fuben=SQUAD size= near=`, `family_fuben=DISBAND reason= near= misses=`, `family_fuben=REFUSED text=`, `family_fuben=ENTER round= size=`, `family_fuben=BOSS index= hp=`,
-`family_fuben=KILL index= seen=`, `family_fuben=DOWN count=`, `family_fuben=LOSE why=dead|slow`, `family_fuben=END killed= minutes= exp= coins= downs=`, `family_fuben=SKIP reason=` (khi lý do đổi),
+`family_fuben=KILL index= seen=`, `family_fuben=DOWN count=`, `family_fuben=LOSE why=dead|slow rate=`, `family_fuben=END killed= minutes= exp= coins= downs=`, `family_fuben=SKIP reason=` (khi lý do đổi),
 `family_fuben=WAIT reason=` (ở trong mà đứng yên).
-
-### Phải làm thêm
-
-- `load_family_fuben` ở `libs/gametypes`; `SquadGoal::family` ở `social/squad.cpp`; phần lập gia tộc, duyệt đơn ở `social/clan.cpp`.
-- Bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
 
 ### Tiêu chí xong
 
-`tests/family_fuben_criteria_test.cpp` và phần `found_cases` của `social/tests/b6_criteria_test.cpp`, sau cờ `KTMBOT_FAMILY_FUBEN_CRITERIA`, PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+`tests/family_fuben_criteria_test.cpp` (hàm thuần), phần `found_cases` của `social/tests/b6_criteria_test.cpp`, `tests/family_fuben_test.cpp` (cổng giả), `gamedata_travel` và
+`gamedata_family_fuben_real_config` (dữ liệu):
 
 - Tắt thì không gửi gói nào và không giữ gì; chưa có gia tộc, quá cấp, hết lượt, chưa đo sức thì không đi, có lý do.
 - Chỉ tộc trưởng bấm; bốn người thì không bấm; NPC từ chối thì về làm việc khác và không thử quá hai lần một ngày.

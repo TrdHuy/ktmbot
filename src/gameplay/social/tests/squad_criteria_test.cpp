@@ -255,7 +255,6 @@ int main(){try{
         x.r.stand(18,55);x.run(1);x.lead();x.r.deliver({x.squad.get()},team_info(x.r.schema,5,17,{{17,"A"},{18,"P18"}}));x.run(1);
         check(!x.squad->promote(18),"map cấm đổi đội trưởng: không nhường");x.run(2);check(x.r.count(50022)==0,"không gửi gì");
     }
-#ifdef KTMBOT_FAMILY_FUBEN_CRITERIA
     {   // KiemTheMobile#395: SquadGoal::family. Chỉ lập, mời, nhận lời với người cùng gia tộc.
         const auto of=[](Bot& b,I who,I family){b.r.receiver.world.character.peers.at(who)->set(8,family);};
         auto ours=goal();ours.family=77;
@@ -265,7 +264,6 @@ int main(){try{
         b.r.stand(19,55);of(b,19,77);b.run(1);check(b.r.count(50017)==1,"thấy người cùng gia tộc: lập");
         b.lead();b.run(3);check(b.r.count(50016)==1&&b.r.body(50016).find("19")!=std::string::npos,"chỉ mời người cùng gia tộc");
     }
-#endif
     {   // Mất kết nối giữa lúc ở đội: quên đội, đội cũ mà server còn giữ thì để yên.
         Bot b;b.r.stand(18,55);b.run(1);b.lead();b.run(1);
         b.squad->interrupted([](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;});

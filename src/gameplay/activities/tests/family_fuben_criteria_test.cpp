@@ -17,7 +17,7 @@ static c::FamilyFubenDef def(std::int64_t grows = 0) {
 }
 static void week() {
     constexpr std::int64_t kDay = 24 * 3600000LL;
-    const std::int64_t monday = 20451 * kDay;   // 29/12/2025, thứ Hai
+    const std::int64_t monday = 739613 * kDay;   // 29/12/2025, thứ Hai; server đếm từ 01/01/0001
     const auto w = a::family_fuben_week(monday);
     check(a::family_fuben_week(monday + 7 * kDay - 1) == w, "tới hết Chủ nhật vẫn là một tuần, dù đã sang năm mới");
     check(a::family_fuben_week(monday - 1) == w - 1 && a::family_fuben_week(monday + 7 * kDay) == w + 1, "0 giờ thứ Hai sang tuần");

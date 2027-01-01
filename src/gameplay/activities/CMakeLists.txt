@@ -1,5 +1,5 @@
 # Module gameplay/activities: luật chọn hoạt động và điều kiện tham gia.
-add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp emperor_tomb.cpp emperor_tomb_rules.cpp faction_battle.cpp gifts.cpp lantern.cpp mail_box.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp you_long.cpp you_long_rules.cpp mi_jing.cpp bai_hu_tang.cpp)
+add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp emperor_tomb.cpp emperor_tomb_rules.cpp faction_battle.cpp family_fuben.cpp gifts.cpp lantern.cpp mail_box.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp you_long.cpp you_long_rules.cpp mi_jing.cpp bai_hu_tang.cpp)
 target_compile_features(ktmbot_gameplay_activities PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_activities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_activities PUBLIC ktmcore::ktmcore)
@@ -151,9 +151,15 @@ if(BUILD_TESTING)
   set_tests_properties(module_gameplay_emperor_tomb_road_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
-# Tiêu chí xong của contract Vượt ải gia tộc (KiemTheMobile#395, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_FAMILY_FUBEN_CRITERIA)
+# Vượt ải gia tộc (KiemTheMobile#395, AGENTS.md mục cùng tên): tiêu chí của contract, rồi cả hoạt động với cổng giả.
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-family-fuben-criteria-test tests/family_fuben_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-family-fuben-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_family_fuben_criteria COMMAND ktmbot-gameplay-family-fuben-criteria-test)
+  add_executable(ktmbot-gameplay-family-fuben-test tests/family_fuben_test.cpp)
+  target_link_libraries(ktmbot-gameplay-family-fuben-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-family-fuben-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_family_fuben COMMAND ktmbot-gameplay-family-fuben-test)
 endif()

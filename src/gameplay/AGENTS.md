@@ -243,7 +243,7 @@ hoạt động khác, không cho Outfitter lượt, từ chối đi mua. Hoạt 
 
 ## Vượt ải gia tộc (contract KiemTheMobile#395)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162; đang trong phó bản thì không chọn hoạt động
+Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162; đang trong phó bản thì không chọn hoạt động
 khác, không cho Outfitter lượt, từ chối đi mua; Sống sót, nhặt đồ vẫn được chen. `judge_intent`: `family_fuben.talk`, `family_fuben.choose`, `family_fuben.map`, `family_fuben.revive` hết
 hiệu lực cùng phiên.
 
