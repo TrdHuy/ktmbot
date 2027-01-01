@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
     const auto apart = [](c::Point a, c::Point b) { return std::hypot(double(a.x - b.x), double(a.y - b.y)); };
     std::int64_t most = 0;
     std::vector<c::XoyoFoe> bosses, mobs;
-    for (const auto& f : t->foes) { (f.boss ? bosses : mobs).push_back(f); if (!f.boss) most = std::max(most, f.hp + f.hp_per_level * t->monster_level); }
+    for (const auto& f : t->stages.front().foes) { (f.boss ? bosses : mobs).push_back(f); if (!f.boss) most = std::max(most, f.hp + f.hp_per_level * t->monster_level); }
     std::cout << "cấp=" << t->min_level << " map=" << t->map << " mở=" << t->opens_at / 60 << ":" << t->opens_at % 60 << " trong " << t->open_ms / 60000 << " phút, mỗi lần mở được "
               << t->duration_ms / 60000 << " phút, quái=" << mobs.size() << " máu nhiều nhất=" << most << " chỗ trùm=" << bosses.size() << "\ncửa:";
     std::set<int> cities;
