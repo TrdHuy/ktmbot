@@ -46,6 +46,7 @@
   "activity_lantern": true,
   "lantern_random_answer": false,
   "activity_faction_battle": true,
+  "activity_firm": true,
   "activity_emperor_tomb": true,
   "emperor_tomb_minutes": 0,
   "activity_family_fuben": true,

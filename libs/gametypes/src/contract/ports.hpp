@@ -341,6 +341,9 @@ struct OutfitSignals {
     std::int64_t craft_silver = 0;   // KiemTheMobile#331: Crafter::silver_short
     // KiemTheMobile#380: có hẹn với đội hoặc đang ở đội tự lập. Khi đó supplies_short cũng đúng; cờ này để biết không được bỏ đi ghép Huyền Tinh.
     bool appointment = false;
+    // KiemTheMobile#388: số ô trống lớn nhất trong Activity::bag_slots của mọi hoạt động đang bật. Túi trống ít hơn thì bán đồ thừa như lúc
+    // nhiệm vụ đã xong mà thiếu ô nhận thưởng (KiemTheMobile#284). 0: không cần.
+    int bag_slots = 0;
 };
 class Outfitter : public Capability {
 public:
@@ -381,6 +384,12 @@ public:
     // KiemTheMobile#363: đang đánh dở một mình một con mà bỏ đi là mất công đã đánh. Bộ não giữ hoạt động này, việc khác chờ, kể cả hẹn đi giúp
     // (helping); chỉ hẹn mà bot cần cho việc của mình (meeting đúng, helping sai) được cắt ngang. true thì ready cũng true.
     [[nodiscard]] virtual bool unfinished(const GameIo& io) const { (void)io; return false; }
+    // KiemTheMobile#388: hôm nay hoạt động này còn cho ra món item được không, ở cấp, sức và số lượt lúc này. Trả tên tiếng Việt của hoạt động để ghi
+    // lý do; rỗng là không. Không xét giờ mở, giờ hẹn hay việc đang bận: những thứ đó chỉ cần chờ. Không xét công tắc activity_<id>: bộ não
+    // chỉ hỏi hoạt động đang bật. Chỉ trả tên khi món đó thật sự vào túi bot.
+    [[nodiscard]] virtual std::string gives(int item, const GameIo& io) const { (void)item; (void)io; return {}; }
+    // KiemTheMobile#388: hoạt động đang phải dừng tới khi túi trống ít nhất chừng này ô; 0 là không.
+    [[nodiscard]] virtual int bag_slots() const { return 0; }
 };
 
 } // namespace ktmbot::gameplay

@@ -11,6 +11,7 @@ Một routine tự làm chính tuyến theo dữ liệu: đọc danh sách nhi�
 `make_main_quest(data, ports)` trả `Activity` có id `main_quest`; `supported(target)` cho test độ phủ. Nhiệm vụ thu thập giao `Ports::gatherer` (contract hái vật).
 `make_army(data, ports)` trả `Activity` id `army` (Nghĩa Quân), `army_supported(target)` (contract B5, mục dưới).
 `make_pirate(data, ports)` trả `Activity` id `pirate` (Hải Tặc), `pirate_supported(target)` (contract Hải Tặc, mục dưới).
+`make_firm(data, ports)` trả `Activity` id `firm` (Thương Hội), hàm thuần ở `contract/firm.hpp` (contract KiemTheMobile#388, mục "Thương Hội").
 
 Nghĩa Quân và Hải Tặc dùng chung khung nội bộ `daily_quest.hpp` (`DailyQuest`): tra nhiệm vụ theo loại, về NPC, mở hội thoại, nhận,
 trả, hủy, chờ server xác nhận, giao Hunter, tạm thôi. Lớp con chỉ giữ luật riêng: đọc chữ hội thoại, chọn mục, làm mục tiêu. Số đo sức
@@ -516,6 +517,74 @@ Sống sót, nhặt đồ, mua bình và thức ăn vẫn làm như thường.
   `activity_order` như trước.
 - `pirate_fight_max_ms` vẫn áp dụng, nên không giữ bot mãi.
 - Vì sao chưa đủ: chỗ chặn "không bỏ dở con đang đánh" của bot đi giúp dùng `Hunter::fight_ms`, mà hàm này luôn trả 0 khi đánh hải tặc.
+
+## Thương Hội (contract KiemTheMobile#388)
+
+Chưa cài đặt. Hoạt động id `firm`, mặc định bật (`activity_firm`), đứng thứ tư trong `activity_order`. Dùng khung `DailyQuest` như Nghĩa Quân.
+
+**Server làm gì** (`FirmTaskManager.cs`, `KT_Task/FirmTask.xml`, `SystemTasks.xml` `TaskClass` 3; số chỉ để đối chiếu, bot đọc `GameData`):
+
+- NPC giao và nhận trả là một: Chủ Thương Hội, có ở nhiều thành. Cấp 60, uy danh 50, đã vào phái. Mỗi tuần 40 lượt, có lại lúc 0 giờ thứ Hai.
+- Trả hay hủy đều mất một lượt. Hủy thì lần sau được mời nhiệm vụ khác. Nhiệm vụ đã hủy không tính vào mốc thưởng (10, 20, 30, 40).
+- Lựa chọn: 1 nhận, 2 trả, 3 hủy, 4 thông tin, 5 đổi bạc, 2525 hoàn thành nhanh (tốn đồng, **không bao giờ chọn**).
+- Chữ có "Tuần này bạn đã hoàn thành :N" và "Số lượt còn lại :M". M gồm cả lượt của nhiệm vụ đang giữ. Hết lượt thì NPC chỉ mở bảng thông tin, không có M.
+- Đang giữ nhiệm vụ thì luôn trả, hủy được, kể cả khi uy danh đã tụt.
+- Thiếu ô túi lúc trả thì server từ chối, không mất gì.
+
+### Khi nào làm
+
+`ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
+
+1. Có `GameData::firm()` và nhiệm vụ `QuestKind::firm`. Server cũ không có `FirmTask.xml` thì coi như không có hoạt động này.
+2. Đủ cấp, đã vào phái. Chưa giữ nhiệm vụ thì cần thêm: đủ uy danh, tuần này còn lượt.
+3. Không đang tạm thôi (`kFirmRecheckMs`, chỉ khi NPC hoặc đường đi có chuyện).
+4. Không đang chờ hoạt động khác cho món, không đang chờ dọn túi.
+
+Hết lượt: thôi tới tuần sau. NPC không mời nhận mà không ghi số lượt thì thôi tới ngày sau.
+
+### Từng loại nhiệm vụ
+
+- **Nộp món** (`transfer_item`): đủ món thì trả ngay. Chưa đủ thì hỏi `Ports::source`:
+  - Có hoạt động đang bật còn cho món đó hôm nay: giữ nhiệm vụ, `ready` sai để hoạt động đó làm. Lý do dạng "chờ Hải Tặc cho món 489, có 4/10".
+  - Không có, hoặc hoạt động đó hết lượt hôm nay: hủy.
+  - Chờ `kFirmPatienceMs` theo giờ máy chủ mà túi không thêm món nào: hủy.
+- **Phải giao trong Tống Kim** (`firm_battle_delivery`): hủy, kể cả khi đã có đủ món, không thử giao trong thành. Nay là nhiệm vụ giao thư 8017. Server
+  đổi luật này ở Extension #36, GameServer #69. PR sau (KiemTheMobile#466) sẽ cho bot vào trận để giao thật.
+- **Nhận món từ NPC** (`get_item`): mở hội thoại NPC lần nữa, server tự đưa món. Hai lần mở mà tiến độ không tăng: hủy.
+- **Hái** (`collect`): giao `Gatherer`. Con canh là quái không thường trên map đó có tầm tới điểm hái (`firm_guards`).
+  - `firm_gather` là `cancel`: hủy, không đi. `measure`: đi đánh một con để có số đo rồi xét lại.
+  - Có con canh còn sống ở gần thì ngừng hái, hạ nó (`HuntGoal::special`), rồi hái tiếp. Mỗi lần có số đo mới đều xét lại.
+  - Bot chết khi đang làm nhiệm vụ này, `Gatherer` bỏ cuộc, hoặc `kFirmGatherMs` không thêm món nào: hủy. Thua một lần là đổi hướng, không quay lại.
+- **Loại khác**, hoặc cấp ra ngoài khoảng của nhiệm vụ: hủy.
+
+Không tự lập đội để hái: bốn đội tự lập hiện có đều gắn với nhiệm vụ của chính nó. Không tính rơi món trong Tống Kim: trong trận bot không nhặt đồ.
+
+### Túi
+
+Trước khi nhận, hái: cần một ô. Trước khi trả: `firm_slots`. Thiếu thì `bag_slots()` báo số ô cần, Outfitter bán đồ thừa, hoạt động khác làm trước; đủ ô thì trả. Không bao giờ hủy vì
+thiếu ô.
+
+### Khởi động lại
+
+Nhiệm vụ đang giữ và tiến độ đọc từ RoleData. `memory()` giữ thêm: nhiệm vụ nào, đã có mấy món, từ lúc nào, đã thua chưa, tuần này trả mấy và còn mấy lượt. Có số phiên bản ở đầu.
+
+### Hoạt động khác cho món gì
+
+`Activity::gives` của từng hoạt động, chỉ khi món vào được túi:
+
+- Hải Tặc: món thưởng của nhiệm vụ hợp cấp, khi còn lượt và không đang yếu.
+- Nghĩa Quân: Nghĩa Quân lệnh bài, một cái mỗi ngày ở nhiệm vụ thứ 10 liên tiếp. Mã món viết cứng trong `ProcessTask.cs`, không có trong config, nên là số trong code của bot.
+- Tiêu Dao Cốc: món do quái ở các ải độ dễ rơi (`GameData::droppers`), khi còn lượt và đủ sức đi.
+- Bạch Hổ Đường: như trên, với quái của cửa hợp cấp và các tầng sau nó, khi hôm nay chưa đi.
+- Thi đấu môn phái: món mở được từ rương của trận (`GameData::boxes_with`), khi `use_rewards` bật và trong một ngày tới còn kỳ chưa đi.
+
+### Log
+
+`firm=ACCEPT task= db= left=`, `firm=PASS task= done= left= exp=`, `firm=CANCEL task= left= reason=`, `firm=SKIP reason=` (khi lý do đổi), `firm=GUARD monster= actor=`, `firm=LOSE task= why=dead`,
+`firm=PAUSE reason= until=`. Ý định: `firm.talk`, `firm.accept`, `firm.turnin`, `firm.cancel`.
+
+Tiêu chí xong (cờ `KTMBOT_FIRM_CRITERIA`; PR cài đặt bỏ cờ): `tests/firm_criteria_test.cpp` cho hàm thuần. PR cài đặt viết `tests/firm_test.cpp` với cổng giả cho từng luật ở trên, và ca nạp
+config thật.
 
 ## Quái quá sức thì nâng sức mạnh rồi mới đánh (contract KiemTheMobile#298)
 

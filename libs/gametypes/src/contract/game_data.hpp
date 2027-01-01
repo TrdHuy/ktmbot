@@ -65,6 +65,7 @@ struct MonsterSpawn {
     bool ordinary = false;                // quái thường (MonsterType 0), không phải boss hay quái đặc biệt
     std::vector<SpawnArea> areas;
     std::int64_t max_hp = 0;              // MaxHP trong KT_Monster/Monsters.xml; 0 là chưa biết (contract đội Hải Tặc)
+    std::uint64_t respawn_ms = 0;         // Timeslot nhỏ nhất của quái này trên map, đổi ra ms; 0 là không có (KiemTheMobile#388)
 };
 
 // Đòn đánh thường không cần vũ khí, chọn theo thuộc tính trong SkillData (không theo ID cố định).
@@ -589,6 +590,15 @@ struct SongJinDef {
     std::vector<SongJinFoe> foes;
 };
 
+// Contract Thương Hội (KiemTheMobile#388): Config/KT_Task/FirmTask.xml. Nhiệm vụ thì ở SystemTasks.xml, quests_of_kind(QuestKind::firm).
+// Mốc thưởng: trả xong nhiệm vụ thứ count trong tuần (không tính nhiệm vụ đã hủy) thì được thêm number món item.
+struct FirmMilestone { int count = 0; int item = 0; int number = 0; };
+struct FirmDef {
+    int min_level = 0, min_prestige = 0;                 // MinLevel, MinPrestige
+    int week_limit = 0;                                  // WeekLimit: số lượt mỗi tuần, trả hay hủy đều mất một lượt
+    std::vector<FirmMilestone> milestones;               // theo count tăng dần
+};
+
 // Chỉ đọc. Một bản dùng chung cho mọi bot trong worker.
 class GameData {
 public:
@@ -675,6 +685,15 @@ public:
     [[nodiscard]] virtual std::optional<LanternDef> lantern() const { return {}; }
     // KiemTheMobile#390. Theo tier tăng dần. Server không có file thì rỗng, không phải lỗi nạp.
     [[nodiscard]] virtual std::vector<SongJinDef> song_jin() const { return {}; }
+    // KiemTheMobile#388. Server không có FirmTask.xml (bản cũ), hoặc file sai, thì rỗng, không phải lỗi nạp.
+    [[nodiscard]] virtual std::optional<FirmDef> firm() const { return {}; }
+    // KiemTheMobile#388: nguồn của một món phải nộp. Chỉ có dữ liệu cho món của nhiệm vụ Thương Hội loại chuyển (transfer_item); món khác, hoặc
+    // server không có firm(), thì rỗng. Không phải danh sách viết tay: đọc từ config rơi đồ và rương của server.
+    // Quái rơi món đó: KT_Drop/DropBuild.xml (món trong bảng rơi) nối với dòng đầu tiên của từng quái trong KT_Drop/MapDropProfile.xml, như
+    // ItemDropManager.GetDropItem. Tăng dần.
+    [[nodiscard]] virtual std::vector<int> droppers(int /*item*/) const { return {}; }
+    // Rương ngẫu nhiên (ItemDef::random_box khác 0) có thể mở ra món đó. Tăng dần.
+    [[nodiscard]] virtual std::vector<int> boxes_with(int /*item*/) const { return {}; }
 };
 
 } // namespace ktmbot::contracts
