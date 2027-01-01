@@ -362,6 +362,27 @@ int main(){try{
             check(eaten?after==before:after>before,eaten?"đã có buff: không ăn thêm":"chưa ăn: survival tính lại và ăn lại");
         }
     }
+    {   // KiemTheMobile#462 (175, 1/1/2027, ktt7cf37fb): server báo món ở ô khác ô bot nhớ (131, chỉ khác vị trí). Trước đây bot dừng hẳn.
+        for(bool food:{true,false})for(bool moved:{true,false}){
+            const int db=food?9001:9002;
+            Bot b(38,food?100:20);if(food)b.sv->set_focus(g::ActivityFocus{117,c::QuestTarget::kill_monster,0,false,33});
+            b.w.receiver.world.goods.storage.replace(0,{bag_row(db,food?128:100,8)});b.w.now+=12000;
+            for(int i=0;i<3&&!b.sent(160);++i)b.w.tick(*b.sv);
+            check(b.sent(160),"gửi lệnh dùng món");
+            if(food)for(auto& [tag,value]:b.w.receiver.world.character.role.fields)if(tag==36)
+                value=s::Value{s::List{s::Value{s::Object{{1,{I(100020)}},{2,{I(1)}},{3,{I(1800000)}},{4,{I(1)}}}}}};
+            std::ostringstream log;auto* old=std::cout.rdbuf(log.rdbuf());
+            // moved: còn 7 món, ở ô 4. Ngược lại: số lượng về 5, không giải thích được bằng một lần dùng.
+            b.feed(131,s::encode_direct(std::array<std::int32_t,8>{0,3,db,-1,0,moved?7:5,moved?4:0,0}));
+            auto r=b.w.tick(*b.sv,100);
+            for(int i=0;i<10&&b.w.finished.empty()&&r!=c::TickResult::failed;++i)r=b.w.tick(*b.sv,1000);
+            std::cout.rdbuf(old);
+            check(r!=c::TickResult::failed&&b.w.finished.size()==1,"biên nhận lệch: đóng ý định, không dừng bot");
+            check(b.w.finished[0].first==(moved?c::RequestPhase::confirmed:c::RequestPhase::indeterminate),moved?"chỉ đổi ô: đã dùng":"số lượng lạ: chưa rõ");
+            check(b.w.finished[0].second.find(moved?"count=8>7 index=0>4":"count=8>5")!=std::string::npos,"nhật ký ghi chỗ lệch: "+b.w.finished[0].second);
+            check(std::count(b.w.sent.begin(),b.w.sent.end(),160)==1,"không dùng lần hai");
+        }
+    }
     {   // KiemTheMobile#308: bot tự ăn món yếu rồi mới có món tốt cùng buff: ăn đè ngay. Server chỉ báo thêm một buff 100020 mới.
         const auto pills=[](Bot& b){return std::count(b.w.sent.begin(),b.w.sent.end(),160);};
         const auto start=[](Bot& b){   // thêm món 130 rồi dựng lại, vì Sống sót đọc danh sách món lúc dựng
