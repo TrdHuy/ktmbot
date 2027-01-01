@@ -749,7 +749,8 @@ Chưa cài đặt. Hoạt động id `family_fuben`, mặc định bật (`activ
 - Chết thì sống lại ở cửa vào, đầy máu, không mất gì. Muốn có kinh nghiệm phải còn sống trong 2.000 đơn vị quanh trùm lúc nó chết và ở cùng đội.
 - Từ cấp 100 mỗi trùm cho 1 kinh nghiệm (`MonsterDeadHelper.cs:323-335`).
 - **Dữ liệu cũ** (trước KiemTheMobile#460): giữa lối đi có cổng "Cửa trước" đẩy người quay lại bằng gói 161; trùm không rơi gì; lượt bị trừ trước khi vào. **Dữ liệu mới**: không còn cổng đó;
-  mỗi trùm rơi 4 Đồng Tiền Cổ riêng cho từng người; vào tới nơi mới trừ lượt. Bot chạy được với cả hai, không hỏi đang là bản nào.
+  mỗi trùm rơi riêng cho từng người 50 Đồng Tiền Cổ và 1 Lệnh Bài Gia Tộc (cao), dùng để tăng danh vọng Ải gia tộc; đủ 2 lượt một tuần là 200 đồng. Vào tới nơi mới trừ lượt.
+  Bot chạy được với cả hai, không hỏi đang là bản nào.
 
 ### Khi nào đi
 
@@ -770,7 +771,7 @@ Chưa cài đặt. Hoạt động id `family_fuben`, mặc định bật (`activ
   NPC từ chối hay im lặng: hỏng một lần, rời đội, về làm việc khác. Không ai nhường quyền bấm được.
 - **Trong phó bản:** đánh trùm theo thứ tự trong file, mọi người cùng một con. `HuntGoal` với `special = true`, `party` là số người trong map, `areas` là chỗ của đúng con đó. Hai trùm cùng một
   mã, nên một chỗ là xong khi: thấy trùm quanh chỗ đó chết; hoặc trùm đã phải ra mà mình đứng ở đó 10 giây không thấy con nào còn sống (người khác đã hạ).
-- **Nhặt đồ:** trùm chết thì tới chỗ nó chết, đứng ít nhất `kFamilyFubenLootMs` và tới khi `Looter::has_pending_drop` sai, tối đa 30 giây. Looter tự nhặt mọi món rơi cho mình, gồm Đồng Tiền Cổ.
+- **Nhặt đồ:** trùm chết thì tới chỗ nó chết, đứng ít nhất `kFamilyFubenLootMs` và tới khi `Looter::has_pending_drop` sai, tối đa 30 giây. Looter tự nhặt mọi món rơi cho mình, gồm Đồng Tiền Cổ và Lệnh Bài Gia Tộc.
 - **Bị cổng đẩy lại:** Mover đã hiểu gói 161 và tự tìm đường lại từ chỗ mới; hoạt động không làm gì thêm.
 - **Ra:** xong mọi trùm thì đi vào `exit`. Không có `exit`, hoặc đứng đó mà chưa được đưa ra, thì chờ. Server đưa ra là hết lượt, rời đội.
 - **Thua** (chủ dự án chọn ngày 1/1/2027: nghỉ tới hôm sau, mạnh hơn `family_fuben_stronger_percent` thì đi lại sớm hơn): ngã quá `revive_per_hour`, hoặc đánh một trùm lâu hơn hai lần `family_fuben_kill_ms`. Không có đường ra giữa chừng: quá lâu thì cứ đánh tiếp; ngã quá nhiều thì
@@ -806,7 +807,7 @@ NPC từ chối, tính là hẹn hỏng.
 ### Để sau
 
 - **Đổi 100 Đồng Tiền Cổ lấy thưởng ở Mã Xuyên Sơn.** Muốn đọc được từ dữ liệu phải thêm vào contract một loại dịch vụ mới (NPC đổi vật phẩm: món nộp, số lượng, món nhận, lựa chọn) và bộ đọc
-  script riêng. Trong khi mỗi tuần bot chỉ được 16 đồng, sớm nhất 7 tuần mới dùng tới. Bot giữ đồng trong túi, một ô chứa được 1.000.
+  script riêng. Mỗi tuần bot được tối đa 200 đồng, đủ đổi hai lần. Chưa làm thì bot giữ đồng trong túi, một ô chứa được 1.000.
 - Câu Hồn Ngọc gọi trùm (hơn 118 triệu máu một con); phó bản có cơ quan, hộ vệ.
 
 ## Contract dùng
