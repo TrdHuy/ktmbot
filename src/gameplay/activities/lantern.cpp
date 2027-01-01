@@ -66,6 +66,7 @@ std::optional<std::size_t> lantern_next(const std::vector<contracts::Point>& spo
 namespace {
 using ktmcore::serialization::Object;
 constexpr int kBoundSilver = 41;                 // RoleData: bạc khóa
+constexpr std::uint64_t kArriveMs = 180000;            // đợi ở chỗ Nhan Như Ngọc sắp đứng tối đa chừng này
 constexpr std::uint64_t kGapSlackMs = 500;       // server đếm từ lúc nó nhận gói, chừa cho mạng
 constexpr std::uint64_t kDialogGapMs = 600;      // KTGlobal.DialogClickDelay 500 ms, chừa 100 ms
 constexpr std::uint64_t kAnswerMs = 2000;        // chờ bạc khóa tăng; hết hạn là trả lời sai
@@ -96,6 +97,8 @@ class Lantern final : public Activity {
     std::optional<Menu> menu_;
     int village_ = 0, silent_ = 0, asked_ = 0, right_ = 0;
     std::set<std::size_t> seen_;                    // chỗ đã ghé trong vòng tìm này
+    std::optional<contracts::Point> bound_;          // chỗ Nhan Như Ngọc đang đi tới
+    std::uint64_t bound_until_ = 0;
     std::mt19937_64 dice_{std::random_device{}()};
     std::int64_t server_ms_ = 0;
     std::uint64_t server_at_ = 0;
@@ -200,6 +203,7 @@ class Lantern final : public Activity {
         std::cout << "lantern=DONE right=" << right_ << " asked=" << asked_ << " reason=" << why << "\n" << std::flush;
         village_ = silent_ = asked_ = right_ = 0;
         seen_.clear();
+        bound_.reset();
         menu_.reset();
     }
     TickResult ask(GameIo& io, const Seen& who) {
@@ -285,26 +289,41 @@ public:
             return halt(io);
         }
         if (!def_->spots.contains(here(io))) return to_village(io);
-        if (village_ != here(io)) { village_ = here(io); seen_.clear(); }
+        if (village_ != here(io)) { village_ = here(io); seen_.clear(); bound_.reset(); }
         if (question()) return answer(io);
         if (asked_ >= def_->questions_per_day) { done("hết lượt hôm nay"); return halt(io); }
         if (silent_ >= kSilentLimit) { done("NPC không mở câu hỏi"); return halt(io); }
         const auto who = spot(io);
-        if (!who) return search(io);
+        if (bound_ && ((who && who->standing) || io.now_ms >= bound_until_)) bound_.reset();
+        if (!who && !bound_) return search(io);
         seen_.clear();
         if (moving_ && searching_) { ports_.mover.cancel(); searching_ = false; return drive(io); }
         if (moving_) return drive(io);
-        if (apart(who->at, position(io)) > kStandRange) {
-            reason_ = who->standing ? "tới chỗ Nhan Như Ngọc" : "đi theo Nhan Như Ngọc";
-            return head(village_, who->at, false) ? drive(io) : search(io);
+        const auto at = bound_ ? *bound_ : who->at;
+        if (apart(at, position(io)) > kStandRange) {
+            reason_ = bound_ ? "tới chỗ Nhan Như Ngọc sắp đứng" : who->standing ? "tới chỗ Nhan Như Ngọc" : "đi theo Nhan Như Ngọc";
+            if (head(village_, at, false)) return drive(io);
+            bound_.reset();
+            return search(io);
         }
-        return who->standing ? ask(io, *who) : TickResult::working;
+        if (bound_) reason_ = "đợi Nhan Như Ngọc đi tới";
+        return who && who->standing ? ask(io, *who) : TickResult::working;
     }
     void observe(const ktmcore::serialization::Frame& frame, const ktmcore::session::WorldEvent& ev, const GameIo& io) override {
         if (!def_ || !config_ || !io.view.server_state) return;
         if (frame.command == 23) {
             const auto fields = ktmcore::serialization::decode_fields(frame.body);
             if (const auto at = fields ? ktmcore::state::Entity(*fields).number(3) : 0; at > 0) { server_ms_ = at; server_at_ = io.now_ms; day_ = at / kDayMs; }
+        }
+        // Lúc rời chỗ cũ, server báo cả chỗ sắp đứng (gói 107: 4,5 là điểm đến).
+        if (ev.motion && ev.motion->monster && ev.motion->path) {
+            const auto& row = ev.motion->data;
+            const auto& around = io.view.server_state->population.monsters;
+            const auto it = around.find(row.number(1));
+            if (it != around.end() && it->second && it->second->number(11) == def_->walker && row.number(4) > 0 && row.number(5) > 0) {
+                bound_ = contracts::Point{int(row.number(4)), int(row.number(5))};
+                bound_until_ = io.now_ms + kArriveMs;
+            }
         }
         if (frame.command == 50005 && ev.dialog_row && pending_ && !pending_->answer) {   // chỉ hội thoại do mình mở
             Menu m;
@@ -326,6 +345,7 @@ public:
     void interrupted(const contracts::FinishIntent& finish) override {
         if (pending_) (void)close(finish, contracts::RequestPhase::indeterminate, "lantern lost receipt; no replay");
         menu_.reset();
+        bound_.reset();
         moving_ = false;
         silent_ = 0;
         clicked_at_ = 0;

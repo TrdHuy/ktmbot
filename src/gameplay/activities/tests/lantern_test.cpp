@@ -193,6 +193,21 @@ void pace_and_moves() {
     check(r.mover.goals.size() > before && r.mover.goals[before].map == kVillage && r.mover.goals[before].at.x == 1000, "mất dấu: ghé chỗ gần nhất chưa ghé");
     r.act->set_active(false); r.tick(2); check(!r.act->status().busy, "nhường: dừng");
 }
+// Server báo chỗ sắp đứng khi Nhan Như Ngọc rời đi: tới đó đợi, không đi tìm khắp làng (QA 175, 01/01/2027, KiemTheMobile#393).
+void waits_at_destination() {
+    Rig r(true, kFriday, 1260, 80, kVillage);
+    r.npc(200); (void)r.one(1, true);
+    r.walker(200);
+    ktmcore::session::WorldEvent ev;
+    ev.motion = ktmcore::session::WorldEvent::Motion{ktmcore::state::Entity(s::Object{{1, {I(700)}}, {4, {I(3000)}}, {5, {I(100)}}}), true, false, true, false, false};
+    r.with([&](c::GameIo& io) { r.act->observe({107, {}}, ev, io); return 0; });
+    const auto before = r.mover.goals.size();
+    r.tick(3);
+    check(r.mover.goals.size() > before && r.mover.goals.back().at.x == 3000, "đi thẳng tới chỗ sắp đứng");
+    r.clear(); r.tick(30);
+    check(r.mover.goals.back().at.x == 3000 && r.act->status().reason == "đợi Nhan Như Ngọc đi tới", "mất dấu giữa đường vẫn đợi ở đó: " + r.act->status().reason);
+    r.npc(3000); (void)r.one(2, true);
+}
 void silence_and_off() {
     Rig r(true, kFriday, 1260, 80, kVillage);
     r.npc(500); r.tick(80);
@@ -226,7 +241,7 @@ void random_choice() {   // bật lantern_random_answer: không thiên về đá
 int main() {
     int bad = 0;
     for (const auto& [name, run] : std::vector<std::pair<const char*, void (*)()>>{{"conditions", conditions}, {"whole_evening", whole_evening},
-             {"pace_and_moves", pace_and_moves}, {"silence_and_off", silence_and_off}, {"knows_answers", knows_answers}, {"random_choice", random_choice}})
+             {"pace_and_moves", pace_and_moves}, {"waits_at_destination", waits_at_destination}, {"silence_and_off", silence_and_off}, {"knows_answers", knows_answers}, {"random_choice", random_choice}})
         try { run(); } catch (const std::exception& e) { ++bad; std::cerr << "FAIL " << name << ": " << e.what() << "\n"; }
     std::cout << "gameplay lantern: " << (bad ? "FAIL" : "PASS") << " checks=" << checks << "\n";
     return bad ? 1 : 0;

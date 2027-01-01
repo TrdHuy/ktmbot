@@ -669,7 +669,7 @@ Hoạt động id `lantern`, bật tắt bằng `activity_lantern`. Chỉ trả 
 - **Khi nào đi:** đủ cấp, đang mở, hôm nay chưa hết lượt, có đường tới một làng trong `spots`. Thiếu điều nào thì `status().reason` nói điều đó. `meeting(io)`
   bằng `ready(io)`: sự kiện có giờ nên được đi trước việc không hẹn giờ. Đang trong trận hay phụ bản thì không chen ngang.
 - **Chọn làng:** đang đứng ở làng nào thì ở lại làng đó; không thì làng đầu tiên Mover nhận đường. Đã chọn thì giữ tới hết.
-- **Tìm NPC:** thấy `npc` thì tới. Thấy `walker` thì đi theo nó. Không thấy gì thì lần lượt ghé các chỗ của làng, gần trước (`lantern_next`).
+- **Tìm NPC:** thấy `npc` thì tới. Lúc nó rời đi, server báo điểm đến (gói 107): tới đó đợi, tối đa 3 phút. Chưa biết điểm đến mà thấy `walker` thì đi theo nó. Không thấy gì thì lần lượt ghé các chỗ của làng, gần trước (`lantern_next`).
 - **Hỏi:** đứng cạnh trong tầm nói chuyện, chờ đủ `gap_ms` kể từ lần bấm trước rồi mới bấm. Có câu hỏi thì trả lời ngay trong hội thoại đó, đúng một lần. Không gửi lại
   gói nào.
 - **Khi thôi:** số câu đọc từ hội thoại (`lantern_count`) đủ tối đa; hoặc hết giờ; hoặc bấm ba lần liền mà NPC đứng cạnh không mở hội thoại, coi như server hết cho hỏi
