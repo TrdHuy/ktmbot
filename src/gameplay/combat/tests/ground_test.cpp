@@ -126,6 +126,12 @@ void rate(){
         f.w.id.connection_generation=4;f.w.tick(*f.h);
         check(near(f.h->boss_rate(),800),"phiên mới: vẫn nhớ số gần nhất");
     }
+    {   Fight f;f.mob(101,foe,5);   // Tần Lăng (#397): quái loại 5 của mục tiêu có areas, chỉ con đang nhắm
+        check(f.h->hunt(goal(foe,here))&&f.strikes(),"đánh quái loại 5");
+        f.mob(102,foe,5);
+        for(int i=0;i<=12;++i){f.hit(101,600);f.hit(102,50);f.w.now+=1000;}
+        check(near(f.h->boss_rate(),600),"chiêu lan trúng con bên cạnh không làm đo lại ("+std::to_string(f.h->boss_rate())+")");
+    }
     {   Fight f(town);f.mob(101,pirate,4);f.mob(102,foe,1);   // ngoài phụ bản: hải tặc tính, Tinh Anh của quái thường không
         f.beat(102,700,12000);check(f.h->boss_rate()==0,"Tinh Anh của quái thường không tính");
         f.beat(101,300,12000);check(near(f.h->boss_rate(),300),"hải tặc: tính, cả khi mục tiêu không phải do hoạt động này giao");

@@ -496,7 +496,7 @@ class BasicHunter final : public Hunter {
         return {std::move(s)};
     }
     int here_map()const{return world_?int(world_->character.role.number(12)):0;}
-    // Đòn của mình vào quái không thường: dữ liệu nói vậy, hoặc trùm (loại 3) trong bãi được đưa.
+    // Đòn của mình vào quái không thường: dữ liệu nói vậy, hoặc trong bãi được đưa là trùm (loại 3), là con đang nhắm loại 4, 5 (Tần Lăng, #397).
     void measure_boss(const ktmcore::protocol::Hit& h,const GameIo& io){
         if(!config_||!io.view.server_state||role_dead(io.view))return;   // độc còn trừ máu sau khi bot chết: không phải lúc đang đánh
         const auto& world=*io.view.server_state;
@@ -505,7 +505,9 @@ class BasicHunter final : public Hunter {
         else{
             const int code=int(mob->second->number(11)),map=int(world.character.role.number(12));
             const auto known=data_->spawns(code);
-            if(!(goal_&&lent(*goal_)&&goal_->monster==code&&mob->second->number(17)==3)&&
+            const auto kind=mob->second->number(17);
+            const bool picked=goal_&&lent(*goal_)&&goal_->monster==code&&(kind==3||((kind==4||kind==5)&&h.target==(pending_?pending_->actor:fight_target_)));
+            if(!picked&&
                std::none_of(known.begin(),known.end(),[&](const auto& s){return s.map==map&&!s.ordinary;}))return;
         }
         if(h.target!=boss_.actor())boss_gone(0,io);   // chốt đoạn của con trước rồi mới đo con mới

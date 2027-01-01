@@ -496,6 +496,65 @@ end
     check(shut && !shut->bai_hu_tang(), "không đọc được cửa: coi như không có");
 }
 
+// Tần Lăng (KiemTheMobile#397): giờ từ Activity.xml, tầng đầu từ EmperorTomb.xml, NPC vào ở npcs.xml, NPC ra chỉ có trong EmperorTomb.xml.
+static void emperor_tomb(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const auto none = load();
+    check(none && !none->emperor_tomb(), "server không có EmperorTomb.xml: rỗng, không phải lỗi nạp");
+    put(resources / "LuaScripts/ScriptIndex.xml", R"(<?xml version="1.0" encoding="utf-8"?><ScriptIndex><Script ID="13" Dir="NPC/Common/XaPhu.lua" /><Script ID="917" Dir="NPC/Tomb.lua" /></ScriptIndex>)");
+    put(resources / "LuaScripts/NPC/Tomb.lua", R"LUA(
+local Tomb = Scripts[917]
+function Tomb:OnOpen(scene, npc, player, otherParams)
+	local dialog = GUI.CreateNPCDialog()
+	dialog:AddSelection(1, "Vào")
+	dialog:AddSelection(100, "Thôi")
+	dialog:Show(npc, player)
+end
+function Tomb:OnSelection(scene, npc, player, selectionID, otherParams)
+	if selectionID == 1 then
+		local ret = EventManager.EmperorTomb_EnterMap_CheckCondition(player)
+		if ret ~= "OK" then
+			return
+		end
+		EventManager.EmperorTomb_MoveToMap(player)
+	end
+end
+)LUA");
+    put(resources / "Config/Config/KT_Activity/Activity.xml", R"(<?xml version="1.0" encoding="utf-8"?><Activities>
+<Activity ID="400" Type="1" Time="18;00" DurationTicks="79230000" /><Activity ID="402" Type="1" Time="16;00" DurationTicks="-1" /></Activities>)");
+    const auto stage = [](int id, int map, int exit_script) {
+        return "<Stage ID=\"" + std::to_string(id) + "\" MapID=\"" + std::to_string(map) + "\" RequireNightPearl=\"" + std::to_string(id - 1) + "\"><SafeZones><Zone PosX=\"10\" PosY=\"20\" Radius=\"30\" /></SafeZones><NPCs><NPC ID=\"3698\" PosX=\"40\" PosY=\"20\" ScriptID=\"" +
+               std::to_string(exit_script) + R"(" /></NPCs><Monsters><Monster ID="2270" PosX="1" PosY="2" BaseHP="845440" HPIncreaseEachLevel="225" RespawnTicks="40000" /></Monsters>
+<MiniBoss MinDuration="1" MaxDuration="2"><Boss ID="2429" PosX="3" PosY="4" BaseHP="5" HPIncreaseEachLevel="6" /><Boss ID="2429" PosX="7" PosY="8" BaseHP="5" HPIncreaseEachLevel="6" /></MiniBoss>
+<BigBoss><Boss ID="2474" PosX="9" PosY="9" BaseHP="5" HPIncreaseEachLevel="6" SpawnAt="9:00" /></BigBoss><Teleports><Teleport Name="Cửa" PosX="50" PosY="60" ToMapID=")" + std::to_string(map == 6 ? 101 : 6) + R"(" ToPosX="70" ToPosY="80" /></Teleports></Stage>)";
+    };
+    const auto file = [&](int exit_script) {
+        put(resources / "Config/Config/KT_GameEvents/EmperorTomb.xml", R"(<?xml version="1.0" encoding="utf-8"?><EmperorTomb><Config LimitLevel="100" DurationPerDay="7200000" NightPearlItemID="796" MonsterLevel="115" />
+<Event><Relive MapID="6" PosX="11" PosY="12" />)" + stage(1, 6, exit_script) + stage(2, 101, exit_script) + stage(3, 98765, exit_script) + "</Event></EmperorTomb>");
+    };
+    file(13);
+    const auto data = load();
+    const auto d = data ? data->emperor_tomb() : std::nullopt;
+    check(d.has_value(), "đọc được Tần Lăng");
+    if (!d) return;
+    check(d->min_level == 100 && d->duration_ms == 7200000 && d->monster_level == 115 && d->map == 6 && d->enter.x == 11, "các số, tầng của Relive");
+    check(d->opens_at == 18 * 60 && d->open_ms == 22 * 3600000ull, "mở 18:00, đóng 16:00 hôm sau, trước DurationTicks");
+    const auto& foes = d->stages.at(0).foes;
+    check(foes.size() == 4 && !foes[0].boss && foes[0].monster == 2270 && foes[1].boss && foes[2].at.x == 7 && foes[3].monster == 2474 && foes[3].boss, "chỉ quái, trùm của tầng đó");
+    check(d->pearl == 796 && d->stages.size() == 2 && d->stages[0].map == 6 && d->stages[0].pearls == 0 && d->stages[1].map == 101 && d->stages[1].pearls == 1, "các tầng, bỏ từ tầng thiếu map");
+    const auto& gate = d->stages[0].gates.at(0);
+    check(d->stages[0].respawn_ms == 40000 && gate.at.x == 50 && gate.to_map == 101 && gate.arrive.y == 80, "cổng, giờ hồi sinh");
+    check(d->safe.size() == 1 && d->safe[0].radius == 30, "khu an toàn");
+    check(!d->doors.empty() && std::all_of(d->doors.begin(), d->doors.end(), [](const auto& x) {
+        return x.map != 6 && x.npc == 2711 && x.at.x > 0 && x.selections == std::vector<int>{1} && x.to_map == 6; }), "mọi NPC vào");
+    check(d->doors.front().map == 1, "NPC vào ở map 1");
+    check(d->exit.npc == 3698 && d->exit.at.x == 40 && !d->exit.selections.empty() && d->exit.to_map == 1, "NPC ra: ưu tiên thành có NPC vào");
+    file(917);
+    const auto stuck = load();
+    check(stuck && !stuck->emperor_tomb(), "không có lối ra: coi như không có");
+}
+
 int main() {
     const fs::path resources = fs::temp_directory_path() / ("ktmbot-travel-" + std::to_string(std::rand()) + std::to_string(::getpid())) / "resources";
     build(resources, 8242);
@@ -562,6 +621,7 @@ int main() {
     xoyo(resources);
     mi_jing(resources);
     bai_hu_tang(resources);
+    emperor_tomb(resources);
 
     // Thiếu LuaScripts: không có travel, map_spawns vẫn có.
     fs::remove_all(resources / "LuaScripts");

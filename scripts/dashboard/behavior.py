@@ -235,7 +235,7 @@ def farming(was, text):
 # activity_<id>; worker chưa có khóa đó thì không hiện. Thêm hoạt động mới chỉ cần thêm một dòng.
 ACTIVITIES = {'xoyo': ('xoyo', 'Tiêu Dao Cốc'), 'you_long': ('you-long', 'Du Long Các'), 'song_jin': ('song-jin', 'Tống Kim'),
               'faction_battle': ('faction-battle', 'Thi đấu môn phái'), 'mi_jing': ('mi_jing', 'Bí Cảnh'),
-              'bai_hu_tang': ('bai_hu_tang', 'Bạch Hổ Đường')}
+              'bai_hu_tang': ('bai_hu_tang', 'Bạch Hổ Đường'), 'emperor_tomb': ('emperor_tomb', 'Tần Lăng')}
 ACTIVITY_TAGS = {tag: name for name, (tag, _) in ACTIVITIES.items()}
 ACTIVITY_NOTE = re.compile(f"({'|'.join(ACTIVITY_TAGS)})=([A-Z]+)(?: (.*))?$")
 ACTIVITY_STEPS = {'SEEK': 'đang đi báo danh, lập đội', 'SQUAD': 'đã có đội, chờ vào', 'REGISTER': 'đã báo danh, chờ vào', 'ENTER': 'đang tham gia'}
