@@ -361,7 +361,7 @@ static void pending_pickup_blocks_hunt(){
     // KiemTheMobile#283: không có biên nhận tới hết hạn thì đóng, bỏ qua món đó, đánh tiếp.
     check(d.tick(60000)!=c::TickResult::failed&&d.indeterminate==1&&d.rejected==1,"nhặt hết hạn: đóng rejected, không dừng");
     for(int i=0;i<6&&count(45009)==0;++i)check(d.tick()!=c::TickResult::failed,"vẫn chạy");
-    check(count(150)==1&&count(45009)==1,"đánh tiếp, không nhặt lại món đó");
+    check(count(150)==1&&count(45009)==1,"đánh tiếp ngay");
 }
 
 // KiemTheMobile#283: server im lặng ở từng bước nhận nhiệm vụ. Hết hạn thì đóng ý định, mở lại hội thoại, không dừng bot.
