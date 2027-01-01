@@ -238,10 +238,13 @@ ACTIVITIES = {'firm': ('firm', 'Thương Hội'), 'xoyo': ('xoyo', 'Tiêu Dao C�
               'bai_hu_tang': ('bai_hu_tang', 'Bạch Hổ Đường'), 'emperor_tomb': ('emperor_tomb', 'Tần Lăng'),
               'family_fuben': ('family_fuben', 'Vượt ải gia tộc'),
               'military_camp': ('military_camp', 'Quân doanh'),
-              'guild_war': ('guild_war', 'Tranh đoạt lãnh thổ')}
+              'guild_war': ('guild_war', 'Tranh đoạt lãnh thổ'),
+              'lantern': ('lantern', 'Đoán hoa đăng')}
 ACTIVITY_TAGS = {tag: name for name, (tag, _) in ACTIVITIES.items()}
 ACTIVITY_NOTE = re.compile(f"({'|'.join(ACTIVITY_TAGS)})=([A-Z]+)(?: (.*))?$")
 ACTIVITY_STEPS = {'SEEK': 'đang đi báo danh, lập đội', 'SQUAD': 'đã có đội, chờ vào', 'REGISTER': 'đã báo danh, chờ vào', 'ENTER': 'đang tham gia'}
+# Chữ chỉ đúng với một hoạt động: hoạt động khác ghi cùng chữ đó với nghĩa khác.
+ACTIVITY_OWN_STEPS = {('lantern', 'GO'): 'đang tới làng có sự kiện', ('lantern', 'ASK'): 'đang trả lời câu hỏi'}
 ACTIVITY_CODES = {'not-enough-people': 'không gom đủ người', 'too-few': 'đội không còn đủ người', 'nobody-starts': 'trưởng nhóm không báo danh',
                   'nobody-leads': 'không ai nhận làm trưởng nhóm', 'nobody-has-ticket': 'cả đội không ai có vé', 'team-gone': 'đội đã tan',
                   'cannot-hand-over': 'không chuyển được trưởng nhóm', 'refused': 'server từ chối', 'npc-silent': 'NPC không trả lời',
@@ -268,8 +271,9 @@ def noted(notes, line, chosen):
     left = {k: v for k, v in notes.items() if k != who}
     why = re.search(r'(?:^| )(?:reason|text)=(.*)', rest)
     why = why[1].strip() if why else ''
-    if what in ACTIVITY_STEPS:
-        return {**left, who: {'text': ACTIVITY_STEPS[what], 'doing': True}}
+    step = ACTIVITY_OWN_STEPS.get((who, what)) or ACTIVITY_STEPS.get(what)
+    if step:
+        return {**left, who: {'text': step, 'doing': True}}
     if what in ('END', 'LEAVE'):
         return {**left, who: {'text': 'vừa xong một lượt', 'doing': True}} if chosen == who else left
     if what == 'DISBAND':
