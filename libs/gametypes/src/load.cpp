@@ -1175,7 +1175,7 @@ void load_firm_sources(Source& source, Data& data) {
     } catch (const std::exception& e) { warn(boxes, e); }
 }
 
-// Tần Lăng (KiemTheMobile#397). Chỉ đọc tầng của Relive. NPC vào và NPC ra điền sau, trong load_services.
+// Tần Lăng (KiemTheMobile#397). Tầng của Relive rồi tới các tầng sau nó trong file. NPC vào và NPC ra điền sau, trong load_services.
 void load_emperor_tomb(Source& source, Data& data) {
     constexpr int kOpen = 400, kClose = 402;   // mã viết cứng ở EmperorTomb_ActivityScript.cs và GameMapEventsManager
     const std::string file = "Config/KT_GameEvents/EmperorTomb.xml", clock = "Config/KT_Activity/Activity.xml";
@@ -1202,6 +1202,7 @@ void load_emperor_tomb(Source& source, Data& data) {
                 out.min_level = number(part, "LimitLevel");
                 out.duration_ms = std::uint64_t(std::max(0, number(part, "DurationPerDay")));
                 out.monster_level = number(part, "MonsterLevel");
+                out.pearl = number_or(part, "NightPearlItemID", 0);
             }
             if (part.name == "Event") for (const auto& e : part.children) if (e.name == "Relive") {
                 out.map = number(e, "MapID");
@@ -1209,20 +1210,39 @@ void load_emperor_tomb(Source& source, Data& data) {
             }
         }
         std::vector<Data::TombNpc> npcs;
-        const auto foe = [&](const Element& e, bool boss) {
-            out.foes.push_back({number(e, "ID"), {number(e, "PosX"), number(e, "PosY")}, number(e, "BaseHP"), number(e, "HPIncreaseEachLevel"), boss});
-        };
-        each(root, "Stage", [&](const Element& stage) {
-            if (!out.map || number(stage, "MapID") != out.map) return;
-            for (const auto& group : stage.children) {
-                if (group.name == "SafeZones") for (const auto& z : group.children) if (z.name == "Zone") out.safe.push_back({{number(z, "PosX"), number(z, "PosY")}, number(z, "Radius"), 0});
-                if (group.name == "NPCs") for (const auto& n : group.children) if (n.name == "NPC") npcs.push_back({number(n, "ID"), number_or(n, "ScriptID", 0), {number(n, "PosX"), number(n, "PosY")}});
-                if (group.name == "Monsters") for (const auto& m : group.children) if (m.name == "Monster") foe(m, false);
+        each(root, "Stage", [&](const Element& e) {
+            const int map = number(e, "MapID");
+            if (!out.map || (out.stages.empty() && map != out.map)) return;
+            const bool first = out.stages.empty();
+            contracts::EmperorTombStage stage;
+            stage.map = map;
+            stage.pearls = std::max(0, number_or(e, "RequireNightPearl", 0));
+            const auto foe = [&](const Element& f, bool boss) {
+                stage.foes.push_back({number(f, "ID"), {number(f, "PosX"), number(f, "PosY")}, number(f, "BaseHP"), number(f, "HPIncreaseEachLevel"), boss});
+            };
+            for (const auto& group : e.children) {
+                if (first && group.name == "SafeZones") for (const auto& z : group.children) if (z.name == "Zone") out.safe.push_back({{number(z, "PosX"), number(z, "PosY")}, number(z, "Radius"), 0});
+                if (first && group.name == "NPCs") for (const auto& n : group.children) if (n.name == "NPC") npcs.push_back({number(n, "ID"), number_or(n, "ScriptID", 0), {number(n, "PosX"), number(n, "PosY")}});
+                if (group.name == "Monsters") for (const auto& m : group.children) if (m.name == "Monster") {
+                    foe(m, false);
+                    if (const auto again = std::uint64_t(std::max(0, number_or(m, "RespawnTicks", 0))); again && (!stage.respawn_ms || again < stage.respawn_ms)) stage.respawn_ms = again;
+                }
             }
-            each(stage, "Boss", [&](const Element& b) { foe(b, true); });   // trùm nhỏ (mọi chỗ có thể ra) và trùm giờ cố định
+            each(e, "Boss", [&](const Element& b) { foe(b, true); });   // trùm nhỏ (mọi chỗ có thể ra) và trùm giờ cố định
+            each(e, "Teleport", [&](const Element& t) {
+                if (!t.attributes.empty()) stage.gates.push_back({{number(t, "PosX"), number(t, "PosY")}, number(t, "ToMapID"), {number(t, "ToPosX"), number(t, "ToPosY")}});
+            });
+            out.stages.push_back(std::move(stage));
         });
-        if (out.min_level <= 0 || !out.duration_ms || !data.map(out.map) || std::none_of(out.foes.begin(), out.foes.end(), [](const auto& f) { return !f.boss; }))
-            fail("thiếu cấp, thời gian mỗi ngày, map hoặc quái của tầng đầu");
+        for (std::size_t i = 0; i < out.stages.size(); ++i) {
+            const auto& stage = out.stages[i];
+            const bool mobs = std::any_of(stage.foes.begin(), stage.foes.end(), [](const auto& f) { return !f.boss; });
+            const bool up = !i || std::any_of(out.stages[i - 1].gates.begin(), out.stages[i - 1].gates.end(), [&](const auto& g) { return g.to_map == stage.map; });
+            if (data.map(stage.map) && mobs && up) continue;
+            if (i) std::cerr << "gamedata=WARN file=" << file << " tầng " << i + 1 << " thiếu map, quái hoặc cổng lên; bỏ từ tầng đó\n";
+            out.stages.resize(i);
+        }
+        if (out.min_level <= 0 || !out.duration_ms || out.stages.empty()) fail("thiếu cấp, thời gian mỗi ngày, map hoặc quái của tầng đầu");
         data.emperor_tomb_def = std::move(out);
         data.tomb_npcs = std::move(npcs);
     } catch (const std::exception& e) {
