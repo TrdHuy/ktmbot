@@ -798,7 +798,7 @@ class MilitaryCamp final : public Activity {
         return converse(io, {e.leave_npc, e.leave_at, e.leave, true});
     }
     TickResult fallen(GameIo& io) {
-        if (moving_) { ports_.mover.cancel(); moving_ = false; }
+        if (moving_) { ports_.mover.cancel(); if (const auto r = drive_mover(io); moving_ || failed_) return r; }   // lệnh đi đóng xong mới bấm hồi sinh
         press_.reset(); box_.reset(); mob_.reset();
         if (!touch_.drop(io, "role died")) return broken("nhật ký không nhận kết quả");
         if (talk_) {

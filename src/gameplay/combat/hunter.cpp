@@ -482,6 +482,7 @@ class BasicHunter final : public Hunter {
         }
     }
     // ----- Bãi do người gọi đưa (#387, AGENTS.md mục "Đánh trong phụ bản") -----
+    bool handed_=false;   // lúc nhận mục tiêu, Mover còn đang đi theo lệnh của người gọi
     static bool lent(const HuntGoal& goal){return !goal.areas.empty();}
     static bool same_areas(const std::vector<contracts::SpawnArea>& a,const std::vector<contracts::SpawnArea>& b){
         return std::equal(a.begin(),a.end(),b.begin(),b.end(),[](const auto& x,const auto& y){
@@ -907,6 +908,7 @@ class BasicHunter final : public Hunter {
     // Con loại 3–7 còn sống đang thấy, có tầm tự đánh.
     std::optional<Threat> live_threat(int map,std::int64_t id,const ktmcore::state::Entity* mob)const{
         if(!mob||mob->number(17)<3||mob->number(17)>7||mob->number(9)<=0)return {};
+        if(goal_&&lent(*goal_)&&lent_kind(mob->number(17)))return {};   // phụ bản: cả phòng là loại này, tránh thì không còn chỗ đánh
         const Threat t{{float(mob->number(6)),float(mob->number(7))},0,int(mob->number(11)),id,seek(map,int(mob->number(11)))};
         return t.seek>0?std::optional{t}:std::nullopt;
     }
@@ -1310,7 +1312,7 @@ class BasicHunter final : public Hunter {
         const auto& role=view.server_state->character.role;const int map=int(role.number(12));
         const geo::Position here{float(role.number(13)),float(role.number(14))};
         const auto* res=(goal_->map<=0||goal_->map==map)?resource(map,*goal_):nullptr;
-        auto seen=res?observed_targets(res->rule,view,goal_->elite,goal_->special):std::nullopt;
+        auto seen=res?observed_targets(res->rule,view,goal_->elite,goal_->special,lent(*goal_)):std::nullopt;
         if(!seen)return false;
         keep_area(*res,*seen,io);
         keep_actor(seen->monsters);
@@ -1652,6 +1654,7 @@ public:
                           int(config_->integer("hunt_kill_slack_percent"))},order);
     }
     bool hunt(const HuntGoal& goal)override{
+        handed_=!moving_&&mover_.status().busy;
         if(failed_||goal.monster<=0)return false;
         if(goal_&&goal_->monster==goal.monster&&goal_->map==goal.map&&goal_->why==goal.why&&goal_->area==goal.area&&goal_->elite==goal.elite&&
            goal_->actor==goal.actor&&with_party(*goal_)==with_party(goal)&&lent(*goal_)==lent(goal)){
@@ -1736,6 +1739,13 @@ public:
         }
         if(buff_)return tick_buff(io);
         if(pending_)return tick_pending(io);
+        // Người gọi vừa cho đi tới đây bằng chính Mover này: lệnh đi còn chờ server thì đóng xong mới ra đòn, nhật ký chỉ giữ một ý định (#396).
+        if(handed_&&(moving_||!mover_.status().busy))handed_=false;
+        if(handed_&&goal_){
+            mover_.cancel();
+            if(mover_.tick(io)==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
+            return TickResult::working;
+        }
         if(const auto r=review_fight(io))return *r;
         if(!moving_)if(const auto r=review_misses(io))return *r;
         // Đang đi tới quái: mỗi nhịp quyết định xem lại quái như client đuổi mục tiêu (KTLeaderMovingManager.cs:50-107):
@@ -1805,7 +1815,7 @@ public:
             return TickResult::working;
         }
         if(moving_==false&&!mover_.status().busy)mover_.cancel();
-        auto seen=observed_targets(res->rule,view,goal_->elite,goal_->special);
+        auto seen=observed_targets(res->rule,view,goal_->elite,goal_->special,lent(*goal_));
         if(!seen){block("alive role or learned skill list not observed");return TickResult::working;}
         keep_area(*res,*seen,io);
         keep_actor(seen->monsters);

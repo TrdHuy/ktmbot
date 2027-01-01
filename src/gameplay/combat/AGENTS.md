@@ -379,6 +379,12 @@ Tiêu chí xong: `tests/area_test.cpp` (CTest `module_gameplay_combat_area`), da
 - Server đưa bot sang map khác lúc đang chờ kết quả đòn: đóng ý định `indeterminate` rồi `rejected` (`outcome=unknown`), ghi `main-hunt=MOVED`, đánh tiếp được. Không
   gửi lại đòn, không tính vào `hunt_reject_limit`. Mục tiêu không có `areas` vẫn theo luật cũ.
 
+- Quái loại 5, 6, 8 (chữ đỏ, AI luôn chạy, đứng yên) là quái thường của phụ bản: đánh kể cả khi không `special`, và không né như trùm. Ca thật QA 175, 01/01/2027 18:34: năm bot
+  đứng cạnh Bích Lân Xà (4122, loại 5) trong Bách Man Sơn mà không ra đòn nào (KiemTheMobile#396).
+
+- Người gọi vừa đi tới chỗ đánh bằng chính Mover đó, lệnh đi còn chờ server: Hunter dừng Mover và chờ nó đóng xong mới ra đòn. Nhật ký chỉ giữ một ý định, ra
+  đòn ngay thì bị từ chối và bot dừng hẳn. Ca thật QA 175, 01/01/2027 18:44: `ktt1c1a66f` đăng nhập lại giữa Bách Man Sơn (KiemTheMobile#396).
+
 `boss_rate()` (`boss_meter.hpp`): máu mỗi giây do riêng bot gây ra, đọc từ 45014 có nguồn là bot.
 
 - Quái được tính: `MonsterSpawn::ordinary` sai ở map đang đứng, hoặc quái loại 3 tới 5 (trường 17 của `MonsterData`: trùm, hải tặc, chữ đỏ) của mục tiêu có `areas`. Quái ải
