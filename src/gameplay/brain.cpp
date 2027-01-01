@@ -589,7 +589,9 @@ public:
         const bool resting=(activity_.empty()||activity_==train_->id())&&invited_.empty()&&!homing_&&!appointment(io);
         help_->set_active(resting);
         if(!help_->ready(io))return {};   // đang bận thì chỉ ghi vào nhật ký là có người nhờ
-        return help_->tick(io)==TickResult::failed?std::optional(failed(*help_)):std::nullopt;
+        if(help_->tick(io)==TickResult::failed)return failed(*help_);
+        // Vừa nhận lời: dừng nhịp này. Đi luôn thì việc farm đang chờ server trả lời còn giữ nhật ký, bước đi bị từ chối và bot dừng hẳn (KiemTheMobile#468).
+        return help_->unfinished(io)?std::optional(TickResult::working):std::nullopt;
     }
     Activity* running()const{return activity_by_id(activity_);}
     // Hết việc thì farm: chỉ khi code đã bật và khóa activity_train bật.
