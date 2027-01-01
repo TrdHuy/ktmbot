@@ -19,10 +19,12 @@ struct Activity {
 // KiemTheMobile#389: you_long (Du Long Các) chơi được qua activities::make_you_long; bật bằng khóa activity_you_long.
 // KiemTheMobile#392: mi_jing (Bí Cảnh) chơi được qua activities::make_mi_jing; bật bằng khóa activity_mi_jing.
 // KiemTheMobile#394: bai_hu_tang (Bạch Hổ Đường) chơi được qua activities::make_bai_hu_tang; bật bằng khóa activity_bai_hu_tang.
+// KiemTheMobile#395: family_fuben (Vượt ải gia tộc) chơi được qua activities::make_family_fuben; bật bằng khóa activity_family_fuben.
 inline constexpr std::array activities{
     Activity{"main_quest",true},Activity{"army",true},Activity{"pirate",true},Activity{"firm",false},
     Activity{"bai_hu_tang",true},Activity{"military_camp",false},Activity{"xoyo",true},Activity{"song_jin",true},
-    Activity{"you_long",true},Activity{"mi_jing",true},Activity{"emperor_tomb",true},Activity{"faction_battle",true},Activity{"lantern",true}};
+    Activity{"you_long",true},Activity{"mi_jing",true},Activity{"emperor_tomb",true},Activity{"faction_battle",true},Activity{"lantern",true},
+    Activity{"family_fuben",false}};
 // KiemTheMobile#298: hoạt động "train" (đánh quái lấy kinh nghiệm và bạc khóa) luôn đứng cuối, sau mọi hoạt động trong activity_order, nên không
 // nằm trong danh mục xếp hạng và người vận hành không kéo nó lên trên được. Bật bằng khóa activity_train; cách train ở
 // src/gameplay/activities/AGENTS.md (KiemTheMobile#331).

@@ -150,3 +150,10 @@ if(BUILD_TESTING)
   add_test(NAME module_gameplay_emperor_tomb_road_real_config COMMAND ktmbot-gameplay-emperor-tomb-road-real-config-test ${KTMBOT_SERVER_CONFIG})
   set_tests_properties(module_gameplay_emperor_tomb_road_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+# Tiêu chí xong của contract Vượt ải gia tộc (KiemTheMobile#395, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_FAMILY_FUBEN_CRITERIA)
+  add_executable(ktmbot-gameplay-family-fuben-criteria-test tests/family_fuben_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-family-fuben-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_family_fuben_criteria COMMAND ktmbot-gameplay-family-fuben-criteria-test)
+endif()

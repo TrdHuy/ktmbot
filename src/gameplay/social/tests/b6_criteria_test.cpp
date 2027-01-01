@@ -28,8 +28,9 @@ static s::Schema b6_schema(){
                      {"team_member_changed",{{"int","int","int","int","int","int","int","text"},{}}},
                      {"team_member_attributes",{{"int","int","int","int","int","int","int","int"},{}}},
                      {"family_info",{{"int","text","text","int","text","int","int","text"},{}}},
-                     {"family_member",{{"int","int","text"},{}}},
-                     {"family",{{"int","text","int","int","text","text","*family_member"},{}}},
+                     {"family_member",{{"int","text","int","int"},{}}},
+                     {"request_join",{{"int","int","text"},{}}},
+                     {"family",{{"int","text","int","int","text","text","*family_member","-","*request_join"},{}}},
                      {"guild_infomation",{{"int","text"},{}}},
                      {"sprite_chat",{{"text","text","text","int"},{}}}};
     ktmcore::session::install_world_layouts(schema);
@@ -175,11 +176,13 @@ static s::Frame families(const s::Schema& schema,std::initializer_list<std::pair
     check(bool(body),"dựng families");
     return {50085,std::move(*body)};
 }
-static s::Frame family_roster(const s::Schema& schema,I family){
-    s::List members{s::Value{s::Object{{1,{I(17)}},{2,{I(0)}},{3,{std::string("A")}}}},
-                    s::Value{s::Object{{1,{I(40)}},{2,{I(1)}},{3,{std::string("Lao")}}}}};
+static s::Frame family_roster(const s::Schema& schema,I family,std::initializer_list<std::pair<I,std::string>> applicants={}){
+    s::List members{s::Value{s::Object{{1,{I(17)}},{2,{std::string("A")}},{4,{I(0)}}}},
+                    s::Value{s::Object{{1,{I(40)}},{2,{std::string("Lao")}},{4,{I(1)}}}}};
+    s::List asking;   // RequestJoin: 2 RoleID, 3 RoleName
+    for(const auto& [role,name]:applicants)asking.push_back(s::Value{s::Object{{1,{role}},{2,{role}},{3,{name}}}});
     auto body=s::encode_message(schema,"family",s::Object{{1,{family}},{2,{std::string("ThienHa")}},{3,{I(40)}},
-        {4,{I(0)}},{5,{std::string()}},{6,{std::string()}},{7,{members}}});
+        {4,{I(0)}},{5,{std::string()}},{6,{std::string()}},{7,{members}},{9,{asking}}});
     check(bool(body),"dựng family");
     return {50092,std::move(*body)};
 }
@@ -532,9 +535,88 @@ static void clan_cases(){
     }
 }
 
+#ifdef KTMBOT_FAMILY_FUBEN_CRITERIA
+// KiemTheMobile#395: lập gia tộc và duyệt đơn (AGENTS.md mục "Gia tộc và bang hội").
+static void found_cases(){
+    auto data=std::make_shared<Data>();
+    const std::string found=R"({"family_mode":"found","family_name":["ThienHa"],"family_member":["B","C"],"social_retry_ms":20000,"reply_ms":5000})";
+    const s::Object ready{{4,{I(3)}},{5,{I(30)}}};
+    {   // Mặc định là found mà chưa có tên: như cũ, không gửi gì.
+        Rig r(ready);auto k=so::make_clan(data);k->set_behavior_config(cfg());
+        for(int i=0;i<10;++i)check(r.tick(*k)==c::TickResult::idle,"chưa có family_name: idle");
+        check(r.sent.empty()&&cfg()->choice("family_mode")=="found","chưa có family_name: không gửi gì");
+    }
+    {   // Chưa có gia tộc tên đó: lập, có ý định trước khi gửi.
+        Rig r(ready);auto k=so::make_clan(data);k->set_behavior_config(cfg(found));
+        r.tick(*k);r.deliver({k.get()},families(r.schema,{{78,"Khac"}}));r.tick(*k);
+        check(r.count(50082)==1&&r.body(50082)=="17:ThienHa"&&r.count(50083)==0&&r.phases("start")==1,"lập gia tộc 50082 \"roleID:tên\"");
+        r.deliver({k.get()},text(50082,"0"));r.tick(*k);
+        check(r.phases("confirmed")==1&&r.logged("family=CREATE name=ThienHa")&&r.unsaved==0,"server nhận: confirmed");
+    }
+    {   // Người khác vừa lập trước: server trả -1 kèm dấu nháy, bot xin lại danh sách rồi gửi đơn.
+        Rig r(ready);auto k=so::make_clan(data);k->set_behavior_config(cfg(found));
+        r.tick(*k);r.deliver({k.get()},families(r.schema,{}));r.tick(*k);
+        r.deliver({k.get()},text(50082,"-1'"));
+        for(int i=0;i<3;++i)r.tick(*k);
+        check(r.phases("rejected")==1&&r.count(50085)==2,"tên đã có: xin lại danh sách ngay");
+        r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));r.tick(*k);
+        check(r.count(50083)==1&&r.body(50083)=="17:77"&&r.count(50082)==1,"rồi xin vào, không lập nữa");
+    }
+    {   // Server từ chối vì lý do khác: không thử lại dồn dập.
+        Rig r(ready);auto k=so::make_clan(data);k->set_behavior_config(cfg(found));
+        r.tick(*k);r.deliver({k.get()},families(r.schema,{}));r.tick(*k);r.deliver({k.get()},text(50082,"-500"));
+        for(int i=0;i<5;++i){r.tick(*k,21000);r.deliver({k.get()},families(r.schema,{}));}
+        check(r.count(50082)==1&&r.logged("family=SKIP reason=create-refused reply=-500"),"bị từ chối: chờ lâu mới thử lại");
+    }
+    {   // Chưa đủ cấp, chưa vào phái, hoặc chỉ là join: không lập.
+        const std::pair<s::Object,std::string> cases[]={{{{4,{I(3)}},{5,{I(29)}}},found},{{{4,{I(0)}},{5,{I(30)}}},found},
+            {ready,R"({"family_mode":"join","family_name":["ThienHa"],"social_retry_ms":20000})"}};
+        for(const auto& [role,patch]:cases){
+            Rig r(role);auto k=so::make_clan(data);k->set_behavior_config(cfg(patch));
+            r.tick(*k);r.deliver({k.get()},families(r.schema,{}));for(int i=0;i<3;++i)r.tick(*k);
+            check(r.count(50082)==0,"không đủ điều kiện hoặc không được phép: không lập");
+        }
+    }
+    {   // Tộc trưởng duyệt đúng người có tên, mỗi lúc một đơn; đơn của người lạ để nguyên, không từ chối.
+        Rig r(s::Object{{8,{I(77)}},{39,{I(1)}}});auto k=so::make_clan(data);k->set_behavior_config(cfg(found));
+        r.tick(*k);r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));r.tick(*k);
+        check(r.count(50092)==1&&r.body(50092)=="77","mở bảng gia tộc");
+        r.deliver({k.get()},family_roster(r.schema,77,{{60,"La"},{61,"B"},{62,"C"}}));r.tick(*k);
+        check(r.count(50090)==1&&r.body(50090)=="61:1:77","đồng ý cho B: \"roleID:1:familyID\"");
+        r.deliver({k.get()},text(50090,"200:61:B:3:0:30:0:0"));r.tick(*k);r.tick(*k);
+        check(r.count(50090)==2&&r.body(50090)=="62:1:77"&&r.logged("family=ADMIT role=61"),"rồi tới C");
+        r.deliver({k.get()},text(50090,"200:62:C:3:0:30:0:0"));
+        for(int i=0;i<20;++i)r.tick(*k,60000);
+        check(r.count(50090)==2&&r.count(50092)==1&&r.unsaved==0,"ai được phép cũng đã vào: thôi hỏi bảng gia tộc");
+    }
+    {   // Chưa thấy đơn thì hỏi lại bảng, nhưng thưa. Đơn hết hạn không ai trả lời thì đóng rejected.
+        Rig r(s::Object{{8,{I(77)}},{39,{I(1)}}});auto k=so::make_clan(data);k->set_behavior_config(cfg(found));
+        r.tick(*k);r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));r.tick(*k);
+        r.deliver({k.get()},family_roster(r.schema,77));
+        for(int i=0;i<10;++i)r.tick(*k,20000);
+        check(r.count(50092)==1,"chưa đủ 5 phút: không hỏi lại");
+        r.tick(*k,150000);r.tick(*k);
+        check(r.count(50092)==2,"quá 5 phút: hỏi lại");
+        r.deliver({k.get()},family_roster(r.schema,77,{{61,"B"}}));r.tick(*k);r.tick(*k,6000);
+        check(r.count(50090)==1&&r.phases("rejected")==1&&r.unsaved==0,"server im lặng: rejected");
+    }
+    {   // Thành viên thường, hoặc chưa ghi tên ai: không mở bảng, không duyệt.
+        const std::pair<s::Object,std::string> cases[]={{{{8,{I(77)}}},found},{{{8,{I(77)}},{39,{I(1)}}},R"({"family_mode":"found","family_name":["ThienHa"]})"}};
+        for(const auto& [role,patch]:cases){
+            Rig r(role);auto k=so::make_clan(data);k->set_behavior_config(cfg(patch));
+            r.tick(*k);r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));for(int i=0;i<5;++i)r.tick(*k);
+            check(r.count(50092)==0&&r.count(50090)==0,"không duyệt");
+        }
+    }
+}
+#endif
+
 int main(){try{
     party_cases();
     follow_cases();
     clan_cases();
+#ifdef KTMBOT_FAMILY_FUBEN_CRITERIA
+    found_cases();
+#endif
     std::cout<<"gameplay-social-b6-criteria=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-social-b6-criteria=FAIL "<<e.what()<<"\n";return 1;}}

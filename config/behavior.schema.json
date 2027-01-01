@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 31,
+  "x-version": 32,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -48,6 +48,8 @@
      "message": "xoyo_party_every_ms phải lớn hơn hai lần xoyo_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
     {"left": "mi_jing_party_every_ms", "op": ">", "right": "mi_jing_party_wait_ms", "factor": 2,
      "message": "mi_jing_party_every_ms phải lớn hơn hai lần mi_jing_party_wait_ms, nếu không bot chờ đội mà không làm việc khác"},
+    {"left": "family_fuben_party_every_ms", "op": ">", "right": "family_fuben_party_wait_ms", "factor": 2,
+     "message": "family_fuben_party_every_ms phải lớn hơn hai lần family_fuben_party_wait_ms, nếu không bot chờ người mà không làm việc khác"},
     {"left": "hunt_max_kill_ms", "op": ">=", "right": "hunt_probe_ms", "factor": 2,
      "message": "hunt_max_kill_ms phải ít nhất bằng hai lần hunt_probe_ms, nếu không bot chưa đo xong đã hết giờ"}
   ],
@@ -56,9 +58,9 @@
       "type": "array", "x-group": "hoat_dong", "x-kind": "behavior", "x-ordered": true,
       "x-label": "Thứ tự ưu tiên hoạt động",
       "description": "Hoạt động đứng trước được chọn trước khi cùng sẵn sàng. Hoạt động không có trong danh sách xếp sau, theo thứ tự của danh mục hoạt động trong code (libs/gametypes/src/contract/activity.hpp).",
-      "items": {"type": "string", "enum": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb", "faction_battle", "lantern"]},
-      "x-enum-labels": {"main_quest": "Nhiệm vụ chính tuyến", "army": "Nghĩa Quân", "pirate": "Truy nã Hải Tặc", "firm": "Thương Hội", "bai_hu_tang": "Bạch Hổ Đường", "military_camp": "Quân Doanh", "xoyo": "Tiêu Dao Cốc", "song_jin": "Tống Kim", "you_long": "Du Long Các", "mi_jing": "Bí Cảnh", "emperor_tomb": "Tần Lăng", "faction_battle": "Thi đấu môn phái", "lantern": "Đoán hoa đăng"},
-      "uniqueItems": true, "minItems": 1, "maxItems": 13
+      "items": {"type": "string", "enum": ["main_quest", "army", "pirate", "firm", "bai_hu_tang", "military_camp", "xoyo", "song_jin", "you_long", "mi_jing", "emperor_tomb", "faction_battle", "lantern", "family_fuben"]},
+      "x-enum-labels": {"main_quest": "Nhiệm vụ chính tuyến", "army": "Nghĩa Quân", "pirate": "Truy nã Hải Tặc", "firm": "Thương Hội", "bai_hu_tang": "Bạch Hổ Đường", "military_camp": "Quân Doanh", "xoyo": "Tiêu Dao Cốc", "song_jin": "Tống Kim", "you_long": "Du Long Các", "mi_jing": "Bí Cảnh", "emperor_tomb": "Tần Lăng", "faction_battle": "Thi đấu môn phái", "lantern": "Đoán hoa đăng", "family_fuben": "Vượt ải gia tộc"},
+      "uniqueItems": true, "minItems": 1, "maxItems": 14
     },
     "activity_main_quest": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
@@ -300,6 +302,41 @@
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 0, "maximum": 1440, "x-unit": "phút",
       "x-label": "Tần Lăng: mỗi ngày mấy phút",
       "description": "0 là dùng hết thời gian server cho. Số lớn hơn thời gian server cho thì cũng chỉ được bằng đó. Quái ở đây máu gấp nhiều lần quái ngoài map mà kinh nghiệm một con tính như nhau, nên muốn lên cấp nhanh thì đặt ít đi."
+    },
+    "activity_family_fuben": {
+      "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
+      "x-label": "Đi Vượt ải gia tộc",
+      "description": "Bật thì tới giờ hẹn bot tới Mã Xuyên Sơn, đợi đủ 5 người cùng gia tộc; ai là tộc trưởng thì bấm mở. Vào rồi cả nhóm hạ lần lượt các trùm, nhặt Đồng Tiền Cổ rơi cho mình rồi ra bằng cổng. Không tốn gì; server cho 2 lượt mỗi tuần. Cần có gia tộc: xem nhóm Gia tộc và bang hội. Tắt giữa lượt thì bot đánh hết lượt đó."
+    },
+    "family_fuben_max_level": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 0, "maximum": 200, "x-unit": "cấp",
+      "x-label": "Vượt ải gia tộc: đi tới cấp nào",
+      "description": "Trên cấp này thì bot bỏ qua. Từ cấp 100, server chỉ cho 1 kinh nghiệm mỗi trùm. Server có rơi Đồng Tiền Cổ mà muốn bot cấp cao đi góp tiền thì đặt 0, là không giới hạn."
+    },
+    "family_fuben_kill_ms": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Vượt ải gia tộc: hạ một trùm lâu nhất bao lâu",
+      "description": "Tính cho 5 người có sức như mình. Lâu hơn thì không đi. Không dùng hunt_max_kill_ms vì ở đây có 2 giờ mà chỉ có hai trùm. 600000 là 10 phút: mỗi bot cần khoảng 200 máu mỗi giây với trùm 600.000 máu."
+    },
+    "family_fuben_stronger_percent": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 5, "maximum": 500, "x-unit": "%",
+      "x-label": "Vượt ải gia tộc: mạnh hơn bao nhiêu thì đi lại sớm",
+      "description": "Thua thì bot nghỉ tới ngày hôm sau. Sức đánh cao hơn lần thua chừng này phần trăm thì đi lại ngay trong ngày. Vẫn phải còn lượt trong tuần."
+    },
+    "family_fuben_party_every_ms": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 600000, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Vượt ải gia tộc: bao lâu hẹn nhau một lần",
+      "description": "Mọi bot cùng máy tới cùng lúc mà không cần báo nhau, như xoyo_party_every_ms. Hết lượt trong tuần thì bỏ qua giờ hẹn."
+    },
+    "family_fuben_party_offset_ms": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 0, "maximum": 86400000, "x-unit": "ms",
+      "x-label": "Vượt ải gia tộc: lệch bao lâu trong mỗi nhịp hẹn",
+      "description": "Mốc tính theo giờ UTC. 3000000 là 50 phút: với nhịp 4 giờ thì hẹn lúc 03:50, 07:50, 11:50, 15:50, 19:50, 23:50 giờ Việt Nam, xen giữa các giờ hẹn Bí Cảnh."
+    },
+    "family_fuben_party_wait_ms": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Vượt ải gia tộc: chờ đủ người bao lâu",
+      "description": "Từ mốc hẹn, bot đợi hết khoảng này rồi tộc trưởng mới mở, để ai ở xa cũng kịp: lượt của gia tộc cũng chỉ có 2 mỗi tuần. Hết giờ mà chưa đủ 5 người, hoặc không thấy tộc trưởng, thì về làm việc khác."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",
@@ -971,17 +1008,24 @@
       "description": "Mời vào đội không thấy người đó vào, xin vào gia tộc chưa được duyệt, không tìm thấy gia tộc hay không có đường tới đội trưởng thì chờ khoảng này mới thử lại. Mỗi lời mời hiện thông báo cho người nhận nên không mời dày."
     },
     "family_mode": {
-      "type": "string", "x-group": "gia_toc_bang", "x-kind": "behavior", "enum": ["off", "join", "leave"],
-      "x-enum-labels": {"off": "Không làm gì với gia tộc", "join": "Xin vào gia tộc family_name", "leave": "Rời gia tộc đang ở"},
+      "type": "string", "x-group": "gia_toc_bang", "x-kind": "behavior", "enum": ["off", "found", "join", "leave"],
+      "x-enum-labels": {"off": "Không làm gì với gia tộc", "found": "Lập gia tộc family_name, có rồi thì xin vào", "join": "Xin vào gia tộc family_name", "leave": "Rời gia tộc đang ở"},
       "x-label": "Gia tộc",
-      "description": "join: chưa có gia tộc thì tìm family_name trong danh sách gia tộc của server và gửi đơn xin vào, chờ tộc trưởng hoặc tộc phó duyệt; đang ở gia tộc khác thì không tự rời. leave: rời gia tộc (cũng rời bang của gia tộc); tộc trưởng không tự rời. Không tạo hay giải tán gia tộc."
+      "description": "join: chưa có gia tộc thì tìm family_name trong danh sách gia tộc của server và gửi đơn xin vào, chờ tộc trưởng hoặc tộc phó duyệt; đang ở gia tộc khác thì không tự rời. found: như join, và khi server chưa có gia tộc tên đó thì tự lập (cấp 30, đã vào phái, tốn 1 bạc). Ở cả hai, bot là tộc trưởng hoặc tộc phó thì duyệt đơn của người có tên trong family_member. leave: rời gia tộc (cũng rời bang của gia tộc); tộc trưởng không tự rời. Không bao giờ giải tán gia tộc hay đuổi người."
     },
     "family_name": {
       "type": "array", "x-group": "gia_toc_bang", "x-kind": "behavior",
       "x-label": "Tên gia tộc",
-      "description": "Gia tộc muốn vào khi family_mode = join. Bot tra mã gia tộc theo tên lúc chạy. Rỗng là chưa chọn.",
+      "description": "Gia tộc muốn vào hoặc lập. Bot tra mã gia tộc theo tên lúc chạy. Để lập thì tên dài 6 tới 18 ký tự, chỉ chữ và số. Rỗng là chưa chọn, bot không làm gì. Các bot muốn đi Vượt ải chung phải đặt cùng một tên.",
       "items": {"type": "string", "pattern": "^[^\\s,:]{1,64}$"},
       "uniqueItems": true, "minItems": 0, "maxItems": 1
+    },
+    "family_member": {
+      "type": "array", "x-group": "gia_toc_bang", "x-kind": "behavior",
+      "x-label": "Duyệt đơn xin vào của ai",
+      "description": "Tên nhân vật được bot tộc trưởng hoặc tộc phó cho vào gia tộc. Đơn của người khác thì để đó, không từ chối. Rỗng là không duyệt ai. Tối đa 29 vì gia tộc tối đa 30 người.",
+      "items": {"type": "string", "pattern": "^[^\\s,:]{1,64}$"},
+      "uniqueItems": true, "minItems": 0, "maxItems": 29
     },
     "guild_mode": {
       "type": "string", "x-group": "gia_toc_bang", "x-kind": "behavior", "enum": ["off", "accept", "leave"],

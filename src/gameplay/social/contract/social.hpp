@@ -54,8 +54,9 @@
     [[nodiscard]] std::unique_ptr<Squad> make_squad(std::shared_ptr<const ktmbot::contracts::GameData> data);
 
     // ----- Gia tộc và bang hội (contract B6) -----
-    // Đọc family_mode, family_name, guild_mode, guild_name, social_retry_ms, reply_ms từ config hành vi ở mỗi nhịp.
-    // Hai khóa *_mode = off thì tick trả idle, không gửi gì. Không bao giờ gửi tạo (50082, 50100), giải tán (50086,
-    // 50112) hay thao tác quản lý (đuổi, đổi chức, duyệt đơn). Luồng chi tiết: AGENTS.md mục "Gia tộc và bang hội".
+    // Đọc family_mode, family_name, family_member, guild_mode, guild_name, social_retry_ms, reply_ms từ config hành vi ở mỗi nhịp.
+    // Hai khóa *_mode = off thì tick trả idle, không gửi gì. KiemTheMobile#395 cho phép hai việc trước đây bị cấm: lập gia tộc (50082) chỉ khi
+    // family_mode = found, và đồng ý đơn xin vào (50090) chỉ với người có tên trong family_member. Vẫn không bao giờ gửi: tạo bang (50100), giải
+    // tán (50086, 50112), đuổi, đổi chức, từ chối đơn. Luồng chi tiết: AGENTS.md mục "Gia tộc và bang hội".
     [[nodiscard]] std::unique_ptr<Capability> make_clan(std::shared_ptr<const ktmbot::contracts::GameData> data);
     } // namespace ktmbot::gameplay::social

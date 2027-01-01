@@ -241,6 +241,12 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với D
 hoạt động khác, không cho Outfitter lượt, từ chối đi mua. Hoạt động khác có `meeting(io)` thì gọi `set_active(false)`: nó đi ra ngay, giờ chưa dùng để đi sau. Map này không phải phụ bản theo
 `MapSetting.xml`, nên phải nhận ra bằng hoạt động, không bằng map. `judge_intent`: `emperor_tomb.talk`, `emperor_tomb.choose`, `emperor_tomb.map`, `emperor_tomb.revive` hết hiệu lực cùng phiên.
 
+## Vượt ải gia tộc (contract KiemTheMobile#395)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162; đang trong phó bản thì không chọn hoạt động
+khác, không cho Outfitter lượt, từ chối đi mua; Sống sót, nhặt đồ vẫn được chen. `judge_intent`: `family_fuben.talk`, `family_fuben.choose`, `family_fuben.map`, `family_fuben.revive` hết
+hiệu lực cùng phiên.
+
 ## Bạch Hổ Đường (contract KiemTheMobile#394)
 
 Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162 của trận; đang trong trận thì không chọn hoạt động khác, không cho
