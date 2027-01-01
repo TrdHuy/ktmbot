@@ -43,6 +43,8 @@
   "bai_hu_tang_stronger_percent": 20,
   "activity_song_jin": true,
   "song_jin_per_day": 1,
+  "song_jin_loot": true,
+  "firm_song_jin": true,
   "activity_lantern": true,
   "lantern_random_answer": false,
   "activity_faction_battle": true,

@@ -34,7 +34,9 @@ static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorF
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 37);
+static_assert(kBehaviorSchemaVersion == 38);
+// KiemTheMobile#466: việc Thương Hội trong Tống Kim là interface; phép đánh, lần nhặt cũ không đổi nghĩa.
+static_assert(std::is_abstract_v<ktmbot::gameplay::BattleErrand> && ktmbot::gameplay::BattleWant{}.npc == 0 && ktmbot::gameplay::BattleWant{}.missing == 0);
 // Contract thú cưỡi (KiemTheMobile#287): Rider là interface; món không phải ngựa có ride_speed 0; Mover, Hunter giả cũ vẫn dựng được.
 static_assert(std::is_abstract_v<ktmbot::gameplay::Rider> && std::is_base_of_v<Capability, ktmbot::gameplay::Rider>);
 static_assert(ItemDef{}.ride_speed == 0);

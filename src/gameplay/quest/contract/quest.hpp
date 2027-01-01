@@ -22,7 +22,9 @@
                    // Hội dùng. Để trống thì coi như không hoạt động nào cho.
                    std::function<std::string(int item, const GameIo&)> source = {};
                    // KiemTheMobile#468: nhờ giúp qua chat; chỉ Thương Hội dùng. nullptr thì gặp việc quá sức là hủy như trước.
-                   HelpDesk* desk = nullptr; };
+                   HelpDesk* desk = nullptr;
+                   // KiemTheMobile#466: trận còn đi được để làm nhiệm vụ này (Activity::battles), rỗng là không. Bộ não nối; chỉ Thương Hội dùng. Để trống thì coi như không có.
+                   std::function<std::string(const contracts::QuestDef&, const GameIo&)> battle = {}; };
     [[nodiscard]] std::unique_ptr<Activity> make_main_quest(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                             Ports ports);
     // TaskType nào đã có handler. Test độ phủ dùng hàm này với toàn bộ chính tuyến trong GameData.

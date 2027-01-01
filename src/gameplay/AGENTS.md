@@ -244,6 +244,15 @@ Luật ở `quest/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của b
 - `OutfitSignals::bag_slots` là số lớn nhất trong `bag_slots()` của các hoạt động trong `ranked_`.
 - `judge_intent`: `firm.talk`, `firm.accept`, `firm.turnin`, `firm.cancel` như của Nghĩa Quân.
 
+## Thương Hội trong Tống Kim (contract KiemTheMobile#466)
+
+Luật ở `quest/AGENTS.md` và `activities/AGENTS.md`, mục "Tống Kim". Chưa cài đặt. Phần của bộ não:
+
+- `quest::Ports::battle`: hỏi `battles` của các hoạt động trong `ranked_`, trả câu đầu tiên khác rỗng.
+- Dựng Thương Hội trước Tống Kim; `SongJinPorts::errand` là `errand()` của Thương Hội, `SongJinPorts::looter` là Looter duy nhất của bộ não. Hoạt động nào tắt thì coi như nullptr.
+- Trong trận vẫn không tự tick Looter; Tống Kim tick. Gói server vẫn chuyển cho Thương Hội và Looter như thường. `GoodsGap` vẫn áp dụng cho lần nhặt.
+- Ý định `firm.talk`, `firm.accept`, `firm.turnin` mở trong trận xét như trong thành.
+
 ## Nhờ giúp, đi giúp qua chat (contract KiemTheMobile#468)
 
 Luật ở `social/AGENTS.md`, `activities/AGENTS.md`, `quest/AGENTS.md`, các mục cùng tên. Phần của bộ não:

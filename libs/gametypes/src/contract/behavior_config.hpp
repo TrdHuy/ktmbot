@@ -55,7 +55,8 @@ namespace ktmbot::contracts {
 // 35: Tranh đoạt lãnh thổ (activity_guild_war, activity_order có thêm guild_war; KiemTheMobile#398).
 // 36: rao tìm tổ đội (party_shout, party_shout_again_ms, party_seats_kept, party_hold_ms; KiemTheMobile#467).
 // 37: nhờ giúp, đi giúp qua chat (help_ask, help_wait_ms, help_go, help_people, help_max_hops, help_max_ms, help_per_person_hour; KiemTheMobile#468).
-inline constexpr int kBehaviorSchemaVersion = 37;
+// 38: Thương Hội trong Tống Kim (song_jin_loot, firm_song_jin; KiemTheMobile#466).
+inline constexpr int kBehaviorSchemaVersion = 38;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false

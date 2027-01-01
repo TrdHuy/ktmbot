@@ -507,8 +507,8 @@ với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; t
 
 Đã cài đặt ở `song_jin.cpp`. Hoạt động id `song_jin`, mặc định bật (`activity_song_jin`). Luật đánh người ở `combat/AGENTS.md`, mục "Đánh người". Cách chơi và số liệu server ở ticket.
 
-**Server đang thiếu cửa cho cấp dưới 90:** hội thoại của Triệu Nguyên Tịnh và Hoàn Nhan Long Húc chỉ còn đưa ra bậc trung. Bot chỉ bấm lựa chọn có trong hội thoại, nên bot cấp 57–60 chưa đi được, lý do
-"server không có chỗ báo danh cho cấp này". Server mở lại lựa chọn 1 ở hai NPC là bot tự đi được, không phải sửa bot.
+**Cửa cho cấp dưới 90:** dữ liệu server cũ không đưa ra lựa chọn bậc sơ; khi đó lý do là "server không có chỗ báo danh cho cấp này". Bản Extension #42 đã có lựa chọn 1 ở cả hai NPC. Bot đọc từ
+script nên không phải sửa.
 
 ### Khi nào đi
 
@@ -544,10 +544,55 @@ với cổng giả: công tắc tắt thì `meeting` sai và không gửi gì; t
 
 Log: `song-jin=SKIP reason=` (khi lý do đổi), `song-jin=REGISTER camp= tier=`, `song-jin=REFUSED camp= text=`, `song-jin=ENTER camp= round=`, `song-jin=PHASE`, `song-jin=GUARD monster=`, `song-jin=SCORE`, `song-jin=AWARD score=`, `song-jin=LEAVE reason=`.
 
+### Việc Thương Hội và nhặt đồ trong trận (contract KiemTheMobile#466)
+
+Chưa cài đặt. `SongJinPorts::errand` là nullptr thì không làm việc Thương Hội; `SongJinPorts::looter` là nullptr thì không nhặt. Luật giữ hay hủy nhiệm vụ ở `quest/AGENTS.md`, mục "Nhiệm vụ làm trong
+Tống Kim".
+
+**Còn đi được không** (`battles(quest, io)`): `song_jin_chance` có giá trị, bậc của cấp mình có cửa, đã vào phái, và một trong hai:
+
+- nhiệm vụ phải giao trong trận (`finish_map` dương): NPC trả có chỗ đứng ở map của bậc đó;
+- món phải nộp: `song_jin_drops` đúng, `song_jin_loot` và `loot` đều bật, và quái đó chưa bị coi là quá sức.
+
+Không đi thêm trận vì Thương Hội: vẫn tối đa `song_jin_per_day`.
+
+**Vào trận:** đang thiếu lệnh bài thì túi phải trống `kSongJinBagSlots` ô cộng một ô cho mỗi cái còn thiếu.
+
+**Giao ở giữa bản đồ** (`want().npc` khác 0). Ở khu chuẩn bị chưa ra được, nên bắt đầu khi trận mở. Ra cổng rồi thì mỗi nhịp hỏi `song_jin_move`:
+
+- `errand`: thôi giao phép đánh, đi bằng `Mover` tới NPC gần nhất có mã đó trên map trận. Quái chặn đường thì bỏ qua, đi tiếp. Tới nơi thì gọi `visit` mỗi nhịp tới khi khác `working`.
+- `fight`: đánh như thường và chờ. `waited_ms` chỉ tính lúc `song_jin_move` bắt hoãn.
+- Ngã thì sống lại, ra cổng và thử lại. Không giới hạn số lần: trong Tống Kim ngã không mất gì.
+- Không có đường tới, hoặc `visit` trả `idle`: thôi tới hết trận, đánh như thường.
+- Xong thì đánh trận như thường. Sau đó đủ lệnh bài thì lại có `want().npc`; việc này trả trong thành cũng được nên chỉ đi khi đường vắng.
+
+**Kiếm lệnh bài** (`want().missing` lớn hơn 0). Thứ tự việc trong trận không đổi: điểm chưa đủ nhận thưởng mà tướng phe mình đã ra thì vẫn giữ tướng trước, người phe kia vẫn đánh trước quái.
+
+- Lúc chọn chỗ đánh quái thì dùng `song_jin_post` với `wanted` là các quái rơi món đó. `DuelGoal::prefer` cũng là các mã đó.
+- **Quái quá sức** (khoảng 890.000 máu): vẫn theo luật "Bỏ mục tiêu quá sức" của Duelist, không đánh quá `hunt_max_kill_ms`. Cộng `Duelist::tally` của các mã đó mà `song_jin_beyond` đúng thì trong trận này
+  thôi ưu tiên, và `battles` trả rỗng cho món đó tới khi bot lên cấp hoặc sang tuần mới. Khi đó Thương Hội hủy nhiệm vụ.
+- Đồng đội hạ được mà món rơi cho đội mình thì vẫn nhặt.
+- Trận không ra lệnh bài nào mà quái vừa sức: giữ nhiệm vụ, trận sau đi tiếp.
+
+**Nhặt đồ** (`song_jin_loot` và `loot` cùng bật): bộ não không tick Looter trong trận, hoạt động này tự tick.
+
+- Chọn trong `Looter::ours` những món mà `song_jin_take` đúng. Món còn thiếu trước, rồi món gần.
+- Chỉ bắt đầu khi không đang ra đòn vào người nào. Đang đi nhặt mà có người phe kia vào `kSongJinClose` thì `stop_take` và đánh người đó.
+- Túi đầy thì bỏ món đó, đánh tiếp. Không bán, không vứt gì trong trận. Hết trận, Outfitter dọn túi như thường.
+- Hết trận thì thôi nhặt, đi nhận thưởng.
+
+Trí nhớ thêm: cấp và tuần lúc thấy quái quá sức. Bản `memory()` cũ vẫn đọc được.
+
+Log: `song-jin=ERRAND step=go|talk|done|stop waited= falls=`, `song-jin=LOOT item= need=0|1`, `song-jin=BEYOND monsters= dropped=`.
+
 ### Tiêu chí xong
 
 `tests/song_jin_criteria_test.cpp`, chạy mọi lần build. `tests/song_jin_test.cpp`, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo danh và không gói nào được gửi; hết
 trận thì `stop()` trước mọi việc khác; tắt giữa trận thì không giao phép nữa; config có cửa bậc 1 thì đọc ra cửa đó, còn lựa chọn chỉ nằm trong `OnSelection` thì không.
+
+Phần Thương Hội và nhặt đồ: `tests/song_jin_errand_criteria_test.cpp` (cờ `KTMBOT_FIRM_BATTLE_CRITERIA`, PR cài đặt bỏ cờ). PR cài đặt thêm vào `tests/song_jin_test.cpp` với cổng giả: có thư thì ra cổng xong đi
+tới NPC; có người tới gần thì quay lại đánh; ngã rồi thì đi lại; đang chờ trận bắt đầu thì không đi; không nhặt khi có người phe kia ở gần; hết trận thì thôi cả hai; khóa tắt thì không gói
+nhặt nào được gửi. Ca nạp config thật: NPC trả nhiệm vụ giao trong trận có chỗ đứng đi được ở map của mọi bậc.
 
 ### Để sau
 

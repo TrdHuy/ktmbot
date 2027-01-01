@@ -158,13 +158,18 @@ public:
 // phe kia được đánh trước công trình, kể cả người đứng ngoài leash mà cách mình không quá kSiegeGuard.
 inline constexpr std::uint64_t kDuelLeaseMs = 2000;
 inline constexpr int kSiegeGuard = 300;
-struct DuelGoal { int event = 0; int map = 0; std::uint64_t until_ms = 0; contracts::Point hold; int leash = 0; std::string why; int siege = 0; };
+// prefer (KiemTheMobile#466): mã quái nên đánh trước các quái khác đang thấy; không đổi thứ tự người trước quái, không đổi luật bỏ mục tiêu quá sức. Rỗng thì như trước.
+struct DuelGoal { int event = 0; int map = 0; std::uint64_t until_ms = 0; contracts::Point hold; int leash = 0; std::string why; int siege = 0;
+                  std::vector<int> prefer = {}; };
 class Duelist : public Capability {
 public:
     // Đánh đối phương gần nhất: người và quái phe kia. false (lý do ở status().reason): thiếu event, map, hoặc until_ms quá xa.
     virtual bool fight(const DuelGoal& goal) = 0;
     // Bỏ phép ngay, không ra đòn mới. Đòn đã gửi vẫn đóng ý định như thường.
     virtual void stop() = 0;
+    // KiemTheMobile#466: quái có mã này mà Duelist đã bỏ vì quá sức (duel=DROP), và đã hạ được, đếm từ lúc trận mở. Mỗi con đếm một lần.
+    struct Tally { int dropped = 0, killed = 0; };
+    [[nodiscard]] virtual Tally tally(int monster) const { (void)monster; return {}; }
     // Bộ não gọi ở mọi nhịp, kể cả khi mọi hoạt động tắt. true: đang ở ngoài trận mà server còn để chế độ chiến trường; Duelist lo xin về hòa
     // bình (combat::peace_due) và bộ não không cho đánh gì tới khi false.
     virtual bool settle(GameIo& io) { (void)io; return false; }
@@ -242,12 +247,20 @@ public:
     virtual void end_rest(const GameIo& io) { (void)io; }
 };
 
+// KiemTheMobile#466: nhặt đúng một món rơi đang thấy. Chỉ hoạt động đang giữ trận dùng, khi bộ não không tự tick Looter.
+struct GroundDrop { std::int64_t id = 0; int item = 0; contracts::Point at; };
 // Nhặt đồ rơi quanh bot khi an toàn.
 class Looter : public Capability {
 public:
     [[nodiscard]] virtual bool has_pending_drop() const = 0;
     // KiemTheMobile#331: số món item đã rơi cho mình (server ghi bot là chủ) từ đầu phiên, nhặt được hay không. Mỗi món rơi đếm một lần.
     [[nodiscard]] virtual int dropped(int item) const { (void)item; return 0; }
+    // KiemTheMobile#466: các món đang nằm đất mà server cho mình nhặt ngay: của mình, hoặc của đội mình đang ở (gói 147 ghi mã đội). Gần trước. Không xét khóa loot, chỗ trống,
+    // đường đi.
+    [[nodiscard]] virtual std::vector<GroundDrop> ours(const GameIo& io) const { (void)io; return {}; }
+    // Đi nhặt đúng món id; các nhịp sau tick tới khi has_pending_drop sai. false: món không còn, túi đầy, hoặc đang bận. stop_take: bỏ nếu còn đang đi; lần nhặt đã gửi thì vẫn chờ server.
+    virtual bool take(std::int64_t id) { (void)id; return false; }
+    virtual void stop_take() {}
 };
 
 // Contract hái vật. Thu thập ở điểm thu thập trên map (GameData::grow_points) tới khi túi có count món item, như client
@@ -398,6 +411,21 @@ public:
     virtual Answer answer(const std::string& who, int hops, const GameIo& io) = 0;
 };
 
+// ----- Việc Thương Hội làm trong trận Tống Kim (KiemTheMobile#466; quest/AGENTS.md, mục "Nhiệm vụ làm trong Tống Kim") -----
+// Thương Hội biết nhiệm vụ và hội thoại, Tống Kim biết trận. Tống Kim hỏi want, tự lo đường đi và lúc nào đi; tới nơi thì gọi visit ở mỗi nhịp.
+// npc: có nhiệm vụ trả được ngay ở NPC này trong trận; 0 là không. must: chỉ trong trận mới trả được (giao thư). item, missing: món còn thiếu mấy cái; 0 là không thiếu gì.
+struct BattleWant { int npc = 0; bool must = false; int item = 0; int missing = 0; };
+class BattleErrand {
+public:
+    virtual ~BattleErrand() = default;
+    [[nodiscard]] virtual BattleWant want(const GameIo& io) const = 0;
+    // Đang đứng cạnh NPC: trả, rồi nhận và làm tiếp mọi việc xong được tại chỗ. working: gọi lại ở nhịp sau, chưa được rời chỗ. done: hết việc ở đây. idle: NPC không cho, thôi tới hết
+    // trận. Không đi đâu, không bao giờ hủy nhiệm vụ.
+    virtual TickResult visit(GameIo& io) = 0;
+    // Trận đóng hoặc mình ngã: thôi chờ lần bấm đang dở.
+    virtual void leave(GameIo& io) = 0;
+};
+
 // Một hoạt động game (chính tuyến, Bạch Hổ Đường, Quân Doanh...). Sống sót không phải hoạt động.
 class Activity : public Capability {
 public:
@@ -429,6 +457,11 @@ public:
     // lý do; rỗng là không. Không xét giờ mở, giờ hẹn hay việc đang bận: những thứ đó chỉ cần chờ. Không xét công tắc activity_<id>: bộ não
     // chỉ hỏi hoạt động đang bật. Chỉ trả tên khi món đó thật sự vào túi bot.
     [[nodiscard]] virtual std::string gives(int item, const GameIo& io) const { (void)item; (void)io; return {}; }
+    // KiemTheMobile#466: còn trận nào của hoạt động này hôm nay hoặc ngày mai mà làm được nhiệm vụ quest không. Trả câu cho người đọc ("trận Tống Kim 19 giờ"); rỗng là không. Khác gives:
+    // ở đây bot chưa chắc có món, nên người hỏi không tính hạn chờ. Bộ não chỉ hỏi hoạt động đang bật.
+    [[nodiscard]] virtual std::string battles(const contracts::QuestDef& quest, const GameIo& io) const { (void)quest; (void)io; return {}; }
+    // KiemTheMobile#466: việc làm trong trận của hoạt động khác; chỉ Thương Hội có.
+    [[nodiscard]] virtual BattleErrand* errand() { return nullptr; }
     // KiemTheMobile#388: hoạt động đang phải dừng tới khi túi trống ít nhất chừng này ô; 0 là không.
     [[nodiscard]] virtual int bag_slots() const { return 0; }
 };

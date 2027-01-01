@@ -108,3 +108,10 @@ if(BUILD_TESTING AND KTMBOT_HELP_CRITERIA)
   target_link_libraries(ktmbot-gameplay-firm-help-criteria-test PRIVATE ktmbot_gameplay_quest)
   add_test(NAME module_gameplay_firm_help_criteria COMMAND ktmbot-gameplay-firm-help-criteria-test)
 endif()
+
+# Tiêu chí xong của contract Thương Hội trong Tống Kim (KiemTheMobile#466, AGENTS.md). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_FIRM_BATTLE_CRITERIA)
+  add_executable(ktmbot-gameplay-firm-battle-criteria-test tests/firm_battle_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-firm-battle-criteria-test PRIVATE ktmbot_gameplay_quest)
+  add_test(NAME module_gameplay_firm_battle_criteria COMMAND ktmbot-gameplay-firm-battle-criteria-test)
+endif()
