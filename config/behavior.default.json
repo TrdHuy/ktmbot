@@ -52,6 +52,7 @@
   "activity_family_fuben": true,
   "family_fuben_max_level": 99,
   "family_fuben_kill_ms": 600000,
+  "family_fuben_stronger_percent": 20,
   "family_fuben_party_every_ms": 14400000,
   "family_fuben_party_offset_ms": 3000000,
   "family_fuben_party_wait_ms": 600000,

@@ -270,7 +270,7 @@ void round() {
     Rig r;
     r.enter();
     const auto week = std::to_string(a::family_fuben_week(100 * kDay));
-    check(r.log.has("family_fuben=ENTER round=1") && r.act->memory() == "1 " + week + " 1 0 100 0", "vào, đếm một lượt");
+    check(r.log.has("family_fuben=ENTER round=1") && r.act->memory() == "2 " + week + " 1 100 0 -1 0", "vào, đếm một lượt");
     r.kin(4, kInside); (void)r.tick();
     const auto& goal = r.hunter.goals.back();
     check(goal.map == kInside && goal.monster == kBoss && goal.special && goal.party == 5 && goal.areas.size() == 1 && goal.areas[0].at.x == 3000, "trùm đầu, theo đội năm người");
@@ -309,8 +309,13 @@ void lost() {
         r.now += 1200000; (void)r.tick(2);
         check(r.log.has("family_fuben=LOSE why=slow") && r.hunter.goals.back().areas[0].at.x == 3000, "quá lâu: nhớ là thua, vẫn đánh tiếp vì không có đường ra");
         r.go_to(kTown); r.now = kMeet + 4 * kHour + 1000; r.event(400);
-        check(!r.ready() && r.reason() == "tuần này đã thua một lượt", "thôi tới tuần sau");
-        r.heart(100 + 7); check(r.ready(), "sang tuần đi lại");
+        check(!r.ready() && r.reason() == "hôm nay đã thua, nghỉ tới ngày mai hoặc tới khi mạnh hơn 20%", "nghỉ hết hôm nay: " + r.reason());
+        const auto kept = r.act->memory(), rate = std::to_string(I(r.hunter.usual));
+        check(kept == "2 " + std::to_string(a::family_fuben_week(100 * kDay)) + " 1 100 0 100 " + rate, "nhớ ngày và sức lúc thua: " + kept);
+        Rig again; check(again.with([&](c::GameIo& io) { return again.act->recall(kept, io); }) && !again.ready(), "khởi động lại vẫn nghỉ");
+        again.heart(101); check(again.ready(), "hôm sau đi lại");
+        r.hunter.usual *= 1.19; check(!r.ready(), "mạnh hơn chưa đủ");
+        r.hunter.usual *= 1.02; check(r.ready(), "mạnh hơn 20%: đi lại trong ngày");
     }
     {
         Rig r; r.enter();
@@ -344,6 +349,11 @@ void restart() {
     told("1 " + week + " 1 1 100 0", true, false);
     told("1 " + week + " 0 0 100 2", true, false);
     told("1 1 2 1 5 2", true, true);
+    told("1 " + week + " 1 1 99 0", true, true);   // bản 1, thua hôm trước
+    told("2 " + week + " 1 100 0 -1 0", true, true);
+    told("2 " + week + " 1 100 0 100 1000000", true, false);
+    told("2 " + week + " 1 100 0 99 1000000", true, true);
+    told("2 " + week + " 1 100 0 101 5", false, true);
     told("9 x", false, true);
 }
 } // namespace
