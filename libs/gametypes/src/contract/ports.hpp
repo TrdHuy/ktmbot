@@ -282,7 +282,8 @@ struct SquadGoal { int map = 0; contracts::Point at; int min_level = 0; int max_
 // Một thành viên theo server báo (50018, 50023 mỗi 5 giây). Khác map thì at, hp là -1.
 struct SquadMember { std::int64_t role = 0; int level = 0; int map = 0; contracts::Point at; std::int64_t hp = 0, hp_max = 0; };
 // members gồm cả mình. complete: đội do gather lập đã đủ need, và đã đủ 6 người hoặc đã tới until_ms.
-struct SquadView { bool in_team = false; bool leader = false; bool complete = false; std::vector<SquadMember> members; };
+// gave_seat (KiemTheMobile#467): trong chuyến này mình đã nhường chỗ cho người chơi xin vào. Hoạt động thôi chuyến, không tính là hẹn hỏng. Đúng tới khi gather chuyến khác.
+struct SquadView { bool in_team = false; bool leader = false; bool complete = false; std::vector<SquadMember> members; bool gave_seat = false; };
 class Squad : public Capability {
 public:
     // Nhận việc gom đội; gọi lại với cùng why thì cập nhật need, until_ms. false (lý do ở status().reason) khi party_mode khác off
@@ -295,6 +296,8 @@ public:
     // không gửi gì khi: không ở đội do gather lập, mình không phải đội trưởng, role không có trong đội, đang chờ server, hoặc map không cho đổi
     // đội trưởng (MapInfo::team.change_leader). Thân mặc định cho Squad giả của test.
     virtual bool promote(std::int64_t role) { (void)role; return false; }
+    // KiemTheMobile#467: đội đã bắt đầu làm việc (nhận nhiệm vụ chung, lên đường): từ đây không đổi chỗ cho người xin vào nữa, tới khi gather chuyến khác.
+    virtual void under_way() {}
 };
 
 // Phát triển nhân vật: vào phái, cộng điểm tiềm năng và điểm kỹ năng theo nhánh. Phái, nhánh, trọng số và dịch vụ
