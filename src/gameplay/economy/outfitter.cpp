@@ -68,6 +68,9 @@ class GearOutfitter final : public Outfitter {
     // Mặc, tháo, bán không được server xác nhận mà món vẫn y nguyên thì thử lại: gói bị bỏ không mất gì (#277), tối đa outfit_try_max.
     std::map<std::int64_t,int> tries_;
     std::set<int> skip_buy_,skip_npc_;
+    // Tiệm (map, NPC) không có đường tới, ví dụ NPC đứng trong ô không đi được: bán ở tiệm khác. Dữ liệu map không đổi
+    // giữa phiên nên nhớ hết phiên; quên thì bot đi qua lại cổng mãi vì lần nào cũng chọn đúng tiệm đó.
+    std::set<std::pair<int,int>> far_shop_;
     int misses_=0;                   // số lần tới nơi mà chưa thấy NPC
     std::uint64_t sequence_=0,next_=0,last_equip_=0,last_sell_=0;
     c::SessionIdentity bound_;
@@ -140,10 +143,12 @@ class GearOutfitter final : public Outfitter {
         reason_=std::move(why);
     }
     void fail(const std::string& why){failed_=true;reason_=why;std::cout<<"main-outfit=FAIL reason="<<why<<"\n"<<std::flush;}
-    // Việc đổi bạc, cường hóa đang làm không tới được NPC: bỏ, để không giữ lượt mãi vì một việc không làm được.
+    // Việc bán, đổi bạc, cường hóa đang làm không tới được NPC: bỏ, để không giữ lượt mãi vì một việc không làm được.
     void drop_unreachable(const std::string& why){
         if(job_&&job_->kind==Job::Kind::exchange)exchange_off_=why;
         if(job_&&(job_->kind==Job::Kind::enhance||job_->kind==Job::Kind::compose))far_npc_.insert(job_->npc);
+        if(job_&&job_->kind==Job::Kind::sell&&far_shop_.emplace(job_->map,job_->npc).second)
+            std::cout<<"main-outfit=SHOP-UNREACHABLE map="<<job_->map<<" npc="<<job_->npc<<" reason="<<why<<"\n"<<std::flush;
     }
     void forget(){job_.reset();cached_valid_=false;misses_=0;continuing_=false;}
     void settle(){forget();continuing_=true;}
@@ -724,7 +729,7 @@ class GearOutfitter final : public Outfitter {
         if(where=="here"&&here_ok){space("selling");Job j;j.kind=Job::Kind::sell;j.map=map;j.dbs=dbs;return j;}
         std::optional<Job> best;float distance=std::numeric_limits<float>::max();
         if(here_ok)for(const auto& s:data_->services(c::NpcServiceKind::shop)){
-            if(s.map!=map||s.npc<=0||skip_npc_.contains(s.npc))continue;
+            if(s.map!=map||s.npc<=0||skip_npc_.contains(s.npc)||far_shop_.contains({map,s.npc}))continue;
             auto at=spot(*data_,s.npc,map,here(w));
             if(!at)continue;
             if(auto d=(*at-here(w)).length();d<distance){
@@ -741,7 +746,8 @@ class GearOutfitter final : public Outfitter {
         std::size_t hops=SIZE_MAX;
         for(const auto& s:data_->services(c::NpcServiceKind::shop)){
             const auto* to=data_->map(s.map);
-            if(s.map==map||s.npc<=0||!to||!listed("sell_map_types",to->type)||skip_npc_.contains(s.npc))continue;
+            if(s.map==map||s.npc<=0||!to||!listed("sell_map_types",to->type)||skip_npc_.contains(s.npc)||
+               far_shop_.contains({s.map,s.npc}))continue;
             if(!spot(*data_,s.npc,s.map,{}))continue;
             const ktmcore::gameplay::MapId goals[]{s.map};
             const auto path=graph.path(map,goals);
