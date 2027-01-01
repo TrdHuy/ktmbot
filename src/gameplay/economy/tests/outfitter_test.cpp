@@ -210,6 +210,21 @@ int main(){try{
         w.tick(*o);
         check(m.goals.size()==1&&m.goals[0].map==6&&m.goals[0].at.x==300&&w.sent.empty(),"đi tới NPC cửa hàng ở map 6");
     }
+    {   // KiemTheMobile#490: bán cả lô. Trước đây vừa đủ ô là thôi, nhặt thêm một món lại đi bán.
+        auto d=data();d->gate_list.push_back({38,1,{50,50},10,6,{60,60}});
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),only(false,true,false,R"("sell_where":"travel_to_shop")"));
+        w.bind(38,100,100,12,11,1,0,8,1000);w.now+=12000;w.put(sell_rows());   // 2 món thừa, còn 4 ô trống
+        check(!wants(w,*o),"ít đồ thừa mà còn ô trống: nhặt tiếp, chưa đi");
+        World full;auto go=configured(e::make_outfitter(d,{m,b}),only(false,true,false,R"("sell_where":"travel_to_shop")"));
+        full.bind(38,100,100,12,11,1,0,6,1000);full.now+=12000;full.put(sell_rows());   // 2 món thừa, còn 2 ô trống
+        check(wants(full,*go),"đồ thừa bằng số ô trống: đi bán");
+        World town;auto all=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
+        town.bind(6,100,100,12,11,1,0,8,1000);town.now+=12000;town.put(sell_rows());
+        town.tick(*all);check(town.count(129)==1,"còn dưới 5 ô: bắt đầu bán");
+        town.put({goods(5,22,1,0),goods(9,24),goods(7,128,5),goods(8,128,5)});town.w().character.role.set(41,1010);
+        town.tick(*all);town.tick(*all);
+        check(town.count(129)==2,"đã đủ 5 ô vẫn bán nốt món thừa còn lại");
+    }
     {   // KiemTheMobile#284: nhiệm vụ đã xong, thưởng 7 món, còn 6 ô trống (trên sell_free_slots 5). Bán bớt cho đủ rồi thôi.
         auto award=[](I need){auto d=data();c::QuestDef q;q.id=286;q.target_count=2;for(I i=0;i<need;++i)q.reward.items.push_back({186,1});d->quest_list[286]=q;
             d->gate_list.push_back({38,1,{50,50},10,6,{60,60}});return d;};

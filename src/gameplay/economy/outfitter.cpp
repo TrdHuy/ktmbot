@@ -129,6 +129,7 @@ class GearOutfitter final : public Outfitter {
     // Nhiệm vụ đang làm theo server (RoleData 26 lúc vào game, rồi 125, 139, 156): để chừa đủ ô túi cho thưởng (#284).
     struct Quest{std::int64_t db=0,progress=0;};
     mutable std::map<int,Quest> quests_;
+    mutable bool selling_=false;       // đã bắt đầu bán vì túi sắp đầy: bán hết đồ thừa ở map này rồi mới thôi
     mutable std::string space_note_;   // trạng thái thiếu ô đã ghi log
     // Nơi được mua, cường hóa ở lần lập kế hoạch này: lượt mua đang mở (buy_gear_max_hops chặng) hoặc dịp town (map
     // đang đứng). any false: không mua, không cường hóa.
@@ -702,6 +703,8 @@ class GearOutfitter final : public Outfitter {
     // map, không kiểm NPC hay khoảng cách: KT_TCPHandler_Shop.cs:298-318); npc_same_map tới NPC cửa hàng gần nhất cùng
     // map rồi bán; travel_to_shop như npc_same_map, và khi map đang đứng không bán được thì đi tới NPC cửa hàng ở map
     // loại sell_map_types ít chặng cổng nhất. here và npc_same_map chỉ bán khi đang ở map loại sell_map_types.
+    // Đã bắt đầu thì bán hết đồ thừa, không dừng ngay khi vừa đủ ô: dừng sớm thì nhặt thêm một món lại phải đi bán.
+    // Đi sang map khác để bán thì chờ số món thừa không ít hơn số ô còn trống (#490).
     // Nhiệm vụ đã xong mà thiếu ô nhận thưởng (#284): bán dù còn trên sell_free_slots ô, và đứng ở map không bán được thì đi
     // như travel_to_shop, vì không bán thì không trả được nhiệm vụ. Vẫn chỉ bán đồ thừa theo sell_kinds, sell_forged.
     std::optional<Job> plan_sell(const ktmcore::session::World& w,const std::vector<BagRow>& rows,const Wearer& who)const{
@@ -722,10 +725,13 @@ class GearOutfitter final : public Outfitter {
         };
         if(!blocked)space("");
         if(!config_->flag("sell")){space("off");return std::nullopt;}
+        const bool low=free<key("sell_free_slots");
+        selling_=here_ok&&(selling_||low);
         if(!here_ok&&!travel)return std::nullopt;
-        if(free>=key("sell_free_slots")&&!blocked)return std::nullopt;
+        if(!low&&!selling_&&!blocked)return std::nullopt;
         const auto dbs=surplus(rows,who);
-        if(dbs.empty()){space("no-junk");return std::nullopt;}
+        if(!here_ok&&!blocked&&std::int64_t(dbs.size())<free)return std::nullopt;
+        if(dbs.empty()){selling_=false;space("no-junk");return std::nullopt;}
         if(where=="here"&&here_ok){space("selling");Job j;j.kind=Job::Kind::sell;j.map=map;j.dbs=dbs;return j;}
         std::optional<Job> best;float distance=std::numeric_limits<float>::max();
         if(here_ok)for(const auto& s:data_->services(c::NpcServiceKind::shop)){
