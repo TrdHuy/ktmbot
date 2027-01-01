@@ -296,7 +296,7 @@
     "activity_emperor_tomb": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
       "x-label": "Đi Tần Lăng",
-      "description": "Bật thì khi Tần Lăng mở (theo config server), bot đủ cấp và đủ sức vào tầng một đánh quái một mình tới hết giờ trong ngày rồi tự ra. Tầng một không tốn gì, bot không xuống tầng sâu hơn và tránh các trùm. Chưa đo được sức đánh trùm, hoặc quái quá sức, thì không đi. Có hẹn khác thì ra trước, phần giờ còn lại đi sau. Tắt giữa chừng thì bot tự ra."
+      "description": "Bật thì khi Tần Lăng mở (theo config server), bot đủ cấp và đủ sức vào tầng một đánh quái một mình tới hết giờ trong ngày rồi ra. Dọn tầng đang đứng nhanh và trong túi có đủ Dạ Minh Châu thì lên tầng hai, rồi tầng ba; không đủ thì ở lại, không mua. Bot tránh các trùm. Chưa đo được sức đánh trùm, hoặc quái quá sức, thì không đi. Có hẹn khác thì ra trước, phần giờ còn lại đi sau. Tắt giữa chừng thì bot tự ra."
     },
     "emperor_tomb_minutes": {
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 0, "maximum": 1440, "x-unit": "phút",
