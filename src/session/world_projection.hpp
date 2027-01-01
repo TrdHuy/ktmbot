@@ -107,6 +107,7 @@ public:
                     }
                     if(monotonic_ms>observed_at_)observed_at_=monotonic_ms;
                     displace(*event);
+                    walk(*event);
                     count(decoded,*event,before_level,before_hp);
                     // The pinned GameServer's 124 handler emits the owning
                     // role's move-speed sync after OnEnterMap. Core does not
@@ -184,6 +185,14 @@ private:
         }else if(auto actor=world_->character.actor(to.id);actor&&!actor->fields.empty()){
             actor->set(13,to.x);actor->set(14,to.y);
             if(to.direction>=0&&to.direction<=7)actor->set(15,to.direction);
+        }
+    }
+    // Người khác đi (107) và dừng (413): ktmcore chỉ ghi vị trí cho quái, người thì giữ mãi chỗ lúc mới thấy (KiemTheMobile#395). Ghi điểm đến.
+    void walk(const ktmcore::session::WorldEvent& ev){
+        if(!ev.motion||ev.motion->monster||ev.motion->leader||!(ev.motion->path||ev.motion->stop)||map_resync_required_)return;
+        const auto& row=ev.motion->data;const int at=ev.motion->path?4:2;
+        if(auto who=world_->character.actor(row.number(1));who&&!who->fields.empty()&&row.number(at)>0&&row.number(at+1)>0){
+            who->set(13,row.number(at));who->set(14,row.number(at+1));
         }
     }
     void bind(ktmcore::serialization::Object initial){
