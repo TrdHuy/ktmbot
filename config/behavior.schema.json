@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 37,
+  "x-version": 38,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -279,6 +279,16 @@
       "type": "integer", "x-group": "chien_truong", "x-kind": "behavior", "minimum": 1, "maximum": 5, "x-unit": "trận",
       "x-label": "Tống Kim: mỗi ngày mấy trận",
       "description": "Một trận mất khoảng một giờ và bỏ các giờ hẹn Hải Tặc, Tiêu Dao Cốc, hạ trùm trong giờ đó. Bot đi các trận đầu tiên trong ngày mà nó rảnh."
+    },
+    "song_jin_loot": {
+      "type": "boolean", "x-group": "chien_truong", "x-kind": "behavior",
+      "x-label": "Tống Kim: nhặt đồ rơi trong trận",
+      "description": "Bật thì bot nhặt đồ rơi cho mình hoặc đội mình khi không có người phe kia ở gần. Món Thương Hội đang cần thì nhặt trước; món khác chỉ nhặt khi túi vẫn còn đủ ô để nhận thưởng trận. Tắt thì bot không nhặt gì trong trận, nên cũng không kiếm được lệnh bài Tống Kim cho Thương Hội. Khóa Tự nhặt đồ rơi tắt thì khóa này cũng tắt theo."
+    },
+    "firm_song_jin": {
+      "type": "boolean", "x-group": "chien_truong", "x-kind": "behavior",
+      "x-label": "Thương Hội: làm nhiệm vụ Tống Kim",
+      "description": "Bật thì gặp nhiệm vụ Thương Hội phải giao thư trong Tống Kim, hoặc cần lệnh bài rơi trong Tống Kim, bot giữ nhiệm vụ tới trận kế tiếp và làm trong trận. Trong lúc giữ thì không nhận được nhiệm vụ Thương Hội khác. Không còn trận nào hôm nay và ngày mai thì hủy, mất một lượt. Cần bật cả Đi Tống Kim. Tắt thì hủy ngay như trước."
     },
     "activity_lantern": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",

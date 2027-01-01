@@ -40,6 +40,14 @@ struct FirmHelp { int people = 0; bool kill = false; };
 // DestMapCode dương trong SystemTasks.xml; số đó không nói là map nào. Nhiệm vụ khác để 0 hoặc số âm, trả trong thành.
 [[nodiscard]] inline bool firm_battle_delivery(const ktmbot::contracts::QuestDef& quest) { return quest.finish_map > 0; }
 
+// Nhiệm vụ nộp món đang giữ: trả, chờ hay hủy (KiemTheMobile#466). battle_only: firm_battle_delivery. battle: firm_song_jin bật và Ports::battle khác rỗng. source: Ports::source khác
+// rỗng. fresh: chưa quá kFirmPatienceMs kể từ lần thêm món gần nhất. clock: đã biết giờ máy chủ.
+struct FirmHeld { bool battle_only = false; int have = 0, count = 0; bool battle = false, source = false, fresh = true, clock = true; };
+enum class FirmHold { turn_in, wait_clock, wait_source, wait_battle, cancel };
+// battle_only: thiếu món là cancel (thư đã mất, không lấy lại được); chưa biết giờ là wait_clock; còn trận là wait_battle; không thì cancel. Không bao giờ turn_in: trong thành server không nhận.
+// Nhiệm vụ khác, xét theo thứ tự: đủ món là turn_in; chưa biết giờ là wait_clock; source và fresh là wait_source; battle là wait_battle, dù chờ bao lâu; còn lại cancel.
+[[nodiscard]] FirmHold firm_hold(const FirmHeld& held);
+
 // Số ô trống server đòi lúc trả (FirmTaskManager.HasSpaceForReward): mỗi món thưởng của nhiệm vụ một ô, cộng ô cho thưởng mốc khi done + 1 đúng một mốc.
 [[nodiscard]] int firm_slots(const ktmbot::contracts::GameData& data, const ktmbot::contracts::FirmDef& def, const ktmbot::contracts::QuestDef& quest, int done);
 } // namespace ktmbot::gameplay::quest
