@@ -124,6 +124,23 @@ int main(){try{
         w.tick(*o);w.tick(*o);
         check(w.count(129)==1&&!o->status().busy,"server xác nhận (món mất, bạc khóa tăng price/2) rồi thôi; sell_kinds worse giữ mũ 24");
     }
+    {   // Tiệm gần nhất không có đường tới (NPC đứng trong ô không đi được): nhớ, bán ở tiệm khác, hết tiệm thì thôi.
+        // Trước đây bot chọn lại đúng tiệm đó mãi, đi qua lại cổng hơn nửa giờ.
+        auto d=data();
+        c::NpcService other;other.kind=c::NpcServiceKind::shop;other.npc=6784;other.map=6;other.shop=202;other.selections={40};
+        d->service_list.push_back(other);d->spots.push_back({6,6784,{900,900}});
+        Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(d,{m,b}),
+            only(false,true,false,R"("sell_where":"npc_same_map","sell_kinds":["worse"])"));
+        w.bind(6,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
+        m.accept=false;w.tick(*o);w.now+=5000;
+        m.accept=true;w.tick(*o);
+        check(!m.goals.empty()&&m.goals.back().at.x==900,"tiệm gần không tới được thì đi tiệm khác");
+        Mover none;none.accept=false;World v;auto last=configured(e::make_outfitter(d,{none,b}),
+            only(false,true,false,R"("sell_where":"npc_same_map","sell_kinds":["worse"])"));
+        v.bind(6,100,100,12,11,1,0,4,1000);v.now+=12000;v.put(sell_rows());
+        for(int i=0;i<4;++i){v.tick(*last);v.now+=5000;}
+        check(!wants(v,*last),"không tiệm nào tới được thì nhả lượt cho việc khác");
+    }
     {   // sell_where here: bán ngay tại chỗ, không đi tới NPC hay mở cửa hàng (server không kiểm NPC, khoảng cách).
         Mover m;Buyer b;World w;auto o=configured(e::make_outfitter(data(),{m,b}),only(false,true,false,R"("sell_where":"here")"));
         w.bind(6,100,100,12,11,1,0,4,1000);w.now+=12000;w.put(sell_rows());
