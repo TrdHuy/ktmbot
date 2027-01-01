@@ -725,7 +725,7 @@ Chưa cài đặt. Hoạt động id `family_fuben`, mặc định bật (`activ
 `ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
 
 1. Có `GameData::family_fuben()`; đã có giờ máy chủ; cấp từ `min_level` tới `family_fuben_max_level` (0 là không giới hạn); đã có gia tộc; không ở đội khác.
-2. `family_fuben_left` của tuần này; hôm nay hẹn hỏng chưa tới `kFamilyFubenMisses` lần.
+2. `family_fuben_left` của tuần này; `family_fuben_may_retry` với lần thua gần nhất; hôm nay hẹn hỏng chưa tới `kFamilyFubenMisses` lần.
 3. `family_fuben_fit` với `Hunter::boss_rate`, chưa đo thì `usual_rate`, `kFamilyFubenPeople` người, `family_fuben_kill_ms`. Chưa đo gì thì không đi.
 4. Đang giờ hẹn (`xoyo_meeting` với `family_fuben_party_*`), hoặc đã nhận hẹn.
 
@@ -742,11 +742,12 @@ Chưa cài đặt. Hoạt động id `family_fuben`, mặc định bật (`activ
 - **Nhặt đồ:** trùm chết thì tới chỗ nó chết, đứng ít nhất `kFamilyFubenLootMs` và tới khi `Looter::has_pending_drop` sai, tối đa 30 giây. Looter tự nhặt mọi món rơi cho mình, gồm Đồng Tiền Cổ.
 - **Bị cổng đẩy lại:** Mover đã hiểu gói 161 và tự tìm đường lại từ chỗ mới; hoạt động không làm gì thêm.
 - **Ra:** xong mọi trùm thì đi vào `exit`. Không có `exit`, hoặc đứng đó mà chưa được đưa ra, thì chờ. Server đưa ra là hết lượt, rời đội.
-- **Thua** (nhớ tới hết tuần): ngã quá `revive_per_hour`, hoặc đánh một trùm lâu hơn hai lần `family_fuben_kill_ms`. Không có đường ra giữa chừng: quá lâu thì cứ đánh tiếp; ngã quá nhiều thì
+- **Thua** (chủ dự án chọn ngày 1/1/2027: nghỉ tới hôm sau, mạnh hơn `family_fuben_stronger_percent` thì đi lại sớm hơn): ngã quá `revive_per_hour`, hoặc đánh một trùm lâu hơn hai lần `family_fuben_kill_ms`. Không có đường ra giữa chừng: quá lâu thì cứ đánh tiếp; ngã quá nhiều thì
   nằm chờ server đưa ra.
 - Tắt giữa lượt thì chơi hết lượt.
 
-`memory()` giữ: tuần, số lượt đã vào, đã thua chưa, ngày, số lần hẹn hỏng. Có số phiên bản ở đầu. Bot không hỏi NPC số lượt: NPC chỉ trả lời tộc trưởng, bằng câu chữ. Số lượt nhớ sai (đổi máy) thì
+`memory()` giữ: tuần, số lượt đã vào, ngày, số lần hẹn hỏng, ngày và sức đánh của lần thua gần nhất. Có số phiên bản ở đầu. Bản 1 chỉ ghi đã thua hay chưa: vẫn đọc được, tính là thua ở ngày đã lưu và
+không biết sức. Bot không hỏi NPC số lượt: NPC chỉ trả lời tộc trưởng, bằng câu chữ. Số lượt nhớ sai (đổi máy) thì
 NPC từ chối, tính là hẹn hỏng.
 
 ### Log
