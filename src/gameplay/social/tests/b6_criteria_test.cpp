@@ -441,6 +441,12 @@ static void clan_cases(){
         for(int i=0;i<5;++i)r.tick(*k,30000);
         check(r.sent.size()==before,"đã ở đúng gia tộc: không gửi gì nữa");
     }
+    {   // Câu trả lời có ký tự thừa phía sau số vẫn đọc được (KiemTheMobile#487).
+        Rig r;auto k=so::make_clan(data);k->set_behavior_config(cfg(join));
+        r.tick(*k);r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));r.tick(*k);
+        r.deliver({k.get()},text(50083,"-1'"));r.tick(*k);
+        check(r.phases("confirmed")>=1&&r.logged("family=APPLY id=77 reply=-1"),"đã xin rồi: confirmed");
+    }
     {   // Đơn xin vào không ai trả lời trong reply_ms: rejected, nhật ký ghi được (không khóa bot).
         Rig r;auto k=so::make_clan(data);
         k->set_behavior_config(cfg(R"({"family_mode":"join","family_name":["ThienHa"],"social_retry_ms":20000,"reply_ms":5000})"));
@@ -580,7 +586,7 @@ static void found_cases(){
         Rig r(s::Object{{8,{I(77)}},{39,{I(1)}}});auto k=so::make_clan(data);k->set_behavior_config(cfg(found));
         r.tick(*k);r.deliver({k.get()},families(r.schema,{{77,"ThienHa"}}));r.tick(*k);
         check(r.count(50092)==1&&r.body(50092)=="77","mở bảng gia tộc");
-        r.deliver({k.get()},family_roster(r.schema,77,{{60,"La"},{61,"B"},{62,"C"}}));r.tick(*k);
+        r.deliver({k.get()},family_roster(r.schema,77,{{17,"B"},{60,"La"},{61,"B"},{62,"C"}}));r.tick(*k);
         check(r.count(50090)==1&&r.body(50090)=="61:1:77","đồng ý cho B: \"roleID:1:familyID\"");
         r.deliver({k.get()},text(50090,"200:61:B:3:0:30:0:0"));r.tick(*k);r.tick(*k);
         check(r.count(50090)==2&&r.body(50090)=="62:1:77"&&r.logged("family=ADMIT role=61"),"rồi tới C");
