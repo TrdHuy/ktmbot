@@ -245,7 +245,7 @@ class Lantern final : public Activity {
             std::cout << "lantern=" << (right ? "RIGHT" : "WRONG") << "\n" << std::flush;
             return end(P::confirmed, right ? "server bound silver up" : "no reward");
         }
-        if (menu_ && menu_->serial > p.serial && menu_->actor == p.actor) {
+        if (menu_ && menu_->serial > p.serial) {
             const auto count = lantern_count(menu_->text);
             if (count) {
                 asked_ = count->first;
@@ -312,7 +312,8 @@ public:
             if (const auto* text = get<std::string>(*ev.dialog_row, 3)) m.text = *text;
             if (const auto* options = get<Object>(*ev.dialog_row, 4)) for (const auto& [key, label] : *options) { const auto* words = std::get_if<std::string>(&label.data); m.choices[key] = words ? *words : std::string{}; }
             m.serial = ++serial_;
-            if (m.actor == pending_->actor) menu_ = std::move(m);
+            // Câu hỏi tới với mã NPC -1 (KNPCDialog.ShowDialog(player)); hội thoại -1 khác không có số câu thì không phải của mình.
+            if (m.actor == pending_->actor || (m.actor == -1 && lantern_count(m.text))) menu_ = std::move(m);
         }
         if (io.now_ms < reviewed_at_ || pending_) return;
         reviewed_at_ = io.now_ms + ms("decision_ms");
