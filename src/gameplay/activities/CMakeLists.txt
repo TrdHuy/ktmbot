@@ -144,6 +144,11 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_emperor_tomb COMMAND ktmbot-gameplay-emperor-tomb-test)
+  # Map thật: không đặt KTMBOT_SERVER_CONFIG thì bỏ qua (mã 77).
+  add_executable(ktmbot-gameplay-emperor-tomb-road-real-config-test tests/emperor_tomb_road_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-emperor-tomb-road-real-config-test PRIVATE ktmbot_gameplay_activities ktmbot_lib_gametypes)
+  add_test(NAME module_gameplay_emperor_tomb_road_real_config COMMAND ktmbot-gameplay-emperor-tomb-road-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_emperor_tomb_road_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # Vượt ải gia tộc (KiemTheMobile#395, AGENTS.md mục cùng tên): tiêu chí của contract, rồi cả hoạt động với cổng giả.
@@ -202,8 +207,8 @@ if(BUILD_TESTING)
   add_test(NAME module_gameplay_help COMMAND ktmbot-gameplay-help-test)
 endif()
 
-# Tiêu chí xong của contract Thương Hội trong Tống Kim (KiemTheMobile#466, AGENTS.md). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_FIRM_BATTLE_CRITERIA)
+# Tiêu chí xong của contract Thương Hội trong Tống Kim (KiemTheMobile#466, AGENTS.md).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-song-jin-errand-criteria-test tests/song_jin_errand_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-song-jin-errand-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_song_jin_errand_criteria COMMAND ktmbot-gameplay-song-jin-errand-criteria-test)

@@ -12,9 +12,9 @@ static std::shared_ptr<Data> data(){
     c::ItemDef stuff;stuff.id=2950;stuff.genre=18;stuff.stack=10;d->item_list[2950]=stuff;
     return d;
 }
-static void pack(World& w,I owner,I item,I auto_id){
-    auto raw=s::encode_message(w.schema,"new_goods_pack_data",{{1,{owner}},{2,{auto_id}},{3,{I(110)}},{4,{I(100)}},
-        {5,{item}},{6,{I(12345)}},{7,{I(-1)}},{9,{I(1)}},{10,{I(0)}},{11,{I(0)}}});
+static void pack(World& w,I owner,I item,I auto_id,I team=-1,I x=110){
+    auto raw=s::encode_message(w.schema,"new_goods_pack_data",{{1,{owner}},{2,{auto_id}},{3,{x}},{4,{I(100)}},
+        {5,{item}},{6,{I(12345)}},{7,{team}},{9,{I(1)}},{10,{I(0)}},{11,{I(0)}}});
     check(bool(raw),"gói rơi đồ 147");
     (void)w.receiver.world.receive({147,*raw},w.schema,true,I(w.now));
 }
@@ -131,6 +131,37 @@ int main(){try{
         check(l->dropped(2950)==2,"món của người khác không tính");
         check(l->dropped(4444)==1&&l->dropped(1)==0,"đếm riêng từng vật phẩm, kể cả món GameData không biết");
         check(w.sent.empty(),"chỉ đếm, không nhặt");
+    }
+    {   // Nhặt theo chỉ định (KiemTheMobile#466): món của đội cũng nhặt, đúng món được chỉ, thôi giữa đường thì không gửi gì.
+        struct Field {
+            MockMover m;World w;std::unique_ptr<g::Looter> l;
+            Field(){
+                auto schema=s::build_schema({{"new_goods_pack_data","int int int int int long int text int int int",{}}});
+                check(bool(schema),"schema thử");w.schema=*schema;
+                w.bind(38,100,100);w.receiver.context.active=true;w.receiver.world.character.role.set(25,I(100));
+                check(w.receiver.world.goods.storage.replace(0,{}),"túi rỗng");
+                l=g::loot::make_looter({m,data()});l->set_behavior_config(fixture::behavior(R"({"loot":false})"));
+                w.observe(*l,1,{});   // vào thẳng trận, chưa tick lần nào: vẫn phải biết danh mục món
+            }
+            std::vector<I> ours(){std::vector<I> o;w.with([&](c::GameIo& io){for(const auto& d:l->ours(io))o.push_back(d.id);return 0;});return o;}
+            std::ptrdiff_t takes()const{return std::count(w.sent.begin(),w.sent.end(),150);}
+        };
+        Field f;f.w.receiver.world.character.role.set(34,I(1));
+        pack(f.w,17,2950,301,-1,300);pack(f.w,99,2950,302,7,110);pack(f.w,99,2950,303,8,110);pack(f.w,99,2950,304,-1,110);
+        check(f.ours()==std::vector<I>{301},"không ở đội nào: chỉ món của mình");
+        f.w.receiver.world.team.bind(7,99);
+        check(f.ours()==std::vector<I>({302,301}),"món của đội mình, gần trước; của đội khác thì không");
+        check(!f.l->take(303)&&f.l->take(301)&&!f.l->take(302),"món lạ, hoặc đang bận: không nhận");
+        for(int i=0;i<6&&f.m.goals.empty();++i)(void)f.w.tick(*f.l);
+        check(f.m.goals.size()==1&&f.m.goals[0].at.x==300&&f.takes()==0,"đi tới đúng món được chỉ, không đụng món ở gần");
+        Field n;n.w.receiver.world.team.bind(7,99);pack(n.w,99,2950,302,7,110);(void)n.ours();check(n.l->take(302),"nhận");
+        for(int i=0;i<10&&!n.takes();++i)(void)n.w.tick(*n.l);
+        check(n.takes()==1&&n.l->has_pending_drop(),"nhặt món của đồng đội");
+        for(int i=0;i<5;++i)(void)n.w.tick(*n.l);check(n.takes()==1,"một lần thôi");
+        Field q;pack(q.w,17,2950,301,-1,110);(void)q.ours();check(q.l->take(301),"nhận");q.l->stop_take();
+        for(int i=0;i<10;++i)(void)q.w.tick(*q.l);
+        check(q.takes()==0&&!q.l->has_pending_drop(),"thôi trước khi gửi: không có gói nhặt");
+        Field full;full.w.receiver.world.character.role.set(25,I(0));pack(full.w,17,2950,301);check(full.ours().size()==1&&!full.l->take(301),"túi đầy: thấy món nhưng không nhận");
     }
     std::cout<<"gameplay-loot=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-loot=FAIL "<<e.what()<<"\n";return 1;}}

@@ -20,15 +20,17 @@ constexpr std::string_view kDoneLabel="Tuần này bạn đã hoàn thành :";
 constexpr std::string_view kLeftLabel="Số lượt còn lại :";
 constexpr std::int64_t kDayMs=24*3600000LL;
 constexpr int kLooks=2;                    // mở hội thoại chừng này lần mà server không đưa món, không cho trả: hủy
+constexpr int kMute=3;                     // trong trận, bấm NPC chừng này lần mà không mở hội thoại: thôi
+constexpr float kBattleTalk=100;           // KTLuaLib_Player.cs:1000; Tống Kim đưa tới trong tầm này, ở đây không tự đi
 constexpr std::uint64_t kStepMs=5000;      // hai nhịp cách nhau hơn chừng này là vừa đi làm việc khác, không tính vào thời gian hái
 
 double apart(contracts::Point a,contracts::Point b){return std::hypot(double(a.x)-b.x,double(a.y)-b.y);}
 // Tầm một chỗ sinh quái với tới: tầm tự tìm người cộng độ lệch lúc sinh.
 double reach_of(const contracts::GameData& data,int monster,const contracts::SpawnArea& area){return data.seek_range(monster).value_or(0)+area.radius;}
 
-class Firm final : public DailyQuest {
+class Firm final : public DailyQuest, public BattleErrand {
     enum class Step {accept,turnin,look,gather,help,cancel,wait,slots};
-    struct Plan {Step step=Step::wait;std::string why;int slots=0;};
+    struct Plan {Step step=Step::wait;std::string why;int slots=0;std::string held,battle;};   // held: letter hoặc token khi đang giữ chờ trận battle
     // Điều nhớ về nhiệm vụ đang giữ.
     struct Job {
         std::int64_t db=0;
@@ -50,6 +52,13 @@ class Firm final : public DailyQuest {
     std::uint64_t foe_until_=0,seen_at_=0;
     std::int64_t free_=0;              // ô trống lúc quyết định, cho choose()
     mutable std::string wait_;         // vì sao chưa sẵn sàng
+    mutable std::string held_;         // nhiệm vụ đang giữ chờ trận, đã ghi log
+    mutable std::map<int,bool> battle_drops_;
+    mutable bool full_=false;          // trong trận có việc trả mà thiếu ô túi, đã ghi log
+    // ----- Đang nói chuyện với NPC trong trận (KiemTheMobile#466) -----
+    bool visiting_=false,halted_=false;
+    int mute_=0;
+    std::uint64_t alone_since_=0;      // từ lúc nào chưa thấy NPC
     mutable int slots_=0;
     FirmRally rally_;                  // nhờ giúp khi con canh quá sức (KiemTheMobile#468)
 
@@ -92,6 +101,43 @@ class Firm final : public DailyQuest {
         for(const auto& p:data_->grow_points(q.target_id))if(p.map==q.target_map)out=std::max(out,p.collect_ms);
         return out;
     }
+    // Món do quái trong trận Tống Kim rơi. Trận nào đi được thì Tống Kim trả lời (Ports::battle), ở đây chỉ để biết nên nói gì.
+    [[nodiscard]] bool battle_drop(int item)const{
+        if(const auto it=battle_drops_.find(item);it!=battle_drops_.end())return it->second;
+        bool any=false;
+        if(const auto from=data_->droppers(item);!from.empty())
+            for(const auto& d:data_->song_jin())any=any||std::any_of(d.foes.begin(),d.foes.end(),[&](const auto& f){return !f.general&&std::find(from.begin(),from.end(),f.monster)!=from.end();});
+        return battle_drops_[item]=any;
+    }
+    [[nodiscard]] bool battle_on()const{return config_&&config_->flag("firm_song_jin")&&ports_.battle;}
+    [[nodiscard]] int reward_slots(const contracts::QuestDef& q)const{return firm_slots(*data_,*data_->firm(),q,done_.value_or(-1));}
+    // Nhiệm vụ nộp món đang giữ: chờ trận, chờ hoạt động khác, hay hủy. nullopt: đủ món.
+    [[nodiscard]] std::optional<Plan> hold(const contracts::GameIo& io,const contracts::QuestDef& q,int item,int have)const{
+        const bool letter=firm_battle_delivery(q);
+        const auto who=!letter&&ports_.source?ports_.source(item,io):std::string();
+        const auto battle=battle_on()?ports_.battle(q,io):std::string();
+        const bool fresh=job_.since<=0||clock_-job_.since<kFirmPatienceMs;
+        const auto count="món "+std::to_string(item)+", có "+some(have,q.target_count);
+        switch(firm_hold({letter,have,q.target_count,!battle.empty(),!who.empty(),fresh,clock_>0})){
+        case FirmHold::turn_in:return {};
+        case FirmHold::wait_clock:return Plan{Step::wait,"chờ giờ máy chủ"};
+        case FirmHold::wait_source:return Plan{Step::wait,"chờ "+who+" cho "+count};
+        case FirmHold::wait_battle:
+            if(letter)return Plan{Step::wait,"chờ "+battle+" để giao thư",0,"letter",battle};
+            return Plan{Step::wait,"chờ "+battle+", món "+std::to_string(item)+" có "+some(have,q.target_count),0,"token",battle};
+        case FirmHold::cancel:break;
+        }
+        if(letter&&have<q.target_count)return Plan{Step::cancel,"letter-lost: mất thư, không giao được trong chiến trường Tống Kim"};
+        if(letter)return Plan{Step::cancel,"no-battle: phải giao trong chiến trường Tống Kim, "+std::string(battle_on()?"không còn trận nào đi được":"khóa firm_song_jin đang tắt")};
+        if(who.empty()&&battle_drop(item))return Plan{Step::cancel,"no-battle: không còn trận Tống Kim nào cho "+count};
+        if(who.empty())return Plan{Step::cancel,"không hoạt động nào còn cho "+count};
+        return Plan{Step::cancel,"chờ "+who+" quá lâu không thêm "+count};
+    }
+    // Nhiệm vụ đang giữ trả được ngay, không kể chỗ trả và ô túi.
+    [[nodiscard]] bool finished(const contracts::GameIo& io,const contracts::QuestDef& q,const Active& a)const{
+        const int item=item_of(q);
+        return handed(q)?item>0&&in_bag(io,item)>=q.target_count:complete(q,a);
+    }
     // Vì sao không hái được; rỗng là hái được.
     [[nodiscard]] std::string gather_unfit(const contracts::QuestDef& q)const{
         if(!ports_.gatherer)return "chưa có Gatherer";
@@ -124,14 +170,14 @@ class Firm final : public DailyQuest {
         const int item=item_of(q),have=item>0?in_bag(io,item):0;
         const auto turnin=[&]()->Plan{
             // Chưa đọc được đã trả mấy nhiệm vụ thì cứ tới NPC: chữ ở đó có số, choose() xét lại.
-            const int slots=firm_slots(*data_,*def,q,done_.value_or(-1));
+            const int slots=reward_slots(q);
             if(free<slots)return need_slots(slots,("trả "+name).c_str(),free);
             return {Step::turnin,"trả "+name};
         };
         if(!in_level_band(q,io))return {Step::cancel,"cấp ngoài khoảng "+std::to_string(q.min_level)+"-"+std::to_string(q.max_level)+" của nhiệm vụ"};
         if(!job_.broken.empty())return {Step::cancel,job_.broken};
         // Xét trước khi đếm món: có thư rồi thì trong thành server cũng không cho trả.
-        if(firm_battle_delivery(q))return {Step::cancel,"phải giao trong chiến trường Tống Kim, bot chưa làm được"};
+        if(firm_battle_delivery(q))return *hold(io,q,item,handed(q)?have:complete(q,*a)?q.target_count:0);
         if(handed(q)&&item<=0)return {Step::cancel,"nhiệm vụ cần đúng một món mục tiêu"};
         // Server còn đếm lại túi lúc trả, nên tiến độ đủ mà túi thiếu thì vẫn phải kiếm thêm.
         if(handed(q)?have>=q.target_count:complete(q,*a))return turnin();
@@ -149,15 +195,9 @@ class Firm final : public DailyQuest {
             if(help)return {Step::help,rally_.active()&&!rally_.reason().empty()?rally_.reason():"nhờ giúp cho "+name+": "+why};
             return {Step::gather,"hái món "+std::to_string(item)+" cho "+name+", có "+some(have,q.target_count)};
         }
-        case QuestTarget::transfer_item: {
-            const auto who=ports_.source?ports_.source(item,io):std::string();
-            const auto count="món "+std::to_string(item)+", có "+some(have,q.target_count);
-            // Vừa vào game: hoạt động khác chưa biết giờ máy chủ nên chưa trả lời được là còn lượt không.
-            if(who.empty()&&clock_<=0)return {Step::wait,"chờ giờ máy chủ"};
-            if(who.empty())return {Step::cancel,"không hoạt động nào còn cho "+count};
-            if(job_.since>0&&clock_-job_.since>=kFirmPatienceMs)return {Step::cancel,"chờ "+who+" quá lâu không thêm "+count};
-            return {Step::wait,"chờ "+who+" cho "+count};
-        }
+        case QuestTarget::transfer_item:
+            if(auto p=hold(io,q,item,have))return *std::move(p);
+            return turnin();
         default:return {Step::cancel,"loại mục tiêu "+std::to_string(int(q.target))+" chưa hỗ trợ"};
         }
     }
@@ -279,6 +319,7 @@ protected:
     }
     // Thiếu ô hoặc server không cho trả: plan() đã biết phải làm gì, không cần đợi hết giờ tạm thôi.
     void paused(std::uint64_t)override{
+        halted_=true;
         if(short_||!job_.broken.empty())pause_until_=0;
         short_=false;
     }
@@ -292,7 +333,7 @@ protected:
         case Kind::turnin:
             if(done_)++*done_;
             if(left_)--*left_;
-            std::cout<<"firm=PASS task="<<task<<" done="<<count(done_)<<" left="<<count(left_)<<" exp="<<gain<<"\n"<<std::flush;
+            std::cout<<"firm=PASS task="<<task<<" done="<<count(done_)<<" left="<<count(left_)<<" exp="<<gain<<(visiting_?" at=battle":"")<<"\n"<<std::flush;
             return;
         case Kind::cancel:
             if(left_)--*left_;
@@ -300,12 +341,16 @@ protected:
             return;
         }
     }
+    [[nodiscard]] float talk_range()const override{return visiting_?kBattleTalk:DailyQuest::talk_range();}
     TickResult unconfirmed(GameIo& io,Kind kind)override{
+        if(visiting_&&kind==Kind::talk&&++mute_>=kMute){pause(io.now_ms,"NPC trong trận không mở hội thoại");return TickResult::idle;}
         if(kind==Kind::turnin&&++unread_>=kLooks){unread_=0;pause(io.now_ms,"server không xác nhận trả nhiệm vụ");return TickResult::idle;}
         return DailyQuest::unconfirmed(io,kind);
     }
     // Đang hái: dừng khi có con canh, khi đã đủ, khi không còn nên hái, khi bị tắt; vẫn tick tới khi lần bấm dở đóng ý định.
     std::optional<TickResult> own_work(GameIo& io)override{
+        // Ngã lúc đang nói chuyện trong trận: thôi chờ ngay, để Tống Kim còn bấm về khu của phe (nhật ký mỗi lúc một ý định).
+        if(visiting_&&waiting_server()&&io.view.server_state&&io.view.server_state->character.role.number(16)<=0){leave(io);return TickResult::working;}
         if(!gathering_){
             // Gói đội đang chờ server, hoặc còn phải rời đội. Nhật ký mỗi lúc nhận một ý định nên chờ việc khác xong đã.
             if(!ports_.squad||!ports_.squad->status().busy||waiting_server()||(hunting_&&ports_.hunter.status().busy))return {};
@@ -333,11 +378,12 @@ protected:
     void switched_off(GameIo&)override{rally_.end(nullptr,false);}   // hẹn của chính mình, hoặc vừa tắt
     void dropped()override{
         if(gathering_&&ports_.gatherer)ports_.gatherer->stop();
-        gathering_=stopped_=false;foe_=0;seen_at_=0;unread_=0;rally_.end(nullptr,false);
+        gathering_=stopped_=false;foe_=0;seen_at_=0;unread_=0;visiting_=false;rally_.end(nullptr,false);
     }
     TickResult decide(GameIo& io)override{
         const auto def=data_->firm();
         if(!def){block("server không có Thương Hội");return TickResult::idle;}
+        visiting_=false;
         follow(io);
         const auto p=plan(io);
         const auto* a=current();const auto* q=a?quest_of(a->task_id):nullptr;
@@ -347,11 +393,11 @@ protected:
         if(p.step!=Step::wait&&p.step!=Step::slots)last_reason_=p.why;
         switch(p.step){
         case Step::accept:return visit_acceptor(io,Want::accept);
-        case Step::turnin:return visit(io,{q->finish_npc},Want::turnin,a,{});
-        case Step::look:return visit(io,{q->finish_npc},Want::look,a,{});
+        case Step::turnin:return DailyQuest::visit(io,{q->finish_npc},Want::turnin,a,{});
+        case Step::look:return DailyQuest::visit(io,{q->finish_npc},Want::look,a,{});
         case Step::gather:return gather(io,*q);
         case Step::help:return rally(io,*q);
-        case Step::cancel:return visit(io,{q->finish_npc},Want::cancel,a,p.why);
+        case Step::cancel:return DailyQuest::visit(io,{q->finish_npc},Want::cancel,a,p.why);
         case Step::wait:case Step::slots:break;
         }
         block(p.why);return TickResult::idle;
@@ -377,10 +423,75 @@ public:
         if(!available(io)){say({});return false;}   // tạm thôi: lý do của khung đã nói
         auto p=plan(io);
         const bool go=p.step!=Step::wait&&p.step!=Step::slots;
+        const auto key=p.held.empty()?std::string():std::to_string(current()->db_id)+p.held+p.battle;
+        if(key!=held_&&!key.empty())std::cout<<"firm=HOLD task="<<current()->task_id<<" for="<<p.held<<" battle="<<p.battle<<"\n"<<std::flush;
+        held_=key;
         slots_=p.slots;say(go?std::string():std::move(p.why));
         return go;
     }
     [[nodiscard]] int bag_slots()const override{return slots_;}
+
+    // ----- Việc trong trận Tống Kim (AGENTS.md "Nhiệm vụ làm trong Tống Kim") -----
+    [[nodiscard]] BattleErrand* errand()override{return this;}
+    [[nodiscard]] BattleWant want(const GameIo& io)const override{
+        if(failed_||!battle_on()||!config_->flag("activity_firm")||!io.view.server_state||!data_||!data_->firm())return {};
+        const auto* a=current();if(!a)return {};
+        const auto& q=*quest_of(a->task_id);
+        if(!job_.broken.empty()||!in_level_band(q,io))return {};
+        if(finished(io,q,*a)){
+            const auto free=free_slots(*io.view.server_state);const int slots=reward_slots(q);
+            const bool full=free<slots;
+            if(full&&!full_){
+                const auto* m=data_->map(int(io.view.server_state->character.role.number(12)));
+                if(m&&m->type=="battle"){full_=true;std::cout<<"firm=SKIP reason=trong trận: trả nhiệm vụ "<<q.id<<" cần "<<slots<<" ô, còn "<<free<<"\n"<<std::flush;}
+            }
+            if(full)return {};
+            full_=false;
+            return {q.finish_npc,firm_battle_delivery(q)};
+        }
+        const int item=item_of(q);
+        if(q.target!=QuestTarget::transfer_item||firm_battle_delivery(q)||item<=0||!battle_drop(item))return {};
+        return {0,false,item,q.target_count-in_bag(io,item)};
+    }
+    TickResult visit(GameIo& io)override{
+        if(failed_)return TickResult::failed;
+        const auto stop=[&](TickResult r){visiting_=halted_=false;pause_until_=0;return r;};
+        if(!battle_on()||!config_->flag("activity_firm")||!io.view.server_state||!data_->firm())return stop(TickResult::idle);
+        bind(io);
+        if(!visiting_){visiting_=true;halted_=false;mute_=0;alone_since_=0;pause_until_=next_=0;}
+        if(waiting_server()){
+            if(tick_pending(io)==TickResult::failed)return TickResult::failed;
+            return halted_?stop(TickResult::idle):TickResult::working;
+        }
+        if(halted_)return stop(TickResult::idle);          // lần bấm vừa rồi đóng ở nhịp của bộ não
+        if(!io.budget.can_dispatch(io.view)||!io.start||!io.finish)return TickResult::working;
+        if(io.now_ms<next_)return TickResult::working;
+        next_=io.now_ms+decision_ms();
+        follow(io);
+        const auto& role=io.view.server_state->character.role;
+        free_=free_slots(*io.view.server_state);
+        const auto* a=current();const auto* q=a?quest_of(a->task_id):nullptr;
+        auto want=Want::accept;
+        if(q){
+            if(!job_.broken.empty()||!in_level_band(*q,io))return stop(TickResult::done);
+            if(finished(io,*q,*a)&&free_>=reward_slots(*q))want=Want::turnin;
+            else if(q->target==QuestTarget::get_item&&!finished(io,*q,*a)&&job_.looks<kLooks&&free_>=1)want=Want::look;
+            else return stop(TickResult::done);
+        }else if(plan(io).step!=Step::accept)return stop(TickResult::done);
+        const auto npcs=q?std::vector<int>{q->finish_npc}:std::vector<int>{accept_npcs_.begin(),accept_npcs_.end()};
+        const auto beside=[&](const contracts::NpcSpot& n){return n.map==role.number(12)&&apart(n.at,{int(role.number(13)),int(role.number(14))})<=kBattleTalk;};
+        if(std::none_of(npcs.begin(),npcs.end(),[&](int npc){const auto all=spots(npc);return std::any_of(all.begin(),all.end(),beside);}))return stop(TickResult::done);
+        const auto r=DailyQuest::visit(io,npcs,want,a,{});
+        if(r==TickResult::failed)return r;
+        if(halted_)return stop(TickResult::idle);
+        if(r==TickResult::working){alone_since_=0;return r;}
+        if(!alone_since_)alone_since_=io.now_ms;           // NPC chưa vào tầm nhìn
+        return io.now_ms>=alone_since_+reply_ms()?stop(TickResult::idle):TickResult::working;
+    }
+    void leave(GameIo& io)override{
+        if(waiting_server()&&io.view.server_state&&io.finish)(void)tick_pending(io,true);
+        visiting_=halted_=false;pause_until_=0;
+    }
     [[nodiscard]] CapabilityStatus status()const override{
         auto out=DailyQuest::status();
         if(!wait_.empty())out.reason=wait_;
@@ -457,6 +568,17 @@ int firm_slots(const contracts::GameData& data,const contracts::FirmDef& def,con
         out+=(m.number+stack-1)/stack;
     }
     return out;
+}
+FirmHold firm_hold(const FirmHeld& h){
+    if(h.battle_only){
+        if(h.have<h.count)return FirmHold::cancel;
+        if(!h.clock)return FirmHold::wait_clock;
+        return h.battle?FirmHold::wait_battle:FirmHold::cancel;
+    }
+    if(h.have>=h.count)return FirmHold::turn_in;
+    if(!h.clock)return FirmHold::wait_clock;
+    if(h.source&&h.fresh)return FirmHold::wait_source;
+    return h.battle?FirmHold::wait_battle:FirmHold::cancel;
 }
 std::unique_ptr<Activity> make_firm(std::shared_ptr<const ktmbot::contracts::GameData> data,Ports ports){
     return std::make_unique<Firm>(std::move(data),std::move(ports));

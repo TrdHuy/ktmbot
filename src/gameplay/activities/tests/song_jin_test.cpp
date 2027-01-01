@@ -13,7 +13,8 @@ constexpr int kTown=23,kField=1635,kSongNpc=2607,kJinNpc=2608,kClerk=2504,kActor
 constexpr I kWednesday=739979;   // 30/12/2026: ngày server báo thật, đếm từ 1/1/0001
 constexpr I kMinute=60000,kHour=60*kMinute,kDay=24*kHour;
 struct Land final : c::GameData {
-    Data base;std::vector<c::SongJinDef> defs;
+    Data base;std::vector<c::SongJinDef> defs;std::map<int,std::vector<int>> drops;
+    std::vector<int> droppers(int item)const override{auto it=drops.find(item);return it==drops.end()?std::vector<int>{}:it->second;}
     const std::string& source_sha()const override{return base.sha;}
     const c::MapInfo* map(int id)const override{return base.map(id);}
     std::vector<c::NpcSpot> npcs(int npc)const override{return base.npcs(npc);}
@@ -33,6 +34,25 @@ struct FakeDuel final : g::Duelist {
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {};}
+    std::map<int,Tally> tallies;
+    Tally tally(int monster)const override{auto it=tallies.find(monster);return it==tallies.end()?Tally{}:it->second;}
+};
+struct FakeLooter final : g::Looter {
+    std::vector<g::GroundDrop> ground;std::vector<I> taken;unsigned stops=0;bool busy=false;
+    bool has_pending_drop()const override{return busy;}
+    std::vector<g::GroundDrop> ours(const c::GameIo&)const override{return ground;}
+    bool take(I id)override{taken.push_back(id);return busy=true;}
+    void stop_take()override{++stops;busy=false;}
+    c::TickResult tick(c::GameIo&)override{return c::TickResult::working;}
+    void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
+    void interrupted(const c::FinishIntent&)override{}
+    c::CapabilityStatus status()const override{return {};}
+};
+struct FakeErrand final : g::BattleErrand {
+    g::BattleWant wanted;c::TickResult result=c::TickResult::working;unsigned visits=0,leaves=0;
+    g::BattleWant want(const c::GameIo&)const override{return wanted;}
+    c::TickResult visit(c::GameIo&)override{++visits;return result;}
+    void leave(c::GameIo&)override{++leaves;}
 };
 s::Schema schema(){
     auto out=s::build_schema({{"gift","int int int",{}},{"c2_g_client_revive","int",{}},{"g2_c_lua_npcdialog","int int text %text *gift bool %text",{}},
@@ -41,7 +61,7 @@ s::Schema schema(){
     if(!out)throw std::runtime_error("schema");return *out;
 }
 struct Rig {
-    MockMover mover;FakeDuel duel;World w;std::shared_ptr<Land> d=std::make_shared<Land>();std::unique_ptr<g::Activity> x;
+    MockMover mover;FakeDuel duel;FakeLooter looter;FakeErrand errand;bool helped=false;std::string keys;World w;std::shared_ptr<Land> d=std::make_shared<Land>();std::unique_ptr<g::Activity> x;
     explicit Rig(bool on=true,bool doors=true){
         w.schema=schema();w.receiver.context.active=true;
         d->base.add_map(kTown);auto& f=d->base.add_map(kField);f.type="battle";
@@ -58,8 +78,18 @@ struct Rig {
         make(on);heart(10,55);
     }
     template<class F> auto io(F&& f){return w.with(std::forward<F>(f));}
-    void make(bool on){x=a::make_song_jin(d,{mover,duel});config(on);x->set_active(true);}
-    void config(bool on){x->set_behavior_config(fixture::behavior(std::string(R"({"decision_ms":500,"reply_ms":3000,"activity_song_jin":)")+(on?"true":"false")+"}"));}
+    void make(bool on){x=a::make_song_jin(d,helped?a::SongJinPorts{mover,duel,&looter,&errand}:a::SongJinPorts{mover,duel});config(on);x->set_active(true);}
+    void config(bool on){x->set_behavior_config(fixture::behavior(std::string(R"({"decision_ms":500,"reply_ms":3000,"activity_song_jin":)")+(on?"true":"false")+keys+"}"));}
+    // Nối Thương Hội và Looter; NPC 2965 đứng ở (500,300) của map trận, quái 11 (phe Kim) và 12 (phe Tống) rơi món 645.
+    void help(const std::string& more={}){
+        helped=true;keys=more;d->base.npc_spots.push_back({kField,2965,{500,300}});d->drops[645]={11,12};
+        d->defs[0].foes.push_back({11,{340,600},20,false,0});d->defs[0].foes.push_back({12,{600,340},10,false,0});make(true);heart(10,55);
+    }
+    void person(I id,int camp,int px,int py,I hp=100){
+        w.receiver.world.character.peers[id]=std::make_shared<ktmcore::state::Entity>(s::Object{{1,{id}},{13,{I(px)}},{14,{I(py)}},{16,{hp}},{51,{I(camp)}}});
+    }
+    void alone(){w.receiver.world.character.peers.clear();}
+    std::string battles(const c::QuestDef& q){return io([&](auto& i){return x->battles(q,i);});}
     void set(int tag,I value){w.receiver.world.character.role.set(tag,value);}
     void feed(int command,s::Bytes body){
         s::Frame f{command,std::move(body)};auto ev=w.receiver.world.receive(f,w.schema,true,I(w.now));
@@ -192,9 +222,77 @@ void blocked_spots(){
     check(!q.duel.goals.empty()&&open(q.duel.goals.back().hold)&&std::hypot(q.duel.goals.back().hold.x-400,q.duel.goals.back().hold.y-400)<30,
         "chỗ quái bị chặn thì đứng ở ô đi được bên cạnh");
 }
+c::QuestDef letter(){c::QuestDef q;q.id=8017;q.finish_map=1635;q.finish_npc=2965;q.target_items={{2947,1}};return q;}
+c::QuestDef token(){c::QuestDef q;q.id=8009;q.finish_map=-2;q.finish_npc=2965;q.target_items={{645,2}};return q;}
+// Còn trận nào làm được nhiệm vụ Thương Hội không (KiemTheMobile#466).
+void battles(){
+    Rig r;check(r.battles(letter()).empty(),"chưa nối Thương Hội");r.help();
+    check(r.battles(letter())=="trận Tống Kim 11 giờ"&&r.battles(token())=="trận Tống Kim 11 giờ","còn trận hôm nay");
+    r.heart(23,0);check(r.battles(letter())=="trận Tống Kim 11 giờ ngày mai","hết trận hôm nay: mai");
+    r.heart(23,0,kWednesday+4);check(r.battles(letter()).empty(),"tối Chủ nhật: không còn");r.heart(10,55,kWednesday+5);
+    c::QuestDef other=token();other.target_items={{489,1}};check(r.battles(other).empty(),"món không rơi trong trận");
+    r.keys=R"(,"song_jin_loot":false)";r.config(true);check(r.battles(token()).empty()&&!r.battles(letter()).empty(),"không nhặt thì không kiếm được lệnh bài, thư vẫn giao được");
+    r.keys=R"(,"loot":false)";r.config(true);check(r.battles(token()).empty(),"khóa loot tắt cũng vậy");r.keys.clear();
+    r.config(false);check(r.battles(letter()).empty(),"Tống Kim tắt");r.config(true);
+    r.d->base.npc_spots.pop_back();check(r.battles(letter()).empty(),"map trận không có NPC");
+    Rig full;full.help();full.errand.wanted={0,false,645,2};full.set(25,8);check(!full.ready(),"thiếu hai lệnh bài thì cần thêm hai ô");full.set(25,9);check(full.ready(),"đủ chín ô thì vào");
+}
+// Giao thư ở giữa bản đồ.
+void errands(){
+    Rig r;r.help();r.errand.wanted={2965,true};r.enter(350,350);
+    r.board("Chiến trường sẽ bắt đầu sau:","TIME|300");(void)r.tick(4);check(r.mover.goals.empty()&&!r.errand.visits,"chờ trận mở: không đi");
+    r.mover.walk=true;r.fighting(2600);(void)r.tick(3);
+    check(r.mover.goals.back().at.x==500&&r.mover.goals.back().map==kField&&!r.duel.open,"ra cổng rồi, đường vắng: tới NPC, không đánh");
+    r.person(50,20,400,300);r.fighting(2590);(void)r.tick();check(r.mover.cancels>0,"có người phe kia tới gần: dừng chân");
+    r.mover.walk=false;(void)r.tick(2);check(r.duel.open,"đánh người đó");
+    r.alone();r.person(50,20,5000,300);r.person(51,20,5000,300);(void)r.tick(2);check(r.duel.open,"phe kia đông hơn: chờ, đánh tiếp");
+    r.person(60,10,360,360);r.mover.walk=true;const auto trips=r.mover.goals.size();(void)r.tick(2);check(r.mover.goals.size()>trips&&!r.duel.open,"có đồng đội: đi tiếp");
+    // Ngã rồi đi lại.
+    r.set(16,0);(void)r.tick(2);check(r.errand.leaves>0,"ngã: thôi việc");
+    r.mover.walk=false;r.set(16,100);r.set(13,100);r.set(14,100);r.fighting(2500);(void)r.tick(8);check(r.mover.goals.back().at.x==150,"sống lại: ra cổng");
+    r.set(13,350);r.set(14,350);r.mover.walk=true;(void)r.tick(8);r.fighting(2400);(void)r.tick(3);check(r.mover.goals.back().at.x==500,"đi lại");
+    // Tới nơi: gọi visit tới khi xong, kể cả có người tới gần.
+    r.set(13,500);r.set(14,300);r.mover.walk=false;(void)r.tick(3);check(r.errand.visits>0,"tới nơi thì nói chuyện");
+    r.person(50,20,510,300);const auto seen=r.errand.visits;(void)r.tick(2);check(r.errand.visits==seen+2&&!r.duel.open,"đang nói chuyện thì nói cho xong");
+    r.errand.result=c::TickResult::done;r.errand.wanted={};(void)r.tick(2);check(r.duel.open,"xong thì đánh");
+    const auto done=r.errand.visits;r.fighting(2300);(void)r.tick(5);check(r.errand.visits==done,"không tới lại");
+    // Hết trận giữa lúc nói chuyện.
+    r.alone();r.errand.wanted={2965,true};r.errand.result=c::TickResult::working;r.fighting(2200);(void)r.tick(3);check(r.errand.visits>done,"lại có thư");
+    const auto leaves=r.errand.leaves;r.board("Tống Kim Công Báo","Chiến trường đã kết thúc!",5);(void)r.tick(2);check(r.errand.leaves==leaves+1,"hết trận: thôi");
+    Rig n;n.help();n.errand.wanted={2965,true};n.enter(500,300);n.errand.result=c::TickResult::idle;n.fighting(2600);(void)n.tick(4);
+    check(n.errand.visits==1&&n.duel.open,"NPC không cho: thôi tới hết trận, đánh như thường");
+    Rig b;b.help();b.errand.wanted={2965,true};b.enter(350,350);b.fighting(2600);(void)b.tick(8);check(b.duel.open&&!b.errand.visits,"đi mãi không tới gần thêm: thôi, đánh như thường");
+    Rig s;s.help();s.errand.wanted={2965,true};s.enter(500,300);s.fighting(2600);(void)s.tick(2);s.errand.result=c::TickResult::done;
+    for(int i=0;i<30;++i){s.fighting(2500-i);(void)s.tick();}check(s.errand.visits<12&&s.duel.open,"xong mà việc vẫn còn: không quay vòng mãi");
+}
+// Lệnh bài và đồ rơi.
+void loots(){
+    Rig r;r.help();r.errand.wanted={0,false,645,2};r.enter(350,350);
+    r.fighting(2600);(void)r.tick(2);
+    check(r.duel.goals.back().hold.y==600&&r.duel.goals.back().prefer==std::vector<int>({11,12}),"tới chỗ quái rơi lệnh bài dù xa hơn, và ưu tiên nó");
+    r.looter.ground={{70,7,{360,350}},{71,645,{500,350}},{72,645,{350,1200}}};r.person(50,20,400,350);(void)r.tick(3);
+    check(r.looter.taken.empty(),"có người phe kia ở gần: không nhặt");
+    r.alone();(void)r.tick();check(r.looter.taken==std::vector<I>{71},"món còn thiếu trước, dù xa hơn");
+    const auto fights=r.duel.goals.size();(void)r.tick(2);check(r.duel.goals.size()==fights,"đang nhặt thì chưa đánh");
+    r.person(50,20,400,350);(void)r.tick();check(r.looter.stops==1&&r.duel.goals.size()>fights,"có người tới: bỏ món, đánh người đó");
+    r.alone();r.looter.ground={{70,7,{360,350}}};r.set(25,9);(void)r.tick(2);check(r.looter.taken.size()==1,"món thường: phải chừa ô nhận thưởng và ô cho lệnh bài");
+    r.set(25,10);(void)r.tick();check(r.looter.taken.back()==70,"dư ô thì nhặt");
+    const auto stops=r.looter.stops;r.board("Tống Kim Công Báo","Chiến trường đã kết thúc!",5);(void)r.tick(2);check(r.looter.stops>stops&&!r.looter.busy,"hết trận: thôi nhặt");
+    for(const std::string key:{"song_jin_loot","loot"}){
+        Rig off;off.help(",\""+key+"\":false");off.errand.wanted={0,false,645,2};off.enter(350,350);off.looter.ground={{71,645,{360,350}}};off.fighting(2600);(void)off.tick(5);
+        check(off.looter.taken.empty()&&off.duel.goals.back().prefer.empty(),key+" tắt: không nhặt, không tìm lệnh bài");
+    }
+    // Quá sức: thôi, và nhớ qua lần khởi động lại.
+    Rig h;h.help();h.errand.wanted={0,false,645,2};h.enter(350,350);h.duel.tallies[11]={2,0};h.fighting(2600);(void)h.tick(2);
+    check(h.duel.goals.back().prefer.empty()&&h.battles(token()).empty(),"bỏ hai con mà chưa hạ được con nào: thôi");
+    const auto kept=h.x->memory();check(kept.starts_with("2 "),"trí nhớ bản 2");
+    h.make(true);h.heart(12,0);check(h.io([&](auto& i){return h.x->recall(kept,i);})&&h.x->memory()==kept&&h.battles(token()).empty()&&!h.battles(letter()).empty(),"khởi động lại vẫn nhớ, thư thì không liên quan");
+    h.set(5,58);check(!h.battles(token()).empty(),"lên cấp thì thử lại");h.set(5,57);h.heart(10,55,kWednesday+7);check(!h.battles(token()).empty(),"tuần mới thì thử lại");
+    check(!h.io([&](auto& i){return h.x->recall("2 5 0 -1 1 645",i);}),"trí nhớ thiếu thì bỏ");
+}
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"switched-off",&switched_off},{"silence",&silence},{"blocked-spots",&blocked_spots}})
+    for(auto [name,run]:{std::pair{"off",&off},{"when",&when},{"registers",&registers},{"battle",&battle},{"switched-off",&switched_off},{"silence",&silence},{"blocked-spots",&blocked_spots},{"battles",&battles},{"errands",&errands},{"loots",&loots}})
         try{run();std::cerr<<"song-jin "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"song-jin "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"song-jin checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }

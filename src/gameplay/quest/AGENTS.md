@@ -548,8 +548,7 @@ Hết lượt: thôi tới tuần sau. NPC không mời nhận mà không ghi s�
   - Có hoạt động đang bật còn cho món đó hôm nay: giữ nhiệm vụ, `ready` sai để hoạt động đó làm. Lý do dạng "chờ Hải Tặc cho món 489, có 4/10".
   - Không có, hoặc hoạt động đó hết lượt hôm nay: hủy. Vừa vào game, chưa có giờ máy chủ thì chưa kết luận.
   - Chờ `kFirmPatienceMs` theo giờ máy chủ mà túi không thêm món nào: hủy. Món còn kiếm được trong Tống Kim thì giữ tiếp.
-- **Phải giao trong Tống Kim** (`firm_battle_delivery`): không thử giao trong thành, kể cả khi đã có đủ món. Giữ hay hủy theo mục "Nhiệm vụ làm trong Tống Kim". Tới khi có PR cài
-  đặt thì vẫn hủy ngay như trước.
+- **Phải giao trong Tống Kim** (`firm_battle_delivery`): không thử giao trong thành, kể cả khi đã có đủ món. Giữ hay hủy theo mục "Nhiệm vụ làm trong Tống Kim".
 - **Nhận món từ NPC** (`get_item`): mở hội thoại NPC lần nữa, server tự đưa món. Hai lần mở mà tiến độ không tăng: hủy.
 - **Hái** (`collect`): giao `Gatherer`. Quá sức thì nhờ giúp trước khi hủy, xem "Nhờ giúp khi quá sức". Con canh là quái không thường trên map đó có tầm tới điểm hái (`firm_guards`).
   - `firm_gather` là `cancel`: hủy, không đi. `measure`: đi đánh một con để có số đo rồi xét lại.
@@ -561,7 +560,7 @@ Món chỉ rơi trong Tống Kim: xem "Nhiệm vụ làm trong Tống Kim".
 
 ### Nhiệm vụ làm trong Tống Kim (contract KiemTheMobile#466)
 
-Chưa cài đặt. Chỉ khi `firm_song_jin` bật và có `Ports::battle`. Thiếu một trong hai thì hủy như trước.
+Đã cài đặt trong `firm.cpp`. Chỉ khi `firm_song_jin` bật và có `Ports::battle`. Thiếu một trong hai thì hủy như trước.
 
 **Nhiệm vụ nào:** suy ra từ dữ liệu server, không viết tay mã nhiệm vụ, món, quái hay map. Mã trong ngoặc chỉ để đối chiếu.
 
@@ -587,8 +586,8 @@ Chưa cài đặt. Chỉ khi `firm_song_jin` bật và có `Ports::battle`. Thi�
 
 Trả đủ số liệu cho `memory()` như khi trả trong thành: đã trả mấy nhiệm vụ, còn mấy lượt.
 
-Log: `firm=HOLD task= for=letter|token battle=` (khi bắt đầu giữ), `firm=PASS ... at=battle`, `firm=CANCEL ... reason=no-battle|too-strong|letter-lost`. Tiêu chí: `tests/firm_battle_criteria_test.cpp`
-(cờ `KTMBOT_FIRM_BATTLE_CRITERIA`, PR cài đặt bỏ cờ). PR cài đặt thêm vào `tests/firm_test.cpp` với cổng giả: có thư, còn trận thì không tới NPC trong thành; hết trận thì hủy; chờ hơn 24 giờ
+Log: `firm=HOLD task= for=letter|token battle=` (khi bắt đầu giữ), `firm=PASS ... at=battle`, `firm=CANCEL ... reason=no-battle|too-strong|letter-lost`. Vì sao không còn trận thì
+Tống Kim ghi thêm ở `song-jin=NO-BATTLE quest= reason=`. Tiêu chí: `tests/firm_battle_criteria_test.cpp`, chạy mọi lần build. `tests/firm_test.cpp` với cổng giả: có thư, còn trận thì không tới NPC trong thành; hết trận thì hủy; chờ hơn 24 giờ
 vẫn giữ; trong trận trả xong thì nhận tiếp; chuỗi lấy thư rồi giao thư xong tại chỗ; không bao giờ hủy trong trận; khóa tắt thì như trước.
 
 ### Nhờ giúp khi quá sức (contract KiemTheMobile#468)

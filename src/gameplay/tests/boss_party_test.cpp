@@ -122,11 +122,17 @@ struct MockActivity final : g::Activity {
     c::CapabilityStatus status()const override{return {n.busy,"lý do của "+id_};}
 };
 // Thương Hội giả (KiemTheMobile#388): hỏi nguồn món qua cổng bộ não nối, báo số ô cần.
+struct MockErrand final : g::BattleErrand {
+    g::BattleWant want(const c::GameIo&)const override{return {};}
+    c::TickResult visit(c::GameIo&)override{return c::TickResult::idle;}
+    void leave(c::GameIo&)override{}
+};
 struct MockFirm final : g::Activity {
+    mutable std::string fight;MockErrand work;g::BattleErrand* errand()override{return &work;}
     std::string& found;int& slots;g::quest::Ports ports;std::string id_="firm";
     MockFirm(std::string& f,int& s,g::quest::Ports p):found(f),slots(s),ports(std::move(p)){}
     const std::string& id()const override{return id_;}
-    bool ready(const c::GameIo& io)const override{found=ports.source(489,io);return false;}
+    bool ready(const c::GameIo& io)const override{found=ports.source(489,io);fight=ports.battle?ports.battle({},io):"chưa nối";return false;}
     int bag_slots()const override{return slots;}
     void set_active(bool)override{}
     std::optional<g::ActivityFocus> focus()const override{return {};}
@@ -167,6 +173,7 @@ struct MockValley final : g::Activity {
     const std::string& id()const override{return id_;}
     bool ready(const c::GameIo&)const override{return n.ready;}
     bool meeting(const c::GameIo&)const override{return n.meeting;}
+    std::string battles(const c::QuestDef&,const c::GameIo&)const override{return n.gives;}
     void set_active(bool a)override{n.active=a;}
     std::optional<g::ActivityFocus> focus()const override{
         return n.hunting?std::optional{g::ActivityFocus{0,c::QuestTarget::kill_monster,0,false,0}}:std::nullopt;}
@@ -189,7 +196,7 @@ struct MockFollower final : g::social::Follower {
 };
 struct Rig {
     std::string firm_found;int firm_slots=0;
-    Counts outfit,craft;Fake main,army,pirate,train,valley,duel,tomb,help;unsigned heard=0;g::HelpDesk *firm_desk=nullptr,*help_desk=nullptr;g::Squad *firm_squad=nullptr,*help_squad=nullptr;SquadCounts fourth;SquadCounts first,second,third;FollowCounts follow;
+    Counts outfit,craft;Fake main,army,pirate,train,valley,duel,tomb,help,field;unsigned heard=0;g::HelpDesk *firm_desk=nullptr,*help_desk=nullptr;g::Squad *firm_squad=nullptr,*help_squad=nullptr;const MockFirm* firm=nullptr;g::Looter* field_looter=nullptr;g::BattleErrand* field_errand=nullptr;SquadCounts fourth;SquadCounts first,second,third;FollowCounts follow;
     g::Squad *pirate_squad=nullptr,*main_squad=nullptr,*valley_squad=nullptr;
     ktmcore::session::Receiver receiver;s::Schema schema;
     c::SessionIdentity id{"bot","qa",17,2,3};
@@ -215,7 +222,9 @@ struct Rig {
         x.main_quest=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{
             main_squad=p.squad;return std::make_unique<MockActivity>(main,"main_quest",p.escort);};
         if(!real_train)x.train=[this](Game,g::activities::TrainPorts)->std::unique_ptr<g::Activity>{return std::make_unique<MockActivity>(train,"train");};
-        x.firm=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{firm_desk=p.desk;firm_squad=p.squad;return std::make_unique<MockFirm>(firm_found,firm_slots,std::move(p));};
+        x.firm=[this](Game,g::quest::Ports p)->std::unique_ptr<g::Activity>{firm_desk=p.desk;firm_squad=p.squad;auto f=std::make_unique<MockFirm>(firm_found,firm_slots,std::move(p));firm=f.get();return f;};
+        x.song_jin=[this](Game,g::activities::SongJinPorts p)->std::unique_ptr<g::Activity>{field_looter=p.looter;field_errand=p.errand;return std::make_unique<MockValley>(field,"song_jin");};
+        field.ready=false;
         x.train_on=true;
         brain=g::brain_detail::make_brain({},data?data:real_train?std::make_shared<FarmData>():std::make_shared<Data>(),x);
         receiver.world.bind({{1,{I(17)}},{4,{I(3)}},{5,{I(25)}},{12,{I(6)}},{13,{I(100)}},{14,{I(100)}},{16,{I(100)}},
@@ -288,6 +297,13 @@ int main(int argc,char** argv){try{
         r.brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_pirate":false,"activity_main_quest":true,"food_buy":false,"potion":false)"+on+"}"));
         r.tick(12);check(r.firm_found=="Chính tuyến","hoạt động tắt thì không tính");
         r.brain->set_behavior_config(behavior(R"({"activity_army":true,"activity_firm":false,"food_buy":false,"potion":false})"));r.tick(12);check(r.outfit.signals.bag_slots==0,"tắt Thương Hội: không đòi ô");
+    }
+    {   // Thương Hội trong Tống Kim (KiemTheMobile#466): bộ não nối hai bên; Tống Kim tắt thì không tính là còn trận.
+        const auto keys=[](const char* on){return behavior(std::string(R"({"activity_firm":true,"activity_army":false,"activity_pirate":false,"activity_main_quest":false,"food_buy":false,"potion":false,"activity_order":["firm","song_jin"],"activity_song_jin":)")+on+"}");};
+        Rig r;r.field.gives="trận Tống Kim 19 giờ";r.brain->set_behavior_config(keys("true"));r.tick(12);
+        check(r.field_looter&&r.field_errand==const_cast<MockFirm*>(r.firm)->errand(),"Tống Kim có Looter và việc của Thương Hội");
+        check(r.firm->fight=="trận Tống Kim 19 giờ","Thương Hội hỏi được còn trận nào");
+        r.brain->set_behavior_config(keys("false"));r.tick(12);check(r.firm->fight.empty(),"Tống Kim tắt: không còn trận");
     }
     {   // Hai hoạt động cùng có hẹn: giữ cái đang chạy. Hoạt động bị tắt thì hẹn không tính.
         Rig r;r.main.meeting=true;r.tick();check(r.brain->activity()=="main_quest","chính tuyến có hẹn");
