@@ -49,14 +49,15 @@ int guild_war_rivals(const std::string& option) {
 }
 std::int64_t guild_war_turn(std::int64_t guild) { return guild > 0 ? guild % kGuildWarTurns * kGuildWarTurnMs : 0; }
 int guild_war_choice(const std::vector<int>& order, const std::map<int, int>& offered, const std::set<int>& lost, std::int64_t guild) {
-    std::vector<int> open, best;
-    for (const bool again : {false, true}) {
-        for (const int map : order) if (offered.contains(map) && (again || !lost.contains(map))) open.push_back(map);
-        if (!open.empty()) break;
+    std::vector<int> best;
+    std::pair<int, bool> least{std::numeric_limits<int>::max(), true};   // số bang, đã thua
+    for (const int map : order) {
+        const auto it = offered.find(map);
+        if (it == offered.end()) continue;
+        const std::pair rank{it->second, lost.contains(map)};
+        if (rank < least) { least = rank; best.clear(); }
+        if (rank == least) best.push_back(map);
     }
-    int least = std::numeric_limits<int>::max();
-    for (const int map : open) least = std::min(least, offered.at(map));
-    for (const int map : open) if (offered.at(map) == least) best.push_back(map);
     return best.empty() ? 0 : best[std::size_t(std::max<std::int64_t>(guild, 0)) % best.size()];
 }
 std::vector<int> guild_war_neighbours(const contracts::GuildWarDef& def, const std::set<int>& owned, const std::set<int>& held, std::int64_t turn) {
