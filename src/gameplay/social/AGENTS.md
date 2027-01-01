@@ -121,7 +121,7 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
      `family=SKIP reason=create-refused reply=`, một giờ sau mới thử lại. Server có thể trả số kèm dấu nháy đơn ở cuối.
   2. Cấp 30 và 1 bạc chỉ có trong code server (`KT_TCPHandler_Family.cs:58-114`).
 - **Duyệt đơn** (KiemTheMobile#395), khi `family_mode` là `join` hoặc `found`, bot đang ở đúng gia tộc `family_name`, là tộc trưởng hoặc tộc phó (thẻ 39 là 1, 2), và còn tên trong
-  `family_member` chưa ở trong gia tộc: mở bảng gia tộc (50092), đồng ý từng đơn của người có tên (50090, `Family::manage(admit)`), mỗi lúc một ý định. Trả lời `200:role:...` là
+  `family_member` chưa ở trong gia tộc: mở bảng gia tộc (50092), đồng ý từng đơn của người có tên, trừ đơn của chính mình (50090, `Family::manage(admit)`), mỗi lúc một ý định. Trả lời `200:role:...` là
   `confirmed`, log `family=ADMIT role=`; server im lặng (đơn đã hủy, gia tộc đầy) là `rejected`. 5 phút hỏi lại bảng một lần. Mọi tên đã vào thì thôi hỏi. Đơn của người khác để nguyên,
   không từ chối. Không cần 'mời': server không có gói mời vào gia tộc, người muốn vào phải tự xin.
 - `family_mode = leave`: có gia tộc và không phải tộc trưởng: mở bảng gia tộc (50092, `Family::open`), nhận bảng rồi

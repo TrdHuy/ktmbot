@@ -77,10 +77,9 @@ public:
             }
         } else if (frame.command == 50083) {
             // Trả lời đơn xin vào: 0 đã nhận, -1 đã xin rồi, số âm khác bị từ chối (KT_TCPHandler_Family.cs:1055-1150).
-            const std::string text(frame.body.begin(), frame.body.end());
-            int value = 0;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-            if (error == std::errc{} && end == text.data() + text.size()) apply_reply_ = value;
+            if (!pending_ || pending_->kind != "apply") return;
+            if (const auto reply = leading(frame.body)) apply_reply_ = int(*reply);
+            else std::cout << "family=APPLY-UNREADABLE bytes=" << frame.body.size() << "\n" << std::flush;
         } else if (frame.command == 50082) {
             if (pending_ && pending_->kind == "found") found_reply_ = leading(frame.body);
         } else if (frame.command == 50092) {
@@ -264,7 +263,8 @@ private:
         if (std::all_of(allowed.begin(), allowed.end(), [&](const auto& name) { return members_.contains(name) || name == r.text(2); })) return std::nullopt;
         if (roster_ && io.view.server_state->family.opened())
             for (const auto& [who, name] : applicants_) {
-                if (std::find(allowed.begin(), allowed.end(), name) == allowed.end()) continue;
+                // Đơn của chính mình (gửi trước khi biết gia tộc đã lập, KiemTheMobile#487): server không bao giờ nhận.
+                if (who == r.number(1) || std::find(allowed.begin(), allowed.end(), name) == allowed.end()) continue;
                 const auto body = io.view.server_state->family.manage({r.number(1), family, r.number(39)}, ktmcore::protocol::FamilyOp::admit, who, 0, true);
                 if (body) return write(io, 50090, *body, "admit", who);
             }
