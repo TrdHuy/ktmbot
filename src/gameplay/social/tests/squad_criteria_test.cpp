@@ -193,9 +193,9 @@ struct Caller : Bot {
 };
 // Server giả cho nhiều bot cùng chỗ hẹn: chuyển gói đội và chat, mọi người thấy nhau. Người chơi (squad rỗng) nhận mọi lời mời ngay.
 struct Square {
-    struct Who {std::unique_ptr<Rig> rig;std::unique_ptr<g::Squad> squad;I team=-1;std::size_t served=0;std::uint64_t comes=0;bool here=false;int invited=0;};
+    struct Who {std::unique_ptr<Rig> rig;std::unique_ptr<g::Squad> squad;I team=-1;std::size_t served=0;std::uint64_t comes=0;bool here=false;int invited=0;bool formed=false,gave=false,picky=false;};
     std::map<I,Who> who;std::map<I,std::vector<I>> teams;I next=100;std::uint64_t now=1000;
-    std::vector<std::pair<I,std::string>> said;std::size_t biggest_before_hold=0;
+    std::vector<std::pair<I,std::string>> said,talk;std::size_t biggest_before_hold=0;
     void add(I id,std::uint64_t comes=0,bool player=false,I level=55){
         auto& w=who[id];w.comes=comes;w.rig=std::make_unique<Rig>(s::Object{{1,{id}},{2,{"P"+std::to_string(id)}},{5,{level}}});w.rig->id.role_id=id;
         if(!player){w.squad=so::make_squad(std::make_shared<Data>());w.squad->set_behavior_config(cfg());}
@@ -232,6 +232,7 @@ struct Square {
         else if(f.command==50016){
             auto& x=who.at(std::stoll(body));++x.invited;
             if(x.team>=0||teams.at(w.team).size()>=6)return;
+            if(x.picky)return;   // người chơi chỉ muốn vào đúng đội mình xin
             if(!x.squad)join(std::stoll(body),w.team);else give(x,text(50016,std::to_string(w.team)+":"+std::to_string(me)+":P"+std::to_string(me)));
         }else if(f.command==50018){
             const I other=std::stoll(body),team=std::stoll(body.substr(body.find('|')+1));join(other<0?me:other,team);
@@ -241,8 +242,9 @@ struct Square {
             look();
         }else if(f.command==159){
             const auto line=s::decode_message(w.rig->schema,"sprite_chat",f.body);std::string t;for(const auto& [k,v]:*line)if(k==3)t=std::get<std::string>(v.data);
-            said.push_back({me,t});
-            for(auto& [id,x]:who)give(x,chat(x.rig->schema,"P"+std::to_string(me),t,channel_of(w.rig->schema,f)));
+            std::string to;for(const auto& [k,v]:*line)if(k==2)to=std::get<std::string>(v.data);
+            const auto channel=channel_of(w.rig->schema,f);(channel==4||channel==7?talk:said).push_back({me,t});
+            for(auto& [id,x]:who)if((channel!=4||x.team==w.team)&&(channel!=7||to=="P"+std::to_string(id)||id==me))give(x,chat(x.rig->schema,"P"+std::to_string(me),t,channel));
         }
     }
     void run(std::uint64_t to){
@@ -250,14 +252,26 @@ struct Square {
             now+=kStep;
             for(auto& [id,w]:who)if(!w.here&&now>=w.comes){w.here=true;look();}
             for(auto& [id,w]:who){
-                if(!w.squad||!w.here)continue;
+                if(!w.squad||!w.here||w.gave)continue;
                 w.rig->now=now;
+                // Như các hoạt động: đủ người là chốt đội, từ đó chỉ tick khi Squad bận; vừa nhường chỗ thì thôi chuyến.
+                if(w.rig->with([&](c::GameIo& io){return w.squad->view(io).gave_seat;})){w.gave=true;w.squad->leave();continue;}
+                w.formed=w.formed||complete(id);
+                if(w.formed&&!w.squad->status().busy)continue;
                 if(!in_team(id))check(w.squad->gather(called()),"nhận việc gom");
                 check(w.rig->tick(*w.squad,0)!=c::TickResult::failed,"không dừng bot");
                 while(w.served<w.rig->sent.size()){const auto f=w.rig->sent[w.served++];serve(id,f);}
             }
         }
     }
+    // Người chơi bấm "xin vào đội" ở một thành viên: server chuyển đơn cho đội trưởng, không xét đội đã đầy.
+    void ask(I id,I member){
+        const I lead=teams.at(who.at(member).team).front();
+        auto body=s::encode_message(who.at(lead).rig->schema,"role_data_mini",s::Object{{2,{id}},{3,{"P"+std::to_string(id)}}});check(bool(body),"dựng đơn");
+        give(who.at(lead),{50027,std::move(*body)});
+    }
+    void guest(I id,std::uint64_t comes){add(id,comes,true);who.at(id).picky=true;}
+    std::set<I> gave()const{std::set<I> out;for(const auto& [id,w]:who)if(w.gave)out.insert(id);return out;}
     bool in_team(I id){auto& w=who.at(id);return w.squad&&w.rig->with([&](c::GameIo& io){return w.squad->view(io).in_team;});}
     bool complete(I id){auto& w=who.at(id);w.rig->now=now;return w.rig->with([&](c::GameIo& io){return w.squad->view(io).complete;});}
     std::vector<std::size_t> shape()const{std::vector<std::size_t> out;for(const auto& [id,t]:teams)out.push_back(t.size());std::sort(out.rbegin(),out.rend());return out;}
@@ -355,8 +369,69 @@ static void crowd(){
         q.run(kUntil);check(q.shape().front()==6,"đội đủ sáu");
     }
 }
+// ----- Đội đầy mà có người chơi xin vào -----
+static void swapping(){
+    constexpr std::uint64_t full=kUntil-kHold+15000;
+    {   // Sáu bot đã chốt đội, bot thứ bảy đứng ngoài giữ lời mời. Hai người chơi xin vào: mỗi người một bot nhường, ID lớn trước.
+        Square q;for(I id=11;id<=17;++id)q.add(id);q.guest(99,full);q.guest(98,full);
+        q.run(full);check(q.shape().front()==6&&q.who.at(99).team<0,"đội đã đầy\n"+q.story());
+        const I lead=q.teams.begin()->second.front(),team=q.teams.begin()->first;
+        q.ask(99,lead);q.run(full+12000);
+        check(q.who.at(99).team==team&&q.teams.at(team).size()==6&&q.gave().size()==1,"đúng một bot nhường, người chơi vào\n"+q.story());
+        check(q.talk.size()==1&&q.talk[0].first==lead&&q.talk[0].second==so::seat_ask_text("P99"),"đội trưởng nói một câu ở kênh đội");
+        q.ask(98,99);q.run(full+40000);
+        check(q.who.at(98).team==team&&q.who.at(99).team==team&&q.gave().size()==2&&!q.gave().contains(lead),"đơn thứ hai: thêm một bot nhường\n"+q.story());
+        for(const I id:q.gave())check(q.who.at(id).team<0,"bot đã nhường không vào lại");
+        check(q.complete(lead)&&q.unsaved()==0,"đội vẫn đủ, nhật ký đóng đúng");
+    }
+    {   // Hai đơn cùng lúc; một trong các thành viên là người chơi, ID lớn nhất.
+        Square q;for(I id=11;id<=15;++id)q.add(id);q.add(90,0,true);q.guest(99,full);q.guest(98,full);
+        q.run(full);const I team=q.who.at(90).team;check(team>=0&&q.teams.at(team).size()==6,"đội đầy có một người chơi\n"+q.story());
+        q.ask(99,90);q.ask(98,90);q.run(full+60000);
+        check(q.who.at(99).team==team&&q.who.at(98).team==team&&q.who.at(90).team==team&&q.gave().size()==2,"hai bot nhường, người chơi ở lại\n"+q.story());
+    }
+    {   // Mọi thành viên khác là người chơi: đội trưởng bot tự nhường, nhắn người xin; gửi lại đơn là việc của đội trưởng mới.
+        Square q;q.add(11);for(I id=91;id<=95;++id)q.add(id,0,true);q.guest(99,30000);
+        q.run(40000);const I team=q.who.at(91).team;check(team>=0&&q.teams.at(team).size()==6&&q.teams.at(team).front()==11,"năm người chơi và bot dẫn\n"+q.story());
+        q.ask(99,91);q.run(40000+so::kSeatAskMs-2*kStep);check(q.gave().empty(),"còn chờ người khác");
+        q.run(40000+so::kSeatAskMs+6*kStep);
+        check(q.gave()==std::set<I>{11}&&q.teams.at(team).size()==5,"đội trưởng bot rời\n"+q.story());
+        for(I id=91;id<=95;++id)check(q.who.at(id).team==team,"không người chơi nào bị đưa ra");
+        check(q.talk.size()==2&&q.talk.back().second==so::seat_told_text("P99"),"nhắn người xin gửi lại đơn");
+        check(q.unsaved()==0,"nhật ký đóng đúng");
+    }
+    {   // Đội trưởng là bot: lệch cấp, đã lên đường, đã rời chỗ hẹn thì không nhờ ai.
+        const auto led=[](auto&& change){
+            Caller b;b.run(8);b.lead();b.r.deliver({b.squad.get()},team_info(b.r.schema,5,17,{{17,"A"},{21,"P21"},{22,"P22"},{23,"P23"},{24,"P24"},{25,"P25"}}));b.run(2);
+            b.r.stand(31,55);change(b);
+            auto body=s::encode_message(b.r.schema,"role_data_mini",s::Object{{2,{I(31)}},{3,{std::string("P31")}}});check(bool(body),"dựng đơn");b.r.deliver({b.squad.get()},{50027,std::move(*body)});
+            const bool busy=b.squad->status().busy;b.run(100);check(busy==(b.r.count(159)>0),"bận khi và chỉ khi có đơn phải lo");return b.r.count(159);};
+        check(led([](Caller&){})==1,"hợp: nhờ một lần");
+        check(led([](Caller& b){b.r.stand(31,80);})==0,"lệch cấp");
+        check(led([](Caller& b){b.r.stand(31,55,9,40);})==0,"đã có đội khác");
+        check(led([](Caller& b){b.squad->under_way();})==0,"đã lên đường");
+        check(led([](Caller& b){b.r.receiver.world.character.role.set(13,I(900));})==0,"đã rời chỗ hẹn");
+    }
+    {   // Thành viên: chỉ nghe đội trưởng của mình; có người rời trước thì thôi; nhường rồi thì thôi cả chuyến.
+        const auto member=[](Caller& b){for(I id=21;id<26;++id)b.r.stand(id,55,5,21);b.r.deliver({b.squad.get()},text(50016,"5:21:P21"));};
+        const auto roster=[](Caller& b,bool five=false){
+            if(five)b.r.deliver({b.squad.get()},team_info(b.r.schema,5,21,{{21,"P21"},{17,"A"},{22,"P22"},{23,"P23"},{24,"P24"}}));
+            else b.r.deliver({b.squad.get()},team_info(b.r.schema,5,21,{{21,"P21"},{17,"A"},{22,"P22"},{23,"P23"},{24,"P24"},{25,"P25"}}));};
+        const auto joined=[&]{auto b=std::make_unique<Caller>(R"({"party_seats_kept":0})");member(*b);b->r.stand(25,55);b->run(1);check(b->r.count(50018)==1,"nhận lời");roster(*b);b->run(1);return b;};
+        const auto line=so::seat_ask_text("Khách");
+        auto b=joined();b->run(100);b->r.deliver({b->squad.get()},chat(b->r.schema,"P22",line,4));b->r.deliver({b->squad.get()},chat(b->r.schema,"P21",line,8));
+        b->r.deliver({b->squad.get()},chat(b->r.schema,"P21","đi thôi",4));b->run(60);check(b->r.count(50025)==0,"đội trưởng không nhờ thì không ai tự rời");
+        b->r.deliver({b->squad.get()},chat(b->r.schema,"P21",line,4));check(b->squad->status().busy,"chờ tới lượt");
+        const auto at=b->r.now;b->until(at+5*so::kSeatTurnMs-kStep);check(b->r.count(50025)==0,"ID nhỏ nhất: lượt cuối");b->until(at+5*so::kSeatTurnMs+kStep);check(b->r.count(50025)==1,"tới lượt thì rời");
+        b->r.deliver({b->squad.get()},text(50025,""));b->run(2);check(b->view().gave_seat&&!b->view().in_team&&!b->squad->status().busy,"đã nhường");
+        check(b->squad->gather(called()),"gom lại cùng chuyến");b->r.deliver({b->squad.get()},text(50016,"5:21:P21"));b->run(200);check(b->r.count(50018)==1&&b->r.count(50017)==0,"không vào lại, không lập đội trong chuyến này");
+        auto next=called();next.until_ms=kUntil*2;check(b->squad->gather(next)&&!b->view().gave_seat,"chuyến sau như thường");
+        auto other=joined();other->r.deliver({other->squad.get()},chat(other->r.schema,"P21",line,4));other->run(3);roster(*other,true);other->run(20);check(other->squad->status().busy,"chờ người xin vào, hoạt động chưa xét đội thiếu người");
+        roster(*other);other->run(100);check(other->r.count(50025)==0&&!other->squad->status().busy,"người khác đã nhường");
+    }
+}
 int main(){try{
-    shouting();crowd();
+    shouting();crowd();swapping();
     {   // Đứng một mình thì chưa lập đội; thấy người hợp cấp mà mình có ID nhỏ nhất thì lập ngay, rồi mời.
         Bot b;b.run(3);check(b.r.sent.empty(),"chưa thấy ai: không gửi gì");
         b.r.stand(18,55);b.run(1);check(b.r.count(50017)==1,"ID nhỏ nhất: lập đội");

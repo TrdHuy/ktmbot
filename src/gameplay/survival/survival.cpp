@@ -403,13 +403,10 @@ class Reflexes final : public Survival {
         if(!contracts::same_authority(p.request.session,view.session)){
             (void)food_unresolved(io.finish,"food authority changed; no replay");fail("food authority changed; no replay");return TickResult::failed;
         }
-        if(p.food.resyncing())return reconcile_food(io,"inventory reload during pending food use");
+        if(p.food.resyncing())return reconcile_food(io,p.food.reason());
         if(map!=p.food.map)return reconcile_food(io,"map changed during pending food use");
-        if(now>=p.request.deadline_monotonic_ms&&!p.food.ambiguous()&&!p.food.confirmed(view))return reconcile_food(io,"no server reply before deadline");
-        if(p.food.ambiguous()||(p.food.receipts_complete()&&!p.food.confirmed(view))){
-            const auto reason=p.food.ambiguous()?p.food.reason():"food postconditions no longer match observed state";
-            (void)food_unresolved(io.finish,reason+"; no replay");fail(reason+"; no replay");return TickResult::failed;
-        }
+        if(now>=p.request.deadline_monotonic_ms&&!p.food.confirmed(view))return reconcile_food(io,"no server reply before deadline");
+        if(p.food.receipts_complete()&&!p.food.confirmed(view))return reconcile_food(io,"food postconditions no longer match observed state");
         if(!p.food.confirmed(view))return TickResult::working;
         if(!note_item_click(now)){
             (void)food_unresolved(io.finish,"item-click confirmation clock unavailable");fail("item-click confirmation clock unavailable");return TickResult::failed;

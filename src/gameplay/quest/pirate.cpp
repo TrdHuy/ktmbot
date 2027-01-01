@@ -360,6 +360,7 @@ class Pirate final : public DailyQuest {
         // Đi mua về mà hết đồng đội thì cũng thôi: không một mình đánh trận của đội.
         if(size<2&&!(ours&&fight_&&!outing_.errand)){disband(now,"too-few");return TickResult::idle;}
         if(squad.leader&&size<outing_.need&&!(ours&&fight_))return hand_over(io,squad);
+        if(ours)ports_.squad->under_way();   // cả đội đã nhận chung nhiệm vụ: đổi người là người mới không có nhiệm vụ
         if(ours)return outing_.engaged?rejoin(io,squad,*q,*a):rally(io,squad,*q,*a);
         if(hunting_)release_hunter();
         if(!a&&now-outing_.formed_at>=std::uint64_t(config_->integer("pirate_party_outing_ms"))){disband(now,"outing-over");return TickResult::idle;}
@@ -760,6 +761,7 @@ protected:
         const int members=squad.in_team?int(squad.members.size()):0;
         if(members<outing_.members)outing_.shrunk_at=now;
         outing_.members=members;
+        if(squad.gave_seat&&(outing_.gathering||outing_.formed)){disband(now,"gave-seat");last_reason_="đã nhường chỗ cho người chơi xin vào, thôi chuyến này";return TickResult::idle;}
         if(outing_.gathering&&!squad.in_team&&now>=outing_.until){disband(now,"not-enough-people");return TickResult::idle;}
         if(squad.in_team){
             if(!party_on()){disband(now,"switched-off");return TickResult::idle;}

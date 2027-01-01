@@ -8,6 +8,8 @@ namespace ktmbot::gameplay::social {
 namespace {
 constexpr std::string_view kSeek = " tìm đội: ", kSeats = ", còn ", kSeatsEnd = " chỗ", kMany = ", càng đông càng tốt", kMeet = ". Hẹn ở ",
                            kTyped = "@GOTO_", kLinked = "<link=\"GoTo_", kEnd = " đi. Tới nơi mình mời vào đội.";
+constexpr std::string_view kAsk = "Có bạn", kAskEnd = " xin vào mà đội đủ người rồi. Ai đổi đội được thì nhường một chỗ nhé, không ai nhường cũng không sao.",
+                           kTold = " ơi, mình nhường chỗ rồi. Bạn bấm xin vào đội lần nữa nhé.";
 
 std::size_t chars(std::string_view text) {
     return std::size_t(std::count_if(text.begin(), text.end(), [](unsigned char c) { return (c & 0xC0) != 0x80; }));
@@ -37,6 +39,7 @@ bool skip_past(std::string_view& text, std::string_view part) {
     text.remove_prefix(at + part.size());
     return true;
 }
+bool plain(const std::string& name) { return !name.empty() && chars(name) <= 30 && name.find_first_of("#<>@") == name.npos; }
 } // namespace
 
 std::string shout_text(const Shout& s) {
@@ -95,5 +98,17 @@ bool takes_seat(int size, int kept, std::uint64_t now, std::uint64_t until, std:
 
 bool waits_for_seat(std::int64_t me, const std::vector<std::int64_t>& waiting, int kept) {
     return std::count_if(waiting.begin(), waiting.end(), [&](std::int64_t id) { return id < me; }) < kept;
+}
+
+std::string seat_ask_text(const std::string& name) {
+    std::string out(kAsk);
+    if (plain(name)) out.append(" ").append(name);
+    return out.append(kAskEnd);
+}
+bool seat_ask_read(const std::string& text) { return text.size() >= kAsk.size() + kAskEnd.size() && text.starts_with(kAsk) && text.ends_with(kAskEnd); }
+std::string seat_told_text(const std::string& name) { return (plain(name) ? name : std::string("Bạn")) + std::string(kTold); }
+
+std::uint64_t seat_turn(std::int64_t me, std::int64_t leader, const std::vector<std::int64_t>& members) {
+    return std::uint64_t(1 + std::count_if(members.begin(), members.end(), [&](std::int64_t id) { return id != leader && id > me; })) * kSeatTurnMs;
 }
 } // namespace ktmbot::gameplay::social

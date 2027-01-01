@@ -385,7 +385,7 @@ public:
             if (!active_) ports_.mover.cancel();
             return drive_mover(io);
         }
-        if (ports_.squad.status().busy) { (void)ports_.squad.tick(io); return TickResult::working; }
+        if (!trip_.pending() && ports_.squad.status().busy) { (void)ports_.squad.tick(io); return TickResult::working; }
         if (trip_.pending()) return active_ && outing_.on ? ask(io) : trip_.expire(io) ? TickResult::working : broken(trip_.broken());   // chờ NPC: không đợi decision_ms
         if (io.now_ms < next_) return TickResult::idle;
         next_ = io.now_ms + ms("decision_ms");
