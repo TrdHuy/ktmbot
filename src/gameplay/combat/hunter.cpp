@@ -211,6 +211,10 @@ class BasicHunter final : public Hunter {
     geo::ActorId stay_actor_=0;std::uint64_t stay_until_=0;
     // Farm trong một bãi (#331, HuntGoal::area, elite).
     HuntTally tally_;
+    static constexpr std::uint64_t corpse_ms=3000;   // ngắn hơn mọi giờ hồi sinh, dài hơn nhịp server gom kết quả (500 ms)
+    std::map<std::int64_t,std::uint64_t> felled_;
+    int fight_kind_=0;
+    bool reached_=false;                             // đủ số con nhờ see_fall: nhịp sau báo xong
     std::set<std::int64_t> held_;                    // con đã tính vào HuntTally::held
     std::map<std::int64_t,std::uint64_t> casters_;   // người chơi khác -> lần ra đòn gần nhất bot thấy
     unsigned lost_=0;                                // số chặng tới bãi liền nhau Mover bỏ giữa chừng
@@ -506,7 +510,14 @@ class BasicHunter final : public Hunter {
             if(!picked&&
                std::none_of(known.begin(),known.end(),[&](const auto& s){return s.map==map&&!s.ordinary;}))return;
         }
+        if(h.target!=boss_.actor())boss_gone(0,io);   // chốt đoạn của con trước rồi mới đo con mới
         boss_.hit(h.target,h.amount,io.now_ms,std::uint64_t(config_->integer("hunt_probe_ms")),KillClock::rest_ms);
+    }
+    // Dòng sát thương cuối có thể còn máu: server báo chết bằng 183 (máu 0) hoặc xóa quái, không phải lúc nào cũng gửi dòng về 0.
+    void boss_gone(int command,const GameIo& io){
+        if(boss_.actor()==0||!io.view.server_state)return;
+        const auto& monsters=io.view.server_state->population.monsters;const auto mob=monsters.find(boss_.actor());
+        if(mob==monsters.end()||!mob->second||(command==183&&mob->second->number(9)==0))boss_.ended();
     }
     std::int64_t config_hp(int map,int monster)const{
         for(const auto& s:data_->spawns(monster))if((map<=0||s.map==map)&&s.max_hp>0)return s.max_hp;
@@ -551,6 +562,23 @@ class BasicHunter final : public Hunter {
     }
     // ----- Farm trong một bãi (#331, AGENTS.md mục "Farm Tinh Anh, Thủ Lĩnh") -----
     void count_kill(int kind){++(kind==1?tally_.elite:kind==2?tally_.leader:tally_.normal);}
+    // Mình đã đưa con này về 0 máu. Nhớ một lúc để dòng tới sau của cùng đòn (see_fall) không đếm lại; mã actor được dùng lại khi hồi sinh.
+    void felled(std::int64_t actor,int kind,std::uint64_t now){felled_[actor]=now;++kills_;attempts_=0;count_kill(kind);}
+    [[nodiscard]] bool enough()const{return goal_&&goal_->kills>0&&goal_->drop_count==0&&kills_>=goal_->kills;}
+    // Quái chết ngoài đòn đang chờ (KiemTheMobile#397): nhịp sau của đòn đã chốt lúc quái còn máu, độc, hoặc chiêu lan trúng con bên cạnh.
+    void see_fall(const ktmcore::protocol::Hit& h,const GameIo& io){
+        if(h.hp!=0||h.amount<=0||!goal_||(pending_&&pending_->actor==h.target))return;
+        const auto& monsters=io.view.server_state->population.monsters;const auto mob=monsters.find(h.target);
+        const bool seen=mob!=monsters.end()&&mob->second,mine=h.target==fight_target_;
+        if(!mine&&(!seen||int(mob->second->number(11))!=goal_->monster))return;
+        std::erase_if(felled_,[&](const auto& f){return io.now_ms-f.second>corpse_ms;});
+        if(felled_.contains(h.target))return;
+        felled(h.target,seen?int(mob->second->number(17)):fight_kind_,io.now_ms);
+        if(mine&&!goal_->special)clock().hit(h.target,int(io.view.server_state->character.role.number(12)),goal_->monster,0,0,io.now_ms,false);
+        std::cout<<"main-hunt=FELLED task="<<task()<<" target="<<h.target<<" kills="<<kills_<<"\n"<<std::flush;
+        if(mine){target_.confirmed_dead(geo::ActorId(h.target),io.view.session);end_fight();}
+        reached_=enough();
+    }
     void note_held(std::int64_t actor){if(goal_&&goal_->area>=0&&held_.insert(actor).second)++tally_.held;}
     // Ai đang đánh trong bãi, và con to nào đang đứng đó mà tính trước là quá mốc (kể cả khi chỉ săn con thường).
     void watch_area(std::uint64_t now){
@@ -1464,7 +1492,10 @@ class BasicHunter final : public Hunter {
         action_until_=std::max(action_until_,cast_at+basic_attack_action_gap_ms());
         // Chiêu trúng nhiều lần thường chết theo đường này: đồng hồ hạ quái vẫn phải biết con đó đã chết (KiemTheMobile#392).
         if(state=="dead"&&goal_&&!goal_->special)clock().hit(p.actor,p.map,goal_->monster,0,0,now,false);
-        if(state!="alive"){target_.confirmed_dead(p.attack.target,view.session);end_fight();}
+        if(state!="alive"){
+            if(const auto& h=p.hit.hit();h&&h->hp==0)felled(p.actor,p.kind,now);   // hai dòng cùng về 0: không rõ dòng nào của đòn, nhưng đều của mình
+            target_.confirmed_dead(p.attack.target,view.session);end_fight();
+        }
         meter_.closed(p.actor,0);
         pending_.reset();next_=now+decision_ms();last_block_.clear();
         return TickResult::working;
@@ -1566,13 +1597,13 @@ class BasicHunter final : public Hunter {
             struck(p,view,now,false);
             // Độc hoặc đạn của đòn trước của mình giết quái: vẫn là quái mình hạ, nhưng không phải nhờ đòn đang chờ (#271).
             if(p.hit.killed_earlier()){
-                ++kills_;attempts_=0;count_kill(p.kind);
+                felled(p.actor,p.kind,now);
                 clock().hit(p.actor,map,goal_?goal_->monster:0,0,0,now,false);
                 std::cout<<"main-hunt=KILLED-BY-EARLIER-CAST task="<<task()<<" target="<<p.actor<<" kills="<<kills_<<"\n"<<std::flush;
             }
             target_.confirmed_dead(p.attack.target,view.session);end_fight();
             pending_.reset();next_=now+decision_ms();last_block_.clear();
-            return goal_&&goal_->kills>0&&goal_->drop_count==0&&kills_>=goal_->kills?TickResult::done:TickResult::working;
+            return enough()?TickResult::done:TickResult::working;
         }
         if(const auto* why=p.hit.no_effect(now))return close_no_effect(io,why);
         if(!p.hit.confirmed(now))return TickResult::working;
@@ -1593,14 +1624,15 @@ class BasicHunter final : public Hunter {
         struck_=true;
         rejections_=0;strikes_={};guard_.casts=0;guard_.fled=guard_.aside=false;guard_.front=guard_.focused=0;guard_.passed.clear();
         if(std::int64_t(p.attack.target)!=fight_target_){fight_target_=std::int64_t(p.attack.target);fight_start_=now;}
+        fight_kind_=p.kind;
         if(goal_&&!goal_->special)clock().hit(p.actor,map,goal_->monster,p.attack.target_hp_before,h.hp,now);
         // Quái chết là có tiến triển: attempts_ tính cho từng mục tiêu (một con quái), không cộng dồn cả nhiệm vụ.
         // Cộng dồn thì nhiệm vụ cần nhiều con quái lâu chết (20 Cường Tặc, ~70 đòn mỗi con) hết trần giữa chừng, bot đứng yên.
-        if(h.hp==0){target_.confirmed_dead(p.attack.target,view.session);++kills_;attempts_=0;count_kill(p.kind);end_fight();}
+        if(h.hp==0){target_.confirmed_dead(p.attack.target,view.session);felled(p.actor,p.kind,now);end_fight();}
         std::cout<<"main-hunt=HIT skill="<<p.skill<<" task="<<task()<<" target="<<p.attack.target<<" amount="<<h.amount
                  <<" hp="<<h.hp<<" kills="<<kills_<<"\n"<<std::flush;
         pending_.reset();next_=now+decision_ms();last_block_.clear();
-        return goal_&&goal_->kills>0&&goal_->drop_count==0&&kills_>=goal_->kills?TickResult::done:TickResult::working;
+        return enough()?TickResult::done:TickResult::working;
     }
 public:
     BasicHunter(std::shared_ptr<const contracts::GameData> data,Ports ports):mover_(ports.mover),rider_(ports.rider),data_(std::move(data)){
@@ -1639,7 +1671,7 @@ public:
             reason_="không có bãi đánh được quái "+std::to_string(goal.monster)+(goal.map>0?" ở map "+std::to_string(goal.map):"");return false;
         }
         too_strong_.reset();cut_off_.reset();cut_tries_=0;struck_=field_open_=false;
-        goal_=goal;attempts_=rejections_=0;wait_until_=0;seeking_=false;search_.reset();kills_=0;target_.reset();end_fight();last_block_.clear();resync_actor_=0;
+        goal_=goal;attempts_=rejections_=0;wait_until_=0;seeking_=false;search_.reset();kills_=0;reached_=false;target_.reset();end_fight();last_block_.clear();resync_actor_=0;
         unreachable_.clear();spawn_retry_=0;direct_logged_=-1;reckless_until_=0;avoided_.clear();
         tally_={};held_.clear();lost_=0;
         return true;
@@ -1726,6 +1758,7 @@ public:
         // Giữa hai nhịp quyết định chỉ làm việc đánh đang dở, như vòng tự đánh của client (#286): ra đòn kế khi server vừa cho
         // phép, chọn con khác và đi tới nó. Đổi map, dời chỗ, tìm vùng quái vẫn theo decision_ms.
         if(!chasing&&cut_tries_>=lost_limit&&!struck_&&view.server_state)return cut_off(int(view.server_state->character.role.number(12)));
+        if(!chasing&&std::exchange(reached_,false))return TickResult::done;
         const bool early=now<next_;
         if(early&&!chasing&&(!strike_at_||now<strike_at_))return TickResult::working;
         strike_at_=0;
@@ -2064,12 +2097,14 @@ public:
                 trace(io,"hit","source=",h.source," target=",h.target," kind=",h.kind," amount=",h.amount," hp=",h.hp);
             if(!value.monster||h.source!=id.role_id)continue;
             measure_boss(h,io);
+            see_fall(h,io);
             const bool poison=h.kind==4&&earlier_.ticking(h.target,io.now_ms);
             if(pending_&&h.target==pending_->actor)pending_->lines+=h.amount;
             else if(!pending_||poison)meter_.late(h.target,h.amount,poison);
             if(pending_){if(h.target==pending_->actor&&pending_->hit.ack())pending_->dealt+=h.amount;}
             else if(guard_.open&&h.target==guard_.open_actor)
                 if(auto& last=guard_.tries[guard_.open].back();!last.missed)last.damage+=double(h.amount);}
+        boss_gone(frame.command,io);
         earlier_.state(ev,io.now_ms);watch_casters(ev,io);watch_death(io);
         if(!refused_buffs_.empty()&&role_dead(io.view))refused_buffs_.clear();   // hồi sinh xong thì thử lại
         if(using Cue=ktmcore::session::CombatUpdate::Actor;ev.combat.steering&&ev.combat.steering->actor==Cue::monster){

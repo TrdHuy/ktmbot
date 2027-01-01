@@ -274,6 +274,30 @@ Tiêu chí xong của PR cài đặt:
   - `hide` được gọi với mật khẩu trước mọi `record`, và mật khẩu không xuất hiện trong text.
 - PR cài đặt `feat/nhat-ky-bot` đã bỏ cờ `KTMBOT_JOURNAL_CRITERIA`.
 
+## Đo độ trễ (KiemTheMobile#452)
+
+Mặc định tắt. Đặt `KTM_BOT_LATENCY_FILE=<file>` thì worker ghi mỗi ý định kết thúc một dòng JSONL (`latency.hpp`):
+
+`{"ts_ms":<giờ hệ thống>,"bot":"b1","op":"economy.buy","result":"confirmed","latency_ms":41.207}`
+
+`latency_ms` đo bằng đồng hồ monotonic, từ lúc gửi gói đầu tiên của ý định tới lúc bộ não đóng nó; gồm cả thời gian chờ vòng
+worker. Là `null` khi ý định đóng mà chưa gửi gói nào.
+
+| `result` | Nghĩa |
+|---|---|
+| `confirmed` | Server xác nhận. Có thêm `"evidence":"client-prediction"` thì **không phải** server xác nhận: đó là thời gian đi bộ dự tính của `b1.move`, phải bỏ khỏi số đo độ trễ server |
+| `rejected` | Đóng là không thành khi còn trong hạn chờ |
+| `superseded` | Chặng đi bị thay bằng chặng mới |
+| `timeout` | Tới hạn chờ mà chưa thành. Sau đó bộ não đối chiếu lại với trạng thái server thì không ghi thêm dòng |
+| `disconnect` | Phiên kết thúc khi ý định đang mở; `cause` là lý do |
+
+Mỗi lần đang trong game mà phiên kết thúc ngoài ý người vận hành có thêm dòng `"op":"session","result":"disconnect"` với
+`cause` của `session_end_cause_name` (`network`, `server_closed`...). Người vận hành tắt bot hoặc mất lease thì không ghi: đó
+không phải lỗi, và ý định đang mở chưa có kết quả.
+
+Một luồng riêng ghi đĩa; vòng worker chỉ nối chữ vào bộ nhớ (tối đa 4 MiB, đầy thì bỏ dòng mới). Lúc dừng in
+`latency-file=CLOSED lines=<n> dropped=<n>`; `dropped` khác 0 thì số đo thiếu. Trần cỡ: `KTM_BOT_LATENCY_MAX_MB`.
+
 ## Build và test riêng
 
 - Target `ktmbot_worker` (`CMakeLists.txt` của module, cài đặt `run.cpp`; contract là public, phần cài đặt private). `run.cpp` chỉ include contract của worker và `libs/gametypes`.

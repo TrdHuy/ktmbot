@@ -33,10 +33,11 @@ mặc định trong code. Chưa nhận config thì `tick` trả `failed` với l
 Cài đặt `survival.cpp`: hồi sinh/ngồi hồi, uống bình, ăn thức ăn và mua lại thức ăn qua Buyer (`PurchaseGoal.why` có `supply`) theo các khóa trên. Hồi sinh, ngồi hồi được xác nhận bằng máu, map, tư thế server
 báo. Cấp, kinh nghiệm, bạc, túi, tiến độ đổi trong lúc chờ thì chỉ ghi `changed=` vào log và nhật ký, không phải lỗi. Click vật phẩm theo `Ports::clicks`. Hồi sinh về thành ở map khác báo qua `region_entry`/`region_entered`.
 
+Biên nhận túi (131) lệch với món đang nhớ, ví dụ server đã đổi ô (KiemTheMobile#462): đóng ý định theo túi như dưới đây, nhật ký ghi chỗ lệch.
 Hết hạn chờ trong phiên (KiemTheMobile#283), không dừng bot: ăn, uống thì đếm món trong túi; mất một là đã dùng, còn nguyên là server
 từ chối, dùng lại. Hồi sinh, ngồi thì để bộ não đối chiếu theo máu, nhịp sau tính lại (hồi sinh trong `revive_max`, `revive_per_hour`).
 Vẫn không được thì mỗi lần nghỉ thêm một hạn chờ, trong lúc chờ và nghỉ bot đánh tiếp. Biên nhận
-mâu thuẫn trước hạn, gửi hỏng, đổi phiên vẫn dừng.
+về máu, hiệu ứng của bình mâu thuẫn trước hạn, gửi hỏng, đổi phiên vẫn dừng.
 
 Không dùng thừa món khi server làm lệnh muộn hơn hạn chờ (`server_passed.hpp`): món còn nguyên lúc hết hạn chưa phải là server đã bỏ lệnh, nên
 chưa dùng món khác. GameServer xử lý gói của một kết nối lần lượt, có trả lời cho gói gửi sau lệnh thì lệnh đã xong hoặc đã bị bỏ. Trả lời ping

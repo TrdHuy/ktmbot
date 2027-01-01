@@ -362,6 +362,8 @@ Chỉ khi `HuntGoal::elite` bật; mọi mục tiêu khác vẫn không bao gi�
 - Vẫn mốc `hunt_max_kill_ms`, tính theo máu thật của con đó. Quá mốc thì bỏ, cộng `HuntTally::held`, **không** coi là cả mã quái quá sức.
 - Trận Tinh Anh, Thủ Lĩnh có vào mẫu của `loss_rate` như con thường.
 - `HuntGoal::area`: chỉ chọn quái trong vòng `radius` của bãi cộng tầm đánh; hết quái thì đứng giữa bãi chờ hồi sinh, không đi bãi khác.
+- `tally()` và số con của mục tiêu đếm mọi con chính bot đưa về 0 máu: đòn đang chờ, nhịp sau của đòn đã chốt, độc, chiêu lan trúng con cùng mã. Mỗi con đếm một lần. Log
+  `main-hunt=FELLED` khi con đó chết ngoài đòn đang chờ (KiemTheMobile#397).
 - `tally().others`: số người chơi khác đứng trong bãi và có ra đòn trong 10 giây gần nhất.
 
 Tiêu chí xong: `tests/area_test.cpp` (CTest `module_gameplay_combat_area`), danh sách ở `activities/AGENTS.md`.
@@ -384,6 +386,8 @@ Tiêu chí xong: `tests/area_test.cpp` (CTest `module_gameplay_combat_area`), da
   đang nhắm: ở đó quái đứng thành cụm, chiêu đánh lan trúng con bên cạnh không được làm đo lại từ đầu.
 - Một mình hay theo đội, thắng hay thua đều đo. Đòn của đồng đội không tính. Độc còn trừ máu sau khi bot chết không tính.
 - Đổi con, hoặc nghỉ quá 10 giây, thì đo đoạn mới. Đoạn chưa đủ `hunt_probe_ms` thì giữ số cũ. Phiên mới vẫn giữ số cũ.
+- Chưa có số nào mà trùm chết hoặc biến mất trước `hunt_probe_ms` thì lấy luôn trận đó. Ca thật QA 175, 01/01/2027: `kttea64852` hạ trùm Du Long trong 7 giây nên không
+  có số, và không vào được Tần Lăng (KiemTheMobile#397).
 
 Test: `tests/ground_test.cpp` (`module_gameplay_combat_ground`); mọi ải dễ của config thật: `tests/ground_real_config_test.cpp`.
 
