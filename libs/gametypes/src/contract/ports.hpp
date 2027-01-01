@@ -274,7 +274,11 @@ public:
 // (cùng đồng hồ với GameIo::now_ms).
 struct SquadGoal { int map = 0; contracts::Point at; int min_level = 0; int max_level = 0; int need = 2;
                    std::uint64_t until_ms = 0; std::string why;
-                   std::int64_t family = 0; };   // KiemTheMobile#395: khác 0 thì chỉ nhận người của gia tộc này (thẻ 8), như một điều kiện của "hợp"
+                   std::int64_t family = 0;   // KiemTheMobile#395: khác 0 thì chỉ nhận người của gia tộc này (thẻ 8), như một điều kiện của "hợp"
+                   // KiemTheMobile#467: tên hoạt động để rao tìm người ("Tiêu Dao Cốc"); rỗng thì không rao, không chừa chỗ, gom như trước. family khác 0 thì
+                   // rao ở kênh gia tộc, không thì kênh thế giới. any_size: ai hợp tới cũng đi được, kể cả khi tổ đội đã đủ 6 (Vượt ải gia tộc).
+                   // leave_server_ms: until_ms tính theo giờ máy chủ, cùng gốc với gói nhịp tim; 0 là chưa biết.
+                   std::string title = {}; bool any_size = false; std::int64_t leave_server_ms = 0; };
 // Một thành viên theo server báo (50018, 50023 mỗi 5 giây). Khác map thì at, hp là -1.
 struct SquadMember { std::int64_t role = 0; int level = 0; int map = 0; contracts::Point at; std::int64_t hp = 0, hp_max = 0; };
 // members gồm cả mình. complete: đội do gather lập đã đủ need, và đã đủ 6 người hoặc đã tới until_ms.

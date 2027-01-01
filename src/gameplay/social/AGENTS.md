@@ -164,7 +164,7 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
 
 **Phối hợp qua game, không qua worker.** Mỗi bot chỉ thấy điều người chơi thấy: người đứng gần (`World::character.peers`: cấp thẻ 5, map
 12, đội 34, đội trưởng 35: ktmcore đổi thẻ của RoleDataMini sang thẻ RoleData ở `src/session/remote.cpp`), lời mời 50016, bảng đội 50018/50023. Cách này chạy được khi bot ở khác worker, có người chơi thật lẫn vào, và
-không cần kênh dữ liệu mới giữa các phiên. Không chat.
+không cần kênh dữ liệu mới giữa các phiên. Chỉ chat câu rao ở mục "Rao tìm tổ đội".
 
 "Hợp" là cùng map với chỗ hẹn, cấp trong `min_level..max_level`, đang không ở đội nào (thẻ 34 < 0). `SquadGoal::family` khác 0 (KiemTheMobile#395) thì còn phải cùng gia tộc đó (thẻ 8); người
 khác gia tộc không được mời, lời mời của họ không nhận.
@@ -203,6 +203,79 @@ Tiêu chí xong: `tests/squad_criteria_test.cpp` (CTest `module_gameplay_social_
 
 Tiêu chí xong: phần KiemTheMobile#318 trong `tests/squad_criteria_test.cpp` và `tests/b6_criteria_test.cpp`; luật "Thấy đội còn chỗ" ở phần
 `KTMBOT_PIRATE_RULES_CRITERIA` của `squad_criteria_test.cpp`.
+
+## Rao tìm tổ đội (contract KiemTheMobile#467)
+
+Bot sinh ra để phục vụ người chơi, nên đội của bot phải rao để người thật biết mà vào. `Squad` tự rao khi `SquadGoal::title` khác rỗng và `party_shout` bật. Hàm thuần ở `contract/shout.hpp`.
+
+**Server làm gì** (GameServer `KiemThe`, đọc code ngày 01/01/2027):
+
+- Gói 159 `SpriteChat`: 1 tên người gửi, 2 tên người nhận, 3 nội dung, 4 kênh. Bang 2, gia tộc 3, đội 4, lân cận 5, phái 6, mật 7, thế giới 8 (`Enumeration.cs:667`). Bot đã nhận và giải mã được gói
+  này (`WorldEvent::profile.row`); Tranh đoạt lãnh thổ đang dùng.
+- Gói gửi tới chỉ có **tên** người gửi, không có mã, cấp, vị trí. Câu của server thì tên rỗng. Người nhận là GM thì tên có dạng "mã|tên".
+- Thế giới gửi cho mọi người đang online, **cả người gửi**: nghe lại được câu của mình là server đã nhận. Cần cấp 20, 15 giây một câu. Gia tộc, bang 1 giây một câu, không đòi cấp.
+- `@GOTO_map_x_y` thành tên map bấm được; client bấm vào thì tự đi tới. `#số` thành biểu cảm. Thẻ `<...>` bị xóa. Server không giới hạn độ dài; ô nhập của client là 150 chữ.
+- Lọc từ cấm (`KT_Chat/ChatFilter.xml`): so từng cụm cách nhau bởi dấu cách, đúng y nguyên cụm đó thì thay bằng dấu sao. Không mẫu câu nào của bot dính.
+
+### Hoạt động nào rao
+
+| `title` | Kênh | Ghi chú |
+|---|---|---|
+| Hải Tặc, Tiêu Dao Cốc, Bí Cảnh, Quân doanh, Hạ trùm chính tuyến | Thế giới | Khoảng cấp, chỗ hẹn, giờ đi lấy từ `SquadGoal` của chính hoạt động đó |
+| Vượt ải gia tộc | Gia tộc | `any_size`: câu rao ghi "càng đông càng tốt" vì vào phó bản không cần chung tổ đội |
+
+Hoạt động mới dùng `Squad` thì đặt `title` là tự có câu rao.
+
+### Ai rao, rao lúc nào
+
+1. Chỉ **đội trưởng**, khi đã đứng ở chỗ hẹn. Câu đầu khi tới lượt (`shout_turn`, chậm nhất 30 giây), câu hai sau `party_shout_again_ms` nếu còn chỗ. Tối đa hai câu mỗi chuyến (`may_shout`).
+2. **Tới nơi mà chưa thấy ai** thì sau `kShoutTurnMs` vẫn lập đội rồi rao, khác luật cũ là đứng chờ có người. Hết giờ mà vẫn một mình thì về như cũ.
+3. **Nghe đội khác đã rao** cùng `title`, cùng map trong `kShoutHeardMs` (10 phút) gần nhất (`shout_read`) thì không rao nữa. Nghe cả lúc còn đang đi tới. Chưa có đội thì tới đúng chỗ đó chờ mời như luật "Thấy đội còn chỗ".
+4. Nhường đội trưởng thì người mới không rao lại: họ cũng đã nghe câu đầu. Người mới chưa nghe gì thì rao.
+5. Server không nhận câu (không nghe lại được trong `reply_ms`) thì vẫn tính là một câu, không gửi lại. Chat không đổi gì trên server nên không ghi nhật ký ý định.
+6. Hai câu thế giới của cùng một bot cách nhau ít nhất `kWorldChatGapMs`, tính theo câu nghe lại được của chính mình. Chưa đủ thì chờ.
+
+Câu rao:
+
+> Tiêu Dao Cốc tìm đội: cấp 50 trở lên, còn 3 chỗ. Hẹn ở [Phòng báo danh (250, 150)], 14:25 đi. Tới nơi mình mời vào đội.
+
+> Hải Tặc tìm đội: cấp 50 tới 59, còn 2 chỗ. Hẹn ở [Phượng Tường (310, 402)], 15:10 đi. Tới nơi mình mời vào đội.
+
+> Vượt ải gia tộc tìm đội: cấp 80 trở lên, càng đông càng tốt. Hẹn ở [Lâm An (210, 180)], 16:00 đi. Tới nơi mình mời vào đội.
+
+### Người chơi thật có chỗ
+
+Bot không biết ai là người, và không có cách nào để biết. Vì vậy mỗi bot **tự chừa chỗ**, không ai phải nhận ra ai:
+
+- Bot không nhận lời mời nếu vào rồi thì đội còn ít hơn `party_seats_kept` chỗ (`takes_seat`). Mặc định bốn bot vào, chừa hai chỗ.
+- Còn `party_hold_ms` nữa là đi mà chỗ vẫn trống thì bot vào nốt, bằng lời mời gần nhất đã giữ lại. Server không đặt hạn cho lời mời.
+- Bot đang chờ chỗ chừa (`waits_for_seat`) thì đứng đó, không lập đội. Đông hơn số chỗ chừa thì người ID lớn lập đội khác theo luật cũ; hạn chờ `social_retry_ms` của họ không đổi.
+- **Thứ tự mời** đổi: người chưa được mời lần nào trước, rồi mới tới cấp cao, rồi ID nhỏ. Người chơi vừa tới được mời ngay, không phải chờ bot đã từ chối.
+- **Đơn xin vào đội** (50027, người chơi bấm "xin vào đội"): đội trưởng đồng ý (50018) nếu đang thấy người đó, hợp và còn chỗ. Không hợp thì để nguyên, không trả lời. Chỗ chừa không áp dụng cho đơn.
+- **Giờ đi không bao giờ lùi.** `until_ms` và `complete` như cũ. Chừa chỗ chỉ làm đội toàn bot đi muộn hơn trước, trong đúng giờ gom đã đặt, vì trước đây đủ 6 là đi ngay.
+- Tắt `party_shout`, hoặc `title` rỗng: gom đúng như trước, không chừa chỗ.
+
+### Log
+
+`squad=SHOUT role= title= channel= seats= count=`, `squad=SHOUT-ECHO title= ms=`, `squad=SHOUT-LOST title=` (không nghe lại được), `squad=HEARD title= from= seats=`, `squad=HOLD team= size=` (đang chừa chỗ),
+`squad=APPROVE role= target= team=`. Dashboard hiện "đã rao lúc ..., còn N chỗ" ở lý do của hoạt động.
+
+### Tiêu chí xong
+
+`tests/shout_criteria_test.cpp` (hàm thuần). PR cài đặt thêm vào `tests/squad_criteria_test.cpp`:
+
+- `title` rỗng hoặc `party_shout` tắt: không gửi gói 159, gom như trước.
+- Tới một mình thì lập đội rồi rao; đúng kênh 8, hoặc kênh 3 khi có `family`; câu hai đúng giờ; không có câu ba.
+- Hai đội trưởng lập đội cùng lúc: chỉ một người rao. Thành viên không rao.
+- Sáu bot cùng tới: bốn vào đội, hai chờ; người mới tới được mời ở lượt kế và vào; không ai tới thì hai bot vào ở phần cuối giờ gom, `complete` không muộn hơn `until_ms`.
+- Đơn xin vào của người hợp được đồng ý; người lệch cấp thì không.
+- Cấp dưới 20 thì không gửi chat thế giới mà vẫn gom đội.
+
+### Để sau
+
+- Đọc câu tìm đội do người chơi tự viết.
+- Nói trong kênh đội cho người thật biết đang chờ gì, ví dụ phải hủy nhiệm vụ Hải Tặc cũ. Nay server từ chối cả đội thì đội thử lại rồi tan theo luật sẵn có.
+- Người thật bị nhường đội trưởng mà không bấm NPC thì đội cũng chỉ tan theo hạn chờ sẵn có.
 
 ## Contract dùng
 

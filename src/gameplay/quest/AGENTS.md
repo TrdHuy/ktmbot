@@ -678,7 +678,8 @@ Chỉ khi `boss_party` bật, có `Ports::squad` và `Ports::escort`. Nối sau 
 Luật thuần ở `contract/boss_party.hpp`. Gom đội, vào đội, rời đội dùng lại `Squad` của Hải Tặc.
 
 **Ý chính:** ai kẹt trùm thì tới chỗ hẹn, lập đội với người đang đứng đó. Đội trưởng dẫn cả đội đi hạ trùm của mình, rồi nhường đội trưởng cho người kế. Đồng đội chỉ
-cần đi theo đội trưởng và đánh con trùm đội trưởng đang đánh, nên không bot nào phải báo cho bot nào mình kẹt con gì. Không chat, không danh sách tên.
+cần đi theo đội trưởng và đánh con trùm đội trưởng đang đánh, nên không bot nào phải báo cho bot nào mình kẹt con gì. Không danh sách tên. Tìm người bằng câu rao ở kênh
+thế giới như `social/AGENTS.md`, mục "Rao tìm tổ đội" (KiemTheMobile#467).
 
 Server xử lý (`gameserver-306` `56475a6`):
 

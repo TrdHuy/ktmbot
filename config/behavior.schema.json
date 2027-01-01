@@ -3,7 +3,7 @@
   "$id": "ktmbot/behavior.schema.json",
   "title": "Config hành vi gameplay của bot",
   "description": "Mọi khóa hành vi và ngưỡng gameplay của bot. Giá trị mặc định chỉ nằm trong behavior.default.json (owner duyệt); file bots/<bot_id>.json chỉ chứa khóa ghi đè. Không có giá trị mặc định trong code. Xem config/README.md.",
-  "x-version": 35,
+  "x-version": 36,
   "type": "object",
   "additionalProperties": false,
   "x-groups": [
@@ -1023,6 +1023,26 @@
       "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 0, "maximum": 86400000, "x-unit": "ms",
       "x-label": "Đi giúp đội tối đa trong 24 giờ",
       "description": "7200000 là 2 giờ. Tính cả lúc chờ ở chỗ hẹn, đi đường và đánh, chỉ trong lúc bot không kẹt trùm nào của mình. Hết mức thì bot rời đội sau trận đang đánh và về làm việc của mình. 0 là chỉ gọi đội cho mình, không đi giúp."
+    },
+    "party_shout": {
+      "type": "boolean", "x-group": "to_doi", "x-kind": "behavior",
+      "x-label": "Rao tìm tổ đội",
+      "description": "Bật thì bot làm đội trưởng của đội Hải Tặc, Tiêu Dao Cốc, Bí Cảnh, Quân doanh, hạ trùm chính tuyến rao ở kênh thế giới, Vượt ải gia tộc rao ở kênh gia tộc, để người chơi tới cùng đi. Mỗi chuyến tối đa hai câu, nghe đội khác cùng chỗ đã rao thì thôi. Server chỉ cho chat thế giới từ cấp 20. Tắt thì bot gom đội trong im lặng và không chừa chỗ."
+    },
+    "party_shout_again_ms": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Rao lần hai sau bao lâu",
+      "description": "300000 là 5 phút sau câu đầu, nếu đội còn chỗ. Còn dưới một phút là đi thì không rao nữa. Dài hơn thời gian gom đội thì mỗi chuyến chỉ rao một câu."
+    },
+    "party_seats_kept": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 0, "maximum": 5, "x-unit": "chỗ",
+      "x-label": "Chừa mấy chỗ cho người tới sau",
+      "description": "Bot không vào đội nếu vào rồi thì đội còn ít hơn chừng này chỗ trống, cho tới gần giờ đi (party_hold_ms). Nhờ vậy người chơi đọc câu rao rồi mới tới vẫn còn chỗ. 0 là không chừa."
+    },
+    "party_hold_ms": {
+      "type": "integer", "x-group": "to_doi", "x-kind": "behavior", "minimum": 30000, "maximum": 3600000, "x-unit": "ms",
+      "x-label": "Trước giờ đi bao lâu thì bot lấp nốt chỗ",
+      "description": "120000 là 2 phút cuối: chỗ chừa mà chưa ai tới thì bot vào cho đủ đội. Giờ đi không đổi. Dài hơn thời gian gom đội thì coi như không chừa chỗ."
     },
     "follow_leader": {
       "type": "boolean", "x-group": "to_doi", "x-kind": "behavior",
