@@ -16,7 +16,7 @@ class PickupEvidence {
     std::int64_t last_=0,gained_=0;
     std::int64_t map_=0,total_before_=0,db_before_=0;
     std::uint64_t started_=0;
-    bool ack_=false,removed_=false,invalid_=false,cleaned_=false,gone_=false;
+    bool ack_=false,removed_=false,invalid_=false,cleaned_=false,gone_=false,refused_=false;
     std::string reason_;
     contracts::RequestPhase phase_=contracts::RequestPhase::not_sent;
     void invalid(std::string reason){
@@ -85,6 +85,7 @@ public:
     bool receipts_complete()const{return ack_&&removed_&&gained_==command_->pack.count;}
     std::int64_t auto_id()const{return command_->auto_id;}
     bool gone()const{return gone_;}   // món rơi đã mất trước khi tới lượt mình
+    bool silent()const{return !ack_&&!removed_&&!refused_&&added_.empty();}   // server chưa nói gì về lần nhặt này
     bool expired(std::uint64_t now)const{return command_&&now>=request().deadline_monotonic_ms;}
     void interrupted(){if(command_&&phase_==contracts::RequestPhase::pending)invalid("pickup interrupted; no replay");}
     void observe(int command,const ktmcore::session::WorldEvent& event,
@@ -128,6 +129,7 @@ public:
         // Túi được cập nhật ngoài lần nhặt (KiemTheMobile#359): 428, 163 sửa một món khác (vd. độ bền món đang mặc khi bị đánh), 237 gửi lại cả
         // túi, hoặc server từ chối vì túi đầy. Không gói nào mâu thuẫn với món đang nhặt: chờ biên nhận tiếp, quá hạn thì đối chiếu theo túi (#283).
         if(event.goods.reload){if(command==237)refresh_bag(world);else refresh_others(world);}
+        refused_=refused_||event.goods.refusal!=ktmcore::protocol::StorageRefusal::none;
         if(event.goods.reload||event.goods.refusal!=ktmcore::protocol::StorageRefusal::none)return;
         if(event.goods.event){
             const auto& change=*event.goods.event;

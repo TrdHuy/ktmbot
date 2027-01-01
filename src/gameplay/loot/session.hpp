@@ -25,6 +25,7 @@ class LootSession {
     std::string reason_;
     // Đồ rơi Mover không tới được (ô không đi được, không có đường): bỏ, không chọn lại mãi.
     std::set<std::int64_t> skipped_;
+    std::set<std::int64_t> again_;   // server im lặng một lần, được nhặt lại thêm đúng một lần
     void fail(std::string reason,const QaFinishIntent& finish){
         if(failed_)return;
         reason_=std::move(reason);failed_=true;
@@ -66,7 +67,7 @@ public:
             // Both receive time and host polling time are fences. No late
             // complete-looking receipt can outrun its configured deadline.
             // KiemTheMobile#283: phiên còn sống mà tới hạn chưa đủ biên nhận thì đóng chưa rõ, bộ não đối chiếu theo túi (judge_live).
-            // Bỏ qua món rơi đó, không nhặt lại; tới muộn thì chỉ có thêm món trong túi. Mâu thuẫn trước hạn vẫn dừng như cũ.
+            // Món còn nằm đó thì nhặt lại đúng một lần (KiemTheMobile#483: gửi sớm hơn server thấy bot tới nơi), vẫn im lặng thì bỏ qua; tới muộn thì chỉ có thêm món trong túi. Mâu thuẫn trước hạn vẫn dừng như cũ.
             if(!pending_->ambiguous()&&pending_->expired(now)){
                 if(!finish)return {true,{}};
                 if(!finish({pending_->request(),contracts::RequestPhase::indeterminate,false,false},view.session,
@@ -74,7 +75,10 @@ public:
                     fail("pickup journal update rejected",finish);return {true,{}};
                 }
                 std::cout<<"main-loot=TIMEOUT auto="<<pending_->auto_id()<<"\n"<<std::flush;
-                skip(pending_->auto_id());pending_.reset();reason_.clear();return {true,{}};
+                const auto id=pending_->auto_id();const bool silent=pending_->silent();
+                if(again_.size()>=4096)again_.clear();
+                if(!silent||!receiver.world.population.packs.live.contains(id)||!again_.insert(id).second)skip(id);
+                pending_.reset();reason_.clear();return {true,{}};
             }
             // Món rơi hết giờ hoặc người khác nhặt trước khi server xét gói của mình: đóng là bị từ chối, bỏ món đó.
             if(!pending_->ambiguous()&&pending_->gone()){

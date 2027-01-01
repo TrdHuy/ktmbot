@@ -23,8 +23,8 @@ Không có `Ports::data` thì Looter nghỉ. Cài đặt `looter.cpp`: danh mụ
 của mình có `GameData::item()` (không còn ràng buộc map và mã vật phẩm duyệt tay); túi đầy thì chỉ nhặt món cộng
 dồn được vào chồng chưa đầy (`ItemDef::stack`). Giới hạn nhặt là khóa config hành vi ở trên (`loot_gap_ms` có
 `minimum` 500 trong schema vì `LastPickUpDropItemTicks`).
-Hết hạn chờ mà chưa đủ biên nhận (KiemTheMobile#283): đóng để bộ não đối chiếu theo túi, bỏ qua món rơi đó, không dừng bot
-(`main-loot=TIMEOUT`). Biên nhận mâu thuẫn trước hạn vẫn dừng.
+Hết hạn chờ mà chưa đủ biên nhận (KiemTheMobile#283): đóng để bộ não đối chiếu theo túi, không dừng bot
+(`main-loot=TIMEOUT`). Món còn nằm đó thì nhặt lại đúng một lần, lại hết hạn thì bỏ qua (KiemTheMobile#483). Biên nhận mâu thuẫn trước hạn vẫn dừng.
 Tiêu chí xong: test cài đặt nhặt món không có trong luật cũ khi có `data`; `grep -rn "ground-loot" src/gameplay/loot` rỗng.
 
 Một gói rơi có thể chứa nhiều cái (thẻ 9 của gói 147, vd. 50 Đồng Tiền Cổ). Nhặt cả gói; server lấp đầy chồng cũ rồi mới thêm chồng mới, nên một lần nhặt có thể có

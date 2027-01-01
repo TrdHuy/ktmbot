@@ -121,7 +121,7 @@ int main(){
         if(which==1){f.add();f.text(150,"17:501");}
         if(which==2){f.add();f.text(148,"301:17");}
         f.tick(1200);check(!f.confirmed(),"each mandatory receipt is independent");
-        f.tick(4000);check(!f.loot.failed()&&!f.loot.active()&&f.indeterminate()==1&&!f.confirmed(),"missing receipt expires, session goes on (KiemTheMobile#283)");f.tick(7000);check(f.sent.size()==1,"the same drop is never picked again");
+        f.tick(4000);check(!f.loot.failed()&&!f.loot.active()&&f.indeterminate()==1&&!f.confirmed(),"missing receipt expires, session goes on (KiemTheMobile#283)");f.tick(7000);check(f.sent.size()==1,"a partly answered drop is never picked again");
     }
     {
         Fixture f;f.pack();f.tick();f.add();f.text(148,"301:17");f.text(150,"17:501");f.text(148,"301:-1");f.tick(1200);
@@ -173,7 +173,7 @@ int main(){
         f.loot.observe(full?131:237,event,f.receiver.world,f.id,1100,{});f.tick(1200);check(!f.loot.failed()&&f.loot.active(),"reload or refusal keeps waiting");
         f.tick(4000);check(!f.loot.failed()&&!f.loot.active()&&f.indeterminate()==1&&f.sent.size()==1,"no receipt: closed at deadline, bot goes on");
         for(const std::uint64_t later:{7000,12000,20000})f.tick(later);
-        check(!f.loot.failed()&&f.sent.size()==1,"the refused drop is skipped, never picked again");
+        check(!f.loot.failed()&&f.sent.size()==(full?1u:2u),"a refused drop is skipped; silence allows one more try");
     }
     for(int which=0;which<5;++which){
         Fixture f;f.pack();f.tick();auto stale=f.id;
