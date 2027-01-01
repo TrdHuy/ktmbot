@@ -751,6 +751,8 @@ Tới cổng mà 10 giây server không đưa đi thì thôi lên tầng trong c
 
 - Hết 2 giờ server cho, hoặc tới giờ đóng: ở lại đánh tới khi server đưa về điểm về thành. Đường về tầng một đi qua nhiều chỗ trùm, còn bị server đưa ra thì không mất gì.
 - Hết `emperor_tomb_minutes`, có hẹn, thiếu bình, công tắc tắt, quái quá sức: đi bộ xuống từng tầng qua cổng rồi ra bằng NPC. `emperor_tomb_minutes` trừ sẵn thời gian đã đi lên.
+- Quái quá sức chỉ tính khi số đo không đạt `emperor_tomb_fit` liên tục suốt thời gian cho một con (`hunt_max_kill_ms` cộng phần lố) mà không hạ được con nào. Ca thật QA 175,
+  01/01/2027 18:55: bot farm ổn 50 phút, khởi động lại thì thử từng chiêu, tới chiêu yếu số đo tụt còn 3.869 và bị xử thua ngay (KiemTheMobile#397).
 - Còn `kTombDownMs` tới nửa đêm mà cổng xuống sẽ lại đòi châu (tầng ba): xuống tầng hai trước, đánh tiếp ở đó.
 - Cổng xuống đòi châu mà không đủ, hoặc trùm chặn hết đường: đứng chờ, nói lý do. Trùm đi thì đi tiếp, hết giờ thì server đưa ra.
 

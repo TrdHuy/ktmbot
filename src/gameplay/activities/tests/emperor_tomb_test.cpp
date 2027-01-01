@@ -320,7 +320,12 @@ void too_slow() {
     r.enter(); (void)r.tick(2);
     r.hunter.rate = 780; (void)r.tick();
     check(!r.log.has("OUT"), "lố trong mức cho phép thì đánh nốt");
+    // Đang thử chiêu yếu nên số đo tụt, vẫn hạ được quái: không thua, không nhớ số đó (QA 175, 01/01/2027 18:55, KiemTheMobile#397).
     r.hunter.rate = 700; (void)r.tick();
+    check(!r.log.has("LOSE"), "số đo vừa tụt: chưa kết luận");
+    for (int i = 0; i < 4; ++i) { r.now += 90 * 1000; ++r.hunter.normal; r.event(400); (void)r.tick(); }
+    check(!r.log.has("LOSE"), "vẫn hạ được quái đều: không thua");
+    r.now += 200 * 1000; (void)r.tick();
     check(r.log.has("LOSE why=slow rate=700") && r.log.has("OUT reason=quái quá sức"), "đo lại thấy quá sức: ra");
     r.leave(); r.hunter.rate = 1000;
     check(!r.ready(), "chưa mạnh lên thì không vào lại");
