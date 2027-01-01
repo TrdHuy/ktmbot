@@ -91,6 +91,30 @@ int main(){
         Fixture f(true);f.pack();f.tick();f.complete(true);
         check(f.confirmed()==1&&f.receipts.back().find("db-count-before=4;db-count-after=5")!=std::string::npos,"existing exact stack increment supported");
     }
+    // Gói nhiều cái: trùm Vượt ải gia tộc rơi 50 Đồng Tiền Cổ một gói (175, 01/01/2027 16:10: bot bỏ qua cả 10 gói).
+    {
+        Fixture f;f.policy.items.at(501).max_stack=100;f.pack(17,50);f.tick();
+        check(f.sent.size()==1&&f.before.front().find(";count=50;")!=std::string::npos,"a pack of fifty is requested");
+        f.add(501,50);f.text(148,"301:17",1101);f.text(150,"17:501",1102);f.tick(1103);
+        check(f.confirmed()==1&&f.receipts.back().find("item-count-after=50;")!=std::string::npos,"fifty new pieces confirmed");
+    }
+    {   // Lấp đầy chồng cũ rồi thêm chồng mới, thiếu một nửa thì chưa xong.
+        Fixture f(true);f.pack(17,10);f.tick();
+        f.change(10);f.text(148,"301:17",1101);f.text(150,"17:501",1102);f.tick(1103);
+        check(f.confirmed()==0&&f.loot.active(),"half of a split pack is not the pickup");
+        f.add(501,4,6001,17,0,4,0,1104);f.tick(1105);
+        check(f.confirmed()==1&&f.receipts.back().find("item-count-before=4;")!=std::string::npos&&
+              f.receipts.back().find("item-count-after=14;")!=std::string::npos,"split pack confirmed across two stacks");
+    }
+    {   // Nhiều hơn số trong gói là mâu thuẫn.
+        Fixture f;f.pack(17,3);f.tick();f.add(501,4);f.tick(1200);
+        check(f.loot.failed()&&!f.confirmed(),"more than the pack held is a conflict");
+    }
+    {   // Trùm rơi cả đống: món của mình đứng cuối hàng đợi vẫn được xét ngay nhịp đầu.
+        Fixture f;for(I i=0;i<60;++i)f.pack(99,1,501,110,400+i);
+        f.pack();f.tick();
+        check(f.sent==std::vector<std::string>{"17:301:501"},"own pack behind sixty foreign packs is seen at once");
+    }
     for(int which=0;which<3;++which){
         Fixture f;f.pack();f.tick();
         if(which==0){f.text(150,"17:501");f.text(148,"301:17");}
@@ -211,7 +235,7 @@ int main(){
     }
     for(int kind=0;kind<6;++kind){
         Fixture f;
-        if(kind==0)f.pack(99);if(kind==1)f.pack(17,2);if(kind==2)f.pack(17,1,502);
+        if(kind==0)f.pack(99);if(kind==1)f.pack(17,0);if(kind==2)f.pack(17,1,502);
         if(kind==3)f.pack(17,1,501,110,301,1);
         if(kind==4){f.pack();f.owns=false;}if(kind==5){f.pack();f.resync=true;}
         f.tick();check(f.sent.empty()&&f.admissions.empty(),"unsupported pack or worker authority does not dispatch");

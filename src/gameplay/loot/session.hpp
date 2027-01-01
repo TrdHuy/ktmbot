@@ -112,15 +112,10 @@ public:
         auto& world=receiver.world;
         auto bag=loot_detail::inventory(world);
         if(!bag){reason_="loot inventory snapshot incomplete";return {true,{}};}
-        // Core deliberately advances one queued pack per eligible frame.
-        // Unique multiples of five perform one bounded advance per decision;
-        // no synthetic packet or replacement population is introduced.
-        if(frame_>INT64_MAX-5){fail("loot frame budget exhausted",finish);return {true,{}};}
-        frame_+=5;world.population.packs.advance(frame_,std::int64_t(now),0);
-        // Trong trận không ai tiến hàng đợi này, nên trước món được chỉ định có thể còn nhiều món của người khác.
-        const auto queued=[&]{const auto& rows=world.population.packs.pending;
-            return std::any_of(rows.begin(),rows.end(),[&](const auto& row){return row&&row->number(2)==only->id;});};
-        for(auto left=only?world.population.packs.pending.size():0;left&&queued()&&frame_<=INT64_MAX-5;--left){
+        // Core chỉ đưa một gói khỏi hàng đợi ở mỗi khung chia hết cho năm. Nhịp nhặt thưa hơn khung hình nhiều, nên lấy hết hàng đợi: trùm rơi hàng
+        // chục món của cả đội cùng lúc, lấy từng món thì hết giờ đứng nhặt mà món của mình chưa tới lượt.
+        for(auto left=std::max<std::size_t>(world.population.packs.pending.size(),1);left;--left){
+            if(frame_>INT64_MAX-5){fail("loot frame budget exhausted",finish);return {true,{}};}
             frame_+=5;world.population.packs.advance(frame_,std::int64_t(now),0);
         }
         std::vector<ktmcore::gameplay::Drop> drops;
