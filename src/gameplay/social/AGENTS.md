@@ -164,7 +164,7 @@ Trạng thái lấy từ role: thẻ 8 (gia tộc), 39 (chức gia tộc, 1 = t�
 
 **Phối hợp qua game, không qua worker.** Mỗi bot chỉ thấy điều người chơi thấy: người đứng gần (`World::character.peers`: cấp thẻ 5, map
 12, đội 34, đội trưởng 35: ktmcore đổi thẻ của RoleDataMini sang thẻ RoleData ở `src/session/remote.cpp`), lời mời 50016, bảng đội 50018/50023. Cách này chạy được khi bot ở khác worker, có người chơi thật lẫn vào, và
-không cần kênh dữ liệu mới giữa các phiên. Chỉ chat câu rao ở mục "Rao tìm tổ đội".
+không cần kênh dữ liệu mới giữa các phiên. Chỉ chat các câu ở mục "Rao tìm tổ đội" và "Đội đầy mà có người chơi xin vào".
 
 "Hợp" là cùng map với chỗ hẹn, cấp trong `min_level..max_level`, đang không ở đội nào (thẻ 34 < 0). `SquadGoal::family` khác 0 (KiemTheMobile#395) thì còn phải cùng gia tộc đó (thẻ 8); người
 khác gia tộc không được mời, lời mời của họ không nhận.
@@ -245,19 +245,57 @@ Câu rao:
 
 ### Người chơi thật có chỗ
 
-Bot không biết ai là người, và không có cách nào để biết. Vì vậy mỗi bot **tự chừa chỗ**, không ai phải nhận ra ai:
+Bot không biết ai trong đội là người. Vì vậy mỗi bot **tự chừa chỗ**, không ai phải nhận ra ai:
 
 - Bot không nhận lời mời nếu vào rồi thì đội còn ít hơn `party_seats_kept` chỗ (`takes_seat`). Mặc định bốn bot vào, chừa hai chỗ.
 - Còn `party_hold_ms` nữa là đi mà chỗ vẫn trống thì bot vào nốt, bằng lời mời gần nhất đã giữ lại. Server không đặt hạn cho lời mời.
 - Bot đang chờ chỗ chừa (`waits_for_seat`) thì đứng đó, không lập đội. Đông hơn số chỗ chừa thì người ID lớn lập đội khác theo luật cũ; hạn chờ `social_retry_ms` của họ không đổi.
 - **Thứ tự mời** đổi: người chưa được mời lần nào trước, rồi mới tới cấp cao, rồi ID nhỏ. Người chơi vừa tới được mời ngay, không phải chờ bot đã từ chối.
 - **Đơn xin vào đội** (50027, người chơi bấm "xin vào đội"): đội trưởng đồng ý (50018) nếu đang thấy người đó, hợp và còn chỗ. Không hợp thì để nguyên, không trả lời. Chỗ chừa không áp dụng cho đơn.
+  Duyệt đơn trước khi mời ai. Đội đã đầy thì theo mục dưới.
 - **Giờ đi không bao giờ lùi.** `until_ms` và `complete` như cũ. Chừa chỗ chỉ làm đội toàn bot đi muộn hơn trước, trong đúng giờ gom đã đặt, vì trước đây đủ 6 là đi ngay.
 - Tắt `party_shout`, hoặc `title` rỗng: gom đúng như trước, không chừa chỗ.
 
+### Đội đầy mà có người chơi xin vào
+
+Chủ dự án chốt 01/01/2027: người chơi được ưu tiên, một bot nhường chỗ.
+
+**Nhận ra người chơi:** bot không bao giờ gửi đơn xin vào đội (50027) khi đội đó đã đầy. Vậy đơn tới lúc đội đầy là của người chơi. Code mới nào làm bot gửi 50027 phải giữ luật này. Trong đội thì vẫn không biết ai
+là bot; mỗi bot chỉ biết mình là bot, nên bot tự rời chứ đội trưởng không đuổi ai (không dùng gói trục xuất).
+
+**Server làm gì** (`KT_TCPHandler_Team.cs`, `KPlayer_Events.cs`, đọc code ngày 01/01/2027):
+
+- 50027 không xét đội đầy: đơn vẫn tới đội trưởng. Server không nhớ đơn nên đơn không có hạn; đội trưởng đồng ý lúc nào cũng được, miễn người xin còn online và chưa có đội.
+- 50018 khi đội đã 6 người: server chỉ báo "Nhóm đã đầy", không đổi gì. Vì vậy phải có chỗ trống rồi mới đồng ý.
+- Đội trưởng rời thì server tự đưa một người khác lên. Đơn cũ không chuyển sang đội trưởng mới, người xin phải gửi lại.
+- Chat đội cách nhau 0,5 giây, không đòi cấp.
+
+**Luật:**
+
+1. Đội trưởng là bot, đội đủ 6, có đơn của người đang thấy, hợp và chưa có đội: nói `seat_ask_text` ở kênh đội. Mỗi đơn một chỗ, xử lý lần lượt từng đơn. Mỗi người xin chỉ được nhờ một lần trong một chuyến.
+2. Bot thành viên nghe đúng câu đó từ **đội trưởng của mình** thì chờ tới lượt (`seat_turn`, người ID lớn trước, mỗi lượt `kSeatTurnMs`) rồi rời đội. Thấy đội đã bớt người thì thôi. Người chơi chiếm lượt nào thì lượt đó trôi qua.
+3. Có chỗ thì đội trưởng đồng ý đơn ngay. Người xin đi mất hoặc đã có đội thì thôi nhờ.
+4. Hết `kSeatAskMs` không ai rời, tức là những người còn lại là người chơi: đội trưởng tự rời, rồi nhắn mật `seat_told_text` để người xin gửi lại đơn cho đội trưởng mới.
+5. Người đứng ngoài để chỗ vừa trống cho người xin: bot từng thấy đội đó đầy thì không nhận lời mời của nó trong `kSeatFreedMs`.
+6. Đội trưởng là người chơi thì họ tự quyết. Bot không tự rời, trừ khi chính họ gõ đúng câu ở điều 1.
+
+**Lúc nào:** khi đội trưởng còn đứng ở chỗ hẹn, kể cả lúc đội vừa đủ người và đang chuẩn bị đi. Đủ 6 là hoạt động chốt đội ngay, nên chỉ xét lúc còn gom thì luật này gần như không bao giờ chạy. Đang đổi chỗ thì
+`status().busy`, hoạt động chờ. Không đổi nữa khi đã sang map khác, đã gọi `Squad::under_way()` (đã nhận nhiệm vụ chung, đã lên đường), hoặc map cấm vào hay rời đội.
+
+**Bot vừa nhường:** `SquadView::gave_seat` đúng tới hết chuyến đó. Hoạt động thấy thì thôi chuyến này, không tính là một lần hẹn hỏng, và về việc khác. `Squad` không lập hay vào đội nào nữa trong chuyến đó, nên không
+quay lại đội cũ. Vượt ải gia tộc vào không cần chung tổ đội: bot vẫn đứng chờ và đi cùng.
+
+Hai bot rời cùng lúc vì mạng chậm thì đội dư một chỗ, mời thêm như thường.
+
+Câu nhờ nhường chỗ, và câu nhắn mật:
+
+> Có bạn TieuLong xin vào mà đội đủ người rồi. Ai đổi đội được thì nhường một chỗ nhé, không ai nhường cũng không sao.
+
+> TieuLong ơi, mình nhường chỗ rồi. Bạn bấm xin vào đội lần nữa nhé.
+
 ### Log
 
-`squad=SHOUT role= title= channel= seats= count=`, `squad=SHOUT-ECHO title= ms=`, `squad=SHOUT-LOST title=` (không nghe lại được), `squad=HEARD title= from= seats=`, `squad=HOLD team= size=` (đang chừa chỗ),
+`squad=SEAT-ASK role= target= team=`, `squad=SEAT-GIVE role= target= team=` (`target` là 0), `squad=SEAT-TOLD role= target=`, `squad=SHOUT role= title= channel= seats= count=`, `squad=SHOUT-ECHO title= ms=`, `squad=SHOUT-LOST title=` (không nghe lại được), `squad=HEARD title= from= seats=`, `squad=HOLD team= size=` (đang chừa chỗ),
 `squad=APPROVE role= target= team=`. Dashboard hiện "đã rao lúc ..., còn N chỗ" ở lý do của hoạt động.
 
 ### Tiêu chí xong
@@ -269,6 +307,10 @@ Bot không biết ai là người, và không có cách nào để biết. Vì v
 - Hai đội trưởng lập đội cùng lúc: chỉ một người rao. Thành viên không rao.
 - Sáu bot cùng tới: bốn vào đội, hai chờ; người mới tới được mời ở lượt kế và vào; không ai tới thì hai bot vào ở phần cuối giờ gom, `complete` không muộn hơn `until_ms`.
 - Đơn xin vào của người hợp được đồng ý; người lệch cấp thì không.
+- Đội đủ 6 bot mà có đơn: đúng một bot rời, người xin vào được, bot đứng ngoài không giành chỗ. Hai đơn thì hai bot rời.
+- Người chơi trong đội không bao giờ bị đưa ra. Cả năm thành viên là người: đội trưởng bot rời và nhắn người xin.
+- Đơn lệch cấp, đội trưởng là người chơi, đã `under_way`, đã rời chỗ hẹn: không ai nhường.
+- Bot vừa nhường không vào lại đội trong chuyến đó; hoạt động không tính hẹn hỏng.
 - Cấp dưới 20 thì không gửi chat thế giới mà vẫn gom đội.
 
 ### Để sau

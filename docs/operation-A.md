@@ -115,5 +115,7 @@ POST /config?scope=bot&subject=<bot>&key=trace&value=disabled
 | `KTM_BOT_TRACE_LINES` | `500` | Số dòng giữ trong bộ nhớ cho mỗi bot; `0` là tắt |
 | `KTM_BOT_TRACE_MAX_MB` | `16` | Dung lượng tối đa trên đĩa cho mỗi bot |
 | `KTM_BOT_JOURNAL_DIR` | `<botstore>.journal` | Thư mục nhật ký từng bot (luôn ghi), quyền `0700`. Giữ bao lâu và bao nhiêu do khóa `journal_keep_days`, `journal_max_mb` của config hành vi |
+| `KTM_BOT_LATENCY_FILE` | không đặt | File JSONL đo độ trễ thao tác cho benchmark; không đặt là tắt. Mỗi worker một file. Cách đọc ở `src/worker/AGENTS.md`, "Đo độ trễ" |
+| `KTM_BOT_LATENCY_MAX_MB` | `256` | Dung lượng tối đa của file đo và file cũ `.1` cộng lại; đầy thì bỏ phần cũ nhất |
 
 Tiến trình bị `SIGKILL` hoặc crash thì phần đang ở trong bộ nhớ bị mất.
