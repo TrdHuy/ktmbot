@@ -20,6 +20,7 @@ std::int64_t military_camp_hp(const c::CampEvent& event, int level) {
     for (const auto& stage : event.stages) for (const auto& task : stage.tasks) for (const auto& f : task.foes) sum += f.hp + f.hp_per_level * level;
     return sum;
 }
+int military_camp_people(const c::MilitaryCampDef& def, int min_people) { return std::max(min_people, def.min_members); }
 bool military_camp_fit(const c::CampEvent& event, int level, double rate, int people) {
     const double limit = double(event.duration_ms) * kMilitaryCampFightPercent / 100;
     return rate > 0 && people > 0 && double(military_camp_hp(event, level)) * 1000 <= rate * people * limit * (1 + 1e-9);

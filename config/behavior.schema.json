@@ -358,7 +358,12 @@
     "military_camp_party_wait_ms": {
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 60000, "maximum": 3600000, "x-unit": "ms",
       "x-label": "Quân doanh: chờ đủ người bao lâu",
-      "description": "Hết giờ này mà chưa có ai thì về làm việc khác. Đã có đội mà quá thêm chừng này vẫn chưa vào được thì cũng thôi."
+      "description": "Hết giờ này mà chưa đủ military_camp_min_people người thì về làm việc khác. Đã có đội mà quá thêm chừng này vẫn chưa vào được thì cũng thôi."
+    },
+    "military_camp_min_people": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 1, "maximum": 6, "x-unit": "người",
+      "x-label": "Quân doanh: đội ít nhất mấy người",
+      "description": "Đủ chừng này người trong đội, kể cả người chơi thật, thì đội trưởng mới xin vào. Bot cũng tính đủ sức hay không theo số này. Server đòi nhiều hơn thì theo server."
     },
     "activity_guild_war": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",

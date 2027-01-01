@@ -38,6 +38,9 @@ static void choices() {
     // 2 người, 45 phút: 2.002.000 / 2 / 2700 = 371 máu mỗi giây.
     check(a::military_camp_fit(d.events[1], 90, 371, 2) && !a::military_camp_fit(d.events[1], 90, 370, 2), "tính theo phần thời gian cho phép");
     check(!a::military_camp_fit(d.events[1], 90, 0, 2) && !a::military_camp_fit(d.events[1], 90, 1e9, 0), "chưa đo sức, không người");
+    auto strict = d;
+    strict.min_members = 6;
+    check(a::military_camp_people(d, 5) == 5 && a::military_camp_people(strict, 5) == 6 && a::military_camp_people(d, 1) == 1, "số người của khóa; server đòi nhiều hơn thì theo server");
     using V = std::vector<int>;
     check(a::military_camp_choices(d, {}, 90, 1e6, 2) == V{1, 2, 0}, "nhiều kinh nghiệm trước, ngang nhau thì theo thứ tự trong file");
     check(a::military_camp_choices(d, {}, 90, 200, 2) == V{0}, "quá sức thì bỏ");

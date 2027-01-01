@@ -7,7 +7,7 @@
 namespace ktmbot::gameplay::activities {
 // squad: một Squad riêng.
 struct MilitaryCampPorts { Mover& mover; Hunter& hunter; Squad& squad; };
-// Activity id "military_camp". Khóa activity_military_camp, military_camp_party_*. GameData::military_camp() rỗng thì không bao giờ sẵn sàng.
+// Activity id "military_camp". Khóa activity_military_camp, military_camp_party_*, military_camp_min_people. GameData::military_camp() rỗng thì không bao giờ sẵn sàng.
 [[nodiscard]] std::unique_ptr<Activity> make_military_camp(std::shared_ptr<const ktmbot::contracts::GameData> data, MilitaryCampPorts ports);
 
 inline constexpr int kMilitaryCampFightPercent = 50;   // chỉ vào khi hạ đủ quái bắt buộc trong chừng này phần trăm thời gian của phó bản
@@ -22,6 +22,9 @@ struct MilitaryCampWeek { std::map<int, int> rounds; std::set<int> lost; };
 [[nodiscard]] bool military_camp_left(const ktmbot::contracts::MilitaryCampDef& def, const ktmbot::contracts::CampEvent& event, const MilitaryCampWeek& week);
 // Tổng máu của quái phải hạ mới qua được, ở cấp level (cấp cao nhất trong đội).
 [[nodiscard]] std::int64_t military_camp_hp(const ktmbot::contracts::CampEvent& event, int level);
+// Đội ít nhất mấy người mới đi: min_people là khóa military_camp_min_people, server đòi nhiều hơn thì theo server. Mọi chỗ tính sức, chọn phó bản, lập đội trước khi
+// vào dùng số này; đội thật đông hơn thì tính theo đội thật.
+[[nodiscard]] int military_camp_people(const ktmbot::contracts::MilitaryCampDef& def, int min_people);
 // people người, mỗi người rate máu mỗi giây, có kịp không. rate <= 0 hoặc people < 1: sai.
 [[nodiscard]] bool military_camp_fit(const ktmbot::contracts::CampEvent& event, int level, double rate, int people);
 // Các phó bản nên xin, tốt nhất đứng trước: còn lượt, chưa thua, kịp giờ; nhiều kinh nghiệm trước, ngang nhau thì theo thứ tự trong file.

@@ -796,15 +796,19 @@ NPC từ chối, tính là hẹn hỏng.
 `ready` đúng khi đủ mọi điều; thiếu điều nào thì `status().reason` nói rõ.
 
 1. Có `GameData::military_camp()`; đã có giờ máy chủ; đủ cấp; không ở đội khác; túi còn ít nhất một ô trống.
-2. `military_camp_choices` không rỗng, với `Hunter::boss_rate`, chưa đo thì `usual_rate`, và đội 2 người. Hôm nay hẹn hỏng chưa tới `kMilitaryCampMisses` lần.
+2. `military_camp_choices` không rỗng, với `Hunter::boss_rate`, chưa đo thì `usual_rate`, và đội `military_camp_people` người. Hôm nay hẹn hỏng chưa tới `kMilitaryCampMisses` lần.
 3. Đang giờ hẹn (`xoyo_meeting` với `military_camp_party_*`), hoặc đã nhận hẹn.
 
 `meeting` như Bí Cảnh. Tắt thì `ready`, `meeting`, `busy` sai, trừ lượt đang chơi.
 
 ### Lập đội
 
-Như Bí Cảnh: tới `gate`, `Squad::gather` với `need` là số lớn hơn giữa 2 và `min_members`; đội đủ và mọi người cùng map thì đội trưởng xin vào. Đội trưởng xin lần lượt từng phó bản trong
-`military_camp_choices` (tính theo đội thật). NPC từ chối một phó bản, thường vì có người hết lượt, thì xin phó bản kế; bị từ chối hết thì hỏng một lần hẹn.
+Như Bí Cảnh: tới `gate`, `Squad::gather` với `need` là `military_camp_people`: số lớn hơn giữa khóa `military_camp_min_people` (mặc định 5) và `min_members` của server. Ai đứng trong đội
+cũng tính, kể cả người chơi thật. Đội đủ và mọi người cùng map thì đội trưởng xin vào. Chưa đủ thì không xin; đã đủ mà có người rời trước khi vào thì tan đội, tính là một lần hẹn hỏng. Vào
+phó bản rồi thì chơi tiếp dù có người ra. `status().reason` ghi có mấy trên mấy người.
+
+Đội trưởng xin lần lượt từng phó bản trong `military_camp_choices` (tính theo đội thật). NPC từ chối một phó bản, thường vì có người hết lượt, thì xin phó bản kế; bị từ chối hết thì hỏng một
+lần hẹn.
 
 ### Trong phó bản
 
@@ -883,9 +887,15 @@ Bot **không** lập bang, không xin vào bang ở đây; việc vào bang do `
 
 ### Biết đất của bang
 
-- **Bang chủ** bấm Quan Lãnh Thổ, chọn bằng `guild_war_choice` trong những đất hội thoại đưa ra. Thứ tự là thứ tự trong file, bỏ đất quá cấp hoặc không có đường tới.
+- **Bang chủ** bấm Quan Lãnh Thổ, chọn bằng `guild_war_choice` trong những đất hội thoại đưa ra, bỏ đất quá cấp hoặc không có đường tới. Mỗi bang một đất riêng, hết đất trống mới đánh nhau
+  (chủ dự án chọn ngày 1/1/2027):
+  - Lựa chọn của Quan Lãnh Thổ ghi "tên | Đã tuyên chiến:N", người chơi nào là bang chủ cũng thấy. N khác 0, hoặc 50123 cho thấy bang khác đang giữ đất đó, là đất không còn trống.
+  - Không hỏi cùng lúc: bang chờ `guild_war_turn` theo mã bang của mình, muộn nhất 50 giây, rồi mới mở hội thoại. Lượt sau đọc được số của lượt trước.
+  - Nhiều đất cùng trống thì chọn theo mã bang. Đất đã thua thì bỏ qua, kể cả khi chỉ còn nó là trống; thua hết thì tính lại từ đầu.
+  - Vẫn trùng khi: không còn đất trống nào chưa thua; hai bang cùng lượt (mã bang chia 11 cùng số dư) mà mã bang cũng cùng số dư theo số đất trống; bang chủ là người chơi bấm cùng vài giây đó.
 - **Thành viên** nghe câu của kênh bang (`guild_war_declared`). Lỡ câu đó thì hỏi 50123: dòng "Tuyên Chiến" mang mã bang mình.
-- **Bang có đất ngoài:** 50123 cho biết đất đang giữ; cả bang tới đất đầu tiên có đường trong `guild_war_neighbours`.
+- **Bang có đất ngoài:** 50123 cho biết đất đang giữ; cả bang tới đất đầu tiên có đường trong `guild_war_neighbours`, đất chưa có chủ trước.
+  Loại này không tuyên chiến nên hai bang không thấy nhau chọn gì, vẫn có thể gặp nhau.
 
 Đất nằm trong trí nhớ nên khởi động lại giữa trận vẫn biết.
 
@@ -898,7 +908,7 @@ Bot **không** lập bang, không xin vào bang ở đây; việc vào bang do `
 - Ở trong map lúc đang đánh hơn 35 giây mà server không đặt chế độ chiến trường: bang không tham chiến ở đây, thôi trận này.
 - **Ngã:** Sống sót hồi sinh ở thành, rồi đi lại. Ngã tới `revive_per_hour` trừ một lần thì thôi đánh, chờ nhận thưởng: thêm một lần nữa là Sống sót bắt nghỉ, lỡ giờ nhận.
 - **Hết trận:** tới Quan Lãnh Thổ gần nhất, nhận thưởng. Hội thoại nói bang có chiếm được hay giữ được đất không.
-- **Thua thì đổi hướng:** đất đã tuyên chiến mà không chiếm được thì lần sau bang chủ chọn đất kế tiếp. Đất liền kề thì xoay theo ngày.
+- **Thua thì đổi hướng:** đất đã tuyên chiến mà không chiếm được thì lần sau bang chủ chọn đất khác. Đất liền kề thì xoay theo ngày.
 
 `memory()` giữ: giờ mở, đất, đã vào trận, đã nhận thưởng, thắng hay thua, số lần ngã, các đất đã thua. Có số phiên bản ở đầu.
 
@@ -914,7 +924,7 @@ Bot **không** lập bang, không xin vào bang ở đây; việc vào bang do `
 - Tắt, chưa có bang, chưa tới giờ, bang chưa tuyên chiến: không gửi gói nào, không giữ gì, có lý do.
 - Bang chủ tuyên chiến đúng một lần, bằng đúng lựa chọn hội thoại đưa ra; thua thì lần sau chọn đất khác.
 - Thành viên nghe kênh bang thì tới đúng map đánh; khởi động lại vẫn nhớ. Người chơi khác gõ câu giống vậy thì không tin.
-- Hai bot của hai bang trên cùng map đánh nhau được; hết trận thì không còn đòn nào.
+- Hai bang bot chọn hai đất khác nhau. Hết đất trống thì mới gặp nhau ở cùng một đất và đánh nhau được; hết trận thì không còn đòn nào.
 - Ngã thì về rồi đi lại; hết trận thì nhận thưởng một lần.
 - Config server thật: đất nào cũng có ít nhất 3 trụ đi tới được. Không có file thì không có hoạt động, không lỗi nạp.
 
