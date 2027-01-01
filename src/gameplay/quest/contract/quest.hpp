@@ -20,7 +20,9 @@
                    std::function<contracts::TickResult(GameIo&)> escort;
                    // KiemTheMobile#388: tên hoạt động đang bật còn cho ra món này hôm nay (Activity::gives), rỗng là không có. Bộ não nối; chỉ Thương
                    // Hội dùng. Để trống thì coi như không hoạt động nào cho.
-                   std::function<std::string(int item, const GameIo&)> source = {}; };
+                   std::function<std::string(int item, const GameIo&)> source = {};
+                   // KiemTheMobile#468: nhờ giúp qua chat; chỉ Thương Hội dùng. nullptr thì gặp việc quá sức là hủy như trước.
+                   HelpDesk* desk = nullptr; };
     [[nodiscard]] std::unique_ptr<Activity> make_main_quest(std::shared_ptr<const ktmbot::contracts::GameData> data,
                                                             Ports ports);
     // TaskType nào đã có handler. Test độ phủ dùng hàm này với toàn bộ chính tuyến trong GameData.

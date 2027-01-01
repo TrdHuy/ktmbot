@@ -101,3 +101,10 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_quest_firm COMMAND ktmbot-gameplay-quest-firm-test)
 endif()
+
+# Tiêu chí xong của contract nhờ giúp, đi giúp qua chat (KiemTheMobile#468, AGENTS.md). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_HELP_CRITERIA)
+  add_executable(ktmbot-gameplay-firm-help-criteria-test tests/firm_help_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-firm-help-criteria-test PRIVATE ktmbot_gameplay_quest)
+  add_test(NAME module_gameplay_firm_help_criteria COMMAND ktmbot-gameplay-firm-help-criteria-test)
+endif()

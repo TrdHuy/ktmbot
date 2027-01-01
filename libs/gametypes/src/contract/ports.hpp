@@ -278,7 +278,10 @@ struct SquadGoal { int map = 0; contracts::Point at; int min_level = 0; int max_
                    // KiemTheMobile#467: tên hoạt động để rao tìm người ("Tiêu Dao Cốc"); rỗng thì không rao, không chừa chỗ, gom như trước. family khác 0 thì
                    // rao ở kênh gia tộc, không thì kênh thế giới. any_size: ai hợp tới cũng đi được, kể cả khi tổ đội đã đủ 6 (Vượt ải gia tộc).
                    // leave_server_ms: until_ms tính theo giờ máy chủ, cùng gốc với gói nhịp tim; 0 là chưa biết.
-                   std::string title = {}; bool any_size = false; std::int64_t leave_server_ms = 0; };
+                   std::string title = {}; bool any_size = false; std::int64_t leave_server_ms = 0;
+                   // KiemTheMobile#468. radius khác 0: chỉ mời, nhận lời và duyệt đơn của người đứng cách at không quá chừng này. only khác 0: chỉ với đúng
+                   // người này; họ đang ở đội khác mà đội đó còn chỗ thì xin vào (50027) thay vì mời. Đội đầy thì không xin.
+                   int radius = 0; std::int64_t only = 0; };
 // Một thành viên theo server báo (50018, 50023 mỗi 5 giây). Khác map thì at, hp là -1.
 struct SquadMember { std::int64_t role = 0; int level = 0; int map = 0; contracts::Point at; std::int64_t hp = 0, hp_max = 0; };
 // members gồm cả mình. complete: đội do gather lập đã đủ need, và đã đủ 6 người hoặc đã tới until_ms.
@@ -369,6 +372,30 @@ public:
     // Bán đồ, đổi bạc và mua ngựa không tính. Việc vừa thử mà không xong (không tới được NPC, server từ chối) thì coi như hết, tới khi lên
     // cấp, túi có món mới, hoặc đủ tiền cho món trước đó chưa đủ; nếu không bot đi mua mãi. Thân mặc định cho Outfitter giả của test.
     [[nodiscard]] virtual bool maxed(const GameIo& io) const { (void)io; return true; }
+};
+
+// ----- Nhờ giúp, đi giúp qua chat (KiemTheMobile#468, social/AGENTS.md mục cùng tên) -----
+struct HelpPlace { int map = 0; contracts::Point at; };
+// Việc mình nhờ. target, level, hp: con phải hạ. people: cần thêm mấy người, không kể mình. at: chỗ mình đứng chờ. until_ms: thôi chờ (đồng hồ GameIo::now_ms).
+// until_server_ms: mốc đó theo giờ máy chủ, 0 là chưa biết.
+struct HelpAsk { std::string target; int level = 0; std::int64_t hp = 0; int people = 0; HelpPlace at; std::uint64_t until_ms = 0; std::int64_t until_server_ms = 0; std::string why; };
+// Lời nhờ nghe được. who: tên người nhờ, chat không cho biết mã nhân vật. channel: kênh đã nghe. at rỗng: họ chưa nói ở đâu. people, level: 0 là không nói.
+struct HelpCall { std::string who; int channel = 0; std::optional<HelpPlace> at; int people = 0; int level = 0; std::uint64_t heard_ms = 0; };
+// Người nói và nghe chat nhờ giúp. Chỉ biết điều hiện trên khung chat như người chơi; không biết ai là bot. Mỗi bot một cái, bộ não tick ở mọi nhịp.
+class HelpDesk : public Capability {
+public:
+    // Nhờ giúp. Gọi lại cùng why thì cập nhật, không nói lại từ đầu. false (lý do ở status().reason) khi help_ask tắt, thiếu target, chỗ, hoặc không có kênh nào
+    // nói được. Nói mấy câu, kênh nào: social/contract/help_chat.hpp, help_channel.
+    virtual bool ask(const HelpAsk& ask) = 0;
+    virtual void stop_asking() = 0;
+    // Mấy người đã nhận lời việc đang nhờ. 0 khi không nhờ gì. Nhận lời chưa chắc là sẽ tới.
+    [[nodiscard]] virtual int coming() const = 0;
+    // Các lời nhờ của người khác còn mở mà chưa đủ người nhận, cũ trước. Chưa xét tới lượt hay sức mình. Rỗng khi help_go tắt.
+    [[nodiscard]] virtual std::vector<HelpCall> calls(const GameIo& io) const = 0;
+    // Xin nhận lời nhờ của who. hops: số lần đổi map, -1 là chưa biết chỗ; khi đó câu trả lời hỏi luôn vị trí. Nói sau khi tới lượt (help_turn), thôi nếu trong lúc
+    // chờ đã đủ người khác nhận. Gọi lại ở mỗi nhịp cho tới khi khác waiting.
+    enum class Answer { waiting, said, taken, closed };
+    virtual Answer answer(const std::string& who, int hops, const GameIo& io) = 0;
 };
 
 // Một hoạt động game (chính tuyến, Bạch Hổ Đường, Quân Doanh...). Sống sót không phải hoạt động.

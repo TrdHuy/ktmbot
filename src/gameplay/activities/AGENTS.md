@@ -988,6 +988,50 @@ Bot **không** lập bang, không xin vào bang ở đây; việc vào bang do `
 
 Giữ đất đang có khi bang khác tới đánh; mua trang bị danh vọng lãnh thổ; đánh trùm của trận.
 
+## Đi giúp người khác (contract KiemTheMobile#468)
+
+Hoạt động id `help` (`contracts::help_activity`), bật bằng `help_go`, không nằm trong `activity_order`. Hàm thuần ở `contract/help.hpp`. Nghe và hiểu câu nhờ là việc của `HelpDesk`
+(`social/AGENTS.md`, "Nhờ giúp, đi giúp qua chat"). Người nhờ là bot hay người chơi thì làm như nhau.
+
+### Khi nào đi
+
+`ready` đúng khi có lời nhờ trong `HelpDesk::calls` mà `help_verdict` ra `go` hoặc `ask_place`. Nhiều lời thì lấy lời ở gần nhất, rồi tới lời cũ nhất.
+
+1. **Đang rảnh:** chỉ farm hoặc đứng không, không ở đội nào, đủ bình và thức ăn. Đang làm việc của mình thì không bỏ dở, không trả lời.
+2. **Chưa quá lượt:** `help_per_person_hour` lần cho một người, `kHelpPerHour` lần cho mọi người, trong một giờ.
+3. **Chỗ đó tới được:** có đường đi bình thường, không quá `help_max_hops` lần đổi map, không phải phụ bản, cho phép tổ đội, đủ cấp vào. Chiến trường, đấu trường không có đường nên tự bị loại.
+4. **Vừa sức:** quái thường của map và cấp ghi trong lời nhờ không cao hơn cấp mình quá `route_danger_margin`. Map người chơi được đánh nhau vẫn đi, vì hầu hết map ngoài trời đều vậy.
+
+### Một chuyến
+
+1. `HelpDesk::answer`: tới lượt thì nói nhận lời rồi mới đi. Nghe đủ người khác đã nhận thì thôi.
+2. Chưa biết chỗ thì câu trả lời hỏi luôn vị trí. Người đó gửi vị trí trong `kHelpOpenMs` thì đi, không thì quên lời đó.
+3. Tới nơi, tìm người đúng tên trong những người đang thấy. Người đó có đội còn chỗ thì xin vào đội (đội đầy thì không xin: đơn tới đội đầy được hiểu là của người chơi, KiemTheMobile#467); chưa có đội thì chờ được mời 20 giây, rồi tự lập đội và mời (`SquadGoal::only`).
+4. Vào đội rồi mới đánh, để không cướp quái. Đánh con người nhờ đang đánh (`help_target`); người đó đứng yên quá 15 giây thì đánh con nhiều máu nhất gần họ. Đi theo người đó trong cùng map, cách
+   không quá `follow_distance`; không theo sang map khác.
+5. Rời đội theo `help_end`. Trước khi rời nói ở kênh đội: "Mình đi nhé, cần thì gọi lại."
+
+### Chống lợi dụng
+
+- Ngã một lần khi đang giúp ai thì rời đội ngay, một ngày không giúp người đó nữa.
+- Không đánh người, kể cả khi bị đánh. Không giao dịch, không cho đồ, không nhặt đồ của người nhờ: `Looter` chỉ nhặt phần server chia cho mình.
+- Không làm gì khác theo lời chat: câu nhờ chỉ kéo bot tới một chỗ và đánh quái quanh đó.
+- Đi quá `kHelpTravelMs`, tới nơi không được vào đội trong `kHelpJoinMs`, người nhờ sang map khác hoặc ở lâu quá `help_max_ms` thì về. Lần đó vẫn tính vào số lượt.
+- `memory()` giữ: những lần đã giúp trong một ngày, nên khởi động lại không có thêm lượt.
+
+### Log
+
+`help=CALL who= channel= map= verdict=`, `help=GO who= map= hops=`, `help=ARRIVE who=`, `help=JOIN who= team=`, `help=FIGHT monster= actor=`, `help=END who= reason= minutes= kills=`.
+
+### Tiêu chí xong
+
+`tests/help_criteria_test.cpp`. PR cài đặt thêm test với cổng giả: người chơi gõ "giúp mình với" kèm vị trí thì bot trả lời, tới, vào đội, đánh đúng con, rồi rời; không có vị trí thì hỏi; đang làm
+nhiệm vụ thì im lặng; ngã thì không quay lại; tắt `help_go` thì không trả lời ai.
+
+### Để sau
+
+Giúp việc khác ngoài đánh quái (hái hộ, hộ tống, dẫn đường); hiểu tên map viết bằng chữ; đi cùng người chơi rủ đi Tiêu Dao Cốc, Bí Cảnh.
+
 ## Contract dùng
 
 `libs/gametypes/src/contract/ports.hpp`, `libs/gametypes/src/contract/game_io.hpp`, `libs/gametypes/src/contract/game_data.hpp`.

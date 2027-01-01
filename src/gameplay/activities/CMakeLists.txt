@@ -193,3 +193,10 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-military-camp-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_military_camp_criteria COMMAND ktmbot-gameplay-military-camp-criteria-test)
 endif()
+
+# Tiêu chí xong của contract nhờ giúp, đi giúp qua chat (KiemTheMobile#468, AGENTS.md). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_HELP_CRITERIA)
+  add_executable(ktmbot-gameplay-help-criteria-test tests/help_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-help-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_help_criteria COMMAND ktmbot-gameplay-help-criteria-test)
+endif()

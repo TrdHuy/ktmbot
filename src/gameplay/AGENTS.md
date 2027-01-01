@@ -244,6 +244,15 @@ Luật ở `quest/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của b
 - `OutfitSignals::bag_slots` là số lớn nhất trong `bag_slots()` của các hoạt động trong `ranked_`.
 - `judge_intent`: `firm.talk`, `firm.accept`, `firm.turnin`, `firm.cancel` như của Nghĩa Quân.
 
+## Nhờ giúp, đi giúp qua chat (contract KiemTheMobile#468)
+
+Luật ở `social/AGENTS.md`, `activities/AGENTS.md`, `quest/AGENTS.md`, các mục cùng tên. Phần của bộ não:
+
+- Dựng một `social::make_help_desk`, có trong `all()`, tick ở mọi nhịp kể cả lúc Sống sót đang bận: nó chỉ nghe và nói. Đưa vào `quest::Ports::desk` của Thương Hội cùng một `Squad` riêng.
+- Dựng `activities::make_help` với một `Squad` riêng. `HelpRoute` là số chặng của `movement::plan_route`, cùng `RouteRules` với `entry` của Follower. Hoạt động `help` được xét **sau mọi hoạt động trong
+  `activity_order`, trước `train`**. Đang giúp thì `unfinished(io)` giữ nó; hẹn mà bot cần cho việc của mình cắt ngang được.
+- Cả hai `Squad` tính là đội tự lập. Chat không có ý định trong nhật ký nên không thêm gì vào `judge_intent`.
+
 ## Tần Lăng (contract KiemTheMobile#397)
 
 Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với Du Long Các: không có `Squad` riêng, không bao giờ có hẹn; 162 lúc vào và ra là của hoạt động; ở trong thì không chọn

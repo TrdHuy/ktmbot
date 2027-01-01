@@ -34,7 +34,7 @@ static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorF
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 36);
+static_assert(kBehaviorSchemaVersion == 37);
 // Contract thú cưỡi (KiemTheMobile#287): Rider là interface; món không phải ngựa có ride_speed 0; Mover, Hunter giả cũ vẫn dựng được.
 static_assert(std::is_abstract_v<ktmbot::gameplay::Rider> && std::is_base_of_v<Capability, ktmbot::gameplay::Rider>);
 static_assert(ItemDef{}.ride_speed == 0);
@@ -50,6 +50,11 @@ static_assert(ktmbot::contracts::activities[2].id == "pirate" && ktmbot::contrac
 static_assert(ktmbot::contracts::activities[6].id == "xoyo" && ktmbot::contracts::activities[6].implemented);   // KiemTheMobile#387
 static_assert(ktmbot::contracts::activities[9].id == "mi_jing" && ktmbot::contracts::activities[9].implemented);   // KiemTheMobile#392
 // KiemTheMobile#298: train là việc cuối cùng, không xếp hạng được.
+// KiemTheMobile#468: "help" cũng không xếp hạng được. HelpDesk là interface.
+static_assert(ktmbot::contracts::help_activity.id == "help" &&
+              std::none_of(ktmbot::contracts::activities.begin(), ktmbot::contracts::activities.end(),
+                           [](const auto& a) { return a.id == ktmbot::contracts::help_activity.id; }));
+static_assert(std::is_abstract_v<ktmbot::gameplay::HelpDesk> && std::is_base_of_v<Capability, ktmbot::gameplay::HelpDesk>);
 static_assert(ktmbot::contracts::fallback_activity.id == "train" &&
               std::none_of(ktmbot::contracts::activities.begin(), ktmbot::contracts::activities.end(),
                            [](const auto& a) { return a.id == ktmbot::contracts::fallback_activity.id; }));
