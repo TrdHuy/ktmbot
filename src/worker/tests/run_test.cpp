@@ -229,6 +229,7 @@ struct FakeBrain : c::Brain {
         tick_trace = io.trace;
         g_log.push_back("tick");
         if (finish_after) return chain(io);
+        if (!steps.empty()) return timed_step(io);
         if (send_once && io.budget.worker_owns_lease) {
             send_once = false;
             c::ProtocolRequest req{io.budget.session, "test", "i1", io.now_ms + 1000, true};
@@ -252,6 +253,39 @@ struct FakeBrain : c::Brain {
         c::ProtocolRequest next{io.budget.session, "b1.move", "i" + std::to_string(started + 1), io.now_ms + 60000, true};
         if (!io.start(next, "before")) return c::TickResult::failed;
         doing = next; age = 0; ++started;
+        return c::TickResult::working;
+    }
+    // Thao tác nối nhau, mỗi cái đóng sau khi gửi đúng wait_ms (đo độ trễ, KiemTheMobile#452). wait_ms < 0: không đóng.
+    struct Step {
+        std::string op;
+        c::RequestPhase phase = c::RequestPhase::confirmed;
+        int wait_ms = 0, deadline_ms = 60000;
+        bool send = true, predicted = false, reconcile = false;
+    };
+    std::vector<Step> steps;
+    std::size_t step = 0;
+    std::chrono::steady_clock::time_point sent_at;
+    c::TickResult timed_step(c::GameIo& io) {
+        if (doing) {
+            const auto& s = steps[step];
+            if (s.wait_ms < 0 || std::chrono::steady_clock::now() - sent_at < std::chrono::milliseconds(s.wait_ms))
+                return c::TickResult::working;
+            c::ProtocolOutcome outcome{*doing, s.phase, !s.predicted, true};
+            if (s.predicted) outcome.evidence = c::Evidence::client_prediction;
+            (void)io.finish(outcome, io.budget.session, "receipt", false);
+            // Như bộ não thật: hết giờ thì đóng lại ngay bằng trạng thái server.
+            if (s.reconcile) (void)io.finish({*doing, c::RequestPhase::confirmed, true, true}, io.budget.session, "state", false);
+            doing.reset();
+            ++step;
+        }
+        if (step >= steps.size()) return c::TickResult::working;
+        c::ProtocolRequest next{io.budget.session, steps[step].op, "t" + std::to_string(step),
+                                io.now_ms + std::uint64_t(steps[step].deadline_ms), true};
+        if (!io.start(next, "before")) return c::TickResult::failed;
+        doing = next;
+        sent_at = std::chrono::steady_clock::now();
+        const std::uint8_t body[] = {1};
+        if (steps[step].send) (void)io.send(55, body);
         return c::TickResult::working;
     }
     void observe(const ktmcore::serialization::Frame& f, const ktmcore::session::WorldEvent&, const c::GameIo&) override {
@@ -343,6 +377,7 @@ struct Rig {
     FakeBrain* brain = nullptr;
     std::vector<c::TickResult> script;
     int finish_after = 0;
+    std::vector<FakeBrain::Step> steps;
     int factory_calls = 0;
     c::BehaviorFiles* behavior = nullptr;   // nullptr = không có config hành vi (test không chơi gameplay)
     Rig() {
@@ -358,6 +393,7 @@ struct Rig {
                 brain = brains.back().get();
                 brain->script = script;
                 brain->finish_after = finish_after;
+                brain->steps = steps;
                 return std::unique_ptr<c::Brain>(std::make_unique<BrainProxy>(brain));
             },
             traces, "wk-test", &tap, behavior};
@@ -877,6 +913,69 @@ void role_frame_reaches_sink_only() {
     CHECK(std::count(g_log.begin(), g_log.end(), "sink:s2b:104") == 1);
 }
 
+// Đo độ trễ (KiemTheMobile#452): tắt thì không ghi; bật thì mỗi ý định một dòng, số khớp độ trễ đặt trước.
+std::vector<std::string> latency_run(const std::filesystem::path& file, bool drop) {
+    using Phase = c::RequestPhase;
+    Rig rig;
+    rig.steps = {{"op.ok", Phase::confirmed, 120}, {"op.no", Phase::rejected, 40}, {"b1.move", Phase::superseded, 20},
+                 {"b1.move", Phase::confirmed, 30}, {"op.late", Phase::indeterminate, 80, 60}, {"op.unsent", Phase::rejected, 10},
+                 {"op.open", Phase::confirmed, -1}};
+    rig.steps[2].predicted = rig.steps[3].predicted = true;
+    rig.steps[4].reconcile = true;
+    rig.steps[5].send = false;
+    std::optional<std::chrono::steady_clock::time_point> opened;
+    bool dropped = false;
+    rig.pool.each = [&] {
+        if (!rig.brain || rig.brain->step < 6) return;
+        if (!opened) opened = std::chrono::steady_clock::now();
+        if (drop && !dropped && std::chrono::steady_clock::now() - *opened >= std::chrono::milliseconds(50))
+            dropped = rig.conn()->drop_next_poll = true;
+    };
+    rig.pool.stop_when = [&] { return opened && (!drop || (dropped && !rig.conn()->drop_next_poll)); };
+    CHECK(rig.run() == 0);
+    CHECK(!rig.pool.timed_out);
+    std::vector<std::string> out;
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);) out.push_back(line);
+    return out;
+}
+void latency_measured() {
+    const auto file = std::filesystem::temp_directory_path() / ("ktmbot-run-latency-" + std::to_string(getpid()) + ".jsonl");
+    std::filesystem::remove(file);
+    unsetenv("KTM_BOT_LATENCY_FILE");
+    CHECK(latency_run(file, true).empty() && !std::filesystem::exists(file));
+    setenv("KTM_BOT_LATENCY_FILE", file.c_str(), 1);
+    const auto lines = latency_run(file, true);
+    struct Want { const char *op, *result; double ms; const char* extra; };
+    const Want wants[] = {{"op.ok", "confirmed", 120, ""}, {"op.no", "rejected", 40, ""},
+                          {"b1.move", "superseded", 20, ",\"evidence\":\"client-prediction\""},
+                          {"b1.move", "confirmed", 30, ",\"evidence\":\"client-prediction\""}, {"op.late", "timeout", 80, ""},
+                          {"op.unsent", "rejected", -1, ""}, {"op.open", "disconnect", 50, ",\"cause\":\"network\""},
+                          {"session", "disconnect", -1, ",\"cause\":\"network\""}};
+    CHECK(lines.size() == std::size(wants));
+    for (std::size_t i = 0; i < std::min(lines.size(), std::size(wants)); ++i) {
+        const auto& w = wants[i];
+        const std::string head = std::string("\"bot\":\"b1\",\"op\":\"") + w.op + "\",\"result\":\"" + w.result + "\",\"latency_ms\":";
+        const auto at = lines[i].find(head);
+        const auto value = at == std::string::npos ? "" : lines[i].substr(at + head.size());
+        // Không bao giờ nhỏ hơn độ trễ đặt trước; dư vì nhịp vòng worker, nới rộng cho máy CI bận.
+        const double ms = w.ms < 0 || value.empty() ? 0 : std::strtod(value.c_str(), nullptr);
+        const bool right = w.ms < 0 ? value.starts_with("null") : ms >= w.ms - 1 && ms < w.ms + 150;
+        if (at == std::string::npos || !right || !lines[i].ends_with(std::string(w.extra) + "}")) {
+            ++failures;
+            std::cerr << "FAIL latency line " << i << ": " << lines[i] << "\n";
+        }
+        if (w.ms >= 0) std::cout << "latency " << w.op << " " << w.result << " set=" << w.ms << " measured=" << ms << "\n";
+    }
+    std::filesystem::remove(file);
+    // Người vận hành tắt: sáu ý định đã có kết quả, ý định đang mở và phiên không bị tính là rớt mạng.
+    const auto stopped = latency_run(file, false);
+    CHECK(stopped.size() == 6);
+    for (const auto& line : stopped) CHECK(line.find("disconnect") == std::string::npos);
+    std::filesystem::remove(file);
+    unsetenv("KTM_BOT_LATENCY_FILE");
+}
+
 int main() {
     // Mật khẩu giả dựng lúc chạy, không phải bí mật.
     const std::string password = std::string("pw") + "-" + "fake" + std::to_string(1234);
@@ -898,6 +997,7 @@ int main() {
     behavior_running_reported();
     behavior_running_written_after_busy();
     world_hard_deny_stops_main_quest();
+    latency_measured();
     missing_password();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "worker run test PASS\n";

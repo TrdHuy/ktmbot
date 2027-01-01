@@ -68,9 +68,24 @@ static void seats() {
     check(s::waits_for_seat(5, {}, 2) && s::waits_for_seat(5, {3}, 2) && !s::waits_for_seat(5, {3, 4}, 2) && s::waits_for_seat(5, {6, 7, 8}, 2), "chỉ hai người ID nhỏ nhất chờ");
     check(!s::waits_for_seat(5, {}, 0), "không chừa thì không ai phải chờ");
 }
+static void swap() {
+    check(s::seat_ask_text("TieuLong") == "Có bạn TieuLong xin vào mà đội đủ người rồi. Ai đổi đội được thì nhường một chỗ nhé, không ai nhường cũng không sao.", "câu nhờ nhường chỗ");
+    check(s::seat_told_text("TieuLong") == "TieuLong ơi, mình nhường chỗ rồi. Bạn bấm xin vào đội lần nữa nhé.", "câu nhắn người xin");
+    for (const auto* name : {"TieuLong", "Gió Lạnh", "", "a#1", "<b>"}) {
+        const auto t = s::seat_ask_text(name);
+        check(s::seat_ask_read(t) && chars(t) <= s::kChatChars && t.find_first_of("#<>@") == t.npos, "đọc lại được, tên lạ thì bỏ");
+    }
+    for (const auto* t : {"", "Có bạn TieuLong xin vào", "ai nhường một chỗ nhé", "TieuLong ơi, mình nhường chỗ rồi. Bạn bấm xin vào đội lần nữa nhé."})
+        check(!s::seat_ask_read(t), "câu khác: không ai rời");
+    check(!s::seat_ask_read(s::shout_text(xoyo())) && !s::shout_read(s::seat_ask_text("A")), "không lẫn với câu rao");
+    const std::vector<std::int64_t> team{11, 16, 13, 12, 15, 14};
+    check(s::seat_turn(16, 11, team) == s::kSeatTurnMs && s::seat_turn(15, 11, team) == 2 * s::kSeatTurnMs && s::seat_turn(12, 11, team) == 5 * s::kSeatTurnMs, "ID lớn nhường trước");
+    check(s::seat_turn(15, 16, team) == s::kSeatTurnMs, "không kể đội trưởng");
+    check(s::seat_turn(12, 11, team) + s::kSeatTurnMs <= s::kSeatAskMs, "đội trưởng chờ hết lượt của mọi người");
+}
 int main() {
     int bad = 0;
-    for (auto [name, run] : {std::pair{"text", &text}, {"read", &read}, {"when", &when}, {"seats", &seats}})
+    for (auto [name, run] : {std::pair{"text", &text}, {"read", &read}, {"when", &when}, {"seats", &seats}, {"swap", &swap}})
         try { run(); std::cout << "shout-criteria " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "shout-criteria " << name << "=FAIL " << e.what() << "\n"; }
     std::cout << "shout-criteria checks=" << checks << " failed=" << bad << "\n";

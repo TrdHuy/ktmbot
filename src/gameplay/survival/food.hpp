@@ -73,6 +73,15 @@ inline bool same_instance(const ktmcore::protocol::Item& a,const ktmcore::protoc
     return a.db==b.db&&a.id==b.id&&a.slot==b.slot&&a.forge==b.forge&&a.site==b.site&&
         a.binding==b.binding&&a.index==b.index;
 }
+// Nói rõ biên nhận túi lệch món đang nhớ ở đâu.
+inline std::string difference(const ktmcore::protocol::Item& before,const std::optional<ktmcore::protocol::Item>& after,int command,bool repeated){
+    if(!after)return "unreadable row";
+    std::string out="cmd="+std::to_string(command)+(repeated?" repeated":"");
+    const auto note=[&](const char* name,std::int64_t a,std::int64_t b){if(a!=b)out+=std::string(" ")+name+"="+std::to_string(a)+">"+std::to_string(b);};
+    note("item",before.id,after->id);note("slot",before.slot,after->slot);note("forge",before.forge,after->forge);note("site",before.site,after->site);
+    note("count",before.count,after->count);note("binding",before.binding,after->binding);note("index",before.index,after->index);
+    return out;
+}
 inline std::string hex(std::string_view s){
     constexpr char digits[]="0123456789abcdef";std::string out;out.reserve(s.size()*2);
     for(unsigned char byte:s){out+=digits[byte>>4];out+=digits[byte&15];}return out;
@@ -99,11 +108,11 @@ inline std::optional<bool> food_buff(const FoodPolicy& policy,const ktmcore::sta
 }
 }
 class FoodUse {
-    bool buff_seen_=false,bag_seen_=false,invalid_=false,resync_=false;
+    bool buff_seen_=false,bag_seen_=false,resync_=false;
     std::int64_t buff_duration_=0;
     bool replaces_=false;   // lúc ăn đang có buff này rồi (đổi món tốt hơn): thấy buff chưa phải là đã ăn
     std::string reason_;
-    void invalid(std::string why){invalid_=true;reason_=std::move(why);}
+    void resync(std::string why){resync_=true;reason_=std::move(why);}
 public:
     FoodRule rule;
     ktmcore::protocol::Item before;
@@ -116,31 +125,31 @@ public:
     [[nodiscard]] bool replaces()const{return replaces_;}
     void observe(int command,const ktmcore::session::WorldEvent& event,const contracts::SessionIdentity& authority){
         using food_detail::number;
-        if(!contracts::same_authority(session,authority)||invalid_||resync_)return;
+        if(!contracts::same_authority(session,authority)||resync_)return;
         if(command==45015&&event.buff){
             const auto& row=event.buff->event;
             if(number(row,1)!=session.role_id||number(row,2)!=rule.buff)return;
             auto active=number(row,7),start=number(row,4),duration=number(row,5),level=number(row,6);
             // GS c0f5a92 SendSpriteAddBuff sends the full ItemManager creation duration.
             if(buff_seen_||active!=1||!start||*start<0||!duration||*duration<=0||*duration!=rule.duration_ms||level!=rule.buff_level){
-                invalid("conflicting food buff receipt");return;
+                resync("conflicting food buff receipt");return;
             }
             buff_seen_=true;buff_duration_=*duration;
         }
         // Server tải lại túi (vd. ngay sau đăng nhập) là chuyện thường: không đọc biên nhận dở dang nữa, kết quả lấy
         // từ túi và buff của server (consumed()).
-        if(event.goods.reload){resync_=true;return;}
+        if(event.goods.reload){resync("inventory reload during pending food use");return;}
         if(event.goods.event&&number(event.goods.event->row,1)==before.db){
             auto after=food_detail::item(event.goods.event->row);
-            if(command!=131||bag_seen_||!after||!food_detail::same_instance(before,*after)||
-               after->count!=before.count-1){invalid("conflicting food inventory receipt");return;}
+            // Lệch với món đang nhớ (vd. server đã đổi ô, KiemTheMobile#462) thì kết quả lấy từ túi, không dừng bot.
+            if(command!=131||bag_seen_||!after||!food_detail::same_instance(before,*after)||after->count!=before.count-1){
+                resync("conflicting food inventory receipt ("+food_detail::difference(before,after,command,bag_seen_)+")");return;}
             bag_seen_=true;
         }
     }
-    bool ambiguous()const{return invalid_;}
     const std::string& reason()const{return reason_;}
     bool receipts_complete()const{return buff_seen_&&bag_seen_;}
-    bool resyncing()const{return resync_&&!invalid_;}
+    bool resyncing()const{return resync_;}
     // Chỉ theo số món trong túi (hết giờ chờ, đổi map): đã mất một (true), còn nguyên (false), hay chưa rõ. Tìm theo mã riêng, không theo
     // vị trí: sắp xếp túi (237) đổi vị trí (KiemTheMobile#283).
     std::optional<bool> spent(const ktmcore::session::World& world)const{
@@ -171,7 +180,7 @@ public:
         return used==buff?used:std::nullopt;
     }
     bool confirmed(const contracts::CoreStateView& view)const {
-        if(invalid_||!receipts_complete()||!view.fresh_for(session))return false;
+        if(!receipts_complete()||!view.fresh_for(session))return false;
         const auto& world=*view.server_state;const auto& role=world.character.role;
         if(role.number(1)!=session.role_id||role.number(12)!=map)return false;
         int buffs=0;

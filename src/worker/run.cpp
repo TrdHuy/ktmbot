@@ -3,6 +3,7 @@
 // kho thuộc persistence (contracts::Store), trace thuộc observability (contracts::TraceBook).
 // Tham số vận hành đọc từ biến môi trường, trừ KTM_BOT_MAX_AUTH (gốc đưa vào pool).
 #include "contract/worker.hpp"
+#include "latency.hpp"
 #include "../../libs/gametypes/src/contract/activity.hpp"
 #include <ktmcore/version.hpp>
 #include <algorithm>
@@ -141,6 +142,8 @@ struct Settings {
     int sdk_port = 23870, gs_port = 23011, capacity = 32, lease_ttl = 5000, duration = 0, min_heartbeat = 0;
     int world_limit = 100000;
     bool observe_gameplay = false;
+    std::string latency_file;                         // rỗng: không đo độ trễ
+    int latency_mb = 256;
 };
 
 // Một bot được giao: lease, bộ não, bên nhận khung và kết nối. Kết nối khai báo cuối để hủy trước,
@@ -214,6 +217,12 @@ struct Bot {
         std::map<contracts::ControlCode, std::uint64_t> told;   // lần báo bỏ gói gần nhất theo mã
     } control;
     std::map<std::string, std::string> open_ops;      // ý định phiên này đã mở mà chưa có kết quả rõ -> loại, cho dòng log từ chối
+    // Đo độ trễ (AGENTS.md, mục cùng tên): ý định đang mở và lúc gửi gói đầu tiên của nó. Chỉ dùng khi bật đo.
+    struct Timed {
+        std::string id, op;
+        std::optional<LatencyLog::Clock::time_point> sent;
+    };
+    std::optional<Timed> timed;
     contracts::StartIntent start;
     contracts::FinishIntent finish;
     contracts::Send send;
@@ -223,7 +232,10 @@ struct Bot {
 class Loop {
 public:
     Loop(WorkerPorts& ports, std::string world, Settings settings)
-        : p_(ports), world_(std::move(world)), s_(std::move(settings)) {}
+        : p_(ports), world_(std::move(world)), s_(std::move(settings)) {
+        if (!s_.latency_file.empty())
+            latency_ = std::make_unique<LatencyLog>(s_.latency_file, std::uint64_t(s_.latency_mb) * 1024 * 1024);
+    }
 
     ~Loop() {
         for (auto& [id, bot] : active_) stop(*bot, "bot dừng");
@@ -244,6 +256,7 @@ private:
         std::cout << "worker-ready=PASS worker=" << p_.worker_id << " core-api=" << ktmcore::api_version()
                   << " max_sessions=" << s_.capacity
                   << " io_threads=1\n" << std::flush;
+        if (latency_) std::cout << "latency-file=ON path=" << s_.latency_file << " max-mb=" << s_.latency_mb << "\n" << std::flush;
         while (alive && (s_.duration == 0 || monotonic_ms() - since < std::uint64_t(s_.duration) * 1000)) {
             const auto now = monotonic_ms();
             ++pass_;
@@ -631,7 +644,7 @@ private:
                                                         " code=" + std::to_string(end.server_code) +
                                                         " reason=\"" + end.reason + "\"");
             }
-            self->online = false;
+            const bool was_online = std::exchange(self->online, false);
             // Worker tự dừng bot (stop) đã báo bộ não và bên nhận khung.
             if (self->stopped) return;
             // Kho lỗi lúc đóng ý định dở: ý định còn treo trong nhật ký cho lần bật lại, không được làm dừng worker.
@@ -641,6 +654,7 @@ private:
             } catch (const std::exception& e) {
                 journal_error(*self, "session-end", e.what());
             }
+            if (latency_ && !stopping) time_drop(*self, cause, was_online);
             if (self->sink) self->sink->disconnected(stopping ? "bot dừng" : "bot mất kết nối");
             if (!stopping && right(*self) != Right::lost) {
                 set_status(*self, "disconnected");
@@ -699,6 +713,7 @@ private:
                 throw contracts::StoreBusy("bot đang chờ dừng");
             }
             if (ok) self->open_ops[request.intent_id] = request.capability_id;
+            if (ok && latency_) self->timed = Bot::Timed{request.intent_id, request.capability_id, {}};
             const auto now = monotonic_ms();
             std::ostringstream text;
             text << "start=" << request.intent_id << " op=" << request.capability_id << " admitted=" << ok
@@ -727,6 +742,7 @@ private:
             }
             if (later) { self->unsaved.push_back(std::move(kept)); ok = true; }
             if (ok && outcome.phase != contracts::RequestPhase::indeterminate) self->open_ops.erase(outcome.request.intent_id);
+            if (ok && latency_) time_result(*self, outcome);
             const std::string saved = later ? "later" : ok ? "1" : "0";
             static constexpr const char* phases[] = {"not-sent", "pending", "confirmed", "rejected", "timed-out", "indeterminate",
                                                      "superseded"};
@@ -751,14 +767,49 @@ private:
             if (self->stopped || !self->connection || !self->policy_allows || right(*self) != Right::mine) return false;
             if (self->control.state == contracts::ControlState::human || self->control.state == contracts::ControlState::returning)
                 return false;
+            const bool first = latency_ && self->timed && !self->timed->sent;
+            const auto sent_at = first ? LatencyLog::Clock::now() : LatencyLog::Clock::time_point{};
             const bool sent = self->connection->transmit(
                 ktmcore::serialization::Frame{command, ktmcore::serialization::Bytes(body.begin(), body.end())});
+            if (first && sent && self->timed) self->timed->sent = sent_at;
             std::ostringstream text;
             text << "cmd=" << command << " bytes=" << body.size()
                  << " queued=" << self->connection->queued_bytes() << " ok=" << sent;
             self->tracer->add("send", text.str());
             return sent;
         };
+    }
+
+    // ----- Đo độ trễ (AGENTS.md, mục cùng tên) -----
+    // Kết quả của ý định đang đo. Chưa rõ kết quả mà còn trong hạn thì chưa phải kết thúc: chờ lần đóng sau hoặc lúc rớt mạng.
+    void time_result(Bot& bot, const contracts::ProtocolOutcome& outcome) {
+        if (!bot.timed || bot.timed->id != outcome.request.intent_id) return;
+        using Phase = contracts::RequestPhase;
+        const char* result = nullptr;
+        switch (outcome.phase) {
+        case Phase::confirmed: result = "confirmed"; break;
+        case Phase::superseded: result = "superseded"; break;
+        case Phase::timed_out: result = "timeout"; break;
+        case Phase::rejected:
+        case Phase::indeterminate:
+            // Hết hạn chờ thì gameplay đóng bằng một trong hai pha này, dù server chưa trả lời gì.
+            if (monotonic_ms() >= outcome.request.deadline_monotonic_ms) result = "timeout";
+            else if (outcome.phase == Phase::rejected) result = "rejected";
+            else return;
+            break;
+        case Phase::not_sent:
+        case Phase::pending: break;
+        }
+        if (result)
+            latency_->add(bot.record.id, bot.timed->op, result, bot.timed->sent,
+                          outcome.evidence == contracts::Evidence::client_prediction ? ",\"evidence\":\"client-prediction\"" : "");
+        bot.timed.reset();
+    }
+    void time_drop(Bot& bot, const std::string& cause, bool was_online) {
+        const auto extra = ",\"cause\":\"" + cause + "\"";
+        if (bot.timed) latency_->add(bot.record.id, bot.timed->op, "disconnect", bot.timed->sent, extra);
+        bot.timed.reset();
+        if (was_online) latency_->add(bot.record.id, "session", "disconnect", {}, extra);
     }
 
     // Dựng GameIo của bot cho một lần gọi bộ não; mượn, không giữ qua lần gọi sau.
@@ -1435,6 +1486,11 @@ private:
         for (const auto& [id, bot] : closing_) say(std::cerr, bot->journal, "worker-exit=INCOMPLETE bot=" + id + " reason=kho bận");
         p_.traces.flush_all();
         if (p_.journal) p_.journal->flush_all();
+        if (latency_) {
+            latency_->close();
+            const auto [lines, dropped] = latency_->counts();
+            std::cout << "latency-file=CLOSED lines=" << lines << " dropped=" << dropped << "\n" << std::flush;
+        }
         if (s_.min_heartbeat > 0 && peak_online_ > 0)
             for (const auto& [id, stats] : totals_)
                 if (stats.second < std::uint64_t(s_.min_heartbeat))
@@ -1447,6 +1503,7 @@ private:
     WorkerPorts& p_;
     std::string world_;
     Settings s_;
+    std::unique_ptr<LatencyLog> latency_;            // trống khi không đặt KTM_BOT_LATENCY_FILE
     Active active_;
     std::map<std::string, std::unique_ptr<Bot>> closing_;   // đã dừng, còn nợ ghi kho
     std::uint64_t pass_ = 0, busy_pass_ = 0;         // nhịp hiện tại; nhịp gần nhất gặp kho bận
@@ -1471,6 +1528,8 @@ Settings read_settings() {
     s.min_heartbeat = param("KTM_BOT_MIN_HEARTBEATS", 0, 0, 20);
     s.world_limit = param("KTM_BOT_WORLD_MAX_ONLINE", 100000, 1, 100000);
     s.observe_gameplay = param("KTM_BOT_OBSERVE_GAMEPLAY", 0, 0, 1) != 0;
+    if (const char* file = std::getenv("KTM_BOT_LATENCY_FILE")) s.latency_file = file;
+    if (!s.latency_file.empty()) s.latency_mb = param("KTM_BOT_LATENCY_MAX_MB", 256, 1, 65536);
     return s;
 }
 
