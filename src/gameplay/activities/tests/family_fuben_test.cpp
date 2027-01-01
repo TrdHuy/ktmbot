@@ -285,12 +285,14 @@ void round() {
     r.stand(3000); r.looter.waiting = true; r.monster(500, 3020, 0); r.looter.coins = 4;
     check(r.log.has("family_fuben=KILL index=1 seen=1"), "trùm đầu chết");
     auto hunts = r.hunter.goals.size();
-    // Đứng xa chỗ trùm chết (bot đánh xa): đi tới rồi dừng hẳn. Mover còn bận thì bộ não không cho Looter lượt nào (KiemTheMobile#483).
-    r.stand(2500); r.mover.walk = r.mover.stops = true; r.mover.cancels = 0; (void)r.tick();
+    // Đứng xa chỗ trùm chết (bot đánh xa): đi nốt tới đúng đích, không dừng ngang. Mover còn bận thì bộ não không cho Looter lượt nào (KiemTheMobile#483).
+    r.stand(2500); r.mover.walk = true; r.mover.cancels = 0; (void)r.tick();
     check(r.mover.goals.back().at.x == 3020 && r.mover.status().busy, "đi tới chỗ trùm chết");
-    r.stand(3020); (void)r.tick();
-    check(!r.mover.status().busy, "tới nơi: Mover dừng hẳn, nhường lượt nhặt đồ");
-    r.mover.stops = false; r.stand(3000);
+    r.stand(3010); (void)r.tick();
+    check(!r.mover.cancels && r.mover.status().busy, "sát đích: đi nốt, không dừng ngang (KiemTheMobile#395)");
+    r.mover.walk = false; r.stand(3020); (void)r.tick();
+    check(!r.mover.status().busy, "tới nơi: nhường lượt nhặt đồ");
+    r.stand(3000);
     (void)r.tick(20); check(r.hunter.goals.size() == hunts, "còn đồ chưa nhặt: đứng lại");
     r.looter.waiting = false; (void)r.tick(2);
     check(r.hunter.goals.size() > hunts && r.hunter.goals.back().areas[0].at.x == 6000, "nhặt xong: sang trùm hai");
