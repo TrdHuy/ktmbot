@@ -714,6 +714,8 @@ Hoạt động id `emperor_tomb`, mặc định bật (`activity_emperor_tomb`),
 3. `emperor_tomb_fit` của tầng đầu với `Hunter::boss_rate`, hoặc số đã nhớ, và `hunt_max_kill_ms`. Chưa đo thì không đi. Không lấy số lúc train.
 4. Chu kỳ này chưa bị NPC từ chối, chưa bị server đuổi ra sớm, và chưa thua; hoặc thua rồi mà `Hunter::power_mark` đã khác lúc thua.
 5. Không thiếu bình, thức ăn, không còn điểm chưa cộng (`PowerState::lacking`).
+6. Túi trống ít nhất `kTombBagFloor` ô (KiemTheMobile#490, chưa cài đặt). Chỉ còn thiếu điều này, hoặc đủ mọi điều mà túi trống ít hơn `kTombBagRoom` ô, thì `bag_slots()` trả `kTombBagRoom` để Outfitter
+   dọn túi trước khi đi. Đang ở trong thì `bag_slots()` là 0.
 
 Không có giờ hẹn: `meeting` luôn sai. Tắt thì `ready`, `busy` sai, trừ lúc còn ở trong để đi ra.
 
@@ -727,8 +729,8 @@ Không có giờ hẹn: `meeting` luôn sai. Tắt thì `ready`, `busy` sai, tr�
   trên: đi theo `emperor_tomb_refuge` tới chỗ gần nhất ngoài tầm đuổi cộng `kTombBossGap` của mọi trùm đang thấy, tới nơi thì đánh tiếp ở chỗ xa nó. Trùm dời chỗ thì tính lại đường.
 - **Quá sức:** đang đánh mà số đo mới (`boss_rate`) cho thấy một con lâu hơn `hunt_max_kill_ms` cộng `hunt_kill_slack_percent` là thua.
 - **Chết** là thua: hồi sinh (50011, lựa chọn 1) ở khu an toàn tầng một, rồi đi ra. `revive` tắt thì nằm chờ. Thua thì nhớ `power_mark` và chu kỳ.
-- **Tự đi ra** bằng NPC `exit` ở khu an toàn tầng một khi: còn `kTombOutMs`; thua; công tắc tắt; hoạt động khác có hẹn (`set_active(false)`); thiếu bình hoặc thức ăn. Hai lý do sau thì quay lại được khi
-  hết vướng, vì ở ngoài đồng hồ không chạy. `lacking` phải kéo dài 30 giây mới tính: vừa lên cấp là còn điểm chưa cộng vài giây.
+- **Tự đi ra** bằng NPC `exit` ở khu an toàn tầng một khi: còn `kTombOutMs`; thua; công tắc tắt; hoạt động khác có hẹn (`set_active(false)`); thiếu bình hoặc thức ăn; túi hết ô khi đang ở
+  tầng một (KiemTheMobile#490, chưa cài đặt; ở tầng trên thì đánh tiếp, vì lên đó tốn châu). Ba lý do sau thì quay lại được khi hết vướng, vì ở ngoài đồng hồ không chạy. `lacking` phải kéo dài 30 giây mới tính: vừa lên cấp là còn điểm chưa cộng vài giây.
 - `Hunter` không nhận chỗ nào suốt 2 phút thì cũng đi ra, và thôi tới chu kỳ sau.
 - Ở trong thì không đi mua, không cho Outfitter lượt. `status().busy` đúng từ lúc bấm NPC tới lúc đã ra ngoài.
 - Server đưa ra khi giờ đã hết: xong chu kỳ, làm việc khác. Đưa ra khi còn hơn `kTombOutMs`: thôi tới chu kỳ sau.
@@ -816,6 +818,8 @@ server thật: đủ số, có NPC vào, có lối ra, mọi chỗ đánh ở t�
 2. `family_fuben_left` của tuần này; `family_fuben_may_retry` với lần thua gần nhất; hôm nay hẹn hỏng chưa tới `kFamilyFubenMisses` lần.
 3. `family_fuben_fit` với `Hunter::boss_rate`, chưa đo thì `usual_rate`, `kFamilyFubenPeople` người, `family_fuben_kill_ms`. Chưa đo gì thì không đi.
 4. Đang giờ hẹn (`xoyo_meeting` với `family_fuben_party_*`), hoặc đã nhận hẹn.
+5. Túi trống ít nhất `kFamilyFubenBagFloor` ô (KiemTheMobile#490, chưa cài đặt). Đồ trùm rơi là của riêng từng người, mỗi tuần chỉ có hai lượt. Từ lúc tới giờ hẹn cho tới lúc vào, `bag_slots()` trả
+   `kFamilyFubenBagRoom` khi túi trống ít hơn số đó. Ở trong thì là 0. Đến giờ vào mà túi vẫn dưới mức `kFamilyFubenBagFloor` thì vẫn vào cho đủ người: vắng một bot là cả đội mất lượt.
 
 `meeting` như Bí Cảnh. Tắt thì `ready`, `meeting`, `busy` sai, trừ lượt đang chơi.
 
