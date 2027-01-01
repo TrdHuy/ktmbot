@@ -64,7 +64,7 @@ class EmperorTomb final : public Activity {
         int monster = 0;                        // mã đang đánh; 0: chưa chọn, hoặc vừa hạ xong một con
         bool lost = false, ended = false;       // ended: thôi tới chu kỳ sau
         std::string out;                        // khác rỗng: đang ra, vì sao
-        std::optional<std::uint64_t> threat_at, lack_since, stuck_since;
+        std::optional<std::uint64_t> threat_at, lack_since, stuck_since, slow_since;   // slow_since: số đo quá chậm từ lúc nào mà chưa hạ thêm con nào
         std::uint64_t ask_at = 0;
         Floor floor;
         std::vector<std::uint64_t> climbs;      // đi lên mỗi tầng đã mất bao lâu, để dành đường về
@@ -232,6 +232,7 @@ class EmperorTomb final : public Activity {
         run_->monster = 0;
         run_->threat_at.reset();
         run_->stuck_since.reset();
+        run_->slow_since.reset();
         stuck_.clear();
         walking_to_.reset();
         bosses_.clear();
@@ -277,7 +278,12 @@ class EmperorTomb final : public Activity {
         }
         if (const auto fresh = ports_.hunter.boss_rate(); fresh > 0) {
             const auto limit = ms("hunt_max_kill_ms");
-            if (!emperor_tomb_fit(*def_, stage(), fresh, limit + limit * ms("hunt_kill_slack_percent") / 100)) {
+            const auto most = limit + limit * ms("hunt_kill_slack_percent") / 100;
+            // Số đo tụt khi bot đang thử chiêu yếu hay quái thưa. Chỉ là quá sức khi hết cả thời gian cho một con mà vẫn không hạ được con nào.
+            if (emperor_tomb_fit(*def_, stage(), fresh, most)) run_->slow_since.reset();
+            else if (!run_->slow_since) run_->slow_since = io.now_ms;
+            else if (io.now_ms >= *run_->slow_since + most) {
+                told_ = std::round(fresh);
                 lose(io, "slow");
                 return "quái quá sức, đo được " + std::to_string(std::llround(fresh)) + " máu mỗi giây";
             }
@@ -727,13 +733,13 @@ public:
             if (frame.command == 50063) board_next_ = now;
             if (frame.command == 50061 && ev.activity.board && board_next_ && now <= *board_next_ + kBoardMs) see_board(*ev.activity.board, now);
         }
-        if (const auto fresh = ports_.hunter.boss_rate(); fresh > 0 && (!told_at_ || now - *told_at_ >= kTellMs)) { told_ = std::round(fresh); told_at_ = now; }
+        if (const auto fresh = ports_.hunter.boss_rate(); fresh > 0 && !(run_ && run_->slow_since) && (!told_at_ || now - *told_at_ >= kTellMs)) { told_ = std::round(fresh); told_at_ = now; }
         if (run_) {
             for (const auto& [gain, value] : ev.changes.gains) if (gain == ktmcore::state::Gain::experience && value > 0) run_->exp += value;
             const int normal = ports_.hunter.tally().normal;
             if (normal != run_->tally) {        // hạ xong một con: xét lại mã; tally đếm lại từ đầu khi đổi mục tiêu
                 const int more = normal > run_->tally ? normal - run_->tally : normal;
-                if (more > 0) { run_->kills += more; run_->monster = 0; run_->floor.kills.insert(run_->floor.kills.end(), std::size_t(more), now); }
+                if (more > 0) { run_->kills += more; run_->monster = 0; run_->slow_since.reset(); run_->floor.kills.insert(run_->floor.kills.end(), std::size_t(more), now); }
                 run_->tally = normal;
             }
             if (inside) watch_bosses(io);
