@@ -1006,7 +1006,7 @@ Hoạt động id `help` (`contracts::help_activity`), bật bằng `help_go`, k
 
 1. `HelpDesk::answer`: tới lượt thì nói nhận lời rồi mới đi. Nghe đủ người khác đã nhận thì thôi.
 2. Chưa biết chỗ thì câu trả lời hỏi luôn vị trí. Người đó gửi vị trí trong `kHelpOpenMs` thì đi, không thì quên lời đó.
-3. Tới nơi, tìm người đúng tên trong những người đang thấy. Người đó có đội thì xin vào đội; chưa có đội thì chờ được mời 20 giây, rồi tự lập đội và mời (`SquadGoal::only`).
+3. Tới nơi, tìm người đúng tên trong những người đang thấy. Người đó có đội còn chỗ thì xin vào đội (đội đầy thì không xin: đơn tới đội đầy được hiểu là của người chơi, KiemTheMobile#467); chưa có đội thì chờ được mời 20 giây, rồi tự lập đội và mời (`SquadGoal::only`).
 4. Vào đội rồi mới đánh, để không cướp quái. Đánh con người nhờ đang đánh (`help_target`); người đó đứng yên quá 15 giây thì đánh con nhiều máu nhất gần họ. Đi theo người đó trong cùng map, cách
    không quá `follow_distance`; không theo sang map khác.
 5. Rời đội theo `help_end`. Trước khi rời nói ở kênh đội: "Mình đi nhé, cần thì gọi lại."

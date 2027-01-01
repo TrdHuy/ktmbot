@@ -280,7 +280,7 @@ struct SquadGoal { int map = 0; contracts::Point at; int min_level = 0; int max_
                    // leave_server_ms: until_ms tính theo giờ máy chủ, cùng gốc với gói nhịp tim; 0 là chưa biết.
                    std::string title = {}; bool any_size = false; std::int64_t leave_server_ms = 0;
                    // KiemTheMobile#468. radius khác 0: chỉ mời, nhận lời và duyệt đơn của người đứng cách at không quá chừng này. only khác 0: chỉ với đúng
-                   // người này; họ đang ở đội khác thì xin vào đội đó (50027) thay vì mời.
+                   // người này; họ đang ở đội khác mà đội đó còn chỗ thì xin vào (50027) thay vì mời. Đội đầy thì không xin.
                    int radius = 0; std::int64_t only = 0; };
 // Một thành viên theo server báo (50018, 50023 mỗi 5 giây). Khác map thì at, hp là -1.
 struct SquadMember { std::int64_t role = 0; int level = 0; int map = 0; contracts::Point at; std::int64_t hp = 0, hp_max = 0; };
