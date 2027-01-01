@@ -596,31 +596,38 @@ end
     put(resources / "Config/MapConfig/town2/npcs.xml", R"(<?xml version="1.0" encoding="utf-8"?><Map><NPCs><NPC Code="4038" Name="T" X="30" Y="30" ScriptID="139" /></NPCs></Map>)");
     const auto event = [](int map, const std::string& tasks) {
         return R"(<Event ID="1" Name="Phó bản )" + std::to_string(map) + R"(" Duration="5400000"><Config MapID=")" + std::to_string(map) + R"(" EnterPosX="10" EnterPosY="10" OutMapID="1" OutPosX="1" OutPosY="1" />
-<Award Exp="1500000" /><NPCs><NPC ID="3698" PosX="20" PosY="20" ScriptID="13" /></NPCs>
-<Stage ID="1"><Tasks>)" + tasks + R"(</Tasks><Monsters><Monster ID="2204" PosX="5" PosY="5" BaseHP="10" HPIncreaseEachLevel="1" /></Monsters>
-<Teleports><Teleport PosX="60" PosY="60" ToPosX="10" ToPosY="70" SpawnImmediate="false" /></Teleports><Triggers><Trap PosX="30" PosY="70" Radius="20" /></Triggers></Stage></Event>)";
+<Award Kind="Main" MinLevel="90" Exp="1500000" Silver="5000" Repute="3" /><Award Kind="Daily" MinLevel="110" Exp="3000000000" /><NPCs><NPC ID="3698" PosX="20" PosY="20" ScriptID="13" /></NPCs>
+<Stage ID="1"><Tasks>)" + tasks + R"(</Tasks><Monsters><Monster ID="2204" PosX="5" PosY="5" BaseHP="-10" HPIncreaseEachLevel="1" /></Monsters>
+<Teleports><Teleport PosX="60" PosY="60" ToPosX="10" ToPosY="70" SpawnImmediate="false" /></Teleports><Triggers><Trap PosX="30" PosY="70" Radius="20" /><KeyTrigger ID="4019" TriggerID="1" ObstacleTriggerID="4" Name="Cơ quan" PosX="12" PosY="30" CollectTick="5000" /><KeyTrigger ID="4019" TriggerID="2" ObstacleTriggerID="5" Name="Cơ quan cũ" PosX="12" PosY="34" CollectTick="5000" /><ObstacleTrigger ID="4016" TriggerID="4" Name="Cửa" PosX="40" PosY="40" ToX="44" ToY="44" Radius="9" BackX="36" BackY="36" /><ObstacleTrigger ID="4016" TriggerID="5" Name="Cửa không chặn" PosX="40" PosY="40" ToX="44" ToY="44" /></Triggers></Stage></Event>)";
     };
     const std::string tasks = R"(<Task ID="1" Name="Hái" Type="1" RequireTasks="-1"><Target Items="371_5" RequireAllMembers="true" /><GrowPoints ID="4169" Name="Hoa" CollectTick="2000" ItemID="371"><Position PosX="11" PosY="12" /><Position PosX="13" PosY="14" /></GrowPoints></Task>
-<Task ID="2" Name="Trùm" Type="2" RequireTasks="1"><Boss ID="9001" PosX="30" PosY="30" BaseHP="600000" HPIncreaseEachLevel="7" /></Task>
+<Task ID="2" Name="Trùm" Type="2" RequireTasks="1"><Boss ID="9001" PosX="30" PosY="30" BaseHP="600000" HPIncreaseEachLevel="7" /><ChildBoss ID="9002" PosX="31" PosY="30" BaseHP="6" HPIncreaseEachLevel="7" /><ChildBoss ID="9003" PosX="31" PosY="31" BaseHP="6" HPIncreaseEachLevel="7" /></Task>
 <Task ID="3" Name="Bấm lần lượt" Type="6" RequireTasks="1;2"><IndexTriggers><Position PosX="41" PosY="1" /><Position PosX="42" PosY="2" /><Trigger ID="9" Name="Hai" CollectTick="500" Order="2" /><Trigger ID="9" Name="Một" CollectTick="500" Order="1" /></IndexTriggers></Task>
-<Task ID="4" Name="Đoán" Type="8" RequireTasks="3"><NPC ID="77" Name="Nữ" PosX="50" PosY="50" /></Task>)";
+<Task ID="4" Name="Đoán" Type="8" RequireTasks="3"><NPC ID="77" Name="Nữ" PosX="50" PosY="50" /></Task>
+<Task ID="5" Name="Quân bài" Type="11" RequireTasks="-1" Chest="2"><DropMonster ID="2204" /><Target Items="372_5" RequireAllMembers="true" /></Task>
+<Task ID="6" Name="Số xui" Type="12" RequireTasks="5"><NPC ID="78" Name="Du" PosX="51" PosY="50" /><Config MinNumber="1" MaxNumber="99" Choices="3" Rounds="3" AnswerTicks="60000" Chest="2" UnluckyChest="2" /></Task>)";
     const auto file = [&](const std::string& first, const std::string& second) {
-        put(resources / "Config/Config/KT_CopyScenes/MilitaryCamp.xml", R"(<?xml version="1.0" encoding="utf-8"?><MilitaryCamp><Condition RequireLevel="90" LimitMembers="1" RoundsPerWeek="2" />)" + first + second + "</MilitaryCamp>");
+        put(resources / "Config/Config/KT_CopyScenes/MilitaryCamp.xml", R"(<?xml version="1.0" encoding="utf-8"?><MilitaryCamp><Condition RequireLevel="90" LimitMembers="4" RoundsPerDay="4" MainAwardsPerWeek="3" DailySilverPerWeek="2" /><Chests><Chest ID="2" Name="Rương" Items="1_100_0" /></Chests>)" + first + second + "</MilitaryCamp>");
     };
     file(event(101, tasks), event(38, tasks));
     const auto data = load();
     const auto d = data ? data->military_camp() : std::nullopt;
     check(d.has_value(), "đọc được MilitaryCamp.xml");
     if (!d) return;
-    check(d->min_level == 90 && d->min_members == 1 && d->rounds_per_week == 2 && d->events.size() == 2, "điều kiện");
+    check(d->min_level == 90 && d->min_members == 4 && d->rounds_per_day == 4 && d->main_awards == 3 && d->daily_silver == 2 && d->chests.at(2) == "Rương" && d->events.size() == 2, "điều kiện");
     check(d->gate_map == 1 && d->gate_npc == 4038 && d->gate.x == 30 && d->events[0].selections == std::vector<int>{1} && d->events[1].selections == std::vector<int>{2}, "lựa chọn n đưa tới phó bản n - 1, chỗ hẹn ở map có mã nhỏ nhất");
     const auto& e = d->events[0];
-    check(e.map == 101 && e.exp == 1500000 && e.duration_ms == 5400000 && e.leave_npc == 3698 && e.leave_at.x == 20 && !e.leave.empty(), "phó bản, NPC đưa ra");
+    check(e.map == 101 && e.awards.size() == 2 && e.awards[0].main && e.awards[0].silver == 5000 && e.awards[0].repute == 3 && !e.awards[1].main && e.awards[1].exp == 3000000000LL && e.awards[1].min_level == 110 && e.duration_ms == 5400000 && e.leave_npc == 3698 && e.leave_at.x == 20 && !e.leave.empty(), "phó bản, NPC đưa ra");
     const auto& t = e.stages.front().tasks;
-    check(t.size() == 4 && t[0].kind == K::collect && t[0].each_member && t[0].items == std::vector<std::pair<int, int>>{{371, 5}} && t[0].spots.size() == 2 && t[0].triggers.front().collect_ms == 2000, "thu thập");
-    check(t[1].kind == K::boss && t[1].foes.front().boss && t[1].foes.front().hp_per_level == 7 && t[2].after == std::vector<int>{1, 2}, "trùm, nhiệm vụ trước");
+    check(t.size() == 6 && t[0].kind == K::collect && t[0].each_member && t[0].items == std::vector<std::pair<int, int>>{{371, 5}} && t[0].spots.size() == 2 && t[0].triggers.front().collect_ms == 2000, "thu thập");
+    check(t[1].kind == K::boss && t[1].foes.front().boss && t[1].foes.size() == 1 && t[1].guards.size() == 2 && t[1].foes.front().hp_per_level == 7 && t[2].after == std::vector<int>{1, 2}, "trùm, nhiệm vụ trước");
     check(t[2].triggers[0].name == "Một" && t[2].spots[0].x == 42 && t[2].triggers[1].name == "Hai" && t[2].spots[1].x == 41, "cơ quan xếp theo Order, chỗ đứng đi theo");
     check(t[3].npc == 77 && t[3].at.x == 50 && !e.stages.front().portals.front().at_start && e.stages.front().traps.front().radius == 20 && e.stages.front().foes.size() == 1, "NPC, cổng, bẫy, quái của tầng");
+    check(t[4].kind == K::loot && t[4].drop == 2204 && t[4].items.front().second == 5 && t[4].each_member && t[4].chest == 2 && e.stages.front().foes.front().hp == -10, "quái rơi đồ, máu gốc âm");
+    check(t[5].kind == K::unlucky && t[5].npc == 78 && t[5].choices == 3 && t[5].chest == 2, "đoán số xui");
+    const auto& doors = e.stages.front().barriers;
+    check(doors.size() == 1 && doors[0].name == "Cửa" && doors[0].radius == 9 && doors[0].back.x == 36 && doors[0].key.name == "Cơ quan" && doors[0].key.collect_ms == 5000 && doors[0].key_at.y == 30, "chỉ cửa có Radius mới chặn đường");
+    check(e.stages.front().revive.x == 10, "không ghi chỗ sống lại: chỗ vào");
     // Dữ liệu cũ chỉ là mẫu: script chưa gọi MilitaryCamp_Begin, hoặc nhiệm vụ không có mục tiêu.
     script("GUI.CloseDialog");
     const auto closed = load();
