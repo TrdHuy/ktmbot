@@ -907,6 +907,7 @@ class BasicHunter final : public Hunter {
     // Con loại 3–7 còn sống đang thấy, có tầm tự đánh.
     std::optional<Threat> live_threat(int map,std::int64_t id,const ktmcore::state::Entity* mob)const{
         if(!mob||mob->number(17)<3||mob->number(17)>7||mob->number(9)<=0)return {};
+        if(goal_&&lent(*goal_)&&lent_kind(mob->number(17)))return {};   // phụ bản: cả phòng là loại này, tránh thì không còn chỗ đánh
         const Threat t{{float(mob->number(6)),float(mob->number(7))},0,int(mob->number(11)),id,seek(map,int(mob->number(11)))};
         return t.seek>0?std::optional{t}:std::nullopt;
     }
@@ -1310,7 +1311,7 @@ class BasicHunter final : public Hunter {
         const auto& role=view.server_state->character.role;const int map=int(role.number(12));
         const geo::Position here{float(role.number(13)),float(role.number(14))};
         const auto* res=(goal_->map<=0||goal_->map==map)?resource(map,*goal_):nullptr;
-        auto seen=res?observed_targets(res->rule,view,goal_->elite,goal_->special):std::nullopt;
+        auto seen=res?observed_targets(res->rule,view,goal_->elite,goal_->special,lent(*goal_)):std::nullopt;
         if(!seen)return false;
         keep_area(*res,*seen,io);
         keep_actor(seen->monsters);
@@ -1805,7 +1806,7 @@ public:
             return TickResult::working;
         }
         if(moving_==false&&!mover_.status().busy)mover_.cancel();
-        auto seen=observed_targets(res->rule,view,goal_->elite,goal_->special);
+        auto seen=observed_targets(res->rule,view,goal_->elite,goal_->special,lent(*goal_));
         if(!seen){block("alive role or learned skill list not observed");return TickResult::working;}
         keep_area(*res,*seen,io);
         keep_actor(seen->monsters);

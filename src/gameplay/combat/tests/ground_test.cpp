@@ -63,6 +63,14 @@ void grounds(){
     {   Fight f;f.mob(101,foe,3);
         check(f.h->hunt(goal(foe,here))&&f.strikes(),"trùm phụ bản (loại 3) cũng đánh");
     }
+    for(const int kind:{5,6,8}){   // quái thường của phụ bản (Quân doanh, KiemTheMobile#396): không special vẫn đánh, con cùng loại đứng quanh không làm bot bỏ chỗ
+        Fight f;f.mob(101,foe,kind);f.mob(102,nobody,kind,420,360);
+        auto plain=goal(foe,here);plain.special=false;
+        check(f.h->hunt(plain)&&f.strikes(),"có areas: đánh quái loại "+std::to_string(kind));
+        Fight field(town);field.mob(101,foe,kind);
+        auto open=goal(foe,{},town);open.special=false;
+        check(field.h->hunt(open)&&!field.strikes(),"ngoài phụ bản: vẫn không nhắm loại "+std::to_string(kind));
+    }
     {   Fight f(stage,60,60);   // chưa thấy quái: đi tới chỗ được đưa, không sang bãi của quái ở map 38
         check(f.h->hunt(goal(foe,corner)),"nhận");
         for(int i=0;i<12;++i)f.w.tick(*f.h);

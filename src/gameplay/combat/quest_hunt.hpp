@@ -131,8 +131,10 @@ inline std::optional<std::vector<LearnedRow>> learned_rows(const ktmcore::sessio
 }
 // Tinh Anh (1), Thủ Lĩnh (2): MonsterData trường 17 (Monster.cs:174). Cùng mã quái với con thường ở bãi đó.
 inline bool big_kind(const ktmcore::state::Entity& mob){const auto kind=mob.number(17);return kind==1||kind==2;}
-// elites: lấy cả Tinh Anh, Thủ Lĩnh (HuntGoal::elite). special: đích danh mã quái đó, loại nào cũng lấy (HuntGoal::special; hải tặc là loại 4).
-inline std::optional<SkillScene> observed_targets(const BasicAttackRule& rule,const contracts::CoreStateView& view,bool elites=false,bool special=false){
+// Quái thường của phụ bản: chữ đỏ tự đuổi người (5), AI luôn chạy (6), đứng yên (8). Server xếp loại 5, 6 cùng quái thường (MonsterManager.cs:279).
+inline bool lent_kind(std::int64_t kind){return kind==5||kind==6||kind==8;}
+// lent: mục tiêu có HuntGoal::areas, lấy cả quái thường của phụ bản. elites: lấy cả Tinh Anh, Thủ Lĩnh (HuntGoal::elite). special: đích danh mã quái đó, loại nào cũng lấy (HuntGoal::special; hải tặc là loại 4).
+inline std::optional<SkillScene> observed_targets(const BasicAttackRule& rule,const contracts::CoreStateView& view,bool elites=false,bool special=false,bool lent=false){
     if(!rule.valid()||!view.fresh_for(view.session))return {};
     const auto& world=*view.server_state;const auto& role=world.character.role;
     if(role.number(12)!=rule.map||role.number(5)<rule.min_level||role.number(16)<=0)return {};
@@ -140,7 +142,7 @@ inline std::optional<SkillScene> observed_targets(const BasicAttackRule& rule,co
     if(!learned)return {};
     SkillScene out;out.learned=std::move(*learned);
     for(const auto& [id,mob]:world.population.monsters){
-        if(!mob||id<=0||mob->number(1)!=id||mob->number(11)!=rule.monster||(mob->number(17)!=0&&!special&&!(elites&&big_kind(*mob)))||mob->number(9)<=0)continue;
+        if(!mob||id<=0||mob->number(1)!=id||mob->number(11)!=rule.monster||(mob->number(17)!=0&&!special&&!(lent&&lent_kind(mob->number(17)))&&!(elites&&big_kind(*mob)))||mob->number(9)<=0)continue;
         geo::Position point{float(mob->number(6)),float(mob->number(7))};
         if(point.x<0||point.y<0||!point.truncate())continue;
         geo::Monster monster{id,point,mob->number(9),rule.monster,int(mob->number(12)),0};
