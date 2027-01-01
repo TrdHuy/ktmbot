@@ -348,12 +348,12 @@
     "activity_military_camp": {
       "type": "boolean", "x-group": "hoat_dong", "x-kind": "behavior",
       "x-label": "Đi Quân doanh",
-      "description": "Bật thì tới giờ hẹn bot tới chỗ Trịnh Bát Cô, lập đội với bot khác, đội trưởng xin vào phó bản tốt nhất mà cả đội còn lượt và đủ sức. Trong phó bản bot tự làm lần lượt mọi nhiệm vụ của từng tầng. Không tốn gì; server cho 2 lượt mỗi tuần cho từng phó bản. Tắt giữa lượt thì bot chơi hết lượt đó."
+      "description": "Bật thì tới giờ hẹn bot tới chỗ Trịnh Bát Cô, lập đội với bot khác, đội trưởng xin vào phó bản nhiều thưởng nhất mà đội đủ sức. Trong phó bản bot tự làm lần lượt mọi nhiệm vụ của từng tầng. Không tốn gì; số lượt mỗi ngày do server đặt, tính chung mọi phó bản. Bị đưa ra ngoài giữa chừng thì bot gặp lại NPC để vào tiếp. Tắt giữa lượt thì bot chơi hết lượt đó."
     },
     "military_camp_party_every_ms": {
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 600000, "maximum": 86400000, "x-unit": "ms",
       "x-label": "Quân doanh: bao lâu hẹn nhau một lần",
-      "description": "Mọi bot cùng máy tới cùng lúc mà không cần báo nhau, như xoyo_party_every_ms. Hết lượt trong tuần thì bỏ qua giờ hẹn."
+      "description": "Mọi bot cùng máy tới cùng lúc mà không cần báo nhau, như xoyo_party_every_ms. Hết lượt trong ngày thì bỏ qua giờ hẹn."
     },
     "military_camp_party_offset_ms": {
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 0, "maximum": 86400000, "x-unit": "ms",
@@ -369,6 +369,11 @@
       "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 1, "maximum": 6, "x-unit": "người",
       "x-label": "Quân doanh: đội ít nhất mấy người",
       "description": "Đủ chừng này người trong đội, kể cả người chơi thật, thì đội trưởng mới xin vào. Bot cũng tính đủ sức hay không theo số này. Server đòi nhiều hơn thì theo server."
+    },
+    "military_camp_stronger_percent": {
+      "type": "integer", "x-group": "hoat_dong", "x-kind": "behavior", "minimum": 5, "maximum": 500, "x-unit": "%",
+      "x-label": "Quân doanh: mạnh hơn bao nhiêu mới đi lại",
+      "description": "Thua ở phó bản nào thì bot đi phó bản khác. Chỉ quay lại phó bản đó khi sức cả đội (sát thương mỗi giây nhân số người) cao hơn lần thua chừng này phần trăm."
     },
     "build_faction": {
       "type": "integer", "x-group": "phat_trien", "x-kind": "behavior", "minimum": 0, "maximum": 255, "x-unit": "mã phái",

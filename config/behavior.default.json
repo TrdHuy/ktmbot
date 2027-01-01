@@ -61,6 +61,7 @@
   "military_camp_party_offset_ms": 6600000,
   "military_camp_party_wait_ms": 600000,
   "military_camp_min_people": 5,
+  "military_camp_stronger_percent": 20,
   "build_faction": 0,
   "build_branch": 0,
   "build_branch_auto": "role_id",
