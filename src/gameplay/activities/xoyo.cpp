@@ -451,10 +451,18 @@ class Xoyo final : public Activity {
         }
         reason_ = "đang lập đội ở phòng báo danh";
         if (auto r = go_meeting(io)) return *r;
-        if (!ports_.squad.gather({here(io), position(io), def_->min_level, INT_MAX, 2, outing_.until, "xoyo"}))
-            return disband(now, "không gom được đội: " + ports_.squad.status().reason);
+        SquadGoal goal{here(io), position(io), def_->min_level, INT_MAX, 2, outing_.until, "xoyo"};
+        goal.title = "Tiêu Dao Cốc";
+        if (server_ms_) goal.leave_server_ms = server_ms_ + std::int64_t(outing_.until - server_at_);
+        if (!ports_.squad.gather(goal)) return disband(now, "không gom được đội: " + ports_.squad.status().reason);
         (void)ports_.squad.tick(io);
+        say_squad();
         return TickResult::working;
+    }
+    // Đã rao lúc nào, còn mấy chỗ, hoặc đang chờ gì: hiện trên dashboard.
+    void say_squad() {
+        reason_ = "đang lập đội ở phòng báo danh";
+        if (const auto note = ports_.squad.status().reason; !note.empty()) reason_ += "; " + note;
     }
     [[nodiscard]] static std::int64_t leader_of(const GameIo& io, const SquadView& squad) {
         return squad.leader ? io.view.session.role_id : io.view.server_state->team.leader();
@@ -475,6 +483,7 @@ class Xoyo final : public Activity {
                 if (now >= outing_.until) return disband(now, "not-enough-people");
                 if (auto r = go_meeting(io)) return *r;
                 (void)ports_.squad.tick(io);
+                say_squad();
                 return TickResult::working;
             }
             outing_.formed = true;
@@ -666,6 +675,11 @@ public:
         if (auto why = blocked(io); !why.empty()) {
             if (outing_.gathering || outing_.formed) (void)disband(io.now_ms, why);
             reason_ = std::move(why);
+            return TickResult::idle;
+        }
+        if (squad.gave_seat && (outing_.gathering || outing_.formed)) {
+            (void)disband(io.now_ms, "gave-seat");
+            reason_ = "đã nhường chỗ cho người chơi xin vào, thôi chuyến này";
             return TickResult::idle;
         }
         if (squad.in_team && !outing_.gathering && !outing_.formed) { reason_ = "chờ rời đội cũ"; (void)ports_.squad.tick(io); return TickResult::idle; }

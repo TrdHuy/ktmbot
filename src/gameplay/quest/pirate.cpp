@@ -42,6 +42,7 @@ class Pirate final : public DailyQuest {
     std::vector<Loss> losses_;
     std::uint64_t weak_since_=0,absent_since_=0,astray_since_=0;
     std::string stopped_;
+    ServerClock clock_;   // giờ đi ghi trong câu rao
     std::optional<int> left_;   // số lượt còn lại NPC ghi lần gần nhất
     int cancels_=0,talk_misses_=0;
     std::int64_t day_=-1;       // ngày của máy chủ theo gói nhịp tim gần nhất; -1 là chưa có gói nào
@@ -289,11 +290,17 @@ class Pirate final : public DailyQuest {
         if(look_slot_!=outing_.until)return visit_acceptor(io,Want::look);   // hết lượt thì không vào đội
         const auto& role=io.view.server_state->character.role;
         const auto range=band(role.number(5));
-        const SquadGoal goal{int(role.number(12)),{int(role.number(13)),int(role.number(14))},range.first,
+        SquadGoal goal{int(role.number(12)),{int(role.number(13)),int(role.number(14))},range.first,
                              range.second>0?range.second:INT_MAX,2,outing_.until,"pirate"};
+        goal.title="Hải Tặc";goal.leave_server_ms=clock_.at(outing_.until);
         if(!ports_.squad->gather(goal)){pause(now,"không gom được đội: "+ports_.squad->status().reason);return TickResult::idle;}
-        (void)ports_.squad->tick(io);
+        (void)ports_.squad->tick(io);say_squad();
         return TickResult::working;
+    }
+    // Đã rao lúc nào, còn mấy chỗ, hoặc đang chờ gì: hiện trên dashboard.
+    void say_squad(){
+        const auto note=ports_.squad->status().reason;
+        last_reason_="đang lập đội đi săn"+(note.empty()?note:"; "+note);
     }
     // Đội trưởng thấy chưa đủ người cho mình: nhường người kế; quay lại mình lần nữa là không ai nhận dẫn.
     TickResult hand_over(GameIo& io,const SquadView& squad){
@@ -332,8 +339,9 @@ class Pirate final : public DailyQuest {
             if(!squad.complete){
                 if(now>=outing_.until){disband(now,"not-enough-people");return TickResult::idle;}
                 if(auto r=go_meeting(io))return *r;
-                (void)ports_.squad->tick(io);return TickResult::working;
+                (void)ports_.squad->tick(io);say_squad();return TickResult::working;
             }
+            last_reason_.clear();
             outing_.formed=true;outing_.gathering=false;outing_.formed_at=now;outing_.size=size;
             std::cout<<"pirate=SQUAD size="<<size<<" leader="<<int(squad.leader)<<" levels=";
             for(std::size_t i=0;i<squad.members.size();++i)std::cout<<(i?",":"")<<squad.members[i].level;
@@ -352,6 +360,7 @@ class Pirate final : public DailyQuest {
         // Đi mua về mà hết đồng đội thì cũng thôi: không một mình đánh trận của đội.
         if(size<2&&!(ours&&fight_&&!outing_.errand)){disband(now,"too-few");return TickResult::idle;}
         if(squad.leader&&size<outing_.need&&!(ours&&fight_))return hand_over(io,squad);
+        if(ours)ports_.squad->under_way();   // cả đội đã nhận chung nhiệm vụ: đổi người là người mới không có nhiệm vụ
         if(ours)return outing_.engaged?rejoin(io,squad,*q,*a):rally(io,squad,*q,*a);
         if(hunting_)release_hunter();
         if(!a&&now-outing_.formed_at>=std::uint64_t(config_->integer("pirate_party_outing_ms"))){disband(now,"outing-over");return TickResult::idle;}
@@ -752,6 +761,7 @@ protected:
         const int members=squad.in_team?int(squad.members.size()):0;
         if(members<outing_.members)outing_.shrunk_at=now;
         outing_.members=members;
+        if(squad.gave_seat&&(outing_.gathering||outing_.formed)){disband(now,"gave-seat");last_reason_="đã nhường chỗ cho người chơi xin vào, thôi chuyến này";return TickResult::idle;}
         if(outing_.gathering&&!squad.in_team&&now>=outing_.until){disband(now,"not-enough-people");return TickResult::idle;}
         if(squad.in_team){
             if(!party_on()){disband(now,"switched-off");return TickResult::idle;}
@@ -895,6 +905,7 @@ public:
         const auto before=db();
         DailyQuest::observe(frame,ev,io);
         if(frame.command==23)heart(frame);
+        clock_.observe(frame,io.now_ms);
         if(!config_||!io.view.server_state)return;
         const auto& world=*io.view.server_state;const auto now=io.now_ms;
         const auto* q=target();

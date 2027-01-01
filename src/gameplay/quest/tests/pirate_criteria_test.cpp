@@ -125,6 +125,7 @@ struct MockSquad final : g::Squad {
     g::SquadView view(const c::GameIo&)const override{return seen;}
     void leave()override{++leaves;seen={};}
     bool promote(I role)override{promoted.push_back(role);return true;}
+    unsigned started=0;void under_way()override{++started;}
     c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
@@ -471,7 +472,7 @@ int main(){try{
         check(r.tick_until_sent(0),"đọc số lượt trước");r.dialog(11,{1,5,4},text(6));
         for(int i=0;i<4;++i)(void)r.tick();
         check(!r.squad.goals.empty()&&r.squad.goals.back().need==2&&r.squad.goals.back().map==8&&r.squad.goals.back().min_level==50&&
-              r.squad.goals.back().max_level==59&&r.squad.goals.back().until_ms==600000,"gom ở chỗ hẹn tới hết giờ");
+              r.squad.goals.back().max_level==59&&r.squad.goals.back().until_ms==600000&&r.squad.goals.back().title=="Hải Tặc","gom ở chỗ hẹn tới hết giờ");
         check(!r.replied(1)&&r.hunter.goals.empty(),"chưa đủ người: chưa nhận, chưa đánh");
         const auto out=r.log([&]{r.now=600000;for(int i=0;i<4;++i)(void)r.tick();});
         check(has(out,"pirate=DISBAND")&&r.squad.leaves>=1&&!r.ready(),"hết giờ không đủ người: giải tán, làm việc khác\n"+out);
@@ -605,6 +606,11 @@ int main(){try{
     {   // Đội tan hoặc bị đưa ra khỏi đội trước khi đánh; đội còn ít hơn số cần.
         Rig r(data(),on);auto out=r.log([&]{outing(r,4,false);r.squad.seen={};for(int i=0;i<3;++i)(void)r.tick();});
         check(has(out,"DISBAND reason=team-gone")&&!r.ready(),"mất đội: chờ mốc sau\n"+out);
+    }
+    {   // Vừa nhường chỗ cho người chơi xin vào (KiemTheMobile#467). Đã nhận nhiệm vụ chung thì báo Squad thôi đổi chỗ.
+        Rig r(data(),on);auto out=r.log([&]{outing(r,4,false);r.squad.seen={};r.squad.seen.gave_seat=true;for(int i=0;i<3;++i)(void)r.tick();});
+        check(has(out,"DISBAND reason=gave-seat")&&!has(out,"team-gone")&&!r.ready()&&r.squad.started==0,"nhường chỗ: chờ mốc sau\n"+out);
+        Rig k(data(),on);(void)k.log([&]{outing(k,4,true);arrive(k,4);});check(k.squad.started>0,"đã nhận nhiệm vụ: thôi đổi chỗ");
     }
     {   // Đang trên đường qua cổng: đồng đội ở map khác báo máu -1. Không phải thua, chưa đánh. Người tụt lại: chờ có hạn.
         auto wide=data();auto& m=wide->maps[88];m.width=m.height=2560;m.cols=m.rows=128;m.walkable.assign(128*128,1);

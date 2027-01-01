@@ -1,5 +1,5 @@
 # Module gameplay/social: tổ đội.
-add_library(ktmbot_gameplay_social STATIC party_capability.cpp follower.cpp clan.cpp squad.cpp)
+add_library(ktmbot_gameplay_social STATIC party_capability.cpp follower.cpp clan.cpp squad.cpp shout.cpp)
 target_compile_features(ktmbot_gameplay_social PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_social PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_social PUBLIC ktmcore::ktmcore)
@@ -51,8 +51,8 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_social_squad_criteria COMMAND ktmbot-gameplay-social-squad-test)
 endif()
-# Tiêu chí xong của contract rao tìm tổ đội (KiemTheMobile#467, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_SHOUT_CRITERIA)
+# Tiêu chí xong của contract rao tìm tổ đội (KiemTheMobile#467, AGENTS.md mục cùng tên).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-social-shout-criteria-test tests/shout_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-social-shout-criteria-test PRIVATE ktmbot_gameplay_social)
   add_test(NAME module_gameplay_social_shout_criteria COMMAND ktmbot-gameplay-social-shout-criteria-test)

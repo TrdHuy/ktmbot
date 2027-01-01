@@ -286,7 +286,7 @@ struct Rig {
         return sent.size() > before;
     }
     void ask() {
-        (void)tick(2); check(!squad.goals.empty() && squad.goals.back().need == 5 && squad.goals.back().min_level == 90, "gom đội");
+        (void)tick(2); check(!squad.goals.empty() && squad.goals.back().need == 5 && squad.goals.back().min_level == 90 && squad.goals.back().title == "Quân doanh", "gom đội");
         team(5, true);
         check(asked() && sent.back() == 50004, "đội trưởng bấm NPC");
         dialog({1, 2, 3, 5}); check(asked() && sent.back() == 50006 && last_choice() == -2, "xin phó bản nhiều kinh nghiệm trước");
@@ -320,6 +320,11 @@ void headcount() {
     Rig left;
     (void)left.tick(2); left.team(5, true); (void)left.tick(2); left.team(4, true); (void)left.tick(2);
     check(left.count(50004) == 0 && left.log.has("DISBAND reason=too-few"), "đủ rồi có người rời: không đi");
+    {   // Vừa nhường chỗ cho người chơi xin vào (KiemTheMobile#467): thôi chuyến này, không tính hẹn hỏng.
+        Rig g; (void)g.tick(2); g.team(5, false); (void)g.tick(2);
+        g.squad.seen = {}; g.squad.seen.gave_seat = true; g.receiver.world.team.bind(-1, -1); (void)g.tick(3);
+        check(g.log.has("DISBAND reason=gave-seat size=5 misses=0") && !g.log.has("team-gone") && g.squad.leaves == 1 && !g.ready() && g.sent.empty(), "nhường chỗ: thôi chuyến này, không tính hẹn hỏng");
+    }
     Rig two(true, kTown, 17, 2);
     (void)two.tick(2); check(two.squad.goals.back().need == 2, "khóa đổi số người");
     two.team(2, true); check(two.asked() && two.sent.back() == 50004, "đặt 2 thì 2 người đi");

@@ -204,9 +204,12 @@ class MiJing final : public Activity {
         }
         reason_ = "đang lập đội ở chỗ Quan Quân Nhu";
         if (auto r = go_meeting(io)) return *r;
-        if (!ports_.squad.gather({ServerTrip::here(io), ServerTrip::position(io), def_->min_level, INT_MAX, 2, outing_.until, id_}))
-            return disband(io, "không gom được đội: " + ports_.squad.status().reason);
+        SquadGoal goal{ServerTrip::here(io), ServerTrip::position(io), def_->min_level, INT_MAX, 2, outing_.until, id_};
+        goal.title = "Bí Cảnh";
+        goal.leave_server_ms = trip_.server_at(io.now_ms, outing_.until);
+        if (!ports_.squad.gather(goal)) return disband(io, "không gom được đội: " + ports_.squad.status().reason);
         (void)ports_.squad.tick(io);
+        reason_ = ServerTrip::with_squad("đang lập đội ở chỗ Quan Quân Nhu", ports_.squad);
         return TickResult::working;
     }
     TickResult together(GameIo& io, const SquadView& squad) {
@@ -226,6 +229,7 @@ class MiJing final : public Activity {
                 if (now >= outing_.until) return disband(io, "not-enough-people");
                 if (auto r = go_meeting(io)) return *r;
                 (void)ports_.squad.tick(io);
+                reason_ = ServerTrip::with_squad("đang lập đội ở chỗ Quan Quân Nhu", ports_.squad);
                 return TickResult::working;
             }
             outing_.formed = true;
@@ -326,7 +330,7 @@ public:
         }
         if (hunting_) return rest(io);
         if (moving_) return drive_mover(io);
-        if (ports_.squad.status().busy) { (void)ports_.squad.tick(io); return TickResult::working; }
+        if (!trip_.pending() && ports_.squad.status().busy) { (void)ports_.squad.tick(io); return TickResult::working; }
         const auto squad = ports_.squad.view(io);
         if (trip_.pending()) return outing_.formed ? ask(io) : trip_.expire(io) ? TickResult::working : broken(trip_.broken());   // chờ NPC: không đợi decision_ms
         if (io.now_ms < next_) return TickResult::idle;
@@ -339,6 +343,11 @@ public:
         if (auto why = blocked(io); !why.empty()) {
             if (outing_.gathering || outing_.formed) (void)disband(io, why);
             reason_ = std::move(why);
+            return TickResult::idle;
+        }
+        if (squad.gave_seat && (outing_.gathering || outing_.formed)) {
+            (void)disband(io, "gave-seat", false);
+            reason_ = "đã nhường chỗ cho người chơi xin vào, thôi chuyến này";
             return TickResult::idle;
         }
         if (squad.in_team && !outing_.gathering && !outing_.formed) { reason_ = "chờ rời đội cũ"; (void)ports_.squad.tick(io); return TickResult::idle; }

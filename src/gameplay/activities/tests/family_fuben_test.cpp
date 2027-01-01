@@ -229,7 +229,8 @@ void conditions() {
 void few_people() {
     Rig r;
     r.kin(3); (void)r.tick(3);
-    check(!r.squad.goals.empty() && r.squad.goals.back().family == kFamily && r.squad.goals.back().need == 2, "gom đội trong gia tộc");
+    check(!r.squad.goals.empty() && r.squad.goals.back().family == kFamily && r.squad.goals.back().need == 2 && r.squad.goals.back().title == "Vượt ải gia tộc" &&
+              r.squad.goals.back().any_size && r.squad.goals.back().leave_server_ms > 0, "gom đội trong gia tộc");
     r.until(); (void)r.tick(8);
     check(r.sent.empty() && r.log.has("family_fuben=DISBAND reason=not-enough-people near=4 misses=1") && r.squad.leaves == 1, "bốn người: không bấm, về làm việc khác");
     check(!r.ready(), "không hẹn lại trong cùng giờ");

@@ -300,8 +300,12 @@ class FamilyFuben final : public Activity {
             reason_ = "đợi người cùng gia tộc ở Mã Xuyên Sơn";
             SquadGoal goal{def_->gate_map, def_->gate, def_->min_level, INT_MAX, 2, outing_.until, id_};
             goal.family = role(io, 8);
+            goal.title = "Vượt ải gia tộc";
+            goal.any_size = true;   // vào phó bản không cần chung tổ đội
+            goal.leave_server_ms = trip_.server_at(now, outing_.until);
             if (!ports_.squad.gather(goal)) { reason_ += "; không gom được đội: " + ports_.squad.status().reason; return TickResult::idle; }
             (void)ports_.squad.tick(io);
+            reason_ = ServerTrip::with_squad(std::move(reason_), ports_.squad);
             return TickResult::working;
         }
         const auto [people, master] = near(io);
@@ -381,7 +385,7 @@ public:
             if (!active_) ports_.mover.cancel();
             return drive_mover(io);
         }
-        if (ports_.squad.status().busy) { (void)ports_.squad.tick(io); return TickResult::working; }
+        if (!trip_.pending() && ports_.squad.status().busy) { (void)ports_.squad.tick(io); return TickResult::working; }
         if (trip_.pending()) return active_ && outing_.on ? ask(io) : trip_.expire(io) ? TickResult::working : broken(trip_.broken());   // chờ NPC: không đợi decision_ms
         if (io.now_ms < next_) return TickResult::idle;
         next_ = io.now_ms + ms("decision_ms");

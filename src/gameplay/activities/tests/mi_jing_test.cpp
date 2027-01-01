@@ -213,7 +213,7 @@ void conditions() {
 void no_ticket() {
     Rig r;
     r.buyer.tickets = 0;
-    (void)r.tick(2); r.team(3, true); (void)r.tick(3);
+    (void)r.tick(2); check(!r.squad.goals.empty() && r.squad.goals.back().title == "Bí Cảnh", "gom đội, có rao"); r.team(3, true); (void)r.tick(3);
     check(r.squad.promoted == std::vector<I>{18}, "không có bản đồ: nhường người kế");
     r.squad.seen.leader = false; r.receiver.world.team.bind(5, 18); (void)r.tick(3);
     r.squad.seen.leader = true; r.receiver.world.team.bind(5, 17); (void)r.tick(3);
@@ -226,6 +226,11 @@ void no_ticket() {
     check(!r.ready() && r.reason() == "hôm nay hẹn 2 lần không vào được", "hai lần thì thôi tới mai");
     r.heart(101);
     check(r.ready(), "sang ngày thì đi lại");
+    {   // Vừa nhường chỗ cho người chơi xin vào (KiemTheMobile#467): thôi chuyến này, không tính hẹn hỏng.
+        Rig g; (void)g.tick(2); g.team(3, false); (void)g.tick(2);
+        g.squad.seen = {}; g.squad.seen.gave_seat = true; g.receiver.world.team.bind(-1, -1); (void)g.tick(3);
+        check(g.log.has("DISBAND reason=gave-seat size=3 misses=0") && !g.log.has("team-gone") && g.squad.leaves == 1 && !g.ready() && g.sent.empty(), "nhường chỗ: thôi chuyến này, không tính hẹn hỏng");
+    }
 }
 void round() {
     Rig r;
