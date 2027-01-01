@@ -4,14 +4,16 @@
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
+#include <cmath>
+#include <memory>
 #include <sstream>
 using namespace t;
 namespace g = ktmbot::gameplay;
 namespace a = ktmbot::gameplay::activities;
 namespace {
 constexpr I kMinute = 60000, kHour = 60 * kMinute, kDay = 24 * kHour;
-constexpr int kTown = 5, kFar = 6, kTomb = 1536, kIn = 2441, kOut = 3698, kInActor = 900, kOutActor = 901;
-constexpr int kFirst = 2270, kMob = 2427, kBoss = 2429;
+constexpr int kTown = 5, kFar = 6, kTomb = 1536, kSecond = 1537, kThird = 1538, kIn = 2441, kOut = 3698, kInActor = 900, kOutActor = 901;
+constexpr int kFirst = 2270, kMob = 2427, kBoss = 2429, kUpper = 2430, kUpperBoss = 2432, kPearl = 796;
 
 struct Realm final : c::GameData {
     Data base;
@@ -30,13 +32,19 @@ struct Realm final : c::GameData {
 };
 std::shared_ptr<Realm> realm() {
     auto d = std::make_shared<Realm>();
-    for (int id : {kTown, kFar, kTomb}) d->base.add_map(id);
+    for (int id : {kTown, kFar}) d->base.add_map(id);
+    for (int id : {kTomb, kSecond, kThird}) { auto& m = d->base.add_map(id); m.width = 6800; m.height = 2000; m.cols = 340; m.rows = 100; m.walkable.assign(34000, 1); }
     c::EmperorTombDef x;
     x.min_level = 100; x.duration_ms = 2 * kHour; x.monster_level = 10; x.map = kTomb; x.enter = {100, 100};
     x.opens_at = 18 * 60; x.open_ms = 22 * kHour;
     x.safe = {{{100, 100}, 300, 0}};
-    x.foes = {{kFirst, {2000, 100}, 99000, 100, false}, {kMob, {2300, 100}, 99000, 100, false}, {kMob, {2400, 100}, 99000, 100, false},
-              {kMob, {5300, 100}, 99000, 100, false}, {kBoss, {6000, 100}, 9000000, 0, true}};
+    x.pearl = kPearl;
+    x.stages.resize(3);
+    x.stages[0] = {kTomb, 0, 40000, {{kFirst, {2000, 100}, 99000, 100, false}, {kMob, {2300, 100}, 99000, 100, false}, {kMob, {2400, 100}, 99000, 100, false},
+                                     {kMob, {5300, 100}, 99000, 100, false}, {kBoss, {6000, 100}, 9000000, 0, true}}, {{{3300, 1500}, kSecond, {200, 200}}}};
+    x.stages[1] = {kSecond, 1, 40000, {{kUpper, {1500, 300}, 99000, 100, false}, {kUpper, {1600, 300}, 99000, 100, false}, {kUpper, {6000, 300}, 99000, 100, false},
+                                       {kUpperBoss, {3500, 1000}, 9000000, 0, true}}, {{{6000, 1500}, kThird, {200, 200}}, {{700, 200}, kTomb, {3000, 1500}}}};
+    x.stages[2] = {kThird, 2, 40000, {{kUpper, {1500, 300}, 99000, 100, false}}, {{{700, 200}, kSecond, {5500, 1500}}}};
     x.doors = {{kFar, kIn, {200, 200}, {1}, kTomb}, {kTown, kIn, {200, 200}, {1}, kTomb}};
     x.exit = {kTomb, kOut, {120, 100}, {101, 5}, kTown};
     d->def = x;
@@ -91,7 +99,7 @@ struct Rig {
     explicit Rig(bool on = true, int map = kTown, I at = 100 * kDay + 19 * kHour, double rate = 1000) {
         receiver.context.active = true;
         receiver.world.bind({{1, {I(17)}}, {4, {I(3)}}, {5, {I(100)}}, {12, {I(map)}}, {13, {I(200)}}, {14, {I(200)}},
-                             {16, {I(100)}}, {17, {I(100)}}, {18, {I(100)}}, {20, {I(100)}}});
+                             {16, {I(100)}}, {17, {I(100)}}, {18, {I(100)}}, {20, {I(100)}}, {50, {I(20)}}});
         residents();
         hunter.rate = rate;
         act = a::make_emperor_tomb(realm(), {mover, hunter});
@@ -184,6 +192,32 @@ struct Rig {
     void ask() {
         check(asked() && sent.back() == 50004, "bấm NPC vào");
         dialog(kInActor, {1, 100}); check(asked() && sent.back() == 50006 && last_choice() == -1, "chọn vào");
+    }
+    void bag(int pearls) {
+        std::vector<s::Object> rows;
+        if (pearls) rows.push_back({{1, {I(1)}}, {2, {I(kPearl)}}, {3, {I(-1)}}, {7, {I(0)}}, {9, {I(pearls)}}});
+        check(receiver.world.goods.storage.replace(0, std::move(rows)), "túi giả");
+    }
+    // Đánh ms mili giây, cứ every mili giây hạ một con.
+    void fight(std::uint64_t ms, std::uint64_t every) {
+        (void)tick();
+        for (std::uint64_t spent = 0; spent < ms; spent += every) { now += every; ++hunter.normal; event(400); (void)tick(1, 1); }
+    }
+    // Mover giả không đi: đặt bot vào đích nó vừa nhận, tới khi thôi đi.
+    void walk(int most = 40) {
+        for (int i = 0; i < most; ++i) {
+            const auto before = mover.goals.size();
+            (void)tick();
+            if (mover.goals.size() == before) return;
+            at(mover.goals.back().at.x, mover.goals.back().at.y);
+        }
+    }
+    bool near(int x, int y, int far = 100) const { const auto& r = receiver.world.character.role; return std::hypot(double(r.number(13) - x), double(r.number(14) - y)) <= far; }
+    // Dọn nhanh tầng đang đứng rồi lên tầng map.
+    void climb(int map, int gate_x, int gate_y) {
+        fight(121000, 10000); walk();
+        check(near(gate_x, gate_y), "đi tới cổng lên");
+        go_to(map); at(200, 200); (void)tick();
     }
     void enter(int seconds = 7200) { ask(); go_to(kTomb); at(100, 100); board(seconds); }
     // Đứng cạnh Xa Phu: bấm, chọn hai bước, server đưa về thành.
@@ -350,6 +384,109 @@ void field_shut() {
     r.leave();
     check(!r.ready(), "không vào lại trong chu kỳ");
 }
+void climbs() {
+    Rig r;
+    r.bag(3);
+    r.enter(); r.at(2000, 100); r.fight(110000, 10000);
+    check(!r.log.has("CLIMB") && !r.log.has("STAY"), "chưa đủ 3 lượt hồi sinh: chưa xét");
+    r.fight(11000, 10000); (void)r.tick(8);
+    check(r.log.has("emperor_tomb=CLIMB floor=2 pearls=1 have=3") && r.reason() == "đang lên tầng 2 Tần Lăng", "đủ châu, dọn nhanh: lên (" + r.reason() + ")");
+    r.walk();
+    check(r.near(3300, 1500) && !r.log.has("OUT"), "đứng trong cổng chờ server");
+    r.go_to(kSecond); r.at(200, 200); r.bag(2); r.board(7000); (void)r.tick(2);
+    check(r.log.has("emperor_tomb=FLOOR floor=2") && r.goal().map == kSecond && r.goal().monster == kUpper && r.goal().areas.size() == 3 && r.reason().starts_with("đánh quái ở tầng 2"), "đánh ở tầng hai");
+    r.climb(kThird, 6000, 1500);
+    check(r.log.has("emperor_tomb=CLIMB floor=3 pearls=2 have=2") && r.log.has("emperor_tomb=FLOOR floor=3") && r.goal().map == kThird, "đủ châu thì lên tiếp tầng ba");
+    r.bag(0); r.fight(200000, 10000);
+    check(!r.log.has("floor=4"), "hết tầng thì ở lại đánh");
+    // Có hẹn: xuống từng tầng qua cổng, rồi ra bằng NPC. Đã trả trong ngày nên không đòi châu.
+    r.act->set_active(false); r.walk();
+    check(r.near(700, 200) && r.log.has("OUT reason=nhường việc khác"), "xuống tầng hai");
+    r.go_to(kSecond); r.at(5500, 1500); r.walk();
+    check(r.near(700, 200), "xuống tầng một");
+    r.go_to(kTomb); r.at(3000, 1500); (void)r.tick(2);
+    check(r.mover.goals.back().map == kTomb && r.mover.goals.back().at.x == 120, "tới NPC đưa ra");
+    r.leave();
+    check(!r.act->status().busy && r.ready(), "ra rồi, còn giờ");
+    // Vào lại trong ngày, cả khi vừa khởi động lại: không tốn thêm.
+    const auto saved = r.act->memory();
+    Rig again;
+    check(again.with([&](c::GameIo& io) { return again.act->recall(saved, io); }), "đọc lại trí nhớ");
+    again.enter(); again.at(2000, 100); again.fight(121000, 10000); (void)again.tick(8);
+    check(again.log.has("emperor_tomb=CLIMB floor=2 pearls=0 have=0"), "đã trả trong ngày: lên lại không cần châu");
+    Rig next(true, kTown, 101 * kDay + 1 * kHour);
+    check(next.with([&](c::GameIo& io) { return next.act->recall(saved, io); }), "đọc lại trí nhớ");
+    next.enter(); next.at(2000, 100); next.fight(121000, 10000); (void)next.tick(8);
+    check(next.log.has("emperor_tomb=STAY floor=1 reason=thiếu Dạ Minh Châu: có 0, cần 1"), "qua nửa đêm, cùng chu kỳ: phải trả lại");
+}
+void stays() {
+    const auto after = [](int pearls, std::uint64_t every, int seconds, auto prepare) {
+        auto r = std::make_unique<Rig>();
+        r->enter(seconds); r->bag(pearls); r->at(2000, 100); prepare(*r); r->fight(130000, every); (void)r->tick(10);
+        check(!r->log.has("CLIMB") && r->reason().starts_with("đánh quái"), "ở lại đánh (" + r->reason() + ")");
+        return r;
+    };
+    const auto nothing = [](Rig&) {};
+    check(after(3, 20000, 7200, nothing)->log.has("STAY floor=1 reason=chưa dọn nhanh tầng đang đứng kills=6 need=9"), "chậm: ở lại, nói lý do");
+    check(after(0, 10000, 7200, nothing)->log.has("reason=thiếu Dạ Minh Châu: có 0, cần 1"), "không có châu");
+    check(after(1, 10000, 7200, [](Rig& r) { r.receiver.world.character.role.set(60, 24000LL * 10000); })->log.has("có 1, cần 2"), "tài phú cao thì cần nhiều hơn");
+    check(after(3, 10000, 420, nothing)->log.has("reason=không còn đủ giờ"), "sắp hết giờ");
+    // Trùm đứng ngay cổng: không có đường, hết trùm thì lên.
+    auto r = after(3, 10000, 7200, [](Rig& x) { x.mob(7, kBoss, 3300, 1500); });
+    check(r->log.has("reason=không có đường tới cổng mà tránh được trùm"), "trùm đứng ở cổng");
+    r->mob(7, kBoss, 3300, 1500, 0); r->event(400); (void)r->tick(10);
+    check(r->log.has("CLIMB floor=2"), "trùm chết thì lên");
+    // Tới cổng mà server không đưa đi.
+    r->walk(); (void)r->tick(20);
+    check(r->log.has("reason=cổng không đưa lên tầng trên") && r->reason().starts_with("đánh quái"), "server không đưa lên: quay lại đánh");
+    r->fight(130000, 10000); (void)r->tick(10);
+    check(!r->near(3300, 1500) || r->reason().starts_with("đánh quái"), "chuyến này không thử nữa");
+}
+void upstairs() {
+    Rig r;
+    r.bag(1); r.enter(); r.at(2000, 100); r.climb(kSecond, 3300, 1500); r.bag(0);
+    // Trùm tới gần: chạy tới chỗ đi được ngoài tầm nó, rồi đánh ở chỗ xa nó.
+    r.at(1500, 300); r.mob(7, kUpperBoss, 1900, 300); r.event(400); r.walk();
+    check(!r.near(1900, 300, 999) && !r.near(200, 200, 50) && !r.log.has("OUT"), "ra khỏi tầm trùm, không tìm khu an toàn của tầng một");
+    check(r.goal().map == kSecond && r.goal().areas.size() == 1 && r.goal().areas[0].at.x == 6000, "đánh ở chỗ xa trùm");
+    r.mob(7, kUpperBoss, 1900, 300, 0); r.event(400); (void)r.tick(2);
+    check(r.goal().areas.size() == 3, "trùm chết thì đánh lại mọi chỗ");
+    // Chết ở tầng trên: server hồi sinh ở tầng một, rồi ra như cũ.
+    r.hp(0); r.event(50010); (void)r.tick(3, 200);
+    check(r.count(50011) == 1 && r.log.has("LOSE why=dead"), "ngã: thua");
+    r.receiver.world.character.role.set(16, I(100)); r.go_to(kTomb); r.at(100, 100); (void)r.tick(2);
+    check(r.log.has("FLOOR floor=1") && r.mover.goals.back().map == kTomb && r.mover.goals.back().at.x == 120, "từ tầng một đi ra");
+    r.leave();
+    check(!r.ready() && r.open == 0, "thua thì không vào lại");
+    // Hết giờ ở tầng trên: đánh tới khi server đưa ra, không phải bị đuổi.
+    Rig end;
+    end.bag(1); end.enter(); end.at(2000, 100); end.climb(kSecond, 3300, 1500); end.board(30); (void)end.tick(3);
+    check(!end.log.has("OUT") && end.reason().starts_with("đánh quái"), "không bỏ về giữa chừng");
+    end.pass(30000); end.go_to(kTown);
+    check(end.log.has("reason=hết giờ") && !end.log.has("sớm") && !end.act->status().busy, "server đưa ra vì hết giờ");
+    // Số phút người vận hành cho: tự đi xuống, trừ sẵn đường về.
+    Rig cap;
+    cap.config(true, 20); cap.bag(1); cap.enter(); cap.at(2000, 100); cap.climb(kSecond, 3300, 1500); cap.pass(16 * kMinute); (void)cap.tick(2);
+    check(!cap.log.has("OUT"), "còn phút thì còn đánh"); cap.pass(2 * kMinute); cap.walk();
+    check(cap.log.has("OUT reason=hết giờ") && cap.near(700, 200), "hết phút: xuống");
+    (void)cap.tick(20);
+    check(cap.near(700, 200) && cap.mover.goals.back().at.x == 200, "cổng không đưa xuống: bước ra rồi vào lại");
+}
+void midnight() {
+    Rig r(true, kTown, 100 * kDay + 23 * kHour);
+    r.bag(3); r.enter(); r.at(2000, 100); r.climb(kSecond, 3300, 1500); r.climb(kThird, 6000, 1500); r.bag(0);
+    check(r.log.has("FLOOR floor=3"), "lên tầng ba lúc 23 giờ");
+    r.pass(54 * kMinute); (void)r.tick(2);
+    check(r.log.has("DOWN-FLOOR floor=3") && !r.log.has("OUT"), "sắp nửa đêm: xuống trước khi cổng đòi châu lại");
+    r.walk(); r.go_to(kSecond); r.at(5500, 1500); (void)r.tick(2);
+    check(r.reason().starts_with("đánh quái ở tầng 2"), "đánh tiếp ở tầng hai");
+    r.pass(10 * kMinute); (void)r.tick(2); r.act->set_active(false); r.walk();
+    check(r.near(700, 200), "xuống tầng một không tốn dù đã qua nửa đêm");
+    // Kẹt ở tầng ba qua nửa đêm, hết châu: chờ, không đứng ở cổng.
+    Rig late(true, kThird, 100 * kDay + 1 * kHour);
+    (void)late.tick(2); late.act->set_active(false); (void)late.tick(3);
+    check(late.log.has("WAIT reason=cổng xuống tầng 2 đòi 1 Dạ Minh Châu, không đủ"), "không đủ châu để xuống: nói lý do");
+}
 void restart() {
     Rig r(true, kTomb);
     check(r.ready() && r.act->status().busy, "bộ não dựng lại khi đang ở trong: làm tiếp");
@@ -362,7 +499,7 @@ void restart() {
     check(other.act->memory() == inside.act->memory(), "nhớ đủ");
     other.config(true, 52); check(!other.ready(), "nhớ đã dùng 50 phút");
     other.config(true, 60); check(other.ready(), "còn 10 phút");
-    for (const char* bad : {"9 x", "", "1 5 2", "1 5 -2 0 0 0 .", "1 5 2 0 0 0 . thừa"})
+    for (const char* bad : {"9 x", "", "1 5 2", "1 5 -2 0 0 0 .", "1 5 2 0 0 0 . thừa", "2 5 2 0 0 0 .", "2 5 2 0 0 0 7 1 ."})
         check(!other.with([&](c::GameIo& io) { return other.act->recall(bad, io); }), std::string("trí nhớ lạ thì bỏ: ") + bad);
 }
 } // namespace
@@ -370,7 +507,7 @@ void restart() {
 int main() {
     int bad = 0;
     for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"nearest-door", &nearest_door}, {"round", &round}, {"short-stay", &short_stay}, {"dead", &dead},
-                             {"too-slow", &too_slow}, {"boss", &boss}, {"appointment", &appointment}, {"kicked", &kicked}, {"refused", &refused}, {"field-shut", &field_shut}, {"restart", &restart}})
+                             {"too-slow", &too_slow}, {"boss", &boss}, {"appointment", &appointment}, {"kicked", &kicked}, {"refused", &refused}, {"field-shut", &field_shut}, {"climbs", &climbs}, {"stays", &stays}, {"upstairs", &upstairs}, {"midnight", &midnight}, {"restart", &restart}})
         try { run(); std::cout << "emperor-tomb " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "emperor-tomb " << name << "=FAIL " << e.what() << "\n"; }
     std::cout << "emperor-tomb checks=" << checks << " failed=" << bad << "\n";
