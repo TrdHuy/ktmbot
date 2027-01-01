@@ -15,6 +15,7 @@ using contracts::CampTaskKind;
 using contracts::MilitaryCampDef;
 
 namespace {
+constexpr std::uint64_t kTeamMapMs = 15000;     // vừa vào phó bản chừng này thì chưa tin map trong bảng đội
 constexpr std::uint64_t kHourMs = 3600000;
 constexpr float kSight = 300;                   // đứng cách một chỗ chừng này là chắc chắn thấy vật ở đó
 constexpr float kGuard = 350;                   // quái sống trong chừng này quanh chỗ sắp bấm thì hạ trước
@@ -257,10 +258,12 @@ class MilitaryCamp final : public Activity {
     }
     [[nodiscard]] CampSeat seat(const GameIo& io) const {
         // Bảng đội của server, kể cả khi đội không do Squad lập (vừa bật lại); không còn đội thì những người thấy được.
+        // Vừa vào thì bảng đội còn ghi map cũ của đồng đội: cả đội vào cùng lúc, tính đủ đội.
         std::set<std::int64_t> inside;
         const auto& world = *io.view.server_state;
-        for (const auto& m : ports_.squad.view(io).members) if (m.map == run_->event->map) inside.insert(m.role);
-        for (const auto& m : world.team.members().rows) if (m.map == run_->event->map) inside.insert(m.id);
+        const bool fresh = io.now_ms < run_->at + kTeamMapMs;
+        for (const auto& m : ports_.squad.view(io).members) if (fresh || m.map == run_->event->map) inside.insert(m.role);
+        for (const auto& m : world.team.members().rows) if (fresh || m.map == run_->event->map) inside.insert(m.id);
         if (inside.empty()) for (const auto& [id, peer] : world.character.peers) if (peer) inside.insert(id);
         return military_camp_seat(io.view.session.role_id, inside);
     }

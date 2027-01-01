@@ -419,6 +419,19 @@ void focus() {
     for (int i = 0; i < 4 && !r.log.has("LOSE"); ++i) { r.hunter.strong = g::TooStrong{}; r.hunter.strong->monster = kCarrier; (void)r.tick(2); }
     check(r.log.has("military_camp=FOCUS monster=" + std::to_string(kCarrier)) && r.log.has("military_camp=LOSE why=too-strong power=1000"), "cả đội vẫn quá sức: thua, nhớ sức đội");
 }
+// Vừa vào, bảng đội còn ghi đồng đội ở ngoài thành: không tưởng mình đi một mình rồi chịu thua (QA 175, 01/01/2027 19:49, KiemTheMobile#396).
+void just_entered() {
+    for (const bool later : {false, true}) {
+        Rig r(true, kInside);
+        r.inside(5, 300, 400);
+        for (auto& m : r.squad.seen.members) if (m.role != 17) m.map = kTown;
+        r.board(4, {"Quân bài: mỗi người 2 Thẻ, đã đủ 0/5 người"});
+        r.monster(82, kCarrier, 300, 300, 600000); (void)r.tick(3);
+        if (later) { r.now += 20000; (void)r.tick(); }
+        r.hunter.strong = g::TooStrong{}; r.hunter.strong->monster = kCarrier; (void)r.tick(2);
+        check(r.log.has("LOSE why=too-strong") == later, later ? "lâu rồi mà đồng đội vẫn ở ngoài: đúng là một mình" : "vừa vào: gọi cả đội dồn vào, không thua");
+    }
+}
 void unlucky() {
     Rig r(true, kInside);
     r.inside(1, 500, 550); r.resident(904, kTalker, 500, 600); r.talker = 904;
@@ -575,7 +588,7 @@ void death_and_loss() {
 
 int main() {
     int bad = 0;
-    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"headcount", &headcount}, {"enter", &enter}, {"refused", &refused}, {"restart", &restart}, {"change-way", &change_way}, {"come-back", &come_back}, {"loot", &loot}, {"focus", &focus}, {"unlucky", &unlucky}, {"doors", &doors}, {"collect", &collect}, {"portal", &portal_and_boss},
+    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"headcount", &headcount}, {"enter", &enter}, {"refused", &refused}, {"restart", &restart}, {"change-way", &change_way}, {"come-back", &come_back}, {"loot", &loot}, {"focus", &focus}, {"just-entered", &just_entered}, {"unlucky", &unlucky}, {"doors", &doors}, {"collect", &collect}, {"portal", &portal_and_boss},
                              {"summon", &summon}, {"escort", &escort}, {"ordered", &ordered}, {"guess", &guess}, {"together", &together}, {"protect", &protect}, {"death", &death_and_loss}})
         try { run(); std::cout << "military-camp " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "military-camp " << name << "=FAIL " << e.what() << "\n"; }
