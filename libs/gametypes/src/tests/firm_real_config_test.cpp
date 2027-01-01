@@ -38,6 +38,12 @@ int main(int argc, char** argv) {
         check(q.accept_npc > 0 && q.accept_npc == q.finish_npc && !data->npcs(q.accept_npc).empty(), "NPC của " + std::to_string(id));
         check(q.target_items.size() == 1 && data->item(q.target_items[0].item), "món của " + std::to_string(id));
         std::cout << id << " loại=" << int(q.target) << " cấp=" << q.min_level << "-" << q.max_level << " món=" << (q.target_items.empty() ? 0 : q.target_items[0].item) << "x" << q.target_count;
+        if (q.finish_map > 0) {   // DestMapCode dương: phải giao trong Tống Kim, nên NPC trả phải đứng ở map của mọi trận
+            std::cout << " giao trong Tống Kim";
+            const auto spots = data->npcs(q.finish_npc);
+            for (const auto& b : data->song_jin())
+                check(std::any_of(spots.begin(), spots.end(), [&](const auto& n) { return n.map == b.map; }), "map " + std::to_string(b.map) + " có NPC trả của " + std::to_string(id));
+        }
         if (q.target == c::QuestTarget::transfer_item && !q.target_items.empty()) {
             std::cout << " quái rơi:";
             for (const int m : data->droppers(q.target_items[0].item)) std::cout << " " << m;
