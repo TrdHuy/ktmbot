@@ -204,9 +204,12 @@ class MiJing final : public Activity {
         }
         reason_ = "đang lập đội ở chỗ Quan Quân Nhu";
         if (auto r = go_meeting(io)) return *r;
-        if (!ports_.squad.gather({ServerTrip::here(io), ServerTrip::position(io), def_->min_level, INT_MAX, 2, outing_.until, id_}))
-            return disband(io, "không gom được đội: " + ports_.squad.status().reason);
+        SquadGoal goal{ServerTrip::here(io), ServerTrip::position(io), def_->min_level, INT_MAX, 2, outing_.until, id_};
+        goal.title = "Bí Cảnh";
+        goal.leave_server_ms = trip_.server_at(io.now_ms, outing_.until);
+        if (!ports_.squad.gather(goal)) return disband(io, "không gom được đội: " + ports_.squad.status().reason);
         (void)ports_.squad.tick(io);
+        reason_ = ServerTrip::with_squad("đang lập đội ở chỗ Quan Quân Nhu", ports_.squad);
         return TickResult::working;
     }
     TickResult together(GameIo& io, const SquadView& squad) {
@@ -226,6 +229,7 @@ class MiJing final : public Activity {
                 if (now >= outing_.until) return disband(io, "not-enough-people");
                 if (auto r = go_meeting(io)) return *r;
                 (void)ports_.squad.tick(io);
+                reason_ = ServerTrip::with_squad("đang lập đội ở chỗ Quan Quân Nhu", ports_.squad);
                 return TickResult::working;
             }
             outing_.formed = true;

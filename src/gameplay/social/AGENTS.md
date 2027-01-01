@@ -207,6 +207,7 @@ Tiêu chí xong: phần KiemTheMobile#318 trong `tests/squad_criteria_test.cpp` 
 ## Rao tìm tổ đội (contract KiemTheMobile#467)
 
 Bot sinh ra để phục vụ người chơi, nên đội của bot phải rao để người thật biết mà vào. `Squad` tự rao khi `SquadGoal::title` khác rỗng và `party_shout` bật. Hàm thuần ở `contract/shout.hpp`.
+Đã cài đặt: `shout.cpp` (hàm thuần), `squad.cpp` (rao, nghe, chừa chỗ, duyệt đơn); sáu hoạt động ở bảng dưới đã đặt `title`.
 
 **Server làm gì** (GameServer `KiemThe`, đọc code ngày 01/01/2027):
 
@@ -262,7 +263,7 @@ Bot không biết ai là người, và không có cách nào để biết. Vì v
 
 ### Tiêu chí xong
 
-`tests/shout_criteria_test.cpp` (hàm thuần). PR cài đặt thêm vào `tests/squad_criteria_test.cpp`:
+`tests/shout_criteria_test.cpp` (hàm thuần); `shouting` và `crowd` (server giả, tám bot) trong `tests/squad_criteria_test.cpp`:
 
 - `title` rỗng hoặc `party_shout` tắt: không gửi gói 159, gom như trước.
 - Tới một mình thì lập đội rồi rao; đúng kênh 8, hoặc kênh 3 khi có `family`; câu hai đúng giờ; không có câu ba.

@@ -297,13 +297,16 @@ TickResult BossTrip::gather(GameIo& io,const SquadView& squad){
     if(!to){disband("alone",now);return TickResult::idle;}
     // Nhận việc gom từ lúc còn đang đi: đội trưởng thấy mình trước khi mình tới nơi và chỉ mời lại sau social_retry_ms. Bỏ lời mời đó thì tới nơi mình
     // lại tự lập đội khác.
-    if(!ports_.squad->gather({to->map,to->at,1,INT_MAX,2,trip_.until,"main"})){disband("config",now);return TickResult::idle;}
+    SquadGoal goal{to->map,to->at,1,INT_MAX,2,trip_.until,"main"};
+    goal.title="Hạ trùm chính tuyến";goal.leave_server_ms=clock_.at(trip_.until);
+    if(!ports_.squad->gather(goal)){disband("config",now);return TickResult::idle;}
     if(role.number(12)!=to->map||apart(place(role),to->at)>float(config_->integer("arrival_tolerance"))){
         bool ok=false;const auto r=walk(io,{to->map,to->at,0,"main-party meet"},ok);
         if(!ok)disband("alone",now);   // không tới được chỗ hẹn
         return r;
     }
     (void)ports_.squad->tick(io);
+    if(const auto note=ports_.squad->status().reason;!note.empty())reason_+=" Tổ đội: "+note+".";
     return TickResult::working;
 }
 

@@ -3,6 +3,7 @@
 // nhường đội trưởng, đi giúp, tan đội. Không phải contract: chỉ main_quest.cpp dùng. Trả và nhận nhiệm vụ vẫn do chính tuyến làm.
 #include "contract/boss_party.hpp"
 #include "contract/quest.hpp"
+#include "meeting_spot.hpp"
 #include "too_strong.hpp"
 #include <ktmcore/gameplay/motion.hpp>
 #include <functional>
@@ -48,6 +49,7 @@ public:
     std::optional<TickResult> step(GameIo& io,const MyQuest& quest,bool on);
     // Mọi kết luận về trận nằm ở đây, vì lúc chết hoạt động không được tick.
     void observe(const ktmcore::session::WorldEvent& ev,const GameIo& io,const MyQuest& quest);
+    void heart(const ktmcore::serialization::Frame& frame,std::uint64_t now){clock_.observe(frame,now);}   // mọi gói, kể cả ngoài chuyến
     void interrupted();
     [[nodiscard]] const std::string& reason()const{return reason_;}
     // Phần thêm vào câu "Để lại ..." khi đang chờ giờ hẹn; rỗng khi không gọi đội.
@@ -156,6 +158,7 @@ private:
     bool leaving_=false;
     std::uint64_t skip_slot_=never;
     std::string reason_;
+    ServerClock clock_;
     mutable std::uint64_t now_=0;
     std::map<int,TeamLoss> losses_;   // nhớ qua lần khởi động lại (KiemTheMobile#363)
     // Nhớ trong phiên.
