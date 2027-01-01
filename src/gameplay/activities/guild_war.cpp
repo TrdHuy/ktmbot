@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <sstream>
 
 namespace ktmbot::gameplay::activities {
@@ -53,13 +54,13 @@ class GuildWar final : public Activity {
     // ----- Trận này -----
     Session now_;
     std::set<int> lost_;                         // đất đã tuyên chiến mà không chiếm được
-    std::set<int> owned_;
+    std::set<int> owned_, held_;                 // đất của bang mình; đất bang khác đang giữ
     std::string own_name_;
     std::uint64_t asked_at_ = 0, ask_at_ = 0, pillars_at_ = 0, outside_since_ = 0;
     bool owners_known_ = false;
     std::vector<GuildWarPillar> pillars_;
     std::optional<GuildWarTarget> target_;
-    int tries_ = 0, award_tries_ = 0, lost_ways_ = 0, pick_ = 0;
+    int tries_ = 0, award_tries_ = 0, lost_ways_ = 0, pick_ = 0, rivals_ = 0;
     std::vector<int> order_;                     // đất bot này tới được, theo thứ tự trong file
 
     [[nodiscard]] std::uint64_t ms(const char* key) const { return std::uint64_t(config_->integer(key)); }
@@ -126,7 +127,7 @@ class GuildWar final : public Activity {
         conclude();
         now_ = {};
         now_.opened = at;
-        quit_.clear(); refusal_.clear(); owned_.clear(); own_name_.clear(); pillars_.clear(); target_.reset(); order_.clear();
+        quit_.clear(); refusal_.clear(); owned_.clear(); held_.clear(); own_name_.clear(); pillars_.clear(); target_.reset(); order_.clear();
         asked_at_ = ask_at_ = pillars_at_ = outside_since_ = next_ = 0;
         owners_known_ = false;
         tries_ = award_tries_ = lost_ways_ = pick_ = 0;
@@ -170,10 +171,12 @@ class GuildWar final : public Activity {
         owners_known_ = true;
         if (guild <= 0) return;
         owned_.clear();
+        held_.clear();
         int declared = 0;
         for (const auto& v : rows) {
             const auto* row = std::get_if<Object>(&v.data);
-            if (!row || number(*row, 1) != guild) continue;
+            if (!row) continue;
+            if (number(*row, 1) != guild) { if (number(*row, 1) > 0 && number(*row, 5) != 3) held_.insert(int(number(*row, 3))); continue; }
             const std::string mark = "Tuyên Chiến :";
             const auto name = words(*row, 2);
             if (number(*row, 5) != 3) { owned_.insert(int(number(*row, 3))); own_name_ = guild_war_plain(name); }   // 3: liền kề hoặc đang tuyên chiến
@@ -181,7 +184,7 @@ class GuildWar final : public Activity {
         }
         if (now_.land || phase(io.now_ms) == P::none) return;
         if (declared && find(declared)) return set_land(declared, "board");
-        const auto open = reachable(io, guild_war_neighbours(*def_, owned_, now_.opened / ServerTrip::kDayMs));
+        const auto open = reachable(io, guild_war_neighbours(*def_, owned_, held_, now_.opened / ServerTrip::kDayMs + guild));
         if (!open.empty()) set_land(open.front(), "near");
     }
     void see_pillars(const List& rows, const GameIo& io) {
@@ -282,15 +285,19 @@ class GuildWar final : public Activity {
         if (!trip_.pending()) if (const auto r = reach(io, c->map, c->at, kStandRange, "guild_war declare")) return *r;
         if (p != P::declare) { reason_ = "đứng chờ giờ tuyên chiến"; return TickResult::idle; }
         if (io.now_ms < next_) return TickResult::working;
-        std::set<int> offered;
-        for (const int map : order_) if (trip_.offers(map)) offered.insert(map);
-        if (!offered.empty() && !trip_.offers(kLater)) pick_ = guild_war_choice(order_, offered, lost_);   // hộp xác nhận cũng có đất đó, kèm "quay lại sau"
+        if (!trip_.pending() && trip_.server_ms(io.now_ms) < now_.opened + guild_war_turn(role(io, 6))) { reason_ = "chờ tới lượt bang mình tuyên chiến"; return TickResult::idle; }
+        std::map<int, int> offered;
+        for (const int map : order_) if (trip_.offers(map)) offered[map] = guild_war_rivals(trip_.label(map)) + int(held_.contains(map));
+        if (!offered.empty() && !trip_.offers(kLater)) {   // hộp xác nhận cũng có đất đó, kèm "quay lại sau"
+            pick_ = guild_war_choice(order_, offered, lost_, role(io, 6));
+            rivals_ = pick_ ? offered.at(pick_) : 0;
+        }
         const auto got = talk(io, *c, pick_ ? pick_ : -1);
         if (got == ServerTrip::Talk::working || got == ServerTrip::Talk::unseen) return got == ServerTrip::Talk::working ? TickResult::working : TickResult::idle;
         if (got == ServerTrip::Talk::failed) { fail(trip_.broken()); return TickResult::failed; }
         const auto text = got == ServerTrip::Talk::silent ? std::string("NPC không trả lời") : guild_war_plain(trip_.text());
         if (pick_ && (has(text, "Tuyên chiến thành công") || has(text, "đã tuyên chiến với lãnh thổ này"))) {
-            std::cout << "guild_war=DECLARE map=" << pick_ << "\n" << std::flush;
+            std::cout << "guild_war=DECLARE map=" << pick_ << " rivals=" << rivals_ << "\n" << std::flush;
             set_land(pick_, "npc");
             return TickResult::working;
         }

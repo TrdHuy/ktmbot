@@ -4,11 +4,13 @@
 #include "harness.hpp"
 #include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
+#include <map>
 using namespace t;
 namespace g=ktmbot::gameplay;
 namespace a=ktmbot::gameplay::activities;
 namespace {
-constexpr int kTown=23,kFieldA=30,kFieldB=36,kOuter=86,kOuterB=87,kNpc=3406,kPillar=3424,kActor=900,kGuild=77;
+constexpr int kTown=23,kFieldA=30,kFieldB=36,kOuter=86,kOuterB=87,kNpc=3406,kPillar=3424,kActor=900,kGuild=88;   // 88: lượt đầu tiên (chia hết cho kGuildWarTurns), chọn đất trống đầu tiên trong hai đất
+
 constexpr I kSaturday=739982;   // ngày server đếm từ 1/1/0001; 30/12/2026 là 739979, thứ Tư
 constexpr I kMinute=60000,kHour=60*kMinute,kDay=24*kHour;
 struct Land final : c::GameData {
@@ -57,7 +59,7 @@ std::shared_ptr<Land> world_data(){
     d->def=def;return d;
 }
 struct Rig {
-    MockMover mover;FakeDuel duel;World w;std::shared_ptr<Land> d=world_data();std::unique_ptr<g::Activity> x;
+    int clicks_=0;MockMover mover;FakeDuel duel;World w;std::shared_ptr<Land> d=world_data();std::unique_ptr<g::Activity> x;
     explicit Rig(bool master=true,bool on=true,I guild=kGuild){
         w.schema=schema();w.receiver.context.active=true;
         w.bind(kTown,200,200,{},90,3);set(25,100);set(6,guild);set(38,master?1:0);
@@ -74,8 +76,9 @@ struct Rig {
         for(auto v=std::uint64_t(day*kDay+20*kHour+minute*kMinute);;v>>=7){if(v<128){body.push_back(std::uint8_t(v));break;}body.push_back(std::uint8_t(v|128));}
         io([&](c::GameIo& i){x->observe({23,body},{},i);return 0;});
     }
+    std::map<I,int> declared_by;   // chữ "Đã tuyên chiến:N" server ghi trên từng đất
     void dialog(std::vector<I> choices,const std::string& words="Quan Lãnh Thổ"){
-        s::Object options;for(auto ch:choices)options.push_back({int(ch),{std::string("lựa chọn")}});
+        s::Object options;for(auto ch:choices)options.push_back({int(ch),{ch>0&&ch<1000?"Đất | Đã tuyên chiến:"+std::to_string(declared_by[ch]):std::string("lựa chọn")}});
         w.message(*x,50005,"g2_c_lua_npcdialog",{{1,{I(50+I(w.sent.size()))}},{2,{I(kActor)}},{3,{words}},{4,{options}}});
     }
     void chat(int channel,const std::string& words,const std::string& from=""){
@@ -108,8 +111,10 @@ struct Rig {
         return 0;
     }
     // Bang chủ đứng ở Quan Lãnh Thổ, tuyên chiến tới câu trả lời cuối; trả về đất đã chọn.
-    I declare(){
-        (void)tick(2);owners({});(void)tick(3);dialog({-4,-1,-7});(void)tick(3);
+    I declare(std::vector<std::tuple<I,std::string,I,I>> held={}){
+        (void)tick(2);owners(std::move(held));(void)tick(3);
+        for(int i=0;i<100&&count(50004)==clicks_;++i)(void)tick();   // chờ tới lượt
+        clicks_=count(50004);(void)tick(2);dialog({-4,-1,-7});(void)tick(3);
         check(last_choice()==-4,"bấm Tuyên chiến");
         dialog({7,1});(void)tick(3);const auto land=last_choice();
         dialog({land,1000},"Bạn có chắc?");(void)tick(3);check(last_choice()==land,"xác nhận");
@@ -134,7 +139,7 @@ void when(){
     Rig old;old.d->def.reset();old.make(true);old.clock(1);(void)old.tick(3);check(old.resting()&&old.w.sent.empty(),"dữ liệu không có thì không có hoạt động");
 }
 void declares(){
-    Rig r;check(r.declare()==1,"chọn đất đầu tiên trong file");
+    Rig r;check(r.declare()==1,"hai đất cùng trống: theo mã bang");
     (void)r.tick(3);check(r.going()==kFieldA,"rồi tới map đánh");
     const auto clicks=r.count(50004);r.place(kFieldA,100,100);(void)r.tick(5);
     check(r.count(50004)==clicks&&r.duel.goals.empty()&&!r.unfinished(),"tới nơi thì chờ, không tuyên chiến lại, chưa đánh");
@@ -215,12 +220,20 @@ void award(){
     check(lost.x->memory().ends_with(" 1 1 ."),"chỉ giữ được đất cũ thì đất tuyên chiến vẫn là thua");
 }
 void rivals(){
-    // Hai bot hai bang, cùng dữ liệu: cùng chọn một đất, cùng nhắm trụ đó, mỗi bên đánh theo phe của mình.
-    Rig one,two(true,true,kGuild+1);
-    check(one.declare()==two.declare(),"cùng chọn một đất");
-    one.fight();two.fight();
-    check(one.duel.open&&two.duel.open&&one.duel.goals.back().map==two.duel.goals.back().map&&one.duel.goals.back().hold.x==two.duel.goals.back().hold.x,"gặp nhau ở cùng một trụ");
-    one.clock(56);two.clock(56);(void)one.tick(2);(void)two.tick(2);check(!one.duel.open&&!two.duel.open,"hết trận thì thôi");
+    // Hai bang bot, cùng dữ liệu: bang sau tới lượt thì thấy số của bang trước, mỗi bang một đất.
+    Rig one;const auto first=one.declare();
+    for(I guild:{kGuild+1,kGuild+2,kGuild+4}){
+        Rig two(true,true,guild);two.declared_by[first]=1;
+        (void)two.tick(2);two.owners({});(void)two.tick(3);check(two.count(50004)==0&&two.reason()=="chờ tới lượt bang mình tuyên chiến","chưa tới lượt thì chưa hỏi");
+        check(two.declare()!=first,"hai bang chọn hai đất khác nhau");
+    }
+    Rig owned;check(owned.declare({{kGuild+5,"Bang Khác",1,2}})==7,"đất bang khác đang giữ cũng không còn trống");
+    // Hết đất trống: gặp nhau ở cùng một đất, cùng nhắm một trụ, mỗi bên đánh theo phe của mình.
+    Rig three(true,true,kGuild+2);three.declared_by={{1,1},{7,1}};
+    check(three.declare()==first,"hết đất trống thì tới đất đã có bang");
+    one.fight();three.fight();
+    check(one.duel.open&&three.duel.open&&one.duel.goals.back().map==three.duel.goals.back().map&&one.duel.goals.back().hold.x==three.duel.goals.back().hold.x,"gặp nhau ở cùng một trụ");
+    one.clock(56);three.clock(56);(void)one.tick(2);(void)three.tick(2);check(!one.duel.open&&!three.duel.open,"hết trận thì thôi");
 }
 void switched_off(){
     Rig r(false);r.clock(2);r.declared("Vân Trung Trấn");r.fight();check(r.duel.open,"đang đánh");

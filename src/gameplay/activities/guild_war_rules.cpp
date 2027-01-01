@@ -1,6 +1,7 @@
 // Hàm thuần của Tranh đoạt lãnh thổ (KiemTheMobile#398, AGENTS.md mục cùng tên).
 #include "contract/guild_war.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
 
@@ -39,22 +40,35 @@ int guild_war_declared(const contracts::GuildWarDef& def, const std::string& tex
     for (const auto& land : def.lands) if (land.name == name) return land.map;
     return 0;
 }
-int guild_war_choice(const std::vector<int>& order, const std::set<int>& offered, const std::set<int>& lost) {
-    int first = 0;
-    for (const int map : order) {
-        if (!offered.contains(map)) continue;
-        if (!lost.contains(map)) return map;
-        if (!first) first = map;
-    }
-    return first;
+int guild_war_rivals(const std::string& option) {
+    const std::string mark = "Đã tuyên chiến:";
+    const auto from = option.find(mark);
+    int n = 0;
+    if (from != std::string::npos) (void)std::from_chars(option.data() + from + mark.size(), option.data() + option.size(), n);
+    return std::max(n, 0);
 }
-std::vector<int> guild_war_neighbours(const contracts::GuildWarDef& def, const std::set<int>& owned, std::int64_t day) {
+std::int64_t guild_war_turn(std::int64_t guild) { return guild > 0 ? guild % kGuildWarTurns * kGuildWarTurnMs : 0; }
+int guild_war_choice(const std::vector<int>& order, const std::map<int, int>& offered, const std::set<int>& lost, std::int64_t guild) {
+    std::vector<int> open, best;
+    for (const bool again : {false, true}) {
+        for (const int map : order) if (offered.contains(map) && (again || !lost.contains(map))) open.push_back(map);
+        if (!open.empty()) break;
+    }
+    int least = std::numeric_limits<int>::max();
+    for (const int map : open) least = std::min(least, offered.at(map));
+    for (const int map : open) if (offered.at(map) == least) best.push_back(map);
+    return best.empty() ? 0 : best[std::size_t(std::max<std::int64_t>(guild, 0)) % best.size()];
+}
+std::vector<int> guild_war_neighbours(const contracts::GuildWarDef& def, const std::set<int>& owned, const std::set<int>& held, std::int64_t turn) {
     std::set<int> reach;
     for (const auto& land : def.lands)
         if (const auto it = def.near.find(land.map); !land.village() && owned.contains(land.map) && it != def.near.end()) reach.insert(it->second.begin(), it->second.end());
     std::vector<int> out;
-    for (const auto& land : def.lands) if (reach.contains(land.map) && !owned.contains(land.map)) out.push_back(land.map);
-    if (!out.empty()) std::rotate(out.begin(), out.begin() + std::ptrdiff_t(day % std::int64_t(out.size())), out.end());
+    for (const bool taken : {false, true}) {
+        const auto first = std::ptrdiff_t(out.size());
+        for (const auto& land : def.lands) if (reach.contains(land.map) && !owned.contains(land.map) && held.contains(land.map) == taken) out.push_back(land.map);
+        if (const auto n = std::ptrdiff_t(out.size()) - first; n > 0) std::rotate(out.begin() + first, out.begin() + first + std::ptrdiff_t(turn % n), out.end());
+    }
     return out;
 }
 std::optional<GuildWarTarget> guild_war_target(const std::vector<GuildWarPillar>& pillars, contracts::Point me, bool last) {

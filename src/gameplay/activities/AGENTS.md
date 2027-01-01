@@ -914,7 +914,7 @@ Bot **không** lập bang, không xin vào bang ở đây; việc vào bang do `
 
 ### Log
 
-`guild_war=OPEN at= by=schedule|server`, `guild_war=DECLARE map=`, `guild_war=REFUSED text=`, `guild_war=LAND map= by=chat|board|near`, `guild_war=ENTER map=`, `guild_war=TARGET x= y= hold= mine= of=`,
+`guild_war=OPEN at= by=schedule|server`, `guild_war=DECLARE map= rivals=`, `guild_war=REFUSED text=`, `guild_war=LAND map= by=chat|board|near`, `guild_war=ENTER map=`, `guild_war=TARGET x= y= hold= mine= of=`,
 `guild_war=DOWN count=`, `guild_war=AWARD text=`, `guild_war=END map= won= entered= downs=`, `guild_war=SKIP reason=` (khi lý do đổi).
 
 ### Tiêu chí xong
