@@ -548,7 +548,9 @@ Hết lượt: thôi tới tuần sau. NPC không mời nhận mà không ghi s�
   - Có hoạt động đang bật còn cho món đó hôm nay: giữ nhiệm vụ, `ready` sai để hoạt động đó làm. Lý do dạng "chờ Hải Tặc cho món 489, có 4/10".
   - Không có, hoặc hoạt động đó hết lượt hôm nay: hủy. Vừa vào game, chưa có giờ máy chủ thì chưa kết luận.
   - Chờ `kFirmPatienceMs` theo giờ máy chủ mà túi không thêm món nào: hủy.
-- **Nhận món từ NPC** (`get_item`): mở hội thoại NPC, server tự đưa món. Hai lần mở mà tiến độ không tăng: hủy. Nhiệm vụ nối sau nó đòi đúng món vừa nhận, nên trả được ngay.
+- **Phải giao trong Tống Kim** (`firm_battle_delivery`): hủy, kể cả khi đã có đủ món, không thử giao trong thành. Nay là nhiệm vụ giao thư 8017. Server
+  đổi luật này ở Extension #36, GameServer #69. PR sau (KiemTheMobile#466) sẽ cho bot vào trận để giao thật.
+- **Nhận món từ NPC** (`get_item`): mở hội thoại NPC lần nữa, server tự đưa món. Hai lần mở mà tiến độ không tăng: hủy.
 - **Hái** (`collect`): giao `Gatherer`. Con canh là quái không thường trên map đó có tầm tới điểm hái (`firm_guards`).
   - `firm_gather` là `cancel`: hủy, không đi. `measure`: đi đánh một con để có số đo rồi xét lại.
   - Có con canh còn sống ở gần thì ngừng hái, hạ nó (`HuntGoal::special`), rồi hái tiếp. Mỗi lần có số đo mới đều xét lại.
