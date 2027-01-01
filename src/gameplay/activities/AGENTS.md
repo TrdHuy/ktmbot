@@ -689,9 +689,14 @@ Hoạt động id `emperor_tomb`, mặc định bật (`activity_emperor_tomb`),
 **Server làm gì** (`GameEvents/EmperorTomb/`, `KT_GameEvents/EmperorTomb.xml`, `KT_Activity/Activity.xml` mã 400 mở, 402 đóng; số chỉ để đối chiếu, bot đọc `GameData::emperor_tomb()`):
 
 - Mở 18:00 tới 16:00 hôm sau. Cấp 100. Mỗi chu kỳ được ở trong 2 giờ, đồng hồ chỉ chạy khi đang ở trong. Hết giờ thì server đưa về điểm về thành.
-- NPC ở thành đưa vào tầng một, không tốn gì. Tầng hai, ba tốn Dạ Minh Châu: bot không đi, không tới cổng sang tầng.
-- Tầng một có 40 quái, mỗi con khoảng 871.000 máu, 40 giây hồi sinh, đều tự đánh người. Trùm nhỏ ra ngẫu nhiên ở một trong hai chỗ, trùm lớn ra lúc 9:00.
-- Chỗ vào có khu an toàn, Xa Phu và tiệm thuốc. Chết thì hồi sinh ở đó với đầy máu.
+- NPC ở thành đưa vào tầng một, không tốn gì. Lên tầng hai, ba bằng cách bước vào cổng (`gates`) ở tầng dưới, tốn Dạ Minh Châu (vật phẩm 796): 1 viên, rồi thêm 2 viên, nhân hệ số theo tổng tài phú
+  (`emperor_tomb_pearls`). Thiếu thì server chỉ báo, không đưa đi, và phải bước ra rồi bước vào lại cổng mới xét lại.
+- Tiền châu của mỗi tầng trả một lần mỗi **ngày theo lịch** (`GetValueOfDailyRecore`, so `DayOfYear`), không theo chu kỳ 18:00. Qua nửa đêm phải trả lại, kể cả khi đi **xuống** tầng hai từ tầng ba. Xuống
+  tầng một không bao giờ tốn.
+- Tầng một có 40 quái, tầng hai và ba mỗi tầng 100, mỗi con khoảng 871.000 máu, 40 giây hồi sinh, đều tự đánh người. Trùm nhỏ ra ngẫu nhiên ở một trong các chỗ của nó, trùm lớn ra lúc 9:00. Trùm đuổi trong
+  600 quanh chỗ của nó rồi quay về.
+- Tầng hai bị các chỗ trùm chia thành bốn góc, mỗi góc 25 quái: cổng lên tầng ba nằm ở góc khác với cổng từ tầng một. Trùm nhỏ của tầng ba có mã 32428 không có trong danh mục quái, nên server không tạo được.
+- Chỗ vào ở tầng một có khu an toàn, Xa Phu và tiệm thuốc. Tầng trên không có cả ba. Chết ở tầng nào cũng hồi sinh ở tầng một với đầy máu.
 - Người chơi đánh nhau tự do ngoài khu an toàn. Bot không đánh trả.
 - Vào rồi mà tài phú đổi bậc (đổi trang bị) thì server đuổi ra, và đuổi tiếp mỗi lần vào lại trong ngày. Vì vậy ở trong thì không thay đồ.
 
@@ -701,7 +706,7 @@ Hoạt động id `emperor_tomb`, mặc định bật (`activity_emperor_tomb`),
 
 1. Có `GameData::emperor_tomb()`; đã có giờ máy chủ; đủ cấp; không ở trong đội.
 2. Đang trong `emperor_tomb_cycle`; giờ của mình (`emperor_tomb_left`) và giờ tới lúc đóng đều còn ít nhất `kTombMinStayMs`.
-3. `emperor_tomb_fit` với `Hunter::boss_rate`, hoặc số đã nhớ, và `hunt_max_kill_ms`. Chưa đo thì không đi. Không lấy số lúc train.
+3. `emperor_tomb_fit` của tầng đầu với `Hunter::boss_rate`, hoặc số đã nhớ, và `hunt_max_kill_ms`. Chưa đo thì không đi. Không lấy số lúc train.
 4. Chu kỳ này chưa bị NPC từ chối, chưa bị server đuổi ra sớm, và chưa thua; hoặc thua rồi mà `Hunter::power_mark` đã khác lúc thua.
 5. Không thiếu bình, thức ăn, không còn điểm chưa cộng (`PowerState::lacking`).
 
@@ -712,47 +717,73 @@ Không có giờ hẹn: `meeting` luôn sai. Tắt thì `ready`, `busy` sai, tr�
 - Tới NPC gần nhất theo số lần đổi map, chọn `selections`. Đổi map do server đưa: trả lời 162 như Bí Cảnh.
 - `HuntGoal` với `special = true` (quái ở đây là loại 5), `areas` là `emperor_tomb_spots`, bỏ mọi chỗ trong tầm đuổi của trùm cộng `kTombBossGap`. Có hai mã quái: hạ xong một con, hoặc không còn
   thấy con nào của mã đang đánh, thì xét lại mã của con gần nhất.
-- **Trùm:** không bao giờ là mục tiêu. Thấy trùm còn sống mà mình ở trong tầm đuổi của nó thì thôi đánh, chạy về khu an toàn, 10 giây không còn trùm nào với tới thì đánh tiếp ở chỗ xa nó.
+  Chỉ đánh trong bãi của mình (`emperor_tomb_field`, không đi qua vòng của chỗ trùm nào); bãi trống thì mới lấy cả chỗ phải đi qua chỗ trùm có thể ra, không bao giờ qua trùm đang thấy.
+- **Trùm:** không bao giờ là mục tiêu. Thấy trùm còn sống mà mình ở trong tầm đuổi của nó thì thôi đánh. Ở tầng một: chạy về khu an toàn, 10 giây không còn trùm nào với tới thì đánh tiếp ở chỗ xa nó. Ở tầng
+  trên: đi theo `emperor_tomb_refuge` tới chỗ gần nhất ngoài tầm đuổi cộng `kTombBossGap` của mọi trùm đang thấy, tới nơi thì đánh tiếp ở chỗ xa nó. Trùm dời chỗ thì tính lại đường.
 - **Quá sức:** đang đánh mà số đo mới (`boss_rate`) cho thấy một con lâu hơn `hunt_max_kill_ms` cộng `hunt_kill_slack_percent` là thua.
-- **Chết** là thua: hồi sinh tại chỗ (50011, lựa chọn 1), rồi đi ra. `revive` tắt thì nằm chờ. Thua thì nhớ `power_mark` và chu kỳ.
-- **Tự đi ra** bằng NPC `exit` ở khu an toàn khi: còn `kTombOutMs`; thua; công tắc tắt; hoạt động khác có hẹn (`set_active(false)`); thiếu bình hoặc thức ăn. Hai lý do sau thì quay lại được khi
+- **Chết** là thua: hồi sinh (50011, lựa chọn 1) ở khu an toàn tầng một, rồi đi ra. `revive` tắt thì nằm chờ. Thua thì nhớ `power_mark` và chu kỳ.
+- **Tự đi ra** bằng NPC `exit` ở khu an toàn tầng một khi: còn `kTombOutMs`; thua; công tắc tắt; hoạt động khác có hẹn (`set_active(false)`); thiếu bình hoặc thức ăn. Hai lý do sau thì quay lại được khi
   hết vướng, vì ở ngoài đồng hồ không chạy. `lacking` phải kéo dài 30 giây mới tính: vừa lên cấp là còn điểm chưa cộng vài giây.
 - `Hunter` không nhận chỗ nào suốt 2 phút thì cũng đi ra, và thôi tới chu kỳ sau.
 - Ở trong thì không đi mua, không cho Outfitter lượt. `status().busy` đúng từ lúc bấm NPC tới lúc đã ra ngoài.
 - Server đưa ra khi giờ đã hết: xong chu kỳ, làm việc khác. Đưa ra khi còn hơn `kTombOutMs`: thôi tới chu kỳ sau.
 
+### Lên tầng (owner chọn 01/01/2027)
+
+Owner chọn: đủ châu và dọn tầng đang đứng nhanh thì lên tầng hai, rồi tầng ba. Xét trong lúc đánh, 5 giây một lần; `emperor_tomb_stay` rỗng thì lên.
+
+1. **Dọn nhanh** (`emperor_tomb_fast`): trong 3 lượt hồi sinh gần nhất, hạ ít nhất 3 lần số con của nhóm đông nhất tầng đó (`emperor_tomb_pack`, bán kính là tầm đuổi của quái). Nhịp đó thì nhóm nào cũng
+   hết trước khi con đầu sống lại, bot phải chờ hoặc sang nhóm khác. Đếm theo giờ thật nên đã tính cả lúc đi lại, uống thuốc, tránh trùm. Theo số ngày 01/01/2027: tầng một nhóm 5 con, tức 15 con trong 2 phút;
+   tầng hai nhóm 7 con, tức 21 con trong 2 phút. Đạt một lần thì tính là nhanh cho tới khi rời tầng.
+2. **Đủ châu** trong túi cho riêng tầng kế. Không mua, không vứt, không bán châu. Đã trả cho tầng đó trong ngày thì không cần.
+3. Quái thường của tầng kế vừa sức (`emperor_tomb_fit`). Chuyến này chưa thua: thua là đi ra, không xét nữa.
+4. **Đủ giờ**: đi tới cổng xong còn ít nhất `kTombMinStayMs`, tính theo giờ của mình, giờ đóng, và nửa đêm nếu đang xét vào tầng mà cổng xuống sẽ lại đòi châu.
+5. **Có đường** tới cổng: `emperor_tomb_road` với trùm đang thấy là tường, chỗ trùm có thể ra là nơi nên tránh. Nhiều cổng thì lấy đường ngắn nhất. Đang đi mà trùm hiện ra thì tính lại, hết đường thì quay lại đánh.
+
+Tới cổng mà 10 giây server không đưa đi thì thôi lên tầng trong chuyến này. Lên được thì nhớ tầng đã trả và ngày trả: vào lại trong ngày thì lên lại không tốn, vẫn phải dọn nhanh tầng dưới trước.
+
+**Ra từ tầng trên:**
+
+- Hết 2 giờ server cho, hoặc tới giờ đóng: ở lại đánh tới khi server đưa về điểm về thành. Đường về tầng một đi qua nhiều chỗ trùm, còn bị server đưa ra thì không mất gì.
+- Hết `emperor_tomb_minutes`, có hẹn, thiếu bình, công tắc tắt, quái quá sức: đi bộ xuống từng tầng qua cổng rồi ra bằng NPC. `emperor_tomb_minutes` trừ sẵn thời gian đã đi lên.
+- Còn `kTombDownMs` tới nửa đêm mà cổng xuống sẽ lại đòi châu (tầng ba): xuống tầng hai trước, đánh tiếp ở đó.
+- Cổng xuống đòi châu mà không đủ, hoặc trùm chặn hết đường: đứng chờ, nói lý do. Trùm đi thì đi tiếp, hết giờ thì server đưa ra.
+
 ### Thời gian còn lại
 
 Server gửi bảng 50061 (`TIME|<giây>`) lúc mình vào. Nó gửi cùng bảng đó cho **mọi người trong map** mỗi khi có ai vào, với giờ của người vừa vào. Trước bảng của
-riêng mình, server gửi cho riêng mình gói 50063. Vì vậy bot chỉ tin bảng đến ngay sau 50063, còn lại tự đếm. `memory()` giữ: chu kỳ, đã dùng bao lâu (làm tròn lên phút), bị từ chối, sức đo gần nhất, `power_mark` lúc thua. Có số phiên bản ở đầu.
+riêng mình, server gửi cho riêng mình gói 50063. Vì vậy bot chỉ tin bảng đến ngay sau 50063, còn lại tự đếm. `memory()` giữ: chu kỳ, đã dùng bao lâu (làm tròn lên phút), bị từ chối, sức đo gần nhất, `power_mark` lúc thua, ngày và các tầng đã trả châu. Có số phiên bản ở đầu (2; đọc được cả 1).
 
 ### Log
 
 `emperor_tomb=SEEK map= left=`, `emperor_tomb=ENTER left= rate= hp=`, `emperor_tomb=TIME left= from=board`, `emperor_tomb=BOSS monster= distance=`, `emperor_tomb=DOWN`, `emperor_tomb=LOSE why=dead|slow rate=`,
 `emperor_tomb=OUT reason=` (bắt đầu đi ra), `emperor_tomb=END minutes= exp= kills= left= reason=`, `emperor_tomb=REFUSED text=`, `emperor_tomb=SKIP reason=` (khi lý do đổi), `emperor_tomb=WAIT reason=` (ở trong mà
-đứng yên). `left` tính bằng phút. `exp` để so với một giờ train của cùng bot.
+đứng yên). Lên xuống tầng: `emperor_tomb=STAY floor= reason=` (vì sao chưa lên, khi lý do đổi), `emperor_tomb=CLIMB floor= pearls= have= road=` (bắt đầu đi tới cổng, `road` tính bằng giây),
+`emperor_tomb=DOWN-FLOOR floor= reason=`, `emperor_tomb=FLOOR floor= left=` (đã sang tầng). `floor` đếm từ 1. `left` tính bằng phút. `exp` để so với một giờ train của cùng bot.
 
 ### Chỗ khác có phần của nó
 
-- `load_emperor_tomb` ở `libs/gametypes`. NPC trong tầng nằm ở `EmperorTomb.xml`, không ở `npcs.xml` của map, nên script của chúng đọc riêng để có `exit`: đích đầu tiên cũng có NPC vào, không có
-  thì đích đầu tiên. Không đọc được NPC vào hoặc NPC ra thì coi như server không có Tần Lăng.
+- `load_emperor_tomb` ở `libs/gametypes` đọc mọi tầng và cổng giữa các tầng. NPC trong tầng nằm ở `EmperorTomb.xml`, không ở `npcs.xml` của map, nên script của chúng đọc riêng để có `exit`: đích
+  đầu tiên cũng có NPC vào, không có thì đích đầu tiên. Không đọc được NPC vào hoặc NPC ra thì coi như server không có Tần Lăng.
 - `Hunter::boss_rate` đo cả quái loại 3 tới 5 của mục tiêu có `areas` (`combat/AGENTS.md`, "Đánh trong phụ bản").
 - Bộ não: xem `gameplay/AGENTS.md`, mục cùng tên.
 
 ### Test
 
 `tests/emperor_tomb_criteria_test.cpp` (hàm thuần), `tests/emperor_tomb_test.cpp` (cổng giả), `libs/gametypes` `gamedata_travel` (config thu nhỏ) và `gamedata_emperor_tomb_real_config` (config
-server thật: đủ số, có NPC vào, có lối ra, mọi chỗ đánh đi bộ tới được từ chỗ vào mà đường ngắn nhất không qua tầm của trùm). Phải giữ:
+server thật: đủ số, có NPC vào, có lối ra, mọi chỗ đánh ở tầng một đi bộ tới được từ chỗ vào mà đường ngắn nhất không qua tầm của trùm), `tests/emperor_tomb_road_real_config_test.cpp` (map thật: tầng nào cũng có bãi đánh được, có đường lên, đường xuống). Phải giữ:
 
 - Tắt thì không gửi gói nào và không giữ gì; chưa đo sức thì không đi, có lý do.
 - Vào, đánh, hết giờ thì ra bằng NPC; bảng của người khác vào sau không làm đổi giờ của mình.
 - Chết: hồi sinh đúng một lần, đi ra, không vào lại kể cả sau khi khởi động lại; `power_mark` đổi hoặc sang chu kỳ thì vào.
 - Thấy trùm thì chạy, không bao giờ giao trùm cho Hunter.
+- Lên tầng: đủ châu và dọn nhanh mới lên; thiếu châu, chậm, thiếu giờ, không có đường thì ở lại và nói lý do. Vào lại trong ngày không tốn thêm, kể cả sau khi khởi động lại; qua nửa đêm thì tính lại.
+- Ở tầng trên: tránh trùm bằng đường đi được, ra qua cổng xuống rồi NPC, chết thì ra từ tầng một, hết giờ thì để server đưa ra.
 - Có hẹn thì ra; hết hẹn thì vào lại với phần giờ còn lại.
 
 ### Để sau
 
-Tầng hai, ba; trùm; đổi Hòa Thị Bích; đi theo đội; nhiều bot chia nhau chỗ đánh.
+Đánh trùm; làm hoặc mua Dạ Minh Châu; đổi Hòa Thị Bích; đi theo đội; nhiều bot chia nhau chỗ đánh.
 
 ## Vượt ải gia tộc (contract KiemTheMobile#395)
 
@@ -767,7 +798,8 @@ Tầng hai, ba; trùm; đổi Hòa Thị Bích; đi theo đội; nhiều bot chi
 - Chết thì sống lại ở cửa vào, đầy máu, không mất gì. Muốn có kinh nghiệm phải còn sống trong 2.000 đơn vị quanh trùm lúc nó chết và ở cùng đội.
 - Từ cấp 100 mỗi trùm cho 1 kinh nghiệm (`MonsterDeadHelper.cs:323-335`).
 - **Dữ liệu cũ** (trước KiemTheMobile#460): giữa lối đi có cổng "Cửa trước" đẩy người quay lại bằng gói 161; trùm không rơi gì; lượt bị trừ trước khi vào. **Dữ liệu mới**: không còn cổng đó;
-  mỗi trùm rơi 4 Đồng Tiền Cổ riêng cho từng người; vào tới nơi mới trừ lượt. Bot chạy được với cả hai, không hỏi đang là bản nào.
+  mỗi trùm rơi riêng cho từng người 50 Đồng Tiền Cổ và 1 Lệnh Bài Gia Tộc (cao), dùng để tăng danh vọng Ải gia tộc; đủ 2 lượt một tuần là 200 đồng. Vào tới nơi mới trừ lượt.
+  Bot chạy được với cả hai, không hỏi đang là bản nào.
 
 ### Khi nào đi
 
@@ -788,7 +820,7 @@ Tầng hai, ba; trùm; đổi Hòa Thị Bích; đi theo đội; nhiều bot chi
   NPC từ chối hay im lặng: hỏng một lần, rời đội, về làm việc khác. Không ai nhường quyền bấm được.
 - **Trong phó bản:** đánh trùm theo thứ tự trong file, mọi người cùng một con. `HuntGoal` với `special = true`, `party` là số người trong map, `areas` là chỗ của đúng con đó. Hai trùm cùng một
   mã, nên một chỗ là xong khi: thấy trùm quanh chỗ đó chết; hoặc trùm đã phải ra mà mình đứng ở đó 10 giây không thấy con nào còn sống (người khác đã hạ).
-- **Nhặt đồ:** trùm chết thì tới chỗ nó chết, đứng ít nhất `kFamilyFubenLootMs` và tới khi `Looter::has_pending_drop` sai, tối đa 30 giây. Looter tự nhặt mọi món rơi cho mình, gồm Đồng Tiền Cổ.
+- **Nhặt đồ:** trùm chết thì tới chỗ nó chết, đứng ít nhất `kFamilyFubenLootMs` và tới khi `Looter::has_pending_drop` sai, tối đa 30 giây. Looter tự nhặt mọi món rơi cho mình, gồm Đồng Tiền Cổ và Lệnh Bài Gia Tộc.
 - **Bị cổng đẩy lại:** Mover đã hiểu gói 161 và tự tìm đường lại từ chỗ mới; hoạt động không làm gì thêm.
 - **Ra:** xong mọi trùm thì đi vào `exit`. Không có `exit`, hoặc đứng đó mà chưa được đưa ra, thì chờ. Server đưa ra là hết lượt, rời đội.
 - **Thua** (chủ dự án chọn ngày 1/1/2027: nghỉ tới hôm sau, mạnh hơn `family_fuben_stronger_percent` thì đi lại sớm hơn): ngã quá `revive_per_hour`, hoặc đánh một trùm lâu hơn hai lần `family_fuben_kill_ms`. Không có đường ra giữa chừng: quá lâu thì cứ đánh tiếp; ngã quá nhiều thì
@@ -820,7 +852,7 @@ NPC từ chối, tính là hẹn hỏng.
 ### Để sau
 
 - **Đổi 100 Đồng Tiền Cổ lấy thưởng ở Mã Xuyên Sơn.** Muốn đọc được từ dữ liệu phải thêm vào contract một loại dịch vụ mới (NPC đổi vật phẩm: món nộp, số lượng, món nhận, lựa chọn) và bộ đọc
-  script riêng. Trong khi mỗi tuần bot chỉ được 16 đồng, sớm nhất 7 tuần mới dùng tới. Bot giữ đồng trong túi, một ô chứa được 1.000.
+  script riêng. Mỗi tuần bot được tối đa 200 đồng, đủ đổi hai lần. Chưa làm thì bot giữ đồng trong túi, một ô chứa được 1.000.
 - Câu Hồn Ngọc gọi trùm (hơn 118 triệu máu một con); phó bản có cơ quan, hộ vệ.
 
 ## Quân doanh (contract KiemTheMobile#396)
