@@ -11,13 +11,13 @@ namespace a = ktmbot::gameplay::activities;
 using K = c::CampTaskKind;
 namespace {
 constexpr I kHour = 3600000, kDay = 24 * kHour;
-constexpr int kTown = 5, kInside = 556, kOther = 560, kNpc = 4038, kActor = 900, kBoss = 4110, kFoe = 4131, kItem = 700, kTalker = 4120, kDoctor = 3698, kWalker = 4170;
+constexpr int kTown = 5, kInside = 556, kOther = 560, kNpc = 4038, kActor = 900, kBoss = 4110, kFoe = 4131, kItem = 700, kTalker = 4120, kDoctor = 3698, kWalker = 4170, kTag = 701, kCarrier = 4133;
 constexpr std::uint64_t kMeet = 6600000;
 
 // Hai nửa map ngăn bằng tường ở x 1000; nửa phải chỉ tới được bằng cổng hiện ra sau tầng 1.
 c::CampEvent event_of(int map, std::int64_t exp) {
     c::CampEvent e;
-    e.name = "Phó bản " + std::to_string(map); e.selections = {map == kInside ? 1 : 2}; e.map = map; e.enter = {100, 100}; e.duration_ms = 5400000; e.exp = exp;
+    e.name = "Phó bản " + std::to_string(map); e.selections = {map == kInside ? 1 : 2}; e.map = map; e.enter = {100, 100}; e.duration_ms = 5400000; e.awards = {{true, 90, exp, 100, 5}, {false, 90, exp / 4, 100, 5}};
     e.leave_npc = kDoctor; e.leave_at = {200, 100}; e.leave = {101, 23};
     const auto add = [&](int id, K kind, const char* name) { c::CampTask t; t.id = id; t.kind = kind; t.name = name; return t; };
     auto herb = add(1, K::collect, "Hái thuốc"); herb.items = {{kItem, 2}}; herb.triggers = {{10, "Cây thuốc", 1000}}; herb.spots = {{300, 300}, {300, 900}, {800, 300}};
@@ -30,9 +30,18 @@ c::CampEvent event_of(int map, std::int64_t exp) {
     auto riddle = add(8, K::guess, "Đoán số"); riddle.npc = kTalker; riddle.at = {1600, 600};
     auto both = add(9, K::together, "Cùng mở"); both.triggers = {{14, "Máy", 500}, {14, "Máy", 500}}; both.spots = {{1300, 500}, {1400, 500}, {1500, 500}};
     auto altar = add(10, K::protect, "Giữ đàn"); altar.triggers = {{15, "Đàn A", 500}, {15, "Đàn B", 500}}; altar.spots = {{1300, 700}, {1500, 700}}; altar.fire = {16, "Lửa thánh", 1000};
+    auto tags = add(11, K::loot, "Quân bài"); tags.items = {{kTag, 2}}; tags.each_member = true; tags.drop = kCarrier;
+    auto seal = add(12, K::loot, "Mật lệnh"); seal.items = {{kTag, 3}}; seal.drop = kCarrier;
+    auto odds = add(13, K::unlucky, "Đoán số xui"); odds.npc = kTalker; odds.at = {500, 600}; odds.choices = 3;
     e.stages.push_back({{herb, give}, {{{900, 1000}, {1100, 1000}, false}}, {}, {{kFoe, {350, 300}, 100, 0, false}}});
     e.stages.push_back({{boss, gong, walk, order, lamp}, {}, {{{1700, 1700}, 60, 0}}, {}});
     e.stages.push_back({{riddle, both, altar}, {}, {}, {}});
+    e.stages.push_back({{tags, seal, odds}, {}, {}, {{kCarrier, {300, 300}, 100, 0, false}, {kCarrier, {700, 300}, 100, 0, false}}});
+    // Ngục: hai cửa chặn hai hành lang tới trùm ở góc dưới trái, mỗi cơ quan mở cửa bên kia.
+    auto warden = add(14, K::boss, "Cai ngục"); warden.foes = {{kBoss, {300, 1700}, 600000, 0, true}};
+    c::CampStage jail{{warden}, {}, {}, {}};
+    jail.barriers = {{"Cửa trái", {200, 1200}, 150, {200, 1000}, {20, "Cơ quan phải", 1000}, {800, 800}}, {"Cửa phải", {800, 1200}, 150, {800, 1000}, {20, "Cơ quan trái", 1000}, {200, 800}}};
+    e.stages.push_back(jail);
     return e;
 }
 struct Realm final : c::GameData {
@@ -57,9 +66,11 @@ std::shared_ptr<Realm> realm() {
         if (id == kTown) continue;
         m.width = m.height = 2000; m.cols = m.rows = 100; m.walkable.assign(100 * 100, 1);
         for (int y = 0; y < 100; ++y) m.walkable[std::size_t(50 * 100 + y)] = 0;
+        // Tường ngang ở y 1200, chừa hành lang x 100–300 và 700–900 (phó bản thử gộp mọi tầng vào một map).
+        if (id == kInside) for (int x = 0; x < 50; ++x) if (!(x >= 5 && x < 15) && !(x >= 35 && x < 45)) m.walkable[std::size_t(x * 100 + 60)] = 0;
     }
     c::MilitaryCampDef x;
-    x.min_level = 90; x.min_members = 1; x.rounds_per_week = 2; x.gate_map = kTown; x.gate_npc = kNpc; x.gate = {200, 200};
+    x.min_level = 90; x.min_members = 1; x.rounds_per_day = 2; x.main_awards = 4; x.daily_silver = 4; x.gate_map = kTown; x.gate_npc = kNpc; x.gate = {200, 200};
     x.events = {event_of(kInside, 1000), event_of(kOther, 2000)};
     d->def = x;
     return d;
@@ -77,8 +88,10 @@ struct FakeHunter final : g::Hunter {
     std::vector<g::HuntGoal> goals;
     double usual = 500, boss = 0;
     int normal = 0;
+    std::optional<g::TooStrong> strong;
     bool accept = true, cut = false;   // cut: như Hunter thật sau CUT-OFF, từ chối tới khi stop
-    bool hunt(const g::HuntGoal& x) override { if (accept && !cut) goals.push_back(x); return accept && !cut; }
+    bool hunt(const g::HuntGoal& x) override { if (accept && !cut) { goals.push_back(x); strong.reset(); } return accept && !cut; }
+    std::optional<g::TooStrong> too_strong() const override { return strong; }
     void stop() override { cut = false; }
     double usual_rate() const override { return usual; }
     double boss_rate() const override { return boss; }
@@ -167,13 +180,13 @@ struct Rig {
     void plant(I actor, int code, const std::string& name, I x, I y) {
         receiver.world.population.plants.live[actor] = std::make_shared<ktmcore::state::Entity>(s::Object{{1, {actor}}, {2, {I(code)}}, {3, {name}}, {4, {x}}, {5, {y}}});
     }
-    void bag(I count) {
+    void bag(I count, int item = kItem) {
         std::vector<s::Object> rows;
-        if (count > 0) rows.push_back({{1, {I(1)}}, {2, {I(kItem)}}, {3, {I(-1)}}, {4, {I(0)}}, {7, {I(0)}}, {9, {count}}, {11, {I(0)}}});
+        if (count > 0) rows.push_back({{1, {I(1)}}, {2, {I(item)}}, {3, {I(-1)}}, {4, {I(0)}}, {7, {I(0)}}, {9, {count}}, {11, {I(0)}}});
         check(receiver.world.goods.storage.replace(0, std::move(rows)), "túi giả");
     }
     void board(int stage, const std::vector<std::string>& tasks) {
-        s::List lines{s::Value{std::string("Tầng ") + std::to_string(stage) + "/3"}};
+        s::List lines{s::Value{std::string("Tầng ") + std::to_string(stage) + "/5"}};
         for (const auto& t : tasks) lines.push_back(s::Value{t});
         raw_board(std::move(lines));
     }
@@ -183,6 +196,8 @@ struct Rig {
         event(50061, ev);
     }
     void bar(I type) { ktmcore::session::WorldEvent ev; ev.scene.data = s::Object{{1, {type}}}; event(50042, ev); }
+    void tip(const std::string& words) { ktmcore::session::WorldEvent ev; ev.profile.tip = words; event(50002, ev); }
+    void other(I role, I x, I y) { receiver.world.character.peers[role] = std::make_shared<ktmcore::state::Entity>(s::Object{{1, {role}}, {13, {x}}, {14, {y}}}); }
     void box(I n) { ktmcore::session::WorldEvent ev; ev.profile.row = s::Object{{1, {n}}, {2, {I(1)}}}; event(50060, ev); }
     [[nodiscard]] std::string last() const { return std::string(bodies.back().begin(), bodies.back().end()); }
     // Đi theo đích của Mover tới khi bot gửi gói; trả lời đã gửi chưa.
@@ -216,6 +231,7 @@ struct Rig {
         return r;
     }
     bool ready() { return with([&](c::GameIo& io) { return act->ready(io); }); }
+    bool remembers(const std::string& saved) { return with([&](c::GameIo& io) { return act->recall(saved, io); }); }
     bool meeting() { return with([&](c::GameIo& io) { return act->meeting(io); }); }
     int count(int command) const { return int(std::count(sent.begin(), sent.end(), command)); }
     std::string reason() const { return act->status().reason; }
@@ -316,13 +332,15 @@ void enter() {
     check((r.sent.back() == 50004 || r.asked()) && r.sent.back() == 50004, "xin phó bản kế");
     r.dialog({1, 2, 3, 5}); check(r.asked() && r.last_choice() == -1, "chọn phó bản kế");
     r.go_to(kInside);
-    check(r.log.has("military_camp=ENTER event=Phó bản 556 round=1 size=5") && r.act->memory() == "1 14 100 0 1 556 1 0", "vào, đếm một lượt: " + r.act->memory());
+    check(r.log.has("military_camp=ENTER event=Phó bản 556 round=1 size=5") && r.act->memory().starts_with("2 14 0 100 1 0 556 86") && r.act->memory().ends_with(" 0"), "vào, đếm một lượt: " + r.act->memory());
     (void)r.tick(3);
     r.config(false); r.act->set_active(false);
     check(r.meeting() && r.act->status().busy, "tắt giữa lượt: chơi nốt");
     r.raw_board({s::Value{std::string("Đã hoàn thành, sắp rời phụ bản.")}}); (void)r.tick(2);
     check(r.reason() == "xong phó bản, chờ server đưa ra", "xong: chờ trong map để nhận thưởng");
     r.go_to(kTown);
+    check(r.act->memory() == "2 14 1 100 1 0 0 0 0", "đếm lượt hoàn thành của tuần, không còn phó bản dở: " + r.act->memory());
+    check(!r.with([&](c::GameIo& io) { return r.act->meeting(io); }), "xong rồi thì không quay lại");
     check(r.log.has("military_camp=END done=1") && r.squad.leaves == 1 && r.mover.walls.empty(), "server đưa ra: ghi kết quả, rời đội, thôi tránh cổng");
 }
 void refused() {
@@ -331,15 +349,105 @@ void refused() {
     r.dialog({5}, "hết lượt"); check(r.asked() && r.sent.back() == 50004, "xin phó bản kế");
     r.dialog({1, 2, 3, 5}); check(r.asked() && r.last_choice() == -1, "chọn phó bản kế");
     r.dialog({5}, "hết lượt"); (void)r.tick(2);
-    check(r.log.has("military_camp=DISBAND reason=refused") && r.act->memory() == "1 14 100 1 0 0" && r.open == 0 && r.squad.leaves == 1, "không phó bản nào nhận: hỏng một lần, tan đội");
+    check(r.log.has("military_camp=DISBAND reason=refused") && r.act->memory() == "2 14 0 100 0 1 0 0 0" && r.open == 0 && r.squad.leaves == 1, "không phó bản nào nhận: hỏng một lần, tan đội");
 }
 void restart() {
     Rig r(true, kInside);
-    check(r.meeting() && r.act->memory() == "1 14 100 0 0 0", "bật lên thấy mình ở trong: chơi tiếp, không đếm lượt");
-    Rig other;
-    check(other.with([&](c::GameIo& io) { return other.act->recall("1 14 100 0 2 556 2 560 1 1 560", io); }) && !other.ready(), "nhớ đã hết lượt và đã thua");
-    other.heart(105); check(other.ready(), "sang tuần thì đi lại");
-    check(!other.with([&](c::GameIo& io) { return other.act->recall("9 x", io); }), "trí nhớ lạ thì bỏ");
+    check(r.meeting() && r.act->memory().starts_with("2 14 0 100 0 0 556 "), "bật lên thấy mình ở trong: chơi tiếp, không đếm lượt: " + r.act->memory());
+    Rig spent;
+    check(spent.remembers("2 14 1 100 2 0 0 0 0") && !spent.ready() && spent.tick() == c::TickResult::idle && spent.reason() == "hết 2 lượt hôm nay", "nhớ đã hết lượt hôm nay: " + spent.reason());
+    spent.heart(101); check(spent.ready() && spent.act->memory() == "2 14 1 101 0 0 0 0 0", "sang ngày thì có lượt lại, số lượt hoàn thành của tuần còn nguyên");
+    spent.heart(105); check(spent.act->memory() == "2 15 0 105 0 0 0 0 0", "sang tuần thì đếm lại: " + spent.act->memory());
+    Rig lost;
+    check(lost.remembers("2 14 0 100 1 0 0 0 2 556 2500 560 2500") && !lost.ready() && lost.tick() == c::TickResult::idle && lost.reason().starts_with("đã thua"), "đã thua cả hai, chưa mạnh hơn: " + lost.reason());
+    lost.hunter.usual = 600; check(lost.ready(), "sức cả đội hơn 20%: thử lại");
+    check(!lost.remembers("9 x") && !lost.remembers("1 14 100 0 1 556 1 0"), "trí nhớ lạ hoặc bản cũ thì bỏ");
+}
+// Thua một phó bản thì xin phó bản khác.
+void change_way() {
+    Rig r;
+    check(r.remembers("2 14 0 100 1 0 0 0 1 560 2500"), "đã thua phó bản nhiều thưởng hơn");
+    (void)r.tick(2); r.team(5, true);
+    check(r.asked(), "bấm NPC"); r.dialog({1, 2, 3, 5});
+    check(r.asked() && r.last_choice() == -1, "xin phó bản còn lại");
+}
+void come_back() {
+    Rig r;
+    r.ask(); r.go_to(kOther); (void)r.tick(2);
+    r.now += 600000; r.go_to(kTown); r.resident(kActor, kNpc, 200, 200);   // server đưa ra giữa chừng, đã quá giờ hẹn
+    check(r.log.has("military_camp=END done=0") && r.squad.leaves == 0 && r.meeting() && r.ready(), "ra ngoài giữa chừng: giữ đội, quay lại ngay");
+    check(r.walk() && r.sent.back() == 50004 && r.log.has("military_camp=RETURN event=Phó bản 560"), "gặp lại NPC");
+    r.dialog({1, 2, 3, 5}); check(r.asked() && r.last_choice() == -2, "chọn đúng phó bản đang dở");
+    r.go_to(kOther);
+    check(r.log.has("ENTER event=Phó bản 560 round=0") && r.act->memory().starts_with("2 14 0 100 1 0 560 "), "vào lại: không đếm thêm lượt: " + r.act->memory());
+    r.go_to(kTown); r.resident(kActor, kNpc, 200, 200); check(r.walk(), "ra lần nữa: gặp NPC");
+    r.dialog({5}, "Phụ bản đã đóng"); (void)r.tick(2);
+    check(r.log.has("military_camp=GONE reason=refused: Phụ bản đã đóng") && !r.meeting() && r.act->memory() == "2 14 0 100 1 0 0 0 0" && r.open == 0, "NPC từ chối: thôi, không hỏi mãi: " + r.act->memory());
+    // Người vận hành bật lại khi nhân vật đang ở ngoài.
+    Rig again; again.now = kMeet + 700000; again.heart(100);
+    check(!again.ready() && again.remembers("2 14 0 100 1 0 556 8648000000 0") && again.ready() && again.meeting(), "nhớ phó bản đang dở");
+    again.squad.seen = {};
+    check(again.asked() && again.sent.back() == 50004 && again.squad.goals.empty(), "một mình cũng vào lại được, không lập đội");
+    Rig late; late.now = kMeet + 700000; late.heart(100);
+    check(late.remembers("2 14 0 100 1 0 556 8643660000 0") && !late.ready(), "phó bản sắp hết giờ thì thôi");
+}
+void loot() {
+    Rig r(true, kInside);
+    r.inside(1, 300, 400); r.bag(0);
+    r.board(4, {"Quân bài: Thẻ 0/2"});
+    r.monster(80, kFoe, 300, 420, 50); r.monster(81, kCarrier, 680, 320, 90000); (void)r.tick();
+    if (r.hunter.goals.empty()) { r.stand(600, 300); (void)r.tick(2); }
+    check(!r.hunter.goals.empty() && r.hunter.goals.back().monster == kCarrier && r.hunter.goals.back().actor == 81 && !r.hunter.goals.back().special, "chỉ hạ con rơi món");
+    r.bag(2, kTag); r.board(4, {"Quân bài: mỗi người 2 Thẻ, đã đủ 1/2 người"});
+    const auto before = r.hunter.goals.size(); (void)r.tick(2);
+    check(r.hunter.goals.size() > before, "mình đủ rồi vẫn hạ tiếp cho đồng đội");
+    r.board(4, {"Mật lệnh: cả đội Thẻ 1/3"}); (void)r.tick();
+    check(r.hunter.goals.back().monster == kCarrier, "cả đội góp chung cũng vậy");
+}
+// Một mình hạ quá 2 phút thì cả đội dồn vào một con; dồn rồi vẫn quá sức thì thua và ra.
+void focus() {
+    Rig r(true, kInside);
+    r.inside(2, 300, 400);
+    r.board(4, {"Quân bài: mỗi người 2 Thẻ, đã đủ 0/2 người"});
+    r.monster(82, kCarrier, 300, 300, 600000); r.monster(83, kCarrier, 500, 300, 300000); (void)r.tick(3);
+    check(!r.hunter.goals.empty() && r.hunter.goals.back().actor == 83 && r.hunter.goals.back().party == 2, "dồn vào con đang ít máu nhất");
+    for (int i = 0; i < 4 && !r.log.has("LOSE"); ++i) { r.hunter.strong = g::TooStrong{}; r.hunter.strong->monster = kCarrier; (void)r.tick(2); }
+    check(r.log.has("military_camp=FOCUS monster=" + std::to_string(kCarrier)) && r.log.has("military_camp=LOSE why=too-strong power=1000"), "cả đội vẫn quá sức: thua, nhớ sức đội");
+}
+void unlucky() {
+    Rig r(true, kInside);
+    r.inside(1, 500, 550); r.resident(904, kTalker, 500, 600); r.talker = 904;
+    r.board(4, {"Đoán số xui: lượt 1/3, chọn một trong các số 5, 60, 7, đã chọn 0 người"});
+    check(r.walk() && r.sent.back() == 50004, "nói chuyện với NPC");
+    r.dialog({1, 2, 3, 1000}); check(r.asked() && r.last_choice() == -2, "chọn một số");
+    const auto before = r.sent.size();
+    r.board(4, {"Đoán số xui: lượt 1/3, chọn một trong các số 5, 60, 7, đã chọn 1 người"}); (void)r.tick(8);
+    check(r.sent.size() == before && r.open == 0 && r.log.has("military_camp=PICK round=1"), "mỗi lượt chọn một lần");
+    r.board(4, {"Đoán số xui: lượt 2/3, chọn một trong các số 8, 9, 10, đã chọn 0 người"});
+    check(r.asked() && r.sent.back() == 50004, "sang lượt thì chọn lại");
+}
+void doors() {
+    Rig r(true, kInside);
+    r.inside(1, 200, 500); r.receiver.world.team.bind(9, 0);
+    r.board(5, {"Cai ngục"});
+    check(r.mover.walls.size() == 3, "tránh cửa đang đóng (và cổng tầng trước)");
+    r.plant(90, 20, "Cơ quan trái", 200, 800); r.plant(91, 20, "Cơ quan phải", 800, 800);
+    r.pressed(91, 1000);   // một mình: mở lần lượt, cơ quan của cửa thứ nhất trước
+    r.receiver.world.population.plants.live.erase(91);
+    check(r.log.has("military_camp=DOOR index=1 open=1") && r.mover.walls.size() == 2, "bấm xong: cửa thôi chặn");
+    for (int i = 0; i < 8 && r.hunter.goals.empty(); ++i) { const auto n = r.mover.goals.size(); (void)r.tick(); if (r.mover.goals.size() > n) r.stand(r.mover.goals.back().at.x, r.mover.goals.back().at.y); }
+    check(!r.hunter.goals.empty() && r.hunter.goals.back().monster == kBoss && r.count(50041) == 1, "một cửa là đủ, tới thẳng trùm");
+    r.tip("Cửa trái chưa mở."); check(r.log.has("military_camp=DOOR index=1 open=0"), "server đẩy lùi: coi lại là đóng");
+    // Hai người: mỗi người một ngả; đồng đội mở thì thôi.
+    Rig two(true, kInside, 18);
+    two.inside(2, 200, 500); two.board(5, {"Cai ngục"}); (void)two.tick();
+    check(two.mover.goals.back().at.x == 200 && two.mover.goals.back().at.y == 800, "người thứ hai sang cơ quan kia");
+    two.tip("[Tôi] đã khai mở Cơ quan phải."); (void)two.tick();
+    check(two.log.has("military_camp=DOOR index=1 open=1") && two.count(50041) == 0, "đồng đội mở rồi thì không bấm nữa");
+    // Cơ quan đã bị bấm trước khi mình vào: tới nơi không thấy.
+    Rig gone(true, kInside);
+    gone.inside(1, 800, 800); gone.board(5, {"Cai ngục"}); (void)gone.tick(8);
+    check(gone.log.has("military_camp=DOOR index=1 open=1"), "không thấy cơ quan: cửa đã mở từ trước");
 }
 void collect() {
     Rig r(true, kInside);
@@ -424,6 +532,11 @@ void together() {
     r.board(3, {"Cùng mở"});
     r.plant(47, 14, "Máy", 1500, 500); r.plant(48, 14, "Máy", 1300, 500);
     r.pressed(47, 500);   // người thứ hai theo role ID nhận máy thứ hai theo tọa độ
+    // Người chơi thật đứng sẵn ở máy của mình: sang máy còn trống.
+    Rig human(true, kInside, 18);
+    human.inside(2, 1400, 600); human.board(3, {"Cùng mở"}); human.other(17, 1500, 500);
+    human.plant(47, 14, "Máy", 1500, 500); human.plant(48, 14, "Máy", 1300, 500);
+    human.pressed(48, 500);
 }
 void protect() {
     Rig r(true, kInside);
@@ -446,7 +559,7 @@ void death_and_loss() {
         check(r.open == 0, "sống lại: đóng ý định");
     }
     r.now += 5400000 / 4; (void)r.tick();
-    check(r.log.has("military_camp=LOSE why=stuck") && r.act->memory() == "1 14 100 0 0 1 556", "kẹt quá lâu: thôi phó bản này tới tuần sau");
+    check(r.log.has("military_camp=LOSE why=stuck power=500") && r.act->memory() == "2 14 0 100 0 0 0 0 1 556 500", "kẹt quá lâu: nhớ phó bản và sức lúc thua: " + r.act->memory());
     check(r.walk() && r.sent.back() == 50004 && r.last() == "903", "ra bằng Xa Phu trong phó bản");
     r.talker = 903; r.dialog({101}); check(r.asked() && r.last_choice() == -101, "chọn về thành");
     r.dialog({23}); check(r.asked() && r.last_choice() == -23, "chọn thành");
@@ -457,7 +570,7 @@ void death_and_loss() {
 
 int main() {
     int bad = 0;
-    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"headcount", &headcount}, {"enter", &enter}, {"refused", &refused}, {"restart", &restart}, {"collect", &collect}, {"portal", &portal_and_boss},
+    for (auto [name, run] : {std::pair{"off", &switched_off}, {"conditions", &conditions}, {"headcount", &headcount}, {"enter", &enter}, {"refused", &refused}, {"restart", &restart}, {"change-way", &change_way}, {"come-back", &come_back}, {"loot", &loot}, {"focus", &focus}, {"unlucky", &unlucky}, {"doors", &doors}, {"collect", &collect}, {"portal", &portal_and_boss},
                              {"summon", &summon}, {"escort", &escort}, {"ordered", &ordered}, {"guess", &guess}, {"together", &together}, {"protect", &protect}, {"death", &death_and_loss}})
         try { run(); std::cout << "military-camp " << name << "=PASS\n"; }
         catch (const std::exception& e) { ++bad; std::cerr << "military-camp " << name << "=FAIL " << e.what() << "\n"; }
