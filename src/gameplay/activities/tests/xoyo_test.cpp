@@ -26,6 +26,8 @@ struct Valley final : c::GameData {
     const c::QuestDef* quest(int) const override { return nullptr; }
     std::vector<int> main_line() const override { return {}; }
     std::optional<c::XoyoDef> xoyo() const override { return def; }
+    std::map<int, std::vector<int>> drops;
+    std::vector<int> droppers(int item) const override { const auto it = drops.find(item); return it == drops.end() ? std::vector<int>{} : it->second; }
 };
 // Map 298 có hai dòng: cùng mã quái thường, khác chỗ đứng, khác trùm. 299, 300 mỗi map một dòng.
 std::shared_ptr<Valley> valley() {
@@ -252,6 +254,14 @@ struct Rig {
     }
 };
 
+// Món cho Thương Hội (KiemTheMobile#388): quái độ dễ, ải qua được; ngoài giờ mở vẫn tính là còn; hết lượt hoặc yếu thì không.
+void gives() {
+    auto d = valley(); d->drops = {{650, {3223}}, {649, {4000}}};
+    const auto asks = [&](Rig& r, int item) { return r.with([&](c::GameIo& io) { return r.xoyo->gives(item, io); }); };
+    { Rig r("", 13, 200, d); check(asks(r, 650) == "Tiêu Dao Cốc" && asks(r, 649).empty() && asks(r, 1).empty(), "chỉ quái độ dễ"); r.hunter.boss = 0; }
+    { Rig r("", 5, 200, d); check(!r.ready() && !asks(r, 650).empty(), "chưa tới giờ mở"); }
+    { Rig r("", -1, 200, d); r.hunter.boss = 5; r.heart(13); check(asks(r, 650).empty(), "yếu quá thì không trông vào đây"); }
+}
 void conditions() {
     { Rig r; check(r.ready() && r.meeting() && r.reason().find("chưa") == std::string::npos, "đủ điều kiện, đang giờ hẹn: đi"); }
     { Rig r("", -1); check(!r.ready(), "chưa có giờ máy chủ: không đi"); r.event(400); check(r.reason() == "chờ giờ máy chủ", "nói rõ"); }
@@ -522,7 +532,7 @@ void odd_moves() {
 
 int main() {
     std::ostringstream quiet;
-    std::vector<std::pair<const char*, void (*)()>> cases{{"conditions", conditions}, {"walking_and_gathering", walking_and_gathering},
+    std::vector<std::pair<const char*, void (*)()>> cases{{"gives", gives}, {"conditions", conditions}, {"walking_and_gathering", walking_and_gathering},
         {"entering", entering}, {"hand_over_circle", hand_over_circle}, {"five_moves", five_moves}, {"targets", targets}, {"dying", dying},
         {"losing", losing}, {"rounds", rounds}, {"odd_moves", odd_moves}};
     int bad = 0;

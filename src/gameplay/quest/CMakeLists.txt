@@ -1,5 +1,5 @@
 # Module gameplay/quest: hoạt động chính tuyến theo GameData; đi, săn, mua qua cổng Mover/Hunter/Buyer.
-add_library(ktmbot_gameplay_quest STATIC main_quest.cpp daily_quest.cpp army.cpp pirate.cpp too_strong.cpp boss_party.cpp boss_trip.cpp)
+add_library(ktmbot_gameplay_quest STATIC main_quest.cpp daily_quest.cpp army.cpp pirate.cpp firm.cpp too_strong.cpp boss_party.cpp boss_trip.cpp)
 target_compile_features(ktmbot_gameplay_quest PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_quest PUBLIC ktmcore::ktmcore OpenSSL::Crypto)
 if(BUILD_TESTING)
@@ -89,9 +89,15 @@ if(BUILD_TESTING)
   add_test(NAME module_gameplay_quest_idle COMMAND ktmbot-gameplay-quest-idle-test)
 endif()
 
-# Tiêu chí xong của contract Thương Hội (KiemTheMobile#388, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_FIRM_CRITERIA)
+# Tiêu chí xong của contract Thương Hội (KiemTheMobile#388, AGENTS.md mục cùng tên).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-quest-firm-criteria-test tests/firm_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-quest-firm-criteria-test PRIVATE ktmbot_gameplay_quest)
   add_test(NAME module_gameplay_quest_firm_criteria COMMAND ktmbot-gameplay-quest-firm-criteria-test)
+  add_executable(ktmbot-gameplay-quest-firm-test tests/firm_test.cpp)
+  target_link_libraries(ktmbot-gameplay-quest-firm-test PRIVATE ktmbot_gameplay_quest)
+  target_compile_definitions(ktmbot-gameplay-quest-firm-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_quest_firm COMMAND ktmbot-gameplay-quest-firm-test)
 endif()

@@ -51,7 +51,8 @@ namespace ktmbot::contracts {
 // 31: Tần Lăng (activity_emperor_tomb, emperor_tomb_minutes; emperor_tomb xuống cuối activity_order; KiemTheMobile#397).
 // 32: Vượt ải gia tộc (activity_family_fuben, family_fuben_*, activity_order có thêm family_fuben), family_mode có thêm found, family_member (KiemTheMobile#395).
 // 33: Thương Hội (activity_firm; KiemTheMobile#388).
-inline constexpr int kBehaviorSchemaVersion = 33;
+// 34: Quân doanh (activity_military_camp, military_camp_party_*; KiemTheMobile#396).
+inline constexpr int kBehaviorSchemaVersion = 34;
 
 enum class BehaviorType : std::uint8_t {
     boolean,   // JSON true/false

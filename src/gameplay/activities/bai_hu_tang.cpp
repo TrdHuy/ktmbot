@@ -106,14 +106,15 @@ class BaiHuTang final : public Activity {
     }
 
     // Vì sao chưa đi được; rỗng là đi được (AGENTS.md, "Khi nào đi"). Không gồm giờ báo danh.
-    [[nodiscard]] std::string blocked(const GameIo& io) const {
+    // today: chỉ xét hôm nay còn đi được nữa không.
+    [[nodiscard]] std::string blocked(const GameIo& io, bool today = false) const {
         if (failed_) return reason_;
         if (!config_ || !io.view.server_state) return "chưa nhận config hành vi hoặc trạng thái server";
         if (!bad_data_.empty()) return bad_data_;
         if (day_ < 0) return "chờ giờ máy chủ";
         const auto* d = door(io);
         if (!d || !guard(*d)) return "không có cửa cho cấp " + std::to_string(ServerTrip::role(io, 5));
-        if (io.view.server_state->team.id() >= 0 && !ports_.squad.view(io).in_team) return "đang ở đội khác";
+        if (!today && io.view.server_state->team.id() >= 0 && !ports_.squad.view(io).in_team) return "đang ở đội khác";
         if (entered_) return "hôm nay đã đi rồi";
         if (!bai_hu_may_retry(lost_, {rate(), int(kTeam)}, stronger())) return "lần trước thua, chưa mạnh hơn " + std::to_string(stronger()) + "%";
         return {};
@@ -320,6 +321,17 @@ public:
     [[nodiscard]] std::optional<ActivityFocus> focus() const override {
         if (!run_) return {};
         return ActivityFocus{0, contracts::QuestTarget::kill_monster, 0, false, 0};
+    }
+    // KiemTheMobile#388: món do quái, trùm rơi ra ở tầng của cửa hợp cấp và các tầng sau nó.
+    [[nodiscard]] std::string gives(int item, const GameIo& io) const override {
+        if (!run_ && !blocked(io, true).empty()) return {};
+        const auto* d = def_ && io.view.server_state ? door(io) : nullptr;
+        if (!d) return {};
+        const auto from = data_->droppers(item);
+        std::set<int> seen;
+        for (const auto* s = stage(d->map); s && seen.insert(s->map).second; s = stage(s->next_map))
+            if (std::any_of(s->foes.begin(), s->foes.end(), [&](const auto& f) { return std::binary_search(from.begin(), from.end(), f.monster); })) return "Bạch Hổ Đường";
+        return {};
     }
     [[nodiscard]] bool ready(const GameIo& io) const override {
         if (failed_ || !config_) return false;

@@ -128,19 +128,20 @@ class Xoyo final : public Activity {
     static int here(const GameIo& io) { return int(role(io, 12)); }
     static contracts::Point position(const GameIo& io) { return {int(role(io, 13)), int(role(io, 14))}; }
 
-    // Vì sao chưa đi được; rỗng là đi được (AGENTS.md, "Khi nào đi"). Không gồm giờ hẹn.
-    [[nodiscard]] std::string blocked(const GameIo& io) const {
+    // Vì sao chưa đi được; rỗng là đi được (AGENTS.md, "Khi nào đi"). Không gồm giờ hẹn. today: chỉ xét hôm nay còn đi được nữa không, bỏ qua
+    // những thứ chờ là hết (giờ mở, đang ở đội khác).
+    [[nodiscard]] std::string blocked(const GameIo& io, bool today = false) const {
         if (failed_) return reason_;
         if (!config_ || !io.view.server_state) return "chưa nhận config hành vi hoặc trạng thái server";
         if (!bad_data_.empty()) return bad_data_;
         if (day_ < 0) return "chờ giờ máy chủ";
         const int level = int(role(io, 5));
         if (level < def_->min_level) return "cần cấp " + std::to_string(def_->min_level);
-        if (io.view.server_state->team.id() >= 0 && !ports_.squad.view(io).in_team) return "đang ở đội khác";
+        if (!today && io.view.server_state->team.id() >= 0 && !ports_.squad.view(io).in_team) return "đang ở đội khác";
         if (!xoyo_round_left(*def_, kXoyoEasy, today_, second_round()))
             return today_.rounds >= def_->rounds_per_day ? "hết lượt hôm nay" : "lượt nữa hôm nay không còn uy danh (xoyo_second_round)";
         if (refusals_ >= kRefusalsPerDay) return "NPC báo danh đã từ chối " + std::to_string(kRefusalsPerDay) + " lần hôm nay";
-        if (!open_now(io.now_ms)) return "ngoài giờ báo danh";
+        if (!today && !open_now(io.now_ms)) return "ngoài giờ báo danh";
         if (rate() <= 0) return "chưa đo được sức đánh trùm";
         const int percent = int(config_->integer("xoyo_min_pass_percent"));
         if (!xoyo_people(*def_, kXoyoEasy, level, rate(), percent))
@@ -617,6 +618,15 @@ public:
     [[nodiscard]] std::optional<ActivityFocus> focus() const override {
         if (!run_ || !run_->in_stage) return {};
         return ActivityFocus{0, contracts::QuestTarget::kill_monster, 0, false, 0};
+    }
+    // KiemTheMobile#388: món do quái ở các ải bot qua được rơi ra.
+    [[nodiscard]] std::string gives(int item, const GameIo& io) const override {
+        if (!run_ && !blocked(io, true).empty()) return {};
+        if (!def_) return {};
+        const auto from = data_->droppers(item);
+        return std::any_of(def_->maps.begin(), def_->maps.end(), [&](const auto& s) {
+            return s.difficulty == kXoyoEasy && s.kill_only && std::any_of(s.foes.begin(), s.foes.end(), [&](const auto& f) { return std::binary_search(from.begin(), from.end(), f.monster); });
+        }) ? "Tiêu Dao Cốc" : "";
     }
     [[nodiscard]] bool ready(const GameIo& io) const override {
         if (failed_ || !config_) return false;

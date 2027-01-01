@@ -237,7 +237,7 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần c�
 
 ## Thương Hội (contract KiemTheMobile#388)
 
-Luật ở `quest/AGENTS.md`, mục cùng tên. Chưa cài đặt. Phần của bộ não:
+Luật ở `quest/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của bộ não:
 
 - Dựng `quest::make_firm`, có trong mọi danh sách như Nghĩa Quân. Không có `Squad`, không bao giờ có hẹn.
 - `Ports::source`: hỏi `gives` của các hoạt động trong `ranked_` theo đúng thứ tự, trả tên đầu tiên khác rỗng.
@@ -255,6 +255,12 @@ hoạt động khác, không cho Outfitter lượt, từ chối đi mua. Hoạt 
 Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162; đang trong phó bản thì không chọn hoạt động
 khác, không cho Outfitter lượt, từ chối đi mua; Sống sót, nhặt đồ vẫn được chen. `judge_intent`: `family_fuben.talk`, `family_fuben.choose`, `family_fuben.map`, `family_fuben.revive` hết
 hiệu lực cùng phiên.
+
+## Quân doanh (contract KiemTheMobile#396)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Bộ não làm như với Bí Cảnh: `Squad` riêng tính là đội tự lập; `region_entry` cho 162; đang trong phó bản thì không chọn hoạt động khác,
+không cho Outfitter lượt, từ chối đi mua; Sống sót vẫn được chen. `judge_intent`: `military_camp.talk`, `military_camp.choose`, `military_camp.map`, `military_camp.revive`,
+`military_camp.open` hết hiệu lực cùng phiên.
 
 ## Bạch Hổ Đường (contract KiemTheMobile#394)
 

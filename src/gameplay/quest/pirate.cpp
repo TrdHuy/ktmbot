@@ -843,6 +843,18 @@ public:
         std::cout<<"pirate=RECALL losses="<<losses_.size()<<" dps="<<whole(told_)<<" cancels="<<cancels_<<" stopped="<<!stopped_.empty()<<"\n"<<std::flush;
         return true;
     }
+    // KiemTheMobile#388: món thưởng của nhiệm vụ hợp cấp. Giờ hẹn, đang tạm thôi thì vẫn tính là còn.
+    [[nodiscard]] std::string gives(int item,const GameIo& io)const override{
+        if(failed_||!config_||!io.view.server_state||!stopped_.empty())return {};
+        const auto& world=*io.view.server_state;const auto& role=world.character.role;const auto level=role.number(5);
+        const auto rewards=[&](const contracts::QuestDef* q){
+            return q&&std::ranges::any_of(q->reward.items,[&](const auto& r){return r.item==item;});};
+        const auto* a=current();const auto* held=a?quest_of(a->task_id):nullptr;
+        if(held&&rewards(held)&&complete(*held,*a))return "Hải Tặc";
+        if(role.number(4)==0||(!a&&role.number(47)<kMinPrestige)||!turns_left().empty()||(weak_since_&&!party_on()&&!stronger(world)))return {};
+        return std::ranges::any_of(ids_,[&](int id){const auto* q=quest_of(id);
+            return rewards(q)&&level>=q->min_level&&(q->max_level<=0||level<=q->max_level);})?"Hải Tặc":"";
+    }
     [[nodiscard]] bool ready(const GameIo& io)const override{
         if(!available(io)||!stopped_.empty())return false;
         const auto& world=*io.view.server_state;

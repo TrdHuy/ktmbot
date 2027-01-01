@@ -294,9 +294,14 @@ class GearOutfitter final : public Outfitter {
             if((*v)[2]<0)quests_.erase(it);else it->second.progress=(*v)[2];   // -2 đã trả, -1 đã hủy
         }
     }
+    // Uy danh giữ lại khi đổi bạc; bật Thương Hội thì giữ thêm mức vào của nó (KiemTheMobile#388).
+    std::int64_t prestige_keep(const ktmcore::session::World& w)const{
+        const auto keep=key("mount_exchange_prestige_keep");
+        return config_->flag("activity_firm")?firm_prestige_keep(*data_,int(w.character.role.number(5)),keep):keep;
+    }
     // Số ô túi server đòi để trả nhiệm vụ đã đủ tiến độ: mỗi món thưởng một ô (MainTaskManager.CountAward). 0: không cần.
     std::int64_t reward_slots()const{
-        std::int64_t need=0;
+        std::int64_t need=signals_.bag_slots;   // hoạt động đang chờ dọn túi (KiemTheMobile#388)
         for(const auto& [id,state]:quests_)if(const auto* q=data_->quest(id);q&&state.progress>=q->target_count)
             need=std::max(need,std::int64_t(q->reward.items.size()));
         return need;
@@ -549,7 +554,7 @@ class GearOutfitter final : public Outfitter {
         }
         if(!mount_offer_||mount_offer_->offer.currency!="silver"||skip_buy_.contains(mount_offer_->offer.item)){note_mount({});return std::nullopt;}
         const auto price=shop_cost(mount_offer_->offer.price,mount_offer_->offer.discount,1);
-        const auto silver=balance(w,1),prestige=w.character.role.number(47),keep=key("mount_exchange_prestige_keep");
+        const auto silver=balance(w,1),prestige=w.character.role.number(47),keep=prestige_keep(w);
         const auto missing=price+reserve_of(GearStep::empty_slot)-silver;
         const auto spare_bound=spare(w,"bound_silver",waiting);
         const auto parts=std::max<std::int64_t>(0,(missing+kExchangeUnit-1)/kExchangeUnit);
@@ -581,7 +586,7 @@ class GearOutfitter final : public Outfitter {
     std::optional<Job> plan_craft_exchange(const ktmcore::session::World& w,const Reach& where,const Waiting& waiting)const{
         if(signals_.craft_silver<=0||!crafting()||!where.any||!trade_silver()||!config_->flag("mount_exchange")||!exchange_off_.empty())
             return std::nullopt;
-        const int units=exchange_units(signals_.craft_silver,spare(w,"bound_silver",waiting),w.character.role.number(47),key("mount_exchange_prestige_keep"));
+        const int units=exchange_units(signals_.craft_silver,spare(w,"bound_silver",waiting),w.character.role.number(47),prestige_keep(w));
         const auto npc=units>0?exchange_npc(w,where):std::nullopt;
         if(!npc)return std::nullopt;
         Job j;j.kind=Job::Kind::exchange;j.map=npc->map;j.npc=npc->npc;

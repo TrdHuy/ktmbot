@@ -163,3 +163,10 @@ if(BUILD_TESTING)
     KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
   add_test(NAME module_gameplay_family_fuben COMMAND ktmbot-gameplay-family-fuben-test)
 endif()
+
+# Tiêu chí xong của contract Quân doanh (KiemTheMobile#396, AGENTS.md mục cùng tên). PR cài đặt bỏ cờ.
+if(BUILD_TESTING AND KTMBOT_MILITARY_CAMP_CRITERIA)
+  add_executable(ktmbot-gameplay-military-camp-criteria-test tests/military_camp_criteria_test.cpp)
+  target_link_libraries(ktmbot-gameplay-military-camp-criteria-test PRIVATE ktmbot_gameplay_activities)
+  add_test(NAME module_gameplay_military_camp_criteria COMMAND ktmbot-gameplay-military-camp-criteria-test)
+endif()

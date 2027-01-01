@@ -520,7 +520,7 @@ Sống sót, nhặt đồ, mua bình và thức ăn vẫn làm như thường.
 
 ## Thương Hội (contract KiemTheMobile#388)
 
-Chưa cài đặt. Hoạt động id `firm`, mặc định bật (`activity_firm`), đứng thứ tư trong `activity_order`. Dùng khung `DailyQuest` như Nghĩa Quân.
+Hoạt động id `firm`, mặc định bật (`activity_firm`), đứng thứ tư trong `activity_order`. Dùng khung `DailyQuest` như Nghĩa Quân.
 
 **Server làm gì** (`FirmTaskManager.cs`, `KT_Task/FirmTask.xml`, `SystemTasks.xml` `TaskClass` 3; số chỉ để đối chiếu, bot đọc `GameData`):
 
@@ -546,7 +546,7 @@ Hết lượt: thôi tới tuần sau. NPC không mời nhận mà không ghi s�
 
 - **Nộp món** (`transfer_item`): đủ món thì trả ngay. Chưa đủ thì hỏi `Ports::source`:
   - Có hoạt động đang bật còn cho món đó hôm nay: giữ nhiệm vụ, `ready` sai để hoạt động đó làm. Lý do dạng "chờ Hải Tặc cho món 489, có 4/10".
-  - Không có, hoặc hoạt động đó hết lượt hôm nay: hủy.
+  - Không có, hoặc hoạt động đó hết lượt hôm nay: hủy. Vừa vào game, chưa có giờ máy chủ thì chưa kết luận.
   - Chờ `kFirmPatienceMs` theo giờ máy chủ mà túi không thêm món nào: hủy.
 - **Phải giao trong Tống Kim** (`firm_battle_delivery`): hủy, kể cả khi đã có đủ món, không thử giao trong thành. Nay là nhiệm vụ giao thư 8017. Server
   đổi luật này ở Extension #36, GameServer #69. PR sau (KiemTheMobile#466) sẽ cho bot vào trận để giao thật.
@@ -583,8 +583,8 @@ Nhiệm vụ đang giữ và tiến độ đọc từ RoleData. `memory()` giữ
 `firm=ACCEPT task= db= left=`, `firm=PASS task= done= left= exp=`, `firm=CANCEL task= left= reason=`, `firm=SKIP reason=` (khi lý do đổi), `firm=GUARD monster= actor=`, `firm=LOSE task= why=dead`,
 `firm=PAUSE reason= until=`. Ý định: `firm.talk`, `firm.accept`, `firm.turnin`, `firm.cancel`.
 
-Tiêu chí xong (cờ `KTMBOT_FIRM_CRITERIA`; PR cài đặt bỏ cờ): `tests/firm_criteria_test.cpp` cho hàm thuần. PR cài đặt viết `tests/firm_test.cpp` với cổng giả cho từng luật ở trên, và ca nạp
-config thật.
+Đã cài đặt ở `firm.cpp`. Test: `tests/firm_criteria_test.cpp` (hàm thuần), `tests/firm_test.cpp` (từng luật ở trên với cổng giả), ca nạp config thật
+`gamedata_firm_real_config`.
 
 ## Quái quá sức thì nâng sức mạnh rồi mới đánh (contract KiemTheMobile#298)
 

@@ -17,6 +17,9 @@ constexpr std::int64_t kAccept=1,kTurnIn=2,kCancel=3;
 constexpr std::string_view kDoneLabel="Tổng nhiệm vụ đã hoàn thành : ";
 constexpr std::string_view kCancelLabel="Số lần hủy còn lại :";
 constexpr std::string_view kStreakLabel="liên tục hoàn thành ";
+// Nghĩa Quân lệnh bài: nhiệm vụ thứ 10 liên tiếp, một cái mỗi ngày. Server viết cứng mã món (ProcessTask.cs:496-506), config không có.
+constexpr int kStreakToken=343;
+constexpr std::int64_t kDayMs=24*3600000LL;
 
 class Army final : public DailyQuest {
     bool crafting_=false;
@@ -29,6 +32,19 @@ class Army final : public DailyQuest {
     std::int64_t hunted_=0;                  // nhiệm vụ (db_id) Hunter đã nhận săn
     std::pair<std::int64_t,int> yielded_{};  // nhiệm vụ và tiến độ lúc tạm thôi vì Hunter đang săn thì hết chỗ săn (#276)
     PowerWall wall_;   // con quái quá sức đang phải dừng (KiemTheMobile#298)
+    std::int64_t day_=-1,token_day_=-1,tokens_=-1;   // ngày máy chủ; ngày túi được thêm lệnh bài; số lệnh bài trong túi (KiemTheMobile#388)
+
+    void watch_token(const ktmcore::serialization::Frame& frame,const GameIo& io){
+        if(frame.command==23)
+            if(const auto fields=ktmcore::serialization::decode_fields(frame.body))
+                if(const auto ms=ktmcore::state::Entity(*fields).number(3);ms>0)day_=ms/kDayMs;
+        const auto rows=io.view.server_state->goods.storage.rows(0);
+        if(rows.empty())return;   // server chưa gửi túi: món thấy sau đó không phải vừa nhận
+        std::int64_t n=0;
+        for(const auto& row:rows)if(wire::number(row,2)==kStreakToken)n+=wire::number(row,9);
+        if(tokens_>=0&&n>tokens_)token_day_=day_;
+        tokens_=n;
+    }
 
     TickResult drive_crafter(GameIo& io){
         const auto r=ports_.crafter->tick(io);
@@ -202,6 +218,15 @@ public:
         :DailyQuest("army","Nghĩa Quân",contracts::QuestKind::army,std::move(data),ports){}
     // Đang nâng sức mạnh thì chưa sẵn sàng; đã để lại thì vẫn phải tới NPC để hủy (army_unfit), rồi tạm thôi như thường.
     [[nodiscard]] bool ready(const GameIo& io)const override{return available(io)&&!wall_.upgrading();}
+    // Đang tạm thôi hay đang nâng sức mạnh vẫn tính là còn: Thương Hội có hạn chờ riêng.
+    [[nodiscard]] std::string gives(int item,const GameIo& io)const override{
+        if(item!=kStreakToken||failed_||!config_||!io.view.server_state||(day_>=0&&token_day_==day_)||wall_.stopped())return {};
+        const auto max=config_->integer("army_max_per_day");
+        if(max>0&&max<10)return {};
+        const auto& role=io.view.server_state->character.role;const auto level=role.number(5);
+        return role.number(4)!=0&&std::ranges::any_of(ids_,[&](int id){const auto* q=quest_of(id);return q&&level>=q->min_level&&(q->max_level<=0||level<=q->max_level);})?
+            "Nghĩa Quân":"";
+    }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
         if(config)wall_.configure(*config);
         forget_row();
@@ -212,6 +237,7 @@ public:
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         DailyQuest::observe(frame,ev,io);
         if(!io.view.server_state)return;
+        watch_token(frame,io);
         const auto* a=current();const auto* q=a?quest_of(a->task_id):nullptr;
         const auto strong=q?too_strong(*q):std::nullopt;
         const bool fell=strong&&strong->why==PowerWhy::defeat&&hunting_&&!releasing_&&!wall_.stopped();   // bot chết lúc đang săn (KiemTheMobile#308)

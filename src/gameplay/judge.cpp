@@ -270,6 +270,7 @@ constexpr std::array ended_with_session{
     std::string_view{"main.quest.open"}, std::string_view{"main.quest.offer"}, std::string_view{"main.quest.turnin"},
     std::string_view{"main.quest.shop-open"}, std::string_view{"main.quest.shop-select"}, std::string_view{"army.talk"},
     std::string_view{"army.accept"}, std::string_view{"pirate.talk"}, std::string_view{"pirate.accept"},
+    std::string_view{"firm.talk"}, std::string_view{"firm.accept"},
     std::string_view{"xoyo.talk"}, std::string_view{"xoyo.enter"}, std::string_view{"xoyo.map"},
     std::string_view{"mi_jing.talk"}, std::string_view{"mi_jing.choose"}, std::string_view{"mi_jing.map"}, std::string_view{"mi_jing.revive"},
     std::string_view{"bai_hu_tang.talk"}, std::string_view{"bai_hu_tang.choose"}, std::string_view{"bai_hu_tang.map"}, std::string_view{"bai_hu_tang.revive"},
@@ -307,7 +308,7 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     if (op == "economy.craft") return j.crafted();
     if (op == "main.quest.accept") return j.accepted();
     if (op == "main.quest.complete" || op == "main.quest.answer") return j.turned_in();
-    if (op == "army.turnin" || op == "army.cancel" || op == "pirate.turnin" || op == "pirate.cancel") return j.army_left();
+    if (op == "army.turnin" || op == "army.cancel" || op == "pirate.turnin" || op == "pirate.cancel" || op == "firm.turnin" || op == "firm.cancel") return j.army_left();
     if (op == "build.join_faction") return j.joined();
     // Xin về hòa bình (KiemTheMobile#390): chế độ PK server báo (thẻ 10, gói 151).
     if (op == "duel.peace") {

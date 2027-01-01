@@ -39,6 +39,7 @@ FactionBattleBoard faction_battle_board(const std::string& name, const std::stri
 namespace {
 using ktmcore::serialization::Object;
 constexpr std::int64_t kDayMs = 86400000;
+constexpr int kChest = 335;                       // rương thưởng của trận: server viết cứng mã (FactionBattle.cs:727, :1691), config không có
 constexpr std::uint64_t kDialogGapMs = 600;      // KTGlobal.DialogClickDelay 500 ms, chừa 100 ms
 constexpr std::uint64_t kBoardMs = 20000;        // bảng tới mỗi 5 giây; im quá chừng này thì coi như không biết đang ở giai đoạn nào
 constexpr std::uint64_t kRetryMs = 10000;        // chưa được nhận, hoặc chưa tới giờ nhận thưởng: chừng này mới hỏi lại
@@ -450,6 +451,17 @@ public:
     [[nodiscard]] std::optional<ActivityFocus> focus() const override {
         if (!run_) return {};
         return ActivityFocus{0, contracts::QuestTarget::kill_monster, 0, false, 0};   // như Tiêu Dao Cốc: ăn, uống như lúc đánh
+    }
+    // KiemTheMobile#388: món mở được từ rương của trận, khi hôm nay hoặc ngày mai còn kỳ chưa đi. Crafter mở rương nên cần use_rewards.
+    [[nodiscard]] std::string gives(int item, const GameIo& io) const override {
+        if (failed_ || !config_ || !def_ || !io.view.server_state || day_ < 0 || !config_->flag("use_rewards")) return {};
+        const auto boxes = data_->boxes_with(item);
+        const int faction = int(role(io, 4));
+        if (std::find(boxes.begin(), boxes.end(), kChest) == boxes.end() || role(io, 5) < def_->min_level || !def_->maps.contains(faction) || doors(faction).empty()) return {};
+        const auto open = [&](std::int64_t day) { return std::find(def_->days.begin(), def_->days.end(), int(day % 7) + 1) != def_->days.end(); };
+        const auto closes = (def_->open.first * 60 + def_->open.second) * 60000LL + std::int64_t(def_->register_ms);
+        const bool today = run_ || (open(day_) && day_ != done_ && clock(io.now_ms) % kDayMs < closes);
+        return today || open(day_ + 1) ? "Thi đấu môn phái" : "";
     }
     [[nodiscard]] bool ready(const GameIo& io) const override { return !failed_ && config_ && (run_ || (enabled() && (transfer_ || blocked(io).empty()))); }
     [[nodiscard]] bool meeting(const GameIo& io) const override { return ready(io); }
