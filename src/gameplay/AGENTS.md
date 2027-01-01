@@ -246,7 +246,7 @@ Luật ở `quest/AGENTS.md`, mục cùng tên. Đã cài đặt. Phần của b
 
 ## Thương Hội trong Tống Kim (contract KiemTheMobile#466)
 
-Luật ở `quest/AGENTS.md` và `activities/AGENTS.md`, mục "Tống Kim". Chưa cài đặt. Phần của bộ não:
+Luật ở `quest/AGENTS.md` và `activities/AGENTS.md`, mục "Tống Kim". Phần của bộ não:
 
 - `quest::Ports::battle`: hỏi `battles` của các hoạt động trong `ranked_`, trả câu đầu tiên khác rỗng.
 - Dựng Thương Hội trước Tống Kim; `SongJinPorts::errand` là `errand()` của Thương Hội, `SongJinPorts::looter` là Looter duy nhất của bộ não. Hoạt động nào tắt thì coi như nullptr.

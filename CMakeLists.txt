@@ -33,8 +33,6 @@ include(CTest)
 option(KTMBOT_SHOUT_CRITERIA "Build ca tiêu chí của contract rao tìm tổ đội" OFF)
 # Tiêu chí của contract nhờ giúp, đi giúp qua chat (KiemTheMobile#468, src/gameplay/{social,activities,quest}/AGENTS.md); PR cài đặt bỏ cờ.
 option(KTMBOT_HELP_CRITERIA "Build ca tiêu chí của contract nhờ giúp, đi giúp qua chat" OFF)
-# Tiêu chí của contract Thương Hội trong Tống Kim (KiemTheMobile#466, src/gameplay/{quest,activities}/AGENTS.md); PR cài đặt bỏ cờ.
-option(KTMBOT_FIRM_BATTLE_CRITERIA "Build ca tiêu chí của contract Thương Hội trong Tống Kim" OFF)
 # Thư viện dùng chung (architecture §8 quy tắc 9): dựng trước module của src/.
 add_subdirectory(libs/gametypes)
 # Kênh xem (#228): module src/viewer; chỉ file lắp ráp gốc dùng nó.
@@ -116,6 +114,12 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-route_real_config-test PRIVATE ktmbot_lib_gametypes)
   set_tests_properties(route_real_config PROPERTIES SKIP_RETURN_CODE 77)
   set_property(TEST route_real_config PROPERTY ENVIRONMENT "KTMBOT_SERVER_CONFIG=${KTMBOT_SERVER_CONFIG}")
+  # Từ cổng phe tới Chủ Thương Hội giữa map trận Tống Kim (KiemTheMobile#466); không có config thì bỏ qua (77).
+  add_executable(ktmbot-battle-npc-real-config-test tests/gameplay/battle_npc_real_config.cpp)
+  target_include_directories(ktmbot-battle-npc-real-config-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(ktmbot-battle-npc-real-config-test PRIVATE ktmbot_gameplay_activities ktmbot_gameplay_quest ktmbot_lib_gametypes ktmcore::ktmcore)
+  add_test(NAME battle_npc_real_config COMMAND ktmbot-battle-npc-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(battle_npc_real_config PROPERTIES SKIP_RETURN_CODE 77)
   add_ktmbot_gameplay_test(b1_hunt_cooldown tests/gameplay/hunt_cooldown.cpp)
   add_ktmbot_gameplay_test(b1_grid tests/gameplay/b1_grid.cpp)
   add_ktmbot_gameplay_test(b1_ordinary_recovery tests/gameplay/b1_ordinary_recovery.cpp)

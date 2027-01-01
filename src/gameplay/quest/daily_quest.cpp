@@ -165,7 +165,7 @@ TickResult DailyQuest::unconfirmed(GameIo& io,Kind kind){
     }else{unanswered_=0;pause(io.now_ms,std::string("server không xác nhận ")+label(kind));}
     return TickResult::idle;
 }
-TickResult DailyQuest::tick_pending(GameIo& io){
+TickResult DailyQuest::tick_pending(GameIo& io,bool give_up){
     auto& p=*pending_;const auto now=io.now_ms;
     const auto& menu=observed_.menu();
     bool proof=false;
@@ -177,12 +177,12 @@ TickResult DailyQuest::tick_pending(GameIo& io){
     case Kind::turnin:case Kind::cancel:proof=!observed_.active(p.task);break;
     }
     if(!proof){
-        if(now<p.request.deadline_monotonic_ms)return TickResult::working;
+        if(!give_up&&now<p.request.deadline_monotonic_ms)return TickResult::working;
         // Không gửi lại: hết reply_ms mà trạng thái server (danh sách nhiệm vụ, hội thoại) chưa đổi thì đóng ý định
         // rejected bằng chính trạng thái đó (AGENTS.md: trả nhiệm vụ hết reply_ms thì rejected rồi mở lại hội thoại).
         // Store chỉ nhận confirmed/rejected/indeterminate (store.hpp finish_gameplay_intent), không nhận timed_out.
         const auto& r=io.view.server_state->character.role;
-        const auto receipt=std::string("server state after reply_ms: ")+label(p.kind)+" not applied task="+
+        const auto receipt=std::string(give_up?"server state when leaving: ":"server state after reply_ms: ")+label(p.kind)+" not applied task="+
             std::to_string(p.task)+";active="+std::to_string(current()?current()->task_id:0)+";map="+std::to_string(r.number(12));
         if(!io.finish({p.request,contracts::RequestPhase::rejected,true,true},io.view.session,receipt,false)){
             fail("journal update rejected");return TickResult::failed;
@@ -244,7 +244,7 @@ TickResult DailyQuest::visit(GameIo& io,const std::vector<int>& codes,Want want,
             }
         pause(now,"không tới được NPC "+title_);return TickResult::idle;
     }
-    if((here-*target).length()>arrival_tolerance()){
+    if((here-*target).length()>talk_range()){
         if(!ports_.mover.go({map,{int(target->x),int(target->y)},0,id_+" npc="+std::to_string(code)})){
             pause(now,"không tới được NPC "+title_);return TickResult::idle;
         }

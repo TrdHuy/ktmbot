@@ -5,6 +5,7 @@
 #include "contract/loot.hpp"
 #include "session.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <set>
 
@@ -39,6 +40,13 @@ class GroundLooter final : public Looter {
     std::map<int,int> dropped_;           // mã vật phẩm -> số món (Looter::dropped)
     std::int64_t approach_drop_=0;   // đồ rơi Mover đang đi tới
     std::string reason_,last_block_;
+    // Nhặt theo chỉ định (KiemTheMobile#466): món đang nhặt, và lần cuối thấy có tiến triển.
+    std::int64_t taking_=0;
+    std::uint64_t taking_at_=0;
+    bool cancelled_=false;                     // stop_take giữa đường: chờ Mover dừng hẳn
+    mutable std::set<std::int64_t> offered_;   // các món ours vừa trả, để take biết món nào còn
+    mutable bool bag_full_=false;
+    contracts::SessionIdentity listed_;        // phiên đã nạp danh mục vật phẩm cho core
     bool bag_settled(std::uint64_t now)const{
         return bag_rewritten_||!bag_bound_at_||now<bag_bound_at_||now-bag_bound_at_<bag_rewrite_guard_ms||
             now-bag_bound_at_>=bag_rewrite_overdue_ms;
@@ -66,12 +74,14 @@ class GroundLooter final : public Looter {
         if(r==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
         if(mover_.status().busy)return TickResult::working;
         moving_=false;
+        if(std::exchange(cancelled_,false)){approach_drop_=0;return TickResult::idle;}
+        if(taking_)taking_at_=io.now_ms;
         if(!mover_.arrived()&&!mover_.status().reason.empty()){
             // Mover không tới được đồ rơi (vd. "no collision-valid route"): bỏ món đó để bộ não làm việc khác, không
             // chọn lại mãi (ca chạy thật: nhiệm vụ 139 đứng yên vì Looter đòi đi tới một món không có đường).
             if(approach_drop_){
                 std::cout<<"main-loot=SKIP auto="<<approach_drop_<<" reason="<<mover_.status().reason<<"\n"<<std::flush;
-                session_.skip(approach_drop_);approach_drop_=0;pending_drop_=false;
+                session_.skip(approach_drop_);approach_drop_=0;pending_drop_=false;taking_=0;
                 return TickResult::idle;
             }
             block(mover_.status().reason);
@@ -79,14 +89,53 @@ class GroundLooter final : public Looter {
         approach_drop_=0;
         return TickResult::working;
     }
+    // Core chỉ giữ gói rơi của vật phẩm có trong danh mục (Population::receive 147): nạp mọi ItemDef, một lần mỗi phiên.
+    void list_items(const GameIo& io){
+        if(!data_||!io.view.fresh_for(io.view.session)||contracts::same_authority(listed_,io.view.session))return;
+        listed_=io.view.session;
+        for(const auto& item:data_->items())io.receiver.world.items.insert(item.id);
+    }
+    // Một nhịp nhặt món đã chỉ định. Chỉ gọi khi không đang đi, không đang chờ server.
+    TickResult tick_take(GameIo& io,LootPolicy policy){
+        const auto now=io.now_ms;
+        const auto drop_it=[&](const char* why){
+            std::cout<<"main-loot=DROPPED auto="<<taking_<<" reason="<<why<<"\n"<<std::flush;
+            taking_=0;pending_drop_=false;reason_=why;return TickResult::idle;
+        };
+        if(!io.view.server_state)return drop_it("no-world");
+        const auto& packs=io.view.server_state->population.packs;
+        if(!packs.live.contains(taking_)&&std::none_of(packs.pending.begin(),packs.pending.end(),
+            [&](const auto& row){return row&&row->number(2)==taking_;}))return drop_it("gone");
+        if(!taking_at_)taking_at_=now;
+        if(now>=taking_at_+policy.reply_ms){session_.skip(taking_);return drop_it("no-progress");}
+        if(now<next_)return TickResult::working;
+        next_=now+std::uint64_t(config_->integer("decision_ms"));
+        policy.selection.radius=6000;   // người gọi đã xét khoảng cách
+        const contracts::StartIntent start=[&](const contracts::ProtocolRequest& request,const std::string& before){
+            return io.start(request,"task=0;started-ms="+std::to_string(now)+";deadline-ms="+std::to_string(request.deadline_monotonic_ms)+
+                ";reply-ms="+std::to_string(policy.reply_ms)+";"+before);
+        };
+        const auto action=session_.tick(policy,io.view,io.budget,io.receiver,io.schema,now,sequence_,start,loot_finish(io.finish,now),io.send,
+                                        bag_settled(now),LootSession::Only{taking_,io.view.server_state->team.id()});
+        if(session_.failed()){fail(session_.reason());return TickResult::failed;}
+        if(action.approach){
+            const auto& role=io.view.server_state->character.role;
+            if(!mover_.go({int(role.number(12)),{int(action.approach->x),int(action.approach->y)},0,"task=0 purpose=loot-take"})){
+                session_.skip(taking_);return drop_it("no-route");
+            }
+            moving_=true;approach_drop_=action.drop;
+            return drive_mover(io);
+        }
+        return TickResult::working;
+    }
 public:
     GroundLooter(Mover& mover,std::shared_ptr<const contracts::GameData> data):mover_(mover),data_(std::move(data)){}
     void set_behavior_config(std::shared_ptr<const BehaviorConfig> config)override{config_=std::move(config);}
     // Thêm vào danh mục các món đang rơi của mình mà GameData biết (KD_ISEQUIP: genre 1-4; Stack).
-    void learn_drops(const ktmcore::session::World& world,const contracts::SessionIdentity& session){
+    void learn_drops(const ktmcore::session::World& world,const contracts::SessionIdentity& session,std::int64_t team=-1){
         // Gói rơi mới nằm ở pending tới khi phiên nhặt cho core tiến một nhịp, nên xét cả hai.
         auto learn=[&](const auto& row){
-            auto p=row?observed_pack(*row,session):std::nullopt;
+            auto p=row?observed_pack(*row,session,team):std::nullopt;
             if(!p||items_.contains(int(p->item))||items_.size()>=4096)return;
             const auto* def=data_->item(int(p->item));
             if(!def)return;
@@ -104,7 +153,38 @@ public:
         ++dropped_[int(item)];
     }
     [[nodiscard]] int dropped(int item)const override{const auto it=dropped_.find(item);return it==dropped_.end()?0:it->second;}
-    [[nodiscard]] bool has_pending_drop()const override{return pending_drop_||session_.active()||moving_;}
+    [[nodiscard]] bool has_pending_drop()const override{return pending_drop_||session_.active()||moving_||taking_;}
+    [[nodiscard]] std::vector<GroundDrop> ours(const GameIo& io)const override{
+        offered_.clear();bag_full_=true;
+        if(!data_||!io.view.fresh_for(io.view.session))return {};
+        const auto& world=*io.view.server_state;const auto& role=world.character.role;
+        std::int64_t used=0;
+        for(const auto& row:world.goods.storage.rows(0))if(loot_detail::number(row,3).value_or(-1)<0)++used;
+        bag_full_=used>=role.number(25);
+        std::map<std::int64_t,GroundDrop> found;
+        const auto see=[&](const auto& row){
+            const auto p=row?observed_pack(*row,io.view.session,world.team.id()):std::nullopt;
+            if(p&&data_->item(int(p->item))&&!session_.skipped(p->auto_id))found[p->auto_id]={p->auto_id,int(p->item),{int(p->x),int(p->y)}};
+        };
+        for(const auto& [id,row]:world.population.packs.live)see(row);
+        for(const auto& row:world.population.packs.pending)see(row);
+        std::vector<GroundDrop> out;
+        for(const auto& [id,drop]:found){out.push_back(drop);offered_.insert(id);}
+        const auto away=[&](const GroundDrop& d){return std::hypot(double(d.at.x)-double(role.number(13)),double(d.at.y)-double(role.number(14)));};
+        std::stable_sort(out.begin(),out.end(),[&](const auto& a,const auto& b){return away(a)<away(b);});
+        return out;
+    }
+    bool take(std::int64_t id)override{
+        if(failed_||session_.failed()||!data_||taking_||moving_||session_.active()||bag_full_||!offered_.contains(id))return false;
+        taking_=id;taking_at_=0;next_=0;pending_drop_=false;
+        return true;
+    }
+    void stop_take()override{
+        if(!taking_)return;
+        if(!session_.active())taking_=0;
+        pending_drop_=false;
+        if(moving_&&!cancelled_){cancelled_=true;mover_.cancel();}
+    }
     TickResult tick(GameIo& io)override{
         if(failed_||session_.failed())return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
@@ -112,18 +192,19 @@ public:
         const auto& view=io.view;const auto now=io.now_ms;
         if(view.fresh_for(view.session)&&!contracts::same_authority(bound_,view.session)){
             bound_=view.session;bag_bound_at_=now?now:1;bag_rewritten_=contracts::same_authority(rewritten_in_,view.session);
-            // Core chỉ giữ gói rơi của vật phẩm có trong danh mục (Population::receive 147): nạp mọi ItemDef.
-            for(const auto& item:data_->items())io.receiver.world.items.insert(item.id);
         }
-        if(view.server_state&&!session_.active())learn_drops(*view.server_state,view.session);
+        list_items(io);
+        if(view.server_state&&!session_.active())learn_drops(*view.server_state,view.session,taking_?view.server_state->team.id():-1);
         const auto policy=current_policy(*config_,items_);
         if(moving_)return drive_mover(io);
         // Nhặt dở luôn giữ chỗ, kể cả khi cổng lên lịch đóng: hạn ban đầu vẫn phải được xét.
         if(session_.active()){
             (void)session_.tick(policy,view,io.budget,io.receiver,io.schema,now,sequence_,io.start,loot_finish(io.finish,now),io.send,false);
             if(session_.failed()){fail(session_.reason());return TickResult::failed;}
+            if(!session_.active())taking_=0;
             return TickResult::working;
         }
+        if(taking_)return tick_take(io,policy);
         // Khóa loot tắt: xong việc dở (đang đi, chờ server xác nhận) ở trên, không bắt đầu lần nhặt mới.
         if(!config_->flag("loot")){pending_drop_=false;return TickResult::idle;}
         if(now<next_)return pending_drop_?TickResult::working:TickResult::idle;
@@ -149,11 +230,12 @@ public:
         return action.handled?TickResult::working:TickResult::idle;
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
+        list_items(io);
         if(frame.command==147)count_drop(frame,io.view.session);
         if(frame.command==237&&ev.goods.reload){bag_rewritten_=true;rewritten_in_=io.view.session;}
         if(io.view.server_state)session_.observe(frame.command,ev,*io.view.server_state,io.view.session,io.now_ms,frame.body);
     }
-    void interrupted(const contracts::FinishIntent& finish)override{bound_={};session_.interrupted(finish);}
+    void interrupted(const contracts::FinishIntent& finish)override{bound_={};taking_=0;cancelled_=false;offered_.clear();session_.interrupted(finish);}
     [[nodiscard]] CapabilityStatus status()const override{
         return {session_.active()||moving_,failed_||session_.failed()?(reason_.empty()?session_.reason():reason_):reason_};
     }

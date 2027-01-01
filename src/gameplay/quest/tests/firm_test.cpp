@@ -24,6 +24,7 @@ struct Data final : c::GameData {
     std::map<int,c::MapInfo> maps;std::vector<c::NpcSpot> npc_spots;std::vector<c::Gate> gate_list;
     std::vector<c::MonsterSpawn> monsters;c::AttackSkill attack{1,200,0};
     std::map<int,c::QuestDef> quests;std::optional<c::FirmDef> def;std::vector<c::GrowPointDef> plants;std::map<int,c::ItemDef> goods;
+    std::map<int,std::vector<int>> drops;std::vector<c::SongJinDef> battles;
     void add_map(int id){
         auto& m=maps[id];m.id=id;m.allow_attack=true;m.width=m.height=640;m.cols=m.rows=32;m.walkable.assign(32*32,1);m.type="city";
     }
@@ -41,9 +42,11 @@ struct Data final : c::GameData {
     std::vector<int> quests_of_kind(int kind)const override{std::vector<int> o;for(const auto& [id,q]:quests)if(q.kind==kind)o.push_back(id);return o;}
     std::optional<c::FirmDef> firm()const override{return def;}
     std::vector<c::GrowPointDef> grow_points(int code)const override{std::vector<c::GrowPointDef> o;for(auto& p:plants)if(p.code==code)o.push_back(p);return o;}
+    std::vector<int> droppers(int item)const override{auto it=drops.find(item);return it==drops.end()?std::vector<int>{}:it->second;}
+    std::vector<c::SongJinDef> song_jin()const override{return battles;}
     const c::ItemDef* item(int id)const override{auto it=goods.find(id);return it==goods.end()?nullptr:&it->second;}
 };
-constexpr int kNpc=2965,kDeliver=8011,kGet=8016,kNext=8017,kCollect=8000;
+constexpr int kNpc=2965,kField=1635,kToken=8009,kDeliver=8011,kGet=8016,kNext=8017,kCollect=8000;
 // Hai điểm hái ở map 86, một con canh quái 2966 với tới cả hai. NPC ở map 8.
 static std::shared_ptr<Data> data(){
     auto d=std::make_shared<Data>();
@@ -60,6 +63,13 @@ static std::shared_ptr<Data> data(){
     add(kCollect,c::QuestTarget::collect,2941,3,150);
     d->quests[kNext].prev=kGet;d->quests[kNext].finish_map=1635;d->quests[kGet].finish_map=d->quests[kDeliver].finish_map=-2;d->quests[kCollect].target_map=86;d->quests[kCollect].target_id=1630;
     d->def=c::FirmDef{60,50,40,{{10,188,2}}};d->goods[188].stack=1;
+    return d;
+}
+// Thêm map trận có cùng NPC đó, và nhiệm vụ nộp hai lệnh bài do quái 11 trong trận rơi.
+static std::shared_ptr<Data> with_battle(){
+    auto d=data();d->add_map(kField);d->npc_spots.push_back({kField,kNpc,{200,200}});
+    auto q=d->quests[kDeliver];q.id=kToken;q.target_count=2;q.target_items={{645,2}};d->quests[kToken]=q;
+    d->drops[645]={11};c::SongJinDef def;def.map=kField;def.foes={{11,{300,300},20}};d->battles={def};
     return d;
 }
 static s::Schema schema(){
@@ -137,8 +147,11 @@ struct Rig {
     ktmcore::session::Receiver receiver;s::Schema sch=schema();
     c::SessionIdentity id{"bot","qa",17,2,3};
     std::vector<int> sent;std::vector<s::Bytes> bodies;std::vector<std::string> intents;
+    std::vector<c::RequestPhase> closed;
     std::uint64_t now=1000;I clock=kMonday+kHour;
     std::string giver;std::vector<int> asked;   // Ports::source
+    std::string fight;bool wired=false;         // Ports::battle; wired sai thì không nối
+    std::string extra;                          // khóa config thêm
     std::shared_ptr<Data> d;
     std::unique_ptr<g::Activity> firm;
     Rig(std::shared_ptr<Data> from,s::List tasks={},int map=8,int x=205,int y=200,I level=80,I faction=3,I prestige=100):d(std::move(from)){
@@ -152,15 +165,16 @@ struct Rig {
     void make(){
         g::quest::Ports ports{mover,hunter,buyer,builder,clicks,nullptr,&gatherer};
         ports.source=[this](int item,const c::GameIo&){asked.push_back(item);return giver;};
+        if(wired)ports.battle=[this](const c::QuestDef&,const c::GameIo&){return fight;};
         firm=g::quest::make_firm(d,ports);
-        firm->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10,"hunt_max_kill_ms":120000})"));
+        firm->set_behavior_config(fixture::behavior(R"({"decision_ms":500,"reply_ms":3000,"arrival_tolerance":10,"hunt_max_kill_ms":120000,"activity_firm":true)"+extra+"}"));
         firm->set_active(true);feed_event(104,{});heart();
     }
     template<class F> auto with(F&& f){
         const c::CoreStateView view{id,&receiver.world,now,false};
         const c::WorkerBudget budget{id,1,0,4096,1,true,true,true};
         const c::StartIntent start=[&](const c::ProtocolRequest& r,const std::string&){intents.push_back(r.capability_id);return true;};
-        const c::FinishIntent finish=[](const c::ProtocolOutcome&,const c::SessionIdentity&,const std::string&,bool){return true;};
+        const c::FinishIntent finish=[this](const c::ProtocolOutcome& o,const c::SessionIdentity&,const std::string&,bool){closed.push_back(o.phase);return true;};
         const c::Send send=[&](int command,std::span<const std::uint8_t> body){sent.push_back(command);bodies.emplace_back(body.begin(),body.end());return true;};
         c::GameIo io{view,budget,receiver,sch,now,start,finish,send};
         return f(io);
@@ -168,6 +182,22 @@ struct Rig {
     bool ready(){return with([&](c::GameIo& io){return firm->ready(io);});}
     // Như bộ não: chỉ tick khi sẵn sàng hoặc còn bận.
     void tick(int n=1){for(;n>0;--n){now+=600;if(ready()||firm->status().busy)with([&](c::GameIo& io){return firm->tick(io);});}}
+    void wire(const std::string& battle,const std::string& keys={}){wired=true;fight=battle;extra=keys;make();}
+    // ----- Trong trận: hoạt động Tống Kim gọi visit, bộ não tick khi còn chờ server -----
+    g::BattleWant want(){return with([&](c::GameIo& io){return firm->errand()->want(io);});}
+    c::TickResult call(){
+        now+=600;
+        if(firm->status().busy)return with([&](c::GameIo& io){(void)firm->tick(io);return c::TickResult::working;});
+        return with([&](c::GameIo& io){return firm->errand()->visit(io);});
+    }
+    c::TickResult calls(std::size_t before,int n=12){auto r=c::TickResult::working;for(int i=0;i<n&&sent.size()==before&&r==c::TickResult::working;++i)r=call();return r;}
+    // Bấm NPC rồi chọn, trong trận: trả lựa chọn, 0 là không chọn gì, -1 là không bấm.
+    I talk(std::vector<I> choices,const std::string& words){
+        auto before=sent.size();(void)calls(before);if(sent.size()==before)return -1;
+        check(sent.back()!=50006,"bấm NPC trước khi chọn");
+        before=sent.size();dialog(++talks,std::move(choices),words);(void)calls(before,4);
+        return sent.size()>before?last_choice():0;
+    }
     bool tick_until_sent(std::size_t before,int n=12){for(int i=0;i<n&&sent.size()==before;++i)tick();return sent.size()>before;}
     void feed_event(int command,const ktmcore::session::WorldEvent& ev){with([&](c::GameIo& io){firm->observe({command,{}},ev,io);return 0;});}
     void heart(I later=0){
@@ -272,6 +302,57 @@ int main(){try{
         r.task_progress(6,kNext,-1);r.bag({});r.tick();check(r.visit(kIdle,text(2,28))==1,"hủy xong thì nhận cái khác");
         Rig bad(data(),active(5,kGet,0));
         check(bad.visit(kHeld,text(1,30))==0&&bad.visit(kHeld,text(1,30))==0&&bad.visit(kHeld,text(1,30))==3,"hai lần không được món thì hủy");
+    }
+    {   // Thư Tống Kim (KiemTheMobile#466): còn trận thì giữ, không tới NPC trong thành; hết trận thì hủy.
+        Rig r(with_battle(),active(6,kNext,0));r.wire("trận Tống Kim 19 giờ");r.bag({{2947,1}});
+        r.tick(5);check(!r.ready()&&r.sent.empty()&&r.mover.goals.empty()&&r.says("chờ trận Tống Kim 19 giờ để giao thư"),"còn trận: giữ, không đi đâu");
+        for(int day=0;day<3;++day)r.heart(20*kHour);
+        check(!r.ready()&&r.says("để giao thư"),"chờ hơn 24 giờ vẫn giữ");
+        r.fight.clear();check(r.ready()&&r.visit(kHeld,text(2,29))==3&&r.says("no-battle"),"hết trận: hủy");
+        Rig lost(with_battle(),active(6,kNext,0));lost.wire("trận Tống Kim 19 giờ");check(lost.ready()&&lost.visit(kHeld,text(2,29))==3&&lost.says("letter-lost"),"mất thư: hủy");
+        Rig off(with_battle(),active(6,kNext,0));off.wire("trận Tống Kim 19 giờ",R"(,"firm_song_jin":false)");off.bag({{2947,1}});
+        check(off.ready()&&off.visit(kHeld,text(2,29))==3&&off.says("trong chiến trường Tống Kim"),"khóa tắt: hủy như trước");
+        check(off.want().npc==0&&off.want().missing==0,"khóa tắt: trong trận không có việc");
+    }
+    {   // Lệnh bài: giữ, biết còn thiếu mấy cái, đủ thì về thành trả.
+        Rig r(with_battle(),active(5,kToken,0));r.wire("trận Tống Kim 19 giờ");r.bag({{645,1}});
+        check(!r.ready()&&r.says("chờ trận Tống Kim 19 giờ, món 645 có 1/2"),"giữ, lý do theo số món");
+        auto w=r.want();check(w.npc==0&&w.item==645&&w.missing==1&&!w.must,"còn thiếu một cái");
+        r.bag({{645,2}});w=r.want();check(w.npc==kNpc&&!w.must&&w.missing==0,"đủ: trả được ngay, không bắt buộc trong trận");
+        check(r.ready()&&r.visit(kFull,text(2,29))==2,"đủ: trả trong thành");
+        Rig none(with_battle(),active(5,kToken,0));none.wire("");check(none.visit(kHeld,text(2,29))==3&&none.says("no-battle"),"hết trận: hủy");
+        Rig herb(with_battle(),active(5,kDeliver,0));herb.wire("");herb.giver="Hải Tặc";check(herb.want().missing==0&&!herb.ready(),"món không rơi trong trận: không tính là việc của trận");
+    }
+    {   // Trong trận: lấy thư, trả, nhận giao thư, giao, nhận tiếp; cả chuỗi tại chỗ, không bao giờ hủy.
+        Rig r(with_battle(),active(5,kGet,0),kField);r.wire("trận Tống Kim 19 giờ");r.firm->set_active(false);
+        check(r.want().npc==0,"nhiệm vụ chưa xong thì không tới chỉ để xem");
+        check(r.talk(kHeld,text(1,30))==0,"mở hội thoại lấy thư");
+        r.bag({{2947,1}});r.task_progress(5,kGet,1);check(r.talk(kFull,text(1,30))==2,"trả");
+        r.task_progress(5,kGet,-2);check(r.talk(kIdle,text(2,29))==1,"nhận nhiệm vụ giao thư");
+        r.task_new(6,kNext);check(r.call()==c::TickResult::working,"xác nhận nhận");
+        const auto w=r.want();check(w.npc==kNpc&&w.must,"có thư: trả được, chỉ trong trận");
+        check(r.talk(kFull,text(2,29))==2,"giao thư");
+        r.bag({});r.task_progress(6,kNext,-2);check(r.talk(kIdle,text(3,28))==1,"nhận tiếp");
+        r.task_new(7,kDeliver);(void)r.call();const auto before=r.sent.size();
+        check(r.calls(before)==c::TickResult::done&&r.sent.size()==before,"việc không xong được tại chỗ: thôi, không hủy");
+        check(r.mover.goals.empty(),"không tự đi đâu");
+        check(r.firm->memory().find(" 3 28 ")!=std::string::npos,"trí nhớ đếm lượt như trả trong thành");
+    }
+    {   // NPC trong trận không cho trả, hoặc không trả lời.
+        Rig r(with_battle(),active(6,kNext,0),kField);r.wire("trận Tống Kim 19 giờ");r.bag({{2947,1}});
+        check(r.talk(kHeld,text(2,29))==0,"không có lựa chọn trả thì không chọn gì, không hủy");
+        Rig m(with_battle(),active(6,kNext,0),kField);m.wire("trận Tống Kim 19 giờ");m.bag({{2947,1}});
+        auto last=c::TickResult::working;for(int i=0;i<60&&last==c::TickResult::working;++i)last=m.call();
+        check(last==c::TickResult::idle&&m.sent.size()==3,"NPC im lặng ba lần: thôi");
+        Rig a(with_battle(),active(6,kNext,0),kField,450,450);a.wire("trận Tống Kim 19 giờ");a.bag({{2947,1}});
+        check(a.call()==c::TickResult::done&&a.sent.empty()&&a.mover.goals.empty(),"không đứng cạnh NPC: không bấm, không đi");
+    }
+    {   // Trận đóng, hoặc ngã, lúc đang chờ server: đóng ý định ngay, không đợi hết reply_ms.
+        Rig r(with_battle(),active(6,kNext,0),kField);r.wire("trận Tống Kim 19 giờ");r.bag({{2947,1}});
+        (void)r.calls(0);check(r.firm->status().busy,"đang chờ hội thoại");
+        r.with([&](c::GameIo& io){r.firm->errand()->leave(io);return 0;});check(!r.firm->status().busy&&r.closed.back()==c::RequestPhase::rejected,"thôi ngay");
+        (void)r.calls(r.sent.size());check(r.firm->status().busy,"bấm lại");
+        r.receiver.world.character.role.set(16,I(0));(void)r.call();check(!r.firm->status().busy,"ngã: thôi ngay");
     }
     {   // Cấp vượt khoảng của nhiệm vụ.
         Rig r(data(),active(5,kGet,0),8,205,200,95);check(r.visit(kHeld,text(1,30))==3&&r.says("cấp ngoài khoảng"),"quá cấp thì hủy");

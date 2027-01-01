@@ -56,13 +56,13 @@ class PickupEvidence {
     }
 public:
     void begin(const LootCommand& command,const LootRule& rule,
-               const ktmcore::session::World& world,std::uint64_t now){
+               const ktmcore::session::World& world,std::uint64_t now,std::int64_t team=-1){
         if(command_)throw std::logic_error("previous pickup requires explicit reconciliation");
         auto rows=loot_detail::inventory(world);
         const auto& request=command.request;
         auto live=world.population.packs.live.find(command.auto_id);
         auto actual=live!=world.population.packs.live.end()&&live->second?
-            observed_pack(*live->second,request.session):std::nullopt;
+            observed_pack(*live->second,request.session,team):std::nullopt;
         if(!request.valid()||request.capability_id!="b1.loot.take"||!request.has_side_effect||
            !now||now>=request.deadline_monotonic_ms||!rule.valid()||rule.item!=command.goods_id||
            command.auto_id!=command.pack.auto_id||command.goods_id!=command.pack.item||

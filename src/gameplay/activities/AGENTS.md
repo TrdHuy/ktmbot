@@ -546,7 +546,7 @@ Log: `song-jin=SKIP reason=` (khi lý do đổi), `song-jin=REGISTER camp= tier=
 
 ### Việc Thương Hội và nhặt đồ trong trận (contract KiemTheMobile#466)
 
-Chưa cài đặt. `SongJinPorts::errand` là nullptr thì không làm việc Thương Hội; `SongJinPorts::looter` là nullptr thì không nhặt. Luật giữ hay hủy nhiệm vụ ở `quest/AGENTS.md`, mục "Nhiệm vụ làm trong
+Đã cài đặt trong `song_jin.cpp`. `SongJinPorts::errand` là nullptr thì không làm việc Thương Hội; `SongJinPorts::looter` là nullptr thì không nhặt. Luật giữ hay hủy nhiệm vụ ở `quest/AGENTS.md`, mục "Nhiệm vụ làm trong
 Tống Kim".
 
 **Còn đi được không** (`battles(quest, io)`): `song_jin_chance` có giá trị, bậc của cấp mình có cửa, đã vào phái, và một trong hai:
@@ -583,16 +583,21 @@ Không đi thêm trận vì Thương Hội: vẫn tối đa `song_jin_per_day`.
 
 Trí nhớ thêm: cấp và tuần lúc thấy quái quá sức. Bản `memory()` cũ vẫn đọc được.
 
-Log: `song-jin=ERRAND step=go|talk|done|stop waited= falls=`, `song-jin=LOOT item= need=0|1`, `song-jin=BEYOND monsters= dropped=`.
+Log: `song-jin=ERRAND step=go|talk|done|stop waited= falls=`, `song-jin=LOOT item= need=0|1`, `song-jin=BEYOND monsters= dropped=`. Code ghi thêm, để kiểm khi chạy thật:
+
+- `song-jin=ERRAND step=cut`, và `reason=` ở `cut`, `stop`: `cut` là tạm thôi để đánh, ngã hoặc hết trận; `stop` là thôi tới hết trận. `waited` tính bằng giây.
+- `song-jin=LOOT-END item= got=` khi nhặt xong hoặc thôi.
+- `song-jin=LOOT-SKIP item= reason=bag|far|enemy|off|looter-refused`: mỗi món mỗi lý do một dòng.
+- `song-jin=NO-BATTLE quest= reason=` khi lý do đổi.
 
 ### Tiêu chí xong
 
 `tests/song_jin_criteria_test.cpp`, chạy mọi lần build. `tests/song_jin_test.cpp`, với cổng giả: công tắc tắt thì `ready`, `meeting`, `unfinished` sai suốt giờ báo danh và không gói nào được gửi; hết
 trận thì `stop()` trước mọi việc khác; tắt giữa trận thì không giao phép nữa; config có cửa bậc 1 thì đọc ra cửa đó, còn lựa chọn chỉ nằm trong `OnSelection` thì không.
 
-Phần Thương Hội và nhặt đồ: `tests/song_jin_errand_criteria_test.cpp` (cờ `KTMBOT_FIRM_BATTLE_CRITERIA`, PR cài đặt bỏ cờ). PR cài đặt thêm vào `tests/song_jin_test.cpp` với cổng giả: có thư thì ra cổng xong đi
+Phần Thương Hội và nhặt đồ: `tests/song_jin_errand_criteria_test.cpp`, chạy mọi lần build. `tests/song_jin_test.cpp` với cổng giả: có thư thì ra cổng xong đi
 tới NPC; có người tới gần thì quay lại đánh; ngã rồi thì đi lại; đang chờ trận bắt đầu thì không đi; không nhặt khi có người phe kia ở gần; hết trận thì thôi cả hai; khóa tắt thì không gói
-nhặt nào được gửi. Ca nạp config thật: NPC trả nhiệm vụ giao trong trận có chỗ đứng đi được ở map của mọi bậc.
+nhặt nào được gửi. Ca nạp config thật: NPC trả nhiệm vụ giao trong trận có chỗ đứng và có đường đi từ cổng cả hai phe, ở map của mọi bậc (`tests/gameplay/battle_npc_real_config.cpp`).
 
 ### Để sau
 
