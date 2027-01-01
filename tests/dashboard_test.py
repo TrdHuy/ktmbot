@@ -730,6 +730,21 @@ class SourceTest(unittest.TestCase):
         self.write_log(at(4, 'main-power=UPGRADE task=254 monster=418 count=1 lacking=0 why=slow name=Vô Ưu Tử'), mode='a')
         self.assertEqual(text(), 'Vô Ưu Tử (418) cần 20 giây để hạ, tối đa 2 phút. Đang nâng sức mạnh.')
 
+    def test_going_back_and_forth_through_one_gate(self):
+        # KiemTheMobile#490: qua lại một cổng mãi mà không đánh thì phải báo; đi vài lần hoặc có đánh thì không.
+        add_bot(self.db, 'a', 11)
+        now = time.time()
+        stamp = lambda ago, text: f'{text} at={datetime.fromtimestamp(now - ago).astimezone().strftime("%Y-%m-%dT%H:%M:%S.000%z")} bot=a'
+        pass_ = lambda i: stamp(100 - i * 5, f'main-portal=PASS task=0 from={(131, 3)[i % 2]} to={(3, 131)[i % 2]} entry=1,2 same-socket=1 generation=1')
+        warned = lambda: [x[1] for x in self.alerts() if x[0] == 'a' and 'Qua lại' in x[1]]
+        self.write_log(*map(pass_, range(11)))
+        self.assertEqual(warned(), [])
+        self.write_log(pass_(11), mode='a')
+        self.assertEqual(len(warned()), 1)
+        self.assertIn('giữa map 3 và 131 12 lần liền', warned()[0])
+        self.write_log(stamp(30, 'main-step=QUEUED task=train kind=hunt-cast monster=2327'), mode='a')
+        self.assertEqual(warned(), [])
+
     def test_resting_after_too_many_deaths(self):
         # KiemTheMobile#308: đủ revive_per_hour lần chết thì bot nghỉ ở thành; nói còn bao lâu, không báo là bot treo.
         add_bot(self.db, 'a', 11)

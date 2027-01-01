@@ -50,6 +50,9 @@ CONTROL_TEXTS = {
     'changing_map': 'Đang chuyển bản đồ, hãy đợi một chút.',
     'too_fast': 'Thao tác quá nhanh, một số lệnh không được gửi.',
     'not_controller': 'Bạn đang chỉ xem. Hãy bấm Điều khiển trước.'}
+# Qua lại đúng một cặp map nhiều lần mà không đánh lần nào là bot bị lặp (#490); đi làm việc bình thường chỉ vài lần.
+GATE_PASS = re.compile(r'main-portal=PASS .*\bfrom=(\d+) to=(\d+)')
+GATE_LOOP, GATE_GAP = 12, 180   # số lần; số giây không qua cổng thì thôi tính là lặp
 CONTROL_OVER = re.compile(r'bot-(?:session=(?:logout|login-start) bot=|stopped=)(\S+)')
 # Dòng cho biết bot đang ở map nào: lúc vào game, mỗi lần đổi map (to=) và lúc ra khỏi game. Dòng sau cùng thắng.
 MAP_LINE = r'(?:async-bot-online=PASS|bot-session=(?:login-ok|map-change|logout)) bot=(\S+)[^"\n]*? (?:map|to)=([1-9]\d*)'
@@ -207,6 +210,7 @@ class Log:
         self.power, self.activity = {}, {}   # bot -> quái quá sức theo nhiệm vụ; bot -> việc đang làm, có đang hết việc vì quá sức không (#298)
         self.party = {}   # bot -> chuyến đi hạ trùm cùng đội (#318)
         self.rest = {}   # bot -> nghỉ ở thành vì chết nhiều, tới lúc nào (#308)
+        self.gates = {}   # bot -> đang qua lại hai map nào, mấy lần liền mà không đánh, từ lúc nào (#490)
         self.notes = {}   # bot -> hoạt động -> đang làm gì hoặc vì sao chưa đi (#386)
         self.gifts = {}   # bot -> trang quà hằng ngày -> câu cho người đọc (#386)
         self.train = {}   # bot -> đang farm ở đâu, bình hôm nay (#331)
@@ -309,6 +313,7 @@ class Log:
             self.power.pop(match[1], None)
             self.party.pop(match[1], None)
             self.rest.pop(match[1], None)
+            self.gates.pop(match[1], None)
             self.train.pop(match[1], None)
             self.craft.pop(match[1], None)
             self.gifts.pop(match[1], None)
@@ -349,6 +354,15 @@ class Log:
                 self.rest[owner] = int(at * 1000) + left
             elif 'kind=hunt-cast' in text:   # đánh lại rồi (vd. người vận hành nâng hạn mức): thôi nghỉ
                 self.rest.pop(owner, None)
+            crossed = GATE_PASS.match(text)
+            if crossed:
+                pair, moment = sorted(map(int, crossed.groups())), int(at * 1000)
+                seen = self.gates.get(owner)
+                if not seen or seen['maps'] != pair or moment - seen['at'] > GATE_GAP * 1000:
+                    seen = {'maps': pair, 'count': 0, 'since': moment}
+                self.gates[owner] = {**seen, 'count': seen['count'] + 1, 'at': moment}
+            elif 'kind=hunt-cast' in text:
+                self.gates.pop(owner, None)
             trip = party(self.party.get(owner, {}), text)
             if trip is not None:
                 self.party[owner] = {**trip, 'since': int(at * 1000)} if trip else {}
@@ -650,6 +664,8 @@ class Source:
             if blocked and blocked['reason'].startswith(RAW) and time.time() * 1000 - blocked['since'] < RAW_AFTER * 1000:
                 blocked = None
             item['blocked'] = blocked
+            gates = worker.gates.get(bot) if item['state'] == 'online' else None
+            item['gates'] = gates if gates and gates['count'] >= GATE_LOOP and time.time() * 1000 - gates['at'] < GATE_GAP * 1000 else None
             item['control'] = worker.control.get(bot) if item['owned'] else None
             item['control_last'] = worker.control_last.get(bot)
             item['mount'] = worker.mount.get(bot) if item['state'] == 'online' else None
@@ -944,6 +960,10 @@ class Source:
                 add('warn', f"Không còn việc nào vừa sức, đang đứng chờ ở thành. {bot['power']['text']}", bot['id'])
             elif bot['state'] == 'online' and bot['rest']:
                 add('warn', f"Chết nhiều lần trong một giờ, đang nghỉ ở thành tới {datetime.fromtimestamp(bot['rest']['until'] / 1000):%H:%M:%S %d/%m}", bot['id'])
+            elif bot['gates']:
+                loop = bot['gates']
+                add('warn', f"Qua lại giữa map {loop['maps'][0]} và {loop['maps'][1]} {loop['count']} lần liền mà không đánh quái, "
+                            f"từ {datetime.fromtimestamp(loop['since'] / 1000):%H:%M:%S %d/%m}", bot['id'])
             elif bot['state'] == 'online' and bot['played_at'] and now - bot['played_at'] > self.idle_seconds * 1000:
                 text = f"Không có thao tác chơi nào trong {int((now - bot['played_at']) / 60000)} phút (không tính ăn, uống)"
                 if bot['blocked']:
