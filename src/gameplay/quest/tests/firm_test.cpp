@@ -58,7 +58,7 @@ static std::shared_ptr<Data> data(){
     };
     add(kDeliver,c::QuestTarget::transfer_item,489,10,150);add(kGet,c::QuestTarget::get_item,2947,1,89);add(kNext,c::QuestTarget::transfer_item,2947,1,89);
     add(kCollect,c::QuestTarget::collect,2941,3,150);
-    d->quests[kNext].prev=kGet;d->quests[kCollect].target_map=86;d->quests[kCollect].target_id=1630;
+    d->quests[kNext].prev=kGet;d->quests[kNext].finish_map=1635;d->quests[kGet].finish_map=d->quests[kDeliver].finish_map=-2;d->quests[kCollect].target_map=86;d->quests[kCollect].target_id=1630;
     d->def=c::FirmDef{60,50,40,{{10,188,2}}};d->goods[188].stack=1;
     return d;
 }
@@ -262,13 +262,14 @@ int main(){try{
         r.heart(23*kHour);r.bag({{489,1}});r.heart(23*kHour);check(!r.ready(),"vừa thêm món: chờ tiếp");
         r.heart(2*kHour);check(r.ready()&&r.visit(kHeld,text(0,40))==3&&r.says("quá lâu"),"một ngày không thêm món nào: hủy");
     }
-    {   // Lấy món ở NPC rồi nhiệm vụ nối trả ngay.
+    {   // Lấy món ở NPC; nhiệm vụ nối phải giao trong Tống Kim nên hủy, dù món đã có trong túi.
         Rig r(data(),active(5,kGet,0));
         check(r.visit(kHeld,text(1,30))==0,"mở hội thoại để lấy món, không chọn gì");
         r.bag({{2947,1}});r.task_progress(5,kGet,1);
         check(r.visit(kFull,text(1,30))==2,"có món thì trả");
         r.task_progress(5,kGet,-2);r.tick();check(r.visit(kIdle,text(2,29))==1,"nhận nhiệm vụ nối");
-        r.task_new(6,kNext);r.tick();check(r.visit(kFull,text(2,29))==2,"trả ngay món đang có");
+        r.task_new(6,kNext);r.tick();check(r.visit(kHeld,text(2,29))==3&&r.says("trong chiến trường Tống Kim"),"không giao trong thành: hủy");
+        r.task_progress(6,kNext,-1);r.bag({});r.tick();check(r.visit(kIdle,text(2,28))==1,"hủy xong thì nhận cái khác");
         Rig bad(data(),active(5,kGet,0));
         check(bad.visit(kHeld,text(1,30))==0&&bad.visit(kHeld,text(1,30))==0&&bad.visit(kHeld,text(1,30))==3,"hai lần không được món thì hủy");
     }
