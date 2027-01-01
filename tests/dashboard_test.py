@@ -601,6 +601,14 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(notes()['Tiêu Dao Cốc'], ('waiting', 'server từ chối: hết lượt tuần này'))
         add('song-jin=SKIP reason=túi cần trống 5 ô', 'song-jin=SKIP reason=chờ giờ máy chủ')
         self.assertEqual(notes()['Tống Kim'], ('ready', None))
+        # Đoán hoa đăng (KiemTheMobile#393): chữ GO, ASK của hoạt động khác không mang nghĩa này.
+        put(xoyo=True, song_jin=True, faction_battle=True, lantern=True)
+        add('song-jin=GO map=1', 'lantern=GO map=1')
+        self.assertEqual((notes()['Tống Kim'], notes()['Đoán hoa đăng']), (('ready', None), ('doing', 'đang tới làng có sự kiện')))
+        add('lantern=ASK count=2/30', 'lantern=RIGHT')
+        self.assertEqual(notes()['Đoán hoa đăng'], ('doing', 'đang trả lời câu hỏi'))
+        add('lantern=DONE right=29 asked=30 reason=hết lượt hôm nay', 'lantern=SKIP reason=đã xong kỳ hôm nay', 'activity=army')
+        self.assertEqual(notes()['Đoán hoa đăng'], ('waiting', 'đã xong kỳ hôm nay'))
         # Vào game lại thì bỏ hết câu cũ.
         self.write_log('bot-session=login-start bot=a world=w account=a cause=operator_start', mode='a')
         self.assertEqual({v for v in notes().values()}, {('ready', None)})
