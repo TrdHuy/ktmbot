@@ -231,8 +231,11 @@ class FamilyFuben final : public Activity {
     // Đi tới at trong phó bản. nullopt: đang đứng đó, hoặc không đi được (reason_ của Mover đã ghi vào log).
     std::optional<TickResult> walk(GameIo& io, contracts::Point at, const char* why) {
         if (ServerTrip::apart(ServerTrip::position(io), at) <= tolerance()) {
-            if (moving_) { ports_.mover.cancel(); moving_ = false; }
-            return {};
+            if (!moving_) return {};
+            // cancel chỉ xin dừng, Mover còn bận tới nhịp sau: bỏ mặc thì bộ não không cho Looter lượt nào (KiemTheMobile#483).
+            ports_.mover.cancel();
+            const auto r = drive_mover(io);
+            return moving_ || failed_ ? std::optional(r) : std::nullopt;
         }
         if (!ports_.mover.go({def_->map, at, 0, why})) { moving_ = false; (void)stuck("không đi được: " + ports_.mover.status().reason); return {}; }
         moving_ = true;

@@ -85,14 +85,14 @@ struct World {
 // Cổng giả: ghi lại mục tiêu được giao, không gửi gói.
 struct MockMover final : ktmbot::gameplay::Mover {
     std::vector<ktmbot::gameplay::MoveGoal> goals;bool accept=true;
-    bool walk=false;unsigned cancels=0;   // walk: giả Mover đang đi bộ (bận, go/cancel ngắt được)
+    bool walk=false,stops=false;unsigned cancels=0;   // walk: giả Mover đang đi bộ (bận, go/cancel ngắt được); stops: như Mover thật, cancel rồi phải tick mới hết bận
     bool go(const ktmbot::gameplay::MoveGoal& g)override{if(accept)goals.push_back(g);return accept;}
     void cancel()override{++cancels;}
     bool walking()const override{return walk;}
     bool arrived()const override{return false;}
     std::optional<c::RegionEntry> region_entry()const override{return {};}
     bool region_entered(const c::GameIo&)override{return false;}
-    c::TickResult tick(c::GameIo&)override{return c::TickResult::idle;}
+    c::TickResult tick(c::GameIo&)override{if(stops&&cancels)walk=false;return c::TickResult::idle;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
     c::CapabilityStatus status()const override{return {walk,"mock"};}
