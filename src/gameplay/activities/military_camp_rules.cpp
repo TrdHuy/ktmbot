@@ -11,25 +11,62 @@ namespace c = ktmbot::contracts;
 
 std::int64_t military_camp_week(std::int64_t server_ms) { return server_ms / (7 * 24 * 3600000LL); }
 
-bool military_camp_left(const c::MilitaryCampDef& def, const c::CampEvent& event, const MilitaryCampWeek& week) {
-    const auto used = week.rounds.find(event.map);
-    return !week.lost.contains(event.map) && (used == week.rounds.end() || used->second < def.rounds_per_week);
+int military_camp_level(const std::vector<int>& levels) {
+    const int people = int(levels.size());
+    return people ? (std::accumulate(levels.begin(), levels.end(), 0) + people - 1) / people : 0;
 }
-std::int64_t military_camp_hp(const c::CampEvent& event, int level) {
+double military_camp_power(const CampTeam& team) { return std::max(0.0, team.rate) * std::max(0, team.people); }
+bool military_camp_may_retry(const MilitaryCampRecord& record, int map, const CampTeam& team, int stronger_percent) {
+    const auto lost = record.lost.find(map);
+    if (lost == record.lost.end()) return true;
+    const auto power = military_camp_power(team);
+    return power > 0 && power * 100 >= lost->second * (100 + stronger_percent) * (1 - 1e-9);
+}
+CampReward military_camp_reward(const c::MilitaryCampDef& def, const c::CampEvent& event, int level, int completed) {
+    const bool main = completed < def.main_awards;
+    const c::CampAward* best = nullptr;
+    for (const auto& a : event.awards) if (a.main == main && a.min_level <= level && (!best || a.min_level > best->min_level)) best = &a;
+    CampReward out;
+    if (best) out = {best->exp, main || completed < def.main_awards + def.daily_silver ? best->silver : 0, best->repute, 0};
+    for (const auto& stage : event.stages) for (const auto& t : stage.tasks) out.chests += t.chest > 0;
+    return out;
+}
+namespace {
+// Gọi f(máu một con, số con, trùm) cho mọi loại quái phải hạ.
+template<class F> void required(const c::CampEvent& event, int level, int people, F&& f) {
+    const auto hp = [&](const c::XoyoFoe& foe) { return foe.hp + foe.hp_per_level * level; };
+    for (const auto& stage : event.stages) for (const auto& task : stage.tasks) {
+        for (const auto& foe : task.foes) f(hp(foe), 1, foe.boss);
+        if (task.kind != c::CampTaskKind::loot) continue;
+        const auto foe = std::find_if(stage.foes.begin(), stage.foes.end(), [&](const auto& x) { return x.monster == task.drop; });
+        if (foe == stage.foes.end()) continue;
+        for (const auto& [item, count] : task.items) f(hp(*foe), count * (task.each_member ? std::max(1, people) : 1), false);
+    }
+}
+} // namespace
+std::int64_t military_camp_hp(const c::CampEvent& event, int level, int people) {
     std::int64_t sum = 0;
-    for (const auto& stage : event.stages) for (const auto& task : stage.tasks) for (const auto& f : task.foes) sum += f.hp + f.hp_per_level * level;
+    required(event, level, people, [&](std::int64_t hp, int count, bool) { sum += hp * count; });
     return sum;
 }
 int military_camp_people(const c::MilitaryCampDef& def, int min_people) { return std::max(min_people, def.min_members); }
-bool military_camp_fit(const c::CampEvent& event, int level, double rate, int people) {
+bool military_camp_focus(std::int64_t hp, double rate, std::uint64_t kill_ms) { return rate <= 0 || double(hp) * 1000 > rate * double(kill_ms) * (1 + 1e-9); }
+bool military_camp_fit(const c::CampEvent& event, const CampTeam& team, std::uint64_t kill_ms) {
+    const auto power = military_camp_power(team);
+    if (power <= 0) return false;
+    bool ok = true;
+    required(event, team.level, team.people, [&](std::int64_t hp, int, bool boss) { if (!boss && military_camp_focus(hp, power, kill_ms)) ok = false; });
     const double limit = double(event.duration_ms) * kMilitaryCampFightPercent / 100;
-    return rate > 0 && people > 0 && double(military_camp_hp(event, level)) * 1000 <= rate * people * limit * (1 + 1e-9);
+    return ok && double(military_camp_hp(event, team.level, team.people)) * 1000 <= power * limit * (1 + 1e-9);
 }
-std::vector<int> military_camp_choices(const c::MilitaryCampDef& def, const MilitaryCampWeek& week, int level, double rate, int people) {
+std::vector<int> military_camp_choices(const c::MilitaryCampDef& def, const MilitaryCampRecord& record, int level, const CampTeam& team, std::uint64_t kill_ms, int stronger_percent) {
     std::vector<int> out;
+    if (record.rounds >= def.rounds_per_day) return out;
     for (std::size_t i = 0; i < def.events.size(); ++i)
-        if (military_camp_left(def, def.events[i], week) && military_camp_fit(def.events[i], level, rate, people)) out.push_back(int(i));
-    std::stable_sort(out.begin(), out.end(), [&](int a, int b) { return def.events[std::size_t(a)].exp > def.events[std::size_t(b)].exp; });
+        if (military_camp_may_retry(record, def.events[i].map, team, stronger_percent) && military_camp_fit(def.events[i], team, kill_ms)) out.push_back(int(i));
+    std::stable_sort(out.begin(), out.end(), [&](int a, int b) {
+        return military_camp_reward(def, def.events[std::size_t(a)], level, record.completed) > military_camp_reward(def, def.events[std::size_t(b)], level, record.completed);
+    });
     return out;
 }
 
