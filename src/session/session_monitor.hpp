@@ -22,6 +22,8 @@ public:
             throw std::invalid_argument("a verified role and session token are required");
         receiver_.context.active=true;
         receiver_.pulse.timing.enter(start_frame_ms);
+        // Nhịp tim đầu đi ngay: trả lời của nó mang giờ máy chủ, thiếu giờ thì bot bỏ trận đang diễn ra. Từ nhịp sau vẫn cách 60 giây.
+        receiver_.pulse.timing.restart(23,start_frame_ms-10000);
     }
 
     bool tick(std::int64_t frame_ms, std::int64_t wall_ms,
