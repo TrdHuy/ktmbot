@@ -573,6 +573,23 @@ nên lọt vào tầm của nó; hai bot chết 32 lần. Quái nhiệm vụ 213
 Test: `tests/avoid_test.cpp` (`module_gameplay_combat_avoid`); `tests/avoid_real_config_test.cpp` in các nhiệm vụ chính tuyến phải đổi bãi trên
 config server thật.
 
+## Đòn báo trước (contract KiemTheMobile#517)
+
+Chưa cài đặt. Hàm thuần ở `contract/blast.hpp`. Hunter làm cho mọi trận, không riêng Thiên Võ Đường.
+
+- Gói 50050 có cả `Radius` và `Delay` là vệt tròn sắp nổ (`read_blast`). Gói 50051 cùng mã là đã nổ. Mất gói 50051 thì quá giờ `kBlastLateMs` là hết. Đổi map thì bỏ hết vệt.
+- Đang đứng trong vệt: không mở đòn mới. Đòn đã gửi thì chờ server trả lời rồi đi ngay tới `blast_exit`, bằng lệnh đi thẳng của Hunter. Không có lối ra thì đánh tiếp, ghi log.
+- Chọn chỗ đứng để đánh: bỏ chỗ nằm trong vệt (`in_blast`) và đường đi xuyên vệt (`crosses_blast`). Không có chỗ nào thì đứng yên tới khi nổ.
+- Ra khỏi vệt rồi thì đánh tiếp con đang đánh, không tính là thua hay kẹt. `status().busy` đúng trong lúc né.
+- **Không dùng `Mover::avoid`:** nó bỏ qua vùng đang chứa bot nên không giúp bước ra, và mỗi map chỉ giữ một danh sách, sẽ đè danh sách của Quân doanh.
+- Log: `main-hunt=DODGE blast= radius= left-ms= from-x= from-y= to-x= to-y=`; không có lối ra thì `main-hunt=DODGE-NONE blast=`.
+
+**Nội lực của chiêu cho mượn.** Trước `cast_shortage`, chi phí nội lực đi qua `trial_cost`: trong chuỗi là 0, sau bái sư có trần. Thiếu bước này thì bot cấp thấp tưởng không đủ nội lực và chỉ
+đánh thường.
+
+Tiêu chí xong: `tests/dojo_criteria_test.cpp`, sau cờ `KTMBOT_DOJO_CRITERIA`. PR cài đặt viết thêm, với server giả: vệt hiện dưới chân thì bot ra ngoài trước lúc nổ rồi đánh lại đúng con đó; khu
+vực không có `Delay` thì không né; đòn đang chờ trả lời thì không bị bỏ dở.
+
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)
 
 `Ports::rider` rỗng thì đánh như trước. Server từ chối chiêu `HorseLimit` khi đang cưỡi (`KTSkillManager.cs:371`).

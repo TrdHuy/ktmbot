@@ -35,6 +35,8 @@ inline constexpr Activity fallback_activity{"train",true};
 // KiemTheMobile#468: hoạt động "help" (đi giúp người nhờ qua chat) đứng ngay trước "train", cũng không nằm trong danh mục xếp hạng: chỉ đi giúp khi không còn việc
 // nào của mình. Bật bằng khóa help_go; luật ở src/gameplay/activities/AGENTS.md. Đã cài đặt.
 inline constexpr Activity help_activity{"help",true};
+// KiemTheMobile#517: chuỗi người mới Thiên Võ Đường. Đang ở trong chuỗi thì là việc duy nhất, nên không nằm trong danh mục xếp hạng. Bật bằng khóa activity_dojo.
+inline constexpr Activity opening_activity{"dojo",false};
 
 // "a,b,c": known activities, each at most once.
 inline bool parse_activity_order(const std::string& value,std::vector<std::string>& out){

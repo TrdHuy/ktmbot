@@ -10,6 +10,12 @@ Một kết nối game của một bot: đăng nhập SDK, chọn role, vào th�
 
 `make_connection_pool(max_auth)` trả `contracts::ConnectionPool`; `open(config)` trả `contracts::GameConnection` (`libs/gametypes/src/contract/connection.hpp`). Worker gắn `ConnectionHooks` để được báo nhận role, vào game, đổi map và phiên kết thúc (`on_ended` kèm `SessionEnd`).
 
+## Thiên Võ Đường (contract KiemTheMobile#517)
+
+Chưa cài đặt. Session giải mã 50155 thành `contracts::DojoState` và gắn vào `CoreStateView::dojo`. Gói mới thay hẳn gói cũ; phiên mới thì về `nullptr`. Gói đầu tiên tới trước gói 106 nên phải
+nhận từ lúc đó, để nhịp đầu của bộ não đã biết mình ở trong chuỗi. Bảng gói 50050 thêm trường 6 `Radius`, 7 `Delay`; thiếu thì là 0. Gói 45000 thêm trường 9 `LentLevel`: số cấp đang mượn, không có là 0.
+Giá trị lạ của trường 11 thì coi là `none` và ghi cảnh báo.
+
 ## Vị trí khi xông, khinh công
 
 `WorldProjection` ghi ngay điểm đến của 45016 và 45020 cho đúng đối tượng trong gói (chính role, người khác, quái), vì ktmcore

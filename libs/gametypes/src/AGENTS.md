@@ -271,9 +271,14 @@ người vận hành tắt rồi bật bot trên dashboard.
 - `real_config_probe` in số quái theo từng giá trị, để kiểm Config trước khi lên bản. Với Config mới: `600: 3344`.
 - Tiêu chí xong (chạy ở mọi lần build): phần #322 trong `src/tests/monster_hp_load_test.cpp` (CTest `gamedata_monster_hp`).
 
+## Thiên Võ Đường (contract KiemTheMobile#517)
+
+Chưa cài đặt. `load_dojo` đọc `Config/KT_Activity/Dojo.xml` thành `DojoDef`. `Targets` trải ra từng con rồi ghép với `Points` theo thứ tự. Thiếu file hoặc `Enable="false"` thì rỗng, không cảnh báo.
+Số con khác số điểm, `Type` lạ, hoặc chặng không có bước nào thì ghi `gamedata=WARN` và cũng rỗng.
+
 ## Contract cung cấp
 
-`src/contract/`: `common`, `protocol`, `state`, `budget`, `behavior`, `behavior_config`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `journal`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
+`src/contract/`: `common`, `protocol`, `state`, `dojo`, `budget`, `behavior`, `behavior_config`, `activity`, `capability`, `game_io`, `game_data`, `gamedata` (`load_game_data`), `connection`, `store`, `trace`, `journal`, `ports`. Namespace `ktmbot::contracts`, riêng `gamedata.hpp` là `ktmbot::gamedata` và `ports.hpp` là `ktmbot::gameplay`.
 
 Include bằng đường tương đối tới `libs/gametypes/src/contract/<file>`.
 

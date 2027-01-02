@@ -49,7 +49,7 @@ Tên world, nhóm, bot dùng làm tên file chỉ gồm `[A-Za-z0-9_.-]`, dài 1
 - `x-suggest: "skills"`: mã kỹ năng, dashboard hiện tên từ `SkillData.xml` (`combat_skills_file`).
 - `x-suggest: "map_types"`: dashboard gợi ý các `MapType` lấy từ `MapConfig.xml` (`maps_file`), không có danh sách viết tay.
 
-Hiện có 209 khóa trong 24 nhóm, `x-version` 38 (mục "Thương Hội trong Tống Kim" thêm 2 khóa; mục "Nhờ giúp, đi giúp qua chat" thêm 7 khóa; mục "Rao tìm tổ đội" thêm 4 khóa; mục "Tranh đoạt lãnh thổ" thêm 1 khóa và một mục trong `activity_order`; mục "Quân doanh" thêm 6 khóa; mục "Thương Hội" thêm 1 khóa; mục "Vượt ải gia tộc" thêm 8 khóa, một giá trị của `family_mode` và một mục trong `activity_order`; mục "Tần Lăng" thêm 2 khóa; mục "Nhận thư có quà" thêm 1 khóa; mục "Đoán hoa đăng" thêm 2 khóa và một mục trong `activity_order`; mục "Mở rương, dùng lệnh bài" thêm 1 khóa; mục "Bạch Hổ Đường" thêm 2 khóa; mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
+Hiện có 210 khóa trong 24 nhóm, `x-version` 39 (mục "Thiên Võ Đường" thêm 1 khóa; mục "Thương Hội trong Tống Kim" thêm 2 khóa; mục "Nhờ giúp, đi giúp qua chat" thêm 7 khóa; mục "Rao tìm tổ đội" thêm 4 khóa; mục "Tranh đoạt lãnh thổ" thêm 1 khóa và một mục trong `activity_order`; mục "Quân doanh" thêm 6 khóa; mục "Thương Hội" thêm 1 khóa; mục "Vượt ải gia tộc" thêm 8 khóa, một giá trị của `family_mode` và một mục trong `activity_order`; mục "Tần Lăng" thêm 2 khóa; mục "Nhận thư có quà" thêm 1 khóa; mục "Đoán hoa đăng" thêm 2 khóa và một mục trong `activity_order`; mục "Mở rương, dùng lệnh bài" thêm 1 khóa; mục "Bạch Hổ Đường" thêm 2 khóa; mục "Thi đấu môn phái" thêm 1 khóa và một mục trong `activity_order`; mục "Tống Kim" thêm 2 khóa và nhóm "Chiến trường"; mục "Bí Cảnh" thêm 4 khóa và nhóm "Bí Cảnh"; mục "Du Long Các" thêm 1 khóa; mục "Nhận quà hằng ngày" thêm 1 khóa; mục "Tiêu Dao Cốc" thêm 7 khóa và nhóm "Tiêu Dao Cốc"; mục "Bảng kỹ năng" thêm 4 khóa và nhóm "Chọn kỹ năng"; mục "Dùng hết chiêu đã học" thêm 2 khóa; mục "Farm quái, luyện nghề" thêm 1 khóa; mục "Hủy nhiệm vụ Nghĩa Quân không làm được" thêm 1 khóa; mục "Đội hạ trùm chính tuyến" thêm 2 khóa; mục "Tối đa bao lâu một con quái" thêm 3 khóa, bỏ 2 khóa; mục "Người điều khiển bot" thêm 3 khóa và nhóm "Người điều khiển bot"; mục "Thú cưỡi" thêm 6 khóa và nhóm "Thú cưỡi"; mục "Hải Tặc" thêm 9 khóa và nhóm "Hải Tặc"; mục "Đội Hải Tặc" thêm 6 khóa; bảng "Kiểm kê" bên dưới, mục "Nghĩa Quân", mục "Hái vật"; B6 thêm 8 khóa
 và nhóm "Gia tộc và bang hội"; mục "Trang bị theo cấp" thêm 12 khóa; mục "Đồ danh vọng" thêm 2 khóa; mục "Khoản giữ cho đồ cơ bản" thêm 1 khóa; mục "Quái chắn đòn" thêm 1 khóa; mục "Số lần thử" thêm 1 khóa).
 
 ## Hợp nhất
@@ -370,6 +370,17 @@ Luật ở `src/gameplay/quest/AGENTS.md`, mục cùng tên. Chỉ thêm một k
 
 Không thành khóa: cấp, uy danh, số lượt mỗi tuần, mốc thưởng, nguồn của từng món đọc từ config server. Mức quá sức của con canh dùng lại `hunt_max_kill_ms`. Uy danh giữ lại khi đổi
 bạc là số lớn hơn giữa `mount_exchange_prestige_keep` và mức vào của server. Thời gian tạm thôi, thời gian chờ một món là số trong code (`contract/firm.hpp`).
+
+## Thiên Võ Đường (KiemTheMobile#517, `x-version` 39)
+
+Luật ở `src/gameplay/activities/AGENTS.md`, mục cùng tên. Chỉ thêm khóa, file ghi đè cũ không cần chuyển.
+
+| Khóa | Mặc định | Lý do |
+|---|---|---|
+| `activity_dojo` | `true` | Bật sẵn như các hoạt động khác. Server không mở chuỗi thì bot chơi như cũ |
+
+Không nằm trong `activity_order`: đang ở trong chuỗi thì đó là việc duy nhất. Không thành khóa: chặng, map, quái, số lượng, bộ chiêu đọc từ config server; phái và nhánh dùng lại `build_faction`,
+`build_branch`, `build_branch_auto`. Thời gian chờ, số lần thử là số trong `contract/dojo.hpp`.
 
 ## Thương Hội trong Tống Kim (KiemTheMobile#466, `x-version` 38)
 

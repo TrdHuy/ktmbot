@@ -282,6 +282,28 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não
 không cho Outfitter lượt, từ chối đi mua; Sống sót vẫn được chen. `judge_intent`: `military_camp.talk`, `military_camp.choose`, `military_camp.map`, `military_camp.revive`,
 `military_camp.open` hết hiệu lực cùng phiên.
 
+## Thiên Võ Đường (contract KiemTheMobile#517)
+
+Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Khi `io.view.trying()`, bộ não chỉ cho ba bên chạy: Sống sót, hoạt động `dojo`, và Hunter hoặc Mover mà nó dùng.
+
+- Không chạy: Builder, Outfitter, Crafter, nhặt đồ, quà, thư, tổ đội, gia tộc, theo đội trưởng, đi giúp, mọi hoạt động khác. Từ chối đi mua. Làm như `battle()`: việc đang chờ server thì đóng
+  xong rồi mới dừng. Log chọn hoạt động là `activity=dojo`.
+- Sống sót vẫn ăn, uống bình. Nó không hồi sinh, không nghỉ vì `revive_per_hour`; việc đứng dậy do hoạt động lo.
+- Khóa `activity_dojo` tắt thì mọi việc trên vẫn dừng, vì server chưa cho làm gì khác.
+- `region_entry` cho 162 của chuỗi, như Tiêu Dao Cốc. `judge_intent`: `dojo.choose`, `dojo.go`, `dojo.join`, `dojo.map`, `dojo.revive` hết hiệu lực cùng phiên.
+
+**Một cửa cho câu hỏi "đã vào phái nào": `CoreStateView::joined_faction()`.** Đang thử thì trả 0, dù thẻ 4 của role mang phái thử. PR cài đặt đổi mọi nơi đang đọc thẳng thẻ 4 để hỏi câu đó:
+
+| Module | File |
+|---|---|
+| quest | `main_quest.cpp`, `daily_quest.cpp`, `firm.cpp`, `pirate.cpp`, `army.cpp` |
+| build | `builder.cpp` (kéo theo `Builder::faction()`), `core_snapshot.hpp` |
+| economy | `outfitter.cpp`, `buyer.cpp`, `quest_purchase.hpp`, `session.hpp` |
+| activities, social | `song_jin.cpp`, `faction_battle.cpp`, `clan.cpp` |
+| bộ não | `judge.cpp` (`build.join_faction`) |
+
+Hàm nào chỉ nhận `World` thì nhận thêm phái từ nơi gọi, không tự đọc 50155. Ngoại lệ duy nhất là `combat/attack_choice.hpp`: ra chiêu phải theo phái đang thử.
+
 ## Tranh đoạt lãnh thổ (contract KiemTheMobile#398)
 
 Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt. Bộ não làm như với Tống Kim khi `unfinished` (ở map đánh, trong giờ đánh): giữ hoạt động suốt trận, không cho Outfitter, Crafter, nhặt đồ, theo đội trưởng chạy,

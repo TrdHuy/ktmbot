@@ -34,7 +34,7 @@ static_assert(std::is_abstract_v<BehaviorConfig> && std::is_abstract_v<BehaviorF
 static_assert(std::is_same_v<decltype(BehaviorResult{}.config), std::shared_ptr<const BehaviorConfig>>);
 static_assert(std::is_same_v<decltype(&Capability::set_behavior_config),
                              void (Capability::*)(std::shared_ptr<const BehaviorConfig>)>);
-static_assert(kBehaviorSchemaVersion == 38);
+static_assert(kBehaviorSchemaVersion == 39);
 // KiemTheMobile#466: việc Thương Hội trong Tống Kim là interface; phép đánh, lần nhặt cũ không đổi nghĩa.
 static_assert(std::is_abstract_v<ktmbot::gameplay::BattleErrand> && ktmbot::gameplay::BattleWant{}.npc == 0 && ktmbot::gameplay::BattleWant{}.missing == 0);
 // Contract thú cưỡi (KiemTheMobile#287): Rider là interface; món không phải ngựa có ride_speed 0; Mover, Hunter giả cũ vẫn dựng được.
@@ -57,6 +57,11 @@ static_assert(ktmbot::contracts::help_activity.id == "help" &&
               std::none_of(ktmbot::contracts::activities.begin(), ktmbot::contracts::activities.end(),
                            [](const auto& a) { return a.id == ktmbot::contracts::help_activity.id; }));
 static_assert(std::is_abstract_v<ktmbot::gameplay::HelpDesk> && std::is_base_of_v<Capability, ktmbot::gameplay::HelpDesk>);
+// KiemTheMobile#517: "dojo" cũng không xếp hạng được. Chưa có gói 50155 thì không ở trong chuỗi.
+static_assert(ktmbot::contracts::opening_activity.id == "dojo" &&
+              std::none_of(ktmbot::contracts::activities.begin(), ktmbot::contracts::activities.end(),
+                           [](const auto& a) { return a.id == ktmbot::contracts::opening_activity.id; }));
+static_assert(int(ktmbot::contracts::DojoNext::join) == 3);
 static_assert(ktmbot::contracts::fallback_activity.id == "train" &&
               std::none_of(ktmbot::contracts::activities.begin(), ktmbot::contracts::activities.end(),
                            [](const auto& a) { return a.id == ktmbot::contracts::fallback_activity.id; }));

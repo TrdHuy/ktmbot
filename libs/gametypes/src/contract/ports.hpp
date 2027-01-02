@@ -321,6 +321,7 @@ public:
 // faction = 0: Builder chọn ngẫu nhiên đều trong các phái hợp giới tính bot (FactionDef::sex_limit -1 hoặc bằng
 // RoleData.RoleSex) và có dịch vụ vào phái dùng được. branch = 0: Builder tự chọn nhánh (AGENTS.md của build).
 struct FactionGoal { int faction = 0; int branch = 0; std::string why; };
+struct FactionPick { int faction = 0, route = 0; bool operator==(const FactionPick&) const = default; };
 class Builder : public Capability {
 public:
     // Nhận việc vào phái. false (lý do ở status().reason) nếu đã có phái, đang bận, phái không hợp giới tính hoặc
@@ -332,6 +333,9 @@ public:
     // (potential_auto, skill_auto bật, server báo còn điểm, cách cộng của config chia được và chưa bị chặn ở cấp này),
     // hoặc đang chờ server xác nhận lần cộng. Chưa biết số điểm tiềm năng còn lại (chưa hỏi 50001 ở cấp này) thì true.
     [[nodiscard]] virtual bool points_pending(const GameIo& io) const = 0;
+    // KiemTheMobile#517: among xếp lại theo ý Builder, hợp ý nhất trước (build::rank_picks với config và nhân vật lúc này). Không gửi gì, không đổi trạng thái.
+    // Thân mặc định giữ nguyên thứ tự, cho Builder giả của test.
+    [[nodiscard]] virtual std::vector<FactionPick> rank(const std::vector<FactionPick>& among, const GameIo& io) const { (void)io; return among; }
 };
 
 // B4. Chế đồ bằng kỹ năng sống tới khi túi có đủ vật phẩm (nhiệm vụ chế đồ TaskType 10: server chỉ đếm PropsName
