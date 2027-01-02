@@ -7,6 +7,7 @@
 #include <ktmcore/serialization/layouts.hpp>
 #include <algorithm>
 #include <array>
+#include <set>
 #include <sstream>
 using namespace t;
 namespace g=ktmbot::gameplay;
@@ -315,6 +316,30 @@ static void out_of_range(){
     auto& role=f.w.receiver.world.character.role;role.set(13,360);role.set(14,300);
     f.m.walk=false;
     check(f.cast()==194,"tới nơi thì đánh lại");
+}
+// #496: ack 2 mãi (server không trả chỗ đứng nào mới) thì quá hunt_reject_limit lần liền bỏ con đó, đánh con khác; không dừng bộ não.
+static void out_of_range_forever(){
+    Fight f({1,194},true,R"("hunt_reject_limit":2)");auto& mobs=f.w.receiver.world.population.monsters;
+    std::ostringstream out;auto* old=std::cout.rdbuf(out.rdbuf());
+    std::set<I> tried;
+    for(int i=0;i<9;++i){
+        const auto before=casts(f.w);
+        for(int k=0;k<40&&casts(f.w)==before;++k){
+            check(f.w.tick(*f.h)!=c::TickResult::failed,"ack 2 lần "+std::to_string(i)+": không dừng");
+            if(!f.m.goals.empty()){   // Mover đưa tới nơi ngay
+                auto& role=f.w.receiver.world.character.role;
+                role.set(13,f.m.goals.back().at.x);role.set(14,f.m.goals.back().at.y);f.m.goals.clear();
+            }
+        }
+        if(casts(f.w)==before)break;
+        const auto row=s::decode_message(f.w.schema,"c2_g_use_skill",f.w.frames.back().body,{1});check(bool(row),"gói đánh");
+        for(const auto& [tag,value]:*row)if(tag==3)tried.insert(std::get<I>(value.data));
+        ack(f,2);check(f.w.tick(*f.h,10)!=c::TickResult::failed,"ack 2 không dừng săn");
+        if(i==0)mobs[102]=std::make_shared<ktmcore::state::Entity>(s::Object{
+            {1,{I(102)}},{6,{I(240)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
+    }
+    std::cout.rdbuf(old);
+    check(casts(f.w)>3&&tried.size()==2,"quá trần thì đổi sang con khác, đã thử "+std::to_string(tried.size())+" con\n"+out.str());
 }
 // Ca thử hái vật (moc-qa/ca/hai-vat, 24/12): quái 2218 khống chế bot, server trả ack 12 rồi bot vào lại game. Client chỉ
 // báo lỗi và đánh tiếp khi hết khống chế (KTTCPSkilManager.cs:201-202).
@@ -990,7 +1015,7 @@ int main(){try{
     rock_249_case();
     chase();
     for(int area:{-1,0})death_while_chasing(area);
-    out_of_range();
+    out_of_range();out_of_range_forever();
     locked();
     cast_receipts();
     range_and_sight();
@@ -1102,13 +1127,15 @@ int main(){try{
             {1,{I(101)}},{6,{I(420)}},{7,{I(300)}},{9,{I(320)}},{11,{I(2204)}},{12,{I(2)}}});
         check(far.cast()==0,"quái ngoài hunt_target_radius (cách 120): không đánh");
     }
-    {   // hunt_reject_limit: server từ chối tạm thời (2) lần đầu; giới hạn 0 thì dừng, mặc định 8 thì săn tiếp.
+    {   // hunt_reject_limit: server từ chối tạm thời (7) lần đầu; giới hạn 0 thì dừng, mặc định 8 thì săn tiếp. Ack 2 không bao giờ dừng (#496).
         Fight zero({1,194},true,R"("hunt_reject_limit":0)");check(zero.cast()==194,"gửi đòn");
-        zero.w.message(*zero.h,45009,"g2_c_use_skill_result",{{1,{I(2)}}});
+        ack(zero,7);
         check(zero.w.tick(*zero.h,10)==c::TickResult::failed,"hunt_reject_limit = 0: từ chối đầu tiên là dừng");
         Fight eight({1,194},true);check(eight.cast()==194,"gửi đòn");
-        eight.w.message(*eight.h,45009,"g2_c_use_skill_result",{{1,{I(2)}}});
+        ack(eight,7);
         check(eight.w.tick(*eight.h,10)!=c::TickResult::failed,"hunt_reject_limit = 8: chịu được lần từ chối đầu");
+        Fight far({1,194},true,R"("hunt_reject_limit":0)");check(far.cast()==194,"gửi đòn");ack(far,2);
+        check(far.w.tick(*far.h,10)!=c::TickResult::failed,"ack 2 quá trần: bỏ con quái, không dừng");
     }
     std::cout<<"gameplay-combat=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-combat=FAIL "<<e.what()<<"\n";return 1;}}
