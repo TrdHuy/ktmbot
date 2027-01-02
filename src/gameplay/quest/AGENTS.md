@@ -597,7 +597,7 @@ vẫn giữ; trong trận trả xong thì nhận tiếp; chuỗi lấy thư rồ
 **Việc đáng nhờ** là việc đủ cả bốn điều: bot đã đo sức mình; một mình không làm nổi; không nhờ thì phải hủy; thêm người thì làm được. Nay chỉ có nhiệm vụ hái có quái canh. Trùm chính tuyến và Hải
 Tặc đã có giờ hẹn và câu rao riêng nên không nhờ kiểu này. Nhiệm vụ nộp món mà không hoạt động nào của bot cho món đó (ví dụ cần Tiêu Dao Cốc độ khó cao) vẫn hủy, không nhờ.
 
-1. `firm_gather` ra `cancel` thì hỏi `firm_help`. Có giá trị thì đi tới gần điểm hái, đứng ngoài tầm tự đánh của con canh (`GameData::seek_range`), rồi mới nhờ.
+1. `firm_gather` ra `cancel` thì hỏi `firm_help`. Có giá trị thì đi tới gần điểm hái, đứng ngoài tầm tự đánh của con canh (`GameData::seek_range`), rồi mới nhờ. Chỗ đứng phải đi bộ tới được từ điểm hái, không chỉ là ô đi được.
 2. `desk.ask` với con canh nhiều máu nhất, `people - 1` người. Cùng lúc `squad.gather` tại chỗ: mọi cấp, `need = 2`, `radius` 1000, hết giờ sau `help_wait_ms`, không `title`.
    Ai tới cũng mời, kể cả người không trả lời trên chat.
 3. Đủ người, hoặc hết giờ mà có ít nhất một người: làm luôn với số đang có. Không có ai: `stop_asking`, rời đội, hủy nhiệm vụ.

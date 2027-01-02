@@ -478,6 +478,13 @@ int main(){try{
         I hp=100;for(int i=0;i<5;++i){check(!r.says("help-failed"),"chưa đủ năm lần");r.hurt(--hp);r.tick(2);check(!r.hunter.goals.empty(),"bị đánh thì đánh trả");r.now+=3000;r.tick(2);}
         check(r.says("help-failed"),"bị ngắt năm lần liền");
     }
+    {   // Chạy thật 02/01/2027, map 92: chỗ chờ đi được nhưng bị vật cản quây kín thì không chọn.
+        Rig open(data(),active(5,kCollect,0),86,20,20);open.befriend();const auto first=at_post(open);
+        auto d=data();auto& m=d->maps.at(86);const int cx=first.x/m.cell,cy=first.y/m.cell;
+        for(int x=cx-1;x<=cx+1;++x)for(int y=cy-1;y<=cy+1;++y)if((x!=cx||y!=cy)&&x>=0&&y>=0&&x<m.cols&&y<m.rows)m.walkable[std::size_t(x*m.rows+y)]=0;
+        Rig r(d,active(5,kCollect,0),86,300,300);r.befriend();const auto at=at_post(r);
+        check(at.x/m.cell!=cx||at.y/m.cell!=cy,"chỗ bị quây kín: chọn chỗ khác");
+    }
     {   // Tắt khóa, không có kênh nào, hoặc chưa đo sức: như trước. Có hẹn của mình thì thôi nhờ.
         Rig off(data(),active(5,kCollect,0));off.befriend(R"(,"help_ask":false)");check(off.visit(kHeld,text(0,40))==3&&off.says("con canh quá sức")&&off.desk.asks.empty(),"tắt help_ask");
         Rig mute(data(),active(5,kCollect,0),86,20,20);mute.befriend();mute.desk.accept=false;mute.tick(2);mute.stand(mute.mover.goals.back().at);mute.tick(4);
