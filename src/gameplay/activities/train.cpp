@@ -93,6 +93,7 @@ BottleDay count_bottles(BottleDay had, std::int64_t server_ms, int dropped) {
 namespace {
 // Các khoảng thời gian đã chốt ở AGENTS.md, mục "Chọn lại bãi khi nào".
 constexpr std::uint64_t kAvoidMs = 3600000, kCrowdedMs = 600000, kIdleMs = 600000, kStateMs = 60000;
+constexpr std::uint64_t kYieldMs = 10'000;      // tới giờ báo danh mà còn đánh dở một con nhiều máu: bỏ con đó, đi (KiemTheMobile#524)
 // Mới tới bãi: bằng khoảng nhìn đòn của HuntTally::others, để thấy đủ người đang đánh ở đó.
 constexpr std::uint64_t kSettleMs = 10000;
 
@@ -106,6 +107,7 @@ class Train final : public Activity {
     std::set<int> bottles_;                      // mọi món trong drop_.tiers
 
     bool active_ = false, hunting_ = false;
+    std::uint64_t yield_since_ = 0;              // nhịp đầu tiên sau khi bị tắt
     std::optional<TrainSpot> spot_;
     int spot_level_ = 0;                         // cấp quái ở bãi
     bool from_held_ = false;                     // bãi này đã biết có con quá sức, vẫn tới vì hết bãi khác
@@ -289,10 +291,12 @@ class Train final : public Activity {
         const auto to = choose(io);
         return to && to->monster == spot_->monster && to->elite == spot_->elite ? std::string{} : why;
     }
-    // Đánh nốt con đang đánh, đóng ý định đang chờ rồi thôi săn. true: đã xong.
+    // Đánh nốt con đang đánh, đóng ý định đang chờ rồi thôi săn. true: đã xong. Nhường việc khác thì đánh nốt tối đa kYieldMs.
     bool let_go(GameIo& io, TickResult& result) {
         if (!hunting_) return true;
-        if (!ports_.hunter.fight_ms(io.now_ms)) {
+        if (!active_ && !yield_since_) yield_since_ = io.now_ms;
+        const bool overdue = !active_ && io.now_ms - yield_since_ >= kYieldMs;
+        if (overdue || !ports_.hunter.fight_ms(io.now_ms)) {
             ports_.hunter.stop();   // còn đòn chờ server thì chưa có tác dụng, nhịp sau gọi lại
             if (ports_.hunter.status().busy && ports_.mover.walking()) ports_.mover.cancel();
             hunting_ = ports_.hunter.status().busy;
@@ -331,7 +335,10 @@ public:
         config_ = std::move(config); idle_until_ = checked_until_ = 0;   // người vận hành đổi khóa: xét lại ngay
     }
     [[nodiscard]] const std::string& id() const override { return id_; }
-    void set_active(bool active) override { active_ = active; }
+    void set_active(bool active) override {
+        active_ = active;
+        if (active) yield_since_ = 0;
+    }
     void set_power(const PowerState& power) override {
         const bool changed = power_.mark.level > 0 && power.mark.level > 0 && power.mark != power_.mark;
         const auto known = power.mark.level > 0 ? power.mark : power_.mark;

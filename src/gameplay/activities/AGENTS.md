@@ -127,7 +127,7 @@ quái bị để lại thì thêm vế "chờ đủ sức đánh ..." như luậ
 `bottle_points`, `choose_spot`, `count_bottles` với số liệu thật ở bảng trên. PR cài đặt viết thêm, với Hunter, Looter, Mover, Crafter giả
 (`tests/train_test.cpp`, `combat/tests/area_test.cpp`, `gameplay/tests/too_strong_test.cpp`):
 
-- `spare_work` có việc thì chưa ra bãi; `set_active(false)` thì đánh nốt con đang đánh rồi `busy` sai.
+- `spare_work` có việc thì chưa ra bãi; `set_active(false)` thì đánh nốt con đang đánh, tối đa `kYieldMs` (10 giây), rồi `busy` sai.
 - Từng lý do đổi bãi ở trên; đủ bình thì chuyển sang quái thường, sang ngày thì quay lại.
 - Hunter: `HuntGoal::area` giữ bot trong bãi; `elite` đánh Tinh Anh, Thủ Lĩnh trước; không có `elite` thì như cũ; `tally` chỉ đếm con bot hạ.
 - Bộ não: `train` chỉ chạy khi không hoạt động nào khác sẵn sàng; tắt `activity_train` thì như hôm nay.
