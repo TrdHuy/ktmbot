@@ -41,9 +41,10 @@ class ShopBuyer final : public Buyer {
     // Lần mua gần nhất đã bỏ vì túi hết ô trống, và từ đó chưa có ô nào trống. Server đòi ô trống kể cả khi món cộng dồn được
     // (ShopManager.BuyItem kiểm IsHaveSpace trước), nên đi tới cửa hàng nữa cũng vô ích.
     bool full_=false;
-    void remember(const ktmcore::session::World& w){
+    void remember(const contracts::CoreStateView& view){
+        const auto& w=*view.server_state;
         if(purchase_detail::free_slots(w)>=1)full_=false;
-        bag_=counts(bag(w));faction_=int(w.character.role.number(4));repute_=repute_levels(w);
+        bag_=counts(bag(w));faction_=view.joined_faction();repute_=repute_levels(w);
     }
     BagGuard guard_;
     std::uint64_t sequence_=0,next_=0;
@@ -223,7 +224,7 @@ public:
         if(failed_)return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
         rebind(io);
-        if(io.view.fresh_for(io.view.session))remember(*io.view.server_state);
+        if(io.view.fresh_for(io.view.session))remember(io.view);
         if(pending_)return tick_pending(io);
         if(moving_)return drive_mover(io);
         if(!goal_||!offer_)return TickResult::idle;
@@ -290,7 +291,7 @@ public:
         // Túi đồ theo server ở mọi gói, không chỉ lúc Buyer đang tick: buy() kiểm trần chi tiêu bằng số món đang có.
         // Chỉ cập nhật trong tick thì sau đăng nhập (túi rỗng trong Buyer) hoặc sau khi ăn bớt, buy() tính thiếu món
         // nhiều hơn thực tế và từ chối "spending limit" mãi tới khi hết sạch thức ăn.
-        if(io.view.server_state&&io.view.fresh_for(io.view.session))remember(*io.view.server_state);
+        if(io.view.server_state&&io.view.fresh_for(io.view.session))remember(io.view);
         guard_.observe(cmd,ev,io.now_ms);
         dialogs_.observe(cmd,ev,io);
         if(pending_&&contracts::same_authority(pending_->request.session,io.view.session)&&io.view.server_state){

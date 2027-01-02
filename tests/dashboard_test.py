@@ -615,6 +615,18 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(notes()['Đoán hoa đăng'], ('doing', 'đang trả lời câu hỏi'))
         add('lantern=DONE right=29 asked=30 reason=hết lượt hôm nay', 'lantern=SKIP reason=đã xong kỳ hôm nay', 'activity=army')
         self.assertEqual(notes()['Đoán hoa đăng'], ('waiting', 'đã xong kỳ hôm nay'))
+        # Thiên Võ Đường (KiemTheMobile#517): bot không ở trong chuỗi thì không hiện dòng nào; kẹt, tắt giữa chuỗi thì thấy lý do.
+        put(xoyo=True, song_jin=True, faction_battle=True, dojo=True)
+        self.assertNotIn('Thiên Võ Đường', notes())
+        add('dojo=ENTER stage=2 done=0', 'activity=dojo', 'dojo=STAGE stage=2 done=1 total=8 title=Sơ luyện võ học')
+        self.assertEqual(notes()['Thiên Võ Đường'], ('doing', 'đang tham gia'))
+        add('dojo=STUCK stage=2 done=1 map=341 job=kill reason=không có đường tới')
+        self.assertEqual(notes()['Thiên Võ Đường'], ('doing', 'kẹt: không có đường tới'))
+        put(xoyo=True, song_jin=True, faction_battle=True, dojo=False)
+        add('dojo=SKIP reason=đang ở Thiên Võ Đường nhưng hoạt động này đang tắt')
+        self.assertEqual(notes()['Thiên Võ Đường'], ('waiting', 'đang ở Thiên Võ Đường nhưng hoạt động này đang tắt'))
+        add('dojo=DONE fade=100', 'activity=army')
+        self.assertNotIn('Thiên Võ Đường', notes())
         # Vào game lại thì bỏ hết câu cũ.
         self.write_log('bot-session=login-start bot=a world=w account=a cause=operator_start', mode='a')
         self.assertEqual({v for v in notes().values()}, {('ready', None)})

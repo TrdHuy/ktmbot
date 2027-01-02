@@ -36,7 +36,7 @@ inline constexpr Activity fallback_activity{"train",true};
 // nào của mình. Bật bằng khóa help_go; luật ở src/gameplay/activities/AGENTS.md. Đã cài đặt.
 inline constexpr Activity help_activity{"help",true};
 // KiemTheMobile#517: chuỗi người mới Thiên Võ Đường. Đang ở trong chuỗi thì là việc duy nhất, nên không nằm trong danh mục xếp hạng. Bật bằng khóa activity_dojo.
-inline constexpr Activity opening_activity{"dojo",false};
+inline constexpr Activity opening_activity{"dojo",true};
 
 // "a,b,c": known activities, each at most once.
 inline bool parse_activity_order(const std::string& value,std::vector<std::string>& out){

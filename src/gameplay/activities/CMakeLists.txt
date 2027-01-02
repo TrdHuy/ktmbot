@@ -1,5 +1,5 @@
 # Module gameplay/activities: luật chọn hoạt động và điều kiện tham gia.
-add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp emperor_tomb.cpp emperor_tomb_rules.cpp faction_battle.cpp family_fuben.cpp military_camp.cpp military_camp_rules.cpp gifts.cpp guild_war.cpp guild_war_rules.cpp help.cpp lantern.cpp mail_box.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp you_long.cpp you_long_rules.cpp mi_jing.cpp bai_hu_tang.cpp)
+add_library(ktmbot_gameplay_activities STATIC choose_activity.cpp dojo.cpp dojo_rules.cpp emperor_tomb.cpp emperor_tomb_rules.cpp faction_battle.cpp family_fuben.cpp military_camp.cpp military_camp_rules.cpp gifts.cpp guild_war.cpp guild_war_rules.cpp help.cpp lantern.cpp mail_box.cpp song_jin.cpp train.cpp xoyo.cpp xoyo_rules.cpp you_long.cpp you_long_rules.cpp mi_jing.cpp bai_hu_tang.cpp)
 target_compile_features(ktmbot_gameplay_activities PUBLIC cxx_std_20)
 target_include_directories(ktmbot_gameplay_activities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/contract")
 target_link_libraries(ktmbot_gameplay_activities PUBLIC ktmcore::ktmcore)
@@ -214,9 +214,19 @@ if(BUILD_TESTING)
   add_test(NAME module_gameplay_song_jin_errand_criteria COMMAND ktmbot-gameplay-song-jin-errand-criteria-test)
 endif()
 
-# Tiêu chí xong của contract Thiên Võ Đường (KiemTheMobile#517). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_DOJO_CRITERIA)
+# Tiêu chí xong của contract Thiên Võ Đường (KiemTheMobile#517).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-dojo-criteria-test tests/dojo_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-dojo-criteria-test PRIVATE ktmbot_gameplay_activities)
   add_test(NAME module_gameplay_dojo_criteria COMMAND ktmbot-gameplay-dojo-criteria-test)
+  add_executable(ktmbot-gameplay-dojo-test tests/dojo_test.cpp)
+  target_link_libraries(ktmbot-gameplay-dojo-test PRIVATE ktmbot_gameplay_activities)
+  target_compile_definitions(ktmbot-gameplay-dojo-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_dojo COMMAND ktmbot-gameplay-dojo-test)
+  add_executable(ktmbot-gameplay-dojo-real-config-test tests/dojo_real_config_test.cpp)
+  target_link_libraries(ktmbot-gameplay-dojo-real-config-test PRIVATE ktmbot_gameplay_activities ktmbot_lib_gametypes)
+  add_test(NAME module_gameplay_dojo_real_config COMMAND ktmbot-gameplay-dojo-real-config-test ${KTMBOT_SERVER_CONFIG})
+  set_tests_properties(module_gameplay_dojo_real_config PROPERTIES SKIP_RETURN_CODE 77)
 endif()

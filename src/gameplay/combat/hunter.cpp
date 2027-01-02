@@ -61,6 +61,16 @@ class BasicHunter final : public Hunter {
     // Bãi do người gọi đưa (HuntGoal::areas, #387): không vào resources_, vì cùng map, cùng quái mà lần sau có thể là chỗ khác.
     struct Lent {int map=0;int monster=0,area=-1;std::vector<contracts::SpawnArea> areas;std::optional<HuntResource> res;};
     std::optional<Lent> lent_;
+    const std::optional<contracts::DojoDef> dojo_;    // nội lực của chiêu cho mượn, map của chuỗi
+    mutable bool trying_=false;                             // đang ở trong chuỗi, theo lần nhìn trạng thái gần nhất
+    // Trong chuỗi, server cho ra chiêu ở map của chuỗi dù MapSetting cấm (DojoManager.AllowSkill).
+    [[nodiscard]] bool trial_ground(int map)const{
+        return trying_&&dojo_&&std::ranges::any_of(dojo_->stages,[&](const auto& s){return std::ranges::any_of(s.steps,[&](const auto& x){return x.map==map;});});
+    }
+    // Đòn báo trước (#517, AGENTS.md mục cùng tên). dodge_to_: đang bước ra khỏi vệt, tới đây.
+    std::vector<Blast> blasts_;
+    std::optional<Point> dodge_to_;
+    std::int64_t dodged_=-1;   // vệt đã ghi log
     BossMeter boss_;
     std::map<int,std::shared_ptr<const Terrain>> terrain_;
     // Thời gian hồi theo từng kỹ năng, cổng hành động chung (tốc đánh), kỹ năng bị server từ chối tạm bỏ qua.
@@ -839,7 +849,7 @@ class BasicHunter final : public Hunter {
     std::optional<HuntResource> build_resource(int map,const HuntGoal& goal){
         const auto* attack=data_?data_->basic_attack():nullptr;
         const auto* info=data_?data_->map(map):nullptr;
-        if(!attack||!info||!Terrain::usable(*info)||!info->allow_attack)return {};
+        if(!attack||!info||!Terrain::usable(*info)||(!info->allow_attack&&!(lent(goal)&&trial_ground(map))))return {};
         for(const auto& s:spawns_of(goal,map)){
             if(s.map!=map||(!s.ordinary&&!goal.special)||s.monster!=goal.monster)continue;
             HuntResource h{{s.map,attack->id,s.monster,attack->range,attack->min_level},{},s.areas,s.level};
@@ -1029,7 +1039,7 @@ class BasicHunter final : public Hunter {
             const auto* def=data_->skill(id);
             if((mode=="aura_only"&&!def->aura)||refused_buffs_.contains(id)||awaited_.contains(id)||has_buff(world,id))continue;
             const auto row=std::find_if(learned.begin(),learned.end(),[&](const auto& l){return l.id==id;});
-            if(row==learned.end()||cast_shortage(*data_,id,row->level,row->bonus,vitals))continue;
+            if(row==learned.end()||shortage(*data_,dojo_,io.view,*row,vitals))continue;
             Candidate c;c.id=id;c.learned=*row;
             if(!rested(c,now))continue;
             // Cổng tốc đánh chung với đòn đánh: server bỏ im lặng vòng sáng gửi sớm, nên chờ hết cổng, không quá một nhịp đánh.
@@ -1396,6 +1406,50 @@ class BasicHunter final : public Hunter {
             if(!io.send(211,{reinterpret_cast<const std::uint8_t*>(body.data()),body.size()}))return;
         }
     }
+    // ----- Đòn báo trước (#517) -----
+    void see_blast(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io){
+        if(ev.map_reply&&ev.map_reply->transfer){blasts_.clear();return;}
+        if(frame.command==50051){   // "mã:map", lúc nổ
+            const auto id=number_of({reinterpret_cast<const char*>(frame.body.data()),frame.body.size()});
+            std::erase_if(blasts_,[&](const Blast& b){return b.id==id;});
+        }
+        if(frame.command!=50050)return;
+        const auto row=ktmcore::serialization::decode_message(io.schema,"dynamic_area",frame.body,{1});
+        if(!row)return;
+        const auto cell=[&](int tag){return wire::number(*row,tag,0);};
+        const auto blast=read_blast(cell(1),{int(cell(2)),int(cell(3))},int(cell(6)),cell(7),io.now_ms);
+        std::erase_if(blasts_,[&](const Blast& b){return b.id==cell(1);});
+        if(blast)blasts_.push_back(*blast);
+    }
+    [[nodiscard]] bool risky(geo::Position from,geo::Position to)const{
+        return crosses_blast({int(from.x),int(from.y)},{int(to.x),int(to.y)},blasts_,now_);}
+    // Đứng trong vệt thì bước ra; đang đi vào vệt thì dừng. nullopt: không vướng vệt nào, đánh như thường.
+    std::optional<TickResult> dodge(GameIo& io){
+        const auto now=io.now_ms;
+        std::erase_if(blasts_,[&](const Blast& b){return !blast_live(b,now);});
+        if(!goal_||!io.view.fresh_for(io.view.session)||role_dead(io.view)){dodge_to_.reset();return {};}
+        if(dodge_to_&&!moving_){dodge_to_.reset();next_=now;}   // ra xong: đánh tiếp ngay
+        if(blasts_.empty())return dodge_to_?std::optional(drive_mover(io)):std::nullopt;
+        const auto& role=io.view.server_state->character.role;const int map=int(role.number(12));
+        const Point me{int(role.number(13)),int(role.number(14))};const geo::Position here{float(me.x),float(me.y)};
+        if(dodge_to_&&!in_blast(*dodge_to_,blasts_,now))return drive_mover(io);
+        if(!in_blast(me,blasts_,now)){
+            if(!moving_||!chase_to_||!risky(here,*chase_to_))return {};
+            mover_.cancel();next_=now;const auto r=drive_mover(io);chase_to_.reset();return r;
+        }
+        const auto grid=terrain(map);
+        const auto out=grid?blast_exit(me,blasts_,now,[&](Point p){const geo::Position to{float(p.x),float(p.y)};return grid->walkable(to)&&grid->clear(here,to);}):std::nullopt;
+        const auto& blast=*std::find_if(blasts_.begin(),blasts_.end(),[&](const Blast& b){return in_blast(me,{b},now);});
+        const bool went=out&&go(map,{float(out->x),float(out->y)},"dodge="+std::to_string(blast.id));
+        if(std::exchange(dodged_,blast.id)!=blast.id){
+            if(went)std::cout<<"main-hunt=DODGE blast="<<blast.id<<" radius="<<blast.radius<<" left-ms="<<(blast.boom_ms>now?blast.boom_ms-now:0)
+                <<" from-x="<<me.x<<" from-y="<<me.y<<" to-x="<<out->x<<" to-y="<<out->y<<"\n"<<std::flush;
+            else std::cout<<"main-hunt=DODGE-NONE blast="<<blast.id<<"\n"<<std::flush;
+        }
+        if(!went)return {};   // không có lối ra thì đánh tiếp
+        moving_=true;roaming_=false;chase_to_.reset();dodge_to_=out;
+        return drive_mover(io);
+    }
     // Role đã chết theo snapshot server mới (thẻ 16 có mặt và <= 0). Thiếu thẻ thì không coi là chết.
     static bool role_dead(const contracts::CoreStateView& view){
         if(!view.fresh_for(view.session))return false;
@@ -1649,7 +1703,7 @@ class BasicHunter final : public Hunter {
         return enough()?TickResult::done:TickResult::working;
     }
 public:
-    BasicHunter(std::shared_ptr<const contracts::GameData> data,Ports ports):mover_(ports.mover),rider_(ports.rider),data_(std::move(data)){
+    BasicHunter(std::shared_ptr<const contracts::GameData> data,Ports ports):mover_(ports.mover),rider_(ports.rider),data_(std::move(data)),dojo_(data_?data_->dojo():std::nullopt){
         if(!data_)fail("main quest requires loaded game data");
     }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{
@@ -1709,6 +1763,7 @@ public:
     [[nodiscard]] std::optional<TooStrong> too_strong()const override{return too_strong_;}
     [[nodiscard]] PowerMark power_mark(const GameIo& io)const override{
         if(io.view.server_state)world_=io.view.server_state;
+        trying_=io.view.trying();
         now_=io.now_ms;
         auto m=io.view.server_state?mark_of(*io.view.server_state):std::nullopt;
         return m?std::move(*m):solo_.mark().value_or(PowerMark{});
@@ -1733,7 +1788,7 @@ public:
     TickResult tick(GameIo& io)override{
         if(failed_)return TickResult::failed;
         if(!config_){fail("chưa nhận config hành vi (set_behavior_config)");return TickResult::failed;}
-        const auto& view=io.view;const auto now=io.now_ms;now_=now;
+        const auto& view=io.view;const auto now=io.now_ms;now_=now;trying_=view.trying();
         if(view.fresh_for(view.session)&&!contracts::same_authority(bound_,view.session)){
             bound_=view.session;wait_until_=0;seeking_=false;search_.reset();cooldowns_.clear();cast_at_.clear();target_.reset();end_fight();resync_actor_=0;
             unreachable_.clear();spawn_retry_=0;direct_logged_=-1;guard_={};results_until_=strike_at_=0;tail_.reset();single_.clear();
@@ -1758,6 +1813,7 @@ public:
             if(mover_.tick(io)==TickResult::failed){fail("movement: "+mover_.status().reason);return TickResult::failed;}
             return TickResult::working;
         }
+        if(const auto r=dodge(io))return *r;
         if(const auto r=review_fight(io))return *r;
         if(!moving_)if(const auto r=review_misses(io))return *r;
         // Đang đi tới quái: mỗi nhịp quyết định xem lại quái như client đuổi mục tiêu (KTLeaderMovingManager.cs:50-107):
@@ -1896,7 +1952,7 @@ public:
             if(auto it=skip_until_.find(c.id);it!=skip_until_.end()&&now<it->second)continue;
             if(!main_skill)main_skill=c.id;
             // Contract nội lực: bỏ kỹ năng server chắc chắn từ chối vì thiếu sinh lực/nội lực/thể lực (không gửi gói).
-            if(const auto code=cast_shortage(*data_,c.id,c.learned.level,c.learned.bonus,vitals)){
+            if(const auto code=shortage(*data_,dojo_,view,c.learned,vitals)){
                 if(!short_any&&usable.empty()){lead_short=c.id;if(c.id!=low_skill_)log_low(io,c,*code,vitals);}
                 short_any=true;continue;
             }
@@ -1905,7 +1961,7 @@ public:
         low_skill_=lead_short;spent_=short_any&&std::all_of(usable.begin(),usable.end(),[](const auto& c){return c.plain;});
         if(usable.empty()){block(short_any?"not enough hp/mp/stamina for any attack skill":
                                  "no attack skill usable now (learned, weapon, server refusals)");return TickResult::working;}
-        const bool leave=!chasing&&!front&&((!aim&&must_leave())||must_step_out());
+        const bool leave=!chasing&&!front&&blasts_.empty()&&((!aim&&must_leave())||must_step_out());
         if(early&&leave)return TickResult::working;
         if(leave&&leave_blocker(io,*res,*grid,seen->monsters,map,here,usable.front().range,safe?&*safe:nullptr))return TickResult::working;
         // Dời không thoát hoặc hết chỗ dời: dùng chiêu chưa bị con đó chắn, mỗi reply_ms thử lại chiêu bị chắn một lần. Chiêu nào
@@ -2008,6 +2064,8 @@ public:
             // Không con nào tiến tới tầm của chiêu chưa bị chắn được: đánh bằng mọi chiêu một lúc rồi thử lại, không đứng yên.
             unreachable_.clear();guard_.plain_until=now+reply_ms();next_=now;return TickResult::working;
         }
+        // Có vệt sắp nổ: chỉ đi chỗ khác ở dưới, khi biết chắc đường đi không qua vệt.
+        if(!blasts_.empty()&&(!mob||resync)){block("waiting for an announced strike");return TickResult::working;}
         const auto range=want?want->range:lead.range;
         if(resync&&!chasing){
             // Sau ack 2: một chặng C107 (gốc là vị trí bot đang tin) tới điểm trong tầm, đi hết chặng, không dừng giữa
@@ -2064,6 +2122,10 @@ public:
             if(!search_.wide())search_.waited(here,arrival_tolerance());
             return seek(io,*res,*grid,map,here,safe?&*safe:nullptr);
         }
+        if(const auto all=destinations.size();std::erase_if(destinations,[&](auto to){return risky(here,to);})==all&&all){
+            if(chasing)return drive_mover(io);   // đường đang đi thì an toàn, dodge() đã xét
+            block("waiting for an announced strike");return TickResult::working;
+        }
         if(chasing&&early)return drive_mover(io);
         if(chasing){
             // Quái chạy: đổi đích khi điểm tới mới lệch quá sai số tới nơi; không tính là một lượt săn mới.
@@ -2113,6 +2175,7 @@ public:
     }
     void observe(const ktmcore::serialization::Frame& frame,const ktmcore::session::WorldEvent& ev,const GameIo& io)override{
         const auto& id=io.view.session;
+        see_blast(frame,ev,io);
         report_skills(io);   // cả khi bot không săn hoặc người đang điều khiển
         for(const auto& value:ev.combat.hits){const auto& h=value.hit;
             if(h.source==id.role_id||h.target==id.role_id||(pending_&&h.target==pending_->actor))
@@ -2156,7 +2219,7 @@ public:
             " ack=",pending_->hit.ack().value_or(-1)," hit=",pending_->hit.hit().has_value()," ambiguous=",pending_->hit.ambiguous());
     }
     void interrupted(const contracts::FinishIntent& finish)override{
-        world_=nullptr;
+        world_=nullptr;blasts_.clear();dodge_to_.reset();
         if(pending_||buff_){(void)unresolved(finish);fail("connection lost with pending action; manual reconciliation required");}
     }
     [[nodiscard]] CapabilityStatus status()const override{return {pending_||buff_||moving_,reason_};}

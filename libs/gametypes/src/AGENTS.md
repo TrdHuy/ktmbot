@@ -273,7 +273,7 @@ người vận hành tắt rồi bật bot trên dashboard.
 
 ## Thiên Võ Đường (contract KiemTheMobile#517)
 
-Chưa cài đặt. `load_dojo` đọc `Config/KT_Activity/Dojo.xml` thành `DojoDef`. `Targets` trải ra từng con rồi ghép với `Points` theo thứ tự. Thiếu file hoặc `Enable="false"` thì rỗng, không cảnh báo.
+Đã cài đặt. `load_dojo` đọc `Config/KT_Activity/Dojo.xml` thành `DojoDef`. `Targets` trải ra từng con rồi ghép với `Points` theo thứ tự. Thiếu file hoặc `Enable="false"` thì rỗng, không cảnh báo.
 Số con khác số điểm, `Type` lạ, hoặc chặng không có bước nào thì ghi `gamedata=WARN` và cũng rỗng.
 
 ## Contract cung cấp

@@ -575,7 +575,7 @@ config server thật.
 
 ## Đòn báo trước (contract KiemTheMobile#517)
 
-Chưa cài đặt. Hàm thuần ở `contract/blast.hpp`. Hunter làm cho mọi trận, không riêng Thiên Võ Đường.
+Đã cài đặt: `blast.cpp`, `BasicHunter::dodge`. Hàm thuần ở `contract/blast.hpp`. Hunter làm cho mọi trận, không riêng Thiên Võ Đường.
 
 - Gói 50050 có cả `Radius` và `Delay` là vệt tròn sắp nổ (`read_blast`). Gói 50051 cùng mã là đã nổ. Mất gói 50051 thì quá giờ `kBlastLateMs` là hết. Đổi map thì bỏ hết vệt.
 - Đang đứng trong vệt: không mở đòn mới. Đòn đã gửi thì chờ server trả lời rồi đi ngay tới `blast_exit`, bằng lệnh đi thẳng của Hunter. Không có lối ra thì đánh tiếp, ghi log.
@@ -584,10 +584,13 @@ Chưa cài đặt. Hàm thuần ở `contract/blast.hpp`. Hunter làm cho mọi 
 - **Không dùng `Mover::avoid`:** nó bỏ qua vùng đang chứa bot nên không giúp bước ra, và mỗi map chỉ giữ một danh sách, sẽ đè danh sách của Quân doanh.
 - Log: `main-hunt=DODGE blast= radius= left-ms= from-x= from-y= to-x= to-y=`; không có lối ra thì `main-hunt=DODGE-NONE blast=`.
 
+**Map cấm đánh.** Map của chuỗi (341, 303) cấm ra chiêu theo `MapSetting.xml`, server cho riêng người trong chuỗi (`DojoManager.AllowSkill`). Hunter chỉ bỏ qua lệnh cấm khi `io.view.trying()`, mục
+tiêu có `areas`, và map đó có trong `Dojo.xml`.
+
 **Nội lực của chiêu cho mượn.** Trước `cast_shortage`, chi phí nội lực đi qua `trial_cost`: trong chuỗi là 0, sau bái sư có trần. Thiếu bước này thì bot cấp thấp tưởng không đủ nội lực và chỉ
 đánh thường.
 
-Tiêu chí xong: `tests/dojo_criteria_test.cpp`, sau cờ `KTMBOT_DOJO_CRITERIA`. PR cài đặt viết thêm, với server giả: vệt hiện dưới chân thì bot ra ngoài trước lúc nổ rồi đánh lại đúng con đó; khu
+Tiêu chí xong: `tests/dojo_criteria_test.cpp`; với server giả, `tests/blast_test.cpp`: vệt hiện dưới chân thì bot ra ngoài trước lúc nổ rồi đánh lại đúng con đó; khu
 vực không có `Delay` thì không né; đòn đang chờ trả lời thì không bị bỏ dở.
 
 ## Thú cưỡi (contract thú cưỡi, KiemTheMobile#287)

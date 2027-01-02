@@ -418,6 +418,39 @@ function Npc:OnSelection(scene, npc, player, selectionID, otherParams)
 	end
 end
 )LUA";
+// Thiên Võ Đường (KiemTheMobile#517).
+static void dojo(const fs::path& resources) {
+    std::string error;
+    auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
+    const auto none = load();
+    check(none && !none->dojo(), "server không có Dojo.xml: rỗng, không phải lỗi nạp");
+    const std::string file = R"(<?xml version="1.0" encoding="utf-8"?>
+<Dojo Enable="true" SkillLevel="10" MaxManaPercent="4" NextTask="137"><Maps><Map ID="1" X="1" Y="2" /></Maps><Strikes /><Enemies />
+<Boss ID="278" CallLife="50" CallTargets="2278:2" CallPoints="5,6;7,8" />
+<Stages><Stage ID="1" Name="Một" Level="2"><Step Type="choose" Map="1" X="1" Y="2" /></Stage>
+<Stage ID="2" Name="Hai" Level="3"><Step Type="kill" Map="1" X="3" Y="4" Targets="83:2;278:1" Points="10,11;12,13;14,15" /><Step Type="reach" Map="1" X="9" Y="9" Radius="150" /><Reward Items="100:20" /></Stage></Stages>
+<Kits><Kit Faction="1" Route="2" Skills="21,24" Weapon="1" /></Kits></Dojo>)";
+    const auto path = resources / "Config/Config/KT_Activity/Dojo.xml";
+    put(path, file);
+    const auto data = load();
+    const auto d = data ? data->dojo() : std::nullopt;
+    check(d.has_value(), "đọc được Dojo.xml");
+    if (!d) return;
+    check(d->skill_level == 10 && d->max_mana_percent == 4 && d->boss == 278 && d->calls.size() == 2 && d->calls[1].monster == 2278 && d->calls[1].at.x == 7, "thuộc tính, trùm, lâu la");
+    check(d->stages.size() == 2 && d->stages[0].steps[0].kind == contracts::DojoStepKind::choose && d->stages[0].steps[0].at.y == 2, "chặng, bước");
+    const auto& kill = d->stages[1].steps[0];
+    check(kill.count() == 3 && kill.foes[1].monster == 83 && kill.foes[1].at.y == 13 && kill.foes[2].monster == 278 && kill.foes[2].at.x == 14, "Targets trải ra từng con, ghép đúng chỗ");
+    check(d->stages[1].steps[1].count() == 1 && d->stages[1].steps[1].radius == 150, "reach đếm 1");
+    check(d->kits.size() == 1 && d->kits[0].route == 2 && d->kits[0].skills == std::vector<int>{21, 24}, "bộ thử");
+    for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{{R"(Enable="true")", R"(Enable="false")"}, {"10,11;12,13;14,15", "10,11;12,13"}, {R"(Type="reach")", R"(Type="fly")"}}) {
+        auto text = file;
+        text.replace(text.find(from), from.size(), to);
+        put(path, text);
+        const auto other = load();
+        check(other && !other->dojo(), ("coi như không có Dojo.xml: " + to).c_str());
+    }
+    fs::remove(path);
+}
 static void mi_jing(const fs::path& resources) {
     std::string error;
     auto load = [&] { return gamedata::load_game_data(resources / "Config", error); };
@@ -855,6 +888,7 @@ int main() {
 
     you_long(resources);
     xoyo(resources);
+    dojo(resources);
     mi_jing(resources);
     bai_hu_tang(resources);
     emperor_tomb(resources);

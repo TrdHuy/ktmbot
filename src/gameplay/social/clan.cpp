@@ -218,7 +218,7 @@ private:
         }
         const auto found = families_.find(names.front());
         if (found == families_.end()) {
-            if (config_->choice("family_mode") == "found" && r.number(8) <= 0 && r.number(4) > 0 && r.number(5) >= kFoundLevel && io.now_ms >= next_found_) {
+            if (config_->choice("family_mode") == "found" && r.number(8) <= 0 && io.view.joined_faction() > 0 && r.number(5) >= kFoundLevel && io.now_ms >= next_found_) {
                 const auto body = Family::create(r.number(1), names.front(), true);
                 if (!body) return std::nullopt;
                 founding_ = names.front();

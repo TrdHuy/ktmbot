@@ -53,11 +53,11 @@ inline std::vector<Gear> gear(const std::vector<BagRow>& rows){
     for(const auto& r:rows)out.push_back({r.db,int(r.item),int(r.forge),r.slot>=0?int(r.slot):-1,rolled_basic(r.props),r.binding==1});
     return out;
 }
-// Nhân vật như server truyền cho IsCanUsing: nhánh RoleData 45, cấp 5, phái 4, giới tính 3; ngũ hành là ngũ hành của
+// Nhân vật như server truyền cho IsCanUsing: nhánh RoleData 45, cấp 5, phái (CoreStateView::joined_faction), giới tính 3; ngũ hành là ngũ hành của
 // phái (KPlayer.m_Series = KFaction.GetSeries(faction), KPlayer.cs:97-103).
-inline Wearer wearer(const ktmcore::session::World& w,const contracts::GameData& data){
+inline Wearer wearer(const ktmcore::session::World& w,const contracts::GameData& data,int faction){
     const auto& role=w.character.role;
-    Wearer who{int(role.number(5)),int(role.number(4)),int(role.number(45)),0,int(role.number(3))};
+    Wearer who{int(role.number(5)),faction,int(role.number(45)),0,int(role.number(3))};
     for(const auto& f:data.factions())if(f.id==who.faction)who.series=f.element;
     return who;
 }

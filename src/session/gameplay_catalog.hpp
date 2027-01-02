@@ -53,7 +53,8 @@ inline std::shared_ptr<const ktmcore::serialization::Schema> gameplay_reference_
         {"day_rechage", "*day_rechage_award text", {}},
         {"day_rechage_award", "int int text", {}},
         {"dialog_item_selection_info", "int int int", {}},
-        {"dynamic_area", "int int int int text", {}},
+        {"dojo_state", "int int int text text int int int int int int - - int text", {}},   // 50155 (KiemTheMobile#517)
+        {"dynamic_area", "int int int int text int int", {}},
         {"elimination_scoreboard", "text text int int int", {}},
         {"equip_enhance", "int *int int", {}},
         {"every_day_on_line", "int int *award_item", {}},
@@ -159,7 +160,7 @@ inline std::shared_ptr<const ktmcore::serialization::Schema> gameplay_reference_
         {"shop_item", "int int int int int int int int int int int int int int", {}},
         {"shop_tab", "text int *shop_item int int text text *goods_data", {}},
         {"signet_enhance", "int *int int", {}},
-        {"skill_data", "int int int long int int bool", {}},
+        {"skill_data", "int int int long int int bool - int", {}},
         {"skill_result", "int int int int int", {}},
         {"song_jin_battle_ranking_info", "*song_jin_ranking text text", {}},
         {"song_jin_ranking", "int text int int int int int text", {}},

@@ -242,7 +242,7 @@ class SongJin final : public Activity {
         const auto* def = song_jin_tier(defs_, int(role(io, 5)));
         if (!def) return "không có chiến trường tính điểm cho cấp này";
         if (def->doors.empty()) return "server không có chỗ báo danh cho cấp này";
-        if (role(io, 4) <= 0) return "chưa vào môn phái";
+        if (io.view.joined_faction() <= 0) return "chưa vào môn phái";
         if (today_ >= config_->integer("song_jin_per_day")) return "đủ số trận hôm nay";
         const auto now = slot(*def, io.now_ms);
         if (now < 0) return "chờ giờ báo danh";
@@ -895,7 +895,7 @@ public:
         const auto* def = song_jin_tier(defs_, int(role(io, 5)));
         if (!def) return no("không có chiến trường tính điểm cho cấp này");
         if (def->doors.empty()) return no("server không có chỗ báo danh cho cấp này");
-        if (role(io, 4) <= 0) return no("chưa vào môn phái");
+        if (io.view.joined_faction() <= 0) return no("chưa vào môn phái");
         const auto now = clock(io.now_ms);
         const auto at = song_jin_chance(*def, now, today_, int(config_->integer("song_jin_per_day")), done_);
         if (!at) return no("không còn trận nào hôm nay và ngày mai");

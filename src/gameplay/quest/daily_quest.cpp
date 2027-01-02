@@ -93,7 +93,7 @@ bool DailyQuest::available(const GameIo& io)const{
     const auto& role=io.view.server_state->character.role;
     const auto level=role.number(5);
     // Luật server: phải vào phái mới nhận (TaskDailyArmyManager.cs:185, :849; PirateTaskManager.cs:300).
-    return level>=min_level_&&(max_level_<=0||level<=max_level_)&&role.number(4)!=0;
+    return level>=min_level_&&(max_level_<=0||level<=max_level_)&&io.view.joined_faction()!=0;
 }
 std::vector<contracts::NpcSpot> DailyQuest::spots(int npc)const{
     std::vector<contracts::NpcSpot> out;

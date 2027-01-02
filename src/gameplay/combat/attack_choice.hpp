@@ -1,5 +1,6 @@
 #pragma once
 // Chọn chiêu tấn công cho Hunter và Duelist: cùng một luật (AGENTS.md combat), tách từ hunter.cpp để hai bên không lệch nhau.
+#include "contract/blast.hpp"
 #include "contract/combat.hpp"
 #include "quest_hunt.hpp"
 #include <algorithm>
@@ -10,6 +11,15 @@
 #include <vector>
 
 namespace ktmbot::gameplay::combat {
+// cast_shortage với nội lực server thật sự trừ: chiêu cho mượn tốn ít hơn config (KiemTheMobile#517). dojo rỗng thì y như cast_shortage.
+inline std::optional<int> shortage(const contracts::GameData& data,const std::optional<contracts::DojoDef>& dojo,const contracts::CoreStateView& view,
+        const LearnedRow& row,const Vitals& vitals){
+    constexpr int not_enough_mana=3;   // KTSkillManager.UseSkillResult
+    const auto code=cast_shortage(data,row.id,row.level,row.bonus,vitals);
+    if(code!=not_enough_mana||!dojo)return code;
+    const auto cost=data.skill(row.id)->cost[std::size_t(row.level+row.bonus-1)];
+    return vitals.mp<trial_cost(*dojo,view.dojo,row.id,row.lent,cost,view.server_state->character.role.number(19))?code:std::nullopt;
+}
 inline int number_of(std::string_view text){int n=0;(void)std::from_chars(text.data(),text.data()+text.size(),n);return n;}
 inline std::vector<int> configured_skills(const contracts::BehaviorConfig& config,std::string_view key){
     std::vector<int> out;for(const auto& v:config.list(key))out.push_back(number_of(v));return out;}

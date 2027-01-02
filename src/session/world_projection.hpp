@@ -4,6 +4,8 @@
 #include <ktmcore/session/lifecycle.hpp>
 #include "../../libs/gametypes/src/contract/state.hpp"
 #include <functional>
+#include <iostream>
+#include <optional>
 #include <span>
 #include <ktmcore/serialization/message.hpp>
 #include <ktmcore/serialization/framing.hpp>
@@ -57,7 +59,7 @@ public:
     void set_observer(Observer observer){observer_=std::move(observer);}
     [[nodiscard]] ktmbot::contracts::CoreStateView view(const ktmbot::contracts::SessionIdentity& identity)const{
         const bool valid=full_schema_ && ktmbot::contracts::same_authority(authority_,identity);
-        return {authority_,valid?world_:nullptr,valid?observed_at_:0,!valid||map_resync_required_};
+        return {authority_,valid?world_:nullptr,valid?observed_at_:0,!valid||map_resync_required_,valid&&dojo_?&*dojo_:nullptr};
     }
     // Prepare the normal client region handshake without exposing stale
     // scene state. Coordinates come only from the accepted Core transfer.
@@ -85,6 +87,15 @@ public:
     void observe(const ktmcore::serialization::Frame& frame,std::int64_t wall_ms,
                  std::uint64_t monotonic_ms=0) {
         if (frame.command==23 || frame.command==32767) return;
+        if(receiver_&&frame.command==50155){
+            // Thiên Võ Đường (KiemTheMobile#517): core không biết gói này, và bỏ mọi gói tới giữa 123 và 106. Trạng thái giữ ở đây, đọc qua view.
+            ++processed_;
+            if(!read_dojo(frame))return;
+            if(monotonic_ms>observed_at_)observed_at_=monotonic_ms;
+            ktmcore::session::WorldEvent delegated;delegated.handled=false;
+            if(observer_)observer_(frame,delegated,monotonic_ms);
+            return;
+        }
         if(receiver_){
             // ktmcore owns command-specific decompression and typed dispatch.
             // The callback is borrowed/synchronous, never a retained event queue.
@@ -174,6 +185,18 @@ private:
     std::uint64_t quest_events_=0,inventory_events_=0,team_events_=0,map_events_=0;
     bool map_resync_required_=false,region_transfer_=false,region_played_=false;
     std::int64_t entering_region_=0;
+    std::optional<ktmbot::contracts::DojoState> dojo_;
+    bool read_dojo(const ktmcore::serialization::Frame& frame){
+        auto fields=ktmcore::serialization::decode_message(*full_schema_,"dojo_state",frame.body,{});
+        if(!fields){std::cerr<<"dojo=WARN 50155 không giải mã được\n";return false;}
+        const ktmcore::state::Entity row(std::move(*fields));
+        const auto n=[&](int tag){return int(row.number(tag));};
+        const int next=n(11);const bool known=next>=0&&next<=int(ktmbot::contracts::DojoNext::join);
+        if(!known)std::cerr<<"dojo=WARN 50155 next="<<next<<" lạ, coi như không có\n";
+        dojo_={n(1),n(2),n(3),row.text(4),row.text(5),n(6),n(7),n(8),n(9),n(10),
+               ktmbot::contracts::DojoNext(known?next:0),n(14),row.text(15)};
+        return true;
+    }
     // Xông tới (45016) và khinh công (45020): server báo điểm đến, ktmcore chỉ ghi vị trí cho 45020 (KiemTheMobile#279). Ghi ngay
     // điểm đến và hướng cho đúng đối tượng của gói, để tầm đánh, gốc đường đi và gói 112 dùng vị trí server.
     void displace(const ktmcore::session::WorldEvent& ev){

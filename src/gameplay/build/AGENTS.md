@@ -36,14 +36,14 @@ lại config là bot chạy theo.
 
 ## Chọn phái thử (contract KiemTheMobile#517)
 
-Chưa cài đặt. `Builder::rank` trả các bộ Thiên Võ Đường theo ý Builder, tính bằng hàm thuần `rank_picks` với khóa `build_faction`, `build_branch`, `build_branch_auto`. Dùng đúng cách chọn của
+Đã cài đặt. `Builder::rank` trả các bộ Thiên Võ Đường theo ý Builder, tính bằng hàm thuần `rank_picks` với khóa `build_faction`, `build_branch`, `build_branch_auto`. Dùng đúng cách chọn của
 `join_faction` nên bot thử phái nào thì cũng là phái nó sẽ tự chọn. Nhân vật giữ nguyên thì kết quả giữ nguyên qua các lần khởi động. Đang trong chuỗi thì Builder không được gọi `tick`; `faction()`
 trả 0.
 
 **Cấp đã học.** Sau bái sư, cấp server báo (45000, trường 3) gồm cả số cấp đang mượn (trường 9). Cấp đã học là trường 3 trừ trường 9; gói không có trường 9 là không mượn.
 Cộng điểm và chờ xác nhận đều tính theo cấp đã học. Thiếu bước này, bot cộng xong mà không thấy cấp tăng nên thôi cộng tới khi lên cấp.
 
-Tiêu chí xong: `tests/dojo_criteria_test.cpp`, sau cờ `KTMBOT_DOJO_CRITERIA`.
+Tiêu chí xong: `tests/dojo_criteria_test.cpp`.
 
 ## Quy tắc (contract B3)
 

@@ -3,6 +3,7 @@
 // bằng bản giả (B4: hai con này do module economy cài, test brain không phụ thuộc cài đặt đó). Không phải contract:
 // chỉ brain.cpp và tests/ của gameplay dùng.
 #include "contract/gameplay.hpp"
+#include "activities/contract/dojo.hpp"
 #include "activities/contract/emperor_tomb.hpp"
 #include "activities/contract/faction_battle.hpp"
 #include "activities/contract/family_fuben.hpp"
@@ -69,6 +70,8 @@ struct Children {
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::MilitaryCampPorts)> military_camp;
     // Tranh đoạt lãnh thổ (KiemTheMobile#398), để trống thì dùng bản thật.
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::GuildWarPorts)> guild_war;
+    // Thiên Võ Đường (KiemTheMobile#517), để trống thì dùng activities::make_dojo.
+    std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,activities::DojoPorts)> dojo;
     // Đội hạ trùm chính tuyến (KiemTheMobile#318): Squad riêng của chính tuyến, và chính tuyến (để trống thì dùng bản thật).
     std::function<std::unique_ptr<Squad>(std::shared_ptr<const contracts::GameData>)> main_squad;
     std::function<std::unique_ptr<Activity>(std::shared_ptr<const contracts::GameData>,quest::Ports)> main_quest;

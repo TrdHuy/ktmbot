@@ -80,6 +80,7 @@ struct Judge {
     const Before before;
     const ktmcore::session::World& world;
     const Bag bag;
+    const int faction_now;
     I role(int tag) const { return world.character.role.number(tag); }
     // MoneyType: 0 bạc khóa (thẻ 41), 1 bạc thường (thẻ 7).
     std::optional<I> wallet() const {
@@ -254,9 +255,9 @@ struct Judge {
     IntentVerdict joined() const {
         const auto faction = before.number("faction");
         if (!faction || *faction <= 0) return missing();
-        const auto why = kv("faction-wanted", *faction) + ";" + kv("faction-now", role(4));
-        if (role(4) == *faction) return yes(why);
-        return role(4) == 0 ? no(why) : unknown("other-faction;" + why);
+        const auto why = kv("faction-wanted", *faction) + ";" + kv("faction-now", faction_now);
+        if (faction_now == *faction) return yes(why);
+        return faction_now == 0 ? no(why) : unknown("other-faction;" + why);
     }
     IntentVerdict revived() const {
         const auto why = kv("hp-now", role(16));
@@ -271,6 +272,7 @@ constexpr std::array ended_with_session{
     std::string_view{"main.quest.shop-open"}, std::string_view{"main.quest.shop-select"}, std::string_view{"army.talk"},
     std::string_view{"army.accept"}, std::string_view{"pirate.talk"}, std::string_view{"pirate.accept"},
     std::string_view{"firm.talk"}, std::string_view{"firm.accept"},
+    std::string_view{"dojo.choose"}, std::string_view{"dojo.go"}, std::string_view{"dojo.join"}, std::string_view{"dojo.map"}, std::string_view{"dojo.revive"},
     std::string_view{"xoyo.talk"}, std::string_view{"xoyo.enter"}, std::string_view{"xoyo.map"},
     std::string_view{"mi_jing.talk"}, std::string_view{"mi_jing.choose"}, std::string_view{"mi_jing.map"}, std::string_view{"mi_jing.revive"},
     std::string_view{"bai_hu_tang.talk"}, std::string_view{"bai_hu_tang.choose"}, std::string_view{"bai_hu_tang.map"}, std::string_view{"bai_hu_tang.revive"},
@@ -289,8 +291,8 @@ constexpr std::array ended_with_session{
     std::string_view{"gift.claim"}};   // quà: server nhớ mốc đã nhận, phiên mới hỏi lại trang trước khi nhận
 } // namespace
 
-IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session::World& world) {
-    const Judge j{Before(intent.before_state), world, Bag(world)};
+IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session::World& world, int faction) {
+    const Judge j{Before(intent.before_state), world, Bag(world), faction};
     if (j.role(12) <= 0) return Judge::unknown("role-not-loaded");
     const std::string_view op = intent.request.capability_id;
     if (std::find(ended_with_session.begin(), ended_with_session.end(), op) != ended_with_session.end()) return Judge::over();
@@ -321,13 +323,13 @@ IntentVerdict judge(const contracts::OpenIntent& intent, const ktmcore::session:
     return Judge::unknown("unknown-operation");
 }
 
-IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::session::World& world) {
+IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::session::World& world, int faction) {
     const std::string_view op = intent.request.capability_id;
     if (world.character.role.number(12) <= 0) return Judge::unknown("role-not-loaded");
     // Hết giờ mà không đủ bằng chứng server đã làm thì đóng rejected kèm outcome=unknown (không bao giờ ghi là đã làm),
     // vì ý định treo chặn mọi việc sau. Mỗi loại nêu cái giá khi kết quả tới muộn hơn cả hạn chờ.
     auto settle = [&](std::string_view late) {
-        auto verdict = judge(intent, world);
+        auto verdict = judge(intent, world, faction);
         if (verdict.phase != Phase::indeterminate) return verdict;
         return Judge::no("outcome=unknown;late=" + std::string(late) + ";" + verdict.evidence);
     };
@@ -374,7 +376,7 @@ IntentVerdict judge_live(const contracts::OpenIntent& intent, const ktmcore::ses
     if (op == "duel.cast" || op == "song_jin.talk" || op == "song_jin.enter" || op == "song_jin.leave" || op == "song_jin.map" ||
         op == "faction_battle.talk" || op == "faction_battle.enter" || op == "faction_battle.map")
         return Judge::no("timed-out-no-asset=1");
-    if (op == "duel.peace" || op == "song_jin.revive" || op == "faction_battle.revive") return judge(intent, world);
+    if (op == "duel.peace" || op == "song_jin.revive" || op == "faction_battle.revive") return judge(intent, world, faction);
     // Còn lại: con tự đóng trong cùng nhịp (đi, qua cổng, Xa Phu, đòn đánh, hái, quân doanh, vào phái, tổ đội, gia tộc).
     return Judge::unknown("session-alive");
 }

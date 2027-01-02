@@ -418,7 +418,7 @@ public:
         if(!def||ids_.empty()){say("server không có Thương Hội");return false;}
         const auto& role=io.view.server_state->character.role;
         if(role.number(5)<def->min_level){say("chưa đủ cấp "+std::to_string(def->min_level));return false;}
-        if(role.number(4)==0){say("chưa vào phái");return false;}
+        if(io.view.joined_faction()==0){say("chưa vào phái");return false;}
         if(rally_.asked()){say({});return true;}
         if(!available(io)){say({});return false;}   // tạm thôi: lý do của khung đã nói
         auto p=plan(io);

@@ -110,7 +110,7 @@ inline std::optional<HuntScene> observed_hunt(const BasicAttackRule& rule,
 }
 // B4: cảnh săn cho đánh bằng kỹ năng. Khác observed_hunt (đòn thường tay không của B1): cho phép đang mặc đồ, lấy
 // mọi kỹ năng đã học (cấp > 0) từ danh sách server gửi (role 28); Hunter tự chọn kỹ năng qua attack_skills.
-struct LearnedRow { int id=0,level=0,bonus=0; std::int64_t start=0,cooldown=0; };
+struct LearnedRow { int id=0,level=0,bonus=0; std::int64_t start=0,cooldown=0; int lent=0; };   // lent: số cấp đang mượn (KiemTheMobile#517)
 struct SkillScene {
     std::vector<LearnedRow> learned;
     std::vector<geo::Monster> monsters;
@@ -125,7 +125,7 @@ inline std::optional<std::vector<LearnedRow>> learned_rows(const ktmcore::sessio
             start=wire::number(*row,4,0),duration=wire::number(*row,5,0);
         if(id<=0||id>INT32_MAX||level<=0||level>100||bonus<0||bonus>100||start<0||duration<0||duration>120000)continue;
         if(std::any_of(out.begin(),out.end(),[&](const auto& l){return l.id==id;}))return {};
-        out.push_back({int(id),int(level),int(bonus),start,duration});
+        out.push_back({int(id),int(level),int(bonus),start,duration,int(wire::number(*row,9,0))});
     }
     return out;
 }

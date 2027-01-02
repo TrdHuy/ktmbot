@@ -58,6 +58,7 @@ class BasicDuelist final : public Duelist {
     Mover& mover_;
     Rider* rider_;
     std::shared_ptr<const contracts::GameData> data_;
+    const std::optional<contracts::DojoDef> dojo_;   // nội lực của chiêu cho mượn (#517)
     std::shared_ptr<const contracts::BehaviorConfig> config_;
     std::optional<DuelGoal> goal_;
     std::map<int, int> events_;                       // 50063: sự kiện -> State gần nhất
@@ -320,7 +321,7 @@ class BasicDuelist final : public Duelist {
         const auto all = attack_candidates(*data_, ctx, *learned, order);
         for (const auto& c : all) {
             if (const auto it = skip_until_.find(c.id); it != skip_until_.end() && now_ < it->second) continue;
-            if (cast_shortage(*data_, c.id, c.learned.level, c.learned.bonus, vitals)) continue;
+            if (shortage(*data_, dojo_, io.view, c.learned, vitals)) continue;
             if (!want) want = &c;
             if (!clear || away > float(c.range)) continue;
             if (!ready(role, c)) { waiting = true; continue; }
@@ -355,7 +356,7 @@ class BasicDuelist final : public Duelist {
         return r == TickResult::failed ? r : TickResult::working;
     }
 public:
-    BasicDuelist(std::shared_ptr<const contracts::GameData> data, Ports ports) : mover_(ports.mover), rider_(ports.rider), data_(std::move(data)) {}
+    BasicDuelist(std::shared_ptr<const contracts::GameData> data, Ports ports) : mover_(ports.mover), rider_(ports.rider), data_(std::move(data)), dojo_(data_ ? data_->dojo() : std::nullopt) {}
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config) override { config_ = std::move(config); }
     bool fight(const DuelGoal& goal) override {
         if (goal.event <= 0 || goal.map <= 0) { reason_ = "duel goal without event or map"; return false; }

@@ -18,6 +18,9 @@ int main(){
         if(!body)std::abort();
         return server_frame(130,*body);
     };
+    // Thiên Võ Đường (KiemTheMobile#517): 50155 tới trước 106.
+    schema->insert({"dojo_state",ser::build_schema({{"dojo_state","int int int text text int int int int int int - - int text",{}}})->at("dojo_state")});
+    const auto dojo=[&](I stage){return server_frame(50155,*ser::encode_message(*schema,"dojo_state",{{1,{stage}}}));};
     const auto pool=session::make_connection_pool(2);
     contracts::ConnectionConfig cfg;
     cfg.bot_id="b1";cfg.world_id="qa";cfg.user="ktt001";
@@ -49,7 +52,7 @@ int main(){
             case 100:send_all(peer,server_frame(100,text("42:extra")));break;
             case 101:send_all(peer,server_frame(101,text("1:5$0$2$Pt001$12$5$1_2_3_4_5")));break;
             case 104:send_all(peer,add(40,900));send_all(peer,server_frame(104,role_data()));send_all(peer,add(50,901));break;
-            case 105:send_all(peer,server_frame(105,text("5:1")));send_all(peer,add(60,902));send_all(peer,add(50,901));break;   // 50 lặp lại
+            case 105:send_all(peer,server_frame(105,text("5:1")));send_all(peer,dojo(6));send_all(peer,add(60,902));send_all(peer,add(50,901));break;   // 50 lặp lại
             case 106:send_all(peer,server_frame(106,text("5")));break;
             default:break;
             }
@@ -59,6 +62,7 @@ int main(){
     expect(online,"vào chơi (106)");
     expect(added_before_online==4,"bộ não nhận đủ gói 130 tới sớm, trước on_online");
     const auto view=c->view();
+    expect(view.trying()&&view.dojo->stage==6,"50155 tới trước 106 không bị mất");
     std::vector<I> bag;bool until=false;
     if(view.server_state)for(const auto& row:view.server_state->goods.storage.rows(0))for(const auto& [tag,value]:row){
         if(tag==1)bag.push_back(std::get<I>(value.data));
