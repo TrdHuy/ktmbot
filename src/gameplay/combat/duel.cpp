@@ -350,14 +350,14 @@ class BasicDuelist final : public Duelist {
         const float away = (best->at - spot).length();
         const bool clear = field->strikes(spot, best->at);
         const Candidate *pick = nullptr, *want = nullptr;
-        bool waiting = false;
+        bool waiting = false, closer = false;   // closer: có chiêu xếp trước còn ngoài tầm
         const auto all = attack_candidates(*data_, ctx, *learned, order);
         for (const auto& c : all) {
             if (const auto it = skip_until_.find(c.id); it != skip_until_.end() && now_ < it->second) continue;
             if (cast_shortage(*data_, c.id, c.learned.level, c.learned.bonus, vitals)) continue;
             if (!want) want = &c;
-            if (!clear || away > float(c.range)) continue;
-            if (!ready(role, c)) { waiting = true; continue; }
+            if (!clear || away > float(c.range)) { closer = true; continue; }
+            if (!ready(role, c)) { waiting = waiting || !closer; continue; }   // không đứng chờ chiêu yếu hơn hồi, lại gần cho chiêu xếp trước
             pick = &c;
             break;
         }

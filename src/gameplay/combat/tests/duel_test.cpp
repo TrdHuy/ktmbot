@@ -223,10 +223,30 @@ void measures(){
     const auto s=casts("strongest",20);
     check(!s.empty()&&std::all_of(s.begin(),s.end(),[&](int id){return id==weak;}),"chọn theo cấp cao thì giữ nguyên như cũ");
 }
+// Chiêu xếp sau bắn được từ xa nhưng đang hồi: lại gần cho chiêu xếp trước, không đứng chờ (KiemTheMobile#508).
+void closes_in(){
+    constexpr int reach=823,main=47;
+    const auto walked=[&](int first){
+        Arena a;
+        for(const auto& [id,range]:{std::pair{reach,400},{main,100}}){
+            auto& s=a.d->skill_list[id];s.id=id;s.range=range;s.type=5;s.max_level=20;s.require_level=id==first?90:30;s.damage=s.target_enemy=true;
+        }
+        c::FactionDef f;f.id=10;c::FactionRoute r;r.id=1;r.skills={main,reach};f.routes={r};a.d->faction_list={f};
+        a.duel->set_behavior_config(fixture::behavior(R"({"build_branch":1,"decision_ms":500,"reply_ms":3000,"hunt_skill_order":"strongest"})"));
+        a.me().set(4,10);a.me().set(5,119);
+        s::List rows;for(int id:{1,reach,main})rows.push_back(s::Value{s::Object{{2,{I(id)}},{3,{I(1)}}}});
+        std::erase_if(a.me().fields,[](const auto& x){return x.first==28;});a.me().fields.emplace_back(28,s::Value{std::move(rows)});
+        a.person(900,550,5,20,5000000);a.run(5);
+        check(a.count(kCast)>0,"trong tầm chiêu nào thì vẫn đánh chiêu đó");
+        return !a.mover.goals.empty();
+    };
+    check(walked(main),"chiêu chính tầm ngắn: lại gần");
+    check(!walked(reach),"chiêu chính tầm xa: đứng xa mà đánh");
+}
 }
 int main(){
     int bad=0;
-    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"sieges",&sieges},{"too-long",&too_long},{"prefers",&prefers},{"leaves",&leaves},{"permits",&permits},{"peace",&peace},{"measures",&measures}})
+    for(auto [name,run]:{std::pair{"fights",&fights},{"picks",&picks},{"sieges",&sieges},{"too-long",&too_long},{"prefers",&prefers},{"leaves",&leaves},{"permits",&permits},{"peace",&peace},{"measures",&measures},{"closes-in",&closes_in}})
         try{run();std::cerr<<"duel "<<name<<"=PASS\n";}catch(const std::exception& e){++bad;std::cerr<<"duel "<<name<<"=FAIL "<<e.what()<<"\n";}
     std::cerr<<"duel checks="<<checks<<" failed="<<bad<<"\n";return bad?1:0;
 }

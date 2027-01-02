@@ -604,6 +604,8 @@ Tiêu chí xong: `tests/mount_criteria_test.cpp` (`module_gameplay_combat_mount`
   (`attack_skills`, `cast_shortage`, tốc đánh). Đang cưỡi thì xuống như Hunter.
 - **Chọn chiêu theo sát thương đo được** (`hunt_skill_order` = `measured`, KiemTheMobile#508): như Hunter, mỗi chiêu đủ `kSkillSamples` đòn rồi ưu tiên chiêu đau nhất.
   Trận dùng thước đo riêng, đo lại khi server báo trận mở. Máu tính cho một đòn là phần đối tượng mất vì mình từ lúc ra đòn đó tới lúc ra đòn kế. Đòn kết liễu không tính. Log: `duel=ORDER skills=`.
+- **Lại gần cho chiêu xếp trước:** chiêu xếp sau đang trong tầm thì đánh ngay, nhưng trong lúc nó hồi thì đi tiếp tới tầm của chiêu xếp trước. Chỉ đứng chờ hồi khi chiêu xếp đầu đã trong tầm.
+  175, 02/01/2027: hai bot đứng cách long trụ 800 và 500 chờ chiêu phụ hồi suốt 20 phút, không hạ được trụ nào.
 - **Quái nên đánh trước** (`DuelGoal::prefer`, contract KiemTheMobile#466): khi chọn quái thì xét các mã này trước, trong số đó lấy con gần nhất. Người vẫn trước quái như trên. Mã đó đã bị bỏ vì
   quá sức thì xét quái khác. `tally(mã)` đếm số con đã bỏ và đã hạ trong trận; `OPEN` thì về 0.
 - **Bỏ mục tiêu quá sức** (KiemTheMobile#436; chỉ áp dụng cho quái, không áp dụng cho người): đánh một con đủ `hunt_probe_ms` thì lấy máu nó còn chia cho tốc độ máu nó đang giảm.
