@@ -302,7 +302,7 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt (`GameBrai
 | activities, social | `song_jin.cpp`, `faction_battle.cpp`, `clan.cpp` |
 | bộ não | `judge.cpp` (`build.join_faction`) |
 
-Hàm nào chỉ nhận `World` thì nhận thêm phái từ nơi gọi, không tự đọc 50155. Ngoại lệ duy nhất là `combat/attack_choice.hpp`: ra chiêu phải theo phái đang thử.
+Hàm nào chỉ nhận `World` thì nhận thêm phái từ nơi gọi, không tự đọc 50155. Ngoại lệ duy nhất là `combat/attack_choice.hpp`: ra chiêu phải theo phái đang thử, lấy ở 50155 vì đổi phái thử giữa phiên server không gửi lại thẻ 4, 45.
 
 ## Tranh đoạt lãnh thổ (contract KiemTheMobile#398)
 

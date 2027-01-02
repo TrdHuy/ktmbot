@@ -25,10 +25,12 @@ inline std::vector<int> configured_skills(const contracts::BehaviorConfig& confi
     std::vector<int> out;for(const auto& v:config.list(key))out.push_back(number_of(v));return out;}
 struct Candidate { int id=0,range=0,type=5,weapon=0,max_level=1,require=0; bool plain=false; LearnedRow learned; };   // plain: đòn thường
 // Trạng thái server báo đủ để biết kỹ năng nào dùng được (contract CastContext).
-inline CastContext cast_context(const contracts::GameData& data,const contracts::BehaviorConfig& config,const ktmcore::session::World& world,const std::vector<LearnedRow>& learned,std::int64_t role_id){
-    CastContext ctx;const auto& role=world.character.role;
+// Trong Thiên Võ Đường: phái, nhánh đang thử lấy ở 50155, vì đổi phái thử giữa phiên server không gửi lại thẻ 4, 45 (thấy trên server thử, KiemTheMobile#517).
+inline CastContext cast_context(const contracts::GameData& data,const contracts::BehaviorConfig& config,const contracts::CoreStateView& view,const std::vector<LearnedRow>& learned){
+    CastContext ctx;const auto& world=*view.server_state;const auto& role=world.character.role;const auto role_id=view.session.role_id;
+    const auto* trial=view.trying()&&view.dojo->faction>0?view.dojo:nullptr;
     for(const auto& l:learned)ctx.learned[l.id]=l.level;
-    ctx.faction=int(role.number(4));
+    ctx.faction=trial?trial->faction:int(role.number(4));
     for(const auto& row:world.goods.storage.rows(0)){
         // GoodsData.Using == emEQUIPPOS_WEAPON (3): vũ khí đang mặc; loại vũ khí là ItemData.Category.
         if(wire::number(row,3,-1)!=3)continue;
@@ -38,7 +40,7 @@ inline CastContext cast_context(const contracts::GameData& data,const contracts:
     // Nhánh như Builder chọn (AGENTS build): nhánh server đã ghi (RoleData.SubID, trường 45); chưa có thì build_branch
     // khác 0 và phái có nhánh đó; nếu không, nhánh có kỹ năng riêng đã học; chưa có thì theo build_branch_auto.
     for(const auto& f:data.factions())if(f.id==ctx.faction&&!f.routes.empty()){
-        const int current=int(world.character.role.number(45)),wanted=int(config.integer("build_branch"));
+        const int current=trial?trial->route:int(role.number(45)),wanted=int(config.integer("build_branch"));
         for(const auto& r:f.routes)if(current>0&&r.id==current)ctx.route=r.id;
         for(const auto& r:f.routes)if(!ctx.route&&wanted>0&&r.id==wanted)ctx.route=r.id;
         auto only=[&](int skill,const contracts::FactionRoute& mine){

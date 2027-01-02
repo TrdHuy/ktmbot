@@ -72,12 +72,17 @@ struct Sim {
     std::vector<Shot> shots;
     std::size_t seen = 0;
     bool mute = false;              // server chưa trả lời đòn nào
+    std::uint64_t flight = 50;      // từ lúc server nhận đòn tới lúc gửi sát thương (chiêu bay chậm thì lâu)
+    struct Flying { I target; std::uint64_t at; I bullet, damage; };
+    std::vector<Flying> flying;     // đòn đã nhận, sát thương chưa tới; bay chậm thì có đạn đuổi (45012), trúng thì nổ (45013)
+    I damage = 150;
     struct Mark { Spot at; int radius; std::uint64_t boom; };
     std::optional<Mark> mark;       // vệt server đang giữ
     int burned = 0;
     explicit Sim(bool walled = false, bool dojo = false) {
         auto schema = s::build_schema({{"c2_g_use_skill", "int int int int int", {}}, {"g2_c_use_skill_result", "int int int", {}},
-            {"skill_result", "int int int int int", {}}, {"dynamic_area", "int int int int text int int", {}}});
+            {"skill_result", "int int int int int", {}}, {"dynamic_area", "int int int int text int int", {}},
+            {"g2_c_create_bullet", "int int int int int int int int float bool float int", {}}, {"g2_c_bullet_explode", "int int int int float int", {}}});
         check(bool(schema), "schema thử");
         w.schema = *schema;
         m.w = &w;
@@ -136,11 +141,23 @@ struct Sim {
             shots.push_back({int(skill), target, m.at(), w.now});
             w.now += 20;
             w.message(*h, 45009, "g2_c_use_skill_result", {{1, {I(19)}}, {2, {I(m.at().x)}}, {3, {I(m.at().y)}}});
-            auto& e = *w.receiver.world.population.monsters.at(target);
-            const I hp = e.number(9) - 150;
+            const bool slow = flight > 50;
+            if (!slow) w.now += flight;
+            else w.message(*h, 45012, "g2_c_create_bullet", {{1, {I(7000 + seen)}}, {2, {I(8)}}, {3, {I(m.at().x)}}, {4, {I(m.at().y)}}, {5, {I(4060)}}, {6, {I(3000)}},
+                {7, {target}}, {8, {I(60)}}, {9, {100.0}}, {10, {true}}, {11, {0.0}}, {12, {I(17)}}});
+            flying.push_back({target, w.now + (slow ? flight : 0), slow ? I(7000 + seen) : 0, damage});
+        }
+        land();
+    }
+    void land() {
+        while (!flying.empty() && w.now >= flying.front().at) {
+            const auto shot = flying.front();
+            flying.erase(flying.begin());
+            auto& e = *w.receiver.world.population.monsters.at(shot.target);
+            const I hp = std::max<I>(0, e.number(9) - shot.damage);
             e.set(9, hp);
-            w.now += 50;
-            w.message(*h, 45014, "skill_result", {{1, {I(17)}}, {2, {target}}, {3, {I(4)}}, {4, {I(150)}}, {5, {hp}}});
+            if (shot.bullet) w.message(*h, 45013, "g2_c_bullet_explode", {{1, {shot.bullet}}, {2, {I(8)}}, {3, {I(4060)}}, {4, {I(3000)}}, {5, {0.0}}, {6, {shot.target}}});
+            w.message(*h, 45014, "skill_result", {{1, {I(17)}}, {2, {shot.target}}, {3, {I(4)}}, {4, {shot.damage}}, {5, {hp}}});
         }
     }
     void step() { check(w.tick(*h, 50) != c::TickResult::failed, "không dừng hẳn\n" + out.str()); serve(); boom(); }
@@ -195,6 +212,66 @@ void waits_for_reply() {   // đòn đã gửi: chờ server trả lời rồi m
     CHECK(!f.m.goals.empty() && f.burned == 0, "trả lời xong thì ra kịp");
     CHECK(f.w.finished.size() > closed && f.w.finished[closed] == c::RequestPhase::confirmed, "đòn đó đóng bằng kết quả của server");
 }
+// Chiêu bay chậm: server đã nhận đòn, sát thương còn lâu mới tới.
+void fly_slow(Sim& f) {
+    f.attacks(2);
+    f.run(1);
+    f.flight = 2000;
+    const auto before = f.shots.size();
+    while (f.shots.size() == before || f.flying.empty()) f.step();
+}
+void leaves_when_accepted() {
+    for (const int late : {300, 2600}) {   // sát thương tới lúc còn đang né, hoặc lúc đòn kế đã ra và cũng đang bay
+        Sim f;
+        f.damage = 150;
+        fly_slow(f);
+        const auto closed = f.w.finished.size(), shots = f.shots.size();
+        f.flying.front().damage = 1111;
+        f.flying.front().at = f.w.now + std::uint64_t(late);
+        f.area(f.m.at(), 180, 1300);
+        f.step();
+        CHECK(!f.m.goals.empty() && !f.flying.empty(), "server đã nhận đòn: đi ngay nhịp sau, không chờ sát thương");
+        CHECK(f.w.finished.size() == closed + 1 && f.w.finished.back() == c::RequestPhase::confirmed, "đòn đóng một lần, là đòn server đã nhận");
+        while (f.mark) f.step();
+        CHECK(f.burned == 0, "ra kịp");
+        if (late > 2000) { f.attacks(shots + 1); CHECK(f.flying.size() == 2, "đòn kế ra trước khi sát thương của đòn bỏ chờ tới"); }
+        while (!f.flying.empty()) f.step();
+        f.flight = 50;
+        f.attacks(f.shots.size() + 2);
+        f.run(3);
+        CHECK(f.shots.back().target == 101 && f.shots.size() >= shots + 2, "đánh lại đúng con cũ");
+        CHECK(f.said("NO-EFFECT") + f.said("REJECTED") + f.said("RECONCILED") + f.said("AMBIGUOUS") == 0, "không ghi là đòn hỏng");
+        CHECK(f.said("amount=1111") == 0, "không ghi nhầm cho đòn kế");
+        // Bảng đo chiêu: mọi đòn 150, riêng đòn bỏ chờ 1111.
+        bool found = false;
+        for (I k = 1; k <= I(f.shots.size()); ++k) found = found || f.said(":" + std::to_string((150 * (k - 1) + 1111) / k) + ":" + std::to_string(k) + ":use") > 0;
+        CHECK(found, "sát thương tới sau vào đúng đòn đó trong bảng đo chiêu");
+    }
+}
+void late_kill() {   // đòn bỏ chờ hạ quái lúc bot đang né
+    Sim f;
+    fly_slow(f);
+    f.flying.front().damage = 1000000;
+    f.area(f.m.at(), 180, 1300);
+    f.step();
+    f.flying.front().at = f.w.now + 200;
+    f.run(1);
+    CHECK(f.flying.empty() && f.said("main-hunt=FELLED task=517 target=101 kills=1") == 1, "vẫn tính là mình hạ");
+}
+void slow_without_blast() {   // không có vệt, vệt ở chỗ khác, hoặc không có lối ra: chờ sát thương như cũ
+    for (const int ca : {0, 1, 2}) {
+        Sim f(ca == 2);
+        fly_slow(f);
+        const auto closed = f.w.finished.size(), frames = f.w.frames.size();
+        if (ca) f.area({4000, ca == 1 ? 3900. : 3000.}, 180, 1300);
+        while (!f.flying.empty()) {
+            CHECK(f.w.finished.size() == closed && f.w.frames.size() == frames && f.m.goals.empty(), "đang chờ sát thương: không đóng đòn, không gửi gì, không đi");
+            f.step();
+        }
+        f.step();
+        CHECK(f.said("ACCEPTED") == 0 && f.w.finished.size() == closed + 1, "đóng bằng sát thương");
+    }
+}
 void no_way_out() {
     Sim f(true);
     f.attacks(2);
@@ -243,8 +320,9 @@ void banned_map() {   // map của chuỗi cấm ra chiêu theo MapSetting, serv
     check(shots(true, true, 0) == 0 && shots(true, false, 1) == 0 && shots(false, true, 1) == 0, "ngoài chuỗi: map cấm thì không đánh, như cũ");
 }
 void lent_skill() {
-    const auto first = [](bool def, bool packet, int stage, I lent, I mp) {
+    const auto first = [](bool def, bool packet, int stage, I lent, I mp, I faction = 3) {
         Sim f(false, def);
+        f.role().set(4, faction);
         f.skills(lent);
         f.role().set(18, mp);
         f.trial.stage = stage; f.trial.faction = 3; f.trial.route = 1;
@@ -254,13 +332,14 @@ void lent_skill() {
         return f.shots[0].skill;
     };
     check(first(true, true, 3, 10, 0) == kSkill, "trong chuỗi: hết nội lực vẫn dùng chiêu thử");
+    check(first(true, true, 3, 10, 0, 0) == kSkill, "chọn phái thử giữa phiên: thẻ 4 vẫn là 0, phái lấy ở 50155");
     check(first(true, true, 0, 8, 4) == kSkill && first(true, true, 0, 8, 3) == 1, "sau bái sư: tốn nhiều nhất MaxManaPercent của nội lực tối đa");
     check(first(true, true, 0, 0, 40) == 1, "hết phần cho mượn: tốn như thường");
     check(first(false, true, 3, 10, 40) == 1 && first(true, false, 3, 10, 40) == 1, "không có Dojo.xml hoặc chưa có 50155: như cũ");
 }
 }
 int main() { try {
-    steps_out(); plain_area(); waits_for_reply(); no_way_out(); keeps_away(); turns_back(); banned_map(); lent_skill();
+    steps_out(); plain_area(); waits_for_reply(); leaves_when_accepted(); late_kill(); slow_without_blast(); no_way_out(); keeps_away(); turns_back(); banned_map(); lent_skill();
     std::cout << "blast=PASS checks=" << checks << "\n";
     return 0;
 } catch (const std::exception& e) { std::cerr << "blast=FAIL " << e.what() << "\n"; return 1; } }

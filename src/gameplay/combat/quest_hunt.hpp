@@ -182,6 +182,8 @@ public:
             std::erase_if(e.second,[&](const Row& r){return now>=r.at+keep_ms;});return e.second.empty();});
         rows_[h.target].push_back({h.kind,h.amount,now});
     }
+    // Đòn đã đóng mà kết quả chưa tới (bỏ chờ để né vệt): tới lúc until, dòng trên con đó có thể là của nó.
+    void expect(std::int64_t target,std::uint64_t until){rows_[target].push_back({0,0,until});}
     void state(const ktmcore::session::WorldEvent& event,std::uint64_t now){
         using Cue=ktmcore::session::CombatUpdate::Actor;
         if(!event.combat.steering||event.combat.steering->actor!=Cue::monster)return;

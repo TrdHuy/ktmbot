@@ -308,7 +308,7 @@ class BasicDuelist final : public Duelist {
         }
         const auto learned = learned_rows(world);
         if (!learned) { hold("skills unknown"); return TickResult::idle; }
-        auto ctx = cast_context(*data_, *config_, world, *learned, io.view.session.role_id);
+        auto ctx = cast_context(*data_, *config_, io.view, *learned);
         const auto footing = rider_ ? rider_->footing(io) : Footing::ground;
         const bool mounted = footing == Footing::mounted;
         ctx.riding = footing != Footing::ground && !mounted;

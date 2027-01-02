@@ -625,7 +625,7 @@ class BasicHunter final : public Hunter {
     // Tầm xa nhất của các chiêu đang dùng được.
     float reach_of(const HuntResource& res,const std::vector<LearnedRow>& learned,const GameIo& io)const{
         float range=float(res.rule.range);
-        for(const auto& c:candidates(cast_context(*io.view.server_state,learned,io.view.session.role_id),learned))range=std::max(range,float(c.range));
+        for(const auto& c:candidates(cast_context(io.view,learned),learned))range=std::max(range,float(c.range));
         return range;
     }
     static bool near_area(const HuntResource& res,geo::Position p,float range){
@@ -875,7 +875,7 @@ class BasicHunter final : public Hunter {
         if(extra)f.threats.push_back(*extra);
         const auto learned=learned_rows(*io.view.server_state);
         if(f.threats.empty()||!learned)return {};
-        for(const auto& c:candidates(cast_context(*io.view.server_state,*learned,io.view.session.role_id),*learned))
+        for(const auto& c:candidates(cast_context(io.view,*learned),*learned))
             f.range=std::max(f.range,float(c.range));
         const auto at=[](const contracts::SpawnArea& a){return geo::Position{float(a.at.x),float(a.at.y)};};
         auto open=res.areas;   // chỉ so các bãi đi tới được
@@ -948,8 +948,8 @@ class BasicHunter final : public Hunter {
     }
     // Một kỹ năng ứng viên cho đòn kế tiếp.
     // Trạng thái server báo đủ để biết kỹ năng nào dùng được (contract CastContext).
-    CastContext cast_context(const ktmcore::session::World& world,const std::vector<LearnedRow>& learned,std::int64_t role_id)const{
-        return ktmbot::gameplay::combat::cast_context(*data_,*config_,world,learned,role_id);
+    CastContext cast_context(const contracts::CoreStateView& view,const std::vector<LearnedRow>& learned)const{
+        return ktmbot::gameplay::combat::cast_context(*data_,*config_,view,learned);
     }
     bool horse_limited(int skill)const{const auto* def=data_->skill(skill);return def&&def->horse_limit;}
     // Khóa bảng kỹ năng (#340), đọc ở mỗi quyết định: danh sách mã, và danh sách "số:số" theo thứ tự đã ghi.
@@ -1138,7 +1138,7 @@ class BasicHunter final : public Hunter {
         const auto& world=*io.view.server_state;const auto& role=world.character.role;
         const auto learned=learned_rows(world);
         if(!learned)return;   // server chưa gửi danh sách kỹ năng
-        const auto ctx=on_foot(cast_context(world,*learned,io.view.session.role_id));
+        const auto ctx=on_foot(cast_context(io.view,*learned));
         const auto fight=config_->choice("hunt_skill_order")=="basic_only"?std::vector<int>{}:faction_skills(ctx);
         auto rows=fight;
         for(const auto& f:data_->factions())if(f.id==ctx.faction)for(const auto& r:f.routes)if(r.id==ctx.route)for(const int id:r.skills)
@@ -1423,6 +1423,32 @@ class BasicHunter final : public Hunter {
     }
     [[nodiscard]] bool risky(geo::Position from,geo::Position to)const{
         return crosses_blast({int(from.x),int(from.y)},{int(to.x),int(to.y)},blasts_,now_);}
+    // Lối đi thẳng ra khỏi vệt. nullopt: không có, hoặc không biết địa hình.
+    std::optional<Point> way_out(Point me,int map,std::uint64_t now){
+        const auto grid=terrain(map);const geo::Position here{float(me.x),float(me.y)};
+        return grid?blast_exit(me,blasts_,now,[&](Point p){const geo::Position to{float(p.x),float(p.y)};return grid->walkable(to)&&grid->clear(here,to);}):std::nullopt;
+    }
+    // Đòn server đã nhận (ACK 19) mà chưa có kết quả, bot lại đang đứng trong vệt: đóng đòn bằng chính ACK đó rồi đi ngay. Kết quả tới sau đi
+    // theo đường của mọi dòng tới muộn (observe): máu cộng vào số đo của chiêu, quái chết thì see_fall đếm.
+    std::optional<TickResult> leave_blast(GameIo& io){
+        const auto& p=*pending_;const auto& view=io.view;const auto now=io.now_ms;
+        const auto& role=view.server_state->character.role;const Point me{int(role.number(13)),int(role.number(14))};
+        if(!goal_||p.hit.ack()!=std::optional<std::int64_t>(19)||!view.fresh_for(view.session)||role_dead(view)||
+           !in_blast(me,blasts_,now)||!way_out(me,p.map,now))return {};
+        const auto evidence="server hunt-accepted task="+task()+";map="+std::to_string(p.map)+";actor="+std::to_string(p.actor)+
+            ";ack=19;result=later;skill="+std::to_string(p.skill);
+        if(!io.finish({p.request,contracts::RequestPhase::confirmed,true,true},view.session,evidence,false)){
+            fail("accepted cast journal refused");return TickResult::failed;
+        }
+        std::cout<<"main-step=CONFIRMED task="<<task()<<" kind=hunt-cast generation="<<view.session.connection_generation<<"\n"
+                 <<"main-hunt=ACCEPTED skill="<<p.skill<<" actor="<<p.actor<<" result=later task="<<task()<<"\n"<<std::flush;
+        struck(p,view,now,true);learn(p,0,0,now);measure(p,false,false);
+        earlier_.expect(p.actor,std::min(p.hit.results_until(now,false),p.request.deadline_monotonic_ms));   // đòn kế không nhận nhầm kết quả của đòn này
+        if(p.actor!=fight_target_){fight_target_=p.actor;fight_start_=now;}
+        fight_kind_=p.kind;
+        pending_.reset();next_=now;last_block_.clear();
+        return dodge(io);
+    }
     // Đứng trong vệt thì bước ra; đang đi vào vệt thì dừng. nullopt: không vướng vệt nào, đánh như thường.
     std::optional<TickResult> dodge(GameIo& io){
         const auto now=io.now_ms;
@@ -1437,8 +1463,7 @@ class BasicHunter final : public Hunter {
             if(!moving_||!chase_to_||!risky(here,*chase_to_))return {};
             mover_.cancel();next_=now;const auto r=drive_mover(io);chase_to_.reset();return r;
         }
-        const auto grid=terrain(map);
-        const auto out=grid?blast_exit(me,blasts_,now,[&](Point p){const geo::Position to{float(p.x),float(p.y)};return grid->walkable(to)&&grid->clear(here,to);}):std::nullopt;
+        const auto out=way_out(me,map,now);
         const auto& blast=*std::find_if(blasts_.begin(),blasts_.end(),[&](const Blast& b){return in_blast(me,{b},now);});
         const bool went=out&&go(map,{float(out->x),float(out->y)},"dodge="+std::to_string(blast.id));
         if(std::exchange(dodged_,blast.id)!=blast.id){
@@ -1674,7 +1699,7 @@ class BasicHunter final : public Hunter {
             return enough()?TickResult::done:TickResult::working;
         }
         if(const auto* why=p.hit.no_effect(now))return close_no_effect(io,why);
-        if(!p.hit.confirmed(now))return TickResult::working;
+        if(!p.hit.confirmed(now))return leave_blast(io).value_or(TickResult::working);
         const auto& h=*p.hit.hit();
         const auto evidence="server hunt-cast task="+task()+";map="+std::to_string(map)+";xp="+std::to_string(role.number(9))+
             ";level="+std::to_string(role.number(5))+";monster="+std::to_string(goal_?goal_->monster:0)+
@@ -1781,7 +1806,7 @@ public:
         if(!data_||!config_||!io.view.server_state)return false;
         const auto learned=learned_rows(*io.view.server_state);
         if(!learned)return false;
-        const auto ctx=cast_context(*io.view.server_state,*learned,io.view.session.role_id);
+        const auto ctx=cast_context(io.view,*learned);
         const auto all=candidates(ctx,*learned);
         return !all.empty()&&horse_limited(all.front().id);
     }
@@ -1938,7 +1963,7 @@ public:
                                    float(config_->integer("hunt_target_radius")));
         const auto* mob=scene.monster(id);
         if(mob)if(const auto r=forecast(io,map,*mob))return *r;
-        auto ctx=cast_context(world,seen->learned,view.session.role_id);
+        auto ctx=cast_context(view,seen->learned);
         // Đang cưỡi mà xuống được ngay: chọn chiêu như đứng dưới đất, tới lúc ra đòn mới xuống. Còn khóa 15 giây thì chỉ dùng chiêu
         // đánh được trên ngựa (AGENTS.md, "Thú cưỡi").
         const auto footing=rider_?rider_->footing(io):Footing::ground;
