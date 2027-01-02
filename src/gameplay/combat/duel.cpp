@@ -2,6 +2,7 @@
 // qua strike(), và strike() hỏi may_strike bằng trạng thái server của chính nhịp đó. Không có đường gửi nào khác.
 #include "contract/duel.hpp"
 #include "attack_choice.hpp"
+#include "skill_meter.hpp"
 #include "terrain.hpp"
 #include <ktmcore/session/play_actions.hpp>
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 
 namespace ktmbot::gameplay::combat {
 Strike may_strike(const std::optional<DuelGoal>& goal, bool event_open, const DuelSelf& self, const DuelTarget& target, std::uint64_t now_ms) {
@@ -67,6 +69,11 @@ class BasicDuelist final : public Duelist {
     std::map<int, HuntCooldown> cooldowns_;
     std::map<int, std::uint64_t> cast_at_, skip_until_;
     std::map<std::int64_t, std::uint64_t> avoid_;
+    // Thước đo riêng của trận (hunt_skill_order = measured): máu đối tượng mất từ lúc ra một đòn tới lúc ra đòn kế. Trận mới mở thì đo lại, vì đồ có thể đã đổi.
+    struct Shot { int skill = 0; std::int64_t actor = 0, damage = 0; bool landed = false; };
+    std::optional<Shot> shot_;
+    SkillMeter meter_;
+    std::vector<int> order_;
     // Quái đang đánh và quái đã bỏ vì hạ quá lâu (#436, AGENTS.md "Bỏ mục tiêu quá sức"). Máu là máu server báo, gồm cả đòn của đồng đội.
     struct Trial { std::uint64_t from = 0, last = 0; std::int64_t hp = 0; };
     std::map<std::int64_t, Trial> trials_;
@@ -127,6 +134,27 @@ class BasicDuelist final : public Duelist {
         held_ = why;
         std::cout << "duel=HOLD reason=" << why << "\n" << std::flush;
     }
+    // Đòn trước đã hết phần của nó: ghi vào thước đo. Đối tượng đã mất mà chưa thấy máu nào thì không biết trúng hay hụt, bỏ.
+    void learn(const GameIo& io) {
+        if (!shot_) return;
+        const auto s = *std::exchange(shot_, std::nullopt);
+        if (!s.landed) return;
+        if (!s.damage) {
+            const auto all = around(io);
+            if (std::ranges::none_of(all, [&](const Foe& f) { return f.who.id == s.actor && f.hp > 0; })) return;
+        }
+        meter_.record(s.skill, s.actor, s.damage);
+    }
+    void log_order(const std::vector<int>& order) {
+        if (!meter_.changed() || order == order_ || config_->choice("hunt_skill_order") != "measured") return;
+        order_ = order;
+        std::cout << "duel=ORDER skills=";
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            const auto average = meter_.average(order[i]);
+            std::cout << (i ? "," : "") << order[i] << ":" << (average ? std::to_string(*average) : "-");   // "-": chưa đo đủ
+        }
+        std::cout << "\n" << std::flush;
+    }
     void revoke(const char* why) {
         if (!goal_) return;
         std::cout << "duel=CLOSED reason=" << why << "\n" << std::flush;
@@ -180,10 +208,12 @@ class BasicDuelist final : public Duelist {
             const auto& role = io.view.server_state->character.role;
             if (*p.ack == kAccepted) {
                 attacked_at_ = p.ack_at; cast_at_[p.skill] = p.ack_at;
+                if (shot_) shot_->landed = true;
                 cooldowns_[p.skill].sent(p.ack_at, gap(role, p.skill));
                 close(contracts::RequestPhase::confirmed, "server cast accepted;target=" + std::to_string(p.foe.who.id));
             } else {
                 const auto code = *p.ack;
+                shot_.reset();
                 if (HuntReceipt::skill_denial(code)) skip_until_[p.skill] = now_ + ms("reply_ms");
                 else if (code == 2 || code == 7) avoid_[p.foe.who.id] = now_ + kAvoidMs;
                 next_ = now_ + basic_attack_action_gap_ms();
@@ -228,6 +258,8 @@ class BasicDuelist final : public Duelist {
                             ";person=" + std::to_string(foe.who.person) + ";skill=" + std::to_string(c.id);
         if (!io.start(request, before)) return TickResult::working;
         cooldowns_[c.id].launched();
+        learn(io);
+        shot_ = Shot{c.id, foe.who.id};
         pending_ = Pending{request, false, c.id, foe, {}, 0};
         target_ = foe.who.id; target_code_ = foe.code; held_.clear(); reason_ = "fighting";
         if (!foe.who.person) {
@@ -311,19 +343,21 @@ class BasicDuelist final : public Duelist {
         const auto footing = rider_ ? rider_->footing(io) : Footing::ground;
         const bool mounted = footing == Footing::mounted;
         ctx.riding = footing != Footing::ground && !mounted;
-        const auto order = config_->choice("hunt_skill_order") == "basic_only" ? std::vector<int>{} : faction_skills(*data_, *config_, ctx);
+        const auto order = config_->choice("hunt_skill_order") == "basic_only" ? std::vector<int>{} : faction_skills(*data_, *config_, ctx,
+            [this](const std::vector<int>& ids) { return meter_.order(ids); });
+        log_order(order);
         const Vitals vitals{role.number(16), role.number(18), role.number(20)};
         const float away = (best->at - spot).length();
         const bool clear = field->strikes(spot, best->at);
         const Candidate *pick = nullptr, *want = nullptr;
-        bool waiting = false;
+        bool waiting = false, closer = false;   // closer: có chiêu xếp trước còn ngoài tầm
         const auto all = attack_candidates(*data_, ctx, *learned, order);
         for (const auto& c : all) {
             if (const auto it = skip_until_.find(c.id); it != skip_until_.end() && now_ < it->second) continue;
             if (cast_shortage(*data_, c.id, c.learned.level, c.learned.bonus, vitals)) continue;
             if (!want) want = &c;
-            if (!clear || away > float(c.range)) continue;
-            if (!ready(role, c)) { waiting = true; continue; }
+            if (!clear || away > float(c.range)) { closer = true; continue; }
+            if (!ready(role, c)) { waiting = waiting || !closer; continue; }   // không đứng chờ chiêu yếu hơn hồi, lại gần cho chiêu xếp trước
             pick = &c;
             break;
         }
@@ -414,7 +448,7 @@ public:
             if (!row) return;
             const int id = int(wire::number(*row, 1)), state = int(wire::number(*row, 2));
             if (id <= 0) return;
-            if (state == 1 && events_[id] != 1) forget_tally();
+            if (state == 1 && events_[id] != 1) { forget_tally(); meter_ = {}; shot_.reset(); order_.clear(); }
             events_[id] = state;
             if (state != 1 && goal_ && goal_->event == id) revoke("event_closed");
             return;
@@ -427,17 +461,22 @@ public:
         if (pending_ && !pending_->peace && frame.command == 45009 && event.combat.cast) {
             pending_->ack = wire::number(*event.combat.cast, 1); pending_->ack_at = io.now_ms;
         }
-        for (const auto& h : event.combat.hits)
+        for (const auto& h : event.combat.hits) {
+            if (shot_ && h.hit.source == me && h.hit.target == shot_->actor) {
+                shot_->damage += h.hit.amount;
+                if (h.hit.hp <= 0) shot_.reset();   // đòn kết liễu chỉ lấy phần máu còn lại, không nói được chiêu mạnh yếu
+            }
             if (h.hit.source == me && h.hit.target != me && h.hit.hp <= 0 && h.hit.target == target_) {
                 std::cout << "duel=KILL target=" << target_ << " kind=" << (h.monster ? "monster" : "person") << "\n" << std::flush;
                 if (h.monster) killed_[target_code_].insert(target_);
                 trials_.erase(target_); dropped_.erase(target_); target_ = 0;
             }
+        }
     }
     void interrupted(const contracts::FinishIntent& finish) override {
         revoke("disconnected");
         if (pending_ && finish) (void)finish({pending_->request, contracts::RequestPhase::indeterminate, false, false}, pending_->request.session, "socket closed", false);
-        pending_.reset(); events_.clear(); chasing_ = false; fought_ = false; target_ = 0; trials_.clear(); forget_tally();
+        pending_.reset(); events_.clear(); shot_.reset(); chasing_ = false; fought_ = false; target_ = 0; trials_.clear(); forget_tally();
     }
     [[nodiscard]] CapabilityStatus status() const override { return {pending_.has_value() || chasing_, reason_}; }
 };
