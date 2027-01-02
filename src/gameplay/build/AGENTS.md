@@ -67,7 +67,8 @@ Dẫn chứng server ở cuối file. "Server báo" nghĩa là đọc từ `Worl
 
 ### Chọn nhánh
 
-Server không lưu nhánh cho người chơi (`KPlayerFaction` bỏ qua `routeID`), nên nhánh do bot giữ ổn định:
+Server ghi nhánh ở lần cộng kỹ năng đầu (`RoleData.SubID`, trường 45 của role; cột `sub_id`) và ngắt kết nối khi 45001
+có kỹ năng ngoài nhánh đó. Vì vậy nhánh server đã ghi đi trước mọi lựa chọn, kể cả `build_branch`. Chưa có (bằng 0) thì:
 nhánh chỉ định là `goal.branch`, bằng 0 thì `build_branch`; khác 0 thì theo đó (phái không có nhánh đó thì báo lý do,
 không cộng điểm). Nếu không chỉ định, kỹ năng chỉ thuộc một nhánh mà server báo đã có cấp cộng > 0 thì theo nhánh đó;
 nếu chưa có thì theo `build_branch_auto`: `physical`/`magic` là nhánh đầu tiên có `FactionRoute::physical` đúng/sai;

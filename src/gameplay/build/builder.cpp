@@ -317,6 +317,10 @@ class FactionBuilder final : public Builder {
     const c::FactionRoute* route(const ktmcore::session::World* world) const {
         const auto* f = faction_def(faction_);
         if (!f || f->routes.empty()) return nullptr;
+        // Nhánh server đã ghi (RoleData.SubID, trường 45) đi trước mọi lựa chọn: cộng điểm nhánh khác bị ngắt kết nối.
+        if (world)
+            if (const int current = int(world->character.role.number(45)); current > 0)
+                for (const auto& r : f->routes) if (r.id == current) return &r;
         if (const int wanted = wanted_branch(); wanted > 0) {
             for (const auto& r : f->routes) if (r.id == wanted) return &r;
             return nullptr;

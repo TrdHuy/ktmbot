@@ -324,6 +324,32 @@ static void one_intent_at_a_time(){
     check(bot.w.refused.empty(),"không có ý định nào bị nhật ký từ chối");
 }
 
+// KiemTheMobile#504: nhân vật 200080 (server ghi nhánh 1), người quản lý đặt build_branch 2. Cộng 45001 theo nhánh 2 thì server
+// ngắt kết nối. Nhánh server đã ghi thắng; chưa ghi (0) thì mới theo build_branch.
+static void server_branch_wins(){
+    const auto send=[](int recorded){
+        auto d=data();
+        d->skill_list[129]={129,7,2,1,20,false,true};
+        Bot bot(d,false,0,R"("potential_auto":false,"build_branch":1)");
+        bot.w.bind(1,10,10,{},12,7);
+        auto& role=bot.w.receiver.world.character.role;
+        role.set(45,recorded);
+        std::erase_if(role.fields,[](const auto& p){return p.first==28;});
+        s::List rows;
+        for(int id:{128,126,129})
+            rows.push_back(s::Value{s::Object{{2,{I(id)}},{3,{I(0)}}}});
+        role.fields.push_back({28,{rows}});
+        role.set(49,3);
+        for(int i=0;i<4;++i)bot.w.tick(*bot.b);
+        std::int64_t branch=0;
+        for(std::size_t i=0;i<bot.w.sent.size();++i)if(bot.w.sent[i]==45001)
+            if(auto row=s::decode_message(bot.w.schema,"c2_g_distribute_skill_point",bot.w.bodies[i]))branch=std::get<I>((*row)[0].second.data);
+        return branch;
+    };
+    check(send(0)==1,"server chưa ghi nhánh: theo build_branch 1");
+    check(send(2)==2,"server ghi nhánh 2: không cộng theo build_branch 1");
+}
+
 // Chưa nhận config hành vi: không nhận việc, tick failed với lý do, không gửi gì.
 static void unconfigured(){
     Bot bot(data(),false,0,"",false);
@@ -423,6 +449,6 @@ static void skill_orders(){
 
 int main(){try{
     npc_path();busy_then_closed();female();item_path();disconnect();silent();rejected();points();
-    unconfigured();chosen();join_via();potential_modes();skill_orders();one_intent_at_a_time();
+    unconfigured();chosen();join_via();potential_modes();skill_orders();one_intent_at_a_time();server_branch_wins();
     std::cout<<"gameplay-build=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-build=FAIL "<<e.what()<<"\n";return 1;}}

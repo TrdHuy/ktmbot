@@ -25,11 +25,12 @@ inline CastContext cast_context(const contracts::GameData& data,const contracts:
         const auto* item=data.item(int(wire::number(row,2)));
         ctx.weapon_category=item?item->category:-1;
     }
-    // Server không lưu nhánh (KPlayerFaction bỏ routeID): đoán như Builder chọn (AGENTS build): build_branch khác 0
-    // và phái có nhánh đó; nếu không, nhánh có kỹ năng riêng đã học; chưa có thì theo build_branch_auto.
+    // Nhánh như Builder chọn (AGENTS build): nhánh server đã ghi (RoleData.SubID, trường 45); chưa có thì build_branch
+    // khác 0 và phái có nhánh đó; nếu không, nhánh có kỹ năng riêng đã học; chưa có thì theo build_branch_auto.
     for(const auto& f:data.factions())if(f.id==ctx.faction&&!f.routes.empty()){
-        const int wanted=int(config.integer("build_branch"));
-        for(const auto& r:f.routes)if(wanted>0&&r.id==wanted)ctx.route=r.id;
+        const int current=int(world.character.role.number(45)),wanted=int(config.integer("build_branch"));
+        for(const auto& r:f.routes)if(current>0&&r.id==current)ctx.route=r.id;
+        for(const auto& r:f.routes)if(!ctx.route&&wanted>0&&r.id==wanted)ctx.route=r.id;
         auto only=[&](int skill,const contracts::FactionRoute& mine){
             for(const auto& r:f.routes)if(&r!=&mine&&std::find(r.skills.begin(),r.skills.end(),skill)!=r.skills.end())return false;
             return true;
