@@ -33,7 +33,7 @@ struct FakeDuel final : g::Duelist {
     c::TickResult tick(c::GameIo&)override{if(owed)--owed;return c::TickResult::working;}
     void observe(const s::Frame&,const ktmcore::session::WorldEvent&,const c::GameIo&)override{}
     void interrupted(const c::FinishIntent&)override{}
-    c::CapabilityStatus status()const override{return {};}
+    c::CapabilityStatus status()const override{return {owed>0,{}};}
 };
 s::Schema schema(){
     auto out=s::build_schema({{"gift","int int int",{}},{"goods_data","int",{}},{"g2_c_lua_npcdialog","int int text %text *gift bool %text",{}},
