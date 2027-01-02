@@ -22,6 +22,26 @@ std::string plain(const std::string& name){     // bỏ thẻ màu trong tên qu
     for(const char c:name){if(c=='<')tag=true;if(!tag&&c!='\n'&&c!='\r')out+=c;if(c=='>')tag=false;}
     return out;
 }
+// Các ô đi bộ tới được từ một chỗ. Ô đi được mà bị vật cản quây kín thì không có ở đây (map 92: 75.402 trên 195.423 ô nối với lối vào).
+std::vector<bool> connected(const contracts::MapInfo& map,contracts::Point from){
+    std::vector<bool> out(map.walkable.size());
+    std::vector<std::pair<int,int>> next;
+    const auto visit=[&](int x,int y){
+        if(x<0||y<0||x>=map.cols||y>=map.rows)return;
+        const auto i=std::size_t(x)*std::size_t(map.rows)+std::size_t(y);
+        if(i<out.size()&&!out[i]&&map.walkable[i]==1){out[i]=true;next.push_back({x,y});}
+    };
+    if(map.cell>0)visit(from.x/map.cell,from.y/map.cell);
+    while(!next.empty()){
+        const auto [x,y]=next.back();next.pop_back();
+        visit(x+1,y);visit(x-1,y);visit(x,y+1);visit(x,y-1);
+    }
+    return out;
+}
+bool joined(const contracts::MapInfo& map,const std::vector<bool>& area,contracts::Point at){
+    const auto i=std::size_t(at.x/map.cell)*std::size_t(map.rows)+std::size_t(at.y/map.cell);
+    return i<area.size()&&area[i];
+}
 } // namespace
 
 std::optional<FirmHelp> firm_help(const std::vector<FirmGuard>& guards,std::int64_t collect_ms,double rate,std::uint64_t max_kill_ms,std::uint64_t limit_ms){
@@ -48,7 +68,7 @@ std::optional<FirmHelp> FirmRally::worth(const contracts::QuestDef& q,double rat
     if(!map||!map->team.create||!map->team.invite||!map->team.join||!strongest(q))return {};
     return firm_help(firm_guards(*data_,q),collect_ms,rate,std::uint64_t(config_->integer("hunt_max_kill_ms")),std::uint64_t(config_->integer("help_max_ms"))/2);
 }
-// Chỗ đi được, ngoài tầm tự đánh của mọi con canh, gần điểm hái có canh nhất trước. Tránh luôn bãi quái thường tự đánh khi còn chỗ khác.
+// Chỗ đi bộ tới được từ điểm hái, ngoài tầm tự đánh của mọi con canh, gần điểm hái có canh nhất trước. Tránh luôn bãi quái thường tự đánh khi còn chỗ khác.
 std::vector<contracts::Point> FirmRally::posts(const contracts::QuestDef& q)const{
     const auto* map=data_->map(q.target_map);
     const auto guards=firm_guard_spawns(*data_,q);
@@ -62,11 +82,12 @@ std::vector<contracts::Point> FirmRally::posts(const contracts::QuestDef& q)cons
         if(p.map!=q.target_map)continue;
         const bool guarded=std::any_of(guards.begin(),guards.end(),[&](const auto& s){return std::any_of(s.areas.begin(),s.areas.end(),[&](const auto& a){return apart(p.at,a.at)<=reach_of(*data_,s.monster,a);});});
         if(!guarded)continue;
+        const auto area=connected(*map,p.at);
         for(int r=100;r<=3000;r+=100)for(int k=0;k<16;++k){
             const double angle=k*std::numbers::pi/8;
             const contracts::Point at{int(p.at.x+r*std::cos(angle)),int(p.at.y+r*std::sin(angle))};
             const auto inside=[&](const auto& x){return apart(at,x.second.at)<=x.first;};
-            if(!walkable(map,{float(at.x),float(at.y)})||std::any_of(danger.begin(),danger.end(),inside))continue;
+            if(!walkable(map,{float(at.x),float(at.y)})||!joined(*map,area,at)||std::any_of(danger.begin(),danger.end(),inside))continue;
             found.push_back({r+(std::any_of(rough.begin(),rough.end(),inside)?3000.0:0.0),at});
         }
     }
