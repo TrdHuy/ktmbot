@@ -861,7 +861,7 @@ public:
             return q&&std::ranges::any_of(q->reward.items,[&](const auto& r){return r.item==item;});};
         const auto* a=current();const auto* held=a?quest_of(a->task_id):nullptr;
         if(held&&rewards(held)&&complete(*held,*a))return "Hải Tặc";
-        if(role.number(4)==0||(!a&&role.number(47)<kMinPrestige)||!turns_left().empty()||(weak_since_&&!party_on()&&!stronger(world)))return {};
+        if(io.view.joined_faction()==0||(!a&&role.number(47)<kMinPrestige)||!turns_left().empty()||(weak_since_&&!party_on()&&!stronger(world)))return {};
         return std::ranges::any_of(ids_,[&](int id){const auto* q=quest_of(id);
             return rewards(q)&&level>=q->min_level&&(q->max_level<=0||level<=q->max_level);})?"Hải Tặc":"";
     }

@@ -239,12 +239,13 @@ ACTIVITIES = {'firm': ('firm', 'Thương Hội'), 'xoyo': ('xoyo', 'Tiêu Dao C�
               'family_fuben': ('family_fuben', 'Vượt ải gia tộc'),
               'military_camp': ('military_camp', 'Quân doanh'),
               'guild_war': ('guild_war', 'Tranh đoạt lãnh thổ'),
-              'lantern': ('lantern', 'Đoán hoa đăng')}
+              'lantern': ('lantern', 'Đoán hoa đăng'), 'dojo': ('dojo', 'Thiên Võ Đường')}
 ACTIVITY_TAGS = {tag: name for name, (tag, _) in ACTIVITIES.items()}
 ACTIVITY_NOTE = re.compile(f"({'|'.join(ACTIVITY_TAGS)})=([A-Z]+)(?: (.*))?$")
 ACTIVITY_STEPS = {'SEEK': 'đang đi báo danh, lập đội', 'SQUAD': 'đã có đội, chờ vào', 'REGISTER': 'đã báo danh, chờ vào', 'ENTER': 'đang tham gia'}
 # Chữ chỉ đúng với một hoạt động: hoạt động khác ghi cùng chữ đó với nghĩa khác.
-ACTIVITY_OWN_STEPS = {('lantern', 'GO'): 'đang tới làng có sự kiện', ('lantern', 'ASK'): 'đang trả lời câu hỏi'}
+ACTIVITY_OWN_STEPS = {('lantern', 'GO'): 'đang tới làng có sự kiện', ('lantern', 'ASK'): 'đang trả lời câu hỏi',
+                      ('dojo', 'CHOOSE'): 'đang chọn phái để thử', ('dojo', 'STAGE'): 'đang tham gia', ('dojo', 'JOIN'): 'đang bái sư'}
 ACTIVITY_CODES = {'not-enough-people': 'không gom đủ người', 'too-few': 'đội không còn đủ người', 'nobody-starts': 'trưởng nhóm không báo danh',
                   'nobody-leads': 'không ai nhận làm trưởng nhóm', 'nobody-has-ticket': 'cả đội không ai có vé', 'team-gone': 'đội đã tan',
                   'cannot-hand-over': 'không chuyển được trưởng nhóm', 'refused': 'server từ chối', 'npc-silent': 'NPC không trả lời',
@@ -274,6 +275,12 @@ def noted(notes, line, chosen):
     step = ACTIVITY_OWN_STEPS.get((who, what)) or ACTIVITY_STEPS.get(what)
     if step:
         return {**left, who: {'text': step, 'doing': True}}
+    if (who, what) == ('dojo', 'STUCK'):   # vẫn đang làm, chỉ là chưa tiến triển được
+        return {**left, who: {'text': 'kẹt: ' + (why or 'không rõ lý do'), 'doing': True}}
+    if (who, what) == ('dojo', 'MISMATCH'):
+        return {**left, who: {'text': 'config của bot khác của server', 'doing': True}}
+    if (who, what) == ('dojo', 'DONE'):
+        return left
     if what in ('END', 'LEAVE'):
         return {**left, who: {'text': 'vừa xong một lượt', 'doing': True}} if chosen == who else left
     if what == 'DISBAND':
@@ -300,9 +307,11 @@ def activity_notes(notes, running):
         if not switch:
             continue
         note = notes.get(who)
+        if who == 'dojo' and not note:   # chuỗi người mới: bot không ở trong đó thì không có gì để nói
+            continue
         if note and note['doing']:
             state = 'doing'
-        elif switch.get('value') is False:
+        elif switch.get('value') is False and who != 'dojo':   # tắt giữa chuỗi thì bot đứng yên ở đó: phải thấy lý do
             state, note = 'off', None
         else:
             state = 'waiting' if note else 'ready'

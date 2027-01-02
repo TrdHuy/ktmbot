@@ -1,5 +1,5 @@
 # Module gameplay/combat: đánh quái bằng kỹ năng phái đã học (attack_skills) rồi đòn thường, đi lại qua Mover.
-add_library(ktmbot_gameplay_combat STATIC duel.cpp hunter.cpp kill_time.cpp skills.cpp)
+add_library(ktmbot_gameplay_combat STATIC blast.cpp duel.cpp hunter.cpp kill_time.cpp skills.cpp)
 target_compile_features(ktmbot_gameplay_combat PUBLIC cxx_std_20)
 target_link_libraries(ktmbot_gameplay_combat PUBLIC ktmcore::ktmcore)
 if(BUILD_TESTING)
@@ -229,9 +229,17 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-combat-main-slot-criteria-test PRIVATE ktmbot_gameplay_combat)
   add_test(NAME module_gameplay_combat_main_slot_criteria COMMAND ktmbot-gameplay-combat-main-slot-criteria-test)
 endif()
-# Tiêu chí xong của contract Thiên Võ Đường (KiemTheMobile#517). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_DOJO_CRITERIA)
+# Tiêu chí xong của contract Thiên Võ Đường (KiemTheMobile#517).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-combat-dojo-criteria-test tests/dojo_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-combat-dojo-criteria-test PRIVATE ktmbot_gameplay_combat)
   add_test(NAME module_gameplay_combat_dojo_criteria COMMAND ktmbot-gameplay-combat-dojo-criteria-test)
+endif()
+if(BUILD_TESTING)
+  add_executable(ktmbot-gameplay-combat-blast-test tests/blast_test.cpp)
+  target_link_libraries(ktmbot-gameplay-combat-blast-test PRIVATE ktmbot_gameplay_combat)
+  target_compile_definitions(ktmbot-gameplay-combat-blast-test PRIVATE
+    KTMBOT_BEHAVIOR_SCHEMA="${PROJECT_SOURCE_DIR}/config/behavior.schema.json"
+    KTMBOT_BEHAVIOR_DEFAULT="${PROJECT_SOURCE_DIR}/config/behavior.default.json")
+  add_test(NAME module_gameplay_combat_blast COMMAND ktmbot-gameplay-combat-blast-test)
 endif()

@@ -417,12 +417,12 @@ static void potential_modes(){
 }
 
 // Gói 45001 đầu tiên: nhân vật cấp 10 của faction (nhánh 1), kỹ năng skills cấp 0, points điểm.
-static std::optional<s::Object> skill_points(const std::string& extra,int faction,std::vector<I> skills,I points){
+static std::optional<s::Object> skill_points(const std::string& extra,int faction,std::vector<I> skills,I points,I lent=0){
     Bot bot(data(),false,0,R"("potential_auto":false,"build_branch":1,)"+extra);
     bot.w.bind(1,10,10,{},10,faction);
     auto& role=bot.w.receiver.world.character.role;
     std::erase_if(role.fields,[](const auto& p){return p.first==28;});
-    s::List list;for(auto id:skills)list.push_back(s::Value{s::Object{{2,{id}},{3,{I(0)}}}});
+    s::List list;for(auto id:skills)list.push_back(s::Value{s::Object{{2,{id}},{3,{lent}},{9,{lent}}}});
     role.fields.push_back({28,{list}});role.set(49,points);
     bot.w.tick(*bot.b);
     if(bot.w.sent.empty()||bot.w.sent.back()!=45001)return std::nullopt;
@@ -447,8 +447,26 @@ static void skill_orders(){
     check(!skill_points(R"("skill_auto":false,"skill_points":["10:3"])",1,{10,11},6),"skill_auto tắt thì skill_points cũng không cộng");
 }
 
+// Thiên Võ Đường (KiemTheMobile#517): thứ tự bộ thử ổn định dù Builder chưa được tick; điểm đã học không tính phần cho mượn.
+static void trial(){
+    Bot bot(data());
+    const std::vector<g::FactionPick> all{{1,1},{1,2},{7,1},{7,2}};
+    bot.choice=1;
+    const auto rank=[&]{return bot.w.with([&](c::GameIo& io){return bot.b->rank(all,io);});};
+    check(rank().front().faction==7&&rank().size()==4,"theo nguồn chọn của Ports");
+    const auto own=[&](I role){
+        MockMover m;MockClicks clicks;auto b=g::build::make_builder(data(),{m,&clicks,{}});b->set_behavior_config(fixture::behavior("{}"));
+        World w;w.bind(1,10,10,{},1,0);w.receiver.world.character.role.set(1,role);
+        return w.with([&](c::GameIo& io){const auto first=b->rank(all,io);for(int i=0;i<20;++i)check(b->rank(all,io)==first,"hỏi lại vẫn thứ tự cũ");return first;});
+    };
+    std::set<int> leads;for(I role=17;role<60;++role){check(own(role)==own(role),"vào lại game vẫn thứ tự cũ");leads.insert(own(role).front().faction);}
+    check(leads==std::set<int>{1,7},"nhân vật khác nhau thì phái khác nhau");
+    check(skill_points(R"("build_skill_order":"route_order","skill_points":["10:3"])",1,{10,11},6,2)==s::Object{{10,{I(3)}},{11,{I(3)}}},
+          "cấp đang mượn không tính là đã học");
+}
+
 int main(){try{
     npc_path();busy_then_closed();female();item_path();disconnect();silent();rejected();points();
-    unconfigured();chosen();join_via();potential_modes();skill_orders();one_intent_at_a_time();server_branch_wins();
+    unconfigured();chosen();join_via();potential_modes();skill_orders();one_intent_at_a_time();server_branch_wins();trial();
     std::cout<<"gameplay-build=PASS checks="<<checks<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<"gameplay-build=FAIL "<<e.what()<<"\n";return 1;}}

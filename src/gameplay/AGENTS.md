@@ -284,7 +284,7 @@ không cho Outfitter lượt, từ chối đi mua; Sống sót vẫn được ch
 
 ## Thiên Võ Đường (contract KiemTheMobile#517)
 
-Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Khi `io.view.trying()`, bộ não chỉ cho ba bên chạy: Sống sót, hoạt động `dojo`, và Hunter hoặc Mover mà nó dùng.
+Luật ở `activities/AGENTS.md`, mục cùng tên. Đã cài đặt (`GameBrain::trial`). Khi `io.view.trying()`, bộ não chỉ cho ba bên chạy: Sống sót, hoạt động `dojo`, và Hunter hoặc Mover mà nó dùng.
 
 - Không chạy: Builder, Outfitter, Crafter, nhặt đồ, quà, thư, tổ đội, gia tộc, theo đội trưởng, đi giúp, mọi hoạt động khác. Từ chối đi mua. Làm như `battle()`: việc đang chờ server thì đóng
   xong rồi mới dừng. Log chọn hoạt động là `activity=dojo`.
@@ -302,7 +302,7 @@ Luật ở `activities/AGENTS.md`, mục cùng tên. Chưa cài đặt. Khi `io.
 | activities, social | `song_jin.cpp`, `faction_battle.cpp`, `clan.cpp` |
 | bộ não | `judge.cpp` (`build.join_faction`) |
 
-Hàm nào chỉ nhận `World` thì nhận thêm phái từ nơi gọi, không tự đọc 50155. Ngoại lệ duy nhất là `combat/attack_choice.hpp`: ra chiêu phải theo phái đang thử.
+Hàm nào chỉ nhận `World` thì nhận thêm phái từ nơi gọi, không tự đọc 50155. Ngoại lệ duy nhất là `combat/attack_choice.hpp`: ra chiêu phải theo phái đang thử, lấy ở 50155 vì đổi phái thử giữa phiên server không gửi lại thẻ 4, 45.
 
 ## Tranh đoạt lãnh thổ (contract KiemTheMobile#398)
 

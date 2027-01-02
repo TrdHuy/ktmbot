@@ -1100,7 +1100,7 @@ Giúp việc khác ngoài đánh quái (hái hộ, hộ tống, dẫn đường)
 
 ## Thiên Võ Đường (contract KiemTheMobile#517)
 
-Chưa cài đặt. Hoạt động id `dojo`, mặc định bật (`activity_dojo`). Hàm thuần ở `contract/dojo.hpp`. Kịch bản ở `Config/KT_Activity/Dojo.xml`, đọc qua `GameData::dojo()`.
+Đã cài đặt ở `dojo.cpp`, `dojo_rules.cpp`. Hoạt động id `dojo`, mặc định bật (`activity_dojo`). Hàm thuần ở `contract/dojo.hpp`. Kịch bản ở `Config/KT_Activity/Dojo.xml`, đọc qua `GameData::dojo()`.
 
 **Server làm gì** (`GameEvents/Dojo/`, PR KiemTheMobile.GameServer#88):
 
@@ -1137,7 +1137,8 @@ Mỗi nhịp gọi `dojo_task`:
 | `wait` | Chờ gói sau |
 | `unknown` | `Dojo.xml` của bot khác của server: ghi `MISMATCH`, đứng yên, báo lý do |
 
-- Số đã hạ lấy từ `done` của gói, không lấy từ Hunter: võ sư chỉ đánh tới 10% máu rồi biến mất, không chết.
+- Chưa thấy con nào thì giao chỗ `x`, `y` của gói cho Hunter trước, vì server chỉ vào cạnh con còn sống gần nhất. Tới nơi vẫn không thấy, hoặc đang kẹt, thì giao mọi chỗ đứng.
+- `HuntGoal::kills` để 0: số đã hạ lấy từ `done` của gói, không lấy từ Hunter: võ sư chỉ đánh tới 10% máu rồi biến mất, không chết.
 - Mỗi yêu cầu là một ý định trong nhật ký: `dojo.choose`, `dojo.go`, `dojo.join`, `dojo.map`, `dojo.revive`.
 - **Đòn báo trước:** Hunter tự né, xem `combat/AGENTS.md`, "Đòn báo trước".
 
@@ -1165,7 +1166,7 @@ Mỗi nhịp gọi `dojo_task`:
 
 ### Tiêu chí xong
 
-Ba file `tests/dojo_criteria_test.cpp` ở `activities`, `build`, `combat`, sau cờ `KTMBOT_DOJO_CRITERIA`; PR cài đặt bỏ cờ. PR cài đặt viết thêm, với cổng giả:
+Ba file `tests/dojo_criteria_test.cpp` ở `activities`, `build`, `combat`. Với cổng giả, `tests/dojo_test.cpp`; trong bộ não, `../tests/dojo_brain_test.cpp`; config thật, `tests/dojo_real_config_test.cpp`:
 
 - Không có `Dojo.xml`, `Enable="false"`, hoặc chưa có gói 50155: không gửi gói nào, các việc khác chạy như cũ.
 - Đi hết 10 chặng theo gói giả; mỗi yêu cầu gửi một lần cho tới khi có trả lời; bái sư đúng phái đã chọn.

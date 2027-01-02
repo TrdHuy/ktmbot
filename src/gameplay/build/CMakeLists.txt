@@ -36,8 +36,8 @@ if(BUILD_TESTING)
   target_link_libraries(ktmbot-gameplay-build-skill-points-criteria-test PRIVATE ktmbot_gameplay_build)
   add_test(NAME module_gameplay_build_skill_points_criteria COMMAND ktmbot-gameplay-build-skill-points-criteria-test)
 endif()
-# Tiêu chí xong của contract Thiên Võ Đường (KiemTheMobile#517). PR cài đặt bỏ cờ.
-if(BUILD_TESTING AND KTMBOT_DOJO_CRITERIA)
+# Tiêu chí xong của contract Thiên Võ Đường (KiemTheMobile#517).
+if(BUILD_TESTING)
   add_executable(ktmbot-gameplay-build-dojo-criteria-test tests/dojo_criteria_test.cpp)
   target_link_libraries(ktmbot-gameplay-build-dojo-criteria-test PRIVATE ktmbot_gameplay_build)
   add_test(NAME module_gameplay_build_dojo_criteria COMMAND ktmbot-gameplay-build-dojo-criteria-test)

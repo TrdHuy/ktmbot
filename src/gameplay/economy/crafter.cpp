@@ -233,7 +233,7 @@ class SkillCrafter final : public Crafter {
     // Món kế tiếp: lệnh bài trước vì chỉ làm túi trống thêm, rồi tới rương; mã nhỏ trước.
     std::optional<int> next_reward(const GameIo& io){
         if(!clicks_||!config_->flag("use_rewards"))return std::nullopt;
-        const bool joined=wearer(*io.view.server_state,*data_).faction>0;
+        const bool joined=io.view.joined_faction()>0;
         const auto kept=config_->flag("activity_firm")?firm_reserve(*data_,int(level_)):std::map<int,int>{};   // để nộp Thương Hội (KiemTheMobile#388)
         for(const bool token:{true,false})for(const auto& [id,n]:bag_){
             const auto* d=n>0?data_->item(id):nullptr;

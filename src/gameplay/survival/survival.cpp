@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <set>
 #include <string_view>
 #include <tuple>
 
@@ -90,7 +91,7 @@ class Reflexes final : public Survival {
     // không phải là chết: role mới cấp 1 vào game báo máu 0 rồi vài trăm ms sau đủ máu, server bỏ qua lệnh hồi sinh
     // (KT_TCPHandler_Revive.cs:88, IsDead() sai) và ý định hồi sinh hết hạn (ca 175 ngày 24/12/2026, ktt45d0a2b).
     std::optional<contracts::SessionIdentity> revive_offer_;
-    std::string reason_,last_block_;mutable std::string supply_note_;
+    std::string reason_,last_block_;mutable std::set<std::string> supply_note_;   // món đã báo thiếu
 
     std::int64_t key(std::string_view k)const{return config_->integer(k);}
     std::uint64_t ms(std::string_view k)const{return std::uint64_t(config_->integer(k));}
@@ -254,10 +255,10 @@ class Reflexes final : public Survival {
     std::optional<PurchaseGoal> restock(const ktmcore::session::World& world,const std::optional<Pick>& pick,int batch,const char* what,bool quiet)const{
         if(!pick){
             const std::string why=std::string("no affordable shop offer for ")+what;
-            if(!quiet&&why!=supply_note_){supply_note_=why;std::cout<<"main-supply=SKIP reason="<<why<<"\n"<<std::flush;}
+            if(!quiet&&supply_note_.insert(what).second){std::cout<<"main-supply=SKIP reason="<<why<<"\n"<<std::flush;}
             return {};
         }
-        if(!quiet)supply_note_.clear();
+        if(!quiet)supply_note_.erase(what);
         const auto unit=pick->unit;
         if(unit>0)batch=int(std::min<std::int64_t>(batch,balance(world.character.role,pick->offer)/unit));
         return PurchaseGoal{pick->offer,int(in_bag(world,pick->offer.item)+batch),int(std::min<std::int64_t>(unit*batch,INT32_MAX)),

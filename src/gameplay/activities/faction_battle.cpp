@@ -118,7 +118,7 @@ class FactionBattle final : public Activity {
         if (!enabled()) return "đang tắt";
         if (!def_) return "config server không có thi đấu môn phái";
         if (day_ < 0) return "chờ giờ máy chủ";
-        const int faction = int(role(io, 4));
+        const int faction = io.view.joined_faction();
         if (faction <= 0) return "chưa vào môn phái";
         if (role(io, 5) < def_->min_level) return "cần cấp " + std::to_string(def_->min_level);
         if (!def_->maps.contains(faction) || doors(faction).empty()) return "server không có chỗ báo danh cho phái này";
@@ -256,7 +256,7 @@ class FactionBattle final : public Activity {
         reason_ = "tới Chưởng môn để báo danh";
         struct Spot { const contracts::FactionBattleDoor* door; contracts::Point at; };
         std::vector<Spot> spots;
-        for (const auto* d : doors(int(role(io, 4))))
+        for (const auto* d : doors(io.view.joined_faction()))
             for (const auto& s : data_->npcs(d->npc)) if (s.map == d->map) { spots.push_back({d, s.at}); break; }
         std::stable_sort(spots.begin(), spots.end(), [&](const Spot& a, const Spot& b) { return (a.door->map == here(io)) > (b.door->map == here(io)); });
         for (const auto& s : spots) {
@@ -456,7 +456,7 @@ public:
     [[nodiscard]] std::string gives(int item, const GameIo& io) const override {
         if (failed_ || !config_ || !def_ || !io.view.server_state || day_ < 0 || !config_->flag("use_rewards")) return {};
         const auto boxes = data_->boxes_with(item);
-        const int faction = int(role(io, 4));
+        const int faction = io.view.joined_faction();
         if (std::find(boxes.begin(), boxes.end(), kChest) == boxes.end() || role(io, 5) < def_->min_level || !def_->maps.contains(faction) || doors(faction).empty()) return {};
         const auto open = [&](std::int64_t day) { return std::find(def_->days.begin(), def_->days.end(), int(day % 7) + 1) != def_->days.end(); };
         const auto closes = (def_->open.first * 60 + def_->open.second) * 60000LL + std::int64_t(def_->register_ms);

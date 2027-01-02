@@ -316,7 +316,7 @@ class GearOutfitter final : public Outfitter {
         if(!config_||!io.view.fresh_for(io.view.session))return;
         const auto& w=*io.view.server_state;const auto now=io.now_ms;
         if(!seen_||!c::same_authority(*seen_,io.view.session)){seen_=io.view.session;load_quests(w);space_note_.clear();compose_off_.clear();open_window("login");}
-        const auto level=w.character.role.number(5),faction=w.character.role.number(4);
+        const auto level=w.character.role.number(5);const int faction=io.view.joined_faction();
         const bool ready=config_->flag("ready_gate");
         const bool levelled=seen_level_>=0&&level>seen_level_;
         if(levelled){open_window("level_up");if(ready)open_gate(signals_.hunt_task);}
@@ -906,7 +906,7 @@ class GearOutfitter final : public Outfitter {
         if(!io.view.fresh_for(io.view.session)||!data_||!config_)return std::nullopt;
         const auto& w=*io.view.server_state;
         const auto rows=bag(w);
-        const auto who=wearer(w,*data_);
+        const auto who=wearer(w,*data_,io.view.joined_faction());
         const auto factions=data_->factions();
         const auto* r=route(factions,who.faction,who.route);
         const auto cats=r?route_weapon_categories(*data_,*r):std::set<int>{};

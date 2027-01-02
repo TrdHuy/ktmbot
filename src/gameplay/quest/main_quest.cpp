@@ -194,8 +194,8 @@ class MainQuest final : public Activity {
         }
         return best;
     }
-    MainGoal goal_for(const ktmcore::state::Entity& role)const{
-        return main_goal(tasks_,observed_,int(role.number(5)),int(role.number(3)),int(role.number(4)));
+    MainGoal goal_for(const ktmcore::state::Entity& role,int faction)const{
+        return main_goal(tasks_,observed_,int(role.number(5)),int(role.number(3)),faction);
     }
     // Đang tạm thôi nhiệm vụ này; đổi nhiệm vụ hoặc lên cấp thì hết ngay.
     bool paused(std::uint64_t now,int task,std::int64_t level)const{
@@ -205,7 +205,7 @@ class MainQuest final : public Activity {
     std::string waiting_reason(const GameIo& io)const{
         if(!config_->flag("activity_main_quest"))return "activity switched off";
         const auto& role=io.view.server_state->character.role;
-        const auto goal=goal_for(role);
+        const auto goal=goal_for(role,io.view.joined_faction());
         if(!goal.task)return goal.reason;
         return paused(io.now_ms,goal.task->id,role.number(5))?pause_reason_:"activity switched off";
     }
@@ -215,7 +215,7 @@ class MainQuest final : public Activity {
         if(!idle_since_){idle_since_=io.now_ms;return;}
         if(io.now_ms-idle_since_<reply_ms())return;
         const auto& role=world->character.role;
-        const auto goal=goal_for(role);
+        const auto goal=goal_for(role,io.view.joined_faction());
         idle_since_=0;
         if(!goal.task)return;   // ready đã trả false
         if(paused_task_!=goal.task->id||paused_level_!=role.number(5))pauses_=0;
@@ -307,7 +307,7 @@ class MainQuest final : public Activity {
     }
     MyQuest my_quest(const GameIo& io)const{
         MyQuest out;const auto& role=io.view.server_state->character.role;
-        const auto goal=goal_for(role);
+        const auto goal=goal_for(role,io.view.joined_faction());
         if(!goal.task)return out;
         const auto& t=*goal.task;const auto* a=observed_.active(t.id);
         out.task=t.id;out.paused=paused(io.now_ms,t.id,role.number(5));out.finish_npc=t.destination_npc;out.drops=t.target_type==2;
@@ -472,7 +472,7 @@ public:
         if(failed_||done_||wall_.stopped())return false;   // quái quá sức: chờ mạnh lên (KiemTheMobile#298)
         if(!config_||!io.view.server_state||!observed_.valid_for(io.view.session)||status().busy)return true;
         const auto& role=io.view.server_state->character.role;
-        const auto goal=goal_for(role);
+        const auto goal=goal_for(role,io.view.joined_faction());
         return goal.task&&!paused(io.now_ms,goal.task->id,role.number(5));
     }
     void set_active(bool active)override{active_=active;}
@@ -534,7 +534,7 @@ public:
             block(waiting_reason(io));return TickResult::idle;
         }
         ensure_known();
-        const auto goal=goal_for(role);
+        const auto goal=goal_for(role,io.view.joined_faction());
         if(!goal.task){block(goal.reason);return TickResult::idle;}
         const auto& t=*goal.task;
         const auto told=focus();   // điều bộ não vừa báo cho Sống sót ở nhịp này

@@ -106,6 +106,8 @@ public:
     std::optional<contracts::XoyoDef> xoyo() const override { return xoyo_def; }
     std::optional<contracts::MiJingDef> mi_jing_def;  // KT_CopyScenes/MiJing.xml và NPC mở phụ bản
     std::optional<contracts::MiJingDef> mi_jing() const override { return mi_jing_def; }
+    std::optional<contracts::DojoDef> dojo_def;       // KT_Activity/Dojo.xml
+    std::optional<contracts::DojoDef> dojo() const override { return dojo_def; }
     std::optional<contracts::BaiHuDef> bai_hu_def;    // KT_GameEvents/BaiHuTang.xml, giờ ở KT_Activity/Activity.xml, cửa ở script Lua
     std::optional<contracts::BaiHuDef> bai_hu_tang() const override { return bai_hu_def; }
     std::optional<contracts::YouLongDef> you_long_def;   // KT_CopyScenes/YouLong.xml và NPC mở nó
@@ -913,6 +915,75 @@ void load_mi_jing(Source& source, Data& data) {
         data.mi_jing_def = std::move(out);
     } catch (const std::exception& e) {
         std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Bí Cảnh\n";
+    }
+}
+
+// Thiên Võ Đường (KiemTheMobile#517, DojoConfig.cs:Parse). Thiếu file hoặc Enable="false" là server không mở chuỗi: rỗng, không cảnh báo.
+void load_dojo(Source& source, Data& data) {
+    const std::string file = "Config/KT_Activity/Dojo.xml";
+    if (!source.exists(file)) return;
+    try {
+        const auto root = source.document(file);
+        if (!flag(&root, "Enable")) return;
+        // "a<sep>b;a<sep>b": Targets là "mã:số lượng", Points là "x,y".
+        const auto pairs = [](const Element& e, std::string_view key, char sep) {
+            std::vector<std::pair<int, int>> out;
+            const auto raw = text(e, key);
+            for (const auto one : split(raw, ';')) {
+                if (one.empty()) continue;
+                const auto parts = split(one, sep);
+                const auto a = parts.size() == 2 ? as_int(parts[0]) : std::nullopt, b = parts.size() == 2 ? as_int(parts[1]) : std::nullopt;
+                if (!a || !b) fail("thẻ " + e.name + " sai " + std::string(key) + "=\"" + raw + "\"");
+                out.emplace_back(*a, *b);
+            }
+            return out;
+        };
+        const auto foes = [&](const Element& e, std::string_view targets, std::string_view points) {
+            const auto at = pairs(e, points, ',');
+            std::vector<contracts::DojoFoe> out;
+            std::size_t total = 0;
+            for (const auto& [monster, count] : pairs(e, targets, ':')) {
+                if (count <= 0) fail(std::string(targets) + " có số con không hợp lệ");
+                total += std::size_t(count);
+                for (int i = 0; i < count && out.size() < at.size(); ++i) out.push_back({monster, {at[out.size()].first, at[out.size()].second}});
+            }
+            if (total != at.size()) fail(text(e, targets) + " cần " + std::to_string(total) + " chỗ đứng, " + std::string(points) + " ghi " + std::to_string(at.size()));
+            return out;
+        };
+        static constexpr std::pair<std::string_view, contracts::DojoStepKind> kinds[] = {
+            {"choose", contracts::DojoStepKind::choose}, {"go", contracts::DojoStepKind::go}, {"kill", contracts::DojoStepKind::kill},
+            {"rescue", contracts::DojoStepKind::rescue}, {"reach", contracts::DojoStepKind::reach}, {"join", contracts::DojoStepKind::join}};
+        contracts::DojoDef out;
+        out.skill_level = number(root, "SkillLevel");
+        out.max_mana_percent = number(root, "MaxManaPercent");
+        for (const auto& e : root.children) {
+            if (e.name == "Boss") { out.boss = number(e, "ID"); out.calls = foes(e, "CallTargets", "CallPoints"); }
+            each(e, "Stage", [&](const Element& s) {
+                contracts::DojoStage stage{number(s, "ID"), {}};
+                each(s, "Step", [&](const Element& t) {
+                    const auto type = text(t, "Type");
+                    const auto kind = std::find_if(std::begin(kinds), std::end(kinds), [&](const auto& k) { return k.first == type; });
+                    if (kind == std::end(kinds)) fail("Type=\"" + type + "\" lạ");
+                    stage.steps.push_back({kind->second, number(t, "Map"), {number(t, "X"), number(t, "Y")}, number_or(t, "Radius", 0), foes(t, "Targets", "Points")});
+                });
+                if (stage.steps.empty()) fail("chặng " + std::to_string(stage.id) + " không có bước nào");
+                out.stages.push_back(std::move(stage));
+            });
+            each(e, "Kit", [&](const Element& k) {
+                contracts::DojoKit kit{number(k, "Faction"), number(k, "Route"), {}};
+                const auto skills = text(k, "Skills");
+                for (const auto raw : split(skills, ',')) {
+                    const auto id = as_int(raw);
+                    if (!id) fail("Kit sai Skills=\"" + skills + "\"");
+                    kit.skills.push_back(*id);
+                }
+                out.kits.push_back(std::move(kit));
+            });
+        }
+        if (out.stages.empty() || out.kits.empty()) fail("thiếu Stages hoặc Kits");
+        data.dojo_def = std::move(out);
+    } catch (const std::exception& e) {
+        std::cerr << "gamedata=WARN file=" << file << " reason=" << e.what() << "; coi như server không có Thiên Võ Đường\n";
     }
 }
 
@@ -2196,6 +2267,7 @@ std::shared_ptr<const contracts::GameData> load(const fs::path& config_root) {
     const auto item_catalog = load_items(source, *data);
     load_xoyo(source, *data);
     load_mi_jing(source, *data);
+    load_dojo(source, *data);
     load_family_fuben(source, *data);
     load_military_camp(source, *data);
     load_bai_hu_tang(source, *data);

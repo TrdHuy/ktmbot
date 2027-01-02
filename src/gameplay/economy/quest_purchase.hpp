@@ -78,7 +78,7 @@ inline std::optional<ShopPurchase> plan_purchase(const contracts::ShopOffer& off
     const auto& w=*view.server_state;const auto& role=w.character.role;
     const int money=money_type(offer.currency);
     if(money<0||offer.price<0||offer.offer<=0||offer.item<=0||
-       !offer_open(offer,int(role.number(4)),repute_levels(w)))return no("offer not purchasable");
+       !offer_open(offer,view.joined_faction(),repute_levels(w)))return no("offer not purchasable");
     if(role.number(1)!=view.session.role_id||role.number(12)!=offer.map||!live_offer(offer,w.shop))return no("shop tab not verified");
     const auto held=purchase_detail::bag_count(w,offer.item);
     if(held>=required)return no("already held");

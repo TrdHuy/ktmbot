@@ -224,7 +224,7 @@ public:
         const auto max=config_->integer("army_max_per_day");
         if(max>0&&max<10)return {};
         const auto& role=io.view.server_state->character.role;const auto level=role.number(5);
-        return role.number(4)!=0&&std::ranges::any_of(ids_,[&](int id){const auto* q=quest_of(id);return q&&level>=q->min_level&&(q->max_level<=0||level<=q->max_level);})?
+        return io.view.joined_faction()!=0&&std::ranges::any_of(ids_,[&](int id){const auto* q=quest_of(id);return q&&level>=q->min_level&&(q->max_level<=0||level<=q->max_level);})?
             "Nghĩa Quân":"";
     }
     void set_behavior_config(std::shared_ptr<const contracts::BehaviorConfig> config)override{

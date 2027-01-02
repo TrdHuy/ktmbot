@@ -99,6 +99,28 @@ std::vector<std::pair<int, int>> plan_wanted_points(const c::GameData& data, con
     return out;
 }
 
+// Thiên Võ Đường (KiemTheMobile#517).
+std::vector<FactionPick> rank_picks(const std::vector<c::FactionDef>& factions, const std::vector<FactionPick>& among, const PickRule& rule, const Pick& pick) {
+    std::vector<int> order;
+    for (const auto& p : among) if (std::find(order.begin(), order.end(), p.faction) == order.end()) order.push_back(p.faction);
+    if (order.empty()) return {};
+    auto first = std::find(order.begin(), order.end(), rule.faction);
+    if (first == order.end()) first = order.begin() + std::ptrdiff_t(std::min(pick(order.size()), order.size() - 1));
+    std::rotate(order.begin(), first, order.end());
+    std::vector<FactionPick> out;
+    for (const int id : order) {
+        const auto has = [&](int route) { return std::find(among.begin(), among.end(), FactionPick{id, route}) != among.end(); };
+        int lead = has(rule.branch) ? rule.branch : 0;
+        if (const auto def = std::find_if(factions.begin(), factions.end(), [&](const auto& f) { return f.id == id; }); !lead && def != factions.end() && !def->routes.empty()) {
+            for (const auto& r : def->routes) if (!lead && has(r.id) && (rule.branch_auto == "physical" ? r.physical : rule.branch_auto == "magic" && !r.physical)) lead = r.id;
+            if (!lead) lead = def->routes[std::size_t(std::max<std::int64_t>(rule.role, 0)) % def->routes.size()].id;
+        }
+        if (has(lead)) out.push_back({id, lead});
+        for (const auto& p : among) if (p.faction == id && std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
+    }
+    return out;
+}
+
 namespace {
 const s::Value* field(const s::Object& row, int tag) {
     for (const auto& [k, v] : row) if (k == tag) return &v;
@@ -160,6 +182,12 @@ class FactionBuilder final : public Builder {
     std::shared_ptr<const c::BehaviorConfig> config_;
     std::string data_error_;
     std::mt19937_64 rng_{std::random_device{}()};
+    bool own_pick_ = false;                   // người gọi không đưa nguồn chọn
+    static std::size_t pick_for(std::int64_t role, std::size_t n) {
+        std::uint64_t x = std::uint64_t(role) + 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL; x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL; x ^= x >> 31;
+        return std::size_t(x % n);
+    }
 
     // Quan sát của phiên hiện tại.
     c::SessionIdentity session_{};
@@ -284,7 +312,7 @@ class FactionBuilder final : public Builder {
         const auto& world = *io.view.server_state;
         const auto& role = world.character.role;
         role_ = role.number(1);
-        faction_ = int(role.number(4));
+        faction_ = io.view.joined_faction();
         sex_ = int(role.number(3));
         level_ = int(role.number(5));
         bag_items_.clear();
@@ -308,7 +336,8 @@ class FactionBuilder final : public Builder {
         for (const auto& v : *list)
             if (const auto* row = std::get_if<s::Object>(&v.data)) {
                 const auto id = number(*row, 2).value_or(0);
-                if (id > 0 && id <= INT32_MAX) out[int(id)] = int(number(*row, 3).value_or(0));
+                // Cấp đã học: cấp server báo gồm cả số cấp đang mượn (trường 9, KiemTheMobile#517).
+                if (id > 0 && id <= INT32_MAX) out[int(id)] = int(std::max<std::int64_t>(number(*row, 3).value_or(0) - number(*row, 9).value_or(0), 0));
             }
         return out;
     }
@@ -731,13 +760,9 @@ public:
         else factions_ = data_->factions();
         // build_faction = 0: ngẫu nhiên giữa các bot nhưng ổn định cho từng role (băm role_id), để khởi động lại
         // giữa đường không đổi sang phái khác. Chưa biết role thì dùng nguồn ngẫu nhiên.
-        if (!ports_.pick) ports_.pick = [this](std::size_t n) {
-            if (role_ > 0) {
-                std::uint64_t x = std::uint64_t(role_) + 0x9e3779b97f4a7c15ULL;
-                x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL; x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL; x ^= x >> 31;
-                return std::size_t(x % n);
-            }
-            return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng_);
+        own_pick_ = !ports_.pick;
+        if (own_pick_) ports_.pick = [this](std::size_t n) {
+            return role_ > 0 ? pick_for(role_, n) : std::uniform_int_distribution<std::size_t>(0, n - 1)(rng_);
         };
     }
 
@@ -799,6 +824,13 @@ public:
         return true;
     }
     [[nodiscard]] int faction() const override { return faction_; }
+    // Trong Thiên Võ Đường Builder không được tick, nên mã nhân vật lấy từ io.
+    [[nodiscard]] std::vector<FactionPick> rank(const std::vector<FactionPick>& among, const GameIo& io) const override {
+        if (!config_ || !io.view.server_state) return among;
+        const auto role = io.view.server_state->character.role.number(1);
+        const PickRule rule{int(config_->integer("build_faction")), int(config_->integer("build_branch")), config_->choice("build_branch_auto"), role};
+        return rank_picks(factions_, among, rule, own_pick_ ? Pick{[role](std::size_t n) { return pick_for(role, n); }} : ports_.pick);
+    }
 
     TickResult tick(GameIo& io) override {
         bind(io);
@@ -881,7 +913,7 @@ public:
         } else if (cmd == 50033) {
             dialog_at_ = 0;
         } else if (cmd == 50003) {
-            faction_ = int(io.view.server_state->character.role.number(4));
+            faction_ = io.view.joined_faction();
         } else if (cmd == 50001 && ev.profile.row) {
             // RoleAttributes.cs: trường 1 là điểm tiềm năng còn lại.
             if (const auto* v = field(*ev.profile.row, 1))

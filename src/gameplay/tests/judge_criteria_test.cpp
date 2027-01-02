@@ -190,7 +190,7 @@ int main() {
         c::OpenIntent intent;
         intent.request.capability_id = "economy.compose";
         intent.before_state = "stones=2;money-type=0;before-balance=1020;stone-dbs=30|31";
-        const auto verdict = ktmbot::gameplay::judge_live(intent, receiver.world);
+        const auto verdict = ktmbot::gameplay::judge_live(intent, receiver.world, int(receiver.world.character.role.number(4)));
         if (verdict.phase != k.want) { ++failures; std::cerr << "FAIL " << k.why << "; evidence=" << verdict.evidence << "\n"; }
     }
     if (failures) { std::cerr << "judge-criteria=FAIL " << failures << "/" << cases.size() << "\n"; return 1; }

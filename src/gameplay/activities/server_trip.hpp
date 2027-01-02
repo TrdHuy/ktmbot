@@ -1,6 +1,7 @@
 #pragma once
 // Phần chung của các hoạt động có NPC đưa vào map riêng (KiemTheMobile#392): bấm NPC theo một chuỗi lựa chọn, trả lời 162 của server, tự hồi sinh,
-// giờ máy chủ. Mỗi hoạt động một ServerTrip; mọi ý định của nó tên là "<tag>.talk|choose|map|revive".
+// giờ máy chủ. Mỗi hoạt động một ServerTrip; mọi ý định của nó tên là "<tag>.talk|choose|map|revive",
+// và "<tag>.<tên>" với yêu cầu gửi thẳng bằng ask().
 #include "../../../libs/gametypes/src/contract/ports.hpp"
 #include <ktmcore/session/outgoing.hpp>
 #include <ktmcore/session/play_actions.hpp>
@@ -61,7 +62,7 @@ public:
         if (!io.view.server_state->transition.waiting()) { transfer_.reset(); return {}; }   // đã có người trả lời
         if (!io.budget.can_dispatch(io.view)) return TickResult::working;
         // Được đưa đi chính là câu trả lời của lần bấm; hội thoại, hồi sinh đang chờ thì không còn nghĩa.
-        if (pending_ && !close(io.finish, pending_->step == Step::choose ? contracts::RequestPhase::confirmed : contracts::RequestPhase::rejected,
+        if (pending_ && !close(io.finish, pending_->step == Step::choose || asking() ? contracts::RequestPhase::confirmed : contracts::RequestPhase::rejected,
                                "server moves role to map=" + std::to_string(transfer_->map))) return TickResult::failed;
         auto body = ktmcore::serialization::encode_message(io.schema, "scmap_change", transfer_->fields);
         if (!body) { broken_ = "thiếu layout scmap_change"; return TickResult::failed; }
@@ -133,6 +134,17 @@ public:
     [[nodiscard]] bool chosen() const { return pending_ && pending_->step == Step::choose; }
     void reset_talk() { menu_.reset(); step_ = 0; talking_ = false; }
 
+    // Yêu cầu không qua NPC (KiemTheMobile#517): gửi body, rồi người gọi tự nhận ra câu trả lời và gọi replied(). false: chưa gửi được, nhịp sau thử lại.
+    bool ask(GameIo& io, const std::string& name, int command, const std::string& body, const std::string& before) {
+        if (pending_ || !open(io, Step::ask, before, name)) return false;
+        if (io.send(command, {reinterpret_cast<const std::uint8_t*>(body.data()), body.size()})) return true;
+        (void)close(io.finish, contracts::RequestPhase::indeterminate, "send failed; no replay");
+        return false;
+    }
+    [[nodiscard]] bool asking() const { return pending_ && pending_->step == Step::ask; }
+    [[nodiscard]] bool late(std::uint64_t now) const { return pending_ && now >= pending_->request.deadline_monotonic_ms; }
+    bool replied(const contracts::FinishIntent& finish, contracts::RequestPhase phase, const std::string& receipt) { return !asking() || close(finish, phase, receipt); }
+
     // Đang ngã trong map mà server chờ người chơi bấm "Về thành". true: đã gửi hoặc đang chờ.
     bool revive(GameIo& io) {
         if (pending_) {
@@ -184,7 +196,7 @@ public:
 
 private:
     static constexpr std::uint64_t kGapMs = 600;    // KTGlobal.DialogClickDelay 500 ms, chừa 100 ms cho mạng
-    enum class Step { talk, choose, map, revive };
+    enum class Step { talk, choose, map, revive, ask };
     struct Pending { contracts::ProtocolRequest request; Step step = Step::talk; };
     struct Menu { std::int64_t id = 0, actor = -1; std::map<std::int64_t, std::string> choices; };
     struct Transfer { Object fields; int map = 0; bool sent = false; std::uint64_t at = 0; };
@@ -203,9 +215,9 @@ private:
         reset_talk();
         return close(io.finish, contracts::RequestPhase::indeterminate, "send failed; no replay") ? Talk::working : Talk::failed;
     }
-    bool open(GameIo& io, Step step, const std::string& before) {
+    bool open(GameIo& io, Step step, const std::string& before, const std::string& asked = {}) {
         static constexpr const char* names[] = {"talk", "choose", "map", "revive"};
-        const std::string name = names[int(step)];
+        const std::string name = step == Step::ask ? asked : names[int(step)];
         const auto& s = io.view.session;
         Pending p{{s, tag_ + "." + name, tag_ + "-" + std::to_string(s.lease_epoch) + "-" + std::to_string(s.connection_generation) + "-" +
                        std::to_string(++sequence_) + "-" + name, io.now_ms + reply_ms_, true}, step};
