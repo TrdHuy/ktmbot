@@ -128,6 +128,14 @@ void yield(){
     check(!r.train->status().busy&&!r.hunter.on&&!r.train->focus(),"đóng xong thì hết bận");
     const auto after=r.hunter.ticks;(void)r.tick(5);check(r.hunter.ticks==after,"tắt rồi thì không làm gì thêm");
     r.train->set_active(true);(void)r.tick(2);check(r.hunter.goals.size()==2&&r.log.count("reason=start")==2,"bật lại thì chọn bãi lại từ đầu");
+    {   // Con nhiều máu: nhường tối đa 10 giây rồi bỏ, kể cả máu nó còn (KiemTheMobile#524).
+        Rig big;(void)big.tick(2);big.hunter.fight=60000;big.train->set_active(false);
+        (void)big.tick();big.w.now+=9000;(void)big.tick();check(big.hunter.stops==0&&big.train->status().busy,"chưa đủ 10 giây: đánh tiếp");
+        big.hunter.busy=true;big.w.now+=1500;(void)big.tick();check(big.hunter.stops==1&&big.train->status().busy,"đủ 10 giây: thôi, chờ đòn cuối");
+        big.hunter.busy=false;(void)big.tick();check(!big.train->status().busy&&!big.hunter.on,"hết bận dù con đó chưa chết");
+        big.train->set_active(true);(void)big.tick(2);big.hunter.fight=60000;big.train->set_active(false);(void)big.tick();
+        check(big.train->status().busy&&big.hunter.stops==2,"lần nhường sau đếm lại từ đầu");
+    }
     Rig walk;(void)walk.tick(2);walk.hunter.busy=walk.mover.walk=true;walk.train->set_active(false);(void)walk.tick();
     check(walk.mover.cancels>0,"đang đi bộ tới bãi thì dừng ngay, không đi hết đường");
 }
